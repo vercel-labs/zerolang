@@ -13,6 +13,13 @@ and what was verified:
   exit status, and the limits. It contains no expressions, no scripts, and no test framework.
 - `receipt.json` is the verifier's authenticated record of an accepted image.
 
+## The premise
+
+zerolang assumes that an agent reads and writes all of a program's code. Nothing in a program is a
+hand-written body that sits next to generated code: the whole program is the agent's artifact.
+Inlining, specialization, and layout are therefore edits to the whole program, and the verifier
+checks them like any other edit.
+
 ## Program format
 
 The v1 contract fixes the shape of an image and the writes that may change it.
