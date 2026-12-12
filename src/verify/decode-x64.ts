@@ -158,8 +158,20 @@ function readableInsn(
   if (extras.srcSubReg !== undefined) insn.srcSubReg = extras.srcSubReg;
   if (extras.condition !== undefined) insn.condition = extras.condition;
 
-  // Derive the exact operand widths from the registers actually named, so a proof
-  // never has to guess what `al` or `r8d` means for a write.
+  if (extras.dstReg !== undefined) insn.dstReg = extras.dstReg;
+  if (extras.srcReg !== undefined) insn.srcReg = extras.srcReg;
+  if (extras.readsRegs !== undefined) insn.readsRegs = extras.readsRegs;
+  if (extras.writesRegs !== undefined) insn.writesRegs = extras.writesRegs;
+  if (extras.branchTarget !== undefined) insn.branchTarget = extras.branchTarget;
+  if (extras.branchKind !== undefined) insn.branchKind = extras.branchKind;
+  if (extras.memAccess !== undefined) insn.memAccess = extras.memAccess;
+  if (extras.immediate !== undefined) insn.immediate = extras.immediate;
+  if (extras.stackDelta !== undefined) insn.stackDelta = extras.stackDelta;
+  if (extras.terminates !== undefined) insn.terminates = extras.terminates;
+  if (extras.conditional !== undefined) insn.conditional = extras.conditional;
+
+  // Derive widths and sub-register kinds only now that every operand is copied, so a
+  // partial write is never mistaken for a full-width one.
   if (extras.opWidth === undefined) {
     if (insn.dstReg !== null) {
       insn.opWidth = widthOfReg(insn.dstReg);
@@ -180,17 +192,6 @@ function readableInsn(
   if (extras.flagEffect === undefined) {
     insn.flagEffect = defaultFlagEffect(insn.opName);
   }
-  if (extras.dstReg !== undefined) insn.dstReg = extras.dstReg;
-  if (extras.srcReg !== undefined) insn.srcReg = extras.srcReg;
-  if (extras.readsRegs !== undefined) insn.readsRegs = extras.readsRegs;
-  if (extras.writesRegs !== undefined) insn.writesRegs = extras.writesRegs;
-  if (extras.branchTarget !== undefined) insn.branchTarget = extras.branchTarget;
-  if (extras.branchKind !== undefined) insn.branchKind = extras.branchKind;
-  if (extras.memAccess !== undefined) insn.memAccess = extras.memAccess;
-  if (extras.immediate !== undefined) insn.immediate = extras.immediate;
-  if (extras.stackDelta !== undefined) insn.stackDelta = extras.stackDelta;
-  if (extras.terminates !== undefined) insn.terminates = extras.terminates;
-  if (extras.conditional !== undefined) insn.conditional = extras.conditional;
   return insn;
 }
 
@@ -374,9 +375,13 @@ function decodeAlu(
     if (typeof imm !== "number") return imm;
     const writes = name === "cmp" ? [] : [normalizeReg(accName)];
     return readableInsn(offset, cur, name === "cmp" ? "cmp" : "alu", {
+      opName: name,
+      dstReg: accName,
+      srcReg: null,
       readsRegs: [normalizeReg(accName)],
       writesRegs: writes,
       immediate: imm,
+      immediateU32: imm >= 0 && imm <= 0xffffffff ? imm : null,
     });
   }
 
@@ -555,16 +560,17 @@ function decodeShift(cur: Cursor, offset: number, pfx: PrefixState, op: number):
     count = -1;
   }
 
-  const dest = op0.mod === 3 ? normalizeReg(regName(op0.rm, width, pfx.rexPresent)) : null;
+  const dest = op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null;
   const reads = memRegs(op0.mem).map(normalizeReg);
   const writes: string[] = [];
   if (dest !== null) {
-    reads.push(dest);
-    writes.push(dest);
+    reads.push(normalizeReg(dest));
+    writes.push(normalizeReg(dest));
   }
   if (count === -1) reads.push("rcx");
 
   return readableInsn(offset, cur, "shift", {
+    opName: group === 4 ? "shl" : group === 5 ? "shr" : "sar",
     dstReg: dest,
     readsRegs: reads,
     writesRegs: writes,
@@ -648,14 +654,15 @@ function decodeGroup3(cur: Cursor, offset: number, pfx: PrefixState, op: number)
     });
   }
   if (group === 2 || group === 3) {
-    const dest = op0.mod === 3 ? normalizeReg(regName(op0.rm, width, pfx.rexPresent)) : null;
+    const dest = op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null;
     const reads = memRegs(op0.mem).map(normalizeReg);
     const writes: string[] = [];
     if (dest !== null) {
-      reads.push(dest);
-      writes.push(dest);
+      reads.push(normalizeReg(dest));
+      writes.push(normalizeReg(dest));
     }
     return readableInsn(offset, cur, "unary", {
+      opName: group === 2 ? "not" : "neg",
       dstReg: dest,
       readsRegs: reads,
       writesRegs: writes,
@@ -793,7 +800,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     if (op0.mod === 3) {
       return failure("opcode-not-allowed", offset, bytes, "lea with a register source is not encodable");
     }
-    const dest = normalizeReg(regName(op0.reg, width, pfx.rexPresent));
+    const dest = regName(op0.reg, width, pfx.rexPresent);
     return readableInsn(offset, cur, "lea", {
       dstReg: dest,
       readsRegs: memRegs(op0.mem).map(normalizeReg),
@@ -808,10 +815,10 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     const op0r = readModRM(cur, pfx, 4, "read");
     if (op0r.ok === false) return op0r;
     const op0 = op0r.op;
-    const dest = normalizeReg(regName(op0.reg, 64, pfx.rexPresent));
-    const src = op0.mod === 3 ? normalizeReg(regName(op0.rm, 32, pfx.rexPresent)) : null;
+    const dest = regName(op0.reg, 64, pfx.rexPresent);
+    const src = op0.mod === 3 ? regName(op0.rm, 32, pfx.rexPresent) : null;
     const reads: string[] = [];
-    if (src !== null) reads.push(src);
+    if (src !== null) reads.push(normalizeReg(src));
     for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
     return readableInsn(offset, cur, "movsx", {
       dstReg: dest,
@@ -830,10 +837,10 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     const op0 = op0r.op;
     const imm = readImm(cur, op === 0x6b ? 1 : width === 16 ? 2 : 4, true);
     if (typeof imm !== "number") return imm;
-    const dest = normalizeReg(regName(op0.reg, width, pfx.rexPresent));
-    const src = op0.mod === 3 ? normalizeReg(regName(op0.rm, width, pfx.rexPresent)) : null;
-    const reads: string[] = [dest];
-    if (src !== null) reads.push(src);
+    const dest = regName(op0.reg, width, pfx.rexPresent);
+    const src = op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null;
+    const reads: string[] = [normalizeReg(dest)];
+    if (src !== null) reads.push(normalizeReg(src));
     for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
     return readableInsn(offset, cur, "imul", {
       dstReg: dest,
@@ -1018,8 +1025,8 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     const writes: string[] = [];
     let dest: string | null = null;
     if (op0.mod === 3) {
-      dest = normalizeReg(regName(op0.rm, opWidth, pfx.rexPresent));
-      writes.push(dest);
+      dest = regName(op0.rm, opWidth, pfx.rexPresent);
+      writes.push(normalizeReg(dest));
     }
     return readableInsn(offset, cur, "mov", {
       dstReg: dest,
@@ -1070,12 +1077,12 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
         `group-${byteOp ? 4 : 5} /${group} (call, indirect jmp, push) is not allowed`,
       );
     }
-    const dest = op0.mod === 3 ? normalizeReg(regName(op0.rm, opWidth, pfx.rexPresent)) : null;
+    const dest = op0.mod === 3 ? regName(op0.rm, opWidth, pfx.rexPresent) : null;
     const reads = memRegs(op0.mem).map(normalizeReg);
     const writes: string[] = [];
     if (dest !== null) {
-      reads.push(dest);
-      writes.push(dest);
+      reads.push(normalizeReg(dest));
+      writes.push(normalizeReg(dest));
     }
     return readableInsn(offset, cur, "incdec", {
       opName: group === 0 ? "inc" : "dec",

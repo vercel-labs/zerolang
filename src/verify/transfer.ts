@@ -137,6 +137,13 @@ function memReadValue(width: number): RegVal {
 }
 
 /** Shifts a bounded value by a constant, carrying its length-relative bounds. */
+/** The range a write of `subReg` can produce, ignoring the incoming value. */
+function narrowRange(subReg: string | null): RegVal {
+  if (subReg === "low8") return intVal(0, 255, null, null);
+  if (subReg === "low16") return intVal(0, 65535, null, null);
+  return topVal();
+}
+
 function shiftVal(value: RegVal, delta: number): RegVal {
   if (!isInt(value)) {
     return topVal();
@@ -197,7 +204,10 @@ function transferAlu(state: FlowState, insn: DecodedInsn): void {
   const src = operandValue(state, insn);
 
   const sameOperand =
-    insn.srcReg !== null && insn.dstReg !== null && normalizeReg(insn.dstReg) === normalizeReg(insn.srcReg);
+    insn.srcReg !== null &&
+    insn.dstReg !== null &&
+    insn.dstReg === insn.srcReg &&
+    insn.opWidth >= 32;
   let result: RegVal = topVal();
   const constant = insn.srcReg === null && insn.immediateU32 !== null ? insn.immediateU32 : null;
   if (sameOperand && (insn.opName === "xor" || insn.opName === "sub")) {
@@ -205,7 +215,8 @@ function transferAlu(state: FlowState, insn: DecodedInsn): void {
   } else if (sameOperand && insn.opName === "and") {
     result = dst;
   } else if (constant !== null && (insn.opName === "add" || insn.opName === "sub")) {
-    result = shiftVal(dst, insn.opName === "add" ? constant : -constant);
+    const narrow = insn.dstSubReg !== null && insn.dstSubReg !== "full64" && insn.dstSubReg !== "low32";
+    result = narrow ? narrowRange(insn.dstSubReg) : shiftVal(dst, insn.opName === "add" ? constant : -constant);
   } else if (insn.opName === "add") {
     result = addInts(dst, src, false);
   } else if (insn.opName === "sub" || insn.opName === "cmp") {
@@ -234,7 +245,7 @@ function transferAlu(state: FlowState, insn: DecodedInsn): void {
   }
 }
 
-function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile): void {
+function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile): string | null {
   const op = insn.opName;
 
   if (op === "mov") {
@@ -249,7 +260,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
       }
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
     }
-    return;
+    return null;
   }
 
   if (op === "movzx") {
@@ -259,7 +270,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
       const value = isInt(src) && src.hi <= mask ? src : intVal(0, mask, null, null);
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
     }
-    return;
+    return null;
   }
 
   if (op === "movsx") {
@@ -269,7 +280,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
       const value = isInt(src) && src.hi <= signMax ? src : topVal();
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
     }
-    return;
+    return null;
   }
 
   if (op === "lea") {
@@ -312,33 +323,47 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
       }
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
     }
-    return;
+    return null;
   }
 
   if (op === "add" || op === "sub" || op === "and" || op === "or" || op === "xor" || op === "cmp") {
     transferAlu(state, insn);
-    return;
+    return null;
   }
 
   if (op === "imul") {
     if (insn.dstReg !== null) {
       const dst = getReg(state, insn.dstReg);
-      const src = operandValue(state, insn);
+      let left: RegVal = dst;
+      let right: RegVal = operandValue(state, insn);
+      if (insn.immediateU32 !== null) {
+        // Three-operand form: the source is multiplied by the immediate, and the
+        // destination is only a target.
+        left = insn.srcReg !== null ? getReg(state, insn.srcReg) : dst;
+        right = intVal(insn.immediateU32, insn.immediateU32, null, null);
+      }
       let value: RegVal = topVal();
-      if (isInt(dst) && isInt(src) && dst.hi * src.hi <= MAX_TRACKED) {
-        value = intVal(dst.lo * src.lo, dst.hi * src.hi, null, null);
+      if (isInt(left) && isInt(right) && left.hi * right.hi <= MAX_TRACKED) {
+        value = intVal(left.lo * right.lo, left.hi * right.hi, null, null);
       }
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
     }
-    return;
+    return null;
   }
 
   if (op === "inc" || op === "dec") {
     if (insn.dstReg !== null) {
       const dst = getReg(state, insn.dstReg);
-      writeReg(state, insn.dstReg, insn.dstSubReg, shiftVal(dst, op === "inc" ? 1 : -1));
+      // An 8- or 16-bit increment wraps inside its own width.
+      const narrow = insn.dstSubReg !== null && insn.dstSubReg !== "full64" && insn.dstSubReg !== "low32";
+      writeReg(
+        state,
+        insn.dstReg,
+        insn.dstSubReg,
+        narrow ? narrowRange(insn.dstSubReg) : shiftVal(dst, op === "inc" ? 1 : -1),
+      );
     }
-    return;
+    return null;
   }
 
   if (op === "not" || op === "neg") {
@@ -352,7 +377,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
       }
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
     }
-    return;
+    return null;
   }
 
   if (op === "shl" || op === "shr" || op === "sar") {
@@ -381,14 +406,14 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
       }
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
     }
-    return;
+    return null;
   }
 
   if (op === "setcc") {
     if (insn.dstReg !== null) {
       writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, 1, null, null));
     }
-    return;
+    return null;
   }
 
   if (op === "cmovcc") {
@@ -397,23 +422,23 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
       const src = operandValue(state, insn);
       writeReg(state, insn.dstReg, insn.dstSubReg, joinVal(dst, src));
     }
-    return;
+    return null;
   }
 
   if (op === "push") {
     if (state.stack.length >= MAX_STACK_SLOTS) {
-      return;
+      return "too-many-pushes";
     }
     const reg = insn.readsRegs.length > 0 ? (insn.readsRegs[0] as string) : "";
     const value = getReg(state, reg);
     state.stack.push(value.tag === "saved" ? { kind: "savedReg", origReg: value.origReg } : { kind: "other" });
-    return;
+    return null;
   }
 
   if (op === "pop") {
     const reg = insn.dstReg;
     if (reg === null || state.stack.length === 0) {
-      return;
+      return "pop-without-push";
     }
     const slot = state.stack.pop() as StackSlot;
     if (slot.kind === "savedReg") {
@@ -421,12 +446,15 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
     } else {
       setReg(state, reg, topVal());
     }
-    return;
+    return null;
   }
 
   if (op === "ret") {
-    return;
+    return null;
   }
+
+  return null;
+
 }
 
 export function applyInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile): Transition {
@@ -452,7 +480,19 @@ export function applyInsn(state: FlowState, insn: DecodedInsn, profile: LeafProf
     }
   }
 
-  transferInsn(next, insn, profile);
+  const refusal = transferInsn(next, insn, profile);
+  if (refusal === "pop-without-push") {
+    return {
+      ok: false,
+      violation: bad("stack-imbalance", insn, "stack discipline", "pop without a matching push on this path"),
+    };
+  }
+  if (refusal === "too-many-pushes") {
+    return {
+      ok: false,
+      violation: bad("stack-imbalance", insn, "stack discipline", "more saved registers than the red zone allows"),
+    };
+  }
 
   if (insn.opName === "ret") {
     for (const name of profile.calleeSaved) {
@@ -584,7 +624,8 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
       return next;
     }
     const value = getReg(next, flags.reg);
-    if (!isInt(value)) {
+    // A narrow test only proves anything about the bits it actually tests.
+    if (!isInt(value) || value.hi > widthMax(flags.width)) {
       return next;
     }
     if (cc === "e") {

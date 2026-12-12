@@ -225,9 +225,22 @@ function widenInt(
   newV: { lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null },
 ): RegVal {
   const lo = newV.lo < oldV.lo ? 0 : oldV.lo;
-  // A length-relative bound survives only where both sides prove it.
   const minMinusLen = maxNull(oldV.minMinusLen, newV.minMinusLen);
-  const maxMinusLen = minNull(oldV.maxMinusLen, newV.maxMinusLen);
+  // `val <= L + k` grows with k, so the widening keeps the larger k once and drops
+  // the relation when it grows again, which is what stops a value that outpaces the
+  // length from looking bounded.
+  let maxMinusLen: number | null;
+  if (oldV.maxMinusLen === null || newV.maxMinusLen === null) {
+    maxMinusLen = null;
+  } else if (newV.maxMinusLen <= oldV.maxMinusLen) {
+    maxMinusLen = oldV.maxMinusLen;
+  } else if (oldV.maxMinusLen > 0) {
+    maxMinusLen = null;
+  } else if (newV.maxMinusLen <= MAX_TRACKED) {
+    maxMinusLen = newV.maxMinusLen;
+  } else {
+    maxMinusLen = null;
+  }
 
   let hi: number;
   if (newV.hi <= oldV.hi) {

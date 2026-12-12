@@ -148,6 +148,23 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a stack write overlapping the return slot", hex: "48 89 44 24 fc c3", code: "illegal-memory-access", offset: 0 },
   { name: "a push of the stack pointer", hex: "54 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "an unsaved callee-saved register", hex: "48 c7 c3 01 00 00 00 53 5b c3", code: "stack-imbalance", offset: 9 },
+  { name: "a step of two with a jne exit", hex: "31 d2 48 83 c2 02 48 39 f2 75 f7 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a loop that branches while the length is above the counter", hex: "31 d2 48 ff c2 48 39 d6 72 f8 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "an 8-bit counter compared at 8 bits", hex: "30 d2 fe c2 40 80 fe 08 72 f8 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a signed exit on an unbounded register", hex: "48 39 f0 7c 04 0f b6 07 c3 c3", code: "illegal-memory-access", offset: 5 },
+  { name: "a loop that advances the input length", hex: "31 d2 48 ff c2 48 ff c6 48 39 f2 72 f5 c3", code: "non-monotone-back-edge", offset: 2 },
+  // Red-team round two. Each of the first nine was accepted at 8756a0ab.
+  { name: "an unconditional loop guarded only once", hex: "48 85 f6 74 07 31 d2 48 ff c2 eb fb c3", code: "non-monotone-back-edge", offset: 7 },
+  { name: "a scan bounded by a constant past the input length", hex: "48 85 f6 74 0f 31 d2 0f b6 04 17 48 ff c2 48 83 fa 64 72 f3 c3", code: "illegal-memory-access", offset: 7 },
+  { name: "a pop with nothing pushed", hex: "5b c3", code: "stack-imbalance", offset: 0 },
+  { name: "a negated accumulator that would still guard a read", hex: "31 c0 48 83 fe 08 f7 d8 73 03 31 c0 c3 0f b6 47 07 c3", code: "illegal-memory-access", offset: 13 },
+  { name: "a not on an unsaved callee-saved register", hex: "48 f7 d3 c3", code: "stack-imbalance", offset: 3 },
+  { name: "a shift that changes the input length", hex: "48 c1 e6 0a 48 83 fe 08 72 04 0f b6 47 07 c3", code: "illegal-memory-access", offset: 10 },
+  { name: "an 8-bit increment that wraps", hex: "31 d2 fe c2 48 81 fa 2c 01 00 00 72 f5 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a write to the high byte of a register", hex: "b4 01 89 db c3", code: "stack-imbalance", offset: 4 },
+  { name: "an 8-bit self-xor that leaves the upper bits", hex: "48 c7 c2 00 01 00 00 30 d2 48 85 f6 74 04 0f b6 04 17 c3", code: "illegal-memory-access", offset: 14 },
+  { name: "a 16-bit test that would narrow the whole register", hex: "48 c7 c2 00 00 01 00 48 85 f6 74 09 66 85 d2 75 04 0f b6 04 17 c3", code: "illegal-memory-access", offset: 17 },
+  { name: "a three-operand imul that ignores its immediate", hex: "b8 02 00 00 00 69 c0 e8 03 00 00 48 85 f6 74 04 0f b6 04 07 c3", code: "illegal-memory-access", offset: 16 },
 ];
 
 for (const fixture of NEGATIVE) {
@@ -183,6 +200,13 @@ test("a length comparison whose flags reach the branch verifies", () => {
   const { status, report } = verify("48 83 fe 08 72 04 0f b6 47 07 c3");
   assert.equal(status, 0);
   assert.equal(report.facts?.branches, 1);
+});
+
+test("a loop that counts up until the length is reached verifies", () => {
+  // xor edx,edx; L: inc rdx; cmp rsi,rdx; ja L; ret
+  const { status, report } = verify("31 d2 48 ff c2 48 39 d6 77 f8 c3");
+  assert.equal(status, 0);
+  assert.equal(report.facts?.loops, 1);
 });
 
 test("a loop that exits when its counter reaches the length verifies", () => {
