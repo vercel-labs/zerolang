@@ -37,6 +37,10 @@ export type DecodedInsn = {
   length: number;
   bytesHex: string;
   opClass: string;
+  opName: string;
+  condition: string | null;
+  dstReg: string | null;
+  srcReg: string | null;
   readsRegs: string[];
   writesRegs: string[];
   branchTarget: number | null;
@@ -78,6 +82,11 @@ type Operand = {
   mem: MemAccess | null;
 };
 
+export const CONDITIONS: readonly string[] = [
+  "o", "no", "b", "ae", "e", "ne", "be", "a",
+  "s", "ns", "p", "np", "l", "ge", "le", "g",
+];
+
 function failure(code: string, offset: number, bytes: readonly number[], message: string): DecodeFailure {
   return { ok: false, code, offset, bytesHex: sliceHex(bytes, offset, offset + 8), message };
 }
@@ -98,6 +107,10 @@ function readableInsn(
     length,
     bytesHex: sliceHex(cur.bytes, offset, offset + length),
     opClass,
+    opName: opClass,
+    condition: null,
+    dstReg: null,
+    srcReg: null,
     readsRegs: [],
     writesRegs: [],
     branchTarget: null,
@@ -108,6 +121,10 @@ function readableInsn(
     terminates: false,
     conditional: false,
   };
+  if (extras.opName !== undefined) insn.opName = extras.opName;
+  if (extras.condition !== undefined) insn.condition = extras.condition;
+  if (extras.dstReg !== undefined) insn.dstReg = extras.dstReg;
+  if (extras.srcReg !== undefined) insn.srcReg = extras.srcReg;
   if (extras.readsRegs !== undefined) insn.readsRegs = extras.readsRegs;
   if (extras.writesRegs !== undefined) insn.writesRegs = extras.writesRegs;
   if (extras.branchTarget !== undefined) insn.branchTarget = extras.branchTarget;
@@ -312,6 +329,9 @@ function decodeAlu(
   }
 
   return readableInsn(offset, cur, name === "cmp" ? "cmp" : "alu", {
+    opName: name,
+    dstReg: rmIsDest ? rmOperand : regOperand,
+    srcReg: rmIsDest ? regOperand : rmOperand,
     readsRegs: reads,
     writesRegs: writes,
     memAccess: op0.mem === null ? [] : [op0.mem],
@@ -343,6 +363,7 @@ function decodeTwoByte(
     cur.pos += 4;
     const target = cur.pos + rel;
     return readableInsn(offset, cur, "jcc", {
+      condition: CONDITIONS[op2 & 0xf] as string,
       branchTarget: target,
       branchKind: "jcc",
       conditional: true,
@@ -501,6 +522,9 @@ function decodeGroup1(cur: Cursor, offset: number, pfx: PrefixState, op: number)
     if (name !== "cmp") writes.push(dest);
   }
   return readableInsn(offset, cur, name === "cmp" ? "cmp" : "alu", {
+    opName: name,
+    dstReg: op0.mod === 3 ? normalizeReg(regName(op0.rm, width, pfx.rexPresent)) : null,
+    srcReg: null,
     readsRegs: reads,
     writesRegs: writes,
     immediate: imm,
@@ -718,6 +742,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     const imm = readImm(cur, 1, true);
     if (typeof imm !== "number") return imm;
     return readableInsn(offset, cur, "jcc", {
+      condition: CONDITIONS[op & 0xf] as string,
       branchTarget: cur.pos + imm,
       branchKind: "jcc",
       conditional: true,
@@ -739,6 +764,8 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     if (rmOperand !== null) reads.push(rmOperand);
     for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
     return readableInsn(offset, cur, "test", {
+      dstReg: rmOperand,
+      srcReg: regOperand,
       readsRegs: reads,
       memAccess: op0.mem === null ? [] : [op0.mem],
     });
@@ -756,7 +783,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     const acc = normalizeReg(regName(0, opWidth, pfx.rexPresent));
     const imm = readImm(cur, opWidth === 8 ? 1 : opWidth === 16 ? 2 : 4, true);
     if (typeof imm !== "number") return imm;
-    return readableInsn(offset, cur, "test", { readsRegs: [acc], immediate: imm });
+    return readableInsn(offset, cur, "test", { dstReg: acc, srcReg: null, readsRegs: [acc], immediate: imm });
   }
 
   if (op >= 0xb0 && op <= 0xb7) {
@@ -777,6 +804,14 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
   }
 
   if (op >= 0x50 && op <= 0x57) {
+    if (pfx.op16) {
+      return failure(
+        "opcode-not-allowed",
+        offset,
+        bytes,
+        "a 16-bit push is not part of the v1 leaf contract; push moves 8 bytes",
+      );
+    }
     const reg = normalizeReg(REG64[(op & 7) + (pfx.rexB ? 8 : 0)] as string);
     if (CALLEE_SAVED.indexOf(reg) < 0 && reg !== "rsp") {
       return failure(
@@ -794,6 +829,14 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
   }
 
   if (op >= 0x58 && op <= 0x5f) {
+    if (pfx.op16) {
+      return failure(
+        "opcode-not-allowed",
+        offset,
+        bytes,
+        "a 16-bit pop is not part of the v1 leaf contract; pop moves 8 bytes",
+      );
+    }
     const reg = normalizeReg(REG64[(op & 7) + (pfx.rexB ? 8 : 0)] as string);
     if (CALLEE_SAVED.indexOf(reg) < 0 && reg !== "rsp") {
       return failure(
@@ -889,6 +932,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
       writes.push(dest);
     }
     return readableInsn(offset, cur, "incdec", {
+      opName: group === 0 ? "inc" : "dec",
       readsRegs: reads,
       writesRegs: writes,
       memAccess: op0.mem === null ? [] : [op0.mem],

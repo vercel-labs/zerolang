@@ -128,6 +128,14 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "loop with no progress", hex: "eb fe", code: "non-monotone-back-edge", offset: 0 },
   { name: "write into the input buffer", hex: "48 89 07 c3", code: "illegal-memory-access", offset: 0 },
   { name: "int3 trap padding", hex: "cc", code: "opcode-not-allowed", offset: 0 },
+  // Soundness regressions. Each of these leaves was accepted before the fix.
+  { name: "an input read after rdi was overwritten", hex: "31 c0 48 89 c7 8a 07 c3", code: "illegal-memory-access", offset: 5 },
+  { name: "an input read at a displacement past the length", hex: "8a 87 00 10 00 00 c3", code: "illegal-memory-access", offset: 0 },
+  { name: "a scan bounded by a constant instead of the input length", hex: "31 c0 31 d2 8a 0c 17 48 ff c2 48 83 fa 10 72 f4 c3", code: "illegal-memory-access", offset: 4 },
+  { name: "a read-modify-write at the return address", hex: "48 83 04 24 01 c3", code: "illegal-memory-access", offset: 0 },
+  { name: "a pop skipped on one path to the return", hex: "53 31 c0 eb 01 5b c3", code: "stack-imbalance", offset: 6 },
+  { name: "a saturating or as loop progress", hex: "31 c0 83 c8 01 48 39 c6 72 f8 c3", code: "non-monotone-back-edge", offset: 8 },
+  { name: "a 16-bit push", hex: "66 53 31 c0 66 5b c3", code: "opcode-not-allowed", offset: 0 },
 ];
 
 for (const fixture of NEGATIVE) {
@@ -143,6 +151,26 @@ for (const fixture of NEGATIVE) {
     assert.equal(typeof report.violatedInvariant, "string");
   });
 }
+
+test("a guarded single-byte input read verifies", () => {
+  // test rsi,rsi; jz ret; mov al,[rdi]; ret
+  const { status, report } = verify("48 85 f6 74 02 8a 07 c3");
+  assert.equal(status, 0);
+  assert.equal(report.facts?.instructions, 4);
+});
+
+test("an input read guarded by a length comparison verifies", () => {
+  // cmp rsi,4; jb ret; mov eax,[rdi]; ret
+  const { status, report } = verify("48 83 fe 04 72 02 8b 07 c3");
+  assert.equal(status, 0);
+  assert.equal(report.facts?.instructions, 4);
+});
+
+test("a length-guarded loop that reads one byte per counter verifies", () => {
+  const { status, report } = verify(LF_COUNTER);
+  assert.equal(status, 0);
+  assert.equal(report.facts?.loops, 1);
+});
 
 test("a leaf larger than the v1 maximum is refused", () => {
   const nops = new Array(129).fill("90").join(" ");

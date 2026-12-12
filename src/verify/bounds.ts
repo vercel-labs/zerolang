@@ -1,15 +1,17 @@
 /**
  * Structural and control-flow verification for one leaf.
  *
- * Everything here is a proof obligation. If a fact cannot be established from the
- * decoded bytes, the leaf is rejected: no warnings, no partial acceptance, no
- * "probably fine".
+ * Every rule here is a proof obligation over the control-flow graph, not a scan over
+ * instruction order. If a fact cannot be established on every path that reaches a
+ * point, the leaf is rejected: no warnings, no partial acceptance, no "probably fine".
  *
  * The v1 memory rule has exactly two shapes:
- *   - the input buffer, read as `[rdi]` or `[rdi + index]`, where `index` is the
- *     proven loop counter of a loop whose guard compares it against the input
- *     length and whose guard precedes the access;
- *   - the leaf's own stack frame at negative displacements from `rsp`.
+ *   - the input buffer, read as `[rdi + disp]` only when a dominating guard proves
+ *     `len >= disp + width` and `rdi` still holds the entry pointer, or read as
+ *     `[rdi + counter]` inside a loop whose guard proves `counter < len` and whose
+ *     header is guarded by `len > 0`;
+ *   - the leaf's own stack frame below `rsp`, never read-modify-write at the return
+ *     slot.
  */
 import type { DecodedInsn } from "./decode-x64.ts";
 import { normalizeReg, type LeafProfile } from "./isa-profile.ts";
@@ -41,18 +43,55 @@ type LoopProof = {
   backIndex: number;
   progressReg: string;
   guardIndex: number;
-  exitIndex: number;
   updateIndex: number;
   bottomTested: boolean;
+  boundedByLength: boolean;
+  increasing: boolean;
 };
 
 type LoopResult = { ok: true; proof: LoopProof } | { ok: false; reason: string };
 
-/** Nearest compare or test before `index`, without crossing a branch. */
-function guardBefore(insns: readonly DecodedInsn[], headerIndex: number, index: number): number {
-  for (let i = index - 1; i >= headerIndex; i--) {
+type FlowState = {
+  rdiOriginal: boolean;
+  rsiOriginal: boolean;
+  minLen: number;
+  stack: string[];
+};
+
+type FlowResult = { ok: true; states: (FlowState | null)[] } | { ok: false; violation: Violation };
+
+type Transition = { ok: true; state: FlowState } | { ok: false; violation: Violation };
+
+function violation(
+  code: string,
+  insn: DecodedInsn | null,
+  invariant: string,
+  message: string,
+): Violation {
+  return {
+    ok: false,
+    code,
+    offset: insn === null ? 0 : insn.offset,
+    bytesHex: insn === null ? "" : insn.bytesHex,
+    violatedInvariant: invariant,
+    message,
+  };
+}
+
+function isCalleeSaved(reg: string, profile: LeafProfile): boolean {
+  return profile.calleeSaved.indexOf(reg) >= 0;
+}
+
+function regOf(insn: DecodedInsn, which: "dst" | "src"): string | null {
+  const name = which === "dst" ? insn.dstReg : insn.srcReg;
+  return name === null ? null : normalizeReg(name);
+}
+
+/** The nearest compare or test before `index`, without crossing a branch. */
+function guardBefore(insns: readonly DecodedInsn[], index: number): number {
+  for (let i = index - 1; i >= 0; i--) {
     const insn = insns[i] as DecodedInsn;
-    if (insn.opClass === "cmp" || insn.opClass === "test") {
+    if (insn.opName === "cmp" || insn.opName === "test") {
       return i;
     }
     if (insn.branchTarget !== null || insn.terminates) {
@@ -62,7 +101,58 @@ function guardBefore(insns: readonly DecodedInsn[], headerIndex: number, index: 
   return -1;
 }
 
-/** True when falling out of the loop reaches a return without re-entering it. */
+type Update = { increasing: boolean };
+
+/**
+ * Reads one update as strictly monotone. Only `inc`, `dec`, and `add`/`sub` with a
+ * nonzero immediate move a counter forward; `or`, `and`, and `xor` can saturate and
+ * are not progress.
+ */
+function updateOf(insn: DecodedInsn): Update | null {
+  if (insn.opName === "inc") {
+    return { increasing: true };
+  }
+  if (insn.opName === "dec") {
+    return { increasing: false };
+  }
+  if (insn.opName === "add" && insn.immediate !== null && insn.immediate !== 0) {
+    return { increasing: insn.immediate > 0 };
+  }
+  if (insn.opName === "sub" && insn.immediate !== null && insn.immediate !== 0) {
+    return { increasing: insn.immediate < 0 };
+  }
+  return null;
+}
+
+/** True when the nearest write to `reg` before the header sets it to zero. */
+function initializedToZero(insns: readonly DecodedInsn[], headerIndex: number, reg: string): boolean {
+  for (let i = headerIndex - 1; i >= 0; i--) {
+    const insn = insns[i] as DecodedInsn;
+    let writes = false;
+    for (const written of insn.writesRegs) {
+      if (normalizeReg(written) === reg) {
+        writes = true;
+      }
+    }
+    if (!writes) {
+      continue;
+    }
+    if (insn.opName === "mov" && insn.immediate === 0 && insn.memAccess.length === 0) {
+      return true;
+    }
+    if (
+      (insn.opName === "xor" || insn.opName === "sub") &&
+      insn.immediate === null &&
+      regOf(insn, "dst") === reg &&
+      regOf(insn, "src") === reg
+    ) {
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
 function exitsToReturn(
   insns: readonly DecodedInsn[],
   indexOf: Map<number, number>,
@@ -93,36 +183,43 @@ function exitsToReturn(
     if (!insn.terminates) {
       queue.push(current + 1);
     }
-    if (seen.size > insns.length + 1) {
-      return false;
+  }
+  return false;
+}
+
+function hasZeroLengthGuardBefore(
+  insns: readonly DecodedInsn[],
+  headerIndex: number,
+  loopEndOffset: number,
+): boolean {
+  for (let i = 0; i < headerIndex; i++) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.opName !== "cmp" && insn.opName !== "test") {
+      continue;
+    }
+    const touchesLength = regOf(insn, "dst") === "rsi" || regOf(insn, "src") === "rsi";
+    if (!touchesLength) {
+      continue;
+    }
+    for (let j = i + 1; j < headerIndex; j++) {
+      const next = insns[j] as DecodedInsn;
+      if (next.opClass === "jcc") {
+        const target = next.branchTarget;
+        if (target !== null && target > loopEndOffset) {
+          return true;
+        }
+        break;
+      }
+      if (next.terminates) {
+        break;
+      }
     }
   }
   return false;
 }
 
-
-function violation(
-  code: string,
-  insn: DecodedInsn | null,
-  invariant: string,
-  message: string,
-): Violation {
-  return {
-    ok: false,
-    code,
-    offset: insn === null ? 0 : insn.offset,
-    bytesHex: insn === null ? "" : insn.bytesHex,
-    violatedInvariant: invariant,
-    message,
-  };
-}
-
-function isCalleeSaved(reg: string, profile: LeafProfile): boolean {
-  return profile.calleeSaved.indexOf(reg) >= 0;
-}
-
-/** True when `blocked` can be bypassed on a path from `from` to `target`. */
-function reachable(
+/** True when a path from the header reaches the back edge without the update. */
+function bypasses(
   insns: readonly DecodedInsn[],
   indexOf: Map<number, number>,
   from: number,
@@ -161,9 +258,9 @@ function reachable(
 }
 
 /**
- * Proves one loop: a counter updated by a nonzero constant exactly once per
- * iteration, compared against the input length or a constant, with a conditional
- * exit, and with the update dominating the back edge.
+ * Proves one loop. The counter must be updated once per iteration by a strictly
+ * monotone step that the back edge cannot bypass, and the guard must compare it
+ * against the input length or a constant and leave the loop.
  */
 function proveLoop(
   insns: readonly DecodedInsn[],
@@ -180,172 +277,443 @@ function proveLoop(
     return { ok: false, reason: "back edge target is not an instruction start" };
   }
 
-  const updates = new Map<string, number>();
+  const updates = new Map<string, { index: number; increasing: boolean }>();
   for (let i = headerIndex; i <= backIndex; i++) {
     const insn = insns[i] as DecodedInsn;
-    const isUpdate =
-      insn.opClass === "incdec" ||
-      (insn.opClass === "alu" && insn.immediate !== null && insn.immediate !== 0);
-    if (!isUpdate) {
+    const update = updateOf(insn);
+    if (update === null) {
       continue;
     }
     for (const reg of insn.writesRegs) {
       const normalized = normalizeReg(reg);
-      const previous = updates.get(normalized);
-      updates.set(normalized, previous === undefined ? i : -1);
+      if (updates.has(normalized) === false) {
+        updates.set(normalized, { index: i, increasing: update.increasing });
+      } else {
+        updates.set(normalized, { index: -1, increasing: false });
+      }
     }
   }
 
+  const bottomTested = back.opClass === "jcc" && back.branchTarget === headerOffset;
   const candidates: string[] = [];
-  updates.forEach((where, reg) => {
-    if (where >= 0) {
+  updates.forEach((update, reg) => {
+    if (update.index >= 0) {
       candidates.push(reg);
     }
   });
 
-  // A bottom-tested loop ends with `cmp counter, bound; jb header`, and its exit is
-  // the fall-through. A top-tested loop exits through a forward conditional branch
-  // inside the body, and needs an explicit zero-length guard before the header.
-  const bottomTested = back.opClass === "jcc" && back.branchTarget === headerOffset;
-
   for (const reg of candidates) {
-    const updateIndex = updates.get(reg) as number;
-    if (reachable(insns, indexOf, headerIndex, updateIndex, backIndex)) {
+    const update = updates.get(reg) as { index: number; increasing: boolean };
+    if (bypasses(insns, indexOf, headerIndex, update.index, backIndex)) {
       continue;
     }
 
+    let guardIndex = -1;
+    let exitIndex = -1;
+
     if (bottomTested) {
-      const guardIndex = guardBefore(insns, headerIndex, backIndex);
+      guardIndex = guardBefore(insns, backIndex);
       if (guardIndex < 0) {
         continue;
       }
-      const guard = insns[guardIndex] as DecodedInsn;
-      const compared = guard.readsRegs.map(normalizeReg);
-      const boundedByLength = compared.indexOf("rsi") >= 0 && reg !== "rsi";
-      const boundedByConstant = guard.immediate !== null;
-      if (compared.indexOf(reg) < 0 || (!boundedByLength && !boundedByConstant)) {
-        continue;
-      }
-      if (updateIndex > guardIndex) {
+      if (update.index > guardIndex) {
         continue;
       }
       if (!exitsToReturn(insns, indexOf, backIndex + 1, headerIndex)) {
         continue;
       }
-      return {
-        ok: true,
-        proof: {
-          headerIndex,
-          backIndex,
-          progressReg: reg,
-          guardIndex,
-          exitIndex: backIndex,
-          updateIndex,
-          bottomTested: true,
-        },
-      };
-    }
-
-    for (let i = headerIndex; i <= backIndex; i++) {
-      const insn = insns[i] as DecodedInsn;
-      if (insn.opClass !== "cmp" && insn.opClass !== "test") {
-        continue;
-      }
-      const compared = insn.readsRegs.map(normalizeReg);
-      if (compared.indexOf(reg) < 0) {
-        continue;
-      }
-      const boundedByLength = compared.indexOf("rsi") >= 0 && reg !== "rsi";
-      const boundedByConstant = insn.immediate !== null;
-      if (!boundedByLength && !boundedByConstant) {
-        continue;
-      }
-
-      let exitIndex = -1;
-      for (let j = i + 1; j <= backIndex; j++) {
-        const next = insns[j] as DecodedInsn;
-        if (next.opClass === "cmp" || next.opClass === "test") {
-          break;
+      exitIndex = backIndex;
+    } else {
+      for (let i = headerIndex; i <= backIndex; i++) {
+        const insn = insns[i] as DecodedInsn;
+        if (insn.opName !== "cmp" && insn.opName !== "test") {
+          continue;
         }
-        if (next.opClass === "jcc") {
-          const target = next.branchTarget;
-          if (target !== null && target > back.offset) {
-            exitIndex = j;
+        const touches = regOf(insn, "dst") === reg || regOf(insn, "src") === reg;
+        if (!touches) {
+          continue;
+        }
+        const bounded =
+          regOf(insn, "dst") === "rsi" || regOf(insn, "src") === "rsi" || insn.immediate !== null;
+        if (!bounded) {
+          continue;
+        }
+        let candidateExit = -1;
+        for (let j = i + 1; j <= backIndex; j++) {
+          const next = insns[j] as DecodedInsn;
+          if (next.opName === "cmp" || next.opName === "test") {
+            break;
           }
+          if (next.opClass === "jcc") {
+            const target = next.branchTarget;
+            if (target !== null && target > back.offset) {
+              candidateExit = j;
+            }
+            break;
+          }
+          if (next.terminates) {
+            break;
+          }
+        }
+        if (candidateExit >= 0) {
+          guardIndex = i;
+          exitIndex = candidateExit;
           break;
         }
-        if (next.terminates) {
-          break;
-        }
       }
-      if (exitIndex < 0) {
+      if (guardIndex < 0 || exitIndex < 0) {
         continue;
       }
-      if (updateIndex < exitIndex) {
+      if (update.index < exitIndex) {
         continue;
       }
-      if (!hasZeroLengthGuard(insns, headerIndex, back.offset)) {
+      if (!hasZeroLengthGuardBefore(insns, headerIndex, back.offset)) {
         continue;
       }
-      return {
-        ok: true,
-        proof: {
-          headerIndex,
-          backIndex,
-          progressReg: reg,
-          guardIndex: i,
-          exitIndex,
-          updateIndex,
-          bottomTested: false,
-        },
-      };
     }
+
+    const guard = insns[guardIndex] as DecodedInsn;
+    const boundedByLength = regOf(guard, "dst") === "rsi" || regOf(guard, "src") === "rsi";
+    if (boundedByLength) {
+      if (!update.increasing) {
+        continue;
+      }
+      if (!initializedToZero(insns, headerIndex, reg)) {
+        continue;
+      }
+    } else if (guard.immediate === null) {
+      continue;
+    }
+
+    return {
+      ok: true,
+      proof: {
+        headerIndex,
+        backIndex,
+        progressReg: reg,
+        guardIndex,
+        updateIndex: update.index,
+        bottomTested,
+        boundedByLength,
+        increasing: update.increasing,
+      },
+    };
   }
 
   return {
     ok: false,
     reason:
-      "loop has no provable check-and-progress shape: a counter compared against the input length or a constant must be updated by a nonzero constant on every path to the back edge, and the loop must have an exit",
+      "loop has no provable check-and-progress shape: a counter must be updated once per iteration by inc, dec, add, or sub with a nonzero step that the back edge cannot bypass, compared against the input length or a constant, with an exit",
   };
 }
 
-/** A zero-length input guard before the loop: a test on rsi and a branch out. */
-function hasZeroLengthGuard(
-  insns: readonly DecodedInsn[],
-  headerIndex: number,
-  loopEndOffset: number,
-): boolean {
-  for (let i = 0; i < headerIndex; i++) {
-    const insn = insns[i] as DecodedInsn;
-    if (insn.opClass !== "cmp" && insn.opClass !== "test") {
-      continue;
+function copyState(state: FlowState): FlowState {
+  return {
+    rdiOriginal: state.rdiOriginal,
+    rsiOriginal: state.rsiOriginal,
+    minLen: state.minLen,
+    stack: state.stack.slice(),
+  };
+}
+
+function sameStack(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      return false;
     }
-    if (insn.readsRegs.map(normalizeReg).indexOf("rsi") < 0) {
-      continue;
+  }
+  return true;
+}
+
+/** Merges two paths: a fact holds only if it holds on both, and stacks must agree. */
+function mergeState(a: FlowState, b: FlowState): FlowState | null {
+  if (!sameStack(a.stack, b.stack)) {
+    return null;
+  }
+  return {
+    rdiOriginal: a.rdiOriginal && b.rdiOriginal,
+    rsiOriginal: a.rsiOriginal && b.rsiOriginal,
+    minLen: a.minLen < b.minLen ? a.minLen : b.minLen,
+    stack: a.stack.slice(),
+  };
+}
+
+function applyInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile): Transition {
+  const next = copyState(state);
+
+  if (insn.opClass === "push") {
+    next.stack.push(normalizeReg(insn.readsRegs[0] as string));
+  }
+
+  if (insn.opClass === "pop") {
+    const reg = normalizeReg(insn.writesRegs[0] as string);
+    const top = next.stack.length > 0 ? (next.stack[next.stack.length - 1] as string) : "";
+    if (top !== reg) {
+      return {
+        ok: false,
+        violation: violation(
+          "stack-imbalance",
+          insn,
+          "stack discipline",
+          "pop " + reg + " does not restore the register saved by the matching push",
+        ),
+      };
     }
-    for (let j = i + 1; j < headerIndex; j++) {
-      const next = insns[j] as DecodedInsn;
-      if (next.opClass === "jcc") {
-        const target = next.branchTarget;
-        if (target !== null && target > loopEndOffset) {
-          return true;
-        }
-        break;
-      }
-      if (next.terminates) {
-        break;
+    next.stack.pop();
+  }
+
+  for (const written of insn.writesRegs) {
+    const reg = normalizeReg(written);
+    if (reg === profile.stackReg && insn.opClass !== "push" && insn.opClass !== "pop") {
+      return {
+        ok: false,
+        violation: violation(
+          "stack-imbalance",
+          insn,
+          "stack pointer",
+          "rsp may only change through push and pop in a v1 leaf",
+        ),
+      };
+    }
+    if (reg === profile.inputPointerReg) {
+      next.rdiOriginal = false;
+    }
+    if (reg === profile.inputLengthReg) {
+      next.rsiOriginal = false;
+      next.minLen = 0;
+    }
+    if (isCalleeSaved(reg, profile)) {
+      const saved = insn.opClass === "pop" || next.stack.indexOf(reg) >= 0;
+      if (!saved) {
+        return {
+          ok: false,
+          violation: violation(
+            "stack-imbalance",
+            insn,
+            "callee-saved registers",
+            reg + " is written before it is saved",
+          ),
+        };
       }
     }
   }
-  return false;
+
+  if (insn.opClass === "ret" && next.stack.length !== 0) {
+    return {
+      ok: false,
+      violation: violation(
+        "stack-imbalance",
+        insn,
+        "stack balance at return",
+        String(next.stack.length) + " saved register(s) are still on the stack at this return",
+      ),
+    };
+  }
+
+  return { ok: true, state: next };
+}
+
+type Bounds = { branch: number; fallthrough: number };
+
+/** The input-length facts each edge out of a conditional branch establishes. */
+function edgeBounds(insns: readonly DecodedInsn[], index: number, nonNegative: Set<string>): Bounds {
+  const bounds: Bounds = { branch: 0, fallthrough: 0 };
+  const branch = insns[index] as DecodedInsn;
+  const cc = branch.condition;
+  if (cc === null) {
+    return bounds;
+  }
+  const guardIndex = guardBefore(insns, index);
+  if (guardIndex < 0) {
+    return bounds;
+  }
+  const guard = insns[guardIndex] as DecodedInsn;
+  const dst = regOf(guard, "dst");
+  const src = regOf(guard, "src");
+
+  if (guard.opName === "cmp" && guard.memAccess.length === 0 && guard.immediate !== null && dst === "rsi") {
+    const imm = guard.immediate;
+    if (cc === "ae" || cc === "nb" || cc === "nc") {
+      bounds.branch = imm;
+    } else if (cc === "b" || cc === "c" || cc === "nae") {
+      bounds.fallthrough = imm;
+    } else if (cc === "a") {
+      bounds.branch = imm + 1;
+    } else if (cc === "be" || cc === "na") {
+      bounds.fallthrough = imm + 1;
+    } else if (cc === "e") {
+      bounds.branch = imm;
+      bounds.fallthrough = imm;
+    }
+    return bounds;
+  }
+
+  if (guard.opName === "test" && guard.immediate === null && dst === "rsi" && src === "rsi") {
+    // test rsi, rsi sets the zero flag; the side that is not taken on zero has len >= 1.
+    if (cc === "e" || cc === "z") {
+      bounds.fallthrough = 1;
+    } else if (cc === "ne" || cc === "nz") {
+      bounds.branch = 1;
+    }
+    return bounds;
+  }
+
+  // `cmp counter, rsi` with a non-negative counter: the below side implies len > 0.
+  if (guard.opName === "cmp" && guard.immediate === null && src === "rsi" && dst !== null && nonNegative.has(dst)) {
+    if (cc === "b" || cc === "c" || cc === "nae" || cc === "l" || cc === "nge") {
+      bounds.branch = 1;
+    } else if (cc === "ae" || cc === "nb" || cc === "nc" || cc === "ge" || cc === "nl") {
+      bounds.fallthrough = 1;
+    }
+  }
+  return bounds;
+}
+
+function analyzeFlow(
+  insns: readonly DecodedInsn[],
+  indexOf: Map<number, number>,
+  nonNegative: Set<string>,
+  profile: LeafProfile,
+): FlowResult {
+  const states: (FlowState | null)[] = [];
+  for (let i = 0; i < insns.length; i++) {
+    states.push(null);
+  }
+  if (insns.length === 0) {
+    return { ok: true, states };
+  }
+
+  const initial: FlowState = { rdiOriginal: true, rsiOriginal: true, minLen: 0, stack: [] };
+  states[0] = initial;
+  const work: number[] = [0];
+
+  const pushState = (index: number, next: FlowState): Violation | null => {
+    if (index < 0 || index >= insns.length) {
+      return null;
+    }
+    const existing: FlowState | null = states[index] ?? null;
+    if (existing === null) {
+      states[index] = next;
+      work.push(index);
+      return null;
+    }
+    const merged = mergeState(existing, next);
+    if (merged === null) {
+      return violation(
+        "stack-imbalance",
+        insns[index] as DecodedInsn,
+        "stack discipline",
+        "two paths reach this instruction with different saved-register stacks",
+      );
+    }
+    if (
+      merged.rdiOriginal !== existing.rdiOriginal ||
+      merged.rsiOriginal !== existing.rsiOriginal ||
+      merged.minLen !== existing.minLen
+    ) {
+      states[index] = merged;
+      work.push(index);
+    }
+    return null;
+  };
+
+  let steps = 0;
+  const limit = insns.length * 64 + 64;
+  while (work.length > 0) {
+    steps += 1;
+    if (steps > limit) {
+      return {
+        ok: false,
+        violation: violation(
+          "non-monotone-back-edge",
+          insns[0] as DecodedInsn,
+          "control flow",
+          "control-flow analysis did not converge, which means a loop changes its stack or input facts on every iteration",
+        ),
+      };
+    }
+    const index = work.pop() as number;
+    const state: FlowState | null = states[index] ?? null;
+    if (state === null) {
+      continue;
+    }
+    const insn = insns[index] as DecodedInsn;
+    const applied = applyInsn(state, insn, profile);
+    if (applied.ok === false) {
+      return { ok: false, violation: applied.violation };
+    }
+    const out = applied.state;
+
+    if (insn.opClass === "ret") {
+      continue;
+    }
+
+    if (insn.branchKind === "jcc") {
+      const bounds = edgeBounds(insns, index, nonNegative);
+      const fall = copyState(out);
+      if (bounds.fallthrough > fall.minLen) {
+        fall.minLen = bounds.fallthrough;
+      }
+      const target = copyState(out);
+      if (bounds.branch > target.minLen) {
+        target.minLen = bounds.branch;
+      }
+      if (!insn.terminates) {
+        const problem = pushState(index + 1, fall);
+        if (problem !== null) {
+          return { ok: false, violation: problem };
+        }
+      }
+      if (insn.branchTarget !== null) {
+        const targetIndex = indexOf.get(insn.branchTarget);
+        if (targetIndex !== undefined) {
+          const problem = pushState(targetIndex, target);
+          if (problem !== null) {
+            return { ok: false, violation: problem };
+          }
+        }
+      }
+      continue;
+    }
+
+    if (insn.opClass === "jmp") {
+      if (insn.branchTarget !== null) {
+        const targetIndex = indexOf.get(insn.branchTarget);
+        if (targetIndex !== undefined) {
+          const problem = pushState(targetIndex, out);
+          if (problem !== null) {
+            return { ok: false, violation: problem };
+          }
+        }
+      }
+      continue;
+    }
+
+    if (!insn.terminates) {
+      const problem = pushState(index + 1, out);
+      if (problem !== null) {
+        return { ok: false, violation: problem };
+      }
+    }
+  }
+
+  return { ok: true, states };
 }
 
 function memoryProblem(
   insn: DecodedInsn,
   index: number,
+  state: FlowState | null,
   loops: readonly LoopProof[],
+  headerMinLen: Map<number, number>,
   profile: LeafProfile,
 ): string | null {
+  if (state === null) {
+    return null;
+  }
   for (const access of insn.memAccess) {
     if (access.ripRelative) {
       return "RIP-relative addressing is not part of the v1 leaf contract";
@@ -358,27 +726,42 @@ function memoryProblem(
       if (access.kind !== "read") {
         return "the input buffer is read-only";
       }
+      if (!state.rdiOriginal) {
+        return "this read follows a write to rdi, so it is not a read of the input buffer";
+      }
       if (access.index === null) {
-        return null;
+        if (access.disp < 0) {
+          return "a negative displacement reads below the input buffer";
+        }
+        const needed = access.disp + access.width;
+        if (state.minLen < needed) {
+          return "this read needs len >= " + String(needed) + ", and no guard on this path proves it";
+        }
+        continue;
+      }
+      if (access.scale !== 1 || access.disp !== 0 || access.width !== 1) {
+        return "an indexed input read must be one byte at [rdi + counter]";
       }
       const indexReg = normalizeReg(access.index);
       let proven = false;
       for (const loop of loops) {
-        if (loop.progressReg !== indexReg || access.scale !== 1 || access.disp !== 0) {
+        if (loop.progressReg !== indexReg || !loop.boundedByLength) {
           continue;
         }
         if (index < loop.headerIndex || index > loop.backIndex) {
           continue;
         }
-        // Bottom-tested: the counter is unchanged from the header until its update,
-        // and the previous iteration proved counter < len. Top-tested: the access must
-        // follow the guard that proved it.
-        if (loop.bottomTested ? index < loop.updateIndex : index >= loop.guardIndex) {
-          proven = true;
+        if (loop.bottomTested ? index >= loop.updateIndex : index < loop.guardIndex) {
+          continue;
         }
+        const headerLen = headerMinLen.get(loop.headerIndex) ?? 0;
+        if (headerLen < 1) {
+          continue;
+        }
+        proven = true;
       }
       if (!proven) {
-        return `indexed input access through ${indexReg} has no proven bound in this loop`;
+        return "indexed input access through " + indexReg + " has no proven bound against the input length";
       }
       continue;
     }
@@ -387,8 +770,8 @@ function memoryProblem(
       if (access.disp > 0) {
         return "stack access above rsp is outside the leaf's frame";
       }
-      if (access.kind === "write" && access.disp >= 0) {
-        return "stack writes must target the leaf's own frame below rsp";
+      if (access.kind !== "read" && access.disp >= 0) {
+        return "a write or read-modify-write at [rsp] would change the return address";
       }
       continue;
     }
@@ -396,7 +779,7 @@ function memoryProblem(
     if (access.base === profile.inputLengthReg) {
       return "the input length is a value, not an address";
     }
-    return `memory access through ${access.base} is not supported in v1 leaves`;
+    return "memory access through " + access.base + " is not supported in v1 leaves";
   }
   return null;
 }
@@ -414,7 +797,7 @@ export function verifyStructure(
       "capacity-overflow",
       null,
       "leaf size",
-      `leaf is ${byteLength} bytes; the v1 maximum is ${profile.maxLeafBytes}`,
+      "leaf is " + String(byteLength) + " bytes; the v1 maximum is " + String(profile.maxLeafBytes),
     );
   }
 
@@ -423,9 +806,8 @@ export function verifyStructure(
     indexOf.set((insns[i] as DecodedInsn).offset, i);
   }
 
-  // Pass 1: every branch target, and the proof for every loop.
-  const loops: LoopProof[] = [];
   let branches = 0;
+  const loops: LoopProof[] = [];
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
     if (insn.branchTarget === null) {
@@ -438,7 +820,7 @@ export function verifyStructure(
         "edge-out-of-range",
         insn,
         "branch target inside the leaf",
-        `branch target ${target} is outside the leaf's ${byteLength} bytes`,
+        "branch target " + String(target) + " is outside the leaf's " + String(byteLength) + " bytes",
       );
     }
     if (!indexOf.has(target)) {
@@ -446,7 +828,7 @@ export function verifyStructure(
         "entry-into-interior",
         insn,
         "branch target on an instruction boundary",
-        `branch target ${target} is not an instruction start`,
+        "branch target " + String(target) + " is not an instruction start",
       );
     }
     if (target <= insn.offset) {
@@ -458,83 +840,44 @@ export function verifyStructure(
     }
   }
 
-  // Pass 2: memory, registers, stack.
-  let stackDelta = 0;
-  let maxStack = 0;
-  const pushed = new Map<string, number>();
-  const popped = new Map<string, number>();
-  const calleeSavedUsed = new Set<string>();
-  const poppedAt = new Map<string, number>();
-
-  for (let i = 0; i < insns.length; i++) {
-    const insn = insns[i] as DecodedInsn;
-
-    if (insn.memAccess.length > 0) {
-      const problem = memoryProblem(insn, i, loops, profile);
-      if (problem !== null) {
-        return violation("illegal-memory-access", insn, "memory access", problem);
-      }
-    }
-
-    for (const reg of insn.writesRegs) {
-      const normalized = normalizeReg(reg);
-      if (normalized === profile.stackReg && insn.opClass !== "push" && insn.opClass !== "pop") {
-        return violation(
-          "stack-imbalance",
-          insn,
-          "stack pointer",
-          "rsp may only change through push and pop in a v1 leaf",
-        );
-      }
-      if (isCalleeSaved(normalized, profile)) {
-        calleeSavedUsed.add(normalized);
-        if (poppedAt.has(normalized)) {
-          return violation(
-            "stack-imbalance",
-            insn,
-            "callee-saved registers",
-            `${normalized} is written after it was restored`,
-          );
-        }
-      }
-    }
-
-    if (insn.opClass === "push") {
-      const reg = normalizeReg(insn.readsRegs[0] as string);
-      pushed.set(reg, (pushed.get(reg) ?? 0) + 1);
-      stackDelta -= 8;
-      if (-stackDelta > maxStack) {
-        maxStack = -stackDelta;
-      }
-    }
-    if (insn.opClass === "pop") {
-      const reg = normalizeReg(insn.writesRegs[0] as string);
-      popped.set(reg, (popped.get(reg) ?? 0) + 1);
-      poppedAt.set(reg, i);
-      stackDelta += 8;
-    }
-
-    if (insn.opClass === "ret" && stackDelta !== 0) {
-      return violation(
-        "stack-imbalance",
-        insn,
-        "stack balance at return",
-        `rsp is ${-stackDelta} bytes off its entry value at this return`,
-      );
+  const nonNegative = new Set<string>();
+  for (const loop of loops) {
+    if (loop.boundedByLength && loop.increasing) {
+      nonNegative.add(loop.progressReg);
     }
   }
 
-  for (const reg of calleeSavedUsed) {
-    const pushCount = pushed.get(reg) ?? 0;
-    const popCount = popped.get(reg) ?? 0;
-    if (pushCount !== popCount) {
-      const lastInsn = insns[insns.length - 1] as DecodedInsn;
-      return violation(
-        "stack-imbalance",
-        lastInsn,
-        "callee-saved registers",
-        `${reg} is written but not saved and restored (${pushCount} push, ${popCount} pop)`,
-      );
+  const flow = analyzeFlow(insns, indexOf, nonNegative, profile);
+  if (flow.ok === false) {
+    return flow.violation;
+  }
+  const states = flow.states;
+
+  const headerMinLen = new Map<number, number>();
+  for (const loop of loops) {
+    const state: FlowState | null = states[loop.headerIndex] ?? null;
+    headerMinLen.set(loop.headerIndex, state === null ? 0 : state.minLen);
+  }
+
+  let maxStack = 0;
+  const calleeSavedUsed = new Set<string>();
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    const state: FlowState | null = states[i] ?? null;
+    if (state !== null && state.stack.length > maxStack) {
+      maxStack = state.stack.length;
+    }
+    for (const written of insn.writesRegs) {
+      const reg = normalizeReg(written);
+      if (isCalleeSaved(reg, profile)) {
+        calleeSavedUsed.add(reg);
+      }
+    }
+    if (insn.memAccess.length > 0) {
+      const problem = memoryProblem(insn, i, state, loops, headerMinLen, profile);
+      if (problem !== null) {
+        return violation("illegal-memory-access", insn, "memory access", problem);
+      }
     }
   }
 
@@ -552,7 +895,7 @@ export function verifyStructure(
     bytes: byteLength,
     instructions: insns.length,
     loops: loops.length,
-    stackBytes: maxStack,
+    stackBytes: maxStack * 8,
     calleeSavedUsed: Array.from(calleeSavedUsed).sort(),
     branches,
   };
