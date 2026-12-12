@@ -1,5 +1,0 @@
-pub fn main(world: World) -> Void raises {
-    if std.codec.crc32("The quick brown fox jumps over the lazy dog") == 1095738169_u32 {
-        check world.out.write("crc ok\n")
-    }
-}

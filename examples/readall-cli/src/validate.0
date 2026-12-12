@@ -1,7 +1,0 @@
-fn validate_config(body: Span<u8>) -> usize raises [EmptyInput] {
-    let len: usize = std.mem.len(body)
-    if len == 0 {
-        raise EmptyInput
-    }
-    return len
-}

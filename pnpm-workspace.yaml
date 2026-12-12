@@ -1,8 +1,4 @@
-packages:
-  - docs
-  - evals
-  - extensions/vscode
+# scriptc installs the compiler binaries for the current platform in its install
+# script, so pnpm must be allowed to run it.
 allowBuilds:
-  '@mongodb-js/zstd': true
-  node-liblzma: false
-  sharp: true
+  scriptc: true
