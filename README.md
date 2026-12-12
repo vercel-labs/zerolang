@@ -79,20 +79,6 @@ the single write shape above.
   artifacts contain no generated code, so nothing in this repository may assemble, synthesize, or
   rewrite the bytes of a program.
 
-## Install
-
-The install script places the evaluator in a directory of its own without root, then prints the
-command to add it to `PATH`:
-
-```sh
-curl -fsSL https://zerolang.ai/install.sh | sh
-```
-
-| Variable           | Default           | Effect                                       |
-| ------------------ | ----------------- | -------------------------------------------- |
-| `ZEROLANG_VERSION` | `0.10.0`          | Version to install                           |
-| `ZEROLANG_PREFIX`  | `$HOME/.zerolang` | Install directory; the command lands in `bin` |
-
 ## Build from source
 
 Requirements: Node.js 24 or newer, `pnpm`, and `clang` plus `lld` (the `scriptc` build links with
