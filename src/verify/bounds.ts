@@ -51,12 +51,59 @@ type LoopProof = {
 
 type LoopResult = { ok: true; proof: LoopProof } | { ok: false; reason: string };
 
+type FlagFact = {
+  kind: "lenCmp" | "lenTest" | "counterCmp" | "other";
+  imm: number;
+  reg: string | null;
+};
+
 type FlowState = {
   rdiOriginal: boolean;
   rsiOriginal: boolean;
   minLen: number;
   stack: string[];
+  flags: FlagFact | null;
 };
+
+/** Instructions that write the arithmetic flags, which invalidates an earlier guard. */
+function writesFlags(insn: DecodedInsn): boolean {
+  if (insn.opName === "cmp" || insn.opName === "test") {
+    return true;
+  }
+  return (
+    insn.opClass === "alu" ||
+    insn.opClass === "incdec" ||
+    insn.opClass === "shift" ||
+    insn.opClass === "imul" ||
+    insn.opClass === "unary"
+  );
+}
+
+function sameFlags(a: FlagFact | null, b: FlagFact | null): boolean {
+  if (a === null || b === null) {
+    return a === b;
+  }
+  return a.kind === b.kind && a.imm === b.imm && a.reg === b.reg;
+}
+
+/** The facts the flags establish at a branch, if the flags still describe a guard. */
+function flagFactOf(insn: DecodedInsn): FlagFact | null {
+  const dst = regOf(insn, "dst");
+  const src = regOf(insn, "src");
+  if (insn.opName === "cmp" && insn.memAccess.length === 0) {
+    if (dst === "rsi" && insn.immediate !== null) {
+      return { kind: "lenCmp", imm: insn.immediate, reg: null };
+    }
+    if (src === "rsi" && dst !== null && insn.immediate === null) {
+      return { kind: "counterCmp", imm: 0, reg: dst };
+    }
+    return { kind: "other", imm: 0, reg: null };
+  }
+  if (insn.opName === "test" && insn.immediate === null && dst === "rsi" && src === "rsi") {
+    return { kind: "lenTest", imm: 0, reg: null };
+  }
+  return { kind: "other", imm: 0, reg: null };
+}
 
 type FlowResult = { ok: true; states: (FlowState | null)[] } | { ok: false; violation: Violation };
 
@@ -218,6 +265,20 @@ function hasZeroLengthGuardBefore(
   return false;
 }
 
+/** How many instructions in the loop body write `reg`. */
+function writesInRegion(insns: readonly DecodedInsn[], from: number, to: number, reg: string): number {
+  let count = 0;
+  for (let i = from; i <= to; i++) {
+    const insn = insns[i] as DecodedInsn;
+    for (const written of insn.writesRegs) {
+      if (normalizeReg(written) === reg) {
+        count += 1;
+      }
+    }
+  }
+  return count;
+}
+
 /** True when a path from the header reaches the back edge without the update. */
 function bypasses(
   insns: readonly DecodedInsn[],
@@ -305,6 +366,10 @@ function proveLoop(
   for (const reg of candidates) {
     const update = updates.get(reg) as { index: number; increasing: boolean };
     if (bypasses(insns, indexOf, headerIndex, update.index, backIndex)) {
+      continue;
+    }
+    // A reset, reload, or any other write to the counter in the body voids progress.
+    if (writesInRegion(insns, headerIndex, backIndex, reg) !== 1) {
       continue;
     }
 
@@ -413,6 +478,7 @@ function copyState(state: FlowState): FlowState {
     rsiOriginal: state.rsiOriginal,
     minLen: state.minLen,
     stack: state.stack.slice(),
+    flags: state.flags,
   };
 }
 
@@ -438,6 +504,7 @@ function mergeState(a: FlowState, b: FlowState): FlowState | null {
     rsiOriginal: a.rsiOriginal && b.rsiOriginal,
     minLen: a.minLen < b.minLen ? a.minLen : b.minLen,
     stack: a.stack.slice(),
+    flags: sameFlags(a.flags, b.flags) ? a.flags : null,
   };
 }
 
@@ -501,6 +568,12 @@ function applyInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile): T
     }
   }
 
+  if (insn.opName === "cmp" || insn.opName === "test") {
+    next.flags = flagFactOf(insn);
+  } else if (writesFlags(insn)) {
+    next.flags = null;
+  }
+
   if (insn.opClass === "ret" && next.stack.length !== 0) {
     return {
       ok: false,
@@ -518,24 +591,23 @@ function applyInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile): T
 
 type Bounds = { branch: number; fallthrough: number };
 
-/** The input-length facts each edge out of a conditional branch establishes. */
-function edgeBounds(insns: readonly DecodedInsn[], index: number, nonNegative: Set<string>): Bounds {
+/**
+ * The input-length facts each edge out of a conditional branch establishes. The facts
+ * come from the flags the branch actually reads, carried along the control-flow graph,
+ * so a clobbered comparison or a guard the path skipped establishes nothing.
+ */
+function edgeBounds(
+  flags: FlagFact | null,
+  cc: string | null,
+  nonNegative: Set<string>,
+): Bounds {
   const bounds: Bounds = { branch: 0, fallthrough: 0 };
-  const branch = insns[index] as DecodedInsn;
-  const cc = branch.condition;
-  if (cc === null) {
+  if (flags === null || cc === null) {
     return bounds;
   }
-  const guardIndex = guardBefore(insns, index);
-  if (guardIndex < 0) {
-    return bounds;
-  }
-  const guard = insns[guardIndex] as DecodedInsn;
-  const dst = regOf(guard, "dst");
-  const src = regOf(guard, "src");
 
-  if (guard.opName === "cmp" && guard.memAccess.length === 0 && guard.immediate !== null && dst === "rsi") {
-    const imm = guard.immediate;
+  if (flags.kind === "lenCmp") {
+    const imm = flags.imm;
     if (cc === "ae" || cc === "nb" || cc === "nc") {
       bounds.branch = imm;
     } else if (cc === "b" || cc === "c" || cc === "nae") {
@@ -551,8 +623,8 @@ function edgeBounds(insns: readonly DecodedInsn[], index: number, nonNegative: S
     return bounds;
   }
 
-  if (guard.opName === "test" && guard.immediate === null && dst === "rsi" && src === "rsi") {
-    // test rsi, rsi sets the zero flag; the side that is not taken on zero has len >= 1.
+  if (flags.kind === "lenTest") {
+    // test rsi, rsi sets the zero flag; the side not taken on zero has len >= 1.
     if (cc === "e" || cc === "z") {
       bounds.fallthrough = 1;
     } else if (cc === "ne" || cc === "nz") {
@@ -562,7 +634,7 @@ function edgeBounds(insns: readonly DecodedInsn[], index: number, nonNegative: S
   }
 
   // `cmp counter, rsi` with a non-negative counter: the below side implies len > 0.
-  if (guard.opName === "cmp" && guard.immediate === null && src === "rsi" && dst !== null && nonNegative.has(dst)) {
+  if (flags.kind === "counterCmp" && flags.reg !== null && nonNegative.has(flags.reg)) {
     if (cc === "b" || cc === "c" || cc === "nae" || cc === "l" || cc === "nge") {
       bounds.branch = 1;
     } else if (cc === "ae" || cc === "nb" || cc === "nc" || cc === "ge" || cc === "nl") {
@@ -586,7 +658,13 @@ function analyzeFlow(
     return { ok: true, states };
   }
 
-  const initial: FlowState = { rdiOriginal: true, rsiOriginal: true, minLen: 0, stack: [] };
+  const initial: FlowState = {
+    rdiOriginal: true,
+    rsiOriginal: true,
+    minLen: 0,
+    stack: [],
+    flags: null,
+  };
   states[0] = initial;
   const work: number[] = [0];
 
@@ -612,7 +690,8 @@ function analyzeFlow(
     if (
       merged.rdiOriginal !== existing.rdiOriginal ||
       merged.rsiOriginal !== existing.rsiOriginal ||
-      merged.minLen !== existing.minLen
+      merged.minLen !== existing.minLen ||
+      sameFlags(merged.flags, existing.flags) === false
     ) {
       states[index] = merged;
       work.push(index);
@@ -652,7 +731,7 @@ function analyzeFlow(
     }
 
     if (insn.branchKind === "jcc") {
-      const bounds = edgeBounds(insns, index, nonNegative);
+      const bounds = edgeBounds(out.flags, insn.condition, nonNegative);
       const fall = copyState(out);
       if (bounds.fallthrough > fall.minLen) {
         fall.minLen = bounds.fallthrough;
@@ -852,6 +931,17 @@ export function verifyStructure(
     return flow.violation;
   }
   const states = flow.states;
+
+  for (let i = 0; i < insns.length; i++) {
+    if (states[i] === null) {
+      return violation(
+        "unreachable-instruction",
+        insns[i] as DecodedInsn,
+        "reachability",
+        "this instruction cannot be reached from the entry, so its access is neither verified nor needed",
+      );
+    }
+  }
 
   const headerMinLen = new Map<number, number>();
   for (const loop of loops) {

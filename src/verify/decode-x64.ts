@@ -858,6 +858,14 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
   }
 
   if (op === 0xc3) {
+    if (pfx.op16) {
+      return failure(
+        "opcode-not-allowed",
+        offset,
+        bytes,
+        "a 16-bit ret (retw) is not part of the v1 leaf contract",
+      );
+    }
     return readableInsn(offset, cur, "ret", { terminates: true });
   }
 

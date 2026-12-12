@@ -254,12 +254,12 @@ Rules, all mandatory:
   - A loop that cannot be shown to have a checked counter and an exit is rejected as `non-monotone-back-edge`.
 - Memory access has exactly two shapes.
   - **The input buffer, read-only, through the original pointer.** A read is accepted only when, on every path that reaches it, `rdi` still holds the entry pointer. Writing `rdi` and then reading through it is `illegal-memory-access`.
-  - **Direct reads** `[rdi + disp]` need a dominating guard that proves `len >= disp + width`, such as `cmp rsi, width; jb out` or `test rsi, rsi; jz out` for one byte. A displacement, a width, or a missing guard that the proof cannot cover is rejected.
-  - **Indexed reads** are one byte at `[rdi + counter]`, with scale 1 and no displacement, inside a loop whose guard compares that counter against the input length, whose counter is initialized to zero and increases by one or more per iteration, and whose header is reached only when `len > 0`. A scan bounded by a constant instead of the input length is rejected.
+  - **Direct reads** `[rdi + disp]` need a dominating guard that proves `len >= disp + width`, such as `cmp rsi, width; jb out` or `test rsi, rsi; jz out` for one byte. The guard's flag facts travel along the control-flow graph: the comparison must be the last instruction to write the flags on every path that reaches the branch, so an `add`, `sub`, `and`, `or`, `xor`, `inc`, `dec`, shift, `imul`, `neg`, or other flag writer between the compare and the branch establishes nothing, and a path that jumps over the comparison establishes nothing. A displacement, a width, or a missing guard that the proof cannot cover is rejected.
+  - **Indexed reads** are one byte at `[rdi + counter]`, with scale 1 and no displacement, inside a loop whose guard compares that counter against the input length, whose counter is initialized to zero and increases by one or more per iteration, and whose header is reached only when `len > 0`. The counted update must be the only write to the counter anywhere in the loop body; a reset, a reload, or any other write to it voids the proof. A scan bounded by a constant instead of the input length is rejected.
   - **The leaf's own stack frame.** Reads at non-positive displacements from `rsp`; writes and read-modify-write operations below `rsp`. A write or read-modify-write at `[rsp]` would change the return address and is rejected.
   - Anything else is `illegal-memory-access`, including RIP-relative or absolute addressing, another base register, and a write through the input pointer.
-- `rsp` may change only through `push` and `pop`, both of which move 8 bytes; a 16-bit prefixed `push` or `pop` is rejected rather than modelled. Saved-register balance is computed per path over the control-flow graph: a path that skips a `pop`, or that reaches a join with a different saved-register stack, is rejected as `stack-imbalance`. Every `ret` must see an empty stack, a `pop` must restore the register its matching `push` saved, and a callee-saved register may be written only while it is saved on that path.
-- A leaf is at most 128 bytes. The last instruction must terminate: falling out of the leaf into `0xCC` padding is `edge-into-trap`.
+- `rsp` may change only through `push` and `pop`, both of which move 8 bytes; a 16-bit prefixed `push`, `pop`, or `ret` is rejected rather than modelled. Saved-register balance is computed per path over the control-flow graph: a path that skips a `pop`, or that reaches a join with a different saved-register stack, is rejected as `stack-imbalance`. Every `ret` must see an empty stack, a `pop` must restore the register its matching `push` saved, and a callee-saved register may be written only while it is saved on that path.
+- A leaf is at most 128 bytes. The last instruction must terminate: falling out of the leaf into `0xCC` padding is `edge-into-trap`. Every instruction must be reachable from the entry: an unreachable instruction is refused as `unreachable-instruction`, because an access that the proof never sees is still an access.
 - Any fact the verifier cannot prove is a rejection, not a warning.
 
 
@@ -310,7 +310,7 @@ apply:
 `stale-base`, `range-unknown`, `expected-mismatch`, `capacity-overflow`,
 `envelope-mismatch`, `outside-span-changed`, `undecodable`, `decoder-disagreement`,
 `opcode-not-allowed`, `overlapping-instruction`, `edge-out-of-range`,
-`edge-into-trap`, `entry-into-interior`, `missing-bound-guard`,
+`edge-into-trap`, `entry-into-interior`, `unreachable-instruction`, `missing-bound-guard`,
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
 `hidden-vector-mismatch`, `guest-fault`, `limit-exceeded`.
 

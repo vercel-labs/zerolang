@@ -136,6 +136,10 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a pop skipped on one path to the return", hex: "53 31 c0 eb 01 5b c3", code: "stack-imbalance", offset: 6 },
   { name: "a saturating or as loop progress", hex: "31 c0 83 c8 01 48 39 c6 72 f8 c3", code: "non-monotone-back-edge", offset: 8 },
   { name: "a 16-bit push", hex: "66 53 31 c0 66 5b c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a guard whose flags were clobbered before the branch", hex: "48 83 fe 08 31 c0 73 03 31 c0 c3 0f b6 47 07 c3", code: "illegal-memory-access", offset: 11 },
+  { name: "a guard the path jumps past", hex: "eb 06 48 83 fe 08 73 07 31 c0 c3 0f b6 47 07 c3", code: "unreachable-instruction", offset: 2 },
+  { name: "a counter reset inside the loop", hex: "31 c0 48 85 f6 74 13 31 d2 48 39 f2 73 0b 0f b6 0c 17 48 ff c2 31 d2 eb f0 c3 c3", code: "non-monotone-back-edge", offset: 23 },
+  { name: "a 16-bit ret", hex: "66 c3", code: "opcode-not-allowed", offset: 0 },
 ];
 
 for (const fixture of NEGATIVE) {
@@ -164,6 +168,13 @@ test("an input read guarded by a length comparison verifies", () => {
   const { status, report } = verify("48 83 fe 04 72 02 8b 07 c3");
   assert.equal(status, 0);
   assert.equal(report.facts?.instructions, 4);
+});
+
+test("a length comparison whose flags reach the branch verifies", () => {
+  // cmp rsi,8; jb ret; movzx eax,[rdi+7]; ret
+  const { status, report } = verify("48 83 fe 08 72 04 0f b6 47 07 c3");
+  assert.equal(status, 0);
+  assert.equal(report.facts?.branches, 1);
 });
 
 test("a length-guarded loop that reads one byte per counter verifies", () => {
