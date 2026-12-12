@@ -52,7 +52,7 @@ type LoopProof = {
 type LoopResult = { ok: true; proof: LoopProof } | { ok: false; reason: string };
 
 type FlagFact = {
-  kind: "lenCmp" | "lenTest" | "counterCmp" | "other";
+  kind: "lenCmp" | "lenTest" | "counterCmp" | "lenVsCounter" | "other";
   imm: number;
   reg: string | null;
 };
@@ -94,8 +94,14 @@ function flagFactOf(insn: DecodedInsn): FlagFact | null {
     if (dst === "rsi" && insn.immediate !== null) {
       return { kind: "lenCmp", imm: insn.immediate, reg: null };
     }
+    if (dst !== null && dst !== "rsi" && insn.immediate !== null) {
+      return { kind: "counterCmp", imm: insn.immediate, reg: dst };
+    }
     if (src === "rsi" && dst !== null && insn.immediate === null) {
       return { kind: "counterCmp", imm: 0, reg: dst };
+    }
+    if (dst === "rsi" && src !== null && insn.immediate === null) {
+      return { kind: "lenVsCounter", imm: 0, reg: src };
     }
     return { kind: "other", imm: 0, reg: null };
   }
@@ -379,6 +385,12 @@ function proveLoop(
     if (bottomTested) {
       guardIndex = guardBefore(insns, backIndex);
       if (guardIndex < 0) {
+        continue;
+      }
+      const backGuard = insns[guardIndex] as DecodedInsn;
+      const comparesCounter =
+        regOf(backGuard, "dst") === reg || regOf(backGuard, "src") === reg;
+      if (!comparesCounter) {
         continue;
       }
       if (update.index > guardIndex) {
@@ -939,6 +951,25 @@ export function verifyStructure(
         insns[i] as DecodedInsn,
         "reachability",
         "this instruction cannot be reached from the entry, so its access is neither verified nor needed",
+      );
+    }
+  }
+
+  for (const loop of loops) {
+    if (!loop.bottomTested) {
+      continue;
+    }
+    const backState: FlowState | null = states[loop.backIndex] ?? null;
+    const flags = backState === null ? null : backState.flags;
+    const describesCounter =
+      flags !== null &&
+      ((flags.kind === "counterCmp" || flags.kind === "lenVsCounter") && flags.reg === loop.progressReg);
+    if (!describesCounter) {
+      return violation(
+        "non-monotone-back-edge",
+        insns[loop.backIndex] as DecodedInsn,
+        "bounded loop",
+        "the comparison that reaches this back edge does not compare the counter that the loop advances, so the branch cannot be shown to depend on progress",
       );
     }
   }
