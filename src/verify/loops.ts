@@ -1,0 +1,191 @@
+/**
+ * Loop termination certification.
+ *
+ * A loop is accepted only when all five conditions hold for some induction register:
+ * exactly one write to it in the body, an update that dominates the back edge, a
+ * nonzero constant step, no wrap or underflow at the update, and a bounded ranking
+ * measure on the back edge. The last condition is visible in the domain: an unguarded
+ * counter grows past WIDEN_CAP and becomes `top`, so the proof cannot be made.
+ */
+import type { DecodedInsn } from "./decode-x64.ts";
+import { dominates, type Cfg, type Violation } from "./cfg.ts";
+import { MAX_TRACKED, WIDEN_CAP, isInt, regIndex, type FlowState, type RegVal } from "./domain.ts";
+import { applyInsn, negateCondition, refineOnBranch } from "./transfer.ts";
+import type { LeafProfile } from "./isa-profile.ts";
+
+export type LoopVerdict = { ok: true; loops: number } | { ok: false; violation: Violation };
+
+type Step = { delta: number; index: number };
+
+type Refusal = { code: string; offset: number; bytesHex: string; message: string };
+
+function refuse(insn: DecodedInsn, message: string): Refusal {
+  return { code: "non-monotone-back-edge", offset: insn.offset, bytesHex: insn.bytesHex, message };
+}
+
+function stepOf(insn: DecodedInsn, state: FlowState, reg: string): Step | null {
+  const value = state.regs[regIndex(reg)] as RegVal;
+  const isWide = insn.opWidth === 64 || (insn.opWidth === 32 && isInt(value) && value.hi <= 0x7fffffff);
+  if (!isWide) {
+    return null;
+  }
+  const imm = insn.immediate;
+  if (insn.opName === "inc") {
+    return { delta: 1, index: 0 };
+  }
+  if (insn.opName === "dec") {
+    return { delta: -1, index: 0 };
+  }
+  if (insn.opName === "add" && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
+    return { delta: imm, index: 0 };
+  }
+  if (insn.opName === "sub" && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
+    return { delta: -imm, index: 0 };
+  }
+  if (insn.opName === "lea" && insn.memAccess.length > 0) {
+    const access = insn.memAccess[0] as { base: string | null; index: string | null; disp: number };
+    if (access.index === null && access.base === reg && access.disp !== 0 && Math.abs(access.disp) <= 4096) {
+      return { delta: access.disp, index: 0 };
+    }
+  }
+  return null;
+}
+
+/** Tries to certify one loop with one candidate induction register. */
+function certifyWith(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  states: readonly FlowState[],
+  profile: LeafProfile,
+  body: readonly number[],
+  back: number,
+  reg: string,
+): Refusal | null {
+  let updateIndex = -1;
+  for (const index of body) {
+    const insn = insns[index] as DecodedInsn;
+    for (const written of insn.writesRegs) {
+      if (written === reg) {
+        updateIndex = index;
+      }
+    }
+  }
+  const updateInsn = insns[updateIndex] as DecodedInsn;
+
+  if (!dominates(cfg, updateIndex, back)) {
+    return refuse(updateInsn, "a path reaches the back edge without the counter update");
+  }
+
+  const step = stepOf(updateInsn, states[updateIndex] as FlowState, reg);
+  if (step === null) {
+    return refuse(updateInsn, "the counter update is not inc, dec, add, sub, or lea with a nonzero constant step");
+  }
+
+  const before = states[updateIndex] as FlowState;
+  const beforeValue = before.regs[regIndex(reg)] as RegVal;
+  if (!isInt(beforeValue)) {
+    return refuse(updateInsn, "the counter has no bounded value at its update, so a wrap cannot be ruled out");
+  }
+  if (step.delta > 0 && beforeValue.hi + step.delta > MAX_TRACKED) {
+    return refuse(updateInsn, "the counter can wrap at its update");
+  }
+  if (step.delta < 0 && beforeValue.lo + step.delta < 0) {
+    return refuse(updateInsn, "the counter can underflow at its update");
+  }
+
+  const backInsn = insns[back] as DecodedInsn;
+  const applied = applyInsn(states[back] as FlowState, backInsn, profile);
+  if (applied.ok === false) {
+    const problem = applied.violation;
+    return { code: problem.code, offset: problem.offset, bytesHex: problem.bytesHex, message: problem.message };
+  }
+  let backState: FlowState | null = applied.state;
+  if (backInsn.opClass === "jcc" && backInsn.condition !== null) {
+    const taken = refineOnBranch(applied.state, backInsn.condition);
+    const fall = refineOnBranch(applied.state, negateCondition(backInsn.condition));
+    backState = taken !== null ? taken : fall;
+  }
+  const backValue = backState === null ? null : (backState.regs[regIndex(reg)] as RegVal);
+  if (backValue === null || !isInt(backValue)) {
+    return refuse(
+      backInsn,
+      "the counter has no bounded value on the back edge, so the branch cannot be shown to depend on progress",
+    );
+  }
+  if (step.delta > 0 && backValue.hi > WIDEN_CAP) {
+    return refuse(backInsn, "the counter is not bounded by a guard on the path to the back edge, so the loop need not terminate");
+  }
+  if (step.delta < 0 && (backValue.lo < 0 || backValue.hi > WIDEN_CAP)) {
+    return refuse(backInsn, "the decreasing counter is not bounded on the back edge, so the loop need not terminate");
+  }
+  return null;
+}
+
+export function certifyLoops(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  states: readonly FlowState[],
+  profile: LeafProfile,
+): LoopVerdict {
+  for (const loop of cfg.loops) {
+    const backInsn = insns[loop.back] as DecodedInsn;
+    const candidates: string[] = [];
+    for (const name of ["rax", "rcx", "rdx", "rbx", "rbp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]) {
+      if (name === profile.stackReg || name === profile.inputPointerReg || name === profile.inputLengthReg) {
+        continue;
+      }
+      let count = 0;
+      for (const index of loop.body) {
+        const insn = insns[index] as DecodedInsn;
+        for (const written of insn.writesRegs) {
+          if (written === name) {
+            count += 1;
+          }
+        }
+      }
+      if (count === 1) {
+        candidates.push(name);
+      }
+    }
+
+    if (candidates.length === 0) {
+      return {
+        ok: false,
+        violation: {
+          ok: false,
+          code: "non-monotone-back-edge",
+          offset: backInsn.offset,
+          bytesHex: backInsn.bytesHex,
+          violatedInvariant: "bounded loop",
+          message: "the loop body has no register written exactly once that could rank the loop",
+        },
+      };
+    }
+
+    let lastRefusal: Refusal | null = null;
+    for (const candidate of candidates) {
+      const refusal = certifyWith(insns, cfg, states, profile, loop.body, loop.back, candidate);
+      if (refusal === null) {
+        lastRefusal = null;
+        break;
+      }
+      lastRefusal = refusal;
+    }
+
+    if (lastRefusal !== null) {
+      return {
+        ok: false,
+        violation: {
+          ok: false,
+          code: lastRefusal.code,
+          offset: lastRefusal.offset,
+          bytesHex: lastRefusal.bytesHex,
+          violatedInvariant: "bounded loop",
+          message: lastRefusal.message,
+        },
+      };
+    }
+  }
+
+  return { ok: true, loops: cfg.loops.length };
+}

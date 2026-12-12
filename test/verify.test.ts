@@ -133,14 +133,21 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "an input read at a displacement past the length", hex: "8a 87 00 10 00 00 c3", code: "illegal-memory-access", offset: 0 },
   { name: "a scan bounded by a constant instead of the input length", hex: "31 c0 31 d2 8a 0c 17 48 ff c2 48 83 fa 10 72 f4 c3", code: "illegal-memory-access", offset: 4 },
   { name: "a read-modify-write at the return address", hex: "48 83 04 24 01 c3", code: "illegal-memory-access", offset: 0 },
-  { name: "a pop skipped on one path to the return", hex: "53 31 c0 eb 01 5b c3", code: "stack-imbalance", offset: 6 },
-  { name: "a saturating or as loop progress", hex: "31 c0 83 c8 01 48 39 c6 72 f8 c3", code: "non-monotone-back-edge", offset: 8 },
+  { name: "a pop skipped on one path to the return", hex: "53 31 c0 eb 01 5b c3", code: "unreachable-instruction", offset: 5 },
+  { name: "a saturating or as loop progress", hex: "31 c0 83 c8 01 48 39 c6 72 f8 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a 16-bit push", hex: "66 53 31 c0 66 5b c3", code: "opcode-not-allowed", offset: 0 },
   { name: "a guard whose flags were clobbered before the branch", hex: "48 83 fe 08 31 c0 73 03 31 c0 c3 0f b6 47 07 c3", code: "illegal-memory-access", offset: 11 },
   { name: "a guard the path jumps past", hex: "eb 06 48 83 fe 08 73 07 31 c0 c3 0f b6 47 07 c3", code: "unreachable-instruction", offset: 2 },
-  { name: "a counter reset inside the loop", hex: "31 c0 48 85 f6 74 13 31 d2 48 39 f2 73 0b 0f b6 0c 17 48 ff c2 31 d2 eb f0 c3 c3", code: "non-monotone-back-edge", offset: 23 },
+  { name: "a counter reset inside the loop", hex: "31 c0 48 85 f6 74 13 31 d2 48 39 f2 73 0b 0f b6 0c 17 48 ff c2 31 d2 eb f0 c3 c3", code: "non-monotone-back-edge", offset: 14 },
   { name: "a 16-bit ret", hex: "66 c3", code: "opcode-not-allowed", offset: 0 },
-  { name: "a loop branching on the input length instead of its counter", hex: "31 c0 48 ff c0 48 83 fe 08 72 f7 c3", code: "non-monotone-back-edge", offset: 9 },
+  { name: "a loop branching on the input length instead of its counter", hex: "31 c0 48 ff c0 48 83 fe 08 72 f7 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a decreasing counter that wraps past zero", hex: "31 c9 48 ff c9 48 83 f9 08 77 f7 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a step that never meets its exit equality", hex: "31 c9 48 83 c1 03 48 83 f9 08 75 f6 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a compared operand changed between the compare and the branch", hex: "48 39 f2 48 c7 c2 0f 27 00 00 72 04 0f b6 47 07 c3", code: "illegal-memory-access", offset: 12 },
+  { name: "a comparison after the input length was overwritten", hex: "48 c7 c6 64 00 00 00 48 83 fe 08 72 04 0f b6 47 07 c3", code: "illegal-memory-access", offset: 13 },
+  { name: "a stack write overlapping the return slot", hex: "48 89 44 24 fc c3", code: "illegal-memory-access", offset: 0 },
+  { name: "a push of the stack pointer", hex: "54 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "an unsaved callee-saved register", hex: "48 c7 c3 01 00 00 00 53 5b c3", code: "stack-imbalance", offset: 9 },
 ];
 
 for (const fixture of NEGATIVE) {
@@ -176,6 +183,13 @@ test("a length comparison whose flags reach the branch verifies", () => {
   const { status, report } = verify("48 83 fe 08 72 04 0f b6 47 07 c3");
   assert.equal(status, 0);
   assert.equal(report.facts?.branches, 1);
+});
+
+test("a loop that exits when its counter reaches the length verifies", () => {
+  // xor edx,edx; test rsi,rsi; jz ret; L: movzx eax,[rdi+rdx]; inc rdx; cmp rdx,rsi; jne L; ret
+  const { status, report } = verify("31 d2 48 85 f6 74 0c 0f b6 04 17 48 ff c2 48 39 f2 75 f4 c3");
+  assert.equal(status, 0);
+  assert.equal(report.facts?.loops, 1);
 });
 
 test("a length-guarded loop that reads one byte per counter verifies", () => {
