@@ -21,7 +21,7 @@ export type RegVal =
 export type StackSlot = { kind: "savedReg"; origReg: string } | { kind: "other" };
 
 export type CmpOperand =
-  | { kind: "reg"; reg: string }
+  | { kind: "reg"; reg: string; sub: string }
   | { kind: "imm"; val: number; signedVal: number };
 
 export type FlagWidth = 8 | 16 | 32 | 64;
@@ -225,7 +225,8 @@ function widenInt(
   newV: { lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null },
 ): RegVal {
   const lo = newV.lo < oldV.lo ? 0 : oldV.lo;
-  const minMinusLen = maxNull(oldV.minMinusLen, newV.minMinusLen);
+  // `val >= L + k` weakens downward: a value that keeps falling must lose the bound.
+  const minMinusLen = minNull(oldV.minMinusLen, newV.minMinusLen);
   // `val <= L + k` grows with k, so the widening keeps the larger k once and drops
   // the relation when it grows again, which is what stops a value that outpaces the
   // length from looking bounded.
@@ -273,7 +274,8 @@ export function widenState(oldState: FlowState, incoming: FlowState): FlowState 
       if (offHi < offLo) {
         offHi = newV.offHi <= WIDEN_CAP ? WIDEN_CAP : newV.offHi;
       }
-      const rel = minNull(oldV.maxOffMinusLen, newV.maxOffMinusLen);
+      // `offset <= L + k` weakens upward, like every upper relation.
+      const rel = maxNull(oldV.maxOffMinusLen, newV.maxOffMinusLen);
       regs.push(ptrVal(offLo, offHi, rel));
     } else {
       regs.push(newV);

@@ -56,6 +56,9 @@ export function normalizeReg(name: string): string {
 }
 
 export function widthOfReg(name: string): RegisterWidth {
+  if (name === "ah" || name === "ch" || name === "dh" || name === "bh") {
+    return 8;
+  }
   for (let i = 0; i < 16; i++) {
     if (name === REG64[i]) return 64;
     if (name === REG32[i]) return 32;

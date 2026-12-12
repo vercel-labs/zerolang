@@ -165,6 +165,16 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "an 8-bit self-xor that leaves the upper bits", hex: "48 c7 c2 00 01 00 00 30 d2 48 85 f6 74 04 0f b6 04 17 c3", code: "illegal-memory-access", offset: 14 },
   { name: "a 16-bit test that would narrow the whole register", hex: "48 c7 c2 00 00 01 00 48 85 f6 74 09 66 85 d2 75 04 0f b6 04 17 c3", code: "illegal-memory-access", offset: 17 },
   { name: "a three-operand imul that ignores its immediate", hex: "b8 02 00 00 00 69 c0 e8 03 00 00 48 85 f6 74 04 0f b6 04 07 c3", code: "illegal-memory-access", offset: 16 },
+  // Red-team round three. A1 to B1 were accepted at 82873f08; the rest guard the
+  // structural width and high-byte rules and were already refused by other bounds.
+  { name: "a decreasing loop that underflows", hex: "48 85 f6 74 08 48 89 f2 48 ff ca eb fb c3", code: "non-monotone-back-edge", offset: 8 },
+  { name: "a decreasing loop that reads on its way down", hex: "48 85 f6 74 0c 48 89 f2 48 ff ca 0f b6 04 17 eb f7 c3", code: "non-monotone-back-edge", offset: 8 },
+  { name: "a decreasing loop guarded by an always-true comparison", hex: "48 85 f6 74 10 48 89 f2 48 ff ca 0f b6 04 17 48 83 fa 00 73 f3 c3", code: "non-monotone-back-edge", offset: 8 },
+  { name: "an imul by minus one", hex: "48 85 f6 74 0e 31 c0 b9 01 00 00 00 6b c1 ff 0f b6 04 07 c3", code: "illegal-memory-access", offset: 15 },
+  { name: "an eight-bit comparison of a large register", hex: "48 85 f6 74 11 b9 00 01 00 00 48 89 ca 80 fa 01 72 00 0f b6 04 17 c3", code: "illegal-memory-access", offset: 18 },
+  { name: "an eight-bit test of a large register", hex: "48 85 f6 74 10 b9 00 01 00 00 48 89 ca 84 d2 74 00 0f b6 04 17 c3", code: "illegal-memory-access", offset: 17 },
+  { name: "a high-byte write followed by a read", hex: "48 85 f6 74 08 b4 01 89 c0 0f b6 04 07 c3", code: "illegal-memory-access", offset: 9 },
+  { name: "a high-byte register read as a whole register", hex: "48 85 f6 74 09 b4 01 0f b6 c4 0f b6 04 07 c3", code: "illegal-memory-access", offset: 10 },
 ];
 
 for (const fixture of NEGATIVE) {

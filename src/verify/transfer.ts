@@ -94,9 +94,9 @@ export function writeReg(state: FlowState, name: string, subReg: string | null, 
   setReg(state, name, topVal());
 }
 
-function operandOf(insn: DecodedInsn, reg: string | null, imm: number | null): CmpOperand | null {
+function operandOf(insn: DecodedInsn, reg: string | null, sub: string | null, imm: number | null): CmpOperand | null {
   if (reg !== null) {
-    return { kind: "reg", reg: normalizeReg(reg) };
+    return { kind: "reg", reg: normalizeReg(reg), sub: sub === null ? "full64" : sub };
   }
   if (imm !== null) {
     return { kind: "imm", val: imm, signedVal: imm };
@@ -106,8 +106,8 @@ function operandOf(insn: DecodedInsn, reg: string | null, imm: number | null): C
 
 function flagFactFor(insn: DecodedInsn): FlagFact | null {
   if (insn.flagEffect === "cmp" && insn.memAccess.length === 0) {
-    const lhs = operandOf(insn, insn.dstReg === null ? null : insn.dstReg, null);
-    const rhs = operandOf(insn, insn.srcReg, insn.immediate);
+    const lhs = operandOf(insn, insn.dstReg, insn.dstSubReg, null);
+    const rhs = operandOf(insn, insn.srcReg, insn.srcSubReg, insn.immediate);
     if (lhs === null || rhs === null) {
       return null;
     }
@@ -127,6 +127,28 @@ function flagFactFor(insn: DecodedInsn): FlagFact | null {
     return { kind: "zeroFlag", width: insn.opWidth, reg: normalizeReg(insn.dstReg) };
   }
   return null;
+}
+
+/** Reads an operand the way its own width says it is read. */
+function readSub(state: FlowState, name: string | null, sub: string | null): RegVal {
+  if (name === null) {
+    return topVal();
+  }
+  const value = getReg(state, name);
+  if (sub === "high8") {
+    // The high byte cannot be extracted from the tracked whole-register value.
+    return topVal();
+  }
+  if (sub === "low8") {
+    return isInt(value) && value.hi <= 255 ? value : intVal(0, 255, null, null);
+  }
+  if (sub === "low16") {
+    return isInt(value) && value.hi <= 65535 ? value : intVal(0, 65535, null, null);
+  }
+  if (sub === "low32") {
+    return isInt(value) && value.hi <= 0xffffffff ? value : intVal(0, 0xffffffff, null, null);
+  }
+  return value;
 }
 
 function memReadValue(width: number): RegVal {
@@ -185,7 +207,7 @@ function shiftAmount(insn: DecodedInsn, count: number | null): number | null {
 
 function operandValue(state: FlowState, insn: DecodedInsn): RegVal {
   if (insn.srcReg !== null) {
-    return getReg(state, insn.srcReg);
+    return readSub(state, insn.srcReg, insn.srcSubReg);
   }
   if (insn.immediateU32 !== null) {
     return intVal(insn.immediateU32, insn.immediateU32, null, null);
@@ -200,7 +222,7 @@ function transferAlu(state: FlowState, insn: DecodedInsn): void {
   if (insn.dstReg === null) {
     return;
   }
-  const dst = getReg(state, insn.dstReg);
+  const dst = readSub(state, insn.dstReg, insn.dstSubReg);
   const src = operandValue(state, insn);
 
   const sameOperand =
@@ -336,11 +358,15 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
       const dst = getReg(state, insn.dstReg);
       let left: RegVal = dst;
       let right: RegVal = operandValue(state, insn);
-      if (insn.immediateU32 !== null) {
+      if (insn.immediate !== null) {
         // Three-operand form: the source is multiplied by the immediate, and the
-        // destination is only a target.
+        // destination is only a target. A negative or oversized immediate makes the
+        // product unknown rather than silently falling back to `dst * src`.
         left = insn.srcReg !== null ? getReg(state, insn.srcReg) : dst;
-        right = intVal(insn.immediateU32, insn.immediateU32, null, null);
+        right =
+          insn.immediate >= 0 && insn.immediate <= MAX_TRACKED
+            ? intVal(insn.immediate, insn.immediate, null, null)
+            : topVal();
       }
       let value: RegVal = topVal();
       if (isInt(left) && isInt(right) && left.hi * right.hi <= MAX_TRACKED) {
@@ -545,15 +571,36 @@ function signMax(width: number): number {
   return MAX_TRACKED;
 }
 
-function operandBounds(state: FlowState, operand: CmpOperand): { lo: number; hi: number } | null {
+/**
+ * The bounds a comparison operand can be reasoned about at its own width. A
+ * comparison narrower than the register's proven range proves nothing about the
+ * register, and a high-byte operand is never reasoned about at all.
+ */
+function operandBounds(
+  state: FlowState,
+  operand: CmpOperand,
+  width: number,
+): { lo: number; hi: number } | null {
   if (operand.kind === "imm") {
-    if (operand.val < 0) {
+    if (operand.val < 0 || operand.val > widthMax(width)) {
       return null;
     }
     return { lo: operand.val, hi: operand.val };
   }
   const value = getReg(state, operand.reg);
   if (!isInt(value)) {
+    return null;
+  }
+  if (operand.sub === "high8") {
+    return null;
+  }
+  if (value.hi > widthMax(width)) {
+    return null;
+  }
+  if (operand.sub === "low8" && value.hi > 255) {
+    return null;
+  }
+  if (operand.sub === "low16" && value.hi > 65535) {
     return null;
   }
   return { lo: value.lo, hi: value.hi };
@@ -640,8 +687,8 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
   if (condition !== "e" && condition !== "ne") {
     const signed = signedCc(condition);
     if (signed !== null) {
-      const left = operandBounds(next, flags.lhs);
-      const right = operandBounds(next, flags.rhs);
+      const left = operandBounds(next, flags.lhs, flags.width);
+      const right = operandBounds(next, flags.rhs, flags.width);
       const limit = signMax(flags.width);
       if (left === null || right === null || left.hi > limit || right.hi > limit) {
         return next;
@@ -657,16 +704,16 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
   }
 
   if (flags.width !== 64) {
-    const left = operandBounds(next, flags.lhs);
-    const right = operandBounds(next, flags.rhs);
+    const left = operandBounds(next, flags.lhs, flags.width);
+    const right = operandBounds(next, flags.rhs, flags.width);
     const limit = widthMax(flags.width);
     if (left === null || right === null || left.hi > limit || right.hi > limit) {
       return next;
     }
   }
 
-  const lhs = operandBounds(next, flags.lhs);
-  const rhs = operandBounds(next, flags.rhs);
+  const lhs = operandBounds(next, flags.lhs, flags.width);
+  const rhs = operandBounds(next, flags.rhs, flags.width);
   if (lhs === null || rhs === null) {
     return next;
   }

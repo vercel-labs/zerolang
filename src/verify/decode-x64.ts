@@ -619,7 +619,7 @@ function decodeGroup1(cur: Cursor, offset: number, pfx: PrefixState, op: number)
   }
   return readableInsn(offset, cur, name === "cmp" ? "cmp" : "alu", {
     opName: name,
-    dstReg: op0.mod === 3 ? normalizeReg(regName(op0.rm, width, pfx.rexPresent)) : null,
+    dstReg: op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null,
     srcReg: null,
     readsRegs: reads,
     writesRegs: writes,
@@ -644,10 +644,11 @@ function decodeGroup3(cur: Cursor, offset: number, pfx: PrefixState, op: number)
     const immWidth = byteOp ? 1 : width === 16 ? 2 : 4;
     const imm = readImm(cur, immWidth, true);
     if (typeof imm !== "number") return imm;
-    const dest = op0.mod === 3 ? normalizeReg(regName(op0.rm, width, pfx.rexPresent)) : null;
+    const dest = op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null;
     const reads = memRegs(op0.mem).map(normalizeReg);
-    if (dest !== null) reads.push(dest);
+    if (dest !== null) reads.push(normalizeReg(dest));
     return readableInsn(offset, cur, "test", {
+      dstReg: dest,
       readsRegs: reads,
       immediate: imm,
       memAccess: op0.mem === null ? [] : [op0.mem],
@@ -771,16 +772,16 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     const op0r = readModRM(cur, pfx, widthBytes(opWidth), toMem ? "write" : "read");
     if (op0r.ok === false) return op0r;
     const op0 = op0r.op;
-    const regOperand = normalizeReg(regName(op0.reg, opWidth, pfx.rexPresent));
-    const rmOperand = op0.mod === 3 ? normalizeReg(regName(op0.rm, opWidth, pfx.rexPresent)) : null;
+    const regOperand = regName(op0.reg, opWidth, pfx.rexPresent);
+    const rmOperand = op0.mod === 3 ? regName(op0.rm, opWidth, pfx.rexPresent) : null;
     const reads: string[] = [];
     const writes: string[] = [];
     if (toMem) {
-      reads.push(regOperand);
-      if (rmOperand !== null) writes.push(rmOperand);
+      reads.push(normalizeReg(regOperand));
+      if (rmOperand !== null) writes.push(normalizeReg(rmOperand));
     } else {
-      if (rmOperand !== null) reads.push(rmOperand);
-      writes.push(regOperand);
+      if (rmOperand !== null) reads.push(normalizeReg(rmOperand));
+      writes.push(normalizeReg(regOperand));
     }
     for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
     return readableInsn(offset, cur, "mov", {
@@ -804,7 +805,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     return readableInsn(offset, cur, "lea", {
       dstReg: dest,
       readsRegs: memRegs(op0.mem).map(normalizeReg),
-      writesRegs: [dest],
+      writesRegs: [normalizeReg(dest)],
     });
   }
 
@@ -873,14 +874,14 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     const op0r = readModRM(cur, pfx, widthBytes(opWidth), "read");
     if (op0r.ok === false) return op0r;
     const op0 = op0r.op;
-    const regOperand = normalizeReg(regName(op0.reg, opWidth, pfx.rexPresent));
-    const rmOperand = op0.mod === 3 ? normalizeReg(regName(op0.rm, opWidth, pfx.rexPresent)) : null;
-    const reads: string[] = [regOperand];
-    if (rmOperand !== null) reads.push(rmOperand);
+    const regName8 = regName(op0.reg, opWidth, pfx.rexPresent);
+    const rmName8 = op0.mod === 3 ? regName(op0.rm, opWidth, pfx.rexPresent) : null;
+    const reads: string[] = [normalizeReg(regName8)];
+    if (rmName8 !== null) reads.push(normalizeReg(rmName8));
     for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
     return readableInsn(offset, cur, "test", {
-      dstReg: rmOperand,
-      srcReg: regOperand,
+      dstReg: rmName8,
+      srcReg: regName8,
       readsRegs: reads,
       memAccess: op0.mem === null ? [] : [op0.mem],
     });
@@ -903,13 +904,13 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
 
   if (op >= 0xb0 && op <= 0xb7) {
     const regIndex = (op & 7) + (pfx.rexB ? 8 : 0);
-    const dest = normalizeReg(regName(regIndex, 8, pfx.rexPresent));
+    const dest = regName(regIndex, 8, pfx.rexPresent);
     const imm = readImm(cur, 1, true);
     if (typeof imm !== "number") return imm;
     return readableInsn(offset, cur, "mov", {
       dstReg: dest,
       opWidth: 8,
-      writesRegs: [dest],
+      writesRegs: [normalizeReg(dest)],
       immediate: imm,
       immediateU32: imm >= 0 ? imm : null,
     });
@@ -917,7 +918,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
 
   if (op >= 0xb8 && op <= 0xbf) {
     const regIndex = (op & 7) + (pfx.rexB ? 8 : 0);
-    const dest = normalizeReg(regName(regIndex, width, pfx.rexPresent));
+    const dest = regName(regIndex, width, pfx.rexPresent);
     const immWidth = width === 64 ? 8 : width === 16 ? 2 : 4;
     const immStart = cur.pos;
     const imm = readImm(cur, immWidth, true);
@@ -935,7 +936,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     return readableInsn(offset, cur, "mov", {
       dstReg: dest,
       opWidth: width,
-      writesRegs: [dest],
+      writesRegs: [normalizeReg(dest)],
       immediate: imm,
       immediateU32: u32,
     });
