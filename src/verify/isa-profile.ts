@@ -1,0 +1,144 @@
+/**
+ * The v1 leaf profile: the target, the ABI, and the instruction subset the verifier
+ * accepts. The allowlist is deliberately narrow. Anything not named here is refused,
+ * including encodings that are legal x86_64 but outside the v1 leaf contract.
+ */
+
+export type RegisterWidth = 8 | 16 | 32 | 64;
+
+export const REG8: readonly string[] = [
+  "al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil",
+  "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b",
+];
+export const REG8_NO_REX: readonly string[] = [
+  "al", "cl", "dl", "bl", "ah", "ch", "dh", "bh",
+  "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b",
+];
+export const REG16: readonly string[] = [
+  "ax", "cx", "dx", "bx", "sp", "bp", "si", "di",
+  "r8w", "r9w", "r10w", "r11w", "r12w", "r13w", "r14w", "r15w",
+];
+export const REG32: readonly string[] = [
+  "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi",
+  "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d",
+];
+export const REG64: readonly string[] = [
+  "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
+  "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+];
+
+export function regName(index: number, width: RegisterWidth, rexPresent: boolean): string {
+  if (width === 8) {
+    const table = rexPresent || index >= 8 ? REG8 : REG8_NO_REX;
+    return table[index] as string;
+  }
+  if (width === 16) {
+    return REG16[index] as string;
+  }
+  if (width === 32) {
+    return REG32[index] as string;
+  }
+  return REG64[index] as string;
+}
+
+/** Maps any width-specific register name to its 64-bit name, which identifies it. */
+export function normalizeReg(name: string): string {
+  for (let i = 0; i < 16; i++) {
+    if (name === REG64[i] || name === REG32[i] || name === REG16[i] || name === REG8[i]) {
+      return REG64[i] as string;
+    }
+  }
+  if (name === "ah") return "rax";
+  if (name === "ch") return "rcx";
+  if (name === "dh") return "rdx";
+  if (name === "bh") return "rbx";
+  return name;
+}
+
+export function widthOfReg(name: string): RegisterWidth {
+  for (let i = 0; i < 16; i++) {
+    if (name === REG64[i]) return 64;
+    if (name === REG32[i]) return 32;
+    if (name === REG16[i]) return 16;
+    if (name === REG8[i]) return 8;
+  }
+  return 64;
+}
+
+export const CALLEE_SAVED: readonly string[] = ["rbx", "rbp", "r12", "r13", "r14", "r15"];
+export const CALLER_SAVED: readonly string[] = [
+  "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11",
+];
+
+export type LeafProfile = {
+  id: string;
+  target: string;
+  abi: string;
+  maxLeafBytes: number;
+  maxInputBytes: number;
+  trapByte: number;
+  stackReg: string;
+  inputPointerReg: string;
+  inputLengthReg: string;
+  resultReg: string;
+  calleeSaved: readonly string[];
+  callerSaved: readonly string[];
+};
+
+export const LEAF_PROFILE: LeafProfile = {
+  id: "zerolang-leaf-v1",
+  target: "linux-x86_64",
+  abi: "zerolang-leaf-v1",
+  maxLeafBytes: 128,
+  maxInputBytes: 4096,
+  trapByte: 0xcc,
+  stackReg: "rsp",
+  inputPointerReg: "rdi",
+  inputLengthReg: "rsi",
+  resultReg: "rax",
+  calleeSaved: CALLEE_SAVED,
+  callerSaved: CALLER_SAVED,
+};
+
+/**
+ * Opcodes that are refused by name, so the diagnostic says why rather than
+ * "unknown opcode". Every one of these is outside the v1 leaf contract.
+ */
+export const REFUSED_OPCODES: readonly { bytesHex: string; name: string; reason: string }[] = [
+  { bytesHex: "0f 05", name: "syscall", reason: "raw system calls are not part of the leaf ABI" },
+  { bytesHex: "0f 34", name: "sysenter", reason: "raw system calls are not part of the leaf ABI" },
+  { bytesHex: "cd", name: "int", reason: "software interrupts are not allowed" },
+  { bytesHex: "f4", name: "hlt", reason: "halting the CPU is not allowed" },
+  { bytesHex: "0f 0b", name: "ud2", reason: "deliberate traps are not allowed" },
+  { bytesHex: "0f 31", name: "rdtsc", reason: "timing reads are not part of the leaf ABI" },
+  { bytesHex: "c5", name: "vex2", reason: "VEX/EVEX/SIMD encodings are out of scope for v1 leaves" },
+  { bytesHex: "c4", name: "vex3", reason: "VEX/EVEX/SIMD encodings are out of scope for v1 leaves" },
+  { bytesHex: "62", name: "evex", reason: "VEX/EVEX/SIMD encodings are out of scope for v1 leaves" },
+  { bytesHex: "f0", name: "lock", reason: "the lock prefix is not allowed" },
+  { bytesHex: "f2", name: "repne", reason: "the repne prefix is not allowed" },
+  { bytesHex: "f3", name: "rep", reason: "the rep prefix is not allowed" },
+  { bytesHex: "67", name: "address-size", reason: "address-size overrides are not allowed" },
+];
+
+/** Instruction classes the profile can name in a verdict. */
+export const ALLOWED_OPS: readonly string[] = [
+  "mov",
+  "movzx",
+  "movsx",
+  "lea",
+  "alu",
+  "imul",
+  "incdec",
+  "unary",
+  "shift",
+  "cmp",
+  "test",
+  "setcc",
+  "cmovcc",
+  "jmp",
+  "jcc",
+  "push",
+  "pop",
+  "ret",
+  "nop",
+];

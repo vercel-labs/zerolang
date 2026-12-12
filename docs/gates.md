@@ -54,14 +54,14 @@ access.
 At least one model must clear a gate's thresholds to unlock the work that depends on
 it; per-model gaps are reported rather than averaged away.
 
-## Gate 1 — Can a model write the bytes?
+## Gate 1: can a model write the bytes?
 
 Runs before any envelope packaging or write surface exists. It measures only leaf
 authoring.
 
-- **Tasks:** 30 unseen scalar and scan leaves — 10 arithmetic, 10 byte classification,
-  10 bounded scans — including nontrivial state across iterations and signed/unsigned
-  boundaries. Three fresh sessions per task, per model: 90 runs per model.
+- **Tasks:** 30 unseen scalar and scan leaves, 10 arithmetic, 10 byte classification,
+  and 10 bounded scans, including nontrivial state across iterations and signed and
+  unsigned boundaries. Three fresh sessions per task, per model: 90 runs per model.
 - **Evaluation:** each candidate is decoded, verified, and executed against exhaustive
   small domains plus 10,000 deterministic seeded vectors per task.
 - **Baseline:** the same prompts authored as optimized C outside zerolang, per model.
@@ -73,7 +73,7 @@ authoring.
 - **Kill:** if no model passes, stop before building an envelope. Byte authoring is the
   premise; nothing above it is worth tooling if the premise fails.
 
-## Gate 2 — Can an existing executable survive sequential change?
+## Gate 2: can an existing executable survive sequential change?
 
 - **Tasks:** 10 independently frozen programs, each receiving 10 sequential edits (100
   valid transactions), split evenly across literal, predicate, loop-state,
@@ -89,7 +89,7 @@ authoring.
 - **Kill:** if sequential edits decay, or any invalid transaction corrupts state, halt
   and fix the contract before measuring anything else.
 
-## Gate 3 — Does it win outside the demo?
+## Gate 3: does it win outside the demo?
 
 - **Tasks:** 30 new paired maintenance requests across record filters, counters, and
   validators.
@@ -111,12 +111,13 @@ authoring.
   claimed. If the fixed-slot C control matches the win, the result is evidence for a
   packaging technique, not for an AI-only development system.
 
-## Gate 4 — Complete programs from spec alone
+## Gate 4: complete programs from spec alone
 
-- **Tasks:** 12 unseen complete programs of roughly 1–4 KB executable size — 3
-  record/text CLI filters, 3 integer or delimiter parsers, 3 hash/checksum utilities,
-  3 record sorters or aggregators — each decomposed into verified ranges of at most
-  128 model-authored bytes that call directly embedded catalog routines. Three fresh
+- **Tasks:** 12 unseen complete programs of roughly 1 to 4 KB executable size: 3
+  record or text CLI filters, 3 integer or delimiter parsers, 3 hash or checksum
+  utilities, and 3 record sorters or aggregators. Each is decomposed into verified
+  ranges of at most 128 model-authored bytes that call directly embedded catalog
+  routines. Three fresh
   sessions each: 36 runs.
 - **Baseline:** the same specification authored as C and compiled with
   `clang -O3 -march=<cpu> -static` (musl), on identical hidden suites, in randomized
@@ -127,7 +128,7 @@ authoring.
   - attempts: median accepted program needs at most 2 repair turns per range, with the
     hard cap of 3 attempts per range and no fallback to generated C or assembly;
   - size: median executable at least 3× smaller than the `clang -O3 -static` build
-    (paired 95% bootstrap lower bound at least 2× smaller), inside the 1–4 KB
+    (paired 95% bootstrap lower bound at least 2× smaller), inside the 1 to 4 KB
     envelope;
   - tokens: median total tokens, including retries and failures, at most 5× the C
     baseline;
@@ -149,7 +150,7 @@ Measured on the same isolated hardware, in randomized paired order, at least 5
 independent runs, cold and warm separated, reporting medians and 95% bootstrap
 confidence intervals:
 
-1. correctness — 100% agreement with the baseline on hidden differential vectors;
+1. correctness: 100% agreement with the baseline on hidden differential vectors;
 2. artifact size and compressed update delta;
 3. cold startup latency, process spawn to exit on minimal input;
 4. steady-state throughput on large stress inputs;

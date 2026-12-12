@@ -48,6 +48,12 @@ export function packageJson(): PackageJson {
 /** Argument lists exercised by both the Node build and the shipped binary. */
 export const CASES: readonly (readonly string[])[] = [
   ["--version", "--json"],
+  ["verify-leaf", "--hex", "31 c0 c3"],
+  ["verify-leaf", "--hex", "0f 05 c3"],
+  ["verify-leaf", "--hex", "31 c0 eb fd"],
+  ["verify-leaf", "--hex", "31 c0 48 85 f6 74 13 31 d2 80 3c 17 0a 75 03 48 ff c0 48 ff c2 48 39 f2 72 ef c3"],
+  ["verify-leaf", "--hex", "zz"],
+  ["verify-leaf"],
   ["--version"],
   ["-v"],
   ["version"],

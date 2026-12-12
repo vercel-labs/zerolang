@@ -29,7 +29,7 @@ There is no parallel source tree, no per-module hex directory, and no build step
 - ELF64, position-independent, static: zero `PT_INTERP`, zero dynamic imports, zero
   relocations at load time.
 - Segments are strictly separated and their permissions are `W^X`:
-  - `RX` code segment — the envelope and every model-authored range.
+  - `RX` code segment: the envelope and every model-authored range.
   - `R` constants segment.
   - `RW` scratch segment.
   - non-executable stack (`PT_GNU_STACK` without `PF_X`).
@@ -53,7 +53,7 @@ rax = int64_t      result   // on return; printed in decimal by the envelope
 
 - The leaf may read `buf[0 .. len-1]` and nothing else.
 - No mutable globals, no heap, no allocator, no shared runtime, no lazy binding.
-- Callee-saved registers (`rbx`, `rbp`, `r12`–`r15`) must be balanced on every return.
+- Callee-saved registers (`rbx`, `rbp`, `r12` to `r15`) must be balanced on every return.
 - `rsp` must be balanced on every return; stack use is bounded by the profile.
 
 ## 3. `intent.md`
@@ -247,11 +247,36 @@ Rules, all mandatory:
   indirect `jmp`/`call`, VEX/EVEX/SIMD encodings, redundant prefixes, unknown
   opcodes, overlapping instructions, unreachable trailing payload, and any
   fallthrough into `0xCC`.
-- Bounded loops: one recognizable shape only — a checked input bound (`len == 0`
-  guard, or `idx < len`) and monotone progress on every back edge.
-- Memory access is confined to the input buffer and the leaf's own bounded stack
-  frame. Writes outside scratch or stack are rejected.
+- Bounded loops: two shapes, and nothing else.
+  - **Bottom-tested:** the back edge is a conditional branch to the loop header, the
+    compare immediately before it tests the counter against the input length or a
+    constant, the counter is updated by a nonzero constant on a path the back edge
+    cannot bypass, the update happens at or before the compare, and the fall-through
+    reaches a return without re-entering the loop.
+  - **Top-tested:** a conditional branch inside the body leaves the loop, the compare
+    that feeds it tests the counter against the input length or a constant, the counter
+    update cannot be bypassed, and a zero-length guard on the input length sits before
+    the header.
+  - A loop that cannot be shown to have a checked counter and an exit is rejected as
+    `non-monotone-back-edge`.
+- Memory access has exactly two shapes.
+  - **The input buffer, read-only.** `[rdi]` may be read directly; `[rdi + counter]`
+    with scale 1 and no displacement may be read only inside a proven loop, only
+    through that loop's counter, and only before the counter's update for a
+    bottom-tested loop or after the counter's guard for a top-tested loop. Any other
+    indexed or displaced form is rejected.
+  - **The leaf's own stack frame.** Reads and writes at non-positive displacements from
+    `rsp`; writes must be below `rsp`.
+  - Anything else is `illegal-memory-access`, including RIP-relative or absolute
+    addressing, another base register, an index register that is not a proven loop
+    counter, and a write through the input pointer.
+- `rsp` may change only through `push` and `pop`, the stack must be balanced at every
+  return, and every callee-saved register a leaf writes must be saved and restored
+  exactly as often as it was written.
+- A leaf is at most 128 bytes. The last instruction must terminate: falling out of the
+  leaf into `0xCC` padding is `edge-into-trap`.
 - Any fact the verifier cannot prove is a rejection, not a warning.
+
 
 ## 11. Host execution
 
@@ -265,8 +290,8 @@ Statically accepted bytes are still treated as hostile.
   prior unaffected regression cases.
 - A failure returns structured JSON: `range_id`, `offset`, `instruction_bytes`,
   `violated_invariant`, the minimized failing input, expected versus actual output,
-  and — when a predicted trace was supplied — the first divergent instruction offset
-  with the differing registers.
+  and, when a predicted trace was supplied, the first divergent instruction offset with
+  the differing registers.
 
 ## 12. Verified routine catalog
 

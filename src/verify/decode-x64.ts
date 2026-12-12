@@ -1,0 +1,924 @@
+/**
+ * A fail-closed decoder for the v1 zerolang leaf subset of x86_64.
+ *
+ * It reports instruction boundaries, lengths, opcode classes, register reads and
+ * writes, branch targets, and memory access shapes. Anything it does not recognize,
+ * anything outside the profile, and any encoding it cannot fully account for is a
+ * failure. It is never a guess and never a partial decode.
+ *
+ * Decoding is serialization, not assembly: bytes go in, facts come out.
+ */
+import { readIntLE, sliceHex } from "./bytes.ts";
+import {
+  CALLER_SAVED,
+  CALLEE_SAVED,
+  REFUSED_OPCODES,
+  REG64,
+  normalizeReg,
+  regName,
+  widthOfReg,
+  type RegisterWidth,
+} from "./isa-profile.ts";
+
+export type MemAccess = {
+  kind: "read" | "write" | "readwrite";
+  base: string | null;
+  index: string | null;
+  scale: number;
+  disp: number;
+  width: number;
+  ripRelative: boolean;
+};
+
+export type BranchKind = "jmp" | "jcc" | "ret";
+
+export type DecodedInsn = {
+  offset: number;
+  length: number;
+  bytesHex: string;
+  opClass: string;
+  readsRegs: string[];
+  writesRegs: string[];
+  branchTarget: number | null;
+  branchKind: BranchKind | null;
+  memAccess: MemAccess[];
+  immediate: number | null;
+  stackDelta: number;
+  terminates: boolean;
+  conditional: boolean;
+};
+
+export type DecodeFailure = {
+  ok: false;
+  code: string;
+  offset: number;
+  bytesHex: string;
+  message: string;
+};
+
+export type DecodeSuccess = { ok: true; insns: DecodedInsn[] };
+
+export type DecodeResult = DecodeSuccess | DecodeFailure;
+
+type Cursor = { bytes: readonly number[]; pos: number };
+
+type PrefixState = {
+  rexPresent: boolean;
+  rexW: boolean;
+  rexR: boolean;
+  rexX: boolean;
+  rexB: boolean;
+  op16: boolean;
+};
+
+type Operand = {
+  mod: number;
+  reg: number;
+  rm: number;
+  mem: MemAccess | null;
+};
+
+function failure(code: string, offset: number, bytes: readonly number[], message: string): DecodeFailure {
+  return { ok: false, code, offset, bytesHex: sliceHex(bytes, offset, offset + 8), message };
+}
+
+function need(cur: Cursor, count: number): boolean {
+  return cur.pos + count <= cur.bytes.length;
+}
+
+function readableInsn(
+  offset: number,
+  cur: Cursor,
+  opClass: string,
+  extras: Partial<DecodedInsn>,
+): DecodedInsn {
+  const length = cur.pos - offset;
+  const insn: DecodedInsn = {
+    offset,
+    length,
+    bytesHex: sliceHex(cur.bytes, offset, offset + length),
+    opClass,
+    readsRegs: [],
+    writesRegs: [],
+    branchTarget: null,
+    branchKind: null,
+    memAccess: [],
+    immediate: null,
+    stackDelta: 0,
+    terminates: false,
+    conditional: false,
+  };
+  if (extras.readsRegs !== undefined) insn.readsRegs = extras.readsRegs;
+  if (extras.writesRegs !== undefined) insn.writesRegs = extras.writesRegs;
+  if (extras.branchTarget !== undefined) insn.branchTarget = extras.branchTarget;
+  if (extras.branchKind !== undefined) insn.branchKind = extras.branchKind;
+  if (extras.memAccess !== undefined) insn.memAccess = extras.memAccess;
+  if (extras.immediate !== undefined) insn.immediate = extras.immediate;
+  if (extras.stackDelta !== undefined) insn.stackDelta = extras.stackDelta;
+  if (extras.terminates !== undefined) insn.terminates = extras.terminates;
+  if (extras.conditional !== undefined) insn.conditional = extras.conditional;
+  return insn;
+}
+
+function regAt(last: DecodedInsn, index: number, width: RegisterWidth, rex: boolean): string {
+  return regName(index, width, rex);
+}
+
+function operandWidth(pfx: PrefixState): RegisterWidth {
+  if (pfx.rexW) return 64;
+  if (pfx.op16) return 16;
+  return 32;
+}
+
+function widthBytes(width: RegisterWidth): number {
+  if (width === 8) return 1;
+  if (width === 16) return 2;
+  if (width === 32) return 4;
+  return 8;
+}
+
+function refuse(cur: Cursor, offset: number, opcodeHex: string): DecodeFailure {
+  for (const entry of REFUSED_OPCODES) {
+    if (entry.bytesHex === opcodeHex) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `${entry.name}: ${entry.reason}`);
+    }
+  }
+  return failure(
+    "opcode-not-allowed",
+    offset,
+    cur.bytes,
+    `opcode ${opcodeHex} is outside the v1 leaf allowlist`,
+  );
+}
+
+type ModRMResult = { ok: true; op: Operand } | DecodeFailure;
+
+function readModRM(
+  cur: Cursor,
+  pfx: PrefixState,
+  width: number,
+  kind: MemAccess["kind"],
+): ModRMResult {
+  if (!need(cur, 1)) {
+    return failure("undecodable", cur.pos, cur.bytes, "truncated ModRM byte");
+  }
+  const byte = cur.bytes[cur.pos] as number;
+  cur.pos += 1;
+  const mod = byte >> 6;
+  const reg = ((byte >> 3) & 7) + (pfx.rexR ? 8 : 0);
+  const rmLow = byte & 7;
+  const rm = rmLow + (pfx.rexB ? 8 : 0);
+
+  if (mod === 3) {
+    return { ok: true, op: { mod, reg, rm, mem: null } };
+  }
+
+  let base: string | null = null;
+  let index: string | null = null;
+  let scale = 1;
+  let disp = 0;
+  let ripRelative = false;
+
+  if (rmLow === 4) {
+    if (!need(cur, 1)) {
+      return failure("undecodable", cur.pos, cur.bytes, "truncated SIB byte");
+    }
+    const sib = cur.bytes[cur.pos] as number;
+    cur.pos += 1;
+    scale = 1 << (sib >> 6);
+    const indexLow = (sib >> 3) & 7;
+    const baseLow = sib & 7;
+    if (!(indexLow === 4 && !pfx.rexX)) {
+      index = REG64[indexLow + (pfx.rexX ? 8 : 0)] as string;
+    }
+    if (baseLow === 5 && mod === 0) {
+      if (!need(cur, 4)) {
+        return failure("undecodable", cur.pos, cur.bytes, "truncated disp32 in SIB");
+      }
+      disp = readIntLE(cur.bytes, cur.pos, 4);
+      cur.pos += 4;
+    } else {
+      base = REG64[baseLow + (pfx.rexB ? 8 : 0)] as string;
+    }
+  } else if (mod === 0 && rmLow === 5) {
+    ripRelative = true;
+    if (!need(cur, 4)) {
+      return failure("undecodable", cur.pos, cur.bytes, "truncated rip-relative disp32");
+    }
+    disp = readIntLE(cur.bytes, cur.pos, 4);
+    cur.pos += 4;
+  } else {
+    base = REG64[rmLow + (pfx.rexB ? 8 : 0)] as string;
+  }
+
+  if (mod === 1) {
+    if (!need(cur, 1)) {
+      return failure("undecodable", cur.pos, cur.bytes, "truncated disp8");
+    }
+    disp = readIntLE(cur.bytes, cur.pos, 1);
+    cur.pos += 1;
+  } else if (mod === 2) {
+    if (!need(cur, 4)) {
+      return failure("undecodable", cur.pos, cur.bytes, "truncated disp32");
+    }
+    disp = readIntLE(cur.bytes, cur.pos, 4);
+    cur.pos += 4;
+  }
+
+  const mem: MemAccess = {
+    kind,
+    base,
+    index,
+    scale,
+    disp,
+    width,
+    ripRelative,
+  };
+  return { ok: true, op: { mod, reg, rm, mem } };
+}
+
+function readImm(cur: Cursor, bytesCount: number, signed: boolean): number | DecodeFailure {
+  if (!need(cur, bytesCount)) {
+    return failure("undecodable", cur.pos, cur.bytes, `truncated ${bytesCount}-byte immediate`);
+  }
+  const value = signed ? readIntLE(cur.bytes, cur.pos, bytesCount) : readIntLE(cur.bytes, cur.pos, bytesCount);
+  cur.pos += bytesCount;
+  return value;
+}
+
+function memRegs(mem: MemAccess | null): string[] {
+  const out: string[] = [];
+  if (mem === null) {
+    return out;
+  }
+  if (mem.base !== null) out.push(mem.base);
+  if (mem.index !== null) out.push(mem.index);
+  return out;
+}
+
+function rmReadWidth(width: RegisterWidth, byteOp: boolean): RegisterWidth {
+  return byteOp ? 8 : width;
+}
+
+function decodeAlu(
+  cur: Cursor,
+  offset: number,
+  pfx: PrefixState,
+  op: number,
+  name: string,
+): DecodedInsn | DecodeFailure {
+  const form = op & 7;
+  const width = operandWidth(pfx);
+
+  if (form === 4 || form === 5) {
+    const accName = regName(0, form === 4 ? 8 : width, pfx.rexPresent);
+    const immWidth = form === 4 ? 1 : width === 16 ? 2 : 4;
+    const imm = readImm(cur, immWidth, true);
+    if (typeof imm !== "number") return imm;
+    const writes = name === "cmp" ? [] : [normalizeReg(accName)];
+    return readableInsn(offset, cur, name === "cmp" ? "cmp" : "alu", {
+      readsRegs: [normalizeReg(accName)],
+      writesRegs: writes,
+      immediate: imm,
+    });
+  }
+
+  const byteOp = form === 0 || form === 2;
+  const rmWidth = rmReadWidth(width, byteOp);
+  const isDest = (form === 0 || form === 1) && name !== "cmp";
+  const op0r = readModRM(cur, pfx, widthBytes(rmWidth), isDest ? "readwrite" : "read");
+  if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+
+  const regIndex = op0.reg;
+  const rmIsDest = form === 0 || form === 1;
+  const regOperand = regName(regIndex, rmWidth, pfx.rexPresent);
+  const rmOperand =
+    op0.mod === 3 ? regName(op0.rm, rmWidth, pfx.rexPresent) : null;
+
+  const reads: string[] = [normalizeReg(regOperand)];
+  const writes: string[] = [];
+  if (rmOperand !== null) reads.push(normalizeReg(rmOperand));
+  for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+
+  if (name !== "cmp") {
+    if (rmIsDest && rmOperand !== null) {
+      writes.push(normalizeReg(rmOperand));
+    } else if (rmIsDest) {
+      // memory destination: no register write
+    } else {
+      writes.push(normalizeReg(regOperand));
+    }
+  }
+
+  return readableInsn(offset, cur, name === "cmp" ? "cmp" : "alu", {
+    readsRegs: reads,
+    writesRegs: writes,
+    memAccess: op0.mem === null ? [] : [op0.mem],
+  });
+}
+
+function decodeTwoByte(
+  cur: Cursor,
+  offset: number,
+  pfx: PrefixState,
+): DecodedInsn | DecodeFailure {
+  if (!need(cur, 1)) {
+    return failure("undecodable", offset, cur.bytes, "truncated two-byte opcode");
+  }
+  const op2 = cur.bytes[cur.pos] as number;
+  cur.pos += 1;
+  const width = operandWidth(pfx);
+
+  if (op2 === 0x05) return refuse(cur, offset, "0f 05");
+  if (op2 === 0x0b) return refuse(cur, offset, "0f 0b");
+  if (op2 === 0x31) return refuse(cur, offset, "0f 31");
+  if (op2 === 0x34) return refuse(cur, offset, "0f 34");
+
+  if (op2 >= 0x80 && op2 <= 0x8f) {
+    if (!need(cur, 4)) {
+      return failure("undecodable", cur.pos, cur.bytes, "truncated rel32");
+    }
+    const rel = readIntLE(cur.bytes, cur.pos, 4);
+    cur.pos += 4;
+    const target = cur.pos + rel;
+    return readableInsn(offset, cur, "jcc", {
+      branchTarget: target,
+      branchKind: "jcc",
+      conditional: true,
+    });
+  }
+
+  if (op2 >= 0x90 && op2 <= 0x9f) {
+    const op0r = readModRM(cur, pfx, 1, "write");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const writes =
+      op0.mod === 3 ? [normalizeReg(regName(op0.rm, 8, pfx.rexPresent))] : [];
+    return readableInsn(offset, cur, "setcc", {
+      writesRegs: writes,
+      readsRegs: memRegs(op0.mem).map(normalizeReg),
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (op2 >= 0x40 && op2 <= 0x4f) {
+    const op0r = readModRM(cur, pfx, widthBytes(width), "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const dest = regName(op0.reg, width, pfx.rexPresent);
+    const src = op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null;
+    const reads: string[] = [normalizeReg(dest)];
+    if (src !== null) reads.push(normalizeReg(src));
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, "cmovcc", {
+      readsRegs: reads,
+      writesRegs: [normalizeReg(dest)],
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (op2 === 0xb6 || op2 === 0xb7 || op2 === 0xbe || op2 === 0xbf) {
+    const srcWidth: RegisterWidth = op2 === 0xb6 || op2 === 0xbe ? 8 : 16;
+    const op0r = readModRM(cur, pfx, widthBytes(srcWidth), "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const dest = regName(op0.reg, width, pfx.rexPresent);
+    const src = op0.mod === 3 ? regName(op0.rm, srcWidth, pfx.rexPresent) : null;
+    const reads: string[] = [];
+    if (src !== null) reads.push(normalizeReg(src));
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, op2 === 0xb6 || op2 === 0xb7 ? "movzx" : "movsx", {
+      readsRegs: reads,
+      writesRegs: [normalizeReg(dest)],
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (op2 === 0xaf) {
+    const op0r = readModRM(cur, pfx, widthBytes(width), "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const dest = regName(op0.reg, width, pfx.rexPresent);
+    const src = op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null;
+    const reads: string[] = [normalizeReg(dest)];
+    if (src !== null) reads.push(normalizeReg(src));
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, "imul", {
+      readsRegs: reads,
+      writesRegs: [normalizeReg(dest)],
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  return failure(
+    "opcode-not-allowed",
+    offset,
+    cur.bytes,
+    `two-byte opcode 0f ${op2.toString(16)} is outside the v1 leaf allowlist`,
+  );
+}
+
+function decodeShift(cur: Cursor, offset: number, pfx: PrefixState, op: number): DecodedInsn | DecodeFailure {
+  const byteOp = op === 0xc0 || op === 0xd0 || op === 0xd2;
+  const width: RegisterWidth = byteOp ? 8 : operandWidth(pfx);
+  const op0r = readModRM(cur, pfx, widthBytes(width), "readwrite");
+  if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+
+  const group = op0.reg & 7;
+  if (group !== 4 && group !== 5 && group !== 7) {
+    return failure(
+      "opcode-not-allowed",
+      offset,
+      cur.bytes,
+      `shift group /${group} is not part of the v1 leaf allowlist (only shl, shr, sar)`,
+    );
+  }
+
+  let count = 1;
+  if (op === 0xc0 || op === 0xc1) {
+    const imm = readImm(cur, 1, false);
+    if (typeof imm !== "number") return imm;
+    count = imm;
+  } else if (op === 0xd2 || op === 0xd3) {
+    count = -1;
+  }
+
+  const dest = op0.mod === 3 ? normalizeReg(regName(op0.rm, width, pfx.rexPresent)) : null;
+  const reads = memRegs(op0.mem).map(normalizeReg);
+  const writes: string[] = [];
+  if (dest !== null) {
+    reads.push(dest);
+    writes.push(dest);
+  }
+  if (count === -1) reads.push("rcx");
+
+  return readableInsn(offset, cur, "shift", {
+    readsRegs: reads,
+    writesRegs: writes,
+    immediate: count === -1 ? null : count,
+    memAccess: op0.mem === null ? [] : [op0.mem],
+  });
+}
+
+function decodeGroup1(cur: Cursor, offset: number, pfx: PrefixState, op: number): DecodedInsn | DecodeFailure {
+  const byteOp = op === 0x80 || op === 0x82;
+  const width: RegisterWidth = byteOp ? 8 : operandWidth(pfx);
+  const op0r = readModRM(cur, pfx, widthBytes(width), "readwrite");
+  if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+
+  const group = op0.reg & 7;
+  let name = "";
+  if (group === 0) name = "add";
+  else if (group === 1) name = "or";
+  else if (group === 4) name = "and";
+  else if (group === 5) name = "sub";
+  else if (group === 6) name = "xor";
+  else if (group === 7) name = "cmp";
+  else {
+    return failure(
+      "opcode-not-allowed",
+      offset,
+      cur.bytes,
+      `group-1 /${group} (adc or sbb) is not part of the v1 leaf allowlist`,
+    );
+  }
+  if (name === "cmp" && op0.mem !== null) {
+    op0.mem.kind = "read";
+  }
+
+  const immWidth = op === 0x80 || op === 0x82 || op === 0x83 ? 1 : width === 16 ? 2 : 4;
+  const imm = readImm(cur, immWidth, true);
+  if (typeof imm !== "number") return imm;
+
+  const dest = op0.mod === 3 ? normalizeReg(regName(op0.rm, width, pfx.rexPresent)) : null;
+  const reads = memRegs(op0.mem).map(normalizeReg);
+  const writes: string[] = [];
+  if (dest !== null) {
+    reads.push(dest);
+    if (name !== "cmp") writes.push(dest);
+  }
+  return readableInsn(offset, cur, name === "cmp" ? "cmp" : "alu", {
+    readsRegs: reads,
+    writesRegs: writes,
+    immediate: imm,
+    memAccess: op0.mem === null ? [] : [op0.mem],
+  });
+}
+
+function decodeGroup3(cur: Cursor, offset: number, pfx: PrefixState, op: number): DecodedInsn | DecodeFailure {
+  const byteOp = op === 0xf6;
+  const width: RegisterWidth = byteOp ? 8 : operandWidth(pfx);
+  const op0r = readModRM(cur, pfx, widthBytes(width), "readwrite");
+  if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+
+  const group = op0.reg & 7;
+  if (group === 0 || group === 1) {
+    // test reads its destination; it never writes it.
+    if (op0.mem !== null) {
+      op0.mem.kind = "read";
+    }
+    const immWidth = byteOp ? 1 : width === 16 ? 2 : 4;
+    const imm = readImm(cur, immWidth, true);
+    if (typeof imm !== "number") return imm;
+    const dest = op0.mod === 3 ? normalizeReg(regName(op0.rm, width, pfx.rexPresent)) : null;
+    const reads = memRegs(op0.mem).map(normalizeReg);
+    if (dest !== null) reads.push(dest);
+    return readableInsn(offset, cur, "test", {
+      readsRegs: reads,
+      immediate: imm,
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+  if (group === 2 || group === 3) {
+    const dest = op0.mod === 3 ? normalizeReg(regName(op0.rm, width, pfx.rexPresent)) : null;
+    const reads = memRegs(op0.mem).map(normalizeReg);
+    const writes: string[] = [];
+    if (dest !== null) {
+      reads.push(dest);
+      writes.push(dest);
+    }
+    return readableInsn(offset, cur, "unary", {
+      readsRegs: reads,
+      writesRegs: writes,
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+  return failure(
+    "opcode-not-allowed",
+    offset,
+    cur.bytes,
+    `group-3 /${group} (mul, div, idiv) is not part of the v1 leaf allowlist`,
+  );
+}
+
+function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | DecodeFailure {
+  const cur: Cursor = { bytes, pos: offset };
+  const pfx: PrefixState = {
+    rexPresent: false,
+    rexW: false,
+    rexR: false,
+    rexX: false,
+    rexB: false,
+    op16: false,
+  };
+
+  // Prefixes.
+  while (true) {
+    if (!need(cur, 1)) {
+      return failure("undecodable", offset, bytes, "truncated instruction");
+    }
+    const byte = bytes[cur.pos] as number;
+    if (byte === 0x66) {
+      if (pfx.op16) {
+        return failure("opcode-not-allowed", offset, bytes, "redundant operand-size prefix");
+      }
+      pfx.op16 = true;
+      cur.pos += 1;
+      continue;
+    }
+    if (byte >= 0x40 && byte <= 0x4f) {
+      if (pfx.rexPresent) {
+        return failure("opcode-not-allowed", offset, bytes, "redundant REX prefix");
+      }
+      pfx.rexPresent = true;
+      pfx.rexW = (byte & 8) !== 0;
+      pfx.rexR = (byte & 4) !== 0;
+      pfx.rexX = (byte & 2) !== 0;
+      pfx.rexB = (byte & 1) !== 0;
+      cur.pos += 1;
+      continue;
+    }
+    if (byte === 0x67) return refuse(cur, offset, "67");
+    if (byte === 0xf0) return refuse(cur, offset, "f0");
+    if (byte === 0xf2) return refuse(cur, offset, "f2");
+    if (byte === 0xf3) return refuse(cur, offset, "f3");
+    if (byte === 0x26 || byte === 0x2e || byte === 0x36 || byte === 0x3e || byte === 0x64 || byte === 0x65) {
+      return failure("opcode-not-allowed", offset, bytes, "segment prefixes are not allowed");
+    }
+    break;
+  }
+
+  const op = bytes[cur.pos] as number;
+  cur.pos += 1;
+  const width = operandWidth(pfx);
+
+  if (op === 0x0f) {
+    return decodeTwoByte(cur, offset, pfx);
+  }
+
+  if (op === 0xc5) return refuse(cur, offset, "c5");
+  if (op === 0xc4) return refuse(cur, offset, "c4");
+  if (op === 0x62) return refuse(cur, offset, "62");
+  if (op === 0xf4) return refuse(cur, offset, "f4");
+  if (op === 0xcd) return refuse(cur, offset, "cd");
+
+  const family = op & 0xf8;
+  const form = op & 7;
+  if (form <= 5) {
+    if (family === 0x00) return decodeAlu(cur, offset, pfx, op, "add");
+    if (family === 0x08) return decodeAlu(cur, offset, pfx, op, "or");
+    if (family === 0x20) return decodeAlu(cur, offset, pfx, op, "and");
+    if (family === 0x28) return decodeAlu(cur, offset, pfx, op, "sub");
+    if (family === 0x30) return decodeAlu(cur, offset, pfx, op, "xor");
+    if (family === 0x38) return decodeAlu(cur, offset, pfx, op, "cmp");
+    if (family === 0x10 || family === 0x18) {
+      return failure(
+        "opcode-not-allowed",
+        offset,
+        bytes,
+        `${family === 0x10 ? "adc" : "sbb"} is not part of the v1 leaf allowlist`,
+      );
+    }
+  }
+
+  // mov r/m, r and mov r, r/m
+  if (op >= 0x88 && op <= 0x8b) {
+    const byteOp = op === 0x88 || op === 0x8a;
+    const opWidth: RegisterWidth = byteOp ? 8 : width;
+    const toMem = op === 0x88 || op === 0x89;
+    const op0r = readModRM(cur, pfx, widthBytes(opWidth), toMem ? "write" : "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const regOperand = normalizeReg(regName(op0.reg, opWidth, pfx.rexPresent));
+    const rmOperand = op0.mod === 3 ? normalizeReg(regName(op0.rm, opWidth, pfx.rexPresent)) : null;
+    const reads: string[] = [];
+    const writes: string[] = [];
+    if (toMem) {
+      reads.push(regOperand);
+      if (rmOperand !== null) writes.push(rmOperand);
+    } else {
+      if (rmOperand !== null) reads.push(rmOperand);
+      writes.push(regOperand);
+    }
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, "mov", {
+      readsRegs: reads,
+      writesRegs: writes,
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (op === 0x8d) {
+    const op0r = readModRM(cur, pfx, widthBytes(width), "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    if (op0.mod === 3) {
+      return failure("opcode-not-allowed", offset, bytes, "lea with a register source is not encodable");
+    }
+    const dest = normalizeReg(regName(op0.reg, width, pfx.rexPresent));
+    return readableInsn(offset, cur, "lea", {
+      readsRegs: memRegs(op0.mem).map(normalizeReg),
+      writesRegs: [dest],
+    });
+  }
+
+  if (op === 0x63) {
+    if (!pfx.rexW) {
+      return failure("opcode-not-allowed", offset, bytes, "63 without REX.W is arpl, not movsxd");
+    }
+    const op0r = readModRM(cur, pfx, 4, "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const dest = normalizeReg(regName(op0.reg, 64, pfx.rexPresent));
+    const src = op0.mod === 3 ? normalizeReg(regName(op0.rm, 32, pfx.rexPresent)) : null;
+    const reads: string[] = [];
+    if (src !== null) reads.push(src);
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, "movsx", {
+      readsRegs: reads,
+      writesRegs: [dest],
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (op === 0x69 || op === 0x6b) {
+    const op0r = readModRM(cur, pfx, widthBytes(width), "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const imm = readImm(cur, op === 0x6b ? 1 : width === 16 ? 2 : 4, true);
+    if (typeof imm !== "number") return imm;
+    const dest = normalizeReg(regName(op0.reg, width, pfx.rexPresent));
+    const src = op0.mod === 3 ? normalizeReg(regName(op0.rm, width, pfx.rexPresent)) : null;
+    const reads: string[] = [dest];
+    if (src !== null) reads.push(src);
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, "imul", {
+      readsRegs: reads,
+      writesRegs: [dest],
+      immediate: imm,
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (op >= 0x70 && op <= 0x7f) {
+    const imm = readImm(cur, 1, true);
+    if (typeof imm !== "number") return imm;
+    return readableInsn(offset, cur, "jcc", {
+      branchTarget: cur.pos + imm,
+      branchKind: "jcc",
+      conditional: true,
+    });
+  }
+
+  if (op === 0x80 || op === 0x81 || op === 0x82 || op === 0x83) {
+    return decodeGroup1(cur, offset, pfx, op);
+  }
+
+  if (op === 0x84 || op === 0x85) {
+    const opWidth: RegisterWidth = op === 0x84 ? 8 : width;
+    const op0r = readModRM(cur, pfx, widthBytes(opWidth), "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const regOperand = normalizeReg(regName(op0.reg, opWidth, pfx.rexPresent));
+    const rmOperand = op0.mod === 3 ? normalizeReg(regName(op0.rm, opWidth, pfx.rexPresent)) : null;
+    const reads: string[] = [regOperand];
+    if (rmOperand !== null) reads.push(rmOperand);
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, "test", {
+      readsRegs: reads,
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (op === 0x90) {
+    if (pfx.rexB) {
+      return failure("opcode-not-allowed", offset, bytes, "xchg is not part of the v1 leaf allowlist");
+    }
+    return readableInsn(offset, cur, "nop", {});
+  }
+
+  if (op === 0xa8 || op === 0xa9) {
+    const opWidth: RegisterWidth = op === 0xa8 ? 8 : width;
+    const acc = normalizeReg(regName(0, opWidth, pfx.rexPresent));
+    const imm = readImm(cur, opWidth === 8 ? 1 : opWidth === 16 ? 2 : 4, true);
+    if (typeof imm !== "number") return imm;
+    return readableInsn(offset, cur, "test", { readsRegs: [acc], immediate: imm });
+  }
+
+  if (op >= 0xb0 && op <= 0xb7) {
+    const regIndex = (op & 7) + (pfx.rexB ? 8 : 0);
+    const dest = normalizeReg(regName(regIndex, 8, pfx.rexPresent));
+    const imm = readImm(cur, 1, true);
+    if (typeof imm !== "number") return imm;
+    return readableInsn(offset, cur, "mov", { writesRegs: [dest], immediate: imm });
+  }
+
+  if (op >= 0xb8 && op <= 0xbf) {
+    const regIndex = (op & 7) + (pfx.rexB ? 8 : 0);
+    const dest = normalizeReg(regName(regIndex, width, pfx.rexPresent));
+    const immWidth = width === 64 ? 8 : width === 16 ? 2 : 4;
+    const imm = readImm(cur, immWidth, true);
+    if (typeof imm !== "number") return imm;
+    return readableInsn(offset, cur, "mov", { writesRegs: [dest], immediate: imm });
+  }
+
+  if (op >= 0x50 && op <= 0x57) {
+    const reg = normalizeReg(REG64[(op & 7) + (pfx.rexB ? 8 : 0)] as string);
+    if (CALLEE_SAVED.indexOf(reg) < 0 && reg !== "rsp") {
+      return failure(
+        "opcode-not-allowed",
+        offset,
+        bytes,
+        `push ${reg}: only callee-saved registers may be pushed in v1 leaves`,
+      );
+    }
+    return readableInsn(offset, cur, "push", {
+      readsRegs: [reg],
+      stackDelta: -8,
+      memAccess: [{ kind: "write", base: "rsp", index: null, scale: 1, disp: -8, width: 8, ripRelative: false }],
+    });
+  }
+
+  if (op >= 0x58 && op <= 0x5f) {
+    const reg = normalizeReg(REG64[(op & 7) + (pfx.rexB ? 8 : 0)] as string);
+    if (CALLEE_SAVED.indexOf(reg) < 0 && reg !== "rsp") {
+      return failure(
+        "opcode-not-allowed",
+        offset,
+        bytes,
+        `pop ${reg}: only callee-saved registers may be popped in v1 leaves`,
+      );
+    }
+    return readableInsn(offset, cur, "pop", {
+      writesRegs: [reg],
+      stackDelta: 8,
+      memAccess: [{ kind: "read", base: "rsp", index: null, scale: 1, disp: 0, width: 8, ripRelative: false }],
+    });
+  }
+
+  if (op === 0xc0 || op === 0xc1 || op === 0xd0 || op === 0xd1 || op === 0xd2 || op === 0xd3) {
+    return decodeShift(cur, offset, pfx, op);
+  }
+
+  if (op === 0xc3) {
+    return readableInsn(offset, cur, "ret", { terminates: true });
+  }
+
+  if (op === 0xcc) {
+    return failure("opcode-not-allowed", offset, bytes, "int3 (0xcc) is trap padding, not code");
+  }
+
+  if (op === 0xc6 || op === 0xc7) {
+    const opWidth: RegisterWidth = op === 0xc6 ? 8 : width;
+    const op0r = readModRM(cur, pfx, widthBytes(opWidth), "write");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const imm = readImm(cur, opWidth === 8 ? 1 : opWidth === 16 ? 2 : 4, true);
+    if (typeof imm !== "number") return imm;
+    const writes: string[] = [];
+    let dest: string | null = null;
+    if (op0.mod === 3) {
+      dest = normalizeReg(regName(op0.rm, opWidth, pfx.rexPresent));
+      writes.push(dest);
+    }
+    return readableInsn(offset, cur, "mov", {
+      writesRegs: writes,
+      immediate: imm,
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (op === 0xe9) {
+    const imm = readImm(cur, 4, true);
+    if (typeof imm !== "number") return imm;
+    return readableInsn(offset, cur, "jmp", {
+      branchTarget: cur.pos + imm,
+      branchKind: "jmp",
+      terminates: true,
+    });
+  }
+
+  if (op === 0xeb) {
+    const imm = readImm(cur, 1, true);
+    if (typeof imm !== "number") return imm;
+    return readableInsn(offset, cur, "jmp", {
+      branchTarget: cur.pos + imm,
+      branchKind: "jmp",
+      terminates: true,
+    });
+  }
+
+  if (op === 0xf6 || op === 0xf7) {
+    return decodeGroup3(cur, offset, pfx, op);
+  }
+
+  if (op === 0xfe || op === 0xff) {
+    const byteOp = op === 0xfe;
+    const opWidth: RegisterWidth = byteOp ? 8 : width;
+    const op0r = readModRM(cur, pfx, widthBytes(opWidth), "readwrite");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const group = op0.reg & 7;
+    if (group !== 0 && group !== 1) {
+      return failure(
+        "opcode-not-allowed",
+        offset,
+        bytes,
+        `group-${byteOp ? 4 : 5} /${group} (call, indirect jmp, push) is not allowed`,
+      );
+    }
+    const dest = op0.mod === 3 ? normalizeReg(regName(op0.rm, opWidth, pfx.rexPresent)) : null;
+    const reads = memRegs(op0.mem).map(normalizeReg);
+    const writes: string[] = [];
+    if (dest !== null) {
+      reads.push(dest);
+      writes.push(dest);
+    }
+    return readableInsn(offset, cur, "incdec", {
+      readsRegs: reads,
+      writesRegs: writes,
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  return failure(
+    "opcode-not-allowed",
+    offset,
+    bytes,
+    `opcode ${op.toString(16)} is outside the v1 leaf allowlist`,
+  );
+}
+
+export function decodeLeaf(bytes: readonly number[]): DecodeResult {
+  const insns: DecodedInsn[] = [];
+  let offset = 0;
+  while (offset < bytes.length) {
+    const result = decodeOne(bytes, offset);
+    if ("ok" in result && result.ok === false) {
+      return result;
+    }
+    const insn = result as DecodedInsn;
+    if (insn.length <= 0) {
+      return failure("undecodable", offset, bytes, "zero-length instruction");
+    }
+    insns.push(insn);
+    offset += insn.length;
+  }
+  return { ok: true, insns };
+}
+
+export { CALLER_SAVED, CALLEE_SAVED, widthOfReg };

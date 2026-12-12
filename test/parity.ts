@@ -1,6 +1,6 @@
 /**
  * Differential parity: the Node build and the `scriptc --strict` binary must agree
- * exactly on every case — exit status, stdout bytes, and stderr bytes.
+ * exactly on every case: exit status, stdout bytes, and stderr bytes.
  *
  * Failing closed matters here: a missing or unbuilt binary is a failure, not a skip.
  */

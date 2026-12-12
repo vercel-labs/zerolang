@@ -1,10 +1,14 @@
 /**
- * `zerolang-eval` — the evaluator, verifier, and benchmark harness for zerolang artifacts.
+ * `zerolang-eval`: the evaluator, verifier, and benchmark harness for zerolang artifacts.
  *
  * The same source runs under Node for development and is built with
  * `scriptc --strict` for the shipped binary. Both must agree exactly on every
  * argument, every byte of output, and every exit code.
  */
+import { readFileSync } from "node:fs";
+
+import { parseHexInput } from "./verify/parse-hex.ts";
+import { verifyLeaf, type VerifyResult } from "./verify/index.ts";
 
 const NAME: string = "zerolang-eval";
 const VERSION: string = "0.10.0";
@@ -13,17 +17,21 @@ const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
 
 const EXIT_OK: number = 0;
+const EXIT_REJECTED: number = 1;
 const EXIT_USAGE: number = 2;
 
 const USAGE: string = [
-  `${NAME} ${VERSION} — evaluator and verifier for zerolang artifacts`,
+  `${NAME} ${VERSION}: evaluator and verifier for zerolang artifacts`,
   "",
   "Usage:",
-  `  ${NAME} --version [--json]   evaluator version, target profile, and contract`,
-  `  ${NAME} --help    [--json]   this message, or the command list as JSON`,
+  `  ${NAME} --version [--json]                  evaluator version and target profile`,
+  `  ${NAME} --help    [--json]                  this message, or the command list as JSON`,
+  `  ${NAME} verify-leaf --hex "<hex>" [--json]  verify one leaf from hex bytes`,
+  `  ${NAME} verify-leaf --file <path>  [--json]  verify one leaf from a hex file`,
   "",
-  "Every command accepts --json for agent clients. Exit status is 0 on success,",
-  `and ${EXIT_USAGE} for an unknown command or a missing command.`,
+  "Hex input is instruction-framed or plain spaced pairs. Everything after `;` on a",
+  "line is a comment and is ignored. Exit status is 0 when the leaf verifies, 1 when",
+  `it is rejected, and ${EXIT_USAGE} for a usage error.`,
 ].join("\n");
 
 function versionReport(): string {
@@ -40,8 +48,70 @@ function helpReport(): string {
   return JSON.stringify({
     name: NAME,
     version: VERSION,
-    commands: ["--version", "--help"],
+    commands: ["--version", "--help", "verify-leaf"],
   });
+}
+
+function usageError(message: string): number {
+  process.stderr.write(JSON.stringify({ ok: false, error: "usage", message }) + "\n");
+  return EXIT_USAGE;
+}
+
+function flagValue(args: readonly string[], name: string): string | null {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === name) {
+      const next = args[i + 1];
+      return next === undefined ? null : next;
+    }
+    const prefix = name + "=";
+    if (arg.startsWith(prefix)) {
+      return arg.slice(prefix.length);
+    }
+  }
+  return null;
+}
+
+function verifyCommand(args: readonly string[]): number {
+  const hexArg = flagValue(args, "--hex");
+  const fileArg = flagValue(args, "--file");
+
+  if (hexArg !== null && fileArg !== null) {
+    return usageError("pass either --hex or --file, not both");
+  }
+  if (hexArg === null && fileArg === null) {
+    return usageError("verify-leaf needs --hex \"<bytes>\" or --file <path>");
+  }
+
+  let text = hexArg ?? "";
+  if (fileArg !== null) {
+    try {
+      text = readFileSync(fileArg, "utf8");
+    } catch (error) {
+      return usageError(`cannot read ${fileArg}: ${(error as Error).message}`);
+    }
+  }
+
+  const parsed = parseHexInput(text);
+  if (parsed.ok === false) {
+    process.stdout.write(
+      JSON.stringify(
+        {
+          ok: false,
+          code: parsed.error.code,
+          message: parsed.error.message,
+          line: parsed.error.line,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    return EXIT_REJECTED;
+  }
+
+  const result: VerifyResult = verifyLeaf(parsed.bytes);
+  process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+  return result.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
 function main(argv: readonly string[]): number {
@@ -57,6 +127,10 @@ function main(argv: readonly string[]): number {
   if (command === "--help" || command === "-h" || command === "help") {
     process.stdout.write((wantsJson ? helpReport() : USAGE) + "\n");
     return EXIT_OK;
+  }
+
+  if (command === "verify-leaf") {
+    return verifyCommand(args.slice(1));
   }
 
   if (command === "") {

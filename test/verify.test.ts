@@ -1,0 +1,213 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { runCli } from "./harness.ts";
+import { compareWithOracle } from "../src/verify/cross-check.ts";
+import { decodeLeaf } from "../src/verify/decode-x64.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
+
+type VerifyReport = {
+  ok: boolean;
+  code: string;
+  message: string;
+  leaf: { bytes: number; sha256: string; hex: string; profile: string };
+  facts: {
+    bytes: number;
+    instructions: number;
+    loops: number;
+    stackBytes: number;
+    calleeSavedUsed: string[];
+    branches: number;
+  } | null;
+  instructions: { offset: number; length: number; bytesHex: string; opClass: string }[];
+  oracle: { used: boolean; name: string | null; checked: number };
+  offset: number | null;
+  bytesHex: string | null;
+  violatedInvariant: string | null;
+};
+
+function verify(hex: string): { status: number; report: VerifyReport } {
+  const result = runCli(["verify-leaf", "--hex", hex]);
+  return { status: result.status, report: JSON.parse(result.stdout) as VerifyReport };
+}
+
+// Hand-authored leaf bytes. Nothing here is produced by an assembler.
+
+const ARITHMETIC = "31 c0 c3";
+
+// xor eax,eax; test rsi,rsi; jz ret; xor edx,edx; loop: cmp byte [rdi+rdx],0x0a;
+// jne skip; inc rax; skip: inc rdx; cmp rdx,rsi; jb loop; ret
+const LF_COUNTER =
+  "31 c0 48 85 f6 74 13 31 d2 80 3c 17 0a 75 03 48 ff c0 48 ff c2 48 39 f2 72 ef c3";
+
+// xor eax,eax; test rsi,rsi; jz ret; xor edx,edx; loop: movzx ecx,[rdi+rdx];
+// add rax,rcx; inc rdx; cmp rdx,rsi; jb loop; ret
+const BYTE_SUM =
+  "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3";
+
+// push rbx; mov rax,rbx; pop rbx; ret
+const CALLEE_SAVED = "53 48 89 d8 5b c3";
+
+const MOVABS = "48 b8 2a 00 00 00 00 00 00 00 c3";
+
+test("a scalar leaf verifies and both decoders agree", () => {
+  const { status, report } = verify(ARITHMETIC);
+
+  assert.equal(status, 0);
+  assert.equal(report.ok, true);
+  assert.equal(report.code, "verified");
+  assert.equal(report.leaf.bytes, 3);
+  assert.match(report.leaf.sha256, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(report.facts?.instructions, 2);
+  assert.equal(report.oracle.used, true);
+  assert.equal(report.oracle.checked, 2);
+  assert.deepEqual(
+    report.instructions.map((insn) => [insn.offset, insn.length, insn.opClass]),
+    [
+      [0, 2, "alu"],
+      [2, 1, "ret"],
+    ],
+  );
+});
+
+test("a bottom-tested scan loop verifies with its bound proven", () => {
+  const { status, report } = verify(LF_COUNTER);
+
+  assert.equal(status, 0);
+  assert.equal(report.facts?.loops, 1);
+  assert.equal(report.facts?.branches, 3);
+  assert.equal(report.facts?.bytes, 27);
+});
+
+test("a leaf that reads the input through its loop counter verifies", () => {
+  const { status, report } = verify(BYTE_SUM);
+
+  assert.equal(status, 0);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a callee-saved register that is saved and restored verifies", () => {
+  const { status, report } = verify(CALLEE_SAVED);
+
+  assert.equal(status, 0);
+  assert.deepEqual(report.facts?.calleeSavedUsed, ["rbx"]);
+  assert.equal(report.facts?.stackBytes, 8);
+});
+
+test("a 64-bit immediate leaf verifies", () => {
+  const { status, report } = verify(MOVABS);
+
+  assert.equal(status, 0);
+  assert.equal(report.facts?.instructions, 2);
+});
+
+test("instruction-framed hex with comments verifies, and comments are ignored", () => {
+  const framed = "0000: 31 c0          ; xor eax, eax\n0002: c3              ; ret";
+  const { status, report } = verify(framed);
+
+  assert.equal(status, 0);
+  assert.equal(report.leaf.hex, "31 c0 c3");
+
+  const commented = "31 c0 ; this comment would encode a different instruction if it counted\nc3";
+  const other = verify(commented);
+  assert.equal(other.report.leaf.hex, "31 c0 c3");
+  assert.equal(other.report.leaf.sha256, report.leaf.sha256);
+});
+
+const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] = [
+  { name: "raw syscall", hex: "0f 05 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "indirect jump", hex: "ff e0 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "ud2 trap", hex: "0f 0b c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "VEX encoding", hex: "c5 f8 58 c0 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "redundant prefix", hex: "66 66 90 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "jump into mid-instruction", hex: "31 c0 eb fd", code: "entry-into-interior", offset: 2 },
+  { name: "branch out of the leaf", hex: "eb 7f", code: "edge-out-of-range", offset: 0 },
+  { name: "push without pop", hex: "53 31 c0 c3", code: "stack-imbalance", offset: 3 },
+  { name: "fallthrough into padding", hex: "31 c0", code: "edge-into-trap", offset: 0 },
+  { name: "truncated instruction", hex: "48", code: "undecodable", offset: 0 },
+  { name: "loop with no progress", hex: "eb fe", code: "non-monotone-back-edge", offset: 0 },
+  { name: "write into the input buffer", hex: "48 89 07 c3", code: "illegal-memory-access", offset: 0 },
+  { name: "int3 trap padding", hex: "cc", code: "opcode-not-allowed", offset: 0 },
+];
+
+for (const fixture of NEGATIVE) {
+  test(`rejects ${fixture.name}`, () => {
+    const { status, report } = verify(fixture.hex);
+
+    assert.equal(status, 1);
+    assert.equal(report.ok, false);
+    assert.equal(report.code, fixture.code, report.message);
+    if (fixture.offset !== undefined) {
+      assert.equal(report.offset, fixture.offset);
+    }
+    assert.equal(typeof report.violatedInvariant, "string");
+  });
+}
+
+test("a leaf larger than the v1 maximum is refused", () => {
+  const nops = new Array(129).fill("90").join(" ");
+  const { status, report } = verify(nops);
+
+  assert.equal(status, 1);
+  assert.equal(report.code, "capacity-overflow");
+});
+
+test("an injected decoder disagreement is rejected deterministically", () => {
+  const decoded = decodeLeaf([0x31, 0xc0, 0xc3]);
+  if (decoded.ok === false) {
+    assert.fail(`expected the decoder to accept a three-byte leaf: ${decoded.message}`);
+  }
+
+  const honest = [
+    { offset: 0, length: 2, bytesHex: "31 c0", mnemonic: "xor", operands: "eax,eax" },
+    { offset: 2, length: 1, bytesHex: "c3", mnemonic: "ret", operands: "" },
+  ];
+  assert.deepEqual(compareWithOracle(decoded.insns, honest), []);
+
+  const shifted = [
+    { offset: 0, length: 1, bytesHex: "31", mnemonic: "xor", operands: "eax,eax" },
+    { offset: 1, length: 2, bytesHex: "c0 c3", mnemonic: "ret", operands: "" },
+  ];
+  const disagreements = compareWithOracle(decoded.insns, shifted);
+  assert.equal(disagreements.length > 0, true);
+  assert.equal(disagreements[0]?.field, "length");
+
+  const wrongClass = [
+    { offset: 0, length: 2, bytesHex: "31 c0", mnemonic: "cmp", operands: "eax,eax" },
+    { offset: 2, length: 1, bytesHex: "c3", mnemonic: "ret", operands: "" },
+  ];
+  const classDisagreements = compareWithOracle(decoded.insns, wrongClass);
+  assert.equal(classDisagreements[0]?.field, "class");
+});
+
+test("the hex parser strips comments and rejects malformed input", () => {
+  const ok = parseHexInput("0000: 31 c0  ; xor\n0002: c3");
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.deepEqual(ok.bytes, [0x31, 0xc0, 0xc3]);
+  }
+
+  const badHex = parseHexInput("31 zz");
+  assert.equal(badHex.ok, false);
+  if (badHex.ok === false) {
+    assert.equal(badHex.error.code, "bad-hex");
+  }
+
+  const odd = parseHexInput("3 1c0");
+  assert.equal(odd.ok, false);
+
+  const empty = parseHexInput("   \n ; only a comment\n");
+  assert.equal(empty.ok, false);
+  if (empty.ok === false) {
+    assert.equal(empty.error.code, "empty-input");
+  }
+});
+
+test("verify-leaf needs an input and rejects both flags together", () => {
+  const missing = runCli(["verify-leaf"]);
+  assert.equal(missing.status, 2);
+  assert.equal(JSON.parse(missing.stderr).error, "usage");
+
+  const both = runCli(["verify-leaf", "--hex", "c3", "--file", "x"]);
+  assert.equal(both.status, 2);
+});
