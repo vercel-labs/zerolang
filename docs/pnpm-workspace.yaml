@@ -1,0 +1,5 @@
+# The website is a standalone app, not a member of the repository's pnpm
+# workspace: this file makes docs/ its own workspace root so pnpm installs only
+# the site's dependencies and Vercel can build it from docs/.
+packages:
+  - "."
