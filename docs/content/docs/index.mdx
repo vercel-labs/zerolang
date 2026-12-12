@@ -18,6 +18,11 @@ The executable is the program and the only source of truth. A program is one exe
 `app`, plus a project directory that records the intent, the public test cases, and the verifier's
 record of what it accepted. Nothing is translated before it runs.
 
+zerolang assumes that an agent reads and writes all of a program's code. Nothing in a program is a
+hand-written body that sits next to generated code: the whole program is the agent's artifact.
+Inlining, specialization, and layout are therefore edits to the whole program, and the verifier
+checks them like any other edit.
+
 ```text
 project/
   app                the program: one static ELF64 executable

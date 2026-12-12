@@ -33,6 +33,13 @@ if [ -z "$prefix" ]; then
   fail 'HOME is not set; set ZEROLANG_PREFIX to choose an install directory'
 fi
 
+# Resolve a relative prefix now: the build runs inside a checkout, so a relative
+# path would install into that checkout and the printed PATH would not resolve.
+case "$prefix" in
+  /*) ;;
+  *) prefix="$(pwd)/$prefix" ;;
+esac
+
 need_cmd git
 need_cmd node
 need_cmd pnpm

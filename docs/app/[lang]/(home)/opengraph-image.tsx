@@ -1,6 +1,6 @@
 import { createOpenGraphImage } from "@/lib/geistdocs/og";
 
-export const alt = "Geistdocs documentation platform";
+export const alt = "zerolang documentation";
 export const contentType = "image/png";
 export const size = {
   height: 630,
@@ -9,8 +9,8 @@ export const size = {
 
 const OpenGraphImage = () =>
   createOpenGraphImage(
-    "Geistdocs",
-    "Package-backed documentation sites for people and agents"
+    "zerolang",
+    "Programs written directly as hex machine code, checked by a verifier"
   );
 
 export default OpenGraphImage;

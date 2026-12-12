@@ -6,6 +6,8 @@ import type {
 
 export const navbarBrand: GeistdocsNavbarBrand = "labs";
 
+export const navbarActiveProduct: string = "zerolang";
+
 export const Logo = () => (
   <span className="font-semibold text-gray-1000 text-lg leading-none tracking-[-3%] font-mono">
     zerolang
@@ -14,7 +16,7 @@ export const Logo = () => (
 
 export const github = {
   branch: "next",
-  editPath: "content/docs/{path}",
+  editPath: "docs/content/docs/{path}",
   owner: "vercel-labs",
   repo: "zerolang",
 };

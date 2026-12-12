@@ -151,6 +151,17 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
       </section>
 
       <section className="mx-auto mt-20 max-w-3xl">
+        <h2 className="font-[450]! text-3xl tracking-tight">The premise</h2>
+        <p className="mt-4 text-gray-900 leading-relaxed">
+          zerolang assumes that an agent reads and writes all of a program&apos;s
+          code. Nothing in a program is a hand-written body that sits next to
+          generated code: the whole program is the agent&apos;s artifact. Inlining,
+          specialization, and layout are therefore edits to the whole program, and
+          the verifier checks them like any other edit.
+        </p>
+      </section>
+
+      <section className="mx-auto mt-20 max-w-3xl">
         <h2 className="font-[450]! text-3xl tracking-tight">
           What a program is
         </h2>
