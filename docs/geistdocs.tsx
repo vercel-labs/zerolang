@@ -1,0 +1,89 @@
+import type {
+  GeistdocsAgentReadinessConfig,
+  GeistdocsAIConfig,
+  GeistdocsNavbarBrand,
+} from "@vercel/geistdocs/config";
+
+export const navbarBrand: GeistdocsNavbarBrand = "labs";
+
+export const Logo = () => (
+  <span className="font-semibold text-gray-1000 text-lg leading-none tracking-[-3%] font-mono">
+    zerolang
+  </span>
+);
+
+export const github = {
+  branch: "next",
+  editPath: "content/docs/{path}",
+  owner: "vercel-labs",
+  repo: "zerolang",
+};
+
+export const nav = [
+  {
+    label: "Docs",
+    href: "/docs",
+  },
+  {
+    label: "Source",
+    href: `https://github.com/${github.owner}/${github.repo}/`,
+  },
+];
+
+export const suggestions = [
+  "What is zerolang?",
+  "How do I install zerolang?",
+  "What does the verifier check?",
+  "How do I write a hex leaf?",
+];
+
+export const title = "zerolang";
+
+export const prompt =
+  "You are a helpful assistant answering questions about zerolang, a development system for programs written directly as hex machine code and checked by a verifier, with no compiler or assembler.";
+
+export const ai = {
+  footer: (
+    <div className="text-right">
+      <a href="https://github.com/vercel-labs/zerolang">zerolang on GitHub</a>
+    </div>
+  ),
+} satisfies GeistdocsAIConfig;
+
+export const agent = {
+  product: {
+    name: "zerolang",
+    description:
+      "zerolang is a development system for programs written directly as hex machine code and checked by a verifier, with no compiler or assembler.",
+    category: "Developer tools",
+    audience: ["Program authors", "Agent developers"],
+    useCases: [
+      "Write and edit machine code programs directly",
+      "Verify an executable image before it is accepted",
+      "Install and inspect the zerolang evaluator",
+    ],
+  },
+  api: {
+    siteOpenApiUrl: "/openapi.json",
+  },
+  links: [
+    {
+      label: "zerolang source",
+      href: `https://github.com/${github.owner}/${github.repo}`,
+      description: "Source repository for zerolang and the evaluator",
+    },
+  ],
+} satisfies GeistdocsAgentReadinessConfig;
+
+export const translations = {
+  en: {
+    displayName: "English",
+  },
+};
+
+export const basePath: string | undefined = undefined;
+
+/**
+ * Unique identifier for this site, used in markdown request tracking analytics.
+ */
+export const siteId: string | undefined = "zerolang-docs";

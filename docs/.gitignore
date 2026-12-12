@@ -1,0 +1,32 @@
+# dependencies
+node_modules
+
+# generated content
+.source
+
+# test and build output
+coverage
+.next
+out
+build
+dist
+*.tsbuildinfo
+
+# local environment
+.env*.local
+.vercel
+
+# logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# system files
+.DS_Store
+
+# Turborepo
+.turbo
+
+# Keep the site URL default in the tree so a local build matches production.
+!.env
