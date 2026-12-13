@@ -44,8 +44,6 @@ const lit =
   "bg-[radial-gradient(45%_50%_at_50%_50%,var(--color-gray-alpha-200),transparent)]";
 
 const repository = "https://github.com/vercel-labs/zerolang";
-// The day of the runs every number on this page comes from.
-const measuredOn = "December 13, 2026";
 
 // The 25-byte leaf the docs use throughout. The verifier accepts it (test/docs-examples.test.ts).
 const leafSum = [
@@ -84,13 +82,13 @@ const measured = [
     name: "To verify an edit",
     value: "~5",
     unit: "ms",
-    about: `The verifier's time per edit, ${measuredOn}`,
+    about: "The verifier's time per edit in the latest round",
   },
   {
     name: "Hidden wrong answers",
     value: "0",
     unit: "",
-    about: `Accepted edits that failed unseen tests, ${measuredOn}`,
+    about: "Accepted edits that failed unseen tests in the latest round",
   },
 ] as const;
 
@@ -389,7 +387,7 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
       <section className="py-24 sm:py-32">
         <Head
           href={path("/docs/measurements")}
-          lead="3.2× slower across the runs of December 13, 2026."
+          lead="3.2× slower across the latest round of runs."
           link="See every measurement"
           title="Hex is slower to write than C today"
         >
@@ -397,10 +395,7 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
           round.
         </Head>
         <div className="mt-12 grid items-start gap-x-16 gap-y-10 sm:mt-16 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-          <Window
-            note={measuredOn}
-            title="Median seconds per accepted edit, low effort"
-          >
+          <Window title="Median seconds per accepted edit, low effort">
             <dl className="space-y-6 p-5">
               {speed.map((row) => (
                 <div key={row.model}>
