@@ -270,8 +270,20 @@ Rules, all mandatory:
 
 Statically accepted bytes are still treated as hostile.
 
-- Each candidate runs in a disposable isolated guest: unprivileged namespace or
-  microVM, no network, no credentials, no host filesystem mounts.
+- Each candidate runs in a disposable isolated guest on Linux: its own unprivileged user,
+  mount, net, ipc, uts, and pid namespaces, entered with `chroot` into a directory created
+  empty for the run, so it is PID 1 with no host path, no network interface, and no
+  credentials.
+- A host that cannot create those namespaces is a refusal, not a weaker run. Only an
+  explicit lab opt-out (`--allow-no-namespaces`) runs without them, and every reply records
+  whether namespaces were used (`isolation.namespaces`) and whether they were required
+  (`isolation.required`).
+- The guest may issue only `read`, `write`, `exit_group`, and `rt_sigreturn`; every other
+  syscall kills the process. It holds no descriptor beyond stdio.
+- The verdict is the host's, not the guest's. The guest runs under `ptrace` from before
+  its first instruction, and the outcome, the result in `rax`, and any fault come from
+  stops the tracer observes and from the exit status. The only page the guest shares with
+  the host holds addresses, and it is read-only before the first guest instruction.
 - Limits are enforced from outside the guest: CPU time, address space, stdout and
   stderr sizes, and wall clock.
 - The guest runs the public cases, the evaluator's hidden differential cases, and all

@@ -100,6 +100,13 @@ export type GuestRequest = {
    * which makes the report say `verified: false` so a reader can tell the two apart.
    */
   unverified: boolean;
+  /**
+   * Whether the run needs its namespaces. This is true everywhere except an explicit lab
+   * opt-out: a host that cannot provide unprivileged user, mount, net, ipc, uts, and pid
+   * namespaces has no isolated guest, so the run is refused instead of running weakly, and
+   * the reply records both what was asked for and what the host could do.
+   */
+  requireNamespaces: boolean;
 };
 
 /** A run reply always carries a run. When `error` is empty, that run is the verdict. */
@@ -198,6 +205,38 @@ export function missingHelperReply(candidates: readonly string[]): RunReply {
   };
 }
 
+/**
+ * The argument vector for one helper run. Split out so a test can assert what the host
+ * asks the helper for without starting a process, and so the namespace requirement has
+ * exactly one spelling.
+ */
+export function guestArguments(req: GuestRequest, codePath: string, stdinPath: string): string[] {
+  const limits: GuestLimits = clampLimits(req.limits);
+  const args: string[] = [
+    "--code",
+    codePath,
+    "--stdin",
+    stdinPath,
+    "--timeout-ms",
+    String(limits.timeoutMs),
+    "--cpu-ms",
+    String(limits.cpuMs),
+    "--rss-bytes",
+    String(limits.rssBytes),
+    "--stdout-cap",
+    String(limits.stdoutCap),
+    "--stderr-cap",
+    String(limits.stderrCap),
+    req.requireNamespaces ? "--require-namespaces" : "--allow-no-namespaces",
+  ];
+  if (req.trace) {
+    args.push("--trace");
+    args.push("--max-steps");
+    args.push(String(req.maxSteps));
+  }
+  return args;
+}
+
 export function runGuest(req: GuestRequest): RunReply {
   /* Verification is the first boundary, and it sits here so that every caller gets it:
    * the command line, the literal suite runner, and anything built on either. */
@@ -223,27 +262,7 @@ export function runGuest(req: GuestRequest): RunReply {
   writeFileSync(stdinPath, req.stdin);
 
   const limits: GuestLimits = clampLimits(req.limits);
-  const args: string[] = [
-    "--code",
-    codePath,
-    "--stdin",
-    stdinPath,
-    "--timeout-ms",
-    String(limits.timeoutMs),
-    "--cpu-ms",
-    String(limits.cpuMs),
-    "--rss-bytes",
-    String(limits.rssBytes),
-    "--stdout-cap",
-    String(limits.stdoutCap),
-    "--stderr-cap",
-    String(limits.stderrCap),
-  ];
-  if (req.trace) {
-    args.push("--trace");
-    args.push("--max-steps");
-    args.push(String(req.maxSteps));
-  }
+  const args: string[] = guestArguments(req, codePath, stdinPath);
 
   const result = spawnSync(binary, args, {
     cwd: dir,

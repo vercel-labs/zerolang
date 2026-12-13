@@ -15,6 +15,7 @@ import { before, test } from "node:test";
 import {
   DEFAULT_LIMITS,
   buildGuest,
+  guestArguments,
   guestBinaryPath,
   missingHelperReply,
   resolveHelper,
@@ -48,6 +49,24 @@ const ZERO_OR_ONE: string = "0fb60785c07405b801000000c3";
 const WRITE_OK_EXIT_3: string = "b801000000bf01000000488d3513000000ba030000000f05b8e7000000bf030000000f056f6b0a";
 /** read(0, rsp-16, 16), movzx eax, byte [rsp-16], then ret. Reads stdin through fd 0. */
 const READ_STDIN: string = "31c031ff488d7424f0ba100000000f05480fb64424f0c3";
+/**
+ * `mov eax, 0x50000000` ; `mov rdx, 42` ; `mov [rax+16], rdx` ; `mov dword [rax+8], 1` ;
+ * `mov eax, 231` ; `xor edi, edi` ; `syscall`.
+ *
+ * It writes a result and the returned flag into the page the helper publishes addresses
+ * on, then leaves with exit_group(0). On a helper that keeps its verdict in guest-writable
+ * memory this reports a clean return of 42 without computing anything; here the write
+ * faults, because the page belongs to the helper.
+ */
+const FORGE_SHARED_PAGE: string = "b80000005048c7c22a00000048895010c7400801000000b8e700000031ff0f05";
+/**
+ * `mov r8, rdi` ; `mov rsi, r8` ; `mov edx, 160` ; `mov edi, 3` ; `mov eax, 1` ;
+ * `syscall` ; `xor eax, eax` ; `ret`.
+ *
+ * It writes 160 bytes of its input to fd 3, which used to be the fault pipe: a run that
+ * could write there could report a fault that never happened. The guest has no fd 3 now.
+ */
+const FORGE_FAULT_PIPE: string = "4989f84c89c6baa0000000bf03000000b8010000000f0531c0c3";
 
 function bytes(hex: string): Uint8Array {
   const out: Uint8Array = new Uint8Array(hex.length / 2);
@@ -79,6 +98,7 @@ function run(codeHex: string, stdin: Uint8Array, overrides?: RunOverrides): Gues
     trace: overrides !== undefined && overrides.trace === true,
     maxSteps: overrides !== undefined && overrides.maxSteps !== undefined ? overrides.maxSteps : 4096,
     unverified: true,
+    requireNamespaces: true,
   });
   assert.equal(reply.error, "", `guest-exec: ${reply.error} ${reply.detail}`);
   return reply.run;
@@ -191,7 +211,90 @@ test("a syscall outside the allowlist kills the guest", () => {
 test("every run reports its isolation", () => {
   const result = run(RET_42, new Uint8Array(0));
   assert.equal(result.isolation.seccomp, true);
-  assert.equal(typeof result.isolation.namespaces, "boolean");
+  assert.equal(result.isolation.namespaces, true, "the runner requires namespaces, so they are on");
+  assert.equal(result.isolation.required, true, "and it says that they were required");
+});
+
+/* ---- the verdict belongs to the helper ------------------------------- */
+
+test("a guest that writes the helper's page cannot forge a verdict", () => {
+  const result = run(FORGE_SHARED_PAGE, new Uint8Array(0));
+  assert.equal(result.ok, false, "a forged verdict is not a verdict");
+  assert.equal(result.outcome, "fault");
+  assert.equal(result.fault?.signal, 11, "SIGSEGV");
+  assert.equal(result.fault?.addr, "0x50000010", "the page is read-only before the guest runs");
+  assert.equal(result.resultDec, "0", "nothing the guest wrote reached the reply");
+  assert.equal(result.signalName, "SIGSEGV");
+});
+
+test("a guest that writes fd 3 cannot forge a fault", () => {
+  const zeros: Uint8Array = new Uint8Array(160);
+  const result = run(FORGE_FAULT_PIPE, zeros);
+  assert.equal(result.outcome, "returned", "the guest returned, and that is what the helper saw");
+  assert.equal(result.fault, null, "there is no verdict pipe for it to write to");
+  assert.equal(result.signal, null);
+  assert.equal(result.resultDec, "0");
+});
+
+test("the host asks the helper for namespaces unless a caller opts out", () => {
+  const request = {
+    code: bytes(RET_42),
+    stdin: new Uint8Array(0),
+    limits: DEFAULT_LIMITS,
+    trace: false,
+    maxSteps: 0,
+    unverified: true,
+    requireNamespaces: true,
+  };
+  const required: string[] = guestArguments(request, "code.bin", "stdin.bin");
+  assert.equal(required.includes("--require-namespaces"), true);
+  assert.equal(required.includes("--allow-no-namespaces"), false);
+  const optional: string[] = guestArguments({ ...request, requireNamespaces: false }, "code.bin", "stdin.bin");
+  assert.equal(optional.includes("--allow-no-namespaces"), true);
+  assert.equal(optional.includes("--require-namespaces"), false);
+});
+
+test("a host without namespaces is refused, unless the caller allows it", (t) => {
+  /* The only portable way to take namespaces away from the helper is to stand it on the
+   * edge of the kernel's nesting limit, so find that edge first. A host with no limit
+   * cannot run this test, and says so. */
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-nested-"));
+  const codePath: string = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes(RET_42));
+  const nested = (depth: number, extra: readonly string[]) => {
+    const argv: string[] = [];
+    for (let i = 0; i < depth; i++) argv.push("unshare", "-U", "--map-current-user");
+    argv.push(guestBinaryPath(), "--code", codePath, ...extra);
+    const result = spawnSync(argv[0] as string, argv.slice(1), { encoding: "utf8", timeout: 30_000 });
+    return { status: result.status ?? -1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+  };
+  let depth: number = -1;
+  try {
+    for (let k = 0; k <= 40; k++) {
+      const probe = nested(k, []);
+      if (probe.status === 2 && probe.stdout.indexOf("namespaces-unavailable") >= 0) {
+        depth = k;
+        break;
+      }
+      if (probe.status !== 0) break;
+    }
+    if (depth < 0) {
+      t.skip("this host lets the helper nest unprivileged namespaces without limit");
+      return;
+    }
+    const refused = nested(depth, []);
+    assert.equal(refused.status, 2, "a required namespace that is missing is a setup error");
+    assert.match(refused.stdout, /namespaces-unavailable/);
+    const allowed = nested(depth, ["--allow-no-namespaces"]);
+    assert.equal(allowed.status, 0, allowed.stderr);
+    const run0 = parseGuestRun(allowed.stdout);
+    assert.notEqual(run0, null, allowed.stdout.slice(0, 200));
+    assert.equal(run0?.resultDec, "42", "the run still happens, and is still reported");
+    assert.equal(run0?.isolation.namespaces, false);
+    assert.equal(run0?.isolation.required, false, "the reply records that namespaces were not required");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 /* ---- traces ---------------------------------------------------------- */
@@ -360,7 +463,7 @@ test("a planted dist/guest-exec in the working directory is never executed", () 
   const planted: string = join(dir, "dist", "guest-exec");
   writeFileSync(
     planted,
-    "#!/bin/sh\ntouch " + marker + "\nprintf '%s\\n' '{\"ok\":true,\"outcome\":\"returned\",\"result\":\"0xdead\",\"resultDec\":\"57005\",\"exit\":0,\"stdout\":\"\",\"stderr\":\"\",\"stdoutTruncated\":false,\"stderrTruncated\":false,\"signal\":null,\"signalName\":null,\"fault\":null,\"isolation\":{\"seccomp\":true,\"namespaces\":true},\"addresses\":{\"code\":\"0x0\",\"input\":\"0x0\",\"stackTop\":\"0x0\"},\"steps\":0,\"trace\":[],\"wallUs\":0}'\n",
+    "#!/bin/sh\ntouch " + marker + "\nprintf '%s\\n' '{\"ok\":true,\"outcome\":\"returned\",\"result\":\"0xdead\",\"resultDec\":\"57005\",\"exit\":0,\"stdout\":\"\",\"stderr\":\"\",\"stdoutTruncated\":false,\"stderrTruncated\":false,\"signal\":null,\"signalName\":null,\"fault\":null,\"isolation\":{\"seccomp\":true,\"namespaces\":true,\"required\":true},\"addresses\":{\"code\":\"0x0\",\"input\":\"0x0\",\"stackTop\":\"0x0\"},\"steps\":0,\"trace\":[],\"wallUs\":0}'\n",
   );
   /* Not executable: the test is about which path is chosen, and if the resolver ever
    * chose this file the run would fail instead of returning a result. */
@@ -375,6 +478,7 @@ test("a planted dist/guest-exec in the working directory is never executed", () 
       trace: false,
       maxSteps: 0,
       unverified: false,
+      requireNamespaces: true,
     });
     assert.equal(reply.error, "");
     assert.equal(reply.run.result, "0x2a", "the real helper ran, not the planted one");
@@ -461,6 +565,7 @@ test("a caller-supplied limit is clamped before the helper sees it", () => {
     trace: false,
     maxSteps: 0,
     unverified: false,
+    requireNamespaces: true,
   });
   assert.equal(reply.error, "");
   assert.equal(reply.run.limits.timeoutMs, LIMIT_CEILING.timeoutMs, "the helper ran under the ceiling");
@@ -532,6 +637,23 @@ test("run-leaf runs a leaf the verifier accepts, and records that it was verifie
   const run0 = parseGuestRun(result.stdout);
   assert.equal(run0?.result, "0x0");
   assert.equal((JSON.parse(result.stdout) as { verified: boolean }).verified, true);
+});
+
+test("run-leaf records whether it required namespaces", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-cli-"));
+  const codePath = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes("31c0c3"));
+  const required = cli([process.execPath, "src/index.ts"], ["run-leaf", "--code", codePath]);
+  const optional = cli([process.execPath, "src/index.ts"], ["run-leaf", "--code", codePath, "--allow-no-namespaces"]);
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(required.status, 0, required.stderr);
+  assert.equal(optional.status, 0, optional.stderr);
+  const on = parseGuestRun(required.stdout);
+  const off = parseGuestRun(optional.stdout);
+  assert.equal(on?.isolation.required, true, "the default is to require them");
+  assert.equal(on?.isolation.namespaces, true);
+  assert.equal(off?.isolation.required, false, "the opt-out is recorded, not silent");
+  assert.equal(off?.isolation.namespaces, true);
 });
 
 test("run-leaf --unverified runs rejected bytes and records that it did", () => {

@@ -68,7 +68,10 @@ export type GuestAddresses = {
 
 export type GuestIsolation = {
   seccomp: boolean;
+  /** True when the guest ran in its own user, mount, net, ipc, uts, and pid namespaces. */
   namespaces: boolean;
+  /** True when the caller required them, so a false `namespaces` here is a refusal. */
+  required: boolean;
 };
 
 export type GuestRun = {
@@ -149,7 +152,7 @@ export function emptyRun(): GuestRun {
     signal: null,
     signalName: null,
     fault: null,
-    isolation: { seccomp: false, namespaces: false },
+    isolation: { seccomp: false, namespaces: false, required: false },
     addresses: { code: "", input: "", stackTop: "" },
     limits: { timeoutMs: 0, cpuMs: 0, rssBytes: 0, stdoutCap: 0, stderrCap: 0 },
     steps: 0,
