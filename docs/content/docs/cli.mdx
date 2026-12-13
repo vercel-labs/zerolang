@@ -1,20 +1,23 @@
 ---
 title: CLI reference
-description: The zerolang-eval command surface in this tree, with JSON payloads and exit codes
-summary: The evaluator is zerolang-eval, the project tool is zerolang, and every command accepts --json.
+description: The zero command surface, with JSON payloads and exit codes
+summary: One command, zero, runs the project tool and the evaluator; every command accepts --json.
 related:
   - /docs/install
   - /docs/program-format
 ---
 
-There are two commands. `zerolang-eval` is the evaluator, and `zerolang` is the project tool that
-creates a project, reads and edits a range, and records the result. Every command accepts `--json`
-for clients that parse output.
+There is one command, `zero`. It runs the project tool that creates a project, reads and edits a
+range, and records the result, and it runs the evaluator's leaf commands. Every command accepts
+`--json` for clients that parse output.
+
+Build it first: see [build from source](/docs/install). The binary is `dist/zero`, and it needs
+`dist/guest-exec` beside it because `test` and the leaf commands run code through it.
 
 | Command                            | Output                                                            | Exit |
 | ---------------------------------- | ----------------------------------------------------------------- | ---- |
-| `zerolang-eval --version [--json]` | Evaluator version, target profile, leaf ABI, and contract revision | 0    |
-| `zerolang-eval --help [--json]`    | The usage text, or the command list as JSON                        | 0    |
+| `zero --version [--json]` | Version, target profile, leaf ABI, and contract revision | 0 |
+| `zero --help [--json]`    | The usage text, or the command list as JSON              | 0 |
 
 `-v` is accepted for `--version` and `-h` for `--help`. The words `version` and `help` work as
 commands.
@@ -22,13 +25,13 @@ commands.
 ## --version
 
 ```sh
-$ zerolang-eval --version --json
-{"name":"zerolang-eval","version":"0.10.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+$ zero --version --json
+{"name":"zero","version":"0.10.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
 | Field      | Value in this tree  |
 | ---------- | ------------------- |
-| `name`     | `zerolang-eval`     |
+| `name`     | `zero`     |
 | `version`  | `0.10.0`            |
 | `target`   | `linux-x86_64`      |
 | `leafAbi`  | `zerolang-leaf-v1`  |
@@ -37,8 +40,8 @@ $ zerolang-eval --version --json
 ## --help
 
 ```sh
-$ zerolang-eval --help --json
-{"name":"zerolang-eval","version":"0.10.0","commands":["--version","--help"]}
+$ zero --help --json
+{"name":"zero","version":"0.10.0","commands":["create","observe","edit","test","revisions","receipt","rollback","verify-leaf","run-leaf","trace-leaf"]}
 ```
 
 ## Exit codes and errors
@@ -49,11 +52,11 @@ $ zerolang-eval --help --json
 | 2      | No command, or an unknown command    | A diagnostic on stderr; nothing on stdout  |
 
 With no arguments the evaluator prints the usage text to stderr, prefixed by
-`zerolang-eval: no command given`. With an unknown command it prints one JSON line to stderr,
+`zero: no command given`. With an unknown command it prints one JSON line to stderr,
 including when `--json` is absent:
 
 ```sh
-$ zerolang-eval frobnicate --json
+$ zero frobnicate --json
 {"ok":false,"error":"unknown-command","command":"frobnicate"}
 $ echo $?
 2
@@ -92,17 +95,17 @@ the `app` image, and the revisions the evaluator has accepted.
 
 | Command | Effect | Exit |
 | --- | --- | --- |
-| `zerolang create <dir> --range id:offset:capacity --leaf <hex>` | Create the project and publish its first revision | 0, or 1 when the leaf is rejected |
-| `zerolang observe --project <dir> [--range <id>]` | Print a range's bytes, capacity, used length, and digest | 0, or 1 for an unknown range |
-| `zerolang edit --project <dir> --range <id> --offset <n> --expected <hex> --new <hex>` | Replace bytes in place, verify, and publish a revision | 0, or 1 when the edit is refused |
-| `zerolang test --project <dir>` | Verify every range and report the recorded cases | 0, or 1 when a range stops verifying |
-| `zerolang revisions --project <dir>` | List the stored revisions and the current one | 0 |
-| `zerolang receipt --project <dir>` | Re-derive the current receipt and check its authentication | 0, or 1 when it does not match |
-| `zerolang rollback --project <dir> --to <digest>` | Point the project at an earlier revision | 0, or 1 for an unknown revision |
+| `zero create <dir> --range id:offset:capacity --leaf <hex>` | Create the project and publish its first revision | 0, or 1 when the leaf is rejected |
+| `zero observe --project <dir> [--range <id>]` | Print a range's bytes, capacity, used length, and digest | 0, or 1 for an unknown range |
+| `zero edit --project <dir> --range <id> --offset <n> --expected <hex> --new <hex>` | Replace bytes in place, verify, and publish a revision | 0, or 1 when the edit is refused |
+| `zero test --project <dir>` | Verify every range and report the recorded cases | 0, or 1 when a range stops verifying |
+| `zero revisions --project <dir>` | List the stored revisions and the current one | 0 |
+| `zero receipt --project <dir>` | Re-derive the current receipt and check its authentication | 0, or 1 when it does not match |
+| `zero rollback --project <dir> --to <digest>` | Point the project at an earlier revision | 0, or 1 for an unknown revision |
 
 An edit is refused when the bytes do not match `--expected`, when the replacement changes the length,
 when it runs past the range capacity, or when the range no longer verifies as a leaf. A refused edit
-publishes nothing. `zerolang test` verifies the current image and runs the public cases in the
+publishes nothing. `zero test` verifies the current image and runs the public cases in the
 isolated guest, comparing the leaf's return with the number each case names; the same run happens
 before publication, so a case that fails keeps the revision out of the store.
 

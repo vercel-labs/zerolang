@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 
 import { receiptMac, serializeReceipt, type SealedReceipt } from "../src/receipt/receipt.ts";
-import { runZerolang } from "./harness.ts";
+import { runCli as runZerolang } from "./harness.ts";
 
 /** A leaf the verifier accepts: sum the input bytes in rax. */
 const LEAF: string = "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3";
@@ -306,7 +306,7 @@ test("edit refuses an image whose behavior stops matching the cases", () => {
 
 test("--version and --help report the command surface", () => {
   const version = json(runZerolang(["--version", "--json"]));
-  assert.equal(version.name, "zerolang");
+  assert.equal(version.name, "zero");
   assert.equal(version.version, "0.10.0");
 
   const help = json(runZerolang(["--help", "--json"]));

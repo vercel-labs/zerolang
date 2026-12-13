@@ -67,7 +67,7 @@ function transcript(command: { file: string; prefix: string[] }): Transcript[] {
 }
 
 const node = transcript({ file: process.execPath, prefix: ["src/cli.ts"] });
-const binary = transcript({ file: join(ROOT, "dist/zerolang"), prefix: [] });
+const binary = transcript({ file: join(ROOT, "dist/zero"), prefix: [] });
 
 const mismatches: { index: number; field: string; node: string; binary: string }[] = [];
 for (let index = 0; index < STEPS.length; index++) {

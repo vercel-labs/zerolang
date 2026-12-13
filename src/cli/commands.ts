@@ -1,5 +1,5 @@
 /**
- * The `zerolang` command line: create a project, observe a range, edit it through the
+ * The `zero` command line: create a project, observe a range, edit it through the
  * mandatory verifier, inspect the revisions, and check the receipt.
  *
  * Every command prints JSON. A rejected artifact exits 1, a usage error exits 2.
@@ -41,11 +41,27 @@ import { parseHexInput } from "../verify/parse-hex.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE } from "../verify/isa-profile.ts";
 
-export const NAME = "zerolang";
+export const NAME = "zero";
 export const VERSION = "0.10.0";
 export const TARGET = "linux-x86_64";
 export const LEAF_ABI = "zerolang-leaf-v1";
 export const VERIFIER_VERSION = "0.10.0";
+
+/** Every command `zero` answers to, in the order the help report lists them. */
+export const ALL_COMMANDS: readonly string[] = [
+  "--version",
+  "--help",
+  "verify-leaf",
+  "run-leaf",
+  "trace-leaf",
+  "create",
+  "observe",
+  "edit",
+  "test",
+  "revisions",
+  "receipt",
+  "rollback",
+];
 
 const EXIT_OK = 0;
 const EXIT_REJECTED = 1;
@@ -54,20 +70,26 @@ const EXIT_USAGE = 2;
 const EXIT_REFUSED_HOST = 1;
 
 const USAGE = [
-  "zerolang " + VERSION + ": build and change native programs written as hex bytes",
+  NAME + " " + VERSION + ": build and change programs written as hex bytes",
   "",
   "Usage:",
-  "  zerolang create <dir> --range id:offset:capacity --leaf <hex>",
+  "  zero create <dir> --range id:offset:capacity --leaf <hex>",
   "                                          create a project and publish its first revision",
-  "  zerolang observe --project <dir> [--range <id>]",
+  "  zero observe --project <dir> [--range <id>]",
   "                                          read a range, its capacity, and the receipt digest",
-  "  zerolang edit --project <dir> --range <id> --offset <n> --expected <hex> --new <hex>",
+  "  zero edit --project <dir> --range <id> --offset <n> --expected <hex> --new <hex>",
   "                                          replace bytes in a range, verified before publication",
-  "  zerolang test --project <dir>           verify every range and report the recorded cases",
-  "  zerolang revisions --project <dir>      list the stored revisions",
-  "  zerolang receipt --project <dir>        check the current receipt against the artifacts",
-  "  zerolang rollback --project <dir> --to <digest>",
+  "  zero test --project <dir>               verify every range and run its public cases",
+  "  zero revisions --project <dir>          list the stored revisions",
+  "  zero receipt --project <dir>            check the current receipt against the artifacts",
+  "  zero rollback --project <dir> --to <digest>",
   "                                          point the project at an earlier revision",
+  "  zero verify-leaf --hex \"<hex>\" [--json]  verify one leaf from hex bytes",
+  "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
+  "  zero trace-leaf  --code FILE [--json]   run a leaf and record its instruction trace",
+  "",
+  "  zero --version [--json]                 version, target profile, and leaf ABI",
+  "  zero --help    [--json]                 this message, or the command list as JSON",
   "",
   "Commands print JSON. A rejected artifact exits 1 and a usage error exits 2.",
 ].join("\n");
@@ -192,7 +214,7 @@ function buildReceipt(project: Project, parent: string | null, publicResults: Ca
     intent_digest: intentDigest(project),
     tests_digest: testsDigest(project),
     parent_digest: parent,
-    verifier: { name: "zerolang-eval", version: VERIFIER_VERSION, profile: LEAF_PROFILE.id },
+    verifier: { name: "zero", version: VERIFIER_VERSION, profile: LEAF_PROFILE.id },
     target: TARGET,
     abi: LEAF_ABI,
     envelope_digest: "none:unpinned",
@@ -325,7 +347,7 @@ function publish(
 function createCommand(args: Args): number {
   const target = args.positionals.length > 0 ? (args.positionals[0] as string) : "";
   if (target === "") {
-    return usageError("create needs a directory: zerolang create <dir> --range id:offset:capacity --leaf <hex>");
+    return usageError("create needs a directory: zero create <dir> --range id:offset:capacity --leaf <hex>");
   }
   if (existsSync(join(target, "project.json"))) {
     return refuse("exists", target + " already holds a project");
@@ -699,17 +721,13 @@ export function runCli(argv: readonly string[]): number {
   const wantsJson = args.indexOf("--json") >= 0;
   const parsed = parseArgs(args.slice(1));
 
-  if (command === "" && wantsJson === false) {
-    process.stderr.write(USAGE + "\n");
+  if (command === "") {
+    process.stderr.write(NAME + ": no command given\n\n" + USAGE + "\n");
     return EXIT_USAGE;
   }
-  if (command === "" || command === "--help" || command === "-h" || command === "help") {
+  if (command === "--help" || command === "-h" || command === "help") {
     if (wantsJson) {
-      emit(JSON.stringify({
-        name: NAME,
-        version: VERSION,
-        commands: ["create", "observe", "edit", "test", "revisions", "receipt", "rollback"],
-      }, null, 2));
+      process.stdout.write(JSON.stringify({ name: NAME, version: VERSION, commands: ALL_COMMANDS }) + "\n");
       return EXIT_OK;
     }
     process.stdout.write(USAGE + "\n");
@@ -717,7 +735,9 @@ export function runCli(argv: readonly string[]): number {
   }
   if (command === "--version" || command === "-v" || command === "version") {
     if (wantsJson) {
-      emit(JSON.stringify({ name: NAME, version: VERSION, target: TARGET, leafAbi: LEAF_ABI, contract: "v1" }, null, 2));
+      process.stdout.write(
+        JSON.stringify({ name: NAME, version: VERSION, target: TARGET, leafAbi: LEAF_ABI, contract: "v1" }) + "\n",
+      );
       return EXIT_OK;
     }
     process.stdout.write(NAME + " " + VERSION + " (" + TARGET + ")\n");

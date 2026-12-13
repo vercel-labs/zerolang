@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Build the evaluator, create a zerolang project, and follow the edit cycle the contract defines
+description: Build zero, create a zerolang project, and follow the edit cycle the contract defines
 summary: Create a project directory, freeze what the program must do, then change bytes.
 related:
   - /docs/install
@@ -17,18 +17,19 @@ through one leaf that sums the bytes on stdin.
   Steps 5 to 7 describe the cycle the contract defines; the parts you can run today are steps 1 to 4.
 </Callout>
 
-## 1. Build the evaluator
+## 1. Build zero
 
 ```sh
 git clone https://github.com/vercel-labs/zerolang
 cd zerolang
 pnpm install
 pnpm run build
-./dist/zerolang-eval --version --json
+install -m 0755 dist/zero ~/.local/bin/zero
+zero --version --json
 ```
 
 The last command prints the version report shown in [Build from source](/docs/install). If it prints
-`{"name":"zerolang-eval","version":"0.10.0",...}`, the build is complete.
+`{"name":"zero","version":"0.10.0",...}`, the build is complete and `zero` is on your `PATH`.
 
 ## 2. Create the project
 
