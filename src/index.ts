@@ -7,6 +7,7 @@
  */
 import { readFileSync } from "node:fs";
 
+import { hostCommand } from "./host/cli.ts";
 import { parseHexInput } from "./verify/parse-hex.ts";
 import { verifyLeaf, type VerifyResult } from "./verify/index.ts";
 
@@ -28,10 +29,12 @@ const USAGE: string = [
   `  ${NAME} --help    [--json]                  this message, or the command list as JSON`,
   `  ${NAME} verify-leaf --hex "<hex>" [--json]  verify one leaf from hex bytes`,
   `  ${NAME} verify-leaf --file <path>  [--json]  verify one leaf from a hex file`,
+  `  ${NAME} run-leaf   --code <path>  [--json]  run one leaf in an isolated guest`,
+  `  ${NAME} trace-leaf --code <path>  [--json]  the same run, with an instruction trace`,
   "",
   "Hex input is instruction-framed or plain spaced pairs. Everything after `;` on a",
-  "line is a comment and is ignored. Exit status is 0 when the leaf verifies, 1 when",
-  `it is rejected, and ${EXIT_USAGE} for a usage error.`,
+  "line is a comment and is ignored. Exit status is 0 on success, 1 when a leaf is",
+  `rejected or a guest run ends in a fault, trap, or limit, and ${EXIT_USAGE} for a usage error.`,
 ].join("\n");
 
 function versionReport(): string {
@@ -48,7 +51,7 @@ function helpReport(): string {
   return JSON.stringify({
     name: NAME,
     version: VERSION,
-    commands: ["--version", "--help", "verify-leaf"],
+    commands: ["--version", "--help", "verify-leaf", "run-leaf", "trace-leaf"],
   });
 }
 
@@ -132,6 +135,9 @@ function main(argv: readonly string[]): number {
   if (command === "verify-leaf") {
     return verifyCommand(args.slice(1));
   }
+
+  const hosted: number | null = hostCommand(command, args);
+  if (hosted !== null) return hosted;
 
   if (command === "") {
     process.stderr.write(`${NAME}: no command given\n\n${USAGE}\n`);

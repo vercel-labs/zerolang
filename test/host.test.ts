@@ -1,0 +1,413 @@
+/**
+ * The host side: `native/guest-exec` and `src/host/*`.
+ *
+ * Every fixture below is written out by hand as bytes. Nothing in this file assembles,
+ * compiles, or generates a program. An assembler may appear only in a separate read-only
+ * cross-check of a decoder, and it never produces bytes that a program uses.
+ */
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+import { before, test } from "node:test";
+
+import { DEFAULT_LIMITS, buildGuest, guestBinaryPath, runGuest } from "../src/host/guest-exec.ts";
+import { parseGuestRun, type GuestRun, type TraceStep } from "../src/host/protocol.ts";
+import { parseSuite, runSuite } from "../src/host/runner.ts";
+import { diffTrace, type PredictedStep } from "../src/host/trace-diff.ts";
+import { BIN, ROOT } from "./harness.ts";
+
+/* ---- fixtures, as bytes ---------------------------------------------- */
+
+/** `mov eax, 42`, then `ret`. */
+const RET_42: string = "b82a000000c3";
+/** `movzx eax, byte [rdi]`, then `ret`. Reads buf[0]. */
+const LOAD_FIRST: string = "0fb607c3";
+/** `movzx eax, byte [rdi+rsi]`, then `ret`. Reads buf[len], one past the input. */
+const LOAD_AT_LEN: string = "0fb60437c3";
+/** `movzx eax, byte [rdi+rsi-1]`, then `ret`. Reads buf[len-1], the last input byte. */
+const LOAD_LAST: string = "0fb64437ffc3";
+/** `int3`. Traps at offset 0. */
+const TRAP: string = "cc";
+/** `jmp $`. Runs until something outside stops it. */
+const SPIN: string = "ebfe";
+/** `mov eax, 39`, then `syscall`. getpid, which the filter does not allow. */
+const SYSCALL_GETPID: string = "b8270000000f05";
+/** `movzx eax,byte [rdi]` ; `test eax,eax` ; `jz +5` ; `mov eax,1` ; `ret`. */
+const ZERO_OR_ONE: string = "0fb60785c07405b801000000c3";
+/** write(1, "ok\n", 3), then exit_group(3). */
+const WRITE_OK_EXIT_3: string = "b801000000bf01000000488d3513000000ba030000000f05b8e7000000bf030000000f056f6b0a";
+/** read(0, rsp-16, 16), movzx eax, byte [rsp-16], then ret. Reads stdin through fd 0. */
+const READ_STDIN: string = "31c031ff488d7424f0ba100000000f05480fb64424f0c3";
+
+function bytes(hex: string): Uint8Array {
+  const out: Uint8Array = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+function input(text: string): Uint8Array {
+  return new TextEncoder().encode(text);
+}
+
+type RunOverrides = {
+  trace?: boolean;
+  maxSteps?: number;
+  timeoutMs?: number;
+  stdoutCap?: number;
+};
+
+function run(codeHex: string, stdin: Uint8Array, overrides?: RunOverrides): GuestRun {
+  const limits = {
+    ...DEFAULT_LIMITS,
+    ...(overrides !== undefined && overrides.timeoutMs !== undefined ? { timeoutMs: overrides.timeoutMs } : {}),
+    ...(overrides !== undefined && overrides.stdoutCap !== undefined ? { stdoutCap: overrides.stdoutCap } : {}),
+  };
+  const reply = runGuest({
+    code: bytes(codeHex),
+    stdin,
+    limits,
+    trace: overrides !== undefined && overrides.trace === true,
+    maxSteps: overrides !== undefined && overrides.maxSteps !== undefined ? overrides.maxSteps : 4096,
+  });
+  assert.equal(reply.error, "", `guest-exec: ${reply.error} ${reply.detail}`);
+  return reply.run;
+}
+
+before(() => {
+  if (process.cwd() !== ROOT) process.chdir(ROOT);
+  const built = buildGuest();
+  assert.equal(built.error, "", `building native/guest-exec.c failed: ${built.detail}`);
+  assert.equal(guestBinaryPath(), join(ROOT, "dist", "guest-exec"));
+});
+
+/* ---- the leaf ABI ---------------------------------------------------- */
+
+test("a leaf returns its result in rax", () => {
+  const result = run(RET_42, new Uint8Array(0));
+  assert.equal(result.ok, true);
+  assert.equal(result.outcome, "returned");
+  assert.equal(result.result, "0x2a");
+  assert.equal(result.resultDec, "42");
+  assert.equal(result.exit, 0);
+  assert.equal(result.fault, null);
+});
+
+test("the input buffer arrives in rdi with its length in rsi", () => {
+  const first = run(LOAD_FIRST, input("abc"));
+  assert.equal(first.result, "0x61");
+  const bounded = run(LOAD_LAST, input("abc"));
+  assert.equal(bounded.result, "0x63", "buf[len-1] is the last input byte");
+});
+
+test("stdin is fed to the guest through fd 0", () => {
+  const result = run(READ_STDIN, input("abc"));
+  assert.equal(result.ok, true);
+  assert.equal(result.result, "0x61");
+});
+
+test("a guest that writes and exits reports both", () => {
+  const result = run(WRITE_OK_EXIT_3, new Uint8Array(0));
+  assert.equal(result.outcome, "exited");
+  assert.equal(result.exit, 3);
+  assert.equal(result.stdout, "6f6b0a");
+  assert.equal(result.stdoutTruncated, false);
+});
+
+test("stdout is capped and the cap is reported", () => {
+  const result = run(WRITE_OK_EXIT_3, new Uint8Array(0), { stdoutCap: 2 });
+  assert.equal(result.stdout, "6f6b");
+  assert.equal(result.stdoutTruncated, true);
+});
+
+/* ---- boundaries: the input guard page -------------------------------- */
+
+test("len = 0: reading buf[0] hits the guard page", () => {
+  const result = run(LOAD_FIRST, new Uint8Array(0));
+  assert.equal(result.ok, false);
+  assert.equal(result.outcome, "fault");
+  assert.notEqual(result.fault, null);
+  assert.equal(result.fault?.signal, 11, "SIGSEGV");
+  assert.equal(result.fault?.offset, 0, "the faulting instruction is the load at offset 0");
+  assert.equal(result.fault?.addr, result.addresses.input, "the fault address is the buffer itself");
+});
+
+test("len = 4096: the last byte is readable", () => {
+  const big: Uint8Array = new Uint8Array(4096);
+  for (let i = 0; i < big.length; i++) big[i] = i & 0xff;
+  const result = run(LOAD_LAST, big);
+  assert.equal(result.ok, true);
+  assert.equal(result.result, "0xff");
+});
+
+test("len = 4096: one byte past the input hits the guard page", () => {
+  const big: Uint8Array = new Uint8Array(4096);
+  const result = run(LOAD_AT_LEN, big);
+  assert.equal(result.outcome, "fault");
+  const base: number = parseInt(result.addresses.input.slice(2), 16);
+  assert.equal(parseInt(String(result.fault?.addr), 16), base + 4096);
+});
+
+test("an out-of-range read past a short input is a SIGSEGV at buf[len]", () => {
+  const result = run(LOAD_AT_LEN, input("abc"));
+  assert.equal(result.outcome, "fault");
+  assert.equal(result.fault?.signal, 11);
+  const base: number = parseInt(result.addresses.input.slice(2), 16);
+  assert.equal(parseInt(String(result.fault?.addr), 16), base + 3);
+});
+
+/* ---- hostile behavior ------------------------------------------------ */
+
+test("a trap byte is reported as a trap at its own offset", () => {
+  const result = run(TRAP, new Uint8Array(0));
+  assert.equal(result.outcome, "trap");
+  assert.equal(result.fault?.signal, 5, "SIGTRAP");
+  assert.equal(result.fault?.offset, 0);
+});
+
+test("a spinning guest is killed by the wall-clock watchdog", () => {
+  const result = run(SPIN, new Uint8Array(0), { timeoutMs: 150 });
+  assert.equal(result.outcome, "timeout");
+  assert.equal(result.signalName, "SIGKILL");
+});
+
+test("a syscall outside the allowlist kills the guest", () => {
+  const result = run(SYSCALL_GETPID, new Uint8Array(0));
+  assert.equal(result.ok, false);
+  assert.equal(result.outcome, "seccomp");
+  assert.equal(result.signalName, "SIGSYS");
+});
+
+test("every run reports its isolation", () => {
+  const result = run(RET_42, new Uint8Array(0));
+  assert.equal(result.isolation.seccomp, true);
+  assert.equal(typeof result.isolation.namespaces, "boolean");
+});
+
+/* ---- traces ---------------------------------------------------------- */
+
+test("a trace is one entry per instruction, and identical between runs", () => {
+  const first = run(RET_42, new Uint8Array(0), { trace: true });
+  const second = run(RET_42, new Uint8Array(0), { trace: true });
+  assert.equal(first.steps, 2, "mov eax,42 then ret");
+  assert.deepEqual(first.trace, second.trace, "fixed addresses make a trace reproducible");
+  const steps: TraceStep[] = first.trace;
+  assert.equal(steps[0]?.offset, 0);
+  assert.equal(steps[0]?.rax, "0x0", "the leaf starts with rax cleared");
+  assert.equal(steps[1]?.offset, 5);
+  assert.equal(steps[1]?.rax, "0x2a");
+});
+
+test("a traced run and a plain run agree on the result", () => {
+  const plain = run(RET_42, new Uint8Array(0));
+  const traced = run(RET_42, new Uint8Array(0), { trace: true, maxSteps: 4096 });
+  assert.equal(plain.result, traced.result);
+  assert.equal(traced.trace[traced.trace.length - 1]?.rax, plain.result);
+});
+
+test("a traced fault reports the same status as a plain run", () => {
+  const plain = run(LOAD_AT_LEN, input("abc"));
+  const traced = run(LOAD_AT_LEN, input("abc"), { trace: true });
+  assert.equal(traced.outcome, plain.outcome);
+  assert.equal(traced.exit, plain.exit);
+  assert.equal(traced.signalName, plain.signalName);
+  assert.equal(traced.fault?.offset, plain.fault?.offset);
+});
+
+test("the step limit stops a long run and says so", () => {
+  const result = run(RET_42, new Uint8Array(0), { trace: true, maxSteps: 1 });
+  assert.equal(result.outcome, "step-limit");
+  assert.equal(result.steps, 1);
+});
+
+/* ---- predict-before-run ---------------------------------------------- */
+
+test("a correct prediction matches", () => {
+  const traced = run(RET_42, new Uint8Array(0), { trace: true });
+  const prediction: PredictedStep[] = [
+    { offset: 0, rax: "0x0" },
+    { offset: 5, rax: "0x2a" },
+  ];
+  const diff = diffTrace(prediction, traced.trace);
+  assert.equal(diff.ok, true);
+  assert.equal(diff.steps, 2);
+});
+
+test("an off-by-one predicted offset is the first divergence", () => {
+  const traced = run(LOAD_LAST, input("abc"), { trace: true });
+  const prediction: PredictedStep[] = [{ offset: 0 }, { offset: 6 }];
+  const diff = diffTrace(prediction, traced.trace);
+  assert.equal(diff.ok, false);
+  assert.equal(diff.reason, "offset");
+  assert.equal(diff.index, 1);
+  assert.equal(diff.predicted, "6");
+  assert.equal(diff.actual, "5");
+});
+
+test("a flag-clobber prediction is reported as a register delta", () => {
+  const traced = run(LOAD_LAST, input("abc"), { trace: true });
+  const prediction: PredictedStep[] = [{ offset: 0, rflags: "0x204" }];
+  const diff = diffTrace(prediction, traced.trace);
+  assert.equal(diff.ok, false);
+  assert.equal(diff.reason, "register");
+  assert.equal(diff.index, 0);
+  assert.equal(diff.field, "rflags");
+  assert.equal(diff.predicted, "0x204");
+  assert.equal(diff.actual, traced.trace[0]?.rflags);
+});
+
+test("a prediction from the other branch diverges at the branch", () => {
+  const zero = run(ZERO_OR_ONE, input("\u0000"), { trace: true });
+  const nonzero = run(ZERO_OR_ONE, input("a"), { trace: true });
+  assert.deepEqual(
+    zero.trace.map((step: TraceStep): number => step.offset),
+    [0, 3, 5, 12],
+    "a zero first byte takes the branch to ret",
+  );
+  assert.deepEqual(
+    nonzero.trace.map((step: TraceStep): number => step.offset),
+    [0, 3, 5, 7, 12],
+    "a nonzero first byte falls through",
+  );
+  /* Offsets only: the prediction commits to the path, not to intermediate values. */
+  const prediction: PredictedStep[] = zero.trace.map((step: TraceStep): PredictedStep => ({ offset: step.offset }));
+  const diff = diffTrace(prediction, nonzero.trace);
+  assert.equal(diff.ok, false);
+  assert.equal(diff.reason, "offset");
+  assert.equal(diff.index, 3);
+  assert.equal(diff.predicted, "12");
+  assert.equal(diff.actual, "7");
+});
+
+test("a prediction that stops early is rejected", () => {
+  const traced = run(RET_42, new Uint8Array(0), { trace: true });
+  const diff = diffTrace([{ offset: 0 }], traced.trace);
+  assert.equal(diff.ok, false);
+  assert.equal(diff.reason, "extra");
+  assert.equal(diff.index, 1);
+});
+
+test("a prediction that runs long is rejected", () => {
+  const traced = run(RET_42, new Uint8Array(0), { trace: true });
+  const diff = diffTrace([{ offset: 0 }, { offset: 5 }, { offset: 6 }], traced.trace);
+  assert.equal(diff.ok, false);
+  assert.equal(diff.reason, "missing");
+  assert.equal(diff.index, 2);
+});
+
+/* ---- literal test suites --------------------------------------------- */
+
+function suiteFor(casesJson: string): { ok: boolean; cases: { name: string; ok: boolean }[] } {
+  const parsed = parseSuite(casesJson);
+  assert.equal(parsed.error, "", `suite: ${parsed.error} ${parsed.detail}`);
+  const report = runSuite(bytes(WRITE_OK_EXIT_3), parsed.suite as { cases: [] });
+  assert.equal(report.error, "", `suite run: ${report.error} ${report.detail}`);
+  const summary = report.report as { ok: boolean; cases: { name: string; ok: boolean }[] };
+  return { ok: summary.ok, cases: summary.cases };
+}
+
+test("a literal suite passes on exact stdout and exit status", () => {
+  const suite = suiteFor(
+    JSON.stringify({
+      cases: [{ name: "ok", stdin_hex: "", stdout: "ok\n", exit: 3 }],
+    }),
+  );
+  assert.equal(suite.ok, true);
+  assert.deepEqual(suite.cases.map((c) => c.name), ["ok"]);
+});
+
+test("a suite fails on a byte of stdout", () => {
+  const suite = suiteFor(
+    JSON.stringify({
+      cases: [{ name: "wrong", stdin_hex: "", stdout: "OK\n", exit: 3 }],
+    }),
+  );
+  assert.equal(suite.ok, false);
+  assert.equal(suite.cases[0]?.ok, false);
+});
+
+test("a suite fails on the exit status", () => {
+  const suite = suiteFor(
+    JSON.stringify({
+      cases: [{ name: "wrong", stdin_hex: "", stdout: "ok\n", exit: 0 }],
+    }),
+  );
+  assert.equal(suite.ok, false);
+});
+
+test("a suite that is not the documented shape is refused", () => {
+  const parsed = parseSuite(JSON.stringify({ cases: [{ name: "x", stdin_hex: "zz", stdout: "", exit: 0 }] }));
+  assert.equal(parsed.suite, null);
+  assert.equal(parsed.error, "suite-invalid");
+});
+
+/* ---- the command line ------------------------------------------------ */
+
+function cli(prefix: readonly string[], args: readonly string[]) {
+  const result = spawnSync(prefix[0] as string, [...prefix.slice(1), ...args], {
+    cwd: ROOT,
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  return { status: result.status ?? -1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+}
+
+test("run-leaf prints one JSON verdict on the command line", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-cli-"));
+  const codePath = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes(RET_42));
+  const result = cli([process.execPath, "src/index.ts"], ["run-leaf", "--code", codePath]);
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trimEnd().includes("\n"), false, "one line of JSON");
+  const run0 = parseGuestRun(result.stdout);
+  assert.notEqual(run0, null);
+  assert.equal(run0?.result, "0x2a");
+});
+
+test("a usage error is one JSON line on stderr", () => {
+  const result = cli([process.execPath, "src/index.ts"], ["run-leaf", "--code"]);
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, "");
+  const lines = result.stderr.trimEnd().split("\n");
+  assert.equal(lines.length, 1, "one JSON line, like every other refusal");
+  const error = JSON.parse(lines[0] as string) as { ok: boolean; error: string; usage: string[] };
+  assert.equal(error.ok, false);
+  assert.equal(error.error, "usage");
+  assert.equal(Array.isArray(error.usage), true);
+});
+
+test("trace-leaf rejects a bad prediction file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-cli-"));
+  const codePath = join(dir, "leaf.bin");
+  const predictPath = join(dir, "prediction.json");
+  writeFileSync(codePath, bytes(RET_42));
+  writeFileSync(predictPath, "not json");
+  const result = cli([process.execPath, "src/index.ts"], [
+    "trace-leaf",
+    "--code",
+    codePath,
+    "--predict",
+    predictPath,
+  ]);
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /predict-invalid/);
+});
+
+test(
+  "the shipped binary and the Node build print the same verdict",
+  { skip: BIN === "" ? "run pnpm run test:strict to compare the shipped binary" : false },
+  () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-parity-"));
+  const codePath = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes(ZERO_OR_ONE));
+  const args = ["trace-leaf", "--code", codePath, "--stdin-hex", "61"];
+    const node = cli([process.execPath, "src/index.ts"], args);
+    const shipped = cli([BIN], args);
+    rmSync(dir, { recursive: true, force: true });
+    assert.equal(node.status, shipped.status);
+    assert.equal(node.stdout, shipped.stdout, "identical bytes, not just an equal object");
+  },
+);
