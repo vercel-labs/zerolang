@@ -3,13 +3,12 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { config } from "@/lib/geistdocs/config";
 import { getLocalizedPath } from "@/lib/geistdocs/public-path";
-import { Command } from "./components/command";
 import { Hex } from "./components/hex";
-import { Column, Meander, Panel } from "./components/window";
+import { Panel } from "./components/window";
 
 const title = "zerolang";
 const description =
-  "zerolang is a research project from Vercel Labs. Its hypothesis is that human-readable code will no longer be a part of software. Agents write programs directly as hex machine code, with no compiler or assembler, and a verifier checks every edit before it is accepted.";
+  "zerolang is a development system for programs written directly as hex machine code. An agent writes the bytes that run, with no source language, compiler, assembler, or linker, and a verifier checks every edit. It is a research project from Vercel Labs.";
 
 export const generateMetadata = async ({
   params,
@@ -31,18 +30,18 @@ export const generateMetadata = async ({
   };
 };
 
-// Small capitals, widely spaced, as an inscription is cut.
-const inscribed = "text-[11px] uppercase tracking-[0.28em] text-gray-900";
+const label = "text-[11px] uppercase tracking-[0.2em] text-gray-900";
 const h2 =
-  "text-balance text-[34px] leading-[1.05] font-normal tracking-[-0.045em] sm:text-[48px]";
-const statement =
+  "text-balance text-[28px] leading-[1.1] font-normal tracking-[-0.04em] sm:text-[36px]";
+const lead =
   "text-pretty text-lg leading-7 tracking-[-0.01em] text-gray-900 sm:text-xl sm:leading-8";
 const button =
   "flex h-10 items-center border border-gray-alpha-400 px-5 text-sm font-medium transition-colors hover:bg-gray-alpha-200";
 const prose = "text-pretty text-base leading-7 text-gray-900";
-const h3 = "text-lg font-medium tracking-[-0.02em]";
+const h3 = "text-base font-medium tracking-[-0.01em]";
+const link = "font-medium text-sm underline underline-offset-4";
 
-const clone = "git clone https://github.com/vercel-labs/zerolang";
+const repository = "https://github.com/vercel-labs/zerolang";
 // The day of the runs every number on this page comes from.
 const measuredOn = "December 13, 2026";
 
@@ -78,7 +77,7 @@ const measured = [
     unit: "",
     name: "Compilers or assemblers",
     about:
-      "Nothing translates the program. The agent writes the bytes that run.",
+      "Between the agent and the bytes that run. A program has no source language and no linker either.",
   },
   {
     value: "~5",
@@ -175,46 +174,26 @@ const notYet = [
   ],
 ] as const;
 
-/** A section, as a paper numbers them: a Greek key, its numeral and name, its claim, then its body. */
+/** A section: its number and name in the margin, then its heading, lead, and body. */
 const Section = ({
-  numeral,
+  number,
   name,
   heading,
-  lead,
-  href,
-  link,
   children,
 }: {
-  numeral: string;
+  number: string;
   name: string;
-  heading: ReactNode;
-  lead: ReactNode;
-  href?: string;
-  link?: string;
+  heading: string;
   children: ReactNode;
 }) => (
-  <section>
-    <Meander />
-    <div className="py-24 sm:py-32">
-      <div className="mx-auto flex max-w-[760px] flex-col items-center text-center">
-        <p className={inscribed}>
-          {numeral}
-          <span className="mx-3 text-gray-alpha-600">·</span>
-          {name}
-        </p>
-        <h2 className={`mt-8 ${h2}`}>{heading}</h2>
-        <p className={`mt-6 max-w-[620px] ${statement}`}>{lead}</p>
-        {href && link ? (
-          <Link
-            className="mt-6 font-medium text-sm underline underline-offset-4"
-            href={href}
-            prefetch={true}
-          >
-            {link}
-          </Link>
-        ) : null}
-      </div>
-      <div className="mt-14 sm:mt-20">{children}</div>
+  <section className="grid gap-x-12 gap-y-6 border-gray-alpha-400 border-t py-16 sm:py-24 lg:grid-cols-[200px_minmax(0,1fr)]">
+    <p className={label}>
+      <span className="font-mono text-gray-700">{number}</span>
+      <span className="ml-4">{name}</span>
+    </p>
+    <div className="min-w-0">
+      <h2 className={h2}>{heading}</h2>
+      {children}
     </div>
   </section>
 );
@@ -244,69 +223,43 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
   const path = (href: string) => getLocalizedPath(lang, href);
 
   return (
-    <div className="mx-auto mt-(--fd-nav-height) w-full max-w-[1280px] px-6">
-      {/* The hero is a temple front: an entablature, two columns, and its steps. */}
-      <section className="pt-10 pb-24 sm:pt-16 sm:pb-32">
-        <div className="border-gray-alpha-400 border-y py-3 text-center">
-          <p className={inscribed}>
-            Vercel Labs
-            <span className="mx-3 text-gray-alpha-600">·</span>
-            Research
-            <span className="mx-3 text-gray-alpha-600">·</span>
-            MMXXVI
-          </p>
-        </div>
-        <div className="mt-1 border-gray-alpha-400 border-t" />
-
-        <div className="flex items-stretch justify-between gap-8">
-          <div className="hidden lg:block">
-            <Column bytes={leafBytes} />
-          </div>
-          <div className="flex min-w-0 flex-1 flex-col items-center py-16 text-center sm:py-24">
-            <p className={inscribed}>Hypothesis</p>
-            <h1 className="mt-8 max-w-[820px] text-balance font-normal! text-[40px]! leading-[1.02]! tracking-[-0.05em]! sm:text-[64px]!">
-              Human-readable code will no longer be a part of software
-            </h1>
-            <p className={`mt-8 max-w-[600px] ${statement}`}>
-              <span className="text-gray-1000">
-                zerolang is the experiment.
-              </span>{" "}
-              Agents write programs directly as machine code, with no compiler
-              or assembler, and a verifier checks every edit before it is
-              accepted.
-            </p>
-            <div className="mt-10 flex max-w-full flex-wrap items-center justify-center gap-3">
-              <Command>{clone}</Command>
-              <Link className={button} href={path("/docs")} prefetch={true}>
-                Read the docs
-              </Link>
-            </div>
-          </div>
-          <div className="hidden lg:block">
-            <Column bytes={leafBytes} />
-          </div>
+    <div className="mx-auto mt-(--fd-nav-height) w-full max-w-[1120px] px-6">
+      <section className="py-20 sm:py-32">
+        <p className={label}>Vercel Labs research</p>
+        <h1 className="mt-8 max-w-[900px] text-balance font-normal! text-[38px]! leading-[1.05]! tracking-[-0.05em]! sm:text-[60px]!">
+          A development system for programs written directly as hex machine
+          code
+        </h1>
+        <p className={`mt-8 max-w-[680px] ${lead}`}>
+          In zerolang, an agent writes the bytes that run. A program has no
+          source language, compiler, assembler, or linker, and a verifier
+          checks every edit before it is accepted.
+        </p>
+        <div className="mt-10 flex max-w-full flex-wrap items-center gap-3">
+          <Link className={button} href={path("/docs")} prefetch={true}>
+            Read the docs
+          </Link>
+          <a className={button} href={repository}>
+            View the source
+          </a>
         </div>
 
-        <div className="mx-6 border-gray-alpha-400 border-t" />
-        <div className="mx-3 mt-1.5 border-gray-alpha-400 border-t" />
-        <div className="mt-1.5 border-gray-alpha-400 border-t" />
-
-        <dl className="mt-16 grid border-gray-alpha-400 border-y md:grid-cols-3 md:divide-x md:divide-gray-alpha-400">
+        <dl className="mt-20 grid border-gray-alpha-400 border-y sm:mt-28 md:grid-cols-3 md:divide-x md:divide-gray-alpha-400">
           {measured.map((item) => (
             <div
-              className="flex flex-col items-center border-gray-alpha-400 border-b px-6 py-10 text-center last:border-b-0 md:border-b-0"
+              className="border-gray-alpha-400 border-b py-8 last:border-b-0 md:border-b-0 md:px-8 md:first:pl-0"
               key={item.name}
             >
-              <dt className={inscribed}>{item.name}</dt>
-              <dd className="mt-6 font-normal text-[72px] leading-none tracking-[-0.05em]">
+              <dt className={label}>{item.name}</dt>
+              <dd className="mt-5 font-normal text-[56px] leading-none tracking-[-0.05em]">
                 {item.value}
                 {item.unit ? (
-                  <span className="ml-1.5 text-2xl text-gray-900 tracking-[-0.03em]">
+                  <span className="ml-1.5 text-gray-900 text-xl tracking-[-0.03em]">
                     {item.unit}
                   </span>
                 ) : null}
               </dd>
-              <dd className="mt-6 max-w-[300px] text-pretty text-gray-900 text-sm leading-5">
+              <dd className="mt-5 max-w-[300px] text-pretty text-gray-900 text-sm leading-5">
                 {item.about}
               </dd>
             </div>
@@ -315,60 +268,62 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
       </section>
 
       <Section
-        heading={
-          <>
-            Agents read the bytes.
-            <br />
-            People read the intent.
-          </>
-        }
-        lead="Source code exists so that people can read and change programs. When an agent does the reading and the changing, the source is a step that only the compiler needs."
+        heading="Why write machine code directly"
         name="Premise"
-        numeral="I"
+        number="01"
       >
-        <div className="grid items-stretch gap-5 lg:grid-cols-2">
-          <Panel note="What people read" title="intent.md">
+        <div className="mt-6 max-w-[680px] space-y-5">
+          <p className={prose}>
+            Source code exists so that people can read and change programs,
+            and a compiler, an assembler, and a linker turn it into the bytes
+            that run. zerolang assumes that an agent reads and writes all of a
+            program&apos;s code. With no person reading the code, the agent
+            edits the executable itself, and the executable is the only copy
+            of the program.
+          </p>
+          <p className={prose}>
+            People read <code className="font-mono text-[14px]">intent.md</code>{" "}
+            instead. It records in plain language what the program must do,
+            its limits, and the ruling made wherever the intent was ambiguous.
+          </p>
+          <p className={prose}>
+            Two problems stand between this and practical use, and the project
+            works on both. Nobody reviews machine code line by line, so a
+            verifier has to check each edit. A v1 leaf is also small, at most
+            128 bytes with one bounded loop, and programs larger than one leaf
+            don&apos;t run yet.
+          </p>
+        </div>
+        <div className="mt-12 grid items-stretch gap-5 lg:grid-cols-2">
+          <Panel note="Read by people" title="intent.md">
             <pre className="overflow-x-auto p-6 font-mono text-[13px] text-gray-1000 leading-6">
               {intent}
             </pre>
           </Panel>
-          <Panel note="What agents read and write" title="app">
+          <Panel note="Read and written by agents" title="app">
             <Hex className="p-6 leading-6!" lines={leafSum} />
           </Panel>
         </div>
-        <div className="mx-auto mt-14 grid max-w-[1000px] gap-x-12 gap-y-6 md:grid-cols-3">
-          <p className={prose}>
-            A zerolang program has no source. The agent writes the executable
-            itself, as hex.
-          </p>
-          <p className={prose}>
-            What people read gets plainer in turn: an intent, in ordinary
-            language, that says what the program must do and what was ruled
-            where that was unclear.
-          </p>
-          <p className={prose}>
-            Six months ago, models couldn&apos;t do this. Now they can. What is
-            still missing is verification and scale, and this project works on
-            both.
-          </p>
-        </div>
+        <p className="mt-4 text-gray-900 text-sm">
+          The intent for a program that sums its input, and the 25-byte leaf
+          that does the summing. The verifier reads only the hex bytes. The
+          offsets and comments are for the author.
+        </p>
       </Section>
 
       <Section
-        heading={
-          <>
-            Every edit is checked
-            <br />
-            before it counts
-          </>
-        }
-        href={path("/docs/program-format")}
-        lead="Nobody reviews machine code line by line, so a machine has to. The verifier rejects any fact it cannot prove, and a rejected edit changes nothing."
-        link="Read what the verifier checks"
+        heading="The verifier checks every edit before it is accepted"
         name="Verification"
-        numeral="II"
+        number="02"
       >
-        <div className="grid items-stretch gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <p className={`mt-6 max-w-[680px] ${prose}`}>
+          The verifier decodes a leaf, checks each instruction against an
+          allowlist, and proves that its loop is bounded and its memory reads
+          stay inside the input. A second decoder must agree with the first.
+          When the verifier can&apos;t prove one of these, it refuses the leaf,
+          and only a verified leaf reaches the isolated guest that runs it.
+        </p>
+        <div className="mt-12 grid items-stretch gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <Panel note="Exit 0" title="Accepted">
             <dl className="divide-y divide-gray-alpha-400 px-6">
               {verdict.map(([field, value]) => (
@@ -401,49 +356,30 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
             </div>
           </Panel>
         </div>
-        <p className="mt-4 text-center text-gray-900 text-sm">
-          Left: the verifier&apos;s report for the 25-byte leaf above. Right:
-          three leaves it refused, with the code and message it printed.
+        <p className="mt-4 text-gray-900 text-sm">
+          The verifier&apos;s report for the 25-byte leaf above, and three
+          leaves it refused, with the code and message it printed for each.
         </p>
-        <ul className="mx-auto mt-14 grid max-w-[1000px] gap-x-12 gap-y-8 md:grid-cols-3">
-          <li>
-            <h3 className={h3}>Proved, then run</h3>
-            <p className={`mt-2 ${prose}`}>
-              Only a verified leaf reaches the isolated guest that runs it.
-            </p>
-          </li>
-          <li>
-            <h3 className={h3}>Two decoders</h3>
-            <p className={`mt-2 ${prose}`}>
-              A leaf is decoded twice. If the decoders disagree, or the second
-              is missing, the leaf is refused.
-            </p>
-          </li>
-          <li>
-            <h3 className={h3}>Small on purpose</h3>
-            <p className={`mt-2 ${prose}`}>
-              A v1 leaf is at most 128 bytes with one bounded loop. Scale is the
-              open problem.
-            </p>
-          </li>
-        </ul>
+        <Link
+          className={`mt-8 inline-block ${link}`}
+          href={path("/docs/program-format")}
+          prefetch={true}
+        >
+          Read what the verifier checks
+        </Link>
       </Section>
 
       <Section
-        heading={
-          <>
-            Hex is slower
-            <br />
-            to write than C
-          </>
-        }
-        href={path("/docs/measurements")}
-        lead="Slower than C today, measured each round. We publish what we measure, including the results that went against the hypothesis."
-        link="See every measurement"
-        name="Results"
-        numeral="III"
+        heading="Hex is slower to write than C today"
+        name="Measurements"
+        number="03"
       >
-        <div className="grid items-start gap-x-16 gap-y-12 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <p className={`mt-6 max-w-[680px] ${prose}`}>
+          In the runs of {measuredOn}, the same model took longer per accepted
+          edit in hex than in C in most setups. Across all of them, hex was 3.2×
+          slower. Speed is measured again each round.
+        </p>
+        <div className="mt-12 grid items-start gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <Panel
             note={measuredOn}
             title="Median seconds per accepted edit, low effort"
@@ -467,56 +403,59 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
               ))}
             </dl>
             <p className="border-gray-alpha-400 border-t px-6 py-4 text-gray-900 text-xs leading-5">
-              15 edit tasks per model on a small program, the same model on
-              each side, 0 hidden wrong answers. Assembly is a measuring stick
-              here, not an input zerolang accepts.
+              15 edit tasks per model on a small program, with the same model
+              writing each format, and 0 hidden wrong answers. Assembly is a
+              comparison only. zerolang doesn&apos;t accept it as input.
             </p>
           </Panel>
-          <ul className="space-y-10">
+          <ul className="space-y-8">
             <li>
-              <h3 className={h3}>Where the time goes</h3>
+              <h3 className={h3}>The model accounts for the time</h3>
               <p className={`mt-2 ${prose}`}>
-                Not into tools. The verifier took about 5 ms and the C compile
-                about 65 ms. The model accounts for the rest, and most of
-                hex&apos;s extra time is working out instruction encodings.
+                The verifier took about 5 ms per edit and the C compile about
+                65 ms. The rest of each edit is the model, and most of
+                hex&apos;s extra time goes to working out instruction
+                encodings.
               </p>
             </li>
             <li>
-              <h3 className={h3}>One setup beat C, and it didn&apos;t hold</h3>
+              <h3 className={h3}>One setup that looked faster than C</h3>
               <p className={`mt-2 ${prose}`}>
-                On one model, hex edits came out faster than C. An independent
-                re-run reproduced the numbers and found the cause: hex skipped
-                C&apos;s build. The model wasn&apos;t writing faster.
+                On one model, hex edits finished sooner than C edits. An
+                independent re-run reproduced the numbers and traced the gap
+                to C&apos;s build step, which hex doesn&apos;t have. The model
+                wrote hex no faster.
               </p>
             </li>
             <li>
-              <h3 className={h3}>No logs published yet</h3>
+              <h3 className={h3}>Logs aren&apos;t published yet</h3>
               <p className={`mt-2 ${prose}`}>
-                These are exploratory runs. Their harness and per-task logs
-                aren&apos;t in the repository yet, so you can&apos;t check
-                these numbers yourself today.
+                These runs are exploratory. Their harness and per-task logs
+                aren&apos;t in the repository, so you can&apos;t reproduce
+                these numbers from it today.
               </p>
             </li>
           </ul>
         </div>
+        <Link
+          className={`mt-8 inline-block ${link}`}
+          href={path("/docs/measurements")}
+          prefetch={true}
+        >
+          See every measurement
+        </Link>
       </Section>
 
-      <Section
-        heading={
-          <>
-            What works,
-            <br />
-            and what doesn&apos;t yet
-          </>
-        }
-        href={path("/docs/cli")}
-        lead="Three commands run today. They verify, run and trace one leaf. Whole programs come next."
-        link="Read the CLI reference"
-        name="Status"
-        numeral="IV"
-      >
-        <div className="grid gap-5 lg:grid-cols-2">
-          <Panel title="In the tree">
+      <Section heading="What runs today" name="Status" number="04">
+        <p className={`mt-6 max-w-[680px] ${prose}`}>
+          The evaluator builds from source for Linux on x86-64 and has three
+          commands, each of which works on one leaf. Whole programs,{" "}
+          <code className="font-mono text-[14px]">observe</code>, and{" "}
+          <code className="font-mono text-[14px]">edit</code> are defined in
+          the artifact contract and aren&apos;t implemented.
+        </p>
+        <div className="mt-12 grid gap-5 lg:grid-cols-2">
+          <Panel title="Implemented">
             <ul className="divide-y divide-gray-alpha-400 px-6">
               {runsToday.map(([name, about]) => (
                 <li className="py-5" key={name}>
@@ -528,7 +467,7 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
               ))}
             </ul>
           </Panel>
-          <Panel className="border-dashed bg-transparent!" title="Not yet">
+          <Panel className="border-dashed bg-transparent!" title="Not implemented">
             <ul className="divide-y divide-gray-alpha-400 px-6">
               {notYet.map(([name, about]) => (
                 <li className="py-5" key={name}>
@@ -541,28 +480,31 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
             </ul>
           </Panel>
         </div>
+        <Link
+          className={`mt-8 inline-block ${link}`}
+          href={path("/docs/cli")}
+          prefetch={true}
+        >
+          Read the CLI reference
+        </Link>
       </Section>
 
-      <section>
-        <Meander />
-        <div className="flex flex-col items-center py-24 text-center sm:py-36">
-          <p className={inscribed}>
-            V<span className="mx-3 text-gray-alpha-600">·</span>
-            Method
-          </p>
-          <h2 className={`mt-8 ${h2}`}>Run the verifier yourself</h2>
-          <div className="mt-10 flex max-w-full flex-wrap items-center justify-center gap-3">
-            <Command>{clone}</Command>
-            <Link
-              className={button}
-              href={path("/docs/getting-started")}
-              prefetch={true}
-            >
-              Get started
-            </Link>
-          </div>
+      <Section heading="Run the verifier yourself" name="Start" number="05">
+        <p className={`mt-6 max-w-[680px] ${prose}`}>
+          The getting-started guide builds the evaluator from source and
+          verifies the leaf on this page. You need Linux on x86-64, or a
+          container that provides it.
+        </p>
+        <div className="mt-8 flex max-w-full flex-wrap items-center gap-3">
+          <Link
+            className={button}
+            href={path("/docs/getting-started")}
+            prefetch={true}
+          >
+            Get started
+          </Link>
         </div>
-      </section>
+      </Section>
     </div>
   );
 };

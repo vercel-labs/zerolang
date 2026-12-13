@@ -6,3 +6,7 @@ packages: []
 allowBuilds:
   esbuild: true
   sharp: true
+
+# One Geist for the whole site: the docs framework pins an older release of the fonts.
+overrides:
+  geist: 1.10.0
