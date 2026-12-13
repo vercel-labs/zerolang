@@ -92,6 +92,26 @@ const measured = [
   },
 ] as const;
 
+// Why the program is hex and not assembly or C, each measured or fixed by the contract.
+const removed = [
+  [
+    "No translator to trust",
+    "An assembler still chooses encodings, jump widths, and padding, and a linker places the result. With hex, the bytes the agent writes are the bytes that are verified and run.",
+  ],
+  [
+    "Edits happen in place",
+    "An edit replaces bytes of equal length at a declared offset. Nothing else in the program moves, so there is no relocation and no relinking.",
+  ],
+  [
+    "No build step",
+    "An edit is verified in about 5 ms and is then ready to run. In the same runs, C's compile and link took from about 65 ms on the small program to about 0.85 s on the slow-build tasks.",
+  ],
+  [
+    "No dependencies",
+    "A program is one static executable with no dynamic imports. Running it needs no runtime, libc, or package manager.",
+  ],
+] as const;
+
 // What the speed runs found, beside the chart.
 const findings = [
   [
@@ -337,7 +357,33 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
 
       <section className={`py-24 sm:py-32 ${lit}`}>
         <Head
-          href={path("/docs/program-format")}
+          href={path("/docs/program-format#app")}
+          lead="Nothing sits between the agent and the bytes."
+          link="Read the program format"
+          title="Why hex and not assembly"
+        >
+          Assembly is a format made for people, and it still needs an
+          assembler and a linker. The project tests whether agents need
+          either.
+        </Head>
+        <ul className="mt-12 grid gap-5 sm:mt-16 md:grid-cols-2 xl:grid-cols-4">
+          {removed.map(([name, about]) => (
+            <li
+              className="rounded-xl border border-gray-alpha-400 bg-background-100 p-5"
+              key={name}
+            >
+              <h3 className="font-[450] text-xl tracking-[-0.03em]">{name}</h3>
+              <p className="mt-2 text-pretty text-base text-gray-900 leading-6">
+                {about}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="py-24 sm:py-32">
+        <Head
+          href={path("/docs/program-format#what-verification-checks")}
           lead="The verifier refuses what it can't prove."
           link="Read what the verifier checks"
           title="Every edit is verified before it is accepted"
@@ -384,7 +430,7 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
         </p>
       </section>
 
-      <section className="py-24 sm:py-32">
+      <section className={`py-24 sm:py-32 ${lit}`}>
         <Head
           href={path("/docs/measurements")}
           lead="Hex is slower to write than C today, on all four models measured."
@@ -416,8 +462,8 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
             </dl>
             <p className="border-gray-alpha-400 border-t px-5 py-4 text-gray-900 text-xs leading-5">
               15 edit tasks per model on a small program at low reasoning
-              effort, counting accepted edits, with 0 hidden wrong answers. Assembly is a comparison only. zerolang doesn&apos;t
-              accept it as input.
+              effort, counting accepted edits, with 0 hidden wrong answers. Assembly is faster to write than hex today, and
+              zerolang doesn&apos;t accept it as input.
             </p>
           </Window>
           <ul className="space-y-10 xl:pt-4">
@@ -435,7 +481,7 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
         </div>
       </section>
 
-      <section className={`py-24 sm:py-32 ${lit}`}>
+      <section className="py-24 sm:py-32">
         <Head
           href={path("/docs/cli")}
           lead="Three commands, each for one leaf."
