@@ -281,6 +281,39 @@ Statically accepted bytes are still treated as hostile.
   and, when a predicted trace was supplied, the first divergent instruction offset with
   the differing registers.
 
+### The host commands
+
+`zerolang-eval run-leaf --code FILE` runs one leaf and prints one JSON object.
+`trace-leaf` takes the same arguments and adds `--max-steps N`, plus `--predict FILE` for a
+predicted trace. `--code` and `--stdin` accept a path, and the `-hex` forms take the bytes inline.
+
+- Both resolve the guest helper from the evaluator's own installation and fail closed when it is
+  missing. Neither looks in the working directory.
+- Both verify the bytes before they run them. A leaf the verifier rejects is refused with
+  `{"ok":false,"error":"unverified","code":…,"message":…}` and no guest starts. `--unverified` is
+  the explicit escape for lab work on rejected bytes, and the report always says which happened.
+
+| Field | Meaning |
+| --- | --- |
+| `ok` | true only when `outcome` is `returned` or `exited` |
+| `outcome` | `returned`, `exited`, `trap`, `fault`, `seccomp`, `timeout`, `cpu-limit`, `step-limit`, or `setup` |
+| `result`, `resultDec` | `rax` on return, as a 64-bit hex string and as a signed decimal |
+| `exit` | the guest's own status, or 128 plus the signal that ended it |
+| `stdout`, `stderr` | captured bytes, lowercase hex |
+| `stdoutTruncated`, `stderrTruncated` | true when a cap stopped the capture |
+| `signal`, `signalName` | the signal that ended the guest, or `null` |
+| `fault` | `signal`, `code`, `offset` (null outside the leaf), `rip`, `addr`, and `registers`, or `null` |
+| `isolation` | `seccomp` and `namespaces`: what the guest actually received |
+| `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped |
+| `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap` |
+| `steps`, `trace` | one entry per executed instruction, with `offset`, `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8` to `r11`, and `rflags`; `0` and `[]` when the run was not traced |
+| `diff` | the first divergence from a prediction: `ok`, `steps`, `index`, `reason`, `offset`, `field`, `predicted`, `actual` |
+| `verified` | whether the verifier accepted these bytes in this call |
+| `wallUs` | wall clock in microseconds; 0 unless `--timings` is given |
+
+Exit status is 0 for `returned` and `exited`, 1 for any other outcome or a refused leaf, and 2 when
+the command itself could not run. The JSON is printed in every case.
+
 ## 12. Verified routine catalog
 
 A catalog entry is an immutable, versioned bundle:
