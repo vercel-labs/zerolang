@@ -12,8 +12,23 @@ export const MAX_TRACKED = 0xffffffff;
 export const MAX_STACK_SLOTS = 6;
 export const WIDEN_CAP = 8192;
 
+export type PtrBase = "buf" | "rodata" | "scratch" | "arena" | "framebuf" | "stack";
+
+export type PtrVal = {
+  tag: "ptr";
+  base: PtrBase;
+  slot: number;
+  writable: boolean;
+  nullable: boolean;
+  offLo: number;
+  offHi: number;
+  maxOffMinusLen: number | null;
+  fixedCap: number | null;
+  lenParamSlot: number | null;
+};
+
 export type RegVal =
-  | { tag: "ptr"; base: "buf"; offLo: number; offHi: number; maxOffMinusLen: number | null }
+  | PtrVal
   | { tag: "int"; lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null }
   | { tag: "saved"; origReg: string }
   | { tag: "top" };
@@ -66,15 +81,71 @@ export function topVal(): RegVal {
   return { tag: "top" };
 }
 
-export function ptrVal(offLo: number, offHi: number, maxOffMinusLen: number | null): RegVal {
-  return { tag: "ptr", base: "buf", offLo, offHi, maxOffMinusLen };
+export function ptrVal(offLo: number, offHi: number, maxOffMinusLen: number | null): PtrVal {
+  return {
+    tag: "ptr",
+    base: "buf",
+    slot: 0,
+    writable: false,
+    nullable: false,
+    offLo,
+    offHi,
+    maxOffMinusLen,
+    fixedCap: null,
+    lenParamSlot: 0,
+  };
+}
+
+export function regionPtrVal(
+  base: PtrBase,
+  slot: number,
+  writable: boolean,
+  nullable: boolean,
+  offLo: number,
+  offHi: number,
+  maxOffMinusLen: number | null,
+  fixedCap: number | null,
+  lenParamSlot: number | null,
+): PtrVal {
+  return {
+    tag: "ptr",
+    base,
+    slot,
+    writable,
+    nullable,
+    offLo,
+    offHi,
+    maxOffMinusLen,
+    fixedCap,
+    lenParamSlot,
+  };
+}
+
+export function withPtrOffsets(
+  orig: PtrVal,
+  offLo: number,
+  offHi: number,
+  maxOffMinusLen: number | null,
+): PtrVal {
+  return {
+    tag: "ptr",
+    base: orig.base,
+    slot: orig.slot,
+    writable: orig.writable,
+    nullable: orig.nullable,
+    offLo,
+    offHi,
+    maxOffMinusLen,
+    fixedCap: orig.fixedCap,
+    lenParamSlot: orig.lenParamSlot,
+  };
 }
 
 export function isInt(value: RegVal): value is { tag: "int"; lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null } {
   return value.tag === "int";
 }
 
-export function isPtr(value: RegVal): value is { tag: "ptr"; base: "buf"; offLo: number; offHi: number; maxOffMinusLen: number | null } {
+export function isPtr(value: RegVal): value is PtrVal {
   return value.tag === "ptr";
 }
 
@@ -185,10 +256,19 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
     return a.origReg === b.origReg ? a : topVal();
   }
   if (a.tag === "ptr" && b.tag === "ptr") {
-    return ptrVal(
+    if (a.base !== b.base || a.slot !== b.slot || a.lenParamSlot !== b.lenParamSlot) {
+      return topVal();
+    }
+    return regionPtrVal(
+      a.base,
+      a.slot,
+      a.writable && b.writable,
+      a.nullable || b.nullable,
       Math.min(a.offLo, b.offLo),
       Math.max(a.offHi, b.offHi),
       maxNull(a.maxOffMinusLen, b.maxOffMinusLen),
+      minNull(a.fixedCap, b.fixedCap),
+      a.lenParamSlot,
     );
   }
   if (a.tag === "int" && b.tag === "int") {
@@ -276,7 +356,19 @@ export function widenState(oldState: FlowState, incoming: FlowState): FlowState 
       }
       // `offset <= L + k` weakens upward, like every upper relation.
       const rel = maxNull(oldV.maxOffMinusLen, newV.maxOffMinusLen);
-      regs.push(ptrVal(offLo, offHi, rel));
+      regs.push(
+        regionPtrVal(
+          newV.base,
+          newV.slot,
+          newV.writable,
+          newV.nullable,
+          offLo,
+          offHi,
+          rel,
+          newV.fixedCap,
+          newV.lenParamSlot,
+        ),
+      );
     } else {
       regs.push(newV);
     }
@@ -306,7 +398,19 @@ export function equalState(a: FlowState, b: FlowState): boolean {
         return false;
       }
     } else if (x.tag === "ptr" && y.tag === "ptr") {
-      if (x.offLo !== y.offLo || x.offHi !== y.offHi || x.maxOffMinusLen !== y.maxOffMinusLen) return false;
+      if (
+        x.base !== y.base ||
+        x.slot !== y.slot ||
+        x.writable !== y.writable ||
+        x.nullable !== y.nullable ||
+        x.offLo !== y.offLo ||
+        x.offHi !== y.offHi ||
+        x.maxOffMinusLen !== y.maxOffMinusLen ||
+        x.fixedCap !== y.fixedCap ||
+        x.lenParamSlot !== y.lenParamSlot
+      ) {
+        return false;
+      }
     } else if (x.tag === "saved" && y.tag === "saved") {
       if (x.origReg !== y.origReg) return false;
     }

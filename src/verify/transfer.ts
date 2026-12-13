@@ -27,8 +27,10 @@ import {
   maxNull,
   minNull,
   ptrVal,
+  regionPtrVal,
   topVal,
   widenState,
+  withPtrOffsets,
   type CmpOperand,
   type FlagFact,
   type FlowState,
@@ -345,7 +347,8 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
         } else if (access.base !== null && access.index === null) {
           const base = getReg(state, access.base);
           if (isPtr(base)) {
-            value = ptrVal(
+            value = withPtrOffsets(
+              base,
               base.offLo + access.disp,
               base.offHi + access.disp,
               base.maxOffMinusLen === null ? null : base.maxOffMinusLen + access.disp,
@@ -359,7 +362,8 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
           const base = getReg(state, access.base);
           const index = getReg(state, access.index);
           if (isPtr(base) && isInt(index) && base.offLo === 0 && base.offHi === 0) {
-            value = ptrVal(
+            value = withPtrOffsets(
+              base,
               index.lo + access.disp,
               index.hi + access.disp,
               index.maxMinusLen === null ? null : index.maxMinusLen + access.disp,
@@ -502,6 +506,13 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
   }
 
   if (op === "ret") {
+    return null;
+  }
+
+  if (op === "syscall") {
+    setReg(state, "rax", topVal());
+    setReg(state, "rcx", topVal());
+    setReg(state, "r11", topVal());
     return null;
   }
 
@@ -717,6 +728,28 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
       return next;
     }
     const value = getReg(next, flags.reg);
+    if (flags.width === 64 && isPtr(value) && value.nullable) {
+      if (cc === "ne") {
+        setReg(
+          next,
+          flags.reg,
+          regionPtrVal(
+            value.base,
+            value.slot,
+            value.writable,
+            false,
+            value.offLo,
+            value.offHi,
+            value.maxOffMinusLen,
+            value.fixedCap,
+            value.lenParamSlot,
+          ),
+        );
+      } else {
+        setReg(next, flags.reg, intVal(0, 0, null, null));
+      }
+      return next;
+    }
     // A narrow test only proves anything about the bits it actually tests.
     if (!isInt(value) || value.hi > widthMax(flags.width)) {
       return next;
@@ -891,30 +924,35 @@ export function solveFlow(
   cfg: Cfg,
   profile: LeafProfile,
   callTargets: ReadonlyMap<number, CallTarget> | null = null,
+  initialOverride: FlowState | null = null,
 ): FlowOutcome {
   const states: (FlowState | null)[] = [];
   for (let i = 0; i < cfg.n; i++) {
     states.push(null);
   }
 
-  const initial: FlowState = {
-    regs: [],
-    lenLo: 0,
-    lenHi: profile.maxInputBytes,
-    stack: [],
-    flags: null,
-  };
-  for (const name of profile.calleeSaved) {
-    initial.regs[regIndex(name)] = { tag: "saved", origReg: name };
-  }
-  for (let i = 0; i < 16; i++) {
-    if (initial.regs[i] === undefined) {
-      initial.regs[i] = topVal();
+  if (initialOverride !== null) {
+    states[0] = normalizeState(initialOverride);
+  } else {
+    const initial: FlowState = {
+      regs: [],
+      lenLo: 0,
+      lenHi: profile.maxInputBytes,
+      stack: [],
+      flags: null,
+    };
+    for (const name of profile.calleeSaved) {
+      initial.regs[regIndex(name)] = { tag: "saved", origReg: name };
     }
+    for (let i = 0; i < 16; i++) {
+      if (initial.regs[i] === undefined) {
+        initial.regs[i] = topVal();
+      }
+    }
+    initial.regs[regIndex(profile.inputPointerReg)] = ptrVal(0, 0, null);
+    initial.regs[regIndex(profile.inputLengthReg)] = intVal(0, profile.maxInputBytes, 0, 0);
+    states[0] = initial;
   }
-  initial.regs[regIndex(profile.inputPointerReg)] = ptrVal(0, 0, null);
-  initial.regs[regIndex(profile.inputLengthReg)] = intVal(0, profile.maxInputBytes, 0, 0);
-  states[0] = initial;
 
   const work: number[] = [0];
   let steps = 0;

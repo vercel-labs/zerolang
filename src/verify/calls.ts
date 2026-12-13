@@ -32,7 +32,7 @@ import {
   isInt,
   isPtr,
   normalizeState,
-  ptrVal,
+  regionPtrVal,
   regIndex,
   topVal,
   type FlowState,
@@ -506,6 +506,17 @@ export function applyCallContract(
         ),
       };
     }
+    if (val.nullable && !param.nullable) {
+      return {
+        ok: false,
+        violation: bad(
+          "null-pointer-deref",
+          insn,
+          "non-null pointer precondition",
+          `call to ${contract.id}@${contract.version}: pointer parameter ${param.name} (${param.reg}) may be null`,
+        ),
+      };
+    }
     if (param.regions.indexOf(val.base) < 0) {
       return {
         ok: false,
@@ -517,14 +528,14 @@ export function applyCallContract(
         ),
       };
     }
-    if (val.base === "buf" && param.access !== "read") {
+    if (param.access !== "read" && !val.writable) {
       return {
         ok: false,
         violation: bad(
           "contract-precondition-failed",
           insn,
           "call precondition",
-          `call to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) requires ${param.access} access, but input buffer "buf" is read-only`,
+          `call to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) requires ${param.access} access, but region "${val.base}" is read-only`,
         ),
       };
     }
@@ -598,7 +609,7 @@ export function applyCallContract(
         ),
       };
     }
-    if (valA.base === valB.base) {
+    if (valA.base === valB.base && valA.slot === valB.slot) {
       const spanA = ptrSpans.get(regA);
       const spanB = ptrSpans.get(regB);
       if (spanA === undefined || spanB === undefined) {
@@ -662,8 +673,20 @@ export function applyCallContract(
         next.regs[idx] = topVal();
       }
     } else if (ret.kind === "ptr") {
-      if (ret.region === "buf" && !ret.nullable) {
-        next.regs[idx] = ptrVal(0, 0, null);
+      const retSpan = evalSpan(ret.span_bytes, state);
+      if (retSpan !== null && retSpan.lo === retSpan.hi && retSpan.hi > 0) {
+        const writable = ret.region !== "buf" && ret.region !== "rodata";
+        next.regs[idx] = regionPtrVal(
+          ret.region,
+          100 + insn.offset,
+          writable,
+          ret.nullable,
+          0,
+          0,
+          null,
+          retSpan.hi,
+          null,
+        );
       } else {
         next.regs[idx] = topVal();
       }

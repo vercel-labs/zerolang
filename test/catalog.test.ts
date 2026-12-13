@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -434,9 +434,22 @@ test("CLI `catalog validate --contract` validates a standalone contract file", (
   assert.equal(report.id, "render/q16_mul");
 });
 
+test("CLI `catalog validate --dir` rejects symlinks inside a bundle directory", () => {
+  const dir = createTempBundle();
+  const target = join(dir, "x86_64.bin");
+  unlinkSync(target);
+  symlinkSync(join(dir, "intent.md"), target);
+  const result = runCli(["catalog", "validate", "--dir", dir, "--json"]);
+  assert.equal(result.status, 1);
+  const report = JSON.parse(result.stdout) as CatalogReport;
+  assert.equal(report.ok, false);
+  assert.ok(report.errors.some((e) => e.message.includes("symlink")));
+});
+
 test("CLI `catalog` usage errors return exit 2", () => {
   assert.equal(runCli(["catalog"]).status, 2);
   assert.equal(runCli(["catalog", "bogus"]).status, 2);
   assert.equal(runCli(["catalog", "validate"]).status, 2);
   assert.equal(runCli(["catalog", "validate", "--dir", "/tmp", "--contract", "/tmp/c.json"]).status, 2);
+  assert.equal(runCli(["catalog", "verify"]).status, 2);
 });

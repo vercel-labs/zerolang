@@ -161,6 +161,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "jmp", prefixes: ["jmp"] },
   { opClass: "jcc", prefixes: ["j"] },
   { opClass: "call", prefixes: ["call"] },
+  { opClass: "syscall", prefixes: ["syscall"] },
   { opClass: "push", prefixes: ["push"] },
   { opClass: "pop", prefixes: ["pop"] },
   { opClass: "ret", prefixes: ["ret"] },

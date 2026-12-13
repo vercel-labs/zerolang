@@ -58,6 +58,7 @@ export const CASES: readonly (readonly string[])[] = [
   ["verify-leaf"],
   ["catalog"],
   ["catalog", "validate"],
+  ["catalog", "verify"],
   ["--version"],
   ["-v"],
   ["version"],

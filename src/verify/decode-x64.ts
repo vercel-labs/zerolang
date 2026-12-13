@@ -438,6 +438,8 @@ function decodeTwoByte(
   cur: Cursor,
   offset: number,
   pfx: PrefixState,
+  allowSyscall: boolean,
+  syscallTerminates: boolean,
 ): DecodedInsn | DecodeFailure {
   if (!need(cur, 1)) {
     return failure("undecodable", offset, cur.bytes, "truncated two-byte opcode");
@@ -446,7 +448,18 @@ function decodeTwoByte(
   cur.pos += 1;
   const width = operandWidth(pfx);
 
-  if (op2 === 0x05) return refuse(cur, offset, "0f 05");
+  if (op2 === 0x05) {
+    if (allowSyscall && !pfx.op16 && !pfx.rexPresent) {
+      return readableInsn(offset, cur, "syscall", {
+        opName: "syscall",
+        readsRegs: ["rax", "rdi", "rsi", "rdx", "r10", "r8", "r9"],
+        writesRegs: ["rax", "rcx", "r11"],
+        terminates: syscallTerminates,
+        flagEffect: "clobber",
+      });
+    }
+    return refuse(cur, offset, "0f 05");
+  }
   if (op2 === 0x0b) return refuse(cur, offset, "0f 0b");
   if (op2 === 0x31) return refuse(cur, offset, "0f 31");
   if (op2 === 0x34) return refuse(cur, offset, "0f 34");
@@ -689,7 +702,12 @@ function decodeGroup3(cur: Cursor, offset: number, pfx: PrefixState, op: number)
   );
 }
 
-function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | DecodeFailure {
+function decodeOne(
+  bytes: readonly number[],
+  offset: number,
+  allowSyscall: boolean,
+  syscallTerminates: boolean,
+): DecodedInsn | DecodeFailure {
   const cur: Cursor = { bytes, pos: offset };
   const pfx: PrefixState = {
     rexPresent: false,
@@ -747,7 +765,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
   }
 
   if (op === 0x0f) {
-    return decodeTwoByte(cur, offset, pfx);
+    return decodeTwoByte(cur, offset, pfx, allowSyscall, syscallTerminates);
   }
 
   if (op === 0xc5) return refuse(cur, offset, "c5");
@@ -1136,11 +1154,18 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
   );
 }
 
-export function decodeLeaf(bytes: readonly number[]): DecodeResult {
+export type DecodeOptions = {
+  allowSyscall?: boolean;
+  syscallTerminates?: boolean;
+};
+
+export function decodeLeaf(bytes: readonly number[], options?: DecodeOptions): DecodeResult {
+  const allowSyscall = options?.allowSyscall === true;
+  const syscallTerminates = options?.syscallTerminates === true;
   const insns: DecodedInsn[] = [];
   let offset = 0;
   while (offset < bytes.length) {
-    const result = decodeOne(bytes, offset);
+    const result = decodeOne(bytes, offset, allowSyscall, syscallTerminates);
     if ("ok" in result && result.ok === false) {
       return result;
     }

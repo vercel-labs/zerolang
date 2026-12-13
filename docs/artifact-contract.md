@@ -321,7 +321,17 @@ catalog/<domain>/<name>@<version>/
   `termination` (`kind`, `max_iterations`). Unknown fields fail closed.
 - `manifest.json` (`schema: "zerolang-manifest-v1"`) seals every required and optional file
   in the bundle by SHA-256 and binds `bundle_digest` as the SHA-256 of sorted
-  `<relative-path> <sha256>\n` lines.
+  `<relative-path> <sha256>\n` lines. Bundle directories must contain regular files only;
+  symlinks and paths escaping the bundle root are rejected.
+- Every `self_verified` catalog routine (and every edited `catalog-fork`) is statically
+  verified against its own `contract.json` (`zerolang-eval catalog verify`): entry register
+  state is seeded from `abi.params` (multi-region pointers with read/write permissions,
+  nullability requiring a dominating `test r, r; jz` guard before dereference, and fixed or
+  length-linked byte capacities), and every path must satisfy memory bounds, `stack_bytes`,
+  `preserves`, `returns`, and `termination`. An `audited_syscall_primitive` routine is
+  additionally checked to contain exactly one `syscall` (`0f 05`) instruction with a
+  statically proven Linux syscall number matching `side_effect_class` (and `rdx == 3`,
+  `r10 == 0x22` for `syscall:mmap_rw`, preserving `W^X`).
 - The address book records `<domain>/<name>@<semver>` with its SHA-256 digest and the pinned
   image-relative address it occupies in a profile.
 - A program includes only the routines it needs, directly as bytes in read-only `RX`

@@ -6,10 +6,13 @@
  * argument, every byte of output, and every exit code.
  */
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { parseJson } from "./catalog/json.ts";
+import { validateContract } from "./catalog/schema.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
 import { parseCallContext, type CallContext } from "./verify/calls.ts";
+import { verifyRoutineAgainstContract } from "./verify/contract-check.ts";
 import { parseHexInput } from "./verify/parse-hex.ts";
 import { LEAF_PROFILE, verifyLeaf, type VerifyResult } from "./verify/index.ts";
 
@@ -33,6 +36,8 @@ const USAGE: string = [
   `  ${NAME} verify-leaf --file <path> [--calls <json>] [--json]        verify one leaf from a hex file`,
   `  ${NAME} catalog validate --dir <bundle-dir> [--json]               validate a catalog bundle manifest, contract, and digests`,
   `  ${NAME} catalog validate --contract <contract.json> [--json]       validate a standalone catalog contract.json`,
+  `  ${NAME} catalog verify --dir <bundle-dir> [--json]                 validate a bundle and statically verify x86_64.bin against contract.json`,
+  `  ${NAME} catalog verify --contract <json> --hex "<hex>" [--fork]    statically verify routine bytes (or a catalog fork) against a contract`,
   "",
   "Hex input is instruction-framed or plain spaced pairs. Everything after `;` on a",
   "line is a comment and is ignored. Exit status is 0 when the input verifies, 1 when",
@@ -171,12 +176,102 @@ function verifyCommand(args: readonly string[]): number {
   return result.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+function catalogVerifyCommand(args: readonly string[]): number {
+  const dirArg = flagValue(args, "--dir");
+  const contractArg = flagValue(args, "--contract");
+  const hexArg = flagValue(args, "--hex");
+  const fileArg = flagValue(args, "--file");
+  const isFork = args.includes("--fork");
+
+  if (dirArg !== null && (contractArg !== null || hexArg !== null || fileArg !== null)) {
+    return usageError("catalog verify takes either --dir <bundle-dir> OR --contract <json> with --hex/--file");
+  }
+
+  if (dirArg !== null) {
+    const bundleReport = validateBundleDir(dirArg);
+    if (bundleReport.ok === false) {
+      process.stdout.write(JSON.stringify(bundleReport, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    const contractText = readFileSync(join(dirArg, "contract.json"), "utf8");
+    const parsedJson = parseJson(contractText);
+    if (parsedJson.ok === false) {
+      return usageError(parsedJson.message);
+    }
+    const contractRes = validateContract(parsedJson.value);
+    if (contractRes.ok === false) {
+      return usageError("contract.json failed validation");
+    }
+    const rawBin = readFileSync(join(dirArg, "x86_64.bin"));
+    const bytes: number[] = [];
+    for (let i = 0; i < rawBin.length; i++) {
+      bytes.push(rawBin[i] as number);
+    }
+    const verifyReport = verifyRoutineAgainstContract(bytes, contractRes.value, { isFork });
+    process.stdout.write(JSON.stringify(verifyReport, null, 2) + "\n");
+    return verifyReport.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+
+  if (contractArg === null || (hexArg === null && fileArg === null) || (hexArg !== null && fileArg !== null)) {
+    return usageError("catalog verify needs --dir <bundle-dir> or --contract <json> with one of --hex/--file");
+  }
+
+  let contractText: string;
+  try {
+    contractText = readFileSync(contractArg, "utf8");
+  } catch (error) {
+    return usageError(`cannot read ${contractArg}: ${(error as Error).message}`);
+  }
+  const parsedJson = parseJson(contractText);
+  if (parsedJson.ok === false) {
+    return usageError(`invalid JSON in ${contractArg}: ${parsedJson.message}`);
+  }
+  const contractRes = validateContract(parsedJson.value);
+  if (contractRes.ok === false) {
+    process.stdout.write(
+      JSON.stringify(
+        { ok: false, code: "contract-violation", message: "contract schema invalid", errors: contractRes.errors },
+        null,
+        2,
+      ) + "\n",
+    );
+    return EXIT_REJECTED;
+  }
+
+  let hexText = hexArg ?? "";
+  if (fileArg !== null) {
+    try {
+      hexText = readFileSync(fileArg, "utf8");
+    } catch (error) {
+      return usageError(`cannot read ${fileArg}: ${(error as Error).message}`);
+    }
+  }
+  const parsedHex = parseHexInput(hexText);
+  if (parsedHex.ok === false) {
+    process.stdout.write(
+      JSON.stringify(
+        { ok: false, code: parsedHex.error.code, message: parsedHex.error.message, line: parsedHex.error.line },
+        null,
+        2,
+      ) + "\n",
+    );
+    return EXIT_REJECTED;
+  }
+
+  const verifyReport = verifyRoutineAgainstContract(parsedHex.bytes, contractRes.value, { isFork });
+  process.stdout.write(JSON.stringify(verifyReport, null, 2) + "\n");
+  return verifyReport.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 function catalogCommand(args: readonly string[]): number {
   const sub = args.length > 0 ? (args[0] as string) : "";
+  if (sub === "verify") {
+    return catalogVerifyCommand(args.slice(1));
+  }
   if (sub !== "validate") {
     return usageError(
       sub === ""
-        ? "catalog needs a subcommand (validate)"
+        ? "catalog needs a subcommand (validate, verify)"
         : `unknown catalog subcommand: ${sub}`,
     );
   }

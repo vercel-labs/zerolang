@@ -139,6 +139,7 @@ export function certifyLoops(
   states: readonly FlowState[],
   profile: LeafProfile,
   callTargets: ReadonlyMap<number, CallTarget> | null = null,
+  extraExcludedRegs: readonly string[] = [],
 ): LoopVerdict {
   for (const loop of cfg.loops) {
     if (callTargets !== null) {
@@ -164,8 +165,13 @@ export function certifyLoops(
     }
     const backInsn = insns[loop.back] as DecodedInsn;
     const candidates: string[] = [];
-    for (const name of ["rax", "rcx", "rdx", "rbx", "rbp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]) {
-      if (name === profile.stackReg || name === profile.inputPointerReg || name === profile.inputLengthReg) {
+    for (const name of ["rax", "rcx", "rdx", "rbx", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]) {
+      if (
+        name === profile.stackReg ||
+        name === profile.inputPointerReg ||
+        name === profile.inputLengthReg ||
+        extraExcludedRegs.indexOf(name) >= 0
+      ) {
         continue;
       }
       let count = 0;

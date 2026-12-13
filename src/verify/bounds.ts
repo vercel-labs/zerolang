@@ -45,35 +45,55 @@ function violation(code: string, insn: DecodedInsn | null, invariant: string, me
   };
 }
 
-function checkAccess(
+export type AccessProblem = { code: string; message: string };
+
+export function checkAccess(
   insn: DecodedInsn,
   state: FlowState,
   profile: LeafProfile,
-): string | null {
+): AccessProblem | null {
   for (const access of insn.memAccess) {
     if (access.ripRelative || access.base === null) {
-      return "RIP-relative or absolute addressing is not part of the v1 leaf contract";
+      return {
+        code: "illegal-memory-access",
+        message: "RIP-relative or absolute addressing is not part of the v1 leaf contract",
+      };
     }
 
     if (access.base === profile.stackReg) {
       if (access.index !== null) {
-        return "indexed stack addressing is not part of the v1 leaf contract";
+        return { code: "illegal-memory-access", message: "indexed stack addressing is not part of the v1 leaf contract" };
       }
       if (access.disp < -128) {
-        return "stack access below the 128-byte red zone";
+        return { code: "illegal-memory-access", message: "stack access below the 128-byte red zone" };
       }
       if (access.disp + access.width > 0) {
-        return "stack access reaches the saved registers or the return address at [rsp]";
+        return {
+          code: "illegal-memory-access",
+          message: "stack access reaches the saved registers or the return address at [rsp]",
+        };
       }
       continue;
     }
 
     const baseValue = state.regs[regIndex(access.base)] as RegVal;
     if (!isPtr(baseValue)) {
-      return "memory access through " + access.base + ", which is not a proven pointer to the input buffer";
+      return {
+        code: "illegal-memory-access",
+        message: "memory access through " + access.base + ", which is not a proven pointer to a verified memory region",
+      };
     }
-    if (access.kind !== "read") {
-      return "the input buffer is read-only";
+    if (baseValue.nullable) {
+      return {
+        code: "null-pointer-deref",
+        message: "memory access through nullable pointer " + access.base + " without a dominating non-null guard",
+      };
+    }
+    if (access.kind !== "read" && !baseValue.writable) {
+      return {
+        code: "illegal-memory-access",
+        message: `region "${baseValue.base}" through ${access.base} is read-only`,
+      };
     }
 
     let offLo = baseValue.offLo + access.disp;
@@ -84,13 +104,16 @@ function checkAccess(
     if (access.index !== null) {
       const indexValue = state.regs[regIndex(access.index)] as RegVal;
       if (!isInt(indexValue)) {
-        return "indexed access through " + access.index + ", which has no bounded value";
+        return {
+          code: "illegal-memory-access",
+          message: "indexed access through " + access.index + ", which has no bounded value",
+        };
       }
       if (access.scale !== 1 && access.scale !== 2 && access.scale !== 4 && access.scale !== 8) {
-        return "unsupported index scale";
+        return { code: "illegal-memory-access", message: "unsupported index scale" };
       }
       if (indexValue.hi * access.scale > MAX_TRACKED) {
-        return "the index times its scale is too large to bound";
+        return { code: "illegal-memory-access", message: "the index times its scale is too large to bound" };
       }
       offLo = baseValue.offLo + indexValue.lo * access.scale + access.disp;
       offHi = baseValue.offHi + indexValue.hi * access.scale + access.disp;
@@ -100,16 +123,28 @@ function checkAccess(
     }
 
     if (offLo < 0) {
-      return "this read starts before the input buffer";
+      return { code: "illegal-memory-access", message: "this access starts before the memory region" };
+    }
+    if (baseValue.fixedCap !== null) {
+      if (offHi + access.width > baseValue.fixedCap) {
+        return {
+          code: "illegal-memory-access",
+          message: `this access [${String(offLo)}, ${String(offHi + access.width)}) exceeds fixed region capacity ${String(baseValue.fixedCap)}`,
+        };
+      }
+      continue;
+    }
+    if (baseValue.lenParamSlot === null) {
+      return { code: "illegal-memory-access", message: "pointer region has neither a fixed capacity nor a proven length bound" };
     }
     if (offHi + access.width > profile.maxInputBytes) {
-      return "this read can pass the maximum input size";
+      return { code: "illegal-memory-access", message: "this access can pass the maximum region size" };
     }
     const guardedByLength = offHi + access.width <= state.lenLo;
     const guardedByRelative =
       offMaxMinusLen !== null && offMaxMinusLen + access.width <= 0;
     if (!guardedByLength && !guardedByRelative) {
-      return "this read is not proven to stay inside the input length";
+      return { code: "illegal-memory-access", message: "this access is not proven to stay inside the region length" };
     }
   }
   return null;
@@ -213,7 +248,7 @@ export function verifyStructure(
     if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "lea") {
       const problem = checkAccess(insn, state, profile);
       if (problem !== null) {
-        return violation("illegal-memory-access", insn, "memory access", problem);
+        return violation(problem.code, insn, "memory access", problem.message);
       }
     }
   }
