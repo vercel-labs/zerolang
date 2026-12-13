@@ -20,9 +20,9 @@ after(() => {
   example.cleanup();
 });
 
-test("ln verifies as 800-byte static PIE ELF64 with dual-decoder agreement", () => {
-  assert.equal(example.totalBytes, 800);
-  assert.equal(example.codeBytes, 624);
+test("ln verifies as 944-byte static PIE ELF64 with dual-decoder agreement", () => {
+  assert.equal(example.totalBytes, 944);
+  assert.equal(example.codeBytes, 768);
 });
 
 test("ln hard link, -s symlink, -f force, -sfn, and dir target match GNU ln", () => {
@@ -77,6 +77,51 @@ test("ln hard link, -s symlink, -f force, -sfn, and dir target match GNU ln", ()
     assert.equal(r1.status, r2.status);
     assert.ok(lstatSync(join(d1, "dlink")).isSymbolicLink());
     assert.equal(readlinkSync(join(d1, "dlink")), readlinkSync(join(d2, "dlink")));
+  } finally {
+    rmSync(d1, { recursive: true, force: true });
+    rmSync(d2, { recursive: true, force: true });
+  }
+});
+
+test("ln -f/-sf refuses same-file overwrite without unlinking the source", () => {
+  const d1 = mkdtempSync(join(tmpdir(), "ln-same-ours-"));
+  const d2 = mkdtempSync(join(tmpdir(), "ln-same-gnu-"));
+  try {
+    writeFileSync(join(d1, "f"), "precious");
+    writeFileSync(join(d2, "f"), "precious");
+
+    // ln -f file file (single hard link)
+    let r1 = runBin(example.binPath, ["-f", join(d1, "f"), join(d1, "f")]);
+    let r2 = runBin(GNU_LN, ["-f", join(d2, "f"), join(d2, "f")]);
+    assert.equal(r1.status, r2.status);
+    assert.equal(r1.status, 1);
+    assert.ok(r1.stderrText.length > 0);
+    assert.equal(readFileSync(join(d1, "f"), "utf8"), "precious");
+    assert.equal(readFileSync(join(d2, "f"), "utf8"), "precious");
+
+    // ln -f ./f f (different path spellings to same single-link inode)
+    r1 = runBin(example.binPath, ["-f", "./f", "f"], { cwd: d1 });
+    r2 = runBin(GNU_LN, ["-f", "./f", "f"], { cwd: d2 });
+    assert.equal(r1.status, r2.status);
+    assert.equal(r1.status, 1);
+    assert.equal(readFileSync(join(d1, "f"), "utf8"), "precious");
+
+    // ln -sf file file
+    r1 = runBin(example.binPath, ["-sf", join(d1, "f"), join(d1, "f")]);
+    r2 = runBin(GNU_LN, ["-sf", join(d2, "f"), join(d2, "f")]);
+    assert.equal(r1.status, r2.status);
+    assert.equal(r1.status, 1);
+    assert.equal(readFileSync(join(d1, "f"), "utf8"), "precious");
+
+    // Distinct hard link (st_nlink == 2): ln -f f h succeeds like GNU ln
+    runBin(example.binPath, [join(d1, "f"), join(d1, "h")]);
+    runBin(GNU_LN, [join(d2, "f"), join(d2, "h")]);
+    r1 = runBin(example.binPath, ["-f", join(d1, "f"), join(d1, "h")]);
+    r2 = runBin(GNU_LN, ["-f", join(d2, "f"), join(d2, "h")]);
+    assert.equal(r1.status, r2.status);
+    assert.equal(r1.status, 0);
+    assert.equal(readFileSync(join(d1, "f"), "utf8"), "precious");
+    assert.equal(readFileSync(join(d1, "h"), "utf8"), "precious");
   } finally {
     rmSync(d1, { recursive: true, force: true });
     rmSync(d2, { recursive: true, force: true });

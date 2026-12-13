@@ -1,6 +1,6 @@
 ; rm — remove files or directories
 ; Static PIE ELF64 (Linux x86-64), W^X, non-executable stack
-; Header: 176 bytes (0x0000..0x00af) | Code: 588 bytes (0x00b0..0x02fb) | Total: 764 bytes (0x02fc)
+; Header: 176 bytes (0x0000..0x00af) | Code: 702 bytes (0x00b0..0x036d) | Total: 878 bytes (0x036e)
 
 ; === ELF64 Header (64 bytes) ===
 0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; e_ident: ELF64 LSB v1
@@ -15,8 +15,8 @@
 0048: 00 00 00 00 00 00 00 00                          ; p_offset = 0
 0050: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
 0058: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
-0060: fc 02 00 00 00 00 00 00                          ; p_filesz = 764 (0x02fc)
-0068: fc 02 00 00 00 00 00 00                          ; p_memsz  = 764 (0x02fc)
+0060: 6e 03 00 00 00 00 00 00                          ; p_filesz = 878 (0x036e)
+0068: 6e 03 00 00 00 00 00 00                          ; p_memsz  = 878 (0x036e)
 0070: 00 10 00 00 00 00 00 00                          ; p_align  = 4096
 
 ; === Program Header 1: PT_GNU_STACK (PF_R | PF_W, 56 bytes) ===
@@ -28,7 +28,7 @@
 00a0: 00 00 00 00 00 00 00 00                          ; p_memsz = 0
 00a8: 10 00 00 00 00 00 00 00                          ; p_align = 16
 
-; === Code (588 bytes, entry 0x00b0) ===
+; === Code (702 bytes, entry 0x00b0) ===
 00b0: 5b                            ; pop rbx                  ; argc
 00b1: 4c 8d 64 24 08                ; lea r12, [rsp+8]         ; &argv[1]
 00b6: 48 81 ec 00 02 00 00          ; sub rsp, 0x200
@@ -101,7 +101,7 @@
 0183: 73 14                         ; jae 0199 (rm_done)
 0185: bf 9c ff ff ff                ; mov edi, -100            ; AT_FDCWD
 018a: 4b 8b 74 e7 30                ; mov rsi, [r15+r12*8+0x30]
-018f: e8 10 00 00 00                ; call 01a4 (rm_entry)
+018f: e8 68 01 00 00                ; call 02fc (rm_top)
 0194: 49 ff c4                      ; inc r12
 0197: eb e7                         ; jmp 0180 (rm_loop)
 ; rm_done:
@@ -210,3 +210,50 @@
 02f4: ba 0a 00 00 00                ; mov edx, 10
 02f9: 0f 05                         ; syscall
 02fb: c3                            ; ret
+; rm_top(rdi=AT_FDCWD, rsi=operand) — refuse ".", "..", and "/":
+02fc: 31 c9                         ; xor ecx, ecx
+; rt_len:
+02fe: 80 3c 0e 00                   ; cmp byte [rsi+rcx], 0
+0302: 74 05                         ; je 0309 (rt_strip)
+0304: 48 ff c1                      ; inc rcx
+0307: eb f5                         ; jmp 02fe (rt_len)
+; rt_strip:
+0309: 48 85 c9                      ; test rcx, rcx
+030c: 74 0c                         ; jz 031a (rt_all_slash)
+030e: 80 7c 0e ff 2f                ; cmp byte [rsi+rcx-1], '/'
+0313: 75 0c                         ; jne 0321 (rt_find)
+0315: 48 ff c9                      ; dec rcx
+0318: eb ef                         ; jmp 0309 (rt_strip)
+; rt_all_slash:
+031a: 80 3e 2f                      ; cmp byte [rsi], '/'
+031d: 74 42                         ; je 0361 (rt_refuse)
+031f: eb 3b                         ; jmp 035c (rt_ok)
+; rt_find:
+0321: 48 89 ca                      ; mov rdx, rcx
+; rt_back:
+0324: 48 85 d2                      ; test rdx, rdx
+0327: 74 0c                         ; jz 0335 (rt_chk)
+0329: 80 7c 16 ff 2f                ; cmp byte [rsi+rdx-1], '/'
+032e: 74 05                         ; je 0335 (rt_chk)
+0330: 48 ff ca                      ; dec rdx
+0333: eb ef                         ; jmp 0324 (rt_back)
+; rt_chk:
+0335: 48 89 c8                      ; mov rax, rcx
+0338: 48 29 d0                      ; sub rax, rdx
+033b: 48 83 f8 01                   ; cmp rax, 1
+033f: 75 08                         ; jne 0349 (rt_chk2)
+0341: 80 3c 16 2e                   ; cmp byte [rsi+rdx], '.'
+0345: 74 1a                         ; je 0361 (rt_refuse)
+0347: eb 13                         ; jmp 035c (rt_ok)
+; rt_chk2:
+0349: 48 83 f8 02                   ; cmp rax, 2
+034d: 75 0d                         ; jne 035c (rt_ok)
+034f: 80 3c 16 2e                   ; cmp byte [rsi+rdx], '.'
+0353: 75 07                         ; jne 035c (rt_ok)
+0355: 80 7c 16 01 2e                ; cmp byte [rsi+rdx+1], '.'
+035a: 74 05                         ; je 0361 (rt_refuse)
+; rt_ok:
+035c: e9 43 fe ff ff                ; jmp 01a4 (rm_entry)
+; rt_refuse:
+0361: 49 c7 47 10 01 00 00 00       ; mov qword [r15+16], 1
+0369: e9 63 ff ff ff                ; jmp 02d1 (write_err)

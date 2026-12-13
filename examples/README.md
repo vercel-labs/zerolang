@@ -14,14 +14,14 @@ Hand-authored x86-64 Linux static PIE ELF64 executables written directly in inst
 | `tee` | 618 | 442 | 176 | GNU coreutils `tee` |
 | `tr` | 1200 | 1024 | 176 | GNU coreutils `tr` |
 | `cut` | 1507 | 1331 | 176 | GNU coreutils `cut` |
-| `sort` | 1511 | 1335 | 176 | GNU coreutils `sort` (`LC_ALL=C`) |
+| `sort` | 1524 | 1348 | 176 | GNU coreutils `sort` (`LC_ALL=C`) |
 | `uniq` | 1062 | 886 | 176 | GNU coreutils `uniq` |
 | `nl` | 1453 | 1277 | 176 | GNU coreutils `nl` |
 | `rev` | 741 | 565 | 176 | util-linux `rev` |
 | `mkdir` | 811 | 635 | 176 | GNU coreutils `mkdir` |
-| `rm` | 764 | 588 | 176 | GNU coreutils `rm` |
+| `rm` | 878 | 702 | 176 | GNU coreutils `rm` |
 | `touch` | 668 | 492 | 176 | GNU coreutils `touch` |
-| `ln` | 800 | 624 | 176 | GNU coreutils `ln` |
+| `ln` | 944 | 768 | 176 | GNU coreutils `ln` |
 | `dirname` | 586 | 410 | 176 | GNU coreutils `dirname` |
 | `printenv` | 626 | 450 | 176 | GNU coreutils `printenv` |
 | `tac` | 902 | 726 | 176 | GNU coreutils `tac` |

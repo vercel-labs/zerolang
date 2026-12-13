@@ -21,9 +21,9 @@ after(() => {
   example.cleanup();
 });
 
-test("sort verifies as 1511-byte static PIE ELF64 with dual-decoder agreement", () => {
-  assert.equal(example.totalBytes, 1511);
-  assert.equal(example.codeBytes, 1335);
+test("sort verifies as 1524-byte static PIE ELF64 with dual-decoder agreement", () => {
+  assert.equal(example.totalBytes, 1524);
+  assert.equal(example.codeBytes, 1348);
 });
 
 test("sort default, -r, -n, -u, combinations, and edge cases match GNU sort (LC_ALL=C)", () => {
@@ -71,6 +71,34 @@ test("sort handles multiple files and larger inputs like GNU sort", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("sort -s and -u do not tie-break equal numeric keys like GNU sort", () => {
+  const cases: { args: string[]; input: string }[] = [
+    { args: ["-ns"], input: "1\n01\n" },
+    { args: ["-nu"], input: "1\n01\n" },
+    { args: ["-rns"], input: "1\n01\n" },
+    { args: ["-rnu"], input: "1\n01\n" },
+    { args: ["-ns"], input: "abc\n0\n" },
+    { args: ["-nu"], input: "abc\n0\n" },
+    { args: ["-n"], input: "1\n01\n" },
+  ];
+  for (const c of cases) {
+    const ours = runBin(example.binPath, c.args, { input: c.input, env: C_ENV });
+    const gnu = runBin(GNU_SORT, c.args, { input: c.input, env: C_ENV });
+    assert.equal(ours.status, gnu.status, `exit mismatch for ${JSON.stringify(c.args)}`);
+    assert.equal(ours.stdoutText, gnu.stdoutText, `stdout mismatch for ${JSON.stringify(c.args)} on ${JSON.stringify(c.input)}`);
+  }
+});
+
+test("sort handles 524289 empty lines without overflowing line tables", () => {
+  const manyEmpty = Buffer.alloc(524_289, 0x0a);
+  const ours = runBin(example.binPath, [], { input: manyEmpty, env: C_ENV, timeout: 15_000 });
+  const gnu = runBin(GNU_SORT, [], { input: manyEmpty, env: C_ENV, timeout: 15_000 });
+  assert.equal(ours.status, gnu.status);
+  assert.equal(ours.status, 0);
+  assert.equal(ours.stdout.length, gnu.stdout.length);
+  assert.deepEqual(ours.stdout, gnu.stdout);
 });
 
 test("sort exits 2 with stderr on invalid option or missing file like GNU sort", () => {

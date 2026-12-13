@@ -20,9 +20,9 @@ after(() => {
   example.cleanup();
 });
 
-test("rm verifies as 764-byte static PIE ELF64 with dual-decoder agreement", () => {
-  assert.equal(example.totalBytes, 764);
-  assert.equal(example.codeBytes, 588);
+test("rm verifies as 878-byte static PIE ELF64 with dual-decoder agreement", () => {
+  assert.equal(example.totalBytes, 878);
+  assert.equal(example.codeBytes, 702);
 });
 
 test("rm files, -f, -d, -rf, and symlink safety match GNU rm", () => {
@@ -92,6 +92,41 @@ test("rm files, -f, -d, -rf, and symlink safety match GNU rm", () => {
     assert.equal(existsSync(join(d1, "tree")), false);
     assert.equal(existsSync(join(d1, "keep/precious")), true);
     assert.equal(existsSync(join(d2, "keep/precious")), true);
+  } finally {
+    rmSync(d1, { recursive: true, force: true });
+    rmSync(d2, { recursive: true, force: true });
+  }
+});
+
+test("rm -rf refuses operands ending in . or .. without deleting contents", () => {
+  const d1 = mkdtempSync(join(tmpdir(), "rm-dot-ours-"));
+  const d2 = mkdtempSync(join(tmpdir(), "rm-dot-gnu-"));
+  try {
+    for (const root of [d1, d2]) {
+      mkdirSync(join(root, "sub"));
+      writeFileSync(join(root, "sub/keep"), "intact");
+    }
+
+    for (const op of [".", "sub/.", "sub/..", "sub/./", "sub/../"]) {
+      const r1 = runBin(example.binPath, ["-rf", op], { cwd: d1 });
+      const r2 = runBin(GNU_RM, ["-rf", op], { cwd: d2 });
+      assert.equal(r1.status, r2.status, `exit mismatch for ${op}`);
+      assert.equal(r1.status, 1);
+      assert.ok(r1.stderrText.length > 0);
+      assert.equal(existsSync(join(d1, "sub/keep")), true, `sub/keep deleted by ${op}!`);
+      assert.equal(existsSync(join(d2, "sub/keep")), true);
+    }
+
+    // Refusing sub/. still processes subsequent valid operands
+    writeFileSync(join(d1, "other"), "bye");
+    writeFileSync(join(d2, "other"), "bye");
+    const r1 = runBin(example.binPath, ["-rf", "sub/.", "other"], { cwd: d1 });
+    const r2 = runBin(GNU_RM, ["-rf", "sub/.", "other"], { cwd: d2 });
+    assert.equal(r1.status, r2.status);
+    assert.equal(r1.status, 1);
+    assert.equal(existsSync(join(d1, "sub/keep")), true);
+    assert.equal(existsSync(join(d1, "other")), false);
+    assert.equal(existsSync(join(d2, "other")), false);
   } finally {
     rmSync(d1, { recursive: true, force: true });
     rmSync(d2, { recursive: true, force: true });
