@@ -21,6 +21,14 @@ const config: NextConfig = {
   agentRules: false,
   cacheComponents: true,
   partialPrefetching: true,
+  // The social cards read their fonts and logo from app/[lang]/og at runtime.
+  outputFileTracingIncludes: {
+    "/[lang]/og": ["./app/[lang]/og/*.ttf", "./app/[lang]/og/labs-logo.svg"],
+    "/[lang]/og/[...slug]": [
+      "./app/[lang]/og/*.ttf",
+      "./app/[lang]/og/labs-logo.svg",
+    ],
+  },
   async redirects() {
     return legacySlugs.map((slug) => ({
       source: `/${slug}`,

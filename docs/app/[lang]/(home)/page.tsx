@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { config } from "@/lib/geistdocs/config";
 import { getLocalizedPath } from "@/lib/geistdocs/public-path";
+import { versionedOgImage } from "@/lib/og-version";
 import { Hex } from "./components/hex";
 import { Window } from "./components/window";
 
@@ -27,6 +28,14 @@ export const generateMetadata = async ({
       description,
       type: "website",
       ...(config.siteUrl ? { url: getLocalizedPath(lang, "/") } : {}),
+      images: [
+        {
+          url: versionedOgImage("/og", title),
+          width: 1200,
+          height: 630,
+          alt: title,
+        },
+      ],
     },
   };
 };
