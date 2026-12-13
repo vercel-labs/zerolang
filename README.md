@@ -97,9 +97,11 @@ them; on Debian and Ubuntu: `apt-get install clang lld`).
 pnpm install
 pnpm run typecheck      # tsc, no emit
 pnpm run build          # scriptc build --strict src/index.ts -o dist/zerolang-eval
+pnpm run build:cli      # scriptc build --strict src/cli.ts -o dist/zerolang
 pnpm run test:node      # the suite against the Node build
 pnpm run test:strict    # the same suite against dist/zerolang-eval
-pnpm run test:parity    # Node and the scriptc binary on identical cases
+pnpm run test:cli       # the project CLI under Node and against dist/zerolang
+pnpm run test:parity    # Node and the scriptc binaries on identical cases
 pnpm test               # all three
 ```
 
@@ -118,9 +120,26 @@ $ node src/index.ts --version --json
 `--help` prints the usage text, and each command accepts `--json` for clients. An unknown command
 exits with status 2 and prints one JSON line on stderr.
 
-The decoders, the leaf verifier, the isolated host runner, and the benchmark harness are not in this
-tree. `observe` and `edit` are defined in the contract and have no implementation here. This
-repository does not claim that they work.
+`zerolang` is the project tool. It creates a project, reads a range, replaces bytes inside it, and
+records the result as an immutable revision with a receipt:
+
+```sh
+$ zerolang create demo --range leaf_sum:4096:64 --leaf "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"
+$ zerolang observe --project demo
+$ zerolang edit --project demo --range leaf_sum --offset 13 --expected "48 01 c8" --new "48 01 d0"
+```
+
+An edit is verified before it is published: the bytes must match the ones the author expected, the
+replacement must keep the range the same length, and the range must still verify as a leaf. A
+revision that fails any of those is not stored. `zerolang receipt` re-derives every digest in the
+current receipt and checks its authentication, so a receipt that was edited or written by hand is
+rejected. `zerolang test` verifies every range and runs the public cases in the isolated guest,
+comparing the leaf's return with the number each case names. A case that fails stops publication, so
+the receipt of every accepted revision records the cases that passed for it.
+
+The decoders, the leaf verifier, the isolated host runner, the project tool, and the receipt store
+are in this tree. The pinned envelope and the benchmark harness are not, so a program cannot yet be
+built into a runnable executable image here.
 
 ## Documentation
 

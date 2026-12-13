@@ -1,14 +1,15 @@
 ---
 title: CLI reference
 description: The zerolang-eval command surface in this tree, with JSON payloads and exit codes
-summary: The evaluator is one command, zerolang-eval, and every command accepts --json.
+summary: The evaluator is zerolang-eval, the project tool is zerolang, and every command accepts --json.
 related:
   - /docs/install
   - /docs/program-format
 ---
 
-The evaluator is one command, `zerolang-eval`. Every command accepts `--json` for clients that parse
-output.
+There are two commands. `zerolang-eval` is the evaluator, and `zerolang` is the project tool that
+creates a project, reads and edits a range, and records the result. Every command accepts `--json`
+for clients that parse output.
 
 | Command                            | Output                                                            | Exit |
 | ---------------------------------- | ----------------------------------------------------------------- | ---- |
@@ -83,3 +84,29 @@ An `edit` request is one JSON object:
 See [program format](/docs/program-format) for the checks an edit must pass, and the
 [artifact contract](https://github.com/vercel-labs/zerolang/blob/next/docs/artifact-contract.md) for
 the normative definitions.
+
+## Project commands
+
+`zerolang` works on a project directory that holds `intent.md`, `tests/public.json`, `project.json`,
+the `app` image, and the revisions the evaluator has accepted.
+
+| Command | Effect | Exit |
+| --- | --- | --- |
+| `zerolang create <dir> --range id:offset:capacity --leaf <hex>` | Create the project and publish its first revision | 0, or 1 when the leaf is rejected |
+| `zerolang observe --project <dir> [--range <id>]` | Print a range's bytes, capacity, used length, and digest | 0, or 1 for an unknown range |
+| `zerolang edit --project <dir> --range <id> --offset <n> --expected <hex> --new <hex>` | Replace bytes in place, verify, and publish a revision | 0, or 1 when the edit is refused |
+| `zerolang test --project <dir>` | Verify every range and report the recorded cases | 0, or 1 when a range stops verifying |
+| `zerolang revisions --project <dir>` | List the stored revisions and the current one | 0 |
+| `zerolang receipt --project <dir>` | Re-derive the current receipt and check its authentication | 0, or 1 when it does not match |
+| `zerolang rollback --project <dir> --to <digest>` | Point the project at an earlier revision | 0, or 1 for an unknown revision |
+
+An edit is refused when the bytes do not match `--expected`, when the replacement changes the length,
+when it runs past the range capacity, or when the range no longer verifies as a leaf. A refused edit
+publishes nothing. `zerolang test` verifies the current image and runs the public cases in the
+isolated guest, comparing the leaf's return with the number each case names; the same run happens
+before publication, so a case that fails keeps the revision out of the store.
+
+A `receipt.json` in the project root is refused by `edit` and `receipt`. Receipts are written by the
+evaluator into `revisions/<digest>/` and authenticated with the project key in `.zerolang/key`, so a
+receipt written by hand, copied from another project, or edited afterwards fails with
+`envelope-mismatch`.

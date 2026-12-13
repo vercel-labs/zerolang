@@ -35,6 +35,25 @@ export function runCli(args: readonly string[]): CliResult {
   };
 }
 
+/** The shipped `zerolang` project CLI, when the suite runs against built binaries. */
+export const CLI_BIN: string = process.env.ZEROLANG_CLI_BIN ?? "";
+
+/** The command line that runs the project CLI (`zerolang`) for this test process. */
+export function runZerolang(args: readonly string[]): CliResult {
+  const file = CLI_BIN !== "" ? CLI_BIN : process.execPath;
+  const prefix = CLI_BIN !== "" ? [] : ["src/cli.ts"];
+  const result = spawnSync(file, [...prefix, ...args], {
+    cwd: ROOT,
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  return {
+    status: result.status ?? -1,
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
+  };
+}
+
 export type PackageJson = {
   name: string;
   version: string;
