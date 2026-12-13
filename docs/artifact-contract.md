@@ -29,7 +29,7 @@ There is no parallel source tree, no per-module hex directory, and no build step
 - ELF64, position-independent, static: zero `PT_INTERP`, zero dynamic imports, zero
   relocations at load time.
 - Segments are strictly separated and their permissions are `W^X`:
-  - `RX` code segment — the envelope and every model-authored range.
+  - `RX` code segment: the envelope and every model-authored range.
   - `R` constants segment.
   - `RW` scratch segment.
   - non-executable stack (`PT_GNU_STACK` without `PF_X`).
@@ -53,7 +53,7 @@ rax = int64_t      result   // on return; printed in decimal by the envelope
 
 - The leaf may read `buf[0 .. len-1]` and nothing else.
 - No mutable globals, no heap, no allocator, no shared runtime, no lazy binding.
-- Callee-saved registers (`rbx`, `rbp`, `r12`–`r15`) must be balanced on every return.
+- Callee-saved registers (`rbx`, `rbp`, `r12` to `r15`) must be balanced on every return.
 - `rsp` must be balanced on every return; stack use is bounded by the profile.
 
 ## 3. `intent.md`
@@ -247,11 +247,21 @@ Rules, all mandatory:
   indirect `jmp`/`call`, VEX/EVEX/SIMD encodings, redundant prefixes, unknown
   opcodes, overlapping instructions, unreachable trailing payload, and any
   fallthrough into `0xCC`.
-- Bounded loops: one recognizable shape only — a checked input bound (`len == 0`
-  guard, or `idx < len`) and monotone progress on every back edge.
-- Memory access is confined to the input buffer and the leaf's own bounded stack
-  frame. Writes outside scratch or stack are rejected.
+- Control flow is proven over the graph, not over instruction order. Every instruction must be reachable from the entry, every branch must land on a decoded instruction start inside the leaf, the graph must be reducible once its back edges are removed, and each loop header may have exactly one back edge.
+- Instructions are interpreted abstractly with exact operand widths. An 8- or 16-bit increment or add wraps inside its own width, so it can never rank a loop; a `pop` with nothing pushed, or more saved registers than the red zone holds, is refused rather than ignored; a three-operand `imul` multiplies its source by its immediate; and a `test` narrower than the register it tests narrows nothing. A register holds one of: a pointer into the input buffer with an offset interval, an exact integer interval with optional bounds relative to the input length, an unmodified entry value of a callee-saved register, or an unknown 64-bit value. A 32-bit write zero-extends, an 8- or 16-bit write onto an unknown value becomes unknown, and a flag fact survives only while no instruction writes one of the registers it names.
+- Signature flags are facts, not guesses. `cmp` and `test` record their exact operands and width; `inc`, `dec`, `and`, `or`, and `xor` record only the zero flag; every other flag writer clears the fact. A branch narrows the state using the fact it actually reads, and narrows nothing when the fact is missing, when the width does not fit, or when the comparison is signed over values that could be negative.
+- Every loop must satisfy all five conditions, or the leaf is refused as `non-monotone-back-edge`:
+  1. exactly one register in the loop body is written exactly once, and it is not `rsp`, `rdi`, or `rsi`;
+  2. that write dominates the back edge;
+  3. it is `inc`, `dec`, `add`, `sub`, or `lea` with a nonzero constant step no larger than the input limit;
+  4. the step cannot wrap or underflow at the write;
+  5. on the back edge the counter is a bounded value, which only a guard that compares that counter against the input length or a constant can establish.
+- Memory access has one bounds equation, checked at every access the analysis reaches. RIP-relative and absolute addressing are refused. An input read must go through a register that still holds a pointer into the buffer, must be a read, and must satisfy all of: the lowest offset is at least zero, the highest offset plus the access width stays within the maximum input size, and either that same bound stays within the proven input length or the index carries a `counter <= len - k` relation that covers the width. A scan bounded by a constant instead of the input length is rejected.
+- Stack access is the System V red zone only: `[rsp + disp]` with no index, `disp >= -128` and `disp + width <= 0`. Nothing may touch `[rsp]` or above, which is where the saved registers and the return address live. `push` and `pop` are 8 bytes, may name only callee-saved registers, and may not name `rsp`; a 16-bit prefixed `push`, `pop`, or `ret` is refused rather than modelled. Saved-register balance is per path: a join must see the same saved-register stack, `pop` must restore the register its `push` saved, and every `ret` requires an empty stack and every callee-saved register back at its entry value.
 - Any fact the verifier cannot prove is a rejection, not a warning.
+- A leaf is at most 128 bytes. The last instruction must terminate: falling out of the leaf into `0xCC` padding is `edge-into-trap`. Every instruction must be reachable from the entry: an unreachable instruction is refused as `unreachable-instruction`, because an access that the proof never sees is still an access.
+- Any fact the verifier cannot prove is a rejection, not a warning.
+
 
 ## 11. Host execution
 
@@ -265,8 +275,8 @@ Statically accepted bytes are still treated as hostile.
   prior unaffected regression cases.
 - A failure returns structured JSON: `range_id`, `offset`, `instruction_bytes`,
   `violated_invariant`, the minimized failing input, expected versus actual output,
-  and — when a predicted trace was supplied — the first divergent instruction offset
-  with the differing registers.
+  and, when a predicted trace was supplied, the first divergent instruction offset with
+  the differing registers.
 
 ## 12. Verified routine catalog
 
@@ -300,7 +310,7 @@ apply:
 `stale-base`, `range-unknown`, `expected-mismatch`, `capacity-overflow`,
 `envelope-mismatch`, `outside-span-changed`, `undecodable`, `decoder-disagreement`,
 `opcode-not-allowed`, `overlapping-instruction`, `edge-out-of-range`,
-`edge-into-trap`, `entry-into-interior`, `missing-bound-guard`,
+`edge-into-trap`, `entry-into-interior`, `unreachable-instruction`, `missing-bound-guard`,
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
 `hidden-vector-mismatch`, `guest-fault`, `limit-exceeded`.
 

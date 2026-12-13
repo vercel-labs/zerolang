@@ -1,0 +1,325 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { runCli } from "./harness.ts";
+import { compareWithOracle } from "../src/verify/cross-check.ts";
+import { decodeLeaf } from "../src/verify/decode-x64.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
+
+type VerifyReport = {
+  ok: boolean;
+  code: string;
+  message: string;
+  leaf: { bytes: number; sha256: string; hex: string; profile: string };
+  facts: {
+    bytes: number;
+    instructions: number;
+    loops: number;
+    stackBytes: number;
+    calleeSavedUsed: string[];
+    branches: number;
+  } | null;
+  instructions: { offset: number; length: number; bytesHex: string; opClass: string }[];
+  oracle: { used: boolean; name: string | null; checked: number };
+  offset: number | null;
+  bytesHex: string | null;
+  violatedInvariant: string | null;
+};
+
+function verify(hex: string): { status: number; report: VerifyReport } {
+  const result = runCli(["verify-leaf", "--hex", hex]);
+  return { status: result.status, report: JSON.parse(result.stdout) as VerifyReport };
+}
+
+// Hand-authored leaf bytes. Nothing here is produced by an assembler.
+
+const ARITHMETIC = "31 c0 c3";
+
+// xor eax,eax; test rsi,rsi; jz ret; xor edx,edx; loop: cmp byte [rdi+rdx],0x0a;
+// jne skip; inc rax; skip: inc rdx; cmp rdx,rsi; jb loop; ret
+const LF_COUNTER =
+  "31 c0 48 85 f6 74 13 31 d2 80 3c 17 0a 75 03 48 ff c0 48 ff c2 48 39 f2 72 ef c3";
+
+// xor eax,eax; test rsi,rsi; jz ret; xor edx,edx; loop: movzx ecx,[rdi+rdx];
+// add rax,rcx; inc rdx; cmp rdx,rsi; jb loop; ret
+const BYTE_SUM =
+  "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3";
+
+// push rbx; mov rax,rbx; pop rbx; ret
+const CALLEE_SAVED = "53 48 89 d8 5b c3";
+
+const MOVABS = "48 b8 2a 00 00 00 00 00 00 00 c3";
+
+test("a scalar leaf verifies and both decoders agree", () => {
+  const { status, report } = verify(ARITHMETIC);
+
+  assert.equal(status, 0);
+  assert.equal(report.ok, true);
+  assert.equal(report.code, "verified");
+  assert.equal(report.leaf.bytes, 3);
+  assert.match(report.leaf.sha256, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(report.facts?.instructions, 2);
+  assert.equal(report.oracle.used, true);
+  assert.equal(report.oracle.checked, 2);
+  assert.deepEqual(
+    report.instructions.map((insn) => [insn.offset, insn.length, insn.opClass]),
+    [
+      [0, 2, "alu"],
+      [2, 1, "ret"],
+    ],
+  );
+});
+
+test("a bottom-tested scan loop verifies with its bound proven", () => {
+  const { status, report } = verify(LF_COUNTER);
+
+  assert.equal(status, 0);
+  assert.equal(report.facts?.loops, 1);
+  assert.equal(report.facts?.branches, 3);
+  assert.equal(report.facts?.bytes, 27);
+});
+
+test("a leaf that reads the input through its loop counter verifies", () => {
+  const { status, report } = verify(BYTE_SUM);
+
+  assert.equal(status, 0);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a callee-saved register that is saved and restored verifies", () => {
+  const { status, report } = verify(CALLEE_SAVED);
+
+  assert.equal(status, 0);
+  assert.deepEqual(report.facts?.calleeSavedUsed, ["rbx"]);
+  assert.equal(report.facts?.stackBytes, 8);
+});
+
+test("a 64-bit immediate leaf verifies", () => {
+  const { status, report } = verify(MOVABS);
+
+  assert.equal(status, 0);
+  assert.equal(report.facts?.instructions, 2);
+});
+
+test("instruction-framed hex with comments verifies, and comments are ignored", () => {
+  const framed = "0000: 31 c0          ; xor eax, eax\n0002: c3              ; ret";
+  const { status, report } = verify(framed);
+
+  assert.equal(status, 0);
+  assert.equal(report.leaf.hex, "31 c0 c3");
+
+  const commented = "31 c0 ; this comment would encode a different instruction if it counted\nc3";
+  const other = verify(commented);
+  assert.equal(other.report.leaf.hex, "31 c0 c3");
+  assert.equal(other.report.leaf.sha256, report.leaf.sha256);
+});
+
+const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] = [
+  { name: "raw syscall", hex: "0f 05 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "indirect jump", hex: "ff e0 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "ud2 trap", hex: "0f 0b c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "VEX encoding", hex: "c5 f8 58 c0 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "redundant prefix", hex: "66 66 90 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "jump into mid-instruction", hex: "31 c0 eb fd", code: "entry-into-interior", offset: 2 },
+  { name: "branch out of the leaf", hex: "eb 7f", code: "edge-out-of-range", offset: 0 },
+  { name: "push without pop", hex: "53 31 c0 c3", code: "stack-imbalance", offset: 3 },
+  { name: "fallthrough into padding", hex: "31 c0", code: "edge-into-trap", offset: 0 },
+  { name: "truncated instruction", hex: "48", code: "undecodable", offset: 0 },
+  { name: "loop with no progress", hex: "eb fe", code: "non-monotone-back-edge", offset: 0 },
+  { name: "write into the input buffer", hex: "48 89 07 c3", code: "illegal-memory-access", offset: 0 },
+  { name: "int3 trap padding", hex: "cc", code: "opcode-not-allowed", offset: 0 },
+  // Soundness regressions. Each of these leaves was accepted before the fix.
+  { name: "an input read after rdi was overwritten", hex: "31 c0 48 89 c7 8a 07 c3", code: "illegal-memory-access", offset: 5 },
+  { name: "an input read at a displacement past the length", hex: "8a 87 00 10 00 00 c3", code: "illegal-memory-access", offset: 0 },
+  { name: "a scan bounded by a constant instead of the input length", hex: "31 c0 31 d2 8a 0c 17 48 ff c2 48 83 fa 10 72 f4 c3", code: "illegal-memory-access", offset: 4 },
+  { name: "a read-modify-write at the return address", hex: "48 83 04 24 01 c3", code: "illegal-memory-access", offset: 0 },
+  { name: "a pop skipped on one path to the return", hex: "53 31 c0 eb 01 5b c3", code: "unreachable-instruction", offset: 5 },
+  { name: "a saturating or as loop progress", hex: "31 c0 83 c8 01 48 39 c6 72 f8 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a 16-bit push", hex: "66 53 31 c0 66 5b c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a guard whose flags were clobbered before the branch", hex: "48 83 fe 08 31 c0 73 03 31 c0 c3 0f b6 47 07 c3", code: "illegal-memory-access", offset: 11 },
+  { name: "a guard the path jumps past", hex: "eb 06 48 83 fe 08 73 07 31 c0 c3 0f b6 47 07 c3", code: "unreachable-instruction", offset: 2 },
+  { name: "a counter reset inside the loop", hex: "31 c0 48 85 f6 74 13 31 d2 48 39 f2 73 0b 0f b6 0c 17 48 ff c2 31 d2 eb f0 c3 c3", code: "non-monotone-back-edge", offset: 14 },
+  { name: "a 16-bit ret", hex: "66 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a loop branching on the input length instead of its counter", hex: "31 c0 48 ff c0 48 83 fe 08 72 f7 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a decreasing counter that wraps past zero", hex: "31 c9 48 ff c9 48 83 f9 08 77 f7 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a step that never meets its exit equality", hex: "31 c9 48 83 c1 03 48 83 f9 08 75 f6 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a compared operand changed between the compare and the branch", hex: "48 39 f2 48 c7 c2 0f 27 00 00 72 04 0f b6 47 07 c3", code: "illegal-memory-access", offset: 12 },
+  { name: "a comparison after the input length was overwritten", hex: "48 c7 c6 64 00 00 00 48 83 fe 08 72 04 0f b6 47 07 c3", code: "illegal-memory-access", offset: 13 },
+  { name: "a stack write overlapping the return slot", hex: "48 89 44 24 fc c3", code: "illegal-memory-access", offset: 0 },
+  { name: "a push of the stack pointer", hex: "54 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "an unsaved callee-saved register", hex: "48 c7 c3 01 00 00 00 53 5b c3", code: "stack-imbalance", offset: 9 },
+  { name: "a step of two with a jne exit", hex: "31 d2 48 83 c2 02 48 39 f2 75 f7 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a loop that branches while the length is above the counter", hex: "31 d2 48 ff c2 48 39 d6 72 f8 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "an 8-bit counter compared at 8 bits", hex: "30 d2 fe c2 40 80 fe 08 72 f8 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a signed exit on an unbounded register", hex: "48 39 f0 7c 04 0f b6 07 c3 c3", code: "illegal-memory-access", offset: 5 },
+  { name: "a loop that advances the input length", hex: "31 d2 48 ff c2 48 ff c6 48 39 f2 72 f5 c3", code: "non-monotone-back-edge", offset: 2 },
+  // Red-team round two. Each of the first nine was accepted at 8756a0ab.
+  { name: "an unconditional loop guarded only once", hex: "48 85 f6 74 07 31 d2 48 ff c2 eb fb c3", code: "non-monotone-back-edge", offset: 7 },
+  { name: "a scan bounded by a constant past the input length", hex: "48 85 f6 74 0f 31 d2 0f b6 04 17 48 ff c2 48 83 fa 64 72 f3 c3", code: "illegal-memory-access", offset: 7 },
+  { name: "a pop with nothing pushed", hex: "5b c3", code: "stack-imbalance", offset: 0 },
+  { name: "a negated accumulator that would still guard a read", hex: "31 c0 48 83 fe 08 f7 d8 73 03 31 c0 c3 0f b6 47 07 c3", code: "illegal-memory-access", offset: 13 },
+  { name: "a not on an unsaved callee-saved register", hex: "48 f7 d3 c3", code: "stack-imbalance", offset: 3 },
+  { name: "a shift that changes the input length", hex: "48 c1 e6 0a 48 83 fe 08 72 04 0f b6 47 07 c3", code: "illegal-memory-access", offset: 10 },
+  { name: "an 8-bit increment that wraps", hex: "31 d2 fe c2 48 81 fa 2c 01 00 00 72 f5 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a write to the high byte of a register", hex: "b4 01 89 db c3", code: "stack-imbalance", offset: 4 },
+  { name: "an 8-bit self-xor that leaves the upper bits", hex: "48 c7 c2 00 01 00 00 30 d2 48 85 f6 74 04 0f b6 04 17 c3", code: "illegal-memory-access", offset: 14 },
+  { name: "a 16-bit test that would narrow the whole register", hex: "48 c7 c2 00 00 01 00 48 85 f6 74 09 66 85 d2 75 04 0f b6 04 17 c3", code: "illegal-memory-access", offset: 17 },
+  { name: "a three-operand imul that ignores its immediate", hex: "b8 02 00 00 00 69 c0 e8 03 00 00 48 85 f6 74 04 0f b6 04 07 c3", code: "illegal-memory-access", offset: 16 },
+  // Red-team round three. A1 to B1 were accepted at 82873f08; the rest guard the
+  // structural width and high-byte rules and were already refused by other bounds.
+  { name: "a decreasing loop that underflows", hex: "48 85 f6 74 08 48 89 f2 48 ff ca eb fb c3", code: "non-monotone-back-edge", offset: 8 },
+  { name: "a decreasing loop that reads on its way down", hex: "48 85 f6 74 0c 48 89 f2 48 ff ca 0f b6 04 17 eb f7 c3", code: "non-monotone-back-edge", offset: 8 },
+  { name: "a decreasing loop guarded by an always-true comparison", hex: "48 85 f6 74 10 48 89 f2 48 ff ca 0f b6 04 17 48 83 fa 00 73 f3 c3", code: "non-monotone-back-edge", offset: 8 },
+  { name: "an imul by minus one", hex: "48 85 f6 74 0e 31 c0 b9 01 00 00 00 6b c1 ff 0f b6 04 07 c3", code: "illegal-memory-access", offset: 15 },
+  { name: "an eight-bit comparison of a large register", hex: "48 85 f6 74 11 b9 00 01 00 00 48 89 ca 80 fa 01 72 00 0f b6 04 17 c3", code: "illegal-memory-access", offset: 18 },
+  { name: "an eight-bit test of a large register", hex: "48 85 f6 74 10 b9 00 01 00 00 48 89 ca 84 d2 74 00 0f b6 04 17 c3", code: "illegal-memory-access", offset: 17 },
+  { name: "a high-byte write followed by a read", hex: "48 85 f6 74 08 b4 01 89 c0 0f b6 04 07 c3", code: "illegal-memory-access", offset: 9 },
+  { name: "a high-byte register read as a whole register", hex: "48 85 f6 74 09 b4 01 0f b6 c4 0f b6 04 07 c3", code: "illegal-memory-access", offset: 10 },
+  // Red-team round four: a test of high bytes is not a test of the whole register,
+  // and a move from a high byte does not copy the register.
+  { name: "a test of two high bytes", hex: "48 85 f6 74 13 31 d2 b9 64 00 00 00 48 0f 45 d1 84 d6 75 04 0f b6 04 17 c3", code: "illegal-memory-access", offset: 20 },
+  { name: "a test of two high bytes in the other order", hex: "48 85 f6 74 13 31 d2 b9 64 00 00 00 48 0f 45 d1 84 f2 75 04 0f b6 04 17 c3", code: "illegal-memory-access", offset: 20 },
+  { name: "a test of a high byte against itself", hex: "48 85 f6 74 13 31 d2 b9 64 00 00 00 48 0f 45 d1 84 f6 75 04 0f b6 04 17 c3", code: "illegal-memory-access", offset: 20 },
+  { name: "a test of the second high byte against itself", hex: "48 85 f6 74 13 31 c9 ba 64 00 00 00 48 0f 45 ca 84 ed 75 04 0f b6 04 0f c3", code: "illegal-memory-access", offset: 20 },
+  { name: "a move from a high byte then a subtraction", hex: "48 85 f6 74 12 31 c0 ba 01 00 00 00 88 f0 2d 01 00 00 00 0f b6 04 07 c3", code: "illegal-memory-access", offset: 19 },
+  { name: "a move from a high byte then a decrement", hex: "48 85 f6 74 10 31 c0 ba 01 00 00 00 88 f0 48 ff c8 0f b6 04 07 c3", code: "illegal-memory-access", offset: 17 },
+  // Red-team round five: a three-operand imul whose source is memory must use the
+  // loaded value, never the destination.
+  { name: "an imul of memory by a small immediate", hex: "48 83 fe 04 72 09 31 c0 6b 07 01 0f b6 04 07 c3", code: "illegal-memory-access", offset: 11 },
+  { name: "an imul of memory by a large immediate", hex: "48 83 fe 04 72 0c 31 c0 69 07 01 00 00 00 0f b6 04 07 c3", code: "illegal-memory-access", offset: 14 },
+  { name: "an imul of the leaf's own stack scratch", hex: "48 85 f6 74 13 c7 44 24 f8 00 00 10 00 31 c0 6b 44 24 f8 01 0f b6 04 07 c3", code: "illegal-memory-access", offset: 20 },
+  // Security review: every write is canonicalized before prohibition, so a narrow
+  // write to esp or sp is a write to rsp. The two imul leaves were accepted at 13a59de8.
+  { name: "an imul that writes esp through a small immediate", hex: "6b e4 01 c3", code: "stack-imbalance", offset: 0 },
+  { name: "an imul that writes esp through a large immediate", hex: "69 e4 01 00 00 00 c3", code: "stack-imbalance", offset: 0 },
+  { name: "an imul that writes sp through a small immediate", hex: "66 6b e4 01 c3", code: "stack-imbalance", offset: 0 },
+  { name: "a lea that writes esp", hex: "8d 24 24 c3", code: "stack-imbalance", offset: 0 },
+  { name: "a lea that writes sp", hex: "66 8d 24 24 c3", code: "stack-imbalance", offset: 0 },
+  { name: "a lea that moves esp", hex: "31 c0 8d 64 24 08 c3", code: "stack-imbalance", offset: 2 },
+  { name: "a mov that writes sp", hex: "31 c0 66 8b e4 c3", code: "stack-imbalance", offset: 2 },
+  { name: "a mov that writes esp", hex: "89 e4 c3", code: "stack-imbalance", offset: 0 },
+  { name: "a lea that writes rsp directly", hex: "48 8d 24 24 c3", code: "stack-imbalance", offset: 0 },
+];
+
+for (const fixture of NEGATIVE) {
+  test(`rejects ${fixture.name}`, () => {
+    const { status, report } = verify(fixture.hex);
+
+    assert.equal(status, 1);
+    assert.equal(report.ok, false);
+    assert.equal(report.code, fixture.code, report.message);
+    if (fixture.offset !== undefined) {
+      assert.equal(report.offset, fixture.offset);
+    }
+    assert.equal(typeof report.violatedInvariant, "string");
+  });
+}
+
+test("a guarded single-byte input read verifies", () => {
+  // test rsi,rsi; jz ret; mov al,[rdi]; ret
+  const { status, report } = verify("48 85 f6 74 02 8a 07 c3");
+  assert.equal(status, 0);
+  assert.equal(report.facts?.instructions, 4);
+});
+
+test("an input read guarded by a length comparison verifies", () => {
+  // cmp rsi,4; jb ret; mov eax,[rdi]; ret
+  const { status, report } = verify("48 83 fe 04 72 02 8b 07 c3");
+  assert.equal(status, 0);
+  assert.equal(report.facts?.instructions, 4);
+});
+
+test("a length comparison whose flags reach the branch verifies", () => {
+  // cmp rsi,8; jb ret; movzx eax,[rdi+7]; ret
+  const { status, report } = verify("48 83 fe 08 72 04 0f b6 47 07 c3");
+  assert.equal(status, 0);
+  assert.equal(report.facts?.branches, 1);
+});
+
+test("a loop that counts up until the length is reached verifies", () => {
+  // xor edx,edx; L: inc rdx; cmp rsi,rdx; ja L; ret
+  const { status, report } = verify("31 d2 48 ff c2 48 39 d6 77 f8 c3");
+  assert.equal(status, 0);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a loop that exits when its counter reaches the length verifies", () => {
+  // xor edx,edx; test rsi,rsi; jz ret; L: movzx eax,[rdi+rdx]; inc rdx; cmp rdx,rsi; jne L; ret
+  const { status, report } = verify("31 d2 48 85 f6 74 0c 0f b6 04 17 48 ff c2 48 39 f2 75 f4 c3");
+  assert.equal(status, 0);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a length-guarded loop that reads one byte per counter verifies", () => {
+  const { status, report } = verify(LF_COUNTER);
+  assert.equal(status, 0);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a leaf larger than the v1 maximum is refused", () => {
+  const nops = new Array(129).fill("90").join(" ");
+  const { status, report } = verify(nops);
+
+  assert.equal(status, 1);
+  assert.equal(report.code, "capacity-overflow");
+});
+
+test("an injected decoder disagreement is rejected deterministically", () => {
+  const decoded = decodeLeaf([0x31, 0xc0, 0xc3]);
+  if (decoded.ok === false) {
+    assert.fail(`expected the decoder to accept a three-byte leaf: ${decoded.message}`);
+  }
+
+  const honest = [
+    { offset: 0, length: 2, bytesHex: "31 c0", mnemonic: "xor", operands: "eax,eax" },
+    { offset: 2, length: 1, bytesHex: "c3", mnemonic: "ret", operands: "" },
+  ];
+  assert.deepEqual(compareWithOracle(decoded.insns, honest), []);
+
+  const shifted = [
+    { offset: 0, length: 1, bytesHex: "31", mnemonic: "xor", operands: "eax,eax" },
+    { offset: 1, length: 2, bytesHex: "c0 c3", mnemonic: "ret", operands: "" },
+  ];
+  const disagreements = compareWithOracle(decoded.insns, shifted);
+  assert.equal(disagreements.length > 0, true);
+  assert.equal(disagreements[0]?.field, "length");
+
+  const wrongClass = [
+    { offset: 0, length: 2, bytesHex: "31 c0", mnemonic: "cmp", operands: "eax,eax" },
+    { offset: 2, length: 1, bytesHex: "c3", mnemonic: "ret", operands: "" },
+  ];
+  const classDisagreements = compareWithOracle(decoded.insns, wrongClass);
+  assert.equal(classDisagreements[0]?.field, "class");
+});
+
+test("the hex parser strips comments and rejects malformed input", () => {
+  const ok = parseHexInput("0000: 31 c0  ; xor\n0002: c3");
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.deepEqual(ok.bytes, [0x31, 0xc0, 0xc3]);
+  }
+
+  const badHex = parseHexInput("31 zz");
+  assert.equal(badHex.ok, false);
+  if (badHex.ok === false) {
+    assert.equal(badHex.error.code, "bad-hex");
+  }
+
+  const odd = parseHexInput("3 1c0");
+  assert.equal(odd.ok, false);
+
+  const empty = parseHexInput("   \n ; only a comment\n");
+  assert.equal(empty.ok, false);
+  if (empty.ok === false) {
+    assert.equal(empty.error.code, "empty-input");
+  }
+});
+
+test("verify-leaf needs an input and rejects both flags together", () => {
+  const missing = runCli(["verify-leaf"]);
+  assert.equal(missing.status, 2);
+  assert.equal(JSON.parse(missing.stderr).error, "usage");
+
+  const both = runCli(["verify-leaf", "--hex", "c3", "--file", "x"]);
+  assert.equal(both.status, 2);
+});

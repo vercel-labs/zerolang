@@ -1,0 +1,105 @@
+/**
+ * Parses the byte views an author supplies.
+ *
+ * The strict rule: only hex bytes carry information. Everything from `;` to the end
+ * of a line is discarded before parsing, so an assembly comment is a read-only lens
+ * and can never influence the bytes that are verified.
+ *
+ * Accepted forms, per line:
+ *   `31 c0`                     spaced hex pairs
+ *   `0000: 31 c0          ; …`  instruction-framed hex with a byte-offset ruler
+ *   `31c0`                      pairs run together
+ */
+export type ParseErrorCode = "empty-input" | "bad-hex" | "odd-digit" | "bad-offset";
+
+export type ParseError = {
+  code: ParseErrorCode;
+  line: number;
+  text: string;
+  message: string;
+};
+
+export type ParseResult = { ok: true; bytes: number[] } | { ok: false; error: ParseError };
+
+type LineResult = { bytes: number[] } | { error: string };
+
+function parseLine(line: string): LineResult {
+  const body = line.split(";")[0] as string;
+  let text = body.trim();
+  if (text.length === 0) {
+    return { bytes: [] };
+  }
+
+  // Strip a byte-offset ruler such as `0000:` or `0x10:` at the start of a line.
+  const colon = text.indexOf(":");
+  if (colon >= 0 && colon <= 8) {
+    const head = text.slice(0, colon).trim();
+    const digits = head.startsWith("0x") ? head.slice(2) : head;
+    if (digits.length === 0 || /^[0-9a-fA-F]+$/.test(digits) === false) {
+      return { error: `bad-offset:${head}` };
+    }
+    text = text.slice(colon + 1).trim();
+  }
+
+  if (text.length === 0) {
+    return { bytes: [] };
+  }
+
+  const out: number[] = [];
+  for (const token of text.split(/\s+/)) {
+    if (token.length === 0) {
+      continue;
+    }
+    if (/^[0-9a-fA-F]+$/.test(token) === false) {
+      return { error: `bad-hex:${token}` };
+    }
+    if (token.length % 2 !== 0) {
+      return { error: `odd-digit:${token}` };
+    }
+    let index = 0;
+    while (index < token.length) {
+      out.push(parseInt(token.slice(index, index + 2), 16));
+      index += 2;
+    }
+  }
+  return { bytes: out };
+}
+
+function splitOnce(text: string, separator: string): [string, string] {
+  const at = text.indexOf(separator);
+  if (at < 0) {
+    return [text, ""];
+  }
+  return [text.slice(0, at), text.slice(at + 1)];
+}
+
+export function parseHexInput(text: string): ParseResult {
+  const bytes: number[] = [];
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const parsed = parseLine(lines[i] as string);
+    if ("error" in parsed) {
+      const parts = splitOnce(parsed.error, ":");
+      return {
+        ok: false,
+        error: {
+          code: parts[0] as ParseErrorCode,
+          line: i + 1,
+          text: parts[1],
+          message: `${parts[0]} on line ${i + 1}: ${parts[1]}`,
+        },
+      };
+    }
+    for (const byte of parsed.bytes) {
+      bytes.push(byte);
+    }
+  }
+
+  if (bytes.length === 0) {
+    return {
+      ok: false,
+      error: { code: "empty-input", line: 0, text: "", message: "no hex bytes given" },
+    };
+  }
+  return { ok: true, bytes };
+}
