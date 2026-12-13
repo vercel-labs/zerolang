@@ -1,0 +1,25 @@
+0000: 48 85 f6                         ; test rsi,rsi
+0003: 75 09                            ; jne 0xe
+0005: c6 07 30                         ; mov BYTE PTR [rdi],0x30
+0008: b8 01 00 00 00                   ; mov eax,0x1
+000d: c3                               ; ret
+000e: b9 3c 00 00 00                   ; mov ecx,0x3c
+0013: 48 89 f2                         ; mov rdx,rsi
+0016: 48 d3 ea                         ; shr rdx,cl
+0019: f7 c2 0f 00 00 00                ; test edx,0xf
+001f: 75 05                            ; jne 0x26
+0021: 83 e9 04                         ; sub ecx,0x4
+0024: 79 ed                            ; jns 0x13
+0026: 31 c0                            ; xor eax,eax
+0028: 48 89 f2                         ; mov rdx,rsi
+002b: 48 d3 ea                         ; shr rdx,cl
+002e: 83 e2 0f                         ; and edx,0xf
+0031: 83 c2 30                         ; add edx,0x30
+0034: 83 fa 39                         ; cmp edx,0x39
+0037: 76 03                            ; jbe 0x3c
+0039: 83 c2 27                         ; add edx,0x27
+003c: 88 14 07                         ; mov BYTE PTR [rdi+rax*1],dl
+003f: ff c0                            ; inc eax
+0041: 83 e9 04                         ; sub ecx,0x4
+0044: 79 e2                            ; jns 0x28
+0046: c3                               ; ret

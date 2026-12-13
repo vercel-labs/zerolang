@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "name": "empty_standard_basis",
+      "buf_hex": "",
+      "seed_hex": "cbf29ce484222325",
+      "expected_rax_hex": "cbf29ce484222325"
+    },
+    {
+      "name": "empty_zero_seed",
+      "buf_hex": "",
+      "seed_hex": "0000000000000000",
+      "expected_rax_hex": "0000000000000000"
+    },
+    {
+      "name": "empty_max_seed",
+      "buf_hex": "",
+      "seed_hex": "ffffffffffffffff",
+      "expected_rax_hex": "ffffffffffffffff"
+    },
+    {
+      "name": "single_zero_byte",
+      "buf_hex": "00",
+      "seed_hex": "cbf29ce484222325",
+      "expected_rax_hex": "af63bd4c8601b7df"
+    },
+    {
+      "name": "single_ff_byte",
+      "buf_hex": "ff",
+      "seed_hex": "cbf29ce484222325",
+      "expected_rax_hex": "af64724c8602eb6e"
+    },
+    {
+      "name": "ascii_a",
+      "buf_hex": "61",
+      "seed_hex": "cbf29ce484222325",
+      "expected_rax_hex": "af63dc4c8601ec8c"
+    },
+    {
+      "name": "ascii_foobar",
+      "buf_hex": "666f6f626172",
+      "seed_hex": "cbf29ce484222325",
+      "expected_rax_hex": "85944171f73967e8"
+    },
+    {
+      "name": "streaming_part2_bar",
+      "buf_hex": "626172",
+      "seed_hex": "dcb27518fed9d577",
+      "expected_rax_hex": "85944171f73967e8"
+    },
+    {
+      "name": "sentence",
+      "buf_hex": "63686f6e676f203c4c616e646f6e2043757274204e6f6c6c3e202f5c2e2e2f5c",
+      "seed_hex": "cbf29ce484222325",
+      "expected_rax_hex": "2c8f4c9af81bcf06"
+    },
+    {
+      "name": "binary_00_to_0f",
+      "buf_hex": "000102030405060708090a0b0c0d0e0f",
+      "seed_hex": "cbf29ce484222325",
+      "expected_rax_hex": "7c84dc9477851775"
+    }
+  ]
+}

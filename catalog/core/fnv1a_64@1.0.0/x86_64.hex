@@ -1,0 +1,12 @@
+0000: 48 89 d0                         ; mov rax,rdx
+0003: 48 85 f6                         ; test rsi,rsi
+0006: 74 20                            ; je 0x28
+0008: 49 b9 b3 01 00 00 00 01 00 00    ; movabs r9,0x100000001b3
+0012: 31 c9                            ; xor ecx,ecx
+0014: 44 0f b6 04 0f                   ; movzx r8d,BYTE PTR [rdi+rcx*1]
+0019: 4c 31 c0                         ; xor rax,r8
+001c: 49 0f af c1                      ; imul rax,r9
+0020: 48 ff c1                         ; inc rcx
+0023: 48 39 f1                         ; cmp rcx,rsi
+0026: 72 ec                            ; jb 0x14
+0028: c3                               ; ret
