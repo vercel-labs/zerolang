@@ -387,15 +387,15 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
       <section className="py-24 sm:py-32">
         <Head
           href={path("/docs/measurements")}
-          lead="3.2× slower across the latest round of runs."
+          lead="Hex is slower to write than C today, on all four models measured."
           link="See every measurement"
-          title="Hex is slower to write than C today"
+          title="Where speed stands"
         >
           The same model writes each format, and speed is measured again each
           round.
         </Head>
         <div className="mt-12 grid items-start gap-x-16 gap-y-10 sm:mt-16 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-          <Window title="Median seconds per accepted edit, low effort">
+          <Window title="Median seconds per edit">
             <dl className="space-y-6 p-5">
               {speed.map((row) => (
                 <div key={row.model}>
@@ -415,8 +415,8 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
               ))}
             </dl>
             <p className="border-gray-alpha-400 border-t px-5 py-4 text-gray-900 text-xs leading-5">
-              15 edit tasks per model on a small program, and 0 hidden wrong
-              answers. Assembly is a comparison only. zerolang doesn&apos;t
+              15 edit tasks per model on a small program at low reasoning
+              effort, counting accepted edits, with 0 hidden wrong answers. Assembly is a comparison only. zerolang doesn&apos;t
               accept it as input.
             </p>
           </Window>
