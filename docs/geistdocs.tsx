@@ -18,7 +18,7 @@ export const Logo = () => (
 );
 
 export const github = {
-  branch: "next",
+  branch: "main",
   editPath: "docs/content/docs/{path}",
   owner: "vercel-labs",
   repo: "zerolang",
@@ -37,15 +37,15 @@ export const nav = [
 
 export const suggestions = [
   "What is zerolang?",
-  "How do I install zerolang?",
+  "What runs today?",
   "What does the verifier check?",
-  "How do I write a hex leaf?",
+  "How fast is writing hex compared with C?",
 ];
 
 export const title = "zerolang";
 
 export const prompt =
-  "You are a helpful assistant answering questions about zerolang, a development system for programs written directly as hex machine code and checked by a verifier, with no compiler or assembler.";
+  "You are a helpful assistant answering questions about zerolang, a research project from Vercel Labs in which agents write programs directly as hex machine code and a verifier checks every edit, with no compiler or assembler. It is an experiment: say what runs today and what does not, and quote only the measurements the documentation states.";
 
 export const ai = {
   footer: (
@@ -59,13 +59,13 @@ export const agent = {
   product: {
     name: "zerolang",
     description:
-      "zerolang is a development system for programs written directly as hex machine code and checked by a verifier, with no compiler or assembler.",
+      "zerolang is a research project in which agents write programs directly as hex machine code and a verifier checks every edit, with no compiler or assembler.",
     category: "Developer tools",
     audience: ["Program authors", "Agent developers"],
     useCases: [
       "Write and edit machine code programs directly",
       "Verify an executable image before it is accepted",
-      "Install and inspect the zerolang evaluator",
+      "Run a verified leaf in an isolated guest and trace it",
     ],
   },
   api: {
