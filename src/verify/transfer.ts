@@ -114,16 +114,18 @@ function flagFactFor(insn: DecodedInsn): FlagFact | null {
     return { kind: "cmp", width: insn.opWidth, lhs, rhs };
   }
   if (insn.flagEffect === "test" && insn.memAccess.length === 0) {
-    if (
-      insn.dstReg !== null &&
-      insn.srcReg !== null &&
-      normalizeReg(insn.dstReg) === normalizeReg(insn.srcReg)
-    ) {
-      return { kind: "testSelf", width: insn.opWidth, reg: normalizeReg(insn.dstReg) };
+    if (insn.dstReg === null || insn.srcReg === null || insn.dstReg !== insn.srcReg) {
+      return null;
     }
-    return null;
+    if (insn.dstSubReg === "high8") {
+      return null;
+    }
+    return { kind: "testSelf", width: insn.opWidth, reg: normalizeReg(insn.dstReg) };
   }
   if (insn.flagEffect === "zero_only" && insn.dstReg !== null && insn.memAccess.length === 0) {
+    if (insn.dstSubReg === "high8") {
+      return null;
+    }
     return { kind: "zeroFlag", width: insn.opWidth, reg: normalizeReg(insn.dstReg) };
   }
   return null;
@@ -274,10 +276,11 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
     if (insn.dstReg !== null) {
       let value = operandValue(state, insn);
       if (insn.srcReg !== null) {
-        value = getReg(state, insn.srcReg);
-        if (insn.srcSubReg !== "full64" && insn.dstSubReg === "full64") {
-          const narrow = getReg(state, insn.srcReg);
-          value = isInt(narrow) && insn.srcWidth === 32 ? narrow : topVal();
+        // The source is read at its own width; a high-byte source is an unknown byte.
+        value = readSub(state, insn.srcReg, insn.srcSubReg);
+        if (insn.srcSubReg === "low32" && insn.dstSubReg === "full64") {
+          // A 32-bit source zero-extends into a 64-bit destination.
+          value = readSub(state, insn.srcReg, "low32");
         }
       }
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
@@ -355,14 +358,14 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
 
   if (op === "imul") {
     if (insn.dstReg !== null) {
-      const dst = getReg(state, insn.dstReg);
+      const dst = readSub(state, insn.dstReg, insn.dstSubReg);
       let left: RegVal = dst;
       let right: RegVal = operandValue(state, insn);
       if (insn.immediate !== null) {
         // Three-operand form: the source is multiplied by the immediate, and the
         // destination is only a target. A negative or oversized immediate makes the
         // product unknown rather than silently falling back to `dst * src`.
-        left = insn.srcReg !== null ? getReg(state, insn.srcReg) : dst;
+        left = insn.srcReg !== null ? readSub(state, insn.srcReg, insn.srcSubReg) : dst;
         right =
           insn.immediate >= 0 && insn.immediate <= MAX_TRACKED
             ? intVal(insn.immediate, insn.immediate, null, null)
@@ -379,7 +382,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
 
   if (op === "inc" || op === "dec") {
     if (insn.dstReg !== null) {
-      const dst = getReg(state, insn.dstReg);
+      const dst = readSub(state, insn.dstReg, insn.dstSubReg);
       // An 8- or 16-bit increment wraps inside its own width.
       const narrow = insn.dstSubReg !== null && insn.dstSubReg !== "full64" && insn.dstSubReg !== "low32";
       writeReg(
@@ -394,7 +397,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
 
   if (op === "not" || op === "neg") {
     if (insn.dstReg !== null) {
-      const dst = getReg(state, insn.dstReg);
+      const dst = readSub(state, insn.dstReg, insn.dstSubReg);
       let value: RegVal = topVal();
       if (isInt(dst) && dst.lo === dst.hi && dst.lo <= MAX_TRACKED) {
         if (op === "neg" && dst.lo === 0) {
@@ -408,7 +411,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
 
   if (op === "shl" || op === "shr" || op === "sar") {
     if (insn.dstReg !== null) {
-      const dst = getReg(state, insn.dstReg);
+      const dst = readSub(state, insn.dstReg, insn.dstSubReg);
       const count = insn.immediate === null ? null : shiftAmount(insn, insn.immediate);
       let value: RegVal = topVal();
       if (isInt(dst)) {
@@ -444,7 +447,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
 
   if (op === "cmovcc") {
     if (insn.dstReg !== null) {
-      const dst = getReg(state, insn.dstReg);
+      const dst = readSub(state, insn.dstReg, insn.dstSubReg);
       const src = operandValue(state, insn);
       writeReg(state, insn.dstReg, insn.dstSubReg, joinVal(dst, src));
     }

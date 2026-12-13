@@ -175,6 +175,14 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "an eight-bit test of a large register", hex: "48 85 f6 74 10 b9 00 01 00 00 48 89 ca 84 d2 74 00 0f b6 04 17 c3", code: "illegal-memory-access", offset: 17 },
   { name: "a high-byte write followed by a read", hex: "48 85 f6 74 08 b4 01 89 c0 0f b6 04 07 c3", code: "illegal-memory-access", offset: 9 },
   { name: "a high-byte register read as a whole register", hex: "48 85 f6 74 09 b4 01 0f b6 c4 0f b6 04 07 c3", code: "illegal-memory-access", offset: 10 },
+  // Red-team round four: a test of high bytes is not a test of the whole register,
+  // and a move from a high byte does not copy the register.
+  { name: "a test of two high bytes", hex: "48 85 f6 74 13 31 d2 b9 64 00 00 00 48 0f 45 d1 84 d6 75 04 0f b6 04 17 c3", code: "illegal-memory-access", offset: 20 },
+  { name: "a test of two high bytes in the other order", hex: "48 85 f6 74 13 31 d2 b9 64 00 00 00 48 0f 45 d1 84 f2 75 04 0f b6 04 17 c3", code: "illegal-memory-access", offset: 20 },
+  { name: "a test of a high byte against itself", hex: "48 85 f6 74 13 31 d2 b9 64 00 00 00 48 0f 45 d1 84 f6 75 04 0f b6 04 17 c3", code: "illegal-memory-access", offset: 20 },
+  { name: "a test of the second high byte against itself", hex: "48 85 f6 74 13 31 c9 ba 64 00 00 00 48 0f 45 ca 84 ed 75 04 0f b6 04 0f c3", code: "illegal-memory-access", offset: 20 },
+  { name: "a move from a high byte then a subtraction", hex: "48 85 f6 74 12 31 c0 ba 01 00 00 00 88 f0 2d 01 00 00 00 0f b6 04 07 c3", code: "illegal-memory-access", offset: 19 },
+  { name: "a move from a high byte then a decrement", hex: "48 85 f6 74 10 31 c0 ba 01 00 00 00 88 f0 48 ff c8 0f b6 04 07 c3", code: "illegal-memory-access", offset: 17 },
 ];
 
 for (const fixture of NEGATIVE) {
