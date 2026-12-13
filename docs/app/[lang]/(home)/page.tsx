@@ -1,3 +1,4 @@
+import { GeistSerif } from "geist/font/serif";
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -31,8 +32,9 @@ export const generateMetadata = async ({
 };
 
 const label = "text-[11px] uppercase tracking-[0.2em] text-gray-900";
-const h2 =
-  "text-balance text-[28px] leading-[1.1] font-normal tracking-[-0.04em] sm:text-[36px]";
+// Headings and figures are set in Geist Serif. Everything else is Geist Sans and Geist Mono.
+const serif = "font-(family-name:--font-geist-serif) font-normal";
+const h2 = `text-balance text-[30px] leading-[1.1] tracking-[-0.02em] sm:text-[40px] ${serif}`;
 const lead =
   "text-pretty text-lg leading-7 tracking-[-0.01em] text-gray-900 sm:text-xl sm:leading-8";
 const button =
@@ -223,10 +225,14 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
   const path = (href: string) => getLocalizedPath(lang, href);
 
   return (
-    <div className="mx-auto mt-(--fd-nav-height) w-full max-w-[1120px] px-6">
+    <div
+      className={`mx-auto mt-(--fd-nav-height) w-full max-w-[1120px] px-6 ${GeistSerif.variable}`}
+    >
       <section className="py-20 sm:py-32">
         <p className={label}>Vercel Labs research</p>
-        <h1 className="mt-8 max-w-[900px] text-balance font-normal! text-[38px]! leading-[1.05]! tracking-[-0.05em]! sm:text-[60px]!">
+        <h1
+          className={`mt-8 max-w-[900px] text-balance text-[40px]! leading-[1.05]! tracking-[-0.025em]! sm:text-[64px]! ${serif}`}
+        >
           A development system for programs written directly as hex machine
           code
         </h1>
@@ -251,7 +257,9 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
               key={item.name}
             >
               <dt className={label}>{item.name}</dt>
-              <dd className="mt-5 font-normal text-[56px] leading-none tracking-[-0.05em]">
+              <dd
+                className={`mt-5 text-[56px] leading-none tracking-[-0.02em] ${serif}`}
+              >
                 {item.value}
                 {item.unit ? (
                   <span className="ml-1.5 text-gray-900 text-xl tracking-[-0.03em]">
