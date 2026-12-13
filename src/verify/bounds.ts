@@ -6,6 +6,12 @@
  * This module is an orchestrator. It holds no syntax heuristics of its own.
  */
 import type { DecodedInsn } from "./decode-x64.ts";
+import {
+  checkCallGraphAcyclic,
+  resolveCallTarget,
+  type CallContext,
+  type CallTarget,
+} from "./calls.ts";
 import { buildCfg, type Violation } from "./cfg.ts";
 import { isInt, isPtr, MAX_TRACKED, regIndex, type FlowState, type RegVal } from "./domain.ts";
 import { certifyLoops } from "./loops.ts";
@@ -21,6 +27,7 @@ export type LeafFacts = {
   stackBytes: number;
   calleeSavedUsed: string[];
   branches: number;
+  calls: number;
 };
 
 export type StructureOk = { ok: true; facts: LeafFacts };
@@ -112,6 +119,7 @@ export function verifyStructure(
   insns: readonly DecodedInsn[],
   byteLength: number,
   profile: LeafProfile,
+  callCtx: CallContext | null = null,
 ): StructureResult {
   if (insns.length === 0) {
     return violation("undecodable", null, "no instructions", "the leaf contains no instructions");
@@ -130,33 +138,70 @@ export function verifyStructure(
     indexOf.set((insns[i] as DecodedInsn).offset, i);
   }
 
+  // Resolve all direct call targets and verify the inter-range call graph is acyclic.
+  const callTargets = new Map<number, CallTarget>();
+  const callerCallees: string[] = [];
+  let firstCallInsn: DecodedInsn | null = null;
+  for (const insn of insns) {
+    if (insn.opClass === "call") {
+      if (firstCallInsn === null) {
+        firstCallInsn = insn;
+      }
+      const resolved = resolveCallTarget(insn, callCtx);
+      if (resolved.ok === false) {
+        return resolved.violation;
+      }
+      callTargets.set(insn.offset, resolved.target);
+      if (callerCallees.indexOf(resolved.target.rangeId) < 0) {
+        callerCallees.push(resolved.target.rangeId);
+      }
+    }
+  }
+  if (callCtx !== null && callerCallees.length > 0) {
+    const cycle = checkCallGraphAcyclic(callCtx, callerCallees, firstCallInsn);
+    if (cycle !== null) {
+      return cycle;
+    }
+  }
+
   const built = buildCfg(insns, indexOf, byteLength);
   if (built.ok === false) {
     return built.violation;
   }
   const cfg = built.cfg;
 
-  const flow = solveFlow(insns, cfg, profile);
+  const flow = solveFlow(insns, cfg, profile, callTargets);
   if (flow.ok === false) {
     return flow.violation;
   }
   const states = flow.states;
 
-  const certified = certifyLoops(insns, cfg, states, profile);
+  const certified = certifyLoops(insns, cfg, states, profile, callTargets);
   if (certified.ok === false) {
     return certified.violation;
   }
 
-  let maxStack = 0;
+  let maxStackBytes = 0;
   let branches = 0;
+  let calls = 0;
   const calleeSavedUsed = new Set<string>();
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
     const state = states[i] as FlowState;
-    if (state.stack.length > maxStack) {
-      maxStack = state.stack.length;
+    const frameBytes = state.stack.length * 8;
+    if (frameBytes > maxStackBytes) {
+      maxStackBytes = frameBytes;
     }
-    if (insn.branchTarget !== null) {
+    if (insn.opClass === "call") {
+      calls += 1;
+      const target = callTargets.get(insn.offset);
+      if (target !== undefined) {
+        const callDepth = frameBytes + 8 + target.contract.abi.stack_bytes;
+        if (callDepth > maxStackBytes) {
+          maxStackBytes = callDepth;
+        }
+      }
+    } else if (insn.branchTarget !== null) {
       branches += 1;
     }
     for (const written of insn.writesRegs) {
@@ -165,7 +210,7 @@ export function verifyStructure(
         calleeSavedUsed.add(reg);
       }
     }
-    if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop") {
+    if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "lea") {
       const problem = checkAccess(insn, state, profile);
       if (problem !== null) {
         return violation("illegal-memory-access", insn, "memory access", problem);
@@ -177,9 +222,10 @@ export function verifyStructure(
     bytes: byteLength,
     instructions: insns.length,
     loops: certified.loops,
-    stackBytes: maxStack * 8,
+    stackBytes: maxStackBytes,
     calleeSavedUsed: Array.from(calleeSavedUsed).sort(),
     branches,
+    calls,
   };
   return { ok: true, facts };
 }

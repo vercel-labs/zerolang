@@ -79,6 +79,8 @@ export type LeafProfile = {
   abi: string;
   maxLeafBytes: number;
   maxInputBytes: number;
+  maxStackBytes: number;
+  allowedSideEffects: readonly string[];
   trapByte: number;
   stackReg: string;
   inputPointerReg: string;
@@ -94,6 +96,8 @@ export const LEAF_PROFILE: LeafProfile = {
   abi: "zerolang-leaf-v1",
   maxLeafBytes: 128,
   maxInputBytes: 4096,
+  maxStackBytes: 64,
+  allowedSideEffects: ["pure"],
   trapByte: 0xcc,
   stackReg: "rsp",
   inputPointerReg: "rdi",
@@ -140,6 +144,7 @@ export const ALLOWED_OPS: readonly string[] = [
   "cmovcc",
   "jmp",
   "jcc",
+  "call",
   "push",
   "pop",
   "ret",

@@ -7,8 +7,11 @@
  */
 import { readFileSync } from "node:fs";
 
+import { parseJson } from "./catalog/json.ts";
+import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
+import { parseCallContext, type CallContext } from "./verify/calls.ts";
 import { parseHexInput } from "./verify/parse-hex.ts";
-import { verifyLeaf, type VerifyResult } from "./verify/index.ts";
+import { LEAF_PROFILE, verifyLeaf, type VerifyResult } from "./verify/index.ts";
 
 const NAME: string = "zerolang-eval";
 const VERSION: string = "0.10.0";
@@ -24,13 +27,15 @@ const USAGE: string = [
   `${NAME} ${VERSION}: evaluator and verifier for zerolang artifacts`,
   "",
   "Usage:",
-  `  ${NAME} --version [--json]                  evaluator version and target profile`,
-  `  ${NAME} --help    [--json]                  this message, or the command list as JSON`,
-  `  ${NAME} verify-leaf --hex "<hex>" [--json]  verify one leaf from hex bytes`,
-  `  ${NAME} verify-leaf --file <path>  [--json]  verify one leaf from a hex file`,
+  `  ${NAME} --version [--json]                                         evaluator version and target profile`,
+  `  ${NAME} --help    [--json]                                         this message, or the command list as JSON`,
+  `  ${NAME} verify-leaf --hex "<hex>" [--calls <json>] [--json]        verify one leaf from hex bytes`,
+  `  ${NAME} verify-leaf --file <path> [--calls <json>] [--json]        verify one leaf from a hex file`,
+  `  ${NAME} catalog validate --dir <bundle-dir> [--json]               validate a catalog bundle manifest, contract, and digests`,
+  `  ${NAME} catalog validate --contract <contract.json> [--json]       validate a standalone catalog contract.json`,
   "",
   "Hex input is instruction-framed or plain spaced pairs. Everything after `;` on a",
-  "line is a comment and is ignored. Exit status is 0 when the leaf verifies, 1 when",
+  "line is a comment and is ignored. Exit status is 0 when the input verifies, 1 when",
   `it is rejected, and ${EXIT_USAGE} for a usage error.`,
 ].join("\n");
 
@@ -48,7 +53,7 @@ function helpReport(): string {
   return JSON.stringify({
     name: NAME,
     version: VERSION,
-    commands: ["--version", "--help", "verify-leaf"],
+    commands: ["--version", "--help", "verify-leaf", "catalog"],
   });
 }
 
@@ -72,15 +77,67 @@ function flagValue(args: readonly string[], name: string): string | null {
   return null;
 }
 
+function parseNonNegativeInt(text: string): number | null {
+  if (/^0x[0-9a-fA-F]+$/.test(text)) {
+    const val = parseInt(text.slice(2), 16);
+    return Number.isSafeInteger(val) && val >= 0 ? val : null;
+  }
+  if (/^[0-9]+$/.test(text)) {
+    const val = parseInt(text, 10);
+    return Number.isSafeInteger(val) && val >= 0 ? val : null;
+  }
+  return null;
+}
+
 function verifyCommand(args: readonly string[]): number {
   const hexArg = flagValue(args, "--hex");
   const fileArg = flagValue(args, "--file");
+  const callsArg = flagValue(args, "--calls");
+  const callerVaArg = flagValue(args, "--caller-va");
 
   if (hexArg !== null && fileArg !== null) {
     return usageError("pass either --hex or --file, not both");
   }
   if (hexArg === null && fileArg === null) {
     return usageError("verify-leaf needs --hex \"<bytes>\" or --file <path>");
+  }
+
+  let callerVaOverride: number | null = null;
+  if (callerVaArg !== null) {
+    callerVaOverride = parseNonNegativeInt(callerVaArg);
+    if (callerVaOverride === null) {
+      return usageError(`invalid --caller-va value: ${callerVaArg}`);
+    }
+  }
+
+  let callCtx: CallContext | null = null;
+  if (callsArg !== null) {
+    let callsText: string;
+    try {
+      callsText = readFileSync(callsArg, "utf8");
+    } catch (error) {
+      return usageError(`cannot read ${callsArg}: ${(error as Error).message}`);
+    }
+    const callsParsed = parseJson(callsText);
+    if (callsParsed.ok === false) {
+      return usageError(`invalid JSON in ${callsArg} at offset ${String(callsParsed.offset)}: ${callsParsed.message}`);
+    }
+    const parsedCtx = parseCallContext(callsParsed.value, callerVaOverride);
+    if (parsedCtx.ok === false) {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: "contract-violation",
+            message: parsedCtx.message,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    callCtx = parsedCtx.context;
   }
 
   let text = hexArg ?? "";
@@ -109,9 +166,32 @@ function verifyCommand(args: readonly string[]): number {
     return EXIT_REJECTED;
   }
 
-  const result: VerifyResult = verifyLeaf(parsed.bytes);
+  const result: VerifyResult = verifyLeaf(parsed.bytes, LEAF_PROFILE, callCtx);
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return result.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+function catalogCommand(args: readonly string[]): number {
+  const sub = args.length > 0 ? (args[0] as string) : "";
+  if (sub !== "validate") {
+    return usageError(
+      sub === ""
+        ? "catalog needs a subcommand (validate)"
+        : `unknown catalog subcommand: ${sub}`,
+    );
+  }
+  const rest = args.slice(1);
+  const dirArg = flagValue(rest, "--dir");
+  const contractArg = flagValue(rest, "--contract");
+  if (dirArg !== null && contractArg !== null) {
+    return usageError("pass either --dir or --contract, not both");
+  }
+  if (dirArg === null && contractArg === null) {
+    return usageError("catalog validate needs --dir <bundle-dir> or --contract <contract.json>");
+  }
+  const report = dirArg !== null ? validateBundleDir(dirArg) : validateContractFile(contractArg as string);
+  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
 function main(argv: readonly string[]): number {
@@ -131,6 +211,10 @@ function main(argv: readonly string[]): number {
 
   if (command === "verify-leaf") {
     return verifyCommand(args.slice(1));
+  }
+
+  if (command === "catalog") {
+    return catalogCommand(args.slice(1));
   }
 
   if (command === "") {

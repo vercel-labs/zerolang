@@ -7,6 +7,7 @@
  * proof about that register fail closed.
  */
 import type { DecodedInsn } from "./decode-x64.ts";
+import { applyCallContract, type CallTarget } from "./calls.ts";
 import type { Cfg, Violation } from "./cfg.ts";
 import { isLength, regIndex } from "./domain.ts";
 import {
@@ -508,7 +509,27 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
 
 }
 
-export function applyInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile): Transition {
+export function applyInsn(
+  state: FlowState,
+  insn: DecodedInsn,
+  profile: LeafProfile,
+  callTargets: ReadonlyMap<number, CallTarget> | null = null,
+): Transition {
+  if (insn.opClass === "call") {
+    const target = callTargets === null ? undefined : callTargets.get(insn.offset);
+    if (target === undefined) {
+      return {
+        ok: false,
+        violation: bad("edge-out-of-range", insn, "call target", "direct call has no resolved pinned target"),
+      };
+    }
+    const called = applyCallContract(state, insn, target, profile);
+    if (called.ok === false) {
+      return { ok: false, violation: called.violation };
+    }
+    return { ok: true, state: called.state };
+  }
+
   const next = copyState(state);
 
   for (const written of insn.writesRegs) {
@@ -865,7 +886,12 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
 
 export type FlowOutcome = { ok: true; states: FlowState[] } | { ok: false; violation: Violation };
 
-export function solveFlow(insns: readonly DecodedInsn[], cfg: Cfg, profile: LeafProfile): FlowOutcome {
+export function solveFlow(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  profile: LeafProfile,
+  callTargets: ReadonlyMap<number, CallTarget> | null = null,
+): FlowOutcome {
   const states: (FlowState | null)[] = [];
   for (let i = 0; i < cfg.n; i++) {
     states.push(null);
@@ -960,7 +986,7 @@ export function solveFlow(insns: readonly DecodedInsn[], cfg: Cfg, profile: Leaf
       continue;
     }
     const insn = insns[index] as DecodedInsn;
-    const applied = applyInsn(state, insn, profile);
+    const applied = applyInsn(state, insn, profile, callTargets);
     if (applied.ok === false) {
       return { ok: false, violation: applied.violation };
     }

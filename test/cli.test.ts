@@ -44,6 +44,7 @@ test("--help lists the commands that exist", () => {
   assert.match(result.stdout, /--version/);
   assert.match(result.stdout, /--help/);
   assert.match(result.stdout, /verify-leaf/);
+  assert.match(result.stdout, /catalog/);
 });
 
 test("--help --json lists the commands as JSON", () => {
@@ -51,7 +52,7 @@ test("--help --json lists the commands as JSON", () => {
 
   assert.equal(result.status, 0);
   const report = JSON.parse(result.stdout) as { commands: string[] };
-  assert.deepEqual(report.commands, ["--version", "--help", "verify-leaf"]);
+  assert.deepEqual(report.commands, ["--version", "--help", "verify-leaf", "catalog"]);
 });
 
 test("no command is a usage error", () => {
