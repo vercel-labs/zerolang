@@ -6,7 +6,7 @@
  * cross-check of a decoder, and it never produces bytes that a program uses.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -20,7 +20,8 @@ import {
   runGuest,
 } from "../src/host/guest-exec.ts";
 import { parseGuestRun, type GuestRun, type TraceStep } from "../src/host/protocol.ts";
-import { parseSuite, runSuite } from "../src/host/runner.ts";
+import { limitsFor, parseSuite, runSuite } from "../src/host/runner.ts";
+import { clampLimits, LIMIT_CEILING } from "../src/host/guest-exec.ts";
 import { diffTrace, type PredictedStep } from "../src/host/trace-diff.ts";
 import { BIN, ROOT } from "./harness.ts";
 
@@ -380,6 +381,25 @@ test("a planted dist/guest-exec in the working directory is never executed", () 
   }
 });
 
+test("building the helper never goes through a shell", () => {
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-shell-"));
+  const marker: string = join(dir, "shell-ran");
+  const fakeSh: string = join(dir, "sh");
+  writeFileSync(fakeSh, "#!/bin/sh\ntouch " + marker + "\n");
+  chmodSync(fakeSh, 0o755);
+  const previous: string = process.env["PATH"] ?? "";
+  process.env["PATH"] = dir + ":" + previous;
+  let built;
+  try {
+    built = buildGuest();
+  } finally {
+    process.env["PATH"] = previous;
+  }
+  assert.equal(built.error, "", built.detail);
+  assert.equal(existsSync(marker), false, "a shell must never be in the build path");
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("a missing helper fails closed instead of guessing", () => {
   const empty: string[] = [
     join(tmpdir(), "zerolang-no-helper-a", "guest-exec"),
@@ -393,6 +413,50 @@ test("a missing helper fails closed instead of guessing", () => {
   assert.equal(reply.error, "guest-exec-missing");
   assert.equal(reply.run.ok, false);
   assert.equal(reply.run.outcome, "setup");
+});
+
+/* ---- limits from project data ---------------------------------------- */
+
+test("a test case cannot raise a limit past the host ceiling", () => {
+  const huge = limitsFor({ name: "x", stdin_hex: "", stdout: "", exit: 0, limits: { wall_ms: 1e12, rss_bytes: 1e12 } });
+  assert.equal(huge.timeoutMs, LIMIT_CEILING.timeoutMs, "wall clock is capped");
+  assert.equal(huge.cpuMs, LIMIT_CEILING.cpuMs, "RLIMIT_CPU follows the capped wall clock");
+  assert.equal(huge.rssBytes, LIMIT_CEILING.rssBytes, "address space is capped");
+});
+
+test("a test case cannot make a limit negative or non-numeric", () => {
+  const negative = limitsFor({ name: "x", stdin_hex: "", stdout: "", exit: 0, limits: { wall_ms: -1 } });
+  assert.equal(negative.timeoutMs >= 1, true, "a negative wall clock still bounds the run");
+  const nan = limitsFor({ name: "x", stdin_hex: "", stdout: "", exit: 0, limits: { wall_ms: Number.NaN } });
+  assert.equal(nan.timeoutMs, DEFAULT_LIMITS.timeoutMs, "a non-numeric wall clock falls back to the default");
+});
+
+test("a caller-supplied limit cannot reach the helper unbounded", () => {
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-limits-"));
+  const argvFile: string = join(dir, "argv.txt");
+  const fake: string = join(dir, "fake-helper");
+  writeFileSync(
+    fake,
+    "#!/bin/sh\nprintf '%s\\n' \"$@\" > " +
+      argvFile +
+      "\nprintf '%s\\n' '{\"ok\":true,\"outcome\":\"returned\",\"result\":\"0x0\",\"resultDec\":\"0\",\"exit\":0,\"stdout\":\"\",\"stderr\":\"\",\"stdoutTruncated\":false,\"stderrTruncated\":false,\"signal\":null,\"signalName\":null,\"fault\":null,\"isolation\":{\"seccomp\":true,\"namespaces\":true},\"addresses\":{\"code\":\"0x0\",\"input\":\"0x0\",\"stackTop\":\"0x0\"},\"steps\":0,\"trace\":[],\"wallUs\":0}'\n",
+  );
+  chmodSync(fake, 0o755);
+  const reply = runGuest(
+    {
+      code: bytes(RET_42),
+      stdin: new Uint8Array(0),
+      limits: clampLimits({ ...DEFAULT_LIMITS, timeoutMs: 1e12, cpuMs: 1e12 }),
+      trace: false,
+      maxSteps: 0,
+    },
+    [fake],
+  );
+  assert.equal(reply.error, "");
+  const argv: string = readFileSync(argvFile, "utf8");
+  rmSync(dir, { recursive: true, force: true });
+  const timeout: number = Number(argv.split("\n")[argv.split("\n").indexOf("--timeout-ms") + 1]);
+  assert.equal(timeout, LIMIT_CEILING.timeoutMs, "the helper never sees the unbounded value");
 });
 
 /* ---- the command line ------------------------------------------------ */
@@ -417,6 +481,43 @@ test("run-leaf prints one JSON verdict on the command line", () => {
   const run0 = parseGuestRun(result.stdout);
   assert.notEqual(run0, null);
   assert.equal(run0?.result, "0x2a");
+});
+
+test("run-leaf refuses bytes the verifier rejects", () => {
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-cli-"));
+  const codePath: string = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes(TRAP));
+  const result = cli([process.execPath, "src/index.ts"], ["run-leaf", "--code", codePath]);
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(result.status, 1, "a refusal is still a verdict");
+  const report = JSON.parse(result.stdout) as { ok: boolean; error: string; code: string };
+  assert.equal(report.ok, false);
+  assert.equal(report.error, "unverified");
+  assert.equal(report.code, "opcode-not-allowed");
+});
+
+test("run-leaf runs a leaf the verifier accepts, and records that it was verified", () => {
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-cli-"));
+  const codePath: string = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes("31c0c3"));
+  const result = cli([process.execPath, "src/index.ts"], ["run-leaf", "--code", codePath]);
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(result.status, 0, result.stderr);
+  const run0 = parseGuestRun(result.stdout);
+  assert.equal(run0?.result, "0x0");
+  assert.equal((JSON.parse(result.stdout) as { verified: boolean }).verified, true);
+});
+
+test("run-leaf --unverified runs rejected bytes and records that it did", () => {
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-cli-"));
+  const codePath: string = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes(TRAP));
+  const result = cli([process.execPath, "src/index.ts"], ["run-leaf", "--code", codePath, "--unverified"]);
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(result.status, 1, "a trap is a failed run");
+  const run0 = parseGuestRun(result.stdout);
+  assert.equal(run0?.outcome, "trap");
+  assert.equal((JSON.parse(result.stdout) as { verified: boolean }).verified, false);
 });
 
 test("a usage error is one JSON line on stderr", () => {

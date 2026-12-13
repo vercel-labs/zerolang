@@ -5,7 +5,7 @@
  * an exit status, and optional limits. Nothing here computes an expected value. A test
  * that needs one belongs to the evaluator's own oracle instead.
  */
-import { DEFAULT_LIMITS, runGuest, type GuestLimits } from "./guest-exec.ts";
+import { clampLimits, DEFAULT_LIMITS, runGuest, type GuestLimits } from "./guest-exec.ts";
 import type { GuestRun } from "./protocol.ts";
 
 export type CaseLimits = {
@@ -138,22 +138,25 @@ export function parseSuite(text: string): { suite: Suite | null; error: string; 
   return { suite: raw, error: "", detail: "" };
 }
 
+function finiteOr(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+/**
+ * The limits a case asks for, clamped to what the host will honour. The file that carries
+ * these numbers belongs to the project under test, so a case can lower a limit but never
+ * raise one past the ceiling.
+ */
 export function limitsFor(testCase: TestCase): GuestLimits {
-  const wall: number =
-    testCase.limits !== undefined && typeof testCase.limits.wall_ms === "number"
-      ? testCase.limits.wall_ms
-      : DEFAULT_LIMITS.timeoutMs;
-  const rss: number =
-    testCase.limits !== undefined && typeof testCase.limits.rss_bytes === "number"
-      ? testCase.limits.rss_bytes
-      : DEFAULT_LIMITS.rssBytes;
-  return {
+  const wall: number = finiteOr(testCase.limits?.wall_ms, DEFAULT_LIMITS.timeoutMs);
+  const rss: number = finiteOr(testCase.limits?.rss_bytes, DEFAULT_LIMITS.rssBytes);
+  return clampLimits({
     timeoutMs: wall,
     cpuMs: wall > DEFAULT_LIMITS.cpuMs ? wall : DEFAULT_LIMITS.cpuMs,
     rssBytes: rss,
     stdoutCap: DEFAULT_LIMITS.stdoutCap,
     stderrCap: DEFAULT_LIMITS.stderrCap,
-  };
+  });
 }
 
 /** Run one case. A case passes only on exact stdout bytes, exact exit, and a clean run. */

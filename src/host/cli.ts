@@ -5,12 +5,19 @@
  * prints the instruction trace, and, when given a prediction file, the first place the
  * prediction and the machine disagree.
  *
- * Exit status: 0 when the guest returned or exited cleanly, 1 when the run produced any
- * other verdict (a fault, a trap, a killed syscall, a limit), 2 when the command itself
- * could not run. A non-zero status reports a verdict, and the JSON is still printed.
+ * Bytes run only after the verifier accepts them. A leaf the verifier rejects is refused
+ * before it reaches the host, because isolation is the second boundary and not the first.
+ * `--unverified` is the explicit escape for lab work on rejected bytes, and every report
+ * says whether verification happened.
+ *
+ * Exit status: 0 when the guest returned or exited cleanly, 1 when the bytes were refused
+ * by the verifier or the run produced any other verdict (a fault, a trap, a killed
+ * syscall, a limit), 2 when the command itself could not run. A non-zero status reports a
+ * verdict, and the JSON is still printed.
  */
 import { readFileSync } from "node:fs";
 
+import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
 import { DEFAULT_LIMITS, runGuest, type GuestLimits } from "./guest-exec.ts";
 import type {
   GuestAddresses,
@@ -29,6 +36,8 @@ const USAGE: readonly string[] = [
   "  run-leaf   --code FILE | --code-hex HEX  [--stdin FILE | --stdin-hex HEX]",
   "              [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--timings] [--json]",
   "  trace-leaf like run-leaf, plus [--max-steps N] and [--predict FILE]",
+  "  Both verify the bytes first and refuse a leaf the verifier rejects.",
+  "  --unverified runs rejected bytes for lab work and says so in the report.",
 ];
 
 export type Options = {
@@ -38,6 +47,7 @@ export type Options = {
   maxSteps: number;
   predict: PredictedStep[] | null;
   timings: boolean;
+  unverified: boolean;
 };
 
 export type OptionsReply = {
@@ -64,6 +74,7 @@ type Output = {
   steps: number;
   trace: TraceStep[];
   diff: TraceDiff | null;
+  verified: boolean;
   wallUs: number;
 };
 
@@ -111,12 +122,17 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     maxSteps: 4096,
     predict: null,
     timings: false,
+    unverified: false,
   };
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
     if (flag === "--json") continue;
     if (flag === "--timings") {
       options.timings = true;
+      continue;
+    }
+    if (flag === "--unverified") {
+      options.unverified = true;
       continue;
     }
     const value: string | undefined = args[i + 1];
@@ -163,7 +179,7 @@ export function parseArgs(args: readonly string[]): OptionsReply {
   return { options, error: "", detail: "" };
 }
 
-function emit(run: GuestRun, diff: TraceDiff | null, timings: boolean): void {
+function emit(run: GuestRun, diff: TraceDiff | null, timings: boolean, verified: boolean): void {
   const out: Output = {
     ok: run.ok,
     outcome: run.outcome,
@@ -182,6 +198,7 @@ function emit(run: GuestRun, diff: TraceDiff | null, timings: boolean): void {
     steps: run.steps,
     trace: run.trace,
     diff,
+    verified,
     /* The one field that differs between two runs of the same bytes; opt-in only, so a
      * Node run and a shipped-binary run print identical bytes by default. */
     wallUs: timings ? run.wallUs : 0,
@@ -194,6 +211,15 @@ function runLeaf(args: readonly string[], trace: boolean): number {
   if (parsed.options === null) return printError(parsed.error, parsed.detail, EXIT_USAGE);
   const options: Options = parsed.options;
   const code: Uint8Array = options.code as Uint8Array;
+  if (!options.unverified) {
+    const verdict: VerifyResult = verifyLeaf(Array.from(code));
+    if (!verdict.ok) {
+      process.stdout.write(
+        JSON.stringify({ ok: false, error: "unverified", code: verdict.code, message: verdict.message }) + "\n",
+      );
+      return EXIT_FAIL;
+    }
+  }
   const reply = runGuest({
     code,
     stdin: options.stdin,
@@ -205,7 +231,7 @@ function runLeaf(args: readonly string[], trace: boolean): number {
   const run: GuestRun = reply.run;
   let diff: TraceDiff | null = null;
   if (options.predict !== null) diff = diffTrace(options.predict, run.trace);
-  emit(run, diff, options.timings);
+  emit(run, diff, options.timings, !options.unverified);
   if (diff !== null && !diff.ok) return EXIT_FAIL;
   return run.ok ? EXIT_OK : EXIT_FAIL;
 }

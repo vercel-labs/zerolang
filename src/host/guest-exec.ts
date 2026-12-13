@@ -12,18 +12,30 @@
  * placed. When no candidate exists, the run fails closed.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
 
 /**
- * The build command, matching the `build:guest` script in package.json. The test suite
- * runs this exact string, so the two cannot drift.
+ * The `build:guest` script in package.json, as a shell line for the message that tells an
+ * operator how to build the helper. The build itself never uses a shell: it creates the
+ * directory and then runs clang with an argument vector.
  */
 export const GUEST_BUILD_COMMAND: string =
   "mkdir -p dist && clang -std=c11 -O2 -Wall -Wextra -Werror -o dist/guest-exec native/guest-exec.c";
+
+const GUEST_BUILD_ARGS: readonly string[] = [
+  "-std=c11",
+  "-O2",
+  "-Wall",
+  "-Wextra",
+  "-Werror",
+  "-o",
+  "dist/guest-exec",
+  "native/guest-exec.c",
+];
 
 export type GuestLimits = {
   /** Wall clock, enforced by the helper's parent. */
@@ -43,6 +55,38 @@ export const DEFAULT_LIMITS: GuestLimits = {
   stdoutCap: 65536,
   stderrCap: 65536,
 };
+
+/** The largest value of each limit the host will honour, whatever a caller asks for. */
+export const LIMIT_CEILING: GuestLimits = {
+  timeoutMs: 60_000,
+  cpuMs: 60_000,
+  rssBytes: 256 * 1024 * 1024,
+  stdoutCap: 1024 * 1024,
+  stderrCap: 1024 * 1024,
+};
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  const whole: number = Math.trunc(value);
+  if (whole < min) return min;
+  if (whole > max) return max;
+  return whole;
+}
+
+/**
+ * Clamp every limit into the range the host will honour. A limit comes from a caller, and
+ * in the runner that caller is a project's own test file, so nonsense resolves to the most
+ * restrictive value the field allows instead of an unbounded run.
+ */
+export function clampLimits(limits: GuestLimits): GuestLimits {
+  return {
+    timeoutMs: clamp(limits.timeoutMs, 1, LIMIT_CEILING.timeoutMs),
+    cpuMs: clamp(limits.cpuMs, 1, LIMIT_CEILING.cpuMs),
+    rssBytes: clamp(limits.rssBytes, 1024 * 1024, LIMIT_CEILING.rssBytes),
+    stdoutCap: clamp(limits.stdoutCap, 0, LIMIT_CEILING.stdoutCap),
+    stderrCap: clamp(limits.stderrCap, 0, LIMIT_CEILING.stderrCap),
+  };
+}
 
 export type GuestRequest = {
   code: Uint8Array;
@@ -93,11 +137,16 @@ export function guestBinaryExists(): boolean {
   return guestBinaryPath() !== "";
 }
 
-/** Compile the helper from `native/guest-exec.c`. This builds the isolation helper,
- * never the bytes of a leaf. */
+/**
+ * Compile the helper from `native/guest-exec.c`. This builds the isolation helper, never the
+ * bytes of a leaf, and it runs clang directly: no shell parses a command line, so nothing in
+ * the environment or the working directory can change what gets executed.
+ */
 export function buildGuest(): Failure {
-  const result = spawnSync("sh", ["-c", GUEST_BUILD_COMMAND], {
-    cwd: buildRoot(),
+  const root: string = buildRoot();
+  mkdirSync(join(root, "dist"), { recursive: true });
+  const result = spawnSync("clang", GUEST_BUILD_ARGS as string[], {
+    cwd: root,
     encoding: "utf8",
     timeout: 120_000,
   });
@@ -136,21 +185,22 @@ export function runGuest(req: GuestRequest, candidates: readonly string[] = help
   writeFileSync(codePath, req.code);
   writeFileSync(stdinPath, req.stdin);
 
+  const limits: GuestLimits = clampLimits(req.limits);
   const args: string[] = [
     "--code",
     codePath,
     "--stdin",
     stdinPath,
     "--timeout-ms",
-    String(req.limits.timeoutMs),
+    String(limits.timeoutMs),
     "--cpu-ms",
-    String(req.limits.cpuMs),
+    String(limits.cpuMs),
     "--rss-bytes",
-    String(req.limits.rssBytes),
+    String(limits.rssBytes),
     "--stdout-cap",
-    String(req.limits.stdoutCap),
+    String(limits.stdoutCap),
     "--stderr-cap",
-    String(req.limits.stderrCap),
+    String(limits.stderrCap),
   ];
   if (req.trace) {
     args.push("--trace");
@@ -161,7 +211,7 @@ export function runGuest(req: GuestRequest, candidates: readonly string[] = help
   const result = spawnSync(binary, args, {
     cwd: dir,
     encoding: "utf8",
-    timeout: req.limits.timeoutMs + 10_000,
+    timeout: limits.timeoutMs + 10_000,
     maxBuffer: 32 * 1024 * 1024,
     env: {},
   });
