@@ -156,7 +156,9 @@ followed by an assembly comment after `;`.
 ```text
 0000: 31 c0          ; xor eax, eax
 0002: 48 85 f6       ; test rsi, rsi
-0005: 74 0d          ; jz +0x0d (-> 0014)
+0005: 74 02          ; jz 0009
+0007: 8a 07          ; mov al, byte [rdi]
+0009: c3             ; ret
 ```
 
 The parse rule is strict:
