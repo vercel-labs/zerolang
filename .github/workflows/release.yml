@@ -120,6 +120,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # scriptc links through clang and lld on Linux, the same pair ci.yml installs.
+      - name: Install clang and lld
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld
+
       - name: Install Zig ${{ env.ZIG_VERSION }}
         if: matrix.target != '' || runner.os == 'Windows'
         shell: bash
@@ -172,14 +179,11 @@ jobs:
           else
             unset SCRIPTC_TARGET
           fi
-          # `pnpm run build` writes dist/zero and dist/guest-exec. The helper is Linux-only, so
-          # the Linux jobs use the script and every other platform runs the same scriptc step it
-          # wraps, to the same output path.
-          if [ "${{ runner.os }}" = "Linux" ]; then
-            pnpm run build
-          else
-            pnpm exec scriptc build --strict --no-keep-llvm src/cli.ts -o dist/zero
-          fi
+          # Build the command line to dist/zero directly. `pnpm run build` also compiles the
+          # Linux-only guest helper, so it cannot run on the macOS and Windows runners; building
+          # the same entry here keeps one path for every platform and keeps the release
+          # independent of whichever output name the package script happens to use.
+          pnpm exec scriptc build --strict --no-keep-llvm src/cli.ts -o dist/zero
           cp dist/zero "dist/${{ matrix.asset }}"
           if [ "${{ runner.os }}" != "Windows" ]; then
             chmod 755 "dist/${{ matrix.asset }}"
@@ -279,6 +283,8 @@ jobs:
       - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}
+          # The job has no checkout, so `gh` needs the repository named explicitly.
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
