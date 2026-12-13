@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
-/** A square-cornered panel: a label bar over its body. */
-export const Panel = ({
+/** A window, as a terminal or an editor shows one: three dots and a title over its body. */
+export const Window = ({
   title,
   note,
   className,
@@ -13,11 +13,20 @@ export const Panel = ({
   children: ReactNode;
 }) => (
   <div
-    className={`border border-gray-alpha-400 bg-background-100 ${className ?? ""}`}
+    className={`overflow-hidden rounded-xl border border-gray-alpha-400 bg-background-100 ${className ?? ""}`}
   >
-    <div className="flex h-10 items-center gap-4 border-gray-alpha-400 border-b px-5 text-[11px] text-gray-900 uppercase tracking-[0.18em]">
-      <span className="truncate">{title}</span>
-      {note ? <span className="ml-auto shrink-0">{note}</span> : null}
+    <div className="flex h-10 items-center gap-3 border-gray-alpha-400 border-b px-4">
+      <span className="flex gap-1.5">
+        <span className="size-2.5 rounded-full bg-gray-alpha-400" />
+        <span className="size-2.5 rounded-full bg-gray-alpha-400" />
+        <span className="size-2.5 rounded-full bg-gray-alpha-400" />
+      </span>
+      <span className="truncate font-mono text-gray-900 text-xs">{title}</span>
+      {note ? (
+        <span className="ml-auto shrink-0 font-mono text-gray-900 text-xs">
+          {note}
+        </span>
+      ) : null}
     </div>
     {children}
   </div>
