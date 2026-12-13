@@ -17,12 +17,12 @@
  */
 import { readFileSync } from "node:fs";
 
-import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
 import { DEFAULT_LIMITS, runGuest, type GuestLimits } from "./guest-exec.ts";
 import type {
   GuestAddresses,
   GuestFault,
   GuestIsolation,
+  GuestLimitsEcho,
   GuestRun,
   TraceStep,
 } from "./protocol.ts";
@@ -71,6 +71,7 @@ type Output = {
   fault: GuestFault | null;
   isolation: GuestIsolation;
   addresses: GuestAddresses;
+  limits: GuestLimitsEcho;
   steps: number;
   trace: TraceStep[];
   diff: TraceDiff | null;
@@ -195,6 +196,7 @@ function emit(run: GuestRun, diff: TraceDiff | null, timings: boolean, verified:
     fault: run.fault,
     isolation: run.isolation,
     addresses: run.addresses,
+    limits: run.limits,
     steps: run.steps,
     trace: run.trace,
     diff,
@@ -211,27 +213,31 @@ function runLeaf(args: readonly string[], trace: boolean): number {
   if (parsed.options === null) return printError(parsed.error, parsed.detail, EXIT_USAGE);
   const options: Options = parsed.options;
   const code: Uint8Array = options.code as Uint8Array;
-  if (!options.unverified) {
-    const verdict: VerifyResult = verifyLeaf(Array.from(code));
-    if (!verdict.ok) {
-      process.stdout.write(
-        JSON.stringify({ ok: false, error: "unverified", code: verdict.code, message: verdict.message }) + "\n",
-      );
-      return EXIT_FAIL;
-    }
-  }
   const reply = runGuest({
     code,
     stdin: options.stdin,
     limits: options.limits,
     trace,
     maxSteps: options.maxSteps,
+    unverified: options.unverified,
   });
+  if (reply.error === "unverified") {
+    const verdict = reply.verification;
+    process.stdout.write(
+      JSON.stringify({
+        ok: false,
+        error: "unverified",
+        code: verdict === null ? "unverified" : verdict.code,
+        message: verdict === null ? reply.detail : verdict.message,
+      }) + "\n",
+    );
+    return EXIT_FAIL;
+  }
   if (reply.error !== "") return printError(reply.error, reply.detail, EXIT_USAGE);
   const run: GuestRun = reply.run;
   let diff: TraceDiff | null = null;
   if (options.predict !== null) diff = diffTrace(options.predict, run.trace);
-  emit(run, diff, options.timings, !options.unverified);
+  emit(run, diff, options.timings, reply.verified);
   if (diff !== null && !diff.ok) return EXIT_FAIL;
   return run.ok ? EXIT_OK : EXIT_FAIL;
 }

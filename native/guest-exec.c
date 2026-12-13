@@ -68,6 +68,9 @@
 #define MAX_INPUT ((uint64_t)4096)
 #define MAX_CODE ((uint64_t)65536)
 #define MAX_STEPS ((uint64_t)65536)
+#define MAX_TIMEOUT_MS ((uint64_t)300000)
+#define MAX_RSS_BYTES ((uint64_t)1024 * 1024 * 1024)
+#define MAX_CAPTURE ((uint64_t)4 * 1024 * 1024)
 #define NGREGS 16
 
 /* ucontext register order on x86-64: r8..r15, rdi, rsi, rbp, rbx, rdx, rax, rcx, rsp. */
@@ -547,7 +550,16 @@ int main(int argc, char **argv) {
     i++;
   }
   if (code_path == NULL) return fail(2, "usage", "--code FILE is required");
+  /* The helper enforces its own ceiling as well, so a caller that skips the evaluator
+   * cannot turn the watchdog off. The reply reports the values it actually used. */
   if (max_steps > MAX_STEPS) max_steps = MAX_STEPS;
+  if (timeout_ms < 1) timeout_ms = 1;
+  if (timeout_ms > MAX_TIMEOUT_MS) timeout_ms = MAX_TIMEOUT_MS;
+  if (cpu_ms < 1) cpu_ms = 1;
+  if (cpu_ms > MAX_TIMEOUT_MS) cpu_ms = MAX_TIMEOUT_MS;
+  if (rss_bytes > MAX_RSS_BYTES) rss_bytes = MAX_RSS_BYTES;
+  if (stdout_cap > MAX_CAPTURE) stdout_cap = MAX_CAPTURE;
+  if (stderr_cap > MAX_CAPTURE) stderr_cap = MAX_CAPTURE;
 
   int too_large = 0;
   uint64_t code_len = 0, input_len = 0;
@@ -709,6 +721,10 @@ int main(int argc, char **argv) {
     }
     out_addf(&b, "]");
   }
+  out_addf(&b, ",\"limits\":{\"timeoutMs\":%llu,\"cpuMs\":%llu,\"rssBytes\":%llu,"
+               "\"stdoutCap\":%llu,\"stderrCap\":%llu}",
+           (unsigned long long)timeout_ms, (unsigned long long)cpu_ms, (unsigned long long)rss_bytes,
+           (unsigned long long)stdout_cap, (unsigned long long)stderr_cap);
   out_addf(&b, ",\"wallUs\":%llu}\n", (unsigned long long)st.wall_us);
   fwrite(b.p, 1, b.n, stdout);
   return 0;

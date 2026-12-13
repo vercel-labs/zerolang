@@ -51,6 +51,15 @@ export type TraceStep = {
   rflags: string;
 };
 
+/** The limits the helper enforced, as it reported them back. */
+export type GuestLimitsEcho = {
+  timeoutMs: number;
+  cpuMs: number;
+  rssBytes: number;
+  stdoutCap: number;
+  stderrCap: number;
+};
+
 export type GuestAddresses = {
   code: string;
   input: string;
@@ -80,6 +89,8 @@ export type GuestRun = {
   fault: GuestFault | null;
   isolation: GuestIsolation;
   addresses: GuestAddresses;
+  /** The limits the helper actually applied, which may be tighter than the request. */
+  limits: GuestLimitsEcho;
   /** Number of traced instructions: 0 when the run was not traced. */
   steps: number;
   trace: TraceStep[];
@@ -140,6 +151,7 @@ export function emptyRun(): GuestRun {
     fault: null,
     isolation: { seccomp: false, namespaces: false },
     addresses: { code: "", input: "", stackTop: "" },
+    limits: { timeoutMs: 0, cpuMs: 0, rssBytes: 0, stdoutCap: 0, stderrCap: 0 },
     steps: 0,
     trace: [],
     wallUs: 0,

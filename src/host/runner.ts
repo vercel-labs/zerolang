@@ -5,7 +5,7 @@
  * an exit status, and optional limits. Nothing here computes an expected value. A test
  * that needs one belongs to the evaluator's own oracle instead.
  */
-import { clampLimits, DEFAULT_LIMITS, runGuest, type GuestLimits } from "./guest-exec.ts";
+import { clampLimits, DEFAULT_LIMITS, runGuest, type GuestLimits, type RunReply } from "./guest-exec.ts";
 import type { GuestRun } from "./protocol.ts";
 
 export type CaseLimits = {
@@ -159,18 +159,22 @@ export function limitsFor(testCase: TestCase): GuestLimits {
   });
 }
 
-/** Run one case. A case passes only on exact stdout bytes, exact exit, and a clean run. */
-export function runCase(code: Uint8Array, testCase: TestCase): CaseReply {
+/**
+ * Run one case. A case passes only on exact stdout bytes, exact exit, and a clean run.
+ * The bytes are verified first unless the caller says they are lab fixtures.
+ */
+export function runCase(code: Uint8Array, testCase: TestCase, unverified: boolean = false): CaseReply {
   const input: Uint8Array | null = hexToBytes(testCase.stdin_hex);
   if (input === null) {
     return { result: null, error: "case-invalid", detail: testCase.name + ": stdin_hex is not hex" };
   }
-  const reply = runGuest({
+  const reply: RunReply = runGuest({
     code,
     stdin: input,
     limits: limitsFor(testCase),
     trace: false,
     maxSteps: 0,
+    unverified,
   });
   if (reply.error !== "") return { result: null, error: reply.error, detail: reply.detail };
   const run: GuestRun = reply.run;
@@ -189,10 +193,10 @@ export function runCase(code: Uint8Array, testCase: TestCase): CaseReply {
   };
 }
 
-export function runSuite(code: Uint8Array, suite: Suite): SuiteReply {
+export function runSuite(code: Uint8Array, suite: Suite, unverified: boolean = false): SuiteReply {
   const cases: CaseResult[] = [];
   for (const testCase of suite.cases) {
-    const reply: CaseReply = runCase(code, testCase);
+    const reply: CaseReply = runCase(code, testCase, unverified);
     if (reply.error !== "") {
       return { report: null, error: reply.error, detail: reply.detail };
     }

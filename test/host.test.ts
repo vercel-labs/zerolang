@@ -6,7 +6,7 @@
  * cross-check of a decoder, and it never produces bytes that a program uses.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -16,6 +16,7 @@ import {
   DEFAULT_LIMITS,
   buildGuest,
   guestBinaryPath,
+  missingHelperReply,
   resolveHelper,
   runGuest,
 } from "../src/host/guest-exec.ts";
@@ -77,6 +78,7 @@ function run(codeHex: string, stdin: Uint8Array, overrides?: RunOverrides): Gues
     limits,
     trace: overrides !== undefined && overrides.trace === true,
     maxSteps: overrides !== undefined && overrides.maxSteps !== undefined ? overrides.maxSteps : 4096,
+    unverified: true,
   });
   assert.equal(reply.error, "", `guest-exec: ${reply.error} ${reply.detail}`);
   return reply.run;
@@ -308,7 +310,7 @@ test("a prediction that runs long is rejected", () => {
 function suiteFor(casesJson: string): { ok: boolean; cases: { name: string; ok: boolean }[] } {
   const parsed = parseSuite(casesJson);
   assert.equal(parsed.error, "", `suite: ${parsed.error} ${parsed.detail}`);
-  const report = runSuite(bytes(WRITE_OK_EXIT_3), parsed.suite as { cases: [] });
+  const report = runSuite(bytes(WRITE_OK_EXIT_3), parsed.suite as { cases: [] }, true);
   assert.equal(report.error, "", `suite run: ${report.error} ${report.detail}`);
   const summary = report.report as { ok: boolean; cases: { name: string; ok: boolean }[] };
   return { ok: summary.ok, cases: summary.cases };
@@ -360,7 +362,8 @@ test("a planted dist/guest-exec in the working directory is never executed", () 
     planted,
     "#!/bin/sh\ntouch " + marker + "\nprintf '%s\\n' '{\"ok\":true,\"outcome\":\"returned\",\"result\":\"0xdead\",\"resultDec\":\"57005\",\"exit\":0,\"stdout\":\"\",\"stderr\":\"\",\"stdoutTruncated\":false,\"stderrTruncated\":false,\"signal\":null,\"signalName\":null,\"fault\":null,\"isolation\":{\"seccomp\":true,\"namespaces\":true},\"addresses\":{\"code\":\"0x0\",\"input\":\"0x0\",\"stackTop\":\"0x0\"},\"steps\":0,\"trace\":[],\"wallUs\":0}'\n",
   );
-  chmodSync(planted, 0o755);
+  /* Not executable: the test is about which path is chosen, and if the resolver ever
+   * chose this file the run would fail instead of returning a result. */
   const previous: string = process.cwd();
   process.chdir(dir);
   try {
@@ -371,6 +374,7 @@ test("a planted dist/guest-exec in the working directory is never executed", () 
       limits: DEFAULT_LIMITS,
       trace: false,
       maxSteps: 0,
+      unverified: false,
     });
     assert.equal(reply.error, "");
     assert.equal(reply.run.result, "0x2a", "the real helper ran, not the planted one");
@@ -385,8 +389,8 @@ test("building the helper never goes through a shell", () => {
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-shell-"));
   const marker: string = join(dir, "shell-ran");
   const fakeSh: string = join(dir, "sh");
+  /* Not executable on purpose: if the build went through a shell, it would fail here. */
   writeFileSync(fakeSh, "#!/bin/sh\ntouch " + marker + "\n");
-  chmodSync(fakeSh, 0o755);
   const previous: string = process.env["PATH"] ?? "";
   process.env["PATH"] = dir + ":" + previous;
   let built;
@@ -400,19 +404,37 @@ test("building the helper never goes through a shell", () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("the literal suite runner refuses bytes the verifier rejects", () => {
+  const parsed = parseSuite(JSON.stringify({ cases: [{ name: "trap", stdin_hex: "", stdout: "", exit: 0 }] }));
+  assert.equal(parsed.error, "");
+  const report = runSuite(bytes(TRAP), parsed.suite as { cases: [] });
+  assert.equal(report.report, null, "nothing runs without a verdict");
+  assert.equal(report.error, "unverified");
+});
+
+test("a symlinked helper is not a trusted helper", () => {
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-link-"));
+  const real: string = join(dir, "real-helper");
+  const link: string = join(dir, "linked-helper");
+  writeFileSync(real, "not a program, only a file that exists\n");
+  assert.equal(resolveHelper([real]), real, "a regular file is accepted");
+  symlinkSync(real, link);
+  assert.equal(resolveHelper([link]), "", "a symlink is not accepted");
+  assert.equal(resolveHelper([dir]), "", "a directory is not accepted");
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("a missing helper fails closed instead of guessing", () => {
   const empty: string[] = [
     join(tmpdir(), "zerolang-no-helper-a", "guest-exec"),
     join(tmpdir(), "zerolang-no-helper-b", "guest-exec"),
   ];
   assert.equal(resolveHelper(empty), "", "no candidate exists, so none is returned");
-  const reply = runGuest(
-    { code: bytes(RET_42), stdin: new Uint8Array(0), limits: DEFAULT_LIMITS, trace: false, maxSteps: 0 },
-    empty,
-  );
+  const reply = missingHelperReply(empty);
   assert.equal(reply.error, "guest-exec-missing");
   assert.equal(reply.run.ok, false);
   assert.equal(reply.run.outcome, "setup");
+  assert.match(reply.detail, /guest-exec\.c/, "the reply says how to build the helper");
 });
 
 /* ---- limits from project data ---------------------------------------- */
@@ -431,32 +453,36 @@ test("a test case cannot make a limit negative or non-numeric", () => {
   assert.equal(nan.timeoutMs, DEFAULT_LIMITS.timeoutMs, "a non-numeric wall clock falls back to the default");
 });
 
-test("a caller-supplied limit cannot reach the helper unbounded", () => {
-  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-limits-"));
-  const argvFile: string = join(dir, "argv.txt");
-  const fake: string = join(dir, "fake-helper");
-  writeFileSync(
-    fake,
-    "#!/bin/sh\nprintf '%s\\n' \"$@\" > " +
-      argvFile +
-      "\nprintf '%s\\n' '{\"ok\":true,\"outcome\":\"returned\",\"result\":\"0x0\",\"resultDec\":\"0\",\"exit\":0,\"stdout\":\"\",\"stderr\":\"\",\"stdoutTruncated\":false,\"stderrTruncated\":false,\"signal\":null,\"signalName\":null,\"fault\":null,\"isolation\":{\"seccomp\":true,\"namespaces\":true},\"addresses\":{\"code\":\"0x0\",\"input\":\"0x0\",\"stackTop\":\"0x0\"},\"steps\":0,\"trace\":[],\"wallUs\":0}'\n",
-  );
-  chmodSync(fake, 0o755);
-  const reply = runGuest(
-    {
-      code: bytes(RET_42),
-      stdin: new Uint8Array(0),
-      limits: clampLimits({ ...DEFAULT_LIMITS, timeoutMs: 1e12, cpuMs: 1e12 }),
-      trace: false,
-      maxSteps: 0,
-    },
-    [fake],
-  );
+test("a caller-supplied limit is clamped before the helper sees it", () => {
+  const reply = runGuest({
+    code: bytes(RET_42),
+    stdin: new Uint8Array(0),
+    limits: { ...DEFAULT_LIMITS, timeoutMs: 1e12, cpuMs: 1e12, rssBytes: 1e12 },
+    trace: false,
+    maxSteps: 0,
+    unverified: false,
+  });
   assert.equal(reply.error, "");
-  const argv: string = readFileSync(argvFile, "utf8");
+  assert.equal(reply.run.limits.timeoutMs, LIMIT_CEILING.timeoutMs, "the helper ran under the ceiling");
+  assert.equal(reply.run.limits.cpuMs, LIMIT_CEILING.cpuMs);
+  assert.equal(reply.run.limits.rssBytes, LIMIT_CEILING.rssBytes);
+});
+
+test("the helper enforces its own ceiling when it is called directly", () => {
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-direct-"));
+  const codePath: string = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes(RET_42));
+  const direct = spawnSync(
+    guestBinaryPath(),
+    ["--code", codePath, "--timeout-ms", "999999999", "--cpu-ms", "999999999", "--rss-bytes", "999999999999"],
+    { encoding: "utf8", timeout: 30_000 },
+  );
   rmSync(dir, { recursive: true, force: true });
-  const timeout: number = Number(argv.split("\n")[argv.split("\n").indexOf("--timeout-ms") + 1]);
-  assert.equal(timeout, LIMIT_CEILING.timeoutMs, "the helper never sees the unbounded value");
+  const run0 = parseGuestRun(direct.stdout ?? "");
+  assert.notEqual(run0, null);
+  assert.equal(run0?.limits.timeoutMs, 300_000, "300 s is the helper's own maximum");
+  assert.equal(run0?.limits.cpuMs, 300_000);
+  assert.equal(run0?.limits.rssBytes, 1024 * 1024 * 1024);
 });
 
 /* ---- the command line ------------------------------------------------ */

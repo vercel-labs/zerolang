@@ -12,10 +12,11 @@
  * placed. When no candidate exists, the run fails closed.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
 
 /**
@@ -94,6 +95,11 @@ export type GuestRequest = {
   limits: GuestLimits;
   trace: boolean;
   maxSteps: number;
+  /**
+   * Lab callers only. A run verifies its bytes first, and this is the one way to skip that,
+   * which makes the report say `verified: false` so a reader can tell the two apart.
+   */
+  unverified: boolean;
 };
 
 /** A run reply always carries a run. When `error` is empty, that run is the verdict. */
@@ -101,6 +107,10 @@ export type RunReply = {
   run: GuestRun;
   error: string;
   detail: string;
+  /** True only when the verifier accepted these bytes in this call. */
+  verified: boolean;
+  /** The verifier's report when it refused the bytes, otherwise null. */
+  verification: VerifyResult | null;
 };
 
 /* The module's own URL, fixed at build time. Reading it through a typed constant keeps
@@ -121,10 +131,17 @@ export function helperCandidates(): string[] {
   return [join(dirname(process.execPath), "guest-exec"), join(buildRoot(), "dist", "guest-exec")];
 }
 
-/** The first candidate that exists, or an empty string. This never falls back to a guess. */
+/**
+ * The first candidate that is a regular file, or an empty string. This never falls back to a
+ * guess, and it does not follow a symbolic link: a link can be repointed after it is trusted.
+ */
 export function resolveHelper(candidates: readonly string[]): string {
   for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
+    try {
+      if (lstatSync(candidate).isFile()) return candidate;
+    } catch {
+      // Missing or unreadable, so this candidate does not count.
+    }
   }
   return "";
 }
@@ -170,15 +187,35 @@ export function guestInputHex(input: Uint8Array): string {
  * The bytes and the input go through a fresh private directory that is removed before
  * this returns, whatever happened.
  */
-export function runGuest(req: GuestRequest, candidates: readonly string[] = helperCandidates()): RunReply {
-  const binary: string = resolveHelper(candidates);
-  if (binary === "") {
-    return {
-      run: emptyRun(),
-      error: "guest-exec-missing",
-      detail: "no helper at " + candidates.join(" or ") + " (build it with: " + GUEST_BUILD_COMMAND + ")",
-    };
+/** The reply for a host with no helper: a verdict that says the run never started. */
+export function missingHelperReply(candidates: readonly string[]): RunReply {
+  return {
+    run: emptyRun(),
+    error: "guest-exec-missing",
+    detail: "no helper at " + candidates.join(" or ") + " (build it with: " + GUEST_BUILD_COMMAND + ")",
+    verified: false,
+    verification: null,
+  };
+}
+
+export function runGuest(req: GuestRequest): RunReply {
+  /* Verification is the first boundary, and it sits here so that every caller gets it:
+   * the command line, the literal suite runner, and anything built on either. */
+  let verification: VerifyResult | null = null;
+  if (!req.unverified) {
+    verification = verifyLeaf(Array.from(req.code));
+    if (!verification.ok) {
+      return {
+        run: emptyRun(),
+        error: "unverified",
+        detail: verification.code + ": " + verification.message,
+        verified: false,
+        verification,
+      };
+    }
   }
+  const binary: string = guestBinaryPath();
+  if (binary === "") return missingHelperReply(helperCandidates());
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-guest-"));
   const codePath: string = join(dir, "code.bin");
   const stdinPath: string = join(dir, "stdin.bin");
@@ -218,12 +255,14 @@ export function runGuest(req: GuestRequest, candidates: readonly string[] = help
   rmSync(dir, { recursive: true, force: true });
 
   if (result.error !== undefined) {
-    return { run: emptyRun(), error: "guest-spawn", detail: binary + " could not be run" };
+    return { run: emptyRun(), error: "guest-spawn", detail: binary + " could not be run", verified: false, verification: null };
   }
   const stdout: string = result.stdout ?? "";
   const run: GuestRun | null = parseGuestRun(stdout);
-  if (run !== null) return { run, error: "", detail: "" };
+  if (run !== null) return { run, error: "", detail: "", verified: verification !== null, verification: null };
   const reported: Failure | null = parseGuestError(stdout);
-  if (reported !== null) return { run: emptyRun(), error: reported.error, detail: reported.detail };
-  return { run: emptyRun(), error: "guest-nonsense", detail: stdout.slice(0, 400) };
+  if (reported !== null) {
+    return { run: emptyRun(), error: reported.error, detail: reported.detail, verified: false, verification: null };
+  }
+  return { run: emptyRun(), error: "guest-nonsense", detail: stdout.slice(0, 400), verified: false, verification: null };
 }
