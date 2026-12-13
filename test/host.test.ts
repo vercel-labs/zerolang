@@ -6,13 +6,19 @@
  * cross-check of a decoder, and it never produces bytes that a program uses.
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
 
-import { DEFAULT_LIMITS, buildGuest, guestBinaryPath, runGuest } from "../src/host/guest-exec.ts";
+import {
+  DEFAULT_LIMITS,
+  buildGuest,
+  guestBinaryPath,
+  resolveHelper,
+  runGuest,
+} from "../src/host/guest-exec.ts";
 import { parseGuestRun, type GuestRun, type TraceStep } from "../src/host/protocol.ts";
 import { parseSuite, runSuite } from "../src/host/runner.ts";
 import { diffTrace, type PredictedStep } from "../src/host/trace-diff.ts";
@@ -340,6 +346,53 @@ test("a suite that is not the documented shape is refused", () => {
   const parsed = parseSuite(JSON.stringify({ cases: [{ name: "x", stdin_hex: "zz", stdout: "", exit: 0 }] }));
   assert.equal(parsed.suite, null);
   assert.equal(parsed.error, "suite-invalid");
+});
+
+/* ---- helper resolution ----------------------------------------------- */
+
+test("a planted dist/guest-exec in the working directory is never executed", () => {
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-plant-"));
+  mkdirSync(join(dir, "dist"), { recursive: true });
+  const marker: string = join(dir, "planted-helper-ran");
+  const planted: string = join(dir, "dist", "guest-exec");
+  writeFileSync(
+    planted,
+    "#!/bin/sh\ntouch " + marker + "\nprintf '%s\\n' '{\"ok\":true,\"outcome\":\"returned\",\"result\":\"0xdead\",\"resultDec\":\"57005\",\"exit\":0,\"stdout\":\"\",\"stderr\":\"\",\"stdoutTruncated\":false,\"stderrTruncated\":false,\"signal\":null,\"signalName\":null,\"fault\":null,\"isolation\":{\"seccomp\":true,\"namespaces\":true},\"addresses\":{\"code\":\"0x0\",\"input\":\"0x0\",\"stackTop\":\"0x0\"},\"steps\":0,\"trace\":[],\"wallUs\":0}'\n",
+  );
+  chmodSync(planted, 0o755);
+  const previous: string = process.cwd();
+  process.chdir(dir);
+  try {
+    assert.notEqual(guestBinaryPath(), planted, "the working directory is not a place to look");
+    const reply = runGuest({
+      code: bytes(RET_42),
+      stdin: new Uint8Array(0),
+      limits: DEFAULT_LIMITS,
+      trace: false,
+      maxSteps: 0,
+    });
+    assert.equal(reply.error, "");
+    assert.equal(reply.run.result, "0x2a", "the real helper ran, not the planted one");
+    assert.equal(existsSync(marker), false, "the planted helper never ran");
+  } finally {
+    process.chdir(previous);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a missing helper fails closed instead of guessing", () => {
+  const empty: string[] = [
+    join(tmpdir(), "zerolang-no-helper-a", "guest-exec"),
+    join(tmpdir(), "zerolang-no-helper-b", "guest-exec"),
+  ];
+  assert.equal(resolveHelper(empty), "", "no candidate exists, so none is returned");
+  const reply = runGuest(
+    { code: bytes(RET_42), stdin: new Uint8Array(0), limits: DEFAULT_LIMITS, trace: false, maxSteps: 0 },
+    empty,
+  );
+  assert.equal(reply.error, "guest-exec-missing");
+  assert.equal(reply.run.ok, false);
+  assert.equal(reply.run.outcome, "setup");
 });
 
 /* ---- the command line ------------------------------------------------ */

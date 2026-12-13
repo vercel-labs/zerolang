@@ -5,10 +5,11 @@
  * kernel interfaces, and the evaluator is TypeScript that ships as a native binary. The
  * helper maps and calls the bytes. It never reads, writes, or rewrites an instruction.
  *
- * The helper lives next to the evaluator it belongs to. It is looked up at
- * `dist/guest-exec` under the working directory (the repository layout, and what the
- * test suite uses) and then next to the running executable (the installed layout). The
- * order is fixed, so the Node build and the shipped binary resolve the same file.
+ * Where the helper lives: next to the running evaluator, or in the build directory of the
+ * module that ships it. Both locations are anchored to the evaluator itself. The working
+ * directory is deliberately not a candidate, because a project under evaluation can
+ * create `dist/guest-exec`, and the evaluator must never run a program that project
+ * placed. When no candidate exists, the run fails closed.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -58,23 +59,45 @@ export type RunReply = {
   detail: string;
 };
 
+/* The module's own URL, fixed at build time. Reading it through a typed constant keeps
+ * `scriptc --strict` on the static path. */
+const MODULE_URL: string = import.meta.url;
+
+/** The directory this module was built from, which is the repository root in a checkout. */
+function buildRoot(): string {
+  const path: string = MODULE_URL.startsWith("file://") ? MODULE_URL.slice("file://".length) : MODULE_URL;
+  return dirname(dirname(dirname(path)));
+}
+
+/**
+ * The places the helper may live, most trusted first: beside the running evaluator, then
+ * the build directory of this module. Neither depends on the working directory.
+ */
+export function helperCandidates(): string[] {
+  return [join(dirname(process.execPath), "guest-exec"), join(buildRoot(), "dist", "guest-exec")];
+}
+
+/** The first candidate that exists, or an empty string. This never falls back to a guess. */
+export function resolveHelper(candidates: readonly string[]): string {
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return "";
+}
+
 export function guestBinaryPath(): string {
-  const beside: string = join(dirname(process.execPath), "guest-exec");
-  const repo: string = join(process.cwd(), "dist", "guest-exec");
-  if (existsSync(repo)) return repo;
-  if (existsSync(beside)) return beside;
-  return repo;
+  return resolveHelper(helperCandidates());
 }
 
 export function guestBinaryExists(): boolean {
-  return existsSync(guestBinaryPath());
+  return guestBinaryPath() !== "";
 }
 
 /** Compile the helper from `native/guest-exec.c`. This builds the isolation helper,
  * never the bytes of a leaf. */
 export function buildGuest(): Failure {
   const result = spawnSync("sh", ["-c", GUEST_BUILD_COMMAND], {
-    cwd: process.cwd(),
+    cwd: buildRoot(),
     encoding: "utf8",
     timeout: 120_000,
   });
@@ -98,13 +121,13 @@ export function guestInputHex(input: Uint8Array): string {
  * The bytes and the input go through a fresh private directory that is removed before
  * this returns, whatever happened.
  */
-export function runGuest(req: GuestRequest): RunReply {
-  const binary: string = guestBinaryPath();
-  if (!existsSync(binary)) {
+export function runGuest(req: GuestRequest, candidates: readonly string[] = helperCandidates()): RunReply {
+  const binary: string = resolveHelper(candidates);
+  if (binary === "") {
     return {
       run: emptyRun(),
       error: "guest-exec-missing",
-      detail: binary + " (build it with: " + GUEST_BUILD_COMMAND + ")",
+      detail: "no helper at " + candidates.join(" or ") + " (build it with: " + GUEST_BUILD_COMMAND + ")",
     };
   }
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-guest-"));
@@ -136,6 +159,7 @@ export function runGuest(req: GuestRequest): RunReply {
   }
 
   const result = spawnSync(binary, args, {
+    cwd: dir,
     encoding: "utf8",
     timeout: req.limits.timeoutMs + 10_000,
     maxBuffer: 32 * 1024 * 1024,
