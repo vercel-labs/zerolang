@@ -1,24 +1,22 @@
 #!/bin/sh
-# Build the zerolang evaluator from source and install it into a directory of its
-# own, without root.
+# Install the zerolang command line from a GitHub release, into a directory of its own,
+# without root.
 #
 #   curl -fsSL https://zerolang.ai/install.sh | sh
 #
-# ZEROLANG_REF      git ref to build (default: main)
-# ZEROLANG_VERSION  tagged version to build instead, such as 0.10.0 (uses tag v0.10.0)
+# ZEROLANG_VERSION  release to install, such as 0.10.0 (default: the latest release)
+# ZEROLANG_REF      build from source at this git ref instead of downloading a release
 # ZEROLANG_PREFIX   install directory (default: $HOME/.zerolang)
 #
-# The command lands in $ZEROLANG_PREFIX/bin. Building needs git, Node.js 24 or
-# newer, pnpm, clang, and lld.
+# The command lands in $ZEROLANG_PREFIX/bin as `zero`. On Linux the static `guest-exec`
+# helper from the same release is installed next to it, because the commands that run a
+# leaf need it. A release install needs curl plus sha256sum or shasum. Building from
+# source needs git, Node.js 24 or newer, pnpm, clang, and lld.
 set -eu
 
-repo="vercel-labs/zerolang"
-ref="${ZEROLANG_REF:-main}"
+repo="${ZEROLANG_REPO:-vercel-labs/zerolang}"
+releases="${ZEROLANG_RELEASES:-https://github.com/$repo/releases}"
 prefix="${ZEROLANG_PREFIX:-${HOME:-}/.zerolang}"
-
-if [ -n "${ZEROLANG_VERSION:-}" ]; then
-  ref="v${ZEROLANG_VERSION}"
-fi
 
 fail() {
   printf 'zerolang install: %s\n' "$1" >&2
@@ -33,53 +31,175 @@ if [ -z "$prefix" ]; then
   fail 'HOME is not set; set ZEROLANG_PREFIX to choose an install directory'
 fi
 
-# Resolve a relative prefix now: the build runs inside a checkout, so a relative
+# Resolve a relative prefix now: a source build runs inside a checkout, so a relative
 # path would install into that checkout and the printed PATH would not resolve.
 case "$prefix" in
   /*) ;;
   *) prefix="$(pwd)/$prefix" ;;
 esac
 
-need_cmd git
-need_cmd node
-need_cmd pnpm
-need_cmd clang
-need_cmd ld.lld
+bin="$prefix/bin"
 
-node_major="$(node -p 'process.versions.node.split(".")[0]')"
-case "$node_major" in
-  ''|*[!0-9]*) fail "could not read the Node.js version from: node --version" ;;
-esac
-if [ "$node_major" -lt 24 ]; then
-  fail "Node.js 24 or newer is required; found $(node --version)"
+finish() {
+  printf 'Installed %s into %s\n' "$1" "$bin"
+  printf 'Add the command to your PATH:\n'
+  # shellcheck disable=SC2016  # $PATH is text printed for the reader, not expanded here
+  printf '  export PATH="%s:$PATH"\n' "$bin"
+  "$bin/zero" --version || fail 'the installed command did not run'
+}
+
+# ---- build from source, only when a ref is asked for ---------------------
+
+build_from_source() {
+  ref="$1"
+  need_cmd git
+  need_cmd node
+  need_cmd pnpm
+  need_cmd clang
+  need_cmd ld.lld
+
+  node_major="$(node -p 'process.versions.node.split(".")[0]')"
+  case "$node_major" in
+    '' | *[!0-9]*) fail 'could not read the Node.js version from: node --version' ;;
+  esac
+  if [ "$node_major" -lt 24 ]; then
+    fail "Node.js 24 or newer is required; found $(node --version)"
+  fi
+
+  work="$prefix/.build"
+  rm -rf "$work"
+  mkdir -p "$work"
+  trap 'rm -rf "$work"' EXIT INT TERM
+
+  printf 'Building zerolang from %s at %s\n' "$repo" "$ref"
+  if ! git clone --quiet --depth 1 --branch "$ref" "https://github.com/$repo.git" "$work/src"; then
+    fail "could not clone $repo at $ref"
+  fi
+  cd "$work/src"
+  if ! pnpm install --frozen-lockfile --silent; then
+    fail 'pnpm could not install the build dependencies'
+  fi
+  if ! pnpm run build >/dev/null; then
+    fail 'the build failed; clang and lld must be on PATH'
+  fi
+
+  # The command line is dist/zero once the project tool is in the tree; before that the
+  # same entry point is what src/index.ts builds.
+  built=dist/zero
+  if [ ! -f "$built" ]; then
+    built=dist/zerolang-eval
+  fi
+  if [ ! -f "$built" ]; then
+    fail 'the build wrote neither dist/zero nor dist/zerolang-eval'
+  fi
+
+  mkdir -p "$bin"
+  install -m 755 "$built" "$bin/zero" || fail "could not write $bin/zero"
+  finish zero
+}
+
+# ---- install a release ----------------------------------------------------
+
+# The asset names are the ones .github/workflows/release.yml publishes.
+asset_and_helper() {
+  os="$(uname -s)"
+  arch="$(uname -m)"
+  case "$os" in
+    Linux)
+      case "$arch" in
+        x86_64 | amd64) arch_name=x64; helper=guest-exec-linux-x64 ;;
+        aarch64 | arm64) arch_name=arm64; helper=guest-exec-linux-arm64 ;;
+        *) fail "no Linux release asset for $arch; see $releases" ;;
+      esac
+      # A musl host cannot run the glibc build. The helper is static and serves both.
+      musl=0
+      for candidate in /lib/ld-musl-*.so.1; do
+        if [ -e "$candidate" ]; then musl=1; fi
+      done
+      if [ "$musl" -eq 1 ]; then
+        asset="zero-linux-musl-$arch_name"
+      else
+        asset="zero-linux-$arch_name"
+      fi
+      ;;
+    Darwin)
+      helper=''
+      case "$arch" in
+        arm64) asset=zero-darwin-arm64 ;;
+        x86_64) asset=zero-darwin-x64 ;;
+        *) fail "no macOS release asset for $arch; see $releases" ;;
+      esac
+      ;;
+    *)
+      fail "no release asset for $os; on Windows download zero-win32-x64.exe from $releases/latest"
+      ;;
+  esac
+}
+
+checksum_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    fail 'neither sha256sum nor shasum is available'
+  fi
+}
+
+fetch() {
+  if ! curl -fsSL "$1" -o "$2"; then
+    fail "could not download $1"
+  fi
+}
+
+verify() { # directory, name, checksums
+  expected="$(grep -E "[[:space:]]$2\$" "$3" | awk '{print $1}' | head -n 1)"
+  if [ -z "$expected" ]; then
+    fail "CHECKSUMS.txt has no entry for $2"
+  fi
+  actual="$(checksum_of "$1/$2")"
+  if [ "$expected" != "$actual" ]; then
+    fail "checksum mismatch for $2"
+  fi
+}
+
+install_release() {
+  need_cmd curl
+  need_cmd awk
+  need_cmd install
+  need_cmd uname
+
+  if [ -n "${ZEROLANG_VERSION:-}" ]; then
+    baseurl="$releases/download/v${ZEROLANG_VERSION}"
+  else
+    baseurl="$releases/latest/download"
+  fi
+
+  asset_and_helper
+  tmp="$(mktemp -d)" || fail 'could not create a temporary directory'
+  trap 'rm -rf "$tmp"' EXIT INT TERM
+
+  printf 'Downloading %s from %s\n' "$asset" "$baseurl"
+  fetch "$baseurl/$asset" "$tmp/$asset"
+  fetch "$baseurl/CHECKSUMS.txt" "$tmp/CHECKSUMS.txt"
+  verify "$tmp" "$asset" "$tmp/CHECKSUMS.txt"
+
+  mkdir -p "$bin"
+  install -m 755 "$tmp/$asset" "$bin/zero" || fail "could not write $bin/zero"
+
+  # Older releases predate the helper, so a missing one is not an error here.
+  if [ -n "${helper:-}" ]; then
+    if curl -fsSL "$baseurl/$helper" -o "$tmp/$helper" 2>/dev/null; then
+      verify "$tmp" "$helper" "$tmp/CHECKSUMS.txt"
+      install -m 755 "$tmp/$helper" "$bin/guest-exec" || fail "could not write $bin/guest-exec"
+    fi
+  fi
+
+  finish zero
+}
+
+if [ -n "${ZEROLANG_REF:-}" ]; then
+  build_from_source "$ZEROLANG_REF"
+else
+  install_release
 fi
-
-mkdir -p "$prefix"
-work="$prefix/.build"
-rm -rf "$work"
-mkdir -p "$work"
-trap 'rm -rf "$work"' EXIT INT TERM
-
-printf 'Building zerolang from %s at %s\n' "$repo" "$ref"
-if ! git clone --quiet --depth 1 --branch "$ref" "https://github.com/$repo.git" "$work/src"; then
-  fail "could not clone $repo at $ref"
-fi
-
-cd "$work/src"
-if ! pnpm install --frozen-lockfile --silent; then
-  fail 'pnpm could not install the build dependencies'
-fi
-if ! pnpm run build >/dev/null; then
-  fail 'the build failed; clang and lld must be on PATH'
-fi
-
-mkdir -p "$prefix/bin"
-if ! install -m 755 dist/zerolang-eval "$prefix/bin/zerolang-eval"; then
-  fail "could not write $prefix/bin/zerolang-eval"
-fi
-
-printf 'Installed zerolang into %s\n' "$prefix/bin"
-printf 'Add the command to your PATH:\n'
-printf '  export PATH="%s:$PATH"\n' "$prefix/bin"
-printf 'Then check the version:\n'
-printf '  zerolang-eval --version --json\n'
