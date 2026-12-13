@@ -70,26 +70,11 @@ const verdict = [
   ["second decoder", "objdump, 10 of 10 agree"],
 ] as const;
 
-// What has been measured: each is a count or a measurement, never an estimate.
+// What has been measured, as the hero states it: each is a count or a measurement.
 const measured = [
-  {
-    name: "Compilers or assemblers",
-    value: "0",
-    unit: "",
-    about: "Between the agent and the bytes that run",
-  },
-  {
-    name: "To verify an edit",
-    value: "~5",
-    unit: "ms",
-    about: "The verifier's time per edit in the latest round",
-  },
-  {
-    name: "Hidden wrong answers",
-    value: "0",
-    unit: "",
-    about: "Accepted edits that failed unseen tests in the latest round",
-  },
+  "No compiler or assembler",
+  "Every edit verified in about 5 ms",
+  "0 hidden wrong answers",
 ] as const;
 
 // Why the program is hex and not assembly or C, each measured or fixed by the contract.
@@ -268,63 +253,44 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
     <div
       className={`mx-auto mt-(--fd-nav-height) w-full max-w-[1440px] px-6 ${GeistSerif.variable}`}
     >
-      <section className={`pt-16 pb-24 sm:pt-24 ${lit}`}>
-        <div className="grid items-end gap-8 lg:grid-cols-[minmax(0,1fr)_400px]">
+      <section className="relative flex min-h-[calc(100svh_-_4rem)] flex-col justify-center py-16 lg:flex-row lg:items-center lg:justify-between">
+        {/* The whole program: the 25 bytes of the leaf, five to a row. */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none mx-auto flex aspect-square w-full max-w-[420px] items-center justify-center bg-[radial-gradient(closest-side,var(--color-gray-alpha-400),transparent)] max-lg:order-2 max-lg:mt-10 lg:absolute lg:top-1/2 lg:left-[54%] lg:w-[640px] lg:max-w-none lg:-translate-x-1/2 lg:-translate-y-1/2"
+        >
+          <pre className="font-mono text-[22px] text-gray-1000 leading-[2.1] tracking-[0.12em] sm:text-[26px]">
+            {Array.from({ length: 5 }, (_, row) =>
+              leafBytes.slice(row * 5, row * 5 + 5).join(" ")
+            ).join("\n")}
+          </pre>
+        </div>
+        <div className="relative">
           <h1
-            className={`max-w-[860px] text-balance text-[44px]! leading-none! tracking-[-0.035em]! sm:text-[64px]! ${serif}`}
+            className={`text-[44px]! leading-none! tracking-[-0.035em]! sm:text-[64px]! ${serif}`}
           >
-            A development system for programs written directly as hex machine
-            code
+            Programs written
+            <br />
+            as hex machine code
           </h1>
-          <div>
-            <p className={statement}>
-              <span className="text-gray-1000">
-                No compiler, assembler, or linker.
-              </span>{" "}
-              An agent writes the bytes that run, and a verifier checks every
-              edit before it is accepted.
-            </p>
-            <div className="mt-6 flex flex-wrap items-center gap-3">
-              <Link className={pill} href={path("/docs")} prefetch={true}>
-                Read the docs
-              </Link>
-              <a className={pill} href={repository}>
-                View the source
-              </a>
-            </div>
+          <div className="mt-8 flex flex-wrap items-center gap-3">
+            <Link
+              className={`${pill} border-transparent! bg-gray-1000 text-background-100 hover:bg-gray-900!`}
+              href={path("/docs")}
+              prefetch={true}
+            >
+              Read the docs
+            </Link>
+            <a className={pill} href={repository}>
+              View the source
+            </a>
           </div>
         </div>
-        <div className="mt-12 grid gap-5 sm:mt-16 md:grid-cols-3 xl:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]">
-          <Window className="md:col-span-3 xl:col-span-1" title="app">
-            <Hex className="p-5" lines={leafSum} />
-          </Window>
-          {measured.map((item) => (
-            <div
-              className="flex flex-col rounded-xl border border-gray-alpha-400 bg-background-100 p-5"
-              key={item.name}
-            >
-              <h3 className="text-gray-900 text-sm">{item.name}</h3>
-              <p
-                className={`mt-8 text-[72px] leading-none tracking-[-0.03em] ${serif}`}
-              >
-                {item.value}
-                {item.unit ? (
-                  <span className="ml-1.5 text-2xl text-gray-900">
-                    {item.unit}
-                  </span>
-                ) : null}
-              </p>
-              <p className="mt-auto pt-8 font-mono text-gray-900 text-xs leading-5">
-                {item.about}
-              </p>
-            </div>
+        <ul className="relative space-y-2 font-medium text-base max-lg:order-3 max-lg:mt-10 lg:w-[320px]">
+          {measured.map((line) => (
+            <li key={line}>{line}</li>
           ))}
-        </div>
-        <p className="mt-3 text-gray-900 text-sm">
-          A whole leaf: 25 bytes that sum the bytes of their input. The
-          verifier reads only the hex. The offsets and comments are for the
-          author.
-        </p>
+        </ul>
       </section>
 
       <section className="py-24 sm:py-32">
