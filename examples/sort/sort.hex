@@ -1,0 +1,501 @@
+; sort — sort lines of text files (LC_ALL=C byte order)
+; Static PIE ELF64 (Linux x86-64), W^X, non-executable stack
+; Header: 176 bytes (0x0000..0x00af) | Code: 1335 bytes (0x00b0..0x05e6) | Total: 1511 bytes (0x05e7)
+
+; === ELF64 Header (64 bytes) ===
+0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; e_ident: ELF64 LSB v1
+0010: 03 00 3e 00 01 00 00 00                          ; e_type=ET_DYN, e_machine=EM_X86_64, e_version=1
+0018: b0 00 00 00 00 00 00 00                          ; e_entry = 0x00b0
+0020: 40 00 00 00 00 00 00 00                          ; e_phoff = 64
+0028: 00 00 00 00 00 00 00 00                          ; e_shoff = 0
+0030: 00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00  ; e_flags=0, ehsize=64, phentsize=56, phnum=2
+
+; === Program Header 0: PT_LOAD (PF_R | PF_X, 56 bytes) ===
+0040: 01 00 00 00 05 00 00 00                          ; p_type=PT_LOAD, p_flags=PF_R|PF_X
+0048: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0050: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0058: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0060: e7 05 00 00 00 00 00 00                          ; p_filesz = 1511 (0x05e7)
+0068: e7 05 00 00 00 00 00 00                          ; p_memsz  = 1511 (0x05e7)
+0070: 00 10 00 00 00 00 00 00                          ; p_align  = 4096
+
+; === Program Header 1: PT_GNU_STACK (PF_R | PF_W, 56 bytes) ===
+0078: 51 e5 74 64 06 00 00 00                          ; p_type=PT_GNU_STACK, p_flags=PF_R|PF_W
+0080: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0088: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0090: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0098: 00 00 00 00 00 00 00 00                          ; p_filesz = 0
+00a0: 00 00 00 00 00 00 00 00                          ; p_memsz = 0
+00a8: 10 00 00 00 00 00 00 00                          ; p_align = 16
+
+; === Code (1335 bytes, entry 0x00b0) ===
+00b0: 5b                            ; pop rbx                  ; argc
+00b1: 4c 8d 64 24 08                ; lea r12, [rsp+8]         ; &argv[1]
+00b6: 48 81 ec 00 14 00 00          ; sub rsp, 0x1400
+00bd: 49 89 e7                      ; mov r15, rsp
+00c0: 31 c9                         ; xor ecx, ecx
+; z_loop:
+00c2: 49 c7 04 0f 00 00 00 00       ; mov qword [r15+rcx], 0
+00ca: 48 83 c1 08                   ; add rcx, 8
+00ce: 48 83 f9 48                   ; cmp rcx, 0x48
+00d2: 72 ee                         ; jb 00c2 (z_loop)
+00d4: 45 31 d2                      ; xor r10d, r10d           ; end_of_opts = 0
+00d7: 48 ff cb                      ; dec rbx
+00da: 0f 84 87 00 00 00             ; jz 0167 (alloc_bufs)
+; arg_loop:
+00e0: 49 8b 34 24                   ; mov rsi, [r12]
+00e4: 45 85 d2                      ; test r10d, r10d
+00e7: 75 58                         ; jnz 0141 (take_file)
+00e9: 80 3e 2d                      ; cmp byte [rsi], '-'
+00ec: 75 53                         ; jne 0141 (take_file)
+00ee: 80 7e 01 00                   ; cmp byte [rsi+1], 0
+00f2: 74 4d                         ; je 0141 (take_file)
+00f4: 80 7e 01 2d                   ; cmp byte [rsi+1], '-'
+00f8: 75 12                         ; jne 010c (opt_start)
+00fa: 80 7e 02 00                   ; cmp byte [rsi+2], 0
+00fe: 0f 85 ac 04 00 00             ; jne 05b0 (err_exit)
+0104: 41 ba 01 00 00 00             ; mov r10d, 1
+010a: eb 4e                         ; jmp 015a (next_arg)
+; opt_start:
+010c: 48 ff c6                      ; inc rsi
+; opt_char:
+010f: 0f b6 06                      ; movzx eax, byte [rsi]
+0112: 84 c0                         ; test al, al
+0114: 74 44                         ; jz 015a (next_arg)
+0116: 3c 72                         ; cmp al, 'r'
+0118: 75 06                         ; jne 0120
+011a: 49 83 0f 01                   ; or qword [r15], 1        ; -r
+011e: eb 1c                         ; jmp 013c (opt_next)
+0120: 3c 6e                         ; cmp al, 'n'
+0122: 75 06                         ; jne 012a
+0124: 49 83 0f 02                   ; or qword [r15], 2        ; -n
+0128: eb 12                         ; jmp 013c (opt_next)
+012a: 3c 75                         ; cmp al, 'u'
+012c: 75 06                         ; jne 0134
+012e: 49 83 0f 04                   ; or qword [r15], 4        ; -u
+0132: eb 08                         ; jmp 013c (opt_next)
+0134: 3c 73                         ; cmp al, 's'              ; -s (already stable)
+0136: 0f 85 74 04 00 00             ; jne 05b0 (err_exit)
+; opt_next:
+013c: 48 ff c6                      ; inc rsi
+013f: eb ce                         ; jmp 010f (opt_char)
+; take_file:
+0141: 49 8b 4f 08                   ; mov rcx, [r15+8]
+0145: 48 83 f9 30                   ; cmp rcx, 48
+0149: 73 0f                         ; jae 015a (next_arg)
+014b: 49 89 b4 cf 80 00 00 00       ; mov [r15+rcx*8+0x80], rsi
+0153: 48 ff c1                      ; inc rcx
+0156: 49 89 4f 08                   ; mov [r15+8], rcx
+; next_arg:
+015a: 49 83 c4 08                   ; add r12, 8
+015e: 48 ff cb                      ; dec rbx
+0161: 0f 85 79 ff ff ff             ; jnz 00e0 (arg_loop)
+; alloc_bufs (mmap 4 MiB data + 8 MiB line tables):
+0167: b8 09 00 00 00                ; mov eax, 9               ; SYS_mmap
+016c: 31 ff                         ; xor edi, edi
+016e: be 00 00 40 00                ; mov esi, 0x400000
+0173: ba 03 00 00 00                ; mov edx, 3
+0178: 41 ba 22 00 00 00             ; mov r10d, 0x22
+017e: 49 c7 c0 ff ff ff ff          ; mov r8, -1
+0185: 45 31 c9                      ; xor r9d, r9d
+0188: 0f 05                         ; syscall
+018a: 48 83 f8 00                   ; cmp rax, 0
+018e: 0f 8c 1c 04 00 00             ; jl 05b0 (err_exit)
+0194: 49 89 47 10                   ; mov [r15+0x10], rax      ; data_base
+0198: b8 09 00 00 00                ; mov eax, 9               ; SYS_mmap
+019d: 31 ff                         ; xor edi, edi
+019f: be 00 00 80 00                ; mov esi, 0x800000
+01a4: ba 03 00 00 00                ; mov edx, 3
+01a9: 41 ba 22 00 00 00             ; mov r10d, 0x22
+01af: 49 c7 c0 ff ff ff ff          ; mov r8, -1
+01b6: 45 31 c9                      ; xor r9d, r9d
+01b9: 0f 05                         ; syscall
+01bb: 48 83 f8 00                   ; cmp rax, 0
+01bf: 0f 8c eb 03 00 00             ; jl 05b0 (err_exit)
+01c5: 49 89 47 20                   ; mov [r15+0x20], rax      ; src_lines
+01c9: 48 05 00 00 40 00             ; add rax, 0x400000
+01cf: 49 89 47 28                   ; mov [r15+0x28], rax      ; dst_lines
+; read inputs:
+01d3: 49 8b 5f 08                   ; mov rbx, [r15+8]
+01d7: 48 85 db                      ; test rbx, rbx
+01da: 75 09                         ; jnz 01e5 (rf_init)
+01dc: 31 ff                         ; xor edi, edi
+01de: e8 08 02 00 00                ; call 03eb (read_fd_all)
+01e3: eb 59                         ; jmp 023e (build_lines)
+; rf_init:
+01e5: 45 31 e4                      ; xor r12d, r12d
+; rf_loop:
+01e8: 49 39 dc                      ; cmp r12, rbx
+01eb: 73 51                         ; jae 023e (build_lines)
+01ed: 4b 8b b4 e7 80 00 00 00       ; mov rsi, [r15+r12*8+0x80]
+01f5: 80 3e 2d                      ; cmp byte [rsi], '-'
+01f8: 75 0f                         ; jne 0209 (rf_open)
+01fa: 80 7e 01 00                   ; cmp byte [rsi+1], 0
+01fe: 75 09                         ; jne 0209 (rf_open)
+0200: 31 ff                         ; xor edi, edi
+0202: e8 e4 01 00 00                ; call 03eb (read_fd_all)
+0207: eb 30                         ; jmp 0239 (rf_next)
+; rf_open:
+0209: b8 01 01 00 00                ; mov eax, 257             ; SYS_openat
+020e: bf 9c ff ff ff                ; mov edi, -100            ; AT_FDCWD
+0213: 31 d2                         ; xor edx, edx             ; O_RDONLY
+0215: 45 31 d2                      ; xor r10d, r10d
+0218: 0f 05                         ; syscall
+021a: 48 83 f8 00                   ; cmp rax, 0
+021e: 0f 8c 8c 03 00 00             ; jl 05b0 (err_exit)
+0224: 49 89 c5                      ; mov r13, rax
+0227: 48 89 c7                      ; mov rdi, rax
+022a: e8 bc 01 00 00                ; call 03eb (read_fd_all)
+022f: b8 03 00 00 00                ; mov eax, 3               ; SYS_close
+0234: 4c 89 ef                      ; mov rdi, r13
+0237: 0f 05                         ; syscall
+; rf_next:
+0239: 49 ff c4                      ; inc r12
+023c: eb aa                         ; jmp 01e8 (rf_loop)
+; build_lines:
+023e: 49 8b 77 10                   ; mov rsi, [r15+0x10]
+0242: 49 8b 5f 18                   ; mov rbx, [r15+0x18]
+0246: 48 01 f3                      ; add rbx, rsi
+0249: 49 8b 7f 20                   ; mov rdi, [r15+0x20]
+024d: 45 31 f6                      ; xor r14d, r14d
+; bl_loop:
+0250: 48 39 de                      ; cmp rsi, rbx
+0253: 73 30                         ; jae 0285 (do_sort)
+0255: 48 89 f2                      ; mov rdx, rsi
+; bl_scan:
+0258: 48 39 de                      ; cmp rsi, rbx
+025b: 73 0a                         ; jae 0267 (bl_got)
+025d: 80 3e 0a                      ; cmp byte [rsi], '\n'
+0260: 74 05                         ; je 0267 (bl_got)
+0262: 48 ff c6                      ; inc rsi
+0265: eb f1                         ; jmp 0258 (bl_scan)
+; bl_got:
+0267: 48 89 f0                      ; mov rax, rsi
+026a: 48 29 d0                      ; sub rax, rdx
+026d: 48 89 17                      ; mov [rdi], rdx
+0270: 48 89 47 08                   ; mov [rdi+8], rax
+0274: 48 83 c7 10                   ; add rdi, 16
+0278: 49 ff c6                      ; inc r14
+027b: 48 39 de                      ; cmp rsi, rbx
+027e: 73 05                         ; jae 0285 (do_sort)
+0280: 48 ff c6                      ; inc rsi
+0283: eb cb                         ; jmp 0250 (bl_loop)
+; do_sort (bottom-up stable mergesort):
+0285: 49 89 77 30                   ; mov [r15+0x30], r14
+0289: 49 83 fe 01                   ; cmp r14, 1
+028d: 0f 86 f7 00 00 00             ; jbe 038a (emit_sorted)
+0293: 41 bc 01 00 00 00             ; mov r12d, 1              ; width = 1
+; ms_pass:
+0299: 4d 39 f4                      ; cmp r12, r14
+029c: 0f 83 e8 00 00 00             ; jae 038a (emit_sorted)
+02a2: 45 31 ed                      ; xor r13d, r13d           ; left = 0
+; ms_chunk:
+02a5: 4d 39 f5                      ; cmp r13, r14
+02a8: 0f 83 c4 00 00 00             ; jae 0372 (ms_swap)
+02ae: 4c 89 eb                      ; mov rbx, r13
+02b1: 4c 01 e3                      ; add rbx, r12
+02b4: 4c 39 f3                      ; cmp rbx, r14
+02b7: 76 03                         ; jbe 02bc
+02b9: 4c 89 f3                      ; mov rbx, r14             ; mid
+02bc: 48 89 dd                      ; mov rbp, rbx
+02bf: 4c 01 e5                      ; add rbp, r12
+02c2: 4c 39 f5                      ; cmp rbp, r14
+02c5: 76 03                         ; jbe 02ca
+02c7: 4c 89 f5                      ; mov rbp, r14             ; right
+02ca: 4d 89 e8                      ; mov r8, r13              ; i
+02cd: 49 89 d9                      ; mov r9, rbx              ; j
+02d0: 4d 89 ea                      ; mov r10, r13             ; k
+; ms_merge:
+02d3: 4c 39 c3                      ; cmp rbx, r8
+02d6: 76 58                         ; jbe 0330 (ms_take_j_loop)
+02d8: 4c 39 cd                      ; cmp rbp, r9
+02db: 76 21                         ; jbe 02fe (ms_take_i)
+02dd: 49 8b 47 20                   ; mov rax, [r15+0x20]
+02e1: 4c 89 c7                      ; mov rdi, r8
+02e4: 48 c1 e7 04                   ; shl rdi, 4
+02e8: 48 01 c7                      ; add rdi, rax
+02eb: 4c 89 ce                      ; mov rsi, r9
+02ee: 48 c1 e6 04                   ; shl rsi, 4
+02f2: 48 01 c6                      ; add rsi, rax
+02f5: e8 2b 02 00 00                ; call 0525 (cmp_full)
+02fa: 85 c0                         ; test eax, eax
+02fc: 7f 37                         ; jg 0335 (ms_take_j)
+; ms_take_i:
+02fe: 49 8b 77 20                   ; mov rsi, [r15+0x20]
+0302: 4c 89 c0                      ; mov rax, r8
+0305: 48 c1 e0 04                   ; shl rax, 4
+0309: 48 01 c6                      ; add rsi, rax
+030c: 49 8b 7f 28                   ; mov rdi, [r15+0x28]
+0310: 4c 89 d0                      ; mov rax, r10
+0313: 48 c1 e0 04                   ; shl rax, 4
+0317: 48 01 c7                      ; add rdi, rax
+031a: 48 8b 06                      ; mov rax, [rsi]
+031d: 48 89 07                      ; mov [rdi], rax
+0320: 48 8b 46 08                   ; mov rax, [rsi+8]
+0324: 48 89 47 08                   ; mov [rdi+8], rax
+0328: 49 ff c0                      ; inc r8
+032b: 49 ff c2                      ; inc r10
+032e: eb a3                         ; jmp 02d3 (ms_merge)
+; ms_take_j_loop:
+0330: 4c 39 cd                      ; cmp rbp, r9
+0333: 76 35                         ; jbe 036a (ms_next_chunk)
+; ms_take_j:
+0335: 49 8b 77 20                   ; mov rsi, [r15+0x20]
+0339: 4c 89 c8                      ; mov rax, r9
+033c: 48 c1 e0 04                   ; shl rax, 4
+0340: 48 01 c6                      ; add rsi, rax
+0343: 49 8b 7f 28                   ; mov rdi, [r15+0x28]
+0347: 4c 89 d0                      ; mov rax, r10
+034a: 48 c1 e0 04                   ; shl rax, 4
+034e: 48 01 c7                      ; add rdi, rax
+0351: 48 8b 06                      ; mov rax, [rsi]
+0354: 48 89 07                      ; mov [rdi], rax
+0357: 48 8b 46 08                   ; mov rax, [rsi+8]
+035b: 48 89 47 08                   ; mov [rdi+8], rax
+035f: 49 ff c1                      ; inc r9
+0362: 49 ff c2                      ; inc r10
+0365: e9 69 ff ff ff                ; jmp 02d3 (ms_merge)
+; ms_next_chunk:
+036a: 49 89 ed                      ; mov r13, rbp
+036d: e9 33 ff ff ff                ; jmp 02a5 (ms_chunk)
+; ms_swap:
+0372: 49 8b 47 20                   ; mov rax, [r15+0x20]
+0376: 49 8b 4f 28                   ; mov rcx, [r15+0x28]
+037a: 49 89 4f 20                   ; mov [r15+0x20], rcx
+037e: 49 89 47 28                   ; mov [r15+0x28], rax
+0382: 49 d1 e4                      ; shl r12, 1
+0385: e9 0f ff ff ff                ; jmp 0299 (ms_pass)
+; emit_sorted:
+038a: 45 31 e4                      ; xor r12d, r12d
+038d: 4d 8b 6f 20                   ; mov r13, [r15+0x20]
+0391: 31 ed                         ; xor ebp, ebp
+; es_loop:
+0393: 4d 39 f4                      ; cmp r12, r14
+0396: 73 45                         ; jae 03dd (sort_done)
+0398: 4c 89 e0                      ; mov rax, r12
+039b: 48 c1 e0 04                   ; shl rax, 4
+039f: 4c 89 eb                      ; mov rbx, r13
+03a2: 48 01 c3                      ; add rbx, rax
+03a5: 49 f7 07 04 00 00 00          ; test qword [r15], 4        ; -u?
+03ac: 74 14                         ; jz 03c2 (es_print)
+03ae: 48 85 ed                      ; test rbp, rbp
+03b1: 74 0f                         ; jz 03c2 (es_print)
+03b3: 48 89 ef                      ; mov rdi, rbp
+03b6: 48 89 de                      ; mov rsi, rbx
+03b9: e8 25 01 00 00                ; call 04e3 (cmp_key)
+03be: 85 c0                         ; test eax, eax
+03c0: 74 16                         ; je 03d8 (es_next)
+; es_print:
+03c2: 48 89 dd                      ; mov rbp, rbx
+03c5: 48 8b 33                      ; mov rsi, [rbx]
+03c8: 48 8b 53 08                   ; mov rdx, [rbx+8]
+03cc: e8 90 01 00 00                ; call 0561 (emit_buf)
+03d1: b0 0a                         ; mov al, '\n'
+03d3: e8 67 01 00 00                ; call 053f (emit_byte)
+; es_next:
+03d8: 49 ff c4                      ; inc r12
+03db: eb b6                         ; jmp 0393 (es_loop)
+; sort_done:
+03dd: e8 95 01 00 00                ; call 0577 (flush_out)
+03e2: 31 ff                         ; xor edi, edi
+03e4: b8 e7 00 00 00                ; mov eax, 231             ; SYS_exit_group
+03e9: 0f 05                         ; syscall
+; read_fd_all:
+03eb: 49 89 fe                      ; mov r14, rdi
+03ee: 49 8b 6f 18                   ; mov rbp, [r15+0x18]
+; rfa_loop:
+03f2: 49 8b 4f 18                   ; mov rcx, [r15+0x18]
+03f6: ba fe ff 3f 00                ; mov edx, 0x3ffffe
+03fb: 48 29 ca                      ; sub rdx, rcx
+03fe: 76 1d                         ; jbe 041d (rfa_done)
+0400: 49 8b 77 10                   ; mov rsi, [r15+0x10]
+0404: 48 01 ce                      ; add rsi, rcx
+0407: b8 00 00 00 00                ; mov eax, 0               ; SYS_read
+040c: 4c 89 f7                      ; mov rdi, r14
+040f: 0f 05                         ; syscall
+0411: 48 83 f8 00                   ; cmp rax, 0
+0415: 7e 06                         ; jle 041d (rfa_done)
+0417: 49 01 47 18                   ; add [r15+0x18], rax
+041b: eb d5                         ; jmp 03f2 (rfa_loop)
+; rfa_done:
+041d: 49 8b 4f 18                   ; mov rcx, [r15+0x18]
+0421: 48 39 e9                      ; cmp rcx, rbp
+0424: 74 13                         ; je 0439 (rfa_ret)
+0426: 49 8b 77 10                   ; mov rsi, [r15+0x10]
+042a: 80 7c 0e ff 0a                ; cmp byte [rsi+rcx-1], '\n'
+042f: 74 08                         ; je 0439 (rfa_ret)
+0431: c6 04 0e 0a                   ; mov byte [rsi+rcx], '\n'
+0435: 49 ff 47 18                   ; inc qword [r15+0x18]
+; rfa_ret:
+0439: c3                            ; ret
+; parse_num_line:
+043a: 31 c0                         ; xor eax, eax
+043c: 31 c9                         ; xor ecx, ecx
+043e: 53                            ; push rbx
+043f: 31 db                         ; xor ebx, ebx
+; pnl_ws:
+0441: 48 39 d1                      ; cmp rcx, rdx
+0444: 73 48                         ; jae 048e (pnl_done)
+0446: 44 0f b6 1c 0e                ; movzx r11d, byte [rsi+rcx]
+044b: 41 80 fb 20                   ; cmp r11b, ' '
+044f: 74 06                         ; je 0457 (pnl_ws_inc)
+0451: 41 80 fb 09                   ; cmp r11b, '\t'
+0455: 75 05                         ; jne 045c (pnl_sign)
+; pnl_ws_inc:
+0457: 48 ff c1                      ; inc rcx
+045a: eb e5                         ; jmp 0441 (pnl_ws)
+; pnl_sign:
+045c: 41 80 fb 2d                   ; cmp r11b, '-'
+0460: 75 08                         ; jne 046a (pnl_dig)
+0462: bb 01 00 00 00                ; mov ebx, 1
+0467: 48 ff c1                      ; inc rcx
+; pnl_dig:
+046a: 48 39 d1                      ; cmp rcx, rdx
+046d: 73 1f                         ; jae 048e (pnl_done)
+046f: 44 0f b6 1c 0e                ; movzx r11d, byte [rsi+rcx]
+0474: 41 80 eb 30                   ; sub r11b, '0'
+0478: 41 80 fb 09                   ; cmp r11b, 9
+047c: 77 10                         ; ja 048e (pnl_done)
+047e: 48 6b c0 0a                   ; imul rax, rax, 10
+0482: 45 0f b6 db                   ; movzx r11d, r11b
+0486: 4c 01 d8                      ; add rax, r11
+0489: 48 ff c1                      ; inc rcx
+048c: eb dc                         ; jmp 046a (pnl_dig)
+; pnl_done:
+048e: 85 db                         ; test ebx, ebx
+0490: 74 03                         ; jz 0495 (pnl_ret)
+0492: 48 f7 d8                      ; neg rax
+; pnl_ret:
+0495: 5b                            ; pop rbx
+0496: c3                            ; ret
+; cmp_bytes:
+0497: 57                            ; push rdi
+0498: 56                            ; push rsi
+0499: 48 8b 57 08                   ; mov rdx, [rdi+8]
+049d: 48 8b 4e 08                   ; mov rcx, [rsi+8]
+04a1: 48 8b 3f                      ; mov rdi, [rdi]
+04a4: 48 8b 36                      ; mov rsi, [rsi]
+04a7: 49 89 d3                      ; mov r11, rdx
+04aa: 49 39 cb                      ; cmp r11, rcx
+04ad: 76 03                         ; jbe 04b2
+04af: 49 89 cb                      ; mov r11, rcx
+; cb_loop:
+04b2: 4d 85 db                      ; test r11, r11
+04b5: 74 12                         ; jz 04c9 (cb_lens)
+04b7: 0f b6 07                      ; movzx eax, byte [rdi]
+04ba: 3a 06                         ; cmp al, [rsi]
+04bc: 75 14                         ; jne 04d2 (cb_diff)
+04be: 48 ff c7                      ; inc rdi
+04c1: 48 ff c6                      ; inc rsi
+04c4: 49 ff cb                      ; dec r11
+04c7: eb e9                         ; jmp 04b2 (cb_loop)
+; cb_lens:
+04c9: 48 39 ca                      ; cmp rdx, rcx
+04cc: 75 04                         ; jne 04d2 (cb_diff)
+04ce: 31 c0                         ; xor eax, eax
+04d0: eb 0e                         ; jmp 04e0 (cb_ret)
+; cb_diff:
+04d2: 72 07                         ; jb 04db (cb_lt)
+04d4: b8 01 00 00 00                ; mov eax, 1
+04d9: eb 05                         ; jmp 04e0 (cb_ret)
+; cb_lt:
+04db: b8 ff ff ff ff                ; mov eax, -1
+; cb_ret:
+04e0: 5e                            ; pop rsi
+04e1: 5f                            ; pop rdi
+04e2: c3                            ; ret
+; cmp_key:
+04e3: 49 f7 07 02 00 00 00          ; test qword [r15], 2
+04ea: 74 ab                         ; jz 0497 (cmp_bytes)
+04ec: 56                            ; push rsi
+04ed: 57                            ; push rdi
+04ee: 48 8b 57 08                   ; mov rdx, [rdi+8]
+04f2: 48 8b 37                      ; mov rsi, [rdi]
+04f5: e8 40 ff ff ff                ; call 043a (parse_num_line)
+04fa: 50                            ; push rax
+04fb: 48 8b 74 24 10                ; mov rsi, [rsp+16]
+0500: 48 8b 56 08                   ; mov rdx, [rsi+8]
+0504: 48 8b 36                      ; mov rsi, [rsi]
+0507: e8 2e ff ff ff                ; call 043a (parse_num_line)
+050c: 59                            ; pop rcx
+050d: 5f                            ; pop rdi
+050e: 5e                            ; pop rsi
+050f: 48 39 c1                      ; cmp rcx, rax
+0512: 7c 0b                         ; jl 051f (ck_lt)
+0514: 7f 03                         ; jg 0519 (ck_gt)
+0516: 31 c0                         ; xor eax, eax
+0518: c3                            ; ret
+; ck_gt:
+0519: b8 01 00 00 00                ; mov eax, 1
+051e: c3                            ; ret
+; ck_lt:
+051f: b8 ff ff ff ff                ; mov eax, -1
+0524: c3                            ; ret
+; cmp_full:
+0525: e8 b9 ff ff ff                ; call 04e3 (cmp_key)
+052a: 85 c0                         ; test eax, eax
+052c: 75 05                         ; jnz 0533 (cf_rev)
+052e: e8 64 ff ff ff                ; call 0497 (cmp_bytes)
+; cf_rev:
+0533: 49 f7 07 01 00 00 00          ; test qword [r15], 1
+053a: 74 02                         ; jz 053e (cf_ret)
+053c: f7 d8                         ; neg eax
+; cf_ret:
+053e: c3                            ; ret
+; emit_byte:
+053f: 49 8b 7f 38                   ; mov rdi, [r15+0x38]
+0543: 41 88 84 3f 00 04 00 00       ; mov [r15+rdi+0x400], al
+054b: 48 ff c7                      ; inc rdi
+054e: 49 89 7f 38                   ; mov [r15+0x38], rdi
+0552: 48 81 ff 00 10 00 00          ; cmp rdi, 0x1000
+0559: 72 05                         ; jb 0560 (eb_ret)
+055b: e8 17 00 00 00                ; call 0577 (flush_out)
+; eb_ret:
+0560: c3                            ; ret
+; emit_buf:
+0561: 48 85 d2                      ; test rdx, rdx
+0564: 74 10                         ; jz 0576 (ebuf_ret)
+; ebuf_loop:
+0566: 0f b6 06                      ; movzx eax, byte [rsi]
+0569: e8 d1 ff ff ff                ; call 053f (emit_byte)
+056e: 48 ff c6                      ; inc rsi
+0571: 48 ff ca                      ; dec rdx
+0574: 75 f0                         ; jnz 0566 (ebuf_loop)
+; ebuf_ret:
+0576: c3                            ; ret
+; flush_out:
+0577: 56                            ; push rsi
+0578: 52                            ; push rdx
+0579: 51                            ; push rcx
+057a: 49 8b 57 38                   ; mov rdx, [r15+0x38]
+057e: 48 85 d2                      ; test rdx, rdx
+0581: 74 29                         ; jz 05ac (fo_done)
+0583: 49 8d b7 00 04 00 00          ; lea rsi, [r15+0x400]
+; fo_loop:
+058a: b8 01 00 00 00                ; mov eax, 1               ; SYS_write
+058f: bf 01 00 00 00                ; mov edi, 1
+0594: 0f 05                         ; syscall
+0596: 48 83 f8 00                   ; cmp rax, 0
+059a: 7e 08                         ; jle 05a4 (fo_reset)
+059c: 48 01 c6                      ; add rsi, rax
+059f: 48 29 c2                      ; sub rdx, rax
+05a2: 75 e6                         ; jnz 058a (fo_loop)
+; fo_reset:
+05a4: 49 c7 47 38 00 00 00 00       ; mov qword [r15+0x38], 0
+; fo_done:
+05ac: 59                            ; pop rcx
+05ad: 5a                            ; pop rdx
+05ae: 5e                            ; pop rsi
+05af: c3                            ; ret
+; err_exit:
+05b0: 48 b8 73 6f 72 74 3a 20 65 72 ; movabs rax, 0x7265203a74726f73 ; "sort: er"
+05ba: 49 89 47 40                   ; mov [r15+0x40], rax
+05be: 41 c7 47 48 72 6f 72 0a       ; mov dword [r15+0x48], 0x0a726f72 ; "ror\n"
+05c6: b8 01 00 00 00                ; mov eax, 1               ; SYS_write
+05cb: bf 02 00 00 00                ; mov edi, 2               ; stderr
+05d0: 49 8d 77 40                   ; lea rsi, [r15+0x40]
+05d4: ba 0c 00 00 00                ; mov edx, 12
+05d9: 0f 05                         ; syscall
+05db: bf 02 00 00 00                ; mov edi, 2               ; exit 2 like GNU sort
+05e0: b8 e7 00 00 00                ; mov eax, 231             ; SYS_exit_group
+05e5: 0f 05                         ; syscall
