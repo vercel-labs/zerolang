@@ -88,6 +88,11 @@ export type LeafProfile = {
   resultReg: string;
   calleeSaved: readonly string[];
   callerSaved: readonly string[];
+  /**
+   * What the profile's single audited syscall returns. Absent for a plain leaf, where
+   * the decoder refuses `syscall` outright and the result never exists.
+   */
+  syscallResult?: "read" | "write" | "mmap" | "exit";
 };
 
 export const LEAF_PROFILE: LeafProfile = {

@@ -328,10 +328,19 @@ catalog/<domain>/<name>@<version>/
   state is seeded from `abi.params` (multi-region pointers with read/write permissions,
   nullability requiring a dominating `test r, r; jz` guard before dereference, and fixed or
   length-linked byte capacities), and every path must satisfy memory bounds, `stack_bytes`,
-  `preserves`, `returns`, and `termination`. An `audited_syscall_primitive` routine is
-  additionally checked to contain exactly one `syscall` (`0f 05`) instruction with a
-  statically proven Linux syscall number matching `side_effect_class` (and `rdx == 3`,
-  `r10 == 0x22` for `syscall:mmap_rw`, preserving `W^X`).
+  `preserves`, `returns`, and `termination`. Each `allowed_entry_offsets` entry is solved
+  from that same entry state, with an empty stack and untouched callee-saved registers, and
+  borrows no fact from a path that entered elsewhere. `preserves` covers `flags`: a routine
+  that preserves them may not write one. A `returns` entry must be proven, not assumed: an
+  integer return inside its resolved bounds and its `max_param` relation to the named
+  parameter, a pointer return inside its declared region with write permission where the
+  contract grants callers write access, non-nullability where declared, and capacity for
+  the declared span, and a `ptr_alias` return unchanged. An `audited_syscall_primitive`
+  routine is additionally checked to contain exactly one `syscall` (`0f 05`) instruction
+  with a statically proven Linux syscall number matching `side_effect_class` (and `rdx == 3`,
+  `r10 == 0x22` for `syscall:mmap_rw`, preserving `W^X`), and, for `syscall:read` and
+  `syscall:write`, that the buffer at the live `rsi` and the length at the live `rdx` are a
+  traced, non-null pointer whose full length is inside a declared region.
 - The address book records `<domain>/<name>@<semver>` with its SHA-256 digest and the pinned
   image-relative address it occupies in a profile.
 - A program includes only the routines it needs, directly as bytes in read-only `RX`

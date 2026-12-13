@@ -641,7 +641,12 @@ export function applyCallContract(
 
   // 5. Postcondition state update
   const next = copyState(state);
-  if (contract.abi.clobbers.indexOf("flags") >= 0) {
+  // A comparison fact may only survive the call when the callee promises to leave the
+  // flags alone; anything else (a declared clobber, or a contract that states neither)
+  // drops every flag fact the caller was holding.
+  const flagsPreserved =
+    contract.abi.preserves.indexOf("flags") >= 0 && contract.abi.clobbers.indexOf("flags") < 0;
+  if (!flagsPreserved) {
     next.flags = null;
   }
   for (const reg of contract.abi.clobbers) {

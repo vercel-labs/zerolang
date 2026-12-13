@@ -41,6 +41,15 @@ import { normalizeReg, type LeafProfile } from "./isa-profile.ts";
 
 export type Transition = { ok: true; state: FlowState } | { ok: false; violation: Violation };
 
+/**
+ * Abstract region identifier for the mapping an audited `mmap` syscall creates. It is
+ * offset far from the parameter slots (small integers) and the call-site slots (100 +
+ * offset) so no two provenances can collide.
+ */
+export function syscallRegionSlot(offset: number): number {
+  return 4096 + offset;
+}
+
 function bad(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
   return {
     ok: false,
@@ -510,7 +519,19 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
   }
 
   if (op === "syscall") {
-    setReg(state, "rax", topVal());
+    // An audited Linux x86_64 syscall's return value is modeled from its documented
+    // effect, so a wrapper's postcondition can be proven instead of assumed: read and
+    // write return a byte count in [0, count] or an error in [-4095, -1]; mmap returns
+    // a fresh, writable, possibly-null mapping of the requested size.
+    const result = profile.syscallResult;
+    if (result === "read" || result === "write") {
+      const count = getReg(state, "rdx");
+      setReg(state, "rax", intVal(-4095, isInt(count) ? count.hi : MAX_TRACKED, null, null));
+    } else if (result === "mmap") {
+      setReg(state, "rax", regionPtrVal("arena", syscallRegionSlot(insn.offset), true, true, 0, 0, null, null, null));
+    } else {
+      setReg(state, "rax", topVal());
+    }
     setReg(state, "rcx", topVal());
     setReg(state, "r11", topVal());
     return null;
@@ -729,23 +750,32 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
     }
     const value = getReg(next, flags.reg);
     if (flags.width === 64 && isPtr(value) && value.nullable) {
+      // A test of a pointer tests the address it now holds, base + offset. Only a
+      // provably zero offset makes that a test of the base itself: a null base plus a
+      // nonzero displacement is the displacement, which tests nonzero, so the nullable
+      // origin survives the branch and a later access must still be refused until the
+      // base has been tested on its own.
+      const testsBase = value.offLo === 0 && value.offHi === 0;
       if (cc === "ne") {
-        setReg(
-          next,
-          flags.reg,
-          regionPtrVal(
-            value.base,
-            value.slot,
-            value.writable,
-            false,
-            value.offLo,
-            value.offHi,
-            value.maxOffMinusLen,
-            value.fixedCap,
-            value.lenParamSlot,
-          ),
-        );
+        if (testsBase) {
+          setReg(
+            next,
+            flags.reg,
+            regionPtrVal(
+              value.base,
+              value.slot,
+              value.writable,
+              false,
+              value.offLo,
+              value.offHi,
+              value.maxOffMinusLen,
+              value.fixedCap,
+              value.lenParamSlot,
+            ),
+          );
+        }
       } else {
+        // The tested address is exactly zero, whatever its origin was.
         setReg(next, flags.reg, intVal(0, 0, null, null));
       }
       return next;
@@ -925,14 +955,33 @@ export function solveFlow(
   profile: LeafProfile,
   callTargets: ReadonlyMap<number, CallTarget> | null = null,
   initialOverride: FlowState | null = null,
+  entryIndices: readonly number[] | null = null,
 ): FlowOutcome {
   const states: (FlowState | null)[] = [];
   for (let i = 0; i < cfg.n; i++) {
     states.push(null);
   }
 
+  let seeded: number[] = [0];
   if (initialOverride !== null) {
-    states[0] = normalizeState(initialOverride);
+    // Every allowed entry point starts from the entry state: the declared parameters, the
+    // untouched callee-saved registers, and an empty stack. No fact earned on a path from
+    // another entry reaches it, so entering there cannot borrow a proof it did not make.
+    for (const entry of entryIndices === null || entryIndices.length === 0 ? [0] : entryIndices) {
+      if (entry < 0 || entry >= cfg.n) {
+        continue;
+      }
+      if (states[entry] !== null) {
+        continue;
+      }
+      states[entry] = normalizeState(initialOverride);
+    }
+    seeded = [];
+    for (let i = 0; i < cfg.n; i++) {
+      if (states[i] !== null) {
+        seeded.push(i);
+      }
+    }
   } else {
     const initial: FlowState = {
       regs: [],
@@ -954,7 +1003,7 @@ export function solveFlow(
     states[0] = initial;
   }
 
-  const work: number[] = [0];
+  const work: number[] = seeded.slice();
   let steps = 0;
   const limit = cfg.n * 64 + 64;
 
