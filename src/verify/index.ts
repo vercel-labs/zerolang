@@ -1,0 +1,140 @@
+/**
+ * `verifyLeaf`: the single entry point that decides whether a byte sequence is an
+ * acceptable v1 leaf.
+ *
+ * Order is deliberate and fail-closed:
+ *   1. decode the whole buffer with our own decoder;
+ *   2. prove the structural, register, stack, and bounded-loop obligations;
+ *   3. confirm the decode against an independent external decoder.
+ * A failure at any step is a rejection with a code, an offset, and the bytes.
+ */
+import { createHash } from "node:crypto";
+
+import { toHex } from "./bytes.ts";
+import { verifyStructure, type LeafFacts, type Violation } from "./bounds.ts";
+import { crossCheck, type Disagreement } from "./cross-check.ts";
+import { decodeLeaf, type DecodedInsn } from "./decode-x64.ts";
+import { LEAF_PROFILE, type LeafProfile } from "./isa-profile.ts";
+
+export type InstructionSummary = {
+  offset: number;
+  length: number;
+  bytesHex: string;
+  opClass: string;
+};
+
+export type VerifyResult = {
+  ok: boolean;
+  code: string;
+  message: string;
+  leaf: {
+    bytes: number;
+    sha256: string;
+    hex: string;
+    profile: string;
+  };
+  facts: LeafFacts | null;
+  instructions: InstructionSummary[];
+  oracle: {
+    used: boolean;
+    name: string | null;
+    checked: number;
+  };
+  offset: number | null;
+  bytesHex: string | null;
+  violatedInvariant: string | null;
+  disagreements: Disagreement[];
+};
+
+function summarize(insns: readonly DecodedInsn[]): InstructionSummary[] {
+  const out: InstructionSummary[] = [];
+  for (const insn of insns) {
+    out.push({
+      offset: insn.offset,
+      length: insn.length,
+      bytesHex: insn.bytesHex,
+      opClass: insn.opClass,
+    });
+  }
+  return out;
+}
+
+function digest(bytes: readonly number[]): string {
+  const buffer = Buffer.alloc(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    buffer[i] = bytes[i] as number;
+  }
+  return "sha256:" + createHash("sha256").update(buffer).digest("hex");
+}
+
+export function verifyLeaf(bytes: readonly number[], profile: LeafProfile = LEAF_PROFILE): VerifyResult {
+  const base: VerifyResult = {
+    ok: false,
+    code: "rejected",
+    message: "",
+    leaf: {
+      bytes: bytes.length,
+      sha256: digest(bytes),
+      hex: toHex(bytes),
+      profile: profile.id,
+    },
+    facts: null,
+    instructions: [],
+    oracle: { used: false, name: null, checked: 0 },
+    offset: null,
+    bytesHex: null,
+    violatedInvariant: null,
+    disagreements: [],
+  };
+
+  const decoded = decodeLeaf(bytes);
+  if (decoded.ok === false) {
+    return {
+      ...base,
+      code: decoded.code,
+      message: decoded.message,
+      offset: decoded.offset,
+      bytesHex: decoded.bytesHex,
+      violatedInvariant: "decoding",
+    };
+  }
+
+  const instructions = summarize(decoded.insns);
+  base.instructions = instructions;
+
+  const structure = verifyStructure(decoded.insns, bytes.length, profile);
+  if (structure.ok === false) {
+    const bad = structure as Violation;
+    return {
+      ...base,
+      code: bad.code,
+      message: bad.message,
+      offset: bad.offset,
+      bytesHex: bad.bytesHex,
+      violatedInvariant: bad.violatedInvariant,
+    };
+  }
+
+  const cross = crossCheck(bytes, decoded.insns);
+  if (cross.ok === false) {
+    return {
+      ...base,
+      code: cross.code,
+      message: cross.message,
+      disagreements: cross.disagreements,
+      violatedInvariant: "decoder cross-check",
+    };
+  }
+
+  return {
+    ...base,
+    ok: true,
+    code: "verified",
+    message: "leaf verified",
+    facts: structure.facts,
+    oracle: { used: true, name: cross.oracle, checked: cross.checked },
+  };
+}
+
+export { LEAF_PROFILE };
+export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement };

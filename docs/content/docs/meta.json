@@ -1,0 +1,14 @@
+{
+  "title": "zerolang",
+  "description": "Programs written directly as hex machine code, checked by a verifier",
+  "root": true,
+  "pages": [
+    "index",
+    "install",
+    "getting-started",
+    "cli",
+    "program-format",
+    "catalog",
+    "examples"
+  ]
+}

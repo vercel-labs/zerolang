@@ -1,139 +1,91 @@
 # Contributor Notes
 
-Zero is a pre-1 experiment in building an agent-first programming language.
-Keep public-facing changes honest about what works today without weakening that
-positioning.
+zerolang is an AI-native machine-code development system. The executable is the program;
+there is no source language, compiler, assembler, or linker for zerolang artifacts.
 
-## Project Direction
+## The one rule that outranks the others
 
-Zero is still being shaped around the needs of agents. Breaking changes are
-acceptable when they move the language, standard library, compiler, or tooling
-closer to that goal.
+**zerolang artifacts contain no generated code.** No part of a zerolang program may be
+produced by a compiler, an assembler, a script that emits instruction bytes, or a
+macro that expands into instructions. The bytes in a program image are either
+authored directly (a model or a person writing them out) or taken unmodified from the
+verified routine catalog.
 
-Do not preserve legacy behavior by default. Prefer the clearer agent-facing
-design over compatibility shims, migration layers, or carrying old paths
-forward. Keep examples, docs, tests, and command contracts aligned with the new
-behavior so the repository describes one coherent current system.
+Tooling in this repository is **lab equipment**: it may decode bytes, disassemble them
+as a read-only lens, hash them, compare them, and execute candidates in isolation. It
+must never assemble, synthesize, rewrite, relocate, or "repair" an instruction
+sequence. If a change needs different bytes, the author supplies those bytes.
 
-This does not mean broad churn for its own sake. Make direct changes that
-advance Zero's agent-first goals: on-the-fly learnability, deterministic
-inspection and repair, strong standard-library coverage, exceptional developer
-experience, and regular patterns over syntactic convenience.
+## Repository layout
 
-## Safety Expectations
+- `src/` — `zerolang-eval`, the evaluator, verifier, and benchmark harness.
+- `native/` — `guest-exec`, a small audited Linux C helper for isolation and tracing.
+- `bench/` — benchmark manifests, providers, oracles, and reports.
+- `catalog/` — verified routine catalog bundles (`<name>@<version>/`).
+- `test/` — tests for the tooling.
+- `docs/` — normative documentation: the artifact contract and the benchmark gates.
 
-Security vulnerabilities should be expected. Zero is not ready for production
-systems, sensitive data, or trusted infrastructure.
+## Language and build
 
-Run and develop Zero in safe environments: isolated workspaces, disposable
-inputs, and systems where compiler crashes, malformed output, or unsafe runtime
-behavior cannot damage production state. Treat generated artifacts and examples
-as experimental unless they have been reviewed for the specific environment
-where they will run.
-
-## Development
-
-- Build the local compiler with `make -C native/zero-c`.
-- Use `bin/zero` for focused checks; it execs the local native compiler at
-  `.zero/bin/zero`.
-- Keep examples runnable and docs copyable.
-- Prefer small, direct changes over broad refactors.
-- Use direct emitters for compiler output.
-- For broad local validation, run `pnpm run agent:checks`. It mirrors the CI
-  buckets in parallel, including conformance, command contracts, native test
-  shards, sanitizer smoke, and workspace checks. It uses isolated `/tmp`
-  workspaces so agents can validate uncommitted changes without local artifact
-  races.
-- Before ending any agent turn that changes the repository, run
-  `pnpm run conformance` unless `pnpm run agent:checks` already passed for the
-  same changes. If validation cannot complete, report the blocker and the
-  failing command.
-
-## Useful Checks
+All tooling is TypeScript. It is developed and tested under Node 24, and shipped as a
+standalone binary built with `scriptc --strict`:
 
 ```sh
-pnpm run agent:checks
-pnpm run docs:build
-pnpm run conformance
-pnpm run native:test
-pnpm run command-contracts
+pnpm install
+pnpm run typecheck      # tsc, no emit
+pnpm run build          # scriptc build --strict src/index.ts -o dist/zerolang-eval
+pnpm run test:node      # suite against the Node build
+pnpm run test:strict    # same suite against dist/zerolang-eval
+pnpm run test:parity    # Node vs. scriptc --strict, fails on any disagreement
 ```
 
-`pnpm run agent:checks` already includes conformance. Do not run conformance
-again after it passes unless you need to recheck later changes.
+- Write TypeScript that both runtimes accept: erasable syntax only (no enums, no
+  namespaces, no parameter properties), explicit `.ts` extensions on relative
+  imports, and typed shapes instead of `any`.
+- `clang` and `lld` must be on `PATH`; `scriptc` links through them.
+- `scriptc --strict` fails on constructs that measure distance from optimal code, and
+  on any Node-only fallback. Keep the code inside the statically compiled subset; do
+  not silence a finding with `// scriptc-allow` unless the reason is written down.
+- Any change that touches the CLI surface, the JSON payloads, or exit codes must keep
+  Node and the `scriptc --strict` binary in exact agreement. The parity check is the
+  release gate, not a formality.
 
-Shard native tests locally with `ZERO_NATIVE_TEST_SHARD=1/4 pnpm run
-native:test:local`. PR CI runs representative native runtime cases in two
-fast shards. Scheduled and manual deep CI runs the full native runtime matrix
-in six shards, plus full conformance and full graph performance fixtures.
+## Contract discipline
 
-`pnpm run conformance:local` and `pnpm run command-contracts:local` use the
-aggregate validation runner. Add `-- --shard 1/4` to run one conformance phase
-shard, `-- --phases name,name` to match a focused CI phase set, `-- --list` to
-see phases, and `-- --fail-fast` only when a narrow loop should stop at the
-first failing phase.
-Use `ZERO_NATIVE_TEST_SCOPE=fast` only when reproducing PR CI coverage. Leave it
-unset for the exhaustive native runtime matrix.
-`pnpm run conformance` runs the sandbox suite with four isolated conformance
-check workers. Local validation stays serial by default; set
-`ZERO_CONFORMANCE_CHECK_JOBS=<n>` only when measuring that path on the current
-machine.
-Validation scripts prefer the built native compiler at `.zero/bin/zero` after
-`native-build`; set `ZERO_BIN=<path>` only when comparing another compiler
-binary deliberately.
+- `docs/artifact-contract.md` is normative. Changing a JSON field name, a digest
+  input, a range record, or an exit code means changing that document in the same
+  change.
+- Exit codes and JSON payloads are agent-facing API. Add fields; do not silently
+  repurpose existing ones.
+- The verifier fails closed. Never turn an unprovable case into a warning, a skip, or
+  a best-effort acceptance. A new allowlist entry needs positive and negative tests.
+- Never commit a generated executable, a build artifact, a benchmark run directory, a
+  receipt, or anything under `.zerolang-bench/`.
 
-For focused compiler work:
+## Tests
 
-```sh
-bin/zero check --json <graph-input>
-bin/zero inspect --json <graph-input>
-bin/zero size --json <graph-input>
-bin/zero explain <diagnostic-code>
-bin/zero fix --plan --json <graph-backed-file-or-package>
-```
+- Every positive fixture needs a matching negative fixture: an undecodable byte, a
+  disallowed encoding, an out-of-range branch target, a capacity overflow, a missing
+  loop guard.
+- Tests run under both runtimes. A test that can only pass under Node is a bug in the
+  test or in the code it covers.
+- Hidden oracles stay out of prompts and out of the same module as the runner that
+  consults them.
+- Keep the suites fast enough to run locally before every change. `pnpm test` is the
+  expected pre-change-and-commit loop.
 
-## Project Layout
+## Benchmarks
 
-- `native/zero-c/`: native compiler implementation.
-- `examples/`: small runnable programs and packages.
-- `conformance/`: language and CLI fixtures.
-- `docs/`: public documentation site.
-- `scripts/`: validation and release support tooling.
+- Gates are preregistered: tasks, seeds, budgets, controls, and thresholds are fixed
+  before a run, and a run that changes them is a new run, not an improvement.
+- Charge everything to the model being scored: context, retries, verification, and
+  failed attempts. Never report a result on survivors alone.
+- Report speed as "N× faster" or "N× slower". Never report a bare ratio.
+- Report model-authored bytes and unchanged catalog bytes separately.
+- A confident-sounding number with no raw log behind it is a bug.
 
-## Public Docs Policy
+## Documentation
 
-Docs should describe current user-facing behavior, not internal development
-history. Avoid release-planning language, validation-report narratives, and
-implementation diary details in pages intended for external readers.
-
-## Releasing
-
-Releases are manual, single-branch affairs. The maintainer controls the
-changelog voice and format.
-
-To prepare a release:
-
-1. Create a release branch, such as `ctate/v0.1.1`.
-2. Bump the release version in `package.json`, `docs/package.json`,
-   `extensions/vscode/package.json`, and `native/zero-c/src/main.c`.
-3. Update command-contract expectations that assert the compiler version.
-4. Write the `CHANGELOG.md` entry for the new version, wrapped in
-   `<!-- release:start -->` and `<!-- release:end -->` markers.
-5. Remove the release markers from the previous release entry. Only the latest
-   release entry should have markers.
-6. Include a `### Contributors` section in the marked changelog entry. Derive
-   contributors from commit authors and `Co-authored-by` trailers since the
-   previous tag.
-7. Run focused checks before opening or updating the PR:
-
-```sh
-make -C native/zero-c
-bin/zero --version --json
-pnpm run test:zero
-pnpm run command-contracts:local
-pnpm run docs:build
-```
-
-The release workflow reads the version from `package.json`, builds release
-assets, and uses the content between the changelog markers as the GitHub
-release body.
+Documentation describes the current behavior of the system and how to use it. It does
+not narrate internal history, validation stories, or intended future work. If
+something does not work yet, say so plainly instead of describing it as if it does.

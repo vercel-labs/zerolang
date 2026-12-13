@@ -1,0 +1,85 @@
+---
+title: CLI reference
+description: The zerolang-eval command surface in this tree, with JSON payloads and exit codes
+summary: The evaluator is one command, zerolang-eval, and every command accepts --json.
+related:
+  - /docs/install
+  - /docs/program-format
+---
+
+The evaluator is one command, `zerolang-eval`. Every command accepts `--json` for clients that parse
+output.
+
+| Command                            | Output                                                            | Exit |
+| ---------------------------------- | ----------------------------------------------------------------- | ---- |
+| `zerolang-eval --version [--json]` | Evaluator version, target profile, leaf ABI, and contract revision | 0    |
+| `zerolang-eval --help [--json]`    | The usage text, or the command list as JSON                        | 0    |
+
+`-v` is accepted for `--version` and `-h` for `--help`. The words `version` and `help` work as
+commands.
+
+## --version
+
+```sh
+$ zerolang-eval --version --json
+{"name":"zerolang-eval","version":"0.10.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+```
+
+| Field      | Value in this tree  |
+| ---------- | ------------------- |
+| `name`     | `zerolang-eval`     |
+| `version`  | `0.10.0`            |
+| `target`   | `linux-x86_64`      |
+| `leafAbi`  | `zerolang-leaf-v1`  |
+| `contract` | `v1`                |
+
+## --help
+
+```sh
+$ zerolang-eval --help --json
+{"name":"zerolang-eval","version":"0.10.0","commands":["--version","--help"]}
+```
+
+## Exit codes and errors
+
+| Status | Meaning                             | Output                                     |
+| ------ | ----------------------------------- | ------------------------------------------ |
+| 0      | The command ran                     | The requested report on stdout             |
+| 2      | No command, or an unknown command    | A diagnostic on stderr; nothing on stdout  |
+
+With no arguments the evaluator prints the usage text to stderr, prefixed by
+`zerolang-eval: no command given`. With an unknown command it prints one JSON line to stderr,
+including when `--json` is absent:
+
+```sh
+$ zerolang-eval frobnicate --json
+{"ok":false,"error":"unknown-command","command":"frobnicate"}
+$ echo $?
+2
+```
+
+## Commands defined by the contract
+
+The artifact contract defines two further operations. They are not implemented in this tree, and
+there are no other subcommands.
+
+| Operation | Input                                                                                          | Returns                                                                                                                                                                          |
+| --------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `observe` | A range id and a maximum byte count                                                              | Range bytes, digest, capacity, used length, decoded instruction boundaries, register facts, allowed branch targets, the current receipt, and the first failing witness after a refused edit |
+| `edit`    | `base_digest`, `range_id`, `offset`, `expected_hex`, `new_hex`                                   | A new immutable revision and a fresh receipt, or a refusal with one of the contract failure codes and no change to the project                                                     |
+
+An `edit` request is one JSON object:
+
+```json
+{
+  "base_digest": "sha256:...",
+  "range_id": "leaf_sum",
+  "offset": 0,
+  "expected_hex": "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3",
+  "new_hex": "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"
+}
+```
+
+See [program format](/docs/program-format) for the checks an edit must pass, and the
+[artifact contract](https://github.com/vercel-labs/zerolang/blob/next/docs/artifact-contract.md) for
+the normative definitions.

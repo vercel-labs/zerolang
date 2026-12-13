@@ -1,170 +1,141 @@
-# Zerolang
+# zerolang
 
-<p>
-  <a href="https://vercel.com/labs#active-experiments"><img alt="Vercel Labs Experiment" src="https://img.shields.io/badge/LABS-EXPERIMENT-0a0a0a.svg?style=for-the-badge&amp;logo=Vercel&amp;labelColor=000000" height="28"></a>
-  <a href="https://github.com/vercel-labs/zerolang/releases/latest"><img alt="Zerolang compiler release" src="https://img.shields.io/github/v/release/vercel-labs/zerolang.svg?style=for-the-badge&amp;labelColor=000000&amp;label=release" height="28"></a>
-  <a href="https://github.com/vercel-labs/zerolang/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/vercel-labs/zerolang.svg?style=for-the-badge&amp;labelColor=000000" height="28"></a>
-</p>
+zerolang is a development system for programs written directly as hex machine code. The executable
+is the program: there is no source language, no compiler, no assembler, and no linker. The artifact
+contract defines how a verifier checks the whole image before a change is accepted.
 
-**The programming language for agents.**
+A zerolang program is one executable file named `app`, plus the records that describe what it must do
+and what was verified:
 
-Zerolang is an experimental graph-native programming language where the semantic graph is the program database. Humans ask for outcomes. Agents query the graph, submit checked edits, and prove the result.
+- `intent.md` records the behavior, the non-goals, the resource limits, and the ruling made wherever
+  the intent was ambiguous.
+- `tests/public.json` holds literal cases: the input bytes as hex, the expected stdout bytes, the
+  exit status, and the limits. It contains no expressions, no scripts, and no test framework.
+- `receipt.json` is the verifier's authenticated record of an accepted image.
 
-> **Safety warning**
->
-> Zerolang is experimental. Expect breaking changes, rough edges, and security issues. Run it in isolated workspaces, not against production systems or sensitive data.
+## The premise
 
-## Start With a Request
+zerolang assumes that an agent reads and writes all of a program's code. Nothing in a program is a
+hand-written body that sits next to generated code: the whole program is the agent's artifact.
+Inlining, specialization, and layout are therefore edits to the whole program, and the verifier
+checks them like any other edit.
 
-The expected workflow is a normal conversation:
+## Program format
+
+The v1 contract fixes the shape of an image and the writes that may change it.
+
+- **Target:** Linux `x86_64`, static PIE ELF64, no dynamic imports, and a non-executable stack.
+- **Ranges:** authored code lives in named byte ranges of a pinned envelope. Each range has a fixed
+  entry address and a fixed capacity, so an edit replaces bytes in place and moves nothing else in
+  the program. A leaf is at most 128 bytes of scalar or single-bounded-loop logic.
+- **Envelope:** reads up to 4096 bytes from stdin, calls one leaf, prints the returned integer in
+  decimal on stdout, and exits. The envelope owns the process boundary; the leaf owns the
+  computation.
+- **Leaf ABI:** `rdi` is the input buffer, `rsi` is its length, and `rax` carries the result.
+- **Writes:** one equal-length byte replacement at a declared offset, with the expected old bytes
+  supplied by the author. No relocation, no branch relaxation, and no growth past the range
+  capacity.
+
+Hex is the source view, framed by decoded instruction: one instruction per line, its byte offset,
+and an optional comment after `;`. The verifier parses only the hex bytes and discards everything
+after `;`, so a comment never assembles into the program.
 
 ```text
-build hello world for zerolang
+0000: 31 c0          ; xor eax, eax
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 11          ; jz 0018
+0007: 31 d2          ; xor edx, edx
+0009: 0f b6 0c 17    ; movzx ecx, byte [rdi+rdx]
+000d: 48 01 c8       ; add rax, rcx
+0010: 48 ff c2       ; inc rdx
+0013: 48 39 f2       ; cmp rdx, rsi
+0016: 72 f1          ; jb 0009
+0018: c3             ; ret
 ```
 
-The agent should use the compiler, not guess from source text:
+This 25-byte leaf sums the bytes of its input. It returns zero for empty input, keeps one checked
+bound (`rdx < len`) on the back edge, and makes monotone progress there (`inc rdx`), which is the
+loop shape v1 accepts.
 
-```sh
-zero init
-zero patch --op 'addMain' --op 'addCheckWrite fn="main" text="hello from zero\n"'
-zero run
-```
+## Verification
 
-The result is still reviewable as a text projection:
+The contract requires the verifier to reject any fact it cannot prove. On every write it checks:
 
-```zero
-pub fn main(world: World) -> Void raises {
-    check world.out.write("hello from zero\n")
-}
-```
+- the pinned envelope digest, the segment permissions, and every byte outside the declared span;
+- the used region, decoded twice: by the built-in allowlist decoder and by an independent external
+  decoder, where a disagreement on an instruction boundary, a length, or an opcode class rejects the
+  candidate and a missing oracle fails closed;
+- the v1 scalar subset, which excludes `syscall`, `int`, indirect jumps, SIMD encodings, overlapping
+  instructions, and loops without a checked bound;
+- memory access, which stays inside the input buffer and the leaf's own bounded stack frame;
+- behavior in a disposable guest with no network and limits enforced from outside the guest, against
+  the public cases, the evaluator's hidden vectors, and prior regression cases.
 
-That `.0` file is a projection of `zero.graph`. Humans can read it, review it, and occasionally edit it. Agents should normally keep using `zero query` and `zero patch`.
+Publication is atomic. An accepted image becomes an immutable revision with a fresh `receipt.json`,
+and a transaction whose base digest no longer matches the current revision fails without side
+effects. The [artifact contract](docs/artifact-contract.md) is the normative document for all of
+this, including the two operations a client uses: `observe` for read-only inspection and `edit` for
+the single write shape above.
 
-## The Program Database
+## Repository layout
 
-Traditional agent coding loops treat text as the source of truth:
+- `src/` holds `zerolang-eval`, the evaluator. It reports its version, its target profile, and the
+  contract revision, and it builds with `scriptc --strict` as well as running under Node.
+- `test/` holds the suite for the evaluator and the differential parity check.
+- `docs/` holds the artifact contract and the website served at
+  [zerolang.ai](https://zerolang.ai).
+- [`AGENTS.md`](AGENTS.md) holds the contributor rules. The one that outranks the others: zerolang
+  artifacts contain no generated code, so nothing in this repository may assemble, synthesize, or
+  rewrite the bytes of a program.
 
-```mermaid
-flowchart LR
-    A[agent writes text] --> B[check]
-    B --> C[format]
-    C --> D[build]
-    D --> E[inspect failures]
-    E --> A
-```
+## Build from source
 
-Zerolang moves the agent closer to the compiler:
-
-```mermaid
-flowchart LR
-    A[agent queries graph] --> B[agent submits checked patch]
-    B --> C{compiler accepts?}
-    C -- invalid or stale --> A
-    C -- valid --> D[agent runs task validation]
-    D --> E[human reviews projection when useful]
-```
-
-The graph gives agents explicit handles: symbols, node IDs, graph hashes, types, effects, ownership facts, capabilities, imports, call edges, and target facts. Edits can target semantic structure instead of line ranges. Stale graph hashes, unexpected field values, invalid shapes, and type errors fail before the store is written.
-
-## What Exists Today
-
-- `zero.graph` is the checked compiler input for graph-first packages.
-- `.0` files are human-readable projections, not the normal agent authoring surface.
-- `zero patch` applies checked graph edits and rejects stale or invalid changes.
-- `zero query`, `zero inspect`, `zero check`, `zero test`, and `zero run` expose compiler facts through agent-friendly commands.
-- `zero import` and `zero export` make the projection boundary explicit, so human text edits do not silently diverge from the graph.
-
-## Install
-
-Install the compiler:
-
-```sh
-curl -fsSL https://zerolang.ai/install.sh | bash
-export PATH="$HOME/.zero/bin:$PATH"
-zero --version
-```
-
-Install the agent bootstrap skill:
-
-```sh
-npx skills add vercel-labs/zerolang
-```
-
-The compiler bundles version-matched skills for agents:
-
-```sh
-zero skills
-zero skills get agent
-zero skills get graph
-zero skills get language
-zero skills get stdlib
-```
-
-## Daily Loop
-
-For most package work:
-
-```sh
-zero query
-zero patch --op help
-zero patch --op 'addMain'
-zero check
-zero test
-zero run -- <args>
-```
-
-The default input is the current directory. Use `.` only when you want to be explicit.
-
-When a human wants to review projection text:
-
-```sh
-zero export
-zero verify-projection
-```
-
-When a human intentionally edits a projection:
-
-```sh
-zero import
-zero check
-```
-
-## Runtime Goals
-
-The graph-first model should reduce agent guessing without relaxing the runtime goals:
-
-- Token-efficient inspection
-- Low memory usage
-- Fast startup and builds
-- Low runtime latency
-- Explicit capabilities
-- Small, dependency-free artifacts
-
-## Developing Zerolang
-
-Build the local compiler:
+Requirements: Node.js 24 or newer, `pnpm`, and `clang` plus `lld` (the `scriptc` build links with
+them; on Debian and Ubuntu: `apt-get install clang lld`).
 
 ```sh
 pnpm install
-make -C native/zero-c
-bin/zero --version
+pnpm run typecheck      # tsc, no emit
+pnpm run build          # scriptc build --strict src/index.ts -o dist/zerolang-eval
+pnpm run test:node      # the suite against the Node build
+pnpm run test:strict    # the same suite against dist/zerolang-eval
+pnpm run test:parity    # Node and the scriptc binary on identical cases
+pnpm test               # all three
 ```
 
-Useful checks:
+CI fails when the Node build and the shipped binary disagree on exit status, JSON payload, or
+diagnostic.
+
+## What runs today
+
+`zerolang-eval` reports its version and usage:
 
 ```sh
-pnpm run docs:build
-pnpm run conformance
-pnpm run native:test
-pnpm run command-contracts
+$ node src/index.ts --version --json
+{"name":"zerolang-eval","version":"0.10.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
-For local iteration:
+`--help` prints the usage text, and each command accepts `--json` for clients. An unknown command
+exits with status 2 and prints one JSON line on stderr.
 
-```sh
-pnpm run conformance:local -- --list
-pnpm run conformance:local -- --shard 1/4
-pnpm run command-contracts:local
-```
+The decoders, the leaf verifier, the isolated host runner, and the benchmark harness are not in this
+tree. `observe` and `edit` are defined in the contract and have no implementation here. This
+repository does not claim that they work.
 
-Read the docs at [zerolang.ai](https://zerolang.ai).
+## Documentation
+
+The website in `docs/` is served at [zerolang.ai](https://zerolang.ai).
+
+- [`docs/artifact-contract.md`](docs/artifact-contract.md) is the normative contract for `app`,
+  `intent.md`, `tests/*.json`, `receipt.json`, `observe`, and `edit`.
+
+## Safety
+
+zerolang executes machine code that an author wrote. Treat every candidate as hostile: run it in a
+disposable, network-free guest with limits enforced from outside, and never expose production data,
+credentials, or infrastructure to it. The isolated guest is a testing boundary, not a runtime that
+programs link against. A zerolang executable run directly on a desktop is not sandboxed.
+
+## License
+
+Apache-2.0. See [`LICENSE`](LICENSE).
