@@ -153,6 +153,26 @@ function readSub(state: FlowState, name: string | null, sub: string | null): Reg
   return value;
 }
 
+/**
+ * Reads the r/m operand of an instruction. A register source is read at its own
+ * width, a memory source only as far as its width allows, and anything else is
+ * unknown. It never substitutes the destination.
+ */
+function readRm(state: FlowState, insn: DecodedInsn, dst: RegVal): RegVal {
+  if (insn.srcReg !== null) {
+    return readSub(state, insn.srcReg, insn.srcSubReg);
+  }
+  if (insn.memAccess.length > 0) {
+    return memReadValue((insn.memAccess[0] as { width: number }).width);
+  }
+  if (insn.immediate !== null) {
+    return insn.immediate >= 0 && insn.immediate <= MAX_TRACKED
+      ? intVal(insn.immediate, insn.immediate, null, null)
+      : topVal();
+  }
+  return topVal();
+}
+
 function memReadValue(width: number): RegVal {
   if (width === 1) return intVal(0, 255, null, null);
   if (width === 2) return intVal(0, 65535, null, null);
@@ -365,7 +385,9 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
         // Three-operand form: the source is multiplied by the immediate, and the
         // destination is only a target. A negative or oversized immediate makes the
         // product unknown rather than silently falling back to `dst * src`.
-        left = insn.srcReg !== null ? readSub(state, insn.srcReg, insn.srcSubReg) : dst;
+        // The multiplicand is the r/m operand whether it is a register or memory; the
+        // destination is only a target and must never stand in for a missing source.
+        left = readRm(state, insn, dst);
         right =
           insn.immediate >= 0 && insn.immediate <= MAX_TRACKED
             ? intVal(insn.immediate, insn.immediate, null, null)

@@ -183,6 +183,11 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a test of the second high byte against itself", hex: "48 85 f6 74 13 31 c9 ba 64 00 00 00 48 0f 45 ca 84 ed 75 04 0f b6 04 0f c3", code: "illegal-memory-access", offset: 20 },
   { name: "a move from a high byte then a subtraction", hex: "48 85 f6 74 12 31 c0 ba 01 00 00 00 88 f0 2d 01 00 00 00 0f b6 04 07 c3", code: "illegal-memory-access", offset: 19 },
   { name: "a move from a high byte then a decrement", hex: "48 85 f6 74 10 31 c0 ba 01 00 00 00 88 f0 48 ff c8 0f b6 04 07 c3", code: "illegal-memory-access", offset: 17 },
+  // Red-team round five: a three-operand imul whose source is memory must use the
+  // loaded value, never the destination.
+  { name: "an imul of memory by a small immediate", hex: "48 83 fe 04 72 09 31 c0 6b 07 01 0f b6 04 07 c3", code: "illegal-memory-access", offset: 11 },
+  { name: "an imul of memory by a large immediate", hex: "48 83 fe 04 72 0c 31 c0 69 07 01 00 00 00 0f b6 04 07 c3", code: "illegal-memory-access", offset: 14 },
+  { name: "an imul of the leaf's own stack scratch", hex: "48 85 f6 74 13 c7 44 24 f8 00 00 10 00 31 c0 6b 44 24 f8 01 0f b6 04 07 c3", code: "illegal-memory-access", offset: 20 },
 ];
 
 for (const fixture of NEGATIVE) {
