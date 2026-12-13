@@ -226,6 +226,9 @@ function buildReceipt(project: Project, parent: string | null, publicResults: Ca
 /** Verifies every range of an image as a leaf, and reports the first refusal. */
 function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[]): VerifyResult | null {
   for (const range of ranges) {
+    if (range.used_length === 0) {
+      continue;
+    }
     const used = usedBytes(app, range);
     const result = verifyLeaf(used);
     if (result.ok === false) {
@@ -297,9 +300,30 @@ function expectedResult(testCase: TestCase): number | null {
   return Number.isSafeInteger(value) ? value : null;
 }
 
-function suiteHasCases(tests: string): boolean {
+type SuiteState =
+  | { kind: "empty" }
+  | { kind: "cases" }
+  | { kind: "invalid"; message: string };
+
+/** What the tests file says. A file that will not parse is a refusal, not an empty suite. */
+function suiteState(tests: string): SuiteState {
   const parsed = parseSuite(tests);
-  return parsed.suite !== null && parsed.suite.cases.length > 0;
+  if (parsed.suite === null) {
+    return { kind: "invalid", message: parsed.detail === "" ? parsed.error : parsed.detail };
+  }
+  return parsed.suite.cases.length > 0 ? { kind: "cases" } : { kind: "empty" };
+}
+
+function sameBytes(left: readonly number[], right: readonly number[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+  for (let i = 0; i < left.length; i++) {
+    if ((left[i] as number) !== (right[i] as number)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function authorReceiptPresent(dir: string): boolean {
@@ -310,11 +334,16 @@ function publish(
   project: Project,
   app: readonly number[],
   rangeId: string | null,
+  expectedBase: string | null,
 ): { ok: true; digest: string } | { ok: false; code: string; message: string } {
   // A receipt records what was verified, so the public cases run before publication
   // and a failing case stops it.
   let publicResults: CaseResult[] = [];
-  if (suiteHasCases(project.tests)) {
+  const suite = suiteState(project.tests);
+  if (suite.kind === "invalid") {
+    return { ok: false, code: "suite-invalid", message: suite.message };
+  }
+  if (suite.kind === "cases") {
     const range = rangeId === null ? (project.file.ranges[0] as RangeSpec) : findRange(project, rangeId);
     if (range === null) {
       return { ok: false, code: "range-unknown", message: "no range named " + String(rangeId) };
@@ -325,10 +354,9 @@ function publish(
     }
     publicResults = ran.results;
   }
-  const current = currentDigest(project.dir);
-  const receipt = buildReceipt({ ...project, app: app.slice() }, current, publicResults);
+  const receipt = buildReceipt({ ...project, app: app.slice() }, expectedBase, publicResults);
   const sealed: SealedReceipt = sealReceipt(receipt, project.key);
-  const committed = commitRevision(project.dir, { app, sealed, expectedBase: current });
+  const committed = commitRevision(project.dir, { app, sealed, expectedBase });
   if (committed.ok === false) {
     return { ok: false, code: committed.code, message: committed.message };
   }
@@ -388,6 +416,10 @@ function createCommand(args: Args): number {
       end = rangeEnd;
     }
   }
+  for (const range of ranges) {
+    range.used_length = 0;
+  }
+  first.used_length = leaf.length;
   const app: number[] = [];
   for (let i = 0; i < end; i++) {
     app.push(0xcc);
@@ -401,7 +433,11 @@ function createCommand(args: Args): number {
 
   // The cases run before anything is written, so a project that cannot pass its own
   // spec leaves no half-made directory behind.
-  if (suiteHasCases(tests)) {
+  const suite = suiteState(tests);
+  if (suite.kind === "invalid") {
+    return refuse("suite-invalid", suite.message);
+  }
+  if (suite.kind === "cases") {
     const ran = runCases(leaf, tests);
     if (ran.ok === false) {
       return refuse(ran.code, ran.message);
@@ -426,7 +462,7 @@ function createCommand(args: Args): number {
     }
     const key = writeKey(target);
     const project: Project = { dir: target, file: { schema: PROJECT_SCHEMA, target: TARGET, abi: LEAF_ABI, ranges }, intent, tests, app, key };
-    const published = publish(project, app, first.range_id);
+    const published = publish(project, app, first.range_id, null);
     if (published.ok === false) {
       return refuse(published.code, published.message);
     }
@@ -528,6 +564,30 @@ function editCommand(args: Args): number {
   if (range === null) {
     return refuse("range-unknown", "no range named " + rangeId);
   }
+
+  // The base is read once, before verification and guest execution, and it is the base
+  // the commit checks. The working image must be the accepted revision and its receipt
+  // must authenticate, so an edit never builds on a base the receipt rejects.
+  const base = currentDigest(project.dir);
+  if (base === null) {
+    return refuse("range-unknown", "this project has no published revision");
+  }
+  const accepted = loadRevision(project.dir, base);
+  if (accepted.ok === false) {
+    return refuse(accepted.code, accepted.message);
+  }
+  if (sameBytes(project.app, accepted.app) === false) {
+    return refuse("stale-base", "the working image is not revision " + base);
+  }
+  const authenticated = checkReceipt(
+    accepted.sealed,
+    { app: accepted.app, intent: project.intent, tests: project.tests },
+    project.key,
+  );
+  if (authenticated.ok === false) {
+    return refuse("receipt-untrusted", authenticated.message);
+  }
+
   const expected = hexBytes(expectedHex);
   const replacement = hexBytes(newHex);
   if (expected === null || replacement === null) {
@@ -576,7 +636,7 @@ function editCommand(args: Args): number {
     return EXIT_REJECTED;
   }
 
-  const published = publish(project, nextApp, range.range_id);
+  const published = publish(project, nextApp, range.range_id, base);
   if (published.ok === false) {
     return refuse(published.code, published.message);
   }
@@ -617,7 +677,11 @@ function testCommand(args: Args): number {
     return refuse("range-unknown", "this project has no ranges");
   }
   const range = chosen;
-  if (suiteHasCases(project.tests) === false) {
+  const suite = suiteState(project.tests);
+  if (suite.kind === "invalid") {
+    return refuse("suite-invalid", suite.message);
+  }
+  if (suite.kind === "empty") {
     emit(JSON.stringify({
       ok: true,
       code: "verified",

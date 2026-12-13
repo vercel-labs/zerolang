@@ -143,14 +143,30 @@ export function commitRevision(dir: string, input: CommitInput): CommitSuccess |
   }
 
   const snapshot = join(revisionsDir(dir), hexOf(appDigest));
+  const receiptText = JSON.stringify(input.sealed, null, 2) + "\n";
   try {
-    mkdirSync(snapshot, { recursive: true });
-    const buffer = Buffer.alloc(input.app.length);
-    for (let i = 0; i < input.app.length; i++) {
-      buffer[i] = input.app[i] as number;
+    if (existsSync(snapshot)) {
+      // A revision is immutable. Republishing the same image is fine only when the
+      // stored receipt is byte-identical; anything else would rewrite history.
+      const storedText = readFileSync(join(snapshot, "receipt.json"), "utf8");
+      const storedApp = readFileSync(join(snapshot, "app"));
+      const sameImage = digestBytes(Array.from(storedApp)) === appDigest;
+      if (sameImage === false || storedText !== receiptText) {
+        return {
+          ok: false,
+          code: "revision-exists",
+          message: `revision ${appDigest} is already stored with a different receipt`,
+        };
+      }
+    } else {
+      mkdirSync(snapshot, { recursive: true });
+      const buffer = Buffer.alloc(input.app.length);
+      for (let i = 0; i < input.app.length; i++) {
+        buffer[i] = input.app[i] as number;
+      }
+      writeFileSync(join(snapshot, "app"), buffer);
+      writeFileSync(join(snapshot, "receipt.json"), receiptText);
     }
-    writeFileSync(join(snapshot, "app"), buffer);
-    writeFileSync(join(snapshot, "receipt.json"), JSON.stringify(input.sealed, null, 2) + "\n");
   } catch (error) {
     return { ok: false, code: "store-unavailable", message: (error as Error).message };
   }
@@ -205,9 +221,34 @@ export function rollback(dir: string, digest: string, expectedBase: string | nul
   if (revision.ok === false) {
     return revision;
   }
+
+  // The project's working image moves with the pointer, or the two would disagree:
+  // observe would report one revision while test and edit used another.
+  const appPath = join(dir, "app");
+  let previousApp: Buffer | null = null;
+  try {
+    if (existsSync(appPath)) {
+      previousApp = readFileSync(appPath);
+    }
+    const buffer = Buffer.alloc(revision.app.length);
+    for (let i = 0; i < revision.app.length; i++) {
+      buffer[i] = revision.app[i] as number;
+    }
+    writeFileSync(appPath, buffer);
+  } catch (error) {
+    return { ok: false, code: "store-unavailable", message: (error as Error).message };
+  }
+
   try {
     writePointer(dir, digest);
   } catch (error) {
+    if (previousApp !== null) {
+      try {
+        writeFileSync(appPath, previousApp);
+      } catch {
+        // The pointer never moved, so the store still points at the prior revision.
+      }
+    }
     return { ok: false, code: "store-unavailable", message: (error as Error).message };
   }
   return { ok: true, digest, replaced: current };

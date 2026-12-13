@@ -16,6 +16,12 @@ export type RangeSpec = {
   range_id: string;
   file_offset: number;
   capacity: number;
+  /**
+   * The number of bytes the range actually holds. It is fixed when the project is
+   * created, because an edit replaces bytes in place. A byte with the value 0xCC is
+   * ordinary data: only this number says where the program ends.
+   */
+  used_length: number;
   allowed_edges: number[];
 };
 
@@ -97,7 +103,7 @@ export function parseRanges(texts: readonly string[]): RangeSpec[] | Problem {
       }
     }
     edges.sort((a, b) => a - b);
-    ranges.push({ range_id, file_offset, capacity, allowed_edges: edges });
+    ranges.push({ range_id, file_offset, capacity, used_length: capacity, allowed_edges: edges });
   }
   return ranges;
 }
@@ -115,6 +121,11 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
   }
   if (parsed.schema !== PROJECT_SCHEMA) {
     return { ok: false, code: "project-invalid", message: `unknown project schema ${parsed.schema}` };
+  }
+  for (const range of parsed.ranges) {
+    if (typeof range.used_length !== "number" || range.used_length < 0 || range.used_length > range.capacity) {
+      return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no usable length` };
+    }
   }
   let intent = "";
   let tests = "";
@@ -155,15 +166,11 @@ export function rangeBytes(app: readonly number[], range: RangeSpec): number[] {
   return out;
 }
 
-/** The used prefix of a range: its bytes up to the first trap padding byte. */
+/** The bytes a range holds, from its declared length. */
 export function usedBytes(app: readonly number[], range: RangeSpec): number[] {
   const out: number[] = [];
-  for (let i = range.file_offset; i < range.file_offset + range.capacity && i < app.length; i++) {
-    const byte = app[i] as number;
-    if (byte === 0xcc) {
-      break;
-    }
-    out.push(byte);
+  for (let i = range.file_offset; i < range.file_offset + range.used_length && i < app.length; i++) {
+    out.push(app[i] as number);
   }
   return out;
 }

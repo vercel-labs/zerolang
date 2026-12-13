@@ -304,6 +304,80 @@ test("edit refuses an image whose behavior stops matching the cases", () => {
   assert.equal(after.current, before, "a failing case publishes nothing");
 });
 
+
+test("create refuses a tests file that will not parse", () => {
+  const dir = fresh();
+  const broken = join(dir, "broken.json");
+  writeFileSync(broken, "{ not json ");
+  const created = runZerolang(["create", join(dir, "proj"), "--range", "leaf_sum:0:64", "--leaf", LEAF, "--tests-file", broken]);
+  assert.equal(created.status, 1);
+  assert.equal(json(created).code, "suite-invalid");
+  assert.equal(existsSync(join(dir, "proj", "project.json")), false);
+});
+
+test("test refuses a project whose tests file stops parsing", () => {
+  const dir = createProject();
+  writeFileSync(join(dir, "tests", "public.json"), "{ broken ");
+  const tested = runZerolang(["test", "--project", dir]);
+  assert.equal(tested.status, 1);
+  assert.equal(json(tested).code, "suite-invalid");
+});
+
+test("a leaf containing a 0xCC byte is not cut short", () => {
+  const dir = fresh();
+  const cases = writeCases(dir, [{ name: "trap-byte", stdin_hex: "", stdout: "204\n" }]);
+  // xor eax, eax; mov al, 0xcc; ret. 0xCC is data here, not padding.
+  const created = runZerolang(["create", dir, "--range", "leaf_trap:0:16", "--leaf", "31 c0 b0 cc c3", "--tests-file", cases]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const tested = runZerolang(["test", "--project", dir]);
+  assert.equal(tested.status, 0, tested.stdout);
+  const observed = json(runZerolang(["observe", "--project", dir]));
+  assert.equal(observed.used_length, 5);
+  assert.equal(String(observed.bytes_hex), "31 c0 b0 cc c3");
+});
+
+test("edit refuses a base whose receipt does not authenticate", () => {
+  const dir = createProject();
+  const current = String(json(runZerolang(["revisions", "--project", dir])).current);
+  const path = join(dir, "revisions", current.slice("sha256:".length), "receipt.json");
+  const stored = JSON.parse(readFileSync(path, "utf8")) as { receipt: { results: { public: unknown[] } } };
+  stored.receipt.results.public.push({ name: "invented", ok: true, detail: "" });
+  writeFileSync(path, JSON.stringify(stored, null, 2) + "\n");
+
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "leaf_sum", "--offset", "13", "--expected", "48 01 c8", "--new", "48 01 d0",
+  ]);
+  assert.equal(edited.status, 1);
+  assert.equal(json(edited).code, "receipt-untrusted");
+});
+
+test("rollback restores the working image with the pointer", () => {
+  const dir = createProject();
+  const first = String(json(runZerolang(["revisions", "--project", dir])).current);
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "leaf_sum", "--offset", "13", "--expected", "48 01 c8", "--new", "48 01 d0",
+  ]);
+  assert.equal(edited.status, 0);
+
+  const rolled = runZerolang(["rollback", "--project", dir, "--to", first]);
+  assert.equal(rolled.status, 0, rolled.stdout);
+
+  const observed = json(runZerolang(["observe", "--project", dir]));
+  assert.equal(String(observed.bytes_hex).replace(/ /g, ""), LEAF.replace(/ /g, ""));
+  const app = readFileSync(join(dir, "app"));
+  const leafAt = 4096;
+  const bytes: string[] = [];
+  for (let i = 0; i < 25; i++) {
+    bytes.push((app[leafAt + i] as number).toString(16).padStart(2, "0"));
+  }
+  assert.equal(bytes.join(""), LEAF.replace(/ /g, ""), "the working image follows the pointer");
+
+  const again = runZerolang([
+    "edit", "--project", dir, "--range", "leaf_sum", "--offset", "13", "--expected", "48 01 c8", "--new", "48 01 d1",
+  ]);
+  assert.equal(again.status, 0, "an edit after a rollback builds on the restored image");
+});
+
 test("--version and --help report the command surface", () => {
   const version = json(runZerolang(["--version", "--json"]));
   assert.equal(version.name, "zero");
