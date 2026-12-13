@@ -236,8 +236,9 @@ Rules, all mandatory:
 - The entire used region decodes with the built-in allowlist decoder **and** an
   independent external decoder (`llvm-objdump`, GNU `objdump -D -b binary
   -m i386:x86-64`, or an equivalent oracle).
-- Any disagreement between the two decoders on an instruction boundary, a length, or
-  an opcode class rejects the candidate. A missing oracle fails closed.
+- Any disagreement between the two decoders on an instruction boundary, a length, an
+  opcode class, or the registers an instruction names — including which byte half of a
+  register it names — rejects the candidate. A missing oracle fails closed.
 
 **Allowlist and control flow**
 
@@ -251,7 +252,7 @@ Rules, all mandatory:
   fallthrough into `0xCC`.
 - Control flow is proven over the graph, not over instruction order. Every instruction must be reachable from the entry, every branch must land on a decoded instruction start inside the leaf, the graph must be reducible once its back edges are removed, and each loop header may have exactly one back edge.
 - Instructions are interpreted abstractly with exact operand widths. An 8- or 16-bit increment or add wraps inside its own width, so it can never rank a loop; a `pop` with nothing pushed, or more saved registers than the red zone holds, is refused rather than ignored; a three-operand `imul` multiplies its source by its immediate; and a `test` narrower than the register it tests narrows nothing. A register holds one of: a pointer into the input buffer with an offset interval, an exact integer interval with optional bounds relative to the input length, an unmodified entry value of a callee-saved register, or an unknown 64-bit value. A 32-bit write zero-extends, an 8- or 16-bit write onto an unknown value becomes unknown, and a flag fact survives only while no instruction writes one of the registers it names.
-- Signature flags are facts, not guesses. `cmp` and `test` record their exact operands and width; `inc`, `dec`, `and`, `or`, and `xor` record only the zero flag; every other flag writer clears the fact. A branch narrows the state using the fact it actually reads, and narrows nothing when the fact is missing, when the width does not fit, or when the comparison is signed over values that could be negative.
+- Signature flags are facts, not guesses. `cmp` and `test` record their exact operands and width; `inc`, `dec`, `and`, `or`, and `xor` record only the zero flag; every other flag writer clears the fact. A fact also records the byte half it was read at, because `al` and `ah` are different storage: a comparison of one half never stands in for a comparison of the other, at a branch or at the join of two paths. A branch narrows the state using the fact it actually reads, and narrows nothing when the fact is missing, when the width does not fit, or when the comparison is signed over values that could be negative.
 - Every loop must satisfy all five conditions, or the leaf is refused as `non-monotone-back-edge`:
   1. exactly one register in the loop body is written exactly once, and it is not `rsp`, `rdi`, or `rsi`;
   2. that write dominates the back edge;
