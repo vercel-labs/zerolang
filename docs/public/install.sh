@@ -4,7 +4,7 @@
 #
 #   curl -fsSL https://zerolang.ai/install.sh | sh
 #
-# ZEROLANG_REF      git ref to build (default: next)
+# ZEROLANG_REF      git ref to build (default: main)
 # ZEROLANG_VERSION  tagged version to build instead, such as 0.10.0 (uses tag v0.10.0)
 # ZEROLANG_PREFIX   install directory (default: $HOME/.zerolang)
 #
@@ -13,7 +13,7 @@
 set -eu
 
 repo="vercel-labs/zerolang"
-ref="${ZEROLANG_REF:-next}"
+ref="${ZEROLANG_REF:-main}"
 prefix="${ZEROLANG_PREFIX:-${HOME:-}/.zerolang}"
 
 if [ -n "${ZEROLANG_VERSION:-}" ]; then
