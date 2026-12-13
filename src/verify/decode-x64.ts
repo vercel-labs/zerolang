@@ -162,6 +162,17 @@ function readableInsn(
   if (extras.srcReg !== undefined) insn.srcReg = extras.srcReg;
   if (extras.readsRegs !== undefined) insn.readsRegs = extras.readsRegs;
   if (extras.writesRegs !== undefined) insn.writesRegs = extras.writesRegs;
+  // Every write is canonicalized to its 64-bit register before any prohibition or
+  // liveness check sees it. A narrow write to esp or sp is still a write to rsp, and a
+  // write to ah is still a write to rax, whatever register name the decoder derived.
+  const canonicalWrites: string[] = [];
+  for (const written of insn.writesRegs) {
+    const canonical = normalizeReg(written);
+    if (canonicalWrites.indexOf(canonical) < 0) {
+      canonicalWrites.push(canonical);
+    }
+  }
+  insn.writesRegs = canonicalWrites;
   if (extras.branchTarget !== undefined) insn.branchTarget = extras.branchTarget;
   if (extras.branchKind !== undefined) insn.branchKind = extras.branchKind;
   if (extras.memAccess !== undefined) insn.memAccess = extras.memAccess;

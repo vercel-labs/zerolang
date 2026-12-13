@@ -188,6 +188,17 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "an imul of memory by a small immediate", hex: "48 83 fe 04 72 09 31 c0 6b 07 01 0f b6 04 07 c3", code: "illegal-memory-access", offset: 11 },
   { name: "an imul of memory by a large immediate", hex: "48 83 fe 04 72 0c 31 c0 69 07 01 00 00 00 0f b6 04 07 c3", code: "illegal-memory-access", offset: 14 },
   { name: "an imul of the leaf's own stack scratch", hex: "48 85 f6 74 13 c7 44 24 f8 00 00 10 00 31 c0 6b 44 24 f8 01 0f b6 04 07 c3", code: "illegal-memory-access", offset: 20 },
+  // Security review: every write is canonicalized before prohibition, so a narrow
+  // write to esp or sp is a write to rsp. The two imul leaves were accepted at 13a59de8.
+  { name: "an imul that writes esp through a small immediate", hex: "6b e4 01 c3", code: "stack-imbalance", offset: 0 },
+  { name: "an imul that writes esp through a large immediate", hex: "69 e4 01 00 00 00 c3", code: "stack-imbalance", offset: 0 },
+  { name: "an imul that writes sp through a small immediate", hex: "66 6b e4 01 c3", code: "stack-imbalance", offset: 0 },
+  { name: "a lea that writes esp", hex: "8d 24 24 c3", code: "stack-imbalance", offset: 0 },
+  { name: "a lea that writes sp", hex: "66 8d 24 24 c3", code: "stack-imbalance", offset: 0 },
+  { name: "a lea that moves esp", hex: "31 c0 8d 64 24 08 c3", code: "stack-imbalance", offset: 2 },
+  { name: "a mov that writes sp", hex: "31 c0 66 8b e4 c3", code: "stack-imbalance", offset: 2 },
+  { name: "a mov that writes esp", hex: "89 e4 c3", code: "stack-imbalance", offset: 0 },
+  { name: "a lea that writes rsp directly", hex: "48 8d 24 24 c3", code: "stack-imbalance", offset: 0 },
 ];
 
 for (const fixture of NEGATIVE) {
