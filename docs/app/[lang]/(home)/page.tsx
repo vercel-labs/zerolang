@@ -58,7 +58,6 @@ const leafSum = [
   ["0016", "72 f1", "jb 0009"],
   ["0018", "c3", "ret"],
 ] as const;
-const leafBytes = leafSum.flatMap(([, bytes]) => bytes.split(" "));
 
 // What `zerolang-eval verify-leaf` reported for that leaf, field by field.
 const verdict = [
@@ -68,13 +67,6 @@ const verdict = [
   ["loops", "1"],
   ["branches", "2"],
   ["second decoder", "objdump, 10 of 10 agree"],
-] as const;
-
-// What has been measured, as the hero states it: each is a count or a measurement.
-const measured = [
-  "No compiler or assembler",
-  "Every edit verified in about 5 ms",
-  "0 hidden wrong answers",
 ] as const;
 
 // Why the program is hex and not assembly or C, each measured or fixed by the contract.
@@ -253,27 +245,20 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
     <div
       className={`mx-auto mt-(--fd-nav-height) w-full max-w-[1440px] px-6 ${GeistSerif.variable}`}
     >
-      <section className="relative flex min-h-[calc(100svh_-_4rem)] flex-col justify-center py-16 lg:flex-row lg:items-center lg:justify-between">
-        {/* The whole program: the 25 bytes of the leaf, five to a row. */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none mx-auto flex aspect-square w-full max-w-[420px] items-center justify-center bg-[radial-gradient(closest-side,var(--color-gray-alpha-400),transparent)] max-lg:order-2 max-lg:mt-10 lg:absolute lg:top-1/2 lg:left-[54%] lg:w-[640px] lg:max-w-none lg:-translate-x-1/2 lg:-translate-y-1/2"
-        >
-          <pre className="font-mono text-[22px] text-gray-1000 leading-[2.1] tracking-[0.12em] sm:text-[26px]">
-            {Array.from({ length: 5 }, (_, row) =>
-              leafBytes.slice(row * 5, row * 5 + 5).join(" ")
-            ).join("\n")}
-          </pre>
-        </div>
-        <div className="relative">
+      <section className={`pt-20 pb-24 sm:pt-32 ${lit}`}>
+        <div className="mx-auto flex max-w-[920px] flex-col items-center text-center">
           <h1
-            className={`text-[44px]! leading-none! tracking-[-0.035em]! sm:text-[64px]! ${serif}`}
+            className={`text-balance text-[44px]! leading-none! tracking-[-0.035em]! sm:text-[64px]! ${serif}`}
           >
-            Programs written
-            <br />
-            as hex machine code
+            A development system for programs written directly as hex machine
+            code
           </h1>
-          <div className="mt-8 flex flex-wrap items-center gap-3">
+          <p className="mt-6 max-w-[720px] text-pretty text-gray-900 text-xl leading-8">
+            An agent writes the bytes that run, with no compiler or assembler.
+            A verifier checks every edit in about 5&nbsp;ms, with 0 hidden
+            wrong answers in the latest runs.
+          </p>
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <Link
               className={`${pill} border-transparent! bg-gray-1000 text-background-100 hover:bg-gray-900!`}
               href={path("/docs")}
@@ -286,24 +271,7 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
             </a>
           </div>
         </div>
-        <ul className="relative space-y-2 font-medium text-base max-lg:order-3 max-lg:mt-10 lg:w-[320px]">
-          {measured.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="py-24 sm:py-32">
-        <Head
-          href={path("/docs#the-premise")}
-          lead="Source code exists so that people can read programs."
-          link="Read the premise"
-          title="Why write machine code directly"
-        >
-          zerolang assumes an agent reads and writes all of a program&apos;s
-          code, so the agent edits the executable and people read the intent.
-        </Head>
-        <div className="mt-12 grid items-stretch gap-5 sm:mt-16 lg:grid-cols-2">
+        <div className="mx-auto mt-16 grid max-w-[1120px] items-stretch gap-5 sm:mt-20 lg:grid-cols-2">
           <Window note="Read by people" title="intent.md">
             <pre className="overflow-x-auto p-5 font-mono text-[13px] text-gray-1000 leading-6">
               {intent}
@@ -313,24 +281,23 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
             <Hex className="p-5 leading-6!" lines={leafSum} />
           </Window>
         </div>
-        <p className="mt-3 max-w-[760px] text-pretty text-gray-900 text-sm">
-          Two problems stand between this and practical use, and the project
-          works on both: nobody reviews machine code line by line, so a
-          verifier has to, and programs larger than one 128-byte leaf
-          don&apos;t run yet.
+        <p className="mx-auto mt-3 max-w-[1120px] text-gray-900 text-sm">
+          A whole program: its intent, and the 25 bytes that sum the bytes of
+          their input. The verifier reads only the hex. The offsets and
+          comments are for the author.
         </p>
       </section>
 
-      <section className={`py-24 sm:py-32 ${lit}`}>
+      <section className="py-24 sm:py-32">
         <Head
           href={path("/docs/program-format#app")}
-          lead="Nothing sits between the agent and the bytes."
+          lead="Source code exists so that people can read programs."
           link="Read the program format"
-          title="Why hex and not assembly"
+          title="Why write machine code directly"
         >
-          Assembly is a format made for people, and it still needs an
-          assembler and a linker. The project tests whether agents need
-          either.
+          zerolang assumes an agent reads and writes all of a program&apos;s
+          code, so nothing sits between the agent and the bytes, and people
+          read the intent.
         </Head>
         <ul className="mt-12 grid gap-5 sm:mt-16 md:grid-cols-2 xl:grid-cols-4">
           {removed.map(([name, about]) => (
@@ -345,9 +312,15 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
             </li>
           ))}
         </ul>
+        <p className="mt-5 max-w-[760px] text-pretty text-gray-900 text-sm">
+          Two problems stand between this and practical use, and the project
+          works on both: nobody reviews machine code line by line, so a
+          verifier has to, and programs larger than one 128-byte leaf
+          don&apos;t run yet.
+        </p>
       </section>
 
-      <section className="py-24 sm:py-32">
+      <section className={`py-24 sm:py-32 ${lit}`}>
         <Head
           href={path("/docs/program-format#what-verification-checks")}
           lead="The verifier refuses what it can't prove."
@@ -396,7 +369,7 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
         </p>
       </section>
 
-      <section className={`py-24 sm:py-32 ${lit}`}>
+      <section className="py-24 sm:py-32">
         <Head
           href={path("/docs/measurements")}
           lead="Hex is slower to write than C today, on all four models measured."
@@ -447,7 +420,7 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
         </div>
       </section>
 
-      <section className="py-24 sm:py-32">
+      <section className={`py-24 sm:py-32 ${lit}`}>
         <Head
           href={path("/docs/cli")}
           lead="Three commands, each for one leaf."
