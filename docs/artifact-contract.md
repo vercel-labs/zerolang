@@ -257,9 +257,11 @@ Rules, all mandatory:
   pointer regions, read/write access, alignment, span bounds (`contract-precondition-failed`),
   and `disjoint_pairs` (`aliasing-unproven`) must hold in the caller's abstract state, and
   after return every register in `clobbers` becomes unknown while `preserves` survive intact
-  and `returns` are bound to their postcondition intervals. Inside a loop body, `os_blocking`
-  callees are rejected and a callee's `clobbers` and `returns` count as writes when certifying
-  the loop's induction register.
+  and `returns` are bound to their postcondition intervals. A `ptr` return names a region,
+  not an offset: the caller sees an unknown offset anywhere inside that region and only the
+  `span_bytes` the contract guarantees readable at it, so no caller-side guard can extend a
+  read past that span. Inside a loop body, `os_blocking` callees are rejected and a callee's
+  `clobbers` and `returns` count as writes when certifying the loop's induction register.
 - Control flow is proven over the graph, not over instruction order. Every instruction must be reachable from the entry, every branch must land on a decoded instruction start inside the leaf, the graph must be reducible once its back edges are removed, and each loop header may have exactly one back edge.
 - Instructions are interpreted abstractly with exact operand widths. An 8- or 16-bit increment or add wraps inside its own width, so it can never rank a loop; a `pop` with nothing pushed, or more saved registers than the red zone holds, is refused rather than ignored; a three-operand `imul` multiplies its source by its immediate; and a `test` narrower than the register it tests narrows nothing. A register holds one of: a pointer into the input buffer with an offset interval, an exact integer interval with optional bounds relative to the input length, an unmodified entry value of a callee-saved register, or an unknown 64-bit value. A 32-bit write zero-extends, an 8- or 16-bit write onto an unknown value becomes unknown, and a flag fact survives only while no instruction writes one of the registers it names.
 - Signature flags are facts, not guesses. `cmp` and `test` record their exact operands and width; `inc`, `dec`, `and`, `or`, and `xor` record only the zero flag; every other flag writer clears the fact. A branch narrows the state using the fact it actually reads, and narrows nothing when the fact is missing, when the width does not fit, or when the comparison is signed over values that could be negative.

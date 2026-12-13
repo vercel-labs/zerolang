@@ -662,8 +662,19 @@ export function applyCallContract(
         next.regs[idx] = topVal();
       }
     } else if (ret.kind === "ptr") {
-      if (ret.region === "buf" && !ret.nullable) {
-        next.regs[idx] = ptrVal(0, 0, null);
+      // A pointer return names a region, not an offset: the callee may hand back an
+      // interior pointer, so the offset stays unknown anywhere inside the region and
+      // only the bytes the contract's span guarantees are known readable at it.
+      const span = evalSpan(ret.span_bytes, state);
+      if (
+        ret.region === "buf" &&
+        !ret.nullable &&
+        span !== null &&
+        span.lo >= 0 &&
+        span.lo <= profile.maxInputBytes
+      ) {
+        const maxOffMinusLen = span.lo > 0 ? -span.lo : null;
+        next.regs[idx] = ptrVal(0, profile.maxInputBytes - span.lo, maxOffMinusLen);
       } else {
         next.regs[idx] = topVal();
       }

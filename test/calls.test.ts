@@ -445,6 +445,67 @@ test("enforces disjoint_pairs (accepts proven disjoint, rejects overlapping)", (
   assert.equal(bad.report.code, "aliasing-unproven");
 });
 
+/** Returns a pointer into `buf` whose offset is the callee's choice, 1 byte proven. */
+function interiorPtrContract(): Record<string, unknown> {
+  return fnv1aContract({
+    id: "core/find_byte",
+    abi: {
+      params: [
+        {
+          reg: "rdi",
+          name: "buf",
+          kind: "ptr",
+          access: "read",
+          regions: ["buf"],
+          span_bytes: { op: "param", reg: "rsi" },
+          align: 1,
+          nullable: false,
+        },
+        { reg: "rsi", name: "len", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      ],
+      returns: [
+        {
+          reg: "rax",
+          name: "hit",
+          kind: "ptr",
+          region: "buf",
+          span_bytes: { op: "const", value: 1 },
+          nullable: false,
+        },
+      ],
+      clobbers: ["rax", "rcx", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15", "rdx", "rdi", "rsi", "r8", "r9", "r10", "r11"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+    termination: { kind: "straight_line", max_iterations: null },
+  });
+}
+
+test("pointer return is an unknown offset inside the region, readable only for its span", () => {
+  const table = {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [{ range_id: "cat_find", entry_va: 0x1100, contract: interiorPtrContract() }],
+  };
+
+  // cmp rsi, 8 (4B); jb ret (2B -> 0x0f); call +0xf5 (5B, next=0x0b -> 0x1100);
+  // movzx eax, byte [rax+7] (4B); ret
+  // The callee's pointer may sit anywhere in buf, so the guard on the input length says
+  // nothing about the byte 7 past it: the contract only proves 1 byte readable there.
+  const pastSpan = "48 83 fe 08 72 09 e8 f5 00 00 00 0f b6 40 07 c3";
+  const bad = verifyWithCalls(pastSpan, table);
+  assert.equal(bad.status, 1);
+  assert.equal(bad.report.code, "illegal-memory-access");
+
+  // call +0xfb (5B, next=0x05 -> 0x1100); movzx eax, byte [rax] (3B); ret
+  // A read inside the guaranteed span is still accepted.
+  const inSpan = "e8 fb 00 00 00 0f b6 00 c3";
+  const ok = verifyWithCalls(inSpan, table);
+  assert.equal(ok.status, 0, ok.report.message);
+  assert.equal(ok.report.facts?.calls, 1);
+});
+
 test("clobbered pointer register cannot be dereferenced after call", () => {
   const clobberRdi = fnv1aContract();
   (clobberRdi["abi"] as Record<string, unknown>)["clobbers"] = ["rax", "rcx", "rdi", "r8", "r9", "flags"];
