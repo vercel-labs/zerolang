@@ -57,8 +57,8 @@ importers:
         specifier: 16.2.2
         version: 16.2.2(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(next@16.3.3(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.5)
       geist:
-        specifier: 1.7.1
-        version: 1.7.1(next@16.3.3(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
+        specifier: 1.10.0
+        version: 1.10.0(next@16.3.3(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
       jotai:
         specifier: ^2.15.2
         version: 2.20.3(@types/react@19.3.3)(react@19.3.1)
@@ -2364,6 +2364,14 @@ packages:
       next:
         optional: true
       tailwindcss:
+        optional: true
+
+  geist@1.10.0:
+    resolution: {integrity: sha512-se//HRh8eqvCv5jtWppNgmtAegg9tDHEfLJJcd7uJTDD0PLNwD3HcLQISGXzksmKGEEqSOK2mAxU3foHLI1fjQ==}
+    peerDependencies:
+      next: '>=13.2.0'
+    peerDependenciesMeta:
+      next:
         optional: true
 
   geist@1.7.1:
@@ -5698,6 +5706,10 @@ snapshots:
       - react-router
       - supports-color
       - waku
+
+  geist@1.10.0(next@16.3.3(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)):
+    optionalDependencies:
+      next: 16.3.3(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 
   geist@1.7.1(next@16.3.3(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)):
     dependencies:

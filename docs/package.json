@@ -28,7 +28,7 @@
     "fumadocs-core": "16.2.2",
     "fumadocs-mdx": "14.0.4",
     "fumadocs-ui": "16.2.2",
-    "geist": "1.7.1",
+    "geist": "1.10.0",
     "jotai": "^2.15.2",
     "nanoid": "^5.1.6",
     "next": "16.3.3",

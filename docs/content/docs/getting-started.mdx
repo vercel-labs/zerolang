@@ -1,172 +1,166 @@
 ---
 title: Getting started
-description: Build zero, create a zerolang project, and follow the edit cycle the contract defines
-summary: Create a project directory, freeze what the program must do, then change bytes.
+description: Build zero, verify a leaf, run it, trace it, then create a project and change it
+summary: Verify a leaf, run it in an isolated guest, trace it, then create a project and change its bytes.
 related:
   - /docs/install
   - /docs/program-format
   - /docs/examples
 ---
 
-Create a project directory, freeze what the program must do, then change bytes. This page walks
-through one leaf that sums the bytes on stdin.
+This page takes one leaf, a function that sums the bytes on stdin, through the three commands that
+run today: verify it, run it, and trace it. It then walks through the project cycle the contract
+defines around those steps.
 
-<Callout title="What this tree includes">
-  This tree contains the artifact contract and the evaluator's version and help commands. `observe`,
-  `edit`, and the isolated guest runner are specified in the contract and are not implemented here.
-  Steps 5 to 7 describe the cycle the contract defines; the parts you can run today are steps 1 to 4.
+<Callout title="What runs today">
+  All ten steps run in this tree. `run-leaf` and `trace-leaf` need Linux on `x86_64`, and the project
+  commands need `dist/guest-exec` beside the binary because they run the public cases in the guest.
 </Callout>
 
-## 1. Build zero
+## 1. Build the evaluator
 
 ```sh
 git clone https://github.com/vercel-labs/zerolang
 cd zerolang
 pnpm install
 pnpm run build
-install -m 0755 dist/zero ~/.local/bin/zero
-zero --version --json
+./dist/zero --version --json
 ```
 
 The last command prints the version report shown in [Build from source](/docs/install). If it prints
-`{"name":"zero","version":"0.10.0",...}`, the build is complete and `zero` is on your `PATH`.
+`{"name":"zero","version":"0.10.0",...}`, the build is complete. `pnpm run build` also
+builds `dist/guest-exec`, the helper that runs a leaf in its guest.
 
-## 2. Create the project
+## 2. Verify a leaf
+
+Save the leaf as `leaf_sum.hex`. Each line is one instruction: its offset, its bytes, and a comment
+after `;` that the verifier ignores.
+
+```text title="leaf_sum.hex"
+0000: 31 c0          ; xor eax, eax
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 11          ; jz 0018
+0007: 31 d2          ; xor edx, edx
+0009: 0f b6 0c 17    ; movzx ecx, byte [rdi+rdx]
+000d: 48 01 c8       ; add rax, rcx
+0010: 48 ff c2       ; inc rdx
+0013: 48 39 f2       ; cmp rdx, rsi
+0016: 72 f1          ; jb 0009
+0018: c3             ; ret
+```
 
 ```sh
-mkdir sum-bytes
-cd sum-bytes
-mkdir tests
+./dist/zero verify-leaf --file leaf_sum.hex
 ```
 
-A project holds four artifacts: `app`, `intent.md`, `tests/public.json`, and `receipt.json`. The
-evaluator writes `app` and `receipt.json` when it accepts an image; you write the other two. An empty directory is a valid
-starting point because the first verified edit against a blank pinned profile creates the program.
+The report starts with `"ok": true` and `"code": "verified"`, and the exit status is 0. Its `facts`
+say what was proved: 10 instructions, 1 loop, 2 branches, and no stack use. Its `oracle` says that
+`objdump` agreed on all 10 instructions. The [CLI reference](/docs/cli#verify-leaf) shows the whole
+report.
 
-## 3. Write the intent
+Now break it. Change `72 f1` to `eb f1`, which makes the loop's back edge unconditional, and verify
+again. The verifier refuses the leaf and exits with status 1, because the loop no longer has a
+checked bound.
 
-`intent.md` is plain prose. It states the behavior precisely enough to decide edge cases, lists
-non-goals and resource budgets, and records a ruling wherever the intent was ambiguous. The intent
-is frozen before bytes change, and it decides whether an edit was correct.
+## 3. Run it
 
-```markdown title="intent.md"
-# leaf_sum
+`run-leaf` verifies the bytes, then runs them in an isolated guest with limits enforced from outside.
+It takes the leaf as hex pairs with no spaces, or as a file of raw bytes.
 
-App prints, in decimal on one line, the sum of the bytes read from stdin.
-
-## Behavior
-
-- Read up to 4096 bytes from stdin.
-- Treat each byte as an unsigned value from 0 to 255.
-- Accumulate the values without 8-bit wraparound.
-- Print the total in decimal, followed by a newline.
-- Exit with status 0.
-
-## Non-goals
-
-- No files, no network, no environment variables.
-- No input longer than 4096 bytes.
-- No negative or signed results.
-
-## Limits
-
-- Wall clock: 2000 ms per case.
-- Resident memory: 16 MiB per case.
-
-## Rulings
-
-- Empty input prints 0, not an error.
-- A 0x00 byte contributes 0 and is still counted in the length.
+```sh
+$ ./dist/zero run-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 616263
+{"ok":true,"outcome":"returned","result":"0x126","resultDec":"294", ...}
 ```
 
-## 4. Freeze the public cases
+The input `616263` is `abc`, and 97 + 98 + 99 is 294. With no input the leaf returns 0.
 
-`tests/public.json` holds literal bytes only. Each case gives the input as hex, the exact expected
-stdout bytes, the exit status, and the limits. It contains no expressions, no scripts, and no test
-framework. Expected values that need computation belong in the evaluator's own oracle, not in the
-project.
+## 4. Trace it
 
-```json title="tests/public.json"
+`trace-leaf` is the same run with the registers before every instruction. Use it to see why a leaf
+returned what it did.
+
+```sh
+./dist/zero trace-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 6162
+```
+
+For the input `ab` the report has `"steps": 15` and `"resultDec": "195"`. Its `trace` lists each
+step's offset and registers, so you can follow `rax` from `0x0` to `0x61` to `0xc3` as the loop adds
+each byte.
+
+## 5. Create the project
+
+```sh
+zero create sum-bytes --range leaf_sum:4096:64 --leaf "$(sed 's/;.*//; s/^[0-9a-f]*: *//' leaf_sum.hex | tr -d ' \n')"
+```
+
+`create` writes `intent.md`, `tests/public.json`, `project.json`, the `app` image, and an evaluator
+key, then verifies the leaf and publishes the first revision. The range names the byte offset and
+capacity the leaf occupies, and an edit can never move or grow it.
+
+## 6. Write the intent
+
+`intent.md` records the behavior, the non-goals, the limits, and the ruling made wherever the intent
+was ambiguous. It is yours to write, and it is frozen before bytes change: the receipt binds its
+digest, so changing it after the fact invalidates the receipt and the next edit is refused.
+
+## 7. Freeze the public cases
+
+`tests/public.json` holds literal cases: the input bytes as hex, the expected result, and the
+limits. There are no expressions and no test framework.
+
+```json
 {
   "cases": [
-    {
-      "name": "empty",
-      "stdin_hex": "",
-      "stdout": "0\n",
-      "exit": 0,
-      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
-    },
-    {
-      "name": "abc",
-      "stdin_hex": "616263",
-      "stdout": "294\n",
-      "exit": 0,
-      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
-    },
-    {
-      "name": "zerolang-line",
-      "stdin_hex": "7a65726f6c616e670a",
-      "stdout": "876\n",
-      "exit": 0,
-      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
-    },
-    {
-      "name": "high-bytes",
-      "stdin_hex": "80ff",
-      "stdout": "383\n",
-      "exit": 0,
-      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
-    },
-    {
-      "name": "zero-byte",
-      "stdin_hex": "00",
-      "stdout": "0\n",
-      "exit": 0,
-      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
-    },
-    {
-      "name": "ff-ff",
-      "stdin_hex": "ffff",
-      "stdout": "510\n",
-      "exit": 0,
-      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
-    }
+    { "name": "empty", "stdin_hex": "", "stdout": "0\n", "exit": 0 },
+    { "name": "abc", "stdin_hex": "616263", "stdout": "294\n", "exit": 0 }
   ]
 }
 ```
 
-These cases are examples, not proof. The evaluator holds separate hidden vectors, and a disagreement
-between a public case and a hidden vector fails the program.
+`stdout` names the number the leaf returns, as the envelope would print it. `zero test` runs every
+case in the isolated guest and compares the leaf's return with that number.
 
-## 5. Read the current range
+```sh
+zero test --project sum-bytes
+```
 
-`observe` is read-only. Ask for a range and a byte budget, and it returns the range bytes, its
-digest, capacity and used length, decoded instruction boundaries with a byte-offset ruler, incoming
-and outgoing register facts, the allowed branch targets inside and outside the range, and the
-authenticated `receipt.json` of the current revision. If the last edit was refused, it also returns
-the first failing witness with expected and actual output.
+The cases also run before every publication, so a revision is never stored with a failing case, and
+its receipt records the cases that passed.
 
-Read the whole range before editing it. The capacity tells you how many bytes are available; the
-used length and the trap padding tell you what the range currently contains; the allowed edges tell
-you where an edit may send control flow.
+## 8. Read the current range
 
-## 6. Make the edit
+```sh
+zero observe --project sum-bytes --range leaf_sum
+```
 
-Send one edit with the current base digest, the range id, the offset inside the range, the old bytes
-you expect at that offset, and the new bytes. The new bytes replace the old ones in place and must
-have the same length. The contract requires the evaluator to verify the whole image and to publish a
-new revision only if every static and behavioral check passes. A stale base, a mismatch in the old bytes, or a range that
-would exceed its capacity is refused with a failure code, and the project is left unchanged.
+`observe` is read-only. It returns the range bytes in hex, its capacity, its used length, its
+digest, and the authenticated receipt digest of the current revision. The capacity is how many
+bytes the range has; the used length is what it currently holds.
 
-The first edit against a blank profile creates the program: it supplies the initial bytes for each
-range. The bytes for the leaf on the [examples page](/docs/examples) are a complete starting point.
+## 9. Make the edit
 
-## 7. Read the receipt
+```sh
+zero edit --project sum-bytes --range leaf_sum --offset 13 --expected "48 01 c8" --new "48 01 d0"
+```
 
-Only the evaluator may write `receipt.json`. It binds the accepted image digest to the intent
-digest, the tests digest, the prior revision, the verifier and policy it applied, the target, the
-leaf ABI, the per-case results, one record per range, and the envelope digest. A receipt supplied by
-an author grants nothing: the evaluator re-derives it and rejects a forged or stale one.
+The edit names the current base, the range, the offset inside it, the bytes you expect there, and the
+replacement, which must be the same length. The image is verified and the cases run before anything
+is published; a stale base, a mismatch in the expected bytes, an overrun, or a leaf that stops
+verifying is refused and the project is left unchanged. Every earlier revision stays in
+`revisions/`.
 
-Keep the receipt with the project. It is the record of what was verified, and the next edit is bound
-to the revision digest it names.
+## 10. Read the receipt
+
+```sh
+zero receipt --project sum-bytes
+zero rollback --project sum-bytes --to <digest>
+```
+
+Only the evaluator writes `receipt.json`. It binds the accepted image digest to the intent digest,
+the tests digest, the prior revision, the verifier and policy it applied, the target, the leaf ABI,
+the per-case results, one record per range, and the envelope digest. A receipt supplied by an author
+grants nothing: the evaluator re-derives every digest, checks its authentication, and refuses a
+forged, edited, or stale one.
+
+`rollback` points the project at an earlier revision and restores its image, so what you read and
+what you run stay the same revision.
