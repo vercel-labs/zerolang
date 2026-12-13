@@ -39,6 +39,10 @@ const LOAD_AT_LEN: string = "0fb60437c3";
 const LOAD_LAST: string = "0fb64437ffc3";
 /** `int3`. Traps at offset 0. */
 const TRAP: string = "cc";
+/** `int $3` ; `mov eax, 42` ; `ret`. A two-byte trap, so RIP-1 is not the trap byte. */
+const INT3_LONG: string = "cd03b82a000000c3";
+/** `icebp` ; `mov eax, 42` ; `ret`. Also a SIGTRAP, from a one-byte opcode. */
+const ICEBP: string = "f1b82a000000c3";
 /** `jmp $`. Runs until something outside stops it. */
 const SPIN: string = "ebfe";
 /** `mov eax, 39`, then `syscall`. getpid, which the filter does not allow. */
@@ -213,6 +217,26 @@ test("every run reports its isolation", () => {
   assert.equal(result.isolation.seccomp, true);
   assert.equal(result.isolation.namespaces, true, "the runner requires namespaces, so they are on");
   assert.equal(result.isolation.required, true, "and it says that they were required");
+  /* Two independent ways to keep host files away: an empty root, and a Landlock ruleset
+   * that allows no file access at all. A host denies the first when it denies every
+   * capability inside a user namespace (Ubuntu 24.04 does), and lacks the second on a
+   * kernel built without it; at least one of them has to hold. */
+  assert.equal(typeof result.isolation.root, "boolean");
+  assert.equal(typeof result.isolation.fs, "boolean");
+  assert.equal(result.isolation.root || result.isolation.fs, true, "no host path is reachable");
+});
+
+test("a trap the guest raises is a trap, whatever its encoding", () => {
+  /* A trap is not a step and not a return: for a two-byte or one-byte trap the byte at
+   * RIP-1 does not name it, and it must still be reported rather than swallowed. */
+  const long = run(INT3_LONG, new Uint8Array(0));
+  assert.equal(long.outcome, "trap");
+  assert.equal(long.signalName, "SIGTRAP");
+  assert.equal(long.fault?.offset, null, "the instruction start is not known from RIP alone");
+  assert.notEqual(long.result, "0x2a", "the guest never got to move 42 into rax");
+  const icebp = run(ICEBP, new Uint8Array(0));
+  assert.equal(icebp.outcome, "trap");
+  assert.equal(icebp.signalName, "SIGTRAP");
 });
 
 /* ---- the verdict belongs to the helper ------------------------------- */
@@ -234,6 +258,25 @@ test("a guest that writes fd 3 cannot forge a fault", () => {
   assert.equal(result.fault, null, "there is no verdict pipe for it to write to");
   assert.equal(result.signal, null);
   assert.equal(result.resultDec, "0");
+});
+
+test("a run whose empty root cannot be entered still reports what happened", () => {
+  /* A host that denies every capability inside its namespaces cannot chroot. The run has
+   * to continue under the file system ruleset and say that the root did not happen. */
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-noroot-"));
+  const codePath: string = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes(RET_42));
+  const direct = spawnSync(guestBinaryPath(), ["--code", codePath, "--root", join(dir, "missing")], {
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  rmSync(dir, { recursive: true, force: true });
+  const reply = parseGuestRun(direct.stdout ?? "");
+  assert.notEqual(reply, null, direct.stdout);
+  assert.equal(reply?.outcome, "returned", "the run happened anyway");
+  assert.equal(reply?.resultDec, "42");
+  assert.equal(reply?.isolation.root, false, "and the reply says the root was not entered");
+  assert.equal(reply?.isolation.required, true);
 });
 
 test("the host asks the helper for namespaces unless a caller opts out", () => {

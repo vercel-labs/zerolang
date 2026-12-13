@@ -271,9 +271,14 @@ Rules, all mandatory:
 Statically accepted bytes are still treated as hostile.
 
 - Each candidate runs in a disposable isolated guest on Linux: its own unprivileged user,
-  mount, net, ipc, uts, and pid namespaces, entered with `chroot` into a directory created
-  empty for the run, so it is PID 1 with no host path, no network interface, and no
+  mount, net, ipc, uts, and pid namespaces, so it is PID 1 with no network interface and no
   credentials.
+- No host path is reachable, by two independent means. The guest enters a directory created
+  empty for the run when the host allows `chroot`, and it runs under a Landlock ruleset that
+  allows no file system access at all, which needs no capability. A reply records both:
+  `isolation.root` and `isolation.fs`, at least one of which is true. Ubuntu 24.04 and later
+  deny every capability inside an unprivileged namespace, so `chroot` fails there and the
+  ruleset is what holds.
 - A host that cannot create those namespaces is a refusal, not a weaker run. Only an
   explicit lab opt-out (`--allow-no-namespaces`) runs without them, and every reply records
   whether namespaces were used (`isolation.namespaces`) and whether they were required

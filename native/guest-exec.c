@@ -9,8 +9,10 @@
  *   - a fresh user, mount, net, ipc, uts, and pid namespace, so it is PID 1 of its own
  *     pid namespace; a host that cannot provide namespaces is a setup error unless the
  *     caller passes --allow-no-namespaces;
- *   - a root directory that the helper created empty for this run, entered with chroot,
- *     so no host path is reachable;
+ *   - a directory the helper created empty for this run, entered with chroot when the
+ *     host allows it (a userns under Ubuntu's AppArmor profile does not: it denies every
+ *     capability inside the namespace), and a Landlock ruleset that denies every file
+ *     system access either way, so no host path is reachable;
  *   - the leaf mapped PROT_READ|PROT_EXEC between PROT_NONE guard pages, so it is never
  *     writable and executable at the same time;
  *   - a read-only input buffer right-aligned against a guard page, so buf[len] faults at
@@ -38,7 +40,7 @@
  *
  * Usage: guest-exec --code FILE [--stdin FILE] [--timeout-ms N] [--cpu-ms N]
  *        [--rss-bytes N] [--stdout-cap N] [--stderr-cap N] [--trace [--max-steps N]]
- *        [--require-namespaces | --allow-no-namespaces]
+ *        [--root DIR] [--require-namespaces | --allow-no-namespaces]
  *
  * The helper prints one JSON object on stdout. It exits 0 whenever the run completed,
  * whatever the guest did, and 2 for a usage or setup error.
@@ -48,6 +50,7 @@
 #include <fcntl.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
+#include <linux/landlock.h>
 #include <linux/seccomp.h>
 #include <poll.h>
 #include <sched.h>
@@ -113,6 +116,7 @@ typedef struct { uint32_t signo, code; uint64_t rip, addr, regs[NGREGS]; } fault
  * runs, so nothing here can change a verdict. */
 typedef struct {
   volatile uint64_t code_base, code_len, input_base, stack_top;
+  volatile int64_t root, fs;
 } shared_page;
 enum { OUT_RETURNED, OUT_EXITED, OUT_TRAP, OUT_FAULT, OUT_SECCOMP, OUT_TIMEOUT, OUT_CPU_LIMIT,
        OUT_STEP_LIMIT, OUT_SETUP, OUT_NONE };
@@ -242,6 +246,34 @@ static int install_seccomp(void) {
   return (int)syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog);
 }
 
+/* Deny every file system access the running kernel can express, with no rule that allows
+ * anything. Landlock needs no capability, so this holds where chroot cannot be entered,
+ * and it is what makes "no host file" true rather than merely unopenable. */
+static int install_landlock(void) {
+  long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
+  if (abi < 1) return -1;
+  struct landlock_ruleset_attr attr;
+  memset(&attr, 0, sizeof attr);
+  uint64_t fs = LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_WRITE_FILE |
+                LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR |
+                LANDLOCK_ACCESS_FS_REMOVE_DIR | LANDLOCK_ACCESS_FS_REMOVE_FILE |
+                LANDLOCK_ACCESS_FS_MAKE_CHAR | LANDLOCK_ACCESS_FS_MAKE_DIR |
+                LANDLOCK_ACCESS_FS_MAKE_REG | LANDLOCK_ACCESS_FS_MAKE_SOCK |
+                LANDLOCK_ACCESS_FS_MAKE_FIFO | LANDLOCK_ACCESS_FS_MAKE_BLOCK |
+                LANDLOCK_ACCESS_FS_MAKE_SYM;
+  if (abi >= 2) fs |= LANDLOCK_ACCESS_FS_REFER;
+  if (abi >= 3) fs |= LANDLOCK_ACCESS_FS_TRUNCATE;
+#ifdef LANDLOCK_ACCESS_FS_IOCTL_DEV
+  if (abi >= 5) fs |= LANDLOCK_ACCESS_FS_IOCTL_DEV;
+#endif
+  attr.handled_access_fs = fs;
+  int fd = (int)syscall(SYS_landlock_create_ruleset, &attr, sizeof attr, 0);
+  if (fd < 0) return -1;
+  int rc = (int)syscall(SYS_landlock_restrict_self, fd, 0);
+  close(fd);
+  return rc;
+}
+
 static void set_limit(int resource, uint64_t soft, uint64_t hard) {
   struct rlimit rl = {(rlim_t)soft, (rlim_t)hard};
   setrlimit(resource, &rl);
@@ -295,10 +327,12 @@ static uint8_t *read_file(const char *path, uint64_t max, uint64_t *len, int *to
 /* Everything the guest is allowed to see is built here, under ptrace, before the first
  * guest instruction. A failure is a setup error: the child leaves with 120 plus a step. */
 static void child_run(const uint8_t *code, uint64_t code_len, const uint8_t *input, uint64_t input_len,
-                      int confined, const char *root, uint64_t cpu_ms, uint64_t rss_bytes) {
-  if (confined && root != NULL) {
-    if (chroot(root) != 0 || chdir("/") != 0) _exit(123);
-  }
+                      const char *root, uint64_t cpu_ms, uint64_t rss_bytes) {
+  /* The empty root is the belt to Landlock's braces: where the host allows it, it takes
+   * away the paths themselves. Where it does not, the run still has every file access
+   * denied, and the reply says which of the two happened. */
+  int root_ok = 0;
+  if (root != NULL && chroot(root) == 0 && chdir("/") == 0) root_ok = 1;
 
   uint64_t code_total = 0, code_pages = (code_len + PAGE - 1) / PAGE * PAGE;
   uint8_t *code_map = map_guarded(CODE_BASE, code_len, &code_total);
@@ -346,8 +380,13 @@ static void child_run(const uint8_t *code, uint64_t code_len, const uint8_t *inp
   g_entry_len = input_len;
   g_entry_stack = stack_top;
 
-  /* The shared page carries addresses, and the guest must not be able to change them.
-   * This is the last write to it, and it happens before the first guest instruction. */
+  int fs_ok = install_landlock() == 0;
+  g_share->root = root_ok;
+  g_share->fs = fs_ok;
+
+  /* The shared page carries addresses and the isolation result, and the guest must not be
+   * able to change them. This is the last write to it, and it happens before the first
+   * guest instruction. */
   if (mprotect(g_share, PAGE, PROT_READ) != 0) _exit(121);
 
   /* Stop here, under the tracer, before the seccomp filter goes on: installing it is a
@@ -450,6 +489,7 @@ static int wait_stop(int pid, int *status, uint64_t deadline, pipes *pl, int *ti
 
 typedef struct {
   int outcome, status, sig, timed_out, have_fault, started, returned, exit_code, out_fd, err_fd;
+  int offset_known;
   uint64_t steps, wall_us, result;
   fault_rec fault;
   trace_step *trace;
@@ -480,8 +520,13 @@ static void fault_from_stop(int pid, int sig, fault_rec *rec) {
 static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint8_t *code, int single_step,
                       run_state *st) {
   pipes pl = {&st->out, &st->err, st->out_fd, st->err_fd};
-  if (wait_stop(pid, &st->status, deadline, &pl, &st->timed_out, single_step) != 1) return;
-  if (!WIFSTOPPED(st->status)) return;
+  /* The first stop is the one the child raises for its tracer. If it never comes, the run
+   * is over either way, so leave no live child behind on this path either. */
+  if (wait_stop(pid, &st->status, deadline, &pl, &st->timed_out, single_step) != 1 ||
+      !WIFSTOPPED(st->status)) {
+    if (!WIFEXITED(st->status) && !WIFSIGNALED(st->status)) kill_and_reap(pid, &st->status);
+    return;
+  }
   ptrace(PTRACE_SETOPTIONS, pid, NULL, (void *)(uintptr_t)PTRACE_O_EXITKILL);
   ptrace(PTRACE_CONT, pid, NULL, NULL);
 
@@ -508,15 +553,19 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     int sig = WSTOPSIG(st->status);
     struct user_regs_struct regs;
     if (ptrace(PTRACE_GETREGS, pid, NULL, &regs) != 0) return;
+    siginfo_t si;
+    memset(&si, 0, sizeof si);
+    ptrace(PTRACE_GETSIGINFO, pid, NULL, &si);
     uint64_t base = g_share->code_base, code_len = g_share->code_len;
     uint64_t rip = (uint64_t)regs.rip;
     int inside = rip >= base && rip < base + code_len;
 
     if (sig == SIGTRAP) {
-      /* Three things stop a traced guest with SIGTRAP: the trap before its first
-       * instruction, the trap after it returned, and a single-step completion. A trap
-       * the guest raised itself is an int3 byte in the code it ran. */
-      /* An int3 leaves RIP one past the byte it trapped on. */
+      /* Four things stop a traced guest with SIGTRAP: the trap before its first
+       * instruction, the trap after it returned, the completion of a single step, and a
+       * trap the guest raised itself (int3, int $3, icebp, ...). Only the last one is the
+       * guest's, and it is never swallowed: a trap the guest raised is reported as a trap.
+       * An int3 leaves RIP one past the byte it trapped on. */
       if (rip - 1 == (uint64_t)(uintptr_t)guest_trap_on_return) {
         st->returned = 1;
         st->result = (uint64_t)regs.rax;
@@ -529,9 +578,15 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         else ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
         continue;
       }
-      if (rip - 1 >= base && rip - 1 < base + code_len && code[rip - 1 - base] == 0xCC) {
+      /* A single step is the one SIGTRAP that is not the guest's, and only a traced run
+       * produces it. Everything else a guest can raise is a trap, whatever its encoding:
+       * the byte at RIP-1 only names the offset when it is a one-byte int3. */
+      if (!(single_step && si.si_code == TRAP_TRACE)) {
         fault_from_stop(pid, SIGTRAP, &st->fault);
-        st->fault.rip = rip - 1; /* int3 is one byte long */
+        if (rip - 1 >= base && rip - 1 < base + code_len && code[rip - 1 - base] == 0xCC) {
+          st->fault.rip = rip - 1; /* int3 is one byte long */
+          st->offset_known = 1;
+        }
         st->have_fault = 1;
         st->outcome = OUT_TRAP;
         kill_and_reap(pid, &st->status);
@@ -540,6 +595,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     } else if (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE) {
       fault_from_stop(pid, sig, &st->fault);
       st->have_fault = 1;
+      st->offset_known = 1;
       st->outcome = OUT_FAULT;
       kill_and_reap(pid, &st->status);
       return;
@@ -555,6 +611,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       /* A signal the guest did not ask for and cannot handle: report it as a fault. */
       fault_from_stop(pid, sig, &st->fault);
       st->have_fault = 1;
+      st->offset_known = 1;
       st->outcome = OUT_FAULT;
       kill_and_reap(pid, &st->status);
       return;
@@ -586,7 +643,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
 }
 
 int main(int argc, char **argv) {
-  const char *code_path = NULL, *stdin_path = NULL;
+  const char *code_path = NULL, *stdin_path = NULL, *root_path = NULL;
   uint64_t timeout_ms = 2000, cpu_ms = 1000, rss_bytes = 16 * 1024 * 1024;
   uint64_t stdout_cap = 65536, stderr_cap = 65536, max_steps = 4096;
   int trace = 0, require_namespaces = 1;
@@ -608,6 +665,7 @@ int main(int argc, char **argv) {
     if (*v == 0) return fail(2, "usage", a);
     if (strcmp(a, "--code") == 0) code_path = v;
     else if (strcmp(a, "--stdin") == 0) stdin_path = v;
+    else if (strcmp(a, "--root") == 0) root_path = v;
     else if (strcmp(a, "--timeout-ms") == 0) timeout_ms = strtoull(v, NULL, 10);
     else if (strcmp(a, "--cpu-ms") == 0) cpu_ms = strtoull(v, NULL, 10);
     else if (strcmp(a, "--rss-bytes") == 0) rss_bytes = strtoull(v, NULL, 10);
@@ -661,28 +719,33 @@ int main(int argc, char **argv) {
   if (!namespaces && require_namespaces)
     return fail(2, "namespaces-unavailable", "the guest needs unprivileged namespaces");
 
-  /* An empty root for this run, created after the namespaces so it belongs to them. */
+  /* An empty root for this run, created after the namespaces so it belongs to them. A
+   * caller may name one instead, which is how a host that cannot chroot is exercised. */
   char root[] = "/tmp/zerolang-root-XXXXXX";
-  int confined = namespaces && mkdtemp(root) != NULL;
-  if (confined) chmod(root, 0755);
-  if (namespaces && !confined) return fail(2, "setup", "no empty root directory");
+  int made_root = 0;
+  const char *root_dir = root_path;
+  if (root_dir == NULL && namespaces && mkdtemp(root) != NULL) {
+    chmod(root, 0755);
+    root_dir = root;
+    made_root = 1;
+  }
 
   int out_pipe[2], err_pipe[2];
   if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0) {
-    if (confined) rmdir(root);
+    if (made_root) rmdir(root);
     return fail(2, "setup", "pipes");
   }
   for (int i = 0; i < 2; i++) {
     int fd = i == 0 ? out_pipe[0] : err_pipe[0];
     if (fcntl(fd, F_SETFL, O_NONBLOCK) != 0) {
-      if (confined) rmdir(root);
+      if (made_root) rmdir(root);
       return fail(2, "setup", "nonblock");
     }
   }
 
   pid_t pid = fork();
   if (pid < 0) {
-    if (confined) rmdir(root);
+    if (made_root) rmdir(root);
     return fail(2, "setup", "fork");
   }
   if (pid == 0) {
@@ -690,7 +753,7 @@ int main(int argc, char **argv) {
     dup2(out_pipe[1], 1);
     dup2(err_pipe[1], 2);
     syscall(SYS_close_range, 3u, ~0u, 0);
-    child_run(code, code_len, input, input_len, confined, confined ? root : NULL, cpu_ms, rss_bytes);
+    child_run(code, code_len, input, input_len, namespaces ? root_dir : NULL, cpu_ms, rss_bytes);
     _exit(125);
   }
   close(in_fd);
@@ -761,7 +824,7 @@ int main(int argc, char **argv) {
     out_addf(&b, ",\"fault\":null");
   } else {
     uint64_t base = g_share->code_base;
-    int inside = st.fault.rip >= base && st.fault.rip < base + g_share->code_len;
+    int inside = st.offset_known && st.fault.rip >= base && st.fault.rip < base + g_share->code_len;
     out_addf(&b, ",\"fault\":{\"signal\":%u,\"code\":%u,\"offset\":", st.fault.signo, st.fault.code);
     if (inside) out_addf(&b, "%llu", (unsigned long long)(st.fault.rip - base));
     else out_addf(&b, "null");
@@ -771,8 +834,10 @@ int main(int argc, char **argv) {
     b.n -= 1;
     out_addf(&b, "}}");
   }
-  out_addf(&b, ",\"isolation\":{\"seccomp\":true,\"namespaces\":%s,\"required\":%s}",
-           namespaces ? "true" : "false", require_namespaces ? "true" : "false");
+  out_addf(&b, ",\"isolation\":{\"seccomp\":true,\"namespaces\":%s,\"required\":%s,"
+               "\"root\":%s,\"fs\":%s}",
+           namespaces ? "true" : "false", require_namespaces ? "true" : "false",
+           g_share->root ? "true" : "false", g_share->fs ? "true" : "false");
   out_addf(&b, ",\"addresses\":{\"code\":\"0x%llx\",\"input\":\"0x%llx\",\"stackTop\":\"0x%llx\"}",
            (unsigned long long)g_share->code_base, (unsigned long long)g_share->input_base,
            (unsigned long long)g_share->stack_top);
@@ -794,6 +859,6 @@ int main(int argc, char **argv) {
            (unsigned long long)stdout_cap, (unsigned long long)stderr_cap);
   out_addf(&b, ",\"wallUs\":%llu}\n", (unsigned long long)st.wall_us);
   fwrite(b.p, 1, b.n, stdout);
-  if (confined) rmdir(root);
+  if (made_root) rmdir(root);
   return 0;
 }
