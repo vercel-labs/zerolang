@@ -1,0 +1,54 @@
+---
+title: Overview
+description: What a zerolang program is, and how the pages in this documentation fit together
+type: overview
+summary: zerolang is a development system for programs written directly as hex machine code and checked by a verifier, with no compiler or assembler.
+related:
+  - /docs/install
+  - /docs/getting-started
+  - /docs/program-format
+---
+
+zerolang is a development system for programs written directly as hex machine code. An author,
+usually a model, writes the bytes. The artifact contract defines a verifier that checks the whole
+image and runs it in an isolated guest before a change is accepted. There is no source language, no compiler, no
+assembler, and no linker.
+
+The executable is the program and the only source of truth. A program is one executable file named
+`app`, plus a project directory that records the intent, the public test cases, and the verifier's
+record of what it accepted. Nothing is translated before it runs.
+
+zerolang assumes that an agent reads and writes all of a program's code. Nothing in a program is a
+hand-written body that sits next to generated code: the whole program is the agent's artifact.
+Inlining, specialization, and layout are therefore edits to the whole program, and the verifier
+checks them like any other edit.
+
+```text
+project/
+  app                the program: one static ELF64 executable
+  intent.md          behavior, non-goals, resource limits, ambiguity rulings
+  tests/public.json  literal input and output bytes for the author to see
+  receipt.json       the verifier's authenticated record of the accepted image
+  revisions/         immutable prior images, published through one pointer
+```
+
+Code is written into named byte ranges inside a pinned executable envelope. Each range has a fixed
+entry address and a fixed capacity, so an edit replaces bytes in place and moves nothing else in the
+program. A v1 leaf is at most 128 bytes of scalar or single-bounded-loop logic, and receives its
+input through two registers:
+
+```text
+rdi = const uint8_t *buf    input bytes, read-only, 0 <= rsi <= 4096
+rsi = uint64_t     len
+rax = int64_t      result, printed in decimal by the envelope
+```
+
+## Where to go next
+
+- [Build from source](/docs/install) with pnpm and check the evaluator version.
+- [Get started](/docs/getting-started) with a project directory, an intent, and the public cases.
+- Read the [CLI reference](/docs/cli) for the commands in this release.
+- Read the [program format](/docs/program-format) for the envelope, the leaf ABI, the receipt, and
+  the rules an edit must satisfy.
+- See the [catalog](/docs/catalog) for the audited routines a program can call.
+- Work through the [examples](/docs/examples) to see two complete leaves.

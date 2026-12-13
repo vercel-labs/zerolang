@@ -1,0 +1,171 @@
+---
+title: Getting started
+description: Build the evaluator, create a zerolang project, and follow the edit cycle the contract defines
+summary: Create a project directory, freeze what the program must do, then change bytes.
+related:
+  - /docs/install
+  - /docs/program-format
+  - /docs/examples
+---
+
+Create a project directory, freeze what the program must do, then change bytes. This page walks
+through one leaf that sums the bytes on stdin.
+
+<Callout title="What this tree includes">
+  This tree contains the artifact contract and the evaluator's version and help commands. `observe`,
+  `edit`, and the isolated guest runner are specified in the contract and are not implemented here.
+  Steps 5 to 7 describe the cycle the contract defines; the parts you can run today are steps 1 to 4.
+</Callout>
+
+## 1. Build the evaluator
+
+```sh
+git clone https://github.com/vercel-labs/zerolang
+cd zerolang
+pnpm install
+pnpm run build
+./dist/zerolang-eval --version --json
+```
+
+The last command prints the version report shown in [Build from source](/docs/install). If it prints
+`{"name":"zerolang-eval","version":"0.10.0",...}`, the build is complete.
+
+## 2. Create the project
+
+```sh
+mkdir sum-bytes
+cd sum-bytes
+mkdir tests
+```
+
+A project holds four artifacts: `app`, `intent.md`, `tests/public.json`, and `receipt.json`. The
+evaluator writes `app` and `receipt.json` when it accepts an image; you write the other two. An empty directory is a valid
+starting point because the first verified edit against a blank pinned profile creates the program.
+
+## 3. Write the intent
+
+`intent.md` is plain prose. It states the behavior precisely enough to decide edge cases, lists
+non-goals and resource budgets, and records a ruling wherever the intent was ambiguous. The intent
+is frozen before bytes change, and it decides whether an edit was correct.
+
+```markdown title="intent.md"
+# leaf_sum
+
+App prints, in decimal on one line, the sum of the bytes read from stdin.
+
+## Behavior
+
+- Read up to 4096 bytes from stdin.
+- Treat each byte as an unsigned value from 0 to 255.
+- Accumulate the values without 8-bit wraparound.
+- Print the total in decimal, followed by a newline.
+- Exit with status 0.
+
+## Non-goals
+
+- No files, no network, no environment variables.
+- No input longer than 4096 bytes.
+- No negative or signed results.
+
+## Limits
+
+- Wall clock: 2000 ms per case.
+- Resident memory: 16 MiB per case.
+
+## Rulings
+
+- Empty input prints 0, not an error.
+- A 0x00 byte contributes 0 and is still counted in the length.
+```
+
+## 4. Freeze the public cases
+
+`tests/public.json` holds literal bytes only. Each case gives the input as hex, the exact expected
+stdout bytes, the exit status, and the limits. It contains no expressions, no scripts, and no test
+framework. Expected values that need computation belong in the evaluator's own oracle, not in the
+project.
+
+```json title="tests/public.json"
+{
+  "cases": [
+    {
+      "name": "empty",
+      "stdin_hex": "",
+      "stdout": "0\n",
+      "exit": 0,
+      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
+    },
+    {
+      "name": "abc",
+      "stdin_hex": "616263",
+      "stdout": "294\n",
+      "exit": 0,
+      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
+    },
+    {
+      "name": "zerolang-line",
+      "stdin_hex": "7a65726f6c616e670a",
+      "stdout": "876\n",
+      "exit": 0,
+      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
+    },
+    {
+      "name": "high-bytes",
+      "stdin_hex": "80ff",
+      "stdout": "383\n",
+      "exit": 0,
+      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
+    },
+    {
+      "name": "zero-byte",
+      "stdin_hex": "00",
+      "stdout": "0\n",
+      "exit": 0,
+      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
+    },
+    {
+      "name": "ff-ff",
+      "stdin_hex": "ffff",
+      "stdout": "510\n",
+      "exit": 0,
+      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
+    }
+  ]
+}
+```
+
+These cases are examples, not proof. The evaluator holds separate hidden vectors, and a disagreement
+between a public case and a hidden vector fails the program.
+
+## 5. Read the current range
+
+`observe` is read-only. Ask for a range and a byte budget, and it returns the range bytes, its
+digest, capacity and used length, decoded instruction boundaries with a byte-offset ruler, incoming
+and outgoing register facts, the allowed branch targets inside and outside the range, and the
+authenticated `receipt.json` of the current revision. If the last edit was refused, it also returns
+the first failing witness with expected and actual output.
+
+Read the whole range before editing it. The capacity tells you how many bytes are available; the
+used length and the trap padding tell you what the range currently contains; the allowed edges tell
+you where an edit may send control flow.
+
+## 6. Make the edit
+
+Send one edit with the current base digest, the range id, the offset inside the range, the old bytes
+you expect at that offset, and the new bytes. The new bytes replace the old ones in place and must
+have the same length. The contract requires the evaluator to verify the whole image and to publish a
+new revision only if every static and behavioral check passes. A stale base, a mismatch in the old bytes, or a range that
+would exceed its capacity is refused with a failure code, and the project is left unchanged.
+
+The first edit against a blank profile creates the program: it supplies the initial bytes for each
+range. The bytes for the leaf on the [examples page](/docs/examples) are a complete starting point.
+
+## 7. Read the receipt
+
+Only the evaluator may write `receipt.json`. It binds the accepted image digest to the intent
+digest, the tests digest, the prior revision, the verifier and policy it applied, the target, the
+leaf ABI, the per-case results, one record per range, and the envelope digest. A receipt supplied by
+an author grants nothing: the evaluator re-derives it and rejects a forged or stale one.
+
+Keep the receipt with the project. It is the record of what was verified, and the next edit is bound
+to the revision digest it names.
