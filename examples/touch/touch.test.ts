@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { gnuBin, loadVerifiedExample, runBin, type LoadedExample } from "../_harness.ts";
+import { parseHexInput } from "../../src/verify/parse-hex.ts";
+import { ELF_HEADER_BYTES, gnuBin, loadVerifiedExample, runBin, type LoadedExample } from "../_harness.ts";
 
 const DIR = dirname(fileURLToPath(import.meta.url));
 const GNU_TOUCH = gnuBin("touch");
@@ -20,9 +21,9 @@ after(() => {
   example.cleanup();
 });
 
-test("touch verifies as 668-byte static PIE ELF64 with dual-decoder agreement", () => {
-  assert.equal(example.totalBytes, 668);
-  assert.equal(example.codeBytes, 492);
+test("touch verifies as 699-byte static PIE ELF64 with dual-decoder agreement", () => {
+  assert.equal(example.totalBytes, 699);
+  assert.equal(example.codeBytes, 523);
 });
 
 test("touch creates files, updates timestamps, supports -c/-a/-m, matching GNU touch", () => {
@@ -69,6 +70,37 @@ test("touch creates files, updates timestamps, supports -c/-a/-m, matching GNU t
     assert.equal(r1.status, r2.status);
     assert.equal(r1.status, 1);
     assert.ok(r1.stderrText.length > 0);
+  } finally {
+    rmSync(d1, { recursive: true, force: true });
+    rmSync(d2, { recursive: true, force: true });
+  }
+});
+
+test("touch updates opened files via fd-based futimens (SYS_utimensat with NULL path) and still handles directories", () => {
+  // Verify touch.hex contains an fd-based SYS_utimensat(fd, NULL, ...) call (`xor rsi, rsi` = 48 31 f6)
+  const parsed = parseHexInput(readFileSync(join(DIR, "touch.hex"), "utf8"));
+  assert.equal(parsed.ok, true);
+  const code = Buffer.from(parsed.bytes.slice(ELF_HEADER_BYTES));
+  assert.notEqual(
+    code.indexOf(Buffer.from([0x48, 0x31, 0xf6])),
+    -1,
+    "touch must pass NULL path (xor rsi, rsi) to SYS_utimensat on open fd",
+  );
+
+  const d1 = mkdtempSync(join(tmpdir(), "touch-dir-ours-"));
+  const d2 = mkdtempSync(join(tmpdir(), "touch-dir-gnu-"));
+  try {
+    // Existing directory (openat O_WRONLY fails with EISDIR -> falls back to utimensat)
+    const oldSec = 1_500_000_000;
+    mkdirSync(join(d1, "sub"));
+    mkdirSync(join(d2, "sub"));
+    utimesSync(join(d1, "sub"), oldSec, oldSec);
+    utimesSync(join(d2, "sub"), oldSec, oldSec);
+    const r1 = runBin(example.binPath, [join(d1, "sub")]);
+    const r2 = runBin(GNU_TOUCH, [join(d2, "sub")]);
+    assert.equal(r1.status, r2.status);
+    assert.equal(r1.status, 0);
+    assert.ok(statSync(join(d1, "sub")).mtimeMs / 1000 > oldSec + 100_000);
   } finally {
     rmSync(d1, { recursive: true, force: true });
     rmSync(d2, { recursive: true, force: true });

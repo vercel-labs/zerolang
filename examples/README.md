@@ -18,9 +18,9 @@ Hand-authored x86-64 Linux static PIE ELF64 executables written directly in inst
 | `uniq` | 1062 | 886 | 176 | GNU coreutils `uniq` |
 | `nl` | 1453 | 1277 | 176 | GNU coreutils `nl` |
 | `rev` | 741 | 565 | 176 | util-linux `rev` |
-| `mkdir` | 811 | 635 | 176 | GNU coreutils `mkdir` |
+| `mkdir` | 940 | 764 | 176 | GNU coreutils `mkdir` |
 | `rm` | 878 | 702 | 176 | GNU coreutils `rm` |
-| `touch` | 668 | 492 | 176 | GNU coreutils `touch` |
+| `touch` | 699 | 523 | 176 | GNU coreutils `touch` |
 | `ln` | 944 | 768 | 176 | GNU coreutils `ln` |
 | `dirname` | 586 | 410 | 176 | GNU coreutils `dirname` |
 | `printenv` | 626 | 450 | 176 | GNU coreutils `printenv` |

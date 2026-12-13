@@ -1,6 +1,6 @@
 ; touch — change file timestamps or create empty files
 ; Static PIE ELF64 (Linux x86-64), W^X, non-executable stack
-; Header: 176 bytes (0x0000..0x00af) | Code: 492 bytes (0x00b0..0x029b) | Total: 668 bytes (0x029c)
+; Header: 176 bytes (0x0000..0x00af) | Code: 523 bytes (0x00b0..0x02ba) | Total: 699 bytes (0x02bb)
 
 ; === ELF64 Header (64 bytes) ===
 0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; e_ident: ELF64 LSB v1
@@ -15,8 +15,8 @@
 0048: 00 00 00 00 00 00 00 00                          ; p_offset = 0
 0050: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
 0058: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
-0060: 9c 02 00 00 00 00 00 00                          ; p_filesz = 668 (0x029c)
-0068: 9c 02 00 00 00 00 00 00                          ; p_memsz  = 668 (0x029c)
+0060: bb 02 00 00 00 00 00 00                          ; p_filesz = 699 (0x02bb)
+0068: bb 02 00 00 00 00 00 00                          ; p_memsz  = 699 (0x02bb)
 0070: 00 10 00 00 00 00 00 00                          ; p_align  = 4096
 
 ; === Program Header 1: PT_GNU_STACK (PF_R | PF_W, 56 bytes) ===
@@ -28,7 +28,7 @@
 00a0: 00 00 00 00 00 00 00 00                          ; p_memsz = 0
 00a8: 10 00 00 00 00 00 00 00                          ; p_align = 16
 
-; === Code (492 bytes, entry 0x00b0) ===
+; === Code (523 bytes, entry 0x00b0) ===
 00b0: 5b                            ; pop rbx                  ; argc
 00b1: 4c 8d 64 24 08                ; lea r12, [rsp+8]         ; &argv[1]
 00b6: 48 81 ec 00 02 00 00          ; sub rsp, 0x200
@@ -38,7 +38,7 @@
 00cf: 49 c7 47 10 00 00 00 00       ; mov qword [r15+16], 0    ; exit_code
 00d7: 45 31 d2                      ; xor r10d, r10d           ; end_of_opts
 00da: 48 ff cb                      ; dec rbx
-00dd: 0f 84 76 01 00 00             ; jz 0259 (bad_arg)
+00dd: 0f 84 95 01 00 00             ; jz 0278 (bad_arg)
 ; arg_loop:
 00e3: 49 8b 34 24                   ; mov rsi, [r12]
 00e7: 45 85 d2                      ; test r10d, r10d
@@ -50,7 +50,7 @@
 00f7: 80 7e 01 2d                   ; cmp byte [rsi+1], '-'
 00fb: 75 12                         ; jne 010f (opt_start)
 00fd: 80 7e 02 00                   ; cmp byte [rsi+2], 0
-0101: 0f 85 52 01 00 00             ; jne 0259 (bad_arg)
+0101: 0f 85 71 01 00 00             ; jne 0278 (bad_arg)
 0107: 41 ba 01 00 00 00             ; mov r10d, 1
 010d: eb 4f                         ; jmp 015e (next_arg)
 ; opt_start:
@@ -72,7 +72,7 @@
 0131: 49 83 0f 04                   ; or qword [r15], 4        ; -m
 0135: eb 0c                         ; jmp 0143 (opt_next)
 0137: 3c 68                         ; cmp al, 'h'
-0139: 0f 85 1a 01 00 00             ; jne 0259 (bad_arg)
+0139: 0f 85 39 01 00 00             ; jne 0278 (bad_arg)
 013f: 49 83 0f 08                   ; or qword [r15], 8        ; -h
 ; opt_next:
 0143: 48 ff c6                      ; inc rsi
@@ -91,7 +91,7 @@
 ; setup timespec[2]:
 016b: 49 8b 5f 08                   ; mov rbx, [r15+8]
 016f: 48 85 db                      ; test rbx, rbx
-0172: 0f 84 e1 00 00 00             ; jz 0259 (bad_arg)
+0172: 0f 84 00 01 00 00             ; jz 0278 (bad_arg)
 0178: 49 c7 47 30 00 00 00 00       ; mov qword [r15+0x30], 0
 0180: 49 c7 47 40 00 00 00 00       ; mov qword [r15+0x40], 0
 0188: 49 8b 07                      ; mov rax, [r15]
@@ -120,55 +120,65 @@
 01d9: 45 31 e4                      ; xor r12d, r12d
 ; touch_loop:
 01dc: 49 39 dc                      ; cmp r12, rbx
-01df: 73 6d                         ; jae 024e (touch_done)
-01e1: 4b 8b 74 e7 50                ; mov rsi, [r15+r12*8+0x50]
-01e6: 49 f7 07 09 00 00 00          ; test qword [r15], 9      ; -c or -h?
-01ed: 75 27                         ; jnz 0216 (do_utimens)
-01ef: b8 01 01 00 00                ; mov eax, 257             ; SYS_openat
-01f4: bf 9c ff ff ff                ; mov edi, -100
-01f9: ba 41 08 00 00                ; mov edx, 0x841           ; O_WRONLY|O_CREAT|O_NONBLOCK
-01fe: 41 ba b6 01 00 00             ; mov r10d, 0x1b6
-0204: 0f 05                         ; syscall
-0206: 48 83 f8 00                   ; cmp rax, 0
-020a: 7c 0a                         ; jl 0216 (do_utimens)
-020c: 48 89 c7                      ; mov rdi, rax
-020f: b8 03 00 00 00                ; mov eax, 3               ; SYS_close
-0214: 0f 05                         ; syscall
-; do_utimens:
-0216: b8 18 01 00 00                ; mov eax, 280             ; SYS_utimensat
-021b: bf 9c ff ff ff                ; mov edi, -100
-0220: 4c 89 ea                      ; mov rdx, r13
-0223: 4d 89 f2                      ; mov r10, r14
-0226: 0f 05                         ; syscall
-0228: 48 85 c0                      ; test rax, rax
-022b: 74 1c                         ; jz 0249 (touch_next)
-022d: 48 83 f8 fe                   ; cmp rax, -2              ; -ENOENT
-0231: 75 09                         ; jne 023c (touch_err)
-0233: 49 f7 07 01 00 00 00          ; test qword [r15], 1      ; -c?
-023a: 75 0d                         ; jnz 0249 (touch_next)
+01df: 0f 83 88 00 00 00             ; jae 026d (touch_done)
+01e5: 4b 8b 74 e7 50                ; mov rsi, [r15+r12*8+0x50]
+01ea: 49 f7 07 09 00 00 00          ; test qword [r15], 9      ; -c or -h?
+01f1: 75 3f                         ; jnz 0232 (do_utimens)
+01f3: b8 01 01 00 00                ; mov eax, 257             ; SYS_openat
+01f8: bf 9c ff ff ff                ; mov edi, -100
+01fd: ba 41 08 00 00                ; mov edx, 0x841           ; O_WRONLY|O_CREAT|O_NONBLOCK
+0202: 41 ba b6 01 00 00             ; mov r10d, 0x1b6
+0208: 0f 05                         ; syscall
+020a: 48 83 f8 00                   ; cmp rax, 0
+020e: 7c 22                         ; jl 0232 (do_utimens)
+; update timestamps directly on the open fd (futimens) before closing:
+0210: 48 89 c7                      ; mov rdi, rax             ; fd
+0213: b8 18 01 00 00                ; mov eax, 280             ; SYS_utimensat
+0218: 48 31 f6                      ; xor rsi, rsi             ; NULL path (fd-based)
+021b: 4c 89 ea                      ; mov rdx, r13
+021e: 45 31 d2                      ; xor r10d, r10d
+0221: 0f 05                         ; syscall
+0223: 49 89 c0                      ; mov r8, rax              ; save status
+0226: b8 03 00 00 00                ; mov eax, 3               ; SYS_close
+022b: 0f 05                         ; syscall
+022d: 4c 89 c0                      ; mov rax, r8
+0230: eb 12                         ; jmp 0244 (check_utimens)
+; do_utimens (fallback for -c, -h, or existing directories):
+0232: b8 18 01 00 00                ; mov eax, 280             ; SYS_utimensat
+0237: bf 9c ff ff ff                ; mov edi, -100
+023c: 4c 89 ea                      ; mov rdx, r13
+023f: 4d 89 f2                      ; mov r10, r14
+0242: 0f 05                         ; syscall
+; check_utimens:
+0244: 48 85 c0                      ; test rax, rax
+0247: 74 1c                         ; jz 0265 (touch_next)
+0249: 48 83 f8 fe                   ; cmp rax, -2              ; -ENOENT
+024d: 75 09                         ; jne 0258 (touch_err)
+024f: 49 f7 07 01 00 00 00          ; test qword [r15], 1      ; -c?
+0256: 75 0d                         ; jnz 0265 (touch_next)
 ; touch_err:
-023c: 49 c7 47 10 01 00 00 00       ; mov qword [r15+16], 1
-0244: e8 21 00 00 00                ; call 026a (write_err)
+0258: 49 c7 47 10 01 00 00 00       ; mov qword [r15+16], 1
+0260: e8 24 00 00 00                ; call 0289 (write_err)
 ; touch_next:
-0249: 49 ff c4                      ; inc r12
-024c: eb 8e                         ; jmp 01dc (touch_loop)
+0265: 49 ff c4                      ; inc r12
+0268: e9 6f ff ff ff                ; jmp 01dc (touch_loop)
 ; touch_done:
-024e: 49 8b 7f 10                   ; mov rdi, [r15+16]
-0252: b8 e7 00 00 00                ; mov eax, 231             ; SYS_exit_group
-0257: 0f 05                         ; syscall
+026d: 49 8b 7f 10                   ; mov rdi, [r15+16]
+0271: b8 e7 00 00 00                ; mov eax, 231             ; SYS_exit_group
+0276: 0f 05                         ; syscall
 ; bad_arg:
-0259: e8 0c 00 00 00                ; call 026a (write_err)
-025e: bf 01 00 00 00                ; mov edi, 1
-0263: b8 e7 00 00 00                ; mov eax, 231             ; SYS_exit_group
-0268: 0f 05                         ; syscall
+0278: e8 0c 00 00 00                ; call 0289 (write_err)
+027d: bf 01 00 00 00                ; mov edi, 1
+0282: b8 e7 00 00 00                ; mov eax, 231             ; SYS_exit_group
+0287: 0f 05                         ; syscall
 ; write_err:
-026a: 48 b8 74 6f 75 63 68 3a 20 65 ; movabs rax, 0x65203a6863756f74 ; "touch: e"
-0274: 49 89 47 18                   ; mov [r15+0x18], rax
-0278: 48 b8 72 72 6f 72 0a 00 00 00 ; movabs rax, 0x0000000a726f7272 ; "rror\n\0\0\0"
-0282: 49 89 47 20                   ; mov [r15+0x20], rax
-0286: b8 01 00 00 00                ; mov eax, 1               ; SYS_write
-028b: bf 02 00 00 00                ; mov edi, 2
-0290: 49 8d 77 18                   ; lea rsi, [r15+0x18]
-0294: ba 0d 00 00 00                ; mov edx, 13
-0299: 0f 05                         ; syscall
-029b: c3                            ; ret
+0289: 48 b8 74 6f 75 63 68 3a 20 65 ; movabs rax, 0x65203a6863756f74 ; "touch: e"
+0293: 49 89 47 18                   ; mov [r15+0x18], rax
+0297: 48 b8 72 72 6f 72 0a 00 00 00 ; movabs rax, 0x0000000a726f7272 ; "rror\n\0\0\0"
+02a1: 49 89 47 20                   ; mov [r15+0x20], rax
+02a5: b8 01 00 00 00                ; mov eax, 1               ; SYS_write
+02aa: bf 02 00 00 00                ; mov edi, 2
+02af: 49 8d 77 18                   ; lea rsi, [r15+0x18]
+02b3: ba 0d 00 00 00                ; mov edx, 13
+02b8: 0f 05                         ; syscall
+02ba: c3                            ; ret
