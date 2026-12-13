@@ -1,0 +1,9 @@
+0000: 31 c0             ; xor eax, eax
+0002: 48 85 f6          ; test rsi, rsi
+0005: 74 0e             ; jz 0x15
+0007: 80 3c 07 00       ; cmp byte [rdi + rax], 0
+000b: 74 08             ; je 0x15
+000d: 48 ff c0          ; inc rax
+0010: 48 39 f0          ; cmp rax, rsi
+0013: 72 f2             ; jb 0x07
+0015: c3                ; ret

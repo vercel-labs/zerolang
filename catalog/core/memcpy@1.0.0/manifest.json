@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "core/memcpy",
+  "version": "1.0.0",
+  "files": {
+    "contract.json": "sha256:c02f82ccc7819c885e6557b191a3b286922573251aa347e65bb9e3124cab79f2",
+    "convention.md": "sha256:584cfd446c781d13ce41b090f52d57c18cb58a81121a17cd48251b912650447f",
+    "intent.md": "sha256:42c43f6648c3206ca5b4e8e470e80cf4211ad2327080d4afe7824341cab9a0bb",
+    "proof-card.md": "sha256:265fb24cc601ec9c61fcd80c6e066932cf32a7800aaff3d8510c879395ffa894",
+    "tests/public.json": "sha256:6fee2a84d0f0fe43a9f73e66d56b2ba07d340ca930772cc6bafb5bd4d2ba8974",
+    "x86_64.bin": "sha256:84b5a227608c312491e1cb924e44f691b75adeb4f64e227c8aebf265b023d65f",
+    "x86_64.hex": "sha256:91a35e3b957ff50e6a6f968511fa8a0cddcb8cd7b2aba4583c1be67bc857156d"
+  },
+  "bundle_digest": "sha256:47ab2c5fb3b44073a686f46ee4e11338bc262cc64eacad859b670e11fa9d1447"
+}
