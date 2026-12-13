@@ -28,6 +28,7 @@ import type { DecodedInsn } from "./decode-x64.ts";
 import {
   MAX_TRACKED,
   copyState,
+  flagsMention,
   intVal,
   isInt,
   isPtr,
@@ -35,6 +36,7 @@ import {
   ptrVal,
   regIndex,
   topVal,
+  type FlagFact,
   type FlowState,
   type RegVal,
 } from "./domain.ts";
@@ -352,6 +354,27 @@ export function callWritesRegs(contract: RoutineContract): string[] {
   return out;
 }
 
+/**
+ * The flag fact that survives a call. A callee that clobbers `flags` leaves no fact,
+ * as does one whose preserved flags describe a register the call writes: the fact was
+ * established over the pre-call value, and binding it to the post-call value would
+ * certify a comparison that never ran on the value the caller now holds.
+ */
+export function flagsAfterCall(contract: RoutineContract, flags: FlagFact | null): FlagFact | null {
+  if (flags === null) {
+    return null;
+  }
+  if (contract.abi.clobbers.indexOf("flags") >= 0) {
+    return null;
+  }
+  for (const reg of callWritesRegs(contract)) {
+    if (flagsMention(flags, reg)) {
+      return null;
+    }
+  }
+  return flags;
+}
+
 function evalIntLimit(limit: IntLimit, profile: LeafProfile): number {
   if (typeof limit === "number") {
     return limit;
@@ -630,9 +653,7 @@ export function applyCallContract(
 
   // 5. Postcondition state update
   const next = copyState(state);
-  if (contract.abi.clobbers.indexOf("flags") >= 0) {
-    next.flags = null;
-  }
+  next.flags = flagsAfterCall(contract, state.flags);
   for (const reg of contract.abi.clobbers) {
     const idx = regIndex(reg);
     if (idx >= 0) {

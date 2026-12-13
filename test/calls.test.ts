@@ -506,6 +506,47 @@ test("pointer return is an unknown offset inside the region, readable only for i
   assert.equal(ok.report.facts?.calls, 1);
 });
 
+test("a call that preserves flags still drops facts about registers it writes", () => {
+  const keepFlags = fnv1aContract({
+    id: "core/count_above",
+    abi: {
+      params: [
+        {
+          reg: "rdi",
+          name: "buf",
+          kind: "ptr",
+          access: "read",
+          regions: ["buf"],
+          span_bytes: { op: "param", reg: "rsi" },
+          align: 1,
+          nullable: false,
+        },
+        { reg: "rsi", name: "len", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      ],
+      returns: [{ reg: "rax", name: "count", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_tracked" }],
+      clobbers: ["rax", "rcx", "rdx", "r8", "r9"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15", "rdi", "rsi", "r10", "r11", "flags"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+    termination: { kind: "straight_line", max_iterations: null },
+  });
+
+  // cmp rsi, 4 (4B); jb ret (2B -> 0x18); mov eax, 1 (5B); cmp rax, 4 (4B);
+  // jae ret (2B -> 0x18); call +0xea (5B, next=0x16 -> 0x1100); jb +1 (2B -> 0x19);
+  // ret; movzx eax, byte [rdi+rax] (4B); ret
+  // The pre-call `cmp rax, 4` no longer describes the value the callee returns in rax,
+  // even though the callee preserves the flags, so the read cannot be bounded by it.
+  const staleCmp = "48 83 fe 04 72 12 b8 01 00 00 00 48 83 f8 04 73 07 e8 ea 00 00 00 72 01 c3 0f b6 04 07 c3";
+  const res = verifyWithCalls(staleCmp, {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [{ range_id: "cat_count", entry_va: 0x1100, contract: keepFlags }],
+  });
+  assert.equal(res.status, 1);
+  assert.equal(res.report.code, "illegal-memory-access");
+});
+
 test("clobbered pointer register cannot be dereferenced after call", () => {
   const clobberRdi = fnv1aContract();
   (clobberRdi["abi"] as Record<string, unknown>)["clobbers"] = ["rax", "rcx", "rdi", "r8", "r9", "flags"];
