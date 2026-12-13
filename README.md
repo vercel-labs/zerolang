@@ -42,18 +42,20 @@ after `;`, so a comment never assembles into the program.
 
 ```text
 0000: 31 c0          ; xor eax, eax
-0002: 31 c9          ; xor ecx, ecx
-0004: 48 39 f1       ; cmp rcx, rsi
-0007: 73 0b          ; jae 0014
-0009: 0f b6 14 0f    ; movzx edx, byte [rdi+rcx]
-000d: 01 d0          ; add eax, edx
-000f: 48 ff c1       ; inc rcx
-0012: eb f0          ; jmp 0004
-0014: c3             ; ret
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 11          ; jz 0018
+0007: 31 d2          ; xor edx, edx
+0009: 0f b6 0c 17    ; movzx ecx, byte [rdi+rdx]
+000d: 48 01 c8       ; add rax, rcx
+0010: 48 ff c2       ; inc rdx
+0013: 48 39 f2       ; cmp rdx, rsi
+0016: 72 f1          ; jb 0009
+0018: c3             ; ret
 ```
 
-This 21-byte leaf sums the bytes of its input. It has one checked bound (`rcx < len`) and monotone
-progress on the back edge (`inc rcx`), which is the only loop shape v1 accepts.
+This 25-byte leaf sums the bytes of its input. It returns zero for empty input, keeps one checked
+bound (`rdx < len`) on the back edge, and makes monotone progress there (`inc rdx`), which is the
+loop shape v1 accepts.
 
 ## Verification
 

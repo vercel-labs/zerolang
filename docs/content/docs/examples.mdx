@@ -15,21 +15,23 @@ the envelope prints in decimal.
 The leaf adds every byte of the input into a 64-bit accumulator. Each byte contributes its unsigned
 value, so the result for the input `abc` is 97 + 98 + 99 = 294.
 
-```text title="leaf_sum, 21 bytes in a 128-byte range"
+```text title="leaf_sum, 25 bytes in a 128-byte range"
 0000: 31 c0          ; xor eax, eax
-0002: 31 c9          ; xor ecx, ecx
-0004: 48 39 f1       ; cmp rcx, rsi
-0007: 73 0b          ; jae 0014 (done)
-0009: 0f b6 14 0f    ; movzx edx, byte [rdi+rcx]
-000d: 01 d0          ; add eax, edx
-000f: 48 ff c1       ; inc rcx
-0012: eb f0          ; jmp 0004 (loop)
-0014: c3             ; ret
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 11          ; jz 0018 (done)
+0007: 31 d2          ; xor edx, edx
+0009: 0f b6 0c 17    ; movzx ecx, byte [rdi+rdx]
+000d: 48 01 c8       ; add rax, rcx
+0010: 48 ff c2       ; inc rdx
+0013: 48 39 f2       ; cmp rdx, rsi
+0016: 72 f1          ; jb 0009 (loop)
+0018: c3             ; ret
 ```
 
-The loop has one checked bound (`rcx < len`, guarded by `cmp rcx, rsi` and `jae`) and monotone
-progress on the back edge (`inc rcx`). The accumulator is `eax`, which `xor eax, eax` zeroes before
-the loop, so the full 64-bit `rax` holds the result.
+Empty input returns zero through the `test rsi, rsi` guard before the loop. The loop has one checked
+bound on the back edge (`cmp rdx, rsi` and `jb`) and monotone progress there (`inc rdx`). The
+accumulator is `rax`, which `xor eax, eax` zeroes before the loop, so the full 64-bit register holds
+the result.
 
 | Case          | stdin_hex          | stdout |
 | ------------- | ------------------ | ------ |
@@ -46,20 +48,21 @@ The second leaf returns the largest byte value in the input, or 0 for empty inpu
 accumulator starts at 0. It compares each byte with the current maximum and moves the byte into `eax`
 only when it is larger.
 
-```text title="leaf_max, 24 bytes in a 128-byte range"
+```text title="leaf_max, 27 bytes in a 128-byte range"
 0000: 31 c0          ; xor eax, eax
-0002: 31 c9          ; xor ecx, ecx
-0004: 48 39 f1       ; cmp rcx, rsi
-0007: 73 0e          ; jae 0017 (done)
-0009: 0f b6 14 0f    ; movzx edx, byte [rdi+rcx]
-000d: 39 c2          ; cmp edx, eax
-000f: 0f 47 c2       ; cmova eax, edx
-0012: 48 ff c1       ; inc rcx
-0015: eb ed          ; jmp 0004 (loop)
-0017: c3             ; ret
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 13          ; jz 001a (done)
+0007: 31 d2          ; xor edx, edx
+0009: 0f b6 0c 17    ; movzx ecx, byte [rdi+rdx]
+000d: 39 c1          ; cmp ecx, eax
+000f: 0f 47 c1       ; cmova eax, ecx
+0012: 48 ff c2       ; inc rdx
+0015: 48 39 f2       ; cmp rdx, rsi
+0018: 72 ef          ; jb 0009 (loop)
+001a: c3             ; ret
 ```
 
-`cmova` is a conditional move on the flags from `cmp edx, eax`, so the loop takes the same path for
+`cmova` is a conditional move on the flags from `cmp ecx, eax`, so the loop takes the same path for
 equal bytes as for smaller ones. The maximum is the largest unsigned byte value, 255.
 
 | Case          | stdin_hex          | stdout |
