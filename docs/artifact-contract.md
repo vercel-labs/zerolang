@@ -257,7 +257,10 @@ Rules, all mandatory:
   pointer regions, read/write access, alignment, span bounds (`contract-precondition-failed`),
   and `disjoint_pairs` (`aliasing-unproven`) must hold in the caller's abstract state, and
   after return every register in `clobbers` becomes unknown while `preserves` survive intact
-  and `returns` are bound to their postcondition intervals. Inside a loop body, `os_blocking`
+  and `returns` are bound to their postcondition intervals. A postcondition is never
+  narrowed: a declared return bound wider than the tracked integer domain leaves the
+  return unknown, and only the parameter a contract names as `max_param` can bound it.
+  Inside a loop body, `os_blocking`
   callees are rejected and a callee's `clobbers` and `returns` count as writes when certifying
   the loop's induction register.
 - Control flow is proven over the graph, not over instruction order. Every instruction must be reachable from the entry, every branch must land on a decoded instruction start inside the leaf, the graph must be reducible once its back edges are removed, and each loop header may have exactly one back edge.
@@ -319,6 +322,12 @@ catalog/<domain>/<name>@<version>/
   with `rsp` and all callee-saved registers in `preserves`, `stack_bytes`, `stack_align`),
   `memory` (`side_effect_class`, `disjoint_pairs`, `writes_only_declared_params`), and
   `termination` (`kind`, `max_iterations`). Unknown fields fail closed.
+- Integer parameters and returns carry `min` and `max` bounds. `max` is an exact safe
+  integer or one of `"profile.max_input_bytes"`, `"profile.max_copy_bytes"`,
+  `"profile.max_tracked"`, or `"profile.max_u64"`. `"profile.max_u64"` is the full
+  unsigned 64-bit range and is valid only on a 64-bit unsigned declaration; the caller's
+  tracked interval domain cannot represent it, so a call site holds that value unknown
+  and never derives a narrower bound than the contract states.
 - `manifest.json` (`schema: "zerolang-manifest-v1"`) seals every required and optional file
   in the bundle by SHA-256 and binds `bundle_digest` as the SHA-256 of sorted
   `<relative-path> <sha256>\n` lines.

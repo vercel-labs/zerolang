@@ -352,6 +352,18 @@ export function callWritesRegs(contract: RoutineContract): string[] {
   return out;
 }
 
+/** Every tracked interval lives in `[0, MAX_TRACKED]`; a wider bound cannot be tracked. */
+const UNTRACKABLE_LIMIT = 9007199254740991;
+
+/**
+ * Resolves a contract integer limit inside the caller's model.
+ *
+ * A limit is never tightened on the way in: a bound wider than `MAX_TRACKED`
+ * (`profile.max_u64`, or a literal above the tracked domain) stays unrepresentable, so
+ * a precondition accepts any tracked value and a postcondition leaves the register
+ * unknown. Only `max_param` can narrow such a return, because that bound comes from
+ * the parameter the contract itself names.
+ */
 function evalIntLimit(limit: IntLimit, profile: LeafProfile): number {
   if (typeof limit === "number") {
     return limit;
@@ -359,7 +371,10 @@ function evalIntLimit(limit: IntLimit, profile: LeafProfile): number {
   if (limit === "profile.max_input_bytes" || limit === "profile.max_copy_bytes") {
     return profile.maxInputBytes;
   }
-  return MAX_TRACKED;
+  if (limit === "profile.max_tracked") {
+    return MAX_TRACKED;
+  }
+  return UNTRACKABLE_LIMIT;
 }
 
 function evalSpan(expr: SpanExpr, state: FlowState): SpanBounds | null {
@@ -645,7 +660,9 @@ export function applyCallContract(
     if (ret.kind === "ptr_alias") {
       next.regs[idx] = state.regs[regIndex(ret.same_as_param)] as RegVal;
     } else if (ret.kind === "int") {
-      let hi = Math.min(evalIntLimit(ret.max, profile), MAX_TRACKED);
+      // Never narrow a return past what its contract guarantees: an untrackably wide
+      // declared bound stays unknown, and only `max_param` may bring it into range.
+      let hi = evalIntLimit(ret.max, profile);
       let maxMinusLen: number | null = null;
       if (ret.max_param !== undefined) {
         const paramVal = state.regs[regIndex(ret.max_param)] as RegVal;

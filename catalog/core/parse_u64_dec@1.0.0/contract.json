@@ -48,7 +48,7 @@
         "width": 64,
         "signed": false,
         "min": 0,
-        "max": "profile.max_tracked"
+        "max": "profile.max_u64"
       },
       {
         "reg": "rdx",

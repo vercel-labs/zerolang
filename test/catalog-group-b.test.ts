@@ -235,6 +235,46 @@ test("direct calls to all 5 pure Group B routines verify against their real cont
   assert.equal((JSON.parse(denied.stdout) as VerifyLeafReport).code, "capability-denied");
 });
 
+test("hostile caller cannot shift a full-width catalog return into a false in-bounds index", () => {
+  // Caller (VA 0x1000 -> call 0x1100), 20 bytes. It shifts the 64-bit result right by
+  // 32 and indexes the input with the remainder, so the leaf only verifies if the
+  // verifier narrowed a full-width return to a small interval:
+  // 0000: call +0xfb (5B -> 0x1100)
+  // 0005: cmp rsi, 1 (4B: 48 83 fe 01)
+  // 0009: jb +8 (2B: 72 08 -> 0013)
+  // 000b: shr rax, 32 (4B: 48 c1 e8 20)
+  // 000f: movzx eax, byte [rdi + rax] (4B: 0f b6 04 07)
+  // 0013: ret (1B: c3)
+  const SHIFT_AND_INDEX_PARSE = "e8 fb 00 00 00 48 83 fe 01 72 08 48 c1 e8 20 0f b6 04 07 c3";
+
+  // Same shape for a seeded hash, with `mov edx, 0x12345678` (5B) before the call:
+  // 0005: call +0xf6 (5B -> 0x1100); 000a: cmp rsi, 1; 000e: jb +8 (-> 0018);
+  // 0010: shr rax, 32; 0014: movzx eax, byte [rdi + rax]; 0018: ret
+  const SHIFT_AND_INDEX_HASH =
+    "ba 78 56 34 12 e8 f6 00 00 00 48 83 fe 01 72 08 48 c1 e8 20 0f b6 04 07 c3";
+
+  const hostile: readonly { dir: string; hex: string }[] = [
+    { dir: "catalog/core/parse_u64_dec@1.0.0", hex: SHIFT_AND_INDEX_PARSE },
+    { dir: "catalog/core/parse_u64_hex@1.0.0", hex: SHIFT_AND_INDEX_PARSE },
+    { dir: "catalog/core/fnv1a_64@1.0.0", hex: SHIFT_AND_INDEX_HASH },
+    { dir: "catalog/core/hash64_fast@1.0.0", hex: SHIFT_AND_INDEX_HASH },
+  ];
+
+  for (const entry of hostile) {
+    const contract = readContract(entry.dir);
+    const tablePath = writeCallTable({
+      caller_range_id: "range_caller",
+      caller_va: 0x1000,
+      targets: [{ range_id: contract.id, entry_va: 0x1100, contract }],
+    });
+    const res = runCli(["verify-leaf", "--hex", entry.hex, "--calls", tablePath]);
+    const report = JSON.parse(res.stdout) as VerifyLeafReport;
+    assert.equal(res.status, 1, `${contract.id}: a full-width return must stay unknown`);
+    assert.equal(report.ok, false, contract.id);
+    assert.equal(report.code, "illegal-memory-access", contract.id);
+  }
+});
+
 test("native x86-64 execution of all 9 routines: public vectors, edge cases, register preservation, and exhaustive/randomized hidden-style tests", (t) => {
   if (process.platform !== "linux" || process.arch !== "x64") {
     t.skip("native x86-64 Linux execution check requires linux/x64");

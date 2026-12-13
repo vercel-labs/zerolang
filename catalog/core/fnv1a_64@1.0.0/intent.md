@@ -17,4 +17,4 @@ Computes the seeded 64-bit FNV-1a hash over `buf[0 .. len-1]`.
 ## Limits
 
 - Verified leaf profile bounds `0 <= len <= profile.max_input_bytes`.
-- `contract.json` expresses 64-bit integer limits via `"profile.max_tracked"` because the v1 schema restricts literal bounds to exact JS safe integers; the machine code operates on full 64-bit values `[0, 2^64 - 1]`.
+- `contract.json` declares the full 64-bit range as `"profile.max_u64"` for `seed` and `hash`; the v1 schema restricts literal bounds to exact JS safe integers, and the machine code operates on full 64-bit values `[0, 2^64 - 1]`. A caller model that cannot represent that range must treat `hash` as unknown rather than bounded.

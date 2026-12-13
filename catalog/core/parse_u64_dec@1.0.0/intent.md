@@ -17,3 +17,4 @@ Parses an ASCII decimal byte slice `buf[0 .. len-1]` into an unsigned 64-bit int
 
 - Exact boundary: `"18446744073709551615"` succeeds (`0xffffffffffffffff`); `"18446744073709551616"` returns `status = 3, consumed = 19`.
 - `"0"` and `"00000000000000000000000"` succeed with `val = 0`.
+- `contract.json` declares `val` as the full unsigned 64-bit range (`max = "profile.max_u64"`) and `consumed` as bounded by `len` (`max_param = "rsi"`); the runtime returns full `[0, 2^64 - 1]` values.

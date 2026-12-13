@@ -12,3 +12,7 @@ Parses an ASCII hexadecimal byte slice `buf[0 .. len-1]` into an unsigned 64-bit
   - `1`: ERR_EMPTY (`len == 0`, `rax` = `0`, `rcx` = `0`)
   - `2`: ERR_INVALID_DIGIT (`rax` = `0`, `rcx` = index of first non-hex byte)
   - `3`: ERR_OVERFLOW (value exceeds `0xffffffffffffffff`, `rax` = `0`, `rcx` = index of overflowing digit)
+
+## Limits
+
+- `contract.json` declares `val` as the full unsigned 64-bit range (`max = "profile.max_u64"`) and `consumed` as bounded by `len` (`max_param = "rsi"`); the runtime returns full `[0, 2^64 - 1]` values.

@@ -17,3 +17,7 @@ Fast seeded non-cryptographic 64-bit hash designed for hash tables, processing 8
 - Distinct lengths of zero bytes (`""`, `"\x00"`, `"\x00\x00"`, `"\x00"*8`) produce distinct hashes because length is mixed into initial state.
 - Unaligned 8-byte loads are used (legal on x86-64, `align: 1`).
 - Non-cryptographic hash; suitable for hash tables, not resistant to cryptographic attacks.
+
+## Limits
+
+- `contract.json` declares the full 64-bit range as `"profile.max_u64"` for `seed` and `hash`; the machine code operates on full 64-bit values `[0, 2^64 - 1]`. A caller model that cannot represent that range must treat `hash` as unknown rather than bounded.
