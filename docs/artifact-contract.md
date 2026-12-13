@@ -311,8 +311,10 @@ predicted trace. `--code` and `--stdin` accept a path, and the `-hex` forms take
 | `verified` | whether the verifier accepted these bytes in this call |
 | `wallUs` | wall clock in microseconds; 0 unless `--timings` is given |
 
-Exit status is 0 for `returned` and `exited`, 1 for any other outcome or a refused leaf, and 2 when
-the command itself could not run. The JSON is printed in every case.
+Exit status is 0 for `returned` and `exited` with no prediction or a matching one, 1 for any other
+outcome, for a refused leaf, or when a supplied prediction diverges even though the run itself
+succeeded, and 2 when the command itself could not run. `diff` carries the divergence in that case.
+The JSON is printed in every case.
 
 ## 12. Verified routine catalog
 
