@@ -9,7 +9,7 @@ export const Command = ({ children }: { children: string }) => {
   return (
     <button
       aria-label="Copy command"
-      className="flex h-10 max-w-full items-center gap-3 rounded-full border border-gray-alpha-400 bg-background-100 pr-4 pl-5 font-mono text-sm transition-colors hover:bg-gray-alpha-100"
+      className="flex h-10 max-w-full items-center gap-3 border border-gray-alpha-400 bg-background-100 pr-4 pl-5 font-mono text-[13px] transition-colors hover:bg-gray-alpha-100"
       onClick={() => {
         navigator.clipboard
           .writeText(children)
