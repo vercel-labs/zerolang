@@ -120,15 +120,30 @@ type PredictionFile = { steps?: PredictedStep[] };
 /* The only fields a prediction step commits to; anything else is not compared. */
 const PREDICTION_FIELDS: readonly string[] = ["offset", ...TRACE_REGISTERS];
 
-/** Rebuilds one step from its known fields, refusing fields that are not string or number. */
+/**
+ * Rebuilds one step from its known fields. Unknown fields refuse the file rather
+ * than dropping silently: a mistyped register name must not pass on offset alone,
+ * and both runtimes enforce the same rule in this code instead of relying on the
+ * strict binary's parse-time type check.
+ */
 function predictionStep(item: PredictedStep): PredictedStep | null {
   if (item === null || typeof item !== "object" || Array.isArray(item)) return null;
+  for (const name of Object.keys(item)) {
+    if (PREDICTION_FIELDS.indexOf(name) < 0) return null;
+  }
   const step: PredictedStep = {};
   for (const name of PREDICTION_FIELDS) {
     const field: string | number | undefined = item[name];
     if (field === undefined) continue;
-    if (typeof field !== "string" && typeof field !== "number") return null;
-    step[name] = field;
+    if (typeof field === "string") {
+      if (field.trim().length === 0) return null;
+      step[name] = field;
+    } else if (typeof field === "number") {
+      if (Number.isFinite(field) === false) return null;
+      step[name] = field;
+    } else {
+      return null;
+    }
   }
   return step;
 }
