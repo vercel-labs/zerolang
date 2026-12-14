@@ -25,13 +25,12 @@ catalog/<name>@<version>/
   tests/public.json  literal cases
   x86_64.bin         the machine-code bytes
   convention.md      registers, clobbers, stack bytes, bounds, side-effect class
-  proof-card.md      correctness, size, latency and throughput against clang -O3 and rustc -O3
+  proof-card.md      correctness, size, latency, and throughput for the routine as shipped
 ```
 
 The bytes are byte-native: there is no source language and no compiled C stub behind them. The
 convention card is what a caller needs in order to use the routine without reading its bytes. The
-proof card records the measurements for the routine as shipped, reported as "N× faster" or "N×
-slower" against the faster of `clang -O3` and `rustc -O3`.
+proof card records the measurements for the routine as shipped.
 
 ## Routines
 
