@@ -45,7 +45,7 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck
 
-      - name: Build zerolang-eval with scriptc --strict
+      - name: Build zero with scriptc --strict
         run: pnpm run build
 
       - name: Test under Node

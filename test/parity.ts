@@ -1,6 +1,7 @@
 /**
- * Differential parity: the Node build and the `scriptc --strict` binary must agree
- * exactly on every case: exit status, stdout bytes, and stderr bytes.
+ * Differential parity: the source entry point and the `scriptc --strict` binary must
+ * agree exactly on every case: exit status, stdout bytes, and stderr bytes. Both are
+ * the same command, `zero`, so the comparison covers the whole surface a person uses.
  *
  * Failing closed matters here: a missing or unbuilt binary is a failure, not a skip.
  */
@@ -10,7 +11,7 @@ import { join } from "node:path";
 
 import { CASES, ROOT } from "./harness.ts";
 
-const BIN: string = join(ROOT, "dist", "zerolang-eval");
+const BIN: string = join(ROOT, "dist", "zero");
 
 type Outcome = {
   status: number;
@@ -52,7 +53,7 @@ function main(): number {
   const results: { case: string; status: number }[] = [];
 
   for (const args of CASES) {
-    const node = run(process.execPath, ["src/index.ts"], args);
+    const node = run(process.execPath, ["src/cli.ts"], args);
     const scriptc = run(BIN, [], args);
 
     if (node.status !== scriptc.status) {

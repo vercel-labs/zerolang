@@ -1,7 +1,7 @@
 ---
 title: Getting started
-description: Build the evaluator, verify a leaf, run it, and trace it, then follow the project cycle the contract defines
-summary: Verify a leaf, run it in an isolated guest, and trace it. Then see how a project freezes intent before bytes change.
+description: Build zero, verify a leaf, run it, trace it, then create a project and change it
+summary: Verify a leaf, run it in an isolated guest, trace it, then create a project and change its bytes.
 related:
   - /docs/install
   - /docs/program-format
@@ -13,9 +13,8 @@ run today: verify it, run it, and trace it. It then walks through the project cy
 defines around those steps.
 
 <Callout title="What runs today">
-  Steps 1 to 4 run in this tree. `run-leaf` and `trace-leaf` need Linux on `x86_64`. Steps 5 to 10
-  describe a whole project: its files are yours to write, and `observe` and `edit` are defined in the
-  contract and are not in the command line yet.
+  All ten steps run in this tree. `run-leaf` and `trace-leaf` need Linux on `x86_64`, and the project
+  commands need `dist/guest-exec` beside the binary because they run the public cases in the guest.
 </Callout>
 
 ## 1. Build the evaluator
@@ -25,11 +24,11 @@ git clone https://github.com/vercel-labs/zerolang
 cd zerolang
 pnpm install
 pnpm run build
-./dist/zerolang-eval --version --json
+./dist/zero --version --json
 ```
 
 The last command prints the version report shown in [Build from source](/docs/install). If it prints
-`{"name":"zerolang-eval","version":"0.10.0",...}`, the build is complete. `pnpm run build` also
+`{"name":"zero","version":"0.10.0",...}`, the build is complete. `pnpm run build` also
 builds `dist/guest-exec`, the helper that runs a leaf in its guest.
 
 ## 2. Verify a leaf
@@ -51,7 +50,7 @@ after `;` that the verifier ignores.
 ```
 
 ```sh
-./dist/zerolang-eval verify-leaf --file leaf_sum.hex
+./dist/zero verify-leaf --file leaf_sum.hex
 ```
 
 The report starts with `"ok": true` and `"code": "verified"`, and the exit status is 0. Its `facts`
@@ -69,7 +68,7 @@ checked bound.
 It takes the leaf as hex pairs with no spaces, or as a file of raw bytes.
 
 ```sh
-$ ./dist/zerolang-eval run-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 616263
+$ ./dist/zero run-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 616263
 {"ok":true,"outcome":"returned","result":"0x126","resultDec":"294", ...}
 ```
 
@@ -81,7 +80,7 @@ The input `616263` is `abc`, and 97 + 98 + 99 is 294. With no input the leaf ret
 returned what it did.
 
 ```sh
-./dist/zerolang-eval trace-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 6162
+./dist/zero trace-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 6162
 ```
 
 For the input `ab` the report has `"steps": 15` and `"resultDec": "195"`. Its `trace` lists each
@@ -91,139 +90,77 @@ each byte.
 ## 5. Create the project
 
 ```sh
-mkdir sum-bytes
-cd sum-bytes
-mkdir tests
+zero create sum-bytes --range leaf_sum:4096:64 --leaf "$(sed 's/;.*//; s/^[0-9a-f]*: *//' leaf_sum.hex | tr -d ' \n')"
 ```
 
-A project holds four artifacts: `app`, `intent.md`, `tests/public.json`, and `receipt.json`. The
-evaluator writes `app` and `receipt.json` when it accepts an image; you write the other two. An empty directory is a valid
-starting point because the first verified edit against a blank pinned profile creates the program.
+`create` writes `intent.md`, `tests/public.json`, `project.json`, the `app` image, and an evaluator
+key, then verifies the leaf and publishes the first revision. The range names the byte offset and
+capacity the leaf occupies, and an edit can never move or grow it.
 
 ## 6. Write the intent
 
-`intent.md` is plain prose. It states the behavior precisely enough to decide edge cases, lists
-non-goals and resource budgets, and records a ruling wherever the intent was ambiguous. The intent
-is frozen before bytes change, and it decides whether an edit was correct.
-
-```markdown title="intent.md"
-# leaf_sum
-
-App prints, in decimal on one line, the sum of the bytes read from stdin.
-
-## Behavior
-
-- Read up to 4096 bytes from stdin.
-- Treat each byte as an unsigned value from 0 to 255.
-- Accumulate the values without 8-bit wraparound.
-- Print the total in decimal, followed by a newline.
-- Exit with status 0.
-
-## Non-goals
-
-- No files, no network, no environment variables.
-- No input longer than 4096 bytes.
-- No negative or signed results.
-
-## Limits
-
-- Wall clock: 2000 ms per case.
-- Resident memory: 16 MiB per case.
-
-## Rulings
-
-- Empty input prints 0, not an error.
-- A 0x00 byte contributes 0 and is still counted in the length.
-```
+`intent.md` records the behavior, the non-goals, the limits, and the ruling made wherever the intent
+was ambiguous. It is yours to write, and it is frozen before bytes change: the receipt binds its
+digest, so changing it after the fact invalidates the receipt and the next edit is refused.
 
 ## 7. Freeze the public cases
 
-`tests/public.json` holds literal bytes only. Each case gives the input as hex, the exact expected
-stdout bytes, the exit status, and the limits. It contains no expressions, no scripts, and no test
-framework. Expected values that need computation belong in the evaluator's own oracle, not in the
-project.
+`tests/public.json` holds literal cases: the input bytes as hex, the expected result, and the
+limits. There are no expressions and no test framework.
 
-```json title="tests/public.json"
+```json
 {
   "cases": [
-    {
-      "name": "empty",
-      "stdin_hex": "",
-      "stdout": "0\n",
-      "exit": 0,
-      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
-    },
-    {
-      "name": "abc",
-      "stdin_hex": "616263",
-      "stdout": "294\n",
-      "exit": 0,
-      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
-    },
-    {
-      "name": "zerolang-line",
-      "stdin_hex": "7a65726f6c616e670a",
-      "stdout": "876\n",
-      "exit": 0,
-      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
-    },
-    {
-      "name": "high-bytes",
-      "stdin_hex": "80ff",
-      "stdout": "383\n",
-      "exit": 0,
-      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
-    },
-    {
-      "name": "zero-byte",
-      "stdin_hex": "00",
-      "stdout": "0\n",
-      "exit": 0,
-      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
-    },
-    {
-      "name": "ff-ff",
-      "stdin_hex": "ffff",
-      "stdout": "510\n",
-      "exit": 0,
-      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
-    }
+    { "name": "empty", "stdin_hex": "", "stdout": "0\n", "exit": 0 },
+    { "name": "abc", "stdin_hex": "616263", "stdout": "294\n", "exit": 0 }
   ]
 }
 ```
 
-These cases are examples, not proof. The evaluator holds separate hidden vectors, and a disagreement
-between a public case and a hidden vector fails the program.
+`stdout` names the number the leaf returns, as the envelope would print it. `zero test` runs every
+case in the isolated guest and compares the leaf's return with that number.
+
+```sh
+zero test --project sum-bytes
+```
+
+The cases also run before every publication, so a revision is never stored with a failing case, and
+its receipt records the cases that passed.
 
 ## 8. Read the current range
 
-`observe` is read-only. Ask for a range and a byte budget, and it returns the range bytes, its
-digest, capacity and used length, decoded instruction boundaries with a byte-offset ruler, incoming
-and outgoing register facts, the allowed branch targets inside and outside the range, and the
-authenticated `receipt.json` of the current revision. If the last edit was refused, it also returns
-the first failing witness with expected and actual output.
+```sh
+zero observe --project sum-bytes --range leaf_sum
+```
 
-Read the whole range before editing it. The capacity tells you how many bytes are available; the
-used length and the trap padding tell you what the range currently contains; the allowed edges tell
-you where an edit may send control flow.
+`observe` is read-only. It returns the range bytes in hex, its capacity, its used length, its
+digest, and the authenticated receipt digest of the current revision. The capacity is how many
+bytes the range has; the used length is what it currently holds.
 
 ## 9. Make the edit
 
-Send one edit with the current base digest, the range id, the offset inside the range, the old bytes
-you expect at that offset, and the new bytes. The new bytes replace the old ones in place and must
-have the same length. The contract requires the evaluator to verify the whole image and to publish a
-new revision only if every static and behavioral check passes. A stale base, a mismatch in the old bytes, or a range that
-would exceed its capacity is refused with a failure code, and the project is left unchanged.
+```sh
+zero edit --project sum-bytes --range leaf_sum --offset 13 --expected "48 01 c8" --new "48 01 d0"
+```
 
-The first edit against a blank profile creates the program: it supplies the initial bytes for each
-range. The bytes for the leaf on the [examples page](/docs/examples) are a complete starting point.
+The edit names the current base, the range, the offset inside it, the bytes you expect there, and the
+replacement, which must be the same length. The image is verified and the cases run before anything
+is published; a stale base, a mismatch in the expected bytes, an overrun, or a leaf that stops
+verifying is refused and the project is left unchanged. Every earlier revision stays in
+`revisions/`.
 
 ## 10. Read the receipt
 
-Only the evaluator may write `receipt.json`. It binds the accepted image digest to the intent
-digest, the tests digest, the prior revision, the verifier and policy it applied, the target, the
-leaf ABI, the per-case results, one record per range, and the envelope digest. A receipt supplied by
-an author grants nothing: the evaluator re-derives it and rejects a forged or stale one.
+```sh
+zero receipt --project sum-bytes
+zero rollback --project sum-bytes --to <digest>
+```
 
-Keep the receipt with the project. It is the record of what was verified, and the next edit is bound
-to the revision digest it names.
+Only the evaluator writes `receipt.json`. It binds the accepted image digest to the intent digest,
+the tests digest, the prior revision, the verifier and policy it applied, the target, the leaf ABI,
+the per-case results, one record per range, and the envelope digest. A receipt supplied by an author
+grants nothing: the evaluator re-derives every digest, checks its authentication, and refuses a
+forged, edited, or stale one.
+
+`rollback` points the project at an earlier revision and restores its image, so what you read and
+what you run stay the same revision.

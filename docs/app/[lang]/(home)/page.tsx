@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { config } from "@/lib/geistdocs/config";
 import { getLocalizedPath } from "@/lib/geistdocs/public-path";
+import { versionedOgImage } from "@/lib/og-version";
 import { Hex } from "./components/hex";
 import { Window } from "./components/window";
 
@@ -27,6 +28,14 @@ export const generateMetadata = async ({
       description,
       type: "website",
       ...(config.siteUrl ? { url: getLocalizedPath(lang, "/") } : {}),
+      images: [
+        {
+          url: versionedOgImage("/og", title),
+          width: 1200,
+          height: 630,
+          alt: title,
+        },
+      ],
     },
   };
 };
@@ -248,15 +257,13 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
       <section className={`pt-20 pb-24 sm:pt-32 ${lit}`}>
         <div className="mx-auto flex max-w-[920px] flex-col items-center text-center">
           <h1
-            className={`text-balance text-[44px]! leading-none! tracking-[-0.035em]! sm:text-[64px]! ${serif}`}
+            className={`text-balance text-[32px]! leading-none! tracking-[-0.035em]! sm:text-[64px]! ${serif}`}
           >
-            A development system for programs written directly as hex machine
-            code
+            Programs written directly in machine code
           </h1>
           <p className="mt-6 max-w-[720px] text-pretty text-gray-900 text-xl leading-8">
-            An agent writes the bytes that run, with no compiler or assembler.
-            A verifier checks every edit in about 5&nbsp;ms, with 0 hidden
-            wrong answers in the latest runs.
+            A development system for agents writing programs as hex machine
+            code, with every edit verified.
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <Link
