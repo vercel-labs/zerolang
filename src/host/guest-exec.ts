@@ -27,8 +27,10 @@ import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun }
 export const GUEST_BUILD_COMMAND: string =
   "mkdir -p dist && clang -std=c11 -O2 -Wall -Wextra -Werror -o dist/guest-exec native/guest-exec.c";
 
-const GUEST_BUILD_FLAGS: readonly string[] = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"];
-const GUEST_BUILD_SOURCE = "native/guest-exec.c";
+/** The clang argument vector that builds the helper into `output`, without a shell. */
+function guestBuildArgs(output: string): string[] {
+  return ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-o", output, "native/guest-exec.c"];
+}
 
 export type GuestLimits = {
   /** Wall clock, enforced by the helper's parent. */
@@ -150,6 +152,12 @@ export function guestBinaryExists(): boolean {
  * Compile the helper from `native/guest-exec.c`. This builds the isolation helper, never the
  * bytes of a leaf, and it runs clang directly: no shell parses a command line, so nothing in
  * the environment or the working directory can change what gets executed.
+ *
+ * The build writes a staged file beside the target and renames it into place. clang creates
+ * its output by truncating and rewriting it, and a run that starts on a file in that state
+ * is refused by the kernel (EACCES or ETXTBSY), so a rebuild would otherwise break any run
+ * that overlaps it. A rename is atomic: a run opens either the whole old helper or the whole
+ * new one.
  */
 export function buildGuest(): Failure {
   const root: string = buildRoot();
@@ -160,39 +168,29 @@ export function buildGuest(): Failure {
     return { error: "guest-build", detail: (error as Error).message };
   }
 
-  /* A running helper holds the output file open, and an exec of a file that is being
-   * written fails with EACCES or ETXTBSY. So the build compiles into a private
-   * directory and renames the result over the name: a helper that is running keeps its
-   * inode, and a spawn sees either the old file or the new one, never a partial one. */
-  let staged: string;
-  try {
-    staged = mkdtempSync(join(dist, "build-"));
-  } catch (error) {
-    return { error: "guest-build", detail: (error as Error).message };
-  }
-
-  const args: string[] = [];
-  for (const flag of GUEST_BUILD_FLAGS) args.push(flag);
-  args.push("-o");
-  args.push(join(staged, "guest-exec"));
-  args.push(GUEST_BUILD_SOURCE);
-
-  const result = spawnSync("clang", args, { cwd: root, encoding: "utf8", timeout: 120_000 });
+  const target: string = join(dist, "guest-exec");
+  const staged: string = join(dist, "guest-exec.build-" + String(process.pid));
+  /* A failed build must not leave the staged file behind, so every path out of this
+   * function past staging removes it. */
+  const result = spawnSync("clang", guestBuildArgs(staged), {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 120_000,
+  });
   if (result.error !== undefined) {
-    rmSync(staged, { recursive: true, force: true });
+    rmSync(staged, { force: true });
     return { error: "guest-build", detail: "clang is not on PATH" };
   }
   if (result.status !== 0) {
-    rmSync(staged, { recursive: true, force: true });
+    rmSync(staged, { force: true });
     return { error: "guest-build", detail: (result.stderr ?? "").trim() };
   }
   try {
-    renameSync(join(staged, "guest-exec"), join(dist, "guest-exec"));
+    renameSync(staged, target);
   } catch (error) {
-    rmSync(staged, { recursive: true, force: true });
+    rmSync(staged, { force: true });
     return { error: "guest-build", detail: (error as Error).message };
   }
-  rmSync(staged, { recursive: true, force: true });
   return { error: "", detail: "" };
 }
 
