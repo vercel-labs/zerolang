@@ -27,7 +27,7 @@ pnpm run build
 ./dist/zero --version --json
 ```
 
-The last command prints the version report shown in [Build from source](/docs/install). If it prints
+The last command prints the version report shown in [Install](/docs/install). If it prints
 `{"name":"zero","version":"0.10.0",...}`, the build is complete. `pnpm run build` also
 builds `dist/guest-exec`, the helper that runs a leaf in its guest.
 
@@ -147,9 +147,9 @@ zero edit --project sum-bytes --range leaf_sum --offset 13 --expected "48 01 c8"
 
 The edit names the current base, the range, the offset inside it, the bytes you expect there, and the
 replacement, which must be the same length. The image is verified and the cases run before anything
-is published; a stale base, a mismatch in the expected bytes, an overrun, or a leaf that stops
-verifying is refused and the project is left unchanged. Every earlier revision stays in
-`revisions/`.
+is published; a stale base, a mismatch in the expected bytes, an overrun, a working image that is a
+symbolic link, or a leaf that stops verifying is refused and the project is left unchanged. Every
+earlier revision stays in `revisions/`.
 
 ## 10. Read the receipt
 
@@ -165,4 +165,6 @@ grants nothing: the evaluator re-derives every digest, checks its authentication
 forged, edited, or stale one.
 
 `rollback` points the project at an earlier revision and restores its image, so what you read and
-what you run stay the same revision.
+what you run stay the same revision. It accepts only a revision on the project's authenticated
+history, and it refuses a working image or project directory that is a symbolic link, so a restored
+image never lands outside the project.
