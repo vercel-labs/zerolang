@@ -1,0 +1,21 @@
+0000: 48 85 d2       ; test rdx, rdx
+0003: 74 30          ; je +0x30 (-> 0035)
+0005: 48 8d 4a ff    ; lea rcx, [rdx-1]
+0009: 48 85 d1       ; test rcx, rdx
+000c: 75 27          ; jne +0x27 (-> 0035)
+000e: 48 8b 47 08    ; mov rax, [rdi+8]
+0012: 48 85 c0       ; test rax, rax
+0015: 74 1e          ; je +0x1e (-> 0035)
+0017: 48 01 c8       ; add rax, rcx
+001a: 72 19          ; jb +0x19 (-> 0035)
+001c: 48 f7 d1       ; not rcx
+001f: 48 21 c8       ; and rax, rcx
+0022: 49 89 c0       ; mov r8, rax
+0025: 49 01 f0       ; add r8, rsi
+0028: 72 0b          ; jb +0x0b (-> 0035)
+002a: 4c 3b 47 10    ; cmp r8, [rdi+16]
+002e: 77 05          ; ja +0x05 (-> 0035)
+0030: 4c 89 47 08    ; mov [rdi+8], r8
+0034: c3             ; ret
+0035: 31 c0          ; xor eax, eax
+0037: c3             ; ret

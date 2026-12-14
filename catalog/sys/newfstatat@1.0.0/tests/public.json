@@ -1,0 +1,25 @@
+{
+  "cases": [
+    {
+      "name": "newfstatat_dirfd_file",
+      "op": "newfstatat_file",
+      "filename": "stat_target.bin",
+      "content_hex": "01020304050607",
+      "expect_ret": 0,
+      "expect_size": 7
+    },
+    {
+      "name": "newfstatat_missing_enoent",
+      "op": "newfstatat_missing",
+      "filename": "missing_stat.bin",
+      "expect_ret": -2
+    },
+    {
+      "name": "newfstatat_bad_dirfd_ebadf",
+      "op": "newfstatat_bad_dirfd",
+      "dirfd": 9999,
+      "filename": "rel.bin",
+      "expect_ret": -9
+    }
+  ]
+}

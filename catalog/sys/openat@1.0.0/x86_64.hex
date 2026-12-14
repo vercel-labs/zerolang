@@ -1,0 +1,4 @@
+0000: 49 89 ca       ; mov r10, rcx
+0003: b8 01 01 00 00 ; mov eax, 257
+0008: 0f 05          ; syscall
+000a: c3             ; ret

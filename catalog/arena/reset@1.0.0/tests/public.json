@@ -1,0 +1,14 @@
+{
+  "cases": [
+    {
+      "name": "reset_reclaims_full_capacity",
+      "op": "arena_reset_reuse",
+      "capacity": 4096
+    },
+    {
+      "name": "reset_idempotent_on_fresh_arena",
+      "op": "arena_reset_idempotent",
+      "capacity": 4096
+    }
+  ]
+}

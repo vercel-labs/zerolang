@@ -1,0 +1,22 @@
+{
+  "cases": [
+    {
+      "name": "exit_status_0",
+      "op": "exit_code",
+      "status": 0,
+      "expect_exit": 0
+    },
+    {
+      "name": "exit_status_42",
+      "op": "exit_code",
+      "status": 42,
+      "expect_exit": 42
+    },
+    {
+      "name": "exit_status_255",
+      "op": "exit_code",
+      "status": 255,
+      "expect_exit": 255
+    }
+  ]
+}

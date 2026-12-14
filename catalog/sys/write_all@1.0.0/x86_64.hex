@@ -1,0 +1,19 @@
+0000: 45 31 c0             ; xor r8d, r8d
+0003: 48 85 d2             ; test rdx, rdx
+0006: 74 28                ; je +0x28 (-> 0030)
+0008: b8 01 00 00 00       ; mov eax, 1
+000d: 0f 05                ; syscall
+000f: 48 85 c0             ; test rax, rax
+0012: 7f 11                ; jg +0x11 (-> 0025)
+0014: 74 07                ; je +0x07 (-> 001d)
+0016: 48 83 f8 fc          ; cmp rax, -4
+001a: 74 e7                ; je -0x19 (-> 0003)
+001c: c3                   ; ret
+001d: 48 c7 c0 fb ff ff ff ; mov rax, -5
+0024: c3                   ; ret
+0025: 49 01 c0             ; add r8, rax
+0028: 48 01 c6             ; add rsi, rax
+002b: 48 29 c2             ; sub rdx, rax
+002e: eb d3                ; jmp -0x2d (-> 0003)
+0030: 4c 89 c0             ; mov rax, r8
+0033: c3                   ; ret

@@ -1,0 +1,42 @@
+{
+  "cases": [
+    {
+      "name": "read_full_pipe",
+      "op": "read_pipe",
+      "write_hex": "68656c6c6f",
+      "count": 5,
+      "expect_ret": 5,
+      "expect_hex": "68656c6c6f"
+    },
+    {
+      "name": "read_short_pipe",
+      "op": "read_pipe",
+      "write_hex": "616263",
+      "count": 16,
+      "expect_ret": 3,
+      "expect_hex": "616263"
+    },
+    {
+      "name": "read_eof_closed_pipe",
+      "op": "read_pipe_eof",
+      "count": 8,
+      "expect_ret": 0,
+      "expect_hex": ""
+    },
+    {
+      "name": "read_zero_bytes",
+      "op": "read_pipe",
+      "write_hex": "7879",
+      "count": 0,
+      "expect_ret": 0,
+      "expect_hex": ""
+    },
+    {
+      "name": "read_bad_fd_ebadf",
+      "op": "read_bad_fd",
+      "fd": 9999,
+      "count": 8,
+      "expect_ret": -9
+    }
+  ]
+}
