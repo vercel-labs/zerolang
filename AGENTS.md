@@ -18,12 +18,13 @@ sequence. If a change needs different bytes, the author supplies those bytes.
 
 ## Repository layout
 
-- `src/` — `zerolang-eval`, the evaluator, verifier, and benchmark harness.
-- `native/` — `guest-exec`, a small audited Linux C helper for isolation and tracing.
-- `bench/` — benchmark manifests, providers, oracles, and reports.
-- `catalog/` — verified routine catalog bundles (`<name>@<version>/`).
-- `test/` — tests for the tooling.
-- `docs/` — normative documentation: the artifact contract and the benchmark gates.
+- `src/`: `zero`, one command for the project tool, the evaluator, the verifier, and the
+  benchmark harness.
+- `native/`: `guest-exec`, a small audited Linux C helper for isolation and tracing.
+- `bench/`: benchmark manifests, providers, oracles, and reports.
+- `catalog/`: verified routine catalog bundles (`<name>@<version>/`).
+- `test/`: tests for the tooling.
+- `docs/`: normative documentation: the artifact contract and the benchmark gates.
 
 ## Language and build
 
@@ -33,9 +34,9 @@ standalone binary built with `scriptc --strict`:
 ```sh
 pnpm install
 pnpm run typecheck      # tsc, no emit
-pnpm run build          # scriptc build --strict src/index.ts -o dist/zerolang-eval
+pnpm run build          # scriptc build --strict src/cli.ts -o dist/zero
 pnpm run test:node      # suite against the Node build
-pnpm run test:strict    # same suite against dist/zerolang-eval
+pnpm run test:strict    # same suite against dist/zero
 pnpm run test:parity    # Node vs. scriptc --strict, fails on any disagreement
 ```
 

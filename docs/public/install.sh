@@ -187,9 +187,12 @@ install_release() {
   mkdir -p "$bin"
   install -m 755 "$tmp/$asset" "$bin/zero" || fail "could not write $bin/zero"
 
-  # Older releases predate the helper, so a missing one is not an error here.
+  # Older releases predate the helper, so a release that does not list one installs without it.
+  # A release that does list one needs it on this host: the leaf commands fail without it, so a
+  # failed download or a bad digest is an install failure, not a warning.
   if [ -n "${helper:-}" ]; then
-    if curl -fsSL "$baseurl/$helper" -o "$tmp/$helper" 2>/dev/null; then
+    if awk -v name="$helper" '$2 == name { found = 1 } END { exit !found }' "$tmp/CHECKSUMS.txt"; then
+      fetch "$baseurl/$helper" "$tmp/$helper"
       verify "$tmp" "$helper" "$tmp/CHECKSUMS.txt"
       install -m 755 "$tmp/$helper" "$bin/guest-exec" || fail "could not write $bin/guest-exec"
     fi
