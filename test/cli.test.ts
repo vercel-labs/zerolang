@@ -46,7 +46,10 @@ test("--help lists the commands that exist", () => {
   assert.match(result.stdout, /verify-leaf/);
   assert.match(result.stdout, /run-leaf/);
   assert.match(result.stdout, /trace-leaf/);
+  assert.match(result.stdout, /zero new/);
   assert.match(result.stdout, /zero create/);
+  assert.match(result.stdout, /zero write/);
+  assert.match(result.stdout, /zero catalog validate/);
 });
 
 test("--help --json lists the commands as JSON", () => {
@@ -61,9 +64,11 @@ test("--help --json lists the commands as JSON", () => {
     "run-leaf",
     "trace-leaf",
     "catalog",
+    "new",
     "create",
     "observe",
     "edit",
+    "write",
     "test",
     "revisions",
     "receipt",

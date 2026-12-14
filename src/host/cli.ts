@@ -27,13 +27,15 @@ import type {
   TraceStep,
 } from "./protocol.ts";
 import { diffTrace, parsePrediction, type PredictedStep, type TraceDiff } from "./trace-diff.ts";
+import { parseHexInput } from "../verify/parse-hex.ts";
 
 const EXIT_OK: number = 0;
 const EXIT_FAIL: number = 1;
 const EXIT_USAGE: number = 2;
 
 const USAGE: readonly string[] = [
-  "  run-leaf   --code FILE | --code-hex HEX  [--stdin FILE | --stdin-hex HEX]",
+  "  run-leaf   --code FILE | --code-hex HEX | --code-hex-file FILE",
+  "              [--stdin FILE | --stdin-hex HEX]",
   "              [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--timings] [--json]",
   "  trace-leaf like run-leaf, plus [--max-steps N] and [--predict FILE]",
   "  Both verify the bytes first and refuse a leaf the verifier rejects.",
@@ -146,6 +148,12 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       const bytes: Uint8Array | null = hexBytes(value);
       if (bytes === null) return { options: null, error: "code-unreadable", detail: "--code-hex is not hex" };
       options.code = bytes;
+    } else if (flag === "--code-hex-file") {
+      const text: string | null = readText(value);
+      if (text === null) return { options: null, error: "code-unreadable", detail: value };
+      const parsed = parseHexInput(text);
+      if (parsed.ok === false) return { options: null, error: "code-unreadable", detail: value + ": " + parsed.error.message };
+      options.code = Uint8Array.from(parsed.bytes);
     } else if (flag === "--stdin") {
       const bytes: Uint8Array | null = readBytes(value);
       if (bytes === null) return { options: null, error: "stdin-unreadable", detail: value };

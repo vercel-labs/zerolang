@@ -223,6 +223,24 @@ Rules, all mandatory:
 9. **No imperative patch language.** There is no `add_slot`, no spill, no auto-grow,
    no multi-step patch script. One edit is one conditional equal-length replacement.
 
+### Replacing a range's content
+
+A range that starts from a skeleton holds a starter leaf, and the program that replaces it has a
+different length. `write` is that second shape: it replaces the whole used region of one range with
+the author's bytes, and it keeps every rule above that protects the revision.
+
+- The base is the current accepted revision, and its receipt must authenticate. A stale base fails
+  without side effects.
+- Only the declared range changes. Every byte outside it stays identical, and the range's entry
+  address never moves.
+- The new content may be shorter or longer than the old, but not longer than the range's capacity.
+  The used length recorded in the receipt and in `project.json` is the new content's length.
+- The same publication runs as an edit: the verifier accepts the range as a leaf and the public
+  cases pass before the revision is stored.
+- The first write on a skeleton also replaces `intent.md` and `tests/public.json`, because the
+  starter's criteria describe the starter. The bytes and the criteria they are accepted against are
+  published in one revision. After that revision both are frozen, and later changes are edits.
+
 ## 10. Verification (mandatory on every write)
 
 **Envelope and integrity**

@@ -87,6 +87,8 @@ the single write shape above.
 
 - `src/` holds `zero`, one command that runs the project tool and the evaluator. It builds with
   `scriptc --strict` and also runs under Node.
+- `src/templates/` holds the starting projects `zero new` publishes, as authored bytes and text.
+- `catalog/` holds verified routine bundles, each with its contract, manifest, bytes, and proof card.
 - `test/` holds the suite for the command and the differential parity check.
 - `docs/` holds the artifact contract and the website served at
   [zerolang.ai](https://zerolang.ai).

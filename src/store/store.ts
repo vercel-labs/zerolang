@@ -91,6 +91,9 @@ export type CommitInput = {
   app: readonly number[];
   sealed: SealedReceipt;
   expectedBase: string | null;
+  /** The criteria this image was accepted against, stored with it. */
+  intent: string;
+  tests: string;
 };
 
 export type CommitSuccess = { ok: true; digest: string; replaced: string | null };
@@ -159,13 +162,15 @@ export function commitRevision(dir: string, input: CommitInput): CommitSuccess |
         };
       }
     } else {
-      mkdirSync(snapshot, { recursive: true });
+      mkdirSync(join(snapshot, "tests"), { recursive: true });
       const buffer = Buffer.alloc(input.app.length);
       for (let i = 0; i < input.app.length; i++) {
         buffer[i] = input.app[i] as number;
       }
       writeFileSync(join(snapshot, "app"), buffer);
       writeFileSync(join(snapshot, "receipt.json"), receiptText);
+      writeFileSync(join(snapshot, "intent.md"), input.intent);
+      writeFileSync(join(snapshot, "tests", "public.json"), input.tests);
     }
   } catch (error) {
     return { ok: false, code: "store-unavailable", message: (error as Error).message };
@@ -180,7 +185,15 @@ export function commitRevision(dir: string, input: CommitInput): CommitSuccess |
   return { ok: true, digest: appDigest, replaced: current };
 }
 
-export type LoadedRevision = { ok: true; digest: string; app: number[]; sealed: SealedReceipt };
+export type LoadedRevision = {
+  ok: true;
+  digest: string;
+  app: number[];
+  sealed: SealedReceipt;
+  /** The criteria the revision recorded, as they were when it was accepted. */
+  intent: string;
+  tests: string;
+};
 
 export function loadRevision(dir: string, digest: string): LoadedRevision | StoreFailure {
   const snapshot = join(revisionsDir(dir), hexOf(digest));
@@ -194,11 +207,13 @@ export function loadRevision(dir: string, digest: string): LoadedRevision | Stor
       app.push(byte);
     }
     const sealed = JSON.parse(readFileSync(join(snapshot, "receipt.json"), "utf8")) as SealedReceipt;
+    const intent = readFileSync(join(snapshot, "intent.md"), "utf8");
+    const tests = readFileSync(join(snapshot, "tests", "public.json"), "utf8");
     const actual = digestBytes(app);
     if (actual !== digest) {
       return { ok: false, code: "envelope-mismatch", message: `revision ${digest} holds bytes that hash to ${actual}` };
     }
-    return { ok: true, digest, app, sealed };
+    return { ok: true, digest, app, sealed, intent, tests };
   } catch (error) {
     return { ok: false, code: "store-unavailable", message: (error as Error).message };
   }

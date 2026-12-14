@@ -10,20 +10,28 @@ related:
 The catalog, defined in the artifact contract, holds audited routines as immutable byte bundles. A
 program includes a routine instead of authoring the same work in its own range.
 
-<Callout title="No bundles in this tree">
-  The catalog is defined in section 12 of the artifact contract. This tree contains no bundles, so
-  nothing on this page can be called yet.
-</Callout>
+The bundles in this tree are data, and each one validates on its own:
+
+```sh
+zero catalog validate --dir catalog/core/count_byte@1.0.0
+```
+
+The command checks the contract schema, the manifest schema, the digest of every listed file, the
+byte count and digest of `x86_64.bin`, and the bundle digest. A bundle whose bytes changed is
+reported rather than accepted.
 
 ## Bundle layout
 
 Each entry is a directory named for its routine and version.
 
 ```text
-catalog/<name>@<version>/
+catalog/<group>/<name>@<version>/
+  contract.json      ABI, memory regions, side effects, termination, code digest
+  manifest.json      SHA-256 of every file in the bundle, and the bundle digest
   intent.md          behavior, non-goals, limits, rulings
   tests/public.json  literal cases
-  x86_64.bin         the machine-code bytes
+  x86_64.hex         the machine-code bytes, one decoded instruction per line
+  x86_64.bin         the same bytes as a binary file
   convention.md      registers, clobbers, stack bytes, bounds, side-effect class
   proof-card.md      correctness, size, latency and throughput against clang -O3 and rustc -O3
 ```
@@ -35,14 +43,11 @@ slower" against the faster of `clang -O3` and `rustc -O3`.
 
 ## Routines
 
-| Routine         | Work                                          |
-| --------------- | --------------------------------------------- |
-| `read_stdin`    | Read a bounded block of input into a buffer.  |
-| `print_decimal` | Write an integer as decimal digits.           |
-| `parse_int`     | Convert decimal digits to an integer.         |
-| `memcpy`        | Copy a bounded block of bytes.                |
-| `hash`          | Reduce a byte range to one integer.           |
-| `sort`          | Order a bounded array of bytes.               |
+| Routine | Work |
+| --- | --- |
+| `memcpy`, `memmove`, `memset` | Copy or fill a bounded block of bytes. |
+| `memcmp`, `memchr`, `find_byte`, `span_eq`, `strlen` | Compare, search, or measure a bounded block. |
+| `count_byte` | Count the bytes equal to one constant. |
 
 ## How a routine enters a program
 

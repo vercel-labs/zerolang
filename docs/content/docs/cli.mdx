@@ -145,6 +145,7 @@ guest helper that `pnpm run build:guest` builds.
 | ---------------------------------- | ---------------------------------------------------------------------- |
 | `--code <path>`                    | The leaf, as a file of raw bytes                                        |
 | `--code-hex <hex>`                 | The leaf, as hex pairs with no spaces                                   |
+| `--code-hex-file <path>`           | The leaf, as framed hex with `;` comments, the way an author edits it   |
 | `--stdin <path>`, `--stdin-hex <hex>` | The input bytes. With neither, the input is empty                     |
 | `--timeout-ms <n>`                 | Wall-clock limit. The default is 2000                                   |
 | `--cpu-ms <n>`                     | CPU-time limit. The default is 1000                                     |
@@ -211,17 +212,9 @@ $ echo $?
 2
 ```
 
-## Operations the contract defines
+## Edit requests
 
-The artifact contract defines two further operations, for whole programs. The command line does not
-have them yet.
-
-| Operation | Input                                                          | Returns                                                                                                                                                                                      |
-| --------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `observe` | A range id and a maximum byte count                             | Range bytes, digest, capacity, used length, decoded instruction boundaries, register facts, allowed branch targets, the current receipt, and the first failing witness after a refused edit |
-| `edit`    | `base_digest`, `range_id`, `offset`, `expected_hex`, `new_hex`  | A new immutable revision and a fresh receipt, or a refusal with one of the contract failure codes and no change to the project                                                               |
-
-An `edit` request is one JSON object:
+An `edit` request is one JSON object in the contract. `zero edit` takes the same fields as flags:
 
 ```json
 {
@@ -233,7 +226,7 @@ An `edit` request is one JSON object:
 }
 ```
 
-See [program format](/docs/program-format) for the checks an edit must pass, and the
+See [write a program](/docs/writing-a-program) for the authoring loop, [program format](/docs/program-format) for the checks an edit must pass, and the
 [artifact contract](https://github.com/vercel-labs/zerolang/blob/main/docs/artifact-contract.md) for
 the normative definitions.
 
@@ -244,13 +237,16 @@ the `app` image, and the revisions the evaluator has accepted.
 
 | Command | Effect | Exit |
 | --- | --- | --- |
+| `zero new <dir> [--template <name>]` | Create a project from a skeleton and publish its first revision | 0, or 1 when a starter artifact is rejected |
 | `zero create <dir> --range id:offset:capacity --leaf <hex>` | Create the project and publish its first revision | 0, or 1 when the leaf is rejected |
 | `zero observe --project <dir> [--range <id>]` | Print a range's bytes, capacity, used length, and digest | 0, or 1 for an unknown range |
 | `zero edit --project <dir> --range <id> --offset <n> --expected <hex> --new <hex>` | Replace bytes in place, verify, and publish a revision | 0, or 1 when the edit is refused |
+| `zero write --project <dir> --range <id> --leaf-file <path>` | Replace the range's whole content, and optionally its intent and cases, then publish | 0, or 1 when the write is refused |
 | `zero test --project <dir>` | Verify every range and report the recorded cases | 0, or 1 when a range stops verifying |
 | `zero revisions --project <dir>` | List the stored revisions and the current one | 0 |
 | `zero receipt --project <dir>` | Re-derive the current receipt and check its authentication | 0, or 1 when it does not match |
 | `zero rollback --project <dir> --to <digest>` | Point the project at an earlier revision | 0, or 1 for an unknown revision |
+| `zero catalog validate --dir <bundle-dir>` | Check a catalog bundle's contract, manifest, and file digests | 0, or 1 when the bundle does not match |
 
 An edit is refused when the bytes do not match `--expected`, when the replacement changes the length,
 when it runs past the range capacity, or when the range no longer verifies as a leaf. A refused edit

@@ -5,7 +5,7 @@
  * Every command prints JSON. A rejected artifact exits 1, a usage error exits 2.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import {
   checkReceipt,
@@ -32,11 +32,14 @@ import {
   usedBytes,
   writeKey,
   type Project,
+  type ProjectFile,
   type RangeSpec,
 } from "../project/project.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
-import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
+import { runCases } from "../host/cases.ts";
+import { parseSuite } from "../host/runner.ts";
 import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
+import { findTemplate, TEMPLATES, templateLeaf, type Template } from "../templates/templates.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE } from "../verify/isa-profile.ts";
@@ -55,9 +58,11 @@ export const ALL_COMMANDS: readonly string[] = [
   "run-leaf",
   "trace-leaf",
   "catalog",
+  "new",
   "create",
   "observe",
   "edit",
+  "write",
   "test",
   "revisions",
   "receipt",
@@ -74,12 +79,17 @@ const USAGE = [
   NAME + " " + VERSION + ": build and change programs written as hex bytes",
   "",
   "Usage:",
+  "  zero new <dir> [--template <name>]       start from a verified skeleton and",
+  "                                          publish its first revision",
   "  zero create <dir> --range id:offset:capacity --leaf <hex>",
   "                                          create a project and publish its first revision",
+  "                                          (--leaf-file <path> takes the bytes from a file)",
   "  zero observe --project <dir> [--range <id>]",
   "                                          read a range, its capacity, and the receipt digest",
   "  zero edit --project <dir> --range <id> --offset <n> --expected <hex> --new <hex>",
   "                                          replace bytes in a range, verified before publication",
+  "  zero write --project <dir> --range <id> --leaf-file <path>",
+  "                                          replace the range's whole content from a hex file",
   "  zero test --project <dir>               verify every range and run its public cases",
   "  zero revisions --project <dir>          list the stored revisions",
   "  zero receipt --project <dir>            check the current receipt against the artifacts",
@@ -240,68 +250,6 @@ function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[]): Ver
   return null;
 }
 
-/**
- * Runs a range's public cases in the isolated guest and compares the leaf's return
- * value with the number each case names in `stdout`. The envelope would print that
- * number as a line; the guest returns it in `rax`, which is the same value one layer
- * lower. A case that cannot be run is a refusal, not a pass.
- */
-function runCases(leaf: readonly number[], tests: string): { ok: true; results: CaseResult[] } | { ok: false; code: string; message: string; results: CaseResult[] } {
-  const parsed = parseSuite(tests);
-  const results: CaseResult[] = [];
-  if (parsed.suite === null) {
-    return { ok: false, code: "case-invalid", message: parsed.detail === "" ? parsed.error : parsed.detail, results };
-  }
-  const code = Uint8Array.from(leaf);
-  for (const testCase of parsed.suite.cases) {
-    const input = hexToBytes(testCase.stdin_hex);
-    if (input === null) {
-      return { ok: false, code: "case-invalid", message: testCase.name + ": stdin_hex is not hex", results };
-    }
-    const reply: RunReply = runGuest({
-      code,
-      stdin: input,
-      limits: limitsFor(testCase),
-      trace: false,
-      maxSteps: 0,
-      unverified: false,
-    });
-    if (reply.error !== "") {
-      const code = reply.error.indexOf("helper") >= 0 ? "host-unavailable" : "case-invalid";
-      return { ok: false, code, message: reply.error + ": " + reply.detail, results };
-    }
-    const run = reply.run;
-    const expected = expectedResult(testCase);
-    const ok =
-      expected !== null &&
-      run.outcome === "returned" &&
-      run.resultDec === String(expected);
-    results.push({
-      name: testCase.name,
-      ok,
-      detail: ok
-        ? "returned " + run.resultDec
-        : "expected " + (expected === null ? "a decimal line" : String(expected)) + ", got " + run.outcome + " " + run.resultDec,
-    });
-  }
-  for (const result of results) {
-    if (!result.ok) {
-      return { ok: false, code: "case-failed", message: result.name + ": " + result.detail, results };
-    }
-  }
-  return { ok: true, results };
-}
-
-/** The expected return value a case names in `stdout`, as a decimal line. */
-function expectedResult(testCase: TestCase): number | null {
-  const text = testCase.stdout.trim();
-  if (/^-?[0-9]+$/.test(text) === false) {
-    return null;
-  }
-  const value = Number(text);
-  return Number.isSafeInteger(value) ? value : null;
-}
-
 type SuiteState =
   | { kind: "empty" }
   | { kind: "cases" }
@@ -337,7 +285,7 @@ function publish(
   app: readonly number[],
   rangeId: string | null,
   expectedBase: string | null,
-): { ok: true; digest: string } | { ok: false; code: string; message: string } {
+): { ok: true; digest: string; cases: CaseResult[] } | { ok: false; code: string; message: string } {
   // A receipt records what was verified, so the public cases run before publication
   // and a failing case stops it.
   let publicResults: CaseResult[] = [];
@@ -358,7 +306,13 @@ function publish(
   }
   const receipt = buildReceipt({ ...project, app: app.slice() }, expectedBase, publicResults);
   const sealed: SealedReceipt = sealReceipt(receipt, project.key);
-  const committed = commitRevision(project.dir, { app, sealed, expectedBase });
+  const committed = commitRevision(project.dir, {
+    app,
+    sealed,
+    expectedBase,
+    intent: project.intent,
+    tests: project.tests,
+  });
   if (committed.ok === false) {
     return { ok: false, code: committed.code, message: committed.message };
   }
@@ -371,7 +325,102 @@ function publish(
   } catch (error) {
     return { ok: false, code: "store-unavailable", message: (error as Error).message };
   }
-  return { ok: true, digest: committed.digest };
+  return { ok: true, digest: committed.digest, cases: publicResults };
+}
+
+/**
+ * The bytes and text a project starts with. `--template` names one of the skeletons the
+ * repository ships; an explicit `--range`, `--leaf`, `--leaf-file`, `--intent-file`, or
+ * `--tests-file` replaces the template's value for that artifact.
+ */
+type Starter = {
+  template: Template | null;
+  ranges: RangeSpec[];
+  leaf: number[];
+  intent: string;
+  tests: string;
+};
+
+function starterFrom(args: Args): Starter | { ok: false; status: number } {
+  const rangeTexts = flagValues(args, "range");
+  const templateName = flagValue(args, "template");
+  let template: Template | null = null;
+  if (templateName !== null) {
+    template = findTemplate(templateName);
+    if (template === null) {
+      let known = "";
+      for (const entry of TEMPLATES) {
+        known += (known === "" ? "" : ", ") + entry.name;
+      }
+      usageError("no template named " + templateName + "; the templates are " + known);
+      return { ok: false, status: EXIT_USAGE };
+    }
+  }
+
+  let ranges: RangeSpec[] = [];
+  if (rangeTexts.length > 0) {
+    const parsed = parseRanges(rangeTexts);
+    if (Array.isArray(parsed) === false) {
+      const problem = parsed as { code: string; message: string };
+      refuse(problem.code, problem.message);
+      return { ok: false, status: EXIT_REJECTED };
+    }
+    ranges = parsed as RangeSpec[];
+  } else if (template !== null) {
+    ranges = [
+      {
+        range_id: template.range_id,
+        file_offset: template.file_offset,
+        capacity: template.capacity,
+        used_length: template.capacity,
+        allowed_edges: [],
+      },
+    ];
+  } else {
+    usageError("create needs at least one --range id:offset:capacity, or --template <name>");
+    return { ok: false, status: EXIT_USAGE };
+  }
+
+  let leaf: number[] | null = null;
+  const leafHex = flagValue(args, "leaf");
+  const leafFile = flagValue(args, "leaf-file");
+  if (leafHex !== null && leafFile !== null) {
+    usageError("--leaf and --leaf-file both name the starter bytes; pass one");
+    return { ok: false, status: EXIT_USAGE };
+  }
+  if (leafHex !== null) {
+    leaf = hexBytes(leafHex);
+    if (leaf === null) {
+      refuse("bad-hex", "the --leaf value is not hex bytes");
+      return { ok: false, status: EXIT_REJECTED };
+    }
+  } else if (leafFile !== null) {
+    const text = readTextFlag(args, "leaf-file");
+    if (text === null) {
+      usageError("cannot read " + leafFile);
+      return { ok: false, status: EXIT_USAGE };
+    }
+    leaf = hexBytes(text);
+    if (leaf === null) {
+      refuse("bad-hex", leafFile + " does not hold hex bytes");
+      return { ok: false, status: EXIT_REJECTED };
+    }
+  } else if (template !== null) {
+    leaf = templateLeaf(template);
+    if (leaf === null) {
+      refuse("bad-hex", "the " + template.name + " template's starter leaf is not hex");
+      return { ok: false, status: EXIT_REJECTED };
+    }
+  } else {
+    usageError("create needs --leaf \"<hex>\" or --leaf-file <path> for the first range");
+    return { ok: false, status: EXIT_USAGE };
+  }
+
+  const intentText = readTextFlag(args, "intent-file");
+  const testsText = readTextFlag(args, "tests-file");
+  const intent = intentText ?? (template !== null ? template.intent : INTENT_TEMPLATE);
+  const tests = testsText ?? (template !== null ? template.tests : TESTS_TEMPLATE);
+  return { template, ranges, leaf, intent, tests };
 }
 
 function createCommand(args: Args): number {
@@ -382,25 +431,12 @@ function createCommand(args: Args): number {
   if (existsSync(join(target, "project.json"))) {
     return refuse("exists", target + " already holds a project");
   }
-  const rangeTexts = flagValues(args, "range");
-  if (rangeTexts.length === 0) {
-    return usageError("create needs at least one --range id:offset:capacity");
+  const starter = starterFrom(args);
+  if ("ok" in starter) {
+    return starter.status;
   }
-  const parsed = parseRanges(rangeTexts);
-  if (Array.isArray(parsed) === false) {
-    const problem = parsed as { code: string; message: string };
-    return refuse(problem.code, problem.message);
-  }
-  const ranges = parsed as RangeSpec[];
-
-  const leafHex = flagValue(args, "leaf");
-  if (leafHex === null) {
-    return usageError("create needs --leaf \"<hex>\" for the first range");
-  }
-  const leaf = hexBytes(leafHex);
-  if (leaf === null) {
-    return refuse("bad-hex", "the --leaf value is not hex bytes");
-  }
+  const ranges = starter.ranges;
+  const leaf = starter.leaf;
   const first = ranges[0] as RangeSpec;
   if (leaf.length > first.capacity) {
     return refuse("capacity-overflow", "the leaf is larger than the first range's capacity");
@@ -430,8 +466,8 @@ function createCommand(args: Args): number {
     app[first.file_offset + i] = leaf[i] as number;
   }
 
-  const intent = readTextFlag(args, "intent-file") ?? INTENT_TEMPLATE;
-  const tests = readTextFlag(args, "tests-file") ?? TESTS_TEMPLATE;
+  const intent = starter.intent;
+  const tests = starter.tests;
 
   // The cases run before anything is written, so a project that cannot pass its own
   // spec leaves no half-made directory behind.
@@ -468,7 +504,21 @@ function createCommand(args: Args): number {
     if (published.ok === false) {
       return refuse(published.code, published.message);
     }
-    emit(JSON.stringify({ ok: true, project: target, revision: published.digest, ranges: ranges.length, bytes: app.length }, null, 2));
+    emit(JSON.stringify({
+      ok: true,
+      project: target,
+      revision: published.digest,
+      template: starter.template === null ? null : starter.template.name,
+      range_id: first.range_id,
+      range_offset: first.file_offset,
+      range_capacity: first.capacity,
+      used_length: leaf.length,
+      bytes: app.length,
+      starter: starter.template === null ? null : starter.template.starter,
+      starter_hex: starter.template === null ? null : starter.template.leaf_hex,
+      next: "zero write --project " + target + " --range " + first.range_id + " --leaf-file <leaf.hex> --intent-file intent.md --tests-file tests.json",
+      cases: published.cases,
+    }, null, 2));
     return EXIT_OK;
   } catch (error) {
     return refuse("store-unavailable", (error as Error).message);
@@ -642,7 +692,185 @@ function editCommand(args: Args): number {
   if (published.ok === false) {
     return refuse(published.code, published.message);
   }
-  emit(JSON.stringify({ ok: true, revision: published.digest, range: range.range_id, offset, length: replacement.length }, null, 2));
+  emit(JSON.stringify({
+    ok: true,
+    revision: published.digest,
+    range: range.range_id,
+    offset,
+    length: replacement.length,
+    cases: published.cases,
+  }, null, 2));
+  return EXIT_OK;
+}
+
+/**
+ * `zero write`: replace a range's whole used region with the author's bytes.
+ *
+ * `edit` replaces a span of equal length, which keeps a revision's layout fixed. A range
+ * that starts from a skeleton needs the other half of that story: the slot stays where it
+ * is, and its content is replaced whole, from the starter bytes to the program's bytes.
+ * The rules that make a revision meaningful still hold. The base is the accepted
+ * revision, the receipt must authenticate, nothing outside the range may change, the
+ * range's entry address never moves, the content may not exceed the slot's capacity, and
+ * the verifier and the public cases run before publication.
+ */
+function writeCommand(args: Args): number {
+  const loaded = loadForCommand(args);
+  if (loaded.ok === false) {
+    return loaded.status;
+  }
+  const project = loaded.project;
+  if (authorReceiptPresent(project.dir)) {
+    return refuse("receipt-untrusted", "a receipt.json written by an author is not accepted; remove it and write again");
+  }
+  const rangeId = flagValue(args, "range");
+  if (rangeId === null) {
+    return usageError("write needs --range <id> and --leaf-file <path> (or --leaf <hex>)");
+  }
+  const range = findRange(project, rangeId);
+  if (range === null) {
+    return refuse("range-unknown", "no range named " + rangeId);
+  }
+  let leaf: number[] | null = null;
+  const leafHex = flagValue(args, "leaf");
+  const leafFile = flagValue(args, "leaf-file");
+  if (leafHex !== null && leafFile !== null) {
+    return usageError("--leaf and --leaf-file both name the bytes; pass one");
+  }
+  if (leafHex !== null) {
+    leaf = hexBytes(leafHex);
+  } else if (leafFile !== null) {
+    const text = readTextFlag(args, "leaf-file");
+    if (text === null) {
+      return usageError("cannot read " + leafFile);
+    }
+    leaf = hexBytes(text);
+  } else {
+    return usageError("write needs --leaf-file <path> or --leaf <hex>");
+  }
+  if (leaf === null) {
+    return refuse("bad-hex", "the bytes are not hex");
+  }
+  if (leaf.length > range.capacity) {
+    return refuse("capacity-overflow", "the bytes are larger than the range's capacity of " + String(range.capacity));
+  }
+
+  const base = currentDigest(project.dir);
+  if (base === null) {
+    return refuse("range-unknown", "this project has no published revision");
+  }
+  const accepted = loadRevision(project.dir, base);
+  if (accepted.ok === false) {
+    return refuse(accepted.code, accepted.message);
+  }
+  if (sameBytes(project.app, accepted.app) === false) {
+    return refuse("stale-base", "the working image is not revision " + base);
+  }
+  // The accepted revision carries its own intent and cases, so a write may replace them
+  // in the same revision it publishes. What must authenticate is the revision being
+  // replaced, checked against the artifacts it recorded.
+  const authenticated = checkReceipt(
+    accepted.sealed,
+    { app: accepted.app, intent: accepted.intent, tests: accepted.tests },
+    project.key,
+  );
+  if (authenticated.ok === false) {
+    return refuse("receipt-untrusted", authenticated.message);
+  }
+
+  const nextApp = project.app.slice();
+  const span = Math.max(range.used_length, leaf.length);
+  for (let i = 0; i < span; i++) {
+    nextApp[range.file_offset + i] = i < leaf.length ? (leaf[i] as number) : 0xcc;
+  }
+  for (let i = 0; i < project.app.length; i++) {
+    const inSpan = i >= range.file_offset && i < range.file_offset + span;
+    if (!inSpan && (project.app[i] as number) !== (nextApp[i] as number)) {
+      return refuse("outside-span-changed", "the write changed bytes outside the range");
+    }
+  }
+
+  const nextRanges: RangeSpec[] = [];
+  for (const entry of project.file.ranges) {
+    if (entry.range_id === range.range_id) {
+      nextRanges.push({
+        range_id: entry.range_id,
+        file_offset: entry.file_offset,
+        capacity: entry.capacity,
+        used_length: leaf.length,
+        allowed_edges: entry.allowed_edges,
+      });
+    } else {
+      nextRanges.push(entry);
+    }
+  }
+
+  const refusal = verifyRanges(nextApp, nextRanges);
+  if (refusal !== null) {
+    emit(JSON.stringify({
+      ok: false,
+      code: refusal.code,
+      message: refusal.message,
+      offset: refusal.offset,
+      violatedInvariant: refusal.violatedInvariant,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+
+  // The first authoring revision takes over the starter's placeholder intent and cases
+  // as well: the bytes and the criteria they are accepted against are published
+  // together, and every later edit must keep both. A file that cannot be read is a
+  // usage error, not a silent reuse of the starter's text.
+  const intentText = readTextFlag(args, "intent-file");
+  const testsText = readTextFlag(args, "tests-file");
+  if (flagValue(args, "intent-file") !== null && intentText === null) {
+    return usageError("cannot read " + String(flagValue(args, "intent-file")));
+  }
+  if (flagValue(args, "tests-file") !== null && testsText === null) {
+    return usageError("cannot read " + String(flagValue(args, "tests-file")));
+  }
+  const nextIntent = intentText === null ? project.intent : intentText;
+  const nextTests = testsText === null ? project.tests : testsText;
+  const suite = suiteState(nextTests);
+  if (suite.kind === "invalid") {
+    return refuse("suite-invalid", suite.message);
+  }
+
+  const nextFile: ProjectFile = {
+    schema: project.file.schema,
+    target: project.file.target,
+    abi: project.file.abi,
+    ranges: nextRanges,
+  };
+  const nextProject: Project = {
+    dir: project.dir,
+    file: nextFile,
+    intent: nextIntent,
+    tests: nextTests,
+    app: project.app,
+    key: project.key,
+  };
+  const published = publish(nextProject, nextApp, range.range_id, base);
+  if (published.ok === false) {
+    return refuse(published.code, published.message);
+  }
+  // The receipt records the range's used length, and every later command reads the
+  // project file, so the two are written together after publication succeeds.
+  try {
+    writeFileSync(join(project.dir, "project.json"), JSON.stringify(nextFile, null, 2) + "\n");
+    writeFileSync(join(project.dir, "intent.md"), nextIntent);
+    writeFileSync(join(project.dir, "tests", "public.json"), nextTests);
+  } catch (error) {
+    return refuse("store-unavailable", (error as Error).message);
+  }
+  emit(JSON.stringify({
+    ok: true,
+    revision: published.digest,
+    range: range.range_id,
+    used_length: leaf.length,
+    capacity: range.capacity,
+    cases: published.cases,
+  }, null, 2));
   return EXIT_OK;
 }
 
@@ -759,8 +987,7 @@ function receiptCommand(args: Args): number {
   return EXIT_OK;
 }
 
-function rollbackCommand(args: Args): number {
-  const loaded = loadForCommand(args);
+function rollbackCommand(args: Args): number {  const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
   }
@@ -811,8 +1038,15 @@ export function runCli(argv: readonly string[]): number {
   }
 
   if (command === "create" || command === "init") return createCommand(parsed);
+  if (command === "new") {
+    if (flagValue(parsed, "template") === null) {
+      parsed.flags.push({ name: "template", value: "cli" });
+    }
+    return createCommand(parsed);
+  }
   if (command === "observe" || command === "read") return observeCommand(parsed);
   if (command === "edit") return editCommand(parsed);
+  if (command === "write") return writeCommand(parsed);
   if (command === "test") return testCommand(parsed);
   if (command === "revisions") return revisionsCommand(parsed);
   if (command === "receipt") return receiptCommand(parsed);
