@@ -350,6 +350,13 @@ test("create refuses duplicate range ids and overlapping ranges", () => {
   assert.equal(json(edge).code, "edge-out-of-range");
 });
 
+test("create refuses duplicate allowed edges", () => {
+  const dir = fresh();
+  const dup = runZerolang(["create", join(dir, "dupedge"), "--range", "leaf:0:64:0,0", "--leaf", LEAF]);
+  assert.equal(dup.status, 1, dup.stdout);
+  assert.equal(json(dup).code, "edge-out-of-range");
+});
+
 test("a receipt.json written by an author is refused by receipt and by edit", () => {
   const dir = createProject();
   writeFileSync(join(dir, "receipt.json"), JSON.stringify({ ok: true, app_digest: "sha256:00" }) + "\n");
