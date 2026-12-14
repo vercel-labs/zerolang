@@ -137,6 +137,31 @@ test("a rip-relative lea is refused", () => {
   assert.equal(report.code, "illegal-memory-access");
 });
 
+// lea rax,[rdi+rsi-1]; xor edx,edx; loop: movzx ecx,[rax]; lea rax,[rax-1];
+// inc rdx; cmp rdx,rsi; jb loop; ret. The pointer starts at the last byte and
+// walks down past the buffer; the domain has no ptr-to-counter relation, so
+// this refuses fail-closed alongside the faulting variant above.
+const LEA_COUNTDOWN =
+  "48 85 f6 74 16 48 8d 44 37 ff 31 d2 0f b6 08 48 8d 40 ff 48 ff c2 48 39 f2 72 f1 c3";
+
+// lea rax,[abs]; ret. Absolute addressing is refused even without a load.
+const LEA_ABSOLUTE = "48 8d 04 15 00 00 00 00 c3";
+
+test("a lea pointer counting down from the last byte is refused", () => {
+  const { status, report } = verify(LEA_COUNTDOWN);
+
+  assert.equal(status, 1);
+  assert.equal(report.ok, false);
+});
+
+test("an absolute lea is refused", () => {
+  const { status, report } = verify(LEA_ABSOLUTE);
+
+  assert.equal(status, 1);
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "illegal-memory-access");
+});
+
 test("a load through an unguarded lea pointer is refused", () => {
   const { status, report } = verify(LEA_LOAD_UNGUARDED);
 
