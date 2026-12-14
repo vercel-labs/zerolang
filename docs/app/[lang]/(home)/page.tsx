@@ -75,7 +75,7 @@ const verdict = [
   ["instructions", "10"],
   ["loops", "1"],
   ["branches", "2"],
-  ["second decoder", "objdump, 10 of 10 agree"],
+  ["second decoder", "builtin-x64, 10 of 10 agree"],
 ] as const;
 
 // Why the program is hex rather than assembly or a compiled language.
@@ -195,6 +195,7 @@ const Head = ({
   </div>
 );
 
+/** One bar of the speed chart, to scale, with its value beside it. */
 const HomePage = async ({ params }: PageProps<"/[lang]">) => {
   const { lang } = await params;
   const path = (href: string) => getLocalizedPath(lang, href);
@@ -323,6 +324,19 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
           The verifier&apos;s report for the 25-byte leaf, and three leaves it
           refused, with the code and message it printed for each.
         </p>
+      </section>
+
+      <section className="py-24 sm:py-32">
+        <Head
+          href={path("/docs/program-format")}
+          link="Read the program format"
+          title="Speed"
+          lead="Software as fast as it can be."
+        >
+          Speed is a goal. This site makes no claim about how fast a program
+          runs or how long an edit takes; a claim needs a run whose harness and
+          logs are in the repository.
+        </Head>
       </section>
 
       <section className={`py-24 sm:py-32 ${lit}`}>

@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { runCli } from "./harness.ts";
-import { compareWithOracle } from "../src/verify/cross-check.ts";
+import { compareWithOracle, crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
+import { decodeWithOracle } from "../src/verify/oracle-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 
 type VerifyReport = {
@@ -101,6 +102,17 @@ test("a 64-bit immediate leaf verifies", () => {
   assert.equal(report.facts?.instructions, 2);
 });
 
+test("REX prefixes whose bits change the instruction verify", () => {
+  // xor rax,r8; ret (REX.W and REX.R), mov r8d,ecx; ret (REX.B), and dl,dil; ret
+  // (a bare REX, which renames dh to sil).
+  for (const hex of ["4c 31 c0 c3", "41 89 c8 c3", "40 20 fa c3"]) {
+    const { status, report } = verify(hex);
+
+    assert.equal(status, 0, hex + ": " + report.message);
+    assert.equal(report.ok, true);
+  }
+});
+
 test("instruction-framed hex with comments verifies, and comments are ignored", () => {
   const framed = "0000: 31 c0          ; xor eax, eax\n0002: c3              ; ret";
   const { status, report } = verify(framed);
@@ -140,6 +152,17 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a guard the path jumps past", hex: "eb 06 48 83 fe 08 73 07 31 c0 c3 0f b6 47 07 c3", code: "unreachable-instruction", offset: 2 },
   { name: "a counter reset inside the loop", hex: "31 c0 48 85 f6 74 13 31 d2 48 39 f2 73 0b 0f b6 0c 17 48 ff c2 31 d2 eb f0 c3 c3", code: "non-monotone-back-edge", offset: 14 },
   { name: "a 16-bit ret", hex: "66 c3", code: "opcode-not-allowed", offset: 0 },
+  // The REX prefix: every set bit has to change the instruction it precedes, and a
+  // prefix with no bit set has to rename a byte register the instruction names.
+  { name: "a bare REX prefix on ret", hex: "40 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a REX.W bit on ret", hex: "48 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a REX.R bit on ret", hex: "44 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a REX.X bit with no SIB byte", hex: "42 31 c0 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a REX.R bit on a shift group", hex: "4c d1 fa c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a REX.R bit on setcc", hex: "44 0f 95 c0 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a REX.B bit on a rip-relative operand", hex: "41 8b 05 00 00 00 00 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a bare REX prefix where no byte register is renamed", hex: "40 88 c0 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a 66 prefix on the byte accumulator test", hex: "66 a8 55 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "a loop branching on the input length instead of its counter", hex: "31 c0 48 ff c0 48 83 fe 08 72 f7 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a decreasing counter that wraps past zero", hex: "31 c9 48 ff c9 48 83 f9 08 77 f7 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a step that never meets its exit equality", hex: "31 c9 48 83 c1 03 48 83 f9 08 75 f6 c3", code: "non-monotone-back-edge", offset: 2 },
@@ -330,6 +353,76 @@ test("the oracle cross-check compares the byte halves an instruction names", () 
 
   const missing = compareWithOracle(decoded.insns, claimed("0x0"));
   assert.equal(missing[0]?.field, "operands");
+});
+
+test("the cross-check uses the in-process second decoder", () => {
+  const { status, report } = verify(ARITHMETIC);
+
+  assert.equal(status, 0);
+  assert.equal(report.ok, true);
+  assert.equal(report.oracle.used, true);
+  assert.equal(report.oracle.name, "builtin-x64");
+  assert.equal(report.oracle.checked, 2);
+});
+
+test("the second decoder reports boundaries, mnemonics, and operands", () => {
+  // xor eax,eax; cmp byte [rdi+rdx],0x0a; ret
+  const decoded = decodeWithOracle([0x31, 0xc0, 0x80, 0x3c, 0x17, 0x0a, 0xc3]);
+
+  assert.equal(decoded.ok, true);
+  if (decoded.ok) {
+    assert.deepEqual(
+      decoded.insns.map((insn) => [insn.offset, insn.length, insn.mnemonic]),
+      [
+        [0, 2, "xor"],
+        [2, 4, "cmp"],
+        [6, 1, "ret"],
+      ],
+    );
+    assert.equal(decoded.insns[1]?.operands, "byte ptr [rdi+rdx*1],0xa");
+  }
+});
+
+test("the second decoder refuses a byte it cannot account for", () => {
+  // ud2: a legal encoding that is outside the second decoder's forms.
+  const decoded = decodeWithOracle([0x0f, 0x0b]);
+
+  assert.equal(decoded.ok, false);
+  if (decoded.ok === false) {
+    assert.equal(decoded.offset, 0);
+    assert.match(decoded.message, /not a form/);
+  }
+});
+
+test("a cross-check that disagrees with the second decoder rejects the leaf", () => {
+  const bytes = [0x31, 0xc0, 0xc3];
+  const decoded = decodeLeaf(bytes);
+  if (decoded.ok === false) {
+    assert.fail(`expected the decoder to accept a three-byte leaf: ${decoded.message}`);
+  }
+
+  const honest = crossCheck(bytes, decoded.insns);
+  assert.equal(honest.ok, true);
+
+  // The second decoder reports a two-byte xor; tell the cross-check it was one byte.
+  const wrong = decoded.insns.map((insn) => ({ ...insn }));
+  (wrong[0] as { length: number }).length = 1;
+  const result = crossCheck(bytes, wrong);
+  assert.equal(result.ok, false);
+  if (result.ok === false) {
+    assert.equal(result.code, "decoder-disagreement");
+    assert.equal(result.disagreements[0]?.field, "length");
+  }
+});
+
+test("a leaf the second decoder cannot read fails closed", () => {
+  const result = crossCheck([0x0f, 0x0b], []);
+
+  assert.equal(result.ok, false);
+  if (result.ok === false) {
+    assert.equal(result.code, "oracle-failed");
+    assert.match(result.message, /offset 0/);
+  }
 });
 
 test("the hex parser strips comments and rejects malformed input", () => {

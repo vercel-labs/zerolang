@@ -186,9 +186,10 @@ expected_hex, new_hex)`. Every rule below is mandatory.
 - The pinned envelope matches its recorded digest, segment lengths and permissions match the profile,
   and the stack is not executable.
 - The image is byte-identical to the prior revision outside the declared span.
-- The used region decodes with the built-in allowlist decoder and with an independent external
-  decoder. Any disagreement on an instruction boundary, a length, or an opcode class rejects the
-  candidate, and a missing oracle fails closed.
+- The used region decodes with the built-in allowlist decoder and with a second decoder written
+  separately from it; both run in process. Any disagreement on an instruction boundary, a length, an
+  opcode class, or a register rejects the candidate, and a byte either decoder cannot account for
+  fails closed.
 - Only the v1 scalar subset is accepted: data movement and arithmetic, comparison, conditional moves
   and sets, short and near jumps, callee-saved push and pop, and `ret`.
 - `syscall`, `sysenter`, `int`, `hlt`, `ud2`, `rdtsc`, indirect jumps and calls, SIMD and VEX

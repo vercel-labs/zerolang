@@ -55,8 +55,8 @@ after `;` that the verifier ignores.
 
 The report starts with `"ok": true` and `"code": "verified"`, and the exit status is 0. Its `facts`
 say what was proved: 10 instructions, 1 loop, 2 branches, and no stack use. Its `oracle` says that
-`objdump` agreed on all 10 instructions. The [CLI reference](/docs/cli#verify-leaf) shows the whole
-report.
+the second decoder agreed on all 10 instructions. The [CLI reference](/docs/cli#verify-leaf) shows
+the whole report.
 
 Now break it. Change `72 f1` to `eb f1`, which makes the loop's back edge unconditional, and verify
 again. The verifier refuses the leaf and exits with status 1, because the loop no longer has a
