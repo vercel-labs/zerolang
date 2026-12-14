@@ -117,16 +117,43 @@ export function diffTrace(predicted: readonly PredictedStep[], actual: readonly 
 
 type PredictionFile = { steps?: PredictedStep[] };
 
+/* The only fields a prediction step commits to; anything else is not compared. */
+const PREDICTION_FIELDS: readonly string[] = ["offset", ...TRACE_REGISTERS];
+
+/** Rebuilds one step from its known fields, refusing fields that are not string or number. */
+function predictionStep(item: PredictedStep): PredictedStep | null {
+  if (item === null || typeof item !== "object" || Array.isArray(item)) return null;
+  const step: PredictedStep = {};
+  for (const name of PREDICTION_FIELDS) {
+    const field: string | number | undefined = item[name];
+    if (field === undefined) continue;
+    if (typeof field !== "string" && typeof field !== "number") return null;
+    step[name] = field;
+  }
+  return step;
+}
+
+function predictionSteps(items: readonly PredictedStep[]): PredictedStep[] | null {
+  const out: PredictedStep[] = [];
+  for (const item of items) {
+    const step = predictionStep(item);
+    if (step === null) return null;
+    out.push(step);
+  }
+  return out;
+}
+
 /** Parse a prediction file: a bare array, or `{"steps": [...]}`. */
 export function parsePrediction(text: string): PredictedStep[] | null {
-  let raw: PredictedStep[] | PredictionFile;
+  let raw: PredictionFile | PredictedStep[];
   try {
-    raw = JSON.parse(text) as PredictedStep[] | PredictionFile;
+    raw = JSON.parse(text) as PredictionFile | PredictedStep[];
   } catch {
     return null;
   }
-  const file: PredictionFile = raw as PredictionFile;
-  if (Array.isArray(file.steps)) return file.steps as PredictedStep[];
-  if (Array.isArray(raw)) return raw as PredictedStep[];
-  return null;
+  if (Array.isArray(raw)) return predictionSteps(raw);
+  if (raw === null || typeof raw !== "object") return null;
+  const file: PredictionFile = raw;
+  if (Array.isArray(file.steps) === false) return null;
+  return predictionSteps(file.steps as PredictedStep[]);
 }
