@@ -19,7 +19,7 @@ test("--version --json reports the package version and target profile", () => {
     "target",
     "version",
   ]);
-  assert.equal(report["name"], "zerolang-eval");
+  assert.equal(report["name"], "zero");
   assert.equal(report["version"], packageJson().version);
   assert.equal(report["target"], "linux-x86_64");
   assert.equal(report["leafAbi"], "zerolang-leaf-v1");
@@ -32,7 +32,7 @@ test("--version prints one human-readable line", () => {
 
   assert.equal(result.status, 0);
   assert.equal(result.stderr, "");
-  assert.equal(result.stdout, `zerolang-eval ${version} (linux-x86_64)\n`);
+  assert.equal(result.stdout, `zero ${version} (linux-x86_64)\n`);
 });
 
 test("--help lists the commands that exist", () => {
@@ -46,6 +46,7 @@ test("--help lists the commands that exist", () => {
   assert.match(result.stdout, /verify-leaf/);
   assert.match(result.stdout, /run-leaf/);
   assert.match(result.stdout, /trace-leaf/);
+  assert.match(result.stdout, /zero create/);
 });
 
 test("--help --json lists the commands as JSON", () => {
@@ -53,7 +54,20 @@ test("--help --json lists the commands as JSON", () => {
 
   assert.equal(result.status, 0);
   const report = JSON.parse(result.stdout) as { commands: string[] };
-  assert.deepEqual(report.commands, ["--version", "--help", "verify-leaf", "run-leaf", "trace-leaf"]);
+  assert.deepEqual(report.commands, [
+    "--version",
+    "--help",
+    "verify-leaf",
+    "run-leaf",
+    "trace-leaf",
+    "create",
+    "observe",
+    "edit",
+    "test",
+    "revisions",
+    "receipt",
+    "rollback",
+  ]);
 });
 
 test("no command is a usage error", () => {
@@ -84,5 +98,5 @@ test("trailing arguments do not change a known command", () => {
   const result = runCli(["--version", "--json", "extra"]);
 
   assert.equal(result.status, 0);
-  assert.equal((JSON.parse(result.stdout) as Record<string, string>)["name"], "zerolang-eval");
+  assert.equal((JSON.parse(result.stdout) as Record<string, string>)["name"], "zero");
 });

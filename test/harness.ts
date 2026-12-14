@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 /** Repository root, so tests behave the same however they are invoked. */
 export const ROOT: string = new URL("..", import.meta.url).pathname;
 
-/** Set by `pnpm run test:strict` to point the suite at the shipped binary. */
-export const BIN: string = process.env.ZEROLANG_EVAL_BIN ?? "";
+/** Set by `pnpm run test:strict` to point every suite at the shipped `zero` binary. */
+export const BIN: string = process.env.ZERO_BIN ?? "";
 
 export type CliResult = {
   status: number;
@@ -13,12 +13,12 @@ export type CliResult = {
   stderr: string;
 };
 
-/** The command line that runs `zerolang-eval` for this test process. */
+/** The command line that runs `zero` for this test process. */
 export function cli(): { file: string; prefix: string[] } {
   if (BIN !== "") {
     return { file: BIN, prefix: [] };
   }
-  return { file: process.execPath, prefix: ["src/index.ts"] };
+  return { file: process.execPath, prefix: ["src/cli.ts"] };
 }
 
 export function runCli(args: readonly string[]): CliResult {
