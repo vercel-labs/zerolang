@@ -18,7 +18,16 @@ import {
   type Receipt,
   type SealedReceipt,
 } from "../receipt/receipt.ts";
-import { commitRevision, currentDigest, listRevisions, loadRevision, openStore, rollback } from "../store/store.ts";
+import {
+  commitRevision,
+  currentDigest,
+  listRevisions,
+  loadRevision,
+  openStore,
+  rollback,
+  workingImageProblem,
+  writeWorkingImage,
+} from "../store/store.ts";
 import { openEvaluatorKey, readEvaluatorKey } from "../receipt/key.ts";
 import {
   appDigest,
@@ -336,6 +345,12 @@ function publish(
   rangeId: string | null,
   expectedBase: string | null,
 ): { ok: true; digest: string } | { ok: false; code: string; message: string } {
+  // A project is untrusted input, so the working image is written only through a real
+  // `app` entry inside it.
+  const unsafe = workingImageProblem(project.dir);
+  if (unsafe !== null) {
+    return { ok: false, code: unsafe.code, message: unsafe.message };
+  }
   // A receipt records what was verified, so the public cases run before publication
   // and a failing case stops it.
   let publicResults: CaseResult[] = [];
@@ -360,14 +375,9 @@ function publish(
   if (committed.ok === false) {
     return { ok: false, code: committed.code, message: committed.message };
   }
-  try {
-    const buffer = Buffer.alloc(app.length);
-    for (let i = 0; i < app.length; i++) {
-      buffer[i] = app[i] as number;
-    }
-    writeFileSync(join(project.dir, "app"), buffer);
-  } catch (error) {
-    return { ok: false, code: "store-unavailable", message: (error as Error).message };
+  const written = writeWorkingImage(project.dir, app);
+  if (written !== null) {
+    return { ok: false, code: written.code, message: written.message };
   }
   return { ok: true, digest: committed.digest };
 }
@@ -795,7 +805,7 @@ function rollbackCommand(args: Args): number {
   if (checked.ok === false) {
     return refuse("receipt-untrusted", checked.message);
   }
-  const result = rollback(project.dir, target, currentDigest(project.dir));
+  const result = rollback(project.dir, target, currentDigest(project.dir), key);
   if (result.ok === false) {
     return refuse(result.code, result.message);
   }
