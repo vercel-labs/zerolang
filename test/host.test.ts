@@ -576,6 +576,46 @@ test("trace-leaf rejects a bad prediction file", () => {
   assert.match(result.stderr, /predict-invalid/);
 });
 
+test("trace-leaf accepts a bare-array prediction file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-cli-"));
+  const codePath = join(dir, "leaf.bin");
+  const predictPath = join(dir, "prediction.json");
+  writeFileSync(codePath, bytes(RET_42));
+  writeFileSync(predictPath, '[{"offset":0,"rax":"0x0"},{"offset":5,"rax":"0x2a"}]');
+  const result = cli([process.execPath, "src/index.ts"], [
+    "trace-leaf",
+    "--code",
+    codePath,
+    "--predict",
+    predictPath,
+  ]);
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const out = JSON.parse(result.stdout) as { ok: boolean; diff: { ok: boolean } | null };
+  assert.equal(out.ok, true);
+  assert.equal(out.diff?.ok, true);
+});
+
+test("trace-leaf rejects prediction steps that are not objects", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-cli-"));
+  const codePath = join(dir, "leaf.bin");
+  const predictPath = join(dir, "prediction.json");
+  writeFileSync(codePath, bytes(RET_42));
+  for (const text of ["[null]", '{"steps":[null]}', '[{"offset":0,"rax":true}]', '["x"]']) {
+    writeFileSync(predictPath, text);
+    const result = cli([process.execPath, "src/index.ts"], [
+      "trace-leaf",
+      "--code",
+      codePath,
+      "--predict",
+      predictPath,
+    ]);
+    assert.equal(result.status, 2, text + ": " + result.stdout + result.stderr);
+    assert.match(result.stderr, /predict-invalid/);
+  }
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test(
   "the shipped binary and the Node build print the same verdict",
   { skip: BIN === "" ? "run pnpm run test:strict to compare the shipped binary" : false },
