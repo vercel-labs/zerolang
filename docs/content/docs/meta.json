@@ -9,7 +9,6 @@
     "cli",
     "program-format",
     "catalog",
-    "examples",
-    "measurements"
+    "examples"
   ]
 }
