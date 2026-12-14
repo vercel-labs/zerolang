@@ -165,7 +165,8 @@ export function verifyStructure(
         calleeSavedUsed.add(reg);
       }
     }
-    if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop") {
+    // lea computes an address without dereferencing it, so it is not an access.
+    if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "lea") {
       const problem = checkAccess(insn, state, profile);
       if (problem !== null) {
         return violation("illegal-memory-access", insn, "memory access", problem);

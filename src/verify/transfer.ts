@@ -357,7 +357,15 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
           } else if (isInt(base)) {
             const lo = base.lo + access.disp;
             const hi = base.hi + access.disp;
-            value = lo >= 0 && hi <= MAX_TRACKED ? intVal(lo, hi, null, null) : topVal();
+            value =
+              lo >= 0 && hi <= MAX_TRACKED
+                ? intVal(
+                    lo,
+                    hi,
+                    base.minMinusLen === null ? null : base.minMinusLen + access.disp,
+                    base.maxMinusLen === null ? null : base.maxMinusLen + access.disp,
+                  )
+                : topVal();
           }
         } else if (access.base !== null && access.index !== null && access.scale === 1) {
           const base = getReg(state, access.base);

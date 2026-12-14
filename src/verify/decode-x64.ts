@@ -817,6 +817,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
       dstReg: dest,
       readsRegs: memRegs(op0.mem).map(normalizeReg),
       writesRegs: [normalizeReg(dest)],
+      memAccess: op0.mem === null ? [] : [op0.mem],
     });
   }
 
