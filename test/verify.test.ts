@@ -86,6 +86,41 @@ test("a leaf that reads the input through its loop counter verifies", () => {
   assert.equal(report.facts?.loops, 1);
 });
 
+// cmp rsi,8; jb ret; lea rax,[rdi+7]; movzx eax,byte [rax]; ret
+const LEA_LOAD =
+  "48 83 fe 08 72 07 48 8d 47 07 0f b6 00 c3";
+
+// xor eax,eax; test rsi,rsi; jz ret; xor edx,edx; loop: movzx ecx,[rdi+rdx];
+// add rax,rcx; lea rdx,[rdx+1]; cmp rdx,rsi; jb loop; ret
+const LEA_STEP_SUM =
+  "31 c0 48 85 f6 74 12 31 d2 0f b6 0c 17 48 01 c8 48 8d 52 01 48 39 f2 72 f0 c3";
+
+// lea rax,[rdi+7]; movzx eax,byte [rax]; ret (no length guard)
+const LEA_LOAD_UNGUARDED = "48 8d 47 07 0f b6 00 c3";
+
+test("a load through a length-guarded lea pointer verifies", () => {
+  const { status, report } = verify(LEA_LOAD);
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.ok, true);
+});
+
+test("a loop stepping with lea verifies", () => {
+  const { status, report } = verify(LEA_STEP_SUM);
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.ok, true);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a load through an unguarded lea pointer is refused", () => {
+  const { status, report } = verify(LEA_LOAD_UNGUARDED);
+
+  assert.equal(status, 1);
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "illegal-memory-access");
+});
+
 test("a callee-saved register that is saved and restored verifies", () => {
   const { status, report } = verify(CALLEE_SAVED);
 
