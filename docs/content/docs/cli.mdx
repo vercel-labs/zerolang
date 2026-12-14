@@ -250,10 +250,11 @@ the `app` image, and the revisions the evaluator has accepted.
 | `zero test --project <dir>` | Verify every range and report the recorded cases | 0, or 1 when a range stops verifying |
 | `zero revisions --project <dir>` | List the stored revisions and the current one | 0 |
 | `zero receipt --project <dir>` | Re-derive the current receipt and check its authentication | 0, or 1 when it does not match |
-| `zero rollback --project <dir> --to <digest>` | Point the project at an earlier revision | 0, or 1 for an unknown revision |
+| `zero rollback --project <dir> --to <digest>` | Point the project at an earlier revision | 0, or 1 for a revision outside the authenticated history, or a symbolic link at the working image or project directory |
 
 An edit is refused when the bytes do not match `--expected`, when the replacement changes the length,
-when it runs past the range capacity, or when the range no longer verifies as a leaf. A refused edit
+when it runs past the range capacity, when the range no longer verifies as a leaf, or when the working
+image, or the project directory above it, is a symbolic link. A refused edit
 publishes nothing. `zero test` verifies the current image and runs the public cases in the
 isolated guest, comparing the leaf's return with the number each case names; the same run happens
 before publication, so a case that fails keeps the revision out of the store.

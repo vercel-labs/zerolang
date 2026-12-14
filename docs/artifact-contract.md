@@ -151,6 +151,13 @@ metadata that the verifier would trust instead of reading the bytes.
 - A transaction whose `base_digest` no longer matches the current revision fails
   cleanly and changes nothing.
 - Rollback selects a prior verified revision pointer. It never rewrites history.
+- Rollback restores the image of a revision on the project's authenticated history: the
+  receipt of the target and the receipt of the current pointer were both signed by this
+  evaluator, and one revision lies on the other's parent chain. A snapshot that matches
+  only its own digest is not a rollback target.
+- A publication or a rollback replaces `app` through a rename over that entry. Both refuse
+  an `app`, or a project directory, that is a symbolic link, so a working image never lands
+  outside the project.
 
 ## 7. The byte view
 
@@ -355,7 +362,8 @@ apply:
 `opcode-not-allowed`, `overlapping-instruction`, `edge-out-of-range`,
 `edge-into-trap`, `entry-into-interior`, `unreachable-instruction`, `missing-bound-guard`,
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
-`hidden-vector-mismatch`, `guest-fault`, `limit-exceeded`.
+`hidden-vector-mismatch`, `receipt-untrusted`, `app-symlink`, `guest-fault`,
+`limit-exceeded`.
 
 An unknown or ambiguous condition maps to `undecodable` or `envelope-mismatch` as
 appropriate. It never maps to success.

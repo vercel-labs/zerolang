@@ -9,10 +9,11 @@
  * before the pointer, and swaps the pointer with a rename, so a reader sees either the
  * prior revision or the new one and never a mixture.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import { join } from "node:path";
 
-import { allCasesPassed, digestBytes, type Receipt, type SealedReceipt } from "../receipt/receipt.ts";
+import { allCasesPassed, digestBytes, receiptAuthentic, type Receipt, type SealedReceipt } from "../receipt/receipt.ts";
 
 export type StoreFailure = { ok: false; code: string; message: string };
 
@@ -204,7 +205,155 @@ export function loadRevision(dir: string, digest: string): LoadedRevision | Stor
   }
 }
 
-export function rollback(dir: string, digest: string, expectedBase: string | null): CommitSuccess | StoreFailure {
+/**
+ * The components between the project root and the working image. The root itself is a
+ * component too, so a project directory that is a link to somewhere else is refused
+ * before anything is written through it.
+ */
+const APP_PATH_PARTS: readonly string[] = ["app"];
+
+/** The entry at `path`, without following a link, or null when the path is not there. */
+function entryOrNull(path: string): Stats | null {
+  try {
+    return lstatSync(path);
+  } catch {
+    return null;
+  }
+}
+
+function linkProblem(path: string, last: boolean): StoreFailure | null {
+  const entry = entryOrNull(path);
+  if (entry === null) {
+    return null;
+  }
+  if (entry.isSymbolicLink()) {
+    return {
+      ok: false,
+      code: "app-symlink",
+      message: `${path} is a symbolic link; a rollback writes the working image only inside the project`,
+    };
+  }
+  if (last === false && entry.isDirectory() === false) {
+    return { ok: false, code: "store-unavailable", message: `${path} is not a directory` };
+  }
+  return null;
+}
+
+/**
+ * Refuses a working image that is, or is reached through, a symlink. A project is
+ * untrusted input, so `app` and the directories above it inside the project must be
+ * real entries; a link there would send the restored bytes to a file the project does
+ * not own.
+ */
+export function workingImageProblem(dir: string): StoreFailure | null {
+  const root = linkProblem(dir, false);
+  if (root !== null) {
+    return root;
+  }
+  let path = dir;
+  for (let i = 0; i < APP_PATH_PARTS.length; i++) {
+    path = join(path, APP_PATH_PARTS[i] as string);
+    const problem = linkProblem(path, i === APP_PATH_PARTS.length - 1);
+    if (problem !== null) {
+      return problem;
+    }
+  }
+  return null;
+}
+
+/**
+ * Replaces the working image by renaming over its entry. A rename swaps the entry
+ * itself, so it cannot land on the target of a symlink; the bytes go to a fresh file
+ * in the same directory first. `wx` creates that file rather than opening a name that
+ * exists, so a link planted at the temporary name cannot redirect it either.
+ */
+function replaceWorkingImage(dir: string, bytes: Buffer): void {
+  const temporary = join(dir, ".app-" + randomBytes(8).toString("hex") + ".tmp");
+  writeFileSync(temporary, bytes, { flag: "wx", mode: 0o600 });
+  try {
+    renameSync(temporary, join(dir, "app"));
+  } catch (error) {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Nothing was renamed, so the old image is still in place.
+    }
+    throw error;
+  }
+}
+
+/**
+ * Replaces the project's working image. Every writer of `app` goes through here, so a
+ * project that points `app`, or the directory above it, at another file is refused and
+ * the write lands on the entry inside the project.
+ */
+export function writeWorkingImage(dir: string, app: readonly number[]): StoreFailure | null {
+  const unsafe = workingImageProblem(dir);
+  if (unsafe !== null) {
+    return unsafe;
+  }
+  const buffer = Buffer.alloc(app.length);
+  for (let i = 0; i < app.length; i++) {
+    buffer[i] = app[i] as number;
+  }
+  try {
+    replaceWorkingImage(dir, buffer);
+  } catch (error) {
+    return { ok: false, code: "store-unavailable", message: (error as Error).message };
+  }
+  return null;
+}
+
+type AuthenticatedChain = { ok: true; digests: string[] } | StoreFailure;
+
+/**
+ * Walks a revision's parent links back to the first revision, authenticating each
+ * receipt with the evaluator's key and each image against the name it is stored under.
+ * A snapshot placed in the store by an author hashes to its own name but carries no
+ * receipt this evaluator signed, and no parent link into the project's history.
+ */
+function authenticatedChain(dir: string, start: string, key: string): AuthenticatedChain {
+  const digests: string[] = [];
+  const seen = new Set<string>();
+  let cursor: string | null = start;
+  while (cursor !== null) {
+    if (seen.has(cursor)) {
+      return { ok: false, code: "envelope-mismatch", message: `revision history repeats ${cursor}` };
+    }
+    seen.add(cursor);
+    const loaded = loadRevision(dir, cursor);
+    if (loaded.ok === false) {
+      return loaded;
+    }
+    if (loaded.sealed.receipt.app_digest !== cursor) {
+      return {
+        ok: false,
+        code: "envelope-mismatch",
+        message: `revision ${cursor} carries a receipt for ${loaded.sealed.receipt.app_digest}`,
+      };
+    }
+    if (receiptAuthentic(loaded.sealed, key) === false) {
+      return {
+        ok: false,
+        code: "receipt-untrusted",
+        message: `revision ${cursor} does not carry a receipt this evaluator signed`,
+      };
+    }
+    digests.push(cursor);
+    cursor = loaded.sealed.receipt.parent_digest;
+  }
+  if (digests.length === 0) {
+    return { ok: false, code: "range-unknown", message: `no revision ${start} in this store` };
+  }
+  return { ok: true, digests };
+}
+
+export function rollback(
+  dir: string,
+  digest: string,
+  expectedBase: string | null,
+  key: string,
+): CommitSuccess | StoreFailure {
   const current = currentDigest(dir);
   if (current !== expectedBase) {
     return {
@@ -217,9 +366,31 @@ export function rollback(dir: string, digest: string, expectedBase: string | nul
         (current === null ? "none" : current),
     };
   }
+  const unsafe = workingImageProblem(dir);
+  if (unsafe !== null) {
+    return unsafe;
+  }
   const revision = loadRevision(dir, digest);
   if (revision.ok === false) {
     return revision;
+  }
+
+  // A snapshot is a rollback target only when it lies on the same authenticated line as
+  // the pointer: the receipts of both the target and the pointer, back to the revision
+  // they share, were signed by this evaluator, and one line contains the other. A
+  // snapshot that only matches its own digest is not a revision this project published.
+  const targetChain = authenticatedChain(dir, digest, key);
+  if (targetChain.ok === false) {
+    return targetChain;
+  }
+  if (current !== null) {
+    const currentChain = authenticatedChain(dir, current, key);
+    if (currentChain.ok === false) {
+      return currentChain;
+    }
+    if (targetChain.digests.includes(current) === false && currentChain.digests.includes(digest) === false) {
+      return { ok: false, code: "range-unknown", message: `revision ${digest} is not in this project's revision history` };
+    }
   }
 
   // The project's working image moves with the pointer, or the two would disagree:
@@ -227,16 +398,15 @@ export function rollback(dir: string, digest: string, expectedBase: string | nul
   const appPath = join(dir, "app");
   let previousApp: Buffer | null = null;
   try {
-    if (existsSync(appPath)) {
+    if (entryOrNull(appPath) !== null) {
       previousApp = readFileSync(appPath);
     }
-    const buffer = Buffer.alloc(revision.app.length);
-    for (let i = 0; i < revision.app.length; i++) {
-      buffer[i] = revision.app[i] as number;
-    }
-    writeFileSync(appPath, buffer);
   } catch (error) {
     return { ok: false, code: "store-unavailable", message: (error as Error).message };
+  }
+  const written = writeWorkingImage(dir, revision.app);
+  if (written !== null) {
+    return written;
   }
 
   try {
@@ -244,7 +414,7 @@ export function rollback(dir: string, digest: string, expectedBase: string | nul
   } catch (error) {
     if (previousApp !== null) {
       try {
-        writeFileSync(appPath, previousApp);
+        replaceWorkingImage(dir, previousApp);
       } catch {
         // The pointer never moved, so the store still points at the prior revision.
       }
