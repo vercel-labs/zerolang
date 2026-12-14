@@ -87,6 +87,20 @@ export function verifyLeaf(bytes: readonly number[], profile: LeafProfile = LEAF
     disagreements: [],
   };
 
+  // Size refuses before decoding, so an oversize input costs one digest instead
+  // of a decode, a CFG build, and an oracle run. Same refusal verifyStructure
+  // reports for the same leaf.
+  if (bytes.length > profile.maxLeafBytes) {
+    return {
+      ...base,
+      code: "capacity-overflow",
+      message: "leaf is " + String(bytes.length) + " bytes; the v1 maximum is " + String(profile.maxLeafBytes),
+      offset: 0,
+      bytesHex: "",
+      violatedInvariant: "leaf size",
+    };
+  }
+
   const decoded = decodeLeaf(bytes);
   if (decoded.ok === false) {
     return {

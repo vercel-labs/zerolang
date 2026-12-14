@@ -35,6 +35,9 @@ There is no parallel source tree, no per-module hex directory, and no build step
   - non-executable stack (`PT_GNU_STACK` without `PF_X`).
 - The envelope is pinned: its bytes and digest are fixed for a profile, and the
   verifier checks the envelope digest separately from the ranges it contains.
+- The image is at most 1 MiB end to end. A range that ends past that bound is
+  refused at create and on load, so allocation is never sized by an unchecked
+  offset.
 - A profile reserves each model-authored range at a **fixed entry address** with a
   **fixed capacity**. Unused capacity inside a range is filled with `0xCC` (trap)
   padding.

@@ -6,7 +6,7 @@
  * and never leaves it, so a receipt written by hand, copied from another project, or
  * edited afterwards fails authentication.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 
@@ -127,10 +127,22 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
   } catch (error) {
     return { ok: false, code: "project-invalid", message: (error as Error).message };
   }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, code: "project-invalid", message: "project file is not an object" };
+  }
   if (parsed.schema !== PROJECT_SCHEMA) {
     return { ok: false, code: "project-invalid", message: `unknown project schema ${parsed.schema}` };
   }
+  if (Array.isArray(parsed.ranges) === false) {
+    return { ok: false, code: "project-invalid", message: "project lists no ranges array" };
+  }
   for (const range of parsed.ranges) {
+    if (range === null || typeof range !== "object" || Array.isArray(range)) {
+      return { ok: false, code: "project-invalid", message: "project lists a range that is not an object" };
+    }
+    if (typeof range.capacity !== "number" || Number.isInteger(range.capacity) === false || range.capacity <= 0) {
+      return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no usable capacity` };
+    }
     if (
       typeof range.file_offset !== "number" ||
       Number.isInteger(range.file_offset) === false ||
@@ -139,7 +151,12 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     ) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no usable offset` };
     }
-    if (typeof range.used_length !== "number" || range.used_length < 0 || range.used_length > range.capacity) {
+    if (
+      typeof range.used_length !== "number" ||
+      Number.isInteger(range.used_length) === false ||
+      range.used_length < 0 ||
+      range.used_length > range.capacity
+    ) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no usable length` };
     }
   }
@@ -152,8 +169,22 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     return { ok: false, code: "project-invalid", message: (error as Error).message };
   }
   let app: number[] = [];
-  if (existsSync(join(dir, "app"))) {
-    const bytes = readFileSync(join(dir, "app"));
+  const appPath = join(dir, "app");
+  if (existsSync(appPath)) {
+    let appSize = 0;
+    try {
+      appSize = statSync(appPath).size;
+    } catch (error) {
+      return { ok: false, code: "project-invalid", message: (error as Error).message };
+    }
+    if (appSize > MAX_IMAGE_BYTES) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: `app is ${appSize} bytes; the v1 maximum image size is ${MAX_IMAGE_BYTES}`,
+      };
+    }
+    const bytes = readFileSync(appPath);
     for (const byte of bytes) {
       app.push(byte);
     }

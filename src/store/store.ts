@@ -9,9 +9,10 @@
  * before the pointer, and swaps the pointer with a rename, so a reader sees either the
  * prior revision or the new one and never a mixture.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { MAX_IMAGE_BYTES } from "../project/project.ts";
 import { allCasesPassed, digestBytes, type Receipt, type SealedReceipt } from "../receipt/receipt.ts";
 
 export type StoreFailure = { ok: false; code: string; message: string };
@@ -188,6 +189,14 @@ export function loadRevision(dir: string, digest: string): LoadedRevision | Stor
     return { ok: false, code: "range-unknown", message: `no revision ${digest} in this store` };
   }
   try {
+    const appSize = statSync(join(snapshot, "app")).size;
+    if (appSize > MAX_IMAGE_BYTES) {
+      return {
+        ok: false,
+        code: "capacity-overflow",
+        message: `revision app is ${appSize} bytes; the v1 maximum image size is ${MAX_IMAGE_BYTES}`,
+      };
+    }
     const appBytes = readFileSync(join(snapshot, "app"));
     const app: number[] = [];
     for (const byte of appBytes) {
