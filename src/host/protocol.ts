@@ -1,5 +1,5 @@
 /**
- * The wire contract between `zerolang-eval` and `guest-exec`.
+ * The wire contract between `zero` and `guest-exec`.
  *
  * `guest-exec` prints one JSON object per run. Every field here is a field of that
  * object, with the same name: the evaluator does not invent a second vocabulary for the

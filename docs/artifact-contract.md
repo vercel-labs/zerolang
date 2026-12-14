@@ -3,7 +3,7 @@
 This document is normative. A zerolang program that does not satisfy it is not a zerolang
 program, and the evaluator must refuse it rather than repair it.
 
-Target of record: Linux `x86_64`, static PIE ELF64, byte-native. All offsets below are
+Target of record: Linux `x86_64`, ELF64 executable. All offsets below are
 file offsets unless stated otherwise, and all digests are SHA-256 unless stated
 otherwise.
 
@@ -26,8 +26,8 @@ There is no parallel source tree, no per-module hex directory, and no build step
 
 `app` is a single executable file.
 
-- ELF64, position-independent, static: zero `PT_INTERP`, zero dynamic imports, zero
-  relocations at load time.
+- ELF64, statically linked and position-independent: no `PT_INTERP`, no dynamic section,
+  and zero relocations at load time. The program cannot load code from outside itself.
 - Segments are strictly separated and their permissions are `W^X`:
   - `RX` code segment: the envelope and every model-authored range.
   - `R` constants segment.
@@ -103,6 +103,11 @@ the program.
 Produced and authenticated by the evaluator only. A receipt supplied by an author
 grants nothing; the evaluator re-derives it and rejects a forged or stale one.
 
+The key that authenticates a receipt belongs to the evaluator and is kept outside the
+project (`~/.zerolang/key`, or the file named by `ZEROLANG_KEY_FILE`, created with owner-only
+permissions on first use). A project is untrusted input, so a key file inside it is
+ignored: an author who picks a key still cannot produce a receipt the evaluator accepts.
+
 It binds, at minimum:
 
 | Field | Meaning |
@@ -163,7 +168,7 @@ followed by an assembly comment after `;`.
 
 The parse rule is strict:
 
-- The verifier and the write path parse **only** the hex bytes.
+- The verifier and the write path parse **only** the hex.
 - Everything after `;` to end of line is discarded before parsing. Comments are a
   read-only lens for humans and models.
 - A comment never influences emitted bytes, never encodes an instruction, and never
@@ -300,6 +305,41 @@ Statically accepted bytes are still treated as hostile.
   and, when a predicted trace was supplied, the first divergent instruction offset with
   the differing registers.
 
+### The host commands
+
+`zerolang-eval run-leaf --code FILE` runs one leaf and prints one JSON object.
+`trace-leaf` takes the same arguments and adds `--max-steps N`, plus `--predict FILE` for a
+predicted trace. `--code` and `--stdin` accept a path, and the `-hex` forms take the bytes inline.
+
+- Both resolve the guest helper from the evaluator's own installation and fail closed when it is
+  missing. Neither looks in the working directory.
+- Both verify the bytes before they run them. A leaf the verifier rejects is refused with
+  `{"ok":false,"error":"unverified","code":…,"message":…}` and no guest starts. `--unverified` is
+  the explicit escape for lab work on rejected bytes, and the report always says which happened.
+
+| Field | Meaning |
+| --- | --- |
+| `ok` | true only when `outcome` is `returned` or `exited` |
+| `outcome` | `returned`, `exited`, `trap`, `fault`, `seccomp`, `timeout`, `cpu-limit`, `step-limit`, or `setup` |
+| `result`, `resultDec` | `rax` on return, as a 64-bit hex string and as a signed decimal |
+| `exit` | the guest's own status, or 128 plus the signal that ended it |
+| `stdout`, `stderr` | captured bytes, lowercase hex |
+| `stdoutTruncated`, `stderrTruncated` | true when a cap stopped the capture |
+| `signal`, `signalName` | the signal that ended the guest, or `null` |
+| `fault` | `signal`, `code`, `offset` (null outside the leaf), `rip`, `addr`, and `registers`, or `null` |
+| `isolation` | `seccomp` and `namespaces`: what the guest actually received |
+| `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped |
+| `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap` |
+| `steps`, `trace` | one entry per executed instruction, with `offset`, `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8` to `r11`, and `rflags`; `0` and `[]` when the run was not traced |
+| `diff` | the first divergence from a prediction: `ok`, `steps`, `index`, `reason`, `offset`, `field`, `predicted`, `actual` |
+| `verified` | whether the verifier accepted these bytes in this call |
+| `wallUs` | wall clock in microseconds; 0 unless `--timings` is given |
+
+Exit status is 0 for `returned` and `exited` with no prediction or a matching one, 1 for any other
+outcome, for a refused leaf, or when a supplied prediction diverges even though the run itself
+succeeded, and 2 when the command itself could not run. `diff` carries the divergence in that case.
+The JSON is printed in every case.
+
 ## 12. Verified routine catalog
 
 A catalog entry is an immutable, versioned bundle:
@@ -313,10 +353,10 @@ catalog/<name>@<version>/
   proof-card.md          # correctness, size, latency/throughput vs. clang/rustc -O3
 ```
 
-- Bytes are byte-native: no source language, no compiled C stub.
+- The bundle holds bytes only: no source language and no compiled C stub.
 - The address book records `<name>@<semver>` with its SHA-256 digest and the pinned
   image-relative address it occupies in a profile.
-- A program includes only the routines it needs, directly as bytes in read-only `RX`
+- A program embeds only the routines it needs, directly as bytes in read-only `RX`
   ranges recorded by digest in the receipt. There is no linker, relocator, or hidden
   runtime.
 - Adding or upgrading a routine creates a new baseline profile. It is never an

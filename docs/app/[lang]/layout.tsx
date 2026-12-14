@@ -8,6 +8,7 @@ import { Navbar } from "@vercel/geistdocs/navbar";
 import type { Metadata } from "next";
 import { GeistdocsProvider } from "@/components/geistdocs/provider";
 import { config } from "@/lib/geistdocs/config";
+import { versionedOgImage } from "@/lib/og-version";
 import { i18n } from "@/lib/geistdocs/i18n";
 import { getRootLang } from "@/lib/geistdocs/root-params";
 import { isSiteUrlConfigured, siteUrl } from "@/lib/geistdocs/site-url";
@@ -15,8 +16,28 @@ import { isSiteUrlConfigured, siteUrl } from "@/lib/geistdocs/site-url";
 export const generateStaticParams = () =>
   i18n.languages.map((lang) => ({ lang }));
 
+const ogTitle = "zerolang";
+const ogDescription =
+  "A development system for agents writing x86-64 machine code as hex bytes";
+const ogImage = versionedOgImage("/og", ogTitle);
+
 export const metadata: Metadata = {
   metadataBase: isSiteUrlConfigured ? siteUrl : undefined,
+  title: ogTitle,
+  description: ogDescription,
+  openGraph: {
+    type: "website",
+    siteName: ogTitle,
+    title: ogTitle,
+    description: ogDescription,
+    images: [{ url: ogImage, width: 1200, height: 630, alt: ogTitle }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: ogTitle,
+    description: ogDescription,
+    images: [ogImage],
+  },
 };
 
 const Layout = async ({ children }: LayoutProps<"/[lang]">) => {

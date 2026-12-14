@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { config } from "@/lib/geistdocs/config";
-import { createOpenGraphImage } from "@/lib/geistdocs/og";
 import { getPageImage, source } from "@/lib/geistdocs/source";
+import { renderLabsOg } from "../labs-og";
 
 export const GET = async (
   _request: NextRequest,
@@ -14,10 +14,10 @@ export const GET = async (
     return new Response("Not found", { status: 404 });
   }
 
-  return createOpenGraphImage(
-    page.data.title ?? config.title,
-    page.data.description
-  );
+  return renderLabsOg({
+    product: "zerolang",
+    title: page.data.title ?? config.title,
+  });
 };
 
 export const generateStaticParams = async ({
