@@ -6,7 +6,7 @@
  * cross-check of a decoder, and it never produces bytes that a program uses.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -402,6 +402,21 @@ test("building the helper never goes through a shell", () => {
   assert.equal(built.error, "", built.detail);
   assert.equal(existsSync(marker), false, "a shell must never be in the build path");
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("a rebuild replaces the helper by rename, never in place", () => {
+  const target: string = join(ROOT, "dist", "guest-exec");
+  const before = statSync(target);
+  const built = buildGuest();
+  assert.equal(built.error, "", built.detail);
+  const after = statSync(target);
+  /* clang truncates an output file it writes in place, and the kernel refuses to run a file
+   * in that state, so a rebuild must publish a new inode instead. */
+  assert.notEqual(after.ino, before.ino, "the rebuilt helper arrives under a new inode");
+  const staged: string[] = readdirSync(join(ROOT, "dist")).filter(
+    (name: string) => name === "guest-exec.build-" + String(process.pid),
+  );
+  assert.deepEqual(staged, [], "the staged build is renamed into place, never left behind");
 });
 
 test("the literal suite runner refuses bytes the verifier rejects", () => {
