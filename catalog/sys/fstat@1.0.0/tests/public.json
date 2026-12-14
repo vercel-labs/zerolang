@@ -1,0 +1,17 @@
+{
+  "cases": [
+    {
+      "name": "fstat_regular_file_size",
+      "op": "fstat_file",
+      "content_hex": "30313233343536373839",
+      "expect_ret": 0,
+      "expect_size": 10
+    },
+    {
+      "name": "fstat_bad_fd_ebadf",
+      "op": "fstat_bad_fd",
+      "fd": 9999,
+      "expect_ret": -9
+    }
+  ]
+}
