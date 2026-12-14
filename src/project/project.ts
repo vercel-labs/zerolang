@@ -43,6 +43,14 @@ export type Project = {
 
 export type Problem = { ok: false; code: string; message: string };
 
+/**
+ * The largest image a v1 project may span, pinned envelope included. The bound
+ * keeps `create` allocation proportional to a real program image instead of to
+ * whatever offset a caller types: v1 images are a small envelope plus bounded
+ * ranges, and 1 MiB sits far above any such profile.
+ */
+export const MAX_IMAGE_BYTES = 1024 * 1024;
+
 export const PROJECT_SCHEMA = "zerolang-project-v1";
 
 export function projectPath(dir: string): string {
@@ -86,7 +94,7 @@ export function parseRanges(texts: readonly string[]): RangeSpec[] | Problem {
     if (range_id.length === 0 || Number.isInteger(file_offset) === false || Number.isInteger(capacity) === false) {
       return { ok: false, code: "usage", message: `range needs id:offset:capacity, got ${text}` };
     }
-    if (file_offset < 0 || capacity <= 0 || capacity > 128) {
+    if (file_offset < 0 || capacity <= 0 || capacity > 128 || file_offset + capacity > MAX_IMAGE_BYTES) {
       return { ok: false, code: "capacity-overflow", message: `range ${range_id} has an impossible offset or capacity` };
     }
     const edges: number[] = [];
@@ -123,6 +131,14 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     return { ok: false, code: "project-invalid", message: `unknown project schema ${parsed.schema}` };
   }
   for (const range of parsed.ranges) {
+    if (
+      typeof range.file_offset !== "number" ||
+      Number.isInteger(range.file_offset) === false ||
+      range.file_offset < 0 ||
+      range.file_offset + range.capacity > MAX_IMAGE_BYTES
+    ) {
+      return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no usable offset` };
+    }
     if (typeof range.used_length !== "number" || range.used_length < 0 || range.used_length > range.capacity) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no usable length` };
     }
