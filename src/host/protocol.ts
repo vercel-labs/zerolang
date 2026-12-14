@@ -1,0 +1,196 @@
+/**
+ * The wire contract between `zero` and `guest-exec`.
+ *
+ * `guest-exec` prints one JSON object per run. Every field here is a field of that
+ * object, with the same name: the evaluator does not invent a second vocabulary for the
+ * same facts, so a change on one side is a change to `docs/artifact-contract.md` and to
+ * both sides at once.
+ *
+ * A reply always has the same shape. `steps` and `trace` are present as `0` and `[]`
+ * when the run was not traced, and an error reply always carries `error` and `detail`.
+ * Nothing is optional, and nothing throws: a malformed reply from the helper is a
+ * failure value, because a broken harness must never read as an accepted program.
+ *
+ * Byte strings (`stdout`, `stderr`) are lowercase hex without separators. Register
+ * values are 64-bit hex strings with a `0x` prefix: they do not fit a double, and a
+ * trace is compared exactly, so they never travel as JSON numbers.
+ */
+
+export type GuestOutcome =
+  | "returned"
+  | "exited"
+  | "trap"
+  | "fault"
+  | "seccomp"
+  | "timeout"
+  | "cpu-limit"
+  | "step-limit"
+  | "setup";
+
+export type GuestFault = {
+  signal: number;
+  code: number;
+  /** Instruction offset inside the leaf, or null when the fault was outside it. */
+  offset: number | null;
+  rip: string;
+  addr: string;
+  registers: Record<string, string>;
+};
+
+export type TraceStep = {
+  offset: number;
+  rax: string;
+  rdi: string;
+  rsi: string;
+  rcx: string;
+  rdx: string;
+  r8: string;
+  r9: string;
+  r10: string;
+  r11: string;
+  rflags: string;
+};
+
+/** The limits the helper enforced, as it reported them back. */
+export type GuestLimitsEcho = {
+  timeoutMs: number;
+  cpuMs: number;
+  rssBytes: number;
+  stdoutCap: number;
+  stderrCap: number;
+};
+
+export type GuestAddresses = {
+  code: string;
+  input: string;
+  stackTop: string;
+};
+
+export type GuestIsolation = {
+  seccomp: boolean;
+  namespaces: boolean;
+};
+
+export type GuestRun = {
+  ok: boolean;
+  outcome: GuestOutcome;
+  /** rax on return, as a 64-bit hex string. */
+  result: string;
+  /** The same value read as a signed 64-bit integer. */
+  resultDec: string;
+  /** Process exit status: the guest's own, or 128 plus the signal that killed it. */
+  exit: number;
+  stdout: string;
+  stderr: string;
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
+  signal: number | null;
+  signalName: string | null;
+  fault: GuestFault | null;
+  isolation: GuestIsolation;
+  addresses: GuestAddresses;
+  /** The limits the helper actually applied, which may be tighter than the request. */
+  limits: GuestLimitsEcho;
+  /** Number of traced instructions: 0 when the run was not traced. */
+  steps: number;
+  trace: TraceStep[];
+  /** Microseconds of wall clock, measured by the helper. */
+  wallUs: number;
+};
+
+/** What a failed host operation carries: the run never produced a verdict. */
+export type Failure = {
+  error: string;
+  detail: string;
+};
+
+export function noFailure(): Failure {
+  return { error: "", detail: "" };
+}
+
+export const OUTCOMES: readonly GuestOutcome[] = [
+  "returned",
+  "exited",
+  "trap",
+  "fault",
+  "seccomp",
+  "timeout",
+  "cpu-limit",
+  "step-limit",
+  "setup",
+];
+
+/** Register names a trace step carries, in the order they are printed. */
+export const TRACE_REGISTERS: readonly string[] = [
+  "rax",
+  "rdi",
+  "rsi",
+  "rcx",
+  "rdx",
+  "r8",
+  "r9",
+  "r10",
+  "r11",
+  "rflags",
+];
+
+/** A run that never happened, for reply types that always carry a run. */
+export function emptyRun(): GuestRun {
+  return {
+    ok: false,
+    outcome: "setup",
+    result: "0x0",
+    resultDec: "0",
+    exit: 0,
+    stdout: "",
+    stderr: "",
+    stdoutTruncated: false,
+    stderrTruncated: false,
+    signal: null,
+    signalName: null,
+    fault: null,
+    isolation: { seccomp: false, namespaces: false },
+    addresses: { code: "", input: "", stackTop: "" },
+    limits: { timeoutMs: 0, cpuMs: 0, rssBytes: 0, stdoutCap: 0, stderrCap: 0 },
+    steps: 0,
+    trace: [],
+    wallUs: 0,
+  };
+}
+
+function isOutcome(value: string): boolean {
+  for (const outcome of OUTCOMES) {
+    if (outcome === value) return true;
+  }
+  return false;
+}
+
+/** Parse one successful helper reply, or null when it is not one. */
+export function parseGuestRun(text: string): GuestRun | null {
+  const trimmed: string = text.trim();
+  if (trimmed.length === 0) return null;
+  let raw: GuestRun;
+  try {
+    raw = JSON.parse(trimmed) as GuestRun;
+  } catch {
+    return null;
+  }
+  if (typeof raw.outcome !== "string" || !isOutcome(raw.outcome)) return null;
+  if (typeof raw.ok !== "boolean" || typeof raw.result !== "string") return null;
+  if (typeof raw.stdout !== "string" || typeof raw.exit !== "number") return null;
+  return raw;
+}
+
+/** Parse a helper error reply (`ok:false`, exit status 2), or null. */
+export function parseGuestError(text: string): Failure | null {
+  const trimmed: string = text.trim();
+  if (trimmed.length === 0) return null;
+  let raw: { ok: boolean; error: string; detail: string };
+  try {
+    raw = JSON.parse(trimmed) as { ok: boolean; error: string; detail: string };
+  } catch {
+    return null;
+  }
+  if (raw.ok !== false || typeof raw.error !== "string") return null;
+  return { error: raw.error, detail: typeof raw.detail === "string" ? raw.detail : "" };
+}

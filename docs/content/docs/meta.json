@@ -1,6 +1,6 @@
 {
   "title": "zerolang",
-  "description": "Programs written directly as hex machine code, checked by a verifier",
+  "description": "A development system for programs written directly as hex machine code",
   "root": true,
   "pages": [
     "index",
@@ -9,6 +9,7 @@
     "cli",
     "program-format",
     "catalog",
-    "examples"
+    "examples",
+    "measurements"
   ]
 }

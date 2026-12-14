@@ -156,7 +156,9 @@ followed by an assembly comment after `;`.
 ```text
 0000: 31 c0          ; xor eax, eax
 0002: 48 85 f6       ; test rsi, rsi
-0005: 74 0d          ; jz +0x0d (-> 0014)
+0005: 74 02          ; jz 0009
+0007: 8a 07          ; mov al, byte [rdi]
+0009: c3             ; ret
 ```
 
 The parse rule is strict:
@@ -234,41 +236,23 @@ Rules, all mandatory:
 - The entire used region decodes with the built-in allowlist decoder **and** an
   independent external decoder (`llvm-objdump`, GNU `objdump -D -b binary
   -m i386:x86-64`, or an equivalent oracle).
-- Any disagreement between the two decoders on an instruction boundary, a length, or
-  an opcode class rejects the candidate. A missing oracle fails closed.
+- Any disagreement between the two decoders on an instruction boundary, a length, an
+  opcode class, or the registers an instruction names — including which byte half of a
+  register it names — rejects the candidate. A missing oracle fails closed.
 
 **Allowlist and control flow**
 
 - Only the v1 scalar leaf subset is accepted: data movement and arithmetic
   (`mov`, `movzx`/`movsx`, `lea`, `add`, `sub`, `imul`, `inc`, `dec`, `and`, `or`,
   `xor`, `not`, `neg`, `shl`, `shr`, `sar`), comparison (`cmp`, `test`),
-  `cmovcc`/`setcc`, short and near `jmp`/`jcc`, direct relative `call` (`E8 rel32`,
-  only against a pinned call-target table), callee-saved `push`/`pop`, and `ret`.
+  `cmovcc`/`setcc`, short and near `jmp`/`jcc`, callee-saved `push`/`pop`, and `ret`.
 - Rejected with no exceptions: `syscall`, `sysenter`, `int`, `hlt`, `ud2`, `rdtsc`,
-  indirect `jmp`/`call`, 16-bit prefixed `call` (`66 e8`), VEX/EVEX/SIMD encodings,
-  redundant prefixes, unknown opcodes, overlapping instructions, unreachable trailing
-  payload, and any fallthrough into `0xCC`.
-- Direct calls are checked against the target's pinned `contract.json` in O(1) without
-  inlining the callee: the target virtual address must land on an `allowed_entry_offsets`
-  entry of a pinned range, the inter-range call graph must be acyclic (no direct or mutual
-  recursion, else `call-cycle`), the callee's `side_effect_class` must be permitted by the
-  profile (`capability-denied`), caller stack depth plus 8 plus callee `stack_bytes` must
-  fit within the profile budget (and satisfy `stack_align`), all register parameter bounds,
-  pointer regions, read/write access, alignment, span bounds (`contract-precondition-failed`),
-  and `disjoint_pairs` (`aliasing-unproven`) must hold in the caller's abstract state, and
-  after return every register in `clobbers` becomes unknown while `preserves` survive intact
-  and `returns` are bound to their postcondition intervals. A call table's `allowed_offsets`
-  may only narrow `contract.allowed_entry_offsets`, never admit an interior offset excluded
-  by the contract; and an integer return whose maximum exceeds `MAX_TRACKED` (including an
-  unbounded 64-bit return without a bounded `max_param`) becomes unknown rather than being
-  clamped to `MAX_TRACKED`. A `ptr` return names a region,
-  not an offset: the caller sees an unknown offset anywhere inside that region and only the
-  `span_bytes` the contract guarantees readable at it, so no caller-side guard can extend a
-  read past that span. Inside a loop body, `os_blocking` callees are rejected and a callee's
-  `clobbers` and `returns` count as writes when certifying the loop's induction register.
+  indirect `jmp`/`call`, VEX/EVEX/SIMD encodings, redundant prefixes, unknown
+  opcodes, overlapping instructions, unreachable trailing payload, and any
+  fallthrough into `0xCC`.
 - Control flow is proven over the graph, not over instruction order. Every instruction must be reachable from the entry, every branch must land on a decoded instruction start inside the leaf, the graph must be reducible once its back edges are removed, and each loop header may have exactly one back edge.
 - Instructions are interpreted abstractly with exact operand widths. An 8- or 16-bit increment or add wraps inside its own width, so it can never rank a loop; a `pop` with nothing pushed, or more saved registers than the red zone holds, is refused rather than ignored; a three-operand `imul` multiplies its source by its immediate; and a `test` narrower than the register it tests narrows nothing. A register holds one of: a pointer into the input buffer with an offset interval, an exact integer interval with optional bounds relative to the input length, an unmodified entry value of a callee-saved register, or an unknown 64-bit value. A 32-bit write zero-extends, an 8- or 16-bit write onto an unknown value becomes unknown, and a flag fact survives only while no instruction writes one of the registers it names.
-- Signature flags are facts, not guesses. `cmp` and `test` record their exact operands and width; `inc`, `dec`, `and`, `or`, and `xor` record only the zero flag; every other flag writer clears the fact. A branch narrows the state using the fact it actually reads, and narrows nothing when the fact is missing, when the width does not fit, or when the comparison is signed over values that could be negative. A call writes every register in its `clobbers` and every register in its `returns`, so a fact a callee preserves still survives only when the fact names none of those registers: a comparison made before the call never bounds the value the callee returned.
+- Signature flags are facts, not guesses. `cmp` and `test` record their exact operands and width; `inc`, `dec`, `and`, `or`, and `xor` record only the zero flag; every other flag writer clears the fact. A fact also records the byte half it was read at, because `al` and `ah` are different storage: a comparison of one half never stands in for a comparison of the other, at a branch or at the join of two paths. A branch narrows the state using the fact it actually reads, and narrows nothing when the fact is missing, when the width does not fit, or when the comparison is signed over values that could be negative.
 - Every loop must satisfy all five conditions, or the leaf is refused as `non-monotone-back-edge`:
   1. exactly one register in the loop body is written exactly once, and it is not `rsp`, `rdi`, or `rsi`;
   2. that write dominates the back edge;
@@ -297,48 +281,62 @@ Statically accepted bytes are still treated as hostile.
   and, when a predicted trace was supplied, the first divergent instruction offset with
   the differing registers.
 
+### The host commands
+
+`zerolang-eval run-leaf --code FILE` runs one leaf and prints one JSON object.
+`trace-leaf` takes the same arguments and adds `--max-steps N`, plus `--predict FILE` for a
+predicted trace. `--code` and `--stdin` accept a path, and the `-hex` forms take the bytes inline.
+
+- Both resolve the guest helper from the evaluator's own installation and fail closed when it is
+  missing. Neither looks in the working directory.
+- Both verify the bytes before they run them. A leaf the verifier rejects is refused with
+  `{"ok":false,"error":"unverified","code":…,"message":…}` and no guest starts. `--unverified` is
+  the explicit escape for lab work on rejected bytes, and the report always says which happened.
+
+| Field | Meaning |
+| --- | --- |
+| `ok` | true only when `outcome` is `returned` or `exited` |
+| `outcome` | `returned`, `exited`, `trap`, `fault`, `seccomp`, `timeout`, `cpu-limit`, `step-limit`, or `setup` |
+| `result`, `resultDec` | `rax` on return, as a 64-bit hex string and as a signed decimal |
+| `exit` | the guest's own status, or 128 plus the signal that ended it |
+| `stdout`, `stderr` | captured bytes, lowercase hex |
+| `stdoutTruncated`, `stderrTruncated` | true when a cap stopped the capture |
+| `signal`, `signalName` | the signal that ended the guest, or `null` |
+| `fault` | `signal`, `code`, `offset` (null outside the leaf), `rip`, `addr`, and `registers`, or `null` |
+| `isolation` | `seccomp` and `namespaces`: what the guest actually received |
+| `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped |
+| `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap` |
+| `steps`, `trace` | one entry per executed instruction, with `offset`, `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8` to `r11`, and `rflags`; `0` and `[]` when the run was not traced |
+| `diff` | the first divergence from a prediction: `ok`, `steps`, `index`, `reason`, `offset`, `field`, `predicted`, `actual` |
+| `verified` | whether the verifier accepted these bytes in this call |
+| `wallUs` | wall clock in microseconds; 0 unless `--timings` is given |
+
+Exit status is 0 for `returned` and `exited` with no prediction or a matching one, 1 for any other
+outcome, for a refused leaf, or when a supplied prediction diverges even though the run itself
+succeeded, and 2 when the command itself could not run. `diff` carries the divergence in that case.
+The JSON is printed in every case.
+
 ## 12. Verified routine catalog
 
-A catalog entry is an immutable, versioned, content-addressed bundle:
+A catalog entry is an immutable, versioned bundle:
 
 ```text
-catalog/<domain>/<name>@<version>/
-  manifest.json          # content-addressed SHA-256 seal of every bundle file + bundle_digest
-  intent.md              # behavior, edge cases, non-goals, limits, rulings
-  contract.json          # normative machine-checked ABI, memory, stack, and termination contract
-  convention.md          # human/agent readable summary derived from contract.json
-  x86_64.bin             # raw position-independent machine-code bytes (no relocations)
-  x86_64.hex             # optional instruction-framed hex view with `;` comments (read-only)
-  rodata.bin             # optional read-only constant table placed in the R segment
-  tests/public.json      # literal register/buffer I/O test vectors
+catalog/<name>@<version>/
+  intent.md
+  tests/public.json
+  x86_64.bin
+  convention.md          # registers, clobbers, stack bytes, bounds, side-effect class
   proof-card.md          # correctness, size, latency/throughput vs. clang/rustc -O3
 ```
 
-- Bytes are byte-native and strictly position-independent: no source language, no compiled
-  C stub, no external `call`/`jmp`, no external `RIP`-relative references, and no inline
-  data inside `RX`.
-- `contract.json` (`schema: "zerolang-contract-v1"`) is the normative specification checked
-  by `zerolang-eval`. It binds `id`, `version`, `target`, `isa_profile`, `verification_mode`
-  (`"self_verified"` or `"audited_syscall_primitive"`), `code_sha256`, `code_bytes`, optional
-  `rodata` (`{ sha256, bytes, align }`), `allowed_entry_offsets`, `abi` (`params`, `returns`,
-  an exact disjoint partition of all 16 GPRs plus `"flags"` into `clobbers` and `preserves`
-  with `rsp` and all callee-saved registers in `preserves`, `stack_bytes`, `stack_align`),
-  `memory` (`side_effect_class`, `disjoint_pairs`, `writes_only_declared_params`), and
-  `termination` (`kind`, `max_iterations`). Unknown fields fail closed.
-- `manifest.json` (`schema: "zerolang-manifest-v1"`) seals every required and optional file
-  in the bundle by SHA-256 and binds `bundle_digest` as the SHA-256 of sorted
-  `<relative-path> <sha256>\n` lines.
-- The address book records `<domain>/<name>@<semver>` with its SHA-256 digest and the pinned
+- Bytes are byte-native: no source language, no compiled C stub.
+- The address book records `<name>@<semver>` with its SHA-256 digest and the pinned
   image-relative address it occupies in a profile.
 - A program includes only the routines it needs, directly as bytes in read-only `RX`
   ranges recorded by digest in the receipt. There is no linker, relocator, or hidden
   runtime.
-- Editing a vendored `self_verified` routine inside `app` invalidates its catalog digest match,
-  demotes the range to a model-authored fork subject to full static verification against its
-  contract, and charges its bytes to model-authored bytes. Editing an
-  `audited_syscall_primitive` range is refused (`immutable-syscall-range`).
-- Adding or upgrading a routine creates a new baseline profile (or an explicit verified
-  in-place `edit` for same-slot patch upgrades). It is never an implicit patch.
+- Adding or upgrading a routine creates a new baseline profile. It is never an
+  implicit patch to an existing one.
 - Benchmarks charge catalog bytes to executable size, and report model-authored bytes
   separately from unchanged catalog bytes.
 
@@ -352,9 +350,7 @@ apply:
 `opcode-not-allowed`, `overlapping-instruction`, `edge-out-of-range`,
 `edge-into-trap`, `entry-into-interior`, `unreachable-instruction`, `missing-bound-guard`,
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
-`call-cycle`, `capability-denied`, `contract-precondition-failed`, `aliasing-unproven`,
-`null-pointer-deref`, `contract-violation`, `immutable-syscall-range`,
-`catalog-digest-mismatch`, `hidden-vector-mismatch`, `guest-fault`, `limit-exceeded`.
+`hidden-vector-mismatch`, `guest-fault`, `limit-exceeded`.
 
 An unknown or ambiguous condition maps to `undecodable` or `envelope-mismatch` as
 appropriate. It never maps to success.

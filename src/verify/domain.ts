@@ -28,8 +28,8 @@ export type FlagWidth = 8 | 16 | 32 | 64;
 
 export type FlagFact =
   | { kind: "cmp"; width: FlagWidth; lhs: CmpOperand; rhs: CmpOperand }
-  | { kind: "testSelf"; width: FlagWidth; reg: string }
-  | { kind: "zeroFlag"; width: FlagWidth; reg: string };
+  | { kind: "testSelf"; width: FlagWidth; sub: string; reg: string }
+  | { kind: "zeroFlag"; width: FlagWidth; sub: string; reg: string };
 
 export type FlowState = {
   regs: RegVal[];
@@ -83,9 +83,15 @@ export function isLength(value: RegVal): boolean {
   return value.tag === "int" && value.minMinusLen === 0 && value.maxMinusLen === 0;
 }
 
+/**
+ * Operand identity for joins, widening, and convergence. A register operand is the
+ * canonical register *and* the storage it was named at: `al` and `ah` are the same
+ * canonical register but different storage, so a fact about one can never stand in for
+ * a fact about the other.
+ */
 export function equalOperand(a: CmpOperand, b: CmpOperand): boolean {
   if (a.kind !== b.kind) return false;
-  if (a.kind === "reg" && b.kind === "reg") return a.reg === b.reg;
+  if (a.kind === "reg" && b.kind === "reg") return a.reg === b.reg && a.sub === b.sub;
   if (a.kind === "imm" && b.kind === "imm") return a.val === b.val;
   return false;
 }
@@ -96,8 +102,8 @@ export function equalFlags(a: FlagFact | null, b: FlagFact | null): boolean {
   if (a.kind === "cmp" && b.kind === "cmp") {
     return equalOperand(a.lhs, b.lhs) && equalOperand(a.rhs, b.rhs);
   }
-  if (a.kind === "testSelf" && b.kind === "testSelf") return a.reg === b.reg;
-  if (a.kind === "zeroFlag" && b.kind === "zeroFlag") return a.reg === b.reg;
+  if (a.kind === "testSelf" && b.kind === "testSelf") return a.reg === b.reg && a.sub === b.sub;
+  if (a.kind === "zeroFlag" && b.kind === "zeroFlag") return a.reg === b.reg && a.sub === b.sub;
   return false;
 }
 

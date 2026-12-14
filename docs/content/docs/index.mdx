@@ -1,27 +1,46 @@
 ---
 title: Overview
-description: What a zerolang program is, and how the pages in this documentation fit together
+description: What zerolang is, what runs today, and how the pages in this documentation fit together
 type: overview
-summary: zerolang is a development system for programs written directly as hex machine code and checked by a verifier, with no compiler or assembler.
+summary: zerolang is a development system for programs written directly as hex machine code, with no compiler or assembler, and a verifier that checks every edit. It is a research project.
 related:
   - /docs/install
   - /docs/getting-started
   - /docs/program-format
+  - /docs/measurements
 ---
 
 zerolang is a development system for programs written directly as hex machine code. An author,
-usually a model, writes the bytes. The artifact contract defines a verifier that checks the whole
-image and runs it in an isolated guest before a change is accepted. There is no source language, no compiler, no
-assembler, and no linker.
+usually a model, writes the executable's bytes. There is no source language, no compiler, no
+assembler, and no linker, and a verifier checks every edit before it is accepted.
 
-The executable is the program and the only source of truth. A program is one executable file named
-`app`, plus a project directory that records the intent, the public test cases, and the verifier's
-record of what it accepted. Nothing is translated before it runs.
+zerolang is a research project from Vercel Labs, and it is early. Read
+[what runs today](#what-runs-today) before you rely on anything here, and
+[measurements](/docs/measurements) for what has been measured, including that hex is slower to write
+than C today.
 
-zerolang assumes that an agent reads and writes all of a program's code. Nothing in a program is a
-hand-written body that sits next to generated code: the whole program is the agent's artifact.
-Inlining, specialization, and layout are therefore edits to the whole program, and the verifier
-checks them like any other edit.
+## The premise
+
+Source code exists so that people can read and change programs, and a compiler, an assembler, and a
+linker turn it into the bytes that run. zerolang assumes that an agent reads and writes all of a
+program's code, so the agent edits the executable itself. The executable is the program and the only
+source of truth.
+
+What people read moves to `intent.md`, which states in plain language what the program must do, what
+it must not do, its limits, and the ruling made wherever the intent was ambiguous.
+
+Two things are missing before this is practical, and the project exists to work on both:
+
+- **Verification.** Nobody reviews machine code line by line, so a machine has to. The verifier
+  rejects any fact it cannot prove.
+- **Scale.** A v1 leaf is at most 128 bytes with one bounded loop. Larger programs are built from
+  ranges of that size, and that part is still being built.
+
+## A program
+
+A program is one executable file named `app`, plus a project directory that records the intent, the
+public test cases, and the verifier's record of what it accepted. Nothing is translated before it
+runs.
 
 ```text
 project/
@@ -34,8 +53,7 @@ project/
 
 Code is written into named byte ranges inside a pinned executable envelope. Each range has a fixed
 entry address and a fixed capacity, so an edit replaces bytes in place and moves nothing else in the
-program. A v1 leaf is at most 128 bytes of scalar or single-bounded-loop logic, and receives its
-input through two registers:
+program. A v1 leaf receives its input through two registers:
 
 ```text
 rdi = const uint8_t *buf    input bytes, read-only, 0 <= rsi <= 4096
@@ -43,12 +61,40 @@ rsi = uint64_t     len
 rax = int64_t      result, printed in decimal by the envelope
 ```
 
+This leaf sums the bytes of its input in 25 bytes. Everything after `;` is a comment for the reader:
+the verifier parses only the hex.
+
+```text title="leaf_sum, 25 bytes"
+0000: 31 c0          ; xor eax, eax
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 11          ; jz 0018
+0007: 31 d2          ; xor edx, edx
+0009: 0f b6 0c 17    ; movzx ecx, byte [rdi+rdx]
+000d: 48 01 c8       ; add rax, rcx
+0010: 48 ff c2       ; inc rdx
+0013: 48 39 f2       ; cmp rdx, rsi
+0016: 72 f1          ; jb 0009
+0018: c3             ; ret
+```
+
+## What runs today
+
+| Part                         | State                                                                                   |
+| ---------------------------- | --------------------------------------------------------------------------------------- |
+| `verify-leaf`                | Runs. Verifies one leaf from hex.                                                        |
+| `run-leaf`, `trace-leaf`     | Run on Linux `x86_64`. Execute a verified leaf in an isolated guest.                     |
+| `observe`, `edit`            | Defined in the artifact contract. Not in the command line yet.                           |
+| Envelope, receipts, revisions | Defined in the artifact contract. Not in the command line yet.                           |
+| Catalog                      | Format defined. The tree contains no bundles.                                            |
+| Releases                     | None. The evaluator builds from source.                                                  |
+
 ## Where to go next
 
 - [Build from source](/docs/install) with pnpm and check the evaluator version.
-- [Get started](/docs/getting-started) with a project directory, an intent, and the public cases.
-- Read the [CLI reference](/docs/cli) for the commands in this release.
+- [Get started](/docs/getting-started): verify a leaf, run it, and trace it.
+- Read the [CLI reference](/docs/cli) for every command and its JSON report.
 - Read the [program format](/docs/program-format) for the envelope, the leaf ABI, the receipt, and
   the rules an edit must satisfy.
-- See the [catalog](/docs/catalog) for the audited routines a program can call.
+- See the [catalog](/docs/catalog) for the audited routines a program will be able to call.
 - Work through the [examples](/docs/examples) to see two complete leaves.
+- Read the [measurements](/docs/measurements) for speed against C and what the runs found.

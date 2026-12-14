@@ -199,6 +199,22 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a mov that writes sp", hex: "31 c0 66 8b e4 c3", code: "stack-imbalance", offset: 2 },
   { name: "a mov that writes esp", hex: "89 e4 c3", code: "stack-imbalance", offset: 0 },
   { name: "a lea that writes rsp directly", hex: "48 8d 24 24 c3", code: "stack-imbalance", offset: 0 },
+  // Security review: a comparison of one byte half of a register cannot stand in for a
+  // comparison of the other half. Both of these leaves were accepted before the fix:
+  // the first because the join kept the low-byte fact for a high-byte compare, the
+  // second because a high-byte compare bounded the whole register.
+  {
+    name: "a low-byte comparison standing in for a high-byte one at a join",
+    hex: "48 85 f6 74 15 0f b6 07 85 c9 75 05 80 fc 00 eb 02 3c 00 75 05 0f b6 0c 07 c3 c3",
+    code: "illegal-memory-access",
+    offset: 21,
+  },
+  {
+    name: "a high-byte comparison that would bound the whole register",
+    hex: "48 85 f6 74 0c 0f b6 07 80 fc 00 75 05 0f b6 0c 07 c3 c3",
+    code: "illegal-memory-access",
+    offset: 13,
+  },
 ];
 
 for (const fixture of NEGATIVE) {
@@ -256,6 +272,14 @@ test("a length-guarded loop that reads one byte per counter verifies", () => {
   assert.equal(report.facts?.loops, 1);
 });
 
+test("a diamond that compares the same byte half on both paths verifies", () => {
+  // test rsi,rsi; jz ret; movzx eax,[rdi]; test ecx,ecx; jnz A;
+  // cmp al,0; jmp join; A: cmp al,0; join: jne ret; movzx ecx,[rdi+rax]; ret
+  const { status, report } = verify("48 85 f6 74 14 0f b6 07 85 c9 75 04 3c 00 eb 02 3c 00 75 05 0f b6 0c 07 c3 c3");
+  assert.equal(status, 0);
+  assert.equal(report.facts?.branches, 4);
+});
+
 test("a leaf larger than the v1 maximum is refused", () => {
   const nops = new Array(129).fill("90").join(" ");
   const { status, report } = verify(nops);
@@ -290,6 +314,22 @@ test("an injected decoder disagreement is rejected deterministically", () => {
   ];
   const classDisagreements = compareWithOracle(decoded.insns, wrongClass);
   assert.equal(classDisagreements[0]?.field, "class");
+});
+
+test("the oracle cross-check compares the byte halves an instruction names", () => {
+  const decoded = decodeLeaf([0x80, 0xfc, 0x00]);
+  if (decoded.ok === false) {
+    assert.fail(`expected the decoder to accept cmp ah,0: ${decoded.message}`);
+  }
+  const claimed = (operands: string) => [
+    { offset: 0, length: 3, bytesHex: "80 fc 00", mnemonic: "cmp", operands },
+  ];
+
+  assert.deepEqual(compareWithOracle(decoded.insns, claimed("ah,0x0")), []);
+  assert.deepEqual(compareWithOracle(decoded.insns, claimed("al,0x0"))[0]?.field, "operands");
+
+  const missing = compareWithOracle(decoded.insns, claimed("0x0"));
+  assert.equal(missing[0]?.field, "operands");
 });
 
 test("the hex parser strips comments and rejects malformed input", () => {

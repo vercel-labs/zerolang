@@ -1,14 +1,13 @@
 ---
 title: Build from source
-description: Build the zerolang evaluator with pnpm and scriptc
-summary: The evaluator builds from source; there is no packaged release to install yet.
+description: Build zero from source with pnpm and scriptc, and put it on PATH
+summary: Build from source; there is no packaged release to install yet.
 related:
   - /docs/cli
   - /docs/getting-started
 ---
 
-The evaluator builds from source. There is no packaged release to install, so the build is the
-install path.
+zero builds from source. There is no packaged release to install, so the build is the install path.
 
 ## Requirements
 
@@ -26,20 +25,31 @@ git clone https://github.com/vercel-labs/zerolang
 cd zerolang
 pnpm install
 pnpm run typecheck         # tsc, no emit
-pnpm run build             # scriptc build --strict src/index.ts -o dist/zerolang-eval
+pnpm run build             # scriptc build --strict src/index.ts -o dist/zero
 ```
 
-`pnpm run build` writes the binary to `dist/zerolang-eval`. It runs under Node without the build
-step too, through `node src/index.ts`.
+`pnpm run build` writes the binary to `dist/zero` and the isolation helper to `dist/guest-exec`. The
+command also runs under Node without the build step, through `node src/cli.ts`.
+
+## Put it on PATH
+
+```sh
+install -m 0755 dist/zero ~/.local/bin/zero
+zero --version
+```
+
+`~/.local/bin` has to be on `PATH`. A system-wide copy in `/usr/local/bin` works when you can write
+there. Copy `dist/guest-exec` beside the binary, because `test` and the leaf commands run code
+through it.
 
 ## Check the build
 
 ```sh
-$ ./dist/zerolang-eval --version --json
-{"name":"zerolang-eval","version":"0.10.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+$ ./dist/zero --version --json
+{"name":"zero","version":"0.10.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
-Without `--json` the command prints one line: `zerolang-eval 0.10.0 (linux-x86_64)`. The exit status
+Without `--json` the command prints one line: `zero 0.10.0 (linux-x86_64)`. The exit status
 is 0. See the [CLI reference](/docs/cli) for the full surface of this tree.
 
 ## Test the build
@@ -49,7 +59,7 @@ binary, and the parity check fails when the two disagree.
 
 ```sh
 pnpm run test:node      # the suite against the Node build
-pnpm run test:strict    # the same suite against dist/zerolang-eval
+pnpm run test:strict    # the same suite against dist/zero
 pnpm run test:parity    # Node and the scriptc binary on identical cases
 pnpm test               # all three
 ```
