@@ -99,6 +99,46 @@ test("a project spec with an absurd range offset is refused on load", () => {
   assert.equal(json(observed).code, "project-invalid");
 });
 
+test("a project spec with an unusable capacity or ranges shape is refused on load", () => {
+  const dir = createProject();
+  const path = join(dir, "project.json");
+  const original = readFileSync(path, "utf8");
+
+  const missingCapacity = JSON.parse(original) as { ranges: Record<string, unknown>[] };
+  delete (missingCapacity.ranges[0] as Record<string, unknown>).capacity;
+  writeFileSync(path, JSON.stringify(missingCapacity, null, 2) + "\n");
+  const missing = runZerolang(["observe", "--project", dir]);
+  assert.equal(missing.status, 1, missing.stdout);
+  assert.equal(json(missing).code, "project-invalid");
+
+  const stringCapacity = JSON.parse(original) as { ranges: { capacity: unknown }[] };
+  (stringCapacity.ranges[0] as { capacity: unknown }).capacity = "64";
+  writeFileSync(path, JSON.stringify(stringCapacity, null, 2) + "\n");
+  const stringy = runZerolang(["observe", "--project", dir]);
+  assert.equal(stringy.status, 1, stringy.stdout);
+  assert.equal(json(stringy).code, "project-invalid");
+
+  const noRanges = JSON.parse(original) as Record<string, unknown>;
+  delete noRanges.ranges;
+  writeFileSync(path, JSON.stringify(noRanges, null, 2) + "\n");
+  const absent = runZerolang(["observe", "--project", dir]);
+  assert.equal(absent.status, 1, absent.stdout);
+  assert.equal(json(absent).code, "project-invalid");
+
+  writeFileSync(path, JSON.stringify({ ranges: [null] }, null, 2) + "\n");
+  const nullRange = runZerolang(["observe", "--project", dir]);
+  assert.equal(nullRange.status, 1, nullRange.stdout);
+  assert.equal(json(nullRange).code, "project-invalid");
+});
+
+test("a project whose app file exceeds the image bound is refused on load", () => {
+  const dir = createProject();
+  writeFileSync(join(dir, "app"), Buffer.alloc(1048577, 0xcc));
+  const observed = runZerolang(["observe", "--project", dir]);
+  assert.equal(observed.status, 1, observed.stdout);
+  assert.equal(json(observed).code, "project-invalid");
+});
+
 test("observe reports the range bytes and the receipt digest", () => {
   const dir = createProject();
   const observed = runZerolang(["observe", "--project", dir]);

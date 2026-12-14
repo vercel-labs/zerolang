@@ -286,6 +286,8 @@ test("a leaf larger than the v1 maximum is refused", () => {
 
   assert.equal(status, 1);
   assert.equal(report.code, "capacity-overflow");
+  assert.equal(report.message, "leaf is 129 bytes; the v1 maximum is 128");
+  assert.equal(report.violatedInvariant, "leaf size");
 });
 
 test("an injected decoder disagreement is rejected deterministically", () => {
