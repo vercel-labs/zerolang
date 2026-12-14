@@ -601,7 +601,17 @@ test("trace-leaf rejects prediction steps that are not objects", () => {
   const codePath = join(dir, "leaf.bin");
   const predictPath = join(dir, "prediction.json");
   writeFileSync(codePath, bytes(RET_42));
-  for (const text of ["[null]", '{"steps":[null]}', '[{"offset":0,"rax":true}]', '["x"]']) {
+  for (const text of [
+    "[null]",
+    '{"steps":[null]}',
+    '[{"offset":0,"rax":true}]',
+    '["x"]',
+    '[{"offset":0,"bogus":true}]',
+    '[{"offset":0,"bogus":"x"}]',
+    '[{"offset":0,"__proto__":{}}]',
+    '[{"offset":1e999}]',
+    '[{"offset":""}]',
+  ]) {
     writeFileSync(predictPath, text);
     const result = cli([process.execPath, "src/index.ts"], [
       "trace-leaf",
