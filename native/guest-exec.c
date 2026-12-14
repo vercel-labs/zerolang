@@ -529,17 +529,45 @@ static void fault_from_stop(int pid, int sig, fault_rec *rec) {
   }
 }
 
+/* A legacy or REX prefix. The CPU ignores all of them in front of a breakpoint opcode: the
+ * trap happens, and RIP still lands past the whole instruction. */
+static int is_prefix(uint8_t b) {
+  switch (b) {
+    case 0x26: /* es */
+    case 0x2E: /* cs */
+    case 0x36: /* ss */
+    case 0x3E: /* ds */
+    case 0x64: /* fs */
+    case 0x65: /* gs */
+    case 0x66: /* operand size */
+    case 0x67: /* address size */
+    case 0xF0: /* lock */
+    case 0xF2: /* repne */
+    case 0xF3: /* rep */
+      return 1;
+    default:
+      return b >= 0x40 && b <= 0x4F; /* REX */
+  }
+}
+
 /* Whether a SIGTRAP stop at `rip` came from a trap the guest executed at `prev_rip`, the
  * address the previous stop resumed from. Only three encodings raise a trap, and each
  * leaves RIP just past itself: int3 (0xCC, one byte), int $3 (0xCD 0x03, two bytes), and
- * icebp (0xF1, one byte). Nothing else in the guest's code can raise SIGTRAP, so a stop
- * that is not one of these is the completion of a single step. */
+ * icebp (0xF1, one byte). Any of them may carry prefixes, which the CPU ignores, so the
+ * bytes at `prev_rip` are read as a prefix run followed by the opcode; a classifier that
+ * reads the first byte as the opcode takes a prefixed trap for a completed step and lets
+ * the guest run on. Nothing else in the guest's code can raise SIGTRAP, so a stop that is
+ * not one of these is the completion of a single step. */
 static int guest_trap_at(const uint8_t *code, uint64_t code_len, uint64_t base, uint64_t prev_rip,
                          uint64_t rip) {
   if (prev_rip < base || prev_rip >= base + code_len) return 0;
   uint64_t off = prev_rip - base;
-  if (rip == prev_rip + 1) return code[off] == 0xCC || code[off] == 0xF1;
-  if (rip == prev_rip + 2 && off + 1 < code_len) return code[off] == 0xCD && code[off + 1] == 0x03;
+  /* An instruction is at most 15 bytes, so a longer run of prefixes has no opcode. */
+  uint64_t end = off + 15 < code_len ? off + 15 : code_len;
+  while (off < end && is_prefix(code[off])) off++;
+  if (off >= code_len) return 0;
+  if (code[off] == 0xCC || code[off] == 0xF1) return rip == base + off + 1;
+  if (code[off] == 0xCD && off + 1 < code_len && code[off + 1] == 0x03) return rip == base + off + 2;
   return 0;
 }
 

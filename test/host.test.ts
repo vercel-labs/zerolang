@@ -53,6 +53,18 @@ const TRAP: string = "cc";
 const INT3_LONG: string = "cd03b82a000000c3";
 /** `icebp` ; `mov eax, 42` ; `ret`. Also a SIGTRAP, from a one-byte opcode. */
 const ICEBP: string = "f1b82a000000c3";
+/** `66` (operand-size prefix) ; `int3` ; `mov eax, 42` ; `ret`. A prefixed trap is a trap. */
+const INT3_PREFIXED: string = "66ccb82a000000c3";
+/** `f3` (rep prefix) ; `int3` ; `mov eax, 42` ; `ret`. */
+const INT3_REP: string = "f3ccb82a000000c3";
+/** `40` (REX prefix) ; `int3` ; `mov eax, 42` ; `ret`. */
+const INT3_REX: string = "40ccb82a000000c3";
+/** `2e` (CS override) ; `int3` ; `mov eax, 42` ; `ret`. */
+const INT3_SEG: string = "2eccb82a000000c3";
+/** `66` ; `int $3` ; `mov eax, 42` ; `ret`. */
+const INT3_LONG_PREFIXED: string = "66cd03b82a000000c3";
+/** `66` ; `mov ax, 42` ; `ret`. A prefix on an ordinary instruction is still a step. */
+const MOV_42_PREFIXED: string = "66b82a00c3";
 /** `jmp $`. Runs until something outside stops it. */
 const SPIN: string = "ebfe";
 /** `mov eax, 39`, then `syscall`. getpid, which the filter does not allow. */
@@ -500,6 +512,33 @@ test("a traced run reports a trap the guest raises, whatever its encoding", () =
     assert.equal(result.signalName, "SIGTRAP", name);
     assert.notEqual(result.result, "0x2a", name + ": the guest never got to move 42 into rax");
   }
+});
+
+test("a traced run reports a trap that carries instruction prefixes", () => {
+  /* The CPU ignores legacy and REX prefixes in front of a breakpoint: the trap still
+   * happens, and RIP lands past the whole instruction. A classifier that reads the byte at
+   * the instruction start as the opcode misses it, takes the stop for a completed step,
+   * and lets the guest run on to a successful return. */
+  for (const [name, codeHex] of [
+    ["66 int3", INT3_PREFIXED],
+    ["f3 int3", INT3_REP],
+    ["REX int3", INT3_REX],
+    ["2e int3", INT3_SEG],
+    ["66 int $3", INT3_LONG_PREFIXED],
+  ] as const) {
+    const plain = run(codeHex, new Uint8Array(0));
+    assert.equal(plain.outcome, "trap", name + ": a plain run");
+    const traced = run(codeHex, new Uint8Array(0), { trace: true });
+    assert.equal(traced.ok, false, name + ": a trap is not a success");
+    assert.equal(traced.outcome, "trap", name + ": a traced run");
+    assert.equal(traced.signalName, "SIGTRAP", name);
+    assert.notEqual(traced.result, "0x2a", name + ": the guest never got to move 42 into rax");
+  }
+  /* A prefix on an ordinary instruction is not a trap: the traced run returns. */
+  const moved = run(MOV_42_PREFIXED, new Uint8Array(0), { trace: true });
+  assert.equal(moved.ok, true);
+  assert.equal(moved.outcome, "returned");
+  assert.equal(moved.result, "0x2a");
 });
 
 test("the step limit stops a long run and says so", () => {
