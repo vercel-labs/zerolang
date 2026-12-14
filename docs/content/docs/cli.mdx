@@ -259,6 +259,7 @@ isolated guest, comparing the leaf's return with the number each case names; the
 before publication, so a case that fails keeps the revision out of the store.
 
 A `receipt.json` in the project root is refused by `edit` and `receipt`. Receipts are written by the
-evaluator into `revisions/<digest>/` and authenticated with the project key in `.zerolang/key`, so a
-receipt written by hand, copied from another project, or edited afterwards fails with
-`envelope-mismatch`.
+evaluator into `revisions/<digest>/` and authenticated with the evaluator's own key, kept outside the
+project in `~/.zerolang/key` (or the file named by `ZEROLANG_KEY_FILE`) and created with owner-only
+permissions on first use, so a receipt written by hand, copied from another project, or edited
+afterwards fails with `envelope-mismatch`. A key file inside a project is ignored.
