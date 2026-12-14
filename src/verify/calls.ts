@@ -28,6 +28,7 @@ import type { DecodedInsn } from "./decode-x64.ts";
 import {
   MAX_TRACKED,
   copyState,
+  flagsMention,
   intVal,
   isInt,
   isPtr,
@@ -35,6 +36,7 @@ import {
   regionPtrVal,
   regIndex,
   topVal,
+  type FlagFact,
   type FlowState,
   type RegVal,
 } from "./domain.ts";
@@ -156,6 +158,18 @@ export function parseCallContext(raw: JsonValue, callerVaOverride: number | null
         if (off === null || off < 0 || off >= contract.code_bytes) {
           return { ok: false, message: `targets[${String(i)}].allowed_offsets contains out-of-range offset` };
         }
+        if (contract.allowed_entry_offsets.indexOf(off) < 0) {
+          return {
+            ok: false,
+            message: `targets[${String(i)}].allowed_offsets contains offset +${String(off)} excluded by contract.allowed_entry_offsets`,
+          };
+        }
+        if (allowedOffsets.indexOf(off) >= 0) {
+          return {
+            ok: false,
+            message: `targets[${String(i)}].allowed_offsets contains duplicate offset +${String(off)}`,
+          };
+        }
         allowedOffsets.push(off);
       }
     }
@@ -208,7 +222,10 @@ export function resolveCallTarget(insn: DecodedInsn, ctx: CallContext | null): C
     const end = target.entryVa + target.contract.code_bytes;
     if (targetVa >= start && targetVa < end) {
       const offsetInTarget = targetVa - start;
-      if (target.allowedOffsets.indexOf(offsetInTarget) < 0) {
+      if (
+        target.allowedOffsets.indexOf(offsetInTarget) < 0 ||
+        target.contract.allowed_entry_offsets.indexOf(offsetInTarget) < 0
+      ) {
         return {
           ok: false,
           violation: bad(
@@ -350,6 +367,30 @@ export function callWritesRegs(contract: RoutineContract): string[] {
     }
   }
   return out;
+}
+
+/**
+ * The flag fact that survives a call. A callee that clobbers `flags` leaves no fact,
+ * as does one whose preserved flags describe a register the call writes: the fact was
+ * established over the pre-call value, and binding it to the post-call value would
+ * certify a comparison that never ran on the value the caller now holds.
+ */
+export function flagsAfterCall(contract: RoutineContract, flags: FlagFact | null): FlagFact | null {
+  if (flags === null) {
+    return null;
+  }
+  if (
+    contract.abi.preserves.indexOf("flags") < 0 ||
+    contract.abi.clobbers.indexOf("flags") >= 0
+  ) {
+    return null;
+  }
+  for (const reg of callWritesRegs(contract)) {
+    if (flagsMention(flags, reg)) {
+      return null;
+    }
+  }
+  return flags;
 }
 
 function evalIntLimit(limit: IntLimit, profile: LeafProfile): number {
@@ -641,14 +682,7 @@ export function applyCallContract(
 
   // 5. Postcondition state update
   const next = copyState(state);
-  // A comparison fact may only survive the call when the callee promises to leave the
-  // flags alone; anything else (a declared clobber, or a contract that states neither)
-  // drops every flag fact the caller was holding.
-  const flagsPreserved =
-    contract.abi.preserves.indexOf("flags") >= 0 && contract.abi.clobbers.indexOf("flags") < 0;
-  if (!flagsPreserved) {
-    next.flags = null;
-  }
+  next.flags = flagsAfterCall(contract, state.flags);
   for (const reg of contract.abi.clobbers) {
     const idx = regIndex(reg);
     if (idx >= 0) {
@@ -661,7 +695,17 @@ export function applyCallContract(
     if (ret.kind === "ptr_alias") {
       next.regs[idx] = state.regs[regIndex(ret.same_as_param)] as RegVal;
     } else if (ret.kind === "int") {
-      let hi = Math.min(evalIntLimit(ret.max, profile), MAX_TRACKED);
+      // Never clamp a return whose declared maximum exceeds MAX_TRACKED down to MAX_TRACKED:
+      // doing so would falsely prove a 64-bit return fits in 32 bits. Only keep an interval
+      // when the declared maximum or a bounded `max_param` proves it stays inside [0, MAX_TRACKED].
+      let hi: number;
+      if (typeof ret.max === "number") {
+        hi = ret.max;
+      } else if (ret.max === "profile.max_tracked") {
+        hi = ret.width < 64 && !ret.signed ? Math.pow(2, ret.width) - 1 : Infinity;
+      } else {
+        hi = evalIntLimit(ret.max, profile);
+      }
       let maxMinusLen: number | null = null;
       if (ret.max_param !== undefined) {
         const paramVal = state.regs[regIndex(ret.max_param)] as RegVal;
@@ -678,9 +722,28 @@ export function applyCallContract(
         next.regs[idx] = topVal();
       }
     } else if (ret.kind === "ptr") {
-      const retSpan = evalSpan(ret.span_bytes, state);
-      if (retSpan !== null && retSpan.lo === retSpan.hi && retSpan.hi > 0) {
-        const writable = ret.region !== "buf" && ret.region !== "rodata";
+      const span = evalSpan(ret.span_bytes, state);
+      if (ret.region === "buf") {
+        // A pointer return into `buf` names a region, not an offset: the callee may hand back
+        // an interior pointer, so only the contract's guaranteed `span_bytes` is readable at it.
+        if (span !== null && span.lo >= 0 && span.lo <= profile.maxInputBytes) {
+          const maxOffMinusLen = span.lo > 0 ? -span.lo : null;
+          next.regs[idx] = regionPtrVal(
+            "buf",
+            0,
+            false,
+            ret.nullable,
+            0,
+            profile.maxInputBytes - span.lo,
+            maxOffMinusLen,
+            null,
+            0,
+          );
+        } else {
+          next.regs[idx] = topVal();
+        }
+      } else if (span !== null && span.lo === span.hi && span.hi > 0) {
+        const writable = ret.region !== "rodata";
         next.regs[idx] = regionPtrVal(
           ret.region,
           100 + insn.offset,
@@ -689,7 +752,7 @@ export function applyCallContract(
           0,
           0,
           null,
-          retSpan.hi,
+          span.hi,
           null,
         );
       } else {

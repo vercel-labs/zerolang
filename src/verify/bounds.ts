@@ -134,7 +134,7 @@ export function checkAccess(
       }
       continue;
     }
-    if (baseValue.lenParamSlot === null) {
+    if (baseValue.lenParamSlot !== 0) {
       return { code: "illegal-memory-access", message: "pointer region has neither a fixed capacity nor a proven length bound" };
     }
     if (offHi + access.width > profile.maxInputBytes) {

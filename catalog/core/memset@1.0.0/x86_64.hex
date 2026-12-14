@@ -1,0 +1,19 @@
+0000: 31 c9                         ; xor ecx, ecx
+0002: 49 89 d1                      ; mov r9, rdx
+0005: 49 83 e1 f8                   ; and r9, -8
+0009: 74 1f                         ; jz 0x2a
+000b: 49 b8 01 01 01 01 01 01 01 01 ; movabs r8, 0x0101010101010101
+0015: 40 0f b6 c6                   ; movzx eax, sil
+0019: 4c 0f af c0                   ; imul r8, rax
+001d: 4c 89 04 0f                   ; mov qword [rdi + rcx], r8
+0021: 48 83 c1 08                   ; add rcx, 8
+0025: 4c 39 c9                      ; cmp rcx, r9
+0028: 72 f3                         ; jb 0x1d
+002a: 48 89 f8                      ; mov rax, rdi
+002d: 48 39 d1                      ; cmp rcx, rdx
+0030: 73 0c                         ; jae 0x3e
+0032: 40 88 34 0f                   ; mov byte [rdi + rcx], sil
+0036: 48 ff c1                      ; inc rcx
+0039: 48 39 d1                      ; cmp rcx, rdx
+003c: 72 f4                         ; jb 0x32
+003e: c3                            ; ret

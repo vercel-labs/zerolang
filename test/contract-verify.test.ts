@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { computeBundleDigest, sha256Buffer } from "../src/catalog/validate.ts";
-import { runCli } from "./harness.ts";
+import { ROOT, runCli } from "./harness.ts";
 
 type RoutineReport = {
   ok: boolean;
@@ -896,4 +896,38 @@ test("a caller gains only the capability the callee's return postcondition prove
   const lying = runCli(["catalog", "verify", "--contract", lyingFile, "--hex", lyingHex, "--fork", "--json"]);
   assert.equal(lying.status, 1);
   assert.equal((JSON.parse(lying.stdout) as RoutineReport).violatedInvariant, "return postcondition");
+});
+
+test("`catalog verify --dir` statically verifies every shipped Group A bundle in catalog/core/", () => {
+  const coreDir = join(ROOT, "catalog", "core");
+  const entries = readdirSync(coreDir).sort();
+  assert.ok(entries.length >= 8, "expected all 8 Group A bundles");
+  for (const name of entries) {
+    const res = runCli(["catalog", "verify", "--dir", join(coreDir, name), "--json"]);
+    assert.equal(res.status, 0, `${name} failed: ${res.stdout}${res.stderr}`);
+    const report = JSON.parse(res.stdout) as RoutineReport;
+    assert.equal(report.ok, true);
+    assert.equal(report.origin, "catalog");
+    assert.equal(report.oracle.used, true);
+  }
+});
+
+test("rejects unguarded secondary-length buffer read when lengths were not proven equal", () => {
+  const spanEqContract = join(ROOT, "catalog", "core", "span_eq@1.0.0", "contract.json");
+  // Skip `cmp rsi, rcx; jne` and read [rdx] after checking only rsi >= 1:
+  // xor eax,eax; test rsi,rsi; jz ret; movzx eax, byte [rdx]; ret
+  const badHex = "31 c0 48 85 f6 74 03 0f b6 02 c3";
+  const res = runCli(["catalog", "verify", "--contract", spanEqContract, "--hex", badHex, "--fork", "--json"]);
+  assert.equal(res.status, 1);
+  assert.equal((JSON.parse(res.stdout) as RoutineReport).code, "illegal-memory-access");
+});
+
+test("rejects signed difference exceeding declared [-255, 255] return range", () => {
+  const memcmpContract = join(ROOT, "catalog", "core", "memcmp@1.0.0", "contract.json");
+  // Subtracting two 16-bit loads yields [-65535, 65535], which exceeds [-255, 255]:
+  // xor eax,eax; cmp rdx, 2; jb ret; movzx eax, word [rdi]; movzx r8d, word [rsi]; sub rax, r8; ret
+  const wideDiffHex = "31 c0 48 83 fa 02 72 0a 0f b7 07 44 0f b7 06 4c 29 c0 c3";
+  const res = runCli(["catalog", "verify", "--contract", memcmpContract, "--hex", wideDiffHex, "--fork", "--json"]);
+  assert.equal(res.status, 1);
+  assert.equal((JSON.parse(res.stdout) as RoutineReport).code, "contract-violation");
 });

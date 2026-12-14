@@ -648,6 +648,7 @@ function decodeGroup1(cur: Cursor, offset: number, pfx: PrefixState, op: number)
     readsRegs: reads,
     writesRegs: writes,
     immediate: imm,
+    immediateU32: imm >= 0 && imm <= 0xffffffff ? imm : null,
     memAccess: op0.mem === null ? [] : [op0.mem],
   });
 }

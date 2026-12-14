@@ -28,6 +28,7 @@ import {
   minNull,
   ptrVal,
   regionPtrVal,
+  signedIntVal,
   topVal,
   widenState,
   withPtrOffsets,
@@ -214,6 +215,7 @@ function shiftVal(value: RegVal, delta: number): RegVal {
     hi,
     value.minMinusLen === null ? null : value.minMinusLen + delta,
     value.maxMinusLen === null ? null : value.maxMinusLen + delta,
+    value.mod8Zero && delta % 8 === 0,
   );
 }
 
@@ -279,10 +281,21 @@ function transferAlu(state: FlowState, insn: DecodedInsn): void {
     if (isInt(dst) && isInt(src)) {
       const lo = dst.lo - src.hi;
       const hi = dst.hi - src.lo;
-      result = lo >= 0 && hi <= MAX_TRACKED ? intVal(lo, hi, null, null) : topVal();
+      if (lo >= 0 && hi <= MAX_TRACKED) {
+        result = intVal(lo, hi, null, null);
+      } else if (lo >= -MAX_TRACKED && hi <= MAX_TRACKED && insn.opWidth === 64) {
+        result = signedIntVal(lo, hi);
+      }
     }
   } else if (insn.opName === "and") {
-    if (isInt(src) && isInt(dst)) {
+    if (insn.srcReg === null && insn.immediate !== null && insn.immediate < 0 && insn.opWidth === 64 && isInt(dst)) {
+      const k = -insn.immediate;
+      if (k > 0 && k <= 4096 && (k & (k - 1)) === 0) {
+        const lo = Math.floor(dst.lo / k) * k;
+        const hi = Math.floor(dst.hi / k) * k;
+        result = intVal(lo, hi, null, dst.maxMinusLen, k >= 8);
+      }
+    } else if (isInt(src) && isInt(dst)) {
       result = intVal(0, Math.min(dst.hi, src.hi), null, null);
     }
   } else if (insn.opName === "or" || insn.opName === "xor") {
@@ -733,7 +746,7 @@ function tightenRegister(state: FlowState, reg: string, lo: number, hi: number):
     state.lenHi = Math.min(state.lenHi, nextHi);
     return;
   }
-  setReg(state, reg, intVal(nextLo, nextHi, value.minMinusLen, value.maxMinusLen));
+  setReg(state, reg, intVal(nextLo, nextHi, value.minMinusLen, value.maxMinusLen, value.mod8Zero));
 }
 
 /** Narrows a state on one branch outcome. Null means the edge cannot be taken. */
@@ -787,7 +800,7 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
     if (cc === "e") {
       tightenRegister(next, flags.reg, 0, 0);
     } else {
-      tightenRegister(next, flags.reg, 1, MAX_TRACKED);
+      tightenRegister(next, flags.reg, value.mod8Zero ? 8 : 1, MAX_TRACKED);
     }
     return next.lenLo > next.lenHi ? null : next;
   }
@@ -838,10 +851,50 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
     if (lhsIsLen) {
       next.lenLo = Math.max(next.lenLo, rhs.lo);
       next.lenHi = Math.min(next.lenHi, rhs.hi);
+      if (rhsReg !== null) {
+        const rIdx = regIndex(rhsReg);
+        setReg(next, rhsReg, intVal(next.lenLo, next.lenHi, 0, 0));
+        for (let i = 0; i < 16; i++) {
+          const rv = next.regs[i] as RegVal;
+          if (isPtr(rv) && rv.lenParamSlot === rIdx + 100) {
+            next.regs[i] = regionPtrVal(
+              rv.base,
+              rv.slot,
+              rv.writable,
+              rv.nullable,
+              rv.offLo,
+              rv.offHi,
+              rv.maxOffMinusLen,
+              rv.fixedCap,
+              0,
+            );
+          }
+        }
+      }
     }
     if (rhsIsLen) {
       next.lenLo = Math.max(next.lenLo, lhs.lo);
       next.lenHi = Math.min(next.lenHi, lhs.hi);
+      if (lhsReg !== null) {
+        const lIdx = regIndex(lhsReg);
+        setReg(next, lhsReg, intVal(next.lenLo, next.lenHi, 0, 0));
+        for (let i = 0; i < 16; i++) {
+          const rv = next.regs[i] as RegVal;
+          if (isPtr(rv) && rv.lenParamSlot === lIdx + 100) {
+            next.regs[i] = regionPtrVal(
+              rv.base,
+              rv.slot,
+              rv.writable,
+              rv.nullable,
+              rv.offLo,
+              rv.offHi,
+              rv.maxOffMinusLen,
+              rv.fixedCap,
+              0,
+            );
+          }
+        }
+      }
     }
     return next.lenLo > next.lenHi ? null : next;
   }
@@ -892,11 +945,17 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
   if (condition === "b") {
     if (lhsReg !== null) tightenRegister(next, lhsReg, lhs.lo, Math.min(lhs.hi, rhs.hi - 1));
     if (rhsReg !== null) tightenRegister(next, rhsReg, Math.max(rhs.lo, lhs.lo + 1), rhs.hi);
-    if (rhsIsLen && lhsReg !== null) {
-      const value = getReg(next, lhsReg);
-      if (isInt(value)) {
-        setReg(next, lhsReg, intVal(value.lo, value.hi, value.minMinusLen, minNull(value.maxMinusLen, -1)));
+    if (lhsReg !== null && rhsReg !== null) {
+      const lhsVal = getReg(next, lhsReg);
+      const rhsVal = getReg(next, rhsReg);
+      if (isInt(lhsVal) && isInt(rhsVal) && rhsVal.maxMinusLen !== null) {
+        const step = lhsVal.mod8Zero && rhsVal.mod8Zero ? 8 : 1;
+        const bound = rhsVal.maxMinusLen - step;
+        const nextMax = lhsVal.maxMinusLen === null ? bound : Math.min(lhsVal.maxMinusLen, bound);
+        setReg(next, lhsReg, intVal(lhsVal.lo, lhsVal.hi, lhsVal.minMinusLen, nextMax, lhsVal.mod8Zero));
       }
+    }
+    if (rhsIsLen && lhsReg !== null) {
       next.lenLo = Math.max(next.lenLo, lhs.lo + 1);
     }
     if (lhsIsLen) {

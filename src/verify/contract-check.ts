@@ -31,6 +31,7 @@ import {
   intVal,
   isInt,
   isPtr,
+  isSignedInt,
   regionPtrVal,
   regIndex,
   topVal,
@@ -269,7 +270,7 @@ function checkIntReturn(
   profile: LeafProfile,
 ): ReturnProblem | null {
   const limit = evalLimit(ret.max, profile.maxInputBytes);
-  const inRange = isInt(val) && val.lo >= ret.min && val.hi <= limit;
+  const inRange = (isInt(val) || isSignedInt(val)) && val.lo >= ret.min && val.hi <= limit;
   if (!inRange) {
     const whole = fullWidthRange(ret.width, ret.signed);
     const assertsWidthOnly = ret.min <= whole.min && Math.min(limit, MAX_TRACKED) >= whole.max;
@@ -309,6 +310,9 @@ function checkPtrReturn(
   profile: LeafProfile,
   mappings: ReadonlyMap<number, SpanExpr>,
 ): ReturnProblem | null {
+  if (ret.nullable && isInt(val) && val.lo === 0 && val.hi === 0) {
+    return null;
+  }
   if (!isPtr(val)) {
     return returnProblem(
       "contract-violation",
@@ -611,8 +615,12 @@ export function verifyRoutineAgainstContract(
       let lenSlot: number | null = null;
       if (param.span_bytes.op === "const") {
         fixedCap = param.span_bytes.value;
-      } else if (param.span_bytes.op === "param" && param.span_bytes.reg === primaryLenReg) {
-        lenSlot = 0;
+      } else if (param.span_bytes.op === "param") {
+        if (param.span_bytes.reg === primaryLenReg) {
+          lenSlot = 0;
+        } else {
+          lenSlot = regIndex(param.span_bytes.reg) + 100;
+        }
       }
       const pv = regionPtrVal(baseRegion, slot, writable, param.nullable, 0, 0, null, fixedCap, lenSlot);
       initial.regs[idx] = pv;

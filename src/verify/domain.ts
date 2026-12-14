@@ -27,9 +27,25 @@ export type PtrVal = {
   lenParamSlot: number | null;
 };
 
+export type IntVal = {
+  tag: "int";
+  lo: number;
+  hi: number;
+  minMinusLen: number | null;
+  maxMinusLen: number | null;
+  mod8Zero: boolean;
+};
+
+export type SignedIntVal = {
+  tag: "signedInt";
+  lo: number;
+  hi: number;
+};
+
 export type RegVal =
   | PtrVal
-  | { tag: "int"; lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null }
+  | IntVal
+  | SignedIntVal
   | { tag: "saved"; origReg: string }
   | { tag: "top" };
 
@@ -73,8 +89,10 @@ export function intVal(
   hi: number,
   minMinusLen: number | null,
   maxMinusLen: number | null,
-): RegVal {
-  return { tag: "int", lo, hi, minMinusLen, maxMinusLen };
+  mod8Zero: boolean = false,
+): IntVal {
+  const aligned = mod8Zero || (lo === hi && lo % 8 === 0);
+  return { tag: "int", lo, hi, minMinusLen, maxMinusLen, mod8Zero: aligned };
 }
 
 export function topVal(): RegVal {
@@ -141,7 +159,15 @@ export function withPtrOffsets(
   };
 }
 
-export function isInt(value: RegVal): value is { tag: "int"; lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null } {
+export function signedIntVal(lo: number, hi: number): SignedIntVal {
+  return { tag: "signedInt", lo, hi };
+}
+
+export function isSignedInt(value: RegVal): value is SignedIntVal {
+  return value.tag === "signedInt";
+}
+
+export function isInt(value: RegVal): value is IntVal {
   return value.tag === "int";
 }
 
@@ -191,6 +217,19 @@ export function normalizeState(state: FlowState): FlowState {
   if (next.lenLo > next.lenHi) {
     return next;
   }
+  // If any register is proven `val <= len + k`, then `len >= val.lo - k`.
+  for (let i = 0; i < 16; i++) {
+    const value = next.regs[i] as RegVal;
+    if (value.tag === "int" && value.maxMinusLen !== null) {
+      const impliedLenLo = value.lo - value.maxMinusLen;
+      if (impliedLenLo > next.lenLo) {
+        next.lenLo = impliedLenLo;
+      }
+    }
+  }
+  if (next.lenLo > next.lenHi) {
+    return next;
+  }
   for (let i = 0; i < 16; i++) {
     const value = next.regs[i] as RegVal;
     if (value.tag !== "int") {
@@ -200,10 +239,13 @@ export function normalizeState(state: FlowState): FlowState {
     let hi = value.hi;
     const minMinusLen = value.minMinusLen;
     let maxMinusLen = value.maxMinusLen;
-    // A value provably below the length lower bound is at most L - 1. Nothing else is
-    // invented: a relation exists only where a guard established it.
-    if (maxMinusLen === null && hi < next.lenLo) {
-      maxMinusLen = hi - next.lenLo;
+    // A value provably no larger than the length lower bound is at most L + (hi - lenLo).
+    // Nothing else is invented: a relation exists only where a guard established it.
+    if (hi <= next.lenLo) {
+      const bound = hi - next.lenLo;
+      if (maxMinusLen === null || bound < maxMinusLen) {
+        maxMinusLen = bound;
+      }
     }
     if (minMinusLen !== null) {
       const bound = next.lenLo + minMinusLen;
@@ -221,7 +263,7 @@ export function normalizeState(state: FlowState): FlowState {
       next.regs[i] = topVal();
       continue;
     }
-    next.regs[i] = intVal(lo, hi, minMinusLen, maxMinusLen);
+    next.regs[i] = intVal(lo, hi, minMinusLen, maxMinusLen, value.mod8Zero);
   }
   return next;
 }
@@ -250,6 +292,41 @@ export function equalStack(a: readonly StackSlot[], b: readonly StackSlot[]): bo
 }
 
 export function joinVal(a: RegVal, b: RegVal): RegVal {
+  if (a.tag === "ptr" && b.tag === "int" && b.lo === 0 && b.hi === 0) {
+    return regionPtrVal(
+      a.base,
+      a.slot,
+      a.writable,
+      true,
+      a.offLo,
+      a.offHi,
+      a.maxOffMinusLen,
+      a.fixedCap,
+      a.lenParamSlot,
+    );
+  }
+  if (b.tag === "ptr" && a.tag === "int" && a.lo === 0 && a.hi === 0) {
+    return regionPtrVal(
+      b.base,
+      b.slot,
+      b.writable,
+      true,
+      b.offLo,
+      b.offHi,
+      b.maxOffMinusLen,
+      b.fixedCap,
+      b.lenParamSlot,
+    );
+  }
+  if (a.tag === "signedInt" && b.tag === "signedInt") {
+    return signedIntVal(Math.min(a.lo, b.lo), Math.max(a.hi, b.hi));
+  }
+  if (a.tag === "signedInt" && b.tag === "int") {
+    return signedIntVal(Math.min(a.lo, b.lo), Math.max(a.hi, b.hi));
+  }
+  if (a.tag === "int" && b.tag === "signedInt") {
+    return signedIntVal(Math.min(a.lo, b.lo), Math.max(a.hi, b.hi));
+  }
   if (a.tag !== b.tag) return topVal();
   if (a.tag === "top") return topVal();
   if (a.tag === "saved" && b.tag === "saved") {
@@ -277,6 +354,7 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
       Math.max(a.hi, b.hi),
       minNull(a.minMinusLen, b.minMinusLen),
       maxNull(a.maxMinusLen, b.maxMinusLen),
+      a.mod8Zero && b.mod8Zero,
     );
   }
   return topVal();
@@ -300,13 +378,15 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
   });
 }
 
-function widenInt(
-  oldV: { lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null },
-  newV: { lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null },
-): RegVal {
+function widenInt(oldV: IntVal, newV: IntVal): RegVal {
   const lo = newV.lo < oldV.lo ? 0 : oldV.lo;
   // `val >= L + k` weakens downward: a value that keeps falling must lose the bound.
-  const minMinusLen = minNull(oldV.minMinusLen, newV.minMinusLen);
+  const minMinusLen =
+    oldV.minMinusLen === null || newV.minMinusLen === null
+      ? null
+      : newV.minMinusLen < oldV.minMinusLen
+        ? null
+        : oldV.minMinusLen;
   // `val <= L + k` grows with k, so the widening keeps the larger k once and drops
   // the relation when it grows again, which is what stops a value that outpaces the
   // length from looking bounded.
@@ -334,7 +414,7 @@ function widenInt(
   if (hi < lo) {
     return topVal();
   }
-  return intVal(lo, hi, minMinusLen, maxMinusLen);
+  return intVal(lo, hi, minMinusLen, maxMinusLen, oldV.mod8Zero && newV.mod8Zero);
 }
 
 /** Widens the state a loop header already holds with the one a back edge delivers. */
@@ -348,6 +428,12 @@ export function widenState(oldState: FlowState, incoming: FlowState): FlowState 
     const newV = joinVal(oldV, incoming.regs[i] as RegVal);
     if (oldV.tag === "int" && newV.tag === "int") {
       regs.push(widenInt(oldV, newV));
+    } else if (oldV.tag === "signedInt" && newV.tag === "signedInt") {
+      if (newV.lo < oldV.lo || newV.hi > oldV.hi) {
+        regs.push(topVal());
+      } else {
+        regs.push(oldV);
+      }
     } else if (oldV.tag === "ptr" && newV.tag === "ptr") {
       const offLo = newV.offLo < oldV.offLo ? 0 : oldV.offLo;
       let offHi = newV.offHi <= oldV.offHi ? oldV.offHi : WIDEN_CAP;
@@ -394,7 +480,13 @@ export function equalState(a: FlowState, b: FlowState): boolean {
     const y = b.regs[i] as RegVal;
     if (x.tag !== y.tag) return false;
     if (x.tag === "int" && y.tag === "int") {
-      if (x.lo !== y.lo || x.hi !== y.hi || x.minMinusLen !== y.minMinusLen || x.maxMinusLen !== y.maxMinusLen) {
+      if (
+        x.lo !== y.lo ||
+        x.hi !== y.hi ||
+        x.minMinusLen !== y.minMinusLen ||
+        x.maxMinusLen !== y.maxMinusLen ||
+        x.mod8Zero !== y.mod8Zero
+      ) {
         return false;
       }
     } else if (x.tag === "ptr" && y.tag === "ptr") {
@@ -411,6 +503,8 @@ export function equalState(a: FlowState, b: FlowState): boolean {
       ) {
         return false;
       }
+    } else if (x.tag === "signedInt" && y.tag === "signedInt") {
+      if (x.lo !== y.lo || x.hi !== y.hi) return false;
     } else if (x.tag === "saved" && y.tag === "saved") {
       if (x.origReg !== y.origReg) return false;
     }
