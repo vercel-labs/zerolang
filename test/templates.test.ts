@@ -1,0 +1,421 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { runCli } from "./harness.ts";
+
+/** Counts the `0x0a` bytes of the input. Accepted by the verifier as a leaf. */
+const COUNT_LINES: string = [
+  "0000: 31 c0            ; xor eax, eax",
+  "0002: 48 85 f6         ; test rsi, rsi",
+  "0005: 74 16            ; jz 001d",
+  "0007: 31 d2            ; xor edx, edx",
+  "0009: 0f b6 0c 17      ; movzx ecx, byte [rdi+rdx]",
+  "000d: 80 f9 0a         ; cmp cl, 0x0a",
+  "0010: 75 03            ; jne 0015",
+  "0012: 48 ff c0         ; inc rax",
+  "0015: 48 ff c2         ; inc rdx",
+  "0018: 48 39 f2         ; cmp rdx, rsi",
+  "001b: 72 ec            ; jb 0009",
+  "001d: c3               ; ret",
+].join("\n");
+
+const INTENT = "# Intent\n\nCount the newline bytes of stdin.\n";
+const CASES = JSON.stringify(
+  {
+    cases: [
+      { name: "empty", stdin_hex: "", stdout: "0\n", exit: 0 },
+      { name: "two", stdin_hex: "610a620a", stdout: "2\n", exit: 0 },
+    ],
+  },
+  null,
+  2,
+);
+
+function fresh(): string {
+  return mkdtempSync(join(tmpdir(), "zerolang-template-"));
+}
+
+function json(result: { stdout: string }): Record<string, unknown> {
+  return JSON.parse(result.stdout) as Record<string, unknown>;
+}
+
+function newProject(): string {
+  const dir = fresh();
+  const created = runCli(["new", dir]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  return dir;
+}
+
+function writeFiles(dir: string, leaf: string): { leafFile: string; intentFile: string; testsFile: string } {
+  const leafFile = join(dir, "leaf.hex");
+  const intentFile = join(dir, "intent.md");
+  const testsFile = join(dir, "cases.json");
+  writeFileSync(leafFile, leaf + "\n");
+  writeFileSync(intentFile, INTENT);
+  writeFileSync(testsFile, CASES + "\n");
+  return { leafFile, intentFile, testsFile };
+}
+
+test("new publishes a skeleton whose starter passes its own cases", () => {
+  const dir = fresh();
+  const created = runCli(["new", dir]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const report = json(created);
+  assert.equal(report.ok, true);
+  assert.equal(report.template, "cli");
+  assert.equal(report.range_id, "leaf_main");
+  assert.equal(report.bytes, 4224);
+  assert.match(String(report.revision), /^sha256:[0-9a-f]{64}$/);
+
+  assert.equal(existsSync(join(dir, "app")), true);
+  assert.equal(existsSync(join(dir, "intent.md")), true);
+  assert.equal(existsSync(join(dir, "tests", "public.json")), true);
+
+  const project = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    ranges: { range_id: string; file_offset: number; capacity: number; used_length: number }[];
+  };
+  assert.equal(project.ranges.length, 1);
+  assert.equal(project.ranges[0]?.range_id, "leaf_main");
+  assert.equal(project.ranges[0]?.file_offset, 4096);
+  assert.equal(project.ranges[0]?.capacity, 128);
+  assert.equal(project.ranges[0]?.used_length, 4);
+
+  const tested = runCli(["test", "--project", dir]);
+  assert.equal(tested.status, 0, tested.stdout + tested.stderr);
+  const cases = json(tested).cases as { ok: boolean }[];
+  assert.equal(cases.length, 3);
+  for (const item of cases) {
+    assert.equal(item.ok, true);
+  }
+});
+
+test("new refuses a directory that already holds a project", () => {
+  const dir = newProject();
+  const again = runCli(["new", dir]);
+  assert.equal(again.status, 1);
+  assert.equal(json(again).code, "exists");
+});
+
+test("new refuses an unknown template", () => {
+  const dir = fresh();
+  const created = runCli(["new", dir, "--template", "nope"]);
+  assert.equal(created.status, 2);
+  assert.match(created.stderr, /no template named nope/);
+  assert.equal(existsSync(join(dir, "project.json")), false);
+});
+
+test("write replaces the range, records its length, and publishes a revision", () => {
+  const dir = newProject();
+  const before = readFileSync(join(dir, "app"));
+  const files = writeFiles(dir, COUNT_LINES);
+  const written = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    files.leafFile,
+    "--intent-file",
+    files.intentFile,
+    "--tests-file",
+    files.testsFile,
+  ]);
+  assert.equal(written.status, 0, written.stdout + written.stderr);
+  const report = json(written);
+  assert.equal(report.used_length, 30);
+  assert.match(String(report.revision), /^sha256:[0-9a-f]{64}$/);
+
+  const project = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    ranges: { used_length: number }[];
+  };
+  assert.equal(project.ranges[0]?.used_length, 30);
+
+  const after = readFileSync(join(dir, "app"));
+  assert.equal(after.length, before.length);
+  for (let i = 0; i < 4096; i++) {
+    assert.equal(after[i], before[i], `byte ${i} outside the range changed`);
+  }
+  const leafBytes: number[] = [];
+  for (const line of COUNT_LINES.split("\n")) {
+    const body = (line.split(";")[0] as string).replace(/^[0-9a-f]+:\s*/, "").trim();
+    for (const piece of body.split(/\s+/)) {
+      leafBytes.push(Number.parseInt(piece, 16));
+    }
+  }
+  assert.equal(leafBytes.length, 30);
+  for (let i = 0; i < leafBytes.length; i++) {
+    assert.equal(after[4096 + i], leafBytes[i], `range byte ${i} does not match the leaf`);
+  }
+
+  const tested = runCli(["test", "--project", dir]);
+  assert.equal(tested.status, 0, tested.stdout + tested.stderr);
+  const cases = json(tested).cases as { ok: boolean }[];
+  assert.equal(cases.length, 2, "the write's own cases are the ones the project runs");
+
+  const receipt = runCli(["receipt", "--project", dir]);
+  assert.equal(receipt.status, 0, receipt.stdout + receipt.stderr);
+});
+
+test("write refuses bytes larger than the range and leaves the revision alone", () => {
+  const dir = newProject();
+  const current = json(runCli(["revisions", "--project", dir])).current;
+  const tooLong = "c3".repeat(129);
+  const files = writeFiles(dir, tooLong);
+  const written = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    files.leafFile,
+    "--intent-file",
+    files.intentFile,
+    "--tests-file",
+    files.testsFile,
+  ]);
+  assert.equal(written.status, 1);
+  assert.equal(json(written).code, "capacity-overflow");
+  assert.equal(json(runCli(["revisions", "--project", dir])).current, current);
+});
+
+test("write refuses a leaf the verifier rejects and publishes nothing", () => {
+  const dir = newProject();
+  const current = json(runCli(["revisions", "--project", dir])).current;
+  const files = writeFiles(dir, "31 c0 48 ff c0 eb fb");
+  const written = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    files.leafFile,
+    "--intent-file",
+    files.intentFile,
+    "--tests-file",
+    files.testsFile,
+  ]);
+  assert.equal(written.status, 1);
+  assert.equal(json(written).code, "non-monotone-back-edge");
+  assert.equal(json(runCli(["revisions", "--project", dir])).current, current);
+  const project = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    ranges: { used_length: number }[];
+  };
+  assert.equal(project.ranges[0]?.used_length, 4, "the project file still describes the starter");
+});
+
+test("write refuses a case the new bytes do not pass", () => {
+  const dir = newProject();
+  const current = json(runCli(["revisions", "--project", dir])).current;
+  const files = writeFiles(dir, COUNT_LINES);
+  const wrongCases = join(dir, "wrong.json");
+  writeFileSync(
+    wrongCases,
+    JSON.stringify({ cases: [{ name: "wrong", stdin_hex: "610a", stdout: "9\n", exit: 0 }] }, null, 2),
+  );
+  const written = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    files.leafFile,
+    "--intent-file",
+    files.intentFile,
+    "--tests-file",
+    wrongCases,
+  ]);
+  assert.equal(written.status, 1);
+  assert.equal(json(written).code, "case-failed");
+  assert.equal(json(runCli(["revisions", "--project", dir])).current, current);
+});
+
+test("write refuses an unknown range", () => {
+  const dir = newProject();
+  const files = writeFiles(dir, COUNT_LINES);
+  const written = runCli(["write", "--project", dir, "--range", "nope", "--leaf-file", files.leafFile]);
+  assert.equal(written.status, 1);
+  assert.equal(json(written).code, "range-unknown");
+});
+
+test("an edit after a write keeps the criteria and publishes a new revision", () => {
+  const dir = newProject();
+  const files = writeFiles(dir, COUNT_LINES);
+  const written = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    files.leafFile,
+    "--intent-file",
+    files.intentFile,
+    "--tests-file",
+    files.testsFile,
+  ]);
+  assert.equal(written.status, 0, written.stdout + written.stderr);
+  const first = json(written).revision;
+
+  // `sub edx, edx` zeroes the counter exactly as `xor edx, edx` does, and is the same length.
+  const edited = runCli([
+    "edit",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--offset",
+    "7",
+    "--expected",
+    "31 d2",
+    "--new",
+    "29 d2",
+  ]);
+  assert.equal(edited.status, 0, edited.stdout + edited.stderr);
+  assert.notEqual(json(edited).revision, first);
+
+  const tested = runCli(["test", "--project", dir]);
+  assert.equal(tested.status, 0, tested.stdout + tested.stderr);
+  const receipt = runCli(["receipt", "--project", dir]);
+  assert.equal(receipt.status, 0, receipt.stdout + receipt.stderr);
+});
+
+test("an edit is refused after the intent changes, because the criteria are frozen", () => {
+  const dir = newProject();
+  const files = writeFiles(dir, COUNT_LINES);
+  const written = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    files.leafFile,
+    "--intent-file",
+    files.intentFile,
+    "--tests-file",
+    files.testsFile,
+  ]);
+  assert.equal(written.status, 0, written.stdout + written.stderr);
+  writeFileSync(join(dir, "intent.md"), "# Intent\n\nSomething else.\n");
+  const edited = runCli([
+    "edit",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--offset",
+    "7",
+    "--expected",
+    "31 d2",
+    "--new",
+    "29 d2",
+  ]);
+  assert.equal(edited.status, 1);
+  assert.equal(json(edited).code, "receipt-untrusted");
+});
+
+test("a revision stored without criteria still loads, edits, and rolls back", () => {
+  const dir = newProject();
+  const files = writeFiles(dir, COUNT_LINES);
+  const written = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    files.leafFile,
+    "--intent-file",
+    files.intentFile,
+    "--tests-file",
+    files.testsFile,
+  ]);
+  assert.equal(written.status, 0, written.stdout + written.stderr);
+  const first = String(json(written).revision);
+
+  const edited = runCli([
+    "edit",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--offset",
+    "7",
+    "--expected",
+    "31 d2",
+    "--new",
+    "29 d2",
+  ]);
+  assert.equal(edited.status, 0, edited.stdout + edited.stderr);
+  const second = String(json(edited).revision);
+
+  // A snapshot written before the criteria were kept beside the image has neither file.
+  for (const revision of [first, second]) {
+    const snapshot = join(dir, "revisions", revision.replace("sha256:", ""));
+    rmSync(join(snapshot, "intent.md"), { force: true });
+    rmSync(join(snapshot, "tests"), { recursive: true, force: true });
+  }
+
+  assert.equal(runCli(["observe", "--project", dir, "--range", "leaf_main"]).status, 0);
+  assert.equal(runCli(["receipt", "--project", dir]).status, 0);
+  const rolled = runCli(["rollback", "--project", dir, "--to", first]);
+  assert.equal(rolled.status, 0, rolled.stdout + rolled.stderr);
+  assert.equal(json(rolled).intent_restored, false);
+  assert.equal(json(rolled).tests_restored, false);
+  const project = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    ranges: { used_length: number }[];
+  };
+  assert.equal(project.ranges[0]?.used_length, 30);
+  assert.equal(runCli(["test", "--project", dir]).status, 0);
+});
+
+test("rollback restores the range length and the criteria stored with the image", () => {
+  const dir = newProject();
+  const starter = runCli(["revisions", "--project", dir]);
+  const starterRevision = String(json(starter).current);
+  const starterIntent = readFileSync(join(dir, "intent.md"), "utf8");
+  const starterTests = readFileSync(join(dir, "tests", "public.json"), "utf8");
+
+  const files = writeFiles(dir, COUNT_LINES);
+  const written = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    files.leafFile,
+    "--intent-file",
+    files.intentFile,
+    "--tests-file",
+    files.testsFile,
+  ]);
+  assert.equal(written.status, 0, written.stdout + written.stderr);
+  assert.notEqual(readFileSync(join(dir, "intent.md"), "utf8"), starterIntent);
+
+  const rolled = runCli(["rollback", "--project", dir, "--to", starterRevision]);
+  assert.equal(rolled.status, 0, rolled.stdout + rolled.stderr);
+  assert.equal(json(rolled).intent_restored, true);
+  assert.equal(json(rolled).tests_restored, true);
+  assert.equal(json(rolled).revision, starterRevision);
+
+  const project = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    ranges: { used_length: number }[];
+  };
+  assert.equal(project.ranges[0]?.used_length, 4, "the starter leaf is four bytes");
+  assert.equal(readFileSync(join(dir, "intent.md"), "utf8"), starterIntent);
+  assert.equal(readFileSync(join(dir, "tests", "public.json"), "utf8"), starterTests);
+
+  const tested = runCli(["test", "--project", dir]);
+  assert.equal(tested.status, 0, tested.stdout + tested.stderr);
+  assert.equal(json(tested).recorded_cases, 3);
+  const receipt = runCli(["receipt", "--project", dir]);
+  assert.equal(receipt.status, 0, receipt.stdout + receipt.stderr);
+});

@@ -190,10 +190,23 @@ export type LoadedRevision = {
   digest: string;
   app: number[];
   sealed: SealedReceipt;
-  /** The criteria the revision recorded, as they were when it was accepted. */
-  intent: string;
-  tests: string;
+  /**
+   * The criteria the revision recorded, as they were when it was accepted. A revision
+   * stored before the criteria were kept beside the image has neither file, and loads
+   * with null instead of failing; callers fall back to the project's working files.
+   */
+  intent: string | null;
+  tests: string | null;
 };
+
+/** A snapshot file's text, or null when the file is not there. */
+function readTextIfPresent(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+}
 
 export function loadRevision(dir: string, digest: string): LoadedRevision | StoreFailure {
   const snapshot = join(revisionsDir(dir), hexOf(digest));
@@ -207,8 +220,8 @@ export function loadRevision(dir: string, digest: string): LoadedRevision | Stor
       app.push(byte);
     }
     const sealed = JSON.parse(readFileSync(join(snapshot, "receipt.json"), "utf8")) as SealedReceipt;
-    const intent = readFileSync(join(snapshot, "intent.md"), "utf8");
-    const tests = readFileSync(join(snapshot, "tests", "public.json"), "utf8");
+    const intent = readTextIfPresent(join(snapshot, "intent.md"));
+    const tests = readTextIfPresent(join(snapshot, "tests", "public.json"));
     const actual = digestBytes(app);
     if (actual !== digest) {
       return { ok: false, code: "envelope-mismatch", message: `revision ${digest} holds bytes that hash to ${actual}` };

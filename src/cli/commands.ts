@@ -768,10 +768,13 @@ function writeCommand(args: Args): number {
   }
   // The accepted revision carries its own intent and cases, so a write may replace them
   // in the same revision it publishes. What must authenticate is the revision being
-  // replaced, checked against the artifacts it recorded.
+  // replaced, checked against the artifacts it recorded. A revision stored before the
+  // criteria were kept beside the image has none, so the working files are the record.
+  const acceptedIntent = accepted.intent === null ? project.intent : accepted.intent;
+  const acceptedTests = accepted.tests === null ? project.tests : accepted.tests;
   const authenticated = checkReceipt(
     accepted.sealed,
-    { app: accepted.app, intent: accepted.intent, tests: accepted.tests },
+    { app: accepted.app, intent: acceptedIntent, tests: acceptedTests },
     project.key,
   );
   if (authenticated.ok === false) {
@@ -1004,7 +1007,61 @@ function rollbackCommand(args: Args): number {  const loaded = loadForCommand(ar
   if (result.ok === false) {
     return refuse(result.code, result.message);
   }
-  emit(JSON.stringify({ ok: true, revision: result.digest, replaced: result.replaced }, null, 2));
+
+  // The pointer and the image moved, so the rest of the working project moves with them.
+  // A range's used length is recorded in the receipt, and the criteria are stored beside
+  // the image; without both, the restored project would verify against a different spec
+  // than the one its receipt names. A revision stored before the criteria were kept has
+  // no copies, and its working criteria are left as they are.
+  const restored = loadRevision(project.dir, result.digest);
+  if (restored.ok === false) {
+    return refuse(restored.code, restored.message);
+  }
+  const nextRanges: RangeSpec[] = [];
+  for (const entry of project.file.ranges) {
+    let used = entry.used_length;
+    for (const recorded of restored.sealed.receipt.ranges) {
+      if (recorded.range_id === entry.range_id) {
+        used = recorded.used_length;
+      }
+    }
+    if (used > entry.capacity) {
+      return refuse("capacity-overflow", "revision " + result.digest + " records " + entry.range_id + " past its capacity");
+    }
+    nextRanges.push({
+      range_id: entry.range_id,
+      file_offset: entry.file_offset,
+      capacity: entry.capacity,
+      used_length: used,
+      allowed_edges: entry.allowed_edges,
+    });
+  }
+  const nextFile: ProjectFile = {
+    schema: project.file.schema,
+    target: project.file.target,
+    abi: project.file.abi,
+    ranges: nextRanges,
+  };
+  try {
+    writeFileSync(join(project.dir, "project.json"), JSON.stringify(nextFile, null, 2) + "\n");
+    if (restored.intent !== null) {
+      writeFileSync(join(project.dir, "intent.md"), restored.intent);
+    }
+    if (restored.tests !== null) {
+      writeFileSync(join(project.dir, "tests", "public.json"), restored.tests);
+    }
+  } catch (error) {
+    return refuse("store-unavailable", (error as Error).message);
+  }
+
+  emit(JSON.stringify({
+    ok: true,
+    revision: result.digest,
+    replaced: result.replaced,
+    intent_restored: restored.intent !== null,
+    tests_restored: restored.tests !== null,
+    ranges: nextRanges,
+  }, null, 2));
   return EXIT_OK;
 }
 
