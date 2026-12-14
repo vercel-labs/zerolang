@@ -103,6 +103,15 @@ export function parseRanges(texts: readonly string[]): RangeSpec[] | Problem {
       }
     }
     edges.sort((a, b) => a - b);
+    for (const existing of ranges) {
+      if (existing.range_id === range_id) {
+        return { ok: false, code: "range-unknown", message: `range ${range_id} appears twice` };
+      }
+      const overlaps = file_offset < existing.file_offset + existing.capacity && existing.file_offset < file_offset + capacity;
+      if (overlaps) {
+        return { ok: false, code: "capacity-overflow", message: `ranges ${existing.range_id} and ${range_id} overlap` };
+      }
+    }
     ranges.push({ range_id, file_offset, capacity, used_length: capacity, allowed_edges: edges });
   }
   return ranges;

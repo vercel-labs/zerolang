@@ -453,6 +453,15 @@ function createCommand(args: Args): number {
   if (leaf.length > first.capacity) {
     return refuse("capacity-overflow", "the leaf is larger than the first range's capacity");
   }
+  for (let i = 0; i < ranges.length; i++) {
+    const range = ranges[i] as RangeSpec;
+    const effectiveUsed = i === 0 ? leaf.length : 0;
+    for (const edge of range.allowed_edges) {
+      if (edge >= effectiveUsed) {
+        return refuse("edge-out-of-range", `range ${range.range_id} allows an edge at ${edge}, outside its used bytes`);
+      }
+    }
+  }
   const verified = verifyLeaf(leaf);
   if (verified.ok === false) {
     emit(JSON.stringify({ ok: false, code: verified.code, message: verified.message, verifier: verified }, null, 2));
@@ -550,6 +559,14 @@ function observeCommand(args: Args): number {
   const revision = loadRevision(project.dir, current);
   if (revision.ok === false) {
     return refuse(revision.code, revision.message);
+  }
+  const authenticated = checkReceipt(
+    revision.sealed,
+    { app: revision.app, intent: project.intent, tests: project.tests },
+    project.key,
+  );
+  if (authenticated.ok === false) {
+    return refuse("receipt-untrusted", authenticated.message);
   }
   const wanted = flagValue(args, "range");
   const ranges = revision.sealed.receipt.ranges;
@@ -710,17 +727,19 @@ function testCommand(args: Args): number {
     return EXIT_REJECTED;
   }
   const current = currentDigest(project.dir);
+  if (current === null) {
+    return refuse("range-unknown", "this project has no published revision");
+  }
   let recorded = 0;
   let currentSealed: SealedReceipt | null = null;
   let currentApp: number[] = [];
-  if (current !== null) {
-    const revision = loadRevision(project.dir, current);
-    if (revision.ok) {
-      recorded = revision.sealed.receipt.results.public.length;
-      currentSealed = revision.sealed;
-      currentApp = revision.app;
-    }
+  const revision = loadRevision(project.dir, current);
+  if (revision.ok === false) {
+    return refuse(revision.code, revision.message);
   }
+  recorded = revision.sealed.receipt.results.public.length;
+  currentSealed = revision.sealed;
+  currentApp = revision.app;
   const wanted = flagValue(args, "range");
   let chosen: RangeSpec | null = null;
   if (wanted === null) {
@@ -848,6 +867,22 @@ function rollbackCommand(args: Args): number {
   const key = readKey(project.dir);
   if (key === null) {
     return refuse("key-missing", "this project has no evaluator key");
+  }
+  const targetRevision = loadRevision(project.dir, target);
+  if (targetRevision.ok === false) {
+    return refuse(targetRevision.code, targetRevision.message);
+  }
+  const checked = checkReceipt(
+    targetRevision.sealed,
+    { app: targetRevision.app, intent: project.intent, tests: project.tests },
+    key,
+  );
+  if (checked.ok === false) {
+    return refuse(checked.code, checked.message);
+  }
+  const specProblem = rangeSpecProblem(project, targetRevision.sealed);
+  if (specProblem !== null) {
+    return refuse("envelope-mismatch", specProblem);
   }
   const result = rollback(project.dir, target, currentDigest(project.dir));
   if (result.ok === false) {

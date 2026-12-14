@@ -267,6 +267,13 @@ export function checkReceipt(sealed: SealedReceipt, artifacts: Artifacts, key: s
   // range's slack past its claimed used length, means the receipt does not describe
   // this app. These run after the seal checks so a forged seal still reports first.
   for (const range of receipt.ranges) {
+    if (range.image_relative_va !== range.file_offset) {
+      problems.push({
+        code: "envelope-mismatch",
+        message: `range ${range.range_id} sits at va ${range.image_relative_va}, not its file offset ${range.file_offset}`,
+        field: "ranges",
+      });
+    }
     if (range.file_offset < 0 || range.file_offset + range.capacity > artifacts.app.length) {
       problems.push({
         code: "capacity-overflow",
