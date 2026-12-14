@@ -93,9 +93,11 @@ each byte.
 zero create sum-bytes --range leaf_sum:4096:64 --leaf "$(sed 's/;.*//; s/^[0-9a-f]*: *//' leaf_sum.hex | tr -d ' \n')"
 ```
 
-`create` writes `intent.md`, `tests/public.json`, `project.json`, the `app` image, and an evaluator
-key, then verifies the leaf and publishes the first revision. The range names the byte offset and
-capacity the leaf occupies, and an edit can never move or grow it.
+`create` writes `intent.md`, `tests/public.json`, `project.json`, and the `app` image, then verifies
+the leaf and publishes the first revision. The receipt key is the evaluator's, not the project's: it
+is created outside the project in `~/.zerolang/key` (or the file named by `ZEROLANG_KEY_FILE`) the
+first time it is needed. The range names the byte offset and capacity the leaf occupies, and an edit
+can never move or grow it.
 
 ## 6. Write the intent
 

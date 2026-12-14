@@ -30,11 +30,15 @@ const config: NextConfig = {
     ],
   },
   async redirects() {
-    return legacySlugs.map((slug) => ({
-      source: `/${slug}`,
-      destination: `/docs/${slug}`,
-      permanent: true,
-    }));
+    return [
+      ...legacySlugs.map((slug) => ({
+        source: `/${slug}`,
+        destination: `/docs/${slug}`,
+        permanent: true,
+      })),
+      // The measurements page was removed with the speed comparisons it carried.
+      { source: "/docs/measurements", destination: "/docs", permanent: false },
+    ];
   },
 };
 
