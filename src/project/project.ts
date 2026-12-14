@@ -103,6 +103,11 @@ export function parseRanges(texts: readonly string[]): RangeSpec[] | Problem {
       }
     }
     edges.sort((a, b) => a - b);
+    for (let i = 1; i < edges.length; i++) {
+      if (edges[i] === edges[i - 1]) {
+        return { ok: false, code: "edge-out-of-range", message: `range ${range_id} lists edge ${edges[i]} twice` };
+      }
+    }
     for (const existing of ranges) {
       if (existing.range_id === range_id) {
         return { ok: false, code: "range-unknown", message: `range ${range_id} appears twice` };
