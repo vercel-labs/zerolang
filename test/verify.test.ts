@@ -113,6 +113,30 @@ test("a loop stepping with lea verifies", () => {
   assert.equal(report.facts?.loops, 1);
 });
 
+// cmp rsi,6; jb ret; lea rax,[rdi+5]; xor edx,edx; loop: movzx ecx,[rax];
+// lea rax,[rax-1]; inc rdx; cmp rdx,rsi; jb loop; ret. The pointer walks below
+// the buffer while the counter stays bounded, so the load must refuse.
+const LEA_COUNTDOWN_BELOW =
+  "48 83 fe 06 72 15 48 8d 47 05 31 d2 0f b6 08 48 8d 40 ff 48 ff c2 48 39 f2 72 f1 c3";
+
+// lea rax,[rip]; ret. RIP-relative addressing is refused even without a load.
+const LEA_RIP = "48 8d 05 00 00 00 00 c3";
+
+test("a lea pointer walking below the buffer is refused", () => {
+  const { status, report } = verify(LEA_COUNTDOWN_BELOW);
+
+  assert.equal(status, 1);
+  assert.equal(report.ok, false);
+});
+
+test("a rip-relative lea is refused", () => {
+  const { status, report } = verify(LEA_RIP);
+
+  assert.equal(status, 1);
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "illegal-memory-access");
+});
+
 test("a load through an unguarded lea pointer is refused", () => {
   const { status, report } = verify(LEA_LOAD_UNGUARDED);
 
