@@ -6,7 +6,7 @@
  * that could differ is the tool itself. The directory name is normalized out.
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -43,6 +43,9 @@ const STEPS: Step[] = [
   { args: () => ["--help", "--json"] },
   { args: () => ["frobnicate"] },
   { args: (dir) => ["observe", "--project", join(dir, "missing")] },
+  { args: (dir) => ["trace-leaf", "--code", join(dir, "leaf.bin"), "--predict", join(dir, "pred-bare.json")] },
+  { args: (dir) => ["trace-leaf", "--code", join(dir, "leaf.bin"), "--predict", join(dir, "pred-null.json")] },
+  { args: (dir) => ["trace-leaf", "--code", join(dir, "leaf.bin"), "--predict", join(dir, "pred-unknown.json")] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };
@@ -58,6 +61,10 @@ function run(command: { file: string; prefix: string[] }, args: string[]): { sta
 
 function transcript(command: { file: string; prefix: string[] }): Transcript[] {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-parity-"));
+  writeFileSync(join(dir, "leaf.bin"), Buffer.from("b82a000000c3", "hex"));
+  writeFileSync(join(dir, "pred-bare.json"), '[{"offset":0,"rax":"0x0"},{"offset":5,"rax":"0x2a"}]');
+  writeFileSync(join(dir, "pred-null.json"), "[null]");
+  writeFileSync(join(dir, "pred-unknown.json"), '[{"offset":0,"bogus":"x"}]');
   const out: Transcript[] = [];
   for (const step of STEPS) {
     const result = run(command, step.args(dir));
