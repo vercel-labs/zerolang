@@ -19,6 +19,7 @@ import {
   type SealedReceipt,
 } from "../receipt/receipt.ts";
 import { commitRevision, currentDigest, listRevisions, loadRevision, openStore, rollback } from "../store/store.ts";
+import { openEvaluatorKey, readEvaluatorKey } from "../receipt/key.ts";
 import {
   appDigest,
   findRange,
@@ -26,11 +27,9 @@ import {
   loadProject,
   parseRanges,
   PROJECT_SCHEMA,
-  readKey,
   rangeBytes,
   testsDigest,
   usedBytes,
-  writeKey,
   type Project,
   type RangeSpec,
 } from "../project/project.ts";
@@ -332,6 +331,7 @@ function authorReceiptPresent(dir: string): boolean {
 
 function publish(
   project: Project,
+  key: string,
   app: readonly number[],
   rangeId: string | null,
   expectedBase: string | null,
@@ -355,7 +355,7 @@ function publish(
     publicResults = ran.results;
   }
   const receipt = buildReceipt({ ...project, app: app.slice() }, expectedBase, publicResults);
-  const sealed: SealedReceipt = sealReceipt(receipt, project.key);
+  const sealed: SealedReceipt = sealReceipt(receipt, key);
   const committed = commitRevision(project.dir, { app, sealed, expectedBase });
   if (committed.ok === false) {
     return { ok: false, code: committed.code, message: committed.message };
@@ -444,6 +444,13 @@ function createCommand(args: Args): number {
     }
   }
 
+  // The key belongs to the evaluator and lives outside the project, so it is opened
+  // before anything is written: a host that cannot keep a key leaves no project behind.
+  const evaluatorKey = openEvaluatorKey();
+  if (evaluatorKey.ok === false) {
+    return refuse(evaluatorKey.code, evaluatorKey.message);
+  }
+
   try {
     mkdirSync(join(target, "tests"), { recursive: true });
     writeFileSync(join(target, "intent.md"), intent);
@@ -460,9 +467,8 @@ function createCommand(args: Args): number {
     if (opened.ok === false) {
       return refuse(opened.code, opened.message);
     }
-    const key = writeKey(target);
-    const project: Project = { dir: target, file: { schema: PROJECT_SCHEMA, target: TARGET, abi: LEAF_ABI, ranges }, intent, tests, app, key };
-    const published = publish(project, app, first.range_id, null);
+    const project: Project = { dir: target, file: { schema: PROJECT_SCHEMA, target: TARGET, abi: LEAF_ABI, ranges }, intent, tests, app };
+    const published = publish(project, evaluatorKey.key, app, first.range_id, null);
     if (published.ok === false) {
       return refuse(published.code, published.message);
     }
@@ -549,6 +555,10 @@ function editCommand(args: Args): number {
   if (authorReceiptPresent(project.dir)) {
     return refuse("receipt-untrusted", "a receipt.json written by an author is not accepted; remove it and edit again");
   }
+  const key = readEvaluatorKey();
+  if (key === null) {
+    return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
+  }
   const rangeId = flagValue(args, "range");
   const offsetText = flagValue(args, "offset");
   const expectedHex = flagValue(args, "expected");
@@ -582,7 +592,7 @@ function editCommand(args: Args): number {
   const authenticated = checkReceipt(
     accepted.sealed,
     { app: accepted.app, intent: project.intent, tests: project.tests },
-    project.key,
+    key,
   );
   if (authenticated.ok === false) {
     return refuse("receipt-untrusted", authenticated.message);
@@ -636,7 +646,7 @@ function editCommand(args: Args): number {
     return EXIT_REJECTED;
   }
 
-  const published = publish(project, nextApp, range.range_id, base);
+  const published = publish(project, key, nextApp, range.range_id, base);
   if (published.ok === false) {
     return refuse(published.code, published.message);
   }
@@ -733,6 +743,10 @@ function receiptCommand(args: Args): number {
   if (authorReceiptPresent(project.dir)) {
     return refuse("receipt-untrusted", "a receipt.json written by an author is not accepted; only the evaluator's revisions carry receipts");
   }
+  const key = readEvaluatorKey();
+  if (key === null) {
+    return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
+  }
   const current = currentDigest(project.dir);
   if (current === null) {
     return refuse("range-unknown", "this project has no published revision");
@@ -741,7 +755,7 @@ function receiptCommand(args: Args): number {
   if (revision.ok === false) {
     return refuse(revision.code, revision.message);
   }
-  const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, project.key);
+  const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, key);
   if (checked.ok === false) {
     emit(JSON.stringify({ ok: false, code: checked.code, message: checked.message, field: checked.field, problems: checked.problems }, null, 2));
     return EXIT_REJECTED;
@@ -767,9 +781,19 @@ function rollbackCommand(args: Args): number {
   if (target === null) {
     return usageError("rollback needs --project <dir> --to <digest>");
   }
-  const key = readKey(project.dir);
+  const key = readEvaluatorKey();
   if (key === null) {
-    return refuse("key-missing", "this project has no evaluator key");
+    return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
+  }
+  // The revision being restored is authenticated before the pointer moves, so a
+  // rollback never lands on a receipt this evaluator did not sign.
+  const revision = loadRevision(project.dir, target);
+  if (revision.ok === false) {
+    return refuse(revision.code, revision.message);
+  }
+  const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, key);
+  if (checked.ok === false) {
+    return refuse("receipt-untrusted", checked.message);
   }
   const result = rollback(project.dir, target, currentDigest(project.dir));
   if (result.ok === false) {

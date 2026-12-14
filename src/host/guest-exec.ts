@@ -12,7 +12,7 @@
  * placed. When no candidate exists, the run fails closed.
  */
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -27,16 +27,10 @@ import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun }
 export const GUEST_BUILD_COMMAND: string =
   "mkdir -p dist && clang -std=c11 -O2 -Wall -Wextra -Werror -o dist/guest-exec native/guest-exec.c";
 
-const GUEST_BUILD_ARGS: readonly string[] = [
-  "-std=c11",
-  "-O2",
-  "-Wall",
-  "-Wextra",
-  "-Werror",
-  "-o",
-  "dist/guest-exec",
-  "native/guest-exec.c",
-];
+/** The clang argument vector that builds the helper into `output`, without a shell. */
+function guestBuildArgs(output: string): string[] {
+  return ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-o", output, "native/guest-exec.c"];
+}
 
 export type GuestLimits = {
   /** Wall clock, enforced by the helper's parent. */
@@ -158,17 +152,38 @@ export function guestBinaryExists(): boolean {
  * Compile the helper from `native/guest-exec.c`. This builds the isolation helper, never the
  * bytes of a leaf, and it runs clang directly: no shell parses a command line, so nothing in
  * the environment or the working directory can change what gets executed.
+ *
+ * The build writes a staged file beside the target and renames it into place. clang creates
+ * its output by truncating and rewriting it, and a run that starts on a file in that state
+ * is refused by the kernel (EACCES or ETXTBSY), so a rebuild would otherwise break any run
+ * that overlaps it. A rename is atomic: a run opens either the whole old helper or the whole
+ * new one.
  */
 export function buildGuest(): Failure {
   const root: string = buildRoot();
-  mkdirSync(join(root, "dist"), { recursive: true });
-  const result = spawnSync("clang", GUEST_BUILD_ARGS as string[], {
+  const dist: string = join(root, "dist");
+  mkdirSync(dist, { recursive: true });
+  const target: string = join(dist, "guest-exec");
+  const staged: string = join(dist, "guest-exec.build-" + String(process.pid));
+  const result = spawnSync("clang", guestBuildArgs(staged), {
     cwd: root,
     encoding: "utf8",
     timeout: 120_000,
   });
-  if (result.error !== undefined) return { error: "guest-build", detail: "clang is not on PATH" };
-  if (result.status !== 0) return { error: "guest-build", detail: (result.stderr ?? "").trim() };
+  if (result.error !== undefined) {
+    rmSync(staged, { force: true });
+    return { error: "guest-build", detail: "clang is not on PATH" };
+  }
+  if (result.status !== 0) {
+    rmSync(staged, { force: true });
+    return { error: "guest-build", detail: (result.stderr ?? "").trim() };
+  }
+  try {
+    renameSync(staged, target);
+  } catch (error) {
+    rmSync(staged, { force: true });
+    return { error: "guest-build", detail: String(error) };
+  }
   return { error: "", detail: "" };
 }
 

@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createHash } from "node:crypto";
 
 import { receiptMac, serializeReceipt, type SealedReceipt } from "../src/receipt/receipt.ts";
-import { runCli as runZerolang } from "./harness.ts";
+import { KEY_FILE, runCli as runZerolang } from "./harness.ts";
 
 /** A leaf the verifier accepts: sum the input bytes in rax. */
 const LEAF: string = "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3";
@@ -38,7 +38,7 @@ function createProject(): string {
   return dir;
 }
 
-test("create publishes a first revision with a receipt and a key", () => {
+test("create publishes a first revision and keeps the evaluator key out of the project", () => {
   const dir = fresh();
   const created = runZerolang(["create", dir, "--range", "leaf_sum:4096:64", "--leaf", LEAF]);
   assert.equal(created.status, 0, created.stdout + created.stderr);
@@ -48,8 +48,11 @@ test("create publishes a first revision with a receipt and a key", () => {
   assert.equal(existsSync(join(dir, "intent.md")), true);
   assert.equal(existsSync(join(dir, "tests", "public.json")), true);
   assert.equal(existsSync(join(dir, "project.json")), true);
-  assert.equal(existsSync(join(dir, ".zerolang", "key")), true);
   assert.equal(existsSync(join(dir, "receipt.json")), false);
+  // The key belongs to the evaluator: nothing in the project holds it.
+  assert.equal(existsSync(join(dir, ".zerolang")), false, "create writes no key into the project");
+  assert.equal(existsSync(KEY_FILE), true, "the evaluator key is created outside the project");
+  assert.equal(statSync(KEY_FILE).mode & 0o777, 0o600, "the evaluator key is readable by its owner only");
 
   const revisions = json(runZerolang(["revisions", "--project", dir]));
   const list = revisions.revisions as string[];
@@ -192,7 +195,7 @@ test("receipt rejects a forged receipt that re-seals itself without the evaluato
   const stored = JSON.parse(readFileSync(path, "utf8")) as SealedReceipt;
 
   // A forger can recompute the canonical form and its digest, but not the MAC, which
-  // needs the project's key. Rewrite the receipt with a matching digest and a MAC
+  // needs the evaluator's key. Rewrite the receipt with a matching digest and a MAC
   // computed from a different key.
   stored.receipt.results.public.push({ name: "invented", ok: true, detail: "passed" });
   const canonical = serializeReceipt(stored.receipt);
@@ -205,6 +208,50 @@ test("receipt rejects a forged receipt that re-seals itself without the evaluato
   const report = json(checked);
   assert.equal(report.ok, false);
   assert.equal(report.field, "mac");
+});
+
+test("a key supplied inside the project cannot produce an accepted receipt", () => {
+  const dir = createProject();
+  const current = String(json(runZerolang(["revisions", "--project", dir])).current);
+
+  // An author who picks the key can sign anything. Plant one in the project and seal a
+  // rewritten receipt with it: the evaluator must ignore it and refuse the receipt.
+  const projectKey = "author-chosen-key";
+  const keyDir = join(dir, ".zerolang");
+  mkdirSync(keyDir, { recursive: true });
+  writeFileSync(join(keyDir, "key"), projectKey + "\n");
+
+  const path = join(dir, "revisions", current.slice("sha256:".length), "receipt.json");
+  const stored = JSON.parse(readFileSync(path, "utf8")) as SealedReceipt;
+  stored.receipt.results.public.push({ name: "invented", ok: true, detail: "passed" });
+  const canonical = serializeReceipt(stored.receipt);
+  stored.seal.digest = "sha256:" + createHash("sha256").update(canonical).digest("hex");
+  stored.seal.mac = receiptMac(stored.receipt, projectKey);
+  writeFileSync(path, JSON.stringify(stored, null, 2) + "\n");
+
+  const checked = runZerolang(["receipt", "--project", dir]);
+  assert.equal(checked.status, 1, checked.stdout + checked.stderr);
+  const report = json(checked);
+  assert.equal(report.ok, false);
+  assert.equal(report.field, "mac");
+
+  // The same refusal reaches an edit that would build on the forged revision.
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "leaf_sum", "--offset", "13", "--expected", "48 01 c8", "--new", "48 01 d0",
+  ]);
+  assert.equal(edited.status, 1);
+  assert.equal(json(edited).code, "receipt-untrusted");
+});
+
+test("a project key file does not disturb a receipt the evaluator signed", () => {
+  const dir = createProject();
+  const keyDir = join(dir, ".zerolang");
+  mkdirSync(keyDir, { recursive: true });
+  writeFileSync(join(keyDir, "key"), "author-chosen-key\n");
+
+  const checked = runZerolang(["receipt", "--project", dir]);
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  assert.equal(json(checked).code, "verified");
 });
 
 test("a receipt.json written by an author is refused by receipt and by edit", () => {

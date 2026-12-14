@@ -1,14 +1,13 @@
 /**
- * A zerolang project on disk: the artifacts, the ranges that bound an edit, and the
- * evaluator's key.
+ * A zerolang project on disk: the artifacts and the ranges that bound an edit.
  *
- * The key is what makes a receipt the evaluator's own. It is created with the project
- * and never leaves it, so a receipt written by hand, copied from another project, or
- * edited afterwards fails authentication.
+ * A project is untrusted input, so it holds no secret. The evaluator's receipt key
+ * lives outside it (see `receipt/key.ts`), which is what makes a receipt the
+ * evaluator's own: a receipt written by hand, copied from another project, or edited
+ * afterwards fails authentication, and a key file placed in the project is ignored.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
 
 import { digestBytes, digestText } from "../receipt/receipt.ts";
 
@@ -38,7 +37,6 @@ export type Project = {
   intent: string;
   tests: string;
   app: number[];
-  key: string;
 };
 
 export type Problem = { ok: false; code: string; message: string };
@@ -47,29 +45,6 @@ export const PROJECT_SCHEMA = "zerolang-project-v1";
 
 export function projectPath(dir: string): string {
   return join(dir, "project.json");
-}
-
-export function keyPath(dir: string): string {
-  return join(dir, ".zerolang", "key");
-}
-
-export function readKey(dir: string): string | null {
-  const path = keyPath(dir);
-  if (!existsSync(path)) {
-    return null;
-  }
-  try {
-    return readFileSync(path, "utf8").trim();
-  } catch {
-    return null;
-  }
-}
-
-export function writeKey(dir: string): string {
-  mkdirSync(join(dir, ".zerolang"), { recursive: true });
-  const key = randomBytes(32).toString("hex");
-  writeFileSync(keyPath(dir), key + "\n", { mode: 0o600 });
-  return key;
 }
 
 export function parseRanges(texts: readonly string[]): RangeSpec[] | Problem {
@@ -142,11 +117,7 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
       app.push(byte);
     }
   }
-  const key = readKey(dir);
-  if (key === null) {
-    return { ok: false, code: "key-missing", message: "this project has no evaluator key" };
-  }
-  return { ok: true, project: { dir, file: parsed, intent, tests, app, key } };
+  return { ok: true, project: { dir, file: parsed, intent, tests, app } };
 }
 
 export function findRange(project: Project, rangeId: string): RangeSpec | null {

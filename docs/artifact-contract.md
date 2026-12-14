@@ -103,6 +103,11 @@ the program.
 Produced and authenticated by the evaluator only. A receipt supplied by an author
 grants nothing; the evaluator re-derives it and rejects a forged or stale one.
 
+The key that authenticates a receipt belongs to the evaluator and is kept outside the
+project (`~/.zerolang/key`, or the file named by `ZEROLANG_KEY_FILE`, created with owner-only
+permissions on first use). A project is untrusted input, so a key file inside it is
+ignored: an author who picks a key still cannot produce a receipt the evaluator accepts.
+
 It binds, at minimum:
 
 | Field | Meaning |
