@@ -175,6 +175,7 @@ export function runCase(code: Uint8Array, testCase: TestCase, unverified: boolea
     trace: false,
     maxSteps: 0,
     unverified,
+    requireNamespaces: true,
   });
   if (reply.error !== "") return { result: null, error: reply.error, detail: reply.detail };
   const run: GuestRun = reply.run;

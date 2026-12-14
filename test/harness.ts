@@ -76,4 +76,6 @@ export const CASES: readonly (readonly string[])[] = [
   [],
   ["bogus"],
   ["--version", "--json", "extra"],
+  ["run-leaf", "--code-hex", "31c0c3"],
+  ["run-leaf", "--code-hex", "31c0c3", "--allow-no-namespaces"],
 ];
