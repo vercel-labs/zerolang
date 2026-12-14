@@ -5,9 +5,18 @@
  * compiles, or generates a program. An assembler may appear only in a separate read-only
  * cross-check of a decoder, and it never produces bytes that a program uses.
  */
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
+import { cpus, tmpdir } from "node:os";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
@@ -205,6 +214,52 @@ test("a spinning guest is killed by the wall-clock watchdog", () => {
   assert.equal(result.signalName, "SIGKILL");
 });
 
+/** The pids of guest processes stopped under a tracer, read from /proc. */
+function stoppedGuests(): Set<string> {
+  const pids: Set<string> = new Set();
+  for (const name of readdirSync("/proc")) {
+    if (!/^[0-9]+$/.test(name)) continue;
+    let stat: string;
+    try {
+      stat = readFileSync("/proc/" + name + "/stat", "utf8");
+    } catch {
+      continue; // the process went away while this ran
+    }
+    /* `pid (comm) state ...`: comm sits in parentheses, and may hold spaces. */
+    const open: number = stat.indexOf("(");
+    const close: number = stat.lastIndexOf(")");
+    if (open < 0 || close < 0) continue;
+    if (stat.slice(open + 1, close) === "guest-exec" && stat.slice(close + 2, close + 3) === "t") pids.add(name);
+  }
+  return pids;
+}
+
+test("a deadline that expires before the guest's first stop leaves no guest behind", () => {
+  /* The deadline can pass before the child raises the stop its tracer waits for, and the
+   * helper has to kill and reap it there too: a stopped guest used to outlive the helper.
+   * The path needs the child to be slow to reach that stop, so this test loads the host and
+   * asks for a 1 ms deadline. On a host fast enough to stop first the check is a no-op. */
+  const before: Set<string> = stoppedGuests();
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-deadline-"));
+  const codePath: string = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes(RET_42));
+  const busy: number[] = [];
+  for (let i = 0; i < Math.max(2, cpus().length); i++) {
+    const child = spawn("sh", ["-c", "while :; do :; done"], { stdio: "ignore" });
+    if (child.pid !== undefined) busy.push(child.pid);
+  }
+  try {
+    for (let i = 0; i < 40; i++) {
+      spawnSync(guestBinaryPath(), ["--code", codePath, "--timeout-ms", "1"], { encoding: "utf8", timeout: 30_000 });
+    }
+    const left: string[] = [...stoppedGuests()].filter((pid: string): boolean => !before.has(pid));
+    assert.deepEqual(left, [], "no guest is left stopped under a tracer");
+  } finally {
+    for (const pid of busy) process.kill(pid, "SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a syscall outside the allowlist kills the guest", () => {
   const result = run(SYSCALL_GETPID, new Uint8Array(0));
   assert.equal(result.ok, false);
@@ -260,9 +315,19 @@ test("a guest that writes fd 3 cannot forge a fault", () => {
   assert.equal(result.resultDec, "0");
 });
 
-test("a run whose empty root cannot be entered still reports what happened", () => {
+/** Whether this host can deny every file system access without a chroot. */
+function landlockAvailable(): boolean {
+  return run(RET_42, new Uint8Array(0)).isolation.fs;
+}
+
+test("a run whose empty root cannot be entered still reports what happened", (t) => {
   /* A host that denies every capability inside its namespaces cannot chroot. The run has
-   * to continue under the file system ruleset and say that the root did not happen. */
+   * to continue under the file system ruleset and say that the root did not happen. A host
+   * with no ruleset either has no boundary left, and that case is the next test. */
+  if (!landlockAvailable()) {
+    t.skip("this host has no Landlock ruleset, so a run without the root has no boundary");
+    return;
+  }
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-noroot-"));
   const codePath: string = join(dir, "leaf.bin");
   writeFileSync(codePath, bytes(RET_42));
@@ -277,6 +342,27 @@ test("a run whose empty root cannot be entered still reports what happened", () 
   assert.equal(reply?.resultDec, "42");
   assert.equal(reply?.isolation.root, false, "and the reply says the root was not entered");
   assert.equal(reply?.isolation.required, true);
+});
+
+test("a host with no file system boundary runs no guest", (t) => {
+  /* Neither the root nor the ruleset takes the host paths away, so there is nothing to run
+   * the guest inside: the reply is a setup error, not a run whose isolation flags are both
+   * false. A host where the ruleset holds cannot reach this state and says so. */
+  if (landlockAvailable()) {
+    t.skip("this host has a Landlock ruleset, so the root failing still leaves a boundary");
+    return;
+  }
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-nofs-"));
+  const codePath: string = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes(RET_42));
+  const direct = spawnSync(guestBinaryPath(), ["--code", codePath, "--root", join(dir, "missing")], {
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(direct.status, 2, "a setup error, the same status as a missing namespace");
+  assert.match(direct.stdout ?? "", /isolation-unavailable/);
+  assert.equal(parseGuestRun(direct.stdout ?? ""), null, "no run was reported");
 });
 
 test("the host asks the helper for namespaces unless a caller opts out", () => {
@@ -329,12 +415,19 @@ test("a host without namespaces is refused, unless the caller allows it", (t) =>
     assert.equal(refused.status, 2, "a required namespace that is missing is a setup error");
     assert.match(refused.stdout, /namespaces-unavailable/);
     const allowed = nested(depth, ["--allow-no-namespaces"]);
-    assert.equal(allowed.status, 0, allowed.stderr);
+    if (allowed.status !== 0) {
+      /* The opt-out only covers namespaces. With them gone, the file system ruleset is the
+       * one boundary left, and a host without it refuses the run instead of hiding it. */
+      assert.equal(allowed.status, 2, allowed.stderr);
+      assert.match(allowed.stdout, /isolation-unavailable/);
+      return;
+    }
     const run0 = parseGuestRun(allowed.stdout);
     assert.notEqual(run0, null, allowed.stdout.slice(0, 200));
     assert.equal(run0?.resultDec, "42", "the run still happens, and is still reported");
     assert.equal(run0?.isolation.namespaces, false);
     assert.equal(run0?.isolation.required, false, "the reply records that namespaces were not required");
+    assert.equal(run0?.isolation.fs, true, "the ruleset is the boundary that is left");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -368,6 +461,44 @@ test("a traced fault reports the same status as a plain run", () => {
   assert.equal(traced.exit, plain.exit);
   assert.equal(traced.signalName, plain.signalName);
   assert.equal(traced.fault?.offset, plain.fault?.offset);
+});
+
+test("a traced run steps over an allowed syscall instead of calling it a trap", () => {
+  /* A single step over a syscall stops with a SIGTRAP whose si_code is TRAP_BRKPT, the same
+   * code an int3 raises, so the stop cannot be classified from the signal's info. The
+   * instruction that ran says which it is: a syscall is not a trap. */
+  const write = run(WRITE_OK_EXIT_3, new Uint8Array(0), { trace: true });
+  assert.equal(write.ok, true, JSON.stringify(write.fault));
+  assert.equal(write.outcome, "exited");
+  assert.equal(write.exit, 3);
+  assert.equal(write.stdout, "6f6b0a");
+  assert.deepEqual(
+    write.trace.map((step: TraceStep): number => step.offset),
+    [0, 5, 10, 17, 22, 24, 29, 34],
+    "both syscalls are steps, and the run goes on to exit",
+  );
+  const read = run(READ_STDIN, input("abc"), { trace: true });
+  assert.equal(read.outcome, "returned");
+  assert.equal(read.result, "0x61");
+  assert.deepEqual(
+    read.trace.map((step: TraceStep): number => step.offset),
+    [0, 2, 4, 9, 14, 16, 22],
+  );
+});
+
+test("a traced run reports a trap the guest raises, whatever its encoding", () => {
+  /* icebp is the hard one: the kernel reports it as TRAP_TRACE, the same code a completed
+   * single step carries, so only the opcode at the previous stop tells them apart. */
+  for (const [name, codeHex] of [
+    ["int3", TRAP],
+    ["int $3", INT3_LONG],
+    ["icebp", ICEBP],
+  ] as const) {
+    const result = run(codeHex, new Uint8Array(0), { trace: true });
+    assert.equal(result.outcome, "trap", name);
+    assert.equal(result.signalName, "SIGTRAP", name);
+    assert.notEqual(result.result, "0x2a", name + ": the guest never got to move 42 into rax");
+  }
 });
 
 test("the step limit stops a long run and says so", () => {

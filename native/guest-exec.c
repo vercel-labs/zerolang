@@ -12,7 +12,8 @@
  *   - a directory the helper created empty for this run, entered with chroot when the
  *     host allows it (a userns under Ubuntu's AppArmor profile does not: it denies every
  *     capability inside the namespace), and a Landlock ruleset that denies every file
- *     system access either way, so no host path is reachable;
+ *     system access either way, so no host path is reachable. A host where neither can be
+ *     put in place runs no guest: the reply is a setup error, `isolation-unavailable`;
  *   - the leaf mapped PROT_READ|PROT_EXEC between PROT_NONE guard pages, so it is never
  *     writable and executable at the same time;
  *   - a read-only input buffer right-aligned against a guard page, so buf[len] faults at
@@ -28,7 +29,9 @@
  * exit status: the entry trap says the guest started, the return trap says it returned,
  * rax at that stop is the result, and a signal-delivery stop is a fault. The one page the
  * guest shares with the helper holds addresses only, and it is mapped read-only before the
- * first guest instruction, so nothing the guest can write is part of a verdict.
+ * first guest instruction, so nothing the guest can write is part of a verdict. A single
+ * step is told apart from a trap the guest raised by the instruction the last stop named,
+ * never by the signal's si_code, which reports both as TRAP_BRKPT or both as TRAP_TRACE.
  *
  * The parent enforces a wall-clock watchdog, caps and drains stdout and stderr, and reaps
  * the child on every path.
@@ -85,6 +88,10 @@
 #define MAX_RSS_BYTES ((uint64_t)1024 * 1024 * 1024)
 #define MAX_CAPTURE ((uint64_t)4 * 1024 * 1024)
 #define NGREGS 16
+
+/* What the child leaves with when it has no file system boundary at all: no chroot and no
+ * ruleset. The parent turns that into a setup error, so the guest never runs that way. */
+#define CHILD_NO_ISOLATION 124
 
 /* ucontext register order on x86-64: r8..r15, rdi, rsi, rbp, rbx, rdx, rax, rcx, rsp. */
 static const char *const REG_NAMES[NGREGS] = {"r8",  "r9",  "r10", "r11", "r12", "r13", "r14", "r15",
@@ -383,6 +390,11 @@ static void child_run(const uint8_t *code, uint64_t code_len, const uint8_t *inp
   int fs_ok = install_landlock() == 0;
   g_share->root = root_ok;
   g_share->fs = fs_ok;
+  /* Two independent ways to keep host paths away, and at least one has to hold: the empty
+   * root takes the paths away where the host allows chroot, and the ruleset denies every
+   * file access where it does not. With neither, the guest would run with the host's file
+   * system in reach, which is a setup error and not a weaker run: the guest never starts. */
+  if (!root_ok && !fs_ok) _exit(CHILD_NO_ISOLATION);
 
   /* The shared page carries addresses and the isolation result, and the guest must not be
    * able to change them. This is the last write to it, and it happens before the first
@@ -436,20 +448,32 @@ static void regs_from_ptrace(const struct user_regs_struct *r, uint64_t out[NGRE
   memcpy(out, v, sizeof v);
 }
 
+typedef struct {
+  int outcome, status, sig, timed_out, have_fault, started, returned, reaped, exit_code, out_fd, err_fd;
+  int offset_known;
+  uint64_t steps, wall_us, result;
+  fault_rec fault;
+  trace_step *trace;
+  capture out, err;
+} run_state;
+
 /* Kill the guest and reap it. A traced task that is stopped reports its stop again, so
- * resume it until its death is reported. */
-static int kill_and_reap(int pid, int *status) {
+ * resume it until its death is reported. `reaped` records that this path saw the child
+ * die: before the first stop `status` still holds its initial zero, and a zero status
+ * reads as a clean exit, so no check of `status` alone can say whether a child is left. */
+static void kill_and_reap(int pid, run_state *st) {
   kill(pid, SIGKILL);
   for (;;) {
-    pid_t got = waitpid(pid, status, 0);
+    pid_t got = waitpid(pid, &st->status, 0);
     if (got == pid) {
-      if (WIFEXITED(*status) || WIFSIGNALED(*status)) return *status;
+      if (WIFEXITED(st->status) || WIFSIGNALED(st->status)) break;
       ptrace(PTRACE_CONT, pid, NULL, NULL);
       continue;
     }
     if (got < 0 && errno == EINTR) continue;
-    return *status;
+    break;
   }
+  st->reaped = 1;
 }
 
 typedef struct { capture *out, *err; int out_fd, err_fd; } pipes;
@@ -487,15 +511,6 @@ static int wait_stop(int pid, int *status, uint64_t deadline, pipes *pl, int *ti
   }
 }
 
-typedef struct {
-  int outcome, status, sig, timed_out, have_fault, started, returned, exit_code, out_fd, err_fd;
-  int offset_known;
-  uint64_t steps, wall_us, result;
-  fault_rec fault;
-  trace_step *trace;
-  capture out, err;
-} run_state;
-
 /* Build a fault record from the stop the guest is in: the signal, its siginfo, and the
  * registers, all read by the tracer. */
 static void fault_from_stop(int pid, int sig, fault_rec *rec) {
@@ -514,17 +529,40 @@ static void fault_from_stop(int pid, int sig, fault_rec *rec) {
   }
 }
 
+/* Whether a SIGTRAP stop at `rip` came from a trap the guest executed at `prev_rip`, the
+ * address the previous stop resumed from. Only three encodings raise a trap, and each
+ * leaves RIP just past itself: int3 (0xCC, one byte), int $3 (0xCD 0x03, two bytes), and
+ * icebp (0xF1, one byte). Nothing else in the guest's code can raise SIGTRAP, so a stop
+ * that is not one of these is the completion of a single step. */
+static int guest_trap_at(const uint8_t *code, uint64_t code_len, uint64_t base, uint64_t prev_rip,
+                         uint64_t rip) {
+  if (prev_rip < base || prev_rip >= base + code_len) return 0;
+  uint64_t off = prev_rip - base;
+  if (rip == prev_rip + 1) return code[off] == 0xCC || code[off] == 0xF1;
+  if (rip == prev_rip + 2 && off + 1 < code_len) return code[off] == 0xCD && code[off + 1] == 0x03;
+  return 0;
+}
+
 /* Drive the guest from its first instruction to its exit, and record what it did. Every
  * outcome here is read from a stop or from the exit status, so a guest that forges what
  * it can write still cannot forge its verdict. */
 static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint8_t *code, int single_step,
                       run_state *st) {
   pipes pl = {&st->out, &st->err, st->out_fd, st->err_fd};
+  /* Where the last stop left the guest, which is where the next instruction starts. A
+   * SIGTRAP is traced back to the instruction that raised it from here. */
+  uint64_t prev_rip = (uint64_t)(uintptr_t)guest_trap_after_setup + 1;
   /* The first stop is the one the child raises for its tracer. If it never comes, the run
-   * is over either way, so leave no live child behind on this path either. */
-  if (wait_stop(pid, &st->status, deadline, &pl, &st->timed_out, single_step) != 1 ||
-      !WIFSTOPPED(st->status)) {
-    if (!WIFEXITED(st->status) && !WIFSIGNALED(st->status)) kill_and_reap(pid, &st->status);
+   * is over either way: kill whatever the child is doing and reap it here. Its status is
+   * still the initial zero on this path, and a zero status reads as a clean exit, so the
+   * check has to be on whether this code saw the child die, not on the status. */
+  int first = wait_stop(pid, &st->status, deadline, &pl, &st->timed_out, single_step);
+  if (first != 1 || !WIFSTOPPED(st->status)) {
+    if (first == 1) {
+      st->reaped = 1;
+    } else {
+      kill_and_reap(pid, st);
+    }
     return;
   }
   ptrace(PTRACE_SETOPTIONS, pid, NULL, (void *)(uintptr_t)PTRACE_O_EXITKILL);
@@ -533,6 +571,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
   for (;;) {
     if (wait_stop(pid, &st->status, deadline, &pl, &st->timed_out, single_step) != 1) return;
     if (WIFEXITED(st->status) || WIFSIGNALED(st->status)) {
+      st->reaped = 1;
       /* A death that never became a stop: the kernel killed the guest outright. Which
        * signal did it names the outcome, and it is the kernel's word, not the guest's. */
       if (WIFSIGNALED(st->status)) {
@@ -553,9 +592,6 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     int sig = WSTOPSIG(st->status);
     struct user_regs_struct regs;
     if (ptrace(PTRACE_GETREGS, pid, NULL, &regs) != 0) return;
-    siginfo_t si;
-    memset(&si, 0, sizeof si);
-    ptrace(PTRACE_GETSIGINFO, pid, NULL, &si);
     uint64_t base = g_share->code_base, code_len = g_share->code_len;
     uint64_t rip = (uint64_t)regs.rip;
     int inside = rip >= base && rip < base + code_len;
@@ -574,14 +610,18 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       }
       if (rip - 1 == (uint64_t)(uintptr_t)guest_trap_after_setup) {
         st->started = 1;
+        prev_rip = rip;
         if (!single_step) ptrace(PTRACE_CONT, pid, NULL, NULL);
         else ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
         continue;
       }
-      /* A single step is the one SIGTRAP that is not the guest's, and only a traced run
-       * produces it. Everything else a guest can raise is a trap, whatever its encoding:
-       * the byte at RIP-1 only names the offset when it is a one-byte int3. */
-      if (!(single_step && si.si_code == TRAP_TRACE)) {
+      /* A single step is the one SIGTRAP here that is not the guest's, and only a traced
+       * run produces it. The signal info cannot separate them: a step over a syscall
+       * reports TRAP_BRKPT, the same code an int3 raises, and an icebp reports TRAP_TRACE,
+       * the same code a step does. The instruction that ran is what tells them apart, and
+       * the previous stop named where it started. A plain run is never single-stepped, so
+       * there every SIGTRAP left is the guest's. */
+      if (!single_step || guest_trap_at(code, code_len, base, prev_rip, rip)) {
         fault_from_stop(pid, SIGTRAP, &st->fault);
         if (rip - 1 >= base && rip - 1 < base + code_len && code[rip - 1 - base] == 0xCC) {
           st->fault.rip = rip - 1; /* int3 is one byte long */
@@ -589,7 +629,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         }
         st->have_fault = 1;
         st->outcome = OUT_TRAP;
-        kill_and_reap(pid, &st->status);
+        kill_and_reap(pid, st);
         return;
       }
     } else if (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE) {
@@ -597,15 +637,15 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       st->have_fault = 1;
       st->offset_known = 1;
       st->outcome = OUT_FAULT;
-      kill_and_reap(pid, &st->status);
+      kill_and_reap(pid, st);
       return;
     } else if (sig == SIGSYS) {
       st->outcome = OUT_SECCOMP;
-      kill_and_reap(pid, &st->status);
+      kill_and_reap(pid, st);
       return;
     } else if (sig == SIGXCPU) {
       st->outcome = OUT_CPU_LIMIT;
-      kill_and_reap(pid, &st->status);
+      kill_and_reap(pid, st);
       return;
     } else {
       /* A signal the guest did not ask for and cannot handle: report it as a fault. */
@@ -613,7 +653,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       st->have_fault = 1;
       st->offset_known = 1;
       st->outcome = OUT_FAULT;
-      kill_and_reap(pid, &st->status);
+      kill_and_reap(pid, st);
       return;
     }
 
@@ -621,7 +661,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       if (st->trace != NULL) {
         if (st->steps >= max_steps) {
           st->outcome = OUT_STEP_LIMIT;
-          kill_and_reap(pid, &st->status);
+          kill_and_reap(pid, st);
           return;
         }
         /* One entry per instruction: the state the machine is in as it executes it. */
@@ -634,9 +674,11 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     }
     if (now_us() > deadline) {
       st->timed_out = 1;
-      kill_and_reap(pid, &st->status);
+      kill_and_reap(pid, st);
       return;
     }
+    /* The instruction at `rip` is the one the next stop will have run. */
+    prev_rip = rip;
     if (single_step) ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
     else ptrace(PTRACE_CONT, pid, NULL, NULL);
   }
@@ -773,9 +815,17 @@ int main(int argc, char **argv) {
 
   run_guest(pid, deadline, max_steps, code, trace, &st);
   st.wall_us = now_us() - start;
-  if (!WIFEXITED(st.status) && !WIFSIGNALED(st.status)) kill_and_reap(pid, &st.status);
+  if (!st.reaped) kill_and_reap(pid, &st);
   drain(out_pipe[0], &st.out);
   drain(err_pipe[0], &st.err);
+
+  /* The child left before the first guest instruction because it had no file system
+   * boundary. The run did not happen, and the reply says why, the same way a host without
+   * namespaces is reported. */
+  if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_NO_ISOLATION) {
+    if (made_root) rmdir(root);
+    return fail(2, "isolation-unavailable", "chroot and the Landlock ruleset both failed");
+  }
 
   st.sig = WIFSIGNALED(st.status) ? WTERMSIG(st.status) : 0;
   st.exit_code = WIFEXITED(st.status) ? WEXITSTATUS(st.status) : 128 + st.sig;

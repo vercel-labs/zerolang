@@ -278,11 +278,13 @@ Statically accepted bytes are still treated as hostile.
   allows no file system access at all, which needs no capability. A reply records both:
   `isolation.root` and `isolation.fs`, at least one of which is true. Ubuntu 24.04 and later
   deny every capability inside an unprivileged namespace, so `chroot` fails there and the
-  ruleset is what holds.
+  ruleset is what holds. A host where neither holds runs no guest: the reply is a setup
+  error, `isolation-unavailable`, and the exit status is 2.
 - A host that cannot create those namespaces is a refusal, not a weaker run. Only an
   explicit lab opt-out (`--allow-no-namespaces`) runs without them, and every reply records
   whether namespaces were used (`isolation.namespaces`) and whether they were required
-  (`isolation.required`).
+  (`isolation.required`). The opt-out is about namespaces alone: it does not stand in for a
+  file system boundary, so on a host that also denies the ruleset the run is refused.
 - The guest may issue only `read`, `write`, `exit_group`, and `rt_sigreturn`; every other
   syscall kills the process. It holds no descriptor beyond stdio.
 - The verdict is the host's, not the guest's. The guest runs under `ptrace` from before
