@@ -94,9 +94,45 @@ the single write shape above.
   artifacts contain no generated code, so nothing in this repository may assemble, synthesize, or
   rewrite the bytes of a program.
 
+## Download
+
+Prebuilt `zero` binaries are attached to every [release](https://github.com/vercel-labs/zerolang/releases).
+Pick the file for your platform:
+
+| Platform | Asset |
+| --- | --- |
+| Linux, x64 | `zero-linux-x64` |
+| Linux, arm64 | `zero-linux-arm64` |
+| Linux, x64, musl | `zero-linux-musl-x64` |
+| Linux, arm64, musl | `zero-linux-musl-arm64` |
+| macOS, arm64 | `zero-darwin-arm64` |
+| macOS, x64 | `zero-darwin-x64` |
+| Windows, x64 | `zero-win32-x64.exe` |
+
+```sh
+curl -fsSL -O https://github.com/vercel-labs/zerolang/releases/latest/download/zero-linux-x64
+curl -fsSL -O https://github.com/vercel-labs/zerolang/releases/latest/download/CHECKSUMS.txt
+sha256sum --check CHECKSUMS.txt --ignore-missing
+chmod +x zero-linux-x64
+./zero-linux-x64 --version
+```
+
+Rename the file to `zero` and put it on your `PATH`. On macOS, `shasum -a 256 --check` reads the
+same `CHECKSUMS.txt`.
+
+On Linux x64, the commands that execute a leaf in the isolated guest, such as `zero test`, need the
+helper from the same release: download `guest-exec-linux-x64`, save it as `guest-exec` next to the
+`zero` binary, and make it executable. It is a static binary, so it runs on glibc and musl hosts
+alike. The helper is x86-64 only today, which matches the v1 target of record: on arm64 Linux the
+other commands work, and the guest commands report that the helper is missing.
+
+Each asset is built from the tagged commit by [`.github/workflows/release.yml`](.github/workflows/release.yml),
+and `CHECKSUMS.txt` lists the SHA-256 digest of every file. To build from source instead, see
+[Build from source](#build-from-source).
+
 ## Install from source
 
-The only install path today is building from source.
+Build from source to change the tree, or for a platform the release does not cover.
 
 Requirements: Node.js 24 or newer, `pnpm`, and `clang` plus `lld` (the `scriptc` build links with
 them; on Debian and Ubuntu: `apt-get install clang lld`).
