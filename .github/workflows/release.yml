@@ -81,7 +81,7 @@ jobs:
             target: ""
             pack: ""
           - asset: zero-darwin-arm64
-            runner: macos-14
+            runner: macos-latest
             target: ""
             pack: ""
           - asset: zero-win32-x64.exe
@@ -102,7 +102,7 @@ jobs:
             target: aarch64-linux-musl
             pack: runtime-linux-arm64-musl
           - asset: zero-darwin-x64
-            runner: macos-14
+            runner: macos-latest
             target: x86_64-macos
             pack: runtime-darwin-x64
     steps:
