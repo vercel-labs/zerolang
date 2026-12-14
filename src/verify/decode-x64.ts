@@ -591,7 +591,7 @@ function decodeShift(cur: Cursor, offset: number, pfx: PrefixState, op: number):
 }
 
 function decodeGroup1(cur: Cursor, offset: number, pfx: PrefixState, op: number): DecodedInsn | DecodeFailure {
-  const byteOp = op === 0x80 || op === 0x82;
+  const byteOp = op === 0x80;
   const width: RegisterWidth = byteOp ? 8 : operandWidth(pfx);
   const op0r = readModRM(cur, pfx, widthBytes(width), "readwrite");
   if (op0r.ok === false) return op0r;
@@ -617,7 +617,7 @@ function decodeGroup1(cur: Cursor, offset: number, pfx: PrefixState, op: number)
     op0.mem.kind = "read";
   }
 
-  const immWidth = op === 0x80 || op === 0x82 || op === 0x83 ? 1 : width === 16 ? 2 : 4;
+  const immWidth = op === 0x80 || op === 0x83 ? 1 : width === 16 ? 2 : 4;
   const imm = readImm(cur, immWidth, true);
   if (typeof imm !== "number") return imm;
 
@@ -753,6 +753,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
   if (op === 0xc5) return refuse(cur, offset, "c5");
   if (op === 0xc4) return refuse(cur, offset, "c4");
   if (op === 0x62) return refuse(cur, offset, "62");
+  if (op === 0x82) return refuse(cur, offset, "82");
   if (op === 0xf4) return refuse(cur, offset, "f4");
   if (op === 0xcd) return refuse(cur, offset, "cd");
 
@@ -876,7 +877,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     });
   }
 
-  if (op === 0x80 || op === 0x81 || op === 0x82 || op === 0x83) {
+  if (op === 0x80 || op === 0x81 || op === 0x83) {
     return decodeGroup1(cur, offset, pfx, op);
   }
 
@@ -1113,6 +1114,190 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
   );
 }
 
+type InsnShape = {
+  /** The instruction has a ModRM byte. */
+  modrm: boolean;
+  /** The ModRM /reg field names a register rather than selecting a form. */
+  regIsRegister: boolean;
+  /** A register is selected by the opcode's low three bits. */
+  opcodeReg: boolean;
+  /** The operand size follows the REX.W bit. */
+  widen: boolean;
+  /** The ModRM /reg register, when there is one, is 8 bits wide. */
+  byteReg: boolean;
+  /** The ModRM r/m register, when mod is 3, is 8 bits wide. */
+  byteRm: boolean;
+  /** The opcode-selected register is 8 bits wide. */
+  byteOpcodeReg: boolean;
+};
+
+function shape(
+  modrm: boolean,
+  regIsRegister: boolean,
+  opcodeReg: boolean,
+  widen: boolean,
+  byteReg: boolean,
+  byteRm: boolean,
+  byteOpcodeReg: boolean,
+): InsnShape {
+  return { modrm, regIsRegister, opcodeReg, widen, byteReg, byteRm, byteOpcodeReg };
+}
+
+const SHAPE_NONE = shape(false, false, false, false, false, false, false);
+const SHAPE_OPAQUE = shape(false, false, false, true, false, false, false);
+
+/**
+ * What a REX prefix can change about the instruction after it, read from the opcode
+ * alone. A set bit matters when it selects a register, widens an operand, or extends an
+ * index; with no bit set, the prefix still matters before an instruction that names one
+ * of the byte registers it renames (`ah` becomes `spl`).
+ */
+function shapeOf(bytes: readonly number[], opcodeAt: number): InsnShape {
+  const op = bytes[opcodeAt] as number;
+
+  if (op === 0x0f) {
+    const op2 = bytes[opcodeAt + 1] as number;
+    if (op2 >= 0x40 && op2 <= 0x4f) return shape(true, true, false, true, false, false, false);
+    if (op2 === 0xaf) return shape(true, true, false, true, false, false, false);
+    if (op2 === 0xb6 || op2 === 0xbe) return shape(true, true, false, true, false, true, false);
+    if (op2 === 0xb7 || op2 === 0xbf) return shape(true, true, false, true, false, false, false);
+    if (op2 >= 0x80 && op2 <= 0x8f) return SHAPE_NONE;
+    if (op2 >= 0x90 && op2 <= 0x9f) return shape(true, false, false, false, false, true, false);
+    return SHAPE_OPAQUE;
+  }
+
+  const family = op & 0xf8;
+  const form = op & 7;
+  const isAlu =
+    family === 0x00 || family === 0x08 || family === 0x10 || family === 0x18 ||
+    family === 0x20 || family === 0x28 || family === 0x30 || family === 0x38;
+  if (isAlu && form <= 5) {
+    if (form === 4) return SHAPE_NONE; // accumulator and an 8-bit immediate
+    if (form === 5) return shape(false, false, false, true, false, false, false);
+    const byteOp = form === 0 || form === 2;
+    return shape(true, true, false, !byteOp, byteOp, byteOp, false);
+  }
+  if (op >= 0x50 && op <= 0x5f) return shape(false, false, true, false, false, false, false);
+  if (op === 0x63) return shape(true, true, false, true, false, false, false);
+  if (op === 0x69 || op === 0x6b) return shape(true, true, false, true, false, false, false);
+  if (op >= 0x70 && op <= 0x7f) return SHAPE_NONE;
+  if (op === 0x80) return shape(true, false, false, false, false, true, false);
+  if (op === 0x81) return shape(true, false, false, true, false, false, false);
+  if (op === 0x83) return shape(true, false, false, true, false, false, false);
+  if (op === 0x84) return shape(true, true, false, false, true, true, false);
+  if (op === 0x85) return shape(true, true, false, true, false, false, false);
+  if (op === 0x88 || op === 0x8a) return shape(true, true, false, false, true, true, false);
+  if (op === 0x89 || op === 0x8b) return shape(true, true, false, true, false, false, false);
+  if (op === 0x8d) return shape(true, true, false, true, false, false, false);
+  if (op === 0x90) return SHAPE_NONE;
+  if (op === 0xa8) return SHAPE_NONE;
+  if (op === 0xa9) return shape(false, false, false, true, false, false, false);
+  if (op >= 0xb0 && op <= 0xb7) return shape(false, false, true, false, false, false, true);
+  if (op >= 0xb8 && op <= 0xbf) return shape(false, false, true, true, false, false, false);
+  if (op === 0xc0) return shape(true, false, false, false, false, true, false);
+  if (op === 0xc1) return shape(true, false, false, true, false, false, false);
+  if (op === 0xc3) return SHAPE_NONE;
+  if (op === 0xc6) return shape(true, false, false, false, false, true, false);
+  if (op === 0xc7) return shape(true, false, false, true, false, false, false);
+  if (op === 0xd0 || op === 0xd2) return shape(true, false, false, false, false, true, false);
+  if (op === 0xd1 || op === 0xd3) return shape(true, false, false, true, false, false, false);
+  if (op === 0xe9 || op === 0xeb) return SHAPE_NONE;
+  if (op === 0xf6) return shape(true, false, false, false, false, true, false);
+  if (op === 0xf7) return shape(true, false, false, true, false, false, false);
+  if (op === 0xfe) return shape(true, false, false, false, false, true, false);
+  if (op === 0xff) return shape(true, false, false, true, false, false, false);
+  return SHAPE_OPAQUE;
+}
+
+/**
+ * Whether the REX prefix at `offset` changes nothing about the instruction it precedes.
+ *
+ * A set bit changes nothing when the instruction has no register, width, or index for it
+ * to select, so a prefix that carries such a bit is refused as redundant. A prefix with
+ * no bit set is refused too, unless it renames one of the byte registers the instruction
+ * names (`ah` becomes `spl`).
+ */
+function opcodePosition(bytes: readonly number[], offset: number): number {
+  let pos = offset;
+  while (pos < bytes.length) {
+    const byte = bytes[pos] as number;
+    if (byte === 0x66 || (byte >= 0x40 && byte <= 0x4f)) {
+      pos += 1;
+      continue;
+    }
+    break;
+  }
+  return pos;
+}
+
+function rexPrefixProblem(bytes: readonly number[], offset: number): string {
+  let pos = offset;
+  let rex = -1;
+  while (pos < bytes.length) {
+    const byte = bytes[pos] as number;
+    if (byte === 0x66) {
+      pos += 1;
+      continue;
+    }
+    if (byte >= 0x40 && byte <= 0x4f) {
+      rex = byte;
+      pos += 1;
+      continue;
+    }
+    break;
+  }
+  if (rex < 0) {
+    return "";
+  }
+  const w = (rex & 8) !== 0;
+  const r = (rex & 4) !== 0;
+  const x = (rex & 2) !== 0;
+  const b = (rex & 1) !== 0;
+  const shapeHere = shapeOf(bytes, pos);
+  // A two-byte opcode puts its ModRM byte one position later.
+  const modrmAt = (bytes[pos] as number) === 0x0f ? pos + 2 : pos + 1;
+  const modrm = shapeHere.modrm && modrmAt < bytes.length ? (bytes[modrmAt] as number) : -1;
+  const mod = modrm < 0 ? 0 : modrm >> 6;
+  const rmLow = modrm < 0 ? 0 : modrm & 7;
+  const regLow = modrm < 0 ? 0 : (modrm >> 3) & 7;
+
+  let sib = false;
+  let baseRegister = false;
+  if (modrm >= 0 && mod !== 3) {
+    if (rmLow === 4 && modrmAt + 1 < bytes.length) {
+      sib = true;
+      const sibByte = bytes[modrmAt + 1] as number;
+      baseRegister = !((sibByte & 7) === 5 && mod === 0);
+    } else if (!(mod === 0 && rmLow === 5)) {
+      baseRegister = true;
+    }
+  }
+  const rmRegister = modrm >= 0 && mod === 3;
+  const opcodeRegister = (bytes[pos] as number) & 7;
+
+  // Every set bit has to change the instruction; a set bit that selects and widens
+  // nothing is a redundant bit. A prefix with no bit set is refused unless it renames a
+  // byte register the instruction names.
+  const redundantBit =
+    (w && !shapeHere.widen) ||
+    (r && !shapeHere.regIsRegister) ||
+    (x && !sib) ||
+    (b && !(shapeHere.opcodeReg || rmRegister || baseRegister));
+  if (redundantBit) {
+    return "a set bit of the REX prefix changes nothing about this instruction";
+  }
+  if (!w && !r && !x && !b) {
+    const renamesByte =
+      (shapeHere.byteReg && shapeHere.regIsRegister && regLow >= 4) ||
+      (shapeHere.byteRm && rmRegister && rmLow >= 4) ||
+      (shapeHere.byteOpcodeReg && opcodeRegister >= 4);
+    if (!renamesByte) {
+      return "the REX prefix changes nothing about this instruction";
+    }
+  }
+  return "";
+}
+
 export function decodeLeaf(bytes: readonly number[]): DecodeResult {
   const insns: DecodedInsn[] = [];
   let offset = 0;
@@ -1126,13 +1311,8 @@ export function decodeLeaf(bytes: readonly number[]): DecodeResult {
       return failure("undecodable", offset, bytes, "zero-length instruction");
     }
     if ((bytes[offset] as number) === 0x66) {
-      const pointless =
-        insn.opClass === "jmp" ||
-        insn.opClass === "jcc" ||
-        insn.opClass === "setcc" ||
-        insn.opName === "nop" ||
-        insn.opWidth === 8;
-      if (pointless) {
+      // The 66 prefix matters only where the operand size follows it.
+      if (!shapeOf(bytes, opcodePosition(bytes, offset)).widen) {
         return failure(
           "opcode-not-allowed",
           offset,
@@ -1140,6 +1320,10 @@ export function decodeLeaf(bytes: readonly number[]): DecodeResult {
           "a 66 prefix is not allowed on this instruction",
         );
       }
+    }
+    const rexProblem = rexPrefixProblem(bytes, offset);
+    if (rexProblem !== "") {
+      return failure("opcode-not-allowed", offset, bytes, rexProblem);
     }
     insns.push(insn);
     offset += insn.length;

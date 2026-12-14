@@ -245,12 +245,13 @@ Rules, all mandatory:
 
 **Decoding**
 
-- The entire used region decodes with the built-in allowlist decoder **and** an
-  independent external decoder (`llvm-objdump`, GNU `objdump -D -b binary
-  -m i386:x86-64`, or an equivalent oracle).
+- The entire used region decodes with the built-in allowlist decoder **and** a second
+  decoder, written separately from the first and compiled into the same binary. A leaf
+  is checked in process: no external disassembler runs, and no file is written for it.
 - Any disagreement between the two decoders on an instruction boundary, a length, an
   opcode class, or the registers an instruction names — including which byte half of a
-  register it names — rejects the candidate. A missing oracle fails closed.
+  register it names — rejects the candidate. A byte either decoder cannot account for
+  rejects the candidate.
 
 **Allowlist and control flow**
 
@@ -262,6 +263,11 @@ Rules, all mandatory:
   indirect `jmp`/`call`, VEX/EVEX/SIMD encodings, redundant prefixes, unknown
   opcodes, overlapping instructions, unreachable trailing payload, and any
   fallthrough into `0xCC`.
+- A prefix is redundant when it changes nothing about the instruction it precedes. A REX
+  bit is redundant when it selects, widens, or extends nothing in that instruction; a REX
+  prefix with no bit set is redundant unless it renames one of the byte registers the
+  instruction names, where `ah` becomes `spl`; a `66` prefix is redundant where the
+  operand size does not follow it. A redundant prefix is refused.
 - Control flow is proven over the graph, not over instruction order. Every instruction must be reachable from the entry, every branch must land on a decoded instruction start inside the leaf, the graph must be reducible once its back edges are removed, and each loop header may have exactly one back edge.
 - Instructions are interpreted abstractly with exact operand widths. An 8- or 16-bit increment or add wraps inside its own width, so it can never rank a loop; a `pop` with nothing pushed, or more saved registers than the red zone holds, is refused rather than ignored; a three-operand `imul` multiplies its source by its immediate; and a `test` narrower than the register it tests narrows nothing. A register holds one of: a pointer into the input buffer with an offset interval, an exact integer interval with optional bounds relative to the input length, an unmodified entry value of a callee-saved register, or an unknown 64-bit value. A 32-bit write zero-extends, an 8- or 16-bit write onto an unknown value becomes unknown, and a flag fact survives only while no instruction writes one of the registers it names.
 - Signature flags are facts, not guesses. `cmp` and `test` record their exact operands and width; `inc`, `dec`, `and`, `or`, and `xor` record only the zero flag; every other flag writer clears the fact. A fact also records the byte half it was read at, because `al` and `ah` are different storage: a comparison of one half never stands in for a comparison of the other, at a branch or at the join of two paths. A branch narrows the state using the fact it actually reads, and narrows nothing when the fact is missing, when the width does not fit, or when the comparison is signed over values that could be negative.

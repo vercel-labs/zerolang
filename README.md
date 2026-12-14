@@ -71,9 +71,10 @@ loop shape v1 accepts.
 The contract requires the verifier to reject any fact it cannot prove. On every write it checks:
 
 - the pinned envelope digest, the segment permissions, and every byte outside the declared span;
-- the used region, decoded twice: by the built-in allowlist decoder and by an independent external
-  decoder, where a disagreement on an instruction boundary, a length, or an opcode class rejects the
-  candidate and a missing oracle fails closed;
+- the used region, decoded twice: by the built-in allowlist decoder and by a second
+  decoder written separately from it, both in the same binary, where a disagreement on an
+  instruction boundary, a length, an opcode class, or a register rejects the candidate
+  and a byte either decoder cannot account for fails closed;
 - the v1 scalar subset, which excludes `syscall`, `int`, indirect jumps, SIMD encodings, overlapping
   instructions, and loops without a checked bound;
 - memory access, which stays inside the input buffer and the leaf's own bounded stack frame;
