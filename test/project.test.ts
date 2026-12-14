@@ -207,6 +207,76 @@ test("receipt rejects a forged receipt that re-seals itself without the evaluato
   assert.equal(report.field, "mac");
 });
 
+test("edit refuses a project whose range spec no longer matches the authenticated receipt", () => {
+  const dir = createProject();
+  const path = join(dir, "project.json");
+  const stored = JSON.parse(readFileSync(path, "utf8")) as { ranges: { used_length: number }[] };
+  (stored.ranges[0] as { used_length: number }).used_length = 0;
+  writeFileSync(path, JSON.stringify(stored, null, 2) + "\n");
+
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "leaf_sum", "--offset", "0", "--expected", "31 c0 48", "--new", "0f 05 c3",
+  ]);
+  assert.equal(edited.status, 1, edited.stdout);
+  assert.equal(json(edited).code, "envelope-mismatch");
+  const revisions = json(runZerolang(["revisions", "--project", dir]));
+  assert.equal((revisions.revisions as string[]).length, 1, "a refused edit publishes nothing");
+});
+
+test("test refuses a range whose slack is not trap padding", () => {
+  const dir = createProject();
+  const appPath = join(dir, "app");
+  const app = readFileSync(appPath);
+  app[4096 + 25] = 0x0f;
+  app[4096 + 26] = 0x05;
+  writeFileSync(appPath, app);
+
+  const tested = runZerolang(["test", "--project", dir]);
+  assert.equal(tested.status, 1, tested.stdout);
+  assert.equal(json(tested).code, "envelope-mismatch");
+});
+
+test("receipt re-derives range digests from the image", () => {
+  const dir = createProject();
+  const current = String(json(runZerolang(["revisions", "--project", dir])).current);
+  const path = join(dir, "revisions", current.slice("sha256:".length), "receipt.json");
+  const stored = JSON.parse(readFileSync(path, "utf8")) as SealedReceipt;
+  const key = readFileSync(join(dir, ".zerolang", "key"), "utf8").trim();
+  (stored.receipt.ranges[0] as { digest: string }).digest = "sha256:" + "0".repeat(64);
+  const canonical = serializeReceipt(stored.receipt);
+  stored.seal.digest = "sha256:" + createHash("sha256").update(canonical).digest("hex");
+  stored.seal.mac = receiptMac(stored.receipt, key);
+  writeFileSync(path, JSON.stringify(stored, null, 2) + "\n");
+
+  const checked = runZerolang(["receipt", "--project", dir]);
+  assert.equal(checked.status, 1, checked.stdout);
+  const report = json(checked);
+  assert.equal(report.ok, false);
+  assert.equal(report.field, "ranges");
+});
+
+test("receipt refuses a sealed range that hides image bytes in its slack", () => {
+  const dir = createProject();
+  const current = String(json(runZerolang(["revisions", "--project", dir])).current);
+  const path = join(dir, "revisions", current.slice("sha256:".length), "receipt.json");
+  const stored = JSON.parse(readFileSync(path, "utf8")) as SealedReceipt;
+  const key = readFileSync(join(dir, ".zerolang", "key"), "utf8").trim();
+  const range = stored.receipt.ranges[0] as { used_length: number; digest: string; allowed_edges: number[] };
+  range.used_length = 0;
+  range.digest = "sha256:" + createHash("sha256").update("").digest("hex");
+  range.allowed_edges = [];
+  const canonical = serializeReceipt(stored.receipt);
+  stored.seal.digest = "sha256:" + createHash("sha256").update(canonical).digest("hex");
+  stored.seal.mac = receiptMac(stored.receipt, key);
+  writeFileSync(path, JSON.stringify(stored, null, 2) + "\n");
+
+  const checked = runZerolang(["receipt", "--project", dir]);
+  assert.equal(checked.status, 1, checked.stdout);
+  const report = json(checked);
+  assert.equal(report.ok, false);
+  assert.equal(report.field, "ranges");
+});
+
 test("a receipt.json written by an author is refused by receipt and by edit", () => {
   const dir = createProject();
   writeFileSync(join(dir, "receipt.json"), JSON.stringify({ ok: true, app_digest: "sha256:00" }) + "\n");
