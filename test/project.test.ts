@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -275,6 +275,79 @@ test("receipt refuses a sealed range that hides image bytes in its slack", () =>
   const report = json(checked);
   assert.equal(report.ok, false);
   assert.equal(report.field, "ranges");
+});
+
+test("test refuses a project with no published revision to authenticate against", () => {
+  const dir = createProject();
+  rmSync(join(dir, "current.json"));
+  const tested = runZerolang(["test", "--project", dir]);
+  assert.equal(tested.status, 1, tested.stdout);
+  assert.equal(json(tested).code, "range-unknown");
+});
+
+test("observe refuses a stored receipt that does not authenticate", () => {
+  const dir = createProject();
+  const current = String(json(runZerolang(["revisions", "--project", dir])).current);
+  const path = join(dir, "revisions", current.slice("sha256:".length), "receipt.json");
+  const stored = JSON.parse(readFileSync(path, "utf8")) as SealedReceipt;
+  (stored.receipt.ranges[0] as { used_length: number }).used_length = 3;
+  writeFileSync(path, JSON.stringify(stored, null, 2) + "\n");
+
+  const observed = runZerolang(["observe", "--project", dir]);
+  assert.equal(observed.status, 1, observed.stdout);
+  assert.equal(json(observed).code, "receipt-untrusted");
+});
+
+test("rollback refuses a revision whose sealed ranges hide image bytes", () => {
+  const dir = createProject();
+  const first = String(json(runZerolang(["revisions", "--project", dir])).current);
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "leaf_sum", "--offset", "13", "--expected", "48 01 c8", "--new", "48 01 d0",
+  ]);
+  assert.equal(edited.status, 0);
+  const path = join(dir, "revisions", first.slice("sha256:".length), "receipt.json");
+  const stored = JSON.parse(readFileSync(path, "utf8")) as SealedReceipt;
+  const key = readFileSync(join(dir, ".zerolang", "key"), "utf8").trim();
+  const range = stored.receipt.ranges[0] as { used_length: number; digest: string; allowed_edges: number[] };
+  range.used_length = 0;
+  range.digest = "sha256:" + createHash("sha256").update("").digest("hex");
+  range.allowed_edges = [];
+  const canonical = serializeReceipt(stored.receipt);
+  stored.seal.digest = "sha256:" + createHash("sha256").update(canonical).digest("hex");
+  stored.seal.mac = receiptMac(stored.receipt, key);
+  writeFileSync(path, JSON.stringify(stored, null, 2) + "\n");
+
+  const rolled = runZerolang(["rollback", "--project", dir, "--to", first]);
+  assert.equal(rolled.status, 1, rolled.stdout);
+  assert.equal(json(runZerolang(["revisions", "--project", dir])).current, String(json(edited).revision));
+});
+
+test("receipt refuses a range whose image-relative va is not its file offset", () => {
+  const dir = createProject();
+  const current = String(json(runZerolang(["revisions", "--project", dir])).current);
+  const path = join(dir, "revisions", current.slice("sha256:".length), "receipt.json");
+  const stored = JSON.parse(readFileSync(path, "utf8")) as SealedReceipt;
+  const key = readFileSync(join(dir, ".zerolang", "key"), "utf8").trim();
+  (stored.receipt.ranges[0] as { image_relative_va: number }).image_relative_va = 9999;
+  const canonical = serializeReceipt(stored.receipt);
+  stored.seal.digest = "sha256:" + createHash("sha256").update(canonical).digest("hex");
+  stored.seal.mac = receiptMac(stored.receipt, key);
+  writeFileSync(path, JSON.stringify(stored, null, 2) + "\n");
+
+  const checked = runZerolang(["receipt", "--project", dir]);
+  assert.equal(checked.status, 1, checked.stdout);
+  assert.equal(json(checked).field, "ranges");
+});
+
+test("create refuses duplicate range ids and overlapping ranges", () => {
+  const dir = fresh();
+  const dup = runZerolang(["create", join(dir, "dup"), "--range", "leaf:0:64", "--range", "leaf:128:64", "--leaf", LEAF]);
+  assert.equal(dup.status, 1, dup.stdout);
+  const overlap = runZerolang(["create", join(dir, "over"), "--range", "a:0:64", "--range", "b:32:64", "--leaf", LEAF]);
+  assert.equal(overlap.status, 1, overlap.stdout);
+  const edge = runZerolang(["create", join(dir, "edge"), "--range", "leaf:0:64:30", "--leaf", LEAF]);
+  assert.equal(edge.status, 1, edge.stdout);
+  assert.equal(json(edge).code, "edge-out-of-range");
 });
 
 test("a receipt.json written by an author is refused by receipt and by edit", () => {
