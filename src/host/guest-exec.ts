@@ -12,7 +12,7 @@
  * placed. When no candidate exists, the run fails closed.
  */
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -27,16 +27,8 @@ import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun }
 export const GUEST_BUILD_COMMAND: string =
   "mkdir -p dist && clang -std=c11 -O2 -Wall -Wextra -Werror -o dist/guest-exec native/guest-exec.c";
 
-const GUEST_BUILD_ARGS: readonly string[] = [
-  "-std=c11",
-  "-O2",
-  "-Wall",
-  "-Wextra",
-  "-Werror",
-  "-o",
-  "dist/guest-exec",
-  "native/guest-exec.c",
-];
+const GUEST_BUILD_FLAGS: readonly string[] = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"];
+const GUEST_BUILD_SOURCE = "native/guest-exec.c";
 
 export type GuestLimits = {
   /** Wall clock, enforced by the helper's parent. */
@@ -161,14 +153,46 @@ export function guestBinaryExists(): boolean {
  */
 export function buildGuest(): Failure {
   const root: string = buildRoot();
-  mkdirSync(join(root, "dist"), { recursive: true });
-  const result = spawnSync("clang", GUEST_BUILD_ARGS as string[], {
-    cwd: root,
-    encoding: "utf8",
-    timeout: 120_000,
-  });
-  if (result.error !== undefined) return { error: "guest-build", detail: "clang is not on PATH" };
-  if (result.status !== 0) return { error: "guest-build", detail: (result.stderr ?? "").trim() };
+  const dist: string = join(root, "dist");
+  try {
+    mkdirSync(dist, { recursive: true });
+  } catch (error) {
+    return { error: "guest-build", detail: (error as Error).message };
+  }
+
+  /* A running helper holds the output file open, and an exec of a file that is being
+   * written fails with EACCES or ETXTBSY. So the build compiles into a private
+   * directory and renames the result over the name: a helper that is running keeps its
+   * inode, and a spawn sees either the old file or the new one, never a partial one. */
+  let staged: string;
+  try {
+    staged = mkdtempSync(join(dist, "build-"));
+  } catch (error) {
+    return { error: "guest-build", detail: (error as Error).message };
+  }
+
+  const args: string[] = [];
+  for (const flag of GUEST_BUILD_FLAGS) args.push(flag);
+  args.push("-o");
+  args.push(join(staged, "guest-exec"));
+  args.push(GUEST_BUILD_SOURCE);
+
+  const result = spawnSync("clang", args, { cwd: root, encoding: "utf8", timeout: 120_000 });
+  if (result.error !== undefined) {
+    rmSync(staged, { recursive: true, force: true });
+    return { error: "guest-build", detail: "clang is not on PATH" };
+  }
+  if (result.status !== 0) {
+    rmSync(staged, { recursive: true, force: true });
+    return { error: "guest-build", detail: (result.stderr ?? "").trim() };
+  }
+  try {
+    renameSync(join(staged, "guest-exec"), join(dist, "guest-exec"));
+  } catch (error) {
+    rmSync(staged, { recursive: true, force: true });
+    return { error: "guest-build", detail: (error as Error).message };
+  }
+  rmSync(staged, { recursive: true, force: true });
   return { error: "", detail: "" };
 }
 

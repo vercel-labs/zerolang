@@ -373,6 +373,44 @@ test("parseJson fails closed on duplicate object keys", () => {
   assert.equal(parsed.ok, false);
 });
 
+test("parseJson refuses a manifest with a huge number of unique keys in bounded time", () => {
+  // A quadratic duplicate check stalls on this manifest before any schema runs. The key
+  // count and input size are both capped, so the refusal is bounded work.
+  const parts: string[] = [];
+  for (let i = 0; i < 200_000; i++) {
+    parts.push('"k' + String(i) + '":1');
+  }
+  const text = "{" + parts.join(",") + "}";
+  const started = Date.now();
+  const parsed = parseJson(text);
+  const elapsedMs = Date.now() - started;
+  assert.equal(parsed.ok, false);
+  assert.match(parsed.message, /keys|exceeds/, "refused by the key count or the input size");
+  assert.ok(elapsedMs < 2000, "the refusal is bounded, took " + String(elapsedMs) + "ms");
+});
+
+test("parseJson keeps many unique keys linear and still finds a duplicate among them", () => {
+  const parts: string[] = [];
+  for (let i = 0; i < 4096; i++) {
+    parts.push('"k' + String(i) + '":1');
+  }
+  const started = Date.now();
+  const parsed = parseJson("{" + parts.join(",") + "}");
+  const elapsedMs = Date.now() - started;
+  assert.equal(parsed.ok, true, "4096 unique keys are under the cap");
+  assert.ok(elapsedMs < 2000, "parsing 4096 keys is bounded, took " + String(elapsedMs) + "ms");
+
+  // The same shape with the last key repeated is still refused.
+  const duplicated = '{"k0":1,' + parts.slice(1).join(",") + ',"k0":2}';
+  assert.equal(parseJson(duplicated).ok, false);
+});
+
+test("parseJson refuses input past the size cap before reading it", () => {
+  const parsed = parseJson("[" + "1,".repeat(1_048_576) + "1]");
+  assert.equal(parsed.ok, false);
+  assert.match(parsed.message, /exceeds/);
+});
+
 test("validateManifest rejects path traversal and missing required files", () => {
   const raw = parseJson(
     JSON.stringify({
