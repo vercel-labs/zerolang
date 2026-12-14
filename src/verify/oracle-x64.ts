@@ -193,7 +193,6 @@ function oneByteMap(): (Form | null)[] {
   }
   map[0x80] = form("group1", "rm,imm", 0, 1);
   map[0x81] = form("group1", "rm,imm", 1, -1);
-  map[0x82] = form("group1", "rm,imm", 0, 1);
   map[0x83] = form("group1", "rm,imm", 1, 1);
   map[0x84] = form("test", "rm,reg", 0, 0);
   map[0x85] = form("test", "rm,reg", 1, 0);
@@ -230,6 +229,49 @@ function oneByteMap(): (Form | null)[] {
 }
 
 const ONE_BYTE: (Form | null)[] = oneByteMap();
+
+/**
+ * One-byte opcodes that 64-bit mode does not encode as instructions: push and pop of a
+ * segment register (06, 07, 0e, 16, 17, 1e, 1f), the decimal adjusts (27, 2f, 37, 3f),
+ * pusha and popa (60, 61), bound (62), the byte form of group 1 (82), far call (9a),
+ * les and lds (c4, c5), aam, aad, and salc (d4, d5, d6), and far jump (ea). In 64-bit
+ * mode 62, c4, and c5 begin a prefix, which this decoder does not take either. A byte
+ * the CPU traps on must fail to decode, or a leaf could carry a deliberate trap and
+ * still get a verified verdict.
+ */
+function notInLongMode(): Map<number, string> {
+  const out = new Map<number, string>();
+  const entries: { op: number; name: string }[] = [
+    { op: 0x06, name: "push es" },
+    { op: 0x07, name: "pop es" },
+    { op: 0x0e, name: "push cs" },
+    { op: 0x16, name: "push ss" },
+    { op: 0x17, name: "pop ss" },
+    { op: 0x1e, name: "push ds" },
+    { op: 0x1f, name: "pop ds" },
+    { op: 0x27, name: "daa" },
+    { op: 0x2f, name: "das" },
+    { op: 0x37, name: "aaa" },
+    { op: 0x3f, name: "aas" },
+    { op: 0x60, name: "pusha" },
+    { op: 0x61, name: "popa" },
+    { op: 0x62, name: "bound" },
+    { op: 0x82, name: "the byte form of group 1" },
+    { op: 0x9a, name: "far call" },
+    { op: 0xc4, name: "les" },
+    { op: 0xc5, name: "lds" },
+    { op: 0xd4, name: "aam" },
+    { op: 0xd5, name: "aad" },
+    { op: 0xd6, name: "salc" },
+    { op: 0xea, name: "far jump" },
+  ];
+  for (const entry of entries) {
+    out.set(entry.op, entry.name);
+  }
+  return out;
+}
+
+const NOT_IN_LONG_MODE: Map<number, string> = notInLongMode();
 
 /** The group-1 arithmetic mnemonics, by the ModRM /reg field. */
 const GROUP1_NAMES: readonly string[] = ["add", "or", "", "", "and", "sub", "xor", "cmp"];
@@ -446,6 +488,12 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
 
   if (op === 0x0f) {
     return decodeTwoByteForm(cur, offset, rex);
+  }
+
+  const legacy = NOT_IN_LONG_MODE.get(op);
+  if (legacy !== undefined) {
+    const hex = op < 16 ? "0" + op.toString(16) : op.toString(16);
+    return fail(cur, offset, "opcode 0x" + hex + " (" + legacy + ") is not an encoding in 64-bit mode");
   }
 
   const slot = ONE_BYTE[op];

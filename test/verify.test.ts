@@ -113,6 +113,16 @@ test("REX prefixes whose bits change the instruction verify", () => {
   }
 });
 
+test("the group-1 forms 64-bit mode encodes verify", () => {
+  // add al,0x05; ret; add eax,0x11223344; ret; and eax,0x7f; ret; sub rax,0x7f; ret
+  for (const hex of ["80 c0 05 c3", "81 c0 44 33 22 11 c3", "83 e0 7f c3", "48 83 e8 7f c3"]) {
+    const { status, report } = verify(hex);
+
+    assert.equal(status, 0, hex + ": " + report.message);
+    assert.equal(report.ok, true);
+  }
+});
+
 test("instruction-framed hex with comments verifies, and comments are ignored", () => {
   const framed = "0000: 31 c0          ; xor eax, eax\n0002: c3              ; ret";
   const { status, report } = verify(framed);
@@ -239,6 +249,51 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
     offset: 13,
   },
 ];
+
+/**
+ * One-byte opcodes that 64-bit mode does not encode as instructions: push and pop of a
+ * segment register, the decimal adjusts, pusha and popa, BOUND, the byte form of group
+ * 1, far call, LES and LDS, AAM, AAD, SALC, and far jump. Each entry is the 32-bit-era
+ * instruction with its operands followed by ret, so a leaf is refused for what the
+ * opcode is rather than for a missing operand.
+ */
+const NOT_IN_LONG_MODE: { name: string; bytes: number[] }[] = [
+  { name: "push es", bytes: [0x06, 0xc3] },
+  { name: "pop es", bytes: [0x07, 0xc3] },
+  { name: "push cs", bytes: [0x0e, 0xc3] },
+  { name: "push ss", bytes: [0x16, 0xc3] },
+  { name: "pop ss", bytes: [0x17, 0xc3] },
+  { name: "push ds", bytes: [0x1e, 0xc3] },
+  { name: "pop ds", bytes: [0x1f, 0xc3] },
+  { name: "daa", bytes: [0x27, 0xc3] },
+  { name: "das", bytes: [0x2f, 0xc3] },
+  { name: "aaa", bytes: [0x37, 0xc3] },
+  { name: "aas", bytes: [0x3f, 0xc3] },
+  { name: "pusha", bytes: [0x60, 0xc3] },
+  { name: "popa", bytes: [0x61, 0xc3] },
+  { name: "bound eax,[rax]", bytes: [0x62, 0xc0, 0x00, 0xc3] },
+  { name: "the group-1 byte form", bytes: [0x82, 0xc0, 0x05, 0xc3] },
+  { name: "far call", bytes: [0x9a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc3] },
+  { name: "les eax,[rax]", bytes: [0xc4, 0xc0, 0x00, 0xc3] },
+  { name: "lds eax,[rax]", bytes: [0xc5, 0xc0, 0x00, 0xc3] },
+  { name: "aam", bytes: [0xd4, 0x0a, 0xc3] },
+  { name: "aad", bytes: [0xd5, 0x0a, 0xc3] },
+  { name: "salc", bytes: [0xd6, 0xc3] },
+  { name: "far jump", bytes: [0xea, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc3] },
+];
+
+function hexOfBytes(bytes: readonly number[]): string {
+  return bytes.map((byte) => byte.toString(16).padStart(2, "0")).join(" ");
+}
+
+for (const fixture of NOT_IN_LONG_MODE) {
+  NEGATIVE.push({
+    name: fixture.name + " in 64-bit mode",
+    hex: hexOfBytes(fixture.bytes),
+    code: "opcode-not-allowed",
+    offset: 0,
+  });
+}
 
 for (const fixture of NEGATIVE) {
   test(`rejects ${fixture.name}`, () => {
@@ -380,6 +435,18 @@ test("the second decoder reports boundaries, mnemonics, and operands", () => {
       ],
     );
     assert.equal(decoded.insns[1]?.operands, "byte ptr [rdi+rdx*1],0xa");
+  }
+});
+
+test("the second decoder refuses every opcode 64-bit mode does not encode", () => {
+  for (const fixture of NOT_IN_LONG_MODE) {
+    const decoded = decodeWithOracle(fixture.bytes);
+
+    assert.equal(decoded.ok, false, fixture.name + " decoded");
+    if (decoded.ok === false) {
+      assert.equal(decoded.offset, 0, fixture.name);
+      assert.match(decoded.message, /not an encoding in 64-bit mode/, fixture.name);
+    }
   }
 });
 

@@ -591,7 +591,7 @@ function decodeShift(cur: Cursor, offset: number, pfx: PrefixState, op: number):
 }
 
 function decodeGroup1(cur: Cursor, offset: number, pfx: PrefixState, op: number): DecodedInsn | DecodeFailure {
-  const byteOp = op === 0x80 || op === 0x82;
+  const byteOp = op === 0x80;
   const width: RegisterWidth = byteOp ? 8 : operandWidth(pfx);
   const op0r = readModRM(cur, pfx, widthBytes(width), "readwrite");
   if (op0r.ok === false) return op0r;
@@ -617,7 +617,7 @@ function decodeGroup1(cur: Cursor, offset: number, pfx: PrefixState, op: number)
     op0.mem.kind = "read";
   }
 
-  const immWidth = op === 0x80 || op === 0x82 || op === 0x83 ? 1 : width === 16 ? 2 : 4;
+  const immWidth = op === 0x80 || op === 0x83 ? 1 : width === 16 ? 2 : 4;
   const imm = readImm(cur, immWidth, true);
   if (typeof imm !== "number") return imm;
 
@@ -753,6 +753,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
   if (op === 0xc5) return refuse(cur, offset, "c5");
   if (op === 0xc4) return refuse(cur, offset, "c4");
   if (op === 0x62) return refuse(cur, offset, "62");
+  if (op === 0x82) return refuse(cur, offset, "82");
   if (op === 0xf4) return refuse(cur, offset, "f4");
   if (op === 0xcd) return refuse(cur, offset, "cd");
 
@@ -876,7 +877,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     });
   }
 
-  if (op === 0x80 || op === 0x81 || op === 0x82 || op === 0x83) {
+  if (op === 0x80 || op === 0x81 || op === 0x83) {
     return decodeGroup1(cur, offset, pfx, op);
   }
 
@@ -1182,7 +1183,6 @@ function shapeOf(bytes: readonly number[], opcodeAt: number): InsnShape {
   if (op >= 0x70 && op <= 0x7f) return SHAPE_NONE;
   if (op === 0x80) return shape(true, false, false, false, false, true, false);
   if (op === 0x81) return shape(true, false, false, true, false, false, false);
-  if (op === 0x82) return shape(true, false, false, false, false, true, false);
   if (op === 0x83) return shape(true, false, false, true, false, false, false);
   if (op === 0x84) return shape(true, true, false, false, true, true, false);
   if (op === 0x85) return shape(true, true, false, true, false, false, false);
