@@ -282,6 +282,11 @@ export function checkReceipt(sealed: SealedReceipt, artifacts: Artifacts, key: s
       });
       continue;
     }
+    // An out-of-range used_length is already recorded by rangeProblems above; never
+    // size work from it, or a forged receipt turns this loop into unbounded allocation.
+    if (range.used_length < 0 || range.used_length > range.capacity) {
+      continue;
+    }
     const used: number[] = [];
     for (let i = range.file_offset; i < range.file_offset + range.used_length; i++) {
       used.push(artifacts.app[i] as number);

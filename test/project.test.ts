@@ -255,6 +255,19 @@ test("receipt re-derives range digests from the image", () => {
   assert.equal(report.field, "ranges");
 });
 
+test("receipt refuses an oversized used_length without allocating from it", () => {
+  const dir = createProject();
+  const current = String(json(runZerolang(["revisions", "--project", dir])).current);
+  const path = join(dir, "revisions", current.slice("sha256:".length), "receipt.json");
+  const stored = JSON.parse(readFileSync(path, "utf8")) as SealedReceipt;
+  (stored.receipt.ranges[0] as { used_length: number }).used_length = 9007199254740991;
+  writeFileSync(path, JSON.stringify(stored, null, 2) + "\n");
+
+  const checked = runZerolang(["receipt", "--project", dir]);
+  assert.equal(checked.status, 1, checked.stdout);
+  assert.equal(json(checked).field, "used_length");
+});
+
 test("receipt refuses a sealed range that hides image bytes in its slack", () => {
   const dir = createProject();
   const current = String(json(runZerolang(["revisions", "--project", dir])).current);
