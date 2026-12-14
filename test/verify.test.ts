@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { runCli } from "./harness.ts";
 import { compareWithOracle } from "../src/verify/cross-check.ts";
-import { decodeLeaf } from "../src/verify/decode-x64.ts";
+import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 
 type VerifyReport = {
@@ -29,6 +29,10 @@ type VerifyReport = {
 function verify(hex: string): { status: number; report: VerifyReport } {
   const result = runCli(["verify-leaf", "--hex", hex]);
   return { status: result.status, report: JSON.parse(result.stdout) as VerifyReport };
+}
+
+function hexBytesOf(hex: string): number[] {
+  return hex.trim().split(/\s+/).map((piece) => Number.parseInt(piece, 16));
 }
 
 // Hand-authored leaf bytes. Nothing here is produced by an assembler.
@@ -101,6 +105,47 @@ test("a 64-bit immediate leaf verifies", () => {
   assert.equal(report.facts?.instructions, 2);
 });
 
+test("a 64-bit move states an immediate only when it is exact", () => {
+  const cases: { hex: string; immediate: number | null; u32: number | null }[] = [
+    { hex: "48 b8 2a 00 00 00 00 00 00 00", immediate: 42, u32: 42 },
+    { hex: "48 b8 ff ff ff ff ff ff ff ff", immediate: -1, u32: null },
+    { hex: "48 b8 ff ff ff ff 00 00 00 00", immediate: 4294967295, u32: 4294967295 },
+    { hex: "48 b8 00 00 00 00 01 00 00 00", immediate: 4294967296, u32: null },
+    { hex: "48 b8 33 6d 43 95 ff ff ff ff", immediate: -1790743245, u32: null },
+    // A value a double cannot hold: the decoder states nothing rather than a rounded
+    // number, which would be a wrong fact about a register.
+    { hex: "48 b8 01 00 00 00 00 00 20 00", immediate: null, u32: null },
+  ];
+  for (const entry of cases) {
+    const decoded = decodeLeaf(hexBytesOf(entry.hex));
+    if (decoded.ok === false) {
+      assert.fail(`expected the decoder to accept ${entry.hex}: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.immediate, entry.immediate, entry.hex);
+    assert.equal(insn.immediateU32, entry.u32, entry.hex);
+  }
+});
+
+test("a test of the accumulator keeps the width it reads", () => {
+  const shapes: { hex: string; dstReg: string; opWidth: number; immediate: number }[] = [
+    { hex: "a8 80", dstReg: "al", opWidth: 8, immediate: -128 },
+    { hex: "a9 01 00 00 00", dstReg: "eax", opWidth: 32, immediate: 1 },
+    { hex: "48 a9 01 00 00 00", dstReg: "rax", opWidth: 64, immediate: 1 },
+    { hex: "66 a9 01 00", dstReg: "ax", opWidth: 16, immediate: 1 },
+  ];
+  for (const shape of shapes) {
+    const decoded = decodeLeaf(hexBytesOf(shape.hex));
+    if (decoded.ok === false) {
+      assert.fail(`expected the decoder to accept ${shape.hex}: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.dstReg, shape.dstReg, shape.hex);
+    assert.equal(insn.opWidth, shape.opWidth, shape.hex);
+    assert.equal(insn.immediate, shape.immediate, shape.hex);
+  }
+});
+
 test("instruction-framed hex with comments verifies, and comments are ignored", () => {
   const framed = "0000: 31 c0          ; xor eax, eax\n0002: c3              ; ret";
   const { status, report } = verify(framed);
@@ -140,6 +185,7 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a guard the path jumps past", hex: "eb 06 48 83 fe 08 73 07 31 c0 c3 0f b6 47 07 c3", code: "unreachable-instruction", offset: 2 },
   { name: "a counter reset inside the loop", hex: "31 c0 48 85 f6 74 13 31 d2 48 39 f2 73 0b 0f b6 0c 17 48 ff c2 31 d2 eb f0 c3 c3", code: "non-monotone-back-edge", offset: 14 },
   { name: "a 16-bit ret", hex: "66 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "the 82 group-1 alias", hex: "82 c0 01 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "a loop branching on the input length instead of its counter", hex: "31 c0 48 ff c0 48 83 fe 08 72 f7 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a decreasing counter that wraps past zero", hex: "31 c9 48 ff c9 48 83 f9 08 77 f7 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a step that never meets its exit equality", hex: "31 c9 48 83 c1 03 48 83 f9 08 75 f6 c3", code: "non-monotone-back-edge", offset: 2 },

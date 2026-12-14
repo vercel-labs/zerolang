@@ -121,6 +121,7 @@ export const REFUSED_OPCODES: readonly { bytesHex: string; name: string; reason:
   { bytesHex: "f2", name: "repne", reason: "the repne prefix is not allowed" },
   { bytesHex: "f3", name: "rep", reason: "the rep prefix is not allowed" },
   { bytesHex: "67", name: "address-size", reason: "address-size overrides are not allowed" },
+  { bytesHex: "82", name: "group-1-82", reason: "opcode 82 is an alias of the 80 encoding that is not valid in 64-bit mode" },
 ];
 
 /** Instruction classes the profile can name in a verdict. */

@@ -1,0 +1,285 @@
+/**
+ * Tests for the third-decoder cross-check: the harness must catch a difference in
+ * every field it claims to compare, and it must find none in encodings both decoders
+ * read the same way.
+ *
+ * The outside decoder is Zydis, built from `native/xoracle`. When the Zydis
+ * development library is not installed these tests skip with the install command
+ * rather than failing, because the verifier itself does not depend on Zydis.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { checkCases } from "../scripts/third-decoder/check.ts";
+import { compareAgainstOutside, outsideRejected } from "../scripts/third-decoder/compare.ts";
+import { MAX_INSN_BYTES, makeRng, mixedCase, randomCase, structuredCase } from "../scripts/third-decoder/generate.ts";
+import { oracleBinary, type OracleInsn } from "../scripts/third-decoder/oracle.ts";
+import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
+
+const binary = oracleBinary();
+const unavailable = binary.ok === false ? `the outside decoder is not installed: ${binary.message}` : false;
+
+function hexBytes(hex: string): number[] {
+  return hex.trim().split(/\s+/).map((piece) => Number.parseInt(piece, 16));
+}
+
+function decode(hex: string): DecodedInsn[] {
+  const decoded = decodeLeaf(hexBytes(hex));
+  if (decoded.ok === false) {
+    assert.fail(`expected the decoder to accept ${hex}: ${decoded.message}`);
+  }
+  return decoded.insns;
+}
+
+function outside(offset: number, length: number, mnemonic: string, operands: OracleInsn["operands"]): OracleInsn[] {
+  return [{ offset, length, mnemonic, operands }];
+}
+
+// Hand-authored encodings: the profile's forms, its edge encodings, and encodings it
+// refuses. Nothing here is produced by an assembler.
+const FIXTURES: readonly string[] = [
+  "31 c0 c3",
+  "53 48 89 d8 5b c3",
+  "48 b8 2a 00 00 00 00 00 00 00 c3",
+  "88 e0",
+  "88 c4",
+  "40 88 e0",
+  "40 88 c4",
+  "41 88 c0",
+  "0f b6 c4",
+  "40 0f b6 c4",
+  "48 0f b6 c0",
+  "66 0f b6 c0",
+  "48 63 c0",
+  "8b 04 24",
+  "8b 04 e4",
+  "8b 04 25 00 00 00 00",
+  "8b 44 24 08",
+  "8b 05 00 00 00 00",
+  "8b 04 cc",
+  "4a 8b 04 cc",
+  "4d 8b 04 24",
+  "8d 44 24 08",
+  "66 8d 44 24 08",
+  "80 c0 01",
+  "80 f8 01",
+  "81 c0 ff ff ff ff",
+  "83 c0 ff",
+  "f6 c0 01",
+  "f6 c8 01",
+  "a8 80",
+  "a9 01 00 00 00",
+  "48 a9 01 00 00 00",
+  "b0 ff",
+  "b8 ff ff ff ff",
+  "48 b8 ff ff ff ff ff ff ff ff",
+  "48 b8 33 6d 43 95 ff ff ff ff",
+  "48 c7 c0 ff ff ff ff",
+  "d1 e0",
+  "d3 e0",
+  "c1 e0 1f",
+  "d0 f8",
+  "fe c0",
+  "ff c0",
+  "48 ff c0",
+  "f6 d0",
+  "f7 d8",
+  "84 c0",
+  "85 c0",
+  "48 85 c0",
+  "39 c8",
+  "3b c1",
+  "74 fe",
+  "0f 84 00 00 00 00",
+  "eb 00",
+  "e9 00 00 00 00",
+  "c3",
+  "53",
+  "41 54",
+  "90",
+  "48 90",
+  "44 90",
+  "69 c0 e8 03 00 00",
+  "6b c0 ff",
+  "0f af c1",
+  "0f 4f c1",
+  "0f 94 c2",
+  "0f 1f 00",
+  "82 c0 01",
+  "66 90",
+  "41 90",
+  "c5 f8 77",
+  "c4 e2 79 18 00",
+  "62 f1 7c 48 28 c0",
+  "0f 05 c3",
+  "cc",
+  "f0 01 00",
+  "67 8b 00",
+  "0f 0b",
+  "d6",
+  "c2 08 00",
+];
+
+test("the outside decoder agrees with our decoder on hand-authored encodings", { skip: unavailable }, () => {
+  const result = checkCases(FIXTURES.map(hexBytes));
+  if (result.ok === false) {
+    assert.fail(result.message);
+  }
+  assert.deepEqual(
+    result.batch.disagreements.map((disagreement) => disagreement.message),
+    [],
+  );
+  // The fixtures cover accepted and refused encodings; most are accepted, so the
+  // comparison above cannot pass by comparing nothing.
+  assert.equal(result.batch.accepted > 60, true, `${result.batch.accepted} fixtures were accepted`);
+});
+
+test("a short fuzz run finds no disagreement", { skip: unavailable }, () => {
+  const rng = makeRng(4);
+  const cases: number[][] = [];
+  for (let i = 0; i < 5000; i++) {
+    cases.push(mixedCase(rng));
+  }
+  const result = checkCases(cases);
+  if (result.ok === false) {
+    assert.fail(result.message);
+  }
+  assert.deepEqual(result.batch.disagreements.slice(0, 5).map((entry) => entry.message), []);
+  assert.equal(result.batch.accepted > 500, true, `${result.batch.accepted} cases were accepted`);
+});
+
+test("the generators are reproducible and stay inside one instruction", () => {
+  const first = makeRng(11);
+  const second = makeRng(11);
+  for (let i = 0; i < 200; i++) {
+    assert.deepEqual(structuredCase(first), structuredCase(second));
+    assert.deepEqual(randomCase(first), randomCase(second));
+  }
+  const rng = makeRng(12);
+  for (let i = 0; i < 2000; i++) {
+    const bytes = mixedCase(rng);
+    assert.equal(bytes.length > 0 && bytes.length <= MAX_INSN_BYTES, true, `case of ${bytes.length} bytes`);
+    for (const byte of bytes) {
+      assert.equal(Number.isInteger(byte) && byte >= 0 && byte <= 255, true, `byte ${byte}`);
+    }
+  }
+});
+
+test("a different instruction length is reported", { skip: unavailable }, () => {
+  const bytes = hexBytes("31 c0");
+  const disagreements = compareAgainstOutside(bytes, decode("31 c0"), outside(0, 1, "xor", [
+    { kind: "register", name: "eax", bits: 32, highByte: false },
+    { kind: "register", name: "eax", bits: 32, highByte: false },
+  ]));
+  assert.equal(disagreements[0]?.field, "length");
+});
+
+test("a different opcode class is reported", { skip: unavailable }, () => {
+  const bytes = hexBytes("31 c0");
+  const disagreements = compareAgainstOutside(bytes, decode("31 c0"), outside(0, 2, "cmp", [
+    { kind: "register", name: "eax", bits: 32, highByte: false },
+    { kind: "register", name: "eax", bits: 32, highByte: false },
+  ]));
+  assert.equal(disagreements[0]?.field, "opcode");
+});
+
+test("a different register is reported, including a byte half", { skip: unavailable }, () => {
+  const bytes = hexBytes("40 88 e0");
+  const mine = decode("40 88 e0");
+  const wrongHalf = compareAgainstOutside(bytes, mine, outside(0, 3, "mov", [
+    { kind: "register", name: "al", bits: 8, highByte: false },
+    { kind: "register", name: "ah", bits: 8, highByte: true },
+  ]));
+  assert.equal(wrongHalf[0]?.field, "operand");
+  assert.match(wrongHalf[0]?.message ?? "", /ah/);
+
+  const wrongWidth = compareAgainstOutside(bytes, mine, outside(0, 3, "mov", [
+    { kind: "register", name: "al", bits: 16, highByte: false },
+    { kind: "register", name: "spl", bits: 16, highByte: false },
+  ]));
+  assert.equal(wrongWidth[0]?.field, "operand");
+});
+
+test("a different memory operand is reported", { skip: unavailable }, () => {
+  const bytes = hexBytes("8b 44 24 08");
+  const mine = decode("8b 44 24 08");
+  const wrongDisp = compareAgainstOutside(bytes, mine, outside(0, 4, "mov", [
+    { kind: "register", name: "eax", bits: 32, highByte: false },
+    { kind: "memory", base: "rsp", index: null, scale: 0, disp: 16, bits: 32 },
+  ]));
+  assert.equal(wrongDisp[0]?.field, "operand");
+  assert.match(wrongDisp[0]?.message ?? "", /displacement/);
+
+  const wrongBase = compareAgainstOutside(bytes, mine, outside(0, 4, "mov", [
+    { kind: "register", name: "eax", bits: 32, highByte: false },
+    { kind: "memory", base: "rbp", index: null, scale: 0, disp: 8, bits: 32 },
+  ]));
+  assert.equal(wrongBase[0]?.field, "operand");
+  assert.match(wrongBase[0]?.message ?? "", /base/);
+
+  const wrongWidth = compareAgainstOutside(bytes, mine, outside(0, 4, "mov", [
+    { kind: "register", name: "eax", bits: 32, highByte: false },
+    { kind: "memory", base: "rsp", index: null, scale: 0, disp: 8, bits: 64 },
+  ]));
+  assert.equal(wrongWidth[0]?.field, "operand");
+});
+
+test("a different immediate is reported", { skip: unavailable }, () => {
+  const bytes = hexBytes("b0 ff");
+  const mine = decode("b0 ff");
+  const wrong = compareAgainstOutside(bytes, mine, outside(0, 2, "mov", [
+    { kind: "register", name: "al", bits: 8, highByte: false },
+    { kind: "immediate", signed: 127, unsigned: 127n },
+  ]));
+  assert.equal(wrong[0]?.field, "operand");
+  assert.match(wrong[0]?.message ?? "", /immediate/);
+
+  const same = compareAgainstOutside(bytes, mine, outside(0, 2, "mov", [
+    { kind: "register", name: "al", bits: 8, highByte: false },
+    { kind: "immediate", signed: -1, unsigned: 0xffffffffffffffffn },
+  ]));
+  assert.deepEqual(same, []);
+});
+
+test("a different branch target is reported", { skip: unavailable }, () => {
+  const bytes = hexBytes("74 fe");
+  const mine = decode("74 fe");
+  assert.deepEqual(
+    compareAgainstOutside(bytes, mine, outside(0, 2, "jz", [{ kind: "immediate", signed: -2, unsigned: 0n }])),
+    [],
+  );
+  const wrong = compareAgainstOutside(bytes, mine, outside(0, 2, "jz", [{ kind: "immediate", signed: -4, unsigned: 0n }]));
+  assert.equal(wrong[0]?.field, "target");
+});
+
+test("a different instruction count is reported", { skip: unavailable }, () => {
+  const bytes = hexBytes("31 c0 c3");
+  const disagreements = compareAgainstOutside(bytes, decode("31 c0 c3"), outside(0, 2, "xor", [
+    { kind: "register", name: "eax", bits: 32, highByte: false },
+    { kind: "register", name: "eax", bits: 32, highByte: false },
+  ]));
+  assert.equal(disagreements[0]?.field, "instruction-count");
+});
+
+test("bytes the outside decoder rejects are reported", { skip: unavailable }, () => {
+  const bytes = hexBytes("31 c0");
+  const disagreement = outsideRejected(bytes, decode("31 c0"));
+  assert.equal(disagreement.field, "outside-rejects");
+  assert.match(disagreement.message, /the outside decoder rejects the bytes/);
+});
+
+test("the accumulator width and a wide immediate are compared as stated", { skip: unavailable }, () => {
+  // `test al, 1`, `test eax, 1`, `test rax, 1` and a `mov` whose immediate does not
+  // fit in a double: our decoder states the first three at 8, 32 and 64 bits and
+  // declines to state the fourth, and the outside decoder agrees.
+  const result = checkCases([
+    hexBytes("a8 01"),
+    hexBytes("a9 01 00 00 00"),
+    hexBytes("48 a9 01 00 00 00"),
+    hexBytes("48 b8 33 6d 43 95 ff ff ff ff"),
+  ]);
+  if (result.ok === false) {
+    assert.fail(result.message);
+  }
+  assert.deepEqual(result.batch.disagreements.map((entry) => entry.message), []);
+});
