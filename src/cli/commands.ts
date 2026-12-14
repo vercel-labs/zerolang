@@ -223,16 +223,66 @@ function buildReceipt(project: Project, parent: string | null, publicResults: Ca
   };
 }
 
+type RangeProblem = { ok: false; code: string; message: string; offset: number | null; violatedInvariant: string | null };
+
+/** The editable project spec must agree with the authenticated receipt ranges, field for field. */
+function rangeSpecProblem(project: Project, sealed: SealedReceipt): string | null {
+  const spec = project.file.ranges;
+  const recorded = sealed.receipt.ranges;
+  if (spec.length !== recorded.length) {
+    return `project spec lists ${spec.length} ranges, the authenticated receipt lists ${recorded.length}`;
+  }
+  for (let i = 0; i < spec.length; i++) {
+    const wanted = spec[i] as RangeSpec;
+    const actual = recorded[i] as RangeRecord;
+    if (
+      wanted.range_id !== actual.range_id ||
+      wanted.file_offset !== actual.file_offset ||
+      wanted.capacity !== actual.capacity ||
+      wanted.used_length !== actual.used_length ||
+      wanted.allowed_edges.length !== actual.allowed_edges.length
+    ) {
+      return `range ${wanted.range_id} in the project spec does not match the authenticated receipt`;
+    }
+    for (let j = 0; j < wanted.allowed_edges.length; j++) {
+      if (wanted.allowed_edges[j] !== actual.allowed_edges[j]) {
+        return `range ${wanted.range_id} in the project spec does not match the authenticated receipt`;
+      }
+    }
+  }
+  return null;
+}
+
 /** Verifies every range of an image as a leaf, and reports the first refusal. */
-function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[]): VerifyResult | null {
+function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[]): RangeProblem | null {
   for (const range of ranges) {
+    // Slack is trap padding by contract, so bytes past the used length that are not
+    // 0xCC are image bytes no verification has seen, whatever used_length claims.
+    const slackEnd = range.file_offset + range.capacity;
+    for (let i = range.file_offset + range.used_length; i < slackEnd && i < app.length; i++) {
+      if (app[i] !== 0xcc) {
+        return {
+          ok: false,
+          code: "envelope-mismatch",
+          message: `range ${range.range_id} holds a non-padding byte at offset ${i - range.file_offset}, inside its slack`,
+          offset: i - range.file_offset,
+          violatedInvariant: "envelope",
+        };
+      }
+    }
     if (range.used_length === 0) {
       continue;
     }
     const used = usedBytes(app, range);
     const result = verifyLeaf(used);
     if (result.ok === false) {
-      return result;
+      return {
+        ok: false,
+        code: result.code,
+        message: result.message,
+        offset: result.offset,
+        violatedInvariant: result.violatedInvariant,
+      };
     }
   }
   return null;
@@ -587,6 +637,10 @@ function editCommand(args: Args): number {
   if (authenticated.ok === false) {
     return refuse("receipt-untrusted", authenticated.message);
   }
+  const specProblem = rangeSpecProblem(project, accepted.sealed);
+  if (specProblem !== null) {
+    return refuse("envelope-mismatch", specProblem);
+  }
 
   const expected = hexBytes(expectedHex);
   const replacement = hexBytes(newHex);
@@ -657,10 +711,14 @@ function testCommand(args: Args): number {
   }
   const current = currentDigest(project.dir);
   let recorded = 0;
+  let currentSealed: SealedReceipt | null = null;
+  let currentApp: number[] = [];
   if (current !== null) {
     const revision = loadRevision(project.dir, current);
     if (revision.ok) {
       recorded = revision.sealed.receipt.results.public.length;
+      currentSealed = revision.sealed;
+      currentApp = revision.app;
     }
   }
   const wanted = flagValue(args, "range");
@@ -680,6 +738,20 @@ function testCommand(args: Args): number {
   const suite = suiteState(project.tests);
   if (suite.kind === "invalid") {
     return refuse("suite-invalid", suite.message);
+  }
+  if (currentSealed !== null) {
+    const checked = checkReceipt(
+      currentSealed,
+      { app: currentApp, intent: project.intent, tests: project.tests },
+      project.key,
+    );
+    if (checked.ok === false) {
+      return refuse("receipt-untrusted", checked.message);
+    }
+    const specProblem = rangeSpecProblem(project, currentSealed);
+    if (specProblem !== null) {
+      return refuse("envelope-mismatch", specProblem);
+    }
   }
   if (suite.kind === "empty") {
     emit(JSON.stringify({
@@ -744,6 +816,12 @@ function receiptCommand(args: Args): number {
   const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, project.key);
   if (checked.ok === false) {
     emit(JSON.stringify({ ok: false, code: checked.code, message: checked.message, field: checked.field, problems: checked.problems }, null, 2));
+    return EXIT_REJECTED;
+  }
+  const specProblem = rangeSpecProblem(project, revision.sealed);
+  if (specProblem !== null) {
+    const problem = { code: "envelope-mismatch", message: specProblem, field: "ranges" };
+    emit(JSON.stringify({ ok: false, code: problem.code, message: problem.message, field: problem.field, problems: [problem] }, null, 2));
     return EXIT_REJECTED;
   }
   emit(JSON.stringify({

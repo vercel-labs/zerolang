@@ -262,6 +262,43 @@ export function checkReceipt(sealed: SealedReceipt, artifacts: Artifacts, key: s
     });
   }
 
+  // The recorded range digests and lengths are re-derived from the image, never
+  // trusted as written: a digest over different bytes, or image bytes hiding in a
+  // range's slack past its claimed used length, means the receipt does not describe
+  // this app. These run after the seal checks so a forged seal still reports first.
+  for (const range of receipt.ranges) {
+    if (range.file_offset < 0 || range.file_offset + range.capacity > artifacts.app.length) {
+      problems.push({
+        code: "capacity-overflow",
+        message: `range ${range.range_id} ends at ${range.file_offset + range.capacity}, past the ${artifacts.app.length}-byte image`,
+        field: "ranges",
+      });
+      continue;
+    }
+    const used: number[] = [];
+    for (let i = range.file_offset; i < range.file_offset + range.used_length; i++) {
+      used.push(artifacts.app[i] as number);
+    }
+    const actualRangeDigest = digestBytes(used);
+    if (actualRangeDigest !== range.digest) {
+      problems.push({
+        code: "envelope-mismatch",
+        message: `range ${range.range_id} digest is ${actualRangeDigest}, receipt says ${range.digest}`,
+        field: "ranges",
+      });
+    }
+    for (let i = range.file_offset + range.used_length; i < range.file_offset + range.capacity; i++) {
+      if (artifacts.app[i] !== 0xcc) {
+        problems.push({
+          code: "envelope-mismatch",
+          message: `range ${range.range_id} holds a non-padding byte at offset ${i - range.file_offset}, inside its slack`,
+          field: "ranges",
+        });
+        break;
+      }
+    }
+  }
+
   if (problems.length > 0) {
     const first = problems[0] as ReceiptProblem;
     return { ok: false, code: first.code, message: first.message, field: first.field, problems };
