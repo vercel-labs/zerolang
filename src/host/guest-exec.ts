@@ -120,7 +120,10 @@ const MODULE_URL: string = import.meta.url;
 
 /** The directory this module was built from, which is the repository root in a checkout. */
 function buildRoot(): string {
-  const path: string = MODULE_URL.startsWith("file://") ? MODULE_URL.slice("file://".length) : MODULE_URL;
+  let path: string = MODULE_URL.startsWith("file://") ? MODULE_URL.slice("file://".length) : MODULE_URL;
+  if (path.length >= 3 && path[0] === "/" && path[2] === ":") {
+    path = path.slice(1);
+  }
   return dirname(dirname(dirname(path)));
 }
 
@@ -166,20 +169,52 @@ export function guestBinaryExists(): boolean {
  * that overlaps it. A rename is atomic: a run opens either the whole old helper or the whole
  * new one.
  */
+/** Converts a Windows drive path (`C:\a\b`) to its WSL mount path (`/mnt/c/a/b`). */
+export function toWslPath(winPath: string): string {
+  const normalized: string = winPath.replace(/\\/g, "/");
+  if (normalized.length >= 2 && normalized[1] === ":") {
+    return "/mnt/" + (normalized[0] as string).toLowerCase() + normalized.slice(2);
+  }
+  return normalized;
+}
+
+function wslEnv(): NodeJS.ProcessEnv | undefined {
+  return process.env.SYSTEMROOT !== undefined ? { SYSTEMROOT: process.env.SYSTEMROOT } : undefined;
+}
+
 export function buildGuest(): Failure {
   const root: string = buildRoot();
   const dist: string = join(root, "dist");
   mkdirSync(dist, { recursive: true });
   const target: string = join(dist, "guest-exec");
   const staged: string = join(dist, "guest-exec.build-" + String(process.pid));
-  const result = spawnSync("clang", guestBuildArgs(staged), {
-    cwd: root,
-    encoding: "utf8",
-    timeout: 120_000,
-  });
+  let result =
+    process.platform === "win32"
+      ? spawnSync("wsl.exe", ["-e", "clang", ...guestBuildArgs(toWslPath(staged))], {
+          cwd: root,
+          encoding: "utf8",
+          timeout: 120_000,
+          env: wslEnv(),
+        })
+      : spawnSync("clang", guestBuildArgs(staged), {
+          cwd: root,
+          encoding: "utf8",
+          timeout: 120_000,
+        });
+  if (process.platform === "win32" && (result.error !== undefined || result.status !== 0)) {
+    result = spawnSync("wsl.exe", ["-e", "gcc", ...guestBuildArgs(toWslPath(staged))], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 120_000,
+      env: wslEnv(),
+    });
+  }
   if (result.error !== undefined) {
     rmSync(staged, { force: true });
-    return { error: "guest-build", detail: "clang is not on PATH" };
+    return {
+      error: "guest-build",
+      detail: process.platform === "win32" ? "wsl.exe is not available" : "clang is not on PATH",
+    };
   }
   if (result.status !== 0) {
     rmSync(staged, { force: true });
@@ -277,16 +312,29 @@ export function runGuest(req: GuestRequest): RunReply {
   writeFileSync(stdinPath, req.stdin);
 
   const limits: GuestLimits = clampLimits(req.limits);
-  const args: string[] = guestArguments(req, codePath, stdinPath);
+  const isWin: boolean = process.platform === "win32";
+  const args: string[] = guestArguments(
+    req,
+    isWin ? toWslPath(codePath) : codePath,
+    isWin ? toWslPath(stdinPath) : stdinPath,
+  );
 
-  const result = spawnSync(binary, args, {
-    cwd: dir,
-    encoding: "utf8",
-    timeout: limits.timeoutMs + 10_000,
-    maxBuffer: 32 * 1024 * 1024,
-    env: {},
-  });
-  rmSync(dir, { recursive: true, force: true });
+  const result = isWin
+    ? spawnSync("wsl.exe", ["-e", toWslPath(binary), ...args], {
+        cwd: tmpdir(),
+        encoding: "utf8",
+        timeout: limits.timeoutMs + 10_000,
+        maxBuffer: 32 * 1024 * 1024,
+        env: wslEnv(),
+      })
+    : spawnSync(binary, args, {
+        cwd: dir,
+        encoding: "utf8",
+        timeout: limits.timeoutMs + 10_000,
+        maxBuffer: 32 * 1024 * 1024,
+        env: {},
+      });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 
   if (result.error !== undefined) {
     return { run: emptyRun(), error: "guest-spawn", detail: binary + " could not be run", verified: false, verification: null };
