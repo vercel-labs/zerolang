@@ -117,7 +117,7 @@ export function diffTrace(predicted: readonly PredictedStep[], actual: readonly 
 
 type PredictionFile = { steps?: PredictedStep[] };
 
-/* The only fields a prediction step commits to; anything else is not compared. */
+/* The only fields a prediction step may carry; any other field refuses the file. */
 const PREDICTION_FIELDS: readonly string[] = ["offset", ...TRACE_REGISTERS];
 
 /**
