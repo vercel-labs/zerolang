@@ -120,7 +120,10 @@ const MODULE_URL: string = import.meta.url;
 
 /** The directory this module was built from, which is the repository root in a checkout. */
 function buildRoot(): string {
-  const path: string = MODULE_URL.startsWith("file://") ? MODULE_URL.slice("file://".length) : MODULE_URL;
+  let path: string = MODULE_URL.startsWith("file://") ? MODULE_URL.slice("file://".length) : MODULE_URL;
+  if (path.length >= 3 && path[0] === "/" && path[2] === ":") {
+    path = path.slice(1);
+  }
   return dirname(dirname(dirname(path)));
 }
 
