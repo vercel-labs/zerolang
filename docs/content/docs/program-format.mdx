@@ -1,22 +1,22 @@
 ---
 title: Program format
 description: The v1 program format, from the project directory to the failure codes
-summary: A zerolang program is one static executable plus the records that describe what it must do and what was verified.
+summary: A zerolang program is one statically linked position-independent executable plus the records that describe what it must do and what was verified.
 related:
   - /docs/getting-started
   - /docs/catalog
 ---
 
-A zerolang program is one static executable plus the records that describe what it must do and what
-was verified. This page describes format v1 for `linux-x86_64`. The
-[artifact contract](https://github.com/vercel-labs/zerolang/blob/main/docs/artifact-contract.md) is
-the normative document.
+A zerolang program is one statically linked position-independent executable plus the records that
+describe what it must do and what was verified. This page describes format v1 for `linux-x86_64`.
+The [artifact contract](https://github.com/vercel-labs/zerolang/blob/main/docs/artifact-contract.md)
+is the normative document.
 
 ## Project directory
 
 ```text
 project/
-  app                the program: one static ELF64 executable
+  app                the program: one statically linked ELF64 executable
   intent.md          behavior, non-goals, resource limits, ambiguity rulings
   tests/
     public.json      literal test cases, visible to the author
@@ -29,10 +29,11 @@ byte range inside `app`.
 
 ## app
 
-`app` is a single ELF64 file. It is position-independent and static: no `PT_INTERP`, no dynamic
-imports, and no relocations at load time. Its segments are separated with write and execute
-permissions never combined: an `RX` code segment, an `R` constants segment, an `RW` scratch segment,
-and a non-executable stack.
+`app` is a single ELF64 file. It is statically linked and position-independent, with no dynamic
+linking: no `PT_INTERP`, no dynamic section, and no relocations at load time. The program cannot
+load code from outside itself. Its segments are separated with write and execute permissions never
+combined: an `RX` code segment, an `R` constants segment, an `RW` scratch segment, and a
+non-executable stack.
 
 The envelope around the authored ranges is pinned. Its bytes and digest are fixed for a profile, and
 the verifier checks the envelope digest separately from the ranges it contains. Each authored range
@@ -43,7 +44,7 @@ computation.
 
 | Property   | v1 value                                                            |
 | ---------- | ------------------------------------------------------------------- |
-| Target     | Linux `x86_64`, static PIE ELF64                                    |
+| Target     | Linux `x86_64`, ELF64, statically linked, position-independent      |
 | Input      | stdin, up to 4096 bytes, passed as a read-only buffer                |
 | Output     | One integer, printed in decimal                                     |
 | Leaf size  | At most 128 bytes of scalar or single-bounded-loop logic             |
@@ -151,7 +152,7 @@ prefixed with its byte offset inside the range, with an optional assembly commen
 0009: c3             ; ret
 ```
 
-The parse rule is strict: only the hex bytes are parsed. Everything after `;` to the end of the line
+The parse rule is strict: only the hex is parsed. Everything after `;` to the end of the line
 is discarded first. A comment never influences emitted bytes, never encodes an instruction, and never
 introduces a label, macro, directive, or fixup. The same rule applies to any other view, such as
 spaced hex pairs or a decimal byte array: bytes in, bytes out, nothing assembled in between.

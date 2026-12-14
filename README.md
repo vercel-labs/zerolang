@@ -6,9 +6,10 @@
   <a href="https://github.com/vercel-labs/zerolang/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/vercel-labs/zerolang.svg?style=for-the-badge&amp;labelColor=000000" height="28"></a>
 </p>
 
-zerolang is a development system for programs written directly as hex machine code. The executable
-is the program: there is no source language, no compiler, no assembler, and no linker. The artifact
-contract defines how a verifier checks the whole image before a change is accepted.
+zerolang is a development system for programs that are x86-64 machine code, written directly as hex
+bytes. The executable is the program: there is no source language, no compiler, no assembler, and no
+linker. The artifact contract defines how a verifier checks the whole image before a change is
+accepted.
 
 A zerolang program is one executable file named `app`, plus the records that describe what it must do
 and what was verified:
@@ -30,7 +31,9 @@ checks them like any other edit.
 
 The v1 contract fixes the shape of an image and the writes that may change it.
 
-- **Target:** Linux `x86_64`, static PIE ELF64, no dynamic imports, and a non-executable stack.
+- **Target:** Linux `x86_64`. The verifier requires a statically linked, position-independent ELF64
+  executable with no dynamic linking: no `PT_INTERP` and no dynamic section, so the program cannot
+  load code from outside itself. The stack is non-executable.
 - **Ranges:** authored code lives in named byte ranges of a pinned envelope. Each range has a fixed
   entry address and a fixed capacity, so an edit replaces bytes in place and moves nothing else in
   the program. A leaf is at most 128 bytes of scalar or single-bounded-loop logic.
@@ -42,8 +45,8 @@ The v1 contract fixes the shape of an image and the writes that may change it.
   supplied by the author. No relocation, no branch relaxation, and no growth past the range
   capacity.
 
-Hex is the source view, framed by decoded instruction: one instruction per line, its byte offset,
-and an optional comment after `;`. The verifier parses only the hex bytes and discards everything
+The byte view of a program is hex, framed by decoded instruction: one instruction per line, its byte
+offset, and an optional comment after `;`. The verifier parses only the hex and discards everything
 after `;`, so a comment never assembles into the program.
 
 ```text
@@ -123,9 +126,9 @@ same `CHECKSUMS.txt`.
 
 On Linux x64, the commands that execute a leaf in the isolated guest, such as `zero test`, need the
 helper from the same release: download `guest-exec-linux-x64`, save it as `guest-exec` next to the
-`zero` binary, and make it executable. It is a static binary, so it runs on glibc and musl hosts
-alike. The helper is x86-64 only today, which matches the v1 target of record: on arm64 Linux the
-other commands work, and the guest commands report that the helper is missing.
+`zero` binary, and make it executable. It is a statically linked binary, so it runs on glibc and
+musl hosts alike. The helper is x86-64 only today, which matches the v1 target of record: on arm64
+Linux the other commands work, and the guest commands report that the helper is missing.
 
 Each asset is built from the tagged commit by [`.github/workflows/release.yml`](.github/workflows/release.yml),
 and `CHECKSUMS.txt` lists the SHA-256 digest of every file. To build from source instead, see
