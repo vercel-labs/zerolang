@@ -231,8 +231,12 @@ function widenInt(
   newV: { lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null },
 ): RegVal {
   const lo = newV.lo < oldV.lo ? 0 : oldV.lo;
-  // `val >= L + k` weakens downward: a value that keeps falling must lose the bound.
-  const minMinusLen = minNull(oldV.minMinusLen, newV.minMinusLen);
+  // `val >= L + k` weakens downward: a value that keeps falling must lose the bound,
+  // or the relation decrements every round and never converges.
+  const minMinusLen =
+    oldV.minMinusLen === null || newV.minMinusLen === null || newV.minMinusLen < oldV.minMinusLen
+      ? null
+      : oldV.minMinusLen;
   // `val <= L + k` grows with k, so the widening keeps the larger k once and drops
   // the relation when it grows again, which is what stops a value that outpaces the
   // length from looking bounded.
@@ -275,14 +279,20 @@ export function widenState(oldState: FlowState, incoming: FlowState): FlowState 
     if (oldV.tag === "int" && newV.tag === "int") {
       regs.push(widenInt(oldV, newV));
     } else if (oldV.tag === "ptr" && newV.tag === "ptr") {
-      const offLo = newV.offLo < oldV.offLo ? 0 : oldV.offLo;
-      let offHi = newV.offHi <= oldV.offHi ? oldV.offHi : WIDEN_CAP;
-      if (offHi < offLo) {
-        offHi = newV.offHi <= WIDEN_CAP ? WIDEN_CAP : newV.offHi;
+      // Widening must over-approximate both sides: a falling offLo or an offHi past
+      // the cap loses the pointer entirely instead of clamping to a claim the
+      // incoming state does not satisfy, mirroring widenInt.
+      if (newV.offLo < oldV.offLo || (newV.offHi > oldV.offHi && newV.offHi > WIDEN_CAP)) {
+        regs.push(topVal());
+      } else {
+        const offHi = newV.offHi <= oldV.offHi ? oldV.offHi : WIDEN_CAP;
+        // `offset <= L + k` weakens upward: a growing relation drops, like widenInt.
+        const rel =
+          oldV.maxOffMinusLen === null || newV.maxOffMinusLen === null || newV.maxOffMinusLen > oldV.maxOffMinusLen
+            ? null
+            : oldV.maxOffMinusLen;
+        regs.push(ptrVal(oldV.offLo, offHi, rel));
       }
-      // `offset <= L + k` weakens upward, like every upper relation.
-      const rel = maxNull(oldV.maxOffMinusLen, newV.maxOffMinusLen);
-      regs.push(ptrVal(offLo, offHi, rel));
     } else {
       regs.push(newV);
     }

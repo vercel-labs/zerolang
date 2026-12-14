@@ -348,7 +348,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
           value = topVal();
         } else if (access.base !== null && access.index === null) {
           const base = getReg(state, access.base);
-          if (isPtr(base)) {
+          if (isPtr(base) && base.offLo + access.disp >= 0) {
             value = ptrVal(
               base.offLo + access.disp,
               base.offHi + access.disp,
@@ -370,7 +370,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
         } else if (access.base !== null && access.index !== null && access.scale === 1) {
           const base = getReg(state, access.base);
           const index = getReg(state, access.index);
-          if (isPtr(base) && isInt(index) && base.offLo === 0 && base.offHi === 0) {
+          if (isPtr(base) && isInt(index) && base.offLo === 0 && base.offHi === 0 && index.lo + access.disp >= 0) {
             value = ptrVal(
               index.lo + access.disp,
               index.hi + access.disp,

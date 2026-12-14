@@ -166,10 +166,25 @@ export function verifyStructure(
       }
     }
     // lea computes an address without dereferencing it, so it is not an access.
-    if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "lea") {
-      const problem = checkAccess(insn, state, profile);
-      if (problem !== null) {
-        return violation("illegal-memory-access", insn, "memory access", problem);
+    // Its addressing mode still follows the contract: RIP-relative and absolute
+    // forms are refused, as they are for every other instruction.
+    if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop") {
+      if (insn.opName === "lea") {
+        for (const access of insn.memAccess) {
+          if (access.ripRelative || access.base === null) {
+            return violation(
+              "illegal-memory-access",
+              insn,
+              "memory access",
+              "RIP-relative or absolute addressing is not part of the v1 leaf contract",
+            );
+          }
+        }
+      } else {
+        const problem = checkAccess(insn, state, profile);
+        if (problem !== null) {
+          return violation("illegal-memory-access", insn, "memory access", problem);
+        }
       }
     }
   }
