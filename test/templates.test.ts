@@ -419,3 +419,41 @@ test("rollback restores the range length and the criteria stored with the image"
   const receipt = runCli(["receipt", "--project", dir]);
   assert.equal(receipt.status, 0, receipt.stdout + receipt.stderr);
 });
+
+test("rollback refuses a snapshot whose criteria the project no longer holds", () => {
+  const dir = newProject();
+  const starterRevision = String(json(runCli(["revisions", "--project", dir])).current);
+  const files = writeFiles(dir, COUNT_LINES);
+  const written = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    files.leafFile,
+    "--intent-file",
+    files.intentFile,
+    "--tests-file",
+    files.testsFile,
+  ]);
+  assert.equal(written.status, 0, written.stdout + written.stderr);
+  const writtenRevision = String(json(written).revision);
+  const writtenIntent = readFileSync(join(dir, "intent.md"), "utf8");
+  const writtenTests = readFileSync(join(dir, "tests", "public.json"), "utf8");
+
+  // The starter snapshot has no copy of the criteria its receipt names, and the write
+  // replaced the working files, so the project can no longer describe that revision.
+  const snapshot = join(dir, "revisions", starterRevision.replace("sha256:", ""));
+  rmSync(join(snapshot, "intent.md"), { force: true });
+  rmSync(join(snapshot, "tests"), { recursive: true, force: true });
+
+  const rolled = runCli(["rollback", "--project", dir, "--to", starterRevision]);
+  assert.equal(rolled.status, 1);
+  assert.equal(json(rolled).code, "receipt-untrusted");
+  assert.equal(json(runCli(["revisions", "--project", dir])).current, writtenRevision, "nothing moved");
+  assert.equal(readFileSync(join(dir, "intent.md"), "utf8"), writtenIntent);
+  assert.equal(readFileSync(join(dir, "tests", "public.json"), "utf8"), writtenTests);
+  assert.equal(runCli(["receipt", "--project", dir]).status, 0);
+  assert.equal(runCli(["test", "--project", dir]).status, 0);
+});

@@ -18,7 +18,17 @@ import {
   type Receipt,
   type SealedReceipt,
 } from "../receipt/receipt.ts";
-import { commitRevision, currentDigest, listRevisions, loadRevision, openStore, rollback } from "../store/store.ts";
+import {
+  commitRevision,
+  currentDigest,
+  listRevisions,
+  loadRevision,
+  openStore,
+  rollback,
+  workingImageProblem,
+  writeWorkingImage,
+} from "../store/store.ts";
+import { openEvaluatorKey, readEvaluatorKey } from "../receipt/key.ts";
 import {
   appDigest,
   findRange,
@@ -26,11 +36,9 @@ import {
   loadProject,
   parseRanges,
   PROJECT_SCHEMA,
-  readKey,
   rangeBytes,
   testsDigest,
   usedBytes,
-  writeKey,
   type Project,
   type ProjectFile,
   type RangeSpec,
@@ -282,10 +290,17 @@ function authorReceiptPresent(dir: string): boolean {
 
 function publish(
   project: Project,
+  key: string,
   app: readonly number[],
   rangeId: string | null,
   expectedBase: string | null,
 ): { ok: true; digest: string; cases: CaseResult[] } | { ok: false; code: string; message: string } {
+  // A project is untrusted input, so the working image is written only through a real
+  // `app` entry inside it.
+  const unsafe = workingImageProblem(project.dir);
+  if (unsafe !== null) {
+    return { ok: false, code: unsafe.code, message: unsafe.message };
+  }
   // A receipt records what was verified, so the public cases run before publication
   // and a failing case stops it.
   let publicResults: CaseResult[] = [];
@@ -305,7 +320,7 @@ function publish(
     publicResults = ran.results;
   }
   const receipt = buildReceipt({ ...project, app: app.slice() }, expectedBase, publicResults);
-  const sealed: SealedReceipt = sealReceipt(receipt, project.key);
+  const sealed: SealedReceipt = sealReceipt(receipt, key);
   const committed = commitRevision(project.dir, {
     app,
     sealed,
@@ -316,14 +331,9 @@ function publish(
   if (committed.ok === false) {
     return { ok: false, code: committed.code, message: committed.message };
   }
-  try {
-    const buffer = Buffer.alloc(app.length);
-    for (let i = 0; i < app.length; i++) {
-      buffer[i] = app[i] as number;
-    }
-    writeFileSync(join(project.dir, "app"), buffer);
-  } catch (error) {
-    return { ok: false, code: "store-unavailable", message: (error as Error).message };
+  const written = writeWorkingImage(project.dir, app);
+  if (written !== null) {
+    return { ok: false, code: written.code, message: written.message };
   }
   return { ok: true, digest: committed.digest, cases: publicResults };
 }
@@ -482,6 +492,13 @@ function createCommand(args: Args): number {
     }
   }
 
+  // The key belongs to the evaluator and lives outside the project, so it is opened
+  // before anything is written: a host that cannot keep a key leaves no project behind.
+  const evaluatorKey = openEvaluatorKey();
+  if (evaluatorKey.ok === false) {
+    return refuse(evaluatorKey.code, evaluatorKey.message);
+  }
+
   try {
     mkdirSync(join(target, "tests"), { recursive: true });
     writeFileSync(join(target, "intent.md"), intent);
@@ -498,9 +515,8 @@ function createCommand(args: Args): number {
     if (opened.ok === false) {
       return refuse(opened.code, opened.message);
     }
-    const key = writeKey(target);
-    const project: Project = { dir: target, file: { schema: PROJECT_SCHEMA, target: TARGET, abi: LEAF_ABI, ranges }, intent, tests, app, key };
-    const published = publish(project, app, first.range_id, null);
+    const project: Project = { dir: target, file: { schema: PROJECT_SCHEMA, target: TARGET, abi: LEAF_ABI, ranges }, intent, tests, app };
+    const published = publish(project, evaluatorKey.key, app, first.range_id, null);
     if (published.ok === false) {
       return refuse(published.code, published.message);
     }
@@ -601,6 +617,10 @@ function editCommand(args: Args): number {
   if (authorReceiptPresent(project.dir)) {
     return refuse("receipt-untrusted", "a receipt.json written by an author is not accepted; remove it and edit again");
   }
+  const key = readEvaluatorKey();
+  if (key === null) {
+    return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
+  }
   const rangeId = flagValue(args, "range");
   const offsetText = flagValue(args, "offset");
   const expectedHex = flagValue(args, "expected");
@@ -634,7 +654,7 @@ function editCommand(args: Args): number {
   const authenticated = checkReceipt(
     accepted.sealed,
     { app: accepted.app, intent: project.intent, tests: project.tests },
-    project.key,
+    key,
   );
   if (authenticated.ok === false) {
     return refuse("receipt-untrusted", authenticated.message);
@@ -688,7 +708,7 @@ function editCommand(args: Args): number {
     return EXIT_REJECTED;
   }
 
-  const published = publish(project, nextApp, range.range_id, base);
+  const published = publish(project, key, nextApp, range.range_id, base);
   if (published.ok === false) {
     return refuse(published.code, published.message);
   }
@@ -722,6 +742,10 @@ function writeCommand(args: Args): number {
   const project = loaded.project;
   if (authorReceiptPresent(project.dir)) {
     return refuse("receipt-untrusted", "a receipt.json written by an author is not accepted; remove it and write again");
+  }
+  const key = readEvaluatorKey();
+  if (key === null) {
+    return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
   }
   const rangeId = flagValue(args, "range");
   if (rangeId === null) {
@@ -775,7 +799,7 @@ function writeCommand(args: Args): number {
   const authenticated = checkReceipt(
     accepted.sealed,
     { app: accepted.app, intent: acceptedIntent, tests: acceptedTests },
-    project.key,
+    key,
   );
   if (authenticated.ok === false) {
     return refuse("receipt-untrusted", authenticated.message);
@@ -851,9 +875,8 @@ function writeCommand(args: Args): number {
     intent: nextIntent,
     tests: nextTests,
     app: project.app,
-    key: project.key,
   };
-  const published = publish(nextProject, nextApp, range.range_id, base);
+  const published = publish(nextProject, key, nextApp, range.range_id, base);
   if (published.ok === false) {
     return refuse(published.code, published.message);
   }
@@ -966,6 +989,10 @@ function receiptCommand(args: Args): number {
   if (authorReceiptPresent(project.dir)) {
     return refuse("receipt-untrusted", "a receipt.json written by an author is not accepted; only the evaluator's revisions carry receipts");
   }
+  const key = readEvaluatorKey();
+  if (key === null) {
+    return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
+  }
   const current = currentDigest(project.dir);
   if (current === null) {
     return refuse("range-unknown", "this project has no published revision");
@@ -974,7 +1001,7 @@ function receiptCommand(args: Args): number {
   if (revision.ok === false) {
     return refuse(revision.code, revision.message);
   }
-  const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, project.key);
+  const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, key);
   if (checked.ok === false) {
     emit(JSON.stringify({ ok: false, code: checked.code, message: checked.message, field: checked.field, problems: checked.problems }, null, 2));
     return EXIT_REJECTED;
@@ -990,7 +1017,8 @@ function receiptCommand(args: Args): number {
   return EXIT_OK;
 }
 
-function rollbackCommand(args: Args): number {  const loaded = loadForCommand(args);
+function rollbackCommand(args: Args): number {
+  const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
   }
@@ -999,11 +1027,30 @@ function rollbackCommand(args: Args): number {  const loaded = loadForCommand(ar
   if (target === null) {
     return usageError("rollback needs --project <dir> --to <digest>");
   }
-  const key = readKey(project.dir);
+  const key = readEvaluatorKey();
   if (key === null) {
-    return refuse("key-missing", "this project has no evaluator key");
+    return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
   }
-  const result = rollback(project.dir, target, currentDigest(project.dir));
+  // The revision being restored is authenticated before the pointer moves, so a
+  // rollback never lands on a receipt this evaluator did not sign. The criteria are
+  // part of what a revision was accepted against, so the target is checked against the
+  // criteria it recorded, not the ones the project holds now: a rollback that crosses a
+  // criteria-changing write still restores that revision and the criteria it names.
+  const revision = loadRevision(project.dir, target);
+  if (revision.ok === false) {
+    return refuse(revision.code, revision.message);
+  }
+  const targetIntent = revision.intent === null ? project.intent : revision.intent;
+  const targetTests = revision.tests === null ? project.tests : revision.tests;
+  const checked = checkReceipt(revision.sealed, { app: revision.app, intent: targetIntent, tests: targetTests }, key);
+  if (checked.ok === false) {
+    // A revision stored before the criteria were kept beside the image has no copy of
+    // them, so the working files stand in for it. When those are not the criteria its
+    // receipt names, restoring the image would leave the project describing one spec
+    // and holding another, so nothing moves.
+    return refuse("receipt-untrusted", checked.message);
+  }
+  const result = rollback(project.dir, target, currentDigest(project.dir), key);
   if (result.ok === false) {
     return refuse(result.code, result.message);
   }
@@ -1012,7 +1059,8 @@ function rollbackCommand(args: Args): number {  const loaded = loadForCommand(ar
   // A range's used length is recorded in the receipt, and the criteria are stored beside
   // the image; without both, the restored project would verify against a different spec
   // than the one its receipt names. A revision stored before the criteria were kept has
-  // no copies, and its working criteria are left as they are.
+  // no copies, and the working criteria stay: the check above accepted that revision
+  // only against those.
   const restored = loadRevision(project.dir, result.digest);
   if (restored.ok === false) {
     return refuse(restored.code, restored.message);

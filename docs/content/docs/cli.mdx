@@ -18,7 +18,7 @@ Build it first: see [build from source](/docs/install). The binary is `dist/zero
 | --- | --- |
 | `zero --version [--json]` | Prints the version and target profile |
 | `zero --help [--json]` | Prints the usage text, or the command list as JSON |
-| `zero verify-leaf --hex "<hex>"` | Verifies one leaf from hex bytes |
+| `zero verify-leaf --hex "<hex>"` | Verifies one leaf from bytes written as hex |
 | `zero verify-leaf --file <path>` | Verifies one leaf from a hex file |
 | `zero run-leaf --code-hex <hex>` | Runs one verified leaf in an isolated guest |
 | `zero trace-leaf --code-hex <hex>` | The same run, with the registers at every instruction |
@@ -245,16 +245,24 @@ the `app` image, and the revisions the evaluator has accepted.
 | `zero test --project <dir>` | Verify every range and report the recorded cases | 0, or 1 when a range stops verifying |
 | `zero revisions --project <dir>` | List the stored revisions and the current one | 0 |
 | `zero receipt --project <dir>` | Re-derive the current receipt and check its authentication | 0, or 1 when it does not match |
-| `zero rollback --project <dir> --to <digest>` | Point the project at an earlier revision | 0, or 1 for an unknown revision |
+| `zero rollback --project <dir> --to <digest>` | Point the project at an earlier revision | 0, or 1 for a revision outside the authenticated history, or a symbolic link at the working image or project directory |
 | `zero catalog validate --dir <bundle-dir>` | Check a catalog bundle's contract, manifest, and file digests | 0, or 1 when the bundle does not match |
 
 An edit is refused when the bytes do not match `--expected`, when the replacement changes the length,
-when it runs past the range capacity, or when the range no longer verifies as a leaf. A refused edit
+when it runs past the range capacity, when the range no longer verifies as a leaf, or when the working
+image, or the project directory above it, is a symbolic link. A refused edit
 publishes nothing. `zero test` verifies the current image and runs the public cases in the
 isolated guest, comparing the leaf's return with the number each case names; the same run happens
 before publication, so a case that fails keeps the revision out of the store.
 
 A `receipt.json` in the project root is refused by `edit` and `receipt`. Receipts are written by the
-evaluator into `revisions/<digest>/` and authenticated with the project key in `.zerolang/key`, so a
-receipt written by hand, copied from another project, or edited afterwards fails with
-`envelope-mismatch`.
+evaluator into `revisions/<digest>/` and authenticated with the evaluator's own key, kept outside the
+project in `~/.zerolang/key` (or the file named by `ZEROLANG_KEY_FILE`) and created with owner-only
+permissions on first use, so a receipt written by hand, copied from another project, or edited
+afterwards fails with `envelope-mismatch`. A key file inside a project is ignored.
+
+`zero rollback` restores the `intent.md` and `tests/public.json` stored with the revision it points
+at, and checks that revision's receipt against them. A revision stored before the criteria were kept
+beside the image has neither file, and it can be restored only while the project's working criteria
+are the ones its receipt names; a rollback that would leave an image under criteria it was not
+accepted against is refused with `receipt-untrusted` and changes nothing.

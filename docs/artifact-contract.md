@@ -3,7 +3,7 @@
 This document is normative. A zerolang program that does not satisfy it is not a zerolang
 program, and the evaluator must refuse it rather than repair it.
 
-Target of record: Linux `x86_64`, static PIE ELF64, byte-native. All offsets below are
+Target of record: Linux `x86_64`, ELF64 executable. All offsets below are
 file offsets unless stated otherwise, and all digests are SHA-256 unless stated
 otherwise.
 
@@ -26,8 +26,8 @@ There is no parallel source tree, no per-module hex directory, and no build step
 
 `app` is a single executable file.
 
-- ELF64, position-independent, static: zero `PT_INTERP`, zero dynamic imports, zero
-  relocations at load time.
+- ELF64, statically linked and position-independent: no `PT_INTERP`, no dynamic section,
+  and zero relocations at load time. The program cannot load code from outside itself.
 - Segments are strictly separated and their permissions are `W^X`:
   - `RX` code segment: the envelope and every model-authored range.
   - `R` constants segment.
@@ -103,6 +103,11 @@ the program.
 Produced and authenticated by the evaluator only. A receipt supplied by an author
 grants nothing; the evaluator re-derives it and rejects a forged or stale one.
 
+The key that authenticates a receipt belongs to the evaluator and is kept outside the
+project (`~/.zerolang/key`, or the file named by `ZEROLANG_KEY_FILE`, created with owner-only
+permissions on first use). A project is untrusted input, so a key file inside it is
+ignored: an author who picks a key still cannot produce a receipt the evaluator accepts.
+
 It binds, at minimum:
 
 | Field | Meaning |
@@ -146,6 +151,20 @@ metadata that the verifier would trust instead of reading the bytes.
 - A transaction whose `base_digest` no longer matches the current revision fails
   cleanly and changes nothing.
 - Rollback selects a prior verified revision pointer. It never rewrites history.
+- Rollback restores the image of a revision on the project's authenticated history: the
+  receipt of the target and the receipt of the current pointer were both signed by this
+  evaluator, and one revision lies on the other's parent chain. A snapshot that matches
+  only its own digest is not a rollback target.
+- Rollback also restores the `intent.md` and `tests/public.json` stored with the target,
+  because they are the criteria that revision's receipt names. The target's receipt is
+  checked against those stored criteria, so a rollback across a write that changed the
+  criteria restores both. A snapshot stored before the criteria were kept beside the
+  image has neither file, and it is a rollback target only while the project's working
+  criteria still hash to the digests its receipt names; otherwise the rollback is
+  refused and nothing moves.
+- A publication or a rollback replaces `app` through a rename over that entry. Both refuse
+  an `app`, or a project directory, that is a symbolic link, so a working image never lands
+  outside the project.
 
 ## 7. The byte view
 
@@ -163,7 +182,7 @@ followed by an assembly comment after `;`.
 
 The parse rule is strict:
 
-- The verifier and the write path parse **only** the hex bytes.
+- The verifier and the write path parse **only** the hex.
 - Everything after `;` to end of line is discarded before parsing. Comments are a
   read-only lens for humans and models.
 - A comment never influences emitted bytes, never encodes an instruction, and never
@@ -347,10 +366,10 @@ catalog/<name>@<version>/
   proof-card.md          # correctness, size, latency/throughput vs. clang/rustc -O3
 ```
 
-- Bytes are byte-native: no source language, no compiled C stub.
+- The bundle holds bytes only: no source language and no compiled C stub.
 - The address book records `<name>@<semver>` with its SHA-256 digest and the pinned
   image-relative address it occupies in a profile.
-- A program includes only the routines it needs, directly as bytes in read-only `RX`
+- A program embeds only the routines it needs, directly as bytes in read-only `RX`
   ranges recorded by digest in the receipt. There is no linker, relocator, or hidden
   runtime.
 - Adding or upgrading a routine creates a new baseline profile. It is never an
@@ -368,7 +387,8 @@ apply:
 `opcode-not-allowed`, `overlapping-instruction`, `edge-out-of-range`,
 `edge-into-trap`, `entry-into-interior`, `unreachable-instruction`, `missing-bound-guard`,
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
-`hidden-vector-mismatch`, `guest-fault`, `limit-exceeded`.
+`hidden-vector-mismatch`, `receipt-untrusted`, `app-symlink`, `guest-fault`,
+`limit-exceeded`.
 
 An unknown or ambiguous condition maps to `undecodable` or `envelope-mismatch` as
 appropriate. It never maps to success.
