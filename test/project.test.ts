@@ -72,6 +72,33 @@ test("create refuses a leaf larger than its range", () => {
   assert.equal(json(created).code, "capacity-overflow");
 });
 
+test("create refuses a range offset past the image bound", () => {
+  const dir = fresh();
+  const absurd = runZerolang(["create", join(dir, "absurd"), "--range", "leaf:2000000000:128", "--leaf", LEAF]);
+  assert.equal(absurd.status, 1, absurd.stdout);
+  assert.equal(json(absurd).code, "capacity-overflow");
+  assert.equal(existsSync(join(dir, "absurd", "project.json")), false);
+
+  const past = runZerolang(["create", join(dir, "past"), "--range", "leaf:1048576:128", "--leaf", LEAF]);
+  assert.equal(past.status, 1, past.stdout);
+  assert.equal(json(past).code, "capacity-overflow");
+
+  const atBound = runZerolang(["create", join(dir, "bound"), "--range", "leaf:1048448:128", "--leaf", LEAF]);
+  assert.equal(atBound.status, 0, atBound.stdout + atBound.stderr);
+});
+
+test("a project spec with an absurd range offset is refused on load", () => {
+  const dir = createProject();
+  const path = join(dir, "project.json");
+  const stored = JSON.parse(readFileSync(path, "utf8")) as { ranges: { file_offset: number }[] };
+  (stored.ranges[0] as { file_offset: number }).file_offset = 2000000000;
+  writeFileSync(path, JSON.stringify(stored, null, 2) + "\n");
+
+  const observed = runZerolang(["observe", "--project", dir]);
+  assert.equal(observed.status, 1, observed.stdout);
+  assert.equal(json(observed).code, "project-invalid");
+});
+
 test("observe reports the range bytes and the receipt digest", () => {
   const dir = createProject();
   const observed = runZerolang(["observe", "--project", dir]);
