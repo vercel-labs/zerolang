@@ -3,7 +3,7 @@
 This document is normative. A zerolang program that does not satisfy it is not a zerolang
 program, and the evaluator must refuse it rather than repair it.
 
-Target of record: Linux `x86_64`, static PIE ELF64, byte-native. All offsets below are
+Target of record: Linux `x86_64`, ELF64 executable. All offsets below are
 file offsets unless stated otherwise, and all digests are SHA-256 unless stated
 otherwise.
 
@@ -26,8 +26,8 @@ There is no parallel source tree, no per-module hex directory, and no build step
 
 `app` is a single executable file.
 
-- ELF64, position-independent, static: zero `PT_INTERP`, zero dynamic imports, zero
-  relocations at load time.
+- ELF64, statically linked and position-independent: no `PT_INTERP`, no dynamic section,
+  and zero relocations at load time. The program cannot load code from outside itself.
 - Segments are strictly separated and their permissions are `W^X`:
   - `RX` code segment: the envelope and every model-authored range.
   - `R` constants segment.
@@ -163,7 +163,7 @@ followed by an assembly comment after `;`.
 
 The parse rule is strict:
 
-- The verifier and the write path parse **only** the hex bytes.
+- The verifier and the write path parse **only** the hex.
 - Everything after `;` to end of line is discarded before parsing. Comments are a
   read-only lens for humans and models.
 - A comment never influences emitted bytes, never encodes an instruction, and never
@@ -329,10 +329,10 @@ catalog/<name>@<version>/
   proof-card.md          # correctness, size, latency/throughput vs. clang/rustc -O3
 ```
 
-- Bytes are byte-native: no source language, no compiled C stub.
+- The bundle holds bytes only: no source language and no compiled C stub.
 - The address book records `<name>@<semver>` with its SHA-256 digest and the pinned
   image-relative address it occupies in a profile.
-- A program includes only the routines it needs, directly as bytes in read-only `RX`
+- A program embeds only the routines it needs, directly as bytes in read-only `RX`
   ranges recorded by digest in the receipt. There is no linker, relocator, or hidden
   runtime.
 - Adding or upgrading a routine creates a new baseline profile. It is never an

@@ -1,6 +1,6 @@
 ---
 title: Catalog
-description: Immutable byte bundles for routines a program can include instead of re-authoring
+description: Immutable byte bundles for routines a program can embed instead of re-authoring
 summary: The catalog holds audited routines as immutable byte bundles.
 related:
   - /docs/program-format
@@ -8,7 +8,7 @@ related:
 ---
 
 The catalog, defined in the artifact contract, holds audited routines as immutable byte bundles. A
-program includes a routine instead of authoring the same work in its own range.
+program embeds a routine instead of authoring the same work in its own range.
 
 <Callout title="No bundles in this tree">
   The catalog is defined in section 12 of the artifact contract. This tree contains no bundles, so
@@ -28,7 +28,7 @@ catalog/<name>@<version>/
   proof-card.md      correctness, size, latency, and throughput for the routine as shipped
 ```
 
-The bytes are byte-native: there is no source language and no compiled C stub behind them. The
+The bundle holds bytes only: there is no source language and no compiled C stub behind them. The
 convention card is what a caller needs in order to use the routine without reading its bytes. The
 proof card records the measurements for the routine as shipped.
 
@@ -47,8 +47,8 @@ proof card records the measurements for the routine as shipped.
 
 Catalog bytes are placed directly into read-only `RX` ranges of the program image. There is no linker
 and no relocator: the address book records `<name>@<semver>` with the routine's SHA-256 digest and
-the fixed image-relative address it occupies in a profile. A program includes only the routines it
-needs, and the receipt records each included routine by digest.
+the fixed image-relative address it occupies in a profile. A program embeds only the routines it
+needs, and the receipt records each embedded routine by digest.
 
 A routine's address is part of the profile, so every direct call to it is re-checked by the verifier
 like any other edge. Adding or upgrading a routine creates a new baseline profile; it is never an
