@@ -102,6 +102,9 @@ capacity the leaf occupies, and an edit can never move or grow it.
 `intent.md` records the behavior, the non-goals, the limits, and the ruling made wherever the intent
 was ambiguous. It is yours to write, and it is frozen before bytes change: the receipt binds its
 digest, so changing it after the fact invalidates the receipt and the next edit is refused.
+`observe`, `test`, `receipt`, and `rollback` refuse the same way while the digests disagree,
+and restoring the original `intent.md` and `tests/public.json` makes the project readable
+again.
 
 ## 7. Freeze the public cases
 
