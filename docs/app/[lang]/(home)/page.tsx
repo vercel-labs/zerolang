@@ -10,7 +10,7 @@ import { Window } from "./components/window";
 
 const title = "zerolang";
 const description =
-  "zerolang is a development system for programs written directly as hex machine code. An agent writes the bytes that run, with no source language, compiler, assembler, or linker, and a verifier checks every edit. It is a research project from Vercel Labs.";
+  "zerolang is a development system for programs that are x86-64 machine code, written directly as hex bytes. An agent writes the bytes that run, with no source language, compiler, assembler, or linker, and a verifier checks every edit. It is a research project from Vercel Labs.";
 
 export const generateMetadata = async ({
   params,
@@ -94,7 +94,7 @@ const removed = [
   ],
   [
     "No dependencies",
-    "A program is one static executable with no dynamic imports. Running it needs no runtime, libc, or package manager.",
+    "A program is one statically linked position-independent executable with no dynamic linking. Running it needs no runtime, libc, or package manager.",
   ],
 ] as const;
 
@@ -211,8 +211,8 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
             Programs written directly in machine code
           </h1>
           <p className="mt-6 max-w-[720px] text-pretty text-gray-900 text-xl leading-8">
-            A development system for agents writing programs as hex machine
-            code, with every edit verified.
+            A development system for agents writing x86-64 machine code as hex
+            bytes, with every edit verified.
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <Link
