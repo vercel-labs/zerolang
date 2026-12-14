@@ -563,3 +563,72 @@ test("clobbered pointer register cannot be dereferenced after call", () => {
   assert.equal(res.status, 1);
   assert.equal(res.report.code, "illegal-memory-access");
 });
+
+test("call table allowed_offsets cannot admit an offset excluded by contract.allowed_entry_offsets", () => {
+  // Contract allows only offset [0]; call table tries to widen allowed_offsets to [0, 4].
+  const res = verifyWithCalls(CALL_FNV1A, {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [
+      {
+        range_id: "cat_fnv1a",
+        entry_va: 0x10fc,
+        allowed_offsets: [0, 4],
+        contract: fnv1aContract(),
+      },
+    ],
+  });
+  assert.equal(res.status, 1);
+  assert.equal(res.report.code, "contract-violation");
+});
+
+test("a 64-bit integer return whose maximum exceeds MAX_TRACKED becomes unknown rather than clamping", () => {
+  const bigLiteral = fnv1aContract({
+    abi: {
+      params: [
+        {
+          reg: "rdi",
+          name: "buf",
+          kind: "ptr",
+          access: "read",
+          regions: ["buf"],
+          span_bytes: { op: "param", reg: "rsi" },
+          align: 1,
+          nullable: false,
+        },
+        { reg: "rsi", name: "len", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      ],
+      returns: [
+        { reg: "rax", name: "big", kind: "int", width: 64, signed: false, min: 0, max: 0x100000000 },
+      ],
+      clobbers: ["rax", "rcx", "rdx", "r8", "r9", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15", "rdi", "rsi", "r10", "r11"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+  });
+
+  // cmp rsi, 4 (4B); jb ret (2B -> 0x15); call +0xf5 (5B, next=0x0b -> 0x1100);
+  // cmp eax, 4 (3B: 83 f8 04); jae ret (2B: 73 04 -> 0x14); movzx eax, byte [rdi+rax] (4B: 0f b6 04 07); ret
+  // A 32-bit `cmp eax, 4` would only bound the 64-bit `rax` if `rax` were falsely clamped to <= 0xffffffff!
+  const narrowCmpAfter64Ret = "48 83 fe 04 72 0e e8 f5 00 00 00 83 f8 04 73 04 0f b6 04 07 c3";
+  const r1 = verifyWithCalls(narrowCmpAfter64Ret, {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [{ range_id: "cat_big", entry_va: 0x1100, contract: bigLiteral }],
+  });
+  assert.equal(r1.status, 1);
+  assert.equal(r1.report.code, "illegal-memory-access");
+
+  // Same check for an unbounded 64-bit return using `max: "profile.max_tracked"` (like core/fnv1a_64):
+  // cmp rsi, 4 (4B); jb ret (2B -> 0x19); mov edx, 1 (5B); call +0xf0 (5B, next=0x10 -> 0x1100);
+  // cmp eax, 4 (3B); jae ret (2B); movzx eax, byte [rdi+rax] (4B); ret
+  const narrowCmpAfterFnv = "48 83 fe 04 72 13 ba 01 00 00 00 e8 f0 00 00 00 83 f8 04 73 04 0f b6 04 07 c3";
+  const r2 = verifyWithCalls(narrowCmpAfterFnv, {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [{ range_id: "cat_fnv1a", entry_va: 0x1100, contract: fnv1aContract() }],
+  });
+  assert.equal(r2.status, 1);
+  assert.equal(r2.report.code, "illegal-memory-access");
+});

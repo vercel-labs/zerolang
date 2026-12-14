@@ -158,6 +158,18 @@ export function parseCallContext(raw: JsonValue, callerVaOverride: number | null
         if (off === null || off < 0 || off >= contract.code_bytes) {
           return { ok: false, message: `targets[${String(i)}].allowed_offsets contains out-of-range offset` };
         }
+        if (contract.allowed_entry_offsets.indexOf(off) < 0) {
+          return {
+            ok: false,
+            message: `targets[${String(i)}].allowed_offsets contains offset +${String(off)} excluded by contract.allowed_entry_offsets`,
+          };
+        }
+        if (allowedOffsets.indexOf(off) >= 0) {
+          return {
+            ok: false,
+            message: `targets[${String(i)}].allowed_offsets contains duplicate offset +${String(off)}`,
+          };
+        }
         allowedOffsets.push(off);
       }
     }
@@ -210,7 +222,10 @@ export function resolveCallTarget(insn: DecodedInsn, ctx: CallContext | null): C
     const end = target.entryVa + target.contract.code_bytes;
     if (targetVa >= start && targetVa < end) {
       const offsetInTarget = targetVa - start;
-      if (target.allowedOffsets.indexOf(offsetInTarget) < 0) {
+      if (
+        target.allowedOffsets.indexOf(offsetInTarget) < 0 ||
+        target.contract.allowed_entry_offsets.indexOf(offsetInTarget) < 0
+      ) {
         return {
           ok: false,
           violation: bad(
@@ -666,7 +681,17 @@ export function applyCallContract(
     if (ret.kind === "ptr_alias") {
       next.regs[idx] = state.regs[regIndex(ret.same_as_param)] as RegVal;
     } else if (ret.kind === "int") {
-      let hi = Math.min(evalIntLimit(ret.max, profile), MAX_TRACKED);
+      // Never clamp a return whose declared maximum exceeds MAX_TRACKED down to MAX_TRACKED:
+      // doing so would falsely prove a 64-bit return fits in 32 bits. Only keep an interval
+      // when the declared maximum or a bounded `max_param` proves it stays inside [0, MAX_TRACKED].
+      let hi: number;
+      if (typeof ret.max === "number") {
+        hi = ret.max;
+      } else if (ret.max === "profile.max_tracked") {
+        hi = ret.width < 64 && !ret.signed ? Math.pow(2, ret.width) - 1 : Infinity;
+      } else {
+        hi = evalIntLimit(ret.max, profile);
+      }
       let maxMinusLen: number | null = null;
       if (ret.max_param !== undefined) {
         const paramVal = state.regs[regIndex(ret.max_param)] as RegVal;

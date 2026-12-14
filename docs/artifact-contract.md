@@ -257,7 +257,11 @@ Rules, all mandatory:
   pointer regions, read/write access, alignment, span bounds (`contract-precondition-failed`),
   and `disjoint_pairs` (`aliasing-unproven`) must hold in the caller's abstract state, and
   after return every register in `clobbers` becomes unknown while `preserves` survive intact
-  and `returns` are bound to their postcondition intervals. A `ptr` return names a region,
+  and `returns` are bound to their postcondition intervals. A call table's `allowed_offsets`
+  may only narrow `contract.allowed_entry_offsets`, never admit an interior offset excluded
+  by the contract; and an integer return whose maximum exceeds `MAX_TRACKED` (including an
+  unbounded 64-bit return without a bounded `max_param`) becomes unknown rather than being
+  clamped to `MAX_TRACKED`. A `ptr` return names a region,
   not an offset: the caller sees an unknown offset anywhere inside that region and only the
   `span_bytes` the contract guarantees readable at it, so no caller-side guard can extend a
   read past that span. Inside a loop body, `os_blocking` callees are rejected and a callee's
