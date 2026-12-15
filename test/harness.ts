@@ -82,4 +82,7 @@ export const CASES: readonly (readonly string[])[] = [
   ["--version", "--json", "extra"],
   ["run-leaf", "--code-hex", "31c0c3"],
   ["run-leaf", "--code-hex", "31c0c3", "--allow-no-namespaces"],
+  ["run-elf"],
+  ["run-elf", "--elf", "/nonexistent/image.elf", "--json"],
+  ["run-elf", "--allow-syscalls"],
 ];

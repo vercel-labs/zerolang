@@ -1,0 +1,272 @@
+/**
+ * `guest-exec --elf` and `zero run-elf`: whole static programs.
+ *
+ * Every program here is written out by hand in `elf-fixture.ts`, header bytes included.
+ * Nothing in this file assembles, compiles, or generates an instruction, and nothing in
+ * the helper translates or relocates a byte: a segment is mapped at the address the image
+ * names for it, or the run is refused.
+ */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+
+import { DEFAULT_LIMITS, buildGuest, guestBinaryPath, runElf, type ElfRequest } from "../src/host/guest-exec.ts";
+import type { GuestRun } from "../src/host/protocol.ts";
+import { triageRun, type FaultTriage } from "../src/host/fault-class.ts";
+import { ROOT, runCli } from "./harness.ts";
+import { CODE_VA, DATA_VA, elfImage, EXIT_42, EXIT_ARGC, GETPID, HIT_STACK_GUARD, OPEN_ARGV1, READ_NULL, WRITE_CODE, WRITE_DATA, patched } from "./elf-fixture.ts";
+
+let scratch: string = "";
+
+function elfFile(name: string, bytes: Uint8Array): string {
+  const path: string = join(scratch, name);
+  writeFileSync(path, bytes);
+  return path;
+}
+
+function request(elf: Uint8Array, overrides?: Partial<ElfRequest>): ElfRequest {
+  return {
+    elf,
+    argv: [],
+    stdin: new Uint8Array(0),
+    fixtureDir: null,
+    allowSyscalls: "elf-static",
+    limits: DEFAULT_LIMITS,
+    maxCode: 16 * 1024 * 1024,
+    maxInput: 1024 * 1024,
+    stackBytes: 64 * 1024,
+    requireNamespaces: true,
+    ...overrides,
+  };
+}
+
+/** One run together with the triage the command line would print for it. */
+function run(image: Uint8Array, overrides?: Partial<ElfRequest>): GuestRun & FaultTriage {
+  const reply = runElf(request(image, overrides));
+  assert.equal(reply.error, "", `guest-exec --elf: ${reply.error} ${reply.detail}`);
+  return { ...reply.run, ...triageRun(reply.run) };
+}
+
+before(() => {
+  if (process.cwd() !== ROOT) process.chdir(ROOT);
+  const built = buildGuest();
+  assert.equal(built.error, "", `building native/guest-exec.c failed: ${built.detail}`);
+  assert.equal(guestBinaryPath(), join(ROOT, "dist", "guest-exec"));
+  scratch = mkdtempSync(join(tmpdir(), "zerolang-elf-"));
+});
+
+after(() => {
+  if (scratch !== "") rmSync(scratch, { recursive: true, force: true });
+});
+
+/* ---- loading and running --------------------------------------------- */
+
+test("--elf runs a static image and reports the status it exited with", () => {
+  const result = run(elfImage({ codeHex: EXIT_42 }));
+  assert.equal(result.mode, "elf");
+  assert.equal(result.ok, true);
+  assert.equal(result.outcome, "exited");
+  assert.equal(result.exit, 42);
+  assert.equal(result.fault, null);
+});
+
+test("--elf maps each segment at the address the image names for it", () => {
+  const result = run(elfImage({ codeHex: WRITE_DATA, dataHex: "68 69 0a" }));
+  assert.equal(result.outcome, "exited");
+  assert.equal(result.exit, 0);
+  /* The program wrote its data segment's three bytes to fd 1. */
+  assert.equal(result.stdout, "68690a");
+  const at = (address: number) => result.regions.find((region) => parseInt(region.base, 16) === address);
+  const code = at(CODE_VA);
+  const data = at(DATA_VA);
+  assert.ok(code !== undefined, "the code segment is reported at its address");
+  assert.ok(data !== undefined, "the data segment is reported at its address");
+  assert.equal(code?.name, "text");
+  assert.equal(code?.perms, "rx");
+  assert.equal(data?.perms, "r");
+  assert.equal(result.entry, "0x" + CODE_VA.toString(16));
+});
+
+test("--argv reaches the guest as an argument vector", () => {
+  const result = run(elfImage({ codeHex: EXIT_ARGC }), { argv: ["one", "two", "three"] });
+  /* argv[0] is the image's own name, then the three the caller passed. */
+  assert.equal(result.outcome, "exited");
+  assert.equal(result.exit, 4);
+  assert.deepEqual(result.argv, ["image", "one", "two", "three"]);
+});
+
+test("--elf passes --stdin through descriptor zero", () => {
+  /* read(0, rsp-16, 16) ; movzx eax, byte [rsp-16] ; mov edi, eax ; mov eax, 231 ; syscall. */
+  const readOne: string =
+    "31c031ff488d7424f0ba010000000f05480fb64424f089c7b8e70000000f05";
+  const result = run(elfImage({ codeHex: readOne }), { stdin: new TextEncoder().encode("Z") });
+  assert.equal(result.outcome, "exited");
+  assert.equal(result.exit, 90);
+});
+
+test("--fixture-dir exposes a read-only directory at /fixture and nothing else", () => {
+  const fixture: string = join(scratch, "fixtures");
+  mkdirSync(fixture, { recursive: true });
+  writeFileSync(join(fixture, "in.txt"), "fixture\n");
+  const image: Uint8Array = elfImage({ codeHex: OPEN_ARGV1 });
+
+  const opened = run(image, { argv: ["/fixture/in.txt"], fixtureDir: fixture });
+  assert.equal(opened.outcome, "exited");
+  /* Descriptor 3 is the opened file: stdio holds 0, 1, 2. */
+  assert.equal(opened.exit, 3);
+  assert.equal(opened.fixture?.path, "/fixture");
+  assert.equal(opened.fixture?.readOnly, true);
+
+  const missing = run(image, { argv: ["/fixture/absent.txt"], fixtureDir: fixture });
+  assert.equal(missing.outcome, "exited");
+  assert.notEqual(missing.exit, 3);
+
+  const outside = run(image, { argv: ["/etc/passwd"], fixtureDir: fixture });
+  assert.equal(outside.outcome, "exited");
+  assert.notEqual(outside.exit, 3);
+
+  const noFixture = run(image, { argv: ["/fixture/in.txt"] });
+  assert.notEqual(noFixture.exit, 3);
+  assert.equal(noFixture.fixture, null);
+});
+
+test("--allow-syscalls declares exactly the syscalls the guest may issue", () => {
+  const refused = run(elfImage({ codeHex: GETPID }));
+  assert.equal(refused.outcome, "seccomp");
+  assert.deepEqual(refused.syscalls.declared, [
+    "read", "write", "writev", "openat", "close", "lseek", "fstat",
+    "dup", "dup2", "dup3", "fcntl", "newfstatat", "getdents64", "readlinkat",
+    "mmap", "munmap", "mprotect", "brk",
+    "arch_prctl", "set_tid_address", "set_robust_list", "rseq", "prlimit64", "getrandom",
+    "futex", "rt_sigreturn", "ioctl", "exit", "exit_group",
+  ]);
+
+  const allowed = run(elfImage({ codeHex: GETPID }), { allowSyscalls: "getpid,exit_group" });
+  assert.equal(allowed.outcome, "exited");
+  assert.equal(allowed.exit, 0);
+  assert.deepEqual(allowed.syscalls.declared, ["getpid", "exit_group"]);
+});
+
+test("--allow-syscalls refuses a name it does not know", () => {
+  const reply = runElf(request(elfImage({ codeHex: EXIT_42 }), { allowSyscalls: "read,teleport" }));
+  assert.equal(reply.error, "unknown-syscall");
+  assert.match(reply.detail, /teleport/);
+});
+
+test("--max-code raises the ceiling a whole program needs", () => {
+  /* 200 KiB of slack bytes before the entry, which is larger than the leaf ceiling. */
+  const big: Uint8Array = elfImage({ codeHex: EXIT_42, codePrefix: 200 * 1024 });
+  const refused = runElf(request(big, { maxCode: 65536 }));
+  assert.equal(refused.error, "elf-too-large");
+
+  const ran = runElf(request(big, { maxCode: 1024 * 1024 }));
+  assert.equal(ran.error, "", ran.detail);
+  assert.equal(ran.run.exit, 42);
+});
+
+test("an image that is not a static executable is refused, and nothing runs", () => {
+  const good: Uint8Array = elfImage({ codeHex: EXIT_42 });
+
+  const magic = runElf(request(patched(good, 1, [0x46])));
+  assert.equal(magic.error, "elf-magic");
+
+  /* e_type 3 is ET_DYN: a position-dependent base would mean choosing an address. */
+  const dyn = runElf(request(patched(good, 16, [0x03, 0x00])));
+  assert.equal(dyn.error, "elf-dynamic-base");
+
+  /* A PT_INTERP header asks for a dynamic loader that this guest cannot have. */
+  const withInterp = patched(good, 64, [0x03, 0x00, 0x00, 0x00]);
+  const interp = runElf(request(withInterp));
+  assert.equal(interp.error, "elf-interpreter");
+
+  /* A segment that is not page-aligned would need its bytes moved to be mapped. */
+  const unaligned = patched(good, 64 + 56 + 8, [0x08, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+  const shifted = runElf(request(unaligned));
+  assert.equal(shifted.error, "elf-segment-unaligned");
+});
+
+/* ---- triage ---------------------------------------------------------- */
+
+test("a fault in a whole program names its class, its region, and the stack", () => {
+  const nullDeref = run(elfImage({ codeHex: READ_NULL }));
+  assert.equal(nullDeref.outcome, "fault");
+  assert.equal(nullDeref.faultClass, "null-near-deref");
+  assert.equal(nullDeref.fault?.addr, "0x0");
+
+  const codeWrite = run(elfImage({ codeHex: WRITE_CODE }));
+  assert.equal(codeWrite.outcome, "fault");
+  assert.equal(codeWrite.faultClass, "code-write-wx");
+  assert.equal(codeWrite.faultRegion?.name, "text");
+
+  const guard = run(elfImage({ codeHex: HIT_STACK_GUARD }));
+  assert.equal(guard.outcome, "fault");
+  assert.equal(guard.faultClass, "stack-guard-overflow");
+  assert.equal(guard.faultRegion?.name, "stack-guard");
+
+  assert.equal(nullDeref.fault?.stackDump.length, 128);
+  assert.equal(nullDeref.fault?.stackDumpBase, nullDeref.fault?.registers.rsp);
+});
+
+test("run-elf prints one JSON verdict, exits 1 on a fault, and names the source line", () => {
+  const image: Uint8Array = elfImage({ codeHex: READ_NULL });
+  const elfPath: string = elfFile("null.bin", image);
+  /* The same bytes as a hex source, so a faulting image offset lands on a line with a
+   * label and an author comment. */
+  const hexLines: string[] = [];
+  for (let offset = 0; offset < image.length; offset += 16) {
+    const chunk: string[] = [];
+    for (let i = offset; i < Math.min(offset + 16, image.length); i++) {
+      chunk.push((image[i] as number).toString(16).padStart(2, "0"));
+    }
+    const annotation: string = offset === 0 ? " ; image: the whole static image" : offset === 0x1000 ? " ; entry:" : "";
+    hexLines.push(chunk.join(" ") + annotation);
+  }
+  const sourcePath: string = join(scratch, "null.hex");
+  writeFileSync(sourcePath, hexLines.join("\n") + "\n");
+
+  const faulted = runCli(["run-elf", "--elf", elfPath, "--json"]);
+  assert.equal(faulted.status, 1);
+  const verdict = JSON.parse(faulted.stdout) as Record<string, unknown>;
+  assert.equal(verdict.outcome, "fault");
+  assert.equal(verdict.faultClass, "null-near-deref");
+
+  const sourced = runCli(["run-elf", "--elf", elfPath, "--source", sourcePath, "--json"]);
+  assert.equal(sourced.status, 1);
+  const named = JSON.parse(sourced.stdout) as {
+    source: { file: string; line: number; label: string | null; offset: number; authorComment: string; contextLines: { line: number; text: string }[] };
+  };
+  assert.equal(named.source.file, sourcePath);
+  /* The fault is in the code segment: its image offset is CODE_OFFSET plus the faulting
+   * instruction's own offset inside the segment. */
+  assert.equal(named.source.offset, 0x1000);
+  assert.equal(named.source.line, 0x1000 / 16 + 1);
+  assert.equal(named.source.label, "entry");
+  assert.ok(named.source.contextLines.length > 0);
+});
+
+test("run-elf refuses an image it cannot read", () => {
+  const missing = runCli(["run-elf", "--elf", join(scratch, "absent.bin"), "--json"]);
+  assert.equal(missing.status, 2);
+  const reply = JSON.parse(missing.stderr) as { ok: boolean; error: string };
+  assert.equal(reply.ok, false);
+  assert.equal(reply.error, "elf-unreadable");
+
+  const usage = runCli(["run-elf", "--json"]);
+  assert.equal(usage.status, 2);
+});
+
+test("the whole-program path reads no leaf decoder", () => {
+  /* A2 must not depend on decode-x64.ts or oracle-x64.ts: the helper maps bytes and the
+   * host reports them. This is a source-level check of that constraint. */
+  const hostDir: string = join(ROOT, "src", "host");
+  const names: string[] = ["cli.ts", "guest-exec.ts", "protocol.ts", "runner.ts", "fault-class.ts", "source-json.ts", "trace-diff.ts"];
+  for (const name of names) {
+    const text: string = readFileSync(join(hostDir, name), "utf8");
+    assert.equal(text.includes("decode-x64"), false, name + " imports the leaf decoder");
+    assert.equal(text.includes("oracle-x64"), false, name + " imports the oracle decoder");
+  }
+  const helper: string = readFileSync(join(ROOT, "native", "guest-exec.c"), "utf8");
+  assert.equal(helper.includes("PTRACE_POKETEXT"), false, "the helper never writes a guest byte");
+});

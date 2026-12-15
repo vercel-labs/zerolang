@@ -205,6 +205,23 @@ Three annotations have a meaning to those lenses:
 A label is a name a lens resolves to an offset. It is not a byte, a fixup, or a target the
 program is built from; the bytes are complete without it.
 
+A diagnostic prints that framing as one `source` object, beside its own report and never in
+place of it:
+
+| Field | Meaning |
+| --- | --- |
+| `file` | the source the line came from, as the caller named it |
+| `line` | the 1-based line that holds the offset, or `null` when no line does |
+| `label` | the label that line defines, or the label-only line it sits under, or `null` |
+| `rangeId` | the range the bytes came from, when the caller names one, otherwise `null` |
+| `offset` | the byte offset searched |
+| `authorComment` | the author's own comment on that line, verbatim; never a mnemonic |
+| `contextLines` | one line of context on each side: `line` and `text` as written |
+| `fromLabelLine` | true when the label comes from a line of its own above the bytes |
+
+`zero verify-leaf --file` and `zero run-leaf --source` print it, and `zero run-elf
+--source` prints it for a whole image (see §11).
+
 The same rule applies to any other view (spaced hex pairs, decimal byte arrays):
 bytes in, bytes out, nothing assembled in between.
 
@@ -342,11 +359,72 @@ Statically accepted bytes are still treated as hostile.
   and, when a predicted trace was supplied, the first divergent instruction offset with
   the differing registers.
 
+### Whole programs
+
+A leaf is what the verifier accepts; a whole program is a static ELF64 executable, and the
+two are different runs with different reports.
+
+- `guest-exec --elf FILE` maps each `PT_LOAD` segment at the address that segment names.
+  Nothing is translated, copied to another address, or relocated. An image that would need
+  that is refused before anything runs: `elf-dynamic-base` for `ET_DYN`, `elf-interpreter`
+  for a `PT_INTERP` request, `elf-dynamic` for `PT_DYNAMIC`, `elf-segment-unaligned` when
+  an address would need its bytes slid inside a page, `elf-segment-overlap`, `elf-entry`
+  when the entry point is outside an executable segment, and `elf-layout` when a segment
+  address is already taken. Each is exit status 2 and no guest instruction executes.
+- A code segment is mapped `PROT_READ|PROT_EXEC` and never written after its bytes are
+  copied in. A writable segment is never executable, and the stack has a guard page below
+  it.
+- The stack is the one the kernel would build: the argument strings, a 16-byte `AT_RANDOM`
+  block, then `argc`, `argv`, an empty environment, and an auxiliary vector naming the
+  program headers, the page size, and the entry point. `argv[0]` is always `image`.
+- `--fixture-dir DIR` mounts `DIR` read-only at `/fixture` inside the guest's empty root,
+  and adds a read-only Landlock rule for that directory. It is the only path the guest can
+  read. A host that cannot mount it runs nothing: the reply is `fixture-unavailable`.
+- `--allow-syscalls` names the set the guest may issue, either a profile (`elf-static`,
+  `leaf`) or a comma- or space-separated list of names. A name the helper does not know is
+  `unknown-syscall`, never a silently dropped entry. With `--elf` the default is the
+  `elf-static` profile, and `leaf` is the four syscalls a leaf may use. This is a declared
+  list, not a proof of what the image calls; deriving the set from the image belongs to a
+  later phase.
+- `elf-static` is `read`, `write`, `writev`, `openat`, `close`, `lseek`, `fstat`, `dup`,
+  `dup2`, `dup3`, `fcntl`, `newfstatat`, `getdents64`, `readlinkat`, `mmap`, `munmap`,
+  `mprotect`, `brk`, `arch_prctl`, `set_tid_address`, `set_robust_list`, `rseq`,
+  `prlimit64`, `getrandom`, `futex`, `rt_sigreturn`, `ioctl`, `exit`, and `exit_group`.
+  Its startup half was measured on a statically linked glibc program, which reaches
+  `readlinkat`, `brk`, `arch_prctl`, `set_tid_address`, `set_robust_list`, `rseq`,
+  `prlimit64`, and `getrandom` before it runs a line the program wrote.
+- `--max-code`, `--max-input`, and `--stack-bytes` raise the ceilings a whole program
+  needs. The leaf ceilings are unchanged.
+- There is no whole-program verifier yet, so a whole-program report carries
+  `verified: false`. It says what ran, not that something proved it.
+
+### Crash triage
+
+- Every reply carries a `regions` table: one record per mapping the guest can touch, with
+  `name`, `base`, `size`, `perms` (`r`, `rw`, `rx`, or `none` for a guard page), and the
+  `fileOffset` of the region's first byte when it came from a file. A fault is classified
+  from the faulting address and that table alone. The classifier never decodes the
+  instruction at `rip`.
+- The classes are `null-near-deref` (an address below 4096), `input-oob-past-end` (the
+  guard page after the input), `input-write-readonly` (inside the read-only input),
+  `stack-guard-overflow` (the guard page below the stack), `code-write-wx` (inside a
+  readable, executable region), and `unmapped` (no class claims the address). A run that
+  did not fault, and a fault from an illegal instruction or an arithmetic exception,
+  carry no class.
+- A fault records up to 64 bytes from `rsp` as `stackDump`, with the address it read from
+  in `stackDumpBase`. The helper reads them with `PTRACE_PEEKDATA` while the guest is
+  stopped; a shorter dump means the window ended at an address the guest cannot reach.
+- The helper keeps hardware breakpoints in `DR0`-`DR3` through `PTRACE_POKEUSER` and clears
+  them before the first guest instruction. It never writes a breakpoint opcode into guest
+  code; `PTRACE_POKETEXT` does not appear in it.
+
 ### The host commands
 
 `zerolang-eval run-leaf --code FILE` runs one leaf and prints one JSON object.
 `trace-leaf` takes the same arguments and adds `--max-steps N`, plus `--predict FILE` for a
 predicted trace. `--code` and `--stdin` accept a path, and the `-hex` forms take the bytes inline.
+`run-elf --elf FILE` runs one whole static program and prints the same report, with the
+whole-program fields below.
 
 - Both resolve the guest helper from the evaluator's own installation and fail closed when it is
   missing. Neither looks in the working directory.
@@ -358,17 +436,26 @@ predicted trace. `--code` and `--stdin` accept a path, and the `-hex` forms take
 | --- | --- |
 | `ok` | true only when `outcome` is `returned` or `exited` |
 | `outcome` | `returned`, `exited`, `trap`, `fault`, `seccomp`, `timeout`, `cpu-limit`, `step-limit`, or `setup` |
-| `result`, `resultDec` | `rax` on return, as a 64-bit hex string and as a signed decimal |
+| `result`, `resultDec` | `rax` on return, as a 64-bit hex string and as a signed decimal; `0` in a whole-program run |
 | `exit` | the guest's own status, or 128 plus the signal that ended it |
 | `stdout`, `stderr` | captured bytes, lowercase hex |
 | `stdoutTruncated`, `stderrTruncated` | true when a cap stopped the capture |
 | `signal`, `signalName` | the signal that ended the guest, or `null` |
-| `fault` | `signal`, `code`, `offset` (null outside the leaf), `rip`, `addr`, and `registers`, or `null` |
+| `fault` | `signal`, `code`, `offset` (null outside the leaf), `rip`, `addr`, `registers`, `stackDumpBase`, `stackDump`, or `null` |
+| `faultClass`, `faultRegion` | the class of the fault and the region its address fell in, or `null` |
+| `mode` | `leaf` or `elf` |
+| `entry` | the address the guest was entered at; `0x0` for the leaf ABI |
+| `argv` | the argument vector the guest was given; empty for a leaf |
+| `syscalls` | `declared`: the syscall names the run allowed |
+| `fixture` | `path`, `readOnly`, and `mounted` for a fixture directory, or `null` |
+| `regions` | the region table above |
+| `hwBreakpoints` | how many hardware breakpoint slots were armed; 0 when none were named |
 | `isolation` | `seccomp` and `namespaces`: what the guest actually received |
-| `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped |
-| `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap` |
+| `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped; in a whole-program run `code` is `0x0` and `regions` names the segments |
+| `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap`, `maxCodeBytes`, `maxInputBytes`, `stackBytes` |
 | `steps`, `trace` | one entry per executed instruction, with `offset`, `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8` to `r11`, and `rflags`; `0` and `[]` when the run was not traced |
 | `diff` | the first divergence from a prediction: `ok`, `steps`, `index`, `reason`, `offset`, `field`, `predicted`, `actual` |
+| `source` | the source JSON of §7 for the faulting or refused offset, or `null` |
 | `verified` | whether the verifier accepted these bytes in this call |
 | `wallUs` | wall clock in microseconds; 0 unless `--timings` is given |
 
