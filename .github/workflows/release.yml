@@ -7,6 +7,13 @@ name: Release
 #   git tag v0.10.0 && git push origin v0.10.0
 # The workflow refuses to build when the tag and the package version disagree, and it
 # refuses to build the command line when src/cli.ts is missing from the tagged commit.
+#
+# The release body is the CHANGELOG.md entry for the version, taken from between that
+# entry's `<!-- release:start -->` and `<!-- release:end -->` markers, with the compare
+# link to the previous tag appended. The release-prep change writes that entry, as the
+# repository's changelog and version bump in one change. The workflow refuses to publish
+# when the entry is missing, or when it has no `### Contributors` section, rather than
+# publishing a list of pull request titles.
 
 on:
   push:
@@ -44,6 +51,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag || github.ref_name }}
+          # The compare link needs the previous release's tag, so the history comes along.
+          fetch-depth: 0
 
       - name: Check the tag and the command line entry
         id: check
@@ -63,6 +72,81 @@ jobs:
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # The notes are written by hand in CHANGELOG.md, so a release without an entry stops
+      # here instead of publishing whatever the pull request titles happen to say.
+      - name: Take the changelog entry
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.check.outputs.tag }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/release-notes.md"
+          if [ ! -f CHANGELOG.md ]; then
+            echo "::error::CHANGELOG.md is missing from $TAG; the release-prep change adds the entry"
+            exit 1
+          fi
+          awk -v version="$VERSION" '
+            $0 == "## " version { seen = 1; next }
+            seen && /^## / { exit }
+            seen && $0 == "<!-- release:start -->" { inside = 1; next }
+            inside && $0 == "<!-- release:end -->" { done = 1; exit }
+            inside { print }
+            END {
+              if (!seen) { print "no-heading" > "/dev/stderr"; exit 3 }
+              if (!done) { print "no-markers" > "/dev/stderr"; exit 4 }
+            }
+          ' CHANGELOG.md > "$notes" || {
+            status=$?
+            if [ "$status" = "3" ]; then
+              echo "::error::CHANGELOG.md has no entry for $VERSION; the release-prep change writes it"
+            else
+              echo "::error::the $VERSION entry in CHANGELOG.md needs <!-- release:start --> and <!-- release:end -->"
+            fi
+            exit 1
+          }
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            echo "::error::the $VERSION entry in CHANGELOG.md is empty"
+            exit 1
+          fi
+          # The entry credits the people who wrote the change, so a release whose entry has
+          # no contributors section stops here. The list stays hand-written: it is reviewed
+          # in the release-prep change, where the pull requests are at hand.
+          if ! grep -qx '### Contributors' "$notes"; then
+            echo "::error::the $VERSION entry in CHANGELOG.md needs a ### Contributors section"
+            exit 1
+          fi
+          handles="$(sed -n '/^### Contributors$/,$p' "$notes" \
+            | grep -o '@[A-Za-z0-9-]\+' | sort -u || true)"
+          if [ -z "$handles" ]; then
+            echo "::error::the ### Contributors section for $VERSION lists no @handle"
+            exit 1
+          fi
+          previous="$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)"
+          if [ -n "$previous" ]; then
+            # A handle with no commit between the two tags is a stale or mistyped name; the
+            # release still goes out, since the author of a squashed commit is the merger.
+            authors="$(gh api "repos/$GITHUB_REPOSITORY/compare/$previous...$TAG" \
+              --paginate --jq '.commits[].author.login // empty' 2>/dev/null | sort -u || true)"
+            if [ -n "$authors" ]; then
+              for handle in $handles; do
+                if ! printf '%s\n' "$authors" | grep -qx "${handle#@}"; then
+                  echo "::warning::${handle} has no commit in $previous...$TAG"
+                fi
+              done
+            fi
+            printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' \
+              "$GITHUB_REPOSITORY" "$previous" "$TAG" >> "$notes"
+          fi
+          cat "$notes"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
 
   build:
     name: Build ${{ matrix.asset }}
@@ -267,10 +351,23 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Downloaded by name so the notes file does not land in the assets that get uploaded.
       - uses: actions/download-artifact@v4
         with:
+          pattern: zero-*
           path: dist-assets
           merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: guest-exec-*
+          path: dist-assets
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: notes
 
       - name: Write checksums
         working-directory: dist-assets
@@ -291,8 +388,10 @@ jobs:
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist-assets/* --clobber
+            # Re-running the release leaves a body written before the notes were edited.
+            gh release edit "$TAG" --notes-file notes/release-notes.md
           else
             gh release create "$TAG" dist-assets/* \
               --title "v$VERSION" \
-              --generate-notes
+              --notes-file notes/release-notes.md
           fi
