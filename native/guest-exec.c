@@ -45,6 +45,25 @@
  *        [--rss-bytes N] [--stdout-cap N] [--stderr-cap N] [--trace [--max-steps N]]
  *        [--root DIR] [--require-namespaces | --allow-no-namespaces]
  *
+ * Whole programs: guest-exec --elf FILE [--argv VALUE]... [--fixture-dir DIR]
+ *        [--allow-syscalls LIST|elf-static] [--max-code N] [--max-input N]
+ *        [--stack-bytes N] [--stdin FILE] [--timeout-ms N] [--cpu-ms N]
+ *
+ * With --elf the file is a static ELF64 executable, and each PT_LOAD segment is mapped so
+ * that its first byte lands at exactly the address the image names for it. Nothing is
+ * translated, relocated, or copied to another address: a segment whose file offset and
+ * address do not reach the page boundary the same way, an ET_DYN image, or a PT_INTERP
+ * request is a setup error and nothing runs. A segment that holds code is
+ * PROT_READ|PROT_EXEC and never writable, a writable segment is never executable, and the
+ * stack has a guard page below it.
+ *
+ * Each `--argv VALUE` adds one argument, in order, and argv[0] is always `image`, so the
+ * count a caller passes is one less than the argc the guest sees.
+ *
+ * The reply carries a region table for every mapping the guest can touch, and, when the
+ * guest faults, a 64-byte window from `rsp` read through PTRACE_PEEKDATA. The helper does
+ * not decide what a fault means: it reports where the access landed, and the host names it.
+ *
  * The helper prints one JSON object on stdout. It exits 0 whenever the run completed,
  * whatever the guest did, and 2 for a usage or setup error.
  */
@@ -65,6 +84,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
@@ -87,11 +107,26 @@
 #define MAX_TIMEOUT_MS ((uint64_t)300000)
 #define MAX_RSS_BYTES ((uint64_t)1024 * 1024 * 1024)
 #define MAX_CAPTURE ((uint64_t)4 * 1024 * 1024)
+#define MAX_ELF_BYTES ((uint64_t)64 * 1024 * 1024)
+#define MAX_SEGMENTS 16
+#define MAX_ARGV 256
+#define WATCH_BYTES 64
 #define NGREGS 16
 
 /* What the child leaves with when it has no file system boundary at all: no chroot and no
  * ruleset. The parent turns that into a setup error, so the guest never runs that way. */
 #define CHILD_NO_ISOLATION 124
+/* The child could not map the image as its segments describe. */
+#define CHILD_ELF_LAYOUT 126
+/* The child could not give the guest the read-only fixture directory its caller asked for. */
+#define CHILD_NO_FIXTURE 127
+
+/* PT_LOAD: the one program header type this helper maps. */
+#define PT_LOAD 1
+#define PF_X 1
+#define PF_W 2
+#define PF_R 4
+#define ET_EXEC 2
 
 /* ucontext register order on x86-64: r8..r15, rdi, rsi, rbp, rbx, rdx, rax, rcx, rsp. */
 static const char *const REG_NAMES[NGREGS] = {"r8",  "r9",  "r10", "r11", "r12", "r13", "r14", "r15",
@@ -118,19 +153,13 @@ static const char *const STEP_NAMES[11] = {"offset", "rax",  "rdi", "rsi", "rcx"
 static const char *const OUTCOMES[] = {"returned", "exited", "trap",      "fault", "seccomp",
                                        "timeout",  "cpu-limit", "step-limit", "setup", "none"};
 
-typedef struct { uint32_t signo, code; uint64_t rip, addr, regs[NGREGS]; } fault_rec;
-/* Addresses only: the guest can read this page, and it is read-only before the guest
- * runs, so nothing here can change a verdict. */
 typedef struct {
-  volatile uint64_t code_base, code_len, input_base, stack_top;
-  volatile int64_t root, fs;
-} shared_page;
-enum { OUT_RETURNED, OUT_EXITED, OUT_TRAP, OUT_FAULT, OUT_SECCOMP, OUT_TIMEOUT, OUT_CPU_LIMIT,
-       OUT_STEP_LIMIT, OUT_SETUP, OUT_NONE };
-/* offset, rax, rdi, rsi, rcx, rdx, r8, r9, r10, r11, rflags */
-typedef struct { uint64_t v[11]; } trace_step;
-
-static shared_page *g_share;
+  uint32_t signo, code;
+  uint64_t rip, addr, regs[NGREGS];
+  /* A 64-byte window from rsp, read through PTRACE_PEEKDATA while the guest is stopped. */
+  uint8_t dump[WATCH_BYTES];
+  int dump_len;
+} fault_rec;
 
 static uint64_t now_us(void) {
   struct timespec ts;
@@ -202,6 +231,8 @@ static uint64_t g_entry_len __attribute__((used));
 extern char guest_stub_entry[];
 extern char guest_trap_after_setup[];
 extern char guest_trap_on_return[];
+extern char guest_elf_entry[];
+extern char guest_elf_trap[];
 
 __asm__(".text\n"
         ".globl guest_stub_entry\n"
@@ -234,29 +265,184 @@ static void __attribute__((noreturn)) enter_guest(void) {
   __builtin_unreachable();
 }
 
+/* A whole program is entered, not called: the stack it was given is the one the kernel
+ * would have built, and the jump goes to the address the image names. The trap before the
+ * jump is the same marker the leaf stub raises, so the parent learns the guest started
+ * without the child writing anything after the shared page goes read-only. RDX is zeroed
+ * because the ABI gives it to the dynamic loader as the address of a finalizer, and this
+ * program has no loader. */
+static uint64_t g_elf_rip __attribute__((used));
+static uint64_t g_elf_rsp __attribute__((used));
+
+__asm__(".text\n"
+        ".globl guest_elf_entry\n"
+        "guest_elf_entry:\n"
+        "  movq g_elf_rsp(%rip), %rsp\n"
+        "  movq g_elf_rip(%rip), %rax\n"
+        "  xorl %edx, %edx\n"
+        ".globl guest_elf_trap\n"
+        "guest_elf_trap:\n"
+        "  int3\n"
+        "  jmpq *%rax\n");
+
+static void __attribute__((noreturn)) enter_program(uint64_t entry, uint64_t rsp) {
+  g_elf_rip = entry;
+  g_elf_rsp = rsp;
+  void (*stub)(void) = (void (*)(void))(uintptr_t)guest_elf_entry;
+  stub();
+  __builtin_unreachable();
+}
+
 /* ---- isolation ------------------------------------------------------- */
 
+/* The syscalls a caller may declare by name, and the numbers they mean on x86-64. A name
+ * this table does not list cannot be declared: the filter is built from the table, so an
+ * unknown name is a setup error and never a silently dropped entry. */
+typedef struct { const char *name; int nr; } syscall_name;
+static const syscall_name SYSCALL_NAMES[] = {
+    {"read", SYS_read},         {"write", SYS_write},         {"readv", SYS_readv},
+    {"writev", SYS_writev},     {"open", SYS_open},           {"openat", SYS_openat},
+    {"close", SYS_close},       {"lseek", SYS_lseek},         {"fstat", SYS_fstat},
+    {"dup", SYS_dup},           {"dup2", SYS_dup2},           {"dup3", SYS_dup3},
+    {"fcntl", SYS_fcntl},
+    {"newfstatat", SYS_newfstatat}, {"statx", SYS_statx},     {"getdents64", SYS_getdents64},
+    {"readlink", SYS_readlink}, {"readlinkat", SYS_readlinkat}, {"faccessat", SYS_faccessat},
+    {"faccessat2", SYS_faccessat2}, {"getcwd", SYS_getcwd},   {"mmap", SYS_mmap},
+    {"munmap", SYS_munmap},     {"mprotect", SYS_mprotect},   {"madvise", SYS_madvise},
+    {"brk", SYS_brk},           {"arch_prctl", SYS_arch_prctl}, {"set_tid_address", SYS_set_tid_address},
+    {"set_robust_list", SYS_set_robust_list}, {"rseq", SYS_rseq}, {"prlimit64", SYS_prlimit64},
+    {"getrandom", SYS_getrandom}, {"futex", SYS_futex},        {"rt_sigreturn", SYS_rt_sigreturn},
+    {"rt_sigaction", SYS_rt_sigaction}, {"rt_sigprocmask", SYS_rt_sigprocmask},
+    {"sigaltstack", SYS_sigaltstack}, {"clock_gettime", SYS_clock_gettime},
+    {"nanosleep", SYS_nanosleep}, {"getpid", SYS_getpid},      {"gettid", SYS_gettid},
+    {"getuid", SYS_getuid},     {"geteuid", SYS_geteuid},      {"getgid", SYS_getgid},
+    {"getegid", SYS_getegid},   {"uname", SYS_uname},          {"sysinfo", SYS_sysinfo},
+    {"ioctl", SYS_ioctl},       {"exit", SYS_exit},            {"exit_group", SYS_exit_group},
+    {"tgkill", SYS_tgkill},     {"sched_yield", SYS_sched_yield},
+};
+
+/* The leaf ABI's set: what a single verified leaf may use, and nothing else. */
+static const char *const LEAF_SYSCALLS[] = {"read", "write", "exit_group", "rt_sigreturn"};
+/* The whole-program default: what a static C program needs to start, read a directory,
+ * write, and exit. The startup part was measured on a statically linked glibc program,
+ * which reaches readlinkat, brk, arch_prctl, set_tid_address, set_robust_list, rseq,
+ * prlimit64, getrandom, and mprotect before it calls anything the program wrote. It is a
+ * declared list and not a proof: nothing here says the image calls only these, and
+ * deriving the set from the image belongs to a later phase. */
+static const char *const ELF_SYSCALLS[] = {
+    "read",   "write",   "writev",  "openat", "close",  "lseek",       "fstat",
+    "dup",    "dup2",    "dup3",    "fcntl",  "newfstatat", "getdents64", "readlinkat",
+    "mmap", "munmap", "mprotect", "brk",
+    "arch_prctl", "set_tid_address", "set_robust_list", "rseq", "prlimit64", "getrandom",
+    "futex",  "rt_sigreturn", "ioctl", "exit", "exit_group",
+};
+#define LEAF_SYSCALL_COUNT ((sizeof LEAF_SYSCALLS) / sizeof LEAF_SYSCALLS[0])
+#define ELF_SYSCALL_COUNT ((sizeof ELF_SYSCALLS) / sizeof ELF_SYSCALLS[0])
+#define MAX_DECLARED 128
+
+/* Numbers the filter admits, in the order they were declared. */
+static int g_declared[MAX_DECLARED];
+static int g_declared_count;
+/* Built from the declared set; the child installs it unchanged. The program is the arch
+ * check, one equality test per declared number, the kill they jump over, and the allow. */
+#define FILTER_LENGTH(n) (4 + (n) + 2)
+static struct sock_filter g_filter[FILTER_LENGTH(MAX_DECLARED)];
+
+static int syscall_number(const char *name) {
+  for (size_t i = 0; i < sizeof SYSCALL_NAMES / sizeof SYSCALL_NAMES[0]; i++)
+    if (strcmp(SYSCALL_NAMES[i].name, name) == 0) return SYSCALL_NAMES[i].nr;
+  return -1;
+}
+
+static int add_declared(const char *name, char *bad, size_t bad_size) {
+  int nr = syscall_number(name);
+  if (nr < 0) {
+    snprintf(bad, bad_size, "%s", name);
+    return -1;
+  }
+  for (int i = 0; i < g_declared_count; i++)
+    if (g_declared[i] == nr) return 0;
+  if (g_declared_count >= MAX_DECLARED) {
+    snprintf(bad, bad_size, "list is longer than %d names", MAX_DECLARED);
+    return -1;
+  }
+  g_declared[g_declared_count++] = nr;
+  return 0;
+}
+
+/* Turn a declared set into one filter: the arch check, then one equality test per number
+ * that jumps past the kill, then the kill. An undeclared syscall kills the process, so a
+ * guest can reach nothing the caller did not write down. */
+static void build_filter(void) {
+  int n = g_declared_count;
+  size_t k = 0;
+  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch));
+  g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0);
+  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
+  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr));
+  for (int i = 0; i < n; i++)
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)g_declared[i], (uint8_t)(n - i), 0);
+  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
+  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+}
+
+/* Parse `--allow-syscalls`: a profile name, or a comma- or space-separated list. */
+static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
+  g_declared_count = 0;
+  if (spec == NULL) spec = "elf-static";
+  if (strcmp(spec, "leaf") == 0 || strcmp(spec, "leaf-v1") == 0) {
+    for (size_t i = 0; i < LEAF_SYSCALL_COUNT; i++)
+      if (add_declared(LEAF_SYSCALLS[i], bad, bad_size) != 0) return -1;
+    build_filter();
+    return 0;
+  }
+  if (strcmp(spec, "elf-static") == 0) {
+    for (size_t i = 0; i < ELF_SYSCALL_COUNT; i++)
+      if (add_declared(ELF_SYSCALLS[i], bad, bad_size) != 0) return -1;
+    build_filter();
+    return 0;
+  }
+  char copy[1024];
+  if (strlen(spec) >= sizeof copy) {
+    snprintf(bad, bad_size, "list is longer than %zu bytes", sizeof copy - 1);
+    return -1;
+  }
+  snprintf(copy, sizeof copy, "%s", spec);
+  char *save = NULL;
+  for (char *token = strtok_r(copy, ", \t", &save); token != NULL; token = strtok_r(NULL, ", \t", &save)) {
+    if (add_declared(token, bad, bad_size) != 0) return -1;
+  }
+  if (g_declared_count == 0) {
+    snprintf(bad, bad_size, "the declared list is empty");
+    return -1;
+  }
+  build_filter();
+  return 0;
+}
+
 static int install_seccomp(void) {
-  static struct sock_filter filter[] = {
-      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
-      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
-      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_read, 4, 0),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_write, 3, 0),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_exit_group, 2, 0),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_rt_sigreturn, 1, 0),
-      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
-      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-  };
-  struct sock_fprog prog = {.len = (unsigned short)(sizeof filter / sizeof filter[0]), .filter = filter};
+  struct sock_fprog prog;
+  prog.len = (unsigned short)FILTER_LENGTH(g_declared_count);
+  prog.filter = g_filter;
   return (int)syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog);
 }
 
+/* A rule is about an inode, not a name, so the descriptor the caller opened before the
+ * guest's root changed still names the directory the guest sees at /fixture. */
+static int open_path_beneath(int ruleset_fd, int target_fd, uint64_t access) {
+  struct landlock_path_beneath_attr beneath;
+  memset(&beneath, 0, sizeof beneath);
+  beneath.allowed_access = access;
+  beneath.parent_fd = target_fd;
+  return (int)syscall(SYS_landlock_add_rule, ruleset_fd, LANDLOCK_RULE_PATH_BENEATH, &beneath, 0);
+}
+
 /* Deny every file system access the running kernel can express, with no rule that allows
- * anything. Landlock needs no capability, so this holds where chroot cannot be entered,
- * and it is what makes "no host file" true rather than merely unopenable. */
-static int install_landlock(void) {
+ * anything, except reading beneath the one directory the caller named. Landlock needs no
+ * capability, so this holds where chroot cannot be entered, and it is what makes "no host
+ * file" true rather than merely unopenable. With --elf the exception is the fixture
+ * directory, and there is no other. */
+static int install_landlock(int read_fd) {
   long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
   if (abi < 1) return -1;
   struct landlock_ruleset_attr attr;
@@ -276,6 +462,16 @@ static int install_landlock(void) {
   attr.handled_access_fs = fs;
   int fd = (int)syscall(SYS_landlock_create_ruleset, &attr, sizeof attr, 0);
   if (fd < 0) return -1;
+  /* The one allowance: reading, and nothing else, beneath the directory the caller named.
+   * A rule that cannot be added refuses the run rather than leaving the guest with less
+   * than its caller was promised. */
+  if (read_fd >= 0) {
+    uint64_t allowed = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR;
+    if (open_path_beneath(fd, read_fd, allowed) != 0) {
+      close(fd);
+      return -2;
+    }
+  }
   int rc = (int)syscall(SYS_landlock_restrict_self, fd, 0);
   close(fd);
   return rc;
@@ -284,6 +480,176 @@ static int install_landlock(void) {
 static void set_limit(int resource, uint64_t soft, uint64_t hard) {
   struct rlimit rl = {(rlim_t)soft, (rlim_t)hard};
   setrlimit(resource, &rl);
+}
+
+/* ---- the image ------------------------------------------------------- */
+
+/* One PT_LOAD segment, read straight from the image. `page_off` is how far the segment
+ * starts into its first page: a linker aligns a segment's file offset and its address the
+ * same way, not both to a page boundary, so the page a segment starts in is mapped whole
+ * and the segment's first byte still lands at exactly the address its header names. */
+typedef struct {
+  uint64_t base, len, file_off, file_size, page_off;
+  uint32_t flags;
+} elf_segment;
+
+typedef struct {
+  uint64_t entry, phoff, phentsize, phnum;
+  int count;
+  elf_segment segment[MAX_SEGMENTS];
+} elf_image;
+
+/* Everything one run is made of: the bytes, the input, and, in whole-program mode, the
+ * parsed image, its arguments, and the directory the guest may read. */
+typedef struct {
+  const uint8_t *code;
+  uint64_t code_len;
+  const uint8_t *input;
+  uint64_t input_len;
+  const elf_image *elf;
+  int argc;
+  const char *argv[MAX_ARGV];
+  uint64_t stack_bytes;
+  const char *root;
+  const char *fixture_dir;
+  uint64_t cpu_ms, rss_bytes;
+} guest_plan;
+#define MAX_REGIONS 20
+typedef struct {
+  uint64_t base, len, file_off;
+  uint32_t name, perms;
+} region_rec;
+/* Addresses only: the guest can read this page, and it is read-only before the guest
+ * runs, so nothing here can change a verdict. */
+typedef struct {
+  volatile uint64_t code_base, code_len, input_base, stack_top, stack_base, stack_len, entry, top;
+  volatile int64_t root, fs, fixture;
+  volatile int region_count;
+  volatile region_rec region[MAX_REGIONS];
+} shared_page;
+enum { OUT_RETURNED, OUT_EXITED, OUT_TRAP, OUT_FAULT, OUT_SECCOMP, OUT_TIMEOUT, OUT_CPU_LIMIT,
+       OUT_STEP_LIMIT, OUT_SETUP, OUT_NONE };
+/* offset, rax, rdi, rsi, rcx, rdx, r8, r9, r10, r11, rflags */
+typedef struct { uint64_t v[11]; } trace_step;
+
+static shared_page *g_share;
+
+enum { REG_CODE = 1, REG_INPUT, REG_INPUT_GUARD, REG_STACK, REG_STACK_GUARD, REG_TEXT, REG_DATA, REG_RODATA };
+enum { PERM_NONE = 0, PERM_R, PERM_RW, PERM_RX };
+
+static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }
+static uint32_t rd32(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static uint64_t rd64(const uint8_t *p) {
+  return (uint64_t)rd32(p) | ((uint64_t)rd32(p + 4) << 32);
+}
+
+/* Read the program headers. Every refusal here is a setup error with a name, because an
+ * image the helper cannot map as written is not a weaker run: nothing starts. */
+static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char **error) {
+  memset(img, 0, sizeof *img);
+  if (len < 64) {
+    *error = "elf-header-short";
+    return -1;
+  }
+  if (p[0] != 0x7f || p[1] != 'E' || p[2] != 'L' || p[3] != 'F') {
+    *error = "elf-magic";
+    return -1;
+  }
+  if (p[4] != 2 || p[5] != 1) {
+    *error = "elf-class";
+    return -1;
+  }
+  uint16_t type = rd16(p + 16);
+  if (type == 3) {
+    /* ET_DYN: the image asks to be placed at an address of the loader's choosing, and
+     * choosing one would be the helper deciding where the program's bytes go. */
+    *error = "elf-dynamic-base";
+    return -1;
+  }
+  if (type != ET_EXEC) {
+    *error = "elf-type";
+    return -1;
+  }
+  if (rd16(p + 18) != 62) {
+    *error = "elf-machine";
+    return -1;
+  }
+  img->entry = rd64(p + 24);
+  img->phoff = rd64(p + 32);
+  img->phentsize = rd16(p + 54);
+  img->phnum = rd16(p + 56);
+  if (img->phentsize != 56 || img->phnum == 0) {
+    *error = "elf-header-short";
+    return -1;
+  }
+  if (img->phoff > len || (uint64_t)img->phnum * 56 > len - img->phoff) {
+    *error = "elf-header-short";
+    return -1;
+  }
+  for (uint64_t i = 0; i < img->phnum; i++) {
+    const uint8_t *ph = p + img->phoff + i * 56;
+    uint32_t ptype = rd32(ph);
+    if (ptype == 3) {
+      /* A PT_INTERP asks the kernel for a dynamic loader, which this guest cannot have. */
+      *error = "elf-interpreter";
+      return -1;
+    }
+    if (ptype == 2) {
+      *error = "elf-dynamic";
+      return -1;
+    }
+    if (ptype != PT_LOAD) continue;
+    if (img->count == MAX_SEGMENTS) {
+      *error = "elf-segments";
+      return -1;
+    }
+    elf_segment seg;
+    seg.flags = rd32(ph + 4);
+    uint64_t file_off = rd64(ph + 8);
+    uint64_t vaddr = rd64(ph + 16);
+    uint64_t file_size = rd64(ph + 32);
+    uint64_t mem_size = rd64(ph + 40);
+    if (file_size > mem_size || file_off > len || file_size > len - file_off) {
+      *error = "elf-segment";
+      return -1;
+    }
+    if (mem_size == 0) continue; /* nothing to map, so nothing to check */
+    /* The only alignment the image has to keep is the one that lets a segment's bytes
+     * land where its header puts them: its file offset reaches the page boundary the same
+     * way its address does. A segment that breaks that would need its bytes moved inside
+     * a page, which this helper never does. */
+    seg.page_off = vaddr % PAGE;
+    if ((file_off % PAGE) != seg.page_off || file_off < seg.page_off) {
+      *error = "elf-segment-unaligned";
+      return -1;
+    }
+    seg.base = vaddr - seg.page_off;
+    seg.file_off = file_off - seg.page_off;
+    seg.file_size = file_size + seg.page_off;
+    seg.len = (seg.page_off + mem_size + PAGE - 1) / PAGE * PAGE;
+    img->segment[img->count++] = seg;
+  }
+  if (img->count == 0) {
+    *error = "elf-segment";
+    return -1;
+  }
+  for (int i = 0; i < img->count; i++) {
+    const elf_segment *seg = &img->segment[i];
+    if (img->entry < seg->base || img->entry >= seg->base + seg->len || (seg->flags & PF_X) == 0) continue;
+    for (int j = 0; j < img->count; j++) {
+      if (j == i) continue;
+      const elf_segment *other = &img->segment[j];
+      if (seg->base < other->base + other->len && other->base < seg->base + seg->len) {
+        *error = "elf-segment-overlap";
+        return -1;
+      }
+    }
+    return 0;
+  }
+  *error = "elf-entry";
+  return -1;
 }
 
 /* Map `size` bytes with a PROT_NONE page on each side, preferring `base`. */
@@ -295,6 +661,106 @@ static void *map_guarded(uint64_t base, uint64_t size, uint64_t *total_out) {
   if (got == MAP_FAILED) return NULL;
   *total_out = total;
   return (void *)((uint8_t *)got + PAGE);
+}
+
+/* Record one mapping in the page the parent reads, so a fault can be named by the region
+ * it landed in instead of by a bound the host recomputes. */
+static void add_region(uint32_t name, uint32_t perms, uint64_t base, uint64_t len, uint64_t file_off) {
+  int i = g_share->region_count;
+  if (i >= MAX_REGIONS) return;
+  g_share->region[i].name = name;
+  g_share->region[i].perms = perms;
+  g_share->region[i].base = base;
+  g_share->region[i].len = len;
+  g_share->region[i].file_off = file_off;
+  g_share->region_count = i + 1;
+}
+
+/* What the image asks for, as an mprotect flag set. Nothing here widens a request: a
+ * segment the image marks read-only is never mapped writable once its bytes are in. */
+static int segment_protection(uint32_t flags) {
+  if ((flags & PF_X) != 0) return PROT_READ | PROT_EXEC;
+  if ((flags & PF_W) != 0) return PROT_READ | PROT_WRITE;
+  return PROT_READ;
+}
+
+/* Map the page each PT_LOAD segment starts in, and copy its bytes so that its first one
+ * lands at the address the header names. A page already taken is a setup error, never a
+ * relocation. */
+static int map_segments(const elf_image *img, const uint8_t *file) {
+  for (int i = 0; i < img->count; i++) {
+    const elf_segment *seg = &img->segment[i];
+    void *got = mmap((void *)(uintptr_t)seg->base, seg->len, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (got == MAP_FAILED) return -1;
+    memcpy(got, file + seg->file_off, seg->file_size);
+    if ((seg->flags & PF_W) == 0 && mprotect(got, seg->len, segment_protection(seg->flags)) != 0) return -1;
+    /* Memory past the file bytes is zero, from the anonymous mapping, as the image asks. */
+    uint32_t name = (seg->flags & PF_X) != 0 ? REG_TEXT : ((seg->flags & PF_W) != 0 ? REG_DATA : REG_RODATA);
+    uint32_t perms = (seg->flags & PF_X) != 0 ? PERM_RX : ((seg->flags & PF_W) != 0 ? PERM_RW : PERM_R);
+    add_region(name, perms, seg->base, seg->len, seg->file_off);
+  }
+  return 0;
+}
+
+/* The stack the kernel would have built: the argument strings at the top, then the
+ * 16-byte AT_RANDOM block, then the vector of argc, argv, a null, an empty environment,
+ * and the auxiliary vector. Byte offsets are counted from the top of the stack down. */
+static int build_program_stack(uint8_t *stack, uint64_t stack_bytes, const elf_image *img, const guest_plan *plan,
+                              uint64_t *sp_out) {
+  uint64_t top = (uint64_t)(uintptr_t)(stack + stack_bytes) & ~(uint64_t)15;
+  uint64_t argp[MAX_ARGV];
+  for (int i = plan->argc - 1; i >= 0; i--) {
+    size_t n = strlen(plan->argv[i]) + 1;
+    if (top < (uint64_t)(uintptr_t)stack + n + 64) return -1;
+    top -= n;
+    memcpy((void *)(uintptr_t)top, plan->argv[i], n);
+    argp[i] = top;
+  }
+  uint64_t random_bytes = 0;
+  if (top < (uint64_t)(uintptr_t)stack + 16 + 64) return -1;
+  top -= 16;
+  random_bytes = top;
+  int fd = open("/dev/urandom", O_RDONLY);
+  if (fd >= 0) {
+    ssize_t got = read(fd, (void *)(uintptr_t)top, 16);
+    (void)got;
+    close(fd);
+  }
+
+  /* argc, argv, the null that ends it, the null that ends an empty environment, and 13
+   * auxiliary pairs plus AT_NULL. The count is fixed, so the vector's address is known
+   * before any of it is written. */
+  const uint64_t aux_pairs = 14;
+  const uint64_t words = 1 + (uint64_t)plan->argc + 1 + 1 + 2 * aux_pairs;
+  top &= ~(uint64_t)15;
+  if (top < (uint64_t)(uintptr_t)stack + (words + 2) * 8) return -1;
+  uint64_t sp = top - words * 8;
+  if ((sp & 15) != 0) sp -= 8; /* the ABI enters with a 16-byte aligned stack */
+  if (sp < (uint64_t)(uintptr_t)stack + 64) return -1;
+  uint64_t *w = (uint64_t *)(uintptr_t)sp;
+  uint64_t k = 0;
+  w[k++] = (uint64_t)plan->argc;
+  for (int i = 0; i < plan->argc; i++) w[k++] = argp[i];
+  w[k++] = 0;
+  w[k++] = 0; /* envp is empty: the guest is given no environment */
+  w[k++] = 4; w[k++] = PAGE;                              /* AT_PHENT */
+  w[k++] = 5; w[k++] = img->phnum;                        /* AT_PHNUM */
+  w[k++] = 3; w[k++] = img->segment[0].base + img->phoff; /* AT_PHDR */
+  w[k++] = 6; w[k++] = PAGE;                              /* AT_PAGESZ */
+  w[k++] = 9; w[k++] = img->entry;                        /* AT_ENTRY */
+  w[k++] = 7; w[k++] = 0;                                 /* AT_BASE: no loader */
+  w[k++] = 8; w[k++] = 0;                                 /* AT_FLAGS */
+  w[k++] = 11; w[k++] = (uint64_t)getuid();               /* AT_UID */
+  w[k++] = 12; w[k++] = (uint64_t)geteuid();              /* AT_EUID */
+  w[k++] = 13; w[k++] = (uint64_t)getgid();               /* AT_GID */
+  w[k++] = 14; w[k++] = (uint64_t)getegid();              /* AT_EGID */
+  w[k++] = 23; w[k++] = 0;                                /* AT_SECURE */
+  w[k++] = 25; w[k++] = random_bytes;                      /* AT_RANDOM */
+  w[k++] = 0; w[k++] = 0;                                  /* AT_NULL */
+  if (k != words) return -1; /* the count above and the vector written here disagree */
+  *sp_out = sp;
+  return 0;
 }
 
 static uint8_t *read_file(const char *path, uint64_t max, uint64_t *len, int *too_large) {
@@ -333,23 +799,53 @@ static uint8_t *read_file(const char *path, uint64_t max, uint64_t *len, int *to
 
 /* Everything the guest is allowed to see is built here, under ptrace, before the first
  * guest instruction. A failure is a setup error: the child leaves with 120 plus a step. */
-static void child_run(const uint8_t *code, uint64_t code_len, const uint8_t *input, uint64_t input_len,
-                      const char *root, uint64_t cpu_ms, uint64_t rss_bytes) {
+static void child_run(const guest_plan *plan) {
   /* The empty root is the belt to Landlock's braces: where the host allows it, it takes
    * away the paths themselves. Where it does not, the run still has every file access
    * denied, and the reply says which of the two happened. */
   int root_ok = 0;
-  if (root != NULL && chroot(root) == 0 && chdir("/") == 0) root_ok = 1;
+  /* The child opens the fixture itself: the descriptors it inherited were closed before
+   * this ran, and a rule names an inode through a descriptor, so the open has to happen
+   * here, before the root changes. */
+  int read_fd = plan->fixture_dir == NULL ? -1 : open(plan->fixture_dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+  if (plan->fixture_dir != NULL && read_fd < 0) _exit(CHILD_NO_FIXTURE);
+  /* The one directory a whole program may read is mounted read-only inside the empty
+   * root, at a fixed name, before the root is entered. A host that refuses the mount (an
+   * unprivileged namespace on Ubuntu denies CAP_SYS_ADMIN) keeps the directory reachable
+   * through the ruleset alone: the run then has no root to enter, every path but the
+   * fixture is denied by the ruleset, and the reply names the path the guest must use. */
+  int fixture_mounted = 0;
+  if (read_fd >= 0 && plan->root != NULL) {
+    char target[4096];
+    if (snprintf(target, sizeof target, "%s/fixture", plan->root) > 0 && mkdir(target, 0555) == 0 &&
+        mount(plan->fixture_dir, target, NULL, MS_BIND | MS_REC, NULL) == 0 &&
+        mount(NULL, target, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) == 0)
+      fixture_mounted = 1;
+  }
+  if (plan->root != NULL && chroot(plan->root) == 0 && chdir("/") == 0) root_ok = 1;
 
-  uint64_t code_total = 0, code_pages = (code_len + PAGE - 1) / PAGE * PAGE;
-  uint8_t *code_map = map_guarded(CODE_BASE, code_len, &code_total);
-  if (code_map == NULL || mprotect(code_map, code_pages, PROT_READ | PROT_WRITE) != 0) _exit(121);
-  g_share->code_base = (uint64_t)(uintptr_t)code_map;
-  memcpy(code_map, code, code_len);
-  if (mprotect(code_map, code_pages, PROT_READ | PROT_EXEC) != 0) _exit(121);
+  uint64_t mapped = 0;
+  if (plan->elf != NULL) {
+    if (map_segments(plan->elf, plan->code) != 0) _exit(CHILD_ELF_LAYOUT);
+    /* The leaf's single code range does not exist here: the segments are the ranges, and
+     * they are in the region table. */
+    g_share->code_base = 0;
+    g_share->code_len = 0;
+    g_share->entry = plan->elf->entry;
+    for (int i = 0; i < plan->elf->count; i++) mapped += plan->elf->segment[i].len;
+  } else {
+    uint64_t code_total = 0, code_pages = (plan->code_len + PAGE - 1) / PAGE * PAGE;
+    uint8_t *code_map = map_guarded(CODE_BASE, plan->code_len, &code_total);
+    if (code_map == NULL || mprotect(code_map, code_pages, PROT_READ | PROT_WRITE) != 0) _exit(121);
+    g_share->code_base = (uint64_t)(uintptr_t)code_map;
+    memcpy(code_map, plan->code, plan->code_len);
+    if (mprotect(code_map, code_pages, PROT_READ | PROT_EXEC) != 0) _exit(121);
+    add_region(REG_CODE, PERM_RX, (uint64_t)(uintptr_t)code_map, code_pages, 0);
+    mapped += code_total;
+  }
 
   /* The input is right-aligned in its run, so buf[len] is the guard page even at len 0. */
-  uint64_t pages = (input_len + PAGE - 1) / PAGE;
+  uint64_t pages = (plan->input_len + PAGE - 1) / PAGE;
   uint64_t input_total = (pages + 2) * PAGE;
   void *input_run = mmap((void *)(uintptr_t)INPUT_BASE, input_total, PROT_NONE,
                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
@@ -359,37 +855,58 @@ static void child_run(const uint8_t *code, uint64_t code_len, const uint8_t *inp
   uint8_t *body = (uint8_t *)input_run + PAGE;
   if (pages > 0) {
     if (mprotect(body, pages * PAGE, PROT_READ | PROT_WRITE) != 0) _exit(122);
-    memcpy(body + pages * PAGE - input_len, input, input_len);
+    memcpy(body + pages * PAGE - plan->input_len, plan->input, plan->input_len);
     if (mprotect(body, pages * PAGE, PROT_READ) != 0) _exit(122);
+    add_region(REG_INPUT, PERM_R, (uint64_t)(uintptr_t)body, pages * PAGE, 0);
   }
-  uint8_t *buf = body + pages * PAGE - input_len;
+  uint8_t *buf = body + pages * PAGE - plan->input_len;
   g_share->input_base = (uint64_t)(uintptr_t)buf;
+  add_region(REG_INPUT_GUARD, PERM_NONE, (uint64_t)(uintptr_t)body + pages * PAGE, PAGE, 0);
 
   uint64_t stack_total = 0;
-  uint8_t *stack = map_guarded(STACK_BASE, STACK_SIZE, &stack_total);
-  if (stack == NULL || mprotect(stack, STACK_SIZE, PROT_READ | PROT_WRITE) != 0) _exit(123);
-  void *stack_top = (void *)(uintptr_t)(((uint64_t)(uintptr_t)(stack + STACK_SIZE)) & ~(uint64_t)15);
+  uint64_t stack_bytes = plan->elf != NULL ? plan->stack_bytes : STACK_SIZE;
+  uint8_t *stack = map_guarded(STACK_BASE, stack_bytes, &stack_total);
+  if (stack == NULL || mprotect(stack, stack_bytes, PROT_READ | PROT_WRITE) != 0) _exit(123);
+  void *stack_top = (void *)(uintptr_t)(((uint64_t)(uintptr_t)(stack + stack_bytes)) & ~(uint64_t)15);
   g_share->stack_top = (uint64_t)(uintptr_t)stack_top;
+  g_share->stack_base = (uint64_t)(uintptr_t)stack;
+  g_share->stack_len = stack_bytes;
+  add_region(REG_STACK, PERM_RW, (uint64_t)(uintptr_t)stack, stack_bytes, 0);
+  add_region(REG_STACK_GUARD, PERM_NONE, (uint64_t)(uintptr_t)stack - PAGE, PAGE, 0);
+  mapped += input_total + stack_total;
 
-  uint64_t mapped = code_pages + 2 * PAGE + input_total + stack_total;
-  uint64_t cpu_s = (cpu_ms + 999) / 1000;
+  if (plan->elf != NULL) {
+    uint64_t sp = 0;
+    if (build_program_stack(stack, stack_bytes, plan->elf, plan, &sp) != 0) _exit(CHILD_ELF_LAYOUT);
+    g_share->stack_top = sp;
+    g_share->top = sp;
+  }
+
+  uint64_t cpu_s = (plan->cpu_ms + 999) / 1000;
   if (cpu_s < 1) cpu_s = 1;
   set_limit(RLIMIT_CORE, 0, 0);
   set_limit(RLIMIT_CPU, cpu_s, cpu_s + 1);
-  set_limit(RLIMIT_AS, mapped + rss_bytes, mapped + rss_bytes);
+  set_limit(RLIMIT_AS, mapped + plan->rss_bytes, mapped + plan->rss_bytes);
   set_limit(RLIMIT_FSIZE, 0, 0);
   set_limit(RLIMIT_NOFILE, 8, 8);
-  set_limit(RLIMIT_STACK, STACK_SIZE, STACK_SIZE);
+  set_limit(RLIMIT_STACK, stack_bytes, stack_bytes);
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(120);
 
-  g_entry_code = code_map;
+  g_entry_code = (void *)(uintptr_t)g_share->code_base;
   g_entry_buf = buf;
-  g_entry_len = input_len;
+  g_entry_len = plan->input_len;
   g_entry_stack = stack_top;
 
-  int fs_ok = install_landlock() == 0;
+  int fs_ok = install_landlock(read_fd) == 0;
+  /* With a root to enter, the fixture is reachable only through the mount: a host that
+   * refused the mount has no path to give the guest, so the run does not happen. Without
+   * a root, the ruleset is the boundary and the fixture keeps the path the caller gave. */
+  int fixture_ok = fixture_mounted || (read_fd >= 0 && fs_ok && !root_ok);
+  if (read_fd >= 0 && !fixture_ok) _exit(CHILD_NO_FIXTURE);
+  if (read_fd >= 0) close(read_fd);
   g_share->root = root_ok;
   g_share->fs = fs_ok;
+  g_share->fixture = fixture_mounted;
   /* Two independent ways to keep host paths away, and at least one has to hold: the empty
    * root takes the paths away where the host allows chroot, and the ruleset denies every
    * file access where it does not. With neither, the guest would run with the host's file
@@ -408,6 +925,7 @@ static void child_run(const uint8_t *code, uint64_t code_len, const uint8_t *inp
   raise(SIGSTOP);
 
   if (install_seccomp() != 0) _exit(120);
+  if (plan->elf != NULL) enter_program(plan->elf->entry, g_share->top);
   enter_guest();
 }
 
@@ -450,7 +968,7 @@ static void regs_from_ptrace(const struct user_regs_struct *r, uint64_t out[NGRE
 
 typedef struct {
   int outcome, status, sig, timed_out, have_fault, started, returned, reaped, exit_code, out_fd, err_fd;
-  int offset_known;
+  int offset_known, hw_armed;
   uint64_t steps, wall_us, result;
   fault_rec fault;
   trace_step *trace;
@@ -526,6 +1044,16 @@ static void fault_from_stop(int pid, int sig, fault_rec *rec) {
   if (ptrace(PTRACE_GETREGS, pid, NULL, &regs) == 0) {
     rec->rip = (uint64_t)regs.rip;
     regs_from_ptrace(&regs, rec->regs);
+    /* The guest is stopped, so the words under its stack pointer can be read without
+     * changing them. A word the guest cannot reach ends the window. */
+    uint64_t sp = (uint64_t)regs.rsp;
+    for (int i = 0; i < WATCH_BYTES / 8; i++) {
+      errno = 0;
+      long word = ptrace(PTRACE_PEEKDATA, pid, (void *)(uintptr_t)(sp + (uint64_t)i * 8), NULL);
+      if (word == -1 && errno != 0) break;
+      memcpy(rec->dump + (size_t)i * 8, &word, 8);
+      rec->dump_len = (i + 1) * 8;
+    }
   }
 }
 
@@ -571,15 +1099,62 @@ static int guest_trap_at(const uint8_t *code, uint64_t code_len, uint64_t base, 
   return 0;
 }
 
+/* ---- debug registers ------------------------------------------------ */
+
+/* Hardware breakpoints and watchpoints use DR0-DR3 and DR7, through PTRACE_POKEUSER. The
+ * helper never writes a breakpoint opcode into a guest byte: the bytes it was given are
+ * the bytes that run. A3 arms these slots from the command line; A2 arms none and clears
+ * the registers before the first guest instruction, so a stale breakpoint from another
+ * tracer cannot stop this run. */
+typedef struct {
+  uint64_t addr;
+  /* 1 = execute, 2 = write, 3 = read or write; 0 leaves the slot empty. */
+  int kind;
+  /* 1, 2, 4, or 8 bytes. */
+  int len;
+} hw_slot;
+typedef struct { hw_slot slot[4]; } hw_config;
+
+static int poke_user(int pid, size_t offset, uint64_t value) {
+  return ptrace(PTRACE_POKEUSER, pid, (void *)(uintptr_t)offset, (void *)(uintptr_t)value);
+}
+
+/* DR7: the local enable bit and the length/read-write encoding for each armed slot. */
+static uint64_t dr7_for(const hw_config *cfg) {
+  uint64_t dr7 = 0;
+  for (int i = 0; i < 4; i++) {
+    const hw_slot *slot = &cfg->slot[i];
+    if (slot->kind == 0) continue;
+    uint64_t rw = slot->kind == 1 ? 0 : (slot->kind == 2 ? 1 : 3);
+    uint64_t len = slot->len == 1 ? 0 : (slot->len == 2 ? 1 : (slot->len == 8 ? 2 : 3));
+    dr7 |= (uint64_t)1 << (2 * i);
+    dr7 |= rw << (16 + 4 * i);
+    dr7 |= len << (18 + 4 * i);
+  }
+  return dr7;
+}
+
+static int arm_debug_regs(int pid, const hw_config *cfg, int *armed) {
+  *armed = 0;
+  for (int i = 0; i < 4; i++) {
+    size_t offset = offsetof(struct user, u_debugreg[0]) + (size_t)i * 8;
+    if (poke_user(pid, offset, cfg->slot[i].addr) != 0) return -1;
+    if (cfg->slot[i].kind != 0) (*armed)++;
+  }
+  if (poke_user(pid, offsetof(struct user, u_debugreg[7]), dr7_for(cfg)) != 0) return -1;
+  return 0;
+}
+
 /* Drive the guest from its first instruction to its exit, and record what it did. Every
  * outcome here is read from a stop or from the exit status, so a guest that forges what
  * it can write still cannot forge its verdict. */
 static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint8_t *code, int single_step,
-                      run_state *st) {
+                      int program, run_state *st) {
   pipes pl = {&st->out, &st->err, st->out_fd, st->err_fd};
   /* Where the last stop left the guest, which is where the next instruction starts. A
    * SIGTRAP is traced back to the instruction that raised it from here. */
-  uint64_t prev_rip = (uint64_t)(uintptr_t)guest_trap_after_setup + 1;
+  uint64_t prev_rip = program ? (uint64_t)(uintptr_t)guest_elf_trap + 1
+                             : (uint64_t)(uintptr_t)guest_trap_after_setup + 1;
   /* The first stop is the one the child raises for its tracer. If it never comes, the run
    * is over either way: kill whatever the child is doing and reap it here. Its status is
    * still the initial zero on this path, and a zero status reads as a clean exit, so the
@@ -594,6 +1169,12 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     return;
   }
   ptrace(PTRACE_SETOPTIONS, pid, NULL, (void *)(uintptr_t)PTRACE_O_EXITKILL);
+  /* The debug registers are the supervisor's, and they start clean. */
+  hw_config hw;
+  memset(&hw, 0, sizeof hw);
+  int armed = 0;
+  (void)arm_debug_regs(pid, &hw, &armed);
+  st->hw_armed = armed;
   ptrace(PTRACE_CONT, pid, NULL, NULL);
 
   for (;;) {
@@ -630,13 +1211,13 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
        * trap the guest raised itself (int3, int $3, icebp, ...). Only the last one is the
        * guest's, and it is never swallowed: a trap the guest raised is reported as a trap.
        * An int3 leaves RIP one past the byte it trapped on. */
-      if (rip - 1 == (uint64_t)(uintptr_t)guest_trap_on_return) {
+      if (!program && rip - 1 == (uint64_t)(uintptr_t)guest_trap_on_return) {
         st->returned = 1;
         st->result = (uint64_t)regs.rax;
         ptrace(PTRACE_CONT, pid, NULL, NULL);
         continue;
       }
-      if (rip - 1 == (uint64_t)(uintptr_t)guest_trap_after_setup) {
+      if (rip - 1 == (uint64_t)(uintptr_t)(program ? guest_elf_trap : guest_trap_after_setup)) {
         st->started = 1;
         prev_rip = rip;
         if (!single_step) ptrace(PTRACE_CONT, pid, NULL, NULL);
@@ -714,8 +1295,13 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
 
 int main(int argc, char **argv) {
   const char *code_path = NULL, *stdin_path = NULL, *root_path = NULL;
+  const char *elf_path = NULL, *fixture_path = NULL, *syscall_spec = NULL;
+  const char *extra_argv[MAX_ARGV];
+  int extra_argc = 0;
   uint64_t timeout_ms = 2000, cpu_ms = 1000, rss_bytes = 16 * 1024 * 1024;
   uint64_t stdout_cap = 65536, stderr_cap = 65536, max_steps = 4096;
+  uint64_t max_code = MAX_CODE, max_input = MAX_INPUT, stack_bytes = STACK_SIZE;
+  int max_code_given = 0, max_input_given = 0;
   int trace = 0, require_namespaces = 1;
 
   for (int i = 1; i < argc; i++) {
@@ -733,7 +1319,17 @@ int main(int argc, char **argv) {
       continue;
     }
     if (*v == 0) return fail(2, "usage", a);
-    if (strcmp(a, "--code") == 0) code_path = v;
+    if (strcmp(a, "--elf") == 0) elf_path = v;
+    else if (strcmp(a, "--fixture-dir") == 0) fixture_path = v;
+    else if (strcmp(a, "--allow-syscalls") == 0) syscall_spec = v;
+    else if (strcmp(a, "--argv") == 0) {
+      if (extra_argc >= MAX_ARGV) return fail(2, "too-many-arguments", "--argv");
+      extra_argv[extra_argc++] = v;
+    }
+    else if (strcmp(a, "--max-code") == 0) { max_code = strtoull(v, NULL, 10); max_code_given = 1; }
+    else if (strcmp(a, "--max-input") == 0) { max_input = strtoull(v, NULL, 10); max_input_given = 1; }
+    else if (strcmp(a, "--stack-bytes") == 0) stack_bytes = strtoull(v, NULL, 10);
+    else if (strcmp(a, "--code") == 0) code_path = v;
     else if (strcmp(a, "--stdin") == 0) stdin_path = v;
     else if (strcmp(a, "--root") == 0) root_path = v;
     else if (strcmp(a, "--timeout-ms") == 0) timeout_ms = strtoull(v, NULL, 10);
@@ -745,7 +1341,30 @@ int main(int argc, char **argv) {
     else return fail(2, "usage", a);
     i++;
   }
-  if (code_path == NULL) return fail(2, "usage", "--code FILE is required");
+  if (elf_path != NULL && code_path != NULL) return fail(2, "usage", "pass either --elf or --code, not both");
+  if (elf_path == NULL && code_path == NULL) return fail(2, "usage", "--code FILE or --elf FILE is required");
+  if (elf_path == NULL && (fixture_path != NULL || extra_argc > 0)) return fail(2, "usage", "--argv and --fixture-dir need --elf");
+  /* A trace is one entry per instruction, and a whole program has far more of them than a
+   * trace of a leaf is meant to hold. */
+  if (elf_path != NULL && trace) return fail(2, "usage", "--trace needs --code");
+  if (max_code > MAX_ELF_BYTES) max_code = MAX_ELF_BYTES;
+  if (max_input > MAX_ELF_BYTES) max_input = MAX_ELF_BYTES;
+  if (stack_bytes < 16 * 1024) stack_bytes = 16 * 1024;
+  if (stack_bytes > 64 * 1024 * 1024) stack_bytes = 64 * 1024 * 1024;
+  stack_bytes = (stack_bytes + PAGE - 1) / PAGE * PAGE;
+  char bad_syscall[128] = {0};
+  if (declare_syscalls(elf_path != NULL ? syscall_spec : "leaf", bad_syscall, sizeof bad_syscall) != 0)
+    return fail(2, "unknown-syscall", bad_syscall);
+  if (elf_path == NULL) {
+    /* A leaf keeps the ceilings it has always had. */
+    max_code = MAX_CODE;
+    max_input = MAX_INPUT;
+  } else {
+    /* A whole program is larger than a leaf, so an unset ceiling is the whole-program
+     * default and not the leaf's 64 KiB. */
+    if (!max_code_given) max_code = MAX_ELF_BYTES;
+    if (!max_input_given) max_input = 1024 * 1024;
+  }
   /* The helper enforces its own ceiling as well, so a caller that skips the evaluator
    * cannot turn the watchdog off. The reply reports the values it actually used. */
   if (max_steps > MAX_STEPS) max_steps = MAX_STEPS;
@@ -759,15 +1378,29 @@ int main(int argc, char **argv) {
 
   int too_large = 0;
   uint64_t code_len = 0, input_len = 0;
-  uint8_t *code = read_file(code_path, MAX_CODE, &code_len, &too_large);
-  if (code == NULL) return fail(2, "code-unreadable", code_path);
-  if (too_large) return fail(2, "code-too-large", NULL);
-  if (code_len == 0) return fail(2, "code-empty", NULL);
+  const char *code_label = elf_path != NULL ? elf_path : (code_path != NULL ? code_path : "");
+  const char *read_path = elf_path != NULL ? elf_path : code_path;
+  uint8_t *code = read_file(read_path, max_code, &code_len, &too_large);
+  if (code == NULL) return fail(2, elf_path != NULL ? "elf-unreadable" : "code-unreadable", code_label);
+  if (too_large) return fail(2, elf_path != NULL ? "elf-too-large" : "code-too-large", NULL);
+  if (code_len == 0) return fail(2, elf_path != NULL ? "elf-empty" : "code-empty", NULL);
+  elf_image image;
+  if (elf_path != NULL) {
+    const char *error = NULL;
+    if (elf_parse(code, code_len, &image, &error) != 0) return fail(2, error, NULL);
+  }
   uint8_t *input = NULL;
   if (stdin_path != NULL) {
-    input = read_file(stdin_path, MAX_INPUT, &input_len, &too_large);
+    input = read_file(stdin_path, max_input, &input_len, &too_large);
     if (input == NULL) return fail(2, "stdin-unreadable", stdin_path);
     if (too_large) return fail(2, "input-too-large", NULL);
+  }
+  /* A directory the caller cannot name is a usage error, and it is reported here rather
+   * than from inside the guest, where the run has already started. */
+  if (fixture_path != NULL) {
+    int probe = open(fixture_path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (probe < 0) return fail(2, "fixture-unreadable", fixture_path);
+    close(probe);
   }
   int in_fd = open(stdin_path != NULL ? stdin_path : "/dev/null", O_RDONLY);
   if (in_fd < 0) return fail(2, "setup", "stdin");
@@ -823,7 +1456,22 @@ int main(int argc, char **argv) {
     dup2(out_pipe[1], 1);
     dup2(err_pipe[1], 2);
     syscall(SYS_close_range, 3u, ~0u, 0);
-    child_run(code, code_len, input, input_len, namespaces ? root_dir : NULL, cpu_ms, rss_bytes);
+    guest_plan plan;
+    memset(&plan, 0, sizeof plan);
+    plan.code = code;
+    plan.code_len = code_len;
+    plan.input = input;
+    plan.input_len = input_len;
+    plan.elf = elf_path != NULL ? &image : NULL;
+    plan.argc = 1 + extra_argc;
+    plan.argv[0] = "image";
+    for (int i = 0; i < extra_argc; i++) plan.argv[i + 1] = extra_argv[i];
+    plan.stack_bytes = stack_bytes;
+    plan.root = namespaces ? root_dir : NULL;
+    plan.fixture_dir = fixture_path;
+    plan.cpu_ms = cpu_ms;
+    plan.rss_bytes = rss_bytes;
+    child_run(&plan);
     _exit(125);
   }
   close(in_fd);
@@ -841,7 +1489,7 @@ int main(int argc, char **argv) {
   uint64_t start = now_us();
   uint64_t deadline = start + timeout_ms * 1000;
 
-  run_guest(pid, deadline, max_steps, code, trace, &st);
+  run_guest(pid, deadline, max_steps, code, trace, elf_path != NULL, &st);
   st.wall_us = now_us() - start;
   if (!st.reaped) kill_and_reap(pid, &st);
   drain(out_pipe[0], &st.out);
@@ -853,6 +1501,16 @@ int main(int argc, char **argv) {
   if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_NO_ISOLATION) {
     if (made_root) rmdir(root);
     return fail(2, "isolation-unavailable", "chroot and the Landlock ruleset both failed");
+  }
+  /* The child could not lay the image out as its own headers describe, or could not give
+   * the guest the fixture directory. Either way no guest instruction ran. */
+  if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_ELF_LAYOUT) {
+    if (made_root) rmdir(root);
+    return fail(2, "elf-layout", "a segment address is already taken, or the stack is too small");
+  }
+  if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_NO_FIXTURE) {
+    if (made_root) rmdir(root);
+    return fail(2, "fixture-unavailable", "the run cannot mount the fixture directory read-only");
   }
 
   st.sig = WIFSIGNALED(st.status) ? WTERMSIG(st.status) : 0;
@@ -910,7 +1568,10 @@ int main(int argc, char **argv) {
              (unsigned long long)st.fault.rip, (unsigned long long)st.fault.addr);
     for (int i = 0; i < NGREGS; i++) out_reg(&b, REG_NAMES[i], st.fault.regs[i]);
     b.n -= 1;
-    out_addf(&b, "}}");
+    out_addf(&b, "}");
+    out_addf(&b, ",\"stackDumpBase\":\"0x%llx\"", (unsigned long long)st.fault.regs[15]);
+    out_hex(&b, "stackDump", st.fault.dump, (uint64_t)st.fault.dump_len);
+    out_addf(&b, "}");
   }
   out_addf(&b, ",\"isolation\":{\"seccomp\":true,\"namespaces\":%s,\"required\":%s,"
                "\"root\":%s,\"fs\":%s}",
@@ -919,6 +1580,79 @@ int main(int argc, char **argv) {
   out_addf(&b, ",\"addresses\":{\"code\":\"0x%llx\",\"input\":\"0x%llx\",\"stackTop\":\"0x%llx\"}",
            (unsigned long long)g_share->code_base, (unsigned long long)g_share->input_base,
            (unsigned long long)g_share->stack_top);
+  out_addf(&b, ",\"mode\":\"%s\",\"entry\":\"0x%llx\",\"hwBreakpoints\":%d",
+           elf_path != NULL ? "elf" : "leaf", (unsigned long long)g_share->entry, st.hw_armed);
+  /* The argument vector the guest was given, so a reader can see what it saw. */
+  out_addf(&b, ",\"argv\":[");
+  if (elf_path != NULL) {
+    for (int i = 0; i < 1 + extra_argc; i++) {
+      out_addf(&b, "%s\"", i == 0 ? "" : ",");
+      for (const char *c = i == 0 ? "image" : extra_argv[i - 1]; *c != 0; c++) {
+        if (*c == '"' || *c == '\\') out_addf(&b, "\\");
+        if ((unsigned char)*c < 0x20) out_addf(&b, "\\u%04x", (unsigned)(unsigned char)*c);
+        else out_addf(&b, "%c", *c);
+      }
+      out_addf(&b, "\"");
+    }
+  }
+  out_addf(&b, "]");
+  /* The declared syscalls, by the names the caller wrote. */
+  out_addf(&b, ",\"syscalls\":{\"declared\":[");
+  for (int i = 0; i < g_declared_count; i++) {
+    const char *name = "?";
+    for (size_t j = 0; j < sizeof SYSCALL_NAMES / sizeof SYSCALL_NAMES[0]; j++)
+      if (SYSCALL_NAMES[j].nr == g_declared[i]) name = SYSCALL_NAMES[j].name;
+    out_addf(&b, "%s\"%s\"", i == 0 ? "" : ",", name);
+  }
+  out_addf(&b, "]}");
+  /* The fixture directory, when the run had one, at the path the guest must use: the
+   * fixed name inside a root it entered, the mount point on the host when the mount holds
+   * but the root did not, and the caller's own path when the ruleset is the boundary. */
+  if (elf_path != NULL && fixture_path != NULL) {
+    char wherever[4096];
+    const char *where = fixture_path;
+    if (g_share->fixture && g_share->root) {
+      where = "/fixture";
+    } else if (g_share->fixture && root_dir != NULL &&
+               snprintf(wherever, sizeof wherever, "%s/fixture", root_dir) > 0) {
+      where = wherever;
+    }
+    out_addf(&b, ",\"fixture\":{\"path\":\"%s\",\"readOnly\":true,\"mounted\":%s}",
+             where, g_share->fixture ? "true" : "false");
+  } else {
+    out_addf(&b, ",\"fixture\":null");
+  }
+  /* Every mapping the guest can touch, in the order it was made. */
+  out_addf(&b, ",\"regions\":[");
+  for (int i = 0; i < g_share->region_count; i++) {
+    const region_rec region = g_share->region[i];
+    const char *name = "region";
+    switch (region.name) {
+      case REG_CODE: name = "code"; break;
+      case REG_INPUT: name = "input"; break;
+      case REG_INPUT_GUARD: name = "input-guard"; break;
+      case REG_STACK: name = "stack"; break;
+      case REG_STACK_GUARD: name = "stack-guard"; break;
+      case REG_TEXT: name = "text"; break;
+      case REG_DATA: name = "data"; break;
+      case REG_RODATA: name = "rodata"; break;
+      default: break;
+    }
+    const char *perms = "none";
+    switch (region.perms) {
+      case PERM_R: perms = "r"; break;
+      case PERM_RW: perms = "rw"; break;
+      case PERM_RX: perms = "rx"; break;
+      default: break;
+    }
+    out_addf(&b, "%s{\"name\":\"%s\",\"base\":\"0x%llx\",\"size\":%llu,"
+                 "\"perms\":\"%s\",\"fileOffset\":",
+             i == 0 ? "" : ",", name, (unsigned long long)region.base, (unsigned long long)region.len, perms);
+    if (region.name == REG_TEXT || region.name == REG_DATA || region.name == REG_RODATA || region.name == REG_CODE)
+      out_addf(&b, "%llu}", (unsigned long long)region.file_off);
+    else out_addf(&b, "null}");
+  }
+  out_addf(&b, "]");
   {
     /* Always present, as 0 and [] when the run was not traced: a reply has one shape. */
     out_addf(&b, ",\"steps\":%llu,\"trace\":[", (unsigned long long)st.steps);
@@ -932,9 +1666,12 @@ int main(int argc, char **argv) {
     out_addf(&b, "]");
   }
   out_addf(&b, ",\"limits\":{\"timeoutMs\":%llu,\"cpuMs\":%llu,\"rssBytes\":%llu,"
-               "\"stdoutCap\":%llu,\"stderrCap\":%llu}",
+               "\"stdoutCap\":%llu,\"stderrCap\":%llu,\"maxCodeBytes\":%llu,"
+               "\"maxInputBytes\":%llu,\"stackBytes\":%llu}",
            (unsigned long long)timeout_ms, (unsigned long long)cpu_ms, (unsigned long long)rss_bytes,
-           (unsigned long long)stdout_cap, (unsigned long long)stderr_cap);
+           (unsigned long long)stdout_cap, (unsigned long long)stderr_cap,
+           (unsigned long long)max_code, (unsigned long long)max_input,
+           (unsigned long long)(elf_path != NULL ? stack_bytes : STACK_SIZE));
   out_addf(&b, ",\"wallUs\":%llu}\n", (unsigned long long)st.wall_us);
   fwrite(b.p, 1, b.n, stdout);
   if (made_root) rmdir(root);

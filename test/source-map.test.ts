@@ -356,3 +356,10 @@ test("a trailing byte-less line and CRLF line endings keep their byte ranges", (
     ],
   );
 });
+
+test("the map keeps every written line, including the blank ones, without their terminators", () => {
+  const map = mapOf("31c0 ; two bytes\r\n\r\nc3\r\n", "crlf.hex");
+  assert.deepEqual(map.sourceLines, ["31c0 ; two bytes", "", "c3", ""]);
+  /* A line that carries no bytes and no annotation is context only: it frames nothing. */
+  assert.deepEqual(map.lines.map((record) => record.line), [1, 3]);
+});

@@ -35,6 +35,10 @@ export type GuestFault = {
   rip: string;
   addr: string;
   registers: Record<string, string>;
+  /** `rsp` when the guest stopped, and the bytes read from it at that moment. */
+  stackDumpBase: string;
+  /** Up to 64 bytes from `stackDumpBase`, lowercase hex; shorter when the window ends. */
+  stackDump: string;
 };
 
 export type TraceStep = {
@@ -58,6 +62,30 @@ export type GuestLimitsEcho = {
   rssBytes: number;
   stdoutCap: number;
   stderrCap: number;
+  /** The largest image the helper would read, and the largest stack it would map. */
+  maxCodeBytes: number;
+  maxInputBytes: number;
+  stackBytes: number;
+};
+
+/** One mapping the guest can touch, as the helper made it. */
+export type GuestRegion = {
+  /** `code`, `input`, `input-guard`, `stack`, `stack-guard`, `text`, `data`, or `rodata`. */
+  name: string;
+  base: string;
+  size: number;
+  /** `r`, `rw`, `rx`, or `none` for a page with no access at all. */
+  perms: string;
+  /** The file offset of the region's first byte, or null for a range with no file. */
+  fileOffset: number | null;
+};
+
+/** The read-only directory a whole program may open, at a fixed guest path. */
+export type GuestFixture = {
+  path: string;
+  readOnly: boolean;
+  /** True when the directory is a read-only bind mount inside the guest's root. */
+  mounted: boolean;
 };
 
 export type GuestAddresses = {
@@ -101,6 +129,18 @@ export type GuestRun = {
   signal: number | null;
   signalName: string | null;
   fault: GuestFault | null;
+  /** `leaf` for the leaf ABI, `elf` for a whole static program. */
+  mode: string;
+  /** The address the guest was entered at; `0x0` when the leaf ABI called the code. */
+  entry: string;
+  /** The argument vector the guest was given; empty in leaf mode. */
+  argv: string[];
+  /** The declared syscall set, by the names the caller wrote. */
+  syscalls: { declared: string[] };
+  fixture: GuestFixture | null;
+  regions: GuestRegion[];
+  /** How many hardware breakpoint slots were armed; 0 for every run that names none. */
+  hwBreakpoints: number;
   isolation: GuestIsolation;
   addresses: GuestAddresses;
   /** The limits the helper actually applied, which may be tighter than the request. */
@@ -163,9 +203,16 @@ export function emptyRun(): GuestRun {
     signal: null,
     signalName: null,
     fault: null,
+    mode: "leaf",
+    entry: "0x0",
+    argv: [],
+    syscalls: { declared: [] },
+    fixture: null,
+    regions: [],
+    hwBreakpoints: 0,
     isolation: { seccomp: false, namespaces: false, required: false, root: false, fs: false },
     addresses: { code: "", input: "", stackTop: "" },
-    limits: { timeoutMs: 0, cpuMs: 0, rssBytes: 0, stdoutCap: 0, stderrCap: 0 },
+    limits: { timeoutMs: 0, cpuMs: 0, rssBytes: 0, stdoutCap: 0, stderrCap: 0, maxCodeBytes: 0, maxInputBytes: 0, stackBytes: 0 },
     steps: 0,
     trace: [],
     wallUs: 0,

@@ -14,7 +14,7 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
@@ -285,25 +285,121 @@ export function runGuest(req: GuestRequest): RunReply {
 
   const limits: GuestLimits = clampLimits(req.limits);
   const args: string[] = guestArguments(req, codePath, stdinPath);
+  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs);
+  rmSync(dir, { recursive: true, force: true });
+  if (reply.error !== "") return reply;
+  return { run: reply.run, error: "", detail: "", verified: verification !== null, verification: null };
+}
 
+/**
+ * One run of the helper, with the bytes and the input in a private directory that is
+ * removed afterwards whatever happened. A reply that is not a verdict and not an error
+ * reply is `guest-nonsense`: the helper's own output is the only thing that can be.
+ */
+function spawnHelper(binary: string, args: readonly string[], cwd: string, timeoutMs: number): RunReply {
   const result = spawnSync(binary, args, {
-    cwd: dir,
+    cwd,
     encoding: "utf8",
-    timeout: limits.timeoutMs + 10_000,
+    timeout: timeoutMs + 10_000,
     maxBuffer: 32 * 1024 * 1024,
     env: {},
   });
-  rmSync(dir, { recursive: true, force: true });
-
   if (result.error !== undefined) {
     return { run: emptyRun(), error: "guest-spawn", detail: binary + " could not be run", verified: false, verification: null };
   }
   const stdout: string = result.stdout ?? "";
   const run: GuestRun | null = parseGuestRun(stdout);
-  if (run !== null) return { run, error: "", detail: "", verified: verification !== null, verification: null };
+  if (run !== null) return { run, error: "", detail: "", verified: false, verification: null };
   const reported: Failure | null = parseGuestError(stdout);
   if (reported !== null) {
     return { run: emptyRun(), error: reported.error, detail: reported.detail, verified: false, verification: null };
   }
   return { run: emptyRun(), error: "guest-nonsense", detail: stdout.slice(0, 400), verified: false, verification: null };
+}
+
+/* ---- whole programs -------------------------------------------------- */
+
+/**
+ * One whole-program run: a static ELF64 image, run at the addresses its own headers name.
+ *
+ * There is no verifier for a whole program in this phase, and the reply says so with
+ * `verified: false`: the leaf verifier proves a 128-byte leaf, and pretending it proved a
+ * whole program would be a false statement about the bytes that ran. What the run does
+ * guarantee is the boundary: the segments are mapped where the image puts them, no byte
+ * is translated or relocated, and every syscall has to be declared.
+ */
+export type ElfRequest = {
+  elf: Uint8Array;
+  /** Arguments after argv[0], which is always `image`. */
+  argv: readonly string[];
+  stdin: Uint8Array;
+  /** A directory the guest may read at `/fixture`, or null. */
+  fixtureDir: string | null;
+  /** A profile name (`elf-static`, `leaf`) or a comma-separated list of syscall names. */
+  allowSyscalls: string;
+  limits: GuestLimits;
+  maxCode: number;
+  maxInput: number;
+  stackBytes: number;
+  requireNamespaces: boolean;
+};
+
+/** A whole program is larger than a leaf, so it starts with a larger ceiling. */
+export const ELF_DEFAULT_MAX_CODE: number = 16 * 1024 * 1024;
+export const ELF_DEFAULT_MAX_INPUT: number = 1024 * 1024;
+export const ELF_DEFAULT_STACK: number = 64 * 1024;
+export const ELF_CEILING_MAX_CODE: number = 64 * 1024 * 1024;
+export const ELF_CEILING_MAX_INPUT: number = 64 * 1024 * 1024;
+export const ELF_CEILING_STACK: number = 64 * 1024 * 1024;
+export const DEFAULT_SYSCALLS: string = "elf-static";
+
+/** The argument vector for one whole-program run, without a shell in between. */
+export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string): string[] {
+  const limits: GuestLimits = clampLimits(req.limits);
+  const args: string[] = [
+    "--elf",
+    elfPath,
+    "--stdin",
+    stdinPath,
+    "--timeout-ms",
+    String(limits.timeoutMs),
+    "--cpu-ms",
+    String(limits.cpuMs),
+    "--rss-bytes",
+    String(limits.rssBytes),
+    "--stdout-cap",
+    String(limits.stdoutCap),
+    "--stderr-cap",
+    String(limits.stderrCap),
+    "--max-code",
+    String(clamp(req.maxCode, 1, ELF_CEILING_MAX_CODE)),
+    "--max-input",
+    String(clamp(req.maxInput, 0, ELF_CEILING_MAX_INPUT)),
+    "--stack-bytes",
+    String(clamp(req.stackBytes, 16 * 1024, ELF_CEILING_STACK)),
+    "--allow-syscalls",
+    req.allowSyscalls,
+    req.requireNamespaces ? "--require-namespaces" : "--allow-no-namespaces",
+  ];
+  /* One argument per flag, in the order the caller gave them. */
+  for (const value of req.argv) args.push("--argv", value);
+  /* The helper runs in the run's private directory, so a relative path would name
+   * something else there. */
+  if (req.fixtureDir !== null) args.push("--fixture-dir", resolve(req.fixtureDir));
+  return args;
+}
+
+export function runElf(req: ElfRequest): RunReply {
+  const binary: string = guestBinaryPath();
+  if (binary === "") return missingHelperReply(helperCandidates());
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-elf-"));
+  const elfPath: string = join(dir, "image.elf");
+  const stdinPath: string = join(dir, "stdin.bin");
+  writeFileSync(elfPath, req.elf);
+  writeFileSync(stdinPath, req.stdin);
+  const limits: GuestLimits = clampLimits(req.limits);
+  const args: string[] = elfArguments(req, elfPath, stdinPath);
+  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs);
+  rmSync(dir, { recursive: true, force: true });
+  return reply;
 }
