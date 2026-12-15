@@ -966,9 +966,21 @@ static void regs_from_ptrace(const struct user_regs_struct *r, uint64_t out[NGRE
   memcpy(out, v, sizeof v);
 }
 
+/* One hardware breakpoint or watchpoint stop, as the parent recorded it. `image_off` is
+ * where `rip` falls in the bytes the caller named when it falls there at all, which is the
+ * offset the host turns into a source line. */
+#define MAX_HW_HITS 64
+typedef struct {
+  int slot, kind, hit, has_offset;
+  uint64_t rip, addr, image_off;
+  uint64_t dr6;
+} hw_hit;
+
 typedef struct {
   int outcome, status, sig, timed_out, have_fault, started, returned, reaped, exit_code, out_fd, err_fd;
   int offset_known, hw_armed;
+  int hw_hit_count, hw_hits_truncated, hw_slot_hits[4];
+  hw_hit hit[MAX_HW_HITS];
   uint64_t steps, wall_us, result;
   fault_rec fault;
   trace_step *trace;
@@ -1103,20 +1115,36 @@ static int guest_trap_at(const uint8_t *code, uint64_t code_len, uint64_t base, 
 
 /* Hardware breakpoints and watchpoints use DR0-DR3 and DR7, through PTRACE_POKEUSER. The
  * helper never writes a breakpoint opcode into a guest byte: the bytes it was given are
- * the bytes that run. A3 arms these slots from the command line; A2 arms none and clears
- * the registers before the first guest instruction, so a stale breakpoint from another
- * tracer cannot stop this run. */
+ * the bytes that run. `--break-offset` and `--watch-addr` arm the slots from the command
+ * line; a run that names none clears all four before the first guest instruction, so a
+ * stale breakpoint from another tracer cannot stop this run. */
 typedef struct {
   uint64_t addr;
+  /* The offset the caller named for an execute slot, in the bytes it gave the run. */
+  uint64_t image_off;
   /* 1 = execute, 2 = write, 3 = read or write; 0 leaves the slot empty. */
   int kind;
   /* 1, 2, 4, or 8 bytes. */
   int len;
+  /* True while `addr` is still an offset from the code base the child maps. */
+  int relative;
 } hw_slot;
-typedef struct { hw_slot slot[4]; } hw_config;
+typedef struct { hw_slot slot[4]; int count; } hw_config;
+
+/* What the caller asked for, in the order it named the slots. The child decides where its
+ * bytes land, so a leaf's execute slot keeps its offset here until the first stop. */
+static hw_config g_hw;
 
 static int poke_user(int pid, size_t offset, uint64_t value) {
   return ptrace(PTRACE_POKEUSER, pid, (void *)(uintptr_t)offset, (void *)(uintptr_t)value);
+}
+
+static int peek_user(int pid, size_t offset, uint64_t *value) {
+  errno = 0;
+  long got = ptrace(PTRACE_PEEKUSER, pid, (void *)(uintptr_t)offset, NULL);
+  if (got == -1 && errno != 0) return -1;
+  *value = (uint64_t)got;
+  return 0;
 }
 
 /* DR7: the local enable bit and the length/read-write encoding for each armed slot. */
@@ -1145,6 +1173,45 @@ static int arm_debug_regs(int pid, const hw_config *cfg, int *armed) {
   return 0;
 }
 
+/* The offset in the bytes the caller named that an address falls at, or 0 when it falls
+ * outside every region that came from a file. The child recorded the regions, so the parent
+ * reads the answer instead of recomputing where the image put its segments. */
+static int image_offset_of(uint64_t address, uint64_t *off) {
+  for (int i = 0; i < g_share->region_count; i++) {
+    const region_rec region = g_share->region[i];
+    if (region.name != REG_CODE && region.name != REG_TEXT && region.name != REG_DATA &&
+        region.name != REG_RODATA)
+      continue;
+    if (address < region.base || address >= region.base + region.len) continue;
+    *off = region.file_off + (address - region.base);
+    return 1;
+  }
+  return 0;
+}
+
+/* Record one stop in the report. A slot that keeps firing on a hot instruction past the
+ * cap is counted but not named again, so a loop cannot fill the reply. */
+static void record_hit(run_state *st, int slot, int kind, uint64_t dr6, uint64_t rip, uint64_t addr) {
+  st->hw_slot_hits[slot]++;
+  if (st->hw_hit_count >= MAX_HW_HITS) {
+    st->hw_hits_truncated = 1;
+    return;
+  }
+  hw_hit *hit = &st->hit[st->hw_hit_count++];
+  memset(hit, 0, sizeof *hit);
+  hit->slot = slot;
+  hit->kind = kind;
+  hit->hit = st->hw_slot_hits[slot];
+  hit->rip = rip;
+  hit->addr = addr;
+  hit->dr6 = dr6;
+  uint64_t off = 0;
+  if (image_offset_of(rip, &off)) {
+    hit->image_off = off;
+    hit->has_offset = 1;
+  }
+}
+
 /* Drive the guest from its first instruction to its exit, and record what it did. Every
  * outcome here is read from a stop or from the exit status, so a guest that forges what
  * it can write still cannot forge its verdict. */
@@ -1155,6 +1222,9 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
    * SIGTRAP is traced back to the instruction that raised it from here. */
   uint64_t prev_rip = program ? (uint64_t)(uintptr_t)guest_elf_trap + 1
                              : (uint64_t)(uintptr_t)guest_trap_after_setup + 1;
+  /* Set when the stop was an execute breakpoint, so the resume clears the fault for the
+   * instruction the guest is about to run. */
+  int resume_rf = 0;
   /* The first stop is the one the child raises for its tracer. If it never comes, the run
    * is over either way: kill whatever the child is doing and reap it here. Its status is
    * still the initial zero on this path, and a zero status reads as a clean exit, so the
@@ -1169,11 +1239,20 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     return;
   }
   ptrace(PTRACE_SETOPTIONS, pid, NULL, (void *)(uintptr_t)PTRACE_O_EXITKILL);
-  /* The debug registers are the supervisor's, and they start clean. */
+  /* The debug registers are the supervisor's, and they start clean: every slot the caller
+   * did not name is cleared here, before the first guest instruction. A leaf's execute slot
+   * still holds an offset, and the child has mapped its bytes by now. */
   hw_config hw;
   memset(&hw, 0, sizeof hw);
+  hw.count = g_hw.count;
+  for (int i = 0; i < 4; i++) {
+    hw.slot[i] = g_hw.slot[i];
+    if (hw.slot[i].kind != 0 && hw.slot[i].relative) hw.slot[i].addr += g_share->code_base;
+  }
   int armed = 0;
-  (void)arm_debug_regs(pid, &hw, &armed);
+  /* A kernel that refuses the registers refuses the run: it must not quietly go on with a
+   * breakpoint the caller asked for. No guest instruction has run at this point. */
+  if (arm_debug_regs(pid, &hw, &armed) != 0) return;
   st->hw_armed = armed;
   ptrace(PTRACE_CONT, pid, NULL, NULL);
 
@@ -1204,42 +1283,73 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     uint64_t base = g_share->code_base, code_len = g_share->code_len;
     uint64_t rip = (uint64_t)regs.rip;
     int inside = rip >= base && rip < base + code_len;
+    /* Whether this stop completed an instruction, which is what a trace records. An execute
+     * breakpoint stops before its instruction runs, so that stop is not one. */
+    int counts_as_a_step = 1;
 
     if (sig == SIGTRAP) {
-      /* Four things stop a traced guest with SIGTRAP: the trap before its first
-       * instruction, the trap after it returned, the completion of a single step, and a
-       * trap the guest raised itself (int3, int $3, icebp, ...). Only the last one is the
-       * guest's, and it is never swallowed: a trap the guest raised is reported as a trap.
-       * An int3 leaves RIP one past the byte it trapped on. */
-      if (!program && rip - 1 == (uint64_t)(uintptr_t)guest_trap_on_return) {
-        st->returned = 1;
-        st->result = (uint64_t)regs.rax;
-        ptrace(PTRACE_CONT, pid, NULL, NULL);
-        continue;
-      }
-      if (rip - 1 == (uint64_t)(uintptr_t)(program ? guest_elf_trap : guest_trap_after_setup)) {
-        st->started = 1;
-        prev_rip = rip;
-        if (!single_step) ptrace(PTRACE_CONT, pid, NULL, NULL);
-        else ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
-        continue;
-      }
-      /* A single step is the one SIGTRAP here that is not the guest's, and only a traced
-       * run produces it. The signal info cannot separate them: a step over a syscall
-       * reports TRAP_BRKPT, the same code an int3 raises, and an icebp reports TRAP_TRACE,
-       * the same code a step does. The instruction that ran is what tells them apart, and
-       * the previous stop named where it started. A plain run is never single-stepped, so
-       * there every SIGTRAP left is the guest's. */
-      if (!single_step || guest_trap_at(code, code_len, base, prev_rip, rip)) {
-        fault_from_stop(pid, SIGTRAP, &st->fault);
-        if (rip - 1 >= base && rip - 1 < base + code_len && code[rip - 1 - base] == 0xCC) {
-          st->fault.rip = rip - 1; /* int3 is one byte long */
-          st->offset_known = 1;
+      /* A hardware breakpoint or watchpoint stops the guest with a debug exception, which
+       * arrives as SIGTRAP and names the slot in DR6. DR6 is read and cleared at every
+       * SIGTRAP, because its bits are sticky: an earlier hit must not make a later guest
+       * trap look like a breakpoint, and the guest's own trap is never swallowed. */
+      uint64_t dr6 = 0;
+      int have_dr6 = peek_user(pid, offsetof(struct user, u_debugreg[6]), &dr6) == 0;
+      if (have_dr6) (void)poke_user(pid, offsetof(struct user, u_debugreg[6]), 0);
+      if (have_dr6 && (dr6 & 0xF) != 0) {
+        /* One stop can name more than one slot, so each set bit is one hit. */
+        int any_execute = 0;
+        for (int i = 0; i < 4; i++) {
+          if ((dr6 & ((uint64_t)1 << i)) == 0 || hw.slot[i].kind == 0) continue;
+          if (hw.slot[i].kind == 1) any_execute = 1;
+          record_hit(st, i, hw.slot[i].kind, dr6, rip, hw.slot[i].addr);
         }
-        st->have_fault = 1;
-        st->outcome = OUT_TRAP;
-        kill_and_reap(pid, st);
-        return;
+        /* BS says the stop is the end of a single-step, and that stop can carry a data hit
+         * too. Without BS an execute slot stops the guest before its instruction. */
+        int before_execute = any_execute && (dr6 & 0x4000) == 0;
+        /* An execute breakpoint stops before the instruction runs, so resuming on the same
+         * address would stop on it again. RF in EFLAGS suppresses that one fault, and the
+         * processor clears RF again after the instruction. The instruction itself has not
+         * run yet, so this stop is not a step of the trace either. */
+        if (before_execute) {
+          resume_rf = 1;
+          counts_as_a_step = 0;
+        }
+      } else {
+        /* Four things stop a traced guest with SIGTRAP: the trap before its first
+         * instruction, the trap after it returned, the completion of a single step, and a
+         * trap the guest raised itself (int3, int $3, icebp, ...). Only the last one is the
+         * guest's, and it is never swallowed: a trap the guest raised is reported as a trap.
+         * An int3 leaves RIP one past the byte it trapped on. */
+        if (!program && rip - 1 == (uint64_t)(uintptr_t)guest_trap_on_return) {
+          st->returned = 1;
+          st->result = (uint64_t)regs.rax;
+          ptrace(PTRACE_CONT, pid, NULL, NULL);
+          continue;
+        }
+        if (rip - 1 == (uint64_t)(uintptr_t)(program ? guest_elf_trap : guest_trap_after_setup)) {
+          st->started = 1;
+          prev_rip = rip;
+          if (!single_step) ptrace(PTRACE_CONT, pid, NULL, NULL);
+          else ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
+          continue;
+        }
+        /* A single step is the one SIGTRAP here that is not the guest's, and only a traced
+         * run produces it. The signal info cannot separate them: a step over a syscall
+         * reports TRAP_BRKPT, the same code an int3 raises, and an icebp reports TRAP_TRACE,
+         * the same code a step does. The instruction that ran is what tells them apart, and
+         * the previous stop named where it started. A plain run is never single-stepped, so
+         * there every SIGTRAP left is the guest's. */
+        if (!single_step || guest_trap_at(code, code_len, base, prev_rip, rip)) {
+          fault_from_stop(pid, SIGTRAP, &st->fault);
+          if (rip - 1 >= base && rip - 1 < base + code_len && code[rip - 1 - base] == 0xCC) {
+            st->fault.rip = rip - 1; /* int3 is one byte long */
+            st->offset_known = 1;
+          }
+          st->have_fault = 1;
+          st->outcome = OUT_TRAP;
+          kill_and_reap(pid, st);
+          return;
+        }
       }
     } else if (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE) {
       fault_from_stop(pid, sig, &st->fault);
@@ -1266,7 +1376,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       return;
     }
 
-    if (inside) {
+    if (inside && counts_as_a_step) {
       if (st->trace != NULL) {
         if (st->steps >= max_steps) {
           st->outcome = OUT_STEP_LIMIT;
@@ -1288,9 +1398,99 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     }
     /* The instruction at `rip` is the one the next stop will have run. */
     prev_rip = rip;
+    /* An execute breakpoint stopped the guest before this instruction ran, so RF goes into
+     * the resume state to let it run once without the same fault. */
+    if (resume_rf) {
+      regs.eflags |= 0x10000u;
+      ptrace(PTRACE_SETREGS, pid, NULL, &regs);
+      resume_rf = 0;
+    }
     if (single_step) ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
     else ptrace(PTRACE_CONT, pid, NULL, NULL);
   }
+}
+
+/* A number the caller wrote: decimal, or hexadecimal with a `0x` prefix. */
+static int parse_u64(const char *text, uint64_t *value) {
+  const char *p = text;
+  int base = 10;
+  if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+    p += 2;
+    base = 16;
+  }
+  if (*p == 0) return -1;
+  /* Every digit has to belong to the base. A `0x` prefix does not settle the first one:
+   * `0xa` is ten, and a check that reads only the first character calls it a usage error. */
+  for (const char *d = p; *d != 0; d++) {
+    int decimal = *d >= '0' && *d <= '9';
+    int hexadecimal = decimal || (*d >= 'a' && *d <= 'f') || (*d >= 'A' && *d <= 'F');
+    if (base == 16 ? !hexadecimal : !decimal) return -1;
+  }
+  char *end = NULL;
+  errno = 0;
+  unsigned long long got = strtoull(p, &end, base);
+  if (errno != 0 || end == NULL || *end != 0) return -1;
+  *value = (uint64_t)got;
+  return 0;
+}
+
+/* `addr:len:rw`: the address, how many bytes the processor watches, and the access that
+ * trips it. The hardware has a write watchpoint and a read-or-write watchpoint and no
+ * watchpoint that trips on a read alone, so `r` arms the read-or-write one. */
+static int parse_watch(const char *text, hw_slot *slot) {
+  char buf[128];
+  if (strlen(text) >= sizeof buf) return -1;
+  memcpy(buf, text, strlen(text) + 1);
+  char *addr = buf;
+  char *bytes = strchr(buf, ':');
+  if (bytes == NULL) return -1;
+  *bytes++ = 0;
+  char *access = strchr(bytes, ':');
+  if (access == NULL) return -1;
+  *access++ = 0;
+  if (strchr(access, ':') != NULL) return -1;
+  uint64_t address = 0, len = 0;
+  if (parse_u64(addr, &address) != 0) return -1;
+  if (parse_u64(bytes, &len) != 0) return -1;
+  if (len != 1 && len != 2 && len != 4 && len != 8) return -1;
+  int kind = 0;
+  if (strcmp(access, "w") == 0 || strcmp(access, "write") == 0) kind = 2;
+  else if (strcmp(access, "r") == 0 || strcmp(access, "read") == 0 || strcmp(access, "rw") == 0) kind = 3;
+  else return -1;
+  slot->addr = address;
+  slot->image_off = 0;
+  slot->kind = kind;
+  slot->len = (int)len;
+  slot->relative = 0;
+  return 0;
+}
+
+/* Resolve a caller's execute offset to the address the processor compares against. A leaf's
+ * offset is relative to the bytes it was given, and the child that maps them adds its base;
+ * a whole program's offset is a file offset, and an executable segment names the address. An
+ * offset no executable segment holds is a refusal: nothing can stop there. */
+static int resolve_slots(const elf_image *image, int program, uint64_t code_len, uint64_t *refused) {
+  for (int i = 0; i < g_hw.count; i++) {
+    hw_slot *slot = &g_hw.slot[i];
+    if (slot->kind != 1) continue;
+    *refused = slot->image_off;
+    if (!program) {
+      if (slot->image_off >= code_len) return -1;
+      slot->addr = slot->image_off;
+      continue;
+    }
+    int found = 0;
+    for (int s = 0; s < image->count && !found; s++) {
+      const elf_segment *seg = &image->segment[s];
+      if ((seg->flags & PF_X) == 0) continue;
+      if (slot->image_off < seg->file_off || slot->image_off >= seg->file_off + seg->file_size) continue;
+      slot->addr = seg->base + (slot->image_off - seg->file_off);
+      slot->relative = 0;
+      found = 1;
+    }
+    if (!found) return -1;
+  }
+  return 0;
 }
 
 int main(int argc, char **argv) {
@@ -1338,7 +1538,28 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--stdout-cap") == 0) stdout_cap = strtoull(v, NULL, 10);
     else if (strcmp(a, "--stderr-cap") == 0) stderr_cap = strtoull(v, NULL, 10);
     else if (strcmp(a, "--max-steps") == 0) max_steps = strtoull(v, NULL, 10);
-    else return fail(2, "usage", a);
+    else if (strcmp(a, "--break-offset") == 0) {
+      if (g_hw.count >= 4) return fail(2, "too-many-debug-slots", a);
+      uint64_t off = 0;
+      if (parse_u64(v, &off) != 0) return fail(2, "usage", v);
+      hw_slot *slot = &g_hw.slot[g_hw.count++];
+      memset(slot, 0, sizeof *slot);
+      slot->addr = off;
+      slot->image_off = off;
+      slot->kind = 1;
+      slot->len = 1;
+      slot->relative = 1;
+    } else if (strcmp(a, "--watch-addr") == 0) {
+      if (g_hw.count >= 4) return fail(2, "too-many-debug-slots", a);
+      hw_slot *slot = &g_hw.slot[g_hw.count];
+      memset(slot, 0, sizeof *slot);
+      if (parse_watch(v, slot) != 0) return fail(2, "usage", v);
+      /* The processor compares an aligned window, so an address a window would straddle is
+       * refused rather than moved. */
+      if (slot->addr % (uint64_t)slot->len != 0) return fail(2, "watch-address-unaligned", v);
+      g_hw.count++;
+    } else return fail(2, "usage", a);
+
     i++;
   }
   if (elf_path != NULL && code_path != NULL) return fail(2, "usage", "pass either --elf or --code, not both");
@@ -1388,6 +1609,16 @@ int main(int argc, char **argv) {
   if (elf_path != NULL) {
     const char *error = NULL;
     if (elf_parse(code, code_len, &image, &error) != 0) return fail(2, error, NULL);
+  }
+  /* A breakpoint the caller named has to land on a byte the guest can execute, and that is
+   * decided here, before anything runs. */
+  if (g_hw.count > 0) {
+    uint64_t refused = 0;
+    if (resolve_slots(&image, elf_path != NULL, code_len, &refused) != 0) {
+      char detail[64];
+      snprintf(detail, sizeof detail, "offset 0x%llx", (unsigned long long)refused);
+      return fail(2, "break-offset-outside-code", detail);
+    }
   }
   uint8_t *input = NULL;
   if (stdin_path != NULL) {
@@ -1512,6 +1743,12 @@ int main(int argc, char **argv) {
     if (made_root) rmdir(root);
     return fail(2, "fixture-unavailable", "the run cannot mount the fixture directory read-only");
   }
+  /* The kernel refused the debug registers, so no guest instruction ran and the slots the
+   * caller asked for were never there: the run is refused instead of going on without them. */
+  if (g_hw.count > 0 && st.hw_armed < g_hw.count) {
+    if (made_root) rmdir(root);
+    return fail(2, "debug-arming", "the kernel refused the debug registers");
+  }
 
   st.sig = WIFSIGNALED(st.status) ? WTERMSIG(st.status) : 0;
   st.exit_code = WIFEXITED(st.status) ? WEXITSTATUS(st.status) : 128 + st.sig;
@@ -1582,6 +1819,32 @@ int main(int argc, char **argv) {
            (unsigned long long)g_share->stack_top);
   out_addf(&b, ",\"mode\":\"%s\",\"entry\":\"0x%llx\",\"hwBreakpoints\":%d",
            elf_path != NULL ? "elf" : "leaf", (unsigned long long)g_share->entry, st.hw_armed);
+  /* The debug slots the run armed, in the order the caller named them, and every stop they
+   * took. Both are always present, as [] when the run named none, so a reply has one shape. */
+  out_addf(&b, ",\"hwSlots\":[");
+  for (int i = 0; i < g_hw.count; i++) {
+    const hw_slot *slot = &g_hw.slot[i];
+    uint64_t addr = slot->addr + (slot->relative ? g_share->code_base : 0);
+    out_addf(&b, "%s{\"slot\":%d,\"kind\":\"%s\",\"addr\":\"0x%llx\",\"len\":%d,\"offset\":",
+             i == 0 ? "" : ",", i,
+             slot->kind == 2 ? "write" : (slot->kind == 3 ? "read-write" : "execute"),
+             (unsigned long long)addr, slot->len);
+    if (slot->kind == 1) out_addf(&b, "%llu", (unsigned long long)slot->image_off);
+    else out_addf(&b, "null");
+    out_addf(&b, ",\"hits\":%d}", st.hw_slot_hits[i]);
+  }
+  out_addf(&b, "],\"hwHits\":[");
+  for (int i = 0; i < st.hw_hit_count; i++) {
+    const hw_hit *hit = &st.hit[i];
+    out_addf(&b, "%s{\"slot\":%d,\"kind\":\"%s\",\"hit\":%d,\"rip\":\"0x%llx\",\"addr\":\"0x%llx\",\"offset\":",
+             i == 0 ? "" : ",", hit->slot,
+             hit->kind == 2 ? "write" : (hit->kind == 3 ? "read-write" : "execute"), hit->hit,
+             (unsigned long long)hit->rip, (unsigned long long)hit->addr);
+    if (hit->has_offset) out_addf(&b, "%llu", (unsigned long long)hit->image_off);
+    else out_addf(&b, "null");
+    out_addf(&b, ",\"dr6\":\"0x%llx\"}", (unsigned long long)hit->dr6);
+  }
+  out_addf(&b, "],\"hwHitsTruncated\":%s", st.hw_hits_truncated ? "true" : "false");
   /* The argument vector the guest was given, so a reader can see what it saw. */
   out_addf(&b, ",\"argv\":[");
   if (elf_path != NULL) {

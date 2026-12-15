@@ -77,8 +77,10 @@ function programHeader(
 export type ImageOptions = {
   /** Hand-written code bytes, as spaced or unspaced hex. */
   codeHex: string;
-  /** Hand-written data bytes, copied into a read-only segment. */
+  /** Hand-written data bytes, copied into the data segment. */
   dataHex?: string;
+  /** Map the data segment writable, so a program under test can write it. */
+  dataWrite?: boolean;
   /** Extra zero bytes at the end of the code segment, never entered. */
   codePad?: number;
   /** Bytes to place before the code inside the segment, never entered. */
@@ -119,7 +121,7 @@ export function elfImage(options: ImageOptions): Uint8Array {
 
   programHeader(out, 0, 1, 4, 0, IMAGE_BASE, HEADER_BYTES, HEADER_BYTES);
   programHeader(out, 1, 1, 5, CODE_OFFSET, CODE_VA, codeSize, codeSize);
-  programHeader(out, 2, 1, 4, DATA_OFFSET, DATA_VA, data.length, data.length);
+  programHeader(out, 2, 1, options.dataWrite === true ? 6 : 4, DATA_OFFSET, DATA_VA, data.length, data.length);
 
   for (let i = 0; i < code.length; i++) out[CODE_OFFSET + prefix + i] = code[i] as number;
   for (let i = 0; i < data.length; i++) out[DATA_OFFSET + i] = data[i] as number;
@@ -178,3 +180,26 @@ export const HIT_STACK_GUARD: string = "4889e0482d10000100c60000b8e700000031ff0f
 
 /** `mov eax, 1` ; `syscall` ; exit_group(0). write with no argument set up. */
 export const WRITE_BAD_POINTER: string = "b8010000000f05b8e700000031ff0f05";
+
+/**
+ * The loop under observation, for the hardware breakpoint and watchpoint tests.
+ *
+ *   offset 0  `xor ecx, ecx`                         31 c9
+ *   offset 2  `inc ecx`                              ff c1
+ *   offset 4  `mov byte [0x402000], cl`              88 0c 25 00 20 40 00
+ *   offset 11 `cmp ecx, 3`                           83 f9 03
+ *   offset 14 `jl -14` (back to offset 2)            7c f2
+ *   offset 16 `mov edi, ecx`                         89 cf
+ *   offset 18 `mov eax, 231` ; `syscall`             b8 e7 00 00 00 0f 05
+ *
+ * The body runs three times, so offset 2 is entered three times and the store at 4 runs
+ * three times. The status is `exit_group(3)`.
+ */
+export const LOOP_STORE: string = "31c9ffc1880c250020400083f9037cf289cfb8e70000000f05";
+
+/** `mov byte [0x402000], 1` ; exit_group(0). One write into a writable data segment. */
+export const STORE_DATA_BYTE: string = "c604250020400001b8e700000031ff0f05";
+
+/** `mov al, [0x402000]` ; exit_group(0). One read of the data segment. */
+export const LOAD_DATA_BYTE: string = "8a042500204000b8e700000031ff0f05";
+

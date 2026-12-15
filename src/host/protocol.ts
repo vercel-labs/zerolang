@@ -88,6 +88,42 @@ export type GuestFixture = {
   mounted: boolean;
 };
 
+/** One armed hardware slot: an execute breakpoint or a data watchpoint. */
+export type GuestHwSlot = {
+  /** The slot number, `0` to `3`, in the order the caller named it. */
+  slot: number;
+  /** `execute`, `write`, or `read-write`. */
+  kind: string;
+  /** The address the processor compares against. */
+  addr: string;
+  /** How many bytes an execute slot fetches at `addr`, or how many a watch slot covers. */
+  len: number;
+  /** The image offset an execute slot was named by, or `null` for a watch slot. */
+  offset: number | null;
+  /** How many stops this slot took. */
+  hits: number;
+};
+
+/**
+ * One hardware stop. An execute breakpoint stops before its instruction runs, so `rip` is
+ * the breakpoint. A watchpoint stops after the instruction that touched the address, so
+ * `rip` is the instruction that follows it.
+ */
+export type GuestHwHit = {
+  slot: number;
+  kind: string;
+  /** Which stop this was for its slot, counting from 1. */
+  hit: number;
+  /** The instruction the guest stopped at. */
+  rip: string;
+  /** The address the slot compares against. */
+  addr: string;
+  /** Where `rip` fell in the bytes the caller named, or `null` when it fell outside them. */
+  offset: number | null;
+  /** `DR6` as the parent read it at the stop, with every bit the processor left set. */
+  dr6: string;
+};
+
 export type GuestAddresses = {
   code: string;
   input: string;
@@ -141,6 +177,12 @@ export type GuestRun = {
   regions: GuestRegion[];
   /** How many hardware breakpoint slots were armed; 0 for every run that names none. */
   hwBreakpoints: number;
+  /** The armed slots, in the order the caller named them; empty when it named none. */
+  hwSlots: GuestHwSlot[];
+  /** Every stop the slots took, in the order they happened; empty when there were none. */
+  hwHits: GuestHwHit[];
+  /** True when a slot stopped more times than the reply names. */
+  hwHitsTruncated: boolean;
   isolation: GuestIsolation;
   addresses: GuestAddresses;
   /** The limits the helper actually applied, which may be tighter than the request. */
@@ -210,6 +252,9 @@ export function emptyRun(): GuestRun {
     fixture: null,
     regions: [],
     hwBreakpoints: 0,
+    hwSlots: [],
+    hwHits: [],
+    hwHitsTruncated: false,
     isolation: { seccomp: false, namespaces: false, required: false, root: false, fs: false },
     addresses: { code: "", input: "", stackTop: "" },
     limits: { timeoutMs: 0, cpuMs: 0, rssBytes: 0, stdoutCap: 0, stderrCap: 0, maxCodeBytes: 0, maxInputBytes: 0, stackBytes: 0 },
