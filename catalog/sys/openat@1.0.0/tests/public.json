@@ -1,0 +1,23 @@
+{
+  "cases": [
+    {
+      "name": "openat_dirfd_create_and_read",
+      "op": "openat_dirfd",
+      "filename": "at_file.txt",
+      "content_hex": "6f6b21"
+    },
+    {
+      "name": "openat_at_fdcwd_missing_enoent",
+      "op": "openat_missing_cwd",
+      "filename": "no_such_openat.txt",
+      "expect_ret": -2
+    },
+    {
+      "name": "openat_bad_dirfd_ebadf",
+      "op": "openat_bad_dirfd",
+      "dirfd": 9999,
+      "filename": "rel.txt",
+      "expect_ret": -9
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "arena/reset",
+  "version": "1.0.0",
+  "files": {
+    "contract.json": "sha256:e5c24661bd44efcae55f4990801e7be532767eba4f1908ec0997179653fe1f7d",
+    "convention.md": "sha256:57068c8093534f355b20a16ba6187af848c3559c8ae2a0f18b02f7bf661b0891",
+    "intent.md": "sha256:d27994ab62080c05ec1e9d6303e0e649f0d6f6585855d4e44905d6b089e14984",
+    "proof-card.md": "sha256:a348d6b6854175ecd28e8086ad81514502638d234c27b6c09b8151e670d187b1",
+    "tests/public.json": "sha256:f7c55e46c0d2d41db617172e9c41b4d929897ef3028bc64aa92a7f5ba99e098b",
+    "x86_64.bin": "sha256:6b0ba3b2004ba119ebd2d1051e1530c28ddafc516caabd3f5159005323296b53",
+    "x86_64.hex": "sha256:70df1819a92266b4eec7ae34fef0da3062b86a5c17d63a57f64f5d24aa5edd23"
+  },
+  "bundle_digest": "sha256:a714cdac9abcf018cc29e4fbc51ccd58579f0201ea7ef4a15c0ee014e8e19f3f"
+}

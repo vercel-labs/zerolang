@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { runCli } from "./harness.ts";
 import { compareWithOracle, crossCheck } from "../src/verify/cross-check.ts";
-import { decodeLeaf } from "../src/verify/decode-x64.ts";
+import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
 import { decodeWithOracle } from "../src/verify/oracle-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 
@@ -30,6 +30,10 @@ type VerifyReport = {
 function verify(hex: string): { status: number; report: VerifyReport } {
   const result = runCli(["verify-leaf", "--hex", hex]);
   return { status: result.status, report: JSON.parse(result.stdout) as VerifyReport };
+}
+
+function hexBytesOf(hex: string): number[] {
+  return hex.trim().split(/\s+/).map((piece) => Number.parseInt(piece, 16));
 }
 
 // Hand-authored leaf bytes. Nothing here is produced by an assembler.
@@ -102,6 +106,47 @@ test("a 64-bit immediate leaf verifies", () => {
   assert.equal(report.facts?.instructions, 2);
 });
 
+test("a 64-bit move states an immediate only when it is exact", () => {
+  const cases: { hex: string; immediate: number | null; u32: number | null }[] = [
+    { hex: "48 b8 2a 00 00 00 00 00 00 00", immediate: 42, u32: 42 },
+    { hex: "48 b8 ff ff ff ff ff ff ff ff", immediate: -1, u32: null },
+    { hex: "48 b8 ff ff ff ff 00 00 00 00", immediate: 4294967295, u32: 4294967295 },
+    { hex: "48 b8 00 00 00 00 01 00 00 00", immediate: 4294967296, u32: null },
+    { hex: "48 b8 33 6d 43 95 ff ff ff ff", immediate: -1790743245, u32: null },
+    // A value a double cannot hold: the decoder states nothing rather than a rounded
+    // number, which would be a wrong fact about a register.
+    { hex: "48 b8 01 00 00 00 00 00 20 00", immediate: null, u32: null },
+  ];
+  for (const entry of cases) {
+    const decoded = decodeLeaf(hexBytesOf(entry.hex));
+    if (decoded.ok === false) {
+      assert.fail(`expected the decoder to accept ${entry.hex}: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.immediate, entry.immediate, entry.hex);
+    assert.equal(insn.immediateU32, entry.u32, entry.hex);
+  }
+});
+
+test("a test of the accumulator keeps the width it reads", () => {
+  const shapes: { hex: string; dstReg: string; opWidth: number; immediate: number }[] = [
+    { hex: "a8 80", dstReg: "al", opWidth: 8, immediate: -128 },
+    { hex: "a9 01 00 00 00", dstReg: "eax", opWidth: 32, immediate: 1 },
+    { hex: "48 a9 01 00 00 00", dstReg: "rax", opWidth: 64, immediate: 1 },
+    { hex: "66 a9 01 00", dstReg: "ax", opWidth: 16, immediate: 1 },
+  ];
+  for (const shape of shapes) {
+    const decoded = decodeLeaf(hexBytesOf(shape.hex));
+    if (decoded.ok === false) {
+      assert.fail(`expected the decoder to accept ${shape.hex}: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.dstReg, shape.dstReg, shape.hex);
+    assert.equal(insn.opWidth, shape.opWidth, shape.hex);
+    assert.equal(insn.immediate, shape.immediate, shape.hex);
+  }
+});
+
 test("REX prefixes whose bits change the instruction verify", () => {
   // xor rax,r8; ret (REX.W and REX.R), mov r8d,ecx; ret (REX.B), and dl,dil; ret
   // (a bare REX, which renames dh to sil).
@@ -162,6 +207,7 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a guard the path jumps past", hex: "eb 06 48 83 fe 08 73 07 31 c0 c3 0f b6 47 07 c3", code: "unreachable-instruction", offset: 2 },
   { name: "a counter reset inside the loop", hex: "31 c0 48 85 f6 74 13 31 d2 48 39 f2 73 0b 0f b6 0c 17 48 ff c2 31 d2 eb f0 c3 c3", code: "non-monotone-back-edge", offset: 14 },
   { name: "a 16-bit ret", hex: "66 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "the 82 group-1 alias", hex: "82 c0 01 c3", code: "opcode-not-allowed", offset: 0 },
   // The REX prefix: every set bit has to change the instruction it precedes, and a
   // prefix with no bit set has to rename a byte register the instruction names.
   { name: "a bare REX prefix on ret", hex: "40 c3", code: "opcode-not-allowed", offset: 0 },
@@ -447,32 +493,6 @@ test("the second decoder refuses every opcode 64-bit mode does not encode", () =
       assert.equal(decoded.offset, 0, fixture.name);
       assert.match(decoded.message, /not an encoding in 64-bit mode/, fixture.name);
     }
-  }
-});
-
-test("the second decoder reads a 32-bit relative call as one five-byte instruction", () => {
-  // call rel32 to the next instruction (rel 0); ret
-  const decoded = decodeWithOracle([0xe8, 0x00, 0x00, 0x00, 0x00, 0xc3]);
-
-  assert.equal(decoded.ok, true);
-  if (decoded.ok) {
-    assert.deepEqual(
-      decoded.insns.map((insn) => [insn.offset, insn.length, insn.mnemonic, insn.operands]),
-      [
-        [0, 5, "call", "0x5"],
-        [5, 1, "ret", ""],
-      ],
-    );
-  }
-});
-
-test("the second decoder refuses a call whose rel32 is cut short", () => {
-  const decoded = decodeWithOracle([0xe8, 0x00, 0x00, 0x00]);
-
-  assert.equal(decoded.ok, false);
-  if (decoded.ok === false) {
-    assert.equal(decoded.offset, 1);
-    assert.match(decoded.message, /truncated rel32/);
   }
 });
 

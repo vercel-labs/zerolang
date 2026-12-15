@@ -910,10 +910,18 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
 
   if (op === 0xa8 || op === 0xa9) {
     const opWidth: RegisterWidth = op === 0xa8 ? 8 : width;
-    const acc = normalizeReg(regName(0, opWidth, pfx.rexPresent));
+    // Keep the width-specific name: `test al, 1` and `test eax, 1` are different
+    // instructions, and normalizing the name here would make both read rax at 64 bits.
+    const acc = regName(0, opWidth, pfx.rexPresent);
     const imm = readImm(cur, opWidth === 8 ? 1 : opWidth === 16 ? 2 : 4, true);
     if (typeof imm !== "number") return imm;
-    return readableInsn(offset, cur, "test", { dstReg: acc, srcReg: null, readsRegs: [acc], immediate: imm });
+    return readableInsn(offset, cur, "test", {
+      dstReg: acc,
+      srcReg: null,
+      opWidth,
+      readsRegs: [normalizeReg(acc)],
+      immediate: imm,
+    });
   }
 
   if (op >= 0xb0 && op <= 0xb7) {
@@ -938,20 +946,25 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     const imm = readImm(cur, immWidth, true);
     if (typeof imm !== "number") return imm;
     let u32: number | null = imm >= 0 && imm <= 0xffffffff ? imm : null;
+    let immediate: number | null = imm;
     if (immWidth === 8) {
-      let upperZero = true;
-      for (let i = immStart + 4; i < immStart + 8; i++) {
-        if ((cur.bytes[i] as number) !== 0) {
-          upperZero = false;
-        }
-      }
-      u32 = upperZero ? (readUIntLE(cur.bytes, immStart, 4) as number) : null;
+      // A 64-bit immediate is stated only when a double holds it exactly, which is
+      // every value in the safe-integer range. Read the two halves, sign-extend, and
+      // state nothing rather than a rounded number when the value falls outside it.
+      const low32 = readUIntLE(cur.bytes, immStart, 4) as number;
+      const high32 = readUIntLE(cur.bytes, immStart + 4, 4) as number;
+      const value =
+        high32 < 0x80000000
+          ? high32 * 4294967296 + low32
+          : (high32 - 4294967296) * 4294967296 + low32;
+      immediate = Number.isSafeInteger(value) ? value : null;
+      u32 = high32 === 0 ? low32 : null;
     }
     return readableInsn(offset, cur, "mov", {
       dstReg: dest,
       opWidth: width,
       writesRegs: [normalizeReg(dest)],
-      immediate: imm,
+      immediate,
       immediateU32: u32,
     });
   }

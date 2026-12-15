@@ -44,8 +44,7 @@ import {
   type RangeSpec,
 } from "../project/project.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
-import { runCases } from "../host/cases.ts";
-import { parseSuite } from "../host/runner.ts";
+import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
 import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
 import { findTemplate, TEMPLATES, templateLeaf, type Template } from "../templates/templates.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
@@ -256,6 +255,77 @@ function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[]): Ver
     }
   }
   return null;
+}
+
+/**
+ * Runs a range's public cases in the isolated guest and compares the leaf's return
+ * value with the number each case names in `stdout`. The envelope would print that
+ * number as a line; the guest returns it in `rax`, which is the same value one layer
+ * lower. A case that cannot be run is a refusal, not a pass.
+ */
+function runCases(leaf: readonly number[], tests: string): { ok: true; results: CaseResult[] } | { ok: false; code: string; message: string; results: CaseResult[] } {
+  const parsed = parseSuite(tests);
+  const results: CaseResult[] = [];
+  if (parsed.suite === null) {
+    return { ok: false, code: "case-invalid", message: parsed.detail === "" ? parsed.error : parsed.detail, results };
+  }
+  const code = Uint8Array.from(leaf);
+  for (const testCase of parsed.suite.cases) {
+    const input = hexToBytes(testCase.stdin_hex);
+    if (input === null) {
+      return { ok: false, code: "case-invalid", message: testCase.name + ": stdin_hex is not hex", results };
+    }
+    const reply: RunReply = runGuest({
+      code,
+      stdin: input,
+      limits: limitsFor(testCase),
+      trace: false,
+      maxSteps: 0,
+      unverified: false,
+      /* A project is untrusted input, so its cases never get to run on a host without the
+       * namespaces: the run is refused, the same way the command line refuses it. */
+      requireNamespaces: true,
+    });
+    if (reply.error !== "") {
+      /* A host that cannot build the helper, give the guest its namespaces, or deny it the
+       * host file system did not run the case: that is the host, not the project's case. */
+      const host: boolean =
+        reply.error.indexOf("helper") >= 0 ||
+        reply.error === "namespaces-unavailable" ||
+        reply.error === "isolation-unavailable";
+      const code = host ? "host-unavailable" : "case-invalid";
+      return { ok: false, code, message: reply.error + ": " + reply.detail, results };
+    }
+    const run = reply.run;
+    const expected = expectedResult(testCase);
+    const ok =
+      expected !== null &&
+      run.outcome === "returned" &&
+      run.resultDec === String(expected);
+    results.push({
+      name: testCase.name,
+      ok,
+      detail: ok
+        ? "returned " + run.resultDec
+        : "expected " + (expected === null ? "a decimal line" : String(expected)) + ", got " + run.outcome + " " + run.resultDec,
+    });
+  }
+  for (const result of results) {
+    if (!result.ok) {
+      return { ok: false, code: "case-failed", message: result.name + ": " + result.detail, results };
+    }
+  }
+  return { ok: true, results };
+}
+
+/** The expected return value a case names in `stdout`, as a decimal line. */
+function expectedResult(testCase: TestCase): number | null {
+  const text = testCase.stdout.trim();
+  if (/^-?[0-9]+$/.test(text) === false) {
+    return null;
+  }
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : null;
 }
 
 type SuiteState =

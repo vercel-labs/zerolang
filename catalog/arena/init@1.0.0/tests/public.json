@@ -1,0 +1,35 @@
+{
+  "cases": [
+    {
+      "name": "init_from_mmap_region",
+      "op": "arena_init_mmap",
+      "capacity": 4096,
+      "expect_ret": 0
+    },
+    {
+      "name": "init_zero_capacity_valid",
+      "op": "arena_init_mmap",
+      "capacity": 0,
+      "expect_ret": 0
+    },
+    {
+      "name": "init_null_base_einval",
+      "op": "arena_init_bad",
+      "base": "0x0",
+      "capacity": 4096,
+      "expect_ret": -22
+    },
+    {
+      "name": "init_mmap_errno_einval",
+      "op": "arena_init_bad",
+      "base": "0xffffffffffffffea",
+      "capacity": 4096,
+      "expect_ret": -22
+    },
+    {
+      "name": "init_overflow_einval",
+      "op": "arena_init_overflow",
+      "expect_ret": -22
+    }
+  ]
+}

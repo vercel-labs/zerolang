@@ -22,7 +22,11 @@
     "test:node": "node --test test/*.test.ts",
     "test:strict": "pnpm run build && ZERO_BIN=dist/zero node --test test/*.test.ts",
     "test:parity": "node test/parity.ts && node test/parity-cli.ts",
-    "test:verify": "pnpm run build && node --test test/verify.test.ts && ZERO_BIN=dist/zero node --test test/verify.test.ts"
+    "test:verify": "pnpm run build && node --test test/verify.test.ts && ZERO_BIN=dist/zero node --test test/verify.test.ts",
+    "test:crosscheck": "node --test test/third-decoder.test.ts",
+    "crosscheck:corpus": "node scripts/third-decoder/corpus.ts",
+    "crosscheck:fuzz": "node scripts/third-decoder/fuzz.ts --count 200000",
+    "crosscheck:fuzz:long": "node scripts/third-decoder/fuzz.ts --count 10000000 --mode mixed --report .third-decoder/fuzz-long.json"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

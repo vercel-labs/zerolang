@@ -175,35 +175,29 @@ export function buildGuest(): Failure {
     return { error: "guest-build", detail: (error as Error).message };
   }
 
-  /* The private directory keeps each build's partial output away from the name a run
-   * opens, so two builds that overlap cannot write the same file. */
-  let staged: string;
-  try {
-    staged = mkdtempSync(join(dist, "build-"));
-  } catch (error) {
-    return { error: "guest-build", detail: (error as Error).message };
-  }
-  const output: string = join(staged, "guest-exec");
-  const result = spawnSync("clang", guestBuildArgs(output), {
+  const target: string = join(dist, "guest-exec");
+  const staged: string = join(dist, "guest-exec.build-" + String(process.pid));
+  /* A failed build must not leave the staged file behind, so every path out of this
+   * function past staging removes it. */
+  const result = spawnSync("clang", guestBuildArgs(staged), {
     cwd: root,
     encoding: "utf8",
     timeout: 120_000,
   });
   if (result.error !== undefined) {
-    rmSync(staged, { recursive: true, force: true });
+    rmSync(staged, { force: true });
     return { error: "guest-build", detail: "clang is not on PATH" };
   }
   if (result.status !== 0) {
-    rmSync(staged, { recursive: true, force: true });
+    rmSync(staged, { force: true });
     return { error: "guest-build", detail: (result.stderr ?? "").trim() };
   }
   try {
-    renameSync(output, join(dist, "guest-exec"));
+    renameSync(staged, target);
   } catch (error) {
-    rmSync(staged, { recursive: true, force: true });
+    rmSync(staged, { force: true });
     return { error: "guest-build", detail: (error as Error).message };
   }
-  rmSync(staged, { recursive: true, force: true });
   return { error: "", detail: "" };
 }
 

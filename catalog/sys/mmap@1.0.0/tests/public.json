@@ -1,0 +1,21 @@
+{
+  "cases": [
+    {
+      "name": "mmap_anon_rw_4096",
+      "op": "mmap_anon_rw",
+      "length": 4096
+    },
+    {
+      "name": "mmap_zero_length_einval",
+      "op": "mmap_zero_len",
+      "expect_ret": -22
+    },
+    {
+      "name": "mmap_unaligned_offset_einval",
+      "op": "mmap_bad_offset",
+      "length": 4096,
+      "offset": 13,
+      "expect_ret": -22
+    }
+  ]
+}
