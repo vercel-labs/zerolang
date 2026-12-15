@@ -44,7 +44,7 @@ import {
 } from "../project/project.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
 import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
-import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
+import { verifyLeaf } from "../verify/index.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE } from "../verify/isa-profile.ts";
@@ -233,16 +233,72 @@ function buildReceipt(project: Project, parent: string | null, publicResults: Ca
   };
 }
 
+/** The refusal a range check reports: the fields the edit and test commands print. */
+type RangeRefusal = {
+  code: string;
+  message: string;
+  offset: number | null;
+  bytesHex: string | null;
+  violatedInvariant: string | null;
+};
+
+/**
+ * Trap padding: after `usedLength`, every byte up to `capacity` must be 0xCC. A byte
+ * there is a change the author did not declare, so the image is refused whether or not
+ * the range has used bytes: a range with `usedLength` 0 is checked across its whole
+ * capacity, never skipped.
+ *
+ * The range's fields arrive as plain values so a project range and a receipt range, which
+ * are different object layouts, can both be checked without converting one into the other.
+ */
+function slackRefusal(
+  app: readonly number[],
+  rangeId: string,
+  fileOffset: number,
+  usedLength: number,
+  capacity: number,
+): RangeRefusal | null {
+  const end = fileOffset + capacity;
+  for (let i = fileOffset + usedLength; i < end; i++) {
+    if (i < app.length && (app[i] as number) === 0xcc) {
+      continue;
+    }
+    const offset = i - fileOffset;
+    const shown = i < app.length ? toHex([app[i] as number]) : "no byte";
+    return {
+      code: "outside-span-changed",
+      message:
+        "range " + rangeId + " has " + shown + " at offset " + String(offset) +
+        ", past its used length " + String(usedLength) + "; every byte up to capacity " +
+        String(capacity) + " must be cc",
+      offset,
+      bytesHex: i < app.length ? toHex([app[i] as number]) : null,
+      violatedInvariant: "trap padding",
+    };
+  }
+  return null;
+}
+
 /** Verifies every range of an image as a leaf, and reports the first refusal. */
-function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[]): VerifyResult | null {
+function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[]): RangeRefusal | null {
   for (const range of ranges) {
+    const slack = slackRefusal(app, range.range_id, range.file_offset, range.used_length, range.capacity);
+    if (slack !== null) {
+      return slack;
+    }
     if (range.used_length === 0) {
       continue;
     }
     const used = usedBytes(app, range);
     const result = verifyLeaf(used);
     if (result.ok === false) {
-      return result;
+      return {
+        code: result.code,
+        message: result.message,
+        offset: result.offset,
+        bytesHex: result.bytesHex,
+        violatedInvariant: result.violatedInvariant,
+      };
     }
   }
   return null;
@@ -618,6 +674,13 @@ function editCommand(args: Args): number {
   if (authenticated.ok === false) {
     return refuse("receipt-untrusted", authenticated.message);
   }
+  // The edit is bounded and verified with the project's ranges, so they have to be the
+  // ranges the authenticated revision recorded. Otherwise a hand-edited project.json
+  // could grow a range's used length and publish bytes under a new receipt.
+  const rangeDrift = rangesMismatch(project.file.ranges, accepted.sealed.receipt.ranges);
+  if (rangeDrift !== null) {
+    return refuse("receipt-untrusted", rangeDrift);
+  }
 
   const expected = hexBytes(expectedHex);
   const replacement = hexBytes(newHex);
@@ -628,8 +691,10 @@ function editCommand(args: Args): number {
     return refuse("capacity-overflow", "an edit must replace bytes with the same number of bytes");
   }
   const absolute = range.file_offset + offset;
-  if (absolute + replacement.length > range.file_offset + range.capacity) {
-    return refuse("capacity-overflow", "the edit runs past the range's capacity");
+  // An edit replaces bytes a published range already uses. Growing a range's active
+  // length happens through a command that sets used_length and refills the slack.
+  if (absolute + replacement.length > range.file_offset + range.used_length) {
+    return refuse("capacity-overflow", "the edit runs past the range's used length of " + String(range.used_length) + " bytes");
   }
   for (let i = 0; i < expected.length; i++) {
     if ((project.app[absolute + i] as number) !== (expected[i] as number)) {
@@ -675,24 +740,78 @@ function editCommand(args: Args): number {
   return EXIT_OK;
 }
 
+/** The first difference between the project's ranges and the ones the receipt recorded. */
+function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRecord[]): string | null {
+  if (project.length !== receipt.length) {
+    return "the project has " + String(project.length) + " ranges, the authenticated revision has " + String(receipt.length);
+  }
+  for (let i = 0; i < project.length; i++) {
+    const left = project[i] as RangeSpec;
+    const right = receipt[i] as RangeRecord;
+    if (left.range_id !== right.range_id) {
+      return "the authenticated revision has range " + right.range_id + " at position " + String(i) + ", the project has " + left.range_id;
+    }
+    const name = "range " + left.range_id;
+    if (left.file_offset !== right.file_offset) {
+      return name + " has file offset " + String(left.file_offset) + ", the authenticated revision has " + String(right.file_offset);
+    }
+    if (left.capacity !== right.capacity) {
+      return name + " has capacity " + String(left.capacity) + ", the authenticated revision has " + String(right.capacity);
+    }
+    if (left.used_length !== right.used_length) {
+      return name + " has used length " + String(left.used_length) + ", the authenticated revision has " + String(right.used_length);
+    }
+    if (left.allowed_edges.length !== right.allowed_edges.length) {
+      return name + " has " + String(left.allowed_edges.length) + " allowed edges, the authenticated revision has " + String(right.allowed_edges.length);
+    }
+    for (let e = 0; e < left.allowed_edges.length; e++) {
+      if ((left.allowed_edges[e] as number) !== (right.allowed_edges[e] as number)) {
+        return name + " has allowed edge " + String(left.allowed_edges[e] as number) + " at position " + String(e) +
+          ", the authenticated revision has " + String(right.allowed_edges[e] as number);
+      }
+    }
+  }
+  return null;
+}
+
 function testCommand(args: Args): number {
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
   }
   const project = loaded.project;
-  const refusal = verifyRanges(project.app, project.file.ranges);
-  if (refusal !== null) {
-    emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
-    return EXIT_REJECTED;
+  const suite = suiteState(project.tests);
+  if (suite.kind === "invalid") {
+    return refuse("suite-invalid", suite.message);
   }
   const current = currentDigest(project.dir);
   let recorded = 0;
   if (current !== null) {
-    const revision = loadRevision(project.dir, current);
-    if (revision.ok) {
-      recorded = revision.sealed.receipt.results.public.length;
+    // The verifier reads the project's ranges, so they have to be the ranges the
+    // authenticated receipt recorded. A project.json edited by hand could otherwise give
+    // an unused range a used length and pass bytes the evaluator never verified.
+    const key = readEvaluatorKey();
+    if (key === null) {
+      return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
     }
+    const revision = loadRevision(project.dir, current);
+    if (revision.ok === false) {
+      return refuse(revision.code, revision.message);
+    }
+    const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, key);
+    if (checked.ok === false) {
+      return refuse("receipt-untrusted", checked.message);
+    }
+    const mismatch = rangesMismatch(project.file.ranges, revision.sealed.receipt.ranges);
+    if (mismatch !== null) {
+      return refuse("receipt-untrusted", mismatch);
+    }
+    recorded = revision.sealed.receipt.results.public.length;
+  }
+  const refusal = verifyRanges(project.app, project.file.ranges);
+  if (refusal !== null) {
+    emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
+    return EXIT_REJECTED;
   }
   const wanted = flagValue(args, "range");
   let chosen: RangeSpec | null = null;
@@ -708,10 +827,6 @@ function testCommand(args: Args): number {
     return refuse("range-unknown", "this project has no ranges");
   }
   const range = chosen;
-  const suite = suiteState(project.tests);
-  if (suite.kind === "invalid") {
-    return refuse("suite-invalid", suite.message);
-  }
   if (suite.kind === "empty") {
     emit(JSON.stringify({
       ok: true,
@@ -780,6 +895,16 @@ function receiptCommand(args: Args): number {
   if (checked.ok === false) {
     emit(JSON.stringify({ ok: false, code: checked.code, message: checked.message, field: checked.field, problems: checked.problems }, null, 2));
     return EXIT_REJECTED;
+  }
+  // The receipt certifies the image it names, so the image's trap padding is checked
+  // with it: every byte past a range's used length must still be 0xCC, or the receipt
+  // would report bytes the verifier never saw as verified.
+  for (const range of revision.sealed.receipt.ranges) {
+    const slack = slackRefusal(revision.app, range.range_id, range.file_offset, range.used_length, range.capacity);
+    if (slack !== null) {
+      emit(JSON.stringify({ ok: false, code: slack.code, message: slack.message, offset: slack.offset }, null, 2));
+      return EXIT_REJECTED;
+    }
   }
   emit(JSON.stringify({
     ok: true,

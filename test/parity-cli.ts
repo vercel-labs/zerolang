@@ -39,6 +39,16 @@ const STEPS: Step[] = [
   { args: (dir) => ["observe", "--project", dir] },
   { args: (dir) => ["receipt", "--project", dir] },
   { args: (dir) => ["test", "--project", dir] },
+  // A second range starts with no used bytes: the edit is refused, and the empty range's
+  // trap padding is checked rather than skipped.
+  { args: (dir) => ["create", join(dir, "two"), "--range", "a:0:64", "--range", "b:64:64", "--leaf", LEAF] },
+  {
+    args: (dir) => [
+      "edit", "--project", join(dir, "two"), "--range", "b", "--offset", "0",
+      "--expected", "cc cc cc", "--new", "0f 05 c3",
+    ],
+  },
+  { args: (dir) => ["test", "--project", join(dir, "two")] },
   { args: () => ["--version", "--json"] },
   { args: () => ["--help", "--json"] },
   { args: () => ["frobnicate"] },
