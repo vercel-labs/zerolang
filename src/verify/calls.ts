@@ -28,6 +28,7 @@ import type { DecodedInsn } from "./decode-x64.ts";
 import {
   MAX_TRACKED,
   copyState,
+  flagsMention,
   intVal,
   isInt,
   isPtr,
@@ -35,6 +36,7 @@ import {
   ptrVal,
   regIndex,
   topVal,
+  type FlagFact,
   type FlowState,
   type RegVal,
 } from "./domain.ts";
@@ -71,6 +73,16 @@ type SpanBounds = {
   hi: number;
   maxMinusLen: number | null;
 };
+
+/**
+ * The alignment, in bytes, that the input buffer's base address is proven to have.
+ *
+ * The host maps the buffer at the end of a read-only run (`native/guest-exec.c`), so its
+ * base address sits at an arbitrary byte residue within a page. Nothing in the model
+ * proves more than byte alignment, and a buffer-relative offset that is a multiple of
+ * `align` says nothing about the address itself.
+ */
+const INPUT_BASE_ALIGN = 1;
 
 function bad(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
   return {
@@ -156,6 +168,18 @@ export function parseCallContext(raw: JsonValue, callerVaOverride: number | null
         if (off === null || off < 0 || off >= contract.code_bytes) {
           return { ok: false, message: `targets[${String(i)}].allowed_offsets contains out-of-range offset` };
         }
+        if (contract.allowed_entry_offsets.indexOf(off) < 0) {
+          return {
+            ok: false,
+            message: `targets[${String(i)}].allowed_offsets contains offset +${String(off)} excluded by contract.allowed_entry_offsets`,
+          };
+        }
+        if (allowedOffsets.indexOf(off) >= 0) {
+          return {
+            ok: false,
+            message: `targets[${String(i)}].allowed_offsets contains duplicate offset +${String(off)}`,
+          };
+        }
         allowedOffsets.push(off);
       }
     }
@@ -208,7 +232,10 @@ export function resolveCallTarget(insn: DecodedInsn, ctx: CallContext | null): C
     const end = target.entryVa + target.contract.code_bytes;
     if (targetVa >= start && targetVa < end) {
       const offsetInTarget = targetVa - start;
-      if (target.allowedOffsets.indexOf(offsetInTarget) < 0) {
+      if (
+        target.allowedOffsets.indexOf(offsetInTarget) < 0 ||
+        target.contract.allowed_entry_offsets.indexOf(offsetInTarget) < 0
+      ) {
         return {
           ok: false,
           violation: bad(
@@ -352,6 +379,27 @@ export function callWritesRegs(contract: RoutineContract): string[] {
   return out;
 }
 
+/**
+ * The flag fact that survives a call. A callee that clobbers `flags` leaves no fact,
+ * as does one whose preserved flags describe a register the call writes: the fact was
+ * established over the pre-call value, and binding it to the post-call value would
+ * certify a comparison that never ran on the value the caller now holds.
+ */
+export function flagsAfterCall(contract: RoutineContract, flags: FlagFact | null): FlagFact | null {
+  if (flags === null) {
+    return null;
+  }
+  if (contract.abi.clobbers.indexOf("flags") >= 0) {
+    return null;
+  }
+  for (const reg of callWritesRegs(contract)) {
+    if (flagsMention(flags, reg)) {
+      return null;
+    }
+  }
+  return flags;
+}
+
 /** Every tracked interval lives in `[0, MAX_TRACKED]`; a wider bound cannot be tracked. */
 const UNTRACKABLE_LIMIT = 9007199254740991;
 
@@ -464,14 +512,21 @@ export function applyCallContract(
       ),
     };
   }
-  if (contract.abi.stack_align === 16 && callerStackBytes % 16 !== 0) {
+  // The caller was entered by a `call` (the host stub aligns stack_top to 16 and enters
+  // with `callq`), so the 8-byte return address is at [rsp] and the call site is 8 bytes
+  // further down than the saved registers alone: a 16-byte pre-call boundary needs an
+  // odd number of pushes.
+  const preCallResidue = (callerStackBytes + 8) % 16;
+  if (contract.abi.stack_align === 16 && preCallResidue !== 0) {
     return {
       ok: false,
       violation: bad(
         "stack-imbalance",
         insn,
         "stack alignment",
-        `call to ${contract.id}@${contract.version} requires 16-byte stack alignment before call (current frame is ${String(callerStackBytes)} bytes)`,
+        `call to ${contract.id}@${contract.version} requires 16-byte stack alignment at the call; ` +
+          `the return address and ${String(callerStackBytes)} bytes of saved registers leave rsp ` +
+          `${String(preCallResidue)} bytes past a 16-byte boundary`,
       ),
     };
   }
@@ -543,14 +598,19 @@ export function applyCallContract(
         ),
       };
     }
-    if (param.align > 1 && (val.offLo !== val.offHi || val.offLo % param.align !== 0)) {
+    if (
+      param.align > 1 &&
+      (param.align > INPUT_BASE_ALIGN || val.offLo !== val.offHi || val.offLo % param.align !== 0)
+    ) {
       return {
         ok: false,
         violation: bad(
           "contract-precondition-failed",
           insn,
           "call precondition",
-          `call to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) is not proven ${String(param.align)}-byte aligned`,
+          `call to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) ` +
+            `is not proven ${String(param.align)}-byte aligned: the input buffer's base address ` +
+            `has no proven alignment`,
         ),
       };
     }
@@ -645,9 +705,7 @@ export function applyCallContract(
 
   // 5. Postcondition state update
   const next = copyState(state);
-  if (contract.abi.clobbers.indexOf("flags") >= 0) {
-    next.flags = null;
-  }
+  next.flags = flagsAfterCall(contract, state.flags);
   for (const reg of contract.abi.clobbers) {
     const idx = regIndex(reg);
     if (idx >= 0) {
@@ -660,9 +718,17 @@ export function applyCallContract(
     if (ret.kind === "ptr_alias") {
       next.regs[idx] = state.regs[regIndex(ret.same_as_param)] as RegVal;
     } else if (ret.kind === "int") {
-      // Never narrow a return past what its contract guarantees: an untrackably wide
-      // declared bound stays unknown, and only `max_param` may bring it into range.
-      let hi = evalIntLimit(ret.max, profile);
+      // Never clamp a return whose declared maximum exceeds MAX_TRACKED down to MAX_TRACKED:
+      // doing so would falsely prove a 64-bit return fits in 32 bits. Only keep an interval
+      // when the declared maximum or a bounded `max_param` proves it stays inside [0, MAX_TRACKED].
+      let hi: number;
+      if (typeof ret.max === "number") {
+        hi = ret.max;
+      } else if (ret.max === "profile.max_tracked") {
+        hi = ret.width < 64 && !ret.signed ? Math.pow(2, ret.width) - 1 : Infinity;
+      } else {
+        hi = evalIntLimit(ret.max, profile);
+      }
       let maxMinusLen: number | null = null;
       if (ret.max_param !== undefined) {
         const paramVal = state.regs[regIndex(ret.max_param)] as RegVal;
@@ -679,8 +745,19 @@ export function applyCallContract(
         next.regs[idx] = topVal();
       }
     } else if (ret.kind === "ptr") {
-      if (ret.region === "buf" && !ret.nullable) {
-        next.regs[idx] = ptrVal(0, 0, null);
+      // A pointer return names a region, not an offset: the callee may hand back an
+      // interior pointer, so the offset stays unknown anywhere inside the region and
+      // only the bytes the contract's span guarantees are known readable at it.
+      const span = evalSpan(ret.span_bytes, state);
+      if (
+        ret.region === "buf" &&
+        !ret.nullable &&
+        span !== null &&
+        span.lo >= 0 &&
+        span.lo <= profile.maxInputBytes
+      ) {
+        const maxOffMinusLen = span.lo > 0 ? -span.lo : null;
+        next.regs[idx] = ptrVal(0, profile.maxInputBytes - span.lo, maxOffMinusLen);
       } else {
         next.regs[idx] = topVal();
       }

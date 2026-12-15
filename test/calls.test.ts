@@ -434,25 +434,39 @@ test("enforces stack_align=16 and stack_bytes budget across calls", () => {
   (alignedContract["abi"] as Record<string, unknown>)["stack_align"] = 16;
   (alignedContract["abi"] as Record<string, unknown>)["stack_bytes"] = 16;
 
-  // push rbx (1B -> 8B misaligned); mov edx,1 (5B); call +0xf5 (-> 0x1100, 5B); pop rbx; ret
-  const misaligned = "53 ba 01 00 00 00 e8 f5 00 00 00 5b c3";
-  const badAlign = verifyWithCalls(misaligned, {
+  // The host stub aligns stack_top to 16 and enters the leaf with `callq`, so the return
+  // address is at [rsp] and rsp is 8 past a 16-byte boundary at entry: one 8-byte push
+  // lands the call site on the boundary, and zero or two pushes do not.
+
+  // mov edx,0x12345678 (5B); call +0xf6 (-> 0x1100, 5B); ret -- no push, rsp stays 8 past
+  const noPush = verifyWithCalls(CALL_FNV1A, {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [{ range_id: "cat_aligned", entry_va: 0x1100, contract: alignedContract }],
+  });
+  assert.equal(noPush.status, 1);
+  assert.equal(noPush.report.code, "stack-imbalance");
+
+  // push rbx (8B -> on the boundary); mov edx,1 (5B); call +0xf5 (-> 0x1100); pop rbx; ret
+  const onePush = "53 ba 01 00 00 00 e8 f5 00 00 00 5b c3";
+  const aligned = verifyWithCalls(onePush, {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [{ range_id: "cat_aligned", entry_va: 0x1100, contract: alignedContract }],
+  });
+  assert.equal(aligned.status, 0, aligned.report.message);
+  assert.equal(aligned.report.facts?.stackBytes, 32);
+
+  // push rbx; push rbp (16B -> 8 past the boundary); mov edx,1; call +0xf4 (-> 0x1100);
+  // pop rbp; pop rbx; ret
+  const twoPushes = "53 55 ba 01 00 00 00 e8 f4 00 00 00 5d 5b c3";
+  const badAlign = verifyWithCalls(twoPushes, {
     caller_range_id: "range_main",
     caller_va: 0x1000,
     targets: [{ range_id: "cat_aligned", entry_va: 0x1100, contract: alignedContract }],
   });
   assert.equal(badAlign.status, 1);
   assert.equal(badAlign.report.code, "stack-imbalance");
-
-  // push rbx; push rbp (16B aligned); mov edx,1; call +0xf4 (-> 0x1100); pop rbp; pop rbx; ret
-  const aligned = "53 55 ba 01 00 00 00 e8 f4 00 00 00 5d 5b c3";
-  const okAlign = verifyWithCalls(aligned, {
-    caller_range_id: "range_main",
-    caller_va: 0x1000,
-    targets: [{ range_id: "cat_aligned", entry_va: 0x1100, contract: alignedContract }],
-  });
-  assert.equal(okAlign.status, 0, okAlign.report.message);
-  assert.equal(okAlign.report.facts?.stackBytes, 40);
 
   // Exceeds profile.maxStackBytes (64): callee wants 64 bytes (+8 return = 72 > 64)
   const hugeStack = fnv1aContract();
@@ -464,6 +478,24 @@ test("enforces stack_align=16 and stack_bytes budget across calls", () => {
   });
   assert.equal(overflow.status, 1);
   assert.equal(overflow.report.code, "stack-imbalance");
+});
+
+test("rejects a pointer parameter whose alignment the input buffer cannot prove", () => {
+  // The host maps the input buffer at the end of a read-only run, so its base address
+  // has no alignment the verifier may assume: a buffer-relative offset that happens to
+  // be a multiple of `align` does not make the address itself `align`-aligned.
+  for (const align of [2, 8]) {
+    const demanding = fnv1aContract();
+    const params = (demanding["abi"] as Record<string, unknown>)["params"] as Record<string, unknown>[];
+    (params[0] as Record<string, unknown>)["align"] = align;
+    const result = verifyWithCalls(CALL_FNV1A, {
+      caller_range_id: "range_main",
+      caller_va: 0x1000,
+      targets: [{ range_id: "cat_demanding", entry_va: 0x1100, contract: demanding }],
+    });
+    assert.equal(result.status, 1, `align ${String(align)}: ${result.report.message}`);
+    assert.equal(result.report.code, "contract-precondition-failed", `align ${String(align)}`);
+  }
 });
 
 test("enforces disjoint_pairs (accepts proven disjoint, rejects overlapping)", () => {
@@ -527,6 +559,108 @@ test("enforces disjoint_pairs (accepts proven disjoint, rejects overlapping)", (
   assert.equal(bad.report.code, "aliasing-unproven");
 });
 
+/** Returns a pointer into `buf` whose offset is the callee's choice, 1 byte proven. */
+function interiorPtrContract(): Record<string, unknown> {
+  return fnv1aContract({
+    id: "core/find_byte",
+    abi: {
+      params: [
+        {
+          reg: "rdi",
+          name: "buf",
+          kind: "ptr",
+          access: "read",
+          regions: ["buf"],
+          span_bytes: { op: "param", reg: "rsi" },
+          align: 1,
+          nullable: false,
+        },
+        { reg: "rsi", name: "len", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      ],
+      returns: [
+        {
+          reg: "rax",
+          name: "hit",
+          kind: "ptr",
+          region: "buf",
+          span_bytes: { op: "const", value: 1 },
+          nullable: false,
+        },
+      ],
+      clobbers: ["rax", "rcx", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15", "rdx", "rdi", "rsi", "r8", "r9", "r10", "r11"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+    termination: { kind: "straight_line", max_iterations: null },
+  });
+}
+
+test("pointer return is an unknown offset inside the region, readable only for its span", () => {
+  const table = {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [{ range_id: "cat_find", entry_va: 0x1100, contract: interiorPtrContract() }],
+  };
+
+  // cmp rsi, 8 (4B); jb ret (2B -> 0x0f); call +0xf5 (5B, next=0x0b -> 0x1100);
+  // movzx eax, byte [rax+7] (4B); ret
+  // The callee's pointer may sit anywhere in buf, so the guard on the input length says
+  // nothing about the byte 7 past it: the contract only proves 1 byte readable there.
+  const pastSpan = "48 83 fe 08 72 09 e8 f5 00 00 00 0f b6 40 07 c3";
+  const bad = verifyWithCalls(pastSpan, table);
+  assert.equal(bad.status, 1);
+  assert.equal(bad.report.code, "illegal-memory-access");
+
+  // call +0xfb (5B, next=0x05 -> 0x1100); movzx eax, byte [rax] (3B); ret
+  // A read inside the guaranteed span is still accepted.
+  const inSpan = "e8 fb 00 00 00 0f b6 00 c3";
+  const ok = verifyWithCalls(inSpan, table);
+  assert.equal(ok.status, 0, ok.report.message);
+  assert.equal(ok.report.facts?.calls, 1);
+});
+
+test("a call that preserves flags still drops facts about registers it writes", () => {
+  const keepFlags = fnv1aContract({
+    id: "core/count_above",
+    abi: {
+      params: [
+        {
+          reg: "rdi",
+          name: "buf",
+          kind: "ptr",
+          access: "read",
+          regions: ["buf"],
+          span_bytes: { op: "param", reg: "rsi" },
+          align: 1,
+          nullable: false,
+        },
+        { reg: "rsi", name: "len", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      ],
+      returns: [{ reg: "rax", name: "count", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_tracked" }],
+      clobbers: ["rax", "rcx", "rdx", "r8", "r9"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15", "rdi", "rsi", "r10", "r11", "flags"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+    termination: { kind: "straight_line", max_iterations: null },
+  });
+
+  // cmp rsi, 4 (4B); jb ret (2B -> 0x18); mov eax, 1 (5B); cmp rax, 4 (4B);
+  // jae ret (2B -> 0x18); call +0xea (5B, next=0x16 -> 0x1100); jb +1 (2B -> 0x19);
+  // ret; movzx eax, byte [rdi+rax] (4B); ret
+  // The pre-call `cmp rax, 4` no longer describes the value the callee returns in rax,
+  // even though the callee preserves the flags, so the read cannot be bounded by it.
+  const staleCmp = "48 83 fe 04 72 12 b8 01 00 00 00 48 83 f8 04 73 07 e8 ea 00 00 00 72 01 c3 0f b6 04 07 c3";
+  const res = verifyWithCalls(staleCmp, {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [{ range_id: "cat_count", entry_va: 0x1100, contract: keepFlags }],
+  });
+  assert.equal(res.status, 1);
+  assert.equal(res.report.code, "illegal-memory-access");
+});
+
 test("clobbered pointer register cannot be dereferenced after call", () => {
   const clobberRdi = fnv1aContract();
   (clobberRdi["abi"] as Record<string, unknown>)["clobbers"] = ["rax", "rcx", "rdi", "r8", "r9", "flags"];
@@ -542,4 +676,73 @@ test("clobbered pointer register cannot be dereferenced after call", () => {
   });
   assert.equal(res.status, 1);
   assert.equal(res.report.code, "illegal-memory-access");
+});
+
+test("call table allowed_offsets cannot admit an offset excluded by contract.allowed_entry_offsets", () => {
+  // Contract allows only offset [0]; call table tries to widen allowed_offsets to [0, 4].
+  const res = verifyWithCalls(CALL_FNV1A, {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [
+      {
+        range_id: "cat_fnv1a",
+        entry_va: 0x10fc,
+        allowed_offsets: [0, 4],
+        contract: fnv1aContract(),
+      },
+    ],
+  });
+  assert.equal(res.status, 1);
+  assert.equal(res.report.code, "contract-violation");
+});
+
+test("a 64-bit integer return whose maximum exceeds MAX_TRACKED becomes unknown rather than clamping", () => {
+  const bigLiteral = fnv1aContract({
+    abi: {
+      params: [
+        {
+          reg: "rdi",
+          name: "buf",
+          kind: "ptr",
+          access: "read",
+          regions: ["buf"],
+          span_bytes: { op: "param", reg: "rsi" },
+          align: 1,
+          nullable: false,
+        },
+        { reg: "rsi", name: "len", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      ],
+      returns: [
+        { reg: "rax", name: "big", kind: "int", width: 64, signed: false, min: 0, max: 0x100000000 },
+      ],
+      clobbers: ["rax", "rcx", "rdx", "r8", "r9", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15", "rdi", "rsi", "r10", "r11"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+  });
+
+  // cmp rsi, 4 (4B); jb ret (2B -> 0x15); call +0xf5 (5B, next=0x0b -> 0x1100);
+  // cmp eax, 4 (3B: 83 f8 04); jae ret (2B: 73 04 -> 0x14); movzx eax, byte [rdi+rax] (4B: 0f b6 04 07); ret
+  // A 32-bit `cmp eax, 4` would only bound the 64-bit `rax` if `rax` were falsely clamped to <= 0xffffffff!
+  const narrowCmpAfter64Ret = "48 83 fe 04 72 0e e8 f5 00 00 00 83 f8 04 73 04 0f b6 04 07 c3";
+  const r1 = verifyWithCalls(narrowCmpAfter64Ret, {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [{ range_id: "cat_big", entry_va: 0x1100, contract: bigLiteral }],
+  });
+  assert.equal(r1.status, 1);
+  assert.equal(r1.report.code, "illegal-memory-access");
+
+  // Same check for an unbounded 64-bit return using `max: "profile.max_tracked"` (like core/fnv1a_64):
+  // cmp rsi, 4 (4B); jb ret (2B -> 0x19); mov edx, 1 (5B); call +0xf0 (5B, next=0x10 -> 0x1100);
+  // cmp eax, 4 (3B); jae ret (2B); movzx eax, byte [rdi+rax] (4B); ret
+  const narrowCmpAfterFnv = "48 83 fe 04 72 13 ba 01 00 00 00 e8 f0 00 00 00 83 f8 04 73 04 0f b6 04 07 c3";
+  const r2 = verifyWithCalls(narrowCmpAfterFnv, {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [{ range_id: "cat_fnv1a", entry_va: 0x1100, contract: fnv1aContract() }],
+  });
+  assert.equal(r2.status, 1);
+  assert.equal(r2.report.code, "illegal-memory-access");
 });

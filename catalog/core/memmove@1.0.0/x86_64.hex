@@ -1,0 +1,39 @@
+0000: 48 89 f8          ; mov rax, rdi
+0003: 48 85 d2          ; test rdx, rdx
+0006: 74 39             ; jz 0x41
+0008: 48 39 f7          ; cmp rdi, rsi
+000b: 74 34             ; je 0x41
+000d: 77 33             ; ja 0x42
+000f: 31 c9             ; xor ecx, ecx
+0011: 49 89 d1          ; mov r9, rdx
+0014: 49 83 e1 f8       ; and r9, -8
+0018: 74 11             ; jz 0x2b
+001a: 4c 8b 04 0e       ; mov r8, qword [rsi + rcx]
+001e: 4c 89 04 0f       ; mov qword [rdi + rcx], r8
+0022: 48 83 c1 08       ; add rcx, 8
+0026: 4c 39 c9          ; cmp rcx, r9
+0029: 72 ef             ; jb 0x1a
+002b: 48 39 d1          ; cmp rcx, rdx
+002e: 73 11             ; jae 0x41
+0030: 44 0f b6 04 0e    ; movzx r8d, byte [rsi + rcx]
+0035: 44 88 04 0f       ; mov byte [rdi + rcx], r8b
+0039: 48 ff c1          ; inc rcx
+003c: 48 39 d1          ; cmp rcx, rdx
+003f: 72 ef             ; jb 0x30
+0041: c3                ; ret
+0042: 48 89 d1          ; mov rcx, rdx
+0045: 48 83 f9 08       ; cmp rcx, 8
+0049: 72 12             ; jb 0x5d
+004b: 48 83 e9 08       ; sub rcx, 8
+004f: 4c 8b 04 0e       ; mov r8, qword [rsi + rcx]
+0053: 4c 89 04 0f       ; mov qword [rdi + rcx], r8
+0057: 48 83 f9 08       ; cmp rcx, 8
+005b: 73 ee             ; jae 0x4b
+005d: 48 85 c9          ; test rcx, rcx
+0060: 74 11             ; jz 0x73
+0062: 48 ff c9          ; dec rcx
+0065: 44 0f b6 04 0e    ; movzx r8d, byte [rsi + rcx]
+006a: 44 88 04 0f       ; mov byte [rdi + rcx], r8b
+006e: 48 85 c9          ; test rcx, rcx
+0071: 75 ef             ; jnz 0x62
+0073: c3                ; ret

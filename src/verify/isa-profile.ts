@@ -121,6 +121,11 @@ export const REFUSED_OPCODES: readonly { bytesHex: string; name: string; reason:
   { bytesHex: "c5", name: "vex2", reason: "VEX/EVEX/SIMD encodings are out of scope for v1 leaves" },
   { bytesHex: "c4", name: "vex3", reason: "VEX/EVEX/SIMD encodings are out of scope for v1 leaves" },
   { bytesHex: "62", name: "evex", reason: "VEX/EVEX/SIMD encodings are out of scope for v1 leaves" },
+  {
+    bytesHex: "82",
+    name: "group1-byte",
+    reason: "0x82 is the byte form of group 1, which 64-bit mode does not encode; use 0x80",
+  },
   { bytesHex: "f0", name: "lock", reason: "the lock prefix is not allowed" },
   { bytesHex: "f2", name: "repne", reason: "the repne prefix is not allowed" },
   { bytesHex: "f3", name: "rep", reason: "the rep prefix is not allowed" },

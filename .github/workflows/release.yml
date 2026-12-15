@@ -1,0 +1,298 @@
+name: Release
+
+# Builds the zero command line for every platform scriptc can produce and attaches the
+# binaries to a GitHub release. Nothing else publishes: no npm package, no release app.
+#
+# Trigger it by pushing a tag that matches the version in package.json:
+#   git tag v0.10.0 && git push origin v0.10.0
+# The workflow refuses to build when the tag and the package version disagree, and it
+# refuses to build the command line when src/cli.ts is missing from the tagged commit.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and release, for example v0.10.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  # The Zig version scriptc itself pins for linking cross targets.
+  ZIG_VERSION: "0.16.0"
+
+jobs:
+  prepare:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - name: Check the tag and the command line entry
+        id: check
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::tag $TAG does not match package.json version $version"
+            exit 1
+          fi
+          if [ ! -f src/cli.ts ]; then
+            echo "::error::src/cli.ts is missing from $TAG; the zero command line lands with the project tool change"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.asset }}
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Native builds run on a runner of the same platform and need no runtime pack.
+          - asset: zero-linux-x64
+            runner: ubuntu-latest
+            target: ""
+            pack: ""
+          - asset: zero-darwin-arm64
+            runner: macos-latest
+            target: ""
+            pack: ""
+          - asset: zero-win32-x64.exe
+            runner: windows-latest
+            target: ""
+            pack: ""
+          # Cross builds need the target's runtime pack and Zig to link it.
+          - asset: zero-linux-arm64
+            runner: ubuntu-latest
+            target: aarch64-linux-gnu
+            pack: runtime-linux-arm64-gnu
+          - asset: zero-linux-musl-x64
+            runner: ubuntu-latest
+            target: x86_64-linux-musl
+            pack: runtime-linux-x64-musl
+          - asset: zero-linux-musl-arm64
+            runner: ubuntu-latest
+            target: aarch64-linux-musl
+            pack: runtime-linux-arm64-musl
+          - asset: zero-darwin-x64
+            runner: macos-latest
+            target: x86_64-macos
+            pack: runtime-darwin-x64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # scriptc links through clang and lld on Linux, the same pair ci.yml installs.
+      - name: Install clang and lld
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld
+
+      - name: Install Zig ${{ env.ZIG_VERSION }}
+        if: matrix.target != '' || runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ runner.os }}-${{ runner.arch }}" in
+            Linux-X64) zig_platform=x86_64-linux; archive=tar.xz ;;
+            Linux-ARM64) zig_platform=aarch64-linux; archive=tar.xz ;;
+            macOS-ARM64) zig_platform=aarch64-macos; archive=tar.xz ;;
+            macOS-X64) zig_platform=x86_64-macos; archive=tar.xz ;;
+            Windows-X64) zig_platform=x86_64-windows; archive=zip ;;
+            *)
+              echo "::error::no Zig archive for ${{ runner.os }}-${{ runner.arch }}"
+              exit 1
+              ;;
+          esac
+          url="https://ziglang.org/download/${ZIG_VERSION}/zig-${zig_platform}-${ZIG_VERSION}.${archive}"
+          mkdir -p "$RUNNER_TEMP/zig"
+          curl --fail --silent --show-error --location "$url" -o "$RUNNER_TEMP/zig/zig.$archive"
+          if [ "$archive" = "zip" ]; then
+            # Git Bash on Windows may ship a tar that cannot read zip archives.
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -q -o "$RUNNER_TEMP/zig/zig.zip" -d "$RUNNER_TEMP/zig"
+            else
+              powershell -NoProfile -Command "Expand-Archive -Force -Path '$(cygpath -w "$RUNNER_TEMP/zig/zig.zip")' -DestinationPath '$(cygpath -w "$RUNNER_TEMP/zig")'"
+            fi
+          else
+            tar -xf "$RUNNER_TEMP/zig/zig.$archive" -C "$RUNNER_TEMP/zig"
+          fi
+          zig_bin="$(find "$RUNNER_TEMP/zig" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            echo "$(cygpath -w "$zig_bin")" >> "$GITHUB_PATH"
+            "$zig_bin/zig.exe" version
+          else
+            echo "$zig_bin" >> "$GITHUB_PATH"
+            "$zig_bin/zig" version
+          fi
+
+      - name: Build ${{ matrix.asset }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          PACK: ${{ matrix.pack }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PACK" ]; then
+            scriptc_version="$(node -p "require('./package.json').devDependencies.scriptc")"
+            pnpm add -D "@scriptc/$PACK@$scriptc_version"
+            export SCRIPTC_TARGET="$TARGET"
+          else
+            unset SCRIPTC_TARGET
+          fi
+          # Build the command line to dist/zero directly. `pnpm run build` also compiles the
+          # Linux-only guest helper, so it cannot run on the macOS and Windows runners; building
+          # the same entry here keeps one path for every platform and keeps the release
+          # independent of whichever output name the package script happens to use.
+          pnpm exec scriptc build --strict --no-keep-llvm src/cli.ts -o dist/zero
+          cp dist/zero "dist/${{ matrix.asset }}"
+          if [ "${{ runner.os }}" != "Windows" ]; then
+            chmod 755 "dist/${{ matrix.asset }}"
+          fi
+
+      - name: Run the binary on its own platform
+        if: matrix.target == ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          dist/zero --version
+          dist/${{ matrix.asset }} --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  guest:
+    name: Build guest-exec
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Install Zig ${{ env.ZIG_VERSION }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          mkdir -p "$RUNNER_TEMP/zig"
+          curl --fail --silent --show-error --location "$url" -o "$RUNNER_TEMP/zig/zig.tar.xz"
+          tar -xf "$RUNNER_TEMP/zig/zig.tar.xz" -C "$RUNNER_TEMP/zig"
+          zig_bin="$(find "$RUNNER_TEMP/zig" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          echo "$zig_bin" >> "$GITHUB_PATH"
+
+      # guest-exec is x86-64 only: its register capture, its trace and its leaf entry are
+      # written for that ISA, and the v1 target of record is linux-x86_64. A static build runs
+      # on glibc and musl hosts alike.
+      - name: Build guest-exec-linux-x64
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          zig cc -target x86_64-linux-musl -static -std=c11 -O2 -Wall -Wextra -Werror \
+            -o dist/guest-exec-linux-x64 native/guest-exec.c
+          chmod 755 dist/guest-exec-linux-x64
+
+      - name: Run the helper with one leaf
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '\xb8\x2a\x00\x00\x00\xc3' > "$RUNNER_TEMP/leaf.bin"
+          out="$(dist/guest-exec-linux-x64 --code "$RUNNER_TEMP/leaf.bin")"
+          printf '%s\n' "$out"
+          case "$out" in
+            *'"outcome":"returned"'*'"result":"0x2a"'*) ;;
+            *)
+              echo "::error::guest-exec did not return the leaf's result"
+              exit 1
+              ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guest-exec-linux-x64
+          path: dist/guest-exec-linux-x64
+          if-no-files-found: error
+
+  release:
+    name: Create the release
+    needs: [prepare, build, guest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-assets
+          merge-multiple: true
+
+      - name: Write checksums
+        working-directory: dist-assets
+        run: |
+          set -euo pipefail
+          ls -l
+          sha256sum zero-* guest-exec-* > CHECKSUMS.txt
+          cat CHECKSUMS.txt
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The job has no checkout, so `gh` needs the repository named explicitly.
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-assets/* --clobber
+          else
+            gh release create "$TAG" dist-assets/* \
+              --title "v$VERSION" \
+              --generate-notes
+          fi

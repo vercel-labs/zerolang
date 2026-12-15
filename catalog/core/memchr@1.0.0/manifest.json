@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "core/memchr",
+  "version": "1.0.0",
+  "files": {
+    "contract.json": "sha256:d4b35c49e45dab3bd8602dba66a3a632942f944e5b3aa136bedaf98883285b65",
+    "convention.md": "sha256:aacc0ea5dd4f2aec72dec033a6236559d272b3dfe9e76c0e627cc0eaa12d6d37",
+    "intent.md": "sha256:148896d92afbba9fedc6693d95a2b253bf4b49489eef2b76e8082cd6a7fc0230",
+    "proof-card.md": "sha256:1226d490bf2911542826c7fdb60e8d395fcae43a91ed9dbd22172c924d7b8296",
+    "tests/public.json": "sha256:8fc2429d1eb50bd1f140be9fea2b3762acebfbce94aec65dcca06e8ecc7c2787",
+    "x86_64.bin": "sha256:9c9e403ef2c45e8f1fda3e06ca81944a683ab0c701aa7c769d6aa31fc2439fbf",
+    "x86_64.hex": "sha256:81fd4deecec961f296113c73018016aef212bea878879f3fbf9b9abe1aaab579"
+  },
+  "bundle_digest": "sha256:ef9e5806b3530edf456320fe330805c438826bc0607808726f5cee5363032f66"
+}

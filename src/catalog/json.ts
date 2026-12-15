@@ -21,6 +21,10 @@ export type JsonParseResult =
   | { ok: false; message: string; offset: number };
 
 const MAX_JSON_DEPTH = 32;
+/** The most keys one object may hold. Past this the refusal is cheaper than the parse. */
+const MAX_OBJECT_KEYS = 4096;
+/** The largest JSON text the evaluator parses, in characters. */
+const MAX_JSON_CHARS = 1_048_576;
 
 type Cursor = { text: string; pos: number };
 
@@ -218,6 +222,9 @@ function parseValue(cur: Cursor, depth: number): JsonParseResult {
     cur.pos += 1;
     const keys: string[] = [];
     const values: JsonValue[] = [];
+    /* One set per object, so the duplicate check costs one lookup per key: a manifest
+     * with many unique keys must not pay for a scan of the keys already read. */
+    const seen = new Set<string>();
     skipWs(cur);
     if (cur.pos < cur.text.length && cur.text.charCodeAt(cur.pos) === 0x7d) {
       cur.pos += 1;
@@ -227,9 +234,13 @@ function parseValue(cur: Cursor, depth: number): JsonParseResult {
       skipWs(cur);
       const keyRes = parseString(cur);
       if (keyRes.ok === false) return keyRes;
-      if (keys.indexOf(keyRes.value) >= 0) {
+      if (seen.size >= MAX_OBJECT_KEYS) {
+        return { ok: false, message: `JSON object has more than ${String(MAX_OBJECT_KEYS)} keys`, offset: cur.pos };
+      }
+      if (seen.has(keyRes.value)) {
         return { ok: false, message: `duplicate JSON key "${keyRes.value}"`, offset: cur.pos };
       }
+      seen.add(keyRes.value);
       skipWs(cur);
       if (cur.pos >= cur.text.length || cur.text.charCodeAt(cur.pos) !== 0x3a) {
         return { ok: false, message: "expected ':' after object key", offset: cur.pos };
@@ -258,6 +269,9 @@ function parseValue(cur: Cursor, depth: number): JsonParseResult {
 }
 
 export function parseJson(text: string): JsonParseResult {
+  if (text.length > MAX_JSON_CHARS) {
+    return { ok: false, message: `JSON input exceeds ${String(MAX_JSON_CHARS)} characters`, offset: 0 };
+  }
   const cur: Cursor = { text, pos: 0 };
   const result = parseValue(cur, 0);
   if (result.ok === false) {

@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "name": "close_valid_pipe_fd",
+      "op": "close_valid",
+      "expect_ret": 0
+    },
+    {
+      "name": "close_double_close_ebadf",
+      "op": "close_double",
+      "expect_ret": -9
+    },
+    {
+      "name": "close_bad_fd_ebadf",
+      "op": "close_bad_fd",
+      "fd": 9999,
+      "expect_ret": -9
+    }
+  ]
+}
