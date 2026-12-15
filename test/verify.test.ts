@@ -252,6 +252,16 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a decreasing loop that underflows", hex: "48 85 f6 74 08 48 89 f2 48 ff ca eb fb c3", code: "non-monotone-back-edge", offset: 8 },
   { name: "a decreasing loop that reads on its way down", hex: "48 85 f6 74 0c 48 89 f2 48 ff ca 0f b6 04 17 eb f7 c3", code: "non-monotone-back-edge", offset: 8 },
   { name: "a decreasing loop guarded by an always-true comparison", hex: "48 85 f6 74 10 48 89 f2 48 ff ca 0f b6 04 17 48 83 fa 00 73 f3 c3", code: "non-monotone-back-edge", offset: 8 },
+  // A count-down loop repeats only while its counter is above zero, so its bound rests on
+  // a known positive start, one write in the body with a constant step, and a guard that
+  // reads the flags the write sets. The leaves below drop one of those, or start past the
+  // widening cap the bound reaches.
+  { name: "a count-down loop whose start is unknown", hex: "48 ff c9 75 fb c3", code: "non-monotone-back-edge", offset: 0 },
+  { name: "a count-down loop that starts at zero", hex: "31 c9 48 ff c9 75 fb c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a count-down loop that writes its counter twice", hex: "b9 08 00 00 00 48 ff c9 48 ff c9 75 f8 c3", code: "non-monotone-back-edge", offset: 11 },
+  { name: "a count-down loop whose guard sets its flags from another register", hex: "b9 08 00 00 00 48 ff c9 48 85 d2 75 f8 c3", code: "non-monotone-back-edge", offset: 5 },
+  { name: "a count-down loop that repeats while its counter is zero", hex: "b9 08 00 00 00 48 ff c9 48 83 f9 00 74 f7 c3", code: "non-monotone-back-edge", offset: 5 },
+  { name: "a count-down loop that starts past the widening cap", hex: "b9 02 20 00 00 48 ff c9 75 fb c3", code: "non-monotone-back-edge", offset: 8 },
   { name: "an imul by minus one", hex: "48 85 f6 74 0e 31 c0 b9 01 00 00 00 6b c1 ff 0f b6 04 07 c3", code: "illegal-memory-access", offset: 15 },
   { name: "an eight-bit comparison of a large register", hex: "48 85 f6 74 11 b9 00 01 00 00 48 89 ca 80 fa 01 72 00 0f b6 04 17 c3", code: "illegal-memory-access", offset: 18 },
   { name: "an eight-bit test of a large register", hex: "48 85 f6 74 10 b9 00 01 00 00 48 89 ca 84 d2 74 00 0f b6 04 17 c3", code: "illegal-memory-access", offset: 17 },
@@ -525,6 +535,38 @@ test("a top-tested scan loop proves its bound from the length guard", () => {
   // xor eax,eax; xor ecx,ecx; loop: cmp rcx,rsi; jae done; movzx eax,[rdi+rcx];
   // inc rcx; jmp loop; done: ret
   const { status, report } = verify("31 c0 31 c9 48 39 f1 73 09 0f b6 04 0f 48 ff c1 eb f2 c3");
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.ok, true);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a loop that counts down from a known start verifies", () => {
+  // mov ecx,N; loop: dec rcx; jnz loop; ret
+  const starts: number[] = [2, 8, 100, 2304, 8193];
+  for (const start of starts) {
+    const lo = (start & 0xff).toString(16).padStart(2, "0");
+    const hi = ((start >> 8) & 0xff).toString(16).padStart(2, "0");
+    const { status, report } = verify(`b9 ${lo} ${hi} 00 00 48 ff c9 75 fb c3`);
+
+    assert.equal(status, 0, "start " + start + ": " + report.message);
+    assert.equal(report.ok, true, "start " + start);
+    assert.equal(report.facts?.loops, 1, "start " + start);
+  }
+});
+
+test("a loop that counts down from a known start and adds the counter each pass verifies", () => {
+  // xor eax,eax; mov ecx,8; loop: add rax,rcx; dec rcx; jnz loop; ret
+  const { status, report } = verify("31 c0 b9 08 00 00 00 48 01 c8 48 ff c9 75 f8 c3");
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.ok, true);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a loop that counts down from a known start to an exit on its counter verifies", () => {
+  // mov ecx,8; loop: dec rcx; cmp rcx,0; jne loop; ret
+  const { status, report } = verify("b9 08 00 00 00 48 ff c9 48 83 f9 00 75 f7 c3");
 
   assert.equal(status, 0, report.message);
   assert.equal(report.ok, true);
