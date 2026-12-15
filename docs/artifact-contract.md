@@ -182,7 +182,28 @@ The parse rule is strict:
 - Everything after `;` to end of line is discarded before parsing. Comments are a
   read-only lens for humans and models.
 - A comment never influences emitted bytes, never encodes an instruction, and never
-  introduces a label, macro, directive, or fixup.
+  introduces a label into the bytes, a macro, a directive, or a fixup.
+
+Diagnostic and lint lenses may read the comment to report a source line next to a byte
+offset. A line-framed byte map reads a hex source without decoding it and reports, for
+each line, the bytes it holds, its byte-offset ruler, its span kind, its label, and the
+author comment. When a diagnostic has no decoded instruction for a line, it prints the
+annotation under `authorComment`, labeled as an author comment and never as a decoded
+mnemonic.
+
+Three annotations have a meaning to those lenses:
+
+- `; name: rest` defines the source-level label `name` at the first byte of that line,
+  with `rest` as the author comment. `; name:` on a line of its own defines the label at
+  the next byte. A label name starts with a letter, `.` or `_`, and continues with those
+  and digits.
+- `; data:` and `; code:` mark that line, and every following line, as data or code until
+  the next marker. Lines without a marker are code. `data` and `code` are reserved names
+  and are not labels.
+- Any other annotation is only an author comment.
+
+A label is a name a lens resolves to an offset. It is not a byte, a fixup, or a target the
+program is built from; the bytes are complete without it.
 
 The same rule applies to any other view (spaced hex pairs, decimal byte arrays):
 bytes in, bytes out, nothing assembled in between.
