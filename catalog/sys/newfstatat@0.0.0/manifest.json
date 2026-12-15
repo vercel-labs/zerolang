@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sys/newfstatat",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:32e007939bc554e25e84a5fbd4f7346b51698a4cecf537855efa3912e8242d73",
+    "convention.md": "sha256:fb7a85b096bd00860472bcd4ca5535f56a16db85a957e0dd7270bf14bf7df5bb",
+    "intent.md": "sha256:4043f4f96b4b63be18b5a5a245e373bfbf504def778ee882b1a554b768b80315",
+    "proof-card.md": "sha256:9882aaa1bc9632daace5ff655aa775078728f94ad5d9918cb52ef97ceb1c4e49",
+    "tests/public.json": "sha256:7b1f962b2d7d3d9a7ae9caae3eaffbc15f2c2f11585b29907ccc3df473721dc6",
+    "x86_64.bin": "sha256:011f161675ed10a135517ab1082ecbd13c37e7fe042a1aca183774c1c95a8352",
+    "x86_64.hex": "sha256:40f1f5821ed187cc61e6173aadc8a39fd9b93f12542e9453a7b17b424b38d57a"
+  },
+  "bundle_digest": "sha256:1d29e3a869c043de6495f8e9d5a51ca01a9b579a3217ed590def7a2903be5261"
+}

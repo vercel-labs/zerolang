@@ -367,8 +367,16 @@ catalog/<name>@<version>/
   x86_64.bin
   convention.md          # registers, clobbers, stack bytes, bounds, side-effect class
   proof-card.md          # correctness, size, latency/throughput vs. clang/rustc -O3
+  contract.json          # the verifier's view: digests, ABI, memory and termination summary
+  manifest.json          # a SHA-256 digest for every other file, and the bundle digest
 ```
 
+- Versions start at `0.0.0`. A new version of a routine is a patch bump: `0.0.1`, `0.0.2`, and so on.
+- Three places carry the version, and they hold the same string: the directory name, `version` in
+  `contract.json`, and `version` in `manifest.json`.
+- `manifest.json` lists a SHA-256 digest for each file in the bundle and seals the list in
+  `bundle_digest`, the SHA-256 of the `<path> <sha256>\n` lines sorted by path. A new version is a
+  new bundle with new digests.
 - The bundle holds bytes only: no source language and no compiled C stub.
 - The address book records `<name>@<semver>` with its SHA-256 digest and the pinned
   image-relative address it occupies in a profile.

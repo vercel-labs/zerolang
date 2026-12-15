@@ -26,11 +26,17 @@ catalog/<name>@<version>/
   x86_64.bin         the machine-code bytes
   convention.md      registers, clobbers, stack bytes, bounds, side-effect class
   proof-card.md      correctness, size, latency, and throughput for the routine as shipped
+  contract.json      the verifier's view: digests, ABI, memory and termination summary
+  manifest.json      a SHA-256 digest for every other file, and the bundle digest
 ```
 
 The bundle holds bytes only: there is no source language and no compiled C stub behind them. The
 convention card is what a caller needs in order to use the routine without reading its bytes. The
 proof card records the measurements for the routine as shipped.
+
+Versions start at `0.0.0`, and each new version of a routine is a patch bump: `0.0.1`, `0.0.2`, and
+so on. The directory name, the `version` field in `contract.json`, and the `version` field in
+`manifest.json` hold the same string.
 
 ## Routines
 

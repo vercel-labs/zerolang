@@ -47,7 +47,7 @@ function fnv1aContract(overrides?: Record<string, unknown>): Record<string, unkn
   return {
     schema: "zerolang-contract-v1",
     id: "core/fnv1a_64",
-    version: "1.0.0",
+    version: "0.0.0",
     target: "linux-x86_64",
     isa_profile: "zerolang-leaf-v1",
     verification_mode: "self_verified",
@@ -119,7 +119,7 @@ function byteMulContract(): Record<string, unknown> {
   return {
     schema: "zerolang-contract-v1",
     id: "render/q16_mul",
-    version: "1.0.0",
+    version: "0.0.0",
     target: "linux-x86_64",
     isa_profile: "zerolang-leaf-v1",
     verification_mode: "self_verified",
