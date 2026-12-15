@@ -16,15 +16,7 @@ const refusals = [
 export function VerifierFigure({ children }: { children: ReactNode }) {
   return (
     <div className={`${s.plate} ${s.proof}`}>
-      <div className={s.list}>
-        <svg viewBox="0 0 55 400" preserveAspectRatio="none" aria-hidden="true">
-          <path d="M53 100H6V380H53l-6 -4m6 4 -6 4" stroke="var(--dim)" />
-          <path
-            d="M53 340H31V180H53l-6 -4m6 4 -6 4"
-            stroke="var(--accent)"
-            strokeWidth="2"
-          />
-        </svg>
+      <div>
         {sum.map(([hex, instruction, role], i) => (
           <div key={hex} className={s.instruction}>
             <code>{address(offset(i))}</code>
