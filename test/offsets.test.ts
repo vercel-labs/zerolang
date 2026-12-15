@@ -223,6 +223,23 @@ test("a comment that names another transfer than the bytes start is refused", ()
   assert.equal(problem?.message, "line 1: the comment names call 000a, but the bytes at 0000 start a jmp");
 });
 
+test("a comment that names another transfer still reports the target it writes", () => {
+  const text = [
+    "0000: eb 08 ; call 0009",
+    "0002: 90 90 90 90 90 90 90 90",
+    "000a: c3 ; ret",
+    "",
+  ].join("\n");
+  const [problem, ...rest] = problemsOf(text);
+
+  assert.deepEqual(rest, []);
+  assert.equal(problem?.code, "branch-target-mismatch");
+  assert.equal(problem?.ruler, "0000");
+  assert.equal(problem?.intendedLabel, "0009");
+  assert.equal(problem?.intendedOffset, 9);
+  assert.equal(problem?.actualTarget, 10);
+});
+
 test("a comment with no target, and a line that is not a branch, are left alone", () => {
   const text = [
     "0000: 90               ; nop",

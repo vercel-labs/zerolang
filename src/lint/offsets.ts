@@ -276,6 +276,18 @@ function rulerTextOf(record: SourceLine): string | null {
   return colon < 0 ? null : raw.slice(0, colon).trim();
 }
 
+/** The offset a claim's written target resolves to, or null when it names no known offset. */
+function targetOffset(claim: Claim, labels: Map<string, number>, origin: number): number | null {
+  if (claim.target.kind === "disp") {
+    return claim.next + claim.target.disp;
+  }
+  if (claim.target.kind === "offset") {
+    return claim.target.offset;
+  }
+  const defined = labels.get(claim.target.label);
+  return defined === undefined ? null : origin + defined;
+}
+
 function problemOf(
   code: string,
   message: string,
@@ -439,6 +451,7 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
 
   for (const claim of claims) {
     const record = claim.line;
+    const intended = targetOffset(claim, labels, origin);
 
     if (claim.kind !== byteKindOf(claim.opcode)) {
       problems.push(
@@ -449,7 +462,7 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
           record,
           origin,
           claim.target.kind === "label" ? claim.target.label : claim.written,
-          claim.target.kind === "label" ? null : claim.actual,
+          intended,
           claim.actual,
         ),
       );
@@ -457,8 +470,7 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
     }
 
     if (claim.target.kind === "label") {
-      const defined = labels.get(claim.target.label);
-      if (defined === undefined) {
+      if (intended === null) {
         problems.push(
           problemOf(
             "label-unknown",
@@ -473,7 +485,6 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
         );
         continue;
       }
-      const intended = origin + defined;
       if (intended !== claim.actual) {
         problems.push(
           problemOf(
@@ -493,7 +504,6 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
     }
 
     if (claim.target.kind === "disp") {
-      const intended = claim.next + claim.target.disp;
       if (intended !== claim.actual) {
         problems.push(
           problemOf(
@@ -512,7 +522,7 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
       continue;
     }
 
-    if (claim.target.offset !== claim.actual) {
+    if (intended !== claim.actual) {
       problems.push(
         problemOf(
           "branch-target-mismatch",
@@ -522,7 +532,7 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
           record,
           origin,
           claim.written,
-          claim.target.offset,
+          intended,
           claim.actual,
         ),
       );
