@@ -125,7 +125,7 @@ function rangeAt(ranges: readonly LabelRange[], offset: number): LabelRange | nu
 }
 
 function addUnmapped(table: Map<string, UnmappedIp>, sample: PerfSample, reason: string): void {
-  const key = "0x" + sample.ip.toString(16);
+  const key = "0x" + sample.ipText;
   const found = table.get(key);
   if (found === undefined) {
     table.set(key, { ip: key, samples: 1, period: sample.period, reason });
@@ -158,7 +158,7 @@ export function profileWithMap(map: ByteSourceMap, samples: readonly PerfSample[
 
   for (const sample of samples) {
     totalPeriod += sample.period;
-    if (Number.isSafeInteger(sample.ip) === false || sample.ip < loadVa) {
+    if (sample.ip < loadVa) {
       addUnmapped(unmapped, sample, BELOW_LOAD_VA);
       continue;
     }

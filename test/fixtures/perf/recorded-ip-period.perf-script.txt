@@ -1,0 +1,6 @@
+# Captured from perf 7.0.14 on Linux x86_64:
+#   perf record -e cycles -o p.data -- sleep 0.05
+#   perf script -i p.data -F ip,period
+# With no event field, perf prints the period before the address.
+    250000  ffffffff81301ca0
+    250000      7fc9d0ab6e05

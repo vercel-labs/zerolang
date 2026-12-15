@@ -81,9 +81,9 @@ test("every sample maps to its line, label, and range", () => {
   assert.equal(report.file, HEX);
   assert.equal(report.loadVa, BASE);
   assert.equal(report.samples, 8);
-  assert.equal(report.period, 356250);
+  assert.equal(report.period, 506250);
   assert.equal(report.mappedSamples, 6);
-  assert.equal(report.mappedPeriod, 206250);
+  assert.equal(report.mappedPeriod, 356250);
   assert.equal(report.unmappedSamples, 2);
   assert.equal(report.unmappedPeriod, 150000);
 
@@ -91,7 +91,7 @@ test("every sample maps to its line, label, and range", () => {
     report.hotLines.map((line) => [line.line, line.offset, line.label, line.rangeId, line.samples, line.period, line.sharePermille]),
     [
       [2, 2, null, "entry", 2, 75000, 250],
-      [1, 0, "entry", "entry", 1, 100000, 125],
+      [1, 0, "entry", "entry", 1, 250000, 125],
       [4, 7, "copy", "copy", 1, 12500, 125],
       [5, 9, null, "copy", 1, 12500, 125],
       [8, 19, null, "copy", 1, 6250, 125],
@@ -100,13 +100,13 @@ test("every sample maps to its line, label, and range", () => {
   assert.equal(report.hotLines[1]?.authorComment, "xor eax, eax");
   assert.equal(report.hotLines[1]?.spanKind, "code");
   assert.equal(report.hotLines[0]?.label, null, "a line without its own label reports none");
-  assert.equal(report.hotLines[0]?.periodSharePermille, 211);
-  assert.equal(report.hotLines[1]?.periodSharePermille, 281);
-  assert.equal(report.hotLines[2]?.periodSharePermille, 35);
+  assert.equal(report.hotLines[0]?.periodSharePermille, 148);
+  assert.equal(report.hotLines[1]?.periodSharePermille, 494);
+  assert.equal(report.hotLines[2]?.periodSharePermille, 25);
 
   assert.deepEqual(report.hotRanges, [
-    { rangeId: "entry", startOffset: 0, endOffset: 7, samples: 3, period: 175000, sharePermille: 375, periodSharePermille: 491 },
-    { rangeId: "copy", startOffset: 7, endOffset: 22, samples: 3, period: 31250, sharePermille: 375, periodSharePermille: 88 },
+    { rangeId: "entry", startOffset: 0, endOffset: 7, samples: 3, period: 325000, sharePermille: 375, periodSharePermille: 642 },
+    { rangeId: "copy", startOffset: 7, endOffset: 22, samples: 3, period: 31250, sharePermille: 375, periodSharePermille: 62 },
     { rangeId: "done", startOffset: 22, endOffset: 23, samples: 0, period: 0, sharePermille: 0, periodSharePermille: 0 },
   ]);
 });
@@ -221,14 +221,81 @@ test("profile usage errors exit 2", () => {
   }
 });
 
-test("a simple ip count recording parses, with period from the count", () => {
-  const parsed = parsePerfScript("       555555554000 100000\n       555555554002 25000\n");
+test("a hand-written pair list puts the address first when it carries 0x", () => {
+  const parsed = parsePerfScript("0x555555554000 100000\n0x555555554002 25000\n");
 
   assert.equal(parsed.ok, true);
   const samples = parsed.ok ? parsed.samples : [];
   assert.deepEqual(samples, [
-    { ip: 0x555555554000, period: 100000, event: "" },
-    { ip: 0x555555554002, period: 25000, event: "" },
+    { ip: 0x555555554000, ipText: "555555554000", period: 100000, event: "" },
+    { ip: 0x555555554002, ipText: "555555554002", period: 25000, event: "" },
+  ]);
+});
+
+test("a kernel address is a sample with its digits kept, not a refusal", () => {
+  const parsed = parsePerfScript("0xffffffff81000000 250000\n");
+
+  assert.equal(parsed.ok, true);
+  const samples = parsed.ok ? parsed.samples : [];
+  assert.equal(samples.length, 1);
+  assert.equal(samples[0]?.ipText, "ffffffff81000000");
+  assert.equal(samples[0]?.period, 250000);
+});
+
+test("the layouts perf prints are read in perf's field order", () => {
+  /* `perf script -F ip,period,event`, `-F ip,period`, `-F ip`, and `-F ip,sym,dso`. */
+  const parsed = parsePerfScript(
+    [
+      "    250000 task-clock:  7fc9d0ab6e05",
+      "    250000 7fc9d05a7b4d",
+      "7fc9d0ab6e05",
+      "7fc9d0ab6e05 [unknown] (/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2)",
+      "250000 555555554000",
+    ].join("\n"),
+  );
+
+  assert.equal(parsed.ok, true);
+  const samples = parsed.ok ? parsed.samples : [];
+  assert.deepEqual(
+    samples.map((one) => [one.ipText, one.period, one.event]),
+    [
+      ["7fc9d0ab6e05", 250000, "task-clock"],
+      ["7fc9d05a7b4d", 250000, ""],
+      ["7fc9d0ab6e05", 1, ""],
+      ["7fc9d0ab6e05", 1, ""],
+      ["555555554000", 250000, ""],
+    ],
+  );
+});
+
+test("a kernel address above 2^53 is a sample, counted as unmapped, not a refusal", () => {
+  const perf = join(FIXTURES, "recorded-ip-period-event.perf-script.txt");
+  const { status, report } = profile(["--file", HEX, "--perf-input", perf, "--load-va", BASE]);
+
+  assert.equal(status, 0);
+  assert.equal(report.samples, 6);
+  assert.equal(report.period, 1500000);
+  assert.equal(report.mappedSamples, 0);
+  assert.equal(report.unmappedSamples, 6);
+  assert.deepEqual(report.unmappedIps, [
+    { ip: "0x7fc9d0ab6e05", samples: 2, period: 500000, reason: "past-end" },
+    { ip: "0x55d72a98fad3", samples: 1, period: 250000, reason: "past-end" },
+    { ip: "0x7fc9d05a7b4d", samples: 1, period: 250000, reason: "past-end" },
+    { ip: "0xffffffff8127263f", samples: 1, period: 250000, reason: "past-end" },
+    { ip: "0xffffffff81301ca0", samples: 1, period: 250000, reason: "past-end" },
+  ]);
+});
+
+test("a recording from perf script -F ip,period gives the period first", () => {
+  const perf = join(FIXTURES, "recorded-ip-period.perf-script.txt");
+  const { status, report } = profile(["--file", HEX, "--perf-input", perf]);
+
+  assert.equal(status, 0);
+  assert.equal(report.samples, 2);
+  assert.equal(report.period, 500000);
+  assert.deepEqual(report.unmappedIps.map((one) => [one.ip, one.period]), [
+    ["0x7fc9d0ab6e05", 250000],
+    ["0xffffffff81301ca0", 250000],
   ]);
 });
 

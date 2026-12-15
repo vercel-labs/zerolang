@@ -1,3 +1,3 @@
 # A recorded sample stream with one line that is not an address.
-       555555554000    100000 cycles
-       not-an-address   25000 cycles
+    100000 cycles:      555555554000
+   100000 cycles:      not-an-address
