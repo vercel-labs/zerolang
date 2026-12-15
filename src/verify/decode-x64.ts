@@ -1,10 +1,14 @@
 /**
- * A fail-closed decoder for the v1 zerolang leaf subset of x86_64.
+ * A fail-closed decoder for x86_64 instructions the leaf profiles are written in.
  *
  * It reports instruction boundaries, lengths, opcode classes, register reads and
- * writes, branch targets, and memory access shapes. Anything it does not recognize,
- * anything outside the profile, and any encoding it cannot fully account for is a
- * failure. It is never a guess and never a partial decode.
+ * writes, branch targets, and memory access shapes. Anything it does not recognize and
+ * any encoding it cannot fully account for is a failure. It is never a guess and never
+ * a partial decode.
+ *
+ * It reads bytes, and it does not decide what a leaf may contain. `isa-profile.ts`
+ * holds the allowlist policy, applied by the verifier to the instructions this module
+ * returns, so a form added here is decoded and compared before any profile accepts it.
  *
  * Decoding is serialization, not assembly: bytes go in, facts come out.
  */
@@ -446,7 +450,16 @@ function decodeTwoByte(
   cur.pos += 1;
   const width = operandWidth(pfx);
 
-  if (op2 === 0x05) return refuse(cur, offset, "0f 05");
+  if (op2 === 0x05) {
+    // syscall renumbers rax, and it overwrites rcx and r11 with the return address and
+    // the saved flags. The frozen profile refuses it; the decoder still reads it.
+    return readableInsn(offset, cur, "syscall", {
+      opWidth: 64,
+      readsRegs: ["rax", "rdi", "rsi", "rdx", "r10", "r8", "r9"],
+      writesRegs: ["rax", "rcx", "r11"],
+      flagEffect: "clobber",
+    });
+  }
   if (op2 === 0x0b) return refuse(cur, offset, "0f 0b");
   if (op2 === 0x31) return refuse(cur, offset, "0f 31");
   if (op2 === 0x34) return refuse(cur, offset, "0f 34");
@@ -681,11 +694,41 @@ function decodeGroup3(cur: Cursor, offset: number, pfx: PrefixState, op: number)
       memAccess: op0.mem === null ? [] : [op0.mem],
     });
   }
+  if (group === 4 || group === 5 || group === 6 || group === 7) {
+    // The one-operand multiply and divide forms: the ModRM operand is the source, and
+    // rax with rdx carry the result. The frozen profile refuses them by class.
+    if (op0.mem !== null) {
+      op0.mem.kind = "read";
+    }
+    const source = op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null;
+    const reads: string[] = [];
+    if (source !== null) reads.push(normalizeReg(source));
+    for (const r of memRegs(op0.mem)) {
+      reads.push(normalizeReg(r));
+    }
+    reads.push("rax");
+    if (group === 6 || group === 7) {
+      // A division consumes the 2n-bit dividend in rdx:rax.
+      reads.push("rdx");
+    }
+    const opName = group === 4 ? "mul" : group === 5 ? "imul" : group === 6 ? "div" : "idiv";
+    return readableInsn(offset, cur, opName, {
+      opName,
+      dstReg: null,
+      srcReg: source,
+      opWidth: width,
+      srcWidth: width,
+      readsRegs: reads,
+      writesRegs: ["rax", "rdx"],
+      flagEffect: "clobber",
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
   return failure(
     "opcode-not-allowed",
     offset,
     cur.bytes,
-    `group-3 /${group} (mul, div, idiv) is not part of the v1 leaf allowlist`,
+    `group-3 /${group} is not a form this decoder knows`,
   );
 }
 
@@ -901,11 +944,60 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     });
   }
 
+  if (op === 0x86 || op === 0x87) {
+    const opWidth: RegisterWidth = op === 0x86 ? 8 : width;
+    const op0r = readModRM(cur, pfx, widthBytes(opWidth), "readwrite");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const regOperand = regName(op0.reg, opWidth, pfx.rexPresent);
+    const rmOperand = op0.mod === 3 ? regName(op0.rm, opWidth, pfx.rexPresent) : null;
+    const reads: string[] = [normalizeReg(regOperand)];
+    const writes: string[] = [normalizeReg(regOperand)];
+    if (rmOperand !== null) {
+      reads.push(normalizeReg(rmOperand));
+      writes.push(normalizeReg(rmOperand));
+    }
+    for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+    return readableInsn(offset, cur, "xchg", {
+      dstReg: rmOperand,
+      srcReg: regOperand,
+      opWidth,
+      readsRegs: reads,
+      writesRegs: writes,
+      memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
   if (op === 0x90) {
     if (pfx.rexB) {
-      return failure("opcode-not-allowed", offset, bytes, "xchg is not part of the v1 leaf allowlist");
+      // 90+rd is both `nop` and `xchg` with the accumulator. With REX.B the low three
+      // bits select a register above rax, so the encoding is the exchange.
+      const opWidth = width;
+      const acc = regName(0, opWidth, pfx.rexPresent);
+      const other = regName(8, opWidth, pfx.rexPresent);
+      return readableInsn(offset, cur, "xchg", {
+        opName: "xchg",
+        dstReg: acc,
+        srcReg: other,
+        opWidth,
+        readsRegs: [normalizeReg(acc), normalizeReg(other)],
+        writesRegs: [normalizeReg(acc), normalizeReg(other)],
+      });
     }
     return readableInsn(offset, cur, "nop", {});
+  }
+
+  if (op === 0x99) {
+    // cdq, cqo and cwd sign-extend rax into rdx. The result is implicit, so the
+    // instruction names no operand. The frozen profile refuses all three.
+    const opWidth = width;
+    const opName = pfx.rexW ? "cqo" : pfx.op16 ? "cwd" : "cdq";
+    return readableInsn(offset, cur, "cdq", {
+      opName,
+      opWidth,
+      readsRegs: [normalizeReg(regName(0, opWidth, pfx.rexPresent))],
+      writesRegs: [regName(2, opWidth, pfx.rexPresent)],
+    });
   }
 
   if (op === 0xa8 || op === 0xa9) {
@@ -979,14 +1071,6 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
       );
     }
     const reg = normalizeReg(REG64[(op & 7) + (pfx.rexB ? 8 : 0)] as string);
-    if (CALLEE_SAVED.indexOf(reg) < 0) {
-      return failure(
-        "opcode-not-allowed",
-        offset,
-        bytes,
-        `push ${reg}: only callee-saved registers may be pushed in v1 leaves`,
-      );
-    }
     return readableInsn(offset, cur, "push", {
       readsRegs: [reg],
       stackDelta: -8,
@@ -1004,14 +1088,6 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
       );
     }
     const reg = normalizeReg(REG64[(op & 7) + (pfx.rexB ? 8 : 0)] as string);
-    if (CALLEE_SAVED.indexOf(reg) < 0) {
-      return failure(
-        "opcode-not-allowed",
-        offset,
-        bytes,
-        `pop ${reg}: only callee-saved registers may be popped in v1 leaves`,
-      );
-    }
     return readableInsn(offset, cur, "pop", {
       dstReg: reg,
       writesRegs: [reg],
@@ -1197,6 +1273,7 @@ function shapeOf(bytes: readonly number[], opcodeAt: number): InsnShape {
     if (op2 === 0xaf) return shape(true, true, false, true, false, false, false);
     if (op2 === 0xb6 || op2 === 0xbe) return shape(true, true, false, true, false, true, false);
     if (op2 === 0xb7 || op2 === 0xbf) return shape(true, true, false, true, false, false, false);
+    if (op2 === 0x05) return SHAPE_NONE;
     if (op2 >= 0x80 && op2 <= 0x8f) return SHAPE_NONE;
     if (op2 >= 0x90 && op2 <= 0x9f) return shape(true, false, false, false, false, true, false);
     return SHAPE_OPAQUE;
@@ -1222,10 +1299,13 @@ function shapeOf(bytes: readonly number[], opcodeAt: number): InsnShape {
   if (op === 0x83) return shape(true, false, false, true, false, false, false);
   if (op === 0x84) return shape(true, true, false, false, true, true, false);
   if (op === 0x85) return shape(true, true, false, true, false, false, false);
+  if (op === 0x86) return shape(true, true, false, false, true, true, false);
+  if (op === 0x87) return shape(true, true, false, true, false, false, false);
   if (op === 0x88 || op === 0x8a) return shape(true, true, false, false, true, true, false);
   if (op === 0x89 || op === 0x8b) return shape(true, true, false, true, false, false, false);
   if (op === 0x8d) return shape(true, true, false, true, false, false, false);
-  if (op === 0x90) return SHAPE_NONE;
+  if (op === 0x90) return shape(false, false, true, false, false, false, false);
+  if (op === 0x99) return shape(false, false, false, true, false, false, false);
   if (op === 0xa8) return SHAPE_NONE;
   if (op === 0xa9) return shape(false, false, false, true, false, false, false);
   if (op >= 0xb0 && op <= 0xb7) return shape(false, false, true, false, false, false, true);
