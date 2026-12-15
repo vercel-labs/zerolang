@@ -2,6 +2,7 @@ node_modules/
 dist/
 .scriptc/
 .zerolang-bench/
+.third-decoder/
 *.log
 .env
 .env.*
