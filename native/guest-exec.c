@@ -1418,7 +1418,14 @@ static int parse_u64(const char *text, uint64_t *value) {
     p += 2;
     base = 16;
   }
-  if (*p < '0' || *p > '9') return -1;
+  if (*p == 0) return -1;
+  /* Every digit has to belong to the base. A `0x` prefix does not settle the first one:
+   * `0xa` is ten, and a check that reads only the first character calls it a usage error. */
+  for (const char *d = p; *d != 0; d++) {
+    int decimal = *d >= '0' && *d <= '9';
+    int hexadecimal = decimal || (*d >= 'a' && *d <= 'f') || (*d >= 'A' && *d <= 'F');
+    if (base == 16 ? !hexadecimal : !decimal) return -1;
+  }
   char *end = NULL;
   errno = 0;
   unsigned long long got = strtoull(p, &end, base);

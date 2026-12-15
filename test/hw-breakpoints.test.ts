@@ -364,6 +364,35 @@ test("trace-leaf reports the same hits and keeps one trace step per instruction"
 
 /* ---- what the host asks the helper for ------------------------------- */
 
+test("every offset the host writes is one the helper reads", () => {
+  /* The host writes an offset in hexadecimal, so offset 13 travels as `0xd`. A leading
+   * digit that is a letter is still a digit, and offset 13 is the `add` in the loop body,
+   * reached once per input byte. */
+  const leaf: string = "31c04885f6741131d20fb60c174801c848ffc24839f272f1c3";
+  const stopped = runCli([
+    "run-leaf", "--code-hex", leaf, "--stdin-hex", "6162", "--break-offset", "13", "--json",
+  ]);
+  assert.equal(stopped.status, 0, stopped.stderr);
+  const report = JSON.parse(stopped.stdout) as { hwHits: { offset: number }[] };
+  assert.equal(report.hwHits.length, 2);
+  for (const hit of report.hwHits) assert.equal(hit.offset, 13);
+
+  /* A watch address whose leading digit is a letter takes the same path. An address in no
+   * mapping still arms, and simply takes no stop. */
+  const watched = runCli(["run-leaf", "--code-hex", leaf, "--watch-addr", "0xa000:1:w", "--json"]);
+  assert.equal(watched.status, 0, watched.stderr);
+  const armed = JSON.parse(watched.stdout) as { hwSlots: { addr: string }[]; hwHits: unknown[] };
+  assert.equal(armed.hwSlots[0]?.addr, "0xa000");
+  assert.equal(armed.hwHits.length, 0);
+
+  /* Hexadecimal and decimal spellings of the same slot are the same run. */
+  const spelled = runCli([
+    "run-leaf", "--code-hex", leaf, "--stdin-hex", "6162", "--break-offset", "0xd", "--json",
+  ]);
+  assert.equal(spelled.status, 0, spelled.stderr);
+  assert.equal((JSON.parse(spelled.stdout) as { hwHits: unknown[] }).hwHits.length, 2);
+});
+
 test("the host passes each slot to the helper in the order it was named", () => {
   const image: Uint8Array = loopImage();
   const elf = elfArguments(
