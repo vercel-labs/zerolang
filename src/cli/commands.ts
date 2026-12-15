@@ -243,25 +243,34 @@ type RangeRefusal = {
 };
 
 /**
- * Trap padding: after `used_length`, every byte up to `capacity` must be 0xCC. A byte
+ * Trap padding: after `usedLength`, every byte up to `capacity` must be 0xCC. A byte
  * there is a change the author did not declare, so the image is refused whether or not
- * the range has used bytes: a range with `used_length` 0 is checked across its whole
+ * the range has used bytes: a range with `usedLength` 0 is checked across its whole
  * capacity, never skipped.
+ *
+ * The range's fields arrive as plain values so a project range and a receipt range, which
+ * are different object layouts, can both be checked without converting one into the other.
  */
-function slackRefusal(app: readonly number[], range: RangeSpec): RangeRefusal | null {
-  const end = range.file_offset + range.capacity;
-  for (let i = range.file_offset + range.used_length; i < end; i++) {
+function slackRefusal(
+  app: readonly number[],
+  rangeId: string,
+  fileOffset: number,
+  usedLength: number,
+  capacity: number,
+): RangeRefusal | null {
+  const end = fileOffset + capacity;
+  for (let i = fileOffset + usedLength; i < end; i++) {
     if (i < app.length && (app[i] as number) === 0xcc) {
       continue;
     }
-    const offset = i - range.file_offset;
+    const offset = i - fileOffset;
     const shown = i < app.length ? toHex([app[i] as number]) : "no byte";
     return {
       code: "outside-span-changed",
       message:
-        "range " + range.range_id + " has " + shown + " at offset " + String(offset) +
-        ", past its used length " + String(range.used_length) + "; every byte up to capacity " +
-        String(range.capacity) + " must be cc",
+        "range " + rangeId + " has " + shown + " at offset " + String(offset) +
+        ", past its used length " + String(usedLength) + "; every byte up to capacity " +
+        String(capacity) + " must be cc",
       offset,
       bytesHex: i < app.length ? toHex([app[i] as number]) : null,
       violatedInvariant: "trap padding",
@@ -273,7 +282,7 @@ function slackRefusal(app: readonly number[], range: RangeSpec): RangeRefusal | 
 /** Verifies every range of an image as a leaf, and reports the first refusal. */
 function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[]): RangeRefusal | null {
   for (const range of ranges) {
-    const slack = slackRefusal(app, range);
+    const slack = slackRefusal(app, range.range_id, range.file_offset, range.used_length, range.capacity);
     if (slack !== null) {
       return slack;
     }
@@ -834,7 +843,7 @@ function receiptCommand(args: Args): number {
   // with it: every byte past a range's used length must still be 0xCC, or the receipt
   // would report bytes the verifier never saw as verified.
   for (const range of revision.sealed.receipt.ranges) {
-    const slack = slackRefusal(revision.app, range);
+    const slack = slackRefusal(revision.app, range.range_id, range.file_offset, range.used_length, range.capacity);
     if (slack !== null) {
       emit(JSON.stringify({ ok: false, code: slack.code, message: slack.message, offset: slack.offset }, null, 2));
       return EXIT_REJECTED;
