@@ -1,0 +1,1074 @@
+/**
+ * Normative schemas and fail-closed validators for zerolang catalog bundles:
+ *   - `contract.json` (`zerolang-contract-v1`): machine-checked ABI, memory, stack,
+ *     side-effect, and termination summary for a byte-native catalog routine.
+ *   - `manifest.json` (`zerolang-manifest-v1`): content-addressed SHA-256 seal of
+ *     every file in a catalog bundle.
+ *
+ * Operates strictly on closed `JsonValue` trees from `parseJson`, so every validator
+ * compiles statically under `scriptc --strict` with zero dynamic-tier fallbacks.
+ */
+import { CALLEE_SAVED, REG64 } from "../verify/isa-profile.ts";
+import {
+  asArr,
+  asBool,
+  asObj,
+  asSafeInt,
+  asString,
+  objGet,
+  type JsonObject,
+  type JsonValue,
+} from "./json.ts";
+
+export const CONTRACT_SCHEMA = "zerolang-contract-v1";
+export const MANIFEST_SCHEMA = "zerolang-manifest-v1";
+export const SUPPORTED_TARGET = "linux-x86_64";
+export const MAX_CONTRACT_STACK_BYTES = 4096;
+export const MAX_SPAN_DEPTH = 8;
+
+export type RegionId = "buf" | "rodata" | "scratch" | "arena" | "framebuf" | "stack";
+
+export const REGION_IDS: readonly RegionId[] = [
+  "buf",
+  "rodata",
+  "scratch",
+  "arena",
+  "framebuf",
+  "stack",
+];
+
+export type SideEffectClass =
+  | "pure"
+  | "mem_write"
+  | "stateful_arena"
+  | "syscall:read"
+  | "syscall:write"
+  | "syscall:exit"
+  | "syscall:mmap_rw";
+
+export const SIDE_EFFECT_CLASSES: readonly SideEffectClass[] = [
+  "pure",
+  "mem_write",
+  "stateful_arena",
+  "syscall:read",
+  "syscall:write",
+  "syscall:exit",
+  "syscall:mmap_rw",
+];
+
+export type VerificationMode = "self_verified" | "audited_syscall_primitive";
+
+export type TerminationKind =
+  | "straight_line"
+  | "bounded_loop"
+  | "nested_bounded_loop"
+  | "os_blocking";
+
+export const TERMINATION_KINDS: readonly TerminationKind[] = [
+  "straight_line",
+  "bounded_loop",
+  "nested_bounded_loop",
+  "os_blocking",
+];
+
+export type SpanExpr =
+  | { op: "const"; value: number }
+  | { op: "param"; reg: string }
+  | { op: "add"; a: SpanExpr; b: SpanExpr }
+  | { op: "sub"; a: SpanExpr; b: SpanExpr }
+  | { op: "mul"; a: SpanExpr; b: SpanExpr };
+
+export type IntLimit =
+  | number
+  | "profile.max_input_bytes"
+  | "profile.max_copy_bytes"
+  | "profile.max_tracked";
+
+export type IntParam = {
+  reg: string;
+  name: string;
+  kind: "int";
+  width: 8 | 16 | 32 | 64;
+  signed: boolean;
+  min: number;
+  max: IntLimit;
+};
+
+export type PtrParam = {
+  reg: string;
+  name: string;
+  kind: "ptr";
+  access: "read" | "write" | "readwrite";
+  regions: RegionId[];
+  span_bytes: SpanExpr;
+  align: 1 | 2 | 4 | 8 | 16 | 32 | 64;
+  nullable: boolean;
+  exact_rodata_digest?: string;
+};
+
+export type StructPtrParam = {
+  reg: string;
+  name: string;
+  kind: "struct_ptr";
+  struct_type: string;
+  access: "read" | "write" | "readwrite";
+  regions: RegionId[];
+  span_bytes: SpanExpr;
+  align: 1 | 2 | 4 | 8 | 16 | 32 | 64;
+  nullable: boolean;
+};
+
+export type ContractParam = IntParam | PtrParam | StructPtrParam;
+
+export type IntReturn = {
+  reg: string;
+  name: string;
+  kind: "int";
+  width: 8 | 16 | 32 | 64;
+  signed: boolean;
+  min: number;
+  max: IntLimit;
+  max_param?: string;
+};
+
+export type PtrReturn = {
+  reg: string;
+  name: string;
+  kind: "ptr";
+  region: RegionId;
+  span_bytes: SpanExpr;
+  nullable: boolean;
+};
+
+export type PtrAliasReturn = {
+  reg: string;
+  name: string;
+  kind: "ptr_alias";
+  same_as_param: string;
+};
+
+export type ContractReturn = IntReturn | PtrReturn | PtrAliasReturn;
+
+export type RodataSpec = {
+  sha256: string;
+  bytes: number;
+  align: 1 | 2 | 4 | 8 | 16 | 32 | 64;
+};
+
+export type RoutineContract = {
+  schema: "zerolang-contract-v1";
+  id: string;
+  version: string;
+  target: "linux-x86_64";
+  isa_profile: string;
+  verification_mode: VerificationMode;
+  code_sha256: string;
+  code_bytes: number;
+  rodata: RodataSpec | null;
+  allowed_entry_offsets: number[];
+  abi: {
+    params: ContractParam[];
+    returns: ContractReturn[];
+    clobbers: string[];
+    preserves: string[];
+    stack_bytes: number;
+    stack_align: 8 | 16;
+  };
+  memory: {
+    side_effect_class: SideEffectClass;
+    disjoint_pairs: [string, string][];
+    writes_only_declared_params: boolean;
+  };
+  termination: {
+    kind: TerminationKind;
+    max_iterations: SpanExpr | null;
+  };
+};
+
+export type ManifestFileEntry = {
+  path: string;
+  sha256: string;
+};
+
+export type BundleManifest = {
+  schema: "zerolang-manifest-v1";
+  id: string;
+  version: string;
+  files: ManifestFileEntry[];
+  bundle_digest: string;
+};
+
+export type SchemaIssue = {
+  path: string;
+  message: string;
+};
+
+export type ValidationResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; errors: SchemaIssue[] };
+
+const SHA256_RE = /^sha256:[0-9a-f]{64}$/;
+const ROUTINE_ID_RE = /^[a-z][a-z0-9_-]*\/[a-z][a-z0-9_]*$/;
+const SEMVER_RE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+const IDENT_RE = /^[a-z][a-z0-9_]*$/;
+const VALID_ALIGN: readonly number[] = [1, 2, 4, 8, 16, 32, 64];
+const VALID_WIDTH: readonly number[] = [8, 16, 32, 64];
+
+export const REQUIRED_BUNDLE_FILES: readonly string[] = [
+  "intent.md",
+  "contract.json",
+  "convention.md",
+  "x86_64.bin",
+  "tests/public.json",
+  "proof-card.md",
+];
+
+const OPTIONAL_BUNDLE_FILES: readonly string[] = ["rodata.bin", "x86_64.hex"];
+
+function checkAllowedKeys(
+  obj: JsonObject,
+  allowed: readonly string[],
+  basePath: string,
+  errors: SchemaIssue[],
+): void {
+  for (const key of obj.keys) {
+    if (allowed.indexOf(key) < 0) {
+      errors.push({ path: basePath.length > 0 ? basePath + "." + key : key, message: "unknown field" });
+    }
+  }
+}
+
+function isReg64(value: string | null): value is string {
+  return value !== null && REG64.indexOf(value) >= 0;
+}
+
+function parseIntLimit(val: JsonValue | null): IntLimit | null {
+  const num = asSafeInt(val);
+  if (num !== null) {
+    return num;
+  }
+  const str = asString(val);
+  if (
+    str === "profile.max_input_bytes" ||
+    str === "profile.max_copy_bytes" ||
+    str === "profile.max_tracked"
+  ) {
+    return str;
+  }
+  return null;
+}
+
+function parseSpanExpr(
+  raw: JsonValue | null,
+  path: string,
+  intParamRegs: readonly string[],
+  depth: number,
+  errors: SchemaIssue[],
+): SpanExpr | null {
+  if (depth > MAX_SPAN_DEPTH) {
+    errors.push({ path, message: "span expression exceeds maximum nesting depth" });
+    return null;
+  }
+  const obj = asObj(raw);
+  if (obj === null) {
+    errors.push({ path, message: "span expression must be an object" });
+    return null;
+  }
+  const op = asString(objGet(obj, "op"));
+  if (op === "const") {
+    checkAllowedKeys(obj, ["op", "value"], path, errors);
+    const val = asSafeInt(objGet(obj, "value"));
+    if (val === null || val < 0 || val > 0xffffffff) {
+      errors.push({ path: path + ".value", message: "const span must be an integer in [0, 0xffffffff]" });
+      return null;
+    }
+    return { op: "const", value: val };
+  }
+  if (op === "param") {
+    checkAllowedKeys(obj, ["op", "reg"], path, errors);
+    const reg = asString(objGet(obj, "reg"));
+    if (reg === null || intParamRegs.indexOf(reg) < 0) {
+      errors.push({
+        path: path + ".reg",
+        message: "param span must reference a declared integer parameter register",
+      });
+      return null;
+    }
+    return { op: "param", reg };
+  }
+  if (op === "add" || op === "sub" || op === "mul") {
+    checkAllowedKeys(obj, ["op", "a", "b"], path, errors);
+    const a = parseSpanExpr(objGet(obj, "a"), path + ".a", intParamRegs, depth + 1, errors);
+    const b = parseSpanExpr(objGet(obj, "b"), path + ".b", intParamRegs, depth + 1, errors);
+    if (a === null || b === null) {
+      return null;
+    }
+    return { op, a, b };
+  }
+  errors.push({ path: path + ".op", message: "unsupported span operator (expected const, param, add, sub, or mul)" });
+  return null;
+}
+
+function parseRegions(raw: JsonValue | null, path: string, errors: SchemaIssue[]): RegionId[] | null {
+  const arr = asArr(raw);
+  if (arr === null || arr.length === 0) {
+    errors.push({ path, message: "regions must be a non-empty array" });
+    return null;
+  }
+  const out: RegionId[] = [];
+  for (let i = 0; i < arr.length; i++) {
+    const item = asString(arr[i] as JsonValue);
+    if (item === null || (REGION_IDS as readonly string[]).indexOf(item) < 0) {
+      errors.push({ path: path + "[" + String(i) + "]", message: "unknown memory region" });
+      continue;
+    }
+    if (out.indexOf(item as RegionId) >= 0) {
+      errors.push({ path: path + "[" + String(i) + "]", message: "duplicate memory region" });
+      continue;
+    }
+    out.push(item as RegionId);
+  }
+  return out;
+}
+
+function isSyscallClass(effect: SideEffectClass): boolean {
+  return effect.startsWith("syscall:");
+}
+
+export function validateContract(raw: JsonValue): ValidationResult<RoutineContract> {
+  const errors: SchemaIssue[] = [];
+  const root = asObj(raw);
+  if (root === null) {
+    return { ok: false, errors: [{ path: "", message: "contract must be a JSON object" }] };
+  }
+
+  checkAllowedKeys(
+    root,
+    [
+      "schema",
+      "id",
+      "version",
+      "target",
+      "isa_profile",
+      "verification_mode",
+      "code_sha256",
+      "code_bytes",
+      "rodata",
+      "allowed_entry_offsets",
+      "abi",
+      "memory",
+      "termination",
+    ],
+    "",
+    errors,
+  );
+
+  if (asString(objGet(root, "schema")) !== CONTRACT_SCHEMA) {
+    errors.push({ path: "schema", message: `schema must be "${CONTRACT_SCHEMA}"` });
+  }
+  const id = asString(objGet(root, "id"));
+  if (id === null || !ROUTINE_ID_RE.test(id)) {
+    errors.push({ path: "id", message: "id must match <domain>/<name> (lowercase ASCII)" });
+  }
+  const version = asString(objGet(root, "version"));
+  if (version === null || !SEMVER_RE.test(version)) {
+    errors.push({ path: "version", message: "version must be strict semver X.Y.Z" });
+  }
+  if (asString(objGet(root, "target")) !== SUPPORTED_TARGET) {
+    errors.push({ path: "target", message: `target must be "${SUPPORTED_TARGET}"` });
+  }
+  const isaProfile = asString(objGet(root, "isa_profile"));
+  if (isaProfile === null || isaProfile.length === 0) {
+    errors.push({ path: "isa_profile", message: "isa_profile must be a non-empty string" });
+  }
+  const mode = asString(objGet(root, "verification_mode"));
+  if (mode !== "self_verified" && mode !== "audited_syscall_primitive") {
+    errors.push({
+      path: "verification_mode",
+      message: 'verification_mode must be "self_verified" or "audited_syscall_primitive"',
+    });
+  }
+  const codeSha = asString(objGet(root, "code_sha256"));
+  if (codeSha === null || !SHA256_RE.test(codeSha)) {
+    errors.push({ path: "code_sha256", message: "code_sha256 must be sha256:<64 lowercase hex>" });
+  }
+  const codeBytes = asSafeInt(objGet(root, "code_bytes"));
+  if (codeBytes === null || codeBytes <= 0 || codeBytes > 65536) {
+    errors.push({ path: "code_bytes", message: "code_bytes must be an integer in [1, 65536]" });
+  }
+
+  let rodata: RodataSpec | null = null;
+  const rawRodata = objGet(root, "rodata");
+  if (rawRodata === null) {
+    errors.push({ path: "rodata", message: "rodata must be explicitly null or an object" });
+  } else if (rawRodata.kind !== "null") {
+    const rd = asObj(rawRodata);
+    if (rd === null) {
+      errors.push({ path: "rodata", message: "rodata must be null or an object" });
+    } else {
+      checkAllowedKeys(rd, ["sha256", "bytes", "align"], "rodata", errors);
+      const rSha = asString(objGet(rd, "sha256"));
+      const rBytes = asSafeInt(objGet(rd, "bytes"));
+      const rAlign = asSafeInt(objGet(rd, "align"));
+      if (rSha === null || !SHA256_RE.test(rSha)) {
+        errors.push({ path: "rodata.sha256", message: "rodata.sha256 must be sha256:<64 lowercase hex>" });
+      }
+      if (rBytes === null || rBytes <= 0 || rBytes > 1048576) {
+        errors.push({ path: "rodata.bytes", message: "rodata.bytes must be an integer in [1, 1048576]" });
+      }
+      if (rAlign === null || VALID_ALIGN.indexOf(rAlign) < 0) {
+        errors.push({ path: "rodata.align", message: "rodata.align must be a power of two in [1..64]" });
+      }
+      if (rSha !== null && rBytes !== null && rAlign !== null && VALID_ALIGN.indexOf(rAlign) >= 0) {
+        rodata = { sha256: rSha, bytes: rBytes, align: rAlign as 1 | 2 | 4 | 8 | 16 | 32 | 64 };
+      }
+    }
+  }
+
+  const entryOffsets: number[] = [];
+  const rawOffsets = asArr(objGet(root, "allowed_entry_offsets"));
+  if (rawOffsets === null || rawOffsets.length === 0) {
+    errors.push({ path: "allowed_entry_offsets", message: "allowed_entry_offsets must be a non-empty array" });
+  } else {
+    let prev = -1;
+    for (let i = 0; i < rawOffsets.length; i++) {
+      const off = asSafeInt(rawOffsets[i] as JsonValue);
+      if (off === null || off < 0 || (codeBytes !== null && off >= codeBytes)) {
+        errors.push({
+          path: "allowed_entry_offsets[" + String(i) + "]",
+          message: "entry offset must be an integer in [0, code_bytes - 1]",
+        });
+        continue;
+      }
+      if (off <= prev) {
+        errors.push({
+          path: "allowed_entry_offsets[" + String(i) + "]",
+          message: "allowed_entry_offsets must be strictly increasing and unique",
+        });
+        continue;
+      }
+      prev = off;
+      entryOffsets.push(off);
+    }
+    if (entryOffsets.length > 0 && entryOffsets[0] !== 0) {
+      errors.push({ path: "allowed_entry_offsets[0]", message: "offset 0 must be an allowed entry offset" });
+    }
+  }
+
+  // ABI section
+  const params: ContractParam[] = [];
+  const returns: ContractReturn[] = [];
+  const clobbers: string[] = [];
+  const preserves: string[] = [];
+  let stackBytes = 0;
+  let stackAlign: 8 | 16 = 8;
+
+  const intParamRegs: string[] = [];
+  const ptrParamRegs: string[] = [];
+
+  const abiObj = asObj(objGet(root, "abi"));
+  if (abiObj === null) {
+    errors.push({ path: "abi", message: "abi must be an object" });
+  } else {
+    checkAllowedKeys(
+      abiObj,
+      ["params", "returns", "clobbers", "preserves", "stack_bytes", "stack_align"],
+      "abi",
+      errors,
+    );
+
+    const rawParams = asArr(objGet(abiObj, "params"));
+    if (rawParams === null) {
+      errors.push({ path: "abi.params", message: "abi.params must be an array" });
+    } else {
+      // Pass 1: collect integer and pointer parameter registers so span expressions can reference them
+      // regardless of parameter order.
+      for (let i = 0; i < rawParams.length; i++) {
+        const item = asObj(rawParams[i] as JsonValue);
+        if (item === null) continue;
+        const reg = asString(objGet(item, "reg"));
+        const kind = asString(objGet(item, "kind"));
+        if (isReg64(reg) && reg !== "rsp") {
+          if (kind === "int" && intParamRegs.indexOf(reg) < 0) {
+            intParamRegs.push(reg);
+          } else if ((kind === "ptr" || kind === "struct_ptr") && ptrParamRegs.indexOf(reg) < 0) {
+            ptrParamRegs.push(reg);
+          }
+        }
+      }
+
+      const seenParamRegs: string[] = [];
+      for (let i = 0; i < rawParams.length; i++) {
+        const pPath = "abi.params[" + String(i) + "]";
+        const item = asObj(rawParams[i] as JsonValue);
+        if (item === null) {
+          errors.push({ path: pPath, message: "param must be an object" });
+          continue;
+        }
+        const reg = asString(objGet(item, "reg"));
+        if (!isReg64(reg) || reg === "rsp") {
+          errors.push({ path: pPath + ".reg", message: "param reg must be a 64-bit GPR other than rsp" });
+          continue;
+        }
+        if (seenParamRegs.indexOf(reg) >= 0) {
+          errors.push({ path: pPath + ".reg", message: "duplicate parameter register " + reg });
+          continue;
+        }
+        seenParamRegs.push(reg);
+
+        const name = asString(objGet(item, "name"));
+        if (name === null || !IDENT_RE.test(name)) {
+          errors.push({ path: pPath + ".name", message: "param name must be a lowercase identifier" });
+          continue;
+        }
+
+        const kind = asString(objGet(item, "kind"));
+        if (kind === "int") {
+          checkAllowedKeys(item, ["reg", "name", "kind", "width", "signed", "min", "max"], pPath, errors);
+          const width = asSafeInt(objGet(item, "width"));
+          const signed = asBool(objGet(item, "signed"));
+          const min = asSafeInt(objGet(item, "min"));
+          const max = parseIntLimit(objGet(item, "max"));
+          if (width === null || VALID_WIDTH.indexOf(width) < 0) {
+            errors.push({ path: pPath + ".width", message: "width must be 8, 16, 32, or 64" });
+          }
+          if (signed === null) {
+            errors.push({ path: pPath + ".signed", message: "signed must be a boolean" });
+          }
+          if (min === null) {
+            errors.push({ path: pPath + ".min", message: "min must be an exact integer" });
+          }
+          if (max === null) {
+            errors.push({ path: pPath + ".max", message: "max must be an exact integer or profile limit" });
+          }
+          if (min !== null && typeof max === "number" && min > max) {
+            errors.push({ path: pPath + ".min", message: "min cannot exceed max" });
+          }
+          if (width !== null && VALID_WIDTH.indexOf(width) >= 0 && signed !== null && min !== null && max !== null) {
+            params.push({
+              reg,
+              name,
+              kind: "int",
+              width: width as 8 | 16 | 32 | 64,
+              signed,
+              min,
+              max,
+            });
+          }
+        } else if (kind === "ptr" || kind === "struct_ptr") {
+          const allowedKeys =
+            kind === "ptr"
+              ? ["reg", "name", "kind", "access", "regions", "span_bytes", "align", "nullable", "exact_rodata_digest"]
+              : ["reg", "name", "kind", "struct_type", "access", "regions", "span_bytes", "align", "nullable"];
+          checkAllowedKeys(item, allowedKeys, pPath, errors);
+
+          const access = asString(objGet(item, "access"));
+          if (access !== "read" && access !== "write" && access !== "readwrite") {
+            errors.push({ path: pPath + ".access", message: 'access must be "read", "write", or "readwrite"' });
+          }
+          const regions = parseRegions(objGet(item, "regions"), pPath + ".regions", errors);
+          const span = parseSpanExpr(objGet(item, "span_bytes"), pPath + ".span_bytes", intParamRegs, 0, errors);
+          const align = asSafeInt(objGet(item, "align"));
+          if (align === null || VALID_ALIGN.indexOf(align) < 0) {
+            errors.push({ path: pPath + ".align", message: "align must be a power of two in [1..64]" });
+          }
+          const nullable = asBool(objGet(item, "nullable"));
+          if (nullable === null) {
+            errors.push({ path: pPath + ".nullable", message: "nullable must be a boolean" });
+          }
+
+          if (kind === "ptr") {
+            const rawDigest = objGet(item, "exact_rodata_digest");
+            let exactDigest: string | undefined = undefined;
+            if (rawDigest !== null) {
+              const dStr = asString(rawDigest);
+              if (dStr === null || !SHA256_RE.test(dStr)) {
+                errors.push({
+                  path: pPath + ".exact_rodata_digest",
+                  message: "exact_rodata_digest must be sha256:<64 lowercase hex>",
+                });
+              } else {
+                exactDigest = dStr;
+              }
+            }
+            if (
+              (access === "read" || access === "write" || access === "readwrite") &&
+              regions !== null &&
+              span !== null &&
+              align !== null &&
+              VALID_ALIGN.indexOf(align) >= 0 &&
+              nullable !== null
+            ) {
+              const entry: PtrParam = {
+                reg,
+                name,
+                kind: "ptr",
+                access,
+                regions,
+                span_bytes: span,
+                align: align as 1 | 2 | 4 | 8 | 16 | 32 | 64,
+                nullable,
+              };
+              if (exactDigest !== undefined) {
+                entry.exact_rodata_digest = exactDigest;
+              }
+              params.push(entry);
+            }
+          } else {
+            const structType = asString(objGet(item, "struct_type"));
+            if (structType === null || structType.length === 0) {
+              errors.push({ path: pPath + ".struct_type", message: "struct_type must be a non-empty string" });
+            }
+            if (
+              structType !== null &&
+              structType.length > 0 &&
+              (access === "read" || access === "write" || access === "readwrite") &&
+              regions !== null &&
+              span !== null &&
+              align !== null &&
+              VALID_ALIGN.indexOf(align) >= 0 &&
+              nullable !== null
+            ) {
+              params.push({
+                reg,
+                name,
+                kind: "struct_ptr",
+                struct_type: structType,
+                access,
+                regions,
+                span_bytes: span,
+                align: align as 1 | 2 | 4 | 8 | 16 | 32 | 64,
+                nullable,
+              });
+            }
+          }
+        } else {
+          errors.push({ path: pPath + ".kind", message: 'param kind must be "int", "ptr", or "struct_ptr"' });
+        }
+      }
+    }
+
+    const rawReturns = asArr(objGet(abiObj, "returns"));
+    if (rawReturns === null) {
+      errors.push({ path: "abi.returns", message: "abi.returns must be an array" });
+    } else {
+      const seenRetRegs: string[] = [];
+      for (let i = 0; i < rawReturns.length; i++) {
+        const rPath = "abi.returns[" + String(i) + "]";
+        const item = asObj(rawReturns[i] as JsonValue);
+        if (item === null) {
+          errors.push({ path: rPath, message: "return entry must be an object" });
+          continue;
+        }
+        const reg = asString(objGet(item, "reg"));
+        if (!isReg64(reg) || reg === "rsp") {
+          errors.push({ path: rPath + ".reg", message: "return reg must be a 64-bit GPR other than rsp" });
+          continue;
+        }
+        if (seenRetRegs.indexOf(reg) >= 0) {
+          errors.push({ path: rPath + ".reg", message: "duplicate return register " + reg });
+          continue;
+        }
+        seenRetRegs.push(reg);
+
+        const name = asString(objGet(item, "name"));
+        if (name === null || !IDENT_RE.test(name)) {
+          errors.push({ path: rPath + ".name", message: "return name must be a lowercase identifier" });
+          continue;
+        }
+
+        const kind = asString(objGet(item, "kind"));
+        if (kind === "int") {
+          checkAllowedKeys(item, ["reg", "name", "kind", "width", "signed", "min", "max", "max_param"], rPath, errors);
+          const width = asSafeInt(objGet(item, "width"));
+          const signed = asBool(objGet(item, "signed"));
+          const min = asSafeInt(objGet(item, "min"));
+          const max = parseIntLimit(objGet(item, "max"));
+          const rawMaxParam = objGet(item, "max_param");
+          let maxParam: string | undefined = undefined;
+          if (rawMaxParam !== null) {
+            const mp = asString(rawMaxParam);
+            if (mp === null || intParamRegs.indexOf(mp) < 0) {
+              errors.push({
+                path: rPath + ".max_param",
+                message: "max_param must reference a declared integer parameter register",
+              });
+            } else {
+              maxParam = mp;
+            }
+          }
+          if (width === null || VALID_WIDTH.indexOf(width) < 0) {
+            errors.push({ path: rPath + ".width", message: "width must be 8, 16, 32, or 64" });
+          }
+          if (signed === null) {
+            errors.push({ path: rPath + ".signed", message: "signed must be a boolean" });
+          }
+          if (min === null) {
+            errors.push({ path: rPath + ".min", message: "min must be an exact integer" });
+          }
+          if (max === null) {
+            errors.push({ path: rPath + ".max", message: "max must be an exact integer or profile limit" });
+          }
+          if (min !== null && typeof max === "number" && min > max) {
+            errors.push({ path: rPath + ".min", message: "min cannot exceed max" });
+          }
+          if (width !== null && VALID_WIDTH.indexOf(width) >= 0 && signed !== null && min !== null && max !== null) {
+            const ret: IntReturn = {
+              reg,
+              name,
+              kind: "int",
+              width: width as 8 | 16 | 32 | 64,
+              signed,
+              min,
+              max,
+            };
+            if (maxParam !== undefined) {
+              ret.max_param = maxParam;
+            }
+            returns.push(ret);
+          }
+        } else if (kind === "ptr") {
+          checkAllowedKeys(item, ["reg", "name", "kind", "region", "span_bytes", "nullable"], rPath, errors);
+          const region = asString(objGet(item, "region"));
+          if (region === null || (REGION_IDS as readonly string[]).indexOf(region) < 0) {
+            errors.push({ path: rPath + ".region", message: "unknown memory region" });
+          }
+          const span = parseSpanExpr(objGet(item, "span_bytes"), rPath + ".span_bytes", intParamRegs, 0, errors);
+          const nullable = asBool(objGet(item, "nullable"));
+          if (nullable === null) {
+            errors.push({ path: rPath + ".nullable", message: "nullable must be a boolean" });
+          }
+          if (
+            region !== null &&
+            (REGION_IDS as readonly string[]).indexOf(region) >= 0 &&
+            span !== null &&
+            nullable !== null
+          ) {
+            returns.push({
+              reg,
+              name,
+              kind: "ptr",
+              region: region as RegionId,
+              span_bytes: span,
+              nullable,
+            });
+          }
+        } else if (kind === "ptr_alias") {
+          checkAllowedKeys(item, ["reg", "name", "kind", "same_as_param"], rPath, errors);
+          const sameAs = asString(objGet(item, "same_as_param"));
+          if (sameAs === null || ptrParamRegs.indexOf(sameAs) < 0) {
+            errors.push({
+              path: rPath + ".same_as_param",
+              message: "same_as_param must reference a declared pointer parameter register",
+            });
+          } else {
+            returns.push({ reg, name, kind: "ptr_alias", same_as_param: sameAs });
+          }
+        } else {
+          errors.push({ path: rPath + ".kind", message: 'return kind must be "int", "ptr", or "ptr_alias"' });
+        }
+      }
+    }
+
+    const rawClobbers = asArr(objGet(abiObj, "clobbers"));
+    const rawPreserves = asArr(objGet(abiObj, "preserves"));
+    if (rawClobbers === null) {
+      errors.push({ path: "abi.clobbers", message: "abi.clobbers must be an array" });
+    } else {
+      for (let i = 0; i < rawClobbers.length; i++) {
+        const item = asString(rawClobbers[i] as JsonValue);
+        if (item === null || (item !== "flags" && !isReg64(item))) {
+          errors.push({ path: "abi.clobbers[" + String(i) + "]", message: 'expected a 64-bit GPR or "flags"' });
+          continue;
+        }
+        if (clobbers.indexOf(item) >= 0) {
+          errors.push({ path: "abi.clobbers[" + String(i) + "]", message: "duplicate clobber " + item });
+          continue;
+        }
+        clobbers.push(item);
+      }
+    }
+    if (rawPreserves === null) {
+      errors.push({ path: "abi.preserves", message: "abi.preserves must be an array" });
+    } else {
+      for (let i = 0; i < rawPreserves.length; i++) {
+        const item = asString(rawPreserves[i] as JsonValue);
+        if (item === null || (item !== "flags" && !isReg64(item))) {
+          errors.push({ path: "abi.preserves[" + String(i) + "]", message: 'expected a 64-bit GPR or "flags"' });
+          continue;
+        }
+        if (preserves.indexOf(item) >= 0) {
+          errors.push({ path: "abi.preserves[" + String(i) + "]", message: "duplicate preserve " + item });
+          continue;
+        }
+        preserves.push(item);
+      }
+    }
+
+    if (rawClobbers !== null && rawPreserves !== null) {
+      const universe: string[] = [];
+      for (const r of REG64) universe.push(r);
+      universe.push("flags");
+      for (const entry of universe) {
+        const inC = clobbers.indexOf(entry) >= 0;
+        const inP = preserves.indexOf(entry) >= 0;
+        if (inC && inP) {
+          errors.push({ path: "abi", message: entry + " appears in both clobbers and preserves" });
+        } else if (!inC && !inP) {
+          errors.push({ path: "abi", message: entry + " must appear in either clobbers or preserves" });
+        }
+      }
+      if (preserves.indexOf("rsp") < 0) {
+        errors.push({ path: "abi.preserves", message: "rsp must be in abi.preserves" });
+      }
+      for (const saved of CALLEE_SAVED) {
+        if (preserves.indexOf(saved) < 0) {
+          errors.push({ path: "abi.preserves", message: "callee-saved register " + saved + " must be in abi.preserves" });
+        }
+      }
+      for (const ret of returns) {
+        if (preserves.indexOf(ret.reg) >= 0 && ret.kind !== "ptr_alias") {
+          errors.push({
+            path: "abi.returns",
+            message: "return register " + ret.reg + " cannot also be listed in abi.preserves",
+          });
+        }
+      }
+    }
+
+    const rawStack = asSafeInt(objGet(abiObj, "stack_bytes"));
+    if (rawStack === null || rawStack < 0 || rawStack > MAX_CONTRACT_STACK_BYTES || rawStack % 8 !== 0) {
+      errors.push({
+        path: "abi.stack_bytes",
+        message: `stack_bytes must be a multiple of 8 in [0, ${MAX_CONTRACT_STACK_BYTES}]`,
+      });
+    } else {
+      stackBytes = rawStack;
+    }
+
+    const rawAlign = asSafeInt(objGet(abiObj, "stack_align"));
+    if (rawAlign !== 8 && rawAlign !== 16) {
+      errors.push({ path: "abi.stack_align", message: "stack_align must be 8 or 16" });
+    } else {
+      stackAlign = rawAlign;
+    }
+  }
+
+  // Memory section
+  let sideEffect: SideEffectClass = "pure";
+  const disjointPairs: [string, string][] = [];
+  let writesOnlyDeclared = true;
+
+  const memObj = asObj(objGet(root, "memory"));
+  if (memObj === null) {
+    errors.push({ path: "memory", message: "memory must be an object" });
+  } else {
+    checkAllowedKeys(memObj, ["side_effect_class", "disjoint_pairs", "writes_only_declared_params"], "memory", errors);
+    const se = asString(objGet(memObj, "side_effect_class"));
+    if (se === null || (SIDE_EFFECT_CLASSES as readonly string[]).indexOf(se) < 0) {
+      errors.push({ path: "memory.side_effect_class", message: "unknown side_effect_class" });
+    } else {
+      sideEffect = se as SideEffectClass;
+      if (mode === "self_verified" && isSyscallClass(sideEffect)) {
+        errors.push({
+          path: "memory.side_effect_class",
+          message: "self_verified routines cannot declare a syscall side_effect_class",
+        });
+      }
+      if (mode === "audited_syscall_primitive" && !isSyscallClass(sideEffect)) {
+        errors.push({
+          path: "memory.side_effect_class",
+          message: "audited_syscall_primitive routines must declare a syscall:* side_effect_class",
+        });
+      }
+      if (mode === "audited_syscall_primitive" && sideEffect !== "syscall:exit") {
+        if (clobbers.indexOf("rcx") < 0 || clobbers.indexOf("r11") < 0) {
+          errors.push({
+            path: "abi.clobbers",
+            message: "Linux x86_64 syscall primitives must list rcx and r11 in abi.clobbers",
+          });
+        }
+      }
+    }
+
+    const rawPairs = asArr(objGet(memObj, "disjoint_pairs"));
+    if (rawPairs === null) {
+      errors.push({ path: "memory.disjoint_pairs", message: "disjoint_pairs must be an array" });
+    } else {
+      for (let i = 0; i < rawPairs.length; i++) {
+        const pair = asArr(rawPairs[i] as JsonValue);
+        const pPath = "memory.disjoint_pairs[" + String(i) + "]";
+        if (pair === null || pair.length !== 2) {
+          errors.push({ path: pPath, message: "each disjoint pair must be a 2-element register array" });
+          continue;
+        }
+        const a = asString(pair[0] as JsonValue);
+        const b = asString(pair[1] as JsonValue);
+        if (a === null || b === null || ptrParamRegs.indexOf(a) < 0 || ptrParamRegs.indexOf(b) < 0) {
+          errors.push({ path: pPath, message: "disjoint_pairs must reference declared pointer parameter registers" });
+          continue;
+        }
+        if (a === b) {
+          errors.push({ path: pPath, message: "disjoint pair cannot reference the same register twice" });
+          continue;
+        }
+        disjointPairs.push([a, b]);
+      }
+    }
+
+    const rawWritesOnly = asBool(objGet(memObj, "writes_only_declared_params"));
+    if (rawWritesOnly === null) {
+      errors.push({ path: "memory.writes_only_declared_params", message: "must be a boolean" });
+    } else {
+      writesOnlyDeclared = rawWritesOnly;
+      if (mode === "self_verified" && !rawWritesOnly) {
+        errors.push({
+          path: "memory.writes_only_declared_params",
+          message: "self_verified routines must set writes_only_declared_params to true",
+        });
+      }
+    }
+  }
+
+  // Termination section
+  let termKind: TerminationKind = "straight_line";
+  let maxIterations: SpanExpr | null = null;
+  const termObj = asObj(objGet(root, "termination"));
+  if (termObj === null) {
+    errors.push({ path: "termination", message: "termination must be an object" });
+  } else {
+    checkAllowedKeys(termObj, ["kind", "max_iterations"], "termination", errors);
+    const tk = asString(objGet(termObj, "kind"));
+    if (tk === null || (TERMINATION_KINDS as readonly string[]).indexOf(tk) < 0) {
+      errors.push({ path: "termination.kind", message: "unknown termination kind" });
+    } else {
+      termKind = tk as TerminationKind;
+      if (termKind === "os_blocking" && !isSyscallClass(sideEffect)) {
+        errors.push({
+          path: "termination.kind",
+          message: "os_blocking termination is only valid for syscall side_effect_class",
+        });
+      }
+    }
+    const rawMaxIter = objGet(termObj, "max_iterations");
+    if (termKind === "bounded_loop" || termKind === "nested_bounded_loop") {
+      if (rawMaxIter === null || rawMaxIter.kind === "null") {
+        errors.push({ path: "termination.max_iterations", message: "loop termination requires a max_iterations expression" });
+      } else {
+        maxIterations = parseSpanExpr(rawMaxIter, "termination.max_iterations", intParamRegs, 0, errors);
+      }
+    } else if (rawMaxIter !== null && rawMaxIter.kind !== "null") {
+      maxIterations = parseSpanExpr(rawMaxIter, "termination.max_iterations", intParamRegs, 0, errors);
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  return {
+    ok: true,
+    value: {
+      schema: CONTRACT_SCHEMA,
+      id: id as string,
+      version: version as string,
+      target: SUPPORTED_TARGET,
+      isa_profile: isaProfile as string,
+      verification_mode: mode as VerificationMode,
+      code_sha256: codeSha as string,
+      code_bytes: codeBytes as number,
+      rodata,
+      allowed_entry_offsets: entryOffsets,
+      abi: {
+        params,
+        returns,
+        clobbers,
+        preserves,
+        stack_bytes: stackBytes,
+        stack_align: stackAlign,
+      },
+      memory: {
+        side_effect_class: sideEffect,
+        disjoint_pairs: disjointPairs,
+        writes_only_declared_params: writesOnlyDeclared,
+      },
+      termination: {
+        kind: termKind,
+        max_iterations: maxIterations,
+      },
+    },
+  };
+}
+
+function isAllowedBundleRelPath(path: string): boolean {
+  if (path.length === 0 || path.startsWith("/") || path.indexOf("..") >= 0 || path.indexOf("\\") >= 0) {
+    return false;
+  }
+  return REQUIRED_BUNDLE_FILES.indexOf(path) >= 0 || OPTIONAL_BUNDLE_FILES.indexOf(path) >= 0;
+}
+
+export function validateManifest(raw: JsonValue): ValidationResult<BundleManifest> {
+  const errors: SchemaIssue[] = [];
+  const root = asObj(raw);
+  if (root === null) {
+    return { ok: false, errors: [{ path: "", message: "manifest must be a JSON object" }] };
+  }
+
+  checkAllowedKeys(root, ["schema", "id", "version", "files", "bundle_digest"], "", errors);
+
+  if (asString(objGet(root, "schema")) !== MANIFEST_SCHEMA) {
+    errors.push({ path: "schema", message: `schema must be "${MANIFEST_SCHEMA}"` });
+  }
+  const id = asString(objGet(root, "id"));
+  if (id === null || !ROUTINE_ID_RE.test(id)) {
+    errors.push({ path: "id", message: "id must match <domain>/<name> (lowercase ASCII)" });
+  }
+  const version = asString(objGet(root, "version"));
+  if (version === null || !SEMVER_RE.test(version)) {
+    errors.push({ path: "version", message: "version must be strict semver X.Y.Z" });
+  }
+  const bundleDigest = asString(objGet(root, "bundle_digest"));
+  if (bundleDigest === null || !SHA256_RE.test(bundleDigest)) {
+    errors.push({ path: "bundle_digest", message: "bundle_digest must be sha256:<64 lowercase hex>" });
+  }
+
+  const entries: ManifestFileEntry[] = [];
+  const filesObj = asObj(objGet(root, "files"));
+  if (filesObj === null) {
+    errors.push({ path: "files", message: "files must be an object mapping relative paths to sha256 digests" });
+  } else {
+    const paths = filesObj.keys.slice().sort();
+    for (const relPath of paths) {
+      if (!isAllowedBundleRelPath(relPath)) {
+        errors.push({ path: "files." + relPath, message: "unexpected or unsafe bundle file path" });
+        continue;
+      }
+      const digest = asString(objGet(filesObj, relPath));
+      if (digest === null || !SHA256_RE.test(digest)) {
+        errors.push({ path: "files." + relPath, message: "digest must be sha256:<64 lowercase hex>" });
+        continue;
+      }
+      entries.push({ path: relPath, sha256: digest });
+    }
+    for (const req of REQUIRED_BUNDLE_FILES) {
+      if (paths.indexOf(req) < 0) {
+        errors.push({ path: "files." + req, message: "required bundle file missing from manifest" });
+      }
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  return {
+    ok: true,
+    value: {
+      schema: MANIFEST_SCHEMA,
+      id: id as string,
+      version: version as string,
+      files: entries,
+      bundle_digest: bundleDigest as string,
+    },
+  };
+}

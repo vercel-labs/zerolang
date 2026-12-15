@@ -1,0 +1,22 @@
+{
+  "cases": [
+    {
+      "name": "open_create_and_read",
+      "op": "open_create_read",
+      "filename": "open_test.txt",
+      "content_hex": "61626364"
+    },
+    {
+      "name": "open_missing_enoent",
+      "op": "open_missing",
+      "filename": "does_not_exist.txt",
+      "expect_ret": -2
+    },
+    {
+      "name": "open_file_as_dir_enotdir",
+      "op": "open_enotdir",
+      "filename": "regular.txt",
+      "expect_ret": -20
+    }
+  ]
+}

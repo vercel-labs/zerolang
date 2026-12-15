@@ -1,11 +1,24 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /** Repository root, so tests behave the same however they are invoked. */
 export const ROOT: string = new URL("..", import.meta.url).pathname;
 
-/** Set by `pnpm run test:strict` to point the suite at the shipped binary. */
-export const BIN: string = process.env.ZEROLANG_EVAL_BIN ?? "";
+/**
+ * The evaluator's receipt key never lives in a project, so a suite keeps its own in a
+ * temp file instead of the user's home. A test that needs its own key sets this first.
+ */
+if (process.env.ZEROLANG_KEY_FILE === undefined) {
+  process.env.ZEROLANG_KEY_FILE = join(mkdtempSync(join(tmpdir(), "zerolang-key-")), "key");
+}
+
+/** The key file the tests use, created by the first `zero create`. */
+export const KEY_FILE: string = process.env.ZEROLANG_KEY_FILE;
+
+/** Set by `pnpm run test:strict` to point every suite at the shipped `zero` binary. */
+export const BIN: string = process.env.ZERO_BIN ?? "";
 
 export type CliResult = {
   status: number;
@@ -13,12 +26,12 @@ export type CliResult = {
   stderr: string;
 };
 
-/** The command line that runs `zerolang-eval` for this test process. */
+/** The command line that runs `zero` for this test process. */
 export function cli(): { file: string; prefix: string[] } {
   if (BIN !== "") {
     return { file: BIN, prefix: [] };
   }
-  return { file: process.execPath, prefix: ["src/index.ts"] };
+  return { file: process.execPath, prefix: ["src/cli.ts"] };
 }
 
 export function runCli(args: readonly string[]): CliResult {
@@ -50,10 +63,14 @@ export const CASES: readonly (readonly string[])[] = [
   ["--version", "--json"],
   ["verify-leaf", "--hex", "31 c0 c3"],
   ["verify-leaf", "--hex", "0f 05 c3"],
+  ["verify-leaf", "--hex", "ff d0 c3"],
+  ["verify-leaf", "--hex", "e8 00 00 00 00 c3"],
   ["verify-leaf", "--hex", "31 c0 eb fd"],
   ["verify-leaf", "--hex", "31 c0 48 85 f6 74 13 31 d2 80 3c 17 0a 75 03 48 ff c0 48 ff c2 48 39 f2 72 ef c3"],
   ["verify-leaf", "--hex", "zz"],
   ["verify-leaf"],
+  ["catalog"],
+  ["catalog", "validate"],
   ["--version"],
   ["-v"],
   ["version"],
@@ -63,4 +80,6 @@ export const CASES: readonly (readonly string[])[] = [
   [],
   ["bogus"],
   ["--version", "--json", "extra"],
+  ["run-leaf", "--code-hex", "31c0c3"],
+  ["run-leaf", "--code-hex", "31c0c3", "--allow-no-namespaces"],
 ];

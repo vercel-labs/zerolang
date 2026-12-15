@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 
 import { toHex } from "./bytes.ts";
 import { verifyStructure, type LeafFacts, type Violation } from "./bounds.ts";
+import type { CallContext, CallTarget } from "./calls.ts";
 import { crossCheck, type Disagreement } from "./cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "./decode-x64.ts";
 import { LEAF_PROFILE, type LeafProfile } from "./isa-profile.ts";
@@ -67,7 +68,11 @@ function digest(bytes: readonly number[]): string {
   return "sha256:" + createHash("sha256").update(buffer).digest("hex");
 }
 
-export function verifyLeaf(bytes: readonly number[], profile: LeafProfile = LEAF_PROFILE): VerifyResult {
+export function verifyLeaf(
+  bytes: readonly number[],
+  profile: LeafProfile = LEAF_PROFILE,
+  callCtx: CallContext | null = null,
+): VerifyResult {
   const base: VerifyResult = {
     ok: false,
     code: "rejected",
@@ -102,7 +107,7 @@ export function verifyLeaf(bytes: readonly number[], profile: LeafProfile = LEAF
   const instructions = summarize(decoded.insns);
   base.instructions = instructions;
 
-  const structure = verifyStructure(decoded.insns, bytes.length, profile);
+  const structure = verifyStructure(decoded.insns, bytes.length, profile, callCtx);
   if (structure.ok === false) {
     const bad = structure as Violation;
     return {
@@ -137,4 +142,4 @@ export function verifyLeaf(bytes: readonly number[], profile: LeafProfile = LEAF
 }
 
 export { LEAF_PROFILE };
-export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement };
+export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement, CallContext, CallTarget };

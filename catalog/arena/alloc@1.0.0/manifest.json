@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "arena/alloc",
+  "version": "1.0.0",
+  "files": {
+    "contract.json": "sha256:e7d1f9658f8831435d068ee6c62c1733c68871988ce2c8175e32c1bcb71ce5de",
+    "convention.md": "sha256:582b45405905e2d1429bb86f805eea1f7701fc76c6f4fec25cc974912db9e77d",
+    "intent.md": "sha256:3d29660a9d26dd7b11992ca7416b0a428d40092109d3c223db29089a7cb92dae",
+    "proof-card.md": "sha256:de8a9be3124d9900a975f605304ef4c542b5a28b53a39a164aa709bb9116a612",
+    "tests/public.json": "sha256:1a94e1415126fb12a105fe68f88f4a7e86d6e5aa77037888fe88ac3ce68809e8",
+    "x86_64.bin": "sha256:dd55bcbe04d20359e377826a199556d72d777ffb59e3082dbe9abb75571afeea",
+    "x86_64.hex": "sha256:b1d574d3309816b9ee3b947b0d4e4dd239b7b305b6dda9147539f0794469fc73"
+  },
+  "bundle_digest": "sha256:2f3b627f1f65e2d49b4b97d7e616b637e98ff6a0235b68733dbc55ffd98224e7"
+}
