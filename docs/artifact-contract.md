@@ -433,8 +433,10 @@ two are different runs with different reports.
   in `stackDumpBase`. The helper reads them with `PTRACE_PEEKDATA` while the guest is
   stopped; a shorter dump means the window ended at an address the guest cannot reach.
 - The helper keeps hardware breakpoints in `DR0`-`DR3` through `PTRACE_POKEUSER` and clears
-  them before the first guest instruction. It never writes a breakpoint opcode into guest
-  code; `PTRACE_POKETEXT` does not appear in it.
+  them before the first guest instruction. `--break-offset` and `--watch-addr` arm up to four
+  slots, and a run that names none arms nothing. Every stop names the slot in `DR6`, which the
+  parent reads and clears at each `SIGTRAP`, so a guest trap is never taken for a hit. It
+  never writes a breakpoint opcode into guest code, and `PTRACE_POKETEXT` does not appear in it.
 
 ### The host commands
 
@@ -449,6 +451,15 @@ whole-program fields below.
 - Both verify the bytes before they run them. A leaf the verifier rejects is refused with
   `{"ok":false,"error":"unverified","code":…,"message":…}` and no guest starts. `--unverified` is
   the explicit escape for lab work on rejected bytes, and the report always says which happened.
+- `--break-offset OFF` and `--watch-addr ADDR:LEN:RW` arm hardware slots, four in all. A fifth,
+  an offset outside the executable bytes, or an address a watch window would straddle is refused
+  with status 2, as `too-many-debug-slots`, `break-offset-outside-code`, or
+  `watch-address-unaligned`. An execute slot stops the guest before its instruction runs and the
+  run goes on, so a hit changes neither `outcome` nor `exit`. A watch stops it after the
+  instruction that touched the address, so that hit's `offset` names the instruction that follows
+  the access. `r` arms the read-or-write watchpoint, because the processor has no watchpoint that
+  trips on a read alone. In a leaf run an offset is a code offset, and in a whole-program run it
+  is an image offset, the same coordinate as `fault.offset` and `--source`.
 
 | Field | Meaning |
 | --- | --- |
@@ -468,6 +479,9 @@ whole-program fields below.
 | `fixture` | `path`, `readOnly`, and `mounted` for a fixture directory, or `null`; `path` is the path the guest must use, and `mounted` is false when the ruleset is the boundary and `path` is the caller's own |
 | `regions` | the region table above |
 | `hwBreakpoints` | how many hardware breakpoint slots were armed; 0 when none were named |
+| `hwSlots` | the armed slots in the order they were named: `slot`, `kind` (`execute`, `write`, or `read-write`), `addr`, `len`, the `offset` an execute slot was named by, and `hits` |
+| `hwHits` | every stop a slot took, in order: `slot`, `kind`, `hit`, `rip`, `addr`, `offset`, `dr6`, and `source` (the source JSON of §7 for `offset`, or `null`), or `[]` when there were none |
+| `hwHitsTruncated` | true when a slot stopped more times than `hwHits` names. The count in `hits` is still exact |
 | `isolation` | `seccomp` and `namespaces`: what the guest actually received |
 | `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped; in a whole-program run `code` is `0x0` and `regions` names the segments |
 | `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap`, `maxCodeBytes`, `maxInputBytes`, `stackBytes` |

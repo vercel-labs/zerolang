@@ -151,10 +151,12 @@ guest helper that `pnpm run build:guest` builds.
 | `--timings`                        | Reports the run's wall time in `wallUs`, in microseconds                |
 | `--unverified`                     | Runs rejected bytes for lab work. The report says `"verified": false`   |
 | `--source <path>`                  | A hex source for the leaf, so a fault reports the line it landed on     |
+| `--break-offset <off>`             | Stops before the instruction at that code offset and reports the line. Up to four slots |
+| `--watch-addr <addr:len:rw>`       | Stops after the instruction that touches that address. Shares the four slots |
 
 ```sh
 $ zero run-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 616263
-{"ok":true,"outcome":"returned","result":"0x126","resultDec":"294","exit":0,"stdout":"","stderr":"","stdoutTruncated":false,"stderrTruncated":false,"signal":null,"signalName":null,"fault":null,"isolation":{"seccomp":true,"namespaces":true,"required":true,"root":true,"fs":false},"addresses":{"code":"0x10001000","input":"0x20001ffd","stackTop":"0x30011000"},"limits":{"timeoutMs":2000,"cpuMs":1000,"rssBytes":16777216,"stdoutCap":65536,"stderrCap":65536,"maxCodeBytes":65536,"maxInputBytes":4096,"stackBytes":65536},"steps":0,"trace":[],"diff":null,"mode":"leaf","entry":"0x0","argv":[],"syscalls":{"declared":["read","write","exit_group","rt_sigreturn"]},"regions":[{"name":"code","base":"0x10001000","size":4096,"perms":"rx","fileOffset":0},{"name":"input","base":"0x20001000","size":4096,"perms":"r","fileOffset":null},{"name":"input-guard","base":"0x20002000","size":4096,"perms":"none","fileOffset":null},{"name":"stack","base":"0x30001000","size":65536,"perms":"rw","fileOffset":null},{"name":"stack-guard","base":"0x30000000","size":4096,"perms":"none","fileOffset":null}],"faultClass":null,"faultRegion":null,"source":null,"verified":true,"wallUs":0}
+{"ok":true,"outcome":"returned","result":"0x126","resultDec":"294","exit":0,"stdout":"","stderr":"","stdoutTruncated":false,"stderrTruncated":false,"signal":null,"signalName":null,"fault":null,"isolation":{"seccomp":true,"namespaces":true,"required":true,"root":true,"fs":false},"addresses":{"code":"0x10001000","input":"0x20001ffd","stackTop":"0x30011000"},"limits":{"timeoutMs":2000,"cpuMs":1000,"rssBytes":16777216,"stdoutCap":65536,"stderrCap":65536,"maxCodeBytes":65536,"maxInputBytes":4096,"stackBytes":65536},"steps":0,"trace":[],"diff":null,"mode":"leaf","entry":"0x0","argv":[],"syscalls":{"declared":["read","write","exit_group","rt_sigreturn"]},"regions":[{"name":"code","base":"0x10001000","size":4096,"perms":"rx","fileOffset":0},{"name":"input","base":"0x20001000","size":4096,"perms":"r","fileOffset":null},{"name":"input-guard","base":"0x20002000","size":4096,"perms":"none","fileOffset":null},{"name":"stack","base":"0x30001000","size":65536,"perms":"rw","fileOffset":null},{"name":"stack-guard","base":"0x30000000","size":4096,"perms":"none","fileOffset":null}],"faultClass":null,"faultRegion":null,"source":null,"hwBreakpoints":0,"hwSlots":[],"hwHits":[],"hwHitsTruncated":false,"verified":true,"wallUs":0}
 ```
 
 The input `616263` is `abc`, and the leaf returned 97 + 98 + 99 = 294.
@@ -167,6 +169,7 @@ The input `616263` is `abc`, and the leaf returned 97 + 98 + 99 = 294.
 | `regions`               | Every mapping the guest could touch, with its access and the file offset it came from                |
 | `faultClass`, `faultRegion` | What a fault's address means, and the region it fell in; two nulls when the run passed          |
 | `source`                | With `--source`, the line, label, and author comment the fault or refusal landed on                  |
+| `hwSlots`, `hwHits`     | With `--break-offset` or `--watch-addr`, the armed slots and every stop they took, each with its `source` |
 | `isolation`             | Whether seccomp and namespaces were in force for the run                                             |
 | `addresses`             | Where the code, the input, and the top of the stack were mapped                                      |
 | `limits`                | The limits the run was held to                                                                       |
@@ -177,6 +180,27 @@ A leaf the verifier rejects is refused with status 1:
 ```sh
 $ zero run-leaf --code-hex 31c048ffc0ebfb
 {"ok":false,"error":"unverified","code":"non-monotone-back-edge","message":"the counter has no bounded value at its update, so a wrap cannot be ruled out"}
+```
+
+`--break-offset` and `--watch-addr` use the processor's four debug registers, so a run names at
+most four slots together. A breakpoint stops the guest before its instruction runs and the run
+carries on past it, so a hit changes neither `outcome` nor `exit`. Each hit appears in `hwHits`
+with the registers at the stop, the `dr6` the parent read, and the source line of the instruction
+when `--source` was given. A watchpoint stops the guest after the instruction that touched the
+address, so a watch hit's line is the instruction after the access. `rw` covers a read or a write,
+and `w` a write only. The processor has no watchpoint that trips on a read alone, so `r` arms `rw`.
+
+```sh
+$ zero run-leaf --code-hex 31c031d231c9c3 --source sum.hex --break-offset 2 --json
+```
+
+`sum.hex` lists the leaf's bytes, one instruction per line. The breakpoint stops once at offset
+2, and the report names the slot it armed and the hit it took, with the same `source` record a
+fault carries:
+
+```json
+"hwSlots":[{"slot":0,"kind":"execute","addr":"0x10001002","len":1,"offset":2,"hits":1}],
+"hwHits":[{"slot":0,"kind":"execute","hit":1,"rip":"0x10001002","addr":"0x10001002","offset":2,"dr6":"0xffff0ff1","source":{…}}]
 ```
 
 ## trace-leaf
@@ -220,6 +244,7 @@ executable segment.
 | `--max-code <n>`, `--max-input <n>` | The largest image and input the helper will read |
 | `--stack-bytes <n>` | The stack, in bytes. The default is 65536 |
 | `--source <path>` | A hex source for the image, so a fault reports the line it landed on |
+| `--break-offset <off>`, `--watch-addr <addr:len:rw>` | Hardware slots, four in all, as in `run-leaf`. An offset and a hit are in the image, the same coordinate as `--source` |
 | `--timeout-ms <n>`, `--cpu-ms <n>`, `--rss-bytes <n>`, `--timings` | The same limits as `run-leaf` |
 
 The report is the `run-leaf` report with the whole-program fields filled in: `mode` is `elf`,
