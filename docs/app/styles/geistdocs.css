@@ -47,3 +47,12 @@
 #nd-toc a[data-active="true"] {
   @apply text-gray-1000;
 }
+
+/* Subtle section dividers and tabular numbers inside docs prose, using template tokens. */
+[data-geistdocs-article="body"] h2 {
+  @apply border-b border-gray-alpha-400 pb-2;
+}
+
+[data-geistdocs-article="body"] td:has(> .tabular-nums) {
+  @apply text-right;
+}
