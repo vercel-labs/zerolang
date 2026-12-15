@@ -2,7 +2,7 @@
   "name": "zerolang",
   "version": "0.10.0",
   "private": true,
-  "description": "zerolang: an AI-native machine-code development system.",
+  "description": "The toolchain for agent-written machine code",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
