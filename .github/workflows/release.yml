@@ -12,7 +12,8 @@ name: Release
 # entry's `<!-- release:start -->` and `<!-- release:end -->` markers, with the compare
 # link to the previous tag appended. The release-prep change writes that entry, as the
 # repository's changelog and version bump in one change. The workflow refuses to publish
-# when the entry is missing, rather than publishing a list of pull request titles.
+# when the entry is missing, or when it has no `### Contributors` section, rather than
+# publishing a list of pull request titles.
 
 on:
   push:
@@ -77,6 +78,7 @@ jobs:
       - name: Take the changelog entry
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.check.outputs.tag }}
           VERSION: ${{ steps.check.outputs.version }}
         run: |
@@ -109,8 +111,32 @@ jobs:
             echo "::error::the $VERSION entry in CHANGELOG.md is empty"
             exit 1
           fi
+          # The entry credits the people who wrote the change, so a release whose entry has
+          # no contributors section stops here. The list stays hand-written: it is reviewed
+          # in the release-prep change, where the pull requests are at hand.
+          if ! grep -qx '### Contributors' "$notes"; then
+            echo "::error::the $VERSION entry in CHANGELOG.md needs a ### Contributors section"
+            exit 1
+          fi
+          handles="$(sed -n '/^### Contributors$/,$p' "$notes" \
+            | grep -o '@[A-Za-z0-9-]\+' | sort -u || true)"
+          if [ -z "$handles" ]; then
+            echo "::error::the ### Contributors section for $VERSION lists no @handle"
+            exit 1
+          fi
           previous="$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)"
           if [ -n "$previous" ]; then
+            # A handle with no commit between the two tags is a stale or mistyped name; the
+            # release still goes out, since the author of a squashed commit is the merger.
+            authors="$(gh api "repos/$GITHUB_REPOSITORY/compare/$previous...$TAG" \
+              --paginate --jq '.commits[].author.login // empty' 2>/dev/null | sort -u || true)"
+            if [ -n "$authors" ]; then
+              for handle in $handles; do
+                if ! printf '%s\n' "$authors" | grep -qx "${handle#@}"; then
+                  echo "::warning::${handle} has no commit in $previous...$TAG"
+                fi
+              done
+            fi
             printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' \
               "$GITHUB_REPOSITORY" "$previous" "$TAG" >> "$notes"
           fi

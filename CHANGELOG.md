@@ -36,4 +36,11 @@
 
 - The release builds the binaries for Linux x64 and arm64 on glibc and musl, macOS arm64 and x64 and Windows x64, plus the static Linux guest helper, and publishes `CHECKSUMS.txt` beside them ([#467](https://github.com/vercel-labs/zerolang/pull/467))
 
+### Contributors
+
+- @ctate
+- @Railly
+
+New contributors: @Railly made their first contribution in [#433](https://github.com/vercel-labs/zerolang/pull/433).
+
 <!-- release:end -->
