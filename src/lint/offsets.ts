@@ -74,7 +74,7 @@ export type OffsetCheck = {
 };
 
 type Displacement =
-  | { kind: "branch"; disp: number }
+  | { kind: "branch"; disp: number; length: number }
   | { kind: "truncated" }
   | { kind: "none" };
 
@@ -134,8 +134,10 @@ function opcodeName(opcode: number, second: number | null): string {
 }
 
 /**
- * Reads the displacement of a direct branch at the start of a line. A line that does not
- * start a direct branch, and a line that ends before the displacement does, have none.
+ * Reads the displacement of a direct branch at the start of a line, with the length of
+ * the branch itself. Bytes after that length on the same line are other bytes and do not
+ * move the next offset. A line that does not start a direct branch, and a line that ends
+ * before the displacement does, have no displacement.
  */
 function readDisplacement(bytes: readonly number[]): Displacement {
   if (bytes.length === 0) {
@@ -159,9 +161,10 @@ function readDisplacement(bytes: readonly number[]): Displacement {
   if (bytes.length < start + width) {
     return { kind: "truncated" };
   }
+  const length = start + width;
   if (width === 1) {
     const raw = bytes[start] as number;
-    return { kind: "branch", disp: raw < 0x80 ? raw : raw - 0x100 };
+    return { kind: "branch", disp: raw < 0x80 ? raw : raw - 0x100, length };
   }
   const raw =
     ((bytes[start] as number) |
@@ -169,7 +172,7 @@ function readDisplacement(bytes: readonly number[]): Displacement {
       ((bytes[start + 2] as number) << 16) |
       ((bytes[start + 3] as number) << 24)) >>>
     0;
-  return { kind: "branch", disp: raw < 0x80000000 ? raw : raw - 0x100000000 };
+  return { kind: "branch", disp: raw < 0x80000000 ? raw : raw - 0x100000000, length };
 }
 
 /** A label name: a letter, `.` or `_` first, then the same plus digits. */
@@ -276,7 +279,7 @@ function problemOf(
   code: string,
   message: string,
   record: SourceLine,
-  shift: number,
+  origin: number,
   intendedLabel: string | null,
   intendedOffset: number | null,
   actualTarget: number | null,
@@ -285,9 +288,9 @@ function problemOf(
     code,
     message,
     line: record.line,
-    offset: shift + record.startByte,
+    offset: origin + record.startByte,
     ruler: rulerTextOf(record),
-    expectedOffset: shift + record.startByte,
+    expectedOffset: origin + record.startByte,
     intendedLabel,
     intendedOffset,
     actualTarget,
@@ -315,6 +318,24 @@ type Claim = {
 };
 
 /**
+ * The offset of the source's first byte, in the ruler's notation. A caller's base wins;
+ * otherwise the first ruler the source writes names the offset of its own line's first
+ * byte, so the bytes before it are measured back from there. A source with no ruler is
+ * measured from zero.
+ */
+function resolveOrigin(map: ByteSourceMap, base: number | null): number {
+  if (base !== null) {
+    return base;
+  }
+  for (const record of map.lines) {
+    if (record.rulerOffset !== null) {
+      return record.rulerOffset - record.startByte;
+    }
+  }
+  return 0;
+}
+
+/**
  * Checks a mapped source. A line's ruler must equal its own start byte; the origin is
  * the caller's base when one is given, and otherwise the first ruler the source writes.
  * A label defined at two offsets, a branch to a label the source never defines, and a
@@ -322,7 +343,7 @@ type Claim = {
  */
 export function checkOffsets(map: ByteSourceMap, base: number | null = null): OffsetCheck {
   const problems: OffsetProblem[] = [];
-  let origin: number | null = base;
+  const origin = resolveOrigin(map, base);
   let rulers = 0;
   let codeLines = 0;
   let dataLines = 0;
@@ -333,22 +354,18 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
   const claims: Claim[] = [];
 
   for (const record of map.lines) {
-    if (origin === null) {
-      origin = record.rulerOffset;
-    }
-    const shift = origin === null ? 0 : origin;
 
     if (record.rulerOffset !== null) {
       rulers += 1;
-      if (record.rulerOffset !== shift + record.startByte) {
+      if (record.rulerOffset !== origin + record.startByte) {
         const written = rulerTextOf(record) ?? "";
         problems.push(
           problemOf(
             "ruler-mismatch",
             "line " + String(record.line) + ": the ruler says " + written + ", but the line starts at " +
-              at(shift + record.startByte),
+              at(origin + record.startByte),
             record,
-            shift,
+            origin,
             null,
             record.rulerOffset,
             null,
@@ -364,11 +381,11 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
           problemOf(
             "label-duplicate",
             "line " + String(record.line) + ": the label " + record.label + " is defined at " +
-              at(shift + seen) + " and again at " + at(shift + record.startByte),
+              at(origin + seen) + " and again at " + at(origin + record.startByte),
             record,
-            shift,
+            origin,
             record.label,
-            shift + record.startByte,
+            origin + record.startByte,
             null,
           ),
         );
@@ -401,7 +418,7 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
     if (words.length < 2 || commentKind(words[0] as string) === "") {
       continue;
     }
-    const next = shift + record.endByte;
+    const next = origin + record.startByte + read.length;
     const actual = next + read.disp;
     for (const { written, target } of targetsOf(record.comment)) {
       targetsChecked += 1;
@@ -421,16 +438,15 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
 
   for (const claim of claims) {
     const record = claim.line;
-    const shift = origin === null ? 0 : origin;
 
     if (claim.kind !== byteKindOf(claim.opcode)) {
       problems.push(
         problemOf(
           "branch-target-mismatch",
           "line " + String(record.line) + ": the comment names " + claim.mnemonic + " " + claim.written +
-            ", but the bytes at " + at(shift + record.startByte) + " start a " + claim.opcode,
+            ", but the bytes at " + at(origin + record.startByte) + " start a " + claim.opcode,
           record,
-          shift,
+          origin,
           claim.target.kind === "label" ? claim.target.label : claim.written,
           claim.target.kind === "label" ? null : claim.actual,
           claim.actual,
@@ -448,7 +464,7 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
             "line " + String(record.line) + ": " + claim.mnemonic + " names " + claim.target.label +
               ", and the source defines no label " + claim.target.label,
             record,
-            shift,
+            origin,
             claim.target.label,
             null,
             claim.actual,
@@ -456,16 +472,16 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
         );
         continue;
       }
-      const intended = shift + defined;
+      const intended = origin + defined;
       if (intended !== claim.actual) {
         problems.push(
           problemOf(
             "branch-target-mismatch",
             "line " + String(record.line) + ": " + claim.mnemonic + " " + claim.target.label + " names " +
-              at(intended) + ", but the " + claim.opcode + " at " + at(shift + record.startByte) +
+              at(intended) + ", but the " + claim.opcode + " at " + at(origin + record.startByte) +
               " targets " + at(claim.actual),
             record,
-            shift,
+            origin,
             claim.target.label,
             intended,
             claim.actual,
@@ -485,7 +501,7 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
               " names displacement " + signed(claim.target.disp) + ", but the bytes hold " + signed(claim.disp) +
               " and reach " + at(claim.actual),
             record,
-            shift,
+            origin,
             claim.written,
             intended,
             claim.actual,
@@ -500,10 +516,10 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
         problemOf(
           "branch-target-mismatch",
           "line " + String(record.line) + ": " + claim.mnemonic + " " + claim.written + " names " +
-            at(claim.target.offset) + ", but the " + claim.opcode + " at " + at(shift + record.startByte) +
+            at(claim.target.offset) + ", but the " + claim.opcode + " at " + at(origin + record.startByte) +
             " targets " + at(claim.actual),
           record,
-          shift,
+          origin,
           claim.written,
           claim.target.offset,
           claim.actual,
@@ -517,7 +533,7 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
   return {
     file: map.file,
     problems,
-    base: origin === null ? 0 : origin,
+    base: origin,
     base_pinned: base !== null,
     lines: map.lines.length,
     rulers,

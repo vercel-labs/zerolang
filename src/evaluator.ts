@@ -11,7 +11,9 @@ import { parseJson } from "./catalog/json.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
 import { hostCommand } from "./host/cli.ts";
 import { parseCallContext, type CallContext } from "./verify/calls.ts";
+import { sourceForOffset } from "./host/source-json.ts";
 import { parseHexInput } from "./verify/parse-hex.ts";
+import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, verifyLeaf, type VerifyResult } from "./verify/index.ts";
 
 const NAME: string = "zero";
@@ -36,6 +38,7 @@ const USAGE: string = [
   `  ${NAME} catalog validate --contract <file>  [--json]  validate one catalog contract`,
   `  ${NAME} run-leaf   --code <path>  [--json]  run one leaf in an isolated guest`,
   `  ${NAME} trace-leaf --code <path>  [--json]  the same run, with an instruction trace`,
+  `  ${NAME} run-elf    --elf <path>   [--json]  run a static ELF64 program in the guest`,
   "",
   "Hex input is instruction-framed or plain spaced pairs. Everything after `;` on a",
   "line is a comment and is ignored. Exit status is 0 on success, 1 when a leaf is",
@@ -56,7 +59,7 @@ function helpReport(): string {
   return JSON.stringify({
     name: NAME,
     version: VERSION,
-    commands: ["--version", "--help", "verify-leaf", "run-leaf", "trace-leaf", "catalog"],
+    commands: ["--version", "--help", "verify-leaf", "run-leaf", "trace-leaf", "run-elf", "catalog"],
   });
 }
 
@@ -172,6 +175,16 @@ function verifyCommand(args: readonly string[]): number {
   }
 
   const result: VerifyResult = verifyLeaf(parsed.bytes, LEAF_PROFILE, callCtx);
+  /* A hex file is a source with lines, so a refusal names the line, the label, and the
+   * author comment it landed on. The verifier's own report is unchanged: the source JSON
+   * is added beside it, never in place of it. */
+  if (fileArg !== null) {
+    const mapped = parseHexWithMap(text, fileArg);
+    const source =
+      mapped.ok === true && result.offset !== null ? sourceForOffset(mapped.map, result.offset) : null;
+    process.stdout.write(JSON.stringify({ ...result, source }, null, 2) + "\n");
+    return result.ok ? EXIT_OK : EXIT_REJECTED;
+  }
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return result.ok ? EXIT_OK : EXIT_REJECTED;
 }
@@ -196,7 +209,7 @@ function catalogCommand(args: readonly string[]): number {
 }
 
 /** The evaluator commands the `zero` entry point forwards to this module. */
-export const EVALUATOR_COMMANDS: readonly string[] = ["verify-leaf", "run-leaf", "trace-leaf", "catalog"];
+export const EVALUATOR_COMMANDS: readonly string[] = ["verify-leaf", "run-leaf", "trace-leaf", "run-elf", "catalog"];
 
 export function runEvaluator(argv: readonly string[]): number {
   const args: readonly string[] = argv.slice(2);

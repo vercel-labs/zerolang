@@ -239,6 +239,57 @@ test("a truncated branch at the end of the source has no displacement to read", 
   assert.deepEqual(codesOf("0000: eb\n"), []);
 });
 
+test("a branch's next offset is the end of the branch, not the end of its line", () => {
+  /* The line holds `jz` and two more bytes; the claim is about the branch alone, so the
+   * target is 0009 and not 000b. */
+  const trailing = [
+    "0000: 53               ; push rbx",
+    "0001: 48 85 f6         ; test rsi, rsi",
+    "0004: 74 03 90 90      ; jz restore",
+    "0008: 90               ; nop",
+    "0009: 5b               ; restore: pop rbx",
+    "000a: c3               ; ret",
+    "",
+  ].join("\n");
+  assert.deepEqual(problemsOf(trailing), []);
+
+  const wrong = trailing.replace("jz restore", "jz 000b");
+  const [problem, ...rest] = problemsOf(wrong);
+  assert.deepEqual(rest, []);
+  assert.equal(problem?.code, "branch-target-mismatch");
+  assert.equal(problem?.intendedOffset, 11);
+  assert.equal(problem?.actualTarget, 9);
+});
+
+test("a ruler after a branch puts the branch and its label in one frame", () => {
+  /* The first ruler is 1009 on the line at source offset 9, so the source starts at
+   * 1000 and the branch reaches 1009. */
+  const text = [
+    "eb 07                  ; jmp 1009",
+    "90 90 90 90 90 90 90",
+    "1009: c3               ; ret",
+    "",
+  ].join("\n");
+  const result = checked(text);
+
+  assert.deepEqual(result.problems, []);
+  assert.equal(result.base, 0x1000);
+
+  const fileSpace = problemsOf(text.replace("jmp 1009", "jmp 0009"));
+  assert.equal(fileSpace.length, 1);
+  assert.equal(fileSpace[0]?.intendedOffset, 9);
+  assert.equal(fileSpace[0]?.actualTarget, 0x1009);
+});
+
+test("a ruler that starts after bytes without one sets the origin for those bytes", () => {
+  const text = ["31 c0", "1002: c3", ""].join("\n");
+  const result = checked(text);
+
+  assert.deepEqual(result.problems, []);
+  assert.equal(result.base, 0x1000);
+  assert.equal(result.rulers, 1);
+});
+
 test("the check reads the bytes parseHexInput returns and changes none of them", () => {
   const parsed = parseHexInput(MATCHING);
   assert.equal(parsed.ok, true);

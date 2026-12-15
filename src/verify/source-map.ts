@@ -56,6 +56,12 @@ export type ByteSourceMap = {
   file: string;
   bytes: number[];
   lines: SourceLine[];
+  /**
+   * Every line of the source as written, without its line terminator, indexed by
+   * `line - 1`. A lens that quotes surrounding lines reads them here, including the lines
+   * that carry no bytes and no annotation.
+   */
+  sourceLines: string[];
 };
 
 export type ParseMapResult = { ok: true; map: ByteSourceMap } | { ok: false; error: ParseError };
@@ -126,11 +132,13 @@ export function parseHexWithMap(text: string, file: string): ParseMapResult {
 
   const sourceLines = text.split("\n");
   const lines: SourceLine[] = [];
+  const written: string[] = [];
   let cursor = 0;
   let spanKind: SpanKind = "code";
 
   for (let i = 0; i < sourceLines.length; i++) {
     const raw = sourceLines[i] as string;
+    written.push(withoutCarriageReturn(raw));
     const semicolon = raw.indexOf(";");
     const body = semicolon < 0 ? raw : raw.slice(0, semicolon);
     const annotation = semicolon < 0 ? "" : raw.slice(semicolon + 1).trim();
@@ -158,7 +166,7 @@ export function parseHexWithMap(text: string, file: string): ParseMapResult {
     cursor = endByte;
   }
 
-  return { ok: true, map: { file, bytes: parsed.bytes, lines } };
+  return { ok: true, map: { file, bytes: parsed.bytes, lines, sourceLines: written } };
 }
 
 /**
