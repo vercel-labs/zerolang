@@ -115,18 +115,83 @@ export function diffTrace(predicted: readonly PredictedStep[], actual: readonly 
   return match(actual.length);
 }
 
-type PredictionFile = { steps?: PredictedStep[] };
+type PredictionFile = { steps?: unknown };
 
-/** Parse a prediction file: a bare array, or `{"steps": [...]}`. */
+function isStepObject(value: unknown): boolean {
+  return value !== null && typeof value === "object" && Array.isArray(value) === false;
+}
+
+function isKnownStepField(name: string): boolean {
+  if (name === "offset") return true;
+  return TRACE_REGISTERS.indexOf(name) >= 0;
+}
+
+function isStepValue(value: unknown): boolean {
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value === "string") return value.length > 0;
+  return false;
+}
+
+/**
+ * One step, rebuilt over the fields a step may name, or null when it is not a usable
+ * step. A field the format does not define is refused rather than dropped: a mistyped
+ * register name must not pass on `offset` alone.
+ */
+function checkedStep(value: unknown): PredictedStep | null {
+  if (isStepObject(value) === false) {
+    return null;
+  }
+  const raw = value as Record<string, unknown>;
+  const offset = raw["offset"];
+  if (isStepValue(offset) === false) {
+    return null;
+  }
+  const step: PredictedStep = { offset: offset as string | number };
+  for (const name of Object.keys(raw)) {
+    if (name === "offset") {
+      continue;
+    }
+    if (isKnownStepField(name) === false) {
+      return null;
+    }
+    const field = raw[name];
+    if (isStepValue(field) === false) {
+      return null;
+    }
+    step[name] = field as string | number;
+  }
+  return step;
+}
+
+/**
+ * Parse a prediction file: a bare array, or `{"steps": [...]}`. Every step is checked,
+ * so a malformed step refuses the file here instead of reaching the comparison, and both
+ * runtimes refuse the same files. A field outside the format is a refusal, not a value
+ * to ignore. Top-level fields other than `steps` are ignored.
+ */
 export function parsePrediction(text: string): PredictedStep[] | null {
-  let raw: PredictedStep[] | PredictionFile;
+  let raw: unknown;
   try {
-    raw = JSON.parse(text) as PredictedStep[] | PredictionFile;
+    raw = JSON.parse(text) as unknown;
   } catch {
     return null;
   }
-  const file: PredictionFile = raw as PredictionFile;
-  if (Array.isArray(file.steps)) return file.steps as PredictedStep[];
-  if (Array.isArray(raw)) return raw as PredictedStep[];
-  return null;
+  let list: unknown = null;
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (isStepObject(raw)) {
+    list = (raw as PredictionFile).steps;
+  }
+  if (Array.isArray(list) === false) {
+    return null;
+  }
+  const steps: PredictedStep[] = [];
+  for (const item of list as unknown[]) {
+    const step = checkedStep(item);
+    if (step === null) {
+      return null;
+    }
+    steps.push(step);
+  }
+  return steps;
 }
