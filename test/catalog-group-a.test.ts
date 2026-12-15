@@ -53,14 +53,14 @@ type RoutineSpec = {
 };
 
 const GROUP_A_ROUTINES: readonly RoutineSpec[] = [
-  { name: "memcpy", id: "core/memcpy", version: "1.0.0", expectedBytes: 54, expectedLoops: 2, standaloneLeafVerifiable: false, pureCallable: false },
-  { name: "memmove", id: "core/memmove", version: "1.0.0", expectedBytes: 116, expectedLoops: 4, standaloneLeafVerifiable: false, pureCallable: false },
-  { name: "memset", id: "core/memset", version: "1.0.0", expectedBytes: 63, expectedLoops: 2, standaloneLeafVerifiable: false, pureCallable: false },
-  { name: "memcmp", id: "core/memcmp", version: "1.0.0", expectedBytes: 60, expectedLoops: 2, standaloneLeafVerifiable: false, pureCallable: true },
-  { name: "memchr", id: "core/memchr", version: "1.0.0", expectedBytes: 28, expectedLoops: 1, standaloneLeafVerifiable: true, pureCallable: true },
-  { name: "strlen", id: "core/strlen", version: "1.0.0", expectedBytes: 22, expectedLoops: 1, standaloneLeafVerifiable: true, pureCallable: true },
-  { name: "find_byte", id: "core/find_byte", version: "1.0.0", expectedBytes: 21, expectedLoops: 1, standaloneLeafVerifiable: true, pureCallable: true },
-  { name: "span_eq", id: "core/span_eq", version: "1.0.0", expectedBytes: 68, expectedLoops: 2, standaloneLeafVerifiable: false, pureCallable: true },
+  { name: "memcpy", id: "core/memcpy", version: "0.0.0", expectedBytes: 54, expectedLoops: 2, standaloneLeafVerifiable: false, pureCallable: false },
+  { name: "memmove", id: "core/memmove", version: "0.0.0", expectedBytes: 116, expectedLoops: 4, standaloneLeafVerifiable: false, pureCallable: false },
+  { name: "memset", id: "core/memset", version: "0.0.0", expectedBytes: 63, expectedLoops: 2, standaloneLeafVerifiable: false, pureCallable: false },
+  { name: "memcmp", id: "core/memcmp", version: "0.0.0", expectedBytes: 60, expectedLoops: 2, standaloneLeafVerifiable: false, pureCallable: true },
+  { name: "memchr", id: "core/memchr", version: "0.0.0", expectedBytes: 28, expectedLoops: 1, standaloneLeafVerifiable: true, pureCallable: true },
+  { name: "strlen", id: "core/strlen", version: "0.0.0", expectedBytes: 22, expectedLoops: 1, standaloneLeafVerifiable: true, pureCallable: true },
+  { name: "find_byte", id: "core/find_byte", version: "0.0.0", expectedBytes: 21, expectedLoops: 1, standaloneLeafVerifiable: true, pureCallable: true },
+  { name: "span_eq", id: "core/span_eq", version: "0.0.0", expectedBytes: 68, expectedLoops: 2, standaloneLeafVerifiable: false, pureCallable: true },
 ];
 
 function bundleDir(spec: RoutineSpec): string {
@@ -291,20 +291,20 @@ def check_guards(arr, data_len: int, label: str):
 def read_buf(arr, data_len: int) -> bytes:
     return bytes(arr[GUARD : GUARD + data_len])
 
-f_memcpy = load_routine("core/memcpy@1.0.0", u64, [u64, u64, u64])
-f_memmove = load_routine("core/memmove@1.0.0", u64, [u64, u64, u64])
-f_memset = load_routine("core/memset@1.0.0", u64, [u64, u64, u64])
-f_memcmp = load_routine("core/memcmp@1.0.0", i64, [u64, u64, u64])
-f_memchr = load_routine("core/memchr@1.0.0", u64, [u64, u64, u64])
-f_strlen = load_routine("core/strlen@1.0.0", u64, [u64, u64])
-f_find = load_routine("core/find_byte@1.0.0", u64, [u64, u64, u64])
-f_span_eq = load_routine("core/span_eq@1.0.0", u64, [u64, u64, u64, u64])
+f_memcpy = load_routine("core/memcpy@0.0.0", u64, [u64, u64, u64])
+f_memmove = load_routine("core/memmove@0.0.0", u64, [u64, u64, u64])
+f_memset = load_routine("core/memset@0.0.0", u64, [u64, u64, u64])
+f_memcmp = load_routine("core/memcmp@0.0.0", i64, [u64, u64, u64])
+f_memchr = load_routine("core/memchr@0.0.0", u64, [u64, u64, u64])
+f_strlen = load_routine("core/strlen@0.0.0", u64, [u64, u64])
+f_find = load_routine("core/find_byte@0.0.0", u64, [u64, u64, u64])
+f_span_eq = load_routine("core/span_eq@0.0.0", u64, [u64, u64, u64, u64])
 
 counts = {}
 
 # 1. memcpy: public + exhaustive + randomized
 pub_cnt = 0
-for c in load_public("core/memcpy@1.0.0"):
+for c in load_public("core/memcpy@0.0.0"):
     dst_init = bytes.fromhex(c["dst_init_hex"])
     src_data = bytes.fromhex(c["src_hex"])
     dst_arr, dst_base = guarded_buf(dst_init)
@@ -352,7 +352,7 @@ counts["memcpy"] = {"public": pub_cnt, "hidden": hid_cnt}
 
 # 2. memmove: public + exhaustive overlap matrix + randomized
 pub_cnt = 0
-for c in load_public("core/memmove@1.0.0"):
+for c in load_public("core/memmove@0.0.0"):
     init = bytes.fromhex(c["shared_buf_hex"])
     arr, base = guarded_buf(init)
     ret = f_memmove(base + c["dst_offset"], base + c["src_offset"], c["len"])
@@ -396,7 +396,7 @@ counts["memmove"] = {"public": pub_cnt, "hidden": hid_cnt}
 
 # 3. memset: public + exhaustive all 256 byte values + randomized
 pub_cnt = 0
-for c in load_public("core/memset@1.0.0"):
+for c in load_public("core/memset@0.0.0"):
     init = bytes.fromhex(c["dst_init_hex"])
     arr, base = guarded_buf(init)
     ret = f_memset(base + c["dst_offset"], c["byte"], c["len"])
@@ -443,7 +443,7 @@ def ref_memcmp(a: bytes, b: bytes) -> int:
     return 0
 
 pub_cnt = 0
-for c in load_public("core/memcmp@1.0.0"):
+for c in load_public("core/memcmp@0.0.0"):
     a_data = bytes.fromhex(c["a_hex"])
     b_data = bytes.fromhex(c["b_hex"])
     a_arr, a_base = guarded_buf(a_data)
@@ -491,7 +491,7 @@ counts["memcmp"] = {"public": pub_cnt, "hidden": hid_cnt}
 
 # 5. memchr: public + exhaustive + randomized
 pub_cnt = 0
-for c in load_public("core/memchr@1.0.0"):
+for c in load_public("core/memchr@0.0.0"):
     data = bytes.fromhex(c["buf_hex"])
     arr, base = guarded_buf(data)
     start = base + c["buf_offset"]
@@ -537,7 +537,7 @@ counts["memchr"] = {"public": pub_cnt, "hidden": hid_cnt}
 
 # 6. strlen: public + exhaustive + randomized
 pub_cnt = 0
-for c in load_public("core/strlen@1.0.0"):
+for c in load_public("core/strlen@0.0.0"):
     data = bytes.fromhex(c["buf_hex"])
     arr, base = guarded_buf(data)
     ret = f_strlen(base + c["buf_offset"], c["max_len"])
@@ -581,7 +581,7 @@ counts["strlen"] = {"public": pub_cnt, "hidden": hid_cnt}
 
 # 7. find_byte: public + exhaustive + randomized
 pub_cnt = 0
-for c in load_public("core/find_byte@1.0.0"):
+for c in load_public("core/find_byte@0.0.0"):
     data = bytes.fromhex(c["buf_hex"])
     arr, base = guarded_buf(data)
     ret = f_find(base + c["buf_offset"], c["len"], c["needle"])
@@ -623,7 +623,7 @@ counts["find_byte"] = {"public": pub_cnt, "hidden": hid_cnt}
 
 # 8. span_eq: public + exhaustive single-bit flips + randomized
 pub_cnt = 0
-for c in load_public("core/span_eq@1.0.0"):
+for c in load_public("core/span_eq@0.0.0"):
     a_data = bytes.fromhex(c["a_hex"])
     b_data = bytes.fromhex(c["b_hex"])
     aa, ab = guarded_buf(a_data)

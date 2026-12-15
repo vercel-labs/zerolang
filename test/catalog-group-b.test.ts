@@ -20,15 +20,15 @@ type RoutineMeta = {
 };
 
 const GROUP_B_ROUTINES: readonly RoutineMeta[] = [
-  { id: "core/fnv1a_64", dir: "catalog/core/fnv1a_64@1.0.0", pure: true, expectedBytes: 41 },
-  { id: "core/hash64_fast", dir: "catalog/core/hash64_fast@1.0.0", pure: true, expectedBytes: 125 },
-  { id: "core/parse_u64_dec", dir: "catalog/core/parse_u64_dec@1.0.0", pure: true, expectedBytes: 87 },
-  { id: "core/parse_i64_dec", dir: "catalog/core/parse_i64_dec@1.0.0", pure: true, expectedBytes: 127 },
-  { id: "core/parse_u64_hex", dir: "catalog/core/parse_u64_hex@1.0.0", pure: true, expectedBytes: 95 },
-  { id: "core/fmt_u64_hex", dir: "catalog/core/fmt_u64_hex@1.0.0", pure: false, expectedBytes: 71 },
-  { id: "core/fmt_u64_dec", dir: "catalog/core/fmt_u64_dec@1.0.0", pure: false, expectedBytes: 123 },
-  { id: "core/fmt_i64_dec", dir: "catalog/core/fmt_i64_dec@1.0.0", pure: false, expectedBytes: 143 },
-  { id: "core/sort_u64", dir: "catalog/core/sort_u64@1.0.0", pure: false, expectedBytes: 111 },
+  { id: "core/fnv1a_64", dir: "catalog/core/fnv1a_64@0.0.0", pure: true, expectedBytes: 41 },
+  { id: "core/hash64_fast", dir: "catalog/core/hash64_fast@0.0.0", pure: true, expectedBytes: 125 },
+  { id: "core/parse_u64_dec", dir: "catalog/core/parse_u64_dec@0.0.0", pure: true, expectedBytes: 87 },
+  { id: "core/parse_i64_dec", dir: "catalog/core/parse_i64_dec@0.0.0", pure: true, expectedBytes: 127 },
+  { id: "core/parse_u64_hex", dir: "catalog/core/parse_u64_hex@0.0.0", pure: true, expectedBytes: 95 },
+  { id: "core/fmt_u64_hex", dir: "catalog/core/fmt_u64_hex@0.0.0", pure: false, expectedBytes: 71 },
+  { id: "core/fmt_u64_dec", dir: "catalog/core/fmt_u64_dec@0.0.0", pure: false, expectedBytes: 123 },
+  { id: "core/fmt_i64_dec", dir: "catalog/core/fmt_i64_dec@0.0.0", pure: false, expectedBytes: 143 },
+  { id: "core/sort_u64", dir: "catalog/core/sort_u64@0.0.0", pure: false, expectedBytes: 111 },
 ];
 
 type CatalogValidateReport = {
@@ -91,7 +91,7 @@ test("all 9 Group B catalog bundles pass `catalog validate --dir` and `--contrac
     assert.equal(dirReport.ok, true, routine.id);
     assert.equal(dirReport.code, "valid", routine.id);
     assert.equal(dirReport.id, routine.id);
-    assert.equal(dirReport.version, "1.0.0");
+    assert.equal(dirReport.version, "0.0.0");
     assert.equal(dirReport.codeBytes, routine.expectedBytes);
     assert.equal(dirReport.checkedFiles, 7);
 
@@ -181,7 +181,7 @@ test("direct calls to all 5 pure Group B routines verify against their real cont
   // 0000: mov edx, 0x12345678 (5B); 0005: call +0xf6 (5B -> 0x1100); 000a: ret (1B)
   const CALL_HASH = "ba 78 56 34 12 e8 f6 00 00 00 c3";
 
-  for (const hashDir of ["catalog/core/fnv1a_64@1.0.0", "catalog/core/hash64_fast@1.0.0"]) {
+  for (const hashDir of ["catalog/core/fnv1a_64@0.0.0", "catalog/core/hash64_fast@0.0.0"]) {
     const contract = readContract(hashDir);
     const tablePath = writeCallTable({
       caller_range_id: "range_caller",
@@ -206,9 +206,9 @@ test("direct calls to all 5 pure Group B routines verify against their real cont
   const CALL_PARSE_AND_READ = "e8 fb 00 00 00 48 39 f1 73 04 0f b6 04 0f c3";
 
   for (const parseDir of [
-    "catalog/core/parse_u64_dec@1.0.0",
-    "catalog/core/parse_i64_dec@1.0.0",
-    "catalog/core/parse_u64_hex@1.0.0",
+    "catalog/core/parse_u64_dec@0.0.0",
+    "catalog/core/parse_i64_dec@0.0.0",
+    "catalog/core/parse_u64_hex@0.0.0",
   ]) {
     const contract = readContract(parseDir);
     const tablePath = writeCallTable({
@@ -224,7 +224,7 @@ test("direct calls to all 5 pure Group B routines verify against their real cont
   }
 
   // Negative check: calling a mem_write routine from pure zerolang-leaf-v1 is denied by capability gate.
-  const fmtContract = readContract("catalog/core/fmt_u64_dec@1.0.0");
+  const fmtContract = readContract("catalog/core/fmt_u64_dec@0.0.0");
   const deniedTable = writeCallTable({
     caller_range_id: "range_caller",
     caller_va: 0x1000,
@@ -254,10 +254,10 @@ test("hostile caller cannot shift a full-width catalog return into a false in-bo
     "ba 78 56 34 12 e8 f6 00 00 00 48 83 fe 01 72 08 48 c1 e8 20 0f b6 04 07 c3";
 
   const hostile: readonly { dir: string; hex: string }[] = [
-    { dir: "catalog/core/parse_u64_dec@1.0.0", hex: SHIFT_AND_INDEX_PARSE },
-    { dir: "catalog/core/parse_u64_hex@1.0.0", hex: SHIFT_AND_INDEX_PARSE },
-    { dir: "catalog/core/fnv1a_64@1.0.0", hex: SHIFT_AND_INDEX_HASH },
-    { dir: "catalog/core/hash64_fast@1.0.0", hex: SHIFT_AND_INDEX_HASH },
+    { dir: "catalog/core/parse_u64_dec@0.0.0", hex: SHIFT_AND_INDEX_PARSE },
+    { dir: "catalog/core/parse_u64_hex@0.0.0", hex: SHIFT_AND_INDEX_PARSE },
+    { dir: "catalog/core/fnv1a_64@0.0.0", hex: SHIFT_AND_INDEX_HASH },
+    { dir: "catalog/core/hash64_fast@0.0.0", hex: SHIFT_AND_INDEX_HASH },
   ];
 
   for (const entry of hostile) {
@@ -324,7 +324,7 @@ loaded = {}
 def load_routine(name):
     if name in loaded:
         return loaded[name]
-    bdir = os.path.join(ROOT, "catalog", "core", f"{name}@1.0.0")
+    bdir = os.path.join(ROOT, "catalog", "core", f"{name}@0.0.0")
     with open(os.path.join(bdir, "x86_64.bin"), "rb") as f:
         code = f.read()
     with open(os.path.join(bdir, "contract.json"), "r", encoding="utf-8") as f:

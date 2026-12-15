@@ -40,22 +40,22 @@ type RoutineSpec = {
 };
 
 const GROUP_C_ROUTINES: readonly RoutineSpec[] = [
-  { id: "sys/read", dir: "catalog/sys/read@1.0.0", mode: "audited_syscall_primitive", expectedBytes: 5, expectedCases: 5 },
-  { id: "sys/write", dir: "catalog/sys/write@1.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 4 },
-  { id: "sys/write_all", dir: "catalog/sys/write_all@1.0.0", mode: "audited_syscall_primitive", expectedBytes: 52, expectedCases: 5 },
-  { id: "sys/open", dir: "catalog/sys/open@1.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
-  { id: "sys/openat", dir: "catalog/sys/openat@1.0.0", mode: "audited_syscall_primitive", expectedBytes: 11, expectedCases: 3 },
-  { id: "sys/close", dir: "catalog/sys/close@1.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
-  { id: "sys/exit", dir: "catalog/sys/exit@1.0.0", mode: "audited_syscall_primitive", expectedBytes: 9, expectedCases: 3 },
-  { id: "sys/getcwd", dir: "catalog/sys/getcwd@1.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
-  { id: "sys/getdents64", dir: "catalog/sys/getdents64@1.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 4 },
-  { id: "sys/fstat", dir: "catalog/sys/fstat@1.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 2 },
-  { id: "sys/newfstatat", dir: "catalog/sys/newfstatat@1.0.0", mode: "audited_syscall_primitive", expectedBytes: 11, expectedCases: 3 },
-  { id: "sys/mmap", dir: "catalog/sys/mmap@1.0.0", mode: "audited_syscall_primitive", expectedBytes: 11, expectedCases: 3 },
-  { id: "sys/munmap", dir: "catalog/sys/munmap@1.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
-  { id: "arena/init", dir: "catalog/arena/init@1.0.0", mode: "self_verified", expectedBytes: 57, expectedCases: 5 },
-  { id: "arena/alloc", dir: "catalog/arena/alloc@1.0.0", mode: "self_verified", expectedBytes: 56, expectedCases: 6 },
-  { id: "arena/reset", dir: "catalog/arena/reset@1.0.0", mode: "self_verified", expectedBytes: 10, expectedCases: 2 },
+  { id: "sys/read", dir: "catalog/sys/read@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 5, expectedCases: 5 },
+  { id: "sys/write", dir: "catalog/sys/write@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 4 },
+  { id: "sys/write_all", dir: "catalog/sys/write_all@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 52, expectedCases: 5 },
+  { id: "sys/open", dir: "catalog/sys/open@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
+  { id: "sys/openat", dir: "catalog/sys/openat@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 11, expectedCases: 3 },
+  { id: "sys/close", dir: "catalog/sys/close@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
+  { id: "sys/exit", dir: "catalog/sys/exit@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 9, expectedCases: 3 },
+  { id: "sys/getcwd", dir: "catalog/sys/getcwd@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
+  { id: "sys/getdents64", dir: "catalog/sys/getdents64@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 4 },
+  { id: "sys/fstat", dir: "catalog/sys/fstat@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 2 },
+  { id: "sys/newfstatat", dir: "catalog/sys/newfstatat@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 11, expectedCases: 3 },
+  { id: "sys/mmap", dir: "catalog/sys/mmap@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 11, expectedCases: 3 },
+  { id: "sys/munmap", dir: "catalog/sys/munmap@0.0.0", mode: "audited_syscall_primitive", expectedBytes: 8, expectedCases: 3 },
+  { id: "arena/init", dir: "catalog/arena/init@0.0.0", mode: "self_verified", expectedBytes: 57, expectedCases: 5 },
+  { id: "arena/alloc", dir: "catalog/arena/alloc@0.0.0", mode: "self_verified", expectedBytes: 56, expectedCases: 6 },
+  { id: "arena/reset", dir: "catalog/arena/reset@0.0.0", mode: "self_verified", expectedBytes: 10, expectedCases: 2 },
 ];
 
 test("all 16 Group C bundles pass catalog validate with exact digests, hex parity, and unforkable syscall mode", () => {
@@ -66,7 +66,7 @@ test("all 16 Group C bundles pass catalog validate with exact digests, hex parit
     assert.equal(report.ok, true, `${spec.id}: ${report.message}`);
     assert.equal(report.code, "valid");
     assert.equal(report.id, spec.id);
-    assert.equal(report.version, "1.0.0");
+    assert.equal(report.version, "0.0.0");
     assert.equal(report.codeBytes, spec.expectedBytes);
     assert.equal(report.checkedFiles, 7);
 
@@ -93,8 +93,8 @@ test("all 16 Group C bundles pass catalog validate with exact digests, hex parit
 test("Group C bundle validation fails closed when x86_64.bin is tampered", () => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-group-c-tamper-"));
   try {
-    const copy = join(dir, "write_all@1.0.0");
-    cpSync("catalog/sys/write_all@1.0.0", copy, { recursive: true });
+    const copy = join(dir, "write_all@0.0.0");
+    cpSync("catalog/sys/write_all@0.0.0", copy, { recursive: true });
     const binPath = join(copy, "x86_64.bin");
     const bytes = readFileSync(binPath);
     bytes[0] = (bytes[0] as number) ^ 0x01;
@@ -145,7 +145,7 @@ test("verify-leaf --calls parses Group C contracts and enforces capability gatin
   const dir = mkdtempSync(join(tmpdir(), "zerolang-group-c-calls-"));
   try {
     // Caller (VA 0x1000) sets rdi=1, rdx=rsi, rsi=rdi? No, check pure profile denies syscall:write and stateful_arena.
-    for (const bundleDir of ["catalog/sys/write_all@1.0.0", "catalog/arena/reset@1.0.0"]) {
+    for (const bundleDir of ["catalog/sys/write_all@0.0.0", "catalog/arena/reset@0.0.0"]) {
       const contract = JSON.parse(readFileSync(join(bundleDir, "contract.json"), "utf8")) as Record<string, unknown>;
       const tableFile = join(dir, "calls.json");
       writeFileSync(
@@ -350,7 +350,7 @@ static int run_in_child(void (*fn)(const char *, const char *), const char *repo
 
 static void test_sys_read(const char *repo, const char *work) {
   (void)work;
-  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/read@1.0.0/x86_64.bin", repo);
+  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/read@0.0.0/x86_64.bin", repo);
   size_t len = 0; void *fn = map_routine(p, &len);
 
   /* 1. read_full_pipe */
@@ -385,7 +385,7 @@ static void test_sys_read(const char *repo, const char *work) {
 
 static void test_sys_write(const char *repo, const char *work) {
   (void)work;
-  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/write@1.0.0/x86_64.bin", repo);
+  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/write@0.0.0/x86_64.bin", repo);
   size_t len = 0; void *fn = map_routine(p, &len);
 
   int fds[2]; CHECK(pipe2(fds, 0) == 0, "pipe");
@@ -418,7 +418,7 @@ static void test_sys_write(const char *repo, const char *work) {
 
 static void test_sys_write_all(const char *repo, const char *work) {
   (void)work;
-  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/write_all@1.0.0/x86_64.bin", repo);
+  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/write_all@0.0.0/x86_64.bin", repo);
   size_t len = 0; void *fn = map_routine(p, &len);
 
   /* 1. write_all_zero_bytes */
@@ -512,9 +512,9 @@ static void test_sys_write_all(const char *repo, const char *work) {
 
 static void test_sys_open_openat_close(const char *repo, const char *work) {
   char p_open[512], p_openat[512], p_close[512];
-  snprintf(p_open, sizeof p_open, "%s/catalog/sys/open@1.0.0/x86_64.bin", repo);
-  snprintf(p_openat, sizeof p_openat, "%s/catalog/sys/openat@1.0.0/x86_64.bin", repo);
-  snprintf(p_close, sizeof p_close, "%s/catalog/sys/close@1.0.0/x86_64.bin", repo);
+  snprintf(p_open, sizeof p_open, "%s/catalog/sys/open@0.0.0/x86_64.bin", repo);
+  snprintf(p_openat, sizeof p_openat, "%s/catalog/sys/openat@0.0.0/x86_64.bin", repo);
+  snprintf(p_close, sizeof p_close, "%s/catalog/sys/close@0.0.0/x86_64.bin", repo);
   size_t l1, l2, l3;
   void *fn_open = map_routine(p_open, &l1);
   void *fn_openat = map_routine(p_openat, &l2);
@@ -561,7 +561,7 @@ static void test_sys_open_openat_close(const char *repo, const char *work) {
 }
 
 static void test_sys_exit_code(const char *repo, int code) {
-  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/exit@1.0.0/x86_64.bin", repo);
+  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/exit@0.0.0/x86_64.bin", repo);
   size_t len = 0; void *fn = map_routine(p, &len);
   pid_t pid = fork();
   CHECK(pid >= 0, "fork exit");
@@ -576,10 +576,10 @@ static void test_sys_exit_code(const char *repo, int code) {
 
 static void test_sys_getcwd_getdents_stat(const char *repo, const char *work) {
   char p_cwd[512], p_gd[512], p_fs[512], p_nfs[512];
-  snprintf(p_cwd, sizeof p_cwd, "%s/catalog/sys/getcwd@1.0.0/x86_64.bin", repo);
-  snprintf(p_gd, sizeof p_gd, "%s/catalog/sys/getdents64@1.0.0/x86_64.bin", repo);
-  snprintf(p_fs, sizeof p_fs, "%s/catalog/sys/fstat@1.0.0/x86_64.bin", repo);
-  snprintf(p_nfs, sizeof p_nfs, "%s/catalog/sys/newfstatat@1.0.0/x86_64.bin", repo);
+  snprintf(p_cwd, sizeof p_cwd, "%s/catalog/sys/getcwd@0.0.0/x86_64.bin", repo);
+  snprintf(p_gd, sizeof p_gd, "%s/catalog/sys/getdents64@0.0.0/x86_64.bin", repo);
+  snprintf(p_fs, sizeof p_fs, "%s/catalog/sys/fstat@0.0.0/x86_64.bin", repo);
+  snprintf(p_nfs, sizeof p_nfs, "%s/catalog/sys/newfstatat@0.0.0/x86_64.bin", repo);
   size_t l1, l2, l3, l4;
   void *fn_cwd = map_routine(p_cwd, &l1);
   void *fn_gd  = map_routine(p_gd,  &l2);
@@ -655,11 +655,11 @@ static void test_sys_getcwd_getdents_stat(const char *repo, const char *work) {
 static void test_sys_mmap_munmap_and_arena(const char *repo, const char *work) {
   (void)work;
   char p_mm[512], p_mu[512], p_ai[512], p_aa[512], p_ar[512];
-  snprintf(p_mm, sizeof p_mm, "%s/catalog/sys/mmap@1.0.0/x86_64.bin", repo);
-  snprintf(p_mu, sizeof p_mu, "%s/catalog/sys/munmap@1.0.0/x86_64.bin", repo);
-  snprintf(p_ai, sizeof p_ai, "%s/catalog/arena/init@1.0.0/x86_64.bin", repo);
-  snprintf(p_aa, sizeof p_aa, "%s/catalog/arena/alloc@1.0.0/x86_64.bin", repo);
-  snprintf(p_ar, sizeof p_ar, "%s/catalog/arena/reset@1.0.0/x86_64.bin", repo);
+  snprintf(p_mm, sizeof p_mm, "%s/catalog/sys/mmap@0.0.0/x86_64.bin", repo);
+  snprintf(p_mu, sizeof p_mu, "%s/catalog/sys/munmap@0.0.0/x86_64.bin", repo);
+  snprintf(p_ai, sizeof p_ai, "%s/catalog/arena/init@0.0.0/x86_64.bin", repo);
+  snprintf(p_aa, sizeof p_aa, "%s/catalog/arena/alloc@0.0.0/x86_64.bin", repo);
+  snprintf(p_ar, sizeof p_ar, "%s/catalog/arena/reset@0.0.0/x86_64.bin", repo);
   size_t l1, l2, l3, l4, l5;
   void *fn_mmap   = map_routine(p_mm, &l1);
   void *fn_munmap = map_routine(p_mu, &l2);

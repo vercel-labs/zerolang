@@ -29,7 +29,7 @@ function makeFnv1aContract(codeSha: string = VALID_SHA, codeBytes: number = 36):
   return {
     schema: "zerolang-contract-v1",
     id: "core/fnv1a_64",
-    version: "1.0.0",
+    version: "0.0.0",
     target: "linux-x86_64",
     isa_profile: "zerolang-leaf-v1",
     verification_mode: "self_verified",
@@ -120,7 +120,7 @@ function createTempBundle(options?: { withRodata?: boolean; tamperCode?: boolean
   const contractObj: Record<string, unknown> = {
     schema: "zerolang-contract-v1",
     id: "render/q16_mul",
-    version: "1.0.0",
+    version: "0.0.0",
     target: "linux-x86_64",
     isa_profile: "zerolang-leaf-v1",
     verification_mode: "self_verified",
@@ -180,7 +180,7 @@ function createTempBundle(options?: { withRodata?: boolean; tamperCode?: boolean
   const manifestObj = {
     schema: "zerolang-manifest-v1",
     id: "render/q16_mul",
-    version: "1.0.0",
+    version: "0.0.0",
     files: filesMap,
     bundle_digest: bundleDigest,
   };
@@ -209,7 +209,7 @@ test("validates a contract with disjoint_pairs, ptr_alias return, and rodata", (
   const obj = {
     schema: "zerolang-contract-v1",
     id: "core/memcpy",
-    version: "1.0.0",
+    version: "0.0.0",
     target: "linux-x86_64",
     isa_profile: "zerolang-catalog-v1",
     verification_mode: "self_verified",
@@ -440,7 +440,7 @@ test("validateManifest rejects path traversal and missing required files", () =>
     JSON.stringify({
       schema: "zerolang-manifest-v1",
       id: "core/fnv1a_64",
-      version: "1.0.0",
+      version: "0.0.0",
       files: {
         "../escape.bin": VALID_SHA,
         "intent.md": VALID_SHA,

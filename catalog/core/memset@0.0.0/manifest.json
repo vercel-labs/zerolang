@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "core/memset",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:15359c1c598ec9d65dd61361799dd0bccf2d8ef99679b43be36e3d10e172d8e8",
+    "convention.md": "sha256:1bc71a7fb9cea2051c0bd2d4adb47d8accf8ebda05586b8db5762c29b52da8aa",
+    "intent.md": "sha256:d73b917241fe505c37838fae2fb77972f916235a03ff57f0a2e24284f32816fd",
+    "proof-card.md": "sha256:08a87778835055b161d5785a06faee1ee84c2e53186e9714c0abcba8aac9b56b",
+    "tests/public.json": "sha256:0d542288053008c3f9c9130db8497d0b5823aadab46394d9830a508b7591371c",
+    "x86_64.bin": "sha256:4e76410c0145b256317ffff8e6edbb934e25cab502a185f6fe2fce153a9534dc",
+    "x86_64.hex": "sha256:e8a4e67b194092541e98de2938552216aee6dd4d53ca2397c4cd61cf145f3cb7"
+  },
+  "bundle_digest": "sha256:8b7c953d8767ded159da7b1d42f69030ba82498221a6eecbc4edc158e379f563"
+}
