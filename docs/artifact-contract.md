@@ -181,6 +181,33 @@ The parse rule is strict:
 - A comment never influences emitted bytes, never encodes an instruction, and never
   introduces a label, macro, directive, or fixup.
 
+A comment is also read for one check, and that check always compares against the
+decode. When a line's comment starts with `jmp`, `call`, or a conditional jump and then
+names a target, the instruction that starts on that line must transfer to exactly that
+target. The target is a hex offset in the ruler's notation (`0009`, `0x9`) or a label
+the source defines. A label is defined by a comment that opens with a name and a colon;
+on a line of its own, that name is the offset of the next byte.
+
+```text
+0000: 53               ; push rbx
+0001: 48 85 f6         ; test rsi, rsi
+0004: 74 03            ; jz restore
+0006: 48 ff c3         ; inc rbx
+0009: 5b               ; restore: pop rbx
+000a: c3               ; ret
+```
+
+The decoded target is what the claim is compared with, not the ruler. A target that
+differs from the name is refused as `branch-target-mismatch`, including when it is a
+valid instruction start: a displacement one byte short of its label lands on the
+instruction before it, which the graph accepts and this check refuses. A name the source
+never defines is `label-unknown`, a label defined at two offsets is `label-duplicate`,
+and a comment that names a call where the line decodes to a jump is
+`branch-kind-mismatch`. The refusal reports the source line, the name as written, the
+offset it resolves to, and the target the bytes reach. A source with no branch
+annotation makes no claim and is checked by the decode, the graph, and the cross-check
+alone.
+
 The same rule applies to any other view (spaced hex pairs, decimal byte arrays):
 bytes in, bytes out, nothing assembled in between.
 
@@ -269,6 +296,7 @@ Rules, all mandatory:
   instruction names, where `ah` becomes `spl`; a `66` prefix is redundant where the
   operand size does not follow it. A redundant prefix is refused.
 - Control flow is proven over the graph, not over instruction order. Every instruction must be reachable from the entry, every branch must land on a decoded instruction start inside the leaf, the graph must be reducible once its back edges are removed, and each loop header may have exactly one back edge.
+- When the source is supplied, every branch and call annotation that names a target is compared with the decoded target of the instruction on its line, and the annotation's transfer class is compared with the decoded one. A decoded target that differs from the named one is refused, so a displacement one byte short of its label no longer passes by landing on an earlier instruction. This check runs after the decode, the graph, and the decoder cross-check.
 - Instructions are interpreted abstractly with exact operand widths. An 8- or 16-bit increment or add wraps inside its own width, so it can never rank a loop; a `pop` with nothing pushed, or more saved registers than the red zone holds, is refused rather than ignored; a three-operand `imul` multiplies its source by its immediate; and a `test` narrower than the register it tests narrows nothing. A register holds one of: a pointer into the input buffer with an offset interval, an exact integer interval with optional bounds relative to the input length, an unmodified entry value of a callee-saved register, or an unknown 64-bit value. A 32-bit write zero-extends, an 8- or 16-bit write onto an unknown value becomes unknown, and a flag fact survives only while no instruction writes one of the registers it names.
 - Signature flags are facts, not guesses. `cmp` and `test` record their exact operands and width; `inc`, `dec`, `and`, `or`, and `xor` record only the zero flag; every other flag writer clears the fact. A fact also records the byte half it was read at, because `al` and `ah` are different storage: a comparison of one half never stands in for a comparison of the other, at a branch or at the join of two paths. A branch narrows the state using the fact it actually reads, and narrows nothing when the fact is missing, when the width does not fit, or when the comparison is signed over values that could be negative.
 - Every loop must satisfy all five conditions, or the leaf is refused as `non-monotone-back-edge`:
@@ -388,7 +416,12 @@ apply:
 `edge-into-trap`, `entry-into-interior`, `unreachable-instruction`, `missing-bound-guard`,
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
 `hidden-vector-mismatch`, `receipt-untrusted`, `app-symlink`, `guest-fault`,
-`limit-exceeded`.
+`limit-exceeded`, `branch-target-mismatch`, `branch-kind-mismatch`, `label-unknown`,
+`label-duplicate`.
+
+The four source codes also carry `sourceLine`, `intendedLabel` (the name as written),
+`intendedOffset` (the offset it resolves to, null when it resolves to none), and
+`actualTarget` (the target the decoded instruction reaches).
 
 An unknown or ambiguous condition maps to `undecodable` or `envelope-mismatch` as
 appropriate. It never maps to success.

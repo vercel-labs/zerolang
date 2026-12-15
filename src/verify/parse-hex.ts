@@ -9,6 +9,10 @@
  *   `31 c0`                     spaced hex pairs
  *   `0000: 31 c0          ; …`  instruction-framed hex with a byte-offset ruler
  *   `31c0`                      pairs run together
+ *
+ * Each line is reported with the byte offset it starts at and the annotation it
+ * carries, so a caller that holds the source can compare what the annotation claims
+ * with what the bytes decode to. The bytes themselves never depend on the annotation.
  */
 export type ParseErrorCode = "empty-input" | "bad-hex" | "odd-digit" | "bad-offset";
 
@@ -19,15 +23,27 @@ export type ParseError = {
   message: string;
 };
 
-export type ParseResult = { ok: true; bytes: number[] } | { ok: false; error: ParseError };
+/** One source line: where its bytes start and what it annotates. */
+export type HexLine = {
+  /** 1-based line number in the source. */
+  line: number;
+  /** Byte offset of the line's first byte; the next byte when the line carries none. */
+  offset: number;
+  /** Text after `;`, trimmed, without the `;`; empty when the line has no annotation. */
+  annotation: string;
+};
 
-type LineResult = { bytes: number[] } | { error: string };
+export type ParseResult = { ok: true; bytes: number[]; lines: HexLine[] } | { ok: false; error: ParseError };
+
+type LineResult = { bytes: number[]; annotation: string } | { error: string };
 
 function parseLine(line: string): LineResult {
-  const body = line.split(";")[0] as string;
+  const semicolon = line.indexOf(";");
+  const body = semicolon < 0 ? line : line.slice(0, semicolon);
+  const annotation = semicolon < 0 ? "" : line.slice(semicolon + 1).trim();
   let text = body.trim();
   if (text.length === 0) {
-    return { bytes: [] };
+    return { bytes: [], annotation };
   }
 
   // Strip a byte-offset ruler such as `0000:` or `0x10:` at the start of a line.
@@ -42,7 +58,7 @@ function parseLine(line: string): LineResult {
   }
 
   if (text.length === 0) {
-    return { bytes: [] };
+    return { bytes: [], annotation };
   }
 
   const out: number[] = [];
@@ -62,7 +78,7 @@ function parseLine(line: string): LineResult {
       index += 2;
     }
   }
-  return { bytes: out };
+  return { bytes: out, annotation };
 }
 
 function splitOnce(text: string, separator: string): [string, string] {
@@ -75,9 +91,10 @@ function splitOnce(text: string, separator: string): [string, string] {
 
 export function parseHexInput(text: string): ParseResult {
   const bytes: number[] = [];
-  const lines = text.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const parsed = parseLine(lines[i] as string);
+  const lines: HexLine[] = [];
+  const sourceLines = text.split("\n");
+  for (let i = 0; i < sourceLines.length; i++) {
+    const parsed = parseLine(sourceLines[i] as string);
     if ("error" in parsed) {
       const parts = splitOnce(parsed.error, ":");
       return {
@@ -90,6 +107,9 @@ export function parseHexInput(text: string): ParseResult {
         },
       };
     }
+    if (parsed.bytes.length > 0 || parsed.annotation.length > 0) {
+      lines.push({ line: i + 1, offset: bytes.length, annotation: parsed.annotation });
+    }
     for (const byte of parsed.bytes) {
       bytes.push(byte);
     }
@@ -101,5 +121,5 @@ export function parseHexInput(text: string): ParseResult {
       error: { code: "empty-input", line: 0, text: "", message: "no hex bytes given" },
     };
   }
-  return { ok: true, bytes };
+  return { ok: true, bytes, lines };
 }

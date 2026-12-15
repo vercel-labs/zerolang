@@ -157,6 +157,23 @@ is discarded first. A comment never influences emitted bytes, never encodes an i
 introduces a label, macro, directive, or fixup. The same rule applies to any other view, such as
 spaced hex pairs or a decimal byte array: bytes in, bytes out, nothing assembled in between.
 
+A comment is read for one check, and that check compares against the decode. When a line's comment
+starts with `jmp`, `call`, or a conditional jump and then names a target, the instruction that starts
+on that line must transfer to exactly that target. The target is a hex offset in the ruler's notation
+or a label the source defines; a label is defined by a comment that opens with a name and a colon. A
+target that differs from the name is refused as `branch-target-mismatch`, including when it is a valid
+instruction start, which is where a displacement one byte short of its label lands. The refusal names
+the source line, the name as written, and the target the bytes reach.
+
+```text
+0000: 53               ; push rbx
+0001: 48 85 f6         ; test rsi, rsi
+0004: 74 03            ; jz restore
+0006: 48 ff c3         ; inc rbx
+0009: 5b               ; restore: pop rbx
+000a: c3               ; ret
+```
+
 ## What an edit must satisfy
 
 `edit` is the only write primitive, and it has one shape: `(base_digest, range_id, offset,
@@ -196,6 +213,9 @@ expected_hex, new_hex)`. Every rule below is mandatory.
 - `syscall`, `sysenter`, `int`, `hlt`, `ud2`, `rdtsc`, indirect jumps and calls, SIMD and VEX
   encodings, redundant prefixes, unknown opcodes, overlapping instructions, and unreachable trailing
   payload are rejected without exception.
+- Every branch and call annotation that names a target is compared with the decoded target of the
+  instruction on its line, so a jump or call that lands one byte short of its label is refused even
+  though the target is a valid instruction start.
 - Loops have one shape: a checked input bound (`len == 0` guard, or `idx < len`) and monotone progress
   on every back edge.
 - Memory access stays inside the input buffer and the leaf's own bounded stack frame.
@@ -225,6 +245,10 @@ ambiguous condition maps to `undecodable` or `envelope-mismatch`. It never maps 
 | `non-monotone-back-edge`  | A back edge makes no monotone progress                                      |
 | `stack-imbalance`         | `rsp` or a callee-saved register is unbalanced on return                    |
 | `illegal-memory-access`   | Memory outside the input buffer or the leaf frame is read or written         |
+| `branch-target-mismatch`  | A branch or call annotation names a target the bytes do not reach          |
+| `branch-kind-mismatch`    | A branch or call annotation names a transfer the line does not decode to   |
+| `label-unknown`           | A branch or call annotation names a label the source does not define       |
+| `label-duplicate`         | One label is defined at two offsets                                        |
 | `hidden-vector-mismatch`  | A hidden case disagrees with the image                                      |
 | `guest-fault`             | The candidate faulted in the guest                                          |
 | `limit-exceeded`          | CPU time, memory, output size, or wall clock exceeded the limit             |

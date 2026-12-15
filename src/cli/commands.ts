@@ -62,7 +62,6 @@ export const ALL_COMMANDS: readonly string[] = [
   "verify-leaf",
   "run-leaf",
   "trace-leaf",
-  "catalog",
   "create",
   "observe",
   "edit",
@@ -93,8 +92,7 @@ const USAGE = [
   "  zero receipt --project <dir>            check the current receipt against the artifacts",
   "  zero rollback --project <dir> --to <digest>",
   "                                          point the project at an earlier revision",
-  "  zero verify-leaf --hex \"<hex>\" [--calls <json>] [--json]  verify one leaf from hex bytes",
-  "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
+  "  zero verify-leaf --hex \"<hex>\" [--json]  verify one leaf from hex bytes",
   "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
   "  zero trace-leaf  --code FILE [--json]   run a leaf and record its instruction trace",
   "",
@@ -416,15 +414,16 @@ function createCommand(args: Args): number {
   if (leafHex === null) {
     return usageError("create needs --leaf \"<hex>\" for the first range");
   }
-  const leaf = hexBytes(leafHex);
-  if (leaf === null) {
+  const leafSource = parseHexInput(leafHex);
+  if (leafSource.ok === false) {
     return refuse("bad-hex", "the --leaf value is not hex bytes");
   }
+  const leaf = leafSource.bytes;
   const first = ranges[0] as RangeSpec;
   if (leaf.length > first.capacity) {
     return refuse("capacity-overflow", "the leaf is larger than the first range's capacity");
   }
-  const verified = verifyLeaf(leaf);
+  const verified = verifyLeaf(leaf, LEAF_PROFILE, leafSource.lines);
   if (verified.ok === false) {
     emit(JSON.stringify({ ok: false, code: verified.code, message: verified.message, verifier: verified }, null, 2));
     return EXIT_REJECTED;
