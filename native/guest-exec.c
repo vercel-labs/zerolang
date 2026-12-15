@@ -512,7 +512,6 @@ typedef struct {
   uint64_t stack_bytes;
   const char *root;
   const char *fixture_dir;
-  int fixture;
   uint64_t cpu_ms, rss_bytes;
 } guest_plan;
 #define MAX_REGIONS 20
@@ -805,14 +804,18 @@ static void child_run(const guest_plan *plan) {
    * away the paths themselves. Where it does not, the run still has every file access
    * denied, and the reply says which of the two happened. */
   int root_ok = 0;
-  int read_fd = plan->fixture >= 0 ? plan->fixture : -1;
+  /* The child opens the fixture itself: the descriptors it inherited were closed before
+   * this ran, and a rule names an inode through a descriptor, so the open has to happen
+   * here, before the root changes. */
+  int read_fd = plan->fixture_dir == NULL ? -1 : open(plan->fixture_dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+  if (plan->fixture_dir != NULL && read_fd < 0) _exit(CHILD_NO_FIXTURE);
   /* The one directory a whole program may read is mounted read-only inside the empty
    * root, at a fixed name, before the root is entered. A host that refuses the mount (an
    * unprivileged namespace on Ubuntu denies CAP_SYS_ADMIN) keeps the directory reachable
    * through the ruleset alone: the run then has no root to enter, every path but the
    * fixture is denied by the ruleset, and the reply names the path the guest must use. */
   int fixture_mounted = 0;
-  if (plan->fixture >= 0 && plan->root != NULL) {
+  if (read_fd >= 0 && plan->root != NULL) {
     char target[4096];
     if (snprintf(target, sizeof target, "%s/fixture", plan->root) > 0 && mkdir(target, 0555) == 0 &&
         mount(plan->fixture_dir, target, NULL, MS_BIND | MS_REC, NULL) == 0 &&
@@ -900,6 +903,7 @@ static void child_run(const guest_plan *plan) {
    * a root, the ruleset is the boundary and the fixture keeps the path the caller gave. */
   int fixture_ok = fixture_mounted || (read_fd >= 0 && fs_ok && !root_ok);
   if (read_fd >= 0 && !fixture_ok) _exit(CHILD_NO_FIXTURE);
+  if (read_fd >= 0) close(read_fd);
   g_share->root = root_ok;
   g_share->fs = fs_ok;
   g_share->fixture = fixture_mounted;
@@ -1391,10 +1395,12 @@ int main(int argc, char **argv) {
     if (input == NULL) return fail(2, "stdin-unreadable", stdin_path);
     if (too_large) return fail(2, "input-too-large", NULL);
   }
-  int fixture_fd = -1;
+  /* A directory the caller cannot name is a usage error, and it is reported here rather
+   * than from inside the guest, where the run has already started. */
   if (fixture_path != NULL) {
-    fixture_fd = open(fixture_path, O_PATH | O_DIRECTORY | O_CLOEXEC);
-    if (fixture_fd < 0) return fail(2, "fixture-unreadable", fixture_path);
+    int probe = open(fixture_path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (probe < 0) return fail(2, "fixture-unreadable", fixture_path);
+    close(probe);
   }
   int in_fd = open(stdin_path != NULL ? stdin_path : "/dev/null", O_RDONLY);
   if (in_fd < 0) return fail(2, "setup", "stdin");
@@ -1463,13 +1469,11 @@ int main(int argc, char **argv) {
     plan.stack_bytes = stack_bytes;
     plan.root = namespaces ? root_dir : NULL;
     plan.fixture_dir = fixture_path;
-    plan.fixture = fixture_fd;
     plan.cpu_ms = cpu_ms;
     plan.rss_bytes = rss_bytes;
     child_run(&plan);
     _exit(125);
   }
-  if (fixture_fd >= 0) close(fixture_fd);
   close(in_fd);
   close(out_pipe[1]);
   close(err_pipe[1]);
