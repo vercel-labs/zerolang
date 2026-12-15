@@ -36,6 +36,9 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "cmp", prefixes: ["cmp"] },
   { opClass: "test", prefixes: ["test"] },
   { opClass: "imul", prefixes: ["imul"] },
+  { opClass: "mul", prefixes: ["mul"] },
+  { opClass: "div", prefixes: ["div"] },
+  { opClass: "idiv", prefixes: ["idiv"] },
   { opClass: "incdec", prefixes: ["inc", "dec"] },
   { opClass: "unary", prefixes: ["not", "neg"] },
   { opClass: "shift", prefixes: ["shl", "sal", "shr", "sar"] },
@@ -47,7 +50,10 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "push", prefixes: ["push"] },
   { opClass: "pop", prefixes: ["pop"] },
   { opClass: "ret", prefixes: ["ret"] },
-  { opClass: "nop", prefixes: ["nop", "xchg"] },
+  { opClass: "nop", prefixes: ["nop"] },
+  { opClass: "xchg", prefixes: ["xchg"] },
+  { opClass: "cdq", prefixes: ["cdq", "cqo", "cwd"] },
+  { opClass: "syscall", prefixes: ["syscall"] },
 ];
 
 export function classOfMnemonic(mnemonic: string, opClass: string): string {
@@ -136,7 +142,11 @@ function decodedOperandRegisters(insn: DecodedInsn): string[] {
       }
     }
   }
-  if (insn.dstReg === null && insn.srcReg === null) {
+  // push names its register through the read set, because it has no destination
+  // operand. Every other instruction names its operands through dstReg and srcReg; the
+  // registers a syscall, a cdq, or a one-operand multiply clobbers are implicit and are
+  // not operands the oracle lists.
+  if (insn.opName === "push") {
     for (const reg of insn.readsRegs) {
       names.push(reg);
     }

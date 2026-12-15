@@ -196,12 +196,15 @@ function oneByteMap(): (Form | null)[] {
   map[0x83] = form("group1", "rm,imm", 1, 1);
   map[0x84] = form("test", "rm,reg", 0, 0);
   map[0x85] = form("test", "rm,reg", 1, 0);
+  map[0x86] = form("xchg", "rm,reg", 0, 0);
+  map[0x87] = form("xchg", "rm,reg", 1, 0);
   map[0x88] = form("mov", "rm,reg", 0, 0);
   map[0x89] = form("mov", "rm,reg", 1, 0);
   map[0x8a] = form("mov", "reg,rm", 0, 0);
   map[0x8b] = form("mov", "reg,rm", 1, 0);
   map[0x8d] = form("lea", "reg,mem", 1, 0);
   map[0x90] = form("nop", "none", 1, 0);
+  map[0x99] = form("cdq", "cdq", 1, 0);
   map[0xa8] = form("test", "acc,imm", 0, 1);
   map[0xa9] = form("test", "acc,imm", 1, -1);
   for (let i = 0xb0; i <= 0xb7; i++) {
@@ -279,6 +282,9 @@ const GROUP1_NAMES: readonly string[] = ["add", "or", "", "", "and", "sub", "xor
 
 /** The group-2 shift mnemonics, by the ModRM /reg field. */
 const GROUP2_NAMES: readonly string[] = ["", "", "", "", "shl", "shr", "", "sar"];
+
+/** The group-3 mnemonics, by the ModRM /reg field. */
+const GROUP3_NAMES: readonly string[] = ["", "", "", "", "mul", "imul", "div", "idiv"];
 
 function widthBytes(rex: Rex): number {
   if (rex.w) return 8;
@@ -520,7 +526,18 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
   const layout = entry.layout;
 
   if (layout === "none") {
+    // 90+rd is `nop` for rd 0 and `xchg` with the accumulator once REX.B selects a
+    // register above rax.
+    if (op === 0x90 && rex.b) {
+      const reg = nameOf(8 + (op & 7), size, rex.present);
+      const acc = nameOf(0, size, rex.present);
+      return finish(cur, offset, "xchg", reg + "," + acc);
+    }
     return finish(cur, offset, entry.mnemonic, "");
+  }
+  if (layout === "cdq") {
+    const name = rex.w ? "cqo" : rex.op16 ? "cwd" : "cdq";
+    return finish(cur, offset, name, "");
   }
   if (layout === "reg64") {
     const reg = R64[(op & 7) | (rex.b ? 8 : 0)] as string;
@@ -641,6 +658,10 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
     }
     if (group === 2 || group === 3) {
       return finish(cur, offset, group === 2 ? "not" : "neg", eff.value.text);
+    }
+    const name = GROUP3_NAMES[group] as string;
+    if (name !== "") {
+      return finish(cur, offset, name, eff.value.text);
     }
     return fail(cur, opcodeAt, "group-3 /" + String(group) + " is not a form this decoder knows");
   }

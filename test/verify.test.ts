@@ -219,6 +219,9 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a REX.B bit on a rip-relative operand", hex: "41 8b 05 00 00 00 00 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "a bare REX prefix where no byte register is renamed", hex: "40 88 c0 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "a 66 prefix on the byte accumulator test", hex: "66 a8 55 c3", code: "opcode-not-allowed", offset: 0 },
+  // A byte that ends the previous instruction is not a prefix of the next one: the
+  // 0x41 immediate of `mov al,0x41` must not make `66 90` an exchange.
+  { name: "a 66 nop after an immediate ending in a REX byte", hex: "b0 41 66 90 c3", code: "opcode-not-allowed", offset: 2 },
   { name: "a loop branching on the input length instead of its counter", hex: "31 c0 48 ff c0 48 83 fe 08 72 f7 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a decreasing counter that wraps past zero", hex: "31 c9 48 ff c9 48 83 f9 08 77 f7 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a step that never meets its exit equality", hex: "31 c9 48 83 c1 03 48 83 f9 08 75 f6 c3", code: "non-monotone-back-edge", offset: 2 },
@@ -648,6 +651,316 @@ test("the second decoder refuses a byte it cannot account for", () => {
     assert.match(decoded.message, /not a form/);
   }
 });
+
+/**
+ * Batch one of the dual-decoder ISA coverage: forms the decoder reads and the frozen
+ * v1 profile refuses. Each entry is checked twice, once for the decode and once for
+ * the verdict, because the two steps are separate.
+ */
+const DECODED_AND_REFUSED: {
+  name: string;
+  hex: string;
+  opClass: string;
+  opName: string;
+  message: string;
+}[] = [
+  {
+    name: "syscall",
+    hex: "0f 05",
+    opClass: "syscall",
+    opName: "syscall",
+    message: "syscall: raw system calls are not part of the leaf ABI",
+  },
+  {
+    name: "mul rcx",
+    hex: "48 f7 e1",
+    opClass: "mul",
+    opName: "mul",
+    message: "mul is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "mul cl",
+    hex: "f6 e1",
+    opClass: "mul",
+    opName: "mul",
+    message: "mul is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "mul dword [rax]",
+    hex: "f7 20",
+    opClass: "mul",
+    opName: "mul",
+    message: "mul is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "one-operand imul ecx",
+    hex: "f7 e9",
+    opClass: "imul",
+    opName: "imul",
+    message: "imul is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "div cl",
+    hex: "f6 f1",
+    opClass: "div",
+    opName: "div",
+    message: "div is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "idiv qword [rax]",
+    hex: "48 f7 38",
+    opClass: "idiv",
+    opName: "idiv",
+    message: "idiv is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "cdq",
+    hex: "99",
+    opClass: "cdq",
+    opName: "cdq",
+    message: "cdq is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "cqo",
+    hex: "48 99",
+    opClass: "cdq",
+    opName: "cqo",
+    message: "cqo is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "cwd",
+    hex: "66 99",
+    opClass: "cdq",
+    opName: "cwd",
+    message: "cwd is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg cl,al",
+    hex: "86 c1",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg eax,[rsp+8]",
+    hex: "87 44 24 08",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg rax,r8",
+    hex: "4c 87 c0",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg with the accumulator",
+    hex: "41 90",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg r8,rax through opcode 90",
+    hex: "49 90",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg r8w,ax through opcode 90",
+    hex: "66 41 90",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "push rax",
+    hex: "50",
+    opClass: "push",
+    opName: "push",
+    message: "push rax: only callee-saved registers may be pushed in v1 leaves",
+  },
+  {
+    name: "pop r8",
+    hex: "41 58",
+    opClass: "pop",
+    opName: "pop",
+    message: "pop r8: only callee-saved registers may be popped in v1 leaves",
+  },
+];
+
+test("the decoder reads each batch-one form the frozen profile refuses", () => {
+  for (const fixture of DECODED_AND_REFUSED) {
+    const decoded = decodeLeaf(hexBytesOf(fixture.hex));
+    assert.equal(decoded.ok, true, `${fixture.name}: the decoder refused these bytes`);
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.opClass, fixture.opClass, fixture.name);
+    assert.equal(insn.opName, fixture.opName, fixture.name);
+    assert.equal(insn.length, hexBytesOf(fixture.hex).length, fixture.name);
+  }
+});
+
+test("the frozen profile refuses each batch-one form at its own offset", () => {
+  for (const fixture of DECODED_AND_REFUSED) {
+    const { status, report } = verify(fixture.hex);
+    assert.equal(status, 1, fixture.name + ": " + report.message);
+    assert.equal(report.ok, false, fixture.name);
+    assert.equal(report.code, "opcode-not-allowed", fixture.name + ": " + report.message);
+    assert.equal(report.message, fixture.message, fixture.name);
+    assert.equal(report.offset, 0, fixture.name);
+    assert.equal(report.violatedInvariant, "decoding", fixture.name);
+  }
+});
+
+test("an allowed instruction before a refused one reports the refused offset", () => {
+  // xor eax,eax; mul ecx; ret
+  const { status, report } = verify("31 c0 f7 e1 c3");
+
+  assert.equal(status, 1);
+  assert.equal(report.code, "opcode-not-allowed");
+  assert.equal(report.offset, 2);
+  assert.equal(report.message, "mul is not part of the v1 leaf allowlist");
+});
+
+test("the second decoder agrees with the decoder on every batch-one form", () => {
+  for (const fixture of DECODED_AND_REFUSED) {
+    const bytes = hexBytesOf(fixture.hex);
+    const decoded = decodeLeaf(bytes);
+    if (decoded.ok === false) {
+      assert.fail(`${fixture.name}: the decoder refused the bytes: ${decoded.message}`);
+    }
+    const checked = crossCheck(bytes, decoded.insns);
+    assert.equal(checked.ok, true, fixture.name + ": " + (checked.ok === false ? checked.message : ""));
+  }
+});
+
+test("the byte multiply and divide forms leave rdx alone", () => {
+  // F6 is the 8-bit form: the product of al and the source lands in ax, and a division
+  // splits ax into al and ah. Neither one touches rdx.
+  const cases: { hex: string; reads: string[] }[] = [
+    { hex: "f6 e1", reads: ["rcx", "rax"] },
+    { hex: "f6 e9", reads: ["rcx", "rax"] },
+    { hex: "f6 f1", reads: ["rcx", "rax"] },
+    { hex: "f6 f9", reads: ["rcx", "rax"] },
+  ];
+  for (const entry of cases) {
+    const decoded = decodeLeaf(hexBytesOf(entry.hex));
+    if (decoded.ok === false) {
+      assert.fail(`expected the decoder to read ${entry.hex}: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.opWidth, 8, entry.hex);
+    assert.deepEqual(insn.readsRegs, entry.reads, entry.hex);
+    assert.deepEqual(insn.writesRegs, ["rax"], entry.hex);
+  }
+});
+
+test("the multiply and divide forms name their source and the implicit pair", () => {
+  const mul = decodeLeaf(hexBytesOf("48 f7 e1"));
+  if (mul.ok === false) {
+    assert.fail(`expected the decoder to read mul rcx: ${mul.message}`);
+  }
+  const insn = mul.insns[0] as DecodedInsn;
+  assert.equal(insn.dstReg, null);
+  assert.equal(insn.srcReg, "rcx");
+  assert.equal(insn.opWidth, 64);
+  assert.deepEqual(insn.readsRegs, ["rcx", "rax"]);
+  assert.deepEqual(insn.writesRegs, ["rax", "rdx"]);
+  assert.equal(insn.flagEffect, "clobber");
+
+  // A division also reads the high half of the dividend.
+  const idiv = decodeLeaf(hexBytesOf("f7 f9"));
+  if (idiv.ok === false) {
+    assert.fail(`expected the decoder to read idiv ecx: ${idiv.message}`);
+  }
+  const division = idiv.insns[0] as DecodedInsn;
+  assert.deepEqual(division.readsRegs, ["rcx", "rax", "rdx"]);
+  assert.equal(division.opWidth, 32);
+});
+
+test("cdq and cqo sign-extend rax into rdx without naming an operand", () => {
+  const cases: { hex: string; name: string; width: number; read: string; write: string }[] = [
+    { hex: "99", name: "cdq", width: 32, read: "rax", write: "rdx" },
+    { hex: "48 99", name: "cqo", width: 64, read: "rax", write: "rdx" },
+    { hex: "66 99", name: "cwd", width: 16, read: "rax", write: "rdx" },
+  ];
+  for (const entry of cases) {
+    const decoded = decodeLeaf(hexBytesOf(entry.hex));
+    if (decoded.ok === false) {
+      assert.fail(`expected the decoder to read ${entry.name}: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.opName, entry.name);
+    assert.equal(insn.opWidth, entry.width);
+    assert.equal(insn.dstReg, null);
+    assert.deepEqual(insn.readsRegs, [entry.read]);
+    assert.deepEqual(insn.writesRegs, [entry.write]);
+  }
+});
+
+test("push and pop decode every general-purpose register", () => {
+  const GPRS = [
+    "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
+    "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+  ];
+  const CALLEE_SAVED_SET = ["rbx", "rbp", "r12", "r13", "r14", "r15"];
+  for (let index = 0; index < GPRS.length; index++) {
+    const reg = GPRS[index] as string;
+    const prefix = index < 8 ? [] : [0x41];
+    const pushBytes = [...prefix, 0x50 + (index & 7)];
+    const popBytes = [...prefix, 0x58 + (index & 7)];
+
+    const pushed = decodeLeaf(pushBytes);
+    assert.equal(pushed.ok, true, `push ${reg} did not decode`);
+    const pushInsn = pushed.insns[0] as DecodedInsn;
+    assert.equal(pushInsn.opName, "push");
+    assert.equal(pushInsn.stackDelta, -8);
+    assert.deepEqual(pushInsn.readsRegs, [reg]);
+
+    const popped = decodeLeaf(popBytes);
+    assert.equal(popped.ok, true, `pop ${reg} did not decode`);
+    const popInsn = popped.insns[0] as DecodedInsn;
+    assert.equal(popInsn.opName, "pop");
+    assert.equal(popInsn.stackDelta, 8);
+    assert.deepEqual(popInsn.writesRegs, [reg]);
+
+    const leaf = hexOfBytes([...pushBytes, ...popBytes, 0xc3]);
+    const { status, report } = verify(leaf);
+    if (CALLEE_SAVED_SET.indexOf(reg) >= 0) {
+      assert.equal(status, 0, `${reg}: ${report.message}`);
+      assert.equal(report.facts?.calleeSavedUsed.includes(reg) === true, true, reg);
+    } else {
+      assert.equal(status, 1, reg);
+      assert.equal(report.code, "opcode-not-allowed", reg);
+      assert.equal(report.offset, 0, reg);
+    }
+  }
+});
+
+test("a save and restore of a callee-saved register above r11 verifies", () => {
+  // push r12; mov rax,rbx; pop r12; ret
+  const { status, report } = verify("41 54 48 89 d8 41 5c c3");
+
+  assert.equal(status, 0, report.message);
+  assert.deepEqual(report.facts?.calleeSavedUsed, ["r12"]);
+  assert.equal(report.facts?.stackBytes, 8);
+});
+
+test("a 64-bit immediate stays a mov of the whole register", () => {
+  const decoded = decodeLeaf(hexBytesOf(MOVABS));
+  if (decoded.ok === false) {
+    assert.fail(`expected the decoder to read the 64-bit move: ${decoded.message}`);
+  }
+  const insn = decoded.insns[0] as DecodedInsn;
+  assert.equal(insn.opClass, "mov");
+  assert.equal(insn.opWidth, 64);
+  assert.equal(insn.dstReg, "rax");
+  assert.equal(insn.immediate, 42);
+});
+
 
 test("a cross-check that disagrees with the second decoder rejects the leaf", () => {
   const bytes = [0x31, 0xc0, 0xc3];
