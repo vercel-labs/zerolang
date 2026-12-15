@@ -10,7 +10,7 @@ import { Window } from "./components/window";
 
 const title = "zerolang";
 const description =
-  "zerolang is a development system for programs that are x86-64 machine code, written directly as hex bytes. An agent writes the bytes that run, with no source language, compiler, assembler, or linker, and a verifier checks every edit. It is a research project from Vercel Labs.";
+  "The toolchain for agent-written machine code. An agent writes the bytes that run, with no source language, compiler, assembler, or linker, and a verifier checks every edit. It is a research project from Vercel Labs.";
 
 export const generateMetadata = async ({
   params,
@@ -207,13 +207,14 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
       <section className={`pt-20 pb-24 sm:pt-32 ${lit}`}>
         <div className="mx-auto flex max-w-[920px] flex-col items-center text-center">
           <h1
-            className={`text-balance text-[32px]! leading-none! tracking-[-0.035em]! sm:text-[64px]! ${serif}`}
+            className={`text-balance text-[clamp(32px,6.6vw,64px)]! leading-none! tracking-[-0.035em]! ${serif}`}
           >
-            Programs written directly in machine code
+            The toolchain for{" "}
+            <span className="whitespace-nowrap">agent-written</span>{" "}
+            <span className="whitespace-nowrap">machine code</span>
           </h1>
           <p className="mt-6 max-w-[720px] text-pretty text-gray-900 text-xl leading-8">
-            A development system for agents writing x86-64 machine code as hex
-            bytes, with every edit verified.
+            x86-64 machine code written as hex bytes, with every edit verified.
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <Link

@@ -59,7 +59,7 @@ export const agent = {
   product: {
     name: "zerolang",
     description:
-      "zerolang is a development system for programs that are x86-64 machine code, written directly as hex bytes, with no compiler or assembler, and a verifier that checks every edit. It is a research project from Vercel Labs.",
+      "The toolchain for agent-written machine code. Programs are x86-64 machine code written directly as hex bytes, with no compiler or assembler, and a verifier checks every edit. It is a research project from Vercel Labs.",
     category: "Developer tools",
     audience: ["Program authors", "Agent developers"],
     useCases: [

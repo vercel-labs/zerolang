@@ -6,10 +6,9 @@
   <a href="https://github.com/vercel-labs/zerolang/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/vercel-labs/zerolang.svg?style=for-the-badge&amp;labelColor=000000" height="28"></a>
 </p>
 
-zerolang is a development system for programs that are x86-64 machine code, written directly as hex
-bytes. The executable is the program: there is no source language, no compiler, no assembler, and no
-linker. The artifact contract defines how a verifier checks the whole image before a change is
-accepted.
+The toolchain for agent-written machine code. The executable is the program: there is no source
+language, no compiler, no assembler, and no linker. The artifact contract defines how a verifier
+checks the whole image before a change is accepted.
 
 A zerolang program is one executable file named `app`, plus the records that describe what it must do
 and what was verified:
