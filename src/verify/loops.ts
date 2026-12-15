@@ -164,8 +164,13 @@ export function certifyLoops(
     }
     const backInsn = insns[loop.back] as DecodedInsn;
     const candidates: string[] = [];
-    for (const name of ["rax", "rcx", "rdx", "rbx", "rbp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]) {
-      if (name === profile.stackReg || name === profile.inputPointerReg || name === profile.inputLengthReg) {
+    // Every register may rank a loop except the stack pointer, which the domain tracks
+    // through push and pop, and the input pointer, whose value is an address interval
+    // rather than a count. The input length register ranks a loop like any other count:
+    // it enters at a value no larger than the input limit and the five conditions below
+    // still have to prove its step, its guard, and its bounded value on the back edge.
+    for (const name of ["rax", "rcx", "rdx", "rbx", "rbp", "rsi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]) {
+      if (name === profile.stackReg || name === profile.inputPointerReg) {
         continue;
       }
       let count = 0;

@@ -11,10 +11,38 @@ import { REG64 } from "./isa-profile.ts";
 export const MAX_TRACKED = 0xffffffff;
 export const MAX_STACK_SLOTS = 6;
 export const WIDEN_CAP = 8192;
+export const MAX_WALKS = 4;
+export const WALK_CAP = 4096;
+
+/**
+ * A pointer's joint relation with a counter it moves against: the pointer's offset
+ * and the counter's value change by equal and opposite steps, so `off + v(reg)`
+ * stays at the immutable input length plus `sum`. The relation is exact, not an
+ * interval: it is kept only while both sides can be tracked exactly, and dropped the
+ * moment a step cannot be accounted for.
+ */
+export type Walk = { reg: string; sum: number };
+
+export type PtrVal = {
+  tag: "ptr";
+  base: "buf";
+  offLo: number;
+  offHi: number;
+  maxOffMinusLen: number | null;
+  walks: Walk[];
+};
+
+export type IntVal = {
+  tag: "int";
+  lo: number;
+  hi: number;
+  minMinusLen: number | null;
+  maxMinusLen: number | null;
+};
 
 export type RegVal =
-  | { tag: "ptr"; base: "buf"; offLo: number; offHi: number; maxOffMinusLen: number | null }
-  | { tag: "int"; lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null }
+  | PtrVal
+  | IntVal
   | { tag: "saved"; origReg: string }
   | { tag: "top" };
 
@@ -88,14 +116,87 @@ export function topVal(): RegVal {
 }
 
 export function ptrVal(offLo: number, offHi: number, maxOffMinusLen: number | null): RegVal {
-  return { tag: "ptr", base: "buf", offLo, offHi, maxOffMinusLen };
+  return { tag: "ptr", base: "buf", offLo, offHi, maxOffMinusLen, walks: [] };
 }
 
-export function isInt(value: RegVal): value is { tag: "int"; lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null } {
+/** A pointer that also carries its joint relation with the counters it moves against. */
+export function ptrWalking(
+  offLo: number,
+  offHi: number,
+  maxOffMinusLen: number | null,
+  walks: readonly Walk[],
+): RegVal {
+  return { tag: "ptr", base: "buf", offLo, offHi, maxOffMinusLen, walks: copyWalks(walks) };
+}
+
+export function copyWalks(walks: readonly Walk[]): Walk[] {
+  const out: Walk[] = [];
+  for (const walk of walks) {
+    out.push({ reg: walk.reg, sum: walk.sum });
+  }
+  return out;
+}
+
+/** Moves every joint relation by the same step; a sum outside the cap drops the relation. */
+export function shiftWalks(walks: readonly Walk[], delta: number): Walk[] {
+  const out: Walk[] = [];
+  for (const walk of walks) {
+    const sum = walk.sum + delta;
+    if (sum < -WALK_CAP || sum > WALK_CAP) {
+      continue;
+    }
+    out.push({ reg: walk.reg, sum });
+  }
+  return out;
+}
+
+/** Adds a relation the state proves now, unless that counter is already related. */
+export function addWalk(walks: readonly Walk[], reg: string, sum: number): Walk[] {
+  for (const walk of walks) {
+    if (walk.reg === reg) {
+      return copyWalks(walks);
+    }
+  }
+  if (walks.length >= MAX_WALKS || sum < -WALK_CAP || sum > WALK_CAP) {
+    return copyWalks(walks);
+  }
+  const out = copyWalks(walks);
+  out.push({ reg, sum });
+  return out;
+}
+
+/** The relations two paths share exactly; anything a join cannot keep is dropped. */
+export function commonWalks(a: readonly Walk[], b: readonly Walk[]): Walk[] {
+  const out: Walk[] = [];
+  for (const left of a) {
+    for (const right of b) {
+      if (left.reg === right.reg && left.sum === right.sum) {
+        out.push({ reg: left.reg, sum: left.sum });
+      }
+    }
+  }
+  return out;
+}
+
+export function equalWalks(a: readonly Walk[], b: readonly Walk[]): boolean {
+  if (a.length !== b.length) return false;
+  for (const left of a) {
+    let found = false;
+    for (const right of b) {
+      if (left.reg === right.reg && left.sum === right.sum) {
+        found = true;
+      }
+    }
+    if (!found) return false;
+  }
+  return true;
+}
+
+export function isInt(value: RegVal): value is IntVal {
   return value.tag === "int";
 }
 
-export function isPtr(value: RegVal): value is { tag: "ptr"; base: "buf"; offLo: number; offHi: number; maxOffMinusLen: number | null } {
+export function isPtr(value: RegVal): value is PtrVal {
   return value.tag === "ptr";
 }
 
@@ -212,10 +313,11 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
     return a.origReg === b.origReg ? a : topVal();
   }
   if (a.tag === "ptr" && b.tag === "ptr") {
-    return ptrVal(
+    return ptrWalking(
       Math.min(a.offLo, b.offLo),
       Math.max(a.offHi, b.offHi),
       maxNull(a.maxOffMinusLen, b.maxOffMinusLen),
+      commonWalks(a.walks, b.walks),
     );
   }
   if (a.tag === "int" && b.tag === "int") {
@@ -252,8 +354,19 @@ function widenInt(
   newV: { lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null },
 ): RegVal {
   const lo = newV.lo < oldV.lo ? 0 : oldV.lo;
-  // `val >= L + k` weakens downward: a value that keeps falling must lose the bound.
-  const minMinusLen = minNull(oldV.minMinusLen, newV.minMinusLen);
+  // `val >= L + k` weakens downward: a value whose k falls keeps the smaller k once,
+  // and loses the bound when it falls again. Without that second step a counter that
+  // loses one more unit of the length on every pass would change its facts forever.
+  let minMinusLen: number | null;
+  if (oldV.minMinusLen === null || newV.minMinusLen === null) {
+    minMinusLen = null;
+  } else if (newV.minMinusLen >= oldV.minMinusLen) {
+    minMinusLen = oldV.minMinusLen;
+  } else if (oldV.minMinusLen < 0) {
+    minMinusLen = null;
+  } else {
+    minMinusLen = newV.minMinusLen;
+  }
   // `val <= L + k` grows with k, so the widening keeps the larger k once and drops
   // the relation when it grows again, which is what stops a value that outpaces the
   // length from looking bounded.
@@ -301,9 +414,11 @@ export function widenState(oldState: FlowState, incoming: FlowState): FlowState 
       if (offHi < offLo) {
         offHi = newV.offHi <= WIDEN_CAP ? WIDEN_CAP : newV.offHi;
       }
-      // `offset <= L + k` weakens upward, like every upper relation.
+      // `offset <= L + k` weakens upward, like every upper relation. A joint relation
+      // with a counter survives only when the back edge delivers the same one, so a
+      // pointer that outruns its counter loses the relation instead of growing it.
       const rel = maxNull(oldV.maxOffMinusLen, newV.maxOffMinusLen);
-      regs.push(ptrVal(offLo, offHi, rel));
+      regs.push(ptrWalking(offLo, offHi, rel, commonWalks(oldV.walks, newV.walks)));
     } else {
       regs.push(newV);
     }
@@ -334,6 +449,7 @@ export function equalState(a: FlowState, b: FlowState): boolean {
       }
     } else if (x.tag === "ptr" && y.tag === "ptr") {
       if (x.offLo !== y.offLo || x.offHi !== y.offHi || x.maxOffMinusLen !== y.maxOffMinusLen) return false;
+      if (!equalWalks(x.walks, y.walks)) return false;
     } else if (x.tag === "saved" && y.tag === "saved") {
       if (x.origReg !== y.origReg) return false;
     }
