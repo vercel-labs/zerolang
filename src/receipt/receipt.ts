@@ -278,6 +278,22 @@ function macEquals(expected: string, actual: string): boolean {
   return timingSafeEqual(a, b);
 }
 
+/**
+ * The evaluator's signature on a receipt, on its own. A rollback consults this to walk
+ * another revision's history, where the artifacts it recorded are not the ones the
+ * project holds now; `checkReceipt` is the check for the artifacts in hand.
+ */
+export function receiptAuthentic(sealed: SealedReceipt, key: string): boolean {
+  const receipt = sealed.receipt;
+  if (sealed.seal.algorithm !== "hmac-sha256") {
+    return false;
+  }
+  if (receiptDigest(receipt) !== sealed.seal.digest) {
+    return false;
+  }
+  return macEquals(receiptMac(receipt, key), sealed.seal.mac);
+}
+
 export function allCasesPassed(receipt: Receipt): boolean {
   for (const result of receipt.results.public) {
     if (!result.ok) {

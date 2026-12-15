@@ -33,7 +33,7 @@ Build it first: see [build from source](/docs/install). The binary is `dist/zero
 `-v` is accepted for `--version` and `-h` for `--help`. The words `version` and `help` work as
 commands. Before the build, `node src/cli.ts` runs the same commands.
 
-The output on this page was captured from this tree on Linux `x86_64` with GNU `objdump` installed.
+The output on this page was captured from this tree on Linux `x86_64`.
 
 ## Exit codes
 
@@ -93,7 +93,7 @@ $ zero verify-leaf --hex "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff 
   "instructions": [
     { "offset": 0, "length": 2, "bytesHex": "31 c0", "opClass": "alu" }
   ],
-  "oracle": { "used": true, "name": "objdump", "checked": 10 },
+  "oracle": { "used": true, "name": "builtin-x64", "checked": 10 },
   "offset": null,
   "bytesHex": null,
   "violatedInvariant": null,
@@ -126,14 +126,12 @@ $ zero verify-leaf --hex "31 c0 48 ff c0 eb fb"
 
 ### The second decoder
 
-A leaf is decoded twice: by the built-in decoder, and by `objdump`. A disagreement on a boundary, a
-length, or an opcode class rejects the leaf with `decoder-disagreement`. The verifier looks for
-`llvm-objdump` and then `objdump`, or the program named by `ZEROLANG_ORACLE_OBJDUMP`.
+A leaf is decoded twice, by two decoders written separately from each other and compiled into the
+same binary. `oracle.name` is `builtin-x64`. A disagreement on a boundary, a length, an opcode class,
+or a register rejects the leaf with `decoder-disagreement`.
 
-A missing or unusable second decoder fails closed: the leaf is rejected with `oracle-missing` or
-`oracle-failed`, never accepted on one opinion. On macOS, the system `objdump` cannot disassemble a
-raw binary, so every leaf is rejected there with `oracle-failed`. Use Linux, or point
-`ZEROLANG_ORACLE_OBJDUMP` at GNU `objdump`.
+Both decoders run in process: checking a leaf starts no program and writes no file. A byte either
+decoder cannot account for fails closed with `oracle-failed`, never accepted on one opinion.
 
 ## run-leaf
 
@@ -250,10 +248,11 @@ the `app` image, and the revisions the evaluator has accepted.
 | `zero test --project <dir>` | Verify every range and report the recorded cases | 0, or 1 when a range stops verifying |
 | `zero revisions --project <dir>` | List the stored revisions and the current one | 0 |
 | `zero receipt --project <dir>` | Re-derive the current receipt and check its authentication | 0, or 1 when it does not match |
-| `zero rollback --project <dir> --to <digest>` | Point the project at an earlier revision | 0, or 1 for an unknown revision |
+| `zero rollback --project <dir> --to <digest>` | Point the project at an earlier revision | 0, or 1 for a revision outside the authenticated history, or a symbolic link at the working image or project directory |
 
 An edit is refused when the bytes do not match `--expected`, when the replacement changes the length,
-when it runs past the range capacity, or when the range no longer verifies as a leaf. A refused edit
+when it runs past the range capacity, when the range no longer verifies as a leaf, or when the working
+image, or the project directory above it, is a symbolic link. A refused edit
 publishes nothing. `zero test` verifies the current image and runs the public cases in the
 isolated guest, comparing the leaf's return with the number each case names; the same run happens
 before publication, so a case that fails keeps the revision out of the store.

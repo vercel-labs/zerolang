@@ -110,8 +110,11 @@ int main(int argc, char **argv) {
 
   char line[8192];
   ZyanU8 bytes[256];
-  static ZydisDecodedInstruction decoded[64];
-  static ZydisDecodedOperand decoded_operands[64][ZYDIS_MAX_OPERAND_COUNT];
+  /* The shortest instruction is one byte, so a leaf of `length` bytes holds at most
+     `length` instructions; sizing the arrays to the input buffer covers every leaf
+     the parser accepts. */
+  static ZydisDecodedInstruction decoded[sizeof bytes];
+  static ZydisDecodedOperand decoded_operands[sizeof bytes][ZYDIS_MAX_OPERAND_COUNT];
 
   while (fgets(line, sizeof line, input) != ZYAN_NULL) {
     int length = parse_hex(line, bytes, sizeof bytes);
@@ -130,7 +133,7 @@ int main(int argc, char **argv) {
     int count = 0;
     int failed = 0;
     while (offset < (ZyanUSize)length) {
-      if (count >= 64) {
+      if (count >= (int)(sizeof decoded / sizeof decoded[0])) {
         failed = 1;
         break;
       }

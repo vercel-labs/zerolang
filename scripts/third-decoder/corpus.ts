@@ -4,7 +4,8 @@
  * Leaves are collected from three places:
  *   - the instruction-framed blocks and the `expected_hex` and `new_hex` fields in
  *     README.md and docs/**, the same rules the docs example test uses;
- *   - hex byte strings in test/**;
+ *   - hex byte strings in test/**, written either as spaced bytes ("31 c0 c3") or
+ *     compact ("31c0c3");
  *   - catalog/<name>@<version>/x86_64.bin, when a bundle exists.
  *
  * A byte string our decoder refuses is not compared: there is no decode to check.
@@ -24,18 +25,21 @@ import { ROOT, oracleBinary } from "./oracle.ts";
 import { checkCases } from "./check.ts";
 import type { Disagreement } from "./compare.ts";
 
-type Leaf = { source: string; line: number; hex: string; bytes: number[] };
+export type Leaf = { source: string; line: number; hex: string; bytes: number[] };
 
 const FRAMED_LINE = /^([0-9a-f]{4}):\s+((?:[0-9a-f]{2}\s*)+?)\s*(?:;.*)?$/;
 const EDIT_FIELD = /"(?:expected_hex|new_hex)"\s*:\s*"([^"]*)"/;
-const QUOTED_HEX = /"((?:[0-9a-f]{2}\s)+[0-9a-f]{2})"/g;
+const QUOTED_HEX = /"([0-9a-f]{2}(?:\s*[0-9a-f]{2})*)"/g;
 
+/** Parses hex bytes: two digits at a time, with or without spaces between them. */
 function parseHex(text: string): number[] | null {
+  const compact = text.replace(/\s+/g, "");
+  if (compact.length === 0 || compact.length % 2 !== 0) {
+    return null;
+  }
   const bytes: number[] = [];
-  for (const piece of text.trim().split(/\s+/)) {
-    if (piece.length === 0) {
-      continue;
-    }
+  for (let index = 0; index < compact.length; index += 2) {
+    const piece = compact.slice(index, index + 2);
     if (/^[0-9a-f]{2}$/.test(piece) === false) {
       return null;
     }
@@ -106,8 +110,11 @@ function markdownLeaves(path: string): Leaf[] {
 }
 
 /** Quoted hex byte strings: the hand-authored leaves the tests verify. */
-function testLeaves(path: string): Leaf[] {
-  const text = readFileSync(path, "utf8");
+export function testLeaves(path: string): Leaf[] {
+  return testLeavesIn(readFileSync(path, "utf8"), path);
+}
+
+export function testLeavesIn(text: string, source: string): Leaf[] {
   const found: Leaf[] = [];
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
@@ -117,7 +124,7 @@ function testLeaves(path: string): Leaf[] {
     while (match !== null) {
       const bytes = parseHex(match[1] as string);
       if (bytes !== null) {
-        found.push({ source: path, line: i + 1, hex: bytes.map((b) => b.toString(16).padStart(2, "0")).join(" "), bytes });
+        found.push({ source, line: i + 1, hex: bytes.map((b) => b.toString(16).padStart(2, "0")).join(" "), bytes });
       }
       match = QUOTED_HEX.exec(line);
     }
@@ -145,7 +152,7 @@ function catalogLeaves(): Leaf[] {
   return found;
 }
 
-function collect(): Leaf[] {
+export function collectLeaves(): Leaf[] {
   const leaves: Leaf[] = [];
   leaves.push(...markdownLeaves(join(ROOT, "README.md")));
   walk(join(ROOT, "docs"), (path) => {
@@ -173,7 +180,7 @@ function collect(): Leaf[] {
   return unique;
 }
 
-function main(): void {
+export function main(): void {
   const verbose = process.argv.indexOf("--verbose") >= 0;
   const binary = oracleBinary();
   if (binary.ok === false) {
@@ -181,7 +188,7 @@ function main(): void {
     process.exit(2);
   }
 
-  const leaves = collect();
+  const leaves = collectLeaves();
   const accepted = leaves.filter((leaf) => decodeLeaf(leaf.bytes).ok);
   const result = checkCases(accepted.map((leaf) => leaf.bytes));
   if (result.ok === false) {
@@ -231,4 +238,6 @@ function main(): void {
   process.exit(result.batch.disagreements.length === 0 ? 0 : 1);
 }
 
-main();
+if (import.meta.main) {
+  main();
+}

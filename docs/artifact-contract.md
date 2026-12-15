@@ -151,6 +151,13 @@ metadata that the verifier would trust instead of reading the bytes.
 - A transaction whose `base_digest` no longer matches the current revision fails
   cleanly and changes nothing.
 - Rollback selects a prior verified revision pointer. It never rewrites history.
+- Rollback restores the image of a revision on the project's authenticated history: the
+  receipt of the target and the receipt of the current pointer were both signed by this
+  evaluator, and one revision lies on the other's parent chain. A snapshot that matches
+  only its own digest is not a rollback target.
+- A publication or a rollback replaces `app` through a rename over that entry. Both refuse
+  an `app`, or a project directory, that is a symbolic link, so a working image never lands
+  outside the project.
 
 ## 7. The byte view
 
@@ -238,12 +245,13 @@ Rules, all mandatory:
 
 **Decoding**
 
-- The entire used region decodes with the built-in allowlist decoder **and** an
-  independent external decoder (`llvm-objdump`, GNU `objdump -D -b binary
-  -m i386:x86-64`, or an equivalent oracle).
+- The entire used region decodes with the built-in allowlist decoder **and** a second
+  decoder, written separately from the first and compiled into the same binary. A leaf
+  is checked in process: no external disassembler runs, and no file is written for it.
 - Any disagreement between the two decoders on an instruction boundary, a length, an
   opcode class, or the registers an instruction names — including which byte half of a
-  register it names — rejects the candidate. A missing oracle fails closed.
+  register it names — rejects the candidate. A byte either decoder cannot account for
+  rejects the candidate.
 
 **Allowlist and control flow**
 
@@ -255,6 +263,11 @@ Rules, all mandatory:
   indirect `jmp`/`call`, VEX/EVEX/SIMD encodings, redundant prefixes, unknown
   opcodes, overlapping instructions, unreachable trailing payload, and any
   fallthrough into `0xCC`.
+- A prefix is redundant when it changes nothing about the instruction it precedes. A REX
+  bit is redundant when it selects, widens, or extends nothing in that instruction; a REX
+  prefix with no bit set is redundant unless it renames one of the byte registers the
+  instruction names, where `ah` becomes `spl`; a `66` prefix is redundant where the
+  operand size does not follow it. A redundant prefix is refused.
 - Control flow is proven over the graph, not over instruction order. Every instruction must be reachable from the entry, every branch must land on a decoded instruction start inside the leaf, the graph must be reducible once its back edges are removed, and each loop header may have exactly one back edge.
 - Instructions are interpreted abstractly with exact operand widths. An 8- or 16-bit increment or add wraps inside its own width, so it can never rank a loop; a `pop` with nothing pushed, or more saved registers than the red zone holds, is refused rather than ignored; a three-operand `imul` multiplies its source by its immediate; and a `test` narrower than the register it tests narrows nothing. A register holds one of: a pointer into the input buffer with an offset interval, an exact integer interval with optional bounds relative to the input length, an unmodified entry value of a callee-saved register, or an unknown 64-bit value. A 32-bit write zero-extends, an 8- or 16-bit write onto an unknown value becomes unknown, and a flag fact survives only while no instruction writes one of the registers it names.
 - Signature flags are facts, not guesses. `cmp` and `test` record their exact operands and width; `inc`, `dec`, `and`, `or`, and `xor` record only the zero flag; every other flag writer clears the fact. A fact also records the byte half it was read at, because `al` and `ah` are different storage: a comparison of one half never stands in for a comparison of the other, at a branch or at the join of two paths. A branch narrows the state using the fact it actually reads, and narrows nothing when the fact is missing, when the width does not fit, or when the comparison is signed over values that could be negative.
@@ -275,8 +288,27 @@ Rules, all mandatory:
 
 Statically accepted bytes are still treated as hostile.
 
-- Each candidate runs in a disposable isolated guest: unprivileged namespace or
-  microVM, no network, no credentials, no host filesystem mounts.
+- Each candidate runs in a disposable isolated guest on Linux: its own unprivileged user,
+  mount, net, ipc, uts, and pid namespaces, so it is PID 1 with no network interface and no
+  credentials.
+- No host path is reachable, by two independent means. The guest enters a directory created
+  empty for the run when the host allows `chroot`, and it runs under a Landlock ruleset that
+  allows no file system access at all, which needs no capability. A reply records both:
+  `isolation.root` and `isolation.fs`, at least one of which is true. Ubuntu 24.04 and later
+  deny every capability inside an unprivileged namespace, so `chroot` fails there and the
+  ruleset is what holds. A host where neither holds runs no guest: the reply is a setup
+  error, `isolation-unavailable`, and the exit status is 2.
+- A host that cannot create those namespaces is a refusal, not a weaker run. Only an
+  explicit lab opt-out (`--allow-no-namespaces`) runs without them, and every reply records
+  whether namespaces were used (`isolation.namespaces`) and whether they were required
+  (`isolation.required`). The opt-out is about namespaces alone: it does not stand in for a
+  file system boundary, so on a host that also denies the ruleset the run is refused.
+- The guest may issue only `read`, `write`, `exit_group`, and `rt_sigreturn`; every other
+  syscall kills the process. It holds no descriptor beyond stdio.
+- The verdict is the host's, not the guest's. The guest runs under `ptrace` from before
+  its first instruction, and the outcome, the result in `rax`, and any fault come from
+  stops the tracer observes and from the exit status. The only page the guest shares with
+  the host holds addresses, and it is read-only before the first guest instruction.
 - Limits are enforced from outside the guest: CPU time, address space, stdout and
   stderr sizes, and wall clock.
 - The guest runs the public cases, the evaluator's hidden differential cases, and all
@@ -355,7 +387,8 @@ apply:
 `opcode-not-allowed`, `overlapping-instruction`, `edge-out-of-range`,
 `edge-into-trap`, `entry-into-interior`, `unreachable-instruction`, `missing-bound-guard`,
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
-`hidden-vector-mismatch`, `guest-fault`, `limit-exceeded`.
+`hidden-vector-mismatch`, `receipt-untrusted`, `app-symlink`, `guest-fault`,
+`limit-exceeded`.
 
 An unknown or ambiguous condition maps to `undecodable` or `envelope-mismatch` as
 appropriate. It never maps to success.

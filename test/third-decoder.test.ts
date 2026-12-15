@@ -9,11 +9,13 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import { checkCases } from "../scripts/third-decoder/check.ts";
 import { compareAgainstOutside, outsideRejected } from "../scripts/third-decoder/compare.ts";
+import { collectLeaves, testLeavesIn } from "../scripts/third-decoder/corpus.ts";
 import { MAX_INSN_BYTES, makeRng, mixedCase, randomCase, structuredCase } from "../scripts/third-decoder/generate.ts";
-import { oracleBinary, type OracleInsn } from "../scripts/third-decoder/oracle.ts";
+import { disassemble, oracleBinary, type OracleInsn } from "../scripts/third-decoder/oracle.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
 
 const binary = oracleBinary();
@@ -282,4 +284,67 @@ test("the accumulator width and a wide immediate are compared as stated", { skip
     assert.fail(result.message);
   }
   assert.deepEqual(result.batch.disagreements.map((entry) => entry.message), []);
+});
+
+test("the quoted hex collection reads a compact byte string", () => {
+  // A compact string, an already spaced one, and a value that is not whole bytes.
+  const text = "const RET: string = \"b82a000000c3\";\nconst FRAMED: string = \"31 c0 c3\";\nconst PART: string = \"abc\";\n";
+  const leaves = testLeavesIn(text, "sample.ts");
+
+  assert.deepEqual(
+    leaves.map((leaf) => [leaf.line, leaf.hex]),
+    [
+      [1, "b8 2a 00 00 00 c3"],
+      [2, "31 c0 c3"],
+    ],
+  );
+});
+
+test("the corpus collects the leaves the host tests name", () => {
+  // test/host.test.ts writes its leaves as compact strings; the corpus has to read
+  // them, or the cross-check skips the programs the host tests run.
+  const text = readFileSync(new URL("./host.test.ts", import.meta.url), "utf8");
+  const declared = [...text.matchAll(/^const [A-Z0-9_]+: string = "([0-9a-f]+)";$/gm)].map(
+    (match) => match[1] as string,
+  );
+  assert.equal(declared.length > 0, true, "test/host.test.ts declares no hex constant");
+
+  const collected = new Set(collectLeaves().map((entry) => entry.hex));
+  for (const hex of declared) {
+    const spaced = (hex.match(/../g) ?? []).join(" ");
+    assert.equal(collected.has(spaced), true, `${hex} is not in the corpus`);
+  }
+});
+
+test("a leaf longer than 64 instructions is decoded whole", { skip: unavailable }, () => {
+  // 65 nops and a ret: every instruction is one byte, so the leaf is 66 bytes. A
+  // decoder that counts only 64 instructions reports this leaf as rejected.
+  const bytes: number[] = [];
+  for (let i = 0; i < 65; i++) {
+    bytes.push(0x90);
+  }
+  bytes.push(0xc3);
+  const hex = bytes.map((byte) => byte.toString(16).padStart(2, "0")).join(" ");
+
+  const ours = decodeLeaf(bytes);
+  if (ours.ok === false) {
+    assert.fail(`expected our decoder to accept ${hex}: ${ours.message}`);
+  }
+  const outside = disassemble([bytes]);
+  if (outside.ok === false) {
+    assert.fail(outside.message);
+  }
+  const theirs = outside.cases[0];
+  assert.notEqual(theirs, undefined);
+  if (theirs === undefined || theirs.ok === false) {
+    assert.fail(`the outside decoder rejected a leaf of ${bytes.length} bytes`);
+  }
+  assert.equal(theirs.insns.length, 66);
+
+  const checked = checkCases([bytes]);
+  if (checked.ok === false) {
+    assert.fail(checked.message);
+  }
+  assert.equal(checked.batch.accepted, 1);
+  assert.deepEqual(checked.batch.disagreements.map((disagreement) => disagreement.message), []);
 });
