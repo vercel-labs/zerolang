@@ -232,18 +232,6 @@
   max-width: 1280px;
   padding-inline: 24px;
 }
-.list {
-  position: relative;
-  padding-left: 7%;
-}
-.list svg {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 6%;
-  height: 100%;
-  fill: none;
-}
 .instruction {
   display: grid;
   grid-template-columns: 10% 24% 40% 26%;
@@ -258,8 +246,8 @@
   font-size: 1.5cqw;
   color: var(--dim);
 }
-.instruction:nth-child(6),
-.instruction:nth-child(10) {
+.instruction:nth-child(5),
+.instruction:nth-child(9) {
   color: var(--accent-text);
 }
 .results {
@@ -464,12 +452,6 @@
   .decode span {
     grid-column: 2;
     font-size: 4.2cqw;
-  }
-  .list {
-    padding-left: 10%;
-  }
-  .list svg {
-    width: 8%;
   }
   .instruction {
     height: clamp(74px, 19cqw, 104px);
