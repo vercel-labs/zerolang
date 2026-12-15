@@ -39,7 +39,7 @@ export const suggestions = [
   "What is zerolang?",
   "What runs today?",
   "What does the verifier check?",
-  "How fast is writing hex compared with C?",
+  "What routines are in the catalog?",
 ];
 
 export const title = "zerolang";

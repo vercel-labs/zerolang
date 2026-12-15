@@ -6,9 +6,11 @@
     "index",
     "install",
     "getting-started",
-    "cli",
+    "---Specification---",
     "program-format",
     "catalog",
+    "---Reference & Examples---",
+    "cli",
     "examples"
   ]
 }
