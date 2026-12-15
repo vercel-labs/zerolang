@@ -205,6 +205,23 @@ Three annotations have a meaning to those lenses:
 A label is a name a lens resolves to an offset. It is not a byte, a fixup, or a target the
 program is built from; the bytes are complete without it.
 
+A diagnostic prints that framing as one `source` object, beside its own report and never in
+place of it:
+
+| Field | Meaning |
+| --- | --- |
+| `file` | the source the line came from, as the caller named it |
+| `line` | the 1-based line that holds the offset, or `null` when no line does |
+| `label` | the label that line defines, or the label-only line it sits under, or `null` |
+| `rangeId` | the range the bytes came from, when the caller names one, otherwise `null` |
+| `offset` | the byte offset searched |
+| `authorComment` | the author's own comment on that line, verbatim; never a mnemonic |
+| `contextLines` | one line of context on each side: `line` and `text` as written |
+| `fromLabelLine` | true when the label comes from a line of its own above the bytes |
+
+`zero verify-leaf --file` and `zero run-leaf --source` print it, and `zero run-elf
+--source` prints it for a whole image (see §11).
+
 The same rule applies to any other view (spaced hex pairs, decimal byte arrays):
 bytes in, bytes out, nothing assembled in between.
 
@@ -268,9 +285,15 @@ Rules, all mandatory:
 1. **Bound to a base.** `base_digest` must equal the current revision digest. A stale
    base fails without side effects.
 2. **Equal length into a fixed slot.** `new_hex` is written at `(range_id, offset)`
-   after `expected_hex` is checked byte for byte at that position. `used_length` may
-   not exceed `capacity`; growth beyond capacity is rejected, not relocated.
+   after `expected_hex` is checked byte for byte at that position. An edit replaces
+   bytes the range already uses: `offset + length` may not exceed `used_length`. Growing
+   a range's `used_length` happens through the command that sets it, which refills the
+   slack with `0xCC` and verifies the new bytes.
 3. **Slack is trap padding.** Remaining bytes up to `capacity` are filled with `0xCC`.
+   Every command that checks an image (`test`, `receipt`) requires every byte in
+   `[file_offset + used_length, file_offset + capacity)` to be `0xCC` and refuses any
+   other byte as `outside-span-changed`. A range with `used_length` 0 is checked across
+   its whole capacity; it is never skipped.
 4. **Byte identity outside the span.** Every byte outside the declared
    `(range_id, offset, length)` span must be identical to the prior image. The
    evaluator proves this with digests over the prefix and suffix regions.
@@ -294,6 +317,11 @@ Rules, all mandatory:
 - The pinned envelope matches its recorded digest.
 - Segment lengths and permissions match the profile; the stack is not executable.
 - The image is byte-identical to the prior revision outside the declared span.
+- `test` checks the project against the authenticated receipt of the current revision:
+  the receipt must authenticate, and `project.json` must list the same ranges the
+  receipt recorded (id, file offset, capacity, used length, and allowed edges, in the
+  same order). Any difference is `receipt-untrusted`. The receipt, not a hand-edited
+  project file, decides which bytes were verified.
 
 **Decoding**
 
@@ -322,14 +350,15 @@ Rules, all mandatory:
   operand size does not follow it. A redundant prefix is refused.
 - Control flow is proven over the graph, not over instruction order. Every instruction must be reachable from the entry, every branch must land on a decoded instruction start inside the leaf, the graph must be reducible once its back edges are removed, and each loop header may have exactly one back edge.
 - Instructions are interpreted abstractly with exact operand widths. An 8- or 16-bit increment or add wraps inside its own width, so it can never rank a loop; a `pop` with nothing pushed, or more saved registers than the red zone holds, is refused rather than ignored; a three-operand `imul` multiplies its source by its immediate; and a `test` narrower than the register it tests narrows nothing. A register holds one of: a pointer into the input buffer with an offset interval, an exact integer interval with optional bounds relative to the input length, an unmodified entry value of a callee-saved register, or an unknown 64-bit value. A 32-bit write zero-extends, an 8- or 16-bit write onto an unknown value becomes unknown, and a flag fact survives only while no instruction writes one of the registers it names.
+- A pointer also carries a joint relation with each counter it moves against: `offset + counter == len + k`, recorded as `k`. The relation is opened where a pointer at one exact offset and a register that still holds the input length are both known, and `k` is moved by every exact constant step either side takes: `inc rdi` moves it by one and `dec rsi` moves it back, so a pointer that walks forward by the same step its counter walks back keeps `k` unchanged. A write that is not a constant step on one of the two, a join whose two paths disagree on `k`, and a widening whose back edge disagrees with the header all drop the relation. Dropping it costs the proof that depended on it; it never stands in for a step that did not happen.
 - Signature flags are facts, not guesses. `cmp` and `test` record their exact operands and width; `inc`, `dec`, `and`, `or`, and `xor` record only the zero flag; every other flag writer clears the fact. A fact also records the byte half it was read at, because `al` and `ah` are different storage: a comparison of one half never stands in for a comparison of the other, at a branch or at the join of two paths. A branch narrows the state using the fact it actually reads, and narrows nothing when the fact is missing, when the width does not fit, or when the comparison is signed over values that could be negative.
 - Every loop must satisfy all five conditions, or the leaf is refused as `non-monotone-back-edge`:
-  1. exactly one register in the loop body is written exactly once, and it is not `rsp`, `rdi`, or `rsi`;
+  1. exactly one register in the loop body is written exactly once, and it is not `rsp` or `rdi`; the input length register may rank a loop like any other count, and a leaf that counts the length down while walking the pointer is ranked by it;
   2. that write dominates the back edge;
   3. it is `inc`, `dec`, `add`, `sub`, or `lea` with a nonzero constant step no larger than the input limit;
   4. the step cannot wrap or underflow at the write;
   5. on the back edge the counter is a bounded value, which only a guard that compares that counter against the input length or a constant can establish.
-- Memory access has one bounds equation, checked at every access the analysis reaches. RIP-relative and absolute addressing are refused. An input read must go through a register that still holds a pointer into the buffer, must be a read, and must satisfy all of: the lowest offset is at least zero, the highest offset plus the access width stays within the maximum input size, and either that same bound stays within the proven input length or the index carries a `counter <= len - k` relation that covers the width. A scan bounded by a constant instead of the input length is rejected.
+- Memory access has one bounds equation, checked at every access the analysis reaches. RIP-relative and absolute addressing are refused. An input read must go through a register that still holds a pointer into the buffer, must be a read, and must satisfy all of: the lowest offset is at least zero, the highest offset plus the access width stays within the maximum input size, and either that same bound stays within the proven input length or a relation that covers the width places the read there. Two relations can: an index carries `counter <= len - k`, or the pointer itself carries a joint relation with a counter, `offset + counter == len + k`, whose counter still holds at least the width being read. A scan bounded by a constant instead of the input length is rejected.
 - Stack access is the System V red zone only: `[rsp + disp]` with no index, `disp >= -128` and `disp + width <= 0`. Nothing may touch `[rsp]` or above, which is where the saved registers and the return address live. `push` and `pop` are 8 bytes, may name only callee-saved registers, and may not name `rsp`; a 16-bit prefixed `push`, `pop`, or `ret` is refused rather than modelled. Saved-register balance is per path: a join must see the same saved-register stack, `pop` must restore the register its `push` saved, and every `ret` requires an empty stack and every callee-saved register back at its entry value.
 - Any fact the verifier cannot prove is a rejection, not a warning.
 - A leaf is at most 128 bytes. The last instruction must terminate: falling out of the leaf into `0xCC` padding is `edge-into-trap`. Every instruction must be reachable from the entry: an unreachable instruction is refused as `unreachable-instruction`, because an access that the proof never sees is still an access.
@@ -370,11 +399,78 @@ Statically accepted bytes are still treated as hostile.
   and, when a predicted trace was supplied, the first divergent instruction offset with
   the differing registers.
 
+### Whole programs
+
+A leaf is what the verifier accepts; a whole program is a static ELF64 executable, and the
+two are different runs with different reports.
+
+- `guest-exec --elf FILE` maps each `PT_LOAD` segment at the address that segment names.
+  Nothing is translated, copied to another address, or relocated. An image that would need
+  that is refused before anything runs: `elf-dynamic-base` for `ET_DYN`, `elf-interpreter`
+  for a `PT_INTERP` request, `elf-dynamic` for `PT_DYNAMIC`, `elf-segment-unaligned` when
+  an address would need its bytes slid inside a page, `elf-segment-overlap`, `elf-entry`
+  when the entry point is outside an executable segment, and `elf-layout` when a segment
+  address is already taken. Each is exit status 2 and no guest instruction executes.
+- A code segment is mapped `PROT_READ|PROT_EXEC` and never written after its bytes are
+  copied in. A writable segment is never executable, and the stack has a guard page below
+  it.
+- The stack is the one the kernel would build: the argument strings, a 16-byte `AT_RANDOM`
+  block, then `argc`, `argv`, an empty environment, and an auxiliary vector naming the
+  program headers, the page size, and the entry point. `argv[0]` is always `image`.
+- `--fixture-dir DIR` gives the guest one directory to read, read-only, and nothing else.
+  Where the host allows a mount inside the namespace, `DIR` is bind-mounted read-only at
+  `/fixture` in the guest's empty root, and the ruleset holds a read-only rule for it as
+  well. Where the host denies the mount (an unprivileged namespace on Ubuntu 24.04 and
+  later denies `CAP_SYS_ADMIN`) and there is no root to enter, the ruleset alone grants
+  reading beneath `DIR`, and the guest uses the path the caller gave. The reply names the
+  path in `fixture.path` and says which boundary produced it in `fixture.mounted`. A host
+  where the mount fails but a root was entered has no path to give the guest, and the run
+  is refused with `fixture-unavailable`.
+- `--allow-syscalls` names the set the guest may issue, either a profile (`elf-static`,
+  `leaf`) or a comma- or space-separated list of names. A name the helper does not know is
+  `unknown-syscall`, never a silently dropped entry. With `--elf` the default is the
+  `elf-static` profile, and `leaf` is the four syscalls a leaf may use. This is a declared
+  list, not a proof of what the image calls; deriving the set from the image belongs to a
+  later phase.
+- `elf-static` is `read`, `write`, `writev`, `openat`, `close`, `lseek`, `fstat`, `dup`,
+  `dup2`, `dup3`, `fcntl`, `newfstatat`, `getdents64`, `readlinkat`, `mmap`, `munmap`,
+  `mprotect`, `brk`, `arch_prctl`, `set_tid_address`, `set_robust_list`, `rseq`,
+  `prlimit64`, `getrandom`, `futex`, `rt_sigreturn`, `ioctl`, `exit`, and `exit_group`.
+  Its startup half was measured on a statically linked glibc program, which reaches
+  `readlinkat`, `brk`, `arch_prctl`, `set_tid_address`, `set_robust_list`, `rseq`,
+  `prlimit64`, and `getrandom` before it runs a line the program wrote.
+- `--max-code`, `--max-input`, and `--stack-bytes` raise the ceilings a whole program
+  needs. The leaf ceilings are unchanged.
+- There is no whole-program verifier yet, so a whole-program report carries
+  `verified: false`. It says what ran, not that something proved it.
+
+### Crash triage
+
+- Every reply carries a `regions` table: one record per mapping the guest can touch, with
+  `name`, `base`, `size`, `perms` (`r`, `rw`, `rx`, or `none` for a guard page), and the
+  `fileOffset` of the region's first byte when it came from a file. A fault is classified
+  from the faulting address and that table alone. The classifier never decodes the
+  instruction at `rip`.
+- The classes are `null-near-deref` (an address below 4096), `input-oob-past-end` (the
+  guard page after the input), `input-write-readonly` (inside the read-only input),
+  `stack-guard-overflow` (the guard page below the stack), `code-write-wx` (inside a
+  readable, executable region), and `unmapped` (no class claims the address). A run that
+  did not fault, and a fault from an illegal instruction or an arithmetic exception,
+  carry no class.
+- A fault records up to 64 bytes from `rsp` as `stackDump`, with the address it read from
+  in `stackDumpBase`. The helper reads them with `PTRACE_PEEKDATA` while the guest is
+  stopped; a shorter dump means the window ended at an address the guest cannot reach.
+- The helper keeps hardware breakpoints in `DR0`-`DR3` through `PTRACE_POKEUSER` and clears
+  them before the first guest instruction. It never writes a breakpoint opcode into guest
+  code; `PTRACE_POKETEXT` does not appear in it.
+
 ### The host commands
 
 `zerolang-eval run-leaf --code FILE` runs one leaf and prints one JSON object.
 `trace-leaf` takes the same arguments and adds `--max-steps N`, plus `--predict FILE` for a
 predicted trace. `--code` and `--stdin` accept a path, and the `-hex` forms take the bytes inline.
+`run-elf --elf FILE` runs one whole static program and prints the same report, with the
+whole-program fields below.
 
 - Both resolve the guest helper from the evaluator's own installation and fail closed when it is
   missing. Neither looks in the working directory.
@@ -386,17 +482,26 @@ predicted trace. `--code` and `--stdin` accept a path, and the `-hex` forms take
 | --- | --- |
 | `ok` | true only when `outcome` is `returned` or `exited` |
 | `outcome` | `returned`, `exited`, `trap`, `fault`, `seccomp`, `timeout`, `cpu-limit`, `step-limit`, or `setup` |
-| `result`, `resultDec` | `rax` on return, as a 64-bit hex string and as a signed decimal |
+| `result`, `resultDec` | `rax` on return, as a 64-bit hex string and as a signed decimal; `0` in a whole-program run |
 | `exit` | the guest's own status, or 128 plus the signal that ended it |
 | `stdout`, `stderr` | captured bytes, lowercase hex |
 | `stdoutTruncated`, `stderrTruncated` | true when a cap stopped the capture |
 | `signal`, `signalName` | the signal that ended the guest, or `null` |
-| `fault` | `signal`, `code`, `offset` (null outside the leaf), `rip`, `addr`, and `registers`, or `null` |
+| `fault` | `signal`, `code`, `offset` (null outside the leaf), `rip`, `addr`, `registers`, `stackDumpBase`, `stackDump`, or `null` |
+| `faultClass`, `faultRegion` | the class of the fault and the region its address fell in, or `null` |
+| `mode` | `leaf` or `elf` |
+| `entry` | the address the guest was entered at; `0x0` for the leaf ABI |
+| `argv` | the argument vector the guest was given; empty for a leaf |
+| `syscalls` | `declared`: the syscall names the run allowed |
+| `fixture` | `path`, `readOnly`, and `mounted` for a fixture directory, or `null`; `path` is the path the guest must use, and `mounted` is false when the ruleset is the boundary and `path` is the caller's own |
+| `regions` | the region table above |
+| `hwBreakpoints` | how many hardware breakpoint slots were armed; 0 when none were named |
 | `isolation` | `seccomp` and `namespaces`: what the guest actually received |
-| `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped |
-| `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap` |
+| `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped; in a whole-program run `code` is `0x0` and `regions` names the segments |
+| `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap`, `maxCodeBytes`, `maxInputBytes`, `stackBytes` |
 | `steps`, `trace` | one entry per executed instruction, with `offset`, `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8` to `r11`, and `rflags`; `0` and `[]` when the run was not traced |
 | `diff` | the first divergence from a prediction: `ok`, `steps`, `index`, `reason`, `offset`, `field`, `predicted`, `actual` |
+| `source` | the source JSON of §7 for the faulting or refused offset, or `null` |
 | `verified` | whether the verifier accepted these bytes in this call |
 | `wallUs` | wall clock in microseconds; 0 unless `--timings` is given |
 

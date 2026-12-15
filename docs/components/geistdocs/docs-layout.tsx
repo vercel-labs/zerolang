@@ -13,6 +13,7 @@ export const DocsLayout = ({ tree, children }: DocsLayoutProps) => (
     containerProps={{
       className: "mx-auto max-w-[1448px] bg-background-200",
     }}
+    sidebarMode="tree"
     tree={tree}
   >
     {children}

@@ -299,6 +299,42 @@ test("a recording from perf script -F ip,period gives the period first", () => {
   ]);
 });
 
+test("the example in the CLI reference produces the report it prints", () => {
+  const doc = readFileSync(join(ROOT, "docs", "content", "docs", "cli.mdx"), "utf8");
+  const start = doc.indexOf("## profile");
+  const section = doc.slice(start, doc.indexOf("## Errors", start));
+  const texts = section.match(/```text\n([\s\S]*?)```/g) ?? [];
+  const json = section.match(/```json\n([\s\S]*?)```/);
+  assert.equal(texts.length, 2, "the section shows the hex source and the recording");
+  assert.notEqual(json, null, "the section shows the report");
+
+  const paths = source(
+    (texts[0] as string).replace("```text\n", "").replace("```\n", "").replace("```", ""),
+    (texts[1] as string).replace("```text\n", "").replace("```\n", "").replace("```", ""),
+  );
+  const { status, report } = profile(["--file", paths.hex, "--perf-input", paths.perf, "--load-va", BASE]);
+  const documented = JSON.parse((json as RegExpMatchArray)[0].replace("```json\n", "").replace("```", "")) as ProfileReport;
+
+  assert.equal(status, 0);
+  assert.equal(report.file, paths.hex);
+  assert.equal(report.samples, documented.samples);
+  assert.equal(report.period, documented.period);
+  assert.equal(report.mappedSamples, documented.mappedSamples);
+  assert.equal(report.mappedPeriod, documented.mappedPeriod);
+  assert.equal(report.unmappedSamples, documented.unmappedSamples);
+  assert.equal(report.unmappedPeriod, documented.unmappedPeriod);
+  assert.deepEqual(report.unmappedIps, documented.unmappedIps);
+  const withoutFile = (line: HotLine) => ({ ...line, file: "" });
+  assert.equal(report.hotLines[0]?.file, paths.hex, "the report names the file it was given");
+  assert.deepEqual(
+    report.hotLines.slice(0, documented.hotLines.length).map(withoutFile),
+    documented.hotLines.map(withoutFile),
+  );
+  assert.deepEqual(report.hotRanges, documented.hotRanges);
+  assert.deepEqual(report.listing, documented.listing);
+  assert.deepEqual(report.limits, documented.limits);
+});
+
 test("the profiler reads the byte map and never a decoder", () => {
   for (const path of ["src/profile/perf-script.ts", "src/profile/sample-map.ts"]) {
     const text = readFileSync(join(ROOT, path), "utf8");

@@ -13,7 +13,7 @@ import {
   type CallTarget,
 } from "./calls.ts";
 import { buildCfg, type Violation } from "./cfg.ts";
-import { isInt, isPtr, MAX_TRACKED, regIndex, type FlowState, type RegVal } from "./domain.ts";
+import { isInt, isPtr, MAX_TRACKED, regIndex, type FlowState, type PtrVal, type RegVal } from "./domain.ts";
 import { certifyLoops } from "./loops.ts";
 import { solveFlow } from "./transfer.ts";
 import { normalizeReg, type LeafProfile } from "./isa-profile.ts";
@@ -43,6 +43,44 @@ function violation(code: string, insn: DecodedInsn | null, invariant: string, me
     violatedInvariant: invariant,
     message,
   };
+}
+
+/**
+ * The offset bounds a pointer's joint relations with counters prove. A relation says
+ * `off + v(counter) == L + sum`, so the offset is `L + sum - v(counter)`: it can only
+ * reach the length once the counter has run down to the width being read. Every
+ * relation is a true statement about the same offset, so the tightest of them wins.
+ */
+function walkBounds(
+  state: FlowState,
+  value: PtrVal,
+): { offLo: number; offHi: number; maxOffMinusLen: number | null } {
+  let offLo = value.offLo;
+  let offHi = value.offHi;
+  let maxOffMinusLen = value.maxOffMinusLen;
+  for (const walk of value.walks) {
+    const index = regIndex(walk.reg);
+    if (index < 0) {
+      continue;
+    }
+    const counter = state.regs[index] as RegVal;
+    if (!isInt(counter)) {
+      continue;
+    }
+    const lo = state.lenLo + walk.sum - counter.hi;
+    const hi = state.lenHi + walk.sum - counter.lo;
+    if (lo > offLo) {
+      offLo = lo;
+    }
+    if (hi < offHi) {
+      offHi = hi;
+    }
+    const rel = walk.sum - counter.lo;
+    if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+      maxOffMinusLen = rel;
+    }
+  }
+  return { offLo, offHi, maxOffMinusLen };
 }
 
 function checkAccess(
@@ -76,11 +114,11 @@ function checkAccess(
       return "the input buffer is read-only";
     }
 
-    let offLo = baseValue.offLo + access.disp;
-    let offHi = baseValue.offHi + access.disp;
+    const walked = walkBounds(state, baseValue);
+    let offLo = walked.offLo + access.disp;
+    let offHi = walked.offHi + access.disp;
     let offMaxMinusLen =
-      baseValue.maxOffMinusLen === null ? null : baseValue.maxOffMinusLen + access.disp;
-
+      walked.maxOffMinusLen === null ? null : walked.maxOffMinusLen + access.disp;
     if (access.index !== null) {
       const indexValue = state.regs[regIndex(access.index)] as RegVal;
       if (!isInt(indexValue)) {
@@ -92,13 +130,16 @@ function checkAccess(
       if (indexValue.hi * access.scale > MAX_TRACKED) {
         return "the index times its scale is too large to bound";
       }
-      offLo = baseValue.offLo + indexValue.lo * access.scale + access.disp;
-      offHi = baseValue.offHi + indexValue.hi * access.scale + access.disp;
+      offLo = walked.offLo + indexValue.lo * access.scale + access.disp;
+      offHi = walked.offHi + indexValue.hi * access.scale + access.disp;
       const simpleIndex =
-        baseValue.offLo === 0 && baseValue.offHi === 0 && access.scale === 1 && indexValue.maxMinusLen !== null;
+        walked.offLo === 0 && walked.offHi === 0 && access.scale === 1 && indexValue.maxMinusLen !== null;
       offMaxMinusLen = simpleIndex ? (indexValue.maxMinusLen as number) + access.disp : null;
     }
 
+    if (offLo > offHi) {
+      return "this read has no offset the analysis can reach, so it cannot be placed inside the buffer";
+    }
     if (offLo < 0) {
       return "this read starts before the input buffer";
     }

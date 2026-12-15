@@ -231,7 +231,7 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a loop that branches while the length is above the counter", hex: "31 d2 48 ff c2 48 39 d6 72 f8 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "an 8-bit counter compared at 8 bits", hex: "30 d2 fe c2 40 80 fe 08 72 f8 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a signed exit on an unbounded register", hex: "48 39 f0 7c 04 0f b6 07 c3 c3", code: "illegal-memory-access", offset: 5 },
-  { name: "a loop that advances the input length", hex: "31 d2 48 ff c2 48 ff c6 48 39 f2 72 f5 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a loop that advances the input length", hex: "31 d2 48 ff c2 48 ff c6 48 39 f2 72 f5 c3", code: "non-monotone-back-edge", offset: 5 },
   // Red-team round two. Each of the first nine was accepted at 8756a0ab.
   { name: "an unconditional loop guarded only once", hex: "48 85 f6 74 07 31 d2 48 ff c2 eb fb c3", code: "non-monotone-back-edge", offset: 7 },
   { name: "a scan bounded by a constant past the input length", hex: "48 85 f6 74 0f 31 d2 0f b6 04 17 48 ff c2 48 83 fa 64 72 f3 c3", code: "illegal-memory-access", offset: 7 },
@@ -298,6 +298,68 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
     hex: "48 85 f6 74 0c 0f b6 07 80 fc 00 75 05 0f b6 0c 07 c3 c3",
     code: "illegal-memory-access",
     offset: 13,
+  },
+  // A length guard bounds the counter only in the direction it is tested, and only for
+  // the bytes it covers. Each leaf below is the loop that verifies, moved one step: the
+  // opposite exit condition, one byte further into the input, or a guard against a
+  // constant instead of the length. Every one of them can read at the input length.
+  {
+    name: "a scan that continues while its counter is at least the length",
+    hex: "31 c0 31 c9 48 39 f1 72 09 0f b6 04 0f 48 ff c1 eb f2 c3",
+    code: "non-monotone-back-edge",
+    offset: 13,
+  },
+  {
+    name: "a scan that continues while its counter is at most the length",
+    hex: "31 c0 31 c9 48 39 f1 77 09 0f b6 04 0f 48 ff c1 eb f2 c3",
+    code: "illegal-memory-access",
+    offset: 9,
+  },
+  {
+    name: "a scan that reads one byte past its counter",
+    hex: "31 c0 31 c9 48 39 f1 73 0a 0f b6 44 0f 01 48 ff c1 eb f1 c3",
+    code: "illegal-memory-access",
+    offset: 9,
+  },
+  {
+    name: "a scan guarded by a constant instead of the length",
+    hex: "31 c0 31 c9 83 f9 10 73 09 0f b6 04 0f 48 ff c1 eb f2 c3",
+    code: "illegal-memory-access",
+    offset: 9,
+  },
+  {
+    name: "a scan that reads the byte at its counter, which can be the length",
+    hex: "31 c0 31 c9 48 ff c1 48 39 f1 77 0a 0f b6 44 0f 00 48 ff c1 eb f1 c3",
+    code: "illegal-memory-access",
+    offset: 12,
+  },
+  // A walking pointer is only as good as the counter it moves against. Each leaf below
+  // is one of the verified walks moved one step: the counter never moves, the decrement
+  // is skipped on one path to the back edge, the pointer moves twice per unit of the
+  // counter, or the read starts one byte past the counter.
+  {
+    name: "a walking pointer with no counter bound",
+    hex: "31 c0 48 85 f6 74 0b 0f b6 0f 48 01 c8 48 ff c7 eb f5 c3",
+    code: "non-monotone-back-edge",
+    offset: 7,
+  },
+  {
+    name: "a walking pointer whose counter is skipped on one path",
+    hex: "31 c0 48 85 f6 74 15 0f b6 0f 48 01 c8 48 ff c7 84 c9 74 03 48 ff ce 48 85 f6 75 eb c3",
+    code: "non-monotone-back-edge",
+    offset: 20,
+  },
+  {
+    name: "a pointer that moves twice as far as its counter counts down",
+    hex: "31 c0 48 85 f6 74 0f 0f b6 0f 48 01 c8 48 8d 7f 02 48 ff ce 75 f1 c3",
+    code: "illegal-memory-access",
+    offset: 7,
+  },
+  {
+    name: "a walking read that starts one byte past its counter",
+    hex: "31 c0 48 85 f6 74 0f 0f b6 4f 01 48 01 c8 48 ff c7 48 ff ce 75 f1 c3",
+    code: "illegal-memory-access",
+    offset: 7,
   },
 ];
 
@@ -406,6 +468,73 @@ test("a loop that exits when its counter reaches the length verifies", () => {
 test("a length-guarded loop that reads one byte per counter verifies", () => {
   const { status, report } = verify(LF_COUNTER);
   assert.equal(status, 0);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a leaf that walks the input pointer while counting down verifies", () => {
+  // A pointer that moves forward and a counter that moves back by the same step keep
+  // `offset + counter == length`, so the offset cannot reach the input length while the
+  // counter still covers the width being read. Each leaf below reads one element per
+  // pass, and the five of them cover a stride of one, four, and eight bytes, a step
+  // written as an immediate and as a lea, and a counter held in the length register, in
+  // rcx, and in rdx.
+  const walks: { name: string; hex: string }[] = [
+    {
+      // xor eax,eax; test rsi,rsi; jz done; L: movzx ecx,[rdi]; add rax,rcx;
+      // inc rdi; dec rsi; jnz L; done: ret
+      name: "stride one, counter in the length register",
+      hex: "31 c0 48 85 f6 74 0e 0f b6 0f 48 01 c8 48 ff c7 48 ff ce 75 f2 c3",
+    },
+    {
+      // xor eax,eax; L: cmp rsi,4; jb done; add eax,[rdi]; add rdi,4;
+      // sub rsi,4; jmp L; done: ret
+      name: "stride four, counter in the length register",
+      hex: "31 c0 48 83 fe 04 72 0c 03 07 48 83 c7 04 48 83 ee 04 eb ee c3",
+    },
+    {
+      // xor eax,eax; mov rdx,rsi; L: cmp rdx,8; jb done; add rax,[rdi];
+      // add rdi,8; sub rdx,8; jmp L; done: ret
+      name: "stride eight, counter in rdx",
+      hex: "31 c0 48 89 f2 48 83 fa 08 72 0d 48 03 07 48 83 c7 08 48 83 ea 08 eb ed c3",
+    },
+    {
+      // xor eax,eax; mov rdx,rsi; L: cmp rdx,4; jb done; movzx ecx,[rdi];
+      // add rax,rcx; lea rdi,[rdi+4]; lea rdx,[rdx-4]; jmp L; done: ret
+      name: "stride four through lea, counter in rdx",
+      hex: "31 c0 48 89 f2 48 83 fa 04 72 10 0f b6 0f 48 01 c8 48 8d 7f 04 48 8d 52 fc eb ea c3",
+    },
+    {
+      // xor eax,eax; mov rcx,rsi; test rcx,rcx; jz done; L: movzx r8d,[rdi];
+      // add rax,r8; inc rdi; dec rcx; jnz L; done: ret
+      name: "stride one, counter in rcx",
+      hex: "31 c0 48 89 f1 48 85 c9 74 0f 44 0f b6 07 4c 01 c0 48 ff c7 48 ff c9 75 f1 c3",
+    },
+  ];
+  for (const walk of walks) {
+    const { status, report } = verify(walk.hex);
+    assert.equal(status, 0, walk.name + ": " + report.message);
+    assert.equal(report.ok, true, walk.name);
+    assert.equal(report.facts?.loops, 1, walk.name);
+  }
+});
+
+test("a top-tested scan loop proves its bound from the length guard", () => {
+  // xor eax,eax; xor ecx,ecx; loop: cmp rcx,rsi; jae done; movzx eax,[rdi+rcx];
+  // inc rcx; jmp loop; done: ret
+  const { status, report } = verify("31 c0 31 c9 48 39 f1 73 09 0f b6 04 0f 48 ff c1 eb f2 c3");
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.ok, true);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a loop that reads the byte before its counter proves its bound from the length guard", () => {
+  // xor eax,eax; xor ecx,ecx; inc rcx; loop: cmp rcx,rsi; ja done;
+  // movzx eax,[rdi+rcx-1]; inc rcx; jmp loop; done: ret
+  const { status, report } = verify("31 c0 31 c9 48 ff c1 48 39 f1 77 0a 0f b6 44 0f ff 48 ff c1 eb f1 c3");
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.ok, true);
   assert.equal(report.facts?.loops, 1);
 });
 
