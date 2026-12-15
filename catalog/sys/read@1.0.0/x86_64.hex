@@ -1,0 +1,3 @@
+0000: 31 c0          ; xor eax, eax
+0002: 0f 05          ; syscall
+0004: c3             ; ret

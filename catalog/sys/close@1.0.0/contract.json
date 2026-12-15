@@ -1,0 +1,70 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "sys/close",
+  "version": "1.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-catalog-v1",
+  "verification_mode": "audited_syscall_primitive",
+  "code_sha256": "sha256:2fc665698dc94769ca8e7001790e643c9c3626014350e439e3e08a3b0e8fc575",
+  "code_bytes": 8,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "fd",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 2147483647
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "status",
+        "kind": "int",
+        "width": 64,
+        "signed": true,
+        "min": -4095,
+        "max": 0
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rcx",
+      "r11",
+      "flags"
+    ],
+    "preserves": [
+      "rdx",
+      "rbx",
+      "rsp",
+      "rbp",
+      "rsi",
+      "rdi",
+      "r8",
+      "r9",
+      "r10",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "syscall:write",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "os_blocking",
+    "max_iterations": null
+  }
+}

@@ -107,9 +107,14 @@ export function writeReg(state: FlowState, name: string, subReg: string | null, 
   setReg(state, name, topVal());
 }
 
+/** The storage an instruction names a register at; a null sub-register is the whole register. */
+function subKindOf(sub: string | null): string {
+  return sub === null ? "full64" : sub;
+}
+
 function operandOf(insn: DecodedInsn, reg: string | null, sub: string | null, imm: number | null): CmpOperand | null {
   if (reg !== null) {
-    return { kind: "reg", reg: normalizeReg(reg), sub: sub === null ? "full64" : sub };
+    return { kind: "reg", reg: normalizeReg(reg), sub: subKindOf(sub) };
   }
   if (imm !== null) {
     return { kind: "imm", val: imm, signedVal: imm };
@@ -133,13 +138,13 @@ function flagFactFor(insn: DecodedInsn): FlagFact | null {
     if (insn.dstSubReg === "high8") {
       return null;
     }
-    return { kind: "testSelf", width: insn.opWidth, reg: normalizeReg(insn.dstReg) };
+    return { kind: "testSelf", width: insn.opWidth, sub: subKindOf(insn.dstSubReg), reg: normalizeReg(insn.dstReg) };
   }
   if (insn.flagEffect === "zero_only" && insn.dstReg !== null && insn.memAccess.length === 0) {
     if (insn.dstSubReg === "high8") {
       return null;
     }
-    return { kind: "zeroFlag", width: insn.opWidth, reg: normalizeReg(insn.dstReg) };
+    return { kind: "zeroFlag", width: insn.opWidth, sub: subKindOf(insn.dstSubReg), reg: normalizeReg(insn.dstReg) };
   }
   return null;
 }

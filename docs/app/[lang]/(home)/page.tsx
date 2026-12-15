@@ -1,20 +1,16 @@
-import {
-  CommandPromptContent,
-  CommandPromptCopy,
-  CommandPromptPrefix,
-  CommandPromptRoot,
-  CommandPromptSurface,
-  CommandPromptViewport,
-} from "@vercel/geistdocs/components/command-prompt";
-import { CodeBlock } from "@vercel/geistdocs/components/code-block";
+import { GeistSerif } from "geist/font/serif";
 import type { Metadata } from "next";
+import Link from "next/link";
+import type { ReactNode } from "react";
 import { config } from "@/lib/geistdocs/config";
 import { getLocalizedPath } from "@/lib/geistdocs/public-path";
-import { Hero } from "./components/hero";
+import { versionedOgImage } from "@/lib/og-version";
+import { Hex } from "./components/hex";
+import { Window } from "./components/window";
 
 const title = "zerolang";
 const description =
-  "zerolang is a development system for programs written directly as hex machine code. An author, usually a model, writes the bytes. The artifact contract defines a verifier that checks the whole image and runs it in an isolated guest before a change is accepted. There is no source language, no compiler, no assembler, and no linker.";
+  "zerolang is a development system for programs that are x86-64 machine code, written directly as hex bytes. An agent writes the bytes that run, with no source language, compiler, assembler, or linker, and a verifier checks every edit. It is a research project from Vercel Labs.";
 
 export const generateMetadata = async ({
   params,
@@ -32,274 +28,372 @@ export const generateMetadata = async ({
       description,
       type: "website",
       ...(config.siteUrl ? { url: getLocalizedPath(lang, "/") } : {}),
+      images: [
+        {
+          url: versionedOgImage("/og", title),
+          width: 1200,
+          height: 630,
+          alt: title,
+        },
+      ],
     },
   };
 };
 
-const facts = [
-  { label: "Release", value: "0.10.0" },
-  { label: "Install", value: "from source" },
-  { label: "Target", value: "linux-x86_64" },
-  { label: "Image", value: "static PIE ELF64" },
-  { label: "Leaf ABI", value: "zerolang-leaf-v1" },
-  { label: "Contract", value: "v1" },
-];
+const label = "text-[11px] uppercase tracking-[0.2em] text-gray-900";
+// Headings and figures are set in Geist Serif. Everything else is Geist Sans and Geist Mono.
+const serif = "font-(family-name:--font-geist-serif) font-normal";
+const h2 = `text-balance text-[40px] leading-none tracking-[-0.035em] sm:text-[56px] ${serif}`;
+const statement =
+  "text-balance text-2xl leading-8 font-[450] tracking-[-0.04em] text-gray-900";
+const pill =
+  "flex h-10 items-center rounded-full border border-gray-alpha-400 px-5 text-base font-medium transition-colors hover:bg-gray-alpha-200";
+// A soft light behind each window, as if it were lit from above.
+const lit =
+  "bg-[radial-gradient(45%_50%_at_50%_50%,var(--color-gray-alpha-200),transparent)]";
 
-const projectLayout = `project/
-  app                the program: one static ELF64 executable
-  intent.md          behavior, non-goals, resource limits, ambiguity rulings
-  tests/public.json  literal input and output bytes for the author to see
-  receipt.json       the verifier's authenticated record of the accepted image
-  revisions/         immutable prior images, published through one pointer`;
+const repository = "https://github.com/vercel-labs/zerolang";
 
-const leafAbi = `rdi = const uint8_t *buf    input bytes, read-only, 0 <= rsi <= 4096
-rsi = uint64_t     len
-rax = int64_t      result, printed in decimal by the envelope`;
+// The 25-byte leaf the docs use throughout. The verifier accepts it (test/docs-examples.test.ts).
+const leafSum = [
+  ["0000", "31 c0", "xor eax, eax"],
+  ["0002", "48 85 f6", "test rsi, rsi"],
+  ["0005", "74 11", "jz 0018"],
+  ["0007", "31 d2", "xor edx, edx"],
+  ["0009", "0f b6 0c 17", "movzx ecx, byte [rdi+rdx]"],
+  ["000d", "48 01 c8", "add rax, rcx"],
+  ["0010", "48 ff c2", "inc rdx"],
+  ["0013", "48 39 f2", "cmp rdx, rsi"],
+  ["0016", "72 f1", "jb 0009"],
+  ["0018", "c3", "ret"],
+] as const;
 
-const leafSum = `0000: 31 c0          ; xor eax, eax
-0002: 31 c9          ; xor ecx, ecx
-0004: 48 39 f1       ; cmp rcx, rsi
-0007: 73 0b          ; jae 0014 (done)
-0009: 0f b6 14 0f    ; movzx edx, byte [rdi+rcx]
-000d: 01 d0          ; add eax, edx
-000f: 48 ff c1       ; inc rcx
-0012: eb f0          ; jmp 0004 (loop)
-0014: c3             ; ret`;
+// What `zerolang-eval verify-leaf` reported for that leaf, field by field.
+const verdict = [
+  ["code", "verified"],
+  ["bytes", "25"],
+  ["instructions", "10"],
+  ["loops", "1"],
+  ["branches", "2"],
+  ["second decoder", "builtin-x64, 10 of 10 agree"],
+] as const;
 
-const receipt = `{
-  "app_digest":      "sha256:9f2c...",
-  "intent_digest":   "sha256:41b7...",
-  "tests_digest":    "sha256:7d50...",
-  "parent_digest":   null,
-  "verifier":        "zerolang 0.10.0, policy v1",
-  "target":          "linux-x86_64",
-  "abi":             "zerolang-leaf-v1",
-  "envelope_digest": "sha256:c07f...",
-  "results":         { "public": "6/6", "hidden": "pass" },
-  "ranges": [
-    {
-      "range_id":  "leaf_sum",
-      "file_offset": 4096,
-      "image_relative_va": 4096,
-      "capacity":  128,
-      "used_length": 21,
-      "digest":    "sha256:3ae1...",
-      "allowed_edges": [0]
-    }
-  ]
-}`;
+// Why the program is hex rather than assembly or a compiled language.
+const removed = [
+  [
+    "No translator to trust",
+    "An assembler still chooses encodings, jump widths, and padding, and a linker places the result. With hex, the bytes the agent writes are the bytes that are verified and run.",
+  ],
+  [
+    "Edits happen in place",
+    "An edit replaces bytes of equal length at a declared offset. Nothing else in the program moves, so there is no relocation and no relinking.",
+  ],
+  [
+    "No build step",
+    "An edit is verified in about 5 ms and is then ready to run. There is no compile or link step.",
+  ],
+  [
+    "No dependencies",
+    "A program is one statically linked position-independent executable with no dynamic linking. Running it needs no runtime, libc, or package manager.",
+  ],
+] as const;
 
-const nextPages = [
+const intent = `# leaf_sum
+
+App prints, in decimal on one line, the sum
+of the bytes read from stdin.
+
+## Behavior
+
+- Read up to 4096 bytes from stdin.
+- Treat each byte as an unsigned value
+  from 0 to 255.
+- Print the total in decimal, then a newline.
+
+## Rulings
+
+- Empty input prints 0, not an error.`;
+
+// Three leaves the verifier refused, and what it said. Each was run as shown.
+const refused = [
   {
-    href: "/docs/install",
-    title: "Build from source",
-    description: "Clone the repository, build the evaluator with pnpm, and check the version.",
+    hex: "31 c0 48 ff c0 eb fb",
+    code: "non-monotone-back-edge",
+    message:
+      "the counter has no bounded value at its update, so a wrap cannot be ruled out",
   },
   {
-    href: "/docs/getting-started",
-    title: "Get started",
-    description: "Create a project, read a range, and make a first verified edit.",
+    hex: "0f 05 c3",
+    code: "opcode-not-allowed",
+    message: "syscall: raw system calls are not part of the leaf ABI",
   },
   {
-    href: "/docs/program-format",
-    title: "Program format",
-    description: "The project directory, the envelope, the leaf ABI, and the receipt.",
+    hex: "0f b6 04 37 c3",
+    code: "illegal-memory-access",
+    message: "this read can pass the maximum input size",
   },
-  {
-    href: "/docs/examples",
-    title: "Examples",
-    description: "Two complete leaves with their hex, tests, and observed output.",
-  },
-];
+] as const;
 
+const runsToday = [
+  [
+    "verify-leaf",
+    "Checks one leaf: decoding, the instruction allowlist, loop bounds, memory access, and a second decoder's agreement.",
+  ],
+  [
+    "run-leaf",
+    "Runs a verified leaf in an isolated guest under seccomp, with time and memory limits set from outside.",
+  ],
+  [
+    "trace-leaf",
+    "The same run with every instruction's registers, and the first step where a prediction and the machine disagree.",
+  ],
+] as const;
+
+const notYet = [
+  [
+    "observe and edit",
+    "The contract defines them as the only read and write paths for a whole program. The command line doesn't have them yet.",
+  ],
+  [
+    "The catalog",
+    "Audited routines a program can call. The format is defined, and the tree has no bundles.",
+  ],
+  [
+    "A release",
+    "There is nothing to install. The evaluator builds from source, for Linux on x86-64 only.",
+  ],
+] as const;
+
+/** A section's heading, with what it claims and where to read more beside it. */
+const Head = ({
+  title,
+  lead,
+  children,
+  href,
+  link,
+}: {
+  title: string;
+  lead: string;
+  children: ReactNode;
+  href: string;
+  link: string;
+}) => (
+  <div className="grid items-start gap-x-16 gap-y-8 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+    <h2 className={h2}>{title}</h2>
+    <div className="max-w-[460px] xl:pt-2">
+      <p className={statement}>
+        <span className="text-gray-1000">{lead}</span> {children}
+      </p>
+      <Link
+        className="mt-5 inline-block font-medium text-sm underline-offset-4 hover:underline"
+        href={href}
+        prefetch={true}
+      >
+        {link}
+      </Link>
+    </div>
+  </div>
+);
+
+/** One bar of the speed chart, to scale, with its value beside it. */
 const HomePage = async ({ params }: PageProps<"/[lang]">) => {
   const { lang } = await params;
   const path = (href: string) => getLocalizedPath(lang, href);
 
   return (
-    <div className="mx-auto w-full max-w-[1448px] px-4 sm:px-6">
-      <Hero badge="Version 0.10.0" description={description} title={title}>
-        <CommandPromptRoot defaultValue="clone">
-          <CommandPromptSurface>
-            <CommandPromptPrefix>$</CommandPromptPrefix>
-            <CommandPromptViewport>
-              <CommandPromptContent
-                copyValue="git clone https://github.com/vercel-labs/zerolang"
-                value="clone"
-              >
-                git clone https://github.com/vercel-labs/zerolang
-              </CommandPromptContent>
-            </CommandPromptViewport>
-            <CommandPromptCopy />
-          </CommandPromptSurface>
-        </CommandPromptRoot>
-      </Hero>
-
-      <section className="mx-auto mt-4 max-w-5xl">
-        <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-gray-400 sm:grid-cols-3 lg:grid-cols-6">
-          {facts.map((fact) => (
-            <div className="bg-background-100 px-4 py-3" key={fact.label}>
-              <dt className="text-gray-700 text-xs uppercase tracking-wide">
-                {fact.label}
-              </dt>
-              <dd className="mt-1 font-mono text-gray-1000 text-sm">
-                {fact.value}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </section>
-
-      <section className="mx-auto mt-20 max-w-3xl">
-        <h2 className="font-[450]! text-3xl tracking-tight">The premise</h2>
-        <p className="mt-4 text-gray-900 leading-relaxed">
-          zerolang assumes that an agent reads and writes all of a program&apos;s
-          code. Nothing in a program is a hand-written body that sits next to
-          generated code: the whole program is the agent&apos;s artifact. Inlining,
-          specialization, and layout are therefore edits to the whole program, and
-          the verifier checks them like any other edit.
-        </p>
-      </section>
-
-      <section className="mx-auto mt-20 max-w-3xl">
-        <h2 className="font-[450]! text-3xl tracking-tight">
-          What a program is
-        </h2>
-        <p className="mt-4 text-gray-900 leading-relaxed">
-          A program is one executable file named <code>app</code>, plus a project
-          directory that records the intent, the public test cases, and the
-          verifier&apos;s record of what it accepted. The executable is the
-          program. Nothing is translated before it runs.
-        </p>
-        <CodeBlock title="Project layout on disk">
-          <pre>
-            <code>{projectLayout}</code>
-          </pre>
-        </CodeBlock>
-        <p className="text-gray-900 leading-relaxed">
-          Code is written into named byte ranges inside a pinned executable
-          envelope. Each range has a fixed entry address and a fixed capacity, so
-          an edit replaces bytes in place and moves nothing else in the program.
-          A v1 leaf is at most 128 bytes of scalar or single-bounded-loop logic,
-          and receives its input through two registers:
-        </p>
-        <CodeBlock title="Leaf ABI">
-          <pre>
-            <code>{leafAbi}</code>
-          </pre>
-        </CodeBlock>
-      </section>
-
-      <section className="mx-auto mt-20 max-w-3xl">
-        <h2 className="font-[450]! text-3xl tracking-tight">
-          A leaf that sums the bytes on stdin
-        </h2>
-        <p className="mt-4 text-gray-900 leading-relaxed">
-          This range is 21 bytes. It adds each input byte into a 64-bit
-          accumulator and returns the total, which the envelope prints in decimal.
-          The comments are a read-only lens: the verifier parses only the hex bytes
-          and discards everything after <code>;</code>.
-        </p>
-        <CodeBlock title="leaf_sum, 21 bytes in a 128-byte range">
-          <pre>
-            <code>{leafSum}</code>
-          </pre>
-        </CodeBlock>
-        <p className="text-gray-900 leading-relaxed">
-          The loop has one checked bound (<code>{"rcx < len"}</code>) and
-          monotone progress on the back edge (<code>inc rcx</code>), which is the
-          only loop shape v1 accepts. The range contains no <code>syscall</code>,
-          no indirect branch, and no instruction outside the scalar allowlist.
-        </p>
-        <p className="text-gray-900 leading-relaxed">
-          A static pass is not enough. The contract also requires the image to run
-          in a disposable guest against the public cases and the evaluator&apos;s
-          hidden vectors. An accepted image becomes an immutable revision with a
-          fresh <code>receipt.json</code>:
-        </p>
-        <CodeBlock title="receipt.json (excerpt, digests abbreviated)">
-          <pre>
-            <code>{receipt}</code>
-          </pre>
-        </CodeBlock>
-      </section>
-
-      <section className="mx-auto mt-20 max-w-3xl">
-        <h2 className="font-[450]! text-3xl tracking-tight">Two operations</h2>
-        <p className="mt-4 text-gray-900 leading-relaxed">
-          The contract defines the two operations a client uses, each with a{" "}
-          <code>--json</code> payload. <code>observe</code> is read-only.{" "}
-          <code>edit</code> is the only write path, and it takes exactly one shape.
-        </p>
-        <div className="mt-6 overflow-x-auto rounded-lg border">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-background-100">
-              <tr>
-                <th className="px-4 py-3 font-medium">Operation</th>
-                <th className="px-4 py-3 font-medium">Input</th>
-                <th className="px-4 py-3 font-medium">Effect</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="border-t">
-                <td className="px-4 py-3 align-top font-mono">observe</td>
-                <td className="px-4 py-3 align-top">range id, byte budget</td>
-                <td className="px-4 py-3 align-top">
-                  Range bytes, digest, capacity, decoded instruction boundaries,
-                  register facts, allowed branch targets, and the current receipt.
-                </td>
-              </tr>
-              <tr className="border-t">
-                <td className="px-4 py-3 align-top font-mono">edit</td>
-                <td className="px-4 py-3 align-top">
-                  <code>base_digest</code>, <code>range_id</code>,{" "}
-                  <code>offset</code>, <code>expected_hex</code>,{" "}
-                  <code>new_hex</code>
-                </td>
-                <td className="px-4 py-3 align-top">
-                  One equal-length byte replacement, verified in full, then
-                  published as a new revision or refused without side effects.
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p className="mt-4 text-gray-900 leading-relaxed">
-          The contract binds an edit to a base digest that must match the current
-          revision, requires the expected old bytes, and forbids growth past the
-          range capacity. Every byte outside the declared span
-          must stay identical. A stale base fails and changes nothing. Branch
-          displacements are supplied by the author; the verifier never relaxes a
-          branch, relocates code, or rewrites an edge.
-        </p>
-      </section>
-
-      <section className="mx-auto mt-20 max-w-3xl">
-        <h2 className="font-[450]! text-3xl tracking-tight">
-          What this tree contains
-        </h2>
-        <p className="mt-4 text-gray-900 leading-relaxed">
-          The v1 artifact contract and the evaluator. The evaluator reports its
-          version and usage, and it builds identically under Node and with{" "}
-          <code>scriptc --strict</code>. The decoders, the leaf verifier, the
-          isolated host runner, and the benchmark harness are not in this tree.
-        </p>
-        <ul className="mt-8 grid gap-4 sm:grid-cols-2">
-          {nextPages.map((page) => (
-            <li
-              className="rounded-lg border bg-background-100 p-5"
-              key={page.href}
+    <div
+      className={`mx-auto mt-(--fd-nav-height) w-full max-w-[1440px] px-6 ${GeistSerif.variable}`}
+    >
+      <section className={`pt-20 pb-24 sm:pt-32 ${lit}`}>
+        <div className="mx-auto flex max-w-[920px] flex-col items-center text-center">
+          <h1
+            className={`text-balance text-[32px]! leading-none! tracking-[-0.035em]! sm:text-[64px]! ${serif}`}
+          >
+            Programs written directly in machine code
+          </h1>
+          <p className="mt-6 max-w-[720px] text-pretty text-gray-900 text-xl leading-8">
+            A development system for agents writing x86-64 machine code as hex
+            bytes, with every edit verified.
+          </p>
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            <Link
+              className={`${pill} border-transparent! bg-gray-1000 text-background-100 hover:bg-gray-900!`}
+              href={path("/docs")}
+              prefetch={true}
             >
-              <a
-                className="font-medium underline-offset-4 hover:underline"
-                href={path(page.href)}
-              >
-                {page.title}
-              </a>
-              <p className="mt-2 text-gray-900 text-sm">{page.description}</p>
+              Read the docs
+            </Link>
+            <a className={pill} href={repository}>
+              View the source
+            </a>
+          </div>
+        </div>
+        <div className="mx-auto mt-16 grid max-w-[1120px] items-stretch gap-5 sm:mt-20 lg:grid-cols-2">
+          <Window note="Read by people" title="intent.md">
+            <pre className="overflow-x-auto p-5 font-mono text-[13px] text-gray-1000 leading-6">
+              {intent}
+            </pre>
+          </Window>
+          <Window note="Read and written by agents" title="app">
+            <Hex className="p-5 leading-6!" lines={leafSum} />
+          </Window>
+        </div>
+        <p className="mx-auto mt-3 max-w-[1120px] text-gray-900 text-sm">
+          A whole program: its intent, and the 25 bytes that sum the bytes of
+          their input. The verifier reads only the hex. The offsets and
+          comments are for the author.
+        </p>
+      </section>
+
+      <section className="py-24 sm:py-32">
+        <Head
+          href={path("/docs/program-format#app")}
+          lead="Source code exists so that people can read programs."
+          link="Read the program format"
+          title="Why write machine code directly"
+        >
+          zerolang assumes an agent reads and writes all of a program&apos;s
+          code, so nothing sits between the agent and the bytes, and people
+          read the intent.
+        </Head>
+        <ul className="mt-12 grid gap-5 sm:mt-16 md:grid-cols-2 xl:grid-cols-4">
+          {removed.map(([name, about]) => (
+            <li
+              className="rounded-xl border border-gray-alpha-400 bg-background-100 p-5"
+              key={name}
+            >
+              <h3 className="font-[450] text-xl tracking-[-0.03em]">{name}</h3>
+              <p className="mt-2 text-pretty text-base text-gray-900 leading-6">
+                {about}
+              </p>
             </li>
           ))}
         </ul>
+        <p className="mt-5 max-w-[760px] text-pretty text-gray-900 text-sm">
+          Two problems stand between this and practical use, and the project
+          works on both: nobody reviews machine code line by line, so a
+          verifier has to, and programs larger than one 128-byte leaf
+          don&apos;t run yet.
+        </p>
+      </section>
+
+      <section className={`py-24 sm:py-32 ${lit}`}>
+        <Head
+          href={path("/docs/program-format#what-verification-checks")}
+          lead="The verifier refuses what it can't prove."
+          link="Read what the verifier checks"
+          title="Every edit is verified before it is accepted"
+        >
+          It checks each instruction against an allowlist, bounds the loop and
+          the memory reads, and requires a second decoder to agree.
+        </Head>
+        <div className="mt-12 grid items-stretch gap-5 sm:mt-16 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <Window note="exit 0" title="Accepted">
+            <dl className="divide-y divide-gray-alpha-400 px-5">
+              {verdict.map(([field, value]) => (
+                <div
+                  className="flex items-baseline justify-between gap-6 py-3 text-sm"
+                  key={field}
+                >
+                  <dt className="text-gray-900">{field}</dt>
+                  <dd className="text-right font-mono text-[13px] text-gray-1000">
+                    {value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </Window>
+          <Window note="exit 1" title="Refused">
+            <div className="space-y-5 overflow-x-auto p-5 font-mono text-[13px] leading-6">
+              {refused.map((leaf) => (
+                <div key={leaf.code}>
+                  <p className="whitespace-nowrap text-gray-1000">
+                    <span className="text-gray-900">$ </span>
+                    zerolang-eval verify-leaf --hex &quot;{leaf.hex}&quot;
+                  </p>
+                  <p className="whitespace-nowrap text-red-900">{leaf.code}</p>
+                  <p className="whitespace-nowrap text-gray-900">
+                    {leaf.message}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </Window>
+        </div>
+        <p className="mt-3 text-gray-900 text-sm">
+          The verifier&apos;s report for the 25-byte leaf, and three leaves it
+          refused, with the code and message it printed for each.
+        </p>
+      </section>
+
+      <section className="py-24 sm:py-32">
+        <Head
+          href={path("/docs/program-format")}
+          link="Read the program format"
+          title="Speed"
+          lead="Software as fast as it can be."
+        >
+          Speed is a goal. This site makes no claim about how fast a program
+          runs or how long an edit takes; a claim needs a run whose harness and
+          logs are in the repository.
+        </Head>
+      </section>
+
+      <section className={`py-24 sm:py-32 ${lit}`}>
+        <Head
+          href={path("/docs/cli")}
+          lead="Three commands, each for one leaf."
+          link="Read the CLI reference"
+          title="What runs today"
+        >
+          Whole programs, observe, and edit are defined in the artifact
+          contract and aren&apos;t implemented.
+        </Head>
+        <ul className="mt-12 grid gap-5 sm:mt-16 md:grid-cols-2 xl:grid-cols-3">
+          {runsToday.map(([name, about]) => (
+            <li
+              className="rounded-xl border border-gray-alpha-400 bg-background-100 p-5"
+              key={name}
+            >
+              <h3 className="font-mono text-sm">{name}</h3>
+              <p className="mt-2 text-pretty text-gray-900 text-sm leading-6">
+                {about}
+              </p>
+            </li>
+          ))}
+          {notYet.map(([name, about]) => (
+            <li
+              className="rounded-xl border border-gray-alpha-400 border-dashed p-5"
+              key={name}
+            >
+              <h3 className="flex items-center gap-2 font-medium text-sm">
+                {name}
+                <span className="rounded-full border border-gray-alpha-400 px-2 py-0.5 font-normal text-gray-900 text-xs">
+                  Not implemented
+                </span>
+              </h3>
+              <p className="mt-2 text-pretty text-gray-900 text-sm leading-6">
+                {about}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="flex flex-col items-center py-24 text-center sm:py-40">
+        <h2 className={h2}>Run the verifier yourself</h2>
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+          <Link
+            className={pill}
+            href={path("/docs/getting-started")}
+            prefetch={true}
+          >
+            Get started
+          </Link>
+          <a className={pill} href={repository}>
+            View the source
+          </a>
+        </div>
       </section>
     </div>
   );

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sys/munmap",
+  "version": "1.0.0",
+  "files": {
+    "contract.json": "sha256:45dbe30cde4e55da9cb8c4ff360b284ad22e9455d984a03825b208920429ff57",
+    "convention.md": "sha256:3030b6eb4aeac3b6232627fc17f4f2eace1ed3d7104fad51106558e3a0846194",
+    "intent.md": "sha256:d6871dd5d4a4dc828f83fccc2ccd7de1ab1fdc184646ce85557929b837c77a54",
+    "proof-card.md": "sha256:5d8ea6b609cae176fe55356f7de5e0d4a042fbea01324378efbebbe936ccfd70",
+    "tests/public.json": "sha256:41e323965767e6576a4653b08d731fb310833bb2f33af944e57f24f40e95f85a",
+    "x86_64.bin": "sha256:f6aa8ca2d8fefd2a569b77e8c6c7c612bcf736bb42c9714c3871f4f09d16a952",
+    "x86_64.hex": "sha256:2b954613f2b51cd5d7b4df66dacb7e84423435556571560d1bccca4a6f5c5cfe"
+  },
+  "bundle_digest": "sha256:755854460a9a2fe6fba27b41dd90a5360524e53b2324ee849c3ada79f656d19c"
+}

@@ -1,0 +1,38 @@
+{
+  "cases": [
+    {
+      "name": "write_all_zero_bytes",
+      "op": "write_all_pipe",
+      "size": 0,
+      "chunk_read": 0,
+      "expect_ret": 0
+    },
+    {
+      "name": "write_all_small",
+      "op": "write_all_pipe",
+      "size": 13,
+      "chunk_read": 13,
+      "expect_ret": 13
+    },
+    {
+      "name": "write_all_short_writes_pipe",
+      "op": "write_all_pipe",
+      "size": 200000,
+      "chunk_read": 4096,
+      "expect_ret": 200000
+    },
+    {
+      "name": "write_all_eintr_retry",
+      "op": "write_all_eintr",
+      "size": 131072,
+      "expect_ret": 131072
+    },
+    {
+      "name": "write_all_bad_fd_ebadf",
+      "op": "write_all_bad_fd",
+      "fd": 9999,
+      "size": 4,
+      "expect_ret": -9
+    }
+  ]
+}

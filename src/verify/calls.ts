@@ -74,6 +74,16 @@ type SpanBounds = {
   maxMinusLen: number | null;
 };
 
+/**
+ * The alignment, in bytes, that the input buffer's base address is proven to have.
+ *
+ * The host maps the buffer at the end of a read-only run (`native/guest-exec.c`), so its
+ * base address sits at an arbitrary byte residue within a page. Nothing in the model
+ * proves more than byte alignment, and a buffer-relative offset that is a multiple of
+ * `align` says nothing about the address itself.
+ */
+const INPUT_BASE_ALIGN = 1;
+
 function bad(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
   return {
     ok: false,
@@ -490,14 +500,21 @@ export function applyCallContract(
       ),
     };
   }
-  if (contract.abi.stack_align === 16 && callerStackBytes % 16 !== 0) {
+  // The caller was entered by a `call` (the host stub aligns stack_top to 16 and enters
+  // with `callq`), so the 8-byte return address is at [rsp] and the call site is 8 bytes
+  // further down than the saved registers alone: a 16-byte pre-call boundary needs an
+  // odd number of pushes.
+  const preCallResidue = (callerStackBytes + 8) % 16;
+  if (contract.abi.stack_align === 16 && preCallResidue !== 0) {
     return {
       ok: false,
       violation: bad(
         "stack-imbalance",
         insn,
         "stack alignment",
-        `call to ${contract.id}@${contract.version} requires 16-byte stack alignment before call (current frame is ${String(callerStackBytes)} bytes)`,
+        `call to ${contract.id}@${contract.version} requires 16-byte stack alignment at the call; ` +
+          `the return address and ${String(callerStackBytes)} bytes of saved registers leave rsp ` +
+          `${String(preCallResidue)} bytes past a 16-byte boundary`,
       ),
     };
   }
@@ -580,14 +597,19 @@ export function applyCallContract(
         ),
       };
     }
-    if (param.align > 1 && (val.offLo !== val.offHi || val.offLo % param.align !== 0)) {
+    if (
+      param.align > 1 &&
+      (param.align > INPUT_BASE_ALIGN || val.offLo !== val.offHi || val.offLo % param.align !== 0)
+    ) {
       return {
         ok: false,
         violation: bad(
           "contract-precondition-failed",
           insn,
           "call precondition",
-          `call to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) is not proven ${String(param.align)}-byte aligned`,
+          `call to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) ` +
+            `is not proven ${String(param.align)}-byte aligned: the input buffer's base address ` +
+            `has no proven alignment`,
         ),
       };
     }

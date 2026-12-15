@@ -45,7 +45,7 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck
 
-      - name: Build zerolang-eval with scriptc --strict
+      - name: Build zero with scriptc --strict
         run: pnpm run build
 
       - name: Test under Node
@@ -56,3 +56,42 @@ jobs:
 
       - name: Node vs scriptc --strict parity
         run: pnpm run test:parity
+
+  crosscheck:
+    name: Verify (third decoder cross-check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang, lld and the Zydis decoder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld libzydis-dev
+          clang --version
+          ld.lld --version
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore scriptc helper permissions
+        run: node scripts/fix-scriptc-modes.mjs
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Cross-check the decoder against Zydis
+        run: pnpm run test:crosscheck
+
+      - name: Cross-check every leaf in the tree
+        run: pnpm run crosscheck:corpus
+
+      - name: Fuzz the decoder against Zydis
+        run: pnpm run crosscheck:fuzz

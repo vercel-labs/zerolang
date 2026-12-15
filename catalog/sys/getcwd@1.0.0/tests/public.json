@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "name": "getcwd_valid_buffer",
+      "op": "getcwd_ok",
+      "size": 4096
+    },
+    {
+      "name": "getcwd_too_small_erange",
+      "op": "getcwd_small",
+      "size": 1,
+      "expect_ret": -34
+    },
+    {
+      "name": "getcwd_zero_size_einval_or_erange",
+      "op": "getcwd_zero",
+      "size": 0
+    }
+  ]
+}
