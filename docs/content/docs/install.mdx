@@ -1,15 +1,36 @@
 ---
-title: Build from source
-description: Build zero from source with pnpm and scriptc, and put it on PATH
-summary: Build from source; there is no packaged release to install yet.
+title: Install
+description: Install a released zero binary, or build it from source with pnpm and scriptc
+summary: The install script downloads a release binary; a change to the tree builds from source.
 related:
   - /docs/cli
   - /docs/getting-started
 ---
 
-zero builds from source. There is no packaged release to install, so the build is the install path.
+## Install a release
 
-## Requirements
+```sh
+curl -fsSL https://zerolang.ai/install.sh | sh
+```
+
+The script detects the platform, downloads the matching `zero-*` binary and the release's
+`CHECKSUMS.txt` from the latest GitHub release, verifies the SHA-256 digest, and installs the command
+as `zero` in `$HOME/.zerolang/bin`. On Linux it also installs the static `guest-exec` helper beside
+it, which the commands that run a leaf need.
+
+- `ZEROLANG_VERSION=0.10.0` installs that release instead of the latest one.
+- `ZEROLANG_PREFIX=/some/dir` installs under that directory instead of `$HOME/.zerolang`.
+- `ZEROLANG_REF=main` builds from source at that git ref instead of downloading a release.
+- On Windows, download `zero-win32-x64.exe` from the [releases page](https://github.com/vercel-labs/zerolang/releases).
+
+Each release carries the platforms scriptc builds for: Linux `x64` and `arm64` with glibc or musl,
+macOS `arm64` and `x64`, and Windows `x64`. `CHECKSUMS.txt` lists the SHA-256 digest of every file.
+
+## Build from source
+
+The evaluator builds from source as well, which is what a change to the tree needs.
+
+### Requirements
 
 | Requirement   | Version                                                                    |
 | ------------- | -------------------------------------------------------------------------- |
@@ -18,7 +39,7 @@ zero builds from source. There is no packaged release to install, so the build i
 | clang and lld | Required by the `scriptc` build; on Debian and Ubuntu install `clang lld`   |
 | Target        | Linux `x86_64` for the images the contract defines                          |
 
-## Build
+### Build
 
 ```sh
 git clone https://github.com/vercel-labs/zerolang
@@ -42,7 +63,7 @@ zero --version
 there. Copy `dist/guest-exec` beside the binary, because `test` and the leaf commands run code
 through it.
 
-## Check the build
+### Check the build
 
 ```sh
 $ ./dist/zero --version --json
@@ -52,7 +73,7 @@ $ ./dist/zero --version --json
 Without `--json` the command prints one line: `zero 0.10.0 (linux-x86_64)`. The exit status
 is 0. See the [CLI reference](/docs/cli) for the full surface of this tree.
 
-## Test the build
+### Test the build
 
 The suite covers the evaluator's command surface. It runs against the Node build and against the
 binary, and the parity check fails when the two disagree.

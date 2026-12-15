@@ -1,8 +1,21 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /** Repository root, so tests behave the same however they are invoked. */
 export const ROOT: string = new URL("..", import.meta.url).pathname;
+
+/**
+ * The evaluator's receipt key never lives in a project, so a suite keeps its own in a
+ * temp file instead of the user's home. A test that needs its own key sets this first.
+ */
+if (process.env.ZEROLANG_KEY_FILE === undefined) {
+  process.env.ZEROLANG_KEY_FILE = join(mkdtempSync(join(tmpdir(), "zerolang-key-")), "key");
+}
+
+/** The key file the tests use, created by the first `zero create`. */
+export const KEY_FILE: string = process.env.ZEROLANG_KEY_FILE;
 
 /** Set by `pnpm run test:strict` to point every suite at the shipped `zero` binary. */
 export const BIN: string = process.env.ZERO_BIN ?? "";
@@ -67,4 +80,6 @@ export const CASES: readonly (readonly string[])[] = [
   [],
   ["bogus"],
   ["--version", "--json", "extra"],
+  ["run-leaf", "--code-hex", "31c0c3"],
+  ["run-leaf", "--code-hex", "31c0c3", "--allow-no-namespaces"],
 ];

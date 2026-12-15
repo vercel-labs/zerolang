@@ -27,8 +27,10 @@ import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun }
 export const GUEST_BUILD_COMMAND: string =
   "mkdir -p dist && clang -std=c11 -O2 -Wall -Wextra -Werror -o dist/guest-exec native/guest-exec.c";
 
-const GUEST_BUILD_FLAGS: readonly string[] = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"];
-const GUEST_BUILD_SOURCE = "native/guest-exec.c";
+/** The clang argument vector that builds the helper into `output`, without a shell. */
+function guestBuildArgs(output: string): string[] {
+  return ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-o", output, "native/guest-exec.c"];
+}
 
 export type GuestLimits = {
   /** Wall clock, enforced by the helper's parent. */
@@ -92,6 +94,13 @@ export type GuestRequest = {
    * which makes the report say `verified: false` so a reader can tell the two apart.
    */
   unverified: boolean;
+  /**
+   * Whether the run needs its namespaces. This is true everywhere except an explicit lab
+   * opt-out: a host that cannot provide unprivileged user, mount, net, ipc, uts, and pid
+   * namespaces has no isolated guest, so the run is refused instead of running weakly, and
+   * the reply records both what was asked for and what the host could do.
+   */
+  requireNamespaces: boolean;
 };
 
 /** A run reply always carries a run. When `error` is empty, that run is the verdict. */
@@ -150,6 +159,12 @@ export function guestBinaryExists(): boolean {
  * Compile the helper from `native/guest-exec.c`. This builds the isolation helper, never the
  * bytes of a leaf, and it runs clang directly: no shell parses a command line, so nothing in
  * the environment or the working directory can change what gets executed.
+ *
+ * The build writes a staged file beside the target and renames it into place. clang creates
+ * its output by truncating and rewriting it, and a run that starts on a file in that state
+ * is refused by the kernel (EACCES or ETXTBSY), so a rebuild would otherwise break any run
+ * that overlaps it. A rename is atomic: a run opens either the whole old helper or the whole
+ * new one.
  */
 export function buildGuest(): Failure {
   const root: string = buildRoot();
@@ -160,24 +175,20 @@ export function buildGuest(): Failure {
     return { error: "guest-build", detail: (error as Error).message };
   }
 
-  /* A running helper holds the output file open, and an exec of a file that is being
-   * written fails with EACCES or ETXTBSY. So the build compiles into a private
-   * directory and renames the result over the name: a helper that is running keeps its
-   * inode, and a spawn sees either the old file or the new one, never a partial one. */
+  /* The private directory keeps each build's partial output away from the name a run
+   * opens, so two builds that overlap cannot write the same file. */
   let staged: string;
   try {
     staged = mkdtempSync(join(dist, "build-"));
   } catch (error) {
     return { error: "guest-build", detail: (error as Error).message };
   }
-
-  const args: string[] = [];
-  for (const flag of GUEST_BUILD_FLAGS) args.push(flag);
-  args.push("-o");
-  args.push(join(staged, "guest-exec"));
-  args.push(GUEST_BUILD_SOURCE);
-
-  const result = spawnSync("clang", args, { cwd: root, encoding: "utf8", timeout: 120_000 });
+  const output: string = join(staged, "guest-exec");
+  const result = spawnSync("clang", guestBuildArgs(output), {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 120_000,
+  });
   if (result.error !== undefined) {
     rmSync(staged, { recursive: true, force: true });
     return { error: "guest-build", detail: "clang is not on PATH" };
@@ -187,7 +198,7 @@ export function buildGuest(): Failure {
     return { error: "guest-build", detail: (result.stderr ?? "").trim() };
   }
   try {
-    renameSync(join(staged, "guest-exec"), join(dist, "guest-exec"));
+    renameSync(output, join(dist, "guest-exec"));
   } catch (error) {
     rmSync(staged, { recursive: true, force: true });
     return { error: "guest-build", detail: (error as Error).message };
@@ -222,6 +233,38 @@ export function missingHelperReply(candidates: readonly string[]): RunReply {
   };
 }
 
+/**
+ * The argument vector for one helper run. Split out so a test can assert what the host
+ * asks the helper for without starting a process, and so the namespace requirement has
+ * exactly one spelling.
+ */
+export function guestArguments(req: GuestRequest, codePath: string, stdinPath: string): string[] {
+  const limits: GuestLimits = clampLimits(req.limits);
+  const args: string[] = [
+    "--code",
+    codePath,
+    "--stdin",
+    stdinPath,
+    "--timeout-ms",
+    String(limits.timeoutMs),
+    "--cpu-ms",
+    String(limits.cpuMs),
+    "--rss-bytes",
+    String(limits.rssBytes),
+    "--stdout-cap",
+    String(limits.stdoutCap),
+    "--stderr-cap",
+    String(limits.stderrCap),
+    req.requireNamespaces ? "--require-namespaces" : "--allow-no-namespaces",
+  ];
+  if (req.trace) {
+    args.push("--trace");
+    args.push("--max-steps");
+    args.push(String(req.maxSteps));
+  }
+  return args;
+}
+
 export function runGuest(req: GuestRequest): RunReply {
   /* Verification is the first boundary, and it sits here so that every caller gets it:
    * the command line, the literal suite runner, and anything built on either. */
@@ -247,27 +290,7 @@ export function runGuest(req: GuestRequest): RunReply {
   writeFileSync(stdinPath, req.stdin);
 
   const limits: GuestLimits = clampLimits(req.limits);
-  const args: string[] = [
-    "--code",
-    codePath,
-    "--stdin",
-    stdinPath,
-    "--timeout-ms",
-    String(limits.timeoutMs),
-    "--cpu-ms",
-    String(limits.cpuMs),
-    "--rss-bytes",
-    String(limits.rssBytes),
-    "--stdout-cap",
-    String(limits.stdoutCap),
-    "--stderr-cap",
-    String(limits.stderrCap),
-  ];
-  if (req.trace) {
-    args.push("--trace");
-    args.push("--max-steps");
-    args.push(String(req.maxSteps));
-  }
+  const args: string[] = guestArguments(req, codePath, stdinPath);
 
   const result = spawnSync(binary, args, {
     cwd: dir,

@@ -2,22 +2,19 @@
 title: Overview
 description: What zerolang is, what runs today, and how the pages in this documentation fit together
 type: overview
-summary: zerolang is a development system for programs written directly as hex machine code, with no compiler or assembler, and a verifier that checks every edit. It is a research project.
+summary: zerolang is a development system for programs that are x86-64 machine code, written directly as hex bytes, with no compiler or assembler, and a verifier that checks every edit. It is a research project.
 related:
   - /docs/install
   - /docs/getting-started
   - /docs/program-format
-  - /docs/measurements
 ---
 
-zerolang is a development system for programs written directly as hex machine code. An author,
-usually a model, writes the executable's bytes. There is no source language, no compiler, no
-assembler, and no linker, and a verifier checks every edit before it is accepted.
+zerolang is a development system for programs that are x86-64 machine code, written directly as hex
+bytes. An author, usually a model, writes the executable's bytes. There is no source language, no
+compiler, no assembler, and no linker, and a verifier checks every edit before it is accepted.
 
 zerolang is a research project from Vercel Labs, and it is early. Read
-[what runs today](#what-runs-today) before you rely on anything here, and
-[measurements](/docs/measurements) for what has been measured, including that hex is slower to write
-than C today.
+[what runs today](#what-runs-today) before you rely on anything here.
 
 ## The premise
 
@@ -44,7 +41,7 @@ runs.
 
 ```text
 project/
-  app                the program: one static ELF64 executable
+  app                the program: one statically linked ELF64 executable
   intent.md          behavior, non-goals, resource limits, ambiguity rulings
   tests/public.json  literal input and output bytes for the author to see
   receipt.json       the verifier's authenticated record of the accepted image
@@ -86,15 +83,14 @@ the verifier parses only the hex.
 | `observe`, `edit`            | Defined in the artifact contract. Not in the command line yet.                           |
 | Envelope, receipts, revisions | Defined in the artifact contract. Not in the command line yet.                           |
 | Catalog                      | Format defined. The tree contains no bundles.                                            |
-| Releases                     | None. The evaluator builds from source.                                                  |
+| Releases                     | Prebuilt `zero` binaries for seven platforms, with SHA-256 checksums.                     |
 
 ## Where to go next
 
-- [Build from source](/docs/install) with pnpm and check the evaluator version.
+- [Install](/docs/install) a release binary, or build the evaluator from source with pnpm.
 - [Get started](/docs/getting-started): verify a leaf, run it, and trace it.
 - Read the [CLI reference](/docs/cli) for every command and its JSON report.
 - Read the [program format](/docs/program-format) for the envelope, the leaf ABI, the receipt, and
   the rules an edit must satisfy.
 - See the [catalog](/docs/catalog) for the audited routines a program will be able to call.
 - Work through the [examples](/docs/examples) to see two complete leaves.
-- Read the [measurements](/docs/measurements) for speed against C and what the runs found.

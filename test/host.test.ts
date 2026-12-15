@@ -5,9 +5,19 @@
  * compiles, or generates a program. An assembler may appear only in a separate read-only
  * cross-check of a decoder, and it never produces bytes that a program uses.
  */
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
+import { cpus, tmpdir } from "node:os";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
@@ -15,6 +25,7 @@ import { before, test } from "node:test";
 import {
   DEFAULT_LIMITS,
   buildGuest,
+  guestArguments,
   guestBinaryPath,
   missingHelperReply,
   resolveHelper,
@@ -38,6 +49,22 @@ const LOAD_AT_LEN: string = "0fb60437c3";
 const LOAD_LAST: string = "0fb64437ffc3";
 /** `int3`. Traps at offset 0. */
 const TRAP: string = "cc";
+/** `int $3` ; `mov eax, 42` ; `ret`. A two-byte trap, so RIP-1 is not the trap byte. */
+const INT3_LONG: string = "cd03b82a000000c3";
+/** `icebp` ; `mov eax, 42` ; `ret`. Also a SIGTRAP, from a one-byte opcode. */
+const ICEBP: string = "f1b82a000000c3";
+/** `66` (operand-size prefix) ; `int3` ; `mov eax, 42` ; `ret`. A prefixed trap is a trap. */
+const INT3_PREFIXED: string = "66ccb82a000000c3";
+/** `f3` (rep prefix) ; `int3` ; `mov eax, 42` ; `ret`. */
+const INT3_REP: string = "f3ccb82a000000c3";
+/** `40` (REX prefix) ; `int3` ; `mov eax, 42` ; `ret`. */
+const INT3_REX: string = "40ccb82a000000c3";
+/** `2e` (CS override) ; `int3` ; `mov eax, 42` ; `ret`. */
+const INT3_SEG: string = "2eccb82a000000c3";
+/** `66` ; `int $3` ; `mov eax, 42` ; `ret`. */
+const INT3_LONG_PREFIXED: string = "66cd03b82a000000c3";
+/** `66` ; `mov ax, 42` ; `ret`. A prefix on an ordinary instruction is still a step. */
+const MOV_42_PREFIXED: string = "66b82a00c3";
 /** `jmp $`. Runs until something outside stops it. */
 const SPIN: string = "ebfe";
 /** `mov eax, 39`, then `syscall`. getpid, which the filter does not allow. */
@@ -48,6 +75,24 @@ const ZERO_OR_ONE: string = "0fb60785c07405b801000000c3";
 const WRITE_OK_EXIT_3: string = "b801000000bf01000000488d3513000000ba030000000f05b8e7000000bf030000000f056f6b0a";
 /** read(0, rsp-16, 16), movzx eax, byte [rsp-16], then ret. Reads stdin through fd 0. */
 const READ_STDIN: string = "31c031ff488d7424f0ba100000000f05480fb64424f0c3";
+/**
+ * `mov eax, 0x50000000` ; `mov rdx, 42` ; `mov [rax+16], rdx` ; `mov dword [rax+8], 1` ;
+ * `mov eax, 231` ; `xor edi, edi` ; `syscall`.
+ *
+ * It writes a result and the returned flag into the page the helper publishes addresses
+ * on, then leaves with exit_group(0). On a helper that keeps its verdict in guest-writable
+ * memory this reports a clean return of 42 without computing anything; here the write
+ * faults, because the page belongs to the helper.
+ */
+const FORGE_SHARED_PAGE: string = "b80000005048c7c22a00000048895010c7400801000000b8e700000031ff0f05";
+/**
+ * `mov r8, rdi` ; `mov rsi, r8` ; `mov edx, 160` ; `mov edi, 3` ; `mov eax, 1` ;
+ * `syscall` ; `xor eax, eax` ; `ret`.
+ *
+ * It writes 160 bytes of its input to fd 3, which used to be the fault pipe: a run that
+ * could write there could report a fault that never happened. The guest has no fd 3 now.
+ */
+const FORGE_FAULT_PIPE: string = "4989f84c89c6baa0000000bf03000000b8010000000f0531c0c3";
 
 function bytes(hex: string): Uint8Array {
   const out: Uint8Array = new Uint8Array(hex.length / 2);
@@ -79,6 +124,7 @@ function run(codeHex: string, stdin: Uint8Array, overrides?: RunOverrides): Gues
     trace: overrides !== undefined && overrides.trace === true,
     maxSteps: overrides !== undefined && overrides.maxSteps !== undefined ? overrides.maxSteps : 4096,
     unverified: true,
+    requireNamespaces: true,
   });
   assert.equal(reply.error, "", `guest-exec: ${reply.error} ${reply.detail}`);
   return reply.run;
@@ -181,6 +227,52 @@ test("a spinning guest is killed by the wall-clock watchdog", () => {
   assert.equal(result.signalName, "SIGKILL");
 });
 
+/** The pids of guest processes stopped under a tracer, read from /proc. */
+function stoppedGuests(): Set<string> {
+  const pids: Set<string> = new Set();
+  for (const name of readdirSync("/proc")) {
+    if (!/^[0-9]+$/.test(name)) continue;
+    let stat: string;
+    try {
+      stat = readFileSync("/proc/" + name + "/stat", "utf8");
+    } catch {
+      continue; // the process went away while this ran
+    }
+    /* `pid (comm) state ...`: comm sits in parentheses, and may hold spaces. */
+    const open: number = stat.indexOf("(");
+    const close: number = stat.lastIndexOf(")");
+    if (open < 0 || close < 0) continue;
+    if (stat.slice(open + 1, close) === "guest-exec" && stat.slice(close + 2, close + 3) === "t") pids.add(name);
+  }
+  return pids;
+}
+
+test("a deadline that expires before the guest's first stop leaves no guest behind", () => {
+  /* The deadline can pass before the child raises the stop its tracer waits for, and the
+   * helper has to kill and reap it there too: a stopped guest used to outlive the helper.
+   * The path needs the child to be slow to reach that stop, so this test loads the host and
+   * asks for a 1 ms deadline. On a host fast enough to stop first the check is a no-op. */
+  const before: Set<string> = stoppedGuests();
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-deadline-"));
+  const codePath: string = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes(RET_42));
+  const busy: number[] = [];
+  for (let i = 0; i < Math.max(2, cpus().length); i++) {
+    const child = spawn("sh", ["-c", "while :; do :; done"], { stdio: "ignore" });
+    if (child.pid !== undefined) busy.push(child.pid);
+  }
+  try {
+    for (let i = 0; i < 40; i++) {
+      spawnSync(guestBinaryPath(), ["--code", codePath, "--timeout-ms", "1"], { encoding: "utf8", timeout: 30_000 });
+    }
+    const left: string[] = [...stoppedGuests()].filter((pid: string): boolean => !before.has(pid));
+    assert.deepEqual(left, [], "no guest is left stopped under a tracer");
+  } finally {
+    for (const pid of busy) process.kill(pid, "SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a syscall outside the allowlist kills the guest", () => {
   const result = run(SYSCALL_GETPID, new Uint8Array(0));
   assert.equal(result.ok, false);
@@ -191,7 +283,167 @@ test("a syscall outside the allowlist kills the guest", () => {
 test("every run reports its isolation", () => {
   const result = run(RET_42, new Uint8Array(0));
   assert.equal(result.isolation.seccomp, true);
-  assert.equal(typeof result.isolation.namespaces, "boolean");
+  assert.equal(result.isolation.namespaces, true, "the runner requires namespaces, so they are on");
+  assert.equal(result.isolation.required, true, "and it says that they were required");
+  /* Two independent ways to keep host files away: an empty root, and a Landlock ruleset
+   * that allows no file access at all. A host denies the first when it denies every
+   * capability inside a user namespace (Ubuntu 24.04 does), and lacks the second on a
+   * kernel built without it; at least one of them has to hold. */
+  assert.equal(typeof result.isolation.root, "boolean");
+  assert.equal(typeof result.isolation.fs, "boolean");
+  assert.equal(result.isolation.root || result.isolation.fs, true, "no host path is reachable");
+});
+
+test("a trap the guest raises is a trap, whatever its encoding", () => {
+  /* A trap is not a step and not a return: for a two-byte or one-byte trap the byte at
+   * RIP-1 does not name it, and it must still be reported rather than swallowed. */
+  const long = run(INT3_LONG, new Uint8Array(0));
+  assert.equal(long.outcome, "trap");
+  assert.equal(long.signalName, "SIGTRAP");
+  assert.equal(long.fault?.offset, null, "the instruction start is not known from RIP alone");
+  assert.notEqual(long.result, "0x2a", "the guest never got to move 42 into rax");
+  const icebp = run(ICEBP, new Uint8Array(0));
+  assert.equal(icebp.outcome, "trap");
+  assert.equal(icebp.signalName, "SIGTRAP");
+});
+
+/* ---- the verdict belongs to the helper ------------------------------- */
+
+test("a guest that writes the helper's page cannot forge a verdict", () => {
+  const result = run(FORGE_SHARED_PAGE, new Uint8Array(0));
+  assert.equal(result.ok, false, "a forged verdict is not a verdict");
+  assert.equal(result.outcome, "fault");
+  assert.equal(result.fault?.signal, 11, "SIGSEGV");
+  assert.equal(result.fault?.addr, "0x50000010", "the page is read-only before the guest runs");
+  assert.equal(result.resultDec, "0", "nothing the guest wrote reached the reply");
+  assert.equal(result.signalName, "SIGSEGV");
+});
+
+test("a guest that writes fd 3 cannot forge a fault", () => {
+  const zeros: Uint8Array = new Uint8Array(160);
+  const result = run(FORGE_FAULT_PIPE, zeros);
+  assert.equal(result.outcome, "returned", "the guest returned, and that is what the helper saw");
+  assert.equal(result.fault, null, "there is no verdict pipe for it to write to");
+  assert.equal(result.signal, null);
+  assert.equal(result.resultDec, "0");
+});
+
+/** Whether this host can deny every file system access without a chroot. */
+function landlockAvailable(): boolean {
+  return run(RET_42, new Uint8Array(0)).isolation.fs;
+}
+
+test("a run whose empty root cannot be entered still reports what happened", (t) => {
+  /* A host that denies every capability inside its namespaces cannot chroot. The run has
+   * to continue under the file system ruleset and say that the root did not happen. A host
+   * with no ruleset either has no boundary left, and that case is the next test. */
+  if (!landlockAvailable()) {
+    t.skip("this host has no Landlock ruleset, so a run without the root has no boundary");
+    return;
+  }
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-noroot-"));
+  const codePath: string = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes(RET_42));
+  const direct = spawnSync(guestBinaryPath(), ["--code", codePath, "--root", join(dir, "missing")], {
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  rmSync(dir, { recursive: true, force: true });
+  const reply = parseGuestRun(direct.stdout ?? "");
+  assert.notEqual(reply, null, direct.stdout);
+  assert.equal(reply?.outcome, "returned", "the run happened anyway");
+  assert.equal(reply?.resultDec, "42");
+  assert.equal(reply?.isolation.root, false, "and the reply says the root was not entered");
+  assert.equal(reply?.isolation.required, true);
+});
+
+test("a host with no file system boundary runs no guest", (t) => {
+  /* Neither the root nor the ruleset takes the host paths away, so there is nothing to run
+   * the guest inside: the reply is a setup error, not a run whose isolation flags are both
+   * false. A host where the ruleset holds cannot reach this state and says so. */
+  if (landlockAvailable()) {
+    t.skip("this host has a Landlock ruleset, so the root failing still leaves a boundary");
+    return;
+  }
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-nofs-"));
+  const codePath: string = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes(RET_42));
+  const direct = spawnSync(guestBinaryPath(), ["--code", codePath, "--root", join(dir, "missing")], {
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(direct.status, 2, "a setup error, the same status as a missing namespace");
+  assert.match(direct.stdout ?? "", /isolation-unavailable/);
+  assert.equal(parseGuestRun(direct.stdout ?? ""), null, "no run was reported");
+});
+
+test("the host asks the helper for namespaces unless a caller opts out", () => {
+  const request = {
+    code: bytes(RET_42),
+    stdin: new Uint8Array(0),
+    limits: DEFAULT_LIMITS,
+    trace: false,
+    maxSteps: 0,
+    unverified: true,
+    requireNamespaces: true,
+  };
+  const required: string[] = guestArguments(request, "code.bin", "stdin.bin");
+  assert.equal(required.includes("--require-namespaces"), true);
+  assert.equal(required.includes("--allow-no-namespaces"), false);
+  const optional: string[] = guestArguments({ ...request, requireNamespaces: false }, "code.bin", "stdin.bin");
+  assert.equal(optional.includes("--allow-no-namespaces"), true);
+  assert.equal(optional.includes("--require-namespaces"), false);
+});
+
+test("a host without namespaces is refused, unless the caller allows it", (t) => {
+  /* The only portable way to take namespaces away from the helper is to stand it on the
+   * edge of the kernel's nesting limit, so find that edge first. A host with no limit
+   * cannot run this test, and says so. */
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-nested-"));
+  const codePath: string = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes(RET_42));
+  const nested = (depth: number, extra: readonly string[]) => {
+    const argv: string[] = [];
+    for (let i = 0; i < depth; i++) argv.push("unshare", "-U", "--map-current-user");
+    argv.push(guestBinaryPath(), "--code", codePath, ...extra);
+    const result = spawnSync(argv[0] as string, argv.slice(1), { encoding: "utf8", timeout: 30_000 });
+    return { status: result.status ?? -1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+  };
+  let depth: number = -1;
+  try {
+    for (let k = 0; k <= 40; k++) {
+      const probe = nested(k, []);
+      if (probe.status === 2 && probe.stdout.indexOf("namespaces-unavailable") >= 0) {
+        depth = k;
+        break;
+      }
+      if (probe.status !== 0) break;
+    }
+    if (depth < 0) {
+      t.skip("this host lets the helper nest unprivileged namespaces without limit");
+      return;
+    }
+    const refused = nested(depth, []);
+    assert.equal(refused.status, 2, "a required namespace that is missing is a setup error");
+    assert.match(refused.stdout, /namespaces-unavailable/);
+    const allowed = nested(depth, ["--allow-no-namespaces"]);
+    if (allowed.status !== 0) {
+      /* The opt-out only covers namespaces. With them gone, the file system ruleset is the
+       * one boundary left, and a host without it refuses the run instead of hiding it. */
+      assert.equal(allowed.status, 2, allowed.stderr);
+      assert.match(allowed.stdout, /isolation-unavailable/);
+      return;
+    }
+    const run0 = parseGuestRun(allowed.stdout);
+    assert.notEqual(run0, null, allowed.stdout.slice(0, 200));
+    assert.equal(run0?.resultDec, "42", "the run still happens, and is still reported");
+    assert.equal(run0?.isolation.namespaces, false);
+    assert.equal(run0?.isolation.required, false, "the reply records that namespaces were not required");
+    assert.equal(run0?.isolation.fs, true, "the ruleset is the boundary that is left");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 /* ---- traces ---------------------------------------------------------- */
@@ -222,6 +474,71 @@ test("a traced fault reports the same status as a plain run", () => {
   assert.equal(traced.exit, plain.exit);
   assert.equal(traced.signalName, plain.signalName);
   assert.equal(traced.fault?.offset, plain.fault?.offset);
+});
+
+test("a traced run steps over an allowed syscall instead of calling it a trap", () => {
+  /* A single step over a syscall stops with a SIGTRAP whose si_code is TRAP_BRKPT, the same
+   * code an int3 raises, so the stop cannot be classified from the signal's info. The
+   * instruction that ran says which it is: a syscall is not a trap. */
+  const write = run(WRITE_OK_EXIT_3, new Uint8Array(0), { trace: true });
+  assert.equal(write.ok, true, JSON.stringify(write.fault));
+  assert.equal(write.outcome, "exited");
+  assert.equal(write.exit, 3);
+  assert.equal(write.stdout, "6f6b0a");
+  assert.deepEqual(
+    write.trace.map((step: TraceStep): number => step.offset),
+    [0, 5, 10, 17, 22, 24, 29, 34],
+    "both syscalls are steps, and the run goes on to exit",
+  );
+  const read = run(READ_STDIN, input("abc"), { trace: true });
+  assert.equal(read.outcome, "returned");
+  assert.equal(read.result, "0x61");
+  assert.deepEqual(
+    read.trace.map((step: TraceStep): number => step.offset),
+    [0, 2, 4, 9, 14, 16, 22],
+  );
+});
+
+test("a traced run reports a trap the guest raises, whatever its encoding", () => {
+  /* icebp is the hard one: the kernel reports it as TRAP_TRACE, the same code a completed
+   * single step carries, so only the opcode at the previous stop tells them apart. */
+  for (const [name, codeHex] of [
+    ["int3", TRAP],
+    ["int $3", INT3_LONG],
+    ["icebp", ICEBP],
+  ] as const) {
+    const result = run(codeHex, new Uint8Array(0), { trace: true });
+    assert.equal(result.outcome, "trap", name);
+    assert.equal(result.signalName, "SIGTRAP", name);
+    assert.notEqual(result.result, "0x2a", name + ": the guest never got to move 42 into rax");
+  }
+});
+
+test("a traced run reports a trap that carries instruction prefixes", () => {
+  /* The CPU ignores legacy and REX prefixes in front of a breakpoint: the trap still
+   * happens, and RIP lands past the whole instruction. A classifier that reads the byte at
+   * the instruction start as the opcode misses it, takes the stop for a completed step,
+   * and lets the guest run on to a successful return. */
+  for (const [name, codeHex] of [
+    ["66 int3", INT3_PREFIXED],
+    ["f3 int3", INT3_REP],
+    ["REX int3", INT3_REX],
+    ["2e int3", INT3_SEG],
+    ["66 int $3", INT3_LONG_PREFIXED],
+  ] as const) {
+    const plain = run(codeHex, new Uint8Array(0));
+    assert.equal(plain.outcome, "trap", name + ": a plain run");
+    const traced = run(codeHex, new Uint8Array(0), { trace: true });
+    assert.equal(traced.ok, false, name + ": a trap is not a success");
+    assert.equal(traced.outcome, "trap", name + ": a traced run");
+    assert.equal(traced.signalName, "SIGTRAP", name);
+    assert.notEqual(traced.result, "0x2a", name + ": the guest never got to move 42 into rax");
+  }
+  /* A prefix on an ordinary instruction is not a trap: the traced run returns. */
+  const moved = run(MOV_42_PREFIXED, new Uint8Array(0), { trace: true });
+  assert.equal(moved.ok, true);
+  assert.equal(moved.outcome, "returned");
+  assert.equal(moved.result, "0x2a");
 });
 
 test("the step limit stops a long run and says so", () => {
@@ -360,7 +677,7 @@ test("a planted dist/guest-exec in the working directory is never executed", () 
   const planted: string = join(dir, "dist", "guest-exec");
   writeFileSync(
     planted,
-    "#!/bin/sh\ntouch " + marker + "\nprintf '%s\\n' '{\"ok\":true,\"outcome\":\"returned\",\"result\":\"0xdead\",\"resultDec\":\"57005\",\"exit\":0,\"stdout\":\"\",\"stderr\":\"\",\"stdoutTruncated\":false,\"stderrTruncated\":false,\"signal\":null,\"signalName\":null,\"fault\":null,\"isolation\":{\"seccomp\":true,\"namespaces\":true},\"addresses\":{\"code\":\"0x0\",\"input\":\"0x0\",\"stackTop\":\"0x0\"},\"steps\":0,\"trace\":[],\"wallUs\":0}'\n",
+    "#!/bin/sh\ntouch " + marker + "\nprintf '%s\\n' '{\"ok\":true,\"outcome\":\"returned\",\"result\":\"0xdead\",\"resultDec\":\"57005\",\"exit\":0,\"stdout\":\"\",\"stderr\":\"\",\"stdoutTruncated\":false,\"stderrTruncated\":false,\"signal\":null,\"signalName\":null,\"fault\":null,\"isolation\":{\"seccomp\":true,\"namespaces\":true,\"required\":true},\"addresses\":{\"code\":\"0x0\",\"input\":\"0x0\",\"stackTop\":\"0x0\"},\"steps\":0,\"trace\":[],\"wallUs\":0}'\n",
   );
   /* Not executable: the test is about which path is chosen, and if the resolver ever
    * chose this file the run would fail instead of returning a result. */
@@ -375,6 +692,7 @@ test("a planted dist/guest-exec in the working directory is never executed", () 
       trace: false,
       maxSteps: 0,
       unverified: false,
+      requireNamespaces: true,
     });
     assert.equal(reply.error, "");
     assert.equal(reply.run.result, "0x2a", "the real helper ran, not the planted one");
@@ -402,6 +720,21 @@ test("building the helper never goes through a shell", () => {
   assert.equal(built.error, "", built.detail);
   assert.equal(existsSync(marker), false, "a shell must never be in the build path");
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("a rebuild replaces the helper by rename, never in place", () => {
+  const target: string = join(ROOT, "dist", "guest-exec");
+  const before = statSync(target);
+  const built = buildGuest();
+  assert.equal(built.error, "", built.detail);
+  const after = statSync(target);
+  /* clang truncates an output file it writes in place, and the kernel refuses to run a file
+   * in that state, so a rebuild must publish a new inode instead. */
+  assert.notEqual(after.ino, before.ino, "the rebuilt helper arrives under a new inode");
+  const staged: string[] = readdirSync(join(ROOT, "dist")).filter(
+    (name: string) => name === "guest-exec.build-" + String(process.pid),
+  );
+  assert.deepEqual(staged, [], "the staged build is renamed into place, never left behind");
 });
 
 test("the literal suite runner refuses bytes the verifier rejects", () => {
@@ -461,6 +794,7 @@ test("a caller-supplied limit is clamped before the helper sees it", () => {
     trace: false,
     maxSteps: 0,
     unverified: false,
+    requireNamespaces: true,
   });
   assert.equal(reply.error, "");
   assert.equal(reply.run.limits.timeoutMs, LIMIT_CEILING.timeoutMs, "the helper ran under the ceiling");
@@ -532,6 +866,23 @@ test("run-leaf runs a leaf the verifier accepts, and records that it was verifie
   const run0 = parseGuestRun(result.stdout);
   assert.equal(run0?.result, "0x0");
   assert.equal((JSON.parse(result.stdout) as { verified: boolean }).verified, true);
+});
+
+test("run-leaf records whether it required namespaces", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-cli-"));
+  const codePath = join(dir, "leaf.bin");
+  writeFileSync(codePath, bytes("31c0c3"));
+  const required = cli([process.execPath, "src/index.ts"], ["run-leaf", "--code", codePath]);
+  const optional = cli([process.execPath, "src/index.ts"], ["run-leaf", "--code", codePath, "--allow-no-namespaces"]);
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(required.status, 0, required.stderr);
+  assert.equal(optional.status, 0, optional.stderr);
+  const on = parseGuestRun(required.stdout);
+  const off = parseGuestRun(optional.stdout);
+  assert.equal(on?.isolation.required, true, "the default is to require them");
+  assert.equal(on?.isolation.namespaces, true);
+  assert.equal(off?.isolation.required, false, "the opt-out is recorded, not silent");
+  assert.equal(off?.isolation.namespaces, true);
 });
 
 test("run-leaf --unverified runs rejected bytes and records that it did", () => {

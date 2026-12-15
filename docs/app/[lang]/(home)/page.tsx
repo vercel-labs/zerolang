@@ -10,7 +10,7 @@ import { Window } from "./components/window";
 
 const title = "zerolang";
 const description =
-  "zerolang is a development system for programs written directly as hex machine code. An agent writes the bytes that run, with no source language, compiler, assembler, or linker, and a verifier checks every edit. It is a research project from Vercel Labs.";
+  "zerolang is a development system for programs that are x86-64 machine code, written directly as hex bytes. An agent writes the bytes that run, with no source language, compiler, assembler, or linker, and a verifier checks every edit. It is a research project from Vercel Labs.";
 
 export const generateMetadata = async ({
   params,
@@ -75,10 +75,10 @@ const verdict = [
   ["instructions", "10"],
   ["loops", "1"],
   ["branches", "2"],
-  ["second decoder", "objdump, 10 of 10 agree"],
+  ["second decoder", "builtin-x64, 10 of 10 agree"],
 ] as const;
 
-// Why the program is hex and not assembly or C, each measured or fixed by the contract.
+// Why the program is hex rather than assembly or a compiled language.
 const removed = [
   [
     "No translator to trust",
@@ -90,27 +90,11 @@ const removed = [
   ],
   [
     "No build step",
-    "An edit is verified in about 5 ms and is then ready to run. In the same runs, C's compile and link took from about 65 ms on the small program to about 0.85 s on the slow-build tasks.",
+    "An edit is verified in about 5 ms and is then ready to run. There is no compile or link step.",
   ],
   [
     "No dependencies",
-    "A program is one static executable with no dynamic imports. Running it needs no runtime, libc, or package manager.",
-  ],
-] as const;
-
-// What the speed runs found, beside the chart.
-const findings = [
-  [
-    "The model accounts for the time",
-    "The verifier took about 5 ms per edit and the C compile about 65 ms. The rest of each edit is the model, and most of hex's extra time goes to working out instruction encodings.",
-  ],
-  [
-    "One setup looked faster than C",
-    "On one model, hex edits finished sooner than C edits. An independent re-run reproduced the numbers and traced the gap to C's build step, which hex doesn't have. The model wrote hex no faster.",
-  ],
-  [
-    "Logs aren't published yet",
-    "These runs are exploratory. Their harness and per-task logs aren't in the repository, so you can't reproduce these numbers from it today.",
+    "A program is one statically linked position-independent executable with no dynamic linking. Running it needs no runtime, libc, or package manager.",
   ],
 ] as const;
 
@@ -149,21 +133,6 @@ const refused = [
     message: "this read can pass the maximum input size",
   },
 ] as const;
-
-// Median seconds per accepted edit at low reasoning effort: 15 tasks per model on a small
-// program, the same model on each side.
-const speed = [
-  { model: "openai/gpt-6.3-astra", hex: 4.2, assembly: 2.3, c: 1.8 },
-  { model: "anthropic/claude-opus-5.5", hex: 6.6, assembly: 2.2, c: 2.2 },
-  {
-    model: "deepseek/deepseek-v4.1-flash-1017",
-    hex: 6.4,
-    assembly: 3.1,
-    c: 0.7,
-  },
-  { model: "google/gemini-4-neon", hex: 17.2, assembly: 7.5, c: 5.4 },
-] as const;
-const slowest = Math.max(...speed.map((row) => row.hex));
 
 const runsToday = [
   [
@@ -227,25 +196,6 @@ const Head = ({
 );
 
 /** One bar of the speed chart, to scale, with its value beside it. */
-const Bar = ({
-  label,
-  seconds,
-  tone,
-}: {
-  label: string;
-  seconds: number;
-  tone: string;
-}) => (
-  <span className="flex items-center gap-3">
-    <span className="w-16 shrink-0 text-gray-900">{label}</span>
-    <span
-      className={`h-1.5 min-w-1 rounded-full ${tone}`}
-      style={{ width: `${(seconds / slowest) * 62}%` }}
-    />
-    <span className="font-mono text-gray-1000">{seconds.toFixed(1)} s</span>
-  </span>
-);
-
 const HomePage = async ({ params }: PageProps<"/[lang]">) => {
   const { lang } = await params;
   const path = (href: string) => getLocalizedPath(lang, href);
@@ -262,8 +212,8 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
             Programs written directly in machine code
           </h1>
           <p className="mt-6 max-w-[720px] text-pretty text-gray-900 text-xl leading-8">
-            A development system for agents writing programs as hex machine
-            code, with every edit verified.
+            A development system for agents writing x86-64 machine code as hex
+            bytes, with every edit verified.
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <Link
@@ -378,53 +328,15 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
 
       <section className="py-24 sm:py-32">
         <Head
-          href={path("/docs/measurements")}
-          lead="Hex is slower to write than C today, on all four models measured."
-          link="See every measurement"
-          title="Where speed stands"
+          href={path("/docs/program-format")}
+          link="Read the program format"
+          title="Speed"
+          lead="Software as fast as it can be."
         >
-          The same model writes each format, and speed is measured again each
-          round.
+          Speed is a goal. This site makes no claim about how fast a program
+          runs or how long an edit takes; a claim needs a run whose harness and
+          logs are in the repository.
         </Head>
-        <div className="mt-12 grid items-start gap-x-16 gap-y-10 sm:mt-16 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-          <Window title="Median seconds per edit">
-            <dl className="space-y-6 p-5">
-              {speed.map((row) => (
-                <div key={row.model}>
-                  <dt className="font-mono text-gray-1000 text-xs">
-                    {row.model}
-                  </dt>
-                  <dd className="mt-2 space-y-1.5 text-xs">
-                    <Bar label="Hex" seconds={row.hex} tone="bg-gray-1000" />
-                    <Bar
-                      label="Assembly"
-                      seconds={row.assembly}
-                      tone="bg-gray-700"
-                    />
-                    <Bar label="C" seconds={row.c} tone="bg-gray-alpha-500" />
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            <p className="border-gray-alpha-400 border-t px-5 py-4 text-gray-900 text-xs leading-5">
-              15 edit tasks per model on a small program at low reasoning
-              effort, counting accepted edits, with 0 hidden wrong answers. Assembly is faster to write than hex today, and
-              zerolang doesn&apos;t accept it as input.
-            </p>
-          </Window>
-          <ul className="space-y-10 xl:pt-4">
-            {findings.map(([name, about]) => (
-              <li key={name}>
-                <h3 className="font-[450] text-xl tracking-[-0.03em]">
-                  {name}
-                </h3>
-                <p className="mt-2 text-pretty text-base text-gray-900 leading-6">
-                  {about}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </div>
       </section>
 
       <section className={`py-24 sm:py-32 ${lit}`}>

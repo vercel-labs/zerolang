@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createHash } from "node:crypto";
 
-import { receiptMac, serializeReceipt, type SealedReceipt } from "../src/receipt/receipt.ts";
-import { runCli as runZerolang } from "./harness.ts";
+import { receiptMac, sealReceipt, serializeReceipt, type SealedReceipt } from "../src/receipt/receipt.ts";
+import { KEY_FILE, runCli as runZerolang } from "./harness.ts";
 
 /** A leaf the verifier accepts: sum the input bytes in rax. */
 const LEAF: string = "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3";
@@ -38,7 +38,7 @@ function createProject(): string {
   return dir;
 }
 
-test("create publishes a first revision with a receipt and a key", () => {
+test("create publishes a first revision and keeps the evaluator key out of the project", () => {
   const dir = fresh();
   const created = runZerolang(["create", dir, "--range", "leaf_sum:4096:64", "--leaf", LEAF]);
   assert.equal(created.status, 0, created.stdout + created.stderr);
@@ -48,8 +48,11 @@ test("create publishes a first revision with a receipt and a key", () => {
   assert.equal(existsSync(join(dir, "intent.md")), true);
   assert.equal(existsSync(join(dir, "tests", "public.json")), true);
   assert.equal(existsSync(join(dir, "project.json")), true);
-  assert.equal(existsSync(join(dir, ".zerolang", "key")), true);
   assert.equal(existsSync(join(dir, "receipt.json")), false);
+  // The key belongs to the evaluator: nothing in the project holds it.
+  assert.equal(existsSync(join(dir, ".zerolang")), false, "create writes no key into the project");
+  assert.equal(existsSync(KEY_FILE), true, "the evaluator key is created outside the project");
+  assert.equal(statSync(KEY_FILE).mode & 0o777, 0o600, "the evaluator key is readable by its owner only");
 
   const revisions = json(runZerolang(["revisions", "--project", dir]));
   const list = revisions.revisions as string[];
@@ -192,7 +195,7 @@ test("receipt rejects a forged receipt that re-seals itself without the evaluato
   const stored = JSON.parse(readFileSync(path, "utf8")) as SealedReceipt;
 
   // A forger can recompute the canonical form and its digest, but not the MAC, which
-  // needs the project's key. Rewrite the receipt with a matching digest and a MAC
+  // needs the evaluator's key. Rewrite the receipt with a matching digest and a MAC
   // computed from a different key.
   stored.receipt.results.public.push({ name: "invented", ok: true, detail: "passed" });
   const canonical = serializeReceipt(stored.receipt);
@@ -205,6 +208,50 @@ test("receipt rejects a forged receipt that re-seals itself without the evaluato
   const report = json(checked);
   assert.equal(report.ok, false);
   assert.equal(report.field, "mac");
+});
+
+test("a key supplied inside the project cannot produce an accepted receipt", () => {
+  const dir = createProject();
+  const current = String(json(runZerolang(["revisions", "--project", dir])).current);
+
+  // An author who picks the key can sign anything. Plant one in the project and seal a
+  // rewritten receipt with it: the evaluator must ignore it and refuse the receipt.
+  const projectKey = "author-chosen-key";
+  const keyDir = join(dir, ".zerolang");
+  mkdirSync(keyDir, { recursive: true });
+  writeFileSync(join(keyDir, "key"), projectKey + "\n");
+
+  const path = join(dir, "revisions", current.slice("sha256:".length), "receipt.json");
+  const stored = JSON.parse(readFileSync(path, "utf8")) as SealedReceipt;
+  stored.receipt.results.public.push({ name: "invented", ok: true, detail: "passed" });
+  const canonical = serializeReceipt(stored.receipt);
+  stored.seal.digest = "sha256:" + createHash("sha256").update(canonical).digest("hex");
+  stored.seal.mac = receiptMac(stored.receipt, projectKey);
+  writeFileSync(path, JSON.stringify(stored, null, 2) + "\n");
+
+  const checked = runZerolang(["receipt", "--project", dir]);
+  assert.equal(checked.status, 1, checked.stdout + checked.stderr);
+  const report = json(checked);
+  assert.equal(report.ok, false);
+  assert.equal(report.field, "mac");
+
+  // The same refusal reaches an edit that would build on the forged revision.
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "leaf_sum", "--offset", "13", "--expected", "48 01 c8", "--new", "48 01 d0",
+  ]);
+  assert.equal(edited.status, 1);
+  assert.equal(json(edited).code, "receipt-untrusted");
+});
+
+test("a project key file does not disturb a receipt the evaluator signed", () => {
+  const dir = createProject();
+  const keyDir = join(dir, ".zerolang");
+  mkdirSync(keyDir, { recursive: true });
+  writeFileSync(join(keyDir, "key"), "author-chosen-key\n");
+
+  const checked = runZerolang(["receipt", "--project", dir]);
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  assert.equal(json(checked).code, "verified");
 });
 
 test("a receipt.json written by an author is refused by receipt and by edit", () => {
@@ -376,6 +423,144 @@ test("rollback restores the working image with the pointer", () => {
     "edit", "--project", dir, "--range", "leaf_sum", "--offset", "13", "--expected", "48 01 c8", "--new", "48 01 d1",
   ]);
   assert.equal(again.status, 0, "an edit after a rollback builds on the restored image");
+});
+
+test("rollback refuses a working image that is a symlink to a file outside the project", () => {
+  const dir = createProject();
+  const first = String(json(runZerolang(["revisions", "--project", dir])).current);
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "leaf_sum", "--offset", "13", "--expected", "48 01 c8", "--new", "48 01 d0",
+  ]);
+  assert.equal(edited.status, 0, edited.stdout + edited.stderr);
+  const second = String(json(edited).revision);
+
+  // An imported project can point its working image at a file it does not own.
+  const outside = join(fresh(), "outside.bin");
+  const untouched = Buffer.from("bytes outside the project\n", "utf8");
+  writeFileSync(outside, untouched);
+  const app = join(dir, "app");
+  unlinkSync(app);
+  symlinkSync(outside, app);
+
+  const rolled = runZerolang(["rollback", "--project", dir, "--to", first]);
+  assert.equal(rolled.status, 1, rolled.stdout);
+  assert.equal(json(rolled).code, "app-symlink");
+  assert.deepEqual(readFileSync(outside), untouched, "the file the link names keeps its bytes");
+  assert.equal(lstatSync(app).isSymbolicLink(), true, "the working image is still the link");
+  assert.equal(json(runZerolang(["revisions", "--project", dir])).current, second, "the pointer does not move");
+});
+
+test("rollback refuses a project directory reached through a symlink", () => {
+  const dir = createProject();
+  const first = String(json(runZerolang(["revisions", "--project", dir])).current);
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "leaf_sum", "--offset", "13", "--expected", "48 01 c8", "--new", "48 01 d0",
+  ]);
+  assert.equal(edited.status, 0, edited.stdout + edited.stderr);
+  const second = String(json(edited).revision);
+
+  // The parent of the working image is a link, so a write through it lands nowhere near
+  // the project the command named.
+  const link = join(fresh(), "project");
+  symlinkSync(dir, link);
+  const untouched = readFileSync(join(dir, "app"));
+
+  const rolled = runZerolang(["rollback", "--project", link, "--to", first]);
+  assert.equal(rolled.status, 1, rolled.stdout);
+  assert.equal(json(rolled).code, "app-symlink");
+  assert.deepEqual(readFileSync(join(dir, "app")), untouched, "no write lands through the link");
+  assert.equal(json(runZerolang(["revisions", "--project", dir])).current, second, "the pointer does not move");
+});
+
+test("rollback refuses a snapshot that is not in the project's revision history", () => {
+  const dir = createProject();
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "leaf_sum", "--offset", "13", "--expected", "48 01 c8", "--new", "48 01 d0",
+  ]);
+  assert.equal(edited.status, 0, edited.stdout + edited.stderr);
+  const second = String(json(edited).revision);
+
+  // A snapshot whose bytes match the name it is stored under, and whose receipt is
+  // signed by the evaluator, but which no revision of this project points at. Only the
+  // history check can tell it apart from a revision this project published.
+  const forgedApp = Buffer.from(readFileSync(join(dir, "app")));
+  forgedApp[0] = (forgedApp[0] as number) ^ 0xff;
+  const forged = "sha256:" + createHash("sha256").update(forgedApp).digest("hex");
+  const snapshot = join(dir, "revisions", forged.slice("sha256:".length));
+  mkdirSync(snapshot, { recursive: true });
+  writeFileSync(join(snapshot, "app"), forgedApp);
+  const stored = JSON.parse(
+    readFileSync(join(dir, "revisions", second.slice("sha256:".length), "receipt.json"), "utf8"),
+  ) as SealedReceipt;
+  const key = readFileSync(KEY_FILE, "utf8").trim();
+  writeFileSync(
+    join(snapshot, "receipt.json"),
+    JSON.stringify(sealReceipt({ ...stored.receipt, app_digest: forged }, key), null, 2) + "\n",
+  );
+
+  const untouched = readFileSync(join(dir, "app"));
+  const rolled = runZerolang(["rollback", "--project", dir, "--to", forged]);
+  assert.equal(rolled.status, 1, rolled.stdout);
+  assert.equal(json(rolled).code, "range-unknown");
+  assert.deepEqual(readFileSync(join(dir, "app")), untouched, "the working image keeps its bytes");
+  assert.equal(json(runZerolang(["revisions", "--project", dir])).current, second, "the pointer does not move");
+});
+
+test("rollback refuses a forged snapshot that does not carry this evaluator's signature", () => {
+  const dir = createProject();
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "leaf_sum", "--offset", "13", "--expected", "48 01 c8", "--new", "48 01 d0",
+  ]);
+  assert.equal(edited.status, 0, edited.stdout + edited.stderr);
+  const second = String(json(edited).revision);
+
+  // The receipt names an image the author chose and its own seal digest, but the
+  // signature is the one the evaluator made over the revision it actually published.
+  const forgedApp = Buffer.from(readFileSync(join(dir, "app")));
+  forgedApp[0] = (forgedApp[0] as number) ^ 0xff;
+  const forged = "sha256:" + createHash("sha256").update(forgedApp).digest("hex");
+  const snapshot = join(dir, "revisions", forged.slice("sha256:".length));
+  mkdirSync(snapshot, { recursive: true });
+  writeFileSync(join(snapshot, "app"), forgedApp);
+  const stored = JSON.parse(
+    readFileSync(join(dir, "revisions", second.slice("sha256:".length), "receipt.json"), "utf8"),
+  ) as SealedReceipt;
+  const rewritten: SealedReceipt = {
+    receipt: { ...stored.receipt, app_digest: forged },
+    seal: { ...stored.seal },
+  };
+  rewritten.seal.digest = "sha256:" + createHash("sha256").update(serializeReceipt(rewritten.receipt)).digest("hex");
+  writeFileSync(join(snapshot, "receipt.json"), JSON.stringify(rewritten, null, 2) + "\n");
+
+  const untouched = readFileSync(join(dir, "app"));
+  const rolled = runZerolang(["rollback", "--project", dir, "--to", forged]);
+  assert.equal(rolled.status, 1, rolled.stdout);
+  assert.equal(json(rolled).code, "receipt-untrusted");
+  assert.deepEqual(readFileSync(join(dir, "app")), untouched, "the working image keeps its bytes");
+  assert.equal(json(runZerolang(["revisions", "--project", dir])).current, second, "the pointer does not move");
+});
+
+test("edit refuses to write the working image through a symlink", () => {
+  const dir = createProject();
+  const before = String(json(runZerolang(["revisions", "--project", dir])).current);
+
+  // The link names a file that holds the accepted image, so the base check passes and
+  // only the write itself stands between the edit and a file outside the project.
+  const outside = join(fresh(), "outside.bin");
+  const accepted = readFileSync(join(dir, "app"));
+  writeFileSync(outside, accepted);
+  const app = join(dir, "app");
+  unlinkSync(app);
+  symlinkSync(outside, app);
+
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "leaf_sum", "--offset", "13", "--expected", "48 01 c8", "--new", "48 01 d0",
+  ]);
+  assert.equal(edited.status, 1, edited.stdout);
+  assert.equal(json(edited).code, "app-symlink");
+  assert.deepEqual(readFileSync(outside), accepted, "the file the link names keeps its bytes");
+  assert.equal(lstatSync(app).isSymbolicLink(), true, "the working image is still the link");
+  assert.equal(json(runZerolang(["revisions", "--project", dir])).current, before, "no revision is published");
 });
 
 test("--version and --help report the command surface", () => {

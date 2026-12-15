@@ -27,7 +27,7 @@ pnpm run build
 ./dist/zero --version --json
 ```
 
-The last command prints the version report shown in [Build from source](/docs/install). If it prints
+The last command prints the version report shown in [Install](/docs/install). If it prints
 `{"name":"zero","version":"0.10.0",...}`, the build is complete. `pnpm run build` also
 builds `dist/guest-exec`, the helper that runs a leaf in its guest.
 
@@ -55,8 +55,8 @@ after `;` that the verifier ignores.
 
 The report starts with `"ok": true` and `"code": "verified"`, and the exit status is 0. Its `facts`
 say what was proved: 10 instructions, 1 loop, 2 branches, and no stack use. Its `oracle` says that
-`objdump` agreed on all 10 instructions. The [CLI reference](/docs/cli#verify-leaf) shows the whole
-report.
+the second decoder agreed on all 10 instructions. The [CLI reference](/docs/cli#verify-leaf) shows
+the whole report.
 
 Now break it. Change `72 f1` to `eb f1`, which makes the loop's back edge unconditional, and verify
 again. The verifier refuses the leaf and exits with status 1, because the loop no longer has a
@@ -93,9 +93,11 @@ each byte.
 zero create sum-bytes --range leaf_sum:4096:64 --leaf "$(sed 's/;.*//; s/^[0-9a-f]*: *//' leaf_sum.hex | tr -d ' \n')"
 ```
 
-`create` writes `intent.md`, `tests/public.json`, `project.json`, the `app` image, and an evaluator
-key, then verifies the leaf and publishes the first revision. The range names the byte offset and
-capacity the leaf occupies, and an edit can never move or grow it.
+`create` writes `intent.md`, `tests/public.json`, `project.json`, and the `app` image, then verifies
+the leaf and publishes the first revision. The receipt key is the evaluator's, not the project's: it
+is created outside the project in `~/.zerolang/key` (or the file named by `ZEROLANG_KEY_FILE`) the
+first time it is needed. The range names the byte offset and capacity the leaf occupies, and an edit
+can never move or grow it.
 
 ## 6. Write the intent
 
@@ -145,9 +147,9 @@ zero edit --project sum-bytes --range leaf_sum --offset 13 --expected "48 01 c8"
 
 The edit names the current base, the range, the offset inside it, the bytes you expect there, and the
 replacement, which must be the same length. The image is verified and the cases run before anything
-is published; a stale base, a mismatch in the expected bytes, an overrun, or a leaf that stops
-verifying is refused and the project is left unchanged. Every earlier revision stays in
-`revisions/`.
+is published; a stale base, a mismatch in the expected bytes, an overrun, a working image that is a
+symbolic link, or a leaf that stops verifying is refused and the project is left unchanged. Every
+earlier revision stays in `revisions/`.
 
 ## 10. Read the receipt
 
@@ -163,4 +165,6 @@ grants nothing: the evaluator re-derives every digest, checks its authentication
 forged, edited, or stale one.
 
 `rollback` points the project at an earlier revision and restores its image, so what you read and
-what you run stay the same revision.
+what you run stay the same revision. It accepts only a revision on the project's authenticated
+history, and it refuses a working image or project directory that is a symbolic link, so a restored
+image never lands outside the project.

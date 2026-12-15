@@ -40,6 +40,8 @@ const USAGE: readonly string[] = [
   "  trace-leaf like run-leaf, plus [--max-steps N] and [--predict FILE]",
   "  Both verify the bytes first and refuse a leaf the verifier rejects.",
   "  --unverified runs rejected bytes for lab work and says so in the report.",
+  "  A run needs unprivileged namespaces; --allow-no-namespaces is the lab opt-out for",
+  "  a host that cannot provide them, and the report records which way it went.",
 ];
 
 export type Options = {
@@ -50,6 +52,8 @@ export type Options = {
   predict: PredictedStep[] | null;
   timings: boolean;
   unverified: boolean;
+  /* True unless --allow-no-namespaces: the isolation boundary is not optional by default. */
+  requireNamespaces: boolean;
 };
 
 export type OptionsReply = {
@@ -126,6 +130,7 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     predict: null,
     timings: false,
     unverified: false,
+    requireNamespaces: true,
   };
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
@@ -136,6 +141,10 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     }
     if (flag === "--unverified") {
       options.unverified = true;
+      continue;
+    }
+    if (flag === "--allow-no-namespaces") {
+      options.requireNamespaces = false;
       continue;
     }
     const value: string | undefined = args[i + 1];
@@ -228,6 +237,7 @@ function runLeaf(args: readonly string[], trace: boolean): number {
     trace,
     maxSteps: options.maxSteps,
     unverified: options.unverified,
+    requireNamespaces: options.requireNamespaces,
   });
   if (reply.error === "unverified") {
     const verdict = reply.verification;
