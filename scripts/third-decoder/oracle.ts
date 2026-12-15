@@ -55,10 +55,12 @@ function installHint(): string {
 
 function run(path: string, args: readonly string[]): { status: number; stdout: string; stderr: string } {
   const result = spawnSync(path, args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  // spawnSync leaves stdout and stderr null when the child runs, and undefined when it
+  // cannot start at all (a missing compiler, for instance). Both are "nothing printed".
   return {
     status: result.status === null ? -1 : result.status,
-    stdout: result.stdout === null ? "" : result.stdout,
-    stderr: result.stderr === null ? "" : result.stderr,
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
   };
 }
 

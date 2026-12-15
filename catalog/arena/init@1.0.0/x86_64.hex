@@ -1,0 +1,18 @@
+0000: 48 85 f6             ; test rsi, rsi
+0003: 74 1f                ; je +0x1f (-> 0024)
+0005: 48 81 fe 01 f0 ff ff ; cmp rsi, -4095
+000c: 73 16                ; jae +0x16 (-> 0024)
+000e: 48 89 f0             ; mov rax, rsi
+0011: 48 01 d0             ; add rax, rdx
+0014: 72 0e                ; jb +0x0e (-> 0024)
+0016: 48 89 37             ; mov [rdi], rsi
+0019: 48 89 77 08          ; mov [rdi+8], rsi
+001d: 48 89 47 10          ; mov [rdi+16], rax
+0021: 31 c0                ; xor eax, eax
+0023: c3                   ; ret
+0024: 31 c0                ; xor eax, eax
+0026: 48 89 07             ; mov [rdi], rax
+0029: 48 89 47 08          ; mov [rdi+8], rax
+002d: 48 89 47 10          ; mov [rdi+16], rax
+0031: 48 c7 c0 ea ff ff ff ; mov rax, -22
+0038: c3                   ; ret

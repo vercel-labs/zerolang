@@ -169,9 +169,16 @@ export function guestBinaryExists(): boolean {
 export function buildGuest(): Failure {
   const root: string = buildRoot();
   const dist: string = join(root, "dist");
-  mkdirSync(dist, { recursive: true });
+  try {
+    mkdirSync(dist, { recursive: true });
+  } catch (error) {
+    return { error: "guest-build", detail: (error as Error).message };
+  }
+
   const target: string = join(dist, "guest-exec");
   const staged: string = join(dist, "guest-exec.build-" + String(process.pid));
+  /* A failed build must not leave the staged file behind, so every path out of this
+   * function past staging removes it. */
   const result = spawnSync("clang", guestBuildArgs(staged), {
     cwd: root,
     encoding: "utf8",
@@ -189,7 +196,7 @@ export function buildGuest(): Failure {
     renameSync(staged, target);
   } catch (error) {
     rmSync(staged, { force: true });
-    return { error: "guest-build", detail: String(error) };
+    return { error: "guest-build", detail: (error as Error).message };
   }
   return { error: "", detail: "" };
 }

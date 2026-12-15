@@ -219,6 +219,7 @@ function oneByteMap(): (Form | null)[] {
   map[0xd1] = form("group2", "shift,one", 1, 0);
   map[0xd2] = form("group2", "shift,cl", 0, 0);
   map[0xd3] = form("group2", "shift,cl", 1, 0);
+  map[0xe8] = form("call", "jmp32", 1, 4);
   map[0xe9] = form("jmp", "jmp32", 1, 4);
   map[0xeb] = form("jmp", "jmp8", 1, 1);
   map[0xf6] = form("group3", "rm", 0, 1);
@@ -398,6 +399,11 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
   cur.pos += 1;
   const size = widthBytes(rex);
 
+  // syscall is a two-byte, operand-free form. The leaf profile refuses it, because a
+  // leaf never issues a raw system call, but the catalog's audited syscall routines do.
+  if (op2 === 0x05) {
+    return finish(cur, offset, "syscall", "");
+  }
   if (op2 >= 0x40 && op2 <= 0x4f) {
     const eff = effective(cur, rex, size);
     if (eff.ok === false) return eff;

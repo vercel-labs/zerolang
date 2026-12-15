@@ -1,0 +1,41 @@
+{
+  "cases": [
+    {
+      "name": "alloc_alignment_sequence",
+      "op": "arena_alloc_alignments",
+      "aligns": [
+        1,
+        2,
+        4,
+        8,
+        16,
+        32,
+        64,
+        4096
+      ]
+    },
+    {
+      "name": "alloc_exact_capacity_then_oom",
+      "op": "arena_alloc_oom",
+      "capacity": 4096
+    },
+    {
+      "name": "alloc_align_zero_null",
+      "op": "arena_alloc_bad_align",
+      "align": 0
+    },
+    {
+      "name": "alloc_align_non_pow2_null",
+      "op": "arena_alloc_bad_align",
+      "align": 12
+    },
+    {
+      "name": "alloc_size_overflow_null",
+      "op": "arena_alloc_overflow"
+    },
+    {
+      "name": "alloc_uninitialized_null",
+      "op": "arena_alloc_uninit"
+    }
+  ]
+}

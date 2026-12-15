@@ -130,7 +130,7 @@ export function buildCfg(insns: readonly DecodedInsn[], indexOf: Map<number, num
 
   for (let i = 0; i < n; i++) {
     const insn = insns[i] as DecodedInsn;
-    if (insn.branchTarget !== null) {
+    if (insn.branchTarget !== null && insn.branchKind !== "call") {
       const target = insn.branchTarget;
       if (target < 0 || target >= byteLength) {
         return {

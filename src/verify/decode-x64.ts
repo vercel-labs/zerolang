@@ -30,7 +30,7 @@ export type MemAccess = {
   ripRelative: boolean;
 };
 
-export type BranchKind = "jmp" | "jcc" | "ret";
+export type BranchKind = "jmp" | "jcc" | "ret" | "call";
 
 export type SubRegKind = "full64" | "low32" | "low16" | "low8" | "high8";
 
@@ -816,8 +816,10 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     const dest = regName(op0.reg, width, pfx.rexPresent);
     return readableInsn(offset, cur, "lea", {
       dstReg: dest,
+      opWidth: width,
       readsRegs: memRegs(op0.mem).map(normalizeReg),
       writesRegs: [normalizeReg(dest)],
+      memAccess: op0.mem === null ? [] : [op0.mem],
     });
   }
 
@@ -1061,6 +1063,27 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
       immediate: imm,
       immediateU32: imm >= 0 && imm <= 0xffffffff ? imm : null,
       memAccess: op0.mem === null ? [] : [op0.mem],
+    });
+  }
+
+  if (op === 0xe8) {
+    if (pfx.op16) {
+      return failure(
+        "opcode-not-allowed",
+        offset,
+        bytes,
+        "a 16-bit call (66 e8) is not part of the zerolang contract; use 32-bit relative call",
+      );
+    }
+    const imm = readImm(cur, 4, true);
+    if (typeof imm !== "number") return imm;
+    return readableInsn(offset, cur, "call", {
+      opName: "call",
+      opWidth: 64,
+      branchTarget: cur.pos + imm,
+      branchKind: "call",
+      terminates: false,
+      flagEffect: "clobber",
     });
   }
 

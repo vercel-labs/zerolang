@@ -1,0 +1,30 @@
+{
+  "cases": [
+    {
+      "name": "write_pipe_full",
+      "op": "write_pipe",
+      "data_hex": "7a65726f",
+      "expect_ret": 4,
+      "expect_hex": "7a65726f"
+    },
+    {
+      "name": "write_zero_bytes",
+      "op": "write_pipe",
+      "data_hex": "",
+      "expect_ret": 0,
+      "expect_hex": ""
+    },
+    {
+      "name": "write_short_nonblock_pipe",
+      "op": "write_short_nonblock",
+      "size": 131072
+    },
+    {
+      "name": "write_bad_fd_ebadf",
+      "op": "write_bad_fd",
+      "fd": 9999,
+      "data_hex": "61",
+      "expect_ret": -9
+    }
+  ]
+}

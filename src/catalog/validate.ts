@@ -1,0 +1,282 @@
+/**
+ * On-disk validator for catalog contracts and content-addressed catalog bundles.
+ *
+ * Checks schema conformance (`contract.json` + `manifest.json`), cross-file identity,
+ * SHA-256 digests of every listed bundle file, exact `x86_64.bin` / `rodata.bin` byte
+ * lengths and digests against `contract.json`, and the canonical `bundle_digest`.
+ */
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { parseJson, type JsonValue } from "./json.ts";
+import {
+  validateContract,
+  validateManifest,
+  type BundleManifest,
+  type ManifestFileEntry,
+  type RoutineContract,
+  type SchemaIssue,
+} from "./schema.ts";
+
+export type CatalogValidationReport = {
+  ok: boolean;
+  code: string;
+  message: string;
+  id: string | null;
+  version: string | null;
+  bundleDigest: string | null;
+  codeSha256: string | null;
+  codeBytes: number | null;
+  checkedFiles: number;
+  errors: SchemaIssue[];
+};
+
+export function sha256Buffer(data: Buffer): string {
+  return "sha256:" + createHash("sha256").update(data).digest("hex");
+}
+
+/**
+ * Canonical bundle digest: SHA-256 of `<path> <sha256>\n` lines sorted by relative path.
+ * Sorting makes the seal independent of JSON key order on disk.
+ */
+export function computeBundleDigest(files: readonly ManifestFileEntry[]): string {
+  const sorted = files.slice().sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const lines: string[] = [];
+  for (const entry of sorted) {
+    lines.push(entry.path + " " + entry.sha256 + "\n");
+  }
+  return sha256Buffer(Buffer.from(lines.join(""), "utf8"));
+}
+
+function parseJsonFile(filePath: string): { ok: true; value: JsonValue } | { ok: false; message: string } {
+  let rawText: string;
+  try {
+    rawText = readFileSync(filePath, "utf8");
+  } catch (error) {
+    return { ok: false, message: `cannot read ${filePath}: ${(error as Error).message}` };
+  }
+  const parsed = parseJson(rawText);
+  if (parsed.ok === false) {
+    return { ok: false, message: `invalid JSON in ${filePath} at offset ${String(parsed.offset)}: ${parsed.message}` };
+  }
+  return { ok: true, value: parsed.value };
+}
+
+export function validateContractFile(filePath: string): CatalogValidationReport {
+  const parsed = parseJsonFile(filePath);
+  if (parsed.ok === false) {
+    return {
+      ok: false,
+      code: "contract-violation",
+      message: parsed.message,
+      id: null,
+      version: null,
+      bundleDigest: null,
+      codeSha256: null,
+      codeBytes: null,
+      checkedFiles: 0,
+      errors: [{ path: "", message: parsed.message }],
+    };
+  }
+  const checked = validateContract(parsed.value);
+  if (checked.ok === false) {
+    return {
+      ok: false,
+      code: "contract-violation",
+      message: `contract validation failed with ${String(checked.errors.length)} error(s)`,
+      id: null,
+      version: null,
+      bundleDigest: null,
+      codeSha256: null,
+      codeBytes: null,
+      checkedFiles: 1,
+      errors: checked.errors,
+    };
+  }
+  const contract: RoutineContract = checked.value;
+  return {
+    ok: true,
+    code: "valid",
+    message: "catalog contract valid",
+    id: contract.id,
+    version: contract.version,
+    bundleDigest: null,
+    codeSha256: contract.code_sha256,
+    codeBytes: contract.code_bytes,
+    checkedFiles: 1,
+    errors: [],
+  };
+}
+
+export function validateBundleDir(dirPath: string): CatalogValidationReport {
+  const base: CatalogValidationReport = {
+    ok: false,
+    code: "contract-violation",
+    message: "",
+    id: null,
+    version: null,
+    bundleDigest: null,
+    codeSha256: null,
+    codeBytes: null,
+    checkedFiles: 0,
+    errors: [],
+  };
+
+  const manifestPath = join(dirPath, "manifest.json");
+  const contractPath = join(dirPath, "contract.json");
+
+  const manifestJson = parseJsonFile(manifestPath);
+  if (manifestJson.ok === false) {
+    return {
+      ...base,
+      message: manifestJson.message,
+      errors: [{ path: "manifest.json", message: manifestJson.message }],
+    };
+  }
+  const manifestRes = validateManifest(manifestJson.value);
+  if (manifestRes.ok === false) {
+    return {
+      ...base,
+      message: `manifest.json failed schema validation (${String(manifestRes.errors.length)} error(s))`,
+      errors: manifestRes.errors,
+    };
+  }
+  const manifest: BundleManifest = manifestRes.value;
+
+  const contractJson = parseJsonFile(contractPath);
+  if (contractJson.ok === false) {
+    return {
+      ...base,
+      id: manifest.id,
+      version: manifest.version,
+      message: contractJson.message,
+      errors: [{ path: "contract.json", message: contractJson.message }],
+    };
+  }
+  const contractRes = validateContract(contractJson.value);
+  if (contractRes.ok === false) {
+    return {
+      ...base,
+      id: manifest.id,
+      version: manifest.version,
+      message: `contract.json failed schema validation (${String(contractRes.errors.length)} error(s))`,
+      errors: contractRes.errors,
+    };
+  }
+  const contract: RoutineContract = contractRes.value;
+
+  const issues: SchemaIssue[] = [];
+  if (manifest.id !== contract.id) {
+    issues.push({ path: "manifest.id", message: `manifest id (${manifest.id}) disagrees with contract id (${contract.id})` });
+  }
+  if (manifest.version !== contract.version) {
+    issues.push({
+      path: "manifest.version",
+      message: `manifest version (${manifest.version}) disagrees with contract version (${contract.version})`,
+    });
+  }
+
+  let checkedFiles = 0;
+  let hasRodataInManifest = false;
+  for (const entry of manifest.files) {
+    if (entry.path === "rodata.bin") {
+      hasRodataInManifest = true;
+    }
+    const full = join(dirPath, entry.path);
+    if (!existsSync(full)) {
+      issues.push({ path: "files." + entry.path, message: "file listed in manifest is missing on disk" });
+      continue;
+    }
+    let data: Buffer;
+    try {
+      data = readFileSync(full);
+    } catch (error) {
+      issues.push({ path: "files." + entry.path, message: (error as Error).message });
+      continue;
+    }
+    checkedFiles += 1;
+    const actual = sha256Buffer(data);
+    if (actual !== entry.sha256) {
+      issues.push({
+        path: "files." + entry.path,
+        message: `digest mismatch: expected ${entry.sha256}, got ${actual}`,
+      });
+    }
+    if (entry.path === "x86_64.bin") {
+      if (data.length !== contract.code_bytes) {
+        issues.push({
+          path: "contract.code_bytes",
+          message: `x86_64.bin is ${String(data.length)} bytes, contract declares ${String(contract.code_bytes)}`,
+        });
+      }
+      if (actual !== contract.code_sha256) {
+        issues.push({
+          path: "contract.code_sha256",
+          message: `x86_64.bin digest (${actual}) disagrees with contract.code_sha256 (${contract.code_sha256})`,
+        });
+      }
+    }
+    if (entry.path === "rodata.bin") {
+      if (contract.rodata === null) {
+        issues.push({ path: "contract.rodata", message: "manifest lists rodata.bin, but contract.rodata is null" });
+      } else {
+        if (data.length !== contract.rodata.bytes) {
+          issues.push({
+            path: "contract.rodata.bytes",
+            message: `rodata.bin is ${String(data.length)} bytes, contract declares ${String(contract.rodata.bytes)}`,
+          });
+        }
+        if (actual !== contract.rodata.sha256) {
+          issues.push({
+            path: "contract.rodata.sha256",
+            message: `rodata.bin digest (${actual}) disagrees with contract.rodata.sha256 (${contract.rodata.sha256})`,
+          });
+        }
+      }
+    }
+  }
+
+  if (contract.rodata !== null && !hasRodataInManifest) {
+    issues.push({ path: "files.rodata.bin", message: "contract declares rodata, but manifest does not list rodata.bin" });
+  }
+
+  const expectedBundleDigest = computeBundleDigest(manifest.files);
+  if (expectedBundleDigest !== manifest.bundle_digest) {
+    issues.push({
+      path: "manifest.bundle_digest",
+      message: `bundle_digest mismatch: expected ${manifest.bundle_digest}, computed ${expectedBundleDigest}`,
+    });
+  }
+
+  if (issues.length > 0) {
+    const isDigestIssue = issues.some(
+      (x) => x.message.indexOf("digest mismatch") >= 0 || x.message.indexOf("disagrees with contract.code_sha256") >= 0,
+    );
+    return {
+      ok: false,
+      code: isDigestIssue ? "catalog-digest-mismatch" : "contract-violation",
+      message: `bundle validation failed with ${String(issues.length)} error(s)`,
+      id: contract.id,
+      version: contract.version,
+      bundleDigest: manifest.bundle_digest,
+      codeSha256: contract.code_sha256,
+      codeBytes: contract.code_bytes,
+      checkedFiles,
+      errors: issues,
+    };
+  }
+
+  return {
+    ok: true,
+    code: "valid",
+    message: "catalog bundle valid",
+    id: contract.id,
+    version: contract.version,
+    bundleDigest: manifest.bundle_digest,
+    codeSha256: contract.code_sha256,
+    codeBytes: contract.code_bytes,
+    checkedFiles,
+    errors: [],
+  };
+}

@@ -1,0 +1,32 @@
+{
+  "cases": [
+    {
+      "name": "getdents64_list_and_eof",
+      "op": "getdents64_dir",
+      "files": [
+        "alpha.txt",
+        "beta.txt"
+      ],
+      "count": 4096
+    },
+    {
+      "name": "getdents64_small_buf_einval",
+      "op": "getdents64_small",
+      "count": 8,
+      "expect_ret": -22
+    },
+    {
+      "name": "getdents64_regular_file_enotdir",
+      "op": "getdents64_enotdir",
+      "count": 4096,
+      "expect_ret": -20
+    },
+    {
+      "name": "getdents64_bad_fd_ebadf",
+      "op": "getdents64_bad_fd",
+      "fd": 9999,
+      "count": 4096,
+      "expect_ret": -9
+    }
+  ]
+}

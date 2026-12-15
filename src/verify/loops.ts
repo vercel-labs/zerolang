@@ -8,6 +8,7 @@
  * counter grows past WIDEN_CAP and becomes `top`, so the proof cannot be made.
  */
 import type { DecodedInsn } from "./decode-x64.ts";
+import { callWritesRegs, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type Violation } from "./cfg.ts";
 import { MAX_TRACKED, WIDEN_CAP, isInt, regIndex, type FlowState, type RegVal } from "./domain.ts";
 import { applyInsn, negateCondition, refineOnBranch } from "./transfer.ts";
@@ -51,6 +52,16 @@ function stepOf(insn: DecodedInsn, state: FlowState, reg: string): Step | null {
   return null;
 }
 
+function insnWrites(insn: DecodedInsn, callTargets: ReadonlyMap<number, CallTarget> | null): readonly string[] {
+  if (insn.opClass === "call" && callTargets !== null) {
+    const target = callTargets.get(insn.offset);
+    if (target !== undefined) {
+      return callWritesRegs(target.contract);
+    }
+  }
+  return insn.writesRegs;
+}
+
 /** Tries to certify one loop with one candidate induction register. */
 function certifyWith(
   insns: readonly DecodedInsn[],
@@ -60,11 +71,12 @@ function certifyWith(
   body: readonly number[],
   back: number,
   reg: string,
+  callTargets: ReadonlyMap<number, CallTarget> | null,
 ): Refusal | null {
   let updateIndex = -1;
   for (const index of body) {
     const insn = insns[index] as DecodedInsn;
-    for (const written of insn.writesRegs) {
+    for (const written of insnWrites(insn, callTargets)) {
       if (written === reg) {
         updateIndex = index;
       }
@@ -94,7 +106,7 @@ function certifyWith(
   }
 
   const backInsn = insns[back] as DecodedInsn;
-  const applied = applyInsn(states[back] as FlowState, backInsn, profile);
+  const applied = applyInsn(states[back] as FlowState, backInsn, profile, callTargets);
   if (applied.ok === false) {
     const problem = applied.violation;
     return { code: problem.code, offset: problem.offset, bytesHex: problem.bytesHex, message: problem.message };
@@ -126,8 +138,30 @@ export function certifyLoops(
   cfg: Cfg,
   states: readonly FlowState[],
   profile: LeafProfile,
+  callTargets: ReadonlyMap<number, CallTarget> | null = null,
 ): LoopVerdict {
   for (const loop of cfg.loops) {
+    if (callTargets !== null) {
+      for (const index of loop.body) {
+        const insn = insns[index] as DecodedInsn;
+        if (insn.opClass === "call") {
+          const target = callTargets.get(insn.offset);
+          if (target !== undefined && target.contract.termination.kind === "os_blocking") {
+            return {
+              ok: false,
+              violation: {
+                ok: false,
+                code: "non-monotone-back-edge",
+                offset: insn.offset,
+                bytesHex: insn.bytesHex,
+                violatedInvariant: "bounded loop",
+                message: `call to os_blocking routine ${target.contract.id}@${target.contract.version} is not allowed inside a verified leaf loop`,
+              },
+            };
+          }
+        }
+      }
+    }
     const backInsn = insns[loop.back] as DecodedInsn;
     const candidates: string[] = [];
     for (const name of ["rax", "rcx", "rdx", "rbx", "rbp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]) {
@@ -137,7 +171,7 @@ export function certifyLoops(
       let count = 0;
       for (const index of loop.body) {
         const insn = insns[index] as DecodedInsn;
-        for (const written of insn.writesRegs) {
+        for (const written of insnWrites(insn, callTargets)) {
           if (written === name) {
             count += 1;
           }
@@ -164,7 +198,7 @@ export function certifyLoops(
 
     let lastRefusal: Refusal | null = null;
     for (const candidate of candidates) {
-      const refusal = certifyWith(insns, cfg, states, profile, loop.body, loop.back, candidate);
+      const refusal = certifyWith(insns, cfg, states, profile, loop.body, loop.back, candidate, callTargets);
       if (refusal === null) {
         lastRefusal = null;
         break;

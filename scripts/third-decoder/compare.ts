@@ -85,7 +85,7 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
     return [];
   }
   // Direct branches are compared by target, and their only operand is that target.
-  if (insn.opClass === "jmp" || insn.opClass === "jcc") {
+  if (insn.opClass === "jmp" || insn.opClass === "jcc" || (insn.opClass === "call" && insn.branchTarget !== null)) {
     return [];
   }
   if (insn.opClass === "push") {
@@ -163,7 +163,7 @@ function describeOutsideOperand(operand: OracleOperand): string {
 }
 
 /** Why one operand differs, or null when the two agree. */
-function operandProblem(ours: OurOperand, outside: OracleOperand): string | null {
+function operandProblem(ours: OurOperand, outside: OracleOperand, ignoreMemoryWidth: boolean): string | null {
   if (ours.kind === "register") {
     if (outside.kind !== "register") {
       return `we name the register ${ours.name}, the outside decoder names ${describeOutsideOperand(outside)}`;
@@ -197,7 +197,7 @@ function operandProblem(ours: OurOperand, outside: OracleOperand): string | null
     if (outside.disp !== ours.disp) {
       return `we use displacement ${ours.disp}, the outside decoder uses ${outside.disp}`;
     }
-    if (outside.bits !== ours.bits) {
+    if (outside.bits !== ours.bits && !ignoreMemoryWidth) {
       return `we use a ${ours.bits}-bit memory operand, the outside decoder uses ${outside.bits} bits`;
     }
     return null;
@@ -264,11 +264,10 @@ function alignOperands(
 }
 
 /**
- * `lea` names an address, not a memory access: our decoder reports the registers the
- * address uses and does not record the address itself as a memory operand, while the
- * outside decoder reports the whole address as a memory operand. The registers must
- * still match. The displacement and scale of a `lea` address are not compared; our
- * decoder does not state them.
+ * `lea` names an address, not a memory access. The outside decoder reports the whole
+ * address as a memory operand and sizes it by the address size, where we report the
+ * destination width; the operand comparison that follows skips that width for a `lea`.
+ * The registers the address uses must still match.
  */
 function leaAddressProblem(mine: DecodedInsn, theirList: readonly OracleOperand[]): string | null {
   const memory = theirList[1];
@@ -382,7 +381,7 @@ export function compareAgainstOutside(
       continue;
     }
 
-    if (mine.opClass === "jmp" || mine.opClass === "jcc") {
+    if (mine.opClass === "jmp" || mine.opClass === "jcc" || (mine.opClass === "call" && mine.branchTarget !== null)) {
       const target = theirs.operands[0];
       const theirTarget =
         target !== undefined && target.kind === "immediate" ? theirs.offset + theirs.length + target.signed : null;
@@ -417,7 +416,9 @@ export function compareAgainstOutside(
     }
     const shared = Math.min(ourList.length, theirList.length);
     for (let j = 0; j < shared; j++) {
-      const problem = operandProblem(ourList[j] as OurOperand, theirList[j] as OracleOperand);
+      // A `lea` operand is an address: the outside decoder reports the address size
+      // (64 bits in long mode) where we report the destination width the profile tracks.
+      const problem = operandProblem(ourList[j] as OurOperand, theirList[j] as OracleOperand, mine.opClass === "lea");
       if (problem !== null) {
         out.push({
           hex,
