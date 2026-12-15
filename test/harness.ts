@@ -82,4 +82,11 @@ export const CASES: readonly (readonly string[])[] = [
   ["--version", "--json", "extra"],
   ["run-leaf", "--code-hex", "31c0c3"],
   ["run-leaf", "--code-hex", "31c0c3", "--allow-no-namespaces"],
+  ["profile", "--file", "test/fixtures/perf/drop.hex", "--perf-input", "test/fixtures/perf/ip-period-event.perf-script.txt", "--load-va", "0x555555554000"],
+  ["profile", "--file", "test/fixtures/perf/drop.hex", "--perf-input", "test/fixtures/perf/default-script.perf-script.txt", "--load-va", "555555554000", "--top", "1"],
+  ["profile", "--file", "test/fixtures/perf/drop.hex", "--perf-input", "test/fixtures/perf/default-script.perf-script.txt"],
+  ["profile", "--file", "test/fixtures/perf/drop.hex", "--perf-input", "test/fixtures/perf/bad-sample.perf-script.txt", "--load-va", "555555554000"],
+  ["profile", "--file", "test/fixtures/perf/drop.hex", "--perf-input", "test/fixtures/perf/no-samples.perf-script.txt"],
+  ["profile", "--file", "test/fixtures/perf/drop.hex", "--perf-input", "test/fixtures/perf/no-samples.perf-script.txt", "--top", "0"],
+  ["profile", "--file", "test/fixtures/perf/drop.hex"],
 ];

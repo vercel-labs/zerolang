@@ -22,6 +22,7 @@ Build it first: see [build from source](/docs/install). The binary is `dist/zero
 | `zero verify-leaf --file <path>` | Verifies one leaf from a hex file |
 | `zero run-leaf --code-hex <hex>` | Runs one verified leaf in an isolated guest |
 | `zero trace-leaf --code-hex <hex>` | The same run, with the registers at every instruction |
+| `zero profile --file <hex> --perf-input <samples>` | Maps `perf script` samples to the lines and labels of a hex file |
 | `zero create <dir> --range id:offset:capacity --leaf <hex>` | Creates a project and publishes its first revision |
 | `zero observe --project <dir> [--range <id>]` | Prints a range's bytes, capacity, used length, and digest |
 | `zero edit --project <dir> --range <id> --offset <n> --expected <hex> --new <hex>` | Replaces bytes in place, verifies, and publishes a revision |
@@ -195,6 +196,115 @@ its `trace`, the first pass through the loop body:
 
 At offset 13 the byte `0x61` is in `rcx`. The `add` at 13 puts it in `rax`, and the `inc` at 16 moves
 `rdx` to 1.
+
+## profile
+
+Maps the instruction pointers a profiler recorded back to the lines of a hex file. It reads the bytes
+through the line-framed byte map and does not decode them: each line reports its ruler offset, its
+label, and the author comment as written.
+
+```sh
+$ zero profile --file loop.hex --perf-input samples.txt --load-va 0x555555554000
+```
+
+`loop.hex` is three lines, each named with a label:
+
+```text
+0000: 31 c0              ; entry: xor eax, eax
+0002: 48 ff c0           ; inc rax
+0005: c3                 ; done: ret
+```
+
+`samples.txt` holds one sample per line, in the order the program ran:
+
+```text
+       555555554000    100000 cycles
+       555555554002     30000 cycles
+       555555554002     10000 cycles
+       555555554005     60000 cycles
+```
+
+The report keeps the hottest lines and ranges, and the rest of it is cut here:
+
+```json
+{
+  "ok": true,
+  "code": "profiled",
+  "file": "loop.hex",
+  "loadVa": "0x555555554000",
+  "samples": 4,
+  "period": 200000,
+  "mappedSamples": 4,
+  "mappedPeriod": 200000,
+  "unmappedSamples": 0,
+  "unmappedPeriod": 0,
+  "unmappedIps": [],
+  "hotLines": [
+    {
+      "file": "loop.hex",
+      "line": 2,
+      "offset": 2,
+      "spanKind": "code",
+      "label": null,
+      "rangeId": "entry",
+      "authorComment": "inc rax",
+      "samples": 2,
+      "period": 40000,
+      "sharePermille": 500,
+      "periodSharePermille": 200
+    },
+    {
+      "file": "loop.hex",
+      "line": 1,
+      "offset": 0,
+      "spanKind": "code",
+      "label": "entry",
+      "rangeId": "entry",
+      "authorComment": "xor eax, eax",
+      "samples": 1,
+      "period": 100000,
+      "sharePermille": 250,
+      "periodSharePermille": 500
+    }
+  ],
+  "hotRanges": [
+    { "rangeId": "entry", "startOffset": 0, "endOffset": 5, "samples": 3, "period": 140000, "sharePermille": 750, "periodSharePermille": 700 },
+    { "rangeId": "done", "startOffset": 5, "endOffset": 6, "samples": 1, "period": 60000, "sharePermille": 250, "periodSharePermille": 300 }
+  ],
+  "listing": [
+    " 25.0%      1 0000: 31 c0              ; entry: xor eax, eax",
+    " 50.0%      2 0002: 48 ff c0           ; inc rax",
+    " 25.0%      1 0005: c3                 ; done: ret"
+  ],
+  "limits": { "hotLines": 20, "hotRanges": 20 }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `loadVa` | The base subtracted from every address. It defaults to `0x0` |
+| `samples`, `period` | Every sample in the recording, and the sum of their periods |
+| `mappedSamples`, `mappedPeriod` | The samples whose address falls inside the bytes |
+| `unmappedSamples`, `unmappedPeriod` | The rest. `unmappedIps` names each address and its reason, `below-load-va` or `past-end` |
+| `hotLines` | Lines that received samples, most samples first, then most period, then the lowest offset |
+| `hotRanges` | The range each label opens, sorted the same way |
+| `sharePermille`, `periodSharePermille` | A part's share of all samples and of all periods, in permille |
+| `listing` | Every source line with its sample share and count in front of it |
+| `limits` | How many hot lines and hot ranges the report kept |
+
+`--load-va <hex>` takes hex with or without `0x`. For a position-independent executable, add the base
+its `/proc/<pid>/maps` entry shows to each file offset.
+
+`--top <n>` sets how many hot lines and hot ranges the report keeps. The default is 20. Totals,
+unmapped addresses, and the listing still cover every sample.
+
+The recording is `perf script` output, either `perf script -F ip,period,event` or `perf script` with
+its default fields. A line that is not a sample address is refused with `perf-bad-ip`, its line
+number, and the token, and a recording with no samples is refused with `perf-empty`. Both exit with
+status 1.
+
+`zero profile` reads a recording; it does not collect one. Collect it on a host that permits
+`perf_event_paranoid` at 2 or lower. Profiling a guest run from inside `zero` is not available yet.
 
 ## Errors
 

@@ -1,0 +1,10 @@
+# perf script -F ip,period,event, recorded on Linux x86_64.
+# One sample per line: IP, period, event.
+       555555554000    100000 cycles
+       555555554002     50000 cycles
+       555555554002     25000 cycles
+       555555554007     12500 cycles
+       555555554009     12500 cycles
+       555555554013      6250 cycles
+       555555554100    100000 cycles
+       555555553000     50000 cycles
