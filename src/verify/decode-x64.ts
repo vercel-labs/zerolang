@@ -706,9 +706,12 @@ function decodeGroup3(cur: Cursor, offset: number, pfx: PrefixState, op: number)
     for (const r of memRegs(op0.mem)) {
       reads.push(normalizeReg(r));
     }
+    // The byte forms work in ax: mul and imul leave the product there, and div and idiv
+    // split it into al and ah. Only the wider forms reach rdx, as the high half of the
+    // dividend or the high half of the product.
+    const byteOp = width === 8;
     reads.push("rax");
-    if (group === 6 || group === 7) {
-      // A division consumes the 2n-bit dividend in rdx:rax.
+    if (!byteOp && (group === 6 || group === 7)) {
       reads.push("rdx");
     }
     const opName = group === 4 ? "mul" : group === 5 ? "imul" : group === 6 ? "div" : "idiv";
@@ -719,7 +722,7 @@ function decodeGroup3(cur: Cursor, offset: number, pfx: PrefixState, op: number)
       opWidth: width,
       srcWidth: width,
       readsRegs: reads,
-      writesRegs: ["rax", "rdx"],
+      writesRegs: byteOp ? ["rax"] : ["rax", "rdx"],
       flagEffect: "clobber",
       memAccess: op0.mem === null ? [] : [op0.mem],
     });
@@ -1259,12 +1262,33 @@ const SHAPE_NONE = shape(false, false, false, false, false, false, false);
 const SHAPE_OPAQUE = shape(false, false, false, true, false, false, false);
 
 /**
+ * Whether the prefix bytes between `insnStart` and `opcodeAt` include a REX prefix with
+ * the B bit set. Scanning stops at the instruction start, so a byte that ends the
+ * previous instruction can never be read as a prefix of this one.
+ */
+function rexBBefore(bytes: readonly number[], opcodeAt: number, insnStart: number): boolean {
+  let pos = opcodeAt - 1;
+  while (pos >= insnStart) {
+    const byte = bytes[pos] as number;
+    if (byte === 0x66) {
+      pos -= 1;
+      continue;
+    }
+    if (byte >= 0x40 && byte <= 0x4f) {
+      return (byte & 1) !== 0;
+    }
+    break;
+  }
+  return false;
+}
+
+/**
  * What a REX prefix can change about the instruction after it, read from the opcode
  * alone. A set bit matters when it selects a register, widens an operand, or extends an
  * index; with no bit set, the prefix still matters before an instruction that names one
  * of the byte registers it renames (`ah` becomes `spl`).
  */
-function shapeOf(bytes: readonly number[], opcodeAt: number): InsnShape {
+function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number): InsnShape {
   const op = bytes[opcodeAt] as number;
 
   if (op === 0x0f) {
@@ -1304,7 +1328,14 @@ function shapeOf(bytes: readonly number[], opcodeAt: number): InsnShape {
   if (op === 0x88 || op === 0x8a) return shape(true, true, false, false, true, true, false);
   if (op === 0x89 || op === 0x8b) return shape(true, true, false, true, false, false, false);
   if (op === 0x8d) return shape(true, true, false, true, false, false, false);
-  if (op === 0x90) return shape(false, false, true, false, false, false, false);
+  // 90+rd is `nop` until REX.B selects a register above rax. Only that exchange has a
+  // register for REX.B to select and a width for 66 or REX.W to change, so without the
+  // bit the shape offers neither and the prefixes stay redundant.
+  if (op === 0x90) {
+    return rexBBefore(bytes, opcodeAt, insnStart)
+      ? shape(false, false, true, true, false, false, false)
+      : SHAPE_NONE;
+  }
   if (op === 0x99) return shape(false, false, false, true, false, false, false);
   if (op === 0xa8) return SHAPE_NONE;
   if (op === 0xa9) return shape(false, false, false, true, false, false, false);
@@ -1369,7 +1400,7 @@ function rexPrefixProblem(bytes: readonly number[], offset: number): string {
   const r = (rex & 4) !== 0;
   const x = (rex & 2) !== 0;
   const b = (rex & 1) !== 0;
-  const shapeHere = shapeOf(bytes, pos);
+  const shapeHere = shapeOf(bytes, pos, offset);
   // A two-byte opcode puts its ModRM byte one position later.
   const modrmAt = (bytes[pos] as number) === 0x0f ? pos + 2 : pos + 1;
   const modrm = shapeHere.modrm && modrmAt < bytes.length ? (bytes[modrmAt] as number) : -1;
@@ -1428,7 +1459,7 @@ export function decodeLeaf(bytes: readonly number[]): DecodeResult {
     }
     if ((bytes[offset] as number) === 0x66) {
       // The 66 prefix matters only where the operand size follows it.
-      if (!shapeOf(bytes, opcodePosition(bytes, offset)).widen) {
+      if (!shapeOf(bytes, opcodePosition(bytes, offset), offset).widen) {
         return failure(
           "opcode-not-allowed",
           offset,

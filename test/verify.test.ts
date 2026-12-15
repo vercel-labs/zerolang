@@ -219,6 +219,9 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a REX.B bit on a rip-relative operand", hex: "41 8b 05 00 00 00 00 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "a bare REX prefix where no byte register is renamed", hex: "40 88 c0 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "a 66 prefix on the byte accumulator test", hex: "66 a8 55 c3", code: "opcode-not-allowed", offset: 0 },
+  // A byte that ends the previous instruction is not a prefix of the next one: the
+  // 0x41 immediate of `mov al,0x41` must not make `66 90` an exchange.
+  { name: "a 66 nop after an immediate ending in a REX byte", hex: "b0 41 66 90 c3", code: "opcode-not-allowed", offset: 2 },
   { name: "a loop branching on the input length instead of its counter", hex: "31 c0 48 ff c0 48 83 fe 08 72 f7 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a decreasing counter that wraps past zero", hex: "31 c9 48 ff c9 48 83 f9 08 77 f7 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a step that never meets its exit equality", hex: "31 c9 48 83 c1 03 48 83 f9 08 75 f6 c3", code: "non-monotone-back-edge", offset: 2 },
@@ -760,6 +763,20 @@ const DECODED_AND_REFUSED: {
     message: "xchg is not part of the v1 leaf allowlist",
   },
   {
+    name: "xchg r8,rax through opcode 90",
+    hex: "49 90",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg r8w,ax through opcode 90",
+    hex: "66 41 90",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
     name: "push rax",
     hex: "50",
     opClass: "push",
@@ -817,6 +834,27 @@ test("the second decoder agrees with the decoder on every batch-one form", () =>
     }
     const checked = crossCheck(bytes, decoded.insns);
     assert.equal(checked.ok, true, fixture.name + ": " + (checked.ok === false ? checked.message : ""));
+  }
+});
+
+test("the byte multiply and divide forms leave rdx alone", () => {
+  // F6 is the 8-bit form: the product of al and the source lands in ax, and a division
+  // splits ax into al and ah. Neither one touches rdx.
+  const cases: { hex: string; reads: string[] }[] = [
+    { hex: "f6 e1", reads: ["rcx", "rax"] },
+    { hex: "f6 e9", reads: ["rcx", "rax"] },
+    { hex: "f6 f1", reads: ["rcx", "rax"] },
+    { hex: "f6 f9", reads: ["rcx", "rax"] },
+  ];
+  for (const entry of cases) {
+    const decoded = decodeLeaf(hexBytesOf(entry.hex));
+    if (decoded.ok === false) {
+      assert.fail(`expected the decoder to read ${entry.hex}: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.opWidth, 8, entry.hex);
+    assert.deepEqual(insn.readsRegs, entry.reads, entry.hex);
+    assert.deepEqual(insn.writesRegs, ["rax"], entry.hex);
   }
 });
 
