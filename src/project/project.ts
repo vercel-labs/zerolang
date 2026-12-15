@@ -43,6 +43,13 @@ export type Problem = { ok: false; code: string; message: string };
 
 export const PROJECT_SCHEMA = "zerolang-project-v1";
 
+/**
+ * The largest image a project may describe. `create` fills an image up to the furthest
+ * range end, so an offset taken from a CLI token or from a hand-edited spec has to be
+ * bounded by the profile, not by arithmetic on that token.
+ */
+export const MAX_IMAGE_BYTES = 1048576;
+
 export function projectPath(dir: string): string {
   return join(dir, "project.json");
 }
@@ -63,6 +70,13 @@ export function parseRanges(texts: readonly string[]): RangeSpec[] | Problem {
     }
     if (file_offset < 0 || capacity <= 0 || capacity > 128) {
       return { ok: false, code: "capacity-overflow", message: `range ${range_id} has an impossible offset or capacity` };
+    }
+    if (file_offset + capacity > MAX_IMAGE_BYTES) {
+      return {
+        ok: false,
+        code: "capacity-overflow",
+        message: `range ${range_id} ends at ${file_offset + capacity}, past the ${MAX_IMAGE_BYTES}-byte image bound`,
+      };
     }
     const edges: number[] = [];
     if (parts.length > 3) {
@@ -94,12 +108,40 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
   } catch (error) {
     return { ok: false, code: "project-invalid", message: (error as Error).message };
   }
+  if (parsed === null || typeof parsed !== "object") {
+    return { ok: false, code: "project-invalid", message: "the project file is not an object" };
+  }
   if (parsed.schema !== PROJECT_SCHEMA) {
     return { ok: false, code: "project-invalid", message: `unknown project schema ${parsed.schema}` };
   }
+  if (Array.isArray(parsed.ranges) === false) {
+    return { ok: false, code: "project-invalid", message: "the project has no ranges list" };
+  }
   for (const range of parsed.ranges) {
-    if (typeof range.used_length !== "number" || range.used_length < 0 || range.used_length > range.capacity) {
+    if (range === null || typeof range !== "object") {
+      return { ok: false, code: "project-invalid", message: "the project has a range that is not an object" };
+    }
+    if (typeof range.range_id !== "string" || range.range_id.length === 0) {
+      return { ok: false, code: "project-invalid", message: "the project has a range with no id" };
+    }
+    if (Number.isInteger(range.file_offset) === false || range.file_offset < 0) {
+      return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no usable offset` };
+    }
+    if (Number.isInteger(range.capacity) === false || range.capacity <= 0) {
+      return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no usable capacity` };
+    }
+    if (range.file_offset + range.capacity > MAX_IMAGE_BYTES) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: `range ${range.range_id} ends at ${range.file_offset + range.capacity}, past the ${MAX_IMAGE_BYTES}-byte image bound`,
+      };
+    }
+    if (typeof range.used_length !== "number" || Number.isInteger(range.used_length) === false || range.used_length < 0 || range.used_length > range.capacity) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no usable length` };
+    }
+    if (Array.isArray(range.allowed_edges) === false) {
+      return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no allowed edges list` };
     }
   }
   let intent = "";
@@ -116,6 +158,9 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     for (const byte of bytes) {
       app.push(byte);
     }
+  }
+  if (app.length > MAX_IMAGE_BYTES) {
+    return { ok: false, code: "project-invalid", message: `the image is ${app.length} bytes, past the ${MAX_IMAGE_BYTES}-byte image bound` };
   }
   return { ok: true, project: { dir, file: parsed, intent, tests, app } };
 }
