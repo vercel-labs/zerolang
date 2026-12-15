@@ -273,9 +273,18 @@ function runCases(leaf: readonly number[], tests: string): { ok: true; results: 
       trace: false,
       maxSteps: 0,
       unverified: false,
+      /* A project is untrusted input, so its cases never get to run on a host without the
+       * namespaces: the run is refused, the same way the command line refuses it. */
+      requireNamespaces: true,
     });
     if (reply.error !== "") {
-      const code = reply.error.indexOf("helper") >= 0 ? "host-unavailable" : "case-invalid";
+      /* A host that cannot build the helper, give the guest its namespaces, or deny it the
+       * host file system did not run the case: that is the host, not the project's case. */
+      const host: boolean =
+        reply.error.indexOf("helper") >= 0 ||
+        reply.error === "namespaces-unavailable" ||
+        reply.error === "isolation-unavailable";
+      const code = host ? "host-unavailable" : "case-invalid";
       return { ok: false, code, message: reply.error + ": " + reply.detail, results };
     }
     const run = reply.run;

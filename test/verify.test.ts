@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { runCli } from "./harness.ts";
-import { compareWithOracle } from "../src/verify/cross-check.ts";
-import { decodeLeaf } from "../src/verify/decode-x64.ts";
+import { compareWithOracle, crossCheck } from "../src/verify/cross-check.ts";
+import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
+import { decodeWithOracle } from "../src/verify/oracle-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 
 type VerifyReport = {
@@ -29,6 +30,10 @@ type VerifyReport = {
 function verify(hex: string): { status: number; report: VerifyReport } {
   const result = runCli(["verify-leaf", "--hex", hex]);
   return { status: result.status, report: JSON.parse(result.stdout) as VerifyReport };
+}
+
+function hexBytesOf(hex: string): number[] {
+  return hex.trim().split(/\s+/).map((piece) => Number.parseInt(piece, 16));
 }
 
 // Hand-authored leaf bytes. Nothing here is produced by an assembler.
@@ -101,6 +106,68 @@ test("a 64-bit immediate leaf verifies", () => {
   assert.equal(report.facts?.instructions, 2);
 });
 
+test("a 64-bit move states an immediate only when it is exact", () => {
+  const cases: { hex: string; immediate: number | null; u32: number | null }[] = [
+    { hex: "48 b8 2a 00 00 00 00 00 00 00", immediate: 42, u32: 42 },
+    { hex: "48 b8 ff ff ff ff ff ff ff ff", immediate: -1, u32: null },
+    { hex: "48 b8 ff ff ff ff 00 00 00 00", immediate: 4294967295, u32: 4294967295 },
+    { hex: "48 b8 00 00 00 00 01 00 00 00", immediate: 4294967296, u32: null },
+    { hex: "48 b8 33 6d 43 95 ff ff ff ff", immediate: -1790743245, u32: null },
+    // A value a double cannot hold: the decoder states nothing rather than a rounded
+    // number, which would be a wrong fact about a register.
+    { hex: "48 b8 01 00 00 00 00 00 20 00", immediate: null, u32: null },
+  ];
+  for (const entry of cases) {
+    const decoded = decodeLeaf(hexBytesOf(entry.hex));
+    if (decoded.ok === false) {
+      assert.fail(`expected the decoder to accept ${entry.hex}: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.immediate, entry.immediate, entry.hex);
+    assert.equal(insn.immediateU32, entry.u32, entry.hex);
+  }
+});
+
+test("a test of the accumulator keeps the width it reads", () => {
+  const shapes: { hex: string; dstReg: string; opWidth: number; immediate: number }[] = [
+    { hex: "a8 80", dstReg: "al", opWidth: 8, immediate: -128 },
+    { hex: "a9 01 00 00 00", dstReg: "eax", opWidth: 32, immediate: 1 },
+    { hex: "48 a9 01 00 00 00", dstReg: "rax", opWidth: 64, immediate: 1 },
+    { hex: "66 a9 01 00", dstReg: "ax", opWidth: 16, immediate: 1 },
+  ];
+  for (const shape of shapes) {
+    const decoded = decodeLeaf(hexBytesOf(shape.hex));
+    if (decoded.ok === false) {
+      assert.fail(`expected the decoder to accept ${shape.hex}: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.dstReg, shape.dstReg, shape.hex);
+    assert.equal(insn.opWidth, shape.opWidth, shape.hex);
+    assert.equal(insn.immediate, shape.immediate, shape.hex);
+  }
+});
+
+test("REX prefixes whose bits change the instruction verify", () => {
+  // xor rax,r8; ret (REX.W and REX.R), mov r8d,ecx; ret (REX.B), and dl,dil; ret
+  // (a bare REX, which renames dh to sil).
+  for (const hex of ["4c 31 c0 c3", "41 89 c8 c3", "40 20 fa c3"]) {
+    const { status, report } = verify(hex);
+
+    assert.equal(status, 0, hex + ": " + report.message);
+    assert.equal(report.ok, true);
+  }
+});
+
+test("the group-1 forms 64-bit mode encodes verify", () => {
+  // add al,0x05; ret; add eax,0x11223344; ret; and eax,0x7f; ret; sub rax,0x7f; ret
+  for (const hex of ["80 c0 05 c3", "81 c0 44 33 22 11 c3", "83 e0 7f c3", "48 83 e8 7f c3"]) {
+    const { status, report } = verify(hex);
+
+    assert.equal(status, 0, hex + ": " + report.message);
+    assert.equal(report.ok, true);
+  }
+});
+
 test("instruction-framed hex with comments verifies, and comments are ignored", () => {
   const framed = "0000: 31 c0          ; xor eax, eax\n0002: c3              ; ret";
   const { status, report } = verify(framed);
@@ -140,6 +207,18 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a guard the path jumps past", hex: "eb 06 48 83 fe 08 73 07 31 c0 c3 0f b6 47 07 c3", code: "unreachable-instruction", offset: 2 },
   { name: "a counter reset inside the loop", hex: "31 c0 48 85 f6 74 13 31 d2 48 39 f2 73 0b 0f b6 0c 17 48 ff c2 31 d2 eb f0 c3 c3", code: "non-monotone-back-edge", offset: 14 },
   { name: "a 16-bit ret", hex: "66 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "the 82 group-1 alias", hex: "82 c0 01 c3", code: "opcode-not-allowed", offset: 0 },
+  // The REX prefix: every set bit has to change the instruction it precedes, and a
+  // prefix with no bit set has to rename a byte register the instruction names.
+  { name: "a bare REX prefix on ret", hex: "40 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a REX.W bit on ret", hex: "48 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a REX.R bit on ret", hex: "44 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a REX.X bit with no SIB byte", hex: "42 31 c0 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a REX.R bit on a shift group", hex: "4c d1 fa c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a REX.R bit on setcc", hex: "44 0f 95 c0 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a REX.B bit on a rip-relative operand", hex: "41 8b 05 00 00 00 00 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a bare REX prefix where no byte register is renamed", hex: "40 88 c0 c3", code: "opcode-not-allowed", offset: 0 },
+  { name: "a 66 prefix on the byte accumulator test", hex: "66 a8 55 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "a loop branching on the input length instead of its counter", hex: "31 c0 48 ff c0 48 83 fe 08 72 f7 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a decreasing counter that wraps past zero", hex: "31 c9 48 ff c9 48 83 f9 08 77 f7 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a step that never meets its exit equality", hex: "31 c9 48 83 c1 03 48 83 f9 08 75 f6 c3", code: "non-monotone-back-edge", offset: 2 },
@@ -216,6 +295,51 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
     offset: 13,
   },
 ];
+
+/**
+ * One-byte opcodes that 64-bit mode does not encode as instructions: push and pop of a
+ * segment register, the decimal adjusts, pusha and popa, BOUND, the byte form of group
+ * 1, far call, LES and LDS, AAM, AAD, SALC, and far jump. Each entry is the 32-bit-era
+ * instruction with its operands followed by ret, so a leaf is refused for what the
+ * opcode is rather than for a missing operand.
+ */
+const NOT_IN_LONG_MODE: { name: string; bytes: number[] }[] = [
+  { name: "push es", bytes: [0x06, 0xc3] },
+  { name: "pop es", bytes: [0x07, 0xc3] },
+  { name: "push cs", bytes: [0x0e, 0xc3] },
+  { name: "push ss", bytes: [0x16, 0xc3] },
+  { name: "pop ss", bytes: [0x17, 0xc3] },
+  { name: "push ds", bytes: [0x1e, 0xc3] },
+  { name: "pop ds", bytes: [0x1f, 0xc3] },
+  { name: "daa", bytes: [0x27, 0xc3] },
+  { name: "das", bytes: [0x2f, 0xc3] },
+  { name: "aaa", bytes: [0x37, 0xc3] },
+  { name: "aas", bytes: [0x3f, 0xc3] },
+  { name: "pusha", bytes: [0x60, 0xc3] },
+  { name: "popa", bytes: [0x61, 0xc3] },
+  { name: "bound eax,[rax]", bytes: [0x62, 0xc0, 0x00, 0xc3] },
+  { name: "the group-1 byte form", bytes: [0x82, 0xc0, 0x05, 0xc3] },
+  { name: "far call", bytes: [0x9a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc3] },
+  { name: "les eax,[rax]", bytes: [0xc4, 0xc0, 0x00, 0xc3] },
+  { name: "lds eax,[rax]", bytes: [0xc5, 0xc0, 0x00, 0xc3] },
+  { name: "aam", bytes: [0xd4, 0x0a, 0xc3] },
+  { name: "aad", bytes: [0xd5, 0x0a, 0xc3] },
+  { name: "salc", bytes: [0xd6, 0xc3] },
+  { name: "far jump", bytes: [0xea, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc3] },
+];
+
+function hexOfBytes(bytes: readonly number[]): string {
+  return bytes.map((byte) => byte.toString(16).padStart(2, "0")).join(" ");
+}
+
+for (const fixture of NOT_IN_LONG_MODE) {
+  NEGATIVE.push({
+    name: fixture.name + " in 64-bit mode",
+    hex: hexOfBytes(fixture.bytes),
+    code: "opcode-not-allowed",
+    offset: 0,
+  });
+}
 
 for (const fixture of NEGATIVE) {
   test(`rejects ${fixture.name}`, () => {
@@ -330,6 +454,88 @@ test("the oracle cross-check compares the byte halves an instruction names", () 
 
   const missing = compareWithOracle(decoded.insns, claimed("0x0"));
   assert.equal(missing[0]?.field, "operands");
+});
+
+test("the cross-check uses the in-process second decoder", () => {
+  const { status, report } = verify(ARITHMETIC);
+
+  assert.equal(status, 0);
+  assert.equal(report.ok, true);
+  assert.equal(report.oracle.used, true);
+  assert.equal(report.oracle.name, "builtin-x64");
+  assert.equal(report.oracle.checked, 2);
+});
+
+test("the second decoder reports boundaries, mnemonics, and operands", () => {
+  // xor eax,eax; cmp byte [rdi+rdx],0x0a; ret
+  const decoded = decodeWithOracle([0x31, 0xc0, 0x80, 0x3c, 0x17, 0x0a, 0xc3]);
+
+  assert.equal(decoded.ok, true);
+  if (decoded.ok) {
+    assert.deepEqual(
+      decoded.insns.map((insn) => [insn.offset, insn.length, insn.mnemonic]),
+      [
+        [0, 2, "xor"],
+        [2, 4, "cmp"],
+        [6, 1, "ret"],
+      ],
+    );
+    assert.equal(decoded.insns[1]?.operands, "byte ptr [rdi+rdx*1],0xa");
+  }
+});
+
+test("the second decoder refuses every opcode 64-bit mode does not encode", () => {
+  for (const fixture of NOT_IN_LONG_MODE) {
+    const decoded = decodeWithOracle(fixture.bytes);
+
+    assert.equal(decoded.ok, false, fixture.name + " decoded");
+    if (decoded.ok === false) {
+      assert.equal(decoded.offset, 0, fixture.name);
+      assert.match(decoded.message, /not an encoding in 64-bit mode/, fixture.name);
+    }
+  }
+});
+
+test("the second decoder refuses a byte it cannot account for", () => {
+  // ud2: a legal encoding that is outside the second decoder's forms.
+  const decoded = decodeWithOracle([0x0f, 0x0b]);
+
+  assert.equal(decoded.ok, false);
+  if (decoded.ok === false) {
+    assert.equal(decoded.offset, 0);
+    assert.match(decoded.message, /not a form/);
+  }
+});
+
+test("a cross-check that disagrees with the second decoder rejects the leaf", () => {
+  const bytes = [0x31, 0xc0, 0xc3];
+  const decoded = decodeLeaf(bytes);
+  if (decoded.ok === false) {
+    assert.fail(`expected the decoder to accept a three-byte leaf: ${decoded.message}`);
+  }
+
+  const honest = crossCheck(bytes, decoded.insns);
+  assert.equal(honest.ok, true);
+
+  // The second decoder reports a two-byte xor; tell the cross-check it was one byte.
+  const wrong = decoded.insns.map((insn) => ({ ...insn }));
+  (wrong[0] as { length: number }).length = 1;
+  const result = crossCheck(bytes, wrong);
+  assert.equal(result.ok, false);
+  if (result.ok === false) {
+    assert.equal(result.code, "decoder-disagreement");
+    assert.equal(result.disagreements[0]?.field, "length");
+  }
+});
+
+test("a leaf the second decoder cannot read fails closed", () => {
+  const result = crossCheck([0x0f, 0x0b], []);
+
+  assert.equal(result.ok, false);
+  if (result.ok === false) {
+    assert.equal(result.code, "oracle-failed");
+    assert.match(result.message, /offset 0/);
+  }
 });
 
 test("the hex parser strips comments and rejects malformed input", () => {

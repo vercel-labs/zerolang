@@ -68,7 +68,21 @@ export type GuestAddresses = {
 
 export type GuestIsolation = {
   seccomp: boolean;
+  /** True when the guest ran in its own user, mount, net, ipc, uts, and pid namespaces. */
   namespaces: boolean;
+  /** True when the caller required them, so a false `namespaces` here is a refusal. */
+  required: boolean;
+  /**
+   * True when the guest entered an empty root directory, so no host path exists for it.
+   * A host that denies the capability inside its namespaces reports false here.
+   */
+  root: boolean;
+  /**
+   * True when the guest runs under a Landlock ruleset that allows no file system access,
+   * which holds without any capability. At least one of `root` and `fs` is true on a
+   * correctly working host.
+   */
+  fs: boolean;
 };
 
 export type GuestRun = {
@@ -149,7 +163,7 @@ export function emptyRun(): GuestRun {
     signal: null,
     signalName: null,
     fault: null,
-    isolation: { seccomp: false, namespaces: false },
+    isolation: { seccomp: false, namespaces: false, required: false, root: false, fs: false },
     addresses: { code: "", input: "", stackTop: "" },
     limits: { timeoutMs: 0, cpuMs: 0, rssBytes: 0, stdoutCap: 0, stderrCap: 0 },
     steps: 0,
