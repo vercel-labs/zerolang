@@ -674,6 +674,13 @@ function editCommand(args: Args): number {
   if (authenticated.ok === false) {
     return refuse("receipt-untrusted", authenticated.message);
   }
+  // The edit is bounded and verified with the project's ranges, so they have to be the
+  // ranges the authenticated revision recorded. Otherwise a hand-edited project.json
+  // could grow a range's used length and publish bytes under a new receipt.
+  const rangeDrift = rangesMismatch(project.file.ranges, accepted.sealed.receipt.ranges);
+  if (rangeDrift !== null) {
+    return refuse("receipt-untrusted", rangeDrift);
+  }
 
   const expected = hexBytes(expectedHex);
   const replacement = hexBytes(newHex);
@@ -733,24 +740,78 @@ function editCommand(args: Args): number {
   return EXIT_OK;
 }
 
+/** The first difference between the project's ranges and the ones the receipt recorded. */
+function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRecord[]): string | null {
+  if (project.length !== receipt.length) {
+    return "the project has " + String(project.length) + " ranges, the authenticated revision has " + String(receipt.length);
+  }
+  for (let i = 0; i < project.length; i++) {
+    const left = project[i] as RangeSpec;
+    const right = receipt[i] as RangeRecord;
+    if (left.range_id !== right.range_id) {
+      return "the authenticated revision has range " + right.range_id + " at position " + String(i) + ", the project has " + left.range_id;
+    }
+    const name = "range " + left.range_id;
+    if (left.file_offset !== right.file_offset) {
+      return name + " has file offset " + String(left.file_offset) + ", the authenticated revision has " + String(right.file_offset);
+    }
+    if (left.capacity !== right.capacity) {
+      return name + " has capacity " + String(left.capacity) + ", the authenticated revision has " + String(right.capacity);
+    }
+    if (left.used_length !== right.used_length) {
+      return name + " has used length " + String(left.used_length) + ", the authenticated revision has " + String(right.used_length);
+    }
+    if (left.allowed_edges.length !== right.allowed_edges.length) {
+      return name + " has " + String(left.allowed_edges.length) + " allowed edges, the authenticated revision has " + String(right.allowed_edges.length);
+    }
+    for (let e = 0; e < left.allowed_edges.length; e++) {
+      if ((left.allowed_edges[e] as number) !== (right.allowed_edges[e] as number)) {
+        return name + " has allowed edge " + String(left.allowed_edges[e] as number) + " at position " + String(e) +
+          ", the authenticated revision has " + String(right.allowed_edges[e] as number);
+      }
+    }
+  }
+  return null;
+}
+
 function testCommand(args: Args): number {
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
   }
   const project = loaded.project;
-  const refusal = verifyRanges(project.app, project.file.ranges);
-  if (refusal !== null) {
-    emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
-    return EXIT_REJECTED;
+  const suite = suiteState(project.tests);
+  if (suite.kind === "invalid") {
+    return refuse("suite-invalid", suite.message);
   }
   const current = currentDigest(project.dir);
   let recorded = 0;
   if (current !== null) {
-    const revision = loadRevision(project.dir, current);
-    if (revision.ok) {
-      recorded = revision.sealed.receipt.results.public.length;
+    // The verifier reads the project's ranges, so they have to be the ranges the
+    // authenticated receipt recorded. A project.json edited by hand could otherwise give
+    // an unused range a used length and pass bytes the evaluator never verified.
+    const key = readEvaluatorKey();
+    if (key === null) {
+      return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
     }
+    const revision = loadRevision(project.dir, current);
+    if (revision.ok === false) {
+      return refuse(revision.code, revision.message);
+    }
+    const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, key);
+    if (checked.ok === false) {
+      return refuse("receipt-untrusted", checked.message);
+    }
+    const mismatch = rangesMismatch(project.file.ranges, revision.sealed.receipt.ranges);
+    if (mismatch !== null) {
+      return refuse("receipt-untrusted", mismatch);
+    }
+    recorded = revision.sealed.receipt.results.public.length;
+  }
+  const refusal = verifyRanges(project.app, project.file.ranges);
+  if (refusal !== null) {
+    emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
+    return EXIT_REJECTED;
   }
   const wanted = flagValue(args, "range");
   let chosen: RangeSpec | null = null;
@@ -766,10 +827,6 @@ function testCommand(args: Args): number {
     return refuse("range-unknown", "this project has no ranges");
   }
   const range = chosen;
-  const suite = suiteState(project.tests);
-  if (suite.kind === "invalid") {
-    return refuse("suite-invalid", suite.message);
-  }
   if (suite.kind === "empty") {
     emit(JSON.stringify({
       ok: true,

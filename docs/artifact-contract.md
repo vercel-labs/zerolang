@@ -251,6 +251,11 @@ Rules, all mandatory:
 - The pinned envelope matches its recorded digest.
 - Segment lengths and permissions match the profile; the stack is not executable.
 - The image is byte-identical to the prior revision outside the declared span.
+- `test` checks the project against the authenticated receipt of the current revision:
+  the receipt must authenticate, and `project.json` must list the same ranges the
+  receipt recorded (id, file offset, capacity, used length, and allowed edges, in the
+  same order). Any difference is `receipt-untrusted`. The receipt, not a hand-edited
+  project file, decides which bytes were verified.
 
 **Decoding**
 

@@ -694,6 +694,85 @@ test("a multi-range project whose unused ranges are all trap padding verifies", 
   assert.equal(json(tested).ranges, 2);
 });
 
+test("test refuses a project whose ranges differ from the authenticated revision", () => {
+  const dir = fresh();
+  const created = runZerolang(["create", dir, "--range", "a:0:64", "--range", "b:64:64", "--leaf", LEAF]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  // Bytes written by hand into the unused range: the padding check refuses them.
+  const appPath = join(dir, "app");
+  const app = readFileSync(appPath);
+  app[64] = 0x90;
+  app[65] = 0x90;
+  app[66] = 0xc3;
+  writeFileSync(appPath, app);
+  const first = runZerolang(["test", "--project", dir]);
+  assert.equal(first.status, 1, first.stdout);
+  assert.equal(json(first).code, "outside-span-changed");
+
+  // Raising used_length in project.json would make those bytes look like a leaf that
+  // starts at range b. The receipt still records 0 used bytes for range b, so the
+  // project no longer describes the revision the evaluator verified.
+  const specPath = join(dir, "project.json");
+  const spec = JSON.parse(readFileSync(specPath, "utf8")) as { ranges: { range_id: string; used_length: number }[] };
+  for (const range of spec.ranges) {
+    if (range.range_id === "b") {
+      range.used_length = 3;
+    }
+  }
+  writeFileSync(specPath, JSON.stringify(spec, null, 2) + "\n");
+
+  const second = runZerolang(["test", "--project", dir]);
+  assert.equal(second.status, 1, second.stdout + second.stderr);
+  const report = json(second);
+  assert.equal(report.code, "receipt-untrusted");
+  assert.match(String(report.message), /range b has used length 3, the authenticated revision has 0/);
+});
+
+test("edit refuses a hand-edited range list instead of publishing under a new receipt", () => {
+  const dir = fresh();
+  const created = runZerolang(["create", dir, "--range", "a:0:64", "--range", "b:64:64", "--leaf", LEAF]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const before = json(runZerolang(["revisions", "--project", dir]));
+
+  // The working image still matches the revision; only project.json claims range b uses
+  // three bytes. Accepting the edit would publish those three bytes under a fresh receipt.
+  const specPath = join(dir, "project.json");
+  const spec = JSON.parse(readFileSync(specPath, "utf8")) as { ranges: { range_id: string; used_length: number }[] };
+  for (const range of spec.ranges) {
+    if (range.range_id === "b") {
+      range.used_length = 3;
+    }
+  }
+  writeFileSync(specPath, JSON.stringify(spec, null, 2) + "\n");
+
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "b", "--offset", "0", "--expected", "cc cc cc", "--new", "90 90 c3",
+  ]);
+  assert.equal(edited.status, 1, edited.stdout + edited.stderr);
+  assert.equal(json(edited).code, "receipt-untrusted");
+  const after = json(runZerolang(["revisions", "--project", dir]));
+  assert.deepEqual(after.revisions, before.revisions, "a refused edit publishes nothing");
+  assert.equal(after.current, before.current);
+});
+
+test("test refuses a project with fewer ranges than the authenticated revision", () => {
+  const dir = fresh();
+  const created = runZerolang(["create", dir, "--range", "a:0:64", "--range", "b:64:64", "--leaf", LEAF]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const specPath = join(dir, "project.json");
+  const spec = JSON.parse(readFileSync(specPath, "utf8")) as { ranges: { range_id: string }[] };
+  spec.ranges = spec.ranges.filter((range) => range.range_id !== "b");
+  writeFileSync(specPath, JSON.stringify(spec, null, 2) + "\n");
+
+  const tested = runZerolang(["test", "--project", dir]);
+  assert.equal(tested.status, 1, tested.stdout);
+  const report = json(tested);
+  assert.equal(report.code, "receipt-untrusted");
+  assert.match(String(report.message), /the project has 1 ranges, the authenticated revision has 2/);
+});
+
 test("--version and --help report the command surface", () => {
   const version = json(runZerolang(["--version", "--json"]));
   assert.equal(version.name, "zero");
