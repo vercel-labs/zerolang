@@ -153,6 +153,58 @@ test("edit refuses a length change and a change past the capacity", () => {
   assert.equal(json(past).code, "capacity-overflow");
 });
 
+test("create refuses a range offset past the image bound", () => {
+  const dir = fresh();
+  const absurd = runZerolang(["create", dir, "--range", "leaf:2000000000:128", "--leaf", "31 c0 c3"]);
+  assert.equal(absurd.status, 1, "an offset of two billion bytes must be refused, not allocated");
+  assert.equal(json(absurd).code, "capacity-overflow");
+  assert.equal(existsSync(join(dir, "project.json")), false, "nothing is written");
+
+  const huge = runZerolang(["create", fresh(), "--range", "leaf:1e100:128", "--leaf", "31 c0 c3"]);
+  assert.equal(huge.status, 1);
+  assert.equal(json(huge).code, "capacity-overflow");
+
+  const past = runZerolang(["create", fresh(), "--range", "leaf:1048449:128", "--leaf", "31 c0 c3"]);
+  assert.equal(past.status, 1, "one byte past the bound is refused");
+  assert.equal(json(past).code, "capacity-overflow");
+
+  const atBound = fresh();
+  const created = runZerolang(["create", atBound, "--range", "leaf:1048448:128", "--leaf", "31 c0 c3"]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  assert.equal(existsSync(join(atBound, "project.json")), true, "a range ending exactly at the bound creates");
+});
+
+test("a project spec with an absurd range offset is refused on load", () => {
+  const dir = createProject();
+  const path = join(dir, "project.json");
+  const spec = JSON.parse(readFileSync(path, "utf8")) as { ranges: { file_offset: number }[] };
+  (spec.ranges[0] as { file_offset: number }).file_offset = 2000000000;
+  writeFileSync(path, JSON.stringify(spec, null, 2) + "\n");
+  const tested = runZerolang(["test", "--project", dir]);
+  assert.equal(tested.status, 1);
+  assert.equal(json(tested).code, "project-invalid");
+});
+
+test("a project spec with an unusable capacity or ranges shape is refused on load", () => {
+  const zero = createProject();
+  const zeroPath = join(zero, "project.json");
+  const zeroSpec = JSON.parse(readFileSync(zeroPath, "utf8")) as { ranges: { capacity: number }[] };
+  (zeroSpec.ranges[0] as { capacity: number }).capacity = 0;
+  writeFileSync(zeroPath, JSON.stringify(zeroSpec, null, 2) + "\n");
+  const zeroRun = runZerolang(["test", "--project", zero]);
+  assert.equal(zeroRun.status, 1, "a zero capacity must not reach the verifier");
+  assert.equal(json(zeroRun).code, "project-invalid");
+
+  const shape = createProject();
+  const shapePath = join(shape, "project.json");
+  const shapeSpec = JSON.parse(readFileSync(shapePath, "utf8")) as { ranges: unknown };
+  shapeSpec.ranges = {};
+  writeFileSync(shapePath, JSON.stringify(shapeSpec, null, 2) + "\n");
+  const shapeRun = runZerolang(["observe", "--project", shape]);
+  assert.equal(shapeRun.status, 1);
+  assert.equal(json(shapeRun).code, "project-invalid");
+});
+
 test("test verifies every range and reports when a project has no cases", () => {
   const dir = createProject();
   const tested = runZerolang(["test", "--project", dir]);

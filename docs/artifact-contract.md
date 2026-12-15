@@ -38,6 +38,9 @@ There is no parallel source tree, no per-module hex directory, and no build step
 - A profile reserves each model-authored range at a **fixed entry address** with a
   **fixed capacity**. Unused capacity inside a range is filled with `0xCC` (trap)
   padding.
+- A project image is at most 1048576 bytes. A range whose offset plus capacity ends
+  past that bound is refused: `capacity-overflow` for a `create` token, and
+  `project-invalid` for a project file read from disk.
 
 The v1 envelope reads up to 4096 bytes from `stdin`, calls one leaf, prints the
 returned integer in decimal on `stdout`, and exits. It owns the process boundary; the
