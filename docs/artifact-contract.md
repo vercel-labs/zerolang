@@ -231,10 +231,14 @@ bytes in, bytes out, nothing assembled in between.
 profiler recorded back to the lines of a hex source. It reads the bytes through the
 byte map and never decodes them. It changes no byte and writes no file.
 
-- The sample stream is `perf script` output, either `perf script -F ip,period,event`
-  (`ip period event` per line, period and event optional) or `perf script` with its
-  default fields (a header holding `<period> <event>:` and the address after it). Blank
-  lines and `#` lines are ignored.
+- The sample stream is `perf script` output. `perf` fixes the field order regardless of
+  the order `-F` names them in, so the address comes last and a line reads `period
+  event: address` for `-F ip,period,event`, `period address` for `-F ip,period`,
+  `address` for `-F ip`, and `address symbol (object)` when the symbol and the object
+  are asked for. The default field set puts a header of `comm tid time: period event:`
+  in front. A hand-written pair list is read as `address period [event]`, with the
+  address first when it carries an `0x` prefix, and without the prefix a two-field line
+  is read in `perf`'s order, period first. Blank lines and `#` lines are ignored.
 - An address becomes a byte offset by subtracting `--load-va`, which defaults to
   `0x0`. The address of a position-independent executable is its load base plus its
   file offset.
