@@ -205,6 +205,27 @@ Three annotations have a meaning to those lenses:
 A label is a name a lens resolves to an offset. It is not a byte, a fixup, or a target the
 program is built from; the bytes are complete without it.
 
+Two read-only checks compare what a line says with the bytes it already holds. Neither
+one decodes an instruction, and neither changes a byte.
+
+- `ruler-mismatch`: a written ruler differs from the line's byte offset. The origin is
+  the offset of the first ruler in the file, or `--base` when one is given.
+- `branch-target-mismatch`: a line whose bytes start `eb`, `e9`, `e8`, `70`–`7f`, or
+  `0f 80`–`0f 8f` carries its displacement in its own bytes. A comment on that line that
+  names a target must name the target those bytes reach.
+
+A comment names a target after its mnemonic, in one of three forms:
+
+- a hex offset in the ruler's notation: `; jz 0009`, `; jz 0x9`;
+- a displacement from the next instruction: `; jb +0x0e`, `; jmp -0x09`;
+- a label the source defines: `; jz restore`.
+
+Any of them may be restated in parentheses, as in `; je +0x30 (-> 0035)`, and the second
+statement is checked too. A comment that names another transfer than the bytes start, such
+as `call` on a line that begins `eb`, is also a `branch-target-mismatch`. A label the
+source never defines is `label-unknown`, and a label defined at two offsets is
+`label-duplicate`. A line inside a `; data:` span is not read for branches.
+
 The same rule applies to any other view (spaced hex pairs, decimal byte arrays):
 bytes in, bytes out, nothing assembled in between.
 
@@ -428,7 +449,12 @@ apply:
 `edge-into-trap`, `entry-into-interior`, `unreachable-instruction`, `missing-bound-guard`,
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
 `hidden-vector-mismatch`, `receipt-untrusted`, `app-symlink`, `guest-fault`,
-`limit-exceeded`.
+`limit-exceeded`, `ruler-mismatch`, `branch-target-mismatch`, `label-unknown`,
+`label-duplicate`.
+
+The four source codes carry `line`, `offset`, `ruler` (as written), `expectedOffset`,
+`intendedLabel`, `intendedOffset`, `actualTarget`, and `authorComment`. Offsets are in
+the ruler's notation.
 
 An unknown or ambiguous condition maps to `undecodable` or `envelope-mismatch` as
 appropriate. It never maps to success.

@@ -157,6 +157,16 @@ is discarded first. A comment never influences emitted bytes, never encodes an i
 introduces a label, macro, directive, or fixup. The same rule applies to any other view, such as
 spaced hex pairs or a decimal byte array: bytes in, bytes out, nothing assembled in between.
 
+A diagnostic lens may read the ruler and the comment without decoding anything, and
+`zero lint-offsets --file <path>` does. It reports `ruler-mismatch` when a written ruler
+differs from the line's byte offset (the origin is the first ruler in the file, or `--base`),
+and `branch-target-mismatch` when a line starts a direct branch or call — `eb`, `e9`, `e8`,
+`70`–`7f`, `0f 80`–`0f 8f` — and its comment names a target the bytes do not reach. The
+comment names a target as a hex offset (`; jz 0009`), a displacement (`; jb +0x0e`), or a
+`; name:` label (`; jz restore`), and may restate it in parentheses as `(-> 0035)`. A label
+the file never defines is `label-unknown`, and a label defined at two offsets is
+`label-duplicate`. Neither check changes a byte.
+
 ## What an edit must satisfy
 
 `edit` is the only write primitive, and it has one shape: `(base_digest, range_id, offset,
@@ -227,4 +237,8 @@ ambiguous condition maps to `undecodable` or `envelope-mismatch`. It never maps 
 | `illegal-memory-access`   | Memory outside the input buffer or the leaf frame is read or written         |
 | `hidden-vector-mismatch`  | A hidden case disagrees with the image                                      |
 | `guest-fault`             | The candidate faulted in the guest                                          |
+| `ruler-mismatch`          | A written byte-offset ruler is not the line's byte offset                   |
+| `branch-target-mismatch`  | A branch or call comment names a target the line's bytes do not reach       |
+| `label-unknown`           | A branch comment names a label the source never defines                     |
+| `label-duplicate`         | Two labels of one name are defined at two offsets                           |
 | `limit-exceeded`          | CPU time, memory, output size, or wall clock exceeded the limit             |

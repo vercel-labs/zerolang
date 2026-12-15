@@ -60,6 +60,7 @@ test("--help --json lists the commands as JSON", () => {
     "verify-leaf",
     "run-leaf",
     "trace-leaf",
+    "lint-offsets",
     "catalog",
     "create",
     "observe",

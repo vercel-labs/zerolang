@@ -44,7 +44,9 @@ import {
 } from "../project/project.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
 import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
+import { checkOffsets } from "../lint/offsets.ts";
 import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
+import { parseHexWithMap } from "../verify/source-map.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE } from "../verify/isa-profile.ts";
@@ -62,6 +64,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "verify-leaf",
   "run-leaf",
   "trace-leaf",
+  "lint-offsets",
   "catalog",
   "create",
   "observe",
@@ -94,6 +97,8 @@ const USAGE = [
   "  zero rollback --project <dir> --to <digest>",
   "                                          point the project at an earlier revision",
   "  zero verify-leaf --hex \"<hex>\" [--calls <json>] [--json]  verify one leaf from hex bytes",
+  "  zero lint-offsets --file <path> [--base <hex>] [--json]",
+  "                                          check rulers and branch comments against the bytes",
   "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
   "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
   "  zero trace-leaf  --code FILE [--json]   run a leaf and record its instruction trace",
@@ -567,6 +572,66 @@ function observeCommand(args: Args): number {
   return EXIT_OK;
 }
 
+/**
+ * Checks a hex file's rulers and branch comments against its bytes. Read-only: it reads
+ * the file, maps its lines, and prints the problems in source order. Nothing is decoded
+ * and nothing is written.
+ */
+function lintOffsetsCommand(args: Args): number {
+  const file = flagValue(args, "file");
+  if (file === null) {
+    return usageError("lint-offsets needs --file <path>");
+  }
+  const baseText = flagValue(args, "base");
+  let base: number | null = null;
+  if (baseText !== null) {
+    const parsed = offsetNumber(baseText);
+    if (parsed === null) {
+      return usageError("--base must be a non-negative integer, in decimal or 0x hex");
+    }
+    base = parsed;
+  }
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    return usageError("cannot read " + file + ": " + (error as Error).message);
+  }
+  const parsed = parseHexWithMap(text, file);
+  if (parsed.ok === false) {
+    emit(JSON.stringify({
+      ok: false,
+      code: parsed.error.code,
+      message: parsed.error.message,
+      line: parsed.error.line,
+      file,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+  const report = checkOffsets(parsed.map, base);
+  const first = report.problems[0] ?? null;
+  emit(JSON.stringify({
+    ok: first === null,
+    code: first === null ? "offsets-match" : first.code,
+    message: first === null ? "rulers and branch comments match the bytes" : first.message,
+    ...report,
+  }, null, 2));
+  return first === null ? EXIT_OK : EXIT_REJECTED;
+}
+
+/** A non-negative byte offset written in decimal or with a `0x` prefix. */
+function offsetNumber(text: string): number | null {
+  if (/^0x[0-9a-fA-F]+$/.test(text)) {
+    const value = parseInt(text.slice(2), 16);
+    return Number.isSafeInteger(value) ? value : null;
+  }
+  if (/^[0-9]+$/.test(text)) {
+    const value = parseInt(text, 10);
+    return Number.isSafeInteger(value) ? value : null;
+  }
+  return null;
+}
+
 function editCommand(args: Args): number {
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
@@ -855,6 +920,7 @@ export function runCli(argv: readonly string[]): number {
 
   if (command === "create" || command === "init") return createCommand(parsed);
   if (command === "observe" || command === "read") return observeCommand(parsed);
+  if (command === "lint-offsets") return lintOffsetsCommand(parsed);
   if (command === "edit") return editCommand(parsed);
   if (command === "test") return testCommand(parsed);
   if (command === "revisions") return revisionsCommand(parsed);
