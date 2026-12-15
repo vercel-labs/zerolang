@@ -278,6 +278,11 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a mov that writes sp", hex: "31 c0 66 8b e4 c3", code: "stack-imbalance", offset: 2 },
   { name: "a mov that writes esp", hex: "89 e4 c3", code: "stack-imbalance", offset: 0 },
   { name: "a lea that writes rsp directly", hex: "48 8d 24 24 c3", code: "stack-imbalance", offset: 0 },
+  // `lea` computes an address from a base register. A RIP-relative or absolute operand
+  // names an address the leaf cannot own, so the addressing rule refuses it.
+  { name: "a rip-relative lea", hex: "48 8d 05 00 00 00 00 c3", code: "illegal-memory-access", offset: 0 },
+  { name: "an absolute lea", hex: "48 8d 04 25 00 00 00 00 c3", code: "illegal-memory-access", offset: 0 },
+  { name: "a rip-relative 32-bit lea", hex: "8d 05 00 00 00 00 c3", code: "illegal-memory-access", offset: 0 },
   // Security review: a comparison of one byte half of a register cannot stand in for a
   // comparison of the other half. Both of these leaves were accepted before the fix:
   // the first because the join kept the low-byte fact for a high-byte compare, the
@@ -375,6 +380,14 @@ test("a length comparison whose flags reach the branch verifies", () => {
   assert.equal(status, 0);
   assert.equal(report.facts?.branches, 1);
 });
+
+test("a lea from a base register still verifies", () => {
+  // lea rax,[rdi+7]; ret
+  const { status, report } = verify("48 8d 47 07 c3");
+  assert.equal(status, 0);
+  assert.equal(report.facts?.instructions, 2);
+});
+
 
 test("a loop that counts up until the length is reached verifies", () => {
   // xor edx,edx; L: inc rdx; cmp rsi,rdx; ja L; ret

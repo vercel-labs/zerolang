@@ -210,6 +210,17 @@ export function verifyStructure(
         calleeSavedUsed.add(reg);
       }
     }
+    if (insn.opName === "lea") {
+      /* `lea` computes an address without touching memory, so it is not a dereference
+       * and the load that follows is checked on its own. The addressing rule still
+       * holds, so a RIP-relative operand or one with no base register is refused here,
+       * the way every other memory operand is. */
+      for (const access of insn.memAccess) {
+        if (access.ripRelative || access.base === null) {
+          return violation("illegal-memory-access", insn, "memory access", "RIP-relative or absolute addressing is not part of the v1 leaf contract");
+        }
+      }
+    }
     if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "lea") {
       const problem = checkAccess(insn, state, profile);
       if (problem !== null) {
