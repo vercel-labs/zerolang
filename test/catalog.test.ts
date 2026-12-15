@@ -368,6 +368,30 @@ test("rejects bounded_loop without max_iterations", () => {
   assert.equal(res.ok, false);
 });
 
+test('accepts "profile.max_u64" only on 64-bit unsigned declarations', () => {
+  const ok = makeFnv1aContract();
+  const okReturns = (ok["abi"] as Record<string, unknown>)["returns"] as Record<string, unknown>[];
+  (okReturns[0] as Record<string, unknown>)["max"] = "profile.max_u64";
+  const okParams = (ok["abi"] as Record<string, unknown>)["params"] as Record<string, unknown>[];
+  (okParams[2] as Record<string, unknown>)["max"] = "profile.max_u64";
+  const accepted = parseContractObj(ok);
+  assert.equal(accepted.ok, true);
+
+  const signedRet = makeFnv1aContract();
+  const signedReturns = (signedRet["abi"] as Record<string, unknown>)["returns"] as Record<string, unknown>[];
+  (signedReturns[0] as Record<string, unknown>)["max"] = "profile.max_u64";
+  (signedReturns[0] as Record<string, unknown>)["signed"] = true;
+  const rejectedSigned = parseContractObj(signedRet);
+  assert.equal(rejectedSigned.ok, false);
+
+  const narrowParam = makeFnv1aContract();
+  const narrowParams = (narrowParam["abi"] as Record<string, unknown>)["params"] as Record<string, unknown>[];
+  (narrowParams[2] as Record<string, unknown>)["width"] = 32;
+  (narrowParams[2] as Record<string, unknown>)["max"] = "profile.max_u64";
+  const rejectedNarrow = parseContractObj(narrowParam);
+  assert.equal(rejectedNarrow.ok, false);
+});
+
 test("parseJson fails closed on duplicate object keys", () => {
   const parsed = parseJson('{"a": 1, "a": 2}');
   assert.equal(parsed.ok, false);

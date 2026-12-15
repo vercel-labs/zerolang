@@ -1,0 +1,37 @@
+0000: 48 83 fe 02                      ; cmp rsi,0x2
+0004: 72 68                            ; jb 0x6e
+0006: 49 89 f0                         ; mov r8,rsi
+0009: 49 d1 e8                         ; shr r8,1
+000c: 49 89 f1                         ; mov r9,rsi
+000f: 4d 85 c0                         ; test r8,r8
+0012: 74 08                            ; je 0x1c
+0014: 49 ff c8                         ; dec r8
+0017: 4d 89 c2                         ; mov r10,r8
+001a: eb 16                            ; jmp 0x32
+001c: 49 ff c9                         ; dec r9
+001f: 74 4d                            ; je 0x6e
+0021: 4a 8b 04 cf                      ; mov rax,QWORD PTR [rdi+r9*8]
+0025: 48 8b 17                         ; mov rdx,QWORD PTR [rdi]
+0028: 4a 89 14 cf                      ; mov QWORD PTR [rdi+r9*8],rdx
+002c: 48 89 07                         ; mov QWORD PTR [rdi],rax
+002f: 45 31 d2                         ; xor r10d,r10d
+0032: 4a 8b 04 d7                      ; mov rax,QWORD PTR [rdi+r10*8]
+0036: 4b 8d 4c 12 01                   ; lea rcx,[r10+r10*1+0x1]
+003b: 4c 39 c9                         ; cmp rcx,r9
+003e: 73 28                            ; jae 0x68
+0040: 48 8b 14 cf                      ; mov rdx,QWORD PTR [rdi+rcx*8]
+0044: 4c 8d 59 01                      ; lea r11,[rcx+0x1]
+0048: 4d 39 cb                         ; cmp r11,r9
+004b: 73 0d                            ; jae 0x5a
+004d: 4a 3b 14 df                      ; cmp rdx,QWORD PTR [rdi+r11*8]
+0051: 73 07                            ; jae 0x5a
+0053: 4c 89 d9                         ; mov rcx,r11
+0056: 4a 8b 14 df                      ; mov rdx,QWORD PTR [rdi+r11*8]
+005a: 48 39 d0                         ; cmp rax,rdx
+005d: 73 09                            ; jae 0x68
+005f: 4a 89 14 d7                      ; mov QWORD PTR [rdi+r10*8],rdx
+0063: 49 89 ca                         ; mov r10,rcx
+0066: eb ce                            ; jmp 0x36
+0068: 4a 89 04 d7                      ; mov QWORD PTR [rdi+r10*8],rax
+006c: eb a1                            ; jmp 0xf
+006e: c3                               ; ret

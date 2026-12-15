@@ -372,6 +372,14 @@ catalog/<name>@<version>/
 - The bundle holds bytes only: no source language and no compiled C stub.
 - The address book records `<name>@<semver>` with its SHA-256 digest and the pinned
   image-relative address it occupies in a profile.
+- Integer parameters and returns carry `min` and `max` bounds. `max` is an exact safe
+  integer or one of `"profile.max_input_bytes"`, `"profile.max_copy_bytes"`,
+  `"profile.max_tracked"`, or `"profile.max_u64"`. `"profile.max_u64"` is the full
+  unsigned 64-bit range and is valid only on a 64-bit unsigned declaration; the caller's
+  tracked interval domain cannot represent it, so a call site holds that value unknown
+  and never derives a narrower bound than the contract states. A declared return bound
+  wider than the tracked integer domain leaves the return unknown, and only the parameter
+  a contract names as `max_param` can bound it.
 - A program embeds only the routines it needs, directly as bytes in read-only `RX`
   ranges recorded by digest in the receipt. There is no linker, relocator, or hidden
   runtime.

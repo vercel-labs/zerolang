@@ -78,11 +78,20 @@ export type SpanExpr =
   | { op: "sub"; a: SpanExpr; b: SpanExpr }
   | { op: "mul"; a: SpanExpr; b: SpanExpr };
 
+/**
+ * An upper bound on a declared integer parameter or return.
+ *
+ * The literal and `profile.*` bounds are all inside the verifier's tracked interval
+ * domain. `profile.max_u64` is the full unsigned 64-bit range: wider than anything the
+ * tracked domain can represent, so the caller model holds the value unknown instead of
+ * narrowing it. It is only valid on a 64-bit unsigned declaration.
+ */
 export type IntLimit =
   | number
   | "profile.max_input_bytes"
   | "profile.max_copy_bytes"
-  | "profile.max_tracked";
+  | "profile.max_tracked"
+  | "profile.max_u64";
 
 export type IntParam = {
   reg: string;
@@ -251,7 +260,8 @@ function parseIntLimit(val: JsonValue | null): IntLimit | null {
   if (
     str === "profile.max_input_bytes" ||
     str === "profile.max_copy_bytes" ||
-    str === "profile.max_tracked"
+    str === "profile.max_tracked" ||
+    str === "profile.max_u64"
   ) {
     return str;
   }
@@ -541,6 +551,12 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           if (max === null) {
             errors.push({ path: pPath + ".max", message: "max must be an exact integer or profile limit" });
           }
+          if (max === "profile.max_u64" && (width !== 64 || signed !== false)) {
+            errors.push({
+              path: pPath + ".max",
+              message: 'max "profile.max_u64" requires width 64 and signed false',
+            });
+          }
           if (min !== null && typeof max === "number" && min > max) {
             errors.push({ path: pPath + ".min", message: "min cannot exceed max" });
           }
@@ -708,6 +724,12 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           }
           if (max === null) {
             errors.push({ path: rPath + ".max", message: "max must be an exact integer or profile limit" });
+          }
+          if (max === "profile.max_u64" && (width !== 64 || signed !== false)) {
+            errors.push({
+              path: rPath + ".max",
+              message: 'max "profile.max_u64" requires width 64 and signed false',
+            });
           }
           if (min !== null && typeof max === "number" && min > max) {
             errors.push({ path: rPath + ".min", message: "min cannot exceed max" });
