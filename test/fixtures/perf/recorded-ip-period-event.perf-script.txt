@@ -1,0 +1,10 @@
+# Captured from perf 7.0.14 on Linux x86_64:
+#   perf record -e cycles -o p.data -- sleep 0.05
+#   perf script -i p.data -F ip,period,event
+# The first two samples are kernel addresses, which are past the end of any hex file.
+    250000 task-clock:  ffffffff81301ca0
+    250000 task-clock:      7fc9d0ab6e05
+    250000 task-clock:      7fc9d05a7b4d
+    250000 task-clock:  ffffffff8127263f
+    250000 task-clock:      7fc9d0ab6e05
+    250000 task-clock:      55d72a98fad3

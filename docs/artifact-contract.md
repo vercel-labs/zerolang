@@ -225,6 +225,38 @@ place of it:
 The same rule applies to any other view (spaced hex pairs, decimal byte arrays):
 bytes in, bytes out, nothing assembled in between.
 
+### 7.1 Profiling a recorded sample stream
+
+`zero profile --file <hex> --perf-input <samples>` maps the instruction pointers a
+profiler recorded back to the lines of a hex source. It reads the bytes through the
+byte map and never decodes them. It changes no byte and writes no file.
+
+- The sample stream is `perf script` output. `perf` fixes the field order regardless of
+  the order `-F` names them in, so the address comes last and a line reads `period
+  event: address` for `-F ip,period,event`, `period address` for `-F ip,period`,
+  `address` for `-F ip`, and `address symbol (object)` when the symbol and the object
+  are asked for. The default field set puts a header of `comm tid time: period event:`
+  in front. A hand-written pair list is read as `address period [event]`, with the
+  address first when it carries an `0x` prefix, and without the prefix a two-field line
+  is read in `perf`'s order, period first. Blank lines and `#` lines are ignored.
+- An address becomes a byte offset by subtracting `--load-va`, which defaults to
+  `0x0`. The address of a position-independent executable is its load base plus its
+  file offset.
+- The offset maps to the line the byte map holds it in, and to the range opened by the
+  nearest label at or before it. A range runs from its label to the next label, or to
+  the end of the bytes.
+- A sample outside the bytes is unmapped. Its reason is `below-load-va` or `past-end`.
+  The counts of mapped and unmapped samples and periods total every sample.
+- Each line reports `samples` and `period` (the sum of the periods `perf` recorded for
+  its samples), the share of all samples and of all periods in permille, its label and
+  `rangeId`, its span kind, and its `authorComment` as written. A line reports the
+  label it defines, which may be null, while `rangeId` names the range it belongs to.
+- `--top <n>` sets how many hot lines and hot ranges the report keeps. The default is 20.
+  Totals, unmapped addresses, and the listing always cover every sample.
+
+A refused recording reports `perf-bad-ip` with the line number and the token that was
+not an address, or `perf-empty` when it holds no samples.
+
 ## 8. `observe`
 
 Read-only. Never mutates a project. Returns JSON with:

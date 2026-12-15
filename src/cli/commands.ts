@@ -46,8 +46,11 @@ import { runGuest, type RunReply } from "../host/guest-exec.ts";
 import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
+import { parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE } from "../verify/isa-profile.ts";
+import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
+import { profileWithMap } from "../profile/sample-map.ts";
 
 export const NAME = "zero";
 export const VERSION = "0.10.0";
@@ -63,6 +66,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "run-leaf",
   "trace-leaf",
   "run-elf",
+  "profile",
   "catalog",
   "create",
   "observe",
@@ -99,6 +103,8 @@ const USAGE = [
   "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
   "  zero trace-leaf  --code FILE [--json]   run a leaf and record its instruction trace",
   "  zero run-elf     --elf FILE  [--json]   run a whole static ELF64 program in the guest",
+  "  zero profile     --file <hex> --perf-input <perf-script-output> [--load-va <hex>] [--top <n>]",
+  "                                          map recorded instruction pointers to hex lines and comments",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -951,6 +957,89 @@ function rollbackCommand(args: Args): number {
   return EXIT_OK;
 }
 
+/** Hex digits with an optional `0x`, as `--load-va` takes them. */
+function parseHexValue(text: string): number | null {
+  const digits = text.startsWith("0x") || text.startsWith("0X") ? text.slice(2) : text;
+  if (digits.length === 0 || /^[0-9a-fA-F]+$/.test(digits) === false) {
+    return null;
+  }
+  const value = parseInt(digits, 16);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+/** Hot lines and hot ranges the profile report keeps, unless `--top` says otherwise. */
+const PROFILE_TOP = 20;
+
+/**
+ * Maps a recorded `perf script` sample stream to the lines of a hex file. The bytes are
+ * `parseHexWithMap`'s bytes, unchanged; a sample becomes a line by subtracting
+ * `--load-va` and searching the line frames. Nothing is decoded and nothing is built.
+ */
+function profileCommand(args: Args): number {
+  const file = flagValue(args, "file");
+  const perfPath = flagValue(args, "perf-input");
+  if (file === null || perfPath === null) {
+    return usageError("profile needs --file <hex> and --perf-input <perf-script-output>");
+  }
+
+  let loadVa = 0;
+  const loadVaText = flagValue(args, "load-va");
+  if (loadVaText !== null) {
+    const parsed = parseHexValue(loadVaText);
+    if (parsed === null) {
+      return usageError("invalid --load-va value: " + loadVaText);
+    }
+    loadVa = parsed;
+  }
+
+  let top = PROFILE_TOP;
+  const topText = flagValue(args, "top");
+  if (topText !== null) {
+    const parsed = /^[0-9]+$/.test(topText) ? Number(topText) : null;
+    if (parsed === null || Number.isSafeInteger(parsed) === false || parsed < 1) {
+      return usageError("invalid --top value: " + topText);
+    }
+    top = parsed;
+  }
+
+  let hexText: string;
+  try {
+    hexText = readFileSync(file, "utf8");
+  } catch (error) {
+    return usageError("cannot read " + file + ": " + (error as Error).message);
+  }
+  const framed = parseHexWithMap(hexText, file);
+  if (framed.ok === false) {
+    emit(JSON.stringify({
+      ok: false,
+      code: framed.error.code,
+      message: framed.error.message,
+      line: framed.error.line,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+  const map: ByteSourceMap = framed.map;
+
+  let perfText: string;
+  try {
+    perfText = readFileSync(perfPath, "utf8");
+  } catch (error) {
+    return usageError("cannot read " + perfPath + ": " + (error as Error).message);
+  }
+  const recording = parsePerfScript(perfText);
+  if (recording.ok === false) {
+    const code = recording.line === 0 ? PERF_EMPTY : PERF_BAD_IP;
+    const message = recording.line === 0
+      ? "no samples in the perf recording"
+      : "line " + String(recording.line) + ": " + recording.text + " is not a sample address";
+    emit(JSON.stringify({ ok: false, code, message, line: recording.line, text: recording.text }, null, 2));
+    return EXIT_REJECTED;
+  }
+
+  emit(JSON.stringify(profileWithMap(map, recording.samples, loadVa, top), null, 2));
+  return EXIT_OK;
+}
+
 export function runCli(argv: readonly string[]): number {
   const args = argv.slice(2);
   const command = args.length > 0 ? (args[0] as string) : "";
@@ -987,6 +1076,7 @@ export function runCli(argv: readonly string[]): number {
   if (command === "revisions") return revisionsCommand(parsed);
   if (command === "receipt") return receiptCommand(parsed);
   if (command === "rollback") return rollbackCommand(parsed);
+  if (command === "profile") return profileCommand(parsed);
 
   process.stderr.write(JSON.stringify({ ok: false, error: "unknown-command", command }) + "\n");
   return EXIT_USAGE;

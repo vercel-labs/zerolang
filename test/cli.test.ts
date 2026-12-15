@@ -61,6 +61,7 @@ test("--help --json lists the commands as JSON", () => {
     "run-leaf",
     "trace-leaf",
     "run-elf",
+    "profile",
     "catalog",
     "create",
     "observe",
