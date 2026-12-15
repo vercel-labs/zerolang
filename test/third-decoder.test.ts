@@ -9,7 +9,11 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { checkCases } from "../scripts/third-decoder/check.ts";
 import { compareAgainstOutside, outsideRejected } from "../scripts/third-decoder/compare.ts";
@@ -17,6 +21,7 @@ import { collectLeaves, testLeavesIn } from "../scripts/third-decoder/corpus.ts"
 import { MAX_INSN_BYTES, makeRng, mixedCase, randomCase, structuredCase } from "../scripts/third-decoder/generate.ts";
 import { disassemble, oracleBinary, type OracleInsn } from "../scripts/third-decoder/oracle.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
+import { ROOT } from "./harness.ts";
 
 const binary = oracleBinary();
 const unavailable = binary.ok === false ? `the outside decoder is not installed: ${binary.message}` : false;
@@ -347,4 +352,37 @@ test("a leaf longer than 64 instructions is decoded whole", { skip: unavailable 
   }
   assert.equal(checked.batch.accepted, 1);
   assert.deepEqual(checked.batch.disagreements.map((disagreement) => disagreement.message), []);
+});
+
+/**
+ * The oracle builds itself on demand. A host with no C compiler must get the install
+ * hint rather than a crash, so the child process below runs a copy of the three files
+ * the oracle needs in a tree with no `.third-decoder` cache and no compiler on `PATH`.
+ */
+test("a host with no C compiler gets the install hint instead of a crash", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-oracle-nocc-"));
+  for (const rel of ["scripts/third-decoder/oracle.ts", "src/verify/bytes.ts", "native/xoracle/xoracle.c"]) {
+    const target = join(dir, rel);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(join(ROOT, rel), target);
+  }
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const script = join(dir, "probe.mjs");
+  const oracleUrl = pathToFileURL(join(dir, "scripts/third-decoder/oracle.ts")).href;
+  writeFileSync(
+    script,
+    `const { oracleBinary } = await import(${JSON.stringify(oracleUrl)});\n` +
+      `process.stdout.write(JSON.stringify(oracleBinary()));\n`,
+    "utf8",
+  );
+  const env: Record<string, string> = { ...(process.env as Record<string, string>), PATH: bin };
+  delete env["CC"];
+  delete env["ZEROLANG_THIRD_DECODER"];
+  const result = spawnSync(process.execPath, [script], { encoding: "utf8", timeout: 60_000, env });
+
+  assert.equal(result.status, 0, `probe exited ${String(result.status)}: ${String(result.stderr).slice(0, 2000)}`);
+  const parsed = JSON.parse(result.stdout) as { ok: boolean; message?: string };
+  assert.equal(parsed.ok, false);
+  assert.match(String(parsed.message), /Zydis/);
 });
