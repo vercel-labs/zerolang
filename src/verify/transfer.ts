@@ -24,9 +24,9 @@ import {
   isPtr,
   joinState,
   joinVal,
-  maxNull,
-  minNull,
   ptrVal,
+  tightenLowerRel,
+  tightenUpperRel,
   topVal,
   widenState,
   type CmpOperand,
@@ -837,7 +837,7 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
     if (rhsIsLen && lhsReg !== null) {
       const value = getReg(next, lhsReg);
       if (isInt(value)) {
-        setReg(next, lhsReg, intVal(value.lo, value.hi, value.minMinusLen, minNull(value.maxMinusLen, -1)));
+        setReg(next, lhsReg, intVal(value.lo, value.hi, value.minMinusLen, tightenUpperRel(value.maxMinusLen, -1)));
       }
       next.lenLo = Math.max(next.lenLo, lhs.lo + 1);
     }
@@ -853,7 +853,7 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
     if (rhsIsLen && lhsReg !== null) {
       const value = getReg(next, lhsReg);
       if (isInt(value)) {
-        setReg(next, lhsReg, intVal(value.lo, value.hi, value.minMinusLen, minNull(value.maxMinusLen, 0)));
+        setReg(next, lhsReg, intVal(value.lo, value.hi, value.minMinusLen, tightenUpperRel(value.maxMinusLen, 0)));
       }
     }
     if (lhsIsLen) {
@@ -871,7 +871,7 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
     if (rhsIsLen && lhsReg !== null) {
       const value = getReg(next, lhsReg);
       if (isInt(value)) {
-        setReg(next, lhsReg, intVal(value.lo, value.hi, maxNull(value.minMinusLen, 0), value.maxMinusLen));
+        setReg(next, lhsReg, intVal(value.lo, value.hi, tightenLowerRel(value.minMinusLen, 0), value.maxMinusLen));
       }
     }
     return next.lenLo > next.lenHi ? null : next;

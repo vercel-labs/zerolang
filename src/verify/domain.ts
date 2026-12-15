@@ -53,6 +53,27 @@ export function maxNull(a: number | null, b: number | null): number | null {
   return a > b ? a : b;
 }
 
+/**
+ * Tightens an upper relation `value <= L + k` with the bound a guard just established.
+ * A register that carries no relation has the weakest possible one, so the new `k`
+ * replaces it. This is a relation a guard proved on this path, not a join: nothing is
+ * widened here.
+ */
+export function tightenUpperRel(old: number | null, next: number): number {
+  if (old === null) {
+    return next;
+  }
+  return next < old ? next : old;
+}
+
+/** Tightens a lower relation `value >= L + k` the same way, in the other direction. */
+export function tightenLowerRel(old: number | null, next: number): number {
+  if (old === null) {
+    return next;
+  }
+  return next > old ? next : old;
+}
+
 export function intVal(
   lo: number,
   hi: number,

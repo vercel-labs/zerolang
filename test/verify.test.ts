@@ -299,6 +299,40 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
     code: "illegal-memory-access",
     offset: 13,
   },
+  // A length guard bounds the counter only in the direction it is tested, and only for
+  // the bytes it covers. Each leaf below is the loop that verifies, moved one step: the
+  // opposite exit condition, one byte further into the input, or a guard against a
+  // constant instead of the length. Every one of them can read at the input length.
+  {
+    name: "a scan that continues while its counter is at least the length",
+    hex: "31 c0 31 c9 48 39 f1 72 09 0f b6 04 0f 48 ff c1 eb f2 c3",
+    code: "non-monotone-back-edge",
+    offset: 13,
+  },
+  {
+    name: "a scan that continues while its counter is at most the length",
+    hex: "31 c0 31 c9 48 39 f1 77 09 0f b6 04 0f 48 ff c1 eb f2 c3",
+    code: "illegal-memory-access",
+    offset: 9,
+  },
+  {
+    name: "a scan that reads one byte past its counter",
+    hex: "31 c0 31 c9 48 39 f1 73 0a 0f b6 44 0f 01 48 ff c1 eb f1 c3",
+    code: "illegal-memory-access",
+    offset: 9,
+  },
+  {
+    name: "a scan guarded by a constant instead of the length",
+    hex: "31 c0 31 c9 83 f9 10 73 09 0f b6 04 0f 48 ff c1 eb f2 c3",
+    code: "illegal-memory-access",
+    offset: 9,
+  },
+  {
+    name: "a scan that reads the byte at its counter, which can be the length",
+    hex: "31 c0 31 c9 48 ff c1 48 39 f1 77 0a 0f b6 44 0f 00 48 ff c1 eb f1 c3",
+    code: "illegal-memory-access",
+    offset: 12,
+  },
 ];
 
 /**
@@ -406,6 +440,26 @@ test("a loop that exits when its counter reaches the length verifies", () => {
 test("a length-guarded loop that reads one byte per counter verifies", () => {
   const { status, report } = verify(LF_COUNTER);
   assert.equal(status, 0);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a top-tested scan loop proves its bound from the length guard", () => {
+  // xor eax,eax; xor ecx,ecx; loop: cmp rcx,rsi; jae done; movzx eax,[rdi+rcx];
+  // inc rcx; jmp loop; done: ret
+  const { status, report } = verify("31 c0 31 c9 48 39 f1 73 09 0f b6 04 0f 48 ff c1 eb f2 c3");
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.ok, true);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a loop that reads the byte before its counter proves its bound from the length guard", () => {
+  // xor eax,eax; xor ecx,ecx; inc rcx; loop: cmp rcx,rsi; ja done;
+  // movzx eax,[rdi+rcx-1]; inc rcx; jmp loop; done: ret
+  const { status, report } = verify("31 c0 31 c9 48 ff c1 48 39 f1 77 0a 0f b6 44 0f ff 48 ff c1 eb f1 c3");
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.ok, true);
   assert.equal(report.facts?.loops, 1);
 });
 
