@@ -333,6 +333,72 @@ function suiteState(tests: string): SuiteState {
   return parsed.suite.cases.length > 0 ? { kind: "cases" } : { kind: "empty" };
 }
 
+function sameEdges(left: readonly number[], right: readonly number[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+  for (let i = 0; i < left.length; i++) {
+    if ((left[i] as number) !== (right[i] as number)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * A project spec names the ranges an edit may touch, and it is editable input. The
+ * authenticated receipt binds the ranges the evaluator verified, so the spec must name
+ * exactly those, field for field. A spec that claims a shorter `used_length` would
+ * otherwise shrink what `edit` verifies and let bytes the verifier never decoded publish
+ * as verified.
+ */
+function bindRangeSpecs(
+  specs: readonly RangeSpec[],
+  records: readonly RangeRecord[],
+): { code: string; message: string } | null {
+  if (specs.length !== records.length) {
+    return {
+      code: "envelope-mismatch",
+      message: "the project spec names " + String(specs.length) + " ranges; the receipt binds " + String(records.length),
+    };
+  }
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i] as RangeSpec;
+    const record = records[i] as RangeRecord;
+    if (spec.range_id !== record.range_id) {
+      return {
+        code: "envelope-mismatch",
+        message: "the project spec names range " + spec.range_id + " where the receipt binds " + record.range_id,
+      };
+    }
+    if (spec.file_offset !== record.file_offset) {
+      return {
+        code: "envelope-mismatch",
+        message: "range " + spec.range_id + " is at offset " + String(spec.file_offset) + " in the project spec and " + String(record.file_offset) + " in the receipt",
+      };
+    }
+    if (spec.capacity !== record.capacity) {
+      return {
+        code: "envelope-mismatch",
+        message: "range " + spec.range_id + " has capacity " + String(spec.capacity) + " in the project spec and " + String(record.capacity) + " in the receipt",
+      };
+    }
+    if (spec.used_length !== record.used_length) {
+      return {
+        code: "envelope-mismatch",
+        message: "range " + spec.range_id + " uses " + String(spec.used_length) + " bytes in the project spec and " + String(record.used_length) + " in the receipt",
+      };
+    }
+    if (sameEdges(spec.allowed_edges, record.allowed_edges) === false) {
+      return {
+        code: "envelope-mismatch",
+        message: "range " + spec.range_id + " lists different allowed edges in the project spec and in the receipt",
+      };
+    }
+  }
+  return null;
+}
+
 function sameBytes(left: readonly number[], right: readonly number[]): boolean {
   if (left.length !== right.length) {
     return false;
@@ -618,6 +684,10 @@ function editCommand(args: Args): number {
   if (authenticated.ok === false) {
     return refuse("receipt-untrusted", authenticated.message);
   }
+  const bound = bindRangeSpecs(project.file.ranges, accepted.sealed.receipt.ranges);
+  if (bound !== null) {
+    return refuse(bound.code, bound.message);
+  }
 
   const expected = hexBytes(expectedHex);
   const replacement = hexBytes(newHex);
@@ -691,6 +761,10 @@ function testCommand(args: Args): number {
   if (current !== null) {
     const revision = loadRevision(project.dir, current);
     if (revision.ok) {
+      const bound = bindRangeSpecs(project.file.ranges, revision.sealed.receipt.ranges);
+      if (bound !== null) {
+        return refuse(bound.code, bound.message);
+      }
       recorded = revision.sealed.receipt.results.public.length;
     }
   }
@@ -781,6 +855,10 @@ function receiptCommand(args: Args): number {
     emit(JSON.stringify({ ok: false, code: checked.code, message: checked.message, field: checked.field, problems: checked.problems }, null, 2));
     return EXIT_REJECTED;
   }
+  const bound = bindRangeSpecs(project.file.ranges, revision.sealed.receipt.ranges);
+  if (bound !== null) {
+    return refuse(bound.code, bound.message);
+  }
   emit(JSON.stringify({
     ok: true,
     code: "verified",
@@ -815,6 +893,10 @@ function rollbackCommand(args: Args): number {
   const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, key);
   if (checked.ok === false) {
     return refuse("receipt-untrusted", checked.message);
+  }
+  const bound = bindRangeSpecs(project.file.ranges, revision.sealed.receipt.ranges);
+  if (bound !== null) {
+    return refuse(bound.code, bound.message);
   }
   const result = rollback(project.dir, target, currentDigest(project.dir), key);
   if (result.ok === false) {

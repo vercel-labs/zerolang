@@ -153,6 +153,45 @@ test("edit refuses a length change and a change past the capacity", () => {
   assert.equal(json(past).code, "capacity-overflow");
 });
 
+test("edit refuses a project whose range spec no longer matches the authenticated receipt", () => {
+  const dir = fresh();
+  const created = runZerolang(["create", dir, "--range", "leaf:0:16", "--leaf", "31 c0 c3"]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  // The spec is editable input; the receipt is the evaluator's record of what it verified.
+  const path = join(dir, "project.json");
+  const spec = JSON.parse(readFileSync(path, "utf8")) as { ranges: { used_length: number }[] };
+  (spec.ranges[0] as { used_length: number }).used_length = 0;
+  writeFileSync(path, JSON.stringify(spec, null, 2) + "\n");
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "leaf", "--offset", "0", "--expected", "31 c0 c3", "--new", "0f 05 c3",
+  ]);
+  assert.equal(edited.status, 1, "a spec that shrinks a range must not let unverified bytes publish");
+  assert.equal(json(edited).code, "envelope-mismatch");
+  const revisions = json(runZerolang(["revisions", "--project", dir]));
+  assert.equal((revisions.revisions as string[]).length, 1, "the refused edit published nothing");
+  const tested = runZerolang(["test", "--project", dir]);
+  assert.equal(tested.status, 1);
+  assert.equal(json(tested).code, "envelope-mismatch");
+  const receipt = runZerolang(["receipt", "--project", dir]);
+  assert.equal(receipt.status, 1);
+  assert.equal(json(receipt).code, "envelope-mismatch");
+});
+
+test("edit refuses a spec whose allowed edges differ from the receipt", () => {
+  const dir = fresh();
+  const created = runZerolang(["create", dir, "--range", "leaf:0:16:0,1", "--leaf", "31 c0 c3"]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const path = join(dir, "project.json");
+  const spec = JSON.parse(readFileSync(path, "utf8")) as { ranges: { allowed_edges: number[] }[] };
+  (spec.ranges[0] as { allowed_edges: number[] }).allowed_edges = [0];
+  writeFileSync(path, JSON.stringify(spec, null, 2) + "\n");
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "leaf", "--offset", "0", "--expected", "31 c0", "--new", "31 d2",
+  ]);
+  assert.equal(edited.status, 1);
+  assert.equal(json(edited).code, "envelope-mismatch");
+});
+
 test("test verifies every range and reports when a project has no cases", () => {
   const dir = createProject();
   const tested = runZerolang(["test", "--project", dir]);
