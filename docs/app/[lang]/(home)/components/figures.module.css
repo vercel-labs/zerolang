@@ -1,8 +1,16 @@
 .plate {
-  --ink: var(--color-gray-1000, #171717);
-  --dim: var(--color-gray-900, #666);
-  --accent: var(--color-blue-900, #0068d6);
-  --red: var(--color-red-900, #cb2a2f);
+  --ink: var(--ds-gray-1000);
+  --dim: var(--ds-gray-900);
+  --accent: var(--ds-blue-700);
+  --accent-text: var(--ds-blue-900);
+  --focus: var(--ds-blue-700);
+  --blue-top: var(--ds-blue-600);
+  --blue-front: var(--ds-blue-700);
+  --blue-side: var(--ds-blue-800);
+  --cube-idle-top: var(--ds-gray-1000);
+  --cube-idle-front: var(--ds-gray-900);
+  --cube-idle-side: var(--ds-gray-950);
+  --red: var(--ds-red-900);
   --mono: var(--font-mono, "Geist Mono"), monospace;
   container-type: inline-size;
   font:
@@ -13,6 +21,16 @@
   width: 100%;
   margin: auto;
   min-width: 0;
+}
+:global(.dark) .plate,
+:global(.dark-theme) .plate {
+  --focus: var(--ds-blue-900);
+  --blue-top: var(--ds-blue-600);
+  --blue-front: var(--ds-blue-700);
+  --blue-side: var(--ds-blue-500);
+  --cube-idle-top: var(--ds-gray-950);
+  --cube-idle-front: var(--ds-gray-600);
+  --cube-idle-side: var(--ds-gray-500);
 }
 .plate code {
   font: 400 1em/1.45 var(--mono);
@@ -48,19 +66,30 @@
   fill: var(--ink);
   color: var(--dim);
 }
+.block path:first-child {
+  fill: var(--cube-idle-top);
+}
+.block path:nth-child(2) {
+  fill: var(--cube-idle-front);
+}
 .side {
-  fill: currentColor;
-  filter: brightness(0.7);
+  fill: var(--cube-idle-side);
 }
 .rest {
-  fill: var(--accent);
-  color: var(--accent);
+  fill: var(--accent-text);
+  color: var(--accent-text);
 }
 .rest .block {
   transform: translateY(-16px);
 }
-.block path:first-child {
-  filter: brightness(1.2);
+.rest .block path:first-child {
+  fill: var(--blue-top);
+}
+.rest .block path:nth-child(2) {
+  fill: var(--blue-front);
+}
+.rest .side {
+  fill: var(--blue-side);
 }
 /* Size the columns once across all ten overlapping instructions. */
 .decode {
@@ -87,13 +116,31 @@
 }
 .decode span {
   font-size: 0.73em;
-  color: var(--accent);
+  color: var(--accent-text);
 }
-@keyframes active {
+@keyframes active-text {
   0%,
   100% {
-    fill: var(--accent);
-    color: var(--accent);
+    fill: var(--accent-text);
+    color: var(--accent-text);
+  }
+}
+@keyframes active-top {
+  0%,
+  100% {
+    fill: var(--blue-top);
+  }
+}
+@keyframes active-front {
+  0%,
+  100% {
+    fill: var(--blue-front);
+  }
+}
+@keyframes active-side {
+  0%,
+  100% {
+    fill: var(--blue-side);
   }
 }
 @keyframes lift {
@@ -128,9 +175,20 @@
   .auto .plane .step {
     fill: var(--ink);
     color: var(--dim);
-    animation: active var(--duration) var(--delay);
+    animation: active-text var(--duration) var(--delay);
   }
-
+  .auto .plane .step .block path:first-child {
+    fill: var(--cube-idle-top);
+    animation: active-top var(--duration) var(--delay);
+  }
+  .auto .plane .step .block path:nth-child(2) {
+    fill: var(--cube-idle-front);
+    animation: active-front var(--duration) var(--delay);
+  }
+  .auto .plane .step .side {
+    fill: var(--cube-idle-side);
+    animation: active-side var(--duration) var(--delay);
+  }
   .auto .step .block {
     transform: none;
     animation: lift var(--duration) var(--delay);
@@ -141,8 +199,23 @@
   }
   .auto .plane .rest {
     animation:
-      active var(--duration) var(--delay),
-      active 0.2s var(--end) forwards;
+      active-text var(--duration) var(--delay),
+      active-text 0.2s var(--end) forwards;
+  }
+  .auto .plane .rest .block path:first-child {
+    animation:
+      active-top var(--duration) var(--delay),
+      active-top 0.2s var(--end) forwards;
+  }
+  .auto .plane .rest .block path:nth-child(2) {
+    animation:
+      active-front var(--duration) var(--delay),
+      active-front 0.2s var(--end) forwards;
+  }
+  .auto .plane .rest .side {
+    animation:
+      active-side var(--duration) var(--delay),
+      active-side 0.2s var(--end) forwards;
   }
   .auto .rest .block {
     animation:
@@ -187,7 +260,7 @@
 }
 .instruction:nth-child(6),
 .instruction:nth-child(10) {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .results {
   display: grid;
@@ -204,7 +277,7 @@
   font-size: 13cqw;
   line-height: 1.12;
   letter-spacing: -0.085em;
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 500;
 }
 .verified strong span {
@@ -266,7 +339,7 @@
   text-underline-offset: 0.4em;
 }
 .choice input:focus-visible + label {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 4px;
 }
 .comparison {
@@ -287,7 +360,7 @@
   place-items: center;
 }
 .map {
-  color: var(--color-background-100, #fff);
+  color: var(--ds-background-100);
   background-color: var(--ink);
   background-image:
     linear-gradient(to right, rgb(128 128 128 / 0.18) 1px, transparent 1px),
@@ -324,7 +397,7 @@
   letter-spacing: -0.07em;
 }
 .original .quantity {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .memory {
   display: grid;
