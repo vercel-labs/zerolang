@@ -377,9 +377,15 @@ two are different runs with different reports.
 - The stack is the one the kernel would build: the argument strings, a 16-byte `AT_RANDOM`
   block, then `argc`, `argv`, an empty environment, and an auxiliary vector naming the
   program headers, the page size, and the entry point. `argv[0]` is always `image`.
-- `--fixture-dir DIR` mounts `DIR` read-only at `/fixture` inside the guest's empty root,
-  and adds a read-only Landlock rule for that directory. It is the only path the guest can
-  read. A host that cannot mount it runs nothing: the reply is `fixture-unavailable`.
+- `--fixture-dir DIR` gives the guest one directory to read, read-only, and nothing else.
+  Where the host allows a mount inside the namespace, `DIR` is bind-mounted read-only at
+  `/fixture` in the guest's empty root, and the ruleset holds a read-only rule for it as
+  well. Where the host denies the mount (an unprivileged namespace on Ubuntu 24.04 and
+  later denies `CAP_SYS_ADMIN`) and there is no root to enter, the ruleset alone grants
+  reading beneath `DIR`, and the guest uses the path the caller gave. The reply names the
+  path in `fixture.path` and says which boundary produced it in `fixture.mounted`. A host
+  where the mount fails but a root was entered has no path to give the guest, and the run
+  is refused with `fixture-unavailable`.
 - `--allow-syscalls` names the set the guest may issue, either a profile (`elf-static`,
   `leaf`) or a comma- or space-separated list of names. A name the helper does not know is
   `unknown-syscall`, never a silently dropped entry. With `--elf` the default is the
@@ -447,7 +453,7 @@ whole-program fields below.
 | `entry` | the address the guest was entered at; `0x0` for the leaf ABI |
 | `argv` | the argument vector the guest was given; empty for a leaf |
 | `syscalls` | `declared`: the syscall names the run allowed |
-| `fixture` | `path`, `readOnly`, and `mounted` for a fixture directory, or `null` |
+| `fixture` | `path`, `readOnly`, and `mounted` for a fixture directory, or `null`; `path` is the path the guest must use, and `mounted` is false when the ruleset is the boundary and `path` is the caller's own |
 | `regions` | the region table above |
 | `hwBreakpoints` | how many hardware breakpoint slots were armed; 0 when none were named |
 | `isolation` | `seccomp` and `namespaces`: what the guest actually received |

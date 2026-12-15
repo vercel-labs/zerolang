@@ -215,7 +215,7 @@ executable segment.
 | `--elf <path>` | The image, a static ELF64 executable |
 | `--argv <value>` | One guest argument; repeat the flag for each. `argv[0]` is always `image` |
 | `--stdin <path>`, `--stdin-hex <hex>` | The input, on descriptor zero |
-| `--fixture-dir <dir>` | Mounts `dir` read-only at `/fixture`, the only path the guest can read |
+| `--fixture-dir <dir>` | The one directory the guest may read, read-only; `fixture.path` in the report names the path to use |
 | `--allow-syscalls <list>` | A profile (`elf-static`, `leaf`) or comma-separated names the guest may issue |
 | `--max-code <n>`, `--max-input <n>` | The largest image and input the helper will read |
 | `--stack-bytes <n>` | The stack, in bytes. The default is 65536 |

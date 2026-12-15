@@ -154,6 +154,16 @@ export const WRITE_DATA: string = "ba03000000be00204000bf01000000b8010000000f05b
 export const OPEN_ARGV1: string =
   "488b742410bf9cffffff31d2b8010100000f0589c7b8e70000000f05";
 
+/**
+ * `mov rsi, [rsp+16]` ; `mov edi, -100` ; `mov edx, 1` ; `mov eax, 257` ; `syscall` ;
+ * `mov edi, eax` ; `mov eax, 231` ; `syscall`.
+ *
+ * openat(AT_FDCWD, argv[1], O_WRONLY), then exit_group(fd): a directory the guest may only
+ * read refuses this, and the status is a negative errno rather than a descriptor.
+ */
+export const OPEN_ARGV1_WRONLY: string =
+  "488b742410bf9cffffffba01000000b8010100000f0589c7b8e70000000f05";
+
 /** `mov eax, 39` ; `syscall` ; exit_group(0). getpid, which the leaf filter refuses. */
 export const GETPID: string = "b8270000000f05b8e700000031ff0f05";
 

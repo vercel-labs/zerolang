@@ -16,7 +16,21 @@ import { DEFAULT_LIMITS, buildGuest, guestBinaryPath, runElf, type ElfRequest } 
 import type { GuestRun } from "../src/host/protocol.ts";
 import { triageRun, type FaultTriage } from "../src/host/fault-class.ts";
 import { ROOT, runCli } from "./harness.ts";
-import { CODE_VA, DATA_VA, elfImage, EXIT_42, EXIT_ARGC, GETPID, HIT_STACK_GUARD, OPEN_ARGV1, READ_NULL, WRITE_CODE, WRITE_DATA, patched } from "./elf-fixture.ts";
+import {
+  CODE_VA,
+  DATA_VA,
+  elfImage,
+  EXIT_42,
+  EXIT_ARGC,
+  GETPID,
+  HIT_STACK_GUARD,
+  OPEN_ARGV1,
+  OPEN_ARGV1_WRONLY,
+  READ_NULL,
+  WRITE_CODE,
+  WRITE_DATA,
+  patched,
+} from "./elf-fixture.ts";
 
 let scratch: string = "";
 
@@ -106,28 +120,46 @@ test("--elf passes --stdin through descriptor zero", () => {
   assert.equal(result.exit, 90);
 });
 
-test("--fixture-dir exposes a read-only directory at /fixture and nothing else", () => {
+test("--fixture-dir exposes a read-only directory and nothing else", () => {
   const fixture: string = join(scratch, "fixtures");
   mkdirSync(fixture, { recursive: true });
   writeFileSync(join(fixture, "in.txt"), "fixture\n");
   const image: Uint8Array = elfImage({ codeHex: OPEN_ARGV1 });
 
-  const opened = run(image, { argv: ["/fixture/in.txt"], fixtureDir: fixture });
+  /* The path the guest must use depends on the boundary the host allows: `/fixture` inside
+   * a root the run entered, or the caller's own path when the host refuses the mount and
+   * the ruleset is what holds. The run says which, so a caller reads it instead of
+   * assuming one. */
+  const probe = run(elfImage({ codeHex: EXIT_42 }), { fixtureDir: fixture });
+  const dir: string = probe.fixture === null ? "" : probe.fixture.path;
+  assert.ok(dir.length > 0, "the reply names the directory the guest can read");
+  assert.equal(probe.fixture?.readOnly, true);
+  assert.equal(typeof probe.fixture?.mounted, "boolean");
+
+  const opened = run(image, { argv: [dir + "/in.txt"], fixtureDir: fixture });
   assert.equal(opened.outcome, "exited");
   /* Descriptor 3 is the opened file: stdio holds 0, 1, 2. */
   assert.equal(opened.exit, 3);
-  assert.equal(opened.fixture?.path, "/fixture");
-  assert.equal(opened.fixture?.readOnly, true);
+  assert.equal(opened.fixture?.path, dir);
 
-  const missing = run(image, { argv: ["/fixture/absent.txt"], fixtureDir: fixture });
+  /* The same file opened for writing is refused: the directory is read-only on either
+   * boundary, by the mount or by the ruleset. */
+  const written = run(elfImage({ codeHex: OPEN_ARGV1_WRONLY }), { argv: [dir + "/in.txt"], fixtureDir: fixture });
+  assert.equal(written.outcome, "exited");
+  assert.notEqual(written.exit, 3);
+
+  const missing = run(image, { argv: [dir + "/absent.txt"], fixtureDir: fixture });
   assert.equal(missing.outcome, "exited");
   assert.notEqual(missing.exit, 3);
 
+  /* Nothing outside the directory is readable, and with no fixture there is no path at
+   * all for the guest to reach. */
   const outside = run(image, { argv: ["/etc/passwd"], fixtureDir: fixture });
   assert.equal(outside.outcome, "exited");
   assert.notEqual(outside.exit, 3);
 
-  const noFixture = run(image, { argv: ["/fixture/in.txt"] });
+  const noFixture = run(image, { argv: [dir + "/in.txt"] });
+  assert.equal(noFixture.outcome, "exited");
   assert.notEqual(noFixture.exit, 3);
   assert.equal(noFixture.fixture, null);
 });

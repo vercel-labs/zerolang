@@ -806,19 +806,18 @@ static void child_run(const guest_plan *plan) {
    * denied, and the reply says which of the two happened. */
   int root_ok = 0;
   int read_fd = plan->fixture >= 0 ? plan->fixture : -1;
-  int fixture_ok = 0;
-  if (plan->fixture >= 0) {
-    /* The one directory a whole program may read is mounted read-only inside the empty
-     * root, at a fixed name, before the root is entered. An image that asks for a fixture
-     * on a host that cannot mount it is a setup error: the run does not happen, rather
-     * than happen with a host path in reach. */
+  /* The one directory a whole program may read is mounted read-only inside the empty
+   * root, at a fixed name, before the root is entered. A host that refuses the mount (an
+   * unprivileged namespace on Ubuntu denies CAP_SYS_ADMIN) keeps the directory reachable
+   * through the ruleset alone: the run then has no root to enter, every path but the
+   * fixture is denied by the ruleset, and the reply names the path the guest must use. */
+  int fixture_mounted = 0;
+  if (plan->fixture >= 0 && plan->root != NULL) {
     char target[4096];
-    if (plan->root != NULL && snprintf(target, sizeof target, "%s/fixture", plan->root) > 0 &&
-        mkdir(target, 0555) == 0 &&
+    if (snprintf(target, sizeof target, "%s/fixture", plan->root) > 0 && mkdir(target, 0555) == 0 &&
         mount(plan->fixture_dir, target, NULL, MS_BIND | MS_REC, NULL) == 0 &&
         mount(NULL, target, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) == 0)
-      fixture_ok = 1;
-    if (!fixture_ok) _exit(CHILD_NO_FIXTURE);
+      fixture_mounted = 1;
   }
   if (plan->root != NULL && chroot(plan->root) == 0 && chdir("/") == 0) root_ok = 1;
 
@@ -895,10 +894,15 @@ static void child_run(const guest_plan *plan) {
   g_entry_len = plan->input_len;
   g_entry_stack = stack_top;
 
-  int fs_ok = install_landlock(fixture_ok ? read_fd : -1) == 0;
+  int fs_ok = install_landlock(read_fd) == 0;
+  /* With a root to enter, the fixture is reachable only through the mount: a host that
+   * refused the mount has no path to give the guest, so the run does not happen. Without
+   * a root, the ruleset is the boundary and the fixture keeps the path the caller gave. */
+  int fixture_ok = fixture_mounted || (read_fd >= 0 && fs_ok && !root_ok);
+  if (read_fd >= 0 && !fixture_ok) _exit(CHILD_NO_FIXTURE);
   g_share->root = root_ok;
   g_share->fs = fs_ok;
-  g_share->fixture = fixture_ok;
+  g_share->fixture = fixture_mounted;
   /* Two independent ways to keep host paths away, and at least one has to hold: the empty
    * root takes the paths away where the host allows chroot, and the ruleset denies every
    * file access where it does not. With neither, the guest would run with the host's file
@@ -1597,11 +1601,23 @@ int main(int argc, char **argv) {
     out_addf(&b, "%s\"%s\"", i == 0 ? "" : ",", name);
   }
   out_addf(&b, "]}");
-  /* The fixture directory, when the run had one. */
-  if (elf_path != NULL && fixture_path != NULL)
-    out_addf(&b, ",\"fixture\":{\"path\":\"/fixture\",\"readOnly\":true,\"mounted\":%s}",
-             g_share->fixture ? "true" : "false");
-  else out_addf(&b, ",\"fixture\":null");
+  /* The fixture directory, when the run had one, at the path the guest must use: the
+   * fixed name inside a root it entered, the mount point on the host when the mount holds
+   * but the root did not, and the caller's own path when the ruleset is the boundary. */
+  if (elf_path != NULL && fixture_path != NULL) {
+    char wherever[4096];
+    const char *where = fixture_path;
+    if (g_share->fixture && g_share->root) {
+      where = "/fixture";
+    } else if (g_share->fixture && root_dir != NULL &&
+               snprintf(wherever, sizeof wherever, "%s/fixture", root_dir) > 0) {
+      where = wherever;
+    }
+    out_addf(&b, ",\"fixture\":{\"path\":\"%s\",\"readOnly\":true,\"mounted\":%s}",
+             where, g_share->fixture ? "true" : "false");
+  } else {
+    out_addf(&b, ",\"fixture\":null");
+  }
   /* Every mapping the guest can touch, in the order it was made. */
   out_addf(&b, ",\"regions\":[");
   for (int i = 0; i < g_share->region_count; i++) {
