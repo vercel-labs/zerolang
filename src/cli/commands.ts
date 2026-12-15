@@ -44,7 +44,7 @@ import {
 } from "../project/project.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
 import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
-import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
+import { verifyLeaf } from "../verify/index.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE } from "../verify/isa-profile.ts";
@@ -233,16 +233,63 @@ function buildReceipt(project: Project, parent: string | null, publicResults: Ca
   };
 }
 
+/** The refusal a range check reports: the fields the edit and test commands print. */
+type RangeRefusal = {
+  code: string;
+  message: string;
+  offset: number | null;
+  bytesHex: string | null;
+  violatedInvariant: string | null;
+};
+
+/**
+ * Trap padding: after `used_length`, every byte up to `capacity` must be 0xCC. A byte
+ * there is a change the author did not declare, so the image is refused whether or not
+ * the range has used bytes: a range with `used_length` 0 is checked across its whole
+ * capacity, never skipped.
+ */
+function slackRefusal(app: readonly number[], range: RangeSpec): RangeRefusal | null {
+  const end = range.file_offset + range.capacity;
+  for (let i = range.file_offset + range.used_length; i < end; i++) {
+    if (i < app.length && (app[i] as number) === 0xcc) {
+      continue;
+    }
+    const offset = i - range.file_offset;
+    const shown = i < app.length ? toHex([app[i] as number]) : "no byte";
+    return {
+      code: "outside-span-changed",
+      message:
+        "range " + range.range_id + " has " + shown + " at offset " + String(offset) +
+        ", past its used length " + String(range.used_length) + "; every byte up to capacity " +
+        String(range.capacity) + " must be cc",
+      offset,
+      bytesHex: i < app.length ? toHex([app[i] as number]) : null,
+      violatedInvariant: "trap padding",
+    };
+  }
+  return null;
+}
+
 /** Verifies every range of an image as a leaf, and reports the first refusal. */
-function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[]): VerifyResult | null {
+function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[]): RangeRefusal | null {
   for (const range of ranges) {
+    const slack = slackRefusal(app, range);
+    if (slack !== null) {
+      return slack;
+    }
     if (range.used_length === 0) {
       continue;
     }
     const used = usedBytes(app, range);
     const result = verifyLeaf(used);
     if (result.ok === false) {
-      return result;
+      return {
+        code: result.code,
+        message: result.message,
+        offset: result.offset,
+        bytesHex: result.bytesHex,
+        violatedInvariant: result.violatedInvariant,
+      };
     }
   }
   return null;
@@ -628,8 +675,10 @@ function editCommand(args: Args): number {
     return refuse("capacity-overflow", "an edit must replace bytes with the same number of bytes");
   }
   const absolute = range.file_offset + offset;
-  if (absolute + replacement.length > range.file_offset + range.capacity) {
-    return refuse("capacity-overflow", "the edit runs past the range's capacity");
+  // An edit replaces bytes a published range already uses. Growing a range's active
+  // length happens through a command that sets used_length and refills the slack.
+  if (absolute + replacement.length > range.file_offset + range.used_length) {
+    return refuse("capacity-overflow", "the edit runs past the range's used length of " + String(range.used_length) + " bytes");
   }
   for (let i = 0; i < expected.length; i++) {
     if ((project.app[absolute + i] as number) !== (expected[i] as number)) {
@@ -780,6 +829,16 @@ function receiptCommand(args: Args): number {
   if (checked.ok === false) {
     emit(JSON.stringify({ ok: false, code: checked.code, message: checked.message, field: checked.field, problems: checked.problems }, null, 2));
     return EXIT_REJECTED;
+  }
+  // The receipt certifies the image it names, so the image's trap padding is checked
+  // with it: every byte past a range's used length must still be 0xCC, or the receipt
+  // would report bytes the verifier never saw as verified.
+  for (const range of revision.sealed.receipt.ranges) {
+    const slack = slackRefusal(revision.app, range);
+    if (slack !== null) {
+      emit(JSON.stringify({ ok: false, code: slack.code, message: slack.message, offset: slack.offset }, null, 2));
+      return EXIT_REJECTED;
+    }
   }
   emit(JSON.stringify({
     ok: true,

@@ -219,9 +219,15 @@ Rules, all mandatory:
 1. **Bound to a base.** `base_digest` must equal the current revision digest. A stale
    base fails without side effects.
 2. **Equal length into a fixed slot.** `new_hex` is written at `(range_id, offset)`
-   after `expected_hex` is checked byte for byte at that position. `used_length` may
-   not exceed `capacity`; growth beyond capacity is rejected, not relocated.
+   after `expected_hex` is checked byte for byte at that position. An edit replaces
+   bytes the range already uses: `offset + length` may not exceed `used_length`. Growing
+   a range's `used_length` happens through the command that sets it, which refills the
+   slack with `0xCC` and verifies the new bytes.
 3. **Slack is trap padding.** Remaining bytes up to `capacity` are filled with `0xCC`.
+   Every command that checks an image (`test`, `receipt`) requires every byte in
+   `[file_offset + used_length, file_offset + capacity)` to be `0xCC` and refuses any
+   other byte as `outside-span-changed`. A range with `used_length` 0 is checked across
+   its whole capacity; it is never skipped.
 4. **Byte identity outside the span.** Every byte outside the declared
    `(range_id, offset, length)` span must be identical to the prior image. The
    evaluator proves this with digests over the prefix and suffix regions.

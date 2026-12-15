@@ -615,6 +615,85 @@ test("edit refuses to write the working image through a symlink", () => {
   assert.equal(json(runZerolang(["revisions", "--project", dir])).current, before, "no revision is published");
 });
 
+test("an unused range holds only trap padding, so an edit cannot publish bytes into it", () => {
+  const dir = fresh();
+  // The second range starts unused: create writes the leaf into the first range only and
+  // leaves used_length 0 on the second. Every byte of the second range is trap padding.
+  const created = runZerolang(["create", dir, "--range", "a:0:64", "--range", "b:64:64", "--leaf", LEAF]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  // syscall; ret is not a leaf the verifier accepts, and the range holds no used bytes.
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "b", "--offset", "0", "--expected", "cc cc cc", "--new", "0f 05 c3",
+  ]);
+  assert.equal(edited.status, 1, edited.stdout + edited.stderr);
+  assert.equal(json(edited).code, "capacity-overflow");
+  const revisions = json(runZerolang(["revisions", "--project", dir]));
+  assert.equal((revisions.revisions as string[]).length, 1, "a refused edit publishes nothing");
+  const app = readFileSync(join(dir, "app"));
+  assert.equal(app[64], 0xcc, "the unused range keeps its trap padding");
+});
+
+test("an app changed by hand inside an unused range is refused by test", () => {
+  const dir = fresh();
+  const created = runZerolang(["create", dir, "--range", "a:0:64", "--range", "b:64:64", "--leaf", LEAF]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const appPath = join(dir, "app");
+  const app = readFileSync(appPath);
+  app[64] = 0x0f;
+  app[65] = 0x05;
+  app[66] = 0xc3;
+  writeFileSync(appPath, app);
+
+  const tested = runZerolang(["test", "--project", dir]);
+  assert.equal(tested.status, 1, tested.stdout);
+  const report = json(tested);
+  assert.equal(report.code, "outside-span-changed");
+  assert.equal(report.offset, 0, "the first non-trap byte in range b");
+});
+
+test("receipt refuses a stored revision that carries bytes in an unused range", () => {
+  const dir = fresh();
+  const created = runZerolang(["create", dir, "--range", "a:0:64", "--range", "b:64:64", "--leaf", LEAF]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const first = String(json(created).revision);
+
+  // A revision of the kind the trap-padding gap allowed to publish: range b uses no
+  // bytes, the image holds a syscall there, and the evaluator signed the receipt.
+  const stored = JSON.parse(
+    readFileSync(join(dir, "revisions", first.slice("sha256:".length), "receipt.json"), "utf8"),
+  ) as SealedReceipt;
+  const app = readFileSync(join(dir, "app"));
+  app[64] = 0x0f;
+  app[65] = 0x05;
+  app[66] = 0xc3;
+  const digest = "sha256:" + createHash("sha256").update(app).digest("hex");
+  const key = readFileSync(KEY_FILE, "utf8").trim();
+  const sealed = sealReceipt({ ...stored.receipt, app_digest: digest }, key);
+  const snapshot = join(dir, "revisions", digest.slice("sha256:".length));
+  mkdirSync(snapshot, { recursive: true });
+  writeFileSync(join(snapshot, "app"), app);
+  writeFileSync(join(snapshot, "receipt.json"), JSON.stringify(sealed, null, 2) + "\n");
+  writeFileSync(join(dir, "current.json"), JSON.stringify({ schema: "zerolang-current-v1", digest }, null, 2) + "\n");
+
+  const checked = runZerolang(["receipt", "--project", dir]);
+  assert.equal(checked.status, 1, checked.stdout);
+  const report = json(checked);
+  assert.equal(report.code, "outside-span-changed");
+  assert.equal(report.offset, 0);
+});
+
+test("a multi-range project whose unused ranges are all trap padding verifies", () => {
+  const dir = fresh();
+  const created = runZerolang(["create", dir, "--range", "a:0:64", "--range", "b:64:64", "--leaf", LEAF]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const tested = runZerolang(["test", "--project", dir]);
+  assert.equal(tested.status, 0, tested.stdout + tested.stderr);
+  assert.equal(json(tested).code, "verified");
+  assert.equal(json(tested).ranges, 2);
+});
+
 test("--version and --help report the command surface", () => {
   const version = json(runZerolang(["--version", "--json"]));
   assert.equal(version.name, "zero");
