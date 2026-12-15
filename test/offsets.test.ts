@@ -261,6 +261,30 @@ test("a branch's next offset is the end of the branch, not the end of its line",
   assert.equal(problem?.actualTarget, 9);
 });
 
+test("a branch whose displacement runs past its line is still checked", () => {
+  /* The opcode is alone on its line and the displacement is the next line's byte. The
+   * target is the branch's end plus that byte, 0009. */
+  const split = [
+    "0000: eb               ; jmp 0009",
+    "0001: 07",
+    "0002: 90 90 90 90 90 90 90",
+    "0009: c3               ; ret",
+    "",
+  ].join("\n");
+  assert.deepEqual(problemsOf(split), []);
+
+  const wrong = split.replace("jmp 0009", "jmp 0005");
+  const [problem, ...rest] = problemsOf(wrong);
+  assert.deepEqual(rest, []);
+  assert.equal(problem?.code, "branch-target-mismatch");
+  assert.equal(problem?.intendedOffset, 5);
+  assert.equal(problem?.actualTarget, 9);
+});
+
+test("a branch cut off by the end of the source has no displacement to read", () => {
+  assert.deepEqual(codesOf("0000: eb ; jmp 0004\n"), []);
+});
+
 test("a ruler after a branch puts the branch and its label in one frame", () => {
   /* The first ruler is 1009 on the line at source offset 9, so the source starts at
    * 1000 and the branch reaches 1009. */

@@ -230,7 +230,9 @@ one decodes an instruction, and neither changes a byte.
   line's first byte, and any bytes before that line are measured back from there.
 - `branch-target-mismatch`: a line whose bytes start `eb`, `e9`, `e8`, `70`–`7f`, or
   `0f 80`–`0f 8f` carries its displacement in its own bytes. A comment on that line that
-  names a target must name the target those bytes reach.
+  names a target must name the target those bytes reach. The branch may run past the end
+  of its line; the displacement is read from the source where the instruction continues,
+  and only the branch's own bytes decide the next offset.
 
 A comment names a target after its mnemonic, in one of three forms:
 

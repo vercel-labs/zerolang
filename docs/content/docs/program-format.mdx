@@ -163,6 +163,7 @@ differs from the line's byte offset (the origin is `--base`, or the offset of th
 ruler's own line),
 and `branch-target-mismatch` when a line starts a direct branch or call — `eb`, `e9`, `e8`,
 `70`–`7f`, `0f 80`–`0f 8f` — and its comment names a target the bytes do not reach. The
+branch's own bytes decide the next offset, including bytes on the following line. The
 comment names a target as a hex offset (`; jz 0009`), a displacement (`; jb +0x0e`), or a
 `; name:` label (`; jz restore`), and may restate it in parentheses as `(-> 0035)`. A label
 the file never defines is `label-unknown`, and a label defined at two offsets is

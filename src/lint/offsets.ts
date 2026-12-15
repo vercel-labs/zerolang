@@ -134,17 +134,18 @@ function opcodeName(opcode: number, second: number | null): string {
 }
 
 /**
- * Reads the displacement of a direct branch at the start of a line, with the length of
- * the branch itself. Bytes after that length on the same line are other bytes and do not
- * move the next offset. A line that does not start a direct branch, and a line that ends
- * before the displacement does, have no displacement.
+ * Reads the displacement of a direct branch that starts at `at`, with the length of the
+ * branch itself. Bytes after that length are other bytes and do not move the next
+ * offset, and a branch whose displacement continues past the end of its line is read
+ * from the source where it continues. A branch cut off by the end of the source, and an
+ * offset that does not start a direct branch, have no displacement.
  */
-function readDisplacement(bytes: readonly number[]): Displacement {
-  if (bytes.length === 0) {
+function readDisplacement(source: readonly number[], at: number, end: number): Displacement {
+  if (end <= at) {
     return { kind: "none" };
   }
-  const opcode = bytes[0] as number;
-  const second = bytes.length > 1 ? (bytes[1] as number) : null;
+  const opcode = source[at] as number;
+  const second = at + 1 < end ? (source[at + 1] as number) : null;
   let start = 1;
   let width = 1;
   const kind = byteKind(opcode, second);
@@ -158,19 +159,19 @@ function readDisplacement(bytes: readonly number[]): Displacement {
     width = 4;
   }
 
-  if (bytes.length < start + width) {
+  if (at + start + width > end) {
     return { kind: "truncated" };
   }
   const length = start + width;
   if (width === 1) {
-    const raw = bytes[start] as number;
+    const raw = source[at + start] as number;
     return { kind: "branch", disp: raw < 0x80 ? raw : raw - 0x100, length };
   }
   const raw =
-    ((bytes[start] as number) |
-      ((bytes[start + 1] as number) << 8) |
-      ((bytes[start + 2] as number) << 16) |
-      ((bytes[start + 3] as number) << 24)) >>>
+    ((source[at + start] as number) |
+      ((source[at + start + 1] as number) << 8) |
+      ((source[at + start + 2] as number) << 16) |
+      ((source[at + start + 3] as number) << 24)) >>>
     0;
   return { kind: "branch", disp: raw < 0x80000000 ? raw : raw - 0x100000000, length };
 }
@@ -403,13 +404,13 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
     if (record.endByte <= record.startByte) {
       continue;
     }
-    const bytes = map.bytes.slice(record.startByte, record.endByte);
-    const kind = byteKind(bytes[0] as number, bytes.length > 1 ? (bytes[1] as number) : null);
-    if (kind === "") {
+    const first = map.bytes[record.startByte] as number;
+    const second = record.startByte + 1 < map.bytes.length ? (map.bytes[record.startByte + 1] as number) : null;
+    if (byteKind(first, second) === "") {
       continue;
     }
     branches += 1;
-    const read = readDisplacement(bytes);
+    const read = readDisplacement(map.bytes, record.startByte, map.bytes.length);
     if (read.kind !== "branch") {
       continue;
     }
@@ -425,7 +426,7 @@ export function checkOffsets(map: ByteSourceMap, base: number | null = null): Of
       claims.push({
         line: record,
         kind: commentKind(words[0] as string),
-        opcode: opcodeName(bytes[0] as number, bytes.length > 1 ? (bytes[1] as number) : null),
+        opcode: opcodeName(first, second),
         mnemonic: words[0] as string,
         written,
         target,
