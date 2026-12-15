@@ -349,11 +349,34 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
   });
 }
 
+/**
+ * The lower bounds a widening of an integer interval may land on. Zero is the floor of
+ * the domain, which holds no negative value, and one is the bound a loop keeps on a
+ * counter that counts down: `dec` sets the zero flag, so the branch that repeats the
+ * loop proves the counter is at least one at the top of the next pass. A widening that
+ * jumps straight from a shrinking lower bound to zero throws that bound away, the
+ * counter's own update then reads a range that covers zero, and `dec` of zero wraps into
+ * an unknown value, which costs the loop its proof. Widening to one first keeps the
+ * bound the guard establishes, and a counter that really does reach zero still widens to
+ * zero from the back edge of the pass after that.
+ */
+const LOWER_WIDEN_BOUNDS: readonly number[] = [1, 0];
+
+/** The lower bound a widening may jump to, which is the largest one no higher than `lo`. */
+function widenLower(lo: number): number {
+  for (const bound of LOWER_WIDEN_BOUNDS) {
+    if (bound <= lo) {
+      return bound;
+    }
+  }
+  return 0;
+}
+
 function widenInt(
   oldV: { lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null },
   newV: { lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null },
 ): RegVal {
-  const lo = newV.lo < oldV.lo ? 0 : oldV.lo;
+  const lo = newV.lo < oldV.lo ? widenLower(newV.lo) : oldV.lo;
   // `val >= L + k` weakens downward: a value whose k falls keeps the smaller k once,
   // and loses the bound when it falls again. Without that second step a counter that
   // loses one more unit of the length on every pass would change its facts forever.
