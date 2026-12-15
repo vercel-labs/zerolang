@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { buildCfg } from "../src/verify/cfg.ts";
-import { crossCheck, disassembleWithOracle, findOracle } from "../src/verify/cross-check.ts";
+import { crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
+import { decodeWithOracle } from "../src/verify/oracle-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { runCli } from "./harness.ts";
 
@@ -109,9 +110,6 @@ test("Group C bundle validation fails closed when x86_64.bin is tampered", () =>
 });
 
 test("arena routines pass decodeLeaf, buildCfg, and dual-decoder crossCheck; sys routines disassemble cleanly", () => {
-  const oracle = findOracle();
-  assert.notEqual(oracle, null, "objdump/llvm-objdump oracle must be available");
-
   for (const spec of GROUP_C_ROUTINES) {
     const raw = readFileSync(join(spec.dir, "x86_64.bin"));
     const bytes = Array.from(raw);
@@ -129,8 +127,8 @@ test("arena routines pass decodeLeaf, buildCfg, and dual-decoder crossCheck; sys
         assert.equal(xchk.ok, true, `${spec.id} crossCheck failed`);
       }
     } else {
-      const dis = disassembleWithOracle(bytes, oracle as string);
-      assert.equal(dis.ok, true, `${spec.id} oracle disassembly failed`);
+      const dis = decodeWithOracle(bytes);
+      assert.equal(dis.ok, true, `${spec.id} second decoder failed`);
       if (dis.ok) {
         const mnemonics = dis.insns.map((i) => i.mnemonic.toLowerCase());
         assert.ok(mnemonics.includes("syscall"), `${spec.id} must issue syscall`);
