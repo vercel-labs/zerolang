@@ -335,13 +335,18 @@ decoded 4 instructions, cross-checked with builtin-x64, 1 displacement moves
 -0000: 48 85 f6 74 05 b8 01 00 00 00 c3
 +0000: 48 85 f6 74 02 31 c0 c3
 
-zero write --project ./counter --range leaf --leaf-hex "48 85 f6 74 02 31 c0 c3"
+no command in this build writes a range of a new length
+proposed bytes: 48 85 f6 74 02 31 c0 c3
 ```
 
 The jump at offset 3 reached the `ret` at offset 10. Removing three bytes moves the `ret` to offset
-7, and its displacement falls from 5 to 2. The `zero write` line is the suggestion for a replacement
-that changes the length. For a replacement of the same length the suggestions are `zero edit` calls,
-one for the replaced span and one for each moved field, and each is equal-length.
+7, and its displacement falls from 5 to 2.
+
+A replacement of the same length applies through `zero edit`, so the command suggests one call for
+the replaced span and one for each moved field, each equal-length. A replacement that changes the
+length needs a command that sets a range's used length. This build has none, so the report carries
+the arguments in `suggested_write` and the bytes in `proposed_hex`. A build whose command list has
+`write` also prints the `zero write` call in `suggested_commands`.
 
 ### `offset propose` flags
 
@@ -366,7 +371,8 @@ one for the replaced span and one for each moved field, and each is equal-length
 | `relocated` | One entry per displacement that changes, with `insn_offset`, `kind`, `offset`, `length`, `old_disp`, `new_disp`, `target`, `old_hex`, and `new_hex` |
 | `proposed_hex` | The window after the edit, with every relocated field applied |
 | `diff` | A unified diff of the window in 16-byte rows |
-| `suggested_edits`, `suggested_commands` | The equal-length edits, or the one `zero write` argument for a length change |
+| `suggested_edits`, `suggested_commands` | The equal-length edits, and those edits as `zero edit` calls. Empty for a length change |
+| `suggested_write` | The `project`, `range`, `leaf_hex`, `old_length`, and `new_length` a range write takes for a length change, or `null` |
 
 Kinds in `relocated` are `jmp`, `jcc`, `call`, and `rip-relative`. A `jmp rel8` and a `jcc rel8`
 carry a one-byte displacement. A `jmp rel32`, a `jcc rel32`, a `call rel32`, and a RIP-relative

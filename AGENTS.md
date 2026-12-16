@@ -19,9 +19,9 @@ sequence. If a change needs different bytes, the author supplies those bytes.
 `zero offset propose` is lab equipment under the same rule. A replacement of a different
 length moves every instruction after it, so the command computes the displacement bytes
 that keep each branch, call, and RIP-relative operand reaching its target, and prints
-them next to the `zero edit` or `zero write` call that applies them. It writes no byte,
-no revision, and no receipt, it never widens an encoding, and the bytes it prints are the
-author's to supply.
+them with the arguments that apply them. It writes no byte, no revision, and no receipt,
+it never widens an encoding, and the bytes it prints are the author's to supply. It names
+a command line only for a command the build answers to, so a suggestion never exits 2.
 
 ## Repository layout
 

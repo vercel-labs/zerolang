@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { offsetCommand, type OffsetFlag } from "../src/offset/cli.ts";
 import { proposeOffsets, type OffsetProposal, type OffsetProposalFailure } from "../src/offset/propose.ts";
 import { runCli } from "./harness.ts";
 
@@ -58,6 +59,32 @@ function refusalOf(
  * replacing the `mov` with two bytes moves the `ret` and breaks the jump.
  */
 const SMALL = "48 85 f6 74 05 b8 01 00 00 00 c3";
+
+/** The text a command in `src/offset/` prints, captured so a test can inspect it. */
+function capture(command: () => number): { status: number; out: string } {
+  const chunks: string[] = [];
+  const stream = process.stdout as { write: (chunk: string) => boolean };
+  const original = stream.write;
+  stream.write = (chunk: string): boolean => {
+    chunks.push(String(chunk));
+    return true;
+  };
+  try {
+    return { status: command(), out: chunks.join("") };
+  } finally {
+    stream.write = original;
+  }
+}
+
+function proposalFlags(dir: string): OffsetFlag[] {
+  return [
+    { name: "project", value: dir },
+    { name: "range", value: "leaf" },
+    { name: "at", value: "5" },
+    { name: "expected", value: "b8 01 00 00 00" },
+    { name: "new", value: "31 c0" },
+  ];
+}
 
 function fresh(): string {
   return mkdtempSync(join(tmpdir(), "zerolang-offset-"));
@@ -287,9 +314,16 @@ test("offset propose on a project reports edits and leaves the app untouched", (
   assert.equal(report.range, "leaf");
   assert.equal(report.delta, -3);
   assert.equal(report.proposed_hex, "48 85 f6 74 02 31 c0 c3");
-  const commands = report.suggested_commands as string[];
-  assert.equal(commands.length, 1);
-  assert.match(commands[0] as string, /^zero write --project /);
+  // This build has no command that sets a range's used length, so the arguments are
+  // reported and no command line is suggested that would exit 2 with unknown-command.
+  assert.deepEqual(report.suggested_commands, []);
+  assert.deepEqual(report.suggested_write, {
+    project: dir,
+    range: "leaf",
+    leaf_hex: "48 85 f6 74 02 31 c0 c3",
+    old_length: 5,
+    new_length: 2,
+  });
   assert.deepEqual(readFileSync(join(dir, "app")), before);
   assert.equal(readdirSync(join(dir, "revisions")).length, revisionsBefore);
 });
@@ -382,4 +416,59 @@ test("a refused proposal exits 1 and a malformed call exits 2", () => {
   assert.equal(json(refused).ok, false);
   assert.equal(usage.status, 2);
   assert.match(usage.stderr, /usage/);
+});
+
+test("a suggested command names only a command the build answers to", () => {
+  const dir = fresh();
+  const created = runCli(["create", dir, "--range", "leaf:0:128", "--leaf", SMALL]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const without = capture(() =>
+    offsetCommand({ sub: "propose", flags: proposalFlags(dir), json: false, commands: ["--version", "offset"] }),
+  );
+  const withWrite = capture(() =>
+    offsetCommand({ sub: "propose", flags: proposalFlags(dir), json: false, commands: ["--version", "write"] }),
+  );
+
+  assert.equal(without.status, 0);
+  assert.equal(without.out.includes("zero write"), false);
+  assert.match(without.out, /no command in this build writes a range of a new length/);
+  assert.match(without.out, /proposed bytes: 48 85 f6 74 02 31 c0 c3/);
+  assert.match(withWrite.out, /^zero write --project /m);
+});
+
+test("an insertion at the end of a hex file is inside its last code span", () => {
+  const dir = fresh();
+  const file = join(dir, "leaf.hex");
+  writeFileSync(file, [
+    "0000: 48 85 f6",
+    "0003: 74 05",
+    "0005: b8 01 00 00 00",
+    "000a: c3",
+    "",
+  ].join("\n"));
+
+  const result = runCli([
+    "offset", "propose",
+    "--file", file,
+    "--at", "11",
+    "--expected", "",
+    "--new", "31 c0",
+    "--json",
+  ]);
+
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const report = json(result);
+  assert.equal(report.delta, 2);
+  assert.equal(report.proposed_hex, "48 85 f6 74 05 b8 01 00 00 00 c3 31 c0");
+
+  const past = runCli([
+    "offset", "propose",
+    "--file", file,
+    "--at", "12",
+    "--expected", "",
+    "--new", "31 c0",
+  ]);
+  assert.equal(past.status, 1);
+  assert.equal(json(past).code, "offset-out-of-range");
 });

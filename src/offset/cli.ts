@@ -34,6 +34,8 @@ export type OffsetArgs = {
   sub: string | null;
   flags: readonly OffsetFlag[];
   json: boolean;
+  /** Every command this build answers to, so a suggestion names only one that exists. */
+  commands: readonly string[];
 };
 
 function flagValue(args: OffsetArgs, name: string): string | null {
@@ -97,10 +99,21 @@ function codeWindow(
   map: ByteSourceMap,
   at: number,
 ): { ok: true; from: number; to: number } | { ok: false; code: string; message: string } {
-  const line = lineAtOffset(map, at);
-  if (line === null) {
+  // The byte just past a code line is a boundary like any other. An insertion there
+  // belongs to the span that ends at it, and the end of the last code line is the end of
+  // the program.
+  let anchor = lineAtOffset(map, at);
+  if (anchor === null) {
+    for (const line of map.lines) {
+      if (line.spanKind === "code" && line.endByte === at && line.endByte > line.startByte) {
+        anchor = line;
+      }
+    }
+  }
+  if (anchor === null) {
     return { ok: false, code: "offset-out-of-range", message: "no source line holds offset " + String(at) };
   }
+  const line = anchor;
   if (line.spanKind !== "code") {
     return {
       ok: false,
@@ -216,7 +229,9 @@ export function offsetCommand(args: OffsetArgs): number {
 
   // A replacement of the same length is one `zero edit` for the span plus one per moved
   // field, all of them equal-length. A replacement of a different length moves every
-  // later instruction, so the range's bytes are written whole.
+  // later instruction, so the range is written whole. That needs a command that sets a
+  // range's used length, so the argv it takes is reported as arguments, and as a command
+  // line only when this build has the command.
   const edits: { offset: number; expected_hex: string; new_hex: string }[] = [];
   if (proposal.delta === 0) {
     edits.push({
@@ -228,13 +243,20 @@ export function offsetCommand(args: OffsetArgs): number {
       edits.push({ offset: field.offset, expected_hex: field.old_hex, new_hex: field.new_hex });
     }
   }
-  const commands: string[] = [];
+  let suggestedWrite: {
+    project: string;
+    range: string;
+    leaf_hex: string;
+    old_length: number;
+    new_length: number;
+  } | null = null;
+  const suggested: string[] = [];
   if (window.source === "project") {
     const dir = String(window.project);
     const id = String(window.range);
     if (proposal.delta === 0) {
       for (const edit of edits) {
-        commands.push(
+        suggested.push(
           "zero edit --project " + dir + " --range " + id +
             " --offset " + String(edit.offset) +
             " --expected \"" + edit.expected_hex + "\"" +
@@ -242,10 +264,19 @@ export function offsetCommand(args: OffsetArgs): number {
         );
       }
     } else {
-      commands.push(
-        "zero write --project " + dir + " --range " + id +
-          " --leaf-hex \"" + proposal.proposed_hex + "\"",
-      );
+      suggestedWrite = {
+        project: dir,
+        range: id,
+        leaf_hex: proposal.proposed_hex,
+        old_length: proposal.old_length,
+        new_length: proposal.new_length,
+      };
+      if (args.commands.indexOf("write") >= 0) {
+        suggested.push(
+          "zero write --project " + dir + " --range " + id +
+            " --leaf-hex \"" + proposal.proposed_hex + "\"",
+        );
+      }
     }
   }
 
@@ -271,7 +302,8 @@ export function offsetCommand(args: OffsetArgs): number {
     proposed_hex: proposal.proposed_hex,
     diff: proposal.diff,
     suggested_edits: edits,
-    suggested_commands: commands,
+    suggested_commands: suggested,
+    suggested_write: suggestedWrite,
   };
 
   if (args.json) {
@@ -293,13 +325,16 @@ export function offsetCommand(args: OffsetArgs): number {
     lines.push("");
     lines.push(proposal.diff);
   }
-  if (commands.length > 0) {
+  if (suggested.length > 0) {
     lines.push("");
-    for (const command of commands) {
-      lines.push(command);
+    for (const line of suggested) {
+      lines.push(line);
     }
   } else if (proposal.delta !== 0) {
     lines.push("");
+    if (suggestedWrite !== null) {
+      lines.push("no command in this build writes a range of a new length");
+    }
     lines.push("proposed bytes: " + proposal.proposed_hex);
   }
   emit(lines.join("\n"));

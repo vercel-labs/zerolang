@@ -366,8 +366,12 @@ The command decodes the window twice, with `decodeLeaf` and `crossCheck`, and re
   its old and new displacement, the target it keeps, and its old and new bytes;
 - `proposed_hex`, the window after the edit with every relocated field applied;
 - `diff`, a unified diff of the window in 16-byte rows;
-- `suggested_edits` and `suggested_commands`, the `zero edit` calls for an equal-length
-  replacement, or the one `zero write` call for a replacement that changes the length.
+- `suggested_edits`, the equal-length edits that apply an equal-length replacement, and
+  `suggested_commands`, those edits as `zero edit` calls;
+- `suggested_write`, the arguments a range write takes for a replacement that changes the
+  length. A build whose command list has `write` also reports the `zero write` call in
+  `suggested_commands`. A build without it reports the arguments and the proposed bytes,
+  and no command line that would fail.
 
 The proposed window is decoded and cross-checked again before the command reports it, so a
 proposal that does not decode is a refusal. Every refusal exits 1:

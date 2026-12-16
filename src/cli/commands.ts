@@ -1148,7 +1148,12 @@ export function runCli(argv: readonly string[]): number {
   if (command === "rollback") return rollbackCommand(parsed);
   if (command === "profile") return profileCommand(parsed);
   if (command === "offset") {
-    return offsetCommand({ sub: parsed.positionals[0] ?? null, flags: parsed.flags, json: wantsJson });
+    return offsetCommand({
+      sub: parsed.positionals[0] ?? null,
+      flags: parsed.flags,
+      json: wantsJson,
+      commands: ALL_COMMANDS,
+    });
   }
 
   process.stderr.write(JSON.stringify({ ok: false, error: "unknown-command", command }) + "\n");
