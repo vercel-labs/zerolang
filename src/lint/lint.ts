@@ -312,6 +312,14 @@ function sameCondition(left: string, right: string): boolean {
 const CONDITION_FAMILIES: readonly string[] = ["jcc", "setcc", "cmovcc"];
 
 /**
+ * Two spellings of one instruction, where the decoder reports one of them and authors write
+ * the other. `sal` and `shl` are the same opcode.
+ */
+const MNEMONIC_ALIASES: readonly (readonly string[])[] = [
+  ["sal", "shl"],
+];
+
+/**
  * Whether a comment's first word names the instruction the decoder read. The condition
  * mnemonics are compared by the condition they test, and a sized form is compared by the
  * form's unsized name: `movabs` and `movq` both name `mov`.
@@ -335,6 +343,11 @@ export function sameMnemonic(word: string, insn: DecodedInsn): boolean {
       return true;
     }
     return sameCondition(word.slice(head.length), condition);
+  }
+  for (const alias of MNEMONIC_ALIASES) {
+    if (alias.indexOf(word) >= 0 && alias.indexOf(decoded) >= 0) {
+      return true;
+    }
   }
   // A decoder may keep the size or width on a form the author writes the plain way.
   for (const suffix of ["abs", "q", "d", "b", "w", "l"]) {
@@ -469,23 +482,31 @@ export function lintSource(map: ByteSourceMap, base: number | null = null): Lint
         decodedMnemonic: insn.opName,
         instructionOffset: origin + absolute,
       };
+      // `branchTarget` is an offset inside the decoded span. Every offset this report
+      // prints is a file offset, so the target is measured from the span's first byte.
+      const target = insn.branchTarget === null ? null : span.startByte + insn.branchTarget;
+      // Only a comment that claims an instruction is compared with one. Prose that happens
+      // to name a register describes nothing the bytes can disagree with.
+      const claim = first !== "" && isMnemonic(first) && looksLikeOperands(words, record.comment);
 
       // The high byte pair is the more precise finding, so the register half of the
       // comment check stands aside for it and the mnemonic half still applies.
       const statedBytes = byteRegistersOf(words);
       const actualBytes = byteRegistersOfInsn(insn);
       let highByte: { stated: string; actual: string } | null = null;
-      for (const pair of HIGH_BYTE_PAIRS) {
-        const high = pair[0];
-        const low = pair[1];
-        if (statedBytes.indexOf(high) >= 0 && actualBytes.indexOf(low) >= 0) {
-          highByte = { stated: high, actual: low };
-        } else if (statedBytes.indexOf(low) >= 0 && actualBytes.indexOf(high) >= 0) {
-          highByte = { stated: low, actual: high };
+      if (claim) {
+        for (const pair of HIGH_BYTE_PAIRS) {
+          const high = pair[0];
+          const low = pair[1];
+          if (statedBytes.indexOf(high) >= 0 && actualBytes.indexOf(low) >= 0) {
+            highByte = { stated: high, actual: low };
+          } else if (statedBytes.indexOf(low) >= 0 && actualBytes.indexOf(high) >= 0) {
+            highByte = { stated: low, actual: high };
+          }
         }
       }
 
-      if (first !== "" && isMnemonic(first) && looksLikeOperands(words, record.comment)) {
+      if (claim) {
         const stated = registersOf(words.slice(1));
         const actual = registersOfInsn(insn);
         if (sameMnemonic(first, insn) === false) {
@@ -522,7 +543,7 @@ export function lintSource(map: ByteSourceMap, base: number | null = null): Lint
         });
       }
 
-      const shorter = shorterEncoding(insn, absolute);
+      const shorter = shorterEncoding(insn);
       if (shorter !== null) {
         advisories.push({
           severity: "advisory",
@@ -532,15 +553,13 @@ export function lintSource(map: ByteSourceMap, base: number | null = null): Lint
         });
       }
 
-      if (insn.branchTarget !== null && insn.branchTarget <= absolute &&
-        insn.branchTarget % 16 !== 0) {
+      if (target !== null && target <= absolute && (origin + target) % 16 !== 0) {
         advisories.push({
           severity: "advisory",
           code: "loop-alignment",
           message:
-            "line " + String(record.line) + ": the back edge to " + at(origin + insn.branchTarget) +
-            " lands " + String(insn.branchTarget % 16) +
-            " bytes into a 16-byte block",
+            "line " + String(record.line) + ": the back edge to " + at(origin + target) +
+            " lands " + String((origin + target) % 16) + " bytes into a 16-byte block",
           ...place,
         });
       }
@@ -589,10 +608,12 @@ export function reportJson(report: LintReport): Record<string, unknown> {
 }
 
 /** The shorter encoding an instruction could have used, or null when the bytes need their length. */
-function shorterEncoding(insn: DecodedInsn, absolute: number): string | null {
+function shorterEncoding(insn: DecodedInsn): string | null {
   const hex = insn.bytesHex;
   if (hex.startsWith("e9 ") && insn.branchTarget !== null) {
-    const displacement = insn.branchTarget - (absolute + insn.length);
+    // Both offsets are inside the decoded span: the target the decoder computed and the
+    // end of the instruction itself.
+    const displacement = insn.branchTarget - (insn.offset + insn.length);
     if (displacement >= -128 && displacement <= 127) {
       const sign = displacement < 0 ? "-" : "+";
       return "jmp rel32 reaches its target with a displacement of " + sign + "0x" +

@@ -305,6 +305,68 @@ test("lint reads a line's comment against the instruction that line starts", () 
   assert.deepEqual(linted("0000: 31 c0 90 ; xor eax, eax\n").problems, []);
 });
 
+test("lint reads sal and shl as one instruction, because they are one opcode", () => {
+  assert.deepEqual(linted("0000: d1 e0 ; sal eax, 1\n0002: c3 ; ret\n").problems, []);
+  assert.deepEqual(linted("0000: d1 e0 ; shl eax, 1\n0002: c3 ; ret\n").problems, []);
+  assert.deepEqual(codesOf(linted("0000: d1 e0 ; shr eax, 1\n0002: c3 ; ret\n")), ["comment-disagreement"]);
+});
+
+test("lint leaves a prose note that names a high byte register alone", () => {
+  // The note names the register but claims no instruction, so there is nothing to compare.
+  assert.deepEqual(linted("0000: 40 b4 01 ; keep ah clear\n").problems, []);
+  assert.deepEqual(linted("0000: b4 01 ; spl is the low byte of rsp\n").problems, []);
+  // The same words as an instruction claim are still a trap.
+  assert.deepEqual(codesOf(linted("0000: 40 b4 01 ; mov ah, 1\n")), ["high-byte-trap"]);
+});
+
+test("lint reports a back edge at its file offset, after a data span and a base", () => {
+  const aligned = linted([
+    "; data:",
+    "de ad be ef de ad be ef de ad be ef",
+    "; code:",
+    "100c: 31 c0 31 c0 ; two xors",
+    "1010: 90 ; loop: nop",
+    "1011: eb fd ; jmp loop",
+    "",
+  ].join("\n"));
+
+  // The loop head is 1010, which starts a 16-byte block, so the aligned head is not reported.
+  assert.equal(aligned.base, 0x1000);
+  assert.deepEqual(advisoryCodesOf(aligned), []);
+
+  const unaligned = linted([
+    "; data:",
+    "de ad be ef de ad be ef de ad be ef",
+    "; code:",
+    "100d: 90 ; loop: nop",
+    "100e: eb fd ; jmp loop",
+    "",
+  ].join("\n"));
+
+  assert.deepEqual(advisoryCodesOf(unaligned), ["loop-alignment"]);
+  assert.equal(
+    unaligned.advisories[0]?.message,
+    "line 5: the back edge to 100d lands 13 bytes into a 16-byte block",
+  );
+});
+
+test("lint reads a forward jmp as a forward jump, not a back edge", () => {
+  const report = linted([
+    "; data:",
+    "de ad be ef de ad be ef de ad be ef",
+    "; code:",
+    "000c: e9 00 00 00 00 ; jmp 0011",
+    "0011: c3 ; ret",
+    "",
+  ].join("\n"));
+
+  assert.deepEqual(advisoryCodesOf(report), ["long-encoding"]);
+  assert.equal(
+    report.advisories[0]?.message,
+    "line 4: jmp rel32 reaches its target with a displacement of +0x0; the 2-byte rel8 form reaches the same target",
+  );
+});
+
 test("lint does not read comments inside a ; data: span", () => {
   const report = linted([
     "0000: 31 c0 ; xor eax, eax",
