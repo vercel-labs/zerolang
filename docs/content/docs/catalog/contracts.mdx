@@ -1,0 +1,83 @@
+---
+title: Routine contracts & manifests
+description: Normative schema reference for contract.json (zerolang-contract-v1) and manifest.json (zerolang-manifest-v1)
+summary: Closed JSON schemas validated by src/catalog/schema.ts and zero catalog validate.
+related:
+  - /docs/catalog
+  - /docs/catalog/core-and-arena
+  - /docs/catalog/syscalls
+  - /docs/verifier/calls-and-contracts
+---
+
+Catalog metadata is parsed through a closed JSON parser (`src/catalog/json.ts`) that rejects
+duplicate object keys, unknown fields, and inputs past the size ceiling.
+
+## 1. `contract.json` (`zerolang-contract-v1`)
+
+Every top-level key below is required. Unknown keys are refused with `contract-violation`.
+
+| Field | Type / Values | Meaning |
+| --- | --- | --- |
+| `schema` | `"zerolang-contract-v1"` | Fixed schema identifier |
+| `id` | `<domain>/<name>` | Lowercase ASCII routine identifier matching `^[a-z][a-z0-9_-]*/[a-z][a-z0-9_]*$` |
+| `version` | `X.Y.Z` | Strict semver starting at `0.0.0` (patch bumps only) |
+| `target` | `"linux-x86_64"` | Target ISA and OS |
+| `isa_profile` | string | ISA profile required to verify or audit the routine |
+| `verification_mode` | `"self_verified"` \| `"audited_syscall_primitive"` | Whether the verifier proves the body or it is an audited raw syscall primitive |
+| `code_sha256` | `"sha256:<64 hex>"` | Exact SHA-256 digest of `x86_64.bin` |
+| `code_bytes` | integer | Exact byte length of `x86_64.bin` |
+| `rodata` | `{ sha256, bytes, align }` \| `null` | Optional read-only constant blob sealed beside the routine |
+| `allowed_entry_offsets` | `number[]` | Valid call entry offsets inside `x86_64.bin` (usually `[0]`) |
+| `abi` | object | `params`, `returns`, `clobbers`, `preserves`, `stack_bytes` (`<= 4096`), `stack_align` (`8` or `16`) |
+| `memory` | object | `side_effect_class`, `disjoint_pairs`, `writes_only_declared_params` |
+| `termination` | object | `kind` and `max_iterations` (`SpanExpr \| null`) |
+
+### 1.1 Closed vocabulary types
+
+| Type | Allowed values |
+| --- | --- |
+| `RegionId` | `buf`, `rodata`, `scratch`, `arena`, `framebuf`, `stack` |
+| `SideEffectClass` | `pure`, `mem_write`, `stateful_arena`, `syscall:read`, `syscall:write`, `syscall:exit`, `syscall:mmap_rw` |
+| `TerminationKind` | `straight_line`, `bounded_loop`, `nested_bounded_loop`, `os_blocking` |
+| `IntLimit` | Safe integer, `"profile.max_input_bytes"`, `"profile.max_copy_bytes"`, `"profile.max_tracked"`, `"profile.max_u64"` |
+| `SpanExpr` | Recursive AST (max depth `8`): `const`, `param`, `add`, `sub`, `mul` referencing declared integer parameter registers |
+
+### 1.2 ABI and capability invariants
+
+- `abi.clobbers` and `abi.preserves` must partition all general-purpose registers (plus `flags`)
+  with no overlap and no missing register. `rsp` and callee-saved registers (`rbx`, `rbp`,
+  `r12`–`r15`) may never appear in `abi.clobbers`.
+- A `self_verified` routine may not declare a `syscall:*` `side_effect_class`.
+- An `audited_syscall_primitive` routine must include `rcx` and `r11` in `abi.clobbers` because the
+  x86-64 `syscall` instruction overwrites both.
+- `"profile.max_u64"` is permitted only on 64-bit unsigned declarations. Because it exceeds the
+  verifier's tracked interval domain, call sites treat the value as unknown unless bounded by
+  `max_param`.
+- `bounded_loop` and `nested_bounded_loop` routines must specify a non-null `max_iterations`
+  `SpanExpr`.
+
+## 2. `manifest.json` (`zerolang-manifest-v1`)
+
+`manifest.json` seals every other file in the bundle directory:
+
+```json title="manifest.json structure"
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "core/find_byte",
+  "version": "0.0.0",
+  "files": [
+    { "path": "contract.json", "sha256": "sha256:..." },
+    { "path": "convention.md", "sha256": "sha256:..." },
+    { "path": "intent.md", "sha256": "sha256:..." },
+    { "path": "proof-card.md", "sha256": "sha256:..." },
+    { "path": "tests/public.json", "sha256": "sha256:..." },
+    { "path": "x86_64.bin", "sha256": "sha256:..." },
+    { "path": "x86_64.hex", "sha256": "sha256:..." }
+  ],
+  "bundle_digest": "sha256:68346543b61ba712598c580d0e1f91347e98fc0c7630458337b87b93c4200c4f"
+}
+```
+
+`bundle_digest` is the SHA-256 of the `<path> <sha256>\n` lines sorted lexicographically by `path`.
+Path traversal (`..`), absolute paths, missing required files, and mismatched file digests are
+refused by `zero catalog validate`.

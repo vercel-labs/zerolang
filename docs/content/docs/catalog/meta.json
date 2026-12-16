@@ -1,0 +1,9 @@
+{
+  "title": "Routine catalog",
+  "pages": [
+    "index",
+    "contracts",
+    "core-and-arena",
+    "syscalls"
+  ]
+}

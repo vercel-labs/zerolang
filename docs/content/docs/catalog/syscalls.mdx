@@ -1,0 +1,48 @@
+---
+title: Syscall primitives
+description: Complete ABI, byte size, side-effect class, and clobber reference for all 13 catalog/sys/*@0.0.0 audited syscall bundles
+summary: Audited Linux x86-64 syscall wrapper bundles for file I/O, directory scanning, memory mapping, and process exit.
+related:
+  - /docs/catalog
+  - /docs/catalog/contracts
+  - /docs/catalog/core-and-arena
+  - /docs/cli/host-execution
+---
+
+All 13 bundles under `catalog/sys/` wrap Linux `x86_64` system calls with `verification_mode: "audited_syscall_primitive"`,
+`termination.kind: "os_blocking"`, and `0` bytes of stack allocation. Because `zerolang-leaf-v1`
+forbids `syscall` (`0f 05`) and allows only `pure` side effects, every `sys/*` bundle is rejected by
+standalone `verifyLeaf` with `opcode-not-allowed` and by `verify-leaf --calls` with
+`capability-denied`.
+
+## 1. Shipped `catalog/sys/*@0.0.0` bundles
+
+Every routine preserves callee-saved registers (`rbx`, `rbp`, `r12`–`r15`) and clobbers at least
+`rax`, `rcx`, `r11`, and `flags` (as required by the x86-64 `syscall` instruction). Four-argument
+and six-argument wrappers move `rcx` to `r10` per the Linux `x86_64` kernel ABI and also clobber
+`r10`.
+
+| Routine | Bytes | Cases | Side-effect class | Parameters & returns | Extra clobbers |
+| --- | --- | --- | --- | --- | --- |
+| `sys/read` | <Num>5</Num> | <Num>5</Num> | `syscall:read` | `rdi:fd, rsi:buf, rdx:count -> rax:bytes_read` | — |
+| `sys/write` | <Num>8</Num> | <Num>4</Num> | `syscall:write` | `rdi:fd, rsi:buf, rdx:count -> rax:bytes_written` | — |
+| `sys/close` | <Num>8</Num> | <Num>3</Num> | `syscall:write` | `rdi:fd -> rax:status` | — |
+| `sys/fstat` | <Num>8</Num> | <Num>2</Num> | `syscall:read` | `rdi:fd, rsi:statbuf(struct_ptr) -> rax:status` | — |
+| `sys/getcwd` | <Num>8</Num> | <Num>3</Num> | `syscall:read` | `rdi:buf, rsi:size -> rax:len_with_nul` | — |
+| `sys/getdents64` | <Num>8</Num> | <Num>4</Num> | `syscall:read` | `rdi:fd, rsi:dirp, rdx:count -> rax:bytes_read` | — |
+| `sys/munmap` | <Num>8</Num> | <Num>3</Num> | `syscall:mmap_rw` | `rdi:addr, rsi:length -> rax:status` | — |
+| `sys/open` | <Num>8</Num> | <Num>3</Num> | `syscall:write` | `rdi:pathname, rsi:flags, rdx:mode -> rax:fd` | — |
+| `sys/exit` | <Num>9</Num> | <Num>3</Num> | `syscall:exit` | `rdi:status -> (does not return)` | — |
+| `sys/mmap` | <Num>11</Num> | <Num>3</Num> | `syscall:mmap_rw` | `rdi:addr, rsi:length, rdx:prot, rcx:flags, r8:fd, r9:offset -> rax:mapped_addr` | `r10` |
+| `sys/newfstatat` | <Num>11</Num> | <Num>3</Num> | `syscall:read` | `rdi:dirfd, rsi:pathname, rdx:statbuf, rcx:flags -> rax:status` | `r10` |
+| `sys/openat` | <Num>11</Num> | <Num>3</Num> | `syscall:write` | `rdi:dirfd, rsi:pathname, rdx:flags, rcx:mode -> rax:fd` | `r10` |
+| `sys/write_all` | <Num>52</Num> | <Num>5</Num> | `syscall:write` | `rdi:fd, rsi:buf, rdx:count -> rax:bytes_written` | `rdx`, `rsi`, `r8` |
+
+## 2. Error convention and auditing
+
+- Each single-instruction wrapper returns the raw Linux kernel `rax` value: non-negative on success,
+  or `-errno` in `[-4095, -1]` on failure.
+- `sys/write_all` loops over short `write` returns until all `count` bytes are written or a negative
+  error code is returned.
+- Every `sys/*` bundle is validated by `zero catalog validate` and exercised inside `guest-exec` by
+  `test/catalog-group-c.test.ts`.
