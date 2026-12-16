@@ -335,21 +335,43 @@ const DIRECT_TRANSFERS: readonly string[] = [
   "js", "jns", "jp", "jnp", "jl", "jge", "jle", "jg",
 ];
 
+/** A number the way `oracle-x64.ts` writes one, so a rebased target reads the same. */
+function hexNum(value: number): string {
+  return value < 0 ? "-0x" + (-value).toString(16) : "0x" + value.toString(16);
+}
+
+/**
+ * The target a rendered operand names, or null when the operand is not one number. A
+ * backward branch inside a span renders as a negative offset, such as `-0x1`, because
+ * its target sits before the first byte the decoder was given.
+ */
+function targetOf(operands: string): number | null {
+  const negative = operands.startsWith("-");
+  const text = negative ? operands.slice(1) : operands;
+  if (/^0x[0-9a-f]+$/.test(text) === false) {
+    return null;
+  }
+  const value = parseInt(text.slice(2), 16);
+  return negative ? -value : value;
+}
+
 /**
  * A direct transfer's target, moved from the decoded span to the document. The decoder
  * renders a branch target as an offset inside the bytes it was given, and a code span
  * that follows a data section starts above zero, so the rendered target is short by the
- * span's first offset. A displacement, an immediate, and every other operand is left as
- * the decoder wrote it.
+ * span's first offset. That holds for a forward branch, whose rendered target is a
+ * positive offset, and for a backward branch, whose rendered target is negative. A
+ * displacement, an immediate, and every other operand is left as the decoder wrote it.
  */
 function operandsInDocument(mnemonic: string, operands: string, base: number): string {
   if (base === 0 || DIRECT_TRANSFERS.indexOf(mnemonic) < 0) {
     return operands;
   }
-  if (/^0x[0-9a-f]+$/.test(operands) === false) {
+  const target = targetOf(operands);
+  if (target === null) {
     return operands;
   }
-  return "0x" + (parseInt(operands.slice(2), 16) + base).toString(16);
+  return hexNum(target + base);
 }
 
 function instructionHolding(insns: readonly OracleInsn[], base: number, offset: number): DecodedAt | null {

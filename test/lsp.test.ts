@@ -133,6 +133,23 @@ test("a branch in a code span after data names a document offset", () => {
   assert.match(hoverAt(text, URI, { line: 6, character: 6 })?.contents.value ?? "", /`call 0xc`/);
 });
 
+test("a backward branch in a code span after data names a document offset", () => {
+  const text = [
+    "0000: 31 c0             ; mov eax, 0",
+    "0002: c3                ; ret",
+    "0003: ; data:",
+    "0003: ff ff             ; a table the decoder cannot read",
+    "0005: ; code:",
+    "0005: eb fd             ; jmp -3",
+    "0007: c3                ; ret",
+    "",
+  ].join("\n");
+
+  /* The span starts at byte 5, so the decoder renders this target as -0x1. It reaches
+   * 0x5 + 2 - 3. */
+  assert.match(hoverAt(text, URI, { line: 5, character: 6 })?.contents.value ?? "", /`jmp 0x4`/);
+});
+
 test("an unreadable data section does not take hover away from the code", () => {
   const text = [
     "0000: 31 c0               ; mov eax, 0",
