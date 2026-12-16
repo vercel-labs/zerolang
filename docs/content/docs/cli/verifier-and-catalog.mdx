@@ -1,7 +1,7 @@
 ---
-title: Verifier and catalog commands
-description: Flags, JSON report fields, and examples for zero verify-leaf and zero catalog validate
-summary: Static leaf verification, direct call-contract checking, source-line mapping, and catalog bundle validation.
+title: Verifier, catalog and offset commands
+description: Flags, JSON report fields, and examples for zero verify-leaf, zero catalog validate and zero lint-offsets
+summary: Static leaf verification, direct call-contract checking, source-line mapping, catalog bundle validation, and ruler and branch-comment checks.
 related:
   - /docs/cli
   - /docs/cli/host-execution
@@ -9,10 +9,10 @@ related:
   - /docs/reference/failure-codes
 ---
 
-Both commands run statically inside the binary. Neither starts a guest, reads a project, or writes
-a file.
+All three commands run statically inside the binary. None starts a guest, opens a project store, or
+writes a file.
 
-## 1.​ `zero verify-leaf`
+## 1. `zero verify-leaf`
 
 Verifies one x86-64 leaf against `zerolang-leaf-v1`. The profile allows at most 128 bytes, 20
 instruction classes, a reducible control-flow graph, bounded loops, bounded loads and stores, and
@@ -166,36 +166,22 @@ $ zero verify-leaf --file bad.hex
 ### 1.6 The call table
 
 A `call rel32` is checked against the table given to `--calls`. The table names the caller and one
-entry per target range.
-
-```json title="calls.json"
-{
-  "caller_range_id": "leaf_caller",
-  "caller_va": 4096,
-  "targets": [
-    {
-      "range_id": "core/find_byte@0.0.0",
-      "entry_va": 8192,
-      "allowed_offsets": [0],
-      "callees": [],
-      "contract": { "schema": "zerolang-contract-v1" }
-    }
-  ]
-}
-```
-
-`caller_range_id` defaults to `leaf_caller` and `caller_va` defaults to `0`. Each target needs
-`range_id`, `entry_va`, and a full `zerolang-contract-v1` `contract`. `allowed_offsets` defaults to
-the contract's `allowed_entry_offsets` and may narrow it, never widen it. `callees` lists the range
-ids the target may itself call.
+entry per target range: the target's `range_id`, its `entry_va`, an optional `allowed_offsets` that
+narrows the contract's `allowed_entry_offsets` and never widens it, the range ids the target may
+itself call in `callees`, and the target's whole `zerolang-contract-v1` `contract`. `caller_range_id`
+defaults to `leaf_caller` and `caller_va` defaults to `0`. [Direct calls and call
+contracts](/docs/verifier/calls-and-contracts) shows the file and the table's checks in full. A
+contract copied from a bundle is that bundle's `contract.json` unchanged, as in
+`catalog/core/find_byte@0.0.0/contract.json`.
 
 The checker proves the call graph acyclic, matches each call site's address against an
 `allowed_offsets` entry, proves the caller's arguments against the contract's preconditions at that
 site, and applies the callee's summary instead of re-analyzing its body. A failure is reported as
 `call-cycle`, `capability-denied`, `contract-precondition-failed`, `aliasing-unproven`, or
-`edge-out-of-range`.
+`edge-out-of-range`. A malformed table, one whose `contract` omits a required field included, exits
+1 with `contract-violation` rather than falling back to an empty table.
 
-## 2.​ `zero catalog validate`
+## 2. `zero catalog validate`
 
 Validates one catalog bundle directory, or one `contract.json` on its own, against the closed
 schemas in `src/catalog/schema.ts`.
@@ -252,5 +238,82 @@ $ zero catalog validate --contract catalog/core/find_byte@0.0.0/contract.json
 ```
 
 `bundleDigest` is `null` for a single contract, because the digest covers the whole bundle. The
-refusal codes for both commands are on the
+refusal codes for these commands are on the
 [failure and refusal page](/docs/reference/failure-codes).
+
+## 3. `zero lint-offsets`
+
+Checks a hex file's rulers and branch comments against its bytes. It decodes nothing and writes
+nothing, so it reads a whole program the same way it reads a leaf. [Program
+format](/docs/program-format) states the ruler and comment rules it compares.
+
+### 3.1 Flags
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--file <path>` | yes | The hex source to check |
+| `--base <n>` | no | The ruler's origin, in decimal or `0x` hex. Defaults to the offset of the first ruler's own line |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+### 3.2 Output
+
+`leaf.hex` labels and comments every line:
+
+```text title="leaf.hex"
+0000: 31 c0          ; xor eax, eax
+0002: 85 c9          ; test ecx, ecx
+0004: 74 03          ; jz restore
+0006: 48 ff c0       ; inc rax
+0009: 48 89 c1       ; restore: mov rcx, rax
+000c: c3             ; ret
+```
+
+```sh
+$ zero lint-offsets --file leaf.hex
+{
+  "ok": true,
+  "code": "offsets-match",
+  "message": "rulers and branch comments match the bytes",
+  "file": "leaf.hex",
+  "problems": [],
+  "base": 0,
+  "base_pinned": false,
+  "lines": 6,
+  "rulers": 6,
+  "code_lines": 6,
+  "data_lines": 0,
+  "labels": 1,
+  "branches": 1,
+  "targets_checked": 1
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `problems` | One entry per finding, in source order, with `code`, `message`, `line`, `offset`, `ruler`, `expectedOffset`, `intendedLabel`, `intendedOffset`, `actualTarget`, and `authorComment` |
+| `base`, `base_pinned` | The origin the rulers are read against, and whether `--base` supplied it |
+| `lines`, `rulers` | Lines read, and the lines that open with a ruler |
+| `code_lines`, `data_lines` | Lines in a code span, and lines in a `; data:` span |
+| `labels` | Labels the source defines |
+| `branches`, `targets_checked` | Code lines whose bytes start a direct branch or call, and those whose comment named a target to compare |
+
+The same source with `74 03` written as `74 02` jumps one byte short of its label, and the comment
+and the bytes disagree:
+
+```sh
+$ zero lint-offsets --file short.hex
+{
+  "ok": false,
+  "code": "branch-target-mismatch",
+  "message": "line 3: jz restore names 0009, but the jcc at 0004 targets 0008",
+  ...
+}
+$ echo $?
+1
+```
+
+A failed check keeps `ok` at `false`, names the first problem in `code` and `message`, and lists
+every problem in `problems`. The problem codes are `ruler-mismatch`, `branch-target-mismatch`,
+`label-unknown`, and `label-duplicate`, each at exit 1. A source the hex parser refuses reports the
+parser's code, message, and line at exit 1. A missing `--file`, an unreadable path, or a `--base`
+that is not a number is a usage error at exit 2.

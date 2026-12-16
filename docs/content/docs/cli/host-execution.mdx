@@ -19,7 +19,7 @@ not run.
 The helper needs unprivileged user namespaces. `--allow-no-namespaces` is the opt-out for a host
 that cannot provide them, and `isolation.required` in the report records which way the run went.
 
-## 1.​ `zero run-leaf` and `zero trace-leaf`
+## 1. `zero run-leaf` and `zero trace-leaf`
 
 `run-leaf` runs one leaf. `trace-leaf` runs the same guest under single-step tracing and records
 the registers before each instruction.
@@ -118,7 +118,7 @@ Each armed slot also appears in `hwSlots`, with its `slot`, `kind`, `addr`, `len
 how many `hits` it took. A breakpoint counts one stop each time the instruction at its offset runs,
 so a breakpoint inside a loop reports every pass.
 
-## 2.​ `zero trace-leaf`
+## 2. `zero trace-leaf`
 
 Takes the flags of `run-leaf`, and adds one entry to `trace` for each executed instruction. Each
 entry holds `offset` and the registers before the instruction runs: `rax`, `rdi`, `rsi`, `rcx`,
@@ -142,7 +142,7 @@ diverged: its `index`, its `offset`, the `reason` (`offset`, `register`, `missin
 the `field`, and the `predicted` and `actual` values. A divergent prediction exits 1 even when the
 leaf itself returned.
 
-## 3.​ `zero run-elf`
+## 3. `zero run-elf`
 
 Runs one whole static ELF64 program. Every `PT_LOAD` segment is mapped at the address its own
 program header names. No byte is translated, copied, or relocated. An image that would need any of
@@ -193,7 +193,7 @@ the segments, with the file offset each one came from. There is no whole-program
 A fault carries the same triage as a leaf, and `fault.stackDump` holds up to 64 bytes read from
 `rsp` while the guest was stopped.
 
-## 4.​ `zero profile`
+## 4. `zero profile`
 
 Maps the instruction pointers a profiler recorded back to the lines of a hex file. It reads the
 bytes through the line-framed byte map and does not decode them. Each line keeps its ruler offset,
@@ -260,9 +260,9 @@ event, and then the address, whatever order the flag names them in:
      50000 cycles:      555555553000
 ```
 
-The report keeps the hottest lines and ranges. Two entries are cut from each heat list here.
+The report keeps the hottest lines and ranges. The hot-line list is cut to two entries here.
 
-```json title="The report, with the hot lists cut to two entries"
+```json title="The report, with the hot lines cut to two entries"
 {
   "ok": true,
   "code": "profiled",
@@ -308,7 +308,8 @@ The report keeps the hottest lines and ranges. Two entries are cut from each hea
   ],
   "hotRanges": [
     { "rangeId": "entry", "startOffset": 0, "endOffset": 7, "samples": 3, "period": 325000, "sharePermille": 375, "periodSharePermille": 642 },
-    { "rangeId": "copy", "startOffset": 7, "endOffset": 22, "samples": 3, "period": 31250, "sharePermille": 375, "periodSharePermille": 62 }
+    { "rangeId": "copy", "startOffset": 7, "endOffset": 22, "samples": 3, "period": 31250, "sharePermille": 375, "periodSharePermille": 62 },
+    { "rangeId": "done", "startOffset": 22, "endOffset": 23, "samples": 0, "period": 0, "sharePermille": 0, "periodSharePermille": 0 }
   ],
   "listing": [
     " 12.5%      1 0000: 31 c0              ; entry: xor eax, eax",

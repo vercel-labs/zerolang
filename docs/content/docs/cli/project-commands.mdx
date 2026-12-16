@@ -26,7 +26,7 @@ written into those ranges as bytes, and an edit replaces bytes in place. Every m
 verifies all ranges, including the `0xCC` trap byte in the unused part of a range, runs any public
 cases in the guest, and checks receipts against the evaluator's key.
 
-## 1.​ `zero create`
+## 1. `zero create`
 
 Creates the project directory, verifies the first leaf, runs the public cases if there are any, and
 publishes the first revision. Nothing is written when a check fails, so a refused create leaves no
@@ -60,7 +60,7 @@ A directory that already holds a `project.json` is refused as `exists`. A leaf l
 range is refused as `capacity-overflow`, and a leaf the verifier rejects is printed with the
 verifier's own report.
 
-## 2.​ `zero observe`
+## 2. `zero observe`
 
 Read-only. It prints the current revision, one range, and the receipt digest that covers it.
 
@@ -93,7 +93,7 @@ $ zero observe --project sum-bytes --range leaf_sum
 current revision, which includes the intent, the tests, and the range table. A project with no
 published revision reports `ranges` 0, and an unknown range name is refused as `range-unknown`.
 
-## 3.​ `zero edit`
+## 3. `zero edit`
 
 Replaces bytes inside the used length of one range and publishes a new revision.
 
@@ -135,7 +135,7 @@ Before it publishes, an edit checks, in this order:
 A refused edit publishes nothing. The image is replaced in one rename, and a symbolic link at
 `app` is refused as `app-symlink`.
 
-## 4.​ `zero test`
+## 4. `zero test`
 
 Checks the project against its authenticated revision, verifies every range, and runs the public
 cases.
@@ -167,7 +167,7 @@ different ranges than the receipt is refused as `receipt-untrusted`. A failing c
 `code` `case-failed`, a case the host could not run exits 1 with `host-unavailable`, and a case that
 breaks the case schema exits 1 with `case-invalid`.
 
-## 5.​ `zero revisions`, `zero receipt`, and `zero rollback`
+## 5. `zero revisions`, `zero receipt`, and `zero rollback`
 
 | Command | Flags | What it does |
 | --- | --- | --- |
@@ -211,7 +211,7 @@ A rollback authenticates the target revision before it moves the pointer, so it 
 receipt this evaluator did not sign. A revision outside the current history is refused, and the
 pointer does not move.
 
-## 6.​ The receipt key
+## 6. The receipt key
 
 Receipts are sealed with a key that lives outside the project, at `~/.zerolang/key`, or at the path
 in `ZEROLANG_KEY_FILE`. `zero create` makes it on first use with owner-only permissions. A key file

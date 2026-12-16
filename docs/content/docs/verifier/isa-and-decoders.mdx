@@ -1,0 +1,109 @@
+---
+title: ISA allowlist & dual decoders
+description: All 20 allowed opcode classes, the 13 named refused opcodes plus the profile's own refusals, register normalization, and in-process dual-decoder cross-checking
+summary: Reference for every x86-64 instruction class accepted or refused by zerolang-leaf-v1 and how the two in-process decoders cross-check each byte.
+related:
+  - /docs/verifier
+  - /docs/verifier/proof-core
+  - /docs/verifier/third-decoder
+---
+
+The v1 leaf decoder (`src/verify/decode-x64.ts`) reads a fixed set of x86-64 forms rather than
+implementing a full disassembler. Decoding and the leaf profile are separate decisions. The decoder
+reads every form it knows and reports the facts it read. `leafProfileVerdict`
+(`src/verify/isa-profile.ts`) then decides whether the frozen `zerolang-leaf-v1` profile accepts each
+instruction. Anything the decoder cannot read is refused with `undecodable` or `opcode-not-allowed`.
+Anything the profile does not accept is refused with `opcode-not-allowed`.
+
+## 1. Allowed opcode classes (20)
+
+Every decoded instruction carries an `opClass` from `ALLOWED_OPS` (`src/verify/isa-profile.ts`).
+
+| # | `opClass` | Covered operations | Profile constraints |
+| --- | --- | --- | --- |
+| <Num>1</Num> | `mov` | Register, immediate, and memory moves (`8`/`16`/`32`/`64`-bit) | Memory operands checked for read-only `buf` or red-zone stack bounds |
+| <Num>2</Num> | `movzx` | Zero-extending byte/word loads and moves | Preferred for unsigned byte scans (`movzx ecx, byte [rdi+rdx]`) |
+| <Num>3</Num> | `movsx` | Sign-extending byte, word, and dword moves, including `movsxd` (`63` with REX.W) | Tracks signed integer intervals in the abstract domain |
+| <Num>4</Num> | `lea` | Effective-address arithmetic (`base + index*scale + disp`) | RIP-relative and absolute `lea` are unconditionally refused |
+| <Num>5</Num> | `alu` | `add`, `sub`, `and`, `or`, `xor` | Updates integer intervals, pointer offsets, and flag facts |
+| <Num>6</Num> | `imul` | Signed register and immediate multiplication | Checked in abstract integer domain |
+| <Num>7</Num> | `incdec` | `inc`, `dec` | Primary monotone loop counter updates (`delta = +1` or `-1`) |
+| <Num>8</Num> | `unary` | `neg`, `not` | Register-only scalar transforms |
+| <Num>9</Num> | `shift` | `shl`, `shr`, `sar` | Immediate or `cl` shift counts |
+| <Num>10</Num> | `cmp` | Register, immediate, and memory comparison | Establishes operand-exact flag facts for branch refinement |
+| <Num>11</Num> | `test` | Bitwise test (`test reg, reg`, `test reg, imm`) | Establishes zero/non-zero guards (`test rsi, rsi`) |
+| <Num>12</Num> | `setcc` | Conditional byte set (`sete`, `setne`, `setb`, `setae`, etc.) | Writes `[0, 1]` into an 8-bit register |
+| <Num>13</Num> | `cmovcc` | Conditional register move (`cmova`, `cmovb`, `cmove`, etc.) | Branchless selection while keeping one CFG path |
+| <Num>14</Num> | `jmp` | Direct short (`eb rel8`) and near (`e9 rel32`) jumps | Target must land on a decoded instruction boundary inside the leaf |
+| <Num>15</Num> | `jcc` | Direct conditional short (`70..7f`) and near (`0f 80..8f`) jumps | Refines both taken and fall-through `FlowState` from live flags |
+| <Num>16</Num> | `call` | Direct relative call (`e8 rel32`) | Allowed only when `--calls` resolves the target to a pinned contract |
+| <Num>17</Num> | `push` | Callee-saved register push (`rbx`, `rbp`, `r12`–`r15`) | Must balance on every `ret` path within `maxStackBytes` |
+| <Num>18</Num> | `pop` | Callee-saved register pop | Must restore the matching saved register |
+| <Num>19</Num> | `ret` | Near return (`c3`) | Verifies `rsp` balance and callee-saved preservation |
+| <Num>20</Num> | `nop` | Single-byte (`90`) and canonical multi-byte `nop` | Advances offset with unchanged `FlowState` |
+
+## 2. Named refused opcodes (13)
+
+`REFUSED_OPCODES` rejects the following encodings at decode time with `"code": "opcode-not-allowed"`
+and a specific reason string rather than `"undecodable"`.
+
+| First byte(s) | Name | Refusal reason |
+| --- | --- | --- |
+| `0f 34` | `sysenter` | Raw system calls are not part of the leaf ABI |
+| `cd` | `int` | Software interrupts are not allowed |
+| `f4` | `hlt` | Halting the CPU is not allowed |
+| `0f 0b` | `ud2` | Deliberate traps are not allowed |
+| `0f 31` | `rdtsc` | Timing reads are not part of the leaf ABI |
+| `c5` | `vex2` | VEX/EVEX/SIMD encodings are out of scope for v1 leaves |
+| `c4` | `vex3` | VEX/EVEX/SIMD encodings are out of scope for v1 leaves |
+| `62` | `evex` | VEX/EVEX/SIMD encodings are out of scope for v1 leaves |
+| `82` | `group1-byte` | `0x82` is the byte form of group 1, which 64-bit mode does not encode |
+| `f0` | `lock` | The `lock` prefix is not allowed |
+| `f2` | `repne` | The `repne` prefix is not allowed |
+| `f3` | `rep` | The `rep` prefix is not allowed |
+| `67` | `address-size` | Address-size overrides are not allowed |
+
+Other encodings are refused with the same code and a message built from the encoding: indirect
+jumps and calls (`ff /2`, `ff /4`), `adc` and `sbb`, the shift groups other than `shl`, `shr`, and
+`sar`, a 16-bit `call` (`66 e8`), segment prefixes, a redundant operand-size or REX prefix, and
+unknown opcodes.
+
+### 2.1 Forms the decoder reads and the profile refuses
+
+`syscall` (`0f 05`) is decoded, not refused at decode time. The profile refuses it because raw system
+calls are not part of the leaf ABI. The same applies to the forms the decoder reads for the
+differential harness and the profile does not accept:
+
+- the one-operand `mul`, `div`, and `idiv` forms, which write `rax` and `rdx` implicitly
+- `imul` in its one-operand form
+- `xchg`
+- `cdq`, `cqo`, and `cwd`
+- `push` and `pop` of any register outside `rbx`, `rbp`, and `r12` through `r15`
+
+Each of these is refused by `leafProfileVerdict` with `"code": "opcode-not-allowed"`. The split lets a
+decoder read a form before any profile accepts it, so the third-decoder harness can compare the read
+against Zydis.
+
+## 3. Register width normalization
+
+All 16 general-purpose registers are tracked at 64-bit identity (`rax` through `r15`). Writing a
+32-bit register (`eax`, `edx`, `r8d`) zero-extends the upper 32 bits in x86-64. Writing an 8-bit or
+16-bit sub-register (`al`, `ah`, `ax`) preserves the upper bits, and `al` and `ah` are distinguished
+explicitly during decoding and cross-checking (`REG8` with REX versus `REG8_NO_REX` without REX).
+
+## 4. In-process dual-decoder cross-check
+
+After `decodeLeaf` and `verifyStructure` accept a candidate, `crossCheck` (`src/verify/cross-check.ts`)
+decodes the exact same bytes independently using `oracle-x64.ts` (`oracle.name = "builtin-x64"`).
+Both decoders are compiled into `dist/zero` with zero external dependencies or subprocesses.
+
+For every instruction, `crossCheck` confirms:
+
+1. Equal total instruction count and exact byte coverage across the buffer.
+2. Identical start `offset` and byte `length` for every instruction.
+3. Matching canonical `opClass` (mapped through the shared mnemonic table).
+4. Matching explicit register operands.
+
+Any mismatch returns `"code": "decoder-disagreement"` with the full `disagreements` array. If the
+second decoder fails to decode bytes accepted by the primary decoder, verification fails closed with
+`"code": "oracle-failed"`.

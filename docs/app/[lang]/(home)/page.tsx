@@ -55,14 +55,21 @@ const capabilities = [
     commands: "zero verify-leaf",
     state: "Runs",
     detail:
-      "Dual in-process x86-64 decoders, 20 allowed scalar opcode classes, reducible CFG, 5-condition loop proofs (including pointer-walk countdown loops), direct call contracts (--calls), and hex source-line mapping (--file).",
+      "Two independent in-process x86-64 decoders separated from the frozen 20-class scalar allowlist (with named opcode refusals), reducible CFG analysis, 5-condition loop proofs (count-up, pointer-walk countdown, and count-down-to-zero loops), direct call contracts (--calls), and hex source-line mapping (--file).",
   },
   {
     area: "Isolated guest runner",
     commands: "run-leaf, trace-leaf, run-elf",
     state: "Runs (Linux x86_64)",
     detail:
-      "Executes verified leaves and static ELF64 binaries inside Linux namespaces, Landlock, seccomp-bpf, and ptrace host verdicts with register traces, --predict diffs, fault classes, and 64-byte stack dumps.",
+      "Executes verified leaves and static ELF64 binaries inside Linux namespaces, Landlock, seccomp-bpf, and ptrace host supervision with up to four hardware breakpoint and watchpoint slots (--break-offset, --watch-addr), per-instruction register traces, --predict diffs, fault classes, and 64-byte stack dumps.",
+  },
+  {
+    area: "Profiling",
+    commands: "zero profile",
+    state: "Runs",
+    detail:
+      "Maps recorded perf script samples to hex lines, labels, and author comments, with --load-va for a recording made at another address and --top for the number of hot lines. Samples outside the bytes are counted as unmapped.",
   },
   {
     area: "Project store & receipts",
@@ -76,7 +83,7 @@ const capabilities = [
     commands: "zero catalog validate",
     state: "33 bundles (@0.0.0)",
     detail:
-      "Ships 17 core, 3 arena, and 13 sys bundles totaling 1,633 code bytes and 245 public cases, sealed by SHA-256 manifests and machine-checked contracts. Eight pass default leaf-v1 today.",
+      "Ships 17 core, 3 arena, and 13 sys bundles totaling 1,633 code bytes and 245 public cases, sealed by SHA-256 manifests and machine-checked contracts. 8 of 33 pass default zerolang-leaf-v1.",
   },
   {
     area: "Prebuilt releases",
@@ -90,7 +97,7 @@ const capabilities = [
     commands: "—",
     state: "Not implemented",
     detail:
-      "Project app files hold raw range bytes (envelope_digest: none:unpinned). run-elf reports verified: false because whole-program static verification and project-level catalog embedding are not built yet.",
+      "Project app files hold raw range bytes (envelope_digest: none:unpinned). run-elf reports verified: false because whole-program static verification and project-level catalog embedding are not implemented.",
   },
 ] as const;
 

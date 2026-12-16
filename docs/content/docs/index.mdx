@@ -1,65 +1,126 @@
 ---
 title: Overview
-description: What zerolang is, what runs today, and how the pages in this documentation fit together
+description: Architecture, program format, static verifier, isolated guest runtime, and current scope of zerolang
 type: overview
-summary: The toolchain for agent-written machine code. It is a research project from Vercel Labs.
+summary: Toolchain for agent-written x86-64 machine code with dual-decoder static verification and isolated Linux execution.
 related:
   - /docs/install
   - /docs/getting-started
+  - /docs/cli
   - /docs/program-format
 ---
 
-zerolang is a development system for programs that are x86-64 machine code, written directly as hex
-bytes. An author, usually a model, writes the executable's bytes. There is no source language, no
-compiler, no assembler, and no linker, and a verifier checks every edit before it is accepted.
+zerolang (`zero 0.10.0`) is a toolchain for x86-64 machine code authored directly as hex bytes.
+There is no source language, compiler, assembler, or linker. A fail-closed static verifier checks
+each routine before acceptance, and `guest-exec` executes candidate bytes and public test cases in
+an isolated Linux guest.
 
-zerolang is a research project from Vercel Labs, and it is early. Read
-[what runs today](#what-runs-today) before you rely on anything here.
+## 1. Premise
 
-## The premise
+zerolang treats the executable image (`app`) as the only program artifact. No source file is
+compiled, assembled, or linked:
 
-Source code exists so that people can read and change programs, and a compiler, an assembler, and a
-linker turn it into the bytes that run. zerolang assumes that an agent reads and writes all of a
-program's code, so the agent edits the executable itself. The executable is the program and the only
-source of truth.
+- **Direct byte authoring.** No tool in this repository assembles, synthesizes, relocates, or
+  rewrites instructions. When a routine changes, the author supplies the replacement bytes.
+- **Explicit specification files.** Behavior, non-goals, resource limits, and ambiguity rulings live
+  in `intent.md`. Literal hex input and output cases live in `tests/public.json`.
+- **Fail-closed verification.** The verifier rejects any encoding, control-flow edge, loop, stack
+  state, or memory access it cannot prove safe under the active profile.
 
-What people read moves to `intent.md`, which states in plain language what the program must do, what
-it must not do, its limits, and the ruling made wherever the intent was ambiguous.
+## 2. System architecture
 
-Two things are missing before this is practical, and the project exists to work on both:
+`zero` is a single binary (developed under Node 24 and compiled with `scriptc --strict`) that runs
+the static verifier, sample profiler, catalog validator, isolated host commands, and project
+revision store. On Linux `x86_64`, `zero` invokes the compiled C helper `guest-exec`
+(`native/guest-exec.c`) for isolated execution and instruction tracing.
 
-- **Verification.** Nobody reviews machine code line by line, so a machine has to. The verifier
-  rejects any fact it cannot prove.
-- **Scale.** A v1 leaf is at most 128 bytes with one bounded loop. Larger programs are built from
-  ranges of that size, and that part is still being built.
+<Figure
+  id="fig-system-architecture"
+  caption="Figure 1: Data flow across zerolang. Authors submit hex bytes to zero. The static verifier decodes with two in-process decoders and checks structural bounds. guest-exec runs accepted bytes in an isolated Linux guest. Accepted revisions are sealed with an external HMAC key."
+>
+  <svg
+    viewBox="0 0 860 210"
+    width="860"
+    height="210"
+    xmlns="http://www.w3.org/2000/svg"
+    role="img"
+    aria-label="zerolang pipeline from hex submission through dual-decoder static verification to isolated guest execution and atomic revision storage"
+  >
+    <defs>
+      <marker id="zl-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ds-gray-900)" />
+      </marker>
+    </defs>
 
-## A program
+    <rect x="10" y="20" width="180" height="170" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
+    <text x="24" y="44" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-gray-1000)">1. Author Input</text>
+    <text x="24" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">Instruction-framed hex</text>
+    <text x="24" y="86" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">intent.md + public.json</text>
+    <text x="24" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">Fixed-slot byte edit</text>
+    <text x="24" y="142" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">; comments ignored</text>
+    <text x="24" y="158" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">by verifier &amp; store</text>
 
-A program is one executable file named `app`, plus a project directory that records the intent, the
-public test cases, and the verifier's record of what it accepted. Nothing is translated before it
-runs.
+    <line x1="190" y1="105" x2="226" y2="105" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#zl-arr)" />
+
+    <rect x="228" y="20" width="212" height="170" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-blue-900)" strokeWidth="1.3" />
+    <text x="242" y="44" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-blue-900)">2. Static Verifier</text>
+    <text x="242" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Decoder + 20-op allowlist</text>
+    <text x="242" y="86" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">CFG, loops &amp; memory proof</text>
+    <text x="242" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Call contract DAG check</text>
+    <text x="242" y="122" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">2nd decoder cross-check</text>
+    <text x="242" y="158" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-blue-900)">Fails closed (exit 1)</text>
+
+    <line x1="440" y1="105" x2="476" y2="105" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#zl-arr)" />
+
+    <rect x="478" y="20" width="182" height="170" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-green-900)" strokeWidth="1.3" />
+    <text x="492" y="44" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-green-900)">3. guest-exec</text>
+    <text x="492" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Linux namespaces</text>
+    <text x="492" y="86" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Landlock + seccomp-bpf</text>
+    <text x="492" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">W^X + guard pages</text>
+    <text x="492" y="122" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">ptrace host verdicts</text>
+    <text x="492" y="158" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-green-900)">Fault class + trace</text>
+
+    <line x1="660" y1="105" x2="696" y2="105" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#zl-arr)" />
+
+    <rect x="698" y="20" width="152" height="170" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
+    <text x="712" y="44" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-gray-1000)">4. Atomic Store</text>
+    <text x="712" y="68" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">revisions/digest/</text>
+    <text x="712" y="86" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">HMAC receipt.json</text>
+    <text x="712" y="104" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">External key file</text>
+    <text x="712" y="122" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">Atomic rename</text>
+    <text x="712" y="158" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">Verified rollback</text>
+  </svg>
+</Figure>
+
+## 3. Program layout and leaf ABI
+
+A zerolang project directory holds the working image `app`, its range table `project.json`, its
+specification files, and an immutable store of accepted revisions:
 
 ```text
 project/
-  app                the program: one statically linked ELF64 executable
-  intent.md          behavior, non-goals, resource limits, ambiguity rulings
-  tests/public.json  literal input and output bytes for the author to see
-  receipt.json       the verifier's authenticated record of the accepted image
-  revisions/         immutable prior images, published through one pointer
+  app                     working image (named byte ranges, 0xCC trap slack)
+  project.json            schema, target, ABI, and fixed range specifications
+  intent.md               behavior, non-goals, resource limits, ambiguity rulings
+  tests/public.json       literal input and output cases
+  revisions/
+    current               pointer to the active accepted revision digest
+    <sha256>/app          immutable image snapshot
+    <sha256>/receipt.json evaluator-authenticated HMAC receipt
 ```
 
-Code is written into named byte ranges inside a pinned executable envelope. Each range has a fixed
-entry address and a fixed capacity, so an edit replaces bytes in place and moves nothing else in the
-program. A v1 leaf receives its input through two registers:
+<SpecCard title="zerolang-leaf-v1 profile" badge="frozen" badgeVariant="blue">
+  <Kv label="Target"><code>linux-x86_64</code>, statically linked PIE ELF64</Kv>
+  <Kv label="Entry ABI"><code>rdi</code> = read-only input buffer pointer, <code>rsi</code> = byte length (<code>0 &lt;= rsi &lt;= 4,096</code>)</Kv>
+  <Kv label="Return register"><code>rax</code> (<code>int64_t</code>)</Kv>
+  <Kv label="Profile bounds">max <code>128</code> B leaf, max <code>4,096</code> B input, max <code>64</code> B stack, <code>0xCC</code> trap padding</Kv>
+  <Kv label="Opcode policy"><code>20</code> allowed scalar classes (<code>ALLOWED_OPS</code>), named refusals for all others, dual in-process decoding</Kv>
+  <Kv label="Side effects"><code>pure</code> (balanced <code>rsp</code>, callee-saved <code>rbx</code>, <code>rbp</code>, <code>r12</code>-<code>r15</code> preserved)</Kv>
+</SpecCard>
 
-```text
-rdi = const uint8_t *buf    input bytes, read-only, 0 <= rsi <= 4096
-rsi = uint64_t     len
-rax = int64_t      result, printed in decimal by the envelope
-```
-
-This leaf sums the bytes of its input in 25 bytes. Everything after `;` is a comment for the reader:
-the verifier parses only the hex.
+The 25-byte leaf below sums the unsigned bytes of its input across 10 instructions, 1 loop, 2
+branches, and 0 stack bytes. Everything after `;` is a read-only annotation that the verifier
+discards.
 
 ```text title="leaf_sum, 25 bytes"
 0000: 31 c0          ; xor eax, eax
@@ -74,24 +135,44 @@ the verifier parses only the hex.
 0018: c3             ; ret
 ```
 
-## What runs today
+## 4. Current scope and measured baseline
 
-| Part                         | State                                                                                   |
-| ---------------------------- | --------------------------------------------------------------------------------------- |
-| `verify-leaf`                | Runs. Verifies one leaf from hex.                                                        |
-| `run-leaf`, `trace-leaf`     | Run on Linux `x86_64`. Execute a verified leaf in an isolated guest.                     |
-| `profile`                    | Runs. Maps recorded `perf script` samples to hex lines and labels.                       |
-| `observe`, `edit`            | Defined in the artifact contract. Not in the command line yet.                           |
-| Envelope, receipts, revisions | Defined in the artifact contract. Not in the command line yet.                           |
-| Catalog                      | Format defined. The tree contains no bundles.                                            |
-| Releases                     | Prebuilt `zero` binaries for seven platforms, with SHA-256 checksums.                     |
+Every row below matches the current `vercel-labs/zerolang` tree.
 
-## Where to go next
+| Subsystem | State | Current scope |
+| --- | --- | --- |
+| `verify-leaf` | Runs | Decodes bytes with two in-process decoders, applies the frozen 20-class allowlist with named opcode refusals, proves CFG, bounds, and loop termination (count-up, pointer-walk, and count-down-to-zero loops), resolves `call rel32` against `--calls` contracts, and maps hex source lines with `--file`. |
+| `run-leaf`, `trace-leaf` | Runs (Linux `x86_64`) | Executes verified leaves in `guest-exec` with namespaces, Landlock, `seccomp-bpf`, external limits, up to four hardware breakpoint and watchpoint slots (`--break-offset`, `--watch-addr`), per-instruction register traces, `--predict` divergence diffing, and crash triage. |
+| `profile` | Runs | Maps recorded `perf script` samples to hex lines, labels, and author comments, with `--load-va` for recordings taken at another load address and `--top` for the hot-line count. Reports `perf-bad-ip` or `perf-empty` when a recording cannot be parsed. |
+| `run-elf` | Runs (Linux `x86_64`) | Maps static ELF64 `PT_LOAD` segments at exact header VAs with `--argv`, read-only `--fixture-dir`, `--allow-syscalls`, hardware breakpoint and watchpoint slots, and fault triage. Always reports `verified: false`. |
+| `create`, `observe`, `edit`, `test`, `revisions`, `receipt`, `rollback` | Runs | Manages fixed-slot ranges, enforces `0xCC` trap padding (including empty ranges), runs public cases before publication, seals HMAC receipts with an external key, and refuses symlinked images. |
+| Routine catalog (`catalog validate`) | 33 bundles (`@0.0.0`) | Validates SHA-256 manifests and contract schemas across all 33 bundles. |
+| Third-decoder CI oracle | Runs (`pnpm run test:crosscheck`) | External Zydis C oracle (`native/xoracle/xoracle.c`) cross-checking the repository corpus and up to 10,000,000 fuzzed encodings. |
+| Prebuilt releases | 7 platforms | `zero` binaries for Linux x64/arm64 (glibc and musl), macOS arm64/x64, and Windows x64, plus static `guest-exec-linux-x64` and `CHECKSUMS.txt`. |
 
-- [Install](/docs/install) a release binary, or build the evaluator from source with pnpm.
-- [Get started](/docs/getting-started): verify a leaf, run it, and trace it.
-- Read the [CLI reference](/docs/cli) for every command and its JSON report.
-- Read the [program format](/docs/program-format) for the envelope, the leaf ABI, the receipt, and
-  the rules an edit must satisfy.
-- See the [catalog](/docs/catalog) for the audited routines a program will be able to call.
-- Work through the [examples](/docs/examples) to see two complete leaves.
+Measured baseline across the 33 shipped catalog bundles:
+
+| Domain | Bundles | Code bytes | Public cases | Verification mode | Pass `leaf-v1` |
+| --- | ---: | ---: | ---: | --- | ---: |
+| `catalog/core/` | <Num>17</Num> | <Num>1,355</Num> | <Num>188</Num> | `self_verified` | <Num>8 / 17</Num> |
+| `catalog/arena/` | <Num>3</Num> | <Num>123</Num> | <Num>13</Num> | `self_verified` | <Num>0 / 3</Num> |
+| `catalog/sys/` | <Num>13</Num> | <Num>155</Num> | <Num>44</Num> | `audited_syscall_primitive` | <Num>0 / 13</Num> |
+| Total | <Num>33</Num> | <Num>1,633</Num> | <Num>245</Num> | 20 self-verified, 13 audited | <Num>8 / 33</Num> |
+
+## 5. Limits and unimplemented features
+
+<Callout title="Not implemented in this tree">
+  Project `app` files hold raw range bytes with `envelope_digest: "none:unpinned"` instead of a
+  pinned ELF64 startup envelope. Whole-program static verification is not implemented, so `run-elf`
+  always reports `verified: false`. Project commands (`create`, `edit`, `test`) do not embed catalog
+  bundles or attach a `--calls` table. The benchmark runner harness is not implemented.
+</Callout>
+
+## 6. Documentation map
+
+- [Install](/docs/install) — install a checksum-verified release binary or build `dist/zero` and `dist/guest-exec` from source.
+- [Getting started](/docs/getting-started) — verify, run, trace, create, edit, test, and roll back a project, and validate a catalog bundle.
+- [Program format](/docs/program-format) — project layout, ELF64 requirements, leaf ABI, edit invariants, and failure codes.
+- [Catalog](/docs/catalog) — routine bundle layout, versioning rules, and contracts.
+- [CLI reference](/docs/cli) — every `zero` command, flag, exit code, and JSON report.
+- [Examples](/docs/examples) — verified leaves with test cases.
