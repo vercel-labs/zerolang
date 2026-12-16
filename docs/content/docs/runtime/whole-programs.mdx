@@ -32,8 +32,13 @@ dynamic loader is refused with exit status `2` before any guest instruction runs
 | `elf-entry` | `e_entry` does not lie inside an executable `PT_LOAD` segment |
 | `elf-layout` | A segment virtual address collides with a reserved mapping |
 
-Executable segments are mapped `PROT_READ | PROT_EXEC` (`W^X`) and never written after loading.
-Writable segments are never executable.
+Executable segments are mapped `PROT_READ | PROT_EXEC` (`W^X`) and the loader never writes them after
+loading. Writable segments are never mapped executable.
+
+That `W^X` holds for the mapping the loader makes, not for the whole run. `elf-static` allows
+`mprotect`, so a guest that calls it can make its own text writable and then write to it without
+another syscall. The profile is a syscall allowlist and does not constrain the arguments of an
+allowed call.
 
 ## 2. Initial stack, `argv`, and read-only `--fixture-dir`
 

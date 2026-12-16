@@ -53,6 +53,20 @@ and write path):
 | `; name:` (alone on a line) | Defines label `name` at the next byte offset (sets `fromLabelLine: true` when attached) |
 | `; anything else` | Stored verbatim as `authorComment` with `label: null` |
 
+### 2.2 Checking rulers and branch comments
+
+A diagnostic lens may read the ruler and the comment without decoding anything, and
+`zero lint-offsets --file <path>` does. It reports `ruler-mismatch` when a written ruler
+differs from the line's byte offset (the origin is `--base`, or the offset of the first
+ruler's own line),
+and `branch-target-mismatch` when a line starts a direct branch or call — `eb`, `e9`, `e8`,
+`70`–`7f`, `0f 80`–`0f 8f` — and its comment names a target the bytes do not reach. The
+branch's own bytes decide the next offset, including bytes on the following line. The
+comment names a target as a hex offset (`; jz 0009`), a displacement (`; jb +0x0e`), or a
+`; name:` label (`; jz restore`), and may restate it in parentheses as `(-> 0035)`. A label
+the file never defines is `label-unknown`, and a label defined at two offsets is
+`label-duplicate`. None of these checks changes a byte.
+
 ## 3. Diagnostic `source` JSON shape
 
 When `zero verify-leaf --file <path>`, `zero run-leaf --source <path>`, `zero trace-leaf --source <path>`,

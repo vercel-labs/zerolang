@@ -24,6 +24,7 @@ Build it first: see [build from source](/docs/install). The binary is `dist/zero
 | `zero trace-leaf --code-hex <hex>` | The same run, with the registers at every instruction |
 | `zero run-elf --elf <path>` | Runs a static ELF64 program at the addresses its headers name |
 | `zero profile --file <hex> --perf-input <samples>` | Maps `perf script` samples to the lines and labels of a hex file |
+| `zero lint-offsets --file <path> [--base <hex>]` | Checks rulers and branch comments against the bytes, read-only |
 | `zero create <dir> --range id:offset:capacity --leaf <hex>` | Creates a project and publishes its first revision |
 | `zero observe --project <dir> [--range <id>]` | Prints a range's bytes, capacity, used length, and digest |
 | `zero edit --project <dir> --range <id> --offset <n> --expected <hex> --new <hex>` | Replaces bytes in place, verifies, and publishes a revision |
@@ -374,6 +375,54 @@ as unmapped past the end rather than refused.
 
 `zero profile` reads a recording; it does not collect one. Collect it on a host that permits
 `perf_event_paranoid` at 2 or lower. Profiling a guest run from inside `zero` is not available yet.
+
+## lint-offsets
+
+Checks a hex file's byte-offset rulers and branch comments against its bytes. It decodes nothing,
+writes nothing, and reads a whole program the same way it reads a leaf. A line's ruler must equal the
+line's byte offset. A line whose bytes start a direct branch or call (`eb`, `e9`, `e8`, `70`–`7f`,
+`0f 80`–`8f`) must reach the target its comment names: a hex offset (`jz 0009`), a displacement
+(`jb +0x0e`), or a `; name:` label (`jz restore`).
+
+```sh
+$ zero lint-offsets --file leaf.hex
+{
+  "ok": true,
+  "code": "offsets-match",
+  "message": "rulers and branch comments match the bytes",
+  "file": "leaf.hex",
+  "problems": [],
+  "base": 0,
+  "base_pinned": false,
+  "lines": 6,
+  "rulers": 6,
+  "code_lines": 6,
+  "data_lines": 0,
+  "labels": 1,
+  "branches": 1,
+  "targets_checked": 1
+}
+```
+
+A displacement one byte short of its label still lands on an instruction start, so only this check
+refuses it. This is the same program with `74 03` changed to `74 02`:
+
+```sh
+$ zero lint-offsets --file short.hex
+{
+  "ok": false,
+  "code": "branch-target-mismatch",
+  "message": "line 3: jz restore names 0009, but the jcc at 0004 targets 0008",
+  ...
+}
+$ echo $?
+1
+```
+
+`--base <hex>` sets the ruler's origin; without it the first ruler names the offset of its own line. A file
+the hex parser refuses reports the parser's code and line. The other codes are `ruler-mismatch`,
+`label-unknown`, and `label-duplicate`, and the
+[byte view](/docs/program-format/byte-view) lists them.
 
 ## Errors
 

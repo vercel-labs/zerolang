@@ -1,0 +1,193 @@
+---
+title: Benchmark gates and proof cards
+description: The four preregistered zerolang evaluation gates, full-budget scorecard accounting rules, and the five-axis proof-card specification from docs/gates.md
+summary: Fixed pass and kill thresholds for Gates 1 to 4, scorecard accounting rules, and the per-program proof-card protocol.
+related:
+  - /docs/examples
+  - /docs/catalog
+  - /docs/program-format
+---
+
+A benchmark gate is a preregistered experiment. Its tasks, seeds, budgets, controls, and pass or
+kill thresholds are fixed in git before a run starts, and any run that changes one of them is a new
+run rather than an edited result. This page specifies zerolang's four gates, its scorecard
+accounting rules, and its per-program proof-card protocol as defined in `docs/gates.md`.
+
+<Callout title="Repository status">
+  This page states the rules a scorecard is checked against. The automated benchmark runner is not
+  in this repository tree, so no gate scorecard or measured benchmark result is published here.
+</Callout>
+
+## <span>1.</span> Gate progression overview
+
+The four gates test progressively larger slices of direct machine-code authoring, starting from
+standalone leaves and ending at complete 1 to 4 KB programs composed with embedded catalog routines.
+Every gate requires zero accepted candidates wrong on hidden differential vectors.
+
+<Figure
+  id="fig-benchmark-gates"
+  caption="Figure 1: Sequential pass-or-kill gate progression defined in docs/gates.md. Each gate fixes its tasks, budgets, baselines, and pass thresholds in git before execution."
+>
+  <svg
+    className="h-auto w-full max-w-[760px]"
+    viewBox="0 0 760 148"
+    width="760"
+    height="148"
+    xmlns="http://www.w3.org/2000/svg"
+    role="img"
+    aria-label="Four sequential benchmark gates: Gate 1 leaf authoring with 90 runs per provider, Gate 2 sequential edits with 100 valid and 20 invalid transactions, Gate 3 paired maintenance across 30 tasks, and Gate 4 complete 1 to 4 KB programs across 36 runs"
+  >
+    <defs>
+      <marker id="gate-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ds-gray-900)" />
+      </marker>
+    </defs>
+
+    <rect x="6" y="14" width="170" height="120" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-blue-900)" strokeWidth="1.3" />
+    <text x="16" y="37" fontFamily="var(--font-geist-mono)" fontSize="11" fontWeight="600" fill="var(--ds-blue-900)">Gate 1 · Leaves</text>
+    <text x="16" y="59" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-1000)">30 leaves × 3 sessions</text>
+    <text x="16" y="78" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">Pass: ≥ 81 / 90 in 3 tries</text>
+    <text x="16" y="97" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">≥ 24 / 30 per category</text>
+    <text x="16" y="119" fontFamily="var(--font-geist-mono)" fontSize="10" fill="var(--ds-blue-900)">0 hidden wrong answers</text>
+
+    <line x1="176" y1="74" x2="198" y2="74" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#gate-arrow)" />
+
+    <rect x="200" y="14" width="170" height="120" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-blue-900)" strokeWidth="1.3" />
+    <text x="210" y="37" fontFamily="var(--font-geist-mono)" fontSize="11" fontWeight="600" fill="var(--ds-blue-900)">Gate 2 · Edits</text>
+    <text x="210" y="59" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-1000)">100 valid + 20 invalid tx</text>
+    <text x="210" y="78" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">Pass: ≥ 95 / 100 accepted</text>
+    <text x="210" y="97" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">20 / 20 invalid rejected</text>
+    <text x="210" y="119" fontFamily="var(--font-geist-mono)" fontSize="10" fill="var(--ds-blue-900)">0 outside-span changes</text>
+
+    <line x1="370" y1="74" x2="392" y2="74" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#gate-arrow)" />
+
+    <rect x="394" y="14" width="170" height="120" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-amber-900)" strokeWidth="1.3" />
+    <text x="404" y="37" fontFamily="var(--font-geist-mono)" fontSize="11" fontWeight="600" fill="var(--ds-amber-900)">Gate 3 · Paired C</text>
+    <text x="404" y="59" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-1000)">30 maintenance tasks</text>
+    <text x="404" y="78" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">vs. warm C + fixed-slot C</text>
+    <text x="404" y="97" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">Pass: ≥ 29 / 30, 1.5× faster</text>
+    <text x="404" y="119" fontFamily="var(--font-geist-mono)" fontSize="10" fill="var(--ds-amber-900)">95% CI above parity</text>
+
+    <line x1="564" y1="74" x2="586" y2="74" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#gate-arrow)" />
+
+    <rect x="588" y="14" width="166" height="120" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-green-900)" strokeWidth="1.3" />
+    <text x="598" y="37" fontFamily="var(--font-geist-mono)" fontSize="11" fontWeight="600" fill="var(--ds-green-900)">Gate 4 · Programs</text>
+    <text x="598" y="59" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-1000)">12 specs, 1–4 KB (36 runs)</text>
+    <text x="598" y="78" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">Pass: ≥ 30 / 36 accepted</text>
+    <text x="598" y="97" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">≥ 3× smaller, ≤ 5× tokens</text>
+    <text x="598" y="119" fontFamily="var(--font-geist-mono)" fontSize="10" fill="var(--ds-green-900)">≤ 128 B ranges + catalog</text>
+  </svg>
+</Figure>
+
+| Gate | Target surface | Runs | Pass count | Hidden wrong limit |
+| --- | --- | --- | --- | --- |
+| Gate 1 | Unseen scalar and scan leaves | <Num>90</Num> | <Num>≥ 81 / 90</Num> | <Num>0</Num> |
+| Gate 2 | Sequential edits + invalid transactions | <Num>100 + 20</Num> | <Num>≥ 95 / 100</Num> | <Num>0</Num> |
+| Gate 3 | Paired maintenance against C controls | <Num>30</Num> | <Num>≥ 29 / 30</Num> | <Num>0</Num> |
+| Gate 4 | Complete 1 to 4 KB programs from spec | <Num>36</Num> | <Num>≥ 30 / 36</Num> | <Num>0</Num> |
+
+## <span>2.</span> Scorecard axes and accounting rules
+
+Every gate runs the same tasks, verifier, and hidden suites across multiple model providers, scoring
+each provider independently on isolated hardware in randomized paired order with cold and warm runs
+reported separately. Providers sit behind one interchangeable `ModelProvider` adapter interface,
+`complete(prompt, budget) -> { text, inputTokens, outputTokens, costUsd, wallMs }`, and neither the
+runner nor the verifier contains provider-specific logic. A deterministic offline mock provider
+exercises the harness in CI without network access.
+
+Under the progression rule, every provider in a run is scored and published side by side. At least
+one provider must clear a gate's thresholds before dependent work proceeds, and per-provider gaps
+are reported rather than averaged together.
+
+| Axis | Definition |
+| --- | --- |
+| Pass@1, Pass@3 | Accepted within 1 attempt, and within 3 attempts (initial attempt plus at most 2 repairs) |
+| Hidden wrong answers | Candidates accepted by verification but wrong on hidden vectors, required to be `0` for any pass |
+| Input and output tokens | Summed over every attempt, including failures and retries |
+| USD cost | Model calls, context, retries, packing, verification, and failed attempts |
+| Wall time | End-to-end per task, including verification and guest execution |
+| Artifact bytes | Executable byte size and compressed update delta size |
+| Authored vs. catalog bytes | Model-authored bytes and unchanged catalog bytes, always reported separately |
+
+Four accounting rules apply to every gate:
+
+1. Failed attempts are charged at the full fixed budget, and no metric is computed on survivors alone.
+2. Speed results are reported as `N× faster` or `N× slower` against the named baseline, never as bare ratios.
+3. Verification cost is charged equally to both sides of a paired comparison.
+4. Every published number archives its raw per-task log beside it.
+
+## <span>3.</span> Gate definitions
+
+### 3.1 Gate 1: leaf authoring
+
+<SpecCard title="Gate 1: Leaf authoring" badge="90 runs / provider" badgeVariant="blue">
+  <Kv label="Scope">Runs before envelope packaging or project write commands exist, measuring standalone leaf authoring</Kv>
+  <Kv label="Tasks">30 unseen scalar and scan leaves: 10 arithmetic, 10 byte classification, and 10 bounded scans covering cross-iteration state and signed and unsigned boundaries. Three fresh sessions per task produce 90 runs per provider</Kv>
+  <Kv label="Evaluation">Each candidate is decoded, verified, and executed against exhaustive small domains plus 10,000 deterministic seeded vectors per task</Kv>
+  <Kv label="Baseline">The same prompts authored as optimized C outside zerolang, per provider</Kv>
+  <Kv label="Format study">Compares the default instruction-framed hex view against the same view without comment suffixes, with spaced hex pairs, and as decimal byte arrays, measuring tokens and Pass@3 without changing the default</Kv>
+  <Kv label="Pass">At least 81 of 90 accepted within 3 attempts, at least 24 of 30 in each of the 3 categories, and 0 accepted candidates wrong on hidden vectors</Kv>
+  <Kv label="Kill">If no provider passes, work stops before building an envelope</Kv>
+</SpecCard>
+
+### 3.2 Gate 2: sequential edits
+
+<SpecCard title="Gate 2: Sequential edits" badge="100 valid + 20 invalid" badgeVariant="blue">
+  <Kv label="Tasks">10 independently frozen programs, each receiving 10 sequential edits (100 valid transactions) split evenly across literal, predicate, loop-state, output-policy, and boundary changes. Plus 20 invalid transactions covering stale <code>base_digest</code>, capacity overflow, invalid branch target, mismatched layout map, and simulated interrupted publication</Kv>
+  <Kv label="Rules">No whole-image regeneration. When an edit fails and blocks the remainder of its chain, every blocked descendant counts as a failure</Kv>
+  <Kv label="Pass">At least 95 of 100 valid edits accepted within budget, 20 of 20 invalid transactions rejected with the prior revision still runnable, 0 changed bytes outside declared spans, and 100% of accepted revisions passing hidden regressions and rolling back byte for byte</Kv>
+  <Kv label="Kill">If sequential edit quality degrades across chains, or any invalid transaction corrupts state, the contract is fixed before measuring anything else</Kv>
+</SpecCard>
+
+### 3.3 Gate 3: paired maintenance
+
+<SpecCard title="Gate 3: Paired maintenance" badge="30 paired tasks" badgeVariant="amber">
+  <Kv label="Tasks">30 paired maintenance requests across record filters, counters, and validators</Kv>
+  <Kv label="Baselines">Both are required: a model editing C with warm incremental native builds and identical behavioral tests, and a conventional fixed-slot C control that separates direct machine-code editing from fixed-slot binary packaging</Kv>
+  <Kv label="Accounting">Compare against the faster correct baseline, apply identical deployment compression on both sides, and charge verification equally</Kv>
+  <Kv label="Pass">At least 29 of 30 accepted, no fewer successes than the baseline, 0 hidden wrong answers, median end-to-end accepted change at least <code>1.5× faster</code> than the faster correct baseline (paired 95% bootstrap lower bound strictly above parity), and startup latency, peak RSS, and steady-state throughput within <code>1.1×</code> of the baseline or better</Kv>
+  <Kv label="Interpretation">If only the compressed delta is smaller and end-to-end speed is not, report the delta result alone and drop the speed claim. If the fixed-slot C control matches the result, attribute the effect to fixed-slot packaging rather than direct machine-code editing</Kv>
+</SpecCard>
+
+### 3.4 Gate 4: complete programs from specification
+
+<SpecCard title="Gate 4: Complete programs" badge="36 runs · 1–4 KB" badgeVariant="green">
+  <Kv label="Tasks">12 unseen complete programs of roughly 1 to 4 KB executable size: 3 record or text CLI filters, 3 integer or delimiter parsers, 3 hash or checksum utilities, and 3 record sorters or aggregators. Each program decomposes into verified ranges of at most 128 authored bytes calling embedded catalog routines directly. Three fresh sessions per program give 36 runs</Kv>
+  <Kv label="Baseline">The same specification authored as C and compiled with <code>{"clang -O3 -march=<cpu> -static"}</code> (musl), evaluated on identical hidden suites in randomized paired order</Kv>
+  <Kv label="Pass (correctness)">At least 30 of 36 runs accepted, at least 10 of 12 distinct programs passing in at least 2 of 3 sessions, and 0 accepted wrong answers</Kv>
+  <Kv label="Pass (attempts)">Median accepted program requires at most 2 repair turns per range, with a hard cap of 3 attempts per range and no fallback to generated C or assembly</Kv>
+  <Kv label="Pass (size and tokens)">Median executable at least <code>3×</code> smaller than the <code>clang</code> static build (paired 95% bootstrap lower bound at least <code>2×</code>) inside the 1 to 4 KB envelope, and median total tokens including retries and failures at most <code>5×</code> the C baseline</Kv>
+  <Kv label="Pass (runtime)">Cold startup latency and steady-state throughput within <code>1.1×</code> of the baseline or better</Kv>
+  <Kv label="Kill">Fewer than 30 of 36 accepted, any accepted binary failing a hidden test, or median tokens above the <code>5×</code> ceiling means greenfield composition through the catalog is not claimed</Kv>
+</SpecCard>
+
+## <span>4.</span> Per-program proof cards
+
+Every accepted program and every catalog routine publishes a proof card comparing it against the
+faster of `clang -O3 -march=<cpu> -static` (musl) and `rustc -C opt-level=3 -C target-cpu=<cpu>`
+built from the same intent and tests. Matching `-march` and `target-cpu` is mandatory so a
+target-specific instruction sequence is never compared against generic compiler output.
+
+Each proof card is measured on the same isolated hardware in randomized paired order across at least
+5 independent runs, with cold and warm runs separated, reporting medians and 95% bootstrap
+confidence intervals across five axes:
+
+| # | Axis | Measurement |
+| --- | --- | --- |
+| <Num>1</Num> | Correctness | 100% agreement with the baseline on hidden differential vectors |
+| <Num>2</Num> | Size | Executable byte size and compressed update delta |
+| <Num>3</Num> | Cold startup latency | Process spawn to exit on minimal input |
+| <Num>4</Num> | Steady-state throughput | Processing rate on large stress inputs |
+| <Num>5</Num> | Memory and edit turnaround | Peak RSS and end-to-end accepted-edit latency |
+
+A win is claimed only on axes whose 95% bootstrap lower bound clears parity. Matching `-O3` scalar
+throughput while improving size, startup latency, or edit turnaround is reported as matching
+throughput alongside those specific gains.
+
+## <span>5.</span> Publication limits
+
+<SpecCard title="Current measurement status" badge="not measured" badgeVariant="gray">
+  <Kv label="Harness status">The automated benchmark runner is not in this repository tree</Kv>
+  <Kv label="Published scorecards">None. No Gate 1 to Gate 4 numbers or proof-card timings are reported on this site</Kv>
+  <Kv label="Normative reference"><code>docs/gates.md</code></Kv>
+</SpecCard>

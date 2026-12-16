@@ -8,10 +8,12 @@
     "getting-started",
     "---Specification---",
     "program-format",
+    "verifier",
     "runtime",
     "catalog",
     "---Reference & Examples---",
     "cli",
-    "examples"
+    "examples",
+    "benchmarks"
   ]
 }

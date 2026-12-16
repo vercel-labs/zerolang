@@ -56,7 +56,7 @@ the guest, with the processor's debug registers owned by the parent for breakpoi
 | Namespaces | `CLONE_NEWUSER`, `NEWPID`, `NEWNET`, `NEWNS`, `NEWIPC`, `NEWUTS` | No network interface, no host processes, no shared IPC. Required by default unless `--allow-no-namespaces` is passed |
 | Filesystem | Empty root mount and/or Landlock read-only ruleset | Guest cannot read host files. `--fixture-dir` grants read-only access to one explicit directory and fails closed if no boundary is available |
 | Syscalls | `seccomp-bpf` allowlist installed before first guest instruction | Any disallowed syscall terminates the guest (`outcome: "seccomp"`) |
-| Memory | `W^X` `mmap` segments plus `PROT_NONE` guard pages | Code is never writable after loading. Stack and input overruns trigger immediate `SIGSEGV` |
+| Memory | `W^X` `mmap` segments plus `PROT_NONE` guard pages | Code is never writable after loading, except that an `elf-static` guest can widen its own text with `mprotect`. Stack and input overruns trigger immediate `SIGSEGV` |
 | Supervision | `ptrace` attached before entry plus external wall-clock watchdog | Outcome, `rax`, registers, and faults come exclusively from host-observed stops. Guest cannot forge a verdict by writing shared memory or file descriptors |
 | Debug registers | `DR0`–`DR3` managed via `PTRACE_POKEUSER` and cleared before entry | `PTRACE_POKETEXT` does not appear in `guest-exec.c`. Guest code bytes are never patched |
 
