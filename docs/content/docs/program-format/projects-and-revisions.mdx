@@ -1,0 +1,78 @@
+---
+title: Projects, receipts & revisions
+description: Project directory layout, project.json, intent.md, external HMAC receipt authentication, atomic revisions, and rollback safety
+summary: How zero stores immutable revisions, authenticates receipts with an external key, enforces 0xCC slack, and refuses symlinks.
+related:
+  - /docs/program-format
+  - /docs/program-format/tests
+  - /docs/cli
+---
+
+A zerolang project directory keeps the working image `app` synchronized with an immutable,
+HMAC-authenticated revision store under `revisions/`.
+
+## 1. Directory layout and `project.json`
+
+```text
+project/
+  app                       working image
+  project.json              schema, target, ABI, and named range specs
+  intent.md                 plain-prose specification, frozen before byte edits
+  tests/public.json         literal input/output cases
+  revisions/
+    current                 text file naming the active sha256 revision digest
+    <sha256>/app            immutable accepted image snapshot
+    <sha256>/receipt.json   evaluator-authenticated HMAC receipt
+```
+
+`project.json` declares schema `zerolang-project-v1`, and each `receipt.json` declares
+`zerolang-receipt-v1`. `project.json` records each fixed range (`range_id`, `file_offset`,
+`capacity`, `used_length`, `allowed_edges`). `zero edit` and `zero test` compare `project.json`'s ranges against the active
+authenticated receipt's `ranges` array and fail with `receipt-untrusted` if `project.json` was
+edited by hand.
+
+## 2. `intent.md`
+
+`intent.md` holds four plain-prose sections:
+
+1. Exact behavior sufficient to decide edge cases.
+2. Explicit non-goals.
+3. Resource budgets for input size, time, and memory.
+4. Ambiguity rulings made wherever the specification had more than one reading.
+
+Acceptance criteria are frozen before bytes change. Because every receipt binds `intent_digest`,
+modifying `intent.md` after a revision is sealed invalidates the receipt and causes the next `edit`
+or `receipt` check to refuse until a fresh baseline is created.
+
+## 3. Authenticated `receipt.json` and external key
+
+Only `zero` writes `receipt.json` inside `revisions/<digest>/`. A `receipt.json` placed in the
+project root by an author is explicitly refused by `edit` and `receipt` with `receipt-untrusted`.
+
+The HMAC key belongs to the evaluator and lives outside any project at `~/.zerolang/key` (or the
+path in `ZEROLANG_KEY_FILE`), created on first `zero create` with owner-only (`0600`) permissions.
+Any key file inside a project directory is ignored.
+
+| Receipt field | Binds |
+| --- | --- |
+| `app_digest` | SHA-256 of the exact accepted `app` image |
+| `intent_digest`, `tests_digest` | SHA-256 digests of `intent.md` and `tests/public.json` |
+| `parent_digest` | Digest of the prior accepted revision, or `null` for revision 1 |
+| `verifier` | `{ name, version, profile }` applied at acceptance |
+| `target`, `abi` | `"linux-x86_64"` and `"zerolang-leaf-v1"` |
+| `envelope_digest` | Pinned envelope digest (`"none:unpinned"` in current raw-range projects) |
+| `results` | `{ public: CaseResult[], hidden: CaseResult[] }` |
+| `ranges` | Exact `RangeRecord` list (`range_id`, `file_offset`, `image_relative_va`, `capacity`, `used_length`, `digest`, `allowed_edges`) |
+
+## 4. Atomic publication, `0xCC` slack, and rollback
+
+- **Trap padding check on every range:** `verifyRanges` and `zero receipt` check that every byte in
+  `[file_offset + used_length, file_offset + capacity)` equals `0xCC`, including ranges whose
+  `used_length` is `0`. Non-`0xCC` bytes fail with `outside-span-changed`.
+- **Atomic pointer swap:** publication writes `revisions/<digest>/app` and `receipt.json` durably,
+  updates `revisions/current`, and replaces working `app` via rename.
+- **Symlink refusal (`app-symlink`):** `edit` and `rollback` refuse any project directory or working
+  `app` entry that is a symbolic link so an image write never lands outside the project.
+- **Authenticated history chain:** `zero rollback --to <digest>` accepts only a target whose receipt
+  authenticates under this evaluator's key and lies on the current revision's parent chain. History
+  is never rewritten.

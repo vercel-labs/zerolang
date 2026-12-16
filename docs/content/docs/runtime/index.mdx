@@ -1,0 +1,67 @@
+---
+title: Guest isolation model
+description: How native/guest-exec.c isolates untrusted x86-64 machine code using Linux namespaces, Landlock, seccomp-bpf, guard pages, and ptrace supervision
+summary: Defense-in-depth Linux x86-64 isolation boundary enforcing host-side verdicts without modifying guest code bytes.
+related:
+  - /docs/runtime/leaves-and-tracing
+  - /docs/runtime/whole-programs
+  - /docs/runtime/crash-triage
+  - /docs/cli
+---
+
+`guest-exec` (`native/guest-exec.c`) is a small, statically linkable C11 helper for Linux `x86_64`
+compiled alongside `zero` (`dist/guest-exec`). `zero` resolves `guest-exec` strictly from its own executable directory
+and fails closed if the helper is missing.
+
+## 1. Defense-in-depth isolation layers
+
+Every candidate runs as hostile machine code behind five kernel boundaries enforced from outside
+the guest, with the processor's debug registers owned by the parent for breakpoints and watchpoints.
+
+<Figure
+  id="fig-guest-isolation"
+  caption="Figure 1: Layered Linux isolation in native/guest-exec.c. The parent supervisor owns the verdict through ptrace stops and external watchdogs so a hostile guest cannot forge an acceptance."
+>
+  <svg
+    viewBox="0 0 860 190"
+    width="860"
+    height="190"
+    xmlns="http://www.w3.org/2000/svg"
+    role="img"
+    aria-label="Layered isolation diagram showing parent ptrace supervisor outside Linux namespaces, Landlock, seccomp-bpf, and W^X guard-paged guest memory"
+  >
+    <rect x="10" y="12" width="840" height="166" rx="8" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
+    <text x="26" y="34" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-gray-1000)">Host Supervisor (guest-exec parent)</text>
+    <text x="530" y="34" fontFamily="var(--font-geist-mono)" fontSize="11" fill="var(--ds-gray-900)">Wall watchdog · ptrace stops · stdout/stderr caps</text>
+
+    <rect x="26" y="46" width="808" height="118" rx="6" fill="var(--ds-background-100)" stroke="var(--ds-blue-900)" strokeWidth="1.3" />
+    <text x="40" y="66" fontFamily="var(--font-geist-mono)" fontSize="11" fontWeight="600" fill="var(--ds-blue-900)">Linux Namespaces (user, pid, net, mnt, ipc, uts) + Empty Root / Landlock Read-Only Ruleset</text>
+
+    <rect x="42" y="78" width="776" height="72" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-green-900)" strokeWidth="1.3" />
+    <text x="56" y="98" fontFamily="var(--font-geist-mono)" fontSize="11" fontWeight="600" fill="var(--ds-green-900)">seccomp-bpf Syscall Allowlist (leaf: 4 syscalls · elf-static: 29 syscalls · kill on violation)</text>
+
+    <rect x="58" y="108" width="230" height="30" rx="4" fill="var(--ds-background-100)" stroke="var(--ds-gray-alpha-400)" />
+    <text x="70" y="127" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-1000)">Code RX (W^X, no POKETEXT)</text>
+
+    <rect x="302" y="108" width="244" height="30" rx="4" fill="var(--ds-background-100)" stroke="var(--ds-gray-alpha-400)" />
+    <text x="314" y="127" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-1000)">Read-only Input + Guard Page</text>
+
+    <rect x="560" y="108" width="242" height="30" rx="4" fill="var(--ds-background-100)" stroke="var(--ds-gray-alpha-400)" />
+    <text x="572" y="127" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-1000)">Stack RW + Guard Page + RLIMITs</text>
+  </svg>
+</Figure>
+
+| Layer | Mechanism | Guarantee |
+| --- | --- | --- |
+| Namespaces | `CLONE_NEWUSER`, `NEWPID`, `NEWNET`, `NEWNS`, `NEWIPC`, `NEWUTS` | No network interface, no host processes, no shared IPC. Required by default unless `--allow-no-namespaces` is passed |
+| Filesystem | Empty root mount and/or Landlock read-only ruleset | Guest cannot read host files. `--fixture-dir` grants read-only access to one explicit directory and fails closed if no boundary is available |
+| Syscalls | `seccomp-bpf` allowlist installed before first guest instruction | Any disallowed syscall terminates the guest (`outcome: "seccomp"`) |
+| Memory | `W^X` `mmap` segments plus `PROT_NONE` guard pages | Code is never writable after loading. Stack and input overruns trigger immediate `SIGSEGV` |
+| Supervision | `ptrace` attached before entry plus external wall-clock watchdog | Outcome, `rax`, registers, and faults come exclusively from host-observed stops. Guest cannot forge a verdict by writing shared memory or file descriptors |
+| Debug registers | `DR0`–`DR3` managed via `PTRACE_POKEUSER` and cleared before entry | `PTRACE_POKETEXT` does not appear in `guest-exec.c`. Guest code bytes are never patched |
+
+## 2. Testing boundary versus standalone execution
+
+`guest-exec` is an evaluation and testing boundary, not a runtime that zerolang programs link
+against. A zerolang executable invoked directly on a desktop or server runs with the caller's normal
+OS privileges and is not sandboxed.

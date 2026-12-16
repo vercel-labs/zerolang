@@ -1,0 +1,103 @@
+---
+title: Running & tracing leaves
+description: Leaf guest memory layout, pre-execution verification gate, per-instruction register traces, --predict divergence diffing, and hardware breakpoints and watchpoints
+summary: How run-leaf and trace-leaf map leaf memory, record instruction traces, stop on hardware debug slots, and locate the first divergence from a predicted trace.
+related:
+  - /docs/runtime
+  - /docs/runtime/crash-triage
+  - /docs/cli
+---
+
+Both `run-leaf` and `trace-leaf` run `verifyLeaf` before starting a guest process. A candidate the
+verifier rejects exits `1` with `{"ok":false,"error":"unverified",...}` and never executes.
+
+## 1. Leaf guest memory layout
+
+`guest-exec` maps five fixed regions for every leaf run and reports them verbatim in `regions`:
+
+| Region | Base VA | Size | Perms | Purpose |
+| --- | --- | --- | --- | --- |
+| `code` | `0x10001000` | <Num>4,096</Num> B | `rx` | Leaf bytes (padded with `0xCC`) |
+| `input` | `0x20001000` | <Num>4,096</Num> B | `r` | Input bytes right-aligned so `rdi + rsi == 0x20002000` |
+| `input-guard` | `0x20002000` | <Num>4,096</Num> B | `none` | `PROT_NONE` guard page immediately after the last input byte |
+| `stack-guard` | `0x30000000` | <Num>4,096</Num> B | `none` | `PROT_NONE` guard page below the stack |
+| `stack` | `0x30001000` | <Num>65,536</Num> B | `rw` | 64 KiB guest stack (`stackTop: 0x30011000`) |
+
+Right-aligning the input buffer against `input-guard` ensures that reading even one byte past
+`buf[len - 1]` (even for `len == 0` or `len == 3`) hits `0x20002000` and triggers an immediate
+`SIGSEGV` classified as `input-oob-past-end`.
+
+## 2. Instruction tracing and `--predict` diffing
+
+`zero trace-leaf` single-steps the guest under `ptrace` up to `--max-steps` (default `4096`) and
+records ten registers before each instruction executes: `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8`,
+`r9`, `r10`, `r11`, and `rflags` (all as 64-bit hex strings).
+
+Passing `--predict <file.json>` compares an author's predicted trace against the actual execution
+(`src/host/trace-diff.ts`). A prediction file is either a JSON array or `{"steps": [...]}`. Each
+step names `offset` and any subset of registers to check (omitted registers are not compared):
+
+```json title="prediction.json"
+{
+  "steps": [
+    { "offset": 0, "rax": "0x0", "rsi": "0x2" },
+    { "offset": 2, "rax": "0x0" }
+  ]
+}
+```
+
+When a prediction disagrees with the machine, `trace-leaf` exits `1` and reports the exact first
+divergence in `diff` with one of four reasons:
+
+| `diff.reason` | Meaning |
+| --- | --- |
+| `offset` | The predicted instruction `offset` differs from the actual executed offset at step `index` |
+| `register` | Same instruction `offset`, different register value in `field` (`predicted` vs. `actual`) |
+| `missing` | The guest finished before the predicted step count |
+| `extra` | The guest executed additional instructions after the prediction ended |
+
+## 3. Hardware breakpoints and watchpoints
+
+`--break-offset <off>` stops the leaf before the instruction at that code offset.
+`--watch-addr <addr:len:rw>` stops it after the instruction that reads or writes that address. Both
+flags take slots from the processor's four debug registers, so a run names at most four in all.
+
+| Flag | Slot | Stops |
+| --- | --- | --- |
+| `--break-offset <off>` | execute | Before the instruction at `off` runs, and the run carries on past it |
+| `--watch-addr <addr:1:rw>` | read-write | After the instruction that reads or writes `addr` |
+| `--watch-addr <addr:8:w>` | write | After the instruction that writes `addr` |
+
+- `len` is `1`, `2`, `4`, or `8`, and the address must be aligned to it.
+- `r` arms the read-or-write slot, because the processor has no watchpoint that trips on a read
+  alone.
+- `guest-exec` programs `DR0`–`DR3` through `PTRACE_POKEUSER` and clears them after the run. It
+  never writes an `int3` byte into guest code, so a stop is a processor stop and not a patched
+  instruction.
+- Each stop is reported with the registers at the stop and the `dr6` the parent read and cleared.
+  A guest trap is therefore never counted as a hit.
+
+The report names the armed slots and every stop they took:
+
+```json title="run-leaf report fields for one breakpoint"
+"hwBreakpoints":1,
+"hwSlots":[{"slot":0,"kind":"execute","addr":"0x10001002","len":1,"offset":2,"hits":1}],
+"hwHits":[{"slot":0,"kind":"execute","hit":1,"rip":"0x10001002","addr":"0x10001002","offset":2,"dr6":"0xffff0ff1","source":{…}}]
+```
+
+A hit changes neither `outcome` nor `exit`, because the run continues after the stop. A watch hit
+names the instruction that follows the access, since the processor reports an access once it
+retires. With `--source`, each hit carries the same `source` record a fault carries. When a slot
+stops more times than `hwHits` names, `hwHitsTruncated` is true and the count in `hits` is still
+exact.
+
+A fifth slot, an offset outside the leaf's bytes, or a watch address a window would straddle is
+refused with status `2` before any guest instruction runs, as `too-many-debug-slots`,
+`break-offset-outside-code`, or `watch-address-unaligned`.
+
+## 4. Lab escape flags
+
+- `--unverified` runs bytes rejected by `verifyLeaf` for crash-triage or negative testing. The
+  report explicitly sets `"verified": false`.
+- `--allow-no-namespaces` permits running on restricted container hosts where unprivileged user
+  namespaces are disabled. The report records `"isolation": { "required": false, ... }`.

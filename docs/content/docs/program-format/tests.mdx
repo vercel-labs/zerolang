@@ -1,0 +1,63 @@
+---
+title: Test suites & oracles
+description: Literal tests/public.json schema, default guest limits, execution rules, and separation from hidden evaluator oracles
+summary: How literal test cases are structured and executed before every revision is accepted.
+related:
+  - /docs/program-format
+  - /docs/program-format/projects-and-revisions
+  - /docs/cli
+---
+
+`tests/public.json` holds literal input and expected output cases visible to the author. It contains
+no expressions, no embedded scripts, and no test framework.
+
+## 1. Literal case schema
+
+```json title="tests/public.json"
+{
+  "cases": [
+    {
+      "name": "empty",
+      "stdin_hex": "",
+      "stdout": "0\n",
+      "exit": 0,
+      "limits": { "wall_ms": 2000, "rss_bytes": 16777216 }
+    },
+    {
+      "name": "abc",
+      "stdin_hex": "616263",
+      "stdout": "294\n",
+      "exit": 0
+    }
+  ]
+}
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `name` | Yes | Unique case identifier recorded in `receipt.json` under `results.public` |
+| `stdin_hex` | Yes | Literal input bytes as contiguous hex (`""` for empty input) |
+| `stdout` | Yes | Expected output string (for leaf projects, decimal integer followed by `"\n"`) |
+| `exit` | Yes | Expected exit status (`0` for a returning leaf) |
+| `limits.wall_ms` | No | Per-case wall-clock timeout in milliseconds (default `2000`) |
+| `limits.rss_bytes` | No | Per-case memory ceiling in bytes (default `16777216`, 16 MiB) |
+
+Malformed JSON fails with `suite-invalid`. An invalid field inside an individual case fails with
+`case-invalid`.
+
+## 2. Execution and publication gating
+
+- `zero create --tests-file <path>` runs all cases in `guest-exec` before writing any directory
+  entry, so a failing suite leaves no partial project on disk.
+- `zero edit` runs every public case against the candidate image before publishing a revision. A
+  case mismatch exits `1` with `case-failed` and leaves the prior revision active.
+- `zero test --project <dir> [--range <id>]` verifies receipt authenticity, checks that
+  `project.json` matches the receipt's ranges, runs static verification across all ranges, and
+  executes every case in `tests/public.json`.
+
+## 3. Public cases versus hidden oracles
+
+Public cases in `tests/public.json` are examples for the author, not proof of functional equivalence.
+Anything requiring computation to derive an expected output belongs in an independent hidden oracle
+owned by the evaluator and kept separate from author prompts. Any disagreement on hidden vectors
+rejects the program with `hidden-vector-mismatch`.
