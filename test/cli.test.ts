@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { ROOT, packageJson, runCli } from "./harness.ts";
 import { buildGuest } from "../src/host/guest-exec.ts";
+import { ALL_COMMANDS } from "../src/cli/commands.ts";
 
 test("--version --json reports the package version and target profile", () => {
   const result = runCli(["--version", "--json"]);
@@ -58,7 +59,9 @@ test("--help --json lists the commands as JSON", () => {
 
   assert.equal(result.status, 0);
   const report = JSON.parse(result.stdout) as { commands: string[] };
-  assert.deepEqual(report.commands, [
+  // The commands this release always answers to. A packet that adds a command appends it to
+  // the list and leaves this baseline alone, so two additions do not conflict here.
+  const BASELINE: readonly string[] = [
     "--version",
     "--help",
     "verify-leaf",
@@ -76,12 +79,19 @@ test("--help --json lists the commands as JSON", () => {
     "create",
     "observe",
     "edit",
+    "write",
     "test",
     "revisions",
     "receipt",
     "rollback",
     "offset",
-  ]);
+  ];
+  for (const command of BASELINE) {
+    assert.equal(report.commands.includes(command), true, "the help JSON lists " + command);
+  }
+  // The list the binary prints is the list it dispatches: a command registered in one and
+  // not the other shows up here, in the Node build and in the shipped binary alike.
+  assert.deepEqual(report.commands, ALL_COMMANDS);
 });
 
 test("no command is a usage error", () => {

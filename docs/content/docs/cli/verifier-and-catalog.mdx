@@ -569,9 +569,9 @@ The jump at offset 3 reached the `ret` at offset 10. Removing three bytes moves 
 
 A replacement of the same length applies through `zero edit`, so the command suggests one call for
 the replaced span and one for each moved field, each equal-length. A replacement that changes the
-length needs a command that sets a range's used length. This build has none, so the report carries
-the arguments in `suggested_write` and the bytes in `proposed_hex`. A build whose command list has
-`write` also prints the `zero write` call in `suggested_commands`.
+length applies through `zero write`, so the report carries the arguments in `suggested_write` and
+the `zero write` call that would apply them in `suggested_commands`. Nothing is applied: the command
+reads the range and reports.
 
 ### `offset propose` flags
 
@@ -596,7 +596,7 @@ the arguments in `suggested_write` and the bytes in `proposed_hex`. A build whos
 | `relocated` | One entry per displacement that changes, with `insn_offset`, `kind`, `offset`, `length`, `old_disp`, `new_disp`, `target`, `old_hex`, and `new_hex` |
 | `proposed_hex` | The window after the edit, with every relocated field applied |
 | `diff` | A unified diff of the window in 16-byte rows |
-| `suggested_edits`, `suggested_commands` | The equal-length edits, and those edits as `zero edit` calls. Empty for a length change |
+| `suggested_edits`, `suggested_commands` | The equal-length edits, and those edits as `zero edit` calls. For a length change, the one `zero write` call that would apply the proposed bytes |
 | `suggested_write` | The `project`, `range`, `leaf_hex`, `old_length`, and `new_length` a range write takes for a length change, or `null` |
 
 Kinds in `relocated` are `jmp`, `jcc`, `call`, and `rip-relative`. A `jmp rel8` and a `jcc rel8`

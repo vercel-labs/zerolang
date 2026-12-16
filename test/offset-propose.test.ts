@@ -314,9 +314,11 @@ test("offset propose on a project reports edits and leaves the app untouched", (
   assert.equal(report.range, "leaf");
   assert.equal(report.delta, -3);
   assert.equal(report.proposed_hex, "48 85 f6 74 02 31 c0 c3");
-  // This build has no command that sets a range's used length, so the arguments are
-  // reported and no command line is suggested that would exit 2 with unknown-command.
-  assert.deepEqual(report.suggested_commands, []);
+  // `zero write` is the command that sets a range's used length, so a length change names
+  // the call that would apply it, and nothing is applied here.
+  assert.deepEqual(report.suggested_commands, [
+    "zero write --project " + dir + " --range leaf --leaf-hex \"48 85 f6 74 02 31 c0 c3\"",
+  ]);
   assert.deepEqual(report.suggested_write, {
     project: dir,
     range: "leaf",

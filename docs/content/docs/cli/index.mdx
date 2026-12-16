@@ -20,7 +20,7 @@ the host commands run code through that helper.
 | Command | Aliases | Page | Summary |
 | --- | --- | --- | --- |
 | `zero --version [--json]` | `-v`, `version` | this page | Prints the version, target, leaf ABI, and contract version |
-| `zero --help [--json]` | `-h`, `help` | this page | Prints the usage text, or the 22-command list as JSON |
+| `zero --help [--json]` | `-h`, `help` | this page | Prints the usage text, or the 23-command list as JSON |
 | `zero verify-leaf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies one leaf from `--hex` or `--file`, with an optional call table |
 | `zero verify-elf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a whole static ELF64 image against its project's ranges |
 | `zero catalog validate` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Validates a catalog bundle (`--dir`) or one `contract.json` (`--contract`) |
@@ -36,6 +36,7 @@ the host commands run code through that helper.
 | `zero create` | `init` | [Project commands](/docs/cli/project-commands) | Creates a project and publishes its first revision |
 | `zero observe` | `read` | [Project commands](/docs/cli/project-commands) | Prints a range's bytes, capacity, used length, and digest |
 | `zero edit` | | [Project commands](/docs/cli/project-commands) | Replaces bytes in place, verifies, and publishes a revision |
+| `zero write` | | [Project commands](/docs/cli/project-commands) | Replaces a range's bytes, sets its used length, and refills its slack |
 | `zero test` | | [Project commands](/docs/cli/project-commands) | Verifies every range against the authenticated revision and runs the public cases |
 | `zero revisions` | | [Project commands](/docs/cli/project-commands) | Lists the stored revisions and the current one |
 | `zero receipt` | | [Project commands](/docs/cli/project-commands) | Re-derives the current receipt and checks its authentication |
@@ -83,7 +84,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.11.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","create","observe","edit","test","revisions","receipt","rollback","offset"]}
+{"name":"zero","version":"0.11.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","create","observe","edit","write","test","revisions","receipt","rollback","offset"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.11.0 (linux-x86_64)`, and
@@ -91,7 +92,7 @@ Without `--json`, `zero --version` prints one line, `zero 0.11.0 (linux-x86_64)`
 
 ## Flag index
 
-Every command accepts `--json`, whether or not it changes anything. These are the 52 long option
+Every command accepts `--json`, whether or not it changes anything. These are the 55 long option
 strings the binary parses. `--version` and `--help` are commands in the first position, not flags
 that a command takes after its name.
 
@@ -120,7 +121,9 @@ that a command takes after its name.
 | `--intent-file` | `create` |
 | `--iterations` | `fuzz` |
 | `--json` | `every command` |
-| `--leaf` | `create` |
+| `--leaf` | `create`, `write` |
+| `--leaf-file` | `write` |
+| `--leaf-hex` | `write` |
 | `--load-va` | `profile` |
 | `--max-code` | `run-elf`, `fuzz` |
 | `--max-input` | `run-elf`, `fuzz` |
@@ -130,8 +133,8 @@ that a command takes after its name.
 | `--offset` | `edit` |
 | `--perf-input` | `profile` |
 | `--predict` | `trace-leaf` |
-| `--project` | `observe`, `edit`, `test`, `revisions`, `receipt`, `rollback`, `offset propose` |
-| `--range` | `create`, `observe`, `edit`, `test`, `offset propose` |
+| `--project` | `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose` |
+| `--range` | `create`, `observe`, `edit`, `write`, `test`, `offset propose` |
 | `--rss-bytes` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
 | `--seed` | `fuzz` |
 | `--show` | `fuzz` |
@@ -141,6 +144,7 @@ that a command takes after its name.
 | `--stdin-hex` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--stdin-seed` | `fuzz` |
 | `--stdout-cap` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
+| `--template` | `create` |
 | `--tests-file` | `create` |
 | `--timeout-ms` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
 | `--timings` | `run-leaf`, `trace-leaf`, `run-elf` |
@@ -160,7 +164,7 @@ after an equals sign, as in `--offset=13`. A host command takes its value as the
   `catalog validate`, `lint-offsets`, `fmt`, `lint`, `offset propose`.
 - [Host execution commands](/docs/cli/host-execution): `run-leaf`, `trace-leaf`, `run-elf`, `profile`.
 - [Fuzzing](/docs/cli/fuzzing): `fuzz`.
-- [Project commands](/docs/cli/project-commands): `create`, `observe`, `edit`, `test`, `revisions`,
-  `receipt`, `rollback`.
+- [Project commands](/docs/cli/project-commands): `create`, `observe`, `edit`, `write`, `test`,
+  `revisions`, `receipt`, `rollback`.
 - [Failure and refusal codes](/docs/reference/failure-codes): every code, its exit status, and the
   condition that produces it.

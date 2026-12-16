@@ -107,6 +107,7 @@ caller runs with a contract attached.
 | `project-missing` | <Num>1</Num> | The directory, or a file a project needs, is not there |
 | `project-invalid` | <Num>1</Num> | `project.json` fails its schema, or a range breaks a limit |
 | `range-unknown` | <Num>1</Num> | The named range is not in the project, or the project has no published revision |
+| `leaf-file-too-large` | <Num>1</Num> | A `--leaf-file` is larger than <Num>1048576</Num> bytes. Its size alone decides the refusal, and the text it holds is read up to that limit only |
 | `stale-base` | <Num>1</Num> | `app` no longer equals the current revision |
 | `expected-mismatch` | <Num>1</Num> | The bytes at the offset differ from `--expected` |
 | `outside-span-changed` | <Num>1</Num> | Bytes outside the edit span changed, or a byte in the unused part of a range is not `0xCC` |

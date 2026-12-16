@@ -10,7 +10,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -725,6 +725,23 @@ test("verify-elf verifies a project image", () => {
   assert.equal(report.ok, true);
   assert.equal(report.code, "verified");
   assert.equal(report.elf.regions.length >= 3, true);
+});
+
+test("a project with no catalog placements fails the image as elf-coverage", () => {
+  const dir = projectDir();
+  // The same image with its placements in place verifies; taking them out of the project
+  // file leaves the catalog bytes uncovered, which is what a lost `catalog_ranges` list
+  // costs. A write and a rollback keep that list, so this is the shape of the refusal they
+  // must not cause.
+  const spec = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as Record<string, unknown>;
+  delete spec.catalog_ranges;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(spec, null, 2) + "\n");
+
+  const result = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(result.status, 1);
+  const report = JSON.parse(result.stdout) as ElfVerifyResult;
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "elf-coverage");
 });
 
 test("verify-elf names the ELF refusal and exits 1", () => {
