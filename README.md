@@ -6,25 +6,87 @@
   <a href="https://github.com/vercel-labs/zerolang/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/vercel-labs/zerolang.svg?style=for-the-badge&amp;labelColor=000000" height="28"></a>
 </p>
 
-The toolchain for agent-written x86-64 machine code. The executable image is the only program
-artifact: there is no source language, compiler, assembler, or linker. The
-[artifact contract](docs/artifact-contract.md) specifies how the verifier checks an image before a
-change is accepted.
+The toolchain for agent-written x86-64 machine code. Programs are authored directly as hex bytes,
+with no source language, compiler, assembler, or linker.
+
+## Install
+
+### Release binary
+
+```sh
+curl -fsSL https://zerolang.ai/install.sh | sh
+```
+
+Prebuilt `zero` binaries are attached to every
+[GitHub release](https://github.com/vercel-labs/zerolang/releases) with `CHECKSUMS.txt`:
+
+| Platform | Asset | Guest helper |
+| --- | --- | --- |
+| Linux, x64 | `zero-linux-x64` | `guest-exec-linux-x64` (static) |
+| Linux, arm64 | `zero-linux-arm64` | — |
+| Linux, x64, musl | `zero-linux-musl-x64` | `guest-exec-linux-x64` (static) |
+| Linux, arm64, musl | `zero-linux-musl-arm64` | — |
+| macOS, arm64 | `zero-darwin-arm64` | — |
+| macOS, x64 | `zero-darwin-x64` | — |
+| Windows, x64 | `zero-win32-x64.exe` | — |
+
+On Linux `x86_64`, place `guest-exec` next to `zero` for `run-leaf`, `trace-leaf`, `run-elf`, and
+project test execution.
+
+### Build from source
+
+Requirements: Node.js, `pnpm`, `clang`, and `lld` (Debian/Ubuntu: `apt-get install clang lld`).
+
+```sh
+git clone https://github.com/vercel-labs/zerolang
+cd zerolang
+pnpm install
+pnpm run build          # builds dist/guest-exec and dist/zero (scriptc --strict)
+install -m 0755 dist/zero ~/.local/bin/zero
+install -m 0755 dist/guest-exec ~/.local/bin/guest-exec
+zero --help
+```
+
+Test and cross-check commands:
+
+```sh
+pnpm run typecheck       # tsc, no emit
+pnpm run test:node       # 16 suites against Node
+pnpm run test:strict     # 16 suites against dist/zero
+pnpm run test:parity     # fails on any Node vs. dist/zero disagreement
+pnpm test                # all three in sequence
+pnpm run test:crosscheck # Zydis differential tests (requires libzydis-dev)
+```
+
+## Quick start
+
+```sh
+$ zero create demo --range leaf_sum:4096:64 --leaf "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"
+$ zero observe --project demo --range leaf_sum
+$ zero edit --project demo --range leaf_sum --offset 13 --expected "48 01 c8" --new "48 01 d0"
+$ zero test --project demo
+$ zero receipt --project demo
+```
+
+Not implemented in this tree: the pinned ELF64 startup envelope (`envelope_digest` is
+`"none:unpinned"`), whole-program static verification, project-level catalog embedding, and the
+benchmark runner harness.
+
+## Premise
+
+The executable image is the only program artifact, and the [artifact contract](docs/artifact-contract.md)
+specifies how the verifier checks an image before a change is accepted. In zerolang, an author reads
+and writes a program's code directly as x86-64 hex bytes. No generated code is stored alongside
+authored bytes, and no tool in this repository assembles, synthesizes, relocates, or rewrites
+instructions.
 
 | Property | Current value |
 | --- | --- |
-| Release | `zero 0.10.0` |
 | Target | Linux `x86_64`, statically linked PIE ELF64 |
 | Leaf profile | `zerolang-leaf-v1` (max 128 B leaf, max 4,096 B stdin, 64 B stack) |
 | CLI commands | 15 (`verify-leaf`, `run-leaf`, `trace-leaf`, `run-elf`, `profile`, `catalog`, `create`, `observe`, `edit`, `test`, `revisions`, `receipt`, `rollback`, `--version`, `--help`) |
-| Catalog bundles | 33 at `0.0.0` (`arena/`: 3, `core/`: 17, `sys/`: 13, totaling 1,633 code bytes and 245 public cases) |
+| Catalog bundles | 33 (`arena/`: 3, `core/`: 17, `sys/`: 13, totaling 1,633 code bytes and 245 public cases) |
 | Documentation | [zerolang.ai](https://zerolang.ai) |
-
-## 1. Premise
-
-In zerolang, an author reads and writes a program's code directly as x86-64 hex bytes. No generated
-code is stored alongside authored bytes, and no tool in this repository assembles, synthesizes,
-relocates, or rewrites instructions.
 
 A project directory holds one binary image (`app`) and the records that bind its specification and
 verification history:
@@ -36,7 +98,7 @@ verification history:
 - `revisions/<digest>/` stores immutable accepted images and HMAC-authenticated `receipt.json` files
   keyed outside the project (`~/.zerolang/key` or `ZEROLANG_KEY_FILE`).
 
-## 2. Program format and byte view
+## Program format and byte view
 
 - **Target:** Linux `x86_64`, ELF64, statically linked, position-independent, no `PT_INTERP`, no
   dynamic section, `W^X` segments, and a non-executable stack.
@@ -69,7 +131,7 @@ This 25-byte leaf (10 instructions) sums the unsigned bytes of its input. It gua
 (`test rsi, rsi`), bounds every read (`rdx < rsi`), and makes monotone progress on its back edge
 (`inc rdx`).
 
-## 3. Static verification
+## Static verification
 
 The verifier fails closed on any fact it cannot prove:
 
@@ -96,7 +158,7 @@ The verifier fails closed on any fact it cannot prove:
 - **External CI oracle:** `scripts/third-decoder/` and `native/xoracle/xoracle.c` cross-check
   decoded encodings against Zydis across the repository corpus and up to 10,000,000 fuzzed inputs.
 
-## 4. Isolated execution, crash triage, and profiling
+## Isolated execution, crash triage, and profiling
 
 On Linux `x86_64`, `native/guest-exec.c` runs candidate bytes in a disposable guest isolated with
 user, pid, net, mnt, ipc, and uts namespaces, Landlock filesystem rules, `seccomp-bpf` allowlists,
@@ -122,10 +184,9 @@ user, pid, net, mnt, ipc, and uts namespaces, Landlock filesystem rules, `seccom
   and author comments, counts samples outside the image as unmapped, and refuses invalid or empty
   recordings with `perf-bad-ip` or `perf-empty`.
 
-## 5. Routine catalog
+## Routine catalog
 
-`catalog/` holds 33 immutable, SHA-256-sealed byte bundles at version `0.0.0` (each new version is a
-patch bump: `0.0.1`, `0.0.2`):
+`catalog/` holds 33 immutable, SHA-256-sealed byte bundles:
 
 | Domain | Bundles | Code bytes | Public cases | Verification mode | Pass `leaf-v1` |
 | --- | ---: | ---: | ---: | --- | ---: |
@@ -134,95 +195,17 @@ patch bump: `0.0.1`, `0.0.2`):
 | `catalog/sys/` | 13 | 155 | 44 | `audited_syscall_primitive` | 0 / 13 |
 | **Total** | **33** | **1,633** | **245** | 20 self-verified, 13 audited | **8 / 33** |
 
-Validate any bundle or contract with `zero catalog validate --dir catalog/core/find_byte@0.0.0 --json`.
+Validate any bundle or contract with `zero catalog validate --dir catalog/core/<name>@<version> --json`.
 The 12 `self_verified` bundles that do not pass default `zerolang-leaf-v1` require multi-region,
 writable-struct, or >128 B contract profiles. The 13 `sys/` bundles are audited raw syscall
 wrappers.
 
-## 6. Install
-
-### Release binary
-
-```sh
-curl -fsSL https://zerolang.ai/install.sh | sh
-```
-
-Prebuilt `zero` binaries are attached to every
-[GitHub release](https://github.com/vercel-labs/zerolang/releases) with `CHECKSUMS.txt`:
-
-| Platform | Asset | Guest helper |
-| --- | --- | --- |
-| Linux, x64 | `zero-linux-x64` | `guest-exec-linux-x64` (static) |
-| Linux, arm64 | `zero-linux-arm64` | — |
-| Linux, x64, musl | `zero-linux-musl-x64` | `guest-exec-linux-x64` (static) |
-| Linux, arm64, musl | `zero-linux-musl-arm64` | — |
-| macOS, arm64 | `zero-darwin-arm64` | — |
-| macOS, x64 | `zero-darwin-x64` | — |
-| Windows, x64 | `zero-win32-x64.exe` | — |
-
-On Linux `x86_64`, place `guest-exec` next to `zero` for `run-leaf`, `trace-leaf`, `run-elf`, and
-project test execution.
-
-### Build from source
-
-Requirements: Node.js 24+, `pnpm` (`11.29.0`), `clang`, and `lld` (Debian/Ubuntu:
-`apt-get install clang lld`).
-
-```sh
-git clone https://github.com/vercel-labs/zerolang
-cd zerolang
-pnpm install
-pnpm run build          # builds dist/guest-exec and dist/zero (scriptc --strict)
-install -m 0755 dist/zero ~/.local/bin/zero
-install -m 0755 dist/guest-exec ~/.local/bin/guest-exec
-zero --version --json
-```
-
-Test and cross-check commands:
-
-```sh
-pnpm run typecheck       # tsc, no emit
-pnpm run test:node       # 16 suites against Node 24
-pnpm run test:strict     # 16 suites against dist/zero
-pnpm run test:parity     # fails on any Node vs. dist/zero disagreement
-pnpm test                # all three in sequence
-pnpm run test:crosscheck # Zydis differential tests (requires libzydis-dev)
-```
-
-## 7. Quick CLI example
-
-```sh
-$ zero --version --json
-{"name":"zero","version":"0.10.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
-
-$ zero create demo --range leaf_sum:4096:64 --leaf "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"
-$ zero observe --project demo --range leaf_sum
-$ zero edit --project demo --range leaf_sum --offset 13 --expected "48 01 c8" --new "48 01 d0"
-$ zero test --project demo
-$ zero receipt --project demo
-```
-
-Not implemented in this tree: the pinned ELF64 startup envelope (`envelope_digest` is
-`"none:unpinned"`), whole-program static verification, project-level catalog embedding, and the
-benchmark runner harness.
-
-## 8. Repository layout
-
-- `src/` — TypeScript implementation of `zero` (CLI, verifier, profiler, catalog validator, host
-  runner, project store, HMAC receipts), run under Node 24 and compiled with `scriptc --strict`.
-- `native/` — `guest-exec.c` (Linux isolation and tracing helper) and `xoracle/xoracle.c` (Zydis CI
-  oracle).
-- `catalog/` — 33 verified routine bundles (`arena/`, `core/`, `sys/`).
-- `scripts/third-decoder/` — Zydis corpus check and differential fuzzer.
-- `test/` — 16 test suites (Node, `dist/zero`, parity, and `docs-examples.test.ts`).
-- `docs/` — [artifact-contract.md](docs/artifact-contract.md), [gates.md](docs/gates.md), and the
-  [zerolang.ai](https://zerolang.ai) documentation site.
-- [`AGENTS.md`](AGENTS.md) — contributor rules.
-
-## 9. Safety and license
+## Safety
 
 zerolang executes machine code written by an author. Run untrusted candidates only inside a
 disposable, network-free guest with external limits, and never expose credentials, production data,
 or host infrastructure to them. A zerolang binary run directly on a host is not sandboxed.
+
+## License
 
 Licensed under Apache-2.0. See [`LICENSE`](LICENSE).
