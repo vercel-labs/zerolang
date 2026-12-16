@@ -52,6 +52,7 @@ import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
 import { profileWithMap } from "../profile/sample-map.ts";
+import { runLspServer } from "../lsp/server.ts";
 import { offsetCommand } from "../offset/cli.ts";
 
 export const NAME = "zero";
@@ -72,6 +73,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "fuzz",
   "profile",
   "lint-offsets",
+  "lsp",
   "catalog",
   "create",
   "observe",
@@ -109,6 +111,7 @@ const USAGE = [
   "                                          verify a whole static ELF64 image",
   "  zero lint-offsets --file <path> [--base <hex>] [--json]",
   "                                          check rulers and branch comments against the bytes",
+  "  zero lsp                                serve diagnostics, hover, and labels over stdio",
   "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
   "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
   "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
@@ -706,6 +709,12 @@ function offsetNumber(text: string): number | null {
   return null;
 }
 
+/** `zero lsp`: the stdio server runs until its client sends `exit` or closes the input. */
+function lspCommand(): number {
+  runLspServer(VERSION);
+  return EXIT_OK;
+}
+
 function editCommand(args: Args): number {
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
@@ -1147,6 +1156,7 @@ export function runCli(argv: readonly string[]): number {
   if (command === "create" || command === "init") return createCommand(parsed);
   if (command === "observe" || command === "read") return observeCommand(parsed);
   if (command === "lint-offsets") return lintOffsetsCommand(parsed);
+  if (command === "lsp") return lspCommand();
   if (command === "edit") return editCommand(parsed);
   if (command === "test") return testCommand(parsed);
   if (command === "revisions") return revisionsCommand(parsed);

@@ -84,7 +84,7 @@ instructions.
 | --- | --- |
 | Target | Linux `x86_64`, statically linked PIE ELF64 |
 | Leaf profile | `zerolang-leaf-v1` (max 128 B leaf, max 4,096 B stdin, 64 B stack) |
-| CLI commands | 16 (`verify-leaf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `catalog`, `create`, `observe`, `edit`, `test`, `revisions`, `receipt`, `rollback`, `--version`, `--help`) |
+| CLI commands | 20 (`--version`, `--help`, `verify-leaf`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `lsp`, `catalog`, `create`, `observe`, `edit`, `test`, `revisions`, `receipt`, `rollback`, `offset`) |
 | Catalog bundles | 33 (`arena/`: 3, `core/`: 17, `sys/`: 13, totaling 1,633 code bytes and 245 public cases) |
 | Documentation | [zerolang.ai](https://zerolang.ai) |
 
