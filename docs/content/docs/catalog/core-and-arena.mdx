@@ -13,7 +13,7 @@ every callee-saved register (`rbx`, `rbp`, `r12`–`r15`). Each bundle includes 
 `intent.md`, `proof-card.md`, `x86_64.bin`, `x86_64.hex`, `contract.json`, `manifest.json`, and
 `tests/public.json`.
 
-## 1. Core routines (`catalog/core/*@0.0.0`)
+## Core routines (`catalog/core/*@0.0.0`)
 
 | Routine | Bytes | Cases | Side effects | `leaf-v1` status |
 | --- | --- | --- | --- | --- |
@@ -35,7 +35,7 @@ every callee-saved register (`rbx`, `rbp`, `r12`–`r15`). Each bundle includes 
 | `core/fmt_u64_dec` | <Num>123</Num> | <Num>10</Num> | `mem_write` | `non-monotone-back-edge` |
 | `core/fmt_i64_dec` | <Num>143</Num> | <Num>9</Num> | `mem_write` | `capacity-overflow` |
 
-### 1.1 Register ABI and clobbers
+### Register ABI and clobbers
 
 | Routine | Parameters & returns | Clobbers |
 | --- | --- | --- |
@@ -55,7 +55,7 @@ every callee-saved register (`rbx`, `rbp`, `r12`–`r15`). Each bundle includes 
 | `core/fmt_i64_dec` | `rdi:dst, rsi:val -> rax:written` | `rax`, `rcx`, `rdx`, `r8`–`r11`, `flags` |
 | `core/sort_u64` | `rdi:arr, rsi:count -> (in-place)` | `rax`, `rcx`, `rdx`, `r8`–`r11`, `flags` |
 
-## 2. Arena routines (`catalog/arena/*@0.0.0`)
+## Arena routines (`catalog/arena/*@0.0.0`)
 
 The arena domain provides a fixed-buffer bump allocator operating on a caller-owned `arena` struct
 pointer (`stateful_arena`, `straight_line`, `0` stack bytes).

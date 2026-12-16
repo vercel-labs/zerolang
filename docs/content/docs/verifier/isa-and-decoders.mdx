@@ -15,7 +15,7 @@ reads every form it knows and reports the facts it read. `leafProfileVerdict`
 instruction. Anything the decoder cannot read is refused with `undecodable` or `opcode-not-allowed`.
 Anything the profile does not accept is refused with `opcode-not-allowed`.
 
-## 1. Allowed opcode classes (20)
+## Allowed opcode classes (20)
 
 Every decoded instruction carries an `opClass` from `ALLOWED_OPS` (`src/verify/isa-profile.ts`).
 
@@ -42,7 +42,7 @@ Every decoded instruction carries an `opClass` from `ALLOWED_OPS` (`src/verify/i
 | <Num>19</Num> | `ret` | Near return (`c3`) | Verifies `rsp` balance and callee-saved preservation |
 | <Num>20</Num> | `nop` | Single-byte (`90`) and canonical multi-byte `nop` | Advances offset with unchanged `FlowState` |
 
-## 2. Named refused opcodes (13)
+## Named refused opcodes (13)
 
 `REFUSED_OPCODES` rejects the following encodings at decode time with `"code": "opcode-not-allowed"`
 and a specific reason string rather than `"undecodable"`.
@@ -68,7 +68,7 @@ jumps and calls (`ff /2`, `ff /4`), `adc` and `sbb`, the shift groups other than
 `sar`, a 16-bit `call` (`66 e8`), segment prefixes, a redundant operand-size or REX prefix, and
 unknown opcodes.
 
-### 2.1 Forms the decoder reads and the profile refuses
+### Forms the decoder reads and the profile refuses
 
 `syscall` (`0f 05`) is decoded, not refused at decode time. The profile refuses it because raw system
 calls are not part of the leaf ABI. The same applies to the forms the decoder reads for the
@@ -84,14 +84,14 @@ Each of these is refused by `leafProfileVerdict` with `"code": "opcode-not-allow
 decoder read a form before any profile accepts it, so the third-decoder harness can compare the read
 against Zydis.
 
-## 3. Register width normalization
+## Register width normalization
 
 All 16 general-purpose registers are tracked at 64-bit identity (`rax` through `r15`). Writing a
 32-bit register (`eax`, `edx`, `r8d`) zero-extends the upper 32 bits in x86-64. Writing an 8-bit or
 16-bit sub-register (`al`, `ah`, `ax`) preserves the upper bits, and `al` and `ah` are distinguished
 explicitly during decoding and cross-checking (`REG8` with REX versus `REG8_NO_REX` without REX).
 
-## 4. In-process dual-decoder cross-check
+## In-process dual-decoder cross-check
 
 After `decodeLeaf` and `verifyStructure` accept a candidate, `crossCheck` (`src/verify/cross-check.ts`)
 decodes the exact same bytes independently using `oracle-x64.ts` (`oracle.name = "builtin-x64"`).

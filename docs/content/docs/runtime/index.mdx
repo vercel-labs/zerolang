@@ -13,7 +13,7 @@ related:
 compiled alongside `zero` (`dist/guest-exec`). `zero` resolves `guest-exec` strictly from its own executable directory
 and fails closed if the helper is missing.
 
-## 1. Defense-in-depth isolation layers
+## Defense-in-depth isolation layers
 
 Every candidate runs as hostile machine code behind five kernel boundaries enforced from outside
 the guest, with the processor's debug registers owned by the parent for breakpoints and watchpoints.
@@ -60,7 +60,7 @@ the guest, with the processor's debug registers owned by the parent for breakpoi
 | Supervision | `ptrace` attached before entry plus external wall-clock watchdog | Outcome, `rax`, registers, and faults come exclusively from host-observed stops. Guest cannot forge a verdict by writing shared memory or file descriptors |
 | Debug registers | `DR0`–`DR3` managed via `PTRACE_POKEUSER` and cleared before entry | `PTRACE_POKETEXT` does not appear in `guest-exec.c`. Guest code bytes are never patched |
 
-## 2. Testing boundary versus standalone execution
+## Testing boundary versus standalone execution
 
 `guest-exec` is an evaluation and testing boundary, not a runtime that zerolang programs link
 against. A zerolang executable invoked directly on a desktop or server runs with the caller's normal

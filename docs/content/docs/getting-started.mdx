@@ -25,7 +25,7 @@ editing, receipt authentication, rollback, and catalog validation.
   <Kv label="Exit 2">Usage error (missing flag, unreadable file, or unknown command), written to <code>stderr</code>.</Kv>
 </SpecCard>
 
-## 1. Build or check `zero`
+## Build or check `zero`
 
 If you installed a release binary, check `zero --version --json`. From a source checkout:
 
@@ -41,7 +41,7 @@ pnpm run build
 {"name":"zero","version":"0.11.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
-## 2. Verify a leaf and inspect a refusal
+## Verify a leaf and inspect a refusal
 
 Save the 25-byte leaf as `leaf_sum.hex`. Each line starts with its hex byte offset, followed by the
 instruction bytes and an optional read-only comment after `;`.
@@ -97,7 +97,7 @@ Change `72 f1` (`jb 0009`) to `eb f1` (`jmp 0009`) to remove the loop exit condi
 reports `"offset": 16` (`48 ff c2`), and populates `"source"` with the file path, line `7`, and
 author comment `"inc rdx"`.
 
-## 3. Run the leaf in the isolated guest
+## Run the leaf in the isolated guest
 
 `run-leaf` verifies the bytes first and executes them inside `guest-exec`. Input `616263` is `abc`
 (`97 + 98 + 99 = 294`).
@@ -122,7 +122,7 @@ author comment `"inc rdx"`.
 }
 ```
 
-## 4. Trace every instruction
+## Trace every instruction
 
 `trace-leaf` records the registers before each executed instruction. For `ab` (`6162`), the leaf
 takes 15 steps and returns `0xc3` (`195`):
@@ -138,7 +138,7 @@ report the first divergent step in `diff`. Both `run-leaf` and `trace-leaf` also
 `--break-offset` and `--watch-addr` (up to four hardware debug-register slots, reported in
 `hwHits`).
 
-## 5. Create a project
+## Create a project
 
 ```sh
 ./dist/zero create sum-bytes \
@@ -161,7 +161,7 @@ to capacity), verifies the leaf, and seals the first revision under `revisions/`
 evaluator's external HMAC key (`~/.zerolang/key` or `ZEROLANG_KEY_FILE`). Optional `--intent-file`
 and `--tests-file` flags supply custom specifications before the first receipt is sealed.
 
-## 6. Inspect a range with `observe`
+## Inspect a range with `observe`
 
 ```sh
 ./dist/zero observe --project sum-bytes --range leaf_sum
@@ -183,7 +183,7 @@ and `--tests-file` flags supply custom specifications before the first receipt i
 }
 ```
 
-## 7. Replace bytes in place with `edit`
+## Replace bytes in place with `edit`
 
 `edit` replaces equal-length bytes inside `used_length` after checking `--expected`, verifying every
 range and its `0xCC` slack, and running any public cases bound in `tests/public.json`. The edit
@@ -212,7 +212,7 @@ loop indices instead of input bytes:
 If `--expected` does not match, the edit exceeds `used_length`, a range fails verification, or `app`
 is a symbolic link, `edit` exits `1` and leaves the project unchanged.
 
-## 8. Run `test` against public cases
+## Run `test` against public cases
 
 Run `zero test` on `sum-bytes`:
 
@@ -250,9 +250,10 @@ When a sealed project includes cases, `zero test` runs each case in `guest-exec`
 and `exit` against the leaf return value, and verifies that `project.json` matches the authenticated
 receipt's range list.
 
-## 9. Verify receipts and roll back
+## Verify receipts and roll back
 
-Check the active receipt, list accepted revisions, and roll back to the Step 5 revision
+Check the active receipt, list accepted revisions, and roll back to the revision published in
+[create a project](#create-a-project)
 (`sha256:b06e90eee408718f5ffb31b1cb7c4eefd21357157c1a6f7f5f95b9580b47a81a`):
 
 ```sh
@@ -275,7 +276,7 @@ Check the active receipt, list accepted revisions, and roll back to the Step 5 r
 `rollback` restores `app` via atomic rename only for a revision on the project's authenticated
 history chain, and refuses any project directory or working image reached through a symbolic link.
 
-## 10. Validate a catalog bundle
+## Validate a catalog bundle
 
 Validate any of the 33 routine bundles shipped under `catalog/`:
 
@@ -298,7 +299,7 @@ Validate any of the 33 routine bundles shipped under `catalog/`:
 }
 ```
 
-## 11. Measured artifacts and limits
+## Measured artifacts and limits
 
 | Artifact | Bytes | Count | Unit | Command |
 | --- | ---: | ---: | --- | --- |

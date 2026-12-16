@@ -11,7 +11,7 @@ related:
 Both `run-leaf` and `trace-leaf` run `verifyLeaf` before starting a guest process. A candidate the
 verifier rejects exits `1` with `{"ok":false,"error":"unverified",...}` and never executes.
 
-## 1. Leaf guest memory layout
+## Leaf guest memory layout
 
 `guest-exec` maps five fixed regions for every leaf run and reports them verbatim in `regions`:
 
@@ -27,7 +27,7 @@ Right-aligning the input buffer against `input-guard` ensures that reading even 
 `buf[len - 1]` (even for `len == 0` or `len == 3`) hits `0x20002000` and triggers an immediate
 `SIGSEGV` classified as `input-oob-past-end`.
 
-## 2. Instruction tracing and `--predict` diffing
+## Instruction tracing and `--predict` diffing
 
 `zero trace-leaf` single-steps the guest under `ptrace` up to `--max-steps` (default `4096`) and
 records ten registers before each instruction executes: `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8`,
@@ -56,7 +56,7 @@ divergence in `diff` with one of four reasons:
 | `missing` | The guest finished before the predicted step count |
 | `extra` | The guest executed additional instructions after the prediction ended |
 
-## 3. Hardware breakpoints and watchpoints
+## Hardware breakpoints and watchpoints
 
 `--break-offset <off>` stops the leaf before the instruction at that code offset.
 `--watch-addr <addr:len:rw>` stops it after the instruction that reads or writes that address. Both
@@ -95,7 +95,7 @@ A fifth slot, an offset outside the leaf's bytes, or a watch address a window wo
 refused with status `2` before any guest instruction runs, as `too-many-debug-slots`,
 `break-offset-outside-code`, or `watch-address-unaligned`.
 
-## 4. Lab escape flags
+## Lab escape flags
 
 - `--unverified` runs bytes rejected by `verifyLeaf` for crash-triage or negative testing. The
   report explicitly sets `"verified": false`.
