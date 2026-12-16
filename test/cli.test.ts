@@ -67,6 +67,8 @@ test("--help --json lists the commands as JSON", () => {
     "run-elf",
     "profile",
     "lint-offsets",
+    "fmt",
+    "lint",
     "catalog",
     "create",
     "observe",

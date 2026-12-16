@@ -15,7 +15,7 @@ fields depend on the command and on how far the command got:
 | Command and failure | Exit | Stream | Shape |
 | --- | --- | --- | --- |
 | `create`, `observe`, `edit`, `test`, `revisions`, `receipt`, `rollback` refuse an operation | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>}` |
-| `lint-offsets` finds a problem | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,...}`, with every problem in `problems` |
+| `lint-offsets`, `lint`, or `fmt --check` finds a problem | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,...}`, with every problem in `problems` |
 | `verify-leaf` refuses the bytes | <Num>1</Num> | `stdout` | the full report, with `code`, `message`, `offset`, and `bytesHex` |
 | `catalog validate` refuses a bundle or contract | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,"errors":[...]}` |
 | `profile` refuses a recording | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,"line":<n>,"text":<line>}` |
@@ -27,8 +27,8 @@ fields depend on the command and on how far the command got:
 An unknown command also exits <Num>2</Num> and writes to `stderr`:
 `{"ok":false,"error":"unknown-command","command":<name>}`.
 
-`verify-leaf` and `catalog validate` spell a usage error with `error`, and `lint-offsets`, `profile`,
-and the project commands spell it with `code`. Both forms keep the text in `message`. A host
+`verify-leaf` and `catalog validate` spell a usage error with `error`, and `lint-offsets`, `fmt`,
+`lint`, `profile`, and the project commands spell it with `code`. Both forms keep the text in `message`. A host
 command's request error uses `error`, `detail`, and the command's usage text, and never `code`.
 
 An unknown or ambiguous condition is refused, never accepted. The codes are grouped here by the
@@ -148,13 +148,28 @@ part of the binary that produces them.
 | `label-unknown` | <Num>1</Num> | A branch comment names a label no line in the file declares |
 | `label-duplicate` | <Num>1</Num> | Two lines declare the same label |
 
+## Comments, encodings, and the formatter
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `comment-disagreement` | <Num>1</Num> | `zero lint` reads a comment that names an instruction, and the comment names another mnemonic or another register than the instruction the bytes start |
+| `high-byte-trap` | <Num>1</Num> | `zero lint` reads a comment that names `ah`, `ch`, `dh`, or `bh` where the instruction names `spl`, `bpl`, `sil`, or `dil`, or the other way round |
+| `not-formatted` | <Num>1</Num> | `zero fmt --check` would rewrite the source |
+| `format-byte-change` | <Num>1</Num> | The canonical text `zero fmt` built would not hold the input's bytes, so nothing was written |
+| `format-not-idempotent` | <Num>1</Num> | A second `zero fmt` pass would change the canonical text again, so nothing was written |
+
+`zero fmt` and `zero lint` also report the hex input codes and the decoder codes above when the
+source they read carries bad hex or a byte the decoder refuses.
+
 ## Usage
 
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `usage` | <Num>2</Num> | A flag is missing, conflicts with another, or holds a value the command cannot use |
-| `unknown-command` | <Num>2</Num> | The first argument is not one of the 16 commands or their aliases |
+| `unknown-command` | <Num>2</Num> | The first argument is not one of the 18 commands or their aliases |
 
-Four codes report success rather than failure: `verified` for a leaf, a project check, a case run,
-or a receipt, `valid` for a catalog bundle or contract, `profiled` for a profile report, and
-`offsets-match` for a hex file whose rulers and branch comments agree with its bytes.
+Seven codes report success rather than failure: `verified` for a leaf, a project check, a case run,
+or a receipt, `valid` for a catalog bundle or contract, `profiled` for a profile report,
+`offsets-match` for a hex file whose rulers and branch comments agree with its bytes, `lint-clean`
+for a hex file `zero lint` found no problem in, `format-ok` for a hex file already in canonical
+form, and `formatted` for a hex file `zero fmt` rewrote.
