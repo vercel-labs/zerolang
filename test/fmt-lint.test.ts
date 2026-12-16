@@ -311,6 +311,31 @@ test("lint reads sal and shl as one instruction, because they are one opcode", (
   assert.deepEqual(codesOf(linted("0000: d1 e0 ; shr eax, 1\n0002: c3 ; ret\n")), ["comment-disagreement"]);
 });
 
+test("lint reads a lock prefix before the instruction it modifies", () => {
+  for (const line of [
+    "0000: f0 01 08 ; lock add [rax], ecx\n",
+    "0000: f0 48 01 08 ; lock add qword [rax], rcx\n",
+    "0000: f0 ff 00 ; lock inc dword [rax]\n",
+    "0000: f0 0f c1 08 ; lock xadd [rax], ecx\n",
+  ]) {
+    assert.deepEqual(linted(line).problems, [], line.trim() + " names the instruction the bytes hold");
+  }
+
+  // The word after the prefix is the instruction compared, and the operands after it.
+  const other = linted("0000: f0 01 08 ; lock sub [rax], ecx\n");
+  assert.deepEqual(codesOf(other), ["comment-disagreement"]);
+  assert.equal(other.problems[0]?.message, "line 1: the comment reads sub, but the bytes at 0000 decode to add");
+  assert.deepEqual(codesOf(linted("0000: f0 01 08 ; lock add [rax], edx\n")), ["comment-disagreement"]);
+
+  // A prefix the bytes do not carry is the claimed name, so it is a disagreement.
+  const unlocked = linted("0000: 01 08 ; lock add [rax], ecx\n");
+  assert.deepEqual(codesOf(unlocked), ["comment-disagreement"]);
+  assert.equal(unlocked.problems[0]?.message, "line 1: the comment reads lock, but the bytes at 0000 decode to add");
+
+  // A comment that names only the prefix claims no instruction.
+  assert.deepEqual(linted("0000: f0 01 08 ; lock\n").problems, []);
+});
+
 test("lint leaves a prose note that names a high byte register alone", () => {
   // The note names the register but claims no instruction, so there is nothing to compare.
   assert.deepEqual(linted("0000: 40 b4 01 ; keep ah clear\n").problems, []);

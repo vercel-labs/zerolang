@@ -469,8 +469,10 @@ register the bytes do not use, and two advisories.
 
 A comment whose first word is not in the mnemonic vocabulary is prose and is not compared, so
 `; loop head` and `; restore the counter` are never reported. A comment that names one instruction
-only by its mnemonic, such as `; ret`, is not compared either. A `; data:` line is never read for a
-comment.
+only by its mnemonic, such as `; ret`, is not compared either. A comment that starts with `lock` is
+compared by the operation after it, as `; lock add [rax], ecx` is against bytes that carry the
+prefix, and a `lock` the bytes do not carry is the claimed name. A `; data:` line is never read for
+a comment.
 
 ### `lint` flags
 

@@ -17,7 +17,9 @@
  *
  *   The claim is then compared in both halves. The mnemonic is compared with the short and
  *   long condition spellings folded together and a sized form such as `movabs` read as
- *   `mov`. Every register the comment names must be a register the instruction names, as
+ *   `mov`. A `lock` written before the mnemonic is the prefix the bytes carry, so the word
+ *   after it is the operation compared, and a `lock` the bytes do not carry is the claimed
+ *   name. Every register the comment names must be a register the instruction names, as
  *   whole registers, so `al` and `rax` are one register here. A comment that names fewer
  *   registers than the instruction, because it leaves an implicit operand out, is not
  *   reported.
@@ -358,6 +360,15 @@ export function sameMnemonic(word: string, insn: DecodedInsn): boolean {
   return false;
 }
 
+/**
+ * Whether a word names a prefix the decoded instruction carries. The decoder records a lock
+ * prefix as a fact on the instruction and keeps the operation's name plain, so a comment
+ * that writes `lock` before an operation names the same instruction the bytes hold.
+ */
+function statesPrefix(word: string, insn: DecodedInsn): boolean {
+  return word === "lock" && insn.lockPrefix === true;
+}
+
 /** Whether a word is an instruction name, as `MNEMONICS` lists them, condition included. */
 export function isMnemonic(word: string): boolean {
   if (MNEMONICS.indexOf(word) >= 0) {
@@ -475,6 +486,12 @@ export function lintSource(map: ByteSourceMap, base: number | null = null): Lint
       }
       const words = wordsOf(record.comment);
       const first = words.length > 0 ? (words[0] as string) : "";
+      // `lock` is a prefix the bytes carry, not a second instruction, so the word after it
+      // names the operation and the operands start after that word. A prefix the bytes do
+      // not carry stays the claimed name, and the comment reads as disagreeing with them.
+      const prefixed = first !== "" && statesPrefix(first, insn);
+      const named = prefixed ? (words.length > 1 ? (words[1] as string) : "") : first;
+      const operands = words.slice(prefixed ? 2 : 1);
       const place = {
         line: record.line,
         offset: origin + record.startByte,
@@ -487,7 +504,7 @@ export function lintSource(map: ByteSourceMap, base: number | null = null): Lint
       const target = insn.branchTarget === null ? null : span.startByte + insn.branchTarget;
       // Only a comment that claims an instruction is compared with one. Prose that happens
       // to name a register describes nothing the bytes can disagree with.
-      const claim = first !== "" && isMnemonic(first) && looksLikeOperands(words, record.comment);
+      const claim = named !== "" && isMnemonic(named) && looksLikeOperands(words, record.comment);
 
       // The high byte pair is the more precise finding, so the register half of the
       // comment check stands aside for it and the mnemonic half still applies.
@@ -507,14 +524,14 @@ export function lintSource(map: ByteSourceMap, base: number | null = null): Lint
       }
 
       if (claim) {
-        const stated = registersOf(words.slice(1));
+        const stated = registersOf(operands);
         const actual = registersOfInsn(insn);
-        if (sameMnemonic(first, insn) === false) {
+        if (sameMnemonic(named, insn) === false) {
           problems.push({
             severity: "problem",
             code: "comment-disagreement",
             message:
-              "line " + String(record.line) + ": the comment reads " + first + ", but the bytes at " +
+              "line " + String(record.line) + ": the comment reads " + named + ", but the bytes at " +
               at(origin + absolute) + " decode to " + insn.opName,
             ...place,
           });
