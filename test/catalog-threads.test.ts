@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -67,8 +67,8 @@ const THREAD_ROUTINES: readonly BundleSpec[] = [
   {
     id: "sys/futex_wake",
     dir: "catalog/sys/futex_wake@0.0.0",
-    codeBytes: 21,
-    instructions: 7,
+    codeBytes: 28,
+    instructions: 11,
     publicCases: 5,
     stackBytes: 0,
     sideEffect: "syscall:futex",
@@ -220,6 +220,66 @@ test("every register a bundle writes is declared a clobber, and the frame is rel
 
   const spawnAbi = contractOf(THREAD_ROUTINES[2] as BundleSpec)["abi"] as { stack_bytes: number };
   assert.equal(spawnAbi.stack_bytes, 32, "spawn_worker contract must declare its 32-byte frame");
+});
+
+test("every audited syscall bundle admits the kernel's negative error range", () => {
+  const sysDir = join(ROOT, "catalog", "sys");
+  const dirs = readdirSync(sysDir).filter((entry) => entry.endsWith("@0.0.0"));
+  assert.ok(dirs.length >= 16, "audited syscall bundles found: " + String(dirs.length));
+  for (const entry of dirs) {
+    const contract = JSON.parse(readFileSync(join(sysDir, entry, "contract.json"), "utf8")) as {
+      abi: { returns: { reg: string; kind: string; min?: number }[] };
+    };
+    for (const ret of contract.abi.returns) {
+      if (ret.kind !== "int") continue;
+      assert.equal(
+        ret.min,
+        -4095,
+        `${entry} returns ${ret.reg} and must admit the kernel's -4095..-1 error range`,
+      );
+    }
+  }
+});
+
+test("a zero-count futex wake returns 0 without entering the kernel", () => {
+  const spec = THREAD_ROUTINES[1] as BundleSpec;
+  const insns = decodeBundle(spec);
+  const syscallAt = insns.findIndex((insn) => insn.opClass === "syscall");
+  assert.ok(syscallAt >= 0, `${spec.id} must issue futex`);
+
+  // The count is tested before the syscall, and the zero case branches past it.
+  const guard = insns[0];
+  assert.equal(guard?.opName, "test", `${spec.id} must test the count first`);
+  assert.ok(guard?.readsRegs.includes("rsi"), `${spec.id} must test the count register rsi`);
+  const branch = insns[1];
+  assert.equal(branch?.opClass, "jcc", `${spec.id} must branch on the tested count`);
+  assert.equal(branch?.condition, "e", `${spec.id} must branch when the count is zero`);
+
+  const target = branch?.branchTarget ?? -1;
+  const byOffset = new Map(insns.map((insn) => [insn.offset, insn]));
+  const zeroPath = byOffset.get(target);
+  assert.ok(zeroPath !== undefined, `${spec.id} must branch to a decoded instruction`);
+  assert.equal(zeroPath?.opName, "xor", `${spec.id} zero path must clear the result`);
+  assert.deepEqual(zeroPath?.writesRegs, ["rax"], `${spec.id} zero path must clear rax only`);
+  const after = byOffset.get((zeroPath?.offset ?? 0) + (zeroPath?.length ?? 0));
+  assert.equal(after?.opName, "ret", `${spec.id} zero path must return at once`);
+
+  // Nothing on the zero path issues the syscall, so a count of zero never reaches the kernel.
+  for (const insn of insns) {
+    if (insn.offset < target) continue;
+    assert.notEqual(insn.opClass, "syscall", `${spec.id} zero path must not issue a syscall`);
+  }
+
+  // The kernel's value passes through untouched on the syscall path.
+  const syscall = insns[syscallAt];
+  const next = insns[syscallAt + 1];
+  assert.equal(next?.opName, "ret", `${spec.id} must return the kernel result unchanged`);
+  for (let i = syscallAt + 1; i < insns.length; i++) {
+    const insn = insns[i];
+    if (insn?.opName === "ret") break;
+    assert.equal(insn?.writesRegs.includes("rax"), false, `${spec.id} must not overwrite the kernel result`);
+  }
+  assert.ok(syscall?.writesRegs.includes("rax"), `${spec.id} syscall must write the result in rax`);
 });
 
 test("SIDE_EFFECT_CLASSES names the futex and clone capabilities", () => {

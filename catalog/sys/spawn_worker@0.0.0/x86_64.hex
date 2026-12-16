@@ -1,60 +1,60 @@
-0000: 48 83 ec 20          ; sub rsp, 32
-0004: 48 89 3c 24          ; mov [rsp], rdi
-0008: 48 89 74 24 08       ; mov [rsp+8], rsi
-000d: 48 8d 82 ff 0f 00 00 ; lea rax, [rdx+4095]
-0014: 48 25 00 f0 ff ff    ; and rax, -4096
-001a: 48 89 44 24 10       ; mov [rsp+16], rax
-001f: 48 05 00 20 00 00    ; add rax, 8192
-0025: 31 ff                ; xor edi, edi
-0027: 48 89 c6             ; mov rsi, rax
-002a: 31 d2                ; xor edx, edx
-002c: 41 ba 22 40 00 00    ; mov r10d, 16418
-0032: 49 c7 c0 ff ff ff ff ; mov r8, -1
-0039: 45 31 c9             ; xor r9d, r9d
-003c: b8 09 00 00 00       ; mov eax, 9
-0041: 0f 05                ; syscall
-0043: 48 85 c0             ; test rax, rax
-0046: 0f 88 74 00 00 00    ; js 00c0
-004c: 48 89 44 24 18       ; mov [rsp+24], rax
-0051: 48 8d b8 00 10 00 00 ; lea rdi, [rax+4096]
-0058: 48 8b 74 24 10       ; mov rsi, [rsp+16]
-005d: ba 03 00 00 00       ; mov edx, 3
-0062: 41 ba 32 40 00 00    ; mov r10d, 16434
-0068: 49 c7 c0 ff ff ff ff ; mov r8, -1
-006f: 45 31 c9             ; xor r9d, r9d
-0072: b8 09 00 00 00       ; mov eax, 9
-0077: 0f 05                ; syscall
-0079: 48 85 c0             ; test rax, rax
-007c: 0f 88 52 00 00 00    ; js 00d4
-0082: 48 89 c1             ; mov rcx, rax
-0085: 48 03 4c 24 10       ; add rcx, [rsp+16]
-008a: 48 83 e9 20          ; sub rcx, 32
-008e: 48 8b 14 24          ; mov rdx, [rsp]
-0092: 48 89 11             ; mov [rcx], rdx
-0095: 48 8b 54 24 08       ; mov rdx, [rsp+8]
-009a: 48 89 51 08          ; mov [rcx+8], rdx
-009e: 31 d2                ; xor edx, edx
-00a0: 48 89 51 10          ; mov [rcx+16], rdx
-00a4: 48 89 ce             ; mov rsi, rcx
-00a7: bf 00 0f 05 00       ; mov edi, 330496
-00ac: 31 d2                ; xor edx, edx
-00ae: 45 31 d2             ; xor r10d, r10d
-00b1: 45 31 c0             ; xor r8d, r8d
-00b4: b8 38 00 00 00       ; mov eax, 56
-00b9: 0f 05                ; syscall
-00bb: 48 85 c0             ; test rax, rax
-00be: 74 05                ; je 00c5
-00c0: 48 83 c4 20          ; add rsp, 32
-00c4: c3                   ; ret
-00c5: 48 8b 7c 24 08       ; mov rdi, [rsp+8]
+0000: 48 83 ec 20                ; sub rsp, 32
+0004: 48 89 3c 24                ; mov [rsp], rdi
+0008: 48 89 74 24 08             ; mov [rsp+8], rsi
+000d: 48 8d 82 ff 0f 00 00       ; lea rax, [rdx+4095]
+0014: 48 25 00 f0 ff ff          ; and rax, -4096
+001a: 48 89 44 24 10             ; mov [rsp+16], rax
+001f: 48 05 00 20 00 00          ; add rax, 8192
+0025: 31 ff                      ; xor edi, edi
+0027: 48 89 c6                   ; mov rsi, rax
+002a: 31 d2                      ; xor edx, edx
+002c: 41 ba 22 40 00 00          ; mov r10d, 16418
+0032: 49 c7 c0 ff ff ff ff       ; mov r8, -1
+0039: 45 31 c9                   ; xor r9d, r9d
+003c: b8 09 00 00 00             ; mov eax, 9
+0041: 0f 05                      ; syscall
+0043: 48 85 c0                   ; test rax, rax
+0046: 0f 88 74 00 00 00          ; js 00c0
+004c: 48 89 44 24 18             ; mov [rsp+24], rax
+0051: 48 8d b8 00 10 00 00       ; lea rdi, [rax+4096]
+0058: 48 8b 74 24 10             ; mov rsi, [rsp+16]
+005d: ba 03 00 00 00             ; mov edx, 3
+0062: 41 ba 32 40 00 00          ; mov r10d, 16434
+0068: 49 c7 c0 ff ff ff ff       ; mov r8, -1
+006f: 45 31 c9                   ; xor r9d, r9d
+0072: b8 09 00 00 00             ; mov eax, 9
+0077: 0f 05                      ; syscall
+0079: 48 85 c0                   ; test rax, rax
+007c: 0f 88 52 00 00 00          ; js 00d4
+0082: 48 89 c1                   ; mov rcx, rax
+0085: 48 03 4c 24 10             ; add rcx, [rsp+16]
+008a: 48 83 e9 20                ; sub rcx, 32
+008e: 48 8b 14 24                ; mov rdx, [rsp]
+0092: 48 89 11                   ; mov [rcx], rdx
+0095: 48 8b 54 24 08             ; mov rdx, [rsp+8]
+009a: 48 89 51 08                ; mov [rcx+8], rdx
+009e: 31 d2                      ; xor edx, edx
+00a0: 48 89 51 10                ; mov [rcx+16], rdx
+00a4: 48 89 ce                   ; mov rsi, rcx
+00a7: bf 00 0f 05 00             ; mov edi, 330496
+00ac: 31 d2                      ; xor edx, edx
+00ae: 45 31 d2                   ; xor r10d, r10d
+00b1: 45 31 c0                   ; xor r8d, r8d
+00b4: b8 38 00 00 00             ; mov eax, 56
+00b9: 0f 05                      ; syscall
+00bb: 48 85 c0                   ; test rax, rax
+00be: 74 05                      ; je 00c5
+00c0: 48 83 c4 20                ; add rsp, 32
+00c4: c3                         ; ret
+00c5: 48 8b 7c 24 08             ; mov rdi, [rsp+8]
 00ca: 48 c7 44 24 08 00 00 00 00 ; mov qword [rsp+8], 0
-00d3: c3                   ; ret
-00d4: 48 8b 7c 24 18       ; mov rdi, [rsp+24]
-00d9: 48 8b 74 24 10       ; mov rsi, [rsp+16]
-00de: 48 81 c6 00 20 00 00 ; add rsi, 8192
-00e5: b8 0b 00 00 00       ; mov eax, 11
-00ea: 0f 05                ; syscall
-00ec: 31 c0                ; xor eax, eax
-00ee: 48 83 e8 0c          ; sub rax, 12
-00f2: 48 83 c4 20          ; add rsp, 32
-00f6: c3                   ; ret
+00d3: c3                         ; ret
+00d4: 48 8b 7c 24 18             ; mov rdi, [rsp+24]
+00d9: 48 8b 74 24 10             ; mov rsi, [rsp+16]
+00de: 48 81 c6 00 20 00 00       ; add rsi, 8192
+00e5: b8 0b 00 00 00             ; mov eax, 11
+00ea: 0f 05                      ; syscall
+00ec: 31 c0                      ; xor eax, eax
+00ee: 48 83 e8 0c                ; sub rax, 12
+00f2: 48 83 c4 20                ; add rsp, 32
+00f6: c3                         ; ret

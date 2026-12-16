@@ -5,8 +5,8 @@
   "target": "linux-x86_64",
   "isa_profile": "zerolang-catalog-v1",
   "verification_mode": "audited_syscall_primitive",
-  "code_sha256": "sha256:6d5a4779c129949636c536fda431d247021a2596dc29f67253603e16fe0a4d15",
-  "code_bytes": 21,
+  "code_sha256": "sha256:9801301a241bc54ca0855cca2d5693b7897706960175c2ed6ec31ee8c3ebeb28",
+  "code_bytes": 28,
   "rodata": null,
   "allowed_entry_offsets": [
     0
@@ -47,7 +47,7 @@
         "kind": "int",
         "width": 64,
         "signed": true,
-        "min": 0,
+        "min": -4095,
         "max": 2147483647,
         "max_param": "rsi"
       }

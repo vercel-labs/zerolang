@@ -369,6 +369,8 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "sys/close", code: "opcode-not-allowed" },
   { id: "sys/exit", code: "opcode-not-allowed" },
   { id: "sys/fstat", code: "opcode-not-allowed" },
+  { id: "sys/futex_wait", code: "opcode-not-allowed" },
+  { id: "sys/futex_wake", code: "opcode-not-allowed" },
   { id: "sys/getcwd", code: "opcode-not-allowed" },
   { id: "sys/getdents64", code: "opcode-not-allowed" },
   { id: "sys/mmap", code: "opcode-not-allowed" },
@@ -377,6 +379,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "sys/open", code: "opcode-not-allowed" },
   { id: "sys/openat", code: "opcode-not-allowed" },
   { id: "sys/read", code: "opcode-not-allowed" },
+  { id: "sys/spawn_worker", code: "opcode-not-allowed" },
   { id: "sys/write", code: "opcode-not-allowed" },
   { id: "sys/write_all", code: "opcode-not-allowed" },
 ];
