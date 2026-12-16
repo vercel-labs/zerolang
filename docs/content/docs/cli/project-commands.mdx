@@ -1,0 +1,226 @@
+---
+title: Project commands
+description: Flags, JSON reports, and authentication checks for create, observe, edit, test, revisions, receipt, and rollback
+summary: Manage fixed-slot range projects, in-place verified edits, HMAC receipts, and authenticated rollback.
+related:
+  - /docs/cli
+  - /docs/cli/verifier-and-catalog
+  - /docs/program-format
+  - /docs/reference/failure-codes
+---
+
+The project commands work on one directory. It holds `app`, `project.json`, `intent.md`,
+`tests/public.json`, and `revisions/`.
+
+```text
+project/
+  app                the image, every byte accounted for
+  project.json       the range table
+  intent.md          what the program must do
+  tests/public.json  the public cases
+  revisions/         immutable revisions and one current pointer
+```
+
+A range has a fixed file offset and a fixed capacity inside the 1048576 byte image. A program is
+written into those ranges as bytes, and an edit replaces bytes in place. Every mutating command
+verifies all ranges, including the `0xCC` trap byte in the unused part of a range, runs any public
+cases in the guest, and checks receipts against the evaluator's key.
+
+## 1. `zero create`
+
+Creates the project directory, verifies the first leaf, runs the public cases if there are any, and
+publishes the first revision. Nothing is written when a check fails, so a refused create leaves no
+half-made project.
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `<dir>` | yes | The directory to make |
+| `--range <id:offset:capacity>` | yes, repeatable | One named range. `offset + capacity` must stay inside the image cap |
+| `--leaf "<hex>"` | yes | The bytes for the first range. Other ranges start empty and filled with `0xCC` |
+| `--intent-file <path>` | no | Copied into `intent.md`. Without it, a template is written |
+| `--tests-file <path>` | no | Copied into `tests/public.json` and run before publication. Without it, `{"cases": []}` |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+```sh
+$ zero create sum-bytes --range leaf_sum:4096:64 --leaf "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"
+```
+
+```json
+{
+  "ok": true,
+  "project": "sum-bytes",
+  "revision": "sha256:b06e90eee408718f5ffb31b1cb7c4eefd21357157c1a6f7f5f95b9580b47a81a",
+  "ranges": 1,
+  "bytes": 4160
+}
+```
+
+`bytes` is the image length, which runs to the end of the last range, not to the end of the leaf.
+A directory that already holds a `project.json` is refused as `exists`. A leaf larger than its
+range is refused as `capacity-overflow`, and a leaf the verifier rejects is printed with the
+verifier's own report.
+
+## 2. `zero observe`
+
+Read-only. It prints the current revision, one range, and the receipt digest that covers it.
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--project <dir>` | yes | The project directory |
+| `--range <id>` | no | The range to read. Without it, the first range in the receipt |
+
+```sh
+$ zero observe --project sum-bytes --range leaf_sum
+```
+
+```json
+{
+  "ok": true,
+  "revision": "sha256:b06e90eee408718f5ffb31b1cb7c4eefd21357157c1a6f7f5f95b9580b47a81a",
+  "range_id": "leaf_sum",
+  "file_offset": 4096,
+  "image_relative_va": 4096,
+  "capacity": 64,
+  "used_length": 25,
+  "bytes_hex": "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3",
+  "allowed_edges": [],
+  "digest": "sha256:f10bcb728200d0de0143eaf05f8a8f2b78542049d78784bcbb949ef61a292ee7",
+  "receipt_digest": "sha256:03af410dbea41188fc4733df048eef628d301249b4b8c12e25d283886584b842"
+}
+```
+
+`digest` covers the used bytes of the range. `receipt_digest` covers the sealed receipt of the
+current revision, which includes the intent, the tests, and the range table. A project with no
+published revision reports `ranges` 0, and an unknown range name is refused as `range-unknown`.
+
+## 3. `zero edit`
+
+Replaces bytes inside the used length of one range and publishes a new revision.
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--project <dir>` | yes | The project directory |
+| `--range <id>` | yes | The range to change |
+| `--offset <n>` | yes | The byte offset inside the range |
+| `--expected "<hex>"` | yes | The bytes the range must hold at that offset |
+| `--new "<hex>"` | yes | The replacement bytes, the same length as `--expected` |
+
+```sh
+$ zero edit --project ret2 --range leaf --offset 1 --expected 01 --new 02
+```
+
+```json
+{
+  "ok": true,
+  "revision": "sha256:0c5baf9c923ef97bb03b2c1bac3251eef3ca43199fac729120ac4f2b5adfd6fd",
+  "range": "leaf",
+  "offset": 1,
+  "length": 1
+}
+```
+
+Before it publishes, an edit checks, in this order:
+
+- no `receipt.json` in the project root, which would be a receipt the author wrote
+- the evaluator's key exists
+- the project and the range exist
+- `app` still equals the current revision, otherwise `stale-base`
+- the current receipt authenticates, and the project's ranges match it
+- the bytes at the offset match `--expected`, otherwise `expected-mismatch`
+- every byte outside the span is unchanged, otherwise `outside-span-changed`
+- the new bytes are the same length, otherwise `capacity-overflow`
+- every range still verifies as a leaf
+- every public case passes
+
+A refused edit publishes nothing. The image is replaced in one rename, and a symbolic link at
+`app` is refused as `app-symlink`.
+
+## 4. `zero test`
+
+Checks the project against its authenticated revision, verifies every range, and runs the public
+cases.
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--project <dir>` | yes | The project directory |
+| `--range <id>` | no | The range whose leaf runs against the cases. Without it, the first range |
+
+```sh
+$ zero test --project sum-bytes
+```
+
+```json
+{
+  "ok": true,
+  "code": "verified",
+  "ranges": 1,
+  "recorded_cases": 0,
+  "executed": false,
+  "cases": [],
+  "message": "every range verifies; the project has no public cases to run"
+}
+```
+
+`recorded_cases` is the number of cases the receipt recorded. `executed` says whether cases ran in
+this call. Each entry in `cases` is `{ name, ok, detail }`. A project file edited by hand to list
+different ranges than the receipt is refused as `receipt-untrusted`. A failing case exits 1 with
+`code` `case-failed`, a case the host could not run exits 1 with `host-unavailable`, and a case that
+breaks the case schema exits 1 with `case-invalid`.
+
+## 5. `zero revisions`, `zero receipt`, and `zero rollback`
+
+| Command | Flags | What it does |
+| --- | --- | --- |
+| `zero revisions` | `--project <dir>` | Lists the stored revisions and the current one |
+| `zero receipt` | `--project <dir>` | Re-derives the receipt, checks the seal, and checks the `0xCC` slack of every range |
+| `zero rollback` | `--project <dir> --to <digest>` | Points the project at an earlier revision on the authenticated chain |
+
+```sh
+$ zero revisions --project ret2
+```
+
+```json
+{
+  "ok": true,
+  "project": "ret2",
+  "current": "sha256:0c5baf9c923ef97bb03b2c1bac3251eef3ca43199fac729120ac4f2b5adfd6fd",
+  "revisions": [
+    "sha256:0c5baf9c923ef97bb03b2c1bac3251eef3ca43199fac729120ac4f2b5adfd6fd",
+    "sha256:3aecaad21ee2598e22821dd33df1814617ef7e4508d462ea7f8d3ea522e2c629"
+  ]
+}
+```
+
+```sh
+$ zero rollback --project ret2 --to sha256:3aecaad21ee2598e22821dd33df1814617ef7e4508d462ea7f8d3ea522e2c629
+```
+
+```json
+{
+  "ok": true,
+  "revision": "sha256:3aecaad21ee2598e22821dd33df1814617ef7e4508d462ea7f8d3ea522e2c629",
+  "replaced": "sha256:0c5baf9c923ef97bb03b2c1bac3251eef3ca43199fac729120ac4f2b5adfd6fd"
+}
+```
+
+A successful `zero receipt` reports `code` `verified`, the current `revision`, the `receipt_digest`,
+the number of `ranges`, and the number of `cases` the receipt recorded. A receipt that does not
+check is refused with `receipt-untrusted`, or with `envelope-mismatch` and a list of `problems`.
+
+A rollback authenticates the target revision before it moves the pointer, so it never lands on a
+receipt this evaluator did not sign. A revision outside the current history is refused, and the
+pointer does not move.
+
+## 6. The receipt key
+
+Receipts are sealed with a key that lives outside the project, at `~/.zerolang/key`, or at the path
+in `ZEROLANG_KEY_FILE`. `zero create` makes it on first use with owner-only permissions. A key file
+inside a project is ignored.
+
+A receipt the evaluator did not seal fails with `envelope-mismatch`. A `receipt.json` in the
+project root is refused by `edit` and `receipt` as `receipt-untrusted`. When there is no key yet,
+a command that needs one fails with `key-missing`, and a key that cannot be written fails with
+`key-unavailable`.
+
+Project commands pin no envelope, so the receipt records `envelope_digest` as `none:unpinned`, and
+they pass no call table to the verifier, so a range cannot call another range.

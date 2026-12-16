@@ -1,0 +1,160 @@
+---
+title: Failure and refusal codes
+description: Every refusal and error code zero prints, the condition that produces it, and its exit status
+summary: Every structured refusal and error code from the verifier, the call checker, the catalog validator, the guest runner, the profiler, and the project store.
+related:
+  - /docs/cli
+  - /docs/program-format
+  - /docs/cli/verifier-and-catalog
+  - /docs/cli/host-execution
+---
+
+A refused artifact or a failed run exits non-zero and prints one JSON object. The stream and the
+fields depend on the command and on how far the command got:
+
+| Command and failure | Exit | Stream | Shape |
+| --- | --- | --- | --- |
+| `create`, `observe`, `edit`, `test`, `revisions`, `receipt`, `rollback` refuse an operation | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>}` |
+| `lint-offsets` finds a problem | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,...}`, with every problem in `problems` |
+| `verify-leaf` refuses the bytes | <Num>1</Num> | `stdout` | the full report, with `code`, `message`, `offset`, and `bytesHex` |
+| `catalog validate` refuses a bundle or contract | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,"errors":[...]}` |
+| `profile` refuses a recording | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,"line":<n>,"text":<line>}` |
+| `run-leaf` or `trace-leaf` refuse the bytes before a guest starts | <Num>1</Num> | `stdout` | `{"ok":false,"error":"unverified","code":<code>,"message":<text>}` |
+| `run-leaf`, `trace-leaf` or `run-elf` report a fault | <Num>1</Num> | `stdout` | the run report, with `ok` false, `outcome`, and `fault` when the guest faulted |
+| a host command cannot carry out the request: an unreadable path, an unknown syscall, no namespaces, or an image the loader refuses | <Num>1</Num> or <Num>2</Num> | `stderr` | `{"ok":false,"error":<code>,"detail":<text>,"usage":[...]}`, with status 2 for a missing or unusable input and 1 for a refused image |
+| any command is given a flag or value it cannot use | <Num>2</Num> | `stderr` | `{"ok":false,"error":"usage","message":<text>}` or `{"ok":false,"code":"usage","message":<text>}`, depending on the command |
+
+An unknown command also exits <Num>2</Num> and writes to `stderr`:
+`{"ok":false,"error":"unknown-command","command":<name>}`.
+
+`verify-leaf` and `catalog validate` spell a usage error with `error`, and `lint-offsets`, `profile`,
+and the project commands spell it with `code`. Both forms keep the text in `message`. A host
+command's request error uses `error`, `detail`, and the command's usage text, and never `code`.
+
+An unknown or ambiguous condition is refused, never accepted. The codes are grouped here by the
+part of the binary that produces them.
+
+## 1. Hex input
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `empty-input` | <Num>1</Num> | The input holds no bytes |
+| `bad-hex` | <Num>1</Num> | A token is not hex, or a `--leaf` value is not hex bytes |
+| `odd-digit` | <Num>1</Num> | A token has an odd number of hex digits |
+| `bad-offset` | <Num>1</Num> | A line ruler such as `0000:` is not hex |
+
+## 2. Decoding and the allowlist
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `undecodable` | <Num>1</Num> | A byte cannot be decoded, or an instruction is truncated |
+| `opcode-not-allowed` | <Num>1</Num> | A decoded instruction is outside the 20 classes the v1 profile allows. The 13 encodings refused by name report their name and reason |
+
+## 3. Structure, bounds, and loops
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `capacity-overflow` | <Num>1</Num> | A leaf is longer than 128 bytes, a range runs past the image cap, or an edit changes the byte count or runs past the used length |
+| `edge-out-of-range` | <Num>1</Num> | A direct jump or call target is outside the bytes, or a call is not a direct relative call |
+| `edge-into-trap` | <Num>1</Num> | Control flow reaches a `0xCC` trap byte |
+| `entry-into-interior` | <Num>1</Num> | A call targets an offset the callee does not allow as an entry |
+| `unreachable-instruction` | <Num>1</Num> | A decoded instruction cannot be reached from offset 0 |
+| `non-monotone-back-edge` | <Num>1</Num> | A loop cannot be shown to end: its counter has no bounded value, or the analysis does not converge |
+| `stack-imbalance` | <Num>1</Num> | `rsp` or a callee-saved register is not restored on return, a pop has no push, or the stack budget or alignment is broken |
+| `illegal-memory-access` | <Num>1</Num> | A load or store reaches outside the read-only input or the bounded stack frame, or uses RIP-relative or absolute addressing |
+
+## 4. The second decoder
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `decoder-disagreement` | <Num>1</Num> | The two decoders differ on a boundary, a length, an opcode class, or a register. `disagreements` says where |
+| `oracle-failed` | <Num>1</Num> | The second decoder cannot account for bytes the first accepted |
+
+## 5. Direct calls and catalog contracts
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `call-cycle` | <Num>1</Num> | The call graph has direct or mutual recursion |
+| `capability-denied` | <Num>1</Num> | The callee's side effects are not allowed in the caller's profile |
+| `contract-precondition-failed` | <Num>1</Num> | The caller's state at a call site does not satisfy the callee's contract |
+| `aliasing-unproven` | <Num>1</Num> | The caller cannot show that two pointers the contract says are disjoint are disjoint |
+| `contract-violation` | <Num>1</Num> | A call table, or a `contract.json`, fails the closed schema check |
+| `catalog-digest-mismatch` | <Num>1</Num> | A bundle file, a manifest entry, or `bundle_digest` does not match the digest that was recomputed |
+
+## 6. The project store and receipts
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `exists` | <Num>1</Num> | `zero create` names a directory that already holds a `project.json` |
+| `project-missing` | <Num>1</Num> | The directory, or a file a project needs, is not there |
+| `project-invalid` | <Num>1</Num> | `project.json` fails its schema, or a range breaks a limit |
+| `range-unknown` | <Num>1</Num> | The named range is not in the project, or the project has no published revision |
+| `stale-base` | <Num>1</Num> | `app` no longer equals the current revision |
+| `expected-mismatch` | <Num>1</Num> | The bytes at the offset differ from `--expected` |
+| `outside-span-changed` | <Num>1</Num> | Bytes outside the edit span changed, or a byte in the unused part of a range is not `0xCC` |
+| `envelope-mismatch` | <Num>1</Num> | A digest in the receipt does not match what was re-derived |
+| `receipt-untrusted` | <Num>1</Num> | A `receipt.json` sits in the project root, the seal does not check, or the project's ranges differ from the receipt's |
+| `key-missing` | <Num>1</Num> | The evaluator's key does not exist yet |
+| `key-unavailable` | <Num>1</Num> | The key cannot be written or read with owner-only permissions |
+| `app-symlink` | <Num>1</Num> | `app` or the project directory is a symbolic link |
+| `revision-exists` | <Num>1</Num> | A revision directory with that digest is already stored, with a different receipt |
+| `store-unavailable` | <Num>1</Num> | The revision store cannot be opened or written |
+| `suite-invalid` | <Num>1</Num> | `tests/public.json` is not valid JSON or breaks the case schema |
+| `case-invalid` | <Num>1</Num> | One case has a bad `stdin_hex`, `stdout`, `exit`, or limit |
+| `host-unavailable` | <Num>1</Num> | The host cannot build the helper, give the guest its namespaces, or deny it the host file system, so the case never ran |
+| `case-failed` | <Num>1</Num> | A public case returned another value, or the guest did not return |
+| `hidden-vector-mismatch` | <Num>1</Num> | A receipt records a failing case, so the revision cannot be published |
+
+## 7. The guest and the ELF loader
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `unverified` | <Num>1</Num> | `run-leaf` or `trace-leaf` refused the bytes before any guest started. The verifier's own code travels beside it |
+| `elf-magic`, `elf-class`, `elf-machine`, `elf-type` | <Num>1</Num> | The image header is not a static ELF64 file for this machine |
+| `elf-header-short`, `elf-segments`, `elf-segment`, `elf-empty` | <Num>1</Num> | The image is truncated, its program header table is malformed, or it holds no segment |
+| `elf-segment-unaligned`, `elf-segment-overlap` | <Num>1</Num> | A segment maps at an address its header cannot name exactly, or two segments overlap |
+| `elf-entry` | <Num>1</Num> | The entry point is not inside an executable segment |
+| `elf-dynamic-base`, `elf-dynamic`, `elf-interpreter` | <Num>1</Num> | The image would need relocation, holds a dynamic section, or asks for an interpreter |
+| `elf-layout` | <Num>1</Num> | A segment collides with a mapping the guest already holds |
+| `elf-too-large` | <Num>1</Num> | The image is larger than `--max-code` |
+| `unknown-syscall` | <Num>1</Num> | `--allow-syscalls` names a syscall the helper does not know |
+| `fixture-unavailable` | <Num>1</Num> | `--fixture-dir` cannot be exposed inside the guest without weakening its file system |
+| `code-unreadable`, `elf-unreadable`, `stdin-unreadable`, `source-unreadable` | <Num>2</Num> | A path named on the command line cannot be read |
+| `predict-invalid` | <Num>2</Num> | The prediction file is not JSON, or holds no steps list |
+| `input-too-large` | <Num>2</Num> | The input is larger than `--max-input` |
+| `too-many-arguments` | <Num>2</Num> | More `--argv` values than the vector holds |
+| `too-many-debug-slots` | <Num>2</Num> | A run names more than four hardware slots |
+| `watch-address-unaligned` | <Num>2</Num> | A watch address is not a multiple of its length |
+| `break-offset-outside-code` | <Num>2</Num> | A break offset lies past the end of the bytes |
+| `debug-arming` | <Num>2</Num> | The kernel refuses the debug registers, so no instruction ran |
+| `fixture-unreadable` | <Num>2</Num> | The fixture directory cannot be read by the helper |
+| `guest-build`, `guest-spawn`, `guest-exec-missing`, `guest-nonsense` | <Num>2</Num> | The helper cannot be built, started, found beside the binary, or understood |
+| `namespaces-unavailable`, `isolation-unavailable` | <Num>2</Num> | The host cannot give the guest its namespaces or the isolation it requires |
+| `setup` | <Num>2</Num> | The guest could not be set up, and no guest instruction ran |
+
+## 8. Profiling
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `perf-bad-ip` | <Num>1</Num> | A line of the recording is not a sample address. The report names the line and the field |
+| `perf-empty` | <Num>1</Num> | The recording holds no samples |
+
+## 9. Rulers and branch comments
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `ruler-mismatch` | <Num>1</Num> | A line's ruler does not equal the byte offset the line starts at |
+| `branch-target-mismatch` | <Num>1</Num> | A commented branch or call does not reach the offset, displacement, or label its comment names |
+| `label-unknown` | <Num>1</Num> | A branch comment names a label no line in the file declares |
+| `label-duplicate` | <Num>1</Num> | Two lines declare the same label |
+
+## 10. Usage
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `usage` | <Num>2</Num> | A flag is missing, conflicts with another, or holds a value the command cannot use |
+| `unknown-command` | <Num>2</Num> | The first argument is not one of the 16 commands or their aliases |
+
+Four codes report success rather than failure: `verified` for a leaf, a project check, a case run,
+or a receipt, `valid` for a catalog bundle or contract, `profiled` for a profile report, and
+`offsets-match` for a hex file whose rulers and branch comments agree with its bytes.

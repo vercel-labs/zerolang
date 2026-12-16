@@ -1,0 +1,9 @@
+{
+  "title": "CLI reference",
+  "pages": [
+    "index",
+    "verifier-and-catalog",
+    "host-execution",
+    "project-commands"
+  ]
+}

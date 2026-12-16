@@ -1,0 +1,319 @@
+---
+title: Verifier, catalog and offset commands
+description: Flags, JSON report fields, and examples for zero verify-leaf, zero catalog validate and zero lint-offsets
+summary: Static leaf verification, direct call-contract checking, source-line mapping, catalog bundle validation, and ruler and branch-comment checks.
+related:
+  - /docs/cli
+  - /docs/cli/host-execution
+  - /docs/catalog
+  - /docs/reference/failure-codes
+---
+
+All three commands run statically inside the binary. None starts a guest, opens a project store, or
+writes a file.
+
+## 1. `zero verify-leaf`
+
+Verifies one x86-64 leaf against `zerolang-leaf-v1`. The profile allows at most 128 bytes, 20
+instruction classes, a reducible control-flow graph, bounded loops, bounded loads and stores, and
+direct `call rel32` sites that a call table names.
+
+Decoding and the allowlist are separate steps. The decoder reads every form it knows, and the
+frozen v1 profile then decides whether the leaf may contain what was decoded. A byte the decoder
+cannot account for fails as `undecodable`. A decoded instruction outside the profile fails as
+`opcode-not-allowed`, with the reason.
+
+### 1.1 Flags
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--hex "<hex>"` | one of `--hex` or `--file` | The bytes, as spaced hex pairs or as instruction-framed lines. Text after `;` on a line is a comment. |
+| `--file <path>` | one of `--hex` or `--file` | A hex file. The report then also carries a `source` object for the refused offset. |
+| `--calls <path>` | no | A call-target table. Without it, a `call rel32` is refused because its target cannot be resolved. |
+| `--caller-va <int\|0xhex>` | no | The caller's address, as a non-negative decimal or a `0x` value. Overrides `caller_va` in the table. |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+Passing both `--hex` and `--file`, passing neither, an unreadable file, or a bad `--caller-va`
+exits 2 with a JSON usage line on `stderr`. A `--calls` file that is not JSON exits 2. A table that
+is JSON but not a valid call table exits 1 with `"code": "contract-violation"`.
+
+### 1.2 Accepted report
+
+```sh
+$ zero verify-leaf --hex "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"
+```
+
+```json title="Accepted report, with the instruction list cut to its first entry"
+{
+  "ok": true,
+  "code": "verified",
+  "message": "leaf verified",
+  "leaf": {
+    "bytes": 25,
+    "sha256": "sha256:f10bcb728200d0de0143eaf05f8a8f2b78542049d78784bcbb949ef61a292ee7",
+    "hex": "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3",
+    "profile": "zerolang-leaf-v1"
+  },
+  "facts": {
+    "bytes": 25,
+    "instructions": 10,
+    "loops": 1,
+    "stackBytes": 0,
+    "calleeSavedUsed": [],
+    "branches": 2,
+    "calls": 0
+  },
+  "instructions": [
+    { "offset": 0, "length": 2, "bytesHex": "31 c0", "opClass": "alu" }
+  ],
+  "oracle": { "used": true, "name": "builtin-x64", "checked": 10 },
+  "offset": null,
+  "bytesHex": null,
+  "violatedInvariant": null,
+  "disagreements": []
+}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `ok`, `code`, `message` | boolean, string, string | Whether the leaf verified, `verified` or the refusal code, and the message |
+| `leaf` | object | `bytes`, the SHA-256 of the bytes, the bytes as spaced hex, and the profile id |
+| `facts` | object or null | What was proved: `bytes`, `instructions`, `loops`, `stackBytes`, `calleeSavedUsed`, `branches`, `calls` |
+| `instructions` | array | Each decoded instruction: `offset`, `length`, `bytesHex`, `opClass` |
+| `oracle` | object | The second decoder: `used`, `name` (`builtin-x64`), and how many instructions it `checked` |
+| `offset`, `bytesHex` | number or null, string or null | Where the first violation is, and the bytes there |
+| `violatedInvariant` | string or null | The rule that failed, for example `decoding`, `bounded loop`, `memory access`, or `decoder cross-check` |
+| `disagreements` | array | The per-instruction differences when the two decoders disagree |
+| `source` | object or null | Only with `--file`: `file`, `line`, `label`, `rangeId`, `offset`, `authorComment`, `contextLines`, `fromLabelLine` |
+
+### 1.3 Refusals
+
+A refused leaf exits 1. These three were run as shown.
+
+| Leaf | `code` | `violatedInvariant` | `message` |
+| --- | --- | --- | --- |
+| `31 c0 48 ff c0 eb fb` | `non-monotone-back-edge` | `bounded loop` | the counter has no bounded value at its update, so a wrap cannot be ruled out |
+| `0f 05 c3` | `opcode-not-allowed` | `decoding` | syscall: raw system calls are not part of the leaf ABI |
+| `0f b6 04 37 c3` | `illegal-memory-access` | `memory access` | this read can pass the maximum input size |
+
+Thirteen encodings are refused by name, so the message says what was found rather than that an
+opcode was unknown.
+
+| Bytes | Name | Reason |
+| --- | --- | --- |
+| `0f 34` | `sysenter` | raw system calls are not part of the leaf ABI |
+| `cd` | `int` | software interrupts are not allowed |
+| `f4` | `hlt` | halting the CPU is not allowed |
+| `0f 0b` | `ud2` | deliberate traps are not allowed |
+| `0f 31` | `rdtsc` | timing reads are not part of the leaf ABI |
+| `c5` | `vex2` | VEX, EVEX, and SIMD encodings are out of scope for v1 leaves |
+| `c4` | `vex3` | VEX, EVEX, and SIMD encodings are out of scope for v1 leaves |
+| `62` | `evex` | VEX, EVEX, and SIMD encodings are out of scope for v1 leaves |
+| `82` | `group1-byte` | 0x82 is the byte form of group 1, which 64-bit mode does not encode, use 0x80 |
+| `f0` | `lock` | the lock prefix is not allowed |
+| `f2` | `repne` | the repne prefix is not allowed |
+| `f3` | `rep` | the rep prefix is not allowed |
+| `67` | `address-size` | address-size overrides are not allowed |
+
+### 1.4 The second decoder
+
+A leaf is decoded twice, by two decoders written separately and compiled into the same binary.
+`oracle.name` is `builtin-x64`. A disagreement on a boundary, a length, an opcode class, or a
+register refuses the leaf as `decoder-disagreement`, and the `disagreements` array says where. A
+byte the second decoder cannot account for fails as `oracle-failed`. Neither decoder can accept a
+leaf on its own.
+
+### 1.5 Source lines with `--file`
+
+A hex file names its own lines. With `--file`, a refusal maps the offset back to the line, the
+label, and the author comment, and adds the neighbouring lines to the report.
+
+```text non-leaf title="bad.hex"
+0000: 31 c0          ; xor eax, eax
+0002: 48 ff c0       ; loop: inc rax
+0005: eb fb          ; jmp 0002
+```
+
+```sh
+$ zero verify-leaf --file bad.hex
+```
+
+```json title="The same refusal, with the source object (the instruction list is cut)"
+{
+  "ok": false,
+  "code": "non-monotone-back-edge",
+  "message": "the counter has no bounded value at its update, so a wrap cannot be ruled out",
+  "offset": 2,
+  "bytesHex": "48 ff c0",
+  "violatedInvariant": "bounded loop",
+  "source": {
+    "file": "bad.hex",
+    "line": 2,
+    "label": "loop",
+    "rangeId": null,
+    "offset": 2,
+    "authorComment": "inc rax",
+    "contextLines": [
+      { "line": 1, "text": "0000: 31 c0          ; xor eax, eax" },
+      { "line": 2, "text": "0002: 48 ff c0       ; loop: inc rax" },
+      { "line": 3, "text": "0005: eb fb          ; jmp 0002" }
+    ],
+    "fromLabelLine": false
+  }
+}
+```
+
+### 1.6 The call table
+
+A `call rel32` is checked against the table given to `--calls`. The table names the caller and one
+entry per target range: the target's `range_id`, its `entry_va`, an optional `allowed_offsets` that
+narrows the contract's `allowed_entry_offsets` and never widens it, the range ids the target may
+itself call in `callees`, and the target's whole `zerolang-contract-v1` `contract`. `caller_range_id`
+defaults to `leaf_caller` and `caller_va` defaults to `0`. [Direct calls and call
+contracts](/docs/verifier/calls-and-contracts) shows the file and the table's checks in full. A
+contract copied from a bundle is that bundle's `contract.json` unchanged, as in
+`catalog/core/find_byte@0.0.0/contract.json`.
+
+The checker proves the call graph acyclic, matches each call site's address against an
+`allowed_offsets` entry, proves the caller's arguments against the contract's preconditions at that
+site, and applies the callee's summary instead of re-analyzing its body. A failure is reported as
+`call-cycle`, `capability-denied`, `contract-precondition-failed`, `aliasing-unproven`, or
+`edge-out-of-range`. A malformed table, one whose `contract` omits a required field included, exits
+1 with `contract-violation` rather than falling back to an empty table.
+
+## 2. `zero catalog validate`
+
+Validates one catalog bundle directory, or one `contract.json` on its own, against the closed
+schemas in `src/catalog/schema.ts`.
+
+### 2.1 Flags
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--dir <bundle-dir>` | one of `--dir` or `--contract` | Checks every required file, the `x86_64.bin` digest and size, the version strings, and `bundle_digest` |
+| `--contract <file>` | one of `--dir` or `--contract` | Checks one `contract.json` against `zerolang-contract-v1`, without the files around it |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+Passing both, or neither, exits 2. A bundle that fails a check exits 1 with `ok` false and an
+`errors` list naming each failing field path and the reason.
+
+### 2.2 Output
+
+```sh
+$ zero catalog validate --dir catalog/core/find_byte@0.0.0
+```
+
+```json
+{
+  "ok": true,
+  "code": "valid",
+  "message": "catalog bundle valid",
+  "id": "core/find_byte",
+  "version": "0.0.0",
+  "bundleDigest": "sha256:68346543b61ba712598c580d0e1f91347e98fc0c7630458337b87b93c4200c4f",
+  "codeSha256": "sha256:f89bc455c3cc01ed81770bc68ce9cc1851af2512d440c753f79068a1b4c6ff92",
+  "codeBytes": 21,
+  "checkedFiles": 7,
+  "errors": []
+}
+```
+
+```sh
+$ zero catalog validate --contract catalog/core/find_byte@0.0.0/contract.json
+```
+
+```json
+{
+  "ok": true,
+  "code": "valid",
+  "message": "catalog contract valid",
+  "id": "core/find_byte",
+  "version": "0.0.0",
+  "bundleDigest": null,
+  "codeSha256": "sha256:f89bc455c3cc01ed81770bc68ce9cc1851af2512d440c753f79068a1b4c6ff92",
+  "codeBytes": 21,
+  "checkedFiles": 1,
+  "errors": []
+}
+```
+
+`bundleDigest` is `null` for a single contract, because the digest covers the whole bundle. The
+refusal codes for these commands are on the
+[failure and refusal page](/docs/reference/failure-codes).
+
+## 3. `zero lint-offsets`
+
+Checks a hex file's rulers and branch comments against its bytes. It decodes nothing and writes
+nothing, so it reads a whole program the same way it reads a leaf. [The byte
+view](/docs/program-format/byte-view) states the ruler and comment rules it compares.
+
+### 3.1 Flags
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--file <path>` | yes | The hex source to check |
+| `--base <n>` | no | The ruler's origin, in decimal or `0x` hex. Defaults to the offset of the first ruler's own line |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+### 3.2 Output
+
+`leaf.hex` labels and comments every line:
+
+```text title="leaf.hex"
+0000: 31 c0          ; xor eax, eax
+0002: 85 c9          ; test ecx, ecx
+0004: 74 03          ; jz restore
+0006: 48 ff c0       ; inc rax
+0009: 48 89 c1       ; restore: mov rcx, rax
+000c: c3             ; ret
+```
+
+```sh
+$ zero lint-offsets --file leaf.hex
+{
+  "ok": true,
+  "code": "offsets-match",
+  "message": "rulers and branch comments match the bytes",
+  "file": "leaf.hex",
+  "problems": [],
+  "base": 0,
+  "base_pinned": false,
+  "lines": 6,
+  "rulers": 6,
+  "code_lines": 6,
+  "data_lines": 0,
+  "labels": 1,
+  "branches": 1,
+  "targets_checked": 1
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `problems` | One entry per finding, in source order, with `code`, `message`, `line`, `offset`, `ruler`, `expectedOffset`, `intendedLabel`, `intendedOffset`, `actualTarget`, and `authorComment` |
+| `base`, `base_pinned` | The origin the rulers are read against, and whether `--base` supplied it |
+| `lines`, `rulers` | Lines read, and the lines that open with a ruler |
+| `code_lines`, `data_lines` | Lines in a code span, and lines in a `; data:` span |
+| `labels` | Labels the source defines |
+| `branches`, `targets_checked` | Code lines whose bytes start a direct branch or call, and those whose comment named a target to compare |
+
+The same source with `74 03` written as `74 02` jumps one byte short of its label, and the comment
+and the bytes disagree:
+
+```sh
+$ zero lint-offsets --file short.hex
+{
+  "ok": false,
+  "code": "branch-target-mismatch",
+  "message": "line 3: jz restore names 0009, but the jcc at 0004 targets 0008",
+  ...
+}
+$ echo $?
+1
+```
+
+A failed check keeps `ok` at `false`, names the first problem in `code` and `message`, and lists
+every problem in `problems`. The problem codes are `ruler-mismatch`, `branch-target-mismatch`,
+`label-unknown`, and `label-duplicate`, each at exit 1. A source the hex parser refuses reports the
+parser's code, message, and line at exit 1. A missing `--file`, an unreadable path, or a `--base`
+that is not a number is a usage error at exit 2.

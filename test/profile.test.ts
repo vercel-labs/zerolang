@@ -299,21 +299,31 @@ test("a recording from perf script -F ip,period gives the period first", () => {
   ]);
 });
 
-test("the example in the CLI reference produces the report it prints", () => {
-  const doc = readFileSync(join(ROOT, "docs", "content", "docs", "cli.mdx"), "utf8");
-  const start = doc.indexOf("## profile");
-  const section = doc.slice(start, doc.indexOf("## Errors", start));
-  const texts = section.match(/```text\n([\s\S]*?)```/g) ?? [];
-  const json = section.match(/```json\n([\s\S]*?)```/);
-  assert.equal(texts.length, 2, "the section shows the hex source and the recording");
-  assert.notEqual(json, null, "the section shows the report");
+/** The body of every fenced block that opens as ```lang, whatever title follows the language. */
+function fences(section: string, lang: string): string[] {
+  const out: string[] = [];
+  for (const match of section.matchAll(new RegExp("```" + lang + "[^\\n]*\\n([\\s\\S]*?)```", "g"))) {
+    out.push(match[1] as string);
+  }
+  return out;
+}
 
-  const paths = source(
-    (texts[0] as string).replace("```text\n", "").replace("```\n", "").replace("```", ""),
-    (texts[1] as string).replace("```text\n", "").replace("```\n", "").replace("```", ""),
-  );
-  const { status, report } = profile(["--file", paths.hex, "--perf-input", paths.perf, "--load-va", BASE]);
-  const documented = JSON.parse((json as RegExpMatchArray)[0].replace("```json\n", "").replace("```", "")) as ProfileReport;
+test("the example in the CLI reference produces the report it prints", () => {
+  const page = join(ROOT, "docs", "content", "docs", "cli", "host-execution.mdx");
+  const lines = readFileSync(page, "utf8").split("\n");
+  const start = lines.findIndex((line) => line.startsWith("## ") && line.includes("`zero profile`"));
+  assert.notEqual(start, -1, "the host execution page documents zero profile");
+  const next = lines.findIndex((line, index) => index > start && line.startsWith("## "));
+  const section = lines.slice(start, next === -1 ? undefined : next).join("\n");
+
+  const texts = fences(section, "text");
+  const json = fences(section, "json");
+  assert.equal(texts.length, 2, "the section shows the hex source and the recording");
+  assert.equal(json.length, 1, "the section shows the report");
+
+  const paths = source(texts[0] as string, texts[1] as string);
+  const { status, report } = profile(["--file", paths.hex, "--perf-input", paths.perf, "--load-va", BASE, "--top", "3"]);
+  const documented = JSON.parse(json[0] as string) as ProfileReport;
 
   assert.equal(status, 0);
   assert.equal(report.file, paths.hex);
