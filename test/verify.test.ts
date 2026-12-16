@@ -1186,6 +1186,40 @@ test("invalid, redundant-prefix, and truncated SSE/SSE2 encodings fail closed", 
   }
 });
 
+test("movss readsRegs tracks upper-96-bit preservation on register targets and zeroing on memory loads", () => {
+  // f3 0f 10 c1 -> movss xmm0, xmm1 (preserves upper 96 bits of xmm0)
+  const loadReg = decodeLeaf(hexBytesOf("f3 0f 10 c1"));
+  assert.equal(loadReg.ok, true);
+  if (loadReg.ok) {
+    assert.deepEqual(loadReg.insns[0]?.readsRegs, ["xmm0", "xmm1"]);
+    assert.deepEqual(loadReg.insns[0]?.writesRegs, ["xmm0"]);
+  }
+
+  // f3 0f 10 07 -> movss xmm0, dword ptr [rdi] (zeros upper 96 bits of xmm0)
+  const loadMem = decodeLeaf(hexBytesOf("f3 0f 10 07"));
+  assert.equal(loadMem.ok, true);
+  if (loadMem.ok) {
+    assert.deepEqual(loadMem.insns[0]?.readsRegs, ["rdi"]);
+    assert.deepEqual(loadMem.insns[0]?.writesRegs, ["xmm0"]);
+  }
+
+  // f3 0f 11 c1 -> movss xmm1, xmm0 (preserves upper 96 bits of xmm1)
+  const storeReg = decodeLeaf(hexBytesOf("f3 0f 11 c1"));
+  assert.equal(storeReg.ok, true);
+  if (storeReg.ok) {
+    assert.deepEqual(storeReg.insns[0]?.readsRegs, ["xmm1", "xmm0"]);
+    assert.deepEqual(storeReg.insns[0]?.writesRegs, ["xmm1"]);
+  }
+
+  // f3 0f 11 07 -> movss dword ptr [rdi], xmm0 (stores low 32 bits to memory)
+  const storeMem = decodeLeaf(hexBytesOf("f3 0f 11 07"));
+  assert.equal(storeMem.ok, true);
+  if (storeMem.ok) {
+    assert.deepEqual(storeMem.insns[0]?.readsRegs, ["xmm0", "rdi"]);
+    assert.deepEqual(storeMem.insns[0]?.writesRegs, []);
+  }
+});
+
 test("verify-leaf CLI refuses SSE2 forms with opcode-not-allowed", () => {
   const { status, report } = verify("0f 58 c1 c3");
   assert.equal(status, 1);

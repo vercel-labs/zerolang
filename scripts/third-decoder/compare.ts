@@ -21,7 +21,7 @@
 import { toHex } from "../../src/verify/bytes.ts";
 import { classOfMnemonic } from "../../src/verify/cross-check.ts";
 import type { DecodedInsn, MemAccess } from "../../src/verify/decode-x64.ts";
-import { normalizeReg } from "../../src/verify/isa-profile.ts";
+import { REG_XMM, normalizeReg } from "../../src/verify/isa-profile.ts";
 import type { OracleInsn, OracleOperand } from "./oracle.ts";
 
 export type Field =
@@ -172,7 +172,16 @@ function operandProblem(ours: OurOperand, outside: OracleOperand, ignoreMemoryWi
       return `we name ${ours.name}, the outside decoder names ${outside.name}`;
     }
     if (outside.bits !== ours.bits) {
-      return `we name ${ours.name} at ${ours.bits} bits, the outside decoder names it at ${outside.bits} bits`;
+      // Our decoder always reports an XMM register at its architectural 128-bit width,
+      // while Zydis reports the accessed lane width (32, 64, or 128 bits) for scalar and
+      // half-vector SSE forms. Memory operand widths and GPR widths still match exactly.
+      const xmmLaneMatch =
+        REG_XMM.indexOf(ours.canonical) >= 0 &&
+        ours.bits === 128 &&
+        (outside.bits === 32 || outside.bits === 64 || outside.bits === 128);
+      if (!xmmLaneMatch) {
+        return `we name ${ours.name} at ${ours.bits} bits, the outside decoder names it at ${outside.bits} bits`;
+      }
     }
     if (outside.highByte !== ours.highByte) {
       return `we name ${ours.name}, the outside decoder names ${outside.name}`;

@@ -275,6 +275,45 @@ test("the two in-process decoders agree across generated SSE and SSE2 encodings"
   assert.equal(sseAccepted > 150, true, `only ${sseAccepted} SSE cases accepted`);
 });
 
+test("XMM lane widths from Zydis match while identity and memory widths still fail on mismatch", () => {
+  // addss xmm0, xmm1: Zydis reports 32-bit lane widths on both XMM operands.
+  const addssBytes = hexBytes("f3 0f 58 c1");
+  const addssOurs = decode("f3 0f 58 c1");
+  assert.deepEqual(
+    compareAgainstOutside(addssBytes, addssOurs, outside(0, 4, "addss", [
+      { kind: "register", name: "xmm0", bits: 32, highByte: false },
+      { kind: "register", name: "xmm1", bits: 32, highByte: false },
+    ])),
+    [],
+  );
+
+  // Wrong XMM register identity must still be reported.
+  const badReg = compareAgainstOutside(addssBytes, addssOurs, outside(0, 4, "addss", [
+    { kind: "register", name: "xmm0", bits: 32, highByte: false },
+    { kind: "register", name: "xmm2", bits: 32, highByte: false },
+  ]));
+  assert.equal(badReg[0]?.field, "operand");
+
+  // movlps xmm0, qword ptr [rdi]: Zydis reports 64-bit lane width on xmm0 and 64-bit memory.
+  const movlpsBytes = hexBytes("0f 12 07");
+  const movlpsOurs = decode("0f 12 07");
+  assert.deepEqual(
+    compareAgainstOutside(movlpsBytes, movlpsOurs, outside(0, 3, "movlps", [
+      { kind: "register", name: "xmm0", bits: 64, highByte: false },
+      { kind: "memory", base: "rdi", index: null, scale: 0, disp: 0, bits: 64 },
+    ])),
+    [],
+  );
+
+  // Wrong SSE memory operand width must still be reported.
+  const badMemWidth = compareAgainstOutside(movlpsBytes, movlpsOurs, outside(0, 3, "movlps", [
+    { kind: "register", name: "xmm0", bits: 64, highByte: false },
+    { kind: "memory", base: "rdi", index: null, scale: 0, disp: 0, bits: 128 },
+  ]));
+  assert.equal(badMemWidth[0]?.field, "operand");
+  assert.match(badMemWidth[0]?.message ?? "", /memory operand/);
+});
+
 test("the generators are reproducible and stay inside one instruction", () => {
   const first = makeRng(11);
   const second = makeRng(11);

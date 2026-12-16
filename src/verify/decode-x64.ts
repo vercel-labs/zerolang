@@ -471,6 +471,7 @@ function decodeSseXmmRm(
   const reads: string[] = [];
   const writes: string[] = [];
   if (rmIsDst) {
+    if (readsDst && rmXmm !== null) reads.push(rmXmm);
     reads.push(regXmm);
     if (rmXmm !== null && writesDst) writes.push(rmXmm);
   } else {
@@ -582,8 +583,15 @@ function decodeSseTwoByte(
 ): DecodedInsn | DecodeFailure | null {
   // F3 0F: scalar single-precision (ss) and movdqu / movq
   if (pfx.f3) {
-    if (op2 === 0x10) return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movss", 4, false, true, true, false, "none");
-    if (op2 === 0x11) return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movss", 4, true, false, true, false, "none");
+    if (op2 === 0x10) {
+      // movss xmm, xmm preserves the upper 96 bits of dst, while movss xmm, m32 zeros them.
+      const isReg = need(cur, 1) && ((cur.bytes[cur.pos] as number) >> 6) === 3;
+      return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movss", 4, false, isReg, true, false, "none");
+    }
+    if (op2 === 0x11) {
+      // movss xmm, xmm preserves the upper 96 bits of dst (ModRM r/m), while movss m32, xmm stores 4 bytes.
+      return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movss", 4, true, true, true, false, "none");
+    }
     if (op2 === 0x2a) {
       const gw: RegisterWidth = pfx.rexW ? 64 : 32;
       return decodeSseXmmGpr(cur, offset, pfx, "sse_cvt", "cvtsi2ss", gw, false, widthBytes(gw), true, false);
