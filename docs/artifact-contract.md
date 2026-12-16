@@ -338,6 +338,63 @@ Rules, all mandatory:
 9. **No imperative patch language.** There is no `add_slot`, no spill, no auto-grow,
    no multi-step patch script. One edit is one conditional equal-length replacement.
 
+### 9.1 `offset propose`
+
+Read-only. It reports the bytes a length-changing replacement breaks and writes nothing.
+
+An edit replaces bytes with the same number of bytes. A replacement of a different length
+moves every instruction after the replaced span, and an encoded relative field then reaches
+the wrong place: `jmp rel8`, `jmp rel32`, `jcc rel8`, `jcc rel32`, `call rel32`, and a
+`ModRM` RIP-relative `disp32`.
+
+```text
+zero offset propose (--project <dir> --range <id> | --file <path>) --at <off> --expected <hex> --new <hex> [--json]
+```
+
+- `--at` is an offset in the range's used bytes, or in the hex file's code span. It must be
+  an instruction boundary.
+- `--expected` is the text the edit replaces. It must be whole instructions, and it must
+  match the window byte for byte.
+- `--new` is the replacement, of any length. An empty `--new` removes the expected bytes, and an
+  empty `--expected` inserts `--new` at `--at`. `delta` is its length minus the length of
+  `--expected`.
+
+The command decodes the window twice, with `decodeLeaf` and `crossCheck`, and reports:
+
+- `instructions`, the window as decoded, with the offset each direct transfer reaches;
+- `relocated`, one entry per displacement that has to change, with the offset of its bytes,
+  its old and new displacement, the target it keeps, and its old and new bytes;
+- `proposed_hex`, the window after the edit with every relocated field applied;
+- `diff`, a unified diff of the window in 16-byte rows;
+- `suggested_edits`, the equal-length edits that apply an equal-length replacement, and
+  `suggested_commands`, those edits as `zero edit` calls;
+- `suggested_write`, the arguments a range write takes for a replacement that changes the
+  length. A build whose command list has `write` also reports the `zero write` call in
+  `suggested_commands`. A build without it reports the arguments and the proposed bytes,
+  and no command line that would fail.
+
+The proposed window is decoded and cross-checked again before the command reports it, so a
+proposal that does not decode is a refusal. Every refusal exits 1:
+
+- `target-inside-replaced-span`: a transfer or a RIP-relative operand reaches an offset the
+  replacement replaces. The replacement decides what is there, and the tool cannot know
+  whether the target still exists.
+- `rel8-overflow` and `disp32-overflow`: the new displacement does not fit the field. An
+  encoding is never widened, because widening it would change the instruction the author
+  wrote.
+- `unaligned-offset`: `--at` is not an instruction boundary, or it lands in a data span.
+- `span-splits-instruction`: `--expected` ends inside an instruction.
+- `expected-mismatch`: a byte of `--expected` is not the byte at that offset.
+- `offset-out-of-range`: `--at` or the expected span runs past the window.
+- `undecodable` and `decoder-disagreement`: the window, or the proposed window, is not a
+  sequence both decoders agree on.
+- `relocation-unsupported` and `proposal-inconsistent`: the displacement bytes do not reach
+  the decoded target, or the proposed window does not keep the targets the window had. Both
+  are refusals rather than warnings.
+
+No byte, revision, or receipt changes. The bytes are the author's to supply, and the command
+only names them.
+
 ## 10. Verification (mandatory on every write)
 
 **Envelope and integrity**
@@ -590,8 +647,49 @@ catalog/<name>@<version>/
   runtime.
 - Adding or upgrading a routine creates a new baseline profile. It is never an
   implicit patch to an existing one.
+- A placed bundle is never rewritten in place. A replacement that changes a range's length
+  is the author's bytes to supply, and `offset propose` reports the displacements that have
+  to move with it.
 - Benchmarks charge catalog bytes to executable size, and report model-authored bytes
   separately from unchanged catalog bytes.
+
+### 12.1 Contract-driven verification
+
+A routine is verified twice from the same engine: `verifyLeaf` takes an optional
+`RoutineContract`, and `zero catalog verify` binds a bundle's own `contract.json`
+through it. The contract decides the entry state and what every `ret` must leave behind.
+
+- Each pointer parameter starts at offset 0 of one region. A write parameter binds to the
+  first region it names that the profile does not keep read-only. `buf` and `rodata` are
+  read-only, so a write parameter that names only those is refused.
+- A pointer parameter's `span_bytes` is its region's length. A span written as `param R`
+  makes `R` the length variable: guards on `R` move the region's bounds, and an offset
+  the analysis proves as a relation to `R` is checked against them. A span written as a
+  constant is a fixed length. One routine may name several length variables, but a
+  pointer measured by a variable other than the length variable bounds an access only
+  where the state proves that variable equal to the length variable.
+- An access through a pointer must fit the span of its region. The proof is either the
+  interval alone (the whole access lies below the region's smallest length) or an upper
+  relation to the length variable (`offset + width <= R`). A strided loop proves the
+  second through the alignment it establishes: `and r9,-8` makes the trip count a
+  multiple of eight, and a counter stepped by eight from zero stays a multiple of eight,
+  so `counter < r9` is `counter + 8 <= r9 <= R`.
+- A RIP-relative operand may only read a pinned constant segment: `rodata` must be
+  declared, the access must be a read, and `disp` and `disp + width` must land inside
+  `rodata.bytes`. A RIP-relative store, a load with no segment declared, or a
+  displacement outside the segment is refused.
+- At every `ret`, each declared return must hold: an integer return inside its range, a
+  pointer return in its declared region and span, an alias return still pointing where
+  the parameter it aliases points. A nullable pointer return may hold the null pointer.
+- At every `ret`, a register the contract lists in `abi.preserves` may not have been
+  written (a callee-saved register is instead saved and restored, which the stack rules
+  prove), and every general-purpose register the body writes must be declared in
+  `abi.clobbers` or `abi.returns`.
+- Two limits come from the abstract domain. It holds non-negative values below 2^32, so
+  a parameter whose declared range reaches below zero is refused, and a declared return
+  range that reaches below zero is not range-checked. It does not track memory contents,
+  so a returned pointer that was loaded from memory, rather than computed from a
+  parameter, has no proven region and is refused.
 
 ## 13. Failure vocabulary
 
@@ -605,7 +703,9 @@ apply:
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
 `hidden-vector-mismatch`, `receipt-untrusted`, `app-symlink`, `guest-fault`,
 `limit-exceeded`, `ruler-mismatch`, `branch-target-mismatch`, `label-unknown`,
-`label-duplicate`.
+`label-duplicate`, `unaligned-offset`, `span-splits-instruction`,
+`offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`,
+`disp32-overflow`, `relocation-unsupported`, `proposal-inconsistent`.
 
 The four source codes carry `line`, `offset`, `ruler` (as written), `expectedOffset`,
 `intendedLabel`, `intendedOffset`, `actualTarget`, and `authorComment`. Offsets are in

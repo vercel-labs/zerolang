@@ -11,7 +11,7 @@
  */
 import { sliceHex } from "./bytes.ts";
 import type { DecodedInsn } from "./decode-x64.ts";
-import { REG8, REG8_NO_REX, REG16, REG32, REG64, REG_XMM, normalizeReg } from "./isa-profile.ts";
+import { REG8, REG8_NO_REX, REG16, REG32, REG64, REG_K, REG_XMM, REG_YMM, REG_ZMM, normalizeReg } from "./isa-profile.ts";
 import { ORACLE_NAME, decodeWithOracle, type OracleInsn } from "./oracle-x64.ts";
 
 export type { OracleInsn } from "./oracle-x64.ts";
@@ -66,20 +66,50 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
     prefixes: [
       "addps", "addss", "subps", "subss", "mulps", "mulss", "divps", "divss",
       "sqrtps", "sqrtss", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
-      "minps", "minss", "maxps", "maxss", "paddd", "psubd",
+      "minps", "minss", "maxps", "maxss", "paddd", "psubd", "paddq", "psadbw",
     ],
   },
   {
     opClass: "sse_bitwise",
     prefixes: ["andps", "andnps", "orps", "xorps", "pand", "por", "pxor"],
   },
-  { opClass: "sse_cmp", prefixes: ["comiss", "ucomiss", "cmpps", "cmpss"] },
-  { opClass: "sse_shuffle", prefixes: ["shufps", "unpcklps", "unpckhps", "pshufd"] },
+  { opClass: "sse_cmp", prefixes: ["comiss", "ucomiss", "cmpps", "cmpss", "pcmpeqb", "pcmpgtb"] },
+  { opClass: "sse_shuffle", prefixes: ["shufps", "unpcklps", "unpckhps", "pshufd", "pshufb"] },
+  { opClass: "sse_shift", prefixes: ["psrlw", "psrldq"] },
+  { opClass: "sse_bitmask", prefixes: ["pmovmskb"] },
   {
     opClass: "sse_cvt",
     prefixes: ["cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq"],
   },
   { opClass: "sse_pack", prefixes: ["packssdw", "packuswb"] },
+  { opClass: "rotate", prefixes: ["rol", "ror"] },
+  { opClass: "bitscan", prefixes: ["bsf", "bsr"] },
+  { opClass: "bittest", prefixes: ["bt", "bts", "btr", "btc"] },
+  { opClass: "bswap", prefixes: ["bswap"] },
+  { opClass: "flags", prefixes: ["clc", "stc", "cld", "std"] },
+  { opClass: "string", prefixes: ["movs", "cmps", "stos", "lods", "scas"] },
+  { opClass: "pause", prefixes: ["pause"] },
+  { opClass: "cpuid", prefixes: ["cpuid"] },
+  { opClass: "xgetbv", prefixes: ["xgetbv"] },
+  { opClass: "xadd", prefixes: ["xadd"] },
+  { opClass: "cmpxchg", prefixes: ["cmpxchg"] },
+  { opClass: "avx_bitwise", prefixes: ["vpand", "vpor", "vpxor"] },
+  { opClass: "avx_cmp", prefixes: ["vpcmpeqb", "vpcmpgtb"] },
+  { opClass: "avx_shuffle", prefixes: ["vpshufb"] },
+  { opClass: "avx_arith", prefixes: ["vpaddb", "vpaddq", "vpsubb", "vpminub", "vpsadbw"] },
+  { opClass: "avx_shift", prefixes: ["vpsrlw", "vpsrldq"] },
+  { opClass: "avx_bitmask", prefixes: ["vpmovmskb"] },
+  { opClass: "avx_mov", prefixes: ["vmovd", "vmovq", "vmovdqu"] },
+  { opClass: "avx_broadcast", prefixes: ["vpbroadcastb", "vbroadcasti128"] },
+  { opClass: "avx_extract", prefixes: ["vextracti128"] },
+  { opClass: "avx_vzero", prefixes: ["vzeroupper"] },
+  { opClass: "bmi", prefixes: ["bzhi", "bextr"] },
+  { opClass: "kmask", prefixes: ["kmov", "kortest"] },
+  { opClass: "evex_bitwise", prefixes: ["vpandd", "vpord", "vpxord"] },
+  { opClass: "evex_broadcast", prefixes: ["vbroadcasti32x4"] },
+  { opClass: "evex_mov", prefixes: ["vmovdqu8", "vmovdqu64"] },
+  { opClass: "evex_cmp", prefixes: ["vpcmpb", "vpcmpub", "vpcmpneqb"] },
+  { opClass: "evex_movmask", prefixes: ["vpmovb2m"] },
 ];
 
 export function classOfMnemonic(mnemonic: string, opClass: string): string {
@@ -121,6 +151,9 @@ function registerSpellings(): Map<string, RegSpelling> {
   addAll(REG8_NO_REX, true);
   addAll(REG8, true);
   addAll(REG_XMM, false);
+  addAll(REG_YMM, false);
+  addAll(REG_ZMM, false);
+  addAll(REG_K, false);
   return out;
 }
 
@@ -158,6 +191,9 @@ function decodedOperandRegisters(insn: DecodedInsn): string[] {
   }
   if (insn.srcReg !== null) {
     names.push(insn.srcReg);
+  }
+  if (insn.srcReg2 !== null) {
+    names.push(insn.srcReg2);
   }
   if (insn.opName !== "push" && insn.opName !== "pop") {
     for (const access of insn.memAccess) {

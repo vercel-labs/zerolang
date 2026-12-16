@@ -1,0 +1,503 @@
+; wc — count lines, words and bytes
+; Static PIE ELF64 (Linux x86-64), W^X, non-executable stack
+; Header: 176 bytes (0x0000..0x00af) | Code: 1725 bytes (0x00b0..0x076c) | Total: 1901 bytes (0x076d)
+
+; === ELF64 Header (64 bytes) ===
+0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; e_ident: ELF64 LSB v1
+0010: 03 00 3e 00 01 00 00 00                          ; e_type=ET_DYN, e_machine=EM_X86_64, e_version=1
+0018: b0 00 00 00 00 00 00 00                          ; e_entry = 0x00b0
+0020: 40 00 00 00 00 00 00 00                          ; e_phoff = 64
+0028: 00 00 00 00 00 00 00 00                          ; e_shoff = 0
+0030: 00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00  ; e_flags=0, ehsize=64, phentsize=56, phnum=2
+
+; === Program Header 0: PT_LOAD (PF_R | PF_X, 56 bytes) ===
+0040: 01 00 00 00 05 00 00 00                          ; p_type=PT_LOAD, p_flags=PF_R|PF_X
+0048: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0050: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0058: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0060: 6d 07 00 00 00 00 00 00                          ; p_filesz = 1901 (0x076d)
+0068: 6d 07 00 00 00 00 00 00                          ; p_memsz  = 1901 (0x076d)
+0070: 00 10 00 00 00 00 00 00                          ; p_align  = 4096
+
+; === Program Header 1: PT_GNU_STACK (PF_R | PF_W, 56 bytes) ===
+0078: 51 e5 74 64 06 00 00 00                          ; p_type=PT_GNU_STACK, p_flags=PF_R|PF_W
+0080: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0088: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0090: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0098: 00 00 00 00 00 00 00 00                          ; p_filesz = 0
+00a0: 00 00 00 00 00 00 00 00                          ; p_memsz = 0
+00a8: 10 00 00 00 00 00 00 00                          ; p_align = 16
+
+; === Code (1725 bytes, entry 0x00b0) ===
+; stack layout (r15 = rsp):
+; 0x00000 out line buffer (256 bytes)
+; 0x00100 read buffer (64 KiB)
+; 0x10100 records: 256 x 32 bytes (lines, words, bytes, name)
+; 0x12100 digits temp
+; 0x12120 operand count     0x12128 max count      0x12130 field width
+; 0x12138 status            0x12140 current name   0x12148 in-word flag
+; 0x12150 record count      0x12160 total counts   0x12180 "total"
+; 0x12188 unknown-size flag 0x12190 stat buffer
+00b0: 41 5d                            ; pop r13 ; argc
+00b2: 4c 8d 24 24                      ; lea r12, [rsp] ; &argv[0]
+00b6: 49 83 c4 08                      ; add r12, 8 ; &argv[1]
+00ba: 49 ff cd                         ; dec r13 ; operands left
+00bd: 48 81 ec 20 22 01 00             ; sub rsp, 0x12220 ; frame
+00c4: 49 89 e7                         ; mov r15, rsp
+00c7: 45 31 f6                         ; xor r14d, r14d ; option bits: 1 lines, 2 words, 4 bytes
+00ca: 49 c7 87 20 21 01 00 00 00 00 00 ; mov qword [r15+0x12120], 0 ; operand count
+00d5: 49 c7 87 28 21 01 00 00 00 00 00 ; mov qword [r15+0x12128], 0 ; max count
+00e0: 49 c7 87 38 21 01 00 00 00 00 00 ; mov qword [r15+0x12138], 0 ; status
+00eb: 49 c7 87 50 21 01 00 00 00 00 00 ; mov qword [r15+0x12150], 0 ; record count
+00f6: 49 c7 87 88 21 01 00 00 00 00 00 ; mov qword [r15+0x12188], 0 ; unknown-size flag
+0101: e9 00 00 00 00                   ; jmp @arg_loop -> arg_loop (0106)
+; --- options and operands each operand is counted as it is read ---
+; arg_loop:
+0106: 4d 85 ed                         ; test r13, r13
+0109: 0f 84 1a 02 00 00                ; jz @parse_done -> parse_done (0329)
+010f: 49 8b 34 24                      ; mov rsi, [r12] ; operand
+0113: 80 3e 2d                         ; cmp byte [rsi], 0x2d ; '-'
+0116: 0f 85 63 00 00 00                ; jne @do_operand -> do_operand (017f)
+011c: 80 7e 01 00                      ; cmp byte [rsi+1], 0 ; lone "-" is the stdin operand
+0120: 0f 84 59 00 00 00                ; je @do_operand -> do_operand (017f)
+0126: 80 7e 01 2d                      ; cmp byte [rsi+1], 0x2d ; "--"?
+012a: 75 16                            ; jne @opt_chars -> opt_chars (0142)
+012c: 80 7e 02 00                      ; cmp byte [rsi+2], 0
+0130: 0f 85 93 05 00 00                ; jne @bad_option -> bad_option (06c9)
+0136: 49 83 c4 08                      ; add r12, 8 ; "--": the rest are operands
+013a: 49 ff cd                         ; dec r13
+013d: e9 c4 ff ff ff                   ; jmp @arg_loop -> arg_loop (0106)
+; opt_chars:
+0142: 48 8d 7e 01                      ; lea rdi, [rsi+1]
+; opt_loop:
+0146: 0f b6 07                         ; movzx eax, byte [rdi]
+0149: 84 c0                            ; test al, al
+014b: 74 26                            ; jz @opt_done -> opt_done (0173)
+014d: 3c 6c                            ; cmp al, 0x6c ; 'l'
+014f: 74 0d                            ; je @opt_l -> opt_l (015e)
+0151: 3c 77                            ; cmp al, 0x77 ; 'w'
+0153: 74 0f                            ; je @opt_w -> opt_w (0164)
+0155: 3c 63                            ; cmp al, 0x63 ; 'c'
+0157: 74 11                            ; je @opt_c -> opt_c (016a)
+0159: e9 6b 05 00 00                   ; jmp @bad_option -> bad_option (06c9)
+; opt_l:
+015e: 41 83 ce 01                      ; or r14d, 1
+0162: eb 0a                            ; jmp @opt_next -> opt_next (016e)
+; opt_w:
+0164: 41 83 ce 02                      ; or r14d, 2
+0168: eb 04                            ; jmp @opt_next -> opt_next (016e)
+; opt_c:
+016a: 41 83 ce 04                      ; or r14d, 4
+; opt_next:
+016e: 48 ff c7                         ; inc rdi
+0171: eb d3                            ; jmp @opt_loop -> opt_loop (0146)
+; opt_done:
+0173: 49 83 c4 08                      ; add r12, 8
+0177: 49 ff cd                         ; dec r13
+017a: e9 87 ff ff ff                   ; jmp @arg_loop -> arg_loop (0106)
+; --- count one operand ---
+; do_operand:
+017f: 49 ff 87 20 21 01 00             ; inc qword [r15+0x12120] ; operand count
+0186: 49 89 b7 40 21 01 00             ; mov [r15+0x12140], rsi ; keep the name
+018d: 80 3e 2d                         ; cmp byte [rsi], 0x2d ; '-'
+0190: 75 10                            ; jne @do_open -> do_open (01a2)
+0192: 80 7e 01 00                      ; cmp byte [rsi+1], 0
+0196: 75 0a                            ; jne @do_open -> do_open (01a2)
+0198: 31 db                            ; xor ebx, ebx ; stdin
+019a: 45 31 d2                         ; xor r10d, r10d ; do not close
+019d: e9 23 00 00 00                   ; jmp @stat -> stat (01c5)
+; do_open:
+01a2: b8 01 01 00 00                   ; mov eax, 257 ; SYS_openat
+01a7: bf 9c ff ff ff                   ; mov edi, -100 ; AT_FDCWD
+01ac: 31 d2                            ; xor edx, edx ; O_RDONLY
+01ae: 45 31 d2                         ; xor r10d, r10d
+01b1: 0f 05                            ; syscall
+01b3: 48 85 c0                         ; test rax, rax
+01b6: 0f 88 c8 03 00 00                ; js @err_open -> err_open (0584)
+01bc: 48 89 c3                         ; mov rbx, rax
+01bf: 41 ba 01 00 00 00                ; mov r10d, 1 ; close when done
+; a non-regular input has unknown size, and its counts are then fielded to 7 columns
+; stat:
+01c5: b8 05 00 00 00                   ; mov eax, 5 ; SYS_fstat
+01ca: 89 df                            ; mov edi, ebx
+01cc: 49 8d b7 90 21 01 00             ; lea rsi, [r15+0x12190]
+01d3: 0f 05                            ; syscall
+01d5: 48 85 c0                         ; test rax, rax
+01d8: 0f 88 19 00 00 00                ; js @size_unknown -> size_unknown (01f7)
+01de: 41 8b 97 a8 21 01 00             ; mov edx, [r15+0x121a8] ; st_mode
+01e5: 81 e2 00 f0 00 00                ; and edx, 0xf000 ; S_IFMT
+01eb: 81 fa 00 80 00 00                ; cmp edx, 0x8000 ; S_IFREG
+01f1: 0f 84 08 00 00 00                ; je @count -> count (01ff)
+; size_unknown:
+01f7: 41 c6 87 88 21 01 00 01          ; mov byte [r15+0x12188], 1
+; count:
+01ff: 45 31 c0                         ; xor r8d, r8d ; lines
+0202: 45 31 c9                         ; xor r9d, r9d ; words
+0205: 31 ed                            ; xor ebp, ebp ; bytes
+0207: 41 c6 87 48 21 01 00 00          ; mov byte [r15+0x12148], 0 ; in_word = 0
+; read_loop:
+020f: b8 00 00 00 00                   ; mov eax, 0 ; SYS_read
+0214: 89 df                            ; mov edi, ebx
+0216: 49 8d b7 00 01 00 00             ; lea rsi, [r15+0x100]
+021d: ba 00 00 01 00                   ; mov edx, 0x10000
+0222: 0f 05                            ; syscall
+0224: 48 85 c0                         ; test rax, rax
+0227: 0f 84 6b 00 00 00                ; jz @read_done -> read_done (0298)
+022d: 0f 88 4f 00 00 00                ; js @read_failed -> read_failed (0282)
+0233: 48 01 c5                         ; add rbp, rax ; bytes += n
+0236: 48 89 c1                         ; mov rcx, rax
+0239: 49 8d b7 00 01 00 00             ; lea rsi, [r15+0x100]
+; scan:
+0240: 0f b6 06                         ; movzx eax, byte [rsi]
+0243: 3c 20                            ; cmp al, 0x20 ; ' '
+0245: 74 1f                            ; je @ws -> ws (0266)
+0247: 3c 09                            ; cmp al, 9
+0249: 72 04                            ; jb @nws -> nws (024f)
+024b: 3c 0d                            ; cmp al, 13
+024d: 76 17                            ; jbe @ws -> ws (0266)
+; nws:
+024f: 41 80 bf 48 21 01 00 00          ; cmp byte [r15+0x12148], 0 ; inside a word already?
+0257: 75 15                            ; jne @count_nl -> count_nl (026e)
+0259: 41 c6 87 48 21 01 00 01          ; mov byte [r15+0x12148], 1
+0261: 49 ff c1                         ; inc r9 ; words += 1
+0264: eb 08                            ; jmp @count_nl -> count_nl (026e)
+; ws:
+0266: 41 c6 87 48 21 01 00 00          ; mov byte [r15+0x12148], 0
+; count_nl:
+026e: 3c 0a                            ; cmp al, 0x0a ; '\n'
+0270: 75 03                            ; jne @scan_next -> scan_next (0275)
+0272: 49 ff c0                         ; inc r8 ; lines += 1
+; scan_next:
+0275: 48 ff c6                         ; inc rsi
+0278: 48 ff c9                         ; dec rcx
+027b: 75 c3                            ; jnz @scan -> scan (0240)
+027d: e9 8d ff ff ff                   ; jmp @read_loop -> read_loop (020f)
+; read_failed:
+0282: 49 89 c3                         ; mov r11, rax ; negative errno
+0285: 49 f7 db                         ; neg r11
+0288: 49 c7 87 38 21 01 00 01 00 00 00 ; mov qword [r15+0x12138], 1 ; status 1
+0293: e8 0f 03 00 00                   ; call @report_error -> report_error (05a7)
+; read_done:
+0298: 45 85 d2                         ; test r10d, r10d
+029b: 74 09                            ; jz @store_record -> store_record (02a6)
+029d: b8 03 00 00 00                   ; mov eax, 3 ; SYS_close
+02a2: 89 df                            ; mov edi, ebx
+02a4: 0f 05                            ; syscall
+; store_record:
+02a6: 49 8b 97 50 21 01 00             ; mov rdx, [r15+0x12150] ; record count
+02ad: 48 81 fa 00 01 00 00             ; cmp rdx, 256
+02b4: 73 2c                            ; jae @update_max ; table full: count it, do not store -> update_max (02e2)
+02b6: 48 c1 e2 05                      ; shl rdx, 5 ; index * 32
+02ba: 49 8d 3c 17                      ; lea rdi, [r15+rdx]
+02be: 48 81 c7 00 01 01 00             ; add rdi, 0x10100
+02c5: 4c 89 07                         ; mov [rdi], r8 ; lines
+02c8: 4c 89 4f 08                      ; mov [rdi+8], r9 ; words
+02cc: 48 89 6f 10                      ; mov [rdi+16], rbp ; bytes
+02d0: 49 8b 87 40 21 01 00             ; mov rax, [r15+0x12140] ; name
+02d7: 48 89 47 18                      ; mov [rdi+24], rax
+02db: 49 ff 87 50 21 01 00             ; inc qword [r15+0x12150]
+; update_max:
+02e2: 4c 89 c0                         ; mov rax, r8
+02e5: 49 3b 87 28 21 01 00             ; cmp rax, [r15+0x12128]
+02ec: 76 07                            ; jbe @max_words -> max_words (02f5)
+02ee: 49 89 87 28 21 01 00             ; mov [r15+0x12128], rax
+; max_words:
+02f5: 4c 89 c8                         ; mov rax, r9
+02f8: 49 3b 87 28 21 01 00             ; cmp rax, [r15+0x12128]
+02ff: 76 07                            ; jbe @max_bytes -> max_bytes (0308)
+0301: 49 89 87 28 21 01 00             ; mov [r15+0x12128], rax
+; max_bytes:
+0308: 48 89 e8                         ; mov rax, rbp
+030b: 49 3b 87 28 21 01 00             ; cmp rax, [r15+0x12128]
+0312: 76 07                            ; jbe @next_operand -> next_operand (031b)
+0314: 49 89 87 28 21 01 00             ; mov [r15+0x12128], rax
+; next_operand:
+031b: 49 83 c4 08                      ; add r12, 8
+031f: 49 ff cd                         ; dec r13
+0322: 78 05                            ; js @parse_done -> parse_done (0329)
+0324: e9 dd fd ff ff                   ; jmp @arg_loop -> arg_loop (0106)
+; --- totals and field width ---
+; parse_done:
+0329: 49 83 bf 20 21 01 00 00          ; cmp qword [r15+0x12120], 0 ; no operand at all?
+0331: 75 1c                            ; jne @have_operands -> have_operands (034f)
+0333: 49 c7 87 40 21 01 00 00 00 00 00 ; mov qword [r15+0x12140], 0 ; implicit stdin: no name
+033e: 49 ff 87 20 21 01 00             ; inc qword [r15+0x12120] ; one input
+0345: 31 db                            ; xor ebx, ebx ; stdin
+0347: 45 31 d2                         ; xor r10d, r10d ; do not close
+034a: e9 76 fe ff ff                   ; jmp @stat -> stat (01c5)
+; have_operands:
+034f: 45 85 f6                         ; test r14d, r14d
+0352: 75 06                            ; jnz @have_options -> have_options (035a)
+0354: 41 be 07 00 00 00                ; mov r14d, 7 ; default: lines, words, bytes
+; have_options:
+035a: 49 83 bf 20 21 01 00 01          ; cmp qword [r15+0x12120], 1
+0362: 0f 86 a9 00 00 00                ; jbe @width_single_input -> width_single_input (0411)
+; several inputs: total the stored records and let the total widen the columns
+0368: 31 c0                            ; xor eax, eax
+036a: 31 d2                            ; xor edx, edx
+036c: 31 c9                            ; xor ecx, ecx
+036e: 4c 89 fe                         ; mov rsi, r15
+0371: 48 81 c6 00 01 01 00             ; add rsi, 0x10100 ; records
+0378: 4d 8b a7 50 21 01 00             ; mov r12, [r15+0x12150]
+037f: 4d 85 e4                         ; test r12, r12
+0382: 74 14                            ; jz @store_total -> store_total (0398)
+; sum_loop:
+0384: 48 03 06                         ; add rax, [rsi] ; lines
+0387: 48 03 56 08                      ; add rdx, [rsi+8] ; words
+038b: 48 03 4e 10                      ; add rcx, [rsi+16] ; bytes
+038f: 48 83 c6 20                      ; add rsi, 32
+0393: 49 ff cc                         ; dec r12
+0396: 75 ec                            ; jnz @sum_loop -> sum_loop (0384)
+; store_total:
+0398: 49 89 87 60 21 01 00             ; mov [r15+0x12160], rax
+039f: 49 89 97 68 21 01 00             ; mov [r15+0x12168], rdx
+03a6: 49 89 8f 70 21 01 00             ; mov [r15+0x12170], rcx
+03ad: 41 c7 87 80 21 01 00 74 6f 74 61 ; mov dword [r15+0x12180], 0x61746f74 ; "tota"
+03b8: 41 c6 87 84 21 01 00 6c          ; mov byte [r15+0x12184], 0x6c ; "l"
+03c0: 41 c6 87 85 21 01 00 00          ; mov byte [r15+0x12185], 0 ; terminator
+03c8: 49 8b 87 60 21 01 00             ; mov rax, [r15+0x12160]
+03cf: 49 3b 87 28 21 01 00             ; cmp rax, [r15+0x12128]
+03d6: 76 07                            ; jbe @total_max_words -> total_max_words (03df)
+03d8: 49 89 87 28 21 01 00             ; mov [r15+0x12128], rax
+; total_max_words:
+03df: 49 8b 87 68 21 01 00             ; mov rax, [r15+0x12168]
+03e6: 49 3b 87 28 21 01 00             ; cmp rax, [r15+0x12128]
+03ed: 76 07                            ; jbe @total_max_bytes -> total_max_bytes (03f6)
+03ef: 49 89 87 28 21 01 00             ; mov [r15+0x12128], rax
+; total_max_bytes:
+03f6: 49 8b 87 70 21 01 00             ; mov rax, [r15+0x12170]
+03fd: 49 3b 87 28 21 01 00             ; cmp rax, [r15+0x12128]
+0404: 0f 86 07 00 00 00                ; jbe @width_single_input -> width_single_input (0411)
+040a: 49 89 87 28 21 01 00             ; mov [r15+0x12128], rax
+; width_single_input:
+0411: 49 c7 87 30 21 01 00 00 00 00 00 ; mov qword [r15+0x12130], 0
+041c: 44 89 f0                         ; mov eax, r14d ; exactly one count selected: no padding
+041f: ff c8                            ; dec eax
+0421: 44 85 f0                         ; test eax, r14d
+0424: 0f 84 41 00 00 00                ; jz @print_records -> print_records (046b)
+042a: 49 c7 87 30 21 01 00 01 00 00 00 ; mov qword [r15+0x12130], 1
+0435: 49 8b 87 28 21 01 00             ; mov rax, [r15+0x12128]
+; digits_loop:
+043c: 48 83 f8 0a                      ; cmp rax, 10
+0440: 72 14                            ; jb @width_floor -> width_floor (0456)
+0442: 31 d2                            ; xor edx, edx
+0444: 41 bb 0a 00 00 00                ; mov r11d, 10
+044a: 49 f7 f3                         ; div r11
+044d: 49 ff 87 30 21 01 00             ; inc qword [r15+0x12130]
+0454: eb e6                            ; jmp @digits_loop -> digits_loop (043c)
+; width_floor:
+0456: 49 83 bf 88 21 01 00 00          ; cmp qword [r15+0x12188], 0 ; any input of unknown size?
+045e: 74 0b                            ; je @print_records -> print_records (046b)
+0460: 49 c7 87 30 21 01 00 07 00 00 00 ; mov qword [r15+0x12130], 7
+; --- print every stored record, then the total when there are several inputs ---
+; print_records:
+046b: 4c 89 fb                         ; mov rbx, r15
+046e: 48 81 c3 00 01 01 00             ; add rbx, 0x10100 ; first record
+0475: 4d 8b a7 50 21 01 00             ; mov r12, [r15+0x12150]
+; print_loop:
+047c: 4d 85 e4                         ; test r12, r12
+047f: 74 12                            ; jz @total_line -> total_line (0493)
+0481: 4c 8b 6b 18                      ; mov r13, [rbx+24] ; name
+0485: e8 34 00 00 00                   ; call @print_one -> print_one (04be)
+048a: 48 83 c3 20                      ; add rbx, 32
+048e: 49 ff cc                         ; dec r12
+0491: eb e9                            ; jmp @print_loop -> print_loop (047c)
+; total_line:
+0493: 49 83 bf 20 21 01 00 01          ; cmp qword [r15+0x12120], 1
+049b: 76 13                            ; jbe @exit_status ; one input: no total line -> exit_status (04b0)
+049d: 49 8d 9f 60 21 01 00             ; lea rbx, [r15+0x12160] ; total counts
+04a4: 4d 8d af 80 21 01 00             ; lea r13, [r15+0x12180] ; "total"
+04ab: e8 0e 00 00 00                   ; call @print_one -> print_one (04be)
+; exit_status:
+04b0: 41 8b bf 38 21 01 00             ; mov edi, [r15+0x12138] ; status
+04b7: b8 e7 00 00 00                   ; mov eax, 231 ; SYS_exit_group
+04bc: 0f 05                            ; syscall
+; --- print one record: rbx = counts, r13 = name (0 for none) ---
+; print_one:
+04be: 4c 89 ff                         ; mov rdi, r15 ; out buffer
+04c1: 45 31 c9                         ; xor r9d, r9d ; field index
+04c4: 41 ba 01 00 00 00                ; mov r10d, 1 ; first field
+; field_loop:
+04ca: 41 83 f9 03                      ; cmp r9d, 3
+04ce: 74 2b                            ; je @fields_done -> fields_done (04fb)
+04d0: 44 89 c9                         ; mov ecx, r9d
+04d3: ba 01 00 00 00                   ; mov edx, 1
+04d8: d3 e2                            ; shl edx, cl ; option bit of this count
+04da: 44 85 f2                         ; test edx, r14d
+04dd: 74 17                            ; jz @field_next -> field_next (04f6)
+04df: 45 85 d2                         ; test r10d, r10d
+04e2: 75 06                            ; jnz @no_sep -> no_sep (04ea)
+04e4: c6 07 20                         ; mov byte [rdi], 0x20 ; ' '
+04e7: 48 ff c7                         ; inc rdi
+; no_sep:
+04ea: 45 31 d2                         ; xor r10d, r10d
+04ed: 4a 8b 04 cb                      ; mov rax, [rbx+r9*8] ; count
+04f1: e8 3e 00 00 00                   ; call @put_num -> put_num (0534)
+; field_next:
+04f6: 41 ff c1                         ; inc r9d
+04f9: eb cf                            ; jmp @field_loop -> field_loop (04ca)
+; fields_done:
+04fb: 4d 85 ed                         ; test r13, r13
+04fe: 74 18                            ; jz @end_line -> end_line (0518)
+0500: c6 07 20                         ; mov byte [rdi], 0x20 ; ' ' before the name
+0503: 48 ff c7                         ; inc rdi
+; name_copy:
+0506: 41 8a 45 00                      ; mov al, [r13]
+050a: 84 c0                            ; test al, al
+050c: 74 0a                            ; jz @end_line -> end_line (0518)
+050e: 88 07                            ; mov [rdi], al
+0510: 48 ff c7                         ; inc rdi
+0513: 49 ff c5                         ; inc r13
+0516: eb ee                            ; jmp @name_copy -> name_copy (0506)
+; end_line:
+0518: c6 07 0a                         ; mov byte [rdi], 0x0a ; '\n'
+051b: 48 ff c7                         ; inc rdi
+051e: 48 89 fa                         ; mov rdx, rdi
+0521: 4c 29 fa                         ; sub rdx, r15 ; line length
+0524: 4c 89 fe                         ; mov rsi, r15
+0527: b8 01 00 00 00                   ; mov eax, 1 ; SYS_write
+052c: bf 01 00 00 00                   ; mov edi, 1 ; stdout
+0531: 0f 05                            ; syscall
+0533: c3                               ; ret
+; --- print rax right aligned to the current width, advancing rdi ---
+; put_num:
+0534: 48 c7 c1 00 00 00 00             ; mov rcx, 0 ; digit count
+053b: 49 8d b7 18 21 01 00             ; lea rsi, [r15+0x12118] ; digits are written backwards from here
+; digit_loop:
+0542: 31 d2                            ; xor edx, edx
+0544: 41 bb 0a 00 00 00                ; mov r11d, 10
+054a: 49 f7 f3                         ; div r11
+054d: 48 ff ce                         ; dec rsi
+0550: 80 c2 30                         ; add dl, 0x30
+0553: 88 16                            ; mov [rsi], dl
+0555: 48 ff c1                         ; inc rcx
+0558: 48 85 c0                         ; test rax, rax
+055b: 75 e5                            ; jnz @digit_loop -> digit_loop (0542)
+055d: 49 8b 97 30 21 01 00             ; mov rdx, [r15+0x12130] ; field width
+0564: 48 29 ca                         ; sub rdx, rcx ; leading spaces
+0567: 7e 0b                            ; jle @digit_copy -> digit_copy (0574)
+; pad_loop:
+0569: c6 07 20                         ; mov byte [rdi], 0x20
+056c: 48 ff c7                         ; inc rdi
+056f: 48 ff ca                         ; dec rdx
+0572: 75 f5                            ; jnz @pad_loop -> pad_loop (0569)
+; digit_copy:
+0574: 8a 06                            ; mov al, [rsi]
+0576: 88 07                            ; mov [rdi], al
+0578: 48 ff c6                         ; inc rsi
+057b: 48 ff c7                         ; inc rdi
+057e: 48 ff c9                         ; dec rcx
+0581: 75 f1                            ; jnz @digit_copy -> digit_copy (0574)
+0583: c3                               ; ret
+; --- error text: "wc: " + operand + ": " + reason + "\n" on stderr ---
+; err_open:
+0584: 49 89 c3                         ; mov r11, rax ; negative errno
+0587: 49 f7 db                         ; neg r11
+058a: 49 c7 87 38 21 01 00 01 00 00 00 ; mov qword [r15+0x12138], 1 ; status 1
+0595: e8 0d 00 00 00                   ; call @report_error -> report_error (05a7)
+059a: 45 31 c0                         ; xor r8d, r8d ; nothing counted
+059d: 45 31 c9                         ; xor r9d, r9d
+05a0: 31 ed                            ; xor ebp, ebp
+05a2: e9 74 fd ff ff                   ; jmp @next_operand -> next_operand (031b)
+; report_error:
+05a7: 48 b8 77 63 3a 20 00 00 00 00    ; movabs rax, 0x00000000203a6377 ; "wc: "
+05b1: 49 89 07                         ; mov [r15], rax
+05b4: 49 8d 7f 04                      ; lea rdi, [r15+4]
+05b8: 49 8b b7 40 21 01 00             ; mov rsi, [r15+0x12140] ; operand text
+; err_name_loop:
+05bf: 8a 06                            ; mov al, [rsi]
+05c1: 84 c0                            ; test al, al
+05c3: 74 0a                            ; jz @err_name_done -> err_name_done (05cf)
+05c5: 88 07                            ; mov [rdi], al
+05c7: 48 ff c7                         ; inc rdi
+05ca: 48 ff c6                         ; inc rsi
+05cd: eb f0                            ; jmp @err_name_loop -> err_name_loop (05bf)
+; err_name_done:
+05cf: 66 c7 07 3a 20                   ; mov word [rdi], 0x203a ; ": "
+05d4: 48 83 c7 02                      ; add rdi, 2
+05d8: 49 83 fb 02                      ; cmp r11, 2 ; ENOENT
+05dc: 74 19                            ; je @err_enoent -> err_enoent (05f7)
+05de: 49 83 fb 0d                      ; cmp r11, 13 ; EACCES
+05e2: 0f 84 4a 00 00 00                ; je @err_eacces -> err_eacces (0632)
+05e8: 49 83 fb 15                      ; cmp r11, 21 ; EISDIR
+05ec: 0f 84 6a 00 00 00                ; je @err_eisdir -> err_eisdir (065c)
+05f2: e9 8b 00 00 00                   ; jmp @err_eio -> err_eio (0682)
+; err_enoent:
+05f7: 48 b8 4e 6f 20 73 75 63 68 20    ; movabs rax, 0x2068637573206f4e ; "No such "
+0601: 48 89 07                         ; mov [rdi], rax
+0604: 48 83 c7 08                      ; add rdi, 8
+0608: 48 b8 66 69 6c 65 20 6f 72 20    ; movabs rax, 0x20726f20656c6966 ; "file or "
+0612: 48 89 07                         ; mov [rdi], rax
+0615: 48 83 c7 08                      ; add rdi, 8
+0619: 48 b8 64 69 72 65 63 74 6f 72    ; movabs rax, 0x726f746365726964 ; "director"
+0623: 48 89 07                         ; mov [rdi], rax
+0626: 48 83 c7 08                      ; add rdi, 8
+062a: c6 07 79                         ; mov byte [rdi], 0x79 ; "y"
+062d: 48 ff c7                         ; inc rdi
+0630: eb 7b                            ; jmp @err_newline -> err_newline (06ad)
+; err_eacces:
+0632: 48 b8 50 65 72 6d 69 73 73 69    ; movabs rax, 0x697373696d726550 ; "Permissi"
+063c: 48 89 07                         ; mov [rdi], rax
+063f: 48 83 c7 08                      ; add rdi, 8
+0643: 48 b8 6f 6e 20 64 65 6e 69 65    ; movabs rax, 0x65696e6564206e6f ; "on denie"
+064d: 48 89 07                         ; mov [rdi], rax
+0650: 48 83 c7 08                      ; add rdi, 8
+0654: c6 07 64                         ; mov byte [rdi], 0x64 ; "d"
+0657: 48 ff c7                         ; inc rdi
+065a: eb 51                            ; jmp @err_newline -> err_newline (06ad)
+; err_eisdir:
+065c: 48 b8 49 73 20 61 20 64 69 72    ; movabs rax, 0x7269642061207349 ; "Is a dir"
+0666: 48 89 07                         ; mov [rdi], rax
+0669: 48 83 c7 08                      ; add rdi, 8
+066d: c7 07 65 63 74 6f                ; mov dword [rdi], 0x6f746365 ; "ecto"
+0673: 48 83 c7 04                      ; add rdi, 4
+0677: 66 c7 07 72 79                   ; mov word [rdi], 0x7972 ; "ry"
+067c: 48 83 c7 02                      ; add rdi, 2
+0680: eb 2b                            ; jmp @err_newline -> err_newline (06ad)
+; err_eio:
+0682: 48 b8 49 6e 70 75 74 2f 6f 75    ; movabs rax, 0x756f2f7475706e49 ; "Input/ou"
+068c: 48 89 07                         ; mov [rdi], rax
+068f: 48 83 c7 08                      ; add rdi, 8
+0693: 48 b8 74 70 75 74 20 65 72 72    ; movabs rax, 0x7272652074757074 ; "tput err"
+069d: 48 89 07                         ; mov [rdi], rax
+06a0: 48 83 c7 08                      ; add rdi, 8
+06a4: 66 c7 07 6f 72                   ; mov word [rdi], 0x726f ; "or"
+06a9: 48 83 c7 02                      ; add rdi, 2
+; err_newline:
+06ad: c6 07 0a                         ; mov byte [rdi], 0x0a
+06b0: 48 ff c7                         ; inc rdi
+06b3: 48 89 fa                         ; mov rdx, rdi
+06b6: 4c 29 fa                         ; sub rdx, r15
+06b9: 4c 89 fe                         ; mov rsi, r15
+06bc: b8 01 00 00 00                   ; mov eax, 1 ; SYS_write
+06c1: bf 02 00 00 00                   ; mov edi, 2 ; stderr
+06c6: 0f 05                            ; syscall
+06c8: c3                               ; ret
+; --- invalid option: report it and exit without counting anything ---
+; bad_option:
+06c9: 41 88 c1                         ; mov r9b, al ; offending letter
+06cc: 48 b8 77 63 3a 20 69 6e 76 61    ; movabs rax, 0x61766e69203a6377 ; "wc: inva"
+06d6: 49 89 07                         ; mov [r15], rax
+06d9: 48 b8 6c 69 64 20 6f 70 74 69    ; movabs rax, 0x6974706f2064696c ; "lid opti"
+06e3: 49 89 47 08                      ; mov [r15+8], rax
+06e7: 41 c7 47 10 6f 6e 20 2d          ; mov dword [r15+16], 0x2d206e6f ; "on -"
+06ef: 41 c7 47 14 2d 20 27 00          ; mov dword [r15+20], 0x0027202d ; "- '" with a spare byte
+06f7: 45 88 4f 17                      ; mov [r15+23], r9b ; the letter
+06fb: 66 41 c7 47 18 27 0a             ; mov word [r15+24], 0x0a27 ; "'\n"
+0702: 48 b8 54 72 79 20 27 77 63 20    ; movabs rax, 0x2063772720797254 ; "Try 'wc "
+070c: 49 89 47 1a                      ; mov [r15+26], rax
+0710: 48 b8 2d 2d 68 65 6c 70 27 20    ; movabs rax, 0x2027706c65682d2d ; "--help' "
+071a: 49 89 47 22                      ; mov [r15+34], rax
+071e: 48 b8 66 6f 72 20 6d 6f 72 65    ; movabs rax, 0x65726f6d20726f66 ; "for more"
+0728: 49 89 47 2a                      ; mov [r15+42], rax
+072c: 48 b8 20 69 6e 66 6f 72 6d 61    ; movabs rax, 0x616d726f666e6920 ; " informa"
+0736: 49 89 47 32                      ; mov [r15+50], rax
+073a: 41 c7 47 3a 74 69 6f 6e          ; mov dword [r15+58], 0x6e6f6974 ; "tion"
+0742: 66 41 c7 47 3e 2e 0a             ; mov word [r15+62], 0x0a2e ; ".\n"
+0749: 49 c7 87 38 21 01 00 01 00 00 00 ; mov qword [r15+0x12138], 1 ; status 1
+0754: ba 40 00 00 00                   ; mov edx, 64
+0759: 4c 89 fe                         ; mov rsi, r15
+075c: b8 01 00 00 00                   ; mov eax, 1 ; SYS_write
+0761: bf 02 00 00 00                   ; mov edi, 2 ; stderr
+0766: 0f 05                            ; syscall
+0768: e9 43 fd ff ff                   ; jmp @exit_status -> exit_status (04b0)

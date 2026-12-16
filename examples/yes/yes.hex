@@ -1,0 +1,97 @@
+; yes — output a string repeatedly until killed
+; Static PIE ELF64 (Linux x86-64), W^X, non-executable stack
+; Header: 176 bytes (0x0000..0x00af) | Code: 176 bytes (0x00b0..0x015f) | Total: 352 bytes (0x0160)
+
+; === ELF64 Header (64 bytes) ===
+0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; e_ident: ELF64 LSB v1
+0010: 03 00 3e 00 01 00 00 00                          ; e_type=ET_DYN, e_machine=EM_X86_64, e_version=1
+0018: b0 00 00 00 00 00 00 00                          ; e_entry = 0x00b0
+0020: 40 00 00 00 00 00 00 00                          ; e_phoff = 64
+0028: 00 00 00 00 00 00 00 00                          ; e_shoff = 0
+0030: 00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00  ; e_flags=0, ehsize=64, phentsize=56, phnum=2
+
+; === Program Header 0: PT_LOAD (PF_R | PF_X, 56 bytes) ===
+0040: 01 00 00 00 05 00 00 00                          ; p_type=PT_LOAD, p_flags=PF_R|PF_X
+0048: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0050: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0058: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0060: 60 01 00 00 00 00 00 00                          ; p_filesz = 352 (0x0160)
+0068: 60 01 00 00 00 00 00 00                          ; p_memsz  = 352 (0x0160)
+0070: 00 10 00 00 00 00 00 00                          ; p_align  = 4096
+
+; === Program Header 1: PT_GNU_STACK (PF_R | PF_W, 56 bytes) ===
+0078: 51 e5 74 64 06 00 00 00                          ; p_type=PT_GNU_STACK, p_flags=PF_R|PF_W
+0080: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0088: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0090: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0098: 00 00 00 00 00 00 00 00                          ; p_filesz = 0
+00a0: 00 00 00 00 00 00 00 00                          ; p_memsz = 0
+00a8: 10 00 00 00 00 00 00 00                          ; p_align = 16
+
+; === Code (176 bytes, entry 0x00b0) ===
+00b0: 5b                        ; pop rbx                  ; argc
+00b1: 4c 8d 64 24 08            ; lea r12, [rsp+8]         ; &argv[1]
+00b6: 48 81 ec 00 20 00 00      ; sub rsp, 0x2000          ; 8 KiB output line buffer
+00bd: 48 89 e7                  ; mov rdi, rsp             ; write cursor
+00c0: 4c 8d ac 24 fd 1f 00 00   ; lea r13, [rsp+0x1ffd]    ; buffer limit
+00c8: 48 ff cb                  ; dec rbx                  ; argc - 1
+00cb: 74 4d                     ; jz 011a (default_y)
+00cd: 49 8b 34 24               ; mov rsi, [r12]           ; argv[1]
+00d1: 80 3e 2d                  ; cmp byte [rsi], '-'
+00d4: 75 15                     ; jne 00eb (arg_loop)
+00d6: 80 7e 01 2d               ; cmp byte [rsi+1], '-'
+00da: 75 0f                     ; jne 00eb (arg_loop)
+00dc: 80 7e 02 00               ; cmp byte [rsi+2], 0
+00e0: 75 09                     ; jne 00eb (arg_loop)
+00e2: 49 83 c4 08               ; add r12, 8               ; consume "--"
+00e6: 48 ff cb                  ; dec rbx
+00e9: 74 2f                     ; jz 011a (default_y)
+; arg_loop:
+00eb: 49 8b 34 24               ; mov rsi, [r12]
+; copy_loop:
+00ef: 8a 06                     ; mov al, [rsi]
+00f1: 84 c0                     ; test al, al
+00f3: 74 0f                     ; jz 0104 (arg_done)
+00f5: 4c 39 ef                  ; cmp rdi, r13
+00f8: 73 0a                     ; jae 0104 (arg_done)
+00fa: 88 07                     ; mov [rdi], al
+00fc: 48 ff c6                  ; inc rsi
+00ff: 48 ff c7                  ; inc rdi
+0102: eb eb                     ; jmp 00ef (copy_loop)
+; arg_done:
+0104: 49 83 c4 08               ; add r12, 8
+0108: 48 ff cb                  ; dec rbx
+010b: 74 13                     ; jz 0120 (add_nl)
+010d: 4c 39 ef                  ; cmp rdi, r13
+0110: 73 06                     ; jae 0118 (next_arg)
+0112: c6 07 20                  ; mov byte [rdi], ' '
+0115: 48 ff c7                  ; inc rdi
+; next_arg:
+0118: eb d1                     ; jmp 00eb (arg_loop)
+; default_y:
+011a: c6 07 79                  ; mov byte [rdi], 'y'
+011d: 48 ff c7                  ; inc rdi
+; add_nl:
+0120: c6 07 0a                  ; mov byte [rdi], '\n'
+0123: 48 ff c7                  ; inc rdi
+0126: 49 89 fd                  ; mov r13, rdi
+0129: 49 29 e5                  ; sub r13, rsp             ; line length
+; write_loop:
+012c: 49 89 e6                  ; mov r14, rsp
+012f: 4d 89 ef                  ; mov r15, r13
+; write_chunk:
+0132: b8 01 00 00 00            ; mov eax, 1               ; SYS_write
+0137: bf 01 00 00 00            ; mov edi, 1               ; stdout
+013c: 4c 89 f6                  ; mov rsi, r14
+013f: 4c 89 fa                  ; mov rdx, r15
+0142: 0f 05                     ; syscall
+0144: 48 83 f8 00               ; cmp rax, 0
+0148: 7e 0a                     ; jle 0154 (exit_err)
+014a: 49 01 c6                  ; add r14, rax
+014d: 49 29 c7                  ; sub r15, rax
+0150: 75 e0                     ; jnz 0132 (write_chunk)
+0152: eb d8                     ; jmp 012c (write_loop)
+; exit_err:
+0154: bf 01 00 00 00            ; mov edi, 1
+0159: b8 e7 00 00 00            ; mov eax, 231             ; SYS_exit_group
+015e: 0f 05                     ; syscall
