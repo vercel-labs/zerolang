@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "math/mat4_mul_vec4",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:e547765887c8995e0c66538522af43824201906e0b0a4643f6fd280a838192f4",
+    "convention.md": "sha256:3323078f6c71f4fd2b7bb4902085f6e5014af45055ef42cf225413c489137c3d",
+    "intent.md": "sha256:864b968b1b1f400bcac86ba1278324791e84db271dde051e75bc9ec18190196c",
+    "proof-card.md": "sha256:d81a4dfc3edc01ceeee69de9196bce53403c387e0c0d198871c73edac94c1398",
+    "tests/public.json": "sha256:32faf826e22a920eec45ecf73240a556c966bd8626c3b245a001548a9c64b633",
+    "x86_64.bin": "sha256:c85ff3a9b0fea5c58ef53dcf3d79bebc9c9c50867e76e2018d3750ca834e4700",
+    "x86_64.hex": "sha256:11fb218a77a5549d7ce018ee7bf7015899222c2e3187e013c763540176fc2cfa"
+  },
+  "bundle_digest": "sha256:e5e5bf2322a17cce1607ee90b409ee37ae59943962f2db25891c379032d61ec6"
+}

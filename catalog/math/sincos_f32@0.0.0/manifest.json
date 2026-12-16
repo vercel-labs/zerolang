@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "math/sincos_f32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:ad7b47ff542aa6c8be7de5c606eaf89bb06d7d2d6ef277253246279c26a8dd79",
+    "convention.md": "sha256:d16096273710d28df3778db7caaa7b512d0e8074344dee2fd597d8e6e5a83ded",
+    "intent.md": "sha256:118039454f1d8289e37603fd37c6086457f515569d4ed827ac33e7eacbb6e784",
+    "proof-card.md": "sha256:f1d6d14fce10a568a33c849c4634fcfdf1bd01dc20b250f66569ff96eb146a26",
+    "rodata.bin": "sha256:7108ad840490e937221901c8d2ed6acaa1d8eb006057ad452e1823f1ead833e2",
+    "tests/public.json": "sha256:0e7f3e9527551a880821927af21981ffaf27872325d1825f579163a668c1bd14",
+    "x86_64.bin": "sha256:d6032ad9c4f299327eaec11af0e970b22ea9fa56a1b840e218b4399e4c99013f",
+    "x86_64.hex": "sha256:91ca0b3676c8e6529465172f0b7338d0c89d30a32895e135d2ed572dae7c162a"
+  },
+  "bundle_digest": "sha256:8ab5d4a5cd438a8d50fa9a561bcad02d79bc1a5107f6edf2feed60c017ae755d"
+}

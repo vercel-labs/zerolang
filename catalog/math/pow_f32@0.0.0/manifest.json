@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "math/pow_f32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:cd215443d1d0a2b3fbaf0279e9cbfc4125547f190cb329d5cbd08aab4884d37f",
+    "convention.md": "sha256:3a1a75d377d1edbbbeb4257e714641dfd06f35933a0df36e7bd4522e89aa80c3",
+    "intent.md": "sha256:3422c4b285a18fd8ac779f970b8cd000658c6c340645c3c6a4876f03b840734d",
+    "proof-card.md": "sha256:859d6acfa322f2c16cb6c008bb73c29cb4a6cec9f8d5a9308652d14668aecdab",
+    "rodata.bin": "sha256:500a648e5dcd3ed77508a8c5049120d29be47762d35d892df3a470ddaf65dbc5",
+    "tests/public.json": "sha256:64f0e44ac5e57227938948ca3f1a3bbec2c74938a5895fde18112e2e8ab75fc7",
+    "x86_64.bin": "sha256:3093d4ab87cac0077d15aecb44faa6191d8af334b59f2de9d0852e17f1b2904e",
+    "x86_64.hex": "sha256:dab484eec18e849e2892cb14364d4547b3533f1fcbc72b238c28ef5fe3cd5933"
+  },
+  "bundle_digest": "sha256:f5ece2262c70c694e249354dae30942d16712f26f5952e40ab0db695a273b199"
+}

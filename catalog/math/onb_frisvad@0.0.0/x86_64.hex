@@ -1,0 +1,44 @@
+0000: 0f 28 d0                         ; movaps xmm2,xmm0
+0003: 0f 28 d8                         ; movaps xmm3,xmm0
+0006: 0f c6 db 55                      ; shufps xmm3,xmm3,0x55
+000a: 0f 12 e0                         ; movhlps xmm4,xmm0
+000d: b8 00 00 00 80                   ; mov eax,0x80000000
+0012: 66 0f 6e f8                      ; movd xmm7,eax
+0016: 0f 28 ef                         ; movaps xmm5,xmm7
+0019: 0f 54 ec                         ; andps xmm5,xmm4
+001c: b8 00 00 80 3f                   ; mov eax,0x3f800000
+0021: 66 0f 6e f0                      ; movd xmm6,eax
+0025: 0f 56 ee                         ; orps xmm5,xmm6
+0028: 0f 28 cc                         ; movaps xmm1,xmm4
+002b: f3 0f 58 cd                      ; addss xmm1,xmm5
+002f: 0f 28 c6                         ; movaps xmm0,xmm6
+0032: 0f 57 c7                         ; xorps xmm0,xmm7
+0035: f3 0f 5e c1                      ; divss xmm0,xmm1
+0039: 0f 28 c8                         ; movaps xmm1,xmm0
+003c: 0f 28 e2                         ; movaps xmm4,xmm2
+003f: f3 0f 59 e3                      ; mulss xmm4,xmm3
+0043: f3 0f 59 e1                      ; mulss xmm4,xmm1
+0047: 0f 28 c2                         ; movaps xmm0,xmm2
+004a: f3 0f 59 c0                      ; mulss xmm0,xmm0
+004e: f3 0f 59 c1                      ; mulss xmm0,xmm1
+0052: f3 0f 59 c5                      ; mulss xmm0,xmm5
+0056: f3 0f 58 c6                      ; addss xmm0,xmm6
+005a: 0f 28 f4                         ; movaps xmm6,xmm4
+005d: f3 0f 59 f5                      ; mulss xmm6,xmm5
+0061: 0f 14 c6                         ; unpcklps xmm0,xmm6
+0064: 0f 28 f2                         ; movaps xmm6,xmm2
+0067: f3 0f 59 f5                      ; mulss xmm6,xmm5
+006b: 0f 57 f7                         ; xorps xmm6,xmm7
+006e: 45 0f 57 c0                      ; xorps xmm8,xmm8
+0072: 41 0f 14 f0                      ; unpcklps xmm6,xmm8
+0076: 0f 16 c6                         ; movlhps xmm0,xmm6
+0079: 0f 28 f3                         ; movaps xmm6,xmm3
+007c: f3 0f 59 f3                      ; mulss xmm6,xmm3
+0080: f3 0f 59 f1                      ; mulss xmm6,xmm1
+0084: f3 0f 58 f5                      ; addss xmm6,xmm5
+0088: 0f 28 cc                         ; movaps xmm1,xmm4
+008b: 0f 14 ce                         ; unpcklps xmm1,xmm6
+008e: 0f 57 df                         ; xorps xmm3,xmm7
+0091: 41 0f 14 d8                      ; unpcklps xmm3,xmm8
+0095: 0f 16 cb                         ; movlhps xmm1,xmm3
+0098: c3                               ; ret
