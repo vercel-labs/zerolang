@@ -1217,6 +1217,7 @@ const BATCH2_DECODED_AND_REFUSED: Batch2Fixture[] = [
   { name: "vpand", hex: "c5 f1 db c2 c3", opClass: "avx_bitwise", opName: "vpand", dstReg: "xmm0", srcReg: "xmm1", srcReg2: "xmm2", opWidth: 128, srcWidth: 128, imm: null, memBytes: null, locked: false },
   { name: "vpshufb", hex: "c4 e2 71 00 c2 c3", opClass: "avx_shuffle", opName: "vpshufb", dstReg: "xmm0", srcReg: "xmm1", srcReg2: "xmm2", opWidth: 128, srcWidth: 128, imm: null, memBytes: null, locked: false },
   { name: "vpmovmskb", hex: "c5 f9 d7 c1 c3", opClass: "avx_bitmask", opName: "vpmovmskb", dstReg: "eax", srcReg: "xmm1", srcReg2: null, opWidth: 32, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "vpbroadcastb into ymm reads an xmm source", hex: "c4 e2 7d 78 c1 c3", opClass: "avx_broadcast", opName: "vpbroadcastb", dstReg: "ymm0", srcReg: "xmm1", srcReg2: null, opWidth: 256, srcWidth: 8, imm: null, memBytes: null, locked: false },
   { name: "bzhi", hex: "c4 e2 68 f5 c1 c3", opClass: "bmi", opName: "bzhi", dstReg: "eax", srcReg: "ecx", srcReg2: "edx", opWidth: 32, srcWidth: 32, imm: null, memBytes: null, locked: false },
   { name: "vpandd", hex: "62 f1 75 48 db c2 c3", opClass: "evex_bitwise", opName: "vpandd", dstReg: "zmm0", srcReg: "zmm1", srcReg2: "zmm2", opWidth: 512, srcWidth: 512, imm: null, memBytes: null, locked: false },
   { name: "vmovdqu8", hex: "62 f1 7f 48 6f c1 c3", opClass: "evex_mov", opName: "vmovdqu8", dstReg: "zmm0", srcReg: "zmm1", srcReg2: null, opWidth: 512, srcWidth: 512, imm: null, memBytes: null, locked: false },

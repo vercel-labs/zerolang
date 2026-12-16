@@ -903,7 +903,9 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
   }
 
   if (layout === "vbcast8") {
-    const eff = effective(cur, p, 1, true, st.ll);
+    // The register source is an XMM register whatever the destination length is: the
+    // form reads one byte from it, not a 256-bit or 512-bit window.
+    const eff = effective(cur, p, 1, true, 1);
     if (eff.ok === false) return eff;
     if (st.vvvv !== 0) return fail(cur, offset, form.mnemonic + " carries no third operand");
     const reg = vecName((((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0), st.ll);
