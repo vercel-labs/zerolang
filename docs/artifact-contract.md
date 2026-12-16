@@ -176,7 +176,8 @@ metadata that the verifier would trust instead of reading the bytes.
   only its own digest is not a rollback target.
 - Rollback restores the range table with the image: `project.json` takes the ranges the
   target receipt recorded, so the lengths on disk are the lengths that receipt verified.
-  A rollback that refuses puts the table back as it was.
+  A rollback that refuses puts the table back as it was. Fields a rollback does not set,
+  such as `catalog_ranges`, stay as they were.
 - A publication or a rollback replaces `app` through a rename over that entry. Both refuse
   an `app`, or a project directory, that is a symbolic link, so a working image never lands
   outside the project.
@@ -378,7 +379,8 @@ Rules, all mandatory, for both primitives:
    one write is one replacement of a range's bytes and its declared length.
 10. **The range table and the revision move together.** A write replaces `project.json` by a
     rename and puts it back when publication refuses, so the table never describes a revision
-    the store did not publish.
+    the store did not publish. The write sets the schema, the target, the ABI, and the ranges,
+    and leaves every other field of the file, such as `catalog_ranges`, as it was.
 
 ### 9.1 `offset propose`
 

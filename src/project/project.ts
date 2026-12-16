@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { digestBytes, digestText } from "../receipt/receipt.ts";
+import type { CatalogRange } from "../verify/elf.ts";
 import { LEAF_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 
 export type RangeSpec = {
@@ -30,6 +31,12 @@ export type ProjectFile = {
   target: string;
   abi: string;
   ranges: RangeSpec[];
+  /**
+   * The catalog bundles the image carries, as the author wrote them. `verify-elf` reads
+   * and validates this list, and it belongs to the image rather than to the range table:
+   * a command that replaces the table writes this list back unchanged.
+   */
+  catalog_ranges?: CatalogRange[];
 };
 
 export type Project = {

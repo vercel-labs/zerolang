@@ -1049,6 +1049,7 @@ function writeCommand(args: Args): number {
     target: project.file.target,
     abi: project.file.abi,
     ranges: nextRanges,
+    catalog_ranges: project.file.catalog_ranges,
   };
   const nextProject: Project = {
     dir: project.dir,
@@ -1327,12 +1328,14 @@ function rollbackCommand(args: Args): number {
   // back with it. A write moves a range's used length, and a table left at the newer length
   // makes `test`, `edit`, and `write` refuse the restored revision as receipt-untrusted. The
   // table is taken from the receipt that was just authenticated, and put back when the
-  // pointer does not move.
+  // pointer does not move. The catalog placements describe the image and are carried
+  // through: they are not part of the table a rollback restores.
   const restored: ProjectFile = {
     schema: project.file.schema,
     target: project.file.target,
     abi: project.file.abi,
     ranges: rangesFromRecords(revision.sealed.receipt.ranges),
+    catalog_ranges: project.file.catalog_ranges,
   };
   const previousText = readProjectText(project.dir);
   const table = writeProjectFile(project.dir, restored);
