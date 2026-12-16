@@ -513,6 +513,33 @@ test("a leaf longer than 64 instructions is decoded whole", { skip: unavailable 
   assert.deepEqual(checked.batch.disagreements.map((disagreement) => disagreement.message), []);
 });
 
+test("a catalog bundle longer than 256 bytes is decoded whole", { skip: unavailable }, () => {
+  const bytes = Array.from(readFileSync(join(ROOT, "catalog/img/write_png_stored@0.0.0/x86_64.bin")));
+  assert.equal(bytes.length > 256, true);
+
+  const ours = decodeLeaf(bytes);
+  if (ours.ok === false) {
+    assert.fail(`expected our decoder to accept write_png_stored: ${ours.message}`);
+  }
+  const outside = disassemble([bytes]);
+  if (outside.ok === false) {
+    assert.fail(outside.message);
+  }
+  const theirs = outside.cases[0];
+  assert.notEqual(theirs, undefined);
+  if (theirs === undefined || theirs.ok === false) {
+    assert.fail(`the outside decoder rejected a bundle of ${bytes.length} bytes`);
+  }
+  assert.equal(theirs.insns.length, ours.insns.length);
+
+  const checked = checkCases([bytes]);
+  if (checked.ok === false) {
+    assert.fail(checked.message);
+  }
+  assert.equal(checked.batch.accepted, 1);
+  assert.deepEqual(checked.batch.disagreements.map((disagreement) => disagreement.message), []);
+});
+
 /**
  * The oracle builds itself on demand. A host with no C compiler must get the install
  * hint rather than a crash, so the child process below runs a copy of the three files

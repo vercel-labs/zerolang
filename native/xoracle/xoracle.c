@@ -65,7 +65,7 @@ static void print_operand(const ZydisDecodedOperand *operand) {
   }
 }
 
-/** Parses hex bytes from `line` into `bytes`, returning the count or -1. */
+/** Parses hex bytes from `line` into `bytes`, returning the count, -1 on bad hex, or -2 on overflow. */
 static int parse_hex(const char *line, ZyanU8 *bytes, size_t capacity) {
   size_t count = 0;
   const char *p = line;
@@ -82,7 +82,7 @@ static int parse_hex(const char *line, ZyanU8 *bytes, size_t capacity) {
       return -1;
     }
     if (count >= capacity) {
-      return -1;
+      return -2;
     }
     bytes[count++] = (ZyanU8)value;
     p += used;
@@ -108,16 +108,21 @@ int main(int argc, char **argv) {
   }
   printf("V\t%08llx\n", (unsigned long long)ZydisGetVersion());
 
-  char line[8192];
-  ZyanU8 bytes[256];
-  /* The shortest instruction is one byte, so a leaf of `length` bytes holds at most
-     `length` instructions; sizing the arrays to the input buffer covers every leaf
+  /* Catalog bundles can run up to 4096 bytes (12,288 spaced hex chars per line). */
+  static char line[32768];
+  static ZyanU8 bytes[4096];
+  /* The shortest instruction is one byte, so a buffer of `length` bytes holds at most
+     `length` instructions. Sizing the arrays to the input buffer covers every bundle
      the parser accepts. */
   static ZydisDecodedInstruction decoded[sizeof bytes];
   static ZydisDecodedOperand decoded_operands[sizeof bytes][ZYDIS_MAX_OPERAND_COUNT];
 
   while (fgets(line, sizeof line, input) != ZYAN_NULL) {
     int length = parse_hex(line, bytes, sizeof bytes);
+    if (length == -2) {
+      printf("E\texceeds %zu-byte buffer\n", sizeof bytes);
+      continue;
+    }
     if (length < 0) {
       printf("E\tnot hex bytes\n");
       continue;
