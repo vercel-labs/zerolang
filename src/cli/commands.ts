@@ -54,6 +54,7 @@ import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
 import { profileWithMap } from "../profile/sample-map.ts";
+import { runLspServer } from "../lsp/server.ts";
 import { offsetCommand } from "../offset/cli.ts";
 
 export const NAME = "zero";
@@ -71,10 +72,12 @@ export const ALL_COMMANDS: readonly string[] = [
   "run-leaf",
   "trace-leaf",
   "run-elf",
+  "fuzz",
   "profile",
   "lint-offsets",
   "fmt",
   "lint",
+  "lsp",
   "catalog",
   "create",
   "observe",
@@ -115,11 +118,14 @@ const USAGE = [
   "  zero fmt  --file <path> [--check]       rewrite a hex source in canonical form",
   "  zero lint --file <path> [--base <hex>] [--json]",
   "                                          check rulers, branches, comments, and encodings",
+  "  zero lsp                                serve diagnostics, hover, and labels over stdio",
   "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
   "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
   "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
   "  zero trace-leaf  --code FILE [--json]   run a leaf and record its instruction trace",
   "  zero run-elf     --elf FILE  [--json]   run a whole static ELF64 program in the guest",
+  "  zero fuzz        --elf FILE [--source FILE] [--iterations N] [--seed N] [--json]",
+  "                                          run a whole program on generated input, and report each crash's line",
   "  zero profile     --file <hex> --perf-input <perf-script-output> [--load-va <hex>] [--top <n>]",
   "                                          map recorded instruction pointers to hex lines and comments",
   "  zero offset propose (--project <dir> --range <id> | --file <path>) --at <off> --expected <hex> --new <hex>",
@@ -710,6 +716,12 @@ function offsetNumber(text: string): number | null {
   return null;
 }
 
+/** `zero lsp`: the stdio server runs until its client sends `exit` or closes the input. */
+function lspCommand(): number {
+  runLspServer(VERSION);
+  return EXIT_OK;
+}
+
 function editCommand(args: Args): number {
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
@@ -1153,6 +1165,7 @@ export function runCli(argv: readonly string[]): number {
   if (command === "lint-offsets") return lintOffsetsCommand(parsed);
   if (command === "fmt") return runFmt(args.slice(1));
   if (command === "lint") return runLint(args.slice(1));
+  if (command === "lsp") return lspCommand();
   if (command === "edit") return editCommand(parsed);
   if (command === "test") return testCommand(parsed);
   if (command === "revisions") return revisionsCommand(parsed);
