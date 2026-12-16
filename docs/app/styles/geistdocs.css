@@ -56,3 +56,30 @@
 [data-geistdocs-article="body"] td:has(> .tabular-nums) {
   @apply text-right;
 }
+
+/*
+ * Numbered headings read as plain text. The theme wraps a heading written as
+ * `1. Title` into a stepped list, which draws the number in a circle beside a
+ * vertical rail. This template uses the number in the heading line instead.
+ */
+.fd-steps {
+  counter-reset: step;
+  margin-left: 0;
+  border-left-width: 0;
+  padding-left: 0;
+}
+
+.fd-step::before {
+  display: none;
+  content: none;
+  counter-increment: none;
+}
+
+.fd-step {
+  padding-left: 0;
+}
+
+.fd-step > :first-child::before {
+  content: counter(step) ". ";
+  counter-increment: step;
+}
