@@ -1,7 +1,7 @@
 ---
 title: Verifier, catalog and offset commands
-description: Flags, JSON report fields, and examples for zero verify-leaf, zero verify-elf, zero catalog validate and zero lint-offsets
-summary: Static leaf and whole-image verification, direct call-contract checking, source-line mapping, catalog bundle validation, and ruler and branch-comment checks.
+description: Flags, JSON report fields, and examples for zero verify-leaf, zero verify-elf, zero catalog validate, zero lint-offsets and zero offset propose
+summary: Static leaf and whole-image verification, direct call-contract checking, source-line mapping, catalog bundle validation, ruler and branch-comment checks, and the displacements a length-changing edit breaks.
 related:
   - /docs/cli
   - /docs/cli/host-execution
@@ -9,8 +9,8 @@ related:
   - /docs/reference/failure-codes
 ---
 
-All four commands run statically inside the binary. None starts a guest, opens a project store, or
-writes a file.
+All five commands run statically inside the binary and write no file. None starts a guest.
+`verify-elf` and `offset propose` open a project, and both only read it.
 
 ## `zero verify-leaf`
 
@@ -361,3 +361,83 @@ every problem in `problems`. The problem codes are `ruler-mismatch`, `branch-tar
 `label-unknown`, and `label-duplicate`, each at exit 1. A source the hex parser refuses reports the
 parser's code, message, and line at exit 1. A missing `--file`, an unreadable path, or a `--base`
 that is not a number is a usage error at exit 2.
+
+## `zero offset propose`
+
+Reports the bytes a length-changing replacement breaks. `zero edit` replaces bytes with the same
+number of bytes, so a replacement of a different length moves every instruction after the replaced
+span and leaves each relative field reaching the wrong place. The command names every such field and
+the bytes that keep its target. It writes nothing.
+
+```sh
+$ zero offset propose --project ./counter --range leaf --at 5 \
+    --expected "b8 01 00 00 00" --new "31 c0"
+offset propose: leaf at 5, 5 bytes become 2
+decoded 4 instructions, cross-checked with builtin-x64, 1 displacement moves
+
+@@ -0,11 +0,8 @@
+-0000: 48 85 f6 74 05 b8 01 00 00 00 c3
++0000: 48 85 f6 74 02 31 c0 c3
+
+no command in this build writes a range of a new length
+proposed bytes: 48 85 f6 74 02 31 c0 c3
+```
+
+The jump at offset 3 reached the `ret` at offset 10. Removing three bytes moves the `ret` to offset
+7, and its displacement falls from 5 to 2.
+
+A replacement of the same length applies through `zero edit`, so the command suggests one call for
+the replaced span and one for each moved field, each equal-length. A replacement that changes the
+length needs a command that sets a range's used length. This build has none, so the report carries
+the arguments in `suggested_write` and the bytes in `proposed_hex`. A build whose command list has
+`write` also prints the `zero write` call in `suggested_commands`.
+
+### `offset propose` flags
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--project <dir>` and `--range <id>` | one of this pair or `--file` | The range to read. Its used bytes are the window |
+| `--file <path>` | one of this pair or `--project` | A hex file. The `; code:` span that holds `--at` is the window |
+| `--at <n>` | yes | The offset the replacement starts at, in decimal or `0x` hex. It must be an instruction boundary |
+| `--expected "<hex>"` | yes | The bytes the replacement replaces. They must be whole instructions and must match the window. An empty value inserts `--new` at `--at` |
+| `--new "<hex>"` | yes | The replacement bytes, of any length. An empty value removes the expected bytes |
+| `--json` | no | Prints the whole report as one JSON object |
+
+### `offset propose` output
+
+| Field | Meaning |
+| --- | --- |
+| `source`, `project`, `range`, `file` | What was read, and the range id or the file path |
+| `at`, `absolute_at` | The offset inside the window, and the same offset in the source |
+| `old_length`, `new_length`, `delta` | The length of `--expected`, the length of `--new`, and the difference |
+| `decoders` | The second decoder that agreed, and how many instructions both decoded |
+| `instructions` | The proposed window as decoded, with the offset each direct transfer reaches |
+| `relocated` | One entry per displacement that changes, with `insn_offset`, `kind`, `offset`, `length`, `old_disp`, `new_disp`, `target`, `old_hex`, and `new_hex` |
+| `proposed_hex` | The window after the edit, with every relocated field applied |
+| `diff` | A unified diff of the window in 16-byte rows |
+| `suggested_edits`, `suggested_commands` | The equal-length edits, and those edits as `zero edit` calls. Empty for a length change |
+| `suggested_write` | The `project`, `range`, `leaf_hex`, `old_length`, and `new_length` a range write takes for a length change, or `null` |
+
+Kinds in `relocated` are `jmp`, `jcc`, `call`, and `rip-relative`. A `jmp rel8` and a `jcc rel8`
+carry a one-byte displacement. A `jmp rel32`, a `jcc rel32`, a `call rel32`, and a RIP-relative
+`disp32` carry four.
+
+The proposed window is decoded by both decoders before the command reports it. The offsets in
+`relocated` are offsets in the proposed window, so a field after the replaced span sits at its new
+offset. The offsets in `suggested_edits` are offsets in the window the command read.
+
+### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `target-inside-replaced-span` | A transfer or a RIP-relative operand reaches an offset the replacement replaces |
+| `rel8-overflow`, `disp32-overflow` | The new displacement does not fit the field. An encoding is never widened |
+| `unaligned-offset` | `--at` is not an instruction boundary, or it lands in a data span |
+| `span-splits-instruction` | `--expected` ends inside an instruction |
+| `expected-mismatch` | A byte of `--expected` is not the byte at that offset |
+| `offset-out-of-range` | `--at` or the expected span runs past the window |
+| `undecodable`, `decoder-disagreement` | The window, or the proposed window, is not a sequence both decoders agree on |
+| `range-unknown`, `project-missing`, `project-invalid` | The project or the range could not be read |
+
+A refusal exits 1. A missing flag, both `--project` and `--file`, `--range` without `--project`, or a
+`--at` that is not a number exits 2.

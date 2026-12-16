@@ -52,6 +52,7 @@ import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
 import { profileWithMap } from "../profile/sample-map.ts";
+import { offsetCommand } from "../offset/cli.ts";
 
 export const NAME = "zero";
 export const VERSION = "0.11.0";
@@ -79,6 +80,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "revisions",
   "receipt",
   "rollback",
+  "offset",
 ];
 
 const EXIT_OK = 0;
@@ -116,6 +118,8 @@ const USAGE = [
   "                                          run a whole program on generated input, and report each crash's line",
   "  zero profile     --file <hex> --perf-input <perf-script-output> [--load-va <hex>] [--top <n>]",
   "                                          map recorded instruction pointers to hex lines and comments",
+  "  zero offset propose (--project <dir> --range <id> | --file <path>) --at <off> --expected <hex> --new <hex>",
+  "                                          read-only: the displacements a length change breaks",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -1149,6 +1153,14 @@ export function runCli(argv: readonly string[]): number {
   if (command === "receipt") return receiptCommand(parsed);
   if (command === "rollback") return rollbackCommand(parsed);
   if (command === "profile") return profileCommand(parsed);
+  if (command === "offset") {
+    return offsetCommand({
+      sub: parsed.positionals[0] ?? null,
+      flags: parsed.flags,
+      json: wantsJson,
+      commands: ALL_COMMANDS,
+    });
+  }
 
   process.stderr.write(JSON.stringify({ ok: false, error: "unknown-command", command }) + "\n");
   return EXIT_USAGE;
