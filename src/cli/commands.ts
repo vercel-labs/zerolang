@@ -4,7 +4,7 @@
  *
  * Every command prints JSON. A rejected artifact exits 1, a usage error exits 2.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -239,6 +239,69 @@ function readTextFlag(args: Args, name: string): string | null {
     return readFileSync(value, "utf8");
   } catch {
     return null;
+  }
+}
+
+/** Room for the line breaks, rulers, and comments a hex view puts around its bytes. */
+const LEAF_FILE_OVERHEAD = 256;
+
+/**
+ * The most text a hex file can hold and still describe a leaf that fits a range: two
+ * characters per byte, plus the fixed allowance above. A larger file cannot name a leaf the
+ * range holds, whatever its bytes are, so its size alone decides the refusal.
+ */
+function leafFileLimit(capacity: number): number {
+  return capacity * 2 + LEAF_FILE_OVERHEAD;
+}
+
+type LeafFileText =
+  | { ok: true; text: string }
+  | { ok: false; status: "rejected"; message: string }
+  | { ok: false; status: "unreadable"; message: string };
+
+/**
+ * Reads a `--leaf-file` up to the bytes a range of `capacity` bytes can need. The size is
+ * checked first, and the read stops at the same bound, so a file of any size is refused or
+ * read for its first bytes only.
+ */
+function readLeafFile(path: string, capacity: number): LeafFileText {
+  const limit = leafFileLimit(capacity);
+  const tooLarge = (size: number): LeafFileText => ({
+    ok: false,
+    status: "rejected",
+    message:
+      "the leaf file " + path + " is " + String(size) + " bytes, past the " + String(limit) +
+      " bytes of hex text a range of " + String(capacity) + " bytes can hold",
+  });
+  let fd = -1;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return { ok: false, status: "unreadable", message: "cannot read " + path };
+  }
+  try {
+    const size = fstatSync(fd).size;
+    if (size > limit) {
+      return tooLarge(size);
+    }
+    const buffer = Buffer.alloc(limit + 1);
+    let total = 0;
+    while (total < buffer.length) {
+      const read = readSync(fd, buffer, total, buffer.length - total, total);
+      if (read <= 0) {
+        break;
+      }
+      total += read;
+    }
+    if (total > limit) {
+      // The file grew past the limit after its size was checked.
+      return tooLarge(total);
+    }
+    return { ok: true, text: buffer.toString("utf8", 0, total) };
+  } catch {
+    return { ok: false, status: "unreadable", message: "cannot read " + path };
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -966,10 +1029,14 @@ function writeCommand(args: Args): number {
   }
   let text: string | null = leafHex;
   if (leafFile !== null) {
-    text = readTextFlag(args, "leaf-file");
-    if (text === null) {
-      return usageError("cannot read " + leafFile);
+    const read = readLeafFile(leafFile, range.capacity);
+    if (read.ok === false) {
+      if (read.status === "unreadable") {
+        return usageError(read.message);
+      }
+      return refuse("leaf-file-too-large", read.message);
     }
+    text = read.text;
   }
   if (text === null) {
     return usageError("write needs --leaf-file <path> or --leaf-hex <hex>");

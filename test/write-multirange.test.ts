@@ -6,7 +6,7 @@
  * the bytes the template holds, and read the header fields out of them.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -150,6 +150,49 @@ test("a leaf larger than the range's capacity is refused and publishes nothing",
   assert.equal(revisionList(dir).length, 1, "no revision was published");
   assert.equal(readFileSync(join(dir, "project.json"), "utf8"), table, "the range table did not move");
   assert.deepEqual(appBytes(dir), before, "the image did not change");
+});
+
+test("write takes a leaf from a hex file that fits the range", () => {
+  const dir = twoRanges();
+  const leafPath = join(dir, "leaf.hex");
+  writeFileSync(leafPath, "0000: 31 c0 c3        ; xor eax, eax; ret\n");
+
+  const written = runCli(["write", "--project", dir, "--range", "leaf_b", "--leaf-file", leafPath]);
+  assert.equal(written.status, 0, written.stdout + written.stderr);
+  assert.equal(json(written).used_length, 3);
+  assert.deepEqual(appBytes(dir).slice(64, 67), [0x31, 0xc0, 0xc3]);
+});
+
+test("a leaf file larger than the range can name is refused without being read", () => {
+  const dir = twoRanges();
+  const before = appBytes(dir);
+  const table = readFileSync(join(dir, "project.json"), "utf8");
+  const leafPath = join(dir, "huge.hex");
+  // A sparse file of one gibibyte: more text than any reader could hold in one string, so only
+  // a refusal decided from the file's size can answer.
+  writeFileSync(leafPath, "");
+  truncateSync(leafPath, 1 << 30);
+
+  const refused = runCli(["write", "--project", dir, "--range", "leaf_b", "--leaf-file", leafPath]);
+  assert.equal(refused.status, 1);
+  const report = json(refused);
+  assert.equal(report.code, "leaf-file-too-large");
+  assert.match(String(report.message), /1073741824 bytes/);
+  assert.match(String(report.message), /bytes of hex text a range of 64 bytes can hold/);
+  assert.equal(revisionList(dir).length, 1, "no revision was published");
+  assert.equal(readFileSync(join(dir, "project.json"), "utf8"), table, "the range table did not move");
+  assert.deepEqual(appBytes(dir), before, "the image did not change");
+});
+
+test("a leaf file inside the text bound whose bytes do not fit reports capacity-overflow", () => {
+  const dir = twoRanges();
+  const leafPath = join(dir, "long.hex");
+  writeFileSync(leafPath, "90 ".repeat(65));
+
+  const refused = runCli(["write", "--project", dir, "--range", "leaf_b", "--leaf-file", leafPath]);
+  assert.equal(refused.status, 1);
+  assert.equal(json(refused).code, "capacity-overflow");
+  assert.match(String(json(refused).message), /65 bytes, past the range's capacity of 64/);
 });
 
 test("a range table the authenticated revision does not record is refused before the write", () => {
