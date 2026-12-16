@@ -1,0 +1,145 @@
+---
+title: CLI reference
+description: Every zero command, alias, flag, exit code, and JSON report
+summary: One binary, zero, runs the verifier, the catalog validator, the isolated guest runner, the profiler, and the project store.
+related:
+  - /docs/cli/verifier-and-catalog
+  - /docs/cli/host-execution
+  - /docs/cli/project-commands
+  - /docs/reference/failure-codes
+---
+
+One binary, `zero`, runs the static verifier, the catalog validator, the isolated Linux guest
+runner, the profiler, and the project revision store. The same source (`src/cli.ts`) runs under
+Node 24 as `node src/cli.ts` and as the `scriptc --strict` binary `dist/zero` built by
+`pnpm run build`. The binary looks for `dist/guest-exec` beside itself, because `zero test` and
+the host commands run code through that helper.
+
+## 1.​ Command index
+
+| Command | Aliases | Page | Summary |
+| --- | --- | --- | --- |
+| `zero --version [--json]` | `-v`, `version` | this page | Prints the version, target, leaf ABI, and contract version |
+| `zero --help [--json]` | `-h`, `help` | this page | Prints the usage text, or the 15-command list as JSON |
+| `zero verify-leaf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies one leaf from `--hex` or `--file`, with an optional call table |
+| `zero catalog validate` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Validates a catalog bundle (`--dir`) or one `contract.json` (`--contract`) |
+| `zero run-leaf` | | [Host execution](/docs/cli/host-execution) | Verifies one leaf and runs it in the isolated guest |
+| `zero trace-leaf` | | [Host execution](/docs/cli/host-execution) | Runs one leaf and records the registers before every instruction |
+| `zero run-elf` | | [Host execution](/docs/cli/host-execution) | Runs a static ELF64 program at the addresses its headers name |
+| `zero profile` | | [Host execution](/docs/cli/host-execution) | Maps recorded instruction pointers to the lines and labels of a hex file |
+| `zero create` | `init` | [Project commands](/docs/cli/project-commands) | Creates a project and publishes its first revision |
+| `zero observe` | `read` | [Project commands](/docs/cli/project-commands) | Prints a range's bytes, capacity, used length, and digest |
+| `zero edit` | | [Project commands](/docs/cli/project-commands) | Replaces bytes in place, verifies, and publishes a revision |
+| `zero test` | | [Project commands](/docs/cli/project-commands) | Verifies every range against the authenticated revision and runs the public cases |
+| `zero revisions` | | [Project commands](/docs/cli/project-commands) | Lists the stored revisions and the current one |
+| `zero receipt` | | [Project commands](/docs/cli/project-commands) | Re-derives the current receipt and checks its authentication |
+| `zero rollback` | | [Project commands](/docs/cli/project-commands) | Points the project at an earlier revision |
+
+`--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
+`create` also answers to `init`, and `observe` also answers to `read`.
+
+## 2.​ Exit codes
+
+| Status | Meaning | Stream |
+| --- | --- | --- |
+| <Num>0</Num> | The command ran: the leaf verified, the bundle is valid, the guest returned or exited cleanly, or the project operation was accepted | `stdout` (JSON) |
+| <Num>1</Num> | The artifact or the run was refused: a verifier rejection, an invalid bundle, a guest fault, trap, or limit, a diverging prediction, or a refused project operation | `stdout` (JSON) |
+| <Num>2</Num> | The command could not run: no command, an unknown command, a missing or conflicting flag, or an unreadable input file | `stderr` (JSON line) |
+
+A non-zero status still prints its JSON report. The project commands print a refusal as
+`{"ok":false,"code":<code>,"message":<text>}`. The evaluator and host commands print one as
+`{"ok":false,"error":<code>,"detail":<text>}`, and the host commands also include the usage text
+for that command. The full list of codes is on the
+[failure and refusal page](/docs/reference/failure-codes).
+
+With no arguments, `zero` writes `zero: no command given` and the usage text to `stderr`, and
+exits 2. With a command it does not know, it writes one JSON line to `stderr`, with or without
+`--json`:
+
+```sh
+$ zero frobnicate --json
+{"ok":false,"error":"unknown-command","command":"frobnicate"}
+$ echo $?
+2
+```
+
+## 3.​ `--version` and `--help`
+
+```sh
+$ zero --version --json
+{"name":"zero","version":"0.10.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+```
+
+```sh
+$ zero --help --json
+{"name":"zero","version":"0.10.0","commands":["--version","--help","verify-leaf","run-leaf","trace-leaf","run-elf","profile","catalog","create","observe","edit","test","revisions","receipt","rollback"]}
+```
+
+Without `--json`, `zero --version` prints one line, `zero 0.10.0 (linux-x86_64)`, and
+`zero --help` prints the usage text for every command.
+
+## 4.​ Flag index
+
+Every command accepts `--json`, whether or not it changes anything. These are the 44 long option
+strings the binary parses. `--version` and `--help` are commands in the first position, not flags
+that a command takes after its name.
+
+| Flag | Commands |
+| --- | --- |
+| `--allow-no-namespaces` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--allow-syscalls` | `run-elf` |
+| `--argv` | `run-elf` |
+| `--break-offset` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--caller-va` | `verify-leaf` |
+| `--calls` | `verify-leaf` |
+| `--code` | `run-leaf`, `trace-leaf` |
+| `--code-hex` | `run-leaf`, `trace-leaf` |
+| `--contract` | `catalog validate` |
+| `--cpu-ms` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--dir` | `catalog validate` |
+| `--elf` | `run-elf` |
+| `--expected` | `edit` |
+| `--file` | `verify-leaf`, `profile` |
+| `--fixture-dir` | `run-elf` |
+| `--help` | first argument only |
+| `--hex` | `verify-leaf` |
+| `--intent-file` | `create` |
+| `--json` | every command |
+| `--leaf` | `create` |
+| `--load-va` | `profile` |
+| `--max-code` | `run-elf` |
+| `--max-input` | `run-elf` |
+| `--max-steps` | `run-leaf`, `trace-leaf` |
+| `--new` | `edit` |
+| `--offset` | `edit` |
+| `--perf-input` | `profile` |
+| `--predict` | `trace-leaf` |
+| `--project` | `observe`, `edit`, `test`, `revisions`, `receipt`, `rollback` |
+| `--range` | `create`, `observe`, `edit`, `test` |
+| `--rss-bytes` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--source` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--stack-bytes` | `run-elf` |
+| `--stdin` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--stdin-hex` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--stdout-cap` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--tests-file` | `create` |
+| `--timeout-ms` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--timings` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--to` | `rollback` |
+| `--top` | `profile` |
+| `--unverified` | `run-leaf`, `trace-leaf` |
+| `--version` | first argument only |
+| `--watch-addr` | `run-leaf`, `trace-leaf`, `run-elf` |
+
+`-v` and `-h` are the only single-dash forms. A project or evaluator command also takes a value
+after an equals sign, as in `--offset=13`. A host command takes its value as the next argument, so
+`--code-hex=31c0` is a usage error.
+
+## 5.​ Pages in this section
+
+- [Verifier and catalog commands](/docs/cli/verifier-and-catalog): `verify-leaf`, `catalog validate`.
+- [Host execution commands](/docs/cli/host-execution): `run-leaf`, `trace-leaf`, `run-elf`, `profile`.
+- [Project commands](/docs/cli/project-commands): `create`, `observe`, `edit`, `test`, `revisions`,
+  `receipt`, `rollback`.
+- [Failure and refusal codes](/docs/reference/failure-codes): every code, its exit status, and the
+  condition that produces it.
