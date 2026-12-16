@@ -59,7 +59,8 @@ generated input when the caller names no seed.
 - The bytes come from an alphabet of the separators and delimiters a scanner branches on, NUL,
   high bytes, a truncated UTF-8 lead, digits, and letters.
 - A mutation that lands on the input it started from falls back to a bit flip, so every case
-  differs from the case it was built from.
+  differs from the case it was built from. A `--max-input` of <Num>0</Num> admits only the
+  empty input, so every case is empty.
 - No case is longer than `--max-input`.
 
 The sequence depends on the seed and the seeds alone. The same image, seed, seeds, and iteration

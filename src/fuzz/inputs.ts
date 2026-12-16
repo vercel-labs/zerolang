@@ -99,17 +99,22 @@ function sameBytes(left: readonly number[], right: readonly number[]): boolean {
  * One mutation of `base`, never longer than `maxInput`. A mutation that cannot apply to the
  * base (a deletion in an empty input) falls back to an insertion, and one that comes back
  * as the base itself (an insertion at the end of a full input) falls back to a bit flip, so
- * every case the fuzzer runs differs from the input it was built from.
+ * every case the fuzzer runs differs from the input it was built from. A `maxInput` of 0
+ * admits the empty input alone, so a mutation under that bound is empty as well.
  */
 export function mutate(base: readonly number[], rng: Rng, maxInput: number): number[] {
-  const candidate: number[] = attemptMutate(base, rng, maxInput);
-  if (sameBytes(candidate, base) === true) {
-    return flip(base, rng);
+  const bounded: number[] = capped(base, maxInput);
+  const candidate: number[] = attemptMutate(bounded, rng, maxInput);
+  if (sameBytes(candidate, bounded) === false) {
+    return candidate;
   }
-  return candidate;
+  if (maxInput < 1) {
+    return [];
+  }
+  return flip(bounded, rng);
 }
 
-/** One byte of `base` with one bit of it inverted. `base` is never empty here. */
+/** One byte of `base` with one bit of it inverted, or one byte when `base` is empty. */
 function flip(base: readonly number[], rng: Rng): number[] {
   if (base.length === 0) {
     return [randomByte(rng)];
@@ -192,7 +197,7 @@ export function caseInput(index: number, seeds: readonly (readonly number[])[], 
   if (seeds.length === 0) {
     current = generate(rng, maxInput);
   } else {
-    current = (seeds[nextBelow(rng, seeds.length)] as readonly number[]).slice();
+    current = capped(seeds[nextBelow(rng, seeds.length)] as readonly number[], maxInput);
   }
   for (let round = 0; round < rounds; round++) {
     current = mutate(current, rng, maxInput);

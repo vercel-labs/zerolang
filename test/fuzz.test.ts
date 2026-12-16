@@ -186,6 +186,27 @@ test("a mutation always changes the input and stays within max-input", () => {
   }
 });
 
+test("max-input 0 admits the empty input alone, so no case holds a byte", () => {
+  const cases: Rng = createRng(5);
+  for (let index = 0; index < 400; index++) {
+    assert.deepEqual(caseInput(index, [], cases, 0), [], "case " + String(index));
+  }
+  const seeded: Rng = createRng(6);
+  for (let index = 0; index < 400; index++) {
+    assert.deepEqual(caseInput(index, [[7, 8]], seeded, 0), [], "seeded case " + String(index));
+  }
+  assert.deepEqual(mutate([], createRng(7), 0), []);
+  assert.deepEqual(mutate([1, 2, 3], createRng(7), 0), []);
+});
+
+test("a mutation of an input above the bound stays within the bound", () => {
+  const rng: Rng = createRng(19);
+  for (let round = 0; round < 200; round++) {
+    const next = mutate([1, 2, 3, 4, 5, 6, 7, 8], rng, 3);
+    assert.ok(next.length <= 3, String(next.length));
+  }
+});
+
 test("the shrinker keeps only the bytes the fault needs", () => {
   /* A fault that needs one byte, at the front. */
   const head = shrinkInput([9, 1, 2, 3, 4, 5, 6, 7], (candidate) => candidate.length > 0 && candidate[0] === 9, 512);
