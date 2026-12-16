@@ -1,23 +1,33 @@
 ---
 title: Getting started
-description: Build zero, verify a leaf, run it, trace it, then create a project and change it
-summary: Verify a leaf, run it in an isolated guest, trace it, then create a project and change its bytes.
+description: Verify a 25-byte leaf, run and trace it in guest-exec, manage authenticated project revisions, and validate a catalog bundle
+summary: Ten steps from verifying and tracing a 25-byte leaf to authenticated project edits, rollback, and catalog validation.
 related:
   - /docs/install
   - /docs/program-format
+  - /docs/cli
   - /docs/examples
 ---
 
-This page takes one leaf, a function that sums the bytes on stdin, through the three commands that
-run today: verify it, run it, and trace it. It then walks through the project cycle the contract
-defines around those steps.
+This walkthrough takes a 25-byte leaf (`leaf_sum`) under `zerolang-leaf-v1` that sums unsigned input
+bytes through verification, isolated execution, instruction tracing, project creation, in-place
+editing, receipt authentication, rollback, and catalog validation.
 
-<Callout title="What runs today">
-  All ten steps run in this tree. `run-leaf` and `trace-leaf` need Linux on `x86_64`, and the project
-  commands need `dist/guest-exec` beside the binary because they run the public cases in the guest.
+<Callout title="Platform requirements">
+  `verify-leaf`, `profile`, and `catalog validate` run on every supported platform. Steps that
+  execute bytes in `guest-exec` (`run-leaf`, `trace-leaf`, and project commands with public cases)
+  require Linux `x86_64` with `guest-exec` placed next to `zero`.
 </Callout>
 
-## 1. Build the evaluator
+<SpecCard title="CLI exit code contract" badge="JSON stdout" badgeVariant="gray">
+  <Kv label="Exit 0">Candidate verified, guest returned without fault, or project operation accepted.</Kv>
+  <Kv label="Exit 1">Verifier refusal, guest fault or limit violation, receipt check failure, or invalid bundle.</Kv>
+  <Kv label="Exit 2">Usage error (missing flag, unreadable file, or unknown command), written to <code>stderr</code>.</Kv>
+</SpecCard>
+
+## 1. Build or check `zero`
+
+If you installed a release binary, check `zero --version --json`. From a source checkout:
 
 ```sh
 git clone https://github.com/vercel-labs/zerolang
@@ -27,14 +37,14 @@ pnpm run build
 ./dist/zero --version --json
 ```
 
-The last command prints the version report shown in [Install](/docs/install). If it prints
-`{"name":"zero","version":"0.10.0",...}`, the build is complete. `pnpm run build` also
-builds `dist/guest-exec`, the helper that runs a leaf in its guest.
+```json
+{"name":"zero","version":"0.10.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+```
 
-## 2. Verify a leaf
+## 2. Verify a leaf and inspect a refusal
 
-Save the leaf as `leaf_sum.hex`. Each line is one instruction: its offset, its bytes, and a comment
-after `;` that the verifier ignores.
+Save the 25-byte leaf as `leaf_sum.hex`. Each line starts with its hex byte offset, followed by the
+instruction bytes and an optional read-only comment after `;`.
 
 ```text title="leaf_sum.hex"
 0000: 31 c0          ; xor eax, eax
@@ -53,64 +63,181 @@ after `;` that the verifier ignores.
 ./dist/zero verify-leaf --file leaf_sum.hex
 ```
 
-The report starts with `"ok": true` and `"code": "verified"`, and the exit status is 0. Its `facts`
-say what was proved: 10 instructions, 1 loop, 2 branches, and no stack use. Its `oracle` says that
-the second decoder agreed on all 10 instructions. The [CLI reference](/docs/cli#verify-leaf) shows
-the whole report.
-
-Now break it. Change `72 f1` to `eb f1`, which makes the loop's back edge unconditional, and verify
-again. The verifier refuses the leaf and exits with status 1, because the loop no longer has a
-checked bound.
-
-## 3. Run it
-
-`run-leaf` verifies the bytes, then runs them in an isolated guest with limits enforced from outside.
-It takes the leaf as hex pairs with no spaces, or as a file of raw bytes.
-
-```sh
-$ ./dist/zero run-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 616263
-{"ok":true,"outcome":"returned","result":"0x126","resultDec":"294", ...}
+```json title="Accepted verdict (instructions truncated)"
+{
+  "ok": true,
+  "code": "verified",
+  "message": "leaf verified",
+  "leaf": {
+    "bytes": 25,
+    "sha256": "sha256:f10bcb728200d0de0143eaf05f8a8f2b78542049d78784bcbb949ef61a292ee7",
+    "hex": "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3",
+    "profile": "zerolang-leaf-v1"
+  },
+  "facts": {
+    "bytes": 25,
+    "instructions": 10,
+    "loops": 1,
+    "stackBytes": 0,
+    "calleeSavedUsed": [],
+    "branches": 2,
+    "calls": 0
+  },
+  "oracle": { "used": true, "name": "builtin-x64", "checked": 10 },
+  "offset": null,
+  "bytesHex": null,
+  "violatedInvariant": null,
+  "disagreements": [],
+  "source": null
+}
 ```
 
-The input `616263` is `abc`, and 97 + 98 + 99 is 294. With no input the leaf returns 0.
+Change `72 f1` (`jb 0009`) to `eb f1` (`jmp 0009`) to remove the loop exit condition and re-run
+`verify-leaf --file leaf_sum.hex`. The verifier exits `1` with `"code": "non-monotone-back-edge"`,
+reports `"offset": 16` (`48 ff c2`), and populates `"source"` with the file path, line `7`, and
+author comment `"inc rdx"`.
 
-## 4. Trace it
+## 3. Run the leaf in the isolated guest
 
-`trace-leaf` is the same run with the registers before every instruction. Use it to see why a leaf
-returned what it did.
-
-```sh
-./dist/zero trace-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 6162
-```
-
-For the input `ab` the report has `"steps": 15` and `"resultDec": "195"`. Its `trace` lists each
-step's offset and registers, so you can follow `rax` from `0x0` to `0x61` to `0xc3` as the loop adds
-each byte.
-
-## 5. Create the project
+`run-leaf` verifies the bytes first and executes them inside `guest-exec`. Input `616263` is `abc`
+(`97 + 98 + 99 = 294`).
 
 ```sh
-zero create sum-bytes --range leaf_sum:4096:64 --leaf "$(sed 's/;.*//; s/^[0-9a-f]*: *//' leaf_sum.hex | tr -d ' \n')"
+./dist/zero run-leaf \
+  --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 \
+  --stdin-hex 616263
 ```
 
-`create` writes `intent.md`, `tests/public.json`, `project.json`, and the `app` image, then verifies
-the leaf and publishes the first revision. The receipt key is the evaluator's, not the project's: it
-is created outside the project in `~/.zerolang/key` (or the file named by `ZEROLANG_KEY_FILE`) the
-first time it is needed. The range names the byte offset and capacity the leaf occupies, and an edit
-can never move or grow it.
+```json title="Key fields from the run-leaf report"
+{
+  "ok": true,
+  "outcome": "returned",
+  "result": "0x126",
+  "resultDec": "294",
+  "exit": 0,
+  "isolation": { "seccomp": true, "namespaces": true, "required": true, "root": true, "fs": false },
+  "faultClass": null,
+  "faultRegion": null,
+  "verified": true
+}
+```
 
-## 6. Write the intent
+## 4. Trace every instruction
 
-`intent.md` records the behavior, the non-goals, the limits, and the ruling made wherever the intent
-was ambiguous. It is yours to write, and it is frozen before bytes change: the receipt binds its
-digest, so changing it after the fact invalidates the receipt and the next edit is refused.
+`trace-leaf` records the registers before each executed instruction. For `ab` (`6162`), the leaf
+takes 15 steps and returns `0xc3` (`195`):
 
-## 7. Freeze the public cases
+```sh
+./dist/zero trace-leaf \
+  --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 \
+  --stdin-hex 6162
+```
 
-`tests/public.json` holds literal cases: the input bytes as hex, the expected result, and the
-limits. There are no expressions and no test framework.
+Pass `--predict <file.json>` to compare a predicted register trace against actual execution and
+report the first divergent step in `diff`. Both `run-leaf` and `trace-leaf` also accept
+`--break-offset` and `--watch-addr` (up to four hardware debug-register slots, reported in
+`hwHits`).
+
+## 5. Create a project
+
+```sh
+./dist/zero create sum-bytes \
+  --range leaf_sum:4096:64 \
+  --leaf "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"
+```
 
 ```json
+{
+  "ok": true,
+  "project": "sum-bytes",
+  "revision": "sha256:b06e90eee408718f5ffb31b1cb7c4eefd21357157c1a6f7f5f95b9580b47a81a",
+  "ranges": 1,
+  "bytes": 4160
+}
+```
+
+`create` writes `project.json`, `intent.md`, `tests/public.json`, and `app` (padded with `0xCC` up
+to capacity), verifies the leaf, and seals the first revision under `revisions/` using the
+evaluator's external HMAC key (`~/.zerolang/key` or `ZEROLANG_KEY_FILE`). Optional `--intent-file`
+and `--tests-file` flags supply custom specifications before the first receipt is sealed.
+
+## 6. Inspect a range with `observe`
+
+```sh
+./dist/zero observe --project sum-bytes --range leaf_sum
+```
+
+```json
+{
+  "ok": true,
+  "revision": "sha256:b06e90eee408718f5ffb31b1cb7c4eefd21357157c1a6f7f5f95b9580b47a81a",
+  "range_id": "leaf_sum",
+  "file_offset": 4096,
+  "image_relative_va": 4096,
+  "capacity": 64,
+  "used_length": 25,
+  "bytes_hex": "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3",
+  "allowed_edges": [],
+  "digest": "sha256:f10bcb728200d0de0143eaf05f8a8f2b78542049d78784bcbb949ef61a292ee7",
+  "receipt_digest": "sha256:03af410dbea41188fc4733df048eef628d301249b4b8c12e25d283886584b842"
+}
+```
+
+## 7. Replace bytes in place with `edit`
+
+`edit` replaces equal-length bytes inside `used_length` after checking `--expected`, verifying every
+range and its `0xCC` slack, and running any public cases bound in `tests/public.json`. The edit
+below replaces `48 01 c8` (`add rax, rcx`) at offset `13` with `48 01 d0` (`add rax, rdx`), summing
+loop indices instead of input bytes:
+
+```sh
+./dist/zero edit \
+  --project sum-bytes \
+  --range leaf_sum \
+  --offset 13 \
+  --expected "48 01 c8" \
+  --new "48 01 d0"
+```
+
+```json
+{
+  "ok": true,
+  "revision": "sha256:2f0bba0e7f28b7b2cca3963bd097ed6e4c4327894495a5b21ca6e4ac42ddc0b0",
+  "range": "leaf_sum",
+  "offset": 13,
+  "length": 3
+}
+```
+
+If `--expected` does not match, the edit exceeds `used_length`, a range fails verification, or `app`
+is a symbolic link, `edit` exits `1` and leaves the project unchanged.
+
+## 8. Run `test` against public cases
+
+Run `zero test` on `sum-bytes`:
+
+```sh
+./dist/zero test --project sum-bytes
+```
+
+```json
+{
+  "ok": true,
+  "code": "verified",
+  "ranges": 1,
+  "recorded_cases": 0,
+  "executed": false,
+  "cases": [],
+  "message": "every range verifies; the project has no public cases to run"
+}
+```
+
+To execute literal cases on `create`, `edit`, and `test`, pass `--tests-file <path>` to `zero
+create` so the initial receipt binds the suite digest. Modifying `tests/public.json` after sealing
+causes receipt verification to fail. For the original `leaf_sum` bytes, a two-case suite has this
+format:
+
+```json title="tests/public.json"
 {
   "cases": [
     { "name": "empty", "stdin_hex": "", "stdout": "0\n", "exit": 0 },
@@ -119,52 +246,66 @@ limits. There are no expressions and no test framework.
 }
 ```
 
-`stdout` names the number the leaf returns, as the envelope would print it. `zero test` runs every
-case in the isolated guest and compares the leaf's return with that number.
+When a sealed project includes cases, `zero test` runs each case in `guest-exec`, checks `stdout`
+and `exit` against the leaf return value, and verifies that `project.json` matches the authenticated
+receipt's range list.
+
+## 9. Verify receipts and roll back
+
+Check the active receipt, list accepted revisions, and roll back to the Step 5 revision
+(`sha256:b06e90eee408718f5ffb31b1cb7c4eefd21357157c1a6f7f5f95b9580b47a81a`):
 
 ```sh
-zero test --project sum-bytes
+./dist/zero receipt --project sum-bytes
+./dist/zero revisions --project sum-bytes
+./dist/zero rollback --project sum-bytes --to sha256:b06e90eee408718f5ffb31b1cb7c4eefd21357157c1a6f7f5f95b9580b47a81a
 ```
 
-The cases also run before every publication, so a revision is never stored with a failing case, and
-its receipt records the cases that passed.
+```json title="zero receipt output (before rollback)"
+{
+  "ok": true,
+  "code": "verified",
+  "revision": "sha256:2f0bba0e7f28b7b2cca3963bd097ed6e4c4327894495a5b21ca6e4ac42ddc0b0",
+  "receipt_digest": "sha256:0d22a7465629fa042e2ecca22fb7b1b63d282887a5a7f4e2b93a1ca32db55143",
+  "ranges": 1,
+  "cases": 0
+}
+```
 
-## 8. Read the current range
+`rollback` restores `app` via atomic rename only for a revision on the project's authenticated
+history chain, and refuses any project directory or working image reached through a symbolic link.
+
+## 10. Validate a catalog bundle
+
+Validate any of the 33 routine bundles shipped under `catalog/`:
 
 ```sh
-zero observe --project sum-bytes --range leaf_sum
+./dist/zero catalog validate --dir catalog/core/find_byte@0.0.0 --json
 ```
 
-`observe` is read-only. It returns the range bytes in hex, its capacity, its used length, its
-digest, and the authenticated receipt digest of the current revision. The capacity is how many
-bytes the range has; the used length is what it currently holds.
-
-## 9. Make the edit
-
-```sh
-zero edit --project sum-bytes --range leaf_sum --offset 13 --expected "48 01 c8" --new "48 01 d0"
+```json
+{
+  "ok": true,
+  "code": "valid",
+  "message": "catalog bundle valid",
+  "id": "core/find_byte",
+  "version": "0.0.0",
+  "bundleDigest": "sha256:68346543b61ba712598c580d0e1f91347e98fc0c7630458337b87b93c4200c4f",
+  "codeSha256": "sha256:f89bc455c3cc01ed81770bc68ce9cc1851af2512d440c753f79068a1b4c6ff92",
+  "codeBytes": 21,
+  "checkedFiles": 7,
+  "errors": []
+}
 ```
 
-The edit names the current base, the range, the offset inside it, the bytes you expect there, and the
-replacement, which must be the same length. The image is verified and the cases run before anything
-is published; a stale base, a mismatch in the expected bytes, an overrun, a working image that is a
-symbolic link, or a leaf that stops verifying is refused and the project is left unchanged. Every
-earlier revision stays in `revisions/`.
+## 11. Measured artifacts and limits
 
-## 10. Read the receipt
+| Artifact | Bytes | Count | Unit | Command |
+| --- | ---: | ---: | --- | --- |
+| `leaf_sum.hex` | <Num>25</Num> | <Num>10</Num> | instructions | `zero verify-leaf` |
+| `sum-bytes/app` | <Num>4,160</Num> | <Num>1</Num> | range (64 B capacity) | `zero create` / `zero edit` |
+| `catalog/core/find_byte@0.0.0` | <Num>21</Num> | <Num>7</Num> | manifest files | `zero catalog validate` |
 
-```sh
-zero receipt --project sum-bytes
-zero rollback --project sum-bytes --to <digest>
-```
-
-Only the evaluator writes `receipt.json`. It binds the accepted image digest to the intent digest,
-the tests digest, the prior revision, the verifier and policy it applied, the target, the leaf ABI,
-the per-case results, one record per range, and the envelope digest. A receipt supplied by an author
-grants nothing: the evaluator re-derives every digest, checks its authentication, and refuses a
-forged, edited, or stale one.
-
-`rollback` points the project at an earlier revision and restores its image, so what you read and
-what you run stay the same revision. It accepts only a revision on the project's authenticated
-history, and it refuses a working image or project directory that is a symbolic link, so a restored
-image never lands outside the project.
+Commands not exercised in this walkthrough (`run-elf`, `profile`, and `verify-leaf --calls`) are
+specified in the [CLI reference](/docs/cli). Project commands do not attach a call table or embed
+catalog bundles into `app`.
