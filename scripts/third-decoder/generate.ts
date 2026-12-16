@@ -151,8 +151,16 @@ const FORMS: readonly Form[] = [
   },
   // test r/m, r
   (rng) => [0x84 + rng.int(2), ...modrmBytes(rng, rng.int(8))],
+  // xchg r/m, r
+  (rng) => [0x86 + rng.int(2), ...modrmBytes(rng, rng.int(8))],
   // nop and xchg-encoded nop
   (rng) => [0x90],
+  // xchg with the accumulator through REX.B, and cdq, cqo and cwd
+  (rng) => (rng.chance(0.5) ? [0x41, 0x90] : [0x99]),
+  // push and pop through REX.B
+  (rng) => [0x41, (rng.chance(0.5) ? 0x50 : 0x58) + rng.int(8)],
+  // syscall
+  (rng) => [0x0f, 0x05],
   // test accumulator, immediate
   (rng) => (rng.chance(0.5) ? [0xa8, ...immBytes(rng, 1)] : [0xa9, ...immBytes(rng, 4)]),
   // mov register, immediate

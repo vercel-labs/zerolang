@@ -6,10 +6,13 @@
  *     README.md and docs/**, the same rules the docs example test uses;
  *   - hex byte strings in test/**, written either as spaced bytes ("31 c0 c3") or
  *     compact ("31c0c3");
- *   - catalog/<name>@<version>/x86_64.bin, when a bundle exists.
+ *   - catalog/<area>/<name>@<version>/x86_64.bin, for every bundle in the catalog.
  *
- * A byte string our decoder refuses is not compared: there is no decode to check.
- * Everything our decoder accepts is decoded again by the outside decoder and compared.
+ * Our decoder accepts a byte string when it can read every instruction in it. The leaf
+ * profile is a separate decision: the decoder reads `syscall`, the one-operand multiply
+ * and divide forms, `xchg`, `cdq` and every `push` and `pop`, and the frozen
+ * `zerolang-leaf-v1` profile refuses them. A byte string the decoder refuses is not
+ * compared. One it reads is compared, whether or not the profile would accept it.
  *
  *   node scripts/third-decoder/corpus.ts [--verbose]
  *
@@ -138,18 +141,18 @@ function catalogLeaves(): Leaf[] {
   if (existsSync(dir) === false) {
     return found;
   }
-  for (const entry of readdirSync(dir)) {
-    const file = join(dir, entry, "x86_64.bin");
-    if (existsSync(file) === false) {
-      continue;
+  // Bundles are grouped by area: catalog/<area>/<name>@<version>/x86_64.bin.
+  walk(dir, (path) => {
+    if (path.endsWith("x86_64.bin") === false) {
+      return;
     }
     const bytes: number[] = [];
-    for (const byte of readFileSync(file)) {
+    for (const byte of readFileSync(path)) {
       bytes.push(byte);
     }
-    found.push({ source: file, line: 1, hex: bytes.map((b) => b.toString(16).padStart(2, "0")).join(" "), bytes });
-  }
-  return found;
+    found.push({ source: path, line: 1, hex: bytes.map((b) => b.toString(16).padStart(2, "0")).join(" "), bytes });
+  });
+  return found.sort((left, right) => (left.source < right.source ? -1 : left.source > right.source ? 1 : 0));
 }
 
 export function collectLeaves(): Leaf[] {

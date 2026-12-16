@@ -219,6 +219,9 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a REX.B bit on a rip-relative operand", hex: "41 8b 05 00 00 00 00 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "a bare REX prefix where no byte register is renamed", hex: "40 88 c0 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "a 66 prefix on the byte accumulator test", hex: "66 a8 55 c3", code: "opcode-not-allowed", offset: 0 },
+  // A byte that ends the previous instruction is not a prefix of the next one: the
+  // 0x41 immediate of `mov al,0x41` must not make `66 90` an exchange.
+  { name: "a 66 nop after an immediate ending in a REX byte", hex: "b0 41 66 90 c3", code: "opcode-not-allowed", offset: 2 },
   { name: "a loop branching on the input length instead of its counter", hex: "31 c0 48 ff c0 48 83 fe 08 72 f7 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a decreasing counter that wraps past zero", hex: "31 c9 48 ff c9 48 83 f9 08 77 f7 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a step that never meets its exit equality", hex: "31 c9 48 83 c1 03 48 83 f9 08 75 f6 c3", code: "non-monotone-back-edge", offset: 2 },
@@ -231,7 +234,7 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a loop that branches while the length is above the counter", hex: "31 d2 48 ff c2 48 39 d6 72 f8 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "an 8-bit counter compared at 8 bits", hex: "30 d2 fe c2 40 80 fe 08 72 f8 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a signed exit on an unbounded register", hex: "48 39 f0 7c 04 0f b6 07 c3 c3", code: "illegal-memory-access", offset: 5 },
-  { name: "a loop that advances the input length", hex: "31 d2 48 ff c2 48 ff c6 48 39 f2 72 f5 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a loop that advances the input length", hex: "31 d2 48 ff c2 48 ff c6 48 39 f2 72 f5 c3", code: "non-monotone-back-edge", offset: 5 },
   // Red-team round two. Each of the first nine was accepted at 8756a0ab.
   { name: "an unconditional loop guarded only once", hex: "48 85 f6 74 07 31 d2 48 ff c2 eb fb c3", code: "non-monotone-back-edge", offset: 7 },
   { name: "a scan bounded by a constant past the input length", hex: "48 85 f6 74 0f 31 d2 0f b6 04 17 48 ff c2 48 83 fa 64 72 f3 c3", code: "illegal-memory-access", offset: 7 },
@@ -249,6 +252,16 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a decreasing loop that underflows", hex: "48 85 f6 74 08 48 89 f2 48 ff ca eb fb c3", code: "non-monotone-back-edge", offset: 8 },
   { name: "a decreasing loop that reads on its way down", hex: "48 85 f6 74 0c 48 89 f2 48 ff ca 0f b6 04 17 eb f7 c3", code: "non-monotone-back-edge", offset: 8 },
   { name: "a decreasing loop guarded by an always-true comparison", hex: "48 85 f6 74 10 48 89 f2 48 ff ca 0f b6 04 17 48 83 fa 00 73 f3 c3", code: "non-monotone-back-edge", offset: 8 },
+  // A count-down loop repeats only while its counter is above zero, so its bound rests on
+  // a known positive start, one write in the body with a constant step, and a guard that
+  // reads the flags the write sets. The leaves below drop one of those, or start past the
+  // widening cap the bound reaches.
+  { name: "a count-down loop whose start is unknown", hex: "48 ff c9 75 fb c3", code: "non-monotone-back-edge", offset: 0 },
+  { name: "a count-down loop that starts at zero", hex: "31 c9 48 ff c9 75 fb c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a count-down loop that writes its counter twice", hex: "b9 08 00 00 00 48 ff c9 48 ff c9 75 f8 c3", code: "non-monotone-back-edge", offset: 11 },
+  { name: "a count-down loop whose guard sets its flags from another register", hex: "b9 08 00 00 00 48 ff c9 48 85 d2 75 f8 c3", code: "non-monotone-back-edge", offset: 5 },
+  { name: "a count-down loop that repeats while its counter is zero", hex: "b9 08 00 00 00 48 ff c9 48 83 f9 00 74 f7 c3", code: "non-monotone-back-edge", offset: 5 },
+  { name: "a count-down loop that starts past the widening cap", hex: "b9 02 20 00 00 48 ff c9 75 fb c3", code: "non-monotone-back-edge", offset: 8 },
   { name: "an imul by minus one", hex: "48 85 f6 74 0e 31 c0 b9 01 00 00 00 6b c1 ff 0f b6 04 07 c3", code: "illegal-memory-access", offset: 15 },
   { name: "an eight-bit comparison of a large register", hex: "48 85 f6 74 11 b9 00 01 00 00 48 89 ca 80 fa 01 72 00 0f b6 04 17 c3", code: "illegal-memory-access", offset: 18 },
   { name: "an eight-bit test of a large register", hex: "48 85 f6 74 10 b9 00 01 00 00 48 89 ca 84 d2 74 00 0f b6 04 17 c3", code: "illegal-memory-access", offset: 17 },
@@ -332,6 +345,34 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
     hex: "31 c0 31 c9 48 ff c1 48 39 f1 77 0a 0f b6 44 0f 00 48 ff c1 eb f1 c3",
     code: "illegal-memory-access",
     offset: 12,
+  },
+  // A walking pointer is only as good as the counter it moves against. Each leaf below
+  // is one of the verified walks moved one step: the counter never moves, the decrement
+  // is skipped on one path to the back edge, the pointer moves twice per unit of the
+  // counter, or the read starts one byte past the counter.
+  {
+    name: "a walking pointer with no counter bound",
+    hex: "31 c0 48 85 f6 74 0b 0f b6 0f 48 01 c8 48 ff c7 eb f5 c3",
+    code: "non-monotone-back-edge",
+    offset: 7,
+  },
+  {
+    name: "a walking pointer whose counter is skipped on one path",
+    hex: "31 c0 48 85 f6 74 15 0f b6 0f 48 01 c8 48 ff c7 84 c9 74 03 48 ff ce 48 85 f6 75 eb c3",
+    code: "non-monotone-back-edge",
+    offset: 20,
+  },
+  {
+    name: "a pointer that moves twice as far as its counter counts down",
+    hex: "31 c0 48 85 f6 74 0f 0f b6 0f 48 01 c8 48 8d 7f 02 48 ff ce 75 f1 c3",
+    code: "illegal-memory-access",
+    offset: 7,
+  },
+  {
+    name: "a walking read that starts one byte past its counter",
+    hex: "31 c0 48 85 f6 74 0f 0f b6 4f 01 48 01 c8 48 ff c7 48 ff ce 75 f1 c3",
+    code: "illegal-memory-access",
+    offset: 7,
   },
 ];
 
@@ -443,10 +484,89 @@ test("a length-guarded loop that reads one byte per counter verifies", () => {
   assert.equal(report.facts?.loops, 1);
 });
 
+test("a leaf that walks the input pointer while counting down verifies", () => {
+  // A pointer that moves forward and a counter that moves back by the same step keep
+  // `offset + counter == length`, so the offset cannot reach the input length while the
+  // counter still covers the width being read. Each leaf below reads one element per
+  // pass, and the five of them cover a stride of one, four, and eight bytes, a step
+  // written as an immediate and as a lea, and a counter held in the length register, in
+  // rcx, and in rdx.
+  const walks: { name: string; hex: string }[] = [
+    {
+      // xor eax,eax; test rsi,rsi; jz done; L: movzx ecx,[rdi]; add rax,rcx;
+      // inc rdi; dec rsi; jnz L; done: ret
+      name: "stride one, counter in the length register",
+      hex: "31 c0 48 85 f6 74 0e 0f b6 0f 48 01 c8 48 ff c7 48 ff ce 75 f2 c3",
+    },
+    {
+      // xor eax,eax; L: cmp rsi,4; jb done; add eax,[rdi]; add rdi,4;
+      // sub rsi,4; jmp L; done: ret
+      name: "stride four, counter in the length register",
+      hex: "31 c0 48 83 fe 04 72 0c 03 07 48 83 c7 04 48 83 ee 04 eb ee c3",
+    },
+    {
+      // xor eax,eax; mov rdx,rsi; L: cmp rdx,8; jb done; add rax,[rdi];
+      // add rdi,8; sub rdx,8; jmp L; done: ret
+      name: "stride eight, counter in rdx",
+      hex: "31 c0 48 89 f2 48 83 fa 08 72 0d 48 03 07 48 83 c7 08 48 83 ea 08 eb ed c3",
+    },
+    {
+      // xor eax,eax; mov rdx,rsi; L: cmp rdx,4; jb done; movzx ecx,[rdi];
+      // add rax,rcx; lea rdi,[rdi+4]; lea rdx,[rdx-4]; jmp L; done: ret
+      name: "stride four through lea, counter in rdx",
+      hex: "31 c0 48 89 f2 48 83 fa 04 72 10 0f b6 0f 48 01 c8 48 8d 7f 04 48 8d 52 fc eb ea c3",
+    },
+    {
+      // xor eax,eax; mov rcx,rsi; test rcx,rcx; jz done; L: movzx r8d,[rdi];
+      // add rax,r8; inc rdi; dec rcx; jnz L; done: ret
+      name: "stride one, counter in rcx",
+      hex: "31 c0 48 89 f1 48 85 c9 74 0f 44 0f b6 07 4c 01 c0 48 ff c7 48 ff c9 75 f1 c3",
+    },
+  ];
+  for (const walk of walks) {
+    const { status, report } = verify(walk.hex);
+    assert.equal(status, 0, walk.name + ": " + report.message);
+    assert.equal(report.ok, true, walk.name);
+    assert.equal(report.facts?.loops, 1, walk.name);
+  }
+});
+
 test("a top-tested scan loop proves its bound from the length guard", () => {
   // xor eax,eax; xor ecx,ecx; loop: cmp rcx,rsi; jae done; movzx eax,[rdi+rcx];
   // inc rcx; jmp loop; done: ret
   const { status, report } = verify("31 c0 31 c9 48 39 f1 73 09 0f b6 04 0f 48 ff c1 eb f2 c3");
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.ok, true);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a loop that counts down from a known start verifies", () => {
+  // mov ecx,N; loop: dec rcx; jnz loop; ret
+  const starts: number[] = [2, 8, 100, 2304, 8193];
+  for (const start of starts) {
+    const lo = (start & 0xff).toString(16).padStart(2, "0");
+    const hi = ((start >> 8) & 0xff).toString(16).padStart(2, "0");
+    const { status, report } = verify(`b9 ${lo} ${hi} 00 00 48 ff c9 75 fb c3`);
+
+    assert.equal(status, 0, "start " + start + ": " + report.message);
+    assert.equal(report.ok, true, "start " + start);
+    assert.equal(report.facts?.loops, 1, "start " + start);
+  }
+});
+
+test("a loop that counts down from a known start and adds the counter each pass verifies", () => {
+  // xor eax,eax; mov ecx,8; loop: add rax,rcx; dec rcx; jnz loop; ret
+  const { status, report } = verify("31 c0 b9 08 00 00 00 48 01 c8 48 ff c9 75 f8 c3");
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.ok, true);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a loop that counts down from a known start to an exit on its counter verifies", () => {
+  // mov ecx,8; loop: dec rcx; cmp rcx,0; jne loop; ret
+  const { status, report } = verify("b9 08 00 00 00 48 ff c9 48 83 f9 00 75 f7 c3");
 
   assert.equal(status, 0, report.message);
   assert.equal(report.ok, true);
@@ -573,6 +693,316 @@ test("the second decoder refuses a byte it cannot account for", () => {
     assert.match(decoded.message, /not a form/);
   }
 });
+
+/**
+ * Batch one of the dual-decoder ISA coverage: forms the decoder reads and the frozen
+ * v1 profile refuses. Each entry is checked twice, once for the decode and once for
+ * the verdict, because the two steps are separate.
+ */
+const DECODED_AND_REFUSED: {
+  name: string;
+  hex: string;
+  opClass: string;
+  opName: string;
+  message: string;
+}[] = [
+  {
+    name: "syscall",
+    hex: "0f 05",
+    opClass: "syscall",
+    opName: "syscall",
+    message: "syscall: raw system calls are not part of the leaf ABI",
+  },
+  {
+    name: "mul rcx",
+    hex: "48 f7 e1",
+    opClass: "mul",
+    opName: "mul",
+    message: "mul is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "mul cl",
+    hex: "f6 e1",
+    opClass: "mul",
+    opName: "mul",
+    message: "mul is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "mul dword [rax]",
+    hex: "f7 20",
+    opClass: "mul",
+    opName: "mul",
+    message: "mul is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "one-operand imul ecx",
+    hex: "f7 e9",
+    opClass: "imul",
+    opName: "imul",
+    message: "imul is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "div cl",
+    hex: "f6 f1",
+    opClass: "div",
+    opName: "div",
+    message: "div is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "idiv qword [rax]",
+    hex: "48 f7 38",
+    opClass: "idiv",
+    opName: "idiv",
+    message: "idiv is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "cdq",
+    hex: "99",
+    opClass: "cdq",
+    opName: "cdq",
+    message: "cdq is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "cqo",
+    hex: "48 99",
+    opClass: "cdq",
+    opName: "cqo",
+    message: "cqo is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "cwd",
+    hex: "66 99",
+    opClass: "cdq",
+    opName: "cwd",
+    message: "cwd is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg cl,al",
+    hex: "86 c1",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg eax,[rsp+8]",
+    hex: "87 44 24 08",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg rax,r8",
+    hex: "4c 87 c0",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg with the accumulator",
+    hex: "41 90",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg r8,rax through opcode 90",
+    hex: "49 90",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg r8w,ax through opcode 90",
+    hex: "66 41 90",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "push rax",
+    hex: "50",
+    opClass: "push",
+    opName: "push",
+    message: "push rax: only callee-saved registers may be pushed in v1 leaves",
+  },
+  {
+    name: "pop r8",
+    hex: "41 58",
+    opClass: "pop",
+    opName: "pop",
+    message: "pop r8: only callee-saved registers may be popped in v1 leaves",
+  },
+];
+
+test("the decoder reads each batch-one form the frozen profile refuses", () => {
+  for (const fixture of DECODED_AND_REFUSED) {
+    const decoded = decodeLeaf(hexBytesOf(fixture.hex));
+    assert.equal(decoded.ok, true, `${fixture.name}: the decoder refused these bytes`);
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.opClass, fixture.opClass, fixture.name);
+    assert.equal(insn.opName, fixture.opName, fixture.name);
+    assert.equal(insn.length, hexBytesOf(fixture.hex).length, fixture.name);
+  }
+});
+
+test("the frozen profile refuses each batch-one form at its own offset", () => {
+  for (const fixture of DECODED_AND_REFUSED) {
+    const { status, report } = verify(fixture.hex);
+    assert.equal(status, 1, fixture.name + ": " + report.message);
+    assert.equal(report.ok, false, fixture.name);
+    assert.equal(report.code, "opcode-not-allowed", fixture.name + ": " + report.message);
+    assert.equal(report.message, fixture.message, fixture.name);
+    assert.equal(report.offset, 0, fixture.name);
+    assert.equal(report.violatedInvariant, "decoding", fixture.name);
+  }
+});
+
+test("an allowed instruction before a refused one reports the refused offset", () => {
+  // xor eax,eax; mul ecx; ret
+  const { status, report } = verify("31 c0 f7 e1 c3");
+
+  assert.equal(status, 1);
+  assert.equal(report.code, "opcode-not-allowed");
+  assert.equal(report.offset, 2);
+  assert.equal(report.message, "mul is not part of the v1 leaf allowlist");
+});
+
+test("the second decoder agrees with the decoder on every batch-one form", () => {
+  for (const fixture of DECODED_AND_REFUSED) {
+    const bytes = hexBytesOf(fixture.hex);
+    const decoded = decodeLeaf(bytes);
+    if (decoded.ok === false) {
+      assert.fail(`${fixture.name}: the decoder refused the bytes: ${decoded.message}`);
+    }
+    const checked = crossCheck(bytes, decoded.insns);
+    assert.equal(checked.ok, true, fixture.name + ": " + (checked.ok === false ? checked.message : ""));
+  }
+});
+
+test("the byte multiply and divide forms leave rdx alone", () => {
+  // F6 is the 8-bit form: the product of al and the source lands in ax, and a division
+  // splits ax into al and ah. Neither one touches rdx.
+  const cases: { hex: string; reads: string[] }[] = [
+    { hex: "f6 e1", reads: ["rcx", "rax"] },
+    { hex: "f6 e9", reads: ["rcx", "rax"] },
+    { hex: "f6 f1", reads: ["rcx", "rax"] },
+    { hex: "f6 f9", reads: ["rcx", "rax"] },
+  ];
+  for (const entry of cases) {
+    const decoded = decodeLeaf(hexBytesOf(entry.hex));
+    if (decoded.ok === false) {
+      assert.fail(`expected the decoder to read ${entry.hex}: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.opWidth, 8, entry.hex);
+    assert.deepEqual(insn.readsRegs, entry.reads, entry.hex);
+    assert.deepEqual(insn.writesRegs, ["rax"], entry.hex);
+  }
+});
+
+test("the multiply and divide forms name their source and the implicit pair", () => {
+  const mul = decodeLeaf(hexBytesOf("48 f7 e1"));
+  if (mul.ok === false) {
+    assert.fail(`expected the decoder to read mul rcx: ${mul.message}`);
+  }
+  const insn = mul.insns[0] as DecodedInsn;
+  assert.equal(insn.dstReg, null);
+  assert.equal(insn.srcReg, "rcx");
+  assert.equal(insn.opWidth, 64);
+  assert.deepEqual(insn.readsRegs, ["rcx", "rax"]);
+  assert.deepEqual(insn.writesRegs, ["rax", "rdx"]);
+  assert.equal(insn.flagEffect, "clobber");
+
+  // A division also reads the high half of the dividend.
+  const idiv = decodeLeaf(hexBytesOf("f7 f9"));
+  if (idiv.ok === false) {
+    assert.fail(`expected the decoder to read idiv ecx: ${idiv.message}`);
+  }
+  const division = idiv.insns[0] as DecodedInsn;
+  assert.deepEqual(division.readsRegs, ["rcx", "rax", "rdx"]);
+  assert.equal(division.opWidth, 32);
+});
+
+test("cdq and cqo sign-extend rax into rdx without naming an operand", () => {
+  const cases: { hex: string; name: string; width: number; read: string; write: string }[] = [
+    { hex: "99", name: "cdq", width: 32, read: "rax", write: "rdx" },
+    { hex: "48 99", name: "cqo", width: 64, read: "rax", write: "rdx" },
+    { hex: "66 99", name: "cwd", width: 16, read: "rax", write: "rdx" },
+  ];
+  for (const entry of cases) {
+    const decoded = decodeLeaf(hexBytesOf(entry.hex));
+    if (decoded.ok === false) {
+      assert.fail(`expected the decoder to read ${entry.name}: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.opName, entry.name);
+    assert.equal(insn.opWidth, entry.width);
+    assert.equal(insn.dstReg, null);
+    assert.deepEqual(insn.readsRegs, [entry.read]);
+    assert.deepEqual(insn.writesRegs, [entry.write]);
+  }
+});
+
+test("push and pop decode every general-purpose register", () => {
+  const GPRS = [
+    "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
+    "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+  ];
+  const CALLEE_SAVED_SET = ["rbx", "rbp", "r12", "r13", "r14", "r15"];
+  for (let index = 0; index < GPRS.length; index++) {
+    const reg = GPRS[index] as string;
+    const prefix = index < 8 ? [] : [0x41];
+    const pushBytes = [...prefix, 0x50 + (index & 7)];
+    const popBytes = [...prefix, 0x58 + (index & 7)];
+
+    const pushed = decodeLeaf(pushBytes);
+    assert.equal(pushed.ok, true, `push ${reg} did not decode`);
+    const pushInsn = pushed.insns[0] as DecodedInsn;
+    assert.equal(pushInsn.opName, "push");
+    assert.equal(pushInsn.stackDelta, -8);
+    assert.deepEqual(pushInsn.readsRegs, [reg]);
+
+    const popped = decodeLeaf(popBytes);
+    assert.equal(popped.ok, true, `pop ${reg} did not decode`);
+    const popInsn = popped.insns[0] as DecodedInsn;
+    assert.equal(popInsn.opName, "pop");
+    assert.equal(popInsn.stackDelta, 8);
+    assert.deepEqual(popInsn.writesRegs, [reg]);
+
+    const leaf = hexOfBytes([...pushBytes, ...popBytes, 0xc3]);
+    const { status, report } = verify(leaf);
+    if (CALLEE_SAVED_SET.indexOf(reg) >= 0) {
+      assert.equal(status, 0, `${reg}: ${report.message}`);
+      assert.equal(report.facts?.calleeSavedUsed.includes(reg) === true, true, reg);
+    } else {
+      assert.equal(status, 1, reg);
+      assert.equal(report.code, "opcode-not-allowed", reg);
+      assert.equal(report.offset, 0, reg);
+    }
+  }
+});
+
+test("a save and restore of a callee-saved register above r11 verifies", () => {
+  // push r12; mov rax,rbx; pop r12; ret
+  const { status, report } = verify("41 54 48 89 d8 41 5c c3");
+
+  assert.equal(status, 0, report.message);
+  assert.deepEqual(report.facts?.calleeSavedUsed, ["r12"]);
+  assert.equal(report.facts?.stackBytes, 8);
+});
+
+test("a 64-bit immediate stays a mov of the whole register", () => {
+  const decoded = decodeLeaf(hexBytesOf(MOVABS));
+  if (decoded.ok === false) {
+    assert.fail(`expected the decoder to read the 64-bit move: ${decoded.message}`);
+  }
+  const insn = decoded.insns[0] as DecodedInsn;
+  assert.equal(insn.opClass, "mov");
+  assert.equal(insn.opWidth, 64);
+  assert.equal(insn.dstReg, "rax");
+  assert.equal(insn.immediate, 42);
+});
+
 
 test("a cross-check that disagrees with the second decoder rejects the leaf", () => {
   const bytes = [0x31, 0xc0, 0xc3];

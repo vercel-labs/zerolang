@@ -9,22 +9,27 @@
 import type { DecodedInsn } from "./decode-x64.ts";
 import { applyCallContract, type CallTarget } from "./calls.ts";
 import type { Cfg, Violation } from "./cfg.ts";
-import { isLength, regIndex } from "./domain.ts";
 import {
   MAX_STACK_SLOTS,
   normalizeState,
   MAX_TRACKED,
   WIDEN_CAP,
+  addWalk,
   copyState,
   equalState,
   equalStack,
+  equalWalks,
   flagsMention,
   intVal,
   isInt,
+  isLength,
   isPtr,
   joinState,
   joinVal,
   ptrVal,
+  ptrWalking,
+  regIndex,
+  shiftWalks,
   tightenLowerRel,
   tightenUpperRel,
   topVal,
@@ -34,8 +39,9 @@ import {
   type FlowState,
   type RegVal,
   type StackSlot,
+  type Walk,
 } from "./domain.ts";
-import { normalizeReg, type LeafProfile } from "./isa-profile.ts";
+import { REG64, normalizeReg, type LeafProfile } from "./isa-profile.ts";
 
 export type Transition = { ok: true; state: FlowState } | { ok: false; violation: Violation };
 
@@ -195,6 +201,21 @@ function narrowRange(subReg: string | null): RegVal {
 }
 
 function shiftVal(value: RegVal, delta: number): RegVal {
+  if (value.tag === "ptr") {
+    // A pointer that moves by a constant keeps its offset interval and its joint
+    // relations, both moved by the same step.
+    const offLo = value.offLo + delta;
+    const offHi = value.offHi + delta;
+    if (offLo < 0 || offHi > MAX_TRACKED) {
+      return topVal();
+    }
+    return ptrWalking(
+      offLo,
+      offHi,
+      value.maxOffMinusLen === null ? null : value.maxOffMinusLen + delta,
+      shiftWalks(value.walks, delta),
+    );
+  }
   if (!isInt(value)) {
     return topVal();
   }
@@ -233,12 +254,29 @@ function shiftAmount(insn: DecodedInsn, count: number | null): number | null {
   return count;
 }
 
+/**
+ * The immediate an instruction adds, subtracts, or moves, as a value the domain can
+ * hold. The imm8 group encodes the same number as the imm32 form, and a negative
+ * immediate is a 64-bit two's complement value the domain cannot name, so it stays
+ * unknown rather than being read as its low 32 bits.
+ */
+function immediateValue(insn: DecodedInsn): number | null {
+  if (insn.immediateU32 !== null) {
+    return insn.immediateU32;
+  }
+  if (insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
+    return insn.immediate;
+  }
+  return null;
+}
+
 function operandValue(state: FlowState, insn: DecodedInsn): RegVal {
   if (insn.srcReg !== null) {
     return readSub(state, insn.srcReg, insn.srcSubReg);
   }
-  if (insn.immediateU32 !== null) {
-    return intVal(insn.immediateU32, insn.immediateU32, null, null);
+  const immediate = immediateValue(insn);
+  if (immediate !== null) {
+    return intVal(immediate, immediate, null, null);
   }
   if (insn.memAccess.length > 0) {
     return memReadValue((insn.memAccess[0] as { width: number }).width);
@@ -259,7 +297,7 @@ function transferAlu(state: FlowState, insn: DecodedInsn): void {
     insn.dstReg === insn.srcReg &&
     insn.opWidth >= 32;
   let result: RegVal = topVal();
-  const constant = insn.srcReg === null && insn.immediateU32 !== null ? insn.immediateU32 : null;
+  const constant = insn.srcReg === null ? immediateValue(insn) : null;
   if (sameOperand && (insn.opName === "xor" || insn.opName === "sub")) {
     result = intVal(0, 0, null, null);
   } else if (sameOperand && insn.opName === "and") {
@@ -350,10 +388,11 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
         } else if (access.base !== null && access.index === null) {
           const base = getReg(state, access.base);
           if (isPtr(base)) {
-            value = ptrVal(
+            value = ptrWalking(
               base.offLo + access.disp,
               base.offHi + access.disp,
               base.maxOffMinusLen === null ? null : base.maxOffMinusLen + access.disp,
+              shiftWalks(base.walks, access.disp),
             );
           } else if (isInt(base)) {
             const lo = base.lo + access.disp;
@@ -514,6 +553,161 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
 
 }
 
+/**
+ * The constant step one instruction applies to `reg`, or null when its write to that
+ * register is anything the transfer cannot account for as a uniform move. The step is
+ * read from the instruction, never inferred from how the interval happened to change:
+ * two different values can share one interval.
+ */
+function exactStepOf(insn: DecodedInsn, reg: string): number | null {
+  if (insn.dstReg === null || normalizeReg(insn.dstReg) !== reg) {
+    return null;
+  }
+  if (insn.dstSubReg !== null && insn.dstSubReg !== "full64" && insn.dstSubReg !== "low32") {
+    return null;
+  }
+  if (insn.opName === "inc") {
+    return 1;
+  }
+  if (insn.opName === "dec") {
+    return -1;
+  }
+  if (insn.memAccess.length > 0) {
+    if (insn.opName !== "lea") {
+      return null;
+    }
+    const access = insn.memAccess[0] as { base: string | null; index: string | null; disp: number };
+    if (access.index === null && access.base !== null && normalizeReg(access.base) === reg) {
+      return access.disp;
+    }
+    return null;
+  }
+  const immediate = insn.srcReg === null ? immediateValue(insn) : null;
+  if (immediate === null) {
+    return null;
+  }
+  if (insn.opName === "add") {
+    return immediate;
+  }
+  if (insn.opName === "sub") {
+    return -immediate;
+  }
+  return null;
+}
+
+/**
+ * The step one instruction applied to `reg` when that step is exact: the instruction
+ * moves the register by a constant, and the value it left behind is that move. Null
+ * for every write that has to drop a relation, including one that overflowed its own
+ * tracked range on the way.
+ */
+function exactStepApplied(
+  before: FlowState,
+  after: FlowState,
+  insn: DecodedInsn | null,
+  reg: string,
+): number | null {
+  if (insn === null) {
+    return null;
+  }
+  const step = exactStepOf(insn, reg);
+  if (step === null) {
+    return null;
+  }
+  const index = regIndex(reg);
+  if (index < 0) {
+    return null;
+  }
+  const pre = before.regs[index] as RegVal;
+  const post = after.regs[index] as RegVal;
+  if (!isInt(pre) || !isInt(post)) {
+    return null;
+  }
+  if (post.lo - pre.lo !== step || post.hi - pre.hi !== step) {
+    return null;
+  }
+  return step;
+}
+
+/**
+ * Carries each joint pointer/counter relation across one instruction. A relation says
+ * `off + v(counter) == L + sum`, so it survives exactly while every write moves one of
+ * the two by a known constant step, which is added to the sum. A write it cannot
+ * account for drops the relation, so the load that depended on it is refused rather
+ * than accepted on a fact that no longer holds.
+ */
+function syncWalks(
+  before: FlowState,
+  after: FlowState,
+  insn: DecodedInsn | null,
+  written: readonly string[],
+): void {
+  for (let i = 0; i < 16; i++) {
+    const value = after.regs[i] as RegVal;
+    if (!isPtr(value) || value.walks.length === 0) {
+      continue;
+    }
+    const kept: Walk[] = [];
+    for (const walk of value.walks) {
+      let touched = false;
+      for (const name of written) {
+        if (normalizeReg(name) === walk.reg) {
+          touched = true;
+        }
+      }
+      if (!touched) {
+        kept.push({ reg: walk.reg, sum: walk.sum });
+        continue;
+      }
+      const step = exactStepApplied(before, after, insn, walk.reg);
+      if (step === null) {
+        continue;
+      }
+      kept.push({ reg: walk.reg, sum: walk.sum + step });
+    }
+    let same = kept.length === value.walks.length;
+    if (same) {
+      for (let k = 0; k < kept.length; k++) {
+        if ((kept[k] as Walk).sum !== (value.walks[k] as Walk).sum) {
+          same = false;
+        }
+      }
+    }
+    if (!same) {
+      after.regs[i] = ptrWalking(value.offLo, value.offHi, value.maxOffMinusLen, kept);
+    }
+  }
+}
+
+/**
+ * Records the joint relation a state proves now: a pointer at one exact offset and a
+ * counter that still holds the immutable input length are related with `sum` equal to
+ * that offset. A relation already recorded is never re-derived, because the pointer may
+ * have moved since.
+ */
+function establishWalks(state: FlowState, profile: LeafProfile): void {
+  const stackIndex = regIndex(profile.stackReg);
+  for (let i = 0; i < 16; i++) {
+    const value = state.regs[i] as RegVal;
+    if (!isPtr(value) || value.offLo !== value.offHi) {
+      continue;
+    }
+    let walks: Walk[] = value.walks;
+    for (let j = 0; j < 16; j++) {
+      if (j === i || j === stackIndex) {
+        continue;
+      }
+      if (!isLength(state.regs[j] as RegVal)) {
+        continue;
+      }
+      walks = addWalk(walks, REG64[j] as string, value.offLo);
+    }
+    if (!equalWalks(walks, value.walks)) {
+      state.regs[i] = ptrWalking(value.offLo, value.offHi, value.maxOffMinusLen, walks);
+    }
+  }
+}
+
 export function applyInsn(
   state: FlowState,
   insn: DecodedInsn,
@@ -532,6 +726,18 @@ export function applyInsn(
     if (called.ok === false) {
       return { ok: false, violation: called.violation };
     }
+    // A call rewrites registers through its contract, not through an instruction the
+    // transfer can step: every relation that names a register the callee may write is
+    // dropped before the state moves on.
+    const callWritten: string[] = [];
+    for (const reg of target.contract.abi.clobbers) {
+      callWritten.push(reg);
+    }
+    for (const ret of target.contract.abi.returns) {
+      callWritten.push(ret.reg);
+    }
+    syncWalks(state, called.state, null, callWritten);
+    establishWalks(called.state, profile);
     return { ok: true, state: called.state };
   }
 
@@ -606,6 +812,8 @@ export function applyInsn(
     };
   }
 
+  syncWalks(state, next, insn, insn.writesRegs);
+  establishWalks(next, profile);
   return { ok: true, state: normalizeState(next) };
 }
 

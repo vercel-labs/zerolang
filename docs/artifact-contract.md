@@ -249,6 +249,38 @@ source never defines is `label-unknown`, and a label defined at two offsets is
 The same rule applies to any other view (spaced hex pairs, decimal byte arrays):
 bytes in, bytes out, nothing assembled in between.
 
+### 7.1 Profiling a recorded sample stream
+
+`zero profile --file <hex> --perf-input <samples>` maps the instruction pointers a
+profiler recorded back to the lines of a hex source. It reads the bytes through the
+byte map and never decodes them. It changes no byte and writes no file.
+
+- The sample stream is `perf script` output. `perf` fixes the field order regardless of
+  the order `-F` names them in, so the address comes last and a line reads `period
+  event: address` for `-F ip,period,event`, `period address` for `-F ip,period`,
+  `address` for `-F ip`, and `address symbol (object)` when the symbol and the object
+  are asked for. The default field set puts a header of `comm tid time: period event:`
+  in front. A hand-written pair list is read as `address period [event]`, with the
+  address first when it carries an `0x` prefix, and without the prefix a two-field line
+  is read in `perf`'s order, period first. Blank lines and `#` lines are ignored.
+- An address becomes a byte offset by subtracting `--load-va`, which defaults to
+  `0x0`. The address of a position-independent executable is its load base plus its
+  file offset.
+- The offset maps to the line the byte map holds it in, and to the range opened by the
+  nearest label at or before it. A range runs from its label to the next label, or to
+  the end of the bytes.
+- A sample outside the bytes is unmapped. Its reason is `below-load-va` or `past-end`.
+  The counts of mapped and unmapped samples and periods total every sample.
+- Each line reports `samples` and `period` (the sum of the periods `perf` recorded for
+  its samples), the share of all samples and of all periods in permille, its label and
+  `rangeId`, its span kind, and its `authorComment` as written. A line reports the
+  label it defines, which may be null, while `rangeId` names the range it belongs to.
+- `--top <n>` sets how many hot lines and hot ranges the report keeps. The default is 20.
+  Totals, unmapped addresses, and the listing always cover every sample.
+
+A refused recording reports `perf-bad-ip` with the line number and the token that was
+not an address, or `perf-empty` when it holds no samples.
+
 ## 8. `observe`
 
 Read-only. Never mutates a project. Returns JSON with:
@@ -346,14 +378,16 @@ Rules, all mandatory:
   operand size does not follow it. A redundant prefix is refused.
 - Control flow is proven over the graph, not over instruction order. Every instruction must be reachable from the entry, every branch must land on a decoded instruction start inside the leaf, the graph must be reducible once its back edges are removed, and each loop header may have exactly one back edge.
 - Instructions are interpreted abstractly with exact operand widths. An 8- or 16-bit increment or add wraps inside its own width, so it can never rank a loop; a `pop` with nothing pushed, or more saved registers than the red zone holds, is refused rather than ignored; a three-operand `imul` multiplies its source by its immediate; and a `test` narrower than the register it tests narrows nothing. A register holds one of: a pointer into the input buffer with an offset interval, an exact integer interval with optional bounds relative to the input length, an unmodified entry value of a callee-saved register, or an unknown 64-bit value. A 32-bit write zero-extends, an 8- or 16-bit write onto an unknown value becomes unknown, and a flag fact survives only while no instruction writes one of the registers it names.
+- A pointer also carries a joint relation with each counter it moves against: `offset + counter == len + k`, recorded as `k`. The relation is opened where a pointer at one exact offset and a register that still holds the input length are both known, and `k` is moved by every exact constant step either side takes: `inc rdi` moves it by one and `dec rsi` moves it back, so a pointer that walks forward by the same step its counter walks back keeps `k` unchanged. A write that is not a constant step on one of the two, a join whose two paths disagree on `k`, and a widening whose back edge disagrees with the header all drop the relation. Dropping it costs the proof that depended on it; it never stands in for a step that did not happen.
 - Signature flags are facts, not guesses. `cmp` and `test` record their exact operands and width; `inc`, `dec`, `and`, `or`, and `xor` record only the zero flag; every other flag writer clears the fact. A fact also records the byte half it was read at, because `al` and `ah` are different storage: a comparison of one half never stands in for a comparison of the other, at a branch or at the join of two paths. A branch narrows the state using the fact it actually reads, and narrows nothing when the fact is missing, when the width does not fit, or when the comparison is signed over values that could be negative.
 - Every loop must satisfy all five conditions, or the leaf is refused as `non-monotone-back-edge`:
-  1. exactly one register in the loop body is written exactly once, and it is not `rsp`, `rdi`, or `rsi`;
+  1. exactly one register in the loop body is written exactly once, and it is not `rsp` or `rdi`; the input length register may rank a loop like any other count, and a leaf that counts the length down while walking the pointer is ranked by it;
   2. that write dominates the back edge;
   3. it is `inc`, `dec`, `add`, `sub`, or `lea` with a nonzero constant step no larger than the input limit;
   4. the step cannot wrap or underflow at the write;
-  5. on the back edge the counter is a bounded value, which only a guard that compares that counter against the input length or a constant can establish.
-- Memory access has one bounds equation, checked at every access the analysis reaches. RIP-relative and absolute addressing are refused. An input read must go through a register that still holds a pointer into the buffer, must be a read, and must satisfy all of: the lowest offset is at least zero, the highest offset plus the access width stays within the maximum input size, and either that same bound stays within the proven input length or the index carries a `counter <= len - k` relation that covers the width. A scan bounded by a constant instead of the input length is rejected.
+  5. on the back edge the counter is a bounded value, which only a guard that compares that counter against the input length, against a constant, or against zero through the zero flag the update itself sets can establish.
+- A loop that counts down from a known positive start and repeats on `jnz` or `jne` is bounded by that same guard: the header joins the entry value with the guarded value the back edge delivers, the range it keeps never reaches zero on a pass that repeats the loop, and the counter therefore cannot underflow at its update. The bound reaches only as far as the widening cap the domain holds, so a start past that cap is refused rather than assumed to terminate.
+- Memory access has one bounds equation, checked at every access the analysis reaches. RIP-relative and absolute addressing are refused. An input read must go through a register that still holds a pointer into the buffer, must be a read, and must satisfy all of: the lowest offset is at least zero, the highest offset plus the access width stays within the maximum input size, and either that same bound stays within the proven input length or a relation that covers the width places the read there. Two relations can: an index carries `counter <= len - k`, or the pointer itself carries a joint relation with a counter, `offset + counter == len + k`, whose counter still holds at least the width being read. A scan bounded by a constant instead of the input length is rejected.
 - Stack access is the System V red zone only: `[rsp + disp]` with no index, `disp >= -128` and `disp + width <= 0`. Nothing may touch `[rsp]` or above, which is where the saved registers and the return address live. `push` and `pop` are 8 bytes, may name only callee-saved registers, and may not name `rsp`; a 16-bit prefixed `push`, `pop`, or `ret` is refused rather than modelled. Saved-register balance is per path: a join must see the same saved-register stack, `pop` must restore the register its `push` saved, and every `ret` requires an empty stack and every callee-saved register back at its entry value.
 - Any fact the verifier cannot prove is a rejection, not a warning.
 - A leaf is at most 128 bytes. The last instruction must terminate: falling out of the leaf into `0xCC` padding is `edge-into-trap`. Every instruction must be reachable from the entry: an unreachable instruction is refused as `unreachable-instruction`, because an access that the proof never sees is still an access.
@@ -456,8 +490,10 @@ two are different runs with different reports.
   in `stackDumpBase`. The helper reads them with `PTRACE_PEEKDATA` while the guest is
   stopped; a shorter dump means the window ended at an address the guest cannot reach.
 - The helper keeps hardware breakpoints in `DR0`-`DR3` through `PTRACE_POKEUSER` and clears
-  them before the first guest instruction. It never writes a breakpoint opcode into guest
-  code; `PTRACE_POKETEXT` does not appear in it.
+  them before the first guest instruction. `--break-offset` and `--watch-addr` arm up to four
+  slots, and a run that names none arms nothing. Every stop names the slot in `DR6`, which the
+  parent reads and clears at each `SIGTRAP`, so a guest trap is never taken for a hit. It
+  never writes a breakpoint opcode into guest code, and `PTRACE_POKETEXT` does not appear in it.
 
 ### The host commands
 
@@ -472,6 +508,15 @@ whole-program fields below.
 - Both verify the bytes before they run them. A leaf the verifier rejects is refused with
   `{"ok":false,"error":"unverified","code":…,"message":…}` and no guest starts. `--unverified` is
   the explicit escape for lab work on rejected bytes, and the report always says which happened.
+- `--break-offset OFF` and `--watch-addr ADDR:LEN:RW` arm hardware slots, four in all. A fifth,
+  an offset outside the executable bytes, or an address a watch window would straddle is refused
+  with status 2, as `too-many-debug-slots`, `break-offset-outside-code`, or
+  `watch-address-unaligned`. An execute slot stops the guest before its instruction runs and the
+  run goes on, so a hit changes neither `outcome` nor `exit`. A watch stops it after the
+  instruction that touched the address, so that hit's `offset` names the instruction that follows
+  the access. `r` arms the read-or-write watchpoint, because the processor has no watchpoint that
+  trips on a read alone. In a leaf run an offset is a code offset, and in a whole-program run it
+  is an image offset, the same coordinate as `fault.offset` and `--source`.
 
 | Field | Meaning |
 | --- | --- |
@@ -491,6 +536,9 @@ whole-program fields below.
 | `fixture` | `path`, `readOnly`, and `mounted` for a fixture directory, or `null`; `path` is the path the guest must use, and `mounted` is false when the ruleset is the boundary and `path` is the caller's own |
 | `regions` | the region table above |
 | `hwBreakpoints` | how many hardware breakpoint slots were armed; 0 when none were named |
+| `hwSlots` | the armed slots in the order they were named: `slot`, `kind` (`execute`, `write`, or `read-write`), `addr`, `len`, the `offset` an execute slot was named by, and `hits` |
+| `hwHits` | every stop a slot took, in order: `slot`, `kind`, `hit`, `rip`, `addr`, `offset`, `dr6`, and `source` (the source JSON of §7 for `offset`, or `null`), or `[]` when there were none |
+| `hwHitsTruncated` | true when a slot stopped more times than `hwHits` names. The count in `hits` is still exact |
 | `isolation` | `seccomp` and `namespaces`: what the guest actually received |
 | `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped; in a whole-program run `code` is `0x0` and `regions` names the segments |
 | `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap`, `maxCodeBytes`, `maxInputBytes`, `stackBytes` |

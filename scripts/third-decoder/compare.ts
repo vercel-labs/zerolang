@@ -2,9 +2,9 @@
  * Compares what our decoder says about a byte string with what the outside decoder
  * says about it.
  *
- * A disagreement is reported only when our decoder accepts the bytes. A refusal on
- * our side is a decision the verifier already made, and the third decoder cannot
- * overturn it. For every instruction our decoder accepts, these must match the
+ * A disagreement is reported only when our decoder accepts the bytes. A refusal on our
+ * side is a decision the decoder or the leaf profile already made, and the third decoder
+ * cannot overturn it. For every instruction our decoder accepts, these must match the
  * outside decoder:
  *
  *   - the number of instructions, and each instruction's start and length;
@@ -233,6 +233,7 @@ function hexAt(bytes: readonly number[], offset: number, length: number): string
  * instruction groups hide, so a genuine extra or misplaced operand still shows.
  */
 function alignOperands(
+  bytes: readonly number[],
   mine: DecodedInsn,
   ourList: readonly OurOperand[],
   theirList: readonly OracleOperand[],
@@ -260,7 +261,33 @@ function alignOperands(
       aligned.shift();
     }
   }
+  // 90+rd with REX.B is `xchg` with the accumulator, and the outside decoder hides the
+  // accumulator there. The same opcode without REX.B is `nop`, which no list reaches.
+  if (mine.opClass === "xchg" && aligned.length === theirList.length + 1) {
+    const first = aligned[0] as OurOperand;
+    if (
+      bytes[opcodeOffset(bytes, mine.offset)] === 0x90 &&
+      first.kind === "register" &&
+      first.canonical === "rax"
+    ) {
+      aligned.shift();
+    }
+  }
   return aligned;
+}
+
+/** The opcode byte after any 66 and REX prefixes. */
+function opcodeOffset(bytes: readonly number[], offset: number): number {
+  let pos = offset;
+  while (pos < bytes.length) {
+    const byte = bytes[pos] as number;
+    if (byte === 0x66 || (byte >= 0x40 && byte <= 0x4f)) {
+      pos += 1;
+      continue;
+    }
+    break;
+  }
+  return pos;
 }
 
 /**
@@ -398,7 +425,7 @@ export function compareAgainstOutside(
       continue;
     }
 
-    const ourList = alignOperands(mine, ourOperands(mine), theirs.operands);
+    const ourList = alignOperands(bytes, mine, ourOperands(mine), theirs.operands);
     const theirList = theirs.operands;
     if (mine.opClass === "lea") {
       const problem = leaAddressProblem(mine, theirList);

@@ -83,12 +83,81 @@ export function clampLimits(limits: GuestLimits): GuestLimits {
   };
 }
 
+/**
+ * One hardware watchpoint: an address, the number of bytes it covers, and the access that
+ * trips it. The processor has a write watchpoint and a read-or-write watchpoint, and no
+ * watchpoint that trips on a read alone, so `r` arms the read-or-write one.
+ */
+export type Watchpoint = {
+  addr: number;
+  /** 1, 2, 4, or 8 bytes, which the address has to be aligned to. */
+  len: number;
+  access: "w" | "r" | "rw";
+};
+
+/** The processor has four debug-address registers, so a run has four slots in all. */
+export const MAX_DEBUG_SLOTS: number = 4;
+
+/** `addr:len:access`, the form the helper reads: hexadecimal address, decimal length. */
+export function watchSpec(watch: Watchpoint): string {
+  const address: string = watch.addr < 0 ? "0" : "0x" + watch.addr.toString(16);
+  return address + ":" + String(watch.len) + ":" + watch.access;
+}
+
+/** The helper arguments for the slots a request names, in the order it named them. */
+export function debugArguments(
+  breakOffsets: readonly number[] | undefined,
+  watchpoints: readonly Watchpoint[] | undefined,
+): string[] {
+  const args: string[] = [];
+  if (breakOffsets !== undefined) {
+    for (const offset of breakOffsets) {
+      args.push("--break-offset");
+      args.push(offset < 0 ? "0" : "0x" + offset.toString(16));
+    }
+  }
+  if (watchpoints !== undefined) {
+    for (const watch of watchpoints) {
+      args.push("--watch-addr");
+      args.push(watchSpec(watch));
+    }
+  }
+  return args;
+}
+
+/**
+ * A refusal for a request that names more slots than the processor has. The fifth slot is
+ * refused here rather than dropped: a breakpoint the caller asked for that silently is not
+ * there would make a report say something about a run that did not happen.
+ */
+export function debugRefusal(
+  breakOffsets: readonly number[] | undefined,
+  watchpoints: readonly Watchpoint[] | undefined,
+): Failure {
+  const count: number =
+    (breakOffsets === undefined ? 0 : breakOffsets.length) +
+    (watchpoints === undefined ? 0 : watchpoints.length);
+  if (count <= MAX_DEBUG_SLOTS) return { error: "", detail: "" };
+  return {
+    error: "too-many-debug-slots",
+    detail: String(count) + " slots named, and the processor has " + String(MAX_DEBUG_SLOTS),
+  };
+}
+
 export type GuestRequest = {
   code: Uint8Array;
   stdin: Uint8Array;
   limits: GuestLimits;
   trace: boolean;
   maxSteps: number;
+  /**
+   * Hardware slots to arm, at most four together with `watchpoints`: an image offset to
+   * stop at before its instruction runs, or an address to watch for an access. A run that
+   * names none arms nothing and clears the debug registers.
+   */
+  breakOffsets?: readonly number[];
+  /** Addresses to watch, in the same four slots as `breakOffsets`. */
+  watchpoints?: readonly Watchpoint[];
   /**
    * Lab callers only. A run verifies its bytes first, and this is the one way to skip that,
    * which makes the report say `verified: false` so a reader can tell the two apart.
@@ -256,10 +325,15 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
     args.push("--max-steps");
     args.push(String(req.maxSteps));
   }
+  for (const arg of debugArguments(req.breakOffsets, req.watchpoints)) args.push(arg);
   return args;
 }
 
 export function runGuest(req: GuestRequest): RunReply {
+  const refusal: Failure = debugRefusal(req.breakOffsets, req.watchpoints);
+  if (refusal.error !== "") {
+    return { run: emptyRun(), error: refusal.error, detail: refusal.detail, verified: false, verification: null };
+  }
   /* Verification is the first boundary, and it sits here so that every caller gets it:
    * the command line, the literal suite runner, and anything built on either. */
   let verification: VerifyResult | null = null;
@@ -342,6 +416,10 @@ export type ElfRequest = {
   maxInput: number;
   stackBytes: number;
   requireNamespaces: boolean;
+  /** Image offsets to stop at before their instruction runs; four slots with the watches. */
+  breakOffsets?: readonly number[];
+  /** Addresses to watch for an access, in the same four slots as `breakOffsets`. */
+  watchpoints?: readonly Watchpoint[];
 };
 
 /** A whole program is larger than a leaf, so it starts with a larger ceiling. */
@@ -383,6 +461,7 @@ export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string
   ];
   /* One argument per flag, in the order the caller gave them. */
   for (const value of req.argv) args.push("--argv", value);
+  for (const arg of debugArguments(req.breakOffsets, req.watchpoints)) args.push(arg);
   /* The helper runs in the run's private directory, so a relative path would name
    * something else there. */
   if (req.fixtureDir !== null) args.push("--fixture-dir", resolve(req.fixtureDir));
@@ -390,6 +469,10 @@ export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string
 }
 
 export function runElf(req: ElfRequest): RunReply {
+  const refusal: Failure = debugRefusal(req.breakOffsets, req.watchpoints);
+  if (refusal.error !== "") {
+    return { run: emptyRun(), error: refusal.error, detail: refusal.detail, verified: false, verification: null };
+  }
   const binary: string = guestBinaryPath();
   if (binary === "") return missingHelperReply(helperCandidates());
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-elf-"));

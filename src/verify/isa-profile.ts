@@ -2,6 +2,11 @@
  * The v1 leaf profile: the target, the ABI, and the instruction subset the verifier
  * accepts. The allowlist is deliberately narrow. Anything not named here is refused,
  * including encodings that are legal x86_64 but outside the v1 leaf contract.
+ *
+ * This module owns the allowlist policy. The decoder in `decode-x64.ts` reads bytes and
+ * reports facts; `leafProfileVerdict` below decides whether the frozen profile accepts
+ * each decoded instruction. The two are separate so the decoder and the second decoder
+ * can be checked against an outside decoder on forms no profile accepts yet.
  */
 
 export type RegisterWidth = 8 | 16 | 32 | 64;
@@ -112,7 +117,6 @@ export const LEAF_PROFILE: LeafProfile = {
  * "unknown opcode". Every one of these is outside the v1 leaf contract.
  */
 export const REFUSED_OPCODES: readonly { bytesHex: string; name: string; reason: string }[] = [
-  { bytesHex: "0f 05", name: "syscall", reason: "raw system calls are not part of the leaf ABI" },
   { bytesHex: "0f 34", name: "sysenter", reason: "raw system calls are not part of the leaf ABI" },
   { bytesHex: "cd", name: "int", reason: "software interrupts are not allowed" },
   { bytesHex: "f4", name: "hlt", reason: "halting the CPU is not allowed" },
@@ -155,3 +159,68 @@ export const ALLOWED_OPS: readonly string[] = [
   "ret",
   "nop",
 ];
+
+/**
+ * The instruction facts the allowlist policy reads. `DecodedInsn` satisfies this shape,
+ * so the policy is independent of the decoder it judges.
+ */
+export type PolicyInsn = {
+  opName: string;
+  opClass: string;
+  dstReg: string | null;
+  srcReg: string | null;
+  readsRegs: readonly string[];
+  writesRegs: readonly string[];
+};
+
+export type PolicyVerdict = { ok: true } | { ok: false; code: string; message: string };
+
+const REFUSAL_CODE = "opcode-not-allowed";
+
+/**
+ * The zerolang-leaf-v1 allowlist policy, applied after decoding.
+ *
+ * The decoder reads the bytes; this function decides whether the frozen v1 leaf profile
+ * accepts what was read. The profile is frozen: an instruction refused here stays
+ * refused, whatever else the decoder learns to read. A later profile replaces this
+ * function instead of loosening it.
+ */
+export function leafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  // The one-operand multiply and divide forms write rax and rdx implicitly and name no
+  // destination. The two- and three-operand imul forms are part of the profile.
+  const implicitResult =
+    insn.opClass === "mul" ||
+    insn.opClass === "div" ||
+    insn.opClass === "idiv" ||
+    (insn.opClass === "imul" && insn.dstReg === null);
+  if (implicitResult) {
+    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} is not part of the v1 leaf allowlist` };
+  }
+  if (insn.opClass === "syscall") {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: "syscall: raw system calls are not part of the leaf ABI",
+    };
+  }
+  if (insn.opClass === "xchg") {
+    return { ok: false, code: REFUSAL_CODE, message: "xchg is not part of the v1 leaf allowlist" };
+  }
+  if (insn.opClass === "cdq") {
+    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} is not part of the v1 leaf allowlist` };
+  }
+  if (insn.opClass === "push" || insn.opClass === "pop") {
+    const pushed = insn.opClass === "push";
+    const reg = pushed ? (insn.readsRegs[0] ?? "") : (insn.writesRegs[0] ?? "");
+    if (CALLEE_SAVED.indexOf(reg) < 0) {
+      return {
+        ok: false,
+        code: REFUSAL_CODE,
+        message:
+          `${insn.opName} ${reg}: only callee-saved registers may be ` +
+          `${pushed ? "pushed" : "popped"} in v1 leaves`,
+      };
+    }
+  }
+  return { ok: true };
+}

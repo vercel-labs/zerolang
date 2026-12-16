@@ -1,0 +1,5 @@
+# The default layout of `perf script`: comm, tid, time, the period, the event ending in
+# a colon, the address, the symbol, and the object.
+zero-drop   9012  4210.887011:     100000 cycles:      555555554000 entry+0x0 (/tmp/drop)
+zero-drop   9012  4210.887013:      25000 cycles:      555555554016 done+0x0 (/tmp/drop)
+zero-drop   9012  4210.887017:     250000 cycles:      555555554022 done+0xc (/tmp/drop)

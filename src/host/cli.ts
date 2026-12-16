@@ -23,15 +23,20 @@ import {
   ELF_DEFAULT_MAX_CODE,
   ELF_DEFAULT_MAX_INPUT,
   ELF_DEFAULT_STACK,
+  MAX_DEBUG_SLOTS,
   runElf,
   runGuest,
   type GuestLimits,
+  type Watchpoint,
 } from "./guest-exec.ts";
 import { parseAddress, regionOf, triageRun, type FaultClass, type GuestRegion } from "./fault-class.ts";
 import type {
+  Failure,
   GuestAddresses,
   GuestFault,
   GuestFixture,
+  GuestHwHit,
+  GuestHwSlot,
   GuestIsolation,
   GuestLimitsEcho,
   GuestRun,
@@ -49,11 +54,76 @@ const USAGE: readonly string[] = [
   "  run-leaf   --code FILE | --code-hex HEX  [--stdin FILE | --stdin-hex HEX]",
   "              [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--timings] [--json]",
   "  trace-leaf like run-leaf, plus [--max-steps N] and [--predict FILE]",
+  "  Both take [--break-offset OFF] and [--watch-addr ADDR:LEN:RW] up to four slots.",
   "  Both verify the bytes first and refuse a leaf the verifier rejects.",
   "  --unverified runs rejected bytes for lab work and says so in the report.",
   "  A run needs unprivileged namespaces; --allow-no-namespaces is the lab opt-out for",
   "  a host that cannot provide them, and the report records which way it went.",
 ];
+
+/** The slots a request names, which one command line flag adds to. */
+type DebugSlots = { breakOffsets: number[]; watchpoints: Watchpoint[] };
+
+/** A number a caller wrote: decimal, or hexadecimal with a `0x` prefix, or null. */
+function parseNumber(text: string): number | null {
+  const hex: boolean = text.startsWith("0x") || text.startsWith("0X");
+  const digits: string = hex ? text.slice(2) : text;
+  if (digits.length === 0) return null;
+  for (let i = 0; i < digits.length; i++) {
+    const code: number = digits.charCodeAt(i);
+    const digit: boolean = code >= 48 && code <= 57;
+    const letter: boolean = code >= 97 && code <= 102;
+    const capital: boolean = code >= 65 && code <= 70;
+    if (hex ? !digit && !letter && !capital : !digit) return null;
+  }
+  return hex ? parseInt(digits, 16) : parseInt(digits, 10);
+}
+
+/**
+ * `addr:len:rw`: the address, the number of bytes it covers, and the access that trips it.
+ * The processor has a write watchpoint and a read-or-write watchpoint, and no watchpoint
+ * that trips on a read alone, so `r` arms the read-or-write one.
+ */
+export function parseWatch(text: string): Watchpoint | null {
+  const parts: string[] = text.split(":");
+  if (parts.length !== 3) return null;
+  const addr: number | null = parseNumber(parts[0] as string);
+  const len: number | null = parseNumber(parts[1] as string);
+  if (addr === null || len === null) return null;
+  if (len !== 1 && len !== 2 && len !== 4 && len !== 8) return null;
+  const access: string = parts[2] as string;
+  if (access === "w" || access === "write") return { addr, len, access: "w" };
+  if (access === "rw") return { addr, len, access: "rw" };
+  if (access === "r" || access === "read") return { addr, len, access: "r" };
+  return null;
+}
+
+/**
+ * Add one debug slot from a flag, or return the refusal. The fifth slot is refused here
+ * rather than dropped, because a breakpoint that silently is not there would make the
+ * report describe a run that did not happen.
+ */
+function debugFlag(flag: string, value: string, slots: DebugSlots): Failure | null {
+  if (slots.breakOffsets.length + slots.watchpoints.length >= MAX_DEBUG_SLOTS) {
+    return {
+      error: "too-many-debug-slots",
+      detail: "a run has " + String(MAX_DEBUG_SLOTS) + " slots, and " + flag + " adds another",
+    };
+  }
+  if (flag === "--break-offset") {
+    const offset: number | null = parseNumber(value);
+    if (offset === null) return { error: "usage", detail: flag + " " + value + " is not a number" };
+    slots.breakOffsets.push(offset);
+    return null;
+  }
+  const watch: Watchpoint | null = parseWatch(value);
+  if (watch === null) return { error: "usage", detail: flag + " " + value + " is not addr:len:rw" };
+  if (watch.addr % watch.len !== 0) {
+    return { error: "watch-address-unaligned", detail: value + " is not aligned to " + String(watch.len) };
+  }
+  slots.watchpoints.push(watch);
+  return null;
+}
 
 export type Options = {
   code: Uint8Array | null;
@@ -67,6 +137,10 @@ export type Options = {
   sourcePath: string | null;
   /* True unless --allow-no-namespaces: the isolation boundary is not optional by default. */
   requireNamespaces: boolean;
+  /** Offsets in the leaf's bytes to stop at before the instruction runs. */
+  breakOffsets: number[];
+  /** Addresses to watch for an access. */
+  watchpoints: Watchpoint[];
 };
 
 export type OptionsReply = {
@@ -74,6 +148,31 @@ export type OptionsReply = {
   error: string;
   detail: string;
 };
+
+/** One hardware stop with the source line it landed on, when the caller named a source. */
+export type HitOutput = GuestHwHit & { source: SourceContext | null };
+
+/**
+ * Every stop a run's slots took, each with the source line the instruction landed on. A hit
+ * outside the bytes the caller named has no source line; a hit with no source named has none
+ * either.
+ */
+function hitsWithSource(hits: readonly GuestHwHit[], sourcePath: string | null): HitOutput[] {
+  const out: HitOutput[] = [];
+  for (const hit of hits) {
+    out.push({
+      slot: hit.slot,
+      kind: hit.kind,
+      hit: hit.hit,
+      rip: hit.rip,
+      addr: hit.addr,
+      offset: hit.offset,
+      dr6: hit.dr6,
+      source: sourcePath === null || hit.offset === null ? null : sourceAt(sourcePath, hit.offset),
+    });
+  }
+  return out;
+}
 
 type Output = {
   ok: boolean;
@@ -104,6 +203,11 @@ type Output = {
   faultRegion: GuestRegion | null;
   /** The source line the fault or the refusal landed on, or null without --source. */
   source: SourceContext | null;
+  /** The armed hardware slots, and every stop they took, with their source lines. */
+  hwBreakpoints: number;
+  hwSlots: GuestHwSlot[];
+  hwHits: HitOutput[];
+  hwHitsTruncated: boolean;
   verified: boolean;
   wallUs: number;
 };
@@ -155,6 +259,8 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     unverified: false,
     sourcePath: null,
     requireNamespaces: true,
+    breakOffsets: [],
+    watchpoints: [],
   };
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
@@ -207,6 +313,9 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       const steps: PredictedStep[] | null = text === null ? null : parsePrediction(text);
       if (steps === null) return { options: null, error: "predict-invalid", detail: value };
       options.predict = steps;
+    } else if (flag === "--break-offset" || flag === "--watch-addr") {
+      const refused: Failure | null = debugFlag(flag, value, options);
+      if (refused !== null) return { options: null, error: refused.error, detail: refused.detail };
     } else {
       return { options: null, error: "usage", detail: flag };
     }
@@ -218,7 +327,14 @@ export function parseArgs(args: readonly string[]): OptionsReply {
   return { options, error: "", detail: "" };
 }
 
-function emit(run: GuestRun, diff: TraceDiff | null, timings: boolean, verified: boolean, source: SourceContext | null): void {
+function emit(
+  run: GuestRun,
+  diff: TraceDiff | null,
+  timings: boolean,
+  verified: boolean,
+  source: SourceContext | null,
+  hits: HitOutput[],
+): void {
   const triage = triageRun(run);
   const out: Output = {
     ok: run.ok,
@@ -247,6 +363,10 @@ function emit(run: GuestRun, diff: TraceDiff | null, timings: boolean, verified:
     faultClass: triage.faultClass,
     faultRegion: triage.faultRegion,
     source,
+    hwBreakpoints: run.hwBreakpoints,
+    hwSlots: run.hwSlots,
+    hwHits: hits,
+    hwHitsTruncated: run.hwHitsTruncated,
     verified,
     /* The one field that differs between two runs of the same bytes; opt-in only, so a
      * Node run and a shipped-binary run print identical bytes by default. */
@@ -268,6 +388,8 @@ function runLeaf(args: readonly string[], trace: boolean): number {
     maxSteps: options.maxSteps,
     unverified: options.unverified,
     requireNamespaces: options.requireNamespaces,
+    breakOffsets: options.breakOffsets,
+    watchpoints: options.watchpoints,
   });
   if (reply.error === "unverified") {
     const verdict = reply.verification;
@@ -287,7 +409,7 @@ function runLeaf(args: readonly string[], trace: boolean): number {
   if (options.predict !== null) diff = diffTrace(options.predict, run.trace);
   const source: SourceContext | null =
     options.sourcePath === null ? null : sourceAt(options.sourcePath, run.fault === null ? null : run.fault.offset);
-  emit(run, diff, options.timings, reply.verified, source);
+  emit(run, diff, options.timings, reply.verified, source, hitsWithSource(run.hwHits, options.sourcePath));
   if (diff !== null && !diff.ok) return EXIT_FAIL;
   return run.ok ? EXIT_OK : EXIT_FAIL;
 }
@@ -328,6 +450,9 @@ type ElfOutput = {
   addresses: GuestAddresses;
   limits: GuestLimitsEcho;
   hwBreakpoints: number;
+  hwSlots: GuestHwSlot[];
+  hwHits: HitOutput[];
+  hwHitsTruncated: boolean;
   verified: boolean;
   wallUs: number;
   source: SourceContext | null;
@@ -338,12 +463,14 @@ const ELF_USAGE: readonly string[] = [
   "          [--fixture-dir DIR] [--allow-syscalls LIST|elf-static] [--source FILE]",
   "          [--max-code N] [--max-input N] [--stack-bytes N]",
   "          [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--timings] [--json]",
+  "          [--break-offset OFF] [--watch-addr ADDR:LEN:RW], up to four slots",
   "  The image is a static ELF64 executable, and every PT_LOAD segment is mapped at the",
   "  address its own header names. Nothing is translated or relocated; an image that",
   "  would need that is refused before it runs.",
   "  --source names a hex source for the image's bytes, so a fault can report the line,",
   "  the label, and the author comment it landed on. --fixture-dir is mounted read-only",
-  "  at /fixture and is the only path the guest can read.",
+  "  at /fixture and is the only path the guest can read. A break offset and a hit are",
+  "  named in the image, the same coordinate as --source.",
 ];
 
 export type ElfOptions = {
@@ -360,6 +487,10 @@ export type ElfOptions = {
   requireNamespaces: boolean;
   /** The hex source whose lines name the image's bytes, or null. */
   sourcePath: string | null;
+  /** Image offsets to stop at before the instruction runs. */
+  breakOffsets: number[];
+  /** Addresses to watch for an access. */
+  watchpoints: Watchpoint[];
 };
 
 export type ElfOptionsReply = {
@@ -388,6 +519,8 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     timings: false,
     requireNamespaces: true,
     sourcePath: null,
+    breakOffsets: [],
+    watchpoints: [],
   };
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
@@ -437,6 +570,9 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       options.limits.rssBytes = Number(value);
     } else if (flag === "--stdout-cap") {
       options.limits.stdoutCap = Number(value);
+    } else if (flag === "--break-offset" || flag === "--watch-addr") {
+      const refused: Failure | null = debugFlag(flag, value, options);
+      if (refused !== null) return { options: null, error: refused.error, detail: refused.detail };
     } else {
       return { options: null, error: "usage", detail: flag };
     }
@@ -464,6 +600,8 @@ function runElfCommand(args: readonly string[]): number {
     maxInput: options.maxInput,
     stackBytes: options.stackBytes,
     requireNamespaces: options.requireNamespaces,
+    breakOffsets: options.breakOffsets,
+    watchpoints: options.watchpoints,
   });
   if (reply.error !== "") {
     /* An image the helper could not read or lay out is a refusal of the image, which is
@@ -505,6 +643,9 @@ function runElfCommand(args: readonly string[]): number {
     addresses: run.addresses,
     limits: run.limits,
     hwBreakpoints: run.hwBreakpoints,
+    hwSlots: run.hwSlots,
+    hwHits: hitsWithSource(run.hwHits, options.sourcePath),
+    hwHitsTruncated: run.hwHitsTruncated,
     /* There is no whole-program verifier yet, and the report says what ran. */
     verified: false,
     wallUs: options.timings ? run.wallUs : 0,
