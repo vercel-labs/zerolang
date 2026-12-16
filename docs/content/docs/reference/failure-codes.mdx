@@ -187,12 +187,26 @@ caller runs with a contract attached.
 | `label-unknown` | <Num>1</Num> | A branch comment names a label no line in the file declares |
 | `label-duplicate` | <Num>1</Num> | Two lines declare the same label |
 
+## Proposed offsets
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `target-inside-replaced-span` | <Num>1</Num> | A transfer or a RIP-relative operand reaches an offset the replacement replaces |
+| `rel8-overflow` | <Num>1</Num> | A one-byte displacement no longer fits. The encoding is never widened |
+| `disp32-overflow` | <Num>1</Num> | A four-byte displacement no longer fits |
+| `unaligned-offset` | <Num>1</Num> | `--at` is not an instruction boundary, or it lands in a data span |
+| `span-splits-instruction` | <Num>1</Num> | The expected bytes end inside an instruction |
+| `offset-out-of-range` | <Num>1</Num> | The offset or the expected span runs past the window the command reads |
+| `relocation-unsupported` | <Num>1</Num> | The displacement bytes do not reach the target the decoder named |
+| `proposal-inconsistent` | <Num>1</Num> | The proposed window does not keep the targets the window had |
+| `bad-hex` | <Num>1</Num> | `--expected` or `--new` is not hex |
+
 ## Usage
 
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `usage` | <Num>2</Num> | A flag is missing, conflicts with another, or holds a value the command cannot use |
-| `unknown-command` | <Num>2</Num> | The first argument is not one of the 16 commands or their aliases |
+| `unknown-command` | <Num>2</Num> | The first argument is not one of the 18 commands or their aliases |
 
 Four codes report success rather than failure: `verified` for a leaf, a project check, a case run,
 or a receipt, `valid` for a catalog bundle or contract, `profiled` for a profile report, and

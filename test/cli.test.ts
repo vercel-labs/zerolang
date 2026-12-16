@@ -76,6 +76,7 @@ test("--help --json lists the commands as JSON", () => {
     "revisions",
     "receipt",
     "rollback",
+    "offset",
   ]);
 });
 
