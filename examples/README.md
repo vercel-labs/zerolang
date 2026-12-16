@@ -29,6 +29,7 @@ Hand-authored x86-64 Linux static PIE ELF64 executables written directly in inst
 | `cat` | 703 | 527 | 176 | GNU coreutils `cat` |
 | `wc` | 1901 | 1725 | 176 | GNU coreutils `wc` |
 | `ls` | 1764 | 1588 | 176 | GNU coreutils `ls` |
+| `kv4` | 567 | 391 | 176 | TypeScript `Map` |
 
 ## Verification and current gap
 
@@ -39,7 +40,7 @@ Until a full-program verifier exists, `examples/_harness.ts` checks every exampl
 1. Parsing `<tool>.hex` verbatim with `src/verify/parse-hex.ts` (`parseHexInput`).
 2. Validating the 176-byte static PIE ELF64 header (`ET_DYN`, `EM_X86_64`, `PT_LOAD` `PF_R|PF_X` with no `PF_W`, `PT_GNU_STACK` `PF_R|PF_W`, exact `p_filesz`).
 3. Cross-checking 100% of the code bytes with two independent decoders — GNU `objdump` and LLVM `llvm-mc --disassemble` — requiring exact agreement on instruction count, offsets, lengths, bytes, and normalized mnemonics, and refusing disallowed instructions (`int`, `hlt`, `ud2`, `sysenter`, `rdtsc`, `lock`).
-4. Executing the raw parsed ELF64 image and comparing stdout, stderr, exit codes, and filesystem side effects against GNU coreutils (and util-linux for `rev`).
+4. Executing the raw parsed ELF64 image and comparing stdout, stderr, exit codes, and filesystem side effects against GNU coreutils (util-linux for `rev`). The custom `kv4` protocol uses literal cases and a TypeScript `Map` instead of a system utility.
 
 ## Running the suite
 
