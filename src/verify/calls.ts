@@ -510,7 +510,7 @@ export function applyCallContract(
   }
 
   // 2. Stack budget and alignment check
-  const callerStackBytes = state.stack.length * 8;
+  const callerStackBytes = state.frame.frameAlloc;
   const totalStack = callerStackBytes + 8 + contract.abi.stack_bytes;
   if (totalStack > profile.maxStackBytes) {
     return {

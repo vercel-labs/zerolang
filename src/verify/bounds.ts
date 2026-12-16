@@ -17,6 +17,8 @@ import { checkContractRegisters, checkContractReturns, contractEntryState } from
 import type { RoutineContract } from "../catalog/schema.ts";
 import {
   findRegionState,
+  frameAccessRange,
+  frameSlotDepth,
   isInt,
   isLength,
   isPtr,
@@ -25,6 +27,7 @@ import {
   regionWritable,
   regIndex,
   type FlowState,
+  type FrameState,
   type PtrVal,
   type RegVal,
 } from "./domain.ts";
@@ -113,6 +116,67 @@ function rodataBounds(state: FlowState): { lenLo: number; lenHi: number } | null
   return { lenLo: region.lenLo, lenHi: region.lenHi };
 }
 
+/** A stack operand written the way the source writes it, `[rsp-8]` or `[rsp+8]`. */
+function stackOperand(disp: number): string {
+  return disp >= 0 ? "[rsp+" + String(disp) + "]" : "[rsp-" + String(-disp) + "]";
+}
+
+/**
+ * Whether an access at `[rsp + disp]` stays in memory the routine owns. It has to lie
+ * inside the frame the routine allocated, or in the red zone below the current `rsp`.
+ * Depth zero is the return address at the entry `rsp`, and a slot that holds a saved
+ * register is off limits until the `pop` that releases it.
+ */
+function frameAccessProblem(
+  frame: FrameState,
+  profile: LeafProfile,
+  disp: number,
+  width: number,
+): string | null {
+  const range = frameAccessRange(frame, disp, width);
+  const inFrame = range.lo >= 1 && range.hi <= frame.frameAlloc;
+  const inRedZone =
+    profile.redZoneBytes > 0 && range.lo >= frame.rspOffset + 1 && range.hi <= frame.rspOffset + profile.redZoneBytes;
+  if (!inFrame && !inRedZone) {
+    if (range.lo <= 0) {
+      return (
+        "stack access at " +
+        stackOperand(disp) +
+        " reaches the return address at " +
+        stackOperand(frame.rspOffset) +
+        " or the caller's frame above it"
+      );
+    }
+    if (range.hi > frame.rspOffset + profile.redZoneBytes) {
+      return "stack access reaches below the " + String(profile.redZoneBytes) + "-byte red zone";
+    }
+    return (
+      "stack access at " +
+      stackOperand(disp) +
+      " leaves the " +
+      String(frame.frameAlloc) +
+      "-byte frame this routine allocated"
+    );
+  }
+  let depth = frameSlotDepth(range.lo);
+  if (depth < 8) {
+    depth = 8;
+  }
+  for (; depth <= range.hi; depth += 8) {
+    const slot = frame.slots.get(depth);
+    if (slot !== undefined && slot.kind === "savedReg") {
+      return (
+        "stack access overlaps " +
+        slot.origReg +
+        ", which this routine saved at [rsp + " +
+        String(frame.rspOffset - depth) +
+        "] and has not popped"
+      );
+    }
+  }
+  return null;
+}
+
 function checkAccess(
   insn: DecodedInsn,
   state: FlowState,
@@ -152,11 +216,9 @@ function checkAccess(
       if (access.index !== null) {
         return "indexed stack addressing is not part of the v1 leaf contract";
       }
-      if (access.disp < -128) {
-        return "stack access below the 128-byte red zone";
-      }
-      if (access.disp + access.width > 0) {
-        return "stack access reaches the saved registers or the return address at [rsp]";
+      const frameProblem = frameAccessProblem(state.frame, profile, access.disp, access.width);
+      if (frameProblem !== null) {
+        return frameProblem;
       }
       continue;
     }
@@ -347,7 +409,7 @@ export function verifyStructure(
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
     const state = states[i] as FlowState;
-    const frameBytes = state.stack.length * 8;
+    const frameBytes = state.frame.frameAlloc;
     if (frameBytes > maxStackBytes) {
       maxStackBytes = frameBytes;
     }
