@@ -1,0 +1,109 @@
+---
+title: Whole-program ELF execution
+description: How zero run-elf loads static ELF64 images at exact virtual addresses, enforces declared syscall profiles, and exposes read-only fixture directories
+summary: Isolated execution for whole static ELF64 programs with exact VA mapping, argv, read-only fixtures, and declared seccomp profiles.
+related:
+  - /docs/runtime
+  - /docs/runtime/crash-triage
+  - /docs/cli
+  - /docs/program-format/byte-view
+---
+
+`zero run-elf` executes a complete static Linux `x86_64` ELF64 executable inside `guest-exec`
+without calling the v1 leaf decoder or leaf verifier.
+
+`--max-code` and `--max-input` default to `16 MiB` and `1 MiB`, and `--stack-bytes` to `65,536`.
+The helper holds each of the three to `64 MiB` at most, and a stack below `16 KiB` is raised to
+`16 KiB`.
+
+## 1. Exact virtual address mapping (no relocation)
+
+`guest-exec --elf` maps every `PT_LOAD` segment at the exact `p_vaddr` declared in the program
+header. Nothing is translated, relocated, or slid inside a page. Any image requiring relocation or a
+dynamic loader is refused with exit status `2` before any guest instruction runs:
+
+| Refusal code | Cause |
+| --- | --- |
+| `elf-dynamic-base` | ELF type is `ET_DYN` (requires dynamic base / relocation) |
+| `elf-interpreter` | Image carries a `PT_INTERP` dynamic linker request |
+| `elf-dynamic` | Image carries a `PT_DYNAMIC` section |
+| `elf-segment-unaligned` | `p_offset` and `p_vaddr` are not congruent modulo page size (`4096`) |
+| `elf-segment-overlap` | Two `PT_LOAD` segments overlap in virtual address space |
+| `elf-entry` | `e_entry` does not lie inside an executable `PT_LOAD` segment |
+| `elf-layout` | A segment virtual address collides with a reserved mapping |
+
+Executable segments are mapped `PROT_READ | PROT_EXEC` (`W^X`) and the loader never writes them after
+loading. Writable segments are never mapped executable.
+
+That `W^X` holds for the mapping the loader makes, not for the whole run. `elf-static` allows
+`mprotect`, so a guest that calls it can make its own text writable and then write to it without
+another syscall. The profile is a syscall allowlist and does not constrain the arguments of an
+allowed call.
+
+## 2. Initial stack, `argv`, and read-only `--fixture-dir`
+
+`guest-exec` builds the standard Linux x86-64 process entry stack: argument strings, a 16-byte
+`AT_RANDOM` block, `argc`, `argv` (`argv[0]` is always `"image"`, followed by each `--argv` value),
+an empty `envp`, and an auxiliary vector naming `AT_PHDR`, `AT_PHENT`, `AT_PHNUM`, `AT_PAGESZ`, and
+`AT_ENTRY`.
+
+Passing `--fixture-dir <dir>` exposes one host directory read-only to the guest:
+
+- When the host permits mounts inside the namespace, `<dir>` is bind-mounted read-only at `/fixture`
+  inside an empty root and also restricted by Landlock (`fixture: { path: "/fixture", readOnly: true, mounted: true }`).
+- When an unprivileged namespace denies `CAP_SYS_ADMIN` (for example, Ubuntu 24.04+) and no empty
+  root is entered, Landlock alone restricts reads to `<dir>` (`fixture: { path: "<dir>", readOnly: true, mounted: false }`).
+- If a root was entered without a working bind mount, the run fails closed with `fixture-unavailable`.
+
+## 3. Declared syscall allowlists
+
+`--allow-syscalls` selects either a named profile (`elf-static` by default, or `leaf`) or an
+explicit comma- or space-separated list of Linux x86-64 syscall names. Any unrecognized name fails
+with `unknown-syscall`.
+
+- **`elf-static` (29 syscalls):** `read`, `write`, `writev`, `openat`, `close`, `lseek`, `fstat`,
+  `dup`, `dup2`, `dup3`, `fcntl`, `newfstatat`, `getdents64`, `readlinkat`, `mmap`, `munmap`,
+  `mprotect`, `brk`, `arch_prctl`, `set_tid_address`, `set_robust_list`, `rseq`, `prlimit64`,
+  `getrandom`, `futex`, `rt_sigreturn`, `ioctl`, `exit`, `exit_group`.
+
+Because there is no whole-program static verifier yet, every `run-elf` verdict reports
+`"verified": false`. The report records what executed under isolation, not a static proof.
+
+## 4. Hardware breakpoints and watchpoints
+
+`run-elf` takes the same hardware slots as `run-leaf`. `--break-offset <off>` stops the guest
+before the instruction at that image offset. `--watch-addr <addr:len:rw>` stops it after the
+instruction that reads or writes that address, with `len` one of `1`, `2`, `4`, or `8` and `rw` one
+of `r`, `w`, or `rw`. The processor has four debug registers, so a run names at most four slots
+between the two flags.
+
+- An offset is an image offset, the same coordinate as `fault.offset` and `--source`, so a stop
+  reports the source line the instruction sits on.
+- `guest-exec` programs `DR0`–`DR3` through `PTRACE_POKEUSER` and clears them after the run. It
+  never writes a breakpoint opcode into the image.
+- A stop is reported in `hwHits` with its slot, the `dr6` the parent read, and the registers at the
+  stop. A hit changes neither `outcome` nor `exit`, because the run carries on past it.
+- A watchpoint stop names the instruction that follows the access, since the processor reports the
+  access after it retires.
+
+A run that asks for more than four slots, an offset outside the executable bytes, or a watch window
+that would straddle a word is refused with status `2` as `too-many-debug-slots`,
+`break-offset-outside-code`, or `watch-address-unaligned`. No guest instruction runs.
+
+## 5. Profiling a recorded image
+
+`zero profile --file <hex> --perf-input <samples> --load-va <base>` maps the instruction pointers
+that `perf script` recorded back to the lines of the hex source the image was written in. It reads
+the bytes through the byte map and never decodes them.
+
+For a position-independent image, `--load-va` is the base the kernel mapped it at, which the
+process's `/proc/<pid>/maps` entry names. Each address becomes an offset after that base is subtracted, and
+the offset becomes a line, a label, and a range by binary search over the byte map. A sample outside
+the bytes is counted as unmapped, with `below-load-va` or `past-end` as the reason.
+
+The report keeps the hottest lines and ranges, the share of samples and of periods each one holds
+in permille, and a listing of every line with its share and count in front. `--top <n>` sets how
+many hot lines and ranges to keep, and the default is 20. See
+[the byte view](/docs/program-format/byte-view) for the source map it uses and
+[the CLI reference](/docs/cli) for the full report.
+

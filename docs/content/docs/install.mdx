@@ -7,7 +7,7 @@ related:
   - /docs/cli
 ---
 
-Install a prebuilt `zero` release binary (`0.10.0`) to run directly, or build from source to modify
+Install a prebuilt `zero` release binary (`0.11.0`) to run directly, or build from source to modify
 the repository and run the test, parity, and Zydis cross-check suites.
 
 ## 1. Install a release binary
@@ -23,7 +23,7 @@ static `guest-exec` helper and installs it next to `zero`.
 
 | Environment variable | Default | Effect |
 | --- | --- | --- |
-| `ZEROLANG_VERSION` | latest release | Installs a specific release version without a leading `v` prefix (for example, `0.10.0`). |
+| `ZEROLANG_VERSION` | latest release | Installs a specific release version without a leading `v` prefix (for example, `0.11.0`). |
 | `ZEROLANG_PREFIX` | `$HOME/.zerolang` | Installs binaries into `$ZEROLANG_PREFIX/bin`. |
 | `ZEROLANG_REF` | unset | Clones the repository at that git ref and builds `dist/zero` from source instead of downloading a release. |
 | `ZEROLANG_REPO` | `vercel-labs/zerolang` | Overrides the GitHub repository slug. |
@@ -36,8 +36,8 @@ Every release publishes seven `zero` binaries, the static Linux `x86_64` guest h
 
 | Platform | Binary asset | Guest helper asset | Supported commands |
 | --- | --- | --- | --- |
-| Linux `x86_64` (glibc) | `zero-linux-x64` | `guest-exec-linux-x64` | All 15 commands (verifier, profile, catalog, project, guest runner) |
-| Linux `x86_64` (musl) | `zero-linux-musl-x64` | `guest-exec-linux-x64` | All 15 commands (`guest-exec` is statically linked) |
+| Linux `x86_64` (glibc) | `zero-linux-x64` | `guest-exec-linux-x64` | All 16 commands (verifier, profile, catalog, offsets, project, guest runner) |
+| Linux `x86_64` (musl) | `zero-linux-musl-x64` | `guest-exec-linux-x64` | All 16 commands (`guest-exec` is statically linked) |
 | Linux `arm64` (glibc) | `zero-linux-arm64` | — | Verifier, profile, catalog, and project metadata commands. Guest commands report missing helper |
 | Linux `arm64` (musl) | `zero-linux-musl-arm64` | — | Verifier, profile, catalog, and project metadata commands. Guest commands report missing helper |
 | macOS `arm64` | `zero-darwin-arm64` | — | Verifier, profile, catalog, and project metadata commands. No Linux guest execution |
@@ -90,10 +90,10 @@ Verify the build:
 
 ```sh
 $ ./dist/zero --version --json
-{"name":"zero","version":"0.10.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"name":"zero","version":"0.11.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
-Without `--json`, `zero --version` prints `zero 0.10.0 (linux-x86_64)` and exits `0`. Place both
+Without `--json`, `zero --version` prints `zero 0.11.0 (linux-x86_64)` and exits `0`. Place both
 binaries on `PATH`:
 
 ```sh

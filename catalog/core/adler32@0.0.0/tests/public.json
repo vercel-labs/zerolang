@@ -1,0 +1,52 @@
+{
+  "cases": [
+    {
+      "name": "empty_default_seed",
+      "input_hex": "",
+      "seed": 1,
+      "expected": 1
+    },
+    {
+      "name": "empty_zero_seed",
+      "input_hex": "",
+      "seed": 0,
+      "expected": 0
+    },
+    {
+      "name": "single_zero",
+      "input_hex": "00",
+      "seed": 1,
+      "expected": 65537
+    },
+    {
+      "name": "single_ff",
+      "input_hex": "ff",
+      "seed": 1,
+      "expected": 16777472
+    },
+    {
+      "name": "wikipedia_vector",
+      "input_hex": "57696b697065646961",
+      "seed": 1,
+      "expected": 300286872
+    },
+    {
+      "name": "digits_123456789",
+      "input_hex": "313233343536373839",
+      "seed": 1,
+      "expected": 152961502
+    },
+    {
+      "name": "streaming_continue",
+      "input_hex": "7065646961",
+      "seed": 64618901,
+      "expected": 300286872
+    },
+    {
+      "name": "mod_65521_boundary",
+      "input_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "seed": 1,
+      "expected": 238420748
+    }
+  ]
+}

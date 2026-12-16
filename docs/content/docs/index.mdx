@@ -10,7 +10,7 @@ related:
   - /docs/program-format
 ---
 
-zerolang (`zero 0.10.0`) is a toolchain for x86-64 machine code authored directly as hex bytes.
+zerolang (`zero 0.11.0`) is a toolchain for x86-64 machine code authored directly as hex bytes.
 There is no source language, compiler, assembler, or linker. A fail-closed static verifier checks
 each routine before acceptance, and `guest-exec` executes candidate bytes and public test cases in
 an isolated Linux guest.
@@ -172,7 +172,7 @@ Measured baseline across the 33 shipped catalog bundles:
 
 - [Install](/docs/install) — install a checksum-verified release binary or build `dist/zero` and `dist/guest-exec` from source.
 - [Getting started](/docs/getting-started) — verify, run, trace, create, edit, test, and roll back a project, and validate a catalog bundle.
-- [Program format](/docs/program-format) — project layout, ELF64 requirements, leaf ABI, edit invariants, and failure codes.
+- [Program format](/docs/program-format) — project layout, ELF64 requirements, leaf ABI, and edit invariants.
 - [Catalog](/docs/catalog) — routine bundle layout, versioning rules, and contracts.
 - [CLI reference](/docs/cli) — every `zero` command, flag, exit code, and JSON report.
 - [Examples](/docs/examples) — verified leaves with test cases.

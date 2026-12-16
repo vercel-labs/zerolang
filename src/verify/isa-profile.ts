@@ -10,6 +10,7 @@
  */
 
 export type RegisterWidth = 8 | 16 | 32 | 64;
+export type OperandWidth = RegisterWidth | 128;
 
 export const REG8: readonly string[] = [
   "al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil",
@@ -31,6 +32,14 @@ export const REG64: readonly string[] = [
   "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
   "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
 ];
+export const REG_XMM: readonly string[] = [
+  "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+  "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+];
+
+export function xmmName(index: number): string {
+  return REG_XMM[index] as string;
+}
 
 export function regName(index: number, width: RegisterWidth, rexPresent: boolean): string {
   if (width === 8) {
@@ -60,7 +69,7 @@ export function normalizeReg(name: string): string {
   return name;
 }
 
-export function widthOfReg(name: string): RegisterWidth {
+export function widthOfReg(name: string): OperandWidth {
   if (name === "ah" || name === "ch" || name === "dh" || name === "bh") {
     return 8;
   }
@@ -69,6 +78,7 @@ export function widthOfReg(name: string): RegisterWidth {
     if (name === REG32[i]) return 32;
     if (name === REG16[i]) return 16;
     if (name === REG8[i]) return 8;
+    if (name === REG_XMM[i]) return 128;
   }
   return 64;
 }
@@ -207,6 +217,9 @@ export function leafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
     return { ok: false, code: REFUSAL_CODE, message: "xchg is not part of the v1 leaf allowlist" };
   }
   if (insn.opClass === "cdq") {
+    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} is not part of the v1 leaf allowlist` };
+  }
+  if (insn.opClass.startsWith("sse_")) {
     return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} is not part of the v1 leaf allowlist` };
   }
   if (insn.opClass === "push" || insn.opClass === "pop") {

@@ -9,6 +9,7 @@
     "---Specification---",
     "program-format",
     "verifier",
+    "runtime",
     "catalog",
     "---Reference & Examples---",
     "cli",

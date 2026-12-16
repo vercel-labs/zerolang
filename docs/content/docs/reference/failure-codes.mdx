@@ -9,12 +9,27 @@ related:
   - /docs/cli/host-execution
 ---
 
-A refused artifact or a failed run exits non-zero and prints one JSON line. Every command reports a
-refusal as `{"ok":false,"code":<code>,"message":<text>}` on `stdout`, the project, evaluator, and
-host commands alike. A verifier refusal keeps its full report there too, with `offset` and
-`bytesHex` beside `code` and `message`. The two usage codes are the exception, and both write to
-`stderr`: `usage` prints `{"ok":false,"code":"usage","message":<text>}`, and `unknown-command`
-prints `{"ok":false,"error":"unknown-command","command":<name>}`.
+A refused artifact or a failed run exits non-zero and prints one JSON object. The stream and the
+fields depend on the command and on how far the command got:
+
+| Command and failure | Exit | Stream | Shape |
+| --- | --- | --- | --- |
+| `create`, `observe`, `edit`, `test`, `revisions`, `receipt`, `rollback` refuse an operation | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>}` |
+| `lint-offsets` finds a problem | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,...}`, with every problem in `problems` |
+| `verify-leaf` refuses the bytes | <Num>1</Num> | `stdout` | the full report, with `code`, `message`, `offset`, and `bytesHex` |
+| `catalog validate` refuses a bundle or contract | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,"errors":[...]}` |
+| `profile` refuses a recording | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,"line":<n>,"text":<line>}` |
+| `run-leaf` or `trace-leaf` refuse the bytes before a guest starts | <Num>1</Num> | `stdout` | `{"ok":false,"error":"unverified","code":<code>,"message":<text>}` |
+| `run-leaf`, `trace-leaf` or `run-elf` report a fault | <Num>1</Num> | `stdout` | the run report, with `ok` false, `outcome`, and `fault` when the guest faulted |
+| a host command cannot carry out the request: an unreadable path, an unknown syscall, no namespaces, or an image the loader refuses | <Num>1</Num> or <Num>2</Num> | `stderr` | `{"ok":false,"error":<code>,"detail":<text>,"usage":[...]}`, with status 2 for a missing or unusable input and 1 for a refused image |
+| any command is given a flag or value it cannot use | <Num>2</Num> | `stderr` | `{"ok":false,"error":"usage","message":<text>}` or `{"ok":false,"code":"usage","message":<text>}`, depending on the command |
+
+An unknown command also exits <Num>2</Num> and writes to `stderr`:
+`{"ok":false,"error":"unknown-command","command":<name>}`.
+
+`verify-leaf` and `catalog validate` spell a usage error with `error`, and `lint-offsets`, `profile`,
+and the project commands spell it with `code`. Both forms keep the text in `message`. A host
+command's request error uses `error`, `detail`, and the command's usage text, and never `code`.
 
 An unknown or ambiguous condition is refused, never accepted. The codes are grouped here by the
 part of the binary that produces them.
@@ -124,12 +139,22 @@ part of the binary that produces them.
 | `perf-bad-ip` | <Num>1</Num> | A line of the recording is not a sample address. The report names the line and the field |
 | `perf-empty` | <Num>1</Num> | The recording holds no samples |
 
-## 9. Usage
+## 9. Rulers and branch comments
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `ruler-mismatch` | <Num>1</Num> | A line's ruler does not equal the byte offset the line starts at |
+| `branch-target-mismatch` | <Num>1</Num> | A commented branch or call does not reach the offset, displacement, or label its comment names |
+| `label-unknown` | <Num>1</Num> | A branch comment names a label no line in the file declares |
+| `label-duplicate` | <Num>1</Num> | Two lines declare the same label |
+
+## 10. Usage
 
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `usage` | <Num>2</Num> | A flag is missing, conflicts with another, or holds a value the command cannot use |
 | `unknown-command` | <Num>2</Num> | The first argument is not one of the 16 commands or their aliases |
 
-Three codes report success rather than failure: `verified` for a leaf, a project check, a case run,
-or a receipt, `valid` for a catalog bundle or contract, and `profiled` for a profile report.
+Four codes report success rather than failure: `verified` for a leaf, a project check, a case run,
+or a receipt, `valid` for a catalog bundle or contract, `profiled` for a profile report, and
+`offsets-match` for a hex file whose rulers and branch comments agree with its bytes.

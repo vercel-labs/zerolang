@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { packageJson, runCli } from "./harness.ts";
+import { ROOT, packageJson, runCli } from "./harness.ts";
 
 test("--version --json reports the package version and target profile", () => {
   const result = runCli(["--version", "--json"]);
@@ -103,4 +106,87 @@ test("trailing arguments do not change a known command", () => {
 
   assert.equal(result.status, 0);
   assert.equal((JSON.parse(result.stdout) as Record<string, string>)["name"], "zero");
+});
+
+/**
+ * The failure and refusal page states which stream each kind of refusal takes and which fields it
+ * carries. A client that reads the wrong stream misses the diagnostic, so the shapes below are the
+ * page's claim, checked against the binary.
+ */
+test("refusals report on the stream and fields the failure-codes page documents", () => {
+  const doc = readFileSync(join(ROOT, "docs", "content", "docs", "reference", "failure-codes.mdx"), "utf8");
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-refusals-"));
+
+  // A project command refuses on stdout, with code and message.
+  const project = runCli(["observe", "--project", join(dir, "missing")]);
+  assert.equal(project.status, 1);
+  assert.equal(project.stderr, "");
+  const refusal = JSON.parse(project.stdout) as Record<string, unknown>;
+  assert.equal(refusal["ok"], false);
+  assert.equal(typeof refusal["code"], "string");
+  assert.equal(typeof refusal["message"], "string");
+
+  // verify-leaf spells a usage error with `error`, and keeps stdout empty.
+  const verified = runCli(["verify-leaf"]);
+  assert.equal(verified.status, 2);
+  assert.equal(verified.stdout, "");
+  const verifyUsage = JSON.parse(verified.stderr) as Record<string, unknown>;
+  assert.equal(verifyUsage["error"], "usage");
+  assert.equal(typeof verifyUsage["message"], "string");
+
+  // lint-offsets spells the same kind of error with `code`.
+  const linted = runCli(["lint-offsets"]);
+  assert.equal(linted.status, 2);
+  assert.equal(linted.stdout, "");
+  const lintUsage = JSON.parse(linted.stderr) as Record<string, unknown>;
+  assert.equal(lintUsage["code"], "usage");
+  assert.equal(typeof lintUsage["message"], "string");
+
+  // A host command that cannot carry out the request reports on stderr with error, detail, usage.
+  const unreadable = runCli(["run-elf", "--elf", join(dir, "nope")]);
+  assert.equal(unreadable.status, 2);
+  assert.equal(unreadable.stdout, "");
+  const hostError = JSON.parse(unreadable.stderr) as Record<string, unknown>;
+  assert.equal(hostError["error"], "elf-unreadable");
+  assert.equal(hostError["detail"], join(dir, "nope"));
+  assert.equal(Array.isArray(hostError["usage"]), true);
+
+  // A verifier refusal from a host command names the verifier's code on stdout.
+  const leafRefusal = runCli(["trace-leaf", "--code-hex", "cc"]);
+  assert.equal(leafRefusal.status, 1);
+  assert.equal(leafRefusal.stderr, "");
+  const refused = JSON.parse(leafRefusal.stdout) as Record<string, unknown>;
+  assert.equal(refused["error"], "unverified");
+  assert.equal(refused["code"], "opcode-not-allowed");
+
+  // An image the loader refuses is a stderr report at status 1, not a run report.
+  writeFileSync(join(dir, "bad.elf"), "not an elf", "utf8");
+  const image = runCli(["run-elf", "--elf", join(dir, "bad.elf")]);
+  assert.equal(image.status, 1);
+  assert.equal(image.stdout, "");
+  const imageError = JSON.parse(image.stderr) as Record<string, unknown>;
+  assert.equal(imageError["error"], "elf-header-short");
+  assert.equal(Array.isArray(imageError["usage"]), true);
+
+  // The four lint-offsets problem codes and its success code are on the page.
+  for (const code of ["offsets-match", "ruler-mismatch", "branch-target-mismatch", "label-unknown", "label-duplicate"]) {
+    assert.equal(doc.includes("`" + code + "`"), true, "the page documents " + code);
+  }
+});
+
+/**
+ * The two JSON lines the CLI reference prints for `--version --json` and `--help --json` are
+ * copies of the binary's output. A version bump or a new command that misses them leaves the
+ * reference teaching the wrong payload.
+ */
+test("the version and help examples in the CLI reference are the binary's output", () => {
+  const doc = readFileSync(join(ROOT, "docs", "content", "docs", "cli", "index.mdx"), "utf8");
+  const version = runCli(["--version", "--json"]);
+  const help = runCli(["--help", "--json"]);
+
+  assert.equal(version.status, 0);
+  assert.equal(help.status, 0);
+  assert.equal(doc.includes(version.stdout.trimEnd()), true, "the page shows the version JSON");
+  assert.equal(doc.includes(help.stdout.trimEnd()), true, "the page shows the help JSON");
+  assert.equal(doc.includes("zero " + packageJson().version + " (linux-x86_64)"), true);
 });

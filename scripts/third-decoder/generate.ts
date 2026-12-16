@@ -219,6 +219,47 @@ const FORMS: readonly Form[] = [
   (rng) => [0x0f, rng.pick([0xb6, 0xb7, 0xbe, 0xbf]), ...modrmBytes(rng, rng.int(8))],
   // imul r, r/m
   (rng) => [0x0f, 0xaf, ...modrmBytes(rng, rng.int(8))],
+  // SSE packed single-precision (ps) and comiss/ucomiss/movmskps
+  (rng) => {
+    const op2 = rng.pick([
+      0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+      0x28, 0x29, 0x2e, 0x2f, 0x50, 0x51, 0x52, 0x53,
+      0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5b, 0x5c,
+      0x5d, 0x5e, 0x5f, 0xc2, 0xc6,
+    ]);
+    const bytes = [0x0f, op2, ...modrmBytes(rng, rng.int(8))];
+    if (op2 === 0xc2 || op2 === 0xc6) {
+      bytes.push(rng.int(256));
+    }
+    return bytes;
+  },
+  // SSE/SSE2 scalar single-precision (f3 0f) and movdqu/movq
+  (rng) => {
+    const op2 = rng.pick([
+      0x10, 0x11, 0x2a, 0x2c, 0x2d, 0x51, 0x52, 0x53,
+      0x58, 0x59, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x6f,
+      0x7e, 0x7f, 0xc2,
+    ]);
+    const rex = rng.chance(0.45) ? [rexByte(rng)] : [];
+    const bytes = [0xf3, ...rex, 0x0f, op2, ...modrmBytes(rng, rng.int(8))];
+    if (op2 === 0xc2) {
+      bytes.push(rng.int(256));
+    }
+    return bytes;
+  },
+  // SSE2 packed integer XMM, movd/movq, pshufd, cvtps2dq (66 0f)
+  (rng) => {
+    const op2 = rng.pick([
+      0x5b, 0x67, 0x6b, 0x6e, 0x6f, 0x70, 0x7e, 0x7f,
+      0xd6, 0xdb, 0xeb, 0xef, 0xfa, 0xfe,
+    ]);
+    const rex = rng.chance(0.45) ? [rexByte(rng)] : [];
+    const bytes = [0x66, ...rex, 0x0f, op2, ...modrmBytes(rng, rng.int(8))];
+    if (op2 === 0x70) {
+      bytes.push(rng.int(256));
+    }
+    return bytes;
+  },
   // two-byte opcodes the profile refuses, and a few it may not know
   (rng) => [0x0f, rng.pick([0x05, 0x0b, 0x0d, 0x18, 0x1f, 0x24, 0x31, 0x34, 0xc7, 0xff, 0xb9]), ...modrmBytes(rng, rng.int(8))],
   // VEX and EVEX leading bytes, including the C4/C5 bytes that are les and lds elsewhere

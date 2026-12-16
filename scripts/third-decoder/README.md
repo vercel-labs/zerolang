@@ -20,8 +20,8 @@ For every byte string our decoder accepts:
 A byte string our decoder refuses is not compared: there is no decode to check. A byte
 string it reads is compared, whether or not the frozen leaf profile would accept it.
 The decoder and the profile are separate decisions, so the decoder reads `syscall`, the
-one-operand multiply and divide forms, `xchg`, `cdq`, `cqo`, `cwd` and every `push` and
-`pop`, and the profile refuses them.
+one-operand multiply and divide forms, `xchg`, `cdq`, `cqo`, `cwd`, every `push` and
+`pop`, and the baseline SSE and SSE2 forms, while the frozen leaf profile refuses them.
 
 Three differences are not compared, because our decoder does not state the fact:
 
@@ -32,6 +32,10 @@ Three differences are not compared, because our decoder does not state the fact:
 - operands Zydis models as implicit and hides: the accumulator of an accumulator form
   (`add al, 1`), the shift count (`shl bh, 1`, `shl al, cl`), the accumulator of an
   `xchg` through opcode 90, and the ModRM register of a multi-byte `nop`.
+- XMM register operand widths: our decoder always states `xmm0`..`xmm15` at their
+  128-bit register width, while Zydis states the accessed lane width (32, 64, or 128
+  bits) on scalar and half-vector SSE forms. XMM register identity and memory operand
+  widths are still compared verbatim.
 
 ## Install
 
