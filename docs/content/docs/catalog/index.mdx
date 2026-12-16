@@ -14,7 +14,7 @@ The routine catalog holds audited x86-64 machine-code routines as immutable byte
 ranges instead of re-authoring common primitives. There is no source language, no compiled C stub,
 no linker, and no relocator.
 
-## 1. Bundle layout and SHA-256 sealing
+## Bundle layout and SHA-256 sealing
 
 Every bundle directory holds six required files plus two optional files (`x86_64.hex` and
 `rodata.bin`), sealed by `manifest.json`:
@@ -81,7 +81,7 @@ same string.
   </svg>
 </Figure>
 
-## 2. Shipped domains and measured verification baseline
+## Shipped domains and measured verification baseline
 
 The repository ships 33 bundles across three domains, totaling 1,633 bytes of machine code and 245
 public test cases. Every bundle passes `zero catalog validate` and runs its public test vectors in
@@ -100,7 +100,7 @@ standalone verification hit single-buffer leaf limits: 8 use multi-buffer or nes
 `core/fmt_i64_dec` is 143 bytes (15 bytes above the 128-byte v1 cap). The 13 `sys/*` routines issue
 `syscall` (`0f 05`), which is refused in the leaf profile and audited as `audited_syscall_primitive`.
 
-## 3. Validating a bundle
+## Validating a bundle
 
 <SpecCard title="zero catalog validate" badge="exit 0 on valid bundle" badgeVariant="green">
   <Kv label="Bundle check">`zero catalog validate --dir catalog/core/find_byte@0.0.0 --json`</Kv>
@@ -108,7 +108,7 @@ standalone verification hit single-buffer leaf limits: 8 use multi-buffer or nes
   <Kv label="Checks performed">Closed schema check of `contract.json` and `manifest.json`, `code_sha256` and `code_bytes` equality with `x86_64.bin`, version match across directory and files, and recomputed per-file digests plus `bundle_digest`.</Kv>
 </SpecCard>
 
-## 4. Current limits
+## Current limits
 
 - `zero verify-leaf --calls <table.json>` checks direct calls to pinned catalog contracts today.
 - Project commands (`create`, `edit`, `test`) do not yet embed catalog bundles into `app` or pass a

@@ -14,7 +14,7 @@ call (`0xe8 rel32`). Indirect calls (`ff /2`) and 16-bit prefixed calls (`66 e8`
 decode time. When `--calls` is omitted, any `call rel32` is refused because its target cannot be
 resolved.
 
-## 1. Call-target table (`--calls`)
+## Call-target table (`--calls`)
 
 `parseCallContext` (`src/verify/calls.ts`) validates the JSON table passed to
 `zero verify-leaf --calls <path>` using closed JSON parsing (`src/catalog/json.ts`):
@@ -45,7 +45,7 @@ resolved.
   be a non-empty subset of that list, with each offset inside `contract.code_bytes`. A call that
   enters a pinned range at an offset the target does not allow fails with `entry-into-interior`.
 
-## 2. Call-graph acyclicity and capability gating
+## Call-graph acyclicity and capability gating
 
 Before verifying any call instruction, `verifyStructure` checks two whole-graph invariants:
 
@@ -56,7 +56,7 @@ Before verifying any call instruction, `verifyStructure` checks two whole-graph 
    appear in the caller profile's `allowedSideEffects` (`["pure"]` in `zerolang-leaf-v1`). Calling a
    `mem_write`, `stateful_arena`, or `syscall:*` bundle from `zerolang-leaf-v1` is refused.
 
-## 3. O(1) call-site precondition and postcondition transfer
+## O(1) call-site precondition and postcondition transfer
 
 At each `call rel32` instruction, `calls.ts` applies the callee's `RoutineContract` to the caller's
 entering `FlowState`, without re-analyzing the callee's machine-code body:

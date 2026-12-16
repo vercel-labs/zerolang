@@ -15,7 +15,7 @@ forbids `syscall` (`0f 05`) and allows only `pure` side effects, every `sys/*` b
 standalone `verifyLeaf` with `opcode-not-allowed` and by `verify-leaf --calls` with
 `capability-denied`.
 
-## 1. Shipped `catalog/sys/*@0.0.0` bundles
+## Shipped `catalog/sys/*@0.0.0` bundles
 
 Every routine preserves callee-saved registers (`rbx`, `rbp`, `r12`–`r15`) and clobbers at least
 `rax`, `rcx`, `r11`, and `flags` (as required by the x86-64 `syscall` instruction). Four-argument
@@ -38,7 +38,7 @@ and six-argument wrappers move `rcx` to `r10` per the Linux `x86_64` kernel ABI 
 | `sys/openat` | <Num>11</Num> | <Num>3</Num> | `syscall:write` | `rdi:dirfd, rsi:pathname, rdx:flags, rcx:mode -> rax:fd` | `r10` |
 | `sys/write_all` | <Num>52</Num> | <Num>5</Num> | `syscall:write` | `rdi:fd, rsi:buf, rdx:count -> rax:bytes_written` | `rdx`, `rsi`, `r8` |
 
-## 2. Error convention and auditing
+## Error convention and auditing
 
 - Each single-instruction wrapper returns the raw Linux kernel `rax` value: non-negative on success,
   or `-errno` in `[-4095, -1]` on failure.

@@ -13,7 +13,7 @@ memory mapping the guest can touch (`name`, `base`, `size`, `perms`, `fileOffset
 terminates on a memory fault, `classifyFault` derives `faultClass` and `faultRegion` from the
 faulting address and `regions` alone without decoding the instruction at `rip`.
 
-## 1. The six `faultClass` values
+## The six `faultClass` values
 
 | `faultClass` | Condition | Typical root cause |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ faulting address and `regions` alone without decoding the instruction at `rip`.
 Runs that did not fault, as well as instruction/arithmetic exceptions (`SIGILL`, `SIGFPE`), report
 `"faultClass": null` and `"faultRegion": null` so every report keeps one consistent JSON schema.
 
-## 2. 64-byte stack dump and `--source` line mapping
+## 64-byte stack dump and `--source` line mapping
 
 While the guest is stopped at the faulting `ptrace` signal, `guest-exec` reads up to 64 bytes from
 `rsp` via `PTRACE_PEEKDATA` and records them in `fault.stackDumpBase` and `fault.stackDump` (shorter

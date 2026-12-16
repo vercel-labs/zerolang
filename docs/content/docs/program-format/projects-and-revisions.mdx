@@ -11,7 +11,7 @@ related:
 A zerolang project directory keeps the working image `app` synchronized with an immutable,
 HMAC-authenticated revision store under `revisions/`.
 
-## 1. Directory layout and `project.json`
+## Directory layout and `project.json`
 
 ```text
 project/
@@ -31,7 +31,7 @@ project/
 authenticated receipt's `ranges` array and fail with `receipt-untrusted` if `project.json` was
 edited by hand.
 
-## 2. `intent.md`
+## `intent.md`
 
 `intent.md` holds four plain-prose sections:
 
@@ -44,7 +44,7 @@ Acceptance criteria are frozen before bytes change. Because every receipt binds 
 modifying `intent.md` after a revision is sealed invalidates the receipt and causes the next `edit`
 or `receipt` check to refuse until a fresh baseline is created.
 
-## 3. Authenticated `receipt.json` and external key
+## Authenticated `receipt.json` and external key
 
 Only `zero` writes `receipt.json` inside `revisions/<digest>/`. A `receipt.json` placed in the
 project root by an author is explicitly refused by `edit` and `receipt` with `receipt-untrusted`.
@@ -64,7 +64,7 @@ Any key file inside a project directory is ignored.
 | `results` | `{ public: CaseResult[], hidden: CaseResult[] }` |
 | `ranges` | Exact `RangeRecord` list (`range_id`, `file_offset`, `image_relative_va`, `capacity`, `used_length`, `digest`, `allowed_edges`) |
 
-## 4. Atomic publication, `0xCC` slack, and rollback
+## Atomic publication, `0xCC` slack, and rollback
 
 - **Trap padding check on every range:** `verifyRanges` and `zero receipt` check that every byte in
   `[file_offset + used_length, file_offset + capacity)` equals `0xCC`, including ranges whose

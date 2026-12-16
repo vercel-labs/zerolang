@@ -19,12 +19,12 @@ not run.
 The helper needs unprivileged user namespaces. `--allow-no-namespaces` is the opt-out for a host
 that cannot provide them, and `isolation.required` in the report records which way the run went.
 
-## 1. `zero run-leaf` and `zero trace-leaf`
+## `zero run-leaf` and `zero trace-leaf`
 
 `run-leaf` runs one leaf. `trace-leaf` runs the same guest under single-step tracing and records
 the registers before each instruction.
 
-### 1.1 Flags
+### `run-leaf` and `trace-leaf` flags
 
 | Flag | Applies to | Default | Meaning |
 | --- | --- | --- | --- |
@@ -50,7 +50,7 @@ Exactly one of `--code` or `--code-hex` is required. A limit above the helper's 
 to the ceiling. The ceilings are 60000 ms of wall clock, 60000 ms of CPU, 256 MiB of memory, and
 1 MiB of `stdout`.
 
-### 1.2 The verdict
+### The verdict
 
 ```sh
 $ zero run-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 616263
@@ -84,7 +84,7 @@ $ zero run-leaf --code-hex 31c048ffc0ebfb
 
 With `--unverified`, the same bytes run and the report carries `"verified": false`.
 
-### 1.3 Hardware breakpoints and watchpoints
+### Hardware breakpoints and watchpoints
 
 `--break-offset` names an offset in the leaf's bytes. The guest stops before the instruction at
 that offset runs. `--watch-addr` names an address, a length, and the access that trips it, in the
@@ -118,7 +118,7 @@ Each armed slot also appears in `hwSlots`, with its `slot`, `kind`, `addr`, `len
 how many `hits` it took. A breakpoint counts one stop each time the instruction at its offset runs,
 so a breakpoint inside a loop reports every pass.
 
-## 2. `zero trace-leaf`
+## `zero trace-leaf`
 
 Takes the flags of `run-leaf`, and adds one entry to `trace` for each executed instruction. Each
 entry holds `offset` and the registers before the instruction runs: `rax`, `rdi`, `rsi`, `rcx`,
@@ -142,7 +142,7 @@ diverged: its `index`, its `offset`, the `reason` (`offset`, `register`, `missin
 the `field`, and the `predicted` and `actual` values. A divergent prediction exits 1 even when the
 leaf itself returned.
 
-## 3. `zero run-elf`
+## `zero run-elf`
 
 Runs one whole static ELF64 program. Every `PT_LOAD` segment is mapped at the address its own
 program header names. No byte is translated, copied, or relocated. An image that would need any of
@@ -151,7 +151,7 @@ that is refused before the first guest instruction, with status 1: `elf-dynamic-
 `elf-segment-unaligned`, `elf-segment-overlap`, or `elf-entry` when the entry point is not inside
 an executable segment. An unreadable file is refused as `elf-unreadable` with status 2.
 
-### 3.1 Flags
+### `run-elf` flags
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -171,7 +171,7 @@ an executable segment. An unreadable file is refused as `elf-unreadable` with st
 The ceiling for each size is 64 MiB. To run the same image once per case on generated input and
 report each crash's source line, see [Fuzzing](/docs/cli/fuzzing).
 
-### 3.2 Syscall profiles
+### Syscall profiles
 
 - `leaf` allows 4 syscalls: `read`, `write`, `exit_group`, `rt_sigreturn`.
 - `elf-static` allows 29 syscalls: `read`, `write`, `writev`, `openat`, `close`, `lseek`, `fstat`,
@@ -183,7 +183,7 @@ A list holds names the helper knows, separated by commas or spaces. A name it do
 refused as `unknown-syscall` with status 2. The list is declared, not proved. Nothing checks that
 the image issues only those calls.
 
-### 3.3 The report
+### The report
 
 The report is the leaf report with the whole-program fields filled in. `mode` is `elf`. `entry` is
 the address the guest was entered at. `argv` is the vector it was given. `syscalls.declared` is the
@@ -194,13 +194,13 @@ the segments, with the file offset each one came from. There is no whole-program
 A fault carries the same triage as a leaf, and `fault.stackDump` holds up to 64 bytes read from
 `rsp` while the guest was stopped.
 
-## 4. `zero profile`
+## `zero profile`
 
 Maps the instruction pointers a profiler recorded back to the lines of a hex file. It reads the
 bytes through the line-framed byte map and does not decode them. Each line keeps its ruler offset,
 its label, and the author comment as written. It reads a recording, it does not collect one.
 
-### 4.1 Flags
+### `profile` flags
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
@@ -214,7 +214,7 @@ its label, and the author comment as written. It reads a recording, it does not 
 its `/proc/<pid>/maps` entry shows to each file offset. `--top` sets the size of the hot lists. The
 totals, the unmapped addresses, and the listing still cover every sample.
 
-### 4.2 The recording
+### The recording
 
 The input is the output of `perf script`. `perf` prints its fields in a fixed order whatever order
 `-F` names them in, so a line reads `period event: address` for `-F ip,period,event`, `period
@@ -227,7 +227,7 @@ that should have held the address. A recording with no samples is refused as `pe
 exit 1. An address above 2^53 - 1, such as a kernel address, is counted and reported as unmapped
 past the end rather than refused.
 
-### 4.3 Output
+### Output
 
 ```sh
 $ zero profile --file drop.hex --perf-input samples.txt --load-va 0x555555554000 --top 3
