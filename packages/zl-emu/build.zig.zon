@@ -1,0 +1,15 @@
+.{
+    .name = .zl_emu,
+    .version = "0.0.0",
+    .fingerprint = 0x6af7932ebae92886,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "ts",
+        "test",
+        "README.md",
+    },
+}
