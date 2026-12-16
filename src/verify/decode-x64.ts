@@ -1205,6 +1205,19 @@ function decodeVectorLayout(
     return failure("opcode-not-allowed", offset, cur.bytes, `a masked ${name} is not a form this decoder knows`);
   }
 
+  // EVEX spends its X bit twice: on a memory form it extends the SIB index, and on a
+  // register form it is the fifth bit of the r/m register. This decoder reads registers
+  // 0 to 15, so a register form that sets it names a register above 15. Refusing here
+  // keeps it from being aliased onto the low bank of registers.
+  if (st.evex && st.rexX && layout !== "vzero" && need(cur, 1) && ((cur.bytes[cur.pos] as number) >> 6) === 3) {
+    return failure(
+      "opcode-not-allowed",
+      offset,
+      cur.bytes,
+      "an EVEX register operand above 15 is not a form this decoder knows",
+    );
+  }
+
   if (layout === "vzero") {
     if (st.vvvv !== 0 || st.pp !== 0) {
       return failure("opcode-not-allowed", offset, cur.bytes, `${name} carries no sources`);
@@ -1547,6 +1560,13 @@ function decodeVectorLayout(
   }
 
   if (layout === "mov_to_mask") {
+    // vpmovb2m names a vector register as its source. It has no memory form.
+    if (!need(cur, 1)) {
+      return failure("undecodable", offset, cur.bytes, "truncated ModRM byte");
+    }
+    if (((cur.bytes[cur.pos] as number) >> 6) !== 3) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `${name} requires a register source`);
+    }
     const op0r = readModRM(cur, p, memBytes, "read", tupleScale(st, memBytes));
     if (op0r.ok === false) return op0r;
     const op0 = op0r.op;
@@ -2785,8 +2805,9 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
       }
       if (
         op2 === 0x5b || op2 === 0x67 || op2 === 0x6b || op2 === 0x6f || op2 === 0x70 ||
-        op2 === 0x7f || op2 === 0xd6 || op2 === 0xdb || op2 === 0xeb || op2 === 0xef ||
-        op2 === 0xfa || op2 === 0xfe
+        op2 === 0x71 || op2 === 0x73 || op2 === 0x74 || op2 === 0x7f || op2 === 0xd4 ||
+        op2 === 0xd6 || op2 === 0xd7 || op2 === 0xdb || op2 === 0xeb || op2 === 0xef ||
+        op2 === 0xf6 || op2 === 0xfa || op2 === 0xfe
       ) {
         return shape(true, true, false, false, false, false, false, true);
       }
@@ -2881,6 +2902,22 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
 }
 
 /**
+ * Where the ModRM byte of the instruction whose opcode starts at `pos` begins. The 0F 38
+ * and 0F 3A maps carry a third opcode byte, so their ModRM byte is one position later.
+ */
+function modrmPosition(bytes: readonly number[], pos: number): number {
+  const opcode = bytes[pos] as number;
+  if (opcode !== 0x0f) {
+    return pos + 1;
+  }
+  const second = pos + 1 < bytes.length ? (bytes[pos + 1] as number) : -1;
+  if (second === 0x38 || second === 0x3a) {
+    return pos + 3;
+  }
+  return pos + 2;
+}
+
+/**
  * Whether the REX prefix at `offset` changes nothing about the instruction it precedes.
  *
  * A set bit changes nothing when the instruction has no register, width, or index for it
@@ -2925,8 +2962,9 @@ function rexPrefixProblem(bytes: readonly number[], offset: number): string {
   const x = (rex & 2) !== 0;
   const b = (rex & 1) !== 0;
   const shapeHere = shapeOf(bytes, pos, offset);
-  // A two-byte opcode puts its ModRM byte one position later.
-  const modrmAt = (bytes[pos] as number) === 0x0f ? pos + 2 : pos + 1;
+  // A two-byte opcode puts its ModRM byte one position later, and the 0F 38 and 0F 3A
+  // maps add an opcode byte of their own before the ModRM byte.
+  const modrmAt = modrmPosition(bytes, pos);
   const modrm = shapeHere.modrm && modrmAt < bytes.length ? (bytes[modrmAt] as number) : -1;
   const mod = modrm < 0 ? 0 : modrm >> 6;
   const rmLow = modrm < 0 ? 0 : modrm & 7;

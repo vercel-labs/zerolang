@@ -832,6 +832,12 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
   const layout = form.layout;
   const modrmAt = cur.pos;
 
+  // On a register form the EVEX X bit is the fifth bit of the r/m register, so a set bit
+  // names a register above 15, which this decoder does not read.
+  if (st.evex && st.x && layout !== "vzero" && need(cur, 1) && ((cur.bytes[cur.pos] as number) >> 6) === 3) {
+    return fail(cur, offset, "an EVEX register operand above 15 is not a form this decoder knows");
+  }
+
   if (layout === "vzero") {
     if (st.vvvv !== 0 || st.pp !== 0) return fail(cur, offset, form.mnemonic + " carries no sources");
     return finish(cur, offset, form.mnemonic, "");
@@ -980,6 +986,8 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
   }
 
   if (layout === "vmov_to_mask") {
+    if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
+    if (((cur.bytes[cur.pos] as number) >> 6) !== 3) return fail(cur, offset, form.mnemonic + " requires a register source");
     const eff = effective(cur, p, memSize, true, st.ll);
     if (eff.ok === false) return eff;
     const regIndex = ((cur.bytes[modrmAt] as number) >> 3) & 7;

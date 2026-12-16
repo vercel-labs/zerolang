@@ -1270,6 +1270,57 @@ test("batch-two scalar, SSE2, VEX, and EVEX forms decode, cross-check, and stay 
   }
 });
 
+test("the batch-two vector forms refuse what the outside decoder refuses", () => {
+  // EVEX spends the X bit as the fifth bit of a register-form r/m operand, so this
+  // encoding names zmm17, which this decoder does not read.
+  const above = decodeLeaf(hexBytesOf("62 31 75 48 db c1"));
+  assert.equal(above.ok, false);
+  if (above.ok === false) {
+    assert.equal(above.code, "opcode-not-allowed");
+    assert.match(above.message, /above 15/);
+  }
+
+  // vpmovb2m has no memory form.
+  const memory = decodeLeaf(hexBytesOf("62 f2 7e 48 29 00"));
+  assert.equal(memory.ok, false);
+  if (memory.ok === false) {
+    assert.equal(memory.code, "opcode-not-allowed");
+    assert.match(memory.message, /register source/);
+  }
+
+  // A selected opmask changes what the instruction reads, and no fact carries it.
+  const masked = decodeLeaf(hexBytesOf("62 f1 75 4a db ca"));
+  assert.equal(masked.ok, false);
+  if (masked.ok === false) {
+    assert.equal(masked.code, "opcode-not-allowed");
+    assert.match(masked.message, /masked/);
+  }
+});
+
+test("an extended register and an extended SIB index decode in the batch-two forms", () => {
+  const mask = decodeLeaf(hexBytesOf("66 41 0f d7 c1 c3"));
+  assert.equal(mask.ok, true);
+  if (mask.ok) {
+    assert.equal(mask.insns[0]?.dstReg, "eax");
+    assert.equal(mask.insns[0]?.srcReg, "xmm9");
+  }
+
+  const compare = decodeLeaf(hexBytesOf("66 44 0f 74 c1 c3"));
+  assert.equal(compare.ok, true);
+  if (compare.ok) {
+    assert.equal(compare.insns[0]?.dstReg, "xmm8");
+    assert.equal(compare.insns[0]?.srcReg, "xmm1");
+  }
+
+  const shuffle = decodeLeaf(hexBytesOf("66 42 0f 38 00 4c 08 03"));
+  assert.equal(shuffle.ok, true);
+  if (shuffle.ok) {
+    assert.equal(shuffle.insns[0]?.memAccess[0]?.base, "rax");
+    assert.equal(shuffle.insns[0]?.memAccess[0]?.index, "r9");
+    assert.equal(shuffle.insns[0]?.memAccess[0]?.disp, 3);
+  }
+});
+
 test("invalid, redundant-prefix, and truncated SSE/SSE2 encodings fail closed", () => {
   const rejected: { name: string; hex: string; code: string }[] = [
     { name: "redundant REX.W on movaps", hex: "48 0f 28 c1 c3", code: "opcode-not-allowed" },
