@@ -12,6 +12,7 @@
     "catalog",
     "---Reference & Examples---",
     "cli",
-    "examples"
+    "examples",
+    "benchmarks"
   ]
 }
