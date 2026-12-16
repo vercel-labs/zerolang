@@ -20,10 +20,11 @@ the host commands run code through that helper.
 | Command | Aliases | Page | Summary |
 | --- | --- | --- | --- |
 | `zero --version [--json]` | `-v`, `version` | this page | Prints the version, target, leaf ABI, and contract version |
-| `zero --help [--json]` | `-h`, `help` | this page | Prints the usage text, or the 16-command list as JSON |
+| `zero --help [--json]` | `-h`, `help` | this page | Prints the usage text, or the 17-command list as JSON |
 | `zero verify-leaf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies one leaf from `--hex` or `--file`, with an optional call table |
 | `zero catalog validate` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Validates a catalog bundle (`--dir`) or one `contract.json` (`--contract`) |
 | `zero lint-offsets` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks rulers and branch comments against the bytes, read-only |
+| `zero lsp` | | this page | Serves diagnostics, hover, definitions, and references for a hex document over stdio |
 | `zero run-leaf` | | [Host execution](/docs/cli/host-execution) | Verifies one leaf and runs it in the isolated guest |
 | `zero trace-leaf` | | [Host execution](/docs/cli/host-execution) | Runs one leaf and records the registers before every instruction |
 | `zero run-elf` | | [Host execution](/docs/cli/host-execution) | Runs a static ELF64 program at the addresses its headers name |
@@ -77,7 +78,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.11.0","commands":["--version","--help","verify-leaf","run-leaf","trace-leaf","run-elf","profile","lint-offsets","catalog","create","observe","edit","test","revisions","receipt","rollback"]}
+{"name":"zero","version":"0.11.0","commands":["--version","--help","verify-leaf","run-leaf","trace-leaf","run-elf","profile","lint-offsets","lsp","catalog","create","observe","edit","test","revisions","receipt","rollback"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.11.0 (linux-x86_64)`, and
