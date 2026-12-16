@@ -98,6 +98,36 @@ test("hover names the decoded instruction, its offset, its length, and its line"
   });
 });
 
+test("a cursor on the second digit of a byte hovers that byte's instruction", () => {
+  const line = "0000: c3 31 c0           ; ret, then xor eax, eax\n";
+
+  const first = hoverAt(line, URI, { line: 0, character: 6 });
+  const second = hoverAt(line, URI, { line: 0, character: 7 });
+
+  assert.match(first?.contents.value ?? "", /`ret`/);
+  assert.match(second?.contents.value ?? "", /`ret`/);
+  assert.match(second?.contents.value ?? "", /offset 0 \(1 byte\)/);
+  assert.deepEqual(second?.range, {
+    start: { line: 0, character: 6 },
+    end: { line: 0, character: 8 },
+  });
+  assert.match(hoverAt(line, URI, { line: 0, character: 9 })?.contents.value ?? "", /`xor eax,eax`/);
+});
+
+test("an unreadable data section does not take hover away from the code", () => {
+  const text = [
+    "0000: 31 c0               ; mov eax, 0",
+    "0002: c3                  ; ret",
+    "0003: ; data:",
+    "0003: ff ff ff",
+    "",
+  ].join("\n");
+
+  const hover = hoverAt(text, URI, { line: 0, character: 6 });
+  assert.match(hover?.contents.value ?? "", /bytes 31 c0 at offset 0 \(2 bytes\), line 1/);
+  assert.equal(hoverAt(text, URI, { line: 3, character: 6 }), null);
+});
+
 test("hover says nothing where no line carries bytes", () => {
   assert.equal(hoverAt(COUNTED, URI, { line: 11, character: 0 }), null);
   assert.equal(hoverAt("0000: 31 c0\n0002: c3\n0003: ; data:\n", URI, { line: 2, character: 6 }), null);

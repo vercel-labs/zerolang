@@ -15,7 +15,7 @@
  * the byte offset it starts at, its length, and the line it sits on.
  */
 import { checkOffsets, type OffsetProblem } from "../lint/offsets.ts";
-import { decodeWithOracle } from "../verify/oracle-x64.ts";
+import { decodeWithOracle, type OracleInsn } from "../verify/oracle-x64.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { ParseError } from "../verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
@@ -119,15 +119,21 @@ function characterOfByte(region: HexRegion, index: number): number {
   return character === undefined ? region.end : character;
 }
 
-/** How many bytes of a line begin before a character index. */
-function bytesBefore(region: HexRegion, character: number): number {
-  let count = 0;
-  for (const at of region.bytes) {
-    if (at < character) {
-      count += 1;
+/**
+ * The index of the byte whose two digits hold a character. A cursor on the second digit
+ * of a byte is on that byte, not on the one after it. A character that sits past the
+ * last byte, such as one in the comment, names the last byte of the line.
+ */
+function byteAtCharacter(region: HexRegion, character: number): number {
+  let index = 0;
+  for (let i = 0; i < region.bytes.length; i++) {
+    const at = region.bytes[i] as number;
+    if (at > character) {
+      break;
     }
+    index = i;
   }
-  return count;
+  return index;
 }
 
 /** The line record for a zero-based LSP line, or null when the line carries nothing. */
@@ -199,10 +205,9 @@ export function offsetAt(map: ByteSourceMap, position: Position): number | null 
     return null;
   }
   const region = hexRegion(record.rawText);
-  const inside = bytesBefore(region, position.character);
   const last = record.endByte - record.startByte - 1;
-  const index = inside > last ? last : inside;
-  return record.startByte + index;
+  const index = byteAtCharacter(region, position.character);
+  return record.startByte + (index > last ? last : index);
 }
 
 /** Frames a document, and reads it the way the command line does. */
@@ -299,10 +304,75 @@ export function diagnosticsFor(text: string, uri: string): Diagnostic[] {
   return out;
 }
 
+/** The code span that holds a byte offset, or null when the offset is not in code. */
+function spanAt(map: ByteSourceMap, offset: number): { startByte: number; endByte: number } | null {
+  for (const span of codeSpans(map)) {
+    if (offset >= span.startByte && offset < span.endByte) {
+      return span;
+    }
+  }
+  return null;
+}
+
+/** One decoded instruction, with its offset in the document rather than in the span. */
+type DecodedAt = {
+  offset: number;
+  length: number;
+  bytesHex: string;
+  mnemonic: string;
+  operands: string;
+};
+
+function instructionHolding(insns: readonly OracleInsn[], base: number, offset: number): DecodedAt | null {
+  for (const insn of insns) {
+    const start = base + insn.offset;
+    if (start > offset || start + insn.length <= offset) {
+      continue;
+    }
+    return {
+      offset: start,
+      length: insn.length,
+      bytesHex: insn.bytesHex,
+      mnemonic: insn.mnemonic,
+      operands: insn.operands,
+    };
+  }
+  return null;
+}
+
+/**
+ * The instruction that holds a byte offset, decoded from the bytes of one code span.
+ * When the decoder refuses the span, the instructions before the refused byte are still
+ * read, so one unreadable instruction does not take away the hovers above it. A byte at
+ * or after the refusal has no instruction, and nothing is guessed for it.
+ */
+function instructionAt(
+  bytes: readonly number[],
+  base: number,
+  offset: number,
+): DecodedAt | null {
+  const decoded = decodeWithOracle(bytes);
+  if (decoded.ok) {
+    return instructionHolding(decoded.insns, base, offset);
+  }
+  if (decoded.offset === 0 || offset >= base + decoded.offset) {
+    return null;
+  }
+  const prefix = decodeWithOracle(bytes.slice(0, decoded.offset));
+  if (prefix.ok === false) {
+    return null;
+  }
+  return instructionHolding(prefix.insns, base, offset);
+}
+
 /**
  * The instruction a position sits in, decoded by the in-process decoder, together with
- * the offset it starts at, its length, and its line. Null when no instruction starts at
- * or before the position and reaches it.
+ * the offset it starts at, its length, and its line. Null when the position is not in a
+ * code span, when no instruction reaches it, or when the decoder refuses the bytes at it.
+ *
+ * Only the code span under the position is decoded. A `; data:` table is not code, so its
+ * bytes are never read as instructions, and bytes there the decoder cannot read cannot
+ * take a hover away from the code above them.
  */
 export function hoverAt(text: string, uri: string, position: Position): Hover | null {
   const analysis = analyze(text, uri);
@@ -314,26 +384,24 @@ export function hoverAt(text: string, uri: string, position: Position): Hover | 
   if (offset === null) {
     return null;
   }
-  const decoded = decodeWithOracle(map.bytes);
-  if (decoded.ok === false) {
+  const span = spanAt(map, offset);
+  if (span === null) {
     return null;
   }
-  for (const insn of decoded.insns) {
-    if (insn.offset > offset || insn.offset + insn.length <= offset) {
-      continue;
-    }
-    const record = lineOfOffset(map, insn.offset);
-    const line = record === null ? 0 : record.line;
-    const instruction = insn.operands.length > 0 ? insn.mnemonic + " " + insn.operands : insn.mnemonic;
-    const summary = "`" + instruction + "`\n\nbytes " + insn.bytesHex + " at offset " + String(insn.offset) +
-      " (" + String(insn.length) + (insn.length === 1 ? " byte" : " bytes") + "), line " +
-      String(line);
-    return {
-      contents: { kind: "markdown", value: summary },
-      range: rangeOfBytes(map, insn.offset, insn.length),
-    };
+  const insn = instructionAt(map.bytes.slice(span.startByte, span.endByte), span.startByte, offset);
+  if (insn === null) {
+    return null;
   }
-  return null;
+  const record = lineOfOffset(map, insn.offset);
+  const line = record === null ? 0 : record.line;
+  const instruction = insn.operands.length > 0 ? insn.mnemonic + " " + insn.operands : insn.mnemonic;
+  const summary = "`" + instruction + "`\n\nbytes " + insn.bytesHex + " at offset " + String(insn.offset) +
+    " (" + String(insn.length) + (insn.length === 1 ? " byte" : " bytes") + "), line " +
+    String(line);
+  return {
+    contents: { kind: "markdown", value: summary },
+    range: rangeOfBytes(map, insn.offset, insn.length),
+  };
 }
 
 /** Every label a document defines, in source order, one name per first definition. */
