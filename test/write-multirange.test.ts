@@ -14,7 +14,8 @@ import { test } from "node:test";
 import { buildGuest } from "../src/host/guest-exec.ts";
 import { findTemplate, TEMPLATES, templateHeader, templateLeaf } from "../src/templates/templates.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
-import { runCli } from "./harness.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { ROOT, runCli } from "./harness.ts";
 
 /** Sums the input bytes into rax: the leaf the project tests have always used. */
 const LEAF: string = "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3";
@@ -163,7 +164,7 @@ test("write takes a leaf from a hex file that fits the range", () => {
   assert.deepEqual(appBytes(dir).slice(64, 67), [0x31, 0xc0, 0xc3]);
 });
 
-test("a leaf file larger than the range can name is refused without being read", () => {
+test("a leaf file past the ceiling is refused without being read", () => {
   const dir = twoRanges();
   const before = appBytes(dir);
   const table = readFileSync(join(dir, "project.json"), "utf8");
@@ -178,10 +179,26 @@ test("a leaf file larger than the range can name is refused without being read",
   const report = json(refused);
   assert.equal(report.code, "leaf-file-too-large");
   assert.match(String(report.message), /1073741824 bytes/);
-  assert.match(String(report.message), /bytes of hex text a range of 64 bytes can hold/);
+  assert.match(String(report.message), /past the 1048576-byte limit a leaf file holds/);
   assert.equal(revisionList(dir).length, 1, "no revision was published");
   assert.equal(readFileSync(join(dir, "project.json"), "utf8"), table, "the range table did not move");
   assert.deepEqual(appBytes(dir), before, "the image did not change");
+});
+
+test("a framed leaf file whose bytes fit the range is read however long its text is", () => {
+  const dir = twoRanges();
+  const relative = "catalog/core/fnv1a_64@0.0.0/x86_64.hex";
+  const framed = readFileSync(join(ROOT, relative), "utf8");
+  const parsed = parseHexInput(framed);
+  assert.equal(parsed.ok, true);
+  const expected = parsed.ok ? parsed.bytes : [];
+  assert.equal(expected.length, 41, "the routine fits the 64-byte range");
+  assert.equal(framed.length > expected.length * 4, true, "rulers and comments make the text several times the bytes");
+
+  const written = runCli(["write", "--project", dir, "--range", "leaf_b", "--leaf-file", relative]);
+  assert.equal(written.status, 0, written.stdout + written.stderr);
+  assert.equal(json(written).used_length, expected.length);
+  assert.deepEqual(appBytes(dir).slice(64, 64 + expected.length), expected);
 });
 
 test("a leaf file inside the text bound whose bytes do not fit reports capacity-overflow", () => {

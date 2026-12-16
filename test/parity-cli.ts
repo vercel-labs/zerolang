@@ -85,8 +85,8 @@ const STEPS: Step[] = [
   // Refusals: bytes past the capacity, two sources for the bytes, and no source at all.
   { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-hex", OVER_CAPACITY] },
   { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-hex", LEAF, "--leaf-file", "test/fixtures/perf/drop.hex"] },
-  // A leaf file with more text than the range can name is refused from its size.
-  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-file", "docs/artifact-contract.md"] },
+  // A framed leaf file, with rulers and comments, is read and applied.
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-file", "catalog/core/fnv1a_64@0.0.0/x86_64.hex"] },
   { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b"] },
   { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "leaf_missing", "--leaf-hex", LEAF] },
   // A starting image: the container is its header page, and its range sits at 0x1000.

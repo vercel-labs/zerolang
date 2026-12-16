@@ -242,17 +242,13 @@ function readTextFlag(args: Args, name: string): string | null {
   }
 }
 
-/** Room for the line breaks, rulers, and comments a hex view puts around its bytes. */
-const LEAF_FILE_OVERHEAD = 256;
-
 /**
- * The most text a hex file can hold and still describe a leaf that fits a range: two
- * characters per byte, plus the fixed allowance above. A larger file cannot name a leaf the
- * range holds, whatever its bytes are, so its size alone decides the refusal.
+ * The most text a `--leaf-file` may hold: the image cap, 1048576 bytes. A framed view puts a
+ * ruler and a comment on every line, so the text runs many times the bytes it names and the
+ * ceiling is not derived from a range's capacity. Whether the bytes fit the range is a
+ * separate check on the parsed leaf, and the read itself stops at this ceiling.
  */
-function leafFileLimit(capacity: number): number {
-  return capacity * 2 + LEAF_FILE_OVERHEAD;
-}
+const LEAF_FILE_MAX_BYTES = 1048576;
 
 type LeafFileText =
   | { ok: true; text: string }
@@ -260,18 +256,16 @@ type LeafFileText =
   | { ok: false; status: "unreadable"; message: string };
 
 /**
- * Reads a `--leaf-file` up to the bytes a range of `capacity` bytes can need. The size is
- * checked first, and the read stops at the same bound, so a file of any size is refused or
- * read for its first bytes only.
+ * Reads a `--leaf-file` up to `LEAF_FILE_MAX_BYTES`. The size is checked first, and the read
+ * stops at the same ceiling, so a file of any size is refused or read for its first bytes only.
  */
-function readLeafFile(path: string, capacity: number): LeafFileText {
-  const limit = leafFileLimit(capacity);
+function readLeafFile(path: string): LeafFileText {
   const tooLarge = (size: number): LeafFileText => ({
     ok: false,
     status: "rejected",
     message:
-      "the leaf file " + path + " is " + String(size) + " bytes, past the " + String(limit) +
-      " bytes of hex text a range of " + String(capacity) + " bytes can hold",
+      "the leaf file " + path + " is " + String(size) + " bytes, past the " +
+      String(LEAF_FILE_MAX_BYTES) + "-byte limit a leaf file holds",
   });
   let fd = -1;
   try {
@@ -281,10 +275,10 @@ function readLeafFile(path: string, capacity: number): LeafFileText {
   }
   try {
     const size = fstatSync(fd).size;
-    if (size > limit) {
+    if (size > LEAF_FILE_MAX_BYTES) {
       return tooLarge(size);
     }
-    const buffer = Buffer.alloc(limit + 1);
+    const buffer = Buffer.alloc(LEAF_FILE_MAX_BYTES + 1);
     let total = 0;
     while (total < buffer.length) {
       const read = readSync(fd, buffer, total, buffer.length - total, total);
@@ -293,8 +287,8 @@ function readLeafFile(path: string, capacity: number): LeafFileText {
       }
       total += read;
     }
-    if (total > limit) {
-      // The file grew past the limit after its size was checked.
+    if (total > LEAF_FILE_MAX_BYTES) {
+      // The file grew past the ceiling after its size was checked.
       return tooLarge(total);
     }
     return { ok: true, text: buffer.toString("utf8", 0, total) };
@@ -1029,7 +1023,7 @@ function writeCommand(args: Args): number {
   }
   let text: string | null = leafHex;
   if (leafFile !== null) {
-    const read = readLeafFile(leafFile, range.capacity);
+    const read = readLeafFile(leafFile);
     if (read.ok === false) {
       if (read.status === "unreadable") {
         return usageError(read.message);

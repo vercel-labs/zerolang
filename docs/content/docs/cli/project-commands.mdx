@@ -186,7 +186,7 @@ stays inside the length a range already declares; a write is the command that de
 | --- | --- | --- |
 | `--project <dir>` | yes | The project directory |
 | `--range <id>` | yes | The range to replace |
-| `--leaf-file <path>` | one of the two | A file of hex bytes, in the framed or unframed view `parseHexInput` accepts. A file with more text than the range's capacity needs is refused as `leaf-file-too-large`, which is two characters per byte plus 256 bytes for line breaks, rulers, and comments |
+| `--leaf-file <path>` | one of the two | A file of hex bytes, in the framed or unframed view `parseHexInput` accepts. A file larger than 1048576 bytes is refused as `leaf-file-too-large`, and a file the range cannot hold is refused as `capacity-overflow` |
 | `--leaf-hex "<hex>"` | one of the two | The bytes on the command line. `--leaf` is accepted as another name for these bytes |
 
 ```sh
@@ -221,8 +221,8 @@ Before it writes, a write checks, in this order:
 
 - no `receipt.json` in the project root, which would be a receipt the author wrote
 - the evaluator's key exists, and the project and the range exist
-- a `--leaf-file` holds no more text than the range's capacity needs, otherwise
-  `leaf-file-too-large`, which its size alone decides
+- a `--leaf-file` is no larger than <Num>1048576</Num> bytes, otherwise `leaf-file-too-large`,
+  which its size alone decides
 - the leaf is no larger than the range's capacity, and the image reaches the range's end
 - `app` still equals the current revision, otherwise `stale-base`
 - the current receipt authenticates, and the project's ranges match it, otherwise `receipt-untrusted`
