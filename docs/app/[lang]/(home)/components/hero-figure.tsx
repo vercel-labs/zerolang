@@ -19,7 +19,7 @@ const instructionAt = sum.flatMap(([hex], i) => hex.split(" ").map(() => i));
 
 function step(i: number, selected: number) {
   return {
-    className: `${s.step} ${i === selected ? s.rest : ""}`,
+    className: `${s.step} ${i === selected ? s.rest : ""} ${i === load ? s.final : ""}`,
     style: { "--i": i } as CSSProperties,
   };
 }
