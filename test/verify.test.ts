@@ -398,11 +398,8 @@ const NOT_IN_LONG_MODE: { name: string; bytes: number[] }[] = [
   { name: "aas", bytes: [0x3f, 0xc3] },
   { name: "pusha", bytes: [0x60, 0xc3] },
   { name: "popa", bytes: [0x61, 0xc3] },
-  { name: "bound eax,[rax]", bytes: [0x62, 0xc0, 0x00, 0xc3] },
   { name: "the group-1 byte form", bytes: [0x82, 0xc0, 0x05, 0xc3] },
   { name: "far call", bytes: [0x9a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc3] },
-  { name: "les eax,[rax]", bytes: [0xc4, 0xc0, 0x00, 0xc3] },
-  { name: "lds eax,[rax]", bytes: [0xc5, 0xc0, 0x00, 0xc3] },
   { name: "aam", bytes: [0xd4, 0x0a, 0xc3] },
   { name: "aad", bytes: [0xd5, 0x0a, 0xc3] },
   { name: "salc", bytes: [0xd6, 0xc3] },
@@ -416,6 +413,25 @@ function hexOfBytes(bytes: readonly number[]): string {
 for (const fixture of NOT_IN_LONG_MODE) {
   NEGATIVE.push({
     name: fixture.name + " in 64-bit mode",
+    hex: hexOfBytes(fixture.bytes),
+    code: "opcode-not-allowed",
+    offset: 0,
+  });
+}
+
+/**
+ * Bytes that began a legacy instruction in older modes and now begin a VEX or EVEX
+ * encoding. 62 is bound elsewhere and EVEX here, c4 is les and VEX3, c5 is lds and VEX2.
+ */
+const VEX_EVEX_LEADING: { name: string; bytes: number[] }[] = [
+  { name: "62 bound / EVEX", bytes: [0x62, 0xc0, 0x00, 0xc3] },
+  { name: "c4 les / VEX3", bytes: [0xc4, 0xc0, 0x00, 0xc3] },
+  { name: "c5 lds / VEX2", bytes: [0xc5, 0xc0, 0x00, 0xc3] },
+];
+
+for (const fixture of VEX_EVEX_LEADING) {
+  NEGATIVE.push({
+    name: fixture.name,
     hex: hexOfBytes(fixture.bytes),
     code: "opcode-not-allowed",
     offset: 0,
@@ -1132,7 +1148,9 @@ test("baseline SSE and SSE2 forms decode, cross-check cleanly, and stay refused 
     assert.equal(insn.dstReg, fixture.dstReg, fixture.name);
     assert.equal(insn.srcReg, fixture.srcReg, fixture.name);
     assert.equal(insn.opWidth, fixture.opWidth, fixture.name);
-    assert.equal(insn.srcWidth, fixture.srcWidth, fixture.name);
+    if (fixture.srcWidth !== null) {
+      assert.equal(insn.srcWidth, fixture.srcWidth, fixture.name);
+    }
     assert.equal(insn.immediate, fixture.imm, fixture.name);
     if (fixture.memBytes === null) {
       assert.equal(insn.memAccess.length, 0, fixture.name);
@@ -1153,6 +1171,105 @@ test("baseline SSE and SSE2 forms decode, cross-check cleanly, and stay refused 
   }
 });
 
+/**
+ * Batch two of the dual-decoder ISA coverage: the remaining scalar forms, the SSE2 byte
+ * scan, and the VEX and EVEX forms. Each entry is checked for what the decoder reads,
+ * for agreement with the second decoder, and for refusal by the frozen v1 profile.
+ */
+type Batch2Fixture = {
+  name: string;
+  hex: string;
+  opClass: string;
+  opName: string;
+  dstReg: string | null;
+  srcReg: string | null;
+  srcReg2: string | null;
+  opWidth: number;
+  /** The source width, or null when the form names no source operand. */
+  srcWidth: number | null;
+  imm: number | null;
+  memBytes: number | null;
+  locked: boolean;
+};
+
+const BATCH2_DECODED_AND_REFUSED: Batch2Fixture[] = [
+  { name: "ror by one", hex: "d1 c8 c3", opClass: "rotate", opName: "ror", dstReg: "eax", srcReg: null, srcReg2: null, opWidth: 32, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "rol by imm8", hex: "c1 c0 03 c3", opClass: "rotate", opName: "rol", dstReg: "eax", srcReg: null, srcReg2: null, opWidth: 32, srcWidth: null, imm: 3, memBytes: null, locked: false },
+  { name: "bsf", hex: "0f bc c1 c3", opClass: "bitscan", opName: "bsf", dstReg: "eax", srcReg: "ecx", srcReg2: null, opWidth: 32, srcWidth: 32, imm: null, memBytes: null, locked: false },
+  { name: "bsr 64", hex: "48 0f bd c1 c3", opClass: "bitscan", opName: "bsr", dstReg: "rax", srcReg: "rcx", srcReg2: null, opWidth: 64, srcWidth: 64, imm: null, memBytes: null, locked: false },
+  { name: "bts by imm8", hex: "0f ba e8 05 c3", opClass: "bittest", opName: "bts", dstReg: "eax", srcReg: null, srcReg2: null, opWidth: 32, srcWidth: null, imm: 5, memBytes: null, locked: false },
+  { name: "bt in memory", hex: "0f a3 08 c3", opClass: "bittest", opName: "bt", dstReg: null, srcReg: "ecx", srcReg2: null, opWidth: 32, srcWidth: 32, imm: null, memBytes: 4, locked: false },
+  { name: "bswap 64", hex: "48 0f c8 c3", opClass: "bswap", opName: "bswap", dstReg: "rax", srcReg: null, srcReg2: null, opWidth: 64, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "clc", hex: "f8 c3", opClass: "flags", opName: "clc", dstReg: null, srcReg: null, srcReg2: null, opWidth: 64, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "rep movsb", hex: "f3 a4 c3", opClass: "string", opName: "movsb", dstReg: null, srcReg: null, srcReg2: null, opWidth: 8, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "repne cmpsb", hex: "f2 a6 c3", opClass: "string", opName: "cmpsb", dstReg: null, srcReg: null, srcReg2: null, opWidth: 8, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "pause", hex: "f3 90 c3", opClass: "pause", opName: "pause", dstReg: null, srcReg: null, srcReg2: null, opWidth: 64, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "cpuid", hex: "0f a2 c3", opClass: "cpuid", opName: "cpuid", dstReg: null, srcReg: null, srcReg2: null, opWidth: 64, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "xgetbv", hex: "0f 01 d0 c3", opClass: "xgetbv", opName: "xgetbv", dstReg: null, srcReg: null, srcReg2: null, opWidth: 64, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "xadd in memory", hex: "0f c1 08 c3", opClass: "xadd", opName: "xadd", dstReg: null, srcReg: "ecx", srcReg2: null, opWidth: 32, srcWidth: 32, imm: null, memBytes: 4, locked: false },
+  { name: "cmpxchg in registers", hex: "0f b1 c8 c3", opClass: "cmpxchg", opName: "cmpxchg", dstReg: "eax", srcReg: "ecx", srcReg2: null, opWidth: 32, srcWidth: 32, imm: null, memBytes: null, locked: false },
+  { name: "lock inc", hex: "f0 ff 00 c3", opClass: "incdec", opName: "inc", dstReg: null, srcReg: null, srcReg2: null, opWidth: 32, srcWidth: 32, imm: null, memBytes: 4, locked: true },
+  { name: "lock cmpxchg", hex: "f0 0f b1 08 c3", opClass: "cmpxchg", opName: "cmpxchg", dstReg: null, srcReg: "ecx", srcReg2: null, opWidth: 32, srcWidth: 32, imm: null, memBytes: 4, locked: true },
+  { name: "pcmpeqb", hex: "66 0f 74 c1 c3", opClass: "sse_cmp", opName: "pcmpeqb", dstReg: "xmm0", srcReg: "xmm1", srcReg2: null, opWidth: 128, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "pmovmskb", hex: "66 0f d7 c1 c3", opClass: "sse_bitmask", opName: "pmovmskb", dstReg: "eax", srcReg: "xmm1", srcReg2: null, opWidth: 32, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "pshufb", hex: "66 0f 38 00 c1 c3", opClass: "sse_shuffle", opName: "pshufb", dstReg: "xmm0", srcReg: "xmm1", srcReg2: null, opWidth: 128, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "psrlw by imm8", hex: "66 0f 71 d1 03 c3", opClass: "sse_shift", opName: "psrlw", dstReg: "xmm1", srcReg: null, srcReg2: null, opWidth: 128, srcWidth: null, imm: 3, memBytes: null, locked: false },
+  { name: "vpand", hex: "c5 f1 db c2 c3", opClass: "avx_bitwise", opName: "vpand", dstReg: "xmm0", srcReg: "xmm1", srcReg2: "xmm2", opWidth: 128, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "vpshufb", hex: "c4 e2 71 00 c2 c3", opClass: "avx_shuffle", opName: "vpshufb", dstReg: "xmm0", srcReg: "xmm1", srcReg2: "xmm2", opWidth: 128, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "vpmovmskb", hex: "c5 f9 d7 c1 c3", opClass: "avx_bitmask", opName: "vpmovmskb", dstReg: "eax", srcReg: "xmm1", srcReg2: null, opWidth: 32, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "bzhi", hex: "c4 e2 68 f5 c1 c3", opClass: "bmi", opName: "bzhi", dstReg: "eax", srcReg: "ecx", srcReg2: "edx", opWidth: 32, srcWidth: 32, imm: null, memBytes: null, locked: false },
+  { name: "vpandd", hex: "62 f1 75 48 db c2 c3", opClass: "evex_bitwise", opName: "vpandd", dstReg: "zmm0", srcReg: "zmm1", srcReg2: "zmm2", opWidth: 512, srcWidth: 512, imm: null, memBytes: null, locked: false },
+  { name: "vmovdqu8", hex: "62 f1 7f 48 6f c1 c3", opClass: "evex_mov", opName: "vmovdqu8", dstReg: "zmm0", srcReg: "zmm1", srcReg2: null, opWidth: 512, srcWidth: 512, imm: null, memBytes: null, locked: false },
+  { name: "vpcmpb", hex: "62 f3 7d 48 3f c9 04 c3", opClass: "evex_cmp", opName: "vpcmpb", dstReg: "k1", srcReg: "zmm0", srcReg2: "zmm1", opWidth: 64, srcWidth: 512, imm: 4, memBytes: null, locked: false },
+  { name: "vpmovb2m", hex: "62 f2 7e 48 29 c8 c3", opClass: "evex_movmask", opName: "vpmovb2m", dstReg: "k1", srcReg: "zmm0", srcReg2: null, opWidth: 64, srcWidth: 512, imm: null, memBytes: null, locked: false },
+  { name: "kmovq k,k", hex: "c4 e1 f8 90 ca c3", opClass: "kmask", opName: "kmovq", dstReg: "k1", srcReg: "k2", srcReg2: null, opWidth: 64, srcWidth: 64, imm: null, memBytes: null, locked: false },
+  { name: "kortestq", hex: "c4 e1 f8 98 ca c3", opClass: "kmask", opName: "kortestq", dstReg: "k1", srcReg: "k2", srcReg2: null, opWidth: 64, srcWidth: 64, imm: null, memBytes: null, locked: false },
+];
+
+test("batch-two scalar, SSE2, VEX, and EVEX forms decode, cross-check, and stay refused by zerolang-leaf-v1", () => {
+  for (const fixture of BATCH2_DECODED_AND_REFUSED) {
+    const bytes = hexBytesOf(fixture.hex);
+    const decoded = decodeLeaf(bytes);
+    if (decoded.ok === false) {
+      assert.fail(`${fixture.name}: decodeLeaf refused: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.opClass, fixture.opClass, fixture.name);
+    assert.equal(insn.opName, fixture.opName, fixture.name);
+    assert.equal(insn.dstReg, fixture.dstReg, fixture.name);
+    assert.equal(insn.srcReg, fixture.srcReg, fixture.name);
+    assert.equal(insn.srcReg2, fixture.srcReg2, fixture.name);
+    assert.equal(insn.opWidth, fixture.opWidth, fixture.name);
+    if (fixture.srcWidth !== null) {
+      assert.equal(insn.srcWidth, fixture.srcWidth, fixture.name);
+    }
+    assert.equal(insn.immediate, fixture.imm, fixture.name);
+    assert.equal(insn.lockPrefix, fixture.locked, fixture.name);
+    if (fixture.memBytes === null) {
+      assert.equal(insn.memAccess.length, 0, fixture.name);
+    } else {
+      assert.equal(insn.memAccess.length, 1, fixture.name);
+      assert.equal(insn.memAccess[0]?.width, fixture.memBytes, fixture.name);
+    }
+
+    const checked = crossCheck(bytes, decoded.insns);
+    assert.equal(checked.ok, true, `${fixture.name}: ${checked.ok === false ? checked.message : ""}`);
+
+    const leafResult = verifyLeaf(bytes);
+    assert.equal(leafResult.ok, false, fixture.name);
+    assert.equal(leafResult.code, "opcode-not-allowed", fixture.name);
+    assert.equal(leafResult.offset, 0, fixture.name);
+    assert.equal(leafResult.violatedInvariant, "decoding", fixture.name);
+    assert.equal(
+      leafResult.message,
+      fixture.locked
+        ? `${fixture.opName} under a lock prefix is not part of the v1 leaf allowlist`
+        : `${fixture.opName} is not part of the v1 leaf allowlist`,
+      fixture.name,
+    );
+  }
+});
+
 test("invalid, redundant-prefix, and truncated SSE/SSE2 encodings fail closed", () => {
   const rejected: { name: string; hex: string; code: string }[] = [
     { name: "redundant REX.W on movaps", hex: "48 0f 28 c1 c3", code: "opcode-not-allowed" },
@@ -1169,7 +1286,7 @@ test("invalid, redundant-prefix, and truncated SSE/SSE2 encodings fail closed", 
     { name: "f3 after REX", hex: "41 f3 0f 58 c1 c3", code: "opcode-not-allowed" },
     { name: "f3 before non-SSE 0f 05", hex: "f3 0f 05 c3", code: "opcode-not-allowed" },
     { name: "f3 before non-SSE 0f b6", hex: "f3 0f b6 c1 c3", code: "opcode-not-allowed" },
-    { name: "f3 before 1-byte rep movsb", hex: "f3 a4 c3", code: "opcode-not-allowed" },
+    { name: "f3 before a non-string 1-byte opcode", hex: "f3 88 c1 c3", code: "opcode-not-allowed" },
     { name: "66 on ps add (addpd outside subset)", hex: "66 0f 58 c1 c3", code: "opcode-not-allowed" },
     { name: "66 combined with REX.W on integer movzx", hex: "66 48 0f b6 c0 c3", code: "opcode-not-allowed" },
     { name: "truncated shufps imm8", hex: "0f c6 c1", code: "undecodable" },
