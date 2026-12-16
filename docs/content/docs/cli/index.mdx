@@ -15,7 +15,7 @@ Node 24 as `node src/cli.ts` and as the `scriptc --strict` binary `dist/zero` bu
 `pnpm run build`. The binary looks for `dist/guest-exec` beside itself, because `zero test` and
 the host commands run code through that helper.
 
-## 1. Command index
+## Command index
 
 | Command | Aliases | Page | Summary |
 | --- | --- | --- | --- |
@@ -39,7 +39,7 @@ the host commands run code through that helper.
 `--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
 `create` also answers to `init`, and `observe` also answers to `read`.
 
-## 2. Exit codes
+## Exit codes
 
 | Status | Meaning | Stream |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ $ echo $?
 2
 ```
 
-## 3. `--version` and `--help`
+## `--version` and `--help`
 
 ```sh
 $ zero --version --json
@@ -83,7 +83,7 @@ $ zero --help --json
 Without `--json`, `zero --version` prints one line, `zero 0.11.0 (linux-x86_64)`, and
 `zero --help` prints the usage text for every command.
 
-## 4. Flag index
+## Flag index
 
 Every command accepts `--json`, whether or not it changes anything. These are the 45 long option
 strings the binary parses. `--version` and `--help` are commands in the first position, not flags
@@ -141,7 +141,7 @@ that a command takes after its name.
 after an equals sign, as in `--offset=13`. A host command takes its value as the next argument, so
 `--code-hex=31c0` is a usage error.
 
-## 5. Pages in this section
+## Pages in this section
 
 - [Verifier and catalog commands](/docs/cli/verifier-and-catalog): `verify-leaf`, `catalog validate`,
   `lint-offsets`.

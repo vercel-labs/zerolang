@@ -12,7 +12,7 @@ related:
 All three commands run statically inside the binary. None starts a guest, opens a project store, or
 writes a file.
 
-## 1. `zero verify-leaf`
+## `zero verify-leaf`
 
 Verifies one x86-64 leaf against `zerolang-leaf-v1`. The profile allows at most 128 bytes, 20
 instruction classes, a reducible control-flow graph, bounded loops, bounded loads and stores, and
@@ -23,7 +23,7 @@ frozen v1 profile then decides whether the leaf may contain what was decoded. A 
 cannot account for fails as `undecodable`. A decoded instruction outside the profile fails as
 `opcode-not-allowed`, with the reason.
 
-### 1.1 Flags
+### `verify-leaf` flags
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ Passing both `--hex` and `--file`, passing neither, an unreadable file, or a bad
 exits 2 with a JSON usage line on `stderr`. A `--calls` file that is not JSON exits 2. A table that
 is JSON but not a valid call table exits 1 with `"code": "contract-violation"`.
 
-### 1.2 Accepted report
+### Accepted report
 
 ```sh
 $ zero verify-leaf --hex "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"
@@ -86,7 +86,7 @@ $ zero verify-leaf --hex "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff 
 | `disagreements` | array | The per-instruction differences when the two decoders disagree |
 | `source` | object or null | Only with `--file`: `file`, `line`, `label`, `rangeId`, `offset`, `authorComment`, `contextLines`, `fromLabelLine` |
 
-### 1.3 Refusals
+### Refusals
 
 A refused leaf exits 1. These three were run as shown.
 
@@ -115,7 +115,7 @@ opcode was unknown.
 | `f3` | `rep` | the rep prefix is not allowed |
 | `67` | `address-size` | address-size overrides are not allowed |
 
-### 1.4 The second decoder
+### The second decoder
 
 A leaf is decoded twice, by two decoders written separately and compiled into the same binary.
 `oracle.name` is `builtin-x64`. A disagreement on a boundary, a length, an opcode class, or a
@@ -123,7 +123,7 @@ register refuses the leaf as `decoder-disagreement`, and the `disagreements` arr
 byte the second decoder cannot account for fails as `oracle-failed`. Neither decoder can accept a
 leaf on its own.
 
-### 1.5 Source lines with `--file`
+### Source lines with `--file`
 
 A hex file names its own lines. With `--file`, a refusal maps the offset back to the line, the
 label, and the author comment, and adds the neighbouring lines to the report.
@@ -163,7 +163,7 @@ $ zero verify-leaf --file bad.hex
 }
 ```
 
-### 1.6 The call table
+### The call table
 
 A `call rel32` is checked against the table given to `--calls`. The table names the caller and one
 entry per target range: the target's `range_id`, its `entry_va`, an optional `allowed_offsets` that
@@ -181,12 +181,12 @@ site, and applies the callee's summary instead of re-analyzing its body. A failu
 `edge-out-of-range`. A malformed table, one whose `contract` omits a required field included, exits
 1 with `contract-violation` rather than falling back to an empty table.
 
-## 2. `zero catalog validate`
+## `zero catalog validate`
 
 Validates one catalog bundle directory, or one `contract.json` on its own, against the closed
 schemas in `src/catalog/schema.ts`.
 
-### 2.1 Flags
+### `catalog validate` flags
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
@@ -197,7 +197,7 @@ schemas in `src/catalog/schema.ts`.
 Passing both, or neither, exits 2. A bundle that fails a check exits 1 with `ok` false and an
 `errors` list naming each failing field path and the reason.
 
-### 2.2 Output
+### `catalog validate` output
 
 ```sh
 $ zero catalog validate --dir catalog/core/find_byte@0.0.0
@@ -241,13 +241,13 @@ $ zero catalog validate --contract catalog/core/find_byte@0.0.0/contract.json
 refusal codes for these commands are on the
 [failure and refusal page](/docs/reference/failure-codes).
 
-## 3. `zero lint-offsets`
+## `zero lint-offsets`
 
 Checks a hex file's rulers and branch comments against its bytes. It decodes nothing and writes
 nothing, so it reads a whole program the same way it reads a leaf. [The byte
 view](/docs/program-format/byte-view) states the ruler and comment rules it compares.
 
-### 3.1 Flags
+### `lint-offsets` flags
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
@@ -255,7 +255,7 @@ view](/docs/program-format/byte-view) states the ruler and comment rules it comp
 | `--base <n>` | no | The ruler's origin, in decimal or `0x` hex. Defaults to the offset of the first ruler's own line |
 | `--json` | no | Accepted. The command always prints JSON. |
 
-### 3.2 Output
+### `lint-offsets` output
 
 `leaf.hex` labels and comments every line:
 

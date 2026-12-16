@@ -16,7 +16,7 @@ without calling the v1 leaf decoder or leaf verifier.
 The helper holds each of the three to `64 MiB` at most, and a stack below `16 KiB` is raised to
 `16 KiB`.
 
-## 1. Exact virtual address mapping (no relocation)
+## Exact virtual address mapping (no relocation)
 
 `guest-exec --elf` maps every `PT_LOAD` segment at the exact `p_vaddr` declared in the program
 header. Nothing is translated, relocated, or slid inside a page. Any image requiring relocation or a
@@ -40,7 +40,7 @@ That `W^X` holds for the mapping the loader makes, not for the whole run. `elf-s
 another syscall. The profile is a syscall allowlist and does not constrain the arguments of an
 allowed call.
 
-## 2. Initial stack, `argv`, and read-only `--fixture-dir`
+## Initial stack, `argv`, and read-only `--fixture-dir`
 
 `guest-exec` builds the standard Linux x86-64 process entry stack: argument strings, a 16-byte
 `AT_RANDOM` block, `argc`, `argv` (`argv[0]` is always `"image"`, followed by each `--argv` value),
@@ -55,7 +55,7 @@ Passing `--fixture-dir <dir>` exposes one host directory read-only to the guest:
   root is entered, Landlock alone restricts reads to `<dir>` (`fixture: { path: "<dir>", readOnly: true, mounted: false }`).
 - If a root was entered without a working bind mount, the run fails closed with `fixture-unavailable`.
 
-## 3. Declared syscall allowlists
+## Declared syscall allowlists
 
 `--allow-syscalls` selects either a named profile (`elf-static` by default, or `leaf`) or an
 explicit comma- or space-separated list of Linux x86-64 syscall names. Any unrecognized name fails
@@ -69,7 +69,7 @@ with `unknown-syscall`.
 Because there is no whole-program static verifier yet, every `run-elf` verdict reports
 `"verified": false`. The report records what executed under isolation, not a static proof.
 
-## 4. Hardware breakpoints and watchpoints
+## Hardware breakpoints and watchpoints
 
 `run-elf` takes the same hardware slots as `run-leaf`. `--break-offset <off>` stops the guest
 before the instruction at that image offset. `--watch-addr <addr:len:rw>` stops it after the
@@ -90,7 +90,7 @@ A run that asks for more than four slots, an offset outside the executable bytes
 that would straddle a word is refused with status `2` as `too-many-debug-slots`,
 `break-offset-outside-code`, or `watch-address-unaligned`. No guest instruction runs.
 
-## 5. Profiling a recorded image
+## Profiling a recorded image
 
 `zero profile --file <hex> --perf-input <samples> --load-va <base>` maps the instruction pointers
 that `perf script` recorded back to the lines of the hex source the image was written in. It reads

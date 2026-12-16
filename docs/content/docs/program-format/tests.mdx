@@ -11,7 +11,7 @@ related:
 `tests/public.json` holds literal input and expected output cases visible to the author. It contains
 no expressions, no embedded scripts, and no test framework.
 
-## 1. Literal case schema
+## Literal case schema
 
 ```json title="tests/public.json"
 {
@@ -45,7 +45,7 @@ no expressions, no embedded scripts, and no test framework.
 Malformed JSON fails with `suite-invalid`. An invalid field inside an individual case fails with
 `case-invalid`.
 
-## 2. Execution and publication gating
+## Execution and publication gating
 
 - `zero create --tests-file <path>` runs all cases in `guest-exec` before writing any directory
   entry, so a failing suite leaves no partial project on disk.
@@ -55,7 +55,7 @@ Malformed JSON fails with `suite-invalid`. An invalid field inside an individual
   `project.json` matches the receipt's ranges, runs static verification across all ranges, and
   executes every case in `tests/public.json`.
 
-## 3. Public cases versus hidden oracles
+## Public cases versus hidden oracles
 
 Public cases in `tests/public.json` are examples for the author, not proof of functional equivalence.
 Anything requiring computation to derive an expected output belongs in an independent hidden oracle

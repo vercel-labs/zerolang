@@ -34,7 +34,7 @@ command's request error uses `error`, `detail`, and the command's usage text, an
 An unknown or ambiguous condition is refused, never accepted. The codes are grouped here by the
 part of the binary that produces them.
 
-## 1. Hex input
+## Hex input
 
 | Code | Exit | Condition |
 | --- | --- | --- |
@@ -43,14 +43,14 @@ part of the binary that produces them.
 | `odd-digit` | <Num>1</Num> | A token has an odd number of hex digits |
 | `bad-offset` | <Num>1</Num> | A line ruler such as `0000:` is not hex |
 
-## 2. Decoding and the allowlist
+## Decoding and the allowlist
 
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `undecodable` | <Num>1</Num> | A byte cannot be decoded, or an instruction is truncated |
 | `opcode-not-allowed` | <Num>1</Num> | A decoded instruction is outside the 20 classes the v1 profile allows. The 13 encodings refused by name report their name and reason |
 
-## 3. Structure, bounds, and loops
+## Structure, bounds, and loops
 
 | Code | Exit | Condition |
 | --- | --- | --- |
@@ -63,14 +63,14 @@ part of the binary that produces them.
 | `stack-imbalance` | <Num>1</Num> | `rsp` or a callee-saved register is not restored on return, a pop has no push, or the stack budget or alignment is broken |
 | `illegal-memory-access` | <Num>1</Num> | A load or store reaches outside the read-only input or the bounded stack frame, or uses RIP-relative or absolute addressing |
 
-## 4. The second decoder
+## The second decoder
 
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `decoder-disagreement` | <Num>1</Num> | The two decoders differ on a boundary, a length, an opcode class, or a register. `disagreements` says where |
 | `oracle-failed` | <Num>1</Num> | The second decoder cannot account for bytes the first accepted |
 
-## 5. Direct calls and catalog contracts
+## Direct calls and catalog contracts
 
 | Code | Exit | Condition |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ part of the binary that produces them.
 | `contract-violation` | <Num>1</Num> | A call table, or a `contract.json`, fails the closed schema check |
 | `catalog-digest-mismatch` | <Num>1</Num> | A bundle file, a manifest entry, or `bundle_digest` does not match the digest that was recomputed |
 
-## 6. The project store and receipts
+## The project store and receipts
 
 | Code | Exit | Condition |
 | --- | --- | --- |
@@ -105,7 +105,7 @@ part of the binary that produces them.
 | `case-failed` | <Num>1</Num> | A public case returned another value, or the guest did not return |
 | `hidden-vector-mismatch` | <Num>1</Num> | A receipt records a failing case, so the revision cannot be published |
 
-## 7. The guest and the ELF loader
+## The guest and the ELF loader
 
 | Code | Exit | Condition |
 | --- | --- | --- |
@@ -132,14 +132,14 @@ part of the binary that produces them.
 | `namespaces-unavailable`, `isolation-unavailable` | <Num>2</Num> | The host cannot give the guest its namespaces or the isolation it requires |
 | `setup` | <Num>2</Num> | The guest could not be set up, and no guest instruction ran |
 
-## 8. Profiling
+## Profiling
 
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `perf-bad-ip` | <Num>1</Num> | A line of the recording is not a sample address. The report names the line and the field |
 | `perf-empty` | <Num>1</Num> | The recording holds no samples |
 
-## 9. Rulers and branch comments
+## Rulers and branch comments
 
 | Code | Exit | Condition |
 | --- | --- | --- |
@@ -148,7 +148,7 @@ part of the binary that produces them.
 | `label-unknown` | <Num>1</Num> | A branch comment names a label no line in the file declares |
 | `label-duplicate` | <Num>1</Num> | Two lines declare the same label |
 
-## 10. Usage
+## Usage
 
 | Code | Exit | Condition |
 | --- | --- | --- |

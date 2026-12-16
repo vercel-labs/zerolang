@@ -26,7 +26,7 @@ block below was captured verbatim from that binary on Linux `x86_64`.
 | <Num>8</Num> | Crash triage (`oob.hex`) | <Num>5</Num> | <Num>2</Num> | `run-leaf --unverified` | `verified: false` |
 | <Num>9</Num> | Profile samples and hardware debug slots | <Num>25</Num> | <Num>10</Num> | `profile`, `--break-offset` | `leaf-v1` / `run-elf` |
 
-## <span>1.</span> Sum of the input bytes
+## Sum of the input bytes
 
 This leaf sums every unsigned byte of the input buffer into `rax`. `test rsi, rsi` branches directly
 to `ret` on empty input, returning `0` before the loop executes.
@@ -65,7 +65,7 @@ To place these bytes in a project, pass them to `zero create --range leaf_sum:40
 write the same cases to `tests/public.json`, with the decimal string followed by a newline in
 `stdout`. `zero test` verifies the range and executes each case in the isolated guest.
 
-## <span>2.</span> Maximum input byte
+## Maximum input byte
 
 This leaf returns the largest unsigned byte value in the input, or `0` on empty input because `eax`
 starts at `0`. `cmp ecx, eax` followed by `cmova eax, ecx` updates `eax` only when the loaded byte
@@ -97,9 +97,10 @@ Captured `run-leaf` results across the six cases:
 | `zero-byte` | `00` | <Num>0</Num> |
 | `ff-ff` | `ffff` | <Num>255</Num> |
 
-## <span>3.</span> Pointer-walk sum
+## Pointer-walk sum
 
-This leaf computes the same unsigned byte sum as Example 1 in 22 bytes (3 fewer bytes and 1 fewer
+This leaf computes the same unsigned byte sum as
+[sum of the input bytes](#sum-of-the-input-bytes) in 22 bytes (3 fewer bytes and 1 fewer
 instruction). It advances `rdi` through the input while decrementing `rsi`, eliminating the separate
 index register `rdx`.
 
@@ -120,7 +121,7 @@ proving that `[rdi]` stays within `buf` on every iteration. `verify-leaf` record
 instructions, 1 loop, 2 branches, 0 stack bytes, and 0 calls. Run against the six inputs in Example
 1, `run-leaf` returns the same six `resultDec` values.
 
-## <span>4.</span> Countdown to zero
+## Countdown to zero
 
 This leaf initializes `rcx` to the input length `rsi` and counts down to zero, reading
 `byte [rdi+rcx-1]` from the last byte of the buffer back to the first.
@@ -142,10 +143,10 @@ which keeps `rcx - 1` inside `[0, len - 1]`. The verifier certifies termination 
 `dec rcx` is the sole write to `rcx`, its step is constant `-1`, and the `jnz` back edge prevents
 `rcx` from reaching zero before the decrement, bounding the loop to at most `rsi` iterations.
 `verify-leaf` records 24 bytes, 9 instructions, 1 loop, 2 branches, 0 stack bytes, and 0 calls.
-Because addition is independent of byte order, the six inputs from Example 1 return the same six
-values.
+Because addition is independent of byte order, the six inputs from
+[sum of the input bytes](#sum-of-the-input-bytes) return the same six values.
 
-## <span>5.</span> Direct call to a catalog routine
+## Direct call to a catalog routine
 
 A leaf can invoke a pinned catalog routine through a direct relative `call rel32`. This 13-byte leaf
 calls `catalog/core/find_byte@0.0.0` with `edx = 10` (`0x0a`) to locate the first ASCII newline in
@@ -205,7 +206,7 @@ $ zero verify-leaf --hex "ba 0a 00 00 00 53 e8 f5 0f 00 00 5b c3" --calls calls.
 }
 ```
 
-## <span>6.</span> Trace prediction diff
+## Trace prediction diff
 
 `trace-leaf --predict` compares a predicted instruction trace against the trace recorded in the
 guest and reports the first step where they diverge. The prediction file is a JSON object with a
@@ -225,7 +226,8 @@ step:
 }
 ```
 
-Run against `leaf_sum` from Example 1 with input `ab` (`6162`):
+Run against `leaf_sum` from [sum of the input bytes](#sum-of-the-input-bytes) with input `ab`
+(`6162`):
 
 ```sh
 $ zero trace-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 6162 --predict pred.json
@@ -250,7 +252,7 @@ asserts `rcx = 0x62`, while the guest loaded the first input byte `0x61`:
 The guest itself finished and returned 195 (`0x61 + 0x62`). The prediction mismatch sets the CLI
 exit status to `1`.
 
-## <span>7.</span> Whole-program ELF64 run
+## Whole-program ELF64 run
 
 `run-elf` executes a complete static ELF64 binary. Every `PT_LOAD` segment is mapped at the virtual
 address declared in its program header, with zero translation and zero relocation.
@@ -362,7 +364,7 @@ The report records the execution mode, entry address, and mapped regions, and se
 }
 ```
 
-## <span>8.</span> Crash triage
+## Crash triage
 
 A 5-byte leaf that reads `byte [rdi+rsi]` fails `verify-leaf` with `illegal-memory-access` because
 the load can exceed the maximum input size. Passing `--unverified` executes the bytes inside the
@@ -445,9 +447,9 @@ The report returns the fault class, fault region, signal details, and mapped sou
 The same report includes a 64-byte `stackDump` captured from `rsp` while the guest was stopped,
 along with the register values at the fault (`rdi = 0x20001ffd`, `rsi = 3`).
 
-## <span>9.</span> Profile samples and hardware slots
+## Profile samples and hardware slots
 
-### 9.1 Mapping perf samples to hex lines
+### Mapping perf samples to hex lines
 
 `zero profile` maps recorded instruction pointers from `perf script` back to the hex lines, labels,
 and author comments of a hex listing. `sum.hex` contains the 25 bytes of `leaf_sum` with labels on
@@ -503,7 +505,7 @@ The report ranks the top three lines by sample period and aggregates counts per 
 }
 ```
 
-### 9.2 Hardware breakpoints and watchpoints
+### Hardware breakpoints and watchpoints
 
 `run-leaf`, `trace-leaf`, and `run-elf` expose the processor's four hardware debug registers through
 `--break-offset` and `--watch-addr`. Because traps are armed in debug registers, zero bytes of the
@@ -544,10 +546,10 @@ $ zero run-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --
 }
 ```
 
-Arming a 1-byte write watchpoint on the output address `0x402010` of `xor.elf` from Example 7 traps
-when `mov byte [rsi], al` at `0x401029` writes the XOR byte. Because x86-64 data watchpoints trap
-after the writing instruction completes, `rip` points to the following instruction at `0x40102b`
-(image offset 4139):
+Arming a 1-byte write watchpoint on the output address `0x402010` of `xor.elf` from
+[whole-program ELF64 run](#whole-program-elf64-run) traps when `mov byte [rsi], al` at `0x401029`
+writes the XOR byte. Because x86-64 data watchpoints trap after the writing instruction completes,
+`rip` points to the following instruction at `0x40102b` (image offset 4139):
 
 ```json title="Captured hwSlots and hit from zero run-elf --watch-addr 0x402010:1:w"
 {
@@ -560,7 +562,7 @@ after the writing instruction completes, `rip` points to the following instructi
 }
 ```
 
-## <span>10.</span> Verification scope and limits
+## Verification scope and limits
 
 | Category | Examples | Static proof status |
 | --- | --- | --- |
