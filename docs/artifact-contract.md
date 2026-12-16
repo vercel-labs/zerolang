@@ -174,6 +174,9 @@ metadata that the verifier would trust instead of reading the bytes.
   receipt of the target and the receipt of the current pointer were both signed by this
   evaluator, and one revision lies on the other's parent chain. A snapshot that matches
   only its own digest is not a rollback target.
+- Rollback restores the range table with the image: `project.json` takes the ranges the
+  target receipt recorded, so the lengths on disk are the lengths that receipt verified.
+  A rollback that refuses puts the table back as it was.
 - A publication or a rollback replaces `app` through a rename over that entry. Both refuse
   an `app`, or a project directory, that is a symbolic link, so a working image never lands
   outside the project.

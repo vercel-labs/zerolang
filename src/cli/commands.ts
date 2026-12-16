@@ -1277,6 +1277,21 @@ function receiptCommand(args: Args): number {
   return EXIT_OK;
 }
 
+/** The range table a receipt recorded, as the project file's ranges. */
+function rangesFromRecords(records: readonly RangeRecord[]): RangeSpec[] {
+  const out: RangeSpec[] = [];
+  for (const record of records) {
+    out.push({
+      range_id: record.range_id,
+      file_offset: record.file_offset,
+      capacity: record.capacity,
+      used_length: record.used_length,
+      allowed_edges: record.allowed_edges,
+    });
+  }
+  return out;
+}
+
 function rollbackCommand(args: Args): number {
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
@@ -1301,8 +1316,25 @@ function rollbackCommand(args: Args): number {
   if (checked.ok === false) {
     return refuse("receipt-untrusted", checked.message);
   }
+  // A rollback restores the image the target revision recorded, so the range table comes
+  // back with it. A write moves a range's used length, and a table left at the newer length
+  // makes `test`, `edit`, and `write` refuse the restored revision as receipt-untrusted. The
+  // table is taken from the receipt that was just authenticated, and put back when the
+  // pointer does not move.
+  const restored: ProjectFile = {
+    schema: project.file.schema,
+    target: project.file.target,
+    abi: project.file.abi,
+    ranges: rangesFromRecords(revision.sealed.receipt.ranges),
+  };
+  const previousText = readProjectText(project.dir);
+  const table = writeProjectFile(project.dir, restored);
+  if (table !== null) {
+    return refuse(table.code, table.message);
+  }
   const result = rollback(project.dir, target, currentDigest(project.dir), key);
   if (result.ok === false) {
+    restoreProjectText(project.dir, previousText);
     return refuse(result.code, result.message);
   }
   emit(JSON.stringify({ ok: true, revision: result.digest, replaced: result.replaced }, null, 2));

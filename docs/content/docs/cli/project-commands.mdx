@@ -307,7 +307,10 @@ check is refused with `receipt-untrusted`, or with `envelope-mismatch` and a lis
 
 A rollback authenticates the target revision before it moves the pointer, so it never lands on a
 receipt this evaluator did not sign. A revision outside the current history is refused, and the
-pointer does not move.
+pointer does not move. The range table comes back with the image: `project.json` takes the ranges
+the target receipt recorded, so a rollback across a `zero write` leaves the lengths the restored
+revision holds, and `test`, `edit`, and `write` accept that revision again. A rollback that refuses
+puts the table back as it was.
 
 ## The receipt key
 

@@ -361,17 +361,53 @@ test("a refused write puts the range table back", (context) => {
   const dir = fresh();
   const cases = join(dir, "cases.json");
   writeFileSync(cases, JSON.stringify({
-    cases: [{ name: "three", stdin_hex: "616263", stdout: "3\n", exit: 0 }],
+    cases: [{ name: "abcd", stdin_hex: "61626364", stdout: "394\n", exit: 0 }],
   }, null, 2) + "\n");
   const created = runCli(["create", dir, "--range", "leaf_a:0:64", "--leaf", LEAF, "--tests-file", cases]);
   assert.equal(created.status, 0, created.stdout + created.stderr);
   const table = readFileSync(join(dir, "project.json"), "utf8");
   const revisions = revisionList(dir).length;
 
-  // The leaf verifies, and it returns 0 where the recorded case expects 3.
+  // The leaf verifies, and it returns 0 where the recorded case expects the 394 its bytes sum to.
   const refused = runCli(["write", "--project", dir, "--range", "leaf_a", "--leaf-hex", RET_ZERO]);
   assert.equal(refused.status, 1);
   assert.equal(json(refused).code, "case-failed");
   assert.equal(readFileSync(join(dir, "project.json"), "utf8"), table, "the range table is put back");
   assert.equal(revisionList(dir).length, revisions);
+});
+
+test("a rollback brings the range table back with the image it restores", () => {
+  const dir = twoRanges();
+  const first = json(runCli(["revisions", "--project", dir])).current as string;
+  assert.equal(runCli(["write", "--project", dir, "--range", "leaf_b", "--leaf-hex", RET_ZERO]).status, 0);
+  assert.equal(projectFile(dir).ranges[1]?.used_length, 3);
+
+  const rolled = runCli(["rollback", "--project", dir, "--to", first]);
+  assert.equal(rolled.status, 0, rolled.stdout + rolled.stderr);
+  assert.deepEqual(
+    projectFile(dir).ranges.map((range) => [range.range_id, range.used_length]),
+    [["leaf_a", 25], ["leaf_b", 0]],
+    "the table the restored revision recorded is the table on disk",
+  );
+  assert.equal(allBytes(0xcc, 64, 128, appBytes(dir)), true, "the restored image carries the earlier padding");
+
+  // The commands that refused the restored revision before the table came back now accept it.
+  const tested = runCli(["test", "--project", dir]);
+  assert.equal(tested.status, 0, tested.stdout);
+  assert.equal(json(tested).code, "verified");
+  const receipt = runCli(["receipt", "--project", dir]);
+  assert.equal(receipt.status, 0, receipt.stdout);
+  const written = runCli(["write", "--project", dir, "--range", "leaf_b", "--leaf-hex", RET_ZERO]);
+  assert.equal(written.status, 0, written.stdout + written.stderr);
+});
+
+test("a rollback to a revision that is not there leaves the range table alone", () => {
+  const dir = twoRanges();
+  assert.equal(runCli(["write", "--project", dir, "--range", "leaf_b", "--leaf-hex", RET_ZERO]).status, 0);
+  const table = readFileSync(join(dir, "project.json"), "utf8");
+
+  const refused = runCli(["rollback", "--project", dir, "--to", "sha256:" + "0".repeat(64)]);
+  assert.equal(refused.status, 1);
+  assert.equal(json(refused).code, "range-unknown");
+  assert.equal(readFileSync(join(dir, "project.json"), "utf8"), table, "the range table is put back");
 });
