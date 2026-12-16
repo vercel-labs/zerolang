@@ -1,0 +1,115 @@
+{
+  "schema": "zerolang-contract-v2",
+  "id": "rng/sobol_2d",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-simd-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:65543fdab7e280e01674501a15fbb560348351ec4ca72c5c3fb536686eae9752",
+  "code_bytes": 124,
+  "rodata": {
+    "sha256": "sha256:1906fcbb2d8cbf431ae92f61b1a6323de44855fe7ff7da32ed4a0a983b5ff06b",
+    "bytes": 256,
+    "align": 16
+  },
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "seed",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 4294967295
+      },
+      {
+        "reg": "rsi",
+        "name": "index",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 4294967295
+      },
+      {
+        "reg": "rdx",
+        "name": "dir_table",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "rodata"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 256
+        },
+        "align": 16,
+        "nullable": false,
+        "exact_rodata_digest": "sha256:1906fcbb2d8cbf431ae92f61b1a6323de44855fe7ff7da32ed4a0a983b5ff06b"
+      }
+    ],
+    "returns": [
+      {
+        "reg": "xmm0",
+        "name": "uv",
+        "kind": "vec4f",
+        "finite_only": true
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rcx",
+      "r8",
+      "r9",
+      "r10",
+      "xmm0",
+      "xmm1",
+      "xmm2",
+      "flags"
+    ],
+    "preserves": [
+      "rdx",
+      "rbx",
+      "rsp",
+      "rbp",
+      "rsi",
+      "rdi",
+      "r11",
+      "r12",
+      "r13",
+      "r14",
+      "r15",
+      "xmm3",
+      "xmm4",
+      "xmm5",
+      "xmm6",
+      "xmm7",
+      "xmm8",
+      "xmm9",
+      "xmm10",
+      "xmm11",
+      "xmm12",
+      "xmm13",
+      "xmm14",
+      "xmm15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "pure",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": {
+      "op": "const",
+      "value": 32
+    }
+  }
+}

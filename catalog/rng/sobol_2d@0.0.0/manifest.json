@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "rng/sobol_2d",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:379b487d542c2d3044f68a307026ba304a35d929ee4be4bab968c93c3ee5db1b",
+    "convention.md": "sha256:30bbe3236998e8e68ae36ea10c435a4229be4d14ed072766459f3b0c99bfc468",
+    "intent.md": "sha256:3acc7065bcf52ac09f58de2292208265e494101ecfff8224460bc4fb30fe77c4",
+    "proof-card.md": "sha256:9fb010af09e3d8a886d117314a18e76ad562da199ad59305377e79630cc9bf47",
+    "rodata.bin": "sha256:1906fcbb2d8cbf431ae92f61b1a6323de44855fe7ff7da32ed4a0a983b5ff06b",
+    "tests/public.json": "sha256:0d16e985c2a2382140b30fe2cb68d4d4c2b937f1abf1b13ba5762acf5d262591",
+    "x86_64.bin": "sha256:65543fdab7e280e01674501a15fbb560348351ec4ca72c5c3fb536686eae9752",
+    "x86_64.hex": "sha256:2a7e66b96f097ad661a51383f789a5758579b10cf6b53e5c2ec335e43b3abb20"
+  },
+  "bundle_digest": "sha256:9c695133f234e6c8e47acba9b9d36301b689de3886a81d17199370cf06ad7a69"
+}

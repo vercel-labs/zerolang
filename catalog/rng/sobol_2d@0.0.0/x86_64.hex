@@ -1,0 +1,32 @@
+0000: 41 89 f8                         ; mov r8d,edi
+0003: 41 81 f0 19 85 eb ca             ; xor r8d,0xcaeb8519
+000a: 45 69 c0 45 d9 f3 27             ; imul r8d,r8d,0x27f3d945
+0011: 41 89 c1                         ; mov r9d,r8d
+0014: 41 c1 e9 10                      ; shr r9d,0x10
+0018: 45 31 c8                         ; xor r8d,r9d
+001b: 45 69 c8 2d 91 3b 45             ; imul r9d,r8d,0x453b912d
+0022: 41 89 ca                         ; mov r10d,r9d
+0025: 41 c1 ea 10                      ; shr r10d,0x10
+0029: 45 31 d1                         ; xor r9d,r10d
+002c: 31 c9                            ; xor ecx,ecx
+002e: 89 f0                            ; mov eax,esi
+0030: a8 01                            ; test al,0x1
+0032: 74 0c                            ; je 0x40
+0034: 44 33 04 8a                      ; xor r8d,DWORD PTR [rdx+rcx*4]
+0038: 44 33 8c 8a 80 00 00 00          ; xor r9d,DWORD PTR [rdx+rcx*4+0x80]
+0040: d1 e8                            ; shr eax,1
+0042: ff c1                            ; inc ecx
+0044: 83 f9 20                         ; cmp ecx,0x20
+0047: 72 e7                            ; jb 0x30
+0049: 41 c1 e8 09                      ; shr r8d,0x9
+004d: 41 81 c8 00 00 80 3f             ; or r8d,0x3f800000
+0054: 41 c1 e9 09                      ; shr r9d,0x9
+0058: 41 81 c9 00 00 80 3f             ; or r9d,0x3f800000
+005f: 66 41 0f 6e c0                   ; movd xmm0,r8d
+0064: 66 41 0f 6e c9                   ; movd xmm1,r9d
+0069: 0f 14 c1                         ; unpcklps xmm0,xmm1
+006c: b8 00 00 80 3f                   ; mov eax,0x3f800000
+0071: 66 0f 6e d0                      ; movd xmm2,eax
+0075: 0f 14 d2                         ; unpcklps xmm2,xmm2
+0078: 0f 5c c2                         ; subps xmm0,xmm2
+007b: c3                               ; ret
