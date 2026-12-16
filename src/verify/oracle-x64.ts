@@ -58,6 +58,10 @@ const R64: readonly string[] = [
   "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
   "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
 ];
+const RXMM: readonly string[] = [
+  "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+  "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+];
 
 /** A register name for an index and a size in bytes; sizes above 8 fall back to 64. */
 function nameOf(index: number, size: number, rex: boolean): string {
@@ -77,6 +81,7 @@ function sizeText(size: number): string {
   if (size === 1) return "byte ptr ";
   if (size === 2) return "word ptr ";
   if (size === 4) return "dword ptr ";
+  if (size === 16) return "xmmword ptr ";
   return "qword ptr ";
 }
 
@@ -113,6 +118,7 @@ type Rex = {
   x: boolean;
   b: boolean;
   op16: boolean;
+  f3: boolean;
 };
 
 /** One register-or-memory operand: its text, the register it names, and its size. */
@@ -307,7 +313,7 @@ function fail(cur: Cursor, offset: number, message: string): OracleDecodeFailure
  * Reads a ModRM byte and any SIB byte, displacement, or register it selects, and
  * renders the result as Intel-syntax text.
  */
-function effective(cur: Cursor, rex: Rex, size: number): EffOrFailure {
+function effective(cur: Cursor, rex: Rex, size: number, xmmRm: boolean = false): EffOrFailure {
   const at = cur.pos;
   if (!need(cur, 1)) {
     return fail(cur, at, "truncated ModRM byte");
@@ -315,11 +321,10 @@ function effective(cur: Cursor, rex: Rex, size: number): EffOrFailure {
   const byte = cur.bytes[cur.pos] as number;
   cur.pos += 1;
   const mod = byte >> 6;
-  const regIndex = ((byte >> 3) & 7) | (rex.r ? 8 : 0);
   const rmIndex = (byte & 7) | (rex.b ? 8 : 0);
   if (mod === 3) {
-    const reg = nameOf(rmIndex, size, rex.present);
-    return { ok: true, value: { text: reg, reg, size } };
+    const reg = xmmRm ? (RXMM[rmIndex] as string) : nameOf(rmIndex, size, rex.present);
+    return { ok: true, value: { text: reg, reg, size: xmmRm ? 16 : size } };
   }
   let base: string | null = null;
   let index: string | null = null;
@@ -395,6 +400,184 @@ function readImm(cur: Cursor, count: number, signed: boolean): number | null {
   return little(cur, count, signed);
 }
 
+type SseEntry = {
+  mnemonic: string;
+  /**
+   * Operand layout:
+   *   "xmm,xm"   -> xmm(reg), xmm/mem
+   *   "xm,xmm"   -> xmm/mem, xmm(reg)
+   *   "xmm,xm,i" -> xmm(reg), xmm/mem, imm8
+   *   "xmm,gp"   -> xmm(reg), gpr/mem (32 or 64 by REX.W)
+   *   "gp,xmm"   -> gpr/mem (32 or 64 by REX.W), xmm(reg)
+   *   "g,xm"     -> gpr(reg, 32 or 64 by REX.W), xmm/mem
+   *   "g32,x"    -> gpr32(reg), xmm(rm, mod==3 only)
+   *   "hl"       -> mod==3 ? movhlps/movlhps : movlps/movhps (xmm, m64)
+   *   "m64,xmm"  -> m64(mod!=3 only), xmm(reg)
+   */
+  layout: string;
+  memBytes: number;
+};
+
+function sseEntry(mnemonic: string, layout: string, memBytes: number): SseEntry {
+  return { mnemonic, layout, memBytes };
+}
+
+function buildSseNone(): Map<number, SseEntry> {
+  const m = new Map<number, SseEntry>();
+  m.set(0x10, sseEntry("movups", "xmm,xm", 16));
+  m.set(0x11, sseEntry("movups", "xm,xmm", 16));
+  m.set(0x12, sseEntry("movlps", "hl", 8));
+  m.set(0x13, sseEntry("movlps", "m64,xmm", 8));
+  m.set(0x14, sseEntry("unpcklps", "xmm,xm", 16));
+  m.set(0x15, sseEntry("unpckhps", "xmm,xm", 16));
+  m.set(0x16, sseEntry("movhps", "hl", 8));
+  m.set(0x17, sseEntry("movhps", "m64,xmm", 8));
+  m.set(0x28, sseEntry("movaps", "xmm,xm", 16));
+  m.set(0x29, sseEntry("movaps", "xm,xmm", 16));
+  m.set(0x2e, sseEntry("ucomiss", "xmm,xm", 4));
+  m.set(0x2f, sseEntry("comiss", "xmm,xm", 4));
+  m.set(0x50, sseEntry("movmskps", "g32,x", 16));
+  m.set(0x51, sseEntry("sqrtps", "xmm,xm", 16));
+  m.set(0x52, sseEntry("rsqrtps", "xmm,xm", 16));
+  m.set(0x53, sseEntry("rcpps", "xmm,xm", 16));
+  m.set(0x54, sseEntry("andps", "xmm,xm", 16));
+  m.set(0x55, sseEntry("andnps", "xmm,xm", 16));
+  m.set(0x56, sseEntry("orps", "xmm,xm", 16));
+  m.set(0x57, sseEntry("xorps", "xmm,xm", 16));
+  m.set(0x58, sseEntry("addps", "xmm,xm", 16));
+  m.set(0x59, sseEntry("mulps", "xmm,xm", 16));
+  m.set(0x5b, sseEntry("cvtdq2ps", "xmm,xm", 16));
+  m.set(0x5c, sseEntry("subps", "xmm,xm", 16));
+  m.set(0x5d, sseEntry("minps", "xmm,xm", 16));
+  m.set(0x5e, sseEntry("divps", "xmm,xm", 16));
+  m.set(0x5f, sseEntry("maxps", "xmm,xm", 16));
+  m.set(0xc2, sseEntry("cmpps", "xmm,xm,i", 16));
+  m.set(0xc6, sseEntry("shufps", "xmm,xm,i", 16));
+  return m;
+}
+
+function buildSseF3(): Map<number, SseEntry> {
+  const m = new Map<number, SseEntry>();
+  m.set(0x10, sseEntry("movss", "xmm,xm", 4));
+  m.set(0x11, sseEntry("movss", "xm,xmm", 4));
+  m.set(0x2a, sseEntry("cvtsi2ss", "xmm,gp", 4));
+  m.set(0x2c, sseEntry("cvttss2si", "g,xm", 4));
+  m.set(0x2d, sseEntry("cvtss2si", "g,xm", 4));
+  m.set(0x51, sseEntry("sqrtss", "xmm,xm", 4));
+  m.set(0x52, sseEntry("rsqrtss", "xmm,xm", 4));
+  m.set(0x53, sseEntry("rcpss", "xmm,xm", 4));
+  m.set(0x58, sseEntry("addss", "xmm,xm", 4));
+  m.set(0x59, sseEntry("mulss", "xmm,xm", 4));
+  m.set(0x5b, sseEntry("cvttps2dq", "xmm,xm", 16));
+  m.set(0x5c, sseEntry("subss", "xmm,xm", 4));
+  m.set(0x5d, sseEntry("minss", "xmm,xm", 4));
+  m.set(0x5e, sseEntry("divss", "xmm,xm", 4));
+  m.set(0x5f, sseEntry("maxss", "xmm,xm", 4));
+  m.set(0x6f, sseEntry("movdqu", "xmm,xm", 16));
+  m.set(0x7e, sseEntry("movq", "xmm,xm", 8));
+  m.set(0x7f, sseEntry("movdqu", "xm,xmm", 16));
+  m.set(0xc2, sseEntry("cmpss", "xmm,xm,i", 4));
+  return m;
+}
+
+function buildSse66(): Map<number, SseEntry> {
+  const m = new Map<number, SseEntry>();
+  m.set(0x5b, sseEntry("cvtps2dq", "xmm,xm", 16));
+  m.set(0x67, sseEntry("packuswb", "xmm,xm", 16));
+  m.set(0x6b, sseEntry("packssdw", "xmm,xm", 16));
+  m.set(0x6e, sseEntry("movd", "xmm,gp", 4));
+  m.set(0x6f, sseEntry("movdqa", "xmm,xm", 16));
+  m.set(0x70, sseEntry("pshufd", "xmm,xm,i", 16));
+  m.set(0x7e, sseEntry("movd", "gp,xmm", 4));
+  m.set(0x7f, sseEntry("movdqa", "xm,xmm", 16));
+  m.set(0xd6, sseEntry("movq", "xm,xmm", 8));
+  m.set(0xdb, sseEntry("pand", "xmm,xm", 16));
+  m.set(0xeb, sseEntry("por", "xmm,xm", 16));
+  m.set(0xef, sseEntry("pxor", "xmm,xm", 16));
+  m.set(0xfa, sseEntry("psubd", "xmm,xm", 16));
+  m.set(0xfe, sseEntry("paddd", "xmm,xm", 16));
+  return m;
+}
+
+const SSE_NONE: Map<number, SseEntry> = buildSseNone();
+const SSE_F3: Map<number, SseEntry> = buildSseF3();
+const SSE_66: Map<number, SseEntry> = buildSse66();
+
+function decodeSseOracle(
+  cur: Cursor,
+  offset: number,
+  rex: Rex,
+  at: number,
+  op2: number,
+  entry: SseEntry,
+): InsnOrFailure {
+  const layout = entry.layout;
+  if (layout === "xmm,xm" || layout === "xm,xmm" || layout === "xmm,xm,i") {
+    const eff = effective(cur, rex, entry.memBytes, true);
+    if (eff.ok === false) return eff;
+    const reg = RXMM[(((cur.bytes[at + 1] as number) >> 3) & 7) | (rex.r ? 8 : 0)] as string;
+    if (layout === "xm,xmm") {
+      return finish(cur, offset, entry.mnemonic, eff.value.text + "," + reg);
+    }
+    if (layout === "xmm,xm,i") {
+      const imm = readImm(cur, 1, false);
+      if (imm === null) return fail(cur, cur.pos, "truncated imm8");
+      return finish(cur, offset, entry.mnemonic, reg + "," + eff.value.text + "," + hexNum(imm));
+    }
+    return finish(cur, offset, entry.mnemonic, reg + "," + eff.value.text);
+  }
+  if (layout === "hl") {
+    const eff = effective(cur, rex, entry.memBytes, true);
+    if (eff.ok === false) return eff;
+    const modrm = cur.bytes[at + 1] as number;
+    const reg = RXMM[((modrm >> 3) & 7) | (rex.r ? 8 : 0)] as string;
+    const isReg = (modrm >> 6) === 3;
+    const name = op2 === 0x12 ? (isReg ? "movhlps" : "movlps") : (isReg ? "movlhps" : "movhps");
+    return finish(cur, offset, name, reg + "," + eff.value.text);
+  }
+  if (layout === "m64,xmm") {
+    if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
+    if (((cur.bytes[cur.pos] as number) >> 6) === 3) {
+      return fail(cur, offset, entry.mnemonic + " store requires a memory operand");
+    }
+    const eff = effective(cur, rex, 8, false);
+    if (eff.ok === false) return eff;
+    const reg = RXMM[(((cur.bytes[at + 1] as number) >> 3) & 7) | (rex.r ? 8 : 0)] as string;
+    return finish(cur, offset, entry.mnemonic, eff.value.text + "," + reg);
+  }
+  if (layout === "xmm,gp" || layout === "gp,xmm") {
+    const gprBytes = rex.w ? 8 : 4;
+    const eff = effective(cur, rex, gprBytes, false);
+    if (eff.ok === false) return eff;
+    const reg = RXMM[(((cur.bytes[at + 1] as number) >> 3) & 7) | (rex.r ? 8 : 0)] as string;
+    const name = entry.mnemonic === "movd" && rex.w ? "movq" : entry.mnemonic;
+    return finish(
+      cur,
+      offset,
+      name,
+      layout === "xmm,gp" ? reg + "," + eff.value.text : eff.value.text + "," + reg,
+    );
+  }
+  if (layout === "g,xm") {
+    const gprBytes = rex.w ? 8 : 4;
+    const eff = effective(cur, rex, entry.memBytes, true);
+    if (eff.ok === false) return eff;
+    const reg = nameOf((((cur.bytes[at + 1] as number) >> 3) & 7) | (rex.r ? 8 : 0), gprBytes, rex.present);
+    return finish(cur, offset, entry.mnemonic, reg + "," + eff.value.text);
+  }
+  if (layout === "g32,x") {
+    if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
+    if (((cur.bytes[cur.pos] as number) >> 6) !== 3) {
+      return fail(cur, offset, entry.mnemonic + " requires a register operand");
+    }
+    const eff = effective(cur, rex, 16, true);
+    if (eff.ok === false) return eff;
+    const reg = nameOf((((cur.bytes[at + 1] as number) >> 3) & 7) | (rex.r ? 8 : 0), 4, rex.present);
+    return finish(cur, offset, entry.mnemonic, reg + "," + eff.value.text);
+  }
+  return fail(cur, offset, "unsupported SSE layout " + layout);
+}
+
 /** The two-byte opcode map (0f xx). Every entry is a form or a named refusal. */
 function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure {
   if (!need(cur, 1)) {
@@ -403,6 +586,26 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
   const at = cur.pos;
   const op2 = cur.bytes[cur.pos] as number;
   cur.pos += 1;
+
+  if (rex.f3) {
+    const sse = SSE_F3.get(op2);
+    if (sse !== undefined) {
+      return decodeSseOracle(cur, offset, rex, at, op2, sse);
+    }
+    return fail(cur, offset, "two-byte opcode f3 0f " + op2.toString(16) + " is not a form this decoder knows");
+  }
+  if (rex.op16) {
+    const sse = SSE_66.get(op2);
+    if (sse !== undefined) {
+      return decodeSseOracle(cur, offset, rex, at, op2, sse);
+    }
+  } else {
+    const sse = SSE_NONE.get(op2);
+    if (sse !== undefined) {
+      return decodeSseOracle(cur, offset, rex, at, op2, sse);
+    }
+  }
+
   const size = widthBytes(rex);
 
   // syscall is a two-byte, operand-free form. The leaf profile refuses it, because a
@@ -464,15 +667,23 @@ function finish(cur: Cursor, offset: number, mnemonic: string, operands: string)
 /** Decodes one instruction at `offset`. */
 function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
   const cur: Cursor = { bytes, pos: offset };
-  const rex: Rex = { present: false, w: false, r: false, x: false, b: false, op16: false };
+  const rex: Rex = { present: false, w: false, r: false, x: false, b: false, op16: false, f3: false };
 
   while (need(cur, 1)) {
     const byte = bytes[cur.pos] as number;
     if (byte === 0x66) {
-      if (rex.op16 || rex.present) {
+      if (rex.op16 || rex.f3 || rex.present) {
         return fail(cur, offset, "the 66 prefix is repeated or follows REX");
       }
       rex.op16 = true;
+      cur.pos += 1;
+      continue;
+    }
+    if (byte === 0xf3) {
+      if (rex.f3 || rex.op16 || rex.present) {
+        return fail(cur, offset, "the f3 prefix is repeated or follows REX");
+      }
+      rex.f3 = true;
       cur.pos += 1;
       continue;
     }
@@ -500,6 +711,9 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
 
   if (op === 0x0f) {
     return decodeTwoByteForm(cur, offset, rex);
+  }
+  if (rex.f3) {
+    return fail(cur, offset, "the f3 prefix is not allowed on one-byte opcodes");
   }
 
   const legacy = NOT_IN_LONG_MODE.get(op);

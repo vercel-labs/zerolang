@@ -276,12 +276,12 @@ function alignOperands(
   return aligned;
 }
 
-/** The opcode byte after any 66 and REX prefixes. */
+/** The opcode byte after any 66, f3, and REX prefixes. */
 function opcodeOffset(bytes: readonly number[], offset: number): number {
   let pos = offset;
   while (pos < bytes.length) {
     const byte = bytes[pos] as number;
-    if (byte === 0x66 || (byte >= 0x40 && byte <= 0x4f)) {
+    if (byte === 0x66 || byte === 0xf3 || (byte >= 0x40 && byte <= 0x4f)) {
       pos += 1;
       continue;
     }

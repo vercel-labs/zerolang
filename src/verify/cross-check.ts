@@ -11,7 +11,7 @@
  */
 import { sliceHex } from "./bytes.ts";
 import type { DecodedInsn } from "./decode-x64.ts";
-import { REG8, REG8_NO_REX, REG16, REG32, REG64, normalizeReg } from "./isa-profile.ts";
+import { REG8, REG8_NO_REX, REG16, REG32, REG64, REG_XMM, normalizeReg } from "./isa-profile.ts";
 import { ORACLE_NAME, decodeWithOracle, type OracleInsn } from "./oracle-x64.ts";
 
 export type { OracleInsn } from "./oracle-x64.ts";
@@ -54,6 +54,32 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "xchg", prefixes: ["xchg"] },
   { opClass: "cdq", prefixes: ["cdq", "cqo", "cwd"] },
   { opClass: "syscall", prefixes: ["syscall"] },
+  {
+    opClass: "sse_mov",
+    prefixes: [
+      "movaps", "movups", "movss", "movlps", "movhps", "movhlps", "movlhps",
+      "movmskps", "movdqa", "movdqu", "movd", "movq",
+    ],
+  },
+  {
+    opClass: "sse_arith",
+    prefixes: [
+      "addps", "addss", "subps", "subss", "mulps", "mulss", "divps", "divss",
+      "sqrtps", "sqrtss", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
+      "minps", "minss", "maxps", "maxss", "paddd", "psubd",
+    ],
+  },
+  {
+    opClass: "sse_bitwise",
+    prefixes: ["andps", "andnps", "orps", "xorps", "pand", "por", "pxor"],
+  },
+  { opClass: "sse_cmp", prefixes: ["comiss", "ucomiss", "cmpps", "cmpss"] },
+  { opClass: "sse_shuffle", prefixes: ["shufps", "unpcklps", "unpckhps", "pshufd"] },
+  {
+    opClass: "sse_cvt",
+    prefixes: ["cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq"],
+  },
+  { opClass: "sse_pack", prefixes: ["packssdw", "packuswb"] },
 ];
 
 export function classOfMnemonic(mnemonic: string, opClass: string): string {
@@ -94,6 +120,7 @@ function registerSpellings(): Map<string, RegSpelling> {
   addAll(REG16, false);
   addAll(REG8_NO_REX, true);
   addAll(REG8, true);
+  addAll(REG_XMM, false);
   return out;
 }
 

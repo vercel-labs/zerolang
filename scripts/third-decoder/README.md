@@ -20,8 +20,8 @@ For every byte string our decoder accepts:
 A byte string our decoder refuses is not compared: there is no decode to check. A byte
 string it reads is compared, whether or not the frozen leaf profile would accept it.
 The decoder and the profile are separate decisions, so the decoder reads `syscall`, the
-one-operand multiply and divide forms, `xchg`, `cdq`, `cqo`, `cwd` and every `push` and
-`pop`, and the profile refuses them.
+one-operand multiply and divide forms, `xchg`, `cdq`, `cqo`, `cwd`, every `push` and
+`pop`, and the baseline SSE and SSE2 forms, while the frozen leaf profile refuses them.
 
 Three differences are not compared, because our decoder does not state the fact:
 
