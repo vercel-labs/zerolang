@@ -44,14 +44,18 @@ the host commands run code through that helper.
 | Status | Meaning | Stream |
 | --- | --- | --- |
 | <Num>0</Num> | The command ran: the leaf verified, the bundle is valid, the guest returned or exited cleanly, or the project operation was accepted | `stdout` (JSON) |
-| <Num>1</Num> | The artifact or the run was refused: a verifier rejection, an invalid bundle, a guest fault, trap, or limit, a diverging prediction, or a refused project operation | `stdout` (JSON) |
-| <Num>2</Num> | The command could not run: no command, an unknown command, a missing or conflicting flag, or an unreadable input file | `stderr` (JSON line) |
+| <Num>1</Num> | The artifact or the run was refused: a verifier rejection, an invalid bundle, a guest fault, trap, or limit, a diverging prediction, or a refused project operation | `stdout` (JSON), except an image the ELF loader refuses, which is one JSON line on `stderr` |
+| <Num>2</Num> | The command could not run: no command, an unknown command, a missing or conflicting flag, an unreadable input, or a helper the host cannot provide | `stderr` (JSON line) |
 
-A non-zero status still prints its JSON report. The project commands print a refusal as
-`{"ok":false,"code":<code>,"message":<text>}`. The evaluator and host commands print one as
-`{"ok":false,"error":<code>,"detail":<text>}`, and the host commands also include the usage text
-for that command. The full list of codes is on the
-[failure and refusal page](/docs/reference/failure-codes).
+A non-zero status still prints its JSON report. Which stream it goes to and which fields it carries
+depend on the command, and the [failure and refusal page](/docs/reference/failure-codes) has a table
+for every case. In short: the project commands and `lint-offsets` print a refusal as
+`{"ok":false,"code":<code>,"message":<text>}` on `stdout`, `verify-leaf` keeps its full report there,
+`run-leaf` and `trace-leaf` print a refused leaf as
+`{"ok":false,"error":"unverified","code":<code>,"message":<text>}`, and a host command that cannot
+carry out the request prints `{"ok":false,"error":<code>,"detail":<text>,"usage":[...]}` on `stderr`.
+A usage error is `{"ok":false,"error":"usage","message":<text>}` for `verify-leaf` and
+`catalog validate`, and `{"ok":false,"code":"usage","message":<text>}` for the other commands.
 
 With no arguments, `zero` writes `zero: no command given` and the usage text to `stderr`, and
 exits 2. With a command it does not know, it writes one JSON line to `stderr`, with or without

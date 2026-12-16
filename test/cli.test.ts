@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { ROOT, packageJson, runCli } from "./harness.ts";
+import { buildGuest } from "../src/host/guest-exec.ts";
 
 test("--version --json reports the package version and target profile", () => {
   const result = runCli(["--version", "--json"]);
@@ -159,7 +160,21 @@ test("refusals report on the stream and fields the failure-codes page documents"
   assert.equal(refused["error"], "unverified");
   assert.equal(refused["code"], "opcode-not-allowed");
 
-  // An image the loader refuses is a stderr report at status 1, not a run report.
+  // A host command that cannot carry out the request reports on stderr with the usage text. The
+  // missing flag is caught before the helper is looked for, so that shape needs no helper.
+  const noImage = runCli(["run-elf"]);
+  assert.equal(noImage.status, 2);
+  assert.equal(noImage.stdout, "");
+  const usageError = JSON.parse(noImage.stderr) as Record<string, unknown>;
+  assert.equal(usageError["error"], "usage");
+  assert.equal(typeof usageError["detail"], "string");
+  assert.equal(Array.isArray(usageError["usage"]), true);
+
+  // An image the loader refuses is the status-1 exception the overview table names: one JSON line
+  // on stderr, not a run report. The loader reads the image before the helper runs, so the helper
+  // has to exist for this path, and the test builds it the way the host tests do.
+  const built = buildGuest();
+  assert.equal(built.error, "", "building native/guest-exec.c failed: " + built.detail);
   writeFileSync(join(dir, "bad.elf"), "not an elf", "utf8");
   const image = runCli(["run-elf", "--elf", join(dir, "bad.elf")]);
   assert.equal(image.status, 1);
