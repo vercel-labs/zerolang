@@ -10,6 +10,7 @@
  */
 import { createHash } from "node:crypto";
 
+import type { RoutineContract } from "../catalog/schema.ts";
 import { toHex } from "./bytes.ts";
 import { verifyStructure, type LeafFacts, type Violation } from "./bounds.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
@@ -72,6 +73,7 @@ export function verifyLeaf(
   bytes: readonly number[],
   profile: LeafProfile = LEAF_PROFILE,
   callCtx: CallContext | null = null,
+  contract: RoutineContract | null = null,
 ): VerifyResult {
   const base: VerifyResult = {
     ok: false,
@@ -123,7 +125,7 @@ export function verifyLeaf(
   const instructions = summarize(decoded.insns);
   base.instructions = instructions;
 
-  const structure = verifyStructure(decoded.insns, bytes.length, profile, callCtx);
+  const structure = verifyStructure(decoded.insns, bytes.length, profile, callCtx, contract);
   if (structure.ok === false) {
     const bad = structure as Violation;
     return {
@@ -158,4 +160,5 @@ export function verifyLeaf(
 }
 
 export { LEAF_PROFILE };
+export { contractEntryState, spanInterval, limitValue, MAX_LENGTH_VARS } from "./contract-check.ts";
 export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement, CallContext, CallTarget };

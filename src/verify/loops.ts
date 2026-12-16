@@ -5,12 +5,13 @@
  * exactly one write to it in the body, an update that dominates the back edge, a
  * nonzero constant step, no wrap or underflow at the update, and a bounded ranking
  * measure on the back edge. The last condition is visible in the domain: an unguarded
- * counter grows past WIDEN_CAP and becomes `top`, so the proof cannot be made.
+ * counter grows past the profile's widening cap and becomes `top`, so the proof cannot
+ * be made.
  */
 import type { DecodedInsn } from "./decode-x64.ts";
 import { callWritesRegs, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type Violation } from "./cfg.ts";
-import { MAX_TRACKED, WIDEN_CAP, isInt, regIndex, type FlowState, type RegVal } from "./domain.ts";
+import { MAX_TRACKED, isInt, regIndex, type FlowState, type RegVal } from "./domain.ts";
 import { applyInsn, negateCondition, refineOnBranch } from "./transfer.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 
@@ -124,10 +125,10 @@ function certifyWith(
       "the counter has no bounded value on the back edge, so the branch cannot be shown to depend on progress",
     );
   }
-  if (step.delta > 0 && backValue.hi > WIDEN_CAP) {
+  if (step.delta > 0 && backValue.hi > profile.widenCap) {
     return refuse(backInsn, "the counter is not bounded by a guard on the path to the back edge, so the loop need not terminate");
   }
-  if (step.delta < 0 && (backValue.lo < 0 || backValue.hi > WIDEN_CAP)) {
+  if (step.delta < 0 && (backValue.lo < 0 || backValue.hi > profile.widenCap)) {
     return refuse(backInsn, "the decreasing counter is not bounded on the back edge, so the loop need not terminate");
   }
   return null;
@@ -208,7 +209,12 @@ export function certifyLoops(
         lastRefusal = null;
         break;
       }
-      lastRefusal = refusal;
+      lastRefusal = {
+        code: refusal.code,
+        offset: refusal.offset,
+        bytesHex: refusal.bytesHex,
+        message: `counter ${candidate}: ${refusal.message}`,
+      };
     }
 
     if (lastRefusal !== null) {

@@ -53,6 +53,7 @@ import { LEAF_PROFILE } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
 import { profileWithMap } from "../profile/sample-map.ts";
 import { runLspServer } from "../lsp/server.ts";
+import { offsetCommand } from "../offset/cli.ts";
 
 export const NAME = "zero";
 export const VERSION = "0.11.0";
@@ -65,9 +66,11 @@ export const ALL_COMMANDS: readonly string[] = [
   "--version",
   "--help",
   "verify-leaf",
+  "verify-elf",
   "run-leaf",
   "trace-leaf",
   "run-elf",
+  "fuzz",
   "profile",
   "lint-offsets",
   "lsp",
@@ -79,6 +82,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "revisions",
   "receipt",
   "rollback",
+  "offset",
 ];
 
 const EXIT_OK = 0;
@@ -103,6 +107,8 @@ const USAGE = [
   "  zero rollback --project <dir> --to <digest>",
   "                                          point the project at an earlier revision",
   "  zero verify-leaf --hex \"<hex>\" [--calls <json>] [--json]  verify one leaf from hex bytes",
+  "  zero verify-elf --elf <path> --project <dir> [--json]",
+  "                                          verify a whole static ELF64 image",
   "  zero lint-offsets --file <path> [--base <hex>] [--json]",
   "                                          check rulers and branch comments against the bytes",
   "  zero lsp                                serve diagnostics, hover, and labels over stdio",
@@ -111,8 +117,12 @@ const USAGE = [
   "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
   "  zero trace-leaf  --code FILE [--json]   run a leaf and record its instruction trace",
   "  zero run-elf     --elf FILE  [--json]   run a whole static ELF64 program in the guest",
+  "  zero fuzz        --elf FILE [--source FILE] [--iterations N] [--seed N] [--json]",
+  "                                          run a whole program on generated input, and report each crash's line",
   "  zero profile     --file <hex> --perf-input <perf-script-output> [--load-va <hex>] [--top <n>]",
   "                                          map recorded instruction pointers to hex lines and comments",
+  "  zero offset propose (--project <dir> --range <id> | --file <path>) --at <off> --expected <hex> --new <hex>",
+  "                                          read-only: the displacements a length change breaks",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -1153,6 +1163,14 @@ export function runCli(argv: readonly string[]): number {
   if (command === "receipt") return receiptCommand(parsed);
   if (command === "rollback") return rollbackCommand(parsed);
   if (command === "profile") return profileCommand(parsed);
+  if (command === "offset") {
+    return offsetCommand({
+      sub: parsed.positionals[0] ?? null,
+      flags: parsed.flags,
+      json: wantsJson,
+      commands: ALL_COMMANDS,
+    });
+  }
 
   process.stderr.write(JSON.stringify({ ok: false, error: "unknown-command", command }) + "\n");
   return EXIT_USAGE;
