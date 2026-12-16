@@ -104,6 +104,7 @@ const USAGE = [
   "  zero lint-offsets --file <path> [--base <hex>] [--json]",
   "                                          check rulers and branch comments against the bytes",
   "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
+  "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
   "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
   "  zero trace-leaf  --code FILE [--json]   run a leaf and record its instruction trace",
   "  zero run-elf     --elf FILE  [--json]   run a whole static ELF64 program in the guest",

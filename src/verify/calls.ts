@@ -497,6 +497,17 @@ export function applyCallContract(
       ),
     };
   }
+  if (contract.isa_profile === "zerolang-simd-v1" && profile.id !== "zerolang-simd-v1") {
+    return {
+      ok: false,
+      violation: bad(
+        "capability-denied",
+        insn,
+        "ISA profile capability",
+        `call to ${contract.id}@${contract.version} requires profile "zerolang-simd-v1", which profile "${profile.id}" denies`,
+      ),
+    };
+  }
 
   // 2. Stack budget and alignment check
   const callerStackBytes = state.stack.length * 8;
@@ -534,6 +545,20 @@ export function applyCallContract(
   // 3. Parameter preconditions
   const ptrSpans = new Map<string, SpanBounds>();
   for (const param of contract.abi.params) {
+    if (param.kind === "f32" || param.kind === "vec4f") {
+      if (profile.id !== "zerolang-simd-v1") {
+        return {
+          ok: false,
+          violation: bad(
+            "capability-denied",
+            insn,
+            "float parameter ABI",
+            `call to ${contract.id}@${contract.version} takes ${param.kind} parameter ${param.name} (${param.reg}), which profile "${profile.id}" does not support`,
+          ),
+        };
+      }
+      continue;
+    }
     const idx = regIndex(param.reg);
     const val = state.regs[idx] as RegVal;
 
@@ -565,6 +590,9 @@ export function applyCallContract(
     }
 
     // ptr or struct_ptr
+    if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
+      continue;
+    }
     if (!isPtr(val)) {
       return {
         ok: false,
