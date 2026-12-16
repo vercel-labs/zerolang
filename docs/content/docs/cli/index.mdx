@@ -37,6 +37,7 @@ the host commands run code through that helper.
 | `zero revisions` | | [Project commands](/docs/cli/project-commands) | Lists the stored revisions and the current one |
 | `zero receipt` | | [Project commands](/docs/cli/project-commands) | Re-derives the current receipt and checks its authentication |
 | `zero rollback` | | [Project commands](/docs/cli/project-commands) | Points the project at an earlier revision |
+| `zero offset propose` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Reports the displacements a length-changing edit breaks, read-only |
 
 `--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
 `create` also answers to `init`, and `observe` also answers to `read`.
@@ -79,7 +80,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.11.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","profile","lint-offsets","catalog","create","observe","edit","write","test","revisions","receipt","rollback"]}
+{"name":"zero","version":"0.11.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","profile","lint-offsets","catalog","create","observe","edit","write","test","revisions","receipt","rollback","offset"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.11.0 (linux-x86_64)`, and
@@ -87,7 +88,7 @@ Without `--json`, `zero --version` prints one line, `zero 0.11.0 (linux-x86_64)`
 
 ## Flag index
 
-Every command accepts `--json`, whether or not it changes anything. These are the 48 long option
+Every command accepts `--json`, whether or not it changes anything. These are the 49 long option
 strings the binary parses. `--version` and `--help` are commands in the first position, not flags
 that a command takes after its name.
 
@@ -95,6 +96,7 @@ that a command takes after its name.
 | --- | --- |
 | `--allow-no-namespaces` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--allow-syscalls` | `run-elf` |
+| `--at` | `offset propose` |
 | `--argv` | `run-elf` |
 | `--base` | `lint-offsets` |
 | `--break-offset` | `run-leaf`, `trace-leaf`, `run-elf` |
@@ -106,8 +108,8 @@ that a command takes after its name.
 | `--cpu-ms` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--dir` | `catalog validate` |
 | `--elf` | `run-elf` |
-| `--expected` | `edit` |
-| `--file` | `verify-leaf`, `profile`, `lint-offsets` |
+| `--expected` | `edit`, `offset propose` |
+| `--file` | `verify-leaf`, `profile`, `lint-offsets`, `offset propose` |
 | `--fixture-dir` | `run-elf` |
 | `--help` | first argument only |
 | `--hex` | `verify-leaf` |
@@ -120,12 +122,12 @@ that a command takes after its name.
 | `--max-code` | `run-elf` |
 | `--max-input` | `run-elf` |
 | `--max-steps` | `run-leaf`, `trace-leaf` |
-| `--new` | `edit` |
+| `--new` | `edit`, `offset propose` |
 | `--offset` | `edit` |
 | `--perf-input` | `profile` |
 | `--predict` | `trace-leaf` |
-| `--project` | `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback` |
-| `--range` | `create`, `observe`, `edit`, `write`, `test` |
+| `--project` | `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose` |
+| `--range` | `create`, `observe`, `edit`, `write`, `test`, `offset propose` |
 | `--rss-bytes` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--source` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--stack-bytes` | `run-elf` |
@@ -148,8 +150,8 @@ after an equals sign, as in `--offset=13`. A host command takes its value as the
 
 ## Pages in this section
 
-- [Verifier and catalog commands](/docs/cli/verifier-and-catalog): `verify-leaf`, `catalog validate`,
-  `lint-offsets`.
+- [Verifier and catalog commands](/docs/cli/verifier-and-catalog): `verify-leaf`, `verify-elf`,
+  `catalog validate`, `lint-offsets`, `offset propose`.
 - [Host execution commands](/docs/cli/host-execution): `run-leaf`, `trace-leaf`, `run-elf`, `profile`.
 - [Project commands](/docs/cli/project-commands): `create`, `observe`, `edit`, `write`, `test`,
   `revisions`, `receipt`, `rollback`.

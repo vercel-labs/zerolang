@@ -100,8 +100,20 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
     out.push(registerOperand(insn.dstReg, insn.opWidth));
     if (insn.srcReg !== null) {
       out.push(registerOperand(insn.srcReg, insn.srcWidth));
-    } else if (insn.memAccess.length > 0) {
-      out.push(memoryOperand(insn.memAccess[0] as MemAccess));
+      if (insn.srcReg2 !== null) {
+        out.push(registerOperand(insn.srcReg2, insn.srcWidth));
+      } else if (insn.memAccess.length > 0) {
+        out.push(memoryOperand(insn.memAccess[0] as MemAccess));
+      }
+    } else {
+      // The r/m operand takes the place after the destination: it is the memory source of
+      // a three-operand form, and the second register comes after it.
+      if (insn.memAccess.length > 0) {
+        out.push(memoryOperand(insn.memAccess[0] as MemAccess));
+      }
+      if (insn.srcReg2 !== null) {
+        out.push(registerOperand(insn.srcReg2, insn.srcWidth));
+      }
     }
   } else if (insn.memAccess.length > 0) {
     out.push(memoryOperand(insn.memAccess[0] as MemAccess));
@@ -251,6 +263,17 @@ function alignOperands(
     return [];
   }
   const aligned = ourList.slice();
+  // An EVEX form without an opmask still names k0 in the outside decoder's operand list,
+  // because the mask field is part of the encoding. We state a mask only when the
+  // encoding selects one, so the k0 entry is not ours to name. It is placed back so the
+  // operands after it are compared in position.
+  if (theirList[1] !== undefined && theirList[1].kind === "register" && theirList[1].name === "k0") {
+    const ours = aligned[1];
+    const weNameMask = ours !== undefined && ours.kind === "register" && ours.canonical === "k0";
+    if (!weNameMask) {
+      aligned.splice(1, 0, { kind: "register", name: "k0", canonical: "k0", bits: 64, highByte: false });
+    }
+  }
   if (mine.opClass === "shift" && aligned.length === theirList.length + 1) {
     const last = aligned[aligned.length - 1] as OurOperand;
     const isCount =

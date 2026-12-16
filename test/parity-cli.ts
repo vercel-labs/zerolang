@@ -39,6 +39,26 @@ const STEPS: Step[] = [
       "--expected", "48 85 f6", "--new", "0f 05 90",
     ],
   },
+  // A proposed length change on a range: the JSON report, the text form with its diff and
+  // its suggested command, and a refusal for an offset inside an instruction.
+  {
+    args: (dir) => [
+      "offset", "propose", "--project", dir, "--range", "leaf_sum", "--at", "2",
+      "--expected", "48 85 f6", "--new", "48 85 f6 90", "--json",
+    ],
+  },
+  {
+    args: (dir) => [
+      "offset", "propose", "--project", dir, "--range", "leaf_sum", "--at", "2",
+      "--expected", "48 85 f6", "--new", "48 85 f6 90",
+    ],
+  },
+  {
+    args: (dir) => [
+      "offset", "propose", "--project", dir, "--range", "leaf_sum", "--at", "3",
+      "--expected", "85 f6", "--new", "90 90",
+    ],
+  },
   { args: (dir) => ["observe", "--project", dir] },
   { args: (dir) => ["receipt", "--project", dir] },
   { args: (dir) => ["test", "--project", dir] },

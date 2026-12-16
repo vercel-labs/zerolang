@@ -80,6 +80,7 @@ test("--help --json lists the commands as JSON", () => {
     "revisions",
     "receipt",
     "rollback",
+    "offset",
   ];
   for (const command of BASELINE) {
     assert.equal(report.commands.includes(command), true, "the help JSON lists " + command);
