@@ -168,7 +168,8 @@ an executable segment. An unreadable file is refused as `elf-unreadable` with st
 | `--timeout-ms`, `--cpu-ms`, `--rss-bytes`, `--stdout-cap` | as `run-leaf` | The same limits |
 | `--timings`, `--allow-no-namespaces`, `--json` | as `run-leaf` | The timing echo, the namespace opt-out, and the JSON flag |
 
-The ceiling for each size is 64 MiB.
+The ceiling for each size is 64 MiB. To run the same image once per case on generated input and
+report each crash's source line, see [Fuzzing](/docs/cli/fuzzing).
 
 ### 3.2 Syscall profiles
 

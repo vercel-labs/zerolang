@@ -65,6 +65,7 @@ test("--help --json lists the commands as JSON", () => {
     "run-leaf",
     "trace-leaf",
     "run-elf",
+    "fuzz",
     "profile",
     "lint-offsets",
     "catalog",

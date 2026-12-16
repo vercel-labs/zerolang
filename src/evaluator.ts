@@ -40,6 +40,8 @@ const USAGE: string = [
   `  ${NAME} run-leaf   --code <path>  [--json]  run one leaf in an isolated guest`,
   `  ${NAME} trace-leaf --code <path>  [--json]  the same run, with an instruction trace`,
   `  ${NAME} run-elf    --elf <path>   [--json]  run a static ELF64 program in the guest`,
+  `  ${NAME} fuzz       --elf <path> [--source <path>] [--iterations N] [--seed N] [--json]`,
+  `                                          run a program on generated input, report each crash's line`,
   "",
   "Hex input is instruction-framed or plain spaced pairs. Everything after `;` on a",
   "line is a comment and is ignored. Exit status is 0 on success, 1 when a leaf is",
@@ -60,7 +62,7 @@ function helpReport(): string {
   return JSON.stringify({
     name: NAME,
     version: VERSION,
-    commands: ["--version", "--help", "verify-leaf", "run-leaf", "trace-leaf", "run-elf", "catalog"],
+    commands: ["--version", "--help", "verify-leaf", "run-leaf", "trace-leaf", "run-elf", "fuzz", "catalog"],
   });
 }
 
@@ -220,7 +222,7 @@ function catalogCommand(args: readonly string[]): number {
 }
 
 /** The evaluator commands the `zero` entry point forwards to this module. */
-export const EVALUATOR_COMMANDS: readonly string[] = ["verify-leaf", "run-leaf", "trace-leaf", "run-elf", "catalog"];
+export const EVALUATOR_COMMANDS: readonly string[] = ["verify-leaf", "run-leaf", "trace-leaf", "run-elf", "fuzz", "catalog"];
 
 export function runEvaluator(argv: readonly string[]): number {
   const args: readonly string[] = argv.slice(2);

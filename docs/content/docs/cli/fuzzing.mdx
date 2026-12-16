@@ -1,0 +1,154 @@
+---
+title: Fuzzing
+description: The flags, the generated input, and the JSON report of zero fuzz
+summary: Run one whole program on generated input in the isolated guest, and report every crash with the hex source line it faults on.
+related:
+  - /docs/cli
+  - /docs/cli/host-execution
+  - /docs/runtime/crash-triage
+  - /docs/reference/failure-codes
+---
+
+`zero fuzz` runs one whole static ELF64 program many times in the guest. Every case uses the same
+image bytes and a different input on `stdin`. The image never changes, so a crash belongs to the
+program and to the input that reached it, and the input prints in the report.
+
+A run that faults is a crash. The faulting instruction's address becomes an image offset, the
+offset becomes a line of the hex source, and the report names the line, the label, and the author
+comment. A run that ends any other way, including a clean exit, a refused syscall, or a limit, is
+counted in `outcomes` and is not a crash.
+
+Nothing here assembles, rewrites, or relocates an instruction. The input generator produces
+bytes, the guest executes the image as written, and the line map only reads the source.
+
+## 1. Flags
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--elf <path>` | required | The whole static ELF64 image |
+| `--source <path>` | none | The hex source that names the image's bytes |
+| `--stdin-seed <path>` | none | One input the generator mutates from |
+| `--argv <value>` | none | One argument after `argv[0]`; repeatable |
+| `--iterations <n>` | <Num>200</Num> | Cases the case loop runs |
+| `--seed <n>` | <Num>1</Num> | The generator's seed |
+| `--max-input <n>` | <Num>4096</Num> | The largest input a case carries |
+| `--show <n>` | <Num>64</Num> | Bytes of a crashing input the report prints |
+| `--no-shrink` | off | Report the input as found, without shrinking it |
+| `--allow-syscalls <list>` | `elf-static` | The declared syscall set, as `run-elf` reads it |
+| `--fixture-dir <dir>` | none | A directory mounted read-only at `/fixture` |
+| `--timeout-ms <n>` | <Num>1000</Num> | Wall-clock limit for one case |
+| `--cpu-ms <n>` | <Num>500</Num> | CPU-time limit for one case |
+| `--rss-bytes <n>` | <Num>16777216</Num> | Memory limit for one case |
+| `--stdout-cap <n>` | <Num>65536</Num> | Captured `stdout` before truncation, for one case |
+| `--max-code <n>` | <Num>16777216</Num> | The largest image the helper reads |
+| `--stack-bytes <n>` | <Num>65536</Num> | The guest stack |
+| `--allow-no-namespaces` | off | Accepts a host without unprivileged namespaces |
+| `--json` | always JSON | Accepted |
+
+A limit above the helper's ceiling is lowered to the ceiling, and `--max-input` is lowered to the
+<Num>64</Num> MiB input ceiling. The report's `limits` carries the values the cases ran with.
+
+## 2. The input
+
+The generator holds one 32-bit state and advances it with xorshift32. Case 0 is the empty input,
+the `--stdin-seed` input follows as case 1, and every later case mutates one of those, or a
+generated input when the caller names no seed.
+
+- A mutation flips a bit, replaces a byte, inserts a byte, deletes a byte, copies a block to
+  another position, inserts a run of one byte, truncates at a random point, or inserts a newline.
+- The bytes come from an alphabet of the separators and delimiters a scanner branches on, NUL,
+  high bytes, a truncated UTF-8 lead, digits, and letters.
+- A mutation that lands on the input it started from falls back to a bit flip, so every case
+  differs from the case it was built from.
+- No case is longer than `--max-input`.
+
+The sequence depends on the seed and the seeds alone. The same image, seed, seeds, and iteration
+count produce the same inputs on every host and under both runtimes, so a crash replays from
+`seed` and `iteration`. There is no coverage feedback and no clock in the sequence.
+
+## 3. Crashes
+
+Crashes are deduplicated by the fault they reach: the signal, the `faultClass`, and the image
+offset. Each distinct fault keeps the first input that reached it, shrunk towards the shortest
+input that reaches the same fault.
+
+- The shrinker drops half the bytes, then a quarter, and so on down to one byte, keeping a drop
+  when the same fault still happens. It spends at most <Num>128</Num> cases on one fault, and
+  those cases are charged to `cases`.
+- `iteration` is the case that first reached the fault, counting from 1. `occurrences` counts the
+  cases the case loop sent into it. A shrink case never adds to `occurrences`.
+- `input` is the shrinking result, as lowercase hex, cut to `--show` bytes. `inputLength` is its
+  whole length, and `inputTruncated` says whether the hex was cut.
+
+To replay the smallest input, write the hex to a file and pass it as `--stdin`:
+
+```sh
+printf 'ff' | xxd -r -p > crash.bin
+zero run-elf --elf scan.elf --stdin crash.bin --source scan.hex
+```
+
+## 4. The report
+
+One JSON line on `stdout`. `ok` is true only when no case faulted, and `code` is `fuzzed` or
+`crash`.
+
+| Field | Meaning |
+| --- | --- |
+| `file` | The image path as given |
+| `source` | The source path as given, or null |
+| `argv` | The arguments every case ran with, without `argv[0]` |
+| `seed` | The generator's seed |
+| `iterations` | Cases the case loop ran |
+| `cases` | Cases run, including the shrinker's |
+| `crashes` | Distinct faults found |
+| `shrinkCases` | Cases the shrinker ran |
+| `outcomes` | One `{outcome, cases}` row per outcome, in name order |
+| `limits` | The limits the cases ran with |
+| `faults` | One row per distinct fault, in the order they were found |
+| `verified` | Always false, because there is no whole-program verifier |
+
+Each `faults` row carries `signal`, `signalName`, `faultClass`, and `faultRegion` from the run
+report, the image `offset` of the faulting instruction, its `rip` and `addr`, the `source` line
+context, and the `input` fields above. `offset` is null when the faulting instruction is outside
+the image, and `source` is null when no line holds the offset.
+
+<SpecCard title="One crash, mapped to its line" badge="exit 1 · SIGSEGV" badgeVariant="red">
+  <Kv label="Command">`zero fuzz --elf scan.elf --source scan.hex --iterations 24 --seed 7`</Kv>
+  <Kv label="Cases">`34` (`24` in the case loop, `10` in the shrinker), `1` crash, `23` clean exits</Kv>
+  <Kv label="faultClass / region">`code-write-wx` in region `text`</Kv>
+  <Kv label="offset / rip / addr">`4122` (`0x101a`), `0x40101a`, `0x401000`</Kv>
+  <Kv label="source">line `264`, `authorComment: "mov byte [0x401000], 0"`</Kv>
+  <Kv label="input">`ff`, `inputLength: 1`, found at `iteration: 20`</Kv>
+</SpecCard>
+
+## 5. The source
+
+`--source` names the hex source of the image. Its rulers are the image's byte offsets, so a line
+that skips ahead marks bytes the source does not write, and those bytes are zeros, the way `xxd -r`
+writes the file. A source may also stop before the end of the image, which is how a program whose
+data pack is appended after it is written. A fault past the last byte of the source reports
+`source: null` and still reports its offset.
+
+Before the first case runs, the bytes the source describes are compared with the image's own:
+
+- A source whose bytes differ from the image's is refused with `source-image-mismatch`, the offset,
+  and the line that carries it. A line number is only useful when the line and the image hold the
+  same byte.
+- A source longer than the image is refused with `source-length-mismatch`.
+- A ruler that moves backwards is refused with `ruler-backwards`, and a gap above <Num>64</Num> MiB
+  with `ruler-gap`.
+
+`offset` and the source's own `offset` are the same number, so a crash can be found in the source
+by its ruler.
+
+## 6. Exit status
+
+| Status | Meaning |
+| --- | --- |
+| <Num>0</Num> | No case faulted, and the report is on `stdout` |
+| <Num>1</Num> | A case faulted, or the source or the image was refused, and the report or the refusal is on `stdout` |
+| <Num>2</Num> | The command could not run: a missing or unusable flag or path, or a helper the host cannot provide, as one JSON line on `stderr` |
+
+An image the loader refuses is exit <Num>1</Num> with the loader's code on `stderr`, the same as
+`run-elf`. A static PIE (`ET_DYN`) is one such image: the helper maps the addresses an image's
+headers name, and placing a position-independent image is a choice the helper does not make.

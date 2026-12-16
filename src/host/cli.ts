@@ -18,8 +18,10 @@
 import { readFileSync } from "node:fs";
 
 import {
+  clampLimits,
   DEFAULT_LIMITS,
   DEFAULT_SYSCALLS,
+  ELF_CEILING_MAX_INPUT,
   ELF_DEFAULT_MAX_CODE,
   ELF_DEFAULT_MAX_INPUT,
   ELF_DEFAULT_STACK,
@@ -29,7 +31,10 @@ import {
   type GuestLimits,
   type Watchpoint,
 } from "./guest-exec.ts";
-import { parseAddress, regionOf, triageRun, type FaultClass, type GuestRegion } from "./fault-class.ts";
+import { runFuzz, type FuzzOptions } from "../fuzz/runner.ts";
+import { lineAtOffset, parseHexWithGaps, type ByteSourceMap } from "../verify/source-map.ts";
+import { toHex } from "../verify/bytes.ts";
+import { imageOffsetOf, triageRun, type FaultClass, type GuestRegion } from "./fault-class.ts";
 import type {
   Failure,
   GuestAddresses,
@@ -419,6 +424,7 @@ export function hostCommand(command: string, args: readonly string[]): number | 
   if (command === "run-leaf") return runLeaf(args, false);
   if (command === "trace-leaf") return runLeaf(args, true);
   if (command === "run-elf") return runElfCommand(args);
+  if (command === "fuzz") return fuzzCommand(args);
   return null;
 }
 
@@ -680,19 +686,280 @@ function sourceAt(path: string, offset: number | null): SourceContext {
 }
 
 /**
- * The offset in the image's source that a fault names. A whole program runs at the
- * addresses its headers give, so the byte it stopped on is the file offset of the segment
- * that holds it plus the distance from that segment's start. An address in no region has
- * no source line.
+ * The report `zero fuzz` prints: one JSON line, the same way every other command prints
+ * its verdict. A usage error or a host that cannot run is a JSON line on stderr with the
+ * exit status 2. A command line that names something the fuzzer will not fuzz (a source
+ * that will not parse, a source that does not describe the image) is a JSON line on
+ * stdout with the exit status 1, the way the other commands refuse an input.
  */
-function imageOffsetOf(run: GuestRun): number | null {
-  if (run.fault === null) return null;
-  const rip: number | null = parseAddress(run.fault.rip);
-  if (rip === null) return null;
-  const region: GuestRegion | null = regionOf(run.regions, rip);
-  if (region === null) return null;
-  const base: number | null = parseAddress(region.base);
-  if (base === null || region.fileOffset === null || rip < base) return null;
-  return region.fileOffset + (rip - base);
+function fuzzCommand(args: readonly string[]): number {
+  const parsed: FuzzOptionsReply = parseFuzzArgs(args);
+  if (parsed.options === null) {
+    if (parsed.status === EXIT_USAGE) {
+      process.stderr.write(JSON.stringify({ ok: false, error: parsed.error, detail: parsed.detail, usage: FUZZ_USAGE }) + "\n");
+      return parsed.status;
+    }
+    process.stdout.write(JSON.stringify({ ok: false, code: parsed.error, message: parsed.detail, line: parsed.line }) + "\n");
+    return parsed.status;
+  }
+  const result = runFuzz(parsed.options);
+  if (result.kind === "refusal") {
+    process.stderr.write(
+      JSON.stringify({ ok: false, error: result.error, detail: result.detail, usage: FUZZ_USAGE }) + "\n",
+    );
+    return result.status;
+  }
+  process.stdout.write(JSON.stringify(result.report) + "\n");
+  return result.report.ok ? EXIT_OK : EXIT_FAIL;
 }
 
+const FUZZ_USAGE: readonly string[] = [
+  "  fuzz --elf FILE [--source FILE] [--stdin-seed FILE] [--argv VALUE]...",
+  "       [--iterations N] [--seed N] [--max-input N] [--show N] [--no-shrink]",
+  "       [--allow-syscalls LIST|elf-static] [--fixture-dir DIR]",
+  "       [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--stdout-cap N]",
+  "       [--max-code N] [--stack-bytes N] [--allow-no-namespaces] [--json]",
+  "  The image runs once per case, each time with different bytes on stdin, and the case",
+  "  loop is reproducible from --seed. A run that faults is a crash: its faulting",
+  "  instruction is mapped to the image offset and then to the line of --source, and the",
+  "  input that reaches it is shrunk towards the shortest one that reaches the same fault.",
+  "  Exit status is 0 when no case faulted, 1 when a case faulted, 2 when the command or",
+  "  the host could not run.",
+];
+
+/** The fuzzer's own defaults: what a case may spend, and how many cases a run makes. */
+const FUZZ_ITERATIONS: number = 200;
+const FUZZ_SHOW: number = 64;
+const FUZZ_TIMEOUT_MS: number = 1000;
+const FUZZ_CPU_MS: number = 500;
+
+export type FuzzOptionsReply = {
+  options: FuzzOptions | null;
+  /** The refusal code, or "" when nothing is refused. */
+  error: string;
+  detail: string;
+  /** The source line a source refusal names, or 0. */
+  line: number;
+  /** The exit status a refused command line takes. */
+  status: number;
+};
+
+/** A command line the caller has to correct: exit 2, JSON on stderr. */
+function fuzzUsage(detail: string): FuzzOptionsReply {
+  return { options: null, error: "usage", detail, line: 0, status: EXIT_USAGE };
+}
+
+/** A path the command names that will not read: also a usage error. */
+function fuzzUnreadable(code: string, detail: string): FuzzOptionsReply {
+  return { options: null, error: code, detail, line: 0, status: EXIT_USAGE };
+}
+
+/** Input the fuzzer refuses to run on: exit 1, JSON on stdout. */
+function fuzzRefusal(code: string, detail: string, line: number): FuzzOptionsReply {
+  return { options: null, error: code, detail, line, status: EXIT_FAIL };
+}
+
+/** A non-negative decimal count, or null. */
+function readCount(text: string): number | null {
+  if (/^[0-9]{1,9}$/.test(text) === false) return null;
+  const value: number = parseInt(text, 10);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+/**
+ * The command line of `zero fuzz`. A source that will not parse is refused before the
+ * first case runs, because a fuzz run whose crashes name no line answers half the question.
+ */
+export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
+  const options: FuzzOptions = {
+    elf: new Uint8Array(0),
+    elfPath: "",
+    sourcePath: null,
+    sourceMap: null,
+    argv: [],
+    fixtureDir: null,
+    allowSyscalls: DEFAULT_SYSCALLS,
+    limits: {
+      timeoutMs: FUZZ_TIMEOUT_MS,
+      cpuMs: FUZZ_CPU_MS,
+      rssBytes: DEFAULT_LIMITS.rssBytes,
+      stdoutCap: DEFAULT_LIMITS.stdoutCap,
+      stderrCap: DEFAULT_LIMITS.stderrCap,
+    },
+    maxCode: ELF_DEFAULT_MAX_CODE,
+    maxInput: 4096,
+    stackBytes: ELF_DEFAULT_STACK,
+    requireNamespaces: true,
+    seed: 1,
+    iterations: FUZZ_ITERATIONS,
+    seeds: [],
+    show: FUZZ_SHOW,
+    shrink: true,
+  };
+  let elf: Uint8Array | null = null;
+  let seedPath: string | null = null;
+
+  for (let i = 1; i < args.length; i++) {
+    const flag: string = args[i] as string;
+    if (flag === "--json") continue;
+    if (flag === "--no-shrink") {
+      options.shrink = false;
+      continue;
+    }
+    if (flag === "--allow-no-namespaces") {
+      options.requireNamespaces = false;
+      continue;
+    }
+    const value: string | undefined = args[i + 1];
+    if (value === undefined) {
+      return fuzzUsage(flag + " needs a value");
+    }
+    if (flag === "--elf") {
+      const bytes: Uint8Array | null = readBytes(value);
+      if (bytes === null) {
+        return fuzzUnreadable("elf-unreadable", value);
+      }
+      elf = bytes;
+      options.elfPath = value;
+    } else if (flag === "--source") {
+      if (readText(value) === null) {
+        return fuzzUnreadable("source-unreadable", value);
+      }
+      options.sourcePath = value;
+    } else if (flag === "--stdin-seed") {
+      if (readBytes(value) === null) {
+        return fuzzUnreadable("stdin-unreadable", value);
+      }
+      seedPath = value;
+    } else if (flag === "--argv") {
+      options.argv.push(value);
+    } else if (flag === "--fixture-dir") {
+      options.fixtureDir = value;
+    } else if (flag === "--allow-syscalls") {
+      options.allowSyscalls = value;
+    } else if (flag === "--iterations") {
+      const count: number | null = readCount(value);
+      if (count === null || count < 1) {
+        return fuzzUsage("--iterations must be a positive integer");
+      }
+      options.iterations = count;
+    } else if (flag === "--seed") {
+      const count: number | null = readCount(value);
+      if (count === null) {
+        return fuzzUsage("--seed must be a non-negative integer");
+      }
+      options.seed = count;
+    } else if (flag === "--show") {
+      const count: number | null = readCount(value);
+      if (count === null) {
+        return fuzzUsage("--show must be a non-negative integer");
+      }
+      options.show = count;
+    } else if (flag === "--max-input") {
+      const count: number | null = readCount(value);
+      if (count === null) {
+        return fuzzUsage("--max-input must be a non-negative integer");
+      }
+      options.maxInput = count;
+    } else if (flag === "--max-code") {
+      const count: number | null = readCount(value);
+      if (count === null) {
+        return fuzzUsage("--max-code must be a non-negative integer");
+      }
+      options.maxCode = count;
+    } else if (flag === "--stack-bytes") {
+      const count: number | null = readCount(value);
+      if (count === null) {
+        return fuzzUsage("--stack-bytes must be a non-negative integer");
+      }
+      options.stackBytes = count;
+    } else if (flag === "--timeout-ms") {
+      options.limits.timeoutMs = Number(value);
+    } else if (flag === "--cpu-ms") {
+      options.limits.cpuMs = Number(value);
+    } else if (flag === "--rss-bytes") {
+      options.limits.rssBytes = Number(value);
+    } else if (flag === "--stdout-cap") {
+      options.limits.stdoutCap = Number(value);
+    } else {
+      return fuzzUsage(flag);
+    }
+    i++;
+  }
+
+  if (elf === null) {
+    return fuzzUsage("--elf FILE is required");
+  }
+  options.elf = elf;
+  options.limits = clampLimits(options.limits);
+  /* The generator must not build an input the helper would refuse. */
+  if (options.maxInput > ELF_CEILING_MAX_INPUT) {
+    options.maxInput = ELF_CEILING_MAX_INPUT;
+  }
+
+  if (seedPath !== null) {
+    const seedBytes: Uint8Array | null = readBytes(seedPath);
+    if (seedBytes === null) {
+      return fuzzUnreadable("stdin-unreadable", seedPath);
+    }
+    if (seedBytes.length > options.maxInput) {
+      return fuzzUsage(
+        seedPath + " is " + String(seedBytes.length) + " bytes, above --max-input " + String(options.maxInput),
+      );
+    }
+    const seed: number[] = [];
+    for (const byte of seedBytes) seed.push(byte);
+    options.seeds = [seed];
+  }
+
+  if (options.sourcePath !== null) {
+    const text: string | null = readText(options.sourcePath);
+    const parsed = text === null ? null : parseHexWithGaps(text, options.sourcePath);
+    if (parsed === null || parsed.ok === false) {
+      const code: string = parsed === null ? "source-unreadable" : parsed.error.code;
+      const message: string = parsed === null ? options.sourcePath : parsed.error.message;
+      const line: number = parsed === null ? 0 : parsed.error.line;
+      return fuzzRefusal(code, message, line);
+    }
+    /* A source may stop before the end of the image, as a hand-authored one does when a
+       data pack is appended to the program after it. It may not run past the image: a line
+       there would name bytes the image does not have. */
+    if (parsed.map.bytes.length > options.elf.length) {
+      return fuzzRefusal(
+        "source-length-mismatch",
+        "the source holds " + String(parsed.map.bytes.length) + " bytes, and the image holds " + String(options.elf.length),
+        0,
+      );
+    }
+    /* A crash names a line only when the line and the image hold the same byte, so the
+       bytes the source describes are compared with the image's own. The first difference
+       is refused with the line that carries it. */
+    const first: number = firstByteDifference(parsed.map.bytes, options.elf);
+    if (first >= 0) {
+      const line = lineAtOffset(parsed.map, first);
+      return fuzzRefusal(
+        "source-image-mismatch",
+        "offset " + String(first) + ": the source holds " + toHex([parsed.map.bytes[first] as number]) +
+          ", the image holds " + toHex([options.elf[first] as number]),
+        line === null ? 0 : line.line,
+      );
+    }
+    options.sourceMap = parsed.map;
+  }
+
+  return { options, error: "", detail: "", status: EXIT_OK, line: 0 };
+}
+
+
+/**
+ * The first offset where the source's bytes and the image's differ, or -1 when the source
+ * agrees with the whole stretch of the image it describes. Only the bytes the source
+ * describes are compared, because a source may stop before the end of the image.
+ */
+function firstByteDifference(source: readonly number[], image: Uint8Array): number {
+  const limit: number = source.length < image.length ? source.length : image.length;
+  for (let i = 0; i < limit; i++) {
+    if ((source[i] as number) !== (image[i] as number)) return i;
+  }
+  return -1;
+}
