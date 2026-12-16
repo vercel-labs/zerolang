@@ -20,11 +20,13 @@ the host commands run code through that helper.
 | Command | Aliases | Page | Summary |
 | --- | --- | --- | --- |
 | `zero --version [--json]` | `-v`, `version` | this page | Prints the version, target, leaf ABI, and contract version |
-| `zero --help [--json]` | `-h`, `help` | this page | Prints the usage text, or the 20-command list as JSON |
+| `zero --help [--json]` | `-h`, `help` | this page | Prints the usage text, or the 22-command list as JSON |
 | `zero verify-leaf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies one leaf from `--hex` or `--file`, with an optional call table |
 | `zero verify-elf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a whole static ELF64 image against its project's ranges |
 | `zero catalog validate` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Validates a catalog bundle (`--dir`) or one `contract.json` (`--contract`) |
 | `zero lint-offsets` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks rulers and branch comments against the bytes, read-only |
+| `zero fmt` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Rewrites a hex source in canonical form, or checks that it already is |
+| `zero lint` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks rulers, branch comments, instruction comments, and encodings, read-only |
 | `zero lsp` | | this page | Serves diagnostics, hover, definitions, and references for a hex document over stdio |
 | `zero run-leaf` | | [Host execution](/docs/cli/host-execution) | Verifies one leaf and runs it in the isolated guest |
 | `zero trace-leaf` | | [Host execution](/docs/cli/host-execution) | Runs one leaf and records the registers before every instruction |
@@ -53,7 +55,7 @@ the host commands run code through that helper.
 
 A non-zero status still prints its JSON report. Which stream it goes to and which fields it carries
 depend on the command, and the [failure and refusal page](/docs/reference/failure-codes) has a table
-for every case. In short: the project commands and `lint-offsets` print a refusal as
+for every case. In short: the project commands, `lint-offsets`, `fmt`, and `lint` print a refusal as
 `{"ok":false,"code":<code>,"message":<text>}` on `stdout`, `verify-leaf` keeps its full report there,
 `run-leaf` and `trace-leaf` print a refused leaf as
 `{"ok":false,"error":"unverified","code":<code>,"message":<text>}`, and a host command that cannot
@@ -81,7 +83,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.11.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","lsp","catalog","create","observe","edit","test","revisions","receipt","rollback","offset"]}
+{"name":"zero","version":"0.11.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","create","observe","edit","test","revisions","receipt","rollback","offset"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.11.0 (linux-x86_64)`, and
@@ -89,7 +91,7 @@ Without `--json`, `zero --version` prints one line, `zero 0.11.0 (linux-x86_64)`
 
 ## Flag index
 
-Every command accepts `--json`, whether or not it changes anything. These are the 51 long option
+Every command accepts `--json`, whether or not it changes anything. These are the 52 long option
 strings the binary parses. `--version` and `--help` are commands in the first position, not flags
 that a command takes after its name.
 
@@ -99,10 +101,11 @@ that a command takes after its name.
 | `--allow-syscalls` | `run-elf`, `fuzz` |
 | `--argv` | `run-elf`, `fuzz` |
 | `--at` | `offset propose` |
-| `--base` | `lint-offsets` |
+| `--base` | `lint-offsets`, `lint` |
 | `--break-offset` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--caller-va` | `verify-leaf` |
 | `--calls` | `verify-leaf` |
+| `--check` | `fmt` |
 | `--code` | `run-leaf`, `trace-leaf` |
 | `--code-hex` | `run-leaf`, `trace-leaf` |
 | `--contract` | `catalog validate` |
@@ -110,7 +113,7 @@ that a command takes after its name.
 | `--dir` | `catalog validate` |
 | `--elf` | `run-elf`, `fuzz` |
 | `--expected` | `edit`, `offset propose` |
-| `--file` | `verify-leaf`, `profile`, `lint-offsets`, `offset propose` |
+| `--file` | `verify-leaf`, `profile`, `lint-offsets`, `fmt`, `lint`, `offset propose` |
 | `--fixture-dir` | `run-elf`, `fuzz` |
 | `--help` | `first argument only` |
 | `--hex` | `verify-leaf` |
@@ -154,7 +157,7 @@ after an equals sign, as in `--offset=13`. A host command takes its value as the
 ## Pages in this section
 
 - [Verifier and catalog commands](/docs/cli/verifier-and-catalog): `verify-leaf`, `verify-elf`,
-  `catalog validate`, `lint-offsets`, `offset propose`.
+  `catalog validate`, `lint-offsets`, `fmt`, `lint`, `offset propose`.
 - [Host execution commands](/docs/cli/host-execution): `run-leaf`, `trace-leaf`, `run-elf`, `profile`.
 - [Fuzzing](/docs/cli/fuzzing): `fuzz`.
 - [Project commands](/docs/cli/project-commands): `create`, `observe`, `edit`, `test`, `revisions`,
