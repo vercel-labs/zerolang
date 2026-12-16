@@ -237,6 +237,28 @@ for _ in range(300):
     exp = b32 ** e32
     assert abs(o0[0] - exp) / max(1e-30, abs(exp)) < 1e-5
 
+# 12. the documented domains hold at their edges, and end where the intent
+# file says they end. A subnormal base is not claimed by pow_f32.
+p, addr = load_bin("math/pow_f32@0.0.0")
+pr, ar = load_rodata("math/pow_f32@0.0.0")
+for base, exp in [(2e-38, 1.0), (1e-10, 0.5), (1e-4, -2.0), (2.0, 10.0), (50.0, 3.0), (1e10, 0.5), (1e38, 1.0), (1e38, 0.5)]:
+    _, o0, _ = call_v(addr, ar, (struct.unpack("<f", struct.pack("<f", base))[0], 0, 0, 0), (exp, 0, 0, 0))
+    want = base ** exp
+    assert abs(o0[0] - want) / abs(want) < 1e-5, (base, exp, o0[0], want)
+_, o0, _ = call_v(addr, ar, (1e-40, 0, 0, 0), (0.5, 0, 0, 0))
+assert abs(o0[0] - 1e-20) > 1e-5 * 1e-20, ("a base below the domain reads as zero", o0[0])
+_, o0, _ = call_v(addr, ar, (3e38, 0, 0, 0), (1.0, 0, 0, 0))
+assert abs(o0[0] - 3e38) > 1e-2 * 3e38, ("a base above the domain saturates", o0[0])
+
+p, addr = load_bin("math/sincos_f32@0.0.0")
+pr, ar = load_rodata("math/sincos_f32@0.0.0")
+for rad in (2e5, -2e5):
+    _, o0, o1 = call_v(addr, ar, (rad, 0, 0, 0))
+    assert abs(o0[0] - math.sin(rad)) < 2e-6, ("sin at the limit", rad, o0[0])
+    assert abs(o1[0] - math.cos(rad)) < 2e-6, ("cos at the limit", rad, o1[0])
+_, o0, o1 = call_v(addr, ar, (3e5, 0, 0, 0))
+assert abs(o0[0] - math.sin(3e5)) > 1e-3 or abs(o1[0] - math.cos(3e5)) > 1e-3, ("past the limit", o0[0], o1[0])
+
 print("ALL_MATH_OK")
 `;
 
