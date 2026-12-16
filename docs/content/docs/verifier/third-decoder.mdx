@@ -1,0 +1,89 @@
+---
+title: Zydis cross-check & fuzzing
+description: External third-decoder differential testing against Zydis across the repository corpus and 10,000,000 fuzzed encodings
+summary: How CI cross-checks zerolang's decoder against Zydis using native/xoracle/xoracle.c and scripts/third-decoder/.
+related:
+  - /docs/verifier
+  - /docs/verifier/isa-and-decoders
+  - /docs/install
+---
+
+In addition to the two in-process decoders compiled into `zero`, the repository runs a development
+and CI differential harness against an outside reference decoder, Zydis. Nothing under `src/` imports
+this harness, so `dist/zero` carries zero external decoder dependencies.
+
+## 1. What is compared
+
+For every byte string that `decode-x64.ts` reads, `scripts/third-decoder/compare.ts` compares the
+decoded output against `native/xoracle/xoracle.c`:
+
+- Total instruction count, plus each instruction's start offset and byte length.
+- Canonical opcode class through the same mnemonic table used by `src/verify/cross-check.ts`.
+- Every explicit operand: register identity and width (distinguishing `al` and `ah`), memory base,
+  index, scale, displacement, and width, stated immediate values, and direct branch target offsets.
+
+A byte string the decoder reads is compared whether or not the frozen leaf profile accepts it. The
+decoder reads `syscall`, the one-operand multiply and divide forms, `xchg`, `cdq`, `cqo`, `cwd`, and
+every `push` and `pop`, and the profile refuses them, so the harness covers those encodings too.
+
+Bytes the decoder refuses are not compared, because there is no decode to check. Zydis does not
+overturn a refusal: a refusal is the decoder's own decision.
+
+### 1.1 Three explicit exclusions
+
+Three differences are intentionally skipped because `decode-x64.ts` does not claim the omitted fact:
+
+1. The displacement and scale of a `lea` operand (the decoder records the address registers rather
+   than a memory dereference).
+2. A 64-bit `mov` immediate that does not fit exactly in an IEEE-754 double (`decode-x64.ts` leaves
+   the value unknown instead of rounding it).
+3. Operands Zydis models as implicit and omits: accumulator-form registers (`add al, 1`), shift
+   counts (`shl bh, 1`, `shl al, cl`), the accumulator of an `xchg` through opcode `90`, and the
+   ModRM register of a multi-byte `nop`.
+
+## 2. Installing Zydis and running the harness
+
+`native/xoracle/xoracle.c` compiles on first use into `.third-decoder/` (ignored by git). Set
+`ZEROLANG_THIRD_DECODER` to skip compiling if you have a prebuilt `xoracle` binary.
+
+```sh
+# Debian and Ubuntu
+sudo apt-get install libzydis-dev
+
+# macOS
+brew install zydis
+```
+
+```sh
+pnpm run test:crosscheck       # unit tests plus a 5,000-case differential run
+pnpm run crosscheck:corpus     # every hex string in the docs and tests, and every catalog bundle
+pnpm run crosscheck:fuzz       # 200,000 generated encodings
+pnpm run crosscheck:fuzz:long  # 10,000,000 mixed encodings with JSON report
+```
+
+Direct fuzz invocation supports reproducible seeds and three generation modes (`mixed` at 9
+structured cases per random case, `structured`, and `random`):
+
+```sh
+node scripts/third-decoder/fuzz.ts --count 1000000 --seed 7 --mode structured --report findings.json
+```
+
+Exit status is `0` when all compared instructions agree, `1` when any disagreement is found, and `2`
+when `xoracle` could not run.
+
+## 3. Reading disagreements and why Zydis was selected
+
+Each finding reports the differing field (`instruction-count`, `offset`, `length`, `opcode`,
+`operand-count`, `operand`, `target`, or `outside-rejects`) alongside both decoders' readings. Every
+disagreement must be classified as either a decoder bug (fix `decode-x64.ts` and add a regression
+fixture), an outside decoder bug (record without altering `decode-x64.ts`), or an intended profile
+policy difference.
+
+Measured selection criteria from `scripts/third-decoder/README.md`:
+
+| Criterion | Measured evidence |
+| --- | --- |
+| Accuracy | On 200,000 generated encodings, Zydis, Intel XED, and Capstone accepted the same byte strings and decoded identical lengths. On rare hand-authored `ud0`/`ud1` with ModRM, Zydis and XED agreed on 3 bytes while Capstone read 2 bytes. |
+| License | MIT (compatible with this repository's Apache-2.0 license). |
+| Packaging | Single package on Ubuntu (`libzydis-dev`, 4.0.0 and 4.1.1) and macOS (`brew install zydis`). |
+| Throughput | Over 300,000 generated encodings per second end to end (10,000,000 cases in 32 seconds). |

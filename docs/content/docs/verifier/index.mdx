@@ -1,0 +1,113 @@
+---
+title: Static verifier
+description: Architecture of zerolang's fail-closed three-stage static verifier, active leaf profile, and static versus runtime proof boundary
+summary: Every candidate byte sequence passes decoding and a leaf profile verdict, structural CFG and bounds proofs, and an independent in-process second decoder.
+related:
+  - /docs/verifier/isa-and-decoders
+  - /docs/verifier/proof-core
+  - /docs/verifier/calls-and-contracts
+  - /docs/verifier/third-decoder
+---
+
+`verifyLeaf` (`src/verify/index.ts`) decides whether a byte sequence satisfies `zerolang-leaf-v1`.
+The verifier is fail-closed. Any encoding, control-flow edge, loop, stack state, or memory access it
+cannot prove safe is a rejection with exit status `1`, an exact `code`, `offset`, `bytesHex`, and
+`violatedInvariant`.
+
+## 1. Three-stage verification pipeline
+
+Every candidate runs through three mandatory stages in fixed order. Failure at any stage stops
+verification immediately and refuses the candidate.
+
+Decoding and the profile verdict are separate decisions. `decodeLeaf` reads every form the decoder
+knows and reports the facts it read. `leafProfileVerdict` then decides whether the frozen
+`zerolang-leaf-v1` profile accepts each instruction. The decoder reads `syscall`, the one-operand
+multiply and divide forms, `xchg`, `cdq`, `cqo`, `cwd`, and every `push` and `pop`, and the profile
+refuses them. A later profile replaces the verdict function instead of loosening this one.
+
+<Figure
+  id="fig-verifier-pipeline"
+  caption="Figure 1: Three-stage fail-closed verification pipeline in src/verify/index.ts. No external process starts during verification."
+>
+  <svg
+    viewBox="0 0 860 190"
+    width="860"
+    height="190"
+    xmlns="http://www.w3.org/2000/svg"
+    role="img"
+    aria-label="Three-stage static verification pipeline: decode and profile verdict, verifyStructure, and crossCheck with builtin-x64"
+  >
+    <defs>
+      <marker id="v-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ds-gray-900)" />
+      </marker>
+    </defs>
+
+    <rect x="10" y="18" width="242" height="154" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-blue-900)" strokeWidth="1.4" />
+    <text x="24" y="42" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-blue-900)">Stage 1 · decode + profile</text>
+    <text x="24" y="66" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-1000)">x86-64 decoder reads the bytes</text>
+    <text x="24" y="86" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-900)">20 allowed op classes</text>
+    <text x="24" y="106" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-900)">13 named refused opcodes</text>
+    <text x="24" y="126" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-900)">leafProfileVerdict decides</text>
+    <text x="24" y="156" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">decode-x64.ts + isa-profile.ts</text>
+
+    <line x1="252" y1="95" x2="294" y2="95" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#v-arr)" />
+
+    <rect x="296" y="18" width="268" height="154" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-blue-900)" strokeWidth="1.4" />
+    <text x="310" y="42" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-blue-900)">Stage 2 · verifyStructure</text>
+    <text x="310" y="66" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-1000)">Reducible CFG + dominators</text>
+    <text x="310" y="86" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-900)">Forward abstract interpretation</text>
+    <text x="310" y="106" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-900)">5-condition loop certification</text>
+    <text x="310" y="126" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-900)">Buffer, stack &amp; call contract checks</text>
+    <text x="310" y="156" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">cfg, domain, transfer, loops, bounds</text>
+
+    <line x1="564" y1="95" x2="606" y2="95" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#v-arr)" />
+
+    <rect x="608" y="18" width="242" height="154" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-green-900)" strokeWidth="1.4" />
+    <text x="622" y="42" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-green-900)">Stage 3 · crossCheck</text>
+    <text x="622" y="66" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-1000)">Independent 2nd decoder</text>
+    <text x="622" y="86" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-900)">Checks boundary, length, opClass</text>
+    <text x="622" y="106" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-900)">Checks register identities</text>
+    <text x="622" y="126" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-900)">Fails on any disagreement</text>
+    <text x="622" y="156" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-green-900)">oracle-x64.ts (builtin-x64)</text>
+  </svg>
+</Figure>
+
+## 2. Active leaf profile (`zerolang-leaf-v1`)
+
+`LEAF_PROFILE` in `src/verify/isa-profile.ts` fixes the numeric and ABI bounds enforced on every
+standalone `verify-leaf` call and every project range check.
+
+| Parameter | Value | Enforcement |
+| --- | --- | --- |
+| `id` / `abi` | `zerolang-leaf-v1` | Recorded in every verifier report and authenticated receipt |
+| `target` | `linux-x86_64` | Single target profile |
+| `maxLeafBytes` | <Num>128</Num> | Refused with `capacity-overflow` above 128 bytes |
+| `maxInputBytes` | <Num>4096</Num> | Entry `rsi` starts at `[0, 4096]`, and no buffer offset plus width may exceed it |
+| `maxStackBytes` | <Num>64</Num> | Callee-saved push/pop and call stack budget |
+| `allowedSideEffects` | `["pure"]` | Direct calls to non-pure routines fail with `capability-denied` |
+| `trapByte` | `0xCC` | Required in every unused `[used_length, capacity)` project range byte |
+| Input registers | `rdi` (ptr), `rsi` (len) | Read-only buffer `buf[0 .. rsi - 1]` |
+| Return register | `rax` | 64-bit signed integer returned to caller |
+| Callee-saved registers | `rbx`, `rbp`, `r12`–`r15` | Must hold their entry values on every `ret` |
+
+## 3. Static versus runtime proof boundary
+
+Verification and isolated guest execution enforce complementary guarantees.
+
+| Property | Proved statically (`verifyLeaf`) | Enforced at runtime (`guest-exec`) |
+| --- | --- | --- |
+| Instruction decoding | Dual in-process decoders plus Zydis CI fuzzing | `PROT_READ \| PROT_EXEC` mapping (`W^X`) |
+| Control flow | Reducible CFG, valid instruction boundaries, no unreachable bytes, no fall-through into `0xCC`, acyclic direct calls | `0xCC` traps caught by `ptrace` supervisor |
+| Termination | Five-condition bounded loop certification on every natural loop | External wall-clock watchdog, CPU `rlimit`, and `--max-steps` cap |
+| Memory and stack | Read-only bounds inside `buf[0 .. len - 1]`, bounded red-zone stack, balanced `rsp` and callee-saved registers | `PROT_NONE` guard pages after input and below stack, `RLIMIT_AS` memory cap |
+| Syscalls and host access | Raw `syscall` and `int` refused in leaf profile | Linux namespaces, Landlock filesystem rules, and `seccomp-bpf` allowlist |
+| Functional correctness | Not proved statically | Checked against `tests/public.json`, hidden differential oracles, and `--predict` traces |
+
+## 4. Current limits
+
+- `verifyLeaf` checks single `zerolang-leaf-v1` ranges up to 128 bytes with one read-only input
+  buffer (`buf`). Multi-region writable buffers, explicit `sub rsp, imm` stack frames, SIMD
+  encodings, and whole-program ELF64 static verification are not implemented yet.
+- Project commands (`create`, `edit`, `test`) verify every range and its `0xCC` slack, but do not
+  yet pass a `--calls` table to `verifyLeaf`.
