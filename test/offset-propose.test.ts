@@ -1,0 +1,385 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { proposeOffsets, type OffsetProposal, type OffsetProposalFailure } from "../src/offset/propose.ts";
+import { runCli } from "./harness.ts";
+
+/** The bytes of a hex string, where an empty string is zero bytes. */
+function hex(text: string): number[] {
+  if (text.trim() === "") {
+    return [];
+  }
+  const parsed = parseHexInput(text);
+  assert.equal(parsed.ok, true, parsed.ok === false ? parsed.error.message : "");
+  return (parsed as { ok: true; bytes: number[] }).bytes;
+}
+
+function proposalOf(
+  bytes: string,
+  at: number,
+  expected: string,
+  replacement: string,
+  outsideShifts: boolean = true,
+): OffsetProposal {
+  const result = proposeOffsets({
+    bytes: hex(bytes),
+    at,
+    expected: hex(expected),
+    replacement: hex(replacement),
+    outside_shifts: outsideShifts,
+  });
+  assert.equal(result.ok, true, result.ok === false ? result.code + ": " + result.message : "");
+  return (result as { ok: true; proposal: OffsetProposal }).proposal;
+}
+
+function refusalOf(
+  bytes: string,
+  at: number,
+  expected: string,
+  replacement: string,
+): OffsetProposalFailure {
+  const result = proposeOffsets({
+    bytes: hex(bytes),
+    at,
+    expected: hex(expected),
+    replacement: hex(replacement),
+    outside_shifts: true,
+  });
+  assert.equal(result.ok, false, "the proposal should have been refused");
+  return result as OffsetProposalFailure;
+}
+
+/**
+ * `test rsi, rsi` / `jz +5` / `mov eax, 1` / `ret`. The jump reaches the `ret`, so
+ * replacing the `mov` with two bytes moves the `ret` and breaks the jump.
+ */
+const SMALL = "48 85 f6 74 05 b8 01 00 00 00 c3";
+
+function fresh(): string {
+  return mkdtempSync(join(tmpdir(), "zerolang-offset-"));
+}
+
+function json(result: { stdout: string }): Record<string, unknown> {
+  return JSON.parse(result.stdout) as Record<string, unknown>;
+}
+
+test("a jcc rel8 gets the displacement that reaches its target after a shrink", () => {
+  const proposal = proposalOf(SMALL, 5, "b8 01 00 00 00", "31 c0");
+
+  assert.equal(proposal.delta, -3);
+  assert.equal(proposal.proposed_hex, "48 85 f6 74 02 31 c0 c3");
+  assert.deepEqual(proposal.relocated, [{
+    insn_offset: 3,
+    insn_offset_after: 3,
+    kind: "jcc",
+    offset: 4,
+    length: 1,
+    old_disp: 5,
+    new_disp: 2,
+    target: 10,
+    old_hex: "05",
+    new_hex: "02",
+  }]);
+});
+
+test("a jmp rel32 keeps its target when a later instruction shrinks", () => {
+  const bytes = "31 c0 e9 03 00 00 00 90 90 90 c3";
+  const proposal = proposalOf(bytes, 7, "90 90 90", "90");
+
+  assert.equal(proposal.delta, -2);
+  const [field] = proposal.relocated;
+  assert.equal(field?.kind, "jmp");
+  assert.equal(field?.old_disp, 3);
+  assert.equal(field?.new_disp, 1);
+  assert.equal(field?.new_hex, "01 00 00 00");
+  assert.equal(proposal.proposed_hex, "31 c0 e9 01 00 00 00 90 c3");
+});
+
+test("a jcc rel32 keeps its target when bytes after the jump shrink", () => {
+  const bytes = "31 c0 0f 84 08 00 00 00 90 90 90 90 90 90 90 90 c3";
+  const proposal = proposalOf(bytes, 8, "90 90 90 90 90 90 90 90", "90 90");
+
+  assert.equal(proposal.delta, -6);
+  const [field] = proposal.relocated;
+  assert.equal(field?.kind, "jcc");
+  assert.equal(field?.old_disp, 8);
+  assert.equal(field?.new_disp, 2);
+  assert.equal(field?.offset, 4);
+  assert.equal(field?.new_hex, "02 00 00 00");
+});
+
+test("a call rel32 keeps its internal target when the call itself does not move", () => {
+  const bytes = "e8 06 00 00 00 b8 01 00 00 00 c3 c3";
+  const proposal = proposalOf(bytes, 5, "b8 01 00 00 00", "31 c0");
+
+  assert.equal(proposal.delta, -3);
+  const [field] = proposal.relocated;
+  assert.equal(field?.kind, "call");
+  assert.equal(field?.target, 11);
+  assert.equal(field?.new_disp, 3);
+  assert.equal(proposal.proposed_hex, "e8 03 00 00 00 31 c0 c3 c3");
+});
+
+test("a call to a fixed external entry keeps its displacement", () => {
+  // The call reaches 17 bytes before its own end, which is outside the window, so the
+  // target does not move and the call, which is before the span, needs no new bytes.
+  const bytes = "e8 ef ff ff ff b8 01 00 00 00 c3";
+  const proposal = proposalOf(bytes, 5, "b8 01 00 00 00", "31 c0");
+
+  assert.deepEqual(proposal.relocated, []);
+  assert.equal(proposal.proposed_hex, "e8 ef ff ff ff 31 c0 c3");
+});
+
+test("an offset past a project range does not move with the edit", () => {
+  // A range keeps its file offset, so a call that leaves the window stays where it is.
+  // In a hex file the bytes past the window are part of the same run and do move.
+  const bytes = "e8 fb 00 00 00 b8 01 00 00 00 c3";
+  const inRange = proposalOf(bytes, 5, "b8 01 00 00 00", "31 c0", false);
+  const inFile = proposalOf(bytes, 5, "b8 01 00 00 00", "31 c0", true);
+
+  assert.deepEqual(inRange.relocated, []);
+  assert.equal(inFile.relocated.length, 1);
+  assert.equal(inFile.relocated[0]?.old_disp, 251);
+  assert.equal(inFile.relocated[0]?.new_disp, 248);
+});
+
+test("a RIP-relative disp32 keeps its data address", () => {
+  const bytes = "48 8b 05 06 00 00 00 b8 01 00 00 00 c3 2a 00 00 00 00 00 00 00";
+  const proposal = proposalOf(bytes, 7, "b8 01 00 00 00", "31 c0");
+
+  assert.equal(proposal.delta, -3);
+  const [field] = proposal.relocated;
+  assert.equal(field?.kind, "rip-relative");
+  assert.equal(field?.offset, 3);
+  assert.equal(field?.target, 13);
+  assert.equal(field?.old_hex, "06 00 00 00");
+  assert.equal(field?.new_hex, "03 00 00 00");
+});
+
+test("a RIP-relative disp32 with a trailing immediate keeps its data address", () => {
+  // `mov dword [rip+6], 0x2a` is a ModRM instruction with an immediate after the
+  // displacement, so the field is found from the ModRM byte, not from the instruction end.
+  const bytes = "c7 05 06 00 00 00 2a 00 00 00 b8 01 00 00 00 c3 2a 00 00 00";
+  const proposal = proposalOf(bytes, 10, "b8 01 00 00 00", "31 c0");
+
+  assert.equal(proposal.delta, -3);
+  const [field] = proposal.relocated;
+  assert.equal(field?.kind, "rip-relative");
+  assert.equal(field?.offset, 2);
+  assert.equal(field?.target, 16);
+  assert.equal(field?.new_disp, 3);
+  assert.equal(field?.new_hex, "03 00 00 00");
+});
+
+test("a target inside the replaced span is refused", () => {
+  const result = refusalOf("eb 02 90 b8 01 00 00 00 c3", 3, "b8 01 00 00 00", "31 c0");
+
+  assert.equal(result.code, "target-inside-replaced-span");
+  assert.equal(result.offset, 0);
+});
+
+test("a rel8 that would need 128 is refused instead of widened", () => {
+  // The jump reaches offset 105 from offset 5. Growing the first instruction after the
+  // jump by 28 bytes moves the target 28 bytes further and needs a 128-byte displacement.
+  const filler = "31 c0 ".repeat(50);
+  const bytes = "48 85 f6 74 64 " + filler + "c3";
+  const tooFar = refusalOf(bytes, 5, "31 c0", "31 c0 ".repeat(15));
+  const justFits = proposalOf(bytes, 5, "31 c0", "31 c0 ".repeat(14) + "90");
+
+  assert.equal(tooFar.code, "rel8-overflow");
+  assert.equal(tooFar.offset, 3);
+  assert.equal(justFits.relocated[0]?.new_disp, 127);
+});
+
+test("an unaligned offset is refused", () => {
+  const result = refusalOf(SMALL, 4, "05 b8 01 00", "31 c0");
+
+  assert.equal(result.code, "unaligned-offset");
+  assert.equal(result.offset, 4);
+});
+
+test("expected bytes that end inside an instruction are refused", () => {
+  const result = refusalOf(SMALL, 5, "b8 01 00", "31 c0");
+
+  assert.equal(result.code, "span-splits-instruction");
+  assert.equal(result.offset, 5);
+});
+
+test("expected bytes that do not match the window are refused", () => {
+  const result = refusalOf(SMALL, 5, "b8 02 00 00 00", "31 c0");
+
+  assert.equal(result.code, "expected-mismatch");
+  assert.equal(result.offset, 6);
+});
+
+test("a byte the first decoder refuses is refused", () => {
+  const result = refusalOf("31 c0 06 c3", 0, "31 c0", "90");
+
+  assert.equal(result.code, "opcode-not-allowed");
+  assert.equal(result.offset, 2);
+});
+
+test("an empty replacement removes bytes and names the displacement that keeps the target", () => {
+  const proposal = proposalOf(SMALL, 5, "b8 01 00 00 00", "");
+
+  assert.equal(proposal.delta, -5);
+  assert.equal(proposal.proposed_hex, "48 85 f6 74 00 c3");
+  assert.equal(proposal.relocated[0]?.new_disp, 0);
+});
+
+test("an empty expected span inserts bytes", () => {
+  const proposal = proposalOf(SMALL, 10, "", "31 c0");
+
+  assert.equal(proposal.delta, 2);
+  assert.equal(proposal.proposed_hex, "48 85 f6 74 07 b8 01 00 00 00 31 c0 c3");
+  assert.equal(proposal.relocated[0]?.new_disp, 7);
+});
+
+test("removing the instruction a branch reaches is refused", () => {
+  const result = refusalOf(SMALL, 10, "c3", "");
+
+  assert.equal(result.code, "target-inside-replaced-span");
+});
+
+test("the diff shows the rows the edit drops and the rows it adds", () => {
+  const proposal = proposalOf(SMALL, 5, "b8 01 00 00 00", "31 c0");
+  const lines = proposal.diff.split("\n");
+
+  assert.match(lines[0] as string, /^@@ -\d+,\d+ \+\d+,\d+ @@$/);
+  assert.equal(lines.some((line) => line.startsWith("-")), true);
+  assert.equal(lines.some((line) => line.startsWith("+")), true);
+});
+
+test("a replacement of the same length keeps every displacement", () => {
+  const proposal = proposalOf(SMALL, 5, "b8 01 00 00 00", "b8 02 00 00 00");
+
+  assert.equal(proposal.delta, 0);
+  assert.deepEqual(proposal.relocated, []);
+  assert.equal(proposal.proposed_hex, "48 85 f6 74 05 b8 02 00 00 00 c3");
+});
+
+test("offset propose on a project reports edits and leaves the app untouched", () => {
+  const dir = fresh();
+  const created = runCli(["create", dir, "--range", "leaf:0:128", "--leaf", SMALL]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const before = readFileSync(join(dir, "app"));
+  const revisionsBefore = readdirSync(join(dir, "revisions")).length;
+
+  const result = runCli([
+    "offset", "propose",
+    "--project", dir,
+    "--range", "leaf",
+    "--at", "5",
+    "--expected", "b8 01 00 00 00",
+    "--new", "31 c0",
+    "--json",
+  ]);
+
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const report = json(result);
+  assert.equal(report.ok, true);
+  assert.equal(report.reads_only, true);
+  assert.equal(report.source, "project");
+  assert.equal(report.range, "leaf");
+  assert.equal(report.delta, -3);
+  assert.equal(report.proposed_hex, "48 85 f6 74 02 31 c0 c3");
+  const commands = report.suggested_commands as string[];
+  assert.equal(commands.length, 1);
+  assert.match(commands[0] as string, /^zero write --project /);
+  assert.deepEqual(readFileSync(join(dir, "app")), before);
+  assert.equal(readdirSync(join(dir, "revisions")).length, revisionsBefore);
+});
+
+test("offset propose on a project suggests one zero edit per equal-length change", () => {
+  const dir = fresh();
+  const created = runCli(["create", dir, "--range", "leaf:0:128", "--leaf", SMALL]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const result = runCli([
+    "offset", "propose",
+    "--project", dir,
+    "--range", "leaf",
+    "--at", "5",
+    "--expected", "b8 01 00 00 00",
+    "--new", "b8 02 00 00 00",
+    "--json",
+  ]);
+
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const report = json(result);
+  const commands = report.suggested_commands as string[];
+  assert.equal(commands.length, 1);
+  assert.match(commands[0] as string, /^zero edit --project /);
+  assert.match(commands[0] as string, /--offset 5 /);
+});
+
+test("offset propose reads a hex file and its code span", () => {
+  const dir = fresh();
+  const file = join(dir, "leaf.hex");
+  writeFileSync(file, [
+    "0000: 48 85 f6",
+    "0003: 74 05",
+    "0005: b8 01 00 00 00",
+    "000a: c3",
+    "",
+  ].join("\n"));
+
+  const result = runCli([
+    "offset", "propose",
+    "--file", file,
+    "--at", "5",
+    "--expected", "b8 01 00 00 00",
+    "--new", "31 c0",
+  ]);
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /offset propose: /);
+  assert.match(result.stdout, /74 02 31 c0/);
+});
+
+test("offset propose refuses an offset in a data span of a hex file", () => {
+  const dir = fresh();
+  const file = join(dir, "leaf.hex");
+  writeFileSync(file, [
+    "0000: 31 c0",
+    "0002: c3",
+    "; data:",
+    "0003: 2a 00 00 00",
+    "",
+  ].join("\n"));
+
+  const result = runCli([
+    "offset", "propose",
+    "--file", file,
+    "--at", "3",
+    "--expected", "2a 00 00 00",
+    "--new", "90 90 90 90",
+  ]);
+
+  assert.equal(result.status, 1);
+  assert.equal(json(result).code, "unaligned-offset");
+});
+
+test("a refused proposal exits 1 and a malformed call exits 2", () => {
+  const dir = fresh();
+  const file = join(dir, "leaf.hex");
+  writeFileSync(file, "0000: 48 85 f6 74 05 b8 01 00 00 00 c3\n");
+
+  const refused = runCli([
+    "offset", "propose",
+    "--file", file,
+    "--at", "4",
+    "--expected", "01 00 00 00",
+    "--new", "31 c0",
+  ]);
+  const usage = runCli(["offset", "propose", "--file", file, "--expected", "00", "--new", "00"]);
+
+  assert.equal(refused.status, 1);
+  assert.equal(json(refused).ok, false);
+  assert.equal(usage.status, 2);
+  assert.match(usage.stderr, /usage/);
+});

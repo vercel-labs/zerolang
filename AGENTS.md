@@ -16,6 +16,13 @@ as a read-only lens, hash them, compare them, and execute candidates in isolatio
 must never assemble, synthesize, rewrite, relocate, or "repair" an instruction
 sequence. If a change needs different bytes, the author supplies those bytes.
 
+`zero offset propose` is lab equipment under the same rule. A replacement of a different
+length moves every instruction after it, so the command computes the displacement bytes
+that keep each branch, call, and RIP-relative operand reaching its target, and prints
+them next to the `zero edit` or `zero write` call that applies them. It writes no byte,
+no revision, and no receipt, it never widens an encoding, and the bytes it prints are the
+author's to supply.
+
 ## Repository layout
 
 - `src/`: `zero`, one command for the project tool, the evaluator, the verifier, and the
