@@ -1,0 +1,7 @@
+0000: 89 f2                ; mov edx, esi
+0002: be 01 00 00 00       ; mov esi, 1
+0007: 45 31 d2             ; xor r10d, r10d
+000a: 45 31 c0             ; xor r8d, r8d
+000d: b8 ca 00 00 00       ; mov eax, 202
+0012: 0f 05                ; syscall
+0014: c3                   ; ret

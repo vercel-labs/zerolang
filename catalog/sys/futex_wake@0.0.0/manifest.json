@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sys/futex_wake",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:7eaae7559a10ebfae48430d6a0179ff1afc253ddf9453410c8488ab01222f68d",
+    "convention.md": "sha256:052ef367f5028b8ca119768d64199cecef6879a04c4869bc62d3c670ab7987a0",
+    "intent.md": "sha256:bfbc6f4316c6570fa9245a615f53cc7dad2729b498072807b7d66cde741d542f",
+    "proof-card.md": "sha256:45ab09d256b59b00f84fd4fc00c4a87451f907438edb373bc3b9b4bd71095616",
+    "tests/public.json": "sha256:9c594a8525a184011183ba001f2d4f98b1fe5be8b37207696e43bb4b0698ae57",
+    "x86_64.bin": "sha256:6d5a4779c129949636c536fda431d247021a2596dc29f67253603e16fe0a4d15",
+    "x86_64.hex": "sha256:8880fc14f4a8e286c2a064e7a9b2829b71bc2a2dbc1961abdeecd0417329e1b9"
+  },
+  "bundle_digest": "sha256:0c0892212be9e16c93514c50a6c7f78afe8ba52fb0e845e32575b1a2a79f31ec"
+}
