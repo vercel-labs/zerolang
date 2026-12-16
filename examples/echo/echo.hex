@@ -1,0 +1,277 @@
+; echo — write arguments separated by single spaces, then a newline
+; Static PIE ELF64 (Linux x86-64), W^X, non-executable stack
+; Header: 176 bytes (0x0000..0x00af) | Code: 649 bytes (0x00b0..0x0338) | Total: 825 bytes (0x0339)
+
+; === ELF64 Header (64 bytes) ===
+0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; e_ident: ELF64 LSB v1
+0010: 03 00 3e 00 01 00 00 00                          ; e_type=ET_DYN, e_machine=EM_X86_64, e_version=1
+0018: b0 00 00 00 00 00 00 00                          ; e_entry = 0x00b0
+0020: 40 00 00 00 00 00 00 00                          ; e_phoff = 64
+0028: 00 00 00 00 00 00 00 00                          ; e_shoff = 0
+0030: 00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00  ; e_flags=0, ehsize=64, phentsize=56, phnum=2
+
+; === Program Header 0: PT_LOAD (PF_R | PF_X, 56 bytes) ===
+0040: 01 00 00 00 05 00 00 00                          ; p_type=PT_LOAD, p_flags=PF_R|PF_X
+0048: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0050: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0058: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0060: 39 03 00 00 00 00 00 00                          ; p_filesz = 825 (0x0339)
+0068: 39 03 00 00 00 00 00 00                          ; p_memsz  = 825 (0x0339)
+0070: 00 10 00 00 00 00 00 00                          ; p_align  = 4096
+
+; === Program Header 1: PT_GNU_STACK (PF_R | PF_W, 56 bytes) ===
+0078: 51 e5 74 64 06 00 00 00                          ; p_type=PT_GNU_STACK, p_flags=PF_R|PF_W
+0080: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0088: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0090: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0098: 00 00 00 00 00 00 00 00                          ; p_filesz = 0
+00a0: 00 00 00 00 00 00 00 00                          ; p_memsz = 0
+00a8: 10 00 00 00 00 00 00 00                          ; p_align = 16
+
+; === Code (649 bytes, entry 0x00b0) ===
+00b0: 41 5d                            ; pop r13 ; argc
+00b2: 4c 8d 24 24                      ; lea r12, [rsp] ; rsp = &argv[0]
+00b6: 49 83 c4 08                      ; add r12, 8 ; r12 = &argv[1]
+00ba: 31 db                            ; xor ebx, ebx ; omit_newline = 0
+00bc: 45 31 ff                         ; xor r15d, r15d ; interpret_escapes = 0
+00bf: 41 be 01 00 00 00                ; mov r14d, 1 ; first operand not yet written
+00c5: 48 83 ec 20                      ; sub rsp, 0x20 ; scratch: [rsp] byte, [rsp+8] saved flags
+00c9: 49 ff cd                         ; dec r13 ; argc - 1
+; flag_loop:
+00cc: 4d 85 ed                         ; test r13, r13
+00cf: 74 62                            ; jz @print_loop -> print_loop (0133)
+00d1: 48 89 5c 24 08                   ; mov [rsp+8], rbx ; keep flags in case this arg is text
+00d6: 4c 89 7c 24 10                   ; mov [rsp+16], r15
+00db: 49 8b 34 24                      ; mov rsi, [r12] ; operand
+00df: 80 3e 2d                         ; cmp byte [rsi], 0x2d ; '-'
+00e2: 75 1d                            ; jne @flag_fail -> flag_fail (0101)
+00e4: 80 7e 01 00                      ; cmp byte [rsi+1], 0 ; lone "-" is text
+00e8: 74 17                            ; je @flag_fail -> flag_fail (0101)
+00ea: 48 8d 7e 01                      ; lea rdi, [rsi+1]
+; char_loop:
+00ee: 0f b6 07                         ; movzx eax, byte [rdi]
+00f1: 84 c0                            ; test al, al
+00f3: 74 32                            ; jz @flag_taken -> flag_taken (0127)
+00f5: 3c 6e                            ; cmp al, 0x6e ; 'n'
+00f7: 74 17                            ; je @set_n -> set_n (0110)
+00f9: 3c 65                            ; cmp al, 0x65 ; 'e'
+00fb: 74 1a                            ; je @set_e -> set_e (0117)
+00fd: 3c 45                            ; cmp al, 0x45 ; 'E'
+00ff: 74 1e                            ; je @set_E -> set_E (011f)
+; flag_fail:
+0101: 48 8b 5c 24 08                   ; mov rbx, [rsp+8] ; not a flag: undo the chars already read
+0106: 4c 8b 7c 24 10                   ; mov r15, [rsp+16]
+010b: e9 23 00 00 00                   ; jmp @print_loop ; operands start here -> print_loop (0133)
+; set_n:
+0110: bb 01 00 00 00                   ; mov ebx, 1
+0115: eb 0b                            ; jmp @next_char -> next_char (0122)
+; set_e:
+0117: 41 bf 01 00 00 00                ; mov r15d, 1
+011d: eb 03                            ; jmp @next_char -> next_char (0122)
+; set_E:
+011f: 45 31 ff                         ; xor r15d, r15d
+; next_char:
+0122: 48 ff c7                         ; inc rdi
+0125: eb c7                            ; jmp @char_loop -> char_loop (00ee)
+; flag_taken:
+0127: 49 83 c4 08                      ; add r12, 8
+012b: 49 ff cd                         ; dec r13
+012e: e9 99 ff ff ff                   ; jmp @flag_loop -> flag_loop (00cc)
+; print_loop:
+0133: 4d 85 ed                         ; test r13, r13
+0136: 0f 84 d6 01 00 00                ; jz @finish -> finish (0312)
+013c: 4d 85 f6                         ; test r14, r14 ; first operand?
+013f: 74 05                            ; jz @emit_space -> emit_space (0146)
+0141: 45 31 f6                         ; xor r14d, r14d
+0144: eb 19                            ; jmp @arg -> arg (015f)
+; emit_space:
+0146: c6 04 24 20                      ; mov byte [rsp], 0x20 ; ' '
+014a: b8 01 00 00 00                   ; mov eax, 1 ; SYS_write
+014f: bf 01 00 00 00                   ; mov edi, 1 ; stdout
+0154: 48 8d 34 24                      ; lea rsi, [rsp]
+0158: ba 01 00 00 00                   ; mov edx, 1
+015d: 0f 05                            ; syscall
+; arg:
+015f: 49 8b 34 24                      ; mov rsi, [r12] ; operand
+0163: 4d 85 ff                         ; test r15, r15
+0166: 0f 85 15 00 00 00                ; jnz @esc_path -> esc_path (0181)
+016c: 48 89 f2                         ; mov rdx, rsi ; length = strlen(operand)
+; strlen:
+016f: 80 3a 00                         ; cmp byte [rdx], 0
+0172: 74 05                            ; je @strlen_done -> strlen_done (0179)
+0174: 48 ff c2                         ; inc rdx
+0177: eb f6                            ; jmp @strlen -> strlen (016f)
+; strlen_done:
+0179: 48 29 f2                         ; sub rdx, rsi
+017c: e9 4e 01 00 00                   ; jmp @write_all -> write_all (02cf)
+; esc_path:
+0181: 49 89 f2                         ; mov r10, rsi ; start of operand
+0184: 48 89 f2                         ; mov rdx, rsi ; out pointer, decoding is in place
+; dec_loop:
+0187: 0f b6 06                         ; movzx eax, byte [rsi]
+018a: 84 c0                            ; test al, al
+018c: 0f 84 37 01 00 00                ; jz @dec_done -> dec_done (02c9)
+0192: 3c 5c                            ; cmp al, 0x5c ; '\\'
+0194: 0f 85 98 00 00 00                ; jne @dec_copy -> dec_copy (0232)
+019a: 48 ff c6                         ; inc rsi
+019d: 0f b6 06                         ; movzx eax, byte [rsi]
+01a0: 84 c0                            ; test al, al
+01a2: 74 4b                            ; jz @esc_tail -> esc_tail (01ef)
+01a4: 3c 61                            ; cmp al, 0x61 ; 'a'
+01a6: 74 52                            ; je @esc_07 -> esc_07 (01fa)
+01a8: 3c 62                            ; cmp al, 0x62 ; 'b'
+01aa: 74 55                            ; je @esc_08 -> esc_08 (0201)
+01ac: 3c 65                            ; cmp al, 0x65 ; 'e'
+01ae: 74 58                            ; je @esc_1b -> esc_1b (0208)
+01b0: 3c 66                            ; cmp al, 0x66 ; 'f'
+01b2: 74 5b                            ; je @esc_0c -> esc_0c (020f)
+01b4: 3c 6e                            ; cmp al, 0x6e ; 'n'
+01b6: 74 5e                            ; je @esc_0a -> esc_0a (0216)
+01b8: 3c 72                            ; cmp al, 0x72 ; 'r'
+01ba: 74 61                            ; je @esc_0d -> esc_0d (021d)
+01bc: 3c 74                            ; cmp al, 0x74 ; 't'
+01be: 74 64                            ; je @esc_09 -> esc_09 (0224)
+01c0: 3c 76                            ; cmp al, 0x76 ; 'v'
+01c2: 74 67                            ; je @esc_0b -> esc_0b (022b)
+01c4: 3c 5c                            ; cmp al, 0x5c ; '\\'
+01c6: 0f 84 66 00 00 00                ; je @dec_copy -> dec_copy (0232)
+01cc: 3c 63                            ; cmp al, 0x63 ; 'c' stops all output
+01ce: 0f 84 19 01 00 00                ; je @esc_stop -> esc_stop (02ed)
+01d4: 3c 30                            ; cmp al, 0x30 ; '0'
+01d6: 0f 84 63 00 00 00                ; je @esc_oct -> esc_oct (023f)
+01dc: 3c 78                            ; cmp al, 0x78 ; 'x'
+01de: 0f 84 8c 00 00 00                ; je @esc_hex -> esc_hex (0270)
+01e4: c6 02 5c                         ; mov byte [rdx], 0x5c ; unknown escape keeps the backslash
+01e7: 48 ff c2                         ; inc rdx
+01ea: e9 43 00 00 00                   ; jmp @dec_copy -> dec_copy (0232)
+; esc_tail:
+01ef: c6 02 5c                         ; mov byte [rdx], 0x5c ; trailing backslash stays literal
+01f2: 48 ff c2                         ; inc rdx
+01f5: e9 cf 00 00 00                   ; jmp @dec_done -> dec_done (02c9)
+; esc_07:
+01fa: b0 07                            ; mov al, 7
+01fc: e9 31 00 00 00                   ; jmp @dec_copy -> dec_copy (0232)
+; esc_08:
+0201: b0 08                            ; mov al, 8
+0203: e9 2a 00 00 00                   ; jmp @dec_copy -> dec_copy (0232)
+; esc_1b:
+0208: b0 1b                            ; mov al, 0x1b
+020a: e9 23 00 00 00                   ; jmp @dec_copy -> dec_copy (0232)
+; esc_0c:
+020f: b0 0c                            ; mov al, 0x0c
+0211: e9 1c 00 00 00                   ; jmp @dec_copy -> dec_copy (0232)
+; esc_0a:
+0216: b0 0a                            ; mov al, 0x0a
+0218: e9 15 00 00 00                   ; jmp @dec_copy -> dec_copy (0232)
+; esc_0d:
+021d: b0 0d                            ; mov al, 0x0d
+021f: e9 0e 00 00 00                   ; jmp @dec_copy -> dec_copy (0232)
+; esc_09:
+0224: b0 09                            ; mov al, 0x09
+0226: e9 07 00 00 00                   ; jmp @dec_copy -> dec_copy (0232)
+; esc_0b:
+022b: b0 0b                            ; mov al, 0x0b
+022d: e9 00 00 00 00                   ; jmp @dec_copy -> dec_copy (0232)
+; dec_copy:
+0232: 88 02                            ; mov [rdx], al
+0234: 48 ff c2                         ; inc rdx
+0237: 48 ff c6                         ; inc rsi
+023a: e9 48 ff ff ff                   ; jmp @dec_loop -> dec_loop (0187)
+; up to three octal digits after '\\0'
+; esc_oct:
+023f: 45 31 c9                         ; xor r9d, r9d ; value = 0
+0242: 41 b8 03 00 00 00                ; mov r8d, 3 ; digits left
+; oct_loop:
+0248: 0f b6 46 01                      ; movzx eax, byte [rsi+1]
+024c: 3c 30                            ; cmp al, 0x30
+024e: 72 18                            ; jb @oct_done -> oct_done (0268)
+0250: 3c 37                            ; cmp al, 0x37
+0252: 77 14                            ; ja @oct_done -> oct_done (0268)
+0254: 2c 30                            ; sub al, 0x30
+0256: 0f b6 c0                         ; movzx eax, al
+0259: 41 c1 e1 03                      ; shl r9d, 3
+025d: 41 01 c1                         ; add r9d, eax
+0260: 48 ff c6                         ; inc rsi
+0263: 41 ff c8                         ; dec r8d
+0266: 75 e0                            ; jnz @oct_loop -> oct_loop (0248)
+; oct_done:
+0268: 44 88 c8                         ; mov al, r9b
+026b: e9 c2 ff ff ff                   ; jmp @dec_copy -> dec_copy (0232)
+; up to two hex digits after '\\x' none means a literal "\\x"
+; esc_hex:
+0270: 45 31 c9                         ; xor r9d, r9d ; value = 0
+0273: 41 b8 02 00 00 00                ; mov r8d, 2 ; digits left
+; hex_loop:
+0279: 0f b6 46 01                      ; movzx eax, byte [rsi+1]
+027d: 3c 30                            ; cmp al, 0x30
+027f: 72 08                            ; jb @hex_alpha -> hex_alpha (0289)
+0281: 3c 39                            ; cmp al, 0x39
+0283: 77 04                            ; ja @hex_alpha -> hex_alpha (0289)
+0285: 2c 30                            ; sub al, 0x30
+0287: eb 13                            ; jmp @hex_add -> hex_add (029c)
+; hex_alpha:
+0289: 88 c1                            ; mov cl, al
+028b: 80 c9 20                         ; or cl, 0x20 ; fold to lower case
+028e: 80 f9 61                         ; cmp cl, 0x61
+0291: 72 1b                            ; jb @hex_done -> hex_done (02ae)
+0293: 80 f9 66                         ; cmp cl, 0x66
+0296: 77 16                            ; ja @hex_done -> hex_done (02ae)
+0298: 88 c8                            ; mov al, cl
+029a: 2c 57                            ; sub al, 0x57 ; 'a' - 10
+; hex_add:
+029c: 0f b6 c0                         ; movzx eax, al
+029f: 41 c1 e1 04                      ; shl r9d, 4
+02a3: 41 01 c1                         ; add r9d, eax
+02a6: 48 ff c6                         ; inc rsi
+02a9: 41 ff c8                         ; dec r8d
+02ac: 75 cb                            ; jnz @hex_loop -> hex_loop (0279)
+; hex_done:
+02ae: 41 83 f8 02                      ; cmp r8d, 2 ; no digit consumed
+02b2: 74 08                            ; je @hex_literal -> hex_literal (02bc)
+02b4: 44 88 c8                         ; mov al, r9b
+02b7: e9 76 ff ff ff                   ; jmp @dec_copy -> dec_copy (0232)
+; hex_literal:
+02bc: c6 02 5c                         ; mov byte [rdx], 0x5c ; literal "\\x"
+02bf: 48 ff c2                         ; inc rdx
+02c2: b0 78                            ; mov al, 0x78
+02c4: e9 69 ff ff ff                   ; jmp @dec_copy -> dec_copy (0232)
+; dec_done:
+02c9: 4c 29 d2                         ; sub rdx, r10 ; length of the decoded text
+02cc: 4c 89 d6                         ; mov rsi, r10
+; write_all:
+02cf: 48 85 d2                         ; test rdx, rdx
+02d2: 74 32                            ; jz @next_arg -> next_arg (0306)
+02d4: b8 01 00 00 00                   ; mov eax, 1 ; SYS_write
+02d9: bf 01 00 00 00                   ; mov edi, 1 ; stdout
+02de: 0f 05                            ; syscall
+02e0: 48 85 c0                         ; test rax, rax
+02e3: 7e 21                            ; jle @next_arg -> next_arg (0306)
+02e5: 48 01 c6                         ; add rsi, rax
+02e8: 48 29 c2                         ; sub rdx, rax
+02eb: eb e2                            ; jmp @write_all -> write_all (02cf)
+; esc_stop:
+02ed: 4c 29 d2                         ; sub rdx, r10 ; '\\c': flush what was decoded, then exit
+02f0: 4c 89 d6                         ; mov rsi, r10
+02f3: 48 85 d2                         ; test rdx, rdx
+02f6: 74 38                            ; jz @exit -> exit (0330)
+02f8: b8 01 00 00 00                   ; mov eax, 1 ; SYS_write
+02fd: bf 01 00 00 00                   ; mov edi, 1 ; stdout
+0302: 0f 05                            ; syscall
+0304: eb 2a                            ; jmp @exit -> exit (0330)
+; next_arg:
+0306: 49 83 c4 08                      ; add r12, 8
+030a: 49 ff cd                         ; dec r13
+030d: e9 21 fe ff ff                   ; jmp @print_loop -> print_loop (0133)
+; finish:
+0312: 48 85 db                         ; test rbx, rbx ; omit_newline?
+0315: 75 19                            ; jnz @exit -> exit (0330)
+0317: c6 04 24 0a                      ; mov byte [rsp], 0x0a ; '\n'
+031b: 48 8d 34 24                      ; lea rsi, [rsp]
+031f: ba 01 00 00 00                   ; mov edx, 1
+0324: b8 01 00 00 00                   ; mov eax, 1 ; SYS_write
+0329: bf 01 00 00 00                   ; mov edi, 1 ; stdout
+032e: 0f 05                            ; syscall
+; exit:
+0330: 31 ff                            ; xor edi, edi ; status 0
+0332: b8 e7 00 00 00                   ; mov eax, 231 ; SYS_exit_group
+0337: 0f 05                            ; syscall

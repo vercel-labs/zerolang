@@ -1,0 +1,259 @@
+; rm — remove files or directories
+; Static PIE ELF64 (Linux x86-64), W^X, non-executable stack
+; Header: 176 bytes (0x0000..0x00af) | Code: 702 bytes (0x00b0..0x036d) | Total: 878 bytes (0x036e)
+
+; === ELF64 Header (64 bytes) ===
+0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; e_ident: ELF64 LSB v1
+0010: 03 00 3e 00 01 00 00 00                          ; e_type=ET_DYN, e_machine=EM_X86_64, e_version=1
+0018: b0 00 00 00 00 00 00 00                          ; e_entry = 0x00b0
+0020: 40 00 00 00 00 00 00 00                          ; e_phoff = 64
+0028: 00 00 00 00 00 00 00 00                          ; e_shoff = 0
+0030: 00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00  ; e_flags=0, ehsize=64, phentsize=56, phnum=2
+
+; === Program Header 0: PT_LOAD (PF_R | PF_X, 56 bytes) ===
+0040: 01 00 00 00 05 00 00 00                          ; p_type=PT_LOAD, p_flags=PF_R|PF_X
+0048: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0050: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0058: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0060: 6e 03 00 00 00 00 00 00                          ; p_filesz = 878 (0x036e)
+0068: 6e 03 00 00 00 00 00 00                          ; p_memsz  = 878 (0x036e)
+0070: 00 10 00 00 00 00 00 00                          ; p_align  = 4096
+
+; === Program Header 1: PT_GNU_STACK (PF_R | PF_W, 56 bytes) ===
+0078: 51 e5 74 64 06 00 00 00                          ; p_type=PT_GNU_STACK, p_flags=PF_R|PF_W
+0080: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0088: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0090: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0098: 00 00 00 00 00 00 00 00                          ; p_filesz = 0
+00a0: 00 00 00 00 00 00 00 00                          ; p_memsz = 0
+00a8: 10 00 00 00 00 00 00 00                          ; p_align = 16
+
+; === Code (702 bytes, entry 0x00b0) ===
+00b0: 5b                            ; pop rbx                  ; argc
+00b1: 4c 8d 64 24 08                ; lea r12, [rsp+8]         ; &argv[1]
+00b6: 48 81 ec 00 02 00 00          ; sub rsp, 0x200
+00bd: 49 89 e7                      ; mov r15, rsp
+00c0: 49 c7 07 00 00 00 00          ; mov qword [r15], 0       ; flags: 1=-f, 2=-d, 4=-r
+00c7: 49 c7 47 08 00 00 00 00       ; mov qword [r15+8], 0     ; path_count
+00cf: 49 c7 47 10 00 00 00 00       ; mov qword [r15+16], 0    ; exit_code
+00d7: 45 31 d2                      ; xor r10d, r10d           ; end_of_opts
+00da: 48 ff cb                      ; dec rbx
+00dd: 0f 84 82 00 00 00             ; jz 0165 (do_rm)
+; arg_loop:
+00e3: 49 8b 34 24                   ; mov rsi, [r12]
+00e7: 45 85 d2                      ; test r10d, r10d
+00ea: 75 56                         ; jnz 0142 (take_path)
+00ec: 80 3e 2d                      ; cmp byte [rsi], '-'
+00ef: 75 51                         ; jne 0142 (take_path)
+00f1: 80 7e 01 00                   ; cmp byte [rsi+1], 0
+00f5: 74 4b                         ; je 0142 (take_path)
+00f7: 80 7e 01 2d                   ; cmp byte [rsi+1], '-'
+00fb: 75 12                         ; jne 010f (opt_start)
+00fd: 80 7e 02 00                   ; cmp byte [rsi+2], 0
+0101: 0f 85 b9 01 00 00             ; jne 02c0 (bad_arg)
+0107: 41 ba 01 00 00 00             ; mov r10d, 1
+010d: eb 49                         ; jmp 0158 (next_arg)
+; opt_start:
+010f: 48 ff c6                      ; inc rsi
+; opt_char:
+0112: 0f b6 06                      ; movzx eax, byte [rsi]
+0115: 84 c0                         ; test al, al
+0117: 74 3f                         ; jz 0158 (next_arg)
+0119: 3c 66                         ; cmp al, 'f'
+011b: 75 06                         ; jne 0123
+011d: 49 83 0f 01                   ; or qword [r15], 1        ; -f
+0121: eb 1a                         ; jmp 013d (opt_next)
+0123: 3c 64                         ; cmp al, 'd'
+0125: 75 06                         ; jne 012d
+0127: 49 83 0f 02                   ; or qword [r15], 2        ; -d
+012b: eb 10                         ; jmp 013d (opt_next)
+012d: 3c 72                         ; cmp al, 'r'
+012f: 74 08                         ; je 0139 (set_r)
+0131: 3c 52                         ; cmp al, 'R'
+0133: 0f 85 87 01 00 00             ; jne 02c0 (bad_arg)
+; set_r:
+0139: 49 83 0f 04                   ; or qword [r15], 4        ; -r/-R
+; opt_next:
+013d: 48 ff c6                      ; inc rsi
+0140: eb d0                         ; jmp 0112 (opt_char)
+; take_path:
+0142: 49 8b 4f 08                   ; mov rcx, [r15+8]
+0146: 48 83 f9 3a                   ; cmp rcx, 58
+014a: 73 0c                         ; jae 0158 (next_arg)
+014c: 49 89 74 cf 30                ; mov [r15+rcx*8+0x30], rsi
+0151: 48 ff c1                      ; inc rcx
+0154: 49 89 4f 08                   ; mov [r15+8], rcx
+; next_arg:
+0158: 49 83 c4 08                   ; add r12, 8
+015c: 48 ff cb                      ; dec rbx
+015f: 0f 85 7e ff ff ff             ; jnz 00e3 (arg_loop)
+; do_rm:
+0165: 49 8b 5f 08                   ; mov rbx, [r15+8]
+0169: 48 85 db                      ; test rbx, rbx
+016c: 75 0f                         ; jnz 017d (rm_loop_init)
+016e: 49 f7 07 01 00 00 00          ; test qword [r15], 1      ; -f allows 0 operands
+0175: 0f 84 45 01 00 00             ; jz 02c0 (bad_arg)
+017b: eb 1c                         ; jmp 0199 (rm_done)
+; rm_loop_init:
+017d: 45 31 e4                      ; xor r12d, r12d
+; rm_loop:
+0180: 49 39 dc                      ; cmp r12, rbx
+0183: 73 14                         ; jae 0199 (rm_done)
+0185: bf 9c ff ff ff                ; mov edi, -100            ; AT_FDCWD
+018a: 4b 8b 74 e7 30                ; mov rsi, [r15+r12*8+0x30]
+018f: e8 68 01 00 00                ; call 02fc (rm_top)
+0194: 49 ff c4                      ; inc r12
+0197: eb e7                         ; jmp 0180 (rm_loop)
+; rm_done:
+0199: 49 8b 7f 10                   ; mov rdi, [r15+16]
+019d: b8 e7 00 00 00                ; mov eax, 231             ; SYS_exit_group
+01a2: 0f 05                         ; syscall
+; rm_entry(rdi=dirfd, rsi=name):
+01a4: 53                            ; push rbx
+01a5: 41 54                         ; push r12
+01a7: 41 55                         ; push r13
+01a9: 41 56                         ; push r14
+01ab: 49 89 fc                      ; mov r12, rdi
+01ae: 49 89 f6                      ; mov r14, rsi
+01b1: b8 07 01 00 00                ; mov eax, 263             ; SYS_unlinkat
+01b6: 31 d2                         ; xor edx, edx
+01b8: 0f 05                         ; syscall
+01ba: 48 85 c0                      ; test rax, rax
+01bd: 0f 84 f5 00 00 00             ; jz 02b8 (re_ret)
+01c3: 48 83 f8 fe                   ; cmp rax, -2              ; -ENOENT
+01c7: 75 12                         ; jne 01db (chk_eisdir)
+01c9: 49 f7 07 01 00 00 00          ; test qword [r15], 1      ; -f?
+01d0: 0f 85 e2 00 00 00             ; jnz 02b8 (re_ret)
+01d6: e9 d0 00 00 00                ; jmp 02ab (re_err)
+; chk_eisdir:
+01db: 48 83 f8 eb                   ; cmp rax, -21             ; -EISDIR
+01df: 0f 85 c6 00 00 00             ; jne 02ab (re_err)
+01e5: 49 f7 07 04 00 00 00          ; test qword [r15], 4      ; -r?
+01ec: 75 12                         ; jnz 0200 (re_recurse)
+01ee: 49 f7 07 02 00 00 00          ; test qword [r15], 2      ; -d?
+01f5: 0f 84 b0 00 00 00             ; jz 02ab (re_err)
+01fb: e9 94 00 00 00                ; jmp 0294 (re_rmdir)
+; re_recurse:
+0200: b8 01 01 00 00                ; mov eax, 257             ; SYS_openat
+0205: 4c 89 e7                      ; mov rdi, r12
+0208: 4c 89 f6                      ; mov rsi, r14
+020b: ba 00 00 03 00                ; mov edx, 0x30000         ; O_RDONLY|O_DIRECTORY|O_NOFOLLOW
+0210: 45 31 d2                      ; xor r10d, r10d
+0213: 0f 05                         ; syscall
+0215: 48 83 f8 00                   ; cmp rax, 0
+0219: 0f 8c 8c 00 00 00             ; jl 02ab (re_err)
+021f: 49 89 c5                      ; mov r13, rax             ; sub_fd
+0222: 48 81 ec 08 04 00 00          ; sub rsp, 0x408
+; dents_loop:
+0229: b8 d9 00 00 00                ; mov eax, 217             ; SYS_getdents64
+022e: 4c 89 ef                      ; mov rdi, r13
+0231: 48 89 e6                      ; mov rsi, rsp
+0234: ba 00 04 00 00                ; mov edx, 0x400
+0239: 0f 05                         ; syscall
+023b: 48 83 f8 00                   ; cmp rax, 0
+023f: 7e 42                         ; jle 0283 (dents_done)
+0241: 48 89 84 24 00 04 00 00       ; mov [rsp+0x400], rax
+0249: 31 db                         ; xor ebx, ebx
+; ent_loop:
+024b: 48 3b 9c 24 00 04 00 00       ; cmp rbx, [rsp+0x400]
+0253: 73 d4                         ; jae 0229 (dents_loop)
+0255: 48 8d 74 1c 13                ; lea rsi, [rsp+rbx+19]    ; d_name
+025a: 80 3e 2e                      ; cmp byte [rsi], '.'
+025d: 75 12                         ; jne 0271 (ent_rm)
+025f: 80 7e 01 00                   ; cmp byte [rsi+1], 0
+0263: 74 14                         ; je 0279 (ent_next)
+0265: 80 7e 01 2e                   ; cmp byte [rsi+1], '.'
+0269: 75 06                         ; jne 0271 (ent_rm)
+026b: 80 7e 02 00                   ; cmp byte [rsi+2], 0
+026f: 74 08                         ; je 0279 (ent_next)
+; ent_rm:
+0271: 4c 89 ef                      ; mov rdi, r13
+0274: e8 2b ff ff ff                ; call 01a4 (rm_entry)
+; ent_next:
+0279: 0f b7 44 1c 10                ; movzx eax, word [rsp+rbx+16] ; d_reclen
+027e: 48 01 c3                      ; add rbx, rax
+0281: eb c8                         ; jmp 024b (ent_loop)
+; dents_done:
+0283: 48 81 c4 08 04 00 00          ; add rsp, 0x408
+028a: b8 03 00 00 00                ; mov eax, 3               ; SYS_close
+028f: 4c 89 ef                      ; mov rdi, r13
+0292: 0f 05                         ; syscall
+; re_rmdir:
+0294: b8 07 01 00 00                ; mov eax, 263             ; SYS_unlinkat
+0299: 4c 89 e7                      ; mov rdi, r12
+029c: 4c 89 f6                      ; mov rsi, r14
+029f: ba 00 02 00 00                ; mov edx, 0x200           ; AT_REMOVEDIR
+02a4: 0f 05                         ; syscall
+02a6: 48 85 c0                      ; test rax, rax
+02a9: 74 0d                         ; jz 02b8 (re_ret)
+; re_err:
+02ab: 49 c7 47 10 01 00 00 00       ; mov qword [r15+16], 1
+02b3: e8 19 00 00 00                ; call 02d1 (write_err)
+; re_ret:
+02b8: 41 5e                         ; pop r14
+02ba: 41 5d                         ; pop r13
+02bc: 41 5c                         ; pop r12
+02be: 5b                            ; pop rbx
+02bf: c3                            ; ret
+; bad_arg:
+02c0: e8 0c 00 00 00                ; call 02d1 (write_err)
+02c5: bf 01 00 00 00                ; mov edi, 1
+02ca: b8 e7 00 00 00                ; mov eax, 231             ; SYS_exit_group
+02cf: 0f 05                         ; syscall
+; write_err:
+02d1: 48 b8 72 6d 3a 20 65 72 72 6f ; movabs rax, 0x6f727265203a6d72 ; "rm: erro"
+02db: 49 89 47 18                   ; mov [r15+0x18], rax
+02df: 66 41 c7 47 20 72 0a          ; mov word [r15+0x20], 0x0a72    ; "r\n"
+02e6: b8 01 00 00 00                ; mov eax, 1               ; SYS_write
+02eb: bf 02 00 00 00                ; mov edi, 2
+02f0: 49 8d 77 18                   ; lea rsi, [r15+0x18]
+02f4: ba 0a 00 00 00                ; mov edx, 10
+02f9: 0f 05                         ; syscall
+02fb: c3                            ; ret
+; rm_top(rdi=AT_FDCWD, rsi=operand) — refuse ".", "..", and "/":
+02fc: 31 c9                         ; xor ecx, ecx
+; rt_len:
+02fe: 80 3c 0e 00                   ; cmp byte [rsi+rcx], 0
+0302: 74 05                         ; je 0309 (rt_strip)
+0304: 48 ff c1                      ; inc rcx
+0307: eb f5                         ; jmp 02fe (rt_len)
+; rt_strip:
+0309: 48 85 c9                      ; test rcx, rcx
+030c: 74 0c                         ; jz 031a (rt_all_slash)
+030e: 80 7c 0e ff 2f                ; cmp byte [rsi+rcx-1], '/'
+0313: 75 0c                         ; jne 0321 (rt_find)
+0315: 48 ff c9                      ; dec rcx
+0318: eb ef                         ; jmp 0309 (rt_strip)
+; rt_all_slash:
+031a: 80 3e 2f                      ; cmp byte [rsi], '/'
+031d: 74 42                         ; je 0361 (rt_refuse)
+031f: eb 3b                         ; jmp 035c (rt_ok)
+; rt_find:
+0321: 48 89 ca                      ; mov rdx, rcx
+; rt_back:
+0324: 48 85 d2                      ; test rdx, rdx
+0327: 74 0c                         ; jz 0335 (rt_chk)
+0329: 80 7c 16 ff 2f                ; cmp byte [rsi+rdx-1], '/'
+032e: 74 05                         ; je 0335 (rt_chk)
+0330: 48 ff ca                      ; dec rdx
+0333: eb ef                         ; jmp 0324 (rt_back)
+; rt_chk:
+0335: 48 89 c8                      ; mov rax, rcx
+0338: 48 29 d0                      ; sub rax, rdx
+033b: 48 83 f8 01                   ; cmp rax, 1
+033f: 75 08                         ; jne 0349 (rt_chk2)
+0341: 80 3c 16 2e                   ; cmp byte [rsi+rdx], '.'
+0345: 74 1a                         ; je 0361 (rt_refuse)
+0347: eb 13                         ; jmp 035c (rt_ok)
+; rt_chk2:
+0349: 48 83 f8 02                   ; cmp rax, 2
+034d: 75 0d                         ; jne 035c (rt_ok)
+034f: 80 3c 16 2e                   ; cmp byte [rsi+rdx], '.'
+0353: 75 07                         ; jne 035c (rt_ok)
+0355: 80 7c 16 01 2e                ; cmp byte [rsi+rdx+1], '.'
+035a: 74 05                         ; je 0361 (rt_refuse)
+; rt_ok:
+035c: e9 43 fe ff ff                ; jmp 01a4 (rm_entry)
+; rt_refuse:
+0361: 49 c7 47 10 01 00 00 00       ; mov qword [r15+16], 1
+0369: e9 63 ff ff ff                ; jmp 02d1 (write_err)
