@@ -635,6 +635,44 @@ catalog/<name>@<version>/
 - Benchmarks charge catalog bytes to executable size, and report model-authored bytes
   separately from unchanged catalog bytes.
 
+### 12.1 Contract-driven verification
+
+A routine is verified twice from the same engine: `verifyLeaf` takes an optional
+`RoutineContract`, and `zero catalog verify` binds a bundle's own `contract.json`
+through it. The contract decides the entry state and what every `ret` must leave behind.
+
+- Each pointer parameter starts at offset 0 of one region. A write parameter binds to the
+  first region it names that the profile does not keep read-only. `buf` and `rodata` are
+  read-only, so a write parameter that names only those is refused.
+- A pointer parameter's `span_bytes` is its region's length. A span written as `param R`
+  makes `R` the length variable: guards on `R` move the region's bounds, and an offset
+  the analysis proves as a relation to `R` is checked against them. A span written as a
+  constant is a fixed length. One routine may name several length variables, but a
+  pointer measured by a variable other than the length variable bounds an access only
+  where the state proves that variable equal to the length variable.
+- An access through a pointer must fit the span of its region. The proof is either the
+  interval alone (the whole access lies below the region's smallest length) or an upper
+  relation to the length variable (`offset + width <= R`). A strided loop proves the
+  second through the alignment it establishes: `and r9,-8` makes the trip count a
+  multiple of eight, and a counter stepped by eight from zero stays a multiple of eight,
+  so `counter < r9` is `counter + 8 <= r9 <= R`.
+- A RIP-relative operand may only read a pinned constant segment: `rodata` must be
+  declared, the access must be a read, and `disp` and `disp + width` must land inside
+  `rodata.bytes`. A RIP-relative store, a load with no segment declared, or a
+  displacement outside the segment is refused.
+- At every `ret`, each declared return must hold: an integer return inside its range, a
+  pointer return in its declared region and span, an alias return still pointing where
+  the parameter it aliases points. A nullable pointer return may hold the null pointer.
+- At every `ret`, a register the contract lists in `abi.preserves` may not have been
+  written (a callee-saved register is instead saved and restored, which the stack rules
+  prove), and every general-purpose register the body writes must be declared in
+  `abi.clobbers` or `abi.returns`.
+- Two limits come from the abstract domain. It holds non-negative values below 2^32, so
+  a parameter whose declared range reaches below zero is refused, and a declared return
+  range that reaches below zero is not range-checked. It does not track memory contents,
+  so a returned pointer that was loaded from memory, rather than computed from a
+  parameter, has no proven region and is refused.
+
 ## 13. Failure vocabulary
 
 A rejected transaction reports one of these, plus `offset` and `bytesHex` where they

@@ -37,6 +37,7 @@ import {
   type CmpOperand,
   type FlagFact,
   type FlowState,
+  type RegCap,
   type RegVal,
   type StackSlot,
   type Walk,
@@ -217,6 +218,8 @@ function shiftVal(value: RegVal, delta: number): RegVal {
       offHi,
       value.maxOffMinusLen === null ? null : value.maxOffMinusLen + delta,
       shiftWalks(value.walks, delta),
+      value.base,
+      value.nullable,
     );
   }
   if (!isInt(value)) {
@@ -227,11 +230,14 @@ function shiftVal(value: RegVal, delta: number): RegVal {
   if (lo < 0 || hi > MAX_TRACKED) {
     return topVal();
   }
+  // A step that is not a multiple of the proven divisor leaves the value unaligned.
+  const align = delta % value.align === 0 ? value.align : 1;
   return intVal(
     lo,
     hi,
     value.minMinusLen === null ? null : value.minMinusLen + delta,
     value.maxMinusLen === null ? null : value.maxMinusLen + delta,
+    align,
   );
 }
 
@@ -317,8 +323,39 @@ function transferAlu(state: FlowState, insn: DecodedInsn): void {
       result = lo >= 0 && hi <= MAX_TRACKED ? intVal(lo, hi, null, null) : topVal();
     }
   } else if (insn.opName === "and") {
-    if (isInt(src) && isInt(dst)) {
-      result = intVal(0, Math.min(dst.hi, src.hi), null, null);
+    if (isInt(dst)) {
+      // A constant mask whose low bits are all clear keeps only multiples of the cleared
+      // width, and the masked value is never larger than the value it masked. Both facts
+      // are what a copy loop needs: a stride of eight stays a multiple of eight, and a
+      // length rounded down to a multiple of eight stays no larger than the length.
+      let align = 1;
+      let maxMinusLen: number | null = null;
+      let hi = Math.min(dst.hi, MAX_TRACKED);
+      const imm = insn.srcReg === null ? insn.immediate : null;
+      if (imm !== null && imm < 0) {
+        // `x & -2^k` clears the low k bits. The immediate is negative, which the value
+        // domain cannot hold, so the mask is read from the instruction instead.
+        let rest = -(imm + 1);
+        let cleared = 0;
+        let powerOfTwo = rest >= 0;
+        while (rest > 0) {
+          if ((rest & 1) === 0) {
+            powerOfTwo = false;
+            break;
+          }
+          rest = rest >>> 1;
+          cleared += 1;
+        }
+        if (powerOfTwo && cleared >= 1 && cleared <= 6) {
+          align = 1 << cleared;
+          maxMinusLen = dst.maxMinusLen;
+        }
+      } else if (imm !== null) {
+        hi = Math.min(hi, imm);
+      } else if (isInt(src)) {
+        hi = Math.min(hi, src.hi);
+      }
+      result = intVal(0, hi, null, maxMinusLen, align);
     }
   } else if (insn.opName === "or" || insn.opName === "xor") {
     if (isInt(dst) && isInt(src) && dst.lo === dst.hi && src.lo === src.hi) {
@@ -396,6 +433,8 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
               base.offHi + access.disp,
               base.maxOffMinusLen === null ? null : base.maxOffMinusLen + access.disp,
               shiftWalks(base.walks, access.disp),
+              base.base,
+              base.nullable,
             );
           } else if (isInt(base)) {
             const lo = base.lo + access.disp;
@@ -410,6 +449,8 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
               index.lo + access.disp,
               index.hi + access.disp,
               index.maxMinusLen === null ? null : index.maxMinusLen + access.disp,
+              base.base,
+              base.nullable,
             );
           }
         }
@@ -677,7 +718,14 @@ function syncWalks(
       }
     }
     if (!same) {
-      after.regs[i] = ptrWalking(value.offLo, value.offHi, value.maxOffMinusLen, kept);
+      after.regs[i] = ptrWalking(
+        value.offLo,
+        value.offHi,
+        value.maxOffMinusLen,
+        kept,
+        value.base,
+        value.nullable,
+      );
     }
   }
 }
@@ -706,7 +754,14 @@ function establishWalks(state: FlowState, profile: LeafProfile): void {
       walks = addWalk(walks, REG64[j] as string, value.offLo);
     }
     if (!equalWalks(walks, value.walks)) {
-      state.regs[i] = ptrWalking(value.offLo, value.offHi, value.maxOffMinusLen, walks);
+      state.regs[i] = ptrWalking(
+        value.offLo,
+        value.offHi,
+        value.maxOffMinusLen,
+        walks,
+        value.base,
+        value.nullable,
+      );
     }
   }
 }
@@ -907,17 +962,36 @@ function tightenRegister(state: FlowState, reg: string, lo: number, hi: number):
   if (!isInt(value)) {
     return;
   }
-  const nextLo = Math.max(value.lo, lo);
-  const nextHi = Math.min(value.hi, hi);
+  let nextLo = Math.max(value.lo, lo);
+  let nextHi = Math.min(value.hi, hi);
   if (nextLo > nextHi) {
     return;
+  }
+  if (value.align > 1) {
+    // The value is a multiple of its proven divisor, so bounds between two multiples
+    // narrow to the multiples that bracket them.
+    nextLo = Math.ceil(nextLo / value.align) * value.align;
+    nextHi = Math.floor(nextHi / value.align) * value.align;
+    if (nextLo > nextHi) {
+      return;
+    }
   }
   if (isLength(value)) {
     state.lenLo = Math.max(state.lenLo, nextLo);
     state.lenHi = Math.min(state.lenHi, nextHi);
     return;
   }
-  setReg(state, reg, intVal(nextLo, nextHi, value.minMinusLen, value.maxMinusLen));
+  setReg(state, reg, intVal(nextLo, nextHi, value.minMinusLen, value.maxMinusLen, value.align));
+  // A value the state bounds against the length bounds the length in turn: a register
+  // proven at least `lo` and known to be at most `L + k` proves `L >= lo - k`. Without
+  // that back-edge the domain could not turn "this rounded-down length is nonzero" into
+  // "the input holds at least that many bytes".
+  if (value.maxMinusLen !== null && nextLo - value.maxMinusLen > state.lenLo) {
+    state.lenLo = nextLo - value.maxMinusLen;
+  }
+  if (value.minMinusLen !== null && nextHi - value.minMinusLen < state.lenHi) {
+    state.lenHi = nextHi - value.minMinusLen;
+  }
 }
 
 /** Narrows a state on one branch outcome. Null means the edge cannot be taken. */
@@ -932,6 +1006,21 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
     if (cc !== "e" && cc !== "ne") {
       return next;
     }
+    const held = getReg(next, flags.reg);
+    // A pointer that may be null is the null pointer on the `e` path and a proven
+    // pointer on the `ne` path, which is what a null check establishes.
+    if (isPtr(held) && held.nullable) {
+      if (cc === "e") {
+        setReg(next, flags.reg, intVal(0, 0, null, null));
+      } else {
+        setReg(
+          next,
+          flags.reg,
+          ptrWalking(held.offLo, held.offHi, held.maxOffMinusLen, held.walks, held.base, false),
+        );
+      }
+      return next.lenLo > next.lenHi ? null : next;
+    }
     const value = getReg(next, flags.reg);
     // A narrow test only proves anything about the bits it actually tests.
     if (!isInt(value) || value.hi > widthMax(flags.width)) {
@@ -943,6 +1032,18 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
       tightenRegister(next, flags.reg, 1, MAX_TRACKED);
     }
     return next.lenLo > next.lenHi ? null : next;
+  }
+
+  // A sign flag says the result is non-negative, which is a bound the domain can hold:
+  // a `sub` that counts down followed by `jns` is a loop that stops at zero.
+  if ((cc === "ns" || cc === "s") && flags.kind === "cmp" && flags.width !== 64) {
+    const result = flags.lhs;
+    if (result.kind === "reg" && flags.rhs.kind === "imm") {
+      if (cc === "ns") {
+        tightenRegister(next, result.reg, 0, signMax(flags.width));
+      }
+      return next.lenLo > next.lenHi ? null : next;
+    }
   }
 
   let condition = cc;
@@ -988,6 +1089,20 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
   if (condition === "e") {
     if (lhsReg !== null) tightenRegister(next, lhsReg, rhs.lo, rhs.hi);
     if (rhsReg !== null) tightenRegister(next, rhsReg, lhs.lo, lhs.hi);
+    // The two operands hold one value, so a register compared equal to the length
+    // variable *is* the length variable on this path.
+    if (rhsIsLen && lhsReg !== null) {
+      const value = getReg(next, lhsReg);
+      if (isInt(value)) {
+        setReg(next, lhsReg, intVal(value.lo, value.hi, 0, 0, value.align));
+      }
+    }
+    if (lhsIsLen && rhsReg !== null) {
+      const value = getReg(next, rhsReg);
+      if (isInt(value)) {
+        setReg(next, rhsReg, intVal(value.lo, value.hi, 0, 0, value.align));
+      }
+    }
     if (lhsIsLen) {
       next.lenLo = Math.max(next.lenLo, rhs.lo);
       next.lenHi = Math.min(next.lenHi, rhs.hi);
@@ -1045,10 +1160,55 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
   if (condition === "b") {
     if (lhsReg !== null) tightenRegister(next, lhsReg, lhs.lo, Math.min(lhs.hi, rhs.hi - 1));
     if (rhsReg !== null) tightenRegister(next, rhsReg, Math.max(rhs.lo, lhs.lo + 1), rhs.hi);
+    if (lhsReg !== null && rhsReg !== null) {
+      // Two values that are both multiples of `a` differ by at least `a`, so `lhs < rhs`
+      // is `lhs <= rhs - a`; the same step carries every length relation the operands
+      // hold, which is how a strided loop proves its wide loads fit inside a span.
+      const lhsValue = getReg(next, lhsReg);
+      const rhsValue = getReg(next, rhsReg);
+      if (isInt(lhsValue) && isInt(rhsValue)) {
+        const align = lhsValue.align < rhsValue.align ? lhsValue.align : rhsValue.align;
+        if (align > 1) {
+          tightenRegister(next, lhsReg, lhs.lo, Math.min(lhs.hi, rhs.hi - align));
+        }
+        if (rhsValue.maxMinusLen !== null) {
+          const value = getReg(next, lhsReg);
+          if (isInt(value)) {
+            setReg(
+              next,
+              lhsReg,
+              intVal(
+                value.lo,
+                value.hi,
+                value.minMinusLen,
+                tightenUpperRel(value.maxMinusLen, rhsValue.maxMinusLen - align),
+                value.align,
+              ),
+            );
+          }
+        }
+        if (lhsValue.minMinusLen !== null) {
+          const value = getReg(next, rhsReg);
+          if (isInt(value)) {
+            setReg(
+              next,
+              rhsReg,
+              intVal(
+                value.lo,
+                value.hi,
+                tightenLowerRel(value.minMinusLen, lhsValue.minMinusLen + align),
+                value.maxMinusLen,
+                value.align,
+              ),
+            );
+          }
+        }
+      }
+    }
     if (rhsIsLen && lhsReg !== null) {
       const value = getReg(next, lhsReg);
       if (isInt(value)) {
-        setReg(next, lhsReg, intVal(value.lo, value.hi, value.minMinusLen, tightenUpperRel(value.maxMinusLen, -1)));
+        setReg(next, lhsReg, intVal(value.lo, value.hi, value.minMinusLen, tightenUpperRel(value.maxMinusLen, -1), value.align));
       }
       next.lenLo = Math.max(next.lenLo, lhs.lo + 1);
     }
@@ -1107,29 +1267,40 @@ export function solveFlow(
   cfg: Cfg,
   profile: LeafProfile,
   callTargets: ReadonlyMap<number, CallTarget> | null = null,
+  entry: FlowState | null = null,
+  loopCaps: ReadonlyMap<number, readonly RegCap[]> | null = null,
 ): FlowOutcome {
   const states: (FlowState | null)[] = [];
   for (let i = 0; i < cfg.n; i++) {
     states.push(null);
   }
 
-  const initial: FlowState = {
-    regs: [],
-    lenLo: 0,
-    lenHi: profile.maxInputBytes,
-    stack: [],
-    flags: null,
-  };
-  for (const name of profile.calleeSaved) {
-    initial.regs[regIndex(name)] = { tag: "saved", origReg: name };
+  const initial: FlowState =
+    entry === null
+      ? {
+          regs: [],
+          lenLo: 0,
+          lenHi: profile.maxInputBytes,
+          lengthRegion: "buf",
+          regions: [],
+          stack: [],
+          flags: null,
+        }
+      : copyState(entry);
+  if (entry === null) {
+    for (const name of profile.calleeSaved) {
+      initial.regs[regIndex(name)] = { tag: "saved", origReg: name };
+    }
   }
   for (let i = 0; i < 16; i++) {
     if (initial.regs[i] === undefined) {
       initial.regs[i] = topVal();
     }
   }
-  initial.regs[regIndex(profile.inputPointerReg)] = ptrVal(0, 0, null);
-  initial.regs[regIndex(profile.inputLengthReg)] = intVal(0, profile.maxInputBytes, 0, 0);
+  if (entry === null) {
+    initial.regs[regIndex(profile.inputPointerReg)] = ptrVal(0, 0, null);
+    initial.regs[regIndex(profile.inputLengthReg)] = intVal(0, profile.maxInputBytes, 0, 0);
+  }
   states[0] = initial;
 
   const work: number[] = [0];
@@ -1157,9 +1328,15 @@ export function solveFlow(
       return null;
     }
     if (isBackEdge(from, to)) {
-      const widened = widenState(existing, incoming);
+      const caps = loopCaps === null ? null : (loopCaps.get(to) ?? null);
+      const widened = widenState(existing, incoming, caps, profile.widenCap);
       if (widened === null) {
-        return bad("stack-imbalance", insns[to] as DecodedInsn, "stack discipline", "the back edge reaches the header with a different saved-register stack");
+        return bad(
+          "stack-imbalance",
+          insns[to] as DecodedInsn,
+          "stack discipline",
+          "the back edge reaches the header with a different saved-register stack or contradicts a proven loop bound",
+        );
       }
       if (!equalState(existing, widened)) {
         states[to] = widened;

@@ -61,7 +61,23 @@ part of the binary that produces them.
 | `unreachable-instruction` | <Num>1</Num> | A decoded instruction cannot be reached from offset 0 |
 | `non-monotone-back-edge` | <Num>1</Num> | A loop cannot be shown to end: its counter has no bounded value, or the analysis does not converge |
 | `stack-imbalance` | <Num>1</Num> | `rsp` or a callee-saved register is not restored on return, a pop has no push, or the stack budget or alignment is broken |
-| `illegal-memory-access` | <Num>1</Num> | A load or store reaches outside the read-only input or the bounded stack frame, or uses RIP-relative or absolute addressing |
+| `illegal-memory-access` | <Num>1</Num> | A load or store reaches outside the region its pointer was declared over or the bounded stack frame, uses absolute addressing, or names a region no declaration bounds |
+
+## Contract-driven verification
+
+These codes come from checking a routine against its `contract.json`: the regions its
+pointer parameters name, the spans they declare, and what its returns and registers must
+be at every `ret`. They are reported by `zero catalog verify`, and by any verification a
+caller runs with a contract attached.
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `contract-unsupported` | <Num>1</Num> | A parameter range, a span, or a length variable has no bound the integer domain can track, so nothing about it can be proven |
+| `region-permission` | <Num>1</Num> | A pointer parameter declares write access to a region list that holds only read-only regions |
+| `return-value` | <Num>1</Num> | A value a contract declares as a return is not the kind it declares, or has no value the analysis can name |
+| `return-range-violation` | <Num>1</Num> | An integer return can leave its declared range, or a pointer return can leave the region and span it declares |
+| `preserved-register` | <Num>1</Num> | The body writes a register the contract lists in `abi.preserves` |
+| `undeclared-write` | <Num>1</Num> | The body writes a register the contract declares in neither `abi.clobbers` nor `abi.returns` |
 
 ## The second decoder
 
@@ -104,6 +120,29 @@ part of the binary that produces them.
 | `host-unavailable` | <Num>1</Num> | The host cannot build the helper, give the guest its namespaces, or deny it the host file system, so the case never ran |
 | `case-failed` | <Num>1</Num> | A public case returned another value, or the guest did not return |
 | `hidden-vector-mismatch` | <Num>1</Num> | A receipt records a failing case, so the revision cannot be published |
+
+## `verify-elf`
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `elf-malformed` | <Num>1</Num> | The image header, program header table, or section header table is truncated or malformed |
+| `elf-machine` | <Num>1</Num> | `e_machine` is not x86_64 |
+| `elf-type` | <Num>1</Num> | `e_type` is not `ET_EXEC` |
+| `elf-program-header` | <Num>1</Num> | A program header has a type this profile does not define |
+| `elf-interpreter`, `elf-dynamic`, `elf-dynamic-base` | <Num>1</Num> | The image asks for an interpreter, carries a dynamic section, or is `ET_DYN` |
+| `elf-relocation` | <Num>1</Num> | A section holds relocations |
+| `elf-stack` | <Num>1</Num> | `PT_GNU_STACK` is missing or requests an executable stack |
+| `elf-wx` | <Num>1</Num> | A segment is writable and executable, or not readable |
+| `elf-segment-unaligned`, `elf-segment-overlap`, `elf-layout` | <Num>1</Num> | A segment is not page-aligned, overlaps another, or lies outside the image |
+| `elf-entry` | <Num>1</Num> | `e_entry` is not the pinned envelope's address |
+| `elf-envelope` | <Num>1</Num> | The executable segment does not start at the envelope, or an envelope byte differs from the pinned byte |
+| `elf-region` | <Num>1</Num> | A range or catalog placement lies outside the executable segment, overlaps another, repeats an id, or has less capacity than used length |
+| `edge-into-trap` | <Num>1</Num> | A range names an allowed edge past its used length |
+| `elf-coverage` | <Num>1</Num> | An executable byte belongs to no envelope, range, or `0xCC` padding |
+| `elf-padding` | <Num>1</Num> | A byte past a range's used length is not `0xCC` |
+| `elf-inline-data` | <Num>1</Num> | The used bytes of an authored range do not decode as instructions |
+| `elf-syscall` | <Num>1</Num> | A raw `syscall` or `sysenter` lies outside the envelope and the audited catalog syscall ranges |
+| `project-missing`, `project-invalid` | <Num>1</Num> | The `--project` directory holds no project, or its catalog placement list will not parse |
 
 ## The guest and the ELF loader
 
