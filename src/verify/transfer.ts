@@ -118,7 +118,8 @@ function operandOf(insn: DecodedInsn, reg: string | null, sub: string | null, im
 }
 
 function flagFactFor(insn: DecodedInsn): FlagFact | null {
-  if (insn.opWidth === 128) {
+  // A vector width sets no arithmetic flag this model tracks.
+  if (insn.opWidth === 128 || insn.opWidth === 256 || insn.opWidth === 512) {
     return null;
   }
   if (insn.flagEffect === "cmp" && insn.memAccess.length === 0) {
