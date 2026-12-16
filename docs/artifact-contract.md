@@ -473,7 +473,7 @@ two are different runs with different reports.
 
 ### The host commands
 
-`zerolang-eval run-leaf --code FILE` runs one leaf and prints one JSON object.
+`zero run-leaf --code FILE` runs one leaf and prints one JSON object.
 `trace-leaf` takes the same arguments and adds `--max-steps N`, plus `--predict FILE` for a
 predicted trace. `--code` and `--stdin` accept a path, and the `-hex` forms take the bytes inline.
 `run-elf --elf FILE` runs one whole static program and prints the same report, with the
