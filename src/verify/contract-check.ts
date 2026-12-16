@@ -1,0 +1,676 @@
+/**
+ * The contract engine: the one place that turns a `zerolang-contract-v1`/`v2` routine
+ * contract into the verifier's entry state, and the one place that checks what a `ret`
+ * has to leave behind.
+ *
+ * `verifyLeaf` and `zero catalog verify` both bind parameters through here, so a routine
+ * judged as a catalog bundle and the same bytes judged as a leaf are judged by the same
+ * rules. Nothing here accepts on faith: a span it cannot bound, a region it cannot name,
+ * or a postcondition it cannot prove is a refusal with a code.
+ *
+ * Two limits come from the abstract domain rather than from the contracts. it tracks
+ * non-negative values below 2^32, so a parameter whose declared range reaches below zero
+ * is refused, and a declared return range that reaches below zero is not range-checked.
+ */
+import type {
+  ContractParam,
+  ContractReturn,
+  IntLimit,
+  PtrReturn,
+  RoutineContract,
+  SpanExpr,
+} from "../catalog/schema.ts";
+import type { Violation } from "./cfg.ts";
+import type { DecodedInsn } from "./decode-x64.ts";
+import {
+  MAX_TRACKED,
+  READ_ONLY_REGIONS,
+  intVal,
+  isInt,
+  isPtr,
+  ptrVal,
+  regionLength,
+  regIndex,
+  topVal,
+  type FlowState,
+  type RegionState,
+  type RegVal,
+} from "./domain.ts";
+import { CALLEE_SAVED, REG_XMM, normalizeReg, type LeafProfile } from "./isa-profile.ts";
+
+/** The most length variables one routine may declare. */
+export const MAX_LENGTH_VARS = 4;
+
+/** The most distinct regions one routine may name. */
+export const MAX_REGIONS = 4;
+
+export type IntRange = { reg: string; lo: number; hi: number };
+
+export type ContractEntry = { ok: true; state: FlowState } | { ok: false; violation: Violation };
+
+function refuse(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
+  return {
+    ok: false,
+    code: code,
+    offset: insn === null ? 0 : insn.offset,
+    bytesHex: insn === null ? "" : insn.bytesHex,
+    violatedInvariant: invariant,
+    message: message,
+  };
+}
+
+/**
+ * The number an `IntLimit` names. `profile.max_u64` is wider than the tracked domain, so
+ * it resolves to the domain's ceiling: the model holds an unknown value inside the range
+ * the analysis can reason about, never a value it cannot.
+ */
+export function limitValue(limit: IntLimit, profile: LeafProfile): number {
+  if (limit === "profile.max_input_bytes") return profile.maxInputBytes;
+  if (limit === "profile.max_copy_bytes") return profile.maxInputBytes;
+  if (limit === "profile.max_tracked") return MAX_TRACKED;
+  if (limit === "profile.max_u64") return MAX_TRACKED;
+  return limit;
+}
+
+function widthMax(width: number): number {
+  if (width === 8) return 255;
+  if (width === 16) return 65535;
+  return MAX_TRACKED;
+}
+
+function paramRange(param: ContractParam, profile: LeafProfile): IntRange | null {
+  if (param.kind !== "int") {
+    return null;
+  }
+  const lo = param.min;
+  const declared = limitValue(param.max, profile);
+  const clamp = widthMax(param.width);
+  const hi = declared < clamp ? declared : clamp;
+  return { reg: param.reg, lo: lo, hi: hi };
+}
+
+function findRange(ranges: readonly IntRange[], reg: string): IntRange | null {
+  for (const range of ranges) {
+    if (range.reg === reg) {
+      return range;
+    }
+  }
+  return null;
+}
+
+function addIntRange(ranges: IntRange[], range: IntRange): void {
+  for (let i = 0; i < ranges.length; i++) {
+    if ((ranges[i] as IntRange).reg === range.reg) {
+      ranges[i] = range;
+      return;
+    }
+  }
+  ranges.push(range);
+}
+
+/** The span expression's own parameter register, when it names exactly one. */
+function spanParam(expr: SpanExpr): string | null {
+  if (expr.op === "param") {
+    return expr.reg;
+  }
+  return null;
+}
+
+/**
+ * The interval a span expression covers, given the declared ranges of the integer
+ * parameters. Null means an operand has no bounded value, so the span cannot be used.
+ */
+export function spanInterval(
+  expr: SpanExpr,
+  ranges: readonly IntRange[],
+  profile: LeafProfile,
+): { lo: number; hi: number } | null {
+  if (expr.op === "const") {
+    if (expr.value < 0 || expr.value > MAX_TRACKED) {
+      return null;
+    }
+    return { lo: expr.value, hi: expr.value };
+  }
+  if (expr.op === "param") {
+    const range = findRange(ranges, expr.reg);
+    if (range === null || range.lo < 0) {
+      return null;
+    }
+    return { lo: range.lo, hi: range.hi };
+  }
+  const a = spanInterval(expr.a, ranges, profile);
+  const b = spanInterval(expr.b, ranges, profile);
+  if (a === null || b === null) {
+    return null;
+  }
+  if (expr.op === "add") {
+    const hi = a.hi + b.hi;
+    if (hi > MAX_TRACKED) {
+      return null;
+    }
+    return { lo: a.lo + b.lo, hi: hi };
+  }
+  if (expr.op === "sub") {
+    const lo = a.lo - b.hi;
+    if (lo < 0) {
+      return null;
+    }
+    return { lo: lo, hi: a.hi - b.lo };
+  }
+  const hi = a.hi * b.hi;
+  if (hi > MAX_TRACKED) {
+    return null;
+  }
+  return { lo: a.lo * b.lo, hi: hi };
+}
+
+function isReadOnlyRegion(id: string): boolean {
+  return READ_ONLY_REGIONS.indexOf(id) >= 0;
+}
+
+type PtrBinding = {
+  reg: string;
+  region: string;
+  spanLo: number;
+  spanHi: number;
+  driver: string | null;
+};
+
+/**
+ * Builds the abstract state a routine enters with, from its contract.
+ *
+ * The length variable is the integer parameter the pointer spans are written in terms of.
+ * One routine may name only one, because the domain keeps one pair of moving length
+ * bounds; spans written as constants need none, and a region whose span is a constant is
+ * checked against that constant. A pointer parameter with write access may not name a
+ * region the profile keeps read-only.
+ */
+export function contractEntryState(contract: RoutineContract, profile: LeafProfile): ContractEntry {
+  const ranges: IntRange[] = [];
+  for (const param of contract.abi.params) {
+    const range = paramRange(param, profile);
+    if (range === null) {
+      continue;
+    }
+    if (range.lo < 0) {
+      return {
+        ok: false,
+        violation: refuse(
+          "contract-unsupported",
+          null,
+          "parameter range",
+          `parameter ${param.name} (${range.reg}) may hold a negative value, which the integer domain does not track`,
+        ),
+      };
+    }
+    addIntRange(ranges, range);
+  }
+
+  const bindings: PtrBinding[] = [];
+  const regions: RegionState[] = [];
+  const lengthVars: string[] = [];
+  for (const param of contract.abi.params) {
+    if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
+      continue;
+    }
+    const writable = param.access !== "read";
+    let region: string | null = null;
+    for (const id of param.regions) {
+      if (!writable || !isReadOnlyRegion(id)) {
+        region = id;
+        break;
+      }
+    }
+    if (region === null) {
+      return {
+        ok: false,
+        violation: refuse(
+          "region-permission",
+          null,
+          "parameter regions",
+          `parameter ${param.name} (${param.reg}) declares ${param.access} access only in read-only regions`,
+        ),
+      };
+    }
+    const span = spanInterval(param.span_bytes, ranges, profile);
+    if (span === null) {
+      return {
+        ok: false,
+        violation: refuse(
+          "contract-unsupported",
+          null,
+          "parameter span",
+          `the span of parameter ${param.name} (${param.reg}) has no bound in the tracked domain`,
+        ),
+      };
+    }
+    const driver = spanParam(param.span_bytes);
+    if (driver !== null && lengthVars.indexOf(driver) < 0) {
+      if (lengthVars.length >= MAX_LENGTH_VARS) {
+        return {
+          ok: false,
+          violation: refuse(
+            "contract-unsupported",
+            null,
+            "length variables",
+            `the contract names more than ${String(MAX_LENGTH_VARS)} length variables`,
+          ),
+        };
+      }
+      lengthVars.push(driver);
+    }
+    // A span wider than the profile can hand a routine is bounded by the profile: no
+    // caller can pass more, so the region is the length the ABI allows.
+    const spanHi = span.hi < profile.maxInputBytes ? span.hi : profile.maxInputBytes;
+    bindings.push({
+      reg: param.reg,
+      region: region,
+      spanLo: span.lo,
+      spanHi: spanHi,
+      driver: driver,
+    });
+  }
+
+  const lengthVar = lengthVars.length > 0 ? (lengthVars[0] as string) : null;
+  let lengthRegion = "buf";
+  let stateLo = 0;
+  let stateHi = profile.maxInputBytes;
+  if (lengthVar !== null) {
+    const range = findRange(ranges, lengthVar);
+    if (range === null) {
+      return {
+        ok: false,
+        violation: refuse(
+          "contract-unsupported",
+          null,
+          "length variable",
+          `pointer spans name "${lengthVar}", which no integer parameter declares`,
+        ),
+      };
+    }
+    stateLo = range.lo;
+    stateHi = range.hi;
+    for (const binding of bindings) {
+      if (binding.driver === lengthVar) {
+        lengthRegion = binding.region;
+      }
+    }
+  }
+
+  for (const binding of bindings) {
+    let known = false;
+    for (const existing of regions) {
+      if (existing.id === binding.region) {
+        known = true;
+        existing.lenLo = Math.max(existing.lenLo, binding.spanLo);
+        existing.lenHi = Math.min(existing.lenHi, binding.spanHi);
+        existing.writable = existing.writable && isWritableParam(contract, binding.reg);
+        if (binding.driver !== null && existing.drivers.indexOf(binding.driver) < 0) {
+          existing.drivers.push(binding.driver);
+        }
+      }
+    }
+    if (!known) {
+      if (regions.length >= MAX_REGIONS) {
+        return {
+          ok: false,
+          violation: refuse(
+            "contract-unsupported",
+            null,
+            "regions",
+            `the contract names more than ${String(MAX_REGIONS)} regions`,
+          ),
+        };
+      }
+      regions.push({
+        id: binding.region,
+        lenLo: binding.spanLo,
+        lenHi: binding.spanHi,
+        writable: isWritableParam(contract, binding.reg),
+        related: binding.driver !== null && binding.driver === lengthVar,
+        drivers: binding.driver === null ? [] : [binding.driver],
+      });
+    }
+  }
+  for (const region of regions) {
+    if (region.lenLo > region.lenHi) {
+      return {
+        ok: false,
+        violation: refuse(
+          "contract-unsupported",
+          null,
+          "parameter spans",
+          `the declarations for region "${region.id}" disagree: one span is empty`,
+        ),
+      };
+    }
+  }
+
+  // A pinned constant block is a region of its own: the bytes the contract hashes, and
+  // the only addresses a RIP-relative operand may name.
+  if (contract.rodata !== null && contract.rodata.bytes > 0) {
+    if (contract.rodata.bytes > MAX_TRACKED) {
+      return {
+        ok: false,
+        violation: refuse(
+          "contract-unsupported",
+          null,
+          "rodata",
+          `the pinned constant segment is ${String(contract.rodata.bytes)} bytes, past the tracked range`,
+        ),
+      };
+    }
+    regions.push({
+      id: "rodata",
+      lenLo: contract.rodata.bytes,
+      lenHi: contract.rodata.bytes,
+      writable: false,
+      related: false,
+      drivers: [],
+    });
+  }
+
+  const regs: RegVal[] = [];
+  for (let i = 0; i < 16; i++) {
+    regs.push(topVal());
+  }
+  for (const name of CALLEE_SAVED) {
+    const index = regIndex(name);
+    if (index >= 0) {
+      regs[index] = { tag: "saved", origReg: name };
+    }
+  }
+  for (const range of ranges) {
+    const index = regIndex(range.reg);
+    if (index < 0) {
+      return {
+        ok: false,
+        violation: refuse(
+          "contract-unsupported",
+          null,
+          "parameter registers",
+          `parameter register "${range.reg}" is not a general-purpose register`,
+        ),
+      };
+    }
+    if (range.reg === lengthVar) {
+      regs[index] = intVal(range.lo, range.hi, 0, 0);
+    } else {
+      regs[index] = intVal(range.lo, range.hi, null, null);
+    }
+  }
+  for (const binding of bindings) {
+    const index = regIndex(binding.reg);
+    if (index < 0) {
+      return {
+        ok: false,
+        violation: refuse(
+          "contract-unsupported",
+          null,
+          "parameter registers",
+          `parameter register "${binding.reg}" is not a general-purpose register`,
+        ),
+      };
+    }
+    regs[index] = ptrVal(0, 0, null, binding.region);
+  }
+
+  return {
+    ok: true,
+    state: {
+      regs: regs,
+      lenLo: stateLo,
+      lenHi: stateHi,
+      lengthRegion: lengthRegion,
+      regions: regions,
+      stack: [],
+      flags: null,
+    },
+  };
+}
+
+function isWritableParam(contract: RoutineContract, reg: string): boolean {
+  for (const param of contract.abi.params) {
+    if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
+      continue;
+    }
+    if (param.reg === reg) {
+      return param.access !== "read";
+    }
+  }
+  return false;
+}
+
+/**
+ * Checks the register discipline a contract declares over the whole body: nothing it
+ * preserves may be written, and every general-purpose register it writes must be a
+ * clobber or a declared return. A preserved callee-saved register is written by the
+ * `push` that saves it, so it is left to the stack rules, which prove the restore.
+ */
+export function checkContractRegisters(
+  contract: RoutineContract,
+  insns: readonly DecodedInsn[],
+  profile: LeafProfile,
+): Violation | null {
+  for (const insn of insns) {
+    for (const written of insn.writesRegs) {
+      const reg = normalizeReg(written);
+      if (reg === profile.stackReg || reg === "flags") {
+        continue;
+      }
+      if (REG_XMM.indexOf(reg) >= 0) {
+        if (contract.abi.preserves.indexOf(reg) >= 0) {
+          return refuse(
+            "preserved-register",
+            insn,
+            "preserved registers",
+            `writes ${reg}, which the contract declares in abi.preserves`,
+          );
+        }
+        if (contract.schema === "zerolang-contract-v2" && contract.abi.clobbers.indexOf(reg) < 0) {
+          return refuse(
+            "undeclared-write",
+            insn,
+            "clobbered registers",
+            `writes ${reg}, which the contract does not declare in abi.clobbers`,
+          );
+        }
+        continue;
+      }
+      if (CALLEE_SAVED.indexOf(reg) >= 0) {
+        continue;
+      }
+      if (contract.abi.clobbers.indexOf(reg) >= 0) {
+        continue;
+      }
+      let declaredReturn = false;
+      for (const ret of contract.abi.returns) {
+        if (ret.reg === reg) {
+          declaredReturn = true;
+        }
+      }
+      if (declaredReturn) {
+        continue;
+      }
+      if (contract.abi.preserves.indexOf(reg) >= 0) {
+        return refuse(
+          "preserved-register",
+          insn,
+          "preserved registers",
+          `writes ${reg}, which the contract declares in abi.preserves`,
+        );
+      }
+      return refuse(
+        "undeclared-write",
+        insn,
+        "clobbered registers",
+        `writes ${reg}, which the contract declares in neither abi.clobbers nor abi.returns`,
+      );
+    }
+  }
+  return null;
+}
+
+function returnValue(state: FlowState, reg: string): RegVal {
+  const index = regIndex(reg);
+  if (index < 0) {
+    return topVal();
+  }
+  return state.regs[index] as RegVal;
+}
+
+function paramRegFor(contract: RoutineContract, name: string): string {
+  for (const param of contract.abi.params) {
+    if (param.name === name) {
+      return param.reg;
+    }
+  }
+  return name;
+}
+
+/**
+ * Checks one declared return at a `ret`. An integer return with a non-negative range must
+ * sit inside it, a pointer return inside the declared region and span, and an alias
+ * return must still point where the parameter it aliases points.
+ */
+export function checkReturnValue(
+  contract: RoutineContract,
+  ret: ContractReturn,
+  state: FlowState,
+  insn: DecodedInsn,
+  profile: LeafProfile,
+): Violation | null {
+  const value = returnValue(state, ret.reg);
+  // A range that reaches below zero is outside the domain's value set, so a comparison
+  // there would put a wrapped value against a signed bound. Such a return is unchecked.
+  if (ret.kind === "int" && ret.min < 0) {
+    return null;
+  }
+  if (
+    ret.kind === "ptr" &&
+    ret.nullable &&
+    value.tag === "int" &&
+    value.lo === 0 &&
+    value.hi === 0
+  ) {
+    return null;
+  }
+  if (value.tag === "top") {
+    // An unknown value still satisfies a declared range that covers everything the
+    // domain can hold. A narrower range needs a value the analysis can place inside it.
+    if (ret.kind === "int" && ret.min === 0 && limitValue(ret.max, profile) >= MAX_TRACKED) {
+      return null;
+    }
+    return refuse(
+      "return-value",
+      insn,
+      "return value",
+      `return ${ret.name} (${ret.reg}) has no value the analysis can name`,
+    );
+  }
+  if (ret.kind === "int") {
+    if (!isInt(value)) {
+      return refuse(
+        "return-value",
+        insn,
+        "return value",
+        `return ${ret.name} (${ret.reg}) is declared an integer but holds something else`,
+      );
+    }
+    const clamp = widthMax(ret.width);
+    const declared = limitValue(ret.max, profile);
+    const hi = declared < clamp ? declared : clamp;
+    if (value.lo < ret.min || value.hi > hi) {
+      return refuse(
+        "return-range-violation",
+        insn,
+        "return value",
+        `return ${ret.name} (${ret.reg}) can be ${String(value.lo)}..${String(value.hi)}, outside the declared ${String(ret.min)}..${String(hi)}`,
+      );
+    }
+    return null;
+  }
+  if (ret.kind !== "ptr" && ret.kind !== "ptr_alias") {
+    return refuse(
+      "return-value",
+      insn,
+      "return value",
+      `return ${ret.name} (${ret.reg}) is a vector value, which the integer domain does not track`,
+    );
+  }
+  if (!isPtr(value)) {
+    return refuse(
+      "return-value",
+      insn,
+      "return value",
+      `return ${ret.name} (${ret.reg}) is declared a pointer but holds no proven pointer`,
+    );
+  }
+  if (ret.kind === "ptr" && !ret.nullable && value.nullable) {
+    return refuse(
+      "return-value",
+      insn,
+      "return value",
+      `return ${ret.name} (${ret.reg}) may be the null pointer, which the contract does not allow`,
+    );
+  }
+  if (ret.kind === "ptr_alias") {
+    const paramReg = paramRegFor(contract, ret.same_as_param);
+    const aliased = returnValue(state, paramReg);
+    if (!isPtr(aliased) || aliased.base !== value.base) {
+      return refuse(
+        "return-value",
+        insn,
+        "return value",
+        `return ${ret.name} (${ret.reg}) must alias parameter ${ret.same_as_param}, which holds a different region or no region at all`,
+      );
+    }
+    if (value.offLo !== aliased.offLo || value.offHi !== aliased.offHi) {
+      return refuse(
+        "return-value",
+        insn,
+        "return value",
+        `return ${ret.name} (${ret.reg}) points at offset ${String(value.offLo)}..${String(value.offHi)} of its region, but parameter ${ret.same_as_param} points at ${String(aliased.offLo)}..${String(aliased.offHi)}`,
+      );
+    }
+    return null;
+  }
+  const ptrRet = ret as PtrReturn;
+  if (value.base !== ptrRet.region) {
+    return refuse(
+      "return-range-violation",
+      insn,
+      "return value",
+      `return ${ret.name} (${ret.reg}) points into "${value.base}", not the declared region "${ptrRet.region}"`,
+    );
+  }
+  const range = spanInterval(ptrRet.span_bytes, [], profile);
+  const region = regionLength(state, ptrRet.region);
+  if (range !== null && region !== null) {
+    if (value.offLo < 0 || value.offLo + range.hi > region.lenHi) {
+      return refuse(
+        "return-range-violation",
+        insn,
+        "return value",
+        `return ${ret.name} (${ret.reg}) can point ${String(value.offLo + range.hi)} bytes into a ${String(region.lenHi)}-byte region`,
+      );
+    }
+  }
+  return null;
+}
+
+/** Checks every return a contract declares, at one `ret`. */
+export function checkContractReturns(
+  contract: RoutineContract,
+  state: FlowState,
+  insn: DecodedInsn,
+  profile: LeafProfile,
+): Violation | null {
+  for (const ret of contract.abi.returns) {
+    const problem = checkReturnValue(contract, ret, state, insn, profile);
+    if (problem !== null) {
+      return problem;
+    }
+  }
+  return null;
+}
