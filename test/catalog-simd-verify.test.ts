@@ -1,0 +1,418 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { parseJson } from "../src/catalog/json.ts";
+import { validateContract } from "../src/catalog/schema.ts";
+import { computeBundleDigest, sha256Buffer } from "../src/catalog/validate.ts";
+import { verifyCatalogBundle } from "../src/catalog/verify.ts";
+import { REG64, REG_XMM } from "../src/verify/isa-profile.ts";
+import { ROOT, runCli } from "./harness.ts";
+
+type VerifyBundleReport = {
+  ok: boolean;
+  code: string;
+  message: string;
+  id: string | null;
+  version: string | null;
+  offset: number | null;
+  bytesHex: string | null;
+  facts: {
+    bytes: number;
+    instructions: number;
+    loops: number;
+    stackBytes: number;
+    isaProfile: string;
+    verificationMode: string;
+    oracleName: string;
+  } | null;
+};
+
+function allXmmExcept(excluded: readonly string[]): string[] {
+  return REG_XMM.filter((x) => excluded.indexOf(x) < 0);
+}
+
+function allGprExcept(excluded: readonly string[]): string[] {
+  return REG64.filter((r) => excluded.indexOf(r) < 0);
+}
+
+function hexToBuf(hex: string): Buffer {
+  const parts = hex.trim().split(/\s+/).filter((s) => s.length > 0);
+  return Buffer.from(parts.map((p) => Number.parseInt(p, 16)));
+}
+
+function makeSimdContract(
+  codeBytes: Buffer,
+  opts: {
+    id?: string;
+    schema?: string;
+    isaProfile?: string;
+    params?: Record<string, unknown>[];
+    returns?: Record<string, unknown>[];
+    clobbers?: string[];
+    preserves?: string[];
+    stackBytes?: number;
+    sideEffect?: string;
+    terminationKind?: string;
+    maxIterations?: Record<string, unknown> | null;
+    rodata?: Buffer | null;
+  } = {},
+): Record<string, unknown> {
+  const rodataSpec =
+    opts.rodata !== undefined && opts.rodata !== null
+      ? { sha256: sha256Buffer(opts.rodata), bytes: opts.rodata.length, align: 16 }
+      : null;
+  const clobbers = opts.clobbers ?? ["xmm0", "xmm1", "xmm2", "flags"];
+  const schema = opts.schema ?? "zerolang-contract-v2";
+  const isaProfile = opts.isaProfile ?? "zerolang-simd-v1";
+  const trackXmm = schema === "zerolang-contract-v2" && isaProfile === "zerolang-simd-v1";
+  const preserves =
+    opts.preserves ??
+    [
+      ...allGprExcept(clobbers),
+      ...(clobbers.indexOf("flags") >= 0 ? [] : ["flags"]),
+      ...(trackXmm ? allXmmExcept(clobbers) : []),
+    ];
+
+  return {
+    schema,
+    id: opts.id ?? "math/vec3_dot",
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: isaProfile,
+    verification_mode: "self_verified",
+    code_sha256: sha256Buffer(codeBytes),
+    code_bytes: codeBytes.length,
+    rodata: rodataSpec,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: opts.params ?? [
+        { reg: "xmm0", name: "a", kind: "vec4f", finite_only: true },
+        { reg: "xmm1", name: "b", kind: "vec4f", finite_only: true },
+      ],
+      returns: opts.returns ?? [{ reg: "xmm0", name: "dot", kind: "f32", finite_only: true }],
+      clobbers,
+      preserves,
+      stack_bytes: opts.stackBytes ?? 0,
+      stack_align: 8,
+    },
+    memory: {
+      side_effect_class: opts.sideEffect ?? "pure",
+      disjoint_pairs: [],
+      writes_only_declared_params: true,
+    },
+    termination: {
+      kind: opts.terminationKind ?? "straight_line",
+      max_iterations: opts.maxIterations ?? null,
+    },
+  };
+}
+
+function writeTempBundle(
+  codeHex: string,
+  contractObj: Record<string, unknown>,
+  opts: { rodata?: Buffer | null; tamperBin?: boolean } = {},
+): string {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-pr2-bundle-"));
+  mkdirSync(join(dir, "tests"), { recursive: true });
+  const binBuf = hexToBuf(codeHex);
+  const files: { path: string; data: Buffer }[] = [
+    { path: "intent.md", data: Buffer.from("# test routine\n", "utf8") },
+    { path: "convention.md", data: Buffer.from("# test convention\n", "utf8") },
+    { path: "proof-card.md", data: Buffer.from("# test proof card\n", "utf8") },
+    { path: "tests/public.json", data: Buffer.from('{"cases":[]}\n', "utf8") },
+    { path: "contract.json", data: Buffer.from(JSON.stringify(contractObj, null, 2) + "\n", "utf8") },
+    { path: "x86_64.bin", data: binBuf },
+    { path: "x86_64.hex", data: Buffer.from(codeHex + "\n", "utf8") },
+  ];
+  if (opts.rodata !== undefined && opts.rodata !== null) {
+    files.push({ path: "rodata.bin", data: opts.rodata });
+  }
+  const manifestFiles: Record<string, string> = {};
+  const entries: { path: string; sha256: string }[] = [];
+  for (const f of files) {
+    writeFileSync(join(dir, f.path), f.data);
+    const d = sha256Buffer(f.data);
+    manifestFiles[f.path] = d;
+    entries.push({ path: f.path, sha256: d });
+  }
+  const manifest = {
+    schema: "zerolang-manifest-v1",
+    id: contractObj["id"],
+    version: contractObj["version"],
+    files: manifestFiles,
+    bundle_digest: computeBundleDigest(entries),
+  };
+  writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
+  if (opts.tamperBin) {
+    const tampered = Buffer.from(binBuf);
+    tampered[0] = (tampered[0] as number) ^ 0xff;
+    writeFileSync(join(dir, "x86_64.bin"), tampered);
+  }
+  return dir;
+}
+
+function parseContractObj(obj: Record<string, unknown>) {
+  const parsed = parseJson(JSON.stringify(obj));
+  if (parsed.ok === false) throw new Error(parsed.message);
+  return validateContract(parsed.value);
+}
+
+test("zerolang-contract-v2 accepts valid f32/vec4f XMM contracts and refuses invalid ones", () => {
+  const code = hexToBuf("0f 59 c1 c3");
+  const valid = makeSimdContract(code);
+  assert.equal(parseContractObj(valid).ok, true);
+
+  // Refuses float param in zerolang-contract-v1
+  const v1Float = makeSimdContract(code, { schema: "zerolang-contract-v1" });
+  assert.equal(parseContractObj(v1Float).ok, false);
+
+  // Refuses float param in non-SIMD profile
+  const leafFloat = makeSimdContract(code, { isaProfile: "zerolang-leaf-v1" });
+  assert.equal(parseContractObj(leafFloat).ok, false);
+
+  // Refuses GPR register on f32 param
+  const gprOnFloat = makeSimdContract(code, {
+    params: [{ reg: "rdi", name: "x", kind: "f32" }],
+  });
+  assert.equal(parseContractObj(gprOnFloat).ok, false);
+
+  // Refuses XMM register on int param
+  const xmmOnInt = makeSimdContract(code, {
+    params: [{ reg: "xmm0", name: "n", kind: "int", width: 32, signed: false, min: 0, max: 10 }],
+  });
+  assert.equal(parseContractObj(xmmOnInt).ok, false);
+
+  // Refuses missing XMM register in clobbers/preserves partition
+  const missingXmm = makeSimdContract(code);
+  const abi = missingXmm["abi"] as Record<string, unknown>;
+  abi["preserves"] = (abi["preserves"] as string[]).filter((r) => r !== "xmm15");
+  assert.equal(parseContractObj(missingXmm).ok, false);
+
+  // Refuses float return listed in preserves
+  const retInPreserves = makeSimdContract(code, {
+    clobbers: ["xmm1", "flags"],
+    preserves: [...REG64, ...allXmmExcept(["xmm1"])],
+  });
+  assert.equal(parseContractObj(retInPreserves).ok, false);
+});
+
+test("zero catalog verify --dir verifies all 33 existing bundles in catalog/", () => {
+  const root = join(ROOT, "catalog");
+  let checked = 0;
+  for (const dom of readdirSync(root).sort()) {
+    const dp = join(root, dom);
+    if (!statSync(dp).isDirectory()) continue;
+    for (const dir of readdirSync(dp).sort()) {
+      const full = join(dp, dir);
+      const report = verifyCatalogBundle(full);
+      assert.equal(report.ok, true, `${dom}/${dir}: ${report.code}: ${report.message}`);
+      checked += 1;
+    }
+  }
+  assert.ok(checked >= 37, `expected at least 37 verified catalog bundles, got ${checked}`);
+
+  // Also test CLI invocation on one self_verified and one audited_syscall_primitive bundle
+  const cliSelf = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/memcpy@0.0.0"), "--json"]);
+  assert.equal(cliSelf.status, 0, cliSelf.stdout + cliSelf.stderr);
+  const selfReport = JSON.parse(cliSelf.stdout) as VerifyBundleReport;
+  assert.equal(selfReport.ok, true);
+  assert.equal(selfReport.code, "verified");
+
+  const cliSys = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/sys/write_all@0.0.0"), "--json"]);
+  assert.equal(cliSys.status, 0, cliSys.stdout + cliSys.stderr);
+  const sysReport = JSON.parse(cliSys.stdout) as VerifyBundleReport;
+  assert.equal(sysReport.ok, true);
+  assert.equal(sysReport.code, "audited-syscall-verified");
+
+  // Usage error without --dir
+  assert.equal(runCli(["catalog", "verify"]).status, 2);
+});
+
+test("zero catalog verify accepts pure SSE2 vec3_dot and multi-region framebuf+rodata+stack SIMD bundle", () => {
+  // 1. Pure SSE2 vec3_dot: mulps xmm0,xmm1; movaps xmm2,xmm0; shufps xmm2,xmm2,0x55; addss xmm0,xmm2; movhlps xmm2,xmm0; addss xmm0,xmm2; ret
+  const dotHex = "0f 59 c1 0f 28 d0 0f c6 d2 55 f3 0f 58 c2 0f 12 d0 f3 0f 58 c2 c3";
+  const dotDir = writeTempBundle(dotHex, makeSimdContract(hexToBuf(dotHex)));
+  try {
+    const res = runCli(["catalog", "verify", "--dir", dotDir, "--json"]);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    const rep = JSON.parse(res.stdout) as VerifyBundleReport;
+    assert.equal(rep.ok, true);
+    assert.equal(rep.code, "verified");
+    assert.equal(rep.facts?.isaProfile, "zerolang-simd-v1");
+    assert.equal(rep.facts?.stackBytes, 0);
+  } finally {
+    rmSync(dotDir, { recursive: true, force: true });
+  }
+
+  // 2. Multi-region writable framebuf + rodata with exact_rodata_digest + push rbx + aligned 32-byte local stack frame
+  // push rbx; sub rsp, 0x20; movaps xmm0,[rsi]; mulps xmm0,[rdx]; movaps [rsp],xmm0; movaps xmm1,[rsp]; movaps [rdi],xmm1; add rsp,0x20; pop rbx; ret
+  const rodata = Buffer.alloc(16, 0);
+  const roDigest = "sha256:" + createHash("sha256").update(rodata).digest("hex");
+  const fbHex = "53 48 83 ec 20 0f 28 06 0f 59 02 0f 29 04 24 0f 28 0c 24 0f 29 0f 48 83 c4 20 5b c3";
+  const fbContract = makeSimdContract(hexToBuf(fbHex), {
+    id: "img/scale_pixel",
+    rodata,
+    stackBytes: 40,
+    sideEffect: "mem_write",
+    params: [
+      { reg: "rdi", name: "dst", kind: "ptr", access: "write", regions: ["framebuf"], span_bytes: { op: "const", value: 16 }, align: 16, nullable: false },
+      { reg: "rsi", name: "src", kind: "ptr", access: "read", regions: ["framebuf", "scratch"], span_bytes: { op: "const", value: 16 }, align: 16, nullable: false },
+      { reg: "rdx", name: "gain", kind: "ptr", access: "read", regions: ["rodata"], span_bytes: { op: "const", value: 16 }, align: 16, nullable: false, exact_rodata_digest: roDigest },
+    ],
+    returns: [],
+    clobbers: ["xmm0", "xmm1", "flags"],
+  });
+  const fbDir = writeTempBundle(fbHex, fbContract, { rodata });
+  try {
+    const rep = verifyCatalogBundle(fbDir);
+    assert.equal(rep.ok, true, `${rep.code}: ${rep.message}`);
+    assert.equal(rep.facts?.stackBytes, 40);
+  } finally {
+    rmSync(fbDir, { recursive: true, force: true });
+  }
+});
+
+test("zero catalog verify fails closed on every negative violation", () => {
+  const cases: {
+    name: string;
+    hex: string;
+    opts?: Parameters<typeof makeSimdContract>[1];
+    tamperBin?: boolean;
+    expectedCode: string;
+  }[] = [
+    {
+      name: "tampered x86_64.bin",
+      hex: "0f 59 c1 c3",
+      tamperBin: true,
+      expectedCode: "catalog-digest-mismatch",
+    },
+    {
+      name: "SSE2 in zerolang-leaf-v1 bundle",
+      hex: "0f 59 c1 c3",
+      opts: { schema: "zerolang-contract-v1", isaProfile: "zerolang-leaf-v1", params: [], returns: [], clobbers: ["rax", "flags"] },
+      expectedCode: "opcode-not-allowed",
+    },
+    {
+      name: "syscall in self_verified zerolang-simd-v1",
+      hex: "0f 05 c3",
+      opts: { params: [], returns: [], clobbers: ["rax", "rcx", "r11", "flags"] },
+      expectedCode: "opcode-not-allowed",
+    },
+    {
+      name: "external call in bundle",
+      hex: "e8 00 00 00 00 c3",
+      opts: { params: [], returns: [], clobbers: ["rax", "flags"] },
+      expectedCode: "external-call-not-allowed",
+    },
+    {
+      name: "RIP-relative SSE load",
+      hex: "0f 28 05 00 00 00 00 c3",
+      expectedCode: "illegal-memory-access",
+    },
+    {
+      name: "write to read-only pointer param",
+      hex: "0f 29 07 c3",
+      opts: {
+        params: [
+          { reg: "rdi", name: "src", kind: "ptr", access: "read", regions: ["rodata"], span_bytes: { op: "const", value: 16 }, align: 16, nullable: false },
+          { reg: "xmm0", name: "v", kind: "vec4f" },
+        ],
+        returns: [],
+        clobbers: ["flags"],
+      },
+      expectedCode: "illegal-memory-access",
+    },
+    {
+      name: "constant-offset OOB past fixed struct_ptr span",
+      hex: "0f 28 47 20 c3",
+      opts: {
+        params: [
+          { reg: "rdi", name: "ray", kind: "struct_ptr", struct_type: "ray_v1", access: "read", regions: ["scratch"], span_bytes: { op: "const", value: 32 }, align: 16, nullable: false },
+        ],
+      },
+      expectedCode: "illegal-memory-access",
+    },
+    {
+      name: "dereference unproven register r8",
+      hex: "41 0f 28 00 c3",
+      expectedCode: "illegal-memory-access",
+    },
+    {
+      name: "local stack frame exceeds abi.stack_bytes",
+      hex: "48 83 ec 40 48 83 c4 40 c3",
+      opts: { stackBytes: 32, params: [], returns: [], clobbers: ["flags"] },
+      expectedCode: "stack-imbalance",
+    },
+    {
+      name: "unbalanced local stack frame at ret",
+      hex: "48 83 ec 20 c3",
+      opts: { stackBytes: 32, params: [], returns: [], clobbers: ["flags"] },
+      expectedCode: "stack-imbalance",
+    },
+    {
+      name: "stack access past local frame into saved slot",
+      hex: "48 83 ec 10 0f 29 44 24 10 48 83 c4 10 c3",
+      opts: { stackBytes: 16, params: [{ reg: "xmm0", name: "v", kind: "vec4f" }], returns: [], clobbers: ["flags"] },
+      expectedCode: "illegal-memory-access",
+    },
+    {
+      name: "undeclared XMM clobber on preserved xmm8",
+      hex: "45 0f 57 c0 c3",
+      opts: { clobbers: ["xmm0", "flags"] },
+      expectedCode: "clobber-violation",
+    },
+    {
+      name: "undeclared GPR clobber on preserved r11",
+      hex: "45 31 db c3",
+      opts: { clobbers: ["xmm0", "flags"] },
+      expectedCode: "clobber-violation",
+    },
+    {
+      name: "loop inside straight_line contract",
+      hex: "b9 04 00 00 00 ff c9 75 fc c3",
+      opts: { params: [], returns: [], clobbers: ["rcx", "flags"], terminationKind: "straight_line" },
+      expectedCode: "termination-mismatch",
+    },
+  ];
+
+  for (const c of cases) {
+    const contract = makeSimdContract(hexToBuf(c.hex), c.opts);
+    const dir = writeTempBundle(c.hex, contract, { tamperBin: c.tamperBin });
+    try {
+      const rep = verifyCatalogBundle(dir);
+      assert.equal(rep.ok, false, `${c.name}: expected refusal`);
+      assert.equal(rep.code, c.expectedCode, `${c.name}: got ${rep.code}: ${rep.message}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("verify-leaf --calls refuses calling a zerolang-simd-v1 target from a v1 leaf", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-pr2-calls-"));
+  try {
+    const contract = makeSimdContract(hexToBuf("0f 59 c1 c3"));
+    const tablePath = join(dir, "calls.json");
+    writeFileSync(
+      tablePath,
+      JSON.stringify({
+        caller_range_id: "leaf_caller",
+        caller_va: 0x1000,
+        targets: [{ range_id: "vec3_dot", entry_va: 0x1100, contract }],
+      }),
+      "utf8",
+    );
+    // call 0x1100; ret
+    const res = runCli(["verify-leaf", "--hex", "e8 fb 00 00 00 c3", "--calls", tablePath]);
+    assert.equal(res.status, 1);
+    const report = JSON.parse(res.stdout) as { ok: boolean; code: string };
+    assert.equal(report.ok, false);
+    assert.equal(report.code, "capability-denied");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

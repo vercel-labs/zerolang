@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 
 import { parseJson } from "./catalog/json.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
+import { verifyCatalogBundle } from "./catalog/verify.ts";
 import { hostCommand } from "./host/cli.ts";
 import { parseCallContext, type CallContext } from "./verify/calls.ts";
 import { sourceForOffset } from "./host/source-json.ts";
@@ -191,8 +192,18 @@ function verifyCommand(args: readonly string[]): number {
 
 function catalogCommand(args: readonly string[]): number {
   const sub: string = args.length > 0 ? (args[0] as string) : "";
+  if (sub === "verify") {
+    const rest: readonly string[] = args.slice(1);
+    const dirArg = flagValue(rest, "--dir");
+    if (dirArg === null) {
+      return usageError("catalog verify needs --dir <bundle-dir>");
+    }
+    const report = verifyCatalogBundle(dirArg);
+    process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+    return report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
   if (sub !== "validate") {
-    return usageError(sub === "" ? "catalog needs a subcommand (validate)" : `unknown catalog subcommand: ${sub}`);
+    return usageError(sub === "" ? "catalog needs a subcommand (validate, verify)" : `unknown catalog subcommand: ${sub}`);
   }
   const rest: readonly string[] = args.slice(1);
   const dirArg = flagValue(rest, "--dir");
