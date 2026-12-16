@@ -10,6 +10,11 @@ import { address, bytes, offset, sum } from "./leaf-sum";
 import s from "./figures.module.css";
 
 const load = 4;
+// One row at every width. Below 740px the figure shows the bytes up to and
+// including the load (0000..000c), and below 550px only 0005..000c, so the
+// labels stay readable and the scan still ends on 0009 with 0f b6 0c 17 shown.
+const mid = { start: 0, end: 13 };
+const phone = { start: 5, end: 13 };
 const instructionAt = sum.flatMap(([hex], i) => hex.split(" ").map(() => i));
 
 function step(i: number, selected: number) {
@@ -139,9 +144,11 @@ export function HeroFigure() {
         <div className={s.wide}>
           <Relief start={0} end={bytes.length} {...controls} />
         </div>
-        <div className={s.narrow}>
-          <Relief start={0} end={13} {...controls} />
-          <Relief start={13} end={bytes.length} {...controls} />
+        <div className={s.mid}>
+          <Relief start={mid.start} end={mid.end} {...controls} />
+        </div>
+        <div className={s.phone}>
+          <Relief start={phone.start} end={phone.end} {...controls} />
         </div>
       </div>
       <div className={s.decode} aria-hidden="true">
@@ -149,9 +156,11 @@ export function HeroFigure() {
           <div
             key={hex}
             {...step(i, selected)}
-            onAnimationStart={() => setPlaying(i)}
+            onAnimationStart={() => {
+              if (i <= load) setPlaying(i);
+            }}
             onAnimationEnd={() => {
-              if (i === sum.length - 1) {
+              if (i === load) {
                 setScan(false);
                 setPlaying(load);
               }
