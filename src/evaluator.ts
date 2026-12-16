@@ -17,7 +17,7 @@ import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, verifyLeaf, type VerifyResult } from "./verify/index.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.10.0";
+const VERSION: string = "0.11.0";
 const TARGET: string = "linux-x86_64";
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
