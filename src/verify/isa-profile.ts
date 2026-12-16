@@ -95,6 +95,12 @@ export type LeafProfile = {
   maxLeafBytes: number;
   maxInputBytes: number;
   maxStackBytes: number;
+  /**
+   * The ceiling a loop's induction value widens to. A profile that verifies longer
+   * routines raises it; a leaf keeps it at the input limit, so an unguarded counter
+   * reaches it and the loop loses its proof.
+   */
+  widenCap: number;
   allowedSideEffects: readonly string[];
   trapByte: number;
   stackReg: string;
@@ -112,6 +118,7 @@ export const LEAF_PROFILE: LeafProfile = {
   maxLeafBytes: 128,
   maxInputBytes: 4096,
   maxStackBytes: 64,
+  widenCap: 8192,
   allowedSideEffects: ["pure"],
   trapByte: 0xcc,
   stackReg: "rsp",
@@ -129,6 +136,7 @@ export const SIMD_PROFILE: LeafProfile = {
   maxLeafBytes: 4096,
   maxInputBytes: 4096,
   maxStackBytes: 512,
+  widenCap: 8192,
   allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
   trapByte: 0xcc,
   stackReg: "rsp",

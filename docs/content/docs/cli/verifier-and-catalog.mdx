@@ -1,7 +1,7 @@
 ---
 title: Verifier, catalog and offset commands
-description: Flags, JSON report fields, and examples for zero verify-leaf, zero catalog validate, zero lint-offsets and zero offset propose
-summary: Static leaf verification, direct call-contract checking, source-line mapping, catalog bundle validation, ruler and branch-comment checks, and the displacements a length-changing edit breaks.
+description: Flags, JSON report fields, and examples for zero verify-leaf, zero verify-elf, zero catalog validate, zero lint-offsets and zero offset propose
+summary: Static leaf and whole-image verification, direct call-contract checking, source-line mapping, catalog bundle validation, ruler and branch-comment checks, and the displacements a length-changing edit breaks.
 related:
   - /docs/cli
   - /docs/cli/host-execution
@@ -9,8 +9,8 @@ related:
   - /docs/reference/failure-codes
 ---
 
-All four commands run statically inside the binary and write no file. Three of them start no guest
-and open no store. `offset propose` opens a project only to read one range's bytes.
+All five commands run statically inside the binary and write no file. None starts a guest.
+`verify-elf` and `offset propose` open a project, and both only read it.
 
 ## `zero verify-leaf`
 
@@ -180,6 +180,50 @@ site, and applies the callee's summary instead of re-analyzing its body. A failu
 `call-cycle`, `capability-denied`, `contract-precondition-failed`, `aliasing-unproven`, or
 `edge-out-of-range`. A malformed table, one whose `contract` omits a required field included, exits
 1 with `contract-violation` rather than falling back to an empty table.
+
+## `zero verify-elf`
+
+Verifies one whole static ELF64 image. It reads the ELF header, the program headers, and the bytes
+of every segment, and it enforces `docs/artifact-contract.md` §2. It runs nothing and writes nothing.
+
+### `verify-elf` flags
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--elf <path>` | yes | The image. |
+| `--project <dir>` | yes | The project whose ranges and catalog placements the image is checked against. |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+The project's `ranges` are the model-authored ranges. Its optional `catalog_ranges` list holds the
+placed catalog bundles, one record per range with `range_id`, `file_offset`, `capacity`,
+`used_length`, `verification_mode`, and `side_effect_class`. A list that will not parse exits 1
+with `project-invalid`.
+
+### Checks
+
+- The header is ELF64 little-endian x86_64, `ET_EXEC`, with `e_ehsize` 64 and `e_phentsize` 56. A
+  dynamic executable is refused as `elf-dynamic-base`.
+- No `PT_INTERP`, no `PT_DYNAMIC`, and no `SHT_REL` or `SHT_RELA` section.
+- Every `PT_LOAD` is readable and strictly `W^X`. A segment that is writable and executable is
+  `elf-wx`. Segments are page-aligned and do not overlap in memory or in the file.
+- One `PT_GNU_STACK` exists without `PF_X`.
+- `e_entry` is the pinned envelope at `0x401000`, whose 141 bytes and SHA-256 are fixed by the
+  verifier.
+- Every byte of the executable segment is covered by the envelope, an authored range, a catalog
+  range, or `0xCC` padding. An uncovered byte becomes `elf-coverage`, and a non-`0xCC` byte past a
+  range's used length becomes `elf-padding`.
+- The used bytes of every authored range decode as instructions. Bytes that do not frame as
+  instructions are `elf-inline-data`.
+- A raw `syscall` (`0f 05`) appears only in the envelope or in a catalog range whose contract mode
+  is `audited_syscall_primitive` with a `syscall:*` side effect. Anywhere else, including an
+  authored range, it is `elf-syscall`. `sysenter` is refused everywhere.
+
+### Report
+
+An accepted image prints `ok: true` and `code: "verified"`, with `elf.entry`, the segment table, the
+region table, and every syscall site. The region table names the envelope, each authored range, each
+catalog range, and each run of padding, with its offset, length, digest, and whether it may issue a
+syscall. A refused image prints `ok: false`, `code`, `message`, `offset`, and `bytesHex`, and exits 1.
 
 ## `zero catalog validate`
 

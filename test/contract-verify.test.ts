@@ -1,0 +1,438 @@
+/**
+ * Contract-driven verification: the obligations a `zerolang-contract-v1` routine
+ * contract adds on top of the leaf rules.
+ *
+ * Every acceptance here has a refusal beside it that must stay a refusal, because the
+ * contract engine decides what a catalog routine may do to its caller's memory.
+ */
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { parseJson } from "../src/catalog/json.ts";
+import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
+import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
+import { verifyLeaf, type VerifyResult } from "../src/verify/index.ts";
+import { ROOT } from "./harness.ts";
+
+const ALL_GPRS: readonly string[] = [
+  "rax", "rcx", "rdx", "rbx", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rsp",
+];
+
+function bytesOf(hex: string): number[] {
+  return hex.trim().split(/\s+/).map((piece) => Number.parseInt(piece, 16));
+}
+
+type ContractOptions = {
+  clobbers?: string[];
+  preserves?: string[];
+  stackBytes?: number;
+  sideEffect?: string;
+  termination?: { kind: string; max_iterations: unknown };
+  rodata?: { sha256: string; bytes: number; align: number } | null;
+};
+
+function preservesFor(clobbers: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const reg of ALL_GPRS) {
+    if (clobbers.indexOf(reg) < 0) {
+      out.push(reg);
+    }
+  }
+  return out;
+}
+
+/** A contract that passes the schema, with only the fields a test cares about set. */
+function contractOf(
+  params: unknown[],
+  returns: unknown[],
+  options: ContractOptions = {},
+): RoutineContract {
+  const clobbers = options.clobbers ?? ["rax", "rcx", "flags"];
+  const abi = {
+    params: params,
+    returns: returns,
+    clobbers: clobbers,
+    preserves: options.preserves ?? preservesFor(clobbers.concat(["flags"])),
+    stack_bytes: options.stackBytes ?? 0,
+    stack_align: 8,
+  };
+  const raw = {
+    schema: "zerolang-contract-v1",
+    id: "test/routine",
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-leaf-v1",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "0".repeat(64),
+    code_bytes: 64,
+    rodata: options.rodata ?? null,
+    allowed_entry_offsets: [0],
+    abi: abi,
+    memory: {
+      side_effect_class: options.sideEffect ?? "mem_write",
+      disjoint_pairs: [],
+      writes_only_declared_params: true,
+    },
+    termination: options.termination ?? { kind: "straight_line", max_iterations: null },
+  };
+  const parsed = parseJson(JSON.stringify(raw));
+  if (parsed.ok === false) {
+    throw new Error("contract fixture is not JSON: " + parsed.message);
+  }
+  const validated = validateContract(parsed.value);
+  if (validated.ok === false) {
+    const first = validated.errors[0];
+    throw new Error("contract fixture rejected: " + (first === undefined ? "?" : first.path + ": " + first.message));
+  }
+  return validated.value;
+}
+
+function ptrParam(
+  reg: string,
+  access: string,
+  regions: string[],
+  span: unknown,
+  nullable: boolean = false,
+): unknown {
+  return {
+    reg: reg,
+    name: reg,
+    kind: "ptr",
+    access: access,
+    regions: regions,
+    span_bytes: span,
+    align: 1,
+    nullable: nullable,
+  };
+}
+
+function intParam(reg: string, max: unknown, width: number = 64): unknown {
+  return { reg: reg, name: reg, kind: "int", width: width, signed: false, min: 0, max: max };
+}
+
+function spanConst(value: number): unknown {
+  return { op: "const", value: value };
+}
+
+function spanParam(reg: string): unknown {
+  return { op: "param", reg: reg };
+}
+
+function run(hex: string, contract: RoutineContract): VerifyResult {
+  return verifyLeaf(bytesOf(hex), LEAF_PROFILE, null, contract);
+}
+
+// A store through a write parameter is allowed exactly inside the span it declared.
+test("a store inside a declared writable region verifies", () => {
+  const contract = contractOf(
+    [ptrParam("rdi", "write", ["scratch"], spanConst(8))],
+    [],
+    { clobbers: ["rax", "flags"] },
+  );
+  const result = run("88 07 c3", contract);
+  assert.equal(result.ok, true, result.message);
+});
+
+test("a store one byte past the declared span is refused", () => {
+  const contract = contractOf(
+    [ptrParam("rdi", "write", ["scratch"], spanConst(8))],
+    [],
+    { clobbers: ["rax", "flags"] },
+  );
+  const result = run("88 47 08 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "illegal-memory-access");
+  assert.match(result.message, /region bounded at 8/);
+});
+
+test("a store one byte past the span is refused for a read span as well", () => {
+  const contract = contractOf(
+    [ptrParam("rdi", "read", ["buf"], spanConst(8))],
+    [],
+    { clobbers: ["rax", "flags"] },
+  );
+  const result = run("8a 47 08 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "illegal-memory-access");
+});
+
+// The input region is read-only whatever the contract says about other regions.
+test("a store through a read-only region is refused", () => {
+  const contract = contractOf(
+    [ptrParam("rdi", "read", ["buf"], spanConst(8))],
+    [],
+    { clobbers: ["rax", "flags"] },
+  );
+  const result = run("88 07 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "illegal-memory-access");
+  assert.match(result.message, /region buf is read-only/);
+});
+
+test("a contract that declares write access to a read-only region only is refused", () => {
+  const contract = contractOf(
+    [ptrParam("rdi", "write", ["buf", "rodata"], spanConst(8))],
+    [],
+    { clobbers: ["rax", "flags"] },
+  );
+  const result = run("88 07 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "region-permission");
+});
+
+// Memory may only be touched through a pointer the contract declares.
+test("a store through a register the contract does not declare is refused", () => {
+  const contract = contractOf(
+    [ptrParam("rdi", "write", ["scratch"], spanConst(8))],
+    [],
+    { clobbers: ["rax", "flags"] },
+  );
+  const result = run("88 06 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "illegal-memory-access");
+  assert.match(result.message, /not a proven pointer/);
+});
+
+// Two spans over one region are interchangeable only once the routine proves the two
+// length variables equal, which is what span_eq's guard does.
+const TWO_SPAN_PARAMS: unknown[] = [
+  ptrParam("rdi", "read", ["buf"], spanParam("rsi")),
+  ptrParam("rdx", "read", ["buf"], spanParam("rcx")),
+  intParam("rsi", "profile.max_input_bytes"),
+  intParam("rcx", "profile.max_input_bytes"),
+];
+
+test("a second length variable proven equal to the first bounds the access", () => {
+  const contract = contractOf(TWO_SPAN_PARAMS, [
+    { reg: "rax", name: "value", kind: "int", width: 64, signed: false, min: 0, max: 255 },
+  ]);
+  // xor eax,eax; cmp rsi,rcx; jne ret; test rsi,rsi; jz ret; mov al,[rdx]; ret
+  const result = run("31 c0 48 39 ce 75 07 48 85 f6 74 02 8a 02 c3", contract);
+  assert.equal(result.ok, true, result.message);
+});
+
+test("a second length variable that is not proven equal refuses the access", () => {
+  const contract = contractOf(TWO_SPAN_PARAMS, [
+    { reg: "rax", name: "value", kind: "int", width: 64, signed: false, min: 0, max: 255 },
+  ]);
+  // mov al,[rdx]; ret
+  const result = run("8a 02 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "illegal-memory-access");
+  assert.match(result.message, /not proven equal to the length variable/);
+});
+
+// Return values.
+test("a return inside its declared range verifies", () => {
+  const contract = contractOf([], [
+    { reg: "rax", name: "status", kind: "int", width: 64, signed: false, min: 0, max: 1 },
+  ]);
+  const result = run("31 c0 c3", contract);
+  assert.equal(result.ok, true, result.message);
+});
+
+test("a return outside its declared range is refused", () => {
+  const contract = contractOf([], [
+    { reg: "rax", name: "status", kind: "int", width: 64, signed: false, min: 0, max: 1 },
+  ]);
+  // mov eax,2; ret
+  const result = run("b8 02 00 00 00 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "return-range-violation");
+});
+
+test("a return the analysis cannot name is refused for a narrow range", () => {
+  const contract = contractOf([ptrParam("rdi", "read", ["buf"], spanParam("rsi")), intParam("rsi", "profile.max_input_bytes")], [
+    { reg: "rax", name: "status", kind: "int", width: 64, signed: false, min: 0, max: 1 },
+  ]);
+  // cmp rsi,8; jb ret; mov rax,[rdi]; ret
+  const result = run("48 83 fe 08 72 03 48 8b 07 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "return-value");
+  assert.match(result.message, /no value the analysis can name/);
+});
+
+// Register discipline.
+test("writing a preserved register is refused", () => {
+  const contract = contractOf([], [], {
+    clobbers: ["rax", "flags"],
+    preserves: preservesFor(["rax", "flags"]),
+  });
+  const ok = run("31 c0 c3", contract);
+  assert.equal(ok.ok, true, ok.message);
+  const bad = run("31 db c3", contract);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.code, "stack-imbalance");
+});
+
+test("a contract still has to restore what it saves", () => {
+  const contract = contractOf([], [], { clobbers: ["rax", "flags"] });
+  const ok = run("53 5b 31 c0 c3", contract);
+  assert.equal(ok.ok, true, ok.message);
+  // push rbx; push rbp; pop rbp; ret
+  const bad = run("53 55 5d c3", contract);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.code, "stack-imbalance");
+});
+
+// The pinned constant segment.
+const RODATA = { sha256: "sha256:" + "1".repeat(64), bytes: 4, align: 1 };
+
+test("a RIP-relative load inside the pinned constant segment verifies", () => {
+  const contract = contractOf([], [], { clobbers: ["rax", "flags"], rodata: RODATA, sideEffect: "pure" });
+  // mov al,[rip+0]; ret
+  const result = run("8a 05 00 00 00 00 c3", contract);
+  assert.equal(result.ok, true, result.message);
+});
+
+test("a RIP-relative load past the constant segment is refused", () => {
+  const contract = contractOf([], [], { clobbers: ["rax", "flags"], rodata: RODATA, sideEffect: "pure" });
+  const result = run("8a 05 08 00 00 00 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "illegal-memory-access");
+});
+
+test("a RIP-relative store into the constant segment is refused", () => {
+  const contract = contractOf([], [], { clobbers: ["rax", "flags"], rodata: RODATA });
+  const result = run("88 05 00 00 00 00 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "illegal-memory-access");
+});
+
+test("a RIP-relative load with no constant segment declared is refused", () => {
+  const contract = contractOf([], [], { clobbers: ["rax", "flags"], sideEffect: "pure" });
+  const result = run("8a 05 00 00 00 00 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "illegal-memory-access");
+  assert.match(result.message, /declares none/);
+});
+
+// Strided copy loops: the rounded-down trip count and the aligned stride are what prove
+// the wide loads stay inside the span.
+const COPY_PARAMS: unknown[] = [
+  ptrParam("rdi", "write", ["scratch", "arena", "framebuf", "stack"], spanParam("rdx")),
+  ptrParam("rsi", "read", ["buf", "rodata", "scratch"], spanParam("rdx")),
+  intParam("rdx", "profile.max_copy_bytes"),
+];
+
+test("a strided copy loop that rounds its trip count verifies", () => {
+  const contract = contractOf(COPY_PARAMS, [], {
+    clobbers: ["rax", "rcx", "r8", "r9", "flags"],
+    termination: { kind: "bounded_loop", max_iterations: spanParam("rdx") },
+  });
+  // xor ecx,ecx; mov r9,rdx; and r9,-8; jz done; L: mov r8,[rsi+rcx];
+  // mov [rdi+rcx],r8; add rcx,8; cmp rcx,r9; jb L; done: ret
+  const result = run("31 c9 49 89 d1 49 83 e1 f8 74 11 4c 8b 04 0e 4c 89 04 0f 48 83 c1 08 4c 39 c9 72 ef c3", contract);
+  assert.equal(result.ok, true, result.message);
+});
+
+test("a strided copy loop with no rounded trip count is refused", () => {
+  const contract = contractOf(COPY_PARAMS, [], {
+    clobbers: ["rax", "rcx", "r8", "r9", "flags"],
+    termination: { kind: "bounded_loop", max_iterations: spanParam("rdx") },
+  });
+  // xor ecx,ecx; L: mov r8,[rsi+rcx]; mov [rdi+rcx],r8; add rcx,8;
+  // cmp rcx,rdx; jb L; done: ret
+  const result = run("31 c9 4c 8b 04 0e 4c 89 04 0f 48 83 c1 08 48 39 d1 72 ef c3", contract);
+  assert.equal(result.ok, false, "a stride loop guarded only by the copy length must be refused");
+  assert.equal(result.code, "illegal-memory-access");
+});
+
+// A span the analysis cannot bound leaves nothing to check the access against.
+test("a span with no bound in the tracked domain is refused", () => {
+  const contract = contractOf(
+    [ptrParam("rdi", "write", ["scratch"], { op: "sub", a: spanParam("rdx"), b: spanConst(1) }), intParam("rdx", "profile.max_input_bytes")],
+    [],
+    { clobbers: ["rax", "flags"] },
+  );
+  const result = run("88 07 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "contract-unsupported");
+});
+
+/**
+ * The catalog routines the contract engine proves today, and the reason it refuses each
+ * of the rest. `zero catalog verify` is the acceptance gate for the catalog; this table is
+ * the boundary between the two engines, so a change to either shows up here.
+ */
+const CATALOG_REFUSALS: { id: string; code: string }[] = [
+  { id: "arena/alloc", code: "return-value" },
+  { id: "core/fmt_i64_dec", code: "capacity-overflow" },
+  { id: "core/fmt_u64_dec", code: "non-monotone-back-edge" },
+  { id: "core/fmt_u64_hex", code: "non-monotone-back-edge" },
+  { id: "core/parse_i64_dec", code: "return-value" },
+  { id: "core/sort_u64", code: "contract-unsupported" },
+  { id: "img/fmt_ppm_header", code: "capacity-overflow" },
+  { id: "img/write_png_stored", code: "capacity-overflow" },
+  { id: "sys/close", code: "opcode-not-allowed" },
+  { id: "sys/exit", code: "opcode-not-allowed" },
+  { id: "sys/fstat", code: "opcode-not-allowed" },
+  { id: "sys/getcwd", code: "opcode-not-allowed" },
+  { id: "sys/getdents64", code: "opcode-not-allowed" },
+  { id: "sys/mmap", code: "opcode-not-allowed" },
+  { id: "sys/munmap", code: "opcode-not-allowed" },
+  { id: "sys/newfstatat", code: "opcode-not-allowed" },
+  { id: "sys/open", code: "opcode-not-allowed" },
+  { id: "sys/openat", code: "opcode-not-allowed" },
+  { id: "sys/read", code: "opcode-not-allowed" },
+  { id: "sys/write", code: "opcode-not-allowed" },
+  { id: "sys/write_all", code: "opcode-not-allowed" },
+];
+
+function catalogBundles(): { id: string; dir: string }[] {
+  const out: { id: string; dir: string }[] = [];
+  for (const root of readdirSync(join(ROOT, "catalog"))) {
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(join(ROOT, "catalog", root));
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const dir = join(ROOT, "catalog", root, entry);
+      try {
+        readFileSync(join(dir, "contract.json"));
+      } catch {
+        continue;
+      }
+      out.push({ id: root + "/" + entry.replace(/@.*$/, ""), dir: dir });
+    }
+  }
+  return out;
+}
+
+test("the contract engine proves every catalog routine the boundary table accepts", () => {
+  const bundles = catalogBundles();
+  assert.ok(bundles.length >= 33, "catalog bundles found: " + String(bundles.length));
+  for (const bundle of bundles) {
+    const raw = JSON.parse(readFileSync(join(bundle.dir, "contract.json"), "utf8"));
+    const parsed = parseJson(JSON.stringify(raw));
+    if (parsed.ok === false) {
+      throw new Error(bundle.id + ": " + parsed.message);
+    }
+    const validated = validateContract(parsed.value);
+    if (validated.ok === false) {
+      throw new Error(bundle.id + " contract rejected");
+    }
+    const bin = readFileSync(join(bundle.dir, "x86_64.bin"));
+    const bytes: number[] = [];
+    for (let i = 0; i < bin.length; i++) {
+      bytes.push(bin[i] as number);
+    }
+    const result = verifyLeaf(bytes, LEAF_PROFILE, null, validated.value);
+    let refusal: { id: string; code: string } | null = null;
+    for (const entry of CATALOG_REFUSALS) {
+      if (entry.id === bundle.id) {
+        refusal = entry;
+      }
+    }
+    if (refusal === null) {
+      assert.equal(result.ok, true, bundle.id + ": " + result.code + " " + result.message);
+    } else {
+      assert.equal(result.ok, false, bundle.id + " must still be refused by the contract engine");
+      assert.equal(result.code, refusal.code, bundle.id + ": " + result.message);
+    }
+  }
+});
