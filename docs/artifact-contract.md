@@ -38,6 +38,13 @@ There is no parallel source tree, no per-module hex directory, and no build step
 - A profile reserves each model-authored range at a **fixed entry address** with a
   **fixed capacity**. Unused capacity inside a range is filled with `0xCC` (trap)
   padding.
+- A project's ranges are disjoint slots. Two ranges that overlap, or two ranges with the
+  same name, are refused: a write through one range may not change a byte another
+  range's receipt covers.
+- A range's capacity is bounded by the profile the project's `abi` names: the leaf
+  profile (`zerolang-leaf-v1`) reserves a 128-byte slot, and the SIMD profile
+  (`zerolang-simd-v1`) reserves 4096 bytes. A capacity past that bound is
+  `capacity-overflow` for a `create` token and `project-invalid` for a project file.
 - A project image is at most 1048576 bytes. A range whose offset plus capacity ends
   past that bound is refused: `capacity-overflow` for a `create` token, and
   `project-invalid` for a project file read from disk.
@@ -45,6 +52,15 @@ There is no parallel source tree, no per-module hex directory, and no build step
 The v1 envelope reads up to 4096 bytes from `stdin`, calls one leaf, prints the
 returned integer in decimal on `stdout`, and exits. It owns the process boundary; the
 leaf owns the computation.
+
+A project may start from a template, which carries a hand-authored container in front of its
+range and a starter leaf. This build has one, `elf64-pie`: an ELF64 header and two program
+headers in a read-only page at `0x400000`, and one read-execute segment at `0x401000` whose
+first 128 bytes are the `leaf_main` range, named as the entry point. The container is fixed
+bytes, so a write to the range never rewrites it. The skeleton carries no envelope yet: an
+image made from it does not read stdin, print, or exit, and the guest helper refuses it as
+`elf-dynamic-base` because it asks to be placed by its loader. It is a container to place
+ranges in, with a receipt and a verifier, not a runnable program.
 
 ### Leaf ABI
 
@@ -294,9 +310,14 @@ Read-only. Never mutates a project. Returns JSON with:
 - if the last attempt failed, the first failing witness and its expected-versus-actual
   output.
 
-## 9. `edit`
+## 9. `edit` and `write`
 
-The only write primitive. Exactly one shape:
+Two write primitives, each with exactly one shape. `edit` replaces bytes inside the length a
+range already declares. `write` is the command that declares the length: it replaces a range's
+bytes, sets `used_length` to the new leaf's size, and refills the rest of the capacity with
+`0xCC`.
+
+### `edit`
 
 ```json
 {
@@ -308,25 +329,39 @@ The only write primitive. Exactly one shape:
 }
 ```
 
-Rules, all mandatory:
+### `write`
+
+```json
+{
+  "base_digest": "sha256:…",
+  "range_id": "leaf_main",
+  "leaf_hex": "31 c0 48 89 f0 c3"
+}
+```
+
+A write that publishes a shorter leaf than the range held moves `used_length` down and republishes
+the trap padding behind it. The range's `file_offset` and `capacity` are not part of the request:
+they are fixed for the profile and never move.
+
+Rules, all mandatory, for both primitives:
 
 1. **Bound to a base.** `base_digest` must equal the current revision digest. A stale
    base fails without side effects.
-2. **Equal length into a fixed slot.** `new_hex` is written at `(range_id, offset)`
-   after `expected_hex` is checked byte for byte at that position. An edit replaces
-   bytes the range already uses: `offset + length` may not exceed `used_length`. Growing
-   a range's `used_length` happens through the command that sets it, which refills the
-   slack with `0xCC` and verifies the new bytes.
+2. **Equal length into a fixed slot, or a declared length.** An edit writes `new_hex` at
+   `(range_id, offset)` after `expected_hex` is checked byte for byte at that position, and
+   `offset + length` may not exceed `used_length`. A write replaces the range's bytes and sets
+   `used_length` to the leaf's length, which may not exceed the range's `capacity`.
 3. **Slack is trap padding.** Remaining bytes up to `capacity` are filled with `0xCC`.
    Every command that checks an image (`test`, `receipt`) requires every byte in
    `[file_offset + used_length, file_offset + capacity)` to be `0xCC` and refuses any
    other byte as `outside-span-changed`. A range with `used_length` 0 is checked across
    its whole capacity; it is never skipped.
 4. **Byte identity outside the span.** Every byte outside the declared
-   `(range_id, offset, length)` span must be identical to the prior image. The
-   evaluator proves this with digests over the prefix and suffix regions.
+   `(range_id, offset, length)` span, or outside the written range, must be identical to
+   the prior image. The evaluator proves this with digests over the prefix and suffix
+   regions.
 5. **Entry addresses do not move.** A range's entry address is fixed for the profile,
-   so callers and all later addresses are unaffected by an edit.
+   so callers and all later addresses are unaffected by an edit or a write.
 6. **References are re-derived, not relaxed.** Every direct branch and call target is
    recomputed from the decoded bytes. Moving an instruction requires the author to
    supply corrected relative displacements; the evaluator never relaxes a branch,
@@ -336,7 +371,11 @@ Rules, all mandatory:
 8. **Nothing runs until everything verifies.** The static verifier and the isolated
    guest must both pass before publication, and publication is atomic.
 9. **No imperative patch language.** There is no `add_slot`, no spill, no auto-grow,
-   no multi-step patch script. One edit is one conditional equal-length replacement.
+   no multi-step patch script. One edit is one conditional equal-length replacement, and
+   one write is one replacement of a range's bytes and its declared length.
+10. **The range table and the revision move together.** A write replaces `project.json` by a
+    rename and puts it back when publication refuses, so the table never describes a revision
+    the store did not publish.
 
 ## 10. Verification (mandatory on every write)
 
