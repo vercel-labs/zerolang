@@ -86,6 +86,23 @@ export function classifyFault(input: FaultInput): FaultClass | null {
   return "unmapped";
 }
 
+/**
+ * The offset in the program's source that a fault names. A whole program runs at the
+ * addresses its headers give, so the byte it stopped on is the file offset of the region
+ * that holds it plus the distance from that region's start. An address in no region has no
+ * source line.
+ */
+export function imageOffsetOf(run: GuestRun): number | null {
+  if (run.fault === null) return null;
+  const rip: number | null = parseAddress(run.fault.rip);
+  if (rip === null) return null;
+  const region: GuestRegion | null = regionOf(run.regions, rip);
+  if (region === null) return null;
+  const base: number | null = parseAddress(region.base);
+  if (base === null || region.fileOffset === null || rip < base) return null;
+  return region.fileOffset + (rip - base);
+}
+
 /** What a reader wants from one run: the class of the fault and the region it landed in. */
 export type FaultTriage = {
   faultClass: FaultClass | null;

@@ -21,6 +21,8 @@ fields depend on the command and on how far the command got:
 | `profile` refuses a recording | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,"line":<n>,"text":<line>}` |
 | `run-leaf` or `trace-leaf` refuse the bytes before a guest starts | <Num>1</Num> | `stdout` | `{"ok":false,"error":"unverified","code":<code>,"message":<text>}` |
 | `run-leaf`, `trace-leaf` or `run-elf` report a fault | <Num>1</Num> | `stdout` | the run report, with `ok` false, `outcome`, and `fault` when the guest faulted |
+| `fuzz` finds a crash | <Num>1</Num> | `stdout` | the fuzz report, with `ok` false, `code` `"crash"`, and one `faults` row per distinct fault |
+| `fuzz` refuses a source | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,"line":<n>}` |
 | a host command cannot carry out the request: an unreadable path, an unknown syscall, no namespaces, or an image the loader refuses | <Num>1</Num> or <Num>2</Num> | `stderr` | `{"ok":false,"error":<code>,"detail":<text>,"usage":[...]}`, with status 2 for a missing or unusable input and 1 for a refused image |
 | any command is given a flag or value it cannot use | <Num>2</Num> | `stderr` | `{"ok":false,"error":"usage","message":<text>}` or `{"ok":false,"code":"usage","message":<text>}`, depending on the command |
 
@@ -178,6 +180,20 @@ caller runs with a contract attached.
 | `perf-bad-ip` | <Num>1</Num> | A line of the recording is not a sample address. The report names the line and the field |
 | `perf-empty` | <Num>1</Num> | The recording holds no samples |
 
+## Fuzzing
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `source-image-mismatch` | <Num>1</Num> | A byte the source describes differs from the image's byte at that offset. The report names the offset, both bytes, and the line |
+| `source-length-mismatch` | <Num>1</Num> | The source describes more bytes than the image holds |
+| `ruler-backwards` | <Num>1</Num> | A ruler names an offset before the bytes the source already wrote |
+| `ruler-gap` | <Num>1</Num> | A ruler skips more than <Num>64</Num> MiB of zeros |
+| `bad-hex`, `odd-digit`, `bad-offset`, `empty-input` | <Num>1</Num> | The source is not hex, with the line that holds the problem |
+| `crash` | <Num>1</Num> | A case faulted. This is the report's `code`, not a refusal |
+
+The four host codes of section 7 apply here too: a helper that cannot run, a host without
+namespaces, and an image the loader refuses.
+
 ## Rulers and branch comments
 
 | Code | Exit | Condition |
@@ -206,8 +222,9 @@ caller runs with a contract attached.
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `usage` | <Num>2</Num> | A flag is missing, conflicts with another, or holds a value the command cannot use |
-| `unknown-command` | <Num>2</Num> | The first argument is not one of the 18 commands or their aliases |
+| `unknown-command` | <Num>2</Num> | The first argument is not one of the 19 commands or their aliases |
 
-Four codes report success rather than failure: `verified` for a leaf, a project check, a case run,
-or a receipt, `valid` for a catalog bundle or contract, `profiled` for a profile report, and
-`offsets-match` for a hex file whose rulers and branch comments agree with its bytes.
+Five codes report success rather than failure: `verified` for a leaf, a project check, a case run,
+or a receipt, `valid` for a catalog bundle or contract, `profiled` for a profile report,
+`fuzzed` for a fuzz report with no crash, and `offsets-match` for a hex file whose rulers and
+branch comments agree with its bytes.

@@ -28,6 +28,7 @@ the host commands run code through that helper.
 | `zero run-leaf` | | [Host execution](/docs/cli/host-execution) | Verifies one leaf and runs it in the isolated guest |
 | `zero trace-leaf` | | [Host execution](/docs/cli/host-execution) | Runs one leaf and records the registers before every instruction |
 | `zero run-elf` | | [Host execution](/docs/cli/host-execution) | Runs a static ELF64 program at the addresses its headers name |
+| `zero fuzz` | | [Fuzzing](/docs/cli/fuzzing) | Runs a whole program on generated input and maps every crash to its hex source line |
 | `zero profile` | | [Host execution](/docs/cli/host-execution) | Maps recorded instruction pointers to the lines and labels of a hex file |
 | `zero create` | `init` | [Project commands](/docs/cli/project-commands) | Creates a project and publishes its first revision |
 | `zero observe` | `read` | [Project commands](/docs/cli/project-commands) | Prints a range's bytes, capacity, used length, and digest |
@@ -79,7 +80,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.11.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","profile","lint-offsets","catalog","create","observe","edit","test","revisions","receipt","rollback","offset"]}
+{"name":"zero","version":"0.11.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","catalog","create","observe","edit","test","revisions","receipt","rollback","offset"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.11.0 (linux-x86_64)`, and
@@ -87,16 +88,16 @@ Without `--json`, `zero --version` prints one line, `zero 0.11.0 (linux-x86_64)`
 
 ## Flag index
 
-Every command accepts `--json`, whether or not it changes anything. These are the 46 long option
+Every command accepts `--json`, whether or not it changes anything. These are the 51 long option
 strings the binary parses. `--version` and `--help` are commands in the first position, not flags
 that a command takes after its name.
 
 | Flag | Commands |
 | --- | --- |
-| `--allow-no-namespaces` | `run-leaf`, `trace-leaf`, `run-elf` |
-| `--allow-syscalls` | `run-elf` |
+| `--allow-no-namespaces` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
+| `--allow-syscalls` | `run-elf`, `fuzz` |
+| `--argv` | `run-elf`, `fuzz` |
 | `--at` | `offset propose` |
-| `--argv` | `run-elf` |
 | `--base` | `lint-offsets` |
 | `--break-offset` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--caller-va` | `verify-leaf` |
@@ -104,40 +105,45 @@ that a command takes after its name.
 | `--code` | `run-leaf`, `trace-leaf` |
 | `--code-hex` | `run-leaf`, `trace-leaf` |
 | `--contract` | `catalog validate` |
-| `--cpu-ms` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--cpu-ms` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
 | `--dir` | `catalog validate` |
-| `--elf` | `run-elf` |
+| `--elf` | `run-elf`, `fuzz` |
 | `--expected` | `edit`, `offset propose` |
 | `--file` | `verify-leaf`, `profile`, `lint-offsets`, `offset propose` |
-| `--fixture-dir` | `run-elf` |
-| `--help` | first argument only |
+| `--fixture-dir` | `run-elf`, `fuzz` |
+| `--help` | `first argument only` |
 | `--hex` | `verify-leaf` |
 | `--intent-file` | `create` |
-| `--json` | every command |
+| `--iterations` | `fuzz` |
+| `--json` | `every command` |
 | `--leaf` | `create` |
 | `--load-va` | `profile` |
-| `--max-code` | `run-elf` |
-| `--max-input` | `run-elf` |
+| `--max-code` | `run-elf`, `fuzz` |
+| `--max-input` | `run-elf`, `fuzz` |
 | `--max-steps` | `run-leaf`, `trace-leaf` |
 | `--new` | `edit`, `offset propose` |
+| `--no-shrink` | `fuzz` |
 | `--offset` | `edit` |
 | `--perf-input` | `profile` |
 | `--predict` | `trace-leaf` |
 | `--project` | `observe`, `edit`, `test`, `revisions`, `receipt`, `rollback`, `offset propose` |
 | `--range` | `create`, `observe`, `edit`, `test`, `offset propose` |
-| `--rss-bytes` | `run-leaf`, `trace-leaf`, `run-elf` |
-| `--source` | `run-leaf`, `trace-leaf`, `run-elf` |
-| `--stack-bytes` | `run-elf` |
+| `--rss-bytes` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
+| `--seed` | `fuzz` |
+| `--show` | `fuzz` |
+| `--source` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
+| `--stack-bytes` | `run-elf`, `fuzz` |
 | `--stdin` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--stdin-hex` | `run-leaf`, `trace-leaf`, `run-elf` |
-| `--stdout-cap` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--stdin-seed` | `fuzz` |
+| `--stdout-cap` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
 | `--tests-file` | `create` |
-| `--timeout-ms` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--timeout-ms` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
 | `--timings` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--to` | `rollback` |
 | `--top` | `profile` |
 | `--unverified` | `run-leaf`, `trace-leaf` |
-| `--version` | first argument only |
+| `--version` | `first argument only` |
 | `--watch-addr` | `run-leaf`, `trace-leaf`, `run-elf` |
 
 `-v` and `-h` are the only single-dash forms. A project or evaluator command also takes a value
@@ -149,6 +155,7 @@ after an equals sign, as in `--offset=13`. A host command takes its value as the
 - [Verifier and catalog commands](/docs/cli/verifier-and-catalog): `verify-leaf`, `verify-elf`,
   `catalog validate`, `lint-offsets`, `offset propose`.
 - [Host execution commands](/docs/cli/host-execution): `run-leaf`, `trace-leaf`, `run-elf`, `profile`.
+- [Fuzzing](/docs/cli/fuzzing): `fuzz`.
 - [Project commands](/docs/cli/project-commands): `create`, `observe`, `edit`, `test`, `revisions`,
   `receipt`, `rollback`.
 - [Failure and refusal codes](/docs/reference/failure-codes): every code, its exit status, and the

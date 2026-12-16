@@ -552,6 +552,43 @@ two are different runs with different reports.
   parent reads and clears at each `SIGTRAP`, so a guest trap is never taken for a hit. It
   never writes a breakpoint opcode into guest code, and `PTRACE_POKETEXT` does not appear in it.
 
+### Fuzzing
+
+`zero fuzz --elf FILE [--source FILE]` runs one whole static program per case, each time with
+different bytes on `stdin`, and reports every distinct fault it reaches. The image bytes never
+change, and nothing is assembled, rewritten, or relocated.
+
+- The input sequence is a function of `--seed`, the `--stdin-seed` bytes, and the case index.
+  Case 0 is the empty input, case 1 is the seed, and each later case mutates one of them or a
+  generated input. A mutation is a bit flip, a byte replacement, an insertion, a deletion, a block
+  copy, a run of one byte, a truncation, or a newline insertion, and one that lands on its own
+  input is replaced by a bit flip. No case is longer than `--max-input`.
+- A case is a crash when its run's `outcome` is `fault`. Every other outcome appears in
+  `outcomes` as `{outcome, cases}` and is not a crash.
+- Crashes are deduplicated by the signal, the `faultClass`, and the image offset of the faulting
+  instruction. Each keeps the first input that reached it, shrunk by dropping half the remaining
+  bytes, then a quarter, and so on down to one, keeping a drop that reaches the same signal,
+  class, and offset. The shrinker spends at most 128 cases per fault, charged to `cases`.
+- The faulting instruction's address becomes an image offset through `regions`, the same
+  computation `run-elf` uses for `--source`. The offset becomes a line of `--source` through the
+  byte map. A fault outside the image has a null `offset`, and one outside the source has a null
+  `source`.
+- `--source` is read with its rulers as byte offsets. A ruler that skips ahead marks bytes the
+  source does not write, and those bytes are zeros. The bytes the source describes are compared
+  with the image's own before the first case runs, and the first difference is refused as
+  `source-image-mismatch` with the offset, both bytes, and the line. A source longer than the
+  image is refused as `source-length-mismatch`, a ruler that moves backwards as
+  `ruler-backwards`, and a gap above 64 MiB as `ruler-gap`.
+- The report carries `ok`, `code` (`fuzzed` or `crash`), `mode`, `file`, `source`, `argv`,
+  `seed`, `iterations`, `cases`, `crashes`, `shrinkCases`, `outcomes`, `limits`, `faults`, and
+  `verified: false`. Each `faults` row carries `signal`, `signalName`, `faultClass`,
+  `faultRegion`, `offset`, `rip`, `addr`, `source`, `input`, `inputLength`, `inputTruncated`,
+  `iteration`, and `occurrences`. `input` is the shrunk input as lowercase hex, cut to `--show`
+  bytes, `inputLength` is its whole length, and `iteration` is the case that first reached the
+  fault, counting from 1.
+- Exit status is 0 when no case faulted, 1 when one did or when the source or the image was
+  refused, and 2 when the command or the host could not run.
+
 ### The host commands
 
 `zero run-leaf --code FILE` runs one leaf and prints one JSON object.
