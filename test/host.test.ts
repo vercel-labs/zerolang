@@ -5,6 +5,7 @@
  * compiles, or generates a program. An assembler may appear only in a separate read-only
  * cross-check of a decoder, and it never produces bytes that a program uses.
  */
+import { randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { cpus, tmpdir } from "node:os";
 import {
@@ -227,8 +228,14 @@ test("a spinning guest is killed by the wall-clock watchdog", () => {
   assert.equal(result.signalName, "SIGKILL");
 });
 
-/** The pids of guest processes stopped under a tracer, read from /proc. */
-function stoppedGuests(): Set<string> {
+/**
+ * The pids of the guests this test started that are stopped under a tracer, read from
+ * /proc. A guest carries the environment its helper was spawned with, so the run's own
+ * token names it: other guests, including ones a test file running beside this one is
+ * single-stepping at the same moment, are not counted.
+ */
+function stoppedGuests(token: string): Set<string> {
+  const marker: string = `ZL_GUEST_TOKEN=${token}`;
   const pids: Set<string> = new Set();
   for (const name of readdirSync("/proc")) {
     if (!/^[0-9]+$/.test(name)) continue;
@@ -242,7 +249,16 @@ function stoppedGuests(): Set<string> {
     const open: number = stat.indexOf("(");
     const close: number = stat.lastIndexOf(")");
     if (open < 0 || close < 0) continue;
-    if (stat.slice(open + 1, close) === "guest-exec" && stat.slice(close + 2, close + 3) === "t") pids.add(name);
+    if (stat.slice(open + 1, close) !== "guest-exec" || stat.slice(close + 2, close + 3) !== "t") continue;
+    /* The helper and its guest share the name. Both carry the token, and only a guest can be
+     * traced, so a match here is this run's guest. */
+    let environ: string;
+    try {
+      environ = readFileSync("/proc/" + name + "/environ", "latin1");
+    } catch {
+      continue; // a guest that just exited
+    }
+    if (environ.split("\0").includes(marker)) pids.add(name);
   }
   return pids;
 }
@@ -251,8 +267,11 @@ test("a deadline that expires before the guest's first stop leaves no guest behi
   /* The deadline can pass before the child raises the stop its tracer waits for, and the
    * helper has to kill and reap it there too: a stopped guest used to outlive the helper.
    * The path needs the child to be slow to reach that stop, so this test loads the host and
-   * asks for a 1 ms deadline. On a host fast enough to stop first the check is a no-op. */
-  const before: Set<string> = stoppedGuests();
+   * asks for a 1 ms deadline. On a host fast enough to stop first the check is a no-op.
+   * Only the guests this test spawns are counted: a suite running beside it single-steps
+   * its own guests, and one of those stopped is not a leak here. */
+  const token: string = randomUUID();
+  const before: Set<string> = stoppedGuests(token);
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-deadline-"));
   const codePath: string = join(dir, "leaf.bin");
   writeFileSync(codePath, bytes(RET_42));
@@ -263,10 +282,14 @@ test("a deadline that expires before the guest's first stop leaves no guest behi
   }
   try {
     for (let i = 0; i < 40; i++) {
-      spawnSync(guestBinaryPath(), ["--code", codePath, "--timeout-ms", "1"], { encoding: "utf8", timeout: 30_000 });
+      spawnSync(guestBinaryPath(), ["--code", codePath, "--timeout-ms", "1"], {
+        encoding: "utf8",
+        timeout: 30_000,
+        env: { ...process.env, ZL_GUEST_TOKEN: token },
+      });
     }
-    const left: string[] = [...stoppedGuests()].filter((pid: string): boolean => !before.has(pid));
-    assert.deepEqual(left, [], "no guest is left stopped under a tracer");
+    const left: string[] = [...stoppedGuests(token)].filter((pid: string): boolean => !before.has(pid));
+    assert.deepEqual(left, [], "no guest the test started is left stopped under a tracer");
   } finally {
     for (const pid of busy) process.kill(pid, "SIGKILL");
     rmSync(dir, { recursive: true, force: true });
