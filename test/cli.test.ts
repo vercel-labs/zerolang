@@ -72,6 +72,8 @@ test("--help --json lists the commands as JSON", () => {
     "fuzz",
     "profile",
     "lint-offsets",
+    "fmt",
+    "lint",
     "lsp",
     "catalog",
     "create",

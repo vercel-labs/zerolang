@@ -48,6 +48,8 @@ import {
 import { findTemplate, templateHeader, templateLeaf, type Template } from "../templates/templates.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
 import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
+import { runFmt } from "../fmt/cli.ts";
+import { runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
@@ -77,6 +79,8 @@ export const ALL_COMMANDS: readonly string[] = [
   "fuzz",
   "profile",
   "lint-offsets",
+  "fmt",
+  "lint",
   "lsp",
   "catalog",
   "create",
@@ -121,6 +125,9 @@ const USAGE = [
   "                                          verify a whole static ELF64 image",
   "  zero lint-offsets --file <path> [--base <hex>] [--json]",
   "                                          check rulers and branch comments against the bytes",
+  "  zero fmt  --file <path> [--check]       rewrite a hex source in canonical form",
+  "  zero lint --file <path> [--base <hex>] [--json]",
+  "                                          check rulers, branches, comments, and encodings",
   "  zero lsp                                serve diagnostics, hover, and labels over stdio",
   "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
   "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
@@ -1478,6 +1485,8 @@ export function runCli(argv: readonly string[]): number {
   if (command === "create" || command === "init") return createCommand(parsed);
   if (command === "observe" || command === "read") return observeCommand(parsed);
   if (command === "lint-offsets") return lintOffsetsCommand(parsed);
+  if (command === "fmt") return runFmt(args.slice(1));
+  if (command === "lint") return runLint(args.slice(1));
   if (command === "lsp") return lspCommand();
   if (command === "edit") return editCommand(parsed);
   if (command === "write") return writeCommand(parsed);
