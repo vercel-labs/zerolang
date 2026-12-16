@@ -323,6 +323,35 @@ type DecodedAt = {
   operands: string;
 };
 
+/**
+ * The mnemonics whose single operand is a target offset inside the bytes the decoder was
+ * given: `jmp`, `call`, and the sixteen `jcc` names `oracle-x64.ts` builds from its
+ * condition codes. Every other mnemonic either names no offset or names a displacement,
+ * which does not move when the bytes start further down the document.
+ */
+const DIRECT_TRANSFERS: readonly string[] = [
+  "jmp", "call",
+  "jo", "jno", "jb", "jae", "je", "jne", "jbe", "ja",
+  "js", "jns", "jp", "jnp", "jl", "jge", "jle", "jg",
+];
+
+/**
+ * A direct transfer's target, moved from the decoded span to the document. The decoder
+ * renders a branch target as an offset inside the bytes it was given, and a code span
+ * that follows a data section starts above zero, so the rendered target is short by the
+ * span's first offset. A displacement, an immediate, and every other operand is left as
+ * the decoder wrote it.
+ */
+function operandsInDocument(mnemonic: string, operands: string, base: number): string {
+  if (base === 0 || DIRECT_TRANSFERS.indexOf(mnemonic) < 0) {
+    return operands;
+  }
+  if (/^0x[0-9a-f]+$/.test(operands) === false) {
+    return operands;
+  }
+  return "0x" + (parseInt(operands.slice(2), 16) + base).toString(16);
+}
+
 function instructionHolding(insns: readonly OracleInsn[], base: number, offset: number): DecodedAt | null {
   for (const insn of insns) {
     const start = base + insn.offset;
@@ -334,7 +363,7 @@ function instructionHolding(insns: readonly OracleInsn[], base: number, offset: 
       length: insn.length,
       bytesHex: insn.bytesHex,
       mnemonic: insn.mnemonic,
-      operands: insn.operands,
+      operands: operandsInDocument(insn.mnemonic, insn.operands, base),
     };
   }
   return null;

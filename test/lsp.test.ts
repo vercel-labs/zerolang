@@ -114,6 +114,25 @@ test("a cursor on the second digit of a byte hovers that byte's instruction", ()
   assert.match(hoverAt(line, URI, { line: 0, character: 9 })?.contents.value ?? "", /`xor eax,eax`/);
 });
 
+test("a branch in a code span after data names a document offset", () => {
+  const text = [
+    "0000: 31 c0             ; mov eax, 0",
+    "0002: c3                ; ret",
+    "0003: ; data:",
+    "0003: ff ff             ; a table the decoder cannot read",
+    "0005: ; code:",
+    "0005: 74 06             ; je +6",
+    "0007: e8 00 00 00 00    ; call +0",
+    "000c: c3                ; ret",
+    "",
+  ].join("\n");
+
+  /* The span starts at byte 5, so a target the decoder renders inside the span is short
+   * by 5. The jump reaches 0x5 + 2 + 6 and the call reaches 0x7 + 5. */
+  assert.match(hoverAt(text, URI, { line: 5, character: 6 })?.contents.value ?? "", /`je 0xd`/);
+  assert.match(hoverAt(text, URI, { line: 6, character: 6 })?.contents.value ?? "", /`call 0xc`/);
+});
+
 test("an unreadable data section does not take hover away from the code", () => {
   const text = [
     "0000: 31 c0               ; mov eax, 0",
