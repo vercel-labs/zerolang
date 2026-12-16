@@ -21,6 +21,7 @@ import { collectLeaves, testLeavesIn } from "../scripts/third-decoder/corpus.ts"
 import { MAX_INSN_BYTES, makeRng, mixedCase, randomCase, structuredCase } from "../scripts/third-decoder/generate.ts";
 import { disassemble, oracleBinary, type OracleInsn } from "../scripts/third-decoder/oracle.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
+import { crossCheck } from "../src/verify/cross-check.ts";
 import { ROOT } from "./harness.ts";
 
 const binary = oracleBinary();
@@ -141,6 +142,80 @@ const FIXTURES: readonly string[] = [
   "41 f7 e0 c3",
   "f7 20 c3",
   "f7 64 24 08 c3",
+  "0f 28 c1 c3",
+  "0f 29 07 c3",
+  "0f 10 47 10 c3",
+  "0f 11 47 10 c3",
+  "0f 12 c1 c3",
+  "0f 12 07 c3",
+  "0f 13 07 c3",
+  "0f 14 c1 c3",
+  "0f 15 c1 c3",
+  "0f 16 c1 c3",
+  "0f 16 07 c3",
+  "0f 17 07 c3",
+  "0f 2e c1 c3",
+  "0f 2f 07 c3",
+  "0f 50 c1 c3",
+  "44 0f 50 c1 c3",
+  "0f 51 c1 c3",
+  "0f 52 c1 c3",
+  "0f 53 c1 c3",
+  "0f 54 c1 c3",
+  "0f 55 c1 c3",
+  "0f 56 c1 c3",
+  "0f 57 c0 c3",
+  "0f 58 c1 c3",
+  "0f 59 c1 c3",
+  "0f 5b c1 c3",
+  "0f 5c c1 c3",
+  "0f 5d c1 c3",
+  "0f 5e c1 c3",
+  "0f 5f c1 c3",
+  "0f c2 c1 01 c3",
+  "0f c6 c1 ff c3",
+  "45 0f 58 c1 c3",
+  "f3 0f 10 07 c3",
+  "f3 0f 11 07 c3",
+  "f3 0f 2a c0 c3",
+  "f3 48 0f 2a c0 c3",
+  "f3 0f 2c c0 c3",
+  "f3 48 0f 2c c0 c3",
+  "f3 0f 2d c0 c3",
+  "f3 0f 51 c1 c3",
+  "f3 0f 58 c1 c3",
+  "f3 0f 59 c1 c3",
+  "f3 0f 5b c1 c3",
+  "f3 0f 5c c1 c3",
+  "f3 0f 5d c1 c3",
+  "f3 0f 5e c1 c3",
+  "f3 0f 5f c1 c3",
+  "f3 0f 6f 07 c3",
+  "f3 0f 7e 07 c3",
+  "f3 0f 7f 07 c3",
+  "f3 0f c2 c1 02 c3",
+  "66 0f 5b c1 c3",
+  "66 0f 67 c1 c3",
+  "66 0f 6b c1 c3",
+  "66 0f 6e c0 c3",
+  "66 48 0f 6e c0 c3",
+  "66 0f 6f 07 c3",
+  "66 0f 70 c1 e4 c3",
+  "66 0f 7e c0 c3",
+  "66 48 0f 7e c0 c3",
+  "66 48 0f 7e 07 c3",
+  "66 0f 7f 07 c3",
+  "66 0f d6 07 c3",
+  "66 0f db c1 c3",
+  "66 0f eb c1 c3",
+  "66 0f ef c0 c3",
+  "66 0f fa c1 c3",
+  "66 0f fe c1 c3",
+  "48 0f 28 c1 c3",
+  "0f 13 c1 c3",
+  "0f 50 07 c3",
+  "f3 0f 05 c3",
+  "66 f3 0f 58 c1 c3",
   "cc",
   "f0 01 00",
   "67 8b 00",
@@ -175,6 +250,68 @@ test("a short fuzz run finds no disagreement", { skip: unavailable }, () => {
   }
   assert.deepEqual(result.batch.disagreements.slice(0, 5).map((entry) => entry.message), []);
   assert.equal(result.batch.accepted > 500, true, `${result.batch.accepted} cases were accepted`);
+});
+
+test("the two in-process decoders agree across generated SSE and SSE2 encodings", () => {
+  const rng = makeRng(42);
+  let sseAccepted = 0;
+  for (let i = 0; i < 20_000; i++) {
+    const bytes = mixedCase(rng);
+    const decoded = decodeLeaf(bytes);
+    if (decoded.ok === false) {
+      continue;
+    }
+    if (!decoded.insns.some((insn) => insn.opClass.startsWith("sse_"))) {
+      continue;
+    }
+    sseAccepted += 1;
+    const checked = crossCheck(bytes, decoded.insns);
+    assert.equal(
+      checked.ok,
+      true,
+      `case ${i} (${bytes.map((b) => b.toString(16).padStart(2, "0")).join(" ")}): ${checked.ok === false ? checked.message : ""}`,
+    );
+  }
+  assert.equal(sseAccepted > 150, true, `only ${sseAccepted} SSE cases accepted`);
+});
+
+test("XMM lane widths from Zydis match while identity and memory widths still fail on mismatch", () => {
+  // addss xmm0, xmm1: Zydis reports 32-bit lane widths on both XMM operands.
+  const addssBytes = hexBytes("f3 0f 58 c1");
+  const addssOurs = decode("f3 0f 58 c1");
+  assert.deepEqual(
+    compareAgainstOutside(addssBytes, addssOurs, outside(0, 4, "addss", [
+      { kind: "register", name: "xmm0", bits: 32, highByte: false },
+      { kind: "register", name: "xmm1", bits: 32, highByte: false },
+    ])),
+    [],
+  );
+
+  // Wrong XMM register identity must still be reported.
+  const badReg = compareAgainstOutside(addssBytes, addssOurs, outside(0, 4, "addss", [
+    { kind: "register", name: "xmm0", bits: 32, highByte: false },
+    { kind: "register", name: "xmm2", bits: 32, highByte: false },
+  ]));
+  assert.equal(badReg[0]?.field, "operand");
+
+  // movlps xmm0, qword ptr [rdi]: Zydis reports 64-bit lane width on xmm0 and 64-bit memory.
+  const movlpsBytes = hexBytes("0f 12 07");
+  const movlpsOurs = decode("0f 12 07");
+  assert.deepEqual(
+    compareAgainstOutside(movlpsBytes, movlpsOurs, outside(0, 3, "movlps", [
+      { kind: "register", name: "xmm0", bits: 64, highByte: false },
+      { kind: "memory", base: "rdi", index: null, scale: 0, disp: 0, bits: 64 },
+    ])),
+    [],
+  );
+
+  // Wrong SSE memory operand width must still be reported.
+  const badMemWidth = compareAgainstOutside(movlpsBytes, movlpsOurs, outside(0, 3, "movlps", [
+    { kind: "register", name: "xmm0", bits: 64, highByte: false },
+    { kind: "memory", base: "rdi", index: null, scale: 0, disp: 0, bits: 128 },
+  ]));
+  assert.equal(badMemWidth[0]?.field, "operand");
+  assert.match(badMemWidth[0]?.message ?? "", /memory operand/);
 });
 
 test("the generators are reproducible and stay inside one instruction", () => {

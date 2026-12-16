@@ -117,6 +117,9 @@ function operandOf(insn: DecodedInsn, reg: string | null, sub: string | null, im
 }
 
 function flagFactFor(insn: DecodedInsn): FlagFact | null {
+  if (insn.opWidth === 128) {
+    return null;
+  }
   if (insn.flagEffect === "cmp" && insn.memAccess.length === 0) {
     const lhs = operandOf(insn, insn.dstReg, insn.dstSubReg, null);
     const rhs = operandOf(insn, insn.srcReg, insn.srcSubReg, insn.immediate);

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { runCli } from "./harness.ts";
 import { compareWithOracle, crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
+import { verifyLeaf } from "../src/verify/index.ts";
 import { decodeWithOracle } from "../src/verify/oracle-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 
@@ -1033,6 +1034,199 @@ test("a leaf the second decoder cannot read fails closed", () => {
     assert.equal(result.code, "oracle-failed");
     assert.match(result.message, /offset 0/);
   }
+});
+
+const SSE2_DECODED_AND_REFUSED: readonly {
+  name: string;
+  hex: string;
+  opClass: string;
+  opName: string;
+  dstReg: string | null;
+  srcReg: string | null;
+  opWidth: number;
+  srcWidth: number;
+  memBytes: number | null;
+  imm: number | null;
+}[] = [
+  { name: "movaps reg,reg", hex: "0f 28 c1 c3", opClass: "sse_mov", opName: "movaps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movaps mem,reg", hex: "0f 29 07 c3", opClass: "sse_mov", opName: "movaps", dstReg: null, srcReg: "xmm0", opWidth: 128, srcWidth: 128, memBytes: 16, imm: null },
+  { name: "movups reg,mem", hex: "0f 10 47 10 c3", opClass: "sse_mov", opName: "movups", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 128, memBytes: 16, imm: null },
+  { name: "movups mem,reg", hex: "0f 11 47 10 c3", opClass: "sse_mov", opName: "movups", dstReg: null, srcReg: "xmm0", opWidth: 128, srcWidth: 128, memBytes: 16, imm: null },
+  { name: "movhlps reg,reg", hex: "0f 12 c1 c3", opClass: "sse_mov", opName: "movhlps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movlps reg,m64", hex: "0f 12 07 c3", opClass: "sse_mov", opName: "movlps", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 64, memBytes: 8, imm: null },
+  { name: "movlps m64,reg", hex: "0f 13 07 c3", opClass: "sse_mov", opName: "movlps", dstReg: null, srcReg: "xmm0", opWidth: 64, srcWidth: 128, memBytes: 8, imm: null },
+  { name: "movlhps reg,reg", hex: "0f 16 c1 c3", opClass: "sse_mov", opName: "movlhps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movhps reg,m64", hex: "0f 16 07 c3", opClass: "sse_mov", opName: "movhps", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 64, memBytes: 8, imm: null },
+  { name: "movhps m64,reg", hex: "0f 17 07 c3", opClass: "sse_mov", opName: "movhps", dstReg: null, srcReg: "xmm0", opWidth: 64, srcWidth: 128, memBytes: 8, imm: null },
+  { name: "unpcklps", hex: "0f 14 c1 c3", opClass: "sse_shuffle", opName: "unpcklps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "unpckhps", hex: "0f 15 c1 c3", opClass: "sse_shuffle", opName: "unpckhps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "ucomiss m32", hex: "0f 2e 07 c3", opClass: "sse_cmp", opName: "ucomiss", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 32, memBytes: 4, imm: null },
+  { name: "comiss reg", hex: "0f 2f c1 c3", opClass: "sse_cmp", opName: "comiss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movmskps r8d,xmm9", hex: "45 0f 50 c1 c3", opClass: "sse_mov", opName: "movmskps", dstReg: "r8d", srcReg: "xmm9", opWidth: 32, srcWidth: 128, memBytes: null, imm: null },
+  { name: "sqrtps", hex: "0f 51 c1 c3", opClass: "sse_arith", opName: "sqrtps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "rsqrtps", hex: "0f 52 c1 c3", opClass: "sse_arith", opName: "rsqrtps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "rcpps", hex: "0f 53 c1 c3", opClass: "sse_arith", opName: "rcpps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "andps", hex: "0f 54 c1 c3", opClass: "sse_bitwise", opName: "andps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "andnps", hex: "0f 55 c1 c3", opClass: "sse_bitwise", opName: "andnps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "orps", hex: "0f 56 c1 c3", opClass: "sse_bitwise", opName: "orps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "xorps", hex: "0f 57 c0 c3", opClass: "sse_bitwise", opName: "xorps", dstReg: "xmm0", srcReg: "xmm0", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "addps xmm8,xmm9", hex: "45 0f 58 c1 c3", opClass: "sse_arith", opName: "addps", dstReg: "xmm8", srcReg: "xmm9", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "mulps", hex: "0f 59 c1 c3", opClass: "sse_arith", opName: "mulps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "cvtdq2ps", hex: "0f 5b c1 c3", opClass: "sse_cvt", opName: "cvtdq2ps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "subps", hex: "0f 5c c1 c3", opClass: "sse_arith", opName: "subps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "minps", hex: "0f 5d c1 c3", opClass: "sse_arith", opName: "minps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "divps", hex: "0f 5e c1 c3", opClass: "sse_arith", opName: "divps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "maxps", hex: "0f 5f c1 c3", opClass: "sse_arith", opName: "maxps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "cmpps imm8", hex: "0f c2 c1 05 c3", opClass: "sse_cmp", opName: "cmpps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: 5 },
+  { name: "shufps imm8=0xff", hex: "0f c6 c1 ff c3", opClass: "sse_shuffle", opName: "shufps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: 255 },
+  { name: "movss reg,m32", hex: "f3 0f 10 07 c3", opClass: "sse_mov", opName: "movss", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 32, memBytes: 4, imm: null },
+  { name: "movss m32,reg", hex: "f3 0f 11 07 c3", opClass: "sse_mov", opName: "movss", dstReg: null, srcReg: "xmm0", opWidth: 32, srcWidth: 128, memBytes: 4, imm: null },
+  { name: "cvtsi2ss 32", hex: "f3 0f 2a c0 c3", opClass: "sse_cvt", opName: "cvtsi2ss", dstReg: "xmm0", srcReg: "eax", opWidth: 128, srcWidth: 32, memBytes: null, imm: null },
+  { name: "cvtsi2ss 64", hex: "f3 48 0f 2a c0 c3", opClass: "sse_cvt", opName: "cvtsi2ss", dstReg: "xmm0", srcReg: "rax", opWidth: 128, srcWidth: 64, memBytes: null, imm: null },
+  { name: "cvttss2si 32", hex: "f3 0f 2c c1 c3", opClass: "sse_cvt", opName: "cvttss2si", dstReg: "eax", srcReg: "xmm1", opWidth: 32, srcWidth: 128, memBytes: null, imm: null },
+  { name: "cvttss2si 64", hex: "f3 48 0f 2c c1 c3", opClass: "sse_cvt", opName: "cvttss2si", dstReg: "rax", srcReg: "xmm1", opWidth: 64, srcWidth: 128, memBytes: null, imm: null },
+  { name: "cvtss2si m32", hex: "f3 0f 2d 07 c3", opClass: "sse_cvt", opName: "cvtss2si", dstReg: "eax", srcReg: null, opWidth: 32, srcWidth: 32, memBytes: 4, imm: null },
+  { name: "addss", hex: "f3 0f 58 c1 c3", opClass: "sse_arith", opName: "addss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "mulss m32", hex: "f3 0f 59 07 c3", opClass: "sse_arith", opName: "mulss", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 32, memBytes: 4, imm: null },
+  { name: "sqrtss", hex: "f3 0f 51 c1 c3", opClass: "sse_arith", opName: "sqrtss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "rsqrtss", hex: "f3 0f 52 c1 c3", opClass: "sse_arith", opName: "rsqrtss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "rcpss", hex: "f3 0f 53 c1 c3", opClass: "sse_arith", opName: "rcpss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "cvttps2dq", hex: "f3 0f 5b c1 c3", opClass: "sse_cvt", opName: "cvttps2dq", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "subss", hex: "f3 0f 5c c1 c3", opClass: "sse_arith", opName: "subss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "minss", hex: "f3 0f 5d c1 c3", opClass: "sse_arith", opName: "minss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "divss", hex: "f3 0f 5e c1 c3", opClass: "sse_arith", opName: "divss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "maxss", hex: "f3 0f 5f c1 c3", opClass: "sse_arith", opName: "maxss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movdqu load", hex: "f3 0f 6f 07 c3", opClass: "sse_mov", opName: "movdqu", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 128, memBytes: 16, imm: null },
+  { name: "movq load", hex: "f3 0f 7e 07 c3", opClass: "sse_mov", opName: "movq", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 64, memBytes: 8, imm: null },
+  { name: "movdqu store", hex: "f3 0f 7f 07 c3", opClass: "sse_mov", opName: "movdqu", dstReg: null, srcReg: "xmm0", opWidth: 128, srcWidth: 128, memBytes: 16, imm: null },
+  { name: "cmpss imm8", hex: "f3 0f c2 c1 02 c3", opClass: "sse_cmp", opName: "cmpss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: 2 },
+  { name: "cvtps2dq", hex: "66 0f 5b c1 c3", opClass: "sse_cvt", opName: "cvtps2dq", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "packuswb", hex: "66 0f 67 c1 c3", opClass: "sse_pack", opName: "packuswb", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "packssdw", hex: "66 0f 6b c1 c3", opClass: "sse_pack", opName: "packssdw", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movd xmm,r32", hex: "66 0f 6e c0 c3", opClass: "sse_mov", opName: "movd", dstReg: "xmm0", srcReg: "eax", opWidth: 128, srcWidth: 32, memBytes: null, imm: null },
+  { name: "movq xmm,r64", hex: "66 48 0f 6e c0 c3", opClass: "sse_mov", opName: "movq", dstReg: "xmm0", srcReg: "rax", opWidth: 128, srcWidth: 64, memBytes: null, imm: null },
+  { name: "movdqa load", hex: "66 0f 6f 07 c3", opClass: "sse_mov", opName: "movdqa", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 128, memBytes: 16, imm: null },
+  { name: "pshufd imm8", hex: "66 0f 70 c1 e4 c3", opClass: "sse_shuffle", opName: "pshufd", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: 0xe4 },
+  { name: "movd r32,xmm", hex: "66 0f 7e c0 c3", opClass: "sse_mov", opName: "movd", dstReg: "eax", srcReg: "xmm0", opWidth: 32, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movq r64,xmm", hex: "66 48 0f 7e c0 c3", opClass: "sse_mov", opName: "movq", dstReg: "rax", srcReg: "xmm0", opWidth: 64, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movq m64,xmm (7e)", hex: "66 48 0f 7e 07 c3", opClass: "sse_mov", opName: "movq", dstReg: null, srcReg: "xmm0", opWidth: 64, srcWidth: 128, memBytes: 8, imm: null },
+  { name: "movdqa store", hex: "66 0f 7f 07 c3", opClass: "sse_mov", opName: "movdqa", dstReg: null, srcReg: "xmm0", opWidth: 128, srcWidth: 128, memBytes: 16, imm: null },
+  { name: "movq m64,xmm (d6)", hex: "66 0f d6 07 c3", opClass: "sse_mov", opName: "movq", dstReg: null, srcReg: "xmm0", opWidth: 64, srcWidth: 128, memBytes: 8, imm: null },
+  { name: "pand", hex: "66 0f db c1 c3", opClass: "sse_bitwise", opName: "pand", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "por", hex: "66 0f eb c1 c3", opClass: "sse_bitwise", opName: "por", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "pxor", hex: "66 0f ef c0 c3", opClass: "sse_bitwise", opName: "pxor", dstReg: "xmm0", srcReg: "xmm0", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "psubd", hex: "66 0f fa c1 c3", opClass: "sse_arith", opName: "psubd", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "paddd", hex: "66 0f fe c1 c3", opClass: "sse_arith", opName: "paddd", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+];
+
+test("baseline SSE and SSE2 forms decode, cross-check cleanly, and stay refused by zerolang-leaf-v1", () => {
+  for (const fixture of SSE2_DECODED_AND_REFUSED) {
+    const bytes = hexBytesOf(fixture.hex);
+    const decoded = decodeLeaf(bytes);
+    if (decoded.ok === false) {
+      assert.fail(`${fixture.name}: decodeLeaf refused: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.opClass, fixture.opClass, fixture.name);
+    assert.equal(insn.opName, fixture.opName, fixture.name);
+    assert.equal(insn.dstReg, fixture.dstReg, fixture.name);
+    assert.equal(insn.srcReg, fixture.srcReg, fixture.name);
+    assert.equal(insn.opWidth, fixture.opWidth, fixture.name);
+    assert.equal(insn.srcWidth, fixture.srcWidth, fixture.name);
+    assert.equal(insn.immediate, fixture.imm, fixture.name);
+    if (fixture.memBytes === null) {
+      assert.equal(insn.memAccess.length, 0, fixture.name);
+    } else {
+      assert.equal(insn.memAccess.length, 1, fixture.name);
+      assert.equal(insn.memAccess[0]?.width, fixture.memBytes, fixture.name);
+    }
+
+    const checked = crossCheck(bytes, decoded.insns);
+    assert.equal(checked.ok, true, `${fixture.name}: ${checked.ok === false ? checked.message : ""}`);
+
+    const leafResult = verifyLeaf(bytes);
+    assert.equal(leafResult.ok, false, fixture.name);
+    assert.equal(leafResult.code, "opcode-not-allowed", fixture.name);
+    assert.equal(leafResult.offset, 0, fixture.name);
+    assert.equal(leafResult.violatedInvariant, "decoding", fixture.name);
+    assert.equal(leafResult.message, `${fixture.opName} is not part of the v1 leaf allowlist`, fixture.name);
+  }
+});
+
+test("invalid, redundant-prefix, and truncated SSE/SSE2 encodings fail closed", () => {
+  const rejected: { name: string; hex: string; code: string }[] = [
+    { name: "redundant REX.W on movaps", hex: "48 0f 28 c1 c3", code: "opcode-not-allowed" },
+    { name: "redundant REX.W on addss", hex: "f3 48 0f 58 c1 c3", code: "opcode-not-allowed" },
+    { name: "redundant REX.W on movdqa", hex: "66 48 0f 6f c1 c3", code: "opcode-not-allowed" },
+    { name: "redundant REX.W on movmskps", hex: "48 0f 50 c1 c3", code: "opcode-not-allowed" },
+    { name: "redundant bare REX 0x40 on addps", hex: "40 0f 58 c1 c3", code: "opcode-not-allowed" },
+    { name: "movlps store with register dst", hex: "0f 13 c1 c3", code: "opcode-not-allowed" },
+    { name: "movhps store with register dst", hex: "0f 17 c1 c3", code: "opcode-not-allowed" },
+    { name: "movmskps with memory src", hex: "0f 50 07 c3", code: "opcode-not-allowed" },
+    { name: "66 combined with f3", hex: "66 f3 0f 58 c1 c3", code: "opcode-not-allowed" },
+    { name: "f3 combined with 66", hex: "f3 66 0f 58 c1 c3", code: "opcode-not-allowed" },
+    { name: "repeated f3 prefix", hex: "f3 f3 0f 58 c1 c3", code: "opcode-not-allowed" },
+    { name: "f3 after REX", hex: "41 f3 0f 58 c1 c3", code: "opcode-not-allowed" },
+    { name: "f3 before non-SSE 0f 05", hex: "f3 0f 05 c3", code: "opcode-not-allowed" },
+    { name: "f3 before non-SSE 0f b6", hex: "f3 0f b6 c1 c3", code: "opcode-not-allowed" },
+    { name: "f3 before 1-byte rep movsb", hex: "f3 a4 c3", code: "opcode-not-allowed" },
+    { name: "66 on ps add (addpd outside subset)", hex: "66 0f 58 c1 c3", code: "opcode-not-allowed" },
+    { name: "66 combined with REX.W on integer movzx", hex: "66 48 0f b6 c0 c3", code: "opcode-not-allowed" },
+    { name: "truncated shufps imm8", hex: "0f c6 c1", code: "undecodable" },
+    { name: "truncated cmpps imm8", hex: "0f c2 c1", code: "undecodable" },
+    { name: "truncated cmpss imm8", hex: "f3 0f c2 c1", code: "undecodable" },
+    { name: "truncated pshufd imm8", hex: "66 0f 70 c1", code: "undecodable" },
+  ];
+  for (const item of rejected) {
+    const decoded = decodeLeaf(hexBytesOf(item.hex));
+    assert.equal(decoded.ok, false, `${item.name}: expected refusal`);
+    if (decoded.ok === false) {
+      assert.equal(decoded.code, item.code, `${item.name}: ${decoded.message}`);
+    }
+  }
+});
+
+test("movss readsRegs tracks upper-96-bit preservation on register targets and zeroing on memory loads", () => {
+  // f3 0f 10 c1 -> movss xmm0, xmm1 (preserves upper 96 bits of xmm0)
+  const loadReg = decodeLeaf(hexBytesOf("f3 0f 10 c1"));
+  assert.equal(loadReg.ok, true);
+  if (loadReg.ok) {
+    assert.deepEqual(loadReg.insns[0]?.readsRegs, ["xmm0", "xmm1"]);
+    assert.deepEqual(loadReg.insns[0]?.writesRegs, ["xmm0"]);
+  }
+
+  // f3 0f 10 07 -> movss xmm0, dword ptr [rdi] (zeros upper 96 bits of xmm0)
+  const loadMem = decodeLeaf(hexBytesOf("f3 0f 10 07"));
+  assert.equal(loadMem.ok, true);
+  if (loadMem.ok) {
+    assert.deepEqual(loadMem.insns[0]?.readsRegs, ["rdi"]);
+    assert.deepEqual(loadMem.insns[0]?.writesRegs, ["xmm0"]);
+  }
+
+  // f3 0f 11 c1 -> movss xmm1, xmm0 (preserves upper 96 bits of xmm1)
+  const storeReg = decodeLeaf(hexBytesOf("f3 0f 11 c1"));
+  assert.equal(storeReg.ok, true);
+  if (storeReg.ok) {
+    assert.deepEqual(storeReg.insns[0]?.readsRegs, ["xmm1", "xmm0"]);
+    assert.deepEqual(storeReg.insns[0]?.writesRegs, ["xmm1"]);
+  }
+
+  // f3 0f 11 07 -> movss dword ptr [rdi], xmm0 (stores low 32 bits to memory)
+  const storeMem = decodeLeaf(hexBytesOf("f3 0f 11 07"));
+  assert.equal(storeMem.ok, true);
+  if (storeMem.ok) {
+    assert.deepEqual(storeMem.insns[0]?.readsRegs, ["xmm0", "rdi"]);
+    assert.deepEqual(storeMem.insns[0]?.writesRegs, []);
+  }
+});
+
+test("verify-leaf CLI refuses SSE2 forms with opcode-not-allowed", () => {
+  const { status, report } = verify("0f 58 c1 c3");
+  assert.equal(status, 1);
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "opcode-not-allowed");
+  assert.equal(report.offset, 0);
+  assert.equal(report.message, "addps is not part of the v1 leaf allowlist");
 });
 
 test("the hex parser strips comments and rejects malformed input", () => {
