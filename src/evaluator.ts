@@ -18,6 +18,7 @@ import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, verifyLeaf, type VerifyResult } from "./verify/index.ts";
 import { verifyElf, type AuthoredRange, type CatalogRange, type ElfVerifyResult } from "./verify/elf.ts";
 import { loadProject, projectPath } from "./project/project.ts";
+import { catalogPlaceCommand } from "./cli/commands.ts";
 
 const NAME: string = "zero";
 const VERSION: string = "0.11.0";
@@ -39,6 +40,7 @@ const USAGE: string = [
   `  ${NAME} verify-leaf --file <path>  [--calls <json>] [--json]  verify one leaf from a hex file`,
   `  ${NAME} catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle`,
   `  ${NAME} catalog validate --contract <file>  [--json]  validate one catalog contract`,
+  `  ${NAME} catalog place --project <dir> --bundle <dir> --range <id>  pin a bundle into a project range`,
   `  ${NAME} run-leaf   --code <path>  [--json]  run one leaf in an isolated guest`,
   `  ${NAME} trace-leaf --code <path>  [--json]  the same run, with an instruction trace`,
   `  ${NAME} run-elf    --elf <path>   [--json]  run a static ELF64 program in the guest`,
@@ -328,8 +330,11 @@ function catalogCommand(args: readonly string[]): number {
     process.stdout.write(JSON.stringify(report, null, 2) + "\n");
     return report.ok ? EXIT_OK : EXIT_REJECTED;
   }
+  if (sub === "place") {
+    return catalogPlaceCommand(args.slice(1));
+  }
   if (sub !== "validate") {
-    return usageError(sub === "" ? "catalog needs a subcommand (validate, verify)" : `unknown catalog subcommand: ${sub}`);
+    return usageError(sub === "" ? "catalog needs a subcommand (validate, verify, place)" : `unknown catalog subcommand: ${sub}`);
   }
   const rest: readonly string[] = args.slice(1);
   const dirArg = flagValue(rest, "--dir");

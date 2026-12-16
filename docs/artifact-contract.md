@@ -13,6 +13,7 @@ otherwise.
 project/
   app                # the program: the only source of truth
   intent.md          # behavior, non-goals, resource limits, ambiguity rulings
+  project.json       # the range table, the ABI, and any catalog placement
   tests/
     public.json      # literal test cases, visible to the author
   receipt.json       # detached, evaluator-authenticated record of what was verified
@@ -158,6 +159,17 @@ Each range record:
 `used_length` never exceeds `capacity`. `allowed_edges` lists the only offsets inside
 the range that something outside the range may branch to.
 
+A range that holds a catalog placement carries one more field, and no other range has it:
+
+```json
+{
+  "bundle": { "id": "core/memchr", "version": "0.0.0", "digest": "sha256:…" }
+}
+```
+
+`digest` is the bundle digest, the same value the project pins. A receipt written before
+placements existed has no such field on any range, and its canonical form is unchanged.
+
 Symbol and reference indices are **recomputed** from the checked profile and the
 actual bytes on every verification. A receipt never carries editable semantic
 metadata that the verifier would trust instead of reading the bytes.
@@ -176,8 +188,9 @@ metadata that the verifier would trust instead of reading the bytes.
   only its own digest is not a rollback target.
 - Rollback restores the range table with the image: `project.json` takes the ranges the
   target receipt recorded, so the lengths on disk are the lengths that receipt verified.
-  A rollback that refuses puts the table back as it was. Fields a rollback does not set,
-  such as `catalog_ranges`, stay as they were.
+  A rollback that refuses puts the table back as it was. Fields a rollback does not set
+  stay as they were, and a `catalog_ranges` record for a range the restored table places is
+  re-derived from the bundle that range pins.
 - A publication or a rollback replaces `app` through a rename over that entry. Both refuse
   an `app`, or a project directory, that is a symbolic link, so a working image never lands
   outside the project.
@@ -380,7 +393,9 @@ Rules, all mandatory, for both primitives:
 10. **The range table and the revision move together.** A write replaces `project.json` by a
     rename and puts it back when publication refuses, so the table never describes a revision
     the store did not publish. The write sets the schema, the target, the ABI, and the ranges,
-    and leaves every other field of the file, such as `catalog_ranges`, as it was.
+    and leaves every other field of the file as it was. The one field it re-derives is a
+    `catalog_ranges` record for a range that holds a catalog placement, because that record
+    describes the bundle the range pins.
 
 ### 9.1 `offset propose`
 
@@ -730,10 +745,42 @@ catalog/<name>@<version>/
 - A placed bundle is never rewritten in place. A replacement that changes a range's length
   is the author's bytes to supply, and `offset propose` reports the displacements that have
   to move with it.
+- A bundle enters a program only through `zero catalog place --project <dir> --bundle <dir>
+  --range <id>`. The command validates and statically verifies the bundle, copies
+  `x86_64.bin` verbatim into the range, pads the rest of the capacity with `0xCC`, sets the
+  range's `used_length` to the bundle's `code_bytes`, and publishes a revision whose range
+  table and receipt record the bundle's `id`, `version`, and `bundle_digest`. `project.json`
+  then carries one `catalog_ranges` record for that range, which is the list `verify-elf`
+  reads.
+- A range that holds a placement is the bundle's, byte for byte. `edit` and `write` cannot
+  replace its bytes: the range's digest would no longer match the contract the project pins.
+  `catalog-digest-mismatch` reports that, and it reports a length or digest disagreement the
+  same way.
+- The contract a caller is held to comes from the catalog entry the pin names, never from
+  `project.json`. A project file that adds, drops, or repins a placement is
+  `receipt-untrusted`, because the authenticated receipt decided which bundles the revision
+  carried.
+- A range whose placement is recorded resolves `call rel32` for every other range of the
+  same project: the callee's entry is the placement's `file_offset`, its allowed entries are
+  the contract's `allowed_entry_offsets`, and the call-site obligations are the contract's.
+  A placement the catalog no longer holds is `bundle-unknown`.
 - Benchmarks charge catalog bytes to executable size, and report model-authored bytes
   separately from unchanged catalog bytes.
 
-### 12.1 Contract-driven verification
+### 12.1 `catalog verify`
+
+`zero catalog verify --dir <bundle-dir>` runs the bundle verifier and then the bundle's
+public cases. The verifier reads the bytes itself and checks the contract; the cases run in
+the isolated guest, which gives a routine one read-only buffer in `rdi`, its length in
+`rsi`, and zero in `rax`, `rcx`, `rdx`, and `r8` to `r11`.
+
+- A case runs only when the bundle's contract declares that shape and the case's fields map
+  onto it. The mapping is per bundle and explicit, so a bundle with no mapping runs nothing.
+- A case that runs and disagrees with its expectation is `case-failed`, and the run exits 1.
+- A case the ABI cannot decide is reported as skipped with its reason, never as a pass.
+- A host without the isolation helper runs no case and says so; the static verdict stands.
+
+### 12.2 Contract-driven verification
 
 A routine is verified twice from the same engine: `verifyLeaf` takes an optional
 `RoutineContract`, and `zero catalog verify` binds a bundle's own `contract.json`
@@ -785,7 +832,8 @@ apply:
 `limit-exceeded`, `ruler-mismatch`, `branch-target-mismatch`, `label-unknown`,
 `label-duplicate`, `unaligned-offset`, `span-splits-instruction`,
 `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`,
-`disp32-overflow`, `relocation-unsupported`, `proposal-inconsistent`.
+`disp32-overflow`, `relocation-unsupported`, `proposal-inconsistent`,
+`catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`.
 
 The four source codes carry `line`, `offset`, `ruler` (as written), `expectedOffset`,
 `intendedLabel`, `intendedOffset`, `actualTarget`, and `authorComment`. Offsets are in
