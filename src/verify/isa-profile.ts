@@ -122,6 +122,23 @@ export const LEAF_PROFILE: LeafProfile = {
   callerSaved: CALLER_SAVED,
 };
 
+export const SIMD_PROFILE: LeafProfile = {
+  id: "zerolang-simd-v1",
+  target: "linux-x86_64",
+  abi: "zerolang-simd-v1",
+  maxLeafBytes: 4096,
+  maxInputBytes: 4096,
+  maxStackBytes: 512,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: 0xcc,
+  stackReg: "rsp",
+  inputPointerReg: "rdi",
+  inputLengthReg: "rsi",
+  resultReg: "rax",
+  calleeSaved: CALLEE_SAVED,
+  callerSaved: CALLER_SAVED,
+};
+
 /**
  * Opcodes that are refused by name, so the diagnostic says why rather than
  * "unknown opcode". Every one of these is outside the v1 leaf contract.
@@ -236,4 +253,46 @@ export function leafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
     }
   }
   return { ok: true };
+}
+
+/**
+ * The zerolang-simd-v1 allowlist policy: baseline x86-64 scalar integer plus SSE and SSE2
+ * instructions decoded by `decode-x64.ts`. Raw syscalls and stack-pointer push/pop remain
+ * refused.
+ */
+export function simdProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  if (insn.opClass === "syscall") {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: "syscall: raw system calls are not part of the zerolang-simd-v1 profile",
+    };
+  }
+  if (insn.opClass === "push" || insn.opClass === "pop") {
+    const pushed = insn.opClass === "push";
+    const reg = pushed ? (insn.readsRegs[0] ?? "") : (insn.writesRegs[0] ?? "");
+    if (reg === "rsp") {
+      return {
+        ok: false,
+        code: REFUSAL_CODE,
+        message: `${insn.opName} rsp is not allowed in zerolang-simd-v1`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+/** Dispatches the allowlist verdict for a declared catalog ISA profile. */
+export function profileVerdictFor(profileId: string, insn: PolicyInsn): PolicyVerdict {
+  if (profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1") {
+    return leafProfileVerdict(insn);
+  }
+  if (profileId === "zerolang-simd-v1") {
+    return simdProfileVerdict(insn);
+  }
+  return {
+    ok: false,
+    code: REFUSAL_CODE,
+    message: `unknown ISA profile "${profileId}"`,
+  };
 }
