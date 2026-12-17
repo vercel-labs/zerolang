@@ -263,9 +263,16 @@ $ zero test --project sum-bytes
 length it uses after the last accepted revision. `recorded_cases` is the number of cases the receipt
 recorded. `executed` says whether cases ran in this call. Each entry in `cases` is
 `{ name, ok, detail }`. A project file edited by hand to list different ranges than the receipt is
-refused as `receipt-untrusted`. A failing case exits 1 with `code` `case-failed`, a case the host
-could not run exits 1 with `host-unavailable`, and a case that breaks the case schema exits 1 with
-`case-invalid`.
+refused as `receipt-untrusted`. A project with no published revision that names a catalog placement
+is refused as `placement-untrusted`. A failing case exits 1 with `code` `case-failed`, a case the
+host could not run exits 1 with `host-unavailable`, and a case that breaks the case schema exits 1
+with `case-invalid`.
+
+The range whose leaf runs against the cases is the range the leaf ABI enters. When that range holds
+a catalog placement, the bundle's contract has to ask for exactly what the leaf ABI hands it: one
+read-only input buffer in `rdi` measured by `rsi`, and a length within the input cap. A placement
+that asks for more, such as `core/memcpy`, which writes through `rdi`, is refused as
+`contract-precondition-failed`.
 
 ## `zero revisions`, `zero receipt`, and `zero rollback`
 

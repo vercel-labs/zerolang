@@ -122,6 +122,19 @@ export type LeafProfile = {
   maxInputBytes: number;
   maxStackBytes: number;
   /**
+   * The deepest frame, in bytes below the entry `rsp`, that the routine may allocate:
+   * the pushed slots and the local frame together. A profile with zero here allows no
+   * stack use at all.
+   */
+  maxFrameBytes: number;
+  /**
+   * The largest local frame `sub rsp, imm` may allocate. Zero means the profile has no
+   * explicit frame: `rsp` changes only through `push` and `pop`.
+   */
+  maxLocalBytes: number;
+  /** The red zone below the current `rsp` the ABI leaves to the routine, in bytes. */
+  redZoneBytes: number;
+  /**
    * The ceiling a loop's induction value widens to. A profile that verifies longer
    * routines raises it; a leaf keeps it at the input limit, so an unguarded counter
    * reaches it and the loop loses its proof.
@@ -144,6 +157,9 @@ export const LEAF_PROFILE: LeafProfile = {
   maxLeafBytes: 128,
   maxInputBytes: 4096,
   maxStackBytes: 64,
+  maxFrameBytes: 64,
+  maxLocalBytes: 0,
+  redZoneBytes: 128,
   widenCap: 8192,
   allowedSideEffects: ["pure"],
   trapByte: 0xcc,
@@ -162,6 +178,9 @@ export const SIMD_PROFILE: LeafProfile = {
   maxLeafBytes: 4096,
   maxInputBytes: 4096,
   maxStackBytes: 512,
+  maxFrameBytes: 512,
+  maxLocalBytes: 512,
+  redZoneBytes: 128,
   widenCap: 8192,
   allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
   trapByte: 0xcc,

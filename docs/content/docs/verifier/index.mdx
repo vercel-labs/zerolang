@@ -85,6 +85,9 @@ standalone `verify-leaf` call and every project range check.
 | `maxLeafBytes` | <Num>128</Num> | Refused with `capacity-overflow` above 128 bytes |
 | `maxInputBytes` | <Num>4096</Num> | Entry `rsi` starts at `[0, 4096]`, and no buffer offset plus width may exceed it |
 | `maxStackBytes` | <Num>64</Num> | Callee-saved push/pop and call stack budget |
+| `maxFrameBytes` | <Num>64</Num> | Deepest frame below the entry `rsp`, pushed slots and locals together |
+| `maxLocalBytes` | <Num>0</Num> | No explicit frame: `rsp` moves only through `push` and `pop` |
+| `redZoneBytes` | <Num>128</Num> | Red zone below the current `rsp` a leaf may spill into |
 | `allowedSideEffects` | `["pure"]` | Direct calls to non-pure routines fail with `capability-denied` |
 | `trapByte` | `0xCC` | Required in every unused `[used_length, capacity)` project range byte |
 | Input registers | `rdi` (ptr), `rsi` (len) | Read-only buffer `buf[0 .. rsi - 1]` |

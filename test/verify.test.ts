@@ -100,6 +100,15 @@ test("a callee-saved register that is saved and restored verifies", () => {
   assert.equal(report.facts?.stackBytes, 8);
 });
 
+test("a leaf spills into the red zone and reloads what it stored", () => {
+  // push rbx; mov [rsp-8],rdi; mov rax,[rsp-8]; pop rbx; ret
+  const { status, report } = verify("53 48 89 7c 24 f8 48 8b 44 24 f8 5b c3");
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.facts?.stackBytes, 8);
+  assert.deepEqual(report.facts?.calleeSavedUsed, ["rbx"]);
+});
+
 test("a 64-bit immediate leaf verifies", () => {
   const { status, report } = verify(MOVABS);
 
@@ -229,6 +238,9 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a compared operand changed between the compare and the branch", hex: "48 39 f2 48 c7 c2 0f 27 00 00 72 04 0f b6 47 07 c3", code: "illegal-memory-access", offset: 12 },
   { name: "a comparison after the input length was overwritten", hex: "48 c7 c6 64 00 00 00 48 83 fe 08 72 04 0f b6 47 07 c3", code: "illegal-memory-access", offset: 13 },
   { name: "a stack write overlapping the return slot", hex: "48 89 44 24 fc c3", code: "illegal-memory-access", offset: 0 },
+  { name: "a local stack frame in the leaf profile", hex: "48 83 ec 08 48 83 c4 08 c3", code: "stack-imbalance", offset: 0 },
+  { name: "a stack pointer moved by a register", hex: "48 29 cc c3", code: "stack-imbalance", offset: 0 },
+  { name: "a store over a saved register", hex: "53 48 89 1c 24 5b c3", code: "illegal-memory-access", offset: 1 },
   { name: "a push of the stack pointer", hex: "54 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "an unsaved callee-saved register", hex: "48 c7 c3 01 00 00 00 53 5b c3", code: "stack-imbalance", offset: 9 },
   { name: "a step of two with a jne exit", hex: "31 d2 48 83 c2 02 48 39 f2 75 f7 c3", code: "non-monotone-back-edge", offset: 2 },

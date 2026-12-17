@@ -6,7 +6,7 @@
  * unsupported operand shape) it drops the value to `top`, which makes every later
  * proof about that register fail closed.
  */
-import type { DecodedInsn } from "./decode-x64.ts";
+import type { DecodedInsn, MemAccess } from "./decode-x64.ts";
 import { applyCallContract, type CallTarget } from "./calls.ts";
 import type { Cfg, Violation } from "./cfg.ts";
 import {
@@ -16,10 +16,12 @@ import {
   WIDEN_CAP,
   addWalk,
   copyState,
+  emptyFrame,
   equalState,
-  equalStack,
   equalWalks,
   flagsMention,
+  frameAccessRange,
+  frameSlotDepth,
   intVal,
   isInt,
   isLength,
@@ -39,7 +41,6 @@ import {
   type FlowState,
   type RegCap,
   type RegVal,
-  type StackSlot,
   type Walk,
 } from "./domain.ts";
 import { REG64, normalizeReg, type LeafProfile } from "./isa-profile.ts";
@@ -171,13 +172,111 @@ function readSub(state: FlowState, name: string | null, sub: string | null): Reg
 }
 
 /**
+ * The value a load from the frame restores. Only a whole eight-byte load from one slot
+ * that holds a stored value keeps that value's bounds; every other load from the frame
+ * is unknown, which is what the memory a store leaves behind can prove.
+ */
+function frameReadValue(state: FlowState, insn: DecodedInsn, profile: LeafProfile): RegVal | null {
+  if (insn.memAccess.length !== 1 || insn.dstReg === null) {
+    return null;
+  }
+  const access = insn.memAccess[0] as MemAccess;
+  if (!isFrameAccess(profile, access)) {
+    return null;
+  }
+  if (access.width !== 8 || insn.opWidth !== 64) {
+    return null;
+  }
+  if (insn.dstSubReg !== null && insn.dstSubReg !== "full64") {
+    return null;
+  }
+  const range = frameAccessRange(state.frame, access.disp, access.width);
+  if (frameSlotDepth(range.lo) !== range.hi) {
+    return null;
+  }
+  const slot = state.frame.slots.get(range.hi);
+  if (slot === undefined || slot.kind !== "spill") {
+    return null;
+  }
+  return slot.value;
+}
+
+/** Whether an operand addresses the frame in the stack register. */
+function isFrameAccess(profile: LeafProfile, access: MemAccess): boolean {
+  return (
+    !access.ripRelative &&
+    access.base !== null &&
+    access.index === null &&
+    normalizeReg(access.base) === profile.stackReg
+  );
+}
+
+/** The value a store leaves in a frame slot, or null when it leaves one no proof reads. */
+function frameStoredValue(state: FlowState, insn: DecodedInsn): RegVal | null {
+  if (insn.opName !== "mov") {
+    return null;
+  }
+  if (insn.srcReg !== null) {
+    if (insn.srcSubReg !== null && insn.srcSubReg !== "full64") {
+      return null;
+    }
+    return getReg(state, insn.srcReg);
+  }
+  const immediate = immediateValue(insn);
+  if (immediate !== null) {
+    return intVal(immediate, immediate, null, null);
+  }
+  return null;
+}
+
+/**
+ * Records what a store leaves in each frame slot it covers. A whole eight-byte store of
+ * a value the transfer knows keeps that value; a narrower or wider store, or one of a
+ * value the transfer cannot name, leaves scratch no proof survives. Slots below the
+ * allocated frame are red-zone scratch, which the frame does not track.
+ */
+function recordFrameStores(state: FlowState, insn: DecodedInsn, profile: LeafProfile): void {
+  if (insn.opName === "push" || insn.opName === "pop") {
+    return;
+  }
+  for (const access of insn.memAccess) {
+    if (!isFrameAccess(profile, access) || access.kind === "read") {
+      continue;
+    }
+    const range = frameAccessRange(state.frame, access.disp, access.width);
+    const whole = access.width === 8 && frameSlotDepth(range.lo) === range.hi;
+    const stored = whole ? frameStoredValue(state, insn) : null;
+    let depth = frameSlotDepth(range.lo);
+    if (depth < 8) {
+      depth = 8;
+    }
+    // Every slot the store covers, including the one holding its highest byte.
+    const last = frameSlotDepth(range.hi);
+    for (; depth <= last; depth += 8) {
+      if (depth > state.frame.frameAlloc) {
+        continue;
+      }
+      if (whole && stored !== null && depth === range.hi) {
+        state.frame.slots.set(depth, { kind: "spill", value: stored });
+      } else {
+        state.frame.slots.set(depth, { kind: "local" });
+      }
+    }
+  }
+}
+
+/**
  * Reads the r/m operand of an instruction. A register source is read at its own
  * width, a memory source only as far as its width allows, and anything else is
  * unknown. It never substitutes the destination.
  */
-function readRm(state: FlowState, insn: DecodedInsn, dst: RegVal): RegVal {
+function readRm(state: FlowState, insn: DecodedInsn, dst: RegVal, profile: LeafProfile): RegVal {
   if (insn.srcReg !== null) {
     return readSub(state, insn.srcReg, insn.srcSubReg);
+  }
+  const frameValue = frameReadValue(state, insn, profile);
+  if (frameValue !== null) {
+    return frameValue;
   }
   if (insn.memAccess.length > 0) {
     return memReadValue((insn.memAccess[0] as { width: number }).width);
@@ -195,6 +294,28 @@ function memReadValue(width: number): RegVal {
   if (width === 2) return intVal(0, 65535, null, null);
   if (width === 4) return intVal(0, 0xffffffff, null, null);
   return topVal();
+}
+
+/**
+ * The constant a `sub rsp, imm` or `add rsp, imm` moves the stack pointer by. The step
+ * has to be a positive multiple of eight written as an immediate, so the depth of the
+ * stack pointer stays a number the analysis holds exactly. A step in a register, a
+ * `lea`, or a non-multiple of eight is null: the frame it leaves has no bound.
+ */
+function frameArithStep(insn: DecodedInsn): number | null {
+  if (insn.opClass !== "alu" || (insn.opName !== "sub" && insn.opName !== "add")) {
+    return null;
+  }
+  if (insn.dstReg === null || insn.srcReg !== null || insn.memAccess.length !== 0) {
+    return null;
+  }
+  if (insn.dstSubReg !== null && insn.dstSubReg !== "full64") {
+    return null;
+  }
+  if (insn.immediate === null || insn.immediate <= 0 || insn.immediate % 8 !== 0) {
+    return null;
+  }
+  return insn.immediate;
 }
 
 /** Shifts a bounded value by a constant, carrying its length-relative bounds. */
@@ -280,7 +401,7 @@ function immediateValue(insn: DecodedInsn): number | null {
   return null;
 }
 
-function operandValue(state: FlowState, insn: DecodedInsn): RegVal {
+function operandValue(state: FlowState, insn: DecodedInsn, profile: LeafProfile): RegVal {
   if (insn.srcReg !== null) {
     return readSub(state, insn.srcReg, insn.srcSubReg);
   }
@@ -288,18 +409,22 @@ function operandValue(state: FlowState, insn: DecodedInsn): RegVal {
   if (immediate !== null) {
     return intVal(immediate, immediate, null, null);
   }
+  const frameValue = frameReadValue(state, insn, profile);
+  if (frameValue !== null) {
+    return frameValue;
+  }
   if (insn.memAccess.length > 0) {
     return memReadValue((insn.memAccess[0] as { width: number }).width);
   }
   return topVal();
 }
 
-function transferAlu(state: FlowState, insn: DecodedInsn): void {
+function transferAlu(state: FlowState, insn: DecodedInsn, profile: LeafProfile): void {
   if (insn.dstReg === null) {
     return;
   }
   const dst = readSub(state, insn.dstReg, insn.dstSubReg);
-  const src = operandValue(state, insn);
+  const src = operandValue(state, insn, profile);
 
   const sameOperand =
     insn.srcReg !== null &&
@@ -379,7 +504,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
 
   if (op === "mov") {
     if (insn.dstReg !== null) {
-      let value = operandValue(state, insn);
+      let value = operandValue(state, insn, profile);
       if (insn.srcReg !== null) {
         // The source is read at its own width; a high-byte source is an unknown byte.
         value = readSub(state, insn.srcReg, insn.srcSubReg);
@@ -395,7 +520,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
 
   if (op === "movzx") {
     if (insn.dstReg !== null) {
-      const src = operandValue(state, insn);
+      const src = operandValue(state, insn, profile);
       const mask = insn.srcWidth === 8 ? 255 : 65535;
       const value = isInt(src) && src.hi <= mask ? src : intVal(0, mask, null, null);
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
@@ -405,7 +530,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
 
   if (op === "movsx") {
     if (insn.dstReg !== null) {
-      const src = operandValue(state, insn);
+      const src = operandValue(state, insn, profile);
       const signMax = insn.srcWidth === 8 ? 127 : insn.srcWidth === 16 ? 32767 : 0x7fffffff;
       const value = isInt(src) && src.hi <= signMax ? src : topVal();
       writeReg(state, insn.dstReg, insn.dstSubReg, value);
@@ -461,34 +586,60 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
     return null;
   }
 
-  if (op === "add" || op === "sub" || op === "and" || op === "or" || op === "xor" || op === "cmp") {
-    transferAlu(state, insn);
+  if ((op === "sub" || op === "add") && insn.dstReg !== null && normalizeReg(insn.dstReg) === profile.stackReg) {
+    // `sub rsp, imm` allocates the local frame and `add rsp, imm` releases it. Both are
+    // constant multiples of eight, so the depth of the stack pointer stays exact; every
+    // other write to it is a frame the analysis cannot bound.
+    const step = frameArithStep(insn);
+    if (step === null) {
+      return "untracked-rsp";
+    }
+    const nextOffset = op === "sub" ? state.frame.rspOffset + step : state.frame.rspOffset - step;
+    if (nextOffset < state.frame.pushes * 8) {
+      return "frame-underflow";
+    }
+    if (nextOffset > profile.maxFrameBytes) {
+      return "frame-overflow";
+    }
+    if (nextOffset - state.frame.pushes * 8 > profile.maxLocalBytes) {
+      return "local-frame-overflow";
+    }
+    state.frame.rspOffset = nextOffset;
+    if (nextOffset > state.frame.frameAlloc) {
+      state.frame.frameAlloc = nextOffset;
+    }
     return null;
   }
 
-  if (op === "imul") {
-    if (insn.dstReg !== null) {
-      const dst = readSub(state, insn.dstReg, insn.dstSubReg);
-      let left: RegVal = dst;
-      let right: RegVal = operandValue(state, insn);
-      if (insn.immediate !== null) {
-        // Three-operand form: the source is multiplied by the immediate, and the
-        // destination is only a target. A negative or oversized immediate makes the
-        // product unknown rather than silently falling back to `dst * src`.
-        // The multiplicand is the r/m operand whether it is a register or memory; the
-        // destination is only a target and must never stand in for a missing source.
-        left = readRm(state, insn, dst);
-        right =
-          insn.immediate >= 0 && insn.immediate <= MAX_TRACKED
-            ? intVal(insn.immediate, insn.immediate, null, null)
-            : topVal();
-      }
-      let value: RegVal = topVal();
-      if (isInt(left) && isInt(right) && left.hi * right.hi <= MAX_TRACKED) {
-        value = intVal(left.lo * right.lo, left.hi * right.hi, null, null);
-      }
-      writeReg(state, insn.dstReg, insn.dstSubReg, value);
+  if (op === "add" || op === "sub" || op === "and" || op === "or" || op === "xor" || op === "cmp") {
+    transferAlu(state, insn, profile);
+    return null;
+  }
+
+  // Only the two- and three-operand forms name a destination. The one-operand form
+  // writes rax and rdx implicitly, which this branch cannot model, so it falls through
+  // to the clearing at the end of the transfer instead of leaving those facts in place.
+  if (op === "imul" && insn.dstReg !== null) {
+    const dst = readSub(state, insn.dstReg, insn.dstSubReg);
+    let left: RegVal = dst;
+    let right: RegVal = operandValue(state, insn, profile);
+    if (insn.immediate !== null) {
+      // Three-operand form: the source is multiplied by the immediate, and the
+      // destination is only a target. A negative or oversized immediate makes the
+      // product unknown rather than silently falling back to `dst * src`.
+      // The multiplicand is the r/m operand whether it is a register or memory; the
+      // destination is only a target and must never stand in for a missing source.
+      left = readRm(state, insn, dst, profile);
+      right =
+        insn.immediate >= 0 && insn.immediate <= MAX_TRACKED
+          ? intVal(insn.immediate, insn.immediate, null, null)
+          : topVal();
     }
+    let value: RegVal = topVal();
+    if (isInt(left) && isInt(right) && left.hi * right.hi <= MAX_TRACKED) {
+      value = intVal(left.lo * right.lo, left.hi * right.hi, null, null);
+    }
+    writeReg(state, insn.dstReg, insn.dstSubReg, value);
     return null;
   }
 
@@ -560,30 +711,53 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
   if (op === "cmovcc") {
     if (insn.dstReg !== null) {
       const dst = readSub(state, insn.dstReg, insn.dstSubReg);
-      const src = operandValue(state, insn);
+      const src = operandValue(state, insn, profile);
       writeReg(state, insn.dstReg, insn.dstSubReg, joinVal(dst, src));
     }
     return null;
   }
 
   if (op === "push") {
-    if (state.stack.length >= MAX_STACK_SLOTS) {
+    if (state.frame.pushes >= MAX_STACK_SLOTS) {
       return "too-many-pushes";
     }
     const reg = insn.readsRegs.length > 0 ? (insn.readsRegs[0] as string) : "";
     const value = getReg(state, reg);
-    state.stack.push(value.tag === "saved" ? { kind: "savedReg", origReg: value.origReg } : { kind: "other" });
+    const nextOffset = state.frame.rspOffset + 8;
+    if (nextOffset > profile.maxFrameBytes) {
+      return "frame-overflow";
+    }
+    const pushes = state.frame.pushes + 1;
+    if (nextOffset - pushes * 8 > profile.maxLocalBytes) {
+      return "local-frame-overflow";
+    }
+    state.frame.rspOffset = nextOffset;
+    state.frame.pushes = pushes;
+    if (nextOffset > state.frame.frameAlloc) {
+      state.frame.frameAlloc = nextOffset;
+    }
+    if (value.tag === "saved") {
+      state.frame.slots.set(nextOffset, { kind: "savedReg", origReg: value.origReg });
+    } else {
+      state.frame.slots.set(nextOffset, { kind: "spill", value });
+    }
     return null;
   }
 
   if (op === "pop") {
     const reg = insn.dstReg;
-    if (reg === null || state.stack.length === 0) {
+    if (reg === null || state.frame.pushes === 0 || state.frame.rspOffset < 8) {
       return "pop-without-push";
     }
-    const slot = state.stack.pop() as StackSlot;
-    if (slot.kind === "savedReg") {
+    const depth = state.frame.rspOffset;
+    const slot = state.frame.slots.get(depth);
+    state.frame.slots.delete(depth);
+    state.frame.rspOffset = depth - 8;
+    state.frame.pushes = state.frame.pushes - 1;
+    if (slot !== undefined && slot.kind === "savedReg") {
       setReg(state, reg, { tag: "saved", origReg: slot.origReg });
+    } else if (slot !== undefined && slot.kind === "spill") {
+      setReg(state, reg, slot.value);
     } else {
       setReg(state, reg, topVal());
     }
@@ -594,8 +768,18 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
     return null;
   }
 
+  // Nothing above modeled this instruction, so the transfer cannot say what its writes
+  // leave behind. Every tracked register it writes loses its facts rather than keeping
+  // the ones it had before: an unmodeled write is an unknown value, not an unchanged one.
+  // The profile may admit the class for other reasons, and modeling one means adding a
+  // branch above it.
+  for (const written of insn.writesRegs) {
+    const index = regIndex(normalizeReg(written));
+    if (index >= 0) {
+      state.regs[index] = topVal();
+    }
+  }
   return null;
-
 }
 
 /**
@@ -688,47 +872,71 @@ function syncWalks(
   written: readonly string[],
 ): void {
   for (let i = 0; i < 16; i++) {
-    const value = after.regs[i] as RegVal;
-    if (!isPtr(value) || value.walks.length === 0) {
+    after.regs[i] = syncValueWalks(before, after, insn, written, after.regs[i] as RegVal);
+  }
+  // A spilled pointer keeps the same relations, so a counter the instruction moves has
+  // to move them in the slot too. The slot holds the value the store left, not a fresh
+  // copy of the register.
+  for (let depth = 8; depth <= after.frame.frameAlloc; depth += 8) {
+    const slot = after.frame.slots.get(depth);
+    if (slot === undefined || slot.kind !== "spill") {
       continue;
     }
-    const kept: Walk[] = [];
-    for (const walk of value.walks) {
-      let touched = false;
-      for (const name of written) {
-        if (normalizeReg(name) === walk.reg) {
-          touched = true;
-        }
-      }
-      if (!touched) {
-        kept.push({ reg: walk.reg, sum: walk.sum });
-        continue;
-      }
-      const step = exactStepApplied(before, after, insn, walk.reg);
-      if (step === null) {
-        continue;
-      }
-      kept.push({ reg: walk.reg, sum: walk.sum + step });
-    }
-    let same = kept.length === value.walks.length;
-    if (same) {
-      for (let k = 0; k < kept.length; k++) {
-        if ((kept[k] as Walk).sum !== (value.walks[k] as Walk).sum) {
-          same = false;
-        }
-      }
-    }
-    if (!same) {
-      after.regs[i] = ptrWalking(
-        value.offLo,
-        value.offHi,
-        value.maxOffMinusLen,
-        kept,
-        value.base,
-        value.nullable,
-      );
+    const synced = syncValueWalks(before, after, insn, written, slot.value);
+    if (synced !== slot.value) {
+      after.frame.slots.set(depth, { kind: "spill", value: synced });
     }
   }
+}
+
+/** One tracked value with each relation naming a written register carried or dropped. */
+function syncValueWalks(
+  before: FlowState,
+  after: FlowState,
+  insn: DecodedInsn | null,
+  written: readonly string[],
+  value: RegVal,
+): RegVal {
+  if (!isPtr(value) || value.walks.length === 0) {
+    return value;
+  }
+  const kept: Walk[] = [];
+  for (const walk of value.walks) {
+    let touched = false;
+    for (const name of written) {
+      if (normalizeReg(name) === walk.reg) {
+        touched = true;
+      }
+    }
+    if (!touched) {
+      kept.push({ reg: walk.reg, sum: walk.sum });
+      continue;
+    }
+    const step = exactStepApplied(before, after, insn, walk.reg);
+    if (step === null) {
+      continue;
+    }
+    kept.push({ reg: walk.reg, sum: walk.sum + step });
+  }
+  let same = kept.length === value.walks.length;
+  if (same) {
+    for (let k = 0; k < kept.length; k++) {
+      if ((kept[k] as Walk).sum !== (value.walks[k] as Walk).sum) {
+        same = false;
+      }
+    }
+  }
+  if (same) {
+    return value;
+  }
+  return ptrWalking(
+    value.offLo,
+    value.offHi,
+    value.maxOffMinusLen,
+    kept,
+    value.base,
+    value.nullable,
+  );
 }
 
 /**
@@ -804,10 +1012,18 @@ export function applyInsn(
 
   for (const written of insn.writesRegs) {
     if (written === profile.stackReg && insn.opName !== "push" && insn.opName !== "pop") {
-      return {
-        ok: false,
-        violation: bad("stack-imbalance", insn, "stack pointer", "rsp may only change through push and pop in a v1 leaf"),
-      };
+      const frameStep = profile.maxLocalBytes > 0 ? frameArithStep(insn) : null;
+      if (frameStep === null) {
+        return {
+          ok: false,
+          violation: bad(
+            "stack-imbalance",
+            insn,
+            "stack pointer",
+            `rsp may only change through push, pop, and a constant multiple of eight through sub or add in profile ${profile.id}`,
+          ),
+        };
+      }
     }
   }
 
@@ -835,6 +1051,39 @@ export function applyInsn(
       violation: bad("stack-imbalance", insn, "stack discipline", "more saved registers than the red zone allows"),
     };
   }
+  if (refusal === "frame-overflow" || refusal === "local-frame-overflow") {
+    return {
+      ok: false,
+      violation: bad(
+        "stack-imbalance",
+        insn,
+        "stack frame",
+        `this allocation needs ${String(next.frame.frameAlloc)} bytes of stack; profile ${profile.id} allows ${String(profile.maxFrameBytes)} bytes of frame and ${String(profile.maxLocalBytes)} bytes of locals`,
+      ),
+    };
+  }
+  if (refusal === "frame-underflow") {
+    return {
+      ok: false,
+      violation: bad(
+        "stack-imbalance",
+        insn,
+        "stack frame",
+        "this release moves rsp above the registers this routine has pushed",
+      ),
+    };
+  }
+  if (refusal === "untracked-rsp") {
+    return {
+      ok: false,
+      violation: bad(
+        "stack-imbalance",
+        insn,
+        "stack pointer",
+        "rsp moves by a value the frame cannot bound",
+      ),
+    };
+  }
 
   if (insn.opName === "ret") {
     for (const name of profile.calleeSaved) {
@@ -859,18 +1108,25 @@ export function applyInsn(
     next.flags = flagFactFor(insn);
   }
 
-  if (insn.opName === "ret" && next.stack.length !== 0) {
-    return {
-      ok: false,
-      violation: bad(
-        "stack-imbalance",
-        insn,
-        "stack balance at return",
-        String(next.stack.length) + " saved register(s) are still on the stack at this return",
-      ),
-    };
+  if (insn.opName === "ret") {
+    const locals = next.frame.rspOffset - next.frame.pushes * 8;
+    if (next.frame.rspOffset !== 0 || next.frame.pushes !== 0) {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "stack balance at return",
+          String(next.frame.pushes) +
+            " saved register(s) and " +
+            String(locals) +
+            " byte(s) of local frame are still on the stack at this return",
+        ),
+      };
+    }
   }
 
+  recordFrameStores(next, insn, profile);
   syncWalks(state, next, insn, insn.writesRegs);
   establishWalks(next, profile);
   return { ok: true, state: normalizeState(next) };
@@ -1284,7 +1540,7 @@ export function solveFlow(
           lenHi: profile.maxInputBytes,
           lengthRegion: "buf",
           regions: [],
-          stack: [],
+          frame: emptyFrame(),
           flags: null,
         }
       : copyState(entry);
@@ -1336,7 +1592,7 @@ export function solveFlow(
           "stack-imbalance",
           insns[to] as DecodedInsn,
           "stack discipline",
-          "the back edge reaches the header with a different saved-register stack or contradicts a proven loop bound",
+          "the back edge reaches the header with a different frame, or contradicts a proven loop bound",
         );
       }
       if (!equalState(existing, widened)) {
@@ -1351,7 +1607,7 @@ export function solveFlow(
         "stack-imbalance",
         insns[to] as DecodedInsn,
         "stack discipline",
-        "two paths reach this instruction with different saved-register stacks",
+        "two paths reach this instruction with different frames: the depth of rsp, the allocated frame extent, and the live saved registers have to agree",
       );
     }
     if (!equalState(existing, joined)) {
@@ -1451,4 +1707,4 @@ function findTarget(insns: readonly DecodedInsn[], index: number, cfg: Cfg, diff
   return -1;
 }
 
-export { WIDEN_CAP, equalStack };
+export { WIDEN_CAP };

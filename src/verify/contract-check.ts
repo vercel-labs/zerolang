@@ -25,6 +25,7 @@ import type { DecodedInsn } from "./decode-x64.ts";
 import {
   MAX_TRACKED,
   READ_ONLY_REGIONS,
+  emptyFrame,
   intVal,
   isInt,
   isPtr,
@@ -423,7 +424,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
       lenHi: stateHi,
       lengthRegion: lengthRegion,
       regions: regions,
-      stack: [],
+      frame: emptyFrame(),
       flags: null,
     },
   };

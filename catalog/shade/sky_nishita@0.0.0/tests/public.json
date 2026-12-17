@@ -1,0 +1,6 @@
+{
+  "cases": [
+    { "name": "noon_zenith", "ray_dir": [0.0, 1.0, 0.0, 0.0], "sun_dir": [0.0, 1.0, 0.0, 0.0] },
+    { "name": "horizon_sunset", "ray_dir": [1.0, 0.05, 0.0, 0.0], "sun_dir": [0.99, 0.14, 0.0, 0.0] }
+  ]
+}

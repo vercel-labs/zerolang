@@ -20,7 +20,16 @@ export type RangeRecord = {
   used_length: number;
   digest: string;
   allowed_edges: number[];
+  /**
+   * The catalog bundle the range holds, when the range holds one. A range without a
+   * placement has no such field, so a receipt written before placements existed serializes
+   * to the same bytes it always did.
+   */
+  bundle?: BundleRecord;
 };
+
+/** The catalog bundle a range record names: its id, version, and bundle digest. */
+export type BundleRecord = { id: string; version: string; digest: string };
 
 export type Receipt = {
   schema: string;
@@ -91,6 +100,17 @@ function serializeRange(range: RangeRecord): string {
   for (const edge of range.allowed_edges) {
     edges.push(numberText(edge));
   }
+  /* A bundle, when the range holds one, comes last and only then: a range without a
+   * placement serializes exactly as it did before placements existed. */
+  const bundle =
+    range.bundle === undefined
+      ? ""
+      : "," +
+        quoted("bundle") + ":{" +
+        quoted("id") + ":" + quoted(range.bundle.id) + "," +
+        quoted("version") + ":" + quoted(range.bundle.version) + "," +
+        quoted("digest") + ":" + quoted(range.bundle.digest) +
+        "}";
   return (
     "{" +
     quoted("range_id") + ":" + quoted(range.range_id) + "," +
@@ -100,6 +120,7 @@ function serializeRange(range: RangeRecord): string {
     quoted("used_length") + ":" + numberText(range.used_length) + "," +
     quoted("digest") + ":" + quoted(range.digest) + "," +
     quoted("allowed_edges") + ":[" + edges.join(",") + "]" +
+    bundle +
     "}"
   );
 }

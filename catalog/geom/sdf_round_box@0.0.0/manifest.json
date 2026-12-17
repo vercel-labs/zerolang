@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "geom/sdf_round_box",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:cd58416043e5ba064eb88be5ebffb955e80588194745adb0e36ceabcc21cd34a",
+    "convention.md": "sha256:b0e84f1e79aab7d0de55a95ad6c7d4f7905e8aa514a8c8a1b8cd1f59254bb58b",
+    "intent.md": "sha256:58f87e079300f6e850120398a33c3c241bd3c3e168835246362b91c28833a892",
+    "proof-card.md": "sha256:f8711cbb9a22e1862848f5940f3ef5252ff066f77b93d78b09a1089f57e78278",
+    "tests/public.json": "sha256:f89fc6c8b9e38a19f0998904e8ba39f2ff44831c1efc996aa6d6bd67dbac4975",
+    "x86_64.bin": "sha256:8d44ef61d97837d5b58072d721d5bc84fbff9d1aa7da7789878eec7772642182",
+    "x86_64.hex": "sha256:b64b7b76380df07b3d14fd5b92211a214b47c34253717c508081db826b276296"
+  },
+  "bundle_digest": "sha256:69a856580310f70a510be9aea90073e3f63468440a2ee758402588173c283d67"
+}

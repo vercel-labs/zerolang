@@ -146,26 +146,28 @@ Every row below matches the current `vercel-labs/zerolang` tree.
 | `profile` | Runs | Maps recorded `perf script` samples to hex lines, labels, and author comments, with `--load-va` for recordings taken at another load address and `--top` for the hot-line count. Reports `perf-bad-ip` or `perf-empty` when a recording cannot be parsed. |
 | `run-elf` | Runs (Linux `x86_64`) | Maps static ELF64 `PT_LOAD` segments at exact header VAs with `--argv`, read-only `--fixture-dir`, `--allow-syscalls`, hardware breakpoint and watchpoint slots, and fault triage. Always reports `verified: false`. |
 | `create`, `observe`, `edit`, `test`, `revisions`, `receipt`, `rollback` | Runs | Manages fixed-slot ranges, enforces `0xCC` trap padding (including empty ranges), runs public cases before publication, seals HMAC receipts with an external key, and refuses symlinked images. |
-| Routine catalog (`catalog validate`) | 33 bundles (`@0.0.0`) | Validates SHA-256 manifests and contract schemas across all 33 bundles. |
+| Routine catalog (`catalog validate`, `catalog verify`) | 40 bundles (`@0.0.0`) | Validates SHA-256 manifests and contract schemas, verifies each bundle against its contract, and runs the public cases it can decide in the isolated guest. |
 | Third-decoder CI oracle | Runs (`pnpm run test:crosscheck`) | External Zydis C oracle (`native/xoracle/xoracle.c`) cross-checking the repository corpus and up to 10,000,000 fuzzed encodings. |
 | Prebuilt releases | 7 platforms | `zero` binaries for Linux x64/arm64 (glibc and musl), macOS arm64/x64, and Windows x64, plus static `guest-exec-linux-x64` and `CHECKSUMS.txt`. |
 
-Measured baseline across the 33 shipped catalog bundles:
+Measured baseline across the 40 shipped catalog bundles:
 
 | Domain | Bundles | Code bytes | Public cases | Verification mode | Pass `leaf-v1` |
 | --- | ---: | ---: | ---: | --- | ---: |
-| `catalog/core/` | <Num>17</Num> | <Num>1,355</Num> | <Num>188</Num> | `self_verified` | <Num>8 / 17</Num> |
+| `catalog/core/` | <Num>19</Num> | <Num>1,517</Num> | <Num>204</Num> | `self_verified` | <Num>10 / 19</Num> |
 | `catalog/arena/` | <Num>3</Num> | <Num>123</Num> | <Num>13</Num> | `self_verified` | <Num>0 / 3</Num> |
-| `catalog/sys/` | <Num>13</Num> | <Num>155</Num> | <Num>44</Num> | `audited_syscall_primitive` | <Num>0 / 13</Num> |
-| Total | <Num>33</Num> | <Num>1,633</Num> | <Num>245</Num> | 20 self-verified, 13 audited | <Num>8 / 33</Num> |
+| `catalog/img/` | <Num>2</Num> | <Num>692</Num> | <Num>11</Num> | `self_verified` | <Num>0 / 2</Num> |
+| `catalog/sys/` | <Num>16</Num> | <Num>448</Num> | <Num>59</Num> | `audited_syscall_primitive` | <Num>0 / 16</Num> |
+| Total | <Num>40</Num> | <Num>2,780</Num> | <Num>287</Num> | 24 self-verified, 16 audited | <Num>10 / 40</Num> |
 
 ## Limits and unimplemented features
 
 <Callout title="Not implemented in this tree">
   Project `app` files hold raw range bytes with `envelope_digest: "none:unpinned"` instead of a
   pinned ELF64 startup envelope. Whole-program static verification is not implemented, so `run-elf`
-  always reports `verified: false`. Project commands (`create`, `edit`, `test`) do not embed catalog
-  bundles or attach a `--calls` table. The benchmark runner harness is not implemented.
+  always reports `verified: false`. A project places a catalog bundle with `zero catalog place` and
+  the verifier then resolves `call rel32` against that placement; there is no other way to embed a
+  bundle. The benchmark runner harness is not implemented.
 </Callout>
 
 ## Documentation map
