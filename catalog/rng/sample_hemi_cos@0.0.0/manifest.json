@@ -10,7 +10,7 @@
     "rodata.bin": "sha256:1b3f56aac29f8e65e0de5a3145538dbf3538f220b11f7ead2b45be57deeb86eb",
     "tests/public.json": "sha256:501069c79fd1035bd566f618705d935861a1007cdf854864db4a9c08de612fd8",
     "x86_64.bin": "sha256:04d8be200d9be39e80579e4a6a794baa58fd0c74b9c7dfdfbe2a39a8ca5c92e8",
-    "x86_64.hex": "sha256:c73a792b49e9a3863f5b208cbdecfd85ec2be0d57ee3cf71ea81b1c64be06ab2"
+    "x86_64.hex": "sha256:d78f90c3ae5dbbc7bdaf4383a348675659a08c6e60a2a30b5349dc5230cd6dbf"
   },
-  "bundle_digest": "sha256:e32f71219b1bfc73fdd627006d686817095e94370ac151f6ca4ec014f7898398"
+  "bundle_digest": "sha256:60d4d6ecde96daed281ab4a963720a70c1ba5e455603fe939d05b01f31daa99c"
 }

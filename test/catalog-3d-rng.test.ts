@@ -112,6 +112,30 @@ for idx in range(64):
     q[(1 if u0 >= 0.5 else 0) + (2 if u1 >= 0.5 else 0)] += 1
 assert q == [16, 16, 16, 16]
 
+# The samples depend on the seed and the index alone. The reference below is the
+# scrambling the intent describes, over the direction table the routine reads, so a
+# sample that also took anything from the caller's registers would not match it.
+dir_words = struct.unpack("<64I", pr[:256])
+def f32(x):
+    return struct.unpack("<f", struct.pack("<f", x))[0]
+def sobol_ref(seed, idx):
+    r8 = ((seed ^ 0xcaeb8519) * 0x27f3d945) & 0xffffffff
+    r8 ^= r8 >> 16
+    r9 = (r8 * 0x453b912d) & 0xffffffff
+    r9 ^= r9 >> 16
+    for bit in range(32):
+        if (idx >> bit) & 1:
+            r8 ^= dir_words[bit]
+            r9 ^= dir_words[32 + bit]
+    u0 = f32(struct.unpack("<f", struct.pack("<I", 0x3f800000 | (r8 >> 9)))[0] - 1.0)
+    u1 = f32(struct.unpack("<f", struct.pack("<I", 0x3f800000 | (r9 >> 9)))[0] - 1.0)
+    return (u0, u1)
+for seed in (12345, 1, 0xffffffff):
+    for idx in (0, 1, 2, 7, 31, 63, 0xffffffff):
+        got = struct.unpack("<2f", struct.pack("<d", f_sobol(seed, idx, ar)))
+        want = sobol_ref(seed, idx)
+        assert all(abs(g - w) < 1e-6 for g, w in zip(got, want)), (seed, idx, got, want)
+
 # 3. sample_disk
 pd, ad = load_rodata("rng/sample_disk@0.0.0")
 p, addr = load_bin("rng/sample_disk@0.0.0")
