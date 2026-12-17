@@ -47,7 +47,7 @@ With fewer than 16 bytes on stdin, `./ocean` writes a `1200x1200` 24-bit lossles
 
 Measured on 1 Xeon vCPU @ 2.50 GHz (Linux x86-64, 5 repeated runs unless noted):
 
-- Binary size: `16,384` bytes (`4,096` B read-only headers and constants + `7,756` B active x86-64/SSE2 code across `1,808` instructions + `4,532` B `0xCC` padding)
+- Binary size: `16,384` bytes (`4,096` B read-only headers and constants + `7,847` B active x86-64/SSE2 code across `1,835` instructions + `4,441` B `0xCC` padding)
 - Peak RSS: `4,608` KiB (`4.50` MiB, spread `0` KiB)
 - Startup (`execve` to `mmap`): median `0.495` ms (`0.188..1.405` ms)
 - Per-frame render time (`1200x1200`): median `2.22` s (`2.19..2.29` s)

@@ -1097,7 +1097,7 @@
 1d06: 55                         ; push rbp
 1d07: 41 54                      ; push r12
 1d09: 48 81 ec 80 00 00 00       ; sub rsp, 128
-1d10: 49 8d 9e 06 10 49 00       ; lea rbx, [r14+0x491006]
+1d10: 49 8d 9e 06 00 4a 00       ; lea rbx, [r14+0x4a0006]
 1d17: 49 8d 87 40 01 00 00       ; lea rax, [r15+0x140]
 1d1e: 41 f6 45 14 02             ; test byte [r13+20], 2
 1d23: 74 07                      ; jz cam_chk_c
@@ -1561,19 +1561,17 @@
 
 ; === Streaming PNG Encoder (0x2520..0x269d): row-by-row stored DEFLATE, Adler-32, 256-entry table-driven IEEE CRC-32 ===
 ; code:
-; png_start (0x2520): open output fd (or -1 if dry-run), write 43B PNG+IHDR+IDAT+zlib header into png_stream_buf
+; png_start (0x2520): validate dims, open output fd (exit 1 on error; -1 if dry-run), write 43B PNG+IHDR+IDAT+zlib header
 2520: 53                         ; png_start: push rbx
-2521: 41 c7 45 28 ff ff ff ff    ; mov dword [r13+0x28], -1
-2529: 41 f6 45 14 01             ; test byte [r13+20], 1
-252e: 75 1c                      ; jnz ps_hdr
-2530: bf 9c ff ff ff             ; mov edi, -100
-2535: 49 8b 75 18                ; mov rsi, [r13+24]
-2539: ba 41 02 00 00             ; mov edx, 0x241
-253e: b9 a4 01 00 00             ; mov ecx, 0x1a4
-2543: e8 58 eb ff ff             ; call sys_openat
-2548: 41 89 45 28                ; mov [r13+0x28], eax
+2521: e8 aa 0b 00 00             ; call png_open_checked
+2526: eb 24                      ; jmp ps_hdr
+; data:
+2528: cc cc cc cc cc cc cc cc
+2530: cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
+2540: cc cc cc cc cc cc cc cc cc cc cc cc
+; code:
 ; ps_hdr:
-254c: 49 8d 9e 00 00 48 00       ; lea rbx, [r14+0x480000]
+254c: 49 8d 9e 00 00 4b 00       ; lea rbx, [r14+0x4b0000]
 2553: 41 0f 28 87 80 01 00 00    ; movaps xmm0, [r15+0x180]
 255b: 0f 11 03                   ; movups [rbx], xmm0
 255e: 41 8b 45 08                ; mov eax, [r13+8]
@@ -1601,8 +1599,8 @@
 ; data:
 25af: cc
 ; code:
-; png_emit_row_and_loop (0x25b0): finalize row r12d in r14+0x491000, update Adler32 + CRC32 + stream, inc r12d, jmp r_yloop
-25b0: 49 8d be 00 10 49 00       ; png_emit_row_and_loop: lea rdi, [r14+0x491000]
+; png_emit_row_and_loop (0x25b0): finalize row r12d in r14+0x4a0000, update 64-bit Adler32 + CRC32 + stream, inc r12d, jmp r_yloop
+25b0: 49 8d be 00 00 4a 00       ; png_emit_row_and_loop: lea rdi, [r14+0x4a0000]
 25b7: 41 8b 6d 08                ; mov ebp, [r13+8]
 25bb: 8d 6c 6d 00                ; lea ebp, [rbp+rbp*2]
 25bf: 90                         ; nop
@@ -1618,26 +1616,26 @@
 25d9: f7 d0                      ; not eax
 25db: 66 89 47 03                ; mov [rdi+3], ax
 25df: c6 47 05 00                ; mov byte [rdi+5], 0
-; Update Adler-32 over filter(0) + stride bytes at rdi+6
+; Update 64-bit Adler-32 over filter(0) + stride bytes at rdi+6 (overflow-free for any width up to 21,844)
 25e3: 45 8b 45 34                ; mov r8d, [r13+0x34]
 25e7: 45 8b 4d 38                ; mov r9d, [r13+0x38]
-25eb: 45 01 c1                   ; add r9d, r8d
+25eb: 4d 01 c1                   ; add r9, r8
 25ee: 31 c9                      ; xor ecx, ecx
 ; er_adler:
 25f0: 0f b6 44 0f 06             ; movzx eax, byte [rdi+rcx+6]
-25f5: 41 01 c0                   ; add r8d, eax
-25f8: 45 01 c1                   ; add r9d, r8d
+25f5: 49 01 c0                   ; add r8, rax
+25f8: 4d 01 c1                   ; add r9, r8
 25fb: ff c1                      ; inc ecx
 25fd: 39 e9                      ; cmp ecx, ebp
 25ff: 72 ef                      ; jb er_adler
 2601: 41 ba f1 ff 00 00          ; mov r10d, 65521
-2607: 44 89 c0                   ; mov eax, r8d
+2607: 4c 89 c0                   ; mov rax, r8
 260a: 31 d2                      ; xor edx, edx
-260c: 41 f7 f2                   ; div r10d
+260c: 49 f7 f2                   ; div r10
 260f: 41 89 55 34                ; mov [r13+0x34], edx
-2613: 44 89 c8                   ; mov eax, r9d
+2613: 4c 89 c8                   ; mov rax, r9
 2616: 31 d2                      ; xor edx, edx
-2618: 41 f7 f2                   ; div r10d
+2618: 49 f7 f2                   ; div r10
 261b: 41 89 55 38                ; mov [r13+0x38], edx
 ; Update IDAT CRC-32 via 256-entry LUT and copy (stride+6) bytes into png_stream_buf
 261f: 8d 75 06                   ; lea esi, [rbp+6]
@@ -1645,7 +1643,7 @@
 2626: e8 d5 04 00 00             ; call crc32_update
 262b: 41 89 45 30                ; mov [r13+0x30], eax
 262f: e8 6c 05 00 00             ; call png_copy_and_maybe_flush
-2634: 49 8d 9e 06 10 49 00       ; lea rbx, [r14+0x491006]
+2634: 49 8d 9e 06 00 4a 00       ; lea rbx, [r14+0x4a0006]
 263b: 41 ff c4                   ; inc r12d
 263e: e9 ff f6 ff ff             ; jmp r_yloop
 ; data:
@@ -1657,7 +1655,7 @@
 2657: 41 0b 45 34                ; or eax, [r13+0x34]
 265b: 0f c8                      ; bswap eax
 265d: 41 8b 4d 2c                ; mov ecx, [r13+0x2c]
-2661: 49 8d 96 00 00 48 00       ; lea rdx, [r14+0x480000]
+2661: 49 8d 96 00 00 4b 00       ; lea rdx, [r14+0x4b0000]
 2668: 89 04 0a                   ; mov [rdx+rcx], eax
 266b: 48 8d 3c 0a                ; lea rdi, [rdx+rcx]
 266f: be 04 00 00 00             ; mov esi, 4
@@ -1971,12 +1969,12 @@
 ; data:
 2b28: cc cc cc cc cc cc cc cc
 ; code:
-; png_finish_tail (0x2b30): flush, close fd if >=0, return png_bytes_total
+; png_finish_tail (0x2b30): flush, close fd if >=0 (exit 1 on close error), return png_bytes_total
 2b30: e8 9b 00 00 00             ; png_finish_tail: call png_flush
 2b35: 41 8b 7d 28                ; mov edi, [r13+0x28]
 2b39: 85 ff                      ; test edi, edi
 2b3b: 78 05                      ; js pft_ret
-2b3d: e8 7e e5 ff ff             ; call sys_close
+2b3d: e8 de 05 00 00             ; call png_close_checked
 ; pft_ret:
 2b42: 41 8b 45 3c                ; mov eax, [r13+0x3c]
 2b46: c3                         ; ret
@@ -2000,9 +1998,9 @@
 ; data:
 2b96: cc cc cc cc cc cc cc cc cc cc
 ; code:
-; png_copy_and_maybe_flush (0x2ba0): 8-byte qword copy (safe over-read up to 7B in 8KiB row_buf) + flush if >= 0xe000
+; png_copy_and_maybe_flush (0x2ba0): 8-byte qword copy to 128KiB png_stream_buf (+0x4b0000), flush if >= 0xe000
 2ba0: 41 8b 55 2c                ; png_copy_and_maybe_flush: mov edx, [r13+0x2c]
-2ba4: 49 8d 86 00 00 48 00       ; lea rax, [r14+0x480000]
+2ba4: 49 8d 86 00 00 4b 00       ; lea rax, [r14+0x4b0000]
 2bab: 48 01 d0                   ; add rax, rdx
 2bae: 31 c9                      ; xor ecx, ecx
 ; pcmf_cp:
@@ -2019,7 +2017,7 @@
 ; data:
 2bce: cc cc
 ; code:
-; png_flush (0x2bd0): write stream_used bytes from r14+0x480000 to out_fd (if >=0), add to png_bytes_total, reset stream_used=0
+; png_flush (0x2bd0): write stream_used bytes from r14+0x4b0000 to out_fd (exit 1 on write error, retry -EINTR)
 2bd0: 41 8b 45 2c                ; png_flush: mov eax, [r13+0x2c]
 2bd4: 85 c0                      ; test eax, eax
 2bd6: 74 33                      ; jz pf_done
@@ -2028,16 +2026,16 @@
 2be4: 41 8b 7d 28                ; mov edi, [r13+0x28]
 2be8: 85 ff                      ; test edi, edi
 2bea: 78 1f                      ; js pf_done
-2bec: 49 8d b6 00 00 48 00       ; lea rsi, [r14+0x480000]
+2bec: 49 8d b6 00 00 4b 00       ; lea rsi, [r14+0x4b0000]
 2bf3: 89 c2                      ; mov edx, eax
 ; pf_wloop:
 2bf5: 41 8b 7d 28                ; mov edi, [r13+0x28]
 2bf9: e8 b2 e4 ff ff             ; call sys_write
 2bfe: 48 85 c0                   ; test rax, rax
-2c01: 7e 08                      ; jle pf_done
-2c03: 48 01 c6                   ; add rsi, rax
-2c06: 48 29 c2                   ; sub rdx, rax
-2c09: 75 ea                      ; jnz pf_wloop
+2c01: e9 2a 05 00 00             ; jmp pf_write_check
+; data:
+2c06: cc cc cc cc cc
+; code:
 ; pf_done:
 2c0b: c3                         ; ret
 ; data:
@@ -2344,13 +2342,64 @@
 30af: 41 0f 28 d4                ; movaps xmm2, xmm12
 30b3: e9 1a e3 ff ff             ; jmp lerp_ps
 ; data:
-; === Trap padding 0x30b8..0x3fff (3912 bytes) ===
 30b8: cc cc cc cc cc cc cc cc
-30c0: cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
-30e0: cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
-3100: cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
-3120: cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
-3140: cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
+; === Checked Output I/O and Dimension Validation Helpers (0x30c0..0x313f) ===
+; code:
+; io_fail_exit (0x30c0): terminate immediately with non-zero exit code 1 on I/O or invalid-dimension error
+30c0: bf 01 00 00 00             ; io_fail_exit: mov edi, 1
+30c5: b8 e7 00 00 00             ; mov eax, 231
+30ca: 0f 05                      ; syscall
+; data:
+30cc: cc cc cc cc
+; code:
+; png_open_checked (0x30d0): validate width in [1..21844] and height >= 1, open output fd unless dry-run (exit 1 on error)
+30d0: 41 8b 45 08                ; png_open_checked: mov eax, [r13+8]
+30d4: 85 c0                      ; test eax, eax
+30d6: 74 e8                      ; jz io_fail_exit
+30d8: 3d 54 55 00 00             ; cmp eax, 21844
+30dd: 77 e1                      ; ja io_fail_exit
+30df: 41 8b 45 0c                ; mov eax, [r13+12]
+30e3: 85 c0                      ; test eax, eax
+30e5: 74 d9                      ; jz io_fail_exit
+30e7: 41 c7 45 28 ff ff ff ff    ; mov dword [r13+0x28], -1
+30ef: 41 f6 45 14 01             ; test byte [r13+20], 1
+30f4: 75 20                      ; jnz poc_ok
+30f6: bf 9c ff ff ff             ; mov edi, -100
+30fb: 49 8b 75 18                ; mov rsi, [r13+24]
+30ff: ba 41 02 00 00             ; mov edx, 0x241
+3104: b9 a4 01 00 00             ; mov ecx, 0x1a4
+3109: e8 92 df ff ff             ; call sys_openat
+310e: 85 c0                      ; test eax, eax
+3110: 78 ae                      ; js io_fail_exit
+3112: 41 89 45 28                ; mov [r13+0x28], eax
+; poc_ok:
+3116: c3                         ; ret
+; data:
+3117: cc cc cc cc cc cc cc cc cc
+; code:
+; png_close_checked (0x3120): call sys_close(edi) and exit 1 if close fails
+3120: e8 9b df ff ff             ; png_close_checked: call sys_close
+3125: 85 c0                      ; test eax, eax
+3127: 78 97                      ; js io_fail_exit
+3129: c3                         ; ret
+; data:
+312a: cc cc cc cc cc cc
+; code:
+; pf_write_check (0x3130): on sys_write > 0 advance rsi/rdx and loop; on <= 0 retry -EINTR (-4), else close fd and exit 1
+3130: 7e 0d                      ; pf_write_check: jle pf_write_err
+3132: 48 01 c6                   ; add rsi, rax
+3135: 48 29 c2                   ; sub rdx, rax
+3138: 0f 85 b7 fa ff ff          ; jnz pf_wloop
+313e: c3                         ; ret
+; pf_write_err:
+313f: 48 83 f8 fc                ; cmp rax, -4
+3143: 0f 84 ac fa ff ff          ; je pf_wloop
+3149: 41 8b 7d 28                ; mov edi, [r13+0x28]
+314d: e8 6e df ff ff             ; call sys_close
+3152: e9 69 ff ff ff             ; jmp io_fail_exit
+; data:
+; === Trap padding 0x3157..0x3fff (3,753 bytes) ===
+3157: cc cc cc cc cc cc cc cc cc
 3160: cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
 3180: cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc
 31a0: cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc

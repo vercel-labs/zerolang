@@ -17,7 +17,7 @@ import { decodeAndVerifyPng } from "../render3d/lib.ts";
 const DIR = dirname(fileURLToPath(import.meta.url));
 const HEX_PATH = join(DIR, "ocean.hex");
 const EXPECTED_BYTES = 16_384;
-const EXPECTED_SHA256 = "a7d75883b01ab17b90207ffd288e561eb65e8f0fb2e266c3961562bffef6831d";
+const EXPECTED_SHA256 = "a8614b15a165eb902959fdb3abb4772e5004d46c42aeb9928551252375679e4c";
 
 function readU16LE(bytes: readonly number[], off: number): number {
   return (bytes[off] as number) | ((bytes[off + 1] as number) << 8);
@@ -77,7 +77,7 @@ test("ocean.hex passes lint, canonical fmt check, W^X ELF64 checks, and matches 
   assert.equal(lint.ok, true, lint.ok ? "" : `lint failed: ${lint.code}`);
   if (lint.ok) {
     assert.equal(lint.report.problems.length, 0);
-    assert.equal(lint.report.instructions, 1808);
+    assert.equal(lint.report.instructions, 1835);
   }
 
   const formatted = formatSource(mapped.map, text);
@@ -146,6 +146,35 @@ test("ocean runs under guest-exec (default 16 MiB RSS) and emits a verified seam
     const seaR = rgb[seaOff]!;
     const seaB = rgb[seaOff + 2]!;
     assert.ok(seaB > seaR, `expected blue-green ocean at (20,54), got R=${seaR} B=${seaB}`);
+
+    // Wide images (2400x16 and 3840x16) must not overflow Adler-32 or scanline/stream buffers
+    for (const [w, h] of [[2400, 16], [3840, 16]] as const) {
+      const widePath = join(tempDir, `wide_${w}x${h}.png`);
+      const rw = spawnSync(binPath, [], { input: buildInput(w, h, 0.0, 0, widePath), timeout: 15_000 });
+      assert.equal(rw.status, 0, `ocean ${w}x${h} exited ${String(rw.status)}`);
+      const decoded = decodeAndVerifyPng(readFileSync(widePath));
+      assert.equal(decoded.width, w);
+      assert.equal(decoded.height, h);
+    }
+
+    // Open failure, write failure (/dev/full), and invalid dimensions must exit non-zero
+    const rBadOpen = spawnSync(binPath, [], {
+      input: buildInput(16, 16, 0.0, 0, join(tempDir, "no-such-dir", "out.png")),
+      timeout: 5_000,
+    });
+    assert.equal(rBadOpen.status, 1, `expected exit 1 on openat failure, got ${String(rBadOpen.status)}`);
+
+    const rBadWrite = spawnSync(binPath, [], {
+      input: buildInput(16, 16, 0.0, 0, "/dev/full"),
+      timeout: 5_000,
+    });
+    assert.equal(rBadWrite.status, 1, `expected exit 1 on write failure (/dev/full), got ${String(rBadWrite.status)}`);
+
+    const rZeroW = spawnSync(binPath, [], { input: buildInput(0, 16, 0.0, 1), timeout: 5_000 });
+    assert.equal(rZeroW.status, 1, `expected exit 1 on width=0, got ${String(rZeroW.status)}`);
+
+    const rHugeW = spawnSync(binPath, [], { input: buildInput(25_000, 16, 0.0, 1), timeout: 5_000 });
+    assert.equal(rHugeW.status, 1, `expected exit 1 on width=25000, got ${String(rHugeW.status)}`);
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
