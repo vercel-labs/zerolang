@@ -1,0 +1,6 @@
+{
+  "cases": [
+    { "name": "normal_incidence", "F0": [0.04, 0.04, 0.04, 0.0], "cos_theta": 1.0 },
+    { "name": "grazing", "F0": [0.04, 0.04, 0.04, 0.0], "cos_theta": 0.0 }
+  ]
+}

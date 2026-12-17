@@ -1,0 +1,112 @@
+{
+  "schema": "zerolang-contract-v2",
+  "id": "rng/sample_hemi_cos",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-simd-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:04d8be200d9be39e80579e4a6a794baa58fd0c74b9c7dfdfbe2a39a8ca5c92e8",
+  "code_bytes": 429,
+  "rodata": {
+    "sha256": "sha256:1b3f56aac29f8e65e0de5a3145538dbf3538f220b11f7ead2b45be57deeb86eb",
+    "bytes": 96,
+    "align": 16
+  },
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "consts",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "rodata"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 96
+        },
+        "align": 16,
+        "nullable": false,
+        "exact_rodata_digest": "sha256:1b3f56aac29f8e65e0de5a3145538dbf3538f220b11f7ead2b45be57deeb86eb"
+      },
+      {
+        "reg": "xmm0",
+        "name": "u",
+        "kind": "vec4f",
+        "finite_only": true
+      },
+      {
+        "reg": "xmm1",
+        "name": "normal",
+        "kind": "vec4f",
+        "finite_only": true
+      }
+    ],
+    "returns": [
+      {
+        "reg": "xmm0",
+        "name": "dir",
+        "kind": "vec4f",
+        "finite_only": true
+      },
+      {
+        "reg": "xmm1",
+        "name": "pdf",
+        "kind": "f32",
+        "finite_only": true
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "xmm0",
+      "xmm1",
+      "xmm2",
+      "xmm3",
+      "xmm4",
+      "xmm5",
+      "xmm6",
+      "xmm7",
+      "xmm8",
+      "xmm9",
+      "xmm10",
+      "xmm11",
+      "xmm12",
+      "xmm13",
+      "flags"
+    ],
+    "preserves": [
+      "rcx",
+      "rdx",
+      "rbx",
+      "rsp",
+      "rbp",
+      "rsi",
+      "rdi",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "r12",
+      "r13",
+      "r14",
+      "r15",
+      "xmm14",
+      "xmm15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "pure",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

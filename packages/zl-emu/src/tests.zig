@@ -221,6 +221,21 @@ test "exec: arithmetic flags for add, sub, and carry" {
     try testing.expect(h.machine.cpu.flag(cpu.ZF));
 }
 
+test "exec: xchg reg, [reg] uses the pre-exchange address for the memory write" {
+    var h = Harness{};
+    try h.init();
+    // xchg rax, [rax] ; ret
+    try h.load(0x3000, &[_]u8{ 0x48, 0x87, 0x00, 0xc3 });
+    h.machine.cpu.regs[cpu.RSP] = 0x1800;
+    try h.machine.mem.storeValue(0x1800, 8, 0xdead);
+    h.machine.ret_sentinel = 0xdead;
+    h.machine.cpu.regs[cpu.RAX] = 0x2000;
+    try h.machine.mem.storeValue(0x2000, 8, 0x1122_3344_5566_7788);
+    try testing.expectEqual(cpu.Stop.returned, h.runAt(0x3000, 100));
+    try testing.expectEqual(@as(u64, 0x1122_3344_5566_7788), h.machine.cpu.regs[cpu.RAX]);
+    try testing.expectEqual(@as(u64, 0x2000), try h.machine.mem.readValue(0x2000, 8));
+}
+
 test "exec: shifts set carry from the last bit out" {
     var h = Harness{};
     try h.init();

@@ -204,7 +204,8 @@ namespaces, and an image the loader refuses.
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `ruler-mismatch` | <Num>1</Num> | A line's ruler does not equal the byte offset the line starts at |
-| `branch-target-mismatch` | <Num>1</Num> | A commented branch or call does not reach the offset, displacement, or label its comment names |
+| `branch-target-mismatch` | <Num>1</Num> | A commented branch or call does not reach the offset, displacement, or label its comment names. The verifier's refusal also carries `sourceLine`, `intendedLabel`, `intendedOffset`, and `actualTarget` |
+| `branch-kind-mismatch` | <Num>1</Num> | A branch or call comment names a transfer the line does not decode to, such as `call` on a line that begins `eb` |
 | `label-unknown` | <Num>1</Num> | A branch comment names a label no line in the file declares |
 | `label-duplicate` | <Num>1</Num> | Two lines declare the same label |
 

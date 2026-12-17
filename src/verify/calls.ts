@@ -27,6 +27,7 @@ import type { Violation } from "./cfg.ts";
 import type { DecodedInsn } from "./decode-x64.ts";
 import {
   MAX_TRACKED,
+  clobberBelowRsp,
   copyState,
   flagsMention,
   intVal,
@@ -393,7 +394,7 @@ export function flagsAfterCall(contract: RoutineContract, flags: FlagFact | null
     return null;
   }
   for (const reg of callWritesRegs(contract)) {
-    if (flagsMention(flags, reg)) {
+    if (flagsMention(flags, regIndex(reg))) {
       return null;
     }
   }
@@ -510,7 +511,7 @@ export function applyCallContract(
   }
 
   // 2. Stack budget and alignment check
-  const callerStackBytes = state.stack.length * 8;
+  const callerStackBytes = state.frame.frameAlloc;
   const totalStack = callerStackBytes + 8 + contract.abi.stack_bytes;
   if (totalStack > profile.maxStackBytes) {
     return {
@@ -525,9 +526,10 @@ export function applyCallContract(
   }
   // The caller was entered by a `call` (the host stub aligns stack_top to 16 and enters
   // with `callq`), so the 8-byte return address is at [rsp] and the call site is 8 bytes
-  // further down than the saved registers alone: a 16-byte pre-call boundary needs an
-  // odd number of pushes.
-  const preCallResidue = (callerStackBytes + 8) % 16;
+  // further down than the current rsp: the site is 16-byte aligned exactly when the
+  // depth of rsp below the entry is 8 modulo 16. The peak the frame reached is not the
+  // depth `rsp` sits at when an `add rsp` released part of it.
+  const preCallResidue = (state.frame.rspOffset + 8) % 16;
   if (contract.abi.stack_align === 16 && preCallResidue !== 0) {
     return {
       ok: false,
@@ -536,7 +538,7 @@ export function applyCallContract(
         insn,
         "stack alignment",
         `call to ${contract.id}@${contract.version} requires 16-byte stack alignment at the call; ` +
-          `the return address and ${String(callerStackBytes)} bytes of saved registers leave rsp ` +
+          `the return address and ${String(state.frame.rspOffset)} bytes of frame leave rsp ` +
           `${String(preCallResidue)} bytes past a 16-byte boundary`,
       ),
     };
@@ -734,6 +736,9 @@ export function applyCallContract(
   // 5. Postcondition state update
   const next = copyState(state);
   next.flags = flagsAfterCall(contract, state.flags);
+  // The call itself writes the return address at [rsp-8] and the callee may use the red
+  // zone under it, so every value a store left below this rsp is gone.
+  clobberBelowRsp(next.frame);
   for (const reg of contract.abi.clobbers) {
     const idx = regIndex(reg);
     if (idx >= 0) {

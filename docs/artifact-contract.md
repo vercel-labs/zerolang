@@ -30,12 +30,20 @@ There is no parallel source tree, no per-module hex directory, and no build step
 - ELF64, statically linked and position-independent: no `PT_INTERP`, no dynamic section,
   and zero relocations at load time. The program cannot load code from outside itself.
 - Segments are strictly separated and their permissions are `W^X`:
-  - `RX` code segment: the envelope and every model-authored range.
+  - `RX` code segment(s): one or more page-aligned executable `PT_LOAD` segments with no
+    zero-filled tail (`p_filesz === p_memsz`), covering the envelope (when present) and
+    every model-authored or catalog range, with all uncovered executable bytes filled with
+    `0xCC` trap padding.
   - `R` constants segment.
   - `RW` scratch segment.
   - non-executable stack (`PT_GNU_STACK` without `PF_X`).
-- The envelope is pinned: its bytes and digest are fixed for a profile, and the
-  verifier checks the envelope digest separately from the ranges it contains.
+- The v1 envelope is pinned and required by default (`verify-elf --layout envelope`): its
+  bytes and digest are fixed at `0x401000`, `e_entry` equals `0x401000`, and additional
+  executable `PT_LOAD` segments or multi-page executable segments may carry ranges past
+  the envelope page. Opt-in `verify-elf --layout standalone` verifies whole programs that
+  carry no v1 envelope: `e_entry` must land at offset 0 of a declared non-empty authored
+  or catalog range, and every W^X, coverage, inline-data, trap-padding, and syscall-policy
+  check still applies across all executable segments.
 - A profile reserves each model-authored range at a **fixed entry address** with a
   **fixed capacity**. Unused capacity inside a range is filled with `0xCC` (trap)
   padding.
@@ -280,6 +288,37 @@ as `call` on a line that begins `eb`, is also a `branch-target-mismatch`. A labe
 source never defines is `label-unknown`, and a label defined at two offsets is
 `label-duplicate`. A line inside a `; data:` span is not read for branches.
 
+A comment that names a target is also checked against the decode, and that check is the
+verifier's own: the lens above reads the displacement out of the bytes, while the
+verifier decodes the line and compares the target the instruction reaches with the name.
+The same forms name a target, and the same labels define one.
+
+```text
+0000: 53               ; push rbx
+0001: 48 85 f6         ; test rsi, rsi
+0004: 74 03            ; jz restore
+0006: 48 ff c3         ; inc rbx
+0009: 5b               ; restore: pop rbx
+000a: c3               ; ret
+```
+
+The decoded target is what the claim is compared with, not the ruler. A target that
+differs from the name is refused as `branch-target-mismatch`, including when it is a
+valid instruction start: a displacement one byte short of its label lands on the
+instruction before it, which the graph accepts and this check refuses. A name the source
+never defines is `label-unknown`, a label defined at two offsets is `label-duplicate`,
+and a comment that names a call where the line decodes to a jump is
+`branch-kind-mismatch`. The refusal reports the source line, the name as written, the
+offset it resolves to, and the target the bytes reach. A source with no branch or call
+annotation makes no claim and is checked by the decode, the graph, and the cross-check
+alone.
+
+A call into another range leaves the leaf, so its source names the address the callee is
+pinned at, which is the caller's `caller_va` plus the displacement the bytes carry. When
+the verifier is given a call context, a call annotation is accepted when it names either
+that address or the offset inside the leaf, and a name that matches neither is
+`branch-target-mismatch`. A jump names an offset inside the leaf, never an address.
+
 The same rule applies to any other view (spaced hex pairs, decimal byte arrays):
 bytes in, bytes out, nothing assembled in between.
 
@@ -493,6 +532,7 @@ only names them.
   instruction names, where `ah` becomes `spl`; a `66` prefix is redundant where the
   operand size does not follow it. A redundant prefix is refused.
 - Control flow is proven over the graph, not over instruction order. Every instruction must be reachable from the entry, every branch must land on a decoded instruction start inside the leaf, the graph must be reducible once its back edges are removed, and each loop header may have exactly one back edge.
+- When the source is supplied, every branch and call annotation that names a target is compared with the decoded target of the instruction on its line, and the annotation's transfer class is compared with the decoded one. A decoded target that differs from the named one is refused, so a displacement one byte short of its label no longer passes by landing on an earlier instruction. This check runs after the decode, the graph, and the decoder cross-check.
 - Instructions are interpreted abstractly with exact operand widths. An 8- or 16-bit increment or add wraps inside its own width, so it can never rank a loop; a `pop` with nothing pushed, or more saved registers than the red zone holds, is refused rather than ignored; a three-operand `imul` multiplies its source by its immediate; and a `test` narrower than the register it tests narrows nothing. A register holds one of: a pointer into the input buffer with an offset interval, an exact integer interval with optional bounds relative to the input length, an unmodified entry value of a callee-saved register, or an unknown 64-bit value. A 32-bit write zero-extends, an 8- or 16-bit write onto an unknown value becomes unknown, and a flag fact survives only while no instruction writes one of the registers it names.
 - A pointer also carries a joint relation with each counter it moves against: `offset + counter == len + k`, recorded as `k`. The relation is opened where a pointer at one exact offset and a register that still holds the input length are both known, and `k` is moved by every exact constant step either side takes: `inc rdi` moves it by one and `dec rsi` moves it back, so a pointer that walks forward by the same step its counter walks back keeps `k` unchanged. A write that is not a constant step on one of the two, a join whose two paths disagree on `k`, and a widening whose back edge disagrees with the header all drop the relation. Dropping it costs the proof that depended on it; it never stands in for a step that did not happen.
 - Signature flags are facts, not guesses. `cmp` and `test` record their exact operands and width; `inc`, `dec`, `and`, `or`, and `xor` record only the zero flag; every other flag writer clears the fact. A fact also records the byte half it was read at, because `al` and `ah` are different storage: a comparison of one half never stands in for a comparison of the other, at a branch or at the join of two paths. A branch narrows the state using the fact it actually reads, and narrows nothing when the fact is missing, when the width does not fit, or when the comparison is signed over values that could be negative.
@@ -504,7 +544,9 @@ only names them.
   5. on the back edge the counter is a bounded value, which only a guard that compares that counter against the input length, against a constant, or against zero through the zero flag the update itself sets can establish.
 - A loop that counts down from a known positive start and repeats on `jnz` or `jne` is bounded by that same guard: the header joins the entry value with the guarded value the back edge delivers, the range it keeps never reaches zero on a pass that repeats the loop, and the counter therefore cannot underflow at its update. The bound reaches only as far as the widening cap the domain holds, so a start past that cap is refused rather than assumed to terminate.
 - Memory access has one bounds equation, checked at every access the analysis reaches. RIP-relative and absolute addressing are refused. An input read must go through a register that still holds a pointer into the buffer, must be a read, and must satisfy all of: the lowest offset is at least zero, the highest offset plus the access width stays within the maximum input size, and either that same bound stays within the proven input length or a relation that covers the width places the read there. Two relations can: an index carries `counter <= len - k`, or the pointer itself carries a joint relation with a counter, `offset + counter == len + k`, whose counter still holds at least the width being read. A scan bounded by a constant instead of the input length is rejected.
-- Stack access is the System V red zone only: `[rsp + disp]` with no index, `disp >= -128` and `disp + width <= 0`. Nothing may touch `[rsp]` or above, which is where the saved registers and the return address live. `push` and `pop` are 8 bytes, may name only callee-saved registers, and may not name `rsp`; a 16-bit prefixed `push`, `pop`, or `ret` is refused rather than modelled. Saved-register balance is per path: a join must see the same saved-register stack, `pop` must restore the register its `push` saved, and every `ret` requires an empty stack and every callee-saved register back at its entry value.
+- Stack access is the frame the routine allocated plus the System V red zone. A `[rsp + disp]` operand names, with no index register, a byte at depth `rspOffset - disp` below the entry `rsp`, where `rspOffset` is how far the current `rsp` sits below it: depth 0 is the return address, and the frame reaches to the deepest allocation the routine has made. An access may touch depths `1` through the frame extent, or the red zone `[rsp - 128, rsp)` below the current `rsp`; anything above the frame reaches the return address or the caller's frame and is refused. A slot that holds a saved register is refused to both read and write until its `pop`. `push` and `pop` are 8 bytes, may not name `rsp`, and a 16-bit prefixed `push`, `pop`, or `ret` is refused rather than modelled. `push` saves a callee-saved register in `zerolang-leaf-v1`, and any general register in a profile that allows a frame. A whole-eight-byte `mov` stores the value it writes in the slot it covers, so a reload of that slot gives the value back with the bounds it had; a narrower or wider store leaves scratch the result of which is unknown. Saved-register balance is per path: a join must see the same `rsp` depth, the same frame extent, and the same live saved registers, `pop` must restore the register its `push` saved, and every `ret` requires a released frame and every callee-saved register back at its entry value.
+- A profile with a local frame, `zerolang-simd-v1` among them, accepts `sub rsp, imm` and `add rsp, imm` for a positive immediate that is a multiple of eight, up to `maxLocalBytes` of locals and `maxFrameBytes` of frame in total. `add rsp, imm` may not move `rsp` above the registers pushed. A profile whose `maxLocalBytes` is zero, `zerolang-leaf-v1` among them, accepts no explicit frame: `rsp` moves only through `push` and `pop`. Any other write to `rsp` is refused as `stack-imbalance`, including one through a register, an `lea`, or an immediate that is not a multiple of eight.
+- A direct `call` to a pinned contract whose `abi.stack_align` is 16 needs the frame and the pushed registers to leave `rsp` on a 16-byte boundary at the call, which is an odd number of eight-byte slots below the return address, and needs the caller's frame plus the return address plus the callee's `abi.stack_bytes` to stay within `maxStackBytes`.
 - Any fact the verifier cannot prove is a rejection, not a warning.
 - A leaf is at most 128 bytes. The last instruction must terminate: falling out of the leaf into `0xCC` padding is `edge-into-trap`. Every instruction must be reachable from the entry: an unreachable instruction is refused as `unreachable-instruction`, because an access that the proof never sees is still an access.
 - Any fact the verifier cannot prove is a rejection, not a warning.
@@ -637,7 +679,7 @@ change, and nothing is assembled, rewritten, or relocated.
   with the image's own before the first case runs, and the first difference is refused as
   `source-image-mismatch` with the offset, both bytes, and the line. A source longer than the
   image is refused as `source-length-mismatch`, a ruler that moves backwards as
-  `ruler-backwards`, and a gap above 64 MiB as `ruler-gap`.
+  `ruler-backwards`, and cumulative gaps or total size above 64 MiB as `ruler-gap`.
 - The report carries `ok`, `code` (`fuzzed` or `crash`), `mode`, `file`, `source`, `argv`,
   `seed`, `iterations`, `cases`, `crashes`, `shrinkCases`, `outcomes`, `limits`, `faults`, and
   `verified: false`. Each `faults` row carries `signal`, `signalName`, `faultClass`,
@@ -840,15 +882,16 @@ apply:
 `edge-into-trap`, `entry-into-interior`, `unreachable-instruction`, `missing-bound-guard`,
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
 `hidden-vector-mismatch`, `receipt-untrusted`, `app-symlink`, `guest-fault`,
-`limit-exceeded`, `ruler-mismatch`, `branch-target-mismatch`, `label-unknown`,
-`label-duplicate`, `unaligned-offset`, `span-splits-instruction`,
+`limit-exceeded`, `ruler-mismatch`, `branch-target-mismatch`, `branch-kind-mismatch`,
+`label-unknown`, `label-duplicate`, `unaligned-offset`, `span-splits-instruction`,
 `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`,
 `disp32-overflow`, `relocation-unsupported`, `proposal-inconsistent`,
 `catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`.
 
-The four source codes carry `line`, `offset`, `ruler` (as written), `expectedOffset`,
-`intendedLabel`, `intendedOffset`, `actualTarget`, and `authorComment`. Offsets are in
-the ruler's notation.
+The four source codes carry `sourceLine`, `intendedLabel` (the name as written),
+`intendedOffset` (the offset it resolves to, null when it resolves to none), and
+`actualTarget` (the target the decoded instruction reaches). Offsets are in the ruler's
+notation.
 
 An unknown or ambiguous condition maps to `undecodable` or `envelope-mismatch` as
 appropriate. It never maps to success.

@@ -234,10 +234,27 @@ pub const Machine = struct {
                 self.writeOp(insn, insn.dst, self.effective(insn, insn.src)) catch |err| return self.fail(err, start);
             },
             .xchg => {
-                const a = self.readOp(insn, insn.dst) catch |err| return self.failOperand(err);
-                const b = self.readOp(insn, insn.src) catch |err| return self.failOperand(err);
-                self.writeOp(insn, insn.dst, b) catch |err| return self.fail(err, start);
-                self.writeOp(insn, insn.src, a) catch |err| return self.failOperand(err);
+                // Compute the effective address before mutating any register, and write memory
+                // before registers so `xchg reg, [reg]` writes to the original address and a
+                // write fault leaves registers unchanged.
+                if (insn.dst.kind == .mem) {
+                    const addr = self.effective(insn, insn.dst);
+                    const a = self.mem.readValue(addr, insn.dst.size) catch |err| return self.failOperand(err);
+                    const b = self.readOp(insn, insn.src) catch |err| return self.failOperand(err);
+                    self.mem.writeValue(addr, insn.dst.size, b) catch |err| return self.failOperand(err);
+                    self.writeOp(insn, insn.src, a) catch |err| return self.fail(err, start);
+                } else if (insn.src.kind == .mem) {
+                    const addr = self.effective(insn, insn.src);
+                    const a = self.readOp(insn, insn.dst) catch |err| return self.failOperand(err);
+                    const b = self.mem.readValue(addr, insn.src.size) catch |err| return self.failOperand(err);
+                    self.mem.writeValue(addr, insn.src.size, a) catch |err| return self.failOperand(err);
+                    self.writeOp(insn, insn.dst, b) catch |err| return self.fail(err, start);
+                } else {
+                    const a = self.readOp(insn, insn.dst) catch |err| return self.failOperand(err);
+                    const b = self.readOp(insn, insn.src) catch |err| return self.failOperand(err);
+                    self.writeOp(insn, insn.dst, b) catch |err| return self.fail(err, start);
+                    self.writeOp(insn, insn.src, a) catch |err| return self.fail(err, start);
+                }
             },
             .push => {
                 const value = if (insn.imm_size != 0) cpu.signExtend(@bitCast(insn.imm), insn.imm_size) else self.readOp(insn, insn.dst) catch |err| return self.failOperand(err);

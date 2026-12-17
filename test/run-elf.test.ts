@@ -219,6 +219,144 @@ test("an image that is not a static executable is refused, and nothing runs", ()
   assert.equal(shifted.error, "elf-segment-unaligned");
 });
 
+function u64Bytes(value: bigint): number[] {
+  const bytes: number[] = [];
+  let v = value;
+  for (let i = 0; i < 8; i++) {
+    bytes.push(Number(v & 0xffn));
+    v >>= 8n;
+  }
+  return bytes;
+}
+
+function patchPh(image: Uint8Array, index: number, fieldOffset: number, value: bigint): Uint8Array {
+  return patched(image, 64 + index * 56 + fieldOffset, u64Bytes(value));
+}
+
+test("crafted segment bounds that wrap or overlap are refused, and valid shifted segments run", () => {
+  const good: Uint8Array = elfImage({ codeHex: EXIT_42, dataHex: "01" });
+
+  /* Positive check: a segment with matching non-zero page offsets runs at its exact address. */
+  const shiftedCode: Uint8Array = elfImage({ codeHex: EXIT_42, codePrefix: 0x800, dataHex: "01" });
+  const nonZeroPageOff: Uint8Array = patchPh(
+    patchPh(
+      patchPh(
+        patchPh(shiftedCode, 1, 8, 0x1800n),
+        1,
+        16,
+        0x401800n,
+      ),
+      1,
+      32,
+      BigInt(EXIT_42.length / 2),
+    ),
+    1,
+    40,
+    BigInt(EXIT_42.length / 2),
+  );
+  const shiftedResult = run(nonZeroPageOff);
+  assert.equal(shiftedResult.outcome, "exited");
+  assert.equal(shiftedResult.exit, 42);
+
+  /* p_memsz wrapping page_off + mem_size + PAGE - 1 with a larger file span. */
+  const bigCode: Uint8Array = elfImage({ codeHex: EXIT_42, codePrefix: 0x4800, dataHex: "01" });
+  const wrappedWithPageOff: Uint8Array = patched(
+    patchPh(
+      patchPh(
+        patchPh(
+          patchPh(bigCode, 1, 8, 0x1800n),
+          1,
+          16,
+          0x401800n,
+        ),
+        1,
+        32,
+        0x4000n,
+      ),
+      1,
+      40,
+      0xffffffffffffffffn,
+    ),
+    24,
+    u64Bytes(0x401800n),
+  );
+  assert.equal(runElf(request(wrappedWithPageOff)).error, "elf-segment");
+
+  /* p_memsz wrapping during page rounding when page_off is zero. */
+  const wrappedRoundUp: Uint8Array = patchPh(good, 1, 40, 0xfffffffffffff800n);
+  assert.equal(runElf(request(wrappedRoundUp)).error, "elf-segment");
+
+  /* p_vaddr + seg.len wrapping past 2^64. */
+  const wrappedVaddr: Uint8Array = patched(
+    patchPh(
+      patchPh(good, 1, 16, 0xfffffffffffff000n),
+      1,
+      40,
+      0x2000n,
+    ),
+    24,
+    u64Bytes(0xfffffffffffff000n),
+  );
+  assert.equal(runElf(request(wrappedVaddr)).error, "elf-segment");
+
+  /* p_offset + p_filesz wrapping past 2^64. */
+  const wrappedFileOff: Uint8Array = patchPh(
+    patchPh(
+      patchPh(good, 1, 8, 0xfffffffffffff000n),
+      1,
+      32,
+      0x2000n,
+    ),
+    1,
+    40,
+    0x2000n,
+  );
+  assert.equal(runElf(request(wrappedFileOff)).error, "elf-segment");
+
+  /* e_phoff + e_phnum * e_phentsize wrapping past 2^64. */
+  const wrappedPhoff: Uint8Array = patched(good, 32, u64Bytes(0xffffffffffffffe0n));
+  assert.equal(runElf(request(wrappedPhoff)).error, "elf-header-short");
+
+  /* A segment targeting the null page is refused. */
+  const nullPage: Uint8Array = patchPh(good, 0, 16, 0n);
+  assert.equal(runElf(request(nullPage)).error, "elf-segment");
+
+  /* Cumulative segment sizes wrapping past 2^64 across segments. */
+  const wrappedTotal: Uint8Array = patchPh(
+    patchPh(good, 0, 40, 0x9000000000000000n),
+    2,
+    40,
+    0x9000000000000000n,
+  );
+  assert.equal(runElf(request(wrappedTotal)).error, "elf-segment");
+
+  /* Two non-entry segments overlapping in virtual address space are refused. */
+  const nonEntryOverlap: Uint8Array = patched(
+    patchPh(
+      patchPh(good, 0, 40, 0x3000n),
+      1,
+      16,
+      0x405000n,
+    ),
+    24,
+    u64Bytes(0x405000n),
+  );
+  assert.equal(runElf(request(nonEntryOverlap)).error, "elf-segment-overlap");
+
+  /* An entry segment overlapping another segment is refused. */
+  const entryOverlap: Uint8Array = patchPh(good, 0, 40, 0x2000n);
+  assert.equal(runElf(request(entryOverlap)).error, "elf-segment-overlap");
+
+  /* argv count accounts for argv[0] so 255 extra values run and 256 are refused. */
+  const maxExtra: string[] = Array.from({ length: 255 }, (_, i) => String(i));
+  const atLimit = run(elfImage({ codeHex: EXIT_ARGC }), { argv: maxExtra });
+  assert.equal(atLimit.outcome, "exited");
+  assert.equal(atLimit.argv.length, 256);
+
+  const overLimit: string[] = Array.from({ length: 256 }, (_, i) => String(i));
+  assert.equal(runElf(request(elfImage({ codeHex: EXIT_ARGC }), { argv: overLimit })).error, "too-many-arguments");
+});
+
 /* ---- triage ---------------------------------------------------------- */
 
 test("a fault in a whole program names its class, its region, and the stack", () => {

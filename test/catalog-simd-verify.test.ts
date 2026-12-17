@@ -416,3 +416,38 @@ test("verify-leaf --calls refuses calling a zerolang-simd-v1 target from a v1 le
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("catalog verification refuses every stack-pointer write it cannot track", () => {
+  // The constant frame form through the 64-bit register is the one shape it tracks.
+  const frameHex = "48 83 ec 08 48 83 c4 08 c3";
+  const frameDir = writeTempBundle(frameHex, makeSimdContract(hexToBuf(frameHex), { stackBytes: 8 }));
+  try {
+    const report = verifyCatalogBundle(frameDir);
+    assert.equal(report.ok, true, report.message);
+  } finally {
+    rmSync(frameDir, { recursive: true, force: true });
+  }
+
+  // A narrow write pivots rsp without moving it a multiple of eight, and an exchange can
+  // name rsp in either operand.
+  const pivots: { hex: string; name: string; clobbers?: string[] }[] = [
+    { hex: "89 c4 c3", name: "a 32-bit move into esp" },
+    { hex: "66 89 c4 c3", name: "a 16-bit move into sp" },
+    { hex: "40 88 c4 c3", name: "an 8-bit move into spl" },
+    { hex: "48 87 e0 c3", name: "an exchange whose second operand is rsp", clobbers: ["rax", "xmm0", "xmm1", "flags"] },
+    { hex: "48 87 c4 c3", name: "an exchange whose first operand is rsp", clobbers: ["rax", "xmm0", "xmm1", "flags"] },
+    { hex: "66 83 c4 08 c3", name: "a 16-bit add to sp" },
+  ];
+  for (const pivot of pivots) {
+    const contract = makeSimdContract(hexToBuf(pivot.hex), { stackBytes: 8, clobbers: pivot.clobbers });
+    const dir = writeTempBundle(pivot.hex, contract);
+    try {
+      const report = verifyCatalogBundle(dir);
+      assert.equal(report.ok, false, `${pivot.name} was accepted`);
+      assert.equal(report.code, "stack-imbalance", `${pivot.name}: ${report.message}`);
+      assert.match(report.message, /rsp/, `${pivot.name}: ${report.message}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});

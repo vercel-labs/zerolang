@@ -15,7 +15,7 @@
  * syscall, a limit), 2 when the command itself could not run. A non-zero status reports a
  * verdict, and the JSON is still printed.
  */
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 
 import {
   clampLimits,
@@ -32,7 +32,13 @@ import {
   type Watchpoint,
 } from "./guest-exec.ts";
 import { runFuzz, type FuzzOptions } from "../fuzz/runner.ts";
-import { lineAtOffset, parseHexWithGaps, type ByteSourceMap } from "../verify/source-map.ts";
+import {
+  lineAtOffset,
+  MAX_GAP_FILL,
+  measureHexWithGaps,
+  parseHexWithGaps,
+  type ByteSourceMap,
+} from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
 import { imageOffsetOf, triageRun, type FaultClass, type GuestRegion } from "./fault-class.ts";
 import type {
@@ -221,6 +227,59 @@ type Output = {
 function printError(code: string, detail: string, status: number): number {
   process.stderr.write(JSON.stringify({ ok: false, error: code, detail, usage: USAGE }) + "\n");
   return status;
+}
+
+type BoundedSeedRead =
+  | { ok: true; bytes: number[] }
+  | { ok: false; kind: "unreadable" | "non-regular" }
+  | { ok: false; kind: "too-large"; size: number };
+
+const SEED_OPEN_FLAGS: number =
+  constants.O_RDONLY |
+  (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0) |
+  (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0);
+
+/**
+ * Opens a seed file without following symlinks or blocking on special files, refuses any
+ * non-regular file, and reads at most `maxBytes + 1` bytes.
+ */
+function readRegularFileBounded(path: string, maxBytes: number): BoundedSeedRead {
+  let fd = -1;
+  try {
+    fd = openSync(path, SEED_OPEN_FLAGS);
+  } catch {
+    return { ok: false, kind: "unreadable" };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (stat.isFile() === false) {
+      return { ok: false, kind: "non-regular" };
+    }
+    if (stat.size > maxBytes) {
+      return { ok: false, kind: "too-large", size: stat.size };
+    }
+    const limit: number = maxBytes + 1;
+    const chunkCap: number = limit < 65536 ? limit : 65536;
+    const chunk = Buffer.alloc(chunkCap);
+    const out: number[] = [];
+    while (out.length < limit) {
+      const remaining: number = limit - out.length;
+      const want: number = remaining < chunkCap ? remaining : chunkCap;
+      const n: number = readSync(fd, chunk, 0, want, null);
+      if (n <= 0) break;
+      for (let i = 0; i < n; i++) {
+        out.push(chunk[i] as number);
+      }
+    }
+    if (out.length > maxBytes) {
+      return { ok: false, kind: "too-large", size: out.length };
+    }
+    return { ok: true, bytes: out };
+  } catch {
+    return { ok: false, kind: "unreadable" };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function readBytes(path: string): Uint8Array | null {
@@ -827,9 +886,6 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
       }
       options.sourcePath = value;
     } else if (flag === "--stdin-seed") {
-      if (readBytes(value) === null) {
-        return fuzzUnreadable("stdin-unreadable", value);
-      }
       seedPath = value;
     } else if (flag === "--argv") {
       options.argv.push(value);
@@ -898,38 +954,43 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
   }
 
   if (seedPath !== null) {
-    const seedBytes: Uint8Array | null = readBytes(seedPath);
-    if (seedBytes === null) {
+    const seedRead = readRegularFileBounded(seedPath, options.maxInput);
+    if (seedRead.ok === false) {
+      if (seedRead.kind === "too-large") {
+        return fuzzUsage(
+          seedPath + " is " + String(seedRead.size) + " bytes, above --max-input " + String(options.maxInput),
+        );
+      }
+      if (seedRead.kind === "non-regular") {
+        return fuzzUnreadable("stdin-unreadable", seedPath + " is not a regular file");
+      }
       return fuzzUnreadable("stdin-unreadable", seedPath);
     }
-    if (seedBytes.length > options.maxInput) {
-      return fuzzUsage(
-        seedPath + " is " + String(seedBytes.length) + " bytes, above --max-input " + String(options.maxInput),
-      );
-    }
-    const seed: number[] = [];
-    for (const byte of seedBytes) seed.push(byte);
-    options.seeds = [seed];
+    options.seeds = [seedRead.bytes];
   }
 
   if (options.sourcePath !== null) {
     const text: string | null = readText(options.sourcePath);
-    const parsed = text === null ? null : parseHexWithGaps(text, options.sourcePath);
-    if (parsed === null || parsed.ok === false) {
-      const code: string = parsed === null ? "source-unreadable" : parsed.error.code;
-      const message: string = parsed === null ? options.sourcePath : parsed.error.message;
-      const line: number = parsed === null ? 0 : parsed.error.line;
-      return fuzzRefusal(code, message, line);
+    if (text === null) {
+      return fuzzRefusal("source-unreadable", options.sourcePath, 0);
+    }
+    const measured = measureHexWithGaps(text, MAX_GAP_FILL);
+    if (measured.ok === false) {
+      return fuzzRefusal(measured.error.code, measured.error.message, measured.error.line);
     }
     /* A source may stop before the end of the image, as a hand-authored one does when a
        data pack is appended to the program after it. It may not run past the image: a line
        there would name bytes the image does not have. */
-    if (parsed.map.bytes.length > options.elf.length) {
+    if (measured.totalBytes > options.elf.length) {
       return fuzzRefusal(
         "source-length-mismatch",
-        "the source holds " + String(parsed.map.bytes.length) + " bytes, and the image holds " + String(options.elf.length),
+        "the source holds " + String(measured.totalBytes) + " bytes, and the image holds " + String(options.elf.length),
         0,
       );
+    }
+    const parsed = parseHexWithGaps(text, options.sourcePath, options.elf.length);
+    if (parsed.ok === false) {
+      return fuzzRefusal(parsed.error.code, parsed.error.message, parsed.error.line);
     }
     /* A crash names a line only when the line and the image hold the same byte, so the
        bytes the source describes are compared with the image's own. The first difference
