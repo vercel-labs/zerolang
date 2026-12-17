@@ -207,14 +207,16 @@ as a catalog range, and refuses a disagreement between the two as `elf-region`.
 
 ### Checks
 
-- The header is ELF64 little-endian x86_64, `ET_EXEC`, with `e_ehsize` 64 and `e_phentsize` 56. A
-  dynamic executable is refused as `elf-dynamic-base`.
+- The header is ELF64 little-endian x86_64, `ET_EXEC` or static PIE `ET_DYN`, with `e_ehsize` 64
+  and `e_phentsize` 56.
 - No `PT_INTERP`, no `PT_DYNAMIC`, and no `SHT_REL` or `SHT_RELA` section.
 - Every `PT_LOAD` is readable and strictly `W^X`. A segment that is writable and executable is
   `elf-wx`. Segments are page-aligned and do not overlap in memory or in the file.
 - One `PT_GNU_STACK` exists without `PF_X`.
-- `e_entry` is the pinned envelope at `0x401000`, whose 141 bytes and SHA-256 are fixed by the
-  verifier.
+- In default `--layout envelope` mode, `e_entry` is the pinned startup envelope (`0x401000` and 141
+  bytes for `ET_EXEC`, or image-relative `0x1000` and 147 RIP-relative bytes for static PIE
+  `ET_DYN`). The verifier hashes the envelope bytes from the image and checks both the bytes and the
+  SHA-256 digest against the pin, plus a writable scratch segment covering `[vaddr+0x1000, vaddr+0x3000)`.
 - Every byte of the executable segment is covered by the envelope, an authored range, a catalog
   range, or `0xCC` padding. An uncovered byte becomes `elf-coverage`, and a non-`0xCC` byte past a
   range's used length becomes `elf-padding`.

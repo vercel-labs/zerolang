@@ -37,13 +37,18 @@ There is no parallel source tree, no per-module hex directory, and no build step
   - `R` constants segment.
   - `RW` scratch segment.
   - non-executable stack (`PT_GNU_STACK` without `PF_X`).
-- The v1 envelope is pinned and required by default (`verify-elf --layout envelope`): its
-  bytes and digest are fixed at `0x401000`, `e_entry` equals `0x401000`, and additional
-  executable `PT_LOAD` segments or multi-page executable segments may carry ranges past
-  the envelope page. Opt-in `verify-elf --layout standalone` verifies whole programs that
-  carry no v1 envelope: `e_entry` must land at offset 0 of a declared non-empty authored
-  or catalog range, and every W^X, coverage, inline-data, trap-padding, and syscall-policy
-  check still applies across all executable segments.
+- The v1 envelope is pinned and required by default (`verify-elf --layout envelope`). For
+  `ET_EXEC` images, the 141-byte fixed-base envelope and its SHA-256 digest are pinned at
+  `0x401000` with `e_entry === 0x401000`. For static PIE `ET_DYN` images, the 147-byte
+  RIP-relative envelope and its SHA-256 digest are pinned at image-relative `0x1000` with
+  `e_entry === 0x1000`, and a writable scratch segment covers `[0x2000, 0x4000)`. In both
+  forms, the verifier hashes the image's envelope bytes and checks both the bytes and the
+  SHA-256 digest against the pin, and additional executable `PT_LOAD` segments or multi-page
+  executable segments may carry ranges past the envelope page. Opt-in
+  `verify-elf --layout standalone` verifies whole programs that carry no v1 envelope:
+  `e_entry` must land at offset 0 of a declared non-empty authored or catalog range, and
+  every W^X, coverage, inline-data, trap-padding, and syscall-policy check still applies
+  across all executable segments.
 - A profile reserves each model-authored range at a **fixed entry address** with a
   **fixed capacity**. Unused capacity inside a range is filled with `0xCC` (trap)
   padding.
@@ -67,13 +72,15 @@ returned integer in decimal on `stdout`, and exits. It owns the process boundary
 leaf owns the computation.
 
 A project may start from a template, which carries a hand-authored container in front of its
-range and a starter leaf. This build has one, `elf64-pie`: an ELF64 header and two program
-headers in a read-only page at `0x400000`, and one read-execute segment at `0x401000` whose
-first 128 bytes are the `leaf_main` range, named as the entry point. The container is fixed
-bytes, so a write to the range never rewrites it. The skeleton carries no envelope yet: an
-image made from it does not read stdin, print, or exit, and the guest helper refuses it as
-`elf-dynamic-base` because it asks to be placed by its loader. It is a container to place
-ranges in, with a receipt and a verifier, not a runnable program.
+range and a starter leaf. This build has one, `elf64-pie`: a static PIE ELF64 image with an
+ELF64 header and four program headers in a read-only segment at relative `0x0000`, a
+read-execute segment at relative `0x1000` holding the 147-byte pinned PIE startup envelope
+at `0x1000` and the 128-byte `leaf_main` range at `0x1100`, a read-write scratch segment at
+relative `0x2000` (`memsz` `0x2000`), and a non-executable `PT_GNU_STACK`. `e_entry` is
+`0x1000`. The container and envelope are fixed bytes, so a write to the range never rewrites
+them. Receipts for an ELF64 project carry the SHA-256 digest of the pinned envelope, and
+receipt verification re-hashes the envelope bytes from `app` and refuses any mismatch as
+`envelope-mismatch`. Raw-range projects without an ELF64 header record `"none:unpinned"`.
 
 ### Leaf ABI
 
@@ -152,7 +159,7 @@ It binds, at minimum:
 | `abi` | leaf ABI identifier, e.g. `zerolang-leaf-v1` |
 | `results` | per-case pass/fail for public and hidden suites |
 | `ranges` | one record per named range (below) |
-| `envelope_digest` | digest of the pinned envelope for the profile |
+| `envelope_digest` | SHA-256 digest of the pinned startup envelope re-derived from `app`, or `"none:unpinned"` for raw-range projects |
 
 Each range record:
 
@@ -207,16 +214,10 @@ metadata that the verifier would trust instead of reading the bytes.
   only its own digest is not a rollback target.
 - Rollback restores the range table with the image: `project.json` takes the ranges the
   target receipt recorded, so the lengths on disk are the lengths that receipt verified.
-- Rollback restores `intent.md` and `tests/public.json` with the image, because they are the
-  criteria that revision's receipt names. The target's receipt is checked against the criteria
-  stored with it, so a rollback across a write that replaced the criteria restores both. A
-  snapshot stored before the criteria were kept beside the image has neither file, and it is a
-  rollback target only while the project's working criteria still hash to the digests its
-  receipt names; otherwise the rollback is refused as `receipt-untrusted` and nothing moves.
-  A rollback that refuses puts the table back as it was. Fields a rollback does not set stay as
-  they were. `catalog_ranges` is rebuilt from the restored table: it carries one record,
-  re-derived from the bundle that range pins, for each range the restored table places, and no
-  record for a range the target revision does not place.
+  A rollback that refuses puts the table back as it was. Fields a rollback does not set
+  stay as they were. `catalog_ranges` is rebuilt from the restored table: it carries one
+  record, re-derived from the bundle that range pins, for each range the restored table
+  places, and no record for a range the target revision does not place.
 - A publication or a rollback replaces `app` through a rename over that entry. Both refuse
   an `app`, or a project directory, that is a symbolic link, so a working image never lands
   outside the project.
@@ -416,15 +417,9 @@ bytes, sets `used_length` to the new leaf's size, and refills the rest of the ca
 {
   "base_digest": "sha256:…",
   "range_id": "leaf_main",
-  "leaf_hex": "31 c0 48 89 f0 c3",
-  "intent_sha256": "sha256:…",
-  "tests_sha256": "sha256:…"
+  "leaf_hex": "31 c0 48 89 f0 c3"
 }
 ```
-
-`intent_sha256` and `tests_sha256` are present only on the first authored write over a skeleton,
-where they name the criteria the leaf is accepted against. A later write that names them is
-refused as `criteria-frozen`.
 
 A write that publishes a shorter leaf than the range held moves `used_length` down and republishes
 the trap padding behind it. The range's `file_offset` and `capacity` are not part of the request:
@@ -472,20 +467,6 @@ Rules, all mandatory, for both primitives:
     and leaves every other field of the file as it was. The one field it re-derives is a
     `catalog_ranges` record for a range that holds a catalog placement, because that record
     describes the bundle the range pins.
-11. **The criteria are frozen, except on the first authored write.** A range that starts from a
-    skeleton holds a starter leaf, and the skeleton's `intent.md` and `tests/public.json`
-    describe that starter. The first write over the skeleton may replace both, because the
-    bytes and the criteria they are accepted against are published in one revision: the
-    request names `intent_sha256` and `tests_sha256` beside `leaf_hex`. Every revision records
-    the criteria it was accepted against, and a later write that names new criteria is refused
-    as `criteria-frozen`; from then on the criteria change with no command, and later
-    authoring is `edit`. A working `intent.md` or `tests/public.json` that is not the text the
-    accepted revision recorded is refused as `receipt-untrusted`.
-12. **The criteria files are written by rename, inside the project.** `intent.md`,
-    `tests/`, and `tests/public.json` are written to a fresh file and swapped in by rename, and
-    a symbolic link at either name, or a path that resolves outside the project directory, is
-    refused as `project-symlink`. A project is untrusted input, so an author's link never sends
-    the tool's text to a file the project does not own.
 
 ### 9.1 `offset propose`
 
