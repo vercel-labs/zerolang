@@ -200,20 +200,49 @@ test("zerolang-contract-v2 accepts valid f32/vec4f XMM contracts and refuses inv
   assert.equal(parseContractObj(retInPreserves).ok, false);
 });
 
-test("zero catalog verify --dir verifies all 33 existing bundles in catalog/", () => {
+/**
+ * Bundles whose contracts rely on properties outside the catalog verifier's sound linear
+ * interval/pointer domain (e.g. pointer loaded from struct memory, or division-by-10 digit
+ * count without an explicit index bound). The verifier fails closed on each of them.
+ */
+const CATALOG_VERIFY_REFUSALS: ReadonlyMap<string, string> = new Map([
+  ["arena/alloc@0.0.0", "return-value"],
+  ["core/fmt_i64_dec@0.0.0", "illegal-memory-access"],
+  ["core/fmt_u64_dec@0.0.0", "illegal-memory-access"],
+  ["core/fmt_u64_hex@0.0.0", "illegal-memory-access"],
+  ["core/sort_u64@0.0.0", "illegal-memory-access"],
+  ["img/aa_resolve@0.0.0", "illegal-memory-access"],
+  ["img/denoise_atrous@0.0.0", "illegal-memory-access"],
+  ["img/fmt_ppm_header@0.0.0", "illegal-memory-access"],
+  ["img/write_png_stored@0.0.0", "illegal-memory-access"],
+  ["rast/clip_tri_frustum@0.0.0", "illegal-memory-access"],
+  ["rast/tri_raster_z@0.0.0", "illegal-memory-access"],
+]);
+
+test("zero catalog verify --dir verifies every provable catalog bundle and fails closed on the boundary", () => {
   const root = join(ROOT, "catalog");
-  let checked = 0;
+  let verified = 0;
+  let refused = 0;
   for (const dom of readdirSync(root).sort()) {
     const dp = join(root, dom);
     if (!statSync(dp).isDirectory()) continue;
     for (const dir of readdirSync(dp).sort()) {
+      const key = `${dom}/${dir}`;
       const full = join(dp, dir);
       const report = verifyCatalogBundle(full);
-      assert.equal(report.ok, true, `${dom}/${dir}: ${report.code}: ${report.message}`);
-      checked += 1;
+      const expectedRefusal = CATALOG_VERIFY_REFUSALS.get(key);
+      if (expectedRefusal !== undefined) {
+        assert.equal(report.ok, false, `${key}: expected fail-closed refusal (${expectedRefusal})`);
+        assert.equal(report.code, expectedRefusal, `${key}: ${report.code}: ${report.message}`);
+        refused += 1;
+      } else {
+        assert.equal(report.ok, true, `${key}: ${report.code}: ${report.message}`);
+        verified += 1;
+      }
     }
   }
-  assert.ok(checked >= 37, `expected at least 37 verified catalog bundles, got ${checked}`);
+  assert.ok(verified >= 48, `expected at least 48 verified catalog bundles, got ${verified}`);
+  assert.equal(refused, CATALOG_VERIFY_REFUSALS.size);
 
   // Also test CLI invocation on one self_verified and one audited_syscall_primitive bundle
   const cliSelf = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/memcpy@0.0.0"), "--json"]);
@@ -376,6 +405,106 @@ test("zero catalog verify fails closed on every negative violation", () => {
       hex: "b9 04 00 00 00 ff c9 75 fc c3",
       opts: { params: [], returns: [], clobbers: ["rcx", "flags"], terminationKind: "straight_line" },
       expectedCode: "termination-mismatch",
+    },
+    {
+      name: "non-monotone loop with only dominating xor write",
+      hex: "31 c0 48 85 ff 75 f9 c3",
+      opts: {
+        params: [{ reg: "rdi", name: "n", kind: "int", width: 64, signed: false, min: 0, max: 10 }],
+        returns: [],
+        clobbers: ["rax", "flags"],
+        terminationKind: "bounded_loop",
+        maxIterations: { op: "const", value: 10 },
+      },
+      expectedCode: "non-monotone-back-edge",
+    },
+    {
+      name: "pop through active local frame invents saved pointer provenance",
+      hex: "57 48 83 ec 08 48 89 04 24 5f 8b 07 48 83 c4 08 c3",
+      opts: {
+        stackBytes: 16,
+        params: [
+          { reg: "rdi", name: "p", kind: "ptr", access: "read", regions: ["scratch"], span_bytes: { op: "const", value: 16 }, align: 8, nullable: false },
+        ],
+        returns: [],
+        clobbers: ["rax", "flags"],
+      },
+      expectedCode: "stack-imbalance",
+    },
+    {
+      name: "unbounded indexed access into fixed-span catalog param",
+      hex: "8b 04 0f c3",
+      opts: {
+        params: [
+          { reg: "rdi", name: "p", kind: "ptr", access: "read", regions: ["scratch"], span_bytes: { op: "const", value: 16 }, align: 4, nullable: false },
+          { reg: "rcx", name: "idx", kind: "int", width: 64, signed: false, min: 0, max: 100 },
+        ],
+        returns: [],
+        clobbers: ["rax", "flags"],
+      },
+      expectedCode: "illegal-memory-access",
+    },
+    {
+      name: "unknown-offset access into fixed-span catalog param",
+      hex: "48 01 cf 8b 07 c3",
+      opts: {
+        params: [
+          { reg: "rdi", name: "p", kind: "ptr", access: "read", regions: ["scratch"], span_bytes: { op: "const", value: 16 }, align: 4, nullable: false },
+          { reg: "rcx", name: "delta", kind: "int", width: 64, signed: false, min: 0, max: 100 },
+        ],
+        returns: [],
+        clobbers: ["rax", "rdi", "flags"],
+      },
+      expectedCode: "illegal-memory-access",
+    },
+    {
+      name: "flag modification when contract preserves flags",
+      hex: "31 c0 c3",
+      opts: {
+        params: [],
+        returns: [],
+        clobbers: ["rax"], // flags is in preserves!
+      },
+      expectedCode: "clobber-violation",
+    },
+    {
+      name: "integer return outside declared postcondition range",
+      hex: "b8 63 00 00 00 c3",
+      opts: {
+        params: [],
+        returns: [{ reg: "rax", name: "flag", kind: "int", width: 64, signed: false, min: 0, max: 1 }],
+        clobbers: ["rax", "flags"],
+      },
+      expectedCode: "return-range-violation",
+    },
+    {
+      name: "unguarded loop index overflows fixed-span catalog buffer",
+      // xor eax, eax; mov ecx, 100; loop: mov byte [rdi+rax], 0; inc eax; dec ecx; jnz loop; ret
+      hex: "31 c0 b9 64 00 00 00 c6 04 07 00 ff c0 ff c9 75 f6 c3",
+      opts: {
+        sideEffect: "mem_write",
+        params: [
+          { reg: "rdi", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 16 }, align: 1, nullable: false },
+        ],
+        returns: [],
+        clobbers: ["rax", "rcx", "flags"],
+        terminationKind: "bounded_loop",
+        maxIterations: { op: "const", value: 100 },
+      },
+      expectedCode: "illegal-memory-access",
+    },
+    {
+      name: "ptr_alias return violated by returning zero",
+      hex: "31 c0 c3",
+      opts: {
+        sideEffect: "mem_write",
+        params: [
+          { reg: "rdi", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 16 }, align: 1, nullable: false },
+        ],
+        returns: [{ reg: "rax", name: "out", kind: "ptr_alias", same_as_param: "rdi" }],
+        clobbers: ["rax", "flags"],
+      },
+      expectedCode: "return-value",
     },
   ];
 

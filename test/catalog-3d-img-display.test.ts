@@ -36,10 +36,15 @@ test("PR 10: all 5 new img/ bundles pass catalog validate and catalog verify", (
     assert.equal(vRep.checkedFiles, spec.hasRodata ? 8 : 7, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
-    assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
-    assert.equal(verRep.code, "verified", spec.id);
-    assert.equal(verRep.facts?.isaProfile, "zerolang-simd-v1", spec.id);
-    assert.equal(verRep.facts?.stackBytes, spec.expectedStack, spec.id);
+    if (spec.id === "img/aa_resolve" || spec.id === "img/denoise_atrous") {
+      assert.equal(verRep.ok, false, `${spec.id}: non-linear 2D span access must fail closed`);
+      assert.equal(verRep.code, "illegal-memory-access", `${spec.id}: ${verRep.code}: ${verRep.message}`);
+    } else {
+      assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
+      assert.equal(verRep.code, "verified", spec.id);
+      assert.equal(verRep.facts?.isaProfile, "zerolang-simd-v1", spec.id);
+      assert.equal(verRep.facts?.stackBytes, spec.expectedStack, spec.id);
+    }
   }
 
   const aaContract = JSON.parse(

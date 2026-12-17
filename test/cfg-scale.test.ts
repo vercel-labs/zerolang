@@ -452,7 +452,25 @@ test("verify-leaf --profile selects zerolang-func-v2 and refuses unknown profile
   assert.equal(bad.status, 2);
 });
 
-test("all self_verified catalog routines pass static verification", () => {
+/**
+ * Bundles whose contracts rely on properties outside the catalog verifier's linear
+ * interval/pointer domain. The verifier fails closed on each of them.
+ */
+const SELF_VERIFIED_REFUSALS: ReadonlyMap<string, string> = new Map([
+  ["arena/alloc", "return-value"],
+  ["core/fmt_i64_dec", "illegal-memory-access"],
+  ["core/fmt_u64_dec", "illegal-memory-access"],
+  ["core/fmt_u64_hex", "illegal-memory-access"],
+  ["core/sort_u64", "illegal-memory-access"],
+  ["img/aa_resolve", "illegal-memory-access"],
+  ["img/denoise_atrous", "illegal-memory-access"],
+  ["img/fmt_ppm_header", "illegal-memory-access"],
+  ["img/write_png_stored", "illegal-memory-access"],
+  ["rast/clip_tri_frustum", "illegal-memory-access"],
+  ["rast/tri_raster_z", "illegal-memory-access"],
+]);
+
+test("all self_verified catalog routines pass static verification or fail closed at the boundary", () => {
   const catalogRoot = join(ROOT, "catalog");
   const selfVerified: string[] = [];
   for (const domain of readdirSync(catalogRoot).sort()) {
@@ -478,8 +496,15 @@ test("all self_verified catalog routines pass static verification", () => {
         continue;
       }
       selfVerified.push(bundleDir);
+      const id = raw.id ?? entry;
       const report = verifyCatalogBundle(bundleDir);
-      assert.equal(report.ok, true, (raw.id ?? entry) + ": " + report.code + " " + report.message);
+      const expectedRefusal = SELF_VERIFIED_REFUSALS.get(id);
+      if (expectedRefusal !== undefined) {
+        assert.equal(report.ok, false, id + ": expected fail-closed refusal " + expectedRefusal);
+        assert.equal(report.code, expectedRefusal, id + ": " + report.code + " " + report.message);
+      } else {
+        assert.equal(report.ok, true, id + ": " + report.code + " " + report.message);
+      }
     }
   }
   assert.ok(selfVerified.length >= 20, "expected at least 20 self_verified bundles, found " + String(selfVerified.length));
