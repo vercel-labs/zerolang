@@ -1,7 +1,7 @@
 ---
 title: Verifier, catalog and offset commands
-description: Flags, JSON report fields, and examples for zero verify-leaf, zero catalog validate and zero lint-offsets
-summary: Static leaf verification, direct call-contract checking, source-line mapping, catalog bundle validation, and ruler and branch-comment checks.
+description: Flags, JSON report fields, and examples for zero verify-leaf, zero verify-elf, zero catalog validate, zero lint-offsets and zero offset propose
+summary: Static leaf and whole-image verification, direct call-contract checking, source-line mapping, catalog bundle validation, ruler and branch-comment checks, and the displacements a length-changing edit breaks.
 related:
   - /docs/cli
   - /docs/cli/host-execution
@@ -9,10 +9,10 @@ related:
   - /docs/reference/failure-codes
 ---
 
-All three commands run statically inside the binary. None starts a guest, opens a project store, or
-writes a file.
+All five commands run statically inside the binary and write no file. None starts a guest.
+`verify-elf` and `offset propose` open a project, and both only read it.
 
-## 1. `zero verify-leaf`
+## `zero verify-leaf`
 
 Verifies one x86-64 leaf against `zerolang-leaf-v1`. The profile allows at most 128 bytes, 20
 instruction classes, a reducible control-flow graph, bounded loops, bounded loads and stores, and
@@ -23,7 +23,7 @@ frozen v1 profile then decides whether the leaf may contain what was decoded. A 
 cannot account for fails as `undecodable`. A decoded instruction outside the profile fails as
 `opcode-not-allowed`, with the reason.
 
-### 1.1 Flags
+### `verify-leaf` flags
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ Passing both `--hex` and `--file`, passing neither, an unreadable file, or a bad
 exits 2 with a JSON usage line on `stderr`. A `--calls` file that is not JSON exits 2. A table that
 is JSON but not a valid call table exits 1 with `"code": "contract-violation"`.
 
-### 1.2 Accepted report
+### Accepted report
 
 ```sh
 $ zero verify-leaf --hex "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"
@@ -86,7 +86,7 @@ $ zero verify-leaf --hex "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff 
 | `disagreements` | array | The per-instruction differences when the two decoders disagree |
 | `source` | object or null | Only with `--file`: `file`, `line`, `label`, `rangeId`, `offset`, `authorComment`, `contextLines`, `fromLabelLine` |
 
-### 1.3 Refusals
+### Refusals
 
 A refused leaf exits 1. These three were run as shown.
 
@@ -115,7 +115,7 @@ opcode was unknown.
 | `f3` | `rep` | the rep prefix is not allowed |
 | `67` | `address-size` | address-size overrides are not allowed |
 
-### 1.4 The second decoder
+### The second decoder
 
 A leaf is decoded twice, by two decoders written separately and compiled into the same binary.
 `oracle.name` is `builtin-x64`. A disagreement on a boundary, a length, an opcode class, or a
@@ -123,7 +123,7 @@ register refuses the leaf as `decoder-disagreement`, and the `disagreements` arr
 byte the second decoder cannot account for fails as `oracle-failed`. Neither decoder can accept a
 leaf on its own.
 
-### 1.5 Source lines with `--file`
+### Source lines with `--file`
 
 A hex file names its own lines. With `--file`, a refusal maps the offset back to the line, the
 label, and the author comment, and adds the neighbouring lines to the report.
@@ -163,7 +163,7 @@ $ zero verify-leaf --file bad.hex
 }
 ```
 
-### 1.6 The call table
+### The call table
 
 A `call rel32` is checked against the table given to `--calls`. The table names the caller and one
 entry per target range: the target's `range_id`, its `entry_va`, an optional `allowed_offsets` that
@@ -181,12 +181,56 @@ site, and applies the callee's summary instead of re-analyzing its body. A failu
 `edge-out-of-range`. A malformed table, one whose `contract` omits a required field included, exits
 1 with `contract-violation` rather than falling back to an empty table.
 
-## 2. `zero catalog validate`
+## `zero verify-elf`
+
+Verifies one whole static ELF64 image. It reads the ELF header, the program headers, and the bytes
+of every segment, and it enforces `docs/artifact-contract.md` §2. It runs nothing and writes nothing.
+
+### `verify-elf` flags
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--elf <path>` | yes | The image. |
+| `--project <dir>` | yes | The project whose ranges and catalog placements the image is checked against. |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+The project's `ranges` are the model-authored ranges. Its optional `catalog_ranges` list holds the
+placed catalog bundles, one record per range with `range_id`, `file_offset`, `capacity`,
+`used_length`, `verification_mode`, and `side_effect_class`. A list that will not parse exits 1
+with `project-invalid`.
+
+### Checks
+
+- The header is ELF64 little-endian x86_64, `ET_EXEC`, with `e_ehsize` 64 and `e_phentsize` 56. A
+  dynamic executable is refused as `elf-dynamic-base`.
+- No `PT_INTERP`, no `PT_DYNAMIC`, and no `SHT_REL` or `SHT_RELA` section.
+- Every `PT_LOAD` is readable and strictly `W^X`. A segment that is writable and executable is
+  `elf-wx`. Segments are page-aligned and do not overlap in memory or in the file.
+- One `PT_GNU_STACK` exists without `PF_X`.
+- `e_entry` is the pinned envelope at `0x401000`, whose 141 bytes and SHA-256 are fixed by the
+  verifier.
+- Every byte of the executable segment is covered by the envelope, an authored range, a catalog
+  range, or `0xCC` padding. An uncovered byte becomes `elf-coverage`, and a non-`0xCC` byte past a
+  range's used length becomes `elf-padding`.
+- The used bytes of every authored range decode as instructions. Bytes that do not frame as
+  instructions are `elf-inline-data`.
+- A raw `syscall` (`0f 05`) appears only in the envelope or in a catalog range whose contract mode
+  is `audited_syscall_primitive` with a `syscall:*` side effect. Anywhere else, including an
+  authored range, it is `elf-syscall`. `sysenter` is refused everywhere.
+
+### Report
+
+An accepted image prints `ok: true` and `code: "verified"`, with `elf.entry`, the segment table, the
+region table, and every syscall site. The region table names the envelope, each authored range, each
+catalog range, and each run of padding, with its offset, length, digest, and whether it may issue a
+syscall. A refused image prints `ok: false`, `code`, `message`, `offset`, and `bytesHex`, and exits 1.
+
+## `zero catalog validate`
 
 Validates one catalog bundle directory, or one `contract.json` on its own, against the closed
 schemas in `src/catalog/schema.ts`.
 
-### 2.1 Flags
+### `catalog validate` flags
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
@@ -197,7 +241,7 @@ schemas in `src/catalog/schema.ts`.
 Passing both, or neither, exits 2. A bundle that fails a check exits 1 with `ok` false and an
 `errors` list naming each failing field path and the reason.
 
-### 2.2 Output
+### `catalog validate` output
 
 ```sh
 $ zero catalog validate --dir catalog/core/find_byte@0.0.0
@@ -241,13 +285,13 @@ $ zero catalog validate --contract catalog/core/find_byte@0.0.0/contract.json
 refusal codes for these commands are on the
 [failure and refusal page](/docs/reference/failure-codes).
 
-## 3. `zero lint-offsets`
+## `zero lint-offsets`
 
 Checks a hex file's rulers and branch comments against its bytes. It decodes nothing and writes
 nothing, so it reads a whole program the same way it reads a leaf. [The byte
 view](/docs/program-format/byte-view) states the ruler and comment rules it compares.
 
-### 3.1 Flags
+### `lint-offsets` flags
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
@@ -255,7 +299,7 @@ view](/docs/program-format/byte-view) states the ruler and comment rules it comp
 | `--base <n>` | no | The ruler's origin, in decimal or `0x` hex. Defaults to the offset of the first ruler's own line |
 | `--json` | no | Accepted. The command always prints JSON. |
 
-### 3.2 Output
+### `lint-offsets` output
 
 `leaf.hex` labels and comments every line:
 
@@ -317,3 +361,264 @@ every problem in `problems`. The problem codes are `ruler-mismatch`, `branch-tar
 `label-unknown`, and `label-duplicate`, each at exit 1. A source the hex parser refuses reports the
 parser's code, message, and line at exit 1. A missing `--file`, an unreadable path, or a `--base`
 that is not a number is a usage error at exit 2.
+
+## `zero fmt`
+
+Rewrites a hex source in canonical form. It never assembles or changes an instruction: the bytes
+are sliced out of the parsed source, written back, and the command proves the output holds the same
+byte array before it writes. A source it cannot prove that for is refused, not written.
+
+`fmt` canonicalises three things. The ruler is recomputed from the line's byte offset. The byte
+field is lowercase pairs separated by single spaces. The comment column is the column the file
+already uses when every annotated line agrees on one, and otherwise one space past the widest byte
+field, so a file written in one column keeps it. The comment text is the author's and is carried
+over exactly, including a `; name:` label and a `; data:` or `; code:` marker. A `; data:` span is
+left as written, ruler included. The output uses `\n` line endings.
+
+Three gates decide whether a source is written. Every code span must decode under `decodeLeaf` and
+agree with the second decoder. The reparsed output must hold the input's bytes. A second pass must
+leave the output alone.
+
+### `fmt` flags
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--file <path>` | yes | The hex source to format |
+| `--check` | no | Write nothing. Report `not-formatted` at exit 1 when a write would change the file |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+### `fmt` output
+
+`fmt-before.hex` before, with every comment in another column and one line padded with a tab. A ruler
+written as `0x2` or a line that writes no ruler at all is recomputed from the line's byte offset:
+
+```text title="fmt-before.hex"
+0000: 31 c0          ; xor eax, eax
+0002: 48 85 f6                   ; test rsi, rsi
+0005: 74 02 ; jz 0009
+0007: 	8a 07   ; mov al, byte [rdi]
+0009: c3             ; ret
+```
+
+```sh
+$ zero fmt --file fmt-before.hex
+{
+  "ok": true,
+  "code": "formatted",
+  "message": "the source was written in canonical form",
+  "changed": true,
+  "check": false,
+  "file": "fmt-before.hex",
+  "bytes": 10,
+  "lines": 5,
+  "code_lines": 5,
+  "data_lines": 0,
+  "instructions": 5,
+  "ruler_base": 0
+}
+```
+
+The file now holds the same ten bytes in one column:
+
+```text title="fmt-after.hex"
+0000: 31 c0    ; xor eax, eax
+0002: 48 85 f6 ; test rsi, rsi
+0005: 74 02    ; jz 0009
+0007: 8a 07    ; mov al, byte [rdi]
+0009: c3       ; ret
+```
+
+```sh
+$ zero fmt --file fmt-after.hex --check
+{
+  "ok": true,
+  "code": "format-ok",
+  "message": "the source is in canonical form",
+  ...
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `code` | `formatted` when the file was written, `format-ok` when it was already canonical, `not-formatted` when `--check` found text it would rewrite |
+| `changed` | Whether the canonical text differs from the text read |
+| `check` | Whether `--check` was given |
+| `bytes`, `instructions` | Bytes in the source, and the instructions its code spans decode to |
+| `lines`, `code_lines`, `data_lines` | Lines the map framed, those in a code span, and those in a `; data:` span |
+| `ruler_base` | The offset the rulers are measured from |
+
+`--check` exits 1 with `not-formatted` and writes nothing. A source that is already canonical exits
+0 with `format-ok`. The bytes of a code span that the decoder refuses are refused with the decoder's
+own code at exit 1, and the report names the line. Two gates report `format-byte-change` when the
+canonical text would not hold the input's bytes, and `format-not-idempotent` when a second pass
+would change it again. A missing `--file` or an unreadable path is a usage error at exit 2.
+
+## `zero lint`
+
+Runs every read-only check a hex source has, in one report. It is `lint-offsets` plus the checks
+that need a decode: a comment that names another instruction than its bytes hold, a high byte
+register the bytes do not use, and two advisories.
+
+| Code | Severity | Condition |
+| --- | --- | --- |
+| `ruler-mismatch`, `branch-target-mismatch`, `label-unknown`, `label-duplicate` | problem | What `lint-offsets` reports, with the same messages |
+| `comment-disagreement` | problem | The comment's first word is a mnemonic, and it names another instruction or another register than the instruction the bytes start |
+| `high-byte-trap` | problem | The comment names `ah`, `ch`, `dh`, or `bh` where the instruction names `spl`, `bpl`, `sil`, or `dil`, or the other way round. The two are one encoding with and without a REX prefix |
+| `long-encoding` | advisory | A `jmp rel32` whose displacement fits in a signed byte, or a 10-byte `mov` immediate that fits in 32 bits |
+| `loop-alignment` | advisory | A back edge whose target does not start a 16-byte block |
+
+A comment whose first word is not in the mnemonic vocabulary is prose and is not compared, so
+`; loop head` and `; restore the counter` are never reported. A comment that names one instruction
+only by its mnemonic, such as `; ret`, is not compared either. A comment that starts with `lock` is
+compared by the operation after it, as `; lock add [rax], ecx` is against bytes that carry the
+prefix, and a `lock` the bytes do not carry is the claimed name. A `; data:` line is never read for
+a comment.
+
+### `lint` flags
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--file <path>` | yes | The hex source to check |
+| `--base <n>` | no | The ruler's origin, in decimal or `0x` hex, as `lint-offsets` takes it |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+### `lint` output
+
+```text title="leaf.hex"
+0000: 31 c0          ; xor eax, eax
+0002: 48 85 f6       ; test rdx, rdx
+0005: 74 02          ; jz 0009
+0007: 8a 07          ; mov al, byte [rdi]
+0009: c3             ; ret
+```
+
+```sh
+$ zero lint --file leaf.hex
+{
+  "ok": false,
+  "code": "comment-disagreement",
+  "message": "line 2: the comment names rdx, but the test at 0002 names rsi",
+  "file": "leaf.hex",
+  "base": 0,
+  "base_pinned": false,
+  "lines": 5,
+  "rulers": 5,
+  "code_lines": 5,
+  "data_lines": 0,
+  "labels": 0,
+  "branches": 1,
+  "targets_checked": 1,
+  "instructions": 5,
+  "problems": [
+    {
+      "severity": "problem",
+      "code": "comment-disagreement",
+      "message": "line 2: the comment names rdx, but the test at 0002 names rsi",
+      "line": 2,
+      "offset": 2,
+      "authorComment": "test rdx, rdx",
+      "decodedMnemonic": "test",
+      "instructionOffset": 2
+    }
+  ],
+  "advisories": [],
+  "codes": [
+    "comment-disagreement"
+  ]
+}
+$ echo $?
+1
+```
+
+| Field | Meaning |
+| --- | --- |
+| `problems` | Every problem, in source order, with `severity`, `code`, `message`, `line`, `offset`, `authorComment`, `decodedMnemonic`, and `instructionOffset` |
+| `advisories` | Every advisory, in the same shape. An advisory never fails the command |
+| `codes` | The codes `problems` holds, each once |
+| `instructions` | Instructions decoded across the code spans, at the origin |
+| `base`, `base_pinned`, `lines`, `rulers`, `code_lines`, `data_lines`, `labels`, `branches`, `targets_checked` | What `lint-offsets` reports, unchanged |
+
+`ok` is true and `code` is `lint-clean` when no problem was found. A problem exits 1. A byte the
+decoder refuses refuses the whole check with the decoder's own code at exit 1, because a finding
+list built on a decode that stopped would name lines the decoder never reached. A missing `--file`,
+an unreadable path, or a `--base` that is not a number is a usage error at exit 2.
+
+## `zero offset propose`
+
+Reports the bytes a length-changing replacement breaks. `zero edit` replaces bytes with the same
+number of bytes, so a replacement of a different length moves every instruction after the replaced
+span and leaves each relative field reaching the wrong place. The command names every such field and
+the bytes that keep its target. It writes nothing.
+
+```sh
+$ zero offset propose --project ./counter --range leaf --at 5 \
+    --expected "b8 01 00 00 00" --new "31 c0"
+offset propose: leaf at 5, 5 bytes become 2
+decoded 4 instructions, cross-checked with builtin-x64, 1 displacement moves
+
+@@ -0,11 +0,8 @@
+-0000: 48 85 f6 74 05 b8 01 00 00 00 c3
++0000: 48 85 f6 74 02 31 c0 c3
+
+no command in this build writes a range of a new length
+proposed bytes: 48 85 f6 74 02 31 c0 c3
+```
+
+The jump at offset 3 reached the `ret` at offset 10. Removing three bytes moves the `ret` to offset
+7, and its displacement falls from 5 to 2.
+
+A replacement of the same length applies through `zero edit`, so the command suggests one call for
+the replaced span and one for each moved field, each equal-length. A replacement that changes the
+length applies through `zero write`, so the report carries the arguments in `suggested_write` and
+the `zero write` call that would apply them in `suggested_commands`. Nothing is applied: the command
+reads the range and reports.
+
+### `offset propose` flags
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--project <dir>` and `--range <id>` | one of this pair or `--file` | The range to read. Its used bytes are the window |
+| `--file <path>` | one of this pair or `--project` | A hex file. The `; code:` span that holds `--at` is the window |
+| `--at <n>` | yes | The offset the replacement starts at, in decimal or `0x` hex. It must be an instruction boundary |
+| `--expected "<hex>"` | yes | The bytes the replacement replaces. They must be whole instructions and must match the window. An empty value inserts `--new` at `--at` |
+| `--new "<hex>"` | yes | The replacement bytes, of any length. An empty value removes the expected bytes |
+| `--json` | no | Prints the whole report as one JSON object |
+
+### `offset propose` output
+
+| Field | Meaning |
+| --- | --- |
+| `source`, `project`, `range`, `file` | What was read, and the range id or the file path |
+| `at`, `absolute_at` | The offset inside the window, and the same offset in the source |
+| `old_length`, `new_length`, `delta` | The length of `--expected`, the length of `--new`, and the difference |
+| `decoders` | The second decoder that agreed, and how many instructions both decoded |
+| `instructions` | The proposed window as decoded, with the offset each direct transfer reaches |
+| `relocated` | One entry per displacement that changes, with `insn_offset`, `kind`, `offset`, `length`, `old_disp`, `new_disp`, `target`, `old_hex`, and `new_hex` |
+| `proposed_hex` | The window after the edit, with every relocated field applied |
+| `diff` | A unified diff of the window in 16-byte rows |
+| `suggested_edits`, `suggested_commands` | The equal-length edits, and those edits as `zero edit` calls. For a length change, the one `zero write` call that would apply the proposed bytes |
+| `suggested_write` | The `project`, `range`, `leaf_hex`, `old_length`, and `new_length` a range write takes for a length change, or `null` |
+
+Kinds in `relocated` are `jmp`, `jcc`, `call`, and `rip-relative`. A `jmp rel8` and a `jcc rel8`
+carry a one-byte displacement. A `jmp rel32`, a `jcc rel32`, a `call rel32`, and a RIP-relative
+`disp32` carry four.
+
+The proposed window is decoded by both decoders before the command reports it. The offsets in
+`relocated` are offsets in the proposed window, so a field after the replaced span sits at its new
+offset. The offsets in `suggested_edits` are offsets in the window the command read.
+
+### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `target-inside-replaced-span` | A transfer or a RIP-relative operand reaches an offset the replacement replaces |
+| `rel8-overflow`, `disp32-overflow` | The new displacement does not fit the field. An encoding is never widened |
+| `unaligned-offset` | `--at` is not an instruction boundary, or it lands in a data span |
+| `span-splits-instruction` | `--expected` ends inside an instruction |
+| `expected-mismatch` | A byte of `--expected` is not the byte at that offset |
+| `offset-out-of-range` | `--at` or the expected span runs past the window |
+| `undecodable`, `decoder-disagreement` | The window, or the proposed window, is not a sequence both decoders agree on |
+| `range-unknown`, `project-missing`, `project-invalid` | The project or the range could not be read |
+
+A refusal exits 1. A missing flag, both `--project` and `--file`, `--range` without `--project`, or a
+`--at` that is not a number exits 2.

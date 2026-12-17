@@ -12,7 +12,7 @@ In addition to the two in-process decoders compiled into `zero`, the repository 
 and CI differential harness against an outside reference decoder, Zydis. Nothing under `src/` imports
 this harness, so `dist/zero` carries zero external decoder dependencies.
 
-## 1. What is compared
+## What is compared
 
 For every byte string that `decode-x64.ts` reads, `scripts/third-decoder/compare.ts` compares the
 decoded output against `native/xoracle/xoracle.c`:
@@ -29,7 +29,7 @@ every `push` and `pop`, and the profile refuses them, so the harness covers thos
 Bytes the decoder refuses are not compared, because there is no decode to check. Zydis does not
 overturn a refusal: a refusal is the decoder's own decision.
 
-### 1.1 Three explicit exclusions
+### Three explicit exclusions
 
 Three differences are intentionally skipped because `decode-x64.ts` does not claim the omitted fact:
 
@@ -41,7 +41,7 @@ Three differences are intentionally skipped because `decode-x64.ts` does not cla
    counts (`shl bh, 1`, `shl al, cl`), the accumulator of an `xchg` through opcode `90`, and the
    ModRM register of a multi-byte `nop`.
 
-## 2. Installing Zydis and running the harness
+## Installing Zydis and running the harness
 
 `native/xoracle/xoracle.c` compiles on first use into `.third-decoder/` (ignored by git). Set
 `ZEROLANG_THIRD_DECODER` to skip compiling if you have a prebuilt `xoracle` binary.
@@ -71,7 +71,7 @@ node scripts/third-decoder/fuzz.ts --count 1000000 --seed 7 --mode structured --
 Exit status is `0` when all compared instructions agree, `1` when any disagreement is found, and `2`
 when `xoracle` could not run.
 
-## 3. Reading disagreements and why Zydis was selected
+## Reading disagreements and why Zydis was selected
 
 Each finding reports the differing field (`instruction-count`, `offset`, `length`, `opcode`,
 `operand-count`, `operand`, `target`, or `outside-rejects`) alongside both decoders' readings. Every

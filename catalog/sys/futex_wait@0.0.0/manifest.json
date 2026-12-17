@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sys/futex_wait",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:f8470564eef529c90c2f0fd3f457227bedf61e690ba7e1b0257b7f4809c60d21",
+    "convention.md": "sha256:e3f096ac58b3b554ea14b044161cee94468f06e29f2adbc5ad4aaf744e8f4832",
+    "intent.md": "sha256:053cde3f65edf5768788c3de01391b9ebbc39473dcc0766e5bbad9d4eba706e7",
+    "proof-card.md": "sha256:db50cd82dba1d0f73e85d2d5e3e675ebc7f55b7224146e7fd8d146c00bf0b9e6",
+    "tests/public.json": "sha256:c37fd4ed489334bc837a3c5d87b90034bde58f94da5e033ae8dae5d8fc416c75",
+    "x86_64.bin": "sha256:4e283207aeca712d55ed8871fd9df030640d85a256f086337ffb7fcc59d785ae",
+    "x86_64.hex": "sha256:af92f39a16b6e3c6c6470a19d48451fe523fdf672c56189dce0932874791ac2d"
+  },
+  "bundle_digest": "sha256:523d5d1ab3ab622d743372a01473c6c1da131ba68ece044364e9f8e23f1be93c"
+}

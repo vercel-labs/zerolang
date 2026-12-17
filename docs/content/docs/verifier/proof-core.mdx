@@ -65,7 +65,7 @@ instruction array. It holds no syntax heuristics of its own.
   </svg>
 </Figure>
 
-## 1. Reducible CFG and reachability
+## Reducible CFG and reachability
 
 `buildCfg` (`src/verify/cfg.ts`) builds an explicit directed graph over decoded instruction indices:
 
@@ -79,7 +79,7 @@ instruction array. It holds no syntax heuristics of its own.
   back edge. A cycle that survives after its back edges are removed is irreducible and fails with
   `non-monotone-back-edge`, as does a second back edge into the same header.
 
-## 2. Abstract value domain and length-guard retention
+## Abstract value domain and length-guard retention
 
 `solveFlow` (`src/verify/domain.ts`, `src/verify/transfer.ts`) computes a sound over-approximation
 of register, stack-slot, and flag states at every instruction:
@@ -96,7 +96,7 @@ of register, stack-slot, and flag states at every instruction:
   (`refineOnBranch`) and preserve proven `reg <= len + k` bounds on non-exit paths even when a loop
   body compares additional registers.
 
-## 3. Five-condition loop termination
+## Five-condition loop termination
 
 `certifyLoops` (`src/verify/loops.ts`) accepts a natural loop only when all five conditions hold for
 some induction register:
@@ -109,7 +109,7 @@ some induction register:
 | <Num>4</Num> | Proven no integer wrap or underflow at the update site | Wrap-around infinite loops |
 | <Num>5</Num> | Bounded ranking measure on the back edge (counter or walking pointer) | Unbounded iteration counts |
 
-### 3.1 Pointer-walk loops
+### Pointer-walk loops
 
 In addition to indexed loops (`movzx ecx, byte [rdi+rdx]` with `inc rdx`), the verifier certifies
 loops that advance the input pointer while counting a length register down by the same step. The
@@ -129,7 +129,7 @@ read at the walked offset is proved inside the buffer while the counter still co
 0015: c3             ; ret
 ```
 
-### 3.2 Loops that count down to zero
+### Loops that count down to zero
 
 A loop that counts down from a known positive start and repeats on `jnz` or `jne` is certified by
 the same five conditions. The third condition holds for `dec` and for `sub reg, imm`. The fifth rests
@@ -152,7 +152,7 @@ A countdown loop is refused with `non-monotone-back-edge` when the start is unkn
 body writes the counter twice, when the guard reads flags from another register, when the loop
 repeats while the counter is zero, or when the start is past the widening cap.
 
-## 4. Memory and stack bounds
+## Memory and stack bounds
 
 Every memory operand is checked at its instruction's entry `FlowState` (`src/verify/bounds.ts`):
 

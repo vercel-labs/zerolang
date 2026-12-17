@@ -13,7 +13,7 @@ A zerolang program consists of one executable image (`app`) plus the project rec
 intent, literal test cases, and authenticated verification history. There is no parallel source tree,
 no per-module hex directory, and no build step. A module is a named byte range inside `app`.
 
-## 1. Executable image and fixed-slot ranges
+## Executable image and fixed-slot ranges
 
 Under the normative v1 contract, `app` is a single statically linked, position-independent ELF64
 executable with no `PT_INTERP`, no `PT_DYNAMIC`, zero load-time relocations, strict `W^X` segments
@@ -63,7 +63,7 @@ executable with no `PT_INTERP`, no `PT_DYNAMIC`, zero load-time relocations, str
 | Slack padding | `0xCC` across `[used_length, capacity)` on every range, including empty ranges |
 | Current envelope status | Project commands store raw range bytes (`envelope_digest: "none:unpinned"`). The pinned ELF64 startup envelope is not built yet |
 
-## 2. Leaf ABI (`zerolang-leaf-v1`)
+## Leaf ABI (`zerolang-leaf-v1`)
 
 ```text
 rdi = const uint8_t *buf    input bytes, read-only, 0 <= rsi <= 4096
@@ -76,7 +76,7 @@ rax = int64_t        result
 - Callee-saved registers (`rbx`, `rbp`, `r12`–`r15`) and `rsp` must be balanced on every `ret`.
 - Stack use stays inside the profile limit (`64` bytes for pushes/calls, red zone `[-128, 0)`).
 
-## 3. Nine mandatory edit invariants
+## Nine mandatory edit invariants
 
 `edit` replaces equal-length bytes at `(range_id, offset)` after checking `expected_hex`. Every rule
 below is enforced before publication:

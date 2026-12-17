@@ -10,6 +10,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { digestBytes, digestText } from "../receipt/receipt.ts";
+import type { CatalogRange } from "../verify/elf.ts";
+import { LEAF_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 
 export type RangeSpec = {
   range_id: string;
@@ -29,6 +31,12 @@ export type ProjectFile = {
   target: string;
   abi: string;
   ranges: RangeSpec[];
+  /**
+   * The catalog bundles the image carries, as the author wrote them. `verify-elf` reads
+   * and validates this list, and it belongs to the image rather than to the range table:
+   * a command that replaces the table writes this list back unchanged.
+   */
+  catalog_ranges?: CatalogRange[];
 };
 
 export type Project = {
@@ -50,11 +58,60 @@ export const PROJECT_SCHEMA = "zerolang-project-v1";
  */
 export const MAX_IMAGE_BYTES = 1048576;
 
+/**
+ * The profile a project's ABI names, or null when this build has no profile for it. A
+ * range can only hold what its profile verifies, so the profile decides how large a
+ * range may be: the leaf profile caps a range at its leaf size, and the SIMD profile
+ * allows the larger slots its verifier accepts.
+ */
+export function profileForAbi(abi: string): LeafProfile | null {
+  if (abi === LEAF_PROFILE.abi) {
+    return LEAF_PROFILE;
+  }
+  if (abi === SIMD_PROFILE.abi) {
+    return SIMD_PROFILE;
+  }
+  return null;
+}
+
 export function projectPath(dir: string): string {
   return join(dir, "project.json");
 }
 
-export function parseRanges(texts: readonly string[]): RangeSpec[] | Problem {
+/**
+ * The first pair of ranges that overlap, as a problem, or null. Ranges are disjoint slots
+ * in one image: an overlap would let a write through one range change bytes the other
+ * range's receipt covers, so `create` and `loadProject` both refuse it.
+ */
+function rangeOverlap(ranges: readonly RangeSpec[]): Problem | null {
+  for (let i = 0; i < ranges.length; i++) {
+    for (let j = i + 1; j < ranges.length; j++) {
+      const left = ranges[i] as RangeSpec;
+      const right = ranges[j] as RangeSpec;
+      if (left.range_id === right.range_id) {
+        return { ok: false, code: "usage", message: `two ranges are named ${left.range_id}` };
+      }
+      const leftEnd = left.file_offset + left.capacity;
+      const rightEnd = right.file_offset + right.capacity;
+      if (left.file_offset < rightEnd && right.file_offset < leftEnd) {
+        return {
+          ok: false,
+          code: "usage",
+          message:
+            `range ${left.range_id} at ${left.file_offset}..${leftEnd} overlaps range ` +
+            `${right.range_id} at ${right.file_offset}..${rightEnd}`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+export function parseRanges(texts: readonly string[], abi: string): RangeSpec[] | Problem {
+  const profile = profileForAbi(abi);
+  if (profile === null) {
+    return { ok: false, code: "usage", message: `no verifier profile for abi ${abi}` };
+  }
   const ranges: RangeSpec[] = [];
   for (const text of texts) {
     // id:offset:capacity[:edge,edge]
@@ -68,8 +125,12 @@ export function parseRanges(texts: readonly string[]): RangeSpec[] | Problem {
     if (range_id.length === 0 || Number.isInteger(file_offset) === false || Number.isInteger(capacity) === false) {
       return { ok: false, code: "usage", message: `range needs id:offset:capacity, got ${text}` };
     }
-    if (file_offset < 0 || capacity <= 0 || capacity > 128) {
-      return { ok: false, code: "capacity-overflow", message: `range ${range_id} has an impossible offset or capacity` };
+    if (file_offset < 0 || capacity <= 0 || capacity > profile.maxLeafBytes) {
+      return {
+        ok: false,
+        code: "capacity-overflow",
+        message: `range ${range_id} has an impossible offset or capacity; profile ${profile.id} caps a range at ${profile.maxLeafBytes} bytes`,
+      };
     }
     if (file_offset + capacity > MAX_IMAGE_BYTES) {
       return {
@@ -94,6 +155,10 @@ export function parseRanges(texts: readonly string[]): RangeSpec[] | Problem {
     edges.sort((a, b) => a - b);
     ranges.push({ range_id, file_offset, capacity, used_length: capacity, allowed_edges: edges });
   }
+  const overlap = rangeOverlap(ranges);
+  if (overlap !== null) {
+    return overlap;
+  }
   return ranges;
 }
 
@@ -114,6 +179,13 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
   if (parsed.schema !== PROJECT_SCHEMA) {
     return { ok: false, code: "project-invalid", message: `unknown project schema ${parsed.schema}` };
   }
+  // The ranges a project file holds are bounded by the profile the project names, not by a
+  // number written into this build: a range larger than its profile's slot could never
+  // hold a leaf the verifier accepts.
+  const profile = profileForAbi(parsed.abi);
+  if (profile === null) {
+    return { ok: false, code: "project-invalid", message: `the project names no known abi: ${String(parsed.abi)}` };
+  }
   if (Array.isArray(parsed.ranges) === false) {
     return { ok: false, code: "project-invalid", message: "the project has no ranges list" };
   }
@@ -130,6 +202,13 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     if (Number.isInteger(range.capacity) === false || range.capacity <= 0) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no usable capacity` };
     }
+    if (range.capacity > profile.maxLeafBytes) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: `range ${range.range_id} has capacity ${range.capacity}, past the ${profile.maxLeafBytes}-byte slot profile ${profile.id} reserves`,
+      };
+    }
     if (range.file_offset + range.capacity > MAX_IMAGE_BYTES) {
       return {
         ok: false,
@@ -143,6 +222,10 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     if (Array.isArray(range.allowed_edges) === false) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no allowed edges list` };
     }
+  }
+  const overlap = rangeOverlap(parsed.ranges);
+  if (overlap !== null) {
+    return { ok: false, code: "project-invalid", message: overlap.message };
   }
   let intent = "";
   let tests = "";

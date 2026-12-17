@@ -3,8 +3,24 @@
  *
  * Nothing here trusts instruction order: an edge exists only where the decoder says
  * control can go, every node must be reachable from the entry, the graph must be
- * reducible after its back edges are removed, and each loop header has exactly one
- * back edge. A graph that fails any of those is refused rather than approximated.
+ * reducible after its back edges are removed, and every back edge gets a natural loop
+ * whose termination the loop certifier proves. A graph that fails any of those is
+ * refused rather than approximated.
+ *
+ * Dominance runs over basic blocks. Instructions are coalesced at every branch target
+ * and after every branch, immediate dominators come from Cooper-Harvey-Kennedy over a
+ * flat `Int32Array(B)`, and a dominance question is one comparison of two blocks' entry
+ * and exit numbers in a walk of the dominator tree. A depth-first order of the flow
+ * graph itself would not do that job, because a flow graph may have cross edges, whose
+ * heads are not dominated by their DFS ancestors. Every instruction-level view keeps
+ * its old meaning: `succ` and `pred` are per instruction, `loops` holds instruction
+ * indices, and `dominates(cfg, a, b)` answers for instructions. The old instruction
+ * level dominator matrix is gone, because it cost a quadratic number of words to
+ * build; `dominators(cfg, a)` returns the same set for one instruction on demand.
+ *
+ * A header with more than one back edge gets one loop entry per back edge, because
+ * termination is certified per back edge: each entry carries that edge's natural loop
+ * and the header's full back-edge list in `backs`.
  */
 import type { DecodedInsn } from "./decode-x64.ts";
 
@@ -17,14 +33,39 @@ export type Violation = {
   message: string;
 };
 
-export type NaturalLoop = { header: number; back: number; body: number[] };
+export type NaturalLoop = {
+  header: number;
+  back: number;
+  body: number[];
+  /** Every back edge into this loop's header, ascending. `back` is the last one. */
+  backs: number[];
+};
+
+/** Basic blocks and their dominance intervals, over instruction and block indices. */
+export type Blocks = {
+  count: number;
+  /** Block index of each instruction. */
+  of: Int32Array;
+  /** First instruction of each block. */
+  start: Int32Array;
+  /** Last instruction of each block. */
+  end: Int32Array;
+  /** Immediate dominator of each block, from Cooper-Harvey-Kennedy. */
+  idom: Int32Array;
+  /** Entry number in a walk of the dominator tree, the left end of a block's interval. */
+  enter: Int32Array;
+  /** Exit number in the same walk, the right end of a block's interval. */
+  exit: Int32Array;
+};
 
 export type Cfg = {
   n: number;
   succ: number[][];
   pred: number[][];
-  dom: number[][];
   loops: NaturalLoop[];
+  /** Instruction indices in reverse postorder of the flow graph: entry first. */
+  rpo: number[];
+  blocks: Blocks;
 };
 
 export type CfgResult = { ok: true; cfg: Cfg } | { ok: false; violation: Violation };
@@ -62,57 +103,53 @@ function reachableFrom(succ: readonly number[][], start: number, skipEdgeTo: num
   return seen;
 }
 
-/** Kahn's algorithm: true when the graph left after removing the given edges is acyclic. */
-function acyclicWithout(succ: readonly number[][], removedFrom: readonly number[], removedTo: readonly number[]): boolean {
-  const n = succ.length;
-  const indeg: number[] = [];
-  for (let i = 0; i < n; i++) {
-    indeg.push(0);
-  }
-  for (let from = 0; from < n; from++) {
-    for (const to of succ[from] as number[]) {
-      let removed = false;
-      for (let k = 0; k < removedFrom.length; k++) {
-        if (removedFrom[k] === from && removedTo[k] === to) {
-          removed = true;
-        }
-      }
-      if (!removed) {
-        indeg[to] = (indeg[to] as number) + 1;
-      }
+/** True when the block `header` dominates the block `of`, by their dominator-tree intervals. */
+function blockDominates(enter: Int32Array, exit: Int32Array, header: number, of: number): boolean {
+  return (enter[header] as number) <= (enter[of] as number) && (exit[header] as number) >= (exit[of] as number);
+}
+
+/**
+ * The immediate dominator of two blocks, both already dominated by the entry, by
+ * walking up their dominator chains until they meet.
+ */
+function intersect(post: Int32Array, idom: Int32Array, left: number, right: number): number {
+  let a = left;
+  let b = right;
+  while (a !== b) {
+    while ((post[a] as number) < (post[b] as number)) {
+      a = idom[a] as number;
+    }
+    while ((post[b] as number) < (post[a] as number)) {
+      b = idom[b] as number;
     }
   }
-  const queue: number[] = [];
-  for (let i = 0; i < n; i++) {
-    if ((indeg[i] as number) === 0) {
-      queue.push(i);
-    }
-  }
-  let visited = 0;
-  while (queue.length > 0) {
-    const node = queue.pop() as number;
-    visited += 1;
-    for (const to of succ[node] as number[]) {
-      let removed = false;
-      for (let k = 0; k < removedFrom.length; k++) {
-        if (removedFrom[k] === node && removedTo[k] === to) {
-          removed = true;
-        }
-      }
-      if (removed) {
-        continue;
-      }
-      indeg[to] = (indeg[to] as number) - 1;
-      if ((indeg[to] as number) === 0) {
-        queue.push(to);
-      }
-    }
-  }
-  return visited === n;
+  return a;
 }
 
 export function buildCfg(insns: readonly DecodedInsn[], indexOf: Map<number, number>, byteLength: number): CfgResult {
   const n = insns.length;
+  if (n === 0) {
+    return {
+      ok: true,
+      cfg: {
+        n: 0,
+        succ: [],
+        pred: [],
+        loops: [],
+        rpo: [],
+        blocks: {
+          count: 0,
+          of: new Int32Array(0),
+          start: new Int32Array(0),
+          end: new Int32Array(0),
+          idom: new Int32Array(0),
+          enter: new Int32Array(0),
+          exit: new Int32Array(0),
+        },
+      },
+    };
+  }
+
   const succ: number[][] = [];
   const pred: number[][] = [];
   for (let i = 0; i < n; i++) {
@@ -202,73 +239,252 @@ export function buildCfg(insns: readonly DecodedInsn[], indexOf: Map<number, num
     }
   }
 
-  // Dominators: the standard fixed point over reachable nodes.
-  const dom: number[][] = [];
+  // Basic blocks: a block starts at the entry, at every branch target, and after every
+  // branch. Only the last instruction of a block can have an edge out of it, so the
+  // graph over blocks carries every edge the instruction graph has.
+  const leader: boolean[] = [];
   for (let i = 0; i < n; i++) {
-    dom.push([]);
-    if (i === 0) {
-      dom[i] = [0];
-    } else {
-      for (let j = 0; j < n; j++) {
-        (dom[i] as number[]).push(j);
+    leader.push(i === 0);
+  }
+  const blockOfList: number[] = [];
+  const startList: number[] = [];
+  const endList: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const insn = insns[i] as DecodedInsn;
+    const branches = insn.branchTarget !== null && insn.branchKind !== "call";
+    if (branches && insn.branchTarget !== null) {
+      const targetIndex = indexOf.get(insn.branchTarget);
+      if (targetIndex !== undefined) {
+        leader[targetIndex] = true;
       }
     }
+    if ((branches || insn.terminates) && i + 1 < n) {
+      leader[i + 1] = true;
+    }
   }
-  let changed = true;
-  let rounds = 0;
-  while (changed && rounds < n * n + 8) {
-    changed = false;
-    rounds += 1;
-    for (let i = 1; i < n; i++) {
-      let next: number[] | null = null;
-      for (const p of pred[i] as number[]) {
-        if (next === null) {
-          next = (dom[p] as number[]).slice();
-        } else {
-          const keep: number[] = [];
-          for (const candidate of next) {
-            if ((dom[p] as number[]).indexOf(candidate) >= 0) {
-              keep.push(candidate);
-            }
-          }
-          next = keep;
-        }
+  let current = -1;
+  for (let i = 0; i < n; i++) {
+    if (leader[i] === true) {
+      current += 1;
+      startList.push(i);
+      if (current > 0) {
+        endList.push(i - 1);
       }
-      if (next === null) {
-        next = [];
-      }
-      if (next.indexOf(i) < 0) {
-        next.push(i);
-      }
-      const current = dom[i] as number[];
-      let same = current.length === next.length;
-      if (same) {
-        for (const value of next) {
-          if (current.indexOf(value) < 0) {
-            same = false;
-          }
-        }
-      }
-      if (!same) {
-        dom[i] = next;
-        changed = true;
+    }
+    blockOfList.push(current);
+  }
+  endList.push(n - 1);
+  const blockCount = startList.length;
+
+  const blockSucc: number[][] = [];
+  const blockPred: number[][] = [];
+  for (let b = 0; b < blockCount; b++) {
+    blockSucc.push([]);
+    blockPred.push([]);
+  }
+  for (let b = 0; b < blockCount; b++) {
+    const last = endList[b] as number;
+    for (const next of succ[last] as number[]) {
+      const to = blockOfList[next] as number;
+      if ((blockSucc[b] as number[]).indexOf(to) < 0) {
+        (blockSucc[b] as number[]).push(to);
+        (blockPred[to] as number[]).push(b);
       }
     }
   }
 
-  // Back edges, reducibility, and natural loops.
+  // One depth-first walk from the entry: preorder numbers count up on the way in,
+  // postorder numbers keep counting on the way out, and the blocks leave in postorder.
+  // These order numbers belong to the flow graph, so they order the dominator search
+  // and the reverse postorder, and they say nothing about dominance on their own: a
+  // flow graph may have cross edges, whose heads are not dominated by their DFS
+  // ancestors. Dominance itself is read off the dominator tree below.
+  const pre = new Int32Array(blockCount);
+  const post = new Int32Array(blockCount);
+  for (let b = 0; b < blockCount; b++) {
+    pre[b] = -1;
+    post[b] = -1;
+  }
+  const order: number[] = [];
+  const nodeStack: number[] = [0];
+  const nextStack: number[] = [0];
+  pre[0] = 0;
+  let clock = 1;
+  while (nodeStack.length > 0) {
+    const top = nodeStack.length - 1;
+    const node = nodeStack[top] as number;
+    const nextSlot = nextStack[top] as number;
+    const edges = blockSucc[node] as number[];
+    if (nextSlot < edges.length) {
+      nextStack[top] = nextSlot + 1;
+      const child = edges[nextSlot] as number;
+      if ((pre[child] as number) < 0) {
+        pre[child] = clock;
+        clock += 1;
+        nodeStack.push(child);
+        nextStack.push(0);
+      }
+    } else {
+      post[node] = clock;
+      clock += 1;
+      order.push(node);
+      nodeStack.pop();
+      nextStack.pop();
+    }
+  }
+
+  // Reverse postorder: the entry first, then each block once its dominators are done.
+  const blockRpo: number[] = [];
+  for (let k = order.length - 1; k >= 0; k--) {
+    blockRpo.push(order[k] as number);
+  }
+  if (blockRpo.length !== blockCount) {
+    for (let b = 0; b < blockCount; b++) {
+      if ((pre[b] as number) < 0) {
+        return {
+          ok: false,
+          violation: bad(
+            "unreachable-instruction",
+            insns[startList[b] as number] as DecodedInsn,
+            "reachability",
+            "this block cannot be reached from the entry, so its access is neither verified nor needed",
+          ),
+        };
+      }
+    }
+  }
+
+  // Cooper-Harvey-Kennedy immediate dominators, in reverse postorder, over blocks.
+  const idom = new Int32Array(blockCount);
+  for (let b = 0; b < blockCount; b++) {
+    idom[b] = -1;
+  }
+  idom[0] = 0;
+  let changed = true;
+  let rounds = 0;
+  const roundLimit = blockCount * blockCount + 8;
+  while (changed && rounds < roundLimit) {
+    changed = false;
+    rounds += 1;
+    for (let k = 1; k < blockRpo.length; k++) {
+      const b = blockRpo[k] as number;
+      let next = -1;
+      for (const p of blockPred[b] as number[]) {
+        if ((idom[p] as number) < 0) {
+          continue;
+        }
+        next = next < 0 ? p : intersect(post, idom, p, next);
+      }
+      if (next >= 0 && (idom[b] as number) !== next) {
+        idom[b] = next;
+        changed = true;
+      }
+    }
+  }
+  for (let b = 0; b < blockCount; b++) {
+    if ((idom[b] as number) < 0) {
+      return {
+        ok: false,
+        violation: bad(
+          "unreachable-instruction",
+          insns[startList[b] as number] as DecodedInsn,
+          "reachability",
+          "this block cannot be reached from the entry, so its access is neither verified nor needed",
+        ),
+      };
+    }
+  }
+
+  // The dominator tree, walked once: a block dominates exactly the blocks in its
+  // subtree, so an interval comparison answers the question in constant time.
+  const domChildren: number[][] = [];
+  for (let b = 0; b < blockCount; b++) {
+    domChildren.push([]);
+  }
+  for (let b = 1; b < blockCount; b++) {
+    (domChildren[idom[b] as number] as number[]).push(b);
+  }
+  const enter = new Int32Array(blockCount);
+  const exit = new Int32Array(blockCount);
+  for (let b = 0; b < blockCount; b++) {
+    enter[b] = -1;
+    exit[b] = -1;
+  }
+  const treeNodes: number[] = [0];
+  const treeNext: number[] = [0];
+  enter[0] = 0;
+  let tour = 1;
+  while (treeNodes.length > 0) {
+    const top = treeNodes.length - 1;
+    const node = treeNodes[top] as number;
+    const nextSlot = treeNext[top] as number;
+    const kids = domChildren[node] as number[];
+    if (nextSlot < kids.length) {
+      treeNext[top] = nextSlot + 1;
+      const child = kids[nextSlot] as number;
+      enter[child] = tour;
+      tour += 1;
+      treeNodes.push(child);
+      treeNext.push(0);
+    } else {
+      exit[node] = tour;
+      tour += 1;
+      treeNodes.pop();
+      treeNext.pop();
+    }
+  }
+
+  // Back edges: an edge whose head dominates its tail. Every loop header may have more
+  // than one, and each one is certified on its own.
   const backFrom: number[] = [];
   const backTo: number[] = [];
-  for (let b = 0; b < n; b++) {
-    for (const h of succ[b] as number[]) {
-      if (h <= b && (dom[b] as number[]).indexOf(h) >= 0) {
+  for (let b = 0; b < blockCount; b++) {
+    for (const h of blockSucc[b] as number[]) {
+      if (blockDominates(enter, exit, h, b)) {
         backFrom.push(b);
         backTo.push(h);
       }
     }
   }
 
-  if (!acyclicWithout(succ, backFrom, backTo)) {
+  // Reducibility: with the back edges cut, every block must still be reachable in
+  // topological order. A cycle that survives is irreducible, and is refused.
+  const cut: Set<number> = new Set<number>();
+  for (let k = 0; k < backFrom.length; k++) {
+    cut.add((backFrom[k] as number) * blockCount + (backTo[k] as number));
+  }
+  const indeg: number[] = [];
+  for (let b = 0; b < blockCount; b++) {
+    indeg.push(0);
+  }
+  for (let b = 0; b < blockCount; b++) {
+    for (const to of blockSucc[b] as number[]) {
+      if (!cut.has(b * blockCount + to)) {
+        indeg[to] = (indeg[to] as number) + 1;
+      }
+    }
+  }
+  const queue: number[] = [];
+  for (let b = 0; b < blockCount; b++) {
+    if ((indeg[b] as number) === 0) {
+      queue.push(b);
+    }
+  }
+  let sorted = 0;
+  while (queue.length > 0) {
+    const node = queue.pop() as number;
+    sorted += 1;
+    for (const to of blockSucc[node] as number[]) {
+      if (cut.has(node * blockCount + to)) {
+        continue;
+      }
+      indeg[to] = (indeg[to] as number) - 1;
+      if ((indeg[to] as number) === 0) {
+        queue.push(to);
+      }
+    }
+  }
+  if (sorted !== blockCount) {
     return {
       ok: false,
       violation: bad(
@@ -280,32 +496,35 @@ export function buildCfg(insns: readonly DecodedInsn[], indexOf: Map<number, num
     };
   }
 
-  const headerSeen = new Set<number>();
+  // A header's back edges, ascending, so each loop entry can name all of them.
+  const headerBacks: Map<number, number[]> = new Map<number, number[]>();
+  for (let k = 0; k < backFrom.length; k++) {
+    const headerBlock = backTo[k] as number;
+    const back = endList[backFrom[k] as number] as number;
+    const list = headerBacks.get(headerBlock);
+    if (list === undefined) {
+      headerBacks.set(headerBlock, [back]);
+    } else {
+      list.push(back);
+    }
+  }
+
   const loops: NaturalLoop[] = [];
   for (let k = 0; k < backFrom.length; k++) {
-    const b = backFrom[k] as number;
-    const h = backTo[k] as number;
-    if (headerSeen.has(h)) {
-      return {
-        ok: false,
-        violation: bad(
-          "non-monotone-back-edge",
-          insns[b] as DecodedInsn,
-          "single back edge per loop header",
-          "two different edges form a back edge to the same header",
-        ),
-      };
-    }
-    headerSeen.add(h);
+    const fromBlock = backFrom[k] as number;
+    const headerBlock = backTo[k] as number;
+    const header = startList[headerBlock] as number;
+    const back = endList[fromBlock] as number;
+    const backs = headerBacks.get(headerBlock);
     const inBody: boolean[] = [];
     for (let i = 0; i < n; i++) {
       inBody.push(false);
     }
-    const work: number[] = [b];
-    inBody[b] = true;
+    const work: number[] = [back];
+    inBody[back] = true;
     while (work.length > 0) {
       const node = work.pop() as number;
-      if (node === h) {
+      if (node === header) {
         continue;
       }
       for (const p of pred[node] as number[]) {
@@ -315,22 +534,103 @@ export function buildCfg(insns: readonly DecodedInsn[], indexOf: Map<number, num
         }
       }
     }
-    const body: number[] = [h];
+    const body: number[] = [header];
     for (let i = 0; i < n; i++) {
-      if (i !== h && inBody[i] === true) {
+      if (i !== header && inBody[i] === true) {
         body.push(i);
       }
     }
-    loops.push({ header: h, back: b, body });
+    const names: number[] = [];
+    for (const edge of backs === undefined ? [back] : backs) {
+      names.push(edge);
+    }
+    loops.push({ header, back, body, backs: names });
   }
   loops.sort((x, y) => x.body.length - y.body.length);
 
-  return { ok: true, cfg: { n, succ, pred, dom, loops } };
+  const rpo: number[] = [];
+  for (let k = 0; k < blockRpo.length; k++) {
+    const b = blockRpo[k] as number;
+    for (let i = startList[b] as number; i <= (endList[b] as number); i++) {
+      rpo.push(i);
+    }
+  }
+
+  const of = new Int32Array(n);
+  const start = new Int32Array(blockCount);
+  const end = new Int32Array(blockCount);
+  for (let i = 0; i < n; i++) {
+    of[i] = blockOfList[i] as number;
+  }
+  for (let b = 0; b < blockCount; b++) {
+    start[b] = startList[b] as number;
+    end[b] = endList[b] as number;
+  }
+
+  return {
+    ok: true,
+    cfg: {
+      n,
+      succ,
+      pred,
+      loops,
+      rpo,
+      blocks: { count: blockCount, of, start, end, idom, enter, exit },
+    },
+  };
 }
 
-/** True when `node` dominates `of`. */
+/**
+ * True when `node` dominates `of`. Two instructions in one block dominate each other
+ * only in order, because every path through the block runs its instructions in order;
+ * across blocks the answer is whether the first block dominates the second. A graph
+ * without the block structure answers false everywhere, so a caller that cannot get a
+ * dominance proof refuses instead of accepting.
+ */
 export function dominates(cfg: Cfg, node: number, of: number): boolean {
-  return (cfg.dom[of] as number[]).indexOf(node) >= 0;
+  const blocks = cfg.blocks;
+  if (blocks === undefined || blocks === null) {
+    return false;
+  }
+  if (node < 0 || node >= cfg.n || of < 0 || of >= cfg.n) {
+    return false;
+  }
+  const from = blocks.of[node] as number;
+  const to = blocks.of[of] as number;
+  if (from === to) {
+    return node <= of;
+  }
+  return blockDominates(blocks.enter, blocks.exit, from, to);
+}
+
+/**
+ * The instructions that dominate `of`, itself included, the set the old `dom` matrix
+ * held per row. Built from the block chain of immediate dominators when asked for.
+ */
+export function dominators(cfg: Cfg, of: number): number[] {
+  const blocks = cfg.blocks;
+  if (blocks === undefined || blocks === null || of < 0 || of >= cfg.n) {
+    return [];
+  }
+  const chain: number[] = [];
+  let block = blocks.of[of] as number;
+  while (true) {
+    chain.push(block);
+    if (block === 0) {
+      break;
+    }
+    block = blocks.idom[block] as number;
+  }
+  const out: number[] = [];
+  for (let k = chain.length - 1; k >= 0; k--) {
+    const node = chain[k] as number;
+    const first = blocks.start[node] as number;
+    const last = k === 0 ? of : (blocks.end[node] as number);
+    for (let i = first; i <= last; i++) {
+      out.push(i);
+    }
+  }
+  return out;
 }
 
 export { reachableFrom };

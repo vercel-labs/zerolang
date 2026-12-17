@@ -38,6 +38,13 @@ There is no parallel source tree, no per-module hex directory, and no build step
 - A profile reserves each model-authored range at a **fixed entry address** with a
   **fixed capacity**. Unused capacity inside a range is filled with `0xCC` (trap)
   padding.
+- A project's ranges are disjoint slots. Two ranges that overlap, or two ranges with the
+  same name, are refused: a write through one range may not change a byte another
+  range's receipt covers.
+- A range's capacity is bounded by the profile the project's `abi` names: the leaf
+  profile (`zerolang-leaf-v1`) reserves a 128-byte slot, and the SIMD profile
+  (`zerolang-simd-v1`) reserves 4096 bytes. A capacity past that bound is
+  `capacity-overflow` for a `create` token and `project-invalid` for a project file.
 - A project image is at most 1048576 bytes. A range whose offset plus capacity ends
   past that bound is refused: `capacity-overflow` for a `create` token, and
   `project-invalid` for a project file read from disk.
@@ -45,6 +52,15 @@ There is no parallel source tree, no per-module hex directory, and no build step
 The v1 envelope reads up to 4096 bytes from `stdin`, calls one leaf, prints the
 returned integer in decimal on `stdout`, and exits. It owns the process boundary; the
 leaf owns the computation.
+
+A project may start from a template, which carries a hand-authored container in front of its
+range and a starter leaf. This build has one, `elf64-pie`: an ELF64 header and two program
+headers in a read-only page at `0x400000`, and one read-execute segment at `0x401000` whose
+first 128 bytes are the `leaf_main` range, named as the entry point. The container is fixed
+bytes, so a write to the range never rewrites it. The skeleton carries no envelope yet: an
+image made from it does not read stdin, print, or exit, and the guest helper refuses it as
+`elf-dynamic-base` because it asks to be placed by its loader. It is a container to place
+ranges in, with a receipt and a verifier, not a runnable program.
 
 ### Leaf ABI
 
@@ -158,6 +174,10 @@ metadata that the verifier would trust instead of reading the bytes.
   receipt of the target and the receipt of the current pointer were both signed by this
   evaluator, and one revision lies on the other's parent chain. A snapshot that matches
   only its own digest is not a rollback target.
+- Rollback restores the range table with the image: `project.json` takes the ranges the
+  target receipt recorded, so the lengths on disk are the lengths that receipt verified.
+  A rollback that refuses puts the table back as it was. Fields a rollback does not set,
+  such as `catalog_ranges`, stay as they were.
 - A publication or a rollback replaces `app` through a rename over that entry. Both refuse
   an `app`, or a project directory, that is a symbolic link, so a working image never lands
   outside the project.
@@ -294,9 +314,14 @@ Read-only. Never mutates a project. Returns JSON with:
 - if the last attempt failed, the first failing witness and its expected-versus-actual
   output.
 
-## 9. `edit`
+## 9. `edit` and `write`
 
-The only write primitive. Exactly one shape:
+Two write primitives, each with exactly one shape. `edit` replaces bytes inside the length a
+range already declares. `write` is the command that declares the length: it replaces a range's
+bytes, sets `used_length` to the new leaf's size, and refills the rest of the capacity with
+`0xCC`.
+
+### `edit`
 
 ```json
 {
@@ -308,25 +333,39 @@ The only write primitive. Exactly one shape:
 }
 ```
 
-Rules, all mandatory:
+### `write`
+
+```json
+{
+  "base_digest": "sha256:…",
+  "range_id": "leaf_main",
+  "leaf_hex": "31 c0 48 89 f0 c3"
+}
+```
+
+A write that publishes a shorter leaf than the range held moves `used_length` down and republishes
+the trap padding behind it. The range's `file_offset` and `capacity` are not part of the request:
+they are fixed for the profile and never move.
+
+Rules, all mandatory, for both primitives:
 
 1. **Bound to a base.** `base_digest` must equal the current revision digest. A stale
    base fails without side effects.
-2. **Equal length into a fixed slot.** `new_hex` is written at `(range_id, offset)`
-   after `expected_hex` is checked byte for byte at that position. An edit replaces
-   bytes the range already uses: `offset + length` may not exceed `used_length`. Growing
-   a range's `used_length` happens through the command that sets it, which refills the
-   slack with `0xCC` and verifies the new bytes.
+2. **Equal length into a fixed slot, or a declared length.** An edit writes `new_hex` at
+   `(range_id, offset)` after `expected_hex` is checked byte for byte at that position, and
+   `offset + length` may not exceed `used_length`. A write replaces the range's bytes and sets
+   `used_length` to the leaf's length, which may not exceed the range's `capacity`.
 3. **Slack is trap padding.** Remaining bytes up to `capacity` are filled with `0xCC`.
    Every command that checks an image (`test`, `receipt`) requires every byte in
    `[file_offset + used_length, file_offset + capacity)` to be `0xCC` and refuses any
    other byte as `outside-span-changed`. A range with `used_length` 0 is checked across
    its whole capacity; it is never skipped.
 4. **Byte identity outside the span.** Every byte outside the declared
-   `(range_id, offset, length)` span must be identical to the prior image. The
-   evaluator proves this with digests over the prefix and suffix regions.
+   `(range_id, offset, length)` span, or outside the written range, must be identical to
+   the prior image. The evaluator proves this with digests over the prefix and suffix
+   regions.
 5. **Entry addresses do not move.** A range's entry address is fixed for the profile,
-   so callers and all later addresses are unaffected by an edit.
+   so callers and all later addresses are unaffected by an edit or a write.
 6. **References are re-derived, not relaxed.** Every direct branch and call target is
    recomputed from the decoded bytes. Moving an instruction requires the author to
    supply corrected relative displacements; the evaluator never relaxes a branch,
@@ -336,7 +375,68 @@ Rules, all mandatory:
 8. **Nothing runs until everything verifies.** The static verifier and the isolated
    guest must both pass before publication, and publication is atomic.
 9. **No imperative patch language.** There is no `add_slot`, no spill, no auto-grow,
-   no multi-step patch script. One edit is one conditional equal-length replacement.
+   no multi-step patch script. One edit is one conditional equal-length replacement, and
+   one write is one replacement of a range's bytes and its declared length.
+10. **The range table and the revision move together.** A write replaces `project.json` by a
+    rename and puts it back when publication refuses, so the table never describes a revision
+    the store did not publish. The write sets the schema, the target, the ABI, and the ranges,
+    and leaves every other field of the file, such as `catalog_ranges`, as it was.
+
+### 9.1 `offset propose`
+
+Read-only. It reports the bytes a length-changing replacement breaks and writes nothing.
+
+An edit replaces bytes with the same number of bytes. A replacement of a different length
+moves every instruction after the replaced span, and an encoded relative field then reaches
+the wrong place: `jmp rel8`, `jmp rel32`, `jcc rel8`, `jcc rel32`, `call rel32`, and a
+`ModRM` RIP-relative `disp32`.
+
+```text
+zero offset propose (--project <dir> --range <id> | --file <path>) --at <off> --expected <hex> --new <hex> [--json]
+```
+
+- `--at` is an offset in the range's used bytes, or in the hex file's code span. It must be
+  an instruction boundary.
+- `--expected` is the text the edit replaces. It must be whole instructions, and it must
+  match the window byte for byte.
+- `--new` is the replacement, of any length. An empty `--new` removes the expected bytes, and an
+  empty `--expected` inserts `--new` at `--at`. `delta` is its length minus the length of
+  `--expected`.
+
+The command decodes the window twice, with `decodeLeaf` and `crossCheck`, and reports:
+
+- `instructions`, the window as decoded, with the offset each direct transfer reaches;
+- `relocated`, one entry per displacement that has to change, with the offset of its bytes,
+  its old and new displacement, the target it keeps, and its old and new bytes;
+- `proposed_hex`, the window after the edit with every relocated field applied;
+- `diff`, a unified diff of the window in 16-byte rows;
+- `suggested_edits`, the equal-length edits that apply an equal-length replacement, and
+  `suggested_commands`, those edits as `zero edit` calls;
+- `suggested_write`, the arguments a range write takes for a replacement that changes the
+  length, and the `zero write` call that would apply them in `suggested_commands`. A
+  proposal never applies anything: it reads the range and reports.
+
+The proposed window is decoded and cross-checked again before the command reports it, so a
+proposal that does not decode is a refusal. Every refusal exits 1:
+
+- `target-inside-replaced-span`: a transfer or a RIP-relative operand reaches an offset the
+  replacement replaces. The replacement decides what is there, and the tool cannot know
+  whether the target still exists.
+- `rel8-overflow` and `disp32-overflow`: the new displacement does not fit the field. An
+  encoding is never widened, because widening it would change the instruction the author
+  wrote.
+- `unaligned-offset`: `--at` is not an instruction boundary, or it lands in a data span.
+- `span-splits-instruction`: `--expected` ends inside an instruction.
+- `expected-mismatch`: a byte of `--expected` is not the byte at that offset.
+- `offset-out-of-range`: `--at` or the expected span runs past the window.
+- `undecodable` and `decoder-disagreement`: the window, or the proposed window, is not a
+  sequence both decoders agree on.
+- `relocation-unsupported` and `proposal-inconsistent`: the displacement bytes do not reach
+  the decoded target, or the proposed window does not keep the targets the window had. Both
+  are refusals rather than warnings.
+
+No byte, revision, or receipt changes. The bytes are the author's to supply, and the command
+only names them.
 
 ## 10. Verification (mandatory on every write)
 
@@ -495,6 +595,43 @@ two are different runs with different reports.
   parent reads and clears at each `SIGTRAP`, so a guest trap is never taken for a hit. It
   never writes a breakpoint opcode into guest code, and `PTRACE_POKETEXT` does not appear in it.
 
+### Fuzzing
+
+`zero fuzz --elf FILE [--source FILE]` runs one whole static program per case, each time with
+different bytes on `stdin`, and reports every distinct fault it reaches. The image bytes never
+change, and nothing is assembled, rewritten, or relocated.
+
+- The input sequence is a function of `--seed`, the `--stdin-seed` bytes, and the case index.
+  Case 0 is the empty input, case 1 is the seed, and each later case mutates one of them or a
+  generated input. A mutation is a bit flip, a byte replacement, an insertion, a deletion, a block
+  copy, a run of one byte, a truncation, or a newline insertion, and one that lands on its own
+  input is replaced by a bit flip. No case is longer than `--max-input`.
+- A case is a crash when its run's `outcome` is `fault`. Every other outcome appears in
+  `outcomes` as `{outcome, cases}` and is not a crash.
+- Crashes are deduplicated by the signal, the `faultClass`, and the image offset of the faulting
+  instruction. Each keeps the first input that reached it, shrunk by dropping half the remaining
+  bytes, then a quarter, and so on down to one, keeping a drop that reaches the same signal,
+  class, and offset. The shrinker spends at most 128 cases per fault, charged to `cases`.
+- The faulting instruction's address becomes an image offset through `regions`, the same
+  computation `run-elf` uses for `--source`. The offset becomes a line of `--source` through the
+  byte map. A fault outside the image has a null `offset`, and one outside the source has a null
+  `source`.
+- `--source` is read with its rulers as byte offsets. A ruler that skips ahead marks bytes the
+  source does not write, and those bytes are zeros. The bytes the source describes are compared
+  with the image's own before the first case runs, and the first difference is refused as
+  `source-image-mismatch` with the offset, both bytes, and the line. A source longer than the
+  image is refused as `source-length-mismatch`, a ruler that moves backwards as
+  `ruler-backwards`, and a gap above 64 MiB as `ruler-gap`.
+- The report carries `ok`, `code` (`fuzzed` or `crash`), `mode`, `file`, `source`, `argv`,
+  `seed`, `iterations`, `cases`, `crashes`, `shrinkCases`, `outcomes`, `limits`, `faults`, and
+  `verified: false`. Each `faults` row carries `signal`, `signalName`, `faultClass`,
+  `faultRegion`, `offset`, `rip`, `addr`, `source`, `input`, `inputLength`, `inputTruncated`,
+  `iteration`, and `occurrences`. `input` is the shrunk input as lowercase hex, cut to `--show`
+  bytes, `inputLength` is its whole length, and `iteration` is the case that first reached the
+  fault, counting from 1.
+- Exit status is 0 when no case faulted, 1 when one did or when the source or the image was
+  refused, and 2 when the command or the host could not run.
+
 ### The host commands
 
 `zero run-leaf --code FILE` runs one leaf and prints one JSON object.
@@ -590,8 +727,49 @@ catalog/<name>@<version>/
   runtime.
 - Adding or upgrading a routine creates a new baseline profile. It is never an
   implicit patch to an existing one.
+- A placed bundle is never rewritten in place. A replacement that changes a range's length
+  is the author's bytes to supply, and `offset propose` reports the displacements that have
+  to move with it.
 - Benchmarks charge catalog bytes to executable size, and report model-authored bytes
   separately from unchanged catalog bytes.
+
+### 12.1 Contract-driven verification
+
+A routine is verified twice from the same engine: `verifyLeaf` takes an optional
+`RoutineContract`, and `zero catalog verify` binds a bundle's own `contract.json`
+through it. The contract decides the entry state and what every `ret` must leave behind.
+
+- Each pointer parameter starts at offset 0 of one region. A write parameter binds to the
+  first region it names that the profile does not keep read-only. `buf` and `rodata` are
+  read-only, so a write parameter that names only those is refused.
+- A pointer parameter's `span_bytes` is its region's length. A span written as `param R`
+  makes `R` the length variable: guards on `R` move the region's bounds, and an offset
+  the analysis proves as a relation to `R` is checked against them. A span written as a
+  constant is a fixed length. One routine may name several length variables, but a
+  pointer measured by a variable other than the length variable bounds an access only
+  where the state proves that variable equal to the length variable.
+- An access through a pointer must fit the span of its region. The proof is either the
+  interval alone (the whole access lies below the region's smallest length) or an upper
+  relation to the length variable (`offset + width <= R`). A strided loop proves the
+  second through the alignment it establishes: `and r9,-8` makes the trip count a
+  multiple of eight, and a counter stepped by eight from zero stays a multiple of eight,
+  so `counter < r9` is `counter + 8 <= r9 <= R`.
+- A RIP-relative operand may only read a pinned constant segment: `rodata` must be
+  declared, the access must be a read, and `disp` and `disp + width` must land inside
+  `rodata.bytes`. A RIP-relative store, a load with no segment declared, or a
+  displacement outside the segment is refused.
+- At every `ret`, each declared return must hold: an integer return inside its range, a
+  pointer return in its declared region and span, an alias return still pointing where
+  the parameter it aliases points. A nullable pointer return may hold the null pointer.
+- At every `ret`, a register the contract lists in `abi.preserves` may not have been
+  written (a callee-saved register is instead saved and restored, which the stack rules
+  prove), and every general-purpose register the body writes must be declared in
+  `abi.clobbers` or `abi.returns`.
+- Two limits come from the abstract domain. It holds non-negative values below 2^32, so
+  a parameter whose declared range reaches below zero is refused, and a declared return
+  range that reaches below zero is not range-checked. It does not track memory contents,
+  so a returned pointer that was loaded from memory, rather than computed from a
+  parameter, has no proven region and is refused.
 
 ## 13. Failure vocabulary
 
@@ -605,7 +783,9 @@ apply:
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
 `hidden-vector-mismatch`, `receipt-untrusted`, `app-symlink`, `guest-fault`,
 `limit-exceeded`, `ruler-mismatch`, `branch-target-mismatch`, `label-unknown`,
-`label-duplicate`.
+`label-duplicate`, `unaligned-offset`, `span-splits-instruction`,
+`offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`,
+`disp32-overflow`, `relocation-unsupported`, `proposal-inconsistent`.
 
 The four source codes carry `line`, `offset`, `ruler` (as written), `expectedOffset`,
 `intendedLabel`, `intendedOffset`, `actualTarget`, and `authorComment`. Offsets are in

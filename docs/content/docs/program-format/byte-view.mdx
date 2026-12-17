@@ -20,7 +20,7 @@ instruction per line, prefixed with its hex byte offset, with optional read-only
 0009: c3             ; ret
 ```
 
-## 1. Strict parse rule
+## Strict parse rule
 
 `parseHexInput` (`src/verify/parse-hex.ts`) strips everything from `;` to the end of each line
 first, strips an optional leading offset ruler (`0000:` or `0x0000:`, up to 8 hex digits before
@@ -32,7 +32,7 @@ first, strips an optional leading offset ruler (`0000:` or `0x0000:`, up to 8 he
   byte arrays. Odd-length tokens or non-hex characters fail with `bad-hex` and the 1-based `line`
   number.
 
-## 2. Line-framed `ByteSourceMap`
+## Line-framed `ByteSourceMap`
 
 `parseHexWithMap` (`src/verify/source-map.ts`) preserves the exact byte array produced by
 `parseHexInput` while recording per-line framing for diagnostics and crash triage. Mapping any byte
@@ -40,7 +40,7 @@ offset or faulting IP to its source line uses binary search over `[startByte, en
 instruction decoding, so it works on both leaves and whole-program ELF hex files containing inline
 data or headers.
 
-### 2.1 Read-only annotations
+### Read-only annotations
 
 Three comment forms have meaning to diagnostic lenses (and remain strictly ignored by the verifier
 and write path):
@@ -53,7 +53,7 @@ and write path):
 | `; name:` (alone on a line) | Defines label `name` at the next byte offset (sets `fromLabelLine: true` when attached) |
 | `; anything else` | Stored verbatim as `authorComment` with `label: null` |
 
-### 2.2 Checking rulers and branch comments
+### Checking rulers and branch comments
 
 A diagnostic lens may read the ruler and the comment without decoding anything, and
 `zero lint-offsets --file <path>` does. It reports `ruler-mismatch` when a written ruler
@@ -67,7 +67,7 @@ comment names a target as a hex offset (`; jz 0009`), a displacement (`; jb +0x0
 the file never defines is `label-unknown`, and a label defined at two offsets is
 `label-duplicate`. None of these checks changes a byte.
 
-## 3. Diagnostic `source` JSON shape
+## Diagnostic `source` JSON shape
 
 When `zero verify-leaf --file <path>`, `zero run-leaf --source <path>`, `zero trace-leaf --source <path>`,
 or `zero run-elf --source <path>` encounters a refusal or fault, `sourceForOffset`
@@ -93,7 +93,7 @@ or `zero run-elf --source <path>` encounters a refusal or fault, `sourceForOffse
 Because `ByteSourceMap` does not decode instructions, the annotation is always labeled
 `authorComment` and never presented as a decoded mnemonic.
 
-## 4. Mapping profiler samples to lines
+## Mapping profiler samples to lines
 
 `zero profile --file <hex> --perf-input <samples>` reads a recording of instruction pointers and
 maps each one back to the line of the hex source it landed on. It reads the bytes through
