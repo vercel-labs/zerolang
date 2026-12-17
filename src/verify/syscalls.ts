@@ -19,6 +19,14 @@ import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 export const SYSCALL_BYTES_HEX: string = "0f 05";
 export const SYSENTER_BYTES_HEX: string = "0f 34";
 
+/**
+ * The bytes the scan compares, read from the two encodings above: `0f` opens both, and the
+ * second byte tells `syscall` from the refused `sysenter`.
+ */
+const SYSCALL_FIRST: number = 0x0f;
+const SYSCALL_SECOND: number = 0x05;
+const SYSENTER_SECOND: number = 0x34;
+
 /** Where one run of executable bytes came from. */
 export type ImageSpanKind = "envelope" | "authored" | "catalog" | "padding";
 
@@ -27,6 +35,8 @@ export type SyscallSpan = {
   kind: ImageSpanKind;
   /** File offset of the span's first byte. */
   file_offset: number;
+  /** Address the span's first byte is mapped at, so adjacency in the file is not adjacency in memory. */
+  vaddr: number;
   bytes: readonly number[];
   /**
    * True only for a catalog range placed from a bundle whose contract mode is
@@ -112,6 +122,8 @@ export function findOpcodePair(bytes: readonly number[], first: number, second: 
 
 /**
  * Applies the syscall policy across the executable spans of one image, in file order.
+ * Adjacent spans are scanned as concatenated runs so a two-byte `0f 05` or `0f 34`
+ * split across a range boundary cannot escape detection.
  * The first refused encoding is the refusal; every site found is reported either way.
  */
 export function syscallPolicy(
@@ -121,35 +133,103 @@ export function syscallPolicy(
   const sites: SyscallSite[] = [];
   let refusal: SyscallPolicyRefusal | null = null;
 
-  const ordered: SyscallSpan[] = spans.slice();
+  const ordered: SyscallSpan[] = [];
+  for (const span of spans) {
+    if (span.bytes.length > 0) {
+      ordered.push(span);
+    }
+  }
   ordered.sort((a, b) => a.file_offset - b.file_offset);
 
-  for (const span of ordered) {
-    for (const pattern of arch.syscallPatterns) {
-      for (const at of findOpcodePattern(span.bytes, pattern.bytes, pattern.stride)) {
-        const allowed = pattern.auditable && allowsRawSyscall(span);
+  // Partition sorted spans into maximal runs that are contiguous in the file and in
+  // memory, and scan each run's concatenated bytes while tracking which span owns each
+  // byte. Two ranges that touch in the file but sit in different load segments are not
+  // adjacent when the image runs, so a pair split across them is not an encoding.
+  let idx = 0;
+  while (idx < ordered.length) {
+    const firstSpan = ordered[idx] as SyscallSpan;
+    const runStart = firstSpan.file_offset;
+    const runBytes: number[] = [];
+    const runOwners: SyscallSpan[] = [];
+    let runEnd = runStart;
+    let runEndVaddr = firstSpan.vaddr;
+
+    while (idx < ordered.length) {
+      const span = ordered[idx] as SyscallSpan;
+      if (runBytes.length > 0 && (span.file_offset !== runEnd || span.vaddr !== runEndVaddr)) {
+        break;
+      }
+      for (let b = 0; b < span.bytes.length; b++) {
+        runBytes.push(span.bytes[b] as number);
+        runOwners.push(span);
+      }
+      runEnd = span.file_offset + span.bytes.length;
+      runEndVaddr = span.vaddr + span.bytes.length;
+      idx++;
+    }
+
+    for (let i = 0; i + 1 < runBytes.length; i++) {
+      if ((runBytes[i] as number) !== SYSCALL_FIRST) {
+        continue;
+      }
+      const second = runBytes[i + 1] as number;
+      if (second !== SYSCALL_SECOND && second !== SYSENTER_SECOND) {
+        continue;
+      }
+      const firstOwner = runOwners[i] as SyscallSpan;
+      const secondOwner = runOwners[i + 1] as SyscallSpan;
+      const straddles = firstOwner !== secondOwner;
+      const fileOffset = runStart + i;
+
+      if (second === SYSCALL_SECOND) {
+        const allowed = straddles === false && allowsRawSyscall(firstOwner);
         sites.push({
-          span_id: span.span_id,
-          span_kind: span.kind,
-          file_offset: span.file_offset + at,
-          bytes_hex: pattern.bytesHex,
-          encoding: pattern.encoding,
+          span_id: firstOwner.span_id,
+          span_kind: firstOwner.kind,
+          file_offset: fileOffset,
+          bytes_hex: SYSCALL_BYTES_HEX,
+          encoding: "syscall",
           allowed,
-          side_effect_class: span.side_effect_class,
+          side_effect_class: straddles ? null : firstOwner.side_effect_class,
         });
         if (allowed === false && refusal === null) {
-          const message = pattern.auditable
-            ? "raw " + pattern.encoding + " at image offset " + String(span.file_offset + at) + " in " +
-              describeSpan(span) + "; only the pinned envelope and an audited catalog " +
-              "syscall primitive may issue one"
-            : pattern.encoding + " at image offset " + String(span.file_offset + at) + " in " +
-              describeSpan(span) + "; no zerolang image may contain it";
+          const where = straddles
+            ? "straddling " + describeSpan(firstOwner) + " and " + describeSpan(secondOwner)
+            : "in " + describeSpan(firstOwner);
           refusal = {
             ok: false,
             code: "elf-syscall",
-            message,
-            offset: span.file_offset + at,
-            bytesHex: pattern.bytesHex,
+            message:
+              "raw syscall at image offset " + String(fileOffset) + " " + where +
+              "; only the pinned envelope and an audited catalog syscall primitive may issue one",
+            offset: fileOffset,
+            bytesHex: SYSCALL_BYTES_HEX,
+            violatedInvariant: "syscall policy",
+            sites,
+          };
+        }
+      } else {
+        sites.push({
+          span_id: firstOwner.span_id,
+          span_kind: firstOwner.kind,
+          file_offset: fileOffset,
+          bytes_hex: SYSENTER_BYTES_HEX,
+          encoding: "sysenter",
+          allowed: false,
+          side_effect_class: straddles ? null : firstOwner.side_effect_class,
+        });
+        if (refusal === null) {
+          const where = straddles
+            ? "straddling " + describeSpan(firstOwner) + " and " + describeSpan(secondOwner)
+            : "in " + describeSpan(firstOwner);
+          refusal = {
+            ok: false,
+            code: "elf-syscall",
+            message:
+              "sysenter at image offset " + String(fileOffset) + " " + where +
+              "; no zerolang image may contain it",
+            offset: fileOffset,
+            bytesHex: SYSENTER_BYTES_HEX,
             violatedInvariant: "syscall policy",
             sites,
           };

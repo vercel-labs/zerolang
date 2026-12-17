@@ -389,7 +389,7 @@ export function verifyStructure(
       return bound.violation;
     }
     entry = bound.state;
-    const discipline = checkContractRegisters(contract, insns, profile);
+    const discipline = checkContractRegisters(contract, insns, profile, callTargets);
     if (discipline !== null) {
       return discipline;
     }

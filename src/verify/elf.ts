@@ -30,6 +30,7 @@ import {
 } from "../arch/descriptor.ts";
 import { decodeForArch } from "../arch/dispatch.ts";
 import { toHex } from "./bytes.ts";
+import { auditedSyscallPrimitives, type AuditedSyscallEntry } from "../catalog/place.ts";
 import {
   syscallPolicy,
   type ImageSpanKind,
@@ -765,6 +766,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     });
   }
 
+  const auditedPrimitives = auditedSyscallPrimitives();
   for (const range of catalog) {
     if (range.capacity <= 0 || range.used_length <= 0 || range.used_length > range.capacity) {
       return refuse(
@@ -790,6 +792,13 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
     }
     seenIds.push(range.range_id);
+    const rangeDigest = digest(image.slice(range.file_offset, range.file_offset + range.used_length));
+    const verifiedPrimitive = auditedPrimitives.get(rangeDigest);
+    const audited =
+      isAuditedSyscallBundle(range.verification_mode, range.side_effect_class) &&
+      verifiedPrimitive !== undefined &&
+      verifiedPrimitive.code_bytes === range.used_length &&
+      verifiedPrimitive.side_effect_class === range.side_effect_class;
     spans.push({
       id: range.range_id,
       kind: "catalog",
@@ -797,8 +806,11 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       vaddr: seg.vaddr + (range.file_offset - seg.fileOffset),
       capacity: range.capacity,
       used: range.used_length,
-      audited: isAuditedSyscallBundle(range.verification_mode, range.side_effect_class),
-      sideEffectClass: range.side_effect_class,
+      // A syscall exception is tied to a verified bundle, not to the label: the range's
+      // bytes have to be the audited primitive's bytes, at the same length, under the same
+      // side-effect class, or the span is not audited and the policy refuses a syscall.
+      audited,
+      sideEffectClass: audited ? (verifiedPrimitive as AuditedSyscallEntry).side_effect_class : range.side_effect_class,
       seg,
     });
   }
@@ -983,6 +995,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       span_id: span.id,
       kind: span.kind,
       file_offset: span.offset,
+      vaddr: span.vaddr,
       bytes,
       audited: span.audited,
       side_effect_class: span.sideEffectClass,
