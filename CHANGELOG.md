@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.12.0
+
+<!-- release:start -->
+
+### Features
+
+- The decoder reads `lock`, VEX, EVEX, and additional SSE2 instructions, and the third-decoder cross-check covers those encodings ([#536](https://github.com/vercel-labs/zerolang/pull/536))
+- The verifier builds a basic-block control-flow graph with dominators ([#533](https://github.com/vercel-labs/zerolang/pull/533))
+- The verifier checks leaves against their contracts with multi-region pointers ([#535](https://github.com/vercel-labs/zerolang/pull/535))
+- The verifier checks explicit stack frames, tracking stack-pointer writes, spills, and calls ([#542](https://github.com/vercel-labs/zerolang/pull/542))
+- `verify-leaf` and `create` check branch and call annotations against their decoded targets, supporting labeled targets and refusing mismatches, unknown labels, and duplicate labels ([#493](https://github.com/vercel-labs/zerolang/pull/493))
+- `zero verify-elf` verifies static ELF64 binaries and their system calls ([#537](https://github.com/vercel-labs/zerolang/pull/537))
+- `zero write` replaces range bytes from a hex file, and projects support multiple ranges and an ELF64 template ([#532](https://github.com/vercel-labs/zerolang/pull/532))
+- `zero catalog place` pins a verified catalog bundle into a project range ([#541](https://github.com/vercel-labs/zerolang/pull/541))
+- `zero offset propose` computes displacement bytes for branch, call, and RIP-relative operands when a replacement changes length ([#534](https://github.com/vercel-labs/zerolang/pull/534))
+- `zero fuzz` runs a static ELF64 program on generated `stdin` inputs in the isolated guest and maps crashes to hex source lines ([#526](https://github.com/vercel-labs/zerolang/pull/526))
+- `zero fmt` formats hex files without changing their bytes, and `zero lint` checks rulers, branch comments, comment-to-instruction agreement, high-byte register traps, and advisory encoding and loop alignment findings ([#538](https://github.com/vercel-labs/zerolang/pull/538))
+- `zero lsp` serves diagnostics, hover information, and label navigation over the Language Server Protocol ([#531](https://github.com/vercel-labs/zerolang/pull/531))
+- The catalog adds a SIMD profile, floating-point contracts, and multi-region bundle verification ([#522](https://github.com/vercel-labs/zerolang/pull/522))
+- The catalog adds CRC-32, Adler-32, PPM header, and stored PNG bundles ([#521](https://github.com/vercel-labs/zerolang/pull/521))
+- The catalog adds worker spawn and futex wait and wake bundles ([#539](https://github.com/vercel-labs/zerolang/pull/539))
+- The catalog adds random number and sampling routines (`pcg32`, `sobol_2d`, `sample_disk`, `sample_hemi_cos`) ([#524](https://github.com/vercel-labs/zerolang/pull/524))
+- The catalog adds ray and signed-distance geometry routines (`ray_aabb`, `ray_tri`, `sdf_round_box`) ([#546](https://github.com/vercel-labs/zerolang/pull/546))
+- The catalog adds physically based shading routines (`brdf_ggx_eval`, `brdf_ggx_sample`, `brdf_lambert`, `bump_perturb`, `fresnel_schlick`, `mis_power`, `noise_grad_3d`, `sky_nishita`) ([#548](https://github.com/vercel-labs/zerolang/pull/548))
+- `examples/` adds 23 standalone Linux command-line tools authored as hex bytes with tests ([#530](https://github.com/vercel-labs/zerolang/pull/530))
+
+### Fixes
+
+- `trace-leaf --predict` validates each prediction step from `offset` and trace register fields, accepts bare-array and `{steps}` inputs on both runtimes, and refuses malformed steps with `predict-invalid` and exit code 2 ([#491](https://github.com/vercel-labs/zerolang/pull/491))
+- The `mkdir` example applies setuid, setgid, and sticky bits passed with `-m` ([#543](https://github.com/vercel-labs/zerolang/pull/543))
+
+### Documentation and site
+
+- The CLI reference is split into dedicated pages and a failure codes reference page is added ([#512](https://github.com/vercel-labs/zerolang/pull/512))
+- Heading numbers are removed across the documentation pages ([#525](https://github.com/vercel-labs/zerolang/pull/525))
+- The home page restores the listing arrows and plays the hero `0009` highlight once before holding it ([#527](https://github.com/vercel-labs/zerolang/pull/527), [#528](https://github.com/vercel-labs/zerolang/pull/528))
+
+### Contributors
+
+- @ctate
+- @saieshshirodkar
+
+<!-- release:end -->
+
 ## 0.11.0
 
 <!-- release:start -->
