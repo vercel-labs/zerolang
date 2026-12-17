@@ -14,6 +14,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync
 import { join } from "node:path";
 
 import { allCasesPassed, digestBytes, receiptAuthentic, type Receipt, type SealedReceipt } from "../receipt/receipt.ts";
+import type { ProjectFile } from "../project/project.ts";
 
 export type StoreFailure = { ok: false; code: string; message: string };
 
@@ -74,6 +75,34 @@ function writePointer(dir: string, digest: string): void {
   const payload: CurrentPointer = { schema: CURRENT_SCHEMA, digest };
   writeFileSync(temporary, JSON.stringify(payload, null, 2) + "\n");
   renameSync(temporary, target);
+}
+
+/**
+ * Replaces the project's range table by renaming a fresh file over `project.json`.
+ *
+ * A write that changes a range's used length has to leave the table and the revision it
+ * published in agreement, so the table is swapped in one rename: a reader sees the whole
+ * prior table or the whole new one. The rename replaces the entry itself, so a symbolic
+ * link planted at the name is replaced rather than followed.
+ */
+export function writeProjectFile(dir: string, file: ProjectFile): StoreFailure | null {
+  const temporary = join(dir, ".project-" + randomBytes(8).toString("hex") + ".tmp");
+  try {
+    writeFileSync(temporary, JSON.stringify(file, null, 2) + "\n", { flag: "wx" });
+  } catch (error) {
+    return { ok: false, code: "store-unavailable", message: (error as Error).message };
+  }
+  try {
+    renameSync(temporary, join(dir, "project.json"));
+  } catch (error) {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Nothing was renamed, so the prior table is still in place.
+    }
+    return { ok: false, code: "store-unavailable", message: (error as Error).message };
+  }
+  return null;
 }
 
 export function listRevisions(dir: string): string[] {

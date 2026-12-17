@@ -10,7 +10,15 @@
  *   `0000: 31 c0          ; …`  instruction-framed hex with a byte-offset ruler
  *   `31c0`                      pairs run together
  */
-export type ParseErrorCode = "empty-input" | "bad-hex" | "odd-digit" | "bad-offset";
+export type ParseErrorCode =
+  | "empty-input"
+  | "bad-hex"
+  | "odd-digit"
+  | "bad-offset"
+  /* A source whose rulers cannot name the offsets of one image. `parseHexInput` never
+   * reaches these two; `parseHexWithGaps` does, because it places bytes at their rulers. */
+  | "ruler-backwards"
+  | "ruler-gap";
 
 export type ParseError = {
   code: ParseErrorCode;

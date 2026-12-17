@@ -10,12 +10,13 @@
  */
 import { createHash } from "node:crypto";
 
+import type { RoutineContract } from "../catalog/schema.ts";
 import { toHex } from "./bytes.ts";
 import { verifyStructure, type LeafFacts, type Violation } from "./bounds.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
 import { crossCheck, type Disagreement } from "./cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "./decode-x64.ts";
-import { LEAF_PROFILE, type LeafProfile } from "./isa-profile.ts";
+import { LEAF_PROFILE, leafProfileVerdict, type LeafProfile } from "./isa-profile.ts";
 
 export type InstructionSummary = {
   offset: number;
@@ -72,6 +73,7 @@ export function verifyLeaf(
   bytes: readonly number[],
   profile: LeafProfile = LEAF_PROFILE,
   callCtx: CallContext | null = null,
+  contract: RoutineContract | null = null,
 ): VerifyResult {
   const base: VerifyResult = {
     ok: false,
@@ -104,10 +106,26 @@ export function verifyLeaf(
     };
   }
 
+  // Decoding is separate from the allowlist. The decoder reads every form it knows;
+  // the frozen v1 profile decides which of them a leaf may contain.
+  for (const insn of decoded.insns) {
+    const verdict = leafProfileVerdict(insn);
+    if (verdict.ok === false) {
+      return {
+        ...base,
+        code: verdict.code,
+        message: verdict.message,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        violatedInvariant: "decoding",
+      };
+    }
+  }
+
   const instructions = summarize(decoded.insns);
   base.instructions = instructions;
 
-  const structure = verifyStructure(decoded.insns, bytes.length, profile, callCtx);
+  const structure = verifyStructure(decoded.insns, bytes.length, profile, callCtx, contract);
   if (structure.ok === false) {
     const bad = structure as Violation;
     return {
@@ -142,4 +160,5 @@ export function verifyLeaf(
 }
 
 export { LEAF_PROFILE };
+export { contractEntryState, spanInterval, limitValue, MAX_LENGTH_VARS } from "./contract-check.ts";
 export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement, CallContext, CallTarget };

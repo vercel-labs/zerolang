@@ -1,0 +1,37 @@
+0000: 49 ba 95 e9 d1 5b 93 a7 a4 c6    ; movabs r10,0xc6a4a7935bd1e995
+000a: 48 89 f1                         ; mov rcx,rsi
+000d: 49 0f af ca                      ; imul rcx,r10
+0011: 48 31 d1                         ; xor rcx,rdx
+0014: 48 85 f6                         ; test rsi,rsi
+0017: 74 4b                            ; je 0x64
+0019: b8 07 00 00 00                   ; mov eax,0x7
+001e: 48 39 f0                         ; cmp rax,rsi
+0021: 72 04                            ; jb 0x27
+0023: 31 c0                            ; xor eax,eax
+0025: eb 2b                            ; jmp 0x52
+0027: 48 33 4c 07 f9                   ; xor rcx,QWORD PTR [rdi+rax*1-0x7]
+002c: 49 0f af ca                      ; imul rcx,r10
+0030: 48 89 ca                         ; mov rdx,rcx
+0033: 48 c1 ea 2f                      ; shr rdx,0x2f
+0037: 48 31 d1                         ; xor rcx,rdx
+003a: 49 0f af ca                      ; imul rcx,r10
+003e: 05 08 00 00 00                   ; add eax,0x8
+0043: 48 39 f0                         ; cmp rax,rsi
+0046: 72 df                            ; jb 0x27
+0048: 2d 07 00 00 00                   ; sub eax,0x7
+004d: 48 39 f0                         ; cmp rax,rsi
+0050: 73 12                            ; jae 0x64
+0052: 0f b6 14 07                      ; movzx edx,BYTE PTR [rdi+rax*1]
+0056: 48 31 d1                         ; xor rcx,rdx
+0059: 49 0f af ca                      ; imul rcx,r10
+005d: ff c0                            ; inc eax
+005f: 48 39 f0                         ; cmp rax,rsi
+0062: 72 ee                            ; jb 0x52
+0064: 48 89 c8                         ; mov rax,rcx
+0067: 48 c1 e8 2f                      ; shr rax,0x2f
+006b: 48 31 c1                         ; xor rcx,rax
+006e: 49 0f af ca                      ; imul rcx,r10
+0072: 48 89 c8                         ; mov rax,rcx
+0075: 48 c1 e8 2f                      ; shr rax,0x2f
+0079: 48 31 c8                         ; xor rax,rcx
+007c: c3                               ; ret

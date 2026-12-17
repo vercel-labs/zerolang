@@ -18,7 +18,7 @@ export const generateStaticParams = () =>
 
 const ogTitle = "zerolang";
 const ogDescription =
-  "A development system for agents writing x86-64 machine code as hex bytes";
+  "The toolchain for agent-written machine code";
 const ogImage = versionedOgImage("/og", ogTitle);
 
 export const metadata: Metadata = {

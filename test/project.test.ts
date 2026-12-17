@@ -153,6 +153,58 @@ test("edit refuses a length change and a change past the capacity", () => {
   assert.equal(json(past).code, "capacity-overflow");
 });
 
+test("create refuses a range offset past the image bound", () => {
+  const dir = fresh();
+  const absurd = runZerolang(["create", dir, "--range", "leaf:2000000000:128", "--leaf", "31 c0 c3"]);
+  assert.equal(absurd.status, 1, "an offset of two billion bytes must be refused, not allocated");
+  assert.equal(json(absurd).code, "capacity-overflow");
+  assert.equal(existsSync(join(dir, "project.json")), false, "nothing is written");
+
+  const huge = runZerolang(["create", fresh(), "--range", "leaf:1e100:128", "--leaf", "31 c0 c3"]);
+  assert.equal(huge.status, 1);
+  assert.equal(json(huge).code, "capacity-overflow");
+
+  const past = runZerolang(["create", fresh(), "--range", "leaf:1048449:128", "--leaf", "31 c0 c3"]);
+  assert.equal(past.status, 1, "one byte past the bound is refused");
+  assert.equal(json(past).code, "capacity-overflow");
+
+  const atBound = fresh();
+  const created = runZerolang(["create", atBound, "--range", "leaf:1048448:128", "--leaf", "31 c0 c3"]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  assert.equal(existsSync(join(atBound, "project.json")), true, "a range ending exactly at the bound creates");
+});
+
+test("a project spec with an absurd range offset is refused on load", () => {
+  const dir = createProject();
+  const path = join(dir, "project.json");
+  const spec = JSON.parse(readFileSync(path, "utf8")) as { ranges: { file_offset: number }[] };
+  (spec.ranges[0] as { file_offset: number }).file_offset = 2000000000;
+  writeFileSync(path, JSON.stringify(spec, null, 2) + "\n");
+  const tested = runZerolang(["test", "--project", dir]);
+  assert.equal(tested.status, 1);
+  assert.equal(json(tested).code, "project-invalid");
+});
+
+test("a project spec with an unusable capacity or ranges shape is refused on load", () => {
+  const zero = createProject();
+  const zeroPath = join(zero, "project.json");
+  const zeroSpec = JSON.parse(readFileSync(zeroPath, "utf8")) as { ranges: { capacity: number }[] };
+  (zeroSpec.ranges[0] as { capacity: number }).capacity = 0;
+  writeFileSync(zeroPath, JSON.stringify(zeroSpec, null, 2) + "\n");
+  const zeroRun = runZerolang(["test", "--project", zero]);
+  assert.equal(zeroRun.status, 1, "a zero capacity must not reach the verifier");
+  assert.equal(json(zeroRun).code, "project-invalid");
+
+  const shape = createProject();
+  const shapePath = join(shape, "project.json");
+  const shapeSpec = JSON.parse(readFileSync(shapePath, "utf8")) as { ranges: unknown };
+  shapeSpec.ranges = {};
+  writeFileSync(shapePath, JSON.stringify(shapeSpec, null, 2) + "\n");
+  const shapeRun = runZerolang(["observe", "--project", shape]);
+  assert.equal(shapeRun.status, 1);
+  assert.equal(json(shapeRun).code, "project-invalid");
+});
+
 test("test verifies every range and reports when a project has no cases", () => {
   const dir = createProject();
   const tested = runZerolang(["test", "--project", dir]);
@@ -425,6 +477,44 @@ test("rollback restores the working image with the pointer", () => {
   assert.equal(again.status, 0, "an edit after a rollback builds on the restored image");
 });
 
+test("a write and a rollback keep the placements the project file carries", () => {
+  const dir = createProject();
+  const first = String(json(runZerolang(["revisions", "--project", dir])).current);
+  // `verify-elf` reads the catalog placements from the project file. A write and a
+  // rollback both replace the range table, and neither may drop a field it does not set.
+  const placements = [
+    {
+      range_id: "catalog/sys/exit@0.0.0",
+      file_offset: 4480,
+      capacity: 16,
+      used_length: 9,
+      verification_mode: "audited_syscall_primitive",
+      side_effect_class: "syscall:exit",
+    },
+  ];
+  const table = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as Record<string, unknown>;
+  table.catalog_ranges = placements;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(table, null, 2) + "\n");
+
+  const wrote = runZerolang(["write", "--project", dir, "--range", "leaf_sum", "--leaf-hex", "31c0c3"]);
+  assert.equal(wrote.status, 0, wrote.stdout + wrote.stderr);
+  const afterWrite = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    catalog_ranges?: unknown;
+    ranges: { used_length: number }[];
+  };
+  assert.deepEqual(afterWrite.catalog_ranges, placements, "the write keeps the catalog placements");
+  assert.equal(afterWrite.ranges[0]?.used_length, 3, "the write still sets the table it owns");
+
+  const rolled = runZerolang(["rollback", "--project", dir, "--to", first]);
+  assert.equal(rolled.status, 0, rolled.stdout + rolled.stderr);
+  const afterRollback = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    catalog_ranges?: unknown;
+    ranges: { used_length: number }[];
+  };
+  assert.deepEqual(afterRollback.catalog_ranges, placements, "the rollback keeps the catalog placements");
+  assert.equal(afterRollback.ranges[0]?.used_length, LEAF.replace(/ /g, "").length / 2, "the rollback still restores the table it owns");
+});
+
 test("rollback refuses a working image that is a symlink to a file outside the project", () => {
   const dir = createProject();
   const first = String(json(runZerolang(["revisions", "--project", dir])).current);
@@ -563,10 +653,168 @@ test("edit refuses to write the working image through a symlink", () => {
   assert.equal(json(runZerolang(["revisions", "--project", dir])).current, before, "no revision is published");
 });
 
+test("an unused range holds only trap padding, so an edit cannot publish bytes into it", () => {
+  const dir = fresh();
+  // The second range starts unused: create writes the leaf into the first range only and
+  // leaves used_length 0 on the second. Every byte of the second range is trap padding.
+  const created = runZerolang(["create", dir, "--range", "a:0:64", "--range", "b:64:64", "--leaf", LEAF]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  // syscall; ret is not a leaf the verifier accepts, and the range holds no used bytes.
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "b", "--offset", "0", "--expected", "cc cc cc", "--new", "0f 05 c3",
+  ]);
+  assert.equal(edited.status, 1, edited.stdout + edited.stderr);
+  assert.equal(json(edited).code, "capacity-overflow");
+  const revisions = json(runZerolang(["revisions", "--project", dir]));
+  assert.equal((revisions.revisions as string[]).length, 1, "a refused edit publishes nothing");
+  const app = readFileSync(join(dir, "app"));
+  assert.equal(app[64], 0xcc, "the unused range keeps its trap padding");
+});
+
+test("an app changed by hand inside an unused range is refused by test", () => {
+  const dir = fresh();
+  const created = runZerolang(["create", dir, "--range", "a:0:64", "--range", "b:64:64", "--leaf", LEAF]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const appPath = join(dir, "app");
+  const app = readFileSync(appPath);
+  app[64] = 0x0f;
+  app[65] = 0x05;
+  app[66] = 0xc3;
+  writeFileSync(appPath, app);
+
+  const tested = runZerolang(["test", "--project", dir]);
+  assert.equal(tested.status, 1, tested.stdout);
+  const report = json(tested);
+  assert.equal(report.code, "outside-span-changed");
+  assert.equal(report.offset, 0, "the first non-trap byte in range b");
+});
+
+test("receipt refuses a stored revision that carries bytes in an unused range", () => {
+  const dir = fresh();
+  const created = runZerolang(["create", dir, "--range", "a:0:64", "--range", "b:64:64", "--leaf", LEAF]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const first = String(json(created).revision);
+
+  // A revision of the kind the trap-padding gap allowed to publish: range b uses no
+  // bytes, the image holds a syscall there, and the evaluator signed the receipt.
+  const stored = JSON.parse(
+    readFileSync(join(dir, "revisions", first.slice("sha256:".length), "receipt.json"), "utf8"),
+  ) as SealedReceipt;
+  const app = readFileSync(join(dir, "app"));
+  app[64] = 0x0f;
+  app[65] = 0x05;
+  app[66] = 0xc3;
+  const digest = "sha256:" + createHash("sha256").update(app).digest("hex");
+  const key = readFileSync(KEY_FILE, "utf8").trim();
+  const sealed = sealReceipt({ ...stored.receipt, app_digest: digest }, key);
+  const snapshot = join(dir, "revisions", digest.slice("sha256:".length));
+  mkdirSync(snapshot, { recursive: true });
+  writeFileSync(join(snapshot, "app"), app);
+  writeFileSync(join(snapshot, "receipt.json"), JSON.stringify(sealed, null, 2) + "\n");
+  writeFileSync(join(dir, "current.json"), JSON.stringify({ schema: "zerolang-current-v1", digest }, null, 2) + "\n");
+
+  const checked = runZerolang(["receipt", "--project", dir]);
+  assert.equal(checked.status, 1, checked.stdout);
+  const report = json(checked);
+  assert.equal(report.code, "outside-span-changed");
+  assert.equal(report.offset, 0);
+});
+
+test("a multi-range project whose unused ranges are all trap padding verifies", () => {
+  const dir = fresh();
+  const created = runZerolang(["create", dir, "--range", "a:0:64", "--range", "b:64:64", "--leaf", LEAF]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const tested = runZerolang(["test", "--project", dir]);
+  assert.equal(tested.status, 0, tested.stdout + tested.stderr);
+  assert.equal(json(tested).code, "verified");
+  assert.equal(json(tested).ranges, 2);
+});
+
+test("test refuses a project whose ranges differ from the authenticated revision", () => {
+  const dir = fresh();
+  const created = runZerolang(["create", dir, "--range", "a:0:64", "--range", "b:64:64", "--leaf", LEAF]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  // Bytes written by hand into the unused range: the padding check refuses them.
+  const appPath = join(dir, "app");
+  const app = readFileSync(appPath);
+  app[64] = 0x90;
+  app[65] = 0x90;
+  app[66] = 0xc3;
+  writeFileSync(appPath, app);
+  const first = runZerolang(["test", "--project", dir]);
+  assert.equal(first.status, 1, first.stdout);
+  assert.equal(json(first).code, "outside-span-changed");
+
+  // Raising used_length in project.json would make those bytes look like a leaf that
+  // starts at range b. The receipt still records 0 used bytes for range b, so the
+  // project no longer describes the revision the evaluator verified.
+  const specPath = join(dir, "project.json");
+  const spec = JSON.parse(readFileSync(specPath, "utf8")) as { ranges: { range_id: string; used_length: number }[] };
+  for (const range of spec.ranges) {
+    if (range.range_id === "b") {
+      range.used_length = 3;
+    }
+  }
+  writeFileSync(specPath, JSON.stringify(spec, null, 2) + "\n");
+
+  const second = runZerolang(["test", "--project", dir]);
+  assert.equal(second.status, 1, second.stdout + second.stderr);
+  const report = json(second);
+  assert.equal(report.code, "receipt-untrusted");
+  assert.match(String(report.message), /range b has used length 3, the authenticated revision has 0/);
+});
+
+test("edit refuses a hand-edited range list instead of publishing under a new receipt", () => {
+  const dir = fresh();
+  const created = runZerolang(["create", dir, "--range", "a:0:64", "--range", "b:64:64", "--leaf", LEAF]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const before = json(runZerolang(["revisions", "--project", dir]));
+
+  // The working image still matches the revision; only project.json claims range b uses
+  // three bytes. Accepting the edit would publish those three bytes under a fresh receipt.
+  const specPath = join(dir, "project.json");
+  const spec = JSON.parse(readFileSync(specPath, "utf8")) as { ranges: { range_id: string; used_length: number }[] };
+  for (const range of spec.ranges) {
+    if (range.range_id === "b") {
+      range.used_length = 3;
+    }
+  }
+  writeFileSync(specPath, JSON.stringify(spec, null, 2) + "\n");
+
+  const edited = runZerolang([
+    "edit", "--project", dir, "--range", "b", "--offset", "0", "--expected", "cc cc cc", "--new", "90 90 c3",
+  ]);
+  assert.equal(edited.status, 1, edited.stdout + edited.stderr);
+  assert.equal(json(edited).code, "receipt-untrusted");
+  const after = json(runZerolang(["revisions", "--project", dir]));
+  assert.deepEqual(after.revisions, before.revisions, "a refused edit publishes nothing");
+  assert.equal(after.current, before.current);
+});
+
+test("test refuses a project with fewer ranges than the authenticated revision", () => {
+  const dir = fresh();
+  const created = runZerolang(["create", dir, "--range", "a:0:64", "--range", "b:64:64", "--leaf", LEAF]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const specPath = join(dir, "project.json");
+  const spec = JSON.parse(readFileSync(specPath, "utf8")) as { ranges: { range_id: string }[] };
+  spec.ranges = spec.ranges.filter((range) => range.range_id !== "b");
+  writeFileSync(specPath, JSON.stringify(spec, null, 2) + "\n");
+
+  const tested = runZerolang(["test", "--project", dir]);
+  assert.equal(tested.status, 1, tested.stdout);
+  const report = json(tested);
+  assert.equal(report.code, "receipt-untrusted");
+  assert.match(String(report.message), /the project has 1 ranges, the authenticated revision has 2/);
+});
+
 test("--version and --help report the command surface", () => {
   const version = json(runZerolang(["--version", "--json"]));
   assert.equal(version.name, "zero");
-  assert.equal(version.version, "0.10.0");
+  assert.equal(version.version, "0.11.0");
 
   const help = json(runZerolang(["--help", "--json"]));
   const commands = help.commands as string[];

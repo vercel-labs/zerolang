@@ -1,0 +1,84 @@
+---
+title: Direct calls & call contracts
+description: How verify-leaf checks direct call rel32 targets, call-graph acyclicity, RoutineContract preconditions, and O(1) postconditions
+summary: Composing verified ranges through direct relative calls (0xe8) checked against pinned RoutineContract summaries.
+related:
+  - /docs/verifier
+  - /docs/verifier/proof-core
+  - /docs/catalog
+  - /docs/cli
+---
+
+A leaf may call a pinned catalog routine or verified helper range through a direct 32-bit relative
+call (`0xe8 rel32`). Indirect calls (`ff /2`) and 16-bit prefixed calls (`66 e8`) are refused at
+decode time. When `--calls` is omitted, any `call rel32` is refused because its target cannot be
+resolved.
+
+## Call-target table (`--calls`)
+
+`parseCallContext` (`src/verify/calls.ts`) validates the JSON table passed to
+`zero verify-leaf --calls <path>` using closed JSON parsing (`src/catalog/json.ts`):
+
+```json title="calls.json"
+{
+  "caller_range_id": "leaf_caller",
+  "caller_va": 4096,
+  "targets": [
+    {
+      "range_id": "core/find_byte@0.0.0",
+      "entry_va": 8192,
+      "allowed_offsets": [0],
+      "callees": [],
+      "contract": { "...": "full zerolang-contract-v1 object" }
+    }
+  ]
+}
+```
+
+- `caller_va` (or `--caller-va <int|0xhex>`) anchors the caller at a virtual address. The decoder
+  states the branch target as a leaf-relative address (`insn.offset + 5 + rel32`), and the verifier
+  adds `caller_va` to it to get `targetVa`. `caller_va` defaults to `0`, and `caller_range_id`
+  defaults to `leaf_caller`.
+- Every target `contract` is checked with `validateContract`. A malformed table exits `1` with
+  `contract-violation` rather than falling back to an empty table.
+- `allowed_offsets` is optional and defaults to `contract.allowed_entry_offsets`. When present it must
+  be a non-empty subset of that list, with each offset inside `contract.code_bytes`. A call that
+  enters a pinned range at an offset the target does not allow fails with `entry-into-interior`.
+
+## Call-graph acyclicity and capability gating
+
+Before verifying any call instruction, `verifyStructure` checks two whole-graph invariants:
+
+1. **Acyclic call graph (`call-cycle`):** a topological sort (Kahn's algorithm) over
+   `caller_range_id` and every target's `callees` list refuses both direct recursion and mutual
+   recursion. A call that resolves back to the caller's own range is refused at the call site.
+2. **Side-effect capability (`capability-denied`):** every target's `memory.side_effect_class` must
+   appear in the caller profile's `allowedSideEffects` (`["pure"]` in `zerolang-leaf-v1`). Calling a
+   `mem_write`, `stateful_arena`, or `syscall:*` bundle from `zerolang-leaf-v1` is refused.
+
+## O(1) call-site precondition and postcondition transfer
+
+At each `call rel32` instruction, `calls.ts` applies the callee's `RoutineContract` to the caller's
+entering `FlowState`, without re-analyzing the callee's machine-code body:
+
+| Check | What is verified | Refusal code |
+| --- | --- | --- |
+| Target resolution | `targetVa` falls inside a pinned range and at an allowed entry offset | `edge-out-of-range` or `entry-into-interior` |
+| Stack budget | Saved registers, the 8-byte return address, and `abi.stack_bytes` stay within `maxStackBytes` | `stack-imbalance` |
+| Stack alignment | When `abi.stack_align` is `16`, the saved bytes plus the return address leave `rsp` on a 16-byte boundary at the call | `stack-imbalance` |
+| Integer parameters | Entering `int` interval lies within `[param.min, max]`. `profile.max_u64` places no upper limit on a tracked value | `contract-precondition-failed` |
+| Pointer parameters | Entering `ptr` region is in `param.regions`, the access mode fits (the input buffer is read-only), any alignment above `INPUT_BASE_ALIGN` (`1`) is proved, and the span stays inside the buffer and the input length | `contract-precondition-failed` |
+| Disjoint pointer pairs | Every pair in `memory.disjoint_pairs` is proved non-overlapping by its spans | `aliasing-unproven` |
+
+After all preconditions pass, the verifier applies the callee's postconditions:
+
+- A register in `abi.preserves` keeps its entering abstract facts, because only clobbers are reset.
+- A register in `abi.clobbers` becomes `top` (unknown). A flag fact is dropped when the contract
+  clobbers `flags` or when the fact mentions a register the call writes.
+- A return register in `abi.returns` receives its declared integer interval, a bound narrowed by
+  `max_param`, a pointer region with its span, or the register named by `ptr_alias`. A return whose
+  maximum exceeds `MAX_TRACKED` (`0xffffffff`), such as `profile.max_u64`, stays unknown unless
+  `max_param` bounds it.
+- The loop certifier counts a call as writing the registers the contract clobbers and returns. A
+  loop that contains a call stays provable only when the callee does not write the induction
+  register.

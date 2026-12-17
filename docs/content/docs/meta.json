@@ -1,14 +1,20 @@
 {
   "title": "zerolang",
-  "description": "A development system for programs that are x86-64 machine code, written directly as hex bytes",
+  "description": "The toolchain for agent-written machine code",
   "root": true,
   "pages": [
     "index",
     "install",
     "getting-started",
-    "cli",
+    "---Specification---",
     "program-format",
+    "verifier",
+    "runtime",
     "catalog",
-    "examples"
+    "---Reference & Examples---",
+    "cli",
+    "reference",
+    "examples",
+    "benchmarks"
   ]
 }

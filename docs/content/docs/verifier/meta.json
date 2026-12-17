@@ -1,0 +1,10 @@
+{
+  "title": "Static verifier",
+  "pages": [
+    "index",
+    "isa-and-decoders",
+    "proof-core",
+    "calls-and-contracts",
+    "third-decoder"
+  ]
+}

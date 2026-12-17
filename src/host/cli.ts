@@ -17,16 +17,39 @@
  */
 import { readFileSync } from "node:fs";
 
-import { DEFAULT_LIMITS, runGuest, type GuestLimits } from "./guest-exec.ts";
+import {
+  clampLimits,
+  DEFAULT_LIMITS,
+  DEFAULT_SYSCALLS,
+  ELF_CEILING_MAX_INPUT,
+  ELF_DEFAULT_MAX_CODE,
+  ELF_DEFAULT_MAX_INPUT,
+  ELF_DEFAULT_STACK,
+  MAX_DEBUG_SLOTS,
+  runElf,
+  runGuest,
+  type GuestLimits,
+  type Watchpoint,
+} from "./guest-exec.ts";
+import { runFuzz, type FuzzOptions } from "../fuzz/runner.ts";
+import { lineAtOffset, parseHexWithGaps, type ByteSourceMap } from "../verify/source-map.ts";
+import { toHex } from "../verify/bytes.ts";
+import { imageOffsetOf, triageRun, type FaultClass, type GuestRegion } from "./fault-class.ts";
 import type {
+  Failure,
   GuestAddresses,
   GuestFault,
+  GuestFixture,
+  GuestHwHit,
+  GuestHwSlot,
   GuestIsolation,
   GuestLimitsEcho,
   GuestRun,
   TraceStep,
 } from "./protocol.ts";
+import { sourceForOffset, type SourceContext } from "./source-json.ts";
 import { diffTrace, parsePrediction, type PredictedStep, type TraceDiff } from "./trace-diff.ts";
+import { parseHexWithMap } from "../verify/source-map.ts";
 
 const EXIT_OK: number = 0;
 const EXIT_FAIL: number = 1;
@@ -36,11 +59,76 @@ const USAGE: readonly string[] = [
   "  run-leaf   --code FILE | --code-hex HEX  [--stdin FILE | --stdin-hex HEX]",
   "              [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--timings] [--json]",
   "  trace-leaf like run-leaf, plus [--max-steps N] and [--predict FILE]",
+  "  Both take [--break-offset OFF] and [--watch-addr ADDR:LEN:RW] up to four slots.",
   "  Both verify the bytes first and refuse a leaf the verifier rejects.",
   "  --unverified runs rejected bytes for lab work and says so in the report.",
   "  A run needs unprivileged namespaces; --allow-no-namespaces is the lab opt-out for",
   "  a host that cannot provide them, and the report records which way it went.",
 ];
+
+/** The slots a request names, which one command line flag adds to. */
+type DebugSlots = { breakOffsets: number[]; watchpoints: Watchpoint[] };
+
+/** A number a caller wrote: decimal, or hexadecimal with a `0x` prefix, or null. */
+function parseNumber(text: string): number | null {
+  const hex: boolean = text.startsWith("0x") || text.startsWith("0X");
+  const digits: string = hex ? text.slice(2) : text;
+  if (digits.length === 0) return null;
+  for (let i = 0; i < digits.length; i++) {
+    const code: number = digits.charCodeAt(i);
+    const digit: boolean = code >= 48 && code <= 57;
+    const letter: boolean = code >= 97 && code <= 102;
+    const capital: boolean = code >= 65 && code <= 70;
+    if (hex ? !digit && !letter && !capital : !digit) return null;
+  }
+  return hex ? parseInt(digits, 16) : parseInt(digits, 10);
+}
+
+/**
+ * `addr:len:rw`: the address, the number of bytes it covers, and the access that trips it.
+ * The processor has a write watchpoint and a read-or-write watchpoint, and no watchpoint
+ * that trips on a read alone, so `r` arms the read-or-write one.
+ */
+export function parseWatch(text: string): Watchpoint | null {
+  const parts: string[] = text.split(":");
+  if (parts.length !== 3) return null;
+  const addr: number | null = parseNumber(parts[0] as string);
+  const len: number | null = parseNumber(parts[1] as string);
+  if (addr === null || len === null) return null;
+  if (len !== 1 && len !== 2 && len !== 4 && len !== 8) return null;
+  const access: string = parts[2] as string;
+  if (access === "w" || access === "write") return { addr, len, access: "w" };
+  if (access === "rw") return { addr, len, access: "rw" };
+  if (access === "r" || access === "read") return { addr, len, access: "r" };
+  return null;
+}
+
+/**
+ * Add one debug slot from a flag, or return the refusal. The fifth slot is refused here
+ * rather than dropped, because a breakpoint that silently is not there would make the
+ * report describe a run that did not happen.
+ */
+function debugFlag(flag: string, value: string, slots: DebugSlots): Failure | null {
+  if (slots.breakOffsets.length + slots.watchpoints.length >= MAX_DEBUG_SLOTS) {
+    return {
+      error: "too-many-debug-slots",
+      detail: "a run has " + String(MAX_DEBUG_SLOTS) + " slots, and " + flag + " adds another",
+    };
+  }
+  if (flag === "--break-offset") {
+    const offset: number | null = parseNumber(value);
+    if (offset === null) return { error: "usage", detail: flag + " " + value + " is not a number" };
+    slots.breakOffsets.push(offset);
+    return null;
+  }
+  const watch: Watchpoint | null = parseWatch(value);
+  if (watch === null) return { error: "usage", detail: flag + " " + value + " is not addr:len:rw" };
+  if (watch.addr % watch.len !== 0) {
+    return { error: "watch-address-unaligned", detail: value + " is not aligned to " + String(watch.len) };
+  }
+  slots.watchpoints.push(watch);
+  return null;
+}
 
 export type Options = {
   code: Uint8Array | null;
@@ -50,8 +138,14 @@ export type Options = {
   predict: PredictedStep[] | null;
   timings: boolean;
   unverified: boolean;
+  /** A hex source whose lines name the leaf's bytes, for the source JSON, or null. */
+  sourcePath: string | null;
   /* True unless --allow-no-namespaces: the isolation boundary is not optional by default. */
   requireNamespaces: boolean;
+  /** Offsets in the leaf's bytes to stop at before the instruction runs. */
+  breakOffsets: number[];
+  /** Addresses to watch for an access. */
+  watchpoints: Watchpoint[];
 };
 
 export type OptionsReply = {
@@ -59,6 +153,31 @@ export type OptionsReply = {
   error: string;
   detail: string;
 };
+
+/** One hardware stop with the source line it landed on, when the caller named a source. */
+export type HitOutput = GuestHwHit & { source: SourceContext | null };
+
+/**
+ * Every stop a run's slots took, each with the source line the instruction landed on. A hit
+ * outside the bytes the caller named has no source line; a hit with no source named has none
+ * either.
+ */
+function hitsWithSource(hits: readonly GuestHwHit[], sourcePath: string | null): HitOutput[] {
+  const out: HitOutput[] = [];
+  for (const hit of hits) {
+    out.push({
+      slot: hit.slot,
+      kind: hit.kind,
+      hit: hit.hit,
+      rip: hit.rip,
+      addr: hit.addr,
+      offset: hit.offset,
+      dr6: hit.dr6,
+      source: sourcePath === null || hit.offset === null ? null : sourceAt(sourcePath, hit.offset),
+    });
+  }
+  return out;
+}
 
 type Output = {
   ok: boolean;
@@ -79,6 +198,21 @@ type Output = {
   steps: number;
   trace: TraceStep[];
   diff: TraceDiff | null;
+  mode: string;
+  entry: string;
+  argv: string[];
+  syscalls: { declared: string[] };
+  regions: GuestRegion[];
+  /** The class of the fault, and the region its address fell in; two nulls when it passed. */
+  faultClass: FaultClass | null;
+  faultRegion: GuestRegion | null;
+  /** The source line the fault or the refusal landed on, or null without --source. */
+  source: SourceContext | null;
+  /** The armed hardware slots, and every stop they took, with their source lines. */
+  hwBreakpoints: number;
+  hwSlots: GuestHwSlot[];
+  hwHits: HitOutput[];
+  hwHitsTruncated: boolean;
   verified: boolean;
   wallUs: number;
 };
@@ -128,7 +262,10 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     predict: null,
     timings: false,
     unverified: false,
+    sourcePath: null,
     requireNamespaces: true,
+    breakOffsets: [],
+    watchpoints: [],
   };
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
@@ -173,11 +310,17 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       options.limits.stdoutCap = Number(value);
     } else if (flag === "--max-steps") {
       options.maxSteps = Number(value);
+    } else if (flag === "--source") {
+      if (readText(value) === null) return { options: null, error: "source-unreadable", detail: value };
+      options.sourcePath = value;
     } else if (flag === "--predict") {
       const text: string | null = readText(value);
       const steps: PredictedStep[] | null = text === null ? null : parsePrediction(text);
       if (steps === null) return { options: null, error: "predict-invalid", detail: value };
       options.predict = steps;
+    } else if (flag === "--break-offset" || flag === "--watch-addr") {
+      const refused: Failure | null = debugFlag(flag, value, options);
+      if (refused !== null) return { options: null, error: refused.error, detail: refused.detail };
     } else {
       return { options: null, error: "usage", detail: flag };
     }
@@ -189,7 +332,15 @@ export function parseArgs(args: readonly string[]): OptionsReply {
   return { options, error: "", detail: "" };
 }
 
-function emit(run: GuestRun, diff: TraceDiff | null, timings: boolean, verified: boolean): void {
+function emit(
+  run: GuestRun,
+  diff: TraceDiff | null,
+  timings: boolean,
+  verified: boolean,
+  source: SourceContext | null,
+  hits: HitOutput[],
+): void {
+  const triage = triageRun(run);
   const out: Output = {
     ok: run.ok,
     outcome: run.outcome,
@@ -209,6 +360,18 @@ function emit(run: GuestRun, diff: TraceDiff | null, timings: boolean, verified:
     steps: run.steps,
     trace: run.trace,
     diff,
+    mode: run.mode,
+    entry: run.entry,
+    argv: run.argv,
+    syscalls: run.syscalls,
+    regions: run.regions,
+    faultClass: triage.faultClass,
+    faultRegion: triage.faultRegion,
+    source,
+    hwBreakpoints: run.hwBreakpoints,
+    hwSlots: run.hwSlots,
+    hwHits: hits,
+    hwHitsTruncated: run.hwHitsTruncated,
     verified,
     /* The one field that differs between two runs of the same bytes; opt-in only, so a
      * Node run and a shipped-binary run print identical bytes by default. */
@@ -230,6 +393,8 @@ function runLeaf(args: readonly string[], trace: boolean): number {
     maxSteps: options.maxSteps,
     unverified: options.unverified,
     requireNamespaces: options.requireNamespaces,
+    breakOffsets: options.breakOffsets,
+    watchpoints: options.watchpoints,
   });
   if (reply.error === "unverified") {
     const verdict = reply.verification;
@@ -247,7 +412,9 @@ function runLeaf(args: readonly string[], trace: boolean): number {
   const run: GuestRun = reply.run;
   let diff: TraceDiff | null = null;
   if (options.predict !== null) diff = diffTrace(options.predict, run.trace);
-  emit(run, diff, options.timings, reply.verified);
+  const source: SourceContext | null =
+    options.sourcePath === null ? null : sourceAt(options.sourcePath, run.fault === null ? null : run.fault.offset);
+  emit(run, diff, options.timings, reply.verified, source, hitsWithSource(run.hwHits, options.sourcePath));
   if (diff !== null && !diff.ok) return EXIT_FAIL;
   return run.ok ? EXIT_OK : EXIT_FAIL;
 }
@@ -256,7 +423,543 @@ function runLeaf(args: readonly string[], trace: boolean): number {
 export function hostCommand(command: string, args: readonly string[]): number | null {
   if (command === "run-leaf") return runLeaf(args, false);
   if (command === "trace-leaf") return runLeaf(args, true);
+  if (command === "run-elf") return runElfCommand(args);
+  if (command === "fuzz") return fuzzCommand(args);
   return null;
 }
 
-export const HOST_COMMANDS: readonly string[] = ["run-leaf", "trace-leaf"];
+/* ---- run-elf --------------------------------------------------------- */
+
+/** One whole-program report, printed as one JSON line. */
+type ElfOutput = {
+  ok: boolean;
+  outcome: string;
+  mode: string;
+  entry: string;
+  result: string;
+  resultDec: string;
+  exit: number;
+  stdout: string;
+  stderr: string;
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
+  signal: number | null;
+  signalName: string | null;
+  fault: GuestFault | null;
+  faultClass: FaultClass | null;
+  faultRegion: GuestRegion | null;
+  argv: string[];
+  syscalls: { declared: string[] };
+  fixture: GuestFixture | null;
+  regions: GuestRegion[];
+  isolation: GuestIsolation;
+  addresses: GuestAddresses;
+  limits: GuestLimitsEcho;
+  hwBreakpoints: number;
+  hwSlots: GuestHwSlot[];
+  hwHits: HitOutput[];
+  hwHitsTruncated: boolean;
+  verified: boolean;
+  wallUs: number;
+  source: SourceContext | null;
+};
+
+const ELF_USAGE: readonly string[] = [
+  "  run-elf --elf FILE [--argv VALUE]... [--stdin FILE | --stdin-hex HEX]",
+  "          [--fixture-dir DIR] [--allow-syscalls LIST|elf-static] [--source FILE]",
+  "          [--max-code N] [--max-input N] [--stack-bytes N]",
+  "          [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--timings] [--json]",
+  "          [--break-offset OFF] [--watch-addr ADDR:LEN:RW], up to four slots",
+  "  The image is a static ELF64 executable, and every PT_LOAD segment is mapped at the",
+  "  address its own header names. Nothing is translated or relocated; an image that",
+  "  would need that is refused before it runs.",
+  "  --source names a hex source for the image's bytes, so a fault can report the line,",
+  "  the label, and the author comment it landed on. --fixture-dir is mounted read-only",
+  "  at /fixture and is the only path the guest can read. A break offset and a hit are",
+  "  named in the image, the same coordinate as --source.",
+];
+
+export type ElfOptions = {
+  elf: Uint8Array | null;
+  argv: string[];
+  stdin: Uint8Array;
+  fixtureDir: string | null;
+  allowSyscalls: string;
+  limits: GuestLimits;
+  maxCode: number;
+  maxInput: number;
+  stackBytes: number;
+  timings: boolean;
+  requireNamespaces: boolean;
+  /** The hex source whose lines name the image's bytes, or null. */
+  sourcePath: string | null;
+  /** Image offsets to stop at before the instruction runs. */
+  breakOffsets: number[];
+  /** Addresses to watch for an access. */
+  watchpoints: Watchpoint[];
+};
+
+export type ElfOptionsReply = {
+  options: ElfOptions | null;
+  error: string;
+  detail: string;
+};
+
+export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
+  const options: ElfOptions = {
+    elf: null,
+    argv: [],
+    stdin: new Uint8Array(0),
+    fixtureDir: null,
+    allowSyscalls: DEFAULT_SYSCALLS,
+    limits: {
+      timeoutMs: DEFAULT_LIMITS.timeoutMs,
+      cpuMs: DEFAULT_LIMITS.cpuMs,
+      rssBytes: DEFAULT_LIMITS.rssBytes,
+      stdoutCap: DEFAULT_LIMITS.stdoutCap,
+      stderrCap: DEFAULT_LIMITS.stderrCap,
+    },
+    maxCode: ELF_DEFAULT_MAX_CODE,
+    maxInput: ELF_DEFAULT_MAX_INPUT,
+    stackBytes: ELF_DEFAULT_STACK,
+    timings: false,
+    requireNamespaces: true,
+    sourcePath: null,
+    breakOffsets: [],
+    watchpoints: [],
+  };
+  for (let i = 1; i < args.length; i++) {
+    const flag: string = args[i] as string;
+    if (flag === "--json") continue;
+    if (flag === "--timings") {
+      options.timings = true;
+      continue;
+    }
+    if (flag === "--allow-no-namespaces") {
+      options.requireNamespaces = false;
+      continue;
+    }
+    const value: string | undefined = args[i + 1];
+    if (value === undefined) return { options: null, error: "usage", detail: flag + " needs a value" };
+    if (flag === "--elf") {
+      const bytes: Uint8Array | null = readBytes(value);
+      if (bytes === null) return { options: null, error: "elf-unreadable", detail: value };
+      options.elf = bytes;
+    } else if (flag === "--argv") {
+      options.argv.push(value);
+    } else if (flag === "--stdin") {
+      const bytes: Uint8Array | null = readBytes(value);
+      if (bytes === null) return { options: null, error: "stdin-unreadable", detail: value };
+      options.stdin = bytes;
+    } else if (flag === "--stdin-hex") {
+      const bytes: Uint8Array | null = hexBytes(value);
+      if (bytes === null) return { options: null, error: "stdin-unreadable", detail: "--stdin-hex is not hex" };
+      options.stdin = bytes;
+    } else if (flag === "--fixture-dir") {
+      options.fixtureDir = value;
+    } else if (flag === "--allow-syscalls") {
+      options.allowSyscalls = value;
+    } else if (flag === "--source") {
+      if (readText(value) === null) return { options: null, error: "source-unreadable", detail: value };
+      options.sourcePath = value;
+    } else if (flag === "--max-code") {
+      options.maxCode = Number(value);
+    } else if (flag === "--max-input") {
+      options.maxInput = Number(value);
+    } else if (flag === "--stack-bytes") {
+      options.stackBytes = Number(value);
+    } else if (flag === "--timeout-ms") {
+      options.limits.timeoutMs = Number(value);
+    } else if (flag === "--cpu-ms") {
+      options.limits.cpuMs = Number(value);
+    } else if (flag === "--rss-bytes") {
+      options.limits.rssBytes = Number(value);
+    } else if (flag === "--stdout-cap") {
+      options.limits.stdoutCap = Number(value);
+    } else if (flag === "--break-offset" || flag === "--watch-addr") {
+      const refused: Failure | null = debugFlag(flag, value, options);
+      if (refused !== null) return { options: null, error: refused.error, detail: refused.detail };
+    } else {
+      return { options: null, error: "usage", detail: flag };
+    }
+    i++;
+  }
+  if (options.elf === null) return { options: null, error: "usage", detail: "--elf FILE is required" };
+  return { options, error: "", detail: "" };
+}
+
+function runElfCommand(args: readonly string[]): number {
+  const parsed: ElfOptionsReply = parseElfArgs(args);
+  if (parsed.options === null) {
+    process.stderr.write(JSON.stringify({ ok: false, error: parsed.error, detail: parsed.detail, usage: ELF_USAGE }) + "\n");
+    return EXIT_USAGE;
+  }
+  const options: ElfOptions = parsed.options;
+  const reply = runElf({
+    elf: options.elf as Uint8Array,
+    argv: options.argv,
+    stdin: options.stdin,
+    fixtureDir: options.fixtureDir,
+    allowSyscalls: options.allowSyscalls,
+    limits: options.limits,
+    maxCode: options.maxCode,
+    maxInput: options.maxInput,
+    stackBytes: options.stackBytes,
+    requireNamespaces: options.requireNamespaces,
+    breakOffsets: options.breakOffsets,
+    watchpoints: options.watchpoints,
+  });
+  if (reply.error !== "") {
+    /* An image the helper could not read or lay out is a refusal of the image, which is
+     * exit 1; a host that cannot run anything is exit 2. */
+    const image: boolean =
+      reply.error.indexOf("elf-") === 0 ||
+      reply.error === "fixture-unavailable" ||
+      reply.error === "unknown-syscall";
+    process.stderr.write(JSON.stringify({ ok: false, error: reply.error, detail: reply.detail, usage: ELF_USAGE }) + "\n");
+    return image ? EXIT_FAIL : EXIT_USAGE;
+  }
+  const run: GuestRun = reply.run;
+  const triage = triageRun(run);
+  const faultClass: FaultClass | null = triage.faultClass;
+  const source: SourceContext | null =
+    options.sourcePath === null ? null : sourceAt(options.sourcePath, imageOffsetOf(run));
+  const out: ElfOutput = {
+    ok: run.ok,
+    outcome: run.outcome,
+    mode: run.mode,
+    entry: run.entry,
+    result: run.result,
+    resultDec: run.resultDec,
+    exit: run.exit,
+    stdout: run.stdout,
+    stderr: run.stderr,
+    stdoutTruncated: run.stdoutTruncated,
+    stderrTruncated: run.stderrTruncated,
+    signal: run.signal,
+    signalName: run.signalName,
+    fault: run.fault,
+    faultClass,
+    faultRegion: triage.faultRegion,
+    argv: run.argv,
+    syscalls: run.syscalls,
+    fixture: run.fixture,
+    regions: run.regions,
+    isolation: run.isolation,
+    addresses: run.addresses,
+    limits: run.limits,
+    hwBreakpoints: run.hwBreakpoints,
+    hwSlots: run.hwSlots,
+    hwHits: hitsWithSource(run.hwHits, options.sourcePath),
+    hwHitsTruncated: run.hwHitsTruncated,
+    /* There is no whole-program verifier yet, and the report says what ran. */
+    verified: false,
+    wallUs: options.timings ? run.wallUs : 0,
+    source,
+  };
+  process.stdout.write(JSON.stringify(out) + "\n");
+  return run.ok ? EXIT_OK : EXIT_FAIL;
+}
+
+/**
+ * The source JSON for one offset in a hex source. A file that will not read, or a source
+ * that will not parse, reports an empty context at offset 0 rather than a guess; the
+ * command reports the unreadable path as a usage error before it gets here.
+ */
+function sourceAt(path: string, offset: number | null): SourceContext {
+  const text: string | null = readText(path);
+  const empty: SourceContext = {
+    file: path,
+    line: null,
+    label: null,
+    rangeId: null,
+    offset: offset === null ? 0 : offset,
+    authorComment: "",
+    contextLines: [],
+    fromLabelLine: false,
+  };
+  if (text === null) return empty;
+  const parsed = parseHexWithMap(text, path);
+  if (parsed.ok === false) return empty;
+  if (offset === null) return empty;
+  return sourceForOffset(parsed.map, offset);
+}
+
+/**
+ * The report `zero fuzz` prints: one JSON line, the same way every other command prints
+ * its verdict. A usage error or a host that cannot run is a JSON line on stderr with the
+ * exit status 2. A command line that names something the fuzzer will not fuzz (a source
+ * that will not parse, a source that does not describe the image) is a JSON line on
+ * stdout with the exit status 1, the way the other commands refuse an input.
+ */
+function fuzzCommand(args: readonly string[]): number {
+  const parsed: FuzzOptionsReply = parseFuzzArgs(args);
+  if (parsed.options === null) {
+    if (parsed.status === EXIT_USAGE) {
+      process.stderr.write(JSON.stringify({ ok: false, error: parsed.error, detail: parsed.detail, usage: FUZZ_USAGE }) + "\n");
+      return parsed.status;
+    }
+    process.stdout.write(JSON.stringify({ ok: false, code: parsed.error, message: parsed.detail, line: parsed.line }) + "\n");
+    return parsed.status;
+  }
+  const result = runFuzz(parsed.options);
+  if (result.kind === "refusal") {
+    process.stderr.write(
+      JSON.stringify({ ok: false, error: result.error, detail: result.detail, usage: FUZZ_USAGE }) + "\n",
+    );
+    return result.status;
+  }
+  process.stdout.write(JSON.stringify(result.report) + "\n");
+  return result.report.ok ? EXIT_OK : EXIT_FAIL;
+}
+
+const FUZZ_USAGE: readonly string[] = [
+  "  fuzz --elf FILE [--source FILE] [--stdin-seed FILE] [--argv VALUE]...",
+  "       [--iterations N] [--seed N] [--max-input N] [--show N] [--no-shrink]",
+  "       [--allow-syscalls LIST|elf-static] [--fixture-dir DIR]",
+  "       [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--stdout-cap N]",
+  "       [--max-code N] [--stack-bytes N] [--allow-no-namespaces] [--json]",
+  "  The image runs once per case, each time with different bytes on stdin, and the case",
+  "  loop is reproducible from --seed. A run that faults is a crash: its faulting",
+  "  instruction is mapped to the image offset and then to the line of --source, and the",
+  "  input that reaches it is shrunk towards the shortest one that reaches the same fault.",
+  "  Exit status is 0 when no case faulted, 1 when a case faulted, 2 when the command or",
+  "  the host could not run.",
+];
+
+/** The fuzzer's own defaults: what a case may spend, and how many cases a run makes. */
+const FUZZ_ITERATIONS: number = 200;
+const FUZZ_SHOW: number = 64;
+const FUZZ_TIMEOUT_MS: number = 1000;
+const FUZZ_CPU_MS: number = 500;
+
+export type FuzzOptionsReply = {
+  options: FuzzOptions | null;
+  /** The refusal code, or "" when nothing is refused. */
+  error: string;
+  detail: string;
+  /** The source line a source refusal names, or 0. */
+  line: number;
+  /** The exit status a refused command line takes. */
+  status: number;
+};
+
+/** A command line the caller has to correct: exit 2, JSON on stderr. */
+function fuzzUsage(detail: string): FuzzOptionsReply {
+  return { options: null, error: "usage", detail, line: 0, status: EXIT_USAGE };
+}
+
+/** A path the command names that will not read: also a usage error. */
+function fuzzUnreadable(code: string, detail: string): FuzzOptionsReply {
+  return { options: null, error: code, detail, line: 0, status: EXIT_USAGE };
+}
+
+/** Input the fuzzer refuses to run on: exit 1, JSON on stdout. */
+function fuzzRefusal(code: string, detail: string, line: number): FuzzOptionsReply {
+  return { options: null, error: code, detail, line, status: EXIT_FAIL };
+}
+
+/** A non-negative decimal count, or null. */
+function readCount(text: string): number | null {
+  if (/^[0-9]{1,9}$/.test(text) === false) return null;
+  const value: number = parseInt(text, 10);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+/**
+ * The command line of `zero fuzz`. A source that will not parse is refused before the
+ * first case runs, because a fuzz run whose crashes name no line answers half the question.
+ */
+export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
+  const options: FuzzOptions = {
+    elf: new Uint8Array(0),
+    elfPath: "",
+    sourcePath: null,
+    sourceMap: null,
+    argv: [],
+    fixtureDir: null,
+    allowSyscalls: DEFAULT_SYSCALLS,
+    limits: {
+      timeoutMs: FUZZ_TIMEOUT_MS,
+      cpuMs: FUZZ_CPU_MS,
+      rssBytes: DEFAULT_LIMITS.rssBytes,
+      stdoutCap: DEFAULT_LIMITS.stdoutCap,
+      stderrCap: DEFAULT_LIMITS.stderrCap,
+    },
+    maxCode: ELF_DEFAULT_MAX_CODE,
+    maxInput: 4096,
+    stackBytes: ELF_DEFAULT_STACK,
+    requireNamespaces: true,
+    seed: 1,
+    iterations: FUZZ_ITERATIONS,
+    seeds: [],
+    show: FUZZ_SHOW,
+    shrink: true,
+  };
+  let elf: Uint8Array | null = null;
+  let seedPath: string | null = null;
+
+  for (let i = 1; i < args.length; i++) {
+    const flag: string = args[i] as string;
+    if (flag === "--json") continue;
+    if (flag === "--no-shrink") {
+      options.shrink = false;
+      continue;
+    }
+    if (flag === "--allow-no-namespaces") {
+      options.requireNamespaces = false;
+      continue;
+    }
+    const value: string | undefined = args[i + 1];
+    if (value === undefined) {
+      return fuzzUsage(flag + " needs a value");
+    }
+    if (flag === "--elf") {
+      const bytes: Uint8Array | null = readBytes(value);
+      if (bytes === null) {
+        return fuzzUnreadable("elf-unreadable", value);
+      }
+      elf = bytes;
+      options.elfPath = value;
+    } else if (flag === "--source") {
+      if (readText(value) === null) {
+        return fuzzUnreadable("source-unreadable", value);
+      }
+      options.sourcePath = value;
+    } else if (flag === "--stdin-seed") {
+      if (readBytes(value) === null) {
+        return fuzzUnreadable("stdin-unreadable", value);
+      }
+      seedPath = value;
+    } else if (flag === "--argv") {
+      options.argv.push(value);
+    } else if (flag === "--fixture-dir") {
+      options.fixtureDir = value;
+    } else if (flag === "--allow-syscalls") {
+      options.allowSyscalls = value;
+    } else if (flag === "--iterations") {
+      const count: number | null = readCount(value);
+      if (count === null || count < 1) {
+        return fuzzUsage("--iterations must be a positive integer");
+      }
+      options.iterations = count;
+    } else if (flag === "--seed") {
+      const count: number | null = readCount(value);
+      if (count === null) {
+        return fuzzUsage("--seed must be a non-negative integer");
+      }
+      options.seed = count;
+    } else if (flag === "--show") {
+      const count: number | null = readCount(value);
+      if (count === null) {
+        return fuzzUsage("--show must be a non-negative integer");
+      }
+      options.show = count;
+    } else if (flag === "--max-input") {
+      const count: number | null = readCount(value);
+      if (count === null) {
+        return fuzzUsage("--max-input must be a non-negative integer");
+      }
+      options.maxInput = count;
+    } else if (flag === "--max-code") {
+      const count: number | null = readCount(value);
+      if (count === null) {
+        return fuzzUsage("--max-code must be a non-negative integer");
+      }
+      options.maxCode = count;
+    } else if (flag === "--stack-bytes") {
+      const count: number | null = readCount(value);
+      if (count === null) {
+        return fuzzUsage("--stack-bytes must be a non-negative integer");
+      }
+      options.stackBytes = count;
+    } else if (flag === "--timeout-ms") {
+      options.limits.timeoutMs = Number(value);
+    } else if (flag === "--cpu-ms") {
+      options.limits.cpuMs = Number(value);
+    } else if (flag === "--rss-bytes") {
+      options.limits.rssBytes = Number(value);
+    } else if (flag === "--stdout-cap") {
+      options.limits.stdoutCap = Number(value);
+    } else {
+      return fuzzUsage(flag);
+    }
+    i++;
+  }
+
+  if (elf === null) {
+    return fuzzUsage("--elf FILE is required");
+  }
+  options.elf = elf;
+  options.limits = clampLimits(options.limits);
+  /* The generator must not build an input the helper would refuse. */
+  if (options.maxInput > ELF_CEILING_MAX_INPUT) {
+    options.maxInput = ELF_CEILING_MAX_INPUT;
+  }
+
+  if (seedPath !== null) {
+    const seedBytes: Uint8Array | null = readBytes(seedPath);
+    if (seedBytes === null) {
+      return fuzzUnreadable("stdin-unreadable", seedPath);
+    }
+    if (seedBytes.length > options.maxInput) {
+      return fuzzUsage(
+        seedPath + " is " + String(seedBytes.length) + " bytes, above --max-input " + String(options.maxInput),
+      );
+    }
+    const seed: number[] = [];
+    for (const byte of seedBytes) seed.push(byte);
+    options.seeds = [seed];
+  }
+
+  if (options.sourcePath !== null) {
+    const text: string | null = readText(options.sourcePath);
+    const parsed = text === null ? null : parseHexWithGaps(text, options.sourcePath);
+    if (parsed === null || parsed.ok === false) {
+      const code: string = parsed === null ? "source-unreadable" : parsed.error.code;
+      const message: string = parsed === null ? options.sourcePath : parsed.error.message;
+      const line: number = parsed === null ? 0 : parsed.error.line;
+      return fuzzRefusal(code, message, line);
+    }
+    /* A source may stop before the end of the image, as a hand-authored one does when a
+       data pack is appended to the program after it. It may not run past the image: a line
+       there would name bytes the image does not have. */
+    if (parsed.map.bytes.length > options.elf.length) {
+      return fuzzRefusal(
+        "source-length-mismatch",
+        "the source holds " + String(parsed.map.bytes.length) + " bytes, and the image holds " + String(options.elf.length),
+        0,
+      );
+    }
+    /* A crash names a line only when the line and the image hold the same byte, so the
+       bytes the source describes are compared with the image's own. The first difference
+       is refused with the line that carries it. */
+    const first: number = firstByteDifference(parsed.map.bytes, options.elf);
+    if (first >= 0) {
+      const line = lineAtOffset(parsed.map, first);
+      return fuzzRefusal(
+        "source-image-mismatch",
+        "offset " + String(first) + ": the source holds " + toHex([parsed.map.bytes[first] as number]) +
+          ", the image holds " + toHex([options.elf[first] as number]),
+        line === null ? 0 : line.line,
+      );
+    }
+    options.sourceMap = parsed.map;
+  }
+
+  return { options, error: "", detail: "", status: EXIT_OK, line: 0 };
+}
+
+
+/**
+ * The first offset where the source's bytes and the image's differ, or -1 when the source
+ * agrees with the whole stretch of the image it describes. Only the bytes the source
+ * describes are compared, because a source may stop before the end of the image.
+ */
+function firstByteDifference(source: readonly number[], image: Uint8Array): number {
+  const limit: number = source.length < image.length ? source.length : image.length;
+  for (let i = 0; i < limit; i++) {
+    if ((source[i] as number) !== (image[i] as number)) return i;
+  }
+  return -1;
+}

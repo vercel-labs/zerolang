@@ -1,0 +1,11 @@
+# The layout `perf script -F ip,period,event` prints on Linux x86_64: the period, the
+# event ending in a colon, then the address. These are the samples of drop.hex loaded
+# at 0x555555554000, plus one address below the base and one past the end.
+    250000 cycles:      555555554000
+     50000 cycles:      555555554002
+     25000 cycles:      555555554002
+     12500 cycles:      555555554007
+     12500 cycles:      555555554009
+      6250 cycles:      555555554013
+    100000 cycles:      555555554100
+     50000 cycles:      555555553000

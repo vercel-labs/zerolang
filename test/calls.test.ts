@@ -47,7 +47,7 @@ function fnv1aContract(overrides?: Record<string, unknown>): Record<string, unkn
   return {
     schema: "zerolang-contract-v1",
     id: "core/fnv1a_64",
-    version: "1.0.0",
+    version: "0.0.0",
     target: "linux-x86_64",
     isa_profile: "zerolang-leaf-v1",
     verification_mode: "self_verified",
@@ -119,7 +119,7 @@ function byteMulContract(): Record<string, unknown> {
   return {
     schema: "zerolang-contract-v1",
     id: "render/q16_mul",
-    version: "1.0.0",
+    version: "0.0.0",
     target: "linux-x86_64",
     isa_profile: "zerolang-leaf-v1",
     verification_mode: "self_verified",
@@ -250,6 +250,88 @@ test("postcondition max_param propagates length-relative bounds to caller", () =
   assert.equal(status, 0, report.message);
   assert.equal(report.ok, true);
   assert.equal(report.facts?.calls, 1);
+});
+
+test("postcondition max_param still narrows a full-width (profile.max_u64) return", () => {
+  // parse_u64 returns val with `max: "profile.max_u64"` but declares `max_param: "rsi"`
+  // for the value it can bound. The caller model must keep that parameter bound.
+  const parseContract = fnv1aContract({
+    id: "core/parse_u64",
+    abi: {
+      params: [
+        {
+          reg: "rdi",
+          name: "buf",
+          kind: "ptr",
+          access: "read",
+          regions: ["buf"],
+          span_bytes: { op: "param", reg: "rsi" },
+          align: 1,
+          nullable: false,
+        },
+        { reg: "rsi", name: "len", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      ],
+      returns: [
+        {
+          reg: "rdx",
+          name: "consumed",
+          kind: "int",
+          width: 64,
+          signed: false,
+          min: 0,
+          max: "profile.max_u64",
+          max_param: "rsi",
+        },
+        { reg: "rax", name: "val", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+      ],
+      clobbers: ["rax", "rcx", "rdx", "r8", "r9", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15", "rdi", "rsi", "r10", "r11"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+  });
+  const bounded = verifyWithCalls(CALL_PARSE_AND_READ, {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [{ range_id: "cat_parse", entry_va: 0x1100, contract: parseContract }],
+  });
+  assert.equal(bounded.status, 0, bounded.report.message);
+  assert.equal(bounded.report.ok, true);
+
+  // Without max_param the same read must be rejected: nothing bounds the return.
+  const unbounded = fnv1aContract({
+    id: "core/parse_u64",
+    abi: {
+      params: [
+        {
+          reg: "rdi",
+          name: "buf",
+          kind: "ptr",
+          access: "read",
+          regions: ["buf"],
+          span_bytes: { op: "param", reg: "rsi" },
+          align: 1,
+          nullable: false,
+        },
+        { reg: "rsi", name: "len", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      ],
+      returns: [
+        { reg: "rdx", name: "consumed", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+        { reg: "rax", name: "val", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+      ],
+      clobbers: ["rax", "rcx", "rdx", "r8", "r9", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15", "rdi", "rsi", "r10", "r11"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+  });
+  const rejected = verifyWithCalls(CALL_PARSE_AND_READ, {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [{ range_id: "cat_parse", entry_va: 0x1100, contract: unbounded }],
+  });
+  assert.equal(rejected.status, 1);
+  assert.equal(rejected.report.code, "illegal-memory-access");
 });
 
 test("rejects direct call in standalone verify-leaf with no call-target table", () => {

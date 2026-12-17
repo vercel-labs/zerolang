@@ -14,7 +14,7 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
@@ -83,12 +83,81 @@ export function clampLimits(limits: GuestLimits): GuestLimits {
   };
 }
 
+/**
+ * One hardware watchpoint: an address, the number of bytes it covers, and the access that
+ * trips it. The processor has a write watchpoint and a read-or-write watchpoint, and no
+ * watchpoint that trips on a read alone, so `r` arms the read-or-write one.
+ */
+export type Watchpoint = {
+  addr: number;
+  /** 1, 2, 4, or 8 bytes, which the address has to be aligned to. */
+  len: number;
+  access: "w" | "r" | "rw";
+};
+
+/** The processor has four debug-address registers, so a run has four slots in all. */
+export const MAX_DEBUG_SLOTS: number = 4;
+
+/** `addr:len:access`, the form the helper reads: hexadecimal address, decimal length. */
+export function watchSpec(watch: Watchpoint): string {
+  const address: string = watch.addr < 0 ? "0" : "0x" + watch.addr.toString(16);
+  return address + ":" + String(watch.len) + ":" + watch.access;
+}
+
+/** The helper arguments for the slots a request names, in the order it named them. */
+export function debugArguments(
+  breakOffsets: readonly number[] | undefined,
+  watchpoints: readonly Watchpoint[] | undefined,
+): string[] {
+  const args: string[] = [];
+  if (breakOffsets !== undefined) {
+    for (const offset of breakOffsets) {
+      args.push("--break-offset");
+      args.push(offset < 0 ? "0" : "0x" + offset.toString(16));
+    }
+  }
+  if (watchpoints !== undefined) {
+    for (const watch of watchpoints) {
+      args.push("--watch-addr");
+      args.push(watchSpec(watch));
+    }
+  }
+  return args;
+}
+
+/**
+ * A refusal for a request that names more slots than the processor has. The fifth slot is
+ * refused here rather than dropped: a breakpoint the caller asked for that silently is not
+ * there would make a report say something about a run that did not happen.
+ */
+export function debugRefusal(
+  breakOffsets: readonly number[] | undefined,
+  watchpoints: readonly Watchpoint[] | undefined,
+): Failure {
+  const count: number =
+    (breakOffsets === undefined ? 0 : breakOffsets.length) +
+    (watchpoints === undefined ? 0 : watchpoints.length);
+  if (count <= MAX_DEBUG_SLOTS) return { error: "", detail: "" };
+  return {
+    error: "too-many-debug-slots",
+    detail: String(count) + " slots named, and the processor has " + String(MAX_DEBUG_SLOTS),
+  };
+}
+
 export type GuestRequest = {
   code: Uint8Array;
   stdin: Uint8Array;
   limits: GuestLimits;
   trace: boolean;
   maxSteps: number;
+  /**
+   * Hardware slots to arm, at most four together with `watchpoints`: an image offset to
+   * stop at before its instruction runs, or an address to watch for an access. A run that
+   * names none arms nothing and clears the debug registers.
+   */
+  breakOffsets?: readonly number[];
+  /** Addresses to watch, in the same four slots as `breakOffsets`. */
+  watchpoints?: readonly Watchpoint[];
   /**
    * Lab callers only. A run verifies its bytes first, and this is the one way to skip that,
    * which makes the report say `verified: false` so a reader can tell the two apart.
@@ -256,10 +325,15 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
     args.push("--max-steps");
     args.push(String(req.maxSteps));
   }
+  for (const arg of debugArguments(req.breakOffsets, req.watchpoints)) args.push(arg);
   return args;
 }
 
 export function runGuest(req: GuestRequest): RunReply {
+  const refusal: Failure = debugRefusal(req.breakOffsets, req.watchpoints);
+  if (refusal.error !== "") {
+    return { run: emptyRun(), error: refusal.error, detail: refusal.detail, verified: false, verification: null };
+  }
   /* Verification is the first boundary, and it sits here so that every caller gets it:
    * the command line, the literal suite runner, and anything built on either. */
   let verification: VerifyResult | null = null;
@@ -285,25 +359,130 @@ export function runGuest(req: GuestRequest): RunReply {
 
   const limits: GuestLimits = clampLimits(req.limits);
   const args: string[] = guestArguments(req, codePath, stdinPath);
+  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs);
+  rmSync(dir, { recursive: true, force: true });
+  if (reply.error !== "") return reply;
+  return { run: reply.run, error: "", detail: "", verified: verification !== null, verification: null };
+}
 
+/**
+ * One run of the helper, with the bytes and the input in a private directory that is
+ * removed afterwards whatever happened. A reply that is not a verdict and not an error
+ * reply is `guest-nonsense`: the helper's own output is the only thing that can be.
+ */
+function spawnHelper(binary: string, args: readonly string[], cwd: string, timeoutMs: number): RunReply {
   const result = spawnSync(binary, args, {
-    cwd: dir,
+    cwd,
     encoding: "utf8",
-    timeout: limits.timeoutMs + 10_000,
+    timeout: timeoutMs + 10_000,
     maxBuffer: 32 * 1024 * 1024,
     env: {},
   });
-  rmSync(dir, { recursive: true, force: true });
-
   if (result.error !== undefined) {
     return { run: emptyRun(), error: "guest-spawn", detail: binary + " could not be run", verified: false, verification: null };
   }
   const stdout: string = result.stdout ?? "";
   const run: GuestRun | null = parseGuestRun(stdout);
-  if (run !== null) return { run, error: "", detail: "", verified: verification !== null, verification: null };
+  if (run !== null) return { run, error: "", detail: "", verified: false, verification: null };
   const reported: Failure | null = parseGuestError(stdout);
   if (reported !== null) {
     return { run: emptyRun(), error: reported.error, detail: reported.detail, verified: false, verification: null };
   }
   return { run: emptyRun(), error: "guest-nonsense", detail: stdout.slice(0, 400), verified: false, verification: null };
+}
+
+/* ---- whole programs -------------------------------------------------- */
+
+/**
+ * One whole-program run: a static ELF64 image, run at the addresses its own headers name.
+ *
+ * There is no verifier for a whole program in this phase, and the reply says so with
+ * `verified: false`: the leaf verifier proves a 128-byte leaf, and pretending it proved a
+ * whole program would be a false statement about the bytes that ran. What the run does
+ * guarantee is the boundary: the segments are mapped where the image puts them, no byte
+ * is translated or relocated, and every syscall has to be declared.
+ */
+export type ElfRequest = {
+  elf: Uint8Array;
+  /** Arguments after argv[0], which is always `image`. */
+  argv: readonly string[];
+  stdin: Uint8Array;
+  /** A directory the guest may read at `/fixture`, or null. */
+  fixtureDir: string | null;
+  /** A profile name (`elf-static`, `leaf`) or a comma-separated list of syscall names. */
+  allowSyscalls: string;
+  limits: GuestLimits;
+  maxCode: number;
+  maxInput: number;
+  stackBytes: number;
+  requireNamespaces: boolean;
+  /** Image offsets to stop at before their instruction runs; four slots with the watches. */
+  breakOffsets?: readonly number[];
+  /** Addresses to watch for an access, in the same four slots as `breakOffsets`. */
+  watchpoints?: readonly Watchpoint[];
+};
+
+/** A whole program is larger than a leaf, so it starts with a larger ceiling. */
+export const ELF_DEFAULT_MAX_CODE: number = 16 * 1024 * 1024;
+export const ELF_DEFAULT_MAX_INPUT: number = 1024 * 1024;
+export const ELF_DEFAULT_STACK: number = 64 * 1024;
+export const ELF_CEILING_MAX_CODE: number = 64 * 1024 * 1024;
+export const ELF_CEILING_MAX_INPUT: number = 64 * 1024 * 1024;
+export const ELF_CEILING_STACK: number = 64 * 1024 * 1024;
+export const DEFAULT_SYSCALLS: string = "elf-static";
+
+/** The argument vector for one whole-program run, without a shell in between. */
+export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string): string[] {
+  const limits: GuestLimits = clampLimits(req.limits);
+  const args: string[] = [
+    "--elf",
+    elfPath,
+    "--stdin",
+    stdinPath,
+    "--timeout-ms",
+    String(limits.timeoutMs),
+    "--cpu-ms",
+    String(limits.cpuMs),
+    "--rss-bytes",
+    String(limits.rssBytes),
+    "--stdout-cap",
+    String(limits.stdoutCap),
+    "--stderr-cap",
+    String(limits.stderrCap),
+    "--max-code",
+    String(clamp(req.maxCode, 1, ELF_CEILING_MAX_CODE)),
+    "--max-input",
+    String(clamp(req.maxInput, 0, ELF_CEILING_MAX_INPUT)),
+    "--stack-bytes",
+    String(clamp(req.stackBytes, 16 * 1024, ELF_CEILING_STACK)),
+    "--allow-syscalls",
+    req.allowSyscalls,
+    req.requireNamespaces ? "--require-namespaces" : "--allow-no-namespaces",
+  ];
+  /* One argument per flag, in the order the caller gave them. */
+  for (const value of req.argv) args.push("--argv", value);
+  for (const arg of debugArguments(req.breakOffsets, req.watchpoints)) args.push(arg);
+  /* The helper runs in the run's private directory, so a relative path would name
+   * something else there. */
+  if (req.fixtureDir !== null) args.push("--fixture-dir", resolve(req.fixtureDir));
+  return args;
+}
+
+export function runElf(req: ElfRequest): RunReply {
+  const refusal: Failure = debugRefusal(req.breakOffsets, req.watchpoints);
+  if (refusal.error !== "") {
+    return { run: emptyRun(), error: refusal.error, detail: refusal.detail, verified: false, verification: null };
+  }
+  const binary: string = guestBinaryPath();
+  if (binary === "") return missingHelperReply(helperCandidates());
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-elf-"));
+  const elfPath: string = join(dir, "image.elf");
+  const stdinPath: string = join(dir, "stdin.bin");
+  writeFileSync(elfPath, req.elf);
+  writeFileSync(stdinPath, req.stdin);
+  const limits: GuestLimits = clampLimits(req.limits);
+  const args: string[] = elfArguments(req, elfPath, stdinPath);
+  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs);
+  rmSync(dir, { recursive: true, force: true });
+  return reply;
 }

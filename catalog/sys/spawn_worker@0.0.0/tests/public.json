@@ -1,0 +1,43 @@
+{
+  "cases": [
+    {
+      "name": "spawn_worker_runs_and_exits_60",
+      "op": "worker_store_and_exit",
+      "arg": 42,
+      "stack_bytes": 4096,
+      "expect_tid_positive": true,
+      "expect_word": 42,
+      "expect_worker_exit": 60
+    },
+    {
+      "name": "spawn_two_workers_both_run",
+      "op": "two_workers_store_and_exit",
+      "arg": 7,
+      "stack_bytes": 8192,
+      "expect_tid_positive": true,
+      "expect_word": 14,
+      "expect_threads_started": 2
+    },
+    {
+      "name": "spawn_rounds_one_page_request",
+      "op": "worker_store_and_exit",
+      "arg": 1,
+      "stack_bytes": 4096,
+      "expect_reserved_bytes": 12288
+    },
+    {
+      "name": "spawn_rounds_misaligned_request",
+      "op": "worker_store_and_exit",
+      "arg": 1,
+      "stack_bytes": 5000,
+      "expect_reserved_bytes": 16384
+    },
+    {
+      "name": "spawn_worker_that_returns_faults_at_zero",
+      "op": "worker_returns",
+      "stack_bytes": 4096,
+      "expect_signal": "SIGSEGV",
+      "expect_fault_addr": 0
+    }
+  ]
+}

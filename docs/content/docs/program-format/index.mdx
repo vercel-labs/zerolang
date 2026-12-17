@@ -1,0 +1,99 @@
+---
+title: Program format
+description: Executable image layout, fixed-slot ranges, Leaf ABI, and mandatory edit invariants for zerolang v1
+summary: A zerolang program is one binary image with fixed named byte ranges plus its specification, literal tests, and authenticated receipts.
+related:
+  - /docs/program-format/byte-view
+  - /docs/program-format/projects-and-revisions
+  - /docs/program-format/tests
+  - /docs/runtime
+---
+
+A zerolang program consists of one executable image (`app`) plus the project records that bind its
+intent, literal test cases, and authenticated verification history. There is no parallel source tree,
+no per-module hex directory, and no build step. A module is a named byte range inside `app`.
+
+## Executable image and fixed-slot ranges
+
+Under the normative v1 contract, `app` is a single statically linked, position-independent ELF64
+executable with no `PT_INTERP`, no `PT_DYNAMIC`, zero load-time relocations, strict `W^X` segments
+(`RX` code, `R` constants, `RW` scratch), and a non-executable `PT_GNU_STACK`.
+
+<Figure
+  id="fig-range-layout"
+  caption="Figure 1: Fixed-slot byte range inside app. Each range keeps a fixed file_offset and capacity. Bytes in [0, used_length) hold verified machine code, and every remaining byte in [used_length, capacity) must equal 0xCC."
+>
+  <svg
+    viewBox="0 0 860 140"
+    width="860"
+    height="140"
+    xmlns="http://www.w3.org/2000/svg"
+    role="img"
+    aria-label="Fixed-slot range inside app showing prefix bytes, verified used bytes, 0xCC trap padding up to capacity, and unchanged suffix bytes"
+  >
+    <rect x="10" y="28" width="150" height="72" rx="5" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
+    <text x="24" y="56" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-gray-900)">Prefix bytes</text>
+    <text x="24" y="76" fontFamily="var(--font-geist-sans)" fontSize="10.8" fill="var(--ds-gray-900)">Unchanged digest</text>
+
+    <rect x="166" y="18" width="490" height="92" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-blue-900)" strokeWidth="1.4" />
+    <text x="180" y="38" fontFamily="var(--font-geist-mono)" fontSize="11" fontWeight="600" fill="var(--ds-blue-900)">Named Range (fixed file_offset + fixed capacity)</text>
+
+    <rect x="180" y="48" width="275" height="50" rx="4" fill="var(--ds-background-100)" stroke="var(--ds-green-900)" strokeWidth="1.3" />
+    <text x="192" y="70" fontFamily="var(--font-geist-mono)" fontSize="11" fontWeight="600" fill="var(--ds-green-900)">[0, used_length) verified code</text>
+    <text x="192" y="88" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">Decoded twice + proved by verifyLeaf</text>
+
+    <rect x="463" y="48" width="180" height="50" rx="4" fill="var(--ds-background-100)" stroke="var(--ds-amber-900)" strokeWidth="1.3" />
+    <text x="475" y="70" fontFamily="var(--font-geist-mono)" fontSize="11" fontWeight="600" fill="var(--ds-amber-900)">[used, capacity)</text>
+    <text x="475" y="88" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">0xCC trap padding</text>
+
+    <rect x="662" y="28" width="188" height="72" rx="5" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
+    <text x="676" y="56" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-gray-900)">Suffix bytes</text>
+    <text x="676" y="76" fontFamily="var(--font-geist-sans)" fontSize="10.8" fill="var(--ds-gray-900)">Unchanged digest</text>
+
+    <text x="430" y="130" textAnchor="middle" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">Total project image bounded by MAX_IMAGE_BYTES = 1,048,576 bytes</text>
+  </svg>
+</Figure>
+
+| Property | v1 value |
+| --- | --- |
+| Target | Linux `x86_64`, ELF64, statically linked, position-independent |
+| Maximum project image size | `1,048,576` bytes (`MAX_IMAGE_BYTES`) |
+| Input buffer | `stdin`, up to `4,096` bytes, passed read-only |
+| Leaf size cap | At most `128` bytes (`zerolang-leaf-v1`) |
+| Slack padding | `0xCC` across `[used_length, capacity)` on every range, including empty ranges |
+| Current envelope status | Project commands store raw range bytes (`envelope_digest: "none:unpinned"`). The pinned ELF64 startup envelope is not built yet |
+
+## Leaf ABI (`zerolang-leaf-v1`)
+
+```text
+rdi = const uint8_t *buf    input bytes, read-only, 0 <= rsi <= 4096
+rsi = uint64_t       len
+rax = int64_t        result
+```
+
+- The leaf may read `buf[0 .. len - 1]` and nothing outside it.
+- No mutable globals, no heap, no allocator, no shared runtime, and no lazy binding.
+- Callee-saved registers (`rbx`, `rbp`, `r12`–`r15`) and `rsp` must be balanced on every `ret`.
+- Stack use stays inside the profile limit (`64` bytes for pushes/calls, red zone `[-128, 0)`).
+
+## Nine mandatory edit invariants
+
+`edit` replaces equal-length bytes at `(range_id, offset)` after checking `expected_hex`. Every rule
+below is enforced before publication:
+
+1. **Bound to an authenticated base.** Working `app` must equal the current accepted revision and
+   its receipt must authenticate.
+2. **Equal length inside `used_length`.** Replacement length must equal expected length, and
+   `offset + length` may not exceed `used_length` or `capacity`.
+3. **Trap padding in slack.** Every byte in `[used_length, capacity)` across every range (including
+   ranges with `used_length === 0`) must equal `0xCC`.
+4. **Byte identity outside the span.** Every byte outside the edited span must match the prior
+   image byte for byte (`outside-span-changed`).
+5. **Fixed entry addresses.** Editing a range never shifts any range's `file_offset` or entry VA.
+6. **References re-derived from bytes.** Direct branch and call targets are recomputed from the
+   decoded bytes. Nothing relaxes a branch, relocates code, or inserts a trampoline.
+7. **No entry into interior or slack.** External edges may target only offsets in `allowed_edges`,
+   and no path may fall through into `0xCC`.
+8. **Verify and test before atomic swap.** Static verification and `tests/public.json` must pass
+   before `revisions/current` and `app` update atomically.
+9. **No patch language.** One edit is one conditional equal-length byte replacement.
