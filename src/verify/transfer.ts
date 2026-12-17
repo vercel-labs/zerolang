@@ -43,7 +43,7 @@ import {
   type RegVal,
   type Walk,
 } from "./domain.ts";
-import { REG64, normalizeReg, type LeafProfile } from "./isa-profile.ts";
+import { gprIndex, normalizeReg, type LeafProfile } from "./isa-profile.ts";
 
 export type Transition = { ok: true; state: FlowState } | { ok: false; violation: Violation };
 
@@ -58,22 +58,28 @@ function bad(code: string, insn: DecodedInsn | null, invariant: string, message:
   };
 }
 
-function getReg(state: FlowState, name: string | null): RegVal {
-  if (name === null) {
-    return topVal();
-  }
-  const index = regIndex(normalizeReg(name));
-  if (index < 0) {
+function getRegIdx(state: FlowState, index: number): RegVal {
+  if (index < 0 || index >= 16) {
     return topVal();
   }
   return state.regs[index] as RegVal;
 }
 
-function setReg(state: FlowState, name: string, value: RegVal): void {
-  const index = regIndex(normalizeReg(name));
-  if (index >= 0) {
+function setRegIdx(state: FlowState, index: number, value: RegVal): void {
+  if (index >= 0 && index < 16) {
     state.regs[index] = value;
   }
+}
+
+function getReg(state: FlowState, name: string | null): RegVal {
+  if (name === null) {
+    return topVal();
+  }
+  return getRegIdx(state, gprIndex(name));
+}
+
+function setReg(state: FlowState, name: string, value: RegVal): void {
+  setRegIdx(state, gprIndex(name), value);
 }
 
 /** Applies a partial-register write the way x86-64 actually does. */
@@ -110,7 +116,11 @@ function subKindOf(sub: string | null): string {
 
 function operandOf(insn: DecodedInsn, reg: string | null, sub: string | null, imm: number | null): CmpOperand | null {
   if (reg !== null) {
-    return { kind: "reg", reg: normalizeReg(reg), sub: subKindOf(sub) };
+    const idx = gprIndex(reg);
+    if (idx < 0) {
+      return null;
+    }
+    return { kind: "reg", reg: idx, sub: subKindOf(sub) };
   }
   if (imm !== null) {
     return { kind: "imm", val: imm, signedVal: imm };
@@ -138,13 +148,21 @@ function flagFactFor(insn: DecodedInsn): FlagFact | null {
     if (insn.dstSubReg === "high8") {
       return null;
     }
-    return { kind: "testSelf", width: insn.opWidth, sub: subKindOf(insn.dstSubReg), reg: normalizeReg(insn.dstReg) };
+    const idx = gprIndex(insn.dstReg);
+    if (idx < 0) {
+      return null;
+    }
+    return { kind: "testSelf", width: insn.opWidth, sub: subKindOf(insn.dstSubReg), reg: idx };
   }
   if (insn.flagEffect === "zero_only" && insn.dstReg !== null && insn.memAccess.length === 0) {
     if (insn.dstSubReg === "high8") {
       return null;
     }
-    return { kind: "zeroFlag", width: insn.opWidth, sub: subKindOf(insn.dstSubReg), reg: normalizeReg(insn.dstReg) };
+    const idx = gprIndex(insn.dstReg);
+    if (idx < 0) {
+      return null;
+    }
+    return { kind: "zeroFlag", width: insn.opWidth, sub: subKindOf(insn.dstSubReg), reg: idx };
   }
   return null;
 }
@@ -774,7 +792,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
   // The profile may admit the class for other reasons, and modeling one means adding a
   // branch above it.
   for (const written of insn.writesRegs) {
-    const index = regIndex(normalizeReg(written));
+    const index = gprIndex(written);
     if (index >= 0) {
       state.regs[index] = topVal();
     }
@@ -783,13 +801,13 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
 }
 
 /**
- * The constant step one instruction applies to `reg`, or null when its write to that
+ * The constant step one instruction applies to `regIdx`, or null when its write to that
  * register is anything the transfer cannot account for as a uniform move. The step is
  * read from the instruction, never inferred from how the interval happened to change:
  * two different values can share one interval.
  */
-function exactStepOf(insn: DecodedInsn, reg: string): number | null {
-  if (insn.dstReg === null || normalizeReg(insn.dstReg) !== reg) {
+function exactStepOf(insn: DecodedInsn, regIdx: number): number | null {
+  if (insn.dstReg === null || gprIndex(insn.dstReg) !== regIdx) {
     return null;
   }
   if (insn.dstSubReg !== null && insn.dstSubReg !== "full64" && insn.dstSubReg !== "low32") {
@@ -806,7 +824,7 @@ function exactStepOf(insn: DecodedInsn, reg: string): number | null {
       return null;
     }
     const access = insn.memAccess[0] as { base: string | null; index: string | null; disp: number };
-    if (access.index === null && access.base !== null && normalizeReg(access.base) === reg) {
+    if (access.index === null && access.base !== null && gprIndex(access.base) === regIdx) {
       return access.disp;
     }
     return null;
@@ -825,7 +843,7 @@ function exactStepOf(insn: DecodedInsn, reg: string): number | null {
 }
 
 /**
- * The step one instruction applied to `reg` when that step is exact: the instruction
+ * The step one instruction applied to `regIdx` when that step is exact: the instruction
  * moves the register by a constant, and the value it left behind is that move. Null
  * for every write that has to drop a relation, including one that overflowed its own
  * tracked range on the way.
@@ -834,21 +852,17 @@ function exactStepApplied(
   before: FlowState,
   after: FlowState,
   insn: DecodedInsn | null,
-  reg: string,
+  regIdx: number,
 ): number | null {
-  if (insn === null) {
+  if (insn === null || regIdx < 0) {
     return null;
   }
-  const step = exactStepOf(insn, reg);
+  const step = exactStepOf(insn, regIdx);
   if (step === null) {
     return null;
   }
-  const index = regIndex(reg);
-  if (index < 0) {
-    return null;
-  }
-  const pre = before.regs[index] as RegVal;
-  const post = after.regs[index] as RegVal;
+  const pre = before.regs[regIdx] as RegVal;
+  const post = after.regs[regIdx] as RegVal;
   if (!isInt(pre) || !isInt(post)) {
     return null;
   }
@@ -869,24 +883,41 @@ function syncWalks(
   before: FlowState,
   after: FlowState,
   insn: DecodedInsn | null,
-  written: readonly string[],
+  writtenMask: number,
 ): void {
+  if (writtenMask === 0) {
+    return;
+  }
   for (let i = 0; i < 16; i++) {
-    after.regs[i] = syncValueWalks(before, after, insn, written, after.regs[i] as RegVal);
+    after.regs[i] = syncValueWalks(before, after, insn, writtenMask, after.regs[i] as RegVal);
   }
   // A spilled pointer keeps the same relations, so a counter the instruction moves has
   // to move them in the slot too. The slot holds the value the store left, not a fresh
   // copy of the register.
-  for (let depth = 8; depth <= after.frame.frameAlloc; depth += 8) {
-    const slot = after.frame.slots.get(depth);
-    if (slot === undefined || slot.kind !== "spill") {
-      continue;
-    }
-    const synced = syncValueWalks(before, after, insn, written, slot.value);
-    if (synced !== slot.value) {
-      after.frame.slots.set(depth, { kind: "spill", value: synced });
+  if (after.frame.slots.size > 0) {
+    for (let depth = 8; depth <= after.frame.frameAlloc; depth += 8) {
+      const slot = after.frame.slots.get(depth);
+      if (slot === undefined || slot.kind !== "spill") {
+        continue;
+      }
+      const synced = syncValueWalks(before, after, insn, writtenMask, slot.value);
+      if (synced !== slot.value) {
+        after.frame.slots.set(depth, { kind: "spill", value: synced });
+      }
     }
   }
+}
+
+/** Bitmask of the GPR indices 0..15 named in `regs`. */
+function regMask(regs: readonly string[]): number {
+  let mask = 0;
+  for (const name of regs) {
+    const idx = gprIndex(name);
+    if (idx >= 0) {
+      mask |= 1 << idx;
+    }
+  }
+  return mask;
 }
 
 /** One tracked value with each relation naming a written register carried or dropped. */
@@ -894,7 +925,7 @@ function syncValueWalks(
   before: FlowState,
   after: FlowState,
   insn: DecodedInsn | null,
-  written: readonly string[],
+  writtenMask: number,
   value: RegVal,
 ): RegVal {
   if (!isPtr(value) || value.walks.length === 0) {
@@ -902,12 +933,7 @@ function syncValueWalks(
   }
   const kept: Walk[] = [];
   for (const walk of value.walks) {
-    let touched = false;
-    for (const name of written) {
-      if (normalizeReg(name) === walk.reg) {
-        touched = true;
-      }
-    }
+    const touched = (writtenMask & (1 << walk.reg)) !== 0;
     if (!touched) {
       kept.push({ reg: walk.reg, sum: walk.sum });
       continue;
@@ -960,7 +986,7 @@ function establishWalks(state: FlowState, profile: LeafProfile): void {
       if (!isLength(state.regs[j] as RegVal)) {
         continue;
       }
-      walks = addWalk(walks, REG64[j] as string, value.offLo);
+      walks = addWalk(walks, j, value.offLo);
     }
     if (!equalWalks(walks, value.walks)) {
       state.regs[i] = ptrWalking(
@@ -996,14 +1022,16 @@ export function applyInsn(
     // A call rewrites registers through its contract, not through an instruction the
     // transfer can step: every relation that names a register the callee may write is
     // dropped before the state moves on.
-    const callWritten: string[] = [];
+    let callMask = 0;
     for (const reg of target.contract.abi.clobbers) {
-      callWritten.push(reg);
+      const idx = gprIndex(reg);
+      if (idx >= 0) callMask |= 1 << idx;
     }
     for (const ret of target.contract.abi.returns) {
-      callWritten.push(ret.reg);
+      const idx = gprIndex(ret.reg);
+      if (idx >= 0) callMask |= 1 << idx;
     }
-    syncWalks(state, called.state, null, callWritten);
+    syncWalks(state, called.state, null, callMask);
     establishWalks(called.state, profile);
     return { ok: true, state: called.state };
   }
@@ -1027,14 +1055,19 @@ export function applyInsn(
     }
   }
 
-  for (const written of insn.writesRegs) {
-    if (flagsMention(next.flags, written) && insn.flagEffect === "none") {
-      next.flags = null;
-    }
-  }
-  for (const written of insn.writesRegs) {
-    if (flagsMention(next.flags, written) && (insn.flagEffect === "cmp" || insn.flagEffect === "test" || insn.flagEffect === "zero_only")) {
-      next.flags = null;
+  if (next.flags !== null && insn.writesRegs.length > 0) {
+    const clearFlag =
+      insn.flagEffect === "none" ||
+      insn.flagEffect === "cmp" ||
+      insn.flagEffect === "test" ||
+      insn.flagEffect === "zero_only";
+    if (clearFlag) {
+      for (const written of insn.writesRegs) {
+        if (flagsMention(next.flags, gprIndex(written))) {
+          next.flags = null;
+          break;
+        }
+      }
     }
   }
 
@@ -1087,8 +1120,9 @@ export function applyInsn(
 
   if (insn.opName === "ret") {
     for (const name of profile.calleeSaved) {
-      const value = getReg(next, name);
-      if (value.tag !== "saved" || value.origReg !== name) {
+      const idx = gprIndex(name);
+      const value = getRegIdx(next, idx);
+      if (value.tag !== "saved" || value.origReg !== idx) {
         return {
           ok: false,
           violation: bad(
@@ -1127,7 +1161,7 @@ export function applyInsn(
   }
 
   recordFrameStores(next, insn, profile);
-  syncWalks(state, next, insn, insn.writesRegs);
+  syncWalks(state, next, insn, regMask(insn.writesRegs));
   establishWalks(next, profile);
   return { ok: true, state: normalizeState(next) };
 }
@@ -1161,7 +1195,7 @@ function operandBounds(
     }
     return { lo: operand.val, hi: operand.val };
   }
-  const value = getReg(state, operand.reg);
+  const value = getRegIdx(state, operand.reg);
   if (!isInt(value)) {
     return null;
   }
@@ -1214,8 +1248,8 @@ function signedCc(cc: string): string | null {
   return null;
 }
 
-function tightenRegister(state: FlowState, reg: string, lo: number, hi: number): void {
-  const value = getReg(state, reg);
+function tightenRegister(state: FlowState, reg: number, lo: number, hi: number): void {
+  const value = getRegIdx(state, reg);
   if (!isInt(value)) {
     return;
   }
@@ -1238,7 +1272,7 @@ function tightenRegister(state: FlowState, reg: string, lo: number, hi: number):
     state.lenHi = Math.min(state.lenHi, nextHi);
     return;
   }
-  setReg(state, reg, intVal(nextLo, nextHi, value.minMinusLen, value.maxMinusLen, value.align));
+  setRegIdx(state, reg, intVal(nextLo, nextHi, value.minMinusLen, value.maxMinusLen, value.align));
   // A value the state bounds against the length bounds the length in turn: a register
   // proven at least `lo` and known to be at most `L + k` proves `L >= lo - k`. Without
   // that back-edge the domain could not turn "this rounded-down length is nonzero" into
@@ -1263,14 +1297,14 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
     if (cc !== "e" && cc !== "ne") {
       return next;
     }
-    const held = getReg(next, flags.reg);
+    const held = getRegIdx(next, flags.reg);
     // A pointer that may be null is the null pointer on the `e` path and a proven
     // pointer on the `ne` path, which is what a null check establishes.
     if (isPtr(held) && held.nullable) {
       if (cc === "e") {
-        setReg(next, flags.reg, intVal(0, 0, null, null));
+        setRegIdx(next, flags.reg, intVal(0, 0, null, null));
       } else {
-        setReg(
+        setRegIdx(
           next,
           flags.reg,
           ptrWalking(held.offLo, held.offHi, held.maxOffMinusLen, held.walks, held.base, false),
@@ -1278,7 +1312,7 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
       }
       return next.lenLo > next.lenHi ? null : next;
     }
-    const value = getReg(next, flags.reg);
+    const value = getRegIdx(next, flags.reg);
     // A narrow test only proves anything about the bits it actually tests.
     if (!isInt(value) || value.hi > widthMax(flags.width)) {
       return next;
@@ -1338,26 +1372,26 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
     return next;
   }
 
-  const lhsReg = flags.lhs.kind === "reg" ? flags.lhs.reg : null;
-  const rhsReg = flags.rhs.kind === "reg" ? flags.rhs.reg : null;
-  const lhsIsLen = lhsReg !== null && isLength(getReg(next, lhsReg));
-  const rhsIsLen = rhsReg !== null && isLength(getReg(next, rhsReg));
+  const lhsReg = flags.lhs.kind === "reg" ? flags.lhs.reg : -1;
+  const rhsReg = flags.rhs.kind === "reg" ? flags.rhs.reg : -1;
+  const lhsIsLen = lhsReg >= 0 && isLength(getRegIdx(next, lhsReg));
+  const rhsIsLen = rhsReg >= 0 && isLength(getRegIdx(next, rhsReg));
 
   if (condition === "e") {
-    if (lhsReg !== null) tightenRegister(next, lhsReg, rhs.lo, rhs.hi);
-    if (rhsReg !== null) tightenRegister(next, rhsReg, lhs.lo, lhs.hi);
+    if (lhsReg >= 0) tightenRegister(next, lhsReg, rhs.lo, rhs.hi);
+    if (rhsReg >= 0) tightenRegister(next, rhsReg, lhs.lo, lhs.hi);
     // The two operands hold one value, so a register compared equal to the length
     // variable *is* the length variable on this path.
-    if (rhsIsLen && lhsReg !== null) {
-      const value = getReg(next, lhsReg);
+    if (rhsIsLen && lhsReg >= 0) {
+      const value = getRegIdx(next, lhsReg);
       if (isInt(value)) {
-        setReg(next, lhsReg, intVal(value.lo, value.hi, 0, 0, value.align));
+        setRegIdx(next, lhsReg, intVal(value.lo, value.hi, 0, 0, value.align));
       }
     }
-    if (lhsIsLen && rhsReg !== null) {
-      const value = getReg(next, rhsReg);
+    if (lhsIsLen && rhsReg >= 0) {
+      const value = getRegIdx(next, rhsReg);
       if (isInt(value)) {
-        setReg(next, rhsReg, intVal(value.lo, value.hi, 0, 0, value.align));
+        setRegIdx(next, rhsReg, intVal(value.lo, value.hi, 0, 0, value.align));
       }
     }
     if (lhsIsLen) {
@@ -1372,66 +1406,66 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
   }
 
   if (condition === "ne") {
-    if (rhs.lo === 0 && rhs.hi === 0 && lhsReg !== null) {
+    if (rhs.lo === 0 && rhs.hi === 0 && lhsReg >= 0) {
       tightenRegister(next, lhsReg, Math.max(lhs.lo, 1), lhs.hi);
       if (lhsIsLen) {
         next.lenLo = Math.max(next.lenLo, 1);
       }
     }
-    if (lhs.lo === 0 && lhs.hi === 0 && rhsReg !== null) {
+    if (lhs.lo === 0 && lhs.hi === 0 && rhsReg >= 0) {
       tightenRegister(next, rhsReg, Math.max(rhs.lo, 1), rhs.hi);
       if (rhsIsLen) {
         next.lenLo = Math.max(next.lenLo, 1);
       }
     }
     // `lhs <= L` and `lhs != L` means `lhs < L`, which is the step-1 `jne` loop.
-    if (rhsIsLen && lhsReg !== null) {
-      const value = getReg(next, lhsReg);
+    if (rhsIsLen && lhsReg >= 0) {
+      const value = getRegIdx(next, lhsReg);
       if (isInt(value) && value.maxMinusLen === 0) {
-        setReg(
+        setRegIdx(
           next,
           lhsReg,
           intVal(value.lo, Math.min(value.hi, next.lenHi - 1), value.minMinusLen, -1),
         );
       }
     }
-    if (lhsIsLen && rhsReg !== null) {
-      const value = getReg(next, rhsReg);
+    if (lhsIsLen && rhsReg >= 0) {
+      const value = getRegIdx(next, rhsReg);
       if (isInt(value) && value.maxMinusLen === 0) {
-        setReg(
+        setRegIdx(
           next,
           rhsReg,
           intVal(value.lo, Math.min(value.hi, next.lenHi - 1), value.minMinusLen, -1),
         );
       }
     }
-    if (lhs.hi === rhs.lo && rhs.hi === rhs.lo && lhsReg !== null) {
+    if (lhs.hi === rhs.lo && rhs.hi === rhs.lo && lhsReg >= 0) {
       tightenRegister(next, lhsReg, lhs.lo, rhs.lo - 1);
     }
-    if (rhs.hi === lhs.lo && lhs.hi === lhs.lo && rhsReg !== null) {
+    if (rhs.hi === lhs.lo && lhs.hi === lhs.lo && rhsReg >= 0) {
       tightenRegister(next, rhsReg, rhs.lo, lhs.lo - 1);
     }
     return next.lenLo > next.lenHi ? null : next;
   }
 
   if (condition === "b") {
-    if (lhsReg !== null) tightenRegister(next, lhsReg, lhs.lo, Math.min(lhs.hi, rhs.hi - 1));
-    if (rhsReg !== null) tightenRegister(next, rhsReg, Math.max(rhs.lo, lhs.lo + 1), rhs.hi);
-    if (lhsReg !== null && rhsReg !== null) {
+    if (lhsReg >= 0) tightenRegister(next, lhsReg, lhs.lo, Math.min(lhs.hi, rhs.hi - 1));
+    if (rhsReg >= 0) tightenRegister(next, rhsReg, Math.max(rhs.lo, lhs.lo + 1), rhs.hi);
+    if (lhsReg >= 0 && rhsReg >= 0) {
       // Two values that are both multiples of `a` differ by at least `a`, so `lhs < rhs`
       // is `lhs <= rhs - a`; the same step carries every length relation the operands
       // hold, which is how a strided loop proves its wide loads fit inside a span.
-      const lhsValue = getReg(next, lhsReg);
-      const rhsValue = getReg(next, rhsReg);
+      const lhsValue = getRegIdx(next, lhsReg);
+      const rhsValue = getRegIdx(next, rhsReg);
       if (isInt(lhsValue) && isInt(rhsValue)) {
         const align = lhsValue.align < rhsValue.align ? lhsValue.align : rhsValue.align;
         if (align > 1) {
           tightenRegister(next, lhsReg, lhs.lo, Math.min(lhs.hi, rhs.hi - align));
         }
         if (rhsValue.maxMinusLen !== null) {
-          const value = getReg(next, lhsReg);
+          const value = getRegIdx(next, lhsReg);
           if (isInt(value)) {
-            setReg(
+            setRegIdx(
               next,
               lhsReg,
               intVal(
@@ -1445,9 +1479,9 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
           }
         }
         if (lhsValue.minMinusLen !== null) {
-          const value = getReg(next, rhsReg);
+          const value = getRegIdx(next, rhsReg);
           if (isInt(value)) {
-            setReg(
+            setRegIdx(
               next,
               rhsReg,
               intVal(
@@ -1462,10 +1496,10 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
         }
       }
     }
-    if (rhsIsLen && lhsReg !== null) {
-      const value = getReg(next, lhsReg);
+    if (rhsIsLen && lhsReg >= 0) {
+      const value = getRegIdx(next, lhsReg);
       if (isInt(value)) {
-        setReg(next, lhsReg, intVal(value.lo, value.hi, value.minMinusLen, tightenUpperRel(value.maxMinusLen, -1), value.align));
+        setRegIdx(next, lhsReg, intVal(value.lo, value.hi, value.minMinusLen, tightenUpperRel(value.maxMinusLen, -1), value.align));
       }
       next.lenLo = Math.max(next.lenLo, lhs.lo + 1);
     }
@@ -1476,12 +1510,12 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
   }
 
   if (condition === "be") {
-    if (lhsReg !== null) tightenRegister(next, lhsReg, lhs.lo, Math.min(lhs.hi, rhs.hi));
-    if (rhsReg !== null) tightenRegister(next, rhsReg, Math.max(rhs.lo, lhs.lo), rhs.hi);
-    if (rhsIsLen && lhsReg !== null) {
-      const value = getReg(next, lhsReg);
+    if (lhsReg >= 0) tightenRegister(next, lhsReg, lhs.lo, Math.min(lhs.hi, rhs.hi));
+    if (rhsReg >= 0) tightenRegister(next, rhsReg, Math.max(rhs.lo, lhs.lo), rhs.hi);
+    if (rhsIsLen && lhsReg >= 0) {
+      const value = getRegIdx(next, lhsReg);
       if (isInt(value)) {
-        setReg(next, lhsReg, intVal(value.lo, value.hi, value.minMinusLen, tightenUpperRel(value.maxMinusLen, 0)));
+        setRegIdx(next, lhsReg, intVal(value.lo, value.hi, value.minMinusLen, tightenUpperRel(value.maxMinusLen, 0)));
       }
     }
     if (lhsIsLen) {
@@ -1491,23 +1525,23 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
   }
 
   if (condition === "ae") {
-    if (lhsReg !== null) tightenRegister(next, lhsReg, Math.max(lhs.lo, rhs.lo), lhs.hi);
-    if (rhsReg !== null) tightenRegister(next, rhsReg, rhs.lo, Math.min(rhs.hi, lhs.hi));
+    if (lhsReg >= 0) tightenRegister(next, lhsReg, Math.max(lhs.lo, rhs.lo), lhs.hi);
+    if (rhsReg >= 0) tightenRegister(next, rhsReg, rhs.lo, Math.min(rhs.hi, lhs.hi));
     if (lhsIsLen) {
       next.lenLo = Math.max(next.lenLo, rhs.lo);
     }
-    if (rhsIsLen && lhsReg !== null) {
-      const value = getReg(next, lhsReg);
+    if (rhsIsLen && lhsReg >= 0) {
+      const value = getRegIdx(next, lhsReg);
       if (isInt(value)) {
-        setReg(next, lhsReg, intVal(value.lo, value.hi, tightenLowerRel(value.minMinusLen, 0), value.maxMinusLen));
+        setRegIdx(next, lhsReg, intVal(value.lo, value.hi, tightenLowerRel(value.minMinusLen, 0), value.maxMinusLen));
       }
     }
     return next.lenLo > next.lenHi ? null : next;
   }
 
   if (condition === "a") {
-    if (lhsReg !== null) tightenRegister(next, lhsReg, Math.max(lhs.lo, rhs.lo + 1), lhs.hi);
-    if (rhsReg !== null) tightenRegister(next, rhsReg, rhs.lo, Math.min(rhs.hi, lhs.hi - 1));
+    if (lhsReg >= 0) tightenRegister(next, lhsReg, Math.max(lhs.lo, rhs.lo + 1), lhs.hi);
+    if (rhsReg >= 0) tightenRegister(next, rhsReg, rhs.lo, Math.min(rhs.hi, lhs.hi - 1));
     if (lhsIsLen) {
       next.lenLo = Math.max(next.lenLo, rhs.lo + 1);
     }
@@ -1535,7 +1569,7 @@ export function solveFlow(
   const initial: FlowState =
     entry === null
       ? {
-          regs: [],
+          regs: new Array<RegVal>(16),
           lenLo: 0,
           lenHi: profile.maxInputBytes,
           lengthRegion: "buf",
@@ -1546,7 +1580,8 @@ export function solveFlow(
       : copyState(entry);
   if (entry === null) {
     for (const name of profile.calleeSaved) {
-      initial.regs[regIndex(name)] = { tag: "saved", origReg: name };
+      const idx = gprIndex(name);
+      initial.regs[idx] = { tag: "saved", origReg: idx };
     }
   }
   for (let i = 0; i < 16; i++) {
@@ -1555,16 +1590,85 @@ export function solveFlow(
     }
   }
   if (entry === null) {
-    initial.regs[regIndex(profile.inputPointerReg)] = ptrVal(0, 0, null);
-    initial.regs[regIndex(profile.inputLengthReg)] = intVal(0, profile.maxInputBytes, 0, 0);
+    initial.regs[gprIndex(profile.inputPointerReg)] = ptrVal(0, 0, null);
+    initial.regs[gprIndex(profile.inputLengthReg)] = intVal(0, profile.maxInputBytes, 0, 0);
   }
-  states[0] = initial;
+  states[0] = normalizeState(initial);
 
-  const work: number[] = [0];
+  // Reverse postorder worklist: a binary min-heap keyed by each instruction's rank in
+  // `cfg.rpo`, deduplicated by `inWork`. Every acyclic predecessor runs before its join,
+  // and a back edge revisits its loop header before work proceeds past the loop.
+  const rpoRank = new Int32Array(cfg.n);
+  for (let k = 0; k < cfg.rpo.length; k++) {
+    rpoRank[cfg.rpo[k] as number] = k;
+  }
+  const heap = new Int32Array(cfg.n);
+  const inWork = new Uint8Array(cfg.n);
+  let heapSize = 0;
+
+  const pushWork = (node: number): void => {
+    const rank = rpoRank[node] as number;
+    if (inWork[rank] !== 0) {
+      return;
+    }
+    inWork[rank] = 1;
+    let pos = heapSize;
+    heapSize += 1;
+    while (pos > 0) {
+      const parent = (pos - 1) >> 1;
+      const parentRank = heap[parent] as number;
+      if (parentRank <= rank) {
+        break;
+      }
+      heap[pos] = parentRank;
+      pos = parent;
+    }
+    heap[pos] = rank;
+  };
+
+  const popWork = (): number => {
+    const topRank = heap[0] as number;
+    inWork[topRank] = 0;
+    heapSize -= 1;
+    if (heapSize > 0) {
+      const last = heap[heapSize] as number;
+      let pos = 0;
+      while (true) {
+        const left = (pos << 1) + 1;
+        if (left >= heapSize) {
+          break;
+        }
+        const right = left + 1;
+        let child = left;
+        let childRank = heap[left] as number;
+        if (right < heapSize && (heap[right] as number) < childRank) {
+          child = right;
+          childRank = heap[right] as number;
+        }
+        if (last <= childRank) {
+          break;
+        }
+        heap[pos] = childRank;
+        pos = child;
+      }
+      heap[pos] = last;
+    }
+    return cfg.rpo[topRank] as number;
+  };
+
+  pushWork(0);
   let steps = 0;
   const limit = cfg.n * 64 + 64;
 
+  const isHeader = new Uint8Array(cfg.n);
+  for (const loop of cfg.loops) {
+    isHeader[loop.header] = 1;
+  }
+
   const isBackEdge = (from: number, to: number): boolean => {
+    if (isHeader[to] === 0) {
+      return false;
+    }
     for (const loop of cfg.loops) {
       if (loop.back === from && loop.header === to) {
         return true;
@@ -1577,11 +1681,10 @@ export function solveFlow(
     // Normalize against the facts this edge carries before any merge, so a relation a
     // guard established on the way is not lost to the order the states were built in.
     const incoming = normalizeState(incomingState);
-    const existingRaw = states[to] ?? null;
-    const existing = existingRaw === null ? null : normalizeState(existingRaw);
+    const existing = states[to] ?? null;
     if (existing === null) {
       states[to] = incoming;
-      work.push(to);
+      pushWork(to);
       return null;
     }
     if (isBackEdge(from, to)) {
@@ -1597,7 +1700,7 @@ export function solveFlow(
       }
       if (!equalState(existing, widened)) {
         states[to] = widened;
-        work.push(to);
+        pushWork(to);
       }
       return null;
     }
@@ -1612,12 +1715,12 @@ export function solveFlow(
     }
     if (!equalState(existing, joined)) {
       states[to] = joined;
-      work.push(to);
+      pushWork(to);
     }
     return null;
   };
 
-  while (work.length > 0) {
+  while (heapSize > 0) {
     steps += 1;
     if (steps > limit) {
       return {
@@ -1630,7 +1733,7 @@ export function solveFlow(
         ),
       };
     }
-    const index = work.pop() as number;
+    const index = popWork();
     const state = states[index] ?? null;
     if (state === null) {
       continue;

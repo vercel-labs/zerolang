@@ -76,18 +76,34 @@ export function regName(index: number, width: RegisterWidth, rexPresent: boolean
   return REG64[index] as string;
 }
 
+/** O(1) lookup from any GPR name (64/32/16/8-bit, including high-byte) to its index 0..15. */
+const GPR_INDEX_MAP: Map<string, number> = new Map<string, number>();
+for (let i = 0; i < 16; i++) {
+  GPR_INDEX_MAP.set(REG64[i] as string, i);
+  GPR_INDEX_MAP.set(REG32[i] as string, i);
+  GPR_INDEX_MAP.set(REG16[i] as string, i);
+  GPR_INDEX_MAP.set(REG8[i] as string, i);
+}
+GPR_INDEX_MAP.set("ah", 0);
+GPR_INDEX_MAP.set("ch", 1);
+GPR_INDEX_MAP.set("dh", 2);
+GPR_INDEX_MAP.set("bh", 3);
+
+/** The integer index 0..15 of a general-purpose register at any width, or -1 for non-GPRs. */
+export function gprIndex(name: string): number {
+  const idx = GPR_INDEX_MAP.get(name);
+  return idx === undefined ? -1 : idx;
+}
+
+/** The canonical 64-bit name of a general-purpose register index 0..15. */
+export function regName64(index: number): string {
+  return REG64[index] as string;
+}
+
 /** Maps any width-specific register name to its 64-bit name, which identifies it. */
 export function normalizeReg(name: string): string {
-  for (let i = 0; i < 16; i++) {
-    if (name === REG64[i] || name === REG32[i] || name === REG16[i] || name === REG8[i]) {
-      return REG64[i] as string;
-    }
-  }
-  if (name === "ah") return "rax";
-  if (name === "ch") return "rcx";
-  if (name === "dh") return "rdx";
-  if (name === "bh") return "rbx";
-  return name;
+  const idx = GPR_INDEX_MAP.get(name);
+  return idx === undefined ? name : (REG64[idx] as string);
 }
 
 export function widthOfReg(name: string): OperandWidth {
@@ -162,6 +178,27 @@ export const LEAF_PROFILE: LeafProfile = {
   redZoneBytes: 128,
   widenCap: 8192,
   allowedSideEffects: ["pure"],
+  trapByte: 0xcc,
+  stackReg: "rsp",
+  inputPointerReg: "rdi",
+  inputLengthReg: "rsi",
+  resultReg: "rax",
+  calleeSaved: CALLEE_SAVED,
+  callerSaved: CALLER_SAVED,
+};
+
+export const FUNC_V2_PROFILE: LeafProfile = {
+  id: "zerolang-func-v2",
+  target: "linux-x86_64",
+  abi: "zerolang-func-v2",
+  maxLeafBytes: 4096,
+  maxInputBytes: 4096,
+  maxStackBytes: 512,
+  maxFrameBytes: 512,
+  maxLocalBytes: 512,
+  redZoneBytes: 128,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
   trapByte: 0xcc,
   stackReg: "rsp",
   inputPointerReg: "rdi",
@@ -368,10 +405,61 @@ export function simdProfileVerdict(insn: PolicyInsn): PolicyVerdict {
   return { ok: true };
 }
 
-/** Dispatches the allowlist verdict for a declared catalog ISA profile. */
+/**
+ * The zerolang-func-v2 allowlist policy: baseline x86-64 scalar integer functions up to
+ * 4 KiB with explicit stack frames. Vector instructions belong to zerolang-simd-v1, and
+ * raw syscalls, lock prefixes, and stack-pointer push/pop remain refused.
+ */
+export function funcV2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  if (insn.opClass === "syscall") {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: "syscall: raw system calls are not part of the zerolang-func-v2 profile",
+    };
+  }
+  if (insn.opClass === "push" || insn.opClass === "pop") {
+    const pushed = insn.opClass === "push";
+    const reg = pushed ? (insn.readsRegs[0] ?? "") : (insn.writesRegs[0] ?? "");
+    if (reg === "rsp") {
+      return {
+        ok: false,
+        code: REFUSAL_CODE,
+        message: `${insn.opName} rsp is not allowed in zerolang-func-v2`,
+      };
+    }
+  }
+  if (insn.lockPrefix === true) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `${insn.opName} under a lock prefix is not allowed in zerolang-func-v2`,
+    };
+  }
+  if (insn.opClass.startsWith("sse_")) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `${insn.opName} is not part of the zerolang-func-v2 allowlist`,
+    };
+  }
+  if (SIMD_V1_CLASSES.indexOf(insn.opClass) < 0) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `${insn.opName} is not part of the zerolang-func-v2 allowlist`,
+    };
+  }
+  return { ok: true };
+}
+
+/** Dispatches the allowlist verdict for a declared ISA profile. */
 export function profileVerdictFor(profileId: string, insn: PolicyInsn): PolicyVerdict {
   if (profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1") {
     return leafProfileVerdict(insn);
+  }
+  if (profileId === "zerolang-func-v2") {
+    return funcV2ProfileVerdict(insn);
   }
   if (profileId === "zerolang-simd-v1") {
     return simdProfileVerdict(insn);
@@ -381,4 +469,18 @@ export function profileVerdictFor(profileId: string, insn: PolicyInsn): PolicyVe
     code: REFUSAL_CODE,
     message: `unknown ISA profile "${profileId}"`,
   };
+}
+
+/** Resolves a profile object by its identifier, or null when unknown. */
+export function profileById(profileId: string): LeafProfile | null {
+  if (profileId === LEAF_PROFILE.id) {
+    return LEAF_PROFILE;
+  }
+  if (profileId === FUNC_V2_PROFILE.id) {
+    return FUNC_V2_PROFILE;
+  }
+  if (profileId === SIMD_PROFILE.id) {
+    return SIMD_PROFILE;
+  }
+  return null;
 }
