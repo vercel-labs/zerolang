@@ -33,7 +33,7 @@ import {
 } from "./domain.ts";
 import { certifyLoops } from "./loops.ts";
 import { solveFlow } from "./transfer.ts";
-import { normalizeReg, type LeafProfile } from "./isa-profile.ts";
+import { normalizeReg, regName64, type LeafProfile } from "./isa-profile.ts";
 
 export type { Violation };
 
@@ -83,7 +83,7 @@ function walkBounds(
     return { offLo: offLo, offHi: offHi, maxOffMinusLen: null };
   }
   for (const walk of value.walks) {
-    const index = regIndex(walk.reg);
+    const index = walk.reg;
     if (index < 0) {
       continue;
     }
@@ -172,7 +172,7 @@ function frameAccessProblem(
     if (slot !== undefined && slot.kind === "savedReg") {
       return (
         "stack access overlaps " +
-        slot.origReg +
+        regName64(slot.origReg) +
         ", which this routine saved at [rsp + " +
         String(frame.rspOffset - depth) +
         "] and has not popped"

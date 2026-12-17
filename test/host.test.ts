@@ -294,6 +294,17 @@ test("a syscall outside the allowlist kills the guest", () => {
   assert.equal(result.signalName, "SIGSYS");
 });
 
+test("a disallowed syscall stops under ptrace without triggering a core dump", () => {
+  const traced = run(SYSCALL_GETPID, new Uint8Array(0), { trace: true });
+  assert.equal(traced.ok, false);
+  assert.equal(traced.outcome, "seccomp");
+  assert.equal(traced.signalName, "SIGSYS");
+  const helper: string = readFileSync(join(ROOT, "native", "guest-exec.c"), "utf8");
+  assert.equal(helper.includes("SECCOMP_RET_TRAP"), true, "the filter traps to ptrace with SIGSYS");
+  assert.equal(helper.includes("SECCOMP_RET_KILL_PROCESS"), false, "no direct seccomp kill that enters do_coredump");
+  assert.equal(helper.includes("SECCOMP_RET_KILL_THREAD"), false, "no direct seccomp kill that enters do_coredump");
+});
+
 test("every run reports its isolation", () => {
   const result = run(RET_42, new Uint8Array(0));
   assert.equal(result.isolation.seccomp, true);

@@ -20,7 +20,7 @@
  *     every length, 0 included;
  *   - a fixed 64 KiB stack with a guard page below it;
  *   - PR_SET_NO_NEW_PRIVS and a seccomp-bpf allowlist of read, write, exit_group, and
- *     rt_sigreturn. Every other syscall kills the process;
+ *     rt_sigreturn. Every other syscall stops the guest with SIGSYS and the parent kills it;
  *   - RLIMIT_AS, RLIMIT_CPU, RLIMIT_CORE, RLIMIT_FSIZE, RLIMIT_NOFILE, and RLIMIT_STACK;
  *   - no descriptors beyond stdio, which leaves it no network, credentials, or file.
  *
@@ -371,18 +371,21 @@ static int add_declared(const char *name, char *bad, size_t bad_size) {
 }
 
 /* Turn a declared set into one filter: the arch check, then one equality test per number
- * that jumps past the kill, then the kill. An undeclared syscall kills the process, so a
- * guest can reach nothing the caller did not write down. */
+ * that jumps past the trap, then the trap. SECCOMP_RET_TRAP aborts an undeclared syscall
+ * and raises SIGSYS so the tracer catches the stop and kills the child with SIGKILL.
+ * Killing the process directly from seccomp would instead enter Linux do_coredump(), which
+ * ignores RLIMIT_CORE = 0 when core_pattern pipes to a handler like apport or
+ * systemd-coredump and can stall exit past the wall-clock deadline. */
 static void build_filter(void) {
   int n = g_declared_count;
   size_t k = 0;
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch));
   g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0);
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
+  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr));
   for (int i = 0; i < n; i++)
     g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)g_declared[i], (uint8_t)(n - i), 0);
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
+  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
 }
 

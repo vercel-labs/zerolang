@@ -66,7 +66,9 @@ export type ByteSourceMap = {
 
 export type ParseMapResult = { ok: true; map: ByteSourceMap } | { ok: false; error: ParseError };
 
-/** The largest gap a source may leave between two rulers, in bytes. */
+export type GapMeasureResult = { ok: true; totalBytes: number } | { ok: false; error: ParseError };
+
+/** The largest cumulative gap or image size a gapped source may describe, in bytes. */
 export const MAX_GAP_FILL: number = 64 * 1024 * 1024;
 
 /** The offset notation the byte ruler uses: hex digits, optionally `0x`-prefixed. */
@@ -173,6 +175,77 @@ export function parseHexWithMap(text: string, file: string): ParseMapResult {
 }
 
 /**
+ * Measures the cumulative byte length of a gapped hex source without allocating gap bytes.
+ * Refuses backwards rulers and cumulative sizes past `maxTotalBytes` before any allocation.
+ */
+export function measureHexWithGaps(
+  text: string,
+  maxTotalBytes: number = MAX_GAP_FILL,
+): GapMeasureResult {
+  const parsed = parseHexInput(text);
+  if (parsed.ok === false) {
+    return { ok: false, error: parsed.error };
+  }
+
+  const sourceLines = text.split("\n");
+  let cursor = 0;
+  let totalGap = 0;
+  for (let i = 0; i < sourceLines.length; i++) {
+    const raw = sourceLines[i] as string;
+    const semicolon = raw.indexOf(";");
+    const body = semicolon < 0 ? raw : raw.slice(0, semicolon);
+    const ruler = readRuler(body.trim());
+
+    if (ruler.rulerOffset !== null && ruler.rulerOffset !== cursor) {
+      if (ruler.rulerOffset < cursor) {
+        return {
+          ok: false,
+          error: {
+            code: "ruler-backwards",
+            line: i + 1,
+            text: String(ruler.rulerOffset),
+            message: "ruler-backwards on line " + String(i + 1) + ": " + String(ruler.rulerOffset) +
+              " is before the " + String(cursor) + " bytes already written",
+          },
+        };
+      }
+      const gap: number = ruler.rulerOffset - cursor;
+      totalGap += gap;
+      if (gap > MAX_GAP_FILL || totalGap > MAX_GAP_FILL || ruler.rulerOffset > maxTotalBytes) {
+        return {
+          ok: false,
+          error: {
+            code: "ruler-gap",
+            line: i + 1,
+            text: String(ruler.rulerOffset),
+            message: "ruler-gap on line " + String(i + 1) + ": cumulative size " + String(ruler.rulerOffset) +
+              " bytes is above the " + String(maxTotalBytes) + " byte limit",
+          },
+        };
+      }
+      cursor = ruler.rulerOffset;
+    }
+
+    const width = countBytes(ruler.rest);
+    cursor += width;
+    if (cursor > maxTotalBytes) {
+      return {
+        ok: false,
+        error: {
+          code: "ruler-gap",
+          line: i + 1,
+          text: String(cursor),
+          message: "ruler-gap on line " + String(i + 1) + ": cumulative size " + String(cursor) +
+            " bytes is above the " + String(maxTotalBytes) + " byte limit",
+        },
+      };
+    }
+  }
+
+  return { ok: true, totalBytes: cursor };
+}
+
+/**
  * Parses a hex source whose rulers are absolute byte offsets, the way `xxd -r` writes the
  * file it describes: a ruler past the current offset moves the writing position forward,
  * and the bytes it skips are zeros. An author reserves space that way for a segment, an
@@ -182,9 +255,17 @@ export function parseHexWithMap(text: string, file: string): ParseMapResult {
  *
  * The bytes are the image's bytes, not `parseHexInput`'s: the gaps are part of them. The
  * line framing is the same in every other respect, and an offset resolves to its line the
- * same way.
+ * same way. The cumulative size is checked before any zero bytes are allocated.
  */
-export function parseHexWithGaps(text: string, file: string): ParseMapResult {
+export function parseHexWithGaps(
+  text: string,
+  file: string,
+  maxTotalBytes: number = MAX_GAP_FILL,
+): ParseMapResult {
+  const measured = measureHexWithGaps(text, maxTotalBytes);
+  if (measured.ok === false) {
+    return { ok: false, error: measured.error };
+  }
   const parsed = parseHexInput(text);
   if (parsed.ok === false) {
     return { ok: false, error: parsed.error };
@@ -209,32 +290,8 @@ export function parseHexWithGaps(text: string, file: string): ParseMapResult {
       spanKind = read.marker;
     }
 
-    if (ruler.rulerOffset !== null && ruler.rulerOffset !== bytes.length) {
-      if (ruler.rulerOffset < bytes.length) {
-        return {
-          ok: false,
-          error: {
-            code: "ruler-backwards",
-            line: i + 1,
-            text: String(ruler.rulerOffset),
-            message: "ruler-backwards on line " + String(i + 1) + ": " + String(ruler.rulerOffset) +
-              " is before the " + String(bytes.length) + " bytes already written",
-          },
-        };
-      }
+    if (ruler.rulerOffset !== null && ruler.rulerOffset > bytes.length) {
       const gap: number = ruler.rulerOffset - bytes.length;
-      if (gap > MAX_GAP_FILL) {
-        return {
-          ok: false,
-          error: {
-            code: "ruler-gap",
-            line: i + 1,
-            text: String(ruler.rulerOffset),
-            message: "ruler-gap on line " + String(i + 1) + ": a gap of " + String(gap) +
-              " bytes is above the " + String(MAX_GAP_FILL) + " byte limit",
-          },
-        };
-      }
       for (let g = 0; g < gap; g++) bytes.push(0);
     }
 

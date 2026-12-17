@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import { digestBytes, digestText } from "../receipt/receipt.ts";
 import type { CatalogRange } from "../verify/elf.ts";
-import { LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
+import { FUNC_V2_PROFILE, LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 
 /** The catalog bundle a range holds: its name, its version, and the digest that pins it. */
 export type CatalogRecord = {
@@ -81,6 +81,9 @@ export const MAX_IMAGE_BYTES = 1048576;
 export function profileForAbi(abi: string): LeafProfile | null {
   if (abi === LEAF_PROFILE.abi) {
     return LEAF_PROFILE;
+  }
+  if (abi === FUNC_V2_PROFILE.abi) {
+    return FUNC_V2_PROFILE;
   }
   if (abi === SIMD_PROFILE.abi) {
     return SIMD_PROFILE;

@@ -43,7 +43,8 @@ There is no parallel source tree, no per-module hex directory, and no build step
   same name, are refused: a write through one range may not change a byte another
   range's receipt covers.
 - A range's capacity is bounded by the profile the project's `abi` names: the leaf
-  profile (`zerolang-leaf-v1`) reserves a 128-byte slot, the SIMD profile
+  profile (`zerolang-leaf-v1`) reserves a 128-byte slot, the v2 function profile
+  (`zerolang-func-v2`) reserves 4096 bytes, the SIMD profile
   (`zerolang-simd-v1`) reserves 4096 bytes, and the module profile
   (`zerolang-module-v1`) reserves 65536 bytes. `zero create --abi <id>` selects the
   project's ABI (defaulting to `zerolang-leaf-v1`), and every project command verifies
@@ -421,7 +422,13 @@ Rules, all mandatory, for both primitives:
 7. **No entry into range interior.** Nothing outside a range may branch to an offset
    that is not listed in `allowed_edges`; nothing may fall through into `0xCC` padding.
 8. **Nothing runs until everything verifies.** The static verifier and the isolated
-   guest must both pass before publication, and publication is atomic.
+   guest must both pass before publication, and publication is atomic. When `edit` or
+   `write` modifies an authored range whose contract, placement, verifier version,
+   profile, target, and ABI are unchanged from the authenticated base revision, the
+   verifier checks only the edited range (while still validating catalog placement pins
+   that the edited range may call) and reports the checked range IDs in `verified_ranges`.
+   Any contract or placement change, including `catalog place`, or any verifier or
+   profile change re-verifies every range.
 9. **No imperative patch language.** There is no `add_slot`, no spill, no auto-grow,
    no multi-step patch script. One edit is one conditional equal-length replacement, and
    one write is one replacement of a range's bytes and its declared length.
@@ -540,7 +547,7 @@ only names them.
 - A loop that counts down from a known positive start and repeats on `jnz` or `jne` is bounded by that same guard: the header joins the entry value with the guarded value the back edge delivers, the range it keeps never reaches zero on a pass that repeats the loop, and the counter therefore cannot underflow at its update. The bound reaches only as far as the widening cap the domain holds, so a start past that cap is refused rather than assumed to terminate.
 - Memory access has one bounds equation, checked at every access the analysis reaches. RIP-relative and absolute addressing are refused. An input read must go through a register that still holds a pointer into the buffer, must be a read, and must satisfy all of: the lowest offset is at least zero, the highest offset plus the access width stays within the maximum input size, and either that same bound stays within the proven input length or a relation that covers the width places the read there. Two relations can: an index carries `counter <= len - k`, or the pointer itself carries a joint relation with a counter, `offset + counter == len + k`, whose counter still holds at least the width being read. A scan bounded by a constant instead of the input length is rejected.
 - Stack access is the frame the routine allocated plus the System V red zone. A `[rsp + disp]` operand names, with no index register, a byte at depth `rspOffset - disp` below the entry `rsp`, where `rspOffset` is how far the current `rsp` sits below it: depth 0 is the return address, and the frame reaches to the deepest allocation the routine has made. An access may touch depths `1` through the frame extent, or the red zone `[rsp - 128, rsp)` below the current `rsp`; anything above the frame reaches the return address or the caller's frame and is refused. A slot that holds a saved register is refused to both read and write until its `pop`. `push` and `pop` are 8 bytes, may not name `rsp`, and a 16-bit prefixed `push`, `pop`, or `ret` is refused rather than modelled. `push` saves a callee-saved register in `zerolang-leaf-v1`, and any general register in a profile that allows a frame. A whole-eight-byte `mov` stores the value it writes in the slot it covers, so a reload of that slot gives the value back with the bounds it had; a narrower or wider store leaves scratch the result of which is unknown. Saved-register balance is per path: a join must see the same `rsp` depth, the same frame extent, and the same live saved registers, `pop` must restore the register its `push` saved, and every `ret` requires a released frame and every callee-saved register back at its entry value.
-- A profile with a local frame, `zerolang-simd-v1` among them, accepts `sub rsp, imm` and `add rsp, imm` for a positive immediate that is a multiple of eight, up to `maxLocalBytes` of locals and `maxFrameBytes` of frame in total. `add rsp, imm` may not move `rsp` above the registers pushed. A profile whose `maxLocalBytes` is zero, `zerolang-leaf-v1` among them, accepts no explicit frame: `rsp` moves only through `push` and `pop`. Any other write to `rsp` is refused as `stack-imbalance`, including one through a register, an `lea`, or an immediate that is not a multiple of eight.
+- A profile with a local frame, `zerolang-func-v2`, `zerolang-simd-v1`, and `zerolang-module-v1` among them, accepts `sub rsp, imm` and `add rsp, imm` for a positive immediate that is a multiple of eight, up to `maxLocalBytes` of locals and `maxFrameBytes` of frame in total. `add rsp, imm` may not move `rsp` above the registers pushed. A profile whose `maxLocalBytes` is zero, `zerolang-leaf-v1` among them, accepts no explicit frame: `rsp` moves only through `push` and `pop`. Any other write to `rsp` is refused as `stack-imbalance`, including one through a register, an `lea`, or an immediate that is not a multiple of eight.
 - A direct `call` to a pinned contract whose `abi.stack_align` is 16 needs the frame and the pushed registers to leave `rsp` on a 16-byte boundary at the call, which is an odd number of eight-byte slots below the return address, and needs the caller's frame plus the return address plus the callee's `abi.stack_bytes` to stay within `maxStackBytes`.
 - Any fact the verifier cannot prove is a rejection, not a warning.
 - A leaf is at most 128 bytes. The last instruction must terminate: falling out of the leaf into `0xCC` padding is `edge-into-trap`. Every instruction must be reachable from the entry: an unreachable instruction is refused as `unreachable-instruction`, because an access that the proof never sees is still an access.
@@ -674,7 +681,7 @@ change, and nothing is assembled, rewritten, or relocated.
   with the image's own before the first case runs, and the first difference is refused as
   `source-image-mismatch` with the offset, both bytes, and the line. A source longer than the
   image is refused as `source-length-mismatch`, a ruler that moves backwards as
-  `ruler-backwards`, and a gap above 64 MiB as `ruler-gap`.
+  `ruler-backwards`, and cumulative gaps or total size above 64 MiB as `ruler-gap`.
 - The report carries `ok`, `code` (`fuzzed` or `crash`), `mode`, `file`, `source`, `argv`,
   `seed`, `iterations`, `cases`, `crashes`, `shrinkCases`, `outcomes`, `limits`, `faults`, and
   `verified: false`. Each `faults` row carries `signal`, `signalName`, `faultClass`,
