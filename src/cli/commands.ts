@@ -46,6 +46,7 @@ import {
 import { openEvaluatorKey, readEvaluatorKey } from "../receipt/key.ts";
 import {
   appDigest,
+  edgesProblem,
   findRange,
   intentDigest,
   loadProject,
@@ -1017,6 +1018,17 @@ function observeCommand(args: Args): number {
   if (revision.ok === false) {
     return refuse(revision.code, revision.message);
   }
+  // The report names an authenticated receipt, so the receipt is checked before anything
+  // from it is reported: an unauthenticated one could name ranges and digests the
+  // evaluator never recorded.
+  const key = readEvaluatorKey();
+  if (key === null) {
+    return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
+  }
+  const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, key);
+  if (checked.ok === false) {
+    return refuse("receipt-untrusted", checked.message);
+  }
   const wanted = flagValue(args, "range");
   const ranges = revision.sealed.receipt.ranges;
   let chosen: RangeRecord | null = null;
@@ -1524,6 +1536,17 @@ function restoreProjectText(dir: string, text: string | null): void {
 }
 
 /**
+ * An allowed edge list, checked as data before anything compares it. Both lists come from
+ * editable files, so a list is only a plain value: a real array, no longer than the range
+ * has offsets, holding integer offsets inside the range. Comparing first would let an
+ * array-like object with a huge length drive the loop, so the shape is refused here.
+ */
+function edgeListRefusal(name: string, edges: readonly number[], capacity: number): string | null {
+  const problem = edgesProblem(edges, capacity);
+  return problem === null ? null : name + ": " + problem;
+}
+
+/**
  * A refusal when the working image is not the image the revision's receipt describes. The
  * receipt authenticates the snapshot in the store, so a working `app` the project changed
  * after publication would otherwise be verified, and run, under a receipt that never
@@ -1542,7 +1565,8 @@ function workingImageDrift(app: readonly number[], receipt: Receipt): { code: st
 }
 
 /** The first difference between the project's ranges and the ones the receipt recorded. */
-function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRecord[]): string | null {  if (project.length !== receipt.length) {
+function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRecord[]): string | null {
+  if (project.length !== receipt.length) {
     return "the project has " + String(project.length) + " ranges, the authenticated revision has " + String(receipt.length);
   }
   for (let i = 0; i < project.length; i++) {
@@ -1560,6 +1584,14 @@ function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRe
     }
     if (left.used_length !== right.used_length) {
       return name + " has used length " + String(left.used_length) + ", the authenticated revision has " + String(right.used_length);
+    }
+    const leftEdges = edgeListRefusal(name + " in the project", left.allowed_edges, left.capacity);
+    if (leftEdges !== null) {
+      return leftEdges;
+    }
+    const rightEdges = edgeListRefusal(name + " in the authenticated revision", right.allowed_edges, right.capacity);
+    if (rightEdges !== null) {
+      return rightEdges;
     }
     if (left.allowed_edges.length !== right.allowed_edges.length) {
       return name + " has " + String(left.allowed_edges.length) + " allowed edges, the authenticated revision has " + String(right.allowed_edges.length);
@@ -1600,6 +1632,8 @@ function testCommand(args: Args): number {
   if (suite.kind === "invalid") {
     return refuse("suite-invalid", suite.message);
   }
+  // `test` reports what the working image was verified to be against the current revision,
+  // so a project with no published revision has nothing to authenticate it against.
   const current = currentDigest(project.dir);
   let recorded = 0;
   let recordedReceipt: Receipt | null = null;
@@ -1737,6 +1771,11 @@ function receiptCommand(args: Args): number {
   if (revision.ok === false) {
     return refuse(revision.code, revision.message);
   }
+  // The revision is checked against the working image, not only against the snapshot it
+  // stores: a swapped `app` file is refused here instead of being reported as verified.
+  if (sameBytes(project.app, revision.app) === false) {
+    return refuse("stale-base", "the working image is not revision " + current);
+  }
   const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, key);
   if (checked.ok === false) {
     emit(JSON.stringify({ ok: false, code: checked.code, message: checked.message, field: checked.field, problems: checked.problems }, null, 2));
@@ -1751,6 +1790,13 @@ function receiptCommand(args: Args): number {
       emit(JSON.stringify({ ok: false, code: slack.code, message: slack.message, offset: slack.offset }, null, 2));
       return EXIT_REJECTED;
     }
+  }
+  // `receipt` reports a project as verified, so the project's own range table has to be
+  // the one the sealed receipt recorded. A spec edited after publication cannot make a
+  // verified report describe ranges the evaluator never checked.
+  const rangeDrift = rangesMismatch(project.file.ranges, revision.sealed.receipt.ranges);
+  if (rangeDrift !== null) {
+    return refuse("receipt-untrusted", rangeDrift);
   }
   // The receipt describes the stored image, and the project's working image has to be that
   // image: a receipt reported for a different `app` would certify bytes nobody published.

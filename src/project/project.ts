@@ -186,6 +186,11 @@ export function parseRanges(texts: readonly string[], abi: string): RangeSpec[] 
       }
     }
     edges.sort((a, b) => a - b);
+    for (let i = 1; i < edges.length; i++) {
+      if (edges[i] === edges[i - 1]) {
+        return { ok: false, code: "edge-out-of-range", message: `range ${range_id} lists edge ${edges[i]} twice` };
+      }
+    }
     ranges.push({ range_id, file_offset, capacity, used_length: capacity, allowed_edges: edges });
   }
   const overlap = rangeOverlap(ranges);
@@ -274,6 +279,10 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
         };
       }
     }
+    const edges = edgesProblem(range.allowed_edges, range.capacity);
+    if (edges !== null) {
+      return { ok: false, code: "project-invalid", message: `range ${range.range_id}: ${edges}` };
+    }
   }
   const overlap = rangeOverlap(parsed.ranges);
   if (overlap !== null) {
@@ -298,6 +307,28 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     return { ok: false, code: "project-invalid", message: `the image is ${app.length} bytes, past the ${MAX_IMAGE_BYTES}-byte image bound` };
   }
   return { ok: true, project: { dir, file: parsed, intent, tests, app } };
+}
+
+/**
+ * The first problem with a range's allowed edges, or null. The list is read from an
+ * editable file, so it is treated as a plain value: a real array, no longer than the range
+ * has offsets, holding integer offsets inside the range. A comparison that read an
+ * array-like value with a huge length would run for its claimed length.
+ */
+export function edgesProblem(edges: readonly number[], capacity: number): string | null {
+  if (Array.isArray(edges) === false) {
+    return "the allowed edges are not a list";
+  }
+  if (Number.isInteger(capacity) === false || capacity <= 0 || edges.length > capacity) {
+    return "the allowed edges are " + String(edges.length) + " entries for a capacity of " + String(capacity);
+  }
+  for (let i = 0; i < edges.length; i++) {
+    const edge = edges[i] as unknown;
+    if (typeof edge !== "number" || Number.isInteger(edge) === false || edge < 0 || edge >= capacity) {
+      return "an allowed edge is not an offset inside the range";
+    }
+  }
+  return null;
 }
 
 export function findRange(project: Project, rangeId: string): RangeSpec | null {

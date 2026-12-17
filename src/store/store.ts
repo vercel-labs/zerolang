@@ -94,8 +94,9 @@ const EXCLUSIVE_CREATE: number =
 
 function writePointer(dir: string, digest: string): void {
   const target = pointerPath(dir);
-  // A fresh name under the pointer's directory: a rename is only atomic within one
-  // filesystem, and the pointer file is swapped by one.
+  // A fresh name under the pointer's directory, created exclusively: a rename is only
+  // atomic within one filesystem, and a symbolic link planted at a fixed temporary name
+  // would be followed. The rename replaces whatever entry sits at the pointer name.
   const temporary = join(dir, ".current-" + randomBytes(8).toString("hex") + ".tmp");
   const payload: CurrentPointer = { schema: CURRENT_SCHEMA, digest };
   const text = JSON.stringify(payload, null, 2) + "\n";
