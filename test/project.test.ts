@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { createHash } from "node:crypto";
 
-import { receiptMac, sealReceipt, serializeReceipt, type SealedReceipt } from "../src/receipt/receipt.ts";
+import { receiptMac, sealReceipt, serializeReceipt, type RangeRecord, type SealedReceipt } from "../src/receipt/receipt.ts";
 import { KEY_FILE, runCli as runZerolang } from "./harness.ts";
 
 /** A leaf the verifier accepts: sum the input bytes in rax. */
@@ -497,6 +497,58 @@ test("an allowed edges value that is not a list is refused, not compared", () =>
     report.code === "envelope-mismatch" || report.code === "store-unavailable",
     "refused as envelope-mismatch or store-unavailable, got " + String(report.code),
   );
+});
+
+test("a receipt that fails its MAC skips the range digest pass", () => {
+  const dir = createProject();
+  const current = String(json(runZerolang(["revisions", "--project", dir])).current);
+  const path = join(dir, "revisions", current.slice("sha256:".length), "receipt.json");
+  const stored = JSON.parse(readFileSync(path, "utf8")) as SealedReceipt;
+  // The range digest no longer matches the image, and the contents are re-hashed so the
+  // seal digest holds. Only the MAC is wrong, so a checker that ran the digest pass anyway
+  // would report a second problem.
+  (stored.receipt.ranges[0] as { digest: string }).digest = "sha256:" + "0".repeat(64);
+  stored.seal.digest = "sha256:" + createHash("sha256").update(serializeReceipt(stored.receipt)).digest("hex");
+  stored.seal.mac = receiptMac(stored.receipt, "not-the-evaluator-key");
+  writeFileSync(path, JSON.stringify(stored, null, 2) + "\n");
+
+  const checked = runZerolang(["receipt", "--project", dir]);
+  assert.equal(checked.status, 1, checked.stdout);
+  const report = json(checked);
+  assert.equal(report.code, "envelope-mismatch");
+  assert.equal(report.field, "mac");
+  assert.equal((report.problems as unknown[]).length, 1, "the range digest pass did not run");
+});
+
+test("a receipt whose ranges overlap is refused", () => {
+  const dir = createProject();
+  const current = String(json(runZerolang(["revisions", "--project", dir])).current);
+  const path = join(dir, "revisions", current.slice("sha256:".length), "receipt.json");
+  const stored = JSON.parse(readFileSync(path, "utf8")) as SealedReceipt;
+  const key = readFileSync(KEY_FILE, "utf8").trim();
+  // Many ranges over the same bytes, signed by the evaluator: a per-range pass would copy
+  // the image once for each of them.
+  const template = stored.receipt.ranges[0] as RangeRecord;
+  const ranges: RangeRecord[] = [];
+  for (let i = 0; i < 2000; i++) {
+    ranges.push({
+      range_id: "leaf_" + String(i),
+      file_offset: template.file_offset,
+      image_relative_va: template.image_relative_va,
+      capacity: template.capacity,
+      used_length: template.used_length,
+      digest: template.digest,
+      allowed_edges: [],
+    });
+  }
+  writeFileSync(path, JSON.stringify(sealReceipt({ ...stored.receipt, ranges }, key), null, 2) + "\n");
+
+  const checked = runZerolang(["receipt", "--project", dir]);
+  assert.equal(checked.status, 1, checked.stdout);
+  const report = json(checked);
+  assert.equal(report.code, "envelope-mismatch");
+  assert.equal(report.field, "ranges");
+  assert.match(String(report.message), /overlaps/);
 });
 
 test("a receipt.json written by an author is refused by receipt and by edit", () => {

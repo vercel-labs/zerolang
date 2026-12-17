@@ -309,7 +309,9 @@ $ zero rollback --project ret2 --to sha256:3aecaad21ee2598e22821dd33df1814617ef7
 A successful `zero receipt` reports `code` `verified`, the current `revision`, the `receipt_digest`,
 the number of `ranges`, and the number of `cases` the receipt recorded. A receipt that does not
 check is refused with `receipt-untrusted`, or with `envelope-mismatch` and a list of `problems`. A
-range digest that does not match the image bytes is one of those `problems`.
+range digest that does not match the image bytes is one of those `problems`. The receipt is
+authenticated before its ranges are read, and a receipt whose ranges overlap or run past the image
+is refused.
 
 `zero receipt` and `zero test` refuse with `stale-base` when the working image `app` is not the
 current revision. The receipt covers the revision, so a different working image is refused rather

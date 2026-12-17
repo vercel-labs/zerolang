@@ -158,8 +158,10 @@ Each range record:
 `used_length` never exceeds `capacity`. `allowed_edges` lists the only offsets inside
 the range that something outside the range may branch to. It is a JSON array of
 integers, strictly increasing and shorter than the range has offsets, and a value of
-any other shape is refused before a comparison reads it. `digest` covers the range's
-used bytes and is re-derived from the image on every check.
+any other shape is refused before a comparison reads it. Range records name disjoint
+slots inside the image, and a receipt whose ranges overlap or run past the image is
+refused. `digest` covers the range's used bytes and is re-derived from the image on
+every check.
 
 Symbol and reference indices are **recomputed** from the checked profile and the
 actual bytes on every verification. A receipt never carries editable semantic
@@ -456,9 +458,11 @@ only names them.
   same order). Any difference is `receipt-untrusted`. The receipt, not a hand-edited
   project file, decides which bytes were verified. `receipt`, `edit`, and `write` refuse
   the same difference, and `checkReceipt` re-derives every range digest from the image,
-  so a receipt whose digests do not match the bytes it names is refused. A project with
-  no published revision has nothing to authenticate the image against, so `test` refuses
-  it rather than reporting the bytes as verified.
+  so a receipt whose digests do not match the bytes it names is refused. The receipt
+  authenticates before its ranges are read: a bad seal or MAC is refused on its own, and
+  the range passes only run for a receipt this evaluator signed. A project with no
+  published revision has nothing to authenticate the image against, so `test` refuses it
+  rather than reporting the bytes as verified.
 
 **Decoding**
 

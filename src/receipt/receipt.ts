@@ -200,6 +200,31 @@ function rangeShapeProblems(range: RangeRecord): ReceiptProblem[] {
   return problems;
 }
 
+/**
+ * The first pair of ranges that overlap, or null. Ranges are disjoint slots in one image,
+ * so a receipt that stacks them over the same bytes would make a per-range pass copy those
+ * bytes once per range. The sweep sorts a copy and stops at the first overlap.
+ */
+function rangeOverlapProblem(ranges: readonly RangeRecord[]): ReceiptProblem | null {
+  const ordered: RangeRecord[] = [];
+  for (const range of ranges) {
+    ordered.push(range);
+  }
+  ordered.sort((left: RangeRecord, right: RangeRecord): number => left.file_offset - right.file_offset);
+  for (let i = 1; i < ordered.length; i++) {
+    const previous = ordered[i - 1] as RangeRecord;
+    const range = ordered[i] as RangeRecord;
+    if (range.file_offset < previous.file_offset + previous.capacity) {
+      return {
+        code: "envelope-mismatch",
+        message: `range ${range.range_id} overlaps range ${previous.range_id}`,
+        field: "ranges",
+      };
+    }
+  }
+  return null;
+}
+
 /** The edge order a checked range needs: strictly increasing, inside the used bytes. */
 function rangeOrderProblems(range: RangeRecord): ReceiptProblem[] {
   const problems: ReceiptProblem[] = [];
@@ -241,6 +266,80 @@ export function checkReceipt(sealed: SealedReceipt, artifacts: Artifacts, key: s
     problems.push({ code: "envelope-mismatch", message: `unknown receipt schema ${receipt.schema}`, field: "schema" });
   }
 
+  // The shape of every range comes first. The receipt is serialized to check its seal and
+  // the passes below read these values, so a value that is not the plain numbers and lists
+  // the format names is refused before anything serializes, allocates, or iterates it. An
+  // allowed edges value with a huge length, or a range that ends past the image, cannot
+  // reach a loop this way.
+  const shapeProblems: ReceiptProblem[] = [];
+  if (Array.isArray(receipt.ranges) === false) {
+    shapeProblems.push({ code: "envelope-mismatch", message: "the receipt has no ranges list", field: "ranges" });
+  } else {
+    const seen = new Set<string>();
+    for (const range of receipt.ranges) {
+      if (seen.has(range.range_id)) {
+        shapeProblems.push({ code: "range-unknown", message: `range ${range.range_id} appears twice`, field: "ranges" });
+      }
+      seen.add(range.range_id);
+      for (const problem of rangeShapeProblems(range)) {
+        shapeProblems.push(problem);
+      }
+      if (range.file_offset + range.capacity > artifacts.app.length) {
+        shapeProblems.push({
+          code: "capacity-overflow",
+          message: `range ${range.range_id} ends at ${range.file_offset + range.capacity}, past the ${artifacts.app.length}-byte image`,
+          field: "ranges",
+        });
+      }
+    }
+    // Ranges are disjoint slots in one image. A receipt that stacks many ranges over the
+    // same bytes would make the digest pass copy those bytes once per range, so an overlap
+    // is refused here, before the pass runs.
+    if (shapeProblems.length === 0) {
+      const overlap = rangeOverlapProblem(receipt.ranges);
+      if (overlap !== null) {
+        shapeProblems.push(overlap);
+      }
+    }
+  }
+  if (shapeProblems.length > 0) {
+    for (const problem of shapeProblems) {
+      problems.push(problem);
+    }
+    const first = problems[0] as ReceiptProblem;
+    return { ok: false, code: first.code, message: first.message, field: first.field, problems };
+  }
+
+  // Authentication comes before anything reads the image. A receipt this evaluator did not
+  // sign is refused on its seal alone, so an untrusted project cannot make the checker
+  // copy image bytes or allocate per range.
+  if (sealed.seal.algorithm !== "hmac-sha256") {
+    problems.push({ code: "envelope-mismatch", message: `unknown seal algorithm ${sealed.seal.algorithm}`, field: "seal" });
+  }
+
+  const actualDigest = receiptDigest(receipt);
+  if (actualDigest !== sealed.seal.digest) {
+    problems.push({
+      code: "envelope-mismatch",
+      message: `receipt contents hash to ${actualDigest}, seal says ${sealed.seal.digest}`,
+      field: "seal",
+    });
+  }
+
+  const expectedMac = receiptMac(receipt, key);
+  if (macEquals(expectedMac, sealed.seal.mac) === false) {
+    problems.push({
+      code: "envelope-mismatch",
+      message: "the receipt was not authenticated by this evaluator",
+      field: "mac",
+    });
+  }
+
+  if (problems.length > 0) {
+    const first = problems[0] as ReceiptProblem;
+    return { ok: false, code: first.code, message: first.message, field: first.field, problems };
+  }
+
   const appDigest = digestBytes(artifacts.app);
   if (appDigest !== receipt.app_digest) {
     problems.push({
@@ -265,58 +364,14 @@ export function checkReceipt(sealed: SealedReceipt, artifacts: Artifacts, key: s
       field: "tests_digest",
     });
   }
-
-  const seen = new Set<string>();
-  const shapeProblems: ReceiptProblem[] = [];
-  if (Array.isArray(receipt.ranges) === false) {
-    shapeProblems.push({ code: "envelope-mismatch", message: "the receipt has no ranges list", field: "ranges" });
-  } else {
-    for (const range of receipt.ranges) {
-      if (seen.has(range.range_id)) {
-        shapeProblems.push({ code: "range-unknown", message: `range ${range.range_id} appears twice`, field: "ranges" });
-      }
-      seen.add(range.range_id);
-      for (const problem of rangeShapeProblems(range)) {
-        shapeProblems.push(problem);
-      }
-    }
-  }
-  // A receipt is serialized to check its seal, so the shape of every range is checked
-  // first. An allowed edges value that is not a real list, or one longer than the range
-  // has offsets, is refused before anything serializes or compares it: an array-like
-  // value with a huge length would otherwise run a loop for its claimed length.
-  if (shapeProblems.length > 0) {
-    for (const problem of shapeProblems) {
-      problems.push(problem);
-    }
+  if (problems.length > 0) {
     const first = problems[0] as ReceiptProblem;
     return { ok: false, code: first.code, message: first.message, field: first.field, problems };
   }
 
-  if (sealed.seal.algorithm !== "hmac-sha256") {
-    problems.push({ code: "envelope-mismatch", message: `unknown seal algorithm ${sealed.seal.algorithm}`, field: "seal" });
-  }
-
-  const actualDigest = receiptDigest(receipt);
-  if (actualDigest !== sealed.seal.digest) {
-    problems.push({
-      code: "envelope-mismatch",
-      message: `receipt contents hash to ${actualDigest}, seal says ${sealed.seal.digest}`,
-      field: "seal",
-    });
-  }
-
-  const expectedMac = receiptMac(receipt, key);
-  if (macEquals(expectedMac, sealed.seal.mac) === false) {
-    problems.push({
-      code: "envelope-mismatch",
-      message: "the receipt was not authenticated by this evaluator",
-      field: "mac",
-    });
-  }
-
-  // The edge order and the range digests are checked once the shape and the seal hold, so
-  // every list they read is a real array of bounded length.
+  // The edge order and the range digests are checked once the shape, the seal, and the
+  // artifacts hold. The ranges are disjoint and inside the image, so these passes copy each
+  // image byte at most once.
   for (const range of receipt.ranges) {
     for (const problem of rangeOrderProblems(range)) {
       problems.push(problem);
@@ -324,8 +379,7 @@ export function checkReceipt(sealed: SealedReceipt, artifacts: Artifacts, key: s
   }
 
   // The recorded range digests are re-derived from the image, never trusted as written: a
-  // digest over different bytes means the receipt does not describe this app. These run
-  // after the seal checks so a forged seal still reports first with its own field.
+  // digest over different bytes means the receipt does not describe this app.
   for (const range of receipt.ranges) {
     if (range.image_relative_va !== range.file_offset) {
       problems.push({
@@ -334,16 +388,8 @@ export function checkReceipt(sealed: SealedReceipt, artifacts: Artifacts, key: s
         field: "ranges",
       });
     }
-    if (range.file_offset < 0 || range.file_offset + range.capacity > artifacts.app.length) {
-      problems.push({
-        code: "capacity-overflow",
-        message: `range ${range.range_id} ends at ${range.file_offset + range.capacity}, past the ${artifacts.app.length}-byte image`,
-        field: "ranges",
-      });
-      continue;
-    }
-    // An out-of-range used_length is already recorded by rangeShapeProblems above; never
-    // size work from it, or a forged receipt turns this loop into unbounded allocation.
+    // The shape check refuses a used_length outside the capacity; never size work from it
+    // anyway, or a forged receipt could turn this loop into an unbounded allocation.
     if (range.used_length < 0 || range.used_length > range.capacity) {
       continue;
     }
