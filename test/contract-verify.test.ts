@@ -364,6 +364,11 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "core/fmt_u64_hex", code: "non-monotone-back-edge" },
   { id: "core/parse_i64_dec", code: "return-value" },
   { id: "core/sort_u64", code: "contract-unsupported" },
+  /* The geom bundles declare the SIMD profile, so the v1 leaf profile refuses them.
+   * `zero catalog verify` proves them against their own contract. */
+  { id: "geom/ray_aabb", code: "opcode-not-allowed" },
+  { id: "geom/ray_tri", code: "opcode-not-allowed" },
+  { id: "geom/sdf_round_box", code: "opcode-not-allowed" },
   { id: "img/fmt_ppm_header", code: "capacity-overflow" },
   { id: "img/write_png_stored", code: "capacity-overflow" },
   /* The rng bundles declare the SIMD profile, so the v1 leaf profile refuses their
