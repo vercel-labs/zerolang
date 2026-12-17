@@ -107,6 +107,7 @@ function parseContractObj(obj: Record<string, unknown>) {
 function createTempBundle(options?: { withRodata?: boolean; tamperCode?: boolean; tamperBundleDigest?: boolean }): string {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-bundle-"));
   mkdirSync(join(dir, "tests"), { recursive: true });
+  mkdirSync(join(dir, "x86_64"), { recursive: true });
 
   // Hand-authored 15-byte render/q16_mul (movsxd rax,edi; movsxd rcx,esi; imul rax,rcx; sar rax,16; ret)
   const codeBytes = Buffer.from([
@@ -155,13 +156,13 @@ function createTempBundle(options?: { withRodata?: boolean; tamperCode?: boolean
   const fileContents = new Map<string, Buffer>([
     ["intent.md", Buffer.from("# render/q16_mul\nQ16.16 signed fixed-point multiply.\n", "utf8")],
     ["contract.json", Buffer.from(JSON.stringify(contractObj, null, 2) + "\n", "utf8")],
-    ["convention.md", Buffer.from("rdi=a, rsi=b -> rax=prod\n", "utf8")],
-    ["x86_64.bin", codeBytes],
     ["tests/public.json", Buffer.from('{"cases":[]}\n', "utf8")],
-    ["proof-card.md", Buffer.from("# Proof card\n", "utf8")],
+    ["x86_64/convention.md", Buffer.from("rdi=a, rsi=b -> rax=prod\n", "utf8")],
+    ["x86_64/code.bin", codeBytes],
+    ["x86_64/proof-card.md", Buffer.from("# Proof card\n", "utf8")],
   ]);
   if (options?.withRodata) {
-    fileContents.set("rodata.bin", rodataBytes);
+    fileContents.set("x86_64/rodata.bin", rodataBytes);
   }
 
   const filesMap: Record<string, string> = {};
@@ -189,7 +190,7 @@ function createTempBundle(options?: { withRodata?: boolean; tamperCode?: boolean
   if (options?.tamperCode) {
     const tampered = Buffer.from(codeBytes);
     tampered[0] = (tampered[0] as number) ^ 0xff;
-    writeFileSync(join(dir, "x86_64.bin"), tampered);
+    writeFileSync(join(dir, "x86_64", "code.bin"), tampered);
   }
 
   return dir;
@@ -469,7 +470,31 @@ test("CLI `catalog validate --dir` accepts a valid bundle with and without rodat
   }
 });
 
-test("CLI `catalog validate --dir` rejects tampered x86_64.bin with catalog-digest-mismatch", () => {
+test("validateManifest rejects flat legacy architecture paths", () => {
+  const raw = parseJson(
+    JSON.stringify({
+      schema: "zerolang-manifest-v1",
+      id: "core/fnv1a_64",
+      version: "0.0.0",
+      files: {
+        "intent.md": VALID_SHA,
+        "contract.json": VALID_SHA,
+        "convention.md": VALID_SHA,
+        "x86_64.bin": VALID_SHA,
+        "tests/public.json": VALID_SHA,
+        "proof-card.md": VALID_SHA,
+      },
+      bundle_digest: VALID_SHA,
+    }),
+  );
+  assert.equal(raw.ok, true);
+  if (raw.ok) {
+    const res = validateManifest(raw.value);
+    assert.equal(res.ok, false);
+  }
+});
+
+test("CLI `catalog validate --dir` rejects tampered x86_64/code.bin with catalog-digest-mismatch", () => {
   const dir = createTempBundle({ tamperCode: true });
   const result = runCli(["catalog", "validate", "--dir", dir, "--json"]);
   assert.equal(result.status, 1);

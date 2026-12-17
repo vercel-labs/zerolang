@@ -125,8 +125,8 @@ export const CASES: readonly (readonly string[])[] = [
   ["profile", "--file", "test/fixtures/perf/drop.hex", "--perf-input", "test/fixtures/perf/ip-count.perf-script.txt", "--load-va", "555555554000"],
   ["profile", "--file", "test/fixtures/perf/drop.hex"],
   ["fmt"],
-  ["fmt", "--file", "catalog/core/strlen@0.0.0/x86_64.hex", "--check"],
+  ["fmt", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--check"],
   ["lint"],
-  ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64.hex"],
-  ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64.hex", "--base", "0x1000"],
+  ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex"],
+  ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--base", "0x1000"],
 ];

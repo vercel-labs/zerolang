@@ -118,18 +118,19 @@ function writeTempBundle(
 ): string {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-pr2-bundle-"));
   mkdirSync(join(dir, "tests"), { recursive: true });
+  mkdirSync(join(dir, "x86_64"), { recursive: true });
   const binBuf = hexToBuf(codeHex);
   const files: { path: string; data: Buffer }[] = [
     { path: "intent.md", data: Buffer.from("# test routine\n", "utf8") },
-    { path: "convention.md", data: Buffer.from("# test convention\n", "utf8") },
-    { path: "proof-card.md", data: Buffer.from("# test proof card\n", "utf8") },
     { path: "tests/public.json", data: Buffer.from('{"cases":[]}\n', "utf8") },
     { path: "contract.json", data: Buffer.from(JSON.stringify(contractObj, null, 2) + "\n", "utf8") },
-    { path: "x86_64.bin", data: binBuf },
-    { path: "x86_64.hex", data: Buffer.from(codeHex + "\n", "utf8") },
+    { path: "x86_64/convention.md", data: Buffer.from("# test convention\n", "utf8") },
+    { path: "x86_64/proof-card.md", data: Buffer.from("# test proof card\n", "utf8") },
+    { path: "x86_64/code.bin", data: binBuf },
+    { path: "x86_64/code.hex", data: Buffer.from(codeHex + "\n", "utf8") },
   ];
   if (opts.rodata !== undefined && opts.rodata !== null) {
-    files.push({ path: "rodata.bin", data: opts.rodata });
+    files.push({ path: "x86_64/rodata.bin", data: opts.rodata });
   }
   const manifestFiles: Record<string, string> = {};
   const entries: { path: string; sha256: string }[] = [];
@@ -150,7 +151,7 @@ function writeTempBundle(
   if (opts.tamperBin) {
     const tampered = Buffer.from(binBuf);
     tampered[0] = (tampered[0] as number) ^ 0xff;
-    writeFileSync(join(dir, "x86_64.bin"), tampered);
+    writeFileSync(join(dir, "x86_64", "code.bin"), tampered);
   }
   return dir;
 }
@@ -285,7 +286,7 @@ test("zero catalog verify fails closed on every negative violation", () => {
     expectedCode: string;
   }[] = [
     {
-      name: "tampered x86_64.bin",
+      name: "tampered x86_64/code.bin",
       hex: "0f 59 c1 c3",
       tamperBin: true,
       expectedCode: "catalog-digest-mismatch",

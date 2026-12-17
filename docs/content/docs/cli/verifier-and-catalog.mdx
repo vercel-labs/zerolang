@@ -240,7 +240,7 @@ schemas in `src/catalog/schema.ts`.
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
-| `--dir <bundle-dir>` | one of `--dir` or `--contract` | Checks every required file, the `x86_64.bin` digest and size, the version strings, and `bundle_digest` |
+| `--dir <bundle-dir>` | one of `--dir` or `--contract` | Checks every required file, the `x86_64/code.bin` digest and size, the version strings, and `bundle_digest` |
 | `--contract <file>` | one of `--dir` or `--contract` | Checks one `contract.json` against `zerolang-contract-v1`, without the files around it |
 | `--json` | no | Accepted. The command always prints JSON. |
 
@@ -260,7 +260,7 @@ $ zero catalog validate --dir catalog/core/find_byte@0.0.0
   "message": "catalog bundle valid",
   "id": "core/find_byte",
   "version": "0.0.0",
-  "bundleDigest": "sha256:68346543b61ba712598c580d0e1f91347e98fc0c7630458337b87b93c4200c4f",
+  "bundleDigest": "sha256:012678448c1a3b874d8f8079f7b5b24f54ecf7cae917d1f079eeaea8f973ef47",
   "codeSha256": "sha256:f89bc455c3cc01ed81770bc68ce9cc1851af2512d440c753f79068a1b4c6ff92",
   "codeBytes": 21,
   "checkedFiles": 7,
@@ -370,7 +370,7 @@ zero catalog place --project <dir> --bundle <bundle-dir> --range <id>
 ```
 
 - The bundle is validated and statically verified before anything is written.
-- Its `x86_64.bin` bytes are copied verbatim into the range, and the rest of the range up to its
+- Its `x86_64/code.bin` bytes are copied verbatim into the range, and the rest of the range up to its
   capacity becomes `0xCC` trap padding. The range's `used_length` becomes the bundle's `code_bytes`.
 - The range records the bundle's `id`, `version`, and `bundle_digest`, and the receipt records the
   same three fields on its range record. `catalog_ranges`, the list `verify-elf` reads, gains a record

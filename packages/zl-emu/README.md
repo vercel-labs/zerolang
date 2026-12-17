@@ -119,7 +119,7 @@ The frame pool holds 512 frames of 4 KiB.
 
 ## Instruction set
 
-The set is measured from the repository: every byte in `catalog/*/*/x86_64.bin`, every
+The set is measured from the repository: every byte in `catalog/*/*/x86_64/code.bin`, every
 instruction in the documentation's listings, and every hand-written program in
 `test/elf-fixture.ts`, which comes to 37 mnemonics.
 

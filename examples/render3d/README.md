@@ -13,7 +13,7 @@ Hand-authored x86-64 Linux static `W^X` ELF64 3D ray tracer composed from verifi
   - `img/write_png_stored@0.0.0` (542 B)
   - `sys/write_all@0.0.0` (52 B)
   - `sys/exit@0.0.0` (9 B)
-- Unchanged catalog `rodata.bin` (3 tables at `0x402000..0x40215f`): 288 bytes
+- Unchanged catalog `x86_64/rodata.bin` (3 tables at `0x402000..0x40215f`): 288 bytes
 - Scene constants (`0x402180..0x40222f`): 176 bytes
 
 ## Running

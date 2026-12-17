@@ -16,7 +16,7 @@ import type { CatalogRange } from "../verify/elf.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import { parseJson } from "./json.ts";
-import { validateContract, type RoutineContract } from "./schema.ts";
+import { ARCH_CODE_BIN, validateContract, type RoutineContract } from "./schema.ts";
 import { validateBundleDir } from "./validate.ts";
 import { verifyCatalogBundle } from "./verify.ts";
 
@@ -87,9 +87,9 @@ function readBundleDir(dir: string, verify: boolean): CatalogBundle | PlacementP
     return { ok: false, code: "contract-violation", message: `contract.json invalid (${detail})` };
   }
   const contract = checked.value;
-  const bytes = readBytes(join(dir, "x86_64.bin"));
+  const bytes = readBytes(join(dir, ARCH_CODE_BIN));
   if (bytes === null) {
-    return { ok: false, code: "contract-violation", message: `${dir}/x86_64.bin cannot be read` };
+    return { ok: false, code: "contract-violation", message: `${dir}/${ARCH_CODE_BIN} cannot be read` };
   }
   if (validated.bundleDigest === null) {
     return { ok: false, code: "contract-violation", message: `manifest.json in ${dir} has no bundle digest` };

@@ -2,7 +2,7 @@
  * Contract-parameterized static verifier for catalog bundles (`zero catalog verify --dir`).
  *
  * Verifies a catalog bundle against its own `contract.json`:
- *   1. Content-addressed bundle integrity (`validateBundleDir`) plus `x86_64.hex` parity.
+ *   1. Content-addressed bundle integrity (`validateBundleDir`) plus `x86_64/code.hex` parity.
  *   2. Instruction decoding (`decodeLeaf`) and ISA profile verdict (`profileVerdictFor`).
  *   3. Independent in-process second-decoder cross-check (`crossCheck` / `builtin-x64`).
  *   4. Reducible CFG, entry-offset boundaries, zero external calls, and termination shape.
@@ -26,7 +26,7 @@ import {
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
-import { validateContract, type RoutineContract } from "./schema.ts";
+import { ARCH_CODE_BIN, ARCH_CODE_HEX, validateContract, type RoutineContract } from "./schema.ts";
 import { validateBundleDir } from "./validate.ts";
 
 export type CatalogVerifyFacts = {
@@ -605,25 +605,25 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     return fail("contract-violation", "contract validation failed", validated.id, validated.version);
   }
   const contract = contractRes.value;
-  const binBuf = readFileSync(join(dirPath, "x86_64.bin"));
+  const binBuf = readFileSync(join(dirPath, ARCH_CODE_BIN));
   const bytes: number[] = [];
   for (let i = 0; i < binBuf.length; i++) {
     bytes.push(binBuf[i] as number);
   }
 
-  // If x86_64.hex is present, verify exact byte parity with x86_64.bin.
-  const hexPath = join(dirPath, "x86_64.hex");
+  // If x86_64/code.hex is present, verify exact byte parity with x86_64/code.bin.
+  const hexPath = join(dirPath, ARCH_CODE_HEX);
   if (existsSync(hexPath)) {
     const parsedHex = parseHexInput(readFileSync(hexPath, "utf8"));
     if (parsedHex.ok === false) {
-      return fail("bad-hex", `x86_64.hex parse failed: ${parsedHex.error.message}`, contract.id, contract.version);
+      return fail("bad-hex", `${ARCH_CODE_HEX} parse failed: ${parsedHex.error.message}`, contract.id, contract.version);
     }
     if (parsedHex.bytes.length !== bytes.length) {
-      return fail("catalog-digest-mismatch", "x86_64.hex length disagrees with x86_64.bin", contract.id, contract.version);
+      return fail("catalog-digest-mismatch", `${ARCH_CODE_HEX} length disagrees with ${ARCH_CODE_BIN}`, contract.id, contract.version);
     }
     for (let i = 0; i < bytes.length; i++) {
       if (parsedHex.bytes[i] !== bytes[i]) {
-        return fail("catalog-digest-mismatch", `x86_64.hex disagrees with x86_64.bin at byte ${String(i)}`, contract.id, contract.version);
+        return fail("catalog-digest-mismatch", `${ARCH_CODE_HEX} disagrees with ${ARCH_CODE_BIN} at byte ${String(i)}`, contract.id, contract.version);
       }
     }
   }

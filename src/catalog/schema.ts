@@ -25,6 +25,12 @@ export const CONTRACT_SCHEMA_V2 = "zerolang-contract-v2";
 export type ContractSchema = "zerolang-contract-v1" | "zerolang-contract-v2";
 export const MANIFEST_SCHEMA = "zerolang-manifest-v1";
 export const SUPPORTED_TARGET = "linux-x86_64";
+export const SUPPORTED_ARCH = "x86_64";
+export const ARCH_CODE_BIN = `${SUPPORTED_ARCH}/code.bin`;
+export const ARCH_CODE_HEX = `${SUPPORTED_ARCH}/code.hex`;
+export const ARCH_RODATA_BIN = `${SUPPORTED_ARCH}/rodata.bin`;
+export const ARCH_CONVENTION_MD = `${SUPPORTED_ARCH}/convention.md`;
+export const ARCH_PROOF_CARD_MD = `${SUPPORTED_ARCH}/proof-card.md`;
 export const MAX_CONTRACT_STACK_BYTES = 4096;
 export const MAX_SPAN_DEPTH = 8;
 
@@ -246,13 +252,13 @@ const VALID_WIDTH: readonly number[] = [8, 16, 32, 64];
 export const REQUIRED_BUNDLE_FILES: readonly string[] = [
   "intent.md",
   "contract.json",
-  "convention.md",
-  "x86_64.bin",
   "tests/public.json",
-  "proof-card.md",
+  ARCH_CONVENTION_MD,
+  ARCH_CODE_BIN,
+  ARCH_PROOF_CARD_MD,
 ];
 
-const OPTIONAL_BUNDLE_FILES: readonly string[] = ["rodata.bin", "x86_64.hex"];
+const OPTIONAL_BUNDLE_FILES: readonly string[] = [ARCH_RODATA_BIN, ARCH_CODE_HEX];
 
 function checkAllowedKeys(
   obj: JsonObject,

@@ -188,7 +188,7 @@ test("a leaf file past the ceiling is refused without being read", () => {
 
 test("a framed leaf file whose bytes fit the range is read however long its text is", () => {
   const dir = twoRanges();
-  const relative = "catalog/core/fnv1a_64@0.0.0/x86_64.hex";
+  const relative = "catalog/core/fnv1a_64@0.0.0/x86_64/code.hex";
   const framed = readFileSync(join(ROOT, relative), "utf8");
   const parsed = parseHexInput(framed);
   assert.equal(parsed.ok, true);

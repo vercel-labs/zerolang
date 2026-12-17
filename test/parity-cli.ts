@@ -93,7 +93,7 @@ const STEPS: Step[] = [
   { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-hex", OVER_CAPACITY] },
   { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-hex", LEAF, "--leaf-file", "test/fixtures/perf/drop.hex"] },
   // A framed leaf file, with rulers and comments, is read and applied.
-  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-file", "catalog/core/fnv1a_64@0.0.0/x86_64.hex"] },
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-file", "catalog/core/fnv1a_64@0.0.0/x86_64/code.hex"] },
   { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b"] },
   { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "leaf_missing", "--leaf-hex", LEAF] },
   // A starting image: the container is its header page, and its range sits at 0x1000.
@@ -123,8 +123,8 @@ const STEPS: Step[] = [
   { args: () => ["--help", "--json"] },
   { args: () => ["frobnicate"] },
   { args: (dir) => ["observe", "--project", join(dir, "missing")] },
-  { args: (dir) => ["pack", "--file", "catalog/core/fnv1a_64@0.0.0/x86_64.hex", "--out", join(dir, "fnv1a.bin")] },
-  { args: (dir) => ["pack", "--file", "catalog/core/fnv1a_64@0.0.0/x86_64.hex", "--out", join(dir, "fnv1a-x.bin"), "--executable"] },
+  { args: (dir) => ["pack", "--file", "catalog/core/fnv1a_64@0.0.0/x86_64/code.hex", "--out", join(dir, "fnv1a.bin")] },
+  { args: (dir) => ["pack", "--file", "catalog/core/fnv1a_64@0.0.0/x86_64/code.hex", "--out", join(dir, "fnv1a-x.bin"), "--executable"] },
   { args: () => ["pack"] },
 ];
 

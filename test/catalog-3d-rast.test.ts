@@ -39,12 +39,12 @@ test("PR 8: all 3 rast/ bundles pass catalog validate and catalog verify", () =>
   }
 });
 
-test("PR 8: tampered tri_raster_z x86_64.bin fails closed with catalog-digest-mismatch", () => {
+test("PR 8: tampered tri_raster_z x86_64/code.bin fails closed with catalog-digest-mismatch", () => {
   const scratch = mkdtempSync(join(tmpdir(), "zero-pr8-neg-"));
   try {
     const copy = join(scratch, "tri_raster_z");
     cpSync(join(ROOT, "catalog/rast/tri_raster_z@0.0.0"), copy, { recursive: true });
-    const binPath = join(copy, "x86_64.bin");
+    const binPath = join(copy, "x86_64", "code.bin");
     const data = Buffer.from(readFileSync(binPath));
     data[0] = (data[0] as number) ^ 0xff;
     writeFileSync(binPath, data);
@@ -76,7 +76,7 @@ def f32(x):
     return struct.unpack("<f", struct.pack("<f", x))[0]
 
 def load_bin(rel):
-    data = open(os.path.join(root, "catalog", rel, "x86_64.bin"), "rb").read()
+    data = open(os.path.join(root, "catalog", rel, "x86_64", "code.bin"), "rb").read()
     page = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
     page.write(data)
     return page, ctypes.addressof(ctypes.c_char.from_buffer(page))

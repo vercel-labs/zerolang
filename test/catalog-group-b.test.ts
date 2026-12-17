@@ -111,11 +111,11 @@ test("all 9 Group B catalog bundles pass `catalog validate --dir` and `--contrac
 test("all 9 Group B routines decode cleanly, pass objdump cross-check, have reducible CFGs, and respect clobbers/preserves", () => {
   for (const routine of GROUP_B_ROUTINES) {
     const dirPath = bundleAbs(routine.dir);
-    const bin = readFileSync(join(dirPath, "x86_64.bin"));
-    const hexText = readFileSync(join(dirPath, "x86_64.hex"), "utf8");
+    const bin = readFileSync(join(dirPath, "x86_64", "code.bin"));
+    const hexText = readFileSync(join(dirPath, "x86_64", "code.hex"), "utf8");
     const parsedHex = parseHexInput(hexText);
     if (parsedHex.ok === false) {
-      assert.fail(`${routine.id}: x86_64.hex parse failed: ${parsedHex.error.message}`);
+      assert.fail(`${routine.id}: x86_64/code.hex parse failed: ${parsedHex.error.message}`);
     }
 
     assert.equal(parsedHex.bytes.length, bin.length, `${routine.id}: hex/bin length mismatch`);
@@ -164,7 +164,7 @@ test("all 9 Group B routines decode cleanly, pass objdump cross-check, have redu
 test("all 5 pure Group B routines pass standalone `verify-leaf` with dual-decoder oracle", () => {
   for (const routine of GROUP_B_ROUTINES) {
     if (!routine.pure) continue;
-    const hexPath = join(bundleAbs(routine.dir), "x86_64.hex");
+    const hexPath = join(bundleAbs(routine.dir), "x86_64", "code.hex");
     const res = runCli(["verify-leaf", "--file", hexPath]);
     assert.equal(res.status, 0, `${routine.id}: ${res.stdout} ${res.stderr}`);
     const report = JSON.parse(res.stdout) as VerifyLeafReport;
@@ -325,7 +325,7 @@ def load_routine(name):
     if name in loaded:
         return loaded[name]
     bdir = os.path.join(ROOT, "catalog", "core", f"{name}@0.0.0")
-    with open(os.path.join(bdir, "x86_64.bin"), "rb") as f:
+    with open(os.path.join(bdir, "x86_64", "code.bin"), "rb") as f:
         code = f.read()
     with open(os.path.join(bdir, "contract.json"), "r", encoding="utf-8") as f:
         contract = json.load(f)
