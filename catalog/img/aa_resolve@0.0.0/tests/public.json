@@ -1,0 +1,6 @@
+{
+  "cases": [
+    { "name": "box_2x2", "w": 2, "h": 2, "scale": 2 },
+    { "name": "box_4x4", "w": 2, "h": 2, "scale": 4 }
+  ]
+}
