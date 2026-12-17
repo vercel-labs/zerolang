@@ -24,11 +24,14 @@
  * and exits with `exit_group(0)`. Uncovered executable bytes inside `[0x1000, 0x1400)` are
  * `0xCC` trap padding.
  */
+import { DEFAULT_ARCH, X86_64_ARCH, type ArchDescriptor, type ArchId } from "../arch/descriptor.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 
 export type Template = {
   /** The name `--template` accepts. */
   name: string;
+  /** The Linux target architecture this template targets. */
+  target: ArchId;
   /** One line, printed by `zero create --list-templates`. */
   summary: string;
   /** The ABI the project file names, and so the profile that bounds every range. */
@@ -195,6 +198,7 @@ const ELF64_PIE_ENVELOPE = [
 export const TEMPLATES: readonly Template[] = [
   {
     name: "elf64-pie",
+    target: X86_64_ARCH.id,
     summary: "a static PIE ELF64 image with the pinned startup envelope at 0x1000 and leaf_main at 0x1100",
     abi: "zerolang-leaf-v1",
     range_id: "leaf_main",
@@ -211,9 +215,19 @@ export const TEMPLATES: readonly Template[] = [
   },
 ];
 
-export function findTemplate(name: string): Template | null {
+export function templatesForArch(arch: ArchDescriptor = DEFAULT_ARCH): Template[] {
+  const out: Template[] = [];
   for (const template of TEMPLATES) {
-    if (template.name === name) {
+    if (template.target === arch.id) {
+      out.push(template);
+    }
+  }
+  return out;
+}
+
+export function findTemplate(name: string, arch: ArchDescriptor = DEFAULT_ARCH): Template | null {
+  for (const template of TEMPLATES) {
+    if (template.name === name && template.target === arch.id) {
       return template;
     }
   }

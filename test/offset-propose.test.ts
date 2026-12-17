@@ -108,6 +108,8 @@ test("a jcc rel8 gets the displacement that reaches its target after a shrink", 
     old_disp: 5,
     new_disp: 2,
     target: 10,
+    // The target sits past the span, so the shrink moves it back by the same three bytes.
+    target_after: 7,
     old_hex: "05",
     new_hex: "02",
   }]);

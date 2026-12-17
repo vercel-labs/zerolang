@@ -6,7 +6,8 @@
  * unsupported operand shape) it drops the value to `top`, which makes every later
  * proof about that register fail closed.
  */
-import type { DecodedInsn, MemAccess } from "./decode-x64.ts";
+import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
 import { applyCallContract, type CallTarget } from "./calls.ts";
 import type { Cfg, Violation } from "./cfg.ts";
 import {
@@ -59,14 +60,14 @@ function bad(code: string, insn: DecodedInsn | null, invariant: string, message:
 }
 
 function getRegIdx(state: FlowState, index: number): RegVal {
-  if (index < 0 || index >= 16) {
+  if (index < 0 || index >= state.regs.length) {
     return topVal();
   }
   return state.regs[index] as RegVal;
 }
 
 function setRegIdx(state: FlowState, index: number, value: RegVal): void {
-  if (index >= 0 && index < 16) {
+  if (index >= 0 && index < state.regs.length) {
     state.regs[index] = value;
   }
 }
@@ -907,7 +908,7 @@ function syncWalks(
   if (writtenMask === 0) {
     return;
   }
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < after.regs.length; i++) {
     after.regs[i] = syncValueWalks(before, after, insn, writtenMask, after.regs[i] as RegVal);
   }
   // A spilled pointer keeps the same relations, so a counter the instruction moves has
@@ -992,13 +993,14 @@ function syncValueWalks(
  */
 function establishWalks(state: FlowState, profile: LeafProfile): void {
   const stackIndex = regIndex(profile.stackReg);
-  for (let i = 0; i < 16; i++) {
+  const count = state.regs.length;
+  for (let i = 0; i < count; i++) {
     const value = state.regs[i] as RegVal;
     if (!isPtr(value) || value.offLo !== value.offHi) {
       continue;
     }
     let walks: Walk[] = value.walks;
-    for (let j = 0; j < 16; j++) {
+    for (let j = 0; j < count; j++) {
       if (j === i || j === stackIndex) {
         continue;
       }
@@ -1586,10 +1588,11 @@ export function solveFlow(
     states.push(null);
   }
 
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
   const initial: FlowState =
     entry === null
       ? {
-          regs: new Array<RegVal>(16),
+          regs: new Array<RegVal>(arch.gprCount),
           lenLo: 0,
           lenHi: profile.maxInputBytes,
           lengthRegion: "buf",
@@ -1604,7 +1607,7 @@ export function solveFlow(
       initial.regs[idx] = { tag: "saved", origReg: idx };
     }
   }
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < initial.regs.length; i++) {
     if (initial.regs[i] === undefined) {
       initial.regs[i] = topVal();
     }

@@ -14,6 +14,8 @@
  * that happens to hold `0f 05` is refused too, and a decoder bug cannot hide a syscall.
  */
 
+import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
+
 export const SYSCALL_BYTES_HEX: string = "0f 05";
 export const SYSENTER_BYTES_HEX: string = "0f 34";
 
@@ -24,6 +26,10 @@ export const SYSENTER_BYTES_HEX: string = "0f 34";
  */
 export const ENVELOPE_PROVED_SYSCALLS: readonly string[] = ["read", "write", "exit_group"];
 
+/**
+ * The bytes the scan compares, read from the two encodings above: `0f` opens both, and the
+ * second byte tells `syscall` from the refused `sysenter`.
+ */
 const SYSCALL_FIRST: number = 0x0f;
 const SYSCALL_SECOND: number = 0x05;
 const SYSENTER_SECOND: number = 0x34;
@@ -97,15 +103,35 @@ export function allowsRawSyscall(span: SyscallSpan): boolean {
   return declared !== null && declared.startsWith("syscall:");
 }
 
-/** Every byte offset of a two-byte opcode inside `bytes`. */
-export function findOpcodePair(bytes: readonly number[], first: number, second: number): number[] {
+/** Every byte offset of a fixed byte pattern inside `bytes`, stepping by `stride`. */
+export function findOpcodePattern(
+  bytes: readonly number[],
+  pattern: readonly number[],
+  stride: number = 1,
+): number[] {
   const found: number[] = [];
-  for (let i = 0; i + 1 < bytes.length; i++) {
-    if ((bytes[i] as number) === first && (bytes[i + 1] as number) === second) {
+  const patLen = pattern.length;
+  if (patLen === 0 || stride <= 0) {
+    return found;
+  }
+  for (let i = 0; i + patLen <= bytes.length; i += stride) {
+    let match = true;
+    for (let j = 0; j < patLen; j++) {
+      if ((bytes[i + j] as number) !== (pattern[j] as number)) {
+        match = false;
+        break;
+      }
+    }
+    if (match) {
       found.push(i);
     }
   }
   return found;
+}
+
+/** Every byte offset of a two-byte opcode inside `bytes`. */
+export function findOpcodePair(bytes: readonly number[], first: number, second: number): number[] {
+  return findOpcodePattern(bytes, [first, second], 1);
 }
 
 /**
@@ -114,7 +140,10 @@ export function findOpcodePair(bytes: readonly number[], first: number, second: 
  * split across a range boundary cannot escape detection.
  * The first refused encoding is the refusal; every site found is reported either way.
  */
-export function syscallPolicy(spans: readonly SyscallSpan[]): SyscallPolicyResult {
+export function syscallPolicy(
+  spans: readonly SyscallSpan[],
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): SyscallPolicyResult {
   const sites: SyscallSite[] = [];
   let refusal: SyscallPolicyRefusal | null = null;
 

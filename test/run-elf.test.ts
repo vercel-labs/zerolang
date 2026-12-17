@@ -439,4 +439,6 @@ test("the whole-program path reads no leaf decoder", () => {
   }
   const helper: string = readFileSync(join(ROOT, "native", "guest-exec.c"), "utf8");
   assert.equal(helper.includes("PTRACE_POKETEXT"), false, "the helper never writes a guest byte");
+  const archX64: string = readFileSync(join(ROOT, "native", "guest-arch-x64.h"), "utf8");
+  assert.equal(archX64.includes("PTRACE_POKETEXT"), false, "the x64 arch header never writes a guest byte");
 });

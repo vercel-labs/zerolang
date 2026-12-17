@@ -22,9 +22,16 @@
  */
 import { createHash } from "node:crypto";
 
+import {
+  DEFAULT_ARCH,
+  X86_64_ARCH,
+  firstNonTrapOffset,
+  trapByteAt,
+  type ArchDescriptor,
+} from "../arch/descriptor.ts";
+import { decodeForArch } from "../arch/dispatch.ts";
 import { toHex } from "./bytes.ts";
 import { auditedSyscallPrimitives, type AuditedSyscallEntry } from "../catalog/place.ts";
-import { decodeLeaf } from "./decode-x64.ts";
 import {
   ENVELOPE_PROVED_SYSCALLS,
   syscallPolicy,
@@ -43,12 +50,12 @@ export {
   type SyscallSpan,
 };
 
-export const IMAGE_BASE: number = 0x400000;
-export const PAGE_BYTES: number = 0x1000;
+export const IMAGE_BASE: number = X86_64_ARCH.imageBase;
+export const PAGE_BYTES: number = X86_64_ARCH.pageBytes;
 export const MAX_IMAGE_BYTES: number = 1048576;
 
 /** Every image is entered here, at the first byte of the pinned envelope. */
-export const ENVELOPE_VA: number = 0x401000;
+export const ENVELOPE_VA: number = X86_64_ARCH.envelopeVa;
 
 /**
  * The v1 startup envelope, hand-authored machine code.
@@ -58,57 +65,12 @@ export const ENVELOPE_VA: number = 0x401000;
  * a newline, and exits through `exit_group(0)`. The digits are written downward from
  * `0x403800`, inside the read-write segment.
  */
-export const ENVELOPE_HEX: string =
-  "31c0" +
-  "31ff" +
-  "be00204000" +
-  "ba00100000" +
-  "0f05" +
-  "4889c6" +
-  "4885c0" +
-  "7902" +
-  "31f6" +
-  "bf00204000" +
-  "e8dc000000" +
-  "4889c3" +
-  "4531c0" +
-  "4885db" +
-  "7909" +
-  "48f7db" +
-  "41b801000000" +
-  "bf00384000" +
-  "c6070a" +
-  "4989fa" +
-  "41b90a000000" +
-  "4889d8" +
-  "31d2" +
-  "49f7f1" +
-  "80c230" +
-  "48ffcf" +
-  "8817" +
-  "4889c3" +
-  "4885db" +
-  "75e8" +
-  "4585c0" +
-  "7406" +
-  "48ffcf" +
-  "c6072d" +
-  "4889fe" +
-  "4c89d2" +
-  "4829fa" +
-  "48ffc2" +
-  "bf01000000" +
-  "b801000000" +
-  "0f05" +
-  "31ff" +
-  "b8e7000000" +
-  "0f05";
+export const ENVELOPE_HEX: string = X86_64_ARCH.envelopeHex;
 
-export const ENVELOPE_SHA256: string =
-  "sha256:8079c1c657fa297ce90e63450788216043a2fa1dbe750676be94118099599355";
+export const ENVELOPE_SHA256: string = X86_64_ARCH.envelopeSha256;
 
-/** Where the ET_EXEC envelope calls the leaf. The envelope's `call rel32` is pinned to it. */
-export const LEAF_VA: number = 0x401100;
+/** Where the envelope calls the leaf. The envelope's `call rel32` is pinned to it. */
+export const LEAF_VA: number = X86_64_ARCH.leafVa;
 
 /** Image-relative entry address of the pinned static PIE (`ET_DYN`) startup envelope. */
 export const PIE_ENVELOPE_VA: number = 0x1000;
@@ -186,7 +148,6 @@ const MAX_SECTION_HEADERS: number = 256;
 
 const ET_EXEC: number = 2;
 const ET_DYN: number = 3;
-const EM_X86_64: number = 62;
 
 const PT_LOAD: number = 1;
 const PT_DYNAMIC: number = 2;
@@ -206,8 +167,6 @@ const SHT_RELA: number = 4;
 const SHT_DYNAMIC: number = 6;
 const SHT_NOBITS: number = 8;
 const SHT_REL: number = 9;
-
-const TRAP_BYTE: number = 0xcc;
 
 /** One model-authored range the project declares inside the executable segment. */
 export type AuthoredRange = {
@@ -248,6 +207,8 @@ export type ElfVerifyOptions = {
    * or tighten the same spans without duplicating ELF parsing.
    */
   syscallPolicy?: SyscallPolicyEvaluator;
+  /** Target Linux architecture descriptor; defaults to `DEFAULT_ARCH` (`linux-x86_64`). */
+  arch?: ArchDescriptor;
 };
 
 export type SegmentFacts = {
@@ -470,7 +431,7 @@ export function inspectImageEnvelope(image: readonly number[]): ImageEnvelopeChe
   const type = readU16(image, 16);
   const machine = readU16(image, 18);
   const version = readU32(image, 20);
-  if (machine !== EM_X86_64 || version !== 1) {
+  if (machine !== DEFAULT_ARCH.elfMachine || version !== 1) {
     return {
       kind: "invalid",
       ok: false,
@@ -676,6 +637,9 @@ export function inspectImageEnvelope(image: readonly number[]): ImageEnvelopeChe
 }
 
 export function verifyElf(image: readonly number[], options: ElfVerifyOptions = {}): ElfVerifyResult {
+  const arch: ArchDescriptor = options.arch ?? DEFAULT_ARCH;
+  const envelopeBytes: readonly number[] =
+    arch.id === X86_64_ARCH.id ? ENVELOPE_BYTES : parseHexBytes(arch.envelopeHex);
   const base: ElfVerifyResult = {
     ok: false,
     code: "rejected",
@@ -692,10 +656,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       segments: [],
       regions: [],
       envelope: {
-        vaddr: ENVELOPE_VA,
+        vaddr: arch.envelopeVa,
         file_offset: 0,
-        bytes: ENVELOPE_BYTES.length,
-        sha256: ENVELOPE_SHA256,
+        bytes: envelopeBytes.length,
+        sha256: arch.envelopeSha256,
       },
     },
     syscalls: [],
@@ -713,9 +677,9 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     };
   }
 
-  // The pinned envelopes are constants of the verifier, so both are checked before the image
-  // is read at all. If the two halves of either pin disagree, nothing else can be trusted.
-  if (envelopePinsConsistent() === false) {
+  // The pinned envelope is a constant of the verifier, so it is checked before the image
+  // is read at all. If the two halves of the pin disagree, nothing else can be trusted.
+  if (digest(envelopeBytes) !== arch.envelopeSha256) {
     return refuse("elf-envelope", "the pinned envelope bytes do not match the pinned digest", null, "envelope pin");
   }
 
@@ -735,10 +699,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   ) {
     return refuse("elf-malformed", "the image does not start with the ELF magic", 0, "ELF header");
   }
-  if ((image[4] as number) !== 2) {
+  if ((image[4] as number) !== arch.elfClass) {
     return refuse("elf-malformed", "the image is not ELFCLASS64", 4, "ELF header");
   }
-  if ((image[5] as number) !== 1) {
+  if ((image[5] as number) !== arch.elfData) {
     return refuse("elf-malformed", "the image is not ELFDATA2LSB", 5, "ELF header");
   }
   if ((image[6] as number) !== 1) {
@@ -762,8 +726,8 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   base.elf.type = type;
   base.elf.machine = machine;
 
-  if (machine !== EM_X86_64) {
-    return refuse("elf-machine", "e_machine is " + String(machine) + "; the target is x86_64", 18, "ELF header");
+  if (machine !== arch.elfMachine) {
+    return refuse("elf-machine", "e_machine is " + String(machine) + "; the target is " + arch.archName, 18, "ELF header");
   }
   if (version !== 1) {
     return refuse("elf-malformed", "e_version is not 1", 20, "ELF header");
@@ -913,7 +877,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   }
 
   for (const load of loads) {
-    if (load.fileOffset % PAGE_BYTES !== 0 || load.vaddr % PAGE_BYTES !== 0) {
+    if (load.fileOffset % arch.pageBytes !== 0 || load.vaddr % arch.pageBytes !== 0) {
       return refuse(
         "elf-segment-unaligned",
         "segment " + String(load.index) + " is not page-aligned (offset " + String(load.fileOffset) +
@@ -922,7 +886,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "segments",
       );
     }
-    if (type === ET_EXEC && load.vaddr < PAGE_BYTES) {
+    // A static PIE is placed by its loader relative to a base the kernel chooses, so its
+    // first segment legitimately sits at image-relative address 0. Only an `ET_EXEC` image
+    // names absolute addresses, and there a segment that maps the null page is refused.
+    if (type === ET_EXEC && load.vaddr < arch.pageBytes) {
       return refuse("elf-layout", "segment " + String(load.index) + " maps the null page", null, "segments");
     }
     if (load.fileSize > 0 && load.fileOffset + load.fileSize > image.length) {
@@ -1340,7 +1307,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     for (let i = span.offset; i < span.offset + span.used; i++) {
       bytes.push(image[i] as number);
     }
-    const decoded = decodeLeaf(bytes);
+    const decoded = decodeForArch(arch, bytes);
     if (decoded.ok === false) {
       return refuse(
         "elf-inline-data",
@@ -1353,15 +1320,13 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   }
 
   for (const span of spans) {
-    for (let i = span.offset + span.used; i < span.offset + span.capacity; i++) {
-      if ((image[i] as number) === TRAP_BYTE) {
-        continue;
-      }
+    const badAt = firstNonTrapOffset(arch, image, span.offset + span.used, span.offset + span.capacity);
+    if (badAt >= 0) {
       return refuse(
         "elf-padding",
-        "range " + span.id + " has " + toHex([image[i] as number]) + " at offset " + String(i - span.offset) +
-          ", past its used length " + String(span.used) + "; every byte up to capacity must be cc",
-        i,
+        "range " + span.id + " has " + toHex([image[badAt] as number]) + " at offset " + String(badAt - span.offset) +
+          ", past its used length " + String(span.used) + "; every byte up to capacity must be " + arch.trapPatternHex,
+        badAt,
         "trap padding",
       );
     }
@@ -1383,12 +1348,13 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       if (covered[i] === 1) {
         continue;
       }
-      if ((image[segStart + i] as number) === TRAP_BYTE) {
+      if ((image[segStart + i] as number) === trapByteAt(arch, i)) {
         continue;
       }
       return refuse(
         "elf-coverage",
-        "executable byte at image offset " + String(segStart + i) + " belongs to no envelope, range, or cc padding",
+        "executable byte at image offset " + String(segStart + i) + " belongs to no envelope, range, or " +
+          arch.trapPatternHex + " padding",
         segStart + i,
         "executable coverage",
       );
@@ -1484,8 +1450,11 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       side_effect_class: span.sideEffectClass,
     });
   }
-  const policyEvaluator: SyscallPolicyEvaluator = options.syscallPolicy ?? syscallPolicy;
-  const policy: SyscallPolicyResult = policyEvaluator(syscallSpans);
+  // A caller may supply its own policy over the same verified spans, so a layer such as a
+  // derived seccomp filter reads the spans without parsing the image again.
+  const customPolicy: SyscallPolicyEvaluator | undefined = options.syscallPolicy;
+  const policy: SyscallPolicyResult =
+    customPolicy === undefined ? syscallPolicy(syscallSpans) : customPolicy(syscallSpans);
   base.syscalls = policy.sites;
   if (policy.ok === false) {
     return {

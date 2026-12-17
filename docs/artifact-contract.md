@@ -387,16 +387,49 @@ not an address, or `perf-empty` when it holds no samples.
 
 ## 8. `observe`
 
-Read-only. Never mutates a project. Returns JSON with:
+Read-only. Never mutates a project. It reads the current revision, authenticates its receipt,
+and reports one range. Without `--range` it reports the first range the receipt records.
 
-- the requested range's bytes, bounded by a caller-supplied maximum;
-- `range_id`, `capacity`, `used_length`, and the range digest;
-- decoded instruction boundaries with a byte-offset ruler;
-- incoming and outgoing register facts for the range;
-- the allowed branch and call targets, inside and outside the range;
-- the authenticated `receipt.json` for the current revision;
-- if the last attempt failed, the first failing witness and its expected-versus-actual
-  output.
+The report holds:
+
+- `revision`: the digest of the current revision;
+- `range_id`, `file_offset`, `image_relative_va`, `capacity`, `used_length`, and `digest`,
+  the digest of the range's used bytes;
+- `bytes_hex`: the used bytes of the range;
+- `allowed_edges`: the offsets inside the range a caller may enter;
+- `receipt_digest`: the digest of the sealed receipt of the current revision;
+- `instructions`: the decoded instruction boundaries of the used bytes, each with `offset`,
+  `length`, `bytes_hex`, `op`, and `target`, the offset a direct transfer reaches (null for
+  every other instruction). An empty list means the bytes did not decode;
+- `flow`, with `--flow` only, because a large range carries one state per instruction: the
+  verifier's abstract state before every instruction, solved the way `test` and `edit` verify
+  the range, with the project's ABI profile and the call targets the receipt's catalog
+  placements resolve. It is either
+  `{"ok": true, "steps": [{"offset": <n>, "state": <state>}, ...]}`, one step per instruction
+  in the same order as `instructions`, or `{"ok": false, "code": <code>, "message": <text>,
+  "offset": <n|null>}` when the verifier proves nothing for the range. A range that holds a
+  catalog placement reports `catalog-range`, because its bundle contract verifies it and no
+  leaf proof exists for it.
+
+One `state` reports what the verifier proved before an instruction:
+
+- `length`: `region`, the region the length variable measures, with `lo` and `hi`, the bounds
+  proven at this point;
+- `registers`: the registers holding a proven value, in register order, each with a `name`
+  and a `value` of kind `int` (`lo`, `hi`, `max_minus_len`) or `ptr` (`region`, `off_lo`,
+  `off_hi`, `nullable`, `max_off_minus_len`);
+- `saved`: the callee-saved registers that still hold the value they arrived with;
+- `frame`: `rsp_offset`, how far the current `rsp` sits below the entry `rsp`, `frame_bytes`,
+  the deepest frame any path reached, `pushes`, and `slots`, each slot at its `depth` below
+  the entry `rsp` with a `value` (`saved <reg>`, `spill <value>`, or `local`);
+- `flags`: the last comparison the flags hold, as `cmp rdx,rsi`, `test rsi,rsi`, or
+  `zf(rax) = 0`, or null;
+- `regions`: every other region a pointer may name, with `id`, `len_lo`, `len_hi`,
+  `writable`, and `related`.
+
+A project with no published revision reports `ranges` 0. An unknown range name is refused as
+`range-unknown`, and a receipt that does not authenticate is refused as `receipt-untrusted`
+before anything from it is reported.
 
 ## 9. `edit` and `write`
 
