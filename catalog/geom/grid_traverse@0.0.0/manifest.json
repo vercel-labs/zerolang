@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "geom/grid_traverse",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:9f8e4116318f9886aa8a1fc226401a0af42b4919b57c448e778470eb1550366f",
+    "convention.md": "sha256:a96aafd337d2a5b641b179fa716ad2070c15cc0a9e3b5f7f74c4cedf4e734836",
+    "intent.md": "sha256:dc3c463cde89319c385872ce8087698c15d061024bce2cf876d55f96ef782ad0",
+    "proof-card.md": "sha256:6950c9cc5650782f84a5697d155aa50a853b6b4993c4437e824c3f76d65df807",
+    "tests/public.json": "sha256:44c91571eb02154aaced76056b45fd299d7560de2998e5918249c7f4a56399eb",
+    "x86_64.bin": "sha256:7daea26de52a798b790d3acf477e23c7e777b3416b959c121000929979b5f80c",
+    "x86_64.hex": "sha256:56984c5c4dfad19e264963e07735d69280372129e733aa6d53033f274e23a8bd"
+  },
+  "bundle_digest": "sha256:f92852702e1100b194c04ca5a1e15d3fe0eeea224664ead84dcdbb3fdf24b6d2"
+}

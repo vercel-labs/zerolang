@@ -1,0 +1,13 @@
+{
+  "cases": [
+    {
+      "name": "single_leaf_hit",
+      "n_tris": 1,
+      "origin": [0.25, 0.25, -2.0, 0.0],
+      "dir": [0.0, 0.0, 1.0, 0.0],
+      "tmax": 100.0,
+      "expected_hit": 1,
+      "expected_t": 2.0
+    }
+  ]
+}
