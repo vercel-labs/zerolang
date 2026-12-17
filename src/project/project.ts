@@ -13,6 +13,13 @@ import { digestBytes, digestText } from "../receipt/receipt.ts";
 import type { CatalogRange } from "../verify/elf.ts";
 import { LEAF_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 
+/** The catalog bundle a range holds: its name, its version, and the digest that pins it. */
+export type CatalogRecord = {
+  id: string;
+  version: string;
+  bundle_digest: string;
+};
+
 export type RangeSpec = {
   range_id: string;
   file_offset: number;
@@ -24,6 +31,13 @@ export type RangeSpec = {
    */
   used_length: number;
   allowed_edges: number[];
+  /**
+   * The catalog bundle placed into this range, when the range holds one. The bytes are the
+   * bundle's and the record only names them: every command resolves the bundle from the
+   * catalog and checks the digest before it reads a contract, so a hand-edited record
+   * cannot loosen what a caller is held to.
+   */
+  catalog?: CatalogRecord;
 };
 
 export type ProjectFile = {
@@ -221,6 +235,25 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     }
     if (Array.isArray(range.allowed_edges) === false) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no allowed edges list` };
+    }
+    if (range.catalog !== undefined) {
+      const record = range.catalog;
+      if (
+        record === null ||
+        typeof record !== "object" ||
+        typeof record.id !== "string" ||
+        record.id.length === 0 ||
+        typeof record.version !== "string" ||
+        record.version.length === 0 ||
+        typeof record.bundle_digest !== "string" ||
+        /^sha256:[0-9a-f]{64}$/.test(record.bundle_digest) === false
+      ) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `range ${range.range_id} has no usable catalog record`,
+        };
+      }
     }
   }
   const overlap = rangeOverlap(parsed.ranges);

@@ -23,6 +23,7 @@ import {
   profileVerdictFor,
 } from "../verify/isa-profile.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
+import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
 import { validateContract, type RoutineContract } from "./schema.ts";
 import { validateBundleDir } from "./validate.ts";
@@ -46,6 +47,11 @@ export type CatalogVerifyReport = {
   offset: number | null;
   bytesHex: string | null;
   facts: CatalogVerifyFacts | null;
+  /**
+   * The bundle's public cases, run in the isolated guest. Absent when the static checks
+   * refused the bundle, because then no case ran.
+   */
+  cases?: CaseReport;
 };
 
 type PtrRegVal = {
@@ -543,6 +549,45 @@ function checkLoops(insns: readonly DecodedInsn[], cfg: Cfg, contract: RoutineCo
   return { ok: true };
 }
 
+/**
+ * The bundle's public cases, read from the file the manifest already sealed and run in the
+ * isolated guest. A cases file that is not a list of cases is a refusal of the bundle's own
+ * tests, never an empty suite that reads as a pass.
+ */
+function publicCases(dirPath: string, contract: RoutineContract, bytes: readonly number[]): CaseReport {
+  const path = join(dirPath, "tests", "public.json");
+  if (existsSync(path) === false) {
+    return {
+      executed: 0,
+      skipped: 0,
+      failed: 0,
+      host: "",
+      cases: [{
+        name: "tests/public.json",
+        executed: false,
+        ok: true,
+        detail: "the bundle has no tests/public.json, so it has no public cases",
+      }],
+    };
+  }
+  const parsed = parseJson(readFileSync(path, "utf8"));
+  if (parsed.ok === false) {
+    return {
+      executed: 0,
+      skipped: 0,
+      failed: 1,
+      host: "",
+      cases: [{
+        name: "tests/public.json",
+        executed: false,
+        ok: false,
+        detail: "invalid JSON at offset " + String(parsed.offset) + ": " + parsed.message,
+      }],
+    };
+  }
+  return runPublicCases(contract.id, bytes, parsed.value);
+}
+
 /** Runs full fail-closed static verification of a catalog bundle directory against its contract. */
 export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
   const validated = validateBundleDir(dirPath);
@@ -681,6 +726,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
         verificationMode: contract.verification_mode,
         oracleName: cross.oracle,
       },
+      cases: publicCases(dirPath, contract, bytes),
     };
   }
 
@@ -753,6 +799,28 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     }
   }
 
+  const cases = publicCases(dirPath, contract, bytes);
+  if (cases.failed > 0) {
+    let detail = "";
+    for (const outcome of cases.cases) {
+      if (outcome.ok === false) {
+        detail = outcome.name + ": " + outcome.detail;
+        break;
+      }
+    }
+    return {
+      ok: false,
+      code: "case-failed",
+      message: detail === "" ? "a public case disagreed with the bundle" : detail,
+      id: contract.id,
+      version: contract.version,
+      offset: null,
+      bytesHex: null,
+      facts: null,
+      cases,
+    };
+  }
+
   return {
     ok: true,
     code: "verified",
@@ -770,5 +838,6 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
       verificationMode: contract.verification_mode,
       oracleName: cross.oracle,
     },
+    cases,
   };
 }
