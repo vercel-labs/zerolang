@@ -47,7 +47,7 @@ export type LeafFacts = {
   calls: number;
 };
 
-export type StructureOk = { ok: true; facts: LeafFacts };
+export type StructureOk = { ok: true; facts: LeafFacts; states: FlowState[] };
 
 export type StructureResult = StructureOk | Violation;
 
@@ -522,5 +522,5 @@ export function verifyStructure(
     branches,
     calls,
   };
-  return { ok: true, facts };
+  return { ok: true, facts, states };
 }

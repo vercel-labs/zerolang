@@ -131,3 +131,47 @@ test("the state lines lead with the length bound and name only regions the state
   assert.equal(lines.includes("rdi ptr buf[0..0]"), true);
   assert.equal(lines.some((line) => line.startsWith("region ")), false);
 });
+
+test("the flag fact names the register at the width the comparison read", () => {
+  // A byte-sized compare sets SF from the low byte, so the reader must see `al` and not
+  // `rax`: the two describe different conditions. The words are authored here.
+  const cases = [
+    { hex: "3c 00 c3", flags: "cmp al,0" },
+    { hex: "83 f8 00 c3", flags: "cmp eax,0" },
+    { hex: "84 c0 c3", flags: "test al,al" },
+  ];
+  for (const one of cases) {
+    const flow = leafFlow(bytesOf(one.hex));
+    if (flow.ok === false) {
+      throw new Error(one.hex + ": " + flow.code + " " + flow.message);
+    }
+    const last = flow.steps[flow.steps.length - 1];
+    assert.equal(last?.state.flags, one.flags, one.hex);
+  }
+});
+
+test("a copy of a saved register is not reported as an unchanged register", () => {
+  /* mov rax, rbp ; ret. rax holds a copy of the caller's rbp, so rax itself did not
+     arrive with a value of its own. */
+  const flow = leafFlow(bytesOf("48 89 e8 c3"));
+  if (flow.ok === false) {
+    throw new Error(flow.code + ": " + flow.message);
+  }
+  const last = flow.steps[flow.steps.length - 1];
+  assert.deepEqual(last?.state.saved, ["rbx", "rbp", "r12", "r13", "r14", "r15"]);
+  assert.equal(last?.state.saved.indexOf("rax"), -1);
+});
+
+test("a leaf the verifier refuses for an unsafe access has no state to report", () => {
+  // The per-instruction checks are part of the proof, so a leaf they reject has no state,
+  // even though the abstract interpretation over it succeeded.
+  for (const hex of ["88 07 c3", "8a 04 37 c3", "48 8b 87 00 10 00 00 c3"]) {
+    const verified = verifyLeaf(bytesOf(hex));
+    assert.equal(verified.ok, false, hex);
+    const flow = leafFlow(bytesOf(hex));
+    assert.equal(flow.ok, false, hex);
+    if (flow.ok === false && verified.ok === false) {
+      assert.equal(flow.code, verified.code, hex);
+    }
+  }
+});

@@ -12,11 +12,11 @@
  * state beyond the answer it returns.
  */
 import type { RoutineContract } from "../catalog/schema.ts";
-import { structureStates } from "./bounds.ts";
+import { verifyStructure } from "./bounds.ts";
 import type { CallContext } from "./calls.ts";
 import { decodeLeaf } from "./decode-x64.ts";
 import type { CmpOperand, FlagFact, FlowState, FrameSlot, PtrVal, RegVal } from "./domain.ts";
-import { LEAF_PROFILE, profileVerdictFor, regName64, type LeafProfile } from "./isa-profile.ts";
+import { LEAF_PROFILE, REG8_NO_REX, profileVerdictFor, regName, regName64, type LeafProfile } from "./isa-profile.ts";
 
 /** A register the verifier can account for, and what it holds. */
 export type FlowRegister = {
@@ -80,9 +80,29 @@ export type FlowRefusal = {
   offset: number | null;
 };
 
-/** A comparison operand the way the source writes it: a 64-bit name or a signed number. */
+/**
+ * A register at the width the comparison read it. `cmp al, 0` sets SF from the low byte,
+ * so naming `rax` there would describe a condition the flags never held.
+ */
+function cmpRegText(reg: number, sub: string): string {
+  if (sub === "low8") {
+    return regName(reg, 8, reg >= 4);
+  }
+  if (sub === "high8") {
+    return REG8_NO_REX[reg + 4] as string;
+  }
+  if (sub === "low16") {
+    return regName(reg, 16, false);
+  }
+  if (sub === "low32") {
+    return regName(reg, 32, false);
+  }
+  return regName64(reg);
+}
+
+/** A comparison operand the way the source writes it: its own register name or a signed number. */
 function operandText(operand: CmpOperand): string {
-  return operand.kind === "reg" ? regName64(operand.reg) : String(operand.signedVal);
+  return operand.kind === "reg" ? cmpRegText(operand.reg, operand.sub) : String(operand.signedVal);
 }
 
 /** The last flag fact as one phrase, or null when the flags hold nothing. */
@@ -93,7 +113,7 @@ function flagText(flags: FlagFact | null): string | null {
   if (flags.kind === "cmp") {
     return "cmp " + operandText(flags.lhs) + "," + operandText(flags.rhs);
   }
-  const name = regName64(flags.reg);
+  const name = cmpRegText(flags.reg, flags.sub);
   if (flags.kind === "testSelf") {
     return "test " + name + "," + name;
   }
@@ -139,7 +159,12 @@ export function summarizeState(state: FlowState): FlowSummary {
       continue;
     }
     if (value.tag === "saved") {
-      saved.push(regName64(index));
+      // The entry value of this register is still the caller's only while the value in it
+      // is the one it arrived with. A copy of another register's saved value is a value
+      // the summary does not name, and reporting it as unchanged would be wrong.
+      if (value.origReg === index) {
+        saved.push(regName64(index));
+      }
       continue;
     }
     if (value.tag === "int") {
@@ -223,7 +248,10 @@ export function leafFlow(
       return { ok: false, code: verdict.code, message: verdict.message, offset: insn.offset };
     }
   }
-  const solved = structureStates(decoded.insns, bytes.length, profile, callCtx, contract);
+  // The per-instruction checks are part of the proof, so a leaf the verifier refuses for an
+  // unsafe access or an unproven return has no state to report. Reading the states without
+  // them would present a proved state for a routine that was rejected.
+  const solved = verifyStructure(decoded.insns, bytes.length, profile, callCtx, contract);
   if (solved.ok === false) {
     return { ok: false, code: solved.code, message: solved.message, offset: solved.offset };
   }

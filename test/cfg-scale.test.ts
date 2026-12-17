@@ -457,6 +457,9 @@ test("verify-leaf --profile selects zerolang-func-v2 and refuses unknown profile
  * interval/pointer domain. The verifier fails closed on each of them.
  */
 const SELF_VERIFIED_REFUSALS: ReadonlyMap<string, string> = new Map([
+  ["geom/bvh_build_sah", "illegal-memory-access"],
+  ["geom/bvh_traverse", "illegal-memory-access"],
+  ["geom/grid_traverse", "illegal-memory-access"],
   ["arena/alloc", "return-value"],
   ["core/fmt_i64_dec", "illegal-memory-access"],
   ["core/fmt_u64_dec", "illegal-memory-access"],
