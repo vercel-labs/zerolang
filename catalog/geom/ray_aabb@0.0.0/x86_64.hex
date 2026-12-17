@@ -29,9 +29,13 @@
 005d: f3 0f 5d e3                      ; minss xmm4,xmm3
 0061: 0f 12 f6                         ; movhlps xmm6,xmm6
 0064: f3 0f 5d f4                      ; minss xmm6,xmm4
-0068: 31 c0                            ; xor eax,eax
-006a: 0f 2e f2                         ; ucomiss xmm6,xmm2
-006d: 0f 93 c0                         ; setae al
-0070: 0f 57 c0                         ; xorps xmm0,xmm0
-0073: f3 0f 10 c2                      ; movss xmm0,xmm2
-0077: c3                               ; ret
+0068: b8 00 00 80 7f                   ; mov eax,0x7f800000
+006d: 66 0f 6e c8                      ; movd xmm1,eax
+0071: 31 c0                            ; xor eax,eax
+0073: 0f 2e f2                         ; ucomiss xmm6,xmm2
+0076: 72 06                            ; jb 0x7e
+0078: 0f 2e ca                         ; ucomiss xmm1,xmm2
+007b: 0f 97 c0                         ; seta al
+007e: 0f 57 c0                         ; xorps xmm0,xmm0
+0081: f3 0f 10 c2                      ; movss xmm0,xmm2
+0085: c3                               ; ret

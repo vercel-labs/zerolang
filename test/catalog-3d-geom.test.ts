@@ -15,7 +15,7 @@ type GeomSpec = {
 };
 
 const PR6_ROUTINES: readonly GeomSpec[] = [
-  { id: "geom/ray_aabb", dir: "catalog/geom/ray_aabb@0.0.0", expectedBytes: 120 },
+  { id: "geom/ray_aabb", dir: "catalog/geom/ray_aabb@0.0.0", expectedBytes: 134 },
   { id: "geom/ray_tri", dir: "catalog/geom/ray_tri@0.0.0", expectedBytes: 312 },
   { id: "geom/sdf_round_box", dir: "catalog/geom/sdf_round_box@0.0.0", expectedBytes: 91 },
 ];
@@ -160,7 +160,7 @@ def ray_aabb_ref(orig, inv_dir, bmin, bmax, tmax):
     tf = sse_min(tfar[0], tmax)
     tf = sse_min(tfar[1], tf)
     tf = sse_min(tfar[2], tf)
-    hit = 1 if (not math.isnan(tf) and not math.isnan(tmin) and tf >= tmin) else 0
+    hit = 1 if (not math.isnan(tf) and not math.isnan(tmin) and tf >= tmin and not math.isinf(tmin)) else 0
     return hit, f32(tmin)
 
 # --- 1. geom/ray_aabb ---
@@ -194,6 +194,12 @@ edge_rays = [
     ([0.5, 0.5, -1.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 0.0], -1.0),
     # Box behind ray -> must miss
     ([0.5, 0.5, 5.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 0.0], 100.0),
+    # Stationary ray outside box with tmax=+inf -> must miss (tmin = tfar = +inf)
+    ([-1.0, 0.5, 0.5, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 0.0], float("inf")),
+    # Stationary ray inside box with tmax=+inf -> must hit at tmin=0
+    ([0.5, 0.5, 0.5, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 0.0], float("inf")),
+    # Axis-aligned outside ray with tmax=+inf -> must miss
+    ([-1.0, 0.5, -2.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 0.0], float("inf")),
 ]
 for orig, d, bmin, bmax, tmax in edge_rays:
     inv = [f32(1.0/x) if x != 0.0 else (float("inf") if math.copysign(1.0, x) > 0 else float("-inf")) for x in d]
