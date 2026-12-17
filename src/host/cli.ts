@@ -234,10 +234,9 @@ type BoundedSeedRead =
   | { ok: false; kind: "unreadable" | "non-regular" }
   | { ok: false; kind: "too-large"; size: number };
 
-const SEED_OPEN_FLAGS: number =
-  constants.O_RDONLY |
-  (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0) |
-  (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0);
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const SEED_OPEN_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
 
 /**
  * Opens a seed file without following symlinks or blocking on special files, refuses any

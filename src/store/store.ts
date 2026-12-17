@@ -89,8 +89,9 @@ export function currentDigest(dir: string): string | null {
  * planted at a temporary name is refused rather than opened, and `O_NOFOLLOW` keeps that
  * true on a filesystem that does not treat a symbolic link as an existing entry for `O_EXCL`.
  */
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 const EXCLUSIVE_CREATE: number =
-  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG;
 
 function writePointer(dir: string, digest: string): void {
   const target = pointerPath(dir);
