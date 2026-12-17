@@ -48,9 +48,9 @@ function compare(args: readonly string[]): void {
   assert.equal(normalise(ours.stderrText), normalise(gnu.stderrText), `stderr differs for ${JSON.stringify(args)}`);
 }
 
-test("ls verifies as 1764-byte static PIE ELF64 with dual-decoder agreement", () => {
-  assert.equal(example.totalBytes, 1764);
-  assert.equal(example.codeBytes, 1588);
+test("ls verifies as 1898-byte static PIE ELF64 with dual-decoder agreement", () => {
+  assert.equal(example.totalBytes, 1898);
+  assert.equal(example.codeBytes, 1722);
   assert.deepEqual(example.oracles, ["objdump", "llvm-mc"]);
 });
 
@@ -93,4 +93,39 @@ test("ls reports operands it cannot access and exits 2 like GNU ls", () => {
   const ours = runBin(example.binPath, ["nosuch"], { cwd: work, env: C_LOCALE });
   assert.equal(ours.status, 2);
   assert.equal(ours.stderrText, "ls: cannot access 'nosuch': No such file or directory\n");
+});
+
+test("ls bounds copies into the 64 KiB name pool, operand table, and error buffer", () => {
+  const overflowDir = mkdtempSync(join(tmpdir(), "ls-pool-overflow-"));
+  try {
+    // 400 files * 200-byte names (~80 KiB > 64 KiB pool) must not overflow into entry records.
+    for (let i = 0; i < 400; i++) {
+      writeFileSync(join(overflowDir, String(i).padStart(4, "0") + "_" + "a".repeat(195)), "");
+    }
+    const big = runBin(example.binPath, [overflowDir], { env: C_LOCALE });
+    assert.equal(big.signal, null);
+    assert.equal(big.status, 0);
+    const lines = big.stdoutText.trimEnd().split("\n");
+    assert.equal(lines.length, 326);
+    for (const line of lines) {
+      assert.equal(line.length, 200);
+    }
+
+    // Long nonexistent operand must print cleanly without clobbering adjacent frame constants.
+    const longMissing = "x".repeat(200);
+    const errRes = runBin(example.binPath, [longMissing, "d1"], { cwd: work, env: C_LOCALE });
+    assert.equal(errRes.signal, null);
+    assert.equal(errRes.status, 2);
+    assert.equal(errRes.stderrText, `ls: cannot access '${longMissing}': No such file or directory\n`);
+    assert.equal(errRes.stdoutText, "d1:\nanother\ninner\n");
+
+    // More than 256 operands must cap at the operand table size without overflowing the stack frame.
+    const many = Array.from({ length: 300 }, () => "a");
+    const manyRes = runBin(example.binPath, many, { cwd: work, env: C_LOCALE });
+    assert.equal(manyRes.signal, null);
+    assert.equal(manyRes.status, 0);
+    assert.equal(manyRes.stdoutText.trimEnd().split("\n").length, 256);
+  } finally {
+    rmSync(overflowDir, { recursive: true, force: true });
+  }
 });
