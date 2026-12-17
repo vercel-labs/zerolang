@@ -444,8 +444,46 @@ function slackRefusal(
   return null;
 }
 
+/** The outcome of range verification: the first refusal (if any) and every range checked. */
+export type RangeVerifyOutcome = {
+  refusal: RangeRefusal | null;
+  verifiedRanges: string[];
+};
+
 /**
- * Verifies every range of an image as a leaf, and reports the first refusal.
+ * Decides whether an edit or write to `editedRange` can be verified incrementally over that
+ * range alone, returning `editedRange.range_id`, or `null` when every range must be
+ * re-verified.
+ *
+ * Incremental scoping is sound only when the base revision's receipt was produced by this
+ * same verifier version, profile, target, and ABI, and the edited range does not hold a
+ * catalog placement whose contract other ranges could depend on. The caller has already
+ * checked the base receipt, range table equality, and byte identity outside `editedRange`.
+ */
+export function incrementalScopeFor(receipt: Receipt, project: Project, editedRange: RangeSpec): string | null {
+  if (editedRange.catalog !== undefined) {
+    return null;
+  }
+  if (
+    receipt.verifier.name !== "zero" ||
+    receipt.verifier.version !== VERIFIER_VERSION ||
+    receipt.verifier.profile !== LEAF_PROFILE.id ||
+    receipt.target !== TARGET ||
+    receipt.abi !== project.file.abi
+  ) {
+    return null;
+  }
+  return editedRange.range_id;
+}
+
+/**
+ * Verifies ranges of an image as leaves, and reports the first refusal alongside the list
+ * of range IDs verified.
+ *
+ * When `scopeRangeId` is non-null, only that range is checked for slack padding and leaf
+ * proof: every untouched range is already covered by the authenticated base revision's
+ * receipt, and `placementTargets` still checks every catalog placement pin so call sites
+ * inside the edited range resolve against verified contracts.
  *
  * A range that holds a catalog placement is not a leaf: its bytes are checked against the
  * bundle the project pins, and a caller resolves `call rel32` against every placement, so an
@@ -454,18 +492,27 @@ function slackRefusal(
  * the bundle freely, and bytes that match the catalog are not a proof that anything enters
  * the routine the way its contract requires.
  */
-function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[], placementsTrusted: boolean): RangeRefusal | null {
+export function verifyRangesScoped(
+  app: readonly number[],
+  ranges: readonly RangeSpec[],
+  placementsTrusted: boolean,
+  scopeRangeId: string | null = null,
+): RangeVerifyOutcome {
+  const verifiedRanges: string[] = [];
   if (placementsTrusted === false) {
     for (const range of ranges) {
       if (range.catalog !== undefined) {
         return {
-          code: "placement-untrusted",
-          message:
-            "range " + range.range_id + " places " + range.catalog.id + "@" + range.catalog.version +
-            "; a placement is accepted only from a revision this evaluator published",
-          offset: null,
-          bytesHex: null,
-          violatedInvariant: "catalog placement",
+          refusal: {
+            code: "placement-untrusted",
+            message:
+              "range " + range.range_id + " places " + range.catalog.id + "@" + range.catalog.version +
+              "; a placement is accepted only from a revision this evaluator published",
+            offset: null,
+            bytesHex: null,
+            violatedInvariant: "catalog placement",
+          },
+          verifiedRanges,
         };
       }
     }
@@ -473,24 +520,31 @@ function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[], plac
   const placed = placementTargets(app, ranges);
   if (placed.ok === false) {
     return {
-      code: placed.code,
-      message: placed.message,
-      offset: null,
-      bytesHex: null,
-      violatedInvariant: "catalog placement",
+      refusal: {
+        code: placed.code,
+        message: placed.message,
+        offset: null,
+        bytesHex: null,
+        violatedInvariant: "catalog placement",
+      },
+      verifiedRanges,
     };
   }
   for (const range of ranges) {
+    if (scopeRangeId !== null && range.range_id !== scopeRangeId) {
+      continue;
+    }
     const slack = slackRefusal(app, range.range_id, range.file_offset, range.used_length, range.capacity);
     if (slack !== null) {
-      return slack;
-    }
-    if (range.used_length === 0) {
-      continue;
+      return { refusal: slack, verifiedRanges };
     }
     if (range.catalog !== undefined) {
       // The bundle's bytes were checked against its pin above, and re-verifying them as a
       // standalone leaf would judge them against the wrong ABI.
+      continue;
+    }
+    verifiedRanges.push(range.range_id);
+    if (range.used_length === 0) {
       continue;
     }
     const used = usedBytes(app, range);
@@ -501,15 +555,22 @@ function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[], plac
     });
     if (result.ok === false) {
       return {
-        code: result.code,
-        message: result.message,
-        offset: result.offset,
-        bytesHex: result.bytesHex,
-        violatedInvariant: result.violatedInvariant,
+        refusal: {
+          code: result.code,
+          message: result.message,
+          offset: result.offset,
+          bytesHex: result.bytesHex,
+          violatedInvariant: result.violatedInvariant,
+        },
+        verifiedRanges,
       };
     }
   }
-  return null;
+  return { refusal: null, verifiedRanges };
+}
+
+function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[], placementsTrusted: boolean): RangeRefusal | null {
+  return verifyRangesScoped(app, ranges, placementsTrusted, null).refusal;
 }
 
 /**
@@ -1061,14 +1122,15 @@ function editCommand(args: Args): number {
     return refuse("outside-span-changed", "the edit changed bytes outside the declared span");
   }
 
-  const refusal = verifyRanges(nextApp, project.file.ranges, true);
-  if (refusal !== null) {
+  const scope = incrementalScopeFor(accepted.sealed.receipt, project, range);
+  const verified = verifyRangesScoped(nextApp, project.file.ranges, true, scope);
+  if (verified.refusal !== null) {
     emit(JSON.stringify({
       ok: false,
-      code: refusal.code,
-      message: refusal.message,
-      offset: refusal.offset,
-      violatedInvariant: refusal.violatedInvariant,
+      code: verified.refusal.code,
+      message: verified.refusal.message,
+      offset: verified.refusal.offset,
+      violatedInvariant: verified.refusal.violatedInvariant,
     }, null, 2));
     return EXIT_REJECTED;
   }
@@ -1077,7 +1139,14 @@ function editCommand(args: Args): number {
   if (published.ok === false) {
     return refuse(published.code, published.message);
   }
-  emit(JSON.stringify({ ok: true, revision: published.digest, range: range.range_id, offset, length: replacement.length }, null, 2));
+  emit(JSON.stringify({
+    ok: true,
+    revision: published.digest,
+    range: range.range_id,
+    offset,
+    length: replacement.length,
+    verified_ranges: verified.verifiedRanges,
+  }, null, 2));
   return EXIT_OK;
 }
 
@@ -1214,14 +1283,15 @@ function writeCommand(args: Args): number {
     }
   }
 
-  const refusal = verifyRanges(nextApp, nextRanges, true);
-  if (refusal !== null) {
+  const scope = incrementalScopeFor(accepted.sealed.receipt, project, range);
+  const verified = verifyRangesScoped(nextApp, nextRanges, true, scope);
+  if (verified.refusal !== null) {
     emit(JSON.stringify({
       ok: false,
-      code: refusal.code,
-      message: refusal.message,
-      offset: refusal.offset,
-      violatedInvariant: refusal.violatedInvariant,
+      code: verified.refusal.code,
+      message: verified.refusal.message,
+      offset: verified.refusal.offset,
+      violatedInvariant: verified.refusal.violatedInvariant,
     }, null, 2));
     return EXIT_REJECTED;
   }
@@ -1263,6 +1333,7 @@ function writeCommand(args: Args): number {
     range: range.range_id,
     used_length: leaf.length,
     capacity: range.capacity,
+    verified_ranges: verified.verifiedRanges,
   }, null, 2));
   return EXIT_OK;
 }
