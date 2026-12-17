@@ -1,0 +1,16 @@
+0000: 48 89 f8                         ; mov rax,rdi
+0003: 48 89 f9                         ; mov rcx,rdi
+0006: 0f c6 c0 00                      ; shufps xmm0,xmm0,0x0
+000a: 83 fe 04                         ; cmp esi,0x4
+000d: 72 0c                            ; jb 0x1b
+000f: 0f 29 01                         ; movaps XMMWORD PTR [rcx],xmm0
+0012: 48 83 c1 10                      ; add rcx,0x10
+0016: 83 ee 04                         ; sub esi,0x4
+0019: eb ef                            ; jmp 0xa
+001b: 85 f6                            ; test esi,esi
+001d: 74 0c                            ; je 0x2b
+001f: f3 0f 11 01                      ; movss DWORD PTR [rcx],xmm0
+0023: 48 83 c1 04                      ; add rcx,0x4
+0027: ff ce                            ; dec esi
+0029: eb f0                            ; jmp 0x1b
+002b: c3                               ; ret

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "rast/clip_tri_frustum",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:49b9fc664225ab1943ee09afb3291cd36ed1e844ccc7a1799c5ecb4d7198fd41",
+    "convention.md": "sha256:2f092983834df5157d12a6a61c8ddce21467d039c25cd50e7c05f667e2b81caa",
+    "intent.md": "sha256:816ad229c853397cbba72e5590e2fe5aea7c3284435a1e453a3e40c7d6f4a700",
+    "proof-card.md": "sha256:0791d5ac960a45611072d44a6b81302c937dc8b13d0c17cc64806de7a8940e29",
+    "tests/public.json": "sha256:4c5177b25dbb7ac44f977d1510bf9026593db2408f82123f4a53610745ac2fc6",
+    "x86_64.bin": "sha256:41365bc29f0ca247bd84c0d6a062722e0bd40ddad418d3bdf25e11bb535b0a21",
+    "x86_64.hex": "sha256:ffa27891e160040a65072a22c051e356f8e5230728177521570c2fc3d3de60d5"
+  },
+  "bundle_digest": "sha256:33776a7e8e83762e648a75f2341ce328cb1cdb732fcfdbe444751d23042dff8a"
+}
