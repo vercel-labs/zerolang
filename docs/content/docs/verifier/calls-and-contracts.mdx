@@ -82,3 +82,25 @@ After all preconditions pass, the verifier applies the callee's postconditions:
 - The loop certifier counts a call as writing the registers the contract clobbers and returns. A
   loop that contains a call stays provable only when the callee does not write the induction
   register.
+
+## Cross-range tail calls
+
+A direct relative `jmp` whose decoded target lies outside the current range is verified as a
+cross-range tail call when a call-target table is supplied. Without a call-target table, any
+out-of-range `jmp` stays `edge-out-of-range`. Conditional jumps (`jcc`) never leave the range.
+
+At a tail call site, the verifier checks all of the following before accepting:
+
+- Target VA resolves to a pinned target range at an allowed entry offset, and adding the edge
+  keeps the inter-range call graph acyclic (`edge-out-of-range`, `entry-into-interior`,
+  `call-cycle`).
+- The caller's stack frame is balanced (`rsp` at entry depth and zero live pushes), every
+  callee-saved register is restored to its entry value, the callee does not clobber any
+  callee-saved register, and `callee.abi.stack_bytes` stays within `maxStackBytes`
+  (`stack-imbalance`).
+- Callee capability class, ISA profile, parameter preconditions, and `disjoint_pairs` hold on the
+  caller's state at the `jmp` (`capability-denied`, `contract-precondition-failed`,
+  `aliasing-unproven`).
+- When the caller is checked against a contract (`--contract` or API), the callee's side-effect
+  class, clobbers, and return postconditions satisfy the caller's contract (`capability-denied`,
+  `preserved-register`, `undeclared-write`, `return-value`, `return-range-violation`).

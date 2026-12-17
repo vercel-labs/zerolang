@@ -7,6 +7,7 @@
  */
 import type { DecodedInsn } from "./decode-x64.ts";
 import {
+  applyTailCallContract,
   checkCallGraphAcyclic,
   resolveCallTarget,
   type CallContext,
@@ -47,7 +48,7 @@ export type LeafFacts = {
   calls: number;
 };
 
-export type StructureOk = { ok: true; facts: LeafFacts };
+export type StructureOk = { ok: true; facts: LeafFacts; tailCallOffsets?: ReadonlySet<number> };
 
 export type StructureResult = StructureOk | Violation;
 
@@ -348,8 +349,11 @@ export function verifyStructure(
     indexOf.set((insns[i] as DecodedInsn).offset, i);
   }
 
-  // Resolve all direct call targets and verify the inter-range call graph is acyclic.
+  // Resolve all direct call targets and cross-range tail calls, and verify the inter-range
+  // call graph is acyclic.
   const callTargets = new Map<number, CallTarget>();
+  const tailCallTargets = new Map<number, CallTarget>();
+  const tailCallOffsets = new Set<number>();
   const callerCallees: string[] = [];
   let firstCallInsn: DecodedInsn | null = null;
   for (const insn of insns) {
@@ -357,11 +361,29 @@ export function verifyStructure(
       if (firstCallInsn === null) {
         firstCallInsn = insn;
       }
-      const resolved = resolveCallTarget(insn, callCtx);
+      const resolved = resolveCallTarget(insn, callCtx, "call");
       if (resolved.ok === false) {
         return resolved.violation;
       }
       callTargets.set(insn.offset, resolved.target);
+      if (callerCallees.indexOf(resolved.target.rangeId) < 0) {
+        callerCallees.push(resolved.target.rangeId);
+      }
+    } else if (
+      insn.opClass === "jmp" &&
+      insn.branchTarget !== null &&
+      (insn.branchTarget < 0 || insn.branchTarget >= byteLength) &&
+      callCtx !== null
+    ) {
+      if (firstCallInsn === null) {
+        firstCallInsn = insn;
+      }
+      const resolved = resolveCallTarget(insn, callCtx, "tail-call");
+      if (resolved.ok === false) {
+        return resolved.violation;
+      }
+      tailCallTargets.set(insn.offset, resolved.target);
+      tailCallOffsets.add(insn.offset);
       if (callerCallees.indexOf(resolved.target.rangeId) < 0) {
         callerCallees.push(resolved.target.rangeId);
       }
@@ -385,19 +407,20 @@ export function verifyStructure(
       return bound.violation;
     }
     entry = bound.state;
-    const discipline = checkContractRegisters(contract, insns, profile, callTargets);
+    const discipline = checkContractRegisters(contract, insns, profile);
     if (discipline !== null) {
       return discipline;
     }
   }
 
-  const built = buildCfg(insns, indexOf, byteLength);
+  const tailSet = tailCallOffsets.size > 0 ? tailCallOffsets : null;
+  const built = buildCfg(insns, indexOf, byteLength, tailSet);
   if (built.ok === false) {
     return built.violation;
   }
   const cfg = built.cfg;
 
-  const flow = solveFlow(insns, cfg, profile, callTargets, entry);
+  const flow = solveFlow(insns, cfg, profile, callTargets, entry, null, tailSet, contract);
   if (flow.ok === false) {
     return flow.violation;
   }
@@ -419,6 +442,7 @@ export function verifyStructure(
     if (frameBytes > maxStackBytes) {
       maxStackBytes = frameBytes;
     }
+    const tailTarget = tailCallTargets.get(insn.offset);
     if (insn.opClass === "call") {
       calls += 1;
       const target = callTargets.get(insn.offset);
@@ -427,6 +451,15 @@ export function verifyStructure(
         if (callDepth > maxStackBytes) {
           maxStackBytes = callDepth;
         }
+      }
+    } else if (tailTarget !== undefined) {
+      calls += 1;
+      const tailRes = applyTailCallContract(state, insn, tailTarget, profile, contract);
+      if (tailRes.ok === false) {
+        return tailRes.violation;
+      }
+      if (tailTarget.contract.abi.stack_bytes > maxStackBytes) {
+        maxStackBytes = tailTarget.contract.abi.stack_bytes;
       }
     } else if (insn.branchTarget !== null) {
       branches += 1;
@@ -487,5 +520,5 @@ export function verifyStructure(
     branches,
     calls,
   };
-  return { ok: true, facts };
+  return { ok: true, facts, tailCallOffsets: tailSet ?? undefined };
 }

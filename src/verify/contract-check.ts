@@ -20,7 +20,6 @@ import type {
   RoutineContract,
   SpanExpr,
 } from "../catalog/schema.ts";
-import type { CallTarget } from "./calls.ts";
 import type { Violation } from "./cfg.ts";
 import type { DecodedInsn } from "./decode-x64.ts";
 import {
@@ -32,6 +31,7 @@ import {
   isPtr,
   ptrVal,
   regionLength,
+  regionLogicalId,
   regIndex,
   topVal,
   type FlowState,
@@ -44,7 +44,7 @@ import { CALLEE_SAVED, REG_XMM, normalizeReg, type LeafProfile } from "./isa-pro
 export const MAX_LENGTH_VARS = 4;
 
 /** The most distinct regions one routine may name. */
-export const MAX_REGIONS = 4;
+export const MAX_REGIONS = 8;
 
 export type IntRange = { reg: string; lo: number; hi: number };
 
@@ -176,6 +176,8 @@ type PtrBinding = {
   spanLo: number;
   spanHi: number;
   driver: string | null;
+  writable: boolean;
+  align: number;
   nullable: boolean;
 };
 
@@ -271,6 +273,8 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
       spanLo: span.lo,
       spanHi: spanHi,
       driver: driver,
+      writable: writable,
+      align: param.align,
       nullable: param.nullable,
     });
   }
@@ -294,27 +298,38 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
     }
     stateLo = range.lo;
     stateHi = range.hi;
-    for (const binding of bindings) {
-      if (binding.driver === lengthVar) {
-        lengthRegion = binding.region;
-      }
-    }
   }
 
   for (const binding of bindings) {
-    let known = false;
+    let matched: RegionState | null = null;
     for (const existing of regions) {
-      if (existing.id === binding.region) {
-        known = true;
-        existing.lenLo = Math.max(existing.lenLo, binding.spanLo);
-        existing.lenHi = Math.min(existing.lenHi, binding.spanHi);
-        existing.writable = existing.writable && isWritableParam(contract, binding.reg);
-        if (binding.driver !== null && existing.drivers.indexOf(binding.driver) < 0) {
-          existing.drivers.push(binding.driver);
-        }
+      if (existing.id !== binding.region) {
+        continue;
+      }
+      const mergedLo = Math.max(existing.lenLo, binding.spanLo);
+      const mergedHi = Math.min(existing.lenHi, binding.spanHi);
+      const distinctConst =
+        binding.driver === null &&
+        existing.drivers.length === 0 &&
+        existing.lenLo === existing.lenHi &&
+        binding.spanLo === binding.spanHi &&
+        existing.lenLo !== binding.spanLo;
+      const sameWrite = existing.writable === binding.writable;
+      if (!distinctConst && sameWrite && mergedLo <= mergedHi) {
+        matched = existing;
+        break;
       }
     }
-    if (!known) {
+    if (matched !== null) {
+      matched.lenLo = Math.max(matched.lenLo, binding.spanLo);
+      matched.lenHi = Math.min(matched.lenHi, binding.spanHi);
+      if (binding.align < matched.baseAlign) {
+        matched.baseAlign = binding.align;
+      }
+      if (binding.driver !== null && matched.drivers.indexOf(binding.driver) < 0) {
+        matched.drivers.push(binding.driver);
+      }
+    } else {
       if (regions.length >= MAX_REGIONS) {
         return {
           ok: false,
@@ -326,14 +341,30 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
           ),
         };
       }
+      let regionId = binding.region;
+      let used = false;
+      for (const existing of regions) {
+        if (existing.id === regionId) {
+          used = true;
+          break;
+        }
+      }
+      if (used) {
+        regionId = binding.region + "#" + binding.reg;
+      }
+      binding.region = regionId;
       regions.push({
-        id: binding.region,
+        id: regionId,
         lenLo: binding.spanLo,
         lenHi: binding.spanHi,
-        writable: isWritableParam(contract, binding.reg),
+        writable: binding.writable,
         related: binding.driver !== null && binding.driver === lengthVar,
         drivers: binding.driver === null ? [] : [binding.driver],
+        baseAlign: binding.align,
       });
+    }
+    if (lengthVar !== null && binding.driver === lengthVar) {
+      lengthRegion = binding.region;
     }
   }
   for (const region of regions) {
@@ -379,6 +410,9 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
         existingRodata.lenHi = contract.rodata.bytes;
       }
       existingRodata.writable = false;
+      if (contract.rodata.align > existingRodata.baseAlign) {
+        existingRodata.baseAlign = contract.rodata.align;
+      }
     } else {
       regions.push({
         id: "rodata",
@@ -387,6 +421,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
         writable: false,
         related: false,
         drivers: [],
+        baseAlign: contract.rodata.align,
       });
     }
   }
@@ -450,140 +485,71 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
   };
 }
 
-function isWritableParam(contract: RoutineContract, reg: string): boolean {
-  for (const param of contract.abi.params) {
-    if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
-      continue;
-    }
-    if (param.reg === reg) {
-      return param.access !== "read";
-    }
-  }
-  return false;
-}
-
-function checkOneWrittenReg(
-  contract: RoutineContract,
-  insn: DecodedInsn,
-  profile: LeafProfile,
-  written: string,
-  fromCallee: boolean,
-): Violation | null {
-  const reg = normalizeReg(written);
-  if (reg === profile.stackReg) {
-    return null;
-  }
-  if (reg === "flags") {
-    if (contract.abi.preserves.indexOf("flags") >= 0) {
-      return refuse(
-        "preserved-register",
-        insn,
-        "preserved registers",
-        fromCallee
-          ? "call clobbers flags, which the contract declares in abi.preserves"
-          : "modifies flags, which the contract declares in abi.preserves",
-      );
-    }
-    return null;
-  }
-  if (REG_XMM.indexOf(reg) >= 0) {
-    if (contract.abi.preserves.indexOf(reg) >= 0) {
-      return refuse(
-        "preserved-register",
-        insn,
-        "preserved registers",
-        `writes ${reg}, which the contract declares in abi.preserves`,
-      );
-    }
-    if (contract.schema === "zerolang-contract-v2" && contract.abi.clobbers.indexOf(reg) < 0) {
-      return refuse(
-        "undeclared-write",
-        insn,
-        "clobbered registers",
-        `writes ${reg}, which the contract does not declare in abi.clobbers`,
-      );
-    }
-    return null;
-  }
-  if (CALLEE_SAVED.indexOf(reg) >= 0) {
-    return null;
-  }
-  if (contract.abi.clobbers.indexOf(reg) >= 0) {
-    return null;
-  }
-  let declaredReturn = false;
-  for (const ret of contract.abi.returns) {
-    if (ret.reg === reg) {
-      declaredReturn = true;
-    }
-  }
-  if (declaredReturn) {
-    return null;
-  }
-  if (contract.abi.preserves.indexOf(reg) >= 0) {
-    return refuse(
-      "preserved-register",
-      insn,
-      "preserved registers",
-      fromCallee
-        ? `call clobbers ${reg}, which the contract declares in abi.preserves`
-        : `writes ${reg}, which the contract declares in abi.preserves`,
-    );
-  }
-  return refuse(
-    "undeclared-write",
-    insn,
-    "clobbered registers",
-    fromCallee
-      ? `call clobbers ${reg}, which the contract declares in neither abi.clobbers nor abi.returns`
-      : `writes ${reg}, which the contract declares in neither abi.clobbers nor abi.returns`,
-  );
-}
-
 /**
  * Checks the register discipline a contract declares over the whole body: nothing it
- * preserves may be written (directly or via a resolved callee), and every register it
- * writes must be a clobber or a declared return. A preserved callee-saved register is
- * written by the `push` that saves it, so it is left to the stack rules, which prove the
- * restore.
+ * preserves may be written, and every general-purpose register it writes must be a
+ * clobber or a declared return. A preserved callee-saved register is written by the
+ * `push` that saves it, so it is left to the stack rules, which prove the restore.
  */
 export function checkContractRegisters(
   contract: RoutineContract,
   insns: readonly DecodedInsn[],
   profile: LeafProfile,
-  callTargets: ReadonlyMap<number, CallTarget> | null = null,
 ): Violation | null {
   for (const insn of insns) {
-    if (insn.flagEffect !== "none" && contract.abi.preserves.indexOf("flags") >= 0) {
-      return refuse(
-        "preserved-register",
-        insn,
-        "preserved registers",
-        "modifies flags, which the contract declares in abi.preserves",
-      );
-    }
     for (const written of insn.writesRegs) {
-      const problem = checkOneWrittenReg(contract, insn, profile, written, false);
-      if (problem !== null) {
-        return problem;
+      const reg = normalizeReg(written);
+      if (reg === profile.stackReg || reg === "flags") {
+        continue;
       }
-    }
-    if (insn.opClass === "call" && callTargets !== null) {
-      const target = callTargets.get(insn.offset);
-      if (target !== undefined) {
-        for (const clobbered of target.contract.abi.clobbers) {
-          const problem = checkOneWrittenReg(contract, insn, profile, clobbered, true);
-          if (problem !== null) {
-            return problem;
-          }
+      if (REG_XMM.indexOf(reg) >= 0) {
+        if (contract.abi.preserves.indexOf(reg) >= 0) {
+          return refuse(
+            "preserved-register",
+            insn,
+            "preserved registers",
+            `writes ${reg}, which the contract declares in abi.preserves`,
+          );
         }
-        for (const ret of target.contract.abi.returns) {
-          const problem = checkOneWrittenReg(contract, insn, profile, ret.reg, true);
-          if (problem !== null) {
-            return problem;
-          }
+        if (contract.schema === "zerolang-contract-v2" && contract.abi.clobbers.indexOf(reg) < 0) {
+          return refuse(
+            "undeclared-write",
+            insn,
+            "clobbered registers",
+            `writes ${reg}, which the contract does not declare in abi.clobbers`,
+          );
+        }
+        continue;
+      }
+      if (CALLEE_SAVED.indexOf(reg) >= 0) {
+        continue;
+      }
+      if (contract.abi.clobbers.indexOf(reg) >= 0) {
+        continue;
+      }
+      let declaredReturn = false;
+      for (const ret of contract.abi.returns) {
+        if (ret.reg === reg) {
+          declaredReturn = true;
         }
       }
+      if (declaredReturn) {
+        continue;
+      }
+      if (contract.abi.preserves.indexOf(reg) >= 0) {
+        return refuse(
+          "preserved-register",
+          insn,
+          "preserved registers",
+          `writes ${reg}, which the contract declares in abi.preserves`,
+        );
+      }
+      return refuse(
+        "undeclared-write",
+        insn,
+        "clobbered registers",
+        `writes ${reg}, which the contract declares in neither abi.clobbers nor abi.returns`,
+      );
     }
   }
   return null;
@@ -618,6 +584,17 @@ export function checkReturnValue(
   insn: DecodedInsn,
   profile: LeafProfile,
 ): Violation | null {
+  if (ret.kind === "f32" || ret.kind === "vec4f") {
+    if (profile.id !== "zerolang-simd-v1" && profile.id !== "zerolang-module-v1") {
+      return refuse(
+        "return-value",
+        insn,
+        "return value",
+        `return ${ret.name} (${ret.reg}) is a vector value, which profile "${profile.id}" does not admit`,
+      );
+    }
+    return null;
+  }
   const value = returnValue(state, ret.reg);
   // A range that reaches below zero is outside the domain's value set, so a comparison
   // there would put a wrapped value against a signed bound. Such a return is unchecked.
@@ -714,7 +691,7 @@ export function checkReturnValue(
     return null;
   }
   const ptrRet = ret as PtrReturn;
-  if (value.base !== ptrRet.region) {
+  if (regionLogicalId(value.base) !== ptrRet.region) {
     return refuse(
       "return-range-violation",
       insn,
@@ -723,7 +700,7 @@ export function checkReturnValue(
     );
   }
   const range = spanInterval(ptrRet.span_bytes, [], profile);
-  const region = regionLength(state, ptrRet.region);
+  const region = regionLength(state, value.base);
   if (range !== null && region !== null) {
     if (value.offLo < 0 || value.offLo + range.hi > region.lenHi) {
       return refuse(
@@ -750,5 +727,135 @@ export function checkContractReturns(
       return problem;
     }
   }
+  return null;
+}
+
+function callerAdmitsSideEffect(callerEffect: string, calleeEffect: string): boolean {
+  if (calleeEffect === "pure") return true;
+  if (callerEffect === calleeEffect) return true;
+  if (callerEffect === "stateful_arena" && calleeEffect === "mem_write") return true;
+  return false;
+}
+
+/**
+ * Verifies that a tail-called callee's contract satisfies every obligation the caller's
+ * own contract promises to its caller: side effects, preserved/clobbered registers, and
+ * return postconditions.
+ */
+export function checkTailCallContractCompat(
+  callerContract: RoutineContract,
+  calleeContract: RoutineContract,
+  postState: FlowState,
+  insn: DecodedInsn,
+  profile: LeafProfile,
+): Violation | null {
+  if (!callerAdmitsSideEffect(callerContract.memory.side_effect_class, calleeContract.memory.side_effect_class)) {
+    return refuse(
+      "capability-denied",
+      insn,
+      "tail-call side-effect capability",
+      `tail call to ${calleeContract.id}@${calleeContract.version} has side-effect class "${calleeContract.memory.side_effect_class}", which caller contract "${callerContract.memory.side_effect_class}" does not permit`,
+    );
+  }
+
+  // Every register the callee clobbers or returns into is written before returning to the
+  // caller's caller, so it must respect the caller contract's preserves/clobbers partition.
+  const calleeWrites: string[] = [];
+  for (const r of calleeContract.abi.clobbers) {
+    if (calleeWrites.indexOf(r) < 0) calleeWrites.push(r);
+  }
+  for (const ret of calleeContract.abi.returns) {
+    if (calleeWrites.indexOf(ret.reg) < 0) calleeWrites.push(ret.reg);
+  }
+
+  for (const written of calleeWrites) {
+    if (written === profile.stackReg) {
+      continue;
+    }
+    if (written === "flags") {
+      if (callerContract.abi.preserves.indexOf("flags") >= 0) {
+        return refuse(
+          "preserved-register",
+          insn,
+          "tail-call preserved registers",
+          `tail call to ${calleeContract.id}@${calleeContract.version} clobbers flags, which the caller contract declares in abi.preserves`,
+        );
+      }
+      continue;
+    }
+    if (callerContract.abi.preserves.indexOf(written) >= 0) {
+      return refuse(
+        "preserved-register",
+        insn,
+        "tail-call preserved registers",
+        `tail call to ${calleeContract.id}@${calleeContract.version} writes ${written}, which the caller contract declares in abi.preserves`,
+      );
+    }
+    if (REG_XMM.indexOf(written) >= 0) {
+      if (callerContract.schema === "zerolang-contract-v2" && callerContract.abi.clobbers.indexOf(written) < 0) {
+        return refuse(
+          "undeclared-write",
+          insn,
+          "tail-call clobbered registers",
+          `tail call to ${calleeContract.id}@${calleeContract.version} writes ${written}, which the caller contract does not declare in abi.clobbers`,
+        );
+      }
+      continue;
+    }
+    if (callerContract.abi.clobbers.indexOf(written) >= 0) {
+      continue;
+    }
+    let declaredReturn = false;
+    for (const ret of callerContract.abi.returns) {
+      if (ret.reg === written) {
+        declaredReturn = true;
+        break;
+      }
+    }
+    if (!declaredReturn) {
+      return refuse(
+        "undeclared-write",
+        insn,
+        "tail-call clobbered registers",
+        `tail call to ${calleeContract.id}@${calleeContract.version} writes ${written}, which the caller contract declares in neither abi.clobbers nor abi.returns`,
+      );
+    }
+  }
+
+  for (const ret of callerContract.abi.returns) {
+    if (ret.kind === "f32" || ret.kind === "vec4f") {
+      if (profile.id !== "zerolang-simd-v1" && profile.id !== "zerolang-module-v1") {
+        return refuse(
+          "return-value",
+          insn,
+          "tail-call return value",
+          `return ${ret.name} (${ret.reg}) is a vector value, which profile "${profile.id}" does not admit`,
+        );
+      }
+      if (calleeContract.abi.clobbers.indexOf(ret.reg) >= 0) {
+        let matched = false;
+        for (const cret of calleeContract.abi.returns) {
+          if (cret.reg === ret.reg && cret.kind === ret.kind) {
+            matched = true;
+            break;
+          }
+        }
+        if (!matched) {
+          return refuse(
+            "return-value",
+            insn,
+            "tail-call return value",
+            `tail call to ${calleeContract.id}@${calleeContract.version} clobbers ${ret.reg} without returning a ${ret.kind} value there`,
+          );
+        }
+      }
+      continue;
+    }
+    const problem = checkReturnValue(callerContract, ret, postState, insn, profile);
+    if (problem !== null) {
+      return problem;
+    }
+  }
+
   return null;
 }

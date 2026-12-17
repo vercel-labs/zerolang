@@ -151,11 +151,18 @@ function insnName(insn: DecodedInsn): string {
  * its target as the address the callee is pinned at, and both forms name the same
  * target.
  */
-function reaches(insn: DecodedInsn, kind: string, target: number, callerVa: number | null): boolean {
+function reaches(
+  insn: DecodedInsn,
+  kind: string,
+  target: number,
+  callerVa: number | null,
+  tailCallOffsets: ReadonlySet<number> | null,
+): boolean {
   if (insn.branchTarget === target) {
     return true;
   }
-  if (kind !== "call" || callerVa === null || insn.branchTarget === null) {
+  const isTailCall = kind === "jmp" && tailCallOffsets !== null && tailCallOffsets.has(insn.offset);
+  if ((kind !== "call" && !isTailCall) || callerVa === null || insn.branchTarget === null) {
     return false;
   }
   return callerVa + insn.branchTarget === target;
@@ -333,6 +340,7 @@ export function checkSourceTargets(
   claims: readonly SourceClaim[],
   insns: readonly DecodedInsn[],
   callerVa: number | null = null,
+  tailCallOffsets: ReadonlySet<number> | null = null,
 ): SourceProblem | null {
   if (claims.length === 0) {
     return null;
@@ -384,10 +392,12 @@ export function checkSourceTargets(
       );
     }
 
-    if (reaches(insn, claim.kind, claim.targetOffset, callerVa) === false) {
+    if (reaches(insn, claim.kind, claim.targetOffset, callerVa, tailCallOffsets) === false) {
       const actual = insn.branchTarget;
+      const isTailCall =
+        claim.kind === "jmp" && tailCallOffsets !== null && tailCallOffsets.has(insn.offset);
       const where =
-        claim.kind === "call" && callerVa !== null
+        (claim.kind === "call" || isTailCall) && callerVa !== null
           ? at(actual) + " in the leaf, " + at(callerVa + actual) + " at the caller VA"
           : at(actual);
       return problem(

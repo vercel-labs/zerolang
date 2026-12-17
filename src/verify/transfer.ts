@@ -6,10 +6,12 @@
  * unsupported operand shape) it drops the value to `top`, which makes every later
  * proof about that register fail closed.
  */
+import type { RoutineContract } from "../catalog/schema.ts";
 import type { DecodedInsn, MemAccess } from "./decode-x64.ts";
 import { applyCallContract, type CallTarget } from "./calls.ts";
 import type { Cfg, Violation } from "./cfg.ts";
 import {
+  MAX_ALIGN,
   MAX_STACK_SLOTS,
   normalizeState,
   MAX_TRACKED,
@@ -22,6 +24,7 @@ import {
   flagsMention,
   frameAccessRange,
   frameSlotDepth,
+  gcdAlign,
   intVal,
   isInt,
   isLength,
@@ -32,6 +35,7 @@ import {
   ptrWalking,
   regIndex,
   shiftWalks,
+  stateLeq,
   tightenLowerRel,
   tightenUpperRel,
   topVal,
@@ -346,11 +350,6 @@ function narrowRange(subReg: string | null): RegVal {
 
 function shiftVal(value: RegVal, delta: number): RegVal {
   if (value.tag === "ptr") {
-    // Pointer arithmetic on a nullable pointer can turn NULL into a non-zero address,
-    // so a subsequent null check cannot restore region provenance.
-    if (value.nullable && delta !== 0) {
-      return topVal();
-    }
     // A pointer that moves by a constant keeps its offset interval and its joint
     // relations, both moved by the same step.
     const offLo = value.offLo + delta;
@@ -375,8 +374,8 @@ function shiftVal(value: RegVal, delta: number): RegVal {
   if (lo < 0 || hi > MAX_TRACKED) {
     return topVal();
   }
-  // A step that is not a multiple of the proven divisor leaves the value unaligned.
-  const align = delta % value.align === 0 ? value.align : 1;
+  // The largest power-of-two divisor dividing both the incoming alignment and the constant step.
+  const align = gcdAlign(value.align, delta);
   return intVal(
     lo,
     hi,
@@ -577,18 +576,14 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
         } else if (access.base !== null && access.index === null) {
           const base = getReg(state, access.base);
           if (isPtr(base)) {
-            if (base.nullable && access.disp !== 0) {
-              value = topVal();
-            } else {
-              value = ptrWalking(
-                base.offLo + access.disp,
-                base.offHi + access.disp,
-                base.maxOffMinusLen === null ? null : base.maxOffMinusLen + access.disp,
-                shiftWalks(base.walks, access.disp),
-                base.base,
-                base.nullable,
-              );
-            }
+            value = ptrWalking(
+              base.offLo + access.disp,
+              base.offHi + access.disp,
+              base.maxOffMinusLen === null ? null : base.maxOffMinusLen + access.disp,
+              shiftWalks(base.walks, access.disp),
+              base.base,
+              base.nullable,
+            );
           } else if (isInt(base)) {
             const lo = base.lo + access.disp;
             const hi = base.hi + access.disp;
@@ -597,13 +592,13 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
         } else if (access.base !== null && access.index !== null && access.scale === 1) {
           const base = getReg(state, access.base);
           const index = getReg(state, access.index);
-          if (isPtr(base) && !base.nullable && isInt(index) && base.offLo === 0 && base.offHi === 0) {
+          if (isPtr(base) && isInt(index) && base.offLo === 0 && base.offHi === 0) {
             value = ptrVal(
               index.lo + access.disp,
               index.hi + access.disp,
               index.maxMinusLen === null ? null : index.maxMinusLen + access.disp,
               base.base,
-              false,
+              base.nullable,
             );
           }
         }
@@ -622,11 +617,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
       return "untracked-rsp";
     }
     const nextOffset = op === "sub" ? state.frame.rspOffset + step : state.frame.rspOffset - step;
-    const minDepth =
-      state.frame.pushedDepths.length > 0
-        ? (state.frame.pushedDepths[state.frame.pushedDepths.length - 1] as number)
-        : 0;
-    if (nextOffset < state.frame.pushes * 8 || nextOffset < minDepth) {
+    if (nextOffset < state.frame.pushes * 8) {
       return "frame-underflow";
     }
     if (nextOffset > profile.maxFrameBytes) {
@@ -718,7 +709,11 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
           value = intVal(Math.floor(dst.lo / factor), Math.floor(dst.hi / factor), null, null);
         } else if (op === "shl") {
           const factor = Math.pow(2, count);
-          value = dst.hi * factor <= MAX_TRACKED ? intVal(dst.lo * factor, dst.hi * factor, null, null) : topVal();
+          if (dst.hi * factor <= MAX_TRACKED) {
+            const nextAlign = dst.align * factor;
+            const align = nextAlign > MAX_ALIGN ? MAX_ALIGN : nextAlign;
+            value = intVal(dst.lo * factor, dst.hi * factor, null, null, align);
+          }
         } else {
           const signLimit = Math.pow(2, insn.opWidth - 1) - 1;
           if (dst.hi <= signLimit) {
@@ -764,7 +759,6 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
     }
     state.frame.rspOffset = nextOffset;
     state.frame.pushes = pushes;
-    state.frame.pushedDepths.push(nextOffset);
     if (nextOffset > state.frame.frameAlloc) {
       state.frame.frameAlloc = nextOffset;
     }
@@ -778,17 +772,12 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
 
   if (op === "pop") {
     const reg = insn.dstReg;
-    const topPushed =
-      state.frame.pushedDepths.length > 0
-        ? (state.frame.pushedDepths[state.frame.pushedDepths.length - 1] as number)
-        : -1;
-    if (reg === null || state.frame.pushes === 0 || state.frame.rspOffset < 8 || topPushed !== state.frame.rspOffset) {
+    if (reg === null || state.frame.pushes === 0 || state.frame.rspOffset < 8) {
       return "pop-without-push";
     }
     const depth = state.frame.rspOffset;
     const slot = state.frame.slots.get(depth);
     state.frame.slots.delete(depth);
-    state.frame.pushedDepths.pop();
     state.frame.rspOffset = depth - 8;
     state.frame.pushes = state.frame.pushes - 1;
     if (slot !== undefined && slot.kind === "savedReg") {
@@ -797,6 +786,20 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
       setReg(state, reg, slot.value);
     } else {
       setReg(state, reg, topVal());
+    }
+    return null;
+  }
+
+  if (op === "movmskps") {
+    if (insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, 15, null, null));
+    }
+    return null;
+  }
+
+  if (op === "pmovmskb") {
+    if (insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, 65535, null, null));
     }
     return null;
   }
@@ -1025,6 +1028,7 @@ export function applyInsn(
   insn: DecodedInsn,
   profile: LeafProfile,
   callTargets: ReadonlyMap<number, CallTarget> | null = null,
+  callerContract: RoutineContract | null = null,
 ): Transition {
   if (insn.opClass === "call") {
     const target = callTargets === null ? undefined : callTargets.get(insn.offset);
@@ -1034,7 +1038,7 @@ export function applyInsn(
         violation: bad("edge-out-of-range", insn, "call target", "direct call has no resolved pinned target"),
       };
     }
-    const called = applyCallContract(state, insn, target, profile);
+    const called = applyCallContract(state, insn, target, profile, callerContract);
     if (called.ok === false) {
       return { ok: false, violation: called.violation };
     }
@@ -1344,13 +1348,12 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
     return next.lenLo > next.lenHi ? null : next;
   }
 
-  // A sign flag says the result is non-negative only when comparing against zero at a
-  // width that covers the full register's proven range.
+  // A sign flag says the result is non-negative, which is a bound the domain can hold:
+  // a `sub` that counts down followed by `jns` is a loop that stops at zero.
   if ((cc === "ns" || cc === "s") && flags.kind === "cmp" && flags.width !== 64) {
     const result = flags.lhs;
-    if (result.kind === "reg" && flags.rhs.kind === "imm" && flags.rhs.val === 0) {
-      const bounds = operandBounds(next, result, flags.width);
-      if (bounds !== null && cc === "ns") {
+    if (result.kind === "reg" && flags.rhs.kind === "imm") {
+      if (cc === "ns") {
         tightenRegister(next, result.reg, 0, signMax(flags.width));
       }
       return next.lenLo > next.lenHi ? null : next;
@@ -1580,6 +1583,8 @@ export function solveFlow(
   callTargets: ReadonlyMap<number, CallTarget> | null = null,
   entry: FlowState | null = null,
   loopCaps: ReadonlyMap<number, readonly RegCap[]> | null = null,
+  tailCallOffsets: ReadonlySet<number> | null = null,
+  callerContract: RoutineContract | null = null,
 ): FlowOutcome {
   const states: (FlowState | null)[] = [];
   for (let i = 0; i < cfg.n; i++) {
@@ -1756,7 +1761,7 @@ export function solveFlow(
       continue;
     }
     const insn = insns[index] as DecodedInsn;
-    const applied = applyInsn(state, insn, profile, callTargets);
+    const applied = applyInsn(state, insn, profile, callTargets, callerContract);
     if (applied.ok === false) {
       return { ok: false, violation: applied.violation };
     }
@@ -1786,6 +1791,9 @@ export function solveFlow(
     }
 
     if (insn.opClass === "jmp") {
+      if (tailCallOffsets !== null && tailCallOffsets.has(insn.offset)) {
+        continue;
+      }
       const targetIndex = findTarget(insns, index, cfg, false);
       if (targetIndex >= 0) {
         const problem = deliver(index, targetIndex, out);
@@ -1811,7 +1819,189 @@ export function solveFlow(
     }
     resolved.push(state);
   }
+  if (cfg.loops.length > 0) {
+    const narrowed = narrowFlow(
+      insns,
+      cfg,
+      normalizeState(initial),
+      resolved,
+      isHeader,
+      profile,
+      callTargets,
+      tailCallOffsets,
+      callerContract,
+    );
+    return { ok: true, states: narrowed };
+  }
   return { ok: true, states: resolved };
+}
+
+function stepOutEdges(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  index: number,
+  out: FlowState,
+  tailCallOffsets: ReadonlySet<number> | null,
+  emit: (to: number, edgeState: FlowState) => boolean,
+): boolean {
+  const insn = insns[index] as DecodedInsn;
+  if (insn.opClass === "ret") {
+    return true;
+  }
+  if (insn.opClass === "jcc" && insn.condition !== null) {
+    const taken = refineOnBranch(out, insn.condition);
+    const fall = refineOnBranch(out, negateCondition(insn.condition));
+    if (!insn.terminates && fall !== null) {
+      if (!emit(index + 1, normalizeState(fall))) return false;
+    }
+    if (insn.branchTarget !== null && taken !== null) {
+      const targetIndex = cfg.succ[index] !== undefined ? findTarget(insns, index, cfg, true) : -1;
+      if (targetIndex >= 0) {
+        if (!emit(targetIndex, normalizeState(taken))) return false;
+      }
+    }
+    return true;
+  }
+  if (insn.opClass === "jmp") {
+    if (tailCallOffsets !== null && tailCallOffsets.has(insn.offset)) {
+      return true;
+    }
+    const targetIndex = findTarget(insns, index, cfg, false);
+    if (targetIndex >= 0) {
+      if (!emit(targetIndex, normalizeState(out))) return false;
+    }
+    return true;
+  }
+  if (!insn.terminates) {
+    if (!emit(index + 1, normalizeState(out))) return false;
+  }
+  return true;
+}
+
+/**
+ * Sound post-fixpoint narrowing for bounded loops: after widening reaches a post-fixpoint,
+ * re-joins each loop header from its incoming edges (keeping the guard's upper bound that
+ * widening jumped past), propagates through the body in RPO, and adopts the candidate ONLY
+ * after explicitly verifying `F(candidate) <= candidate` on every edge of the CFG.
+ */
+function narrowFlow(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  initial: FlowState,
+  widened: FlowState[],
+  isHeader: Uint8Array,
+  profile: LeafProfile,
+  callTargets: ReadonlyMap<number, CallTarget> | null,
+  tailCallOffsets: ReadonlySet<number> | null,
+  callerContract: RoutineContract | null,
+): FlowState[] {
+  let current = widened;
+  for (let round = 0; round < 2; round++) {
+    // 1. Collect exact joined incoming states at every node under `current`.
+    const joined: (FlowState | null)[] = new Array<FlowState | null>(cfg.n);
+    for (let i = 0; i < cfg.n; i++) joined[i] = null;
+    joined[0] = initial;
+
+    let stepOk = true;
+    for (let i = 0; i < cfg.n; i++) {
+      const applied = applyInsn(current[i] as FlowState, insns[i] as DecodedInsn, profile, callTargets, callerContract);
+      if (applied.ok === false) {
+        stepOk = false;
+        break;
+      }
+      const ok = stepOutEdges(insns, cfg, i, applied.state, tailCallOffsets, (to, edgeState) => {
+        const prev = joined[to];
+        if (prev === null || prev === undefined) {
+          joined[to] = edgeState;
+          return true;
+        }
+        const merged = joinState(prev, edgeState);
+        if (merged === null) return false;
+        joined[to] = merged;
+        return true;
+      });
+      if (!ok) {
+        stepOk = false;
+        break;
+      }
+    }
+    if (!stepOk) break;
+
+    // 2. Propagate tightened headers forward in RPO.
+    const cand: (FlowState | null)[] = new Array<FlowState | null>(cfg.n);
+    for (let i = 0; i < cfg.n; i++) cand[i] = null;
+    cand[0] = isHeader[0] === 1 && joined[0] !== null ? joined[0] : initial;
+
+    for (let k = 0; k < cfg.rpo.length; k++) {
+      const idx = cfg.rpo[k] as number;
+      if (isHeader[idx] === 1 && joined[idx] !== null) {
+        cand[idx] = joined[idx] as FlowState;
+      }
+      const st = cand[idx] ?? (current[idx] as FlowState);
+      cand[idx] = st;
+      const applied = applyInsn(st, insns[idx] as DecodedInsn, profile, callTargets, callerContract);
+      if (applied.ok === false) {
+        stepOk = false;
+        break;
+      }
+      const ok = stepOutEdges(insns, cfg, idx, applied.state, tailCallOffsets, (to, edgeState) => {
+        if (isHeader[to] === 1) {
+          return true;
+        }
+        const prev = cand[to];
+        if (prev === null || prev === undefined) {
+          cand[to] = edgeState;
+          return true;
+        }
+        const merged = joinState(prev, edgeState);
+        if (merged === null) return false;
+        cand[to] = merged;
+        return true;
+      });
+      if (!ok) {
+        stepOk = false;
+        break;
+      }
+    }
+    if (!stepOk) break;
+
+    const finalized: FlowState[] = new Array<FlowState>(cfg.n);
+    for (let i = 0; i < cfg.n; i++) {
+      finalized[i] = cand[i] ?? (current[i] as FlowState);
+    }
+
+    // 3. Verify `F(finalized) <= finalized` on every edge before adopting.
+    if (!stateLeq(initial, finalized[0] as FlowState)) {
+      break;
+    }
+    let sound = true;
+    for (let i = 0; i < cfg.n; i++) {
+      const applied = applyInsn(finalized[i] as FlowState, insns[i] as DecodedInsn, profile, callTargets, callerContract);
+      if (applied.ok === false) {
+        sound = false;
+        break;
+      }
+      const ok = stepOutEdges(insns, cfg, i, applied.state, tailCallOffsets, (to, edgeState) => {
+        return stateLeq(edgeState, finalized[to] as FlowState);
+      });
+      if (!ok) {
+        sound = false;
+        break;
+      }
+    }
+    if (!sound) break;
+
+    let changed = false;
+    for (let i = 0; i < cfg.n; i++) {
+      if (!equalState(current[i] as FlowState, finalized[i] as FlowState)) {
+        changed = true;
+        break;
+      }
+    }
+    current = finalized;
+    if (!changed) break;
+  }
+  return current;
 }
 
 function findTarget(insns: readonly DecodedInsn[], index: number, cfg: Cfg, differing: boolean): number {

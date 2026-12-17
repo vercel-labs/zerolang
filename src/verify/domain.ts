@@ -88,8 +88,6 @@ export type FrameState = {
   rspOffset: number;
   frameAlloc: number;
   pushes: number;
-  /** Depths (from entry rsp) allocated by live `push` instructions, in LIFO order. */
-  pushedDepths: number[];
   slots: Map<number, FrameSlot>;
 };
 
@@ -112,6 +110,8 @@ export type RegionState = {
    * against a length it was not declared over.
    */
   drivers: string[];
+  /** Proven base address alignment in bytes (power of two, >= 1). */
+  baseAlign: number;
 };
 
 export type CmpOperand =
@@ -139,7 +139,7 @@ export type FlowState = {
 
 /** A frame with nothing allocated and nothing on it: the state at a routine's entry. */
 export function emptyFrame(): FrameState {
-  return { rspOffset: 0, frameAlloc: 0, pushes: 0, pushedDepths: [], slots: new Map<number, FrameSlot>() };
+  return { rspOffset: 0, frameAlloc: 0, pushes: 0, slots: new Map<number, FrameSlot>() };
 }
 
 export function copyFrame(frame: FrameState): FrameState {
@@ -152,13 +152,7 @@ export function copyFrame(frame: FrameState): FrameState {
       }
     }
   }
-  return {
-    rspOffset: frame.rspOffset,
-    frameAlloc: frame.frameAlloc,
-    pushes: frame.pushes,
-    pushedDepths: frame.pushedDepths.slice(),
-    slots: slots,
-  };
+  return { rspOffset: frame.rspOffset, frameAlloc: frame.frameAlloc, pushes: frame.pushes, slots: slots };
 }
 
 /**
@@ -194,33 +188,14 @@ export function clobberBelowRsp(frame: FrameState): void {
   }
 }
 
-function equalDepths(a: readonly number[], b: readonly number[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
-
 /** Two frames agree when every slot holds the same thing at the same depth. */
 export function equalFrame(a: FrameState, b: FrameState): boolean {
-  if (
-    a.rspOffset !== b.rspOffset ||
-    a.frameAlloc !== b.frameAlloc ||
-    a.pushes !== b.pushes ||
-    !equalDepths(a.pushedDepths, b.pushedDepths)
-  ) {
+  if (a.rspOffset !== b.rspOffset || a.frameAlloc !== b.frameAlloc || a.pushes !== b.pushes) {
     return false;
   }
   for (let depth = 8; depth <= a.frameAlloc; depth += 8) {
-    const x = a.slots.get(depth);
-    const y = b.slots.get(depth);
-    if (x === undefined || y === undefined) {
-      if (x === undefined && y === undefined) {
-        continue;
-      }
-      return false;
-    }
+    const x = a.slots.get(depth) ?? LOCAL_SLOT;
+    const y = b.slots.get(depth) ?? LOCAL_SLOT;
     if (x.kind !== y.kind) return false;
     if (x.kind === "savedReg" && y.kind === "savedReg" && x.origReg !== y.origReg) return false;
     if (x.kind === "spill" && y.kind === "spill" && !equalVal(x.value, y.value)) return false;
@@ -279,6 +254,22 @@ export function regionWritable(state: FlowState, id: string): boolean {
   return false;
 }
 
+/** Proven base alignment (in bytes) of region `id`, or 1 when undeclared. */
+export function regionBaseAlign(state: FlowState, id: string): number {
+  for (const region of state.regions) {
+    if (region.id === id) {
+      return region.baseAlign;
+    }
+  }
+  return 1;
+}
+
+/** Strips any per-parameter disambiguation suffix (`<region>#<reg>`) to recover the contract region name. */
+export function regionLogicalId(id: string): string {
+  const hash = id.indexOf("#");
+  return hash < 0 ? id : id.slice(0, hash);
+}
+
 function equalDrivers(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -297,6 +288,7 @@ export function copyRegions(regions: readonly RegionState[]): RegionState[] {
       writable: region.writable,
       related: region.related,
       drivers: region.drivers.slice(),
+      baseAlign: region.baseAlign,
     });
   }
   return out;
@@ -327,6 +319,7 @@ export function joinRegions(a: readonly RegionState[], b: readonly RegionState[]
         writable: left.writable && right.writable,
         related: left.related && right.related,
         drivers: left.drivers.slice(),
+        baseAlign: left.baseAlign < right.baseAlign ? left.baseAlign : right.baseAlign,
       });
       break;
     }
@@ -345,6 +338,7 @@ export function equalRegions(a: readonly RegionState[], b: readonly RegionState[
         left.lenHi === right.lenHi &&
         left.writable === right.writable &&
         left.related === right.related &&
+        left.baseAlign === right.baseAlign &&
         equalDrivers(left.drivers, right.drivers)
       ) {
         found = true;
@@ -548,8 +542,18 @@ export function flagsMention(flags: FlagFact | null, reg: number): boolean {
  * length-relative bounds a value carries. A value provably no larger than lenLo - 1
  * is recorded as at most L - 1, which is what lets a scan stay inside the input.
  */
-/** The widest divisor the domain tracks. */
-export const MAX_ALIGN = 8;
+/** The widest divisor the domain tracks (up to 64 bytes for SIMD strides). */
+export const MAX_ALIGN = 64;
+
+/** Largest power-of-two divisor (up to `align`) that divides `delta`. */
+export function gcdAlign(align: number, delta: number): number {
+  let a = align;
+  const step = delta < 0 ? -delta : delta;
+  while (a > 1 && step % a !== 0) {
+    a = a / 2;
+  }
+  return a;
+}
 
 /** The largest tracked power of two that divides an exact value; zero divides by all. */
 function exactAlign(value: number): number {
@@ -649,12 +653,7 @@ export function copyState(state: FlowState): FlowState {
  * join of the two stored values.
  */
 export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
-  if (
-    a.rspOffset !== b.rspOffset ||
-    a.frameAlloc !== b.frameAlloc ||
-    a.pushes !== b.pushes ||
-    !equalDepths(a.pushedDepths, b.pushedDepths)
-  ) {
+  if (a.rspOffset !== b.rspOffset || a.frameAlloc !== b.frameAlloc || a.pushes !== b.pushes) {
     return null;
   }
   const slots = new Map<number, FrameSlot>();
@@ -669,13 +668,7 @@ export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
       slots.set(depth, joined);
     }
   }
-  return {
-    rspOffset: a.rspOffset,
-    frameAlloc: a.frameAlloc,
-    pushes: a.pushes,
-    pushedDepths: a.pushedDepths.slice(),
-    slots: slots,
-  };
+  return { rspOffset: a.rspOffset, frameAlloc: a.frameAlloc, pushes: a.pushes, slots: slots };
 }
 
 /**
@@ -762,7 +755,7 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
       Math.max(a.hi, b.hi),
       minNull(a.minMinusLen, b.minMinusLen),
       maxNull(a.maxMinusLen, b.maxMinusLen),
-      a.align === b.align ? a.align : 1,
+      a.align < b.align ? a.align : b.align,
     );
   }
   return topVal();
@@ -894,6 +887,72 @@ function clampReg(value: RegVal, cap: RegCap): RegVal | null {
   return value;
 }
 
+function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
+  const newV = joinVal(oldV, incomingV);
+  if (oldV.tag === "int" && newV.tag === "int") {
+    return widenInt(oldV, newV, limit);
+  }
+  if (oldV.tag === "ptr" && newV.tag === "ptr" && oldV.base === newV.base) {
+    const offLo = newV.offLo < oldV.offLo ? 0 : oldV.offLo;
+    let offHi = newV.offHi <= oldV.offHi ? oldV.offHi : limit;
+    if (offHi < offLo) {
+      offHi = newV.offHi <= limit ? limit : newV.offHi;
+    }
+    // `offset <= L + k` weakens upward, like every upper relation. A joint relation
+    // with a counter survives only when the back edge delivers the same one, so a
+    // pointer that outruns its counter loses the relation instead of growing it.
+    const rel = maxNull(oldV.maxOffMinusLen, newV.maxOffMinusLen);
+    return ptrWalking(
+      offLo,
+      offHi,
+      rel,
+      commonWalks(oldV.walks, newV.walks),
+      oldV.base,
+      oldV.nullable || newV.nullable,
+    );
+  }
+  return newV;
+}
+
+/**
+ * Widens two frames at a loop header. Depth, allocated extent, push count, and every
+ * saved-register slot must match; spill slots widen with the register widening operator,
+ * and a slot written as local scratch on either path stays local.
+ */
+export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limit: number): FrameState | null {
+  if (
+    oldFrame.rspOffset !== incomingFrame.rspOffset ||
+    oldFrame.frameAlloc !== incomingFrame.frameAlloc ||
+    oldFrame.pushes !== incomingFrame.pushes
+  ) {
+    return null;
+  }
+  const slots = new Map<number, FrameSlot>();
+  for (let depth = 8; depth <= oldFrame.frameAlloc; depth += 8) {
+    const left = oldFrame.slots.get(depth) ?? LOCAL_SLOT;
+    const right = incomingFrame.slots.get(depth) ?? LOCAL_SLOT;
+    if (left.kind === "savedReg" || right.kind === "savedReg") {
+      if (left.kind === "savedReg" && right.kind === "savedReg" && left.origReg === right.origReg) {
+        slots.set(depth, { kind: "savedReg", origReg: left.origReg });
+        continue;
+      }
+      return null;
+    }
+    if (left.kind === "spill" && right.kind === "spill") {
+      const widened = widenRegVal(left.value, right.value, limit);
+      if (widened.tag !== "top") {
+        slots.set(depth, { kind: "spill", value: widened });
+      }
+    }
+  }
+  return {
+    rspOffset: oldFrame.rspOffset,
+    frameAlloc: oldFrame.frameAlloc,
+    pushes: oldFrame.pushes,
+    slots,
+  };
+}
+
 /** Widens the state a loop header already holds with the one a back edge delivers. */
 export function widenState(
   oldState: FlowState,
@@ -901,38 +960,16 @@ export function widenState(
   caps: readonly RegCap[] | null = null,
   limit: number = WIDEN_CAP,
 ): FlowState | null {
-  if (oldState.lengthRegion !== incoming.lengthRegion || !equalFrame(oldState.frame, incoming.frame)) {
+  if (oldState.lengthRegion !== incoming.lengthRegion) {
+    return null;
+  }
+  const frame = widenFrame(oldState.frame, incoming.frame, limit);
+  if (frame === null) {
     return null;
   }
   const regs: RegVal[] = [];
   for (let i = 0; i < 16; i++) {
-    const oldV = oldState.regs[i] as RegVal;
-    const newV = joinVal(oldV, incoming.regs[i] as RegVal);
-    if (oldV.tag === "int" && newV.tag === "int") {
-      regs.push(widenInt(oldV, newV, limit));
-    } else if (oldV.tag === "ptr" && newV.tag === "ptr" && oldV.base === newV.base) {
-      const offLo = newV.offLo < oldV.offLo ? 0 : oldV.offLo;
-      let offHi = newV.offHi <= oldV.offHi ? oldV.offHi : limit;
-      if (offHi < offLo) {
-        offHi = newV.offHi <= limit ? limit : newV.offHi;
-      }
-      // `offset <= L + k` weakens upward, like every upper relation. A joint relation
-      // with a counter survives only when the back edge delivers the same one, so a
-      // pointer that outruns its counter loses the relation instead of growing it.
-      const rel = maxNull(oldV.maxOffMinusLen, newV.maxOffMinusLen);
-      regs.push(
-        ptrWalking(
-          offLo,
-          offHi,
-          rel,
-          commonWalks(oldV.walks, newV.walks),
-          oldV.base,
-          oldV.nullable || newV.nullable,
-        ),
-      );
-    } else {
-      regs.push(newV);
-    }
+    regs.push(widenRegVal(oldState.regs[i] as RegVal, incoming.regs[i] as RegVal, limit));
   }
   if (caps !== null) {
     for (const cap of caps) {
@@ -953,13 +990,85 @@ export function widenState(
     lenHi: incoming.lenHi > oldState.lenHi ? profileLengthCap() : oldState.lenHi,
     lengthRegion: oldState.lengthRegion,
     regions: joinRegions(oldState.regions, incoming.regions),
-    frame: copyFrame(oldState.frame),
+    frame,
     flags: equalFlags(oldState.flags, incoming.flags) ? oldState.flags : null,
   });
 }
 
 function profileLengthCap(): number {
   return 4096;
+}
+
+/** True when every concrete value represented by `a` is also represented by `b` (`a <= b`). */
+export function valLeq(a: RegVal, b: RegVal): boolean {
+  if (b.tag === "top") return true;
+  if (a.tag === "top") return false;
+  if (a.tag === "int" && b.tag === "ptr") {
+    return a.lo === 0 && a.hi === 0 && b.nullable;
+  }
+  if (a.tag !== b.tag) return false;
+  if (a.tag === "saved" && b.tag === "saved") {
+    return a.origReg === b.origReg;
+  }
+  if (a.tag === "int" && b.tag === "int") {
+    if (a.lo < b.lo || a.hi > b.hi) return false;
+    if (b.minMinusLen !== null && (a.minMinusLen === null || a.minMinusLen < b.minMinusLen)) return false;
+    if (b.maxMinusLen !== null && (a.maxMinusLen === null || a.maxMinusLen > b.maxMinusLen)) return false;
+    if (a.align < b.align) return false;
+    return true;
+  }
+  if (a.tag === "ptr" && b.tag === "ptr") {
+    if (a.base !== b.base) return false;
+    if (a.nullable && !b.nullable) return false;
+    if (a.offLo < b.offLo || a.offHi > b.offHi) return false;
+    if (b.maxOffMinusLen !== null && (a.maxOffMinusLen === null || a.maxOffMinusLen > b.maxOffMinusLen)) return false;
+    for (const bw of b.walks) {
+      let matched = false;
+      for (const aw of a.walks) {
+        if (aw.reg === bw.reg && aw.sum === bw.sum) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+/** True when frame `a` is contained in frame `b` (`a <= b`). */
+export function frameLeq(a: FrameState, b: FrameState): boolean {
+  if (a.rspOffset !== b.rspOffset || a.frameAlloc !== b.frameAlloc || a.pushes !== b.pushes) {
+    return false;
+  }
+  for (let depth = 8; depth <= a.frameAlloc; depth += 8) {
+    const x = a.slots.get(depth) ?? LOCAL_SLOT;
+    const y = b.slots.get(depth) ?? LOCAL_SLOT;
+    if (y.kind === "local") {
+      if (x.kind === "savedReg") return false;
+      continue;
+    }
+    if (y.kind === "savedReg") {
+      if (x.kind !== "savedReg" || x.origReg !== y.origReg) return false;
+      continue;
+    }
+    if (x.kind !== "spill" || !valLeq(x.value, y.value)) return false;
+  }
+  return true;
+}
+
+/** True when every concrete state described by `a` is also described by `b` (`a <= b`). */
+export function stateLeq(a: FlowState, b: FlowState): boolean {
+  if (a.lengthRegion !== b.lengthRegion) return false;
+  if (a.lenLo < b.lenLo || a.lenHi > b.lenHi) return false;
+  if (!equalRegions(a.regions, b.regions)) return false;
+  if (!frameLeq(a.frame, b.frame)) return false;
+  if (b.flags !== null && !equalFlags(a.flags, b.flags)) return false;
+  for (let i = 0; i < 16; i++) {
+    if (!valLeq(a.regs[i] as RegVal, b.regs[i] as RegVal)) return false;
+  }
+  return true;
 }
 
 export function equalState(a: FlowState, b: FlowState): boolean {

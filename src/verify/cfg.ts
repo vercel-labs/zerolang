@@ -128,7 +128,12 @@ function intersect(post: Int32Array, idom: Int32Array, left: number, right: numb
   return a;
 }
 
-export function buildCfg(insns: readonly DecodedInsn[], indexOf: Map<number, number>, byteLength: number): CfgResult {
+export function buildCfg(
+  insns: readonly DecodedInsn[],
+  indexOf: Map<number, number>,
+  byteLength: number,
+  tailCallOffsets: ReadonlySet<number> | null = null,
+): CfgResult {
   const n = insns.length;
   if (n === 0) {
     return {
@@ -169,7 +174,9 @@ export function buildCfg(insns: readonly DecodedInsn[], indexOf: Map<number, num
 
   for (let i = 0; i < n; i++) {
     const insn = insns[i] as DecodedInsn;
-    if (insn.branchTarget !== null && insn.branchKind !== "call") {
+    const isTailCall =
+      tailCallOffsets !== null && insn.opClass === "jmp" && tailCallOffsets.has(insn.offset);
+    if (insn.branchTarget !== null && insn.branchKind !== "call" && !isTailCall) {
       const target = insn.branchTarget;
       if (target < 0 || target >= byteLength) {
         return {
@@ -253,7 +260,9 @@ export function buildCfg(insns: readonly DecodedInsn[], indexOf: Map<number, num
   const endList: number[] = [];
   for (let i = 0; i < n; i++) {
     const insn = insns[i] as DecodedInsn;
-    const branches = insn.branchTarget !== null && insn.branchKind !== "call";
+    const isTailCall =
+      tailCallOffsets !== null && insn.opClass === "jmp" && tailCallOffsets.has(insn.offset);
+    const branches = insn.branchTarget !== null && insn.branchKind !== "call" && !isTailCall;
     if (branches && insn.branchTarget !== null) {
       const targetIndex = indexOf.get(insn.branchTarget);
       if (targetIndex !== undefined) {

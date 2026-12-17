@@ -207,16 +207,10 @@ metadata that the verifier would trust instead of reading the bytes.
   only its own digest is not a rollback target.
 - Rollback restores the range table with the image: `project.json` takes the ranges the
   target receipt recorded, so the lengths on disk are the lengths that receipt verified.
-- Rollback restores `intent.md` and `tests/public.json` with the image, because they are the
-  criteria that revision's receipt names. The target's receipt is checked against the criteria
-  stored with it, so a rollback across a write that replaced the criteria restores both. A
-  snapshot stored before the criteria were kept beside the image has neither file, and it is a
-  rollback target only while the project's working criteria still hash to the digests its
-  receipt names; otherwise the rollback is refused as `receipt-untrusted` and nothing moves.
-  A rollback that refuses puts the table back as it was. Fields a rollback does not set stay as
-  they were. `catalog_ranges` is rebuilt from the restored table: it carries one record,
-  re-derived from the bundle that range pins, for each range the restored table places, and no
-  record for a range the target revision does not place.
+  A rollback that refuses puts the table back as it was. Fields a rollback does not set
+  stay as they were. `catalog_ranges` is rebuilt from the restored table: it carries one
+  record, re-derived from the bundle that range pins, for each range the restored table
+  places, and no record for a range the target revision does not place.
 - A publication or a rollback replaces `app` through a rename over that entry. Both refuse
   an `app`, or a project directory, that is a symbolic link, so a working image never lands
   outside the project.
@@ -416,15 +410,9 @@ bytes, sets `used_length` to the new leaf's size, and refills the rest of the ca
 {
   "base_digest": "sha256:…",
   "range_id": "leaf_main",
-  "leaf_hex": "31 c0 48 89 f0 c3",
-  "intent_sha256": "sha256:…",
-  "tests_sha256": "sha256:…"
+  "leaf_hex": "31 c0 48 89 f0 c3"
 }
 ```
-
-`intent_sha256` and `tests_sha256` are present only on the first authored write over a skeleton,
-where they name the criteria the leaf is accepted against. A later write that names them is
-refused as `criteria-frozen`.
 
 A write that publishes a shorter leaf than the range held moves `used_length` down and republishes
 the trap padding behind it. The range's `file_offset` and `capacity` are not part of the request:
@@ -472,20 +460,6 @@ Rules, all mandatory, for both primitives:
     and leaves every other field of the file as it was. The one field it re-derives is a
     `catalog_ranges` record for a range that holds a catalog placement, because that record
     describes the bundle the range pins.
-11. **The criteria are frozen, except on the first authored write.** A range that starts from a
-    skeleton holds a starter leaf, and the skeleton's `intent.md` and `tests/public.json`
-    describe that starter. The first write over the skeleton may replace both, because the
-    bytes and the criteria they are accepted against are published in one revision: the
-    request names `intent_sha256` and `tests_sha256` beside `leaf_hex`. Every revision records
-    the criteria it was accepted against, and a later write that names new criteria is refused
-    as `criteria-frozen`; from then on the criteria change with no command, and later
-    authoring is `edit`. A working `intent.md` or `tests/public.json` that is not the text the
-    accepted revision recorded is refused as `receipt-untrusted`.
-12. **The criteria files are written by rename, inside the project.** `intent.md`,
-    `tests/`, and `tests/public.json` are written to a fresh file and swapped in by rename, and
-    a symbolic link at either name, or a path that resolves outside the project directory, is
-    refused as `project-symlink`. A project is untrusted input, so an author's link never sends
-    the tool's text to a file the project does not own.
 
 ### 9.1 `offset propose`
 
@@ -604,6 +578,8 @@ only names them.
 - Stack access is the frame the routine allocated plus the System V red zone. A `[rsp + disp]` operand names, with no index register, a byte at depth `rspOffset - disp` below the entry `rsp`, where `rspOffset` is how far the current `rsp` sits below it: depth 0 is the return address, and the frame reaches to the deepest allocation the routine has made. An access may touch depths `1` through the frame extent, or the red zone `[rsp - 128, rsp)` below the current `rsp`; anything above the frame reaches the return address or the caller's frame and is refused. A slot that holds a saved register is refused to both read and write until its `pop`. `push` and `pop` are 8 bytes, may not name `rsp`, and a 16-bit prefixed `push`, `pop`, or `ret` is refused rather than modelled. `push` saves a callee-saved register in `zerolang-leaf-v1`, and any general register in a profile that allows a frame. A whole-eight-byte `mov` stores the value it writes in the slot it covers, so a reload of that slot gives the value back with the bounds it had; a narrower or wider store leaves scratch the result of which is unknown. Saved-register balance is per path: a join must see the same `rsp` depth, the same frame extent, and the same live saved registers, `pop` must restore the register its `push` saved, and every `ret` requires a released frame and every callee-saved register back at its entry value.
 - A profile with a local frame, `zerolang-func-v2`, `zerolang-simd-v1`, and `zerolang-module-v1` among them, accepts `sub rsp, imm` and `add rsp, imm` for a positive immediate that is a multiple of eight, up to `maxLocalBytes` of locals and `maxFrameBytes` of frame in total. `add rsp, imm` may not move `rsp` above the registers pushed. A profile whose `maxLocalBytes` is zero, `zerolang-leaf-v1` among them, accepts no explicit frame: `rsp` moves only through `push` and `pop`. Any other write to `rsp` is refused as `stack-imbalance`, including one through a register, an `lea`, or an immediate that is not a multiple of eight.
 - A direct `call` to a pinned contract whose `abi.stack_align` is 16 needs the frame and the pushed registers to leave `rsp` on a 16-byte boundary at the call, which is an odd number of eight-byte slots below the return address, and needs the caller's frame plus the return address plus the callee's `abi.stack_bytes` to stay within `maxStackBytes`.
+- A direct relative `jmp` whose target falls outside the current range is a cross-range tail call when a call-target table is supplied. It resolves against the same pinned target ranges, entry offsets, and acyclic call graph as `call`. At the tail call site, the stack frame must be balanced (`rsp` back at entry depth, zero live pushes), every callee-saved register must hold its entry value before and after the callee contract, the callee's `abi.stack_bytes` must stay within `maxStackBytes`, all callee parameter preconditions and disjointness pairs must hold, and when the caller has a contract, the callee's side-effect class, clobbers, and return postconditions must satisfy the caller's contract. Conditional branches (`jcc`) never leave the range.
+- Under `zerolang-simd-v1` and `zerolang-module-v1`, SIMD loads and stores are checked by the same memory-bounds equation at their decoded access width (4, 8, or 16 bytes) against declared contract regions, pinned `rodata`, or the live stack frame. Alignment tracking extends to 64 bytes for strided SIMD loops, and post-fixpoint narrowing retains proven constant loop bounds only after checking that the narrowed states remain a post-fixpoint on every CFG edge.
 - Any fact the verifier cannot prove is a rejection, not a warning.
 - A leaf is at most 128 bytes. The last instruction must terminate: falling out of the leaf into `0xCC` padding is `edge-into-trap`. Every instruction must be reachable from the entry: an unreachable instruction is refused as `unreachable-instruction`, because an access that the proof never sees is still an access.
 - Any fact the verifier cannot prove is a rejection, not a warning.

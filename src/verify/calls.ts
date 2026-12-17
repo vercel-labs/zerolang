@@ -24,6 +24,7 @@ import {
   type SpanExpr,
 } from "../catalog/schema.ts";
 import type { Violation } from "./cfg.ts";
+import { checkTailCallContractCompat } from "./contract-check.ts";
 import type { DecodedInsn } from "./decode-x64.ts";
 import {
   MAX_TRACKED,
@@ -35,6 +36,10 @@ import {
   isPtr,
   normalizeState,
   ptrVal,
+  regionBaseAlign,
+  regionLength,
+  regionLogicalId,
+  regionWritable,
   regIndex,
   topVal,
   type FlagFact,
@@ -74,16 +79,6 @@ type SpanBounds = {
   hi: number;
   maxMinusLen: number | null;
 };
-
-/**
- * The alignment, in bytes, that the input buffer's base address is proven to have.
- *
- * The host maps the buffer at the end of a read-only run (`native/guest-exec.c`), so its
- * base address sits at an arbitrary byte residue within a page. Nothing in the model
- * proves more than byte alignment, and a buffer-relative offset that is a multiple of
- * `align` says nothing about the address itself.
- */
-const INPUT_BASE_ALIGN = 1;
 
 function bad(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
   return {
@@ -207,12 +202,17 @@ export function parseCallContext(raw: JsonValue, callerVaOverride: number | null
   return { ok: true, context: { callerRangeId, callerVa, targets } };
 }
 
-/** Resolves a direct `call rel32` instruction to its pinned target range and contract. */
-export function resolveCallTarget(insn: DecodedInsn, ctx: CallContext | null): CallResolveResult {
+/** Resolves a direct `call rel32` or cross-range tail-call `jmp` instruction to its pinned target range and contract. */
+export function resolveCallTarget(
+  insn: DecodedInsn,
+  ctx: CallContext | null,
+  kind: "call" | "tail-call" = "call",
+): CallResolveResult {
+  const label = kind === "tail-call" ? "tail call" : "call";
   if (insn.branchTarget === null) {
     return {
       ok: false,
-      violation: bad("edge-out-of-range", insn, "call target", "call instruction has no direct relative target"),
+      violation: bad("edge-out-of-range", insn, `${label} target`, `${label} instruction has no direct relative target`),
     };
   }
   if (ctx === null) {
@@ -222,7 +222,7 @@ export function resolveCallTarget(insn: DecodedInsn, ctx: CallContext | null): C
         "edge-out-of-range",
         insn,
         "call target table",
-        "direct call requires a pinned call-target table; standalone leaves have no callees",
+        `direct ${label} requires a pinned call-target table; standalone leaves have no callees`,
       ),
     };
   }
@@ -242,8 +242,8 @@ export function resolveCallTarget(insn: DecodedInsn, ctx: CallContext | null): C
           violation: bad(
             "entry-into-interior",
             insn,
-            "allowed call entry",
-            `call target VA 0x${targetVa.toString(16)} enters ${target.rangeId} at disallowed offset +${String(offsetInTarget)}`,
+            `allowed ${label} entry`,
+            `${label} target VA 0x${targetVa.toString(16)} enters ${target.rangeId} at disallowed offset +${String(offsetInTarget)}`,
           ),
         };
       }
@@ -254,7 +254,7 @@ export function resolveCallTarget(insn: DecodedInsn, ctx: CallContext | null): C
             "call-cycle",
             insn,
             "acyclic call graph",
-            `direct recursive call to ${target.rangeId} is not allowed`,
+            `direct recursive ${label} to ${target.rangeId} is not allowed`,
           ),
         };
       }
@@ -267,8 +267,8 @@ export function resolveCallTarget(insn: DecodedInsn, ctx: CallContext | null): C
     violation: bad(
       "edge-out-of-range",
       insn,
-      "pinned call target",
-      `call target VA 0x${targetVa.toString(16)} does not match any pinned range in the profile`,
+      `pinned ${label} target`,
+      `${label} target VA 0x${targetVa.toString(16)} does not match any pinned range in the profile`,
     ),
   };
 }
@@ -474,19 +474,76 @@ function evalSpan(expr: SpanExpr, state: FlowState): SpanBounds | null {
   return { lo: a.lo * b.lo, hi, maxMinusLen: rel };
 }
 
-/**
- * Applies a callee's verified `contract.json` summary at a direct `call` site:
- * capability gate → stack budget & alignment → param preconditions → disjointness → postconditions.
- */
-export function applyCallContract(
+function paramRegsForBase(callerContract: RoutineContract, base: string): string[] {
+  const hash = base.indexOf("#");
+  if (hash >= 0) {
+    return [base.slice(hash + 1)];
+  }
+  const regs: string[] = [];
+  for (const param of callerContract.abi.params) {
+    if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
+      continue;
+    }
+    const writable = param.access !== "read";
+    let chosen: string | null = null;
+    for (const id of param.regions) {
+      if (!writable || (id !== "buf" && id !== "rodata")) {
+        chosen = id;
+        break;
+      }
+    }
+    if (chosen === base) {
+      regs.push(param.reg);
+    }
+  }
+  return regs;
+}
+
+function basesDeclaredDisjoint(
+  callerContract: RoutineContract | null,
+  baseA: string,
+  baseB: string,
+): boolean {
+  if (callerContract === null) {
+    return false;
+  }
+  const regsA = paramRegsForBase(callerContract, baseA);
+  const regsB = paramRegsForBase(callerContract, baseB);
+  if (regsA.length === 0 || regsB.length === 0) {
+    return false;
+  }
+  for (const ra of regsA) {
+    for (const rb of regsB) {
+      if (ra === rb) {
+        return false;
+      }
+      let paired = false;
+      for (const pair of callerContract.memory.disjoint_pairs) {
+        if ((pair[0] === ra && pair[1] === rb) || (pair[0] === rb && pair[1] === ra)) {
+          paired = true;
+          break;
+        }
+      }
+      if (!paired) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function applyContractCall(
   state: FlowState,
   insn: DecodedInsn,
   target: CallTarget,
   profile: LeafProfile,
+  isTailCall: boolean,
+  callerContract: RoutineContract | null,
 ): CallTransferResult {
   const contract = target.contract;
+  const label = isTailCall ? "tail call" : "call";
 
-  // 1. Side-effect capability gate
+  // 1. Side-effect and ISA capability gate
   if (profile.allowedSideEffects.indexOf(contract.memory.side_effect_class) < 0) {
     return {
       ok: false,
@@ -494,7 +551,7 @@ export function applyCallContract(
         "capability-denied",
         insn,
         "side-effect capability",
-        `call to ${contract.id}@${contract.version} requires "${contract.memory.side_effect_class}", which profile "${profile.id}" denies`,
+        `${label} to ${contract.id}@${contract.version} requires "${contract.memory.side_effect_class}", which profile "${profile.id}" denies`,
       ),
     };
   }
@@ -505,43 +562,69 @@ export function applyCallContract(
         "capability-denied",
         insn,
         "ISA profile capability",
-        `call to ${contract.id}@${contract.version} requires profile "zerolang-simd-v1", which profile "${profile.id}" denies`,
+        `${label} to ${contract.id}@${contract.version} requires profile "zerolang-simd-v1", which profile "${profile.id}" denies`,
       ),
     };
   }
 
-  // 2. Stack budget and alignment check
-  const callerStackBytes = state.frame.frameAlloc;
-  const totalStack = callerStackBytes + 8 + contract.abi.stack_bytes;
-  if (totalStack > profile.maxStackBytes) {
-    return {
-      ok: false,
-      violation: bad(
-        "stack-imbalance",
-        insn,
-        "stack budget",
-        `call to ${contract.id}@${contract.version} requires ${String(totalStack)} stack bytes; profile limit is ${String(profile.maxStackBytes)}`,
-      ),
-    };
-  }
-  // The caller was entered by a `call` (the host stub aligns stack_top to 16 and enters
-  // with `callq`), so the 8-byte return address is at [rsp] and the call site is 8 bytes
-  // further down than the current rsp: the site is 16-byte aligned exactly when the
-  // depth of rsp below the entry is 8 modulo 16. The peak the frame reached is not the
-  // depth `rsp` sits at when an `add rsp` released part of it.
-  const preCallResidue = (state.frame.rspOffset + 8) % 16;
-  if (contract.abi.stack_align === 16 && preCallResidue !== 0) {
-    return {
-      ok: false,
-      violation: bad(
-        "stack-imbalance",
-        insn,
-        "stack alignment",
-        `call to ${contract.id}@${contract.version} requires 16-byte stack alignment at the call; ` +
-          `the return address and ${String(state.frame.rspOffset)} bytes of frame leave rsp ` +
-          `${String(preCallResidue)} bytes past a 16-byte boundary`,
-      ),
-    };
+  // 2. Stack balance, budget, and alignment check
+  if (isTailCall) {
+    if (state.frame.rspOffset !== 0 || state.frame.pushes !== 0) {
+      const locals = state.frame.rspOffset - state.frame.pushes * 8;
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "stack balance at tail call",
+          `tail call to ${contract.id}@${contract.version} leaves ${String(state.frame.pushes)} saved register(s) and ${String(locals)} byte(s) of local frame on the stack`,
+        ),
+      };
+    }
+    if (contract.abi.stack_bytes > profile.maxStackBytes) {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "stack budget",
+          `tail call to ${contract.id}@${contract.version} requires ${String(contract.abi.stack_bytes)} stack bytes; profile limit is ${String(profile.maxStackBytes)}`,
+        ),
+      };
+    }
+  } else {
+    const callerStackBytes = state.frame.frameAlloc;
+    const totalStack = callerStackBytes + 8 + contract.abi.stack_bytes;
+    if (totalStack > profile.maxStackBytes) {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "stack budget",
+          `call to ${contract.id}@${contract.version} requires ${String(totalStack)} stack bytes; profile limit is ${String(profile.maxStackBytes)}`,
+        ),
+      };
+    }
+    // The caller was entered by a `call` (the host stub aligns stack_top to 16 and enters
+    // with `callq`), so the 8-byte return address is at [rsp] and the call site is 8 bytes
+    // further down than the current rsp: the site is 16-byte aligned exactly when the
+    // depth of rsp below the entry is 8 modulo 16. The peak the frame reached is not the
+    // depth `rsp` sits at when an `add rsp` released part of it.
+    const preCallResidue = (state.frame.rspOffset + 8) % 16;
+    if (contract.abi.stack_align === 16 && preCallResidue !== 0) {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "stack alignment",
+          `call to ${contract.id}@${contract.version} requires 16-byte stack alignment at the call; ` +
+            `the return address and ${String(state.frame.rspOffset)} bytes of frame leave rsp ` +
+            `${String(preCallResidue)} bytes past a 16-byte boundary`,
+        ),
+      };
+    }
   }
 
   // 3. Parameter preconditions
@@ -555,7 +638,7 @@ export function applyCallContract(
             "capability-denied",
             insn,
             "float parameter ABI",
-            `call to ${contract.id}@${contract.version} takes ${param.kind} parameter ${param.name} (${param.reg}), which profile "${profile.id}" does not support`,
+            `${label} to ${contract.id}@${contract.version} takes ${param.kind} parameter ${param.name} (${param.reg}), which profile "${profile.id}" does not support`,
           ),
         };
       }
@@ -571,8 +654,8 @@ export function applyCallContract(
           violation: bad(
             "contract-precondition-failed",
             insn,
-            "call precondition",
-            `call to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) has no proven integer bound`,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) has no proven integer bound`,
           ),
         };
       }
@@ -583,8 +666,8 @@ export function applyCallContract(
           violation: bad(
             "contract-precondition-failed",
             insn,
-            "call precondition",
-            `call to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) range [${String(val.lo)}, ${String(val.hi)}] exceeds [${String(param.min)}, ${String(maxAllowed)}]`,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) range [${String(val.lo)}, ${String(val.hi)}] exceeds [${String(param.min)}, ${String(maxAllowed)}]`,
           ),
         };
       }
@@ -601,46 +684,59 @@ export function applyCallContract(
         violation: bad(
           "contract-precondition-failed",
           insn,
-          "call precondition",
-          `call to ${contract.id}@${contract.version}: pointer parameter ${param.name} (${param.reg}) is not a proven pointer`,
+          `${label} precondition`,
+          `${label} to ${contract.id}@${contract.version}: pointer parameter ${param.name} (${param.reg}) is not a proven pointer`,
         ),
       };
     }
-    if ((param.regions as readonly string[]).indexOf(val.base) < 0) {
+    if (val.nullable && !param.nullable) {
       return {
         ok: false,
         violation: bad(
           "contract-precondition-failed",
           insn,
-          "call precondition",
-          `call to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) points to "${val.base}", which is not in allowed regions`,
+          `${label} precondition`,
+          `${label} to ${contract.id}@${contract.version}: pointer parameter ${param.name} (${param.reg}) may be null`,
         ),
       };
     }
-    if (val.base === "buf" && param.access !== "read") {
+    const logicalBase = regionLogicalId(val.base);
+    if ((param.regions as readonly string[]).indexOf(logicalBase) < 0) {
       return {
         ok: false,
         violation: bad(
           "contract-precondition-failed",
           insn,
-          "call precondition",
-          `call to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) requires ${param.access} access, but input buffer "buf" is read-only`,
+          `${label} precondition`,
+          `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) points to "${logicalBase}", which is not in allowed regions`,
         ),
       };
     }
+    if (param.access !== "read" && !regionWritable(state, val.base)) {
+      return {
+        ok: false,
+        violation: bad(
+          "contract-precondition-failed",
+          insn,
+          `${label} precondition`,
+          `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) requires ${param.access} access, but region "${logicalBase}" is read-only`,
+        ),
+      };
+    }
+    const baseAlign = regionBaseAlign(state, val.base);
     if (
       param.align > 1 &&
-      (param.align > INPUT_BASE_ALIGN || val.offLo !== val.offHi || val.offLo % param.align !== 0)
+      (param.align > baseAlign || val.offLo !== val.offHi || val.offLo % param.align !== 0)
     ) {
       return {
         ok: false,
         violation: bad(
           "contract-precondition-failed",
           insn,
-          "call precondition",
-          `call to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) ` +
-            `is not proven ${String(param.align)}-byte aligned: the input buffer's base address ` +
-            `has no proven alignment`,
+          `${label} precondition`,
+          `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) ` +
+            `is not proven ${String(param.align)}-byte aligned: region "${logicalBase}" ` +
+            `has proven alignment ${String(baseAlign)}`,
         ),
       };
     }
@@ -652,34 +748,47 @@ export function applyCallContract(
         violation: bad(
           "contract-precondition-failed",
           insn,
-          "call precondition",
-          `call to ${contract.id}@${contract.version}: span for pointer ${param.name} (${param.reg}) cannot be bounded`,
+          `${label} precondition`,
+          `${label} to ${contract.id}@${contract.version}: span for pointer ${param.name} (${param.reg}) cannot be bounded`,
         ),
       };
     }
-    if (val.offLo < 0 || val.offHi + span.hi > profile.maxInputBytes) {
+    const region = regionLength(state, val.base);
+    if (region === null) {
       return {
         ok: false,
         violation: bad(
           "contract-precondition-failed",
           insn,
-          "call precondition",
-          `call to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) span [${String(val.offLo)}, ${String(val.offHi + span.hi)}) can exceed buffer capacity`,
+          `${label} precondition`,
+          `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) points to region "${logicalBase}" with no declared span`,
         ),
       };
     }
-    const guardedByLenLo = val.offHi + span.hi <= state.lenLo;
-    const guardedBySpanRel = val.offLo === 0 && val.offHi === 0 && span.maxMinusLen !== null && span.maxMinusLen <= 0;
+    if (val.offLo < 0 || val.offHi + span.hi > region.lenHi) {
+      return {
+        ok: false,
+        violation: bad(
+          "contract-precondition-failed",
+          insn,
+          `${label} precondition`,
+          `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) span [${String(val.offLo)}, ${String(val.offHi + span.hi)}) can exceed region capacity (${String(region.lenHi)})`,
+        ),
+      };
+    }
+    const guardedByLenLo = val.offHi + span.hi <= region.lenLo;
+    const guardedBySpanRel =
+      region.related && val.offLo === 0 && val.offHi === 0 && span.maxMinusLen !== null && span.maxMinusLen <= 0;
     const guardedByPtrRel =
-      val.maxOffMinusLen !== null && span.lo === span.hi && val.maxOffMinusLen + span.hi <= 0;
+      region.related && val.maxOffMinusLen !== null && span.lo === span.hi && val.maxOffMinusLen + span.hi <= 0;
     if (span.hi > 0 && !guardedByLenLo && !guardedBySpanRel && !guardedByPtrRel) {
       return {
         ok: false,
         violation: bad(
           "contract-precondition-failed",
           insn,
-          "call precondition",
-          `call to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) span is not proven inside the input length`,
+          `${label} precondition`,
+          `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) span is not proven inside the region length`,
         ),
       };
     }
@@ -699,11 +808,25 @@ export function applyCallContract(
           "aliasing-unproven",
           insn,
           "pointer disjointness",
-          `call to ${contract.id}@${contract.version}: cannot prove ${regA} and ${regB} disjoint`,
+          `${label} to ${contract.id}@${contract.version}: cannot prove ${regA} and ${regB} disjoint`,
         ),
       };
     }
-    if (valA.base === valB.base) {
+    if (regionLogicalId(valA.base) === regionLogicalId(valB.base)) {
+      if (valA.base !== valB.base) {
+        if (!basesDeclaredDisjoint(callerContract, valA.base, valB.base)) {
+          return {
+            ok: false,
+            violation: bad(
+              "aliasing-unproven",
+              insn,
+              "pointer disjointness",
+              `${label} to ${contract.id}@${contract.version}: ${regA} and ${regB} both point into "${regionLogicalId(valA.base)}" and are not proven disjoint`,
+            ),
+          };
+        }
+        continue;
+      }
       const spanA = ptrSpans.get(regA);
       const spanB = ptrSpans.get(regB);
       if (spanA === undefined || spanB === undefined) {
@@ -713,7 +836,7 @@ export function applyCallContract(
             "aliasing-unproven",
             insn,
             "pointer disjointness",
-            `call to ${contract.id}@${contract.version}: missing span bounds to prove ${regA} and ${regB} disjoint`,
+            `${label} to ${contract.id}@${contract.version}: missing span bounds to prove ${regA} and ${regB} disjoint`,
           ),
         };
       }
@@ -726,7 +849,7 @@ export function applyCallContract(
             "aliasing-unproven",
             insn,
             "pointer disjointness",
-            `call to ${contract.id}@${contract.version}: ${regA} [${String(valA.offLo)}, ${String(valA.offHi + spanA.hi)}) may overlap ${regB} [${String(valB.offLo)}, ${String(valB.offHi + spanB.hi)})`,
+            `${label} to ${contract.id}@${contract.version}: ${regA} [${String(valA.offLo)}, ${String(valA.offHi + spanA.hi)}) may overlap ${regB} [${String(valB.offLo)}, ${String(valB.offHi + spanB.hi)})`,
           ),
         };
       }
@@ -782,17 +905,18 @@ export function applyCallContract(
       // interior pointer, so the offset stays unknown anywhere inside the region and
       // only the bytes the contract's span guarantees are known readable at it.
       const span = evalSpan(ret.span_bytes, state);
+      const retRegion = regionLength(state, ret.region);
       if (
-        ret.region === "buf" &&
+        retRegion !== null &&
         !ret.nullable &&
         span !== null &&
         span.lo >= 0 &&
-        span.lo <= profile.maxInputBytes
+        span.lo <= retRegion.lenHi
       ) {
-        const maxOffMinusLen = span.lo > 0 ? -span.lo : null;
+        const maxOffMinusLen = retRegion.related && span.lo > 0 ? -span.lo : null;
         next.regs[idx] = ptrVal(
           0,
-          profile.maxInputBytes - span.lo,
+          retRegion.lenHi - span.lo,
           maxOffMinusLen,
           ret.region,
           ret.nullable,
@@ -806,6 +930,80 @@ export function applyCallContract(
   return {
     ok: true,
     state: normalizeState(next),
-    calleeStackBytes: 8 + contract.abi.stack_bytes,
+    calleeStackBytes: (isTailCall ? 0 : 8) + contract.abi.stack_bytes,
   };
+}
+
+/**
+ * Applies a callee's verified `contract.json` summary at a direct `call` site:
+ * capability gate → stack budget & alignment → param preconditions → disjointness → postconditions.
+ */
+export function applyCallContract(
+  state: FlowState,
+  insn: DecodedInsn,
+  target: CallTarget,
+  profile: LeafProfile,
+  callerContract: RoutineContract | null = null,
+): CallTransferResult {
+  return applyContractCall(state, insn, target, profile, false, callerContract);
+}
+
+/**
+ * Verifies a cross-range tail call (`jmp` to a pinned target range) against the callee's
+ * contract and the caller's own ABI/contract obligations: balanced stack, restored
+ * callee-saved registers, capability gate, callee preconditions, disjointness, callee
+ * preservation of callee-saved registers, and caller contract postconditions.
+ */
+export function applyTailCallContract(
+  state: FlowState,
+  insn: DecodedInsn,
+  target: CallTarget,
+  profile: LeafProfile,
+  callerContract: RoutineContract | null = null,
+): CallTransferResult {
+  for (const name of profile.calleeSaved) {
+    const idx = regIndex(name);
+    const val = state.regs[idx] as RegVal;
+    if (val.tag !== "saved" || val.origReg !== idx) {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "callee-saved registers",
+          `${name} is not restored to its entry value at this tail call`,
+        ),
+      };
+    }
+  }
+
+  const called = applyContractCall(state, insn, target, profile, true, callerContract);
+  if (called.ok === false) {
+    return called;
+  }
+
+  for (const name of profile.calleeSaved) {
+    const idx = regIndex(name);
+    const val = called.state.regs[idx] as RegVal;
+    if (val.tag !== "saved" || val.origReg !== idx) {
+      return {
+        ok: false,
+        violation: bad(
+          "stack-imbalance",
+          insn,
+          "callee-saved registers",
+          `tail call to ${target.contract.id}@${target.contract.version} clobbers callee-saved register ${name}`,
+        ),
+      };
+    }
+  }
+
+  if (callerContract !== null) {
+    const compat = checkTailCallContractCompat(callerContract, target.contract, called.state, insn, profile);
+    if (compat !== null) {
+      return { ok: false, violation: compat };
+    }
+  }
+
+  return called;
 }
