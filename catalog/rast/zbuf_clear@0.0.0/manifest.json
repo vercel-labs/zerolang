@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "rast/zbuf_clear",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:0da6b36dda1c193cd3826b90d6e908e2bd625d0f9f5a53c19b8d02bfc9663b44",
+    "convention.md": "sha256:98a189fa2b9efc4959adfc54b4c5267c47efccf63b3a18a32bd4b249fca290e9",
+    "intent.md": "sha256:95e15a5c51f72f8076319d4a85000ac0e7317ec5f58d0967f7b8e3fc5529f8cb",
+    "proof-card.md": "sha256:75c338b41f1d0993d789cf3288d615be8d01725ddc44990424b826ef75db3e61",
+    "tests/public.json": "sha256:88b0f9d526d66c4c9bc7c9f8f04ec19b1c794d55fbfb939bc2ffd7925d21a339",
+    "x86_64.bin": "sha256:46785e87bc4ee93d99c9ba658013e61c7b935fe13688646cac89aa80a8b7dfee",
+    "x86_64.hex": "sha256:3480969e8836a43b98efa21a9410622626abb56f77f161cc02455725d08e04e1"
+  },
+  "bundle_digest": "sha256:f69dbb36c3a3cfc5614881010c9b66c8bb6cfbd2d2009c7322d2a6799066eed6"
+}

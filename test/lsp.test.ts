@@ -220,7 +220,7 @@ type Message = Record<string, unknown>;
 
 type Session = {
   send: (message: unknown) => void;
-  write: (text: string) => void;
+  write: (text: string | Uint8Array) => void;
   receive: () => Promise<Message>;
   end: () => void;
   closed: Promise<number>;
@@ -234,16 +234,15 @@ function startServer(): Session {
   const child = spawn(file, [...prefix, "lsp"], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
   const queue: Message[] = [];
   const waiters: ((message: Message) => void)[] = [];
-  let buffer = "";
+  let buffer: Buffer = Buffer.alloc(0);
   let stderr = "";
 
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk: string) => {
     stderr += chunk;
   });
-  child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (chunk: string) => {
-    buffer += chunk;
+  child.stdout.on("data", (chunk: Buffer) => {
+    buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
     for (;;) {
       const frame = readFrame(buffer);
       if (frame.kind !== "message") {
@@ -268,7 +267,7 @@ function startServer(): Session {
     send: (message: unknown) => {
       child.stdin.write(encodeFrame(JSON.stringify(message)));
     },
-    write: (text: string) => {
+    write: (text: string | Uint8Array) => {
       child.stdin.write(text);
     },
     receive: () => {
@@ -477,6 +476,99 @@ test("a malformed message is answered with an error and the stream keeps working
     const answered = await server.receive();
     assert.equal(answered["id"], 5);
     assert.equal(typeof answered["result"], "object");
+  } finally {
+    server.stop();
+  }
+});
+
+test("readFrame measures Content-Length in UTF-8 bytes and preserves following frames", () => {
+  const firstPayload = JSON.stringify({ text: "café — 日本語 🚀" });
+  const secondPayload = JSON.stringify({ ok: true });
+  const combined = Buffer.concat([encodeFrame(firstPayload), encodeFrame(secondPayload)]);
+
+  // Truncated inside the first payload's multi-byte tail reports incomplete.
+  const partial = readFrame(combined.subarray(0, encodeFrame(firstPayload).length - 1));
+  assert.deepEqual(partial, { kind: "incomplete" });
+
+  // Full buffer yields exact first body and leaves second frame intact in rest.
+  const first = readFrame(combined);
+  assert.equal(first.kind, "message");
+  if (first.kind !== "message") {
+    return;
+  }
+  assert.equal(first.body, firstPayload);
+
+  const second = readFrame(first.rest);
+  assert.equal(second.kind, "message");
+  if (second.kind !== "message") {
+    return;
+  }
+  assert.equal(second.body, secondPayload);
+  assert.equal(second.rest.length, 0);
+
+  // Invalid header followed by a valid frame drops only the bad header block.
+  const invalidThenValid = Buffer.concat([
+    Buffer.from("X-Note: café\n\n", "utf8"),
+    encodeFrame(secondPayload),
+  ]);
+  const bad = readFrame(invalidThenValid);
+  assert.equal(bad.kind, "invalid");
+  if (bad.kind !== "invalid") {
+    return;
+  }
+  const recovered = readFrame(bad.rest);
+  assert.equal(recovered.kind, "message");
+  if (recovered.kind === "message") {
+    assert.equal(recovered.body, secondPayload);
+  }
+});
+
+test("non-ASCII UTF-8 payloads frame by byte length without desyncing the stream", async () => {
+  const server = startServer();
+  try {
+    const unicodeUri = "file:///café-日本語.hex";
+    const unicodeDoc = [
+      "0000: 31 c0                ; café — 日本語 🚀",
+      "0002: c3                   ; ret",
+      "",
+    ].join("\n");
+    const openFrame = encodeFrame(JSON.stringify({
+      jsonrpc: "2.0",
+      method: "textDocument/didOpen",
+      params: { textDocument: { uri: unicodeUri, languageId: "zerolang", version: 1, text: unicodeDoc } },
+    }));
+    const hoverFrame = encodeFrame(JSON.stringify({
+      jsonrpc: "2.0",
+      id: 7,
+      method: "textDocument/hover",
+      params: { textDocument: { uri: unicodeUri }, position: { line: 0, character: 6 } },
+    }));
+
+    // Write both frames back-to-back, split in the middle of a multi-byte UTF-8 sequence.
+    const combined = Buffer.concat([openFrame, hoverFrame]);
+    const splitAt = combined.indexOf(0xf0) + 2; // inside the 4-byte UTF-8 sequence for 🚀
+    assert.ok(splitAt > 2, "expected 4-byte UTF-8 sequence in frame");
+    server.write(combined.subarray(0, splitAt));
+    server.write(combined.subarray(splitAt));
+
+    const published = await server.receive();
+    assert.equal(published["method"], "textDocument/publishDiagnostics");
+    const pubParams = published["params"] as Message;
+    assert.equal(pubParams["uri"], unicodeUri);
+    assert.deepEqual(pubParams["diagnostics"], []);
+
+    const hover = await server.receive();
+    assert.equal(hover["id"], 7);
+    const hovered = hover["result"] as Message;
+    const contents = hovered["contents"] as Message;
+    assert.match(String(contents["value"]), /`xor eax,eax`/);
+
+    server.send({ jsonrpc: "2.0", id: 8, method: "shutdown", params: null });
+    const shutdown = await server.receive();
+    assert.equal(shutdown["id"], 8);
+    assert.equal(shutdown["result"], null);
+    server.send({ jsonrpc: "2.0", method: "exit", params: null });
+    assert.equal(await server.closed, 0);
   } finally {
     server.stop();
   }

@@ -1,0 +1,41 @@
+0000: 0f 28 0f                         ; movaps xmm1,XMMWORD PTR [rdi]
+0003: 0f 28 57 20                      ; movaps xmm2,XMMWORD PTR [rdi+0x20]
+0007: 0f 28 1e                         ; movaps xmm3,XMMWORD PTR [rsi]
+000a: 0f 28 66 10                      ; movaps xmm4,XMMWORD PTR [rsi+0x10]
+000e: 0f 5c d9                         ; subps xmm3,xmm1
+0011: 0f 59 da                         ; mulps xmm3,xmm2
+0014: 0f 5c e1                         ; subps xmm4,xmm1
+0017: 0f 59 e2                         ; mulps xmm4,xmm2
+001a: 0f 28 fb                         ; movaps xmm7,xmm3
+001d: 0f c2 fc 03                      ; cmpps xmm7,xmm4,0x3
+0021: 0f 28 eb                         ; movaps xmm5,xmm3
+0024: 0f 5d ec                         ; minps xmm5,xmm4
+0027: 0f 56 ef                         ; orps xmm5,xmm7
+002a: 0f 28 f3                         ; movaps xmm6,xmm3
+002d: 0f 5f f4                         ; maxps xmm6,xmm4
+0030: 0f 56 f7                         ; orps xmm6,xmm7
+0033: 0f 57 c9                         ; xorps xmm1,xmm1
+0036: 0f 28 d5                         ; movaps xmm2,xmm5
+0039: f3 0f 5f d1                      ; maxss xmm2,xmm1
+003d: 0f 28 cd                         ; movaps xmm1,xmm5
+0040: 0f c6 c9 55                      ; shufps xmm1,xmm1,0x55
+0044: f3 0f 5f ca                      ; maxss xmm1,xmm2
+0048: 0f 12 d5                         ; movhlps xmm2,xmm5
+004b: f3 0f 5f d1                      ; maxss xmm2,xmm1
+004f: 0f 28 de                         ; movaps xmm3,xmm6
+0052: f3 0f 5d d8                      ; minss xmm3,xmm0
+0056: 0f 28 e6                         ; movaps xmm4,xmm6
+0059: 0f c6 e4 55                      ; shufps xmm4,xmm4,0x55
+005d: f3 0f 5d e3                      ; minss xmm4,xmm3
+0061: 0f 12 f6                         ; movhlps xmm6,xmm6
+0064: f3 0f 5d f4                      ; minss xmm6,xmm4
+0068: b8 00 00 80 7f                   ; mov eax,0x7f800000
+006d: 66 0f 6e c8                      ; movd xmm1,eax
+0071: 31 c0                            ; xor eax,eax
+0073: 0f 2e f2                         ; ucomiss xmm6,xmm2
+0076: 72 06                            ; jb 0x7e
+0078: 0f 2e ca                         ; ucomiss xmm1,xmm2
+007b: 0f 97 c0                         ; seta al
+007e: 0f 57 c0                         ; xorps xmm0,xmm0
+0081: f3 0f 10 c2                      ; movss xmm0,xmm2
+0085: c3                               ; ret

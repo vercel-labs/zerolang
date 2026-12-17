@@ -5,7 +5,9 @@
  * Order is deliberate and fail-closed:
  *   1. decode the whole buffer with our own decoder;
  *   2. prove the structural, register, stack, and bounded-loop obligations;
- *   3. confirm the decode against an independent external decoder.
+ *   3. confirm the decode against an independent external decoder;
+ *   4. when the source is supplied, confirm that every branch and call reaches the
+ *      label its annotation names.
  * A failure at any step is a rejection with a code, an offset, and the bytes.
  */
 import { createHash } from "node:crypto";
@@ -16,7 +18,9 @@ import { verifyStructure, type LeafFacts, type Violation } from "./bounds.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
 import { crossCheck, type Disagreement } from "./cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "./decode-x64.ts";
-import { LEAF_PROFILE, leafProfileVerdict, type LeafProfile } from "./isa-profile.ts";
+import { FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById, profileVerdictFor, type LeafProfile } from "./isa-profile.ts";
+import type { HexLine } from "./parse-hex.ts";
+import { checkSourceTargets, readSourceTargets, type SourceTargets } from "./source-targets.ts";
 
 export type InstructionSummary = {
   offset: number;
@@ -46,6 +50,11 @@ export type VerifyResult = {
   bytesHex: string | null;
   violatedInvariant: string | null;
   disagreements: Disagreement[];
+  sourceTargets: SourceTargets | null;
+  sourceLine: number | null;
+  intendedLabel: string | null;
+  intendedOffset: number | null;
+  actualTarget: number | null;
 };
 
 function summarize(insns: readonly DecodedInsn[]): InstructionSummary[] {
@@ -74,6 +83,7 @@ export function verifyLeaf(
   profile: LeafProfile = LEAF_PROFILE,
   callCtx: CallContext | null = null,
   contract: RoutineContract | null = null,
+  source: readonly HexLine[] | null = null,
 ): VerifyResult {
   const base: VerifyResult = {
     ok: false,
@@ -92,6 +102,11 @@ export function verifyLeaf(
     bytesHex: null,
     violatedInvariant: null,
     disagreements: [],
+    sourceTargets: null,
+    sourceLine: null,
+    intendedLabel: null,
+    intendedOffset: null,
+    actualTarget: null,
   };
 
   const decoded = decodeLeaf(bytes);
@@ -107,9 +122,10 @@ export function verifyLeaf(
   }
 
   // Decoding is separate from the allowlist. The decoder reads every form it knows;
-  // the frozen v1 profile decides which of them a leaf may contain.
+  // the profile under which the bytes are verified decides which of them the routine
+  // may contain.
   for (const insn of decoded.insns) {
-    const verdict = leafProfileVerdict(insn);
+    const verdict = profileVerdictFor(profile.id, insn);
     if (verdict.ok === false) {
       return {
         ...base,
@@ -149,6 +165,39 @@ export function verifyLeaf(
     };
   }
 
+  if (source !== null) {
+    const read = readSourceTargets(source);
+    if (read.ok === false) {
+      const bad = read.problem;
+      return {
+        ...base,
+        code: bad.code,
+        message: bad.message,
+        offset: bad.offset,
+        violatedInvariant: "source label",
+        sourceLine: bad.line,
+        intendedLabel: bad.intendedLabel,
+        intendedOffset: bad.intendedOffset,
+        actualTarget: bad.actualTarget,
+      };
+    }
+    base.sourceTargets = { lines: read.lines, labels: read.labels, checked: read.claims.length };
+    const claim = checkSourceTargets(read.claims, decoded.insns, callCtx === null ? null : callCtx.callerVa);
+    if (claim !== null) {
+      return {
+        ...base,
+        code: claim.code,
+        message: claim.message,
+        offset: claim.offset,
+        violatedInvariant: "source target",
+        sourceLine: claim.line,
+        intendedLabel: claim.intendedLabel,
+        intendedOffset: claim.intendedOffset,
+        actualTarget: claim.actualTarget,
+      };
+    }
+  }
+
   return {
     ...base,
     ok: true,
@@ -159,6 +208,6 @@ export function verifyLeaf(
   };
 }
 
-export { LEAF_PROFILE };
+export { LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE, profileById };
 export { contractEntryState, spanInterval, limitValue, MAX_LENGTH_VARS } from "./contract-check.ts";
-export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement, CallContext, CallTarget };
+export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement, CallContext, CallTarget, HexLine, SourceTargets };

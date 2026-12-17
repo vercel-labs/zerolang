@@ -24,6 +24,8 @@ the host commands run code through that helper.
 | `zero verify-leaf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies one leaf from `--hex` or `--file`, with an optional call table |
 | `zero verify-elf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a whole static ELF64 image against its project's ranges |
 | `zero catalog validate` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Validates a catalog bundle (`--dir`) or one `contract.json` (`--contract`) |
+| `zero catalog verify` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a bundle against its contract and runs the public cases the leaf ABI can decide |
+| `zero catalog place` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Pins a bundle's bytes into a project range and publishes a revision that records it |
 | `zero lint-offsets` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks rulers and branch comments against the bytes, read-only |
 | `zero fmt` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Rewrites a hex source in canonical form, or checks that it already is |
 | `zero lint` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks rulers, branch comments, instruction comments, and encodings, read-only |
@@ -79,15 +81,15 @@ $ echo $?
 
 ```sh
 $ zero --version --json
-{"name":"zero","version":"0.11.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"name":"zero","version":"0.12.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.11.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","create","observe","edit","write","test","revisions","receipt","rollback","offset"]}
+{"name":"zero","version":"0.12.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","create","observe","edit","write","test","revisions","receipt","rollback","offset"]}
 ```
 
-Without `--json`, `zero --version` prints one line, `zero 0.11.0 (linux-x86_64)`, and
+Without `--json`, `zero --version` prints one line, `zero 0.12.0 (linux-x86_64)`, and
 `zero --help` prints the usage text for every command.
 
 ## Flag index
@@ -104,6 +106,7 @@ that a command takes after its name.
 | `--at` | `offset propose` |
 | `--base` | `lint-offsets`, `lint` |
 | `--break-offset` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--bundle` | `catalog place` |
 | `--caller-va` | `verify-leaf` |
 | `--calls` | `verify-leaf` |
 | `--check` | `fmt` |
@@ -111,7 +114,7 @@ that a command takes after its name.
 | `--code-hex` | `run-leaf`, `trace-leaf` |
 | `--contract` | `catalog validate` |
 | `--cpu-ms` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
-| `--dir` | `catalog validate` |
+| `--dir` | `catalog validate`, `catalog verify` |
 | `--elf` | `run-elf`, `fuzz` |
 | `--expected` | `edit`, `offset propose` |
 | `--file` | `verify-leaf`, `profile`, `lint-offsets`, `fmt`, `lint`, `offset propose` |
@@ -133,8 +136,8 @@ that a command takes after its name.
 | `--offset` | `edit` |
 | `--perf-input` | `profile` |
 | `--predict` | `trace-leaf` |
-| `--project` | `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose` |
-| `--range` | `create`, `observe`, `edit`, `write`, `test`, `offset propose` |
+| `--project` | `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose`, `catalog place` |
+| `--range` | `create`, `observe`, `edit`, `write`, `test`, `offset propose`, `catalog place` |
 | `--rss-bytes` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
 | `--seed` | `fuzz` |
 | `--show` | `fuzz` |
@@ -161,7 +164,8 @@ after an equals sign, as in `--offset=13`. A host command takes its value as the
 ## Pages in this section
 
 - [Verifier and catalog commands](/docs/cli/verifier-and-catalog): `verify-leaf`, `verify-elf`,
-  `catalog validate`, `lint-offsets`, `fmt`, `lint`, `offset propose`.
+  `catalog validate`, `catalog verify`, `catalog place`, `lint-offsets`, `fmt`, `lint`,
+  `offset propose`.
 - [Host execution commands](/docs/cli/host-execution): `run-leaf`, `trace-leaf`, `run-elf`, `profile`.
 - [Fuzzing](/docs/cli/fuzzing): `fuzz`.
 - [Project commands](/docs/cli/project-commands): `create`, `observe`, `edit`, `write`, `test`,

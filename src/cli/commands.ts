@@ -4,7 +4,21 @@
  *
  * Every command prints JSON. A rejected artifact exits 1, a usage error exits 2.
  */
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -37,6 +51,7 @@ import {
   intentDigest,
   loadProject,
   parseRanges,
+  profileForAbi,
   PROJECT_SCHEMA,
   projectPath,
   rangeBytes,
@@ -47,26 +62,36 @@ import {
   type RangeSpec,
 } from "../project/project.ts";
 import { findTemplate, templateHeader, templateLeaf, type Template } from "../templates/templates.ts";
+import {
+  catalogRangesFor,
+  leafAbiProblem,
+  placeInto,
+  placementTargets,
+  readBundle,
+  resolveBundle,
+  type PlacementProblem,
+} from "../catalog/place.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
 import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
 import { runFmt } from "../fmt/cli.ts";
 import { runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
 import { verifyLeaf } from "../verify/index.ts";
-import { parseHexInput } from "../verify/parse-hex.ts";
+import { parseHexInput, type HexLine } from "../verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
+import type { CatalogRange } from "../verify/elf.ts";
 import { toHex } from "../verify/bytes.ts";
-import { LEAF_PROFILE } from "../verify/isa-profile.ts";
+import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
 import { profileWithMap } from "../profile/sample-map.ts";
 import { runLspServer } from "../lsp/server.ts";
 import { offsetCommand } from "../offset/cli.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.11.0";
+export const VERSION = "0.12.0";
 export const TARGET = "linux-x86_64";
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.11.0";
+export const VERIFIER_VERSION = "0.12.0";
 
 /** Every command `zero` answers to, in the order the help report lists them. */
 export const ALL_COMMANDS: readonly string[] = [
@@ -105,7 +130,7 @@ const USAGE = [
   NAME + " " + VERSION + ": build and change programs written as hex bytes",
   "",
   "Usage:",
-  "  zero create <dir> --range id:offset:capacity --leaf <hex>",
+  "  zero create <dir> [--abi <id>] --range id:offset:capacity --leaf <hex>",
   "                                          create a project and publish its first revision",
   "  zero create <dir> --template <name> [--leaf <hex>]",
   "                                          create it from a starting image, such as elf64-pie",
@@ -132,6 +157,8 @@ const USAGE = [
   "  zero lsp                                serve diagnostics, hover, and labels over stdio",
   "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
   "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
+  "  zero catalog place --project <dir> --bundle <dir> --range <id>",
+  "                                          pin a bundle's bytes into a project range",
   "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
   "  zero trace-leaf  --code FILE [--json]   run a leaf and record its instruction trace",
   "  zero run-elf     --elf FILE  [--json]   run a whole static ELF64 program in the guest",
@@ -251,16 +278,37 @@ function readTextFlag(args: Args, name: string): string | null {
  */
 const LEAF_FILE_MAX_BYTES = 1048576;
 
+/** How much text a leaf read asks for at a time, before it counts the bytes it holds. */
+const LEAF_FILE_CHUNK_BYTES = 65536;
+
 type LeafFileText =
   | { ok: true; text: string }
   | { ok: false; status: "rejected"; message: string }
+  | { ok: false; status: "capacity"; message: string }
   | { ok: false; status: "unreadable"; message: string };
 
 /**
- * Reads a `--leaf-file` up to `LEAF_FILE_MAX_BYTES`. The size is checked first, and the read
- * stops at the same ceiling, so a file of any size is refused or read for its first bytes only.
+ * The bytes a complete block of leaf text decodes to: 0 for blank/comment-only blocks,
+ * or -1 when the block has a syntax error.
  */
-function readLeafFile(path: string): LeafFileText {
+function decodedByteCount(text: string): number {
+  const parsed = parseHexInput(text);
+  if (parsed.ok === false) {
+    return parsed.error.code === "empty-input" ? 0 : -1;
+  }
+  return parsed.bytes.length;
+}
+
+/**
+ * Reads a `--leaf-file` up to `LEAF_FILE_MAX_BYTES`, stopping once it has read more bytes than
+ * `capacity` of the range it is written to.
+ *
+ * The name is opened non-blocking, so a FIFO at the path returns instead of waiting for a
+ * writer, and the entry has to be a regular file before anything is read. The size is checked
+ * first, and the read stops as soon as the complete lines it has read decode to more than the
+ * range holds, so a large file is refused for the bytes it holds rather than read whole first.
+ */
+function readLeafFile(path: string, capacity: number): LeafFileText {
   const tooLarge = (size: number): LeafFileText => ({
     ok: false,
     status: "rejected",
@@ -268,31 +316,69 @@ function readLeafFile(path: string): LeafFileText {
       "the leaf file " + path + " is " + String(size) + " bytes, past the " +
       String(LEAF_FILE_MAX_BYTES) + "-byte limit a leaf file holds",
   });
+  const tooManyBytes = (count: number): LeafFileText => ({
+    ok: false,
+    status: "capacity",
+    message:
+      "the leaf file " + path + " holds at least " + String(count) + " bytes, past the range's capacity of " +
+      String(capacity),
+  });
   let fd = -1;
   try {
-    fd = openSync(path, "r");
+    // O_NONBLOCK: a FIFO opens instead of waiting for a writer, and the check below refuses it
+    // before a read, so a leaf path that is not a regular file cannot hold the command open.
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   } catch {
     return { ok: false, status: "unreadable", message: "cannot read " + path };
   }
   try {
-    const size = fstatSync(fd).size;
-    if (size > LEAF_FILE_MAX_BYTES) {
-      return tooLarge(size);
+    const entry = fstatSync(fd);
+    if (entry.isFile() === false) {
+      return { ok: false, status: "unreadable", message: path + " is not a regular file" };
     }
-    const buffer = Buffer.alloc(LEAF_FILE_MAX_BYTES + 1);
-    let total = 0;
-    while (total < buffer.length) {
-      const read = readSync(fd, buffer, total, buffer.length - total, total);
+    if (entry.size > LEAF_FILE_MAX_BYTES) {
+      return tooLarge(entry.size);
+    }
+    const chunk = Buffer.alloc(LEAF_FILE_CHUNK_BYTES);
+    let text = "";
+    let totalRead = 0;
+    let counted = 0;
+    let countedTo = 0;
+    while (true) {
+      const read = readSync(fd, chunk, 0, chunk.length, null);
       if (read <= 0) {
         break;
       }
-      total += read;
+      totalRead += read;
+      if (totalRead > LEAF_FILE_MAX_BYTES) {
+        return tooLarge(totalRead);
+      }
+      text += chunk.toString("utf8", 0, read);
+      // Only whole lines are counted, so a byte pair split across two reads is counted once.
+      const lastNewline = text.lastIndexOf("\n");
+      if (lastNewline >= countedTo) {
+        const count = decodedByteCount(text.slice(countedTo, lastNewline + 1));
+        if (count < 0) {
+          // The text does not parse: the parse of the whole file reports that.
+          break;
+        }
+        counted += count;
+        countedTo = lastNewline + 1;
+        if (counted > capacity) {
+          return tooManyBytes(counted);
+        }
+      }
     }
-    if (total > LEAF_FILE_MAX_BYTES) {
-      // The file grew past the ceiling after its size was checked.
-      return tooLarge(total);
+    if (countedTo < text.length) {
+      const tail = decodedByteCount(text.slice(countedTo));
+      if (tail > 0) {
+        counted += tail;
+      }
+      if (counted > capacity) {
+        return tooManyBytes(counted);
+      }
     }
-    return { ok: true, text: buffer.toString("utf8", 0, total) };
+    return { ok: true, text };
   } catch {
     return { ok: false, status: "unreadable", message: "cannot read " + path };
   } finally {
@@ -304,7 +390,7 @@ function rangeRecords(project: Project): RangeRecord[] {
   const out: RangeRecord[] = [];
   for (const range of project.file.ranges) {
     const used = usedBytes(project.app, range);
-    out.push({
+    const record: RangeRecord = {
       range_id: range.range_id,
       file_offset: range.file_offset,
       image_relative_va: range.file_offset,
@@ -312,13 +398,50 @@ function rangeRecords(project: Project): RangeRecord[] {
       used_length: used.length,
       digest: digestBytes(used),
       allowed_edges: range.allowed_edges,
-    });
+    };
+    if (range.catalog !== undefined) {
+      record.bundle = {
+        id: range.catalog.id,
+        version: range.catalog.version,
+        digest: range.catalog.bundle_digest,
+      };
+    }
+    out.push(record);
   }
   return out;
 }
 
 /** Every slot the project declares, with the length it holds. */
 type RangeSlot = { range_id: string; file_offset: number; capacity: number; used_length: number };
+
+/**
+ * The `catalog_ranges` field `verify-elf` reads: one record per placement, plus the records
+ * a project file already carried for ranges that hold no placement. A field it did not set
+ * is never dropped, and a placement's own entry is always the resolved one.
+ */
+function catalogRangesField(
+  existing: readonly CatalogRange[] | undefined,
+  ranges: readonly RangeSpec[],
+): { ok: true; value: CatalogRange[] | undefined } | PlacementProblem {
+  const placed = catalogRangesFor(ranges);
+  if (placed.ok === false) {
+    return placed;
+  }
+  const out: CatalogRange[] = [];
+  const placedIds: string[] = [];
+  for (const entry of placed.list) {
+    out.push(entry);
+    placedIds.push(entry.range_id);
+  }
+  if (existing !== undefined) {
+    for (const entry of existing) {
+      if (placedIds.indexOf(entry.range_id) < 0) {
+        out.push(entry);
+      }
+    }
+  }
+  return { ok: true, value: out.length > 0 ? out : undefined };
+}
 
 function rangeTable(project: Project): RangeSlot[] {
   const out: RangeSlot[] = [];
@@ -333,17 +456,22 @@ function rangeTable(project: Project): RangeSlot[] {
   return out;
 }
 
+function projectProfile(project: Project): LeafProfile {
+  return profileForAbi(project.file.abi) ?? LEAF_PROFILE;
+}
+
 function buildReceipt(project: Project, parent: string | null, publicResults: CaseResult[]): Receipt {
   const results: CaseResult[] = publicResults;
+  const profile = projectProfile(project);
   return {
     schema: RECEIPT_SCHEMA,
     app_digest: appDigest(project),
     intent_digest: intentDigest(project),
     tests_digest: testsDigest(project),
     parent_digest: parent,
-    verifier: { name: "zero", version: VERIFIER_VERSION, profile: LEAF_PROFILE.id },
+    verifier: { name: "zero", version: VERIFIER_VERSION, profile: profile.id },
     target: TARGET,
-    abi: LEAF_ABI,
+    abi: project.file.abi,
     envelope_digest: "none:unpinned",
     results: { public: results, hidden: [] },
     ranges: rangeRecords(project),
@@ -396,29 +524,140 @@ function slackRefusal(
   return null;
 }
 
-/** Verifies every range of an image as a leaf, and reports the first refusal. */
-function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[]): RangeRefusal | null {
+/** The outcome of range verification: the first refusal (if any) and every range checked. */
+export type RangeVerifyOutcome = {
+  refusal: RangeRefusal | null;
+  verifiedRanges: string[];
+};
+
+/**
+ * Decides whether an edit or write to `editedRange` can be verified incrementally over that
+ * range alone, returning `editedRange.range_id`, or `null` when every range must be
+ * re-verified.
+ *
+ * Incremental scoping is sound only when the base revision's receipt was produced by this
+ * same verifier version, profile, target, and ABI, and the edited range does not hold a
+ * catalog placement whose contract other ranges could depend on. The caller has already
+ * checked the base receipt, range table equality, and byte identity outside `editedRange`.
+ */
+export function incrementalScopeFor(receipt: Receipt, project: Project, editedRange: RangeSpec): string | null {
+  if (editedRange.catalog !== undefined) {
+    return null;
+  }
+  const profile = projectProfile(project);
+  if (
+    receipt.verifier.name !== "zero" ||
+    receipt.verifier.version !== VERIFIER_VERSION ||
+    receipt.verifier.profile !== profile.id ||
+    receipt.target !== TARGET ||
+    receipt.abi !== project.file.abi
+  ) {
+    return null;
+  }
+  return editedRange.range_id;
+}
+
+/**
+ * Verifies ranges of an image as leaves, and reports the first refusal alongside the list
+ * of range IDs verified.
+ *
+ * When `scopeRangeId` is non-null, only that range is checked for slack padding and leaf
+ * proof: every untouched range is already covered by the authenticated base revision's
+ * receipt, and `placementTargets` still checks every catalog placement pin so call sites
+ * inside the edited range resolve against verified contracts.
+ *
+ * A range that holds a catalog placement is not a leaf: its bytes are checked against the
+ * bundle the project pins, and a caller resolves `call rel32` against every placement, so an
+ * authored range may call a verified routine without the call site standing alone. That
+ * exemption holds only for a placement an accepted revision recorded: a project file names
+ * the bundle freely, and bytes that match the catalog are not a proof that anything enters
+ * the routine the way its contract requires.
+ */
+export function verifyRangesScoped(
+  app: readonly number[],
+  ranges: readonly RangeSpec[],
+  placementsTrusted: boolean,
+  scopeRangeId: string | null = null,
+  profile: LeafProfile = LEAF_PROFILE,
+): RangeVerifyOutcome {
+  const verifiedRanges: string[] = [];
+  if (placementsTrusted === false) {
+    for (const range of ranges) {
+      if (range.catalog !== undefined) {
+        return {
+          refusal: {
+            code: "placement-untrusted",
+            message:
+              "range " + range.range_id + " places " + range.catalog.id + "@" + range.catalog.version +
+              "; a placement is accepted only from a revision this evaluator published",
+            offset: null,
+            bytesHex: null,
+            violatedInvariant: "catalog placement",
+          },
+          verifiedRanges,
+        };
+      }
+    }
+  }
+  const placed = placementTargets(app, ranges);
+  if (placed.ok === false) {
+    return {
+      refusal: {
+        code: placed.code,
+        message: placed.message,
+        offset: null,
+        bytesHex: null,
+        violatedInvariant: "catalog placement",
+      },
+      verifiedRanges,
+    };
+  }
   for (const range of ranges) {
+    if (scopeRangeId !== null && range.range_id !== scopeRangeId) {
+      continue;
+    }
     const slack = slackRefusal(app, range.range_id, range.file_offset, range.used_length, range.capacity);
     if (slack !== null) {
-      return slack;
+      return { refusal: slack, verifiedRanges };
     }
+    if (range.catalog !== undefined) {
+      // The bundle's bytes were checked against its pin above, and re-verifying them as a
+      // standalone leaf would judge them against the wrong ABI.
+      continue;
+    }
+    verifiedRanges.push(range.range_id);
     if (range.used_length === 0) {
       continue;
     }
     const used = usedBytes(app, range);
-    const result = verifyLeaf(used);
+    const result = verifyLeaf(used, profile, {
+      callerRangeId: range.range_id,
+      callerVa: range.file_offset,
+      targets: placed.targets,
+    });
     if (result.ok === false) {
       return {
-        code: result.code,
-        message: result.message,
-        offset: result.offset,
-        bytesHex: result.bytesHex,
-        violatedInvariant: result.violatedInvariant,
+        refusal: {
+          code: result.code,
+          message: result.message,
+          offset: result.offset,
+          bytesHex: result.bytesHex,
+          violatedInvariant: result.violatedInvariant,
+        },
+        verifiedRanges,
       };
     }
   }
-  return null;
+  return { refusal: null, verifiedRanges };
+}
+
+function verifyRanges(
+  app: readonly number[],
+  ranges: readonly RangeSpec[],
+  placementsTrusted: boolean,
+  profile: LeafProfile = LEAF_PROFILE,
+): RangeRefusal | null {
+  return verifyRangesScoped(app, ranges, placementsTrusted, null, profile).refusal;
 }
 
 /**
@@ -584,23 +823,33 @@ type CreateStart = {
 
 function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | { ok: false; status: number } {
   const templateName = flagValue(args, "template");
+  const abiFlag = flagValue(args, "abi");
   if (templateName === null) {
+    const abi = abiFlag ?? LEAF_ABI;
+    if (profileForAbi(abi) === null) {
+      usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1");
+      return { ok: false, status: EXIT_USAGE };
+    }
     if (rangeTexts.length === 0) {
       usageError("create needs at least one --range id:offset:capacity, or a --template <name>");
       return { ok: false, status: EXIT_USAGE };
     }
-    const parsed = parseRanges(rangeTexts, LEAF_ABI);
+    const parsed = parseRanges(rangeTexts, abi);
     if (Array.isArray(parsed) === false) {
       const problem = parsed as { code: string; message: string };
       refuse(problem.code, problem.message);
       return { ok: false, status: EXIT_REJECTED };
     }
-    return { ok: true, ranges: parsed as RangeSpec[], header: [], leaf: null, intent: INTENT_TEMPLATE, tests: TESTS_TEMPLATE, abi: LEAF_ABI };
+    return { ok: true, ranges: parsed as RangeSpec[], header: [], leaf: null, intent: INTENT_TEMPLATE, tests: TESTS_TEMPLATE, abi };
   }
 
   const template: Template | null = findTemplate(templateName);
   if (template === null) {
     usageError("no template named " + templateName + "; this build has elf64-pie");
+    return { ok: false, status: EXIT_USAGE };
+  }
+  if (abiFlag !== null) {
+    usageError("--template " + template.name + " fixes its own ABI; do not pass --abi with it");
     return { ok: false, status: EXIT_USAGE };
   }
   if (rangeTexts.length > 0) {
@@ -646,11 +895,17 @@ function createCommand(args: Args): number {
 
   const leafHex = flagValue(args, "leaf");
   let leaf = shaped.leaf;
+  /* The leaf's own hex source, when it is written as instruction-framed lines: an
+   * annotation on a branch or call is checked against the bytes, so `create` passes the
+   * lines it was given rather than only the bytes it decoded. */
+  let leafSource: readonly HexLine[] | null = null;
   if (leafHex !== null) {
-    leaf = hexBytes(leafHex);
-    if (leaf === null) {
+    const parsedLeaf = parseHexInput(leafHex);
+    if (parsedLeaf.ok === false) {
       return refuse("bad-hex", "the --leaf value is not hex bytes");
     }
+    leaf = parsedLeaf.bytes;
+    leafSource = parsedLeaf.lines;
   } else if (leaf === null) {
     return usageError("create needs --leaf \"<hex>\" for the first range");
   }
@@ -658,7 +913,8 @@ function createCommand(args: Args): number {
   if (leaf.length > first.capacity) {
     return refuse("capacity-overflow", "the leaf is larger than the first range's capacity");
   }
-  const verified = verifyLeaf(leaf);
+  const profile = profileForAbi(shaped.abi) ?? LEAF_PROFILE;
+  const verified = verifyLeaf(leaf, profile, null, null, leafSource);
   if (verified.ok === false) {
     emit(JSON.stringify({ ok: false, code: verified.code, message: verified.message, verifier: verified }, null, 2));
     return EXIT_REJECTED;
@@ -975,14 +1231,15 @@ function editCommand(args: Args): number {
     return refuse("outside-span-changed", "the edit changed bytes outside the declared span");
   }
 
-  const refusal = verifyRanges(nextApp, project.file.ranges);
-  if (refusal !== null) {
+  const scope = incrementalScopeFor(accepted.sealed.receipt, project, range);
+  const verified = verifyRangesScoped(nextApp, project.file.ranges, true, scope, projectProfile(project));
+  if (verified.refusal !== null) {
     emit(JSON.stringify({
       ok: false,
-      code: refusal.code,
-      message: refusal.message,
-      offset: refusal.offset,
-      violatedInvariant: refusal.violatedInvariant,
+      code: verified.refusal.code,
+      message: verified.refusal.message,
+      offset: verified.refusal.offset,
+      violatedInvariant: verified.refusal.violatedInvariant,
     }, null, 2));
     return EXIT_REJECTED;
   }
@@ -991,7 +1248,14 @@ function editCommand(args: Args): number {
   if (published.ok === false) {
     return refuse(published.code, published.message);
   }
-  emit(JSON.stringify({ ok: true, revision: published.digest, range: range.range_id, offset, length: replacement.length }, null, 2));
+  emit(JSON.stringify({
+    ok: true,
+    revision: published.digest,
+    range: range.range_id,
+    offset,
+    length: replacement.length,
+    verified_ranges: verified.verifiedRanges,
+  }, null, 2));
   return EXIT_OK;
 }
 
@@ -1035,10 +1299,13 @@ function writeCommand(args: Args): number {
   }
   let text: string | null = leafHex;
   if (leafFile !== null) {
-    const read = readLeafFile(leafFile);
+    const read = readLeafFile(leafFile, range.capacity);
     if (read.ok === false) {
       if (read.status === "unreadable") {
         return usageError(read.message);
+      }
+      if (read.status === "capacity") {
+        return refuse("capacity-overflow", read.message);
       }
       return refuse("leaf-file-too-large", read.message);
     }
@@ -1112,36 +1379,45 @@ function writeCommand(args: Args): number {
   const nextRanges: RangeSpec[] = [];
   for (const entry of project.file.ranges) {
     if (entry.range_id === range.range_id) {
-      nextRanges.push({
+      const moved: RangeSpec = {
         range_id: entry.range_id,
         file_offset: entry.file_offset,
         capacity: entry.capacity,
         used_length: leaf.length,
         allowed_edges: entry.allowed_edges,
-      });
+      };
+      if (entry.catalog !== undefined) {
+        moved.catalog = entry.catalog;
+      }
+      nextRanges.push(moved);
     } else {
       nextRanges.push(entry);
     }
   }
 
-  const refusal = verifyRanges(nextApp, nextRanges);
-  if (refusal !== null) {
+  const scope = incrementalScopeFor(accepted.sealed.receipt, project, range);
+  const verified = verifyRangesScoped(nextApp, nextRanges, true, scope, projectProfile(project));
+  if (verified.refusal !== null) {
     emit(JSON.stringify({
       ok: false,
-      code: refusal.code,
-      message: refusal.message,
-      offset: refusal.offset,
-      violatedInvariant: refusal.violatedInvariant,
+      code: verified.refusal.code,
+      message: verified.refusal.message,
+      offset: verified.refusal.offset,
+      violatedInvariant: verified.refusal.violatedInvariant,
     }, null, 2));
     return EXIT_REJECTED;
   }
 
+  const catalogField = catalogRangesField(project.file.catalog_ranges, nextRanges);
+  if (catalogField.ok === false) {
+    return refuse(catalogField.code, catalogField.message);
+  }
   const nextFile: ProjectFile = {
     schema: project.file.schema,
     target: project.file.target,
     abi: project.file.abi,
     ranges: nextRanges,
-    catalog_ranges: project.file.catalog_ranges,
+    catalog_ranges: catalogField.value,
   };
   const nextProject: Project = {
     dir: project.dir,
@@ -1169,32 +1445,93 @@ function writeCommand(args: Args): number {
     range: range.range_id,
     used_length: leaf.length,
     capacity: range.capacity,
+    verified_ranges: verified.verifiedRanges,
   }, null, 2));
   return EXIT_OK;
 }
 
-/** The project file's text, or null when it cannot be read. */
-function readProjectText(dir: string): string | null {
+/**
+ * The flags a backup read uses: read only, and never follow a link at the name. A project
+ * is untrusted input, so the entry the text is read from has to be the file itself.
+ */
+const NO_FOLLOW_READ: number = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+
+/** Whether `path`, resolved, is an entry inside the directory `dir`, resolved. */
+function insideDirectory(path: string, dir: string): boolean {
+  let root = "";
   try {
-    return readFileSync(projectPath(dir), "utf8");
+    root = realpathSync(dir);
+  } catch {
+    return false;
+  }
+  let real = "";
+  try {
+    real = realpathSync(path);
+  } catch {
+    return false;
+  }
+  const prefix = root.endsWith("/") ? root : root + "/";
+  return real === root || real.startsWith(prefix);
+}
+
+/**
+ * The project file's text, as the backup a refused publication puts back, or null when it
+ * cannot be read from a plain file inside the project.
+ *
+ * The read follows no link and has to land on a regular file whose resolved path stays
+ * under the project directory. A link planted at `project.json` between the load and this
+ * read would otherwise hand back a host file, and the restore after a refused publication
+ * would copy that text into the project. When the entry cannot be read on those terms the
+ * backup is null, so a refusal leaves the table where it is instead of copying anything.
+ */
+function readProjectText(dir: string): string | null {
+  const path = projectPath(dir);
+  let fd = -1;
+  try {
+    fd = openSync(path, NO_FOLLOW_READ);
   } catch {
     return null;
+  }
+  try {
+    if (fstatSync(fd).isFile() === false) {
+      return null;
+    }
+    if (insideDirectory(path, dir) === false) {
+      return null;
+    }
+    return readFileSync(fd, "utf8");
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
   }
 }
 
 /**
- * Puts the project file back after a refused publication. A restore that fails leaves the
- * table ahead of the store, and the next `test` or `receipt` refuses rather than accepting
- * a range the authenticated revision never recorded.
+ * Puts the project file back after a refused publication. The text goes to a fresh file
+ * that a rename swaps in, so a link planted at `project.json` is replaced rather than
+ * written through, and a restore never reaches a file outside the project. A restore that
+ * fails leaves the table ahead of the store, and the next `test` or `receipt` refuses
+ * rather than accepting a range the authenticated revision never recorded.
  */
 function restoreProjectText(dir: string, text: string | null): void {
   if (text === null) {
     return;
   }
+  const temporary = join(dir, ".project-restore-" + randomBytes(8).toString("hex") + ".tmp");
   try {
-    writeFileSync(projectPath(dir), text);
+    writeFileSync(temporary, text, { flag: "wx" });
   } catch {
-    // The store still decides what was verified.
+    return;
+  }
+  try {
+    renameSync(temporary, projectPath(dir));
+  } catch {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Nothing was renamed, so the table in place is the one the publication refused.
+    }
   }
 }
 
@@ -1207,6 +1544,24 @@ function restoreProjectText(dir: string, text: string | null): void {
 function edgeListRefusal(name: string, edges: readonly number[], capacity: number): string | null {
   const problem = edgesProblem(edges, capacity);
   return problem === null ? null : name + ": " + problem;
+}
+
+/**
+ * A refusal when the working image is not the image the revision's receipt describes. The
+ * receipt authenticates the snapshot in the store, so a working `app` the project changed
+ * after publication would otherwise be verified, and run, under a receipt that never
+ * covered it. `edit` and `write` already require the two to match; `test` and `receipt`
+ * read the receipt on its own and check the working image here.
+ */
+function workingImageDrift(app: readonly number[], receipt: Receipt): { code: string; message: string } | null {
+  const actual = digestBytes(app);
+  if (actual === receipt.app_digest) {
+    return null;
+  }
+  return {
+    code: "stale-base",
+    message: "the working image hashes to " + actual + ", the authenticated revision is " + receipt.app_digest,
+  };
 }
 
 /** The first difference between the project's ranges and the ones the receipt recorded. */
@@ -1247,6 +1602,22 @@ function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRe
           ", the authenticated revision has " + String(right.allowed_edges[e] as number);
       }
     }
+    /* A placement is part of what the receipt recorded: a project file that adds, drops, or
+     * renames one is describing an image the evaluator never verified. */
+    if ((left.catalog === undefined) !== (right.bundle === undefined)) {
+      return name + (left.catalog === undefined ? " has no catalog placement" : " names a catalog placement") +
+        ", the authenticated revision " + (right.bundle === undefined ? "has none" : "has one");
+    }
+    if (left.catalog !== undefined && right.bundle !== undefined) {
+      if (left.catalog.id !== right.bundle.id || left.catalog.version !== right.bundle.version) {
+        return name + " places " + left.catalog.id + "@" + left.catalog.version +
+          ", the authenticated revision places " + right.bundle.id + "@" + right.bundle.version;
+      }
+      if (left.catalog.bundle_digest !== right.bundle.digest) {
+        return name + " pins bundle " + left.catalog.bundle_digest +
+          ", the authenticated revision pins " + right.bundle.digest;
+      }
+    }
   }
   return null;
 }
@@ -1264,39 +1635,45 @@ function testCommand(args: Args): number {
   // `test` reports what the working image was verified to be against the current revision,
   // so a project with no published revision has nothing to authenticate it against.
   const current = currentDigest(project.dir);
-  if (current === null) {
-    return refuse("range-unknown", "this project has no published revision");
+  let recorded = 0;
+  let recordedReceipt: Receipt | null = null;
+  if (current !== null) {
+    // The verifier reads the project's ranges, so they have to be the ranges the
+    // authenticated receipt recorded. A project.json edited by hand could otherwise give
+    // an unused range a used length and pass bytes the evaluator never verified.
+    const key = readEvaluatorKey();
+    if (key === null) {
+      return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
+    }
+    const revision = loadRevision(project.dir, current);
+    if (revision.ok === false) {
+      return refuse(revision.code, revision.message);
+    }
+    const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, key);
+    if (checked.ok === false) {
+      return refuse("receipt-untrusted", checked.message);
+    }
+    const mismatch = rangesMismatch(project.file.ranges, revision.sealed.receipt.ranges);
+    if (mismatch !== null) {
+      return refuse("receipt-untrusted", mismatch);
+    }
+    recordedReceipt = revision.sealed.receipt;
+    recorded = revision.sealed.receipt.results.public.length;
   }
-  // The verifier reads the project's ranges, so they have to be the ranges the
-  // authenticated receipt recorded. A project.json edited by hand could otherwise give
-  // an unused range a used length and pass bytes the evaluator never verified.
-  const key = readEvaluatorKey();
-  if (key === null) {
-    return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
-  }
-  const revision = loadRevision(project.dir, current);
-  if (revision.ok === false) {
-    return refuse(revision.code, revision.message);
-  }
-  const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, key);
-  if (checked.ok === false) {
-    return refuse("receipt-untrusted", checked.message);
-  }
-  const mismatch = rangesMismatch(project.file.ranges, revision.sealed.receipt.ranges);
-  if (mismatch !== null) {
-    return refuse("receipt-untrusted", mismatch);
-  }
-  const recorded = revision.sealed.receipt.results.public.length;
-  const refusal = verifyRanges(project.app, project.file.ranges);
+  const profile = projectProfile(project);
+  const refusal = verifyRanges(project.app, project.file.ranges, current !== null, profile);
   if (refusal !== null) {
     emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
     return EXIT_REJECTED;
   }
-  // The bytes that just verified are the working image, so they have to be the bytes the
-  // current revision recorded. A working image that verifies on its own is still refused:
-  // the receipt covers the revision, not a different leaf that happens to pass.
-  if (sameBytes(project.app, revision.app) === false) {
-    return refuse("stale-base", "the working image is not revision " + current);
+  // The ranges the project lists verify, and they are the ranges the authenticated revision
+  // recorded. The image itself has to be the one that revision published too, or `test` would
+  // report bytes the receipt never covered as verified.
+  if (recordedReceipt !== null) {
+    const drift = workingImageDrift(project.app, recordedReceipt);
+    if (drift !== null) {
+      return refuse(drift.code, drift.message);
+    }
   }
   const wanted = flagValue(args, "range");
   let chosen: RangeSpec | null = null;
@@ -1312,6 +1689,22 @@ function testCommand(args: Args): number {
     return refuse("range-unknown", "this project has no ranges");
   }
   const range = chosen;
+  /* The chosen range is where the public cases enter, so a placement standing there has to
+   * ask for exactly what the leaf ABI hands it. Matching bundle bytes show the routine is the
+   * one the catalog verified, not that this entry establishes its preconditions. */
+  if (range.catalog !== undefined) {
+    const bundle = resolveBundle(range.catalog);
+    if (bundle.ok === false) {
+      return refuse(bundle.code, bundle.message);
+    }
+    const unfit = leafAbiProblem(bundle.contract, profile);
+    if (unfit !== null) {
+      return refuse(
+        "contract-precondition-failed",
+        "range " + range.range_id + " places " + bundle.id + "@" + bundle.version + ", and " + unfit,
+      );
+    }
+  }
   if (suite.kind === "empty") {
     emit(JSON.stringify({
       ok: true,
@@ -1405,6 +1798,12 @@ function receiptCommand(args: Args): number {
   if (rangeDrift !== null) {
     return refuse("receipt-untrusted", rangeDrift);
   }
+  // The receipt describes the stored image, and the project's working image has to be that
+  // image: a receipt reported for a different `app` would certify bytes nobody published.
+  const drift = workingImageDrift(project.app, revision.sealed.receipt);
+  if (drift !== null) {
+    return refuse(drift.code, drift.message);
+  }
   emit(JSON.stringify({
     ok: true,
     code: "verified",
@@ -1420,13 +1819,21 @@ function receiptCommand(args: Args): number {
 function rangesFromRecords(records: readonly RangeRecord[]): RangeSpec[] {
   const out: RangeSpec[] = [];
   for (const record of records) {
-    out.push({
+    const range: RangeSpec = {
       range_id: record.range_id,
       file_offset: record.file_offset,
       capacity: record.capacity,
       used_length: record.used_length,
       allowed_edges: record.allowed_edges,
-    });
+    };
+    if (record.bundle !== undefined) {
+      range.catalog = {
+        id: record.bundle.id,
+        version: record.bundle.version,
+        bundle_digest: record.bundle.digest,
+      };
+    }
+    out.push(range);
   }
   return out;
 }
@@ -1459,14 +1866,20 @@ function rollbackCommand(args: Args): number {
   // back with it. A write moves a range's used length, and a table left at the newer length
   // makes `test`, `edit`, and `write` refuse the restored revision as receipt-untrusted. The
   // table is taken from the receipt that was just authenticated, and put back when the
-  // pointer does not move. The catalog placements describe the image and are carried
-  // through: they are not part of the table a rollback restores.
+  // pointer does not move. `catalog_ranges` is rebuilt from that table alone: the restored
+  // ranges name the bundles they pin, and a record for a range the target revision does not
+  // place would declare catalog bytes the restored image does not contain.
+  const restoredRanges = rangesFromRecords(revision.sealed.receipt.ranges);
+  const restoredCatalog = catalogRangesFor(restoredRanges);
+  if (restoredCatalog.ok === false) {
+    return refuse(restoredCatalog.code, restoredCatalog.message);
+  }
   const restored: ProjectFile = {
     schema: project.file.schema,
     target: project.file.target,
     abi: project.file.abi,
-    ranges: rangesFromRecords(revision.sealed.receipt.ranges),
-    catalog_ranges: project.file.catalog_ranges,
+    ranges: restoredRanges,
+    catalog_ranges: restoredCatalog.list.length > 0 ? restoredCatalog.list : undefined,
   };
   const previousText = readProjectText(project.dir);
   const table = writeProjectFile(project.dir, restored);
@@ -1480,6 +1893,139 @@ function rollbackCommand(args: Args): number {
   }
   emit(JSON.stringify({ ok: true, revision: result.digest, replaced: result.replaced }, null, 2));
   return EXIT_OK;
+}
+
+/**
+ * `zero catalog place`: pins a catalog bundle into a project range.
+ *
+ * The bundle is validated and statically verified, its bytes are copied verbatim into the
+ * range and padded with `0xCC`, and the revision that publishes it records the bundle's id,
+ * version, and digest on the range. A refused placement puts the project file back.
+ */
+export function catalogPlaceCommand(args: readonly string[]): number {
+  const parsed = parseArgs(args);
+  const projectArg = flagValue(parsed, "project");
+  const bundleArg = flagValue(parsed, "bundle");
+  const rangeId = flagValue(parsed, "range");
+  if (projectArg === null || bundleArg === null || rangeId === null) {
+    return usageError("catalog place needs --project <dir> --bundle <dir> --range <id>");
+  }
+  const loaded = loadProject(projectArg);
+  if (loaded.ok === false) {
+    return refuse(loaded.code, loaded.message);
+  }
+  const project = loaded.project;
+  if (authorReceiptPresent(project.dir)) {
+    return refuse("receipt-untrusted", "a receipt.json written by an author is not accepted; remove it and place again");
+  }
+  const range = findRange(project, rangeId);
+  if (range === null) {
+    return refuse("range-unknown", "no range named " + rangeId);
+  }
+  const bundle = readBundle(bundleArg);
+  if (bundle.ok === false) {
+    return refuse(bundle.code, bundle.message);
+  }
+  const key = readEvaluatorKey();
+  if (key === null) {
+    return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
+  }
+  // A placement publishes a revision, so it stands on the accepted revision the way an edit
+  // does: the working image must be that revision and its receipt must authenticate.
+  const base = currentDigest(project.dir);
+  if (base === null) {
+    return refuse("range-unknown", "this project has no published revision");
+  }
+  const accepted = loadRevision(project.dir, base);
+  if (accepted.ok === false) {
+    return refuse(accepted.code, accepted.message);
+  }
+  if (sameBytes(project.app, accepted.app) === false) {
+    return refuse("stale-base", "the working image is not revision " + base);
+  }
+  const authenticated = checkReceipt(
+    accepted.sealed,
+    { app: accepted.app, intent: project.intent, tests: project.tests },
+    key,
+  );
+  if (authenticated.ok === false) {
+    return refuse("receipt-untrusted", authenticated.message);
+  }
+  const drift = rangesMismatch(project.file.ranges, accepted.sealed.receipt.ranges);
+  if (drift !== null) {
+    return refuse("receipt-untrusted", drift);
+  }
+
+  const placed = placeInto(project.app, range, bundle);
+  if (placed.ok === false) {
+    return refuse(placed.code, placed.message);
+  }
+  const nextRanges: RangeSpec[] = [];
+  for (const entry of project.file.ranges) {
+    nextRanges.push(entry.range_id === range.range_id ? placed.range : entry);
+  }
+  const catalogField = catalogRangesField(project.file.catalog_ranges, nextRanges);
+  if (catalogField.ok === false) {
+    return refuse(catalogField.code, catalogField.message);
+  }
+  const refusal = verifyRanges(placed.app, nextRanges, true, projectProfile(project));
+  if (refusal !== null) {
+    emit(JSON.stringify({
+      ok: false,
+      code: refusal.code,
+      message: refusal.message,
+      offset: refusal.offset,
+      violatedInvariant: refusal.violatedInvariant,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+
+  const nextFile: ProjectFile = {
+    schema: project.file.schema,
+    target: project.file.target,
+    abi: project.file.abi,
+    ranges: nextRanges,
+    catalog_ranges: catalogField.value,
+  };
+  const nextProject: Project = {
+    dir: project.dir,
+    file: nextFile,
+    intent: project.intent,
+    tests: project.tests,
+    app: placed.app,
+  };
+  const previousText = readProjectText(project.dir);
+  const written = writeProjectFile(project.dir, nextFile);
+  if (written !== null) {
+    return refuse(written.code, written.message);
+  }
+  const published = publish(nextProject, key, placed.app, caseRangeId(nextRanges), base);
+  if (published.ok === false) {
+    restoreProjectText(project.dir, previousText);
+    return refuse(published.code, published.message);
+  }
+  emit(JSON.stringify({
+    ok: true,
+    revision: published.digest,
+    range: range.range_id,
+    bundle: { id: bundle.id, version: bundle.version, digest: bundle.bundle_digest },
+    used_length: bundle.bytes.length,
+    capacity: range.capacity,
+  }, null, 2));
+  return EXIT_OK;
+}
+
+/**
+ * The range a project's public cases address: the first one the author wrote. A placed
+ * range runs the bundle's own ABI, so a leaf test case does not apply to it.
+ */
+function caseRangeId(ranges: readonly RangeSpec[]): string | null {
+  for (const range of ranges) {
+    if (range.catalog === undefined) {
+      return range.range_id;
+    }
+  }
+  return null;
 }
 
 /** Hex digits with an optional `0x`, as `--load-va` takes them. */

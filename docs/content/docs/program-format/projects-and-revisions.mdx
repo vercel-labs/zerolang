@@ -28,9 +28,10 @@ project/
 `project.json` declares schema `zerolang-project-v1`, and each `receipt.json` declares
 `zerolang-receipt-v1`. `project.json` records each fixed range (`range_id`, `file_offset`,
 `capacity`, `used_length`, `allowed_edges`). `zero edit`, `zero write`, `zero test`, and
-`zero receipt` compare `project.json`'s ranges against the active authenticated receipt's `ranges`
-array and fail with `receipt-untrusted` if `project.json` was edited by hand. `zero test` and
-`zero receipt` also fail with `stale-base` when the working image `app` is not the active revision.
+`zero receipt` compare `project.json`'s ranges against the active authenticated receipt's
+`ranges` array and fail with `receipt-untrusted` if `project.json` was edited by hand.
+`zero test` and `zero receipt` also require the working image `app` to hash to the receipt's
+`app_digest`, and fail with `stale-base` when `app` is not the image that revision published.
 
 ## `intent.md`
 

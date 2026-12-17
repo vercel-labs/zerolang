@@ -11,7 +11,14 @@ import { join } from "node:path";
 
 import { digestBytes, digestText } from "../receipt/receipt.ts";
 import type { CatalogRange } from "../verify/elf.ts";
-import { LEAF_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
+import { FUNC_V2_PROFILE, LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
+
+/** The catalog bundle a range holds: its name, its version, and the digest that pins it. */
+export type CatalogRecord = {
+  id: string;
+  version: string;
+  bundle_digest: string;
+};
 
 export type RangeSpec = {
   range_id: string;
@@ -24,6 +31,13 @@ export type RangeSpec = {
    */
   used_length: number;
   allowed_edges: number[];
+  /**
+   * The catalog bundle placed into this range, when the range holds one. The bytes are the
+   * bundle's and the record only names them: every command resolves the bundle from the
+   * catalog and checks the digest before it reads a contract, so a hand-edited record
+   * cannot loosen what a caller is held to.
+   */
+  catalog?: CatalogRecord;
 };
 
 export type ProjectFile = {
@@ -68,8 +82,14 @@ export function profileForAbi(abi: string): LeafProfile | null {
   if (abi === LEAF_PROFILE.abi) {
     return LEAF_PROFILE;
   }
+  if (abi === FUNC_V2_PROFILE.abi) {
+    return FUNC_V2_PROFILE;
+  }
   if (abi === SIMD_PROFILE.abi) {
     return SIMD_PROFILE;
+  }
+  if (abi === MODULE_PROFILE.abi) {
+    return MODULE_PROFILE;
   }
   return null;
 }
@@ -82,26 +102,39 @@ export function projectPath(dir: string): string {
  * The first pair of ranges that overlap, as a problem, or null. Ranges are disjoint slots
  * in one image: an overlap would let a write through one range change bytes the other
  * range's receipt covers, so `create` and `loadProject` both refuse it.
+ *
+ * The table is untrusted input and can hold as many entries as the image has bytes, so the
+ * check sorts by offset and sweeps once. A project file with a hundred thousand entries
+ * costs a sort and one pass, not every pair, before the receipt that describes it is
+ * authenticated.
  */
 function rangeOverlap(ranges: readonly RangeSpec[]): Problem | null {
-  for (let i = 0; i < ranges.length; i++) {
-    for (let j = i + 1; j < ranges.length; j++) {
-      const left = ranges[i] as RangeSpec;
-      const right = ranges[j] as RangeSpec;
-      if (left.range_id === right.range_id) {
-        return { ok: false, code: "usage", message: `two ranges are named ${left.range_id}` };
-      }
-      const leftEnd = left.file_offset + left.capacity;
-      const rightEnd = right.file_offset + right.capacity;
-      if (left.file_offset < rightEnd && right.file_offset < leftEnd) {
-        return {
-          ok: false,
-          code: "usage",
-          message:
-            `range ${left.range_id} at ${left.file_offset}..${leftEnd} overlaps range ` +
-            `${right.range_id} at ${right.file_offset}..${rightEnd}`,
-        };
-      }
+  const seen = new Set<string>();
+  for (const range of ranges) {
+    if (seen.has(range.range_id)) {
+      return { ok: false, code: "usage", message: `two ranges are named ${range.range_id}` };
+    }
+    seen.add(range.range_id);
+  }
+  if (ranges.length < 2) {
+    return null;
+  }
+  const ordered = ranges.slice().sort((left, right) => left.file_offset - right.file_offset);
+  let furthest = ordered[0] as RangeSpec;
+  for (let i = 1; i < ordered.length; i++) {
+    const next = ordered[i] as RangeSpec;
+    const furthestEnd = furthest.file_offset + furthest.capacity;
+    if (next.file_offset < furthestEnd) {
+      return {
+        ok: false,
+        code: "usage",
+        message:
+          `range ${furthest.range_id} at ${furthest.file_offset}..${furthestEnd} overlaps range ` +
+          `${next.range_id} at ${next.file_offset}..${next.file_offset + next.capacity}`,
+      };
+    }
+    if (next.file_offset + next.capacity > furthestEnd) {
+      furthest = next;
     }
   }
   return null;
@@ -226,6 +259,25 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     }
     if (Array.isArray(range.allowed_edges) === false) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no allowed edges list` };
+    }
+    if (range.catalog !== undefined) {
+      const record = range.catalog;
+      if (
+        record === null ||
+        typeof record !== "object" ||
+        typeof record.id !== "string" ||
+        record.id.length === 0 ||
+        typeof record.version !== "string" ||
+        record.version.length === 0 ||
+        typeof record.bundle_digest !== "string" ||
+        /^sha256:[0-9a-f]{64}$/.test(record.bundle_digest) === false
+      ) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `range ${range.range_id} has no usable catalog record`,
+        };
+      }
     }
     const edges = edgesProblem(range.allowed_edges, range.capacity);
     if (edges !== null) {

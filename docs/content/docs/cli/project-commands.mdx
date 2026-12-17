@@ -188,7 +188,7 @@ stays inside the length a range already declares; a write is the command that de
 | --- | --- | --- |
 | `--project <dir>` | yes | The project directory |
 | `--range <id>` | yes | The range to replace |
-| `--leaf-file <path>` | one of the two | A file of hex bytes, in the framed or unframed view `parseHexInput` accepts. A file larger than 1048576 bytes is refused as `leaf-file-too-large`, and a file the range cannot hold is refused as `capacity-overflow` |
+| `--leaf-file <path>` | one of the two | A file of hex bytes, in the framed or unframed view `parseHexInput` accepts. The path must be a regular file, or the command exits 2 without reading it. A file larger than 1048576 bytes is refused as `leaf-file-too-large`, and one that holds more bytes than the range's capacity is refused as `capacity-overflow` once the read passes that capacity |
 | `--leaf-hex "<hex>"` | one of the two | The bytes on the command line. `--leaf` is accepted as another name for these bytes |
 
 ```sh
@@ -223,8 +223,9 @@ Before it writes, a write checks, in this order:
 
 - no `receipt.json` in the project root, which would be a receipt the author wrote
 - the evaluator's key exists, and the project and the range exist
-- a `--leaf-file` is no larger than <Num>1048576</Num> bytes, otherwise `leaf-file-too-large`,
-  which its size alone decides
+- a `--leaf-file` names a regular file, read non-blocking, no larger than <Num>1048576</Num>
+  bytes, otherwise `leaf-file-too-large`, which its size alone decides; the read stops once the
+  file holds more bytes than the range's capacity, which is `capacity-overflow`
 - the leaf is no larger than the range's capacity, and the image reaches the range's end
 - `app` still equals the current revision, otherwise `stale-base`
 - the current receipt authenticates, and the project's ranges match it, otherwise `receipt-untrusted`
@@ -266,9 +267,16 @@ length it uses after the last accepted revision. `recorded_cases` is the number 
 recorded. `executed` says whether cases ran in this call. Each entry in `cases` is
 `{ name, ok, detail }`. A project file edited by hand to list different ranges than the receipt is
 refused as `receipt-untrusted`, and a working image that is not the current revision is refused as
-`stale-base`. A project with no published revision is refused as `range-unknown`. A failing case
-exits 1 with `code` `case-failed`, a case the host could not run exits 1 with `host-unavailable`,
-and a case that breaks the case schema exits 1 with `case-invalid`.
+`stale-base`. A project with no published revision that names a catalog placement is refused as
+`placement-untrusted`. A failing case exits 1 with `code` `case-failed`, a case the host could not
+run exits 1 with `host-unavailable`, and a case that breaks the case schema exits 1 with
+`case-invalid`.
+
+The range whose leaf runs against the cases is the range the leaf ABI enters. When that range holds
+a catalog placement, the bundle's contract has to ask for exactly what the leaf ABI hands it: one
+read-only input buffer in `rdi` measured by `rsi`, and a length within the input cap. A placement
+that asks for more, such as `core/memcpy`, which writes through `rdi`, is refused as
+`contract-precondition-failed`.
 
 ## `zero revisions`, `zero receipt`, and `zero rollback`
 

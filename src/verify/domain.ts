@@ -6,7 +6,7 @@
  * which stays far below 2^53, so Node and the scriptc-compiled binary compute the same
  * answers with no precision loss and no BigInt.
  */
-import { REG64 } from "./isa-profile.ts";
+import { gprIndex } from "./isa-profile.ts";
 
 export const MAX_TRACKED = 0xffffffff;
 export const MAX_STACK_SLOTS = 6;
@@ -21,7 +21,7 @@ export const WALK_CAP = 4096;
  * interval: it is kept only while both sides can be tracked exactly, and dropped the
  * moment a step cannot be accounted for.
  */
-export type Walk = { reg: string; sum: number };
+export type Walk = { reg: number; sum: number };
 
 /**
  * The regions a routine may only read: the immutable input the leaf ABI hands it, and the
@@ -62,10 +62,34 @@ export type IntVal = {
 export type RegVal =
   | PtrVal
   | IntVal
-  | { tag: "saved"; origReg: string }
+  | { tag: "saved"; origReg: number }
   | { tag: "top" };
 
-export type StackSlot = { kind: "savedReg"; origReg: string } | { kind: "other" };
+/**
+ * What an eight-byte stack slot holds. A slot that saved a callee-saved register keeps
+ * the register it belongs to, so a `pop` restores that register's entry value. A slot a
+ * store wrote holds the value that was stored, which keeps the bounds of a pointer or a
+ * counter across a spill and reload. `local` is scratch: allocated, with contents no
+ * proof survives.
+ */
+export type FrameSlot =
+  | { kind: "savedReg"; origReg: number }
+  | { kind: "spill"; value: RegVal }
+  | { kind: "local" };
+
+/**
+ * The frame below the entry `rsp`, addressed by depth: depth 0 is the return address
+ * at the entry `rsp`, and a larger depth is further down the stack. `rspOffset` is how
+ * far the current `rsp` sits below the entry `rsp`, and `frameAlloc` is the deepest
+ * `rspOffset` any path to this state reached, which is the extent of the frame the
+ * routine allocated. `pushes` counts the registers pushed and not yet popped.
+ */
+export type FrameState = {
+  rspOffset: number;
+  frameAlloc: number;
+  pushes: number;
+  slots: Map<number, FrameSlot>;
+};
 
 /**
  * A memory region a pointer may point into, with the length bounds a contract declared
@@ -89,15 +113,15 @@ export type RegionState = {
 };
 
 export type CmpOperand =
-  | { kind: "reg"; reg: string; sub: string }
+  | { kind: "reg"; reg: number; sub: string }
   | { kind: "imm"; val: number; signedVal: number };
 
 export type FlagWidth = 8 | 16 | 32 | 64;
 
 export type FlagFact =
   | { kind: "cmp"; width: FlagWidth; lhs: CmpOperand; rhs: CmpOperand }
-  | { kind: "testSelf"; width: FlagWidth; sub: string; reg: string }
-  | { kind: "zeroFlag"; width: FlagWidth; sub: string; reg: string };
+  | { kind: "testSelf"; width: FlagWidth; sub: string; reg: number }
+  | { kind: "zeroFlag"; width: FlagWidth; sub: string; reg: number };
 
 export type FlowState = {
   regs: RegVal[];
@@ -107,9 +131,81 @@ export type FlowState = {
   lengthRegion: string;
   /** Every other region a pointer may name, with its static length bounds. */
   regions: RegionState[];
-  stack: StackSlot[];
+  frame: FrameState;
   flags: FlagFact | null;
 };
+
+/** A frame with nothing allocated and nothing on it: the state at a routine's entry. */
+export function emptyFrame(): FrameState {
+  return { rspOffset: 0, frameAlloc: 0, pushes: 0, slots: new Map<number, FrameSlot>() };
+}
+
+export function copyFrame(frame: FrameState): FrameState {
+  const slots = new Map<number, FrameSlot>();
+  if (frame.slots.size > 0) {
+    for (let depth = 8; depth <= frame.frameAlloc; depth += 8) {
+      const slot = frame.slots.get(depth);
+      if (slot !== undefined) {
+        slots.set(depth, slot);
+      }
+    }
+  }
+  return { rspOffset: frame.rspOffset, frameAlloc: frame.frameAlloc, pushes: frame.pushes, slots: slots };
+}
+
+/**
+ * The depths an access covers, counting from the entry `rsp` down. The access at
+ * `[rsp + disp]` starts `disp` bytes above the current `rsp`, so it covers depths
+ * `rspOffset - disp` down to `rspOffset - disp - width + 1`. A depth of zero or less is
+ * the return address or the caller's frame, which the routine does not own.
+ */
+export function frameAccessRange(
+  frame: FrameState,
+  disp: number,
+  width: number,
+): { lo: number; hi: number } {
+  const hi = frame.rspOffset - disp;
+  return { lo: hi - width + 1, hi: hi };
+}
+
+/** The slot a depth falls in: the shallowest eight-byte slot covering it. */
+export function frameSlotDepth(depth: number): number {
+  return Math.ceil(depth / 8) * 8;
+}
+
+/**
+ * Drops every slot deeper than the current `rsp`. A `call` writes the return address at
+ * `[rsp-8]` and hands the callee the red zone below it, so nothing a store left below
+ * the stack pointer the call was made at survives the call. A slot keyed at `depth`
+ * covers the bytes from `depth - 7` to `depth`, so every key above `rspOffset` is below
+ * the live frame.
+ */
+export function clobberBelowRsp(frame: FrameState): void {
+  for (let depth = frame.rspOffset + 8; depth <= frame.frameAlloc; depth += 8) {
+    frame.slots.delete(depth);
+  }
+}
+
+/** Two frames agree when every slot holds the same thing at the same depth. */
+export function equalFrame(a: FrameState, b: FrameState): boolean {
+  if (a.rspOffset !== b.rspOffset || a.frameAlloc !== b.frameAlloc || a.pushes !== b.pushes) {
+    return false;
+  }
+  for (let depth = 8; depth <= a.frameAlloc; depth += 8) {
+    const x = a.slots.get(depth);
+    const y = b.slots.get(depth);
+    if (x === undefined || y === undefined) {
+      if (x === undefined && y === undefined) {
+        continue;
+      }
+      return false;
+    }
+    if (x.kind !== y.kind) return false;
+    if (x.kind === "savedReg" && y.kind === "savedReg" && x.origReg !== y.origReg) return false;
+    if (x.kind === "spill" && y.kind === "spill" && !equalVal(x.value, y.value)) return false;
+  }
+  return true;
+}
 
 /**
  * The length bounds of the region `id`. The region the length variable counts is the one
@@ -189,6 +285,16 @@ export function copyRegions(regions: readonly RegionState[]): RegionState[] {
 export function joinRegions(a: readonly RegionState[], b: readonly RegionState[]): RegionState[] {
   const out: RegionState[] = [];
   for (const left of a) {
+    let seen = false;
+    for (const existing of out) {
+      if (existing.id === left.id) {
+        seen = true;
+        break;
+      }
+    }
+    if (seen) {
+      continue;
+    }
     for (const right of b) {
       if (left.id !== right.id) {
         continue;
@@ -201,6 +307,7 @@ export function joinRegions(a: readonly RegionState[], b: readonly RegionState[]
         related: left.related && right.related,
         drivers: left.drivers.slice(),
       });
+      break;
     }
   }
   return out;
@@ -228,7 +335,7 @@ export function equalRegions(a: readonly RegionState[], b: readonly RegionState[
 }
 
 export function regIndex(name: string): number {
-  return REG64.indexOf(name);
+  return gprIndex(name);
 }
 
 export function minNull(a: number | null, b: number | null): number | null {
@@ -328,7 +435,7 @@ export function shiftWalks(walks: readonly Walk[], delta: number): Walk[] {
 }
 
 /** Adds a relation the state proves now, unless that counter is already related. */
-export function addWalk(walks: readonly Walk[], reg: string, sum: number): Walk[] {
+export function addWalk(walks: readonly Walk[], reg: number, sum: number): Walk[] {
   for (const walk of walks) {
     if (walk.reg === reg) {
       return copyWalks(walks);
@@ -406,9 +513,9 @@ export function equalFlags(a: FlagFact | null, b: FlagFact | null): boolean {
   return false;
 }
 
-/** True when a flag fact names `reg` as one of its operands. */
-export function flagsMention(flags: FlagFact | null, reg: string): boolean {
-  if (flags === null) return false;
+/** True when a flag fact names `reg` (an integer GPR index 0..15) as one of its operands. */
+export function flagsMention(flags: FlagFact | null, reg: number): boolean {
+  if (flags === null || reg < 0) return false;
   if (flags.kind === "cmp") {
     return (flags.lhs.kind === "reg" && flags.lhs.reg === reg) || (flags.rhs.kind === "reg" && flags.rhs.reg === reg);
   }
@@ -498,36 +605,96 @@ export function normalizeState(state: FlowState): FlowState {
 }
 
 export function copyState(state: FlowState): FlowState {
-  const regs: RegVal[] = [];
-  for (const value of state.regs) {
-    regs.push(value);
+  const regs: RegVal[] = new Array<RegVal>(16);
+  for (let i = 0; i < 16; i++) {
+    regs[i] = state.regs[i] as RegVal;
   }
-  const stack: StackSlot[] = [];
-  for (const slot of state.stack) {
-    stack.push(slot);
-  }
+  const frame = copyFrame(state.frame);
   return {
     regs,
     lenLo: state.lenLo,
     lenHi: state.lenHi,
     lengthRegion: state.lengthRegion,
-    regions: copyRegions(state.regions),
-    stack,
+    regions: state.regions.length === 0 ? [] : copyRegions(state.regions),
+    frame,
     flags: state.flags,
   };
 }
 
-export function equalStack(a: readonly StackSlot[], b: readonly StackSlot[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i] as StackSlot;
-    const y = b[i] as StackSlot;
-    if (x.kind !== y.kind) return false;
-    if (x.kind === "savedReg" && y.kind === "savedReg" && x.origReg !== y.origReg) return false;
+/**
+ * Joins the frames two paths deliver. A path's frame disagrees with the other's when
+ * the two sit at a different depth, allocated a different extent, pushed a different
+ * number of registers, or hold different things in one slot; a spill slot keeps the
+ * join of the two stored values.
+ */
+export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
+  if (a.rspOffset !== b.rspOffset || a.frameAlloc !== b.frameAlloc || a.pushes !== b.pushes) {
+    return null;
+  }
+  const slots = new Map<number, FrameSlot>();
+  for (let depth = 8; depth <= a.frameAlloc; depth += 8) {
+    const x = a.slots.get(depth);
+    const y = b.slots.get(depth);
+    const joined = joinSlot(x === undefined ? null : x, y === undefined ? null : y);
+    if (joined === "mismatch") {
+      return null;
+    }
+    if (joined.kind !== "local") {
+      slots.set(depth, joined);
+    }
+  }
+  return { rspOffset: a.rspOffset, frameAlloc: a.frameAlloc, pushes: a.pushes, slots: slots };
+}
+
+/**
+ * What one slot holds on both paths: `local` when the two paths disagree about a value
+ * no proof reads, and `mismatch` when one path still holds a saved register there and
+ * the other has written over it.
+ */
+function joinSlot(a: FrameSlot | null, b: FrameSlot | null): FrameSlot | "mismatch" {
+  const left = a === null ? LOCAL_SLOT : a;
+  const right = b === null ? LOCAL_SLOT : b;
+  if (left.kind === "savedReg" || right.kind === "savedReg") {
+    if (left.kind === "savedReg" && right.kind === "savedReg" && left.origReg === right.origReg) {
+      return { kind: "savedReg", origReg: left.origReg };
+    }
+    return "mismatch";
+  }
+  if (left.kind === "spill" && right.kind === "spill") {
+    return { kind: "spill", value: joinVal(left.value, right.value) };
+  }
+  return LOCAL_SLOT;
+}
+
+const LOCAL_SLOT: FrameSlot = { kind: "local" };
+
+/** Two values carry the same facts when every tracked component agrees. */
+export function equalVal(x: RegVal, y: RegVal): boolean {
+  if (x.tag !== y.tag) return false;
+  if (x.tag === "int" && y.tag === "int") {
+    return (
+      x.lo === y.lo &&
+      x.hi === y.hi &&
+      x.minMinusLen === y.minMinusLen &&
+      x.maxMinusLen === y.maxMinusLen &&
+      x.align === y.align
+    );
+  }
+  if (x.tag === "ptr" && y.tag === "ptr") {
+    return (
+      x.base === y.base &&
+      x.nullable === y.nullable &&
+      x.offLo === y.offLo &&
+      x.offHi === y.offHi &&
+      x.maxOffMinusLen === y.maxOffMinusLen &&
+      equalWalks(x.walks, y.walks)
+    );
+  }
+  if (x.tag === "saved" && y.tag === "saved") {
+    return x.origReg === y.origReg;
   }
   return true;
 }
-
 export function joinVal(a: RegVal, b: RegVal): RegVal {
   // A path that ends with the null pointer and a path that ends with a proven pointer
   // join to a pointer that may be null: the offsets stay true of the non-null case.
@@ -571,7 +738,11 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
 
 /** Joins two paths. Null means the stacks disagree, which is a rejection. */
 export function joinState(a: FlowState, b: FlowState): FlowState | null {
-  if (!equalStack(a.stack, b.stack) || a.lengthRegion !== b.lengthRegion) {
+  if (a.lengthRegion !== b.lengthRegion) {
+    return null;
+  }
+  const frame = joinFrame(a.frame, b.frame);
+  if (frame === null) {
     return null;
   }
   const regs: RegVal[] = [];
@@ -584,7 +755,7 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
     lenHi: Math.max(a.lenHi, b.lenHi),
     lengthRegion: a.lengthRegion,
     regions: joinRegions(a.regions, b.regions),
-    stack: a.stack.slice(),
+    frame,
     flags: equalFlags(a.flags, b.flags) ? a.flags : null,
   });
 }
@@ -669,7 +840,7 @@ function widenInt(
  * Clamping a widened header state to it is what keeps a counter that is never compared
  * with a length from widening to the whole tracked range.
  */
-export type RegCap = { reg: string; lo: number; hi: number };
+export type RegCap = { reg: number; lo: number; hi: number };
 
 function clampReg(value: RegVal, cap: RegCap): RegVal | null {
   if (value.tag === "ptr") {
@@ -698,7 +869,7 @@ export function widenState(
   caps: readonly RegCap[] | null = null,
   limit: number = WIDEN_CAP,
 ): FlowState | null {
-  if (!equalStack(oldState.stack, incoming.stack) || oldState.lengthRegion !== incoming.lengthRegion) {
+  if (oldState.lengthRegion !== incoming.lengthRegion || !equalFrame(oldState.frame, incoming.frame)) {
     return null;
   }
   const regs: RegVal[] = [];
@@ -733,7 +904,7 @@ export function widenState(
   }
   if (caps !== null) {
     for (const cap of caps) {
-      const index = regIndex(cap.reg);
+      const index = cap.reg;
       if (index < 0) {
         continue;
       }
@@ -750,7 +921,7 @@ export function widenState(
     lenHi: incoming.lenHi > oldState.lenHi ? profileLengthCap() : oldState.lenHi,
     lengthRegion: oldState.lengthRegion,
     regions: joinRegions(oldState.regions, incoming.regions),
-    stack: oldState.stack.slice(),
+    frame: copyFrame(oldState.frame),
     flags: equalFlags(oldState.flags, incoming.flags) ? oldState.flags : null,
   });
 }
@@ -762,23 +933,9 @@ function profileLengthCap(): number {
 export function equalState(a: FlowState, b: FlowState): boolean {
   if (a.lenLo !== b.lenLo || a.lenHi !== b.lenHi) return false;
   if (a.lengthRegion !== b.lengthRegion || !equalRegions(a.regions, b.regions)) return false;
-  if (!equalFlags(a.flags, b.flags) || !equalStack(a.stack, b.stack)) return false;
+  if (!equalFlags(a.flags, b.flags) || !equalFrame(a.frame, b.frame)) return false;
   for (let i = 0; i < 16; i++) {
-    const x = a.regs[i] as RegVal;
-    const y = b.regs[i] as RegVal;
-    if (x.tag !== y.tag) return false;
-    if (x.tag === "int" && y.tag === "int") {
-      if (x.lo !== y.lo || x.hi !== y.hi || x.minMinusLen !== y.minMinusLen || x.maxMinusLen !== y.maxMinusLen) {
-        return false;
-      }
-      if (x.align !== y.align) return false;
-    } else if (x.tag === "ptr" && y.tag === "ptr") {
-      if (x.base !== y.base || x.nullable !== y.nullable) return false;
-      if (x.offLo !== y.offLo || x.offHi !== y.offHi || x.maxOffMinusLen !== y.maxOffMinusLen) return false;
-      if (!equalWalks(x.walks, y.walks)) return false;
-    } else if (x.tag === "saved" && y.tag === "saved") {
-      if (x.origReg !== y.origReg) return false;
-    }
+    if (!equalVal(a.regs[i] as RegVal, b.regs[i] as RegVal)) return false;
   }
   return true;
 }

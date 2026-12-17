@@ -1,9 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
+import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { buildCfg, dominates, dominators, type Cfg } from "../src/verify/cfg.ts";
-import { verifyLeaf } from "../src/verify/index.ts";
+import { FUNC_V2_PROFILE, LEAF_PROFILE, verifyLeaf } from "../src/verify/index.ts";
+import {
+  REG16,
+  REG32,
+  REG64,
+  REG8,
+  gprIndex,
+  normalizeReg,
+  regName64,
+} from "../src/verify/isa-profile.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
+import { ROOT, runCli } from "./harness.ts";
 
 /** The leaf programs these tests read their shapes from. */
 const PROGRAMS: { name: string; hex: string }[] = [
@@ -292,4 +305,182 @@ test("the dominant instruction set of an empty graph is empty", () => {
     assert.deepEqual(dominators(built.cfg, 0), []);
     assert.equal(dominates(built.cfg, 0, 0), false);
   }
+});
+
+/** A chain of 314 diamonds filling 4,096 bytes: tests RPO worklist convergence on acyclic joins. */
+function diamondChain(targetBytes: number): number[] {
+  // xor eax, eax ; xor ecx, ecx
+  const out: number[] = [0x31, 0xc0, 0x31, 0xc9];
+  // test rsi, rsi ; jz +5 ; inc rax ; jmp +3 ; inc rcx (13 bytes per diamond)
+  while (out.length + 13 <= targetBytes - 1) {
+    out.push(0x48, 0x85, 0xf6, 0x74, 0x05, 0x48, 0xff, 0xc0, 0xeb, 0x03, 0x48, 0xff, 0xc1);
+  }
+  while (out.length < targetBytes - 1) {
+    out.push(0x90);
+  }
+  out.push(0xc3);
+  return out;
+}
+
+test("zerolang-func-v2 verifies a 4,096-byte straight-line function without hitting the CFG cliff", () => {
+  const bytes = straightLine(4096);
+  assert.equal(bytes.length, 4096);
+
+  const times: number[] = [];
+  let last = verifyLeaf(bytes, FUNC_V2_PROFILE);
+  for (let rep = 0; rep < 5; rep += 1) {
+    const start = process.hrtime.bigint();
+    last = verifyLeaf(bytes, FUNC_V2_PROFILE);
+    const done = process.hrtime.bigint();
+    times.push(Number(done - start) / 1e6);
+  }
+  times.sort((a, b) => a - b);
+  const median = times[2] as number;
+
+  assert.equal(last.ok, true, last.message);
+  assert.equal(last.code, "verified");
+  assert.equal(last.leaf.profile, "zerolang-func-v2");
+  assert.equal(last.leaf.bytes, 4096);
+  assert.ok(median < 250, "4,096 B straight-line verifyLeaf took " + median.toFixed(1) + " ms, budget is 250 ms");
+});
+
+test("RPO worklist verifies a 4,096-byte chain of 314 diamonds in linear time", () => {
+  const bytes = diamondChain(4096);
+  assert.equal(bytes.length, 4096);
+
+  const times: number[] = [];
+  let last = verifyLeaf(bytes, FUNC_V2_PROFILE);
+  for (let rep = 0; rep < 5; rep += 1) {
+    const start = process.hrtime.bigint();
+    last = verifyLeaf(bytes, FUNC_V2_PROFILE);
+    const done = process.hrtime.bigint();
+    times.push(Number(done - start) / 1e6);
+  }
+  times.sort((a, b) => a - b);
+  const median = times[2] as number;
+
+  assert.equal(last.ok, true, last.message);
+  assert.equal(last.code, "verified");
+  assert.ok((last.facts?.branches ?? 0) >= 600, "diamond chain exercises hundreds of branches");
+  assert.ok(median < 250, "4,096 B diamond chain verifyLeaf took " + median.toFixed(1) + " ms, budget is 250 ms");
+});
+
+test("zerolang-func-v2 accepts explicit stack frames and bounded loops up to 4 KiB", () => {
+  // sub rsp, 64 ; mov [rsp], rdi ; mov rdx, [rsp] ; xor eax, eax ; xor ecx, ecx ;
+  // loop: cmp rcx, rsi ; jae done ; movzx r8d, byte [rdx+rcx] ; add rax, r8 ; inc rcx ; jmp loop ;
+  // done: add rsp, 64 ; ret
+  const prefix = bytesOf("48 83 ec 40 48 89 3c 24 48 8b 14 24 31 c0 31 c9 48 39 f1 73 0d 44 0f b6 04 0a 4c 01 c0 48 ff c1 eb ee");
+  const suffix = bytesOf("48 83 c4 40 c3");
+  const bytes: number[] = [...prefix];
+  while (bytes.length + suffix.length < 4096) {
+    bytes.push(0x90);
+  }
+  bytes.push(...suffix);
+  assert.equal(bytes.length, 4096);
+
+  const result = verifyLeaf(bytes, FUNC_V2_PROFILE);
+  assert.equal(result.ok, true, result.message);
+  assert.equal(result.facts?.loops, 1);
+  assert.equal(result.facts?.stackBytes, 64);
+});
+
+test("zerolang-func-v2 fails closed on oversized, disallowed, and unbalanced functions", () => {
+  const over = straightLine(4097);
+  const tooBig = verifyLeaf(over, FUNC_V2_PROFILE);
+  assert.equal(tooBig.ok, false);
+  assert.equal(tooBig.code, "capacity-overflow");
+
+  const overLeaf = straightLine(200);
+  assert.equal(verifyLeaf(overLeaf, LEAF_PROFILE).code, "capacity-overflow");
+  assert.equal(verifyLeaf(overLeaf, FUNC_V2_PROFILE).ok, true);
+
+  const withSyscall = verifyLeaf(bytesOf("0f 05 c3"), FUNC_V2_PROFILE);
+  assert.equal(withSyscall.ok, false);
+  assert.equal(withSyscall.code, "opcode-not-allowed");
+
+  const withSse = verifyLeaf(bytesOf("0f 28 c0 c3"), FUNC_V2_PROFILE);
+  assert.equal(withSse.ok, false);
+  assert.equal(withSse.code, "opcode-not-allowed");
+
+  const withPushRsp = verifyLeaf(bytesOf("54 5c c3"), FUNC_V2_PROFILE);
+  assert.equal(withPushRsp.ok, false);
+  assert.equal(withPushRsp.code, "opcode-not-allowed");
+
+  // sub rsp, 520 ; add rsp, 520 ; ret (exceeds 512 B frame limit)
+  const bigFrame = verifyLeaf(bytesOf("48 81 ec 08 02 00 00 48 81 c4 08 02 00 00 c3"), FUNC_V2_PROFILE);
+  assert.equal(bigFrame.ok, false);
+  assert.equal(bigFrame.code, "stack-imbalance");
+
+  const unguardedLoop = verifyLeaf(bytesOf("31 c0 eb fe"), FUNC_V2_PROFILE);
+  assert.equal(unguardedLoop.ok, false);
+  assert.equal(unguardedLoop.code, "non-monotone-back-edge");
+});
+
+test("integer register index helpers cover all GPR widths and reject non-GPRs", () => {
+  for (let i = 0; i < 16; i += 1) {
+    assert.equal(gprIndex(REG64[i] as string), i);
+    assert.equal(gprIndex(REG32[i] as string), i);
+    assert.equal(gprIndex(REG16[i] as string), i);
+    assert.equal(gprIndex(REG8[i] as string), i);
+    assert.equal(regName64(i), REG64[i]);
+    assert.equal(normalizeReg(REG32[i] as string), REG64[i]);
+  }
+  assert.equal(gprIndex("ah"), 0);
+  assert.equal(gprIndex("ch"), 1);
+  assert.equal(gprIndex("dh"), 2);
+  assert.equal(gprIndex("bh"), 3);
+  assert.equal(gprIndex("xmm0"), -1);
+  assert.equal(gprIndex("flags"), -1);
+});
+
+test("verify-leaf --profile selects zerolang-func-v2 and refuses unknown profiles", () => {
+  const bytes = straightLine(200);
+  const hex = bytes.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+
+  const v1 = runCli(["verify-leaf", "--hex", hex]);
+  assert.equal(v1.status, 1);
+  assert.equal((JSON.parse(v1.stdout) as { code: string }).code, "capacity-overflow");
+
+  const v2 = runCli(["verify-leaf", "--profile", "zerolang-func-v2", "--hex", hex]);
+  assert.equal(v2.status, 0, v2.stdout + v2.stderr);
+  const report = JSON.parse(v2.stdout) as { ok: boolean; leaf: { profile: string; bytes: number } };
+  assert.equal(report.ok, true);
+  assert.equal(report.leaf.profile, "zerolang-func-v2");
+  assert.equal(report.leaf.bytes, 200);
+
+  const bad = runCli(["verify-leaf", "--profile", "no-such-profile", "--hex", "31 c0 c3"]);
+  assert.equal(bad.status, 2);
+});
+
+test("all self_verified catalog routines pass static verification", () => {
+  const catalogRoot = join(ROOT, "catalog");
+  const selfVerified: string[] = [];
+  for (const domain of readdirSync(catalogRoot).sort()) {
+    const domainDir = join(catalogRoot, domain);
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(domainDir).sort();
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const bundleDir = join(domainDir, entry);
+      let raw: { verification_mode?: string; id?: string };
+      try {
+        raw = JSON.parse(readFileSync(join(bundleDir, "contract.json"), "utf8")) as {
+          verification_mode?: string;
+          id?: string;
+        };
+      } catch {
+        continue;
+      }
+      if (raw.verification_mode !== "self_verified") {
+        continue;
+      }
+      selfVerified.push(bundleDir);
+      const report = verifyCatalogBundle(bundleDir);
+      assert.equal(report.ok, true, (raw.id ?? entry) + ": " + report.code + " " + report.message);
+    }
+  }
+  assert.ok(selfVerified.length >= 20, "expected at least 20 self_verified bundles, found " + String(selfVerified.length));
 });

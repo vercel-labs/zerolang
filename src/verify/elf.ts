@@ -150,9 +150,17 @@ export type CatalogRange = {
   side_effect_class: string;
 };
 
+export type ElfLayout = "envelope" | "standalone";
+
 export type ElfVerifyOptions = {
   ranges?: readonly AuthoredRange[];
   catalog?: readonly CatalogRange[];
+  /**
+   * `envelope` (default) requires the pinned v1 startup envelope at `ENVELOPE_VA` and
+   * `e_entry === ENVELOPE_VA`. `standalone` allows whole programs without that envelope;
+   * `e_entry` must then land at offset 0 of a declared authored or catalog range.
+   */
+  layout?: ElfLayout;
 };
 
 export type SegmentFacts = {
@@ -587,47 +595,64 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
   }
 
+  const layout: ElfLayout = options.layout ?? "envelope";
   const executable = loads.filter((load) => (load.flags & PF_X) !== 0);
   if (executable.length === 0) {
     return refuse("elf-layout", "the image has no executable segment", phoff, "segments");
   }
-  if (executable.length > 1) {
-    return refuse("elf-layout", "the image has " + String(executable.length) + " executable segments; executable bytes are one segment", phoff, "segments");
+  executable.sort((a, b) => a.fileOffset - b.fileOffset);
+  for (const seg of executable) {
+    if (seg.fileSize !== seg.memorySize) {
+      return refuse("elf-layout", "the executable segment has a zero-filled tail", null, "segments");
+    }
   }
-  const code = executable[0] as LoadSegment;
-  base.elf.envelope.file_offset = code.fileOffset;
 
-  if (code.fileSize !== code.memorySize) {
-    return refuse("elf-layout", "the executable segment has a zero-filled tail", null, "segments");
-  }
-  if (code.vaddr !== ENVELOPE_VA) {
-    return refuse(
-      "elf-envelope",
-      "the executable segment starts at " + String(code.vaddr) + "; the pinned envelope starts at " + String(ENVELOPE_VA),
-      null,
-      "envelope pin",
-    );
-  }
-  if (code.fileSize < ENVELOPE_BYTES.length) {
-    return refuse("elf-envelope", "the executable segment is shorter than the pinned envelope", null, "envelope pin");
-  }
-  if (entry !== ENVELOPE_VA) {
-    return refuse(
-      "elf-entry",
-      "e_entry is " + String(entry) + "; every image is entered at the pinned envelope, " + String(ENVELOPE_VA),
-      24,
-      "entry point",
-    );
-  }
-  for (let i = 0; i < ENVELOPE_BYTES.length; i++) {
-    if ((image[code.fileOffset + i] as number) !== (ENVELOPE_BYTES[i] as number)) {
+  let envelopeSeg: LoadSegment | null = null;
+  if (layout === "envelope") {
+    for (const seg of executable) {
+      if (seg.vaddr === ENVELOPE_VA) {
+        envelopeSeg = seg;
+        break;
+      }
+    }
+    if (envelopeSeg === null) {
+      const firstCode = executable[0] as LoadSegment;
       return refuse(
         "elf-envelope",
-        "the envelope byte at offset " + String(i) + " is not the pinned byte",
-        code.fileOffset + i,
+        "the executable segment starts at " + String(firstCode.vaddr) + "; the pinned envelope starts at " + String(ENVELOPE_VA),
+        null,
         "envelope pin",
       );
     }
+    base.elf.envelope.file_offset = envelopeSeg.fileOffset;
+    if (envelopeSeg.fileSize < ENVELOPE_BYTES.length) {
+      return refuse("elf-envelope", "the executable segment is shorter than the pinned envelope", null, "envelope pin");
+    }
+    if (entry !== ENVELOPE_VA) {
+      return refuse(
+        "elf-entry",
+        "e_entry is " + String(entry) + "; every image is entered at the pinned envelope, " + String(ENVELOPE_VA),
+        24,
+        "entry point",
+      );
+    }
+    for (let i = 0; i < ENVELOPE_BYTES.length; i++) {
+      if ((image[envelopeSeg.fileOffset + i] as number) !== (ENVELOPE_BYTES[i] as number)) {
+        return refuse(
+          "elf-envelope",
+          "the envelope byte at offset " + String(i) + " is not the pinned byte",
+          envelopeSeg.fileOffset + i,
+          "envelope pin",
+        );
+      }
+    }
+  } else {
+    base.elf.envelope = {
+      vaddr: 0,
+      file_offset: 0,
+      bytes: 0,
+      sha256: "",
+    };
   }
 
   if (shnum > 0) {
@@ -652,33 +677,70 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
   }
 
-  const codeStart = code.fileOffset;
-  const codeEnd = code.fileOffset + code.fileSize;
+  const segmentFor = (fileOffset: number, capacity: number): LoadSegment | null => {
+    for (const seg of executable) {
+      if (fileOffset >= seg.fileOffset && fileOffset + capacity <= seg.fileOffset + seg.fileSize) {
+        return seg;
+      }
+    }
+    return null;
+  };
 
   type Span = {
     id: string;
     kind: ImageSpanKind;
     offset: number;
+    vaddr: number;
     capacity: number;
     used: number;
     audited: boolean;
     sideEffectClass: string | null;
+    seg: LoadSegment;
   };
-  const spans: Span[] = [
-    {
+  const spans: Span[] = [];
+  const seenIds: string[] = [];
+  if (envelopeSeg !== null) {
+    spans.push({
       id: "envelope",
       kind: "envelope",
-      offset: codeStart,
+      offset: envelopeSeg.fileOffset,
+      vaddr: envelopeSeg.vaddr,
       capacity: ENVELOPE_BYTES.length,
       used: ENVELOPE_BYTES.length,
       audited: true,
       sideEffectClass: null,
-    },
-  ];
+      seg: envelopeSeg,
+    });
+    seenIds.push("envelope");
+  }
 
-  const seenIds: string[] = ["envelope"];
   const authored = options.ranges ?? [];
+  const catalog = options.catalog ?? [];
+  /* A range that holds a catalog placement is in the range table, because the receipt
+   * records the pin there, and in the catalog list, because that list is what names the
+   * contract. It is one range, verified once as the catalog span. The two records have to
+   * describe the same slot, or one of them is describing an image the other does not have. */
+  const placed: CatalogRange[] = [];
+  const catalogIds: string[] = [];
+  for (const entry of catalog) {
+    if (catalogIds.indexOf(entry.range_id) >= 0) {
+      return refuse("elf-region", "range id " + entry.range_id + " is declared twice", null, "range layout");
+    }
+    catalogIds.push(entry.range_id);
+  }
+  const placedRecord = (rangeId: string): CatalogRange | null => {
+    for (const entry of catalog) {
+      if (entry.range_id === rangeId) {
+        return entry;
+      }
+    }
+    return null;
+  };
   for (const range of authored) {
+    if (seenIds.indexOf(range.range_id) >= 0) {
+      return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
+    }
+    seenIds.push(range.range_id);
     if (range.capacity <= 0 || range.used_length < 0 || range.used_length > range.capacity) {
       return refuse(
         "elf-region",
@@ -687,7 +749,8 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "range layout",
       );
     }
-    if (range.file_offset < codeStart || range.file_offset + range.capacity > codeEnd) {
+    const seg = segmentFor(range.file_offset, range.capacity);
+    if (seg === null) {
       return refuse(
         "elf-region",
         "range " + range.range_id + " lies outside the executable segment",
@@ -695,10 +758,6 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "range layout",
       );
     }
-    if (seenIds.indexOf(range.range_id) >= 0) {
-      return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
-    }
-    seenIds.push(range.range_id);
     for (const edge of range.allowed_edges) {
       if (edge < 0 || edge >= range.used_length) {
         return refuse(
@@ -709,18 +768,39 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         );
       }
     }
+    const placement = placedRecord(range.range_id);
+    if (placement !== null) {
+      if (
+        placement.file_offset !== range.file_offset ||
+        placement.capacity !== range.capacity ||
+        placement.used_length !== range.used_length
+      ) {
+        return refuse(
+          "elf-region",
+          "range " + range.range_id + " is declared as a catalog range at offset " +
+            String(placement.file_offset) + " and as an authored range at offset " +
+            String(range.file_offset),
+          null,
+          "range layout",
+        );
+      }
+      // Verified once, by the catalog pass below, which holds the facts the policy reads.
+      placed.push(placement);
+      continue;
+    }
     spans.push({
       id: range.range_id,
       kind: "authored",
       offset: range.file_offset,
+      vaddr: seg.vaddr + (range.file_offset - seg.fileOffset),
       capacity: range.capacity,
       used: range.used_length,
       audited: false,
       sideEffectClass: null,
+      seg,
     });
   }
 
-  const catalog = options.catalog ?? [];
   for (const range of catalog) {
     if (range.capacity <= 0 || range.used_length <= 0 || range.used_length > range.capacity) {
       return refuse(
@@ -730,7 +810,8 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "range layout",
       );
     }
-    if (range.file_offset < codeStart || range.file_offset + range.capacity > codeEnd) {
+    const seg = segmentFor(range.file_offset, range.capacity);
+    if (seg === null) {
       return refuse(
         "elf-region",
         "catalog range " + range.range_id + " lies outside the executable segment",
@@ -738,7 +819,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "range layout",
       );
     }
-    if (seenIds.indexOf(range.range_id) >= 0) {
+    /* An id the range table also declared is the placement's own entry, which the authored
+     * pass above matched and left for this one. Anything else that collides is a second
+     * declaration of the same id. */
+    if (seenIds.indexOf(range.range_id) >= 0 && placed.indexOf(range) < 0) {
       return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
     }
     seenIds.push(range.range_id);
@@ -746,11 +830,31 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       id: range.range_id,
       kind: "catalog",
       offset: range.file_offset,
+      vaddr: seg.vaddr + (range.file_offset - seg.fileOffset),
       capacity: range.capacity,
       used: range.used_length,
       audited: isAuditedSyscallBundle(range.verification_mode, range.side_effect_class),
       sideEffectClass: range.side_effect_class,
+      seg,
     });
+  }
+
+  if (layout === "standalone") {
+    let entryMatchesRange = false;
+    for (const span of spans) {
+      if (span.used > 0 && span.vaddr === entry) {
+        entryMatchesRange = true;
+        break;
+      }
+    }
+    if (entryMatchesRange === false) {
+      return refuse(
+        "elf-entry",
+        "e_entry " + String(entry) + " does not land at offset 0 of any declared non-empty range",
+        24,
+        "entry point",
+      );
+    }
   }
 
   const bySpanOffset = spans.slice();
@@ -805,32 +909,37 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
   }
 
-  const covered: boolean[] = [];
-  for (let i = 0; i < code.fileSize; i++) {
-    covered.push(false);
-  }
-  for (const span of spans) {
-    for (let i = span.offset; i < span.offset + span.capacity; i++) {
-      covered[i - codeStart] = true;
+  for (const seg of executable) {
+    const segStart = seg.fileOffset;
+    const segEnd = seg.fileOffset + seg.fileSize;
+    const covered = new Uint8Array(seg.fileSize);
+    for (const span of spans) {
+      if (span.seg !== seg) {
+        continue;
+      }
+      for (let i = span.offset; i < span.offset + span.capacity; i++) {
+        covered[i - segStart] = 1;
+      }
     }
-  }
-  for (let i = 0; i < code.fileSize; i++) {
-    if (covered[i] === true) {
-      continue;
+    for (let i = 0; i < seg.fileSize; i++) {
+      if (covered[i] === 1) {
+        continue;
+      }
+      if ((image[segStart + i] as number) === TRAP_BYTE) {
+        continue;
+      }
+      return refuse(
+        "elf-coverage",
+        "executable byte at image offset " + String(segStart + i) + " belongs to no envelope, range, or cc padding",
+        segStart + i,
+        "executable coverage",
+      );
     }
-    if ((image[codeStart + i] as number) === TRAP_BYTE) {
-      continue;
-    }
-    return refuse(
-      "elf-coverage",
-      "executable byte at image offset " + String(codeStart + i) + " belongs to no envelope, range, or cc padding",
-      codeStart + i,
-      "executable coverage",
-    );
+    void segEnd;
   }
 
-  // Report the padding runs as regions of their own, so the whole executable segment is
-  // accounted for in the result.
+  // Report the padding runs across every executable segment as regions of their own, so
+  // every executable byte is accounted for in the result.
   const regions: RegionFacts[] = [];
   for (const span of spans) {
     const bytes: number[] = [];
@@ -841,7 +950,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       range_id: span.id,
       kind: span.kind,
       file_offset: span.offset,
-      vaddr: code.vaddr + (span.offset - codeStart),
+      vaddr: span.vaddr,
       capacity: span.capacity,
       used_length: span.used,
       bytes: span.used,
@@ -850,49 +959,53 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     });
   }
   let paddingIndex = 0;
-  let at = codeStart;
-  while (at < codeEnd) {
-    let inSpan = false;
-    for (const span of spans) {
-      if (at >= span.offset && at < span.offset + span.capacity) {
-        inSpan = true;
-        break;
-      }
-    }
-    if (inSpan) {
-      at++;
-      continue;
-    }
-    const start = at;
-    while (at < codeEnd) {
-      let stillFree = true;
+  for (const seg of executable) {
+    const segStart = seg.fileOffset;
+    const segEnd = seg.fileOffset + seg.fileSize;
+    let at = segStart;
+    while (at < segEnd) {
+      let inSpan = false;
       for (const span of spans) {
-        if (at >= span.offset && at < span.offset + span.capacity) {
-          stillFree = false;
+        if (span.seg === seg && at >= span.offset && at < span.offset + span.capacity) {
+          inSpan = true;
           break;
         }
       }
-      if (stillFree === false) {
-        break;
+      if (inSpan) {
+        at++;
+        continue;
       }
-      at++;
+      const start = at;
+      while (at < segEnd) {
+        let stillFree = true;
+        for (const span of spans) {
+          if (span.seg === seg && at >= span.offset && at < span.offset + span.capacity) {
+            stillFree = false;
+            break;
+          }
+        }
+        if (stillFree === false) {
+          break;
+        }
+        at++;
+      }
+      const bytes: number[] = [];
+      for (let i = start; i < at; i++) {
+        bytes.push(image[i] as number);
+      }
+      regions.push({
+        range_id: "padding_" + String(paddingIndex),
+        kind: "padding",
+        file_offset: start,
+        vaddr: seg.vaddr + (start - segStart),
+        capacity: at - start,
+        used_length: 0,
+        bytes: at - start,
+        sha256: digest(bytes),
+        audited: false,
+      });
+      paddingIndex++;
     }
-    const bytes: number[] = [];
-    for (let i = start; i < at; i++) {
-      bytes.push(image[i] as number);
-    }
-    regions.push({
-      range_id: "padding_" + String(paddingIndex),
-      kind: "padding",
-      file_offset: start,
-      vaddr: code.vaddr + (start - codeStart),
-      capacity: at - start,
-      used_length: 0,
-      bytes: at - start,
-      sha256: digest(bytes),
-      audited: false,
-    });
-    paddingIndex++;
   }
   regions.sort((a, b) => a.file_offset - b.file_offset);
   base.elf.regions = regions;

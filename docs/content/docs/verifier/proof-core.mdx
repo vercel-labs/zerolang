@@ -159,9 +159,19 @@ Every memory operand is checked at its instruction's entry `FlowState` (`src/ver
 - **Input buffer reads:** allowed only when the address resolves to `buf + off` with `off >= 0`,
   `off + width <= maxInputBytes`, and relational proof `off + width <= len` (via `maxOffMinusLen` or
   `walkBounds`). Writes to `buf` are unconditionally refused (`illegal-memory-access`).
-- **Stack accesses:** restricted to the leaf's red zone `[-128, 0)` with constant displacement and no
-  index register, never overlapping saved registers or the return address at `rsp + 0`. The
-  saved-register stack holds at most six entries (`MAX_STACK_SLOTS`).
+- **Stack accesses:** constant displacement and no index register, either inside the frame the
+  routine allocated or in the red zone below the current `rsp`, and never over a saved register
+  (`illegal-memory-access`). The frame is the bytes between the entry `rsp` and the deepest
+  allocation the routine has made, so `[rsp + disp]` may name a local or a spilled value and may
+  read the return address at the entry `rsp` from neither side. A profile with a local frame
+  (`maxLocalBytes > 0`) accepts `sub rsp, imm` and `add rsp, imm` for a positive multiple of eight
+  up to that limit and up to `maxFrameBytes` in total; a profile without one, `zerolang-leaf-v1`
+  among them, changes `rsp` only through `push` and `pop`. Any other write to `rsp` is refused
+  (`stack-imbalance`). The saved-register stack holds at most six entries (`MAX_STACK_SLOTS`).
+- **Frame at a merge:** two paths join only when `rsp` sits at the same depth and the frame
+  reaches the same extent, and a slot that holds a saved register on one path stays reserved on
+  both. A slot both paths wrote keeps the join of the two stored values, which is what lets a
+  spill and reload carry a bound through a branch.
 - **Forbidden addressing:** RIP-relative and absolute memory accesses (including `lea`) are refused
   in `zerolang-leaf-v1`.
 - **Return balance:** at every `ret`, `rsp` must equal its entry offset and every callee-saved

@@ -1,0 +1,6 @@
+{
+  "cases": [
+    { "name": "equal", "pdf_a": 2.0, "pdf_b": 2.0, "expected": 0.5 },
+    { "name": "zero_both", "pdf_a": 0.0, "pdf_b": 0.0, "expected": 0.0 }
+  ]
+}
