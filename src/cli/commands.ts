@@ -61,7 +61,7 @@ import { runFmt } from "../fmt/cli.ts";
 import { runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
 import { verifyLeaf } from "../verify/index.ts";
-import { parseHexInput } from "../verify/parse-hex.ts";
+import { parseHexInput, type HexLine } from "../verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import type { CatalogRange } from "../verify/elf.ts";
 import { toHex } from "../verify/bytes.ts";
@@ -737,11 +737,17 @@ function createCommand(args: Args): number {
 
   const leafHex = flagValue(args, "leaf");
   let leaf = shaped.leaf;
+  /* The leaf's own hex source, when it is written as instruction-framed lines: an
+   * annotation on a branch or call is checked against the bytes, so `create` passes the
+   * lines it was given rather than only the bytes it decoded. */
+  let leafSource: readonly HexLine[] | null = null;
   if (leafHex !== null) {
-    leaf = hexBytes(leafHex);
-    if (leaf === null) {
+    const parsedLeaf = parseHexInput(leafHex);
+    if (parsedLeaf.ok === false) {
       return refuse("bad-hex", "the --leaf value is not hex bytes");
     }
+    leaf = parsedLeaf.bytes;
+    leafSource = parsedLeaf.lines;
   } else if (leaf === null) {
     return usageError("create needs --leaf \"<hex>\" for the first range");
   }
@@ -749,7 +755,7 @@ function createCommand(args: Args): number {
   if (leaf.length > first.capacity) {
     return refuse("capacity-overflow", "the leaf is larger than the first range's capacity");
   }
-  const verified = verifyLeaf(leaf);
+  const verified = verifyLeaf(leaf, LEAF_PROFILE, null, null, leafSource);
   if (verified.ok === false) {
     emit(JSON.stringify({ ok: false, code: verified.code, message: verified.message, verifier: verified }, null, 2));
     return EXIT_REJECTED;
