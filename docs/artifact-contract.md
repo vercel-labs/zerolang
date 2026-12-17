@@ -418,7 +418,13 @@ Rules, all mandatory, for both primitives:
 7. **No entry into range interior.** Nothing outside a range may branch to an offset
    that is not listed in `allowed_edges`; nothing may fall through into `0xCC` padding.
 8. **Nothing runs until everything verifies.** The static verifier and the isolated
-   guest must both pass before publication, and publication is atomic.
+   guest must both pass before publication, and publication is atomic. When `edit` or
+   `write` modifies an authored range whose contract, placement, verifier version,
+   profile, target, and ABI are unchanged from the authenticated base revision, the
+   verifier checks only the edited range (while still validating catalog placement pins
+   that the edited range may call) and reports the checked range IDs in `verified_ranges`.
+   Any contract or placement change, including `catalog place`, or any verifier or
+   profile change re-verifies every range.
 9. **No imperative patch language.** There is no `add_slot`, no spill, no auto-grow,
    no multi-step patch script. One edit is one conditional equal-length replacement, and
    one write is one replacement of a range's bytes and its declared length.
