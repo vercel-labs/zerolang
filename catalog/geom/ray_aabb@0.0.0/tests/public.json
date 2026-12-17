@@ -1,0 +1,33 @@
+{
+  "cases": [
+    {
+      "name": "unit_box_front_hit",
+      "origin": [0.5, 0.5, -2.0, 0.0],
+      "dir": [0.0, 0.0, 1.0, 0.0],
+      "bmin": [0.0, 0.0, 0.0, 0.0],
+      "bmax": [1.0, 1.0, 1.0, 0.0],
+      "tmax": 100.0,
+      "expected_hit": 1,
+      "expected_tmin": 2.0
+    },
+    {
+      "name": "unit_box_miss",
+      "origin": [2.0, 0.5, -2.0, 0.0],
+      "dir": [0.0, 0.0, 1.0, 0.0],
+      "bmin": [0.0, 0.0, 0.0, 0.0],
+      "bmax": [1.0, 1.0, 1.0, 0.0],
+      "tmax": 100.0,
+      "expected_hit": 0
+    },
+    {
+      "name": "origin_inside_box",
+      "origin": [0.5, 0.5, 0.5, 0.0],
+      "dir": [1.0, 0.0, 0.0, 0.0],
+      "bmin": [0.0, 0.0, 0.0, 0.0],
+      "bmax": [1.0, 1.0, 1.0, 0.0],
+      "tmax": 10.0,
+      "expected_hit": 1,
+      "expected_tmin": 0.0
+    }
+  ]
+}
