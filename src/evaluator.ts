@@ -9,7 +9,8 @@ import { readFileSync } from "node:fs";
 
 import { parseJson, asArr, asObj, asSafeInt, asString, objGet } from "./catalog/json.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
-import { verifyCatalogBundle } from "./catalog/verify.ts";
+import { validateContract } from "./catalog/schema.ts";
+import { verifyCatalogBundle, verifyContractBytes } from "./catalog/verify.ts";
 import { hostCommand } from "./host/cli.ts";
 import { parseCallContext, type CallContext } from "./verify/calls.ts";
 import { sourceForOffset } from "./host/source-json.ts";
@@ -341,10 +342,60 @@ function catalogCommand(args: readonly string[]): number {
   if (sub === "verify") {
     const rest: readonly string[] = args.slice(1);
     const dirArg = flagValue(rest, "--dir");
-    if (dirArg === null) {
-      return usageError("catalog verify needs --dir <bundle-dir>");
+    const contractArg = flagValue(rest, "--contract");
+    const hexArg = flagValue(rest, "--hex");
+    if (dirArg !== null && (contractArg !== null || hexArg !== null)) {
+      return usageError("pass either --dir, or --contract with --hex");
     }
-    const report = verifyCatalogBundle(dirArg);
+    if (dirArg !== null) {
+      const report = verifyCatalogBundle(dirArg);
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+      return report.ok ? EXIT_OK : EXIT_REJECTED;
+    }
+    if (contractArg === null || hexArg === null) {
+      return usageError("catalog verify needs --dir <bundle-dir>, or --contract <contract.json> with --hex <hex>");
+    }
+    let contractText: string;
+    try {
+      contractText = readFileSync(contractArg, "utf8");
+    } catch (error) {
+      return usageError("cannot read " + contractArg + ": " + (error as Error).message);
+    }
+    const contractJson = parseJson(contractText);
+    if (contractJson.ok === false) {
+      return usageError("invalid JSON in " + contractArg + ": " + contractJson.message);
+    }
+    const contractRes = validateContract(contractJson.value);
+    if (contractRes.ok === false) {
+      const report = {
+        ok: false,
+        code: "contract-violation",
+        message: "contract validation failed",
+        id: null,
+        version: null,
+        offset: null,
+        bytesHex: null,
+        facts: null,
+      };
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    const parsedHex = parseHexInput(hexArg);
+    if (parsedHex.ok === false) {
+      const report = {
+        ok: false,
+        code: "bad-hex",
+        message: parsedHex.error.message,
+        id: contractRes.value.id,
+        version: contractRes.value.version,
+        offset: null,
+        bytesHex: null,
+        facts: null,
+      };
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    const report = verifyContractBytes(contractRes.value, parsedHex.bytes);
     process.stdout.write(JSON.stringify(report, null, 2) + "\n");
     return report.ok ? EXIT_OK : EXIT_REJECTED;
   }

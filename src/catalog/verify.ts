@@ -555,7 +555,10 @@ function checkLoops(insns: readonly DecodedInsn[], cfg: Cfg, contract: RoutineCo
  * isolated guest. A cases file that is not a list of cases is a refusal of the bundle's own
  * tests, never an empty suite that reads as a pass.
  */
-function publicCases(dirPath: string, contract: RoutineContract, bytes: readonly number[]): CaseReport {
+function publicCases(dirPath: string | null, contract: RoutineContract, bytes: readonly number[]): CaseReport {
+  if (dirPath === null) {
+    return { executed: 0, skipped: 0, failed: 0, host: "", cases: [] };
+  }
   const path = join(dirPath, "tests", "public.json");
   if (existsSync(path) === false) {
     return {
@@ -628,6 +631,21 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     }
   }
 
+  return verifyContractBytes(contract, bytes, dirPath);
+}
+
+/**
+ * Verifies the bytes of one routine against a contract, with no bundle around them.
+ *
+ * `dirPath` names the bundle the routine and contract came from when there is one; a
+ * contract and a hex string supplied on the command line have none, so their public cases
+ * are not run.
+ */
+export function verifyContractBytes(
+  contract: RoutineContract,
+  bytes: readonly number[],
+  dirPath: string | null = null,
+): CatalogVerifyReport {
   if (bytes.length > MAX_CATALOG_CODE_BYTES) {
     return fail(
       "capacity-overflow",
@@ -882,7 +900,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
   return {
     ok: true,
     code: "verified",
-    message: "catalog bundle statically verified against contract",
+    message: dirPath === null ? "verified against its contract" : "catalog bundle statically verified against contract",
     id: contract.id,
     version: contract.version,
     offset: null,

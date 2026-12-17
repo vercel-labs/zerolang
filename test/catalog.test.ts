@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, validateManifest } from "../src/catalog/schema.ts";
 import { computeBundleDigest, sha256Buffer } from "../src/catalog/validate.ts";
-import { runCli } from "./harness.ts";
+import { ROOT, runCli } from "./harness.ts";
 
 type CatalogReport = {
   ok: boolean;
@@ -501,4 +501,65 @@ test("CLI `catalog` usage errors return exit 2", () => {
   assert.equal(runCli(["catalog", "bogus"]).status, 2);
   assert.equal(runCli(["catalog", "validate"]).status, 2);
   assert.equal(runCli(["catalog", "validate", "--dir", "/tmp", "--contract", "/tmp/c.json"]).status, 2);
+});
+
+test("CLI `catalog validate --dir` rejects symlinks inside a bundle directory", () => {
+  const dir = createTempBundle();
+  const target = join(dir, "x86_64.bin");
+  unlinkSync(target);
+  symlinkSync(join(dir, "intent.md"), target);
+  const result = runCli(["catalog", "validate", "--dir", dir, "--json"]);
+  assert.equal(result.status, 1);
+  const report = JSON.parse(result.stdout) as CatalogReport;
+  assert.equal(report.ok, false);
+  assert.ok(report.errors.some((e) => e.message.includes("symlink")));
+});
+
+test("CLI `catalog validate --dir` rejects an oversized bundle file", () => {
+  const dir = createTempBundle();
+  const target = join(dir, "proof-card.md");
+  unlinkSync(target);
+  writeFileSync(target, "");
+  truncateSync(target, 16 * 1024 * 1024 + 1);
+  const result = runCli(["catalog", "validate", "--dir", dir, "--json"]);
+  assert.equal(result.status, 1);
+  const report = JSON.parse(result.stdout) as CatalogReport;
+  assert.equal(report.ok, false);
+  assert.ok(report.errors.some((e) => e.message.includes("maximum size")));
+});
+
+test("CLI `catalog validate --dir` rejects a bundle entry that is not a regular file", () => {
+  const dir = createTempBundle();
+  const target = join(dir, "convention.md");
+  unlinkSync(target);
+  mkdirSync(target);
+  const result = runCli(["catalog", "validate", "--dir", dir, "--json"]);
+  assert.equal(result.status, 1);
+  const report = JSON.parse(result.stdout) as CatalogReport;
+  assert.equal(report.ok, false);
+  assert.ok(report.errors.some((e) => e.message.includes("regular file")));
+});
+
+test("CLI `catalog verify --contract --hex` verifies bytes against a contract and refuses bad bytes", () => {
+  const dir = join(ROOT, "catalog/core/memcpy@0.0.0");
+  const contractFile = join(dir, "contract.json");
+  const bin = readFileSync(join(dir, "x86_64.bin"));
+  const hex = Array.from(bin, (b) => b.toString(16).padStart(2, "0")).join(" ");
+  const ok = runCli(["catalog", "verify", "--contract", contractFile, "--hex", hex, "--json"]);
+  assert.equal(ok.status, 0, ok.stdout);
+  const report = JSON.parse(ok.stdout) as CatalogReport;
+  assert.equal(report.ok, true);
+  assert.equal(report.code, "verified");
+
+  const bad = runCli(["catalog", "verify", "--contract", contractFile, "--hex", "0f", "--json"]);
+  assert.equal(bad.status, 1);
+  assert.equal((JSON.parse(bad.stdout) as CatalogReport).code, "undecodable");
+});
+
+test("CLI `catalog verify` asks for --hex when it is given --contract", () => {
+  const contractFile = join(ROOT, "catalog/core/memcpy@0.0.0/contract.json");
+  const missing = runCli(["catalog", "verify", "--contract", contractFile]);
+  assert.equal(missing.status, 2);
+  const both = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/memcpy@0.0.0"), "--hex", "c3"]);
+  assert.equal(both.status, 2);
 });
