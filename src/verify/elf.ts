@@ -21,6 +21,7 @@
  */
 import { createHash } from "node:crypto";
 
+import { auditedSyscallPrimitives } from "../catalog/place.ts";
 import { toHex } from "./bytes.ts";
 import { decodeLeaf } from "./decode-x64.ts";
 import {
@@ -247,12 +248,33 @@ function readU64(bytes: readonly number[], at: number): number | null {
   return Number.isSafeInteger(value) ? value : null;
 }
 
-function digest(bytes: readonly number[]): string {
-  const buffer = Buffer.alloc(bytes.length);
-  for (let i = 0; i < bytes.length; i++) {
-    buffer[i] = bytes[i] as number;
+function digestSlice(bytes: readonly number[], start: number, end: number): string {
+  const hash = createHash("sha256");
+  const chunkSize = 4096;
+  const full = Buffer.alloc(chunkSize);
+  let at = start;
+  while (at < end) {
+    const remaining = end - at;
+    if (remaining >= chunkSize) {
+      for (let i = 0; i < chunkSize; i++) {
+        full[i] = bytes[at + i] as number;
+      }
+      hash.update(full);
+      at += chunkSize;
+    } else {
+      const tail = Buffer.alloc(remaining);
+      for (let i = 0; i < remaining; i++) {
+        tail[i] = bytes[at + i] as number;
+      }
+      hash.update(tail);
+      at += remaining;
+    }
   }
-  return "sha256:" + createHash("sha256").update(buffer).digest("hex");
+  return "sha256:" + hash.digest("hex");
+}
+
+function digest(bytes: readonly number[]): string {
+  return digestSlice(bytes, 0, bytes.length);
 }
 
 function permsOf(flags: number): string {
@@ -761,6 +783,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     });
   }
 
+  const auditedPrimitives = auditedSyscallPrimitives();
   for (const range of catalog) {
     if (range.capacity <= 0 || range.used_length <= 0 || range.used_length > range.capacity) {
       return refuse(
@@ -785,14 +808,23 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
     }
     seenIds.push(range.range_id);
+    // Syscall exceptions are tied strictly to verified catalog bundle digests: project-editable
+    // labels alone cannot grant an exception unless the bytes match a verified catalog primitive.
+    const rangeDigest = digestSlice(image, range.file_offset, range.file_offset + range.used_length);
+    const verifiedPrimitive = auditedPrimitives.get(rangeDigest);
+    const audited =
+      isAuditedSyscallBundle(range.verification_mode, range.side_effect_class) &&
+      verifiedPrimitive !== undefined &&
+      verifiedPrimitive.code_bytes === range.used_length &&
+      verifiedPrimitive.side_effect_class === range.side_effect_class;
     spans.push({
       id: range.range_id,
       kind: "catalog",
       offset: range.file_offset,
       capacity: range.capacity,
       used: range.used_length,
-      audited: isAuditedSyscallBundle(range.verification_mode, range.side_effect_class),
-      sideEffectClass: range.side_effect_class,
+      audited,
+      sideEffectClass: audited ? verifiedPrimitive.side_effect_class : range.side_effect_class,
     });
   }
 
@@ -848,37 +880,35 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
   }
 
-  const covered: boolean[] = [];
-  for (let i = 0; i < code.fileSize; i++) {
-    covered.push(false);
-  }
-  for (const span of spans) {
-    for (let i = span.offset; i < span.offset + span.capacity; i++) {
-      covered[i - codeStart] = true;
-    }
-  }
-  for (let i = 0; i < code.fileSize; i++) {
-    if (covered[i] === true) {
-      continue;
-    }
-    if ((image[codeStart + i] as number) === TRAP_BYTE) {
-      continue;
-    }
-    return refuse(
-      "elf-coverage",
-      "executable byte at image offset " + String(codeStart + i) + " belongs to no envelope, range, or cc padding",
-      codeStart + i,
-      "executable coverage",
-    );
-  }
-
-  // Report the padding runs as regions of their own, so the whole executable segment is
-  // accounted for in the result.
+  // Verify every uncovered executable byte is trap padding (`0xCC`) and report each span
+  // and padding gap in one pass over the sorted disjoint spans, without copying slices.
   const regions: RegionFacts[] = [];
-  for (const span of spans) {
-    const bytes: number[] = [];
-    for (let i = span.offset; i < span.offset + span.used; i++) {
-      bytes.push(image[i] as number);
+  let paddingIndex = 0;
+  let cursor = codeStart;
+  for (const span of bySpanOffset) {
+    if (span.offset > cursor) {
+      for (let i = cursor; i < span.offset; i++) {
+        if ((image[i] as number) !== TRAP_BYTE) {
+          return refuse(
+            "elf-coverage",
+            "executable byte at image offset " + String(i) + " belongs to no envelope, range, or cc padding",
+            i,
+            "executable coverage",
+          );
+        }
+      }
+      regions.push({
+        range_id: "padding_" + String(paddingIndex),
+        kind: "padding",
+        file_offset: cursor,
+        vaddr: code.vaddr + (cursor - codeStart),
+        capacity: span.offset - cursor,
+        used_length: 0,
+        bytes: span.offset - cursor,
+        sha256: digestSlice(image, cursor, span.offset),
+        audited: false,
+      });
+      paddingIndex++;
     }
     regions.push({
       range_id: span.id,
@@ -888,56 +918,34 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       capacity: span.capacity,
       used_length: span.used,
       bytes: span.used,
-      sha256: digest(bytes),
+      sha256: digestSlice(image, span.offset, span.offset + span.used),
       audited: span.audited,
     });
+    cursor = span.offset + span.capacity;
   }
-  let paddingIndex = 0;
-  let at = codeStart;
-  while (at < codeEnd) {
-    let inSpan = false;
-    for (const span of spans) {
-      if (at >= span.offset && at < span.offset + span.capacity) {
-        inSpan = true;
-        break;
+  if (cursor < codeEnd) {
+    for (let i = cursor; i < codeEnd; i++) {
+      if ((image[i] as number) !== TRAP_BYTE) {
+        return refuse(
+          "elf-coverage",
+          "executable byte at image offset " + String(i) + " belongs to no envelope, range, or cc padding",
+          i,
+          "executable coverage",
+        );
       }
-    }
-    if (inSpan) {
-      at++;
-      continue;
-    }
-    const start = at;
-    while (at < codeEnd) {
-      let stillFree = true;
-      for (const span of spans) {
-        if (at >= span.offset && at < span.offset + span.capacity) {
-          stillFree = false;
-          break;
-        }
-      }
-      if (stillFree === false) {
-        break;
-      }
-      at++;
-    }
-    const bytes: number[] = [];
-    for (let i = start; i < at; i++) {
-      bytes.push(image[i] as number);
     }
     regions.push({
       range_id: "padding_" + String(paddingIndex),
       kind: "padding",
-      file_offset: start,
-      vaddr: code.vaddr + (start - codeStart),
-      capacity: at - start,
+      file_offset: cursor,
+      vaddr: code.vaddr + (cursor - codeStart),
+      capacity: codeEnd - cursor,
       used_length: 0,
-      bytes: at - start,
-      sha256: digest(bytes),
+      bytes: codeEnd - cursor,
+      sha256: digestSlice(image, cursor, codeEnd),
       audited: false,
     });
-    paddingIndex++;
   }
-  regions.sort((a, b) => a.file_offset - b.file_offset);
   base.elf.regions = regions;
 
   const syscallSpans: SyscallSpan[] = [];
