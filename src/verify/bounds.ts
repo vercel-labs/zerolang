@@ -5,14 +5,15 @@
  *
  * This module is an orchestrator. It holds no syntax heuristics of its own.
  */
-import type { DecodedInsn } from "./decode-x64.ts";
+import { DEFAULT_ARCH, archById, archNormalizeReg, archRegName64 } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import {
   checkCallGraphAcyclic,
   resolveCallTarget,
   type CallContext,
   type CallTarget,
 } from "./calls.ts";
-import { buildCfg, type Violation } from "./cfg.ts";
+import { buildCfg, type Cfg, type Violation } from "./cfg.ts";
 import { checkContractRegisters, checkContractReturns, contractEntryState } from "./contract-check.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import {
@@ -33,7 +34,7 @@ import {
 } from "./domain.ts";
 import { certifyLoops } from "./loops.ts";
 import { solveFlow } from "./transfer.ts";
-import { normalizeReg, regName64, type LeafProfile } from "./isa-profile.ts";
+import type { LeafProfile } from "./isa-profile.ts";
 
 export type { Violation };
 
@@ -47,7 +48,7 @@ export type LeafFacts = {
   calls: number;
 };
 
-export type StructureOk = { ok: true; facts: LeafFacts };
+export type StructureOk = { ok: true; facts: LeafFacts; states: FlowState[] };
 
 export type StructureResult = StructureOk | Violation;
 
@@ -167,13 +168,16 @@ function frameAccessProblem(
   // The access meets every slot it touches, including the one that holds its highest
   // byte: a store that covers the upper half of a slot rewrites the register saved there.
   const last = frameSlotDepth(range.hi);
-  for (; depth <= last; depth += 8) {
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  for (; depth <= last; depth += arch.slotBytes) {
     const slot = frame.slots.get(depth);
     if (slot !== undefined && slot.kind === "savedReg") {
       return (
         "stack access overlaps " +
-        regName64(slot.origReg) +
-        ", which this routine saved at [rsp + " +
+        archRegName64(arch, slot.origReg) +
+        ", which this routine saved at [" +
+        profile.stackReg +
+        " + " +
         String(frame.rspOffset - depth) +
         "] and has not popped"
       );
@@ -323,13 +327,31 @@ function checkAccess(
   return null;
 }
 
-export function verifyStructure(
+/** The abstract state before every instruction, with the graph it was solved over. */
+export type StructureFlow = {
+  ok: true;
+  cfg: Cfg;
+  /** One state per instruction, in instruction order. */
+  states: FlowState[];
+  callTargets: Map<number, CallTarget>;
+  /** The natural loops the certificate covered. */
+  loops: number;
+};
+
+/**
+ * The proof a routine has to pass before any instruction is checked: the call graph and
+ * its targets, the entry state, the control-flow graph, the abstract interpretation over
+ * it, and the loop certificates. `verifyStructure` continues from here with the per
+ * instruction checks; a reader that only wants the states (`zero lsp` hover) stops here
+ * instead, so both read the same solution.
+ */
+export function structureStates(
   insns: readonly DecodedInsn[],
   byteLength: number,
   profile: LeafProfile,
   callCtx: CallContext | null = null,
   contract: RoutineContract | null = null,
-): StructureResult {
+): StructureFlow | Violation {
   if (insns.length === 0) {
     return violation("undecodable", null, "no instructions", "the leaf contains no instructions");
   }
@@ -408,6 +430,23 @@ export function verifyStructure(
     return certified.violation;
   }
 
+  return { ok: true, cfg, states, callTargets, loops: certified.loops };
+}
+
+export function verifyStructure(
+  insns: readonly DecodedInsn[],
+  byteLength: number,
+  profile: LeafProfile,
+  callCtx: CallContext | null = null,
+  contract: RoutineContract | null = null,
+): StructureResult {
+  const solved = structureStates(insns, byteLength, profile, callCtx, contract);
+  if (solved.ok === false) {
+    return solved;
+  }
+  const states = solved.states;
+  const callTargets = solved.callTargets;
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
   let maxStackBytes = 0;
   let branches = 0;
   let calls = 0;
@@ -423,7 +462,7 @@ export function verifyStructure(
       calls += 1;
       const target = callTargets.get(insn.offset);
       if (target !== undefined) {
-        const callDepth = frameBytes + 8 + target.contract.abi.stack_bytes;
+        const callDepth = frameBytes + arch.callReturnPushBytes + target.contract.abi.stack_bytes;
         if (callDepth > maxStackBytes) {
           maxStackBytes = callDepth;
         }
@@ -432,7 +471,7 @@ export function verifyStructure(
       branches += 1;
     }
     for (const written of insn.writesRegs) {
-      const reg = normalizeReg(written);
+      const reg = archNormalizeReg(arch, written);
       if (profile.calleeSaved.indexOf(reg) >= 0) {
         calleeSavedUsed.add(reg);
       }
@@ -481,11 +520,11 @@ export function verifyStructure(
   const facts: LeafFacts = {
     bytes: byteLength,
     instructions: insns.length,
-    loops: certified.loops,
+    loops: solved.loops,
     stackBytes: maxStackBytes,
     calleeSavedUsed: Array.from(calleeSavedUsed).sort(),
     branches,
     calls,
   };
-  return { ok: true, facts };
+  return { ok: true, facts, states };
 }

@@ -2,6 +2,7 @@
   "title": "CLI reference",
   "pages": [
     "index",
+    "lsp",
     "verifier-and-catalog",
     "host-execution",
     "fuzzing",
