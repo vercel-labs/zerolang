@@ -580,3 +580,62 @@ test("catalog verification refuses every stack-pointer write it cannot track", (
     }
   }
 });
+
+test("catalog verification proves 16-byte strided SIMD loops inside a 64-byte span and refuses real overreads", () => {
+  const mat64Params = [
+    { reg: "rdi", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 64 }, align: 16, nullable: false },
+    { reg: "rsi", name: "src", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 64 }, align: 16, nullable: false },
+  ];
+  const makeLoop = (stepHex: string, limitHex: string): string => [
+    "31 c9",                // 0000: xor ecx, ecx
+    "0f 28 04 0e",          // 0002: movaps xmm0, [rsi+rcx]
+    "0f 29 04 0f",          // 0006: movaps [rdi+rcx], xmm0
+    `48 83 c1 ${stepHex}`,  // 000a: add rcx, step
+    `48 83 f9 ${limitHex}`, // 000e: cmp rcx, limit
+    "72 ee",                // 0012: jb 0x02
+    "c3",                   // 0014: ret
+  ].join(" ");
+
+  const loopOpts = {
+    id: "math/copy64",
+    params: mat64Params,
+    returns: [],
+    clobbers: ["rcx", "xmm0", "flags"],
+    sideEffect: "mem_write",
+    terminationKind: "bounded_loop",
+    maxIterations: { op: "const", value: 8 },
+  };
+
+  // Positive: step 16, limit 64 -> rcx in {0, 16, 32, 48}, every 16-byte access stays in [0, 64).
+  const okHex = makeLoop("10", "40");
+  const okDir = writeTempBundle(okHex, makeSimdContract(hexToBuf(okHex), loopOpts));
+  try {
+    const rep = verifyCatalogBundle(okDir);
+    assert.equal(rep.ok, true, `${rep.code}: ${rep.message}`);
+    assert.equal(rep.code, "verified");
+  } finally {
+    rmSync(okDir, { recursive: true, force: true });
+  }
+
+  // Negative A: step 8, limit 64 -> rcx reaches 56 and reads [56, 72) past the 64-byte span.
+  const badStepHex = makeLoop("08", "40");
+  const badStepDir = writeTempBundle(badStepHex, makeSimdContract(hexToBuf(badStepHex), loopOpts));
+  try {
+    const rep = verifyCatalogBundle(badStepDir);
+    assert.equal(rep.ok, false, "step-8 movaps loop past 64 bytes must be refused");
+    assert.equal(rep.code, "illegal-memory-access");
+  } finally {
+    rmSync(badStepDir, { recursive: true, force: true });
+  }
+
+  // Negative B: step 16, limit 65 -> rcx reaches 64 and reads [64, 80) past the 64-byte span.
+  const badLimitHex = makeLoop("10", "41");
+  const badLimitDir = writeTempBundle(badLimitHex, makeSimdContract(hexToBuf(badLimitHex), loopOpts));
+  try {
+    const rep = verifyCatalogBundle(badLimitDir);
+    assert.equal(rep.ok, false, "step-16 movaps loop with limit 65 must be refused");
+    assert.equal(rep.code, "illegal-memory-access");
+  } finally {
+    rmSync(badLimitDir, { recursive: true, force: true });
+  }
+});
