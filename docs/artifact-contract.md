@@ -291,6 +291,12 @@ offset it resolves to, and the target the bytes reach. A source with no branch
 annotation makes no claim and is checked by the decode, the graph, and the cross-check
 alone.
 
+A call into another range leaves the leaf, so its source names the address the callee is
+pinned at, which is the caller's `caller_va` plus the displacement the bytes carry. When
+the verifier is given a call context, a call annotation is accepted when it names either
+that address or the offset inside the leaf, and a name that matches neither is
+`branch-target-mismatch`. A jump names an offset inside the leaf, never an address.
+
 The same rule applies to any other view (spaced hex pairs, decimal byte arrays):
 bytes in, bytes out, nothing assembled in between.
 

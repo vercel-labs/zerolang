@@ -144,6 +144,23 @@ function insnName(insn: DecodedInsn): string {
   return insn.opName;
 }
 
+/**
+ * The targets one decoded instruction can be said to reach: the offset it lands on inside
+ * the leaf, and, for a call checked against a call context, the address of that offset in
+ * the caller's own space. A call to another range leaves the leaf, so the source states
+ * its target as the address the callee is pinned at, and both forms name the same
+ * target.
+ */
+function reaches(insn: DecodedInsn, kind: string, target: number, callerVa: number | null): boolean {
+  if (insn.branchTarget === target) {
+    return true;
+  }
+  if (kind !== "call" || callerVa === null || insn.branchTarget === null) {
+    return false;
+  }
+  return callerVa + insn.branchTarget === target;
+}
+
 /** A label name: a letter, `.` or `_` first, then the same plus digits. */
 function isLabelName(text: string): boolean {
   return /^[A-Za-z_.][A-Za-z0-9_.]*$/.test(text);
@@ -308,9 +325,15 @@ export function readSourceTargets(lines: readonly HexLine[]): SourceRead {
 /**
  * Compares every claim with the instruction that starts on its line. Returns the first
  * disagreement, in source order, or null when the bytes reach every target the source
- * names.
+ * names. A call claim may name its target in the caller's address space, which is the
+ * form a leaf uses for a call into another range, so `callerVa` is the base that form is
+ * compared against.
  */
-export function checkSourceTargets(claims: readonly SourceClaim[], insns: readonly DecodedInsn[]): SourceProblem | null {
+export function checkSourceTargets(
+  claims: readonly SourceClaim[],
+  insns: readonly DecodedInsn[],
+  callerVa: number | null = null,
+): SourceProblem | null {
   if (claims.length === 0) {
     return null;
   }
@@ -361,12 +384,16 @@ export function checkSourceTargets(claims: readonly SourceClaim[], insns: readon
       );
     }
 
-    if (insn.branchTarget !== claim.targetOffset) {
+    if (reaches(insn, claim.kind, claim.targetOffset, callerVa) === false) {
+      const actual = insn.branchTarget;
+      const where =
+        claim.kind === "call" && callerVa !== null
+          ? at(actual) + " in the leaf, " + at(callerVa + actual) + " at the caller VA"
+          : at(actual);
       return problem(
         "branch-target-mismatch",
         "line " + String(claim.line) + ": " + claim.mnemonic + " " + claim.targetText + " names " +
-          at(claim.targetOffset) + ", but the instruction at " + at(claim.offset) + " targets " +
-          at(insn.branchTarget),
+          at(claim.targetOffset) + ", but the instruction at " + at(claim.offset) + " targets " + where,
         claim.line,
         claim.offset,
         claim.targetText,

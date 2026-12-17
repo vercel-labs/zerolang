@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { runCli } from "./harness.ts";
+import { ROOT, runCli } from "./harness.ts";
 import type { DecodedInsn } from "../src/verify/decode-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
@@ -216,6 +216,62 @@ test("create verifies the labels in the leaf it is given", () => {
   assert.match(short.stdout, /branch-target-mismatch/);
 });
 
+// The direct-call leaf the docs publish: it calls `core/find_byte@0.0.0` at 0x2000 from
+// a caller pinned at 0x1000, so the displacement is 0x0ff5. The annotation names the
+// address the callee is pinned at, not an offset inside these 13 bytes.
+const DIRECT_CALL = [
+  "0000: ba 0a 00 00 00 ; mov edx, 10",
+  "0005: 53             ; push rbx",
+  "0006: e8 f5 0f 00 00 ; call 0x2000 (core/find_byte@0.0.0)",
+  "000b: 5b             ; pop rbx",
+  "000c: c3             ; ret",
+].join("\n");
+
+function directCallFiles(leaf: string): { calls: string; leaf: string } {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-direct-call-"));
+  const contract = JSON.parse(readFileSync(join(ROOT, "catalog/core/find_byte@0.0.0/contract.json"), "utf8"));
+  const calls = join(dir, "calls.json");
+  writeFileSync(
+    calls,
+    JSON.stringify(
+      {
+        caller_range_id: "leaf_find_nl",
+        caller_va: 0x1000,
+        targets: [{ range_id: "cat_find_byte_0_0_0", entry_va: 0x2000, contract }],
+      },
+      null,
+      2,
+    ),
+    "utf8",
+  );
+  const file = join(dir, "leaf.hex");
+  writeFileSync(file, leaf, "utf8");
+  return { calls, leaf: file };
+}
+
+test("a direct call that names the callee's address verifies from a hex file", () => {
+  const files = directCallFiles(DIRECT_CALL);
+  const result = runCli(["verify-leaf", "--file", files.leaf, "--calls", files.calls]);
+  const report = JSON.parse(result.stdout) as Report;
+
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.sourceTargets, { lines: 5, labels: 0, checked: 1 });
+});
+
+test("a direct call whose annotation names another address is refused", () => {
+  const files = directCallFiles(DIRECT_CALL.replace("call 0x2000", "call 0x2001"));
+  const result = runCli(["verify-leaf", "--file", files.leaf, "--calls", files.calls]);
+  const report = JSON.parse(result.stdout) as Report;
+
+  assert.equal(result.status, 1);
+  assert.equal(report.code, "branch-target-mismatch", report.message);
+  assert.equal(report.sourceLine, 3);
+  assert.equal(report.intendedOffset, 0x2001);
+  assert.equal(report.actualTarget, 0x1000);
+  assert.match(report.message, /2000 at the caller VA/);
+});
+
 // The v1 leaf subset has no call encoding, so a call is checked here at the level the
 // check sees: a decoded instruction that carries a direct target.
 function insn(offset: number, opName: string, branchTarget: number | null): DecodedInsn {
@@ -293,4 +349,16 @@ test("a call one byte short of its label is refused", () => {
 test("a call that lands on its label is accepted", () => {
   const insns = [insn(0, "xor", null), insn(2, "call", 0x08), insn(7, "ret", null), insn(8, "ret", null)];
   assert.equal(checkSourceTargets(claimsOf(CALL_SOURCE), insns), null);
+});
+
+test("a call may name its target at the caller VA, and only a call", () => {
+  const insns = [insn(0, "call", 0x1000)];
+  const claim = claimsOf("0000: e8 fb 0f 00 00     ; call 0x2000");
+
+  assert.notEqual(checkSourceTargets(claim, insns), null, "without a call context the address is no name");
+  assert.equal(checkSourceTargets(claim, insns, 0x1000), null);
+  assert.notEqual(checkSourceTargets(claim, insns, 0x1001), null, "a caller at 0x1001 reaches 0x2001");
+
+  const jump = claimsOf("0000: e9 fb 0f 00 00     ; jmp 0x2000");
+  assert.notEqual(checkSourceTargets(jump, [insn(0, "jmp", 0x1000)], 0x1000), null, "a jump never leaves the leaf");
 });
