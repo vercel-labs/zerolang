@@ -23,7 +23,7 @@ const PR9_ROUTINES: readonly ShadeSpec[] = [
   { id: "shade/bump_perturb", dir: "catalog/shade/bump_perturb@0.0.0", expectedBytes: 112, expectedStack: 0, hasRodata: false },
   { id: "shade/noise_grad_3d", dir: "catalog/shade/noise_grad_3d@0.0.0", expectedBytes: 758, expectedStack: 80, hasRodata: false },
   { id: "shade/sky_nishita", dir: "catalog/shade/sky_nishita@0.0.0", expectedBytes: 496, expectedStack: 0, hasRodata: true },
-  { id: "shade/brdf_ggx_eval", dir: "catalog/shade/brdf_ggx_eval@0.0.0", expectedBytes: 1175, expectedStack: 96, hasRodata: false },
+  { id: "shade/brdf_ggx_eval", dir: "catalog/shade/brdf_ggx_eval@0.0.0", expectedBytes: 1299, expectedStack: 96, hasRodata: false },
   { id: "shade/brdf_ggx_sample", dir: "catalog/shade/brdf_ggx_sample@0.0.0", expectedBytes: 1307, expectedStack: 112, hasRodata: false },
 ];
 
@@ -294,6 +294,27 @@ for _ in range(200):
 # Back-lit must return 0
 o_back, pdf_back = call_s(fn_eval, rdi=a_mat, x0=[0,0,1,0], x1=[0,0,-1,0], x2=[0,0,1,0], x3=[1,0,0,0])
 assert o_back == (0.0, 0.0, 0.0, 0.0) and pdf_back[0] == 0.0
+
+# White-dielectric grazing-incidence white-furnace energy conservation (<= 1.0)
+for alpha, coat in ((0.2, 0.0), (0.5, 0.0), (0.2, 1.0), (0.5, 1.0)):
+    p_mat.seek(0)
+    p_mat.write(struct.pack("<12f", 1.0,1.0,1.0,0.0, 0.04,0.04,0.04,0.0, alpha,alpha,coat,0.15))
+    for nv in (0.01, 0.05, 0.2, 1.0):
+        vx = math.sqrt(max(0.0, 1.0 - nv*nv))
+        v = [f32(vx), 0.0, f32(nv), 0.0]
+        nt, np_ = 24, 32
+        dth = (math.pi * 0.5) / nt
+        dph = (2.0 * math.pi) / np_
+        e_acc = 0.0
+        for it in range(nt):
+            th = (it + 0.5) * dth
+            st, ct = math.sin(th), math.cos(th)
+            for ip in range(np_):
+                ph = (ip + 0.5) * dph
+                l = [f32(st*math.cos(ph)), f32(st*math.sin(ph)), f32(ct), 0.0]
+                ov, _ = call_s(fn_eval, rdi=a_mat, x0=v, x1=l, x2=[0,0,1,0], x3=[1,0,0,0])
+                e_acc += ov[0] * st * dth * dph
+        assert 0.0 < e_acc <= 1.0, (alpha, coat, nv, e_acc)
 
 # --- 8. brdf_ggx_sample (white-furnace energy conservation test!) ---
 p8, fn_samp = load_bin("shade/brdf_ggx_sample@0.0.0")

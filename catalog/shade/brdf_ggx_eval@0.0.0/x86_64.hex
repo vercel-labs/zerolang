@@ -13,7 +13,7 @@
 002f: b8 bd 37 86 35                   ; mov eax,0x358637bd
 0034: 66 0f 6e f8                      ; movd xmm7,eax
 0038: 0f 2e e7                         ; ucomiss xmm4,xmm7
-003b: 0f 86 4b 04 00 00                ; jbe 0x48c
+003b: 0f 86 c7 04 00 00                ; jbe 0x508
 0041: 0f 28 e9                         ; movaps xmm5,xmm1
 0044: 0f 59 ea                         ; mulps xmm5,xmm2
 0047: 0f 28 f5                         ; movaps xmm6,xmm5
@@ -22,7 +22,7 @@
 0052: 0f 12 f5                         ; movhlps xmm6,xmm5
 0055: f3 0f 58 ee                      ; addss xmm5,xmm6
 0059: 0f 2e ef                         ; ucomiss xmm5,xmm7
-005c: 0f 86 2a 04 00 00                ; jbe 0x48c
+005c: 0f 86 a6 04 00 00                ; jbe 0x508
 0062: f3 0f 11 64 24 50                ; movss DWORD PTR [rsp+0x50],xmm4
 0068: f3 0f 11 6c 24 54                ; movss DWORD PTR [rsp+0x54],xmm5
 006e: 44 0f 28 c0                      ; movaps xmm8,xmm0
@@ -37,7 +37,7 @@
 008f: b8 a5 94 8c 2b                   ; mov eax,0x2b8c94a5
 0094: 66 0f 6e e8                      ; movd xmm5,eax
 0098: 0f 2e e5                         ; ucomiss xmm4,xmm5
-009b: 0f 82 eb 03 00 00                ; jb 0x48c
+009b: 0f 82 67 04 00 00                ; jb 0x508
 00a1: f3 0f 51 e4                      ; sqrtss xmm4,xmm4
 00a5: 0f c6 e4 00                      ; shufps xmm4,xmm4,0x0
 00a9: 44 0f 5e c4                      ; divps xmm8,xmm4
@@ -192,98 +192,126 @@
 0307: 45 0f c6 db 00                   ; shufps xmm11,xmm11,0x0
 030c: 41 0f 28 e3                      ; movaps xmm4,xmm11
 0310: 0f 59 e3                         ; mulps xmm4,xmm3
-0313: 0f 28 e9                         ; movaps xmm5,xmm1
-0316: 0f 5c eb                         ; subps xmm5,xmm3
-0319: 0f 59 2f                         ; mulps xmm5,XMMWORD PTR [rdi]
-031c: b8 83 f9 a2 3e                   ; mov eax,0x3ea2f983
-0321: 66 0f 6e d0                      ; movd xmm2,eax
-0325: 0f c6 d2 00                      ; shufps xmm2,xmm2,0x0
-0329: 0f 59 ea                         ; mulps xmm5,xmm2
-032c: 0f 58 e5                         ; addps xmm4,xmm5
-032f: f3 0f 10 57 1c                   ; movss xmm2,DWORD PTR [rdi+0x1c]
-0334: 0f 28 e9                         ; movaps xmm5,xmm1
-0337: f3 0f 5c 6c 24 58                ; subss xmm5,DWORD PTR [rsp+0x58]
-033d: f3 0f 59 ed                      ; mulss xmm5,xmm5
-0341: f3 0f 59 d5                      ; mulss xmm2,xmm5
-0345: f3 0f 10 6c 24 50                ; movss xmm5,DWORD PTR [rsp+0x50]
-034b: f3 0f 58 6c 24 54                ; addss xmm5,DWORD PTR [rsp+0x54]
-0351: f3 0f 10 74 24 50                ; movss xmm6,DWORD PTR [rsp+0x50]
-0357: f3 0f 59 74 24 54                ; mulss xmm6,DWORD PTR [rsp+0x54]
-035d: f3 0f 5c ee                      ; subss xmm5,xmm6
-0361: b8 00 00 80 40                   ; mov eax,0x40800000
-0366: 66 0f 6e f0                      ; movd xmm6,eax
-036a: f3 0f 59 ee                      ; mulss xmm5,xmm6
-036e: b8 17 b7 d1 38                   ; mov eax,0x38d1b717
-0373: 66 0f 6e f0                      ; movd xmm6,eax
-0377: f3 0f 58 ee                      ; addss xmm5,xmm6
-037b: f3 0f 5e d5                      ; divss xmm2,xmm5
-037f: 0f c6 d2 00                      ; shufps xmm2,xmm2,0x0
-0383: 0f 59 17                         ; mulps xmm2,XMMWORD PTR [rdi]
-0386: 0f 58 e2                         ; addps xmm4,xmm2
-0389: f3 0f 10 57 2c                   ; movss xmm2,DWORD PTR [rdi+0x2c]
-038e: b8 0a d7 23 3c                   ; mov eax,0x3c23d70a
-0393: 66 0f 6e e8                      ; movd xmm5,eax
-0397: f3 0f 5f d5                      ; maxss xmm2,xmm5
-039b: f3 0f 59 d2                      ; mulss xmm2,xmm2
-039f: 0f 28 ea                         ; movaps xmm5,xmm2
-03a2: f3 0f 5c e9                      ; subss xmm5,xmm1
-03a6: f3 0f 10 74 24 58                ; movss xmm6,DWORD PTR [rsp+0x58]
-03ac: f3 0f 59 f6                      ; mulss xmm6,xmm6
-03b0: f3 0f 59 ee                      ; mulss xmm5,xmm6
-03b4: f3 0f 58 e9                      ; addss xmm5,xmm1
-03b8: f3 0f 59 ed                      ; mulss xmm5,xmm5
-03bc: b8 83 f9 a2 3e                   ; mov eax,0x3ea2f983
-03c1: 66 0f 6e f0                      ; movd xmm6,eax
-03c5: f3 0f 59 f2                      ; mulss xmm6,xmm2
-03c9: f3 0f 5e f5                      ; divss xmm6,xmm5
-03cd: 0f 28 e9                         ; movaps xmm5,xmm1
-03d0: f3 0f 5c ea                      ; subss xmm5,xmm2
-03d4: f3 0f 10 5c 24 50                ; movss xmm3,DWORD PTR [rsp+0x50]
-03da: f3 0f 59 db                      ; mulss xmm3,xmm3
-03de: f3 0f 59 dd                      ; mulss xmm3,xmm5
-03e2: f3 0f 58 da                      ; addss xmm3,xmm2
-03e6: f3 0f 51 db                      ; sqrtss xmm3,xmm3
-03ea: f3 0f 59 5c 24 54                ; mulss xmm3,DWORD PTR [rsp+0x54]
-03f0: f3 0f 10 44 24 54                ; movss xmm0,DWORD PTR [rsp+0x54]
-03f6: f3 0f 59 c0                      ; mulss xmm0,xmm0
-03fa: f3 0f 59 c5                      ; mulss xmm0,xmm5
-03fe: f3 0f 58 c2                      ; addss xmm0,xmm2
-0402: f3 0f 51 c0                      ; sqrtss xmm0,xmm0
-0406: f3 0f 59 44 24 50                ; mulss xmm0,DWORD PTR [rsp+0x50]
-040c: f3 0f 58 d8                      ; addss xmm3,xmm0
-0410: b8 bd 37 86 35                   ; mov eax,0x358637bd
-0415: 66 0f 6e c0                      ; movd xmm0,eax
-0419: f3 0f 5f d8                      ; maxss xmm3,xmm0
-041d: b8 00 00 00 3f                   ; mov eax,0x3f000000
-0422: 66 0f 6e c0                      ; movd xmm0,eax
-0426: f3 0f 5e c3                      ; divss xmm0,xmm3
-042a: f3 0f 59 f0                      ; mulss xmm6,xmm0
-042e: b8 14 ae 75 3f                   ; mov eax,0x3f75ae14
-0433: 66 0f 6e c0                      ; movd xmm0,eax
-0437: f3 0f 59 c7                      ; mulss xmm0,xmm7
-043b: b8 0a d7 23 3d                   ; mov eax,0x3d23d70a
-0440: 66 0f 6e d8                      ; movd xmm3,eax
-0444: f3 0f 58 c3                      ; addss xmm0,xmm3
-0448: f3 0f 59 47 28                   ; mulss xmm0,DWORD PTR [rdi+0x28]
-044d: f3 0f 59 f0                      ; mulss xmm6,xmm0
-0451: 0f c6 f6 00                      ; shufps xmm6,xmm6,0x0
-0455: 0f 28 d9                         ; movaps xmm3,xmm1
-0458: f3 0f 5c d8                      ; subss xmm3,xmm0
-045c: 0f c6 db 00                      ; shufps xmm3,xmm3,0x0
-0460: 0f 59 e3                         ; mulps xmm4,xmm3
-0463: 0f 58 e6                         ; addps xmm4,xmm6
-0466: f3 0f 10 44 24 54                ; movss xmm0,DWORD PTR [rsp+0x54]
-046c: 0f c6 c0 00                      ; shufps xmm0,xmm0,0x0
-0470: 0f 59 c4                         ; mulps xmm0,xmm4
-0473: 0f 57 db                         ; xorps xmm3,xmm3
-0476: 0f 12 d0                         ; movhlps xmm2,xmm0
-0479: 0f 14 d3                         ; unpcklps xmm2,xmm3
-047c: 0f 16 c2                         ; movlhps xmm0,xmm2
-047f: 0f 57 c9                         ; xorps xmm1,xmm1
-0482: f3 41 0f 10 cf                   ; movss xmm1,xmm15
-0487: 48 83 c4 60                      ; add rsp,0x60
-048b: c3                               ; ret
-048c: 0f 57 c0                         ; xorps xmm0,xmm0
-048f: 0f 57 c9                         ; xorps xmm1,xmm1
-0492: 48 83 c4 60                      ; add rsp,0x60
-0496: c3                               ; ret
+0313: 44 0f 28 c1                      ; movaps xmm8,xmm1
+0317: f3 44 0f 5c 44 24 50             ; subss xmm8,DWORD PTR [rsp+0x50]
+031e: 41 0f 28 d0                      ; movaps xmm2,xmm8
+0322: f3 0f 59 d2                      ; mulss xmm2,xmm2
+0326: f3 0f 59 d2                      ; mulss xmm2,xmm2
+032a: f3 44 0f 59 c2                   ; mulss xmm8,xmm2
+032f: 44 0f 28 c9                      ; movaps xmm9,xmm1
+0333: f3 44 0f 5c 4c 24 54             ; subss xmm9,DWORD PTR [rsp+0x54]
+033a: 41 0f 28 d1                      ; movaps xmm2,xmm9
+033e: f3 0f 59 d2                      ; mulss xmm2,xmm2
+0342: f3 0f 59 d2                      ; mulss xmm2,xmm2
+0346: f3 44 0f 59 ca                   ; mulss xmm9,xmm2
+034b: 0f 28 e9                         ; movaps xmm5,xmm1
+034e: 0f 5c 6f 10                      ; subps xmm5,XMMWORD PTR [rdi+0x10]
+0352: 0f 59 ed                         ; mulps xmm5,xmm5
+0355: 0f 28 d1                         ; movaps xmm2,xmm1
+0358: f3 41 0f 5c d0                   ; subss xmm2,xmm8
+035d: 0f 28 d9                         ; movaps xmm3,xmm1
+0360: f3 41 0f 5c d9                   ; subss xmm3,xmm9
+0365: f3 0f 59 d3                      ; mulss xmm2,xmm3
+0369: 0f c6 d2 00                      ; shufps xmm2,xmm2,0x0
+036d: 0f 59 ea                         ; mulps xmm5,xmm2
+0370: 0f 59 2f                         ; mulps xmm5,XMMWORD PTR [rdi]
+0373: b8 83 f9 a2 3e                   ; mov eax,0x3ea2f983
+0378: 66 0f 6e d0                      ; movd xmm2,eax
+037c: 0f c6 d2 00                      ; shufps xmm2,xmm2,0x0
+0380: 0f 59 ea                         ; mulps xmm5,xmm2
+0383: 0f 58 e5                         ; addps xmm4,xmm5
+0386: f3 0f 10 57 1c                   ; movss xmm2,DWORD PTR [rdi+0x1c]
+038b: 0f 28 e9                         ; movaps xmm5,xmm1
+038e: f3 0f 5c 6c 24 58                ; subss xmm5,DWORD PTR [rsp+0x58]
+0394: f3 0f 59 ed                      ; mulss xmm5,xmm5
+0398: f3 0f 59 d5                      ; mulss xmm2,xmm5
+039c: f3 0f 10 6c 24 50                ; movss xmm5,DWORD PTR [rsp+0x50]
+03a2: f3 0f 58 6c 24 54                ; addss xmm5,DWORD PTR [rsp+0x54]
+03a8: f3 0f 10 74 24 50                ; movss xmm6,DWORD PTR [rsp+0x50]
+03ae: f3 0f 59 74 24 54                ; mulss xmm6,DWORD PTR [rsp+0x54]
+03b4: f3 0f 5c ee                      ; subss xmm5,xmm6
+03b8: b8 00 00 80 40                   ; mov eax,0x40800000
+03bd: 66 0f 6e f0                      ; movd xmm6,eax
+03c1: f3 0f 59 ee                      ; mulss xmm5,xmm6
+03c5: b8 17 b7 d1 38                   ; mov eax,0x38d1b717
+03ca: 66 0f 6e f0                      ; movd xmm6,eax
+03ce: f3 0f 58 ee                      ; addss xmm5,xmm6
+03d2: f3 0f 5e d5                      ; divss xmm2,xmm5
+03d6: 0f c6 d2 00                      ; shufps xmm2,xmm2,0x0
+03da: 0f 59 17                         ; mulps xmm2,XMMWORD PTR [rdi]
+03dd: 0f 58 e2                         ; addps xmm4,xmm2
+03e0: f3 0f 10 57 2c                   ; movss xmm2,DWORD PTR [rdi+0x2c]
+03e5: b8 0a d7 23 3c                   ; mov eax,0x3c23d70a
+03ea: 66 0f 6e e8                      ; movd xmm5,eax
+03ee: f3 0f 5f d5                      ; maxss xmm2,xmm5
+03f2: f3 0f 59 d2                      ; mulss xmm2,xmm2
+03f6: 0f 28 ea                         ; movaps xmm5,xmm2
+03f9: f3 0f 5c e9                      ; subss xmm5,xmm1
+03fd: f3 0f 10 74 24 58                ; movss xmm6,DWORD PTR [rsp+0x58]
+0403: f3 0f 59 f6                      ; mulss xmm6,xmm6
+0407: f3 0f 59 ee                      ; mulss xmm5,xmm6
+040b: f3 0f 58 e9                      ; addss xmm5,xmm1
+040f: f3 0f 59 ed                      ; mulss xmm5,xmm5
+0413: b8 83 f9 a2 3e                   ; mov eax,0x3ea2f983
+0418: 66 0f 6e f0                      ; movd xmm6,eax
+041c: f3 0f 59 f2                      ; mulss xmm6,xmm2
+0420: f3 0f 5e f5                      ; divss xmm6,xmm5
+0424: 0f 28 e9                         ; movaps xmm5,xmm1
+0427: f3 0f 5c ea                      ; subss xmm5,xmm2
+042b: f3 0f 10 5c 24 50                ; movss xmm3,DWORD PTR [rsp+0x50]
+0431: f3 0f 59 db                      ; mulss xmm3,xmm3
+0435: f3 0f 59 dd                      ; mulss xmm3,xmm5
+0439: f3 0f 58 da                      ; addss xmm3,xmm2
+043d: f3 0f 51 db                      ; sqrtss xmm3,xmm3
+0441: f3 0f 59 5c 24 54                ; mulss xmm3,DWORD PTR [rsp+0x54]
+0447: f3 0f 10 44 24 54                ; movss xmm0,DWORD PTR [rsp+0x54]
+044d: f3 0f 59 c0                      ; mulss xmm0,xmm0
+0451: f3 0f 59 c5                      ; mulss xmm0,xmm5
+0455: f3 0f 58 c2                      ; addss xmm0,xmm2
+0459: f3 0f 51 c0                      ; sqrtss xmm0,xmm0
+045d: f3 0f 59 44 24 50                ; mulss xmm0,DWORD PTR [rsp+0x50]
+0463: f3 0f 58 d8                      ; addss xmm3,xmm0
+0467: b8 bd 37 86 35                   ; mov eax,0x358637bd
+046c: 66 0f 6e c0                      ; movd xmm0,eax
+0470: f3 0f 5f d8                      ; maxss xmm3,xmm0
+0474: b8 00 00 00 3f                   ; mov eax,0x3f000000
+0479: 66 0f 6e c0                      ; movd xmm0,eax
+047d: f3 0f 5e c3                      ; divss xmm0,xmm3
+0481: f3 0f 59 f0                      ; mulss xmm6,xmm0
+0485: b8 14 ae 75 3f                   ; mov eax,0x3f75ae14
+048a: 66 0f 6e c0                      ; movd xmm0,eax
+048e: f3 0f 59 c7                      ; mulss xmm0,xmm7
+0492: b8 0a d7 23 3d                   ; mov eax,0x3d23d70a
+0497: 66 0f 6e d8                      ; movd xmm3,eax
+049b: f3 0f 58 c3                      ; addss xmm0,xmm3
+049f: f3 0f 59 47 28                   ; mulss xmm0,DWORD PTR [rdi+0x28]
+04a4: f3 0f 59 f0                      ; mulss xmm6,xmm0
+04a8: 0f c6 f6 00                      ; shufps xmm6,xmm6,0x0
+04ac: f3 45 0f 5f c1                   ; maxss xmm8,xmm9
+04b1: b8 14 ae 75 3f                   ; mov eax,0x3f75ae14
+04b6: 66 0f 6e c0                      ; movd xmm0,eax
+04ba: f3 41 0f 59 c0                   ; mulss xmm0,xmm8
+04bf: b8 0a d7 23 3d                   ; mov eax,0x3d23d70a
+04c4: 66 0f 6e d8                      ; movd xmm3,eax
+04c8: f3 0f 58 c3                      ; addss xmm0,xmm3
+04cc: f3 0f 59 47 28                   ; mulss xmm0,DWORD PTR [rdi+0x28]
+04d1: 0f 28 d9                         ; movaps xmm3,xmm1
+04d4: f3 0f 5c d8                      ; subss xmm3,xmm0
+04d8: 0f c6 db 00                      ; shufps xmm3,xmm3,0x0
+04dc: 0f 59 e3                         ; mulps xmm4,xmm3
+04df: 0f 58 e6                         ; addps xmm4,xmm6
+04e2: f3 0f 10 44 24 54                ; movss xmm0,DWORD PTR [rsp+0x54]
+04e8: 0f c6 c0 00                      ; shufps xmm0,xmm0,0x0
+04ec: 0f 59 c4                         ; mulps xmm0,xmm4
+04ef: 0f 57 db                         ; xorps xmm3,xmm3
+04f2: 0f 12 d0                         ; movhlps xmm2,xmm0
+04f5: 0f 14 d3                         ; unpcklps xmm2,xmm3
+04f8: 0f 16 c2                         ; movlhps xmm0,xmm2
+04fb: 0f 57 c9                         ; xorps xmm1,xmm1
+04fe: f3 41 0f 10 cf                   ; movss xmm1,xmm15
+0503: 48 83 c4 60                      ; add rsp,0x60
+0507: c3                               ; ret
+0508: 0f 57 c0                         ; xorps xmm0,xmm0
+050b: 0f 57 c9                         ; xorps xmm1,xmm1
+050e: 48 83 c4 60                      ; add rsp,0x60
+0512: c3                               ; ret
