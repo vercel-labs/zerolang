@@ -211,36 +211,93 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang lld
 
+      - name: Cache Zig ${{ env.ZIG_VERSION }}
+        id: zig-cache
+        if: matrix.target != '' || runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/zig-${{ env.ZIG_VERSION }}
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-v1
+
       - name: Install Zig ${{ env.ZIG_VERSION }}
         if: matrix.target != '' || runner.os == 'Windows'
         shell: bash
         run: |
           set -euo pipefail
-          case "${{ runner.os }}-${{ runner.arch }}" in
-            Linux-X64) zig_platform=x86_64-linux; archive=tar.xz ;;
-            Linux-ARM64) zig_platform=aarch64-linux; archive=tar.xz ;;
-            macOS-ARM64) zig_platform=aarch64-macos; archive=tar.xz ;;
-            macOS-X64) zig_platform=x86_64-macos; archive=tar.xz ;;
-            Windows-X64) zig_platform=x86_64-windows; archive=zip ;;
-            *)
-              echo "::error::no Zig archive for ${{ runner.os }}-${{ runner.arch }}"
-              exit 1
-              ;;
-          esac
-          url="https://ziglang.org/download/${ZIG_VERSION}/zig-${zig_platform}-${ZIG_VERSION}.${archive}"
-          mkdir -p "$RUNNER_TEMP/zig"
-          curl --fail --silent --show-error --location "$url" -o "$RUNNER_TEMP/zig/zig.$archive"
-          if [ "$archive" = "zip" ]; then
-            # Git Bash on Windows may ship a tar that cannot read zip archives.
-            if command -v unzip >/dev/null 2>&1; then
-              unzip -q -o "$RUNNER_TEMP/zig/zig.zip" -d "$RUNNER_TEMP/zig"
+          zig_dir="$RUNNER_TEMP/zig-${ZIG_VERSION}"
+          if [ "${{ steps.zig-cache.outputs.cache-hit }}" != "true" ]; then
+            case "${{ runner.os }}-${{ runner.arch }}" in
+              Linux-X64)
+                zig_platform=x86_64-linux
+                archive=tar.xz
+                expected_sha256=70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
+                ;;
+              Linux-ARM64)
+                zig_platform=aarch64-linux
+                archive=tar.xz
+                expected_sha256=ea4b09bfb22ec6f6c6ceac57ab63efb6b46e17ab08d21f69f3a48b38e1534f17
+                ;;
+              macOS-ARM64)
+                zig_platform=aarch64-macos
+                archive=tar.xz
+                expected_sha256=b23d70deaa879b5c2d486ed3316f7eaa53e84acf6fc9cc747de152450d401489
+                ;;
+              macOS-X64)
+                zig_platform=x86_64-macos
+                archive=tar.xz
+                expected_sha256=0387557ed1877bc6a2e1802c8391953baddba76081876301c522f52977b52ba7
+                ;;
+              Windows-X64)
+                zig_platform=x86_64-windows
+                archive=zip
+                expected_sha256=68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e
+                ;;
+              *)
+                echo "::error::no Zig archive for ${{ runner.os }}-${{ runner.arch }}"
+                exit 1
+                ;;
+            esac
+            url="https://ziglang.org/download/${ZIG_VERSION}/zig-${zig_platform}-${ZIG_VERSION}.${archive}"
+            archive_path="$RUNNER_TEMP/zig-${ZIG_VERSION}.${archive}"
+            rm -rf "$zig_dir" "$archive_path"
+            mkdir -p "$zig_dir"
+            curl --fail --silent --show-error --location \
+              --retry 5 --retry-delay 5 --retry-all-errors \
+              --connect-timeout 30 --max-time 300 \
+              "$url" -o "$archive_path"
+            if command -v sha256sum >/dev/null 2>&1; then
+              actual_sha256="$(sha256sum "$archive_path" | awk '{print $1}')"
             else
-              powershell -NoProfile -Command "Expand-Archive -Force -Path '$(cygpath -w "$RUNNER_TEMP/zig/zig.zip")' -DestinationPath '$(cygpath -w "$RUNNER_TEMP/zig")'"
+              actual_sha256="$(shasum -a 256 "$archive_path" | awk '{print $1}')"
             fi
-          else
-            tar -xf "$RUNNER_TEMP/zig/zig.$archive" -C "$RUNNER_TEMP/zig"
+            if [ "$actual_sha256" != "$expected_sha256" ]; then
+              echo "::error::Zig archive checksum mismatch: expected $expected_sha256, got $actual_sha256"
+              exit 1
+            fi
+            if [ "$archive" = "zip" ]; then
+              # Prefer native Win32 extractors over MSYS2 unzip or PowerShell Expand-Archive,
+              # which take several minutes on the 13,000+ files in the Windows Zig archive.
+              if command -v 7z >/dev/null 2>&1; then
+                7z x -y -bd "-o$(cygpath -w "$zig_dir")" "$(cygpath -w "$archive_path")" >/dev/null
+              elif [ -x "/c/Program Files/7-Zip/7z.exe" ]; then
+                "/c/Program Files/7-Zip/7z.exe" x -y -bd "-o$(cygpath -w "$zig_dir")" "$(cygpath -w "$archive_path")" >/dev/null
+              elif [ -x "/c/Windows/System32/tar.exe" ]; then
+                /c/Windows/System32/tar.exe -xf "$(cygpath -w "$archive_path")" -C "$(cygpath -w "$zig_dir")"
+              elif command -v unzip >/dev/null 2>&1; then
+                unzip -q -o "$archive_path" -d "$zig_dir"
+              else
+                powershell -NoProfile -Command "Expand-Archive -Force -Path '$(cygpath -w "$archive_path")' -DestinationPath '$(cygpath -w "$zig_dir")'"
+              fi
+            else
+              tar -xf "$archive_path" -C "$zig_dir"
+            fi
+            rm -f "$archive_path"
           fi
-          zig_bin="$(find "$RUNNER_TEMP/zig" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          zig_bin="$(find "$zig_dir" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          if [ -z "$zig_bin" ]; then
+            echo "::error::extracted Zig directory not found under $zig_dir"
+            exit 1
+          fi
           if [ "${{ runner.os }}" = "Windows" ]; then
             echo "$(cygpath -w "$zig_bin")" >> "$GITHUB_PATH"
             "$zig_bin/zig.exe" version
@@ -299,16 +356,43 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.tag }}
 
+      - name: Cache Zig ${{ env.ZIG_VERSION }}
+        id: zig-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/zig-${{ env.ZIG_VERSION }}
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-v1
+
       - name: Install Zig ${{ env.ZIG_VERSION }}
         shell: bash
         run: |
           set -euo pipefail
-          url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
-          mkdir -p "$RUNNER_TEMP/zig"
-          curl --fail --silent --show-error --location "$url" -o "$RUNNER_TEMP/zig/zig.tar.xz"
-          tar -xf "$RUNNER_TEMP/zig/zig.tar.xz" -C "$RUNNER_TEMP/zig"
-          zig_bin="$(find "$RUNNER_TEMP/zig" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          zig_dir="$RUNNER_TEMP/zig-${ZIG_VERSION}"
+          if [ "${{ steps.zig-cache.outputs.cache-hit }}" != "true" ]; then
+            url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+            expected_sha256="70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00"
+            archive_path="$RUNNER_TEMP/zig-${ZIG_VERSION}.tar.xz"
+            rm -rf "$zig_dir" "$archive_path"
+            mkdir -p "$zig_dir"
+            curl --fail --silent --show-error --location \
+              --retry 5 --retry-delay 5 --retry-all-errors \
+              --connect-timeout 30 --max-time 300 \
+              "$url" -o "$archive_path"
+            actual_sha256="$(sha256sum "$archive_path" | awk '{print $1}')"
+            if [ "$actual_sha256" != "$expected_sha256" ]; then
+              echo "::error::Zig archive checksum mismatch: expected $expected_sha256, got $actual_sha256"
+              exit 1
+            fi
+            tar -xf "$archive_path" -C "$zig_dir"
+            rm -f "$archive_path"
+          fi
+          zig_bin="$(find "$zig_dir" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          if [ -z "$zig_bin" ]; then
+            echo "::error::extracted Zig directory not found under $zig_dir"
+            exit 1
+          fi
           echo "$zig_bin" >> "$GITHUB_PATH"
+          "$zig_bin/zig" version
 
       # guest-exec is x86-64 only: its register capture, its trace and its leaf entry are
       # written for that ISA, and the v1 target of record is linux-x86_64. A static build runs
