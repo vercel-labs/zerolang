@@ -17,7 +17,7 @@ import { decodeAndVerifyPng } from "../render3d/lib.ts";
 const DIR = dirname(fileURLToPath(import.meta.url));
 const HEX_PATH = join(DIR, "ocean.hex");
 const EXPECTED_BYTES = 16_384;
-const EXPECTED_SHA256 = "a8614b15a165eb902959fdb3abb4772e5004d46c42aeb9928551252375679e4c";
+const EXPECTED_SHA256 = "64cb31eaf9dee4bd4daa9c1322022809fe099cdd411722d8578e3260a6570b9c";
 
 function readU16LE(bytes: readonly number[], off: number): number {
   return (bytes[off] as number) | ((bytes[off + 1] as number) << 8);
@@ -147,8 +147,8 @@ test("ocean runs under guest-exec (default 16 MiB RSS) and emits a verified seam
     const seaB = rgb[seaOff + 2]!;
     assert.ok(seaB > seaR, `expected blue-green ocean at (20,54), got R=${seaR} B=${seaB}`);
 
-    // Wide images (2400x16 and 3840x16) must not overflow Adler-32 or scanline/stream buffers
-    for (const [w, h] of [[2400, 16], [3840, 16]] as const) {
+    // Wide images (2400x16, 3840x16, and max-width 21840x1) must not overflow Adler-32 or scanline/stream buffers
+    for (const [w, h] of [[2400, 16], [3840, 16], [21_840, 1]] as const) {
       const widePath = join(tempDir, `wide_${w}x${h}.png`);
       const rw = spawnSync(binPath, [], { input: buildInput(w, h, 0.0, 0, widePath), timeout: 15_000 });
       assert.equal(rw.status, 0, `ocean ${w}x${h} exited ${String(rw.status)}`);
@@ -173,8 +173,8 @@ test("ocean runs under guest-exec (default 16 MiB RSS) and emits a verified seam
     const rZeroW = spawnSync(binPath, [], { input: buildInput(0, 16, 0.0, 1), timeout: 5_000 });
     assert.equal(rZeroW.status, 1, `expected exit 1 on width=0, got ${String(rZeroW.status)}`);
 
-    const rHugeW = spawnSync(binPath, [], { input: buildInput(25_000, 16, 0.0, 1), timeout: 5_000 });
-    assert.equal(rHugeW.status, 1, `expected exit 1 on width=25000, got ${String(rHugeW.status)}`);
+    const rOverMaxW = spawnSync(binPath, [], { input: buildInput(21_841, 1, 0.0, 1), timeout: 5_000 });
+    assert.equal(rOverMaxW.status, 1, `expected exit 1 on width=21841, got ${String(rOverMaxW.status)}`);
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }

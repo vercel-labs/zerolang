@@ -2352,11 +2352,11 @@
 ; data:
 30cc: cc cc cc cc
 ; code:
-; png_open_checked (0x30d0): validate width in [1..21844] and height >= 1, open output fd unless dry-run (exit 1 on error)
+; png_open_checked (0x30d0): validate width in [1..21840] and height >= 1, open output fd unless dry-run (exit 1 on error)
 30d0: 41 8b 45 08                ; png_open_checked: mov eax, [r13+8]
 30d4: 85 c0                      ; test eax, eax
 30d6: 74 e8                      ; jz io_fail_exit
-30d8: 3d 54 55 00 00             ; cmp eax, 21844
+30d8: 3d 50 55 00 00             ; cmp eax, 21840
 30dd: 77 e1                      ; ja io_fail_exit
 30df: 41 8b 45 0c                ; mov eax, [r13+12]
 30e3: 85 c0                      ; test eax, eax
