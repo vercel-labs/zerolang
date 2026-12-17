@@ -551,9 +551,57 @@ test("CLI `catalog verify --contract --hex` verifies bytes against a contract an
   assert.equal(report.ok, true);
   assert.equal(report.code, "verified");
 
-  const bad = runCli(["catalog", "verify", "--contract", contractFile, "--hex", "0f", "--json"]);
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-bad-hex-contract-"));
+  const badContract = JSON.parse(readFileSync(contractFile, "utf8")) as Record<string, unknown>;
+  badContract["code_bytes"] = 1;
+  badContract["code_sha256"] = sha256Buffer(Buffer.from([0x0f]));
+  const badContractPath = join(tmp, "contract.json");
+  writeFileSync(badContractPath, JSON.stringify(badContract, null, 2));
+
+  const bad = runCli(["catalog", "verify", "--contract", badContractPath, "--hex", "0f", "--json"]);
   assert.equal(bad.status, 1);
   assert.equal((JSON.parse(bad.stdout) as CatalogReport).code, "undecodable");
+});
+
+test("CLI `catalog verify --contract --hex` refuses bytes whose length or digest disagrees with the contract", () => {
+  const dir = join(ROOT, "catalog/sys/close@0.0.0");
+  const contractFile = join(dir, "contract.json");
+  const bin = readFileSync(join(dir, "x86_64.bin"));
+  const exactHex = Array.from(bin, (b) => b.toString(16).padStart(2, "0")).join(" ");
+
+  const exact = runCli(["catalog", "verify", "--contract", contractFile, "--hex", exactHex, "--json"]);
+  assert.equal(exact.status, 0, exact.stdout);
+  assert.equal((JSON.parse(exact.stdout) as CatalogReport).code, "audited-syscall-verified");
+
+  // Same length (8 bytes), different syscall number (`mov eax, 59; syscall; ret`).
+  const wrongDigest = runCli([
+    "catalog",
+    "verify",
+    "--contract",
+    contractFile,
+    "--hex",
+    "b8 3b 00 00 00 0f 05 c3",
+    "--json",
+  ]);
+  assert.equal(wrongDigest.status, 1, wrongDigest.stdout);
+  const digestReport = JSON.parse(wrongDigest.stdout) as CatalogReport;
+  assert.equal(digestReport.ok, false);
+  assert.equal(digestReport.code, "catalog-digest-mismatch");
+
+  // Different length (3 bytes: `syscall; ret`).
+  const wrongLength = runCli([
+    "catalog",
+    "verify",
+    "--contract",
+    contractFile,
+    "--hex",
+    "0f 05 c3",
+    "--json",
+  ]);
+  assert.equal(wrongLength.status, 1, wrongLength.stdout);
+  const lengthReport = JSON.parse(wrongLength.stdout) as CatalogReport;
+  assert.equal(lengthReport.ok, false);
+  assert.equal(lengthReport.code, "catalog-digest-mismatch");
 });
 
 test("CLI `catalog verify` asks for --hex when it is given --contract", () => {

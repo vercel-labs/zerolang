@@ -27,7 +27,7 @@ import { parseHexInput } from "../verify/parse-hex.ts";
 import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
 import { validateContract, type RoutineContract } from "./schema.ts";
-import { validateBundleDir } from "./validate.ts";
+import { sha256Buffer, validateBundleDir } from "./validate.ts";
 
 export type CatalogVerifyFacts = {
   bytes: number;
@@ -650,6 +650,27 @@ export function verifyContractBytes(
     return fail(
       "capacity-overflow",
       `bundle code (${String(bytes.length)} B) exceeds ${String(MAX_CATALOG_CODE_BYTES)}-byte limit`,
+      contract.id,
+      contract.version,
+    );
+  }
+  if (bytes.length !== contract.code_bytes) {
+    return fail(
+      "catalog-digest-mismatch",
+      `code is ${String(bytes.length)} bytes, contract declares ${String(contract.code_bytes)}`,
+      contract.id,
+      contract.version,
+    );
+  }
+  const codeBuf = Buffer.alloc(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    codeBuf[i] = bytes[i] as number;
+  }
+  const actualSha256 = sha256Buffer(codeBuf);
+  if (actualSha256 !== contract.code_sha256) {
+    return fail(
+      "catalog-digest-mismatch",
+      `code digest (${actualSha256}) disagrees with contract.code_sha256 (${contract.code_sha256})`,
       contract.id,
       contract.version,
     );
