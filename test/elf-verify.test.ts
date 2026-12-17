@@ -956,10 +956,18 @@ test("syscall and sysenter opcodes split across adjacent executable ranges are r
 
   /* Direct syscallPolicy check: non-adjacent spans separated by a gap do not trigger a false positive. */
   const separated = syscallPolicy([
-    { span_id: "a", kind: "authored", file_offset: 0x100, bytes: [0xb0, 0x0f], audited: false, side_effect_class: null },
-    { span_id: "b", kind: "authored", file_offset: 0x104, bytes: [0x05, 0x00], audited: false, side_effect_class: null },
+    { span_id: "a", kind: "authored", file_offset: 0x100, vaddr: 0x401100, bytes: [0xb0, 0x0f], audited: false, side_effect_class: null },
+    { span_id: "b", kind: "authored", file_offset: 0x104, vaddr: 0x401104, bytes: [0x05, 0x00], audited: false, side_effect_class: null },
   ]);
   assert.equal(separated.ok, true);
+
+  /* Ranges adjacent in the file but in different load segments are not adjacent in memory,
+   * so a pair split across the boundary is not an encoding. */
+  const otherSegment = syscallPolicy([
+    { span_id: "seg_a", kind: "authored", file_offset: 0x100, vaddr: 0x401100, bytes: [0xb0, 0x0f], audited: false, side_effect_class: null },
+    { span_id: "seg_b", kind: "authored", file_offset: 0x102, vaddr: 0x500000, bytes: [0x05, 0x00], audited: false, side_effect_class: null },
+  ]);
+  assert.equal(otherSegment.ok, true, JSON.stringify(otherSegment));
 });
 
 test("catalog syscall exceptions require verified catalog bundle digests", () => {
@@ -1101,6 +1109,7 @@ test("syscallPolicy ignores an empty span before a nonempty span when computing 
       span_id: "unused-before",
       kind: "authored",
       file_offset: 120,
+      vaddr: 120,
       bytes: [],
       audited: false,
       side_effect_class: null,
@@ -1109,6 +1118,7 @@ test("syscallPolicy ignores an empty span before a nonempty span when computing 
       span_id: "nonempty-after",
       kind: "authored",
       file_offset: 160,
+      vaddr: 160,
       bytes: [0x0f, 0x05, 0xc3],
       audited: false,
       side_effect_class: null,

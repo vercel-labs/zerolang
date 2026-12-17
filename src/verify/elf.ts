@@ -1032,6 +1032,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       span_id: span.id,
       kind: span.kind,
       file_offset: span.offset,
+      vaddr: span.vaddr,
       bytes,
       audited: span.audited,
       side_effect_class: span.sideEffectClass,

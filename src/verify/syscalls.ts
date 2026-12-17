@@ -29,6 +29,8 @@ export type SyscallSpan = {
   kind: ImageSpanKind;
   /** File offset of the span's first byte. */
   file_offset: number;
+  /** Address the span's first byte is mapped at, so adjacency in the file is not adjacency in memory. */
+  vaddr: number;
   bytes: readonly number[];
   /**
    * True only for a catalog range placed from a bundle whose contract mode is
@@ -110,8 +112,10 @@ export function syscallPolicy(spans: readonly SyscallSpan[]): SyscallPolicyResul
   }
   ordered.sort((a, b) => a.file_offset - b.file_offset);
 
-  // Partition sorted spans into maximal contiguous runs (by file_offset + bytes.length)
-  // and scan each run's concatenated bytes while tracking which span owns each byte.
+  // Partition sorted spans into maximal runs that are contiguous in the file and in
+  // memory, and scan each run's concatenated bytes while tracking which span owns each
+  // byte. Two ranges that touch in the file but sit in different load segments are not
+  // adjacent when the image runs, so a pair split across them is not an encoding.
   let idx = 0;
   while (idx < ordered.length) {
     const firstSpan = ordered[idx] as SyscallSpan;
@@ -119,10 +123,11 @@ export function syscallPolicy(spans: readonly SyscallSpan[]): SyscallPolicyResul
     const runBytes: number[] = [];
     const runOwners: SyscallSpan[] = [];
     let runEnd = runStart;
+    let runEndVaddr = firstSpan.vaddr;
 
     while (idx < ordered.length) {
       const span = ordered[idx] as SyscallSpan;
-      if (runBytes.length > 0 && span.file_offset !== runEnd) {
+      if (runBytes.length > 0 && (span.file_offset !== runEnd || span.vaddr !== runEndVaddr)) {
         break;
       }
       for (let b = 0; b < span.bytes.length; b++) {
@@ -130,6 +135,7 @@ export function syscallPolicy(spans: readonly SyscallSpan[]): SyscallPolicyResul
         runOwners.push(span);
       }
       runEnd = span.file_offset + span.bytes.length;
+      runEndVaddr = span.vaddr + span.bytes.length;
       idx++;
     }
 
