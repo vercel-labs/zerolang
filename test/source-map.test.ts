@@ -7,6 +7,8 @@ import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
   labelOffset,
   lineAtOffset,
+  MAX_GAP_FILL,
+  parseHexWithGaps,
   parseHexWithMap,
   type ByteSourceMap,
   type ParseMapResult,
@@ -362,4 +364,31 @@ test("the map keeps every written line, including the blank ones, without their 
   assert.deepEqual(map.sourceLines, ["31c0 ; two bytes", "", "c3", ""]);
   /* A line that carries no bytes and no annotation is context only: it frames nothing. */
   assert.deepEqual(map.lines.map((record) => record.line), [1, 3]);
+});
+
+test("parseHexWithGaps fills valid gaps and refuses cumulative gaps past the limit", () => {
+  const valid = parseHexWithGaps("0000: 7f 45\n0008: 90\n", "gap.hex");
+  assert.equal(valid.ok, true);
+  if (valid.ok) {
+    assert.deepEqual(valid.map.bytes, [0x7f, 0x45, 0, 0, 0, 0, 0, 0, 0x90]);
+    assert.equal(lineAtOffset(valid.map, 0)?.line, 1);
+    assert.equal(lineAtOffset(valid.map, 4), null);
+    assert.equal(lineAtOffset(valid.map, 8)?.line, 2);
+  }
+
+  /* Two gaps each below MAX_GAP_FILL whose sum exceeds MAX_GAP_FILL must be refused
+     before allocating either gap. */
+  const step = Math.floor(MAX_GAP_FILL * 0.6);
+  const multiGap = [
+    "00000000: 7f",
+    step.toString(16).padStart(8, "0") + ": 00",
+    (step * 2).toString(16).padStart(8, "0") + ": 00",
+    "",
+  ].join("\n");
+  const refused = parseHexWithGaps(multiGap, "multi-gap.hex");
+  assert.equal(refused.ok, false);
+  if (refused.ok === false) {
+    assert.equal(refused.error.code, "ruler-gap");
+    assert.equal(refused.error.line, 3);
+  }
 });

@@ -16,12 +16,12 @@ import { sourceForOffset } from "./host/source-json.ts";
 import { parseHexInput } from "./verify/parse-hex.ts";
 import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, profileById, verifyLeaf, type LeafProfile, type VerifyResult } from "./verify/index.ts";
-import { verifyElf, type AuthoredRange, type CatalogRange, type ElfVerifyResult } from "./verify/elf.ts";
+import { verifyElf, type AuthoredRange, type CatalogRange, type ElfLayout, type ElfVerifyResult } from "./verify/elf.ts";
 import { loadProject, projectPath } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.11.0";
+const VERSION: string = "0.12.0";
 const TARGET: string = "linux-x86_64";
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
@@ -286,11 +286,19 @@ function catalogRangesOf(dir: string): CatalogRange[] | number {
 function verifyElfCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const projectArg = flagValue(args, "--project");
+  const layoutArg = flagValue(args, "--layout");
   if (elfArg === null) {
     return usageError("verify-elf needs --elf <path>");
   }
   if (projectArg === null) {
     return usageError("verify-elf needs --project <dir>");
+  }
+  let layout: ElfLayout = "envelope";
+  if (layoutArg !== null) {
+    if (layoutArg !== "envelope" && layoutArg !== "standalone") {
+      return usageError(`unknown --layout "${layoutArg}"; expected "envelope" or "standalone"`);
+    }
+    layout = layoutArg;
   }
 
   const image: number[] = [];
@@ -323,7 +331,7 @@ function verifyElfCommand(args: readonly string[]): number {
     return catalog;
   }
 
-  const result: ElfVerifyResult = verifyElf(image, { ranges, catalog });
+  const result: ElfVerifyResult = verifyElf(image, { ranges, catalog, layout });
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return result.ok ? EXIT_OK : EXIT_REJECTED;
 }

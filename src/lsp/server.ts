@@ -325,7 +325,7 @@ function parseBody(body: string): JsonObject | null {
  */
 export function runLspServer(version: string): void {
   const state: ServerState = { documents: new Map<string, Document>(), shutdownRequested: false };
-  let buffer = "";
+  let buffer: Buffer = Buffer.alloc(0);
   let done = false;
 
   const write: Writer = (payload: string) => {
@@ -341,12 +341,11 @@ export function runLspServer(version: string): void {
     process.stdin.destroy();
   };
 
-  process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (chunk: string) => {
+  process.stdin.on("data", (chunk: Buffer) => {
     if (done) {
       return;
     }
-    buffer += chunk;
+    buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
     for (;;) {
       const frame = readFrame(buffer);
       if (frame.kind === "incomplete") {

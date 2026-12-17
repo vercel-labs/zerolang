@@ -498,7 +498,7 @@ export function applyCallContract(
       ),
     };
   }
-  if (contract.isa_profile === "zerolang-simd-v1" && profile.id !== "zerolang-simd-v1") {
+  if (contract.isa_profile === "zerolang-simd-v1" && profile.id !== "zerolang-simd-v1" && profile.id !== "zerolang-module-v1") {
     return {
       ok: false,
       violation: bad(
@@ -548,7 +548,7 @@ export function applyCallContract(
   const ptrSpans = new Map<string, SpanBounds>();
   for (const param of contract.abi.params) {
     if (param.kind === "f32" || param.kind === "vec4f") {
-      if (profile.id !== "zerolang-simd-v1") {
+      if (profile.id !== "zerolang-simd-v1" && profile.id !== "zerolang-module-v1") {
         return {
           ok: false,
           violation: bad(

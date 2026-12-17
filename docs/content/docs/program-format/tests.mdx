@@ -52,7 +52,8 @@ Malformed JSON fails with `suite-invalid`. An invalid field inside an individual
 - `zero edit` runs every public case against the candidate image before publishing a revision. A
   case mismatch exits `1` with `case-failed` and leaves the prior revision active.
 - `zero test --project <dir> [--range <id>]` verifies receipt authenticity, checks that
-  `project.json` matches the receipt's ranges, runs static verification across all ranges, and
+  `project.json` matches the receipt's ranges, checks that `app` hashes to the receipt's
+  `app_digest` (`stale-base` when it does not), runs static verification across all ranges, and
   executes every case in `tests/public.json`.
 
 ## Public cases versus hidden oracles
