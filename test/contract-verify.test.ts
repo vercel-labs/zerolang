@@ -366,6 +366,12 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "core/sort_u64", code: "contract-unsupported" },
   { id: "img/fmt_ppm_header", code: "capacity-overflow" },
   { id: "img/write_png_stored", code: "capacity-overflow" },
+  /* The rng bundles declare the SIMD profile, so the v1 leaf profile refuses their
+   * vector opcodes. `zero catalog verify` proves them against their own contract. */
+  { id: "rng/pcg32", code: "opcode-not-allowed" },
+  { id: "rng/sample_disk", code: "opcode-not-allowed" },
+  { id: "rng/sample_hemi_cos", code: "opcode-not-allowed" },
+  { id: "rng/sobol_2d", code: "opcode-not-allowed" },
   { id: "sys/close", code: "opcode-not-allowed" },
   { id: "sys/exit", code: "opcode-not-allowed" },
   { id: "sys/fstat", code: "opcode-not-allowed" },
