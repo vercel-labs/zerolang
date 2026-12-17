@@ -1,0 +1,43 @@
+0000: 31 c0                            ; xor eax,eax
+0002: 48 89 f2                         ; mov rdx,rsi
+0005: 31 c9                            ; xor ecx,ecx
+0007: 0f 57 ff                         ; xorps xmm7,xmm7
+000a: 83 f9 03                         ; cmp ecx,0x3
+000d: 73 74                            ; jae 0x83
+000f: 41 89 c8                         ; mov r8d,ecx
+0012: 49 c1 e0 04                      ; shl r8,0x4
+0016: 42 0f 28 04 07                   ; movaps xmm0,XMMWORD PTR [rdi+r8]
+001b: 44 8d 49 01                      ; lea r9d,[rcx+0x1]
+001f: 41 83 f9 03                      ; cmp r9d,0x3
+0023: 75 03                            ; jne 0x28
+0025: 45 31 c9                         ; xor r9d,r9d
+0028: 49 c1 e1 04                      ; shl r9,0x4
+002c: 42 0f 28 0c 0f                   ; movaps xmm1,XMMWORD PTR [rdi+r9]
+0031: 0f 12 d0                         ; movhlps xmm2,xmm0
+0034: 0f 12 d9                         ; movhlps xmm3,xmm1
+0037: 45 31 d2                         ; xor r10d,r10d
+003a: 0f 2e d7                         ; ucomiss xmm2,xmm7
+003d: 41 0f 93 c2                      ; setae r10b
+0041: 45 31 db                         ; xor r11d,r11d
+0044: 0f 2e df                         ; ucomiss xmm3,xmm7
+0047: 41 0f 93 c3                      ; setae r11b
+004b: 45 85 d2                         ; test r10d,r10d
+004e: 74 09                            ; je 0x59
+0050: 0f 29 02                         ; movaps XMMWORD PTR [rdx],xmm0
+0053: 48 83 c2 10                      ; add rdx,0x10
+0057: ff c0                            ; inc eax
+0059: 45 39 da                         ; cmp r10d,r11d
+005c: 74 21                            ; je 0x7f
+005e: 0f 28 e2                         ; movaps xmm4,xmm2
+0061: f3 0f 5c e3                      ; subss xmm4,xmm3
+0065: f3 0f 5e d4                      ; divss xmm2,xmm4
+0069: 0f c6 d2 00                      ; shufps xmm2,xmm2,0x0
+006d: 0f 5c c8                         ; subps xmm1,xmm0
+0070: 0f 59 ca                         ; mulps xmm1,xmm2
+0073: 0f 58 c1                         ; addps xmm0,xmm1
+0076: 0f 29 02                         ; movaps XMMWORD PTR [rdx],xmm0
+0079: 48 83 c2 10                      ; add rdx,0x10
+007d: ff c0                            ; inc eax
+007f: ff c1                            ; inc ecx
+0081: eb 87                            ; jmp 0xa
+0083: c3                               ; ret

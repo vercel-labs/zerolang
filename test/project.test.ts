@@ -6,7 +6,8 @@ import { join } from "node:path";
 
 import { createHash } from "node:crypto";
 
-import { receiptMac, sealReceipt, serializeReceipt, type SealedReceipt } from "../src/receipt/receipt.ts";
+import { digestBytes, receiptMac, sealReceipt, serializeReceipt, type SealedReceipt } from "../src/receipt/receipt.ts";
+import { hexOf } from "../src/store/store.ts";
 import { KEY_FILE, runCli as runZerolang } from "./harness.ts";
 
 /** A leaf the verifier accepts: sum the input bytes in rax. */
@@ -477,11 +478,13 @@ test("rollback restores the working image with the pointer", () => {
   assert.equal(again.status, 0, "an edit after a rollback builds on the restored image");
 });
 
-test("a write and a rollback keep the placements the project file carries", () => {
+test("a write keeps the placements the project file carries, and a rollback rebuilds them", () => {
   const dir = createProject();
   const first = String(json(runZerolang(["revisions", "--project", dir])).current);
-  // `verify-elf` reads the catalog placements from the project file. A write and a
-  // rollback both replace the range table, and neither may drop a field it does not set.
+  // `verify-elf` reads the catalog placements from the project file. A write leaves the
+  // field it does not set as it was. A rollback restores the range table the target receipt
+  // recorded, so the list is rebuilt from that table: a record for a range the restored
+  // table does not place would declare catalog bytes the restored image does not contain.
   const placements = [
     {
       range_id: "catalog/sys/exit@0.0.0",
@@ -511,7 +514,7 @@ test("a write and a rollback keep the placements the project file carries", () =
     catalog_ranges?: unknown;
     ranges: { used_length: number }[];
   };
-  assert.deepEqual(afterRollback.catalog_ranges, placements, "the rollback keeps the catalog placements");
+  assert.equal(afterRollback.catalog_ranges, undefined, "the restored table places nothing, so it carries no record");
   assert.equal(afterRollback.ranges[0]?.used_length, LEAF.replace(/ /g, "").length / 2, "the rollback still restores the table it owns");
 });
 
@@ -814,11 +817,119 @@ test("test refuses a project with fewer ranges than the authenticated revision",
 test("--version and --help report the command surface", () => {
   const version = json(runZerolang(["--version", "--json"]));
   assert.equal(version.name, "zero");
-  assert.equal(version.version, "0.11.0");
+  assert.equal(version.version, "0.12.0");
 
   const help = json(runZerolang(["--help", "--json"]));
   const commands = help.commands as string[];
   for (const command of ["create", "observe", "edit", "test", "revisions", "receipt", "rollback"]) {
     assert.ok(commands.includes(command), command);
   }
+});
+
+test("a refused publication never copies a host file through a planted project.json link", () => {
+  const dir = createProject();
+  const original = readFileSync(join(dir, "project.json"), "utf8");
+  // A host file outside the project that still parses as this project's range table, so the
+  // command loads the project and reaches the publication that refuses.
+  const hostDir = fresh();
+  const hostFile = join(hostDir, "evaluator-only.json");
+  const hostText =
+    JSON.stringify({ ...(JSON.parse(original) as Record<string, unknown>), evaluator_only_marker: "host-secret" }, null, 2) + "\n";
+  writeFileSync(hostFile, hostText);
+
+  // The image the write would publish, stored under a receipt that differs, so the commit
+  // refuses with `revision-exists` after the table has already been replaced.
+  const table = JSON.parse(original) as { ranges: { file_offset: number; capacity: number }[] };
+  const app: number[] = [];
+  for (const byte of readFileSync(join(dir, "app"))) {
+    app.push(byte);
+  }
+  const range = table.ranges[0] as { file_offset: number; capacity: number };
+  const leaf = [0x31, 0xc0, 0xc3];
+  for (let i = 0; i < range.capacity; i++) {
+    app[range.file_offset + i] = i < leaf.length ? (leaf[i] as number) : 0xcc;
+  }
+  const snapshot = join(dir, "revisions", hexOf(digestBytes(app)));
+  mkdirSync(snapshot, { recursive: true });
+  writeFileSync(join(snapshot, "app"), Uint8Array.from(app));
+  writeFileSync(join(snapshot, "receipt.json"), "{}\n");
+
+  // The entry a state race would leave behind: a link at project.json, planted after the
+  // project was loaded and before the backup is read.
+  unlinkSync(join(dir, "project.json"));
+  symlinkSync(hostFile, join(dir, "project.json"));
+
+  const written = runZerolang(["write", "--project", dir, "--range", "leaf_sum", "--leaf-hex", "31c0c3"]);
+  assert.equal(written.status, 1, written.stdout + written.stderr);
+  assert.equal(json(written).code, "revision-exists");
+
+  assert.equal(readFileSync(hostFile, "utf8"), hostText, "the host file outside the project is untouched");
+  assert.equal(lstatSync(join(dir, "project.json")).isSymbolicLink(), false, "the refused publication left a real file, not the link");
+  assert.equal(
+    readFileSync(join(dir, "project.json"), "utf8").includes("evaluator_only_marker"),
+    false,
+    "the host text was never copied into the project",
+  );
+});
+
+test("a link planted at the pointer's temporary name is neither followed nor renamed over the pointer", () => {
+  const dir = createProject();
+  const before = String(json(runZerolang(["revisions", "--project", dir])).current);
+  const hostDir = fresh();
+  const hostFile = join(hostDir, "host.txt");
+  const hostText = "bytes outside the project\n";
+  writeFileSync(hostFile, hostText);
+  const planted = join(dir, "current.json.tmp");
+  symlinkSync(hostFile, planted);
+
+  const wrote = runZerolang(["write", "--project", dir, "--range", "leaf_sum", "--leaf-hex", "31c0c3"]);
+  assert.equal(wrote.status, 0, wrote.stdout + wrote.stderr);
+  assert.equal(readFileSync(hostFile, "utf8"), hostText, "the link's target outside the project is untouched");
+  assert.equal(lstatSync(planted).isSymbolicLink(), true, "the planted entry is still the link it was");
+
+  const pointer = JSON.parse(readFileSync(join(dir, "current.json"), "utf8")) as { digest: string };
+  assert.equal(lstatSync(join(dir, "current.json")).isSymbolicLink(), false, "the pointer is a plain file");
+  assert.equal(pointer.digest, json(wrote).revision);
+  assert.notEqual(pointer.digest, before, "the pointer moved to the new revision");
+});
+
+test("an entry that already holds the pointer's temporary name does not stop the pointer moving", () => {
+  const dir = createProject();
+  mkdirSync(join(dir, "current.json.tmp"));
+  const wrote = runZerolang(["write", "--project", dir, "--range", "leaf_sum", "--leaf-hex", "31c0c3"]);
+  assert.equal(wrote.status, 0, wrote.stdout + wrote.stderr);
+  const pointer = JSON.parse(readFileSync(join(dir, "current.json"), "utf8")) as { digest: string };
+  assert.equal(pointer.digest, json(wrote).revision);
+});
+
+/** Replaces bytes 13..15 of the leaf at offset 4096: `48 01 c8` (add rax, rcx) to `48 01 d0`. */
+function changeLeafInPlace(dir: string): void {
+  const app: number[] = [];
+  for (const byte of readFileSync(join(dir, "app"))) {
+    app.push(byte);
+  }
+  app[4096 + 13] = 0x48;
+  app[4096 + 14] = 0x01;
+  app[4096 + 15] = 0xd0;
+  writeFileSync(join(dir, "app"), Uint8Array.from(app));
+}
+
+test("test refuses a working image that is not the image the revision published", () => {
+  const dir = createProject();
+  // `edit` accepts this substitution, so the leaf still verifies and every range check passes;
+  // only the image digest says the receipt describes another image.
+  changeLeafInPlace(dir);
+  const tested = runZerolang(["test", "--project", dir]);
+  assert.equal(tested.status, 1, tested.stdout + tested.stderr);
+  const report = json(tested);
+  assert.equal(report.code, "stale-base");
+  assert.match(String(report.message), /the working image hashes to sha256:[0-9a-f]{64}/);
+});
+
+test("receipt refuses a working image that is not the image the revision published", () => {
+  const dir = createProject();
+  changeLeafInPlace(dir);
+  const read = runZerolang(["receipt", "--project", dir]);
+  assert.equal(read.status, 1, read.stdout + read.stderr);
+  assert.equal(json(read).code, "stale-base");
 });

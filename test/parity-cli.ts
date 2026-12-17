@@ -14,6 +14,13 @@ import { ROOT } from "./harness.ts";
 
 const LEAF: string = "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3";
 
+/**
+ * A caller that reads one byte of its input through `core/memchr`: `mov edx, 10`, a
+ * `call rel32` to the placement at 4224, and `ret`. The call ends at 4106, so its
+ * displacement is 4224 - 4106 = 118 = 0x76.
+ */
+const CALLER: string = "ba 0a 00 00 00 e8 76 00 00 00 c3";
+
 /** More bytes than the 64-byte range `b` in the second project holds. */
 const OVER_CAPACITY: string = "90".repeat(80);
 
@@ -94,7 +101,24 @@ const STEPS: Step[] = [
   { args: (dir) => ["observe", "--project", join(dir, "image")] },
   { args: (dir) => ["write", "--project", join(dir, "image"), "--range", "leaf_main", "--leaf-hex", LEAF] },
   { args: (dir) => ["receipt", "--project", join(dir, "image")] },
+  // A catalog placement: the bundle's bytes go into a range, the project and the receipt
+  // record the bundle, and a caller in another range may then call it.
+  { args: (dir) => ["create", join(dir, "placed"), "--range", "call:4096:128", "--range", "memchr:4224:128", "--leaf", "31 c0 c3"] },
+  { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/memchr@0.0.0", "--range", "memchr"] },
+  { args: (dir) => ["test", "--project", join(dir, "placed")] },
+  { args: (dir) => ["observe", "--project", join(dir, "placed"), "--range", "memchr"] },
+  { args: (dir) => ["receipt", "--project", join(dir, "placed")] },
+  { args: (dir) => ["write", "--project", join(dir, "placed"), "--range", "call", "--leaf-hex", CALLER] },
+  { args: (dir) => ["test", "--project", join(dir, "placed")] },
+  { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/strlen@0.0.0", "--range", "memchr"] },
+  { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/memchr@0.0.0"] },
+  { args: (dir) => ["catalog", "verify", "--dir", "catalog/core/strlen@0.0.0"] },
+  { args: () => ["catalog", "verify", "--dir", "catalog/core/nope@0.0.0"] },
   { args: (dir) => ["create", join(dir, "unknown"), "--template", "no-such-image"] },
+  { args: (dir) => ["create", join(dir, "mod"), "--abi", "zerolang-module-v1", "--range", "ocean:4096:8192", "--leaf", "0f 28 c0 c3"] },
+  { args: (dir) => ["test", "--project", join(dir, "mod")] },
+  { args: (dir) => ["receipt", "--project", join(dir, "mod")] },
+  { args: (dir) => ["create", join(dir, "badabi"), "--abi", "no-such-abi", "--range", "r:0:64", "--leaf", "31 c0 c3"] },
   { args: () => ["--version", "--json"] },
   { args: () => ["--help", "--json"] },
   { args: () => ["frobnicate"] },

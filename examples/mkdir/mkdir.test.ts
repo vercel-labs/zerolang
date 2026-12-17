@@ -21,9 +21,9 @@ after(() => {
   example.cleanup();
 });
 
-test("mkdir verifies as 940-byte static PIE ELF64 with dual-decoder agreement", () => {
-  assert.equal(example.totalBytes, 940);
-  assert.equal(example.codeBytes, 764);
+test("mkdir verifies as 1127-byte static PIE ELF64 with dual-decoder agreement", () => {
+  assert.equal(example.totalBytes, 1127);
+  assert.equal(example.codeBytes, 951);
 });
 
 test("mkdir single, multiple, -p, -m, and edge cases match GNU mkdir", () => {
@@ -84,8 +84,9 @@ test("mkdir single, multiple, -p, -m, and edge cases match GNU mkdir", () => {
   }
 });
 
-test("mkdir never uses pathname SYS_chmod (90) and applies -m safely including 000, 1700, and -p -m", () => {
-  // Verify the code contains no `mov eax, 90` (b8 5a 00 00 00, SYS_chmod)
+test("mkdir never uses pathname SYS_chmod (90) or SYS_mkdir (83) and applies -m safely via dirfd", () => {
+  // Verify the code contains no `mov eax, 90` (SYS_chmod) or `mov eax, 83` (pathname SYS_mkdir)
+  // and instead uses SYS_openat (257) + SYS_mkdirat (258) + SYS_fchmod (91) on a pinned parent fd.
   const parsed = parseHexInput(readFileSync(join(DIR, "mkdir.hex"), "utf8"));
   assert.equal(parsed.ok, true);
   const code = Buffer.from(parsed.bytes.slice(ELF_HEADER_BYTES));
@@ -93,6 +94,19 @@ test("mkdir never uses pathname SYS_chmod (90) and applies -m safely including 0
     code.indexOf(Buffer.from([0xb8, 0x5a, 0x00, 0x00, 0x00])),
     -1,
     "mkdir must not invoke pathname SYS_chmod (90)",
+  );
+  assert.equal(
+    code.indexOf(Buffer.from([0xb8, 0x53, 0x00, 0x00, 0x00])),
+    -1,
+    "mkdir must not invoke pathname SYS_mkdir (83)",
+  );
+  assert.ok(
+    code.indexOf(Buffer.from([0xb8, 0x02, 0x01, 0x00, 0x00])) >= 0,
+    "mkdir must invoke SYS_mkdirat (258)",
+  );
+  assert.ok(
+    code.indexOf(Buffer.from([0xb8, 0x5b, 0x00, 0x00, 0x00])) >= 0,
+    "mkdir must invoke SYS_fchmod (91)",
   );
 
   const d1 = mkdtempSync(join(tmpdir(), "mkdir-mode-ours-"));
@@ -127,6 +141,55 @@ test("mkdir never uses pathname SYS_chmod (90) and applies -m safely including 0
   } finally {
     rmSync(d1, { recursive: true, force: true });
     rmSync(d2, { recursive: true, force: true });
+  }
+});
+
+test("mkdir -m 2000 and -m 4000 set the special bits instead of leaving a 0000 directory", () => {
+  const d = mkdtempSync(join(tmpdir(), "mkdir-special-"));
+  try {
+    // SYS_mkdir drops S_ISGID and S_ISUID from the mode, so the directory is created with
+    // owner rwx added and then narrowed to the requested mode with SYS_fchmod. A mode without
+    // owner access (2000) would otherwise fail to reopen and stay at 0000.
+    let r = runBin(example.binPath, ["-m", "2000", join(d, "setgid")]);
+    assert.equal(r.status, 0, r.stderrText);
+    assert.equal(r.stderrText, "");
+    assert.ok(statSync(join(d, "setgid")).isDirectory());
+    assert.equal(statSync(join(d, "setgid")).mode & 0o7777, 0o2000);
+
+    r = runBin(example.binPath, ["-m", "4000", join(d, "setuid")]);
+    assert.equal(r.status, 0, r.stderrText);
+    assert.equal(statSync(join(d, "setuid")).mode & 0o7777, 0o4000);
+
+    // A mode with owner rwx keeps its exact bits, and every operand of one run gets that mode.
+    r = runBin(example.binPath, ["-m", "2750", join(d, "setgid-rwx"), join(d, "second")]);
+    assert.equal(r.status, 0, r.stderrText);
+    assert.equal(statSync(join(d, "setgid-rwx")).mode & 0o7777, 0o2750);
+    assert.equal(statSync(join(d, "second")).mode & 0o7777, 0o2750);
+
+    // Nested -p -m with special bits and execute-only (0111) ancestor directory via O_PATH dirfd.
+    r = runBin(example.binPath, ["-p", "-m", "2750", join(d, "nest/sub/leaf/")]);
+    assert.equal(r.status, 0, r.stderrText);
+    assert.equal(statSync(join(d, "nest/sub/leaf")).mode & 0o7777, 0o2750);
+
+    const xonly = join(d, "xonly");
+    const xonlyParent = join(xonly, "parent");
+    r = runBin(example.binPath, ["-p", "-m", "755", xonlyParent]);
+    assert.equal(r.status, 0, r.stderrText);
+    chmodSync(xonly, 0o111);
+    r = runBin(example.binPath, ["-m", "2750", join(xonlyParent, "child")]);
+    assert.equal(r.status, 0, r.stderrText);
+    assert.equal(statSync(join(xonlyParent, "child")).mode & 0o7777, 0o2750);
+    chmodSync(xonly, 0o700);
+  } finally {
+    if (existsSync(join(d, "xonly"))) {
+      chmodSync(join(d, "xonly"), 0o700);
+    }
+    for (const name of ["setgid", "setuid", "setgid-rwx", "second"]) {
+      if (existsSync(join(d, name))) {
+        chmodSync(join(d, name), 0o700);
+      }
+    }
+    rmSync(d, { recursive: true, force: true });
   }
 });
 

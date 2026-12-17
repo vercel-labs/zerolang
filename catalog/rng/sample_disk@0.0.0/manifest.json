@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "rng/sample_disk",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:2a1aa71ee248a4d7900fd3cdd344275c9d0d8adfc7104422661dbaa751f808bb",
+    "convention.md": "sha256:073f212612464f1c7b63d7a8a861b5def2a332655ef54bdc76ee1276b3148909",
+    "intent.md": "sha256:2ec2d12c60a7aac4cb406e51019025209bc347372f4faa10b71958ae13b91436",
+    "proof-card.md": "sha256:3631182480b1f7abf900e91c8b1ecd6b3e14ac66e6a67b3e98ef646ef5e15986",
+    "rodata.bin": "sha256:1b3f56aac29f8e65e0de5a3145538dbf3538f220b11f7ead2b45be57deeb86eb",
+    "tests/public.json": "sha256:e0e0b419a64f78bd500c4a8cc239d548b277735010fc73ee9c4339c412de4012",
+    "x86_64.bin": "sha256:71d2aca1b9d3524db5fb9cd95f9b6db2e3bade2b6c28d85b7ab116b1db6e24d1",
+    "x86_64.hex": "sha256:ea9144cb7b968faac645acc038cd9e6cd33b827426bc15fbdf8adca37adf6b35"
+  },
+  "bundle_digest": "sha256:9956f27170ff209e5ee8c1e2c6f2470cde8d4938b8f166e4f1d1828c2f120be0"
+}

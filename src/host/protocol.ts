@@ -174,6 +174,7 @@ export type GuestRun = {
   /** The declared syscall set, by the names the caller wrote. */
   syscalls: { declared: string[] };
   fixture: GuestFixture | null;
+  output: GuestFixture | null;
   regions: GuestRegion[];
   /** How many hardware breakpoint slots were armed; 0 for every run that names none. */
   hwBreakpoints: number;
@@ -250,6 +251,7 @@ export function emptyRun(): GuestRun {
     argv: [],
     syscalls: { declared: [] },
     fixture: null,
+    output: null,
     regions: [],
     hwBreakpoints: 0,
     hwSlots: [],
@@ -284,6 +286,7 @@ export function parseGuestRun(text: string): GuestRun | null {
   if (typeof raw.outcome !== "string" || !isOutcome(raw.outcome)) return null;
   if (typeof raw.ok !== "boolean" || typeof raw.result !== "string") return null;
   if (typeof raw.stdout !== "string" || typeof raw.exit !== "number") return null;
+  if (raw.output === undefined) raw.output = null;
   return raw;
 }
 

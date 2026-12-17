@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "shade/brdf_lambert",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:2f1b014b1d4a76cb839af04d2a6cee219ab0b4105317ce2f349b0614be96d2ee",
+    "convention.md": "sha256:0f80020c226fec80c34dde29ceafb04b9ce82cafc17d5f784676c671c81ac08a",
+    "intent.md": "sha256:417db0e639cdae56d8490d290ce8db815db2ee08cbcae50a4df6dda6db51760a",
+    "proof-card.md": "sha256:ced8b0b3594640adbbfc7e4d5e379e322e71670aa10517f4bf9ca53527cd986a",
+    "tests/public.json": "sha256:c75b99d2ac56e7908e1ca60e3663f3ada4294043ca5d84224620f7ba361d181c",
+    "x86_64.bin": "sha256:cf7b760449d30e07069345a124657297e7014aece30ba694491b8ddb441cce91",
+    "x86_64.hex": "sha256:7f687da23aec18683047b5078507a37aa8992842afe7c83109a137b1955eb3f8"
+  },
+  "bundle_digest": "sha256:99d86e719e3ef2dc53f2315053c2f0d8225acd335ae9200081157ef1d74dcf4f"
+}

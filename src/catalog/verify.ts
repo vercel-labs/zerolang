@@ -19,10 +19,12 @@ import {
   CALLEE_SAVED,
   REG64,
   REG_XMM,
+  gprIndex,
   normalizeReg,
   profileVerdictFor,
 } from "../verify/isa-profile.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
+import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
 import { validateContract, type RoutineContract } from "./schema.ts";
 import { validateBundleDir } from "./validate.ts";
@@ -46,6 +48,11 @@ export type CatalogVerifyReport = {
   offset: number | null;
   bytesHex: string | null;
   facts: CatalogVerifyFacts | null;
+  /**
+   * The bundle's public cases, run in the isolated guest. Absent when the static checks
+   * refused the bundle, because then no case ran.
+   */
+  cases?: CaseReport;
 };
 
 type PtrRegVal = {
@@ -81,6 +88,9 @@ type CatState = {
 const MAX_CATALOG_CODE_BYTES = 4096;
 const MAX_CATALOG_STACK_BYTES = 512;
 
+/** The 64-bit name every write to the stack pointer is canonicalized to. */
+const STACK_POINTER = "rsp";
+
 function fail(
   code: string,
   message: string,
@@ -101,7 +111,7 @@ function fail(
 }
 
 function gprIdx(name: string): number {
-  return REG64.indexOf(name);
+  return gprIndex(name);
 }
 
 function copyRegVal(v: CatRegVal): CatRegVal {
@@ -242,7 +252,7 @@ function checkMemAccesses(
     if (insn.opClass === "lea" || insn.opClass === "push" || insn.opClass === "pop") {
       continue;
     }
-    if (access.base === "rsp") {
+    if (normalizeReg(access.base) === STACK_POINTER) {
       if (access.index !== null) {
         return "indexed stack addressing is not allowed in catalog bundles";
       }
@@ -285,7 +295,6 @@ function checkClobbers(
 ): string | null {
   for (const written of insn.writesRegs) {
     const canon = normalizeReg(written);
-    if (canon === "rsp") continue;
     if (REG_XMM.indexOf(canon) >= 0) {
       if (contract.abi.preserves.indexOf(canon) >= 0) {
         return `writes ${canon}, which contract declares in abi.preserves`;
@@ -338,6 +347,9 @@ function stepCatalogInsn(
   if (insn.opClass === "pop") {
     const reg = insn.writesRegs[0] ?? "";
     const idx = gprIdx(reg);
+    if (idx < 0 || reg === STACK_POINTER) {
+      return { ok: false, code: "stack-imbalance", message: `invalid pop register ${reg}` };
+    }
     if (next.pushed.length === 0) {
       return { ok: false, code: "stack-imbalance", message: `pop ${reg} with empty saved-register stack` };
     }
@@ -355,9 +367,18 @@ function stepCatalogInsn(
     return { ok: true, state: next };
   }
 
-  // Handle explicit local stack frame sub/add rsp, imm
-  if (insn.dstReg === "rsp") {
+  // Every write of the stack pointer is decided here, at any width and in whichever
+  // operand position names it. `writesRegs` is canonical, so a write to esp, sp, or spl
+  // and the second operand of an exchange all arrive as a write to rsp. The only shape
+  // the frame model tracks is a constant sub/add of a multiple of eight through the
+  // 64-bit register.
+  if (insn.writesRegs.indexOf(STACK_POINTER) >= 0) {
+    const namesStackPointer =
+      insn.dstReg !== null &&
+      normalizeReg(insn.dstReg) === STACK_POINTER &&
+      (insn.dstSubReg === null || insn.dstSubReg === "full64");
     if (
+      namesStackPointer &&
       insn.opClass === "alu" &&
       (insn.opName === "sub" || insn.opName === "add") &&
       insn.srcReg === null &&
@@ -529,6 +550,45 @@ function checkLoops(insns: readonly DecodedInsn[], cfg: Cfg, contract: RoutineCo
   return { ok: true };
 }
 
+/**
+ * The bundle's public cases, read from the file the manifest already sealed and run in the
+ * isolated guest. A cases file that is not a list of cases is a refusal of the bundle's own
+ * tests, never an empty suite that reads as a pass.
+ */
+function publicCases(dirPath: string, contract: RoutineContract, bytes: readonly number[]): CaseReport {
+  const path = join(dirPath, "tests", "public.json");
+  if (existsSync(path) === false) {
+    return {
+      executed: 0,
+      skipped: 0,
+      failed: 0,
+      host: "",
+      cases: [{
+        name: "tests/public.json",
+        executed: false,
+        ok: true,
+        detail: "the bundle has no tests/public.json, so it has no public cases",
+      }],
+    };
+  }
+  const parsed = parseJson(readFileSync(path, "utf8"));
+  if (parsed.ok === false) {
+    return {
+      executed: 0,
+      skipped: 0,
+      failed: 1,
+      host: "",
+      cases: [{
+        name: "tests/public.json",
+        executed: false,
+        ok: false,
+        detail: "invalid JSON at offset " + String(parsed.offset) + ": " + parsed.message,
+      }],
+    };
+  }
+  return runPublicCases(contract.id, bytes, parsed.value);
+}
+
 /** Runs full fail-closed static verification of a catalog bundle directory against its contract. */
 export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
   const validated = validateBundleDir(dirPath);
@@ -667,6 +727,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
         verificationMode: contract.verification_mode,
         oracleName: cross.oracle,
       },
+      cases: publicCases(dirPath, contract, bytes),
     };
   }
 
@@ -690,25 +751,82 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     return fail(loopRes.code, loopRes.message, contract.id, contract.version, loopRes.insn);
   }
 
-  // Forward multi-region abstract interpretation
+  // Forward multi-region abstract interpretation with an RPO min-heap worklist.
   const states: (CatState | null)[] = [];
   for (let i = 0; i < insns.length; i++) states.push(null);
-  const worklist: number[] = [];
+  const rpoRank = new Int32Array(cfg.n);
+  for (let k = 0; k < cfg.rpo.length; k++) {
+    rpoRank[cfg.rpo[k] as number] = k;
+  }
+  const heap = new Int32Array(cfg.n);
+  const inWork = new Uint8Array(cfg.n);
+  let heapSize = 0;
+
+  const pushWork = (node: number): void => {
+    const rank = rpoRank[node] as number;
+    if (inWork[rank] !== 0) {
+      return;
+    }
+    inWork[rank] = 1;
+    let pos = heapSize;
+    heapSize += 1;
+    while (pos > 0) {
+      const parent = (pos - 1) >> 1;
+      const parentRank = heap[parent] as number;
+      if (parentRank <= rank) {
+        break;
+      }
+      heap[pos] = parentRank;
+      pos = parent;
+    }
+    heap[pos] = rank;
+  };
+
+  const popWork = (): number => {
+    const topRank = heap[0] as number;
+    inWork[topRank] = 0;
+    heapSize -= 1;
+    if (heapSize > 0) {
+      const last = heap[heapSize] as number;
+      let pos = 0;
+      while (true) {
+        const left = (pos << 1) + 1;
+        if (left >= heapSize) {
+          break;
+        }
+        const right = left + 1;
+        let child = left;
+        let childRank = heap[left] as number;
+        if (right < heapSize && (heap[right] as number) < childRank) {
+          child = right;
+          childRank = heap[right] as number;
+        }
+        if (last <= childRank) {
+          break;
+        }
+        heap[pos] = childRank;
+        pos = child;
+      }
+      heap[pos] = last;
+    }
+    return cfg.rpo[topRank] as number;
+  };
+
   for (const entryOff of contract.allowed_entry_offsets) {
     const idx = indexOf.get(entryOff) as number;
     states[idx] = entryStateFor(contract);
-    worklist.push(idx);
+    pushWork(idx);
   }
 
   let peakStack = 0;
   let steps = 0;
   const maxSteps = insns.length * 64 + 256;
-  while (worklist.length > 0) {
+  while (heapSize > 0) {
     steps += 1;
     if (steps > maxSteps) {
       return fail("analysis-limit", "fixed-point analysis did not converge", contract.id, contract.version);
     }
-    const idx = worklist.pop() as number;
+    const idx = popWork();
     const state = states[idx];
     if (state === null || state === undefined) continue;
     const insn = insns[idx] as DecodedInsn;
@@ -725,7 +843,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
       const prev = states[succ];
       if (prev === null || prev === undefined) {
         states[succ] = copyState(stepped.state);
-        worklist.push(succ);
+        pushWork(succ);
       } else {
         const joined = joinStates(prev, stepped.state);
         if (joined.ok === false) {
@@ -733,10 +851,32 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
         }
         if (joined.changed) {
           states[succ] = joined.state;
-          worklist.push(succ);
+          pushWork(succ);
         }
       }
     }
+  }
+
+  const cases = publicCases(dirPath, contract, bytes);
+  if (cases.failed > 0) {
+    let detail = "";
+    for (const outcome of cases.cases) {
+      if (outcome.ok === false) {
+        detail = outcome.name + ": " + outcome.detail;
+        break;
+      }
+    }
+    return {
+      ok: false,
+      code: "case-failed",
+      message: detail === "" ? "a public case disagreed with the bundle" : detail,
+      id: contract.id,
+      version: contract.version,
+      offset: null,
+      bytesHex: null,
+      facts: null,
+      cases,
+    };
   }
 
   return {
@@ -756,5 +896,6 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
       verificationMode: contract.verification_mode,
       oracleName: cross.oracle,
     },
+    cases,
   };
 }

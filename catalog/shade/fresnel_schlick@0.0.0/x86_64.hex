@@ -1,0 +1,17 @@
+0000: 0f 57 d2                         ; xorps xmm2,xmm2
+0003: b8 00 00 80 3f                   ; mov eax,0x3f800000
+0008: 66 0f 6e d8                      ; movd xmm3,eax
+000c: 0f c6 db 00                      ; shufps xmm3,xmm3,0x0
+0010: f3 0f 5f ca                      ; maxss xmm1,xmm2
+0014: f3 0f 5d cb                      ; minss xmm1,xmm3
+0018: 0f 28 e3                         ; movaps xmm4,xmm3
+001b: f3 0f 5c e1                      ; subss xmm4,xmm1
+001f: 0f 28 ec                         ; movaps xmm5,xmm4
+0022: f3 0f 59 ed                      ; mulss xmm5,xmm5
+0026: f3 0f 59 ed                      ; mulss xmm5,xmm5
+002a: f3 0f 59 e5                      ; mulss xmm4,xmm5
+002e: 0f c6 e4 00                      ; shufps xmm4,xmm4,0x0
+0032: 0f 5c d8                         ; subps xmm3,xmm0
+0035: 0f 59 dc                         ; mulps xmm3,xmm4
+0038: 0f 58 c3                         ; addps xmm0,xmm3
+003b: c3                               ; ret

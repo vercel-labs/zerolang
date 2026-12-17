@@ -1,0 +1,14 @@
+{
+  "cases": [
+    {
+      "name": "seven_pixels_one",
+      "count": 7,
+      "clear_depth": 1.0
+    },
+    {
+      "name": "zero_pixels",
+      "count": 0,
+      "clear_depth": 1.0
+    }
+  ]
+}

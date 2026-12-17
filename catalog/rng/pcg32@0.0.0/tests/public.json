@@ -1,0 +1,10 @@
+{
+  "cases": [
+    {
+      "name": "default_seed",
+      "state_hex": "853c49e6748fea9b",
+      "inc_hex": "da3e39cb94b95bdb",
+      "steps": 50
+    }
+  ]
+}

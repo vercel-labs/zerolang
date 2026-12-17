@@ -1,7 +1,7 @@
 {
   "name": "zerolang-docs",
   "description": "The zerolang website, served at zerolang.ai.",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "private": true,
   "license": "Apache-2.0",
   "scripts": {

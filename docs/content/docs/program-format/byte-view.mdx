@@ -42,8 +42,10 @@ data or headers.
 
 ### Read-only annotations
 
-Three comment forms have meaning to diagnostic lenses (and remain strictly ignored by the verifier
-and write path):
+Three comment forms have meaning to diagnostic lenses. They supply no byte and no instruction, and
+the write path never reads them. The verifier decodes a branch's own bytes and compares the target
+with the name the comment gives, so a jump or call that lands one byte short of its label is refused
+as `branch-target-mismatch`:
 
 | Annotation | Effect on `ByteSourceMap` |
 | --- | --- |
