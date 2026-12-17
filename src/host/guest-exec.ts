@@ -16,6 +16,7 @@ import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+import { DEFAULT_ARCH } from "../arch/descriptor.ts";
 import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
 
@@ -96,7 +97,7 @@ export type Watchpoint = {
 };
 
 /** The processor has four debug-address registers, so a run has four slots in all. */
-export const MAX_DEBUG_SLOTS: number = 4;
+export const MAX_DEBUG_SLOTS: number = DEFAULT_ARCH.hwDebugSlots;
 
 /** `addr:len:access`, the form the helper reads: hexadecimal address, decimal length. */
 export function watchSpec(watch: Watchpoint): string {
@@ -214,7 +215,8 @@ function buildRoot(): string {
  * the build directory of this module. Neither depends on the working directory.
  */
 export function helperCandidates(): string[] {
-  return [join(dirname(process.execPath), "guest-exec"), join(buildRoot(), "dist", "guest-exec")];
+  const name: string = DEFAULT_ARCH.guestHelperName;
+  return [join(dirname(process.execPath), name), join(buildRoot(), "dist", name)];
 }
 
 /**
@@ -525,7 +527,8 @@ function readU64Le(bytes: Uint8Array, at: number): number | null {
 }
 
 function roundPage(bytes: number): number {
-  return Math.ceil(bytes / 4096) * 4096;
+  const page: number = DEFAULT_ARCH.pageBytes;
+  return Math.ceil(bytes / page) * page;
 }
 
 /**

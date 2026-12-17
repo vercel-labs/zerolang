@@ -16,6 +16,8 @@
  * trace is compared exactly, so they never travel as JSON numbers.
  */
 
+import { DEFAULT_ARCH } from "../arch/descriptor.ts";
+
 export type GuestOutcome =
   | "returned"
   | "exited"
@@ -218,18 +220,7 @@ export const OUTCOMES: readonly GuestOutcome[] = [
 ];
 
 /** Register names a trace step carries, in the order they are printed. */
-export const TRACE_REGISTERS: readonly string[] = [
-  "rax",
-  "rdi",
-  "rsi",
-  "rcx",
-  "rdx",
-  "r8",
-  "r9",
-  "r10",
-  "r11",
-  "rflags",
-];
+export const TRACE_REGISTERS: readonly string[] = DEFAULT_ARCH.traceRegisters;
 
 /** A run that never happened, for reply types that always carry a run. */
 export function emptyRun(): GuestRun {

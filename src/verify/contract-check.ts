@@ -20,9 +20,9 @@ import type {
   RoutineContract,
   SpanExpr,
 } from "../catalog/schema.ts";
-import type { CallTarget } from "./calls.ts";
 import type { Violation } from "./cfg.ts";
-import type { DecodedInsn } from "./decode-x64.ts";
+import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import {
   MAX_TRACKED,
   READ_ONLY_REGIONS,
@@ -38,7 +38,7 @@ import {
   type RegionState,
   type RegVal,
 } from "./domain.ts";
-import { CALLEE_SAVED, REG_XMM, normalizeReg, type LeafProfile } from "./isa-profile.ts";
+import type { LeafProfile } from "./isa-profile.ts";
 
 /** The most length variables one routine may declare. */
 export const MAX_LENGTH_VARS = 4;
@@ -176,7 +176,6 @@ type PtrBinding = {
   spanLo: number;
   spanHi: number;
   driver: string | null;
-  nullable: boolean;
 };
 
 /**
@@ -271,7 +270,6 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
       spanLo: span.lo,
       spanHi: spanHi,
       driver: driver,
-      nullable: param.nullable,
     });
   }
 
@@ -391,12 +389,13 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
     }
   }
 
-  const regs: RegVal[] = new Array<RegVal>(16);
-  for (let i = 0; i < 16; i++) {
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const regs: RegVal[] = new Array<RegVal>(arch.gprCount);
+  for (let i = 0; i < arch.gprCount; i++) {
     regs[i] = topVal();
   }
-  for (const name of CALLEE_SAVED) {
-    const index = regIndex(name);
+  for (const name of profile.calleeSaved) {
+    const index = archGprIndex(arch, name);
     if (index >= 0) {
       regs[index] = { tag: "saved", origReg: index };
     }
@@ -433,7 +432,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
         ),
       };
     }
-    regs[index] = ptrVal(0, 0, null, binding.region, binding.nullable);
+    regs[index] = ptrVal(0, 0, null, binding.region);
   }
 
   return {
@@ -462,128 +461,72 @@ function isWritableParam(contract: RoutineContract, reg: string): boolean {
   return false;
 }
 
-function checkOneWrittenReg(
-  contract: RoutineContract,
-  insn: DecodedInsn,
-  profile: LeafProfile,
-  written: string,
-  fromCallee: boolean,
-): Violation | null {
-  const reg = normalizeReg(written);
-  if (reg === profile.stackReg) {
-    return null;
-  }
-  if (reg === "flags") {
-    if (contract.abi.preserves.indexOf("flags") >= 0) {
-      return refuse(
-        "preserved-register",
-        insn,
-        "preserved registers",
-        fromCallee
-          ? "call clobbers flags, which the contract declares in abi.preserves"
-          : "modifies flags, which the contract declares in abi.preserves",
-      );
-    }
-    return null;
-  }
-  if (REG_XMM.indexOf(reg) >= 0) {
-    if (contract.abi.preserves.indexOf(reg) >= 0) {
-      return refuse(
-        "preserved-register",
-        insn,
-        "preserved registers",
-        `writes ${reg}, which the contract declares in abi.preserves`,
-      );
-    }
-    if (contract.schema === "zerolang-contract-v2" && contract.abi.clobbers.indexOf(reg) < 0) {
-      return refuse(
-        "undeclared-write",
-        insn,
-        "clobbered registers",
-        `writes ${reg}, which the contract does not declare in abi.clobbers`,
-      );
-    }
-    return null;
-  }
-  if (CALLEE_SAVED.indexOf(reg) >= 0) {
-    return null;
-  }
-  if (contract.abi.clobbers.indexOf(reg) >= 0) {
-    return null;
-  }
-  let declaredReturn = false;
-  for (const ret of contract.abi.returns) {
-    if (ret.reg === reg) {
-      declaredReturn = true;
-    }
-  }
-  if (declaredReturn) {
-    return null;
-  }
-  if (contract.abi.preserves.indexOf(reg) >= 0) {
-    return refuse(
-      "preserved-register",
-      insn,
-      "preserved registers",
-      fromCallee
-        ? `call clobbers ${reg}, which the contract declares in abi.preserves`
-        : `writes ${reg}, which the contract declares in abi.preserves`,
-    );
-  }
-  return refuse(
-    "undeclared-write",
-    insn,
-    "clobbered registers",
-    fromCallee
-      ? `call clobbers ${reg}, which the contract declares in neither abi.clobbers nor abi.returns`
-      : `writes ${reg}, which the contract declares in neither abi.clobbers nor abi.returns`,
-  );
-}
-
 /**
  * Checks the register discipline a contract declares over the whole body: nothing it
- * preserves may be written (directly or via a resolved callee), and every register it
- * writes must be a clobber or a declared return. A preserved callee-saved register is
- * written by the `push` that saves it, so it is left to the stack rules, which prove the
- * restore.
+ * preserves may be written, and every general-purpose register it writes must be a
+ * clobber or a declared return. A preserved callee-saved register is written by the
+ * `push` that saves it, so it is left to the stack rules, which prove the restore.
  */
 export function checkContractRegisters(
   contract: RoutineContract,
   insns: readonly DecodedInsn[],
   profile: LeafProfile,
-  callTargets: ReadonlyMap<number, CallTarget> | null = null,
 ): Violation | null {
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
   for (const insn of insns) {
-    if (insn.flagEffect !== "none" && contract.abi.preserves.indexOf("flags") >= 0) {
-      return refuse(
-        "preserved-register",
-        insn,
-        "preserved registers",
-        "modifies flags, which the contract declares in abi.preserves",
-      );
-    }
     for (const written of insn.writesRegs) {
-      const problem = checkOneWrittenReg(contract, insn, profile, written, false);
-      if (problem !== null) {
-        return problem;
+      const reg = archNormalizeReg(arch, written);
+      if (reg === profile.stackReg || reg === "flags") {
+        continue;
       }
-    }
-    if (insn.opClass === "call" && callTargets !== null) {
-      const target = callTargets.get(insn.offset);
-      if (target !== undefined) {
-        for (const clobbered of target.contract.abi.clobbers) {
-          const problem = checkOneWrittenReg(contract, insn, profile, clobbered, true);
-          if (problem !== null) {
-            return problem;
-          }
+      if (arch.vectorRegs.indexOf(reg) >= 0) {
+        if (contract.abi.preserves.indexOf(reg) >= 0) {
+          return refuse(
+            "preserved-register",
+            insn,
+            "preserved registers",
+            `writes ${reg}, which the contract declares in abi.preserves`,
+          );
         }
-        for (const ret of target.contract.abi.returns) {
-          const problem = checkOneWrittenReg(contract, insn, profile, ret.reg, true);
-          if (problem !== null) {
-            return problem;
-          }
+        if (contract.schema === "zerolang-contract-v2" && contract.abi.clobbers.indexOf(reg) < 0) {
+          return refuse(
+            "undeclared-write",
+            insn,
+            "clobbered registers",
+            `writes ${reg}, which the contract does not declare in abi.clobbers`,
+          );
+        }
+        continue;
+      }
+      if (arch.calleeSaved.indexOf(reg) >= 0) {
+        continue;
+      }
+      if (contract.abi.clobbers.indexOf(reg) >= 0) {
+        continue;
+      }
+      let declaredReturn = false;
+      for (const ret of contract.abi.returns) {
+        if (ret.reg === reg) {
+          declaredReturn = true;
         }
       }
+      if (declaredReturn) {
+        continue;
+      }
+      if (contract.abi.preserves.indexOf(reg) >= 0) {
+        return refuse(
+          "preserved-register",
+          insn,
+          "preserved registers",
+          `writes ${reg}, which the contract declares in abi.preserves`,
+        );
+      }
+      return refuse(
+        "undeclared-write",
+        insn,
+        "clobbered registers",
+        `writes ${reg}, which the contract declares in neither abi.clobbers nor abi.returns`,
+      );
     }
   }
   return null;

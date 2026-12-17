@@ -366,10 +366,19 @@ test("the offsets module imports no decoder", () => {
   const source = readFileSync(join(ROOT, "src/lint/offsets.ts"), "utf8");
   const imports = source.split("\n").filter((line) => line.startsWith("import "));
 
-  assert.equal(imports.length, 1, imports.join("\n"));
-  assert.match(imports[0] ?? "", /source-map\.ts/);
+  assert.equal(imports.length, 3, imports.join("\n"));
+  for (const line of imports) {
+    assert.match(line, /(source-map\.ts|arch\/descriptor\.ts|arch\/branch-bytes\.ts)/);
+  }
   assert.equal(source.includes("decode-x64"), false);
   assert.equal(source.includes("oracle-x64"), false);
+  assert.equal(source.includes("arch/dispatch"), false);
+  for (const archFile of ["src/arch/descriptor.ts", "src/arch/branch-bytes.ts"]) {
+    const text = readFileSync(join(ROOT, archFile), "utf8");
+    assert.equal(text.includes("decode-x64"), false, archFile + " imports a decoder");
+    assert.equal(text.includes("oracle-x64"), false, archFile + " imports an oracle");
+    assert.equal(text.includes("arch/dispatch"), false, archFile + " imports arch/dispatch");
+  }
 });
 
 test("lint-offsets reports a clean source with exit 0", () => {

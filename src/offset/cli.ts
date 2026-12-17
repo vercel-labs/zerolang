@@ -15,6 +15,7 @@
  */
 import { readFileSync } from "node:fs";
 
+import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { findRange, loadProject } from "../project/project.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { lineAtOffset, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
@@ -165,12 +166,14 @@ export function offsetCommand(args: OffsetArgs): number {
     return usageError("--at must be a non-negative integer, in decimal or 0x hex");
   }
 
+  let arch: ArchDescriptor = DEFAULT_ARCH;
   const window: ProposalWindow = { bytes: [], window_offset: 0, source: "file", name: "" };
   if (projectDir !== null && rangeId !== null) {
     const loaded = loadProject(projectDir);
     if (loaded.ok === false) {
       return refuse(loaded.code, loaded.message, null);
     }
+    arch = archById(loaded.project.file.target) ?? DEFAULT_ARCH;
     const range = findRange(loaded.project, rangeId);
     if (range === null) {
       return refuse("range-unknown", "no range named " + rangeId, null);
@@ -221,7 +224,7 @@ export function offsetCommand(args: OffsetArgs): number {
     expected,
     replacement,
     outside_shifts: window.source === "file",
-  });
+  }, arch);
   if (result.ok === false) {
     return refuse(result.code, result.message, result.offset);
   }

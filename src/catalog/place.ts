@@ -7,9 +7,15 @@
  * checks the pin again. A project file is untrusted input, so nothing it says about a
  * bundle's contract is trusted: the contract comes from the catalog entry the digest names.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import {
+  DEFAULT_ARCH,
+  archById,
+  firstNonTrapOffset,
+  trapByteAt,
+} from "../arch/descriptor.ts";
 import type { CatalogRecord, RangeSpec } from "../project/project.ts";
 import type { CallTarget } from "../verify/calls.ts";
 import type { CatalogRange } from "../verify/elf.ts";
@@ -87,9 +93,10 @@ function readBundleDir(dir: string, verify: boolean): CatalogBundle | PlacementP
     return { ok: false, code: "contract-violation", message: `contract.json invalid (${detail})` };
   }
   const contract = checked.value;
-  const bytes = readBytes(join(dir, "x86_64.bin"));
+  const arch = archById(contract.target) ?? DEFAULT_ARCH;
+  const bytes = readBytes(join(dir, arch.codeBinFile));
   if (bytes === null) {
-    return { ok: false, code: "contract-violation", message: `${dir}/x86_64.bin cannot be read` };
+    return { ok: false, code: "contract-violation", message: `${dir}/${arch.codeBinFile} cannot be read` };
   }
   if (validated.bundleDigest === null) {
     return { ok: false, code: "contract-violation", message: `manifest.json in ${dir} has no bundle digest` };
@@ -103,86 +110,6 @@ function readBundleDir(dir: string, verify: boolean): CatalogBundle | PlacementP
     contract,
     bytes,
   };
-}
-
-/** One verified audited syscall primitive from the local catalog, keyed by its code digest. */
-export type AuditedSyscallEntry = {
-  id: string;
-  version: string;
-  bundle_digest: string;
-  code_sha256: string;
-  code_bytes: number;
-  side_effect_class: string;
-};
-
-let cachedAuditedPrimitives: Map<string, AuditedSyscallEntry> | null = null;
-
-function collectBundleDirs(root: string, out: string[]): void {
-  if (existsSync(join(root, "manifest.json"))) {
-    out.push(root);
-    return;
-  }
-  let entries: string[];
-  try {
-    entries = readdirSync(root);
-  } catch {
-    return;
-  }
-  for (const name of entries) {
-    const child = join(root, name);
-    try {
-      if (statSync(child).isDirectory()) {
-        collectBundleDirs(child, out);
-      }
-    } catch {
-      continue;
-    }
-  }
-}
-
-/**
- * Every verified `audited_syscall_primitive` bundle in the checkout's catalog, indexed by
- * its verified `code_sha256`. Bundles that fail validation or verification are excluded so
- * syscall exceptions are tied strictly to verified catalog digests.
- */
-export function auditedSyscallPrimitives(): Map<string, AuditedSyscallEntry> {
-  if (cachedAuditedPrimitives !== null) {
-    return cachedAuditedPrimitives;
-  }
-  const map = new Map<string, AuditedSyscallEntry>();
-  const dirs: string[] = [];
-  collectBundleDirs(catalogRoot(), dirs);
-  for (const dir of dirs) {
-    let contractText: string;
-    try {
-      contractText = readFileSync(join(dir, "contract.json"), "utf8");
-    } catch {
-      continue;
-    }
-    if (contractText.indexOf("audited_syscall_primitive") < 0) {
-      continue;
-    }
-    const bundle = readBundleDir(dir, true);
-    if (bundle.ok === false) {
-      continue;
-    }
-    if (
-      bundle.contract.verification_mode !== "audited_syscall_primitive" ||
-      bundle.contract.memory.side_effect_class.startsWith("syscall:") === false
-    ) {
-      continue;
-    }
-    map.set(bundle.contract.code_sha256, {
-      id: bundle.id,
-      version: bundle.version,
-      bundle_digest: bundle.bundle_digest,
-      code_sha256: bundle.contract.code_sha256,
-      code_bytes: bundle.contract.code_bytes,
-      side_effect_class: bundle.contract.memory.side_effect_class,
-    });
-  }
-  cachedAuditedPrimitives = map;
-  return map;
 }
 
 /** The bundle a `--bundle` directory names, validated and statically verified. */
@@ -411,18 +338,19 @@ export function placeInto(
       message: `range ${range.range_id} already holds ${String(range.used_length)} bytes`,
     };
   }
-  for (let i = range.file_offset; i < end; i++) {
-    if ((app[i] as number) !== 0xcc) {
-      return {
-        ok: false,
-        code: "range-occupied",
-        message: `range ${range.range_id} holds a byte at offset ${String(i - range.file_offset)} that is not 0xcc padding`,
-      };
-    }
+  const arch = archById(bundle.contract.target) ?? DEFAULT_ARCH;
+  const badOffset = firstNonTrapOffset(arch, app, range.file_offset, end);
+  if (badOffset >= 0) {
+    return {
+      ok: false,
+      code: "range-occupied",
+      message: `range ${range.range_id} holds a byte at offset ${String(badOffset - range.file_offset)} that is not 0x${arch.trapPatternHex} padding`,
+    };
   }
   const nextApp = app.slice();
   for (let i = 0; i < range.capacity; i++) {
-    nextApp[range.file_offset + i] = i < bundle.bytes.length ? (bundle.bytes[i] as number) : 0xcc;
+    nextApp[range.file_offset + i] =
+      i < bundle.bytes.length ? (bundle.bytes[i] as number) : trapByteAt(arch, i - bundle.bytes.length);
   }
   const placed: RangeSpec = {
     range_id: range.range_id,

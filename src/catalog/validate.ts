@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { parseJson, type JsonValue } from "./json.ts";
 import {
   validateContract,
@@ -165,6 +166,7 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
     };
   }
   const contract: RoutineContract = contractRes.value;
+  const arch = archById(contract.target) ?? DEFAULT_ARCH;
 
   const issues: SchemaIssue[] = [];
   if (manifest.id !== contract.id) {
@@ -203,17 +205,17 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
         message: `digest mismatch: expected ${entry.sha256}, got ${actual}`,
       });
     }
-    if (entry.path === "x86_64.bin") {
+    if (entry.path === arch.codeBinFile) {
       if (data.length !== contract.code_bytes) {
         issues.push({
           path: "contract.code_bytes",
-          message: `x86_64.bin is ${String(data.length)} bytes, contract declares ${String(contract.code_bytes)}`,
+          message: `${arch.codeBinFile} is ${String(data.length)} bytes, contract declares ${String(contract.code_bytes)}`,
         });
       }
       if (actual !== contract.code_sha256) {
         issues.push({
           path: "contract.code_sha256",
-          message: `x86_64.bin digest (${actual}) disagrees with contract.code_sha256 (${contract.code_sha256})`,
+          message: `${arch.codeBinFile} digest (${actual}) disagrees with contract.code_sha256 (${contract.code_sha256})`,
         });
       }
     }
