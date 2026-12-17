@@ -450,6 +450,9 @@ only names them.
   receipt recorded (id, file offset, capacity, used length, and allowed edges, in the
   same order). Any difference is `receipt-untrusted`. The receipt, not a hand-edited
   project file, decides which bytes were verified.
+- `test` and `receipt` also hash the working image `app` and compare it with the
+  receipt's `app_digest`. An image the revision did not publish is `stale-base`, so a
+  receipt is never reported for bytes it never covered.
 
 **Decoding**
 

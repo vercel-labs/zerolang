@@ -4,7 +4,21 @@
  *
  * Every command prints JSON. A rejected artifact exits 1, a usage error exits 2.
  */
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -250,16 +264,34 @@ function readTextFlag(args: Args, name: string): string | null {
  */
 const LEAF_FILE_MAX_BYTES = 1048576;
 
+/** How much text a leaf read asks for at a time, before it counts the bytes it holds. */
+const LEAF_FILE_CHUNK_BYTES = 65536;
+
 type LeafFileText =
   | { ok: true; text: string }
   | { ok: false; status: "rejected"; message: string }
+  | { ok: false; status: "capacity"; message: string }
   | { ok: false; status: "unreadable"; message: string };
 
+/** The bytes a complete block of leaf text decodes to, or -1 when the block does not parse. */
+function decodedByteCount(text: string): number {
+  const parsed = parseHexInput(text);
+  if (parsed.ok === false) {
+    return -1;
+  }
+  return parsed.bytes.length;
+}
+
 /**
- * Reads a `--leaf-file` up to `LEAF_FILE_MAX_BYTES`. The size is checked first, and the read
- * stops at the same ceiling, so a file of any size is refused or read for its first bytes only.
+ * Reads a `--leaf-file` up to `LEAF_FILE_MAX_BYTES`, stopping once it has read more bytes than
+ * `capacity` of the range it is written to.
+ *
+ * The name is opened non-blocking, so a FIFO at the path returns instead of waiting for a
+ * writer, and the entry has to be a regular file before anything is read. The size is checked
+ * first, and the read stops as soon as the complete lines it has read decode to more than the
+ * range holds, so a large file is refused for the bytes it holds rather than read whole first.
  */
-function readLeafFile(path: string): LeafFileText {
+function readLeafFile(path: string, capacity: number): LeafFileText {
   const tooLarge = (size: number): LeafFileText => ({
     ok: false,
     status: "rejected",
@@ -267,31 +299,64 @@ function readLeafFile(path: string): LeafFileText {
       "the leaf file " + path + " is " + String(size) + " bytes, past the " +
       String(LEAF_FILE_MAX_BYTES) + "-byte limit a leaf file holds",
   });
+  const tooManyBytes = (count: number): LeafFileText => ({
+    ok: false,
+    status: "capacity",
+    message:
+      "the leaf file " + path + " holds at least " + String(count) + " bytes, past the range's capacity of " +
+      String(capacity),
+  });
   let fd = -1;
   try {
-    fd = openSync(path, "r");
+    // O_NONBLOCK: a FIFO opens instead of waiting for a writer, and the check below refuses it
+    // before a read, so a leaf path that is not a regular file cannot hold the command open.
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   } catch {
     return { ok: false, status: "unreadable", message: "cannot read " + path };
   }
   try {
-    const size = fstatSync(fd).size;
-    if (size > LEAF_FILE_MAX_BYTES) {
-      return tooLarge(size);
+    const entry = fstatSync(fd);
+    if (entry.isFile() === false) {
+      return { ok: false, status: "unreadable", message: path + " is not a regular file" };
     }
-    const buffer = Buffer.alloc(LEAF_FILE_MAX_BYTES + 1);
-    let total = 0;
-    while (total < buffer.length) {
-      const read = readSync(fd, buffer, total, buffer.length - total, total);
+    if (entry.size > LEAF_FILE_MAX_BYTES) {
+      return tooLarge(entry.size);
+    }
+    const chunk = Buffer.alloc(LEAF_FILE_CHUNK_BYTES);
+    let text = "";
+    let counted = 0;
+    let countedTo = 0;
+    while (true) {
+      const read = readSync(fd, chunk, 0, chunk.length, null);
       if (read <= 0) {
         break;
       }
-      total += read;
+      text += chunk.toString("utf8", 0, read);
+      // Only whole lines are counted, so a byte pair split across two reads is counted once.
+      const lastNewline = text.lastIndexOf("\n");
+      if (lastNewline >= countedTo) {
+        const count = decodedByteCount(text.slice(countedTo, lastNewline + 1));
+        if (count < 0) {
+          // The text does not parse: the parse of the whole file reports that.
+          break;
+        }
+        counted += count;
+        countedTo = lastNewline + 1;
+        if (counted > capacity) {
+          return tooManyBytes(counted);
+        }
+      }
     }
-    if (total > LEAF_FILE_MAX_BYTES) {
-      // The file grew past the ceiling after its size was checked.
-      return tooLarge(total);
+    if (countedTo < text.length) {
+      const tail = decodedByteCount(text.slice(countedTo));
+      if (tail > 0) {
+        counted += tail;
+      }
+      if (counted > capacity) {
+        return tooManyBytes(counted);
+      }
     }
-    return { ok: true, text: buffer.toString("utf8", 0, total) };
+    return { ok: true, text };
   } catch {
     return { ok: false, status: "unreadable", message: "cannot read " + path };
   } finally {
@@ -1023,10 +1088,13 @@ function writeCommand(args: Args): number {
   }
   let text: string | null = leafHex;
   if (leafFile !== null) {
-    const read = readLeafFile(leafFile);
+    const read = readLeafFile(leafFile, range.capacity);
     if (read.ok === false) {
       if (read.status === "unreadable") {
         return usageError(read.message);
+      }
+      if (read.status === "capacity") {
+        return refuse("capacity-overflow", read.message);
       }
       return refuse("leaf-file-too-large", read.message);
     }
@@ -1161,34 +1229,111 @@ function writeCommand(args: Args): number {
   return EXIT_OK;
 }
 
-/** The project file's text, or null when it cannot be read. */
-function readProjectText(dir: string): string | null {
+/**
+ * The flags a backup read uses: read only, and never follow a link at the name. A project
+ * is untrusted input, so the entry the text is read from has to be the file itself.
+ */
+const NO_FOLLOW_READ: number = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+
+/** Whether `path`, resolved, is an entry inside the directory `dir`, resolved. */
+function insideDirectory(path: string, dir: string): boolean {
+  let root = "";
   try {
-    return readFileSync(projectPath(dir), "utf8");
+    root = realpathSync(dir);
+  } catch {
+    return false;
+  }
+  let real = "";
+  try {
+    real = realpathSync(path);
+  } catch {
+    return false;
+  }
+  const prefix = root.endsWith("/") ? root : root + "/";
+  return real === root || real.startsWith(prefix);
+}
+
+/**
+ * The project file's text, as the backup a refused publication puts back, or null when it
+ * cannot be read from a plain file inside the project.
+ *
+ * The read follows no link and has to land on a regular file whose resolved path stays
+ * under the project directory. A link planted at `project.json` between the load and this
+ * read would otherwise hand back a host file, and the restore after a refused publication
+ * would copy that text into the project. When the entry cannot be read on those terms the
+ * backup is null, so a refusal leaves the table where it is instead of copying anything.
+ */
+function readProjectText(dir: string): string | null {
+  const path = projectPath(dir);
+  let fd = -1;
+  try {
+    fd = openSync(path, NO_FOLLOW_READ);
   } catch {
     return null;
+  }
+  try {
+    if (fstatSync(fd).isFile() === false) {
+      return null;
+    }
+    if (insideDirectory(path, dir) === false) {
+      return null;
+    }
+    return readFileSync(fd, "utf8");
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
   }
 }
 
 /**
- * Puts the project file back after a refused publication. A restore that fails leaves the
- * table ahead of the store, and the next `test` or `receipt` refuses rather than accepting
- * a range the authenticated revision never recorded.
+ * Puts the project file back after a refused publication. The text goes to a fresh file
+ * that a rename swaps in, so a link planted at `project.json` is replaced rather than
+ * written through, and a restore never reaches a file outside the project. A restore that
+ * fails leaves the table ahead of the store, and the next `test` or `receipt` refuses
+ * rather than accepting a range the authenticated revision never recorded.
  */
 function restoreProjectText(dir: string, text: string | null): void {
   if (text === null) {
     return;
   }
+  const temporary = join(dir, ".project-restore-" + randomBytes(8).toString("hex") + ".tmp");
   try {
-    writeFileSync(projectPath(dir), text);
+    writeFileSync(temporary, text, { flag: "wx" });
   } catch {
-    // The store still decides what was verified.
+    return;
+  }
+  try {
+    renameSync(temporary, projectPath(dir));
+  } catch {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Nothing was renamed, so the table in place is the one the publication refused.
+    }
   }
 }
 
+/**
+ * A refusal when the working image is not the image the revision's receipt describes. The
+ * receipt authenticates the snapshot in the store, so a working `app` the project changed
+ * after publication would otherwise be verified, and run, under a receipt that never
+ * covered it. `edit` and `write` already require the two to match; `test` and `receipt`
+ * read the receipt on its own and check the working image here.
+ */
+function workingImageDrift(app: readonly number[], receipt: Receipt): { code: string; message: string } | null {
+  const actual = digestBytes(app);
+  if (actual === receipt.app_digest) {
+    return null;
+  }
+  return {
+    code: "stale-base",
+    message: "the working image hashes to " + actual + ", the authenticated revision is " + receipt.app_digest,
+  };
+}
+
 /** The first difference between the project's ranges and the ones the receipt recorded. */
-function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRecord[]): string | null {
-  if (project.length !== receipt.length) {
+function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRecord[]): string | null {  if (project.length !== receipt.length) {
     return "the project has " + String(project.length) + " ranges, the authenticated revision has " + String(receipt.length);
   }
   for (let i = 0; i < project.length; i++) {
@@ -1232,6 +1377,7 @@ function testCommand(args: Args): number {
   }
   const current = currentDigest(project.dir);
   let recorded = 0;
+  let recordedReceipt: Receipt | null = null;
   if (current !== null) {
     // The verifier reads the project's ranges, so they have to be the ranges the
     // authenticated receipt recorded. A project.json edited by hand could otherwise give
@@ -1252,12 +1398,22 @@ function testCommand(args: Args): number {
     if (mismatch !== null) {
       return refuse("receipt-untrusted", mismatch);
     }
+    recordedReceipt = revision.sealed.receipt;
     recorded = revision.sealed.receipt.results.public.length;
   }
   const refusal = verifyRanges(project.app, project.file.ranges);
   if (refusal !== null) {
     emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
     return EXIT_REJECTED;
+  }
+  // The ranges the project lists verify, and they are the ranges the authenticated revision
+  // recorded. The image itself has to be the one that revision published too, or `test` would
+  // report bytes the receipt never covered as verified.
+  if (recordedReceipt !== null) {
+    const drift = workingImageDrift(project.app, recordedReceipt);
+    if (drift !== null) {
+      return refuse(drift.code, drift.message);
+    }
   }
   const wanted = flagValue(args, "range");
   let chosen: RangeSpec | null = null;
@@ -1353,6 +1509,12 @@ function receiptCommand(args: Args): number {
       emit(JSON.stringify({ ok: false, code: slack.code, message: slack.message, offset: slack.offset }, null, 2));
       return EXIT_REJECTED;
     }
+  }
+  // The receipt describes the stored image, and the project's working image has to be that
+  // image: a receipt reported for a different `app` would certify bytes nobody published.
+  const drift = workingImageDrift(project.app, revision.sealed.receipt);
+  if (drift !== null) {
+    return refuse(drift.code, drift.message);
   }
   emit(JSON.stringify({
     ok: true,

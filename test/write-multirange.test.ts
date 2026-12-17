@@ -7,6 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -246,11 +247,12 @@ test("slack a write did not fill with trap bytes is refused by test", () => {
   assert.equal(json(tested).code, "outside-span-changed");
   assert.match(String(json(tested).message), /past its used length 3/);
 
-  // `receipt` reports the stored revision, whose bytes still carry the trap padding the
-  // write published; the working image is what `test` checks.
+  // `receipt` authenticates the stored revision, whose bytes still carry the trap padding the
+  // write published, but it reports on the project, and the project's working image is the one
+  // `test` reads. An image the revision did not publish is refused there too.
   const receipt = runCli(["receipt", "--project", dir]);
-  assert.equal(receipt.status, 0, receipt.stdout);
-  assert.equal(json(receipt).code, "verified");
+  assert.equal(receipt.status, 1, receipt.stdout);
+  assert.equal(json(receipt).code, "stale-base");
 });
 
 test("ranges that overlap or share a name are refused", () => {
@@ -470,4 +472,48 @@ test("a rollback to a revision that is not there leaves the range table alone", 
   assert.equal(refused.status, 1);
   assert.equal(json(refused).code, "range-unknown");
   assert.equal(readFileSync(join(dir, "project.json"), "utf8"), table, "the range table is put back");
+});
+
+test("a leaf path that is a FIFO is refused instead of waiting for a writer", () => {
+  const dir = twoRanges();
+  const fifo = join(dir, "leaf.fifo");
+  execFileSync("mkfifo", [fifo]);
+  const started = Date.now();
+  const refused = runCli(["write", "--project", dir, "--range", "leaf_b", "--leaf-file", fifo]);
+  const elapsed = Date.now() - started;
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  const report = JSON.parse(refused.stderr) as Record<string, unknown>;
+  assert.equal(report.code, "usage");
+  assert.match(String(report.message), /is not a regular file/);
+  assert.equal(elapsed < 5000, true, `the write took ${String(elapsed)} ms with no writer on the FIFO`);
+  assert.equal(revisionList(dir).length, 1, "no revision was published");
+});
+
+test("a leaf path that is a directory is refused", () => {
+  const dir = twoRanges();
+  const refused = runCli(["write", "--project", dir, "--range", "leaf_b", "--leaf-file", dir]);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /is not a regular file/);
+});
+
+test("a leaf file larger than the range is refused for the bytes it holds, before the read ends", () => {
+  const dir = twoRanges();
+  const leafPath = join(dir, "wide.hex");
+  // Eight bytes per line: the first chunk of text already holds far more than the 64-byte
+  // range, and the file holds more again, so the reported count shows where the read stopped.
+  const line = "90 90 90 90 90 90 90 90\n";
+  const lines = 12_000;
+  writeFileSync(leafPath, line.repeat(lines));
+  assert.equal(readFileSync(leafPath).length, line.length * lines);
+
+  const refused = runCli(["write", "--project", dir, "--range", "leaf_b", "--leaf-file", leafPath]);
+  assert.equal(refused.status, 1);
+  const report = json(refused);
+  assert.equal(report.code, "capacity-overflow");
+  const message = String(report.message);
+  const atLeast = Number(/holds at least (\d+) bytes/.exec(message)?.[1] ?? "0");
+  assert.equal(atLeast > 64, true, message);
+  assert.equal(atLeast < 8 * lines, true, `the read reported ${String(atLeast)} bytes, so it did not stop early`);
+  assert.equal(readFileSync(join(dir, "project.json"), "utf8").includes("used_length"), true);
+  assert.equal(revisionList(dir).length, 1, "no revision was published");
 });
