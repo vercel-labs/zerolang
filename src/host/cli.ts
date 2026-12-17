@@ -451,6 +451,7 @@ type ElfOutput = {
   argv: string[];
   syscalls: { declared: string[] };
   fixture: GuestFixture | null;
+  output: GuestFixture | null;
   regions: GuestRegion[];
   isolation: GuestIsolation;
   addresses: GuestAddresses;
@@ -466,17 +467,17 @@ type ElfOutput = {
 
 const ELF_USAGE: readonly string[] = [
   "  run-elf --elf FILE [--argv VALUE]... [--stdin FILE | --stdin-hex HEX]",
-  "          [--fixture-dir DIR] [--allow-syscalls LIST|elf-static] [--source FILE]",
+  "          [--fixture-dir DIR] [--output-dir DIR] [--allow-syscalls LIST|elf-static] [--source FILE]",
   "          [--max-code N] [--max-input N] [--stack-bytes N]",
-  "          [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--timings] [--json]",
+  "          [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--stdout-cap N] [--timings] [--json]",
   "          [--break-offset OFF] [--watch-addr ADDR:LEN:RW], up to four slots",
   "  The image is a static ELF64 executable, and every PT_LOAD segment is mapped at the",
   "  address its own header names. Nothing is translated or relocated; an image that",
   "  would need that is refused before it runs.",
   "  --source names a hex source for the image's bytes, so a fault can report the line,",
   "  the label, and the author comment it landed on. --fixture-dir is mounted read-only",
-  "  at /fixture and is the only path the guest can read. A break offset and a hit are",
-  "  named in the image, the same coordinate as --source.",
+  "  at /fixture and --output-dir is mounted read-write at /output. A break offset and",
+  "  a hit are named in the image, the same coordinate as --source.",
 ];
 
 export type ElfOptions = {
@@ -484,6 +485,7 @@ export type ElfOptions = {
   argv: string[];
   stdin: Uint8Array;
   fixtureDir: string | null;
+  outputDir: string | null;
   allowSyscalls: string;
   limits: GuestLimits;
   maxCode: number;
@@ -511,6 +513,7 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     argv: [],
     stdin: new Uint8Array(0),
     fixtureDir: null,
+    outputDir: null,
     allowSyscalls: DEFAULT_SYSCALLS,
     limits: {
       timeoutMs: DEFAULT_LIMITS.timeoutMs,
@@ -557,6 +560,8 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       options.stdin = bytes;
     } else if (flag === "--fixture-dir") {
       options.fixtureDir = value;
+    } else if (flag === "--output-dir") {
+      options.outputDir = value;
     } else if (flag === "--allow-syscalls") {
       options.allowSyscalls = value;
     } else if (flag === "--source") {
@@ -600,6 +605,7 @@ function runElfCommand(args: readonly string[]): number {
     argv: options.argv,
     stdin: options.stdin,
     fixtureDir: options.fixtureDir,
+    outputDir: options.outputDir,
     allowSyscalls: options.allowSyscalls,
     limits: options.limits,
     maxCode: options.maxCode,
@@ -615,6 +621,8 @@ function runElfCommand(args: readonly string[]): number {
     const image: boolean =
       reply.error.indexOf("elf-") === 0 ||
       reply.error === "fixture-unavailable" ||
+      reply.error === "output-unavailable" ||
+      reply.error === "rss-limit-exceeded" ||
       reply.error === "unknown-syscall";
     process.stderr.write(JSON.stringify({ ok: false, error: reply.error, detail: reply.detail, usage: ELF_USAGE }) + "\n");
     return image ? EXIT_FAIL : EXIT_USAGE;
@@ -644,6 +652,7 @@ function runElfCommand(args: readonly string[]): number {
     argv: run.argv,
     syscalls: run.syscalls,
     fixture: run.fixture,
+    output: run.output,
     regions: run.regions,
     isolation: run.isolation,
     addresses: run.addresses,

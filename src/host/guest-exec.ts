@@ -55,8 +55,8 @@ export const DEFAULT_LIMITS: GuestLimits = {
 export const LIMIT_CEILING: GuestLimits = {
   timeoutMs: 60_000,
   cpuMs: 60_000,
-  rssBytes: 256 * 1024 * 1024,
-  stdoutCap: 1024 * 1024,
+  rssBytes: 1024 * 1024 * 1024,
+  stdoutCap: 64 * 1024 * 1024,
   stderrCap: 1024 * 1024,
 };
 
@@ -359,7 +359,7 @@ export function runGuest(req: GuestRequest): RunReply {
 
   const limits: GuestLimits = clampLimits(req.limits);
   const args: string[] = guestArguments(req, codePath, stdinPath);
-  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs);
+  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap);
   rmSync(dir, { recursive: true, force: true });
   if (reply.error !== "") return reply;
   return { run: reply.run, error: "", detail: "", verified: verification !== null, verification: null };
@@ -370,12 +370,13 @@ export function runGuest(req: GuestRequest): RunReply {
  * removed afterwards whatever happened. A reply that is not a verdict and not an error
  * reply is `guest-nonsense`: the helper's own output is the only thing that can be.
  */
-function spawnHelper(binary: string, args: readonly string[], cwd: string, timeoutMs: number): RunReply {
+function spawnHelper(binary: string, args: readonly string[], cwd: string, timeoutMs: number, stdoutCap: number): RunReply {
+  const maxBuffer: number = Math.max(32 * 1024 * 1024, stdoutCap * 2 + 8 * 1024 * 1024);
   const result = spawnSync(binary, args, {
     cwd,
     encoding: "utf8",
     timeout: timeoutMs + 10_000,
-    maxBuffer: 32 * 1024 * 1024,
+    maxBuffer,
     env: {},
   });
   if (result.error !== undefined) {
@@ -409,6 +410,8 @@ export type ElfRequest = {
   stdin: Uint8Array;
   /** A directory the guest may read at `/fixture`, or null. */
   fixtureDir: string | null;
+  /** A directory the guest may read and write at `/output`, or null. */
+  outputDir?: string | null;
   /** A profile name (`elf-static`, `leaf`) or a comma-separated list of syscall names. */
   allowSyscalls: string;
   limits: GuestLimits;
@@ -465,13 +468,85 @@ export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string
   /* The helper runs in the run's private directory, so a relative path would name
    * something else there. */
   if (req.fixtureDir !== null) args.push("--fixture-dir", resolve(req.fixtureDir));
+  if (req.outputDir !== undefined && req.outputDir !== null) args.push("--output-dir", resolve(req.outputDir));
   return args;
+}
+
+function readU16Le(bytes: Uint8Array, at: number): number {
+  return (bytes[at] as number) + (bytes[at + 1] as number) * 0x100;
+}
+
+function readU32Le(bytes: Uint8Array, at: number): number {
+  return (
+    (bytes[at] as number) +
+    (bytes[at + 1] as number) * 0x100 +
+    (bytes[at + 2] as number) * 0x10000 +
+    (bytes[at + 3] as number) * 0x1000000
+  );
+}
+
+function readU64Le(bytes: Uint8Array, at: number): number | null {
+  const low: number = readU32Le(bytes, at);
+  const high: number = readU32Le(bytes, at + 4);
+  if (high > 0x1fffff) return null;
+  const val: number = high * 4294967296 + low;
+  return Number.isSafeInteger(val) ? val : null;
+}
+
+function roundPage(bytes: number): number {
+  return Math.ceil(bytes / 4096) * 4096;
+}
+
+/**
+ * Checks whether an ELF64 image's static PT_LOAD mappings plus stack already exceed the
+ * configured `--rss-bytes` budget, returning a clear refusal before spawning the helper.
+ * Non-ELF or malformed inputs return null so the loader reports its own structural error.
+ */
+export function elfRssProblem(elf: Uint8Array, stackBytes: number, rssBytes: number): Failure | null {
+  if (elf.length < 64) return null;
+  if (elf[0] !== 0x7f || elf[1] !== 0x45 || elf[2] !== 0x4c || elf[3] !== 0x46) return null;
+  if (elf[4] !== 2 || elf[5] !== 1) return null;
+  const phoff: number | null = readU64Le(elf, 32);
+  const phentsize: number = readU16Le(elf, 54);
+  const phnum: number = readU16Le(elf, 56);
+  if (phoff === null || phentsize < 56 || phnum === 0 || phnum > 64) return null;
+  if (phoff + phnum * phentsize > elf.length) return null;
+
+  let needed: number = roundPage(stackBytes);
+  for (let i = 0; i < phnum; i++) {
+    const at: number = phoff + i * phentsize;
+    if (readU32Le(elf, at) !== 1) continue; // PT_LOAD
+    const vaddr: number | null = readU64Le(elf, at + 16);
+    const memsz: number | null = readU64Le(elf, at + 40);
+    if (vaddr === null || memsz === null || memsz === 0) continue;
+    const pageOff: number = vaddr & 0xfff;
+    needed += roundPage(pageOff + memsz);
+  }
+  if (needed > rssBytes) {
+    return {
+      error: "rss-limit-exceeded",
+      detail:
+        "ELF segments and stack require " +
+        String(needed) +
+        " bytes, which exceeds --rss-bytes " +
+        String(rssBytes) +
+        "; raise --rss-bytes to at least " +
+        String(needed),
+    };
+  }
+  return null;
 }
 
 export function runElf(req: ElfRequest): RunReply {
   const refusal: Failure = debugRefusal(req.breakOffsets, req.watchpoints);
   if (refusal.error !== "") {
     return { run: emptyRun(), error: refusal.error, detail: refusal.detail, verified: false, verification: null };
+  }
+  const limits: GuestLimits = clampLimits(req.limits);
+  const clampedStack: number = clamp(req.stackBytes, 16 * 1024, ELF_CEILING_STACK);
+  const rssProblem: Failure | null = elfRssProblem(req.elf, clampedStack, limits.rssBytes);
+  if (rssProblem !== null) {
+    return { run: emptyRun(), error: rssProblem.error, detail: rssProblem.detail, verified: false, verification: null };
   }
   const binary: string = guestBinaryPath();
   if (binary === "") return missingHelperReply(helperCandidates());
@@ -480,9 +555,8 @@ export function runElf(req: ElfRequest): RunReply {
   const stdinPath: string = join(dir, "stdin.bin");
   writeFileSync(elfPath, req.elf);
   writeFileSync(stdinPath, req.stdin);
-  const limits: GuestLimits = clampLimits(req.limits);
   const args: string[] = elfArguments(req, elfPath, stdinPath);
-  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs);
+  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap);
   rmSync(dir, { recursive: true, force: true });
   return reply;
 }

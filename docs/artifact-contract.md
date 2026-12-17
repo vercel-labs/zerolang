@@ -695,7 +695,12 @@ change, and nothing is assembled, rewritten, or relocated.
 `trace-leaf` takes the same arguments and adds `--max-steps N`, plus `--predict FILE` for a
 predicted trace. `--code` and `--stdin` accept a path, and the `-hex` forms take the bytes inline.
 `run-elf --elf FILE` runs one whole static program and prints the same report, with the
-whole-program fields below.
+whole-program fields below. `--output-dir DIR` mounts `DIR` read-write at `/output` (or
+permits read-write access under `DIR` via Landlock when chroot is unavailable), raises
+`RLIMIT_FSIZE` from 0 to 64 MiB for that run, and reports `output: { path, readOnly: false,
+mounted }`. `--stdout-cap N` is configurable up to 64 MiB (default 64 KiB). When an ELF
+image's `PT_LOAD` segments plus stack exceed `--rss-bytes`, `run-elf` refuses before
+execution with `rss-limit-exceeded` naming the required byte count and `--rss-bytes`.
 
 - Both resolve the guest helper from the evaluator's own installation and fail closed when it is
   missing. Neither looks in the working directory.
