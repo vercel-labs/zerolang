@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { loadProject, profileForAbi } from "../src/project/project.ts";
+import { buildCfg } from "../src/verify/cfg.ts";
+import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE } from "../src/verify/isa-profile.ts";
 import { runCli } from "./harness.ts";
@@ -140,4 +142,76 @@ test("zero create --abi zerolang-simd-v1 verifies SSE2 leaves and refuses unknow
   // --abi with --template is a usage error (exit 2).
   const tplAbi = runCli(["create", fresh(), "--template", "elf64-pie", "--abi", "zerolang-module-v1"]);
   assert.equal(tplAbi.status, 2);
+});
+
+test("buildCfg shares one backs list and body per header when thousands of back edges target one header", () => {
+  // Reachable chain of 8,000 conditional back edges (0f 85 rel32, 6 bytes each; 48 KiB) targeting offset 0.
+  const bytes: number[] = [0x31, 0xc0]; // 0000: xor eax, eax
+  const backEdges = 8000;
+  for (let i = 0; i < backEdges; i++) {
+    const nextOff = bytes.length + 6;
+    const rel = (0 - nextOff) | 0;
+    bytes.push(
+      0x0f,
+      0x85,
+      rel & 0xff,
+      (rel >>> 8) & 0xff,
+      (rel >>> 16) & 0xff,
+      (rel >>> 24) & 0xff,
+    );
+  }
+  bytes.push(0xc3);
+  const decoded = decodeLeaf(bytes);
+  assert.equal(decoded.ok, true);
+  const indexOf = new Map<number, number>();
+  for (let i = 0; i < decoded.insns.length; i++) indexOf.set(decoded.insns[i]!.offset, i);
+  const built = buildCfg(decoded.insns, indexOf, bytes.length);
+  assert.equal(built.ok, true);
+  if (built.ok) {
+    assert.equal(built.cfg.loops.length, backEdges);
+    const first = built.cfg.loops[0]!;
+    for (let i = 1; i < built.cfg.loops.length; i++) {
+      assert.equal(built.cfg.loops[i]!.backs, first.backs, "loops for one header share one backs array");
+      assert.equal(built.cfg.loops[i]!.body, first.body, "loops for one header share one body array");
+    }
+    assert.equal(first.backs.length, backEdges);
+  }
+});
+
+test("buildCfg and verifyLeaf refuse nested loop bodies that exceed the loop-body storage budget", () => {
+  // 600 nested loops (600 distinct headers) wrapping 600 inner nops -> > 500k total body entries.
+  const depth = 600;
+  const filler = 600;
+  const bytes: number[] = [];
+  for (let i = 0; i < depth; i++) bytes.push(0x90);
+  for (let i = 0; i < filler; i++) bytes.push(0x90);
+  for (let i = depth - 1; i >= 0; i--) {
+    const nextOff = bytes.length + 6;
+    const rel = (i - nextOff) | 0;
+    bytes.push(
+      0x0f,
+      0x85,
+      rel & 0xff,
+      (rel >>> 8) & 0xff,
+      (rel >>> 16) & 0xff,
+      (rel >>> 24) & 0xff,
+    );
+  }
+  bytes.push(0xc3);
+  assert.ok(bytes.length <= MODULE_PROFILE.maxLeafBytes);
+
+  const decoded = decodeLeaf(bytes);
+  assert.equal(decoded.ok, true);
+  const indexOf = new Map<number, number>();
+  for (let i = 0; i < decoded.insns.length; i++) indexOf.set(decoded.insns[i]!.offset, i);
+  const built = buildCfg(decoded.insns, indexOf, bytes.length);
+  assert.equal(built.ok, false, "must refuse when total loop-body entries exceed budget");
+  if (built.ok === false) {
+    assert.equal(built.violation.code, "non-monotone-back-edge");
+    assert.match(built.violation.message, /loop body storage|budget/i);
+  }
+
+  const verified = verifyLeaf(bytes, MODULE_PROFILE);
+  assert.equal(verified.ok, false);
+  assert.equal(verified.code, "non-monotone-back-edge");
 });
