@@ -21,9 +21,9 @@ after(() => {
   example.cleanup();
 });
 
-test("mkdir verifies as 940-byte static PIE ELF64 with dual-decoder agreement", () => {
-  assert.equal(example.totalBytes, 940);
-  assert.equal(example.codeBytes, 764);
+test("mkdir verifies as 952-byte static PIE ELF64 with dual-decoder agreement", () => {
+  assert.equal(example.totalBytes, 952);
+  assert.equal(example.codeBytes, 776);
 });
 
 test("mkdir single, multiple, -p, -m, and edge cases match GNU mkdir", () => {
@@ -127,6 +127,37 @@ test("mkdir never uses pathname SYS_chmod (90) and applies -m safely including 0
   } finally {
     rmSync(d1, { recursive: true, force: true });
     rmSync(d2, { recursive: true, force: true });
+  }
+});
+
+test("mkdir -m 2000 and -m 4000 set the special bits instead of leaving a 0000 directory", () => {
+  const d = mkdtempSync(join(tmpdir(), "mkdir-special-"));
+  try {
+    // SYS_mkdir drops S_ISGID and S_ISUID from the mode, so the directory is created with
+    // owner rwx added and then narrowed to the requested mode with SYS_fchmod. A mode without
+    // owner access (2000) would otherwise fail to reopen and stay at 0000.
+    let r = runBin(example.binPath, ["-m", "2000", join(d, "setgid")]);
+    assert.equal(r.status, 0, r.stderrText);
+    assert.equal(r.stderrText, "");
+    assert.ok(statSync(join(d, "setgid")).isDirectory());
+    assert.equal(statSync(join(d, "setgid")).mode & 0o7777, 0o2000);
+
+    r = runBin(example.binPath, ["-m", "4000", join(d, "setuid")]);
+    assert.equal(r.status, 0, r.stderrText);
+    assert.equal(statSync(join(d, "setuid")).mode & 0o7777, 0o4000);
+
+    // A mode with owner rwx keeps its exact bits, and every operand of one run gets that mode.
+    r = runBin(example.binPath, ["-m", "2750", join(d, "setgid-rwx"), join(d, "second")]);
+    assert.equal(r.status, 0, r.stderrText);
+    assert.equal(statSync(join(d, "setgid-rwx")).mode & 0o7777, 0o2750);
+    assert.equal(statSync(join(d, "second")).mode & 0o7777, 0o2750);
+  } finally {
+    for (const name of ["setgid", "setuid", "setgid-rwx", "second"]) {
+      if (existsSync(join(d, name))) {
+        chmodSync(join(d, name), 0o700);
+      }
+    }
+    rmSync(d, { recursive: true, force: true });
   }
 });
 

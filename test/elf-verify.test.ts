@@ -647,6 +647,47 @@ test("a range declared twice is refused", () => {
   assert.equal(result.code, "elf-region");
 });
 
+test("a placed range the range table and the catalog list both name verifies once", () => {
+  // The shape `zero catalog place` publishes: the receipt records the pin on the range, and
+  // the catalog list carries the contract facts for the same slot.
+  const placed = {
+    range_id: "catalog/sys/exit@0.0.0",
+    file_offset: CATALOG_OFFSET,
+    capacity: CATALOG_CAPACITY,
+    used_length: CATALOG_USED,
+    allowed_edges: [],
+  };
+  const result = verify(bytesOf(image()), { ranges: [...RANGES, placed] });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.code, "verified");
+  const regions = result.elf.regions.filter((region) => region.range_id === placed.range_id);
+  assert.equal(regions.length, 1, "the placement is one region, not one per list");
+  assert.equal(regions[0]?.kind, "catalog");
+});
+
+test("a placed range whose two records disagree is refused", () => {
+  const placed = {
+    range_id: "catalog/sys/exit@0.0.0",
+    file_offset: CATALOG_OFFSET,
+    capacity: CATALOG_CAPACITY,
+    used_length: CATALOG_USED - 1,
+    allowed_edges: [],
+  };
+  const result = verify(bytesOf(image()), { ranges: [...RANGES, placed] });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-region");
+});
+
+test("a catalog list that names one range twice is refused", () => {
+  const twice: CatalogRange[] = [...CATALOG, { ...(CATALOG[0] as CatalogRange), file_offset: 0x1190 }];
+  const result = verify(bytesOf(image()), { catalog: twice });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-region");
+});
+
 test("a range with no capacity is refused", () => {
   const empty: AuthoredRange[] = [
     { range_id: "leaf_main", file_offset: LEAF_RANGE_OFFSET, capacity: 0, used_length: 0, allowed_edges: [] },
@@ -781,6 +822,87 @@ test("verify-elf refuses a missing project", () => {
   const report = JSON.parse(result.stdout) as { ok: boolean; code: string };
   assert.equal(report.ok, false);
   assert.equal(report.code, "project-missing");
+});
+
+/**
+ * The project file `zero catalog place` leaves behind: the range holds the bundle's bytes
+ * and its pin, and `catalog_ranges` carries the contract facts `verify-elf` reads. The
+ * placed range is in both lists, which is the shape the command publishes.
+ */
+function placedProjectDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-elf-"));
+  mkdirSync(join(dir, "tests"));
+  const ranges = [
+    {
+      range_id: "leaf_main",
+      file_offset: LEAF_RANGE_OFFSET,
+      capacity: LEAF_CAPACITY,
+      used_length: LEAF_USED,
+      allowed_edges: [],
+    },
+    {
+      range_id: "catalog/sys/exit@0.0.0",
+      file_offset: CATALOG_OFFSET,
+      capacity: CATALOG_CAPACITY,
+      used_length: CATALOG_USED,
+      allowed_edges: [],
+      catalog: { id: "sys/exit", version: "0.0.0", bundle_digest: "sha256:" + "0".repeat(64) },
+    },
+  ];
+  const catalog_ranges = [
+    {
+      range_id: "catalog/sys/exit@0.0.0",
+      file_offset: CATALOG_OFFSET,
+      capacity: CATALOG_CAPACITY,
+      used_length: CATALOG_USED,
+      verification_mode: "audited_syscall_primitive",
+      side_effect_class: "syscall:exit",
+    },
+  ];
+  const spec = {
+    schema: "zerolang-project-v1",
+    target: "linux-x86_64",
+    abi: "zerolang-leaf-v1",
+    ranges,
+    catalog_ranges,
+  };
+  writeFileSync(join(dir, "project.json"), JSON.stringify(spec, null, 2));
+  writeFileSync(join(dir, "intent.md"), "# Intent\n\nPrint zero.\n");
+  writeFileSync(join(dir, "tests", "public.json"), '{ "cases": [] }\n');
+  writeFileSync(join(dir, "app"), image());
+  return dir;
+}
+
+test("verify-elf verifies a placed range that the range table and the catalog list both name", () => {
+  const dir = placedProjectDir();
+  const result = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const report = JSON.parse(result.stdout) as ElfVerifyResult;
+  assert.equal(report.ok, true);
+  assert.equal(report.code, "verified");
+  const placed = report.elf.regions.filter((region) => region.range_id === "catalog/sys/exit@0.0.0");
+  assert.equal(placed.length, 1, "the placement is one region, verified once as a catalog range");
+  assert.equal(placed[0]?.kind, "catalog");
+  assert.equal(placed[0]?.audited, true);
+});
+
+test("verify-elf refuses a placed range whose two records disagree", () => {
+  const dir = placedProjectDir();
+  const spec = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    ranges: { range_id: string; used_length: number }[];
+  };
+  // The range table claims fewer bytes than the catalog list: one of the two records is
+  // describing an image the other does not have.
+  const placed = spec.ranges[1] as { range_id: string; used_length: number };
+  placed.used_length = CATALOG_USED - 1;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(spec, null, 2));
+
+  const result = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(result.status, 1);
+  const report = JSON.parse(result.stdout) as ElfVerifyResult;
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "elf-region");
 });
 
 test("verify-elf refuses a malformed catalog placement list", () => {
