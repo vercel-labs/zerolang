@@ -956,6 +956,9 @@ function bundles(): Bundle[] {
   for (const group of ["core", "arena", "sys", "img"]) {
     for (const name of readdirSync(join(ROOT, "catalog", group)).sort()) {
       const dir: string = join(ROOT, "catalog", group, name);
+      const contract = JSON.parse(readFileSync(join(dir, "contract.json"), "utf8")) as { isa_profile?: string };
+      // zl-emu implements integer x86-64 only; SIMD bundles declare zerolang-simd-v1.
+      if (contract.isa_profile === "zerolang-simd-v1") continue;
       const suite = JSON.parse(readFileSync(join(dir, "tests", "public.json"), "utf8")) as { cases: CaseData[] };
       out.push({ id: `${group}/${name.replace(/@.*$/, "")}`, cases: suite.cases });
     }
