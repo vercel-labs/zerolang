@@ -162,7 +162,7 @@ caller runs with a contract attached.
 | `unknown-syscall` | <Num>1</Num> | `--allow-syscalls` names a syscall the helper does not know |
 | `fixture-unavailable` | <Num>1</Num> | `--fixture-dir` cannot be exposed inside the guest without weakening its file system |
 | `code-unreadable`, `elf-unreadable`, `stdin-unreadable`, `source-unreadable` | <Num>2</Num> | A path named on the command line cannot be read |
-| `predict-invalid` | <Num>2</Num> | The prediction file is not JSON, or holds no steps list |
+| `predict-invalid` | <Num>2</Num> | The prediction file is not JSON, holds no steps list, or holds a step the format does not define |
 | `input-too-large` | <Num>2</Num> | The input is larger than `--max-input` |
 | `too-many-arguments` | <Num>2</Num> | More `--argv` values than the vector holds |
 | `too-many-debug-slots` | <Num>2</Num> | A run names more than four hardware slots |

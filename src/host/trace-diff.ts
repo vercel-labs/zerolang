@@ -12,6 +12,7 @@
  * address does not survive a JSON number.
  */
 import { TRACE_REGISTERS, type TraceStep } from "./protocol.ts";
+import { asArr, asObj, objGet, parseJson, type JsonValue } from "../catalog/json.ts";
 
 /** One predicted step: an offset plus whichever registers the predictor commits to. */
 export type PredictedStep = Record<string, string | number>;
@@ -115,21 +116,17 @@ export function diffTrace(predicted: readonly PredictedStep[], actual: readonly 
   return match(actual.length);
 }
 
-type PredictionFile = { steps?: unknown };
-
-function isStepObject(value: unknown): boolean {
-  return value !== null && typeof value === "object" && Array.isArray(value) === false;
-}
-
 function isKnownStepField(name: string): boolean {
   if (name === "offset") return true;
   return TRACE_REGISTERS.indexOf(name) >= 0;
 }
 
-function isStepValue(value: unknown): boolean {
-  if (typeof value === "number") return Number.isFinite(value);
-  if (typeof value === "string") return value.length > 0;
-  return false;
+/** A field value the format allows: a finite number, or a non-empty string. */
+function stepValue(value: JsonValue | null): string | number | null {
+  if (value === null) return null;
+  if (value.kind === "num") return Number.isFinite(value.value) ? value.value : null;
+  if (value.kind === "str") return value.value.length > 0 ? value.value : null;
+  return null;
 }
 
 /**
@@ -137,28 +134,29 @@ function isStepValue(value: unknown): boolean {
  * step. A field the format does not define is refused rather than dropped: a mistyped
  * register name must not pass on `offset` alone.
  */
-function checkedStep(value: unknown): PredictedStep | null {
-  if (isStepObject(value) === false) {
+function checkedStep(value: JsonValue): PredictedStep | null {
+  const raw = asObj(value);
+  if (raw === null) {
     return null;
   }
-  const raw = value as Record<string, unknown>;
-  const offset = raw["offset"];
-  if (isStepValue(offset) === false) {
+  const offset = stepValue(objGet(raw, "offset"));
+  if (offset === null) {
     return null;
   }
-  const step: PredictedStep = { offset: offset as string | number };
-  for (const name of Object.keys(raw)) {
+  const step: PredictedStep = { offset };
+  for (let i = 0; i < raw.keys.length; i++) {
+    const name = raw.keys[i] as string;
     if (name === "offset") {
       continue;
     }
     if (isKnownStepField(name) === false) {
       return null;
     }
-    const field = raw[name];
-    if (isStepValue(field) === false) {
+    const field = stepValue(raw.values[i] as JsonValue);
+    if (field === null) {
       return null;
     }
-    step[name] = field as string | number;
+    step[name] = field;
   }
   return step;
 }
@@ -170,23 +168,23 @@ function checkedStep(value: unknown): PredictedStep | null {
  * to ignore. Top-level fields other than `steps` are ignored.
  */
 export function parsePrediction(text: string): PredictedStep[] | null {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text) as unknown;
-  } catch {
+  const parsed = parseJson(text);
+  if (parsed.ok === false) {
     return null;
   }
-  let list: unknown = null;
-  if (Array.isArray(raw)) {
-    list = raw;
-  } else if (isStepObject(raw)) {
-    list = (raw as PredictionFile).steps;
+  let list = asArr(parsed.value);
+  if (list === null) {
+    const file = asObj(parsed.value);
+    if (file === null) {
+      return null;
+    }
+    list = asArr(objGet(file, "steps"));
   }
-  if (Array.isArray(list) === false) {
+  if (list === null) {
     return null;
   }
   const steps: PredictedStep[] = [];
-  for (const item of list as unknown[]) {
+  for (const item of list) {
     const step = checkedStep(item);
     if (step === null) {
       return null;
