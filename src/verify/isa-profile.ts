@@ -229,6 +229,27 @@ export const SIMD_PROFILE: LeafProfile = {
   callerSaved: CALLER_SAVED,
 };
 
+export const MODULE_PROFILE: LeafProfile = {
+  id: "zerolang-module-v1",
+  target: "linux-x86_64",
+  abi: "zerolang-module-v1",
+  maxLeafBytes: 65536,
+  maxInputBytes: 4096,
+  maxStackBytes: 4096,
+  maxFrameBytes: 4096,
+  maxLocalBytes: 4096,
+  redZoneBytes: 128,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: 0xcc,
+  stackReg: "rsp",
+  inputPointerReg: "rdi",
+  inputLengthReg: "rsi",
+  resultReg: "rax",
+  calleeSaved: CALLEE_SAVED,
+  callerSaved: CALLER_SAVED,
+};
+
 /**
  * Opcodes that are refused by name, so the diagnostic says why rather than
  * "unknown opcode". Every one of these is outside the v1 leaf contract.
@@ -453,7 +474,51 @@ export function funcV2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
   return { ok: true };
 }
 
-/** Dispatches the allowlist verdict for a declared ISA profile. */
+/**
+ * The zerolang-module-v1 allowlist policy: baseline x86-64 scalar integer plus SSE and
+ * SSE2 instructions for module-sized ranges up to 64 KiB. Raw syscalls, lock prefixes,
+ * and stack-pointer push/pop remain refused.
+ */
+export function moduleProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  if (insn.opClass === "syscall") {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: "syscall: raw system calls are not part of the zerolang-module-v1 profile",
+    };
+  }
+  if (insn.opClass === "push" || insn.opClass === "pop") {
+    const pushed = insn.opClass === "push";
+    const reg = pushed ? (insn.readsRegs[0] ?? "") : (insn.writesRegs[0] ?? "");
+    if (reg === "rsp") {
+      return {
+        ok: false,
+        code: REFUSAL_CODE,
+        message: `${insn.opName} rsp is not allowed in zerolang-module-v1`,
+      };
+    }
+  }
+  if (insn.lockPrefix === true) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `${insn.opName} under a lock prefix is not allowed in zerolang-module-v1`,
+    };
+  }
+  if (insn.opClass.startsWith("sse_")) {
+    return { ok: true };
+  }
+  if (SIMD_V1_CLASSES.indexOf(insn.opClass) < 0) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `${insn.opName} is not part of the zerolang-module-v1 allowlist`,
+    };
+  }
+  return { ok: true };
+}
+
+/** Dispatches the allowlist verdict for a declared catalog or project ISA profile. */
 export function profileVerdictFor(profileId: string, insn: PolicyInsn): PolicyVerdict {
   if (profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1") {
     return leafProfileVerdict(insn);
@@ -463,6 +528,9 @@ export function profileVerdictFor(profileId: string, insn: PolicyInsn): PolicyVe
   }
   if (profileId === "zerolang-simd-v1") {
     return simdProfileVerdict(insn);
+  }
+  if (profileId === "zerolang-module-v1") {
+    return moduleProfileVerdict(insn);
   }
   return {
     ok: false,
@@ -481,6 +549,9 @@ export function profileById(profileId: string): LeafProfile | null {
   }
   if (profileId === SIMD_PROFILE.id) {
     return SIMD_PROFILE;
+  }
+  if (profileId === MODULE_PROFILE.id) {
+    return MODULE_PROFILE;
   }
   return null;
 }

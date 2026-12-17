@@ -50,6 +50,7 @@ import {
   intentDigest,
   loadProject,
   parseRanges,
+  profileForAbi,
   PROJECT_SCHEMA,
   projectPath,
   rangeBytes,
@@ -79,7 +80,7 @@ import { parseHexInput, type HexLine } from "../verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import type { CatalogRange } from "../verify/elf.ts";
 import { toHex } from "../verify/bytes.ts";
-import { LEAF_PROFILE } from "../verify/isa-profile.ts";
+import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
 import { profileWithMap } from "../profile/sample-map.ts";
 import { runLspServer } from "../lsp/server.ts";
@@ -128,7 +129,7 @@ const USAGE = [
   NAME + " " + VERSION + ": build and change programs written as hex bytes",
   "",
   "Usage:",
-  "  zero create <dir> --range id:offset:capacity --leaf <hex>",
+  "  zero create <dir> [--abi <id>] --range id:offset:capacity --leaf <hex>",
   "                                          create a project and publish its first revision",
   "  zero create <dir> --template <name> [--leaf <hex>]",
   "                                          create it from a starting image, such as elf64-pie",
@@ -454,17 +455,22 @@ function rangeTable(project: Project): RangeSlot[] {
   return out;
 }
 
+function projectProfile(project: Project): LeafProfile {
+  return profileForAbi(project.file.abi) ?? LEAF_PROFILE;
+}
+
 function buildReceipt(project: Project, parent: string | null, publicResults: CaseResult[]): Receipt {
   const results: CaseResult[] = publicResults;
+  const profile = projectProfile(project);
   return {
     schema: RECEIPT_SCHEMA,
     app_digest: appDigest(project),
     intent_digest: intentDigest(project),
     tests_digest: testsDigest(project),
     parent_digest: parent,
-    verifier: { name: "zero", version: VERIFIER_VERSION, profile: LEAF_PROFILE.id },
+    verifier: { name: "zero", version: VERIFIER_VERSION, profile: profile.id },
     target: TARGET,
-    abi: LEAF_ABI,
+    abi: project.file.abi,
     envelope_digest: "none:unpinned",
     results: { public: results, hidden: [] },
     ranges: rangeRecords(project),
@@ -537,10 +543,11 @@ export function incrementalScopeFor(receipt: Receipt, project: Project, editedRa
   if (editedRange.catalog !== undefined) {
     return null;
   }
+  const profile = projectProfile(project);
   if (
     receipt.verifier.name !== "zero" ||
     receipt.verifier.version !== VERIFIER_VERSION ||
-    receipt.verifier.profile !== LEAF_PROFILE.id ||
+    receipt.verifier.profile !== profile.id ||
     receipt.target !== TARGET ||
     receipt.abi !== project.file.abi
   ) {
@@ -570,6 +577,7 @@ export function verifyRangesScoped(
   ranges: readonly RangeSpec[],
   placementsTrusted: boolean,
   scopeRangeId: string | null = null,
+  profile: LeafProfile = LEAF_PROFILE,
 ): RangeVerifyOutcome {
   const verifiedRanges: string[] = [];
   if (placementsTrusted === false) {
@@ -621,7 +629,7 @@ export function verifyRangesScoped(
       continue;
     }
     const used = usedBytes(app, range);
-    const result = verifyLeaf(used, LEAF_PROFILE, {
+    const result = verifyLeaf(used, profile, {
       callerRangeId: range.range_id,
       callerVa: range.file_offset,
       targets: placed.targets,
@@ -642,8 +650,13 @@ export function verifyRangesScoped(
   return { refusal: null, verifiedRanges };
 }
 
-function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[], placementsTrusted: boolean): RangeRefusal | null {
-  return verifyRangesScoped(app, ranges, placementsTrusted, null).refusal;
+function verifyRanges(
+  app: readonly number[],
+  ranges: readonly RangeSpec[],
+  placementsTrusted: boolean,
+  profile: LeafProfile = LEAF_PROFILE,
+): RangeRefusal | null {
+  return verifyRangesScoped(app, ranges, placementsTrusted, null, profile).refusal;
 }
 
 /**
@@ -809,23 +822,33 @@ type CreateStart = {
 
 function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | { ok: false; status: number } {
   const templateName = flagValue(args, "template");
+  const abiFlag = flagValue(args, "abi");
   if (templateName === null) {
+    const abi = abiFlag ?? LEAF_ABI;
+    if (profileForAbi(abi) === null) {
+      usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1");
+      return { ok: false, status: EXIT_USAGE };
+    }
     if (rangeTexts.length === 0) {
       usageError("create needs at least one --range id:offset:capacity, or a --template <name>");
       return { ok: false, status: EXIT_USAGE };
     }
-    const parsed = parseRanges(rangeTexts, LEAF_ABI);
+    const parsed = parseRanges(rangeTexts, abi);
     if (Array.isArray(parsed) === false) {
       const problem = parsed as { code: string; message: string };
       refuse(problem.code, problem.message);
       return { ok: false, status: EXIT_REJECTED };
     }
-    return { ok: true, ranges: parsed as RangeSpec[], header: [], leaf: null, intent: INTENT_TEMPLATE, tests: TESTS_TEMPLATE, abi: LEAF_ABI };
+    return { ok: true, ranges: parsed as RangeSpec[], header: [], leaf: null, intent: INTENT_TEMPLATE, tests: TESTS_TEMPLATE, abi };
   }
 
   const template: Template | null = findTemplate(templateName);
   if (template === null) {
     usageError("no template named " + templateName + "; this build has elf64-pie");
+    return { ok: false, status: EXIT_USAGE };
+  }
+  if (abiFlag !== null) {
+    usageError("--template " + template.name + " fixes its own ABI; do not pass --abi with it");
     return { ok: false, status: EXIT_USAGE };
   }
   if (rangeTexts.length > 0) {
@@ -889,7 +912,8 @@ function createCommand(args: Args): number {
   if (leaf.length > first.capacity) {
     return refuse("capacity-overflow", "the leaf is larger than the first range's capacity");
   }
-  const verified = verifyLeaf(leaf, LEAF_PROFILE, null, null, leafSource);
+  const profile = profileForAbi(shaped.abi) ?? LEAF_PROFILE;
+  const verified = verifyLeaf(leaf, profile, null, null, leafSource);
   if (verified.ok === false) {
     emit(JSON.stringify({ ok: false, code: verified.code, message: verified.message, verifier: verified }, null, 2));
     return EXIT_REJECTED;
@@ -1196,7 +1220,7 @@ function editCommand(args: Args): number {
   }
 
   const scope = incrementalScopeFor(accepted.sealed.receipt, project, range);
-  const verified = verifyRangesScoped(nextApp, project.file.ranges, true, scope);
+  const verified = verifyRangesScoped(nextApp, project.file.ranges, true, scope, projectProfile(project));
   if (verified.refusal !== null) {
     emit(JSON.stringify({
       ok: false,
@@ -1360,7 +1384,7 @@ function writeCommand(args: Args): number {
   }
 
   const scope = incrementalScopeFor(accepted.sealed.receipt, project, range);
-  const verified = verifyRangesScoped(nextApp, nextRanges, true, scope);
+  const verified = verifyRangesScoped(nextApp, nextRanges, true, scope, projectProfile(project));
   if (verified.refusal !== null) {
     emit(JSON.stringify({
       ok: false,
@@ -1602,7 +1626,8 @@ function testCommand(args: Args): number {
     recordedReceipt = revision.sealed.receipt;
     recorded = revision.sealed.receipt.results.public.length;
   }
-  const refusal = verifyRanges(project.app, project.file.ranges, current !== null);
+  const profile = projectProfile(project);
+  const refusal = verifyRanges(project.app, project.file.ranges, current !== null, profile);
   if (refusal !== null) {
     emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
     return EXIT_REJECTED;
@@ -1638,7 +1663,7 @@ function testCommand(args: Args): number {
     if (bundle.ok === false) {
       return refuse(bundle.code, bundle.message);
     }
-    const unfit = leafAbiProblem(bundle.contract, LEAF_PROFILE);
+    const unfit = leafAbiProblem(bundle.contract, profile);
     if (unfit !== null) {
       return refuse(
         "contract-precondition-failed",
@@ -1897,7 +1922,7 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   if (catalogField.ok === false) {
     return refuse(catalogField.code, catalogField.message);
   }
-  const refusal = verifyRanges(placed.app, nextRanges, true);
+  const refusal = verifyRanges(placed.app, nextRanges, true, projectProfile(project));
   if (refusal !== null) {
     emit(JSON.stringify({
       ok: false,

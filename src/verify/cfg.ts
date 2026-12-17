@@ -33,6 +33,8 @@ export type Violation = {
   message: string;
 };
 
+export const MAX_LOOP_BODY_ENTRIES = 262_144;
+
 export type NaturalLoop = {
   header: number;
   back: number;
@@ -496,55 +498,93 @@ export function buildCfg(insns: readonly DecodedInsn[], indexOf: Map<number, num
     };
   }
 
-  // A header's back edges, ascending, so each loop entry can name all of them.
+  // Group back edges by header block so each unique header shares one `backs` list and one
+  // natural-loop `body` array instead of copying both per back edge, and cap total unique
+  // loop-body storage across all headers.
+  const headerOrder: number[] = [];
+  const headerBackBlocks: Map<number, number[]> = new Map<number, number[]>();
   const headerBacks: Map<number, number[]> = new Map<number, number[]>();
   for (let k = 0; k < backFrom.length; k++) {
+    const fromBlock = backFrom[k] as number;
     const headerBlock = backTo[k] as number;
-    const back = endList[backFrom[k] as number] as number;
-    const list = headerBacks.get(headerBlock);
-    if (list === undefined) {
+    const back = endList[fromBlock] as number;
+    const blocks = headerBackBlocks.get(headerBlock);
+    if (blocks === undefined) {
+      headerOrder.push(headerBlock);
+      headerBackBlocks.set(headerBlock, [fromBlock]);
       headerBacks.set(headerBlock, [back]);
     } else {
-      list.push(back);
+      blocks.push(fromBlock);
+      (headerBacks.get(headerBlock) as number[]).push(back);
     }
   }
 
   const loops: NaturalLoop[] = [];
-  for (let k = 0; k < backFrom.length; k++) {
-    const fromBlock = backFrom[k] as number;
-    const headerBlock = backTo[k] as number;
+  const inBodyBlock = new Int32Array(blockCount);
+  let stamp = 0;
+  let totalBodyEntries = 0;
+  for (let h = 0; h < headerOrder.length; h++) {
+    const headerBlock = headerOrder[h] as number;
     const header = startList[headerBlock] as number;
-    const back = endList[fromBlock] as number;
-    const backs = headerBacks.get(headerBlock);
-    const inBody: boolean[] = [];
-    for (let i = 0; i < n; i++) {
-      inBody.push(false);
+    const fromBlocks = headerBackBlocks.get(headerBlock) as number[];
+    const backs = headerBacks.get(headerBlock) as number[];
+    stamp += 1;
+    inBodyBlock[headerBlock] = stamp;
+    const bodyBlocks: number[] = [headerBlock];
+    const work: number[] = [];
+    for (let j = 0; j < fromBlocks.length; j++) {
+      const fb = fromBlocks[j] as number;
+      if ((inBodyBlock[fb] as number) !== stamp) {
+        inBodyBlock[fb] = stamp;
+        bodyBlocks.push(fb);
+        work.push(fb);
+      }
     }
-    const work: number[] = [back];
-    inBody[back] = true;
     while (work.length > 0) {
       const node = work.pop() as number;
-      if (node === header) {
-        continue;
-      }
-      for (const p of pred[node] as number[]) {
-        if (inBody[p] === false) {
-          inBody[p] = true;
+      for (const p of blockPred[node] as number[]) {
+        if ((inBodyBlock[p] as number) !== stamp) {
+          inBodyBlock[p] = stamp;
+          bodyBlocks.push(p);
           work.push(p);
         }
       }
     }
+
+    let bodyCount = 0;
+    for (let j = 0; j < bodyBlocks.length; j++) {
+      const b = bodyBlocks[j] as number;
+      bodyCount += (endList[b] as number) - (startList[b] as number) + 1;
+    }
+    totalBodyEntries += bodyCount;
+    if (totalBodyEntries > MAX_LOOP_BODY_ENTRIES) {
+      return {
+        ok: false,
+        violation: bad(
+          "non-monotone-back-edge",
+          insns[header] as DecodedInsn,
+          "loop body storage",
+          "loop body storage exceeds the " + String(MAX_LOOP_BODY_ENTRIES) + "-entry budget",
+        ),
+      };
+    }
+
+    bodyBlocks.sort((x, y) => x - y);
     const body: number[] = [header];
-    for (let i = 0; i < n; i++) {
-      if (i !== header && inBody[i] === true) {
-        body.push(i);
+    for (let j = 0; j < bodyBlocks.length; j++) {
+      const b = bodyBlocks[j] as number;
+      const firstInsn = startList[b] as number;
+      const lastInsn = endList[b] as number;
+      for (let i = firstInsn; i <= lastInsn; i++) {
+        if (i !== header) {
+          body.push(i);
+        }
       }
     }
-    const names: number[] = [];
-    for (const edge of backs === undefined ? [back] : backs) {
-      names.push(edge);
+
+    for (let j = 0; j < backs.length; j++) {
+      loops.push({ header, back: backs[j] as number, body, backs });
     }
-    loops.push({ header, back, body, backs: names });
   }
   loops.sort((x, y) => x.body.length - y.body.length);
 
