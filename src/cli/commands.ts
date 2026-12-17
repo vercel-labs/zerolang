@@ -58,21 +58,27 @@ import {
 import { openEvaluatorKey, readEvaluatorKey } from "../receipt/key.ts";
 import {
   appDigest,
+  defaultAbiForTarget,
   edgesProblem,
   findRange,
   intentDigest,
+  isKnownTarget,
+  KNOWN_TARGETS,
   loadProject,
   parseRanges,
   profileForAbi,
   PROJECT_SCHEMA,
   projectPath,
+  rangeBoundsFor,
   rangeBytes,
   testsDigest,
+  trapByteForTarget,
   usedBytes,
   type Project,
   type ProjectFile,
   type RangeSpec,
 } from "../project/project.ts";
+import { isWasmTarget } from "../wasm/targets.ts";
 import { findTemplate, TEMPLATES, templateHeader, templateLeaf, type Template } from "../templates/templates.ts";
 import {
   catalogRangesFor,
@@ -154,7 +160,7 @@ const USAGE = [
   "                                          start from a verified skeleton and publish its",
   "                                          first revision, reporting the starter and the next",
   "                                          command to run",
-  "  zero create <dir> [--abi <id>] --range id:offset:capacity --leaf <hex>",
+  "  zero create <dir> [--target <id>] [--abi <id>] --range id:offset:capacity --leaf <hex>",
   "                                          create a project and publish its first revision",
   "  zero create <dir> --template <name> [--leaf <hex>]",
   "                                          create it from a starting image, such as elf64-pie",
@@ -507,7 +513,7 @@ function buildReceipt(project: Project, parent: string | null, publicResults: Ca
     tests_digest: testsDigest(project),
     parent_digest: parent,
     verifier: { name: "zero", version: VERIFIER_VERSION, profile: profile.id },
-    target: TARGET,
+    target: project.file.target,
     abi: project.file.abi,
     envelope_digest: "none:unpinned",
     results: { public: results, hidden: [] },
@@ -525,10 +531,10 @@ type RangeRefusal = {
 };
 
 /**
- * Trap padding: after `usedLength`, every byte up to `capacity` must be 0xCC. A byte
- * there is a change the author did not declare, so the image is refused whether or not
- * the range has used bytes: a range with `usedLength` 0 is checked across its whole
- * capacity, never skipped.
+ * Trap padding: after `usedLength`, every byte up to `capacity` must match the target's
+ * trap byte (`0xCC` on `linux-x86_64`, `0x00` on `wasm32-*`). A byte there is a change
+ * the author did not declare, so the image is refused whether or not the range has used
+ * bytes: a range with `usedLength` 0 is checked across its whole capacity, never skipped.
  *
  * The range's fields arrive as plain values so a project range and a receipt range, which
  * are different object layouts, can both be checked without converting one into the other.
@@ -539,11 +545,12 @@ function slackRefusal(
   fileOffset: number,
   usedLength: number,
   capacity: number,
-  arch: ArchDescriptor = DEFAULT_ARCH,
+  trapByte: number = 0xcc,
 ): RangeRefusal | null {
   const end = fileOffset + capacity;
+  const expectedHex = toHex([trapByte]);
   for (let i = fileOffset + usedLength; i < end; i++) {
-    if (i < app.length && (app[i] as number) === trapByteAt(arch, i - (fileOffset + usedLength))) {
+    if (i < app.length && (app[i] as number) === trapByte) {
       continue;
     }
     const offset = i - fileOffset;
@@ -553,7 +560,7 @@ function slackRefusal(
       message:
         "range " + rangeId + " has " + shown + " at offset " + String(offset) +
         ", past its used length " + String(usedLength) + "; every byte up to capacity " +
-        String(capacity) + " must be " + arch.trapPatternHex,
+        String(capacity) + " must be " + expectedHex,
       offset,
       bytesHex: i < app.length ? toHex([app[i] as number]) : null,
       violatedInvariant: "trap padding",
@@ -587,7 +594,7 @@ export function incrementalScopeFor(receipt: Receipt, project: Project, editedRa
     receipt.verifier.name !== "zero" ||
     receipt.verifier.version !== VERIFIER_VERSION ||
     receipt.verifier.profile !== profile.id ||
-    receipt.target !== TARGET ||
+    receipt.target !== project.file.target ||
     receipt.abi !== project.file.abi
   ) {
     return null;
@@ -617,8 +624,22 @@ export function verifyRangesScoped(
   placementsTrusted: boolean,
   scopeRangeId: string | null = null,
   profile: LeafProfile = LEAF_PROFILE,
+  target: string = TARGET,
 ): RangeVerifyOutcome {
   const verifiedRanges: string[] = [];
+  if (isWasmTarget(target)) {
+    return {
+      refusal: {
+        code: "target-not-implemented",
+        message: "verifier for target " + target + " is not implemented in this build",
+        offset: null,
+        bytesHex: null,
+        violatedInvariant: "target",
+      },
+      verifiedRanges,
+    };
+  }
+  const trapByte = trapByteForTarget(target);
   if (placementsTrusted === false) {
     for (const range of ranges) {
       if (range.catalog !== undefined) {
@@ -654,7 +675,7 @@ export function verifyRangesScoped(
     if (scopeRangeId !== null && range.range_id !== scopeRangeId) {
       continue;
     }
-    const slack = slackRefusal(app, range.range_id, range.file_offset, range.used_length, range.capacity);
+    const slack = slackRefusal(app, range.range_id, range.file_offset, range.used_length, range.capacity, trapByte);
     if (slack !== null) {
       return { refusal: slack, verifiedRanges };
     }
@@ -694,8 +715,9 @@ function verifyRanges(
   ranges: readonly RangeSpec[],
   placementsTrusted: boolean,
   profile: LeafProfile = LEAF_PROFILE,
+  target: string = TARGET,
 ): RangeRefusal | null {
-  return verifyRangesScoped(app, ranges, placementsTrusted, null, profile).refusal;
+  return verifyRangesScoped(app, ranges, placementsTrusted, null, profile, target).refusal;
 }
 
 /**
@@ -864,6 +886,7 @@ type CreateStart = {
   leaf: number[] | null;
   intent: string;
   tests: string;
+  target: string;
   abi: string;
   /** The template the start came from, or null when explicit `--range` tokens supplied it. */
   template: string | null;
@@ -871,29 +894,45 @@ type CreateStart = {
 
 function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | { ok: false; status: number } {
   const templateName = flagValue(args, "template");
+  const targetFlag = flagValue(args, "target");
   const abiFlag = flagValue(args, "abi");
+  const target = targetFlag ?? TARGET;
+  if (isKnownTarget(target) === false) {
+    usageError("unknown --target " + target + "; known targets are " + KNOWN_TARGETS.join(", "));
+    return { ok: false, status: EXIT_USAGE };
+  }
   if (templateName === null) {
-    const abi = abiFlag ?? LEAF_ABI;
-    if (profileForAbi(abi) === null) {
-      usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1");
+    const defaultAbi = defaultAbiForTarget(target) ?? LEAF_ABI;
+    const abi = abiFlag ?? defaultAbi;
+    const bounds = rangeBoundsFor(target, abi);
+    if (bounds.ok === false) {
+      if (target === TARGET) {
+        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1");
+      } else {
+        usageError(bounds.message);
+      }
       return { ok: false, status: EXIT_USAGE };
     }
     if (rangeTexts.length === 0) {
       usageError("create needs at least one --range id:offset:capacity, or a --template <name>");
       return { ok: false, status: EXIT_USAGE };
     }
-    const parsed = parseRanges(rangeTexts, abi);
+    const parsed = parseRanges(rangeTexts, abi, target);
     if (Array.isArray(parsed) === false) {
       const problem = parsed as { code: string; message: string };
       refuse(problem.code, problem.message);
       return { ok: false, status: EXIT_REJECTED };
     }
-    return { ok: true, ranges: parsed as RangeSpec[], header: [], leaf: null, intent: INTENT_TEMPLATE, tests: TESTS_TEMPLATE, abi, template: null };
+    return { ok: true, ranges: parsed as RangeSpec[], header: [], leaf: null, intent: INTENT_TEMPLATE, tests: TESTS_TEMPLATE, target, abi, template: null };
   }
 
   const template: Template | null = findTemplate(templateName);
   if (template === null) {
     usageError("no template named " + templateName + "; this build has elf64-pie");
+    return { ok: false, status: EXIT_USAGE };
+  }
+  if (targetFlag !== null && target !== TARGET) {
+    usageError("--template " + template.name + " targets " + TARGET + "; do not pass --target " + target + " with it");
     return { ok: false, status: EXIT_USAGE };
   }
   if (abiFlag !== null) {
@@ -923,7 +962,7 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
     used_length: 0,
     allowed_edges: [],
   }];
-  return { ok: true, ranges, header, leaf: starter, intent: template.intent, tests: template.tests, abi: template.abi, template: template.name };
+  return { ok: true, ranges, header, leaf: starter, intent: template.intent, tests: template.tests, target: TARGET, abi: template.abi, template: template.name };
 }
 
 function createCommand(args: Args): number {
@@ -961,6 +1000,12 @@ function createCommand(args: Args): number {
   if (leaf.length > first.capacity) {
     return refuse("capacity-overflow", "the leaf is larger than the first range's capacity");
   }
+  if (isWasmTarget(shaped.target)) {
+    return refuse(
+      "target-not-implemented",
+      "verifier for target " + shaped.target + " is not implemented in this build",
+    );
+  }
   const profile = profileForAbi(shaped.abi) ?? LEAF_PROFILE;
   const verified = verifyLeaf(leaf, profile, null, null, leafSource);
   if (verified.ok === false) {
@@ -979,9 +1024,10 @@ function createCommand(args: Args): number {
     range.used_length = 0;
   }
   first.used_length = leaf.length;
+  const trapByte = trapByteForTarget(shaped.target);
   const app: number[] = [];
   for (let i = 0; i < end; i++) {
-    app.push(trapByteAt(DEFAULT_ARCH, i));
+    app.push(trapByte);
   }
   for (let i = 0; i < shaped.header.length; i++) {
     app[i] = shaped.header[i] as number;
@@ -1013,7 +1059,7 @@ function createCommand(args: Args): number {
     return refuse(evaluatorKey.code, evaluatorKey.message);
   }
 
-  const file: ProjectFile = { schema: PROJECT_SCHEMA, target: TARGET, abi: shaped.abi, ranges };
+  const file: ProjectFile = { schema: PROJECT_SCHEMA, target: shaped.target, abi: shaped.abi, ranges };
   try {
     mkdirSync(join(target, "tests"), { recursive: true });
   } catch (error) {
@@ -1410,7 +1456,14 @@ function editCommand(args: Args): number {
   }
 
   const scope = incrementalScopeFor(accepted.sealed.receipt, project, range);
-  const verified = verifyRangesScoped(nextApp, project.file.ranges, true, scope, projectProfile(project));
+  const verified = verifyRangesScoped(
+    nextApp,
+    project.file.ranges,
+    true,
+    scope,
+    projectProfile(project),
+    project.file.target,
+  );
   if (verified.refusal !== null) {
     emit(JSON.stringify({
       ok: false,
@@ -1543,11 +1596,10 @@ function writeCommand(args: Args): number {
     return refuse("receipt-untrusted", rangeDrift);
   }
 
-  const writeArch = archById(project.file.target) ?? DEFAULT_ARCH;
+  const trapByte = trapByteForTarget(project.file.target);
   const nextApp = project.app.slice();
   for (let i = 0; i < range.capacity; i++) {
-    nextApp[range.file_offset + i] =
-      i < leaf.length ? (leaf[i] as number) : trapByteAt(writeArch, i - leaf.length);
+    nextApp[range.file_offset + i] = i < leaf.length ? (leaf[i] as number) : trapByte;
   }
   // One range moves. Every byte outside it is still the byte the accepted revision holds.
   let changedOutside = false;
@@ -1581,7 +1633,7 @@ function writeCommand(args: Args): number {
   }
 
   const scope = incrementalScopeFor(accepted.sealed.receipt, project, range);
-  const verified = verifyRangesScoped(nextApp, nextRanges, true, scope, projectProfile(project));
+  const verified = verifyRangesScoped(nextApp, nextRanges, true, scope, projectProfile(project), project.file.target);
   if (verified.refusal !== null) {
     emit(JSON.stringify({
       ok: false,
@@ -1930,7 +1982,7 @@ function testCommand(args: Args): number {
     recorded = revision.sealed.receipt.results.public.length;
   }
   const profile = projectProfile(project);
-  const refusal = verifyRanges(project.app, project.file.ranges, current !== null, profile);
+  const refusal = verifyRanges(project.app, project.file.ranges, current !== null, profile, project.file.target);
   if (refusal !== null) {
     emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
     return EXIT_REJECTED;
@@ -2053,8 +2105,9 @@ function receiptCommand(args: Args): number {
   // The receipt certifies the image it names, so the image's trap padding is checked
   // with it: every byte past a range's used length must still be 0xCC, or the receipt
   // would report bytes the verifier never saw as verified.
+  const trapByte = trapByteForTarget(project.file.target);
   for (const range of revision.sealed.receipt.ranges) {
-    const slack = slackRefusal(revision.app, range.range_id, range.file_offset, range.used_length, range.capacity);
+    const slack = slackRefusal(revision.app, range.range_id, range.file_offset, range.used_length, range.capacity, trapByte);
     if (slack !== null) {
       emit(JSON.stringify({ ok: false, code: slack.code, message: slack.message, offset: slack.offset }, null, 2));
       return EXIT_REJECTED;
@@ -2273,7 +2326,7 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   if (catalogField.ok === false) {
     return refuse(catalogField.code, catalogField.message);
   }
-  const refusal = verifyRanges(placed.app, nextRanges, true, projectProfile(project));
+  const refusal = verifyRanges(placed.app, nextRanges, true, projectProfile(project), project.file.target);
   if (refusal !== null) {
     emit(JSON.stringify({
       ok: false,
