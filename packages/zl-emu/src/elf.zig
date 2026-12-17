@@ -194,7 +194,11 @@ pub fn load(mem: *mmu.Mmu, data: []const u8) Error!Loaded {
 
     const entry = sum(base, entry_offset) orelse return error.BadHeader;
     if (entry >= mmu.GUEST_LIMIT) return error.BadHeader;
-    const phdr = sum(base, phoff) orelse return error.BadHeader;
+    // The program header table is named by a file offset. Its guest address is the one
+    // the segment holding those bytes maps, as the kernel computes it, so an ET_EXEC
+    // image does not read a bare file offset as an address. A table inside no file-backed
+    // segment keeps the plain base plus offset, which is the kernel's answer too.
+    const phdr = segmentAddress(segments[0..count], phoff) orelse sum(base, phoff) orelse return error.BadHeader;
     return .{
         .entry = entry,
         .base = base,
@@ -203,6 +207,16 @@ pub fn load(mem: *mmu.Mmu, data: []const u8) Error!Loaded {
         .phdr = phdr,
         .segments = count,
     };
+}
+
+/// Converts a file offset inside the image to the guest address that holds it.
+fn segmentAddress(segments: []const Segment, offset: u64) ?u64 {
+    for (segments) |segment| {
+        if (offset >= segment.offset and offset < segment.offset + segment.filesize) {
+            return segment.vaddr + (offset - segment.offset);
+        }
+    }
+    return null;
 }
 
 /// Converts a guest address inside the image to an offset into the file.

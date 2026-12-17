@@ -286,7 +286,11 @@ export class ZlEmu {
     const start: number = Number(this.ex.zl_steps());
     let replies: number = 0;
     for (;;) {
-      const stop: Stop = this.run(budget);
+      // A call never runs past the caller's total limit: the core is given what is left
+      // of maxSteps, so no instruction runs and no syscall is answered beyond it.
+      const remaining: number = maxSteps - (Number(this.ex.zl_steps()) - start);
+      if (remaining <= 0) return { kind: "budget", steps: Number(this.ex.zl_steps()) };
+      const stop: Stop = this.run(Math.min(budget, remaining));
       const steps: number = stop.steps;
       if (stop.kind === "returned") return { kind: "returned", result: stop.result, steps };
       if (stop.kind === "fault") return { kind: "fault", fault: stop.fault, steps };

@@ -1198,6 +1198,17 @@ test("example 5 calls a catalog routine through a relative call", async () => {
 
 /* ---- the ABI's own bounds, and a reused instance ---------------------- */
 
+test("runProgram stops at the caller's total step limit", async () => {
+  const emu: ZlEmu = await newEmu();
+  // jmp $ : the guest never returns, so only the limits stop it.
+  emu.loadLeaf(fromHex("ebfe"));
+  const before: number = emu.steps();
+  const result: RunResult = emu.runProgram({ budget: 8, maxSteps: 20 });
+  assert.equal(result.kind, "budget");
+  // The last call runs the 4 steps left of the limit, not a whole 8-step budget.
+  assert.equal(emu.steps() - before, 20, "20 steps in total");
+});
+
 /** The module's exports, so a test can call the ABI the way a host does. */
 type RawAbi = {
   memory: WebAssembly.Memory;

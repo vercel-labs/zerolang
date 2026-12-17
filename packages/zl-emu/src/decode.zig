@@ -27,6 +27,9 @@ pub const Operand = struct {
     rip: bool = false,
     disp: i64 = 0,
     size: u8 = 8,
+    /// Set for AH, CH, DH, and BH: the byte operand sits in the high half of the register
+    /// `reg` names four lower. Only a byte operand without a REX prefix can be one.
+    high: bool = false,
     /// Address size in bytes: 8, or 4 with the 0x67 prefix.
     addr: u8 = 8,
 };
@@ -138,13 +141,20 @@ const Cursor = struct {
     }
 };
 
-fn regOperand(index: u4, size: u8) Operand {
-    return .{ .kind = .reg, .reg = index, .size = size };
+fn regOperand(index: u4, size: u8, rex: u8) Operand {
+    // Without a REX prefix a byte operand in the index range 4 to 7 names the second
+    // byte of RAX, RCX, RDX, or RBX: AH, CH, DH, or BH, not SPL, BPL, SIL, or DIL.
+    const high = size == 1 and rex == 0 and index >= 4 and index <= 7;
+    return .{ .kind = .reg, .reg = index, .size = size, .high = high };
 }
 
 /// Decodes the ModRM byte and any SIB or displacement bytes. Returns the register
-/// field and the r/m operand at the given width.
-const ModRm = struct { reg: u4, rm: Operand };
+/// field, the raw three-bit group selector, and the r/m operand at the given width.
+///
+/// `reg` is the register number, which REX.R extends. `selector` is the three bits of
+/// the field alone: an opcode group reads it as a /digit, and REX.R never turns /2 into
+/// /10, so a group table stays eight entries long whatever the guest puts in REX.R.
+const ModRm = struct { reg: u4, selector: u4, rm: Operand };
 
 fn decodeModRm(c: *Cursor, rex: u8, size: u8, addr: u8) Error!ModRm {
     const byte = try c.take();
@@ -155,7 +165,7 @@ fn decodeModRm(c: *Cursor, rex: u8, size: u8, addr: u8) Error!ModRm {
 
     if (mod == 3) {
         const index: u4 = @intCast(rm_field | (rex & 1) << 3);
-        return .{ .reg = reg, .rm = regOperand(index, size) };
+        return .{ .reg = reg, .selector = @intCast(reg_field), .rm = regOperand(index, size, rex) };
     }
 
     var operand = Operand{ .kind = .mem, .size = size, .addr = addr };
@@ -180,13 +190,13 @@ fn decodeModRm(c: *Cursor, rex: u8, size: u8, addr: u8) Error!ModRm {
                 operand.disp = try c.take32s();
             }
         }
-        return .{ .reg = reg, .rm = operand };
+        return .{ .reg = reg, .selector = @intCast(reg_field), .rm = operand };
     }
 
     if (mod == 0 and rm_field == 5) {
         operand.rip = true;
         operand.disp = try c.take32s();
-        return .{ .reg = reg, .rm = operand };
+        return .{ .reg = reg, .selector = @intCast(reg_field), .rm = operand };
     }
 
     operand.base = @intCast(rm_field | (rex & 1) << 3);
@@ -195,7 +205,7 @@ fn decodeModRm(c: *Cursor, rex: u8, size: u8, addr: u8) Error!ModRm {
     } else if (mod == 2) {
         operand.disp = try c.take32s();
     }
-    return .{ .reg = reg, .rm = operand };
+    return .{ .reg = reg, .selector = @intCast(reg_field), .rm = operand };
 }
 
 const alu_ops = [_]Op{ .add, .or_, .adc, .sbb, .and_, .sub, .xor_, .cmp };
@@ -244,35 +254,35 @@ pub fn decode(code: []const u8) Error!Insn {
             0 => {
                 const m = try decodeModRm(&c, rex, 1, addr);
                 insn.dst = m.rm;
-                insn.src = regOperand(m.reg, 1);
+                insn.src = regOperand(m.reg, 1, rex);
                 insn.size = 1;
             },
             1 => {
                 const m = try decodeModRm(&c, rex, op_size, addr);
                 insn.dst = m.rm;
-                insn.src = regOperand(m.reg, op_size);
+                insn.src = regOperand(m.reg, op_size, rex);
                 insn.size = op_size;
             },
             2 => {
                 const m = try decodeModRm(&c, rex, 1, addr);
-                insn.dst = regOperand(m.reg, 1);
+                insn.dst = regOperand(m.reg, 1, rex);
                 insn.src = m.rm;
                 insn.size = 1;
             },
             3 => {
                 const m = try decodeModRm(&c, rex, op_size, addr);
-                insn.dst = regOperand(m.reg, op_size);
+                insn.dst = regOperand(m.reg, op_size, rex);
                 insn.src = m.rm;
                 insn.size = op_size;
             },
             4 => {
-                insn.dst = regOperand(cpu.RAX, 1);
+                insn.dst = regOperand(cpu.RAX, 1, rex);
                 insn.imm = try c.take8s();
                 insn.imm_size = 1;
                 insn.size = 1;
             },
             else => {
-                insn.dst = regOperand(cpu.RAX, op_size);
+                insn.dst = regOperand(cpu.RAX, op_size, rex);
                 if (op_size == 2) {
                     insn.imm = @as(i16, @bitCast(try c.take16()));
                     insn.imm_size = 2;
@@ -289,18 +299,18 @@ pub fn decode(code: []const u8) Error!Insn {
     switch (opcode) {
         0x50...0x57 => {
             insn.op = .push;
-            insn.dst = regOperand(@intCast((opcode & 7) | (rex & 1) << 3), 8);
+            insn.dst = regOperand(@intCast((opcode & 7) | (rex & 1) << 3), 8, rex);
             insn.size = 8;
         },
         0x58...0x5f => {
             insn.op = .pop;
-            insn.dst = regOperand(@intCast((opcode & 7) | (rex & 1) << 3), 8);
+            insn.dst = regOperand(@intCast((opcode & 7) | (rex & 1) << 3), 8, rex);
             insn.size = 8;
         },
         0x63 => {
             const m = try decodeModRm(&c, rex, 4, addr);
             insn.op = .movsxd;
-            insn.dst = regOperand(m.reg, op_size);
+            insn.dst = regOperand(m.reg, op_size, rex);
             insn.src = m.rm;
             insn.src.size = 4;
         },
@@ -319,7 +329,7 @@ pub fn decode(code: []const u8) Error!Insn {
         0x69, 0x6b => {
             const m = try decodeModRm(&c, rex, op_size, addr);
             insn.op = .imul;
-            insn.dst = regOperand(m.reg, op_size);
+            insn.dst = regOperand(m.reg, op_size, rex);
             insn.src = m.rm;
             if (opcode == 0x69) {
                 insn.imm = if (op_size == 2) @as(i16, @bitCast(try c.take16())) else try c.take32s();
@@ -339,7 +349,7 @@ pub fn decode(code: []const u8) Error!Insn {
         0x80, 0x81, 0x83 => {
             const rm_size: u8 = if (opcode == 0x80) 1 else op_size;
             const m = try decodeModRm(&c, rex, rm_size, addr);
-            insn.op = alu_ops[m.reg];
+            insn.op = alu_ops[m.selector];
             insn.dst = m.rm;
             insn.size = rm_size;
             if (opcode == 0x81) {
@@ -360,14 +370,14 @@ pub fn decode(code: []const u8) Error!Insn {
             const m = try decodeModRm(&c, rex, rm_size, addr);
             insn.op = .test_;
             insn.dst = m.rm;
-            insn.src = regOperand(m.reg, rm_size);
+            insn.src = regOperand(m.reg, rm_size, rex);
             insn.size = rm_size;
         },
         0x86, 0x87 => {
             const rm_size: u8 = if (opcode == 0x86) 1 else op_size;
             const m = try decodeModRm(&c, rex, rm_size, addr);
             insn.op = .xchg;
-            insn.dst = regOperand(m.reg, rm_size);
+            insn.dst = regOperand(m.reg, rm_size, rex);
             insn.src = m.rm;
             insn.size = rm_size;
         },
@@ -376,27 +386,27 @@ pub fn decode(code: []const u8) Error!Insn {
             const m = try decodeModRm(&c, rex, rm_size, addr);
             insn.op = .mov;
             insn.dst = m.rm;
-            insn.src = regOperand(m.reg, rm_size);
+            insn.src = regOperand(m.reg, rm_size, rex);
             insn.size = rm_size;
         },
         0x8a, 0x8b => {
             const rm_size: u8 = if (opcode == 0x8a) 1 else op_size;
             const m = try decodeModRm(&c, rex, rm_size, addr);
             insn.op = .mov;
-            insn.dst = regOperand(m.reg, rm_size);
+            insn.dst = regOperand(m.reg, rm_size, rex);
             insn.src = m.rm;
             insn.size = rm_size;
         },
         0x8d => {
             const m = try decodeModRm(&c, rex, op_size, addr);
             insn.op = .lea;
-            insn.dst = regOperand(m.reg, op_size);
+            insn.dst = regOperand(m.reg, op_size, rex);
             insn.src = m.rm;
             insn.src.size = op_size;
         },
         0x8f => {
             const m = try decodeModRm(&c, rex, 8, addr);
-            if (m.reg != 0) return error.Unsupported;
+            if (m.selector != 0) return error.Unsupported;
             insn.op = .pop;
             insn.dst = m.rm;
             insn.dst.size = 8;
@@ -408,24 +418,24 @@ pub fn decode(code: []const u8) Error!Insn {
         },
         0x91...0x97 => {
             insn.op = .xchg;
-            insn.dst = regOperand(cpu.RAX, op_size);
-            insn.src = regOperand(@intCast((opcode & 7) | (rex & 1) << 3), op_size);
+            insn.dst = regOperand(cpu.RAX, op_size, rex);
+            insn.src = regOperand(@intCast((opcode & 7) | (rex & 1) << 3), op_size, rex);
             insn.size = op_size;
         },
         0x98 => {
             insn.op = .cdqe;
-            insn.dst = regOperand(cpu.RAX, op_size);
+            insn.dst = regOperand(cpu.RAX, op_size, rex);
             insn.size = op_size;
         },
         0x99 => {
             insn.op = .cdq;
-            insn.dst = regOperand(cpu.RDX, op_size);
+            insn.dst = regOperand(cpu.RDX, op_size, rex);
             insn.size = op_size;
         },
         0xa8, 0xa9 => {
             const test_size: u8 = if (opcode == 0xa8) 1 else op_size;
             insn.op = .test_;
-            insn.dst = regOperand(cpu.RAX, test_size);
+            insn.dst = regOperand(cpu.RAX, test_size, rex);
             insn.size = test_size;
             if (opcode == 0xa8) {
                 insn.imm = try c.take8s();
@@ -440,7 +450,7 @@ pub fn decode(code: []const u8) Error!Insn {
         },
         0xb0...0xb7 => {
             insn.op = .mov;
-            insn.dst = regOperand(@intCast((opcode & 7) | (rex & 1) << 3), 1);
+            insn.dst = regOperand(@intCast((opcode & 7) | (rex & 1) << 3), 1, rex);
             insn.imm = try c.take8s();
             insn.imm_size = 1;
             insn.size = 1;
@@ -448,7 +458,7 @@ pub fn decode(code: []const u8) Error!Insn {
         0xb8...0xbf => {
             const mov_size: u8 = if ((rex & 8) != 0) 8 else width;
             insn.op = .mov;
-            insn.dst = regOperand(@intCast((opcode & 7) | (rex & 1) << 3), mov_size);
+            insn.dst = regOperand(@intCast((opcode & 7) | (rex & 1) << 3), mov_size, rex);
             insn.size = mov_size;
             if (mov_size == 8) {
                 insn.imm = @bitCast(try c.take64());
@@ -464,7 +474,7 @@ pub fn decode(code: []const u8) Error!Insn {
         0xc0, 0xc1, 0xd0, 0xd1, 0xd2, 0xd3 => {
             const rm_size: u8 = if (opcode == 0xc0 or opcode == 0xd0 or opcode == 0xd2) 1 else op_size;
             const m = try decodeModRm(&c, rex, rm_size, addr);
-            insn.op = shift_ops[m.reg];
+            insn.op = shift_ops[m.selector];
             if (insn.op == .invalid) return error.Unsupported;
             insn.dst = m.rm;
             insn.size = rm_size;
@@ -491,7 +501,7 @@ pub fn decode(code: []const u8) Error!Insn {
         0xc6, 0xc7 => {
             const rm_size: u8 = if (opcode == 0xc6) 1 else op_size;
             const m = try decodeModRm(&c, rex, rm_size, addr);
-            if (m.reg != 0) return error.Unsupported;
+            if (m.selector != 0) return error.Unsupported;
             insn.op = .mov;
             insn.dst = m.rm;
             insn.size = rm_size;
@@ -535,7 +545,7 @@ pub fn decode(code: []const u8) Error!Insn {
         0xf6, 0xf7 => {
             const rm_size: u8 = if (opcode == 0xf6) 1 else op_size;
             const m = try decodeModRm(&c, rex, rm_size, addr);
-            insn.op = switch (m.reg) {
+            insn.op = switch (m.selector) {
                 0, 1 => .test_,
                 2 => .not_,
                 3 => .neg,
@@ -561,8 +571,13 @@ pub fn decode(code: []const u8) Error!Insn {
             }
         },
         0xfe, 0xff => {
-            const m = try decodeModRm(&c, rex, op_size, addr);
-            switch (m.reg) {
+            // Opcode FE holds the byte forms of INC and DEC alone: its operand is one
+            // byte wide whatever the operand-size prefix says, and the register numbers
+            // 2 to 7 name no instruction.
+            const rm_size: u8 = if (opcode == 0xfe) 1 else op_size;
+            const m = try decodeModRm(&c, rex, rm_size, addr);
+            if (opcode == 0xfe and m.selector > 1) return error.Illegal;
+            switch (m.selector) {
                 0 => {
                     insn.op = .inc;
                     insn.dst = m.rm;
@@ -622,7 +637,7 @@ fn decodeTwoByte(c: *Cursor, rex: u8, op_size: u8, addr: u8, base: Insn) Error!I
             const m = try decodeModRm(c, rex, op_size, addr);
             insn.op = .cmov;
             insn.cond = @intCast(opcode & 15);
-            insn.dst = regOperand(m.reg, op_size);
+            insn.dst = regOperand(m.reg, op_size, rex);
             insn.src = m.rm;
             insn.size = op_size;
         },
@@ -640,7 +655,7 @@ fn decodeTwoByte(c: *Cursor, rex: u8, op_size: u8, addr: u8, base: Insn) Error!I
         0xaf => {
             const m = try decodeModRm(c, rex, op_size, addr);
             insn.op = .imul;
-            insn.dst = regOperand(m.reg, op_size);
+            insn.dst = regOperand(m.reg, op_size, rex);
             insn.src = m.rm;
             insn.size = op_size;
         },
@@ -648,7 +663,7 @@ fn decodeTwoByte(c: *Cursor, rex: u8, op_size: u8, addr: u8, base: Insn) Error!I
             const src_size: u8 = if (opcode == 0xb6) 1 else 2;
             const m = try decodeModRm(c, rex, src_size, addr);
             insn.op = .movzx;
-            insn.dst = regOperand(m.reg, op_size);
+            insn.dst = regOperand(m.reg, op_size, rex);
             insn.src = m.rm;
             insn.src.size = src_size;
             insn.size = op_size;
@@ -657,7 +672,7 @@ fn decodeTwoByte(c: *Cursor, rex: u8, op_size: u8, addr: u8, base: Insn) Error!I
             const src_size: u8 = if (opcode == 0xbe) 1 else 2;
             const m = try decodeModRm(c, rex, src_size, addr);
             insn.op = .movsx;
-            insn.dst = regOperand(m.reg, op_size);
+            insn.dst = regOperand(m.reg, op_size, rex);
             insn.src = m.rm;
             insn.src.size = src_size;
             insn.size = op_size;

@@ -90,10 +90,18 @@ pub const Machine = struct {
         return addr;
     }
 
+    /// The operand's register value at the operand's own width. A 64-bit read gives the
+    /// whole register, a narrower one its low bytes, and AH, CH, DH, and BH their second
+    /// byte.
+    fn readReg(self: *Machine, operand: decode.Operand) u64 {
+        if (operand.high) return (self.cpu.regs[operand.reg - 4] >> 8) & 0xff;
+        return self.cpu.regs[operand.reg] & cpu.maskFor(operand.size);
+    }
+
     fn readOp(self: *Machine, insn: decode.Insn, operand: decode.Operand) mmu.AccessError!u64 {
         return switch (operand.kind) {
             .none => 0,
-            .reg => self.cpu.regs[operand.reg],
+            .reg => self.readReg(operand),
             .mem => self.mem.readValue(self.effective(insn, operand), operand.size),
         };
     }
@@ -103,7 +111,10 @@ pub const Machine = struct {
             .none => {},
             .reg => {
                 const size = operand.size;
-                if (size == 8) {
+                if (operand.high) {
+                    const at = operand.reg - 4;
+                    self.cpu.regs[at] = (self.cpu.regs[at] & ~@as(u64, 0xff00)) | ((value & 0xff) << 8);
+                } else if (size == 8) {
                     self.cpu.regs[operand.reg] = value;
                 } else if (size == 4) {
                     // A 32-bit write clears the top half of the 64-bit register.
@@ -122,6 +133,12 @@ pub const Machine = struct {
     fn immValue(insn: decode.Insn) u64 {
         const value = cpu.signExtend(@bitCast(insn.imm), insn.imm_size);
         return value & cpu.maskFor(insn.size);
+    }
+
+    /// The immediate sign-extended from its own width to 64 bits. A signed operation
+    /// needs this: masking to the operation width would turn -1 into 4294967295.
+    fn immSigned(insn: decode.Insn) u64 {
+        return cpu.signExtend(@bitCast(insn.imm), insn.imm_size);
     }
 
     fn setLogicFlags(self: *Machine, result: u64, size: u8) void {
@@ -328,10 +345,10 @@ pub const Machine = struct {
             },
             .imul => {
                 if (insn.src.kind == .none) {
-                    // One-operand form: RDX:RAX = RAX * r/m.
+                    // One-operand form: RDX:RAX = RAX * r/m, or AX = AL * r/m for a byte.
                     const a = cpu.signExtend(self.cpu.regs[cpu.RAX], size);
                     const b = cpu.signExtend(self.readOp(insn, insn.dst) catch |err| return self.failOperand(err), size);
-                    const product: i128 = @as(i128, a) * @as(i128, b);
+                    const product: i128 = @as(i128, @as(i64, @bitCast(a))) * @as(i128, @as(i64, @bitCast(b)));
                     const low: u64 = @truncate(@as(u128, @bitCast(product)));
                     const fits = product == @as(i128, @as(i64, @bitCast(cpu.signExtend(low, size))));
                     self.cpu.setFlag(cpu.CF, !fits);
@@ -343,7 +360,7 @@ pub const Machine = struct {
                     else
                         cpu.signExtend(self.readOp(insn, insn.dst) catch |err| return self.failOperand(err), size);
                     const right = if (insn.imm_size != 0)
-                        immValue(insn)
+                        immSigned(insn)
                     else
                         cpu.signExtend(self.readOp(insn, insn.src) catch |err| return self.failOperand(err), size);
                     const product: i128 = @as(i128, @as(i64, @bitCast(left))) * @as(i128, @as(i64, @bitCast(right)));
@@ -361,7 +378,11 @@ pub const Machine = struct {
                     return .fault;
                 }
                 const bits: u8 = size * 8;
-                const pair: u128 = (@as(u128, self.cpu.regs[cpu.RDX] & mask) << @intCast(bits)) | (self.cpu.regs[cpu.RAX] & mask);
+                // A byte divide takes its dividend from AX alone, not from DX:AX.
+                const pair: u128 = if (size == 1)
+                    self.cpu.regs[cpu.RAX] & 0xffff
+                else
+                    (@as(u128, self.cpu.regs[cpu.RDX] & mask) << @intCast(bits)) | (self.cpu.regs[cpu.RAX] & mask);
                 if (insn.op == .div) {
                     const quotient = pair / divisor;
                     const remainder = pair % divisor;
@@ -371,7 +392,12 @@ pub const Machine = struct {
                     }
                     self.writeDividend(@intCast(quotient), @intCast(remainder), size);
                 } else {
-                    const dividend: i128 = @bitCast(pair);
+                    // The dividend is signed at two operand widths, so the pair is sign
+                    // extended from that width and not read as a positive 128-bit value.
+                    const dividend: i128 = if (size == 8)
+                        @bitCast(pair)
+                    else
+                        cpu.signExtendI(@truncate(pair), 2 * size);
                     const divisor_signed: i128 = cpu.signExtendI(divisor, size);
                     const quotient = @divTrunc(dividend, divisor_signed);
                     const remainder = @rem(dividend, divisor_signed);
@@ -503,28 +529,53 @@ pub const Machine = struct {
         return .next;
     }
 
-    fn writeProduct(self: *Machine, product: u128, size: u8) void {
-        const mask: u128 = cpu.maskFor(size);
-        const low: u64 = @intCast(product & mask);
-        const high: u64 = @intCast((product >> @intCast(size * 8)) & mask);
-        self.cpu.regs[cpu.RAX] = (self.cpu.regs[cpu.RAX] & ~cpu.maskFor(size)) | low;
-        if (size != 8) {
-            self.cpu.regs[cpu.RDX] = (self.cpu.regs[cpu.RDX] & ~cpu.maskFor(size)) | high;
-        } else {
-            self.cpu.regs[cpu.RDX] = high;
-        }
-    }
-
-    fn writeSignedDividend(self: *Machine, quotient: i128, remainder: i128, size: u8) void {
-        const mask = cpu.maskFor(size);
-        self.cpu.regs[cpu.RAX] = (self.cpu.regs[cpu.RAX] & ~mask) | (@as(u64, @truncate(@as(u128, @bitCast(quotient)))) & mask);
-        self.cpu.regs[cpu.RDX] = (self.cpu.regs[cpu.RDX] & ~mask) | (@as(u64, @truncate(@as(u128, @bitCast(remainder)))) & mask);
-    }
-
+    /// Writes a quotient and a remainder at the operand width. A byte divide answers in
+    /// AX, with the quotient in AL and the remainder in AH, and leaves RDX alone. A
+    /// 16-bit one writes AX and DX and keeps their upper halves. A wider one writes RAX
+    /// and RDX whole, and the 32-bit form clears the top half of each, as every 32-bit
+    /// register write does.
     fn writeDividend(self: *Machine, quotient: u64, remainder: u64, size: u8) void {
+        if (size == 1) {
+            self.cpu.regs[cpu.RAX] = (self.cpu.regs[cpu.RAX] & ~@as(u64, 0xffff)) |
+                ((quotient & 0xff) | ((remainder & 0xff) << 8));
+            return;
+        }
+        if (size == 8 or size == 4) {
+            self.cpu.regs[cpu.RAX] = quotient & cpu.maskFor(size);
+            self.cpu.regs[cpu.RDX] = remainder & cpu.maskFor(size);
+            return;
+        }
         const mask = cpu.maskFor(size);
         self.cpu.regs[cpu.RAX] = (self.cpu.regs[cpu.RAX] & ~mask) | (quotient & mask);
         self.cpu.regs[cpu.RDX] = (self.cpu.regs[cpu.RDX] & ~mask) | (remainder & mask);
+    }
+
+    fn writeSignedDividend(self: *Machine, quotient: i128, remainder: i128, size: u8) void {
+        self.writeDividend(
+            @truncate(@as(u128, @bitCast(quotient))),
+            @truncate(@as(u128, @bitCast(remainder))),
+            size,
+        );
+    }
+
+    /// Writes an implicit multiply result. A byte product fills AX and leaves RDX alone.
+    /// A 16-bit one keeps the upper halves of RAX and RDX. A 32-bit one clears them.
+    fn writeProduct(self: *Machine, product: u128, size: u8) void {
+        if (size == 1) {
+            self.cpu.regs[cpu.RAX] = (self.cpu.regs[cpu.RAX] & ~@as(u64, 0xffff)) | (@as(u64, @truncate(product)) & 0xffff);
+            return;
+        }
+        const mask: u128 = cpu.maskFor(size);
+        const low: u64 = @intCast(product & mask);
+        const high: u64 = @intCast((product >> @intCast(size * 8)) & mask);
+        if (size == 8 or size == 4) {
+            self.cpu.regs[cpu.RAX] = low;
+            self.cpu.regs[cpu.RDX] = high;
+            return;
+        }
+        const m = cpu.maskFor(size);
+        self.cpu.regs[cpu.RAX] = (self.cpu.regs[cpu.RAX] & ~m) | low;
+        self.cpu.regs[cpu.RDX] = (self.cpu.regs[cpu.RDX] & ~m) | high;
     }
 
     /// CPUID advertises the integer baseline: SSE and SSE2, and nothing newer.

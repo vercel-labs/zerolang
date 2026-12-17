@@ -8,7 +8,7 @@ This is Phase 1: the integer core, the page table, the two loaders, and the wasm
 The syscall shim, SSE, and the documentation embedding are later changes. Until the shim
 lands, a syscall stops the run and is answered by the host.
 
-Build output: 30,928 bytes raw, 12,233 bytes gzip, built with
+Build output: 33,689 bytes raw, 13,065 bytes gzip, built with
 `zig build -Dtarget=wasm32-freestanding -Doptimize=ReleaseSmall`.
 
 ## Layout

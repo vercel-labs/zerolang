@@ -114,6 +114,77 @@ test "decode: shifts, sign extension, and refusals" {
     try testing.expectError(error.Truncated, decode.decode(&[_]u8{0x48}));
 }
 
+test "decode: a byte register without a REX prefix names the high byte" {
+    // mov al, ah
+    const a = try decode.decode(&[_]u8{ 0x88, 0xe0 });
+    try testing.expectEqual(@as(u4, cpu.RAX), a.dst.reg);
+    try testing.expectEqual(@as(u4, 4), a.src.reg);
+    try testing.expect(a.src.high);
+    try testing.expect(!a.dst.high);
+
+    // The same number under a REX prefix is SPL, the low byte of RSP.
+    const b = try decode.decode(&[_]u8{ 0x40, 0x88, 0xe0 });
+    try testing.expectEqual(@as(u4, cpu.RSP), b.src.reg);
+    try testing.expect(!b.src.high);
+
+    // mov eax, esp: a wider operand at the same number is never a high byte.
+    const c = try decode.decode(&[_]u8{ 0x89, 0xe0 });
+    try testing.expectEqual(@as(u4, cpu.RSP), c.src.reg);
+    try testing.expect(!c.src.high);
+
+    // inc ah
+    const d = try decode.decode(&[_]u8{ 0xfe, 0xc4 });
+    try testing.expectEqual(@as(u4, 4), d.dst.reg);
+    try testing.expect(d.dst.high);
+}
+
+test "decode: opcode FE is the byte form of inc and dec" {
+    const a = try decode.decode(&[_]u8{ 0xfe, 0xc0 }); // inc al
+    try testing.expectEqual(decode.Op.inc, a.op);
+    try testing.expectEqual(@as(u8, 1), a.size);
+    try testing.expectEqual(@as(u8, 1), a.dst.size);
+
+    // The operand-size prefix does not widen the byte form.
+    const b = try decode.decode(&[_]u8{ 0x66, 0xfe, 0xc8 }); // dec al
+    try testing.expectEqual(decode.Op.dec, b.op);
+    try testing.expectEqual(@as(u8, 1), b.size);
+
+    const c = try decode.decode(&[_]u8{ 0xff, 0xc0 }); // inc eax
+    try testing.expectEqual(@as(u8, 4), c.size);
+
+    // FE holds INC and DEC alone: the register numbers 2 to 7 are not instructions.
+    try testing.expectError(error.Illegal, decode.decode(&[_]u8{ 0xfe, 0xd0 }));
+}
+
+test "decode: a group selector is the low three bits, whatever REX.R holds" {
+    // 44 81 c0 01 00 00 00: REX.R with group 1 /0 is `add`, not a ninth table entry.
+    const a = try decode.decode(&[_]u8{ 0x44, 0x81, 0xc0, 0x01, 0x00, 0x00, 0x00 });
+    try testing.expectEqual(decode.Op.add, a.op);
+
+    // 44 f7 c0 01 00 00 00: REX.R with group 3 /0 is `test`.
+    const b = try decode.decode(&[_]u8{ 0x44, 0xf7, 0xc0, 0x01, 0x00, 0x00, 0x00 });
+    try testing.expectEqual(decode.Op.test_, b.op);
+
+    // 44 d1 e0: REX.R with group 2 /4 is `shl`.
+    const c = try decode.decode(&[_]u8{ 0x44, 0xd1, 0xe0 });
+    try testing.expectEqual(decode.Op.shl, c.op);
+
+    // 44 fe c0: REX.R with FE /0 is still the byte increment.
+    const d = try decode.decode(&[_]u8{ 0x44, 0xfe, 0xc0 });
+    try testing.expectEqual(decode.Op.inc, d.op);
+    try testing.expectEqual(@as(u8, 1), d.size);
+
+    // A selector the group table leaves empty is refused, not indexed past the table:
+    // D1 /2 is no shift, with or without REX.R.
+    try testing.expectError(error.Unsupported, decode.decode(&[_]u8{ 0xd1, 0xd0 }));
+    try testing.expectError(error.Unsupported, decode.decode(&[_]u8{ 0x44, 0xd1, 0xd0 }));
+
+    // Outside a group, REX.R still extends the register: 44 01 c0 is add eax, r8d.
+    const e = try decode.decode(&[_]u8{ 0x44, 0x01, 0xc0 });
+    try testing.expectEqual(decode.Op.add, e.op);
+    try testing.expectEqual(@as(u4, 8), e.src.reg);
+}
+
 // ------------------------------------------------------------------ exec ---
 
 const Harness = struct {
@@ -184,6 +255,127 @@ test "exec: div faults on a zero divisor" {
     try h.load(0x3000, &[_]u8{ 0x31, 0xd2, 0xb8, 0x0a, 0x00, 0x00, 0x00, 0xb9, 0x00, 0x00, 0x00, 0x00, 0xf7, 0xf1 });
     try testing.expectEqual(cpu.Stop.fault, h.runAt(0x3000, 100));
     try testing.expectEqual(cpu.Fault.divide_error, h.machine.cpu.fault);
+}
+
+test "exec: a high byte register reads and writes the second byte" {
+    var h = Harness{};
+    try h.init();
+    // mov al, 0x12 ; mov ah, 0x34 ; movzx ebx, ah ; ret
+    try h.load(0x3000, &[_]u8{ 0xb0, 0x12, 0xb4, 0x34, 0x0f, 0xb6, 0xdc, 0xc3 });
+    h.machine.cpu.regs[cpu.RSP] = 0x1800;
+    try h.machine.mem.storeValue(0x1800, 8, 0xdead);
+    h.machine.ret_sentinel = 0xdead;
+    try testing.expectEqual(cpu.Stop.returned, h.runAt(0x3000, 100));
+    // AX holds both bytes, and the movzx takes AH alone, not the rest of RAX.
+    try testing.expectEqual(@as(u64, 0x3412), h.machine.cpu.regs[cpu.RAX]);
+    try testing.expectEqual(@as(u64, 0x34), h.machine.cpu.regs[cpu.RBX]);
+}
+
+test "exec: a byte mul fills AX and leaves RDX alone" {
+    var h = Harness{};
+    try h.init();
+    // mov al, 0x0f ; mov cl, 0x0f ; mul cl ; ret
+    try h.load(0x3000, &[_]u8{ 0xb0, 0x0f, 0xb1, 0x0f, 0xf6, 0xe1, 0xc3 });
+    h.machine.cpu.regs[cpu.RSP] = 0x1800;
+    try h.machine.mem.storeValue(0x1800, 8, 0xdead);
+    h.machine.ret_sentinel = 0xdead;
+    h.machine.cpu.regs[cpu.RDX] = 0x1111_2222_3333_4444;
+    try testing.expectEqual(cpu.Stop.returned, h.runAt(0x3000, 100));
+    try testing.expectEqual(@as(u64, 0xe1), h.machine.cpu.regs[cpu.RAX]);
+    try testing.expectEqual(@as(u64, 0x1111_2222_3333_4444), h.machine.cpu.regs[cpu.RDX]);
+    try testing.expect(!h.machine.cpu.flag(cpu.CF));
+
+    // A byte product that overflows AL sets CF and OF: 0xff * 0xff = 0xfe01.
+    var g = Harness{};
+    try g.init();
+    try g.load(0x3000, &[_]u8{ 0xb0, 0xff, 0xb1, 0xff, 0xf6, 0xe1, 0xc3 });
+    g.machine.cpu.regs[cpu.RSP] = 0x1800;
+    try g.machine.mem.storeValue(0x1800, 8, 0xdead);
+    g.machine.ret_sentinel = 0xdead;
+    try testing.expectEqual(cpu.Stop.returned, g.runAt(0x3000, 100));
+    try testing.expectEqual(@as(u64, 0xfe01), g.machine.cpu.regs[cpu.RAX]);
+    try testing.expect(g.machine.cpu.flag(cpu.CF));
+    try testing.expect(g.machine.cpu.flag(cpu.OF));
+}
+
+test "exec: a byte div takes its dividend from AX" {
+    var h = Harness{};
+    try h.init();
+    // mov ax, 0x0100 ; mov cl, 0x10 ; div cl ; ret
+    try h.load(0x3000, &[_]u8{ 0x66, 0xb8, 0x00, 0x01, 0xb1, 0x10, 0xf6, 0xf1, 0xc3 });
+    h.machine.cpu.regs[cpu.RSP] = 0x1800;
+    try h.machine.mem.storeValue(0x1800, 8, 0xdead);
+    h.machine.ret_sentinel = 0xdead;
+    h.machine.cpu.regs[cpu.RDX] = 0x1111_2222_3333_4444;
+    try testing.expectEqual(cpu.Stop.returned, h.runAt(0x3000, 100));
+    // AL holds the quotient and AH the remainder, and DX takes no part.
+    try testing.expectEqual(@as(u64, 0x0010), h.machine.cpu.regs[cpu.RAX] & 0xffff);
+    try testing.expectEqual(@as(u64, 0x1111_2222_3333_4444), h.machine.cpu.regs[cpu.RDX]);
+}
+
+test "exec: a 32-bit product clears the top halves" {
+    var h = Harness{};
+    try h.init();
+    // mov rax, -1 ; mov ecx, 1 ; mul ecx ; ret
+    try h.load(0x3000, &[_]u8{ 0x48, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, 0xb9, 0x01, 0x00, 0x00, 0x00, 0xf7, 0xe1, 0xc3 });
+    h.machine.cpu.regs[cpu.RSP] = 0x1800;
+    try h.machine.mem.storeValue(0x1800, 8, 0xdead);
+    h.machine.ret_sentinel = 0xdead;
+    h.machine.cpu.regs[cpu.RDX] = 0xffff_ffff_ffff_ffff;
+    try testing.expectEqual(cpu.Stop.returned, h.runAt(0x3000, 100));
+    try testing.expectEqual(@as(u64, 0xffff_ffff), h.machine.cpu.regs[cpu.RAX]);
+    try testing.expectEqual(@as(u64, 0), h.machine.cpu.regs[cpu.RDX]);
+}
+
+test "exec: idiv sign extends the dividend from twice the operand width" {
+    var h = Harness{};
+    try h.init();
+    // mov eax, -42 ; cdq ; mov ecx, 5 ; idiv ecx ; ret
+    try h.load(0x3000, &[_]u8{ 0xb8, 0xd6, 0xff, 0xff, 0xff, 0x99, 0xb9, 0x05, 0x00, 0x00, 0x00, 0xf7, 0xf9, 0xc3 });
+    h.machine.cpu.regs[cpu.RSP] = 0x1800;
+    try h.machine.mem.storeValue(0x1800, 8, 0xdead);
+    h.machine.ret_sentinel = 0xdead;
+    try testing.expectEqual(cpu.Stop.returned, h.runAt(0x3000, 100));
+    // -42 / 5 is -8 with a remainder of -2, both 32-bit writes.
+    try testing.expectEqual(@as(u64, 0xffff_fff8), h.machine.cpu.regs[cpu.RAX]);
+    try testing.expectEqual(@as(u64, 0xffff_fffe), h.machine.cpu.regs[cpu.RDX]);
+
+    // The 16-bit form divides DX:AX, whose top bit makes the dividend negative.
+    var g = Harness{};
+    try g.init();
+    // mov ax, -42 ; cwd ; mov cx, 5 ; idiv cx ; ret
+    try g.load(0x3000, &[_]u8{ 0x66, 0xb8, 0xd6, 0xff, 0x66, 0x99, 0x66, 0xb9, 0x05, 0x00, 0x66, 0xf7, 0xf9, 0xc3 });
+    g.machine.cpu.regs[cpu.RSP] = 0x1800;
+    try g.machine.mem.storeValue(0x1800, 8, 0xdead);
+    g.machine.ret_sentinel = 0xdead;
+    try testing.expectEqual(cpu.Stop.returned, g.runAt(0x3000, 100));
+    try testing.expectEqual(@as(u64, 0xfff8), g.machine.cpu.regs[cpu.RAX] & 0xffff);
+    try testing.expectEqual(@as(u64, 0xfffe), g.machine.cpu.regs[cpu.RDX] & 0xffff);
+}
+
+test "exec: imul reads a negative operand as a negative number" {
+    var h = Harness{};
+    try h.init();
+    // mov ecx, 3 ; imul eax, ecx, -5 ; ret
+    try h.load(0x3000, &[_]u8{ 0xb9, 0x03, 0x00, 0x00, 0x00, 0x6b, 0xc1, 0xfb, 0xc3 });
+    h.machine.cpu.regs[cpu.RSP] = 0x1800;
+    try h.machine.mem.storeValue(0x1800, 8, 0xdead);
+    h.machine.ret_sentinel = 0xdead;
+    try testing.expectEqual(cpu.Stop.returned, h.runAt(0x3000, 100));
+    try testing.expectEqual(@as(u64, 0xffff_fff1), h.machine.cpu.regs[cpu.RAX]);
+
+    // One-operand byte form: AL = -1 times CL = 2 is -2, in AX.
+    var g = Harness{};
+    try g.init();
+    // mov al, 0xff ; mov cl, 2 ; imul cl ; ret
+    try g.load(0x3000, &[_]u8{ 0xb0, 0xff, 0xb1, 0x02, 0xf6, 0xe9, 0xc3 });
+    g.machine.cpu.regs[cpu.RSP] = 0x1800;
+    try g.machine.mem.storeValue(0x1800, 8, 0xdead);
+    g.machine.ret_sentinel = 0xdead;
+    try testing.expectEqual(cpu.Stop.returned, g.runAt(0x3000, 100));
+    try testing.expectEqual(@as(u64, 0xfffe), g.machine.cpu.regs[cpu.RAX]);
+    // The product fits AL when read as a signed byte, so OF stays clear.
+    try testing.expect(!g.machine.cpu.flag(cpu.OF));
 }
 
 test "exec: cpuid advertises SSE and SSE2 and nothing newer" {
@@ -319,6 +511,18 @@ test "elf: segments map at their addresses and BSS is demand-zero" {
     const before = mem.framesUsed();
     try testing.expectEqual(@as(u8, 0), try mem.readByte(0x402100));
     try testing.expectEqual(before + 1, mem.framesUsed());
+}
+
+test "elf: a program header address comes from the segment that holds it" {
+    var mem = mmu.Mmu{};
+    defer mem.reset();
+    var image: [0x2000]u8 = @splat(0);
+    buildElf(&image, &[_]u8{ 0x31, 0xc0, 0xc3 }, 0);
+    // The table sits at file offset 64, inside the first segment, which maps vaddr
+    // 0x400000 from file offset 0: the guest address is 0x400040, not 64.
+    const loaded = try elf.load(&mem, &image);
+    try testing.expectEqual(@as(u64, 0x400040), loaded.phdr);
+    try testing.expectEqual(@as(u64, 64), loaded.phoff);
 }
 
 test "elf: a writable and executable segment is refused" {
