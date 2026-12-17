@@ -197,7 +197,9 @@ of every segment, and it enforces `docs/artifact-contract.md` §2. It runs nothi
 The project's `ranges` are the model-authored ranges. Its optional `catalog_ranges` list holds the
 placed catalog bundles, one record per range with `range_id`, `file_offset`, `capacity`,
 `used_length`, `verification_mode`, and `side_effect_class`. A list that will not parse exits 1
-with `project-invalid`.
+with `project-invalid`. A range that holds a placement is in both lists, and the two records have
+to agree on `file_offset`, `capacity`, and `used_length`. `verify-elf` verifies such a range once,
+as a catalog range, and refuses a disagreement between the two as `elf-region`.
 
 ### Checks
 
@@ -376,7 +378,10 @@ From then on, every command that verifies the project resolves each placement fr
 checks the recorded digest, and reports the metadata a `call rel32` needs. One range may then call
 another with `call rel32`, and the call site is checked against the callee's contract. Tampered
 bundle bytes are refused with `catalog-digest-mismatch`, and a project file that repins a placement is
-refused with `receipt-untrusted`.
+refused with `receipt-untrusted`. A placement stands as verified only when a published revision
+recorded it: a project with no published revision that names one is refused with
+`placement-untrusted`. `test` refuses a placed range as the range its cases enter unless the
+bundle's contract asks for no more than the leaf ABI hands it, with `contract-precondition-failed`.
 
 ```sh
 $ zero catalog place --project app --bundle catalog/core/memchr@0.0.0 --range memchr

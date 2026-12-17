@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -222,6 +222,111 @@ test("a rollback restores the placement with the table", () => {
   assert.equal(again.ranges[1]?.used_length, 28);
   assert.equal(again.ranges[1]?.catalog?.id, "core/memchr");
   assert.equal(json(runZero(["test", "--project", dir])).ok, true);
+});
+
+test("a rollback to a revision before a placement drops the placement's catalog record", () => {
+  const dir = placeableProject();
+  const before = currentRevision(dir);
+  assert.equal(
+    runZero(["catalog", "place", "--project", dir, "--bundle", MEMCHR, "--range", "memchr"]).status,
+    0,
+  );
+  const placed = currentRevision(dir);
+  assert.equal(readProject(dir).catalog_ranges !== undefined, true, "the placement's record is in the file");
+
+  const back = runZero(["rollback", "--project", dir, "--to", before]);
+  assert.equal(back.status, 0, back.stdout + back.stderr);
+  const restored = readProject(dir);
+  assert.equal(restored.catalog_ranges, undefined, "the list the restored image no longer supports is gone");
+
+  // The slot the placement filled is empty again and takes a bundle, so a rollback leaves a
+  // project a placement can build on rather than one carrying a record of bytes it lost.
+  const again = runZero(["catalog", "place", "--project", dir, "--bundle", MEMCHR, "--range", "memchr"]);
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.equal(readProject(dir).catalog_ranges !== undefined, true);
+
+  // Rolling forward re-derives the record from the bundle the restored range pins.
+  const forward = runZero(["rollback", "--project", dir, "--to", placed]);
+  assert.equal(forward.status, 0, forward.stdout + forward.stderr);
+  const repinned = readProject(dir).catalog_ranges as { range_id: string; used_length: number }[];
+  assert.equal(repinned.length, 1);
+  assert.equal(repinned[0]?.range_id, "memchr");
+  assert.equal(repinned[0]?.used_length, 28);
+});
+
+test("a rollback keeps the catalog record of a range the target revision still places", () => {
+  const dir = placeableProject();
+  assert.equal(
+    runZero(["catalog", "place", "--project", dir, "--bundle", MEMCHR, "--range", "memchr"]).status,
+    0,
+  );
+  const placed = currentRevision(dir);
+  // An edit after the placement publishes a revision whose table still holds it, so a
+  // rollback between the two keeps the record and its contract facts.
+  const edited = runZero(["write", "--project", dir, "--range", "call", "--leaf-hex", CALLER]);
+  assert.equal(edited.status, 0, edited.stdout + edited.stderr);
+  const editedRevision = currentRevision(dir);
+
+  const back = runZero(["rollback", "--project", dir, "--to", placed]);
+  assert.equal(back.status, 0, back.stdout + back.stderr);
+  const record = (readProject(dir).catalog_ranges as { range_id: string; used_length: number }[])[0];
+  assert.equal(record?.range_id, "memchr");
+  assert.equal(record?.used_length, 28);
+
+  const forward = runZero(["rollback", "--project", dir, "--to", editedRevision]);
+  assert.equal(forward.status, 0, forward.stdout + forward.stderr);
+  assert.equal((readProject(dir).catalog_ranges as unknown[]).length, 1);
+});
+
+/* ---- a placement is trusted only when a revision recorded it, and only where the leaf ABI
+ * ---- can enter it */
+
+test("test refuses a placement that no published revision recorded", () => {
+  const dir = placeableProject();
+  assert.equal(
+    runZero(["catalog", "place", "--project", dir, "--bundle", MEMCHR, "--range", "memchr"]).status,
+    0,
+  );
+  // A copy of the project without its revision store is what a person or a tool can hand
+  // over: `project.json` and `app` alone. The range still names the bundle, and nothing this
+  // evaluator signed says a revision ever carried it.
+  rmSync(join(dir, "revisions"), { recursive: true, force: true });
+  rmSync(join(dir, "current.json"), { force: true });
+
+  const tested = runZero(["test", "--project", dir]);
+  assert.equal(tested.status, 1, tested.stdout + tested.stderr);
+  const report = json(tested);
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "placement-untrusted");
+  assert.match(String(report.message), /memchr/);
+});
+
+test("test refuses a placed range whose contract the leaf ABI cannot enter", () => {
+  const dir = placeableProject();
+  // `core/memcpy` writes through rdi. The leaf ABI hands rdi the read-only input buffer, so
+  // its preconditions hold for a caller that passes a writable region, never for this entry.
+  const placed = runZero(["catalog", "place", "--project", dir, "--bundle", "catalog/core/memcpy@0.0.0", "--range", "memchr"]);
+  assert.equal(placed.status, 0, placed.stdout + placed.stderr);
+
+  const tested = runZero(["test", "--project", dir, "--range", "memchr"]);
+  assert.equal(tested.status, 1, tested.stdout + tested.stderr);
+  const report = json(tested);
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "contract-precondition-failed");
+  assert.match(String(report.message), /read-only input/);
+});
+
+test("test runs a placed range whose contract is the leaf ABI", () => {
+  const dir = placeableProject();
+  assert.equal(
+    runZero(["catalog", "place", "--project", dir, "--bundle", "catalog/core/strlen@0.0.0", "--range", "memchr"]).status,
+    0,
+  );
+  // `core/strlen` reads one read-only buffer measured by rsi and asks for no other register,
+  // which is exactly what the leaf ABI hands its entry, so the placement stands there.
+  const tested = runZero(["test", "--project", dir, "--range", "memchr"]);
+  assert.equal(tested.status, 0, tested.stdout + tested.stderr);
+  assert.equal(json(tested).ok, true);
 });
 
 /** A copy of a bundle whose cases file disagrees with its bytes, sealed like the original. */

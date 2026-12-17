@@ -46,7 +46,15 @@ import {
   type RangeSpec,
 } from "../project/project.ts";
 import { findTemplate, templateHeader, templateLeaf, type Template } from "../templates/templates.ts";
-import { catalogRangesFor, placeInto, placementTargets, readBundle, type PlacementProblem } from "../catalog/place.ts";
+import {
+  catalogRangesFor,
+  leafAbiProblem,
+  placeInto,
+  placementTargets,
+  readBundle,
+  resolveBundle,
+  type PlacementProblem,
+} from "../catalog/place.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
 import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
 import { runFmt } from "../fmt/cli.ts";
@@ -441,9 +449,27 @@ function slackRefusal(
  *
  * A range that holds a catalog placement is not a leaf: its bytes are checked against the
  * bundle the project pins, and a caller resolves `call rel32` against every placement, so an
- * authored range may call a verified routine without the call site standing alone.
+ * authored range may call a verified routine without the call site standing alone. That
+ * exemption holds only for a placement an accepted revision recorded: a project file names
+ * the bundle freely, and bytes that match the catalog are not a proof that anything enters
+ * the routine the way its contract requires.
  */
-function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[]): RangeRefusal | null {
+function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[], placementsTrusted: boolean): RangeRefusal | null {
+  if (placementsTrusted === false) {
+    for (const range of ranges) {
+      if (range.catalog !== undefined) {
+        return {
+          code: "placement-untrusted",
+          message:
+            "range " + range.range_id + " places " + range.catalog.id + "@" + range.catalog.version +
+            "; a placement is accepted only from a revision this evaluator published",
+          offset: null,
+          bytesHex: null,
+          violatedInvariant: "catalog placement",
+        };
+      }
+    }
+  }
   const placed = placementTargets(app, ranges);
   if (placed.ok === false) {
     return {
@@ -1029,7 +1055,7 @@ function editCommand(args: Args): number {
     return refuse("outside-span-changed", "the edit changed bytes outside the declared span");
   }
 
-  const refusal = verifyRanges(nextApp, project.file.ranges);
+  const refusal = verifyRanges(nextApp, project.file.ranges, true);
   if (refusal !== null) {
     emit(JSON.stringify({
       ok: false,
@@ -1182,7 +1208,7 @@ function writeCommand(args: Args): number {
     }
   }
 
-  const refusal = verifyRanges(nextApp, nextRanges);
+  const refusal = verifyRanges(nextApp, nextRanges, true);
   if (refusal !== null) {
     emit(JSON.stringify({
       ok: false,
@@ -1344,7 +1370,7 @@ function testCommand(args: Args): number {
     }
     recorded = revision.sealed.receipt.results.public.length;
   }
-  const refusal = verifyRanges(project.app, project.file.ranges);
+  const refusal = verifyRanges(project.app, project.file.ranges, current !== null);
   if (refusal !== null) {
     emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
     return EXIT_REJECTED;
@@ -1363,6 +1389,22 @@ function testCommand(args: Args): number {
     return refuse("range-unknown", "this project has no ranges");
   }
   const range = chosen;
+  /* The chosen range is where the public cases enter, so a placement standing there has to
+   * ask for exactly what the leaf ABI hands it. Matching bundle bytes show the routine is the
+   * one the catalog verified, not that this entry establishes its preconditions. */
+  if (range.catalog !== undefined) {
+    const bundle = resolveBundle(range.catalog);
+    if (bundle.ok === false) {
+      return refuse(bundle.code, bundle.message);
+    }
+    const unfit = leafAbiProblem(bundle.contract, LEAF_PROFILE);
+    if (unfit !== null) {
+      return refuse(
+        "contract-precondition-failed",
+        "range " + range.range_id + " places " + bundle.id + "@" + bundle.version + ", and " + unfit,
+      );
+    }
+  }
   if (suite.kind === "empty") {
     emit(JSON.stringify({
       ok: true,
@@ -1506,10 +1548,11 @@ function rollbackCommand(args: Args): number {
   // back with it. A write moves a range's used length, and a table left at the newer length
   // makes `test`, `edit`, and `write` refuse the restored revision as receipt-untrusted. The
   // table is taken from the receipt that was just authenticated, and put back when the
-  // pointer does not move. The catalog placements a range holds are part of that table: the
-  // receipt names the bundle, and `catalog_ranges` is rebuilt from it.
+  // pointer does not move. `catalog_ranges` is rebuilt from that table alone: the restored
+  // ranges name the bundles they pin, and a record for a range the target revision does not
+  // place would declare catalog bytes the restored image does not contain.
   const restoredRanges = rangesFromRecords(revision.sealed.receipt.ranges);
-  const restoredCatalog = catalogRangesField(project.file.catalog_ranges, restoredRanges);
+  const restoredCatalog = catalogRangesFor(restoredRanges);
   if (restoredCatalog.ok === false) {
     return refuse(restoredCatalog.code, restoredCatalog.message);
   }
@@ -1518,7 +1561,7 @@ function rollbackCommand(args: Args): number {
     target: project.file.target,
     abi: project.file.abi,
     ranges: restoredRanges,
-    catalog_ranges: restoredCatalog.value,
+    catalog_ranges: restoredCatalog.list.length > 0 ? restoredCatalog.list : undefined,
   };
   const previousText = readProjectText(project.dir);
   const table = writeProjectFile(project.dir, restored);
@@ -1607,7 +1650,7 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   if (catalogField.ok === false) {
     return refuse(catalogField.code, catalogField.message);
   }
-  const refusal = verifyRanges(placed.app, nextRanges);
+  const refusal = verifyRanges(placed.app, nextRanges, true);
   if (refusal !== null) {
     emit(JSON.stringify({
       ok: false,

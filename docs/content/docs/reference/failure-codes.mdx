@@ -114,6 +114,7 @@ caller runs with a contract attached.
 | `outside-span-changed` | <Num>1</Num> | Bytes outside the edit span changed, or a byte in the unused part of a range is not `0xCC` |
 | `envelope-mismatch` | <Num>1</Num> | A digest in the receipt does not match what was re-derived |
 | `receipt-untrusted` | <Num>1</Num> | A `receipt.json` sits in the project root, the seal does not check, or the project's ranges, including the catalog bundle a range places, differ from the receipt's |
+| `placement-untrusted` | <Num>1</Num> | A project declares a catalog placement that no published revision recorded |
 | `key-missing` | <Num>1</Num> | The evaluator's key does not exist yet |
 | `key-unavailable` | <Num>1</Num> | The key cannot be written or read with owner-only permissions |
 | `app-symlink` | <Num>1</Num> | `app` or the project directory is a symbolic link |
@@ -165,7 +166,7 @@ caller runs with a contract attached.
 | `unknown-syscall` | <Num>1</Num> | `--allow-syscalls` names a syscall the helper does not know |
 | `fixture-unavailable` | <Num>1</Num> | `--fixture-dir` cannot be exposed inside the guest without weakening its file system |
 | `code-unreadable`, `elf-unreadable`, `stdin-unreadable`, `source-unreadable` | <Num>2</Num> | A path named on the command line cannot be read |
-| `predict-invalid` | <Num>2</Num> | The prediction file is not JSON, or holds no steps list |
+| `predict-invalid` | <Num>2</Num> | The prediction file is not JSON, holds no steps list, or holds a step the format does not define |
 | `input-too-large` | <Num>2</Num> | The input is larger than `--max-input` |
 | `too-many-arguments` | <Num>2</Num> | More `--argv` values than the vector holds |
 | `too-many-debug-slots` | <Num>2</Num> | A run names more than four hardware slots |

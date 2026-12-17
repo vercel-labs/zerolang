@@ -13,11 +13,15 @@ import { dirname, join } from "node:path";
 import type { CatalogRecord, RangeSpec } from "../project/project.ts";
 import type { CallTarget } from "../verify/calls.ts";
 import type { CatalogRange } from "../verify/elf.ts";
+import type { LeafProfile } from "../verify/isa-profile.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import { parseJson } from "./json.ts";
 import { validateContract, type RoutineContract } from "./schema.ts";
 import { validateBundleDir } from "./validate.ts";
 import { verifyCatalogBundle } from "./verify.ts";
+
+/** The region the leaf ABI's input pointer points into: the case's input bytes. */
+const LEAF_INPUT_REGION = "buf";
 
 export type PlacementProblem = { ok: false; code: string; message: string };
 
@@ -242,6 +246,53 @@ export function catalogRangesFor(
     });
   }
   return { ok: true, list };
+}
+
+/**
+ * Why the leaf ABI cannot enter a routine with this contract, or null when it can.
+ *
+ * The leaf ABI hands a routine one read-only input buffer in the profile's pointer register
+ * and that buffer's length in the length register, and it reads the result from the result
+ * register. No other register is established: one holds whatever the caller left there. A
+ * routine that asks for more than that cannot stand where the leaf ABI enters it, and
+ * matching the bytes of a bundle proves only that the bundle was copied, never that the
+ * entry establishes what the routine's contract requires.
+ */
+export function leafAbiProblem(contract: RoutineContract, profile: LeafProfile): string | null {
+  for (const param of contract.abi.params) {
+    if (param.reg === profile.inputPointerReg) {
+      if (param.kind !== "ptr") {
+        return `it names ${param.reg} as a ${param.kind}, and the leaf ABI hands ${param.reg} a pointer to the input`;
+      }
+      if (param.access !== "read") {
+        return `it writes through ${param.reg}, and the leaf ABI hands ${param.reg} a read-only input buffer`;
+      }
+      if (param.regions.indexOf(LEAF_INPUT_REGION) < 0) {
+        return `it does not declare the leaf ABI's ${LEAF_INPUT_REGION} region for ${param.reg}`;
+      }
+      if (param.span_bytes.op !== "param" || param.span_bytes.reg !== profile.inputLengthReg) {
+        return `it measures ${param.reg} by something other than ${profile.inputLengthReg}, which holds the input length`;
+      }
+      continue;
+    }
+    if (param.reg === profile.inputLengthReg) {
+      if (param.kind !== "int") {
+        return `it names ${param.reg} as a ${param.kind}, and the leaf ABI hands ${param.reg} the input length`;
+      }
+      if (param.signed) {
+        return `it declares ${param.reg} signed, and the leaf ABI hands ${param.reg} an unsigned length`;
+      }
+      if (param.min !== 0) {
+        return `it requires at least ${String(param.min)} input bytes, and the leaf ABI may hand it none`;
+      }
+      if (param.max !== "profile.max_input_bytes" && (typeof param.max !== "number" || param.max > profile.maxInputBytes)) {
+        return `it accepts more input than the leaf ABI's ${String(profile.maxInputBytes)}-byte cap`;
+      }
+      continue;
+    }
+    return `it takes a parameter in ${param.reg}, which the leaf ABI proves nothing about`;
+  }
+  return null;
 }
 
 /**

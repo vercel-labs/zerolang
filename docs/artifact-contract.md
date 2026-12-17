@@ -189,8 +189,9 @@ metadata that the verifier would trust instead of reading the bytes.
 - Rollback restores the range table with the image: `project.json` takes the ranges the
   target receipt recorded, so the lengths on disk are the lengths that receipt verified.
   A rollback that refuses puts the table back as it was. Fields a rollback does not set
-  stay as they were, and a `catalog_ranges` record for a range the restored table places is
-  re-derived from the bundle that range pins.
+  stay as they were. `catalog_ranges` is rebuilt from the restored table: it carries one
+  record, re-derived from the bundle that range pins, for each range the restored table
+  places, and no record for a range the target revision does not place.
 - A publication or a rollback replaces `app` through a rename over that entry. Both refuse
   an `app`, or a project directory, that is a symbolic link, so a working image never lands
   outside the project.
@@ -751,7 +752,10 @@ catalog/<name>@<version>/
   range's `used_length` to the bundle's `code_bytes`, and publishes a revision whose range
   table and receipt record the bundle's `id`, `version`, and `bundle_digest`. `project.json`
   then carries one `catalog_ranges` record for that range, which is the list `verify-elf`
-  reads.
+  reads. The range is in both the range table, which records the pin, and `catalog_ranges`,
+  which carries the contract facts. `verify-elf` verifies it once, as a catalog range, and
+  refuses the image as `elf-region` when the two records describe different offsets,
+  capacities, or lengths.
 - A range that holds a placement is the bundle's, byte for byte. `edit` and `write` cannot
   replace its bytes: the range's digest would no longer match the contract the project pins.
   `catalog-digest-mismatch` reports that, and it reports a length or digest disagreement the
@@ -759,7 +763,14 @@ catalog/<name>@<version>/
 - The contract a caller is held to comes from the catalog entry the pin names, never from
   `project.json`. A project file that adds, drops, or repins a placement is
   `receipt-untrusted`, because the authenticated receipt decided which bundles the revision
-  carried.
+  carried. A project with no published revision that names a placement is
+  `placement-untrusted`: bytes that match the catalog show the bundle was copied, never that
+  this project's revision carried it.
+- A range the leaf ABI enters stands under that ABI: one read-only input buffer in the
+  pointer register, its length in the length register, and the result in the result register.
+  `test` refuses a placed range as the entry when the bundle's contract asks for more than
+  that, with `contract-precondition-failed`, because matching the bundle's bytes does not
+  establish a precondition the entry never provides.
 - A range whose placement is recorded resolves `call rel32` for every other range of the
   same project: the callee's entry is the placement's `file_offset`, its allowed entries are
   the contract's `allowed_entry_offsets`, and the call-site obligations are the contract's.
