@@ -570,7 +570,7 @@ export function normalizeState(state: FlowState): FlowState {
   if (next.lenLo > next.lenHi) {
     return next;
   }
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < next.regs.length; i++) {
     const value = next.regs[i] as RegVal;
     if (value.tag !== "int") {
       continue;
@@ -626,8 +626,9 @@ export function normalizeState(state: FlowState): FlowState {
 }
 
 export function copyState(state: FlowState): FlowState {
-  const regs: RegVal[] = new Array<RegVal>(16);
-  for (let i = 0; i < 16; i++) {
+  const count = state.regs.length;
+  const regs: RegVal[] = new Array<RegVal>(count);
+  for (let i = 0; i < count; i++) {
     regs[i] = state.regs[i] as RegVal;
   }
   const frame = copyFrame(state.frame);
@@ -778,7 +779,7 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
     return null;
   }
   const regs: RegVal[] = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < a.regs.length; i++) {
     regs.push(joinVal(a.regs[i] as RegVal, b.regs[i] as RegVal));
   }
   return normalizeState({
@@ -905,7 +906,7 @@ export function widenState(
     return null;
   }
   const regs: RegVal[] = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < oldState.regs.length; i++) {
     const oldV = oldState.regs[i] as RegVal;
     const newV = joinVal(oldV, incoming.regs[i] as RegVal);
     if (oldV.tag === "int" && newV.tag === "int") {
@@ -966,7 +967,8 @@ export function equalState(a: FlowState, b: FlowState): boolean {
   if (a.lenLo !== b.lenLo || a.lenHi !== b.lenHi) return false;
   if (a.lengthRegion !== b.lengthRegion || !equalRegions(a.regions, b.regions)) return false;
   if (!equalFlags(a.flags, b.flags) || !equalFrame(a.frame, b.frame)) return false;
-  for (let i = 0; i < 16; i++) {
+  if (a.regs.length !== b.regs.length) return false;
+  for (let i = 0; i < a.regs.length; i++) {
     if (!equalVal(a.regs[i] as RegVal, b.regs[i] as RegVal)) return false;
   }
   return true;

@@ -10,6 +10,12 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import {
+  DEFAULT_ARCH,
+  archById,
+  firstNonTrapOffset,
+  trapByteAt,
+} from "../arch/descriptor.ts";
 import type { CatalogRecord, RangeSpec } from "../project/project.ts";
 import type { CallTarget } from "../verify/calls.ts";
 import type { CatalogRange } from "../verify/elf.ts";
@@ -87,9 +93,10 @@ function readBundleDir(dir: string, verify: boolean): CatalogBundle | PlacementP
     return { ok: false, code: "contract-violation", message: `contract.json invalid (${detail})` };
   }
   const contract = checked.value;
-  const bytes = readBytes(join(dir, "x86_64.bin"));
+  const arch = archById(contract.target) ?? DEFAULT_ARCH;
+  const bytes = readBytes(join(dir, arch.codeBinFile));
   if (bytes === null) {
-    return { ok: false, code: "contract-violation", message: `${dir}/x86_64.bin cannot be read` };
+    return { ok: false, code: "contract-violation", message: `${dir}/${arch.codeBinFile} cannot be read` };
   }
   if (validated.bundleDigest === null) {
     return { ok: false, code: "contract-violation", message: `manifest.json in ${dir} has no bundle digest` };
@@ -411,18 +418,19 @@ export function placeInto(
       message: `range ${range.range_id} already holds ${String(range.used_length)} bytes`,
     };
   }
-  for (let i = range.file_offset; i < end; i++) {
-    if ((app[i] as number) !== 0xcc) {
-      return {
-        ok: false,
-        code: "range-occupied",
-        message: `range ${range.range_id} holds a byte at offset ${String(i - range.file_offset)} that is not 0xcc padding`,
-      };
-    }
+  const arch = archById(bundle.contract.target) ?? DEFAULT_ARCH;
+  const badOffset = firstNonTrapOffset(arch, app, range.file_offset, end);
+  if (badOffset >= 0) {
+    return {
+      ok: false,
+      code: "range-occupied",
+      message: `range ${range.range_id} holds a byte at offset ${String(badOffset - range.file_offset)} that is not 0x${arch.trapPatternHex} padding`,
+    };
   }
   const nextApp = app.slice();
   for (let i = 0; i < range.capacity; i++) {
-    nextApp[range.file_offset + i] = i < bundle.bytes.length ? (bundle.bytes[i] as number) : 0xcc;
+    nextApp[range.file_offset + i] =
+      i < bundle.bytes.length ? (bundle.bytes[i] as number) : trapByteAt(arch, i - bundle.bytes.length);
   }
   const placed: RangeSpec = {
     range_id: range.range_id,

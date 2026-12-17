@@ -24,7 +24,8 @@ import {
   type SpanExpr,
 } from "../catalog/schema.ts";
 import type { Violation } from "./cfg.ts";
-import type { DecodedInsn } from "./decode-x64.ts";
+import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import {
   MAX_TRACKED,
   clobberBelowRsp,
@@ -529,17 +530,18 @@ export function applyCallContract(
   // further down than the current rsp: the site is 16-byte aligned exactly when the
   // depth of rsp below the entry is 8 modulo 16. The peak the frame reached is not the
   // depth `rsp` sits at when an `add rsp` released part of it.
-  const preCallResidue = (state.frame.rspOffset + 8) % 16;
-  if (contract.abi.stack_align === 16 && preCallResidue !== 0) {
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const preCallResidue = (state.frame.rspOffset + arch.callReturnPushBytes) % arch.stackAlignBytes;
+  if (contract.abi.stack_align === arch.stackAlignBytes && preCallResidue !== 0) {
     return {
       ok: false,
       violation: bad(
         "stack-imbalance",
         insn,
         "stack alignment",
-        `call to ${contract.id}@${contract.version} requires 16-byte stack alignment at the call; ` +
-          `the return address and ${String(state.frame.rspOffset)} bytes of frame leave rsp ` +
-          `${String(preCallResidue)} bytes past a 16-byte boundary`,
+        `call to ${contract.id}@${contract.version} requires ${String(arch.stackAlignBytes)}-byte stack alignment at the call; ` +
+          `the return address and ${String(state.frame.rspOffset)} bytes of frame leave ${profile.stackReg} ` +
+          `${String(preCallResidue)} bytes past a ${String(arch.stackAlignBytes)}-byte boundary`,
       ),
     };
   }

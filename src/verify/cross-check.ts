@@ -9,12 +9,12 @@
  *
  * Both decoders run in process: checking a leaf starts no program and writes no file.
  */
+import { X86_64_ARCH, archNormalizeReg } from "../arch/descriptor.ts";
+import type { DecodedInsn, OracleInsn } from "../arch/insn.ts";
 import { sliceHex } from "./bytes.ts";
-import type { DecodedInsn } from "./decode-x64.ts";
-import { REG8, REG8_NO_REX, REG16, REG32, REG64, REG_K, REG_XMM, REG_YMM, REG_ZMM, normalizeReg } from "./isa-profile.ts";
-import { ORACLE_NAME, decodeWithOracle, type OracleInsn } from "./oracle-x64.ts";
+import { ORACLE_NAME, decodeWithOracle } from "./oracle-x64.ts";
 
-export type { OracleInsn } from "./oracle-x64.ts";
+export type { OracleInsn };
 
 export type Disagreement = {
   offset: number;
@@ -142,18 +142,18 @@ function registerSpellings(): Map<string, RegSpelling> {
   const out = new Map<string, RegSpelling>();
   const addAll = (names: readonly string[], byte: boolean): void => {
     for (const name of names) {
-      out.set(name, { name, canonical: normalizeReg(name), byte });
+      out.set(name, { name, canonical: archNormalizeReg(X86_64_ARCH, name), byte });
     }
   };
-  addAll(REG64, false);
-  addAll(REG32, false);
-  addAll(REG16, false);
-  addAll(REG8_NO_REX, true);
-  addAll(REG8, true);
-  addAll(REG_XMM, false);
-  addAll(REG_YMM, false);
-  addAll(REG_ZMM, false);
-  addAll(REG_K, false);
+  addAll(X86_64_ARCH.gpr64, false);
+  addAll(X86_64_ARCH.gpr32, false);
+  addAll(X86_64_ARCH.gpr16, false);
+  addAll(X86_64_ARCH.gpr8NoRex, true);
+  addAll(X86_64_ARCH.gpr8, true);
+  addAll(X86_64_ARCH.vectorRegs, false);
+  addAll(X86_64_ARCH.vectorRegs256, false);
+  addAll(X86_64_ARCH.vectorRegs512, false);
+  addAll(X86_64_ARCH.maskRegs, false);
   return out;
 }
 

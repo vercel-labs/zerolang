@@ -26,6 +26,13 @@ import {
 import { join } from "node:path";
 
 import {
+  DEFAULT_ARCH,
+  DEFAULT_ARCH_ID,
+  archById,
+  trapByteAt,
+  type ArchDescriptor,
+} from "../arch/descriptor.ts";
+import {
   checkReceipt,
   digestBytes,
   digestText,
@@ -94,7 +101,7 @@ import { offsetCommand } from "../offset/cli.ts";
 
 export const NAME = "zero";
 export const VERSION = "0.12.0";
-export const TARGET = "linux-x86_64";
+export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
 export const VERIFIER_VERSION = "0.12.0";
 
@@ -530,10 +537,11 @@ function slackRefusal(
   fileOffset: number,
   usedLength: number,
   capacity: number,
+  arch: ArchDescriptor = DEFAULT_ARCH,
 ): RangeRefusal | null {
   const end = fileOffset + capacity;
   for (let i = fileOffset + usedLength; i < end; i++) {
-    if (i < app.length && (app[i] as number) === 0xcc) {
+    if (i < app.length && (app[i] as number) === trapByteAt(arch, i - (fileOffset + usedLength))) {
       continue;
     }
     const offset = i - fileOffset;
@@ -543,7 +551,7 @@ function slackRefusal(
       message:
         "range " + rangeId + " has " + shown + " at offset " + String(offset) +
         ", past its used length " + String(usedLength) + "; every byte up to capacity " +
-        String(capacity) + " must be cc",
+        String(capacity) + " must be " + arch.trapPatternHex,
       offset,
       bytesHex: i < app.length ? toHex([app[i] as number]) : null,
       violatedInvariant: "trap padding",
@@ -971,7 +979,7 @@ function createCommand(args: Args): number {
   first.used_length = leaf.length;
   const app: number[] = [];
   for (let i = 0; i < end; i++) {
-    app.push(0xcc);
+    app.push(trapByteAt(DEFAULT_ARCH, i));
   }
   for (let i = 0; i < shaped.header.length; i++) {
     app[i] = shaped.header[i] as number;
@@ -1429,9 +1437,11 @@ function writeCommand(args: Args): number {
     return refuse("receipt-untrusted", rangeDrift);
   }
 
+  const writeArch = archById(project.file.target) ?? DEFAULT_ARCH;
   const nextApp = project.app.slice();
   for (let i = 0; i < range.capacity; i++) {
-    nextApp[range.file_offset + i] = i < leaf.length ? (leaf[i] as number) : 0xcc;
+    nextApp[range.file_offset + i] =
+      i < leaf.length ? (leaf[i] as number) : trapByteAt(writeArch, i - leaf.length);
   }
   // One range moves. Every byte outside it is still the byte the accepted revision holds.
   let changedOutside = false;
