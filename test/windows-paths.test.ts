@@ -31,9 +31,13 @@ test("a module URL whose directory holds a space decodes to that directory", () 
 });
 
 test("a file URL keeps its percent-escapes until it is turned into a path", () => {
-  const url = pathToFileURL("/tmp/zerolang path/test/harness.ts");
+  // The source path has to exist in the URL's own form on the host: a literal POSIX path
+  // becomes a drive-qualified path on Windows, so the expected value is built from
+  // `tmpdir()` instead.
+  const dir = join(tmpdir(), "zerolang path");
+  const url = pathToFileURL(join(dir, "test", "harness.ts"));
   assert.equal(url.pathname.includes("%20"), true, "a pathname percent-escapes a space");
-  assert.equal(rootFromModuleUrl(url), "/tmp/zerolang path" + sep);
+  assert.equal(rootFromModuleUrl(url), dir + sep);
 });
 
 test("a Windows file URL path loses the slash before the drive letter", () => {
