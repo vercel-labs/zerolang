@@ -13,7 +13,21 @@ import {
   type CallTarget,
 } from "./calls.ts";
 import { buildCfg, type Violation } from "./cfg.ts";
-import { isInt, isPtr, MAX_TRACKED, regIndex, type FlowState, type PtrVal, type RegVal } from "./domain.ts";
+import { checkContractRegisters, checkContractReturns, contractEntryState } from "./contract-check.ts";
+import type { RoutineContract } from "../catalog/schema.ts";
+import {
+  findRegionState,
+  isInt,
+  isLength,
+  isPtr,
+  MAX_TRACKED,
+  regionLength,
+  regionWritable,
+  regIndex,
+  type FlowState,
+  type PtrVal,
+  type RegVal,
+} from "./domain.ts";
 import { certifyLoops } from "./loops.ts";
 import { solveFlow } from "./transfer.ts";
 import { normalizeReg, type LeafProfile } from "./isa-profile.ts";
@@ -50,14 +64,21 @@ function violation(code: string, insn: DecodedInsn | null, invariant: string, me
  * `off + v(counter) == L + sum`, so the offset is `L + sum - v(counter)`: it can only
  * reach the length once the counter has run down to the width being read. Every
  * relation is a true statement about the same offset, so the tightest of them wins.
+ *
+ * A relation is stated against the length variable, so it only bounds a pointer whose
+ * region that variable measures. For any other region only the interval is used.
  */
 function walkBounds(
   state: FlowState,
   value: PtrVal,
+  related: boolean,
 ): { offLo: number; offHi: number; maxOffMinusLen: number | null } {
   let offLo = value.offLo;
   let offHi = value.offHi;
   let maxOffMinusLen = value.maxOffMinusLen;
+  if (!related) {
+    return { offLo: offLo, offHi: offHi, maxOffMinusLen: null };
+  }
   for (const walk of value.walks) {
     const index = regIndex(walk.reg);
     if (index < 0) {
@@ -80,7 +101,16 @@ function walkBounds(
       maxOffMinusLen = rel;
     }
   }
-  return { offLo, offHi, maxOffMinusLen };
+  return { offLo: offLo, offHi: offHi, maxOffMinusLen: maxOffMinusLen };
+}
+
+/** The memory region a RIP-relative operand reads, when the contract pins one. */
+function rodataBounds(state: FlowState): { lenLo: number; lenHi: number } | null {
+  const region = regionLength(state, "rodata");
+  if (region === null) {
+    return null;
+  }
+  return { lenLo: region.lenLo, lenHi: region.lenHi };
 }
 
 function checkAccess(
@@ -89,8 +119,33 @@ function checkAccess(
   profile: LeafProfile,
 ): string | null {
   for (const access of insn.memAccess) {
-    if (access.ripRelative || access.base === null) {
-      return "RIP-relative or absolute addressing is not part of the v1 leaf contract";
+    if (access.ripRelative) {
+      // A RIP-relative operand reads the routine's pinned constant segment. The segment
+      // is read-only and its size is the contract's, so a load is allowed exactly where
+      // it stays inside those bytes.
+      const pinned = rodataBounds(state);
+      if (pinned === null) {
+        return "RIP-relative addressing needs a pinned read-only constant segment, and this routine declares none";
+      }
+      if (access.kind !== "read") {
+        return "the pinned constant segment is read-only";
+      }
+      if (access.disp < 0) {
+        return "this RIP-relative read addresses bytes before the pinned constant segment";
+      }
+      if (access.disp + access.width > pinned.lenLo) {
+        return (
+          "this RIP-relative read reaches " +
+          String(access.disp + access.width) +
+          " bytes into a " +
+          String(pinned.lenLo) +
+          "-byte constant segment"
+        );
+      }
+      continue;
+    }
+    if (access.base === null) {
+      return "absolute addressing is not part of the leaf contract";
     }
 
     if (access.base === profile.stackReg) {
@@ -108,13 +163,49 @@ function checkAccess(
 
     const baseValue = state.regs[regIndex(access.base)] as RegVal;
     if (!isPtr(baseValue)) {
-      return "memory access through " + access.base + ", which is not a proven pointer to the input buffer";
+      return "memory access through " + access.base + ", which is not a proven pointer to a declared region";
     }
-    if (access.kind !== "read") {
-      return "the input buffer is read-only";
+    if (baseValue.nullable) {
+      return "memory access through " + access.base + ", which may be the null pointer";
+    }
+    const region = regionLength(state, baseValue.base);
+    if (region === null) {
+      return (
+        "memory access through " +
+        access.base +
+        ', which points into region "' +
+        baseValue.base +
+        '", and no declared span bounds that region'
+      );
+    }
+    if (access.kind !== "read" && !regionWritable(state, baseValue.base)) {
+      return "region " + baseValue.base + " is read-only";
+    }
+    const declared = findRegionState(state, baseValue.base);
+    if (declared !== null && region.related) {
+      // Every span expression that measures this region beyond the length variable's own
+      // must equal the length variable here, or the offset would be checked against a
+      // length the pointer was never declared over.
+      for (let d = 1; d < declared.drivers.length; d++) {
+        const driver = declared.drivers[d] as string;
+        if (driver === state.lengthRegion) {
+          continue;
+        }
+        const index = regIndex(driver);
+        const other = index < 0 ? null : (state.regs[index] as RegVal);
+        if (other === null || !isLength(other)) {
+          return (
+            "region " +
+            baseValue.base +
+            " is measured by " +
+            driver +
+            ', which is not proven equal to the length variable at this access'
+          );
+        }
+      }
     }
 
-    const walked = walkBounds(state, baseValue);
+    const walked = walkBounds(state, baseValue, region.related);
     let offLo = walked.offLo + access.disp;
     let offHi = walked.offHi + access.disp;
     let offMaxMinusLen =
@@ -133,24 +224,33 @@ function checkAccess(
       offLo = walked.offLo + indexValue.lo * access.scale + access.disp;
       offHi = walked.offHi + indexValue.hi * access.scale + access.disp;
       const simpleIndex =
-        walked.offLo === 0 && walked.offHi === 0 && access.scale === 1 && indexValue.maxMinusLen !== null;
+        region.related &&
+        walked.offLo === 0 &&
+        walked.offHi === 0 &&
+        access.scale === 1 &&
+        indexValue.maxMinusLen !== null;
       offMaxMinusLen = simpleIndex ? (indexValue.maxMinusLen as number) + access.disp : null;
     }
 
     if (offLo > offHi) {
-      return "this read has no offset the analysis can reach, so it cannot be placed inside the buffer";
+      return "this access has no offset the analysis can reach, so it cannot be placed inside the region";
     }
     if (offLo < 0) {
-      return "this read starts before the input buffer";
+      return "this access starts before the region";
     }
-    if (offHi + access.width > profile.maxInputBytes) {
-      return "this read can pass the maximum input size";
+    if (offHi + access.width > region.lenHi) {
+      return (
+        "this access can reach " +
+        String(offHi + access.width) +
+        " bytes into a region bounded at " +
+        String(region.lenHi)
+      );
     }
-    const guardedByLength = offHi + access.width <= state.lenLo;
+    const guardedByLength = offHi + access.width <= region.lenLo;
     const guardedByRelative =
       offMaxMinusLen !== null && offMaxMinusLen + access.width <= 0;
     if (!guardedByLength && !guardedByRelative) {
-      return "this read is not proven to stay inside the input length";
+      return "this access is not proven to stay inside the region's declared span";
     }
   }
   return null;
@@ -161,6 +261,7 @@ export function verifyStructure(
   byteLength: number,
   profile: LeafProfile,
   callCtx: CallContext | null = null,
+  contract: RoutineContract | null = null,
 ): StructureResult {
   if (insns.length === 0) {
     return violation("undecodable", null, "no instructions", "the leaf contains no instructions");
@@ -205,13 +306,30 @@ export function verifyStructure(
     }
   }
 
+  // A contract decides what the routine enters with: which registers hold parameters,
+  // which regions the pointers point into, and which region the length variable
+  // measures. Without one the routine starts from the leaf ABI: the input in the input
+  // pointer register, its length in the length register, and nothing else proven.
+  let entry: FlowState | null = null;
+  if (contract !== null) {
+    const bound = contractEntryState(contract, profile);
+    if (bound.ok === false) {
+      return bound.violation;
+    }
+    entry = bound.state;
+    const discipline = checkContractRegisters(contract, insns, profile);
+    if (discipline !== null) {
+      return discipline;
+    }
+  }
+
   const built = buildCfg(insns, indexOf, byteLength);
   if (built.ok === false) {
     return built.violation;
   }
   const cfg = built.cfg;
 
-  const flow = solveFlow(insns, cfg, profile, callTargets);
+  const flow = solveFlow(insns, cfg, profile, callTargets, entry);
   if (flow.ok === false) {
     return flow.violation;
   }
@@ -253,12 +371,28 @@ export function verifyStructure(
     }
     if (insn.opName === "lea") {
       /* `lea` computes an address without touching memory, so it is not a dereference
-       * and the load that follows is checked on its own. The addressing rule still
-       * holds, so a RIP-relative operand or one with no base register is refused here,
-       * the way every other memory operand is. */
+       * and the load that follows is checked on its own. A RIP-relative operand may only
+       * name the pinned constant segment, and an absolute one is refused. */
       for (const access of insn.memAccess) {
-        if (access.ripRelative || access.base === null) {
-          return violation("illegal-memory-access", insn, "memory access", "RIP-relative or absolute addressing is not part of the v1 leaf contract");
+        if (access.ripRelative) {
+          const pinned = rodataBounds(state);
+          if (pinned === null || access.disp < 0 || access.disp > pinned.lenLo) {
+            return violation(
+              "illegal-memory-access",
+              insn,
+              "memory access",
+              "this RIP-relative address leaves the pinned read-only constant segment",
+            );
+          }
+          continue;
+        }
+        if (access.base === null) {
+          return violation(
+            "illegal-memory-access",
+            insn,
+            "memory access",
+            "absolute addressing is not part of the leaf contract",
+          );
         }
       }
     }
@@ -266,6 +400,12 @@ export function verifyStructure(
       const problem = checkAccess(insn, state, profile);
       if (problem !== null) {
         return violation("illegal-memory-access", insn, "memory access", problem);
+      }
+    }
+    if (contract !== null && insn.opClass === "ret") {
+      const returned = checkContractReturns(contract, state, insn, profile);
+      if (returned !== null) {
+        return returned;
       }
     }
   }

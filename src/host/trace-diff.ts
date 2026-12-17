@@ -12,6 +12,7 @@
  * address does not survive a JSON number.
  */
 import { TRACE_REGISTERS, type TraceStep } from "./protocol.ts";
+import { asArr, asObj, objGet, parseJson, type JsonValue } from "../catalog/json.ts";
 
 /** One predicted step: an offset plus whichever registers the predictor commits to. */
 export type PredictedStep = Record<string, string | number>;
@@ -115,18 +116,80 @@ export function diffTrace(predicted: readonly PredictedStep[], actual: readonly 
   return match(actual.length);
 }
 
-type PredictionFile = { steps?: PredictedStep[] };
+function isKnownStepField(name: string): boolean {
+  if (name === "offset") return true;
+  return TRACE_REGISTERS.indexOf(name) >= 0;
+}
 
-/** Parse a prediction file: a bare array, or `{"steps": [...]}`. */
-export function parsePrediction(text: string): PredictedStep[] | null {
-  let raw: PredictedStep[] | PredictionFile;
-  try {
-    raw = JSON.parse(text) as PredictedStep[] | PredictionFile;
-  } catch {
+/** A field value the format allows: a finite number, or a non-empty string. */
+function stepValue(value: JsonValue | null): string | number | null {
+  if (value === null) return null;
+  if (value.kind === "num") return Number.isFinite(value.value) ? value.value : null;
+  if (value.kind === "str") return value.value.length > 0 ? value.value : null;
+  return null;
+}
+
+/**
+ * One step, rebuilt over the fields a step may name, or null when it is not a usable
+ * step. A field the format does not define is refused rather than dropped: a mistyped
+ * register name must not pass on `offset` alone.
+ */
+function checkedStep(value: JsonValue): PredictedStep | null {
+  const raw = asObj(value);
+  if (raw === null) {
     return null;
   }
-  const file: PredictionFile = raw as PredictionFile;
-  if (Array.isArray(file.steps)) return file.steps as PredictedStep[];
-  if (Array.isArray(raw)) return raw as PredictedStep[];
-  return null;
+  const offset = stepValue(objGet(raw, "offset"));
+  if (offset === null) {
+    return null;
+  }
+  const step: PredictedStep = { offset };
+  for (let i = 0; i < raw.keys.length; i++) {
+    const name = raw.keys[i] as string;
+    if (name === "offset") {
+      continue;
+    }
+    if (isKnownStepField(name) === false) {
+      return null;
+    }
+    const field = stepValue(raw.values[i] as JsonValue);
+    if (field === null) {
+      return null;
+    }
+    step[name] = field;
+  }
+  return step;
+}
+
+/**
+ * Parse a prediction file: a bare array, or `{"steps": [...]}`. Every step is checked,
+ * so a malformed step refuses the file here instead of reaching the comparison, and both
+ * runtimes refuse the same files. A field outside the format is a refusal, not a value
+ * to ignore. Top-level fields other than `steps` are ignored.
+ */
+export function parsePrediction(text: string): PredictedStep[] | null {
+  const parsed = parseJson(text);
+  if (parsed.ok === false) {
+    return null;
+  }
+  let list = asArr(parsed.value);
+  if (list === null) {
+    const file = asObj(parsed.value);
+    if (file === null) {
+      return null;
+    }
+    list = asArr(objGet(file, "steps"));
+  }
+  if (list === null) {
+    return null;
+  }
+  const steps: PredictedStep[] = [];
+  for (const item of list) {
+    const step = checkedStep(item);
+    if (step === null) {
+      return null;
+    }
+    steps.push(step);
+  }
+  return steps;
 }

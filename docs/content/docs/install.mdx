@@ -36,8 +36,8 @@ Every release publishes seven `zero` binaries, the static Linux `x86_64` guest h
 
 | Platform | Binary asset | Guest helper asset | Supported commands |
 | --- | --- | --- | --- |
-| Linux `x86_64` (glibc) | `zero-linux-x64` | `guest-exec-linux-x64` | All 16 commands (verifier, profile, catalog, offsets, project, guest runner) |
-| Linux `x86_64` (musl) | `zero-linux-musl-x64` | `guest-exec-linux-x64` | All 16 commands (`guest-exec` is statically linked) |
+| Linux `x86_64` (glibc) | `zero-linux-x64` | `guest-exec-linux-x64` | All 20 commands (verifier, profile, catalog, offsets, project, guest runner, lsp) |
+| Linux `x86_64` (musl) | `zero-linux-musl-x64` | `guest-exec-linux-x64` | All 20 commands (`guest-exec` is statically linked) |
 | Linux `arm64` (glibc) | `zero-linux-arm64` | — | Verifier, profile, catalog, and project metadata commands. Guest commands report missing helper |
 | Linux `arm64` (musl) | `zero-linux-musl-arm64` | — | Verifier, profile, catalog, and project metadata commands. Guest commands report missing helper |
 | macOS `arm64` | `zero-darwin-arm64` | — | Verifier, profile, catalog, and project metadata commands. No Linux guest execution |

@@ -604,7 +604,7 @@ export function applyCallContract(
         ),
       };
     }
-    if (param.regions.indexOf(val.base) < 0) {
+    if ((param.regions as readonly string[]).indexOf(val.base) < 0) {
       return {
         ok: false,
         violation: bad(
@@ -785,7 +785,13 @@ export function applyCallContract(
         span.lo <= profile.maxInputBytes
       ) {
         const maxOffMinusLen = span.lo > 0 ? -span.lo : null;
-        next.regs[idx] = ptrVal(0, profile.maxInputBytes - span.lo, maxOffMinusLen);
+        next.regs[idx] = ptrVal(
+          0,
+          profile.maxInputBytes - span.lo,
+          maxOffMinusLen,
+          ret.region,
+          ret.nullable,
+        );
       } else {
         next.regs[idx] = topVal();
       }

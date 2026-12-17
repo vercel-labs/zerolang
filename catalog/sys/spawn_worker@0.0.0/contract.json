@@ -1,0 +1,88 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "sys/spawn_worker",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-catalog-v1",
+  "verification_mode": "audited_syscall_primitive",
+  "code_sha256": "sha256:c9dc44feb73703267b2c5157e2183f0b71702d1902e541e5589a173c8f08bcda",
+  "code_bytes": 247,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "worker",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 4096,
+        "max": "profile.max_tracked"
+      },
+      {
+        "reg": "rsi",
+        "name": "arg",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_u64"
+      },
+      {
+        "reg": "rdx",
+        "name": "stack_bytes",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 4096,
+        "max": 1048576
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "tid",
+        "kind": "int",
+        "width": 64,
+        "signed": true,
+        "min": -4095,
+        "max": 4194304
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rcx",
+      "rdx",
+      "rsi",
+      "rdi",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "flags"
+    ],
+    "preserves": [
+      "rbx",
+      "rsp",
+      "rbp",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 32,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "syscall:clone",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": false
+  },
+  "termination": {
+    "kind": "os_blocking",
+    "max_iterations": null
+  }
+}

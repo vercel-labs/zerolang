@@ -1,7 +1,7 @@
 ---
 title: Project commands
-description: Flags, JSON reports, and authentication checks for create, observe, edit, test, revisions, receipt, and rollback
-summary: Manage fixed-slot range projects, in-place verified edits, HMAC receipts, and authenticated rollback.
+description: Flags, JSON reports, and authentication checks for create, observe, edit, write, test, revisions, receipt, and rollback
+summary: Manage fixed-slot range projects, in-place verified edits, range writes that set a used length, HMAC receipts, and authenticated rollback.
 related:
   - /docs/cli
   - /docs/cli/verifier-and-catalog
@@ -21,10 +21,11 @@ project/
   revisions/         immutable revisions and one current pointer
 ```
 
-A range has a fixed file offset and a fixed capacity inside the 1048576 byte image. A program is
-written into those ranges as bytes, and an edit replaces bytes in place. Every mutating command
-verifies all ranges, including the `0xCC` trap byte in the unused part of a range, runs any public
-cases in the guest, and checks receipts against the evaluator's key.
+A range has a fixed file offset and a fixed capacity inside the 1048576 byte image. The profile the
+project names caps a range: `zerolang-leaf-v1` reserves a 128 byte slot, so a range larger than that
+is refused. A program is written into those ranges as bytes, and an edit replaces bytes in place.
+Every mutating command verifies all ranges, including the `0xCC` trap byte in the unused part of a
+range, runs any public cases in the guest, and checks receipts against the evaluator's key.
 
 ## `zero create`
 
@@ -35,8 +36,9 @@ half-made project.
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `<dir>` | yes | The directory to make |
-| `--range <id:offset:capacity>` | yes, repeatable | One named range. `offset + capacity` must stay inside the image cap |
-| `--leaf "<hex>"` | yes | The bytes for the first range. Other ranges start empty and filled with `0xCC` |
+| `--range <id:offset:capacity>` | yes, unless `--template` | One named range, repeatable. `offset + capacity` must stay inside the image cap, and capacity may not exceed the profile's slot |
+| `--leaf "<hex>"` | yes, unless the template names a starter leaf | The bytes for the first range. Other ranges start empty and filled with `0xCC` |
+| `--template <name>` | no | A starting image. It places its own range, so it may not be combined with `--range` |
 | `--intent-file <path>` | no | Copied into `intent.md`. Without it, a template is written |
 | `--tests-file <path>` | no | Copied into `tests/public.json` and run before publication. Without it, `{"cases": []}` |
 | `--json` | no | Accepted. The command always prints JSON. |
@@ -58,7 +60,47 @@ $ zero create sum-bytes --range leaf_sum:4096:64 --leaf "31 c0 48 85 f6 74 11 31
 `bytes` is the image length, which runs to the end of the last range, not to the end of the leaf.
 A directory that already holds a `project.json` is refused as `exists`. A leaf larger than its
 range is refused as `capacity-overflow`, and a leaf the verifier rejects is printed with the
-verifier's own report.
+verifier's own report. Ranges that overlap, or two ranges with the same name, are refused as
+`usage`, and a range larger than the profile's slot is refused as `capacity-overflow`.
+
+`--range` may be repeated, and the ranges are disjoint slots in the one image. Every range after the
+first starts empty: its bytes are `0xCC` across its whole capacity, and `used_length` is 0 until a
+`zero write` gives it bytes. The image runs to the end of the furthest range.
+
+```sh
+$ zero create pair --range leaf_a:0:64 --range leaf_b:64:64 --leaf "31 c0 c3"
+```
+
+With `--template`, the project starts from a hand-authored image instead of trap padding: the
+template copies its container bytes to the front of `app`, places its range at a fixed offset, and
+takes its starter leaf, intent, and cases. This build has one template.
+
+| Template | Range | What it is |
+| --- | --- | --- |
+| `elf64-pie` | `leaf_main` at offset 4096, capacity 128 | A static PIE ELF64 image: an ELF header and two program headers in a read-only page at `0x400000`, and one read-execute code segment at `0x401000` where the range sits. The entry point is the range's first byte. |
+
+```sh
+$ zero create image --template elf64-pie
+```
+
+```json
+{
+  "ok": true,
+  "project": "image",
+  "revision": "sha256:…",
+  "ranges": 1,
+  "bytes": 4224
+}
+```
+
+The template's container is fixed bytes, so a write to `leaf_main` never rewrites the header or the
+program headers. The skeleton deliberately carries no envelope: nothing in the image reads stdin,
+prints, or exits yet, and `zero run-elf` refuses it as `elf-dynamic-base` because the helper maps only
+an image that names its own load address. The range, its verification, and its receipt work the same
+way they do in a plain image.
+
+An unknown template name, `--range` passed beside `--template`, or a missing `--leaf` for a project
+with no template is a usage error: exit 2 with a `usage` code on `stderr`.
 
 ## `zero observe`
 
@@ -135,6 +177,59 @@ Before it publishes, an edit checks, in this order:
 A refused edit publishes nothing. The image is replaced in one rename, and a symbolic link at
 `app` is refused as `app-symlink`.
 
+## `zero write`
+
+Replaces one range's bytes and sets the length the range uses, in one verified revision. An edit
+stays inside the length a range already declares; a write is the command that declares it.
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--project <dir>` | yes | The project directory |
+| `--range <id>` | yes | The range to replace |
+| `--leaf-file <path>` | one of the two | A file of hex bytes, in the framed or unframed view `parseHexInput` accepts. A file larger than 1048576 bytes is refused as `leaf-file-too-large`, and a file the range cannot hold is refused as `capacity-overflow` |
+| `--leaf-hex "<hex>"` | one of the two | The bytes on the command line. `--leaf` is accepted as another name for these bytes |
+
+```sh
+$ zero write --project pair --range leaf_b --leaf-hex "31 c0 c3"
+```
+
+```json
+{
+  "ok": true,
+  "revision": "sha256:3640b36d5fac07c6d51450af49f22115aad8176cda7ad22283c6f9815fbb918a",
+  "range": "leaf_b",
+  "used_length": 3,
+  "capacity": 64
+}
+```
+
+A write makes one range move and nothing else:
+
+- the leaf's bytes become `app[file_offset .. file_offset + leaf.length)`;
+- every byte from the leaf's end to the range's fixed capacity becomes `0xCC`;
+- every byte outside the range is byte-identical to the accepted revision, otherwise
+  `outside-span-changed`;
+- `used_length` in `project.json` becomes the leaf's length, so the table and the receipt that
+  records it describe the same range. The table is replaced by a rename, and put back when
+  publication refuses.
+
+The range's `file_offset` and `capacity` never move, so every entry address and every caller stays
+where it was. The leaf must fit the range, otherwise `capacity-overflow`. A leaf the verifier rejects
+is refused with the verifier's own report, and a leaf whose public case fails publishes nothing.
+
+Before it writes, a write checks, in this order:
+
+- no `receipt.json` in the project root, which would be a receipt the author wrote
+- the evaluator's key exists, and the project and the range exist
+- a `--leaf-file` is no larger than <Num>1048576</Num> bytes, otherwise `leaf-file-too-large`,
+  which its size alone decides
+- the leaf is no larger than the range's capacity, and the image reaches the range's end
+- `app` still equals the current revision, otherwise `stale-base`
+- the current receipt authenticates, and the project's ranges match it, otherwise `receipt-untrusted`
+- every byte outside the range is unchanged, otherwise `outside-span-changed`
+- every range still verifies as a leaf, including the `0xCC` slack the write just filled
+- every public case passes
+
 ## `zero test`
 
 Checks the project against its authenticated revision, verifies every range, and runs the public
@@ -154,6 +249,9 @@ $ zero test --project sum-bytes
   "ok": true,
   "code": "verified",
   "ranges": 1,
+  "range_table": [
+    { "range_id": "leaf_sum", "file_offset": 4096, "capacity": 64, "used_length": 25 }
+  ],
   "recorded_cases": 0,
   "executed": false,
   "cases": [],
@@ -161,11 +259,13 @@ $ zero test --project sum-bytes
 }
 ```
 
-`recorded_cases` is the number of cases the receipt recorded. `executed` says whether cases ran in
-this call. Each entry in `cases` is `{ name, ok, detail }`. A project file edited by hand to list
-different ranges than the receipt is refused as `receipt-untrusted`. A failing case exits 1 with
-`code` `case-failed`, a case the host could not run exits 1 with `host-unavailable`, and a case that
-breaks the case schema exits 1 with `case-invalid`.
+`range_table` lists every range the project declares, with its fixed offset and capacity and the
+length it uses after the last accepted revision. `recorded_cases` is the number of cases the receipt
+recorded. `executed` says whether cases ran in this call. Each entry in `cases` is
+`{ name, ok, detail }`. A project file edited by hand to list different ranges than the receipt is
+refused as `receipt-untrusted`. A failing case exits 1 with `code` `case-failed`, a case the host
+could not run exits 1 with `host-unavailable`, and a case that breaks the case schema exits 1 with
+`case-invalid`.
 
 ## `zero revisions`, `zero receipt`, and `zero rollback`
 
@@ -209,7 +309,10 @@ check is refused with `receipt-untrusted`, or with `envelope-mismatch` and a lis
 
 A rollback authenticates the target revision before it moves the pointer, so it never lands on a
 receipt this evaluator did not sign. A revision outside the current history is refused, and the
-pointer does not move.
+pointer does not move. The range table comes back with the image: `project.json` takes the ranges
+the target receipt recorded, so a rollback across a `zero write` leaves the lengths the restored
+revision holds, and `test`, `edit`, and `write` accept that revision again. A rollback that refuses
+puts the table back as it was.
 
 ## The receipt key
 
