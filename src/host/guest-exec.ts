@@ -359,10 +359,18 @@ export function runGuest(req: GuestRequest): RunReply {
 
   const limits: GuestLimits = clampLimits(req.limits);
   const args: string[] = guestArguments(req, codePath, stdinPath);
-  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap);
+  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap, limits.stderrCap);
   rmSync(dir, { recursive: true, force: true });
   if (reply.error !== "") return reply;
   return { run: reply.run, error: "", detail: "", verified: verification !== null, verification: null };
+}
+
+/**
+ * Buffer ceiling for the helper's JSON reply: room for hex-encoded stdout and stderr plus
+ * the 32 MiB headroom needed for a 65,536-step execution trace and report metadata.
+ */
+export function helperMaxBuffer(stdoutCap: number, stderrCap: number = DEFAULT_LIMITS.stderrCap): number {
+  return stdoutCap * 2 + stderrCap * 2 + 32 * 1024 * 1024;
 }
 
 /**
@@ -370,8 +378,15 @@ export function runGuest(req: GuestRequest): RunReply {
  * removed afterwards whatever happened. A reply that is not a verdict and not an error
  * reply is `guest-nonsense`: the helper's own output is the only thing that can be.
  */
-function spawnHelper(binary: string, args: readonly string[], cwd: string, timeoutMs: number, stdoutCap: number): RunReply {
-  const maxBuffer: number = Math.max(32 * 1024 * 1024, stdoutCap * 2 + 8 * 1024 * 1024);
+function spawnHelper(
+  binary: string,
+  args: readonly string[],
+  cwd: string,
+  timeoutMs: number,
+  stdoutCap: number,
+  stderrCap: number,
+): RunReply {
+  const maxBuffer: number = helperMaxBuffer(stdoutCap, stderrCap);
   const result = spawnSync(binary, args, {
     cwd,
     encoding: "utf8",
@@ -556,7 +571,7 @@ export function runElf(req: ElfRequest): RunReply {
   writeFileSync(elfPath, req.elf);
   writeFileSync(stdinPath, req.stdin);
   const args: string[] = elfArguments(req, elfPath, stdinPath);
-  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap);
+  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap, limits.stderrCap);
   rmSync(dir, { recursive: true, force: true });
   return reply;
 }

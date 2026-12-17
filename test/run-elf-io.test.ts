@@ -19,6 +19,7 @@ import {
   ELF_DEFAULT_STACK,
   elfArguments,
   elfRssProblem,
+  helperMaxBuffer,
   LIMIT_CEILING,
   runElf,
 } from "../src/host/guest-exec.ts";
@@ -210,4 +211,11 @@ test("guest-exec captures >1 MiB stdout and allows writing inside --output-dir w
   assert.equal(reply.run.stdoutTruncated, false);
   assert.equal(reply.run.stdout.length, 2 * 1024 * 1024 * 2);
   void readFileSync;
+});
+
+test("helperMaxBuffer leaves 32 MiB trace headroom above hex-encoded stdout and stderr", () => {
+  const sixteenMib = 16 * 1024 * 1024;
+  const oneMib = 1024 * 1024;
+  assert.ok(helperMaxBuffer(sixteenMib, oneMib) >= sixteenMib * 2 + oneMib * 2 + 32 * 1024 * 1024);
+  assert.ok(helperMaxBuffer(LIMIT_CEILING.stdoutCap, LIMIT_CEILING.stderrCap) >= LIMIT_CEILING.stdoutCap * 2 + 32 * 1024 * 1024);
 });
