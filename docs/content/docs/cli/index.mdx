@@ -20,7 +20,7 @@ the host commands run code through that helper.
 | Command | Aliases | Page | Summary |
 | --- | --- | --- | --- |
 | `zero --version [--json]` | `-v`, `version` | this page | Prints the version, target, leaf ABI, and contract version |
-| `zero --help [--json]` | `-h`, `help` | this page | Prints the usage text, or the 23-command list as JSON |
+| `zero --help [--json]` | `-h`, `help` | this page | Prints the usage text, or the 24-command list as JSON |
 | `zero verify-leaf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies one leaf from `--hex` or `--file`, with an optional call table |
 | `zero verify-elf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a whole static ELF64 image against its project's ranges |
 | `zero catalog validate` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Validates a catalog bundle (`--dir`) or one `contract.json` (`--contract`) |
@@ -44,6 +44,7 @@ the host commands run code through that helper.
 | `zero receipt` | | [Project commands](/docs/cli/project-commands) | Re-derives the current receipt and checks its authentication |
 | `zero rollback` | | [Project commands](/docs/cli/project-commands) | Points the project at an earlier revision |
 | `zero offset propose` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Reports the displacements a length-changing edit breaks, read-only |
+| `zero pack` | | this page | Writes exact raw bytes from an authored `.hex` file to `--out` |
 
 `--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
 `create` also answers to `init`, and `observe` also answers to `read`.
@@ -81,15 +82,15 @@ $ echo $?
 
 ```sh
 $ zero --version --json
-{"name":"zero","version":"0.11.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"name":"zero","version":"0.12.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.11.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","create","observe","edit","write","test","revisions","receipt","rollback","offset"]}
+{"name":"zero","version":"0.12.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack"]}
 ```
 
-Without `--json`, `zero --version` prints one line, `zero 0.11.0 (linux-x86_64)`, and
+Without `--json`, `zero --version` prints one line, `zero 0.12.0 (linux-x86_64)`, and
 `zero --help` prints the usage text for every command.
 
 ## Flag index

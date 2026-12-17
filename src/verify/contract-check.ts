@@ -361,24 +361,41 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
         ),
       };
     }
-    regions.push({
-      id: "rodata",
-      lenLo: contract.rodata.bytes,
-      lenHi: contract.rodata.bytes,
-      writable: false,
-      related: false,
-      drivers: [],
-    });
+    let existingRodata: RegionState | null = null;
+    for (const region of regions) {
+      if (region.id === "rodata") {
+        existingRodata = region;
+        break;
+      }
+    }
+    if (existingRodata !== null) {
+      if (contract.rodata.bytes > existingRodata.lenLo) {
+        existingRodata.lenLo = contract.rodata.bytes;
+      }
+      if (contract.rodata.bytes < existingRodata.lenHi) {
+        existingRodata.lenHi = contract.rodata.bytes;
+      }
+      existingRodata.writable = false;
+    } else {
+      regions.push({
+        id: "rodata",
+        lenLo: contract.rodata.bytes,
+        lenHi: contract.rodata.bytes,
+        writable: false,
+        related: false,
+        drivers: [],
+      });
+    }
   }
 
-  const regs: RegVal[] = [];
+  const regs: RegVal[] = new Array<RegVal>(16);
   for (let i = 0; i < 16; i++) {
-    regs.push(topVal());
+    regs[i] = topVal();
   }
   for (const name of CALLEE_SAVED) {
     const index = regIndex(name);
     if (index >= 0) {
-      regs[index] = { tag: "saved", origReg: name };
+      regs[index] = { tag: "saved", origReg: index };
     }
   }
   for (const range of ranges) {

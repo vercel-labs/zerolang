@@ -10,7 +10,21 @@
  * prior revision or the new one and never a mixture.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+  writeSync,
+  type Stats,
+} from "node:fs";
 import { join } from "node:path";
 
 import { allCasesPassed, digestBytes, receiptAuthentic, type Receipt, type SealedReceipt } from "../receipt/receipt.ts";
@@ -69,12 +83,39 @@ export function currentDigest(dir: string): string | null {
   return pointer === null ? null : pointer.digest;
 }
 
+/**
+ * The flags the pointer's temporary file is created with: write only, a name that must not
+ * exist, and no link followed. `O_EXCL` refuses a name that is already there, so a link
+ * planted at a temporary name is refused rather than opened, and `O_NOFOLLOW` keeps that
+ * true on a filesystem that does not treat a symbolic link as an existing entry for `O_EXCL`.
+ */
+const EXCLUSIVE_CREATE: number =
+  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+
 function writePointer(dir: string, digest: string): void {
   const target = pointerPath(dir);
-  const temporary = target + ".tmp";
+  // A fresh name under the pointer's directory, created exclusively: a rename is only
+  // atomic within one filesystem, and a symbolic link planted at a fixed temporary name
+  // would be followed. The rename replaces whatever entry sits at the pointer name.
+  const temporary = join(dir, ".current-" + randomBytes(8).toString("hex") + ".tmp");
   const payload: CurrentPointer = { schema: CURRENT_SCHEMA, digest };
-  writeFileSync(temporary, JSON.stringify(payload, null, 2) + "\n");
-  renameSync(temporary, target);
+  const text = JSON.stringify(payload, null, 2) + "\n";
+  const fd = openSync(temporary, EXCLUSIVE_CREATE, 0o600);
+  try {
+    writeSync(fd, text);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    renameSync(temporary, target);
+  } catch (error) {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Nothing was renamed, so the prior pointer is still in place.
+    }
+    throw error;
+  }
 }
 
 /**

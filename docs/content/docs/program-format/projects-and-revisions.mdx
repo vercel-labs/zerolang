@@ -27,9 +27,11 @@ project/
 
 `project.json` declares schema `zerolang-project-v1`, and each `receipt.json` declares
 `zerolang-receipt-v1`. `project.json` records each fixed range (`range_id`, `file_offset`,
-`capacity`, `used_length`, `allowed_edges`). `zero edit` and `zero test` compare `project.json`'s ranges against the active
-authenticated receipt's `ranges` array and fail with `receipt-untrusted` if `project.json` was
-edited by hand.
+`capacity`, `used_length`, `allowed_edges`). `zero edit`, `zero write`, `zero test`, and
+`zero receipt` compare `project.json`'s ranges against the active authenticated receipt's
+`ranges` array and fail with `receipt-untrusted` if `project.json` was edited by hand.
+`zero test` and `zero receipt` also require the working image `app` to hash to the receipt's
+`app_digest`, and fail with `stale-base` when `app` is not the image that revision published.
 
 ## `intent.md`
 
@@ -41,8 +43,8 @@ edited by hand.
 4. Ambiguity rulings made wherever the specification had more than one reading.
 
 Acceptance criteria are frozen before bytes change. Because every receipt binds `intent_digest`,
-modifying `intent.md` after a revision is sealed invalidates the receipt and causes the next `edit`
-or `receipt` check to refuse until a fresh baseline is created.
+modifying `intent.md` after a revision is sealed invalidates the receipt, and `observe`, `test`,
+`receipt`, `edit`, `write`, and `rollback` refuse until a fresh baseline is created.
 
 ## Authenticated `receipt.json` and external key
 

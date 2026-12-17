@@ -2,9 +2,19 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/**
+ * The repository root, one level above this module. A URL's `pathname` is not a file
+ * path: it keeps percent-escapes (`%20` for a space), and on Windows it keeps the slash
+ * before the drive letter (`/C:/...`).
+ */
+export function rootFromModuleUrl(url: string | URL): string {
+  return fileURLToPath(new URL("..", url));
+}
 
 /** Repository root, so tests behave the same however they are invoked. */
-export const ROOT: string = new URL("..", import.meta.url).pathname;
+export const ROOT: string = rootFromModuleUrl(import.meta.url);
 
 /**
  * The evaluator's receipt key never lives in a project, so a suite keeps its own in a
@@ -62,6 +72,9 @@ export function packageJson(): PackageJson {
 export const CASES: readonly (readonly string[])[] = [
   ["--version", "--json"],
   ["verify-leaf", "--hex", "31 c0 c3"],
+  ["verify-leaf", "--profile", "zerolang-func-v2", "--hex", "48 83 ec 10 48 89 3c 24 48 8b 04 24 48 83 c4 10 c3"],
+  ["verify-leaf", "--profile", "zerolang-func-v2", "--hex", "0f 28 c0 c3"],
+  ["verify-leaf", "--profile", "no-such-profile", "--hex", "31 c0 c3"],
   ["verify-leaf", "--hex", "0f 05 c3"],
   ["verify-leaf", "--hex", "31 c0 eb fd"],
   ["verify-leaf", "--hex", "31 c0 48 85 f6 74 13 31 d2 80 3c 17 0a 75 03 48 ff c0 48 ff c2 48 39 f2 72 ef c3"],
@@ -81,6 +94,7 @@ export const CASES: readonly (readonly string[])[] = [
   ["verify-elf"],
   ["verify-elf", "--elf", "/nonexistent/image.elf", "--json"],
   ["verify-elf", "--elf", "/nonexistent/image.elf", "--project", "test/fixtures/nonexistent-project"],
+  ["verify-elf", "--elf", "/nonexistent/image.elf", "--project", "test/fixtures/nonexistent-project", "--layout", "bogus"],
   ["catalog"],
   ["catalog", "validate"],
   ["--version"],

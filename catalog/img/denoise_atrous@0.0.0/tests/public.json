@@ -1,0 +1,5 @@
+{
+  "cases": [
+    { "name": "flat_8x8_step1", "w": 8, "h": 8, "step_size": 1 }
+  ]
+}

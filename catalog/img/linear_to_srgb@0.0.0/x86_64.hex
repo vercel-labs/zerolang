@@ -1,0 +1,69 @@
+0000: 89 d0                            ; mov eax,edx
+0002: 41 89 d0                         ; mov r8d,edx
+0005: 45 85 c0                         ; test r8d,r8d
+0008: 0f 84 f6 00 00 00                ; je 0x104
+000e: 0f 28 79 40                      ; movaps xmm7,XMMWORD PTR [rcx+0x40]
+0012: 44 0f 28 c7                      ; movaps xmm8,xmm7
+0016: 45 0f c6 c0 00                   ; shufps xmm8,xmm8,0x0
+001b: 44 0f 28 cf                      ; movaps xmm9,xmm7
+001f: 45 0f c6 c9 55                   ; shufps xmm9,xmm9,0x55
+0024: 44 0f 28 d7                      ; movaps xmm10,xmm7
+0028: 45 0f c6 d2 aa                   ; shufps xmm10,xmm10,0xaa
+002d: 44 0f 28 df                      ; movaps xmm11,xmm7
+0031: 45 0f c6 db ff                   ; shufps xmm11,xmm11,0xff
+0036: 0f 28 79 50                      ; movaps xmm7,XMMWORD PTR [rcx+0x50]
+003a: 44 0f 28 e7                      ; movaps xmm12,xmm7
+003e: 45 0f c6 e4 00                   ; shufps xmm12,xmm12,0x0
+0043: 44 0f 28 ef                      ; movaps xmm13,xmm7
+0047: 45 0f c6 ed 55                   ; shufps xmm13,xmm13,0x55
+004c: 44 0f 28 f7                      ; movaps xmm14,xmm7
+0050: 45 0f c6 f6 aa                   ; shufps xmm14,xmm14,0xaa
+0055: 44 0f 28 ff                      ; movaps xmm15,xmm7
+0059: 45 0f c6 ff ff                   ; shufps xmm15,xmm15,0xff
+005e: 0f 57 ff                         ; xorps xmm7,xmm7
+0061: 0f 28 07                         ; movaps xmm0,XMMWORD PTR [rdi]
+0064: 0f 5f c7                         ; maxps xmm0,xmm7
+0067: 41 0f 5d c0                      ; minps xmm0,xmm8
+006b: 0f 28 c8                         ; movaps xmm1,xmm0
+006e: 0f c2 09 02                      ; cmpps xmm1,XMMWORD PTR [rcx],0x2
+0072: 0f 28 d0                         ; movaps xmm2,xmm0
+0075: 0f 59 51 10                      ; mulps xmm2,XMMWORD PTR [rcx+0x10]
+0079: 0f 51 d8                         ; sqrtps xmm3,xmm0
+007c: 0f 51 db                         ; sqrtps xmm3,xmm3
+007f: 0f 51 e3                         ; sqrtps xmm4,xmm3
+0082: 0f 51 ec                         ; sqrtps xmm5,xmm4
+0085: 41 0f 5c e8                      ; subps xmm5,xmm8
+0089: 41 0f 28 f5                      ; movaps xmm6,xmm13
+008d: 0f 59 f5                         ; mulps xmm6,xmm5
+0090: 41 0f 58 f4                      ; addps xmm6,xmm12
+0094: 0f 59 f5                         ; mulps xmm6,xmm5
+0097: 41 0f 58 f3                      ; addps xmm6,xmm11
+009b: 0f 59 f5                         ; mulps xmm6,xmm5
+009e: 41 0f 58 f2                      ; addps xmm6,xmm10
+00a2: 0f 59 f5                         ; mulps xmm6,xmm5
+00a5: 41 0f 58 f1                      ; addps xmm6,xmm9
+00a9: 0f 59 f5                         ; mulps xmm6,xmm5
+00ac: 41 0f 58 f0                      ; addps xmm6,xmm8
+00b0: 0f 59 dc                         ; mulps xmm3,xmm4
+00b3: 0f 59 de                         ; mulps xmm3,xmm6
+00b6: 0f 59 59 20                      ; mulps xmm3,XMMWORD PTR [rcx+0x20]
+00ba: 0f 5c 59 30                      ; subps xmm3,XMMWORD PTR [rcx+0x30]
+00be: 0f 54 d1                         ; andps xmm2,xmm1
+00c1: 0f 55 cb                         ; andnps xmm1,xmm3
+00c4: 0f 56 d1                         ; orps xmm2,xmm1
+00c7: 41 0f 59 d6                      ; mulps xmm2,xmm14
+00cb: 41 0f 58 d7                      ; addps xmm2,xmm15
+00cf: f3 0f 5b d2                      ; cvttps2dq xmm2,xmm2
+00d3: 66 0f 6b d2                      ; packssdw xmm2,xmm2
+00d7: 66 0f 67 d2                      ; packuswb xmm2,xmm2
+00db: 66 41 0f 7e d1                   ; movd r9d,xmm2
+00e0: 44 88 0e                         ; mov BYTE PTR [rsi],r9b
+00e3: 41 c1 e9 08                      ; shr r9d,0x8
+00e7: 44 88 4e 01                      ; mov BYTE PTR [rsi+0x1],r9b
+00eb: 41 c1 e9 08                      ; shr r9d,0x8
+00ef: 44 88 4e 02                      ; mov BYTE PTR [rsi+0x2],r9b
+00f3: 48 83 c7 10                      ; add rdi,0x10
+00f7: 48 83 c6 03                      ; add rsi,0x3
+00fb: 41 ff c8                         ; dec r8d
+00fe: 0f 85 5d ff ff ff                ; jne 0x61
+0104: c3                               ; ret

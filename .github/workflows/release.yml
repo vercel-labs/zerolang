@@ -4,7 +4,7 @@ name: Release
 # binaries to a GitHub release. Nothing else publishes: no npm package, no release app.
 #
 # Trigger it by pushing a tag that matches the version in package.json:
-#   git tag v0.11.0 && git push origin v0.11.0
+#   git tag v0.12.0 && git push origin v0.12.0
 # The workflow refuses to build when the tag and the package version disagree, and it
 # refuses to build the command line when src/cli.ts is missing from the tagged commit.
 #
@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to build and release, for example v0.11.0
+        description: Existing tag to build and release, for example v0.12.0
         required: true
         type: string
 
@@ -168,11 +168,11 @@ jobs:
             runner: macos-latest
             target: ""
             pack: ""
-          - asset: zero-win32-x64.exe
-            runner: windows-latest
-            target: ""
-            pack: ""
           # Cross builds need the target's runtime pack and Zig to link it.
+          - asset: zero-win32-x64.exe
+            runner: ubuntu-latest
+            target: x86_64-pc-windows-msvc
+            pack: runtime-win32-x64-msvc
           - asset: zero-linux-arm64
             runner: ubuntu-latest
             target: aarch64-linux-gnu
@@ -211,43 +211,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang lld
 
+      - name: Cache Zig ${{ env.ZIG_VERSION }}
+        if: matrix.target != '' || runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.tool_cache }}/zig/${{ env.ZIG_VERSION }}
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-v1
+
       - name: Install Zig ${{ env.ZIG_VERSION }}
         if: matrix.target != '' || runner.os == 'Windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          case "${{ runner.os }}-${{ runner.arch }}" in
-            Linux-X64) zig_platform=x86_64-linux; archive=tar.xz ;;
-            Linux-ARM64) zig_platform=aarch64-linux; archive=tar.xz ;;
-            macOS-ARM64) zig_platform=aarch64-macos; archive=tar.xz ;;
-            macOS-X64) zig_platform=x86_64-macos; archive=tar.xz ;;
-            Windows-X64) zig_platform=x86_64-windows; archive=zip ;;
-            *)
-              echo "::error::no Zig archive for ${{ runner.os }}-${{ runner.arch }}"
-              exit 1
-              ;;
-          esac
-          url="https://ziglang.org/download/${ZIG_VERSION}/zig-${zig_platform}-${ZIG_VERSION}.${archive}"
-          mkdir -p "$RUNNER_TEMP/zig"
-          curl --fail --silent --show-error --location "$url" -o "$RUNNER_TEMP/zig/zig.$archive"
-          if [ "$archive" = "zip" ]; then
-            # Git Bash on Windows may ship a tar that cannot read zip archives.
-            if command -v unzip >/dev/null 2>&1; then
-              unzip -q -o "$RUNNER_TEMP/zig/zig.zip" -d "$RUNNER_TEMP/zig"
-            else
-              powershell -NoProfile -Command "Expand-Archive -Force -Path '$(cygpath -w "$RUNNER_TEMP/zig/zig.zip")' -DestinationPath '$(cygpath -w "$RUNNER_TEMP/zig")'"
-            fi
-          else
-            tar -xf "$RUNNER_TEMP/zig/zig.$archive" -C "$RUNNER_TEMP/zig"
-          fi
-          zig_bin="$(find "$RUNNER_TEMP/zig" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            echo "$(cygpath -w "$zig_bin")" >> "$GITHUB_PATH"
-            "$zig_bin/zig.exe" version
-          else
-            echo "$zig_bin" >> "$GITHUB_PATH"
-            "$zig_bin/zig" version
-          fi
+        uses: vercel-labs/setup-zig@83c1594f26b86da8a9a8ddd9b5ee5f3af0f96943
+        with:
+          version: ${{ env.ZIG_VERSION }}
 
       - name: Build ${{ matrix.asset }}
         shell: bash
@@ -263,15 +238,16 @@ jobs:
           else
             unset SCRIPTC_TARGET
           fi
-          # Build the command line to dist/zero directly. `pnpm run build` also compiles the
-          # Linux-only guest helper, so it cannot run on the macOS and Windows runners; building
-          # the same entry here keeps one path for every platform and keeps the release
-          # independent of whichever output name the package script happens to use.
-          pnpm exec scriptc build --strict --no-keep-llvm src/cli.ts -o dist/zero
-          cp dist/zero "dist/${{ matrix.asset }}"
-          if [ "${{ runner.os }}" != "Windows" ]; then
-            chmod 755 "dist/${{ matrix.asset }}"
+          # Build the command line directly instead of calling `pnpm run build`, which also
+          # compiles the Linux-only guest helper.
+          pnpm exec scriptc build --strict --no-keep-llvm src/cli.ts -o "dist/${{ matrix.asset }}"
+          if [ -z "$TARGET" ]; then
+            cp "dist/${{ matrix.asset }}" dist/zero
           fi
+          case "${{ matrix.asset }}" in
+            *.exe) ;;
+            *) chmod 755 "dist/${{ matrix.asset }}" ;;
+          esac
 
       - name: Run the binary on its own platform
         if: matrix.target == ''
@@ -299,16 +275,16 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.tag }}
 
+      - name: Cache Zig ${{ env.ZIG_VERSION }}
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.tool_cache }}/zig/${{ env.ZIG_VERSION }}
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-v1
+
       - name: Install Zig ${{ env.ZIG_VERSION }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
-          mkdir -p "$RUNNER_TEMP/zig"
-          curl --fail --silent --show-error --location "$url" -o "$RUNNER_TEMP/zig/zig.tar.xz"
-          tar -xf "$RUNNER_TEMP/zig/zig.tar.xz" -C "$RUNNER_TEMP/zig"
-          zig_bin="$(find "$RUNNER_TEMP/zig" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-          echo "$zig_bin" >> "$GITHUB_PATH"
+        uses: vercel-labs/setup-zig@83c1594f26b86da8a9a8ddd9b5ee5f3af0f96943
+        with:
+          version: ${{ env.ZIG_VERSION }}
 
       # guest-exec is x86-64 only: its register capture, its trace and its leaf entry are
       # written for that ISA, and the v1 target of record is linux-x86_64. A static build runs
@@ -343,9 +319,28 @@ jobs:
           path: dist/guest-exec-linux-x64
           if-no-files-found: error
 
+  smoke-windows:
+    name: Smoke zero-win32-x64.exe on Windows
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: zero-win32-x64.exe
+          path: dist
+
+      - name: Run zero-win32-x64.exe --version
+        shell: bash
+        run: |
+          set -euo pipefail
+          dist/zero-win32-x64.exe --version
+
   release:
     name: Create the release
-    needs: [prepare, build, guest]
+    needs: [prepare, build, guest, smoke-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
