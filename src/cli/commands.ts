@@ -72,10 +72,10 @@ import { runLspServer } from "../lsp/server.ts";
 import { offsetCommand } from "../offset/cli.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.11.0";
+export const VERSION = "0.12.0";
 export const TARGET = "linux-x86_64";
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.11.0";
+export const VERIFIER_VERSION = "0.12.0";
 
 /** Every command `zero` answers to, in the order the help report lists them. */
 export const ALL_COMMANDS: readonly string[] = [
