@@ -1,0 +1,106 @@
+{
+  "schema": "zerolang-contract-v2",
+  "id": "shade/sky_nishita",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-simd-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:61ee33e29399ff478a69263c1972332f64612d11ffe493a8b5381145c5e05259",
+  "code_bytes": 496,
+  "rodata": {
+    "sha256": "sha256:17c3587788140d3226a0f460f953436ddb12da3d2f73b3e2b8176c94f0141be5",
+    "bytes": 128,
+    "align": 16
+  },
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "consts",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "rodata"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 128
+        },
+        "align": 16,
+        "nullable": false,
+        "exact_rodata_digest": "sha256:17c3587788140d3226a0f460f953436ddb12da3d2f73b3e2b8176c94f0141be5"
+      },
+      {
+        "reg": "xmm0",
+        "name": "ray_dir",
+        "kind": "vec4f",
+        "finite_only": true
+      },
+      {
+        "reg": "xmm1",
+        "name": "sun_dir",
+        "kind": "vec4f",
+        "finite_only": true
+      }
+    ],
+    "returns": [
+      {
+        "reg": "xmm0",
+        "name": "linear_rgb",
+        "kind": "vec4f",
+        "finite_only": true
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "xmm0",
+      "xmm1",
+      "xmm2",
+      "xmm3",
+      "xmm4",
+      "xmm5",
+      "xmm6",
+      "xmm7",
+      "xmm8",
+      "xmm9",
+      "xmm10",
+      "xmm11",
+      "xmm12",
+      "xmm13",
+      "xmm14",
+      "xmm15",
+      "flags"
+    ],
+    "preserves": [
+      "rcx",
+      "rdx",
+      "rbx",
+      "rsp",
+      "rbp",
+      "rsi",
+      "rdi",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "pure",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

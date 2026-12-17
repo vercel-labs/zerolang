@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "shade/brdf_ggx_eval",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:8cc0f71dd4b1ecdc099a6bdbe686283e6fe5fca3f685e33eb8ea8f0a28370d5e",
+    "convention.md": "sha256:0f5c44dc1941295e86b78cecd88f5d7172f2a6542ae03f30f3926f00dd60b800",
+    "intent.md": "sha256:2374510319e96b3fee28c9f70f08fa2fd59a312369e6a952f33c04055f579d1e",
+    "proof-card.md": "sha256:52c7046d9a93da234b19ed5c7d0686650e9408ccae99f612c97fd7cbcc739a02",
+    "tests/public.json": "sha256:1909ae8a996f37aada6f32c7da612b9eb3a55f0539ec366ea5962547ae0f2f67",
+    "x86_64.bin": "sha256:2f4eb05da3ab0d397b7927b5d9c4414ec398ce7120ae02261242aba47bdff65e",
+    "x86_64.hex": "sha256:9c827b4dcf7975c5c5b09c5971afc965e9d0a99c5eb483bcaefd22577b17819d"
+  },
+  "bundle_digest": "sha256:7a5ace891a4cb35609d75126a3aa3251a9a0f6b76d263b3c88306f9766a6aa21"
+}

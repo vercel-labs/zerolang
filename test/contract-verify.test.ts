@@ -372,6 +372,16 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "rng/sample_disk", code: "opcode-not-allowed" },
   { id: "rng/sample_hemi_cos", code: "opcode-not-allowed" },
   { id: "rng/sobol_2d", code: "opcode-not-allowed" },
+  /* The shade bundles declare the SIMD profile, so the v1 leaf profile refuses them.
+   * `zero catalog verify` proves them against their own contract. */
+  { id: "shade/brdf_ggx_eval", code: "opcode-not-allowed" },
+  { id: "shade/brdf_ggx_sample", code: "opcode-not-allowed" },
+  { id: "shade/brdf_lambert", code: "opcode-not-allowed" },
+  { id: "shade/bump_perturb", code: "opcode-not-allowed" },
+  { id: "shade/fresnel_schlick", code: "opcode-not-allowed" },
+  { id: "shade/mis_power", code: "opcode-not-allowed" },
+  { id: "shade/noise_grad_3d", code: "opcode-not-allowed" },
+  { id: "shade/sky_nishita", code: "opcode-not-allowed" },
   { id: "sys/close", code: "opcode-not-allowed" },
   { id: "sys/exit", code: "opcode-not-allowed" },
   { id: "sys/fstat", code: "opcode-not-allowed" },
