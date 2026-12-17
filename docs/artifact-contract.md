@@ -30,12 +30,20 @@ There is no parallel source tree, no per-module hex directory, and no build step
 - ELF64, statically linked and position-independent: no `PT_INTERP`, no dynamic section,
   and zero relocations at load time. The program cannot load code from outside itself.
 - Segments are strictly separated and their permissions are `W^X`:
-  - `RX` code segment: the envelope and every model-authored range.
+  - `RX` code segment(s): one or more page-aligned executable `PT_LOAD` segments with no
+    zero-filled tail (`p_filesz === p_memsz`), covering the envelope (when present) and
+    every model-authored or catalog range, with all uncovered executable bytes filled with
+    `0xCC` trap padding.
   - `R` constants segment.
   - `RW` scratch segment.
   - non-executable stack (`PT_GNU_STACK` without `PF_X`).
-- The envelope is pinned: its bytes and digest are fixed for a profile, and the
-  verifier checks the envelope digest separately from the ranges it contains.
+- The v1 envelope is pinned and required by default (`verify-elf --layout envelope`): its
+  bytes and digest are fixed at `0x401000`, `e_entry` equals `0x401000`, and additional
+  executable `PT_LOAD` segments or multi-page executable segments may carry ranges past
+  the envelope page. Opt-in `verify-elf --layout standalone` verifies whole programs that
+  carry no v1 envelope: `e_entry` must land at offset 0 of a declared non-empty authored
+  or catalog range, and every W^X, coverage, inline-data, trap-padding, and syscall-policy
+  check still applies across all executable segments.
 - A profile reserves each model-authored range at a **fixed entry address** with a
   **fixed capacity**. Unused capacity inside a range is filled with `0xCC` (trap)
   padding.
