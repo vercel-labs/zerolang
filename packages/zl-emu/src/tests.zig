@@ -252,6 +252,21 @@ test "mmu: values round-trip little endian" {
     try testing.expectEqual(@as(u64, 0x1122334455667788), try mem.readValue(0x4ff8, 8));
 }
 
+test "mmu: reset leaves no mapping behind in a reused level-two table" {
+    var mem = mmu.Mmu{};
+    defer mem.reset();
+    try mem.map(0x401000, mmu.PERM_R | mmu.PERM_W);
+    try mem.writeByte(0x401fff, 0x5a);
+    mem.reset();
+    // A second image maps a different page in the same level-one slot, so its table is
+    // the one the first image filled. The untouched entry beside it must be absent, not
+    // the page the first image mapped through the frame the second image now uses.
+    try mem.map(0x402000, mmu.PERM_R | mmu.PERM_W);
+    try testing.expect(!mem.resident(0x401000));
+    try testing.expectError(error.NotPresent, mem.readByte(0x401000));
+    try testing.expectEqual(@as(u8, 0), try mem.readByte(0x402000));
+}
+
 // -------------------------------------------------------------------- elf ---
 
 fn buildElf(out: []u8, code: []const u8, bss: u64) void {
@@ -320,6 +335,52 @@ test "elf: a non-ELF buffer is refused" {
     defer mem.reset();
     const garbage: [128]u8 = @splat(0);
     try testing.expectError(error.BadMagic, elf.load(&mem, &garbage));
+}
+
+test "elf: a segment whose file range wraps is refused" {
+    var mem = mmu.Mmu{};
+    defer mem.reset();
+    var image: [0x2000]u8 = @splat(0);
+    buildElf(&image, &[_]u8{ 0x31, 0xc0, 0xc3 }, 0);
+    // An offset near 2^64 makes offset+filesize wrap past the image length. A sum that
+    // wraps must not be what decides whether the bytes are inside the image.
+    le64(&image, 128, 0xffff_ffff_ffff_f000);
+    try testing.expectError(error.BadSegment, elf.load(&mem, &image));
+    le64(&image, 128, 0xffff_ffff_ffff_fff8);
+    le64(&image, 152, 0x10);
+    le64(&image, 160, 0x10);
+    try testing.expectError(error.BadSegment, elf.load(&mem, &image));
+}
+
+test "elf: a segment whose memory range wraps is refused" {
+    var mem = mmu.Mmu{};
+    defer mem.reset();
+    var image: [0x2000]u8 = @splat(0);
+    buildElf(&image, &[_]u8{ 0x31, 0xc0, 0xc3 }, 0);
+    le64(&image, 160, 0xffff_ffff_ffff_ffff);
+    try testing.expectError(error.BadSegment, elf.load(&mem, &image));
+}
+
+test "elf: an entry address that wraps is refused" {
+    var mem = mmu.Mmu{};
+    defer mem.reset();
+    var image: [0x2000]u8 = @splat(0);
+    buildElf(&image, &[_]u8{ 0x31, 0xc0, 0xc3 }, 0);
+    le64(&image, 24, 0xffff_ffff_ffff_ffff);
+    try testing.expectError(error.BadHeader, elf.load(&mem, &image));
+}
+
+test "elf: a dynamic segment whose range wraps is refused" {
+    var mem = mmu.Mmu{};
+    defer mem.reset();
+    var image: [0x2000]u8 = @splat(0);
+    buildElf(&image, &[_]u8{ 0x31, 0xc0, 0xc3 }, 0);
+    // Turn the second program header into PT_DYNAMIC with a range past the image.
+    le32(&image, 120, elf.PT_DYNAMIC);
+    le64(&image, 128, 0xffff_ffff_ffff_f000);
+    le64(&image, 152, 0x2000);
+    le16(&image, 16, elf.ET_DYN);
+    try testing.expectError(error.BadDynamic, elf.load(&mem, &image));
 }
 
 // ------------------------------------------------------- loader ABI (wasm) ---

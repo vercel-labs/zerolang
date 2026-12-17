@@ -66,9 +66,14 @@ pub export fn zl_reset() void {
 }
 
 /// Reserves `bytes` in the staging arena and returns its offset in linear memory.
+///
+/// Both bounds are written as subtraction from the arena length. On wasm32 `usize` is
+/// 32 bits wide, so `heap_used + bytes` wraps for a request near 4 GiB and would pass a
+/// sum-then-compare check on an arena of a few kilobytes.
 pub export fn zl_alloc(bytes: u32) usize {
     const aligned: usize = (heap_used + 15) & ~@as(usize, 15);
-    if (aligned + bytes > heap.len) return 0;
+    if (aligned > heap.len) return 0;
+    if (bytes > heap.len - aligned) return 0;
     heap_used = aligned + bytes;
     return aligned + @intFromPtr(&heap[0]);
 }
@@ -78,8 +83,9 @@ fn staging(ptr: usize, len: u32) ?[]const u8 {
     if (len == 0) return &[_]u8{};
     if (ptr < base) return null;
     const offset: usize = ptr - base;
-    if (offset + len > heap.len) return null;
-    return heap[offset .. offset + len];
+    if (offset > heap.len) return null;
+    if (len > heap.len - offset) return null;
+    return heap[offset..][0..len];
 }
 
 fn setReturnValue(value: u64) void {

@@ -76,6 +76,21 @@ fn alignUp(value: u64) u64 {
     return (value + mmu.PAGE_SIZE - 1) & ~(mmu.PAGE_SIZE - 1);
 }
 
+/// Adds two lengths, returning null when the sum would wrap. Every range an image names
+/// goes through here: a wrapping sum would otherwise pass a compare against the image
+/// or the guest limit and let the loader slice or map outside it.
+fn sum(a: u64, b: u64) ?u64 {
+    const total, const overflow = @addWithOverflow(a, b);
+    if (overflow != 0) return null;
+    return total;
+}
+
+/// True when `[start, start + len)` lies inside `0..limit` without wrapping.
+fn within(start: u64, len: u64, limit: u64) bool {
+    const end = sum(start, len) orelse return false;
+    return end <= limit;
+}
+
 /// Maps the image into `mem` and returns where it was placed. The caller owns the stack,
 /// the argument vector, and the register state.
 pub fn load(mem: *mmu.Mmu, data: []const u8) Error!Loaded {
@@ -92,7 +107,7 @@ pub fn load(mem: *mmu.Mmu, data: []const u8) Error!Loaded {
     const phnum = u16at(data, 56);
     if (phentsize != 56) return error.BadHeader;
     if (phnum == 0 or phnum > MAX_SEGMENTS) return error.TooManySegments;
-    if (phoff +% @as(u64, phentsize) *% phnum > data.len) return error.BadHeader;
+    if (!within(phoff, @as(u64, phentsize) * phnum, data.len)) return error.BadHeader;
 
     const base: u64 = if (etype == ET_DYN) PIE_BASE else 0;
 
@@ -118,15 +133,16 @@ pub fn load(mem: *mmu.Mmu, data: []const u8) Error!Loaded {
         const filesz = u64at(data, at + 32);
         const memsz = u64at(data, at + 40);
         if (filesz > memsz) return error.BadSegment;
-        if (offset +% filesz > data.len) return error.BadSegment;
+        if (!within(offset, filesz, data.len)) return error.BadSegment;
         var perms: u8 = 0;
         if (flags & 4 != 0) perms |= mmu.PERM_R;
         if (flags & 2 != 0) perms |= mmu.PERM_W;
         if (flags & 1 != 0) perms |= mmu.PERM_X;
         if ((perms & mmu.PERM_W) != 0 and (perms & mmu.PERM_X) != 0) return error.BadSegment;
-        if (vaddr +% base +% memsz > mmu.GUEST_LIMIT) return error.BadSegment;
+        const start = sum(vaddr, base) orelse return error.BadSegment;
+        if (!within(start, memsz, mmu.GUEST_LIMIT)) return error.BadSegment;
         segments[count] = .{
-            .vaddr = vaddr +% base,
+            .vaddr = start,
             .memsize = memsz,
             .filesize = filesz,
             .offset = offset,
@@ -176,12 +192,15 @@ pub fn load(mem: *mmu.Mmu, data: []const u8) Error!Loaded {
         mem.addRegion(name, segment.vaddr, alignUp(segment.memsize), segment.perms);
     }
 
+    const entry = sum(base, entry_offset) orelse return error.BadHeader;
+    if (entry >= mmu.GUEST_LIMIT) return error.BadHeader;
+    const phdr = sum(base, phoff) orelse return error.BadHeader;
     return .{
-        .entry = base +% entry_offset,
+        .entry = entry,
         .base = base,
         .phoff = phoff,
         .phnum = phnum,
-        .phdr = base +% phoff,
+        .phdr = phdr,
         .segments = count,
     };
 }
@@ -211,12 +230,12 @@ fn relocate(
     dynamic_size: u64,
     segments: []const Segment,
 ) Error!void {
-    if (dynamic_offset + dynamic_size > data.len) return error.BadDynamic;
+    if (!within(dynamic_offset, dynamic_size, data.len)) return error.BadDynamic;
     var rela: u64 = 0;
     var rela_size: u64 = 0;
     var rela_ent: u64 = 24;
     var at: u64 = dynamic_offset;
-    const end = dynamic_offset + dynamic_size;
+    const end = sum(dynamic_offset, dynamic_size) orelse return error.BadDynamic;
     while (at + 16 <= end) : (at += 16) {
         const tag = u64at(data, @intCast(at));
         const value = u64at(data, @intCast(at + 8));
@@ -230,8 +249,9 @@ fn relocate(
     }
     if (rela == 0 or rela_size == 0) return;
     if (rela_ent != 24) return error.BadDynamic;
-    const rela_offset = fileOffset(segments, base + rela) orelse return error.BadDynamic;
-    if (rela_offset + rela_size > data.len) return error.BadDynamic;
+    const rela_vaddr = sum(base, rela) orelse return error.BadDynamic;
+    const rela_offset = fileOffset(segments, rela_vaddr) orelse return error.BadDynamic;
+    if (!within(rela_offset, rela_size, data.len)) return error.BadDynamic;
     var cursor: u64 = 0;
     while (cursor + 24 <= rela_size) : (cursor += 24) {
         const entry: usize = @intCast(rela_offset + cursor);
@@ -242,7 +262,9 @@ fn relocate(
         switch (kind) {
             R_X86_64_NONE => {},
             R_X86_64_RELATIVE => {
-                tryPlace(mem, base + r_offset, base +% r_addend) catch return error.UnsupportedReloc;
+                const target = sum(base, r_offset) orelse return error.UnsupportedReloc;
+                const value = sum(base, r_addend) orelse return error.UnsupportedReloc;
+                tryPlace(mem, target, value) catch return error.UnsupportedReloc;
             },
             else => return error.UnsupportedReloc,
         }

@@ -611,6 +611,9 @@ const DRIVERS: Record<string, Driver> = {
   "sys/read": (emu, data, label) => syscallOnly(emu, data, label, readCode(), 0, "fd", "count"),
   "sys/write": (emu, data, label) => syscallOnly(emu, data, label, writeCode(), 1, "fd", "size"),
   "sys/write_all": (emu, data, label) => writeAll(emu, data, label),
+  "sys/futex_wait": (emu, data, label) => futexWait(emu, data, label),
+  "sys/futex_wake": (emu, data, label) => futexWake(emu, data, label),
+  "sys/spawn_worker": (emu, data, label) => spawnWorker(emu, data, label),
 };
 
 function formatInteger(emu: ZlEmu, data: CaseData, label: string, signed: boolean, base: number): void {
@@ -766,6 +769,134 @@ function syscallOnly(
   if (count !== null) assert.equal(emu.reg("rdx"), BigInt(count), `${label}: rdx carries the count`);
 }
 
+/** Four little-endian bytes, for a word a futex case names. */
+function u32Bytes(value: number): Uint8Array {
+  const out: Uint8Array = new Uint8Array(4);
+  new DataView(out.buffer).setUint32(0, value, true);
+  return out;
+}
+
+/**
+ * `futex_wait` is one kernel request: the driver checks the registers the wrapper leaves
+ * for the kernel and answers with the case's expected status, which the wrapper returns.
+ */
+function futexWait(emu: ZlEmu, data: CaseData, label: string): void {
+  const expected: bigint = BigInt(num(data, "expected"));
+  const status: bigint = BigInt(num(data, "expect_ret"));
+  loadRoutine(emu, futexWaitCode());
+  emu.write(SCRATCH, u32Bytes(num(data, "word")));
+  emu.call();
+  emu.setReg("rdi", SCRATCH);
+  emu.setReg("rsi", expected);
+  const request: RunResult = emu.runProgram({ maxSteps: 1000 });
+  if (request.kind !== "syscall") throw new Error(`${label}: expected futex, got ${describe(request)}`);
+  assert.equal(request.number, 202, `${label}: __NR_futex`);
+  assert.equal(emu.reg("rsi"), 0n, `${label}: FUTEX_WAIT`);
+  assert.equal(emu.reg("rdx"), expected, `${label}: expected value`);
+  assert.equal(emu.reg("r10"), 0n, `${label}: no timeout`);
+  assert.equal(emu.reg("r8"), 0n, `${label}: no uaddr2`);
+  assert.equal(emu.reg("rdi"), SCRATCH, `${label}: uaddr stays in rdi`);
+  emu.ret(status);
+  const reply: RunResult = emu.runProgram({ maxSteps: 1000 });
+  if (reply.kind !== "returned") throw new Error(`${label}: expected a return, got ${describe(reply)}`);
+  expectRax(reply.result, status, label, "status");
+}
+
+/**
+ * `futex_wake` returns 0 for a zero count without a syscall, and otherwise asks for
+ * FUTEX_WAKE with the count in rdx and returns the kernel's answer.
+ */
+function futexWake(emu: ZlEmu, data: CaseData, label: string): void {
+  const count: bigint = BigInt(num(data, "count"));
+  loadRoutine(emu, futexWakeCode());
+  emu.write(SCRATCH, u32Bytes(num(data, "word")));
+  emu.call();
+  emu.setReg("rdi", SCRATCH);
+  emu.setReg("rsi", count);
+  const stop: RunResult = emu.runProgram({ maxSteps: 1000 });
+  if (count === 0n) {
+    if (stop.kind !== "returned") throw new Error(`${label}: expected a return, got ${describe(stop)}`);
+    expectRax(stop.result, 0n, label, "zero count wakes nobody");
+    return;
+  }
+  if (stop.kind !== "syscall") throw new Error(`${label}: expected futex, got ${describe(stop)}`);
+  assert.equal(stop.number, 202, `${label}: __NR_futex`);
+  assert.equal(emu.reg("rsi"), 1n, `${label}: FUTEX_WAKE`);
+  assert.equal(emu.reg("rdx"), count, `${label}: count`);
+  assert.equal(emu.reg("r10"), 0n, `${label}: no timeout`);
+  assert.equal(emu.reg("r8"), 0n, `${label}: no uaddr2`);
+  const status: bigint = BigInt(num(data, "expect_ret"));
+  emu.ret(status);
+  const reply: RunResult = emu.runProgram({ maxSteps: 1000 });
+  if (reply.kind !== "returned") throw new Error(`${label}: expected a return, got ${describe(reply)}`);
+  expectRax(reply.result, status, label, "woken");
+}
+
+/**
+ * `spawn_worker` reserves a guarded stack with two mapping requests and starts the child
+ * with clone. The driver answers those three requests, checks each one against the
+ * bundle's documented arguments, and returns a thread id, which the parent hands back.
+ */
+function spawnWorker(emu: ZlEmu, data: CaseData, label: string): void {
+  const stackBytes: number = num(data, "stack_bytes");
+  const rounded: number = Math.ceil(stackBytes / PAGE) * PAGE;
+  const reserved: bigint = BigInt(rounded + 2 * PAGE);
+  // The first stack page, so the child stack the routine fills in sits in memory the
+  // leaf layout already maps writable.
+  const guardBase: bigint = SCRATCH - BigInt(PAGE);
+  const usable: bigint = guardBase + BigInt(PAGE) + BigInt(rounded);
+  const worker: bigint = 0x1000n;
+  const arg: bigint = BigInt(optionalNum(data, "arg") ?? 0);
+
+  loadRoutine(emu, spawnWorkerCode());
+  const calls: number = text(data, "op") === "two_workers_store_and_exit" ? 2 : 1;
+  for (let call = 0; call < calls; call++) {
+    emu.call();
+    emu.setReg("rdi", worker);
+    emu.setReg("rsi", arg);
+    emu.setReg("rdx", BigInt(stackBytes));
+    for (;;) {
+      const stop: RunResult = emu.runProgram({ maxSteps: 1000 });
+      if (stop.kind === "returned") {
+        assert.ok(stop.result > 0n, `${label}: a thread id comes back`);
+        break;
+      }
+      if (stop.kind !== "syscall") throw new Error(`${label}: expected a syscall or a return, got ${describe(stop)}`);
+      if (stop.number === 9) {
+        if (emu.reg("rsi") === reserved) {
+          assert.equal(emu.reg("rdi"), 0n, `${label}: the guard reservation picks its own address`);
+          assert.equal(emu.reg("rdx"), 0n, `${label}: PROT_NONE`);
+          assert.equal(emu.reg("r10"), 0x4022n, `${label}: MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE`);
+          assert.equal(emu.reg("r8"), 0xffff_ffff_ffff_ffffn, `${label}: no file`);
+          assert.equal(emu.reg("r9"), 0n, `${label}: no offset`);
+          const expectReserved: number | null = optionalNum(data, "expect_reserved_bytes");
+          if (expectReserved !== null) {
+            assert.equal(emu.reg("rsi"), BigInt(expectReserved), `${label}: the reservation size`);
+          }
+          emu.ret(guardBase);
+        } else {
+          assert.equal(emu.reg("rdi"), guardBase + BigInt(PAGE), `${label}: the usable half follows the guard`);
+          assert.equal(emu.reg("rsi"), BigInt(rounded), `${label}: the page-rounded stack`);
+          assert.equal(emu.reg("rdx"), 3n, `${label}: PROT_READ | PROT_WRITE`);
+          assert.equal(emu.reg("r10"), 0x4032n, `${label}: MAP_FIXED on top of the reservation`);
+          emu.ret(guardBase + BigInt(PAGE));
+        }
+        continue;
+      }
+      if (stop.number === 56) {
+        assert.equal(emu.reg("rdi"), 0x50f00n, `${label}: the thread clone flags`);
+        assert.equal(emu.reg("rsi"), usable - 32n, `${label}: the child stack ends at the usable end`);
+        assert.equal(emu.reg("rdx"), 0n, `${label}: no parent tid pointer`);
+        assert.equal(emu.reg("r10"), 0n, `${label}: no child tid pointer`);
+        assert.equal(emu.reg("r8"), 0n, `${label}: no thread-local storage`);
+        emu.ret(1n);
+        continue;
+      }
+      throw new Error(`${label}: unexpected syscall ${stop.number}`);
+    }
+  }
+}
+
 /* The canonical instruction bytes for each bundle, read from the repository. */
 const codeCache = new Map<string, Uint8Array>();
 
@@ -814,6 +945,9 @@ const openatCode = (): Uint8Array => routineCode("sys/openat");
 const readCode = (): Uint8Array => routineCode("sys/read");
 const writeCode = (): Uint8Array => routineCode("sys/write");
 const writeAllCode = (): Uint8Array => routineCode("sys/write_all");
+const futexWaitCode = (): Uint8Array => routineCode("sys/futex_wait");
+const futexWakeCode = (): Uint8Array => routineCode("sys/futex_wake");
+const spawnWorkerCode = (): Uint8Array => routineCode("sys/spawn_worker");
 
 type Bundle = { id: string; cases: CaseData[] };
 
@@ -1060,4 +1194,69 @@ test("example 5 calls a catalog routine through a relative call", async () => {
     if (result.kind !== "returned") throw new Error(`leaf_find_nl on ${item.input}: ${describe(result)}`);
     assert.equal(result.result, BigInt(item.index), `leaf_find_nl on ${item.input || "empty"}`);
   }
+});
+
+/* ---- the ABI's own bounds, and a reused instance ---------------------- */
+
+/** The module's exports, so a test can call the ABI the way a host does. */
+type RawAbi = {
+  memory: WebAssembly.Memory;
+  zl_reset: () => void;
+  zl_alloc: (bytes: number) => number;
+  zl_load_leaf: (code: number, codeLen: number, input: number, inputLen: number) => number;
+  zl_load_elf: (image: number, imageLen: number, args: number, argsLen: number) => number;
+  zl_read: (address: bigint, dst: number, len: number) => number;
+  zl_write: (address: bigint, src: number, len: number) => number;
+  zl_peek: (address: bigint, dst: number, len: number) => number;
+};
+
+async function rawAbi(): Promise<RawAbi> {
+  const bytes: Uint8Array = wasmBytes();
+  const copy: ArrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  const { instance } = await WebAssembly.instantiate(copy, {});
+  return instance.exports as unknown as RawAbi;
+}
+
+test("the staging arena refuses a count that would wrap the wasm32 bound", async () => {
+  const abi: RawAbi = await rawAbi();
+  abi.zl_reset();
+  const codeAt: number = abi.zl_alloc(4);
+  new Uint8Array(abi.memory.buffer, codeAt, 3).set(fromHex("31c0c3")); // xor eax, eax ; ret
+  const padAt: number = abi.zl_alloc(16);
+  assert.notEqual(padAt, 0);
+  assert.equal(abi.zl_load_leaf(codeAt, 3, abi.zl_alloc(0), 0), 0);
+
+  // A count near 4 GiB wraps `offset + count` back inside the arena, so a check written
+  // as a sum compared with the arena length accepts it. Both directions are refused.
+  assert.equal(abi.zl_read(0x10000000n, padAt, 0xfffffff0), 2);
+  assert.equal(abi.zl_write(0x30002000n, padAt, 0xfffffff0), 2);
+  assert.equal(abi.zl_peek(0x10000000n, padAt, 0xfffffff0), 2);
+
+  // A reservation the arena cannot hold fails rather than wrapping the used count back to
+  // a smaller value than it already is.
+  assert.equal(abi.zl_alloc(0xfffff000), 0);
+  abi.zl_reset();
+  assert.notEqual(abi.zl_alloc(16), 0);
+});
+
+test("a loaded image whose segment file range wraps is refused", async () => {
+  const emu: ZlEmu = await newEmu();
+  const image: Uint8Array = elfImage({ codeHex: "31c0c3" });
+  const view: DataView = new DataView(image.buffer);
+  // The code segment's p_offset, near 2^64, makes offset + filesize wrap to a small
+  // value. The loader must reject the image instead of copying from outside it.
+  view.setBigUint64(64 + 56 + 8, 0xffff_ffff_ffff_fffEn, true);
+  assert.throws(() => emu.loadElf(image), /unsupported-elf/);
+});
+
+test("a second image in the same instance cannot see the first image's pages", async () => {
+  const emu: ZlEmu = await newEmu();
+  emu.loadElf(elfImage({ codeHex: "31c0c3", dataHex: "aabbccdd" }));
+  assert.equal(toHex(emu.peek(DATA_VA, 4)), "aabbccdd");
+  // The second image maps the header page and the code page and nothing at DATA_VA. The
+  // page table it builds reuses the table the first image filled, so an entry the second
+  // image never made must not resolve to the frame that still holds its bytes.
+  emu.loadElf(elfImage({ codeHex: "31c0c3" }));
+  assert.throws(() => emu.peek(DATA_VA, 4), /failed/);
+  assert.equal(toHex(emu.peek(CODE_VA, 3)), "31c0c3");
 });

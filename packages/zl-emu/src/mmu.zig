@@ -89,10 +89,16 @@ pub const Mmu = struct {
 
     pub fn reset(self: *Mmu) void {
         self.l1 = @splat(0);
+        // The level-two tables are reused: `l2_used` starts again at zero, so the table a
+        // new mapping takes is one a previous image filled. Clearing them here keeps a
+        // later image from finding a present entry it never made, which would alias a
+        // frame that still holds the previous guest's bytes.
+        self.l2 = @splat(0);
         self.l2_used = 0;
         self.frame_used = 0;
         self.zero_used = 0;
         self.region_used = 0;
+        self.last_error = error.Invalid;
     }
 
     pub fn addRegion(self: *Mmu, name: RegionName, base: u64, size: u64, perms: u8) void {
@@ -143,6 +149,8 @@ pub const Mmu = struct {
         if (self.frame_used >= MAX_FRAMES) return error.OutOfFrames;
         const frame = self.frame_used;
         self.frame_used += 1;
+        // A frame is zeroed whenever it is handed out, so one a previous image filled
+        // carries none of its bytes into the next image.
         @memset(self.parts(frame), 0);
         return frame;
     }
