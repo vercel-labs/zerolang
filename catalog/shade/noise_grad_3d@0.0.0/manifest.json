@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "shade/noise_grad_3d",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:ecdff6826344a4613fb94cd7140f63918dd84368807e8706a193cecaf8e80e38",
+    "convention.md": "sha256:ae744cc5796283feb5899633715456ba83651886d493fa000cb449992ae701b0",
+    "intent.md": "sha256:7a3090007b7ab5dadc4d11387b7d1a0ea72d3058a2555440c54ff46d08980761",
+    "proof-card.md": "sha256:4b5e3834d3294126011cb3d959fe0fe1c416b9192f85dcdee09c18d238effb44",
+    "tests/public.json": "sha256:fceaa845715261b310776ea66afe1ab582f88b15ba9a601470a4fb938d07bf30",
+    "x86_64.bin": "sha256:29d3bef21a7cb490059c55b4962b5c696b26e8af4b5d6a784a31b16674d5a873",
+    "x86_64.hex": "sha256:9170c9d3faa0279a3b831e12001c965acd7ba55fb9a7a34945d75542bd214ca2"
+  },
+  "bundle_digest": "sha256:c043df6f4f56d2fdd1a75fe2d1ef7d4fafd127dc0a63e8e208d52de39e4124d5"
+}
