@@ -1354,6 +1354,41 @@ function stepCatalogInsn(
     }
     writeGpr(next, insn.dstReg, insn.dstSubReg, val);
     finishFlags();
+    if (insn.srcReg !== null) {
+      // Copy walking-pointer relations when a full-value copy aliases a walk counter.
+      const srcNorm = normalizeReg(insn.srcReg);
+      const dstNorm = normalizeReg(insn.dstReg);
+      if (
+        srcNorm !== dstNorm &&
+        val.tag === "int" &&
+        (insn.dstSubReg === null || insn.dstSubReg === "full64" || (insn.dstSubReg === "low32" && val.hi <= 0xffffffff))
+      ) {
+        for (let i = 0; i < 16; i++) {
+          const rv = next.regs[i] as CatRegVal;
+          if (rv.tag !== "ptr" || rv.walks.length === 0) continue;
+          const extra: CatWalk[] = [];
+          for (const w of rv.walks) {
+            if (w.reg === srcNorm) {
+              extra.push({ reg: dstNorm, scale: w.scale, sum: w.sum });
+            }
+          }
+          if (extra.length > 0) {
+            const combined = copyCatWalks(rv.walks);
+            for (const ew of extra) {
+              let dup = false;
+              for (const x of combined) {
+                if (x.reg === ew.reg && x.scale === ew.scale && x.sum === ew.sum) {
+                  dup = true;
+                  break;
+                }
+              }
+              if (!dup) combined.push(ew);
+            }
+            next.regs[i] = { ...rv, walks: combined };
+          }
+        }
+      }
+    }
     return { ok: true, state: next };
   }
 

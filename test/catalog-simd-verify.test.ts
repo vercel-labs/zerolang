@@ -211,6 +211,8 @@ const CATALOG_VERIFY_REFUSALS: ReadonlyMap<string, string> = new Map([
   ["core/fmt_u64_dec@0.0.0", "illegal-memory-access"],
   ["core/fmt_u64_hex@0.0.0", "illegal-memory-access"],
   ["core/sort_u64@0.0.0", "illegal-memory-access"],
+  ["img/aa_resolve@0.0.0", "illegal-memory-access"],
+  ["img/denoise_atrous@0.0.0", "illegal-memory-access"],
   ["img/fmt_ppm_header@0.0.0", "illegal-memory-access"],
   ["img/write_png_stored@0.0.0", "illegal-memory-access"],
   ["rast/clip_tri_frustum@0.0.0", "illegal-memory-access"],

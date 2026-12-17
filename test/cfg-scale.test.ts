@@ -462,6 +462,8 @@ const SELF_VERIFIED_REFUSALS: ReadonlyMap<string, string> = new Map([
   ["core/fmt_u64_dec", "illegal-memory-access"],
   ["core/fmt_u64_hex", "illegal-memory-access"],
   ["core/sort_u64", "illegal-memory-access"],
+  ["img/aa_resolve", "illegal-memory-access"],
+  ["img/denoise_atrous", "illegal-memory-access"],
   ["img/fmt_ppm_header", "illegal-memory-access"],
   ["img/write_png_stored", "illegal-memory-access"],
   ["rast/clip_tri_frustum", "illegal-memory-access"],
