@@ -1681,20 +1681,17 @@ export function solveFlow(
   const limit = cfg.n * 64 + 64;
 
   const isHeader = new Uint8Array(cfg.n);
+  const backEdgeSet: Set<number> = new Set<number>();
   for (const loop of cfg.loops) {
     isHeader[loop.header] = 1;
+    backEdgeSet.add(loop.back * cfg.n + loop.header);
   }
 
   const isBackEdge = (from: number, to: number): boolean => {
     if (isHeader[to] === 0) {
       return false;
     }
-    for (const loop of cfg.loops) {
-      if (loop.back === from && loop.header === to) {
-        return true;
-      }
-    }
-    return false;
+    return backEdgeSet.has(from * cfg.n + to);
   };
 
   const deliver = (from: number, to: number, incomingState: FlowState): Violation | null => {

@@ -84,6 +84,7 @@ export const CASES: readonly (readonly string[])[] = [
   ["verify-elf"],
   ["verify-elf", "--elf", "/nonexistent/image.elf", "--json"],
   ["verify-elf", "--elf", "/nonexistent/image.elf", "--project", "test/fixtures/nonexistent-project"],
+  ["verify-elf", "--elf", "/nonexistent/image.elf", "--project", "test/fixtures/nonexistent-project", "--layout", "bogus"],
   ["catalog"],
   ["catalog", "validate"],
   ["--version"],

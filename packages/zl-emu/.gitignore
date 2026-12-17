@@ -1,0 +1,3 @@
+# Build output and the Zig cache are generated, never committed.
+.zig-cache/
+zig-out/

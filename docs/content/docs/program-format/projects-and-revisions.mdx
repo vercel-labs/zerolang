@@ -29,7 +29,9 @@ project/
 `zerolang-receipt-v1`. `project.json` records each fixed range (`range_id`, `file_offset`,
 `capacity`, `used_length`, `allowed_edges`). `zero edit` and `zero test` compare `project.json`'s ranges against the active
 authenticated receipt's `ranges` array and fail with `receipt-untrusted` if `project.json` was
-edited by hand.
+edited by hand. `zero test` and `zero receipt` also require the working image `app` to hash to the
+receipt's `app_digest`, and fail with `stale-base` when `app` is not the image that revision
+published.
 
 ## `intent.md`
 
