@@ -371,6 +371,11 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "geom/sdf_round_box", code: "opcode-not-allowed" },
   { id: "img/fmt_ppm_header", code: "capacity-overflow" },
   { id: "img/write_png_stored", code: "capacity-overflow" },
+  /* The rast bundles declare the SIMD profile, so the v1 leaf profile refuses them.
+   * `zero catalog verify` proves them against their own contract. */
+  { id: "rast/clip_tri_frustum", code: "opcode-not-allowed" },
+  { id: "rast/tri_raster_z", code: "opcode-not-allowed" },
+  { id: "rast/zbuf_clear", code: "opcode-not-allowed" },
   /* The rng bundles declare the SIMD profile, so the v1 leaf profile refuses their
    * vector opcodes. `zero catalog verify` proves them against their own contract. */
   { id: "rng/pcg32", code: "opcode-not-allowed" },
