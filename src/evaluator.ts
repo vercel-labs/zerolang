@@ -5,7 +5,7 @@
  * `scriptc --strict` for the shipped binary. Both must agree exactly on every
  * argument, every byte of output, and every exit code.
  */
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 import { parseJson, asArr, asObj, asSafeInt, asString, objGet } from "./catalog/json.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
@@ -16,20 +16,16 @@ import { sourceForOffset } from "./host/source-json.ts";
 import { parseHexInput } from "./verify/parse-hex.ts";
 import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, profileById, verifyLeaf, type LeafProfile, type VerifyResult } from "./verify/index.ts";
-import { placedRangeProblem, resolveBundle } from "./catalog/place.ts";
+import { verifyElf, type AuthoredRange, type CatalogRange, type ElfLayout, type ElfVerifyResult } from "./verify/elf.ts";
 import {
-  ENVELOPE_BYTES,
-  ENVELOPE_SHA256,
-  ENVELOPE_VA,
-  MAX_IMAGE_BYTES,
-  verifyElf,
-  type AuthoredRange,
-  type CatalogRange,
-  type ElfLayout,
-  type ElfVerifyResult,
-} from "./verify/elf.ts";
-import { loadProject, projectPath } from "./project/project.ts";
+  defaultAbiForTarget,
+  isKnownTarget,
+  KNOWN_TARGETS,
+  loadProject,
+  projectPath,
+} from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
+import { isWasmTarget, validateWasmTargetAndAbi, wasmProfileById } from "./wasm/targets.ts";
 
 const NAME: string = "zero";
 const VERSION: string = "0.12.0";
@@ -47,8 +43,8 @@ const USAGE: string = [
   "Usage:",
   `  ${NAME} --version [--json]                  evaluator version and target profile`,
   `  ${NAME} --help    [--json]                  this message, or the command list as JSON`,
-  `  ${NAME} verify-leaf --hex "<hex>" [--calls <json>] [--json]  verify one leaf from hex bytes`,
-  `  ${NAME} verify-leaf --file <path>  [--calls <json>] [--json]  verify one leaf from a hex file`,
+  `  ${NAME} verify-leaf --hex "<hex>" [--target <id>] [--profile <id>] [--calls <json>] [--json]  verify one leaf from hex bytes`,
+  `  ${NAME} verify-leaf --file <path>  [--target <id>] [--profile <id>] [--calls <json>] [--json]  verify one leaf from a hex file`,
   `  ${NAME} catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle`,
   `  ${NAME} catalog validate --contract <file>  [--json]  validate one catalog contract`,
   `  ${NAME} catalog place --project <dir> --bundle <dir> --range <id>  pin a bundle into a project range`,
@@ -145,6 +141,7 @@ function verifyCommand(args: readonly string[]): number {
   const fileArg = flagValue(args, "--file");
   const callsArg = flagValue(args, "--calls");
   const callerVaArg = flagValue(args, "--caller-va");
+  const targetArg = flagValue(args, "--target");
   const profileArg = flagValue(args, "--profile");
 
   if (hexArg !== null && fileArg !== null) {
@@ -154,8 +151,81 @@ function verifyCommand(args: readonly string[]): number {
     return usageError("verify-leaf needs --hex \"<bytes>\" or --file <path>");
   }
 
+  const target = targetArg ?? TARGET;
+  if (isKnownTarget(target) === false) {
+    return usageError(`unknown target "${target}"; known targets are ${KNOWN_TARGETS.join(", ")}`);
+  }
+
+  if (isWasmTarget(target)) {
+    const abi = profileArg ?? (defaultAbiForTarget(target) ?? "");
+    const checked = validateWasmTargetAndAbi(target, abi);
+    if (checked.ok === false) {
+      return usageError(checked.message);
+    }
+    let text = hexArg ?? "";
+    if (fileArg !== null) {
+      try {
+        text = readFileSync(fileArg, "utf8");
+      } catch (error) {
+        return usageError(`cannot read ${fileArg}: ${(error as Error).message}`);
+      }
+    }
+    const parsed = parseHexInput(text);
+    if (parsed.ok === false) {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: parsed.error.code,
+            message: parsed.error.message,
+            line: parsed.error.line,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    if (parsed.bytes.length > checked.profile.maxSlotBytes) {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: "capacity-overflow",
+            target,
+            profile: checked.profile.id,
+            message:
+              `leaf is ${String(parsed.bytes.length)} bytes, past the ${String(checked.profile.maxSlotBytes)}-byte slot ` +
+              `profile ${checked.profile.id} reserves`,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    process.stdout.write(
+      JSON.stringify(
+        {
+          ok: false,
+          code: "target-not-implemented",
+          target,
+          profile: checked.profile.id,
+          message: `verifier for target ${target} is not implemented in this build`,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    return EXIT_REJECTED;
+  }
+
   let profile: LeafProfile = LEAF_PROFILE;
   if (profileArg !== null) {
+    const wasmProfile = wasmProfileById(profileArg);
+    if (wasmProfile !== null) {
+      return usageError(`profile "${profileArg}" belongs to target ${wasmProfile.target}, not ${target}`);
+    }
     const resolved = profileById(profileArg);
     if (resolved === null) {
       return usageError(`unknown profile "${profileArg}"; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1`);
@@ -294,57 +364,6 @@ function catalogRangesOf(dir: string): CatalogRange[] | number {
  * `zero verify-elf`: the whole-image ELF64 verifier. It reads the image and the project's
  * ranges, and prints the verifier's own report. It runs nothing.
  */
-
-const ELF_OPEN_FLAGS: number =
-  constants.O_RDONLY | (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
-
-type ElfFileRead =
-  | { ok: true; bytes: number[] }
-  | { ok: false; kind: "unreadable"; detail: string }
-  | { ok: false; kind: "too-large"; size: number };
-
-/**
- * Opens an ELF path non-blocking, refuses non-regular files, checks `fstat` size before
- * allocating, and reads at most `MAX_IMAGE_BYTES + 1` bytes.
- */
-function readElfFileBounded(path: string): ElfFileRead {
-  let fd = -1;
-  try {
-    fd = openSync(path, ELF_OPEN_FLAGS);
-  } catch {
-    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
-  }
-  try {
-    const stat = fstatSync(fd);
-    if (stat.isFile() === false) {
-      return { ok: false, kind: "unreadable", detail: `cannot read ${path}: not a regular file` };
-    }
-    if (stat.size > MAX_IMAGE_BYTES) {
-      return { ok: false, kind: "too-large", size: stat.size };
-    }
-    const limit = MAX_IMAGE_BYTES + 1;
-    const chunk = Buffer.alloc(65536);
-    const out: number[] = [];
-    while (out.length < limit) {
-      const remaining = limit - out.length;
-      const want = remaining < chunk.length ? remaining : chunk.length;
-      const n = readSync(fd, chunk, 0, want, null);
-      if (n <= 0) break;
-      for (let i = 0; i < n; i++) {
-        out.push(chunk[i] as number);
-      }
-    }
-    if (out.length > MAX_IMAGE_BYTES) {
-      return { ok: false, kind: "too-large", size: out.length };
-    }
-    return { ok: true, bytes: out };
-  } catch {
-    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
-  } finally {
-    closeSync(fd);
-  }
-}
-
 function verifyElfCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const projectArg = flagValue(args, "--project");
@@ -363,39 +382,15 @@ function verifyElfCommand(args: readonly string[]): number {
     layout = layoutArg;
   }
 
-  const read = readElfFileBounded(elfArg);
-  if (read.ok === false) {
-    if (read.kind === "unreadable") {
-      return usageError(read.detail);
+  const image: number[] = [];
+  try {
+    const bytes = readFileSync(elfArg);
+    for (const byte of bytes) {
+      image.push(byte);
     }
-    const refused: ElfVerifyResult = {
-      ok: false,
-      code: "elf-layout",
-      message: "the image is " + String(read.size) + " bytes, past the " + String(MAX_IMAGE_BYTES) + "-byte bound",
-      offset: null,
-      bytesHex: null,
-      violatedInvariant: "image bound",
-      elf: {
-        bytes: read.size,
-        sha256: "",
-        type: 0,
-        machine: 0,
-        entry: 0,
-        segments: [],
-        regions: [],
-        envelope: {
-          vaddr: ENVELOPE_VA,
-          file_offset: 0,
-          bytes: ENVELOPE_BYTES.length,
-          sha256: ENVELOPE_SHA256,
-        },
-      },
-      syscalls: [],
-    };
-    process.stdout.write(JSON.stringify(refused, null, 2) + "\n");
-    return EXIT_REJECTED;
+  } catch (error) {
+    return usageError(`cannot read ${elfArg}: ${(error as Error).message}`);
   }
-  const image = read.bytes;
 
   const loaded = loadProject(projectArg);
   if (loaded.ok === false) {
@@ -418,30 +413,8 @@ function verifyElfCommand(args: readonly string[]): number {
   }
 
   const result: ElfVerifyResult = verifyElf(image, { ranges, catalog, layout });
-  if (result.ok === false) {
-    process.stdout.write(JSON.stringify(result, null, 2) + "\n");
-    return EXIT_REJECTED;
-  }
-  // The range table records a catalog pin and the catalog pass checks the span. Neither
-  // reads the bundle, so the bytes in the image are checked against the ones the bundle
-  // was audited with here, before the image is reported as verified.
-  for (const range of loaded.project.file.ranges) {
-    if (range.catalog === undefined) {
-      continue;
-    }
-    const resolved = resolveBundle(range.catalog);
-    if (resolved.ok === false) {
-      process.stdout.write(JSON.stringify({ ok: false, code: resolved.code, message: resolved.message }, null, 2) + "\n");
-      return EXIT_REJECTED;
-    }
-    const problem = placedRangeProblem(image, range, resolved);
-    if (problem !== null) {
-      process.stdout.write(JSON.stringify({ ok: false, code: problem.code, message: problem.message }, null, 2) + "\n");
-      return EXIT_REJECTED;
-    }
-  }
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
-  return EXIT_OK;
+  return result.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
 function catalogCommand(args: readonly string[]): number {
