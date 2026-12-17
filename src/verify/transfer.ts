@@ -616,29 +616,30 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
     return null;
   }
 
-  if (op === "imul") {
-    if (insn.dstReg !== null) {
-      const dst = readSub(state, insn.dstReg, insn.dstSubReg);
-      let left: RegVal = dst;
-      let right: RegVal = operandValue(state, insn, profile);
-      if (insn.immediate !== null) {
-        // Three-operand form: the source is multiplied by the immediate, and the
-        // destination is only a target. A negative or oversized immediate makes the
-        // product unknown rather than silently falling back to `dst * src`.
-        // The multiplicand is the r/m operand whether it is a register or memory; the
-        // destination is only a target and must never stand in for a missing source.
-        left = readRm(state, insn, dst, profile);
-        right =
-          insn.immediate >= 0 && insn.immediate <= MAX_TRACKED
-            ? intVal(insn.immediate, insn.immediate, null, null)
-            : topVal();
-      }
-      let value: RegVal = topVal();
-      if (isInt(left) && isInt(right) && left.hi * right.hi <= MAX_TRACKED) {
-        value = intVal(left.lo * right.lo, left.hi * right.hi, null, null);
-      }
-      writeReg(state, insn.dstReg, insn.dstSubReg, value);
+  // Only the two- and three-operand forms name a destination. The one-operand form
+  // writes rax and rdx implicitly, which this branch cannot model, so it falls through
+  // to the clearing at the end of the transfer instead of leaving those facts in place.
+  if (op === "imul" && insn.dstReg !== null) {
+    const dst = readSub(state, insn.dstReg, insn.dstSubReg);
+    let left: RegVal = dst;
+    let right: RegVal = operandValue(state, insn, profile);
+    if (insn.immediate !== null) {
+      // Three-operand form: the source is multiplied by the immediate, and the
+      // destination is only a target. A negative or oversized immediate makes the
+      // product unknown rather than silently falling back to `dst * src`.
+      // The multiplicand is the r/m operand whether it is a register or memory; the
+      // destination is only a target and must never stand in for a missing source.
+      left = readRm(state, insn, dst, profile);
+      right =
+        insn.immediate >= 0 && insn.immediate <= MAX_TRACKED
+          ? intVal(insn.immediate, insn.immediate, null, null)
+          : topVal();
     }
+    let value: RegVal = topVal();
+    if (isInt(left) && isInt(right) && left.hi * right.hi <= MAX_TRACKED) {
+      value = intVal(left.lo * right.lo, left.hi * right.hi, null, null);
+    }
+    writeReg(state, insn.dstReg, insn.dstSubReg, value);
     return null;
   }
 

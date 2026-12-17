@@ -230,8 +230,11 @@ test("a spinning guest is killed by the wall-clock watchdog", () => {
   assert.equal(result.signalName, "SIGKILL");
 });
 
-/** The pids of guest processes stopped under a tracer, read from /proc. */
-function stoppedGuests(): Set<string> {
+/** The pids of guest processes stopped under a tracer, read from /proc. Only a guest whose
+ * command line names `ownPath` is counted: another test file runs its own guests in this
+ * process's lifetime, and a guest between two single steps is stopped too, so the scan has
+ * to stay inside the guests this call is about. */
+function stoppedGuests(ownPath: string): Set<string> {
   const pids: Set<string> = new Set();
   for (const name of readdirSync("/proc")) {
     if (!/^[0-9]+$/.test(name)) continue;
@@ -245,7 +248,15 @@ function stoppedGuests(): Set<string> {
     const open: number = stat.indexOf("(");
     const close: number = stat.lastIndexOf(")");
     if (open < 0 || close < 0) continue;
-    if (stat.slice(open + 1, close) === "guest-exec" && stat.slice(close + 2, close + 3) === "t") pids.add(name);
+    if (stat.slice(open + 1, close) !== "guest-exec" || stat.slice(close + 2, close + 3) !== "t") continue;
+    let cmdline: string;
+    try {
+      cmdline = readFileSync("/proc/" + name + "/cmdline", "utf8");
+    } catch {
+      continue;
+    }
+    if (!cmdline.includes(ownPath)) continue;
+    pids.add(name);
   }
   return pids;
 }
@@ -255,10 +266,10 @@ test("a deadline that expires before the guest's first stop leaves no guest behi
    * helper has to kill and reap it there too: a stopped guest used to outlive the helper.
    * The path needs the child to be slow to reach that stop, so this test loads the host and
    * asks for a 1 ms deadline. On a host fast enough to stop first the check is a no-op. */
-  const before: Set<string> = stoppedGuests();
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-deadline-"));
   const codePath: string = join(dir, "leaf.bin");
   writeFileSync(codePath, bytes(RET_42));
+  const before: Set<string> = stoppedGuests(codePath);
   const busy: number[] = [];
   for (let i = 0; i < Math.max(2, cpus().length); i++) {
     const child = spawn("sh", ["-c", "while :; do :; done"], { stdio: "ignore" });
@@ -268,7 +279,7 @@ test("a deadline that expires before the guest's first stop leaves no guest behi
     for (let i = 0; i < 40; i++) {
       spawnSync(guestBinaryPath(), ["--code", codePath, "--timeout-ms", "1"], { encoding: "utf8", timeout: 30_000 });
     }
-    const left: string[] = [...stoppedGuests()].filter((pid: string): boolean => !before.has(pid));
+    const left: string[] = [...stoppedGuests(codePath)].filter((pid: string): boolean => !before.has(pid));
     assert.deepEqual(left, [], "no guest is left stopped under a tracer");
   } finally {
     for (const pid of busy) process.kill(pid, "SIGKILL");

@@ -338,6 +338,37 @@ const XCHG_OVER_POINTER = "48 89 f8 48 87 c8 48 85 f6 74 02 8a 10 c3";
 // The same program without the exchange, so rax is still the input buffer.
 const POINTER_WITHOUT_XCHG = "48 89 f8 48 85 f6 74 02 8a 10 c3";
 
+// mov rax,rdi ; imul ecx ; test rsi,rsi ; jz +2 ; mov dl,[rax] ; ret
+const IMUL_OVER_POINTER = "48 89 f8 f7 e9 48 85 f6 74 02 8a 10 c3";
+
+// The byte form writes ax alone, and ax is still part of rax.
+const IMUL_BYTE_OVER_POINTER = "48 89 f8 f6 e9 48 85 f6 74 02 8a 10 c3";
+
+test("the one-operand imul drops the facts of every register it writes", () => {
+  const control = verifyWith(POINTER_WITHOUT_XCHG);
+  assert.equal(control.ok, true, control.message);
+
+  // The multiply leaves the product in rax, so the pointer it held is gone.
+  const wide = verifyWith(IMUL_OVER_POINTER);
+  assert.equal(wide.ok, false);
+  assert.equal(wide.code, "illegal-memory-access");
+  assert.equal(wide.offset, 10);
+  assert.match(wide.message, /not a proven pointer/);
+
+  const byte = verifyWith(IMUL_BYTE_OVER_POINTER);
+  assert.equal(byte.ok, false);
+  assert.equal(byte.code, "illegal-memory-access");
+  assert.equal(byte.offset, 10);
+  assert.match(byte.message, /not a proven pointer/);
+});
+
+// The two-operand form names a destination, so it clears that register alone:
+// mov rax,rdi ; mov ecx,0 ; imul ecx,ecx ; test rsi,rsi ; jz +2 ; mov dl,[rax] ; ret
+test("the two-operand imul leaves the registers it does not name alone", () => {
+  const report = verifyWith("48 89 f8 b9 00 00 00 00 0f af c9 48 85 f6 74 02 8a 10 c3");
+  assert.equal(report.ok, true, report.message);
+});
+
 test("an instruction the transfer does not model drops the facts of what it writes", () => {
   const control = verifyWith(POINTER_WITHOUT_XCHG);
   assert.equal(control.ok, true, control.message);
