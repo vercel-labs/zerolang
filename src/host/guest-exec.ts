@@ -187,10 +187,26 @@ export type RunReply = {
  * `scriptc --strict` on the static path. */
 const MODULE_URL: string = import.meta.url;
 
+/**
+ * A `file:///C:/...` URL keeps the slash before the drive letter once the scheme is
+ * removed, and `C:/...` is the path. Only a Windows host reads it that way; a POSIX path
+ * that starts with `/a:` is a directory name.
+ */
+export function stripDriveLetterSlash(path: string, windows: boolean): string {
+  if (windows === false || path.length < 3 || path.charAt(0) !== "/" || path.charAt(2) !== ":") {
+    return path;
+  }
+  const letter: string = path.charAt(1);
+  if ((letter >= "a" && letter <= "z") || (letter >= "A" && letter <= "Z")) {
+    return path.slice(1);
+  }
+  return path;
+}
+
 /** The directory this module was built from, which is the repository root in a checkout. */
 function buildRoot(): string {
   const path: string = MODULE_URL.startsWith("file://") ? MODULE_URL.slice("file://".length) : MODULE_URL;
-  return dirname(dirname(dirname(path)));
+  return dirname(dirname(dirname(stripDriveLetterSlash(path, process.platform === "win32"))));
 }
 
 /**

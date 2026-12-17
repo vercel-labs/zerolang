@@ -53,7 +53,9 @@ test("create publishes a first revision and keeps the evaluator key out of the p
   // The key belongs to the evaluator: nothing in the project holds it.
   assert.equal(existsSync(join(dir, ".zerolang")), false, "create writes no key into the project");
   assert.equal(existsSync(KEY_FILE), true, "the evaluator key is created outside the project");
-  assert.equal(statSync(KEY_FILE).mode & 0o777, 0o600, "the evaluator key is readable by its owner only");
+  if (process.platform !== "win32") {
+    assert.equal(statSync(KEY_FILE).mode & 0o777, 0o600, "the evaluator key is readable by its owner only");
+  }
 
   const revisions = json(runZerolang(["revisions", "--project", dir]));
   const list = revisions.revisions as string[];
