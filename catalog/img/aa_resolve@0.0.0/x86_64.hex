@@ -1,0 +1,73 @@
+0000: 48 89 f0                         ; mov rax,rsi
+0003: 85 d2                            ; test edx,edx
+0005: 74 1f                            ; je 0x26
+0007: 85 c9                            ; test ecx,ecx
+0009: 74 1b                            ; je 0x26
+000b: 45 85 c0                         ; test r8d,r8d
+000e: 74 16                            ; je 0x26
+0010: 81 fa 00 10 00 00                ; cmp edx,0x1000
+0016: 77 0e                            ; ja 0x26
+0018: 81 f9 00 10 00 00                ; cmp ecx,0x1000
+001e: 77 06                            ; ja 0x26
+0020: 41 83 f8 08                      ; cmp r8d,0x8
+0024: 76 01                            ; jbe 0x27
+0026: c3                               ; ret
+0027: 53                               ; push rbx
+0028: 55                               ; push rbp
+0029: 41 54                            ; push r12
+002b: 41 55                            ; push r13
+002d: 41 56                            ; push r14
+002f: 41 57                            ; push r15
+0031: 41 89 d1                         ; mov r9d,edx
+0034: 45 0f af c8                      ; imul r9d,r8d
+0038: 44 89 c0                         ; mov eax,r8d
+003b: 41 0f af c0                      ; imul eax,r8d
+003f: f3 0f 2a d0                      ; cvtsi2ss xmm2,eax
+0043: b8 00 00 80 3f                   ; mov eax,0x3f800000
+0048: 66 0f 6e c8                      ; movd xmm1,eax
+004c: f3 0f 5e ca                      ; divss xmm1,xmm2
+0050: 0f c6 c9 00                      ; shufps xmm1,xmm1,0x0
+0054: 49 89 f2                         ; mov r10,rsi
+0057: 45 31 e4                         ; xor r12d,r12d
+005a: 41 39 cc                         ; cmp r12d,ecx
+005d: 73 5e                            ; jae 0xbd
+005f: 45 31 ed                         ; xor r13d,r13d
+0062: 41 39 d5                         ; cmp r13d,edx
+0065: 73 51                            ; jae 0xb8
+0067: 0f 57 c0                         ; xorps xmm0,xmm0
+006a: 45 31 f6                         ; xor r14d,r14d
+006d: 45 39 c6                         ; cmp r14d,r8d
+0070: 73 36                            ; jae 0xa8
+0072: 44 89 e3                         ; mov ebx,r12d
+0075: 41 0f af d8                      ; imul ebx,r8d
+0079: 44 01 f3                         ; add ebx,r14d
+007c: 41 0f af d9                      ; imul ebx,r9d
+0080: 44 89 e8                         ; mov eax,r13d
+0083: 41 0f af c0                      ; imul eax,r8d
+0087: 01 c3                            ; add ebx,eax
+0089: 45 31 ff                         ; xor r15d,r15d
+008c: 45 39 c7                         ; cmp r15d,r8d
+008f: 73 12                            ; jae 0xa3
+0091: 89 d8                            ; mov eax,ebx
+0093: 44 01 f8                         ; add eax,r15d
+0096: 48 c1 e0 04                      ; shl rax,0x4
+009a: 0f 58 04 07                      ; addps xmm0,XMMWORD PTR [rdi+rax]
+009e: 41 ff c7                         ; inc r15d
+00a1: eb e9                            ; jmp 0x8c
+00a3: 41 ff c6                         ; inc r14d
+00a6: eb c5                            ; jmp 0x6d
+00a8: 0f 59 c1                         ; mulps xmm0,xmm1
+00ab: 41 0f 29 02                      ; movaps XMMWORD PTR [r10],xmm0
+00af: 49 83 c2 10                      ; add r10,0x10
+00b3: 41 ff c5                         ; inc r13d
+00b6: eb aa                            ; jmp 0x62
+00b8: 41 ff c4                         ; inc r12d
+00bb: eb 9d                            ; jmp 0x5a
+00bd: 48 89 f0                         ; mov rax,rsi
+00c0: 41 5f                            ; pop r15
+00c2: 41 5e                            ; pop r14
+00c4: 41 5d                            ; pop r13
+00c6: 41 5c                            ; pop r12
+00c8: 5d                               ; pop rbp
+00c9: 5b                               ; pop rbx
+00ca: c3                               ; ret
