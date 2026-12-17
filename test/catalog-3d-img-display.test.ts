@@ -41,6 +41,14 @@ test("PR 10: all 5 new img/ bundles pass catalog validate and catalog verify", (
     assert.equal(verRep.facts?.isaProfile, "zerolang-simd-v1", spec.id);
     assert.equal(verRep.facts?.stackBytes, spec.expectedStack, spec.id);
   }
+
+  const aaContract = JSON.parse(
+    readFileSync(join(ROOT, "catalog/img/aa_resolve@0.0.0/contract.json"), "utf8"),
+  ) as { abi: { params: Array<{ name: string; max?: number }> } };
+  const paramMax = new Map(aaContract.abi.params.map((p) => [p.name, p.max]));
+  assert.equal(paramMax.get("w"), 4096);
+  assert.equal(paramMax.get("h"), 4096);
+  assert.equal(paramMax.get("scale"), 8);
 });
 
 test("PR 10: tampered linear_to_srgb rodata.bin fails closed with catalog-digest-mismatch", () => {
@@ -284,15 +292,28 @@ def alloc_guarded_tail(nbytes):
     assert libc.mprotect(base + 4096, 4096, 0) == 0
     return p, base + 4096 - nbytes
 
-# 6a. aa_resolve: 1x1 scale=1 (16 B src, 16 B dst) before PROT_NONE guard pages + hostile dims
+# 6a. aa_resolve: 1x1 scale=1 (16 B src, 16 B dst) before PROT_NONE guard pages + contract bounds + hostile dims
 pg_hi, ag_hi = alloc_guarded_tail(16)
 pg_lo, ag_lo = alloc_guarded_tail(16)
 pg_hi.seek(4096 - 16); pg_hi.write(struct.pack("<4f", 0.25, 0.5, 0.75, 1.0))
 assert fn_aa(ag_hi, ag_lo, 1, 1, 1) == ag_lo
 pg_lo.seek(4096 - 16)
 assert struct.unpack("<4f", pg_lo.read(16)) == (0.25, 0.5, 0.75, 1.0)
-for bw, bh, bs in ((0, 1, 1), (1, 0, 1), (1, 1, 0), (4097, 1, 1), (1, 4097, 1), (1, 1, 9), (65536, 65536, 4)):
+for max_w, max_h, max_s in ((4096, 1, 1), (1, 4096, 1), (1, 1, 8)):
+    pm_hi, am_hi = alloc_buf(max_w * max_s * max_h * max_s * 16)
+    pm_lo, am_lo = alloc_buf(max_w * max_h * 16)
+    pm_hi.seek(0); pm_hi.write(struct.pack("<4f", 0.25, 0.5, 0.75, 1.0) * (max_w * max_s * max_h * max_s))
+    pm_lo.seek(0); pm_lo.write(struct.pack("<4f", 42.0, 42.0, 42.0, 42.0) * (max_w * max_h))
+    assert fn_aa(am_hi, am_lo, max_w, max_h, max_s) == am_lo
+    pm_lo.seek(0)
+    assert struct.unpack("<4f", pm_lo.read(16)) == (0.25, 0.5, 0.75, 1.0)
+    pm_lo.seek((max_w * max_h - 1) * 16)
+    assert struct.unpack("<4f", pm_lo.read(16)) == (0.25, 0.5, 0.75, 1.0)
+pg_lo.seek(4096 - 16); pg_lo.write(struct.pack("<4f", 42.0, 42.0, 42.0, 42.0))
+for bw, bh, bs in ((0, 1, 1), (1, 0, 1), (1, 1, 0), (4097, 1, 1), (1, 4097, 1), (1, 1, 9), (1, 1, 16), (8192, 1, 1), (65536, 65536, 4)):
     assert fn_aa(ag_hi, ag_lo, bw, bh, bs) == ag_lo
+    pg_lo.seek(4096 - 16)
+    assert struct.unpack("<4f", pg_lo.read(16)) == (42.0, 42.0, 42.0, 42.0)
 
 # 6b. denoise_atrous: 1-pixel (16 B) buffers before PROT_NONE guard pages + hostile dims/steps
 pg_d, ag_d = alloc_guarded_tail(16)

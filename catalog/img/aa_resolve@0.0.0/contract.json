@@ -97,7 +97,7 @@
         "width": 32,
         "signed": false,
         "min": 0,
-        "max": 8192
+        "max": 4096
       },
       {
         "reg": "rcx",
@@ -106,7 +106,7 @@
         "width": 32,
         "signed": false,
         "min": 0,
-        "max": 8192
+        "max": 4096
       },
       {
         "reg": "r8",
@@ -115,7 +115,7 @@
         "width": 32,
         "signed": false,
         "min": 0,
-        "max": 16
+        "max": 8
       }
     ],
     "returns": [
