@@ -213,6 +213,29 @@ test("a leaf file inside the text bound whose bytes do not fit reports capacity-
   assert.match(String(json(refused).message), /65 bytes, past the range's capacity of 64/);
 });
 
+test("a leaf file with a 64 KiB comment-only chunk still reads all following bytes", () => {
+  const dir = twoRanges();
+  const commentChunk = "; " + "c".repeat(100) + "\n";
+  const bigComment = commentChunk.repeat(700); // > 65536 bytes of comments
+  assert.ok(bigComment.length > 65536);
+
+  // Case 1: comment-only chunk before any hex bytes
+  const leading = join(dir, "leading-comments.hex");
+  writeFileSync(leading, bigComment + "31 c0 c3\n");
+  const w1 = runCli(["write", "--project", dir, "--range", "leaf_b", "--leaf-file", leading]);
+  assert.equal(w1.status, 0, w1.stdout + w1.stderr);
+  assert.equal(json(w1).used_length, 3);
+  assert.deepEqual(appBytes(dir).slice(64, 67), [0x31, 0xc0, 0xc3]);
+
+  // Case 2: valid prefix, >64 KiB comment-only middle chunk, then trailing instruction bytes
+  const middle = join(dir, "middle-comments.hex");
+  writeFileSync(middle, "31 c0\n" + bigComment + "48 ff c0\nc3\n");
+  const w2 = runCli(["write", "--project", dir, "--range", "leaf_b", "--leaf-file", middle]);
+  assert.equal(w2.status, 0, w2.stdout + w2.stderr);
+  assert.equal(json(w2).used_length, 6);
+  assert.deepEqual(appBytes(dir).slice(64, 70), [0x31, 0xc0, 0x48, 0xff, 0xc0, 0xc3]);
+});
+
 test("a range table the authenticated revision does not record is refused before the write", () => {
   const dir = twoRanges();
   const file = projectFile(dir);

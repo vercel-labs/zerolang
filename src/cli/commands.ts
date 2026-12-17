@@ -273,11 +273,14 @@ type LeafFileText =
   | { ok: false; status: "capacity"; message: string }
   | { ok: false; status: "unreadable"; message: string };
 
-/** The bytes a complete block of leaf text decodes to, or -1 when the block does not parse. */
+/**
+ * The bytes a complete block of leaf text decodes to: 0 for blank/comment-only blocks,
+ * or -1 when the block has a syntax error.
+ */
 function decodedByteCount(text: string): number {
   const parsed = parseHexInput(text);
   if (parsed.ok === false) {
-    return -1;
+    return parsed.error.code === "empty-input" ? 0 : -1;
   }
   return parsed.bytes.length;
 }
@@ -324,12 +327,17 @@ function readLeafFile(path: string, capacity: number): LeafFileText {
     }
     const chunk = Buffer.alloc(LEAF_FILE_CHUNK_BYTES);
     let text = "";
+    let totalRead = 0;
     let counted = 0;
     let countedTo = 0;
     while (true) {
       const read = readSync(fd, chunk, 0, chunk.length, null);
       if (read <= 0) {
         break;
+      }
+      totalRead += read;
+      if (totalRead > LEAF_FILE_MAX_BYTES) {
+        return tooLarge(totalRead);
       }
       text += chunk.toString("utf8", 0, read);
       // Only whole lines are counted, so a byte pair split across two reads is counted once.
