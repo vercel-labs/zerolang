@@ -90,7 +90,7 @@ type IntRegVal = {
   /** Register whose entry value bounds this value: `val <= param(relReg) + relMaxOff`. */
   relReg: string | null;
   relMaxOff: number | null;
-  /** Proven power-of-two divisor (1, 2, 4, or 8). */
+  /** Proven power-of-two divisor (1, 2, 4, 8, 16, 32, or 64). */
   align: number;
 };
 
@@ -173,11 +173,13 @@ function signMax(width: number): number {
   return MAX_TRACKED;
 }
 
+const MAX_ALIGN = 64;
+
 function exactAlign(value: number): number {
-  if (value === 0) return 8;
-  let rest = value;
+  if (value === 0) return MAX_ALIGN;
+  let rest = Math.abs(value);
   let align = 1;
-  while (align < 8 && rest % 2 === 0) {
+  while (align < MAX_ALIGN && rest % 2 === 0) {
     rest = rest / 2;
     align = align * 2;
   }
@@ -977,7 +979,7 @@ function refineCatalogBranch(state: CatState, cc: string): CatState | null {
     if (held.tag === "int" && held.hi <= widthMax(flags.width)) {
       if (cc === "e") {
         if (held.lo > 0) return null;
-        next.regs[idx] = mkInt(0, 0, held.relReg, held.relMaxOff, 8);
+        next.regs[idx] = mkInt(0, 0, held.relReg, held.relMaxOff, MAX_ALIGN);
       } else {
         let nextLo = Math.max(held.lo, 1);
         if (held.align > 1) {
@@ -1451,7 +1453,7 @@ function stepCatalogInsn(
         const lo = baseVal.lo + access.disp;
         const hi = baseVal.hi + access.disp;
         if (lo >= 0 && hi <= MAX_TRACKED) {
-          const align = access.disp % baseVal.align === 0 ? baseVal.align : 1;
+          const align = Math.min(baseVal.align, exactAlign(access.disp));
           val = mkInt(
             lo,
             hi,
@@ -1468,7 +1470,7 @@ function stepCatalogInsn(
   }
 
   if ((op === "xor" || op === "sub") && insn.dstReg !== null && insn.srcReg === insn.dstReg && insn.opWidth >= 32) {
-    writeGpr(next, insn.dstReg, insn.dstSubReg, mkInt(0, 0, null, null, 8));
+    writeGpr(next, insn.dstReg, insn.dstSubReg, mkInt(0, 0, null, null, MAX_ALIGN));
     finishFlags();
     return { ok: true, state: next };
   }
@@ -1500,7 +1502,7 @@ function stepCatalogInsn(
       const lo = dv.lo + delta;
       const hi = dv.hi + delta;
       if (lo >= 0 && hi <= MAX_TRACKED) {
-        const align = delta % dv.align === 0 ? dv.align : 1;
+        const align = Math.min(dv.align, exactAlign(delta));
         res = mkInt(lo, hi, dv.relReg, dv.relMaxOff !== null ? dv.relMaxOff + delta : null, align);
       }
     } else if (dv.tag === "int" && insn.srcReg !== null) {
@@ -1542,7 +1544,7 @@ function stepCatalogInsn(
             rest = rest >>> 1;
             cleared += 1;
           }
-          if (pow2 && cleared >= 1 && cleared <= 3) {
+          if (pow2 && cleared >= 1 && cleared <= 6) {
             align = 1 << cleared;
             relReg = dv.relReg;
             relMaxOff = dv.relMaxOff;
@@ -1564,7 +1566,7 @@ function stepCatalogInsn(
     if (dv.tag === "int" && insn.immediate !== null && insn.immediate >= 0 && insn.immediate < insn.opWidth) {
       const f = Math.pow(2, insn.immediate);
       if (dv.hi * f <= MAX_TRACKED) {
-        const align = Math.min(8, dv.align * f);
+        const align = Math.min(MAX_ALIGN, dv.align * f);
         res = mkInt(dv.lo * f, dv.hi * f, null, null, align);
       }
     }
