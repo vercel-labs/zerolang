@@ -315,6 +315,12 @@ that address or the offset inside the leaf, and a name that matches neither is
 The same rule applies to any other view (spaced hex pairs, decimal byte arrays):
 bytes in, bytes out, nothing assembled in between.
 
+`zero pack --file <path.hex> --out <path> [--executable]` writes the literal authored hex
+bytes of a `.hex` file to `--out`, stripping `;` comments and zero-filling skipped ruler
+gaps (up to the 64 MiB gap bound). It never assembles, relocates, or synthesizes any byte,
+refuses backward or oversized rulers and symlink targets, and sets mode `0755` when
+`--executable` is passed.
+
 ### 7.1 Profiling a recorded sample stream
 
 `zero profile --file <hex> --perf-input <samples>` maps the instruction pointers a

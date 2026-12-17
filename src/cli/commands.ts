@@ -4,7 +4,7 @@
  *
  * Every command prints JSON. A rejected artifact exits 1, a usage error exits 2.
  */
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -62,7 +62,7 @@ import { runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import { parseHexInput, type HexLine } from "../verify/parse-hex.ts";
-import { parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
+import { parseHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import type { CatalogRange } from "../verify/elf.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE } from "../verify/isa-profile.ts";
@@ -102,6 +102,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "receipt",
   "rollback",
   "offset",
+  "pack",
 ];
 
 const EXIT_OK = 0;
@@ -152,6 +153,8 @@ const USAGE = [
   "                                          map recorded instruction pointers to hex lines and comments",
   "  zero offset propose (--project <dir> --range <id> | --file <path>) --at <off> --expected <hex> --new <hex>",
   "                                          read-only: the displacements a length change breaks",
+  "  zero pack --file <path> --out <path> [--executable]",
+  "                                          write exact raw bytes from a .hex source (zero assembly)",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -187,6 +190,15 @@ function parseArgs(args: readonly string[]): Args {
     parsed.flags.push({ name, value: null });
   }
   return parsed;
+}
+
+function hasFlag(args: Args, name: string): boolean {
+  for (const flag of args.flags) {
+    if (flag.name === name) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function flagValue(args: Args, name: string): string | null {
@@ -1870,6 +1882,82 @@ function profileCommand(args: Args): number {
   return EXIT_OK;
 }
 
+/**
+ * `zero pack`: writes exact raw bytes from an authored `.hex` file to `--out`.
+ *
+ * Strips comments and fills skipped ruler offsets with `0x00` bytes via `parseHexWithGaps`.
+ * Never assembles, relocates, or synthesizes any instruction byte.
+ */
+function packCommand(args: Args): number {
+  const file = flagValue(args, "file");
+  const outPath = flagValue(args, "out");
+  if (file === null || outPath === null) {
+    return usageError("pack needs --file <path> and --out <path>");
+  }
+  const executable = hasFlag(args, "executable");
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    return usageError("cannot read " + file + ": " + (error as Error).message);
+  }
+  const rawParsed = parseHexInput(text);
+  if (rawParsed.ok === false) {
+    emit(JSON.stringify({
+      ok: false,
+      code: rawParsed.error.code,
+      message: rawParsed.error.message,
+      line: rawParsed.error.line,
+      file,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+  const parsed = parseHexWithGaps(text, file);
+  if (parsed.ok === false) {
+    emit(JSON.stringify({
+      ok: false,
+      code: parsed.error.code,
+      message: parsed.error.message,
+      line: parsed.error.line,
+      file,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+  const bytes = parsed.map.bytes;
+  let isSymlink = false;
+  try {
+    isSymlink = lstatSync(outPath).isSymbolicLink();
+  } catch {
+    isSymlink = false;
+  }
+  if (isSymlink) {
+    return refuse("symlink-refused", outPath + " is a symbolic link; refusing to overwrite");
+  }
+  const buffer = Buffer.alloc(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    buffer[i] = bytes[i] as number;
+  }
+  try {
+    writeFileSync(outPath, buffer);
+    if (executable) {
+      chmodSync(outPath, 0o755);
+    }
+  } catch (error) {
+    return refuse("write-failed", "cannot write " + outPath + ": " + (error as Error).message);
+  }
+  emit(JSON.stringify({
+    ok: true,
+    code: "packed",
+    file,
+    out: outPath,
+    bytes: bytes.length,
+    gaps: bytes.length - rawParsed.bytes.length,
+    sha256: digestBytes(bytes),
+    executable,
+  }, null, 2));
+  return EXIT_OK;
+}
+
 export function runCli(argv: readonly string[]): number {
   const args = argv.slice(2);
   const command = args.length > 0 ? (args[0] as string) : "";
@@ -1912,6 +2000,7 @@ export function runCli(argv: readonly string[]): number {
   if (command === "receipt") return receiptCommand(parsed);
   if (command === "rollback") return rollbackCommand(parsed);
   if (command === "profile") return profileCommand(parsed);
+  if (command === "pack") return packCommand(parsed);
   if (command === "offset") {
     return offsetCommand({
       sub: parsed.positionals[0] ?? null,
