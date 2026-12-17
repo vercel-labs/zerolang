@@ -16,7 +16,7 @@ import { verifyStructure, type LeafFacts, type Violation } from "./bounds.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
 import { crossCheck, type Disagreement } from "./cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "./decode-x64.ts";
-import { LEAF_PROFILE, leafProfileVerdict, type LeafProfile } from "./isa-profile.ts";
+import { LEAF_PROFILE, profileVerdictFor, type LeafProfile } from "./isa-profile.ts";
 
 export type InstructionSummary = {
   offset: number;
@@ -107,9 +107,10 @@ export function verifyLeaf(
   }
 
   // Decoding is separate from the allowlist. The decoder reads every form it knows;
-  // the frozen v1 profile decides which of them a leaf may contain.
+  // the profile under which the bytes are verified decides which of them the routine
+  // may contain.
   for (const insn of decoded.insns) {
-    const verdict = leafProfileVerdict(insn);
+    const verdict = profileVerdictFor(profile.id, insn);
     if (verdict.ok === false) {
       return {
         ...base,
