@@ -14,8 +14,9 @@
  * window, and never widens an encoding: a delta whose displacement no longer fits the
  * field it has is refused with the same code the command uses.
  */
-import { crossCheck, type Disagreement } from "../verify/cross-check.ts";
-import { decodeLeaf } from "../verify/decode-x64.ts";
+import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
+import { crossCheckForArch, decodeForArch } from "../arch/dispatch.ts";
+import type { Disagreement } from "../verify/cross-check.ts";
 import { relocateFields, type OffsetProposalFailure, type RelocatedField } from "./propose.ts";
 
 /**
@@ -96,7 +97,10 @@ function failure(code: string, message: string, offset: number | null): OffsetPr
  * asks `relocateFields` the same question the command asks, so a preview and the
  * proposal for the same length change name the same fields and the same bytes.
  */
-export function previewLengthChanges(input: PreviewInput): PreviewSet {
+export function previewLengthChanges(
+  input: PreviewInput,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): PreviewSet {
   const bytes: number[] = [];
   for (const byte of input.bytes) {
     bytes.push(byte);
@@ -118,11 +122,11 @@ export function previewLengthChanges(input: PreviewInput): PreviewSet {
     );
   }
 
-  const decoded = decodeLeaf(bytes);
+  const decoded = decodeForArch(arch, bytes);
   if (decoded.ok === false) {
     return failure(decoded.code, decoded.message, decoded.offset);
   }
-  const checked = crossCheck(bytes, decoded.insns);
+  const checked = crossCheckForArch(arch, bytes, decoded.insns);
   if (checked.ok === false) {
     const first: Disagreement | null = checked.disagreements.length > 0
       ? (checked.disagreements[0] as Disagreement)
@@ -145,7 +149,7 @@ export function previewLengthChanges(input: PreviewInput): PreviewSet {
       });
       continue;
     }
-    const moved = relocateFields(bytes, decoded.insns, at, oldLength, delta, input.outside_shifts);
+    const moved = relocateFields(bytes, decoded.insns, at, oldLength, delta, input.outside_shifts, arch);
     if (moved.ok === false) {
       previews.push({ delta, ok: false, code: moved.code, message: moved.message, offset: moved.offset });
       continue;

@@ -7,7 +7,7 @@
  * catalog placement has no leaf proof of its own, so `observe` claims nothing for it.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -114,4 +114,42 @@ test("a range that holds a catalog placement has no leaf state, and observe says
   assert.equal(flow.code, "catalog-range");
   /* The boundaries are still decoded bytes and still reported. */
   assert.equal((report.instructions as InstructionLine[]).length > 0, true);
+});
+
+test("the flow describes the accepted revision, not unpublished working files", () => {
+  const dir = fresh();
+  const created = runZero([
+    "create", dir, "--range", "call:4096:128", "--range", "memchr:4224:128", "--leaf", STARTER,
+  ]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const placed = runZero(["catalog", "place", "--project", dir, "--bundle", MEMCHR, "--range", "memchr"]);
+  assert.equal(placed.status, 0, placed.stdout + placed.stderr);
+  const wrote = runZero(["write", "--project", dir, "--range", "call", "--leaf-hex", CALLER]);
+  assert.equal(wrote.status, 0, wrote.stdout + wrote.stderr);
+
+  const accepted = observe(dir, "call");
+  assert.equal((accepted.flow as FlowLine).ok, true);
+  const acceptedSteps = (accepted.flow as FlowLine).steps ?? [];
+  assert.equal(acceptedSteps.length, 3);
+
+  // Unpublished bytes and a moved range in project.json are both changes the report must
+  // not see: `observe` names a revision, so call resolution is that revision's.
+  const appPath = join(dir, "app");
+  const app = readFileSync(appPath);
+  app[4224] = 0x90;
+  writeFileSync(appPath, app);
+  const projectPath = join(dir, "project.json");
+  const project = JSON.parse(readFileSync(projectPath, "utf8")) as {
+    ranges: { range_id: string; file_offset: number }[];
+  };
+  for (const range of project.ranges) {
+    if (range.range_id === "memchr") {
+      range.file_offset = 4288;
+    }
+  }
+  writeFileSync(projectPath, JSON.stringify(project));
+
+  const after = observe(dir, "call");
+  assert.deepEqual(after.flow, accepted.flow);
+  assert.deepEqual(after.instructions, accepted.instructions);
 });

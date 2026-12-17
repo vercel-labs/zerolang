@@ -18,42 +18,10 @@
  * never enters the byte stream, and a source with no annotations is checked by nothing
  * beyond the decode and the graph.
  */
-import type { DecodedInsn } from "./decode-x64.ts";
+import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
+import { insnTransferKindForArch, insnTransferNameForArch, transferKindForArch } from "../arch/dispatch.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import type { HexLine } from "./parse-hex.ts";
-
-/** The conditional jumps the v1 leaf subset accepts, with their aliases. */
-const JCC_MNEMONICS: readonly string[] = [
-  "ja",
-  "jae",
-  "jb",
-  "jbe",
-  "jc",
-  "je",
-  "jg",
-  "jge",
-  "jl",
-  "jle",
-  "jna",
-  "jnae",
-  "jnb",
-  "jnbe",
-  "jnc",
-  "jne",
-  "jng",
-  "jnge",
-  "jnl",
-  "jnle",
-  "jno",
-  "jnp",
-  "jns",
-  "jnz",
-  "jo",
-  "jp",
-  "jpe",
-  "jpo",
-  "js",
-  "jz",
-];
 
 /** What the source check did on a leaf that kept every claim it made. */
 export type SourceTargets = {
@@ -107,41 +75,6 @@ type RawClaim = {
 /** The offset notation the byte ruler uses: four lowercase hex digits. */
 function at(offset: number): string {
   return offset.toString(16).padStart(4, "0");
-}
-
-/** `jmp`, `call`, `cond`, or the empty string when the mnemonic transfers nothing. */
-function transferKind(mnemonic: string): string {
-  if (mnemonic === "jmp") {
-    return "jmp";
-  }
-  if (mnemonic === "call") {
-    return "call";
-  }
-  if (JCC_MNEMONICS.indexOf(mnemonic) >= 0) {
-    return "cond";
-  }
-  return "";
-}
-
-/** The transfer class of a decoded instruction, on the same scale as `transferKind`. */
-function insnKind(insn: DecodedInsn): string {
-  if (insn.opName === "jmp") {
-    return "jmp";
-  }
-  if (insn.opName === "call") {
-    return "call";
-  }
-  if (insn.opName === "jcc") {
-    return "cond";
-  }
-  return "";
-}
-
-function insnName(insn: DecodedInsn): string {
-  if (insn.opName === "jcc") {
-    return "j" + (insn.condition === null ? "cc" : insn.condition);
-  }
-  return insn.opName;
 }
 
 /**
@@ -223,7 +156,10 @@ function problem(
  * name. A label defined twice, at two offsets, is refused because a claim that names it
  * would have two answers.
  */
-export function readSourceTargets(lines: readonly HexLine[]): SourceRead {
+export function readSourceTargets(
+  lines: readonly HexLine[],
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): SourceRead {
   const labels = new Map<string, number>();
   const raw: RawClaim[] = [];
   let annotated = 0;
@@ -265,7 +201,7 @@ export function readSourceTargets(lines: readonly HexLine[]): SourceRead {
       continue;
     }
     const mnemonic = (tokens[0] as string).toLowerCase();
-    const kind = transferKind(mnemonic);
+    const kind = transferKindForArch(arch, mnemonic);
     if (kind === "") {
       continue;
     }
@@ -333,6 +269,7 @@ export function checkSourceTargets(
   claims: readonly SourceClaim[],
   insns: readonly DecodedInsn[],
   callerVa: number | null = null,
+  arch: ArchDescriptor = DEFAULT_ARCH,
 ): SourceProblem | null {
   if (claims.length === 0) {
     return null;
@@ -357,12 +294,12 @@ export function checkSourceTargets(
       );
     }
 
-    const actual = insnKind(insn);
+    const actual = insnTransferKindForArch(arch, insn);
     if (actual !== claim.kind) {
       return problem(
         "branch-kind-mismatch",
         "line " + String(claim.line) + ": the annotation names " + claim.mnemonic + ", but the instruction at " +
-          at(claim.offset) + " is " + insnName(insn),
+          at(claim.offset) + " is " + insnTransferNameForArch(arch, insn),
         claim.line,
         claim.offset,
         claim.targetText,

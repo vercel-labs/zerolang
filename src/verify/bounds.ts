@@ -5,7 +5,8 @@
  *
  * This module is an orchestrator. It holds no syntax heuristics of its own.
  */
-import type { DecodedInsn } from "./decode-x64.ts";
+import { DEFAULT_ARCH, archById, archNormalizeReg, archRegName64 } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import {
   checkCallGraphAcyclic,
   resolveCallTarget,
@@ -33,7 +34,7 @@ import {
 } from "./domain.ts";
 import { certifyLoops } from "./loops.ts";
 import { solveFlow } from "./transfer.ts";
-import { normalizeReg, regName64, type LeafProfile } from "./isa-profile.ts";
+import type { LeafProfile } from "./isa-profile.ts";
 
 export type { Violation };
 
@@ -167,13 +168,16 @@ function frameAccessProblem(
   // The access meets every slot it touches, including the one that holds its highest
   // byte: a store that covers the upper half of a slot rewrites the register saved there.
   const last = frameSlotDepth(range.hi);
-  for (; depth <= last; depth += 8) {
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  for (; depth <= last; depth += arch.slotBytes) {
     const slot = frame.slots.get(depth);
     if (slot !== undefined && slot.kind === "savedReg") {
       return (
         "stack access overlaps " +
-        regName64(slot.origReg) +
-        ", which this routine saved at [rsp + " +
+        archRegName64(arch, slot.origReg) +
+        ", which this routine saved at [" +
+        profile.stackReg +
+        " + " +
         String(frame.rspOffset - depth) +
         "] and has not popped"
       );
@@ -442,7 +446,7 @@ export function verifyStructure(
   }
   const states = solved.states;
   const callTargets = solved.callTargets;
-
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
   let maxStackBytes = 0;
   let branches = 0;
   let calls = 0;
@@ -458,7 +462,7 @@ export function verifyStructure(
       calls += 1;
       const target = callTargets.get(insn.offset);
       if (target !== undefined) {
-        const callDepth = frameBytes + 8 + target.contract.abi.stack_bytes;
+        const callDepth = frameBytes + arch.callReturnPushBytes + target.contract.abi.stack_bytes;
         if (callDepth > maxStackBytes) {
           maxStackBytes = callDepth;
         }
@@ -467,7 +471,7 @@ export function verifyStructure(
       branches += 1;
     }
     for (const written of insn.writesRegs) {
-      const reg = normalizeReg(written);
+      const reg = archNormalizeReg(arch, written);
       if (profile.calleeSaved.indexOf(reg) >= 0) {
         calleeSavedUsed.add(reg);
       }

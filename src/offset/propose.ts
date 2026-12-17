@@ -24,19 +24,24 @@
  * and `previewLengthChanges` uses it alone, so a preview and a proposal for the same change
  * name the same fields and the same bytes.
  */
-import { readIntLE, sliceHex, toHex } from "../verify/bytes.ts";
-import { crossCheck, type Disagreement } from "../verify/cross-check.ts";
-import { decodeLeaf, type DecodedInsn } from "../verify/decode-x64.ts";
+import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
+import {
+  crossCheckForArch,
+  decodeForArch,
+  encodeFieldDispForArch,
+  readFieldDispForArch,
+  relocatableFieldsForArch,
+  writeFieldDispForArch,
+  type RelocFieldPlace,
+} from "../arch/dispatch.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
+import { sliceHex, toHex } from "../verify/bytes.ts";
+import type { Disagreement } from "../verify/cross-check.ts";
 
 /** Rows of the hex diff. */
 const ROW_BYTES = 16;
 /** Rows of unchanged bytes kept on each side of the changed rows. */
 const CONTEXT_ROWS = 3;
-
-/** Prefixes that sit between the start of an instruction and its opcode byte. */
-const LEGACY_PREFIXES: readonly number[] = [
-  0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65, 0x66, 0x67, 0xf0, 0xf2, 0xf3,
-];
 
 export type ProposeInput = {
   /** The bytes the edit targets: one range's used bytes, or one hex file's code span. */
@@ -167,91 +172,8 @@ export type OffsetProposalFailure = {
 
 export type ProposeResult = { ok: true; proposal: OffsetProposal } | OffsetProposalFailure;
 
-type FieldPlace = { offset: number; length: number };
-
 function failure(code: string, message: string, offset: number | null): OffsetProposalFailure {
   return { ok: false, code, message, offset };
-}
-
-/** The offset of an instruction's opcode byte, past its legacy and REX prefixes. */
-function opcodeOffset(bytes: readonly number[], start: number): number {
-  let pos = start;
-  while (pos < bytes.length) {
-    const byte = bytes[pos] as number;
-    const prefix = LEGACY_PREFIXES.indexOf(byte) >= 0 || (byte >= 0x40 && byte <= 0x4f);
-    if (prefix === false) {
-      break;
-    }
-    pos += 1;
-  }
-  return pos;
-}
-
-/**
- * Where a direct branch or call keeps its displacement, or null when the opcode is not
- * one this module encodes: `eb`, `e9`, `e8`, `70..7f`, and `0f 80..8f` carry one, and a
- * call or jump through a register carries none.
- */
-function directBranchField(bytes: readonly number[], insn: DecodedInsn): FieldPlace | null {
-  const pos = opcodeOffset(bytes, insn.offset);
-  const op = bytes[pos];
-  if (op === undefined) {
-    return null;
-  }
-  if (op === 0xeb) {
-    return { offset: pos + 1, length: 1 };
-  }
-  if (op === 0xe9 || op === 0xe8) {
-    return { offset: pos + 1, length: 4 };
-  }
-  if (op >= 0x70 && op <= 0x7f) {
-    return { offset: pos + 1, length: 1 };
-  }
-  if (op === 0x0f) {
-    const op2 = bytes[pos + 1];
-    if (op2 !== undefined && op2 >= 0x80 && op2 <= 0x8f) {
-      return { offset: pos + 2, length: 4 };
-    }
-  }
-  return null;
-}
-
-/**
- * Where an instruction with a RIP-relative operand keeps its `disp32`. The decoder
- * reports the operand as RIP-relative only for `mod` 00, `rm` 101, which is `ModRM`
- * followed directly by the displacement and no SIB byte.
- */
-function ripRelativeField(bytes: readonly number[], insn: DecodedInsn): FieldPlace | null {
-  const pos = opcodeOffset(bytes, insn.offset);
-  const op = bytes[pos];
-  const modrmPos = op === 0x0f ? pos + 2 : pos + 1;
-  const modrm = bytes[modrmPos];
-  if (modrm === undefined) {
-    return null;
-  }
-  if ((modrm >> 6) !== 0 || (modrm & 7) !== 5) {
-    return null;
-  }
-  return { offset: modrmPos + 1, length: 4 };
-}
-
-/** The little-endian hex of a signed displacement of `width` bytes. */
-function dispHex(value: number, width: number): string {
-  const bytes: number[] = [];
-  let rest = value < 0 ? value + Math.pow(2, width * 8) : value;
-  for (let i = 0; i < width; i++) {
-    bytes.push(rest % 256);
-    rest = Math.floor(rest / 256);
-  }
-  return toHex(bytes);
-}
-
-function writeDisp(target: number[], offset: number, value: number, width: number): void {
-  let rest = value < 0 ? value + Math.pow(2, width * 8) : value;
-  for (let i = 0; i < width; i++) {
-    target[offset + i] = rest % 256;
-    rest = Math.floor(rest / 256);
-  }
 }
 
 /**
@@ -327,6 +249,8 @@ export type Relocation = {
   /** Index of the last replaced instruction, one before `firstIndex` for an append. */
   lastIndex: number;
   relocated: RelocatedField[];
+  /** The place each relocated field occupies, in the same order as `relocated`. */
+  places: RelocFieldPlace[];
 };
 
 /**
@@ -346,6 +270,7 @@ export function relocateFields(
   oldLength: number,
   delta: number,
   outsideShifts: boolean,
+  arch: ArchDescriptor = DEFAULT_ARCH,
 ): Relocation | OffsetProposalFailure {
   const spanEnd = at + oldLength;
   // The replaced span must be whole instructions: it starts on an instruction boundary
@@ -383,6 +308,7 @@ export function relocateFields(
   const rule: ShiftRule = shiftRule(at, oldLength, bytes.length, delta, outsideShifts);
 
   const relocated: RelocatedField[] = [];
+  const relocatedPlaces: RelocFieldPlace[] = [];
   for (let i = 0; i < insns.length; i++) {
     if (i >= firstIndex && i <= lastIndex) {
       continue;
@@ -390,35 +316,14 @@ export function relocateFields(
     const insn = insns[i] as DecodedInsn;
     const insnEnd = insn.offset + insn.length;
     const insnShift = instructionShift(insn.offset, rule);
-    const fields: { kind: string; place: FieldPlace }[] = [];
-    if (insn.branchTarget !== null && insn.branchKind !== null) {
-      const place = directBranchField(bytes, insn);
-      if (place === null) {
-        return failure(
-          "relocation-unsupported",
-          "cannot locate the displacement of " + insn.opName + " at offset " + String(insn.offset),
-          insn.offset,
-        );
-      }
-      fields.push({ kind: insn.branchKind, place });
+    const located = relocatableFieldsForArch(arch, bytes, insn);
+    if (located.ok === false) {
+      return failure("relocation-unsupported", located.message, insn.offset);
     }
-    for (const mem of insn.memAccess) {
-      if (mem.ripRelative) {
-        const place = ripRelativeField(bytes, insn);
-        if (place === null) {
-          return failure(
-            "relocation-unsupported",
-            "cannot locate the RIP-relative displacement of " + insn.opName + " at offset " + String(insn.offset),
-            insn.offset,
-          );
-        }
-        fields.push({ kind: "rip-relative", place });
-      }
-    }
-    for (const field of fields) {
-      const dispOld = readIntLE(bytes, field.place.offset, field.place.length);
+    for (const place of located.fields) {
+      const dispOld = readFieldDispForArch(arch, bytes, place);
       const target = insnEnd + dispOld;
-      if (field.kind !== "rip-relative" && target !== insn.branchTarget) {
+      if (place.kind !== "rip-relative" && target !== insn.branchTarget) {
         return failure(
           "relocation-unsupported",
           "the displacement bytes of " + insn.opName + " at offset " + String(insn.offset) +
@@ -430,7 +335,7 @@ export function relocateFields(
       if (moved === null) {
         return failure(
           "target-inside-replaced-span",
-          field.kind + " at offset " + String(insn.offset) + " targets offset " + String(target) +
+          place.kind + " at offset " + String(insn.offset) + " targets offset " + String(target) +
             ", which the replacement replaces",
           insn.offset,
         );
@@ -439,32 +344,31 @@ export function relocateFields(
       if (dispNew === dispOld) {
         continue;
       }
-      const limit = field.place.length === 1 ? 128 : 2147483648;
-      if (dispNew < -limit || dispNew > limit - 1) {
-        const code = field.place.length === 1 ? "rel8-overflow" : "disp32-overflow";
+      if (dispNew < place.minDisp || dispNew > place.maxDisp) {
         return failure(
-          code,
-          field.kind + " at offset " + String(insn.offset) + " needs displacement " + String(dispNew) +
-            " in " + String(field.place.length) + " byte(s), and an encoding is never widened",
+          place.overflowCode,
+          place.kind + " at offset " + String(insn.offset) + " needs displacement " + String(dispNew) +
+            " in " + String(place.length) + " byte(s), and an encoding is never widened",
           insn.offset,
         );
       }
       relocated.push({
         insn_offset: insn.offset,
         insn_offset_after: insn.offset + insnShift,
-        kind: field.kind,
-        offset: field.place.offset + insnShift,
-        length: field.place.length,
+        kind: place.kind,
+        offset: place.offset + insnShift,
+        length: place.length,
         old_disp: dispOld,
         new_disp: dispNew,
         target,
-        old_hex: sliceHex(bytes, field.place.offset, field.place.offset + field.place.length),
-        new_hex: dispHex(dispNew, field.place.length),
+        old_hex: sliceHex(bytes, place.offset, place.offset + place.length),
+        new_hex: encodeFieldDispForArch(arch, dispNew, place),
       });
+      relocatedPlaces.push(place);
     }
   }
 
-  return { ok: true, firstIndex, lastIndex, relocated };
+  return { ok: true, firstIndex, lastIndex, relocated, places: relocatedPlaces };
 }
 
 /**
@@ -475,7 +379,10 @@ export function relocateFields(
  * window decoded and cross-checked again. Any step that fails refuses the whole
  * proposal, so a caller never reads a partial answer.
  */
-export function proposeOffsets(input: ProposeInput): ProposeResult {
+export function proposeOffsets(
+  input: ProposeInput,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): ProposeResult {
   const bytes: number[] = [];
   for (const byte of input.bytes) {
     bytes.push(byte);
@@ -507,11 +414,11 @@ export function proposeOffsets(input: ProposeInput): ProposeResult {
     }
   }
 
-  const decoded = decodeLeaf(bytes);
+  const decoded = decodeForArch(arch, bytes);
   if (decoded.ok === false) {
     return failure(decoded.code, decoded.message, decoded.offset);
   }
-  const checked = crossCheck(bytes, decoded.insns);
+  const checked = crossCheckForArch(arch, bytes, decoded.insns);
   if (checked.ok === false) {
     const first: Disagreement | null = checked.disagreements.length > 0
       ? (checked.disagreements[0] as Disagreement)
@@ -520,7 +427,7 @@ export function proposeOffsets(input: ProposeInput): ProposeResult {
   }
   const insns = decoded.insns;
 
-  const moved = relocateFields(bytes, insns, at, oldLength, delta, input.outside_shifts);
+  const moved = relocateFields(bytes, insns, at, oldLength, delta, input.outside_shifts, arch);
   if (moved.ok === false) {
     return moved;
   }
@@ -538,13 +445,15 @@ export function proposeOffsets(input: ProposeInput): ProposeResult {
   for (let i = spanEnd; i < bytes.length; i++) {
     proposed.push(bytes[i] as number);
   }
-  for (const field of relocated) {
-    writeDisp(proposed, field.offset, field.new_disp, field.length);
+  for (let i = 0; i < relocated.length; i++) {
+    const field = relocated[i] as RelocatedField;
+    const place = moved.places[i] as RelocFieldPlace;
+    writeFieldDispForArch(arch, proposed, field.offset, field.new_disp, place);
   }
 
   // The proposal is checked the same way the window was: both decoders, over the whole
   // proposed bytes. A proposal that does not decode is refused rather than reported.
-  const redone = decodeLeaf(proposed);
+  const redone = decodeForArch(arch, proposed);
   if (redone.ok === false) {
     return failure(
       "undecodable",
@@ -552,7 +461,7 @@ export function proposeOffsets(input: ProposeInput): ProposeResult {
       redone.offset,
     );
   }
-  const rechecked = crossCheck(proposed, redone.insns);
+  const rechecked = crossCheckForArch(arch, proposed, redone.insns);
   if (rechecked.ok === false) {
     return failure(rechecked.code, rechecked.message, null);
   }

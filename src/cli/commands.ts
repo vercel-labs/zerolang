@@ -26,6 +26,13 @@ import {
 import { join } from "node:path";
 
 import {
+  DEFAULT_ARCH,
+  DEFAULT_ARCH_ID,
+  archById,
+  trapByteAt,
+  type ArchDescriptor,
+} from "../arch/descriptor.ts";
+import {
   checkReceipt,
   digestBytes,
   digestText,
@@ -96,7 +103,7 @@ import { offsetCommand } from "../offset/cli.ts";
 
 export const NAME = "zero";
 export const VERSION = "0.12.0";
-export const TARGET = "linux-x86_64";
+export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
 export const VERIFIER_VERSION = "0.12.0";
 
@@ -532,10 +539,11 @@ function slackRefusal(
   fileOffset: number,
   usedLength: number,
   capacity: number,
+  arch: ArchDescriptor = DEFAULT_ARCH,
 ): RangeRefusal | null {
   const end = fileOffset + capacity;
   for (let i = fileOffset + usedLength; i < end; i++) {
-    if (i < app.length && (app[i] as number) === 0xcc) {
+    if (i < app.length && (app[i] as number) === trapByteAt(arch, i - (fileOffset + usedLength))) {
       continue;
     }
     const offset = i - fileOffset;
@@ -545,7 +553,7 @@ function slackRefusal(
       message:
         "range " + rangeId + " has " + shown + " at offset " + String(offset) +
         ", past its used length " + String(usedLength) + "; every byte up to capacity " +
-        String(capacity) + " must be cc",
+        String(capacity) + " must be " + arch.trapPatternHex,
       offset,
       bytesHex: i < app.length ? toHex([app[i] as number]) : null,
       violatedInvariant: "trap padding",
@@ -973,7 +981,7 @@ function createCommand(args: Args): number {
   first.used_length = leaf.length;
   const app: number[] = [];
   for (let i = 0; i < end; i++) {
-    app.push(0xcc);
+    app.push(trapByteAt(DEFAULT_ARCH, i));
   }
   for (let i = 0; i < shaped.header.length; i++) {
     app[i] = shaped.header[i] as number;
@@ -1119,6 +1127,32 @@ function observeCommand(args: Args): number {
   }
   const range = chosen;
   const bytes = revision.app.slice(range.file_offset, range.file_offset + range.used_length);
+  // The flow describes the revision this report names, so its placements and its profile
+  // come from the authenticated receipt, not from working files an author may have changed
+  // since: `app` may hold unpublished bytes and `project.json` a newer ABI.
+  const acceptedRanges: RangeSpec[] = [];
+  for (const record of ranges) {
+    const spec: RangeSpec = {
+      range_id: record.range_id,
+      file_offset: record.file_offset,
+      capacity: record.capacity,
+      used_length: record.used_length,
+      allowed_edges: record.allowed_edges.slice(),
+    };
+    if (record.bundle !== undefined) {
+      spec.catalog = {
+        id: record.bundle.id,
+        version: record.bundle.version,
+        bundle_digest: record.bundle.digest,
+      };
+    }
+    acceptedRanges.push(spec);
+  }
+  const receiptArch = archById(revision.sealed.receipt.target);
+  const acceptedProfile = profileForAbi(
+    revision.sealed.receipt.abi,
+    receiptArch === null ? DEFAULT_ARCH : receiptArch,
+  ) ?? LEAF_PROFILE;
 
   // The same two facts `zero lsp` shows on hover: the decoded instruction boundaries, and
   // the verifier's abstract state before each instruction. The state is solved with this
@@ -1156,7 +1190,7 @@ function observeCommand(args: Args): number {
   /* The state before every instruction is a large answer for a large range, so it is
    * reported when it is asked for. The boundaries above are always reported. */
   if (hasFlag(args, "flow")) {
-    emit(JSON.stringify({ ...report, flow: rangeFlow(project, range, bytes) }, null, 2));
+    emit(JSON.stringify({ ...report, flow: rangeFlow(revision.app, acceptedRanges, acceptedProfile, range, bytes) }, null, 2));
     return EXIT_OK;
   }
   emit(JSON.stringify(report, null, 2));
@@ -1177,25 +1211,28 @@ type InstructionLine = {
  * none. The project's profile and placement targets are the ones `test` verifies with.
  */
 function rangeFlow(
-  project: Project,
+  app: readonly number[],
+  ranges: readonly RangeSpec[],
+  profile: LeafProfile,
   range: RangeRecord,
   bytes: readonly number[],
 ): { ok: true; steps: { offset: number; state: FlowSummary }[] } | { ok: false; code: string; message: string; offset: number | null } {
-  const spec = findRange(project, range.range_id);
-  if (spec !== null && spec.catalog !== undefined) {
-    return {
-      ok: false,
-      code: "catalog-range",
-      message: "range " + range.range_id + " holds " + spec.catalog.id + "@" + spec.catalog.version +
-        ", and its bundle contract is what verifies it",
-      offset: null,
-    };
+  for (const spec of ranges) {
+    if (spec.range_id === range.range_id && spec.catalog !== undefined) {
+      return {
+        ok: false,
+        code: "catalog-range",
+        message: "range " + range.range_id + " holds " + spec.catalog.id + "@" + spec.catalog.version +
+          ", and its bundle contract is what verifies it",
+        offset: null,
+      };
+    }
   }
-  const placed = placementTargets(project.app, project.file.ranges);
+  const placed = placementTargets(app, ranges);
   if (placed.ok === false) {
     return { ok: false, code: placed.code, message: placed.message, offset: null };
   }
-  const report = leafFlow(bytes, projectProfile(project), null, {
+  const report = leafFlow(bytes, profile, null, {
     callerRangeId: range.range_id,
     callerVa: range.file_offset,
     targets: placed.targets,
@@ -1506,9 +1543,11 @@ function writeCommand(args: Args): number {
     return refuse("receipt-untrusted", rangeDrift);
   }
 
+  const writeArch = archById(project.file.target) ?? DEFAULT_ARCH;
   const nextApp = project.app.slice();
   for (let i = 0; i < range.capacity; i++) {
-    nextApp[range.file_offset + i] = i < leaf.length ? (leaf[i] as number) : 0xcc;
+    nextApp[range.file_offset + i] =
+      i < leaf.length ? (leaf[i] as number) : trapByteAt(writeArch, i - leaf.length);
   }
   // One range moves. Every byte outside it is still the byte the accepted revision holds.
   let changedOutside = false;

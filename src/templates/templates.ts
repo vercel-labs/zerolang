@@ -24,11 +24,14 @@
  * The bytes below are the whole first page, so the only `0xCC` in the image is the trap
  * padding inside the range. The gap between the two segments is never mapped or entered.
  */
+import { DEFAULT_ARCH, X86_64_ARCH, type ArchDescriptor, type ArchId } from "../arch/descriptor.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 
 export type Template = {
   /** The name `--template` accepts. */
   name: string;
+  /** The Linux target architecture this template targets. */
+  target: ArchId;
   /** One line, printed by `zero create --list-templates`. */
   summary: string;
   /** The ABI the project file names, and so the profile that bounds every range. */
@@ -151,6 +154,7 @@ const ELF64_HEADER = [
 export const TEMPLATES: readonly Template[] = [
   {
     name: "elf64-pie",
+    target: X86_64_ARCH.id,
     summary: "a static PIE ELF64 container with one leaf range, at 0x1000 with 128 bytes",
     abi: "zerolang-leaf-v1",
     range_id: "leaf_main",
@@ -164,9 +168,19 @@ export const TEMPLATES: readonly Template[] = [
   },
 ];
 
-export function findTemplate(name: string): Template | null {
+export function templatesForArch(arch: ArchDescriptor = DEFAULT_ARCH): Template[] {
+  const out: Template[] = [];
   for (const template of TEMPLATES) {
-    if (template.name === name) {
+    if (template.target === arch.id) {
+      out.push(template);
+    }
+  }
+  return out;
+}
+
+export function findTemplate(name: string, arch: ArchDescriptor = DEFAULT_ARCH): Template | null {
+  for (const template of TEMPLATES) {
+    if (template.name === name && template.target === arch.id) {
       return template;
     }
   }

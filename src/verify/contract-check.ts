@@ -22,7 +22,8 @@ import type {
 } from "../catalog/schema.ts";
 import type { CallTarget } from "./calls.ts";
 import type { Violation } from "./cfg.ts";
-import type { DecodedInsn } from "./decode-x64.ts";
+import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import {
   MAX_TRACKED,
   READ_ONLY_REGIONS,
@@ -38,7 +39,7 @@ import {
   type RegionState,
   type RegVal,
 } from "./domain.ts";
-import { CALLEE_SAVED, REG_XMM, normalizeReg, type LeafProfile } from "./isa-profile.ts";
+import type { LeafProfile } from "./isa-profile.ts";
 
 /** The most length variables one routine may declare. */
 export const MAX_LENGTH_VARS = 4;
@@ -391,12 +392,13 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
     }
   }
 
-  const regs: RegVal[] = new Array<RegVal>(16);
-  for (let i = 0; i < 16; i++) {
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const regs: RegVal[] = new Array<RegVal>(arch.gprCount);
+  for (let i = 0; i < arch.gprCount; i++) {
     regs[i] = topVal();
   }
-  for (const name of CALLEE_SAVED) {
-    const index = regIndex(name);
+  for (const name of profile.calleeSaved) {
+    const index = archGprIndex(arch, name);
     if (index >= 0) {
       regs[index] = { tag: "saved", origReg: index };
     }
@@ -466,10 +468,11 @@ function checkOneWrittenReg(
   contract: RoutineContract,
   insn: DecodedInsn,
   profile: LeafProfile,
+  arch: ArchDescriptor,
   written: string,
   fromCallee: boolean,
 ): Violation | null {
-  const reg = normalizeReg(written);
+  const reg = archNormalizeReg(arch, written);
   if (reg === profile.stackReg) {
     return null;
   }
@@ -486,7 +489,7 @@ function checkOneWrittenReg(
     }
     return null;
   }
-  if (REG_XMM.indexOf(reg) >= 0) {
+  if (arch.vectorRegs.indexOf(reg) >= 0) {
     if (contract.abi.preserves.indexOf(reg) >= 0) {
       return refuse(
         "preserved-register",
@@ -505,7 +508,7 @@ function checkOneWrittenReg(
     }
     return null;
   }
-  if (CALLEE_SAVED.indexOf(reg) >= 0) {
+  if (arch.calleeSaved.indexOf(reg) >= 0) {
     return null;
   }
   if (contract.abi.clobbers.indexOf(reg) >= 0) {
@@ -553,6 +556,7 @@ export function checkContractRegisters(
   profile: LeafProfile,
   callTargets: ReadonlyMap<number, CallTarget> | null = null,
 ): Violation | null {
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
   for (const insn of insns) {
     if (insn.flagEffect !== "none" && contract.abi.preserves.indexOf("flags") >= 0) {
       return refuse(
@@ -563,7 +567,7 @@ export function checkContractRegisters(
       );
     }
     for (const written of insn.writesRegs) {
-      const problem = checkOneWrittenReg(contract, insn, profile, written, false);
+      const problem = checkOneWrittenReg(contract, insn, profile, arch, written, false);
       if (problem !== null) {
         return problem;
       }
@@ -572,13 +576,13 @@ export function checkContractRegisters(
       const target = callTargets.get(insn.offset);
       if (target !== undefined) {
         for (const clobbered of target.contract.abi.clobbers) {
-          const problem = checkOneWrittenReg(contract, insn, profile, clobbered, true);
+          const problem = checkOneWrittenReg(contract, insn, profile, arch, clobbered, true);
           if (problem !== null) {
             return problem;
           }
         }
         for (const ret of target.contract.abi.returns) {
-          const problem = checkOneWrittenReg(contract, insn, profile, ret.reg, true);
+          const problem = checkOneWrittenReg(contract, insn, profile, arch, ret.reg, true);
           if (problem !== null) {
             return problem;
           }
