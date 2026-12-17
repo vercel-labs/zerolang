@@ -5,8 +5,8 @@
   "target": "linux-x86_64",
   "isa_profile": "zerolang-simd-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:5e10dac2fa3997d74117345cf15da4770fd9af4b03e31ff349eac3dfdf296c75",
-  "code_bytes": 929,
+  "code_sha256": "sha256:befba0626521ab45c419efc4e3c2a314eb1ad256ff758232a4a2c2a63b635a43",
+  "code_bytes": 979,
   "rodata": null,
   "allowed_entry_offsets": [
     0
@@ -24,8 +24,22 @@
           "arena"
         ],
         "span_bytes": {
-          "op": "const",
-          "value": 4
+          "op": "mul",
+          "a": {
+            "op": "mul",
+            "a": {
+              "op": "param",
+              "reg": "rcx"
+            },
+            "b": {
+              "op": "param",
+              "reg": "r8"
+            }
+          },
+          "b": {
+            "op": "const",
+            "value": 4
+          }
         },
         "align": 4,
         "nullable": false
@@ -41,34 +55,28 @@
           "arena"
         ],
         "span_bytes": {
-          "op": "const",
-          "value": 4
+          "op": "mul",
+          "a": {
+            "op": "mul",
+            "a": {
+              "op": "param",
+              "reg": "rcx"
+            },
+            "b": {
+              "op": "param",
+              "reg": "r8"
+            }
+          },
+          "b": {
+            "op": "const",
+            "value": 4
+          }
         },
         "align": 4,
         "nullable": false
       },
       {
         "reg": "rdx",
-        "name": "fb_dims",
-        "kind": "struct_ptr",
-        "struct_type": "fb_dims_v1",
-        "access": "read",
-        "regions": [
-          "buf",
-          "rodata",
-          "scratch",
-          "stack",
-          "arena"
-        ],
-        "span_bytes": {
-          "op": "const",
-          "value": 16
-        },
-        "align": 16,
-        "nullable": false
-      },
-      {
-        "reg": "rcx",
         "name": "screen_tri",
         "kind": "struct_ptr",
         "struct_type": "screen_tri_v1",
@@ -86,6 +94,24 @@
         },
         "align": 16,
         "nullable": false
+      },
+      {
+        "reg": "rcx",
+        "name": "w",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 8192
+      },
+      {
+        "reg": "r8",
+        "name": "h",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 8192
       }
     ],
     "returns": [
@@ -101,6 +127,7 @@
     ],
     "clobbers": [
       "rax",
+      "rcx",
       "rdx",
       "r8",
       "r9",
@@ -124,7 +151,6 @@
       "flags"
     ],
     "preserves": [
-      "rcx",
       "rbx",
       "rsp",
       "rbp",
@@ -151,16 +177,8 @@
         "rdx"
       ],
       [
-        "rdi",
-        "rcx"
-      ],
-      [
         "rsi",
         "rdx"
-      ],
-      [
-        "rsi",
-        "rcx"
       ]
     ],
     "writes_only_declared_params": true
@@ -168,8 +186,15 @@
   "termination": {
     "kind": "nested_bounded_loop",
     "max_iterations": {
-      "op": "const",
-      "value": 67108864
+      "op": "mul",
+      "a": {
+        "op": "param",
+        "reg": "rcx"
+      },
+      "b": {
+        "op": "param",
+        "reg": "r8"
+      }
     }
   }
 }

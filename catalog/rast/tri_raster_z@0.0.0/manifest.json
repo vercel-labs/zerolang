@@ -3,13 +3,13 @@
   "id": "rast/tri_raster_z",
   "version": "0.0.0",
   "files": {
-    "contract.json": "sha256:00a7efa1c3c81ac882b47847436f39cf69444ca7a452ab0af73fa6bf0b411a85",
-    "convention.md": "sha256:6228e4abfefc14556e332dd3219f726d431f23aec95fcec5fe5efc6a3f5c7238",
+    "contract.json": "sha256:ce5d7e6b8b372ad5b6752ae3db6a70899889b50621e95fa7a271a0a5edfb9cc3",
+    "convention.md": "sha256:d6919339ba4de6b6c69011cd9f159060a7fb6efbcbd5d33d827909ce6764d9b7",
     "intent.md": "sha256:060929999877bfe28bb99e430e76c1e7693737c3e78e3abff9cc03b09d531286",
-    "proof-card.md": "sha256:2e77d669b2410bda4fc55b49dc149062b046c6edd3c02529d522cf69b4a649a3",
+    "proof-card.md": "sha256:1f5da7ccfb6c0be6e37670ed63ac9ddc1a1b83b05c7ad093d306994f815d7e62",
     "tests/public.json": "sha256:41f4220c1b24539fa0b4b631634c0c2ad669fe72e1f2c35b91ed058df9c9f736",
-    "x86_64.bin": "sha256:5e10dac2fa3997d74117345cf15da4770fd9af4b03e31ff349eac3dfdf296c75",
-    "x86_64.hex": "sha256:7b3833cc06c95cd9f249658af4404bc7b19294b06a6218df91314ad7e001d330"
+    "x86_64.bin": "sha256:befba0626521ab45c419efc4e3c2a314eb1ad256ff758232a4a2c2a63b635a43",
+    "x86_64.hex": "sha256:801960190f9ad8a1f28e3f56cd62ac9cce6c3d227268767d47040b613d4daad9"
   },
-  "bundle_digest": "sha256:fa10aacb4c910b1f34b72fd9a75c226a6b09db3f13fe44fadea1739df40c7b8e"
+  "bundle_digest": "sha256:cd0b4eb42211ea546bd469d3a60bedba04d0588f6f0843e4f9aacc2715ea61ed"
 }

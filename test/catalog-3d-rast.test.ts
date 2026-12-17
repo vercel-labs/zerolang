@@ -18,7 +18,7 @@ type RastSpec = {
 const PR8_ROUTINES: readonly RastSpec[] = [
   { id: "rast/zbuf_clear", dir: "catalog/rast/zbuf_clear@0.0.0", expectedBytes: 44, expectedStack: 0 },
   { id: "rast/clip_tri_frustum", dir: "catalog/rast/clip_tri_frustum@0.0.0", expectedBytes: 132, expectedStack: 0 },
-  { id: "rast/tri_raster_z", dir: "catalog/rast/tri_raster_z@0.0.0", expectedBytes: 929, expectedStack: 112 },
+  { id: "rast/tri_raster_z", dir: "catalog/rast/tri_raster_z@0.0.0", expectedBytes: 979, expectedStack: 112 },
 ];
 
 test("PR 8: all 3 rast/ bundles pass catalog validate and catalog verify", () => {
@@ -92,7 +92,7 @@ pr, ar = load_bin("rast/tri_raster_z@0.0.0")
 
 fn_zclear = ctypes.CFUNCTYPE(u64, u64, u32, f32_c)(az)
 fn_clip = ctypes.CFUNCTYPE(u32, u64, u64)(ac)
-fn_rast = ctypes.CFUNCTYPE(u32, u64, u64, u64, u64)(ar)
+fn_rast = ctypes.CFUNCTYPE(u32, u64, u64, u64, u32, u32)(ar)
 
 # --- 1. rast/zbuf_clear ---
 p_buf, a_buf = alloc_buf(4096 * 4)
@@ -209,17 +209,15 @@ def rast_ref(rgba, zbuf, w, h, tri):
 W, H = 16, 16
 p_rgba, a_rgba = alloc_buf(W * H * 4)
 p_zbuf, a_zbuf = alloc_buf(W * H * 4)
-p_dims, a_dims = alloc_buf(16)
 p_tri, a_tri = alloc_buf(96)
-p_dims.seek(0); p_dims.write(struct.pack("<4I", W, H, 0, 0))
 fn_zclear(a_zbuf, W * H, f32(1.0))
 
 tri_a = ([0.0, 0.0, 0.5, 1.0], [1.0, 0.0, 0.0, 1.0], [16.0, 0.0, 0.5, 1.0], [1.0, 0.0, 0.0, 1.0], [16.0, 16.0, 0.5, 1.0], [1.0, 0.0, 0.0, 1.0])
 tri_b = ([0.0, 0.0, 0.5, 1.0], [0.0, 1.0, 0.0, 1.0], [16.0, 16.0, 0.5, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 16.0, 0.5, 1.0], [0.0, 1.0, 0.0, 1.0])
 p_tri.seek(0); p_tri.write(struct.pack("<24f", *(x for v in tri_a for x in v)))
-wa = fn_rast(a_rgba, a_zbuf, a_dims, a_tri)
+wa = fn_rast(a_rgba, a_zbuf, a_tri, W, H)
 p_tri.seek(0); p_tri.write(struct.pack("<24f", *(x for v in tri_b for x in v)))
-wb = fn_rast(a_rgba, a_zbuf, a_dims, a_tri)
+wb = fn_rast(a_rgba, a_zbuf, a_tri, W, H)
 assert wa + wb == W * H, (wa, wb)
 
 # 3b. Depth occlusion test
@@ -227,16 +225,46 @@ fn_zclear(a_zbuf, W * H, f32(1.0))
 near_t = ([0.0, 0.0, 0.2, 1.0], [1.0, 0.0, 0.0, 1.0], [16.0, 0.0, 0.2, 1.0], [1.0, 0.0, 0.0, 1.0], [0.0, 16.0, 0.2, 1.0], [1.0, 0.0, 0.0, 1.0])
 far_t  = ([0.0, 0.0, 0.8, 1.0], [0.0, 0.0, 1.0, 1.0], [16.0, 0.0, 0.8, 1.0], [0.0, 0.0, 1.0, 1.0], [0.0, 16.0, 0.8, 1.0], [0.0, 0.0, 1.0, 1.0])
 p_tri.seek(0); p_tri.write(struct.pack("<24f", *(x for v in near_t for x in v)))
-wn = fn_rast(a_rgba, a_zbuf, a_dims, a_tri)
+wn = fn_rast(a_rgba, a_zbuf, a_tri, W, H)
 p_tri.seek(0); p_tri.write(struct.pack("<24f", *(x for v in far_t for x in v)))
-wf = fn_rast(a_rgba, a_zbuf, a_dims, a_tri)
+wf = fn_rast(a_rgba, a_zbuf, a_tri, W, H)
 assert wn > 0 and wf == 0, (wn, wf)
 
-# 3c. Pixel-exact match against Pineda oracle across 50 overlapping random triangles on 32x32
+# 3c. Contract-minimum 1x1 (4-byte) buffers right before PROT_NONE guard pages + hostile dims/coords
+libc = ctypes.CDLL("libc.so.6")
+libc.mprotect.argtypes = [u64, ctypes.c_size_t, ctypes.c_int]
+libc.mprotect.restype = ctypes.c_int
+
+def alloc_guarded_tail(nbytes):
+    # Two pages: first RW, second PROT_NONE. Place nbytes at the exact end of page 0.
+    p = mmap.mmap(-1, 8192, prot=mmap.PROT_READ | mmap.PROT_WRITE)
+    base = ctypes.addressof(ctypes.c_char.from_buffer(p))
+    assert libc.mprotect(base + 4096, 4096, 0) == 0
+    return p, base + 4096 - nbytes
+
+pg_rgba, ag_rgba = alloc_guarded_tail(4)
+pg_zbuf, ag_zbuf = alloc_guarded_tail(4)
+pg_zbuf.seek(4092); pg_zbuf.write(struct.pack("<f", 1.0))
+# Huge triangle extending far outside the 1x1 viewport must clip cleanly to pixel (0, 0) without faulting
+huge_t = ([-1e6, -1e6, 0.25, 1.0], [1.0, 0.5, 0.25, 1.0], [1e6, -1e6, 0.25, 1.0], [1.0, 0.5, 0.25, 1.0], [0.0, 1e6, 0.25, 1.0], [1.0, 0.5, 0.25, 1.0])
+p_tri.seek(0); p_tri.write(struct.pack("<24f", *(x for v in huge_t for x in v)))
+assert fn_rast(ag_rgba, ag_zbuf, a_tri, 1, 1) == 1
+# Hostile dimensions (0, >8192, overflow attempt 65536x65536) must reject with 0 and never touch guard pages
+for bw, bh in ((0, 1), (1, 0), (8193, 1), (1, 8193), (65536, 65536), (0xffffffff, 2)):
+    assert fn_rast(ag_rgba, ag_zbuf, a_tri, bw, bh) == 0
+# Hostile NaN and +inf vertices must not fault or write out of bounds
+for bad_t in (
+    ([float("nan"), 0, 0.2, 1], [1,1,1,1], [2, 0, 0.2, 1], [1,1,1,1], [0, 2, 0.2, 1], [1,1,1,1]),
+    ([-1e30, -1e30, 0.2, 1], [1,1,1,1], [1e30, -1e30, 0.2, 1], [1,1,1,1], [0, 1e30, 0.2, 1], [1,1,1,1]),
+):
+    pg_zbuf.seek(4092); pg_zbuf.write(struct.pack("<f", 1.0))
+    p_tri.seek(0); p_tri.write(struct.pack("<24f", *(x for v in bad_t for x in v)))
+    fn_rast(ag_rgba, ag_zbuf, a_tri, 1, 1)
+
+# 3d. Pixel-exact match against Pineda oracle across 50 overlapping random triangles on 32x32
 W, H = 32, 32
 p_rgba, a_rgba = alloc_buf(W * H * 4)
 p_zbuf, a_zbuf = alloc_buf(W * H * 4)
-p_dims.seek(0); p_dims.write(struct.pack("<4I", W, H, 0, 0))
 fn_zclear(a_zbuf, W * H, f32(1.0))
 p_rgba.seek(0); p_rgba.write(bytes(W * H * 4))
 ref_rgba = [0] * (W * H)
@@ -253,7 +281,7 @@ for _ in range(50):
     c2 = [f32(rng.random()) for _ in range(3)] + [1.0]
     tri = (p0, c0, p1, c1, p2, c2)
     p_tri.seek(0); p_tri.write(struct.pack("<24f", *(x for v in tri for x in v)))
-    got_w = fn_rast(a_rgba, a_zbuf, a_dims, a_tri)
+    got_w = fn_rast(a_rgba, a_zbuf, a_tri, W, H)
     want_w = rast_ref(ref_rgba, ref_zbuf, W, H, tri)
     assert got_w == want_w, (got_w, want_w)
     total_px += got_w
