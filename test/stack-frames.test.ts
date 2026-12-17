@@ -331,3 +331,102 @@ test("a join refuses a slot one path still holds a saved register in", () => {
   right.frame.slots.set(8, { kind: "local" });
   assert.equal(joinState(left, right), null);
 });
+
+// mov rax,rdi ; xchg rax,rcx ; test rsi,rsi ; jz +2 ; mov dl,[rax] ; ret
+const XCHG_OVER_POINTER = "48 89 f8 48 87 c8 48 85 f6 74 02 8a 10 c3";
+
+// The same program without the exchange, so rax is still the input buffer.
+const POINTER_WITHOUT_XCHG = "48 89 f8 48 85 f6 74 02 8a 10 c3";
+
+test("an instruction the transfer does not model drops the facts of what it writes", () => {
+  const control = verifyWith(POINTER_WITHOUT_XCHG);
+  assert.equal(control.ok, true, control.message);
+
+  // The exchange moves rcx into rax, so the load cannot be placed in the buffer.
+  const stale = verifyWith(XCHG_OVER_POINTER);
+  assert.equal(stale.ok, false);
+  assert.equal(stale.code, "illegal-memory-access");
+  assert.equal(stale.offset, 11);
+  assert.match(stale.message, /not a proven pointer/);
+});
+
+// sub rsp,0x18 ; mov [rsp],rdi ; add rsp,0x10 ; mov edx,1 ; call +0xea ;
+// mov rax,[rsp-16] ; test rsi,rsi ; jz +2 ; mov cl,[rax] ; add rsp,8 ; ret
+const CALL_OVER_RED_ZONE_SPILL =
+  "48 83 ec 18 48 89 3c 24 48 83 c4 10 ba 01 00 00 00 e8 ea 00 00 00 48 8b 44 24 f0 48 85 f6 74 02 8a 08 48 83 c4 08 c3";
+
+// The same spill reloaded while it is still inside the live frame.
+const RELOAD_IN_LIVE_FRAME = "48 83 ec 18 48 89 3c 24 48 8b 04 24 48 85 f6 74 02 8a 08 48 83 c4 18 c3";
+
+test("a call drops the frame slots below the stack pointer", () => {
+  const control = verifyWith(RELOAD_IN_LIVE_FRAME);
+  assert.equal(control.ok, true, control.message);
+
+  // The call writes its return address below rsp, so the reload cannot prove a pointer.
+  const stale = verifyWith(CALL_OVER_RED_ZONE_SPILL, SIMD_PROFILE, callTable(16));
+  assert.equal(stale.ok, false);
+  assert.equal(stale.code, "illegal-memory-access");
+  assert.equal(stale.offset, 32);
+  assert.match(stale.message, /not a proven pointer/);
+});
+
+// sub rsp,0x100 ; add rsp,0x100 ; mov [rsp-136],rdi ; ret
+const RELEASED_FRAME_STORE = "48 81 ec 00 01 00 00 48 81 c4 00 01 00 00 48 89 bc 24 78 ff ff ff c3";
+
+test("the frame rule refuses memory past the red zone once the frame is released", () => {
+  // The store sits 136 bytes below the current rsp: the frame it was allocated in is
+  // gone, and the red zone ends at 128, so the store reaches the caller's frame.
+  const report = verifyWith(RELEASED_FRAME_STORE);
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "illegal-memory-access");
+  assert.equal(report.offset, 14);
+  assert.match(report.message, /below the 128-byte red zone/);
+});
+
+// sub rsp,8 ; add rsp,8 ; mov edx,1 ; call +0xee ; ret
+const CALL_AFTER_RELEASE = "48 83 ec 08 48 83 c4 08 ba 01 00 00 00 e8 ee 00 00 00 c3";
+
+test("a call is aligned against the depth rsp sits at, not the peak the frame reached", () => {
+  // rsp is back at the entry depth, which is 8 bytes off a 16-byte boundary at the call,
+  // even though the frame once reached 8 bytes.
+  const report = verifyWith(CALL_AFTER_RELEASE, SIMD_PROFILE, callTable(16));
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "stack-imbalance");
+  assert.equal(report.offset, 13);
+  assert.match(report.message, /16-byte stack alignment/);
+});
+
+// push rbx ; push rbp ; mov byte [rsp+7],1 ; pop rbp ; pop rbx ; ret
+const BYTE_STORE_OVER_SAVED = "53 55 c6 44 24 07 01 5d 5b c3";
+
+test("a partial store clobbers the whole slot a saved register sits in", () => {
+  // The byte lands in the upper half of rbp's slot, so the pop cannot hand back the
+  // entry value even though it reads the metadata the push recorded.
+  const report = verifyWith(BYTE_STORE_OVER_SAVED);
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "stack-imbalance");
+  assert.equal(report.offset, 9);
+  assert.match(report.message, /rbp is not restored/);
+});
+
+// sub rsp,16 ; lea rax,[rdi+15] ; mov [rsp],rax ; inc rsi ; mov rax,[rsp] ; cmp rsi,17 ;
+// jne +3 ; mov cx,[rax] ; add rsp,16 ; ret
+const SPILLED_POINTER_TWO_BYTE_LOAD =
+  "48 83 ec 10 48 8d 47 0f 48 89 04 24 48 ff c6 48 8b 04 24 48 83 fe 11 75 03 66 8b 08 48 83 c4 10 c3";
+
+// The same program reading one byte, which the last byte of a 16-byte buffer holds.
+const SPILLED_POINTER_ONE_BYTE_LOAD =
+  "48 83 ec 10 48 8d 47 0f 48 89 04 24 48 ff c6 48 8b 04 24 48 83 fe 11 75 02 8a 08 48 83 c4 10 c3";
+
+test("a spilled pointer carries its joint relation with the counter across a reload", () => {
+  const oneByte = verifyWith(SPILLED_POINTER_ONE_BYTE_LOAD);
+  assert.equal(oneByte.ok, true, oneByte.message);
+
+  // The counter moved, so the spilled relation moved with it: two bytes at the last byte
+  // of the buffer would reach past it.
+  const twoBytes = verifyWith(SPILLED_POINTER_TWO_BYTE_LOAD);
+  assert.equal(twoBytes.ok, false);
+  assert.equal(twoBytes.code, "illegal-memory-access");
+  assert.equal(twoBytes.offset, 25);
+  assert.match(twoBytes.message, /bounded at 16/);
+});

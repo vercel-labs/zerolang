@@ -81,6 +81,9 @@ type CatState = {
 const MAX_CATALOG_CODE_BYTES = 4096;
 const MAX_CATALOG_STACK_BYTES = 512;
 
+/** The 64-bit name every write to the stack pointer is canonicalized to. */
+const STACK_POINTER = "rsp";
+
 function fail(
   code: string,
   message: string,
@@ -242,7 +245,7 @@ function checkMemAccesses(
     if (insn.opClass === "lea" || insn.opClass === "push" || insn.opClass === "pop") {
       continue;
     }
-    if (access.base === "rsp") {
+    if (normalizeReg(access.base) === STACK_POINTER) {
       if (access.index !== null) {
         return "indexed stack addressing is not allowed in catalog bundles";
       }
@@ -285,7 +288,6 @@ function checkClobbers(
 ): string | null {
   for (const written of insn.writesRegs) {
     const canon = normalizeReg(written);
-    if (canon === "rsp") continue;
     if (REG_XMM.indexOf(canon) >= 0) {
       if (contract.abi.preserves.indexOf(canon) >= 0) {
         return `writes ${canon}, which contract declares in abi.preserves`;
@@ -338,6 +340,9 @@ function stepCatalogInsn(
   if (insn.opClass === "pop") {
     const reg = insn.writesRegs[0] ?? "";
     const idx = gprIdx(reg);
+    if (idx < 0 || reg === STACK_POINTER) {
+      return { ok: false, code: "stack-imbalance", message: `invalid pop register ${reg}` };
+    }
     if (next.pushed.length === 0) {
       return { ok: false, code: "stack-imbalance", message: `pop ${reg} with empty saved-register stack` };
     }
@@ -355,9 +360,18 @@ function stepCatalogInsn(
     return { ok: true, state: next };
   }
 
-  // Handle explicit local stack frame sub/add rsp, imm
-  if (insn.dstReg === "rsp") {
+  // Every write of the stack pointer is decided here, at any width and in whichever
+  // operand position names it. `writesRegs` is canonical, so a write to esp, sp, or spl
+  // and the second operand of an exchange all arrive as a write to rsp. The only shape
+  // the frame model tracks is a constant sub/add of a multiple of eight through the
+  // 64-bit register.
+  if (insn.writesRegs.indexOf(STACK_POINTER) >= 0) {
+    const namesStackPointer =
+      insn.dstReg !== null &&
+      normalizeReg(insn.dstReg) === STACK_POINTER &&
+      (insn.dstSubReg === null || insn.dstSubReg === "full64");
     if (
+      namesStackPointer &&
       insn.opClass === "alu" &&
       (insn.opName === "sub" || insn.opName === "add") &&
       insn.srcReg === null &&

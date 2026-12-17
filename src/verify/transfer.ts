@@ -250,7 +250,9 @@ function recordFrameStores(state: FlowState, insn: DecodedInsn, profile: LeafPro
     if (depth < 8) {
       depth = 8;
     }
-    for (; depth <= range.hi; depth += 8) {
+    // Every slot the store covers, including the one holding its highest byte.
+    const last = frameSlotDepth(range.hi);
+    for (; depth <= last; depth += 8) {
       if (depth > state.frame.frameAlloc) {
         continue;
       }
@@ -765,8 +767,18 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
     return null;
   }
 
+  // Nothing above modeled this instruction, so the transfer cannot say what its writes
+  // leave behind. Every tracked register it writes loses its facts rather than keeping
+  // the ones it had before: an unmodeled write is an unknown value, not an unchanged one.
+  // The profile may admit the class for other reasons, and modeling one means adding a
+  // branch above it.
+  for (const written of insn.writesRegs) {
+    const index = regIndex(normalizeReg(written));
+    if (index >= 0) {
+      state.regs[index] = topVal();
+    }
+  }
   return null;
-
 }
 
 /**
@@ -859,47 +871,71 @@ function syncWalks(
   written: readonly string[],
 ): void {
   for (let i = 0; i < 16; i++) {
-    const value = after.regs[i] as RegVal;
-    if (!isPtr(value) || value.walks.length === 0) {
+    after.regs[i] = syncValueWalks(before, after, insn, written, after.regs[i] as RegVal);
+  }
+  // A spilled pointer keeps the same relations, so a counter the instruction moves has
+  // to move them in the slot too. The slot holds the value the store left, not a fresh
+  // copy of the register.
+  for (let depth = 8; depth <= after.frame.frameAlloc; depth += 8) {
+    const slot = after.frame.slots.get(depth);
+    if (slot === undefined || slot.kind !== "spill") {
       continue;
     }
-    const kept: Walk[] = [];
-    for (const walk of value.walks) {
-      let touched = false;
-      for (const name of written) {
-        if (normalizeReg(name) === walk.reg) {
-          touched = true;
-        }
-      }
-      if (!touched) {
-        kept.push({ reg: walk.reg, sum: walk.sum });
-        continue;
-      }
-      const step = exactStepApplied(before, after, insn, walk.reg);
-      if (step === null) {
-        continue;
-      }
-      kept.push({ reg: walk.reg, sum: walk.sum + step });
-    }
-    let same = kept.length === value.walks.length;
-    if (same) {
-      for (let k = 0; k < kept.length; k++) {
-        if ((kept[k] as Walk).sum !== (value.walks[k] as Walk).sum) {
-          same = false;
-        }
-      }
-    }
-    if (!same) {
-      after.regs[i] = ptrWalking(
-        value.offLo,
-        value.offHi,
-        value.maxOffMinusLen,
-        kept,
-        value.base,
-        value.nullable,
-      );
+    const synced = syncValueWalks(before, after, insn, written, slot.value);
+    if (synced !== slot.value) {
+      after.frame.slots.set(depth, { kind: "spill", value: synced });
     }
   }
+}
+
+/** One tracked value with each relation naming a written register carried or dropped. */
+function syncValueWalks(
+  before: FlowState,
+  after: FlowState,
+  insn: DecodedInsn | null,
+  written: readonly string[],
+  value: RegVal,
+): RegVal {
+  if (!isPtr(value) || value.walks.length === 0) {
+    return value;
+  }
+  const kept: Walk[] = [];
+  for (const walk of value.walks) {
+    let touched = false;
+    for (const name of written) {
+      if (normalizeReg(name) === walk.reg) {
+        touched = true;
+      }
+    }
+    if (!touched) {
+      kept.push({ reg: walk.reg, sum: walk.sum });
+      continue;
+    }
+    const step = exactStepApplied(before, after, insn, walk.reg);
+    if (step === null) {
+      continue;
+    }
+    kept.push({ reg: walk.reg, sum: walk.sum + step });
+  }
+  let same = kept.length === value.walks.length;
+  if (same) {
+    for (let k = 0; k < kept.length; k++) {
+      if ((kept[k] as Walk).sum !== (value.walks[k] as Walk).sum) {
+        same = false;
+      }
+    }
+  }
+  if (same) {
+    return value;
+  }
+  return ptrWalking(
+    value.offLo,
+    value.offHi,
+    value.maxOffMinusLen,
+    kept,
+    value.base,
+    value.nullable,
+  );
 }
 
 /**

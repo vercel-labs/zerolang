@@ -171,6 +171,19 @@ export function frameSlotDepth(depth: number): number {
   return Math.ceil(depth / 8) * 8;
 }
 
+/**
+ * Drops every slot deeper than the current `rsp`. A `call` writes the return address at
+ * `[rsp-8]` and hands the callee the red zone below it, so nothing a store left below
+ * the stack pointer the call was made at survives the call. A slot keyed at `depth`
+ * covers the bytes from `depth - 7` to `depth`, so every key above `rspOffset` is below
+ * the live frame.
+ */
+export function clobberBelowRsp(frame: FrameState): void {
+  for (let depth = frame.rspOffset + 8; depth <= frame.frameAlloc; depth += 8) {
+    frame.slots.delete(depth);
+  }
+}
+
 /** Two frames agree when every slot holds the same thing at the same depth. */
 export function equalFrame(a: FrameState, b: FrameState): boolean {
   if (a.rspOffset !== b.rspOffset || a.frameAlloc !== b.frameAlloc || a.pushes !== b.pushes) {

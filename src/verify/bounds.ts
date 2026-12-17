@@ -123,9 +123,11 @@ function stackOperand(disp: number): string {
 
 /**
  * Whether an access at `[rsp + disp]` stays in memory the routine owns. It has to lie
- * inside the frame the routine allocated, or in the red zone below the current `rsp`.
- * Depth zero is the return address at the entry `rsp`, and a slot that holds a saved
- * register is off limits until the `pop` that releases it.
+ * inside the live frame below the current `rsp`, or in the red zone below that `rsp`.
+ * The deepest extent the frame ever reached is not the live frame: once `add rsp`
+ * releases it, the bytes below the peak belong to the caller again except for the red
+ * zone. Depth zero is the return address at the entry `rsp`, and a slot that holds a
+ * saved register is off limits until the `pop` that releases it.
  */
 function frameAccessProblem(
   frame: FrameState,
@@ -134,7 +136,7 @@ function frameAccessProblem(
   width: number,
 ): string | null {
   const range = frameAccessRange(frame, disp, width);
-  const inFrame = range.lo >= 1 && range.hi <= frame.frameAlloc;
+  const inFrame = range.lo >= 1 && range.hi <= frame.rspOffset;
   const inRedZone =
     profile.redZoneBytes > 0 && range.lo >= frame.rspOffset + 1 && range.hi <= frame.rspOffset + profile.redZoneBytes;
   if (!inFrame && !inRedZone) {
@@ -162,7 +164,10 @@ function frameAccessProblem(
   if (depth < 8) {
     depth = 8;
   }
-  for (; depth <= range.hi; depth += 8) {
+  // The access meets every slot it touches, including the one that holds its highest
+  // byte: a store that covers the upper half of a slot rewrites the register saved there.
+  const last = frameSlotDepth(range.hi);
+  for (; depth <= last; depth += 8) {
     const slot = frame.slots.get(depth);
     if (slot !== undefined && slot.kind === "savedReg") {
       return (
