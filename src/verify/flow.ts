@@ -16,6 +16,8 @@ import { verifyStructure } from "./bounds.ts";
 import type { CallContext } from "./calls.ts";
 import { decodeLeaf } from "./decode-x64.ts";
 import type { CmpOperand, FlagFact, FlowState, FrameSlot, PtrVal, RegVal } from "./domain.ts";
+import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { crossCheckForArch } from "../arch/dispatch.ts";
 import { LEAF_PROFILE, REG8_NO_REX, profileVerdictFor, regName, regName64, type LeafProfile } from "./isa-profile.ts";
 
 /** A register the verifier can account for, and what it holds. */
@@ -247,6 +249,14 @@ export function leafFlow(
     if (verdict.ok === false) {
       return { ok: false, code: verdict.code, message: verdict.message, offset: insn.offset };
     }
+  }
+  // `verifyLeaf` proves a span only when both decoders agree on it, so a disagreement is a
+  // refusal here too: a state read from one decoder's view of bytes the other rejects is a
+  // proof for a span the verifier never accepted.
+  const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
+  const cross = crossCheckForArch(arch, bytes, decoded.insns);
+  if (cross.ok === false) {
+    return { ok: false, code: cross.code, message: cross.message, offset: null };
   }
   // The per-instruction checks are part of the proof, so a leaf the verifier refuses for an
   // unsafe access or an unproven return has no state to report. Reading the states without

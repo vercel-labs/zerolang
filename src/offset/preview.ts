@@ -61,6 +61,8 @@ export type RelocatedReport = {
   old_disp: number;
   new_disp: number;
   target: number;
+  /** The target's offset in the proposed document, which moves when the target sits at or after the edit. */
+  target_after: number;
   old_hex: string;
   new_hex: string;
 };
@@ -80,6 +82,7 @@ export function relocatedReport(base: number, field: RelocatedField): RelocatedR
     old_disp: field.old_disp,
     new_disp: field.new_disp,
     target: field.target + base,
+    target_after: field.target_after + base,
     old_hex: field.old_hex,
     new_hex: field.new_hex,
   };

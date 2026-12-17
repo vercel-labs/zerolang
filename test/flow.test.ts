@@ -162,6 +162,21 @@ test("a copy of a saved register is not reported as an unchanged register", () =
   assert.equal(last?.state.saved.indexOf("rax"), -1);
 });
 
+test("a span the two decoders disagree on has no state to report", () => {
+  // `verifyLeaf` proves a span only when both decoders agree, so a disagreement is a
+  // refusal here too: a state read from one decoder's view of bytes the other rejects
+  // would be a proof for a span the verifier never accepted.
+  const hex = "d2 e5 c3";
+  const verified = verifyLeaf(bytesOf(hex));
+  assert.equal(verified.ok, false, hex);
+  assert.equal(verified.ok === false ? verified.code : "", "decoder-disagreement", hex);
+  const flow = leafFlow(bytesOf(hex));
+  assert.equal(flow.ok, false, hex);
+  if (flow.ok === false && verified.ok === false) {
+    assert.equal(flow.code, verified.code, hex);
+  }
+});
+
 test("a leaf the verifier refuses for an unsafe access has no state to report", () => {
   // The per-instruction checks are part of the proof, so a leaf they reject has no state,
   // even though the abstract interpretation over it succeeded.

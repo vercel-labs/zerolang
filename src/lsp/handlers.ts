@@ -538,7 +538,7 @@ function hexNum(value: number): string {
 function fieldLine(field: RelocatedReport): string {
   return "`" + field.kind + "` at " + hexNum(field.insn_offset) + " becomes " +
     hexNum(field.insn_offset_after) + " with displacement `" + field.new_hex + "` (was `" +
-    field.old_hex + "`), reaching " + hexNum(field.target);
+    field.old_hex + "`), reaching " + hexNum(field.target_after);
 }
 
 /**
@@ -937,16 +937,24 @@ export function offsetPreviewAt(text: string | null, request: OffsetPreviewReque
   const local = at - span.startByte;
 
   if (request.new_hex !== undefined) {
-    const parsed = parseHexInput(request.new_hex);
-    if (parsed.ok === false) {
-      return previewRefusal(uri, "bad-hex", "new_hex is not hex", at);
+    // No bytes is a deletion of the span, which `zero offset propose` accepts, so an empty
+    // or blank `new_hex` means zero replacement bytes rather than a hex parse failure.
+    const replacementBytes: number[] = [];
+    if (request.new_hex.trim() !== "") {
+      const parsed = parseHexInput(request.new_hex);
+      if (parsed.ok === false) {
+        return previewRefusal(uri, "bad-hex", "new_hex is not hex", at);
+      }
+      for (const byte of parsed.bytes) {
+        replacementBytes.push(byte);
+      }
     }
     const expected = bytes.slice(local, local + oldLength);
     const proposed = proposeOffsets({
       bytes,
       at: local,
       expected,
-      replacement: parsed.bytes,
+      replacement: replacementBytes,
       outside_shifts: true,
     });
     if (proposed.ok === false) {

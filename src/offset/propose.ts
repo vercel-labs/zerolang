@@ -140,6 +140,8 @@ export type RelocatedField = {
   new_disp: number;
   /** The offset the field must keep reaching. */
   target: number;
+  /** Where that target sits once the edit lands: a target at or after the replaced span moves with it. */
+  target_after: number;
   old_hex: string;
   new_hex: string;
 };
@@ -361,6 +363,7 @@ export function relocateFields(
         old_disp: dispOld,
         new_disp: dispNew,
         target,
+        target_after: target + moved,
         old_hex: sliceHex(bytes, place.offset, place.offset + place.length),
         new_hex: encodeFieldDispForArch(arch, dispNew, place),
       });

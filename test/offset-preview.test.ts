@@ -65,6 +65,8 @@ test("a preview names the displacement bytes a longer span needs", () => {
   assert.equal(first?.kind, "jcc");
   assert.equal(first?.offset, 6);
   assert.equal(first?.target, 26);
+  // The `je done` target sits past the span, so the edit moves it with the code after it.
+  assert.equal(first?.target_after, 27);
   assert.equal(first?.old_disp, 19);
   assert.equal(first?.new_disp, 20);
   assert.equal(first?.old_hex, "13");
@@ -74,6 +76,8 @@ test("a preview names the displacement bytes a longer span needs", () => {
   assert.equal(second?.insn_offset_after, 25);
   assert.equal(second?.offset, 26);
   assert.equal(second?.target, 9);
+  // That target sits before the span, so it does not move.
+  assert.equal(second?.target_after, 9);
   assert.equal(second?.old_disp, -17);
   assert.equal(second?.new_disp, -18);
   assert.equal(second?.old_hex, "ef");
@@ -177,6 +181,7 @@ test("a report moves every offset by the caller's base", () => {
   assert.equal(report.insn_offset_after, field.insn_offset_after + 4096);
   assert.equal(report.offset, field.offset + 4096);
   assert.equal(report.target, field.target + 4096);
+  assert.equal(report.target_after, field.target_after + 4096);
   assert.equal(report.length, field.length);
   assert.equal(report.old_hex, field.old_hex);
   assert.equal(report.new_hex, field.new_hex);

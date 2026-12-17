@@ -235,7 +235,7 @@ test("hover previews the displacement bytes a length change of the instruction n
   const value = hoverAt(COUNTED, URI, { line: 5, character: 6 })?.contents.value ?? "";
 
   assert.match(value, /length change preview, proposals only:/);
-  assert.match(value, /1 byte shorter, `jcc` at 0x5 becomes 0x5 with displacement `12` \(was `13`\), reaching 0x1a/);
+  assert.match(value, /1 byte shorter, `jcc` at 0x5 becomes 0x5 with displacement `12` \(was `13`\), reaching 0x19/);
   assert.match(value, /1 byte longer, `jcc` at 0x18 becomes 0x19 with displacement `ee` \(was `ef`\), reaching 0x9/);
   assert.doesNotMatch(value, /2 bytes longer/);
 });
@@ -326,14 +326,30 @@ test("a preview request for a length change answers in document offsets", () => 
   assert.equal(first?.insn_offset_after, 5);
   assert.equal(first?.offset, 6);
   assert.equal(first?.target, 26);
+  assert.equal(first?.target_after, 27);
   assert.equal(first?.old_hex, "13");
   assert.equal(first?.new_hex, "14");
   assert.deepEqual(answer.text, [
     "offset preview: bytes 0xd to 0xf, 2 bytes become 3",
     "2 displacements move",
-    "- `jcc` at 0x5 becomes 0x5 with displacement `14` (was `13`), reaching 0x1a",
+    "- `jcc` at 0x5 becomes 0x5 with displacement `14` (was `13`), reaching 0x1b",
     "- `jcc` at 0x18 becomes 0x19 with displacement `ee` (was `ef`), reaching 0x9",
   ]);
+});
+
+test("a preview request with no bytes previews a deletion", () => {
+  // An empty `new_hex` removes the span, which `zero offset propose` also accepts. It is not
+  // a hex parse failure, and the offsets after the span move back by two.
+  const answer = offsetPreviewAt(COUNTED, { uri: URI, at: 13, old_length: 2, new_hex: "" });
+
+  assert.equal(answer.report.ok, true);
+  assert.equal(answer.report.delta, -2);
+  assert.equal(answer.report.new_length, 0);
+  assert.equal(answer.report.replacement_hex, "");
+  const reprised = answer.report.relocated[0];
+  assert.equal(reprised?.target, 26);
+  assert.equal(reprised?.target_after, 24);
+  assert.equal(answer.text[0], "offset preview: bytes 0xd to 0xf, 2 bytes become 0");
 });
 
 test("a preview request for supplied bytes reports the proposed window", () => {
