@@ -5,7 +5,7 @@
  * `scriptc --strict` for the shipped binary. Both must agree exactly on every
  * argument, every byte of output, and every exit code.
  */
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 
 import { parseJson, asArr, asObj, asSafeInt, asString, objGet } from "./catalog/json.ts";
 import { validateContract, type RoutineContract } from "./catalog/schema.ts";
@@ -17,7 +17,18 @@ import { sourceForOffset } from "./host/source-json.ts";
 import { parseHexInput } from "./verify/parse-hex.ts";
 import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, profileById, verifyLeaf, type LeafProfile, type VerifyResult } from "./verify/index.ts";
-import { verifyElf, type AuthoredRange, type CatalogRange, type ElfLayout, type ElfVerifyResult } from "./verify/elf.ts";
+import { placedRangeProblem, resolveBundle } from "./catalog/place.ts";
+import {
+  ENVELOPE_BYTES,
+  ENVELOPE_SHA256,
+  ENVELOPE_VA,
+  MAX_IMAGE_BYTES,
+  verifyElf,
+  type AuthoredRange,
+  type CatalogRange,
+  type ElfLayout,
+  type ElfVerifyResult,
+} from "./verify/elf.ts";
 import { loadProject, projectPath } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
 
@@ -315,6 +326,57 @@ function catalogRangesOf(dir: string): CatalogRange[] | number {
  * `zero verify-elf`: the whole-image ELF64 verifier. It reads the image and the project's
  * ranges, and prints the verifier's own report. It runs nothing.
  */
+
+const ELF_OPEN_FLAGS: number =
+  constants.O_RDONLY | (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
+
+type ElfFileRead =
+  | { ok: true; bytes: number[] }
+  | { ok: false; kind: "unreadable"; detail: string }
+  | { ok: false; kind: "too-large"; size: number };
+
+/**
+ * Opens an ELF path non-blocking, refuses non-regular files, checks `fstat` size before
+ * allocating, and reads at most `MAX_IMAGE_BYTES + 1` bytes.
+ */
+function readElfFileBounded(path: string): ElfFileRead {
+  let fd = -1;
+  try {
+    fd = openSync(path, ELF_OPEN_FLAGS);
+  } catch {
+    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (stat.isFile() === false) {
+      return { ok: false, kind: "unreadable", detail: `cannot read ${path}: not a regular file` };
+    }
+    if (stat.size > MAX_IMAGE_BYTES) {
+      return { ok: false, kind: "too-large", size: stat.size };
+    }
+    const limit = MAX_IMAGE_BYTES + 1;
+    const chunk = Buffer.alloc(65536);
+    const out: number[] = [];
+    while (out.length < limit) {
+      const remaining = limit - out.length;
+      const want = remaining < chunk.length ? remaining : chunk.length;
+      const n = readSync(fd, chunk, 0, want, null);
+      if (n <= 0) break;
+      for (let i = 0; i < n; i++) {
+        out.push(chunk[i] as number);
+      }
+    }
+    if (out.length > MAX_IMAGE_BYTES) {
+      return { ok: false, kind: "too-large", size: out.length };
+    }
+    return { ok: true, bytes: out };
+  } catch {
+    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function verifyElfCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const projectArg = flagValue(args, "--project");
@@ -333,15 +395,39 @@ function verifyElfCommand(args: readonly string[]): number {
     layout = layoutArg;
   }
 
-  const image: number[] = [];
-  try {
-    const bytes = readFileSync(elfArg);
-    for (const byte of bytes) {
-      image.push(byte);
+  const read = readElfFileBounded(elfArg);
+  if (read.ok === false) {
+    if (read.kind === "unreadable") {
+      return usageError(read.detail);
     }
-  } catch (error) {
-    return usageError(`cannot read ${elfArg}: ${(error as Error).message}`);
+    const refused: ElfVerifyResult = {
+      ok: false,
+      code: "elf-layout",
+      message: "the image is " + String(read.size) + " bytes, past the " + String(MAX_IMAGE_BYTES) + "-byte bound",
+      offset: null,
+      bytesHex: null,
+      violatedInvariant: "image bound",
+      elf: {
+        bytes: read.size,
+        sha256: "",
+        type: 0,
+        machine: 0,
+        entry: 0,
+        segments: [],
+        regions: [],
+        envelope: {
+          vaddr: ENVELOPE_VA,
+          file_offset: 0,
+          bytes: ENVELOPE_BYTES.length,
+          sha256: ENVELOPE_SHA256,
+        },
+      },
+      syscalls: [],
+    };
+    process.stdout.write(JSON.stringify(refused, null, 2) + "\n");
+    return EXIT_REJECTED;
   }
+  const image = read.bytes;
 
   const loaded = loadProject(projectArg);
   if (loaded.ok === false) {
@@ -364,8 +450,30 @@ function verifyElfCommand(args: readonly string[]): number {
   }
 
   const result: ElfVerifyResult = verifyElf(image, { ranges, catalog, layout });
+  if (result.ok === false) {
+    process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+    return EXIT_REJECTED;
+  }
+  // The range table records a catalog pin and the catalog pass checks the span. Neither
+  // reads the bundle, so the bytes in the image are checked against the ones the bundle
+  // was audited with here, before the image is reported as verified.
+  for (const range of loaded.project.file.ranges) {
+    if (range.catalog === undefined) {
+      continue;
+    }
+    const resolved = resolveBundle(range.catalog);
+    if (resolved.ok === false) {
+      process.stdout.write(JSON.stringify({ ok: false, code: resolved.code, message: resolved.message }, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    const problem = placedRangeProblem(image, range, resolved);
+    if (problem !== null) {
+      process.stdout.write(JSON.stringify({ ok: false, code: problem.code, message: problem.message }, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+  }
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
-  return result.ok ? EXIT_OK : EXIT_REJECTED;
+  return EXIT_OK;
 }
 
 function catalogCommand(args: readonly string[]): number {

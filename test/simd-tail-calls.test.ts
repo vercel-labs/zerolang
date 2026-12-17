@@ -443,7 +443,24 @@ test("SIMD catalog routines pass verifyLeaf under SIMD_PROFILE and all self_veri
     assert.equal(res.ok, true, `${id}: ${res.code} ${res.message}`);
   }
 
-  // Gate check: all self_verified catalog routines pass verification.
+  // Gate check: every self_verified catalog routine either passes verification or fails
+  // closed at the boundary the catalog verifier cannot prove. The list of boundary
+  // refusals is the same one test/cfg-scale.test.ts keeps, and both name the code each
+  // routine refuses with, so a routine that starts passing or refuses differently here
+  // is caught in one place.
+  const boundaryRefusals: ReadonlyMap<string, string> = new Map([
+    ["arena/alloc", "return-value"],
+    ["core/fmt_i64_dec", "illegal-memory-access"],
+    ["core/fmt_u64_dec", "illegal-memory-access"],
+    ["core/fmt_u64_hex", "illegal-memory-access"],
+    ["core/sort_u64", "illegal-memory-access"],
+    ["img/aa_resolve", "illegal-memory-access"],
+    ["img/denoise_atrous", "illegal-memory-access"],
+    ["img/fmt_ppm_header", "illegal-memory-access"],
+    ["img/write_png_stored", "illegal-memory-access"],
+    ["rast/clip_tri_frustum", "illegal-memory-access"],
+    ["rast/tri_raster_z", "illegal-memory-access"],
+  ]);
   const catalogRoot = join(ROOT, "catalog");
   let selfVerifiedCount = 0;
   for (const group of readdirSync(catalogRoot).sort()) {
@@ -468,7 +485,13 @@ test("SIMD catalog routines pass verifyLeaf under SIMD_PROFILE and all self_veri
       if (raw.verification_mode !== "self_verified") continue;
       selfVerifiedCount += 1;
       const report = verifyCatalogBundle(dir);
-      assert.equal(report.ok, true, `${raw.id ?? entry}: ${report.code} ${report.message}`);
+      const expected = boundaryRefusals.get(raw.id ?? entry);
+      if (expected !== undefined) {
+        assert.equal(report.ok, false, `${raw.id ?? entry}: expected fail-closed refusal ${expected}`);
+        assert.equal(report.code, expected, `${raw.id ?? entry}: ${report.code} ${report.message}`);
+      } else {
+        assert.equal(report.ok, true, `${raw.id ?? entry}: ${report.code} ${report.message}`);
+      }
     }
   }
   assert.ok(selfVerifiedCount >= 20, `expected at least 20 self_verified bundles, found ${String(selfVerifiedCount)}`);

@@ -350,6 +350,11 @@ function narrowRange(subReg: string | null): RegVal {
 
 function shiftVal(value: RegVal, delta: number): RegVal {
   if (value.tag === "ptr") {
+    // Pointer arithmetic on a nullable pointer can turn NULL into a non-zero address,
+    // so a subsequent null check cannot restore region provenance.
+    if (value.nullable && delta !== 0) {
+      return topVal();
+    }
     // A pointer that moves by a constant keeps its offset interval and its joint
     // relations, both moved by the same step.
     const offLo = value.offLo + delta;
@@ -576,14 +581,18 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
         } else if (access.base !== null && access.index === null) {
           const base = getReg(state, access.base);
           if (isPtr(base)) {
-            value = ptrWalking(
-              base.offLo + access.disp,
-              base.offHi + access.disp,
-              base.maxOffMinusLen === null ? null : base.maxOffMinusLen + access.disp,
-              shiftWalks(base.walks, access.disp),
-              base.base,
-              base.nullable,
-            );
+            if (base.nullable && access.disp !== 0) {
+              value = topVal();
+            } else {
+              value = ptrWalking(
+                base.offLo + access.disp,
+                base.offHi + access.disp,
+                base.maxOffMinusLen === null ? null : base.maxOffMinusLen + access.disp,
+                shiftWalks(base.walks, access.disp),
+                base.base,
+                base.nullable,
+              );
+            }
           } else if (isInt(base)) {
             const lo = base.lo + access.disp;
             const hi = base.hi + access.disp;
@@ -592,13 +601,13 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
         } else if (access.base !== null && access.index !== null && access.scale === 1) {
           const base = getReg(state, access.base);
           const index = getReg(state, access.index);
-          if (isPtr(base) && isInt(index) && base.offLo === 0 && base.offHi === 0) {
+          if (isPtr(base) && !base.nullable && isInt(index) && base.offLo === 0 && base.offHi === 0) {
             value = ptrVal(
               index.lo + access.disp,
               index.hi + access.disp,
               index.maxMinusLen === null ? null : index.maxMinusLen + access.disp,
               base.base,
-              base.nullable,
+              false,
             );
           }
         }
@@ -617,7 +626,11 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
       return "untracked-rsp";
     }
     const nextOffset = op === "sub" ? state.frame.rspOffset + step : state.frame.rspOffset - step;
-    if (nextOffset < state.frame.pushes * 8) {
+    const minDepth =
+      state.frame.pushedDepths.length > 0
+        ? (state.frame.pushedDepths[state.frame.pushedDepths.length - 1] as number)
+        : 0;
+    if (nextOffset < state.frame.pushes * 8 || nextOffset < minDepth) {
       return "frame-underflow";
     }
     if (nextOffset > profile.maxFrameBytes) {
@@ -759,6 +772,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
     }
     state.frame.rspOffset = nextOffset;
     state.frame.pushes = pushes;
+    state.frame.pushedDepths.push(nextOffset);
     if (nextOffset > state.frame.frameAlloc) {
       state.frame.frameAlloc = nextOffset;
     }
@@ -772,12 +786,17 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
 
   if (op === "pop") {
     const reg = insn.dstReg;
-    if (reg === null || state.frame.pushes === 0 || state.frame.rspOffset < 8) {
+    const topPushed =
+      state.frame.pushedDepths.length > 0
+        ? (state.frame.pushedDepths[state.frame.pushedDepths.length - 1] as number)
+        : -1;
+    if (reg === null || state.frame.pushes === 0 || state.frame.rspOffset < 8 || topPushed !== state.frame.rspOffset) {
       return "pop-without-push";
     }
     const depth = state.frame.rspOffset;
     const slot = state.frame.slots.get(depth);
     state.frame.slots.delete(depth);
+    state.frame.pushedDepths.pop();
     state.frame.rspOffset = depth - 8;
     state.frame.pushes = state.frame.pushes - 1;
     if (slot !== undefined && slot.kind === "savedReg") {
@@ -1348,12 +1367,13 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
     return next.lenLo > next.lenHi ? null : next;
   }
 
-  // A sign flag says the result is non-negative, which is a bound the domain can hold:
-  // a `sub` that counts down followed by `jns` is a loop that stops at zero.
+  // A sign flag says the result is non-negative only when comparing against zero at a
+  // width that covers the full register's proven range.
   if ((cc === "ns" || cc === "s") && flags.kind === "cmp" && flags.width !== 64) {
     const result = flags.lhs;
-    if (result.kind === "reg" && flags.rhs.kind === "imm") {
-      if (cc === "ns") {
+    if (result.kind === "reg" && flags.rhs.kind === "imm" && flags.rhs.val === 0) {
+      const bounds = operandBounds(next, result, flags.width);
+      if (bounds !== null && cc === "ns") {
         tightenRegister(next, result.reg, 0, signMax(flags.width));
       }
       return next.lenLo > next.lenHi ? null : next;

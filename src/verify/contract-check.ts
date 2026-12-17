@@ -20,6 +20,7 @@ import type {
   RoutineContract,
   SpanExpr,
 } from "../catalog/schema.ts";
+import type { CallTarget } from "./calls.ts";
 import type { Violation } from "./cfg.ts";
 import type { DecodedInsn } from "./decode-x64.ts";
 import {
@@ -485,71 +486,140 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
   };
 }
 
+function isWritableParam(contract: RoutineContract, reg: string): boolean {
+  for (const param of contract.abi.params) {
+    if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
+      continue;
+    }
+    if (param.reg === reg) {
+      return param.access !== "read";
+    }
+  }
+  return false;
+}
+
+function checkOneWrittenReg(
+  contract: RoutineContract,
+  insn: DecodedInsn,
+  profile: LeafProfile,
+  written: string,
+  fromCallee: boolean,
+): Violation | null {
+  const reg = normalizeReg(written);
+  if (reg === profile.stackReg) {
+    return null;
+  }
+  if (reg === "flags") {
+    if (contract.abi.preserves.indexOf("flags") >= 0) {
+      return refuse(
+        "preserved-register",
+        insn,
+        "preserved registers",
+        fromCallee
+          ? "call clobbers flags, which the contract declares in abi.preserves"
+          : "modifies flags, which the contract declares in abi.preserves",
+      );
+    }
+    return null;
+  }
+  if (REG_XMM.indexOf(reg) >= 0) {
+    if (contract.abi.preserves.indexOf(reg) >= 0) {
+      return refuse(
+        "preserved-register",
+        insn,
+        "preserved registers",
+        `writes ${reg}, which the contract declares in abi.preserves`,
+      );
+    }
+    if (contract.schema === "zerolang-contract-v2" && contract.abi.clobbers.indexOf(reg) < 0) {
+      return refuse(
+        "undeclared-write",
+        insn,
+        "clobbered registers",
+        `writes ${reg}, which the contract does not declare in abi.clobbers`,
+      );
+    }
+    return null;
+  }
+  if (CALLEE_SAVED.indexOf(reg) >= 0) {
+    return null;
+  }
+  if (contract.abi.clobbers.indexOf(reg) >= 0) {
+    return null;
+  }
+  let declaredReturn = false;
+  for (const ret of contract.abi.returns) {
+    if (ret.reg === reg) {
+      declaredReturn = true;
+    }
+  }
+  if (declaredReturn) {
+    return null;
+  }
+  if (contract.abi.preserves.indexOf(reg) >= 0) {
+    return refuse(
+      "preserved-register",
+      insn,
+      "preserved registers",
+      fromCallee
+        ? `call clobbers ${reg}, which the contract declares in abi.preserves`
+        : `writes ${reg}, which the contract declares in abi.preserves`,
+    );
+  }
+  return refuse(
+    "undeclared-write",
+    insn,
+    "clobbered registers",
+    fromCallee
+      ? `call clobbers ${reg}, which the contract declares in neither abi.clobbers nor abi.returns`
+      : `writes ${reg}, which the contract declares in neither abi.clobbers nor abi.returns`,
+  );
+}
+
 /**
  * Checks the register discipline a contract declares over the whole body: nothing it
- * preserves may be written, and every general-purpose register it writes must be a
- * clobber or a declared return. A preserved callee-saved register is written by the
- * `push` that saves it, so it is left to the stack rules, which prove the restore.
+ * preserves may be written (directly or via a resolved callee), and every register it
+ * writes must be a clobber or a declared return. A preserved callee-saved register is
+ * written by the `push` that saves it, so it is left to the stack rules, which prove the
+ * restore.
  */
 export function checkContractRegisters(
   contract: RoutineContract,
   insns: readonly DecodedInsn[],
   profile: LeafProfile,
+  callTargets: ReadonlyMap<number, CallTarget> | null = null,
 ): Violation | null {
   for (const insn of insns) {
-    for (const written of insn.writesRegs) {
-      const reg = normalizeReg(written);
-      if (reg === profile.stackReg || reg === "flags") {
-        continue;
-      }
-      if (REG_XMM.indexOf(reg) >= 0) {
-        if (contract.abi.preserves.indexOf(reg) >= 0) {
-          return refuse(
-            "preserved-register",
-            insn,
-            "preserved registers",
-            `writes ${reg}, which the contract declares in abi.preserves`,
-          );
-        }
-        if (contract.schema === "zerolang-contract-v2" && contract.abi.clobbers.indexOf(reg) < 0) {
-          return refuse(
-            "undeclared-write",
-            insn,
-            "clobbered registers",
-            `writes ${reg}, which the contract does not declare in abi.clobbers`,
-          );
-        }
-        continue;
-      }
-      if (CALLEE_SAVED.indexOf(reg) >= 0) {
-        continue;
-      }
-      if (contract.abi.clobbers.indexOf(reg) >= 0) {
-        continue;
-      }
-      let declaredReturn = false;
-      for (const ret of contract.abi.returns) {
-        if (ret.reg === reg) {
-          declaredReturn = true;
-        }
-      }
-      if (declaredReturn) {
-        continue;
-      }
-      if (contract.abi.preserves.indexOf(reg) >= 0) {
-        return refuse(
-          "preserved-register",
-          insn,
-          "preserved registers",
-          `writes ${reg}, which the contract declares in abi.preserves`,
-        );
-      }
+    if (insn.flagEffect !== "none" && contract.abi.preserves.indexOf("flags") >= 0) {
       return refuse(
-        "undeclared-write",
+        "preserved-register",
         insn,
-        "clobbered registers",
-        `writes ${reg}, which the contract declares in neither abi.clobbers nor abi.returns`,
+        "preserved registers",
+        "modifies flags, which the contract declares in abi.preserves",
       );
+    }
+    for (const written of insn.writesRegs) {
+      const problem = checkOneWrittenReg(contract, insn, profile, written, false);
+      if (problem !== null) {
+        return problem;
+      }
+    }
+    if (insn.opClass === "call" && callTargets !== null) {
+      const target = callTargets.get(insn.offset);
+      if (target !== undefined) {
+        for (const clobbered of target.contract.abi.clobbers) {
+          const problem = checkOneWrittenReg(contract, insn, profile, clobbered, true);
+          if (problem !== null) {
+            return problem;
+          }
+        }
+        for (const ret of target.contract.abi.returns) {
+          const problem = checkOneWrittenReg(contract, insn, profile, ret.reg, true);
+          if (problem !== null) {
+            return problem;
+          }
+        }
+      }
     }
   }
   return null;

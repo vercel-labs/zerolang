@@ -88,6 +88,8 @@ export type FrameState = {
   rspOffset: number;
   frameAlloc: number;
   pushes: number;
+  /** Depths (from entry rsp) allocated by live `push` instructions, in LIFO order. */
+  pushedDepths: number[];
   slots: Map<number, FrameSlot>;
 };
 
@@ -139,7 +141,7 @@ export type FlowState = {
 
 /** A frame with nothing allocated and nothing on it: the state at a routine's entry. */
 export function emptyFrame(): FrameState {
-  return { rspOffset: 0, frameAlloc: 0, pushes: 0, slots: new Map<number, FrameSlot>() };
+  return { rspOffset: 0, frameAlloc: 0, pushes: 0, pushedDepths: [], slots: new Map<number, FrameSlot>() };
 }
 
 export function copyFrame(frame: FrameState): FrameState {
@@ -152,7 +154,13 @@ export function copyFrame(frame: FrameState): FrameState {
       }
     }
   }
-  return { rspOffset: frame.rspOffset, frameAlloc: frame.frameAlloc, pushes: frame.pushes, slots: slots };
+  return {
+    rspOffset: frame.rspOffset,
+    frameAlloc: frame.frameAlloc,
+    pushes: frame.pushes,
+    pushedDepths: frame.pushedDepths.slice(),
+    slots: slots,
+  };
 }
 
 /**
@@ -188,9 +196,22 @@ export function clobberBelowRsp(frame: FrameState): void {
   }
 }
 
+function equalDepths(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 /** Two frames agree when every slot holds the same thing at the same depth. */
 export function equalFrame(a: FrameState, b: FrameState): boolean {
-  if (a.rspOffset !== b.rspOffset || a.frameAlloc !== b.frameAlloc || a.pushes !== b.pushes) {
+  if (
+    a.rspOffset !== b.rspOffset ||
+    a.frameAlloc !== b.frameAlloc ||
+    a.pushes !== b.pushes ||
+    !equalDepths(a.pushedDepths, b.pushedDepths)
+  ) {
     return false;
   }
   for (let depth = 8; depth <= a.frameAlloc; depth += 8) {
@@ -653,7 +674,12 @@ export function copyState(state: FlowState): FlowState {
  * join of the two stored values.
  */
 export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
-  if (a.rspOffset !== b.rspOffset || a.frameAlloc !== b.frameAlloc || a.pushes !== b.pushes) {
+  if (
+    a.rspOffset !== b.rspOffset ||
+    a.frameAlloc !== b.frameAlloc ||
+    a.pushes !== b.pushes ||
+    !equalDepths(a.pushedDepths, b.pushedDepths)
+  ) {
     return null;
   }
   const slots = new Map<number, FrameSlot>();
@@ -668,7 +694,13 @@ export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
       slots.set(depth, joined);
     }
   }
-  return { rspOffset: a.rspOffset, frameAlloc: a.frameAlloc, pushes: a.pushes, slots: slots };
+  return {
+    rspOffset: a.rspOffset,
+    frameAlloc: a.frameAlloc,
+    pushes: a.pushes,
+    pushedDepths: a.pushedDepths.slice(),
+    slots: slots,
+  };
 }
 
 /**
@@ -923,7 +955,8 @@ export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limi
   if (
     oldFrame.rspOffset !== incomingFrame.rspOffset ||
     oldFrame.frameAlloc !== incomingFrame.frameAlloc ||
-    oldFrame.pushes !== incomingFrame.pushes
+    oldFrame.pushes !== incomingFrame.pushes ||
+    !equalDepths(oldFrame.pushedDepths, incomingFrame.pushedDepths)
   ) {
     return null;
   }
@@ -949,6 +982,7 @@ export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limi
     rspOffset: oldFrame.rspOffset,
     frameAlloc: oldFrame.frameAlloc,
     pushes: oldFrame.pushes,
+    pushedDepths: oldFrame.pushedDepths.slice(),
     slots,
   };
 }
