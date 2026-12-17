@@ -19,7 +19,7 @@
  * that is not a JSON-RPC 2.0 object is -32600, an unknown method is -32601, and a
  * request whose params this server cannot read is -32602.
  */
-import { readSync } from "node:fs";
+import { readSync, writeSync } from "node:fs";
 import {
   diagnosticsFor,
   applyChange,
@@ -329,7 +329,11 @@ export function runLspServer(version: string): number {
   let buffer: Buffer = Buffer.alloc(0);
 
   const write: Writer = (payload: string) => {
-    process.stdout.write(encodeFrame(payload));
+    const encoded: Buffer = encodeFrame(payload);
+    let written = 0;
+    while (written < encoded.length) {
+      written += writeSync(1, encoded, written, encoded.length - written);
+    }
   };
 
   /* Read descriptor 0 directly instead of attaching process.stdin event listeners, which
