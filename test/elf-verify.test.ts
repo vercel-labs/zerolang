@@ -1094,3 +1094,30 @@ test("padding reports cover every gap between many ranges in file order", () => 
   assert.equal(paddings[0]?.capacity, 0x200 - envelopeLen);
   assert.equal(paddings[64]?.file_offset, CODE_OFFSET + 0x200 + 63 * 0x200 + 0x10);
 });
+
+test("syscallPolicy ignores an empty span before a nonempty span when computing offsets", () => {
+  const policy = syscallPolicy([
+    {
+      span_id: "unused-before",
+      kind: "authored",
+      file_offset: 120,
+      bytes: [],
+      audited: false,
+      side_effect_class: null,
+    },
+    {
+      span_id: "nonempty-after",
+      kind: "authored",
+      file_offset: 160,
+      bytes: [0x0f, 0x05, 0xc3],
+      audited: false,
+      side_effect_class: null,
+    },
+  ]);
+  assert.equal(policy.ok, false);
+  assert.equal(policy.code, "elf-syscall");
+  assert.equal(policy.offset, 160);
+  assert.equal(policy.sites.length, 1);
+  assert.equal(policy.sites[0]?.file_offset, 160);
+  assert.equal(policy.sites[0]?.span_id, "nonempty-after");
+});

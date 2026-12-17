@@ -102,7 +102,12 @@ export function syscallPolicy(spans: readonly SyscallSpan[]): SyscallPolicyResul
   const sites: SyscallSite[] = [];
   let refusal: SyscallPolicyRefusal | null = null;
 
-  const ordered: SyscallSpan[] = spans.slice();
+  const ordered: SyscallSpan[] = [];
+  for (const span of spans) {
+    if (span.bytes.length > 0) {
+      ordered.push(span);
+    }
+  }
   ordered.sort((a, b) => a.file_offset - b.file_offset);
 
   // Partition sorted spans into maximal contiguous runs (by file_offset + bytes.length)
