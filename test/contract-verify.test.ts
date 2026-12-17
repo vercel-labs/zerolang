@@ -368,6 +368,9 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "core/sort_u64", code: "contract-unsupported" },
   /* The geom bundles declare the SIMD profile, so the v1 leaf profile refuses them.
    * `zero catalog verify` proves them against their own contract. */
+  { id: "geom/bvh_build_sah", code: "opcode-not-allowed" },
+  { id: "geom/bvh_traverse", code: "opcode-not-allowed" },
+  { id: "geom/grid_traverse", code: "opcode-not-allowed" },
   { id: "geom/ray_aabb", code: "opcode-not-allowed" },
   { id: "geom/ray_tri", code: "opcode-not-allowed" },
   { id: "geom/sdf_round_box", code: "opcode-not-allowed" },
