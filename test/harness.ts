@@ -62,6 +62,9 @@ export function packageJson(): PackageJson {
 export const CASES: readonly (readonly string[])[] = [
   ["--version", "--json"],
   ["verify-leaf", "--hex", "31 c0 c3"],
+  ["verify-leaf", "--profile", "zerolang-func-v2", "--hex", "48 83 ec 10 48 89 3c 24 48 8b 04 24 48 83 c4 10 c3"],
+  ["verify-leaf", "--profile", "zerolang-func-v2", "--hex", "0f 28 c0 c3"],
+  ["verify-leaf", "--profile", "no-such-profile", "--hex", "31 c0 c3"],
   ["verify-leaf", "--hex", "0f 05 c3"],
   ["verify-leaf", "--hex", "31 c0 eb fd"],
   ["verify-leaf", "--hex", "31 c0 48 85 f6 74 13 31 d2 80 3c 17 0a 75 03 48 ff c0 48 ff c2 48 39 f2 72 ef c3"],

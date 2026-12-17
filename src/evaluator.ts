@@ -15,7 +15,7 @@ import { parseCallContext, type CallContext } from "./verify/calls.ts";
 import { sourceForOffset } from "./host/source-json.ts";
 import { parseHexInput } from "./verify/parse-hex.ts";
 import { parseHexWithMap } from "./verify/source-map.ts";
-import { LEAF_PROFILE, verifyLeaf, type VerifyResult } from "./verify/index.ts";
+import { LEAF_PROFILE, profileById, verifyLeaf, type LeafProfile, type VerifyResult } from "./verify/index.ts";
 import { verifyElf, type AuthoredRange, type CatalogRange, type ElfLayout, type ElfVerifyResult } from "./verify/elf.ts";
 import { loadProject, projectPath } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
@@ -134,12 +134,22 @@ function verifyCommand(args: readonly string[]): number {
   const fileArg = flagValue(args, "--file");
   const callsArg = flagValue(args, "--calls");
   const callerVaArg = flagValue(args, "--caller-va");
+  const profileArg = flagValue(args, "--profile");
 
   if (hexArg !== null && fileArg !== null) {
     return usageError("pass either --hex or --file, not both");
   }
   if (hexArg === null && fileArg === null) {
     return usageError("verify-leaf needs --hex \"<bytes>\" or --file <path>");
+  }
+
+  let profile: LeafProfile = LEAF_PROFILE;
+  if (profileArg !== null) {
+    const resolved = profileById(profileArg);
+    if (resolved === null) {
+      return usageError(`unknown profile "${profileArg}"; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1`);
+    }
+    profile = resolved;
   }
 
   let text = hexArg ?? "";
@@ -182,7 +192,7 @@ function verifyCommand(args: readonly string[]): number {
     callCtx = resolved;
   }
 
-  const result: VerifyResult = verifyLeaf(parsed.bytes, LEAF_PROFILE, callCtx, null, parsed.lines);
+  const result: VerifyResult = verifyLeaf(parsed.bytes, profile, callCtx, null, parsed.lines);
   /* A hex file is a source with lines, so a refusal names the line, the label, and the
    * author comment it landed on. The verifier's own report is unchanged: the source JSON
    * is added beside it, never in place of it. */
