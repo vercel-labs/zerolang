@@ -126,7 +126,11 @@ leaf on its own.
 ### Source lines with `--file`
 
 A hex file names its own lines. With `--file`, a refusal maps the offset back to the line, the
-label, and the author comment, and adds the neighbouring lines to the report.
+label, and the author comment, and adds the neighbouring lines to the report under `source`, the
+line map's own object. The branch check reports under `sourceTargets` instead: the annotation lines
+it read, the labels the source defines, and the branch and call annotations whose target the bytes
+reach. A refusal from that check carries `sourceLine`, `intendedLabel`, `intendedOffset`, and
+`actualTarget` beside `code`, `message`, and `offset`.
 
 ```text non-leaf title="bad.hex"
 0000: 31 c0          ; xor eax, eax

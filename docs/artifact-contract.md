@@ -280,6 +280,37 @@ as `call` on a line that begins `eb`, is also a `branch-target-mismatch`. A labe
 source never defines is `label-unknown`, and a label defined at two offsets is
 `label-duplicate`. A line inside a `; data:` span is not read for branches.
 
+A comment that names a target is also checked against the decode, and that check is the
+verifier's own: the lens above reads the displacement out of the bytes, while the
+verifier decodes the line and compares the target the instruction reaches with the name.
+The same forms name a target, and the same labels define one.
+
+```text
+0000: 53               ; push rbx
+0001: 48 85 f6         ; test rsi, rsi
+0004: 74 03            ; jz restore
+0006: 48 ff c3         ; inc rbx
+0009: 5b               ; restore: pop rbx
+000a: c3               ; ret
+```
+
+The decoded target is what the claim is compared with, not the ruler. A target that
+differs from the name is refused as `branch-target-mismatch`, including when it is a
+valid instruction start: a displacement one byte short of its label lands on the
+instruction before it, which the graph accepts and this check refuses. A name the source
+never defines is `label-unknown`, a label defined at two offsets is `label-duplicate`,
+and a comment that names a call where the line decodes to a jump is
+`branch-kind-mismatch`. The refusal reports the source line, the name as written, the
+offset it resolves to, and the target the bytes reach. A source with no branch or call
+annotation makes no claim and is checked by the decode, the graph, and the cross-check
+alone.
+
+A call into another range leaves the leaf, so its source names the address the callee is
+pinned at, which is the caller's `caller_va` plus the displacement the bytes carry. When
+the verifier is given a call context, a call annotation is accepted when it names either
+that address or the offset inside the leaf, and a name that matches neither is
+`branch-target-mismatch`. A jump names an offset inside the leaf, never an address.
+
 The same rule applies to any other view (spaced hex pairs, decimal byte arrays):
 bytes in, bytes out, nothing assembled in between.
 
@@ -493,6 +524,7 @@ only names them.
   instruction names, where `ah` becomes `spl`; a `66` prefix is redundant where the
   operand size does not follow it. A redundant prefix is refused.
 - Control flow is proven over the graph, not over instruction order. Every instruction must be reachable from the entry, every branch must land on a decoded instruction start inside the leaf, the graph must be reducible once its back edges are removed, and each loop header may have exactly one back edge.
+- When the source is supplied, every branch and call annotation that names a target is compared with the decoded target of the instruction on its line, and the annotation's transfer class is compared with the decoded one. A decoded target that differs from the named one is refused, so a displacement one byte short of its label no longer passes by landing on an earlier instruction. This check runs after the decode, the graph, and the decoder cross-check.
 - Instructions are interpreted abstractly with exact operand widths. An 8- or 16-bit increment or add wraps inside its own width, so it can never rank a loop; a `pop` with nothing pushed, or more saved registers than the red zone holds, is refused rather than ignored; a three-operand `imul` multiplies its source by its immediate; and a `test` narrower than the register it tests narrows nothing. A register holds one of: a pointer into the input buffer with an offset interval, an exact integer interval with optional bounds relative to the input length, an unmodified entry value of a callee-saved register, or an unknown 64-bit value. A 32-bit write zero-extends, an 8- or 16-bit write onto an unknown value becomes unknown, and a flag fact survives only while no instruction writes one of the registers it names.
 - A pointer also carries a joint relation with each counter it moves against: `offset + counter == len + k`, recorded as `k`. The relation is opened where a pointer at one exact offset and a register that still holds the input length are both known, and `k` is moved by every exact constant step either side takes: `inc rdi` moves it by one and `dec rsi` moves it back, so a pointer that walks forward by the same step its counter walks back keeps `k` unchanged. A write that is not a constant step on one of the two, a join whose two paths disagree on `k`, and a widening whose back edge disagrees with the header all drop the relation. Dropping it costs the proof that depended on it; it never stands in for a step that did not happen.
 - Signature flags are facts, not guesses. `cmp` and `test` record their exact operands and width; `inc`, `dec`, `and`, `or`, and `xor` record only the zero flag; every other flag writer clears the fact. A fact also records the byte half it was read at, because `al` and `ah` are different storage: a comparison of one half never stands in for a comparison of the other, at a branch or at the join of two paths. A branch narrows the state using the fact it actually reads, and narrows nothing when the fact is missing, when the width does not fit, or when the comparison is signed over values that could be negative.
@@ -842,15 +874,16 @@ apply:
 `edge-into-trap`, `entry-into-interior`, `unreachable-instruction`, `missing-bound-guard`,
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
 `hidden-vector-mismatch`, `receipt-untrusted`, `app-symlink`, `guest-fault`,
-`limit-exceeded`, `ruler-mismatch`, `branch-target-mismatch`, `label-unknown`,
-`label-duplicate`, `unaligned-offset`, `span-splits-instruction`,
+`limit-exceeded`, `ruler-mismatch`, `branch-target-mismatch`, `branch-kind-mismatch`,
+`label-unknown`, `label-duplicate`, `unaligned-offset`, `span-splits-instruction`,
 `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`,
 `disp32-overflow`, `relocation-unsupported`, `proposal-inconsistent`,
 `catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`.
 
-The four source codes carry `line`, `offset`, `ruler` (as written), `expectedOffset`,
-`intendedLabel`, `intendedOffset`, `actualTarget`, and `authorComment`. Offsets are in
-the ruler's notation.
+The four source codes carry `sourceLine`, `intendedLabel` (the name as written),
+`intendedOffset` (the offset it resolves to, null when it resolves to none), and
+`actualTarget` (the target the decoded instruction reaches). Offsets are in the ruler's
+notation.
 
 An unknown or ambiguous condition maps to `undecodable` or `envelope-mismatch` as
 appropriate. It never maps to success.

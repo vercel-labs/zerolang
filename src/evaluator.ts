@@ -182,7 +182,7 @@ function verifyCommand(args: readonly string[]): number {
     callCtx = resolved;
   }
 
-  const result: VerifyResult = verifyLeaf(parsed.bytes, LEAF_PROFILE, callCtx);
+  const result: VerifyResult = verifyLeaf(parsed.bytes, LEAF_PROFILE, callCtx, null, parsed.lines);
   /* A hex file is a source with lines, so a refusal names the line, the label, and the
    * author comment it landed on. The verifier's own report is unchanged: the source JSON
    * is added beside it, never in place of it. */

@@ -1,0 +1,12 @@
+0000: f3 0f 59 c0                      ; mulss xmm0,xmm0
+0004: f3 0f 59 c9                      ; mulss xmm1,xmm1
+0008: f3 0f 58 c8                      ; addss xmm1,xmm0
+000c: 0f 57 d2                         ; xorps xmm2,xmm2
+000f: 0f 2e ca                         ; ucomiss xmm1,xmm2
+0012: 76 0c                            ; jbe 0x20
+0014: f3 0f 5e c1                      ; divss xmm0,xmm1
+0018: f3 0f 10 d0                      ; movss xmm2,xmm0
+001c: 0f 28 c2                         ; movaps xmm0,xmm2
+001f: c3                               ; ret
+0020: 0f 57 c0                         ; xorps xmm0,xmm0
+0023: c3                               ; ret

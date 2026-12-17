@@ -1,0 +1,25 @@
+{
+  "cases": [
+    {
+      "name": "origin_inside",
+      "p": [0.0, 0.0, 0.0, 0.0],
+      "half_extents": [1.0, 2.0, 3.0, 0.0],
+      "radius": 0.25,
+      "expected": -1.25
+    },
+    {
+      "name": "corner_outside",
+      "p": [4.0, 6.0, 3.0, 0.0],
+      "half_extents": [1.0, 2.0, 3.0, 0.0],
+      "radius": 0.5,
+      "expected": 4.5
+    },
+    {
+      "name": "on_rounded_surface",
+      "p": [1.25, 0.0, 0.0, 0.0],
+      "half_extents": [1.0, 1.0, 1.0, 0.0],
+      "radius": 0.25,
+      "expected": 0.0
+    }
+  ]
+}
