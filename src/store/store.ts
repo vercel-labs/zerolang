@@ -19,6 +19,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   unlinkSync,
   writeFileSync,
@@ -89,8 +90,9 @@ export function currentDigest(dir: string): string | null {
  * planted at a temporary name is refused rather than opened, and `O_NOFOLLOW` keeps that
  * true on a filesystem that does not treat a symbolic link as an existing entry for `O_EXCL`.
  */
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 const EXCLUSIVE_CREATE: number =
-  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG;
 
 function writePointer(dir: string, digest: string): void {
   const target = pointerPath(dir);
@@ -162,6 +164,9 @@ export type CommitInput = {
   app: readonly number[];
   sealed: SealedReceipt;
   expectedBase: string | null;
+  /** The criteria this image was accepted against, stored with it. */
+  intent: string;
+  tests: string;
 };
 
 export type CommitSuccess = { ok: true; digest: string; replaced: string | null };
@@ -215,6 +220,18 @@ export function commitRevision(dir: string, input: CommitInput): CommitSuccess |
 
   const snapshot = join(revisionsDir(dir), hexOf(appDigest));
   const receiptText = JSON.stringify(input.sealed, null, 2) + "\n";
+  // The store lives inside the project, and a project is untrusted input, so `revisions/`
+  // must be a real directory: a link there would put every stored revision in a directory
+  // the project does not own. A link planted inside a revision directory is refused by the
+  // existence check below, because the directory it sits in then exists.
+  const revisionsEntry = entryOrNull(revisionsDir(dir));
+  if (revisionsEntry !== null && revisionsEntry.isSymbolicLink()) {
+    return {
+      ok: false,
+      code: "project-symlink",
+      message: `${revisionsDir(dir)} is a symbolic link; the store writes a revision only inside the project`,
+    };
+  }
   try {
     if (existsSync(snapshot)) {
       // A revision is immutable. Republishing the same image is fine only when the
@@ -230,13 +247,15 @@ export function commitRevision(dir: string, input: CommitInput): CommitSuccess |
         };
       }
     } else {
-      mkdirSync(snapshot, { recursive: true });
+      mkdirSync(join(snapshot, "tests"), { recursive: true });
       const buffer = Buffer.alloc(input.app.length);
       for (let i = 0; i < input.app.length; i++) {
         buffer[i] = input.app[i] as number;
       }
       writeFileSync(join(snapshot, "app"), buffer);
       writeFileSync(join(snapshot, "receipt.json"), receiptText);
+      writeFileSync(join(snapshot, "intent.md"), input.intent);
+      writeFileSync(join(snapshot, "tests", "public.json"), input.tests);
     }
   } catch (error) {
     return { ok: false, code: "store-unavailable", message: (error as Error).message };
@@ -251,7 +270,28 @@ export function commitRevision(dir: string, input: CommitInput): CommitSuccess |
   return { ok: true, digest: appDigest, replaced: current };
 }
 
-export type LoadedRevision = { ok: true; digest: string; app: number[]; sealed: SealedReceipt };
+export type LoadedRevision = {
+  ok: true;
+  digest: string;
+  app: number[];
+  sealed: SealedReceipt;
+  /**
+   * The criteria the revision recorded, as they were when it was accepted. A revision
+   * stored before the criteria were kept beside the image has neither file, and loads
+   * with null instead of failing; callers fall back to the project's working files.
+   */
+  intent: string | null;
+  tests: string | null;
+};
+
+/** A snapshot file's text, or null when the file is not there. */
+function readTextIfPresent(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+}
 
 export function loadRevision(dir: string, digest: string): LoadedRevision | StoreFailure {
   const snapshot = join(revisionsDir(dir), hexOf(digest));
@@ -265,11 +305,13 @@ export function loadRevision(dir: string, digest: string): LoadedRevision | Stor
       app.push(byte);
     }
     const sealed = JSON.parse(readFileSync(join(snapshot, "receipt.json"), "utf8")) as SealedReceipt;
+    const intent = readTextIfPresent(join(snapshot, "intent.md"));
+    const tests = readTextIfPresent(join(snapshot, "tests", "public.json"));
     const actual = digestBytes(app);
     if (actual !== digest) {
       return { ok: false, code: "envelope-mismatch", message: `revision ${digest} holds bytes that hash to ${actual}` };
     }
-    return { ok: true, digest, app, sealed };
+    return { ok: true, digest, app, sealed, intent, tests };
   } catch (error) {
     return { ok: false, code: "store-unavailable", message: (error as Error).message };
   }
@@ -327,6 +369,74 @@ export function workingImageProblem(dir: string): StoreFailure | null {
     if (problem !== null) {
       return problem;
     }
+  }
+  return null;
+}
+
+/**
+ * Replaces one of the project's text files by renaming over its entry.
+ *
+ * `intent.md` and `tests/public.json` are written by the tool, and a project is untrusted
+ * input, so the path is refused when it, or a directory on the way to it, is a symbolic
+ * link: a link planted at either name would send the text to a file the project does not
+ * own. The text goes to a fresh file in the parent directory and a rename swaps the entry,
+ * so a link planted at the temporary name cannot redirect it either, and a reader sees the
+ * whole prior text or the whole new one.
+ */
+export function writeProjectText(dir: string, parts: readonly string[], text: string): StoreFailure | null {
+  const rootProblem = linkProblem(dir, false);
+  if (rootProblem !== null) {
+    return rootProblem;
+  }
+  const root = realpathSync(dir);
+  let parent = dir;
+  for (let i = 0; i < parts.length; i++) {
+    const name = parts[i] as string;
+    const path = join(parent, name);
+    const entry = entryOrNull(path);
+    const last = i === parts.length - 1;
+    if (entry !== null && entry.isSymbolicLink()) {
+      return {
+        ok: false,
+        code: "project-symlink",
+        message: `${path} is a symbolic link; this tool writes the file only inside the project`,
+      };
+    }
+    if (last === false) {
+      if (entry === null) {
+        return { ok: false, code: "project-missing", message: `${path} is not a directory` };
+      }
+      if (entry.isDirectory() === false) {
+        return { ok: false, code: "project-missing", message: `${path} is not a directory` };
+      }
+      parent = path;
+    }
+  }
+  // A directory that resolves outside the project would put the text somewhere the project
+  // does not own, even when no single entry on the way is a link.
+  const resolved = realpathSync(parent);
+  if (resolved !== root && resolved.startsWith(root + "/") === false) {
+    return {
+      ok: false,
+      code: "project-symlink",
+      message: `${parent} resolves outside the project directory`,
+    };
+  }
+  const temporary = join(resolved, ".text-" + randomBytes(8).toString("hex") + ".tmp");
+  try {
+    writeFileSync(temporary, text, { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    return { ok: false, code: "store-unavailable", message: (error as Error).message };
+  }
+  try {
+    renameSync(temporary, join(resolved, parts[parts.length - 1] as string));
+  } catch (error) {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Nothing was renamed, so the prior text is still in place.
+    }
+    return { ok: false, code: "store-unavailable", message: (error as Error).message };
   }
   return null;
 }

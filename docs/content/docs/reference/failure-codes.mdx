@@ -113,11 +113,13 @@ caller runs with a contract attached.
 | `expected-mismatch` | <Num>1</Num> | The bytes at the offset differ from `--expected` |
 | `outside-span-changed` | <Num>1</Num> | Bytes outside the edit span changed, or a byte in the unused part of a range is not `0xCC` |
 | `envelope-mismatch` | <Num>1</Num> | A digest in the receipt does not match what was re-derived |
-| `receipt-untrusted` | <Num>1</Num> | A `receipt.json` sits in the project root, the seal does not check, or the project's ranges, including the catalog bundle a range places, differ from the receipt's |
+| `receipt-untrusted` | <Num>1</Num> | A `receipt.json` sits in the project root, the seal does not check, the project's ranges (including the catalog bundle a range places) differ from the receipt's, or the working `intent.md` or `tests/public.json` is not the text the accepted revision recorded |
 | `placement-untrusted` | <Num>1</Num> | A project declares a catalog placement that no published revision recorded |
 | `key-missing` | <Num>1</Num> | The evaluator's key does not exist yet |
 | `key-unavailable` | <Num>1</Num> | The key cannot be written or read with owner-only permissions |
 | `app-symlink` | <Num>1</Num> | `app` or the project directory is a symbolic link |
+| `project-symlink` | <Num>1</Num> | `intent.md`, `tests/`, or `tests/public.json` is a symbolic link, or reaches outside the project directory |
+| `criteria-frozen` | <Num>1</Num> | `--intent-file` or `--tests-file` names new criteria for a revision that is not the first authored one |
 | `revision-exists` | <Num>1</Num> | A revision directory with that digest is already stored, with a different receipt |
 | `store-unavailable` | <Num>1</Num> | The revision store cannot be opened or written |
 | `range-occupied` | <Num>1</Num> | `catalog place` names a range that already holds bytes, or a byte in its unused part is not `0xCC` |

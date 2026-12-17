@@ -10,10 +10,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { parseJson } from "../src/catalog/json.ts";
+import { parseJson, type JsonObject } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
+import { parseCallContext } from "../src/verify/calls.ts";
+import { emptyFrame, isPtr, ptrVal, regIndex, topVal, widenState, type FlowState, type RegVal } from "../src/verify/domain.ts";
 import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
 import { verifyLeaf, type VerifyResult } from "../src/verify/index.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { ROOT } from "./harness.ts";
 
 const ALL_GPRS: readonly string[] = [
@@ -377,6 +380,19 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "img/tonemap_aces", code: "opcode-not-allowed" },
   { id: "img/tonemap_agx", code: "opcode-not-allowed" },
   { id: "img/write_png_stored", code: "capacity-overflow" },
+  // The math routines declare zerolang-simd-v1, and the leaf engine refuses SSE
+  // instructions by class. The SIMD profile proves them in catalog-3d-math.test.ts.
+  { id: "math/mat4_lookat", code: "opcode-not-allowed" },
+  { id: "math/mat4_mul", code: "opcode-not-allowed" },
+  { id: "math/mat4_mul_vec4", code: "opcode-not-allowed" },
+  { id: "math/mat4_perspective", code: "opcode-not-allowed" },
+  { id: "math/onb_frisvad", code: "opcode-not-allowed" },
+  { id: "math/pow_f32", code: "opcode-not-allowed" },
+  { id: "math/sincos_f32", code: "opcode-not-allowed" },
+  { id: "math/vec3_cross", code: "opcode-not-allowed" },
+  { id: "math/vec3_dot", code: "opcode-not-allowed" },
+  { id: "math/vec3_norm", code: "opcode-not-allowed" },
+  { id: "math/vec3_reflect", code: "opcode-not-allowed" },
   /* The rast bundles declare the SIMD profile, so the v1 leaf profile refuses them.
    * `zero catalog verify` proves them against their own contract. */
   { id: "rast/clip_tri_frustum", code: "opcode-not-allowed" },
@@ -469,5 +485,86 @@ test("the contract engine proves every catalog routine the boundary table accept
       assert.equal(result.ok, false, bundle.id + " must still be refused by the contract engine");
       assert.equal(result.code, refusal.code, bundle.id + ": " + result.message);
     }
+  }
+});
+
+test("contract register checks catch registers and flags clobbered by resolved callees", () => {
+  const retSpec = [{ reg: "rax", name: "r", kind: "int", width: 64, signed: false, min: 0, max: 1 }];
+  const calleeContract = contractOf([], retSpec, { clobbers: ["rax", "r10", "flags"], sideEffect: "pure" });
+  const callerContract = contractOf([], retSpec, { clobbers: ["rax", "flags"], sideEffect: "pure" });
+  const rawCtx = parseJson(JSON.stringify({
+    caller_range_id: "caller",
+    caller_va: 0x1000,
+    targets: [{ range_id: "callee", entry_va: 0x1100, contract: calleeContract }],
+  }));
+  assert.equal(rawCtx.ok, true);
+  const callCtx = parseCallContext((rawCtx as { ok: true; value: JsonObject }).value, null);
+  assert.equal(callCtx.ok, true);
+  const bytes = parseHexInput("e8 fb 00 00 00 c3");
+  assert.equal(bytes.ok, true);
+  if (bytes.ok && callCtx.ok) {
+    const res = verifyLeaf(bytes.bytes, LEAF_PROFILE, callCtx.context, callerContract);
+    assert.equal(res.ok, false, "callee clobber of caller-preserved r10 must be refused");
+    assert.equal(res.code, "preserved-register");
+
+    // Positive pair: when caller declares r10 in clobbers, the call verifies.
+    const callerOk = contractOf([], retSpec, { clobbers: ["rax", "r10", "flags"], sideEffect: "pure" });
+    const okRes = verifyLeaf(bytes.bytes, LEAF_PROFILE, callCtx.context, callerOk);
+    assert.equal(okRes.ok, true, okRes.code + ": " + okRes.message);
+  }
+});
+
+test("nullable pointer params require a null check and reject pointer arithmetic before check", () => {
+  const nullableContract = contractOf(
+    [
+      {
+        reg: "rdi",
+        name: "p",
+        kind: "ptr",
+        access: "read",
+        regions: ["buf"],
+        span_bytes: { op: "const", value: 16 },
+        align: 1,
+        nullable: true,
+      },
+    ],
+    [{ reg: "rax", name: "r", kind: "int", width: 64, signed: false, min: 0, max: 255 }],
+    { clobbers: ["rax", "rdi", "flags"], sideEffect: "pure" },
+  );
+
+  // Unchecked dereference: xor eax, eax; mov al, [rdi]; ret -> MUST fail!
+  const unchecked = run("31 c0 8a 07 c3", nullableContract);
+  assert.equal(unchecked.ok, false, "unchecked dereference of nullable param must be refused");
+  assert.equal(unchecked.code, "illegal-memory-access");
+
+  // Pointer arithmetic on nullable param before null check:
+  // xor eax, eax; add rdi, 1; test rdi, rdi; jz +2; mov al, [rdi]; ret
+  const addThenCheck = run("31 c0 48 83 c7 01 48 85 ff 74 02 8a 07 c3", nullableContract);
+  assert.equal(addThenCheck.ok, false, "add rdi, 1 on nullable ptr must drop provenance");
+  assert.equal(addThenCheck.code, "illegal-memory-access");
+
+  // lea rdi, [rdi+1] on nullable param before null check:
+  const leaThenCheck = run("31 c0 48 8d 7f 01 48 85 ff 74 02 8a 07 c3", nullableContract);
+  assert.equal(leaThenCheck.ok, false, "lea [rdi+1] on nullable ptr must drop provenance");
+  assert.equal(leaThenCheck.code, "illegal-memory-access");
+
+  // Positive pair: null check first, then dereference -> passes!
+  const checked = run("31 c0 48 85 ff 74 02 8a 07 c3", nullableContract);
+  assert.equal(checked.ok, true, checked.code + ": " + checked.message);
+});
+
+test("widenState preserves pointer nullability when incoming back edge may be null", () => {
+  const mkState = (nullable: boolean): FlowState => {
+    const regs: RegVal[] = [];
+    for (let i = 0; i < 16; i++) regs.push(topVal());
+    regs[regIndex("rdi")] = ptrVal(0, 0, null, "buf", nullable);
+    return { regs, lenLo: 16, lenHi: 16, lengthRegion: "buf", regions: [], frame: emptyFrame(), flags: null };
+  };
+  const widened = widenState(mkState(false), mkState(true));
+  assert.notEqual(widened, null);
+  const val = (widened as FlowState).regs[regIndex("rdi")] as RegVal;
+  assert.equal(isPtr(val), true);
+  if (isPtr(val)) {
+    assert.equal(val.nullable, true, "widening non-null header with nullable back edge must stay nullable");
   }
 });

@@ -192,7 +192,7 @@ test("place refuses an occupied range and a bundle that does not fit", () => {
   assert.equal(json(occupied).code, "range-occupied");
 
   const tooLarge = runZero([
-    "catalog", "place", "--project", dir, "--bundle", "catalog/core/fmt_i64_dec@0.0.0", "--range", "memchr",
+    "catalog", "place", "--project", dir, "--bundle", "catalog/geom/ray_aabb@0.0.0", "--range", "memchr",
   ]);
   assert.equal(tooLarge.status, 1, tooLarge.stdout);
   assert.equal(json(tooLarge).code, "capacity-overflow");

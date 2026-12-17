@@ -5,28 +5,35 @@
  *   1. Content-addressed bundle integrity (`validateBundleDir`) plus `x86_64.hex` parity.
  *   2. Instruction decoding (`decodeLeaf`) and ISA profile verdict (`profileVerdictFor`).
  *   3. Independent in-process second-decoder cross-check (`crossCheck` / `builtin-x64`).
- *   4. Reducible CFG, entry-offset boundaries, zero external calls, and termination shape.
- *   5. Multi-region memory provenance, read/write permissions, fixed-span bounds, aligned
- *      local stack frames, callee-saved balance, and GPR + XMM clobber/preserve compliance.
+ *   4. Reducible CFG, entry-offset boundaries, zero external calls, and monotone loop termination.
+ *   5. Multi-region memory provenance, read/write permissions, fail-closed span bounds
+ *      (including indexed and offset accesses), aligned local stack frames, callee-saved
+ *      balance, GPR + XMM + flags clobber/preserve compliance, and return postconditions.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { buildCfg, dominates, type Cfg } from "../verify/cfg.ts";
+import { buildCfg, dominates, type Cfg, type NaturalLoop } from "../verify/cfg.ts";
+import { limitValue } from "../verify/contract-check.ts";
 import { crossCheck } from "../verify/cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "../verify/decode-x64.ts";
+import { MAX_TRACKED, WIDEN_CAP } from "../verify/domain.ts";
 import {
   CALLEE_SAVED,
+  LEAF_PROFILE,
   REG64,
   REG_XMM,
+  SIMD_PROFILE,
   gprIndex,
   normalizeReg,
   profileVerdictFor,
+  type LeafProfile,
 } from "../verify/isa-profile.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
+import { negateCondition } from "../verify/transfer.ts";
 import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
-import { validateContract, type RoutineContract } from "./schema.ts";
+import { validateContract, type ContractReturn, type RoutineContract, type SpanExpr } from "./schema.ts";
 import { sha256Buffer, validateBundleDir } from "./validate.ts";
 
 export type CatalogVerifyFacts = {
@@ -55,12 +62,36 @@ export type CatalogVerifyReport = {
   cases?: CaseReport;
 };
 
+type CatWalk = {
+  reg: string;
+  scale: number;
+  sum: number;
+};
+
 type PtrRegVal = {
   tag: "ptr";
   paramReg: string;
+  regions: readonly string[];
   access: "read" | "write" | "readwrite";
   fixedSpan: number | null;
-  off: number | null;
+  spanParamReg: string | null;
+  spanScale: number;
+  spanMin: number;
+  offLo: number | null;
+  offHi: number | null;
+  nullable: boolean;
+  walks: CatWalk[];
+};
+
+type IntRegVal = {
+  tag: "int";
+  lo: number;
+  hi: number;
+  /** Register whose entry value bounds this value: `val <= param(relReg) + relMaxOff`. */
+  relReg: string | null;
+  relMaxOff: number | null;
+  /** Proven power-of-two divisor (1, 2, 4, or 8). */
+  align: number;
 };
 
 type SavedRegVal = {
@@ -72,17 +103,28 @@ type OtherRegVal = {
   tag: "other";
 };
 
-type CatRegVal = PtrRegVal | SavedRegVal | OtherRegVal;
+type CatRegVal = PtrRegVal | IntRegVal | SavedRegVal | OtherRegVal;
 
 type SavedSlot = {
   reg: string;
   val: CatRegVal;
 };
 
+type CatFlagFact =
+  | { kind: "cmp"; width: number; lhsReg: string; lhsSub: string | null; rhsReg: string | null; rhsSub: string | null; rhsImm: number | null }
+  | { kind: "testSelf"; width: number; reg: string; sub: string | null }
+  | { kind: "zeroFlag"; width: number; reg: string; sub: string | null };
+
 type CatState = {
   regs: CatRegVal[];
   pushed: SavedSlot[];
   frameBytes: number;
+  flags: CatFlagFact | null;
+  xmmDefined: boolean[];
+  /** Per-GPR-index lower bound proven on each length parameter register. */
+  paramMin: number[];
+  /** Per-GPR-index aliased length parameter proven equal on this path (e.g. `cmp rsi, rcx; je`). */
+  paramEq: (string | null)[];
 };
 
 const MAX_CATALOG_CODE_BYTES = 4096;
@@ -114,15 +156,108 @@ function gprIdx(name: string): number {
   return gprIndex(name);
 }
 
+function xmmIdx(name: string): number {
+  return REG_XMM.indexOf(name);
+}
+
+function widthMax(width: number): number {
+  if (width === 8) return 255;
+  if (width === 16) return 65535;
+  return MAX_TRACKED;
+}
+
+function signMax(width: number): number {
+  if (width === 8) return 127;
+  if (width === 16) return 32767;
+  if (width === 32) return 0x7fffffff;
+  return MAX_TRACKED;
+}
+
+function exactAlign(value: number): number {
+  if (value === 0) return 8;
+  let rest = value;
+  let align = 1;
+  while (align < 8 && rest % 2 === 0) {
+    rest = rest / 2;
+    align = align * 2;
+  }
+  return align;
+}
+
+function mkInt(
+  lo: number,
+  hi: number,
+  relReg: string | null = null,
+  relMaxOff: number | null = null,
+  align: number = 1,
+): IntRegVal {
+  const a = align === 1 && lo === hi ? exactAlign(lo) : align;
+  return { tag: "int", lo, hi, relReg, relMaxOff, align: a };
+}
+
+function copyCatWalks(walks: readonly CatWalk[]): CatWalk[] {
+  const out: CatWalk[] = [];
+  for (const w of walks) out.push({ reg: w.reg, scale: w.scale, sum: w.sum });
+  return out;
+}
+
+function equalCatWalks(a: readonly CatWalk[], b: readonly CatWalk[]): boolean {
+  if (a.length !== b.length) return false;
+  for (const x of a) {
+    let found = false;
+    for (const y of b) {
+      if (x.reg === y.reg && x.scale === y.scale && x.sum === y.sum) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return false;
+  }
+  return true;
+}
+
+function commonCatWalks(a: readonly CatWalk[], b: readonly CatWalk[]): CatWalk[] {
+  const out: CatWalk[] = [];
+  for (const x of a) {
+    for (const y of b) {
+      if (x.reg === y.reg && x.scale === y.scale && x.sum === y.sum) {
+        out.push({ reg: x.reg, scale: x.scale, sum: x.sum });
+      }
+    }
+  }
+  return out;
+}
+
+function shiftCatWalks(walks: readonly CatWalk[], delta: number): CatWalk[] {
+  const out: CatWalk[] = [];
+  for (const w of walks) {
+    const sum = w.sum + delta;
+    if (sum >= -4096 && sum <= 4096) {
+      out.push({ reg: w.reg, scale: w.scale, sum });
+    }
+  }
+  return out;
+}
+
 function copyRegVal(v: CatRegVal): CatRegVal {
   if (v.tag === "ptr") {
     return {
       tag: "ptr",
       paramReg: v.paramReg,
+      regions: v.regions,
       access: v.access,
       fixedSpan: v.fixedSpan,
-      off: v.off,
+      spanParamReg: v.spanParamReg,
+      spanScale: v.spanScale,
+      spanMin: v.spanMin,
+      offLo: v.offLo,
+      offHi: v.offHi,
+      nullable: v.nullable,
+      walks: copyCatWalks(v.walks),
     };
+  }
+  if (v.tag === "int") {
+    return { tag: "int", lo: v.lo, hi: v.hi, relReg: v.relReg, relMaxOff: v.relMaxOff, align: v.align };
   }
   if (v.tag === "saved") {
     return { tag: "saved", origReg: v.origReg };
@@ -135,39 +270,187 @@ function copyState(s: CatState): CatState {
   for (const r of s.regs) regs.push(copyRegVal(r));
   const pushed: SavedSlot[] = [];
   for (const slot of s.pushed) pushed.push({ reg: slot.reg, val: copyRegVal(slot.val) });
-  return { regs, pushed, frameBytes: s.frameBytes };
+  return {
+    regs,
+    pushed,
+    frameBytes: s.frameBytes,
+    flags: s.flags,
+    xmmDefined: s.xmmDefined.slice(),
+    paramMin: s.paramMin.slice(),
+    paramEq: s.paramEq.slice(),
+  };
+}
+
+function flagsEqual(a: CatFlagFact | null, b: CatFlagFact | null): boolean {
+  if (a === null || b === null) return a === b;
+  if (a.kind !== b.kind || a.width !== b.width) return false;
+  if (a.kind === "cmp" && b.kind === "cmp") {
+    return (
+      a.lhsReg === b.lhsReg &&
+      a.lhsSub === b.lhsSub &&
+      a.rhsReg === b.rhsReg &&
+      a.rhsSub === b.rhsSub &&
+      a.rhsImm === b.rhsImm
+    );
+  }
+  if (a.kind === "testSelf" && b.kind === "testSelf") return a.reg === b.reg && a.sub === b.sub;
+  if (a.kind === "zeroFlag" && b.kind === "zeroFlag") return a.reg === b.reg && a.sub === b.sub;
+  return false;
+}
+
+function flagsMentionReg(flags: CatFlagFact | null, reg: string): boolean {
+  if (flags === null) return false;
+  if (flags.kind === "cmp") {
+    return flags.lhsReg === reg || flags.rhsReg === reg;
+  }
+  return flags.reg === reg;
 }
 
 function regValEqual(a: CatRegVal, b: CatRegVal): boolean {
   if (a.tag !== b.tag) return false;
   if (a.tag === "other") return true;
   if (a.tag === "saved" && b.tag === "saved") return a.origReg === b.origReg;
+  if (a.tag === "int" && b.tag === "int") {
+    return (
+      a.lo === b.lo &&
+      a.hi === b.hi &&
+      a.relReg === b.relReg &&
+      a.relMaxOff === b.relMaxOff &&
+      a.align === b.align
+    );
+  }
   if (a.tag === "ptr" && b.tag === "ptr") {
     return (
       a.paramReg === b.paramReg &&
       a.access === b.access &&
       a.fixedSpan === b.fixedSpan &&
-      a.off === b.off
+      a.spanParamReg === b.spanParamReg &&
+      a.spanScale === b.spanScale &&
+      a.spanMin === b.spanMin &&
+      a.offLo === b.offLo &&
+      a.offHi === b.offHi &&
+      a.nullable === b.nullable &&
+      equalCatWalks(a.walks, b.walks)
     );
   }
   return false;
 }
 
-function joinRegVal(a: CatRegVal, b: CatRegVal): CatRegVal {
+function joinRegVal(a: CatRegVal, b: CatRegVal, widen: boolean): CatRegVal {
   if (regValEqual(a, b)) return copyRegVal(a);
+  if (a.tag === "int" && b.tag === "ptr" && a.lo === 0 && a.hi === 0) {
+    return { ...copyRegVal(b) as PtrRegVal, nullable: true };
+  }
+  if (a.tag === "ptr" && b.tag === "int" && b.lo === 0 && b.hi === 0) {
+    return { ...copyRegVal(a) as PtrRegVal, nullable: true };
+  }
   if (a.tag === "ptr" && b.tag === "ptr" && a.paramReg === b.paramReg) {
+    let offLo: number | null = null;
+    let offHi: number | null = null;
+    if (a.offLo !== null && b.offLo !== null) {
+      offLo = widen && b.offLo < a.offLo ? 0 : Math.min(a.offLo, b.offLo);
+    }
+    if (a.offHi !== null && b.offHi !== null) {
+      if (widen && b.offHi > a.offHi) {
+        offHi = b.offHi <= WIDEN_CAP ? WIDEN_CAP : null;
+      } else {
+        offHi = Math.max(a.offHi, b.offHi);
+      }
+    }
     return {
       tag: "ptr",
       paramReg: a.paramReg,
+      regions: a.regions,
       access: a.access,
       fixedSpan: a.fixedSpan,
-      off: a.off !== null && b.off !== null && a.off === b.off ? a.off : null,
+      spanParamReg: a.spanParamReg,
+      spanScale: a.spanScale,
+      spanMin: Math.min(a.spanMin, b.spanMin),
+      offLo,
+      offHi,
+      nullable: a.nullable || b.nullable,
+      walks: commonCatWalks(a.walks, b.walks),
     };
+  }
+  if (a.tag === "int" && b.tag === "int") {
+    let lo = Math.min(a.lo, b.lo);
+    let hi = Math.max(a.hi, b.hi);
+    if (widen) {
+      if (b.lo < a.lo) {
+        lo = b.lo >= 1 ? 1 : 0;
+      }
+      if (b.hi > a.hi) {
+        if (b.hi <= WIDEN_CAP) {
+          hi = WIDEN_CAP;
+        } else {
+          return { tag: "other" };
+        }
+      }
+    }
+    let relReg: string | null = null;
+    let relMaxOff: number | null = null;
+    if (a.relReg !== null && a.relReg === b.relReg && a.relMaxOff !== null && b.relMaxOff !== null) {
+      if (!widen || b.relMaxOff <= a.relMaxOff) {
+        relReg = a.relReg;
+        relMaxOff = Math.max(a.relMaxOff, b.relMaxOff);
+      } else if (a.relMaxOff <= 0 && b.relMaxOff <= MAX_TRACKED) {
+        relReg = a.relReg;
+        relMaxOff = b.relMaxOff;
+      }
+    }
+    const align = a.align < b.align ? a.align : b.align;
+    return mkInt(lo, hi, relReg, relMaxOff, align);
   }
   return { tag: "other" };
 }
 
-function joinStates(a: CatState, b: CatState): { ok: true; state: CatState; changed: boolean } | { ok: false; message: string } {
+function normalizeCatState(state: CatState, lengthParamIndices: readonly number[], paramMax: readonly number[]): CatState {
+  const next = copyState(state);
+  for (let i = 0; i < 16; i++) {
+    const val = next.regs[i] as CatRegVal;
+    if (val.tag !== "int") continue;
+    let lo = val.lo;
+    let hi = val.hi;
+    let relReg = val.relReg;
+    let relMaxOff = val.relMaxOff;
+    const align = val.align === 1 && lo === hi ? exactAlign(lo) : val.align;
+    // If `val.hi < paramMin[p]`, then `val <= param(p) + (hi - paramMin[p])`.
+    if (relReg === null) {
+      for (const pIdx of lengthParamIndices) {
+        const pMin = next.paramMin[pIdx] as number;
+        if (hi < pMin) {
+          relReg = REG64[pIdx] as string;
+          relMaxOff = hi - pMin;
+          break;
+        }
+      }
+    } else if (relMaxOff !== null) {
+      const pIdx = gprIdx(relReg);
+      if (pIdx >= 0) {
+        const pMin = next.paramMin[pIdx] as number;
+        if (hi < pMin && hi - pMin < relMaxOff) {
+          relMaxOff = hi - pMin;
+        }
+        const pMax = paramMax[pIdx] as number;
+        if (pMax + relMaxOff < hi) {
+          hi = pMax + relMaxOff;
+        }
+      }
+    }
+    if (align > 1) {
+      lo = Math.ceil(lo / align) * align;
+      hi = Math.floor(hi / align) * align;
+    }
+    next.regs[i] = lo > hi ? { tag: "other" } : mkInt(lo, hi, relReg, relMaxOff, align);
+  }
+  return next;
+}
+
+function joinStates(
+  a: CatState,
+  b: CatState,
+  widen: boolean,
+): { ok: true; state: CatState; changed: boolean } | { ok: false; message: string } {
   if (a.frameBytes !== b.frameBytes) {
     return {
       ok: false,
@@ -191,7 +474,7 @@ function joinStates(a: CatState, b: CatState): { ok: true; state: CatState; chan
         message: `saved-register slot ${String(i)} disagrees at join (${sa.reg} vs ${sb.reg})`,
       };
     }
-    const jv = joinRegVal(sa.val, sb.val);
+    const jv = joinRegVal(sa.val, sb.val, widen);
     if (!regValEqual(sa.val, jv)) changed = true;
     pushed.push({ reg: sa.reg, val: jv });
   }
@@ -199,15 +482,80 @@ function joinStates(a: CatState, b: CatState): { ok: true; state: CatState; chan
   for (let i = 0; i < 16; i++) {
     const ra = a.regs[i] as CatRegVal;
     const rb = b.regs[i] as CatRegVal;
-    const jr = joinRegVal(ra, rb);
+    const jr = joinRegVal(ra, rb, widen);
     if (!regValEqual(ra, jr)) changed = true;
     regs.push(jr);
   }
-  return { ok: true, state: { regs, pushed, frameBytes: a.frameBytes }, changed };
+  const xmmDefined: boolean[] = [];
+  for (let i = 0; i < 16; i++) {
+    const nextDef = (a.xmmDefined[i] as boolean) && (b.xmmDefined[i] as boolean);
+    if (nextDef !== a.xmmDefined[i]) changed = true;
+    xmmDefined.push(nextDef);
+  }
+  const paramMin: number[] = [];
+  for (let i = 0; i < 16; i++) {
+    const ma = a.paramMin[i] as number;
+    const mb = b.paramMin[i] as number;
+    const mn = widen && mb < ma ? 0 : Math.min(ma, mb);
+    if (mn !== ma) changed = true;
+    paramMin.push(mn);
+  }
+  const paramEq: (string | null)[] = [];
+  for (let i = 0; i < 16; i++) {
+    const ea = a.paramEq[i] ?? null;
+    const eb = b.paramEq[i] ?? null;
+    const eq = ea !== null && ea === eb ? ea : null;
+    if (eq !== ea) changed = true;
+    paramEq.push(eq);
+  }
+  const nextFlags = flagsEqual(a.flags, b.flags) ? a.flags : null;
+  if (!flagsEqual(a.flags, nextFlags)) changed = true;
+  return {
+    ok: true,
+    state: { regs, pushed, frameBytes: a.frameBytes, flags: nextFlags, xmmDefined, paramMin, paramEq },
+    changed,
+  };
+}
+
+function parseSpanSpec(
+  expr: SpanExpr,
+  paramMins: ReadonlyMap<string, number>,
+): { fixedSpan: number | null; spanParamReg: string | null; spanScale: number; spanMin: number } {
+  if (expr.op === "const") {
+    return { fixedSpan: expr.value, spanParamReg: null, spanScale: 1, spanMin: expr.value };
+  }
+  if (expr.op === "param") {
+    const mn = paramMins.get(expr.reg) ?? 0;
+    return { fixedSpan: null, spanParamReg: expr.reg, spanScale: 1, spanMin: mn };
+  }
+  if (expr.op === "mul") {
+    if (expr.a.op === "param" && expr.b.op === "const" && expr.b.value > 0) {
+      const mn = (paramMins.get(expr.a.reg) ?? 0) * expr.b.value;
+      return { fixedSpan: null, spanParamReg: expr.a.reg, spanScale: expr.b.value, spanMin: mn };
+    }
+    if (expr.b.op === "param" && expr.a.op === "const" && expr.a.value > 0) {
+      const mn = (paramMins.get(expr.b.reg) ?? 0) * expr.a.value;
+      return { fixedSpan: null, spanParamReg: expr.b.reg, spanScale: expr.a.value, spanMin: mn };
+    }
+  }
+  const evalMin = (e: SpanExpr): number => {
+    if (e.op === "const") return e.value;
+    if (e.op === "param") return paramMins.get(e.reg) ?? 0;
+    if (e.op === "add") return evalMin(e.a) + evalMin(e.b);
+    if (e.op === "mul") return evalMin(e.a) * evalMin(e.b);
+    return 0;
+  };
+  return { fixedSpan: null, spanParamReg: null, spanScale: 1, spanMin: evalMin(expr) };
+}
+
+function profileForContract(contract: RoutineContract): LeafProfile {
+  return contract.isa_profile === "zerolang-simd-v1" ? SIMD_PROFILE : LEAF_PROFILE;
 }
 
 function entryStateFor(contract: RoutineContract): CatState {
+  const profile = profileForContract(contract);
   const regs: CatRegVal[] = [];
+  const paramMin: number[] = [];
   for (let i = 0; i < 16; i++) {
     const name = REG64[i] as string;
     if (CALLEE_SAVED.indexOf(name) >= 0) {
@@ -215,23 +563,59 @@ function entryStateFor(contract: RoutineContract): CatState {
     } else {
       regs.push({ tag: "other" });
     }
+    paramMin.push(0);
   }
+  const xmmDefined: boolean[] = [];
+  for (let i = 0; i < 16; i++) xmmDefined.push(false);
+
+  const paramMinMap = new Map<string, number>();
+  for (const param of contract.abi.params) {
+    if (param.kind === "int") {
+      const idx = gprIdx(param.reg);
+      const lo = param.min >= 0 ? param.min : 0;
+      const declared = limitValue(param.max, profile);
+      const clamp = widthMax(param.width);
+      const hi = declared < clamp ? declared : clamp;
+      if (param.min >= 0) {
+        paramMinMap.set(param.reg, lo);
+        if (idx >= 0) {
+          paramMin[idx] = lo;
+          regs[idx] = mkInt(lo, hi, param.reg, 0, 1);
+        }
+      }
+    } else if (param.kind === "f32" || param.kind === "vec4f") {
+      const xIdx = xmmIdx(param.reg);
+      if (xIdx >= 0) xmmDefined[xIdx] = true;
+    }
+  }
+
   for (const param of contract.abi.params) {
     if (param.kind === "ptr" || param.kind === "struct_ptr") {
       const idx = gprIdx(param.reg);
       if (idx >= 0) {
-        const fixedSpan = param.span_bytes.op === "const" ? param.span_bytes.value : null;
+        const span = parseSpanSpec(param.span_bytes, paramMinMap);
+        const walks: CatWalk[] =
+          span.spanParamReg !== null ? [{ reg: span.spanParamReg, scale: span.spanScale, sum: 0 }] : [];
         regs[idx] = {
           tag: "ptr",
           paramReg: param.reg,
+          regions: param.regions,
           access: param.access,
-          fixedSpan,
-          off: 0,
+          fixedSpan: span.fixedSpan,
+          spanParamReg: span.spanParamReg,
+          spanScale: span.spanScale,
+          spanMin: span.spanMin,
+          offLo: 0,
+          offHi: 0,
+          nullable: param.nullable,
+          walks,
         };
       }
     }
   }
-  return { regs, pushed: [], frameBytes: 0 };
+  const paramEq: (string | null)[] = [];
+  for (let i = 0; i < 16; i++) paramEq.push(null);
+  return { regs, pushed: [], frameBytes: 0, flags: null, xmmDefined, paramMin, paramEq };
 }
 
 function isSavedOnStack(state: CatState, reg: string): boolean {
@@ -275,14 +659,97 @@ function checkMemAccesses(
     if (baseVal.tag !== "ptr") {
       return `memory access through ${access.base}, which is not derived from a declared pointer parameter`;
     }
+    if (baseVal.nullable) {
+      return `memory access through ${access.base}, which may be the null pointer`;
+    }
     if (access.kind !== "read" && baseVal.access === "read") {
       return `write through ${access.base} targets read-only parameter ${baseVal.paramReg}`;
     }
-    if (baseVal.fixedSpan !== null && access.index === null && baseVal.off !== null) {
-      const start = baseVal.off + access.disp;
-      if (start < 0 || start + access.width > baseVal.fixedSpan) {
-        return `memory access [${String(start)}, ${String(start + access.width)}) exceeds declared ${String(baseVal.fixedSpan)}-byte span of ${baseVal.paramReg}`;
+
+    // Check walking-pointer invariants (`off + scale * counter == span + sum`), which bound
+    // `off <= span + sum - counter.lo * scale` even after `offHi` widens.
+    let walkMaxOffMinusSpan: number | null = null;
+    if (access.index === null && baseVal.walks.length > 0) {
+      for (const walk of baseVal.walks) {
+        const wIdx = gprIdx(walk.reg);
+        const counter = wIdx >= 0 ? (state.regs[wIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        if (counter.tag !== "int") continue;
+        const rel = walk.sum - counter.lo * walk.scale;
+        if (walkMaxOffMinusSpan === null || rel < walkMaxOffMinusSpan) {
+          walkMaxOffMinusSpan = rel;
+        }
       }
+    }
+
+    // Fail-closed span check: every access (constant, offset, or indexed) must be proven
+    // inside the parameter's declared span.
+    if (baseVal.offLo === null || (baseVal.offHi === null && walkMaxOffMinusSpan === null)) {
+      return `memory access through ${access.base} has an unproven offset into ${baseVal.paramReg}`;
+    }
+    let idxLo = 0;
+    let idxHi = 0;
+    let idxVal: IntRegVal | null = null;
+    if (access.index !== null) {
+      const iIdx = gprIdx(access.index);
+      const rawIdx = iIdx >= 0 ? (state.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+      if (rawIdx.tag !== "int") {
+        return `indexed memory access through ${access.index}, which has no proven bound for ${baseVal.paramReg}`;
+      }
+      if (rawIdx.hi * access.scale > MAX_TRACKED) {
+        return `indexed memory access through ${access.index} exceeds tracked span bounds`;
+      }
+      idxVal = rawIdx;
+      idxLo = rawIdx.lo * access.scale;
+      idxHi = rawIdx.hi * access.scale;
+    }
+
+    const startLo = baseVal.offLo + idxLo + access.disp;
+    if (startLo < 0) {
+      return `memory access at offset ${String(startLo)} starts before ${baseVal.paramReg}`;
+    }
+
+    if (baseVal.fixedSpan !== null) {
+      if (baseVal.offHi === null) {
+        return `memory access through ${access.base} has an unproven upper offset into ${baseVal.paramReg}`;
+      }
+      const startHi = baseVal.offHi + idxHi + access.disp;
+      if (startHi + access.width > baseVal.fixedSpan) {
+        return `memory access [${String(startLo)}, ${String(startHi + access.width)}) exceeds declared ${String(baseVal.fixedSpan)}-byte span of ${baseVal.paramReg}`;
+      }
+      continue;
+    }
+
+    // Dynamic span: proven by walking invariant, parameter minimum length, or index relative bound.
+    const provenByWalk =
+      walkMaxOffMinusSpan !== null && walkMaxOffMinusSpan + access.disp + access.width <= 0;
+    if (provenByWalk) {
+      continue;
+    }
+    if (baseVal.offHi === null) {
+      return `memory access through ${access.base} has an unproven upper offset into ${baseVal.paramReg}`;
+    }
+    const startHi = baseVal.offHi + idxHi + access.disp;
+    const paramIdx = baseVal.spanParamReg !== null ? gprIdx(baseVal.spanParamReg) : -1;
+    const liveMin = paramIdx >= 0 ? (state.paramMin[paramIdx] as number) * baseVal.spanScale : baseVal.spanMin;
+    const eqParam = paramIdx >= 0 ? (state.paramEq[paramIdx] ?? null) : null;
+    const eqIdx = eqParam !== null ? gprIdx(eqParam) : -1;
+    const eqMin = eqIdx >= 0 ? (state.paramMin[eqIdx] as number) * baseVal.spanScale : 0;
+    const minSpan = Math.max(liveMin, eqMin, baseVal.spanMin);
+    const provenByMin = startHi + access.width <= minSpan;
+    const relMatchesSpan =
+      idxVal !== null &&
+      idxVal.relReg !== null &&
+      (idxVal.relReg === baseVal.spanParamReg || (eqParam !== null && idxVal.relReg === eqParam));
+    const provenByRel =
+      baseVal.spanParamReg !== null &&
+      idxVal !== null &&
+      relMatchesSpan &&
+      idxVal.relMaxOff !== null &&
+      access.scale === baseVal.spanScale &&
+      baseVal.offHi + access.disp + access.width <= -idxVal.relMaxOff * access.scale;
+
+    if (!provenByMin && !provenByRel) {
+      return `memory access through ${access.base} is not proven within the declared span of ${baseVal.paramReg}`;
     }
   }
   return null;
@@ -293,8 +760,20 @@ function checkClobbers(
   state: CatState,
   contract: RoutineContract,
 ): string | null {
+  if (
+    insn.flagEffect !== "none" &&
+    (contract.abi.preserves.indexOf("flags") >= 0 || contract.abi.clobbers.indexOf("flags") < 0)
+  ) {
+    return `modifies flags via ${insn.opName}, which contract declares in abi.preserves`;
+  }
   for (const written of insn.writesRegs) {
     const canon = normalizeReg(written);
+    if (canon === "flags") {
+      if (contract.abi.preserves.indexOf("flags") >= 0 || contract.abi.clobbers.indexOf("flags") < 0) {
+        return `modifies flags via ${insn.opName}, which contract declares in abi.preserves`;
+      }
+      continue;
+    }
     if (REG_XMM.indexOf(canon) >= 0) {
       if (contract.abi.preserves.indexOf(canon) >= 0) {
         return `writes ${canon}, which contract declares in abi.preserves`;
@@ -313,20 +792,363 @@ function checkClobbers(
   return null;
 }
 
+function paramRegForName(contract: RoutineContract, name: string): string {
+  for (const param of contract.abi.params) {
+    if (param.name === name) return param.reg;
+  }
+  return name;
+}
+
+function checkReturnPostconditions(
+  state: CatState,
+  contract: RoutineContract,
+): { code: string; message: string } | null {
+  const profile = profileForContract(contract);
+  for (const ret of contract.abi.returns) {
+    const problem = checkOneReturn(state, contract, ret, profile);
+    if (problem !== null) return problem;
+  }
+  return null;
+}
+
+function checkOneReturn(
+  state: CatState,
+  contract: RoutineContract,
+  ret: ContractReturn,
+  profile: LeafProfile,
+): { code: string; message: string } | null {
+  if (ret.kind !== "int" && ret.kind !== "ptr" && ret.kind !== "ptr_alias") {
+    const xIdx = xmmIdx(ret.reg);
+    if (xIdx < 0 || state.xmmDefined[xIdx] !== true) {
+      return {
+        code: "return-value",
+        message: `return ${ret.name} (${ret.reg}) is not established on this return path`,
+      };
+    }
+    return null;
+  }
+  const idx = gprIdx(ret.reg);
+  const value: CatRegVal = idx >= 0 ? (state.regs[idx] as CatRegVal) : { tag: "other" };
+  if (ret.kind === "int") {
+    if (ret.min < 0) {
+      if (value.tag === "ptr") {
+        return { code: "return-value", message: `return ${ret.name} (${ret.reg}) is declared an integer but holds a pointer` };
+      }
+      return null;
+    }
+    if (value.tag === "ptr") {
+      return { code: "return-value", message: `return ${ret.name} (${ret.reg}) is declared an integer but holds a pointer` };
+    }
+    const clamp = widthMax(ret.width);
+    const declared = limitValue(ret.max, profile);
+    const hi = declared < clamp ? declared : clamp;
+    if (value.tag === "other") {
+      if (ret.min === 0 && (ret.max === "profile.max_u64" || declared >= MAX_TRACKED)) {
+        return null;
+      }
+      return {
+        code: "return-value",
+        message: `return ${ret.name} (${ret.reg}) has no proven value inside ${String(ret.min)}..${String(hi)}`,
+      };
+    }
+    if (value.tag === "saved") {
+      return { code: "return-value", message: `return ${ret.name} (${ret.reg}) holds a saved register, not an integer` };
+    }
+    if (value.lo < ret.min || value.hi > hi) {
+      return {
+        code: "return-range-violation",
+        message: `return ${ret.name} (${ret.reg}) can be ${String(value.lo)}..${String(value.hi)}, outside declared ${String(ret.min)}..${String(hi)}`,
+      };
+    }
+    return null;
+  }
+  if (ret.kind === "ptr") {
+    if (ret.nullable && value.tag === "int" && value.lo === 0 && value.hi === 0) {
+      return null;
+    }
+    if (value.tag !== "ptr") {
+      return { code: "return-value", message: `return ${ret.name} (${ret.reg}) is declared a pointer but holds no proven pointer` };
+    }
+    if (!ret.nullable && value.nullable) {
+      return { code: "return-value", message: `return ${ret.name} (${ret.reg}) may be null, which the contract forbids` };
+    }
+    if (value.regions.indexOf(ret.region) < 0) {
+      return {
+        code: "return-range-violation",
+        message: `return ${ret.name} (${ret.reg}) does not point into declared region "${ret.region}"`,
+      };
+    }
+    return null;
+  }
+  // ptr_alias
+  const aliasedReg = paramRegForName(contract, ret.same_as_param);
+  if (value.tag !== "ptr" || value.paramReg !== aliasedReg || value.nullable || value.offLo !== 0 || value.offHi !== 0) {
+    return {
+      code: "return-value",
+      message: `return ${ret.name} (${ret.reg}) is not proven to alias parameter ${ret.same_as_param} (${aliasedReg}) at offset 0`,
+    };
+  }
+  return null;
+}
+
+function writeGpr(state: CatState, reg: string, sub: string | null, val: CatRegVal): void {
+  const idx = gprIdx(normalizeReg(reg));
+  if (idx < 0) return;
+  if (sub === null || sub === "full64") {
+    state.regs[idx] = val;
+    return;
+  }
+  if (sub === "low32") {
+    if (val.tag === "int" && val.hi <= 0xffffffff) {
+      state.regs[idx] = val;
+    } else {
+      state.regs[idx] = mkInt(0, 0xffffffff);
+    }
+    return;
+  }
+  const old = state.regs[idx] as CatRegVal;
+  const zeroed = old.tag === "int" && old.lo === 0 && old.hi === 0;
+  if (zeroed && val.tag === "int") {
+    if (sub === "low8" && val.hi <= 255) {
+      state.regs[idx] = val;
+      return;
+    }
+    if (sub === "low16" && val.hi <= 65535) {
+      state.regs[idx] = val;
+      return;
+    }
+  }
+  state.regs[idx] = { tag: "other" };
+}
+
+function readGprSub(state: CatState, reg: string, sub: string | null): CatRegVal {
+  const idx = gprIdx(normalizeReg(reg));
+  if (idx < 0) return { tag: "other" };
+  const val = state.regs[idx] as CatRegVal;
+  if (sub === "high8") return { tag: "other" };
+  if (sub === "low8") {
+    return val.tag === "int" && val.hi <= 255 ? val : mkInt(0, 255);
+  }
+  if (sub === "low16") {
+    return val.tag === "int" && val.hi <= 65535 ? val : mkInt(0, 65535);
+  }
+  if (sub === "low32") {
+    return val.tag === "int" && val.hi <= 0xffffffff ? val : mkInt(0, 0xffffffff);
+  }
+  return val;
+}
+
+function catFlagFactFor(insn: DecodedInsn): CatFlagFact | null {
+  if (insn.opWidth === 128 || insn.opWidth === 256 || insn.opWidth === 512) return null;
+  if (insn.flagEffect === "cmp" && insn.memAccess.length === 0 && insn.dstReg !== null) {
+    const lhsReg = normalizeReg(insn.dstReg);
+    const rhsReg = insn.srcReg !== null ? normalizeReg(insn.srcReg) : null;
+    const rhsImm = insn.srcReg === null && insn.immediate !== null && insn.immediate >= 0 ? insn.immediate : null;
+    if (rhsReg === null && rhsImm === null) return null;
+    return { kind: "cmp", width: insn.opWidth, lhsReg, lhsSub: insn.dstSubReg, rhsReg, rhsSub: insn.srcSubReg, rhsImm };
+  }
+  if (insn.flagEffect === "test" && insn.memAccess.length === 0 && insn.dstReg !== null && insn.srcReg !== null && insn.dstReg === insn.srcReg && insn.dstSubReg !== "high8") {
+    return { kind: "testSelf", width: insn.opWidth, reg: normalizeReg(insn.dstReg), sub: insn.dstSubReg };
+  }
+  if (insn.flagEffect === "zero_only" && insn.memAccess.length === 0 && insn.dstReg !== null && insn.dstSubReg !== "high8") {
+    return { kind: "zeroFlag", width: insn.opWidth, reg: normalizeReg(insn.dstReg), sub: insn.dstSubReg };
+  }
+  return null;
+}
+
+function refineCatalogBranch(state: CatState, cc: string): CatState | null {
+  const flags = state.flags;
+  if (flags === null) return copyState(state);
+  const next = copyState(state);
+
+  if (flags.kind === "testSelf" || flags.kind === "zeroFlag") {
+    if (cc !== "e" && cc !== "ne") return next;
+    const idx = gprIdx(flags.reg);
+    if (idx < 0) return next;
+    const held = next.regs[idx] as CatRegVal;
+    if (held.tag === "ptr" && held.nullable) {
+      if (cc === "e") {
+        next.regs[idx] = mkInt(0, 0);
+      } else {
+        next.regs[idx] = { ...held, nullable: false };
+      }
+      return next;
+    }
+    if (held.tag === "int" && held.hi <= widthMax(flags.width)) {
+      if (cc === "e") {
+        if (held.lo > 0) return null;
+        next.regs[idx] = mkInt(0, 0, held.relReg, held.relMaxOff, 8);
+      } else {
+        let nextLo = Math.max(held.lo, 1);
+        if (held.align > 1) {
+          nextLo = Math.ceil(nextLo / held.align) * held.align;
+        }
+        if (nextLo > held.hi) return null;
+        next.regs[idx] = mkInt(nextLo, held.hi, held.relReg, held.relMaxOff, held.align);
+        if (held.relReg !== null && held.relMaxOff !== null) {
+          const pIdx = gprIdx(held.relReg);
+          if (pIdx >= 0 && nextLo - held.relMaxOff > (next.paramMin[pIdx] as number)) {
+            next.paramMin[pIdx] = nextLo - held.relMaxOff;
+          }
+        }
+      }
+    }
+    return next;
+  }
+
+  // cmp lhs, rhs
+  if (flags.lhsSub === "high8" || flags.rhsSub === "high8") return next;
+  const lIdx = gprIdx(flags.lhsReg);
+  if (lIdx < 0) return next;
+  const lRaw = next.regs[lIdx] as CatRegVal;
+  if (lRaw.tag !== "int") return next;
+  const wMax = widthMax(flags.width);
+  if (lRaw.hi > wMax) return next;
+
+  let rLo: number;
+  let rHi: number;
+  let rIdx = -1;
+  let rRaw: IntRegVal | null = null;
+  if (flags.rhsReg !== null) {
+    rIdx = gprIdx(flags.rhsReg);
+    const rv = rIdx >= 0 ? (next.regs[rIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+    if (rv.tag !== "int" || rv.hi > wMax) return next;
+    rRaw = rv;
+    rLo = rv.lo;
+    rHi = rv.hi;
+  } else if (flags.rhsImm !== null && flags.rhsImm <= wMax) {
+    rLo = flags.rhsImm;
+    rHi = flags.rhsImm;
+  } else {
+    return next;
+  }
+
+  if (cc === "ns" && flags.rhsImm === 0 && flags.width !== 64) {
+    const nextHi = Math.min(lRaw.hi, signMax(flags.width));
+    if (lRaw.lo > nextHi) return null;
+    next.regs[lIdx] = mkInt(lRaw.lo, nextHi, lRaw.relReg, lRaw.relMaxOff, lRaw.align);
+    return next;
+  }
+
+  // Unsigned comparisons (and signed when both operands sit inside [0, signMax])
+  let cond = cc;
+  if (cond === "l" || cond === "nge" || cond === "ge" || cond === "nl" || cond === "le" || cond === "ng" || cond === "g" || cond === "nle") {
+    const sMax = signMax(flags.width);
+    if (lRaw.hi > sMax || rHi > sMax) return next;
+    if (cond === "l" || cond === "nge") cond = "b";
+    else if (cond === "ge" || cond === "nl") cond = "ae";
+    else if (cond === "le" || cond === "ng") cond = "be";
+    else cond = "a";
+  }
+  if (cond === "c" || cond === "nae") cond = "b";
+  if (cond === "nb" || cond === "nc") cond = "ae";
+  if (cond === "na") cond = "be";
+  if (cond === "nbe") cond = "a";
+
+  const updateL = (lo: number, hi: number, relReg: string | null, relMaxOff: number | null): boolean => {
+    let nLo = Math.max(lRaw.lo, lo);
+    let nHi = Math.min(lRaw.hi, hi);
+    if (lRaw.align > 1) {
+      nLo = Math.ceil(nLo / lRaw.align) * lRaw.align;
+      nHi = Math.floor(nHi / lRaw.align) * lRaw.align;
+    }
+    if (nLo > nHi) return false;
+    next.regs[lIdx] = mkInt(nLo, nHi, relReg, relMaxOff, lRaw.align);
+    if (relReg === flags.lhsReg && relMaxOff === 0 && nLo > (next.paramMin[lIdx] as number)) {
+      next.paramMin[lIdx] = nLo;
+    }
+    return true;
+  };
+
+  if (cond === "b") {
+    const sharedAlign = rRaw !== null ? Math.min(lRaw.align, rRaw.align) : 1;
+    let relReg = lRaw.relReg;
+    let relMaxOff = lRaw.relMaxOff;
+    if (rRaw !== null && rRaw.relReg !== null && rRaw.relMaxOff !== null) {
+      const bound = rRaw.relMaxOff - sharedAlign;
+      if (relReg === rRaw.relReg && relMaxOff !== null) {
+        relMaxOff = Math.min(relMaxOff, bound);
+      } else {
+        relReg = rRaw.relReg;
+        relMaxOff = bound;
+      }
+    }
+    if (!updateL(lRaw.lo, rHi - sharedAlign, relReg, relMaxOff)) return null;
+    if (rIdx >= 0 && rRaw !== null) {
+      const nrLo = Math.max(rRaw.lo, lRaw.lo + sharedAlign);
+      if (nrLo > rRaw.hi) return null;
+      next.regs[rIdx] = mkInt(nrLo, rRaw.hi, rRaw.relReg, rRaw.relMaxOff, rRaw.align);
+      if (rRaw.relReg === flags.rhsReg && rRaw.relMaxOff === 0 && nrLo > (next.paramMin[rIdx] as number)) {
+        next.paramMin[rIdx] = nrLo;
+      }
+    }
+  } else if (cond === "be") {
+    let relReg = lRaw.relReg;
+    let relMaxOff = lRaw.relMaxOff;
+    if (rRaw !== null && rRaw.relReg !== null && rRaw.relMaxOff !== null) {
+      const bound = rRaw.relMaxOff;
+      if (relReg === rRaw.relReg && relMaxOff !== null) {
+        relMaxOff = Math.min(relMaxOff, bound);
+      } else {
+        relReg = rRaw.relReg;
+        relMaxOff = bound;
+      }
+    }
+    if (!updateL(lRaw.lo, rHi, relReg, relMaxOff)) return null;
+  } else if (cond === "ae") {
+    if (!updateL(rLo, lRaw.hi, lRaw.relReg, lRaw.relMaxOff)) return null;
+  } else if (cond === "a") {
+    if (!updateL(rLo + 1, lRaw.hi, lRaw.relReg, lRaw.relMaxOff)) return null;
+  } else if (cond === "e") {
+    if (!updateL(rLo, rHi, lRaw.relReg, lRaw.relMaxOff)) return null;
+    if (rIdx >= 0 && rRaw !== null && flags.rhsReg !== null) {
+      if (lRaw.relReg === flags.lhsReg && lRaw.relMaxOff === 0 && rRaw.relReg === flags.rhsReg && rRaw.relMaxOff === 0) {
+        next.paramEq[lIdx] = flags.rhsReg;
+        next.paramEq[rIdx] = flags.lhsReg;
+      }
+    }
+  } else if (cond === "ne") {
+    if (rLo === 0 && rHi === 0) {
+      if (!updateL(1, lRaw.hi, lRaw.relReg, lRaw.relMaxOff)) return null;
+    } else if (rRaw !== null && lRaw.relReg === rRaw.relReg && lRaw.relMaxOff === 0 && rRaw.relMaxOff === 0) {
+      if (!updateL(lRaw.lo, rHi - 1, lRaw.relReg, -1)) return null;
+    }
+  }
+  return next;
+}
+
 function stepCatalogInsn(
   state: CatState,
   insn: DecodedInsn,
   contract: RoutineContract,
   maxStack: number,
+  checkMemAndRet: boolean = true,
 ): { ok: true; state: CatState } | { ok: false; code: string; message: string } {
-  const memErr = checkMemAccesses(insn, state);
-  if (memErr !== null) {
-    return { ok: false, code: "illegal-memory-access", message: memErr };
+  if (checkMemAndRet) {
+    const memErr = checkMemAccesses(insn, state);
+    if (memErr !== null) {
+      return { ok: false, code: "illegal-memory-access", message: memErr };
+    }
+  }
+
+  // Flag preservation applies to every instruction, including `sub rsp` / `add rsp`.
+  if (
+    insn.flagEffect !== "none" &&
+    (contract.abi.preserves.indexOf("flags") >= 0 || contract.abi.clobbers.indexOf("flags") < 0)
+  ) {
+    return {
+      ok: false,
+      code: "clobber-violation",
+      message: `modifies flags via ${insn.opName}, which contract declares in abi.preserves`,
+    };
   }
 
   const next = copyState(state);
 
   if (insn.opClass === "push") {
+    if (next.frameBytes > 0) {
+      return { ok: false, code: "stack-imbalance", message: `push while a ${String(next.frameBytes)}-byte local frame is active` };
+    }
     const reg = insn.readsRegs[0] ?? "";
     const idx = gprIdx(reg);
     if (idx < 0 || reg === "rsp") {
@@ -345,6 +1167,13 @@ function stepCatalogInsn(
   }
 
   if (insn.opClass === "pop") {
+    if (next.frameBytes > 0) {
+      return {
+        ok: false,
+        code: "stack-imbalance",
+        message: `pop through an active ${String(next.frameBytes)}-byte local frame`,
+      };
+    }
     const reg = insn.writesRegs[0] ?? "";
     const idx = gprIdx(reg);
     if (idx < 0 || reg === STACK_POINTER) {
@@ -361,17 +1190,12 @@ function stepCatalogInsn(
         message: `pop ${reg} does not match saved register ${top.reg}`,
       };
     }
-    if (idx >= 0) {
-      next.regs[idx] = copyRegVal(top.val);
-    }
+    next.regs[idx] = copyRegVal(top.val);
+    if (flagsMentionReg(next.flags, reg)) next.flags = null;
     return { ok: true, state: next };
   }
 
-  // Every write of the stack pointer is decided here, at any width and in whichever
-  // operand position names it. `writesRegs` is canonical, so a write to esp, sp, or spl
-  // and the second operand of an exchange all arrive as a write to rsp. The only shape
-  // the frame model tracks is a constant sub/add of a multiple of eight through the
-  // 64-bit register.
+  // Stack pointer adjustments: only constant multiple-of-8 sub/add on 64-bit rsp.
   if (insn.writesRegs.indexOf(STACK_POINTER) >= 0) {
     const namesStackPointer =
       insn.dstReg !== null &&
@@ -387,6 +1211,7 @@ function stepCatalogInsn(
       insn.immediate > 0 &&
       insn.immediate % 8 === 0
     ) {
+      next.flags = null;
       if (insn.opName === "sub") {
         const nextFrame = next.frameBytes + insn.immediate;
         const used = next.pushed.length * 8 + nextFrame;
@@ -426,12 +1251,17 @@ function stepCatalogInsn(
       const idx = gprIdx(saved);
       const val = next.regs[idx] as CatRegVal;
       if (val.tag !== "saved" || val.origReg !== saved) {
-        // Also allow a callee-saved register if it was a pointer param (none are, by SysV).
         return {
           ok: false,
           code: "stack-imbalance",
           message: `callee-saved register ${saved} was not restored before ret`,
         };
+      }
+    }
+    if (checkMemAndRet) {
+      const retErr = checkReturnPostconditions(next, contract);
+      if (retErr !== null) {
+        return { ok: false, code: retErr.code, message: retErr.message };
       }
     }
     return { ok: true, state: next };
@@ -442,84 +1272,377 @@ function stepCatalogInsn(
     return { ok: false, code: "clobber-violation", message: clobberErr };
   }
 
-  // Track pointer provenance through mov, cmovcc, lea, add/sub/inc/dec
-  if (insn.opClass === "mov" && insn.dstReg !== null && insn.srcReg !== null && insn.memAccess.length === 0 && insn.opWidth === 64) {
-    const dIdx = gprIdx(normalizeReg(insn.dstReg));
-    const sIdx = gprIdx(normalizeReg(insn.srcReg));
-    if (dIdx >= 0 && sIdx >= 0) {
-      next.regs[dIdx] = copyRegVal(state.regs[sIdx] as CatRegVal);
-      return { ok: true, state: next };
+  // Record XMM definitions
+  for (const written of insn.writesRegs) {
+    const xIdx = xmmIdx(normalizeReg(written));
+    if (xIdx >= 0) next.xmmDefined[xIdx] = true;
+  }
+
+  // Invalidate flags mentioning written registers before updating flags
+  for (const written of insn.writesRegs) {
+    if (flagsMentionReg(next.flags, normalizeReg(written))) {
+      next.flags = null;
     }
   }
 
-  if (insn.opClass === "cmovcc" && insn.dstReg !== null && insn.srcReg !== null && insn.memAccess.length === 0 && insn.opWidth === 64) {
-    const dIdx = gprIdx(normalizeReg(insn.dstReg));
-    const sIdx = gprIdx(normalizeReg(insn.srcReg));
-    if (dIdx >= 0 && sIdx >= 0) {
-      next.regs[dIdx] = joinRegVal(state.regs[dIdx] as CatRegVal, state.regs[sIdx] as CatRegVal);
-      return { ok: true, state: next };
+  const finishFlags = (): void => {
+    if (insn.flagEffect === "clobber") {
+      next.flags = null;
+    } else if (insn.flagEffect === "cmp" || insn.flagEffect === "test" || insn.flagEffect === "zero_only") {
+      next.flags = catFlagFactFor(insn);
     }
-  }
-
-  if (insn.opClass === "lea" && insn.dstReg !== null && insn.opWidth === 64 && insn.memAccess.length === 1) {
-    const dIdx = gprIdx(normalizeReg(insn.dstReg));
-    const access = insn.memAccess[0]!;
-    if (dIdx >= 0 && access.base !== null) {
-      const bIdx = gprIdx(access.base);
-      const baseVal = bIdx >= 0 ? (state.regs[bIdx] as CatRegVal) : { tag: "other" as const };
-      if (baseVal.tag === "ptr") {
-        const nextOff = access.index === null && baseVal.off !== null ? baseVal.off + access.disp : null;
-        next.regs[dIdx] = {
-          tag: "ptr",
-          paramReg: baseVal.paramReg,
-          access: baseVal.access,
-          fixedSpan: baseVal.fixedSpan,
-          off: nextOff,
-        };
-        return { ok: true, state: next };
-      }
-    }
-  }
-
-  if (
-    (insn.opClass === "alu" && (insn.opName === "add" || insn.opName === "sub") && insn.opWidth === 64 && insn.dstReg !== null) ||
-    (insn.opClass === "incdec" && insn.opWidth === 64 && insn.dstReg !== null)
-  ) {
-    const dIdx = gprIdx(normalizeReg(insn.dstReg));
-    if (dIdx >= 0) {
-      const curVal = state.regs[dIdx] as CatRegVal;
-      if (curVal.tag === "ptr") {
-        let nextOff: number | null = null;
-        if (curVal.off !== null) {
-          if (insn.opClass === "incdec") {
-            nextOff = curVal.off + (insn.opName === "inc" ? 1 : -1);
-          } else if (insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null) {
-            nextOff = curVal.off + (insn.opName === "add" ? insn.immediate : -insn.immediate);
+    // Synchronize walking pointer invariants across any written counter register.
+    for (let i = 0; i < 16; i++) {
+      const rv = next.regs[i] as CatRegVal;
+      if (rv.tag !== "ptr" || rv.walks.length === 0) continue;
+      let changed = false;
+      const kept: CatWalk[] = [];
+      for (const walk of rv.walks) {
+        let written = false;
+        for (const w of insn.writesRegs) {
+          if (normalizeReg(w) === walk.reg) {
+            written = true;
+            break;
           }
         }
-        next.regs[dIdx] = {
-          tag: "ptr",
-          paramReg: curVal.paramReg,
-          access: curVal.access,
-          fixedSpan: curVal.fixedSpan,
-          off: nextOff,
-        };
-        return { ok: true, state: next };
+        if (!written) {
+          kept.push(walk);
+          continue;
+        }
+        changed = true;
+        // Preserve walk only when `insn` applies an exact constant step to `walk.reg`.
+        let step: number | null = null;
+        if (insn.dstReg !== null && normalizeReg(insn.dstReg) === walk.reg && (insn.dstSubReg === null || insn.dstSubReg === "full64" || insn.dstSubReg === "low32")) {
+          if (insn.opName === "inc") step = 1;
+          else if (insn.opName === "dec") step = -1;
+          else if (insn.opName === "add" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = insn.immediate;
+          else if (insn.opName === "sub" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = -insn.immediate;
+        }
+        if (step !== null) {
+          const wIdx = gprIdx(walk.reg);
+          const pre = state.regs[wIdx] as CatRegVal;
+          const post = next.regs[wIdx] as CatRegVal;
+          if (pre.tag === "int" && post.tag === "int" && post.lo - pre.lo === step && post.hi - pre.hi === step) {
+            const nextSum = walk.sum + step * walk.scale;
+            if (nextSum >= -4096 && nextSum <= 4096) {
+              kept.push({ reg: walk.reg, scale: walk.scale, sum: nextSum });
+            }
+          }
+        }
+      }
+      if (changed) {
+        next.regs[i] = { ...rv, walks: kept };
+      }
+    }
+  };
+
+  // Abstract transfer for GPR instructions
+  const op = insn.opName;
+  if (op === "mov" && insn.dstReg !== null) {
+    let val: CatRegVal = { tag: "other" };
+    if (insn.srcReg !== null) {
+      val = readGprSub(state, insn.srcReg, insn.srcSubReg);
+    } else if (insn.memAccess.length > 0) {
+      const w = (insn.memAccess[0] as { width: number }).width;
+      if (w === 1) val = mkInt(0, 255);
+      else if (w === 2) val = mkInt(0, 65535);
+      else if (w === 4) val = mkInt(0, 0xffffffff);
+    } else if (insn.immediateU32 !== null) {
+      val = mkInt(insn.immediateU32, insn.immediateU32);
+    } else if (insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
+      val = mkInt(insn.immediate, insn.immediate);
+    }
+    writeGpr(next, insn.dstReg, insn.dstSubReg, val);
+    finishFlags();
+    if (insn.srcReg !== null) {
+      // Copy walking-pointer relations when a full-value copy aliases a walk counter.
+      const srcNorm = normalizeReg(insn.srcReg);
+      const dstNorm = normalizeReg(insn.dstReg);
+      if (
+        srcNorm !== dstNorm &&
+        val.tag === "int" &&
+        (insn.dstSubReg === null || insn.dstSubReg === "full64" || (insn.dstSubReg === "low32" && val.hi <= 0xffffffff))
+      ) {
+        for (let i = 0; i < 16; i++) {
+          const rv = next.regs[i] as CatRegVal;
+          if (rv.tag !== "ptr" || rv.walks.length === 0) continue;
+          const extra: CatWalk[] = [];
+          for (const w of rv.walks) {
+            if (w.reg === srcNorm) {
+              extra.push({ reg: dstNorm, scale: w.scale, sum: w.sum });
+            }
+          }
+          if (extra.length > 0) {
+            const combined = copyCatWalks(rv.walks);
+            for (const ew of extra) {
+              let dup = false;
+              for (const x of combined) {
+                if (x.reg === ew.reg && x.scale === ew.scale && x.sum === ew.sum) {
+                  dup = true;
+                  break;
+                }
+              }
+              if (!dup) combined.push(ew);
+            }
+            next.regs[i] = { ...rv, walks: combined };
+          }
+        }
+      }
+    }
+    return { ok: true, state: next };
+  }
+
+  if (op === "movzx" && insn.dstReg !== null) {
+    const mask = insn.srcWidth === 8 ? 255 : 65535;
+    let val: CatRegVal = mkInt(0, mask);
+    if (insn.srcReg !== null) {
+      const sv = readGprSub(state, insn.srcReg, insn.srcSubReg);
+      if (sv.tag === "int" && sv.hi <= mask) val = sv;
+    }
+    writeGpr(next, insn.dstReg, insn.dstSubReg, val);
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  if (op === "setcc" && insn.dstReg !== null) {
+    writeGpr(next, insn.dstReg, insn.dstSubReg, mkInt(0, 1));
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  if (op === "cmovcc" && insn.dstReg !== null) {
+    const dv = readGprSub(state, insn.dstReg, insn.dstSubReg);
+    const sv: CatRegVal = insn.srcReg !== null ? readGprSub(state, insn.srcReg, insn.srcSubReg) : { tag: "other" };
+    writeGpr(next, insn.dstReg, insn.dstSubReg, joinRegVal(dv, sv, false));
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  if (op === "lea" && insn.dstReg !== null && insn.memAccess.length === 1) {
+    const access = insn.memAccess[0]!;
+    let val: CatRegVal = { tag: "other" };
+    if (access.base !== null) {
+      const bIdx = gprIdx(access.base);
+      const baseVal = bIdx >= 0 ? (state.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+      if (baseVal.tag === "ptr") {
+        // Arithmetic on a nullable pointer drops region provenance.
+        if (baseVal.nullable && (access.index !== null || access.disp !== 0)) {
+          val = { tag: "other" };
+        } else if (access.index === null) {
+          const offLo = baseVal.offLo !== null ? baseVal.offLo + access.disp : null;
+          const offHi = baseVal.offHi !== null ? baseVal.offHi + access.disp : null;
+          val = { ...copyRegVal(baseVal) as PtrRegVal, offLo, offHi };
+        } else if (access.scale === 1 && baseVal.offLo === 0 && baseVal.offHi === 0) {
+          const iIdx = gprIdx(access.index);
+          const idxVal = iIdx >= 0 ? (state.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+          if (idxVal.tag === "int") {
+            val = {
+              ...copyRegVal(baseVal) as PtrRegVal,
+              offLo: idxVal.lo + access.disp,
+              offHi: idxVal.hi + access.disp,
+            };
+          } else {
+            val = { ...copyRegVal(baseVal) as PtrRegVal, offLo: null, offHi: null };
+          }
+        } else {
+          val = { ...copyRegVal(baseVal) as PtrRegVal, offLo: null, offHi: null };
+        }
+      } else if (baseVal.tag === "int" && access.index === null) {
+        const lo = baseVal.lo + access.disp;
+        const hi = baseVal.hi + access.disp;
+        if (lo >= 0 && hi <= MAX_TRACKED) {
+          const align = access.disp % baseVal.align === 0 ? baseVal.align : 1;
+          val = mkInt(
+            lo,
+            hi,
+            baseVal.relReg,
+            baseVal.relMaxOff !== null ? baseVal.relMaxOff + access.disp : null,
+            align,
+          );
+        }
+      }
+    }
+    writeGpr(next, insn.dstReg, insn.dstSubReg, val);
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  if ((op === "xor" || op === "sub") && insn.dstReg !== null && insn.srcReg === insn.dstReg && insn.opWidth >= 32) {
+    writeGpr(next, insn.dstReg, insn.dstSubReg, mkInt(0, 0, null, null, 8));
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  if ((op === "add" || op === "sub" || op === "inc" || op === "dec") && insn.dstReg !== null) {
+    const dv = readGprSub(state, insn.dstReg, insn.dstSubReg);
+    const delta =
+      op === "inc"
+        ? 1
+        : op === "dec"
+          ? -1
+          : insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED
+            ? op === "add"
+              ? insn.immediate
+              : -insn.immediate
+            : null;
+    let res: CatRegVal = { tag: "other" };
+    if (dv.tag === "ptr") {
+      if (dv.nullable && delta !== 0) {
+        res = { tag: "other" };
+      } else if (delta !== null) {
+        const offLo = dv.offLo !== null && dv.offLo + delta >= 0 ? dv.offLo + delta : null;
+        const offHi = dv.offHi !== null && dv.offHi + delta >= 0 && dv.offHi + delta <= MAX_TRACKED ? dv.offHi + delta : null;
+        res = offLo !== null ? { ...copyRegVal(dv) as PtrRegVal, offLo, offHi, walks: shiftCatWalks(dv.walks, delta) } : { tag: "other" };
+      } else {
+        res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, walks: [] };
+      }
+    } else if (dv.tag === "int" && delta !== null) {
+      const lo = dv.lo + delta;
+      const hi = dv.hi + delta;
+      if (lo >= 0 && hi <= MAX_TRACKED) {
+        const align = delta % dv.align === 0 ? dv.align : 1;
+        res = mkInt(lo, hi, dv.relReg, dv.relMaxOff !== null ? dv.relMaxOff + delta : null, align);
+      }
+    } else if (dv.tag === "int" && insn.srcReg !== null) {
+      const sv = readGprSub(state, insn.srcReg, insn.srcSubReg);
+      if (sv.tag === "int") {
+        const lo = op === "add" ? dv.lo + sv.lo : dv.lo - sv.hi;
+        const hi = op === "add" ? dv.hi + sv.hi : dv.hi - sv.lo;
+        if (lo >= 0 && hi <= MAX_TRACKED) {
+          res = mkInt(lo, hi);
+        }
+      }
+    }
+    writeGpr(next, insn.dstReg, insn.dstSubReg, res);
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  if (op === "and" && insn.dstReg !== null) {
+    const dv = readGprSub(state, insn.dstReg, insn.dstSubReg);
+    let res: CatRegVal = { tag: "other" };
+    if (dv.tag === "int") {
+      let hi = dv.hi;
+      let relReg: string | null = null;
+      let relMaxOff: number | null = null;
+      let align = 1;
+      if (insn.srcReg === null && insn.immediate !== null) {
+        if (insn.immediate >= 0) {
+          hi = Math.min(hi, insn.immediate);
+        } else {
+          // Negative mask `x & -2^k` clears low k bits and never increases unsigned value.
+          let rest = -(insn.immediate + 1);
+          let cleared = 0;
+          let pow2 = rest >= 0;
+          while (rest > 0) {
+            if ((rest & 1) === 0) {
+              pow2 = false;
+              break;
+            }
+            rest = rest >>> 1;
+            cleared += 1;
+          }
+          if (pow2 && cleared >= 1 && cleared <= 3) {
+            align = 1 << cleared;
+            relReg = dv.relReg;
+            relMaxOff = dv.relMaxOff;
+          }
+        }
+      }
+      res = mkInt(0, hi, relReg, relMaxOff, align);
+    } else if (insn.srcReg === null && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
+      res = mkInt(0, insn.immediate);
+    }
+    writeGpr(next, insn.dstReg, insn.dstSubReg, res);
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  if (op === "shl" && insn.dstReg !== null) {
+    const dv = readGprSub(state, insn.dstReg, insn.dstSubReg);
+    let res: CatRegVal = { tag: "other" };
+    if (dv.tag === "int" && insn.immediate !== null && insn.immediate >= 0 && insn.immediate < insn.opWidth) {
+      const f = Math.pow(2, insn.immediate);
+      if (dv.hi * f <= MAX_TRACKED) {
+        const align = Math.min(8, dv.align * f);
+        res = mkInt(dv.lo * f, dv.hi * f, null, null, align);
+      }
+    }
+    writeGpr(next, insn.dstReg, insn.dstSubReg, res);
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  if (op === "shr" && insn.dstReg !== null) {
+    const dv = readGprSub(state, insn.dstReg, insn.dstSubReg);
+    let res: CatRegVal = { tag: "other" };
+    if (dv.tag === "int") {
+      if (insn.immediate !== null && insn.immediate > 0 && insn.immediate < insn.opWidth) {
+        const f = Math.pow(2, insn.immediate);
+        res = mkInt(Math.floor(dv.lo / f), Math.floor(dv.hi / f));
+      } else {
+        res = mkInt(0, dv.hi);
+      }
+    }
+    writeGpr(next, insn.dstReg, insn.dstSubReg, res);
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  if (op === "cmp" || op === "test") {
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  // Default: any written GPR becomes "other" (or 0..0xffffffff for 32-bit zero-extending writes).
+  for (const written of insn.writesRegs) {
+    const canon = normalizeReg(written);
+    const idx = gprIdx(canon);
+    if (idx >= 0) {
+      if (insn.dstReg !== null && normalizeReg(insn.dstReg) === canon && insn.dstSubReg === "low32") {
+        next.regs[idx] = mkInt(0, 0xffffffff);
+      } else {
+        next.regs[idx] = { tag: "other" };
       }
     }
   }
-
-  // Default: any written GPR becomes "other"
-  for (const written of insn.writesRegs) {
-    const idx = gprIdx(normalizeReg(written));
-    if (idx >= 0) {
-      next.regs[idx] = { tag: "other" };
-    }
-  }
+  finishFlags();
   return { ok: true, state: next };
 }
 
-function checkLoops(insns: readonly DecodedInsn[], cfg: Cfg, contract: RoutineContract): { ok: true } | { ok: false; code: string; message: string; insn: DecodedInsn } {
+/** Monotone step direction of `insn` on `reg`: +1 increasing, -1 decreasing, 0 non-monotone. */
+function catalogStepSign(insn: DecodedInsn, state: CatState | null, reg: string): number {
+  if (insn.dstReg === null || normalizeReg(insn.dstReg) !== reg) return 0;
+  if (insn.dstSubReg !== null && insn.dstSubReg !== "full64" && insn.dstSubReg !== "low32") return 0;
+  const val = state !== null ? (state.regs[gprIdx(reg)] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+  const wide = insn.opWidth === 64 || (insn.opWidth === 32 && val.tag === "int" && val.hi <= 0x7fffffff);
+  if (!wide) return 0;
+  if (insn.opName === "inc") return 1;
+  if (insn.opName === "dec") return -1;
+  if (insn.opName === "add" && insn.srcReg === null && insn.immediate !== null && insn.immediate > 0 && insn.immediate <= 4096) {
+    return 1;
+  }
+  if (insn.opName === "sub" && insn.srcReg === null && insn.immediate !== null && insn.immediate > 0 && insn.immediate <= 4096) {
+    return -1;
+  }
+  if (insn.opName === "add" && insn.srcReg !== null && normalizeReg(insn.srcReg) === reg && val.tag === "int" && val.lo >= 1) {
+    return 1;
+  }
+  if (insn.opName === "lea" && insn.memAccess.length > 0) {
+    const access = insn.memAccess[0]!;
+    if (access.index === null && access.base !== null && normalizeReg(access.base) === reg && access.disp !== 0 && Math.abs(access.disp) <= 4096) {
+      return access.disp > 0 ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
+function checkLoops(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  states: readonly (CatState | null)[],
+  contract: RoutineContract,
+): { ok: true } | { ok: false; code: string; message: string; insn: DecodedInsn } {
   if (contract.termination.kind === "straight_line" && cfg.loops.length > 0) {
     const header = insns[cfg.loops[0]!.header] as DecodedInsn;
     return {
@@ -529,21 +1652,154 @@ function checkLoops(insns: readonly DecodedInsn[], cfg: Cfg, contract: RoutineCo
       insn: header,
     };
   }
+
+  // Group loops by header so multi-back-edge loops are certified jointly under one monotone
+  // induction register, preventing opposing updates or arbitrary non-monotone writes.
+  const headers: number[] = [];
+  const byHeader = new Map<number, NaturalLoop[]>();
   for (const loop of cfg.loops) {
-    let hasDominatingUpdate = false;
-    for (const idx of loop.body) {
-      const insn = insns[idx] as DecodedInsn;
-      if (insn.writesRegs.length > 0 && dominates(cfg, idx, loop.back)) {
-        hasDominatingUpdate = true;
-        break;
+    let list = byHeader.get(loop.header);
+    if (list === undefined) {
+      list = [];
+      byHeader.set(loop.header, list);
+      headers.push(loop.header);
+    }
+    list.push(loop);
+  }
+
+  for (const header of headers) {
+    const headerLoops = byHeader.get(header) as NaturalLoop[];
+    const unionBody: number[] = [];
+    for (const loop of headerLoops) {
+      for (const idx of loop.body) {
+        if (unionBody.indexOf(idx) < 0) unionBody.push(idx);
       }
     }
-    if (!hasDominatingUpdate) {
+
+    // Every loop must have at least one exit edge leaving the union body.
+    let hasExit = false;
+    for (const idx of unionBody) {
+      for (const succ of cfg.succ[idx] as number[]) {
+        if (unionBody.indexOf(succ) < 0) {
+          hasExit = true;
+          break;
+        }
+      }
+      if (hasExit) break;
+    }
+    if (!hasExit) {
       return {
         ok: false,
         code: "non-monotone-back-edge",
-        message: "loop body contains no dominating register update before its back edge",
-        insn: insns[loop.back] as DecodedInsn,
+        message: "loop has no exit edge",
+        insn: insns[(headerLoops[0] as NaturalLoop).back] as DecodedInsn,
+      };
+    }
+
+    let certified = false;
+    for (const reg of REG64) {
+      if (reg === STACK_POINTER) continue;
+      let commonSign = 0;
+      let ok = true;
+
+      for (const idx of unionBody) {
+        const insn = insns[idx] as DecodedInsn;
+        let writes = false;
+        for (const w of insn.writesRegs) {
+          if (normalizeReg(w) === reg) {
+            writes = true;
+            break;
+          }
+        }
+        if (!writes) continue;
+        const st = states[idx] ?? null;
+        const sign = catalogStepSign(insn, st, reg);
+        if (sign === 0) {
+          ok = false;
+          break;
+        }
+        if (commonSign === 0) commonSign = sign;
+        else if (commonSign !== sign) {
+          ok = false;
+          break;
+        }
+        if (st === null) {
+          ok = false;
+          break;
+        }
+        const beforeVal = st.regs[gprIdx(reg)] as CatRegVal;
+        if (beforeVal.tag !== "int") {
+          ok = false;
+          break;
+        }
+        if (sign < 0) {
+          const decAmt =
+            insn.opName === "dec"
+              ? 1
+              : insn.opName === "sub" && insn.immediate !== null
+                ? insn.immediate
+                : insn.opName === "lea" && insn.memAccess.length > 0
+                  ? -(insn.memAccess[0] as { disp: number }).disp
+                  : 1;
+          if (beforeVal.lo < decAmt) {
+            ok = false;
+            break;
+          }
+        }
+      }
+      if (!ok || commonSign === 0) continue;
+
+      // Every back edge of this header must have a single dominating monotone update and a
+      // bounded value for `reg` on the back-edge branch.
+      for (const loop of headerLoops) {
+        let count = 0;
+        let updateIdx = -1;
+        for (const idx of loop.body) {
+          const insn = insns[idx] as DecodedInsn;
+          for (const w of insn.writesRegs) {
+            if (normalizeReg(w) === reg) {
+              count += 1;
+              updateIdx = idx;
+            }
+          }
+        }
+        if (count !== 1 || updateIdx < 0 || !dominates(cfg, updateIdx, loop.back)) {
+          ok = false;
+          break;
+        }
+        const backStateRaw = states[loop.back] ?? null;
+        if (backStateRaw === null) {
+          ok = false;
+          break;
+        }
+        const backInsn = insns[loop.back] as DecodedInsn;
+        let backState: CatState | null = backStateRaw;
+        if (backInsn.opClass === "jcc" && backInsn.condition !== null) {
+          const isTaken = backInsn.branchTarget === (insns[loop.header] as DecodedInsn).offset;
+          backState = isTaken
+            ? refineCatalogBranch(backStateRaw, backInsn.condition)
+            : refineCatalogBranch(backStateRaw, negateCondition(backInsn.condition));
+        }
+        const backVal = backState === null ? null : (backState.regs[gprIdx(reg)] as CatRegVal);
+        const hiCap = commonSign < 0 ? MAX_TRACKED : WIDEN_CAP;
+        if (backVal === null || backVal.tag !== "int" || backVal.hi > hiCap || backVal.lo < 0) {
+          ok = false;
+          break;
+        }
+      }
+
+      if (ok) {
+        certified = true;
+        break;
+      }
+    }
+
+    if (!certified) {
+      return {
+        ok: false,
+        code: "non-monotone-back-edge",
+        message: "loop has no bounded monotone induction register dominating every back edge",
+        insn: insns[(headerLoops[0] as NaturalLoop).back] as DecodedInsn,
       };
     }
   }
@@ -739,8 +1995,6 @@ export function verifyContractBytes(
     }
   }
 
-  // Audited syscall primitives (such as sys/exit) may end in syscall without ret; check CFG and
-  // zero RIP-relative accesses when non-exit, or allow syscall-terminated exit primitives.
   if (contract.verification_mode === "audited_syscall_primitive") {
     for (const insn of insns) {
       for (const mem of insn.memAccess) {
@@ -785,12 +2039,41 @@ export function verifyContractBytes(
   }
   const cfg = cfgRes.cfg;
 
-  const loopRes = checkLoops(insns, cfg, contract);
-  if (loopRes.ok === false) {
-    return fail(loopRes.code, loopRes.message, contract.id, contract.version, loopRes.insn);
+  const isBackEdge = (from: number, to: number): boolean => {
+    for (const loop of cfg.loops) {
+      if (loop.back === from && loop.header === to) return true;
+    }
+    return false;
+  };
+
+  const profile = profileForContract(contract);
+  const lengthParamIndices: number[] = [];
+  const paramMax: number[] = [];
+  for (let i = 0; i < 16; i++) paramMax.push(MAX_TRACKED);
+  for (const param of contract.abi.params) {
+    if (param.kind === "int" && param.min >= 0) {
+      const pIdx = gprIdx(param.reg);
+      if (pIdx >= 0) {
+        const declared = limitValue(param.max, profile);
+        const clamp = widthMax(param.width);
+        paramMax[pIdx] = declared < clamp ? declared : clamp;
+      }
+    }
+  }
+  for (const param of contract.abi.params) {
+    if (param.kind === "ptr" || param.kind === "struct_ptr") {
+      const span = parseSpanSpec(param.span_bytes, new Map<string, number>());
+      if (span.spanParamReg !== null) {
+        const pIdx = gprIdx(span.spanParamReg);
+        if (pIdx >= 0 && lengthParamIndices.indexOf(pIdx) < 0) {
+          lengthParamIndices.push(pIdx);
+        }
+      }
+    }
   }
 
-  // Forward multi-region abstract interpretation with an RPO min-heap worklist.
+  // Forward multi-region abstract interpretation with an RPO min-heap worklist, intervals,
+  // normalization, and branch refinement
   const states: (CatState | null)[] = [];
   for (let i = 0; i < insns.length; i++) states.push(null);
   const rpoRank = new Int32Array(cfg.n);
@@ -851,11 +2134,33 @@ export function verifyContractBytes(
     return cfg.rpo[topRank] as number;
   };
 
+  const entryIndices: number[] = [];
   for (const entryOff of contract.allowed_entry_offsets) {
     const idx = indexOf.get(entryOff) as number;
-    states[idx] = entryStateFor(contract);
+    entryIndices.push(idx);
+    states[idx] = normalizeCatState(entryStateFor(contract), lengthParamIndices, paramMax);
     pushWork(idx);
   }
+
+  const deliver = (from: number, succ: number, incomingRaw: CatState): CatalogVerifyReport | null => {
+    const incoming = normalizeCatState(incomingRaw, lengthParamIndices, paramMax);
+    const prev = states[succ];
+    if (prev === null || prev === undefined) {
+      states[succ] = incoming;
+      pushWork(succ);
+      return null;
+    }
+    const joined = joinStates(prev, incoming, isBackEdge(from, succ));
+    if (joined.ok === false) {
+      return fail("stack-imbalance", joined.message, contract.id, contract.version, insns[succ] as DecodedInsn);
+    }
+    const normalized = normalizeCatState(joined.state, lengthParamIndices, paramMax);
+    if (joined.changed) {
+      states[succ] = normalized;
+      pushWork(succ);
+    }
+    return null;
+  };
 
   let peakStack = 0;
   let steps = 0;
@@ -870,30 +2175,120 @@ export function verifyContractBytes(
     if (state === null || state === undefined) continue;
     const insn = insns[idx] as DecodedInsn;
 
-    const stepped = stepCatalogInsn(state, insn, contract, MAX_CATALOG_STACK_BYTES);
+    // Defer memory and return postcondition checks until after descending narrowing so
+    // constant-bounded bottom-tested loops can narrow from WIDEN_CAP back to their guard.
+    const stepped = stepCatalogInsn(state, insn, contract, MAX_CATALOG_STACK_BYTES, false);
     if (stepped.ok === false) {
       return fail(stepped.code, stepped.message, contract.id, contract.version, insn);
     }
     const usedStack = stepped.state.pushed.length * 8 + stepped.state.frameBytes;
     if (usedStack > peakStack) peakStack = usedStack;
 
-    const succs = cfg.succ[idx] as number[];
-    for (const succ of succs) {
-      const prev = states[succ];
-      if (prev === null || prev === undefined) {
-        states[succ] = copyState(stepped.state);
-        pushWork(succ);
-      } else {
-        const joined = joinStates(prev, stepped.state);
-        if (joined.ok === false) {
-          return fail("stack-imbalance", joined.message, contract.id, contract.version, insns[succ] as DecodedInsn);
+    if (insn.opClass === "jcc" && insn.condition !== null) {
+      const taken = refineCatalogBranch(stepped.state, insn.condition);
+      const fall = refineCatalogBranch(stepped.state, negateCondition(insn.condition));
+      for (const succ of cfg.succ[idx] as number[]) {
+        const isTaken = insn.branchTarget !== null && (insns[succ] as DecodedInsn).offset === insn.branchTarget;
+        const edgeState = isTaken ? taken : fall;
+        if (edgeState !== null) {
+          const problem = deliver(idx, succ, edgeState);
+          if (problem !== null) return problem;
         }
-        if (joined.changed) {
-          states[succ] = joined.state;
-          pushWork(succ);
+      }
+      continue;
+    }
+
+    for (const succ of cfg.succ[idx] as number[]) {
+      const problem = deliver(idx, succ, stepped.state);
+      if (problem !== null) return problem;
+    }
+  }
+
+  // Sound synchronous descending narrowing (`S_{k+1} = F(S_k)`): each pass computes every
+  // instruction's incoming state solely from the previous pass's complete post-fixpoint
+  // `states`, so every iterate remains a sound post-fixpoint (F(S_k) <= S_k) while
+  // recovering tight loop-header bounds from back-edge guards (e.g. `cmp ecx, 32; jb`).
+  const maxNarrowPasses = insns.length < 24 ? insns.length : 24;
+  for (let pass = 0; pass < maxNarrowPasses; pass++) {
+    const narrowed: (CatState | null)[] = [];
+    for (let i = 0; i < insns.length; i++) narrowed.push(null);
+    for (const idx of entryIndices) {
+      narrowed[idx] = normalizeCatState(entryStateFor(contract), lengthParamIndices, paramMax);
+    }
+    const pushNarrow = (succ: number, incomingRaw: CatState): void => {
+      const incoming = normalizeCatState(incomingRaw, lengthParamIndices, paramMax);
+      const prev = narrowed[succ];
+      if (prev === null || prev === undefined) {
+        narrowed[succ] = incoming;
+        return;
+      }
+      const joined = joinStates(prev, incoming, false);
+      if (joined.ok) {
+        narrowed[succ] = normalizeCatState(joined.state, lengthParamIndices, paramMax);
+      }
+    };
+    for (let idx = 0; idx < insns.length; idx++) {
+      const st = states[idx];
+      if (st === null || st === undefined) continue;
+      const insn = insns[idx] as DecodedInsn;
+      const stepped = stepCatalogInsn(st, insn, contract, MAX_CATALOG_STACK_BYTES, false);
+      if (stepped.ok === false) continue;
+      if (insn.opClass === "jcc" && insn.condition !== null) {
+        const taken = refineCatalogBranch(stepped.state, insn.condition);
+        const fall = refineCatalogBranch(stepped.state, negateCondition(insn.condition));
+        for (const succ of cfg.succ[idx] as number[]) {
+          const isTaken = insn.branchTarget !== null && (insns[succ] as DecodedInsn).offset === insn.branchTarget;
+          const edgeState = isTaken ? taken : fall;
+          if (edgeState !== null) pushNarrow(succ, edgeState);
+        }
+      } else {
+        for (const succ of cfg.succ[idx] as number[]) {
+          pushNarrow(succ, stepped.state);
         }
       }
     }
+    let anyChanged = false;
+    for (let idx = 0; idx < insns.length; idx++) {
+      const nextSt = narrowed[idx];
+      const prevSt = states[idx];
+      if (nextSt !== null && nextSt !== undefined) {
+        if (prevSt === null || prevSt === undefined) {
+          states[idx] = nextSt;
+          anyChanged = true;
+        } else {
+          // Verify equality across regs/paramMin before deciding convergence.
+          let diff = false;
+          for (let r = 0; r < 16; r++) {
+            if (!regValEqual(prevSt.regs[r] as CatRegVal, nextSt.regs[r] as CatRegVal)) {
+              diff = true;
+              break;
+            }
+          }
+          if (diff) {
+            states[idx] = nextSt;
+            anyChanged = true;
+          }
+        }
+      }
+    }
+    if (!anyChanged) break;
+  }
+
+  // Final fail-closed verification of every reachable instruction's memory accesses,
+  // stack/clobber invariants, and return postconditions on the converged post-fixpoint.
+  for (let idx = 0; idx < insns.length; idx++) {
+    const st = states[idx];
+    if (st === null || st === undefined) continue;
+    const insn = insns[idx] as DecodedInsn;
+    const checked = stepCatalogInsn(st, insn, contract, MAX_CATALOG_STACK_BYTES, true);
+    if (checked.ok === false) {
+      return fail(checked.code, checked.message, contract.id, contract.version, insn);
+    }
+  }
+
+  const loopRes = checkLoops(insns, cfg, states, contract);
+  if (loopRes.ok === false) {
+    return fail(loopRes.code, loopRes.message, contract.id, contract.version, loopRes.insn);
   }
 
   const cases = publicCases(dirPath, contract, bytes);

@@ -1,0 +1,9 @@
+0000: 0f 28 d0                         ; movaps xmm2,xmm0
+0003: 0f c6 d0 c9                      ; shufps xmm2,xmm0,0xc9
+0007: 0f 28 d9                         ; movaps xmm3,xmm1
+000a: 0f c6 d9 c9                      ; shufps xmm3,xmm1,0xc9
+000e: 0f 59 d1                         ; mulps xmm2,xmm1
+0011: 0f 59 c3                         ; mulps xmm0,xmm3
+0014: 0f 5c c2                         ; subps xmm0,xmm2
+0017: 0f c6 c0 c9                      ; shufps xmm0,xmm0,0xc9
+001b: c3                               ; ret

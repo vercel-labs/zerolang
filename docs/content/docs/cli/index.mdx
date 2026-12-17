@@ -35,6 +35,7 @@ the host commands run code through that helper.
 | `zero run-elf` | | [Host execution](/docs/cli/host-execution) | Runs a static ELF64 program at the addresses its headers name |
 | `zero fuzz` | | [Fuzzing](/docs/cli/fuzzing) | Runs a whole program on generated input and maps every crash to its hex source line |
 | `zero profile` | | [Host execution](/docs/cli/host-execution) | Maps recorded instruction pointers to the lines and labels of a hex file |
+| `zero new` | | [Project commands](/docs/cli/project-commands) | Starts a project from a template and reports the starter and the next command |
 | `zero create` | `init` | [Project commands](/docs/cli/project-commands) | Creates a project and publishes its first revision |
 | `zero observe` | `read` | [Project commands](/docs/cli/project-commands) | Prints a range's bytes, capacity, used length, and digest |
 | `zero edit` | | [Project commands](/docs/cli/project-commands) | Replaces bytes in place, verifies, and publishes a revision |
@@ -87,7 +88,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.12.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack"]}
+{"name":"zero","version":"0.12.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.12.0 (linux-x86_64)`, and
@@ -122,10 +123,10 @@ that a command takes after its name.
 | `--fixture-dir` | `run-elf`, `fuzz` |
 | `--help` | `first argument only` |
 | `--hex` | `verify-leaf` |
-| `--intent-file` | `create` |
+| `--intent-file` | `create`, `new`, `write` |
 | `--iterations` | `fuzz` |
 | `--json` | `every command` |
-| `--leaf` | `create`, `write` |
+| `--leaf` | `create`, `new`, `write` |
 | `--leaf-file` | `write` |
 | `--leaf-hex` | `write` |
 | `--load-va` | `profile` |
@@ -148,8 +149,8 @@ that a command takes after its name.
 | `--stdin-hex` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--stdin-seed` | `fuzz` |
 | `--stdout-cap` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
-| `--template` | `create` |
-| `--tests-file` | `create` |
+| `--template` | `create`, `new` |
+| `--tests-file` | `create`, `new`, `write` |
 | `--timeout-ms` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
 | `--timings` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--to` | `rollback` |
