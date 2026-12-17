@@ -8,9 +8,12 @@
 import { spawn, spawnSync } from "node:child_process";
 import { cpus, tmpdir } from "node:os";
 import {
+  closeSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -724,13 +727,24 @@ test("building the helper never goes through a shell", () => {
 
 test("a rebuild replaces the helper by rename, never in place", () => {
   const target: string = join(ROOT, "dist", "guest-exec");
-  const before = statSync(target);
-  const built = buildGuest();
-  assert.equal(built.error, "", built.detail);
-  const after = statSync(target);
-  /* clang truncates an output file it writes in place, and the kernel refuses to run a file
-   * in that state, so a rebuild must publish a new inode instead. */
-  assert.notEqual(after.ino, before.ino, "the rebuilt helper arrives under a new inode");
+  /* The open descriptor holds the old inode for as long as this test runs. Without it the
+   * filesystem may hand that inode to the staged build of a rebuild that another test file
+   * is running at the same time, and an inode number that comes back is not a file that was
+   * written in place. With it the old inode cannot be reused, so the path changing inode is
+   * the rename and nothing else. A rebuild that wrote in place still leaves the same inode
+   * at the path, and the open descriptor sees it. */
+  const held: number = openSync(target, "r");
+  const before: number = fstatSync(held).ino;
+  try {
+    const built = buildGuest();
+    assert.equal(built.error, "", built.detail);
+    const after = statSync(target);
+    /* clang truncates an output file it writes in place, and the kernel refuses to run a file
+     * in that state, so a rebuild must publish a new inode instead. */
+    assert.notEqual(after.ino, before, "the rebuilt helper arrives under a new inode");
+  } finally {
+    closeSync(held);
+  }
   const staged: string[] = readdirSync(join(ROOT, "dist")).filter(
     (name: string) => name === "guest-exec.build-" + String(process.pid),
   );

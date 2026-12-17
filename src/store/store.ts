@@ -10,10 +10,11 @@
  * prior revision or the new one and never a mixture.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import { join } from "node:path";
 
 import { allCasesPassed, digestBytes, receiptAuthentic, type Receipt, type SealedReceipt } from "../receipt/receipt.ts";
+import type { ProjectFile } from "../project/project.ts";
 
 export type StoreFailure = { ok: false; code: string; message: string };
 
@@ -74,6 +75,34 @@ function writePointer(dir: string, digest: string): void {
   const payload: CurrentPointer = { schema: CURRENT_SCHEMA, digest };
   writeFileSync(temporary, JSON.stringify(payload, null, 2) + "\n");
   renameSync(temporary, target);
+}
+
+/**
+ * Replaces the project's range table by renaming a fresh file over `project.json`.
+ *
+ * A write that changes a range's used length has to leave the table and the revision it
+ * published in agreement, so the table is swapped in one rename: a reader sees the whole
+ * prior table or the whole new one. The rename replaces the entry itself, so a symbolic
+ * link planted at the name is replaced rather than followed.
+ */
+export function writeProjectFile(dir: string, file: ProjectFile): StoreFailure | null {
+  const temporary = join(dir, ".project-" + randomBytes(8).toString("hex") + ".tmp");
+  try {
+    writeFileSync(temporary, JSON.stringify(file, null, 2) + "\n", { flag: "wx" });
+  } catch (error) {
+    return { ok: false, code: "store-unavailable", message: (error as Error).message };
+  }
+  try {
+    renameSync(temporary, join(dir, "project.json"));
+  } catch (error) {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Nothing was renamed, so the prior table is still in place.
+    }
+    return { ok: false, code: "store-unavailable", message: (error as Error).message };
+  }
+  return null;
 }
 
 export function listRevisions(dir: string): string[] {
@@ -285,6 +314,74 @@ export function workingImageProblem(dir: string): StoreFailure | null {
     if (problem !== null) {
       return problem;
     }
+  }
+  return null;
+}
+
+/**
+ * Replaces one of the project's text files by renaming over its entry.
+ *
+ * `intent.md` and `tests/public.json` are written by the tool, and a project is untrusted
+ * input, so the path is refused when it, or a directory on the way to it, is a symbolic
+ * link: a link planted at either name would send the text to a file the project does not
+ * own. The text goes to a fresh file in the parent directory and a rename swaps the entry,
+ * so a link planted at the temporary name cannot redirect it either, and a reader sees the
+ * whole prior text or the whole new one.
+ */
+export function writeProjectText(dir: string, parts: readonly string[], text: string): StoreFailure | null {
+  const rootProblem = linkProblem(dir, false);
+  if (rootProblem !== null) {
+    return rootProblem;
+  }
+  const root = realpathSync(dir);
+  let parent = dir;
+  for (let i = 0; i < parts.length; i++) {
+    const name = parts[i] as string;
+    const path = join(parent, name);
+    const entry = entryOrNull(path);
+    const last = i === parts.length - 1;
+    if (entry !== null && entry.isSymbolicLink()) {
+      return {
+        ok: false,
+        code: "project-symlink",
+        message: `${path} is a symbolic link; this tool writes the file only inside the project`,
+      };
+    }
+    if (last === false) {
+      if (entry === null) {
+        return { ok: false, code: "project-missing", message: `${path} is not a directory` };
+      }
+      if (entry.isDirectory() === false) {
+        return { ok: false, code: "project-missing", message: `${path} is not a directory` };
+      }
+      parent = path;
+    }
+  }
+  // A directory that resolves outside the project would put the text somewhere the project
+  // does not own, even when no single entry on the way is a link.
+  const resolved = realpathSync(parent);
+  if (resolved !== root && resolved.startsWith(root + "/") === false) {
+    return {
+      ok: false,
+      code: "project-symlink",
+      message: `${parent} resolves outside the project directory`,
+    };
+  }
+  const temporary = join(resolved, ".text-" + randomBytes(8).toString("hex") + ".tmp");
+  try {
+    writeFileSync(temporary, text, { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    return { ok: false, code: "store-unavailable", message: (error as Error).message };
+  }
+  try {
+    renameSync(temporary, join(resolved, parts[parts.length - 1] as string));
+  } catch (error) {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Nothing was renamed, so the prior text is still in place.
+    }
+    return { ok: false, code: "store-unavailable", message: (error as Error).message };
   }
   return null;
 }

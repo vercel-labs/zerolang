@@ -1,0 +1,42 @@
+0000: 49 89 f2                         ; mov r10,rsi
+0003: 31 c0                            ; xor eax,eax
+0005: 4d 89 d0                         ; mov r8,r10
+0008: 49 d1 e8                         ; shr r8,1
+000b: 4d 89 d1                         ; mov r9,r10
+000e: 49 c1 e9 02                      ; shr r9,0x2
+0012: 4d 01 c8                         ; add r8,r9
+0015: b9 04 00 00 00                   ; mov ecx,0x4
+001a: 4d 89 c1                         ; mov r9,r8
+001d: 49 d3 e9                         ; shr r9,cl
+0020: 4d 01 c8                         ; add r8,r9
+0023: 01 c9                            ; add ecx,ecx
+0025: 83 f9 40                         ; cmp ecx,0x40
+0028: 72 f0                            ; jb 0x1a
+002a: 49 c1 e8 03                      ; shr r8,0x3
+002e: 4f 8d 0c 80                      ; lea r9,[r8+r8*4]
+0032: 4d 01 c9                         ; add r9,r9
+0035: 4c 89 d2                         ; mov rdx,r10
+0038: 4c 29 ca                         ; sub rdx,r9
+003b: 83 fa 0a                         ; cmp edx,0xa
+003e: 72 06                            ; jb 0x46
+0040: 49 ff c0                         ; inc r8
+0043: 83 ea 0a                         ; sub edx,0xa
+0046: 83 c2 30                         ; add edx,0x30
+0049: 88 14 07                         ; mov BYTE PTR [rdi+rax*1],dl
+004c: ff c0                            ; inc eax
+004e: 4d 89 c2                         ; mov r10,r8
+0051: 4d 85 d2                         ; test r10,r10
+0054: 75 af                            ; jne 0x5
+0056: 31 c9                            ; xor ecx,ecx
+0058: 44 8d 40 ff                      ; lea r8d,[rax-0x1]
+005c: 44 39 c1                         ; cmp ecx,r8d
+005f: 73 19                            ; jae 0x7a
+0061: 8a 14 0f                         ; mov dl,BYTE PTR [rdi+rcx*1]
+0064: 46 8a 0c 07                      ; mov r9b,BYTE PTR [rdi+r8*1]
+0068: 44 88 0c 0f                      ; mov BYTE PTR [rdi+rcx*1],r9b
+006c: 42 88 14 07                      ; mov BYTE PTR [rdi+r8*1],dl
+0070: ff c1                            ; inc ecx
+0072: 41 ff c8                         ; dec r8d
+0075: 44 39 c1                         ; cmp ecx,r8d
+0078: 72 e7                            ; jb 0x61
+007a: c3                               ; ret

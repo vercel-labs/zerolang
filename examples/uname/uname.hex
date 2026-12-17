@@ -1,0 +1,192 @@
+; uname — print system information
+; Static PIE ELF64 (Linux x86-64), W^X, non-executable stack
+; Header: 176 bytes (0x0000..0x00af) | Code: 556 bytes (0x00b0..0x02db) | Total: 732 bytes (0x02dc)
+
+; === ELF64 Header (64 bytes) ===
+0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; e_ident: ELF64 LSB v1
+0010: 03 00 3e 00 01 00 00 00                          ; e_type=ET_DYN, e_machine=EM_X86_64, e_version=1
+0018: b0 00 00 00 00 00 00 00                          ; e_entry = 0x00b0
+0020: 40 00 00 00 00 00 00 00                          ; e_phoff = 64
+0028: 00 00 00 00 00 00 00 00                          ; e_shoff = 0
+0030: 00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00  ; e_flags=0, ehsize=64, phentsize=56, phnum=2
+
+; === Program Header 0: PT_LOAD (PF_R | PF_X, 56 bytes) ===
+0040: 01 00 00 00 05 00 00 00                          ; p_type=PT_LOAD, p_flags=PF_R|PF_X
+0048: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0050: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0058: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0060: dc 02 00 00 00 00 00 00                          ; p_filesz = 732 (0x02dc)
+0068: dc 02 00 00 00 00 00 00                          ; p_memsz  = 732 (0x02dc)
+0070: 00 10 00 00 00 00 00 00                          ; p_align  = 4096
+
+; === Program Header 1: PT_GNU_STACK (PF_R | PF_W, 56 bytes) ===
+0078: 51 e5 74 64 06 00 00 00                          ; p_type=PT_GNU_STACK, p_flags=PF_R|PF_W
+0080: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0088: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0090: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0098: 00 00 00 00 00 00 00 00                          ; p_filesz = 0
+00a0: 00 00 00 00 00 00 00 00                          ; p_memsz = 0
+00a8: 10 00 00 00 00 00 00 00                          ; p_align = 16
+
+; === Code (556 bytes, entry 0x00b0) ===
+00b0: 5b                            ; pop rbx                  ; argc
+00b1: 4c 8d 64 24 08                ; lea r12, [rsp+8]         ; &argv[1]
+00b6: 48 81 ec 00 04 00 00          ; sub rsp, 0x400           ; utsname + output buf
+00bd: 49 89 e7                      ; mov r15, rsp             ; frame base
+00c0: 45 31 ed                      ; xor r13d, r13d           ; field bitmask
+00c3: 48 ff cb                      ; dec rbx                  ; argc - 1
+00c6: 0f 84 b0 00 00 00             ; jz 017c (do_uname)
+; arg_loop:
+00cc: 49 8b 34 24                   ; mov rsi, [r12]
+00d0: 80 3e 2d                      ; cmp byte [rsi], '-'
+00d3: 0f 85 c8 01 00 00             ; jne 02a1 (bad_arg)
+00d9: 80 7e 01 00                   ; cmp byte [rsi+1], 0
+00dd: 0f 84 be 01 00 00             ; je 02a1 (bad_arg)
+00e3: 80 7e 01 2d                   ; cmp byte [rsi+1], '-'
+00e7: 75 15                         ; jne 00fe (opt_start)
+00e9: 80 7e 02 00                   ; cmp byte [rsi+2], 0
+00ed: 0f 85 ae 01 00 00             ; jne 02a1 (bad_arg)
+00f3: 48 ff cb                      ; dec rbx                  ; "--" must have no trailing operands
+00f6: 0f 85 a5 01 00 00             ; jnz 02a1 (bad_arg)
+00fc: eb 7e                         ; jmp 017c (do_uname)
+; opt_start:
+00fe: 48 ff c6                      ; inc rsi
+; opt_char:
+0101: 0f b6 06                      ; movzx eax, byte [rsi]
+0104: 84 c0                         ; test al, al
+0106: 74 67                         ; jz 016f (next_arg)
+0108: 3c 73                         ; cmp al, 's'
+010a: 75 06                         ; jne 0112
+010c: 41 83 cd 01                   ; or r13d, 1
+0110: eb 58                         ; jmp 016a (opt_next)
+0112: 3c 6e                         ; cmp al, 'n'
+0114: 75 06                         ; jne 011c
+0116: 41 83 cd 02                   ; or r13d, 2
+011a: eb 4e                         ; jmp 016a (opt_next)
+011c: 3c 72                         ; cmp al, 'r'
+011e: 75 06                         ; jne 0126
+0120: 41 83 cd 04                   ; or r13d, 4
+0124: eb 44                         ; jmp 016a (opt_next)
+0126: 3c 76                         ; cmp al, 'v'
+0128: 75 06                         ; jne 0130
+012a: 41 83 cd 08                   ; or r13d, 8
+012e: eb 3a                         ; jmp 016a (opt_next)
+0130: 3c 6d                         ; cmp al, 'm'
+0132: 75 06                         ; jne 013a
+0134: 41 83 cd 10                   ; or r13d, 16
+0138: eb 30                         ; jmp 016a (opt_next)
+013a: 3c 70                         ; cmp al, 'p'
+013c: 75 06                         ; jne 0144
+013e: 41 83 cd 20                   ; or r13d, 32
+0142: eb 26                         ; jmp 016a (opt_next)
+0144: 3c 69                         ; cmp al, 'i'
+0146: 75 06                         ; jne 014e
+0148: 41 83 cd 40                   ; or r13d, 64
+014c: eb 1c                         ; jmp 016a (opt_next)
+014e: 3c 6f                         ; cmp al, 'o'
+0150: 75 09                         ; jne 015b
+0152: 41 81 cd 80 00 00 00          ; or r13d, 128
+0159: eb 0f                         ; jmp 016a (opt_next)
+015b: 3c 61                         ; cmp al, 'a'
+015d: 0f 85 3e 01 00 00             ; jne 02a1 (bad_arg)
+0163: 41 81 cd ff 00 00 00          ; or r13d, 0xff
+; opt_next:
+016a: 48 ff c6                      ; inc rsi
+016d: eb 92                         ; jmp 0101 (opt_char)
+; next_arg:
+016f: 49 83 c4 08                   ; add r12, 8
+0173: 48 ff cb                      ; dec rbx
+0176: 0f 85 50 ff ff ff             ; jnz 00cc (arg_loop)
+; do_uname:
+017c: 45 85 ed                      ; test r13d, r13d
+017f: 75 06                         ; jnz 0187
+0181: 41 bd 01 00 00 00             ; mov r13d, 1              ; default -s
+0187: b8 3f 00 00 00                ; mov eax, 63              ; SYS_uname
+018c: 4c 89 ff                      ; mov rdi, r15
+018f: 0f 05                         ; syscall
+0191: 48 b8 47 4e 55 2f 4c 69 6e 75 ; movabs rax, 0x756e694c2f554e47  ; "GNU/Linu"
+019b: 49 89 87 90 01 00 00          ; mov [r15+0x190], rax
+01a2: 66 41 c7 87 98 01 00 00 78 00 ; mov word [r15+0x198], 0x0078    ; "x\0"
+01ac: 49 8d bf c0 01 00 00          ; lea rdi, [r15+0x1c0]     ; output cursor
+01b3: 45 31 f6                      ; xor r14d, r14d           ; printed_any = 0
+; -s (sysname):
+01b6: 41 f7 c5 01 00 00 00          ; test r13d, 1
+01bd: 74 08                         ; jz 01c7
+01bf: 4c 89 fe                      ; mov rsi, r15
+01c2: e8 b8 00 00 00                ; call 027f (append_field)
+; -n (nodename):
+01c7: 41 f7 c5 02 00 00 00          ; test r13d, 2
+01ce: 74 09                         ; jz 01d9
+01d0: 49 8d 77 41                   ; lea rsi, [r15+65]
+01d4: e8 a6 00 00 00                ; call 027f (append_field)
+; -r (release):
+01d9: 41 f7 c5 04 00 00 00          ; test r13d, 4
+01e0: 74 0c                         ; jz 01ee
+01e2: 49 8d b7 82 00 00 00          ; lea rsi, [r15+130]
+01e9: e8 91 00 00 00                ; call 027f (append_field)
+; -v (version):
+01ee: 41 f7 c5 08 00 00 00          ; test r13d, 8
+01f5: 74 0c                         ; jz 0203
+01f7: 49 8d b7 c3 00 00 00          ; lea rsi, [r15+195]
+01fe: e8 7c 00 00 00                ; call 027f (append_field)
+; -m (machine):
+0203: 41 f7 c5 10 00 00 00          ; test r13d, 16
+020a: 74 0c                         ; jz 0218
+020c: 49 8d b7 04 01 00 00          ; lea rsi, [r15+260]
+0213: e8 67 00 00 00                ; call 027f (append_field)
+; -p (processor):
+0218: 41 f7 c5 20 00 00 00          ; test r13d, 32
+021f: 74 0c                         ; jz 022d
+0221: 49 8d b7 04 01 00 00          ; lea rsi, [r15+260]
+0228: e8 52 00 00 00                ; call 027f (append_field)
+; -i (hardware-platform):
+022d: 41 f7 c5 40 00 00 00          ; test r13d, 64
+0234: 74 0c                         ; jz 0242
+0236: 49 8d b7 04 01 00 00          ; lea rsi, [r15+260]
+023d: e8 3d 00 00 00                ; call 027f (append_field)
+; -o (operating-system):
+0242: 41 f7 c5 80 00 00 00          ; test r13d, 128
+0249: 74 0c                         ; jz 0257
+024b: 49 8d b7 90 01 00 00          ; lea rsi, [r15+400]
+0252: e8 28 00 00 00                ; call 027f (append_field)
+; write output:
+0257: c6 07 0a                      ; mov byte [rdi], '\n'
+025a: 48 ff c7                      ; inc rdi
+025d: 49 8d b7 c0 01 00 00          ; lea rsi, [r15+0x1c0]
+0264: 48 89 fa                      ; mov rdx, rdi
+0267: 48 29 f2                      ; sub rdx, rsi
+026a: b8 01 00 00 00                ; mov eax, 1               ; SYS_write
+026f: bf 01 00 00 00                ; mov edi, 1               ; stdout
+0274: 0f 05                         ; syscall
+0276: 31 ff                         ; xor edi, edi
+0278: b8 e7 00 00 00                ; mov eax, 231             ; SYS_exit_group
+027d: 0f 05                         ; syscall
+; append_field:
+027f: 45 85 f6                      ; test r14d, r14d
+0282: 74 06                         ; jz 028a
+0284: c6 07 20                      ; mov byte [rdi], ' '
+0287: 48 ff c7                      ; inc rdi
+028a: 41 be 01 00 00 00             ; mov r14d, 1
+; af_loop:
+0290: 8a 06                         ; mov al, [rsi]
+0292: 84 c0                         ; test al, al
+0294: 74 0a                         ; jz 02a0 (af_ret)
+0296: 88 07                         ; mov [rdi], al
+0298: 48 ff c6                      ; inc rsi
+029b: 48 ff c7                      ; inc rdi
+029e: eb f0                         ; jmp 0290 (af_loop)
+; af_ret:
+02a0: c3                            ; ret
+; bad_arg:
+02a1: 48 b8 75 6e 61 6d 65 3a 20 69 ; movabs rax, 0x69203a656d616e75  ; "uname: i"
+02ab: 49 89 07                      ; mov [r15], rax
+02ae: 48 b8 6e 76 61 6c 69 64 0a 00 ; movabs rax, 0x000a64696c61766e  ; "nvalid\n\0"
+02b8: 49 89 47 08                   ; mov [r15+8], rax
+02bc: b8 01 00 00 00                ; mov eax, 1               ; SYS_write
+02c1: bf 02 00 00 00                ; mov edi, 2               ; stderr
+02c6: 4c 89 fe                      ; mov rsi, r15
+02c9: ba 0f 00 00 00                ; mov edx, 15
+02ce: 0f 05                         ; syscall
+02d0: bf 01 00 00 00                ; mov edi, 1
+02d5: b8 e7 00 00 00                ; mov eax, 231             ; SYS_exit_group
+02da: 0f 05                         ; syscall

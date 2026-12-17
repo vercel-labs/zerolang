@@ -1,0 +1,71 @@
+---
+title: Core & arena routines
+description: Complete ABI, byte size, test case count, and verification status for all 17 core and 3 arena catalog bundles at version 0.0.0
+summary: Register conventions, clobbers, side-effect classes, and measured sizes for every core/* and arena/* routine.
+related:
+  - /docs/catalog
+  - /docs/catalog/contracts
+  - /docs/catalog/syscalls
+---
+
+All 20 routines below are declared `self_verified` with `0` bytes of stack allocation and preserve
+every callee-saved register (`rbx`, `rbp`, `r12`–`r15`). Each bundle includes `convention.md`,
+`intent.md`, `proof-card.md`, `x86_64.bin`, `x86_64.hex`, `contract.json`, `manifest.json`, and
+`tests/public.json`.
+
+## Core routines (`catalog/core/*@0.0.0`)
+
+| Routine | Bytes | Cases | Side effects | `leaf-v1` status |
+| --- | --- | --- | --- | --- |
+| `core/find_byte` | <Num>21</Num> | <Num>10</Num> | `pure` | `verified` |
+| `core/strlen` | <Num>22</Num> | <Num>10</Num> | `pure` | `verified` |
+| `core/memchr` | <Num>28</Num> | <Num>10</Num> | `pure` | `verified` |
+| `core/fnv1a_64` | <Num>41</Num> | <Num>10</Num> | `pure` | `verified` |
+| `core/parse_u64_dec` | <Num>87</Num> | <Num>15</Num> | `pure` | `verified` |
+| `core/parse_u64_hex` | <Num>95</Num> | <Num>14</Num> | `pure` | `verified` |
+| `core/hash64_fast` | <Num>125</Num> | <Num>10</Num> | `pure` | `verified` |
+| `core/parse_i64_dec` | <Num>127</Num> | <Num>16</Num> | `pure` | `verified` |
+| `core/memcpy` | <Num>54</Num> | <Num>10</Num> | `mem_write` | `non-monotone-back-edge` |
+| `core/memcmp` | <Num>60</Num> | <Num>12</Num> | `pure` | `non-monotone-back-edge` |
+| `core/memset` | <Num>63</Num> | <Num>10</Num> | `mem_write` | `non-monotone-back-edge` |
+| `core/span_eq` | <Num>68</Num> | <Num>11</Num> | `pure` | `non-monotone-back-edge` |
+| `core/fmt_u64_hex` | <Num>71</Num> | <Num>10</Num> | `mem_write` | `non-monotone-back-edge` |
+| `core/sort_u64` | <Num>111</Num> | <Num>8</Num> | `mem_write` | `non-monotone-back-edge` |
+| `core/memmove` | <Num>116</Num> | <Num>13</Num> | `mem_write` | `non-monotone-back-edge` |
+| `core/fmt_u64_dec` | <Num>123</Num> | <Num>10</Num> | `mem_write` | `non-monotone-back-edge` |
+| `core/fmt_i64_dec` | <Num>143</Num> | <Num>9</Num> | `mem_write` | `capacity-overflow` |
+
+### Register ABI and clobbers
+
+| Routine | Parameters & returns | Clobbers |
+| --- | --- | --- |
+| `core/find_byte` | `rdi:buf, rsi:len, rdx:needle -> rax:index` | `rax`, `flags` |
+| `core/strlen` | `rdi:buf, rsi:max_len -> rax:len` | `rax`, `flags` |
+| `core/memchr` | `rdi:buf, rsi:len, rdx:byte -> rax:found` | `rax`, `rcx`, `flags` |
+| `core/fnv1a_64` | `rdi:buf, rsi:len, rdx:seed -> rax:hash` | `rax`, `rcx`, `r8`, `r9`, `flags` |
+| `core/hash64_fast` | `rdi:buf, rsi:len, rdx:seed -> rax:hash` | `rax`, `rcx`, `rdx`, `r10`, `flags` |
+| `core/parse_u64_dec`, `parse_u64_hex` | `rdi:buf, rsi:len -> rax:val, rdx:status, rcx:consumed` | `rax`, `rcx`, `rdx`, `r8`, `r9`, `flags` |
+| `core/parse_i64_dec` | `rdi:buf, rsi:len -> rax:val, rdx:status, rcx:consumed` | `rax`, `rcx`, `rdx`, `r8`–`r11`, `flags` |
+| `core/memcpy`, `memmove` | `rdi:dst, rsi:src, rdx:len -> rax:dst_out` | `rax`, `rcx`, `r8`, `r9`, `flags` |
+| `core/memset` | `rdi:dst, rsi:byte, rdx:len -> rax:dst_out` | `rax`, `rcx`, `r8`, `r9`, `flags` |
+| `core/memcmp` | `rdi:a, rsi:b, rdx:len -> rax:diff` | `rax`, `rcx`, `r8`, `r9`, `flags` |
+| `core/span_eq` | `rdi:a_ptr, rsi:a_len, rdx:b_ptr, rcx:b_len -> rax:equal` | `rax`, `r8`, `r9`, `r10`, `flags` |
+| `core/fmt_u64_hex` | `rdi:dst, rsi:val -> rax:written` | `rax`, `rcx`, `rdx`, `flags` |
+| `core/fmt_u64_dec` | `rdi:dst, rsi:val -> rax:written` | `rax`, `rcx`, `rdx`, `r8`–`r10`, `flags` |
+| `core/fmt_i64_dec` | `rdi:dst, rsi:val -> rax:written` | `rax`, `rcx`, `rdx`, `r8`–`r11`, `flags` |
+| `core/sort_u64` | `rdi:arr, rsi:count -> (in-place)` | `rax`, `rcx`, `rdx`, `r8`–`r11`, `flags` |
+
+## Arena routines (`catalog/arena/*@0.0.0`)
+
+The arena domain provides a fixed-buffer bump allocator operating on a caller-owned `arena` struct
+pointer (`stateful_arena`, `straight_line`, `0` stack bytes).
+
+| Routine | Bytes | Cases | Parameters & returns | Clobbers | `leaf-v1` status |
+| --- | --- | --- | --- | --- | --- |
+| `arena/reset` | <Num>10</Num> | <Num>2</Num> | `rdi:arena(struct_ptr) -> rax:status` | `rax`, `flags` | `illegal-memory-access` |
+| `arena/alloc` | <Num>56</Num> | <Num>6</Num> | `rdi:arena(struct_ptr), rsi:size, rdx:align -> rax:ptr` | `rax`, `rcx`, `r8`, `flags` | `illegal-memory-access` |
+| `arena/init` | <Num>57</Num> | <Num>5</Num> | `rdi:arena(struct_ptr), rsi:base, rdx:capacity -> rax:status` | `rax`, `flags` | `illegal-memory-access` |
+
+All three arena routines read and write fields of a mutable `struct_ptr` region (`arena`), which is
+outside the single read-only `buf` region of `zerolang-leaf-v1`. Their contracts and native x86-64
+public vectors are validated in `test/catalog-group-c.test.ts`.

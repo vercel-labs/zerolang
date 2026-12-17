@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "name": "empty_seed0",
+      "buf_hex": "",
+      "seed_hex": "0000000000000000",
+      "expected_rax_hex": "0000000000000000"
+    },
+    {
+      "name": "empty_seed1",
+      "buf_hex": "",
+      "seed_hex": "0000000000000001",
+      "expected_rax_hex": "c6a4a7935bd064dc"
+    },
+    {
+      "name": "empty_max_seed",
+      "buf_hex": "",
+      "seed_hex": "ffffffffffffffff",
+      "expected_rax_hex": "b0d9485c2cd761b2"
+    },
+    {
+      "name": "len1_zero",
+      "buf_hex": "00",
+      "seed_hex": "0000000000000000",
+      "expected_rax_hex": "5825f5f3bd962979"
+    },
+    {
+      "name": "len7_tail_only",
+      "buf_hex": "01020304050607",
+      "seed_hex": "123456789abcdef0",
+      "expected_rax_hex": "5f88e4a10468e6ce"
+    },
+    {
+      "name": "len8_exact_word",
+      "buf_hex": "0102030405060708",
+      "seed_hex": "123456789abcdef0",
+      "expected_rax_hex": "e9da355b7a64a01e"
+    },
+    {
+      "name": "len9_word_plus_1",
+      "buf_hex": "010203040506070809",
+      "seed_hex": "123456789abcdef0",
+      "expected_rax_hex": "9ea0cce809e26495"
+    },
+    {
+      "name": "len16_two_words",
+      "buf_hex": "30313233343536373839616263646566",
+      "seed_hex": "0000000000000000",
+      "expected_rax_hex": "c7b16867b54d99f1"
+    },
+    {
+      "name": "len23_two_words_plus_7",
+      "buf_hex": "7a65726f6c616e672d6861736836342d7461626c652d6b",
+      "seed_hex": "deadbeefcafebabe",
+      "expected_rax_hex": "d7d06fa1e4b0960e"
+    },
+    {
+      "name": "high_bit_words_no_cancel",
+      "buf_hex": "00000000000000800000000000000080",
+      "seed_hex": "0000000000000000",
+      "expected_rax_hex": "7db2b465ad3cc8bd"
+    }
+  ]
+}

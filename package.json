@@ -1,8 +1,8 @@
 {
   "name": "zerolang",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "private": true,
-  "description": "zerolang: an AI-native machine-code development system.",
+  "description": "The toolchain for agent-written machine code",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -30,7 +30,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "scriptc": "0.5.2",
+    "scriptc": "0.6.0",
     "typescript": "^7.0.2"
   },
   "scriptc": {

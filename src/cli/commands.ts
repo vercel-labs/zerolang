@@ -4,8 +4,8 @@
  *
  * Every command prints JSON. A rejected artifact exits 1, a usage error exits 2.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import {
   checkReceipt,
@@ -26,6 +26,8 @@ import {
   openStore,
   rollback,
   workingImageProblem,
+  writeProjectFile,
+  writeProjectText,
   writeWorkingImage,
 } from "../store/store.ts";
 import { openEvaluatorKey, readEvaluatorKey } from "../receipt/key.ts";
@@ -36,6 +38,7 @@ import {
   loadProject,
   parseRanges,
   PROJECT_SCHEMA,
+  projectPath,
   rangeBytes,
   testsDigest,
   usedBytes,
@@ -43,27 +46,43 @@ import {
   type ProjectFile,
   type RangeSpec,
 } from "../project/project.ts";
+import { findTemplate, TEMPLATES, templateHeader, templateLeaf, type Template } from "../templates/templates.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
 import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
-import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
-import { findTemplate, TEMPLATES, templateLeaf, type Template } from "../templates/templates.ts";
+import { runFmt } from "../fmt/cli.ts";
+import { runLint } from "../lint/lint.ts";
+import { checkOffsets } from "../lint/offsets.ts";
+import { verifyLeaf } from "../verify/index.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
+import { parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE } from "../verify/isa-profile.ts";
+import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
+import { profileWithMap } from "../profile/sample-map.ts";
+import { runLspServer } from "../lsp/server.ts";
+import { offsetCommand } from "../offset/cli.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.10.0";
+export const VERSION = "0.11.0";
 export const TARGET = "linux-x86_64";
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.10.0";
+export const VERIFIER_VERSION = "0.11.0";
 
 /** Every command `zero` answers to, in the order the help report lists them. */
 export const ALL_COMMANDS: readonly string[] = [
   "--version",
   "--help",
   "verify-leaf",
+  "verify-elf",
   "run-leaf",
   "trace-leaf",
+  "run-elf",
+  "fuzz",
+  "profile",
+  "lint-offsets",
+  "fmt",
+  "lint",
+  "lsp",
   "catalog",
   "new",
   "create",
@@ -74,6 +93,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "revisions",
   "receipt",
   "rollback",
+  "offset",
 ];
 
 const EXIT_OK = 0;
@@ -86,26 +106,48 @@ const USAGE = [
   NAME + " " + VERSION + ": build and change programs written as hex bytes",
   "",
   "Usage:",
-  "  zero new <dir> [--template <name>]       start from a verified skeleton and",
-  "                                          publish its first revision",
+  "  zero new <dir> [--template <name>] [--leaf <hex>] [--intent-file <path>] [--tests-file <path>]",
+  "                                          start from a verified skeleton and publish its",
+  "                                          first revision, reporting the starter and the next",
+  "                                          command to run",
   "  zero create <dir> --range id:offset:capacity --leaf <hex>",
   "                                          create a project and publish its first revision",
-  "                                          (--leaf-file <path> takes the bytes from a file)",
+  "  zero create <dir> --template <name> [--leaf <hex>]",
+  "                                          create it from a starting image, such as elf64-pie",
   "  zero observe --project <dir> [--range <id>]",
   "                                          read a range, its capacity, and the receipt digest",
   "  zero edit --project <dir> --range <id> --offset <n> --expected <hex> --new <hex>",
   "                                          replace bytes in a range, verified before publication",
-  "  zero write --project <dir> --range <id> --leaf-file <path>",
-  "                                          replace the range's whole content from a hex file",
+  "  zero write --project <dir> --range <id> (--leaf-file <path> | --leaf-hex <hex>)",
+  "                                          replace a range's bytes, set its used length, and",
+  "                                          refill its slack, verified before publication",
+  "                                          (--intent-file and --tests-file replace the",
+  "                                          criteria the revision is accepted against)",
   "  zero test --project <dir>               verify every range and run its public cases",
   "  zero revisions --project <dir>          list the stored revisions",
   "  zero receipt --project <dir>            check the current receipt against the artifacts",
   "  zero rollback --project <dir> --to <digest>",
   "                                          point the project at an earlier revision",
   "  zero verify-leaf --hex \"<hex>\" [--calls <json>] [--json]  verify one leaf from hex bytes",
+  "  zero verify-elf --elf <path> --project <dir> [--json]",
+  "                                          verify a whole static ELF64 image",
+  "  zero lint-offsets --file <path> [--base <hex>] [--json]",
+  "                                          check rulers and branch comments against the bytes",
+  "  zero fmt  --file <path> [--check]       rewrite a hex source in canonical form",
+  "  zero lint --file <path> [--base <hex>] [--json]",
+  "                                          check rulers, branches, comments, and encodings",
+  "  zero lsp                                serve diagnostics, hover, and labels over stdio",
   "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
+  "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
   "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
   "  zero trace-leaf  --code FILE [--json]   run a leaf and record its instruction trace",
+  "  zero run-elf     --elf FILE  [--json]   run a whole static ELF64 program in the guest",
+  "  zero fuzz        --elf FILE [--source FILE] [--iterations N] [--seed N] [--json]",
+  "                                          run a whole program on generated input, and report each crash's line",
+  "  zero profile     --file <hex> --perf-input <perf-script-output> [--load-va <hex>] [--top <n>]",
+  "                                          map recorded instruction pointers to hex lines and comments",
+  "  zero offset propose (--project <dir> --range <id> | --file <path>) --at <off> --expected <hex> --new <hex>",
+  "                                          read-only: the displacements a length change breaks",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -208,6 +250,63 @@ function readTextFlag(args: Args, name: string): string | null {
   }
 }
 
+/**
+ * The most text a `--leaf-file` may hold: the image cap, 1048576 bytes. A framed view puts a
+ * ruler and a comment on every line, so the text runs many times the bytes it names and the
+ * ceiling is not derived from a range's capacity. Whether the bytes fit the range is a
+ * separate check on the parsed leaf, and the read itself stops at this ceiling.
+ */
+const LEAF_FILE_MAX_BYTES = 1048576;
+
+type LeafFileText =
+  | { ok: true; text: string }
+  | { ok: false; status: "rejected"; message: string }
+  | { ok: false; status: "unreadable"; message: string };
+
+/**
+ * Reads a `--leaf-file` up to `LEAF_FILE_MAX_BYTES`. The size is checked first, and the read
+ * stops at the same ceiling, so a file of any size is refused or read for its first bytes only.
+ */
+function readLeafFile(path: string): LeafFileText {
+  const tooLarge = (size: number): LeafFileText => ({
+    ok: false,
+    status: "rejected",
+    message:
+      "the leaf file " + path + " is " + String(size) + " bytes, past the " +
+      String(LEAF_FILE_MAX_BYTES) + "-byte limit a leaf file holds",
+  });
+  let fd = -1;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return { ok: false, status: "unreadable", message: "cannot read " + path };
+  }
+  try {
+    const size = fstatSync(fd).size;
+    if (size > LEAF_FILE_MAX_BYTES) {
+      return tooLarge(size);
+    }
+    const buffer = Buffer.alloc(LEAF_FILE_MAX_BYTES + 1);
+    let total = 0;
+    while (total < buffer.length) {
+      const read = readSync(fd, buffer, total, buffer.length - total, total);
+      if (read <= 0) {
+        break;
+      }
+      total += read;
+    }
+    if (total > LEAF_FILE_MAX_BYTES) {
+      // The file grew past the ceiling after its size was checked.
+      return tooLarge(total);
+    }
+    return { ok: true, text: buffer.toString("utf8", 0, total) };
+  } catch {
+    return { ok: false, status: "unreadable", message: "cannot read " + path };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function rangeRecords(project: Project): RangeRecord[] {
   const out: RangeRecord[] = [];
   for (const range of project.file.ranges) {
@@ -220,6 +319,22 @@ function rangeRecords(project: Project): RangeRecord[] {
       used_length: used.length,
       digest: digestBytes(used),
       allowed_edges: range.allowed_edges,
+    });
+  }
+  return out;
+}
+
+/** Every slot the project declares, with the length it holds. */
+type RangeSlot = { range_id: string; file_offset: number; capacity: number; used_length: number };
+
+function rangeTable(project: Project): RangeSlot[] {
+  const out: RangeSlot[] = [];
+  for (const range of project.file.ranges) {
+    out.push({
+      range_id: range.range_id,
+      file_offset: range.file_offset,
+      capacity: range.capacity,
+      used_length: range.used_length,
     });
   }
   return out;
@@ -242,16 +357,72 @@ function buildReceipt(project: Project, parent: string | null, publicResults: Ca
   };
 }
 
+/** The refusal a range check reports: the fields the edit and test commands print. */
+type RangeRefusal = {
+  code: string;
+  message: string;
+  offset: number | null;
+  bytesHex: string | null;
+  violatedInvariant: string | null;
+};
+
+/**
+ * Trap padding: after `usedLength`, every byte up to `capacity` must be 0xCC. A byte
+ * there is a change the author did not declare, so the image is refused whether or not
+ * the range has used bytes: a range with `usedLength` 0 is checked across its whole
+ * capacity, never skipped.
+ *
+ * The range's fields arrive as plain values so a project range and a receipt range, which
+ * are different object layouts, can both be checked without converting one into the other.
+ */
+function slackRefusal(
+  app: readonly number[],
+  rangeId: string,
+  fileOffset: number,
+  usedLength: number,
+  capacity: number,
+): RangeRefusal | null {
+  const end = fileOffset + capacity;
+  for (let i = fileOffset + usedLength; i < end; i++) {
+    if (i < app.length && (app[i] as number) === 0xcc) {
+      continue;
+    }
+    const offset = i - fileOffset;
+    const shown = i < app.length ? toHex([app[i] as number]) : "no byte";
+    return {
+      code: "outside-span-changed",
+      message:
+        "range " + rangeId + " has " + shown + " at offset " + String(offset) +
+        ", past its used length " + String(usedLength) + "; every byte up to capacity " +
+        String(capacity) + " must be cc",
+      offset,
+      bytesHex: i < app.length ? toHex([app[i] as number]) : null,
+      violatedInvariant: "trap padding",
+    };
+  }
+  return null;
+}
+
 /** Verifies every range of an image as a leaf, and reports the first refusal. */
-function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[]): VerifyResult | null {
+function verifyRanges(app: readonly number[], ranges: readonly RangeSpec[]): RangeRefusal | null {
   for (const range of ranges) {
+    const slack = slackRefusal(app, range.range_id, range.file_offset, range.used_length, range.capacity);
+    if (slack !== null) {
+      return slack;
+    }
     if (range.used_length === 0) {
       continue;
     }
     const used = usedBytes(app, range);
     const result = verifyLeaf(used);
     if (result.ok === false) {
-      return result;
+      return {
+        code: result.code,
+        message: result.message,
+        offset: result.offset,
+        bytesHex: result.bytesHex,
+        violatedInvariant: result.violatedInvariant,
+      };
     }
   }
   return null;
@@ -391,6 +562,8 @@ function publish(
   }
   const receipt = buildReceipt({ ...project, app: app.slice() }, expectedBase, publicResults);
   const sealed: SealedReceipt = sealReceipt(receipt, key);
+  // The criteria are stored beside the image, so a later revision is checked against the
+  // intent and cases it was accepted against, not the ones the project holds now.
   const committed = commitRevision(project.dir, {
     app,
     sealed,
@@ -409,114 +582,95 @@ function publish(
 }
 
 /**
- * The bytes and text a project starts with. `--template` names one of the skeletons the
- * repository ships; an explicit `--range`, `--leaf`, `--leaf-file`, `--intent-file`, or
- * `--tests-file` replaces the template's value for that artifact.
+ * The ranges, the container bytes, and the starter text a create starts from. A template
+ * supplies all of them; explicit `--range` tokens supply the ranges and nothing else.
  */
-type Starter = {
-  template: Template | null;
+type CreateStart = {
+  ok: true;
   ranges: RangeSpec[];
-  leaf: number[];
+  /** Bytes copied to offset 0 of the new image before the leaf: a template's container. */
+  header: number[];
+  /** The starter leaf a template names, or null. */
+  leaf: number[] | null;
   intent: string;
   tests: string;
+  abi: string;
+  /** The template the start came from, or null when explicit `--range` tokens supplied it. */
+  template: string | null;
 };
 
-function starterFrom(args: Args): Starter | { ok: false; status: number } {
-  const rangeTexts = flagValues(args, "range");
+function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | { ok: false; status: number } {
   const templateName = flagValue(args, "template");
-  let template: Template | null = null;
-  if (templateName !== null) {
-    template = findTemplate(templateName);
-    if (template === null) {
-      let known = "";
-      for (const entry of TEMPLATES) {
-        known += (known === "" ? "" : ", ") + entry.name;
-      }
-      usageError("no template named " + templateName + "; the templates are " + known);
+  if (templateName === null) {
+    if (rangeTexts.length === 0) {
+      usageError("create needs at least one --range id:offset:capacity, or a --template <name>");
       return { ok: false, status: EXIT_USAGE };
     }
-  }
-
-  let ranges: RangeSpec[] = [];
-  if (rangeTexts.length > 0) {
-    const parsed = parseRanges(rangeTexts);
+    const parsed = parseRanges(rangeTexts, LEAF_ABI);
     if (Array.isArray(parsed) === false) {
       const problem = parsed as { code: string; message: string };
       refuse(problem.code, problem.message);
       return { ok: false, status: EXIT_REJECTED };
     }
-    ranges = parsed as RangeSpec[];
-  } else if (template !== null) {
-    ranges = [
-      {
-        range_id: template.range_id,
-        file_offset: template.file_offset,
-        capacity: template.capacity,
-        used_length: template.capacity,
-        allowed_edges: [],
-      },
-    ];
-  } else {
-    usageError("create needs at least one --range id:offset:capacity, or --template <name>");
-    return { ok: false, status: EXIT_USAGE };
+    return { ok: true, ranges: parsed as RangeSpec[], header: [], leaf: null, intent: INTENT_TEMPLATE, tests: TESTS_TEMPLATE, abi: LEAF_ABI, template: null };
   }
 
-  let leaf: number[] | null = null;
-  const leafHex = flagValue(args, "leaf");
-  const leafFile = flagValue(args, "leaf-file");
-  if (leafHex !== null && leafFile !== null) {
-    usageError("--leaf and --leaf-file both name the starter bytes; pass one");
+  const template: Template | null = findTemplate(templateName);
+  if (template === null) {
+    usageError("no template named " + templateName + "; this build has elf64-pie");
     return { ok: false, status: EXIT_USAGE };
   }
-  if (leafHex !== null) {
-    leaf = hexBytes(leafHex);
-    if (leaf === null) {
-      refuse("bad-hex", "the --leaf value is not hex bytes");
-      return { ok: false, status: EXIT_REJECTED };
-    }
-  } else if (leafFile !== null) {
-    const text = readTextFlag(args, "leaf-file");
-    if (text === null) {
-      usageError("cannot read " + leafFile);
-      return { ok: false, status: EXIT_USAGE };
-    }
-    leaf = hexBytes(text);
-    if (leaf === null) {
-      refuse("bad-hex", leafFile + " does not hold hex bytes");
-      return { ok: false, status: EXIT_REJECTED };
-    }
-  } else if (template !== null) {
-    leaf = templateLeaf(template);
-    if (leaf === null) {
-      refuse("bad-hex", "the " + template.name + " template's starter leaf is not hex");
-      return { ok: false, status: EXIT_REJECTED };
-    }
-  } else {
-    usageError("create needs --leaf \"<hex>\" or --leaf-file <path> for the first range");
+  if (rangeTexts.length > 0) {
+    usageError("--template " + template.name + " places its own range; do not pass --range with it");
     return { ok: false, status: EXIT_USAGE };
   }
-
-  const intentText = readTextFlag(args, "intent-file");
-  const testsText = readTextFlag(args, "tests-file");
-  const intent = intentText ?? (template !== null ? template.intent : INTENT_TEMPLATE);
-  const tests = testsText ?? (template !== null ? template.tests : TESTS_TEMPLATE);
-  return { template, ranges, leaf, intent, tests };
+  const header = templateHeader(template);
+  const starter = templateLeaf(template);
+  if (header === null || starter === null) {
+    refuse("bad-hex", "the template " + template.name + " does not hold hex bytes");
+    return { ok: false, status: EXIT_REJECTED };
+  }
+  // The container is copied to the front of the image and the leaf goes in its range, so
+  // the two never overlap.
+  if (header.length > template.file_offset) {
+    refuse("capacity-overflow", "the template " + template.name + " has a header that runs into its range");
+    return { ok: false, status: EXIT_REJECTED };
+  }
+  const ranges: RangeSpec[] = [{
+    range_id: template.range_id,
+    file_offset: template.file_offset,
+    capacity: template.capacity,
+    used_length: 0,
+    allowed_edges: [],
+  }];
+  return { ok: true, ranges, header, leaf: starter, intent: template.intent, tests: template.tests, abi: template.abi, template: template.name };
 }
 
 function createCommand(args: Args): number {
   const target = args.positionals.length > 0 ? (args.positionals[0] as string) : "";
   if (target === "") {
-    return usageError("create needs a directory: zero create <dir> --range id:offset:capacity --leaf <hex>");
+    return usageError("a project needs a directory: zero new <dir>, or zero create <dir> --range id:offset:capacity --leaf <hex>");
   }
   if (existsSync(join(target, "project.json"))) {
     return refuse("exists", target + " already holds a project");
   }
-  const starter = starterFrom(args);
-  if ("ok" in starter) {
-    return starter.status;
+  const start = createStart(args, flagValues(args, "range"));
+  if (start.ok === false) {
+    return start.status;
   }
-  const ranges = starter.ranges;
-  const leaf = starter.leaf;
+  const shaped = start;
+  const ranges = shaped.ranges;
+
+  const leafHex = flagValue(args, "leaf");
+  let leaf = shaped.leaf;
+  if (leafHex !== null) {
+    leaf = hexBytes(leafHex);
+    if (leaf === null) {
+      return refuse("bad-hex", "the --leaf value is not hex bytes");
+    }
+  } else if (leaf === null) {
+    return usageError("create needs --leaf \"<hex>\" for the first range");
+  }
   const first = ranges[0] as RangeSpec;
   if (leaf.length > first.capacity) {
     return refuse("capacity-overflow", "the leaf is larger than the first range's capacity");
@@ -542,12 +696,15 @@ function createCommand(args: Args): number {
   for (let i = 0; i < end; i++) {
     app.push(0xcc);
   }
+  for (let i = 0; i < shaped.header.length; i++) {
+    app[i] = shaped.header[i] as number;
+  }
   for (let i = 0; i < leaf.length; i++) {
     app[first.file_offset + i] = leaf[i] as number;
   }
 
-  const intent = starter.intent;
-  const tests = starter.tests;
+  const intent = readTextFlag(args, "intent-file") ?? shaped.intent;
+  const tests = readTextFlag(args, "tests-file") ?? shaped.tests;
 
   // The cases run before anything is written, so a project that cannot pass its own
   // spec leaves no half-made directory behind.
@@ -569,46 +726,56 @@ function createCommand(args: Args): number {
     return refuse(evaluatorKey.code, evaluatorKey.message);
   }
 
+  const file: ProjectFile = { schema: PROJECT_SCHEMA, target: TARGET, abi: shaped.abi, ranges };
   try {
     mkdirSync(join(target, "tests"), { recursive: true });
-    writeFileSync(join(target, "intent.md"), intent);
-    writeFileSync(join(target, "tests", "public.json"), tests);
-    writeFileSync(
-      join(target, "project.json"),
-      JSON.stringify(
-        { schema: PROJECT_SCHEMA, target: TARGET, abi: LEAF_ABI, ranges },
-        null,
-        2,
-      ) + "\n",
-    );
-    const opened = openStore(target);
-    if (opened.ok === false) {
-      return refuse(opened.code, opened.message);
-    }
-    const project: Project = { dir: target, file: { schema: PROJECT_SCHEMA, target: TARGET, abi: LEAF_ABI, ranges }, intent, tests, app };
-    const published = publish(project, evaluatorKey.key, app, first.range_id, null);
-    if (published.ok === false) {
-      return refuse(published.code, published.message);
-    }
-    emit(JSON.stringify({
-      ok: true,
-      project: target,
-      revision: published.digest,
-      template: starter.template === null ? null : starter.template.name,
-      range_id: first.range_id,
-      range_offset: first.file_offset,
-      range_capacity: first.capacity,
-      used_length: leaf.length,
-      bytes: app.length,
-      starter: starter.template === null ? null : starter.template.starter,
-      starter_hex: starter.template === null ? null : starter.template.leaf_hex,
-      next: "zero write --project " + target + " --range " + first.range_id + " --leaf-file <leaf.hex> --intent-file intent.md --tests-file tests.json",
-      cases: published.cases,
-    }, null, 2));
-    return EXIT_OK;
   } catch (error) {
     return refuse("store-unavailable", (error as Error).message);
   }
+  // The criteria are written by the tool, so a symlink planted at either name in a
+  // directory that does not hold a project yet is refused rather than followed.
+  const intentWritten = writeProjectText(target, ["intent.md"], intent);
+  if (intentWritten !== null) {
+    return refuse(intentWritten.code, intentWritten.message);
+  }
+  const testsWritten = writeProjectText(target, ["tests", "public.json"], tests);
+  if (testsWritten !== null) {
+    return refuse(testsWritten.code, testsWritten.message);
+  }
+  const table = writeProjectFile(target, file);
+  if (table !== null) {
+    return refuse(table.code, table.message);
+  }
+  const opened = openStore(target);
+  if (opened.ok === false) {
+    return refuse(opened.code, opened.message);
+  }
+  const project: Project = { dir: target, file, intent, tests, app };
+  const published = publish(project, evaluatorKey.key, app, first.range_id, null);
+  if (published.ok === false) {
+    return refuse(published.code, published.message);
+  }
+  // A template start reports the starter the project holds, the slot it sits in, and the
+  // command that replaces it, so the first authoring step needs no reading.
+  const report = {
+    ok: true,
+    project: target,
+    revision: published.digest,
+    ranges: ranges.length,
+    bytes: app.length,
+    template: shaped.template,
+    range_id: first.range_id,
+    range_offset: first.file_offset,
+    range_capacity: first.capacity,
+    used_length: leaf.length,
+    starter_hex: shaped.template === null ? null : toHex(leaf),
+    next: shaped.template === null
+      ? null
+      : "zero write --project " + target + " --range " + first.range_id + " --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json",
+    cases: published.cases,
+  };
+  emit(JSON.stringify(report, null, 2));
+  return EXIT_OK;
 }
 
 function loadForCommand(args: Args): { ok: true; project: Project } | { ok: false; status: number } {
@@ -678,6 +845,72 @@ function observeCommand(args: Args): number {
   return EXIT_OK;
 }
 
+/**
+ * Checks a hex file's rulers and branch comments against its bytes. Read-only: it reads
+ * the file, maps its lines, and prints the problems in source order. Nothing is decoded
+ * and nothing is written.
+ */
+function lintOffsetsCommand(args: Args): number {
+  const file = flagValue(args, "file");
+  if (file === null) {
+    return usageError("lint-offsets needs --file <path>");
+  }
+  const baseText = flagValue(args, "base");
+  let base: number | null = null;
+  if (baseText !== null) {
+    const parsed = offsetNumber(baseText);
+    if (parsed === null) {
+      return usageError("--base must be a non-negative integer, in decimal or 0x hex");
+    }
+    base = parsed;
+  }
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    return usageError("cannot read " + file + ": " + (error as Error).message);
+  }
+  const parsed = parseHexWithMap(text, file);
+  if (parsed.ok === false) {
+    emit(JSON.stringify({
+      ok: false,
+      code: parsed.error.code,
+      message: parsed.error.message,
+      line: parsed.error.line,
+      file,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+  const report = checkOffsets(parsed.map, base);
+  const first = report.problems[0] ?? null;
+  emit(JSON.stringify({
+    ok: first === null,
+    code: first === null ? "offsets-match" : first.code,
+    message: first === null ? "rulers and branch comments match the bytes" : first.message,
+    ...report,
+  }, null, 2));
+  return first === null ? EXIT_OK : EXIT_REJECTED;
+}
+
+/** A non-negative byte offset written in decimal or with a `0x` prefix. */
+function offsetNumber(text: string): number | null {
+  if (/^0x[0-9a-fA-F]+$/.test(text)) {
+    const value = parseInt(text.slice(2), 16);
+    return Number.isSafeInteger(value) ? value : null;
+  }
+  if (/^[0-9]+$/.test(text)) {
+    const value = parseInt(text, 10);
+    return Number.isSafeInteger(value) ? value : null;
+  }
+  return null;
+}
+
+/** `zero lsp`: the stdio server runs until its client sends `exit` or closes the input. */
+function lspCommand(): number {
+  runLspServer(VERSION);
+  return EXIT_OK;
+}
+
 function editCommand(args: Args): number {
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
@@ -729,6 +962,13 @@ function editCommand(args: Args): number {
   if (authenticated.ok === false) {
     return refuse("receipt-untrusted", authenticated.message);
   }
+  // The edit is bounded and verified with the project's ranges, so they have to be the
+  // ranges the authenticated revision recorded. Otherwise a hand-edited project.json
+  // could grow a range's used length and publish bytes under a new receipt.
+  const rangeDrift = rangesMismatch(project.file.ranges, accepted.sealed.receipt.ranges);
+  if (rangeDrift !== null) {
+    return refuse("receipt-untrusted", rangeDrift);
+  }
 
   const expected = hexBytes(expectedHex);
   const replacement = hexBytes(newHex);
@@ -739,8 +979,10 @@ function editCommand(args: Args): number {
     return refuse("capacity-overflow", "an edit must replace bytes with the same number of bytes");
   }
   const absolute = range.file_offset + offset;
-  if (absolute + replacement.length > range.file_offset + range.capacity) {
-    return refuse("capacity-overflow", "the edit runs past the range's capacity");
+  // An edit replaces bytes a published range already uses. Growing a range's active
+  // length happens through a command that sets used_length and refills the slack.
+  if (absolute + replacement.length > range.file_offset + range.used_length) {
+    return refuse("capacity-overflow", "the edit runs past the range's used length of " + String(range.used_length) + " bytes");
   }
   for (let i = 0; i < expected.length; i++) {
     if ((project.app[absolute + i] as number) !== (expected[i] as number)) {
@@ -782,27 +1024,19 @@ function editCommand(args: Args): number {
   if (published.ok === false) {
     return refuse(published.code, published.message);
   }
-  emit(JSON.stringify({
-    ok: true,
-    revision: published.digest,
-    range: range.range_id,
-    offset,
-    length: replacement.length,
-    cases: published.cases,
-  }, null, 2));
+  emit(JSON.stringify({ ok: true, revision: published.digest, range: range.range_id, offset, length: replacement.length }, null, 2));
   return EXIT_OK;
 }
 
 /**
- * `zero write`: replace a range's whole used region with the author's bytes.
+ * `zero write`: replace one range's bytes and set its used length in a single verified
+ * revision.
  *
- * `edit` replaces a span of equal length, which keeps a revision's layout fixed. A range
- * that starts from a skeleton needs the other half of that story: the slot stays where it
- * is, and its content is replaced whole, from the starter bytes to the program's bytes.
- * The rules that make a revision meaningful still hold. The base is the accepted
- * revision, the receipt must authenticate, nothing outside the range may change, the
- * range's entry address never moves, the content may not exceed the slot's capacity, and
- * the verifier and the public cases run before publication.
+ * `edit` replaces bytes inside the length a range already declares. `write` is the command
+ * that declares the length: the range's bytes become the leaf, every byte from the leaf's
+ * end up to the fixed capacity becomes `0xCC` trap padding, and the range table moves with
+ * the revision that recorded it. The range's file offset and capacity never move, so no
+ * entry address and no caller changes.
  */
 function writeCommand(args: Args): number {
   const loaded = loadForCommand(args);
@@ -819,36 +1053,55 @@ function writeCommand(args: Args): number {
   }
   const rangeId = flagValue(args, "range");
   if (rangeId === null) {
-    return usageError("write needs --range <id> and --leaf-file <path> (or --leaf <hex>)");
+    return usageError("write needs --range <id> and --leaf-file <path> (or --leaf-hex <hex>)");
   }
   const range = findRange(project, rangeId);
   if (range === null) {
     return refuse("range-unknown", "no range named " + rangeId);
   }
-  let leaf: number[] | null = null;
-  const leafHex = flagValue(args, "leaf");
+  // `--leaf-hex` is the name the contract uses; `--leaf` is accepted because it is the
+  // name `zero create` takes for the same bytes.
+  const leafHex = flagValue(args, "leaf-hex") ?? flagValue(args, "leaf");
   const leafFile = flagValue(args, "leaf-file");
   if (leafHex !== null && leafFile !== null) {
-    return usageError("--leaf and --leaf-file both name the bytes; pass one");
+    return usageError("--leaf-hex and --leaf-file both name the bytes; pass one");
   }
-  if (leafHex !== null) {
-    leaf = hexBytes(leafHex);
-  } else if (leafFile !== null) {
-    const text = readTextFlag(args, "leaf-file");
-    if (text === null) {
-      return usageError("cannot read " + leafFile);
+  let text: string | null = leafHex;
+  if (leafFile !== null) {
+    const read = readLeafFile(leafFile);
+    if (read.ok === false) {
+      if (read.status === "unreadable") {
+        return usageError(read.message);
+      }
+      return refuse("leaf-file-too-large", read.message);
     }
-    leaf = hexBytes(text);
-  } else {
-    return usageError("write needs --leaf-file <path> or --leaf <hex>");
+    text = read.text;
   }
+  if (text === null) {
+    return usageError("write needs --leaf-file <path> or --leaf-hex <hex>");
+  }
+  const leaf = hexBytes(text);
   if (leaf === null) {
-    return refuse("bad-hex", "the bytes are not hex");
+    return refuse("bad-hex", "the leaf is not hex bytes");
   }
   if (leaf.length > range.capacity) {
-    return refuse("capacity-overflow", "the bytes are larger than the range's capacity of " + String(range.capacity));
+    return refuse(
+      "capacity-overflow",
+      "the leaf is " + String(leaf.length) + " bytes, past the range's capacity of " + String(range.capacity),
+    );
+  }
+  const rangeEnd = range.file_offset + range.capacity;
+  if (project.app.length < rangeEnd) {
+    return refuse(
+      "capacity-overflow",
+      "the image is " + String(project.app.length) + " bytes, shorter than the range end at " + String(rangeEnd),
+    );
   }
 
+  // The base is read once, before verification, and it is the base the commit checks. The
+  // working image must be the accepted revision, its receipt must authenticate, and the
+  // table must be the one that receipt recorded, so a write never builds on a base the
+  // receipt rejects.
   const base = currentDigest(project.dir);
   if (base === null) {
     return refuse("range-unknown", "this project has no published revision");
@@ -860,10 +1113,9 @@ function writeCommand(args: Args): number {
   if (sameBytes(project.app, accepted.app) === false) {
     return refuse("stale-base", "the working image is not revision " + base);
   }
-  // The accepted revision carries its own intent and cases, so a write may replace them
-  // in the same revision it publishes. What must authenticate is the revision being
-  // replaced, checked against the artifacts it recorded. A revision stored before the
-  // criteria were kept beside the image has none, so the working files are the record.
+  // The accepted revision carries the criteria it was accepted against, so it is checked
+  // against those and not the ones the project holds now. A revision stored before the
+  // criteria were kept beside the image has none, and the working files stand in for it.
   const acceptedIntent = accepted.intent === null ? project.intent : accepted.intent;
   const acceptedTests = accepted.tests === null ? project.tests : accepted.tests;
   const authenticated = checkReceipt(
@@ -874,17 +1126,25 @@ function writeCommand(args: Args): number {
   if (authenticated.ok === false) {
     return refuse("receipt-untrusted", authenticated.message);
   }
+  const rangeDrift = rangesMismatch(project.file.ranges, accepted.sealed.receipt.ranges);
+  if (rangeDrift !== null) {
+    return refuse("receipt-untrusted", rangeDrift);
+  }
 
   const nextApp = project.app.slice();
-  const span = Math.max(range.used_length, leaf.length);
-  for (let i = 0; i < span; i++) {
+  for (let i = 0; i < range.capacity; i++) {
     nextApp[range.file_offset + i] = i < leaf.length ? (leaf[i] as number) : 0xcc;
   }
+  // One range moves. Every byte outside it is still the byte the accepted revision holds.
+  let changedOutside = false;
   for (let i = 0; i < project.app.length; i++) {
-    const inSpan = i >= range.file_offset && i < range.file_offset + span;
-    if (!inSpan && (project.app[i] as number) !== (nextApp[i] as number)) {
-      return refuse("outside-span-changed", "the write changed bytes outside the range");
+    const inRange = i >= range.file_offset && i < rangeEnd;
+    if (inRange === false && (project.app[i] as number) !== (nextApp[i] as number)) {
+      changedOutside = true;
     }
+  }
+  if (changedOutside) {
+    return refuse("outside-span-changed", "the write changed bytes outside range " + range.range_id);
   }
 
   const nextRanges: RangeSpec[] = [];
@@ -914,20 +1174,39 @@ function writeCommand(args: Args): number {
     return EXIT_REJECTED;
   }
 
-  // The first authoring revision takes over the starter's placeholder intent and cases
-  // as well: the bytes and the criteria they are accepted against are published
-  // together, and every later edit must keep both. A file that cannot be read is a
-  // usage error, not a silent reuse of the starter's text.
+  // The working criteria must be the ones the accepted revision recorded: a hand-edited
+  // intent.md or tests/public.json never becomes the criteria a new revision is accepted
+  // against, so the working files and the authenticated revision describe one spec.
+  if (accepted.intent !== null && project.intent !== accepted.intent) {
+    return refuse("receipt-untrusted", "intent.md is not the text the accepted revision recorded");
+  }
+  if (accepted.tests !== null && project.tests !== accepted.tests) {
+    return refuse("receipt-untrusted", "tests/public.json is not the file the accepted revision recorded");
+  }
+  // The bytes and the criteria they are accepted against are published in one revision, so
+  // the first authored write may replace the skeleton's intent and cases. After that
+  // revision both are frozen: a later change is `zero edit`, which keeps them. A file that
+  // cannot be read is a usage error, not a silent reuse of the text the project holds.
+  const intentFlag = flagValue(args, "intent-file");
+  const testsFlag = flagValue(args, "tests-file");
   const intentText = readTextFlag(args, "intent-file");
   const testsText = readTextFlag(args, "tests-file");
-  if (flagValue(args, "intent-file") !== null && intentText === null) {
-    return usageError("cannot read " + String(flagValue(args, "intent-file")));
+  if (intentFlag !== null && intentText === null) {
+    return usageError("cannot read " + intentFlag);
   }
-  if (flagValue(args, "tests-file") !== null && testsText === null) {
-    return usageError("cannot read " + String(flagValue(args, "tests-file")));
+  if (testsFlag !== null && testsText === null) {
+    return usageError("cannot read " + testsFlag);
   }
-  const nextIntent = intentText === null ? project.intent : intentText;
-  const nextTests = testsText === null ? project.tests : testsText;
+  if ((intentFlag !== null || testsFlag !== null) && accepted.sealed.receipt.parent_digest !== null) {
+    return refuse(
+      "criteria-frozen",
+      "intent.md and tests/public.json are frozen after the first authored revision; change the bytes with `zero edit`",
+    );
+  }
+  // Without the flags a write keeps the criteria it was accepted against, read from the
+  // accepted revision rather than from a working file an author could have replaced.
+  const nextIntent = intentText === null ? acceptedIntent : intentText;
+  const nextTests = testsText === null ? acceptedTests : testsText;
   const suite = suiteState(nextTests);
   if (suite.kind === "invalid") {
     return refuse("suite-invalid", suite.message);
@@ -938,26 +1217,45 @@ function writeCommand(args: Args): number {
     target: project.file.target,
     abi: project.file.abi,
     ranges: nextRanges,
+    catalog_ranges: project.file.catalog_ranges,
   };
   const nextProject: Project = {
     dir: project.dir,
     file: nextFile,
     intent: nextIntent,
     tests: nextTests,
-    app: project.app,
+    app: nextApp,
   };
+  // The table, the criteria, and the revision they describe move together: they are written
+  // first and put back when publication refuses, so a refused write leaves all three as
+  // they were. The criteria files are written by renaming over their entries, and a symlink
+  // at either name is refused, so the text never lands on a file the project does not own.
+  const intentPath = join(project.dir, "intent.md");
+  const testsPath = join(project.dir, "tests", "public.json");
+  const previousText = readProjectText(project.dir);
+  const previousIntent = readFileText(intentPath);
+  const previousTests = readFileText(testsPath);
+  const intentWritten = writeProjectText(project.dir, ["intent.md"], nextIntent);
+  if (intentWritten !== null) {
+    return refuse(intentWritten.code, intentWritten.message);
+  }
+  const testsWritten = writeProjectText(project.dir, ["tests", "public.json"], nextTests);
+  if (testsWritten !== null) {
+    restoreFileText(intentPath, previousIntent);
+    return refuse(testsWritten.code, testsWritten.message);
+  }
+  const written = writeProjectFile(project.dir, nextFile);
+  if (written !== null) {
+    restoreFileText(intentPath, previousIntent);
+    restoreFileText(testsPath, previousTests);
+    return refuse(written.code, written.message);
+  }
   const published = publish(nextProject, key, nextApp, range.range_id, base);
   if (published.ok === false) {
+    restoreProjectText(project.dir, previousText);
+    restoreFileText(intentPath, previousIntent);
+    restoreFileText(testsPath, previousTests);
     return refuse(published.code, published.message);
-  }
-  // The receipt records the range's used length, and every later command reads the
-  // project file, so the two are written together after publication succeeds.
-  try {
-    writeFileSync(join(project.dir, "project.json"), JSON.stringify(nextFile, null, 2) + "\n");
-    writeFileSync(join(project.dir, "intent.md"), nextIntent);
-    writeFileSync(join(project.dir, "tests", "public.json"), nextTests);
-  } catch (error) {
-    return refuse("store-unavailable", (error as Error).message);
   }
   emit(JSON.stringify({
     ok: true,
@@ -970,24 +1268,131 @@ function writeCommand(args: Args): number {
   return EXIT_OK;
 }
 
+/** The project file's text, or null when it cannot be read. */
+function readProjectText(dir: string): string | null {
+  try {
+    return readFileSync(projectPath(dir), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/** A working file's text, or null when it is not a regular file the tool wrote. */
+function readFileText(path: string): string | null {
+  try {
+    if (lstatSync(path).isSymbolicLink()) {
+      return null;
+    }
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Puts a working file back after a refused publication. A restore that fails leaves the
+ * project's text ahead of the store, and the next command refuses rather than accepting
+ * criteria the authenticated revision never recorded.
+ */
+function restoreFileText(path: string, text: string | null): void {
+  if (text === null) {
+    return;
+  }
+  try {
+    writeFileSync(path, text);
+  } catch {
+    // The store still decides what was verified.
+  }
+}
+
+/**
+ * Puts the project file back after a refused publication. A restore that fails leaves the
+ * table ahead of the store, and the next `test` or `receipt` refuses rather than accepting
+ * a range the authenticated revision never recorded.
+ */
+function restoreProjectText(dir: string, text: string | null): void {
+  if (text === null) {
+    return;
+  }
+  try {
+    writeFileSync(projectPath(dir), text);
+  } catch {
+    // The store still decides what was verified.
+  }
+}
+
+/** The first difference between the project's ranges and the ones the receipt recorded. */
+function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRecord[]): string | null {
+  if (project.length !== receipt.length) {
+    return "the project has " + String(project.length) + " ranges, the authenticated revision has " + String(receipt.length);
+  }
+  for (let i = 0; i < project.length; i++) {
+    const left = project[i] as RangeSpec;
+    const right = receipt[i] as RangeRecord;
+    if (left.range_id !== right.range_id) {
+      return "the authenticated revision has range " + right.range_id + " at position " + String(i) + ", the project has " + left.range_id;
+    }
+    const name = "range " + left.range_id;
+    if (left.file_offset !== right.file_offset) {
+      return name + " has file offset " + String(left.file_offset) + ", the authenticated revision has " + String(right.file_offset);
+    }
+    if (left.capacity !== right.capacity) {
+      return name + " has capacity " + String(left.capacity) + ", the authenticated revision has " + String(right.capacity);
+    }
+    if (left.used_length !== right.used_length) {
+      return name + " has used length " + String(left.used_length) + ", the authenticated revision has " + String(right.used_length);
+    }
+    if (left.allowed_edges.length !== right.allowed_edges.length) {
+      return name + " has " + String(left.allowed_edges.length) + " allowed edges, the authenticated revision has " + String(right.allowed_edges.length);
+    }
+    for (let e = 0; e < left.allowed_edges.length; e++) {
+      if ((left.allowed_edges[e] as number) !== (right.allowed_edges[e] as number)) {
+        return name + " has allowed edge " + String(left.allowed_edges[e] as number) + " at position " + String(e) +
+          ", the authenticated revision has " + String(right.allowed_edges[e] as number);
+      }
+    }
+  }
+  return null;
+}
+
 function testCommand(args: Args): number {
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
   }
   const project = loaded.project;
-  const refusal = verifyRanges(project.app, project.file.ranges);
-  if (refusal !== null) {
-    emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
-    return EXIT_REJECTED;
+  const suite = suiteState(project.tests);
+  if (suite.kind === "invalid") {
+    return refuse("suite-invalid", suite.message);
   }
   const current = currentDigest(project.dir);
   let recorded = 0;
   if (current !== null) {
-    const revision = loadRevision(project.dir, current);
-    if (revision.ok) {
-      recorded = revision.sealed.receipt.results.public.length;
+    // The verifier reads the project's ranges, so they have to be the ranges the
+    // authenticated receipt recorded. A project.json edited by hand could otherwise give
+    // an unused range a used length and pass bytes the evaluator never verified.
+    const key = readEvaluatorKey();
+    if (key === null) {
+      return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
     }
+    const revision = loadRevision(project.dir, current);
+    if (revision.ok === false) {
+      return refuse(revision.code, revision.message);
+    }
+    const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, key);
+    if (checked.ok === false) {
+      return refuse("receipt-untrusted", checked.message);
+    }
+    const mismatch = rangesMismatch(project.file.ranges, revision.sealed.receipt.ranges);
+    if (mismatch !== null) {
+      return refuse("receipt-untrusted", mismatch);
+    }
+    recorded = revision.sealed.receipt.results.public.length;
+  }
+  const refusal = verifyRanges(project.app, project.file.ranges);
+  if (refusal !== null) {
+    emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
+    return EXIT_REJECTED;
   }
   const wanted = flagValue(args, "range");
   let chosen: RangeSpec | null = null;
@@ -1003,15 +1408,12 @@ function testCommand(args: Args): number {
     return refuse("range-unknown", "this project has no ranges");
   }
   const range = chosen;
-  const suite = suiteState(project.tests);
-  if (suite.kind === "invalid") {
-    return refuse("suite-invalid", suite.message);
-  }
   if (suite.kind === "empty") {
     emit(JSON.stringify({
       ok: true,
       code: "verified",
       ranges: project.file.ranges.length,
+      range_table: rangeTable(project),
       recorded_cases: recorded,
       executed: false,
       cases: [],
@@ -1032,6 +1434,7 @@ function testCommand(args: Args): number {
     ok: true,
     code: "verified",
     ranges: project.file.ranges.length,
+    range_table: rangeTable(project),
     range: range.range_id,
     recorded_cases: recorded,
     executed: true,
@@ -1076,6 +1479,16 @@ function receiptCommand(args: Args): number {
     emit(JSON.stringify({ ok: false, code: checked.code, message: checked.message, field: checked.field, problems: checked.problems }, null, 2));
     return EXIT_REJECTED;
   }
+  // The receipt certifies the image it names, so the image's trap padding is checked
+  // with it: every byte past a range's used length must still be 0xCC, or the receipt
+  // would report bytes the verifier never saw as verified.
+  for (const range of revision.sealed.receipt.ranges) {
+    const slack = slackRefusal(revision.app, range.range_id, range.file_offset, range.used_length, range.capacity);
+    if (slack !== null) {
+      emit(JSON.stringify({ ok: false, code: slack.code, message: slack.message, offset: slack.offset }, null, 2));
+      return EXIT_REJECTED;
+    }
+  }
   emit(JSON.stringify({
     ok: true,
     code: "verified",
@@ -1085,6 +1498,21 @@ function receiptCommand(args: Args): number {
     cases: revision.sealed.receipt.results.public.length,
   }, null, 2));
   return EXIT_OK;
+}
+
+/** The range table a receipt recorded, as the project file's ranges. */
+function rangesFromRecords(records: readonly RangeRecord[]): RangeSpec[] {
+  const out: RangeSpec[] = [];
+  for (const record of records) {
+    out.push({
+      range_id: record.range_id,
+      file_offset: record.file_offset,
+      capacity: record.capacity,
+      used_length: record.used_length,
+      allowed_edges: record.allowed_edges,
+    });
+  }
+  return out;
 }
 
 function rollbackCommand(args: Args): number {
@@ -1101,85 +1529,159 @@ function rollbackCommand(args: Args): number {
   if (key === null) {
     return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
   }
-  // The revision being restored is authenticated before the pointer moves, so a
-  // rollback never lands on a receipt this evaluator did not sign. The criteria are
-  // part of what a revision was accepted against, so the target is checked against the
-  // criteria it recorded, not the ones the project holds now: a rollback that crosses a
-  // criteria-changing write still restores that revision and the criteria it names.
+  // The revision being restored is authenticated before the pointer moves, so a rollback
+  // never lands on a receipt this evaluator did not sign. The criteria are part of what a
+  // revision was accepted against, so the target is checked against the criteria it
+  // recorded: a rollback across a write that changed them restores that revision and the
+  // criteria it names.
   const revision = loadRevision(project.dir, target);
   if (revision.ok === false) {
     return refuse(revision.code, revision.message);
   }
+  // A revision stored before the criteria were kept beside the image has none, and the
+  // working files stand in for it. When those are not the criteria its receipt names, the
+  // restore would leave the project describing one spec and holding another, so nothing
+  // moves.
   const targetIntent = revision.intent === null ? project.intent : revision.intent;
   const targetTests = revision.tests === null ? project.tests : revision.tests;
   const checked = checkReceipt(revision.sealed, { app: revision.app, intent: targetIntent, tests: targetTests }, key);
   if (checked.ok === false) {
-    // A revision stored before the criteria were kept beside the image has no copy of
-    // them, so the working files stand in for it. When those are not the criteria its
-    // receipt names, restoring the image would leave the project describing one spec
-    // and holding another, so nothing moves.
     return refuse("receipt-untrusted", checked.message);
   }
-  const result = rollback(project.dir, target, currentDigest(project.dir), key);
-  if (result.ok === false) {
-    return refuse(result.code, result.message);
-  }
-
-  // The pointer and the image moved, so the rest of the working project moves with them.
-  // A range's used length is recorded in the receipt, and the criteria are stored beside
-  // the image; without both, the restored project would verify against a different spec
-  // than the one its receipt names. A revision stored before the criteria were kept has
-  // no copies, and the working criteria stay: the check above accepted that revision
-  // only against those.
-  const restored = loadRevision(project.dir, result.digest);
-  if (restored.ok === false) {
-    return refuse(restored.code, restored.message);
-  }
-  const nextRanges: RangeSpec[] = [];
-  for (const entry of project.file.ranges) {
-    let used = entry.used_length;
-    for (const recorded of restored.sealed.receipt.ranges) {
-      if (recorded.range_id === entry.range_id) {
-        used = recorded.used_length;
-      }
-    }
-    if (used > entry.capacity) {
-      return refuse("capacity-overflow", "revision " + result.digest + " records " + entry.range_id + " past its capacity");
-    }
-    nextRanges.push({
-      range_id: entry.range_id,
-      file_offset: entry.file_offset,
-      capacity: entry.capacity,
-      used_length: used,
-      allowed_edges: entry.allowed_edges,
-    });
-  }
-  const nextFile: ProjectFile = {
+  // A rollback restores the image the target revision recorded, so the range table and the
+  // criteria come back with it. A write moves a range's used length, and a table left at the
+  // newer length makes `test`, `edit`, and `write` refuse the restored revision as
+  // receipt-untrusted. The table is taken from the receipt that was just authenticated, and
+  // put back when the pointer does not move. The catalog placements describe the image and
+  // are carried through: they are not part of the table a rollback restores.
+  const restored: ProjectFile = {
     schema: project.file.schema,
     target: project.file.target,
     abi: project.file.abi,
-    ranges: nextRanges,
+    ranges: rangesFromRecords(revision.sealed.receipt.ranges),
+    catalog_ranges: project.file.catalog_ranges,
   };
-  try {
-    writeFileSync(join(project.dir, "project.json"), JSON.stringify(nextFile, null, 2) + "\n");
-    if (restored.intent !== null) {
-      writeFileSync(join(project.dir, "intent.md"), restored.intent);
-    }
-    if (restored.tests !== null) {
-      writeFileSync(join(project.dir, "tests", "public.json"), restored.tests);
-    }
-  } catch (error) {
-    return refuse("store-unavailable", (error as Error).message);
+  const intentPath = join(project.dir, "intent.md");
+  const testsPath = join(project.dir, "tests", "public.json");
+  const previousText = readProjectText(project.dir);
+  const previousIntent = readFileText(intentPath);
+  const previousTests = readFileText(testsPath);
+  const table = writeProjectFile(project.dir, restored);
+  if (table !== null) {
+    return refuse(table.code, table.message);
   }
-
+  if (revision.intent !== null) {
+    const written = writeProjectText(project.dir, ["intent.md"], revision.intent);
+    if (written !== null) {
+      restoreProjectText(project.dir, previousText);
+      return refuse(written.code, written.message);
+    }
+  }
+  if (revision.tests !== null) {
+    const written = writeProjectText(project.dir, ["tests", "public.json"], revision.tests);
+    if (written !== null) {
+      restoreProjectText(project.dir, previousText);
+      restoreFileText(intentPath, previousIntent);
+      return refuse(written.code, written.message);
+    }
+  }
+  const result = rollback(project.dir, target, currentDigest(project.dir), key);
+  if (result.ok === false) {
+    restoreProjectText(project.dir, previousText);
+    restoreFileText(intentPath, previousIntent);
+    restoreFileText(testsPath, previousTests);
+    return refuse(result.code, result.message);
+  }
   emit(JSON.stringify({
     ok: true,
     revision: result.digest,
     replaced: result.replaced,
-    intent_restored: restored.intent !== null,
-    tests_restored: restored.tests !== null,
-    ranges: nextRanges,
+    intent_restored: revision.intent !== null,
+    tests_restored: revision.tests !== null,
   }, null, 2));
+  return EXIT_OK;
+}
+
+/** Hex digits with an optional `0x`, as `--load-va` takes them. */
+function parseHexValue(text: string): number | null {
+  const digits = text.startsWith("0x") || text.startsWith("0X") ? text.slice(2) : text;
+  if (digits.length === 0 || /^[0-9a-fA-F]+$/.test(digits) === false) {
+    return null;
+  }
+  const value = parseInt(digits, 16);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+/** Hot lines and hot ranges the profile report keeps, unless `--top` says otherwise. */
+const PROFILE_TOP = 20;
+
+/**
+ * Maps a recorded `perf script` sample stream to the lines of a hex file. The bytes are
+ * `parseHexWithMap`'s bytes, unchanged; a sample becomes a line by subtracting
+ * `--load-va` and searching the line frames. Nothing is decoded and nothing is built.
+ */
+function profileCommand(args: Args): number {
+  const file = flagValue(args, "file");
+  const perfPath = flagValue(args, "perf-input");
+  if (file === null || perfPath === null) {
+    return usageError("profile needs --file <hex> and --perf-input <perf-script-output>");
+  }
+
+  let loadVa = 0;
+  const loadVaText = flagValue(args, "load-va");
+  if (loadVaText !== null) {
+    const parsed = parseHexValue(loadVaText);
+    if (parsed === null) {
+      return usageError("invalid --load-va value: " + loadVaText);
+    }
+    loadVa = parsed;
+  }
+
+  let top = PROFILE_TOP;
+  const topText = flagValue(args, "top");
+  if (topText !== null) {
+    const parsed = /^[0-9]+$/.test(topText) ? Number(topText) : null;
+    if (parsed === null || Number.isSafeInteger(parsed) === false || parsed < 1) {
+      return usageError("invalid --top value: " + topText);
+    }
+    top = parsed;
+  }
+
+  let hexText: string;
+  try {
+    hexText = readFileSync(file, "utf8");
+  } catch (error) {
+    return usageError("cannot read " + file + ": " + (error as Error).message);
+  }
+  const framed = parseHexWithMap(hexText, file);
+  if (framed.ok === false) {
+    emit(JSON.stringify({
+      ok: false,
+      code: framed.error.code,
+      message: framed.error.message,
+      line: framed.error.line,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+  const map: ByteSourceMap = framed.map;
+
+  let perfText: string;
+  try {
+    perfText = readFileSync(perfPath, "utf8");
+  } catch (error) {
+    return usageError("cannot read " + perfPath + ": " + (error as Error).message);
+  }
+  const recording = parsePerfScript(perfText);
+  if (recording.ok === false) {
+    const code = recording.line === 0 ? PERF_EMPTY : PERF_BAD_IP;
+    const message = recording.line === 0
+      ? "no samples in the perf recording"
+      : "line " + String(recording.line) + ": " + recording.text + " is not a sample address";
+    emit(JSON.stringify({ ok: false, code, message, line: recording.line, text: recording.text }, null, 2));
+    return EXIT_REJECTED;
+  }
+
+  emit(JSON.stringify(profileWithMap(map, recording.samples, loadVa, top), null, 2));
   return EXIT_OK;
 }
 
@@ -1213,19 +1715,38 @@ export function runCli(argv: readonly string[]): number {
   }
 
   if (command === "create" || command === "init") return createCommand(parsed);
+  // `new` is the starting command: it takes the first template unless one is named, so a
+  // first project needs no flag beyond its directory.
   if (command === "new") {
-    if (flagValue(parsed, "template") === null) {
-      parsed.flags.push({ name: "template", value: "cli" });
+    if (flagValue(parsed, "template") === null && flagValues(parsed, "range").length === 0) {
+      const first = TEMPLATES[0];
+      if (first === undefined) {
+        return usageError("this build ships no template; use zero create --range and --leaf");
+      }
+      parsed.flags.push({ name: "template", value: first.name });
     }
     return createCommand(parsed);
   }
   if (command === "observe" || command === "read") return observeCommand(parsed);
+  if (command === "lint-offsets") return lintOffsetsCommand(parsed);
+  if (command === "fmt") return runFmt(args.slice(1));
+  if (command === "lint") return runLint(args.slice(1));
+  if (command === "lsp") return lspCommand();
   if (command === "edit") return editCommand(parsed);
   if (command === "write") return writeCommand(parsed);
   if (command === "test") return testCommand(parsed);
   if (command === "revisions") return revisionsCommand(parsed);
   if (command === "receipt") return receiptCommand(parsed);
   if (command === "rollback") return rollbackCommand(parsed);
+  if (command === "profile") return profileCommand(parsed);
+  if (command === "offset") {
+    return offsetCommand({
+      sub: parsed.positionals[0] ?? null,
+      flags: parsed.flags,
+      json: wantsJson,
+      commands: ALL_COMMANDS,
+    });
+  }
 
   process.stderr.write(JSON.stringify({ ok: false, error: "unknown-command", command }) + "\n");
   return EXIT_USAGE;

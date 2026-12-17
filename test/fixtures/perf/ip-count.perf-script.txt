@@ -1,0 +1,4 @@
+# A hand-written pair list. An 0x prefix puts the address first; without it a two-field
+# line is read in perf's order, period first.
+      0x555555554000 4
+      0x555555554002 2

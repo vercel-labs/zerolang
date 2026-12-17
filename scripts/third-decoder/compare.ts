@@ -2,9 +2,9 @@
  * Compares what our decoder says about a byte string with what the outside decoder
  * says about it.
  *
- * A disagreement is reported only when our decoder accepts the bytes. A refusal on
- * our side is a decision the verifier already made, and the third decoder cannot
- * overturn it. For every instruction our decoder accepts, these must match the
+ * A disagreement is reported only when our decoder accepts the bytes. A refusal on our
+ * side is a decision the decoder or the leaf profile already made, and the third decoder
+ * cannot overturn it. For every instruction our decoder accepts, these must match the
  * outside decoder:
  *
  *   - the number of instructions, and each instruction's start and length;
@@ -21,7 +21,7 @@
 import { toHex } from "../../src/verify/bytes.ts";
 import { classOfMnemonic } from "../../src/verify/cross-check.ts";
 import type { DecodedInsn, MemAccess } from "../../src/verify/decode-x64.ts";
-import { normalizeReg } from "../../src/verify/isa-profile.ts";
+import { REG_XMM, normalizeReg } from "../../src/verify/isa-profile.ts";
 import type { OracleInsn, OracleOperand } from "./oracle.ts";
 
 export type Field =
@@ -100,8 +100,20 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
     out.push(registerOperand(insn.dstReg, insn.opWidth));
     if (insn.srcReg !== null) {
       out.push(registerOperand(insn.srcReg, insn.srcWidth));
-    } else if (insn.memAccess.length > 0) {
-      out.push(memoryOperand(insn.memAccess[0] as MemAccess));
+      if (insn.srcReg2 !== null) {
+        out.push(registerOperand(insn.srcReg2, insn.srcWidth));
+      } else if (insn.memAccess.length > 0) {
+        out.push(memoryOperand(insn.memAccess[0] as MemAccess));
+      }
+    } else {
+      // The r/m operand takes the place after the destination: it is the memory source of
+      // a three-operand form, and the second register comes after it.
+      if (insn.memAccess.length > 0) {
+        out.push(memoryOperand(insn.memAccess[0] as MemAccess));
+      }
+      if (insn.srcReg2 !== null) {
+        out.push(registerOperand(insn.srcReg2, insn.srcWidth));
+      }
     }
   } else if (insn.memAccess.length > 0) {
     out.push(memoryOperand(insn.memAccess[0] as MemAccess));
@@ -172,7 +184,16 @@ function operandProblem(ours: OurOperand, outside: OracleOperand, ignoreMemoryWi
       return `we name ${ours.name}, the outside decoder names ${outside.name}`;
     }
     if (outside.bits !== ours.bits) {
-      return `we name ${ours.name} at ${ours.bits} bits, the outside decoder names it at ${outside.bits} bits`;
+      // Our decoder always reports an XMM register at its architectural 128-bit width,
+      // while Zydis reports the accessed lane width (32, 64, or 128 bits) for scalar and
+      // half-vector SSE forms. Memory operand widths and GPR widths still match exactly.
+      const xmmLaneMatch =
+        REG_XMM.indexOf(ours.canonical) >= 0 &&
+        ours.bits === 128 &&
+        (outside.bits === 32 || outside.bits === 64 || outside.bits === 128);
+      if (!xmmLaneMatch) {
+        return `we name ${ours.name} at ${ours.bits} bits, the outside decoder names it at ${outside.bits} bits`;
+      }
     }
     if (outside.highByte !== ours.highByte) {
       return `we name ${ours.name}, the outside decoder names ${outside.name}`;
@@ -233,6 +254,7 @@ function hexAt(bytes: readonly number[], offset: number, length: number): string
  * instruction groups hide, so a genuine extra or misplaced operand still shows.
  */
 function alignOperands(
+  bytes: readonly number[],
   mine: DecodedInsn,
   ourList: readonly OurOperand[],
   theirList: readonly OracleOperand[],
@@ -241,6 +263,17 @@ function alignOperands(
     return [];
   }
   const aligned = ourList.slice();
+  // An EVEX form without an opmask still names k0 in the outside decoder's operand list,
+  // because the mask field is part of the encoding. We state a mask only when the
+  // encoding selects one, so the k0 entry is not ours to name. It is placed back so the
+  // operands after it are compared in position.
+  if (theirList[1] !== undefined && theirList[1].kind === "register" && theirList[1].name === "k0") {
+    const ours = aligned[1];
+    const weNameMask = ours !== undefined && ours.kind === "register" && ours.canonical === "k0";
+    if (!weNameMask) {
+      aligned.splice(1, 0, { kind: "register", name: "k0", canonical: "k0", bits: 64, highByte: false });
+    }
+  }
   if (mine.opClass === "shift" && aligned.length === theirList.length + 1) {
     const last = aligned[aligned.length - 1] as OurOperand;
     const isCount =
@@ -260,7 +293,33 @@ function alignOperands(
       aligned.shift();
     }
   }
+  // 90+rd with REX.B is `xchg` with the accumulator, and the outside decoder hides the
+  // accumulator there. The same opcode without REX.B is `nop`, which no list reaches.
+  if (mine.opClass === "xchg" && aligned.length === theirList.length + 1) {
+    const first = aligned[0] as OurOperand;
+    if (
+      bytes[opcodeOffset(bytes, mine.offset)] === 0x90 &&
+      first.kind === "register" &&
+      first.canonical === "rax"
+    ) {
+      aligned.shift();
+    }
+  }
   return aligned;
+}
+
+/** The opcode byte after any 66, f3, and REX prefixes. */
+function opcodeOffset(bytes: readonly number[], offset: number): number {
+  let pos = offset;
+  while (pos < bytes.length) {
+    const byte = bytes[pos] as number;
+    if (byte === 0x66 || byte === 0xf3 || (byte >= 0x40 && byte <= 0x4f)) {
+      pos += 1;
+      continue;
+    }
+    break;
+  }
+  return pos;
 }
 
 /**
@@ -398,7 +457,7 @@ export function compareAgainstOutside(
       continue;
     }
 
-    const ourList = alignOperands(mine, ourOperands(mine), theirs.operands);
+    const ourList = alignOperands(bytes, mine, ourOperands(mine), theirs.operands);
     const theirList = theirs.operands;
     if (mine.opClass === "lea") {
       const problem = leaAddressProblem(mine, theirList);

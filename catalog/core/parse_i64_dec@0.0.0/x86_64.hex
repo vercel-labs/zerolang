@@ -1,0 +1,45 @@
+0000: 31 c0                            ; xor eax,eax
+0002: 31 c9                            ; xor ecx,ecx
+0004: 45 31 d2                         ; xor r10d,r10d
+0007: 48 85 f6                         ; test rsi,rsi
+000a: 74 5d                            ; je 0x69
+000c: 0f b6 17                         ; movzx edx,BYTE PTR [rdi]
+000f: 83 fa 2d                         ; cmp edx,0x2d
+0012: 75 07                            ; jne 0x1b
+0014: 41 ff c2                         ; inc r10d
+0017: ff c1                            ; inc ecx
+0019: eb 07                            ; jmp 0x22
+001b: 83 fa 2b                         ; cmp edx,0x2b
+001e: 75 02                            ; jne 0x22
+0020: ff c1                            ; inc ecx
+0022: 48 39 f1                         ; cmp rcx,rsi
+0025: 73 42                            ; jae 0x69
+0027: 49 b8 cc cc cc cc cc cc cc 0c    ; movabs r8,0xccccccccccccccc
+0031: 45 8d 5a 07                      ; lea r11d,[r10+0x7]
+0035: 44 0f b6 0c 0f                   ; movzx r9d,BYTE PTR [rdi+rcx*1]
+003a: 41 83 e9 30                      ; sub r9d,0x30
+003e: 41 83 f9 09                      ; cmp r9d,0x9
+0042: 77 2b                            ; ja 0x6f
+0044: 4c 39 c0                         ; cmp rax,r8
+0047: 77 2e                            ; ja 0x77
+0049: 72 05                            ; jb 0x50
+004b: 45 39 d9                         ; cmp r9d,r11d
+004e: 77 27                            ; ja 0x77
+0050: 48 6b c0 0a                      ; imul rax,rax,0xa
+0054: 4c 01 c8                         ; add rax,r9
+0057: ff c1                            ; inc ecx
+0059: 48 39 f1                         ; cmp rcx,rsi
+005c: 72 d7                            ; jb 0x35
+005e: 45 85 d2                         ; test r10d,r10d
+0061: 74 03                            ; je 0x66
+0063: 48 f7 d8                         ; neg rax
+0066: 31 d2                            ; xor edx,edx
+0068: c3                               ; ret
+0069: ba 01 00 00 00                   ; mov edx,0x1
+006e: c3                               ; ret
+006f: 31 c0                            ; xor eax,eax
+0071: ba 02 00 00 00                   ; mov edx,0x2
+0076: c3                               ; ret
+0077: 31 c0                            ; xor eax,eax
+0079: ba 03 00 00 00                   ; mov edx,0x3
+007e: c3                               ; ret

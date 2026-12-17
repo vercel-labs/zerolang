@@ -5,12 +5,12 @@ summary: Start from a verified skeleton, author the range in hex, check the byte
 related:
   - /docs/getting-started
   - /docs/program-format
-  - /docs/cli
+  - /docs/cli/project-commands
+  - /docs/catalog
 ---
 
-A program is one range of authored bytes in a fixed slot of the `app` image. The envelope around
-the range belongs to the profile: it reads stdin, calls the range, prints the returned integer in
-decimal, and exits. Everything you write lives in the range named `leaf_main`.
+A program is one range of authored bytes in a fixed slot of the `app` image. Everything you write
+lives in the range named `leaf_main`.
 
 ## The loop
 
@@ -21,9 +21,9 @@ zero write --project count-lines --range leaf_main \
 zero test --project count-lines
 ```
 
-`zero new` writes a project whose starter leaf returns the input length, so it verifies and passes
-its cases before you change anything. Its report includes the starter bytes, the range offset and
-capacity, the cases, and the `write` command to run next.
+`zero new` writes a project whose starter leaf returns the input length, so it verifies before you
+change anything. Its report names the template, the range offset and capacity, the starter bytes,
+and the `write` command to run next.
 
 `zero write` verifies the new bytes, runs every case, and publishes one revision that holds the
 bytes, the intent, and the cases together. Its report lists each case result. Nothing is published
@@ -32,9 +32,10 @@ when a byte is refused or a case fails.
 The range stays at file offset 4096 with a capacity of 128 bytes. The bytes may be shorter or longer
 than the starter's, up to the capacity.
 
-After that revision the intent and the cases are frozen: a later change is `zero edit`, which
-replaces a span of equal length and keeps both. `zero rollback --project count-lines --to <digest>`
-points the project at an earlier revision.
+The first write also replaces the skeleton's intent and cases, because they describe the starter.
+After that revision the criteria are frozen: a later change is `zero edit`, which replaces a span of
+equal length and keeps both. `zero rollback --project count-lines --to <digest>` points the project
+at an earlier revision and restores the criteria stored with it.
 
 ## The leaf ABI
 
@@ -42,24 +43,13 @@ points the project at an earlier revision.
 | --- | --- | --- |
 | `rdi` | input pointer, read-only | unchanged |
 | `rsi` | input length, 0 to 4096 | unchanged |
-| `rax` | undefined | the integer the envelope prints |
+| `rax` | undefined | the integer the program returns |
 
 Read only `buf[0 .. len-1]`, through a register that still holds the input pointer. Return with
-`ret` on every path. Locals live in the red zone, `[rsp-128]` to `[rsp-1]`; `push` and `pop` may
-name only `rbx`, `rbp`, `r12` to `r15`, and must balance.
+`ret` on every path. The leaf is at most 128 bytes, and the verifier proves the subset, the control
+flow, the bounds, and the loops before anything runs.
 
-## Rules the verifier proves
-
-- At most 128 bytes, and every instruction is reachable from offset 0.
-- One loop counter per loop, written once in the body with `inc`, `dec`, `add`, `sub`, or `lea`, a
-  nonzero constant step that cannot wrap.
-- The back edge is taken only under a guard that compares that counter with `rsi` or a constant.
-- An input read uses the pointer plus the counter, and the counter must be provably below the
-  length at the read.
-- Refused outright: `syscall`, `int`, indirect jumps and calls, SIMD encodings, segment prefixes,
-  `lock`, and `rep`.
-
-This leaf sums the input bytes and satisfies every rule:
+This leaf sums the input bytes and passes the verifier:
 
 ```text title="leaf_sum.hex"
 0000: 31 c0            ; xor eax, eax
@@ -81,12 +71,12 @@ Each line is one instruction: its offset in the range, its bytes, and an optiona
 
 ```sh
 zero verify-leaf --file leaf_sum.hex
-zero run-leaf --code-hex-file leaf_sum.hex --stdin-hex 616263
+zero run-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 616263
 ```
 
 `verify-leaf` decodes the file twice and proves the subset, the control flow, the bounds, and the
 loops. `run-leaf` verifies the same bytes and runs them in the isolated guest; for the input `abc`
-the report holds `"resultDec": "294"`, which the envelope prints as `294`.
+the report holds `"resultDec": "294"`.
 
 ## Start from a catalog routine
 
@@ -95,29 +85,21 @@ the ABI, the memory regions, the side-effect class, and the termination bound, a
 seals every file in the bundle by digest. A bundle validates on its own:
 
 ```sh
-zero catalog validate --dir catalog/core/count_byte@1.0.0
+zero catalog validate --dir catalog/core/find_byte@0.0.0
 ```
 
-`count_byte@1.0.0` counts the bytes equal to one constant. Its convention card names offset 15 as
-the immediate of `cmp cl, 0x20`, so a program that counts a different byte copies the framed bytes
-and changes that one byte. Copy a routine's bytes into your leaf unmodified and change only the
-offsets its convention card names.
+`find_byte` returns the index of the first byte equal to one constant, which its convention card
+names in `rdx`. The loop guard is the length, the read stays inside the buffer, and every offset in
+the routine stays where it is when the constant changes.
 
-## When the verifier refuses
-
-| Code | Fix |
-| --- | --- |
-| `undecodable` | The encoding or a branch displacement at that offset is wrong |
-| `opcode-not-allowed` | The instruction is outside the leaf subset |
-| `edge-into-trap` | End every path with `ret` |
-| `unreachable-instruction` | Remove it or branch to it |
-| `missing-bound-guard` | Compare the counter with `rsi` or a constant before the back edge |
-| `non-monotone-back-edge` | One counter, one write, constant step |
-| `illegal-memory-access` | Read through `rdi` plus the bounded counter |
-| `stack-imbalance` | Balance `push` and `pop` on every path |
-| `capacity-overflow` | The bytes exceed 128, or an `edit` changed length |
-| `expected-mismatch` | `--expected` does not match the current bytes; read them with `zero observe` |
-| `stale-base` | The project changed since the edit's base |
-| `case-failed` | The value in `rax` is not the number the case expects |
-
-A refusal publishes nothing.
+```text title="find_byte.hex"
+0000: 31 c0             ; xor eax, eax
+0002: 48 85 f6          ; test rsi, rsi
+0005: 74 0d             ; jz 0x14
+0007: 38 14 07          ; cmp byte [rdi + rax], dl
+000a: 74 08             ; je 0x14
+000c: 48 ff c0          ; inc rax
+000f: 48 39 f0          ; cmp rax, rsi
+0012: 72 f3             ; jb 0x07
+0014: c3                ; ret
+```

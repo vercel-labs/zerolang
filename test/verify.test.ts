@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { runCli } from "./harness.ts";
 import { compareWithOracle, crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
+import { verifyLeaf } from "../src/verify/index.ts";
 import { decodeWithOracle } from "../src/verify/oracle-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 
@@ -219,6 +220,9 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a REX.B bit on a rip-relative operand", hex: "41 8b 05 00 00 00 00 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "a bare REX prefix where no byte register is renamed", hex: "40 88 c0 c3", code: "opcode-not-allowed", offset: 0 },
   { name: "a 66 prefix on the byte accumulator test", hex: "66 a8 55 c3", code: "opcode-not-allowed", offset: 0 },
+  // A byte that ends the previous instruction is not a prefix of the next one: the
+  // 0x41 immediate of `mov al,0x41` must not make `66 90` an exchange.
+  { name: "a 66 nop after an immediate ending in a REX byte", hex: "b0 41 66 90 c3", code: "opcode-not-allowed", offset: 2 },
   { name: "a loop branching on the input length instead of its counter", hex: "31 c0 48 ff c0 48 83 fe 08 72 f7 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a decreasing counter that wraps past zero", hex: "31 c9 48 ff c9 48 83 f9 08 77 f7 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a step that never meets its exit equality", hex: "31 c9 48 83 c1 03 48 83 f9 08 75 f6 c3", code: "non-monotone-back-edge", offset: 2 },
@@ -231,7 +235,7 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a loop that branches while the length is above the counter", hex: "31 d2 48 ff c2 48 39 d6 72 f8 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "an 8-bit counter compared at 8 bits", hex: "30 d2 fe c2 40 80 fe 08 72 f8 c3", code: "non-monotone-back-edge", offset: 2 },
   { name: "a signed exit on an unbounded register", hex: "48 39 f0 7c 04 0f b6 07 c3 c3", code: "illegal-memory-access", offset: 5 },
-  { name: "a loop that advances the input length", hex: "31 d2 48 ff c2 48 ff c6 48 39 f2 72 f5 c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a loop that advances the input length", hex: "31 d2 48 ff c2 48 ff c6 48 39 f2 72 f5 c3", code: "non-monotone-back-edge", offset: 5 },
   // Red-team round two. Each of the first nine was accepted at 8756a0ab.
   { name: "an unconditional loop guarded only once", hex: "48 85 f6 74 07 31 d2 48 ff c2 eb fb c3", code: "non-monotone-back-edge", offset: 7 },
   { name: "a scan bounded by a constant past the input length", hex: "48 85 f6 74 0f 31 d2 0f b6 04 17 48 ff c2 48 83 fa 64 72 f3 c3", code: "illegal-memory-access", offset: 7 },
@@ -249,6 +253,16 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a decreasing loop that underflows", hex: "48 85 f6 74 08 48 89 f2 48 ff ca eb fb c3", code: "non-monotone-back-edge", offset: 8 },
   { name: "a decreasing loop that reads on its way down", hex: "48 85 f6 74 0c 48 89 f2 48 ff ca 0f b6 04 17 eb f7 c3", code: "non-monotone-back-edge", offset: 8 },
   { name: "a decreasing loop guarded by an always-true comparison", hex: "48 85 f6 74 10 48 89 f2 48 ff ca 0f b6 04 17 48 83 fa 00 73 f3 c3", code: "non-monotone-back-edge", offset: 8 },
+  // A count-down loop repeats only while its counter is above zero, so its bound rests on
+  // a known positive start, one write in the body with a constant step, and a guard that
+  // reads the flags the write sets. The leaves below drop one of those, or start past the
+  // widening cap the bound reaches.
+  { name: "a count-down loop whose start is unknown", hex: "48 ff c9 75 fb c3", code: "non-monotone-back-edge", offset: 0 },
+  { name: "a count-down loop that starts at zero", hex: "31 c9 48 ff c9 75 fb c3", code: "non-monotone-back-edge", offset: 2 },
+  { name: "a count-down loop that writes its counter twice", hex: "b9 08 00 00 00 48 ff c9 48 ff c9 75 f8 c3", code: "non-monotone-back-edge", offset: 11 },
+  { name: "a count-down loop whose guard sets its flags from another register", hex: "b9 08 00 00 00 48 ff c9 48 85 d2 75 f8 c3", code: "non-monotone-back-edge", offset: 5 },
+  { name: "a count-down loop that repeats while its counter is zero", hex: "b9 08 00 00 00 48 ff c9 48 83 f9 00 74 f7 c3", code: "non-monotone-back-edge", offset: 5 },
+  { name: "a count-down loop that starts past the widening cap", hex: "b9 02 20 00 00 48 ff c9 75 fb c3", code: "non-monotone-back-edge", offset: 8 },
   { name: "an imul by minus one", hex: "48 85 f6 74 0e 31 c0 b9 01 00 00 00 6b c1 ff 0f b6 04 07 c3", code: "illegal-memory-access", offset: 15 },
   { name: "an eight-bit comparison of a large register", hex: "48 85 f6 74 11 b9 00 01 00 00 48 89 ca 80 fa 01 72 00 0f b6 04 17 c3", code: "illegal-memory-access", offset: 18 },
   { name: "an eight-bit test of a large register", hex: "48 85 f6 74 10 b9 00 01 00 00 48 89 ca 84 d2 74 00 0f b6 04 17 c3", code: "illegal-memory-access", offset: 17 },
@@ -278,6 +292,11 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
   { name: "a mov that writes sp", hex: "31 c0 66 8b e4 c3", code: "stack-imbalance", offset: 2 },
   { name: "a mov that writes esp", hex: "89 e4 c3", code: "stack-imbalance", offset: 0 },
   { name: "a lea that writes rsp directly", hex: "48 8d 24 24 c3", code: "stack-imbalance", offset: 0 },
+  // `lea` computes an address from a base register. A RIP-relative or absolute operand
+  // names an address the leaf cannot own, so the addressing rule refuses it.
+  { name: "a rip-relative lea", hex: "48 8d 05 00 00 00 00 c3", code: "illegal-memory-access", offset: 0 },
+  { name: "an absolute lea", hex: "48 8d 04 25 00 00 00 00 c3", code: "illegal-memory-access", offset: 0 },
+  { name: "a rip-relative 32-bit lea", hex: "8d 05 00 00 00 00 c3", code: "illegal-memory-access", offset: 0 },
   // Security review: a comparison of one byte half of a register cannot stand in for a
   // comparison of the other half. Both of these leaves were accepted before the fix:
   // the first because the join kept the low-byte fact for a high-byte compare, the
@@ -293,6 +312,68 @@ const NEGATIVE: { name: string; hex: string; code: string; offset?: number }[] =
     hex: "48 85 f6 74 0c 0f b6 07 80 fc 00 75 05 0f b6 0c 07 c3 c3",
     code: "illegal-memory-access",
     offset: 13,
+  },
+  // A length guard bounds the counter only in the direction it is tested, and only for
+  // the bytes it covers. Each leaf below is the loop that verifies, moved one step: the
+  // opposite exit condition, one byte further into the input, or a guard against a
+  // constant instead of the length. Every one of them can read at the input length.
+  {
+    name: "a scan that continues while its counter is at least the length",
+    hex: "31 c0 31 c9 48 39 f1 72 09 0f b6 04 0f 48 ff c1 eb f2 c3",
+    code: "non-monotone-back-edge",
+    offset: 13,
+  },
+  {
+    name: "a scan that continues while its counter is at most the length",
+    hex: "31 c0 31 c9 48 39 f1 77 09 0f b6 04 0f 48 ff c1 eb f2 c3",
+    code: "illegal-memory-access",
+    offset: 9,
+  },
+  {
+    name: "a scan that reads one byte past its counter",
+    hex: "31 c0 31 c9 48 39 f1 73 0a 0f b6 44 0f 01 48 ff c1 eb f1 c3",
+    code: "illegal-memory-access",
+    offset: 9,
+  },
+  {
+    name: "a scan guarded by a constant instead of the length",
+    hex: "31 c0 31 c9 83 f9 10 73 09 0f b6 04 0f 48 ff c1 eb f2 c3",
+    code: "illegal-memory-access",
+    offset: 9,
+  },
+  {
+    name: "a scan that reads the byte at its counter, which can be the length",
+    hex: "31 c0 31 c9 48 ff c1 48 39 f1 77 0a 0f b6 44 0f 00 48 ff c1 eb f1 c3",
+    code: "illegal-memory-access",
+    offset: 12,
+  },
+  // A walking pointer is only as good as the counter it moves against. Each leaf below
+  // is one of the verified walks moved one step: the counter never moves, the decrement
+  // is skipped on one path to the back edge, the pointer moves twice per unit of the
+  // counter, or the read starts one byte past the counter.
+  {
+    name: "a walking pointer with no counter bound",
+    hex: "31 c0 48 85 f6 74 0b 0f b6 0f 48 01 c8 48 ff c7 eb f5 c3",
+    code: "non-monotone-back-edge",
+    offset: 7,
+  },
+  {
+    name: "a walking pointer whose counter is skipped on one path",
+    hex: "31 c0 48 85 f6 74 15 0f b6 0f 48 01 c8 48 ff c7 84 c9 74 03 48 ff ce 48 85 f6 75 eb c3",
+    code: "non-monotone-back-edge",
+    offset: 20,
+  },
+  {
+    name: "a pointer that moves twice as far as its counter counts down",
+    hex: "31 c0 48 85 f6 74 0f 0f b6 0f 48 01 c8 48 8d 7f 02 48 ff ce 75 f1 c3",
+    code: "illegal-memory-access",
+    offset: 7,
+  },
+  {
+    name: "a walking read that starts one byte past its counter",
+    hex: "31 c0 48 85 f6 74 0f 0f b6 4f 01 48 01 c8 48 ff c7 48 ff ce 75 f1 c3",
+    code: "illegal-memory-access",
+    offset: 7,
   },
 ];
 
@@ -317,11 +398,8 @@ const NOT_IN_LONG_MODE: { name: string; bytes: number[] }[] = [
   { name: "aas", bytes: [0x3f, 0xc3] },
   { name: "pusha", bytes: [0x60, 0xc3] },
   { name: "popa", bytes: [0x61, 0xc3] },
-  { name: "bound eax,[rax]", bytes: [0x62, 0xc0, 0x00, 0xc3] },
   { name: "the group-1 byte form", bytes: [0x82, 0xc0, 0x05, 0xc3] },
   { name: "far call", bytes: [0x9a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc3] },
-  { name: "les eax,[rax]", bytes: [0xc4, 0xc0, 0x00, 0xc3] },
-  { name: "lds eax,[rax]", bytes: [0xc5, 0xc0, 0x00, 0xc3] },
   { name: "aam", bytes: [0xd4, 0x0a, 0xc3] },
   { name: "aad", bytes: [0xd5, 0x0a, 0xc3] },
   { name: "salc", bytes: [0xd6, 0xc3] },
@@ -335,6 +413,25 @@ function hexOfBytes(bytes: readonly number[]): string {
 for (const fixture of NOT_IN_LONG_MODE) {
   NEGATIVE.push({
     name: fixture.name + " in 64-bit mode",
+    hex: hexOfBytes(fixture.bytes),
+    code: "opcode-not-allowed",
+    offset: 0,
+  });
+}
+
+/**
+ * Bytes that began a legacy instruction in older modes and now begin a VEX or EVEX
+ * encoding. 62 is bound elsewhere and EVEX here, c4 is les and VEX3, c5 is lds and VEX2.
+ */
+const VEX_EVEX_LEADING: { name: string; bytes: number[] }[] = [
+  { name: "62 bound / EVEX", bytes: [0x62, 0xc0, 0x00, 0xc3] },
+  { name: "c4 les / VEX3", bytes: [0xc4, 0xc0, 0x00, 0xc3] },
+  { name: "c5 lds / VEX2", bytes: [0xc5, 0xc0, 0x00, 0xc3] },
+];
+
+for (const fixture of VEX_EVEX_LEADING) {
+  NEGATIVE.push({
+    name: fixture.name,
     hex: hexOfBytes(fixture.bytes),
     code: "opcode-not-allowed",
     offset: 0,
@@ -376,6 +473,14 @@ test("a length comparison whose flags reach the branch verifies", () => {
   assert.equal(report.facts?.branches, 1);
 });
 
+test("a lea from a base register still verifies", () => {
+  // lea rax,[rdi+7]; ret
+  const { status, report } = verify("48 8d 47 07 c3");
+  assert.equal(status, 0);
+  assert.equal(report.facts?.instructions, 2);
+});
+
+
 test("a loop that counts up until the length is reached verifies", () => {
   // xor edx,edx; L: inc rdx; cmp rsi,rdx; ja L; ret
   const { status, report } = verify("31 d2 48 ff c2 48 39 d6 77 f8 c3");
@@ -393,6 +498,105 @@ test("a loop that exits when its counter reaches the length verifies", () => {
 test("a length-guarded loop that reads one byte per counter verifies", () => {
   const { status, report } = verify(LF_COUNTER);
   assert.equal(status, 0);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a leaf that walks the input pointer while counting down verifies", () => {
+  // A pointer that moves forward and a counter that moves back by the same step keep
+  // `offset + counter == length`, so the offset cannot reach the input length while the
+  // counter still covers the width being read. Each leaf below reads one element per
+  // pass, and the five of them cover a stride of one, four, and eight bytes, a step
+  // written as an immediate and as a lea, and a counter held in the length register, in
+  // rcx, and in rdx.
+  const walks: { name: string; hex: string }[] = [
+    {
+      // xor eax,eax; test rsi,rsi; jz done; L: movzx ecx,[rdi]; add rax,rcx;
+      // inc rdi; dec rsi; jnz L; done: ret
+      name: "stride one, counter in the length register",
+      hex: "31 c0 48 85 f6 74 0e 0f b6 0f 48 01 c8 48 ff c7 48 ff ce 75 f2 c3",
+    },
+    {
+      // xor eax,eax; L: cmp rsi,4; jb done; add eax,[rdi]; add rdi,4;
+      // sub rsi,4; jmp L; done: ret
+      name: "stride four, counter in the length register",
+      hex: "31 c0 48 83 fe 04 72 0c 03 07 48 83 c7 04 48 83 ee 04 eb ee c3",
+    },
+    {
+      // xor eax,eax; mov rdx,rsi; L: cmp rdx,8; jb done; add rax,[rdi];
+      // add rdi,8; sub rdx,8; jmp L; done: ret
+      name: "stride eight, counter in rdx",
+      hex: "31 c0 48 89 f2 48 83 fa 08 72 0d 48 03 07 48 83 c7 08 48 83 ea 08 eb ed c3",
+    },
+    {
+      // xor eax,eax; mov rdx,rsi; L: cmp rdx,4; jb done; movzx ecx,[rdi];
+      // add rax,rcx; lea rdi,[rdi+4]; lea rdx,[rdx-4]; jmp L; done: ret
+      name: "stride four through lea, counter in rdx",
+      hex: "31 c0 48 89 f2 48 83 fa 04 72 10 0f b6 0f 48 01 c8 48 8d 7f 04 48 8d 52 fc eb ea c3",
+    },
+    {
+      // xor eax,eax; mov rcx,rsi; test rcx,rcx; jz done; L: movzx r8d,[rdi];
+      // add rax,r8; inc rdi; dec rcx; jnz L; done: ret
+      name: "stride one, counter in rcx",
+      hex: "31 c0 48 89 f1 48 85 c9 74 0f 44 0f b6 07 4c 01 c0 48 ff c7 48 ff c9 75 f1 c3",
+    },
+  ];
+  for (const walk of walks) {
+    const { status, report } = verify(walk.hex);
+    assert.equal(status, 0, walk.name + ": " + report.message);
+    assert.equal(report.ok, true, walk.name);
+    assert.equal(report.facts?.loops, 1, walk.name);
+  }
+});
+
+test("a top-tested scan loop proves its bound from the length guard", () => {
+  // xor eax,eax; xor ecx,ecx; loop: cmp rcx,rsi; jae done; movzx eax,[rdi+rcx];
+  // inc rcx; jmp loop; done: ret
+  const { status, report } = verify("31 c0 31 c9 48 39 f1 73 09 0f b6 04 0f 48 ff c1 eb f2 c3");
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.ok, true);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a loop that counts down from a known start verifies", () => {
+  // mov ecx,N; loop: dec rcx; jnz loop; ret
+  const starts: number[] = [2, 8, 100, 2304, 8193];
+  for (const start of starts) {
+    const lo = (start & 0xff).toString(16).padStart(2, "0");
+    const hi = ((start >> 8) & 0xff).toString(16).padStart(2, "0");
+    const { status, report } = verify(`b9 ${lo} ${hi} 00 00 48 ff c9 75 fb c3`);
+
+    assert.equal(status, 0, "start " + start + ": " + report.message);
+    assert.equal(report.ok, true, "start " + start);
+    assert.equal(report.facts?.loops, 1, "start " + start);
+  }
+});
+
+test("a loop that counts down from a known start and adds the counter each pass verifies", () => {
+  // xor eax,eax; mov ecx,8; loop: add rax,rcx; dec rcx; jnz loop; ret
+  const { status, report } = verify("31 c0 b9 08 00 00 00 48 01 c8 48 ff c9 75 f8 c3");
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.ok, true);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a loop that counts down from a known start to an exit on its counter verifies", () => {
+  // mov ecx,8; loop: dec rcx; cmp rcx,0; jne loop; ret
+  const { status, report } = verify("b9 08 00 00 00 48 ff c9 48 83 f9 00 75 f7 c3");
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.ok, true);
+  assert.equal(report.facts?.loops, 1);
+});
+
+test("a loop that reads the byte before its counter proves its bound from the length guard", () => {
+  // xor eax,eax; xor ecx,ecx; inc rcx; loop: cmp rcx,rsi; ja done;
+  // movzx eax,[rdi+rcx-1]; inc rcx; jmp loop; done: ret
+  const { status, report } = verify("31 c0 31 c9 48 ff c1 48 39 f1 77 0a 0f b6 44 0f ff 48 ff c1 eb f1 c3");
+
+  assert.equal(status, 0, report.message);
+  assert.equal(report.ok, true);
   assert.equal(report.facts?.loops, 1);
 });
 
@@ -507,6 +711,316 @@ test("the second decoder refuses a byte it cannot account for", () => {
   }
 });
 
+/**
+ * Batch one of the dual-decoder ISA coverage: forms the decoder reads and the frozen
+ * v1 profile refuses. Each entry is checked twice, once for the decode and once for
+ * the verdict, because the two steps are separate.
+ */
+const DECODED_AND_REFUSED: {
+  name: string;
+  hex: string;
+  opClass: string;
+  opName: string;
+  message: string;
+}[] = [
+  {
+    name: "syscall",
+    hex: "0f 05",
+    opClass: "syscall",
+    opName: "syscall",
+    message: "syscall: raw system calls are not part of the leaf ABI",
+  },
+  {
+    name: "mul rcx",
+    hex: "48 f7 e1",
+    opClass: "mul",
+    opName: "mul",
+    message: "mul is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "mul cl",
+    hex: "f6 e1",
+    opClass: "mul",
+    opName: "mul",
+    message: "mul is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "mul dword [rax]",
+    hex: "f7 20",
+    opClass: "mul",
+    opName: "mul",
+    message: "mul is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "one-operand imul ecx",
+    hex: "f7 e9",
+    opClass: "imul",
+    opName: "imul",
+    message: "imul is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "div cl",
+    hex: "f6 f1",
+    opClass: "div",
+    opName: "div",
+    message: "div is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "idiv qword [rax]",
+    hex: "48 f7 38",
+    opClass: "idiv",
+    opName: "idiv",
+    message: "idiv is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "cdq",
+    hex: "99",
+    opClass: "cdq",
+    opName: "cdq",
+    message: "cdq is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "cqo",
+    hex: "48 99",
+    opClass: "cdq",
+    opName: "cqo",
+    message: "cqo is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "cwd",
+    hex: "66 99",
+    opClass: "cdq",
+    opName: "cwd",
+    message: "cwd is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg cl,al",
+    hex: "86 c1",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg eax,[rsp+8]",
+    hex: "87 44 24 08",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg rax,r8",
+    hex: "4c 87 c0",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg with the accumulator",
+    hex: "41 90",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg r8,rax through opcode 90",
+    hex: "49 90",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "xchg r8w,ax through opcode 90",
+    hex: "66 41 90",
+    opClass: "xchg",
+    opName: "xchg",
+    message: "xchg is not part of the v1 leaf allowlist",
+  },
+  {
+    name: "push rax",
+    hex: "50",
+    opClass: "push",
+    opName: "push",
+    message: "push rax: only callee-saved registers may be pushed in v1 leaves",
+  },
+  {
+    name: "pop r8",
+    hex: "41 58",
+    opClass: "pop",
+    opName: "pop",
+    message: "pop r8: only callee-saved registers may be popped in v1 leaves",
+  },
+];
+
+test("the decoder reads each batch-one form the frozen profile refuses", () => {
+  for (const fixture of DECODED_AND_REFUSED) {
+    const decoded = decodeLeaf(hexBytesOf(fixture.hex));
+    assert.equal(decoded.ok, true, `${fixture.name}: the decoder refused these bytes`);
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.opClass, fixture.opClass, fixture.name);
+    assert.equal(insn.opName, fixture.opName, fixture.name);
+    assert.equal(insn.length, hexBytesOf(fixture.hex).length, fixture.name);
+  }
+});
+
+test("the frozen profile refuses each batch-one form at its own offset", () => {
+  for (const fixture of DECODED_AND_REFUSED) {
+    const { status, report } = verify(fixture.hex);
+    assert.equal(status, 1, fixture.name + ": " + report.message);
+    assert.equal(report.ok, false, fixture.name);
+    assert.equal(report.code, "opcode-not-allowed", fixture.name + ": " + report.message);
+    assert.equal(report.message, fixture.message, fixture.name);
+    assert.equal(report.offset, 0, fixture.name);
+    assert.equal(report.violatedInvariant, "decoding", fixture.name);
+  }
+});
+
+test("an allowed instruction before a refused one reports the refused offset", () => {
+  // xor eax,eax; mul ecx; ret
+  const { status, report } = verify("31 c0 f7 e1 c3");
+
+  assert.equal(status, 1);
+  assert.equal(report.code, "opcode-not-allowed");
+  assert.equal(report.offset, 2);
+  assert.equal(report.message, "mul is not part of the v1 leaf allowlist");
+});
+
+test("the second decoder agrees with the decoder on every batch-one form", () => {
+  for (const fixture of DECODED_AND_REFUSED) {
+    const bytes = hexBytesOf(fixture.hex);
+    const decoded = decodeLeaf(bytes);
+    if (decoded.ok === false) {
+      assert.fail(`${fixture.name}: the decoder refused the bytes: ${decoded.message}`);
+    }
+    const checked = crossCheck(bytes, decoded.insns);
+    assert.equal(checked.ok, true, fixture.name + ": " + (checked.ok === false ? checked.message : ""));
+  }
+});
+
+test("the byte multiply and divide forms leave rdx alone", () => {
+  // F6 is the 8-bit form: the product of al and the source lands in ax, and a division
+  // splits ax into al and ah. Neither one touches rdx.
+  const cases: { hex: string; reads: string[] }[] = [
+    { hex: "f6 e1", reads: ["rcx", "rax"] },
+    { hex: "f6 e9", reads: ["rcx", "rax"] },
+    { hex: "f6 f1", reads: ["rcx", "rax"] },
+    { hex: "f6 f9", reads: ["rcx", "rax"] },
+  ];
+  for (const entry of cases) {
+    const decoded = decodeLeaf(hexBytesOf(entry.hex));
+    if (decoded.ok === false) {
+      assert.fail(`expected the decoder to read ${entry.hex}: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.opWidth, 8, entry.hex);
+    assert.deepEqual(insn.readsRegs, entry.reads, entry.hex);
+    assert.deepEqual(insn.writesRegs, ["rax"], entry.hex);
+  }
+});
+
+test("the multiply and divide forms name their source and the implicit pair", () => {
+  const mul = decodeLeaf(hexBytesOf("48 f7 e1"));
+  if (mul.ok === false) {
+    assert.fail(`expected the decoder to read mul rcx: ${mul.message}`);
+  }
+  const insn = mul.insns[0] as DecodedInsn;
+  assert.equal(insn.dstReg, null);
+  assert.equal(insn.srcReg, "rcx");
+  assert.equal(insn.opWidth, 64);
+  assert.deepEqual(insn.readsRegs, ["rcx", "rax"]);
+  assert.deepEqual(insn.writesRegs, ["rax", "rdx"]);
+  assert.equal(insn.flagEffect, "clobber");
+
+  // A division also reads the high half of the dividend.
+  const idiv = decodeLeaf(hexBytesOf("f7 f9"));
+  if (idiv.ok === false) {
+    assert.fail(`expected the decoder to read idiv ecx: ${idiv.message}`);
+  }
+  const division = idiv.insns[0] as DecodedInsn;
+  assert.deepEqual(division.readsRegs, ["rcx", "rax", "rdx"]);
+  assert.equal(division.opWidth, 32);
+});
+
+test("cdq and cqo sign-extend rax into rdx without naming an operand", () => {
+  const cases: { hex: string; name: string; width: number; read: string; write: string }[] = [
+    { hex: "99", name: "cdq", width: 32, read: "rax", write: "rdx" },
+    { hex: "48 99", name: "cqo", width: 64, read: "rax", write: "rdx" },
+    { hex: "66 99", name: "cwd", width: 16, read: "rax", write: "rdx" },
+  ];
+  for (const entry of cases) {
+    const decoded = decodeLeaf(hexBytesOf(entry.hex));
+    if (decoded.ok === false) {
+      assert.fail(`expected the decoder to read ${entry.name}: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.opName, entry.name);
+    assert.equal(insn.opWidth, entry.width);
+    assert.equal(insn.dstReg, null);
+    assert.deepEqual(insn.readsRegs, [entry.read]);
+    assert.deepEqual(insn.writesRegs, [entry.write]);
+  }
+});
+
+test("push and pop decode every general-purpose register", () => {
+  const GPRS = [
+    "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
+    "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+  ];
+  const CALLEE_SAVED_SET = ["rbx", "rbp", "r12", "r13", "r14", "r15"];
+  for (let index = 0; index < GPRS.length; index++) {
+    const reg = GPRS[index] as string;
+    const prefix = index < 8 ? [] : [0x41];
+    const pushBytes = [...prefix, 0x50 + (index & 7)];
+    const popBytes = [...prefix, 0x58 + (index & 7)];
+
+    const pushed = decodeLeaf(pushBytes);
+    assert.equal(pushed.ok, true, `push ${reg} did not decode`);
+    const pushInsn = pushed.insns[0] as DecodedInsn;
+    assert.equal(pushInsn.opName, "push");
+    assert.equal(pushInsn.stackDelta, -8);
+    assert.deepEqual(pushInsn.readsRegs, [reg]);
+
+    const popped = decodeLeaf(popBytes);
+    assert.equal(popped.ok, true, `pop ${reg} did not decode`);
+    const popInsn = popped.insns[0] as DecodedInsn;
+    assert.equal(popInsn.opName, "pop");
+    assert.equal(popInsn.stackDelta, 8);
+    assert.deepEqual(popInsn.writesRegs, [reg]);
+
+    const leaf = hexOfBytes([...pushBytes, ...popBytes, 0xc3]);
+    const { status, report } = verify(leaf);
+    if (CALLEE_SAVED_SET.indexOf(reg) >= 0) {
+      assert.equal(status, 0, `${reg}: ${report.message}`);
+      assert.equal(report.facts?.calleeSavedUsed.includes(reg) === true, true, reg);
+    } else {
+      assert.equal(status, 1, reg);
+      assert.equal(report.code, "opcode-not-allowed", reg);
+      assert.equal(report.offset, 0, reg);
+    }
+  }
+});
+
+test("a save and restore of a callee-saved register above r11 verifies", () => {
+  // push r12; mov rax,rbx; pop r12; ret
+  const { status, report } = verify("41 54 48 89 d8 41 5c c3");
+
+  assert.equal(status, 0, report.message);
+  assert.deepEqual(report.facts?.calleeSavedUsed, ["r12"]);
+  assert.equal(report.facts?.stackBytes, 8);
+});
+
+test("a 64-bit immediate stays a mov of the whole register", () => {
+  const decoded = decodeLeaf(hexBytesOf(MOVABS));
+  if (decoded.ok === false) {
+    assert.fail(`expected the decoder to read the 64-bit move: ${decoded.message}`);
+  }
+  const insn = decoded.insns[0] as DecodedInsn;
+  assert.equal(insn.opClass, "mov");
+  assert.equal(insn.opWidth, 64);
+  assert.equal(insn.dstReg, "rax");
+  assert.equal(insn.immediate, 42);
+});
+
+
 test("a cross-check that disagrees with the second decoder rejects the leaf", () => {
   const bytes = [0x31, 0xc0, 0xc3];
   const decoded = decodeLeaf(bytes);
@@ -536,6 +1050,352 @@ test("a leaf the second decoder cannot read fails closed", () => {
     assert.equal(result.code, "oracle-failed");
     assert.match(result.message, /offset 0/);
   }
+});
+
+const SSE2_DECODED_AND_REFUSED: readonly {
+  name: string;
+  hex: string;
+  opClass: string;
+  opName: string;
+  dstReg: string | null;
+  srcReg: string | null;
+  opWidth: number;
+  srcWidth: number;
+  memBytes: number | null;
+  imm: number | null;
+}[] = [
+  { name: "movaps reg,reg", hex: "0f 28 c1 c3", opClass: "sse_mov", opName: "movaps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movaps mem,reg", hex: "0f 29 07 c3", opClass: "sse_mov", opName: "movaps", dstReg: null, srcReg: "xmm0", opWidth: 128, srcWidth: 128, memBytes: 16, imm: null },
+  { name: "movups reg,mem", hex: "0f 10 47 10 c3", opClass: "sse_mov", opName: "movups", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 128, memBytes: 16, imm: null },
+  { name: "movups mem,reg", hex: "0f 11 47 10 c3", opClass: "sse_mov", opName: "movups", dstReg: null, srcReg: "xmm0", opWidth: 128, srcWidth: 128, memBytes: 16, imm: null },
+  { name: "movhlps reg,reg", hex: "0f 12 c1 c3", opClass: "sse_mov", opName: "movhlps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movlps reg,m64", hex: "0f 12 07 c3", opClass: "sse_mov", opName: "movlps", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 64, memBytes: 8, imm: null },
+  { name: "movlps m64,reg", hex: "0f 13 07 c3", opClass: "sse_mov", opName: "movlps", dstReg: null, srcReg: "xmm0", opWidth: 64, srcWidth: 128, memBytes: 8, imm: null },
+  { name: "movlhps reg,reg", hex: "0f 16 c1 c3", opClass: "sse_mov", opName: "movlhps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movhps reg,m64", hex: "0f 16 07 c3", opClass: "sse_mov", opName: "movhps", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 64, memBytes: 8, imm: null },
+  { name: "movhps m64,reg", hex: "0f 17 07 c3", opClass: "sse_mov", opName: "movhps", dstReg: null, srcReg: "xmm0", opWidth: 64, srcWidth: 128, memBytes: 8, imm: null },
+  { name: "unpcklps", hex: "0f 14 c1 c3", opClass: "sse_shuffle", opName: "unpcklps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "unpckhps", hex: "0f 15 c1 c3", opClass: "sse_shuffle", opName: "unpckhps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "ucomiss m32", hex: "0f 2e 07 c3", opClass: "sse_cmp", opName: "ucomiss", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 32, memBytes: 4, imm: null },
+  { name: "comiss reg", hex: "0f 2f c1 c3", opClass: "sse_cmp", opName: "comiss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movmskps r8d,xmm9", hex: "45 0f 50 c1 c3", opClass: "sse_mov", opName: "movmskps", dstReg: "r8d", srcReg: "xmm9", opWidth: 32, srcWidth: 128, memBytes: null, imm: null },
+  { name: "sqrtps", hex: "0f 51 c1 c3", opClass: "sse_arith", opName: "sqrtps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "rsqrtps", hex: "0f 52 c1 c3", opClass: "sse_arith", opName: "rsqrtps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "rcpps", hex: "0f 53 c1 c3", opClass: "sse_arith", opName: "rcpps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "andps", hex: "0f 54 c1 c3", opClass: "sse_bitwise", opName: "andps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "andnps", hex: "0f 55 c1 c3", opClass: "sse_bitwise", opName: "andnps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "orps", hex: "0f 56 c1 c3", opClass: "sse_bitwise", opName: "orps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "xorps", hex: "0f 57 c0 c3", opClass: "sse_bitwise", opName: "xorps", dstReg: "xmm0", srcReg: "xmm0", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "addps xmm8,xmm9", hex: "45 0f 58 c1 c3", opClass: "sse_arith", opName: "addps", dstReg: "xmm8", srcReg: "xmm9", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "mulps", hex: "0f 59 c1 c3", opClass: "sse_arith", opName: "mulps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "cvtdq2ps", hex: "0f 5b c1 c3", opClass: "sse_cvt", opName: "cvtdq2ps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "subps", hex: "0f 5c c1 c3", opClass: "sse_arith", opName: "subps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "minps", hex: "0f 5d c1 c3", opClass: "sse_arith", opName: "minps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "divps", hex: "0f 5e c1 c3", opClass: "sse_arith", opName: "divps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "maxps", hex: "0f 5f c1 c3", opClass: "sse_arith", opName: "maxps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "cmpps imm8", hex: "0f c2 c1 05 c3", opClass: "sse_cmp", opName: "cmpps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: 5 },
+  { name: "shufps imm8=0xff", hex: "0f c6 c1 ff c3", opClass: "sse_shuffle", opName: "shufps", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: 255 },
+  { name: "movss reg,m32", hex: "f3 0f 10 07 c3", opClass: "sse_mov", opName: "movss", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 32, memBytes: 4, imm: null },
+  { name: "movss m32,reg", hex: "f3 0f 11 07 c3", opClass: "sse_mov", opName: "movss", dstReg: null, srcReg: "xmm0", opWidth: 32, srcWidth: 128, memBytes: 4, imm: null },
+  { name: "cvtsi2ss 32", hex: "f3 0f 2a c0 c3", opClass: "sse_cvt", opName: "cvtsi2ss", dstReg: "xmm0", srcReg: "eax", opWidth: 128, srcWidth: 32, memBytes: null, imm: null },
+  { name: "cvtsi2ss 64", hex: "f3 48 0f 2a c0 c3", opClass: "sse_cvt", opName: "cvtsi2ss", dstReg: "xmm0", srcReg: "rax", opWidth: 128, srcWidth: 64, memBytes: null, imm: null },
+  { name: "cvttss2si 32", hex: "f3 0f 2c c1 c3", opClass: "sse_cvt", opName: "cvttss2si", dstReg: "eax", srcReg: "xmm1", opWidth: 32, srcWidth: 128, memBytes: null, imm: null },
+  { name: "cvttss2si 64", hex: "f3 48 0f 2c c1 c3", opClass: "sse_cvt", opName: "cvttss2si", dstReg: "rax", srcReg: "xmm1", opWidth: 64, srcWidth: 128, memBytes: null, imm: null },
+  { name: "cvtss2si m32", hex: "f3 0f 2d 07 c3", opClass: "sse_cvt", opName: "cvtss2si", dstReg: "eax", srcReg: null, opWidth: 32, srcWidth: 32, memBytes: 4, imm: null },
+  { name: "addss", hex: "f3 0f 58 c1 c3", opClass: "sse_arith", opName: "addss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "mulss m32", hex: "f3 0f 59 07 c3", opClass: "sse_arith", opName: "mulss", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 32, memBytes: 4, imm: null },
+  { name: "sqrtss", hex: "f3 0f 51 c1 c3", opClass: "sse_arith", opName: "sqrtss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "rsqrtss", hex: "f3 0f 52 c1 c3", opClass: "sse_arith", opName: "rsqrtss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "rcpss", hex: "f3 0f 53 c1 c3", opClass: "sse_arith", opName: "rcpss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "cvttps2dq", hex: "f3 0f 5b c1 c3", opClass: "sse_cvt", opName: "cvttps2dq", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "subss", hex: "f3 0f 5c c1 c3", opClass: "sse_arith", opName: "subss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "minss", hex: "f3 0f 5d c1 c3", opClass: "sse_arith", opName: "minss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "divss", hex: "f3 0f 5e c1 c3", opClass: "sse_arith", opName: "divss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "maxss", hex: "f3 0f 5f c1 c3", opClass: "sse_arith", opName: "maxss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movdqu load", hex: "f3 0f 6f 07 c3", opClass: "sse_mov", opName: "movdqu", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 128, memBytes: 16, imm: null },
+  { name: "movq load", hex: "f3 0f 7e 07 c3", opClass: "sse_mov", opName: "movq", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 64, memBytes: 8, imm: null },
+  { name: "movdqu store", hex: "f3 0f 7f 07 c3", opClass: "sse_mov", opName: "movdqu", dstReg: null, srcReg: "xmm0", opWidth: 128, srcWidth: 128, memBytes: 16, imm: null },
+  { name: "cmpss imm8", hex: "f3 0f c2 c1 02 c3", opClass: "sse_cmp", opName: "cmpss", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: 2 },
+  { name: "cvtps2dq", hex: "66 0f 5b c1 c3", opClass: "sse_cvt", opName: "cvtps2dq", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "packuswb", hex: "66 0f 67 c1 c3", opClass: "sse_pack", opName: "packuswb", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "packssdw", hex: "66 0f 6b c1 c3", opClass: "sse_pack", opName: "packssdw", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movd xmm,r32", hex: "66 0f 6e c0 c3", opClass: "sse_mov", opName: "movd", dstReg: "xmm0", srcReg: "eax", opWidth: 128, srcWidth: 32, memBytes: null, imm: null },
+  { name: "movq xmm,r64", hex: "66 48 0f 6e c0 c3", opClass: "sse_mov", opName: "movq", dstReg: "xmm0", srcReg: "rax", opWidth: 128, srcWidth: 64, memBytes: null, imm: null },
+  { name: "movdqa load", hex: "66 0f 6f 07 c3", opClass: "sse_mov", opName: "movdqa", dstReg: "xmm0", srcReg: null, opWidth: 128, srcWidth: 128, memBytes: 16, imm: null },
+  { name: "pshufd imm8", hex: "66 0f 70 c1 e4 c3", opClass: "sse_shuffle", opName: "pshufd", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: 0xe4 },
+  { name: "movd r32,xmm", hex: "66 0f 7e c0 c3", opClass: "sse_mov", opName: "movd", dstReg: "eax", srcReg: "xmm0", opWidth: 32, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movq r64,xmm", hex: "66 48 0f 7e c0 c3", opClass: "sse_mov", opName: "movq", dstReg: "rax", srcReg: "xmm0", opWidth: 64, srcWidth: 128, memBytes: null, imm: null },
+  { name: "movq m64,xmm (7e)", hex: "66 48 0f 7e 07 c3", opClass: "sse_mov", opName: "movq", dstReg: null, srcReg: "xmm0", opWidth: 64, srcWidth: 128, memBytes: 8, imm: null },
+  { name: "movdqa store", hex: "66 0f 7f 07 c3", opClass: "sse_mov", opName: "movdqa", dstReg: null, srcReg: "xmm0", opWidth: 128, srcWidth: 128, memBytes: 16, imm: null },
+  { name: "movq m64,xmm (d6)", hex: "66 0f d6 07 c3", opClass: "sse_mov", opName: "movq", dstReg: null, srcReg: "xmm0", opWidth: 64, srcWidth: 128, memBytes: 8, imm: null },
+  { name: "pand", hex: "66 0f db c1 c3", opClass: "sse_bitwise", opName: "pand", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "por", hex: "66 0f eb c1 c3", opClass: "sse_bitwise", opName: "por", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "pxor", hex: "66 0f ef c0 c3", opClass: "sse_bitwise", opName: "pxor", dstReg: "xmm0", srcReg: "xmm0", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "psubd", hex: "66 0f fa c1 c3", opClass: "sse_arith", opName: "psubd", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+  { name: "paddd", hex: "66 0f fe c1 c3", opClass: "sse_arith", opName: "paddd", dstReg: "xmm0", srcReg: "xmm1", opWidth: 128, srcWidth: 128, memBytes: null, imm: null },
+];
+
+test("baseline SSE and SSE2 forms decode, cross-check cleanly, and stay refused by zerolang-leaf-v1", () => {
+  for (const fixture of SSE2_DECODED_AND_REFUSED) {
+    const bytes = hexBytesOf(fixture.hex);
+    const decoded = decodeLeaf(bytes);
+    if (decoded.ok === false) {
+      assert.fail(`${fixture.name}: decodeLeaf refused: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.opClass, fixture.opClass, fixture.name);
+    assert.equal(insn.opName, fixture.opName, fixture.name);
+    assert.equal(insn.dstReg, fixture.dstReg, fixture.name);
+    assert.equal(insn.srcReg, fixture.srcReg, fixture.name);
+    assert.equal(insn.opWidth, fixture.opWidth, fixture.name);
+    if (fixture.srcWidth !== null) {
+      assert.equal(insn.srcWidth, fixture.srcWidth, fixture.name);
+    }
+    assert.equal(insn.immediate, fixture.imm, fixture.name);
+    if (fixture.memBytes === null) {
+      assert.equal(insn.memAccess.length, 0, fixture.name);
+    } else {
+      assert.equal(insn.memAccess.length, 1, fixture.name);
+      assert.equal(insn.memAccess[0]?.width, fixture.memBytes, fixture.name);
+    }
+
+    const checked = crossCheck(bytes, decoded.insns);
+    assert.equal(checked.ok, true, `${fixture.name}: ${checked.ok === false ? checked.message : ""}`);
+
+    const leafResult = verifyLeaf(bytes);
+    assert.equal(leafResult.ok, false, fixture.name);
+    assert.equal(leafResult.code, "opcode-not-allowed", fixture.name);
+    assert.equal(leafResult.offset, 0, fixture.name);
+    assert.equal(leafResult.violatedInvariant, "decoding", fixture.name);
+    assert.equal(leafResult.message, `${fixture.opName} is not part of the v1 leaf allowlist`, fixture.name);
+  }
+});
+
+/**
+ * Batch two of the dual-decoder ISA coverage: the remaining scalar forms, the SSE2 byte
+ * scan, and the VEX and EVEX forms. Each entry is checked for what the decoder reads,
+ * for agreement with the second decoder, and for refusal by the frozen v1 profile.
+ */
+type Batch2Fixture = {
+  name: string;
+  hex: string;
+  opClass: string;
+  opName: string;
+  dstReg: string | null;
+  srcReg: string | null;
+  srcReg2: string | null;
+  opWidth: number;
+  /** The source width, or null when the form names no source operand. */
+  srcWidth: number | null;
+  imm: number | null;
+  memBytes: number | null;
+  locked: boolean;
+};
+
+const BATCH2_DECODED_AND_REFUSED: Batch2Fixture[] = [
+  { name: "ror by one", hex: "d1 c8 c3", opClass: "rotate", opName: "ror", dstReg: "eax", srcReg: null, srcReg2: null, opWidth: 32, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "rol by imm8", hex: "c1 c0 03 c3", opClass: "rotate", opName: "rol", dstReg: "eax", srcReg: null, srcReg2: null, opWidth: 32, srcWidth: null, imm: 3, memBytes: null, locked: false },
+  { name: "bsf", hex: "0f bc c1 c3", opClass: "bitscan", opName: "bsf", dstReg: "eax", srcReg: "ecx", srcReg2: null, opWidth: 32, srcWidth: 32, imm: null, memBytes: null, locked: false },
+  { name: "bsr 64", hex: "48 0f bd c1 c3", opClass: "bitscan", opName: "bsr", dstReg: "rax", srcReg: "rcx", srcReg2: null, opWidth: 64, srcWidth: 64, imm: null, memBytes: null, locked: false },
+  { name: "bts by imm8", hex: "0f ba e8 05 c3", opClass: "bittest", opName: "bts", dstReg: "eax", srcReg: null, srcReg2: null, opWidth: 32, srcWidth: null, imm: 5, memBytes: null, locked: false },
+  { name: "bt in memory", hex: "0f a3 08 c3", opClass: "bittest", opName: "bt", dstReg: null, srcReg: "ecx", srcReg2: null, opWidth: 32, srcWidth: 32, imm: null, memBytes: 4, locked: false },
+  { name: "bswap 64", hex: "48 0f c8 c3", opClass: "bswap", opName: "bswap", dstReg: "rax", srcReg: null, srcReg2: null, opWidth: 64, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "clc", hex: "f8 c3", opClass: "flags", opName: "clc", dstReg: null, srcReg: null, srcReg2: null, opWidth: 64, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "rep movsb", hex: "f3 a4 c3", opClass: "string", opName: "movsb", dstReg: null, srcReg: null, srcReg2: null, opWidth: 8, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "repne cmpsb", hex: "f2 a6 c3", opClass: "string", opName: "cmpsb", dstReg: null, srcReg: null, srcReg2: null, opWidth: 8, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "pause", hex: "f3 90 c3", opClass: "pause", opName: "pause", dstReg: null, srcReg: null, srcReg2: null, opWidth: 64, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "cpuid", hex: "0f a2 c3", opClass: "cpuid", opName: "cpuid", dstReg: null, srcReg: null, srcReg2: null, opWidth: 64, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "xgetbv", hex: "0f 01 d0 c3", opClass: "xgetbv", opName: "xgetbv", dstReg: null, srcReg: null, srcReg2: null, opWidth: 64, srcWidth: null, imm: null, memBytes: null, locked: false },
+  { name: "xadd in memory", hex: "0f c1 08 c3", opClass: "xadd", opName: "xadd", dstReg: null, srcReg: "ecx", srcReg2: null, opWidth: 32, srcWidth: 32, imm: null, memBytes: 4, locked: false },
+  { name: "cmpxchg in registers", hex: "0f b1 c8 c3", opClass: "cmpxchg", opName: "cmpxchg", dstReg: "eax", srcReg: "ecx", srcReg2: null, opWidth: 32, srcWidth: 32, imm: null, memBytes: null, locked: false },
+  { name: "lock inc", hex: "f0 ff 00 c3", opClass: "incdec", opName: "inc", dstReg: null, srcReg: null, srcReg2: null, opWidth: 32, srcWidth: 32, imm: null, memBytes: 4, locked: true },
+  { name: "lock cmpxchg", hex: "f0 0f b1 08 c3", opClass: "cmpxchg", opName: "cmpxchg", dstReg: null, srcReg: "ecx", srcReg2: null, opWidth: 32, srcWidth: 32, imm: null, memBytes: 4, locked: true },
+  { name: "pcmpeqb", hex: "66 0f 74 c1 c3", opClass: "sse_cmp", opName: "pcmpeqb", dstReg: "xmm0", srcReg: "xmm1", srcReg2: null, opWidth: 128, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "pmovmskb", hex: "66 0f d7 c1 c3", opClass: "sse_bitmask", opName: "pmovmskb", dstReg: "eax", srcReg: "xmm1", srcReg2: null, opWidth: 32, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "pshufb", hex: "66 0f 38 00 c1 c3", opClass: "sse_shuffle", opName: "pshufb", dstReg: "xmm0", srcReg: "xmm1", srcReg2: null, opWidth: 128, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "psrlw by imm8", hex: "66 0f 71 d1 03 c3", opClass: "sse_shift", opName: "psrlw", dstReg: "xmm1", srcReg: null, srcReg2: null, opWidth: 128, srcWidth: null, imm: 3, memBytes: null, locked: false },
+  { name: "vpand", hex: "c5 f1 db c2 c3", opClass: "avx_bitwise", opName: "vpand", dstReg: "xmm0", srcReg: "xmm1", srcReg2: "xmm2", opWidth: 128, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "vpshufb", hex: "c4 e2 71 00 c2 c3", opClass: "avx_shuffle", opName: "vpshufb", dstReg: "xmm0", srcReg: "xmm1", srcReg2: "xmm2", opWidth: 128, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "vpmovmskb", hex: "c5 f9 d7 c1 c3", opClass: "avx_bitmask", opName: "vpmovmskb", dstReg: "eax", srcReg: "xmm1", srcReg2: null, opWidth: 32, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "vpbroadcastb into ymm reads an xmm source", hex: "c4 e2 7d 78 c1 c3", opClass: "avx_broadcast", opName: "vpbroadcastb", dstReg: "ymm0", srcReg: "xmm1", srcReg2: null, opWidth: 256, srcWidth: 8, imm: null, memBytes: null, locked: false },
+  { name: "bzhi", hex: "c4 e2 68 f5 c1 c3", opClass: "bmi", opName: "bzhi", dstReg: "eax", srcReg: "ecx", srcReg2: "edx", opWidth: 32, srcWidth: 32, imm: null, memBytes: null, locked: false },
+  { name: "vpandd", hex: "62 f1 75 48 db c2 c3", opClass: "evex_bitwise", opName: "vpandd", dstReg: "zmm0", srcReg: "zmm1", srcReg2: "zmm2", opWidth: 512, srcWidth: 512, imm: null, memBytes: null, locked: false },
+  { name: "vmovdqu8", hex: "62 f1 7f 48 6f c1 c3", opClass: "evex_mov", opName: "vmovdqu8", dstReg: "zmm0", srcReg: "zmm1", srcReg2: null, opWidth: 512, srcWidth: 512, imm: null, memBytes: null, locked: false },
+  { name: "vpcmpb", hex: "62 f3 7d 48 3f c9 04 c3", opClass: "evex_cmp", opName: "vpcmpb", dstReg: "k1", srcReg: "zmm0", srcReg2: "zmm1", opWidth: 64, srcWidth: 512, imm: 4, memBytes: null, locked: false },
+  { name: "vpmovb2m", hex: "62 f2 7e 48 29 c8 c3", opClass: "evex_movmask", opName: "vpmovb2m", dstReg: "k1", srcReg: "zmm0", srcReg2: null, opWidth: 64, srcWidth: 512, imm: null, memBytes: null, locked: false },
+  { name: "kmovq k,k", hex: "c4 e1 f8 90 ca c3", opClass: "kmask", opName: "kmovq", dstReg: "k1", srcReg: "k2", srcReg2: null, opWidth: 64, srcWidth: 64, imm: null, memBytes: null, locked: false },
+  { name: "kortestq", hex: "c4 e1 f8 98 ca c3", opClass: "kmask", opName: "kortestq", dstReg: "k1", srcReg: "k2", srcReg2: null, opWidth: 64, srcWidth: 64, imm: null, memBytes: null, locked: false },
+];
+
+test("batch-two scalar, SSE2, VEX, and EVEX forms decode, cross-check, and stay refused by zerolang-leaf-v1", () => {
+  for (const fixture of BATCH2_DECODED_AND_REFUSED) {
+    const bytes = hexBytesOf(fixture.hex);
+    const decoded = decodeLeaf(bytes);
+    if (decoded.ok === false) {
+      assert.fail(`${fixture.name}: decodeLeaf refused: ${decoded.message}`);
+    }
+    const insn = decoded.insns[0] as DecodedInsn;
+    assert.equal(insn.opClass, fixture.opClass, fixture.name);
+    assert.equal(insn.opName, fixture.opName, fixture.name);
+    assert.equal(insn.dstReg, fixture.dstReg, fixture.name);
+    assert.equal(insn.srcReg, fixture.srcReg, fixture.name);
+    assert.equal(insn.srcReg2, fixture.srcReg2, fixture.name);
+    assert.equal(insn.opWidth, fixture.opWidth, fixture.name);
+    if (fixture.srcWidth !== null) {
+      assert.equal(insn.srcWidth, fixture.srcWidth, fixture.name);
+    }
+    assert.equal(insn.immediate, fixture.imm, fixture.name);
+    assert.equal(insn.lockPrefix, fixture.locked, fixture.name);
+    if (fixture.memBytes === null) {
+      assert.equal(insn.memAccess.length, 0, fixture.name);
+    } else {
+      assert.equal(insn.memAccess.length, 1, fixture.name);
+      assert.equal(insn.memAccess[0]?.width, fixture.memBytes, fixture.name);
+    }
+
+    const checked = crossCheck(bytes, decoded.insns);
+    assert.equal(checked.ok, true, `${fixture.name}: ${checked.ok === false ? checked.message : ""}`);
+
+    const leafResult = verifyLeaf(bytes);
+    assert.equal(leafResult.ok, false, fixture.name);
+    assert.equal(leafResult.code, "opcode-not-allowed", fixture.name);
+    assert.equal(leafResult.offset, 0, fixture.name);
+    assert.equal(leafResult.violatedInvariant, "decoding", fixture.name);
+    assert.equal(
+      leafResult.message,
+      fixture.locked
+        ? `${fixture.opName} under a lock prefix is not part of the v1 leaf allowlist`
+        : `${fixture.opName} is not part of the v1 leaf allowlist`,
+      fixture.name,
+    );
+  }
+});
+
+test("the batch-two vector forms refuse what the outside decoder refuses", () => {
+  // EVEX spends the X bit as the fifth bit of a register-form r/m operand, so this
+  // encoding names zmm17, which this decoder does not read.
+  const above = decodeLeaf(hexBytesOf("62 31 75 48 db c1"));
+  assert.equal(above.ok, false);
+  if (above.ok === false) {
+    assert.equal(above.code, "opcode-not-allowed");
+    assert.match(above.message, /above 15/);
+  }
+
+  // vpmovb2m has no memory form.
+  const memory = decodeLeaf(hexBytesOf("62 f2 7e 48 29 00"));
+  assert.equal(memory.ok, false);
+  if (memory.ok === false) {
+    assert.equal(memory.code, "opcode-not-allowed");
+    assert.match(memory.message, /register source/);
+  }
+
+  // A selected opmask changes what the instruction reads, and no fact carries it.
+  const masked = decodeLeaf(hexBytesOf("62 f1 75 4a db ca"));
+  assert.equal(masked.ok, false);
+  if (masked.ok === false) {
+    assert.equal(masked.code, "opcode-not-allowed");
+    assert.match(masked.message, /masked/);
+  }
+});
+
+test("an extended register and an extended SIB index decode in the batch-two forms", () => {
+  const mask = decodeLeaf(hexBytesOf("66 41 0f d7 c1 c3"));
+  assert.equal(mask.ok, true);
+  if (mask.ok) {
+    assert.equal(mask.insns[0]?.dstReg, "eax");
+    assert.equal(mask.insns[0]?.srcReg, "xmm9");
+  }
+
+  const compare = decodeLeaf(hexBytesOf("66 44 0f 74 c1 c3"));
+  assert.equal(compare.ok, true);
+  if (compare.ok) {
+    assert.equal(compare.insns[0]?.dstReg, "xmm8");
+    assert.equal(compare.insns[0]?.srcReg, "xmm1");
+  }
+
+  const shuffle = decodeLeaf(hexBytesOf("66 42 0f 38 00 4c 08 03"));
+  assert.equal(shuffle.ok, true);
+  if (shuffle.ok) {
+    assert.equal(shuffle.insns[0]?.memAccess[0]?.base, "rax");
+    assert.equal(shuffle.insns[0]?.memAccess[0]?.index, "r9");
+    assert.equal(shuffle.insns[0]?.memAccess[0]?.disp, 3);
+  }
+});
+
+test("invalid, redundant-prefix, and truncated SSE/SSE2 encodings fail closed", () => {
+  const rejected: { name: string; hex: string; code: string }[] = [
+    { name: "redundant REX.W on movaps", hex: "48 0f 28 c1 c3", code: "opcode-not-allowed" },
+    { name: "redundant REX.W on addss", hex: "f3 48 0f 58 c1 c3", code: "opcode-not-allowed" },
+    { name: "redundant REX.W on movdqa", hex: "66 48 0f 6f c1 c3", code: "opcode-not-allowed" },
+    { name: "redundant REX.W on movmskps", hex: "48 0f 50 c1 c3", code: "opcode-not-allowed" },
+    { name: "redundant bare REX 0x40 on addps", hex: "40 0f 58 c1 c3", code: "opcode-not-allowed" },
+    { name: "movlps store with register dst", hex: "0f 13 c1 c3", code: "opcode-not-allowed" },
+    { name: "movhps store with register dst", hex: "0f 17 c1 c3", code: "opcode-not-allowed" },
+    { name: "movmskps with memory src", hex: "0f 50 07 c3", code: "opcode-not-allowed" },
+    { name: "66 combined with f3", hex: "66 f3 0f 58 c1 c3", code: "opcode-not-allowed" },
+    { name: "f3 combined with 66", hex: "f3 66 0f 58 c1 c3", code: "opcode-not-allowed" },
+    { name: "repeated f3 prefix", hex: "f3 f3 0f 58 c1 c3", code: "opcode-not-allowed" },
+    { name: "f3 after REX", hex: "41 f3 0f 58 c1 c3", code: "opcode-not-allowed" },
+    { name: "f3 before non-SSE 0f 05", hex: "f3 0f 05 c3", code: "opcode-not-allowed" },
+    { name: "f3 before non-SSE 0f b6", hex: "f3 0f b6 c1 c3", code: "opcode-not-allowed" },
+    { name: "f3 before a non-string 1-byte opcode", hex: "f3 88 c1 c3", code: "opcode-not-allowed" },
+    { name: "66 on ps add (addpd outside subset)", hex: "66 0f 58 c1 c3", code: "opcode-not-allowed" },
+    { name: "66 combined with REX.W on integer movzx", hex: "66 48 0f b6 c0 c3", code: "opcode-not-allowed" },
+    { name: "truncated shufps imm8", hex: "0f c6 c1", code: "undecodable" },
+    { name: "truncated cmpps imm8", hex: "0f c2 c1", code: "undecodable" },
+    { name: "truncated cmpss imm8", hex: "f3 0f c2 c1", code: "undecodable" },
+    { name: "truncated pshufd imm8", hex: "66 0f 70 c1", code: "undecodable" },
+  ];
+  for (const item of rejected) {
+    const decoded = decodeLeaf(hexBytesOf(item.hex));
+    assert.equal(decoded.ok, false, `${item.name}: expected refusal`);
+    if (decoded.ok === false) {
+      assert.equal(decoded.code, item.code, `${item.name}: ${decoded.message}`);
+    }
+  }
+});
+
+test("movss readsRegs tracks upper-96-bit preservation on register targets and zeroing on memory loads", () => {
+  // f3 0f 10 c1 -> movss xmm0, xmm1 (preserves upper 96 bits of xmm0)
+  const loadReg = decodeLeaf(hexBytesOf("f3 0f 10 c1"));
+  assert.equal(loadReg.ok, true);
+  if (loadReg.ok) {
+    assert.deepEqual(loadReg.insns[0]?.readsRegs, ["xmm0", "xmm1"]);
+    assert.deepEqual(loadReg.insns[0]?.writesRegs, ["xmm0"]);
+  }
+
+  // f3 0f 10 07 -> movss xmm0, dword ptr [rdi] (zeros upper 96 bits of xmm0)
+  const loadMem = decodeLeaf(hexBytesOf("f3 0f 10 07"));
+  assert.equal(loadMem.ok, true);
+  if (loadMem.ok) {
+    assert.deepEqual(loadMem.insns[0]?.readsRegs, ["rdi"]);
+    assert.deepEqual(loadMem.insns[0]?.writesRegs, ["xmm0"]);
+  }
+
+  // f3 0f 11 c1 -> movss xmm1, xmm0 (preserves upper 96 bits of xmm1)
+  const storeReg = decodeLeaf(hexBytesOf("f3 0f 11 c1"));
+  assert.equal(storeReg.ok, true);
+  if (storeReg.ok) {
+    assert.deepEqual(storeReg.insns[0]?.readsRegs, ["xmm1", "xmm0"]);
+    assert.deepEqual(storeReg.insns[0]?.writesRegs, ["xmm1"]);
+  }
+
+  // f3 0f 11 07 -> movss dword ptr [rdi], xmm0 (stores low 32 bits to memory)
+  const storeMem = decodeLeaf(hexBytesOf("f3 0f 11 07"));
+  assert.equal(storeMem.ok, true);
+  if (storeMem.ok) {
+    assert.deepEqual(storeMem.insns[0]?.readsRegs, ["xmm0", "rdi"]);
+    assert.deepEqual(storeMem.insns[0]?.writesRegs, []);
+  }
+});
+
+test("verify-leaf CLI refuses SSE2 forms with opcode-not-allowed", () => {
+  const { status, report } = verify("0f 58 c1 c3");
+  assert.equal(status, 1);
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "opcode-not-allowed");
+  assert.equal(report.offset, 0);
+  assert.equal(report.message, "addps is not part of the v1 leaf allowlist");
 });
 
 test("the hex parser strips comments and rejects malformed input", () => {

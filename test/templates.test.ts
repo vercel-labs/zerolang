@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -49,26 +49,35 @@ function newProject(): string {
   return dir;
 }
 
-function writeFiles(dir: string, leaf: string): { leafFile: string; intentFile: string; testsFile: string } {
-  const leafFile = join(dir, "leaf.hex");
-  const intentFile = join(dir, "intent.md");
-  const testsFile = join(dir, "cases.json");
+function writeFiles(leaf: string): { leafFile: string; intentFile: string; testsFile: string } {
+  // The author's own files live outside the project: a write replaces the criteria it
+  // names, and a working `intent.md` that no longer matches the accepted revision is
+  // refused as a hand edit.
+  const work = mkdtempSync(join(tmpdir(), "zerolang-author-"));
+  const leafFile = join(work, "leaf.hex");
+  const intentFile = join(work, "intent.md");
+  const testsFile = join(work, "cases.json");
   writeFileSync(leafFile, leaf + "\n");
   writeFileSync(intentFile, INTENT);
   writeFileSync(testsFile, CASES + "\n");
   return { leafFile, intentFile, testsFile };
 }
 
-test("new publishes a skeleton whose starter passes its own cases", () => {
+test("new publishes a skeleton and reports the starter it placed", () => {
   const dir = fresh();
   const created = runCli(["new", dir]);
   assert.equal(created.status, 0, created.stdout + created.stderr);
   const report = json(created);
   assert.equal(report.ok, true);
-  assert.equal(report.template, "cli");
+  assert.equal(report.template, "elf64-pie");
   assert.equal(report.range_id, "leaf_main");
+  assert.equal(report.range_offset, 4096);
+  assert.equal(report.range_capacity, 128);
+  assert.equal(report.used_length, 4);
+  assert.equal(report.starter_hex, "48 89 f0 c3");
   assert.equal(report.bytes, 4224);
   assert.match(String(report.revision), /^sha256:[0-9a-f]{64}$/);
+  assert.match(String(report.next), /^zero write --project /);
 
   assert.equal(existsSync(join(dir, "app")), true);
   assert.equal(existsSync(join(dir, "intent.md")), true);
@@ -83,13 +92,11 @@ test("new publishes a skeleton whose starter passes its own cases", () => {
   assert.equal(project.ranges[0]?.capacity, 128);
   assert.equal(project.ranges[0]?.used_length, 4);
 
+  // The skeleton ships without cases, so the starter verifies and the project is accepted
+  // before the author has written anything.
   const tested = runCli(["test", "--project", dir]);
   assert.equal(tested.status, 0, tested.stdout + tested.stderr);
-  const cases = json(tested).cases as { ok: boolean }[];
-  assert.equal(cases.length, 3);
-  for (const item of cases) {
-    assert.equal(item.ok, true);
-  }
+  assert.equal(json(tested).recorded_cases, 0);
 });
 
 test("new refuses a directory that already holds a project", () => {
@@ -110,7 +117,7 @@ test("new refuses an unknown template", () => {
 test("write replaces the range, records its length, and publishes a revision", () => {
   const dir = newProject();
   const before = readFileSync(join(dir, "app"));
-  const files = writeFiles(dir, COUNT_LINES);
+  const files = writeFiles(COUNT_LINES);
   const written = runCli([
     "write",
     "--project",
@@ -164,7 +171,7 @@ test("write refuses bytes larger than the range and leaves the revision alone", 
   const dir = newProject();
   const current = json(runCli(["revisions", "--project", dir])).current;
   const tooLong = "c3".repeat(129);
-  const files = writeFiles(dir, tooLong);
+  const files = writeFiles(tooLong);
   const written = runCli([
     "write",
     "--project",
@@ -186,7 +193,7 @@ test("write refuses bytes larger than the range and leaves the revision alone", 
 test("write refuses a leaf the verifier rejects and publishes nothing", () => {
   const dir = newProject();
   const current = json(runCli(["revisions", "--project", dir])).current;
-  const files = writeFiles(dir, "31 c0 48 ff c0 eb fb");
+  const files = writeFiles("31 c0 48 ff c0 eb fb");
   const written = runCli([
     "write",
     "--project",
@@ -212,7 +219,7 @@ test("write refuses a leaf the verifier rejects and publishes nothing", () => {
 test("write refuses a case the new bytes do not pass", () => {
   const dir = newProject();
   const current = json(runCli(["revisions", "--project", dir])).current;
-  const files = writeFiles(dir, COUNT_LINES);
+  const files = writeFiles(COUNT_LINES);
   const wrongCases = join(dir, "wrong.json");
   writeFileSync(
     wrongCases,
@@ -238,7 +245,7 @@ test("write refuses a case the new bytes do not pass", () => {
 
 test("write refuses an unknown range", () => {
   const dir = newProject();
-  const files = writeFiles(dir, COUNT_LINES);
+  const files = writeFiles(COUNT_LINES);
   const written = runCli(["write", "--project", dir, "--range", "nope", "--leaf-file", files.leafFile]);
   assert.equal(written.status, 1);
   assert.equal(json(written).code, "range-unknown");
@@ -246,7 +253,7 @@ test("write refuses an unknown range", () => {
 
 test("an edit after a write keeps the criteria and publishes a new revision", () => {
   const dir = newProject();
-  const files = writeFiles(dir, COUNT_LINES);
+  const files = writeFiles(COUNT_LINES);
   const written = runCli([
     "write",
     "--project",
@@ -288,7 +295,7 @@ test("an edit after a write keeps the criteria and publishes a new revision", ()
 
 test("an edit is refused after the intent changes, because the criteria are frozen", () => {
   const dir = newProject();
-  const files = writeFiles(dir, COUNT_LINES);
+  const files = writeFiles(COUNT_LINES);
   const written = runCli([
     "write",
     "--project",
@@ -323,7 +330,7 @@ test("an edit is refused after the intent changes, because the criteria are froz
 
 test("a revision stored without criteria still loads, edits, and rolls back", () => {
   const dir = newProject();
-  const files = writeFiles(dir, COUNT_LINES);
+  const files = writeFiles(COUNT_LINES);
   const written = runCli([
     "write",
     "--project",
@@ -383,7 +390,7 @@ test("rollback restores the range length and the criteria stored with the image"
   const starterIntent = readFileSync(join(dir, "intent.md"), "utf8");
   const starterTests = readFileSync(join(dir, "tests", "public.json"), "utf8");
 
-  const files = writeFiles(dir, COUNT_LINES);
+  const files = writeFiles(COUNT_LINES);
   const written = runCli([
     "write",
     "--project",
@@ -415,7 +422,7 @@ test("rollback restores the range length and the criteria stored with the image"
 
   const tested = runCli(["test", "--project", dir]);
   assert.equal(tested.status, 0, tested.stdout + tested.stderr);
-  assert.equal(json(tested).recorded_cases, 3);
+  assert.equal(json(tested).recorded_cases, 0);
   const receipt = runCli(["receipt", "--project", dir]);
   assert.equal(receipt.status, 0, receipt.stdout + receipt.stderr);
 });
@@ -423,7 +430,7 @@ test("rollback restores the range length and the criteria stored with the image"
 test("rollback refuses a snapshot whose criteria the project no longer holds", () => {
   const dir = newProject();
   const starterRevision = String(json(runCli(["revisions", "--project", dir])).current);
-  const files = writeFiles(dir, COUNT_LINES);
+  const files = writeFiles(COUNT_LINES);
   const written = runCli([
     "write",
     "--project",
@@ -456,4 +463,141 @@ test("rollback refuses a snapshot whose criteria the project no longer holds", (
   assert.equal(readFileSync(join(dir, "tests", "public.json"), "utf8"), writtenTests);
   assert.equal(runCli(["receipt", "--project", dir]).status, 0);
   assert.equal(runCli(["test", "--project", dir]).status, 0);
+});
+
+test("only the first write over a skeleton replaces the criteria", () => {
+  const dir = newProject();
+  const first = writeFiles(COUNT_LINES);
+  const written = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    first.leafFile,
+    "--intent-file",
+    first.intentFile,
+    "--tests-file",
+    first.testsFile,
+  ]);
+  assert.equal(written.status, 0, written.stdout + written.stderr);
+  const firstRevision = json(written).revision;
+
+  // The criteria the first authored revision was accepted against are frozen: a later write
+  // may change the bytes, not replace the intent or the cases.
+  const second = writeFiles("31 c0 48 ff c0 c3");
+  const refused = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    second.leafFile,
+    "--intent-file",
+    second.intentFile,
+    "--tests-file",
+    second.testsFile,
+  ]);
+  assert.equal(refused.status, 1);
+  assert.equal(json(refused).code, "criteria-frozen");
+  assert.equal(readFileSync(join(dir, "intent.md"), "utf8"), INTENT);
+  assert.equal(json(runCli(["revisions", "--project", dir])).current, firstRevision, "nothing moved");
+});
+
+test("a hand-edited intent.md is refused, because it is not the accepted revision's text", () => {
+  const dir = newProject();
+  const files = writeFiles(COUNT_LINES);
+  const written = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    files.leafFile,
+    "--intent-file",
+    files.intentFile,
+    "--tests-file",
+    files.testsFile,
+  ]);
+  assert.equal(written.status, 0, written.stdout + written.stderr);
+
+  writeFileSync(join(dir, "intent.md"), "# Intent\n\nSomething the receipt never recorded.\n");
+  const refused = runCli(["write", "--project", dir, "--range", "leaf_main", "--leaf-hex", "31 c0 48 ff c0 c3"]);
+  assert.equal(refused.status, 1);
+  assert.equal(json(refused).code, "receipt-untrusted");
+});
+
+test("the first write refuses a planted intent.md symlink and leaves the host file alone", () => {
+  const dir = newProject();
+  // The host file holds the accepted revision's own text, so nothing but the link itself
+  // stands between the write and the host file.
+  const host = join(fresh(), "host.md");
+  writeFileSync(host, readFileSync(join(dir, "intent.md"), "utf8"));
+  const intentPath = join(dir, "intent.md");
+  rmSync(intentPath, { force: true });
+  symlinkSync(host, intentPath);
+  const hostBefore = readFileSync(host, "utf8");
+
+  const files = writeFiles(COUNT_LINES);
+  const refused = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    files.leafFile,
+    "--intent-file",
+    files.intentFile,
+    "--tests-file",
+    files.testsFile,
+  ]);
+  assert.equal(refused.status, 1);
+  assert.equal(json(refused).code, "project-symlink");
+  assert.equal(readFileSync(host, "utf8"), hostBefore, "the host file keeps its bytes");
+});
+
+test("rollback refuses a criteria file that is a symlink and leaves the host file alone", () => {
+  const dir = newProject();
+  const starter = String(json(runCli(["revisions", "--project", dir])).current);
+  const files = writeFiles(COUNT_LINES);
+  const written = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    files.leafFile,
+    "--intent-file",
+    files.intentFile,
+    "--tests-file",
+    files.testsFile,
+  ]);
+  assert.equal(written.status, 0, written.stdout + written.stderr);
+  const writtenRevision = json(written).revision;
+  const writtenTests = readFileSync(join(dir, "tests", "public.json"), "utf8");
+
+  const host = join(fresh(), "host.json");
+  writeFileSync(host, "host\n");
+  const testsPath = join(dir, "tests", "public.json");
+  rmSync(testsPath, { force: true });
+  symlinkSync(host, testsPath);
+
+  const rolled = runCli(["rollback", "--project", dir, "--to", starter]);
+  assert.equal(rolled.status, 1);
+  assert.equal(json(rolled).code, "project-symlink");
+  assert.equal(readFileSync(host, "utf8"), "host\n", "the host file keeps its bytes");
+  assert.equal(json(runCli(["revisions", "--project", dir])).current, writtenRevision, "nothing moved");
+  assert.equal(
+    JSON.parse(readFileSync(join(dir, "project.json"), "utf8")).ranges[0].used_length,
+    30,
+    "the range table is put back",
+  );
+  assert.equal(readFileSync(join(dir, "intent.md"), "utf8"), INTENT);
+  const snapshot = join(dir, "revisions", String(writtenRevision).replace("sha256:", ""));
+  assert.equal(readFileSync(join(snapshot, "tests", "public.json"), "utf8"), writtenTests);
 });

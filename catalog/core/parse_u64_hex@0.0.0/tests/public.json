@@ -1,0 +1,102 @@
+{
+  "cases": [
+    {
+      "name": "empty",
+      "input_hex": "",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 1,
+      "expected_rcx": 0
+    },
+    {
+      "name": "zero",
+      "input_hex": "30",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 0,
+      "expected_rcx": 1
+    },
+    {
+      "name": "lower_digits",
+      "input_hex": "30313233343536373839616263646566",
+      "expected_rax_hex": "0123456789abcdef",
+      "expected_rdx": 0,
+      "expected_rcx": 16
+    },
+    {
+      "name": "upper_digits",
+      "input_hex": "46454443424139383736353433323130",
+      "expected_rax_hex": "fedcba9876543210",
+      "expected_rdx": 0,
+      "expected_rcx": 16
+    },
+    {
+      "name": "mixed_case",
+      "input_hex": "44654164426545664361466542614265",
+      "expected_rax_hex": "deadbeefcafebabe",
+      "expected_rdx": 0,
+      "expected_rcx": 16
+    },
+    {
+      "name": "uint64_max",
+      "input_hex": "66666666666666666666666666666666",
+      "expected_rax_hex": "ffffffffffffffff",
+      "expected_rdx": 0,
+      "expected_rcx": 16
+    },
+    {
+      "name": "leading_zeros_max",
+      "input_hex": "30303030303030303030303066666666666666666666666666666666",
+      "expected_rax_hex": "ffffffffffffffff",
+      "expected_rdx": 0,
+      "expected_rcx": 28
+    },
+    {
+      "name": "overflow_10000000000000000",
+      "input_hex": "3130303030303030303030303030303030",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 3,
+      "expected_rcx": 16
+    },
+    {
+      "name": "overflow_17_f",
+      "input_hex": "6666666666666666666666666666666666",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 3,
+      "expected_rcx": 16
+    },
+    {
+      "name": "bad_0x_prefix",
+      "input_hex": "30783130",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 2,
+      "expected_rcx": 1
+    },
+    {
+      "name": "bad_g_lower",
+      "input_hex": "3167",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 2,
+      "expected_rcx": 1
+    },
+    {
+      "name": "bad_G_upper",
+      "input_hex": "3147",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 2,
+      "expected_rcx": 1
+    },
+    {
+      "name": "bad_ctrl_0x10",
+      "input_hex": "10",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 2,
+      "expected_rcx": 0
+    },
+    {
+      "name": "bad_high_bit_0xe1",
+      "input_hex": "e1",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 2,
+      "expected_rcx": 0
+    }
+  ]
+}

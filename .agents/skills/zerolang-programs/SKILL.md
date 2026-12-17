@@ -17,15 +17,16 @@ document is `docs/artifact-contract.md`.
 ```sh
 zero new <dir>                    # skeleton with a verified starter leaf
 zero verify-leaf --file leaf.hex  # parse, decode twice, prove the subset
-zero run-leaf --code-hex-file leaf.hex --stdin-hex 616263   # run one case
+zero run-leaf --code-hex "31 c0 c3" --stdin-hex 616263      # run one case
 zero write --project <dir> --range leaf_main --leaf-file leaf.hex \
   --intent-file intent.md --tests-file tests.json
 zero test --project <dir>
 ```
 
 `zero write` publishes the bytes, intent, and public cases as one revision and runs every case
-first. Every later change uses `zero edit` with `--offset`, `--expected`, and `--new`, which
-replaces a span of equal length and keeps the intent and cases frozen.
+first. The first write over the skeleton replaces its placeholder intent and cases; after that
+revision both are frozen, and every later change is `zero edit` with `--offset`, `--expected`, and
+`--new`, which replaces a span of equal length and keeps them.
 
 Never assemble, generate, or patch instruction bytes with a script. Write the hex, and let the
 verifier decide.
@@ -36,9 +37,10 @@ verifier decide.
 | --- | --- | --- |
 | `rdi` | input pointer, read-only | unchanged |
 | `rsi` | input length, 0 to 4096 | unchanged |
-| `rax` | undefined | the integer the envelope prints in decimal |
+| `rax` | undefined | the integer the program returns |
 
-The envelope reads stdin, calls the range once, prints `rax` as a decimal line, and exits 0.
+The template image carries no envelope: nothing in it reads stdin, prints, or exits yet. The leaf
+returns its value in `rax` and the verifier proves every path reaches `ret`.
 
 ## Rules the verifier enforces
 
@@ -87,11 +89,11 @@ termination), `manifest.json` (file digests), `x86_64.hex`, tests, a convention 
 card:
 
 ```sh
-zero catalog validate --dir catalog/core/count_byte@1.0.0
+zero catalog validate --dir catalog/core/find_byte@0.0.0
 ```
 
-`count_byte@1.0.0` counts the bytes equal to one constant, and its convention card names offset 15
-as that constant. Copy a routine's bytes into your leaf unmodified and change only the offsets its
+`find_byte@0.0.0` returns the index of the first byte equal to the constant its convention card
+names in `rdx`. Copy a routine's bytes into your leaf unmodified and change only the offsets its
 convention card names.
 
 ## Common refusals

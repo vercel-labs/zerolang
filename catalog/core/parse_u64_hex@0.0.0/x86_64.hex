@@ -1,0 +1,32 @@
+0000: 31 c0                            ; xor eax,eax
+0002: 31 c9                            ; xor ecx,ecx
+0004: 48 85 f6                         ; test rsi,rsi
+0007: 74 40                            ; je 0x49
+0009: 49 b8 ff ff ff ff ff ff ff 0f    ; movabs r8,0xfffffffffffffff
+0013: 0f b6 14 0f                      ; movzx edx,BYTE PTR [rdi+rcx*1]
+0017: 41 89 d1                         ; mov r9d,edx
+001a: 41 83 e9 30                      ; sub r9d,0x30
+001e: 41 83 f9 09                      ; cmp r9d,0x9
+0022: 76 0f                            ; jbe 0x33
+0024: 83 ca 20                         ; or edx,0x20
+0027: 83 ea 61                         ; sub edx,0x61
+002a: 83 fa 05                         ; cmp edx,0x5
+002d: 77 20                            ; ja 0x4f
+002f: 44 8d 4a 0a                      ; lea r9d,[rdx+0xa]
+0033: 4c 39 c0                         ; cmp rax,r8
+0036: 77 1f                            ; ja 0x57
+0038: 48 c1 e0 04                      ; shl rax,0x4
+003c: 4c 09 c8                         ; or rax,r9
+003f: ff c1                            ; inc ecx
+0041: 48 39 f1                         ; cmp rcx,rsi
+0044: 72 cd                            ; jb 0x13
+0046: 31 d2                            ; xor edx,edx
+0048: c3                               ; ret
+0049: ba 01 00 00 00                   ; mov edx,0x1
+004e: c3                               ; ret
+004f: 31 c0                            ; xor eax,eax
+0051: ba 02 00 00 00                   ; mov edx,0x2
+0056: c3                               ; ret
+0057: 31 c0                            ; xor eax,eax
+0059: ba 03 00 00 00                   ; mov edx,0x3
+005e: c3                               ; ret
