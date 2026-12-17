@@ -246,9 +246,13 @@ for base, exp in [(2e-38, 1.0), (1e-10, 0.5), (1e-4, -2.0), (2.0, 10.0), (50.0, 
     want = base ** exp
     assert abs(o0[0] - want) / abs(want) < 1e-5, (base, exp, o0[0], want)
 _, o0, _ = call_v(addr, ar, (1e-40, 0, 0, 0), (0.5, 0, 0, 0))
-assert abs(o0[0] - 1e-20) > 1e-5 * 1e-20, ("a base below the domain reads as zero", o0[0])
+assert o0[0] != 0.0 and abs(o0[0] - 1e-20) > 1e-5 * 1e-20, ("subnormal base is not normalized or flushed to zero", o0[0])
+_, o0, _ = call_v(addr, ar, (2.0, 0, 0, 0), (-126.0, 0, 0, 0))
+assert o0[0] == 0.0, ("underflow flushes to zero", o0[0])
 _, o0, _ = call_v(addr, ar, (3e38, 0, 0, 0), (1.0, 0, 0, 0))
-assert abs(o0[0] - 3e38) > 1e-2 * 3e38, ("a base above the domain saturates", o0[0])
+assert o0[0] == 2.0 ** 127, ("overflow saturates at 2**127", o0[0])
+_, o0, _ = call_v(addr, ar, (2.0, 0, 0, 0), (128.0, 0, 0, 0))
+assert o0[0] == 2.0 ** 127, ("overflow saturates at 2**127", o0[0])
 
 p, addr = load_bin("math/sincos_f32@0.0.0")
 pr, ar = load_rodata("math/sincos_f32@0.0.0")

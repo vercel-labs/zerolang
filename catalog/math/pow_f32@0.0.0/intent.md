@@ -1,3 +1,3 @@
 # math/pow_f32@0.0.0
 
-Computes `base ** exp` for `2e-38 <= base <= 1e38` when the result stays in that range, in pure SSE2 via IEEE-754 mantissa/exponent `log2` and `exp2` polynomials, returning `1.0` when `exp == 0` and `0.0` when `base <= 0` and `exp != 0`. A `base` below `2e-38` reads as zero, and a result outside the range flushes to `0.0` or saturates at `3.4028235e38`.
+Computes `base ** exp` for normal `base` (`2e-38 <= base <= 1e38`) when the result stays in that range, in pure SSE2 via IEEE-754 mantissa/exponent `log2` and `exp2` polynomials, returning `1.0` when `exp == 0` and `0.0` when `base <= 0` and `exp != 0`. Subnormal positive bases (`0 < base < 1.1754944e-38`) are not supported and are decoded with exponent `-127` and an implicit leading `1` bit rather than normalized or flushed to zero. Results with `exp * log2(base) <= -126.0` flush to `0.0`, and results with `exp * log2(base) >= 127.0` saturate at `1.7014118e38` (`2 ** 127`).
