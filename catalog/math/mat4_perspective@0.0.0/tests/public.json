@@ -1,0 +1,11 @@
+{
+  "cases": [
+    {
+      "name": "standard",
+      "tan_half_fov": 0.5,
+      "aspect": 1.5,
+      "znear": 0.1,
+      "zfar": 100.0
+    }
+  ]
+}

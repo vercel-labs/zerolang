@@ -1,0 +1,12 @@
+0000: 0f 28 d0                         ; movaps xmm2,xmm0
+0003: 0f 59 d1                         ; mulps xmm2,xmm1
+0006: 0f 28 da                         ; movaps xmm3,xmm2
+0009: 0f c6 db 55                      ; shufps xmm3,xmm3,0x55
+000d: f3 0f 58 d3                      ; addss xmm2,xmm3
+0011: 0f 12 da                         ; movhlps xmm3,xmm2
+0014: f3 0f 58 d3                      ; addss xmm2,xmm3
+0018: f3 0f 58 d2                      ; addss xmm2,xmm2
+001c: 0f c6 d2 00                      ; shufps xmm2,xmm2,0x0
+0020: 0f 59 d1                         ; mulps xmm2,xmm1
+0023: 0f 5c c2                         ; subps xmm0,xmm2
+0026: c3                               ; ret

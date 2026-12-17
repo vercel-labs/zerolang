@@ -377,6 +377,19 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "img/tonemap_aces", code: "opcode-not-allowed" },
   { id: "img/tonemap_agx", code: "opcode-not-allowed" },
   { id: "img/write_png_stored", code: "capacity-overflow" },
+  // The math routines declare zerolang-simd-v1, and the leaf engine refuses SSE
+  // instructions by class. The SIMD profile proves them in catalog-3d-math.test.ts.
+  { id: "math/mat4_lookat", code: "opcode-not-allowed" },
+  { id: "math/mat4_mul", code: "opcode-not-allowed" },
+  { id: "math/mat4_mul_vec4", code: "opcode-not-allowed" },
+  { id: "math/mat4_perspective", code: "opcode-not-allowed" },
+  { id: "math/onb_frisvad", code: "opcode-not-allowed" },
+  { id: "math/pow_f32", code: "opcode-not-allowed" },
+  { id: "math/sincos_f32", code: "opcode-not-allowed" },
+  { id: "math/vec3_cross", code: "opcode-not-allowed" },
+  { id: "math/vec3_dot", code: "opcode-not-allowed" },
+  { id: "math/vec3_norm", code: "opcode-not-allowed" },
+  { id: "math/vec3_reflect", code: "opcode-not-allowed" },
   /* The rast bundles declare the SIMD profile, so the v1 leaf profile refuses them.
    * `zero catalog verify` proves them against their own contract. */
   { id: "rast/clip_tri_frustum", code: "opcode-not-allowed" },

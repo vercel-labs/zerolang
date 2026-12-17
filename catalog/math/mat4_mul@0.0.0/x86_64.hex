@@ -1,0 +1,26 @@
+0000: 0f 28 06                         ; movaps xmm0,XMMWORD PTR [rsi]
+0003: 0f 28 4e 10                      ; movaps xmm1,XMMWORD PTR [rsi+0x10]
+0007: 0f 28 56 20                      ; movaps xmm2,XMMWORD PTR [rsi+0x20]
+000b: 0f 28 5e 30                      ; movaps xmm3,XMMWORD PTR [rsi+0x30]
+000f: 31 c9                            ; xor ecx,ecx
+0011: 0f 28 24 0a                      ; movaps xmm4,XMMWORD PTR [rdx+rcx*1]
+0015: 0f 28 ec                         ; movaps xmm5,xmm4
+0018: 0f c6 ed 00                      ; shufps xmm5,xmm5,0x0
+001c: 0f 59 e8                         ; mulps xmm5,xmm0
+001f: 0f 28 f4                         ; movaps xmm6,xmm4
+0022: 0f c6 f6 55                      ; shufps xmm6,xmm6,0x55
+0026: 0f 59 f1                         ; mulps xmm6,xmm1
+0029: 0f 58 ee                         ; addps xmm5,xmm6
+002c: 0f 28 f4                         ; movaps xmm6,xmm4
+002f: 0f c6 f6 aa                      ; shufps xmm6,xmm6,0xaa
+0033: 0f 59 f2                         ; mulps xmm6,xmm2
+0036: 0f 58 ee                         ; addps xmm5,xmm6
+0039: 0f c6 e4 ff                      ; shufps xmm4,xmm4,0xff
+003d: 0f 59 e3                         ; mulps xmm4,xmm3
+0040: 0f 58 ec                         ; addps xmm5,xmm4
+0043: 0f 29 2c 0f                      ; movaps XMMWORD PTR [rdi+rcx*1],xmm5
+0047: 48 83 c1 10                      ; add rcx,0x10
+004b: 48 83 f9 40                      ; cmp rcx,0x40
+004f: 72 c0                            ; jb 0x11
+0051: 48 89 f8                         ; mov rax,rdi
+0054: c3                               ; ret
