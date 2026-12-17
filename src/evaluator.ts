@@ -7,6 +7,7 @@
  */
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 
+import { DEFAULT_ARCH, DEFAULT_ARCH_ID, archById } from "./arch/descriptor.ts";
 import { parseJson, asArr, asObj, asSafeInt, asString, objGet } from "./catalog/json.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
 import { verifyCatalogBundle } from "./catalog/verify.ts";
@@ -40,7 +41,7 @@ import { isWasmTarget, validateWasmTargetAndAbi, wasmProfileById } from "./wasm/
 
 const NAME: string = "zero";
 const VERSION: string = "0.12.0";
-const TARGET: string = "linux-x86_64";
+const TARGET: string = DEFAULT_ARCH_ID;
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
 
@@ -498,7 +499,8 @@ function verifyElfCommand(args: readonly string[]): number {
     return catalog;
   }
 
-  const result: ElfVerifyResult = verifyElf(image, { ranges, catalog, layout });
+  const arch = archById(loaded.project.file.target) ?? DEFAULT_ARCH;
+  const result: ElfVerifyResult = verifyElf(image, { ranges, catalog, layout, arch });
   if (result.ok === false) {
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return EXIT_REJECTED;

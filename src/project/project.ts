@@ -9,6 +9,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { profileForAbiForArch } from "../arch/dispatch.ts";
 import { digestBytes, digestText } from "../receipt/receipt.ts";
 import type { CatalogRange } from "../verify/elf.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
@@ -130,20 +132,8 @@ export function rangeBoundsFor(target: string, abi: string): RangeBounds {
  * range may be: the leaf profile caps a range at its leaf size, and the SIMD profile
  * allows the larger slots its verifier accepts.
  */
-export function profileForAbi(abi: string): LeafProfile | null {
-  if (abi === LEAF_PROFILE.abi) {
-    return LEAF_PROFILE;
-  }
-  if (abi === FUNC_V2_PROFILE.abi) {
-    return FUNC_V2_PROFILE;
-  }
-  if (abi === SIMD_PROFILE.abi) {
-    return SIMD_PROFILE;
-  }
-  if (abi === MODULE_PROFILE.abi) {
-    return MODULE_PROFILE;
-  }
-  return null;
+export function profileForAbi(abi: string, arch: ArchDescriptor = DEFAULT_ARCH): LeafProfile | null {
+  return profileForAbiForArch(arch, abi);
 }
 
 export function projectPath(dir: string): string {
@@ -282,6 +272,14 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
   const bounds = rangeBoundsFor(parsed.target, parsed.abi);
   if (bounds.ok === false) {
     return { ok: false, code: "project-invalid", message: `the project names no known abi: ${String(parsed.abi)}` };
+  }
+  // A native target also has to name an ABI its architecture descriptor knows. A wasm
+  // target's ABI is the one its target names, and `rangeBoundsFor` has just checked it.
+  if (isWasmTarget(parsed.target) === false) {
+    const arch = archById(parsed.target) ?? DEFAULT_ARCH;
+    if (profileForAbi(parsed.abi, arch) === null) {
+      return { ok: false, code: "project-invalid", message: `the project names no known abi: ${String(parsed.abi)}` };
+    }
   }
   if (Array.isArray(parsed.ranges) === false) {
     return { ok: false, code: "project-invalid", message: "the project has no ranges list" };
