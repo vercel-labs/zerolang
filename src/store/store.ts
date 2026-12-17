@@ -177,6 +177,18 @@ export function commitRevision(dir: string, input: CommitInput): CommitSuccess |
 
   const snapshot = join(revisionsDir(dir), hexOf(appDigest));
   const receiptText = JSON.stringify(input.sealed, null, 2) + "\n";
+  // The store lives inside the project, and a project is untrusted input, so `revisions/`
+  // must be a real directory: a link there would put every stored revision in a directory
+  // the project does not own. A link planted inside a revision directory is refused by the
+  // existence check below, because the directory it sits in then exists.
+  const revisionsEntry = entryOrNull(revisionsDir(dir));
+  if (revisionsEntry !== null && revisionsEntry.isSymbolicLink()) {
+    return {
+      ok: false,
+      code: "project-symlink",
+      message: `${revisionsDir(dir)} is a symbolic link; the store writes a revision only inside the project`,
+    };
+  }
   try {
     if (existsSync(snapshot)) {
       // A revision is immutable. Republishing the same image is fine only when the

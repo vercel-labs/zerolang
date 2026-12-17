@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -49,7 +49,7 @@ function newProject(): string {
   return dir;
 }
 
-function writeFiles(leaf: string): { leafFile: string; intentFile: string; testsFile: string } {
+function writeFiles(leaf: string, cases: string = CASES): { leafFile: string; intentFile: string; testsFile: string } {
   // The author's own files live outside the project: a write replaces the criteria it
   // names, and a working `intent.md` that no longer matches the accepted revision is
   // refused as a hand edit.
@@ -59,7 +59,7 @@ function writeFiles(leaf: string): { leafFile: string; intentFile: string; tests
   const testsFile = join(work, "cases.json");
   writeFileSync(leafFile, leaf + "\n");
   writeFileSync(intentFile, INTENT);
-  writeFileSync(testsFile, CASES + "\n");
+  writeFileSync(testsFile, cases + "\n");
   return { leafFile, intentFile, testsFile };
 }
 
@@ -600,4 +600,61 @@ test("rollback refuses a criteria file that is a symlink and leaves the host fil
   assert.equal(readFileSync(join(dir, "intent.md"), "utf8"), INTENT);
   const snapshot = join(dir, "revisions", String(writtenRevision).replace("sha256:", ""));
   assert.equal(readFileSync(join(snapshot, "tests", "public.json"), "utf8"), writtenTests);
+});
+
+test("a revision's criteria cannot be rewritten for the same bytes, even from the skeleton", () => {
+  const dir = newProject();
+  const starter = String(json(runCli(["revisions", "--project", dir])).current);
+  const first = writeFiles(COUNT_LINES);
+  const written = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    first.leafFile,
+    "--intent-file",
+    first.intentFile,
+    "--tests-file",
+    first.testsFile,
+  ]);
+  assert.equal(written.status, 0, written.stdout + written.stderr);
+  const authored = String(json(written).revision);
+
+  // A rollback to the skeleton is the one place a later write may name new criteria again.
+  // The receipt that recorded the authored cases still names them, and the store keys a
+  // revision by its image, so publishing those same bytes against different cases would
+  // have to replace that receipt. It refuses instead.
+  const rolled = runCli(["rollback", "--project", dir, "--to", starter]);
+  assert.equal(rolled.status, 0, rolled.stdout + rolled.stderr);
+  const thinner = writeFiles(COUNT_LINES, JSON.stringify({ cases: [] }, null, 2));
+  const swapped = runCli([
+    "write",
+    "--project",
+    dir,
+    "--range",
+    "leaf_main",
+    "--leaf-file",
+    thinner.leafFile,
+    "--intent-file",
+    thinner.intentFile,
+    "--tests-file",
+    thinner.testsFile,
+  ]);
+  assert.equal(swapped.status, 1);
+  assert.equal(json(swapped).code, "revision-exists");
+  assert.equal(json(runCli(["revisions", "--project", dir])).current, starter, "nothing moved");
+  const snapshot = join(dir, "revisions", authored.replace("sha256:", ""));
+  assert.equal(readFileSync(join(snapshot, "tests", "public.json"), "utf8"), CASES + "\n", "the frozen cases are still stored with the revision");
+});
+
+test("a symlinked revisions directory is refused and the host directory stays empty", () => {
+  const dir = fresh();
+  const host = fresh();
+  symlinkSync(host, join(dir, "revisions"));
+  const created = runCli(["new", dir]);
+  assert.equal(created.status, 1);
+  assert.equal(json(created).code, "project-symlink");
+  assert.deepEqual(readdirSync(host), [], "no revision is stored outside the project");
 });
