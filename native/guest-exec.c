@@ -107,12 +107,16 @@
 #define MAX_TIMEOUT_MS ((uint64_t)300000)
 #define MAX_RSS_BYTES ((uint64_t)1024 * 1024 * 1024)
 #define MAX_CAPTURE ((uint64_t)4 * 1024 * 1024)
+#define MAX_STDOUT_CAPTURE ((uint64_t)64 * 1024 * 1024)
+#define OUTPUT_FSIZE_LIMIT ((uint64_t)64 * 1024 * 1024)
 #define MAX_ELF_BYTES ((uint64_t)64 * 1024 * 1024)
 #define MAX_SEGMENTS 16
 #define MAX_ARGV 256
 #define WATCH_BYTES 64
 #define NGREGS 16
 
+/* The child could not give the guest the writable output directory its caller asked for. */
+#define CHILD_NO_OUTPUT 119
 /* What the child leaves with when it has no file system boundary at all: no chroot and no
  * ruleset. The parent turns that into a setup error, so the guest never runs that way. */
 #define CHILD_NO_ISOLATION 124
@@ -445,7 +449,7 @@ static int open_path_beneath(int ruleset_fd, int target_fd, uint64_t access) {
  * capability, so this holds where chroot cannot be entered, and it is what makes "no host
  * file" true rather than merely unopenable. With --elf the exception is the fixture
  * directory, and there is no other. */
-static int install_landlock(int read_fd) {
+static int install_landlock(int read_fd, int write_fd) {
   long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
   if (abi < 1) return -1;
   struct landlock_ruleset_attr attr;
@@ -465,12 +469,21 @@ static int install_landlock(int read_fd) {
   attr.handled_access_fs = fs;
   int fd = (int)syscall(SYS_landlock_create_ruleset, &attr, sizeof attr, 0);
   if (fd < 0) return -1;
-  /* The one allowance: reading, and nothing else, beneath the directory the caller named.
-   * A rule that cannot be added refuses the run rather than leaving the guest with less
-   * than its caller was promised. */
+  /* The read-only fixture allowance, when the caller named one. */
   if (read_fd >= 0) {
     uint64_t allowed = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR;
     if (open_path_beneath(fd, read_fd, allowed) != 0) {
+      close(fd);
+      return -2;
+    }
+  }
+  /* The writable output directory allowance, when the caller named one. */
+  if (write_fd >= 0) {
+    uint64_t allowed = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR |
+                       LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_MAKE_REG |
+                       LANDLOCK_ACCESS_FS_REMOVE_FILE;
+    if (abi >= 3) allowed |= LANDLOCK_ACCESS_FS_TRUNCATE;
+    if (open_path_beneath(fd, write_fd, allowed) != 0) {
       close(fd);
       return -2;
     }
@@ -515,6 +528,7 @@ typedef struct {
   uint64_t stack_bytes;
   const char *root;
   const char *fixture_dir;
+  const char *output_dir;
   uint64_t cpu_ms, rss_bytes;
 } guest_plan;
 #define MAX_REGIONS 20
@@ -526,7 +540,7 @@ typedef struct {
  * runs, so nothing here can change a verdict. */
 typedef struct {
   volatile uint64_t code_base, code_len, input_base, stack_top, stack_base, stack_len, entry, top;
-  volatile int64_t root, fs, fixture;
+  volatile int64_t root, fs, fixture, output;
   volatile int region_count;
   volatile region_rec region[MAX_REGIONS];
 } shared_page;
@@ -885,11 +899,10 @@ static void child_run(const guest_plan *plan) {
    * here, before the root changes. */
   int read_fd = plan->fixture_dir == NULL ? -1 : open(plan->fixture_dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
   if (plan->fixture_dir != NULL && read_fd < 0) _exit(CHILD_NO_FIXTURE);
-  /* The one directory a whole program may read is mounted read-only inside the empty
-   * root, at a fixed name, before the root is entered. A host that refuses the mount (an
-   * unprivileged namespace on Ubuntu denies CAP_SYS_ADMIN) keeps the directory reachable
-   * through the ruleset alone: the run then has no root to enter, every path but the
-   * fixture is denied by the ruleset, and the reply names the path the guest must use. */
+  int write_fd = plan->output_dir == NULL ? -1 : open(plan->output_dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+  if (plan->output_dir != NULL && write_fd < 0) _exit(CHILD_NO_OUTPUT);
+  /* The read-only fixture directory and optional writable output directory are bind-mounted
+   * inside the empty root before chroot. */
   int fixture_mounted = 0;
   if (read_fd >= 0 && plan->root != NULL) {
     char target[4096];
@@ -897,6 +910,13 @@ static void child_run(const guest_plan *plan) {
         mount(plan->fixture_dir, target, NULL, MS_BIND | MS_REC, NULL) == 0 &&
         mount(NULL, target, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) == 0)
       fixture_mounted = 1;
+  }
+  int output_mounted = 0;
+  if (write_fd >= 0 && plan->root != NULL) {
+    char target[4096];
+    if (snprintf(target, sizeof target, "%s/output", plan->root) > 0 && mkdir(target, 0755) == 0 &&
+        mount(plan->output_dir, target, NULL, MS_BIND | MS_REC, NULL) == 0)
+      output_mounted = 1;
   }
   if (plan->root != NULL && chroot(plan->root) == 0 && chdir("/") == 0) root_ok = 1;
 
@@ -968,10 +988,11 @@ static void child_run(const guest_plan *plan) {
   if (cpu_s < 1) cpu_s = 1;
   uint64_t as_limit = 0;
   if (add_u64(mapped, plan->rss_bytes, &as_limit) != 0) _exit(CHILD_ELF_LAYOUT);
+  uint64_t fsize_limit = plan->output_dir != NULL ? OUTPUT_FSIZE_LIMIT : 0;
   set_limit(RLIMIT_CORE, 0, 0);
   set_limit(RLIMIT_CPU, cpu_s, cpu_s + 1);
   set_limit(RLIMIT_AS, as_limit, as_limit);
-  set_limit(RLIMIT_FSIZE, 0, 0);
+  set_limit(RLIMIT_FSIZE, fsize_limit, fsize_limit);
   set_limit(RLIMIT_NOFILE, 8, 8);
   set_limit(RLIMIT_STACK, stack_bytes, stack_bytes);
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(120);
@@ -981,16 +1002,19 @@ static void child_run(const guest_plan *plan) {
   g_entry_len = plan->input_len;
   g_entry_stack = stack_top;
 
-  int fs_ok = install_landlock(read_fd) == 0;
-  /* With a root to enter, the fixture is reachable only through the mount: a host that
-   * refused the mount has no path to give the guest, so the run does not happen. Without
-   * a root, the ruleset is the boundary and the fixture keeps the path the caller gave. */
+  int fs_ok = install_landlock(read_fd, write_fd) == 0;
+  /* With a root to enter, the fixture and output dirs are reachable only through their mounts.
+   * Without a root, the Landlock ruleset is the boundary and each keeps the path the caller gave. */
   int fixture_ok = fixture_mounted || (read_fd >= 0 && fs_ok && !root_ok);
   if (read_fd >= 0 && !fixture_ok) _exit(CHILD_NO_FIXTURE);
   if (read_fd >= 0) close(read_fd);
+  int output_ok = output_mounted || (write_fd >= 0 && fs_ok && !root_ok);
+  if (write_fd >= 0 && !output_ok) _exit(CHILD_NO_OUTPUT);
+  if (write_fd >= 0) close(write_fd);
   g_share->root = root_ok;
   g_share->fs = fs_ok;
   g_share->fixture = fixture_mounted;
+  g_share->output = output_mounted;
   /* Two independent ways to keep host paths away, and at least one has to hold: the empty
    * root takes the paths away where the host allows chroot, and the ruleset denies every
    * file access where it does not. With neither, the guest would run with the host's file
@@ -1584,7 +1608,7 @@ static int resolve_slots(const elf_image *image, int program, uint64_t code_len,
 
 int main(int argc, char **argv) {
   const char *code_path = NULL, *stdin_path = NULL, *root_path = NULL;
-  const char *elf_path = NULL, *fixture_path = NULL, *syscall_spec = NULL;
+  const char *elf_path = NULL, *fixture_path = NULL, *output_path = NULL, *syscall_spec = NULL;
   const char *extra_argv[MAX_ARGV];
   int extra_argc = 0;
   uint64_t timeout_ms = 2000, cpu_ms = 1000, rss_bytes = 16 * 1024 * 1024;
@@ -1610,6 +1634,7 @@ int main(int argc, char **argv) {
     if (*v == 0) return fail(2, "usage", a);
     if (strcmp(a, "--elf") == 0) elf_path = v;
     else if (strcmp(a, "--fixture-dir") == 0) fixture_path = v;
+    else if (strcmp(a, "--output-dir") == 0) output_path = v;
     else if (strcmp(a, "--allow-syscalls") == 0) syscall_spec = v;
     else if (strcmp(a, "--argv") == 0) {
       if (extra_argc >= MAX_ARGV - 1) return fail(2, "too-many-arguments", "--argv");
@@ -1653,7 +1678,8 @@ int main(int argc, char **argv) {
   }
   if (elf_path != NULL && code_path != NULL) return fail(2, "usage", "pass either --elf or --code, not both");
   if (elf_path == NULL && code_path == NULL) return fail(2, "usage", "--code FILE or --elf FILE is required");
-  if (elf_path == NULL && (fixture_path != NULL || extra_argc > 0)) return fail(2, "usage", "--argv and --fixture-dir need --elf");
+  if (elf_path == NULL && (fixture_path != NULL || output_path != NULL || extra_argc > 0))
+    return fail(2, "usage", "--argv, --fixture-dir, and --output-dir need --elf");
   /* A trace is one entry per instruction, and a whole program has far more of them than a
    * trace of a leaf is meant to hold. */
   if (elf_path != NULL && trace) return fail(2, "usage", "--trace needs --code");
@@ -1683,7 +1709,7 @@ int main(int argc, char **argv) {
   if (cpu_ms < 1) cpu_ms = 1;
   if (cpu_ms > MAX_TIMEOUT_MS) cpu_ms = MAX_TIMEOUT_MS;
   if (rss_bytes > MAX_RSS_BYTES) rss_bytes = MAX_RSS_BYTES;
-  if (stdout_cap > MAX_CAPTURE) stdout_cap = MAX_CAPTURE;
+  if (stdout_cap > MAX_STDOUT_CAPTURE) stdout_cap = MAX_STDOUT_CAPTURE;
   if (stderr_cap > MAX_CAPTURE) stderr_cap = MAX_CAPTURE;
 
   int too_large = 0;
@@ -1698,6 +1724,19 @@ int main(int argc, char **argv) {
   if (elf_path != NULL) {
     const char *error = NULL;
     if (elf_parse(code, code_len, &image, &error) != 0) return fail(2, error, NULL);
+    uint64_t needed = stack_bytes;
+    for (int i = 0; i < image.count; i++) {
+      if (add_u64(needed, image.segment[i].len, &needed) != 0) {
+        return fail(2, "rss-limit-exceeded", "ELF segments exceed the address-space bound");
+      }
+    }
+    if (needed > rss_bytes) {
+      char detail[192];
+      snprintf(detail, sizeof detail,
+               "ELF segments and stack require %llu bytes, which exceeds --rss-bytes %llu; raise --rss-bytes to at least %llu",
+               (unsigned long long)needed, (unsigned long long)rss_bytes, (unsigned long long)needed);
+      return fail(2, "rss-limit-exceeded", detail);
+    }
   }
   /* A breakpoint the caller named has to land on a byte the guest can execute, and that is
    * decided here, before anything runs. */
@@ -1720,6 +1759,11 @@ int main(int argc, char **argv) {
   if (fixture_path != NULL) {
     int probe = open(fixture_path, O_PATH | O_DIRECTORY | O_CLOEXEC);
     if (probe < 0) return fail(2, "fixture-unreadable", fixture_path);
+    close(probe);
+  }
+  if (output_path != NULL) {
+    int probe = open(output_path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (probe < 0) return fail(2, "output-unreadable", output_path);
     close(probe);
   }
   int in_fd = open(stdin_path != NULL ? stdin_path : "/dev/null", O_RDONLY);
@@ -1789,6 +1833,7 @@ int main(int argc, char **argv) {
     plan.stack_bytes = stack_bytes;
     plan.root = namespaces ? root_dir : NULL;
     plan.fixture_dir = fixture_path;
+    plan.output_dir = output_path;
     plan.cpu_ms = cpu_ms;
     plan.rss_bytes = rss_bytes;
     child_run(&plan);
@@ -1831,6 +1876,10 @@ int main(int argc, char **argv) {
   if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_NO_FIXTURE) {
     if (made_root) rmdir(root);
     return fail(2, "fixture-unavailable", "the run cannot mount the fixture directory read-only");
+  }
+  if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_NO_OUTPUT) {
+    if (made_root) rmdir(root);
+    return fail(2, "output-unavailable", "the run cannot mount the output directory read-write");
   }
   /* The kernel refused the debug registers, so no guest instruction ran and the slots the
    * caller asked for were never there: the run is refused instead of going on without them. */
@@ -1973,6 +2022,20 @@ int main(int argc, char **argv) {
              where, g_share->fixture ? "true" : "false");
   } else {
     out_addf(&b, ",\"fixture\":null");
+  }
+  if (elf_path != NULL && output_path != NULL) {
+    char wherever[4096];
+    const char *where = output_path;
+    if (g_share->output && g_share->root) {
+      where = "/output";
+    } else if (g_share->output && root_dir != NULL &&
+               snprintf(wherever, sizeof wherever, "%s/output", root_dir) > 0) {
+      where = wherever;
+    }
+    out_addf(&b, ",\"output\":{\"path\":\"%s\",\"readOnly\":false,\"mounted\":%s}",
+             where, g_share->output ? "true" : "false");
+  } else {
+    out_addf(&b, ",\"output\":null");
   }
   /* Every mapping the guest can touch, in the order it was made. */
   out_addf(&b, ",\"regions\":[");
