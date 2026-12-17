@@ -207,10 +207,16 @@ metadata that the verifier would trust instead of reading the bytes.
   only its own digest is not a rollback target.
 - Rollback restores the range table with the image: `project.json` takes the ranges the
   target receipt recorded, so the lengths on disk are the lengths that receipt verified.
-  A rollback that refuses puts the table back as it was. Fields a rollback does not set
-  stay as they were. `catalog_ranges` is rebuilt from the restored table: it carries one
-  record, re-derived from the bundle that range pins, for each range the restored table
-  places, and no record for a range the target revision does not place.
+- Rollback restores `intent.md` and `tests/public.json` with the image, because they are the
+  criteria that revision's receipt names. The target's receipt is checked against the criteria
+  stored with it, so a rollback across a write that replaced the criteria restores both. A
+  snapshot stored before the criteria were kept beside the image has neither file, and it is a
+  rollback target only while the project's working criteria still hash to the digests its
+  receipt names; otherwise the rollback is refused as `receipt-untrusted` and nothing moves.
+  A rollback that refuses puts the table back as it was. Fields a rollback does not set stay as
+  they were. `catalog_ranges` is rebuilt from the restored table: it carries one record,
+  re-derived from the bundle that range pins, for each range the restored table places, and no
+  record for a range the target revision does not place.
 - A publication or a rollback replaces `app` through a rename over that entry. Both refuse
   an `app`, or a project directory, that is a symbolic link, so a working image never lands
   outside the project.
@@ -374,16 +380,49 @@ not an address, or `perf-empty` when it holds no samples.
 
 ## 8. `observe`
 
-Read-only. Never mutates a project. Returns JSON with:
+Read-only. Never mutates a project. It reads the current revision, authenticates its receipt,
+and reports one range. Without `--range` it reports the first range the receipt records.
 
-- the requested range's bytes, bounded by a caller-supplied maximum;
-- `range_id`, `capacity`, `used_length`, and the range digest;
-- decoded instruction boundaries with a byte-offset ruler;
-- incoming and outgoing register facts for the range;
-- the allowed branch and call targets, inside and outside the range;
-- the authenticated `receipt.json` for the current revision;
-- if the last attempt failed, the first failing witness and its expected-versus-actual
-  output.
+The report holds:
+
+- `revision`: the digest of the current revision;
+- `range_id`, `file_offset`, `image_relative_va`, `capacity`, `used_length`, and `digest`,
+  the digest of the range's used bytes;
+- `bytes_hex`: the used bytes of the range;
+- `allowed_edges`: the offsets inside the range a caller may enter;
+- `receipt_digest`: the digest of the sealed receipt of the current revision;
+- `instructions`: the decoded instruction boundaries of the used bytes, each with `offset`,
+  `length`, `bytes_hex`, `op`, and `target`, the offset a direct transfer reaches (null for
+  every other instruction). An empty list means the bytes did not decode;
+- `flow`, with `--flow` only, because a large range carries one state per instruction: the
+  verifier's abstract state before every instruction, solved the way `test` and `edit` verify
+  the range, with the project's ABI profile and the call targets the receipt's catalog
+  placements resolve. It is either
+  `{"ok": true, "steps": [{"offset": <n>, "state": <state>}, ...]}`, one step per instruction
+  in the same order as `instructions`, or `{"ok": false, "code": <code>, "message": <text>,
+  "offset": <n|null>}` when the verifier proves nothing for the range. A range that holds a
+  catalog placement reports `catalog-range`, because its bundle contract verifies it and no
+  leaf proof exists for it.
+
+One `state` reports what the verifier proved before an instruction:
+
+- `length`: `region`, the region the length variable measures, with `lo` and `hi`, the bounds
+  proven at this point;
+- `registers`: the registers holding a proven value, in register order, each with a `name`
+  and a `value` of kind `int` (`lo`, `hi`, `max_minus_len`) or `ptr` (`region`, `off_lo`,
+  `off_hi`, `nullable`, `max_off_minus_len`);
+- `saved`: the callee-saved registers that still hold the value they arrived with;
+- `frame`: `rsp_offset`, how far the current `rsp` sits below the entry `rsp`, `frame_bytes`,
+  the deepest frame any path reached, `pushes`, and `slots`, each slot at its `depth` below
+  the entry `rsp` with a `value` (`saved <reg>`, `spill <value>`, or `local`);
+- `flags`: the last comparison the flags hold, as `cmp rdx,rsi`, `test rsi,rsi`, or
+  `zf(rax) = 0`, or null;
+- `regions`: every other region a pointer may name, with `id`, `len_lo`, `len_hi`,
+  `writable`, and `related`.
+
+A project with no published revision reports `ranges` 0. An unknown range name is refused as
+`range-unknown`, and a receipt that does not authenticate is refused as `receipt-untrusted`
+before anything from it is reported.
 
 ## 9. `edit` and `write`
 
@@ -410,9 +449,15 @@ bytes, sets `used_length` to the new leaf's size, and refills the rest of the ca
 {
   "base_digest": "sha256:…",
   "range_id": "leaf_main",
-  "leaf_hex": "31 c0 48 89 f0 c3"
+  "leaf_hex": "31 c0 48 89 f0 c3",
+  "intent_sha256": "sha256:…",
+  "tests_sha256": "sha256:…"
 }
 ```
+
+`intent_sha256` and `tests_sha256` are present only on the first authored write over a skeleton,
+where they name the criteria the leaf is accepted against. A later write that names them is
+refused as `criteria-frozen`.
 
 A write that publishes a shorter leaf than the range held moves `used_length` down and republishes
 the trap padding behind it. The range's `file_offset` and `capacity` are not part of the request:
@@ -460,6 +505,20 @@ Rules, all mandatory, for both primitives:
     and leaves every other field of the file as it was. The one field it re-derives is a
     `catalog_ranges` record for a range that holds a catalog placement, because that record
     describes the bundle the range pins.
+11. **The criteria are frozen, except on the first authored write.** A range that starts from a
+    skeleton holds a starter leaf, and the skeleton's `intent.md` and `tests/public.json`
+    describe that starter. The first write over the skeleton may replace both, because the
+    bytes and the criteria they are accepted against are published in one revision: the
+    request names `intent_sha256` and `tests_sha256` beside `leaf_hex`. Every revision records
+    the criteria it was accepted against, and a later write that names new criteria is refused
+    as `criteria-frozen`; from then on the criteria change with no command, and later
+    authoring is `edit`. A working `intent.md` or `tests/public.json` that is not the text the
+    accepted revision recorded is refused as `receipt-untrusted`.
+12. **The criteria files are written by rename, inside the project.** `intent.md`,
+    `tests/`, and `tests/public.json` are written to a fresh file and swapped in by rename, and
+    a symbolic link at either name, or a path that resolves outside the project directory, is
+    refused as `project-symlink`. A project is untrusted input, so an author's link never sends
+    the tool's text to a file the project does not own.
 
 ### 9.1 `offset propose`
 

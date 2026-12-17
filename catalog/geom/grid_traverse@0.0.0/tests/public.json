@@ -1,0 +1,16 @@
+{
+  "cases": [
+    {
+      "name": "single_voxel_hit",
+      "dims": [4, 4, 4],
+      "solid": [[2, 1, 1]],
+      "origin": [0.5, 1.5, 1.5, 0.0],
+      "dir": [1.0, 0.0, 0.0, 0.0],
+      "max_steps": 32,
+      "tmax": 100.0,
+      "expected_hit": 1,
+      "expected_xyz": [2, 1, 1],
+      "expected_t": 1.5
+    }
+  ]
+}

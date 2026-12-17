@@ -9,44 +9,28 @@
  * can be checked against an outside decoder on forms no profile accepts yet.
  */
 
-export type RegisterWidth = 8 | 16 | 32 | 64;
-export type VectorWidth = 128 | 256 | 512;
-export type OperandWidth = RegisterWidth | VectorWidth;
+import {
+  X86_64_ARCH,
+  archGprIndex,
+  archNormalizeReg,
+  archRegName64,
+  archWidthOfReg,
+  type ArchId,
+} from "../arch/descriptor.ts";
+import type { OperandWidth, RegisterWidth, VectorWidth } from "../arch/insn.ts";
 
-export const REG8: readonly string[] = [
-  "al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil",
-  "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b",
-];
-export const REG8_NO_REX: readonly string[] = [
-  "al", "cl", "dl", "bl", "ah", "ch", "dh", "bh",
-  "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b",
-];
-export const REG16: readonly string[] = [
-  "ax", "cx", "dx", "bx", "sp", "bp", "si", "di",
-  "r8w", "r9w", "r10w", "r11w", "r12w", "r13w", "r14w", "r15w",
-];
-export const REG32: readonly string[] = [
-  "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi",
-  "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d",
-];
-export const REG64: readonly string[] = [
-  "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
-  "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
-];
-export const REG_XMM: readonly string[] = [
-  "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
-  "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
-];
-export const REG_YMM: readonly string[] = [
-  "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
-  "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
-];
-export const REG_ZMM: readonly string[] = [
-  "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7",
-  "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15",
-];
+export type { OperandWidth, RegisterWidth, VectorWidth };
+
+export const REG8: readonly string[] = X86_64_ARCH.gpr8;
+export const REG8_NO_REX: readonly string[] = X86_64_ARCH.gpr8NoRex;
+export const REG16: readonly string[] = X86_64_ARCH.gpr16;
+export const REG32: readonly string[] = X86_64_ARCH.gpr32;
+export const REG64: readonly string[] = X86_64_ARCH.gpr64;
+export const REG_XMM: readonly string[] = X86_64_ARCH.vectorRegs;
+export const REG_YMM: readonly string[] = X86_64_ARCH.vectorRegs256;
+export const REG_ZMM: readonly string[] = X86_64_ARCH.vectorRegs512;
 /** The AVX-512 mask registers k0 through k7. */
-export const REG_K: readonly string[] = ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"];
+export const REG_K: readonly string[] = X86_64_ARCH.maskRegs;
 
 export function vectorName(index: number, width: VectorWidth): string {
   if (width === 512) return REG_ZMM[index] as string;
@@ -76,63 +60,31 @@ export function regName(index: number, width: RegisterWidth, rexPresent: boolean
   return REG64[index] as string;
 }
 
-/** O(1) lookup from any GPR name (64/32/16/8-bit, including high-byte) to its index 0..15. */
-const GPR_INDEX_MAP: Map<string, number> = new Map<string, number>();
-for (let i = 0; i < 16; i++) {
-  GPR_INDEX_MAP.set(REG64[i] as string, i);
-  GPR_INDEX_MAP.set(REG32[i] as string, i);
-  GPR_INDEX_MAP.set(REG16[i] as string, i);
-  GPR_INDEX_MAP.set(REG8[i] as string, i);
-}
-GPR_INDEX_MAP.set("ah", 0);
-GPR_INDEX_MAP.set("ch", 1);
-GPR_INDEX_MAP.set("dh", 2);
-GPR_INDEX_MAP.set("bh", 3);
-
 /** The integer index 0..15 of a general-purpose register at any width, or -1 for non-GPRs. */
 export function gprIndex(name: string): number {
-  const idx = GPR_INDEX_MAP.get(name);
-  return idx === undefined ? -1 : idx;
+  return archGprIndex(X86_64_ARCH, name);
 }
 
 /** The canonical 64-bit name of a general-purpose register index 0..15. */
 export function regName64(index: number): string {
-  return REG64[index] as string;
+  return archRegName64(X86_64_ARCH, index);
 }
 
 /** Maps any width-specific register name to its 64-bit name, which identifies it. */
 export function normalizeReg(name: string): string {
-  const idx = GPR_INDEX_MAP.get(name);
-  return idx === undefined ? name : (REG64[idx] as string);
+  return archNormalizeReg(X86_64_ARCH, name);
 }
 
 export function widthOfReg(name: string): OperandWidth {
-  if (name === "ah" || name === "ch" || name === "dh" || name === "bh") {
-    return 8;
-  }
-  for (let i = 0; i < 16; i++) {
-    if (name === REG64[i]) return 64;
-    if (name === REG32[i]) return 32;
-    if (name === REG16[i]) return 16;
-    if (name === REG8[i]) return 8;
-    if (name === REG_XMM[i]) return 128;
-    if (name === REG_YMM[i]) return 256;
-    if (name === REG_ZMM[i]) return 512;
-  }
-  for (let i = 0; i < REG_K.length; i++) {
-    if (name === REG_K[i]) return 64;
-  }
-  return 64;
+  return archWidthOfReg(X86_64_ARCH, name);
 }
 
-export const CALLEE_SAVED: readonly string[] = ["rbx", "rbp", "r12", "r13", "r14", "r15"];
-export const CALLER_SAVED: readonly string[] = [
-  "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11",
-];
+export const CALLEE_SAVED: readonly string[] = X86_64_ARCH.calleeSaved;
+export const CALLER_SAVED: readonly string[] = X86_64_ARCH.callerSaved;
 
 export type LeafProfile = {
   id: string;
-  target: string;
+  target: ArchId;
   abi: string;
   maxLeafBytes: number;
   maxInputBytes: number;
@@ -168,86 +120,86 @@ export type LeafProfile = {
 
 export const LEAF_PROFILE: LeafProfile = {
   id: "zerolang-leaf-v1",
-  target: "linux-x86_64",
+  target: X86_64_ARCH.id,
   abi: "zerolang-leaf-v1",
   maxLeafBytes: 128,
   maxInputBytes: 4096,
   maxStackBytes: 64,
   maxFrameBytes: 64,
   maxLocalBytes: 0,
-  redZoneBytes: 128,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
   widenCap: 8192,
   allowedSideEffects: ["pure"],
-  trapByte: 0xcc,
-  stackReg: "rsp",
-  inputPointerReg: "rdi",
-  inputLengthReg: "rsi",
-  resultReg: "rax",
-  calleeSaved: CALLEE_SAVED,
-  callerSaved: CALLER_SAVED,
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
 };
 
 export const FUNC_V2_PROFILE: LeafProfile = {
   id: "zerolang-func-v2",
-  target: "linux-x86_64",
+  target: X86_64_ARCH.id,
   abi: "zerolang-func-v2",
   maxLeafBytes: 4096,
   maxInputBytes: 4096,
   maxStackBytes: 512,
   maxFrameBytes: 512,
   maxLocalBytes: 512,
-  redZoneBytes: 128,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
   widenCap: 8192,
   allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
-  trapByte: 0xcc,
-  stackReg: "rsp",
-  inputPointerReg: "rdi",
-  inputLengthReg: "rsi",
-  resultReg: "rax",
-  calleeSaved: CALLEE_SAVED,
-  callerSaved: CALLER_SAVED,
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
 };
 
 export const SIMD_PROFILE: LeafProfile = {
   id: "zerolang-simd-v1",
-  target: "linux-x86_64",
+  target: X86_64_ARCH.id,
   abi: "zerolang-simd-v1",
   maxLeafBytes: 4096,
   maxInputBytes: 4096,
   maxStackBytes: 512,
   maxFrameBytes: 512,
   maxLocalBytes: 512,
-  redZoneBytes: 128,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
   widenCap: 8192,
   allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
-  trapByte: 0xcc,
-  stackReg: "rsp",
-  inputPointerReg: "rdi",
-  inputLengthReg: "rsi",
-  resultReg: "rax",
-  calleeSaved: CALLEE_SAVED,
-  callerSaved: CALLER_SAVED,
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
 };
 
 export const MODULE_PROFILE: LeafProfile = {
   id: "zerolang-module-v1",
-  target: "linux-x86_64",
+  target: X86_64_ARCH.id,
   abi: "zerolang-module-v1",
   maxLeafBytes: 65536,
   maxInputBytes: 4096,
   maxStackBytes: 4096,
   maxFrameBytes: 4096,
   maxLocalBytes: 4096,
-  redZoneBytes: 128,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
   widenCap: 8192,
   allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
-  trapByte: 0xcc,
-  stackReg: "rsp",
-  inputPointerReg: "rdi",
-  inputLengthReg: "rsi",
-  resultReg: "rax",
-  calleeSaved: CALLEE_SAVED,
-  callerSaved: CALLER_SAVED,
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
 };
 
 /**

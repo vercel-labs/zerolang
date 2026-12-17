@@ -8,9 +8,10 @@
  * counter grows past the profile's widening cap and becomes `top`, so the proof cannot
  * be made.
  */
-import type { DecodedInsn } from "./decode-x64.ts";
+import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import { callWritesRegs, type CallTarget } from "./calls.ts";
-import { dominates, type Cfg, type Violation } from "./cfg.ts";
+import { dominates, type Cfg, type NaturalLoop, type Violation } from "./cfg.ts";
 import { MAX_TRACKED, isInt, regIndex, type FlowState, type RegVal } from "./domain.ts";
 import { applyInsn, negateCondition, refineOnBranch } from "./transfer.ts";
 import type { LeafProfile } from "./isa-profile.ts";
@@ -63,73 +64,116 @@ function insnWrites(insn: DecodedInsn, callTargets: ReadonlyMap<number, CallTarg
   return insn.writesRegs;
 }
 
-/** Tries to certify one loop with one candidate induction register. */
-function certifyWith(
+/**
+ * Tries to certify all back edges of one loop header jointly with one common induction
+ * register `reg`. Every write to `reg` across the union of the header's loop bodies must
+ * move `reg` by a nonzero constant step in the same direction without wrap or underflow,
+ * and every back edge must have a single dominating update and a bounded value.
+ */
+function certifyHeaderWith(
   insns: readonly DecodedInsn[],
   cfg: Cfg,
   states: readonly FlowState[],
   profile: LeafProfile,
-  body: readonly number[],
-  back: number,
+  headerLoops: readonly NaturalLoop[],
+  unionBody: readonly number[],
   reg: string,
   callTargets: ReadonlyMap<number, CallTarget> | null,
 ): Refusal | null {
-  let updateIndex = -1;
-  for (const index of body) {
+  let commonSign = 0;
+
+  // Every write to `reg` anywhere in the union body must be a constant step in the same
+  // direction with no wrap or underflow, so multiple back edges cannot oscillate or reset
+  // the induction register.
+  for (const index of unionBody) {
     const insn = insns[index] as DecodedInsn;
+    let writesReg = false;
     for (const written of insnWrites(insn, callTargets)) {
       if (written === reg) {
-        updateIndex = index;
+        writesReg = true;
+        break;
       }
     }
+    if (!writesReg) {
+      continue;
+    }
+    const step = stepOf(insn, states[index] as FlowState, reg);
+    if (step === null) {
+      return refuse(insn, "the counter update is not inc, dec, add, sub, or lea with a nonzero constant step");
+    }
+    const sign = step.delta > 0 ? 1 : -1;
+    if (commonSign === 0) {
+      commonSign = sign;
+    } else if (commonSign !== sign) {
+      return refuse(insn, "the counter moves in opposite directions across loop paths, so it can oscillate");
+    }
+    const before = states[index] as FlowState;
+    const beforeValue = before.regs[regIndex(reg)] as RegVal;
+    if (!isInt(beforeValue)) {
+      return refuse(insn, "the counter has no bounded value at its update, so a wrap cannot be ruled out");
+    }
+    if (step.delta > 0 && beforeValue.hi + step.delta > MAX_TRACKED) {
+      return refuse(insn, "the counter can wrap at its update");
+    }
+    if (step.delta < 0 && beforeValue.lo + step.delta < 0) {
+      return refuse(insn, "the counter can underflow at its update");
+    }
   }
-  const updateInsn = insns[updateIndex] as DecodedInsn;
 
-  if (!dominates(cfg, updateIndex, back)) {
-    return refuse(updateInsn, "a path reaches the back edge without the counter update");
+  if (commonSign === 0) {
+    const firstBack = insns[(headerLoops[0] as NaturalLoop).back] as DecodedInsn;
+    return refuse(firstBack, "the loop body does not update the counter");
   }
 
-  const step = stepOf(updateInsn, states[updateIndex] as FlowState, reg);
-  if (step === null) {
-    return refuse(updateInsn, "the counter update is not inc, dec, add, sub, or lea with a nonzero constant step");
-  }
+  // Every back edge of the header must be dominated by its single counter update in its
+  // natural loop body and carry a bounded value on the back-edge branch.
+  for (const loop of headerLoops) {
+    let updateIndex = -1;
+    let bodyWrites = 0;
+    for (const index of loop.body) {
+      const insn = insns[index] as DecodedInsn;
+      for (const written of insnWrites(insn, callTargets)) {
+        if (written === reg) {
+          bodyWrites += 1;
+          updateIndex = index;
+        }
+      }
+    }
+    const backInsn = insns[loop.back] as DecodedInsn;
+    if (bodyWrites !== 1 || updateIndex < 0) {
+      return refuse(backInsn, "the loop body does not write the counter exactly once on this back edge");
+    }
+    const updateInsn = insns[updateIndex] as DecodedInsn;
+    if (!dominates(cfg, updateIndex, loop.back)) {
+      return refuse(updateInsn, "a path reaches the back edge without the counter update");
+    }
 
-  const before = states[updateIndex] as FlowState;
-  const beforeValue = before.regs[regIndex(reg)] as RegVal;
-  if (!isInt(beforeValue)) {
-    return refuse(updateInsn, "the counter has no bounded value at its update, so a wrap cannot be ruled out");
-  }
-  if (step.delta > 0 && beforeValue.hi + step.delta > MAX_TRACKED) {
-    return refuse(updateInsn, "the counter can wrap at its update");
-  }
-  if (step.delta < 0 && beforeValue.lo + step.delta < 0) {
-    return refuse(updateInsn, "the counter can underflow at its update");
-  }
-
-  const backInsn = insns[back] as DecodedInsn;
-  const applied = applyInsn(states[back] as FlowState, backInsn, profile, callTargets);
-  if (applied.ok === false) {
-    const problem = applied.violation;
-    return { code: problem.code, offset: problem.offset, bytesHex: problem.bytesHex, message: problem.message };
-  }
-  let backState: FlowState | null = applied.state;
-  if (backInsn.opClass === "jcc" && backInsn.condition !== null) {
-    const taken = refineOnBranch(applied.state, backInsn.condition);
-    const fall = refineOnBranch(applied.state, negateCondition(backInsn.condition));
-    backState = taken !== null ? taken : fall;
-  }
-  const backValue = backState === null ? null : (backState.regs[regIndex(reg)] as RegVal);
-  if (backValue === null || !isInt(backValue)) {
-    return refuse(
-      backInsn,
-      "the counter has no bounded value on the back edge, so the branch cannot be shown to depend on progress",
-    );
-  }
-  if (step.delta > 0 && backValue.hi > profile.widenCap) {
-    return refuse(backInsn, "the counter is not bounded by a guard on the path to the back edge, so the loop need not terminate");
-  }
-  if (step.delta < 0 && (backValue.lo < 0 || backValue.hi > profile.widenCap)) {
-    return refuse(backInsn, "the decreasing counter is not bounded on the back edge, so the loop need not terminate");
+    const applied = applyInsn(states[loop.back] as FlowState, backInsn, profile, callTargets);
+    if (applied.ok === false) {
+      const problem = applied.violation;
+      return { code: problem.code, offset: problem.offset, bytesHex: problem.bytesHex, message: problem.message };
+    }
+    let backState: FlowState | null = applied.state;
+    if (backInsn.opClass === "jcc" && backInsn.condition !== null) {
+      const headerOffset = (insns[loop.header] as DecodedInsn).offset;
+      const isTakenBack = backInsn.branchTarget === headerOffset;
+      backState = isTakenBack
+        ? refineOnBranch(applied.state, backInsn.condition)
+        : refineOnBranch(applied.state, negateCondition(backInsn.condition));
+    }
+    const backValue = backState === null ? null : (backState.regs[regIndex(reg)] as RegVal);
+    if (backValue === null || !isInt(backValue)) {
+      return refuse(
+        backInsn,
+        "the counter has no bounded value on the back edge, so the branch cannot be shown to depend on progress",
+      );
+    }
+    if (commonSign > 0 && backValue.hi > profile.widenCap) {
+      return refuse(backInsn, "the counter is not bounded by a guard on the path to the back edge, so the loop need not terminate");
+    }
+    if (commonSign < 0 && (backValue.lo < 0 || backValue.hi > profile.widenCap)) {
+      return refuse(backInsn, "the decreasing counter is not bounded on the back edge, so the loop need not terminate");
+    }
   }
   return null;
 }
@@ -141,41 +185,66 @@ export function certifyLoops(
   profile: LeafProfile,
   callTargets: ReadonlyMap<number, CallTarget> | null = null,
 ): LoopVerdict {
-  const headerCandidates: Map<number, string[]> = new Map<number, string[]>();
+  // Group natural loops by header so multi-back-edge loops are certified jointly under one
+  // common monotone ranking register instead of allowing opposing updates per back edge.
+  const headers: number[] = [];
+  const byHeader = new Map<number, NaturalLoop[]>();
   for (const loop of cfg.loops) {
-    let candidates = headerCandidates.get(loop.header);
-    if (candidates === undefined) {
-      if (callTargets !== null) {
-        for (const index of loop.body) {
-          const insn = insns[index] as DecodedInsn;
-          if (insn.opClass === "call") {
-            const target = callTargets.get(insn.offset);
-            if (target !== undefined && target.contract.termination.kind === "os_blocking") {
-              return {
+    let list = byHeader.get(loop.header);
+    if (list === undefined) {
+      list = [];
+      byHeader.set(loop.header, list);
+      headers.push(loop.header);
+    }
+    list.push(loop);
+  }
+
+  for (const header of headers) {
+    const headerLoops = byHeader.get(header) as NaturalLoop[];
+    const unionBody: number[] = [];
+    for (const loop of headerLoops) {
+      for (const index of loop.body) {
+        if (unionBody.indexOf(index) < 0) {
+          unionBody.push(index);
+        }
+      }
+    }
+
+    if (callTargets !== null) {
+      for (const index of unionBody) {
+        const insn = insns[index] as DecodedInsn;
+        if (insn.opClass === "call") {
+          const target = callTargets.get(insn.offset);
+          if (target !== undefined && target.contract.termination.kind === "os_blocking") {
+            return {
+              ok: false,
+              violation: {
                 ok: false,
-                violation: {
-                  ok: false,
-                  code: "non-monotone-back-edge",
-                  offset: insn.offset,
-                  bytesHex: insn.bytesHex,
-                  violatedInvariant: "bounded loop",
-                  message: `call to os_blocking routine ${target.contract.id}@${target.contract.version} is not allowed inside a verified leaf loop`,
-                },
-              };
-            }
+                code: "non-monotone-back-edge",
+                offset: insn.offset,
+                bytesHex: insn.bytesHex,
+                violatedInvariant: "bounded loop",
+                message: `call to os_blocking routine ${target.contract.id}@${target.contract.version} is not allowed inside a verified leaf loop`,
+              },
+            };
           }
         }
       }
-      candidates = [];
-      // Every register may rank a loop except the stack pointer, which the domain tracks
-      // through push and pop, and the input pointer, whose value is an address interval
-      // rather than a count. The input length register ranks a loop like any other count:
-      // it enters at a value no larger than the input limit and the five conditions below
-      // still have to prove its step, its guard, and its bounded value on the back edge.
-      for (const name of ["rax", "rcx", "rdx", "rbx", "rbp", "rsi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]) {
-        if (name === profile.stackReg || name === profile.inputPointerReg) {
-          continue;
-        }
+    }
+
+    const firstLoop = headerLoops[0] as NaturalLoop;
+    const backInsn = insns[firstLoop.back] as DecodedInsn;
+    const candidates: string[] = [];
+    // Every register may rank a loop except the stack pointer, which the domain tracks
+    // through push and pop, and the input pointer, whose value is an address interval
+    // rather than a count. A candidate must be written exactly once in each back edge's
+    // natural loop body so every iteration on every back edge advances it monotonically.
+    for (const name of ["rax", "rcx", "rdx", "rbx", "rbp", "rsi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]) {
+      if (name === profile.stackReg || name === profile.inputPointerReg) {
+        continue;
+      }
+      let fitsAll = true;
+      for (const loop of headerLoops) {
         let count = 0;
         for (const index of loop.body) {
           const insn = insns[index] as DecodedInsn;
@@ -185,13 +254,15 @@ export function certifyLoops(
             }
           }
         }
-        if (count === 1) {
-          candidates.push(name);
+        if (count !== 1) {
+          fitsAll = false;
+          break;
         }
       }
-      headerCandidates.set(loop.header, candidates);
+      if (fitsAll) {
+        candidates.push(name);
+      }
     }
-    const backInsn = insns[loop.back] as DecodedInsn;
 
     if (candidates.length === 0) {
       return {
@@ -209,7 +280,16 @@ export function certifyLoops(
 
     let lastRefusal: Refusal | null = null;
     for (const candidate of candidates) {
-      const refusal = certifyWith(insns, cfg, states, profile, loop.body, loop.back, candidate, callTargets);
+      const refusal = certifyHeaderWith(
+        insns,
+        cfg,
+        states,
+        profile,
+        headerLoops,
+        unionBody,
+        candidate,
+        callTargets,
+      );
       if (refusal === null) {
         lastRefusal = null;
         break;

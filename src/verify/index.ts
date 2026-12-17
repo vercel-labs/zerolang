@@ -12,13 +12,15 @@
  */
 import { createHash } from "node:crypto";
 
+import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import { toHex } from "./bytes.ts";
 import { verifyStructure, type LeafFacts, type Violation } from "./bounds.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
-import { crossCheck, type Disagreement } from "./cross-check.ts";
-import { decodeLeaf, type DecodedInsn } from "./decode-x64.ts";
-import { FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById, profileVerdictFor, type LeafProfile } from "./isa-profile.ts";
+import type { Disagreement } from "./cross-check.ts";
+import { FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById, type LeafProfile } from "./isa-profile.ts";
 import type { HexLine } from "./parse-hex.ts";
 import { checkSourceTargets, readSourceTargets, type SourceTargets } from "./source-targets.ts";
 
@@ -109,7 +111,9 @@ export function verifyLeaf(
     actualTarget: null,
   };
 
-  const decoded = decodeLeaf(bytes);
+  const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
+
+  const decoded = decodeForArch(arch, bytes);
   if (decoded.ok === false) {
     return {
       ...base,
@@ -125,7 +129,7 @@ export function verifyLeaf(
   // the profile under which the bytes are verified decides which of them the routine
   // may contain.
   for (const insn of decoded.insns) {
-    const verdict = profileVerdictFor(profile.id, insn);
+    const verdict = profileVerdictForArch(arch, profile.id, insn);
     if (verdict.ok === false) {
       return {
         ...base,
@@ -154,7 +158,7 @@ export function verifyLeaf(
     };
   }
 
-  const cross = crossCheck(bytes, decoded.insns);
+  const cross = crossCheckForArch(arch, bytes, decoded.insns);
   if (cross.ok === false) {
     return {
       ...base,
@@ -166,7 +170,7 @@ export function verifyLeaf(
   }
 
   if (source !== null) {
-    const read = readSourceTargets(source);
+    const read = readSourceTargets(source, arch);
     if (read.ok === false) {
       const bad = read.problem;
       return {
@@ -182,7 +186,7 @@ export function verifyLeaf(
       };
     }
     base.sourceTargets = { lines: read.lines, labels: read.labels, checked: read.claims.length };
-    const claim = checkSourceTargets(read.claims, decoded.insns, callCtx === null ? null : callCtx.callerVa);
+    const claim = checkSourceTargets(read.claims, decoded.insns, callCtx === null ? null : callCtx.callerVa, arch);
     if (claim !== null) {
       return {
         ...base,

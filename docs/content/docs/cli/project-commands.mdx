@@ -27,6 +27,45 @@ is refused. A program is written into those ranges as bytes, and an edit replace
 Every mutating command verifies all ranges, including the `0xCC` trap byte in the unused part of a
 range, runs any public cases in the guest, and checks receipts against the evaluator's key.
 
+## `zero new`
+
+Starts a project from a template and reports what it placed. It is `zero create --template` with the
+template chosen for you: the first project needs no flag beyond its directory.
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `<dir>` | yes | The directory to make |
+| `--template <name>` | no | The template to start from. Without it, the build's first template, `elf64-pie` |
+| `--leaf <hex>` | no | Starter bytes to use instead of the template's |
+| `--intent-file <path>` | no | Copied into `intent.md` instead of the template's |
+| `--tests-file <path>` | no | Copied into `tests/public.json` instead of the template's, and run before publication |
+
+```sh
+$ zero new count-lines
+```
+
+```json
+{
+  "ok": true,
+  "project": "count-lines",
+  "revision": "sha256:…",
+  "ranges": 1,
+  "bytes": 4224,
+  "template": "elf64-pie",
+  "range_id": "leaf_main",
+  "range_offset": 4096,
+  "range_capacity": 128,
+  "used_length": 4,
+  "starter_hex": "48 89 f0 c3",
+  "next": "zero write --project count-lines --range leaf_main --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json",
+  "cases": []
+}
+```
+
+`starter_hex` is the leaf the project holds, `next` is the command that replaces it, and `cases`
+lists the template's public cases. A directory that already holds a project is refused as `exists`,
+and an unknown template name is a usage error.
+
 ## `zero create`
 
 Creates the project directory, verifies the first leaf, runs the public cases if there are any, and
@@ -89,9 +128,20 @@ $ zero create image --template elf64-pie
   "project": "image",
   "revision": "sha256:…",
   "ranges": 1,
-  "bytes": 4224
+  "bytes": 4224,
+  "template": "elf64-pie",
+  "range_id": "leaf_main",
+  "range_offset": 4096,
+  "range_capacity": 128,
+  "used_length": 4,
+  "starter_hex": "48 89 f0 c3",
+  "next": "zero write --project image --range leaf_main --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json",
+  "cases": []
 }
 ```
+
+A template start reports the starter it placed, the slot it sits in, and the command that replaces
+it. A project created from explicit `--range` tokens reports `template` and `next` as `null`.
 
 The template's container is fixed bytes, so a write to `leaf_main` never rewrites the header or the
 program headers. The skeleton deliberately carries no envelope: nothing in the image reads stdin,
@@ -112,6 +162,7 @@ or one whose range digests do not match the image, is refused as `receipt-untrus
 | --- | --- | --- |
 | `--project <dir>` | yes | The project directory |
 | `--range <id>` | no | The range to read. Without it, the first range in the receipt |
+| `--flow` | no | Adds the verifier's state before every instruction |
 
 ```sh
 $ zero observe --project sum-bytes --range leaf_sum
@@ -136,6 +187,94 @@ $ zero observe --project sum-bytes --range leaf_sum
 `digest` covers the used bytes of the range. `receipt_digest` covers the sealed receipt of the
 current revision, which includes the intent, the tests, and the range table. A project with no
 published revision reports `ranges` 0, and an unknown range name is refused as `range-unknown`.
+
+One more field follows the range's bytes. `instructions` is the decoded boundary of every
+instruction, with `offset`, `length`, `bytes_hex`, `op`, and `target`, the offset a direct
+transfer reaches (null for every other instruction). `--flow` adds `flow`, what the verifier
+proved before each instruction, at the same offsets. A leaf of `31 c0 c3` reports both:
+
+```sh
+$ zero observe --project demo --flow
+```
+
+```json
+{
+  "ok": true,
+  "revision": "sha256:178ea55b87536b413a3ff4598cd42ce7e9ad6dd5ba55916346aaaa106272cc58",
+  "range_id": "leaf_ret",
+  "file_offset": 4096,
+  "image_relative_va": 4096,
+  "capacity": 64,
+  "used_length": 3,
+  "bytes_hex": "31 c0 c3",
+  "allowed_edges": [],
+  "digest": "sha256:251447ee91a9067dcd6ab96703133f617565974cd6c4819021760c4688c91abf",
+  "receipt_digest": "sha256:e247728a219138a10b82e53c4116f2fee111f8e48b3aca55a8080d05d13a8ddb",
+  "instructions": [
+    { "offset": 0, "length": 2, "bytes_hex": "31 c0", "op": "xor", "target": null },
+    { "offset": 2, "length": 1, "bytes_hex": "c3", "op": "ret", "target": null }
+  ],
+  "flow": {
+    "ok": true,
+    "steps": [
+      {
+        "offset": 0,
+        "state": {
+          "length": { "region": "buf", "lo": 0, "hi": 4096 },
+          "registers": [
+            { "name": "rsi", "value": { "kind": "int", "lo": 0, "hi": 4096, "max_minus_len": 0 } },
+            {
+              "name": "rdi",
+              "value": {
+                "kind": "ptr", "region": "buf", "off_lo": 0, "off_hi": 0,
+                "nullable": false, "max_off_minus_len": null
+              }
+            }
+          ],
+          "saved": ["rbx", "rbp", "r12", "r13", "r14", "r15"],
+          "frame": { "rsp_offset": 0, "frame_bytes": 0, "pushes": 0, "slots": [] },
+          "flags": null,
+          "regions": []
+        }
+      },
+      {
+        "offset": 2,
+        "state": {
+          "length": { "region": "buf", "lo": 0, "hi": 4096 },
+          "registers": [
+            { "name": "rax", "value": { "kind": "int", "lo": 0, "hi": 0, "max_minus_len": null } },
+            { "name": "rsi", "value": { "kind": "int", "lo": 0, "hi": 4096, "max_minus_len": 0 } },
+            {
+              "name": "rdi",
+              "value": {
+                "kind": "ptr", "region": "buf", "off_lo": 0, "off_hi": 0,
+                "nullable": false, "max_off_minus_len": null
+              }
+            }
+          ],
+          "saved": ["rbx", "rbp", "r12", "r13", "r14", "r15"],
+          "frame": { "rsp_offset": 0, "frame_bytes": 0, "pushes": 0, "slots": [] },
+          "flags": "zf(rax) = 0",
+          "regions": []
+        }
+      }
+    ]
+  }
+}
+```
+
+Without `--flow` the report has no `flow` field, because a large range carries one state per
+instruction and the answer grows with it.
+
+A state reports the length bound of the region the length variable measures, the registers
+holding a proven value, the callee-saved registers still holding their entry values, the frame
+below the entry `rsp` with its slots, the last comparison the flags hold, and any other region a
+pointer may name. The flow is solved with the project's ABI profile and the call targets the
+receipt's catalog placements resolve, which is the same proof `test` and `edit` run, and `zero lsp`
+shows the same state on hover. When the verifier proves nothing for the range, `flow` is
+`{"ok": false, "code": <code>, "message": <text>, "offset": <n>}`, and `instructions` is empty when
+the bytes do not decode. A range that holds a catalog placement reports `catalog-range`, because
+its bundle contract is what verifies it. `artifact-contract.md` holds the same field list.
 
 ## `zero edit`
 
@@ -190,6 +329,8 @@ stays inside the length a range already declares; a write is the command that de
 | `--range <id>` | yes | The range to replace |
 | `--leaf-file <path>` | one of the two | A file of hex bytes, in the framed or unframed view `parseHexInput` accepts. The path must be a regular file, or the command exits 2 without reading it. A file larger than 1048576 bytes is refused as `leaf-file-too-large`, and one that holds more bytes than the range's capacity is refused as `capacity-overflow` once the read passes that capacity |
 | `--leaf-hex "<hex>"` | one of the two | The bytes on the command line. `--leaf` is accepted as another name for these bytes |
+| `--intent-file <path>` | no | Replaces `intent.md` in the same revision |
+| `--tests-file <path>` | no | Replaces `tests/public.json` in the same revision, and every case in it must pass |
 
 ```sh
 $ zero write --project pair --range leaf_b --leaf-hex "31 c0 c3"
@@ -201,7 +342,8 @@ $ zero write --project pair --range leaf_b --leaf-hex "31 c0 c3"
   "revision": "sha256:3640b36d5fac07c6d51450af49f22115aad8176cda7ad22283c6f9815fbb918a",
   "range": "leaf_b",
   "used_length": 3,
-  "capacity": 64
+  "capacity": 64,
+  "cases": []
 }
 ```
 
@@ -219,6 +361,18 @@ The range's `file_offset` and `capacity` never move, so every entry address and 
 where it was. The leaf must fit the range, otherwise `capacity-overflow`. A leaf the verifier rejects
 is refused with the verifier's own report, and a leaf whose public case fails publishes nothing.
 
+The intent and the cases are the criteria the revision is accepted against. The first authored write
+over a skeleton may replace both with `--intent-file` and `--tests-file`, and the bytes and the
+criteria are published in one revision. Every revision records the criteria it was accepted against,
+so after that first revision both are frozen: a later write that names new criteria is refused as
+`criteria-frozen`, and later authoring is `zero edit`. A working `intent.md` or `tests/public.json`
+that is not the text the accepted revision recorded is refused as `receipt-untrusted`, so a file
+edited by hand never becomes the criteria a new revision is accepted against.
+
+`intent.md` and `tests/public.json` are written by renaming over their entries, and a symbolic link
+at either name, or at `tests/`, is refused as `project-symlink`. The text never lands on a file the
+project does not own.
+
 Before it writes, a write checks, in this order:
 
 - no `receipt.json` in the project root, which would be a receipt the author wrote
@@ -228,7 +382,12 @@ Before it writes, a write checks, in this order:
   file holds more bytes than the range's capacity, which is `capacity-overflow`
 - the leaf is no larger than the range's capacity, and the image reaches the range's end
 - `app` still equals the current revision, otherwise `stale-base`
-- the current receipt authenticates, and the project's ranges match it, otherwise `receipt-untrusted`
+- the current receipt authenticates against the criteria stored with it, and the project's ranges
+  match it, otherwise `receipt-untrusted`
+- the working `intent.md` and `tests/public.json` are the text that revision recorded, otherwise
+  `receipt-untrusted`
+- `--intent-file` or `--tests-file` names new criteria only for the first authored revision,
+  otherwise `criteria-frozen`
 - every byte outside the range is unchanged, otherwise `outside-span-changed`
 - every range still verifies as a leaf, including the `0xCC` slack the write just filled
 - every public case passes
@@ -310,9 +469,15 @@ $ zero rollback --project ret2 --to sha256:3aecaad21ee2598e22821dd33df1814617ef7
 {
   "ok": true,
   "revision": "sha256:3aecaad21ee2598e22821dd33df1814617ef7e4508d462ea7f8d3ea522e2c629",
-  "replaced": "sha256:0c5baf9c923ef97bb03b2c1bac3251eef3ca43199fac729120ac4f2b5adfd6fd"
+  "replaced": "sha256:0c5baf9c923ef97bb03b2c1bac3251eef3ca43199fac729120ac4f2b5adfd6fd",
+  "intent_restored": true,
+  "tests_restored": true
 }
 ```
+
+`intent_restored` and `tests_restored` say whether the revision carries criteria of its own. A
+snapshot stored before the criteria were kept beside the image has neither, reports both as `false`,
+and leaves the working criteria in place.
 
 A successful `zero receipt` reports `code` `verified`, the current `revision`, the `receipt_digest`,
 the number of `ranges`, and the number of `cases` the receipt recorded. A receipt that does not
@@ -334,8 +499,11 @@ A rollback authenticates the target revision before it moves the pointer, so it 
 receipt this evaluator did not sign. A revision outside the current history is refused, and the
 pointer does not move. The range table comes back with the image: `project.json` takes the ranges
 the target receipt recorded, so a rollback across a `zero write` leaves the lengths the restored
-revision holds, and `test`, `edit`, and `write` accept that revision again. A rollback that refuses
-puts the table back as it was.
+revision holds, and `test`, `edit`, and `write` accept that revision again. The criteria come back
+with it: `intent.md` and `tests/public.json` are restored from the snapshot, and the target's receipt
+is checked against the criteria stored beside its image, so a rollback across a write that replaced
+them restores both. A rollback that refuses puts the table and the criteria back as they were. A
+symbolic link at `intent.md`, `tests/`, or `tests/public.json` is refused as `project-symlink`.
 
 ## The receipt key
 

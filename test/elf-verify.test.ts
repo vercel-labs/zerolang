@@ -10,7 +10,8 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -23,6 +24,7 @@ import {
   type CatalogRange,
   type ElfVerifyResult,
 } from "../src/verify/elf.ts";
+import { syscallPolicy } from "../src/verify/syscalls.ts";
 
 /*
  * The v1 envelope, written out independently of the verifier's own constant so a wrong
@@ -80,6 +82,11 @@ const LEAF: string = "31c0c3";
 
 /** The bytes of `catalog/sys/exit@0.0.0`: `mov eax, 231` ; `syscall` ; `jmp -9`. */
 const CATALOG_EXIT: string = "b8e70000000f05ebf7";
+
+/** The digest the shipped `sys/exit` bundle seals itself with, read from its manifest. */
+const EXIT_BUNDLE_DIGEST: string = (JSON.parse(
+  readFileSync(new URL("../catalog/sys/exit@0.0.0/manifest.json", import.meta.url), "utf8"),
+) as { bundle_digest: string }).bundle_digest;
 
 const HEADER_BYTES: number = 0x120;
 const CODE_OFFSET: number = 0x1000;
@@ -846,7 +853,11 @@ function placedProjectDir(): string {
       capacity: CATALOG_CAPACITY,
       used_length: CATALOG_USED,
       allowed_edges: [],
-      catalog: { id: "sys/exit", version: "0.0.0", bundle_digest: "sha256:" + "0".repeat(64) },
+      catalog: {
+        id: "sys/exit",
+        version: "0.0.0",
+        bundle_digest: EXIT_BUNDLE_DIGEST,
+      },
     },
   ];
   const catalog_ranges = [
@@ -921,4 +932,207 @@ test("verify-elf refuses a malformed catalog placement list", () => {
   const report = JSON.parse(result.stdout) as { ok: boolean; code: string };
   assert.equal(report.ok, false);
   assert.equal(report.code, "project-invalid");
+});
+
+test("syscall and sysenter opcodes split across adjacent executable ranges are refused", () => {
+  /* Range A ends with 0x0f (`mov al, 0x0f` = b0 0f); Range B starts with 0x05 (`add eax, 0` = 05 00 00 00 00). */
+  const splitSyscallBytes = "b00f" + "0500000000";
+  const splitSyscallImage = image({ codeHex: codeHex({ leafHex: splitSyscallBytes }) });
+  const splitRanges: AuthoredRange[] = [
+    { range_id: "part_a", file_offset: LEAF_RANGE_OFFSET, capacity: 2, used_length: 2, allowed_edges: [] },
+    { range_id: "part_b", file_offset: LEAF_RANGE_OFFSET + 2, capacity: 5, used_length: 5, allowed_edges: [] },
+  ];
+  const resSyscall = verify(bytesOf(splitSyscallImage), { ranges: splitRanges });
+  assert.equal(resSyscall.ok, false);
+  assert.equal(resSyscall.code, "elf-syscall");
+  assert.equal(resSyscall.offset, LEAF_RANGE_OFFSET + 1);
+
+  /* Range A ends with 0x0f (`mov al, 0x0f` = b0 0f); Range B starts with 0x34 (`xor al, 0` = 34 00). */
+  const splitSysenterBytes = "b00f" + "3400";
+  const splitSysenterImage = image({ codeHex: codeHex({ leafHex: splitSysenterBytes }) });
+  const splitSysenterRanges: AuthoredRange[] = [
+    { range_id: "part_a", file_offset: LEAF_RANGE_OFFSET, capacity: 2, used_length: 2, allowed_edges: [] },
+    { range_id: "part_b", file_offset: LEAF_RANGE_OFFSET + 2, capacity: 2, used_length: 2, allowed_edges: [] },
+  ];
+  const resSysenter = verify(bytesOf(splitSysenterImage), { ranges: splitSysenterRanges });
+  assert.equal(resSysenter.ok, false);
+  assert.equal(resSysenter.code, "elf-syscall");
+  assert.equal(resSysenter.offset, LEAF_RANGE_OFFSET + 1);
+
+  /* Direct syscallPolicy check: non-adjacent spans separated by a gap do not trigger a false positive. */
+  const separated = syscallPolicy([
+    { span_id: "a", kind: "authored", file_offset: 0x100, vaddr: 0x401100, bytes: [0xb0, 0x0f], audited: false, side_effect_class: null },
+    { span_id: "b", kind: "authored", file_offset: 0x104, vaddr: 0x401104, bytes: [0x05, 0x00], audited: false, side_effect_class: null },
+  ]);
+  assert.equal(separated.ok, true);
+
+  /* Ranges adjacent in the file but in different load segments are not adjacent in memory,
+   * so a pair split across the boundary is not an encoding. */
+  const otherSegment = syscallPolicy([
+    { span_id: "seg_a", kind: "authored", file_offset: 0x100, vaddr: 0x401100, bytes: [0xb0, 0x0f], audited: false, side_effect_class: null },
+    { span_id: "seg_b", kind: "authored", file_offset: 0x102, vaddr: 0x500000, bytes: [0x05, 0x00], audited: false, side_effect_class: null },
+  ]);
+  assert.equal(otherSegment.ok, true, JSON.stringify(otherSegment));
+});
+
+test("catalog syscall exceptions require verified catalog bundle digests", () => {
+  /* Arbitrary bytes with raw syscall (`mov eax, 59; syscall; ret`) labeled as audited_syscall_primitive. */
+  const forged = "b83b0000000f05c3";
+  const forgedImage = image({ codeHex: codeHex({ leafHex: forged }) });
+  const forgedCatalog: CatalogRange[] = [
+    ...CATALOG,
+    {
+      range_id: "forged_execve",
+      file_offset: LEAF_RANGE_OFFSET,
+      capacity: LEAF_CAPACITY,
+      used_length: forged.length / 2,
+      verification_mode: "audited_syscall_primitive",
+      side_effect_class: "syscall:exit",
+    },
+  ];
+  const resForged = verifyElf(bytesOf(forgedImage), { ranges: [], catalog: forgedCatalog });
+  assert.equal(resForged.ok, false);
+  assert.equal(resForged.code, "elf-syscall");
+
+  /* Real sys/exit bytes claimed with a mismatched side_effect_class. */
+  const wrongClass: CatalogRange[] = [
+    {
+      range_id: "catalog/sys/exit@0.0.0",
+      file_offset: CATALOG_OFFSET,
+      capacity: CATALOG_CAPACITY,
+      used_length: CATALOG_USED,
+      verification_mode: "audited_syscall_primitive",
+      side_effect_class: "syscall:write",
+    },
+  ];
+  const resWrongClass = verify(bytesOf(image()), { catalog: wrongClass });
+  assert.equal(resWrongClass.ok, false);
+  assert.equal(resWrongClass.code, "elf-syscall");
+
+  /* Through verify-elf CLI: editing project.json cannot grant a syscall exception to forged bytes. */
+  const dir = projectDir();
+  writeFileSync(join(dir, "app"), forgedImage);
+  const spec = {
+    schema: "zerolang-project-v1",
+    target: "linux-x86_64",
+    abi: "zerolang-leaf-v1",
+    ranges: [],
+    catalog_ranges: forgedCatalog,
+  };
+  writeFileSync(join(dir, "project.json"), JSON.stringify(spec, null, 2));
+  const cliForged = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(cliForged.status, 1);
+  const cliReport = JSON.parse(cliForged.stdout) as ElfVerifyResult;
+  assert.equal(cliReport.ok, false);
+  assert.equal(cliReport.code, "elf-syscall");
+
+  /* Through verify-elf CLI: a placed range with a tampered bundle_digest is refused. */
+  const badPinDir = placedProjectDir();
+  const badSpec = JSON.parse(readFileSync(join(badPinDir, "project.json"), "utf8")) as {
+    ranges: { catalog?: { bundle_digest: string } }[];
+  };
+  (badSpec.ranges[1] as { catalog: { bundle_digest: string } }).catalog.bundle_digest = "sha256:" + "f".repeat(64);
+  writeFileSync(join(badPinDir, "project.json"), JSON.stringify(badSpec, null, 2));
+  const cliBadPin = runCli(["verify-elf", "--elf", join(badPinDir, "app"), "--project", badPinDir]);
+  assert.equal(cliBadPin.status, 1);
+  const badPinReport = JSON.parse(cliBadPin.stdout) as { ok: boolean; code: string };
+  assert.equal(badPinReport.ok, false);
+  assert.equal(badPinReport.code, "catalog-digest-mismatch");
+});
+
+test("verify-elf caps oversized and non-regular ELF inputs before reading", () => {
+  const dir = projectDir();
+  const huge = join(dir, "huge.elf");
+  writeFileSync(huge, "");
+  truncateSync(huge, 128 * 1024 * 1024);
+
+  const oversized = runCli(["verify-elf", "--elf", huge, "--project", dir]);
+  assert.equal(oversized.status, 1);
+  const report = JSON.parse(oversized.stdout) as { ok: boolean; code: string };
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "elf-layout");
+
+  if (process.platform !== "win32") {
+    const fifo = join(dir, "app.fifo");
+    const mk = spawnSync("mkfifo", [fifo]);
+    if (mk.status === 0) {
+      const fifoRes = runCli(["verify-elf", "--elf", fifo, "--project", dir]);
+      assert.equal(fifoRes.status, 2);
+      assert.match(fifoRes.stderr, /cannot read/);
+    }
+  }
+});
+
+test("padding reports cover every gap between many ranges in file order", () => {
+  /* Build a 64 KiB executable segment containing the envelope plus 64 small authored ranges
+     separated by trap padding, and confirm every padding run is reported with exact bounds. */
+  const segSize = 0x10000;
+  const envelopeLen = parseHex(ENVELOPE).length;
+  const buf = image();
+  // Grow image to hold a 64 KiB code segment at 0x1000 and move data segment to 0x12000.
+  const big = new Uint8Array(0x13000);
+  big.set(buf.subarray(0, 0x1000), 0);
+  // Patch RX PT_LOAD (program header index 1) fileSize and memSize to segSize.
+  write64(big, 64 + 56 + 32, segSize);
+  write64(big, 64 + 56 + 40, segSize);
+  // Patch RW PT_LOAD (program header index 2) offset and vaddr out of the way.
+  write64(big, 64 + 2 * 56 + 8, 0x12000);
+  write64(big, 64 + 2 * 56 + 16, 0x412000);
+  write64(big, 64 + 2 * 56 + 24, 0x412000);
+  big.fill(0xcc, CODE_OFFSET, CODE_OFFSET + segSize);
+  const envBytes = parseHex(ENVELOPE);
+  for (let i = 0; i < envBytes.length; i++) {
+    big[CODE_OFFSET + i] = envBytes[i] as number;
+  }
+  const manyRanges: AuthoredRange[] = [];
+  const leafBytes = parseHex(LEAF);
+  for (let k = 0; k < 64; k++) {
+    const off = CODE_OFFSET + 0x200 + k * 0x200;
+    for (let j = 0; j < leafBytes.length; j++) {
+      big[off + j] = leafBytes[j] as number;
+    }
+    manyRanges.push({
+      range_id: "r_" + String(k),
+      file_offset: off,
+      capacity: 0x10,
+      used_length: leafBytes.length,
+      allowed_edges: [],
+    });
+  }
+  const res = verifyElf(bytesOf(big), { ranges: manyRanges, catalog: [] });
+  assert.equal(res.ok, true, res.message);
+  const paddings = res.elf.regions.filter((r) => r.kind === "padding");
+  assert.equal(paddings.length, 65, "one gap before the first range, 63 between ranges, one trailing");
+  assert.equal(paddings[0]?.file_offset, CODE_OFFSET + envelopeLen);
+  assert.equal(paddings[0]?.capacity, 0x200 - envelopeLen);
+  assert.equal(paddings[64]?.file_offset, CODE_OFFSET + 0x200 + 63 * 0x200 + 0x10);
+});
+
+test("syscallPolicy ignores an empty span before a nonempty span when computing offsets", () => {
+  const policy = syscallPolicy([
+    {
+      span_id: "unused-before",
+      kind: "authored",
+      file_offset: 120,
+      vaddr: 120,
+      bytes: [],
+      audited: false,
+      side_effect_class: null,
+    },
+    {
+      span_id: "nonempty-after",
+      kind: "authored",
+      file_offset: 160,
+      vaddr: 160,
+      bytes: [0x0f, 0x05, 0xc3],
+      audited: false,
+      side_effect_class: null,
+    },
+  ]);
+  assert.equal(policy.ok, false);
+  assert.equal(policy.code, "elf-syscall");
+  assert.equal(policy.offset, 160);
+  assert.equal(policy.sites.length, 1);
+  assert.equal(policy.sites[0]?.file_offset, 160);
+  assert.equal(policy.sites[0]?.span_id, "nonempty-after");
 });

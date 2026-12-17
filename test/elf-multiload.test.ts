@@ -4,7 +4,7 @@
  * envelope.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -18,7 +18,7 @@ import {
   type CatalogRange,
   type ElfVerifyResult,
 } from "../src/verify/elf.ts";
-import { runCli } from "./harness.ts";
+import { ROOT, runCli } from "./harness.ts";
 
 function write16(buf: Uint8Array, at: number, value: number): void {
   buf[at] = value & 0xff;
@@ -202,22 +202,25 @@ test("standalone layout fails closed on invalid entry, uncovered bytes, raw sysc
   assert.equal(verifyElf(bytesOf(withSys), { ranges, layout: "standalone" }).code, "elf-syscall");
 
   // Audited syscall primitive in catalog range IS allowed in standalone layout.
+  // An audited syscall exception is granted for the bytes of a verified catalog primitive,
+  // not for a label, so the case uses the sys/exit bundle as shipped.
   const withAuditedSys = makeBase();
-  withAuditedSys[0x2000] = 0x0f;
-  withAuditedSys[0x2001] = 0x05;
-  withAuditedSys[0x2002] = 0xc3;
+  const auditedBytes = readFileSync(join(ROOT, "catalog/sys/exit@0.0.0/x86_64/code.bin"));
+  for (let i = 0; i < auditedBytes.length; i++) {
+    withAuditedSys[0x2000 + i] = auditedBytes[i] as number;
+  }
   const auditedCat: CatalogRange[] = [
     {
       range_id: "sys_exit",
       file_offset: 0x2000,
       capacity: 128,
-      used_length: 3,
+      used_length: auditedBytes.length,
       verification_mode: "audited_syscall_primitive",
       side_effect_class: "syscall:exit",
     },
   ];
-  // Fill slack after byte 3 with 0xCC.
-  for (let i = 3; i < 128; i++) withAuditedSys[0x2000 + i] = 0xcc;
+  // Fill slack after the primitive with 0xCC.
+  for (let i = auditedBytes.length; i < 128; i++) withAuditedSys[0x2000 + i] = 0xcc;
   assert.equal(
     verifyElf(bytesOf(withAuditedSys), {
       ranges: [ranges[0] as AuthoredRange],

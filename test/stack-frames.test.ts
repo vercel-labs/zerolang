@@ -462,3 +462,11 @@ test("a spilled pointer carries its joint relation with the counter across a rel
   assert.equal(twoBytes.offset, 25);
   assert.match(twoBytes.message, /bounded at 16/);
 });
+
+test("popping through an active local frame is refused", () => {
+  // push rdi; sub rsp, 8; mov [rsp], rax; pop rdi; add rsp, 8; ret
+  const hex = "57 48 83 ec 08 48 89 04 24 5f 48 83 c4 08 c3";
+  const result = verifyWith(hex);
+  assert.equal(result.ok, false, "pop through active local frame must be refused");
+  assert.equal(result.code, "stack-imbalance");
+});

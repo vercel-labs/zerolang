@@ -113,11 +113,13 @@ caller runs with a contract attached.
 | `expected-mismatch` | <Num>1</Num> | The bytes at the offset differ from `--expected` |
 | `outside-span-changed` | <Num>1</Num> | Bytes outside the edit span changed, or a byte in the unused part of a range is not `0xCC` |
 | `envelope-mismatch` | <Num>1</Num> | A digest in the receipt does not match what was re-derived |
-| `receipt-untrusted` | <Num>1</Num> | A `receipt.json` sits in the project root, the seal does not check, or the project's ranges, including the catalog bundle a range places, differ from the receipt's |
+| `receipt-untrusted` | <Num>1</Num> | A `receipt.json` sits in the project root, the seal does not check, the project's ranges (including the catalog bundle a range places) differ from the receipt's, or the working `intent.md` or `tests/public.json` is not the text the accepted revision recorded |
 | `placement-untrusted` | <Num>1</Num> | A project declares a catalog placement that no published revision recorded |
 | `key-missing` | <Num>1</Num> | The evaluator's key does not exist yet |
 | `key-unavailable` | <Num>1</Num> | The key cannot be written or read with owner-only permissions |
 | `app-symlink` | <Num>1</Num> | `app` or the project directory is a symbolic link |
+| `project-symlink` | <Num>1</Num> | `intent.md`, `tests/`, or `tests/public.json` is a symbolic link, or reaches outside the project directory |
+| `criteria-frozen` | <Num>1</Num> | `--intent-file` or `--tests-file` names new criteria for a revision that is not the first authored one |
 | `revision-exists` | <Num>1</Num> | A revision directory with that digest is already stored, with a different receipt |
 | `store-unavailable` | <Num>1</Num> | The revision store cannot be opened or written |
 | `range-occupied` | <Num>1</Num> | `catalog place` names a range that already holds bytes, or a byte in its unused part is not `0xCC` |
@@ -127,6 +129,7 @@ caller runs with a contract attached.
 | `host-unavailable` | <Num>1</Num> | The host cannot build the helper, give the guest its namespaces, or deny it the host file system, so the case never ran |
 | `case-failed` | <Num>1</Num> | A public case returned another value, or the guest did not return. `catalog verify` reports a bundle's case the same way |
 | `hidden-vector-mismatch` | <Num>1</Num> | A receipt records a failing case, so the revision cannot be published |
+| `catalog-range` | <Num>0</Num> | `observe --flow` names a range that holds a catalog placement, so no leaf state exists for it. The range was read and the report is `ok`, and the refusal sits in its `flow` field |
 
 ## `verify-elf`
 
@@ -235,6 +238,23 @@ source they read carries bad hex or a byte the decoder refuses.
 | `relocation-unsupported` | <Num>1</Num> | The displacement bytes do not reach the target the decoder named |
 | `proposal-inconsistent` | <Num>1</Num> | The proposed window does not keep the targets the window had |
 | `bad-hex` | <Num>1</Num> | `--expected` or `--new` is not hex |
+
+## Language server
+
+`zero lsp` answers each request with a JSON-RPC result or an error, so a preview refusal travels
+inside the result, as `ok` false with `code`, `message`, and `offset`, and again in the
+`window/showMessage` line that follows. The server's own request errors use the protocol's codes:
+<Num>-32700</Num> for a body that is not JSON, <Num>-32600</Num> for a message that is not JSON-RPC
+2.0, <Num>-32601</Num> for an unknown method, and <Num>-32602</Num> for parameters it cannot read.
+
+| Code | Condition |
+| --- | --- |
+| `document-not-open` | A preview names a document the server does not hold |
+| `outside-code-span` | The span is not inside one `; code:` span, or it reaches across a `; data:` section |
+| `bad-params` | The request names neither a non-zero length change nor the replacement bytes |
+| `bad-hex` | The replacement bytes are not hex |
+| `negative-length` | The span cannot shrink to the length the request asks for |
+| `unaligned-offset`, `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`, `disp32-overflow`, `span-splits-instruction`, `relocation-unsupported` | The conditions `zero offset propose` refuses, checked the same way |
 
 ## Usage
 

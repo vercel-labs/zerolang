@@ -9,9 +9,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { profileForAbiForArch } from "../arch/dispatch.ts";
 import { digestBytes, digestText } from "../receipt/receipt.ts";
 import type { CatalogRange } from "../verify/elf.ts";
-import { FUNC_V2_PROFILE, LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
+import type { LeafProfile } from "../verify/isa-profile.ts";
 
 /** The catalog bundle a range holds: its name, its version, and the digest that pins it. */
 export type CatalogRecord = {
@@ -78,20 +80,8 @@ export const MAX_IMAGE_BYTES = 1048576;
  * range may be: the leaf profile caps a range at its leaf size, and the SIMD profile
  * allows the larger slots its verifier accepts.
  */
-export function profileForAbi(abi: string): LeafProfile | null {
-  if (abi === LEAF_PROFILE.abi) {
-    return LEAF_PROFILE;
-  }
-  if (abi === FUNC_V2_PROFILE.abi) {
-    return FUNC_V2_PROFILE;
-  }
-  if (abi === SIMD_PROFILE.abi) {
-    return SIMD_PROFILE;
-  }
-  if (abi === MODULE_PROFILE.abi) {
-    return MODULE_PROFILE;
-  }
-  return null;
+export function profileForAbi(abi: string, arch: ArchDescriptor = DEFAULT_ARCH): LeafProfile | null {
+  return profileForAbiForArch(arch, abi);
 }
 
 export function projectPath(dir: string): string {
@@ -220,7 +210,8 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
   // The ranges a project file holds are bounded by the profile the project names, not by a
   // number written into this build: a range larger than its profile's slot could never
   // hold a leaf the verifier accepts.
-  const profile = profileForAbi(parsed.abi);
+  const arch = archById(parsed.target) ?? DEFAULT_ARCH;
+  const profile = profileForAbi(parsed.abi, arch);
   if (profile === null) {
     return { ok: false, code: "project-invalid", message: `the project names no known abi: ${String(parsed.abi)}` };
   }
