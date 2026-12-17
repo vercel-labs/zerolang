@@ -22,7 +22,7 @@
  * termination is certified per back edge: each entry carries that edge's natural loop
  * and the header's full back-edge list in `backs`.
  */
-import type { DecodedInsn } from "./decode-x64.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 
 export type Violation = {
   ok: false;

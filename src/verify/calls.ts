@@ -25,7 +25,8 @@ import {
 } from "../catalog/schema.ts";
 import type { Violation } from "./cfg.ts";
 import { checkTailCallContractCompat } from "./contract-check.ts";
-import type { DecodedInsn } from "./decode-x64.ts";
+import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import {
   MAX_TRACKED,
   clobberBelowRsp,

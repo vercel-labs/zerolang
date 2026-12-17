@@ -595,7 +595,7 @@ export function normalizeState(state: FlowState): FlowState {
   if (next.lenLo > next.lenHi) {
     return next;
   }
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < next.regs.length; i++) {
     const value = next.regs[i] as RegVal;
     if (value.tag !== "int") {
       continue;
@@ -651,8 +651,9 @@ export function normalizeState(state: FlowState): FlowState {
 }
 
 export function copyState(state: FlowState): FlowState {
-  const regs: RegVal[] = new Array<RegVal>(16);
-  for (let i = 0; i < 16; i++) {
+  const count = state.regs.length;
+  const regs: RegVal[] = new Array<RegVal>(count);
+  for (let i = 0; i < count; i++) {
     regs[i] = state.regs[i] as RegVal;
   }
   const frame = copyFrame(state.frame);
@@ -803,7 +804,7 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
     return null;
   }
   const regs: RegVal[] = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < a.regs.length; i++) {
     regs.push(joinVal(a.regs[i] as RegVal, b.regs[i] as RegVal));
   }
   return normalizeState({
@@ -1002,8 +1003,34 @@ export function widenState(
     return null;
   }
   const regs: RegVal[] = [];
-  for (let i = 0; i < 16; i++) {
-    regs.push(widenRegVal(oldState.regs[i] as RegVal, incoming.regs[i] as RegVal, limit));
+  for (let i = 0; i < oldState.regs.length; i++) {
+    const oldV = oldState.regs[i] as RegVal;
+    const newV = joinVal(oldV, incoming.regs[i] as RegVal);
+    if (oldV.tag === "int" && newV.tag === "int") {
+      regs.push(widenInt(oldV, newV, limit));
+    } else if (oldV.tag === "ptr" && newV.tag === "ptr" && oldV.base === newV.base) {
+      const offLo = newV.offLo < oldV.offLo ? 0 : oldV.offLo;
+      let offHi = newV.offHi <= oldV.offHi ? oldV.offHi : limit;
+      if (offHi < offLo) {
+        offHi = newV.offHi <= limit ? limit : newV.offHi;
+      }
+      // `offset <= L + k` weakens upward, like every upper relation. A joint relation
+      // with a counter survives only when the back edge delivers the same one, so a
+      // pointer that outruns its counter loses the relation instead of growing it.
+      const rel = maxNull(oldV.maxOffMinusLen, newV.maxOffMinusLen);
+      regs.push(
+        ptrWalking(
+          offLo,
+          offHi,
+          rel,
+          commonWalks(oldV.walks, newV.walks),
+          oldV.base,
+          oldV.nullable || newV.nullable,
+        ),
+      );
+    } else {
+      regs.push(newV);
+    }
   }
   if (caps !== null) {
     for (const cap of caps) {
@@ -1109,7 +1136,8 @@ export function equalState(a: FlowState, b: FlowState): boolean {
   if (a.lenLo !== b.lenLo || a.lenHi !== b.lenHi) return false;
   if (a.lengthRegion !== b.lengthRegion || !equalRegions(a.regions, b.regions)) return false;
   if (!equalFlags(a.flags, b.flags) || !equalFrame(a.frame, b.frame)) return false;
-  for (let i = 0; i < 16; i++) {
+  if (a.regs.length !== b.regs.length) return false;
+  for (let i = 0; i < a.regs.length; i++) {
     if (!equalVal(a.regs[i] as RegVal, b.regs[i] as RegVal)) return false;
   }
   return true;

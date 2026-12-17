@@ -1,0 +1,14 @@
+{
+  "cases": [
+    {
+      "name": "empty_mesh",
+      "n_tris": 0,
+      "expected_n_nodes": 0
+    },
+    {
+      "name": "single_triangle",
+      "n_tris": 1,
+      "expected_n_nodes": 1
+    }
+  ]
+}

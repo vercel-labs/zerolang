@@ -449,6 +449,9 @@ test("SIMD catalog routines pass verifyLeaf under SIMD_PROFILE and all self_veri
   // routine refuses with, so a routine that starts passing or refuses differently here
   // is caught in one place.
   const boundaryRefusals: ReadonlyMap<string, string> = new Map([
+    ["geom/bvh_build_sah", "illegal-memory-access"],
+    ["geom/bvh_traverse", "illegal-memory-access"],
+    ["geom/grid_traverse", "illegal-memory-access"],
     ["arena/alloc", "return-value"],
     ["core/fmt_i64_dec", "illegal-memory-access"],
     ["core/fmt_u64_dec", "illegal-memory-access"],

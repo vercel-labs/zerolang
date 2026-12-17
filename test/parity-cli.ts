@@ -36,6 +36,7 @@ const STEPS: Step[] = [
   { args: (dir) => ["create", dir, "--range", "leaf_sum:4096:64", "--leaf", LEAF] },
   { args: (dir) => ["observe", "--project", dir] },
   { args: (dir) => ["observe", "--project", dir, "--range", "leaf_sum"] },
+  { args: (dir) => ["observe", "--project", dir, "--range", "leaf_sum", "--flow"] },
   { args: (dir) => ["observe", "--project", dir, "--range", "leaf_missing"] },
   { args: (dir) => ["receipt", "--project", dir] },
   { args: (dir) => ["test", "--project", dir] },

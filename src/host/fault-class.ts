@@ -21,6 +21,7 @@
  * `unmapped` covers an address that is not in the table, including one inside a writable
  * region, where no class in this vocabulary applies.
  */
+import { DEFAULT_ARCH } from "../arch/descriptor.ts";
 import type { GuestRegion, GuestRun } from "./protocol.ts";
 
 export type { GuestRegion };
@@ -43,7 +44,7 @@ export type FaultInput = {
 };
 
 /** The first page a null access reaches. */
-const NULL_PAGE: number = 4096;
+const NULL_PAGE: number = DEFAULT_ARCH.pageBytes;
 const SIGILL: number = 4;
 const SIGFPE: number = 8;
 
