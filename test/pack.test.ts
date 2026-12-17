@@ -6,7 +6,8 @@
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -104,5 +105,45 @@ test("zero pack fails closed on bad hex, backward rulers, missing flags, unreada
   writeFileSync(okHex, "0000: 31 c0 c3\n");
   const symRes = runCli(["pack", "--file", okHex, "--out", symOut]);
   assert.equal(symRes.status, 1);
+  assert.equal(json(symRes).code, "symlink-refused");
   assert.equal(readFileSync(realTarget, "utf8"), "keep", "symlink target must not be overwritten");
+
+  // Dangling symlink output path -> refused with symlink-refused and target not created.
+  const missingTarget = join(dir, "dangling-target.bin");
+  const danglingSym = join(dir, "dangling.bin");
+  symlinkSync(missingTarget, danglingSym);
+  const danglingRes = runCli(["pack", "--file", okHex, "--out", danglingSym, "--executable"]);
+  assert.equal(danglingRes.status, 1);
+  assert.equal(json(danglingRes).code, "symlink-refused");
+  let targetCreated = true;
+  try {
+    statSync(missingTarget);
+  } catch {
+    targetCreated = false;
+  }
+  assert.equal(targetCreated, false, "dangling symlink target must not be created");
+});
+
+test("zero pack refuses oversized and non-regular --file inputs without reading unboundedly", () => {
+  const dir = fresh();
+  const outPath = join(dir, "out.bin");
+
+  // Oversized sparse regular file (> 16 MiB) -> refused before reading whole file.
+  const hugeHex = join(dir, "huge.hex");
+  writeFileSync(hugeHex, "0000: 31 c0 c3\n");
+  truncateSync(hugeHex, 16 * 1024 * 1024 + 1);
+  const hugeRes = runCli(["pack", "--file", hugeHex, "--out", outPath]);
+  assert.equal(hugeRes.status, 1, hugeRes.stdout + hugeRes.stderr);
+  assert.equal(json(hugeRes).code, "file-too-large");
+
+  // Non-regular FIFO input -> refused without hanging.
+  if (process.platform !== "win32") {
+    const fifoPath = join(dir, "in.fifo");
+    const mk = spawnSync("mkfifo", [fifoPath]);
+    if (mk.status === 0) {
+      const fifoRes = runCli(["pack", "--file", fifoPath, "--out", outPath]);
+      assert.equal(fifoRes.status, 2);
+      assert.match(fifoRes.stderr, /cannot read|not a regular file/);
+    }
+  }
 });
