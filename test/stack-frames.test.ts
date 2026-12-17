@@ -9,7 +9,6 @@ import {
   equalState,
   intVal,
   joinState,
-  regIndex,
   topVal,
   widenState,
   type FlowState,
@@ -328,7 +327,7 @@ test("a join keeps the tighter value in a slot both paths wrote", () => {
 test("a join refuses a slot one path still holds a saved register in", () => {
   const left = stateAt(8, 8, 1);
   const right = stateAt(8, 8, 1);
-  left.frame.slots.set(8, { kind: "savedReg", origReg: regIndex("rbx") });
+  left.frame.slots.set(8, { kind: "savedReg", origReg: "rbx" });
   right.frame.slots.set(8, { kind: "local" });
   assert.equal(joinState(left, right), null);
 });
@@ -461,4 +460,12 @@ test("a spilled pointer carries its joint relation with the counter across a rel
   assert.equal(twoBytes.code, "illegal-memory-access");
   assert.equal(twoBytes.offset, 25);
   assert.match(twoBytes.message, /bounded at 16/);
+});
+
+test("popping through an active local frame is refused", () => {
+  // push rdi; sub rsp, 8; mov [rsp], rax; pop rdi; add rsp, 8; ret
+  const hex = "57 48 83 ec 08 48 89 04 24 5f 48 83 c4 08 c3";
+  const result = verifyWith(hex);
+  assert.equal(result.ok, false, "pop through active local frame must be refused");
+  assert.equal(result.code, "stack-imbalance");
 });

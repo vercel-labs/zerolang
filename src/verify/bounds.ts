@@ -33,7 +33,7 @@ import {
 } from "./domain.ts";
 import { certifyLoops } from "./loops.ts";
 import { solveFlow } from "./transfer.ts";
-import { normalizeReg, regName64, type LeafProfile } from "./isa-profile.ts";
+import { normalizeReg, type LeafProfile } from "./isa-profile.ts";
 
 export type { Violation };
 
@@ -83,7 +83,7 @@ function walkBounds(
     return { offLo: offLo, offHi: offHi, maxOffMinusLen: null };
   }
   for (const walk of value.walks) {
-    const index = walk.reg;
+    const index = regIndex(walk.reg);
     if (index < 0) {
       continue;
     }
@@ -172,7 +172,7 @@ function frameAccessProblem(
     if (slot !== undefined && slot.kind === "savedReg") {
       return (
         "stack access overlaps " +
-        regName64(slot.origReg) +
+        slot.origReg +
         ", which this routine saved at [rsp + " +
         String(frame.rspOffset - depth) +
         "] and has not popped"
@@ -334,12 +334,11 @@ export function verifyStructure(
     return violation("undecodable", null, "no instructions", "the leaf contains no instructions");
   }
   if (byteLength > profile.maxLeafBytes) {
-    const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";
     return violation(
       "capacity-overflow",
       null,
       "leaf size",
-      "leaf is " + String(byteLength) + " bytes; " + label + " is " + String(profile.maxLeafBytes),
+      "leaf is " + String(byteLength) + " bytes; the v1 maximum is " + String(profile.maxLeafBytes),
     );
   }
 
@@ -385,7 +384,7 @@ export function verifyStructure(
       return bound.violation;
     }
     entry = bound.state;
-    const discipline = checkContractRegisters(contract, insns, profile);
+    const discipline = checkContractRegisters(contract, insns, profile, callTargets);
     if (discipline !== null) {
       return discipline;
     }

@@ -1441,3 +1441,33 @@ test("verify-leaf needs an input and rejects both flags together", () => {
   const both = runCli(["verify-leaf", "--hex", "c3", "--file", "x"]);
   assert.equal(both.status, 2);
 });
+
+test("rejects an oscillating multi-back-edge loop whose counter alternates +1 and -1", () => {
+  // mov eax, 2; H: cmp rax, 2; ja dec_b; inc rax; cmp rax, 5; jb H; ret;
+  // dec_b: cmp rax, 2; jb done; dec rax; cmp rax, 5; jb H; done: ret
+  // Oscillates rax 2 -> 3 -> 2 -> 3 forever across the two back edges.
+  const oscillating =
+    "b8 02 00 00 00 48 83 f8 02 77 0a 48 ff c0 48 83 f8 05 72 f1 c3 48 83 f8 02 72 09 48 ff c8 48 83 f8 05 72 e1 c3";
+  const parsed = parseHexInput(oscillating);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    const res = verifyLeaf(parsed.bytes);
+    assert.equal(res.ok, false, "oscillating multi-back-edge loop must be rejected");
+    assert.equal(res.code, "non-monotone-back-edge");
+  }
+});
+
+test("rejects byte-sized sign comparison (cmp al, 0; jns) from bounding a wider register", () => {
+  // cmp rsi, 200; jb done; xor eax, eax; cmp rsi, 200; je skip; mov eax, 256;
+  // skip: cmp al, 0; jns read; ret; read: mov al, [rdi+rax]; done: ret
+  // At skip, rax is [0, 256]; when rsi=201, rax=256 (al=0), cmp al, 0 sets SF=0, reading OOB [rdi+256].
+  const narrowSignOob =
+    "48 81 fe c8 00 00 00 72 18 31 c0 48 81 fe c8 00 00 00 74 05 b8 00 01 00 00 3c 00 79 01 c3 8a 04 07 c3";
+  const parsed = parseHexInput(narrowSignOob);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    const res = verifyLeaf(parsed.bytes);
+    assert.equal(res.ok, false, "byte-sized jns must not bound full register rax");
+    assert.equal(res.code, "illegal-memory-access");
+  }
+});

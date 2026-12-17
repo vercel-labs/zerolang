@@ -6,7 +6,7 @@
  * which stays far below 2^53, so Node and the scriptc-compiled binary compute the same
  * answers with no precision loss and no BigInt.
  */
-import { gprIndex } from "./isa-profile.ts";
+import { REG64 } from "./isa-profile.ts";
 
 export const MAX_TRACKED = 0xffffffff;
 export const MAX_STACK_SLOTS = 6;
@@ -21,7 +21,7 @@ export const WALK_CAP = 4096;
  * interval: it is kept only while both sides can be tracked exactly, and dropped the
  * moment a step cannot be accounted for.
  */
-export type Walk = { reg: number; sum: number };
+export type Walk = { reg: string; sum: number };
 
 /**
  * The regions a routine may only read: the immutable input the leaf ABI hands it, and the
@@ -62,7 +62,7 @@ export type IntVal = {
 export type RegVal =
   | PtrVal
   | IntVal
-  | { tag: "saved"; origReg: number }
+  | { tag: "saved"; origReg: string }
   | { tag: "top" };
 
 /**
@@ -73,7 +73,7 @@ export type RegVal =
  * proof survives.
  */
 export type FrameSlot =
-  | { kind: "savedReg"; origReg: number }
+  | { kind: "savedReg"; origReg: string }
   | { kind: "spill"; value: RegVal }
   | { kind: "local" };
 
@@ -88,6 +88,8 @@ export type FrameState = {
   rspOffset: number;
   frameAlloc: number;
   pushes: number;
+  /** Depths (from entry rsp) allocated by live `push` instructions, in LIFO order. */
+  pushedDepths: number[];
   slots: Map<number, FrameSlot>;
 };
 
@@ -113,15 +115,15 @@ export type RegionState = {
 };
 
 export type CmpOperand =
-  | { kind: "reg"; reg: number; sub: string }
+  | { kind: "reg"; reg: string; sub: string }
   | { kind: "imm"; val: number; signedVal: number };
 
 export type FlagWidth = 8 | 16 | 32 | 64;
 
 export type FlagFact =
   | { kind: "cmp"; width: FlagWidth; lhs: CmpOperand; rhs: CmpOperand }
-  | { kind: "testSelf"; width: FlagWidth; sub: string; reg: number }
-  | { kind: "zeroFlag"; width: FlagWidth; sub: string; reg: number };
+  | { kind: "testSelf"; width: FlagWidth; sub: string; reg: string }
+  | { kind: "zeroFlag"; width: FlagWidth; sub: string; reg: string };
 
 export type FlowState = {
   regs: RegVal[];
@@ -137,20 +139,24 @@ export type FlowState = {
 
 /** A frame with nothing allocated and nothing on it: the state at a routine's entry. */
 export function emptyFrame(): FrameState {
-  return { rspOffset: 0, frameAlloc: 0, pushes: 0, slots: new Map<number, FrameSlot>() };
+  return { rspOffset: 0, frameAlloc: 0, pushes: 0, pushedDepths: [], slots: new Map<number, FrameSlot>() };
 }
 
 export function copyFrame(frame: FrameState): FrameState {
   const slots = new Map<number, FrameSlot>();
-  if (frame.slots.size > 0) {
-    for (let depth = 8; depth <= frame.frameAlloc; depth += 8) {
-      const slot = frame.slots.get(depth);
-      if (slot !== undefined) {
-        slots.set(depth, slot);
-      }
+  for (let depth = 8; depth <= frame.frameAlloc; depth += 8) {
+    const slot = frame.slots.get(depth);
+    if (slot !== undefined) {
+      slots.set(depth, slot);
     }
   }
-  return { rspOffset: frame.rspOffset, frameAlloc: frame.frameAlloc, pushes: frame.pushes, slots: slots };
+  return {
+    rspOffset: frame.rspOffset,
+    frameAlloc: frame.frameAlloc,
+    pushes: frame.pushes,
+    pushedDepths: frame.pushedDepths.slice(),
+    slots: slots,
+  };
 }
 
 /**
@@ -186,9 +192,22 @@ export function clobberBelowRsp(frame: FrameState): void {
   }
 }
 
+function equalDepths(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 /** Two frames agree when every slot holds the same thing at the same depth. */
 export function equalFrame(a: FrameState, b: FrameState): boolean {
-  if (a.rspOffset !== b.rspOffset || a.frameAlloc !== b.frameAlloc || a.pushes !== b.pushes) {
+  if (
+    a.rspOffset !== b.rspOffset ||
+    a.frameAlloc !== b.frameAlloc ||
+    a.pushes !== b.pushes ||
+    !equalDepths(a.pushedDepths, b.pushedDepths)
+  ) {
     return false;
   }
   for (let depth = 8; depth <= a.frameAlloc; depth += 8) {
@@ -285,16 +304,6 @@ export function copyRegions(regions: readonly RegionState[]): RegionState[] {
 export function joinRegions(a: readonly RegionState[], b: readonly RegionState[]): RegionState[] {
   const out: RegionState[] = [];
   for (const left of a) {
-    let seen = false;
-    for (const existing of out) {
-      if (existing.id === left.id) {
-        seen = true;
-        break;
-      }
-    }
-    if (seen) {
-      continue;
-    }
     for (const right of b) {
       if (left.id !== right.id) {
         continue;
@@ -307,7 +316,6 @@ export function joinRegions(a: readonly RegionState[], b: readonly RegionState[]
         related: left.related && right.related,
         drivers: left.drivers.slice(),
       });
-      break;
     }
   }
   return out;
@@ -335,7 +343,7 @@ export function equalRegions(a: readonly RegionState[], b: readonly RegionState[
 }
 
 export function regIndex(name: string): number {
-  return gprIndex(name);
+  return REG64.indexOf(name);
 }
 
 export function minNull(a: number | null, b: number | null): number | null {
@@ -435,7 +443,7 @@ export function shiftWalks(walks: readonly Walk[], delta: number): Walk[] {
 }
 
 /** Adds a relation the state proves now, unless that counter is already related. */
-export function addWalk(walks: readonly Walk[], reg: number, sum: number): Walk[] {
+export function addWalk(walks: readonly Walk[], reg: string, sum: number): Walk[] {
   for (const walk of walks) {
     if (walk.reg === reg) {
       return copyWalks(walks);
@@ -513,9 +521,9 @@ export function equalFlags(a: FlagFact | null, b: FlagFact | null): boolean {
   return false;
 }
 
-/** True when a flag fact names `reg` (an integer GPR index 0..15) as one of its operands. */
-export function flagsMention(flags: FlagFact | null, reg: number): boolean {
-  if (flags === null || reg < 0) return false;
+/** True when a flag fact names `reg` as one of its operands. */
+export function flagsMention(flags: FlagFact | null, reg: string): boolean {
+  if (flags === null) return false;
   if (flags.kind === "cmp") {
     return (flags.lhs.kind === "reg" && flags.lhs.reg === reg) || (flags.rhs.kind === "reg" && flags.rhs.reg === reg);
   }
@@ -605,9 +613,9 @@ export function normalizeState(state: FlowState): FlowState {
 }
 
 export function copyState(state: FlowState): FlowState {
-  const regs: RegVal[] = new Array<RegVal>(16);
-  for (let i = 0; i < 16; i++) {
-    regs[i] = state.regs[i] as RegVal;
+  const regs: RegVal[] = [];
+  for (const value of state.regs) {
+    regs.push(value);
   }
   const frame = copyFrame(state.frame);
   return {
@@ -615,7 +623,7 @@ export function copyState(state: FlowState): FlowState {
     lenLo: state.lenLo,
     lenHi: state.lenHi,
     lengthRegion: state.lengthRegion,
-    regions: state.regions.length === 0 ? [] : copyRegions(state.regions),
+    regions: copyRegions(state.regions),
     frame,
     flags: state.flags,
   };
@@ -628,7 +636,12 @@ export function copyState(state: FlowState): FlowState {
  * join of the two stored values.
  */
 export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
-  if (a.rspOffset !== b.rspOffset || a.frameAlloc !== b.frameAlloc || a.pushes !== b.pushes) {
+  if (
+    a.rspOffset !== b.rspOffset ||
+    a.frameAlloc !== b.frameAlloc ||
+    a.pushes !== b.pushes ||
+    !equalDepths(a.pushedDepths, b.pushedDepths)
+  ) {
     return null;
   }
   const slots = new Map<number, FrameSlot>();
@@ -643,7 +656,13 @@ export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
       slots.set(depth, joined);
     }
   }
-  return { rspOffset: a.rspOffset, frameAlloc: a.frameAlloc, pushes: a.pushes, slots: slots };
+  return {
+    rspOffset: a.rspOffset,
+    frameAlloc: a.frameAlloc,
+    pushes: a.pushes,
+    pushedDepths: a.pushedDepths.slice(),
+    slots: slots,
+  };
 }
 
 /**
@@ -840,7 +859,7 @@ function widenInt(
  * Clamping a widened header state to it is what keeps a counter that is never compared
  * with a length from widening to the whole tracked range.
  */
-export type RegCap = { reg: number; lo: number; hi: number };
+export type RegCap = { reg: string; lo: number; hi: number };
 
 function clampReg(value: RegVal, cap: RegCap): RegVal | null {
   if (value.tag === "ptr") {
@@ -895,7 +914,7 @@ export function widenState(
           rel,
           commonWalks(oldV.walks, newV.walks),
           oldV.base,
-          oldV.nullable && newV.nullable,
+          oldV.nullable || newV.nullable,
         ),
       );
     } else {
@@ -904,7 +923,7 @@ export function widenState(
   }
   if (caps !== null) {
     for (const cap of caps) {
-      const index = cap.reg;
+      const index = regIndex(cap.reg);
       if (index < 0) {
         continue;
       }
