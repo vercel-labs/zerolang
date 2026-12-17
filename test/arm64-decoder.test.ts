@@ -411,6 +411,29 @@ test("negative fixtures fail closed in both decoders across every A64 base and N
   }
 });
 
+test("the oracle prints bitfield aliases as lsb and width, never the raw immr and imms", () => {
+  // Every word is authored here. A bitfield alias takes (lsb, width), which is not the
+  // encoded (immr, imms): `bfi x0, x1, #4, #8` encodes immr 60 and imms 7, and a left
+  // shifting alias places the field at `(-immr) mod size`.
+  const cases = [
+    { word: 0x93780c20, mnemonic: "sbfiz", operands: "x0, x1, #8, #4" },
+    { word: 0x93442c20, mnemonic: "sbfx", operands: "x0, x1, #4, #12" },
+    { word: 0xd3780c20, mnemonic: "ubfiz", operands: "x0, x1, #8, #4" },
+    { word: 0xd3442c20, mnemonic: "ubfx", operands: "x0, x1, #4, #12" },
+    { word: 0xb37c1c20, mnemonic: "bfi", operands: "x0, x1, #4, #8" },
+    { word: 0xb37c1fe0, mnemonic: "bfc", operands: "x0, #4, #8" },
+    { word: 0xb3442c20, mnemonic: "bfxil", operands: "x0, x1, #4, #12" },
+    { word: 0x331c1c20, mnemonic: "bfi", operands: "w0, w1, #4, #8" },
+  ];
+  for (const one of cases) {
+    const res = decodeArm64WithOracle(wordsToBytes([one.word]));
+    assert.equal(res.ok, true, `0x${one.word.toString(16)}: oracle decode failed`);
+    const insn = res.insns[0];
+    assert.equal(insn?.mnemonic, one.mnemonic, `0x${one.word.toString(16)}: mnemonic`);
+    assert.equal(insn?.operands, one.operands, `0x${one.word.toString(16)}: operands`);
+  }
+});
+
 test("stack delta, branch targets, and x18 / policy refusals behave as specified", () => {
   // Stack pointer adjustments and callee-save pair prologue/epilogue.
   assert.equal(decodeValid(0xd10043ff).stackDelta, -16); // sub sp, sp, #16
@@ -460,12 +483,19 @@ test("stack delta, branch targets, and x18 / policy refusals behave as specified
     if (vNeon.ok === false) assert.match(vNeon.message, /x18/);
   }
 
-  // svc, adr, adrp, and ret x16 are decoded then refused by both profiles.
-  for (const word of [0xd4000001, 0x10000080, 0xb0000001, 0xd65f0200]) {
+  // svc, adr, adrp, ret x16, and ret xzr are decoded then refused by both profiles.
+  for (const word of [0xd4000001, 0x10000080, 0xb0000001, 0xd65f0200, 0xd65f03e0]) {
     const insn = decodeValid(word);
     assert.equal(arm64LeafProfileVerdict(insn).ok, false);
     assert.equal(arm64NeonProfileVerdict(insn).ok, false);
   }
+
+  // `ret xzr` reads no register, so it must not fall back to x30: it would return to
+  // address zero. Both profiles name the register in the refusal.
+  const retXzr = arm64LeafProfileVerdict(decodeValid(0xd65f03e0));
+  assert.equal(retXzr.ok, false);
+  if (retXzr.ok === false) assert.match(retXzr.message, /xzr/);
+  assert.equal(arm64LeafProfileVerdict(decodeValid(0xd65f03c0)).ok, true);
 
   // NEON instructions are refused by zerolang-leaf-arm64-v1 and accepted by zerolang-neon-arm64-v1.
   const neonAdd = decodeValid(0x4ea28420); // add v0.4s, v1.4s, v2.4s

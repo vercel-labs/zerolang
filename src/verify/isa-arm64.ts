@@ -363,12 +363,16 @@ export function arm64LeafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
     };
   }
   if (insn.opClass === "ret") {
-    const targetReg = insn.readsRegs[0] ?? "x30";
-    if (arm64NormalizeReg(targetReg) !== "x30") {
+    // `ret` with no operand returns through x30, and so does `ret x30`. Any other register,
+    // including xzr, names a return address the leaf cannot prove, and `ret xzr` would
+    // branch to address zero. The decoded instruction carries the named register in
+    // `srcReg`, so an absent or empty register set alone never stands for x30.
+    const named = insn.srcReg !== null && insn.srcReg !== "" ? insn.srcReg : (insn.readsRegs[0] ?? "x30");
+    if (arm64NormalizeReg(named) !== "x30") {
       return {
         ok: false,
         code: REFUSAL_CODE,
-        message: `ret ${targetReg}: only ret via x30 is allowed in zerolang-leaf-arm64-v1`,
+        message: `ret ${named}: only ret via x30 is allowed in zerolang-leaf-arm64-v1`,
       };
     }
   }
@@ -418,12 +422,12 @@ export function arm64NeonProfileVerdict(insn: PolicyInsn): PolicyVerdict {
     };
   }
   if (insn.opClass === "ret") {
-    const targetReg = insn.readsRegs[0] ?? "x30";
-    if (arm64NormalizeReg(targetReg) !== "x30") {
+    const named = insn.srcReg !== null && insn.srcReg !== "" ? insn.srcReg : (insn.readsRegs[0] ?? "x30");
+    if (arm64NormalizeReg(named) !== "x30") {
       return {
         ok: false,
         code: REFUSAL_CODE,
-        message: `ret ${targetReg}: only ret via x30 is allowed in zerolang-neon-arm64-v1`,
+        message: `ret ${named}: only ret via x30 is allowed in zerolang-neon-arm64-v1`,
       };
     }
   }
