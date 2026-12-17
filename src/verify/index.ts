@@ -18,7 +18,7 @@ import { verifyStructure, type LeafFacts, type Violation } from "./bounds.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
 import { crossCheck, type Disagreement } from "./cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "./decode-x64.ts";
-import { LEAF_PROFILE, profileVerdictFor, type LeafProfile } from "./isa-profile.ts";
+import { FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById, profileVerdictFor, type LeafProfile } from "./isa-profile.ts";
 import type { HexLine } from "./parse-hex.ts";
 import { checkSourceTargets, readSourceTargets, type SourceTargets } from "./source-targets.ts";
 
@@ -208,6 +208,6 @@ export function verifyLeaf(
   };
 }
 
-export { LEAF_PROFILE };
+export { LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE, profileById };
 export { contractEntryState, spanInterval, limitValue, MAX_LENGTH_VARS } from "./contract-check.ts";
 export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement, CallContext, CallTarget, HexLine, SourceTargets };

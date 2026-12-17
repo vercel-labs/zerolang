@@ -394,7 +394,7 @@ export function flagsAfterCall(contract: RoutineContract, flags: FlagFact | null
     return null;
   }
   for (const reg of callWritesRegs(contract)) {
-    if (flagsMention(flags, reg)) {
+    if (flagsMention(flags, regIndex(reg))) {
       return null;
     }
   }

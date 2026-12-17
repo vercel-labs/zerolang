@@ -362,7 +362,6 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "core/fmt_i64_dec", code: "capacity-overflow" },
   { id: "core/fmt_u64_dec", code: "non-monotone-back-edge" },
   { id: "core/fmt_u64_hex", code: "non-monotone-back-edge" },
-  { id: "core/parse_i64_dec", code: "return-value" },
   { id: "core/sort_u64", code: "contract-unsupported" },
   /* The geom bundles declare the SIMD profile, so the v1 leaf profile refuses them.
    * `zero catalog verify` proves them against their own contract. */

@@ -19,6 +19,7 @@ import {
   CALLEE_SAVED,
   REG64,
   REG_XMM,
+  gprIndex,
   normalizeReg,
   profileVerdictFor,
 } from "../verify/isa-profile.ts";
@@ -110,7 +111,7 @@ function fail(
 }
 
 function gprIdx(name: string): number {
-  return REG64.indexOf(name);
+  return gprIndex(name);
 }
 
 function copyRegVal(v: CatRegVal): CatRegVal {
@@ -750,25 +751,82 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     return fail(loopRes.code, loopRes.message, contract.id, contract.version, loopRes.insn);
   }
 
-  // Forward multi-region abstract interpretation
+  // Forward multi-region abstract interpretation with an RPO min-heap worklist.
   const states: (CatState | null)[] = [];
   for (let i = 0; i < insns.length; i++) states.push(null);
-  const worklist: number[] = [];
+  const rpoRank = new Int32Array(cfg.n);
+  for (let k = 0; k < cfg.rpo.length; k++) {
+    rpoRank[cfg.rpo[k] as number] = k;
+  }
+  const heap = new Int32Array(cfg.n);
+  const inWork = new Uint8Array(cfg.n);
+  let heapSize = 0;
+
+  const pushWork = (node: number): void => {
+    const rank = rpoRank[node] as number;
+    if (inWork[rank] !== 0) {
+      return;
+    }
+    inWork[rank] = 1;
+    let pos = heapSize;
+    heapSize += 1;
+    while (pos > 0) {
+      const parent = (pos - 1) >> 1;
+      const parentRank = heap[parent] as number;
+      if (parentRank <= rank) {
+        break;
+      }
+      heap[pos] = parentRank;
+      pos = parent;
+    }
+    heap[pos] = rank;
+  };
+
+  const popWork = (): number => {
+    const topRank = heap[0] as number;
+    inWork[topRank] = 0;
+    heapSize -= 1;
+    if (heapSize > 0) {
+      const last = heap[heapSize] as number;
+      let pos = 0;
+      while (true) {
+        const left = (pos << 1) + 1;
+        if (left >= heapSize) {
+          break;
+        }
+        const right = left + 1;
+        let child = left;
+        let childRank = heap[left] as number;
+        if (right < heapSize && (heap[right] as number) < childRank) {
+          child = right;
+          childRank = heap[right] as number;
+        }
+        if (last <= childRank) {
+          break;
+        }
+        heap[pos] = childRank;
+        pos = child;
+      }
+      heap[pos] = last;
+    }
+    return cfg.rpo[topRank] as number;
+  };
+
   for (const entryOff of contract.allowed_entry_offsets) {
     const idx = indexOf.get(entryOff) as number;
     states[idx] = entryStateFor(contract);
-    worklist.push(idx);
+    pushWork(idx);
   }
 
   let peakStack = 0;
   let steps = 0;
   const maxSteps = insns.length * 64 + 256;
-  while (worklist.length > 0) {
+  while (heapSize > 0) {
     steps += 1;
     if (steps > maxSteps) {
       return fail("analysis-limit", "fixed-point analysis did not converge", contract.id, contract.version);
     }
-    const idx = worklist.pop() as number;
+    const idx = popWork();
     const state = states[idx];
     if (state === null || state === undefined) continue;
     const insn = insns[idx] as DecodedInsn;
@@ -785,7 +843,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
       const prev = states[succ];
       if (prev === null || prev === undefined) {
         states[succ] = copyState(stepped.state);
-        worklist.push(succ);
+        pushWork(succ);
       } else {
         const joined = joinStates(prev, stepped.state);
         if (joined.ok === false) {
@@ -793,7 +851,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
         }
         if (joined.changed) {
           states[succ] = joined.state;
-          worklist.push(succ);
+          pushWork(succ);
         }
       }
     }
