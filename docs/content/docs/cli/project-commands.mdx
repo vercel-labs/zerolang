@@ -162,6 +162,7 @@ or one whose range digests do not match the image, is refused as `receipt-untrus
 | --- | --- | --- |
 | `--project <dir>` | yes | The project directory |
 | `--range <id>` | no | The range to read. Without it, the first range in the receipt |
+| `--flow` | no | Adds the verifier's state before every instruction |
 
 ```sh
 $ zero observe --project sum-bytes --range leaf_sum
@@ -186,6 +187,94 @@ $ zero observe --project sum-bytes --range leaf_sum
 `digest` covers the used bytes of the range. `receipt_digest` covers the sealed receipt of the
 current revision, which includes the intent, the tests, and the range table. A project with no
 published revision reports `ranges` 0, and an unknown range name is refused as `range-unknown`.
+
+One more field follows the range's bytes. `instructions` is the decoded boundary of every
+instruction, with `offset`, `length`, `bytes_hex`, `op`, and `target`, the offset a direct
+transfer reaches (null for every other instruction). `--flow` adds `flow`, what the verifier
+proved before each instruction, at the same offsets. A leaf of `31 c0 c3` reports both:
+
+```sh
+$ zero observe --project demo --flow
+```
+
+```json
+{
+  "ok": true,
+  "revision": "sha256:178ea55b87536b413a3ff4598cd42ce7e9ad6dd5ba55916346aaaa106272cc58",
+  "range_id": "leaf_ret",
+  "file_offset": 4096,
+  "image_relative_va": 4096,
+  "capacity": 64,
+  "used_length": 3,
+  "bytes_hex": "31 c0 c3",
+  "allowed_edges": [],
+  "digest": "sha256:251447ee91a9067dcd6ab96703133f617565974cd6c4819021760c4688c91abf",
+  "receipt_digest": "sha256:e247728a219138a10b82e53c4116f2fee111f8e48b3aca55a8080d05d13a8ddb",
+  "instructions": [
+    { "offset": 0, "length": 2, "bytes_hex": "31 c0", "op": "xor", "target": null },
+    { "offset": 2, "length": 1, "bytes_hex": "c3", "op": "ret", "target": null }
+  ],
+  "flow": {
+    "ok": true,
+    "steps": [
+      {
+        "offset": 0,
+        "state": {
+          "length": { "region": "buf", "lo": 0, "hi": 4096 },
+          "registers": [
+            { "name": "rsi", "value": { "kind": "int", "lo": 0, "hi": 4096, "max_minus_len": 0 } },
+            {
+              "name": "rdi",
+              "value": {
+                "kind": "ptr", "region": "buf", "off_lo": 0, "off_hi": 0,
+                "nullable": false, "max_off_minus_len": null
+              }
+            }
+          ],
+          "saved": ["rbx", "rbp", "r12", "r13", "r14", "r15"],
+          "frame": { "rsp_offset": 0, "frame_bytes": 0, "pushes": 0, "slots": [] },
+          "flags": null,
+          "regions": []
+        }
+      },
+      {
+        "offset": 2,
+        "state": {
+          "length": { "region": "buf", "lo": 0, "hi": 4096 },
+          "registers": [
+            { "name": "rax", "value": { "kind": "int", "lo": 0, "hi": 0, "max_minus_len": null } },
+            { "name": "rsi", "value": { "kind": "int", "lo": 0, "hi": 4096, "max_minus_len": 0 } },
+            {
+              "name": "rdi",
+              "value": {
+                "kind": "ptr", "region": "buf", "off_lo": 0, "off_hi": 0,
+                "nullable": false, "max_off_minus_len": null
+              }
+            }
+          ],
+          "saved": ["rbx", "rbp", "r12", "r13", "r14", "r15"],
+          "frame": { "rsp_offset": 0, "frame_bytes": 0, "pushes": 0, "slots": [] },
+          "flags": "zf(rax) = 0",
+          "regions": []
+        }
+      }
+    ]
+  }
+}
+```
+
+Without `--flow` the report has no `flow` field, because a large range carries one state per
+instruction and the answer grows with it.
+
+A state reports the length bound of the region the length variable measures, the registers
+holding a proven value, the callee-saved registers still holding their entry values, the frame
+below the entry `rsp` with its slots, the last comparison the flags hold, and any other region a
+pointer may name. The flow is solved with the project's ABI profile and the call targets the
+receipt's catalog placements resolve, which is the same proof `test` and `edit` run, and `zero lsp`
+shows the same state on hover. When the verifier proves nothing for the range, `flow` is
+`{"ok": false, "code": <code>, "message": <text>, "offset": <n>}`, and `instructions` is empty when
+the bytes do not decode. A range that holds a catalog placement reports `catalog-range`, because
+its bundle contract is what verifies it. `artifact-contract.md` holds the same field list.
 
 ## `zero edit`
 

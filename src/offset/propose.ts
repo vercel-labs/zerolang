@@ -18,6 +18,11 @@
  *
  * Offsets are offsets into the window the caller passed in. The caller adds its own
  * window offset to report them in its own notation.
+ *
+ * `relocateFields` is that computation on its own: the field table for one length change,
+ * with no proposed window. `proposeOffsets` uses it and then verifies the window it builds,
+ * and `previewLengthChanges` uses it alone, so a preview and a proposal for the same change
+ * name the same fields and the same bytes.
  */
 import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import {
@@ -81,6 +86,17 @@ function targetShift(target: number, rule: ShiftRule): number | null {
 /** The shift of an instruction at `start`, which is past the span or before it. */
 function instructionShift(start: number, rule: ShiftRule): number {
   return start >= rule.spanEnd ? rule.delta : 0;
+}
+
+/** The shift rule one length change of one window follows. */
+function shiftRule(
+  at: number,
+  oldLength: number,
+  windowLength: number,
+  delta: number,
+  outsideShifts: boolean,
+): ShiftRule {
+  return { at, spanEnd: at + oldLength, windowLength, delta, outsideShifts };
 }
 
 /** The bytes a proposal is computed over, and where they sit in their source. */
@@ -225,62 +241,38 @@ function pushRows(
   }
 }
 
+/** Where the span sits in the instruction list, and what the fields do after the move. */
+export type Relocation = {
+  ok: true;
+  /** Index of the first instruction the replacement replaces; `insns.length` for an append. */
+  firstIndex: number;
+  /** Index of the last replaced instruction, one before `firstIndex` for an append. */
+  lastIndex: number;
+  relocated: RelocatedField[];
+  /** The place each relocated field occupies, in the same order as `relocated`. */
+  places: RelocFieldPlace[];
+};
+
 /**
- * The proposal for one replacement, or the first reason it cannot be made.
+ * The encoded displacements a length change breaks, with the bytes each one needs at its
+ * new address. This is the whole computation `proposeOffsets` reports, without the
+ * proposed window: it reads the decoded instructions and writes nothing, so a caller that
+ * only previews a change (`zero lsp`, `zero observe`) reads the same answer the command
+ * line gives, and neither can assemble or rewrite an instruction.
  *
- * Checks run in this order: the offset and the expected bytes, both decoders over the
- * window, the instruction boundaries, every field that moves, and finally the proposed
- * window decoded and cross-checked again. Any step that fails refuses the whole
- * proposal, so a caller never reads a partial answer.
+ * The replaced span must be whole instructions. A target that lands inside the span, or a
+ * displacement that no longer fits its encoding, refuses the whole relocation.
  */
-export function proposeOffsets(
-  input: ProposeInput,
+export function relocateFields(
+  bytes: readonly number[],
+  insns: readonly DecodedInsn[],
+  at: number,
+  oldLength: number,
+  delta: number,
+  outsideShifts: boolean,
   arch: ArchDescriptor = DEFAULT_ARCH,
-): ProposeResult {
-  const bytes: number[] = [];
-  for (const byte of input.bytes) {
-    bytes.push(byte);
-  }
-  const at = input.at;
-  if (Number.isInteger(at) === false || at < 0) {
-    return failure("unaligned-offset", "--at must be a non-negative integer byte offset", null);
-  }
-  const oldLength = input.expected.length;
-  const newLength = input.replacement.length;
-  const delta = newLength - oldLength;
+): Relocation | OffsetProposalFailure {
   const spanEnd = at + oldLength;
-  if (at > bytes.length || spanEnd > bytes.length) {
-    return failure(
-      "offset-out-of-range",
-      "offset " + String(spanEnd) + " runs past the " + String(bytes.length) + "-byte window",
-      at,
-    );
-  }
-  for (let i = 0; i < oldLength; i++) {
-    const actual = bytes[at + i] as number;
-    const wanted = input.expected[i] as number;
-    if (actual !== wanted) {
-      return failure(
-        "expected-mismatch",
-        "byte " + String(at + i) + " is " + toHex([actual]) + ", not " + toHex([wanted]),
-        at + i,
-      );
-    }
-  }
-
-  const decoded = decodeForArch(arch, bytes);
-  if (decoded.ok === false) {
-    return failure(decoded.code, decoded.message, decoded.offset);
-  }
-  const checked = crossCheckForArch(arch, bytes, decoded.insns);
-  if (checked.ok === false) {
-    const first: Disagreement | null = checked.disagreements.length > 0
-      ? (checked.disagreements[0] as Disagreement)
-      : null;
-    return failure(checked.code, checked.message, first === null ? null : first.offset);
-  }
-  const insns = decoded.insns;
-
   // The replaced span must be whole instructions: it starts on an instruction boundary
   // and it ends on one. `--at` at the very end of the window is an append.
   let firstIndex = -1;
@@ -313,13 +305,7 @@ export function proposeOffsets(
     return failure("unaligned-offset", "offset " + String(at) + " is not an instruction boundary", at);
   }
 
-  const rule: ShiftRule = {
-    at,
-    spanEnd,
-    windowLength: bytes.length,
-    delta,
-    outsideShifts: input.outside_shifts,
-  };
+  const rule: ShiftRule = shiftRule(at, oldLength, bytes.length, delta, outsideShifts);
 
   const relocated: RelocatedField[] = [];
   const relocatedPlaces: RelocFieldPlace[] = [];
@@ -382,6 +368,73 @@ export function proposeOffsets(
     }
   }
 
+  return { ok: true, firstIndex, lastIndex, relocated, places: relocatedPlaces };
+}
+
+/**
+ * The proposal for one replacement, or the first reason it cannot be made.
+ *
+ * Checks run in this order: the offset and the expected bytes, both decoders over the
+ * window, the instruction boundaries, every field that moves, and finally the proposed
+ * window decoded and cross-checked again. Any step that fails refuses the whole
+ * proposal, so a caller never reads a partial answer.
+ */
+export function proposeOffsets(
+  input: ProposeInput,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): ProposeResult {
+  const bytes: number[] = [];
+  for (const byte of input.bytes) {
+    bytes.push(byte);
+  }
+  const at = input.at;
+  if (Number.isInteger(at) === false || at < 0) {
+    return failure("unaligned-offset", "--at must be a non-negative integer byte offset", null);
+  }
+  const oldLength = input.expected.length;
+  const newLength = input.replacement.length;
+  const delta = newLength - oldLength;
+  const spanEnd = at + oldLength;
+  if (at > bytes.length || spanEnd > bytes.length) {
+    return failure(
+      "offset-out-of-range",
+      "offset " + String(spanEnd) + " runs past the " + String(bytes.length) + "-byte window",
+      at,
+    );
+  }
+  for (let i = 0; i < oldLength; i++) {
+    const actual = bytes[at + i] as number;
+    const wanted = input.expected[i] as number;
+    if (actual !== wanted) {
+      return failure(
+        "expected-mismatch",
+        "byte " + String(at + i) + " is " + toHex([actual]) + ", not " + toHex([wanted]),
+        at + i,
+      );
+    }
+  }
+
+  const decoded = decodeForArch(arch, bytes);
+  if (decoded.ok === false) {
+    return failure(decoded.code, decoded.message, decoded.offset);
+  }
+  const checked = crossCheckForArch(arch, bytes, decoded.insns);
+  if (checked.ok === false) {
+    const first: Disagreement | null = checked.disagreements.length > 0
+      ? (checked.disagreements[0] as Disagreement)
+      : null;
+    return failure(checked.code, checked.message, first === null ? null : first.offset);
+  }
+  const insns = decoded.insns;
+
+  const moved = relocateFields(bytes, insns, at, oldLength, delta, input.outside_shifts, arch);
+  if (moved.ok === false) {
+    return moved;
+  }
+  const firstIndex = moved.firstIndex;
+  const lastIndex = moved.lastIndex;
+  const relocated = moved.relocated;
+
   const proposed: number[] = [];
   for (let i = 0; i < at; i++) {
     proposed.push(bytes[i] as number);
@@ -394,7 +447,7 @@ export function proposeOffsets(
   }
   for (let i = 0; i < relocated.length; i++) {
     const field = relocated[i] as RelocatedField;
-    const place = relocatedPlaces[i] as RelocFieldPlace;
+    const place = moved.places[i] as RelocFieldPlace;
     writeFieldDispForArch(arch, proposed, field.offset, field.new_disp, place);
   }
 
@@ -412,7 +465,13 @@ export function proposeOffsets(
   if (rechecked.ok === false) {
     return failure(rechecked.code, rechecked.message, null);
   }
-  const problem = proposalProblem(insns, redone.insns, firstIndex, lastIndex, rule);
+  const problem = proposalProblem(
+    insns,
+    redone.insns,
+    firstIndex,
+    lastIndex,
+    shiftRule(at, oldLength, bytes.length, delta, input.outside_shifts),
+  );
   if (problem !== null) {
     return failure(
       "proposal-inconsistent",
