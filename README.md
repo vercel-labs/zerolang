@@ -85,7 +85,7 @@ instructions.
 | Target | Linux `x86_64`, statically linked PIE ELF64 |
 | Leaf profile | `zerolang-leaf-v1` (max 128 B leaf, max 4,096 B stdin, 64 B stack) |
 | CLI commands | 20 (`--version`, `--help`, `verify-leaf`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `lsp`, `catalog`, `create`, `observe`, `edit`, `test`, `revisions`, `receipt`, `rollback`, `offset`) |
-| Catalog bundles | 33 (`arena/`: 3, `core/`: 17, `sys/`: 13, totaling 1,633 code bytes and 245 public cases) |
+| Catalog bundles | 40 (`arena/`: 3, `core/`: 19, `img/`: 2, `sys/`: 16, totaling 2,780 code bytes and 287 public cases) |
 | Documentation | [zerolang.ai](https://zerolang.ai) |
 
 A project directory holds one binary image (`app`) and the records that bind its specification and
@@ -191,18 +191,20 @@ user, pid, net, mnt, ipc, and uts namespaces, Landlock filesystem rules, `seccom
 
 ## Routine catalog
 
-`catalog/` holds 33 immutable, SHA-256-sealed byte bundles:
+`catalog/` holds 40 immutable, SHA-256-sealed byte bundles:
 
 | Domain | Bundles | Code bytes | Public cases | Verification mode | Pass `leaf-v1` |
 | --- | ---: | ---: | ---: | --- | ---: |
-| `catalog/core/` | 17 | 1,355 | 188 | `self_verified` | 8 / 17 |
+| `catalog/core/` | 19 | 1,517 | 204 | `self_verified` | 10 / 19 |
 | `catalog/arena/` | 3 | 123 | 13 | `self_verified` | 0 / 3 |
-| `catalog/sys/` | 13 | 155 | 44 | `audited_syscall_primitive` | 0 / 13 |
-| **Total** | **33** | **1,633** | **245** | 20 self-verified, 13 audited | **8 / 33** |
+| `catalog/img/` | 2 | 692 | 11 | `self_verified` | 0 / 2 |
+| `catalog/sys/` | 16 | 448 | 59 | `audited_syscall_primitive` | 0 / 16 |
+| **Total** | **40** | **2,780** | **287** | 24 self-verified, 16 audited | **10 / 40** |
 
-Validate any bundle or contract with `zero catalog validate --dir catalog/core/<name>@<version> --json`.
-The 12 `self_verified` bundles that do not pass default `zerolang-leaf-v1` require multi-region,
-writable-struct, or >128 B contract profiles. The 13 `sys/` bundles are audited raw syscall
+Validate any bundle or contract with `zero catalog validate --dir catalog/core/<name>@<version> --json`,
+and verify one against its contract with `zero catalog verify --dir catalog/core/<name>@<version> --json`.
+The 14 `self_verified` bundles that do not pass default `zerolang-leaf-v1` require multi-region,
+writable-struct, or >128 B contract profiles. The 16 `sys/` bundles are audited raw syscall
 wrappers.
 
 ## Safety

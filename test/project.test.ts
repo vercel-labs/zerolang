@@ -477,11 +477,13 @@ test("rollback restores the working image with the pointer", () => {
   assert.equal(again.status, 0, "an edit after a rollback builds on the restored image");
 });
 
-test("a write and a rollback keep the placements the project file carries", () => {
+test("a write keeps the placements the project file carries, and a rollback rebuilds them", () => {
   const dir = createProject();
   const first = String(json(runZerolang(["revisions", "--project", dir])).current);
-  // `verify-elf` reads the catalog placements from the project file. A write and a
-  // rollback both replace the range table, and neither may drop a field it does not set.
+  // `verify-elf` reads the catalog placements from the project file. A write leaves the
+  // field it does not set as it was. A rollback restores the range table the target receipt
+  // recorded, so the list is rebuilt from that table: a record for a range the restored
+  // table does not place would declare catalog bytes the restored image does not contain.
   const placements = [
     {
       range_id: "catalog/sys/exit@0.0.0",
@@ -511,7 +513,7 @@ test("a write and a rollback keep the placements the project file carries", () =
     catalog_ranges?: unknown;
     ranges: { used_length: number }[];
   };
-  assert.deepEqual(afterRollback.catalog_ranges, placements, "the rollback keeps the catalog placements");
+  assert.equal(afterRollback.catalog_ranges, undefined, "the restored table places nothing, so it carries no record");
   assert.equal(afterRollback.ranges[0]?.used_length, LEAF.replace(/ /g, "").length / 2, "the rollback still restores the table it owns");
 });
 

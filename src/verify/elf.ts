@@ -678,7 +678,32 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
 
   const seenIds: string[] = ["envelope"];
   const authored = options.ranges ?? [];
+  const catalog = options.catalog ?? [];
+  /* A range that holds a catalog placement is in the range table, because the receipt
+   * records the pin there, and in the catalog list, because that list is what names the
+   * contract. It is one range, verified once as the catalog span. The two records have to
+   * describe the same slot, or one of them is describing an image the other does not have. */
+  const placed: CatalogRange[] = [];
+  const catalogIds: string[] = [];
+  for (const entry of catalog) {
+    if (catalogIds.indexOf(entry.range_id) >= 0) {
+      return refuse("elf-region", "range id " + entry.range_id + " is declared twice", null, "range layout");
+    }
+    catalogIds.push(entry.range_id);
+  }
+  const placedRecord = (rangeId: string): CatalogRange | null => {
+    for (const entry of catalog) {
+      if (entry.range_id === rangeId) {
+        return entry;
+      }
+    }
+    return null;
+  };
   for (const range of authored) {
+    if (seenIds.indexOf(range.range_id) >= 0) {
+      return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
+    }
+    seenIds.push(range.range_id);
     if (range.capacity <= 0 || range.used_length < 0 || range.used_length > range.capacity) {
       return refuse(
         "elf-region",
@@ -695,10 +720,6 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "range layout",
       );
     }
-    if (seenIds.indexOf(range.range_id) >= 0) {
-      return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
-    }
-    seenIds.push(range.range_id);
     for (const edge of range.allowed_edges) {
       if (edge < 0 || edge >= range.used_length) {
         return refuse(
@@ -708,6 +729,26 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           "allowed edges",
         );
       }
+    }
+    const placement = placedRecord(range.range_id);
+    if (placement !== null) {
+      if (
+        placement.file_offset !== range.file_offset ||
+        placement.capacity !== range.capacity ||
+        placement.used_length !== range.used_length
+      ) {
+        return refuse(
+          "elf-region",
+          "range " + range.range_id + " is declared as a catalog range at offset " +
+            String(placement.file_offset) + " and as an authored range at offset " +
+            String(range.file_offset),
+          null,
+          "range layout",
+        );
+      }
+      // Verified once, by the catalog pass below, which holds the facts the policy reads.
+      placed.push(placement);
+      continue;
     }
     spans.push({
       id: range.range_id,
@@ -720,7 +761,6 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     });
   }
 
-  const catalog = options.catalog ?? [];
   for (const range of catalog) {
     if (range.capacity <= 0 || range.used_length <= 0 || range.used_length > range.capacity) {
       return refuse(
@@ -738,7 +778,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "range layout",
       );
     }
-    if (seenIds.indexOf(range.range_id) >= 0) {
+    /* An id the range table also declared is the placement's own entry, which the authored
+     * pass above matched and left for this one. Anything else that collides is a second
+     * declaration of the same id. */
+    if (seenIds.indexOf(range.range_id) >= 0 && placed.indexOf(range) < 0) {
       return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
     }
     seenIds.push(range.range_id);

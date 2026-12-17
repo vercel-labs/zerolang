@@ -1,6 +1,6 @@
 ---
 title: Verifier, catalog and offset commands
-description: Flags, JSON report fields, and examples for zero verify-leaf, zero verify-elf, zero catalog validate, zero lint-offsets and zero offset propose
+description: Flags, JSON report fields, and examples for zero verify-leaf, zero verify-elf, zero catalog validate, zero catalog verify, zero catalog place, zero lint-offsets, zero fmt, zero lint and zero offset propose
 summary: Static leaf and whole-image verification, direct call-contract checking, source-line mapping, catalog bundle validation, ruler and branch-comment checks, and the displacements a length-changing edit breaks.
 related:
   - /docs/cli
@@ -197,7 +197,9 @@ of every segment, and it enforces `docs/artifact-contract.md` §2. It runs nothi
 The project's `ranges` are the model-authored ranges. Its optional `catalog_ranges` list holds the
 placed catalog bundles, one record per range with `range_id`, `file_offset`, `capacity`,
 `used_length`, `verification_mode`, and `side_effect_class`. A list that will not parse exits 1
-with `project-invalid`.
+with `project-invalid`. A range that holds a placement is in both lists, and the two records have
+to agree on `file_offset`, `capacity`, and `used_length`. `verify-elf` verifies such a range once,
+as a catalog range, and refuses a disagreement between the two as `elf-region`.
 
 ### Checks
 
@@ -284,6 +286,121 @@ $ zero catalog validate --contract catalog/core/find_byte@0.0.0/contract.json
 `bundleDigest` is `null` for a single contract, because the digest covers the whole bundle. The
 refusal codes for these commands are on the
 [failure and refusal page](/docs/reference/failure-codes).
+
+## `zero catalog verify`
+
+Verifies a bundle against its own `contract.json` and then runs its public cases in the isolated
+guest. The static pass is the bundle verifier: decoding, the ISA profile verdict, the independent
+second decoder, the CFG and entry-offset boundaries, no external calls, the termination shape, and
+the contract's memory and register obligations.
+
+### `catalog verify` flags
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--dir <bundle-dir>` | yes | The bundle to verify |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+### Which cases run
+
+The guest leaf ABI hands a routine one read-only buffer in `rdi`, its length in `rsi`, and zero in
+`rax`, `rcx`, `rdx`, and `r8` to `r11`. A case runs when the bundle declares exactly that shape and
+the case's fields map onto it, so the mapping is per bundle and explicit:
+
+- `core/strlen` runs every case: the buffer is `buf_hex`, the offset is `buf_offset`, and the length
+  register takes `max_len`.
+- `core/parse_i64_dec`, `core/parse_u64_dec`, and `core/parse_u64_hex` run every case: the buffer is
+  `input_hex`, the length register takes the buffer's length, and `rax`, `rcx`, and `rdx` are compared
+  from the run's last traced step.
+
+Every other bundle reports its cases under `skipped` with the reason: a writable buffer, a second
+pointer, a nonzero value in another register, or a file descriptor the guest does not have. A skipped
+case is never counted as a pass. A case that disagrees with its expectation is a refusal:
+`ok` false, `code` `case-failed`, and the first failing case name and detail in `message`.
+
+A host that cannot run the helper at all runs no case and says so in `cases.host`; the static verdict
+stands on its own.
+
+### `catalog verify` output
+
+```sh
+$ zero catalog verify --dir catalog/core/strlen@0.0.0
+```
+
+```json
+{
+  "ok": true,
+  "code": "verified",
+  "message": "catalog bundle statically verified against contract",
+  "id": "core/strlen",
+  "version": "0.0.0",
+  "offset": null,
+  "bytesHex": null,
+  "facts": {
+    "bytes": 22,
+    "instructions": 9,
+    "loops": 1,
+    "stackBytes": 0,
+    "isaProfile": "zerolang-leaf-v1",
+    "verificationMode": "self_verified",
+    "oracleName": "builtin-x64"
+  },
+  "cases": {
+    "executed": 10,
+    "skipped": 0,
+    "failed": 0,
+    "host": "",
+    "cases": [
+      { "name": "zero_max_len", "executed": true, "ok": true, "detail": "matched rax" }
+    ]
+  }
+}
+```
+
+## `zero catalog place`
+
+Pins a catalog bundle into a project range and publishes a revision that records it.
+
+```sh
+zero catalog place --project <dir> --bundle <bundle-dir> --range <id>
+```
+
+- The bundle is validated and statically verified before anything is written.
+- Its `x86_64.bin` bytes are copied verbatim into the range, and the rest of the range up to its
+  capacity becomes `0xCC` trap padding. The range's `used_length` becomes the bundle's `code_bytes`.
+- The range records the bundle's `id`, `version`, and `bundle_digest`, and the receipt records the
+  same three fields on its range record. `catalog_ranges`, the list `verify-elf` reads, gains a record
+  for the placement.
+- A range that already holds bytes is refused with `range-occupied`, and a bundle larger than the
+  range's capacity is refused with `capacity-overflow`.
+
+From then on, every command that verifies the project resolves each placement from the catalog,
+checks the recorded digest, and reports the metadata a `call rel32` needs. One range may then call
+another with `call rel32`, and the call site is checked against the callee's contract. Tampered
+bundle bytes are refused with `catalog-digest-mismatch`, and a project file that repins a placement is
+refused with `receipt-untrusted`. A placement stands as verified only when a published revision
+recorded it: a project with no published revision that names one is refused with
+`placement-untrusted`. `test` refuses a placed range as the range its cases enter unless the
+bundle's contract asks for no more than the leaf ABI hands it, with `contract-precondition-failed`.
+
+```sh
+$ zero catalog place --project app --bundle catalog/core/memchr@0.0.0 --range memchr
+```
+
+```json
+{
+  "ok": true,
+  "revision": "sha256:…",
+  "range": "memchr",
+  "bundle": {
+    "id": "core/memchr",
+    "version": "0.0.0",
+    "digest": "sha256:dbbae4206a1e8f85b42dd2a3ab145b570f272333c31f4efb1bd7f6dcb4caef2c"
+  },
+  "used_length": 28,
+  "capacity": 128
+}
+```
 
 ## `zero lint-offsets`
 
