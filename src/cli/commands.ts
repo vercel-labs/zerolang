@@ -97,6 +97,10 @@ export const TARGET = "linux-x86_64";
 export const LEAF_ABI = "zerolang-leaf-v1";
 export const VERIFIER_VERSION = "0.12.0";
 
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const LEAF_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
+
 /** Every command `zero` answers to, in the order the help report lists them. */
 export const ALL_COMMANDS: readonly string[] = [
   "--version",
@@ -343,7 +347,7 @@ function readLeafFile(path: string, capacity: number): LeafFileText {
   try {
     // O_NONBLOCK: a FIFO opens instead of waiting for a writer, and the check below refuses it
     // before a read, so a leaf path that is not a regular file cannot hold the command open.
-    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    fd = openSync(path, LEAF_READ_FLAGS);
   } catch {
     return { ok: false, status: "unreadable", message: "cannot read " + path };
   }
@@ -1469,7 +1473,7 @@ function writeCommand(args: Args): number {
  * The flags a backup read uses: read only, and never follow a link at the name. A project
  * is untrusted input, so the entry the text is read from has to be the file itself.
  */
-const NO_FOLLOW_READ: number = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+const NO_FOLLOW_READ: number = constants.O_RDONLY | O_NOFOLLOW_FLAG;
 
 /** Whether `path`, resolved, is an entry inside the directory `dir`, resolved. */
 function insideDirectory(path: string, dir: string): boolean {
@@ -2127,13 +2131,9 @@ function profileCommand(args: Args): number {
 }
 
 const PACK_FILE_MAX_BYTES = 16 * 1024 * 1024;
-const PACK_READ_FLAGS: number =
-  constants.O_RDONLY | (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
+const PACK_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
 const PACK_WRITE_FLAGS: number =
-  constants.O_WRONLY |
-  constants.O_CREAT |
-  (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0) |
-  (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
+  constants.O_WRONLY | constants.O_CREAT | O_NOFOLLOW_FLAG | O_NONBLOCK_FLAG;
 
 type PackFileRead =
   | { ok: true; text: string }
