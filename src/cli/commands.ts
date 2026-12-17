@@ -89,6 +89,8 @@ import { runFmt } from "../fmt/cli.ts";
 import { runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
 import { verifyLeaf } from "../verify/index.ts";
+import { leafFlow, type FlowSummary } from "../verify/flow.ts";
+import { decodeLeaf } from "../verify/decode-x64.ts";
 import { parseHexInput, type HexLine } from "../verify/parse-hex.ts";
 import { parseHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import type { CatalogRange } from "../verify/elf.ts";
@@ -156,7 +158,7 @@ const USAGE = [
   "                                          create a project and publish its first revision",
   "  zero create <dir> --template <name> [--leaf <hex>]",
   "                                          create it from a starting image, such as elf64-pie",
-  "  zero observe --project <dir> [--range <id>]",
+  "  zero observe --project <dir> [--range <id>] [--flow]",
   "                                          read a range, its capacity, and the receipt digest",
   "  zero edit --project <dir> --range <id> --offset <n> --expected <hex> --new <hex>",
   "                                          replace bytes in a range, verified before publication",
@@ -1125,7 +1127,53 @@ function observeCommand(args: Args): number {
   }
   const range = chosen;
   const bytes = revision.app.slice(range.file_offset, range.file_offset + range.used_length);
-  emit(JSON.stringify({
+  // The flow describes the revision this report names, so its placements and its profile
+  // come from the authenticated receipt, not from working files an author may have changed
+  // since: `app` may hold unpublished bytes and `project.json` a newer ABI.
+  const acceptedRanges: RangeSpec[] = [];
+  for (const record of ranges) {
+    const spec: RangeSpec = {
+      range_id: record.range_id,
+      file_offset: record.file_offset,
+      capacity: record.capacity,
+      used_length: record.used_length,
+      allowed_edges: record.allowed_edges.slice(),
+    };
+    if (record.bundle !== undefined) {
+      spec.catalog = {
+        id: record.bundle.id,
+        version: record.bundle.version,
+        bundle_digest: record.bundle.digest,
+      };
+    }
+    acceptedRanges.push(spec);
+  }
+  const receiptArch = archById(revision.sealed.receipt.target);
+  const acceptedProfile = profileForAbi(
+    revision.sealed.receipt.abi,
+    receiptArch === null ? DEFAULT_ARCH : receiptArch,
+  ) ?? LEAF_PROFILE;
+
+  // The same two facts `zero lsp` shows on hover: the decoded instruction boundaries, and
+  // the verifier's abstract state before each instruction. The state is solved with this
+  // project's profile and with the call targets the receipt's placements resolve, which is
+  // how `test` and `edit` verify the range, so a call inside it reads the same here. A
+  // range that holds a catalog placement has no leaf proof of its own, and nothing is
+  // claimed for it.
+  const instructions: InstructionLine[] = [];
+  const decoded = decodeLeaf(bytes);
+  if (decoded.ok) {
+    for (const insn of decoded.insns) {
+      instructions.push({
+        offset: insn.offset,
+        length: insn.length,
+        bytes_hex: insn.bytesHex,
+        op: insn.opName,
+        target: insn.branchTarget,
+      });
+    }
+  }
+  const report = {
     ok: true,
     revision: current,
     range_id: range.range_id,
@@ -1137,8 +1185,66 @@ function observeCommand(args: Args): number {
     allowed_edges: range.allowed_edges,
     digest: range.digest,
     receipt_digest: revision.sealed.seal.digest,
-  }, null, 2));
+    instructions,
+  };
+  /* The state before every instruction is a large answer for a large range, so it is
+   * reported when it is asked for. The boundaries above are always reported. */
+  if (hasFlag(args, "flow")) {
+    emit(JSON.stringify({ ...report, flow: rangeFlow(revision.app, acceptedRanges, acceptedProfile, range, bytes) }, null, 2));
+    return EXIT_OK;
+  }
+  emit(JSON.stringify(report, null, 2));
   return EXIT_OK;
+}
+
+/** One decoded instruction of a range, as `observe` reports it. */
+type InstructionLine = {
+  offset: number;
+  length: number;
+  bytes_hex: string;
+  op: string;
+  target: number | null;
+};
+
+/**
+ * The verifier's state before every instruction of one range, or the reason there is
+ * none. The project's profile and placement targets are the ones `test` verifies with.
+ */
+function rangeFlow(
+  app: readonly number[],
+  ranges: readonly RangeSpec[],
+  profile: LeafProfile,
+  range: RangeRecord,
+  bytes: readonly number[],
+): { ok: true; steps: { offset: number; state: FlowSummary }[] } | { ok: false; code: string; message: string; offset: number | null } {
+  for (const spec of ranges) {
+    if (spec.range_id === range.range_id && spec.catalog !== undefined) {
+      return {
+        ok: false,
+        code: "catalog-range",
+        message: "range " + range.range_id + " holds " + spec.catalog.id + "@" + spec.catalog.version +
+          ", and its bundle contract is what verifies it",
+        offset: null,
+      };
+    }
+  }
+  const placed = placementTargets(app, ranges);
+  if (placed.ok === false) {
+    return { ok: false, code: placed.code, message: placed.message, offset: null };
+  }
+  const report = leafFlow(bytes, profile, null, {
+    callerRangeId: range.range_id,
+    callerVa: range.file_offset,
+    targets: placed.targets,
+  });
+  if (report.ok === false) {
+    return { ok: false, code: report.code, message: report.message, offset: report.offset };
+  }
+  const steps: { offset: number; state: FlowSummary }[] = [];
+  for (const step of report.steps) {
+    steps.push({ offset: step.offset, state: step.state });
+  }
+  return { ok: true, steps: steps };
 }
 
 /**

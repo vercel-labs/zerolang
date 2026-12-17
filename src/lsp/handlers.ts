@@ -1,10 +1,12 @@
 /**
  * What `zero lsp` answers, from the bytes a document holds and the annotations it
- * writes. Every read goes through the same save analyses the command line uses:
+ * writes. Every read goes through the same analyses the command line uses:
  * `parseHexWithMap` frames the lines, `checkOffsets` compares the rulers and branch
  * comments with the bytes, `verifyLeaf` decides whether each code region is a verifiable
- * leaf, and `decodeWithOracle` renders an instruction's mnemonic for a hover. Nothing
- * here writes a file, changes a byte, or keeps state beyond the open documents.
+ * leaf, `decodeWithOracle` renders an instruction's mnemonic, `leafFlow` reads the state
+ * the verifier proved before it, and `previewLengthChanges` names the displacement bytes a
+ * length change would need. Nothing here writes a file, changes a byte, or keeps state
+ * beyond the open documents.
  *
  * Positions follow the LSP: a line and a character, both zero-based, with the character
  * counted in the line as written. Hex sources are ASCII, and the ruler and comment
@@ -12,7 +14,10 @@
  * source text.
  *
  * A hover describes bytes, never the author's intent: it names the decoded instruction,
- * the byte offset it starts at, its length, and the line it sits on.
+ * the byte offset it starts at, its length, the line it sits on, the state the verifier
+ * proved there, and the displacements a length change of it would move. A code action and
+ * a `zero.offsetPreview` request answer with the same field table, and neither carries an
+ * edit: the bytes belong to the author.
  */
 import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import {
@@ -22,8 +27,16 @@ import {
 } from "../arch/dispatch.ts";
 import type { OracleInsn } from "../arch/insn.ts";
 import { checkOffsets, type OffsetProblem } from "../lint/offsets.ts";
+import {
+  PREVIEW_DELTAS,
+  previewLengthChanges,
+  relocatedReport,
+  type RelocatedReport,
+} from "../offset/preview.ts";
+import { proposeOffsets } from "../offset/propose.ts";
+import { leafFlow, flowLines, type FlowReport } from "../verify/flow.ts";
 import { verifyLeaf } from "../verify/index.ts";
-import type { ParseError } from "../verify/parse-hex.ts";
+import { parseHexInput, type ParseError } from "../verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 
 export type Position = { line: number; character: number };
@@ -59,6 +72,17 @@ export type Analysis = {
 };
 
 const SOURCE = "zero";
+
+/** The command a code action runs, and the one `workspace/executeCommand` answers. */
+export const PREVIEW_COMMAND = "zero.offsetPreview";
+
+/**
+ * The length changes a hover previews. Any length change moves the same set of fields,
+ * because a field moves when the ends of its transfer fall on different sides of the
+ * span, which does not depend on the size of the change. One byte either way is therefore
+ * enough to show what a change costs, and the code actions and the command cover the rest.
+ */
+const HOVER_DELTAS: readonly number[] = [-1, 1];
 
 /** The characters a label name is written with, from `source-map.ts`. */
 const WORD_CHARACTER = /[A-Za-z0-9_.]/;
@@ -214,6 +238,43 @@ export function offsetAt(map: ByteSourceMap, position: Position): number | null 
   const last = record.endByte - record.startByte - 1;
   const index = byteAtCharacter(region, position.character);
   return record.startByte + (index > last ? last : index);
+}
+
+/**
+ * How many of a line's bytes start before a character. A selection that ends between two
+ * bytes covers the bytes before it, so `74 13` selected to the character just past `13`
+ * covers both, and a selection that ends on `13`'s first digit covers only `74`.
+ */
+function bytesBefore(region: HexRegion, limit: number, count: number): number {
+  let index = 0;
+  while (index < region.bytes.length && index < count && (region.bytes[index] as number) < limit) {
+    index += 1;
+  }
+  return index;
+}
+
+/**
+ * The bytes a range covers, as a half-open span of document offsets. A line carries the
+ * bytes its ruler accounts for, so a selection past the last of them stops at the last
+ * byte the line holds. An empty selection names no bytes, and a span that runs backwards
+ * is read as empty at its start.
+ */
+export function byteSpanOf(map: ByteSourceMap, range: Range): { from: number; to: number } | null {
+  const first = lineRecord(map, range.start.line);
+  const last = lineRecord(map, range.end.line);
+  if (first === null || last === null) {
+    return null;
+  }
+  const firstRegion = hexRegion(first.rawText);
+  const lastRegion = hexRegion(last.rawText);
+  const firstCount = first.endByte - first.startByte;
+  const lastCount = last.endByte - last.startByte;
+  const from = first.startByte + bytesBefore(firstRegion, range.start.character, firstCount);
+  let to = last.startByte + bytesBefore(lastRegion, range.end.character, lastCount);
+  if (to < from) {
+    to = from;
+  }
+  return { from, to };
 }
 
 /** Frames a document, and reads it the way the command line does. */
@@ -424,10 +485,88 @@ export function hoverAt(
   const summary = "`" + instruction + "`\n\nbytes " + insn.bytesHex + " at offset " + String(insn.offset) +
     " (" + String(insn.length) + (insn.length === 1 ? " byte" : " bytes") + "), line " +
     String(line);
+
+  // The state the verifier proved at this instruction, and what a length change of this
+  // instruction would cost the displacements around it. Both are read from the span's
+  // bytes and neither writes anything: a hover is a lens on the proof the verifier ran.
+  const sections: string[] = [summary];
+  const spanBytes = map.bytes.slice(span.startByte, span.endByte);
+  const flow = leafFlow(spanBytes);
+  const state = flowStep(flow, insn.offset - span.startByte);
+  if (state !== null) {
+    sections.push("verifier state before this instruction:\n\n```\n" + state.join("\n") + "\n```");
+  }
+  const previews = previewLines(span.startByte, spanBytes, insn.offset - span.startByte, insn.length, HOVER_DELTAS);
+  if (previews.length > 0) {
+    sections.push("length change preview, proposals only:\n\n" + previews.join("\n"));
+  }
   return {
-    contents: { kind: "markdown", value: summary },
+    contents: { kind: "markdown", value: sections.join("\n\n") },
     range: rangeOfBytes(map, insn.offset, insn.length),
   };
+}
+
+/**
+ * The verifier's state lines for the instruction at a span offset, or null when the span
+ * has no proof or that instruction is not in the solved list. Nothing is guessed for a
+ * span the verifier refused, so a hover there shows the decoded instruction alone.
+ */
+function flowStep(report: FlowReport, offset: number): string[] | null {
+  if (report.ok === false) {
+    return null;
+  }
+  for (const step of report.steps) {
+    if (step.offset === offset) {
+      return flowLines(step.state);
+    }
+  }
+  return null;
+}
+
+/** The phrase a delta reads as: `1 byte shorter`, `2 bytes longer`. */
+function deltaPhrase(delta: number): string {
+  const size = Math.abs(delta);
+  return String(size) + (size === 1 ? " byte" : " bytes") + (delta < 0 ? " shorter" : " longer");
+}
+
+/** A number the way the decoder writes one, so a rebased target reads the same. */
+function hexNum(value: number): string {
+  return value < 0 ? "-0x" + (-value).toString(16) : "0x" + value.toString(16);
+}
+
+/** One moved displacement, in the caller's offset notation, as a list item. */
+function fieldLine(field: RelocatedReport): string {
+  return "`" + field.kind + "` at " + hexNum(field.insn_offset) + " becomes " +
+    hexNum(field.insn_offset_after) + " with displacement `" + field.new_hex + "` (was `" +
+    field.old_hex + "`), reaching " + hexNum(field.target_after);
+}
+
+/**
+ * The displacement bytes each length change would need, as markdown list items, or an
+ * empty list when no change moves a field. `base` moves the window's offsets into the
+ * document's notation, and every offset in the answer is a document offset.
+ */
+function previewLines(
+  base: number,
+  bytes: readonly number[],
+  at: number,
+  oldLength: number,
+  deltas: readonly number[],
+): string[] {
+  const preview = previewLengthChanges({ bytes, at, old_length: oldLength, deltas, outside_shifts: true });
+  if (preview.ok === false) {
+    return [];
+  }
+  const lines: string[] = [];
+  for (const entry of preview.previews) {
+    if (entry.ok === false || entry.relocated.length === 0) {
+      continue;
+    }
+    for (const field of entry.relocated) {
+      lines.push("- " + deltaPhrase(entry.delta) + ", " + fieldLine(relocatedReport(base, field)));
+    }
+  }
+  return lines;
 }
 
 /** Every label a document defines, in source order, one name per first definition. */
@@ -626,4 +765,288 @@ export function applyChange(
     return replacement;
   }
   return text.slice(0, start) + replacement + text.slice(end);
+}
+
+/** One code action this server offers: a command, and never an edit. */
+export type CodeAction = {
+  title: string;
+  kind: string;
+  command: { title: string; command: string; arguments: OffsetPreviewRequest[] };
+};
+
+/**
+ * A preview request: the span it replaces, in document byte offsets, and the change. A
+ * `delta` asks about a length change alone. `new_hex` asks about the bytes the author
+ * intends to supply, and answers with the proposal `zero offset propose` reports.
+ */
+export type OffsetPreviewRequest = {
+  uri: string;
+  at: number;
+  old_length: number;
+  delta?: number;
+  new_hex?: string;
+};
+
+/** The JSON answer to one preview, and the lines a reader sees. */
+export type OffsetPreviewAnswer = {
+  report: {
+    ok: boolean;
+    command: string;
+    reads_only: boolean;
+    uri: string | null;
+    at: number | null;
+    old_length: number | null;
+    new_length: number | null;
+    delta: number | null;
+    relocated: RelocatedReport[];
+    replacement_hex: string | null;
+    proposed_hex: string | null;
+    code: string | null;
+    message: string | null;
+    offset: number | null;
+  };
+  text: string[];
+};
+
+/** The code span that holds a span of bytes, or null when no single span holds it all. */
+function windowAt(map: ByteSourceMap, at: number, length: number): { startByte: number; endByte: number } | null {
+  for (const span of codeSpans(map)) {
+    if (span.startByte <= at && at + length <= span.endByte) {
+      return span;
+    }
+  }
+  if (length === 0) {
+    for (const span of codeSpans(map)) {
+      if (span.endByte === at) {
+        return span;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The previews a selection offers: one action per length change the preview set covers,
+ * each running `zero.offsetPreview` when chosen. An action carries no `edit`, so no
+ * document is ever changed: the answer is text an author reads and bytes an author writes.
+ */
+export function codeActionsAt(text: string, uri: string, range: Range): CodeAction[] {
+  const map = analyze(text, uri).map;
+  if (map === null) {
+    return [];
+  }
+  const selected = byteSpanOf(map, range);
+  if (selected === null || selected.to <= selected.from) {
+    return [];
+  }
+  if (windowAt(map, selected.from, selected.to - selected.from) === null) {
+    return [];
+  }
+  const oldLength = selected.to - selected.from;
+  const out: CodeAction[] = [];
+  for (const delta of PREVIEW_DELTAS) {
+    const newLength = oldLength + delta;
+    if (newLength < 0) {
+      continue;
+    }
+    const title = "Preview displacements if these " + String(oldLength) +
+      (oldLength === 1 ? " byte become" : " bytes become") + " " + String(newLength);
+    out.push({
+      title,
+      kind: "refactor",
+      command: {
+        title,
+        command: PREVIEW_COMMAND,
+        arguments: [{ uri, at: selected.from, old_length: oldLength, delta }],
+      },
+    });
+  }
+  return out;
+}
+
+function previewRefusal(uri: string | null, code: string, message: string, offset: number | null): OffsetPreviewAnswer {
+  return {
+    report: {
+      ok: false,
+      command: "offsetPreview",
+      reads_only: true,
+      uri,
+      at: null,
+      old_length: null,
+      new_length: null,
+      delta: null,
+      relocated: [],
+      replacement_hex: null,
+      proposed_hex: null,
+      code,
+      message,
+      offset,
+    },
+    text: ["offset preview refused, " + code + ": " + message],
+  };
+}
+
+/** A non-negative integer from a request, or null. */
+function previewCount(value: number | undefined): number | null {
+  if (value === undefined || Number.isInteger(value) === false || value < 0) {
+    return null;
+  }
+  return value;
+}
+
+/**
+ * One preview for an explicit request, from the document's bytes.
+ *
+ * The span must sit inside one code span, because a field table is computed over the
+ * instructions of a code span and a replacement cannot cross a `; data:` section. A
+ * request that names `new_hex` runs the same check `zero offset propose` runs and reports
+ * the bytes the window would hold, still writing nothing.
+ */
+export function offsetPreviewAt(text: string | null, request: OffsetPreviewRequest): OffsetPreviewAnswer {
+  const uri = request.uri;
+  if (text === null) {
+    return previewRefusal(uri, "document-not-open", "no document is open for " + uri, null);
+  }
+  const map = analyze(text, uri).map;
+  if (map === null) {
+    return previewRefusal(uri, "parse", "the document does not parse as hex", null);
+  }
+  const at = previewCount(request.at);
+  const oldLength = previewCount(request.old_length);
+  if (at === null || oldLength === null) {
+    return previewRefusal(uri, "bad-params", "at and old_length must be non-negative integers", null);
+  }
+  if (at + oldLength > map.bytes.length) {
+    return previewRefusal(
+      uri,
+      "offset-out-of-range",
+      "offset " + String(at + oldLength) + " runs past the " + String(map.bytes.length) + "-byte document",
+      at,
+    );
+  }
+  const span = windowAt(map, at, oldLength);
+  if (span === null) {
+    return previewRefusal(
+      uri,
+      "outside-code-span",
+      "the span at " + String(at) + " is not inside one code span",
+      at,
+    );
+  }
+  const bytes = map.bytes.slice(span.startByte, span.endByte);
+  const local = at - span.startByte;
+
+  if (request.new_hex !== undefined) {
+    // No bytes is a deletion of the span, which `zero offset propose` accepts, so an empty
+    // or blank `new_hex` means zero replacement bytes rather than a hex parse failure.
+    const replacementBytes: number[] = [];
+    if (request.new_hex.trim() !== "") {
+      const parsed = parseHexInput(request.new_hex);
+      if (parsed.ok === false) {
+        return previewRefusal(uri, "bad-hex", "new_hex is not hex", at);
+      }
+      for (const byte of parsed.bytes) {
+        replacementBytes.push(byte);
+      }
+    }
+    const expected = bytes.slice(local, local + oldLength);
+    const proposed = proposeOffsets({
+      bytes,
+      at: local,
+      expected,
+      replacement: replacementBytes,
+      outside_shifts: true,
+    });
+    if (proposed.ok === false) {
+      return previewRefusal(uri, proposed.code, proposed.message, proposed.offset === null ? null : proposed.offset + span.startByte);
+    }
+    const proposal = proposed.proposal;
+    const relocated: RelocatedReport[] = [];
+    for (const field of proposal.relocated) {
+      relocated.push(relocatedReport(span.startByte, field));
+    }
+    const text = previewBody(at, oldLength, proposal.new_length, relocated);
+    text.push("proposed window: " + proposal.proposed_hex);
+    return {
+      report: {
+        ok: true,
+        command: "offsetPreview",
+        reads_only: true,
+        uri,
+        at,
+        old_length: oldLength,
+        new_length: proposal.new_length,
+        delta: proposal.delta,
+        relocated,
+        replacement_hex: proposal.replacement_hex,
+        proposed_hex: proposal.proposed_hex,
+        code: null,
+        message: null,
+        offset: null,
+      },
+      text,
+    };
+  }
+
+  const delta = request.delta;
+  if (delta === undefined || Number.isInteger(delta) === false || delta === 0) {
+    return previewRefusal(uri, "bad-params", "a preview needs a non-zero delta or new_hex", at);
+  }
+  const preview = previewLengthChanges({
+    bytes,
+    at: local,
+    old_length: oldLength,
+    deltas: [delta],
+    outside_shifts: true,
+  });
+  if (preview.ok === false) {
+    return previewRefusal(uri, preview.code, preview.message, preview.offset === null ? null : preview.offset + span.startByte);
+  }
+  const entry = preview.previews[0];
+  if (entry === undefined) {
+    return previewRefusal(uri, "bad-params", "a preview needs a non-zero delta or new_hex", at);
+  }
+  if (entry.ok === false) {
+    return previewRefusal(uri, entry.code, entry.message, entry.offset === null ? null : entry.offset + span.startByte);
+  }
+  const relocated: RelocatedReport[] = [];
+  for (const field of entry.relocated) {
+    relocated.push(relocatedReport(span.startByte, field));
+  }
+  return {
+    report: {
+      ok: true,
+      command: "offsetPreview",
+      reads_only: true,
+      uri,
+      at,
+      old_length: oldLength,
+      new_length: oldLength + delta,
+      delta,
+      relocated,
+      replacement_hex: null,
+      proposed_hex: null,
+      code: null,
+      message: null,
+      offset: null,
+    },
+    text: previewBody(at, oldLength, oldLength + delta, relocated),
+  };
+}
+
+/** The heading and field lines a preview reads as, in document offsets. */
+function previewBody(at: number, oldLength: number, newLength: number, relocated: readonly RelocatedReport[]): string[] {
+  const lines: string[] = [
+    "offset preview: bytes " + hexNum(at) + " to " + hexNum(at + oldLength) + ", " +
+      String(oldLength) + (oldLength === 1 ? " byte becomes " : " bytes become ") + String(newLength),
+  ];
+  if (relocated.length === 0) {
+    lines.push("no displacement moves, so every field keeps the bytes it has");
+    return lines;
+  }
+  lines.push(String(relocated.length) + (relocated.length === 1 ? " displacement moves" : " displacements move"));
+  for (const field of relocated) {
+    lines.push("- " + fieldLine(field));
+  }
+  return lines;
 }

@@ -139,6 +139,23 @@ function sandboxFor(): Sandbox {
   return cachedSandbox;
 }
 
+/**
+ * Why a guest run cannot start on this host, or null when it can. A host that refuses
+ * `unshare -Urn` gives a guest no user namespace, and running it anyway would report an
+ * isolation the run did not have, so both runners refuse instead of spawning.
+ */
+export function sandboxRefusal(sandbox: Sandbox): string | null {
+  if (sandbox.kind === "none") {
+    return "unshare -Urn is refused on this host, so a guest run gets no user namespace";
+  }
+  return null;
+}
+
+/** Runs the next call with a fixed sandbox, so a test can exercise a host without one. */
+export function useSandboxForTest(sandbox: Sandbox | null): void {
+  cachedSandbox = sandbox;
+}
+
 function hex(bytes: Uint8Array): string {
   let out: string = "";
   for (const byte of bytes) out += byte.toString(16).padStart(2, "0");
@@ -292,6 +309,12 @@ export function runArm64Leaf(request: LeafRequest): LeafRun {
   const sandbox: Sandbox = sandboxFor();
   const probe: EmuProbe = probeEmulators();
   const reply: LeafRun = emptyLeafRun("unicorn", sandbox.kind);
+  const refused: string | null = sandboxRefusal(sandbox);
+  if (refused !== null) {
+    reply.error = "sandbox-unavailable";
+    reply.detail = refused;
+    return reply;
+  }
   if (!probe.unicorn.available) {
     reply.error = "unicorn-missing";
     reply.detail = probe.unicorn.detail;
@@ -399,6 +422,12 @@ export function runArm64Elf(request: ElfRequest): ElfRun {
   const sandbox: Sandbox = sandboxFor();
   const probe: EmuProbe = probeEmulators();
   const reply: ElfRun = emptyElfRun(sandbox.kind);
+  const refused: string | null = sandboxRefusal(sandbox);
+  if (refused !== null) {
+    reply.error = "sandbox-unavailable";
+    reply.detail = refused;
+    return reply;
+  }
   if (!probe.qemu.available) {
     reply.error = "qemu-missing";
     reply.detail = probe.qemu.detail;

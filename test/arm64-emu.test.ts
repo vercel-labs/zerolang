@@ -39,6 +39,7 @@ import {
   probeEmulators,
   runArm64Elf,
   runArm64Leaf,
+  useSandboxForTest,
   type ElfRun,
   type LeafRun,
   type WatchSlot,
@@ -240,5 +241,22 @@ emuTest("no source file imports the emulator backend", () => {
     const text: string = readFileSync(join(ROOT, "src", name), "utf8");
     assert.equal(text.includes("emu/arm64"), false, name + " imports the emulator backend");
     assert.equal(text.includes("unicorn"), false, name + " mentions unicorn");
+  }
+});
+
+test("a host with no user namespace refuses both runners instead of spawning an empty executable", () => {
+  useSandboxForTest({ kind: "none", file: "", prefix: [] });
+  try {
+    const leafRun = leaf("d2800020", INPUT); // mov x0, #1
+    assert.equal(leafRun.ok, false);
+    assert.equal(leafRun.error, "sandbox-unavailable");
+    assert.match(String(leafRun.detail), /user namespace/);
+
+    const elfRun = runArm64Elf({ elf: new Uint8Array(64), timeoutMs: DEFAULT_TIMEOUT_MS });
+    assert.equal(elfRun.ok, false);
+    assert.equal(elfRun.error, "sandbox-unavailable");
+    assert.match(String(elfRun.detail), /user namespace/);
+  } finally {
+    useSandboxForTest(null);
   }
 });

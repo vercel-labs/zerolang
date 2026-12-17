@@ -18,6 +18,11 @@
  *
  * Offsets are offsets into the window the caller passed in. The caller adds its own
  * window offset to report them in its own notation.
+ *
+ * `relocateFields` is that computation on its own: the field table for one length change,
+ * with no proposed window. `proposeOffsets` uses it and then verifies the window it builds,
+ * and `previewLengthChanges` uses it alone, so a preview and a proposal for the same change
+ * name the same fields and the same bytes.
  */
 import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import {
@@ -83,6 +88,17 @@ function instructionShift(start: number, rule: ShiftRule): number {
   return start >= rule.spanEnd ? rule.delta : 0;
 }
 
+/** The shift rule one length change of one window follows. */
+function shiftRule(
+  at: number,
+  oldLength: number,
+  windowLength: number,
+  delta: number,
+  outsideShifts: boolean,
+): ShiftRule {
+  return { at, spanEnd: at + oldLength, windowLength, delta, outsideShifts };
+}
+
 /** The bytes a proposal is computed over, and where they sit in their source. */
 export type ProposalWindow = {
   bytes: readonly number[];
@@ -124,6 +140,8 @@ export type RelocatedField = {
   new_disp: number;
   /** The offset the field must keep reaching. */
   target: number;
+  /** Where that target sits once the edit lands: a target at or after the replaced span moves with it. */
+  target_after: number;
   old_hex: string;
   new_hex: string;
 };
@@ -225,6 +243,137 @@ function pushRows(
   }
 }
 
+/** Where the span sits in the instruction list, and what the fields do after the move. */
+export type Relocation = {
+  ok: true;
+  /** Index of the first instruction the replacement replaces; `insns.length` for an append. */
+  firstIndex: number;
+  /** Index of the last replaced instruction, one before `firstIndex` for an append. */
+  lastIndex: number;
+  relocated: RelocatedField[];
+  /** The place each relocated field occupies, in the same order as `relocated`. */
+  places: RelocFieldPlace[];
+};
+
+/**
+ * The encoded displacements a length change breaks, with the bytes each one needs at its
+ * new address. This is the whole computation `proposeOffsets` reports, without the
+ * proposed window: it reads the decoded instructions and writes nothing, so a caller that
+ * only previews a change (`zero lsp`, `zero observe`) reads the same answer the command
+ * line gives, and neither can assemble or rewrite an instruction.
+ *
+ * The replaced span must be whole instructions. A target that lands inside the span, or a
+ * displacement that no longer fits its encoding, refuses the whole relocation.
+ */
+export function relocateFields(
+  bytes: readonly number[],
+  insns: readonly DecodedInsn[],
+  at: number,
+  oldLength: number,
+  delta: number,
+  outsideShifts: boolean,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): Relocation | OffsetProposalFailure {
+  const spanEnd = at + oldLength;
+  // The replaced span must be whole instructions: it starts on an instruction boundary
+  // and it ends on one. `--at` at the very end of the window is an append.
+  let firstIndex = -1;
+  for (let i = 0; i < insns.length; i++) {
+    if ((insns[i] as DecodedInsn).offset === at) {
+      firstIndex = i;
+    }
+  }
+  if (firstIndex < 0) {
+    if (at === bytes.length && oldLength === 0) {
+      firstIndex = insns.length;
+    } else {
+      return failure("unaligned-offset", "offset " + String(at) + " is not an instruction boundary", at);
+    }
+  }
+  let lastIndex = firstIndex - 1;
+  while (lastIndex + 1 < insns.length && (insns[lastIndex + 1] as DecodedInsn).offset < spanEnd) {
+    lastIndex += 1;
+  }
+  if (lastIndex >= firstIndex) {
+    const last = insns[lastIndex] as DecodedInsn;
+    if (last.offset + last.length !== spanEnd) {
+      return failure(
+        "span-splits-instruction",
+        "the expected bytes end at offset " + String(spanEnd) + ", inside the instruction at offset " + String(last.offset),
+        last.offset,
+      );
+    }
+  } else if (oldLength > 0) {
+    return failure("unaligned-offset", "offset " + String(at) + " is not an instruction boundary", at);
+  }
+
+  const rule: ShiftRule = shiftRule(at, oldLength, bytes.length, delta, outsideShifts);
+
+  const relocated: RelocatedField[] = [];
+  const relocatedPlaces: RelocFieldPlace[] = [];
+  for (let i = 0; i < insns.length; i++) {
+    if (i >= firstIndex && i <= lastIndex) {
+      continue;
+    }
+    const insn = insns[i] as DecodedInsn;
+    const insnEnd = insn.offset + insn.length;
+    const insnShift = instructionShift(insn.offset, rule);
+    const located = relocatableFieldsForArch(arch, bytes, insn);
+    if (located.ok === false) {
+      return failure("relocation-unsupported", located.message, insn.offset);
+    }
+    for (const place of located.fields) {
+      const dispOld = readFieldDispForArch(arch, bytes, place);
+      const target = insnEnd + dispOld;
+      if (place.kind !== "rip-relative" && target !== insn.branchTarget) {
+        return failure(
+          "relocation-unsupported",
+          "the displacement bytes of " + insn.opName + " at offset " + String(insn.offset) +
+            " reach offset " + String(target) + ", not the decoded target " + String(insn.branchTarget),
+          insn.offset,
+        );
+      }
+      const moved = targetShift(target, rule);
+      if (moved === null) {
+        return failure(
+          "target-inside-replaced-span",
+          place.kind + " at offset " + String(insn.offset) + " targets offset " + String(target) +
+            ", which the replacement replaces",
+          insn.offset,
+        );
+      }
+      const dispNew = dispOld + moved - insnShift;
+      if (dispNew === dispOld) {
+        continue;
+      }
+      if (dispNew < place.minDisp || dispNew > place.maxDisp) {
+        return failure(
+          place.overflowCode,
+          place.kind + " at offset " + String(insn.offset) + " needs displacement " + String(dispNew) +
+            " in " + String(place.length) + " byte(s), and an encoding is never widened",
+          insn.offset,
+        );
+      }
+      relocated.push({
+        insn_offset: insn.offset,
+        insn_offset_after: insn.offset + insnShift,
+        kind: place.kind,
+        offset: place.offset + insnShift,
+        length: place.length,
+        old_disp: dispOld,
+        new_disp: dispNew,
+        target,
+        target_after: target + moved,
+        old_hex: sliceHex(bytes, place.offset, place.offset + place.length),
+        new_hex: encodeFieldDispForArch(arch, dispNew, place),
+      });
+      relocatedPlaces.push(place);
+    }
+  }
+
+  return { ok: true, firstIndex, lastIndex, relocated, places: relocatedPlaces };
+}
+
 /**
  * The proposal for one replacement, or the first reason it cannot be made.
  *
@@ -281,106 +430,13 @@ export function proposeOffsets(
   }
   const insns = decoded.insns;
 
-  // The replaced span must be whole instructions: it starts on an instruction boundary
-  // and it ends on one. `--at` at the very end of the window is an append.
-  let firstIndex = -1;
-  for (let i = 0; i < insns.length; i++) {
-    if ((insns[i] as DecodedInsn).offset === at) {
-      firstIndex = i;
-    }
+  const moved = relocateFields(bytes, insns, at, oldLength, delta, input.outside_shifts, arch);
+  if (moved.ok === false) {
+    return moved;
   }
-  if (firstIndex < 0) {
-    if (at === bytes.length && oldLength === 0) {
-      firstIndex = insns.length;
-    } else {
-      return failure("unaligned-offset", "offset " + String(at) + " is not an instruction boundary", at);
-    }
-  }
-  let lastIndex = firstIndex - 1;
-  while (lastIndex + 1 < insns.length && (insns[lastIndex + 1] as DecodedInsn).offset < spanEnd) {
-    lastIndex += 1;
-  }
-  if (lastIndex >= firstIndex) {
-    const last = insns[lastIndex] as DecodedInsn;
-    if (last.offset + last.length !== spanEnd) {
-      return failure(
-        "span-splits-instruction",
-        "the expected bytes end at offset " + String(spanEnd) + ", inside the instruction at offset " + String(last.offset),
-        last.offset,
-      );
-    }
-  } else if (oldLength > 0) {
-    return failure("unaligned-offset", "offset " + String(at) + " is not an instruction boundary", at);
-  }
-
-  const rule: ShiftRule = {
-    at,
-    spanEnd,
-    windowLength: bytes.length,
-    delta,
-    outsideShifts: input.outside_shifts,
-  };
-
-  const relocated: RelocatedField[] = [];
-  const relocatedPlaces: RelocFieldPlace[] = [];
-  for (let i = 0; i < insns.length; i++) {
-    if (i >= firstIndex && i <= lastIndex) {
-      continue;
-    }
-    const insn = insns[i] as DecodedInsn;
-    const insnEnd = insn.offset + insn.length;
-    const insnShift = instructionShift(insn.offset, rule);
-    const located = relocatableFieldsForArch(arch, bytes, insn);
-    if (located.ok === false) {
-      return failure("relocation-unsupported", located.message, insn.offset);
-    }
-    for (const place of located.fields) {
-      const dispOld = readFieldDispForArch(arch, bytes, place);
-      const target = insnEnd + dispOld;
-      if (place.kind !== "rip-relative" && target !== insn.branchTarget) {
-        return failure(
-          "relocation-unsupported",
-          "the displacement bytes of " + insn.opName + " at offset " + String(insn.offset) +
-            " reach offset " + String(target) + ", not the decoded target " + String(insn.branchTarget),
-          insn.offset,
-        );
-      }
-      const moved = targetShift(target, rule);
-      if (moved === null) {
-        return failure(
-          "target-inside-replaced-span",
-          place.kind + " at offset " + String(insn.offset) + " targets offset " + String(target) +
-            ", which the replacement replaces",
-          insn.offset,
-        );
-      }
-      const dispNew = dispOld + moved - insnShift;
-      if (dispNew === dispOld) {
-        continue;
-      }
-      if (dispNew < place.minDisp || dispNew > place.maxDisp) {
-        return failure(
-          place.overflowCode,
-          place.kind + " at offset " + String(insn.offset) + " needs displacement " + String(dispNew) +
-            " in " + String(place.length) + " byte(s), and an encoding is never widened",
-          insn.offset,
-        );
-      }
-      relocated.push({
-        insn_offset: insn.offset,
-        insn_offset_after: insn.offset + insnShift,
-        kind: place.kind,
-        offset: place.offset + insnShift,
-        length: place.length,
-        old_disp: dispOld,
-        new_disp: dispNew,
-        target,
-        old_hex: sliceHex(bytes, place.offset, place.offset + place.length),
-        new_hex: encodeFieldDispForArch(arch, dispNew, place),
-      });
-      relocatedPlaces.push(place);
-    }
-  }
+  const firstIndex = moved.firstIndex;
+  const lastIndex = moved.lastIndex;
+  const relocated = moved.relocated;
 
   const proposed: number[] = [];
   for (let i = 0; i < at; i++) {
@@ -394,7 +450,7 @@ export function proposeOffsets(
   }
   for (let i = 0; i < relocated.length; i++) {
     const field = relocated[i] as RelocatedField;
-    const place = relocatedPlaces[i] as RelocFieldPlace;
+    const place = moved.places[i] as RelocFieldPlace;
     writeFieldDispForArch(arch, proposed, field.offset, field.new_disp, place);
   }
 
@@ -412,7 +468,13 @@ export function proposeOffsets(
   if (rechecked.ok === false) {
     return failure(rechecked.code, rechecked.message, null);
   }
-  const problem = proposalProblem(insns, redone.insns, firstIndex, lastIndex, rule);
+  const problem = proposalProblem(
+    insns,
+    redone.insns,
+    firstIndex,
+    lastIndex,
+    shiftRule(at, oldLength, bytes.length, delta, input.outside_shifts),
+  );
   if (problem !== null) {
     return failure(
       "proposal-inconsistent",

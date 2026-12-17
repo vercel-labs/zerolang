@@ -21,15 +21,21 @@
  */
 import { readSync, writeSync } from "node:fs";
 import {
+  codeActionsAt,
   diagnosticsFor,
   applyChange,
   definitionAt,
   hoverAt,
+  offsetPreviewAt,
+  PREVIEW_COMMAND,
   referencesAt,
   type Diagnostic,
   type Document,
   type Hover,
+  type CodeAction,
   type Location,
+  type OffsetPreviewAnswer,
+  type OffsetPreviewRequest,
   type Position,
   type Range,
 } from "./handlers.ts";
@@ -89,6 +95,87 @@ function hoverJson(hover: Hover): JsonValue {
     contents: { kind: hover.contents.kind, value: hover.contents.value },
     range: rangeJson(hover.range),
   };
+}
+
+/** A code action on the wire. It carries a command and never an edit. */
+function codeActionJson(action: CodeAction): JsonValue {
+  const argumentsJson: JsonValue[] = [];
+  for (const argument of action.command.arguments) {
+    argumentsJson.push({
+      uri: argument.uri,
+      at: argument.at,
+      old_length: argument.old_length,
+      delta: argument.delta === undefined ? null : argument.delta,
+    });
+  }
+  return {
+    title: action.title,
+    kind: action.kind,
+    command: {
+      title: action.command.title,
+      command: action.command.command,
+      arguments: argumentsJson,
+    },
+  };
+}
+
+/** A preview answer on the wire, with every offset in the document's notation. */
+function previewJson(answer: OffsetPreviewAnswer): JsonValue {
+  const report = answer.report;
+  const relocated: JsonValue[] = [];
+  for (const field of report.relocated) {
+    relocated.push({
+      insn_offset: field.insn_offset,
+      insn_offset_after: field.insn_offset_after,
+      kind: field.kind,
+      offset: field.offset,
+      length: field.length,
+      old_disp: field.old_disp,
+      new_disp: field.new_disp,
+      target: field.target,
+      old_hex: field.old_hex,
+      new_hex: field.new_hex,
+    });
+  }
+  return {
+    ok: report.ok,
+    command: report.command,
+    reads_only: report.reads_only,
+    uri: report.uri,
+    at: report.at,
+    old_length: report.old_length,
+    new_length: report.new_length,
+    delta: report.delta,
+    relocated: relocated,
+    replacement_hex: report.replacement_hex,
+    proposed_hex: report.proposed_hex,
+    code: report.code,
+    message: report.message,
+    offset: report.offset,
+  };
+}
+
+/** A preview request from a `workspace/executeCommand` argument, or null. */
+function readPreviewRequest(value: JsonValue | undefined): OffsetPreviewRequest | null {
+  const uri = stringField(value, "uri");
+  const at = integerField(value, "at");
+  const oldLength = integerField(value, "old_length");
+  if (uri === null || at === null || oldLength === null || at < 0 || oldLength < 0) {
+    return null;
+  }
+  const delta = integerField(value, "delta");
+  const newHex = stringField(value, "new_hex");
+  if (delta === null && newHex === null) {
+    return null;
+  }
+  const request: OffsetPreviewRequest = { uri, at, old_length: oldLength };
+  if (delta !== null) {
+    request.delta = delta;
+  }
+  if (newHex !== null) {
+    request.new_hex = newHex;
+  }
+  return request;
 }
 
 /** An object and not an array or null. */
@@ -163,6 +250,8 @@ function initializeResult(version: string): JsonObject {
       hoverProvider: true,
       definitionProvider: true,
       referencesProvider: true,
+      codeActionProvider: true,
+      executeCommandProvider: { commands: [PREVIEW_COMMAND] },
     },
     serverInfo: { name: SERVER_NAME, version },
   };
@@ -241,6 +330,42 @@ export function handleMessage(
         ? []
         : referencesAt(document.text, uri, position, includeDeclaration).map(locationJson);
       write(JSON.stringify(resultResponse(id, locations)));
+      return null;
+    }
+    if (method === "textDocument/codeAction") {
+      const uri = readUri(params);
+      const range = readRange(field(params, "range"));
+      if (uri === null || range === null) {
+        return fail(INVALID_PARAMS, "codeAction needs a textDocument uri and a range");
+      }
+      const document = state.documents.get(uri);
+      const actions: JsonValue[] = [];
+      if (document !== undefined) {
+        for (const action of codeActionsAt(document.text, uri, range)) {
+          actions.push(codeActionJson(action));
+        }
+      }
+      write(JSON.stringify(resultResponse(id, actions)));
+      return null;
+    }
+    if (method === "workspace/executeCommand") {
+      const command = stringField(params, "command");
+      if (command !== PREVIEW_COMMAND) {
+        return fail(INVALID_PARAMS, "unknown command: " + (command === null ? "(none)" : command));
+      }
+      const list = field(params, "arguments");
+      const first = Array.isArray(list) && list.length > 0 ? (list[0] as JsonValue) : undefined;
+      const request = readPreviewRequest(first);
+      if (request === null) {
+        return fail(INVALID_PARAMS, "offsetPreview takes {uri, at, old_length} and a delta or new_hex");
+      }
+      const document = state.documents.get(request.uri);
+      const answer = offsetPreviewAt(document === undefined ? null : document.text, request);
+      write(JSON.stringify(resultResponse(id, previewJson(answer))));
+      write(JSON.stringify(notification("window/showMessage", {
+        type: 3,
+        message: answer.text.join("\n"),
+      })));
       return null;
     }
     if (method === "textDocument/didOpen" || method === "textDocument/didChange" ||

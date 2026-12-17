@@ -29,7 +29,7 @@ the host commands run code through that helper.
 | `zero lint-offsets` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks rulers and branch comments against the bytes, read-only |
 | `zero fmt` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Rewrites a hex source in canonical form, or checks that it already is |
 | `zero lint` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks rulers, branch comments, instruction comments, and encodings, read-only |
-| `zero lsp` | | this page | Serves diagnostics, hover, definitions, and references for a hex document over stdio |
+| `zero lsp` | | [Language server](/docs/cli/lsp) | Serves diagnostics, hover, definitions, references, and offset previews for a hex document over stdio |
 | `zero run-leaf` | | [Host execution](/docs/cli/host-execution) | Verifies one leaf and runs it in the isolated guest |
 | `zero trace-leaf` | | [Host execution](/docs/cli/host-execution) | Runs one leaf and records the registers before every instruction |
 | `zero run-elf` | | [Host execution](/docs/cli/host-execution) | Runs a static ELF64 program at the addresses its headers name |
@@ -121,6 +121,7 @@ that a command takes after its name.
 | `--expected` | `edit`, `offset propose` |
 | `--file` | `verify-leaf`, `profile`, `lint-offsets`, `fmt`, `lint`, `offset propose` |
 | `--fixture-dir` | `run-elf`, `fuzz` |
+| `--flow` | `observe` |
 | `--help` | `first argument only` |
 | `--hex` | `verify-leaf` |
 | `--intent-file` | `create`, `new`, `write` |
@@ -165,6 +166,8 @@ after an equals sign, as in `--offset=13`. A host command takes its value as the
 
 ## Pages in this section
 
+- [Language server](/docs/cli/lsp): `lsp`, its methods, the hover it answers, and the offset
+  previews it offers.
 - [Verifier and catalog commands](/docs/cli/verifier-and-catalog): `verify-leaf`, `verify-elf`,
   `catalog validate`, `catalog verify`, `catalog place`, `lint-offsets`, `fmt`, `lint`,
   `offset propose`.
