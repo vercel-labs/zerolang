@@ -141,52 +141,57 @@ export function certifyLoops(
   profile: LeafProfile,
   callTargets: ReadonlyMap<number, CallTarget> | null = null,
 ): LoopVerdict {
+  const headerCandidates: Map<number, string[]> = new Map<number, string[]>();
   for (const loop of cfg.loops) {
-    if (callTargets !== null) {
-      for (const index of loop.body) {
-        const insn = insns[index] as DecodedInsn;
-        if (insn.opClass === "call") {
-          const target = callTargets.get(insn.offset);
-          if (target !== undefined && target.contract.termination.kind === "os_blocking") {
-            return {
-              ok: false,
-              violation: {
+    let candidates = headerCandidates.get(loop.header);
+    if (candidates === undefined) {
+      if (callTargets !== null) {
+        for (const index of loop.body) {
+          const insn = insns[index] as DecodedInsn;
+          if (insn.opClass === "call") {
+            const target = callTargets.get(insn.offset);
+            if (target !== undefined && target.contract.termination.kind === "os_blocking") {
+              return {
                 ok: false,
-                code: "non-monotone-back-edge",
-                offset: insn.offset,
-                bytesHex: insn.bytesHex,
-                violatedInvariant: "bounded loop",
-                message: `call to os_blocking routine ${target.contract.id}@${target.contract.version} is not allowed inside a verified leaf loop`,
-              },
-            };
+                violation: {
+                  ok: false,
+                  code: "non-monotone-back-edge",
+                  offset: insn.offset,
+                  bytesHex: insn.bytesHex,
+                  violatedInvariant: "bounded loop",
+                  message: `call to os_blocking routine ${target.contract.id}@${target.contract.version} is not allowed inside a verified leaf loop`,
+                },
+              };
+            }
           }
         }
       }
+      candidates = [];
+      // Every register may rank a loop except the stack pointer, which the domain tracks
+      // through push and pop, and the input pointer, whose value is an address interval
+      // rather than a count. The input length register ranks a loop like any other count:
+      // it enters at a value no larger than the input limit and the five conditions below
+      // still have to prove its step, its guard, and its bounded value on the back edge.
+      for (const name of ["rax", "rcx", "rdx", "rbx", "rbp", "rsi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]) {
+        if (name === profile.stackReg || name === profile.inputPointerReg) {
+          continue;
+        }
+        let count = 0;
+        for (const index of loop.body) {
+          const insn = insns[index] as DecodedInsn;
+          for (const written of insnWrites(insn, callTargets)) {
+            if (written === name) {
+              count += 1;
+            }
+          }
+        }
+        if (count === 1) {
+          candidates.push(name);
+        }
+      }
+      headerCandidates.set(loop.header, candidates);
     }
     const backInsn = insns[loop.back] as DecodedInsn;
-    const candidates: string[] = [];
-    // Every register may rank a loop except the stack pointer, which the domain tracks
-    // through push and pop, and the input pointer, whose value is an address interval
-    // rather than a count. The input length register ranks a loop like any other count:
-    // it enters at a value no larger than the input limit and the five conditions below
-    // still have to prove its step, its guard, and its bounded value on the back edge.
-    for (const name of ["rax", "rcx", "rdx", "rbx", "rbp", "rsi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]) {
-      if (name === profile.stackReg || name === profile.inputPointerReg) {
-        continue;
-      }
-      let count = 0;
-      for (const index of loop.body) {
-        const insn = insns[index] as DecodedInsn;
-        for (const written of insnWrites(insn, callTargets)) {
-          if (written === name) {
-            count += 1;
-          }
-        }
-      }
-      if (count === 1) {
-        candidates.push(name);
-      }
-    }
 
     if (candidates.length === 0) {
       return {

@@ -8,7 +8,6 @@
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 
 import { parseJson, asArr, asObj, asSafeInt, asString, objGet } from "./catalog/json.ts";
-import { placedRangeProblem, resolveBundle } from "./catalog/place.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
 import { verifyCatalogBundle } from "./catalog/verify.ts";
 import { hostCommand } from "./host/cli.ts";
@@ -17,6 +16,7 @@ import { sourceForOffset } from "./host/source-json.ts";
 import { parseHexInput } from "./verify/parse-hex.ts";
 import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, profileById, verifyLeaf, type LeafProfile, type VerifyResult } from "./verify/index.ts";
+import { placedRangeProblem, resolveBundle } from "./catalog/place.ts";
 import {
   ENVELOPE_BYTES,
   ENVELOPE_SHA256,
@@ -25,13 +25,14 @@ import {
   verifyElf,
   type AuthoredRange,
   type CatalogRange,
+  type ElfLayout,
   type ElfVerifyResult,
 } from "./verify/elf.ts";
 import { loadProject, projectPath } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.11.0";
+const VERSION: string = "0.12.0";
 const TARGET: string = "linux-x86_64";
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
@@ -289,6 +290,11 @@ function catalogRangesOf(dir: string): CatalogRange[] | number {
   return out;
 }
 
+/**
+ * `zero verify-elf`: the whole-image ELF64 verifier. It reads the image and the project's
+ * ranges, and prints the verifier's own report. It runs nothing.
+ */
+
 const ELF_OPEN_FLAGS: number =
   constants.O_RDONLY | (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
 
@@ -339,18 +345,22 @@ function readElfFileBounded(path: string): ElfFileRead {
   }
 }
 
-/**
- * `zero verify-elf`: the whole-image ELF64 verifier. It reads the image and the project's
- * ranges, and prints the verifier's own report. It runs nothing.
- */
 function verifyElfCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const projectArg = flagValue(args, "--project");
+  const layoutArg = flagValue(args, "--layout");
   if (elfArg === null) {
     return usageError("verify-elf needs --elf <path>");
   }
   if (projectArg === null) {
     return usageError("verify-elf needs --project <dir>");
+  }
+  let layout: ElfLayout = "envelope";
+  if (layoutArg !== null) {
+    if (layoutArg !== "envelope" && layoutArg !== "standalone") {
+      return usageError(`unknown --layout "${layoutArg}"; expected "envelope" or "standalone"`);
+    }
+    layout = layoutArg;
   }
 
   const read = readElfFileBounded(elfArg);
@@ -407,11 +417,14 @@ function verifyElfCommand(args: readonly string[]): number {
     return catalog;
   }
 
-  const result: ElfVerifyResult = verifyElf(image, { ranges, catalog });
+  const result: ElfVerifyResult = verifyElf(image, { ranges, catalog, layout });
   if (result.ok === false) {
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return EXIT_REJECTED;
   }
+  // The range table records a catalog pin and the catalog pass checks the span. Neither
+  // reads the bundle, so the bytes in the image are checked against the ones the bundle
+  // was audited with here, before the image is reported as verified.
   for (const range of loaded.project.file.ranges) {
     if (range.catalog === undefined) {
       continue;

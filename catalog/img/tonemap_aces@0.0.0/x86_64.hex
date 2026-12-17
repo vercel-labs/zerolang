@@ -1,0 +1,16 @@
+0000: 0f 57 c9                         ; xorps xmm1,xmm1
+0003: 0f 5f c1                         ; maxps xmm0,xmm1
+0006: 0f 28 d0                         ; movaps xmm2,xmm0
+0009: 0f 59 17                         ; mulps xmm2,XMMWORD PTR [rdi]
+000c: 0f 58 57 10                      ; addps xmm2,XMMWORD PTR [rdi+0x10]
+0010: 0f 59 d0                         ; mulps xmm2,xmm0
+0013: 0f 28 d8                         ; movaps xmm3,xmm0
+0016: 0f 59 5f 20                      ; mulps xmm3,XMMWORD PTR [rdi+0x20]
+001a: 0f 58 5f 30                      ; addps xmm3,XMMWORD PTR [rdi+0x30]
+001e: 0f 59 d8                         ; mulps xmm3,xmm0
+0021: 0f 58 5f 40                      ; addps xmm3,XMMWORD PTR [rdi+0x40]
+0025: 0f 5e d3                         ; divps xmm2,xmm3
+0028: 0f 5f d1                         ; maxps xmm2,xmm1
+002b: 0f 5d 57 50                      ; minps xmm2,XMMWORD PTR [rdi+0x50]
+002f: 0f 28 c2                         ; movaps xmm0,xmm2
+0032: c3                               ; ret
