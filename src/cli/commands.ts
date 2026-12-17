@@ -1146,8 +1146,7 @@ function offsetNumber(text: string): number | null {
 
 /** `zero lsp`: the stdio server runs until its client sends `exit` or closes the input. */
 function lspCommand(): number {
-  runLspServer(VERSION);
-  return EXIT_OK;
+  return runLspServer(VERSION);
 }
 
 function editCommand(args: Args): number {

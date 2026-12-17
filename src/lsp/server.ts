@@ -19,6 +19,7 @@
  * that is not a JSON-RPC 2.0 object is -32600, an unknown method is -32601, and a
  * request whose params this server cannot read is -32602.
  */
+import { readSync } from "node:fs";
 import {
   diagnosticsFor,
   applyChange,
@@ -323,33 +324,33 @@ function parseBody(body: string): JsonObject | null {
  * Serves the process's stdin and stdout until an `exit` notification or the end of input.
  * One process-wide server, started once by the `lsp` command.
  */
-export function runLspServer(version: string): void {
+export function runLspServer(version: string): number {
   const state: ServerState = { documents: new Map<string, Document>(), shutdownRequested: false };
   let buffer: Buffer = Buffer.alloc(0);
-  let done = false;
 
   const write: Writer = (payload: string) => {
     process.stdout.write(encodeFrame(payload));
   };
 
-  const finish = (code: number) => {
-    if (done) {
-      return;
+  /* Read descriptor 0 directly instead of attaching process.stdin event listeners, which
+   * pull scr_events.o into scriptc Windows builds where scr_warning_new is missing. */
+  const chunk: Buffer = Buffer.allocUnsafe(65536);
+  for (;;) {
+    let n = 0;
+    try {
+      n = readSync(0, chunk, 0, chunk.length, null);
+    } catch {
+      return state.shutdownRequested ? 0 : 1;
     }
-    done = true;
-    process.exitCode = code;
-    process.stdin.destroy();
-  };
-
-  process.stdin.on("data", (chunk: Buffer) => {
-    if (done) {
-      return;
+    if (n <= 0) {
+      return state.shutdownRequested ? 0 : 1;
     }
-    buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
+    const piece: Buffer = Buffer.from(chunk.subarray(0, n));
+    buffer = buffer.length === 0 ? piece : Buffer.concat([buffer, piece]);
     for (;;) {
       const frame = readFrame(buffer);
       if (frame.kind === "incomplete") {
-        return;
+        break;
       }
       buffer = frame.rest;
       if (frame.kind === "invalid") {
@@ -363,12 +364,8 @@ export function runLspServer(version: string): void {
       }
       const code = handleMessage(state, message, version, write);
       if (code !== null) {
-        finish(code);
-        return;
+        return code;
       }
     }
-  });
-  process.stdin.on("end", () => {
-    finish(state.shutdownRequested ? 0 : 1);
-  });
+  }
 }
