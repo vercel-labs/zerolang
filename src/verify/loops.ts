@@ -8,7 +8,8 @@
  * counter grows past the profile's widening cap and becomes `top`, so the proof cannot
  * be made.
  */
-import type { DecodedInsn } from "./decode-x64.ts";
+import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import { callWritesRegs, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type NaturalLoop, type Violation } from "./cfg.ts";
 import { MAX_TRACKED, isInt, regIndex, type FlowState, type RegVal } from "./domain.ts";

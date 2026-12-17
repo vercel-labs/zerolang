@@ -206,6 +206,11 @@ test("zerolang-contract-v2 accepts valid f32/vec4f XMM contracts and refuses inv
  * count without an explicit index bound). The verifier fails closed on each of them.
  */
 const CATALOG_VERIFY_REFUSALS: ReadonlyMap<string, string> = new Map([
+  // The BVH and DDA bundles walk a heap node array through a loaded pointer, which the
+  // linear interval domain cannot name, so the verifier fails closed on them.
+  ["geom/bvh_build_sah@0.0.0", "illegal-memory-access"],
+  ["geom/bvh_traverse@0.0.0", "illegal-memory-access"],
+  ["geom/grid_traverse@0.0.0", "illegal-memory-access"],
   ["arena/alloc@0.0.0", "return-value"],
   ["core/fmt_i64_dec@0.0.0", "illegal-memory-access"],
   ["core/fmt_u64_dec@0.0.0", "illegal-memory-access"],

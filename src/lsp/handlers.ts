@@ -14,8 +14,14 @@
  * A hover describes bytes, never the author's intent: it names the decoded instruction,
  * the byte offset it starts at, its length, and the line it sits on.
  */
+import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
+import {
+  decodeOracleForArch,
+  defaultProfileForArch,
+  rebaseOperandsForArch,
+} from "../arch/dispatch.ts";
+import type { OracleInsn } from "../arch/insn.ts";
 import { checkOffsets, type OffsetProblem } from "../lint/offsets.ts";
-import { decodeWithOracle, type OracleInsn } from "../verify/oracle-x64.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { ParseError } from "../verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
@@ -211,12 +217,16 @@ export function offsetAt(map: ByteSourceMap, position: Position): number | null 
 }
 
 /** Frames a document, and reads it the way the command line does. */
-export function analyze(text: string, uri: string): Analysis {
+export function analyze(
+  text: string,
+  uri: string,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): Analysis {
   const framed = parseHexWithMap(text, uri);
   if (framed.ok === false) {
     return { map: null, parseError: framed.error, problems: [] };
   }
-  const report = checkOffsets(framed.map, null);
+  const report = checkOffsets(framed.map, null, arch);
   return { map: framed.map, parseError: null, problems: report.problems };
 }
 
@@ -253,8 +263,12 @@ function codeSpans(map: ByteSourceMap): { startByte: number; endByte: number }[]
  * then the verdict the verifier reaches on each code span. The verifier reads one span
  * at a time, so a document with `; data:` tables still gets its code checked.
  */
-export function diagnosticsFor(text: string, uri: string): Diagnostic[] {
-  const analysis = analyze(text, uri);
+export function diagnosticsFor(
+  text: string,
+  uri: string,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): Diagnostic[] {
+  const analysis = analyze(text, uri, arch);
   const out: Diagnostic[] = [];
 
   if (analysis.parseError !== null) {
@@ -285,9 +299,10 @@ export function diagnosticsFor(text: string, uri: string): Diagnostic[] {
     });
   }
 
+  const profile = defaultProfileForArch(arch);
   for (const span of codeSpans(map)) {
     const bytes = map.bytes.slice(span.startByte, span.endByte);
-    const result = verifyLeaf(bytes);
+    const result = verifyLeaf(bytes, profile);
     if (result.ok) {
       continue;
     }
@@ -323,58 +338,12 @@ type DecodedAt = {
   operands: string;
 };
 
-/**
- * The mnemonics whose single operand is a target offset inside the bytes the decoder was
- * given: `jmp`, `call`, and the sixteen `jcc` names `oracle-x64.ts` builds from its
- * condition codes. Every other mnemonic either names no offset or names a displacement,
- * which does not move when the bytes start further down the document.
- */
-const DIRECT_TRANSFERS: readonly string[] = [
-  "jmp", "call",
-  "jo", "jno", "jb", "jae", "je", "jne", "jbe", "ja",
-  "js", "jns", "jp", "jnp", "jl", "jge", "jle", "jg",
-];
-
-/** A number the way `oracle-x64.ts` writes one, so a rebased target reads the same. */
-function hexNum(value: number): string {
-  return value < 0 ? "-0x" + (-value).toString(16) : "0x" + value.toString(16);
-}
-
-/**
- * The target a rendered operand names, or null when the operand is not one number. A
- * backward branch inside a span renders as a negative offset, such as `-0x1`, because
- * its target sits before the first byte the decoder was given.
- */
-function targetOf(operands: string): number | null {
-  const negative = operands.startsWith("-");
-  const text = negative ? operands.slice(1) : operands;
-  if (/^0x[0-9a-f]+$/.test(text) === false) {
-    return null;
-  }
-  const value = parseInt(text.slice(2), 16);
-  return negative ? -value : value;
-}
-
-/**
- * A direct transfer's target, moved from the decoded span to the document. The decoder
- * renders a branch target as an offset inside the bytes it was given, and a code span
- * that follows a data section starts above zero, so the rendered target is short by the
- * span's first offset. That holds for a forward branch, whose rendered target is a
- * positive offset, and for a backward branch, whose rendered target is negative. A
- * displacement, an immediate, and every other operand is left as the decoder wrote it.
- */
-function operandsInDocument(mnemonic: string, operands: string, base: number): string {
-  if (base === 0 || DIRECT_TRANSFERS.indexOf(mnemonic) < 0) {
-    return operands;
-  }
-  const target = targetOf(operands);
-  if (target === null) {
-    return operands;
-  }
-  return hexNum(target + base);
-}
-
-function instructionHolding(insns: readonly OracleInsn[], base: number, offset: number): DecodedAt | null {
+function instructionHolding(
+  insns: readonly OracleInsn[],
+  base: number,
+  offset: number,
+  arch: ArchDescriptor,
+): DecodedAt | null {
   for (const insn of insns) {
     const start = base + insn.offset;
     if (start > offset || start + insn.length <= offset) {
@@ -385,7 +354,7 @@ function instructionHolding(insns: readonly OracleInsn[], base: number, offset: 
       length: insn.length,
       bytesHex: insn.bytesHex,
       mnemonic: insn.mnemonic,
-      operands: operandsInDocument(insn.mnemonic, insn.operands, base),
+      operands: rebaseOperandsForArch(arch, insn.mnemonic, insn.operands, base),
     };
   }
   return null;
@@ -401,19 +370,20 @@ function instructionAt(
   bytes: readonly number[],
   base: number,
   offset: number,
+  arch: ArchDescriptor,
 ): DecodedAt | null {
-  const decoded = decodeWithOracle(bytes);
+  const decoded = decodeOracleForArch(arch, bytes);
   if (decoded.ok) {
-    return instructionHolding(decoded.insns, base, offset);
+    return instructionHolding(decoded.insns, base, offset, arch);
   }
   if (decoded.offset === 0 || offset >= base + decoded.offset) {
     return null;
   }
-  const prefix = decodeWithOracle(bytes.slice(0, decoded.offset));
+  const prefix = decodeOracleForArch(arch, bytes.slice(0, decoded.offset));
   if (prefix.ok === false) {
     return null;
   }
-  return instructionHolding(prefix.insns, base, offset);
+  return instructionHolding(prefix.insns, base, offset, arch);
 }
 
 /**
@@ -425,8 +395,13 @@ function instructionAt(
  * bytes are never read as instructions, and bytes there the decoder cannot read cannot
  * take a hover away from the code above them.
  */
-export function hoverAt(text: string, uri: string, position: Position): Hover | null {
-  const analysis = analyze(text, uri);
+export function hoverAt(
+  text: string,
+  uri: string,
+  position: Position,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): Hover | null {
+  const analysis = analyze(text, uri, arch);
   const map = analysis.map;
   if (map === null) {
     return null;
@@ -439,7 +414,7 @@ export function hoverAt(text: string, uri: string, position: Position): Hover | 
   if (span === null) {
     return null;
   }
-  const insn = instructionAt(map.bytes.slice(span.startByte, span.endByte), span.startByte, offset);
+  const insn = instructionAt(map.bytes.slice(span.startByte, span.endByte), span.startByte, offset, arch);
   if (insn === null) {
     return null;
   }

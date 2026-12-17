@@ -30,9 +30,10 @@
  * pass must leave the output alone. A failure is a refusal carrying the decoder's or the
  * gate's own code and message, and the caller writes nothing.
  */
+import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
+import { crossCheckForArch, decodeForArch } from "../arch/dispatch.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import { toHex } from "../verify/bytes.ts";
-import { crossCheck } from "../verify/cross-check.ts";
-import { decodeLeaf, type DecodedInsn } from "../verify/decode-x64.ts";
 import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 
 /** A maximal run of consecutive code lines, decoded as one stream. */
@@ -136,11 +137,11 @@ function lineOfOffset(span: CodeSpan, offset: number): number | null {
 }
 
 /** Decodes every code span with both decoders, refusing the first one that fails. */
-export function decodeSpans(map: ByteSourceMap): SpanDecode {
+export function decodeSpans(map: ByteSourceMap, arch: ArchDescriptor = DEFAULT_ARCH): SpanDecode {
   const spans: SpanInsns[] = [];
   for (const span of codeSpans(map)) {
     const bytes = map.bytes.slice(span.startByte, span.endByte);
-    const decoded = decodeLeaf(bytes);
+    const decoded = decodeForArch(arch, bytes);
     if (decoded.ok === false) {
       return {
         ok: false,
@@ -149,7 +150,7 @@ export function decodeSpans(map: ByteSourceMap): SpanDecode {
         line: lineOfOffset(span, decoded.offset),
       };
     }
-    const checked = crossCheck(bytes, decoded.insns);
+    const checked = crossCheckForArch(arch, bytes, decoded.insns);
     if (checked.ok === false) {
       const first = checked.disagreements.length > 0 ? (checked.disagreements[0] as { offset: number }) : null;
       return {
@@ -286,8 +287,12 @@ function firstDifference(left: string, right: string): number {
  * output alone. A source that fails any gate is refused with a code and the line the
  * problem is on, and the caller writes nothing.
  */
-export function formatSource(map: ByteSourceMap, source: string): FormatResult {
-  const decoded = decodeSpans(map);
+export function formatSource(
+  map: ByteSourceMap,
+  source: string,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): FormatResult {
+  const decoded = decodeSpans(map, arch);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
   }
@@ -315,7 +320,7 @@ export function formatSource(map: ByteSourceMap, source: string): FormatResult {
     };
   }
 
-  const redecoded = decodeSpans(reparsed.map);
+  const redecoded = decodeSpans(reparsed.map, arch);
   const second = redecoded.ok ? render(redecoded.spans, reparsed.map).text : "";
   if (second !== text) {
     return {

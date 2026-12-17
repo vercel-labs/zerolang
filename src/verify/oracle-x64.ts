@@ -14,29 +14,16 @@
  * Anything this decoder does not recognize is a failure. It never guesses a length
  * and never returns a partial decode.
  */
+import { X86_64_ARCH } from "../arch/descriptor.ts";
+import type { OracleDecodeFailure, OracleDecodeResult, OracleInsn } from "../arch/insn.ts";
 import { sliceHex } from "./bytes.ts";
 
-export type OracleInsn = {
-  offset: number;
-  length: number;
-  bytesHex: string;
-  mnemonic: string;
-  operands: string;
-};
-
-export type OracleDecodeFailure = {
-  ok: false;
-  offset: number;
-  bytesHex: string;
-  message: string;
-};
-
-export type OracleDecodeResult = { ok: true; insns: OracleInsn[] } | OracleDecodeFailure;
+export type { OracleDecodeFailure, OracleDecodeResult, OracleInsn };
 
 type InsnOrFailure = { ok: true; insn: OracleInsn } | OracleDecodeFailure;
 type EffOrFailure = { ok: true; value: Effective } | OracleDecodeFailure;
 
-export const ORACLE_NAME = "builtin-x64";
+export const ORACLE_NAME = X86_64_ARCH.oracleName;
 
 const R8_REX: readonly string[] = [
   "al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil",
