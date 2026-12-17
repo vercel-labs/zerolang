@@ -9,6 +9,7 @@ import {
   equalState,
   intVal,
   joinState,
+  regIndex,
   topVal,
   widenState,
   type FlowState,
@@ -327,7 +328,7 @@ test("a join keeps the tighter value in a slot both paths wrote", () => {
 test("a join refuses a slot one path still holds a saved register in", () => {
   const left = stateAt(8, 8, 1);
   const right = stateAt(8, 8, 1);
-  left.frame.slots.set(8, { kind: "savedReg", origReg: "rbx" });
+  left.frame.slots.set(8, { kind: "savedReg", origReg: regIndex("rbx") });
   right.frame.slots.set(8, { kind: "local" });
   assert.equal(joinState(left, right), null);
 });

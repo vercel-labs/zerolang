@@ -24,6 +24,7 @@ import {
   REG64,
   REG_XMM,
   SIMD_PROFILE,
+  gprIndex,
   normalizeReg,
   profileVerdictFor,
   type LeafProfile,
@@ -61,6 +62,12 @@ export type CatalogVerifyReport = {
   cases?: CaseReport;
 };
 
+type CatWalk = {
+  reg: string;
+  scale: number;
+  sum: number;
+};
+
 type PtrRegVal = {
   tag: "ptr";
   paramReg: string;
@@ -73,6 +80,7 @@ type PtrRegVal = {
   offLo: number | null;
   offHi: number | null;
   nullable: boolean;
+  walks: CatWalk[];
 };
 
 type IntRegVal = {
@@ -145,7 +153,7 @@ function fail(
 }
 
 function gprIdx(name: string): number {
-  return REG64.indexOf(name);
+  return gprIndex(name);
 }
 
 function xmmIdx(name: string): number {
@@ -187,6 +195,50 @@ function mkInt(
   return { tag: "int", lo, hi, relReg, relMaxOff, align: a };
 }
 
+function copyCatWalks(walks: readonly CatWalk[]): CatWalk[] {
+  const out: CatWalk[] = [];
+  for (const w of walks) out.push({ reg: w.reg, scale: w.scale, sum: w.sum });
+  return out;
+}
+
+function equalCatWalks(a: readonly CatWalk[], b: readonly CatWalk[]): boolean {
+  if (a.length !== b.length) return false;
+  for (const x of a) {
+    let found = false;
+    for (const y of b) {
+      if (x.reg === y.reg && x.scale === y.scale && x.sum === y.sum) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return false;
+  }
+  return true;
+}
+
+function commonCatWalks(a: readonly CatWalk[], b: readonly CatWalk[]): CatWalk[] {
+  const out: CatWalk[] = [];
+  for (const x of a) {
+    for (const y of b) {
+      if (x.reg === y.reg && x.scale === y.scale && x.sum === y.sum) {
+        out.push({ reg: x.reg, scale: x.scale, sum: x.sum });
+      }
+    }
+  }
+  return out;
+}
+
+function shiftCatWalks(walks: readonly CatWalk[], delta: number): CatWalk[] {
+  const out: CatWalk[] = [];
+  for (const w of walks) {
+    const sum = w.sum + delta;
+    if (sum >= -4096 && sum <= 4096) {
+      out.push({ reg: w.reg, scale: w.scale, sum });
+    }
+  }
+  return out;
+}
+
 function copyRegVal(v: CatRegVal): CatRegVal {
   if (v.tag === "ptr") {
     return {
@@ -201,6 +253,7 @@ function copyRegVal(v: CatRegVal): CatRegVal {
       offLo: v.offLo,
       offHi: v.offHi,
       nullable: v.nullable,
+      walks: copyCatWalks(v.walks),
     };
   }
   if (v.tag === "int") {
@@ -276,7 +329,8 @@ function regValEqual(a: CatRegVal, b: CatRegVal): boolean {
       a.spanMin === b.spanMin &&
       a.offLo === b.offLo &&
       a.offHi === b.offHi &&
-      a.nullable === b.nullable
+      a.nullable === b.nullable &&
+      equalCatWalks(a.walks, b.walks)
     );
   }
   return false;
@@ -293,11 +347,12 @@ function joinRegVal(a: CatRegVal, b: CatRegVal, widen: boolean): CatRegVal {
   if (a.tag === "ptr" && b.tag === "ptr" && a.paramReg === b.paramReg) {
     let offLo: number | null = null;
     let offHi: number | null = null;
-    if (a.offLo !== null && a.offHi !== null && b.offLo !== null && b.offHi !== null) {
+    if (a.offLo !== null && b.offLo !== null) {
       offLo = widen && b.offLo < a.offLo ? 0 : Math.min(a.offLo, b.offLo);
+    }
+    if (a.offHi !== null && b.offHi !== null) {
       if (widen && b.offHi > a.offHi) {
         offHi = b.offHi <= WIDEN_CAP ? WIDEN_CAP : null;
-        if (offHi === null) offLo = null;
       } else {
         offHi = Math.max(a.offHi, b.offHi);
       }
@@ -314,6 +369,7 @@ function joinRegVal(a: CatRegVal, b: CatRegVal, widen: boolean): CatRegVal {
       offLo,
       offHi,
       nullable: a.nullable || b.nullable,
+      walks: commonCatWalks(a.walks, b.walks),
     };
   }
   if (a.tag === "int" && b.tag === "int") {
@@ -538,6 +594,8 @@ function entryStateFor(contract: RoutineContract): CatState {
       const idx = gprIdx(param.reg);
       if (idx >= 0) {
         const span = parseSpanSpec(param.span_bytes, paramMinMap);
+        const walks: CatWalk[] =
+          span.spanParamReg !== null ? [{ reg: span.spanParamReg, scale: span.spanScale, sum: 0 }] : [];
         regs[idx] = {
           tag: "ptr",
           paramReg: param.reg,
@@ -550,6 +608,7 @@ function entryStateFor(contract: RoutineContract): CatState {
           offLo: 0,
           offHi: 0,
           nullable: param.nullable,
+          walks,
         };
       }
     }
@@ -607,9 +666,24 @@ function checkMemAccesses(
       return `write through ${access.base} targets read-only parameter ${baseVal.paramReg}`;
     }
 
+    // Check walking-pointer invariants (`off + scale * counter == span + sum`), which bound
+    // `off <= span + sum - counter.lo * scale` even after `offHi` widens.
+    let walkMaxOffMinusSpan: number | null = null;
+    if (access.index === null && baseVal.walks.length > 0) {
+      for (const walk of baseVal.walks) {
+        const wIdx = gprIdx(walk.reg);
+        const counter = wIdx >= 0 ? (state.regs[wIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        if (counter.tag !== "int") continue;
+        const rel = walk.sum - counter.lo * walk.scale;
+        if (walkMaxOffMinusSpan === null || rel < walkMaxOffMinusSpan) {
+          walkMaxOffMinusSpan = rel;
+        }
+      }
+    }
+
     // Fail-closed span check: every access (constant, offset, or indexed) must be proven
     // inside the parameter's declared span.
-    if (baseVal.offLo === null || baseVal.offHi === null) {
+    if (baseVal.offLo === null || (baseVal.offHi === null && walkMaxOffMinusSpan === null)) {
       return `memory access through ${access.base} has an unproven offset into ${baseVal.paramReg}`;
     }
     let idxLo = 0;
@@ -630,20 +704,31 @@ function checkMemAccesses(
     }
 
     const startLo = baseVal.offLo + idxLo + access.disp;
-    const startHi = baseVal.offHi + idxHi + access.disp;
     if (startLo < 0) {
       return `memory access at offset ${String(startLo)} starts before ${baseVal.paramReg}`;
     }
 
     if (baseVal.fixedSpan !== null) {
+      if (baseVal.offHi === null) {
+        return `memory access through ${access.base} has an unproven upper offset into ${baseVal.paramReg}`;
+      }
+      const startHi = baseVal.offHi + idxHi + access.disp;
       if (startHi + access.width > baseVal.fixedSpan) {
         return `memory access [${String(startLo)}, ${String(startHi + access.width)}) exceeds declared ${String(baseVal.fixedSpan)}-byte span of ${baseVal.paramReg}`;
       }
       continue;
     }
 
-    // Dynamic span: proven either against the parameter's minimum length or via a length-
-    // relative bound on the index register (`index <= spanParam + relMaxOff`).
+    // Dynamic span: proven by walking invariant, parameter minimum length, or index relative bound.
+    const provenByWalk =
+      walkMaxOffMinusSpan !== null && walkMaxOffMinusSpan + access.disp + access.width <= 0;
+    if (provenByWalk) {
+      continue;
+    }
+    if (baseVal.offHi === null) {
+      return `memory access through ${access.base} has an unproven upper offset into ${baseVal.paramReg}`;
+    }
+    const startHi = baseVal.offHi + idxHi + access.disp;
     const paramIdx = baseVal.spanParamReg !== null ? gprIdx(baseVal.spanParamReg) : -1;
     const liveMin = paramIdx >= 0 ? (state.paramMin[paramIdx] as number) * baseVal.spanScale : baseVal.spanMin;
     const eqParam = paramIdx >= 0 ? (state.paramEq[paramIdx] ?? null) : null;
@@ -1206,6 +1291,49 @@ function stepCatalogInsn(
     } else if (insn.flagEffect === "cmp" || insn.flagEffect === "test" || insn.flagEffect === "zero_only") {
       next.flags = catFlagFactFor(insn);
     }
+    // Synchronize walking pointer invariants across any written counter register.
+    for (let i = 0; i < 16; i++) {
+      const rv = next.regs[i] as CatRegVal;
+      if (rv.tag !== "ptr" || rv.walks.length === 0) continue;
+      let changed = false;
+      const kept: CatWalk[] = [];
+      for (const walk of rv.walks) {
+        let written = false;
+        for (const w of insn.writesRegs) {
+          if (normalizeReg(w) === walk.reg) {
+            written = true;
+            break;
+          }
+        }
+        if (!written) {
+          kept.push(walk);
+          continue;
+        }
+        changed = true;
+        // Preserve walk only when `insn` applies an exact constant step to `walk.reg`.
+        let step: number | null = null;
+        if (insn.dstReg !== null && normalizeReg(insn.dstReg) === walk.reg && (insn.dstSubReg === null || insn.dstSubReg === "full64" || insn.dstSubReg === "low32")) {
+          if (insn.opName === "inc") step = 1;
+          else if (insn.opName === "dec") step = -1;
+          else if (insn.opName === "add" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = insn.immediate;
+          else if (insn.opName === "sub" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = -insn.immediate;
+        }
+        if (step !== null) {
+          const wIdx = gprIdx(walk.reg);
+          const pre = state.regs[wIdx] as CatRegVal;
+          const post = next.regs[wIdx] as CatRegVal;
+          if (pre.tag === "int" && post.tag === "int" && post.lo - pre.lo === step && post.hi - pre.hi === step) {
+            const nextSum = walk.sum + step * walk.scale;
+            if (nextSum >= -4096 && nextSum <= 4096) {
+              kept.push({ reg: walk.reg, scale: walk.scale, sum: nextSum });
+            }
+          }
+        }
+      }
+      if (changed) {
+        next.regs[i] = { ...rv, walks: kept };
+      }
+    }
   };
 
   // Abstract transfer for GPR instructions
@@ -1326,12 +1454,12 @@ function stepCatalogInsn(
     if (dv.tag === "ptr") {
       if (dv.nullable && delta !== 0) {
         res = { tag: "other" };
-      } else if (delta !== null && dv.offLo !== null && dv.offHi !== null) {
-        const offLo = dv.offLo + delta;
-        const offHi = dv.offHi + delta;
-        res = offLo >= 0 && offHi <= MAX_TRACKED ? { ...copyRegVal(dv) as PtrRegVal, offLo, offHi } : { tag: "other" };
+      } else if (delta !== null) {
+        const offLo = dv.offLo !== null && dv.offLo + delta >= 0 ? dv.offLo + delta : null;
+        const offHi = dv.offHi !== null && dv.offHi + delta >= 0 && dv.offHi + delta <= MAX_TRACKED ? dv.offHi + delta : null;
+        res = offLo !== null ? { ...copyRegVal(dv) as PtrRegVal, offLo, offHi, walks: shiftCatWalks(dv.walks, delta) } : { tag: "other" };
       } else {
-        res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null };
+        res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, walks: [] };
       }
     } else if (dv.tag === "int" && delta !== null) {
       const lo = dv.lo + delta;
@@ -1389,6 +1517,21 @@ function stepCatalogInsn(
       res = mkInt(0, hi, relReg, relMaxOff, align);
     } else if (insn.srcReg === null && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
       res = mkInt(0, insn.immediate);
+    }
+    writeGpr(next, insn.dstReg, insn.dstSubReg, res);
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  if (op === "shl" && insn.dstReg !== null) {
+    const dv = readGprSub(state, insn.dstReg, insn.dstSubReg);
+    let res: CatRegVal = { tag: "other" };
+    if (dv.tag === "int" && insn.immediate !== null && insn.immediate >= 0 && insn.immediate < insn.opWidth) {
+      const f = Math.pow(2, insn.immediate);
+      if (dv.hi * f <= MAX_TRACKED) {
+        const align = Math.min(8, dv.align * f);
+        res = mkInt(dv.lo * f, dv.hi * f, null, null, align);
+      }
     }
     writeGpr(next, insn.dstReg, insn.dstSubReg, res);
     finishFlags();
@@ -1554,9 +1697,19 @@ function checkLoops(
           ok = false;
           break;
         }
-        if (sign < 0 && beforeVal.lo < 1 && insn.opName === "dec") {
-          ok = false;
-          break;
+        if (sign < 0) {
+          const decAmt =
+            insn.opName === "dec"
+              ? 1
+              : insn.opName === "sub" && insn.immediate !== null
+                ? insn.immediate
+                : insn.opName === "lea" && insn.memAccess.length > 0
+                  ? -(insn.memAccess[0] as { disp: number }).disp
+                  : 1;
+          if (beforeVal.lo < decAmt) {
+            ok = false;
+            break;
+          }
         }
       }
       if (!ok || commonSign === 0) continue;
@@ -1593,7 +1746,8 @@ function checkLoops(
             : refineCatalogBranch(backStateRaw, negateCondition(backInsn.condition));
         }
         const backVal = backState === null ? null : (backState.regs[gprIdx(reg)] as CatRegVal);
-        if (backVal === null || backVal.tag !== "int" || backVal.hi > WIDEN_CAP || backVal.lo < 0) {
+        const hiCap = commonSign < 0 ? MAX_TRACKED : WIDEN_CAP;
+        if (backVal === null || backVal.tag !== "int" || backVal.hi > hiCap || backVal.lo < 0) {
           ok = false;
           break;
         }
@@ -1844,16 +1998,74 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     }
   }
 
-  // Forward multi-region abstract interpretation with intervals, normalization, and branch refinement
+  // Forward multi-region abstract interpretation with an RPO min-heap worklist, intervals,
+  // normalization, and branch refinement
   const states: (CatState | null)[] = [];
   for (let i = 0; i < insns.length; i++) states.push(null);
+  const rpoRank = new Int32Array(cfg.n);
+  for (let k = 0; k < cfg.rpo.length; k++) {
+    rpoRank[cfg.rpo[k] as number] = k;
+  }
+  const heap = new Int32Array(cfg.n);
+  const inWork = new Uint8Array(cfg.n);
+  let heapSize = 0;
+
+  const pushWork = (node: number): void => {
+    const rank = rpoRank[node] as number;
+    if (inWork[rank] !== 0) {
+      return;
+    }
+    inWork[rank] = 1;
+    let pos = heapSize;
+    heapSize += 1;
+    while (pos > 0) {
+      const parent = (pos - 1) >> 1;
+      const parentRank = heap[parent] as number;
+      if (parentRank <= rank) {
+        break;
+      }
+      heap[pos] = parentRank;
+      pos = parent;
+    }
+    heap[pos] = rank;
+  };
+
+  const popWork = (): number => {
+    const topRank = heap[0] as number;
+    inWork[topRank] = 0;
+    heapSize -= 1;
+    if (heapSize > 0) {
+      const last = heap[heapSize] as number;
+      let pos = 0;
+      while (true) {
+        const left = (pos << 1) + 1;
+        if (left >= heapSize) {
+          break;
+        }
+        const right = left + 1;
+        let child = left;
+        let childRank = heap[left] as number;
+        if (right < heapSize && (heap[right] as number) < childRank) {
+          child = right;
+          childRank = heap[right] as number;
+        }
+        if (last <= childRank) {
+          break;
+        }
+        heap[pos] = childRank;
+        pos = child;
+      }
+      heap[pos] = last;
+    }
+    return cfg.rpo[topRank] as number;
+  };
+
   const entryIndices: number[] = [];
-  const worklist: number[] = [];
   for (const entryOff of contract.allowed_entry_offsets) {
     const idx = indexOf.get(entryOff) as number;
     entryIndices.push(idx);
     states[idx] = normalizeCatState(entryStateFor(contract), lengthParamIndices, paramMax);
-    worklist.push(idx);
+    pushWork(idx);
   }
 
   const deliver = (from: number, succ: number, incomingRaw: CatState): CatalogVerifyReport | null => {
@@ -1861,7 +2073,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     const prev = states[succ];
     if (prev === null || prev === undefined) {
       states[succ] = incoming;
-      worklist.push(succ);
+      pushWork(succ);
       return null;
     }
     const joined = joinStates(prev, incoming, isBackEdge(from, succ));
@@ -1871,7 +2083,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     const normalized = normalizeCatState(joined.state, lengthParamIndices, paramMax);
     if (joined.changed) {
       states[succ] = normalized;
-      worklist.push(succ);
+      pushWork(succ);
     }
     return null;
   };
@@ -1879,12 +2091,12 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
   let peakStack = 0;
   let steps = 0;
   const maxSteps = insns.length * 64 + 256;
-  while (worklist.length > 0) {
+  while (heapSize > 0) {
     steps += 1;
     if (steps > maxSteps) {
       return fail("analysis-limit", "fixed-point analysis did not converge", contract.id, contract.version);
     }
-    const idx = worklist.pop() as number;
+    const idx = popWork();
     const state = states[idx];
     if (state === null || state === undefined) continue;
     const insn = insns[idx] as DecodedInsn;
