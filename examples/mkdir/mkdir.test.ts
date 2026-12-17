@@ -172,11 +172,13 @@ test("mkdir -m 2000 and -m 4000 set the special bits instead of leaving a 0000 d
     assert.equal(statSync(join(d, "nest/sub/leaf")).mode & 0o7777, 0o2750);
 
     const xonly = join(d, "xonly");
-    r = runBin(example.binPath, ["-m", "111", xonly]);
+    const xonlyParent = join(xonly, "parent");
+    r = runBin(example.binPath, ["-p", "-m", "755", xonlyParent]);
     assert.equal(r.status, 0, r.stderrText);
-    r = runBin(example.binPath, ["-m", "2750", join(xonly, "child")]);
+    chmodSync(xonly, 0o111);
+    r = runBin(example.binPath, ["-m", "2750", join(xonlyParent, "child")]);
     assert.equal(r.status, 0, r.stderrText);
-    assert.equal(statSync(join(xonly, "child")).mode & 0o7777, 0o2750);
+    assert.equal(statSync(join(xonlyParent, "child")).mode & 0o7777, 0o2750);
     chmodSync(xonly, 0o700);
   } finally {
     if (existsSync(join(d, "xonly"))) {
