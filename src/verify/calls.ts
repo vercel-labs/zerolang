@@ -400,6 +400,18 @@ export function flagsAfterCall(contract: RoutineContract, flags: FlagFact | null
   return flags;
 }
 
+/** Every tracked interval lives in `[0, MAX_TRACKED]`; a wider bound cannot be tracked. */
+const UNTRACKABLE_LIMIT = 9007199254740991;
+
+/**
+ * Resolves a contract integer limit inside the caller's model.
+ *
+ * A limit is never tightened on the way in: a bound wider than `MAX_TRACKED`
+ * (`profile.max_u64`, or a literal above the tracked domain) stays unrepresentable, so
+ * a precondition accepts any tracked value and a postcondition leaves the register
+ * unknown. Only `max_param` can narrow such a return, because that bound comes from
+ * the parameter the contract itself names.
+ */
 function evalIntLimit(limit: IntLimit, profile: LeafProfile): number {
   if (typeof limit === "number") {
     return limit;
@@ -407,7 +419,10 @@ function evalIntLimit(limit: IntLimit, profile: LeafProfile): number {
   if (limit === "profile.max_input_bytes" || limit === "profile.max_copy_bytes") {
     return profile.maxInputBytes;
   }
-  return MAX_TRACKED;
+  if (limit === "profile.max_tracked") {
+    return MAX_TRACKED;
+  }
+  return UNTRACKABLE_LIMIT;
 }
 
 function evalSpan(expr: SpanExpr, state: FlowState): SpanBounds | null {
@@ -482,6 +497,17 @@ export function applyCallContract(
       ),
     };
   }
+  if (contract.isa_profile === "zerolang-simd-v1" && profile.id !== "zerolang-simd-v1") {
+    return {
+      ok: false,
+      violation: bad(
+        "capability-denied",
+        insn,
+        "ISA profile capability",
+        `call to ${contract.id}@${contract.version} requires profile "zerolang-simd-v1", which profile "${profile.id}" denies`,
+      ),
+    };
+  }
 
   // 2. Stack budget and alignment check
   const callerStackBytes = state.stack.length * 8;
@@ -519,6 +545,20 @@ export function applyCallContract(
   // 3. Parameter preconditions
   const ptrSpans = new Map<string, SpanBounds>();
   for (const param of contract.abi.params) {
+    if (param.kind === "f32" || param.kind === "vec4f") {
+      if (profile.id !== "zerolang-simd-v1") {
+        return {
+          ok: false,
+          violation: bad(
+            "capability-denied",
+            insn,
+            "float parameter ABI",
+            `call to ${contract.id}@${contract.version} takes ${param.kind} parameter ${param.name} (${param.reg}), which profile "${profile.id}" does not support`,
+          ),
+        };
+      }
+      continue;
+    }
     const idx = regIndex(param.reg);
     const val = state.regs[idx] as RegVal;
 
@@ -550,6 +590,9 @@ export function applyCallContract(
     }
 
     // ptr or struct_ptr
+    if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
+      continue;
+    }
     if (!isPtr(val)) {
       return {
         ok: false,
@@ -561,7 +604,7 @@ export function applyCallContract(
         ),
       };
     }
-    if (param.regions.indexOf(val.base) < 0) {
+    if ((param.regions as readonly string[]).indexOf(val.base) < 0) {
       return {
         ok: false,
         violation: bad(
@@ -742,7 +785,13 @@ export function applyCallContract(
         span.lo <= profile.maxInputBytes
       ) {
         const maxOffMinusLen = span.lo > 0 ? -span.lo : null;
-        next.regs[idx] = ptrVal(0, profile.maxInputBytes - span.lo, maxOffMinusLen);
+        next.regs[idx] = ptrVal(
+          0,
+          profile.maxInputBytes - span.lo,
+          maxOffMinusLen,
+          ret.region,
+          ret.nullable,
+        );
       } else {
         next.regs[idx] = topVal();
       }

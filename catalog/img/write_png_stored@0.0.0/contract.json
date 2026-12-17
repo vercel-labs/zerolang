@@ -1,0 +1,194 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "img/write_png_stored",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:5c700cb2d40dd93cb7825e4edcd5cac1d566007eb19af326529f9768cd337e8d",
+  "code_bytes": 542,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "rgb8",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "buf",
+          "rodata",
+          "scratch",
+          "arena",
+          "framebuf",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "mul",
+          "a": {
+            "op": "param",
+            "reg": "rdx"
+          },
+          "b": {
+            "op": "mul",
+            "a": {
+              "op": "const",
+              "value": 3
+            },
+            "b": {
+              "op": "param",
+              "reg": "rsi"
+            }
+          }
+        },
+        "align": 1,
+        "nullable": false
+      },
+      {
+        "reg": "rsi",
+        "name": "width",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 1,
+        "max": 16384
+      },
+      {
+        "reg": "rdx",
+        "name": "height",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 1,
+        "max": 16384
+      },
+      {
+        "reg": "rcx",
+        "name": "out_buf",
+        "kind": "ptr",
+        "access": "write",
+        "regions": [
+          "scratch",
+          "arena",
+          "framebuf"
+        ],
+        "span_bytes": {
+          "op": "add",
+          "a": {
+            "op": "const",
+            "value": 63
+          },
+          "b": {
+            "op": "mul",
+            "a": {
+              "op": "param",
+              "reg": "rdx"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "const",
+                "value": 6
+              },
+              "b": {
+                "op": "mul",
+                "a": {
+                  "op": "const",
+                  "value": 3
+                },
+                "b": {
+                  "op": "param",
+                  "reg": "rsi"
+                }
+              }
+            }
+          }
+        },
+        "align": 1,
+        "nullable": false
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "png_bytes",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 72,
+        "max": "profile.max_tracked"
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "flags"
+    ],
+    "preserves": [
+      "rbx",
+      "rbp",
+      "rsp",
+      "r12",
+      "r13",
+      "r14",
+      "r15",
+      "rdi",
+      "rsi",
+      "rdx",
+      "rcx"
+    ],
+    "stack_bytes": 48,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "mem_write",
+    "disjoint_pairs": [
+      [
+        "rdi",
+        "rcx"
+      ]
+    ],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "nested_bounded_loop",
+    "max_iterations": {
+      "op": "add",
+      "a": {
+        "op": "const",
+        "value": 63
+      },
+      "b": {
+        "op": "mul",
+        "a": {
+          "op": "param",
+          "reg": "rdx"
+        },
+        "b": {
+          "op": "add",
+          "a": {
+            "op": "const",
+            "value": 6
+          },
+          "b": {
+            "op": "mul",
+            "a": {
+              "op": "const",
+              "value": 3
+            },
+            "b": {
+              "op": "param",
+              "reg": "rsi"
+            }
+          }
+        }
+      }
+    }
+  }
+}

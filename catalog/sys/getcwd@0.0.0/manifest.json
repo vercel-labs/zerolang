@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sys/getcwd",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:791f2555410ec9515aaf0622bddccc1ad1c9e7e2fba58ee08ce51a118eb922db",
+    "convention.md": "sha256:43a25fe4dadaaf1183f72778c9fd4e9c28dc7218e811878166cc08c5a22909a8",
+    "intent.md": "sha256:2ac8ed3dc2cfdef47995143e36171120edaddb1b34afa6b0ca07f4c5c903c617",
+    "proof-card.md": "sha256:39bcad3de7e8ee4e096efc70fbcb5c37f24c53ab2444805dffe78e633e39ffc8",
+    "tests/public.json": "sha256:83d9601529f972eb4fe4cda15a81aefbaab9b3474028dcea21f020be1902f044",
+    "x86_64.bin": "sha256:81cf2f150ade7398a04ccf72198d5c867292779c20377a03a4952c4d08e98162",
+    "x86_64.hex": "sha256:b086e64ab1f7ca15c8bc449ca852e34e9b4533b1aa44915981a691bf37cf3a98"
+  },
+  "bundle_digest": "sha256:5956e304320e7b6258ca9f10c9091e6b0ffc3424305b223bdda3d81d2008c8d6"
+}

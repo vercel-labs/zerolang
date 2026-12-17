@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "name": "zero",
+      "val_hex": "0000000000000000",
+      "expected_out_hex": "30",
+      "expected_rax": 1
+    },
+    {
+      "name": "one",
+      "val_hex": "0000000000000001",
+      "expected_out_hex": "31",
+      "expected_rax": 1
+    },
+    {
+      "name": "nine",
+      "val_hex": "0000000000000009",
+      "expected_out_hex": "39",
+      "expected_rax": 1
+    },
+    {
+      "name": "ten",
+      "val_hex": "000000000000000a",
+      "expected_out_hex": "61",
+      "expected_rax": 1
+    },
+    {
+      "name": "fifteen",
+      "val_hex": "000000000000000f",
+      "expected_out_hex": "66",
+      "expected_rax": 1
+    },
+    {
+      "name": "sixteen",
+      "val_hex": "0000000000000010",
+      "expected_out_hex": "3130",
+      "expected_rax": 2
+    },
+    {
+      "name": "deadbeef",
+      "val_hex": "00000000deadbeef",
+      "expected_out_hex": "6465616462656566",
+      "expected_rax": 8
+    },
+    {
+      "name": "all_digits",
+      "val_hex": "0123456789abcdef",
+      "expected_out_hex": "313233343536373839616263646566",
+      "expected_rax": 15
+    },
+    {
+      "name": "high_bit",
+      "val_hex": "8000000000000000",
+      "expected_out_hex": "38303030303030303030303030303030",
+      "expected_rax": 16
+    },
+    {
+      "name": "uint64_max",
+      "val_hex": "ffffffffffffffff",
+      "expected_out_hex": "66666666666666666666666666666666",
+      "expected_rax": 16
+    }
+  ]
+}

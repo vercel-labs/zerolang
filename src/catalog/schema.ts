@@ -8,7 +8,7 @@
  * Operates strictly on closed `JsonValue` trees from `parseJson`, so every validator
  * compiles statically under `scriptc --strict` with zero dynamic-tier fallbacks.
  */
-import { CALLEE_SAVED, REG64 } from "../verify/isa-profile.ts";
+import { CALLEE_SAVED, REG64, REG_XMM } from "../verify/isa-profile.ts";
 import {
   asArr,
   asBool,
@@ -21,6 +21,8 @@ import {
 } from "./json.ts";
 
 export const CONTRACT_SCHEMA = "zerolang-contract-v1";
+export const CONTRACT_SCHEMA_V2 = "zerolang-contract-v2";
+export type ContractSchema = "zerolang-contract-v1" | "zerolang-contract-v2";
 export const MANIFEST_SCHEMA = "zerolang-manifest-v1";
 export const SUPPORTED_TARGET = "linux-x86_64";
 export const MAX_CONTRACT_STACK_BYTES = 4096;
@@ -44,7 +46,9 @@ export type SideEffectClass =
   | "syscall:read"
   | "syscall:write"
   | "syscall:exit"
-  | "syscall:mmap_rw";
+  | "syscall:mmap_rw"
+  | "syscall:futex"
+  | "syscall:clone";
 
 export const SIDE_EFFECT_CLASSES: readonly SideEffectClass[] = [
   "pure",
@@ -54,6 +58,8 @@ export const SIDE_EFFECT_CLASSES: readonly SideEffectClass[] = [
   "syscall:write",
   "syscall:exit",
   "syscall:mmap_rw",
+  "syscall:futex",
+  "syscall:clone",
 ];
 
 export type VerificationMode = "self_verified" | "audited_syscall_primitive";
@@ -78,11 +84,20 @@ export type SpanExpr =
   | { op: "sub"; a: SpanExpr; b: SpanExpr }
   | { op: "mul"; a: SpanExpr; b: SpanExpr };
 
+/**
+ * An upper bound on a declared integer parameter or return.
+ *
+ * The literal and `profile.*` bounds are all inside the verifier's tracked interval
+ * domain. `profile.max_u64` is the full unsigned 64-bit range: wider than anything the
+ * tracked domain can represent, so the caller model holds the value unknown instead of
+ * narrowing it. It is only valid on a 64-bit unsigned declaration.
+ */
 export type IntLimit =
   | number
   | "profile.max_input_bytes"
   | "profile.max_copy_bytes"
-  | "profile.max_tracked";
+  | "profile.max_tracked"
+  | "profile.max_u64";
 
 export type IntParam = {
   reg: string;
@@ -118,7 +133,14 @@ export type StructPtrParam = {
   nullable: boolean;
 };
 
-export type ContractParam = IntParam | PtrParam | StructPtrParam;
+export type FloatParam = {
+  reg: string;
+  name: string;
+  kind: "f32" | "vec4f";
+  finite_only?: boolean;
+};
+
+export type ContractParam = IntParam | PtrParam | StructPtrParam | FloatParam;
 
 export type IntReturn = {
   reg: string;
@@ -147,7 +169,14 @@ export type PtrAliasReturn = {
   same_as_param: string;
 };
 
-export type ContractReturn = IntReturn | PtrReturn | PtrAliasReturn;
+export type FloatReturn = {
+  reg: string;
+  name: string;
+  kind: "f32" | "vec4f";
+  finite_only?: boolean;
+};
+
+export type ContractReturn = IntReturn | PtrReturn | PtrAliasReturn | FloatReturn;
 
 export type RodataSpec = {
   sha256: string;
@@ -156,7 +185,7 @@ export type RodataSpec = {
 };
 
 export type RoutineContract = {
-  schema: "zerolang-contract-v1";
+  schema: ContractSchema;
   id: string;
   version: string;
   target: "linux-x86_64";
@@ -242,6 +271,10 @@ function isReg64(value: string | null): value is string {
   return value !== null && REG64.indexOf(value) >= 0;
 }
 
+function isRegXmm(value: string | null): value is string {
+  return value !== null && REG_XMM.indexOf(value) >= 0;
+}
+
 function parseIntLimit(val: JsonValue | null): IntLimit | null {
   const num = asSafeInt(val);
   if (num !== null) {
@@ -251,7 +284,8 @@ function parseIntLimit(val: JsonValue | null): IntLimit | null {
   if (
     str === "profile.max_input_bytes" ||
     str === "profile.max_copy_bytes" ||
-    str === "profile.max_tracked"
+    str === "profile.max_tracked" ||
+    str === "profile.max_u64"
   ) {
     return str;
   }
@@ -363,8 +397,12 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
     errors,
   );
 
-  if (asString(objGet(root, "schema")) !== CONTRACT_SCHEMA) {
-    errors.push({ path: "schema", message: `schema must be "${CONTRACT_SCHEMA}"` });
+  const rawSchema = asString(objGet(root, "schema"));
+  const schema: ContractSchema =
+    rawSchema === CONTRACT_SCHEMA_V2 ? CONTRACT_SCHEMA_V2 : CONTRACT_SCHEMA;
+  const isV2 = rawSchema === CONTRACT_SCHEMA_V2;
+  if (rawSchema !== CONTRACT_SCHEMA && rawSchema !== CONTRACT_SCHEMA_V2) {
+    errors.push({ path: "schema", message: `schema must be "${CONTRACT_SCHEMA}" or "${CONTRACT_SCHEMA_V2}"` });
   }
   const id = asString(objGet(root, "id"));
   if (id === null || !ROUTINE_ID_RE.test(id)) {
@@ -506,15 +544,30 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           continue;
         }
         const reg = asString(objGet(item, "reg"));
-        if (!isReg64(reg) || reg === "rsp") {
+        const kind = asString(objGet(item, "kind"));
+        const isFloatKind = kind === "f32" || kind === "vec4f";
+        if (isFloatKind) {
+          if (!isV2) {
+            errors.push({ path: pPath + ".kind", message: 'float parameters require "zerolang-contract-v2"' });
+            continue;
+          }
+          if (isaProfile !== "zerolang-simd-v1") {
+            errors.push({ path: pPath + ".kind", message: 'float parameters require isa_profile "zerolang-simd-v1"' });
+            continue;
+          }
+          if (!isRegXmm(reg)) {
+            errors.push({ path: pPath + ".reg", message: "float param reg must be an XMM register (xmm0..xmm15)" });
+            continue;
+          }
+        } else if (!isReg64(reg) || reg === "rsp") {
           errors.push({ path: pPath + ".reg", message: "param reg must be a 64-bit GPR other than rsp" });
           continue;
         }
-        if (seenParamRegs.indexOf(reg) >= 0) {
-          errors.push({ path: pPath + ".reg", message: "duplicate parameter register " + reg });
+        if (seenParamRegs.indexOf(reg as string) >= 0) {
+          errors.push({ path: pPath + ".reg", message: "duplicate parameter register " + (reg as string) });
           continue;
         }
-        seenParamRegs.push(reg);
+        seenParamRegs.push(reg as string);
 
         const name = asString(objGet(item, "name"));
         if (name === null || !IDENT_RE.test(name)) {
@@ -522,8 +575,24 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           continue;
         }
 
-        const kind = asString(objGet(item, "kind"));
-        if (kind === "int") {
+        if (kind === "f32" || kind === "vec4f") {
+          checkAllowedKeys(item, ["reg", "name", "kind", "finite_only"], pPath, errors);
+          const rawFinite = objGet(item, "finite_only");
+          let finiteOnly: boolean | undefined = undefined;
+          if (rawFinite !== null) {
+            const b = asBool(rawFinite);
+            if (b === null) {
+              errors.push({ path: pPath + ".finite_only", message: "finite_only must be a boolean" });
+            } else {
+              finiteOnly = b;
+            }
+          }
+          const fp: FloatParam = { reg: reg as string, name, kind };
+          if (finiteOnly !== undefined) {
+            fp.finite_only = finiteOnly;
+          }
+          params.push(fp);
+        } else if (kind === "int") {
           checkAllowedKeys(item, ["reg", "name", "kind", "width", "signed", "min", "max"], pPath, errors);
           const width = asSafeInt(objGet(item, "width"));
           const signed = asBool(objGet(item, "signed"));
@@ -540,6 +609,12 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           }
           if (max === null) {
             errors.push({ path: pPath + ".max", message: "max must be an exact integer or profile limit" });
+          }
+          if (max === "profile.max_u64" && (width !== 64 || signed !== false)) {
+            errors.push({
+              path: pPath + ".max",
+              message: 'max "profile.max_u64" requires width 64 and signed false',
+            });
           }
           if (min !== null && typeof max === "number" && min > max) {
             errors.push({ path: pPath + ".min", message: "min cannot exceed max" });
@@ -661,15 +736,30 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           continue;
         }
         const reg = asString(objGet(item, "reg"));
-        if (!isReg64(reg) || reg === "rsp") {
+        const kind = asString(objGet(item, "kind"));
+        const isFloatKind = kind === "f32" || kind === "vec4f";
+        if (isFloatKind) {
+          if (!isV2) {
+            errors.push({ path: rPath + ".kind", message: 'float returns require "zerolang-contract-v2"' });
+            continue;
+          }
+          if (isaProfile !== "zerolang-simd-v1") {
+            errors.push({ path: rPath + ".kind", message: 'float returns require isa_profile "zerolang-simd-v1"' });
+            continue;
+          }
+          if (!isRegXmm(reg)) {
+            errors.push({ path: rPath + ".reg", message: "float return reg must be an XMM register (xmm0..xmm15)" });
+            continue;
+          }
+        } else if (!isReg64(reg) || reg === "rsp") {
           errors.push({ path: rPath + ".reg", message: "return reg must be a 64-bit GPR other than rsp" });
           continue;
         }
-        if (seenRetRegs.indexOf(reg) >= 0) {
-          errors.push({ path: rPath + ".reg", message: "duplicate return register " + reg });
+        if (seenRetRegs.indexOf(reg as string) >= 0) {
+          errors.push({ path: rPath + ".reg", message: "duplicate return register " + (reg as string) });
           continue;
         }
-        seenRetRegs.push(reg);
+        seenRetRegs.push(reg as string);
 
         const name = asString(objGet(item, "name"));
         if (name === null || !IDENT_RE.test(name)) {
@@ -677,8 +767,24 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           continue;
         }
 
-        const kind = asString(objGet(item, "kind"));
-        if (kind === "int") {
+        if (kind === "f32" || kind === "vec4f") {
+          checkAllowedKeys(item, ["reg", "name", "kind", "finite_only"], rPath, errors);
+          const rawFinite = objGet(item, "finite_only");
+          let finiteOnly: boolean | undefined = undefined;
+          if (rawFinite !== null) {
+            const b = asBool(rawFinite);
+            if (b === null) {
+              errors.push({ path: rPath + ".finite_only", message: "finite_only must be a boolean" });
+            } else {
+              finiteOnly = b;
+            }
+          }
+          const fr: FloatReturn = { reg: reg as string, name, kind };
+          if (finiteOnly !== undefined) {
+            fr.finite_only = finiteOnly;
+          }
+          returns.push(fr);
+        } else if (kind === "int") {
           checkAllowedKeys(item, ["reg", "name", "kind", "width", "signed", "min", "max", "max_param"], rPath, errors);
           const width = asSafeInt(objGet(item, "width"));
           const signed = asBool(objGet(item, "signed"));
@@ -708,6 +814,12 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           }
           if (max === null) {
             errors.push({ path: rPath + ".max", message: "max must be an exact integer or profile limit" });
+          }
+          if (max === "profile.max_u64" && (width !== 64 || signed !== false)) {
+            errors.push({
+              path: rPath + ".max",
+              message: 'max "profile.max_u64" requires width 64 and signed false',
+            });
           }
           if (min !== null && typeof max === "number" && min > max) {
             errors.push({ path: rPath + ".min", message: "min cannot exceed max" });
@@ -772,13 +884,20 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
 
     const rawClobbers = asArr(objGet(abiObj, "clobbers"));
     const rawPreserves = asArr(objGet(abiObj, "preserves"));
+    const trackXmm = isV2 && isaProfile === "zerolang-simd-v1";
+    const isAllowedClobberReg = (item: string | null): item is string =>
+      item !== null && (item === "flags" || isReg64(item) || (trackXmm && isRegXmm(item)));
+
     if (rawClobbers === null) {
       errors.push({ path: "abi.clobbers", message: "abi.clobbers must be an array" });
     } else {
       for (let i = 0; i < rawClobbers.length; i++) {
         const item = asString(rawClobbers[i] as JsonValue);
-        if (item === null || (item !== "flags" && !isReg64(item))) {
-          errors.push({ path: "abi.clobbers[" + String(i) + "]", message: 'expected a 64-bit GPR or "flags"' });
+        if (!isAllowedClobberReg(item)) {
+          errors.push({
+            path: "abi.clobbers[" + String(i) + "]",
+            message: trackXmm ? 'expected a 64-bit GPR, an XMM register, or "flags"' : 'expected a 64-bit GPR or "flags"',
+          });
           continue;
         }
         if (clobbers.indexOf(item) >= 0) {
@@ -793,8 +912,11 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
     } else {
       for (let i = 0; i < rawPreserves.length; i++) {
         const item = asString(rawPreserves[i] as JsonValue);
-        if (item === null || (item !== "flags" && !isReg64(item))) {
-          errors.push({ path: "abi.preserves[" + String(i) + "]", message: 'expected a 64-bit GPR or "flags"' });
+        if (!isAllowedClobberReg(item)) {
+          errors.push({
+            path: "abi.preserves[" + String(i) + "]",
+            message: trackXmm ? 'expected a 64-bit GPR, an XMM register, or "flags"' : 'expected a 64-bit GPR or "flags"',
+          });
           continue;
         }
         if (preserves.indexOf(item) >= 0) {
@@ -809,6 +931,9 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
       const universe: string[] = [];
       for (const r of REG64) universe.push(r);
       universe.push("flags");
+      if (trackXmm) {
+        for (const x of REG_XMM) universe.push(x);
+      }
       for (const entry of universe) {
         const inC = clobbers.indexOf(entry) >= 0;
         const inP = preserves.indexOf(entry) >= 0;
@@ -969,7 +1094,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   return {
     ok: true,
     value: {
-      schema: CONTRACT_SCHEMA,
+      schema,
       id: id as string,
       version: version as string,
       target: SUPPORTED_TARGET,

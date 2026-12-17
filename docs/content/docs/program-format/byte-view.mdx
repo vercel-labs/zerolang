@@ -1,0 +1,147 @@
+---
+title: Byte view & source map
+description: Instruction-framed hex parsing, offset rulers, read-only annotations, the line-framed ByteSourceMap, and mapping profiler samples to lines
+summary: How zerolang parses hex bytes strictly while mapping offsets and faulting IPs to source lines, labels, and author comments, and maps perf script samples back to those lines.
+related:
+  - /docs/program-format
+  - /docs/runtime/crash-triage
+  - /docs/cli
+---
+
+Hex is the default human and agent view of a zerolang program. It is instruction-framed: one
+instruction per line, prefixed with its hex byte offset, with optional read-only annotations after
+`;`.
+
+```text title="10-byte leaf returning the first input byte or 0"
+0000: 31 c0          ; xor eax, eax
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 02          ; jz 0009
+0007: 8a 07          ; mov al, byte [rdi]
+0009: c3             ; ret
+```
+
+## Strict parse rule
+
+`parseHexInput` (`src/verify/parse-hex.ts`) strips everything from `;` to the end of each line
+first, strips an optional leading offset ruler (`0000:` or `0x0000:`, up to 8 hex digits before
+`:`), and parses only the remaining hex byte pairs.
+
+- A comment never changes emitted bytes, never encodes an instruction, and never introduces a macro,
+  directive, or fixup.
+- Spaced hex pairs (`31 c0 c3`) and contiguous even-length hex strings (`31c0c3`) produce identical
+  byte arrays. Odd-length tokens or non-hex characters fail with `bad-hex` and the 1-based `line`
+  number.
+
+## Line-framed `ByteSourceMap`
+
+`parseHexWithMap` (`src/verify/source-map.ts`) preserves the exact byte array produced by
+`parseHexInput` while recording per-line framing for diagnostics and crash triage. Mapping any byte
+offset or faulting IP to its source line uses binary search over `[startByte, endByte)` with zero
+instruction decoding, so it works on both leaves and whole-program ELF hex files containing inline
+data or headers.
+
+### Read-only annotations
+
+Three comment forms have meaning to diagnostic lenses. They supply no byte and no instruction, and
+the write path never reads them. The verifier decodes a branch's own bytes and compares the target
+with the name the comment gives, so a jump or call that lands one byte short of its label is refused
+as `branch-target-mismatch`:
+
+| Annotation | Effect on `ByteSourceMap` |
+| --- | --- |
+| `; data:` | Marks this line and every following line as `spanKind: "data"` until the next `; code:` marker. Reserved and never a label |
+| `; code:` | Marks this line and every following line as `spanKind: "code"` (the default at line 1). Reserved and never a label |
+| `; name: rest` | Defines source label `name` at the line's first byte (`^[A-Za-z_.][A-Za-z0-9_.]*$`) with `rest` stored as `authorComment` |
+| `; name:` (alone on a line) | Defines label `name` at the next byte offset (sets `fromLabelLine: true` when attached) |
+| `; anything else` | Stored verbatim as `authorComment` with `label: null` |
+
+### Checking rulers and branch comments
+
+A diagnostic lens may read the ruler and the comment without decoding anything, and
+`zero lint-offsets --file <path>` does. It reports `ruler-mismatch` when a written ruler
+differs from the line's byte offset (the origin is `--base`, or the offset of the first
+ruler's own line),
+and `branch-target-mismatch` when a line starts a direct branch or call — `eb`, `e9`, `e8`,
+`70`–`7f`, `0f 80`–`0f 8f` — and its comment names a target the bytes do not reach. The
+branch's own bytes decide the next offset, including bytes on the following line. The
+comment names a target as a hex offset (`; jz 0009`), a displacement (`; jb +0x0e`), or a
+`; name:` label (`; jz restore`), and may restate it in parentheses as `(-> 0035)`. A label
+the file never defines is `label-unknown`, and a label defined at two offsets is
+`label-duplicate`. None of these checks changes a byte.
+
+## Diagnostic `source` JSON shape
+
+When `zero verify-leaf --file <path>`, `zero run-leaf --source <path>`, `zero trace-leaf --source <path>`,
+or `zero run-elf --source <path>` encounters a refusal or fault, `sourceForOffset`
+(`src/host/source-json.ts`) attaches a `source` object alongside the verdict:
+
+```json title="Example source object on fault"
+{
+  "file": "oob.hex",
+  "line": 4,
+  "label": "scan",
+  "rangeId": null,
+  "offset": 7,
+  "authorComment": "movzx eax, byte [rdi+rsi]",
+  "contextLines": [
+    { "line": 3, "text": "0005: 74 04          ; jz 000b" },
+    { "line": 4, "text": "0007: 0f b6 04 37    ; scan: movzx eax, byte [rdi+rsi]" },
+    { "line": 5, "text": "000b: c3             ; ret" }
+  ],
+  "fromLabelLine": false
+}
+```
+
+Because `ByteSourceMap` does not decode instructions, the annotation is always labeled
+`authorComment` and never presented as a decoded mnemonic.
+
+## Mapping profiler samples to lines
+
+`zero profile --file <hex> --perf-input <samples>` reads a recording of instruction pointers and
+maps each one back to the line of the hex source it landed on. It reads the bytes through
+`ByteSourceMap` and never decodes them, and it writes no file.
+
+```sh
+$ zero profile --file loop.hex --perf-input samples.txt --load-va 0x555555554000
+```
+
+The recording is `perf script` output, read by `parsePerfScript` (`src/profile/perf-script.ts`).
+`perf` prints its fields in a fixed order whatever order `-F` names them in, so the period comes
+first and the address last:
+
+| Line shape | Source |
+| --- | --- |
+| `period event: address` | `perf script -F ip,period,event` |
+| `period address` | `perf script -F ip,period` |
+| `address` | `perf script -F ip` |
+| `address symbol (object)` | `perf script` with the symbol and object fields |
+| `comm tid time: period event: address symbol (object)` | the default field set |
+| `address period [event]` | a hand-written pair list, with the address first when it carries `0x` |
+
+Without the `0x` prefix a two-field line is read in `perf`'s order, so `250000 555555554000` is a
+period of `250000` at that address. Blank lines and lines starting with `#` are ignored. An address
+is up to 16 hex digits, with or without `0x`. An address above 2^53 - 1 stays a sample and is
+reported by the digits written, so a kernel address is counted rather than refused.
+
+`profileWithMap` (`src/profile/sample-map.ts`) subtracts `--load-va` from each address, which
+defaults to `0x0`. For a position-independent executable the base is the one its `/proc/<pid>/maps` entry
+names. The offset becomes a line by binary search over `[startByte, endByte)`, and a label range by
+the nearest label at or before it.
+
+| Report field | Meaning |
+| --- | --- |
+| `mappedSamples`, `mappedPeriod` | Samples whose offset fell inside the bytes, and their period total |
+| `unmappedSamples`, `unmappedPeriod` | The rest. `unmappedIps` names each address with the reason, `below-load-va` or `past-end` |
+| `hotLines` | Lines that took samples, with `samples`, `period`, `sharePermille`, `periodSharePermille`, `label`, `rangeId`, and `authorComment` |
+| `hotRanges` | The range each label opens, as `rangeId`, `startOffset`, and `endOffset` |
+| `listing` | Every line of the source with its share and count in front |
+
+Hot lines and hot ranges are sorted by samples, then by period, then by the lowest offset.
+`--top <n>` sets how many of each the report keeps, and the default is `20`. Totals, unmapped
+addresses, and the listing always cover every sample.
+
+A line that fits no shape is refused with `perf-bad-ip`, its line number, and the field that should
+have held an address, and a recording with no samples is refused with `perf-empty`. Both exit `1`.
+`zero profile` reads a recording and does not collect one, so it needs a host that lets `perf`
+record (`perf_event_paranoid` at `2` or lower). Profiling a guest run from inside `zero` is not
+available yet.

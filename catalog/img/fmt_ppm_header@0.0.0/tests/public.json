@@ -1,0 +1,46 @@
+{
+  "cases": [
+    {
+      "name": "one_by_one",
+      "width": 1,
+      "height": 1,
+      "expected_hex": "50360a3120310a3235350a",
+      "expected_len": 11
+    },
+    {
+      "name": "small_16x9",
+      "width": 16,
+      "height": 9,
+      "expected_hex": "50360a313620390a3235350a",
+      "expected_len": 12
+    },
+    {
+      "name": "vga_640x480",
+      "width": 640,
+      "height": 480,
+      "expected_hex": "50360a363430203438300a3235350a",
+      "expected_len": 15
+    },
+    {
+      "name": "hd_1920x1080",
+      "width": 1920,
+      "height": 1080,
+      "expected_hex": "50360a3139323020313038300a3235350a",
+      "expected_len": 17
+    },
+    {
+      "name": "fourhands_3840x3840",
+      "width": 3840,
+      "height": 3840,
+      "expected_hex": "50360a3338343020333834300a3235350a",
+      "expected_len": 17
+    },
+    {
+      "name": "max_65535x65535",
+      "width": 65535,
+      "height": 65535,
+      "expected_hex": "50360a36353533352036353533350a3235350a",
+      "expected_len": 19
+    }
+  ]
+}

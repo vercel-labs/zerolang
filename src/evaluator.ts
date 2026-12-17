@@ -7,13 +7,20 @@
  */
 import { readFileSync } from "node:fs";
 
+import { parseJson, asArr, asObj, asSafeInt, asString, objGet } from "./catalog/json.ts";
+import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
+import { verifyCatalogBundle } from "./catalog/verify.ts";
 import { hostCommand } from "./host/cli.ts";
+import { parseCallContext, type CallContext } from "./verify/calls.ts";
+import { sourceForOffset } from "./host/source-json.ts";
 import { parseHexInput } from "./verify/parse-hex.ts";
-import { LEAF_PROFILE } from "./verify/isa-profile.ts";
-import { verifyLeaf, type VerifyResult } from "./verify/index.ts";
+import { parseHexWithMap } from "./verify/source-map.ts";
+import { LEAF_PROFILE, verifyLeaf, type VerifyResult } from "./verify/index.ts";
+import { verifyElf, type AuthoredRange, type CatalogRange, type ElfVerifyResult } from "./verify/elf.ts";
+import { loadProject, projectPath } from "./project/project.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.10.0";
+const VERSION: string = "0.11.0";
 const TARGET: string = "linux-x86_64";
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
@@ -28,10 +35,16 @@ const USAGE: string = [
   "Usage:",
   `  ${NAME} --version [--json]                  evaluator version and target profile`,
   `  ${NAME} --help    [--json]                  this message, or the command list as JSON`,
-  `  ${NAME} verify-leaf --hex "<hex>" [--json]  verify one leaf from hex bytes`,
-  `  ${NAME} verify-leaf --file <path>  [--json]  verify one leaf from a hex file`,
+  `  ${NAME} verify-leaf --hex "<hex>" [--calls <json>] [--json]  verify one leaf from hex bytes`,
+  `  ${NAME} verify-leaf --file <path>  [--calls <json>] [--json]  verify one leaf from a hex file`,
+  `  ${NAME} catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle`,
+  `  ${NAME} catalog validate --contract <file>  [--json]  validate one catalog contract`,
   `  ${NAME} run-leaf   --code <path>  [--json]  run one leaf in an isolated guest`,
   `  ${NAME} trace-leaf --code <path>  [--json]  the same run, with an instruction trace`,
+  `  ${NAME} run-elf    --elf <path>   [--json]  run a static ELF64 program in the guest`,
+  `  ${NAME} verify-elf --elf <path> --project <dir> [--json]  verify a whole static ELF64 image`,
+  `  ${NAME} fuzz       --elf <path> [--source <path>] [--iterations N] [--seed N] [--json]`,
+  `                                          run a program on generated input, report each crash's line`,
   "",
   "Hex input is instruction-framed or plain spaced pairs. Everything after `;` on a",
   "line is a comment and is ignored. Exit status is 0 on success, 1 when a leaf is",
@@ -52,7 +65,7 @@ function helpReport(): string {
   return JSON.stringify({
     name: NAME,
     version: VERSION,
-    commands: ["--version", "--help", "verify-leaf", "run-leaf", "trace-leaf"],
+    commands: ["--version", "--help", "verify-leaf", "verify-elf", "run-leaf", "trace-leaf", "run-elf", "fuzz", "catalog"],
   });
 }
 
@@ -76,9 +89,49 @@ function flagValue(args: readonly string[], name: string): string | null {
   return null;
 }
 
+function parseNonNegativeInt(text: string): number | null {
+  if (/^0x[0-9a-fA-F]+$/.test(text)) {
+    const val = parseInt(text.slice(2), 16);
+    return Number.isSafeInteger(val) && val >= 0 ? val : null;
+  }
+  if (/^[0-9]+$/.test(text)) {
+    const val = parseInt(text, 10);
+    return Number.isSafeInteger(val) && val >= 0 ? val : null;
+  }
+  return null;
+}
+
+/**
+ * The call-target table a leaf verifies against, when the caller names one. A table that
+ * will not parse is a refusal, never an empty table, so a call site cannot slip past the
+ * check by supplying a broken file.
+ */
+function callContextOf(path: string, callerVa: number | null): CallContext | null | number {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    return usageError(`cannot read ${path}: ${(error as Error).message}`);
+  }
+  const parsed = parseJson(text);
+  if (parsed.ok === false) {
+    return usageError(`invalid JSON in ${path} at offset ${String(parsed.offset)}: ${parsed.message}`);
+  }
+  const context = parseCallContext(parsed.value, callerVa);
+  if (context.ok === false) {
+    process.stdout.write(
+      JSON.stringify({ ok: false, code: "contract-violation", message: context.message }, null, 2) + "\n",
+    );
+    return EXIT_REJECTED;
+  }
+  return context.context;
+}
+
 function verifyCommand(args: readonly string[]): number {
   const hexArg = flagValue(args, "--hex");
   const fileArg = flagValue(args, "--file");
+  const callsArg = flagValue(args, "--calls");
+  const callerVaArg = flagValue(args, "--caller-va");
 
   if (hexArg !== null && fileArg !== null) {
     return usageError("pass either --hex or --file, not both");
@@ -113,13 +166,187 @@ function verifyCommand(args: readonly string[]): number {
     return EXIT_REJECTED;
   }
 
-  const result: VerifyResult = verifyLeaf(parsed.bytes, LEAF_PROFILE, parsed.lines);
+  let callerVa: number | null = null;
+  if (callerVaArg !== null) {
+    callerVa = parseNonNegativeInt(callerVaArg);
+    if (callerVa === null) {
+      return usageError(`invalid --caller-va value: ${callerVaArg}`);
+    }
+  }
+  let callCtx: CallContext | null = null;
+  if (callsArg !== null) {
+    const resolved = callContextOf(callsArg, callerVa);
+    if (typeof resolved === "number") return resolved;
+    callCtx = resolved;
+  }
+
+  const result: VerifyResult = verifyLeaf(parsed.bytes, LEAF_PROFILE, callCtx, null, parsed.lines);
+  /* A hex file is a source with lines, so a refusal names the line, the label, and the
+   * author comment it landed on. The verifier's own report is unchanged: the source JSON
+   * is added beside it, never in place of it. */
+  if (fileArg !== null) {
+    const mapped = parseHexWithMap(text, fileArg);
+    const source =
+      mapped.ok === true && result.offset !== null ? sourceForOffset(mapped.map, result.offset) : null;
+    process.stdout.write(JSON.stringify({ ...result, source }, null, 2) + "\n");
+    return result.ok ? EXIT_OK : EXIT_REJECTED;
+  }
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return result.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+/**
+ * The optional `catalog_ranges` list a project carries: the catalog bundles placed into
+ * its image, each with the contract fields the syscall policy reads. A list that will not
+ * parse is a refusal, never an empty list, so a placement cannot slip past the check.
+ */
+function catalogRangesOf(dir: string): CatalogRange[] | number {
+  let text: string;
+  try {
+    text = readFileSync(projectPath(dir), "utf8");
+  } catch (error) {
+    return usageError(`cannot read the project file in ${dir}: ${(error as Error).message}`);
+  }
+  const parsed = parseJson(text);
+  if (parsed.ok === false) {
+    return usageError(`invalid JSON in ${projectPath(dir)} at offset ${String(parsed.offset)}: ${parsed.message}`);
+  }
+  const root = asObj(parsed.value);
+  if (root === null) {
+    return usageError(`the project file in ${dir} is not an object`);
+  }
+  const raw = objGet(root, "catalog_ranges");
+  if (raw === null) {
+    return [];
+  }
+  const items = asArr(raw);
+  if (items === null) {
+    process.stdout.write(
+      JSON.stringify({ ok: false, code: "project-invalid", message: "catalog_ranges is not a list" }, null, 2) + "\n",
+    );
+    return EXIT_REJECTED;
+  }
+  const out: CatalogRange[] = [];
+  for (const item of items) {
+    const obj = asObj(item);
+    if (obj === null) {
+      process.stdout.write(
+        JSON.stringify({ ok: false, code: "project-invalid", message: "a catalog range is not an object" }, null, 2) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    const range_id = asString(objGet(obj, "range_id"));
+    const file_offset = asSafeInt(objGet(obj, "file_offset"));
+    const capacity = asSafeInt(objGet(obj, "capacity"));
+    const used_length = asSafeInt(objGet(obj, "used_length"));
+    const verification_mode = asString(objGet(obj, "verification_mode"));
+    const side_effect_class = asString(objGet(obj, "side_effect_class"));
+    if (
+      range_id === null ||
+      file_offset === null ||
+      capacity === null ||
+      used_length === null ||
+      verification_mode === null ||
+      side_effect_class === null
+    ) {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: "project-invalid",
+            message: "a catalog range needs range_id, file_offset, capacity, used_length, verification_mode, and side_effect_class",
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    out.push({ range_id, file_offset, capacity, used_length, verification_mode, side_effect_class });
+  }
+  return out;
+}
+
+/**
+ * `zero verify-elf`: the whole-image ELF64 verifier. It reads the image and the project's
+ * ranges, and prints the verifier's own report. It runs nothing.
+ */
+function verifyElfCommand(args: readonly string[]): number {
+  const elfArg = flagValue(args, "--elf");
+  const projectArg = flagValue(args, "--project");
+  if (elfArg === null) {
+    return usageError("verify-elf needs --elf <path>");
+  }
+  if (projectArg === null) {
+    return usageError("verify-elf needs --project <dir>");
+  }
+
+  const image: number[] = [];
+  try {
+    const bytes = readFileSync(elfArg);
+    for (const byte of bytes) {
+      image.push(byte);
+    }
+  } catch (error) {
+    return usageError(`cannot read ${elfArg}: ${(error as Error).message}`);
+  }
+
+  const loaded = loadProject(projectArg);
+  if (loaded.ok === false) {
+    process.stdout.write(JSON.stringify({ ok: false, code: loaded.code, message: loaded.message }, null, 2) + "\n");
+    return EXIT_REJECTED;
+  }
+  const ranges: AuthoredRange[] = [];
+  for (const range of loaded.project.file.ranges) {
+    ranges.push({
+      range_id: range.range_id,
+      file_offset: range.file_offset,
+      capacity: range.capacity,
+      used_length: range.used_length,
+      allowed_edges: range.allowed_edges,
+    });
+  }
+  const catalog = catalogRangesOf(projectArg);
+  if (typeof catalog === "number") {
+    return catalog;
+  }
+
+  const result: ElfVerifyResult = verifyElf(image, { ranges, catalog });
+  process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+  return result.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+function catalogCommand(args: readonly string[]): number {
+  const sub: string = args.length > 0 ? (args[0] as string) : "";
+  if (sub === "verify") {
+    const rest: readonly string[] = args.slice(1);
+    const dirArg = flagValue(rest, "--dir");
+    if (dirArg === null) {
+      return usageError("catalog verify needs --dir <bundle-dir>");
+    }
+    const report = verifyCatalogBundle(dirArg);
+    process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+    return report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+  if (sub !== "validate") {
+    return usageError(sub === "" ? "catalog needs a subcommand (validate, verify)" : `unknown catalog subcommand: ${sub}`);
+  }
+  const rest: readonly string[] = args.slice(1);
+  const dirArg = flagValue(rest, "--dir");
+  const contractArg = flagValue(rest, "--contract");
+  if (dirArg !== null && contractArg !== null) {
+    return usageError("pass either --dir or --contract, not both");
+  }
+  if (dirArg === null && contractArg === null) {
+    return usageError("catalog validate needs --dir <bundle-dir> or --contract <contract.json>");
+  }
+  const report = dirArg !== null ? validateBundleDir(dirArg) : validateContractFile(contractArg as string);
+  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 /** The evaluator commands the `zero` entry point forwards to this module. */
-export const EVALUATOR_COMMANDS: readonly string[] = ["verify-leaf", "run-leaf", "trace-leaf"];
+export const EVALUATOR_COMMANDS: readonly string[] = ["verify-leaf", "verify-elf", "run-leaf", "trace-leaf", "run-elf", "fuzz", "catalog"];
 
 export function runEvaluator(argv: readonly string[]): number {
   const args: readonly string[] = argv.slice(2);
@@ -138,6 +365,14 @@ export function runEvaluator(argv: readonly string[]): number {
 
   if (command === "verify-leaf") {
     return verifyCommand(args.slice(1));
+  }
+
+  if (command === "verify-elf") {
+    return verifyElfCommand(args.slice(1));
+  }
+
+  if (command === "catalog") {
+    return catalogCommand(args.slice(1));
   }
 
   const hosted: number | null = hostCommand(command, args);

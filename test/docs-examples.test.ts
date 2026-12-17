@@ -19,6 +19,8 @@ type Example = { file: string; line: number; bytes: number[] };
 
 const FRAMED_LINE = /^([0-9a-f]{4}):\s+((?:[0-9a-f]{2}\s*)+?)\s*(?:;.*)?$/;
 const EDIT_FIELD = /"(?:expected_hex|new_hex)"\s*:\s*"([^"]*)"/;
+const FENCE_OPEN = /^```(.*)$/;
+const NON_LEAF_FENCE = /\b(?:non-leaf|elf)\b/;
 
 function markdownFiles(): string[] {
   const files: string[] = [join(ROOT, "README.md")];
@@ -62,9 +64,30 @@ function examplesIn(path: string): Example[] {
   const found: Example[] = [];
 
   // Instruction-framed blocks: a run of lines that each start with a byte offset.
+  // Code fences tagged `non-leaf` or `elf` illustrate whole-program or syscall bytes
+  // outside the v1 leaf profile and are skipped; every other framed block must verify.
   let index = 0;
+  let inFence = false;
+  let skipFence = false;
   while (index < lines.length) {
-    const match = FRAMED_LINE.exec(lines[index] as string);
+    const raw = lines[index] as string;
+    const fence = FENCE_OPEN.exec(raw.trim());
+    if (fence !== null) {
+      if (inFence) {
+        inFence = false;
+        skipFence = false;
+      } else {
+        inFence = true;
+        skipFence = NON_LEAF_FENCE.test(fence[1] as string);
+      }
+      index += 1;
+      continue;
+    }
+    if (skipFence) {
+      index += 1;
+      continue;
+    }
+    const match = FRAMED_LINE.exec(raw);
     if (match === null) {
       index += 1;
       continue;

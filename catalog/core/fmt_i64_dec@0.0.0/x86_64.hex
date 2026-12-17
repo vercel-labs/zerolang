@@ -1,0 +1,49 @@
+0000: 49 89 f2                         ; mov r10,rsi
+0003: 31 c0                            ; xor eax,eax
+0005: 45 31 db                         ; xor r11d,r11d
+0008: 4d 85 d2                         ; test r10,r10
+000b: 79 0b                            ; jns 0x18
+000d: c6 07 2d                         ; mov BYTE PTR [rdi],0x2d
+0010: ff c0                            ; inc eax
+0012: 41 ff c3                         ; inc r11d
+0015: 49 f7 da                         ; neg r10
+0018: 4d 89 d0                         ; mov r8,r10
+001b: 49 d1 e8                         ; shr r8,1
+001e: 4d 89 d1                         ; mov r9,r10
+0021: 49 c1 e9 02                      ; shr r9,0x2
+0025: 4d 01 c8                         ; add r8,r9
+0028: b9 04 00 00 00                   ; mov ecx,0x4
+002d: 4d 89 c1                         ; mov r9,r8
+0030: 49 d3 e9                         ; shr r9,cl
+0033: 4d 01 c8                         ; add r8,r9
+0036: 01 c9                            ; add ecx,ecx
+0038: 83 f9 40                         ; cmp ecx,0x40
+003b: 72 f0                            ; jb 0x2d
+003d: 49 c1 e8 03                      ; shr r8,0x3
+0041: 4f 8d 0c 80                      ; lea r9,[r8+r8*4]
+0045: 4d 01 c9                         ; add r9,r9
+0048: 4c 89 d2                         ; mov rdx,r10
+004b: 4c 29 ca                         ; sub rdx,r9
+004e: 83 fa 0a                         ; cmp edx,0xa
+0051: 72 06                            ; jb 0x59
+0053: 49 ff c0                         ; inc r8
+0056: 83 ea 0a                         ; sub edx,0xa
+0059: 83 c2 30                         ; add edx,0x30
+005c: 88 14 07                         ; mov BYTE PTR [rdi+rax*1],dl
+005f: ff c0                            ; inc eax
+0061: 4d 89 c2                         ; mov r10,r8
+0064: 4d 85 d2                         ; test r10,r10
+0067: 75 af                            ; jne 0x18
+0069: 44 89 d9                         ; mov ecx,r11d
+006c: 44 8d 40 ff                      ; lea r8d,[rax-0x1]
+0070: 44 39 c1                         ; cmp ecx,r8d
+0073: 73 19                            ; jae 0x8e
+0075: 8a 14 0f                         ; mov dl,BYTE PTR [rdi+rcx*1]
+0078: 46 8a 0c 07                      ; mov r9b,BYTE PTR [rdi+r8*1]
+007c: 44 88 0c 0f                      ; mov BYTE PTR [rdi+rcx*1],r9b
+0080: 42 88 14 07                      ; mov BYTE PTR [rdi+r8*1],dl
+0084: ff c1                            ; inc ecx
+0086: 41 ff c8                         ; dec r8d
+0089: 44 39 c1                         ; cmp ecx,r8d
+008c: 72 e7                            ; jb 0x75
+008e: c3                               ; ret

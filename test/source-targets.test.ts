@@ -19,7 +19,7 @@ type Report = {
   code: string;
   message: string;
   facts: { bytes: number; instructions: number; branches: number } | null;
-  source: { lines: number; labels: number; checked: number } | null;
+  sourceTargets: { lines: number; labels: number; checked: number } | null;
   offset: number | null;
   sourceLine: number | null;
   intendedLabel: string | null;
@@ -68,7 +68,7 @@ test("a leaf whose branch annotations name their labels verifies", () => {
 
   assert.equal(status, 0, report.message);
   assert.equal(report.ok, true);
-  assert.deepEqual(report.source, { lines: 11, labels: 3, checked: 3 });
+  assert.deepEqual(report.sourceTargets, { lines: 11, labels: 3, checked: 3 });
 });
 
 test("a near jump one byte short of its label is refused", () => {
@@ -148,7 +148,7 @@ test("a label on its own line names the offset of the next byte", () => {
   ].join("\n");
   const { status, report } = verify(good);
   assert.equal(status, 0, report.message);
-  assert.deepEqual(report.source, { lines: 6, labels: 1, checked: 1 });
+  assert.deepEqual(report.sourceTargets, { lines: 6, labels: 1, checked: 1 });
 
   const short = good.replace("0003: 74 04", "0003: 74 03");
   const refused = verify(short);
@@ -196,7 +196,7 @@ test("a leaf with no annotations makes no source claims", () => {
   const { status, report } = verify("31 c0 c3");
 
   assert.equal(status, 0);
-  assert.deepEqual(report.source, { lines: 0, labels: 0, checked: 0 });
+  assert.deepEqual(report.sourceTargets, { lines: 0, labels: 0, checked: 0 });
 });
 
 test("create verifies the labels in the leaf it is given", () => {
@@ -242,6 +242,7 @@ function insn(offset: number, opName: string, branchTarget: number | null): Deco
     condition: null,
     dstReg: null,
     srcReg: null,
+    srcReg2: null,
     readsRegs: [],
     writesRegs: [],
     branchTarget,
@@ -251,6 +252,7 @@ function insn(offset: number, opName: string, branchTarget: number | null): Deco
     stackDelta: 0,
     terminates: branchKind !== null && !conditional,
     conditional,
+    lockPrefix: false,
   };
 }
 

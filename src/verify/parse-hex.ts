@@ -14,7 +14,15 @@
  * carries, so a caller that holds the source can compare what the annotation claims
  * with what the bytes decode to. The bytes themselves never depend on the annotation.
  */
-export type ParseErrorCode = "empty-input" | "bad-hex" | "odd-digit" | "bad-offset";
+export type ParseErrorCode =
+  | "empty-input"
+  | "bad-hex"
+  | "odd-digit"
+  | "bad-offset"
+  /* A source whose rulers cannot name the offsets of one image. `parseHexInput` never
+   * reaches these two; `parseHexWithGaps` does, because it places bytes at their rulers. */
+  | "ruler-backwards"
+  | "ruler-gap";
 
 export type ParseError = {
   code: ParseErrorCode;

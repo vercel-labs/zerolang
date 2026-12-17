@@ -2,9 +2,16 @@
  * The v1 leaf profile: the target, the ABI, and the instruction subset the verifier
  * accepts. The allowlist is deliberately narrow. Anything not named here is refused,
  * including encodings that are legal x86_64 but outside the v1 leaf contract.
+ *
+ * This module owns the allowlist policy. The decoder in `decode-x64.ts` reads bytes and
+ * reports facts; `leafProfileVerdict` below decides whether the frozen profile accepts
+ * each decoded instruction. The two are separate so the decoder and the second decoder
+ * can be checked against an outside decoder on forms no profile accepts yet.
  */
 
 export type RegisterWidth = 8 | 16 | 32 | 64;
+export type VectorWidth = 128 | 256 | 512;
+export type OperandWidth = RegisterWidth | VectorWidth;
 
 export const REG8: readonly string[] = [
   "al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil",
@@ -26,6 +33,34 @@ export const REG64: readonly string[] = [
   "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
   "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
 ];
+export const REG_XMM: readonly string[] = [
+  "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+  "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+];
+export const REG_YMM: readonly string[] = [
+  "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
+  "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+];
+export const REG_ZMM: readonly string[] = [
+  "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7",
+  "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15",
+];
+/** The AVX-512 mask registers k0 through k7. */
+export const REG_K: readonly string[] = ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"];
+
+export function vectorName(index: number, width: VectorWidth): string {
+  if (width === 512) return REG_ZMM[index] as string;
+  if (width === 256) return REG_YMM[index] as string;
+  return REG_XMM[index] as string;
+}
+
+export function maskName(index: number): string {
+  return REG_K[index] as string;
+}
+
+export function xmmName(index: number): string {
+  return REG_XMM[index] as string;
+}
 
 export function regName(index: number, width: RegisterWidth, rexPresent: boolean): string {
   if (width === 8) {
@@ -55,7 +90,7 @@ export function normalizeReg(name: string): string {
   return name;
 }
 
-export function widthOfReg(name: string): RegisterWidth {
+export function widthOfReg(name: string): OperandWidth {
   if (name === "ah" || name === "ch" || name === "dh" || name === "bh") {
     return 8;
   }
@@ -64,6 +99,12 @@ export function widthOfReg(name: string): RegisterWidth {
     if (name === REG32[i]) return 32;
     if (name === REG16[i]) return 16;
     if (name === REG8[i]) return 8;
+    if (name === REG_XMM[i]) return 128;
+    if (name === REG_YMM[i]) return 256;
+    if (name === REG_ZMM[i]) return 512;
+  }
+  for (let i = 0; i < REG_K.length; i++) {
+    if (name === REG_K[i]) return 64;
   }
   return 64;
 }
@@ -80,6 +121,12 @@ export type LeafProfile = {
   maxLeafBytes: number;
   maxInputBytes: number;
   maxStackBytes: number;
+  /**
+   * The ceiling a loop's induction value widens to. A profile that verifies longer
+   * routines raises it; a leaf keeps it at the input limit, so an unguarded counter
+   * reaches it and the loop loses its proof.
+   */
+  widenCap: number;
   allowedSideEffects: readonly string[];
   trapByte: number;
   stackReg: string;
@@ -97,7 +144,26 @@ export const LEAF_PROFILE: LeafProfile = {
   maxLeafBytes: 128,
   maxInputBytes: 4096,
   maxStackBytes: 64,
+  widenCap: 8192,
   allowedSideEffects: ["pure"],
+  trapByte: 0xcc,
+  stackReg: "rsp",
+  inputPointerReg: "rdi",
+  inputLengthReg: "rsi",
+  resultReg: "rax",
+  calleeSaved: CALLEE_SAVED,
+  callerSaved: CALLER_SAVED,
+};
+
+export const SIMD_PROFILE: LeafProfile = {
+  id: "zerolang-simd-v1",
+  target: "linux-x86_64",
+  abi: "zerolang-simd-v1",
+  maxLeafBytes: 4096,
+  maxInputBytes: 4096,
+  maxStackBytes: 512,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
   trapByte: 0xcc,
   stackReg: "rsp",
   inputPointerReg: "rdi",
@@ -112,23 +178,16 @@ export const LEAF_PROFILE: LeafProfile = {
  * "unknown opcode". Every one of these is outside the v1 leaf contract.
  */
 export const REFUSED_OPCODES: readonly { bytesHex: string; name: string; reason: string }[] = [
-  { bytesHex: "0f 05", name: "syscall", reason: "raw system calls are not part of the leaf ABI" },
   { bytesHex: "0f 34", name: "sysenter", reason: "raw system calls are not part of the leaf ABI" },
   { bytesHex: "cd", name: "int", reason: "software interrupts are not allowed" },
   { bytesHex: "f4", name: "hlt", reason: "halting the CPU is not allowed" },
   { bytesHex: "0f 0b", name: "ud2", reason: "deliberate traps are not allowed" },
   { bytesHex: "0f 31", name: "rdtsc", reason: "timing reads are not part of the leaf ABI" },
-  { bytesHex: "c5", name: "vex2", reason: "VEX/EVEX/SIMD encodings are out of scope for v1 leaves" },
-  { bytesHex: "c4", name: "vex3", reason: "VEX/EVEX/SIMD encodings are out of scope for v1 leaves" },
-  { bytesHex: "62", name: "evex", reason: "VEX/EVEX/SIMD encodings are out of scope for v1 leaves" },
   {
     bytesHex: "82",
     name: "group1-byte",
     reason: "0x82 is the byte form of group 1, which 64-bit mode does not encode; use 0x80",
   },
-  { bytesHex: "f0", name: "lock", reason: "the lock prefix is not allowed" },
-  { bytesHex: "f2", name: "repne", reason: "the repne prefix is not allowed" },
-  { bytesHex: "f3", name: "rep", reason: "the rep prefix is not allowed" },
   { bytesHex: "67", name: "address-size", reason: "address-size overrides are not allowed" },
 ];
 
@@ -155,3 +214,152 @@ export const ALLOWED_OPS: readonly string[] = [
   "ret",
   "nop",
 ];
+
+/**
+ * The instruction facts the allowlist policy reads. `DecodedInsn` satisfies this shape,
+ * so the policy is independent of the decoder it judges.
+ */
+export type PolicyInsn = {
+  opName: string;
+  opClass: string;
+  dstReg: string | null;
+  srcReg: string | null;
+  readsRegs: readonly string[];
+  writesRegs: readonly string[];
+  /** Whether a lock prefix modifies this instruction. */
+  lockPrefix?: boolean;
+};
+
+export type PolicyVerdict = { ok: true } | { ok: false; code: string; message: string };
+
+const REFUSAL_CODE = "opcode-not-allowed";
+
+/**
+ * The instruction classes the zerolang-simd-v1 profile admits. It is the v1 leaf set plus
+ * the classes the decoder already read before the SIMD profile existed, so a decoded
+ * class it never named stays refused.
+ */
+const SIMD_V1_CLASSES: readonly string[] = ALLOWED_OPS.concat(["xchg", "cdq", "mul", "div", "idiv"]);
+
+/**
+ * The zerolang-leaf-v1 allowlist policy, applied after decoding.
+ *
+ * The decoder reads the bytes; this function decides whether the frozen v1 leaf profile
+ * accepts what was read. The profile is frozen: an instruction refused here stays
+ * refused, whatever else the decoder learns to read. A later profile replaces this
+ * function instead of loosening it.
+ */
+export function leafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  // The one-operand multiply and divide forms write rax and rdx implicitly and name no
+  // destination. The two- and three-operand imul forms are part of the profile.
+  const implicitResult =
+    insn.opClass === "mul" ||
+    insn.opClass === "div" ||
+    insn.opClass === "idiv" ||
+    (insn.opClass === "imul" && insn.dstReg === null);
+  if (implicitResult) {
+    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} is not part of the v1 leaf allowlist` };
+  }
+  if (insn.opClass === "syscall") {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: "syscall: raw system calls are not part of the leaf ABI",
+    };
+  }
+  if (insn.opClass === "xchg") {
+    return { ok: false, code: REFUSAL_CODE, message: "xchg is not part of the v1 leaf allowlist" };
+  }
+  if (insn.opClass === "cdq") {
+    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} is not part of the v1 leaf allowlist` };
+  }
+  if (insn.opClass.startsWith("sse_")) {
+    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} is not part of the v1 leaf allowlist` };
+  }
+  if (insn.opClass === "push" || insn.opClass === "pop") {
+    const pushed = insn.opClass === "push";
+    const reg = pushed ? (insn.readsRegs[0] ?? "") : (insn.writesRegs[0] ?? "");
+    if (CALLEE_SAVED.indexOf(reg) < 0) {
+      return {
+        ok: false,
+        code: REFUSAL_CODE,
+        message:
+          `${insn.opName} ${reg}: only callee-saved registers may be ` +
+          `${pushed ? "pushed" : "popped"} in v1 leaves`,
+      };
+    }
+  }
+  if (insn.lockPrefix === true) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `${insn.opName} under a lock prefix is not part of the v1 leaf allowlist`,
+    };
+  }
+  // The decoder reads forms the frozen profile never names. Class membership is the
+  // check that keeps those refused: a class added to the decoder is refused here until
+  // a later profile names it.
+  if (ALLOWED_OPS.indexOf(insn.opClass) < 0) {
+    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} is not part of the v1 leaf allowlist` };
+  }
+  return { ok: true };
+}
+
+/**
+ * The zerolang-simd-v1 allowlist policy: baseline x86-64 scalar integer plus SSE and SSE2
+ * instructions decoded by `decode-x64.ts`. Raw syscalls and stack-pointer push/pop remain
+ * refused.
+ */
+export function simdProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  if (insn.opClass === "syscall") {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: "syscall: raw system calls are not part of the zerolang-simd-v1 profile",
+    };
+  }
+  if (insn.opClass === "push" || insn.opClass === "pop") {
+    const pushed = insn.opClass === "push";
+    const reg = pushed ? (insn.readsRegs[0] ?? "") : (insn.writesRegs[0] ?? "");
+    if (reg === "rsp") {
+      return {
+        ok: false,
+        code: REFUSAL_CODE,
+        message: `${insn.opName} rsp is not allowed in zerolang-simd-v1`,
+      };
+    }
+  }
+  if (insn.lockPrefix === true) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `${insn.opName} under a lock prefix is not allowed in zerolang-simd-v1`,
+    };
+  }
+  if (insn.opClass.startsWith("sse_")) {
+    return { ok: true };
+  }
+  if (SIMD_V1_CLASSES.indexOf(insn.opClass) < 0) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `${insn.opName} is not part of the zerolang-simd-v1 allowlist`,
+    };
+  }
+  return { ok: true };
+}
+
+/** Dispatches the allowlist verdict for a declared catalog ISA profile. */
+export function profileVerdictFor(profileId: string, insn: PolicyInsn): PolicyVerdict {
+  if (profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1") {
+    return leafProfileVerdict(insn);
+  }
+  if (profileId === "zerolang-simd-v1") {
+    return simdProfileVerdict(insn);
+  }
+  return {
+    ok: false,
+    code: REFUSAL_CODE,
+    message: `unknown ISA profile "${profileId}"`,
+  };
+}

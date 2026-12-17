@@ -5,12 +5,12 @@ import type { ReactNode } from "react";
 import { config } from "@/lib/geistdocs/config";
 import { getLocalizedPath } from "@/lib/geistdocs/public-path";
 import { versionedOgImage } from "@/lib/og-version";
-import { Hex } from "./components/hex";
-import { Window } from "./components/window";
+import { HeroFigure } from "./components/hero-figure";
+import { SizeFigure, VerifierFigure, FaultFigure } from "./components/figures";
 
 const title = "zerolang";
 const description =
-  "zerolang is a development system for programs that are x86-64 machine code, written directly as hex bytes. An agent writes the bytes that run, with no source language, compiler, assembler, or linker, and a verifier checks every edit. It is a research project from Vercel Labs.";
+  "The toolchain for agent-written machine code. Programs are x86-64 machine code written directly as hex bytes, with no source language, compiler, assembler, or linker, and a static verifier checks individual routines.";
 
 export const generateMetadata = async ({
   params,
@@ -40,131 +40,67 @@ export const generateMetadata = async ({
   };
 };
 
-const label = "text-[11px] uppercase tracking-[0.2em] text-gray-900";
-// Headings and figures are set in Geist Serif. Everything else is Geist Sans and Geist Mono.
 const serif = "font-(family-name:--font-geist-serif) font-normal";
-const h2 = `text-balance text-[40px] leading-none tracking-[-0.035em] sm:text-[56px] ${serif}`;
+const h2 = `text-balance text-[40px] leading-[1.03] tracking-[-0.05em] sm:text-[68px] ${serif}`;
 const statement =
-  "text-balance text-2xl leading-8 font-[450] tracking-[-0.04em] text-gray-900";
+  "text-balance text-lg leading-7 font-[450] tracking-[-0.02em] text-gray-900 sm:text-xl sm:leading-8";
 const pill =
-  "flex h-10 items-center rounded-full border border-gray-alpha-400 px-5 text-base font-medium transition-colors hover:bg-gray-alpha-200";
-// A soft light behind each window, as if it were lit from above.
-const lit =
-  "bg-[radial-gradient(45%_50%_at_50%_50%,var(--color-gray-alpha-200),transparent)]";
+  "flex h-10 items-center rounded-full border border-gray-alpha-400 px-5 text-sm font-medium transition-colors hover:bg-gray-alpha-200 sm:text-base";
 
 const repository = "https://github.com/vercel-labs/zerolang";
 
-// The 25-byte leaf the docs use throughout. The verifier accepts it (test/docs-examples.test.ts).
-const leafSum = [
-  ["0000", "31 c0", "xor eax, eax"],
-  ["0002", "48 85 f6", "test rsi, rsi"],
-  ["0005", "74 11", "jz 0018"],
-  ["0007", "31 d2", "xor edx, edx"],
-  ["0009", "0f b6 0c 17", "movzx ecx, byte [rdi+rdx]"],
-  ["000d", "48 01 c8", "add rax, rcx"],
-  ["0010", "48 ff c2", "inc rdx"],
-  ["0013", "48 39 f2", "cmp rdx, rsi"],
-  ["0016", "72 f1", "jb 0009"],
-  ["0018", "c3", "ret"],
-] as const;
-
-// What `zerolang-eval verify-leaf` reported for that leaf, field by field.
-const verdict = [
-  ["code", "verified"],
-  ["bytes", "25"],
-  ["instructions", "10"],
-  ["loops", "1"],
-  ["branches", "2"],
-  ["second decoder", "builtin-x64, 10 of 10 agree"],
-] as const;
-
-// Why the program is hex rather than assembly or a compiled language.
-const removed = [
-  [
-    "No translator to trust",
-    "An assembler still chooses encodings, jump widths, and padding, and a linker places the result. With hex, the bytes the agent writes are the bytes that are verified and run.",
-  ],
-  [
-    "Edits happen in place",
-    "An edit replaces bytes of equal length at a declared offset. Nothing else in the program moves, so there is no relocation and no relinking.",
-  ],
-  [
-    "No build step",
-    "An edit is verified in about 5 ms and is then ready to run. There is no compile or link step.",
-  ],
-  [
-    "No dependencies",
-    "A program is one statically linked position-independent executable with no dynamic linking. Running it needs no runtime, libc, or package manager.",
-  ],
-] as const;
-
-const intent = `# leaf_sum
-
-App prints, in decimal on one line, the sum
-of the bytes read from stdin.
-
-## Behavior
-
-- Read up to 4096 bytes from stdin.
-- Treat each byte as an unsigned value
-  from 0 to 255.
-- Print the total in decimal, then a newline.
-
-## Rulings
-
-- Empty input prints 0, not an error.`;
-
-// Three leaves the verifier refused, and what it said. Each was run as shown.
-const refused = [
+const capabilities = [
   {
-    hex: "31 c0 48 ff c0 eb fb",
-    code: "non-monotone-back-edge",
-    message:
-      "the counter has no bounded value at its update, so a wrap cannot be ruled out",
+    area: "Static verifier",
+    commands: "zero verify-leaf",
+    state: "Runs",
+    detail:
+      "Two independent in-process x86-64 decoders separated from the frozen 20-class scalar allowlist (with named opcode refusals), reducible CFG analysis, 5-condition loop proofs (count-up, pointer-walk countdown, and count-down-to-zero loops), direct call contracts (--calls), and hex source-line mapping (--file).",
   },
   {
-    hex: "0f 05 c3",
-    code: "opcode-not-allowed",
-    message: "syscall: raw system calls are not part of the leaf ABI",
+    area: "Isolated guest runner",
+    commands: "run-leaf, trace-leaf, run-elf",
+    state: "Runs (Linux x86_64)",
+    detail:
+      "Executes verified leaves and static ELF64 binaries inside Linux namespaces, Landlock, seccomp-bpf, and ptrace host supervision with up to four hardware breakpoint and watchpoint slots (--break-offset, --watch-addr), per-instruction register traces, --predict diffs, fault classes, and 64-byte stack dumps.",
   },
   {
-    hex: "0f b6 04 37 c3",
-    code: "illegal-memory-access",
-    message: "this read can pass the maximum input size",
+    area: "Profiling",
+    commands: "zero profile",
+    state: "Runs",
+    detail:
+      "Maps recorded perf script samples to hex lines, labels, and author comments, with --load-va for a recording made at another address and --top for the number of hot lines. Samples outside the bytes are counted as unmapped.",
+  },
+  {
+    area: "Project store & receipts",
+    commands: "create, observe, edit, test, revisions, receipt, rollback",
+    state: "Runs",
+    detail:
+      "Publishes immutable revisions with external-key HMAC receipts, enforces 0xCC trap padding across all ranges, runs public test cases before acceptance, and refuses symbolic links.",
+  },
+  {
+    area: "Routine catalog",
+    commands: "zero catalog validate",
+    state: "33 bundles (@0.0.0)",
+    detail:
+      "Ships 17 core, 3 arena, and 13 sys bundles totaling 1,633 code bytes and 245 public cases, sealed by SHA-256 manifests and machine-checked contracts. 8 of 33 pass default zerolang-leaf-v1.",
+  },
+  {
+    area: "Prebuilt releases",
+    commands: "install.sh / GitHub Releases",
+    state: "7 platforms",
+    detail:
+      "Publishes checksum-verified zero binaries for Linux x64/arm64 (glibc and musl), macOS arm64/x64, and Windows x64, plus the static guest-exec-linux-x64 helper.",
+  },
+  {
+    area: "Pinned envelope & whole-program verifier",
+    commands: "—",
+    state: "Not implemented",
+    detail:
+      "Project app files hold raw range bytes (envelope_digest: none:unpinned). run-elf reports verified: false because whole-program static verification and project-level catalog embedding are not implemented.",
   },
 ] as const;
 
-const runsToday = [
-  [
-    "verify-leaf",
-    "Checks one leaf: decoding, the instruction allowlist, loop bounds, memory access, and a second decoder's agreement.",
-  ],
-  [
-    "run-leaf",
-    "Runs a verified leaf in an isolated guest under seccomp, with time and memory limits set from outside.",
-  ],
-  [
-    "trace-leaf",
-    "The same run with every instruction's registers, and the first step where a prediction and the machine disagree.",
-  ],
-] as const;
-
-const notYet = [
-  [
-    "observe and edit",
-    "The contract defines them as the only read and write paths for a whole program. The command line doesn't have them yet.",
-  ],
-  [
-    "The catalog",
-    "Audited routines a program can call. The format is defined, and the tree has no bundles.",
-  ],
-  [
-    "A release",
-    "There is nothing to install. The evaluator builds from source, for Linux on x86-64 only.",
-  ],
-] as const;
-
-/** A section's heading, with what it claims and where to read more beside it. */
 const Head = ({
   title,
   lead,
@@ -178,14 +114,14 @@ const Head = ({
   href: string;
   link: string;
 }) => (
-  <div className="grid items-start gap-x-16 gap-y-8 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+  <div className="mx-auto max-w-[1240px] pb-4">
     <h2 className={h2}>{title}</h2>
-    <div className="max-w-[460px] xl:pt-2">
+    <div className="mt-6 max-w-[780px]">
       <p className={statement}>
         <span className="text-gray-1000">{lead}</span> {children}
       </p>
       <Link
-        className="mt-5 inline-block font-medium text-sm underline-offset-4 hover:underline"
+        className="mt-4 inline-block font-medium text-sm underline-offset-4 hover:underline"
         href={href}
         prefetch={true}
       >
@@ -195,27 +131,29 @@ const Head = ({
   </div>
 );
 
-/** One bar of the speed chart, to scale, with its value beside it. */
 const HomePage = async ({ params }: PageProps<"/[lang]">) => {
   const { lang } = await params;
   const path = (href: string) => getLocalizedPath(lang, href);
 
   return (
     <div
-      className={`mx-auto mt-(--fd-nav-height) w-full max-w-[1440px] px-6 ${GeistSerif.variable}`}
+      className={`mx-auto mt-(--fd-nav-height) w-full px-6 ${GeistSerif.variable}`}
     >
-      <section className={`pt-20 pb-24 sm:pt-32 ${lit}`}>
-        <div className="mx-auto flex max-w-[920px] flex-col items-center text-center">
+      <section className={`pt-14 pb-20 sm:pt-24`}>
+        <div className="mx-auto flex max-w-[1050px] flex-col items-center text-center">
           <h1
-            className={`text-balance text-[32px]! leading-none! tracking-[-0.035em]! sm:text-[64px]! ${serif}`}
+            className={`text-balance text-[clamp(36px,6.4vw,72px)]! leading-none! tracking-[-0.035em]! ${serif}`}
           >
-            Programs written directly in machine code
+            The toolchain for{" "}
+            <span className="whitespace-nowrap">agent-written</span>{" "}
+            <span className="whitespace-nowrap">machine code</span>
           </h1>
-          <p className="mt-6 max-w-[720px] text-pretty text-gray-900 text-xl leading-8">
-            A development system for agents writing x86-64 machine code as hex
-            bytes, with every edit verified.
+          <p className="mt-5 max-w-[740px] text-pretty text-gray-900 text-lg leading-7 sm:text-xl sm:leading-8">
+            Write x86-64 machine code directly as hex bytes. Check a routine
+            with two independent decoders and a static verifier. Run it in an
+            isolated Linux guest.
           </p>
-          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+          <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
             <Link
               className={`${pill} border-transparent! bg-gray-1000 text-background-100 hover:bg-gray-900!`}
               href={path("/docs")}
@@ -223,175 +161,160 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
             >
               Read the docs
             </Link>
+            <Link className={pill} href={path("/docs/install")} prefetch={true}>
+              Install zero
+            </Link>
             <a className={pill} href={repository}>
-              View the source
+              View source
             </a>
           </div>
         </div>
-        <div className="mx-auto mt-16 grid max-w-[1120px] items-stretch gap-5 sm:mt-20 lg:grid-cols-2">
-          <Window note="Read by people" title="intent.md">
-            <pre className="overflow-x-auto p-5 font-mono text-[13px] text-gray-1000 leading-6">
-              {intent}
-            </pre>
-          </Window>
-          <Window note="Read and written by agents" title="app">
-            <Hex className="p-5 leading-6!" lines={leafSum} />
-          </Window>
-        </div>
-        <p className="mx-auto mt-3 max-w-[1120px] text-gray-900 text-sm">
-          A whole program: its intent, and the 25 bytes that sum the bytes of
-          their input. The verifier reads only the hex. The offsets and
-          comments are for the author.
-        </p>
+
+        <figure className="mx-auto mt-14 max-w-[1050px]">
+          <HeroFigure />
+        </figure>
       </section>
 
-      <section className="py-24 sm:py-32">
-        <Head
-          href={path("/docs/program-format#app")}
-          lead="Source code exists so that people can read programs."
-          link="Read the program format"
-          title="Why write machine code directly"
-        >
-          zerolang assumes an agent reads and writes all of a program&apos;s
-          code, so nothing sits between the agent and the bytes, and people
-          read the intent.
-        </Head>
-        <ul className="mt-12 grid gap-5 sm:mt-16 md:grid-cols-2 xl:grid-cols-4">
-          {removed.map(([name, about]) => (
-            <li
-              className="rounded-xl border border-gray-alpha-400 bg-background-100 p-5"
-              key={name}
-            >
-              <h3 className="font-[450] text-xl tracking-[-0.03em]">{name}</h3>
-              <p className="mt-2 text-pretty text-base text-gray-900 leading-6">
-                {about}
-              </p>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-5 max-w-[760px] text-pretty text-gray-900 text-sm">
-          Two problems stand between this and practical use, and the project
-          works on both: nobody reviews machine code line by line, so a
-          verifier has to, and programs larger than one 128-byte leaf
-          don&apos;t run yet.
-        </p>
-      </section>
-
-      <section className={`py-24 sm:py-32 ${lit}`}>
-        <Head
-          href={path("/docs/program-format#what-verification-checks")}
-          lead="The verifier refuses what it can't prove."
-          link="Read what the verifier checks"
-          title="Every edit is verified before it is accepted"
-        >
-          It checks each instruction against an allowlist, bounds the loop and
-          the memory reads, and requires a second decoder to agree.
-        </Head>
-        <div className="mt-12 grid items-stretch gap-5 sm:mt-16 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <Window note="exit 0" title="Accepted">
-            <dl className="divide-y divide-gray-alpha-400 px-5">
-              {verdict.map(([field, value]) => (
-                <div
-                  className="flex items-baseline justify-between gap-6 py-3 text-sm"
-                  key={field}
-                >
-                  <dt className="text-gray-900">{field}</dt>
-                  <dd className="text-right font-mono text-[13px] text-gray-1000">
-                    {value}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </Window>
-          <Window note="exit 1" title="Refused">
-            <div className="space-y-5 overflow-x-auto p-5 font-mono text-[13px] leading-6">
-              {refused.map((leaf) => (
-                <div key={leaf.code}>
-                  <p className="whitespace-nowrap text-gray-1000">
-                    <span className="text-gray-900">$ </span>
-                    zerolang-eval verify-leaf --hex &quot;{leaf.hex}&quot;
-                  </p>
-                  <p className="whitespace-nowrap text-red-900">{leaf.code}</p>
-                  <p className="whitespace-nowrap text-gray-900">
-                    {leaf.message}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </Window>
-        </div>
-        <p className="mt-3 text-gray-900 text-sm">
-          The verifier&apos;s report for the 25-byte leaf, and three leaves it
-          refused, with the code and message it printed for each.
-        </p>
-      </section>
-
-      <section className="py-24 sm:py-32">
+      <section className="py-18 sm:py-24">
         <Head
           href={path("/docs/program-format")}
+          lead="The 25 bytes of leaf_sum encode 10 instructions."
           link="Read the program format"
-          title="Speed"
-          lead="Software as fast as it can be."
+          title="Anatomy of a 25-byte program"
         >
-          Speed is a goal. This site makes no claim about how fast a program
-          runs or how long an edit takes; a claim needs a run whose harness and
-          logs are in the repository.
+          The routine returns zero for empty input. Otherwise it reads one byte
+          at a time, adds it to the sum, and stops when the index reaches the
+          input length.
         </Head>
+
+        <figure className="-mx-6 mt-14">
+          <VerifierFigure>
+            <Head
+              href={path("/docs/cli")}
+              lead="The verifier accepted leaf_sum and rejected three other routines."
+              link="Read the CLI reference"
+              title="Dual-decoder verification"
+            >
+              Both decoders agreed on all 10 instructions in{" "}
+              <code>leaf_sum</code>. The other routines failed the loop, opcode,
+              and memory checks. Each refusal returned exit code 1.
+            </Head>
+          </VerifierFigure>
+        </figure>
       </section>
 
-      <section className={`py-24 sm:py-32 ${lit}`}>
+      <section className="py-18 sm:py-24">
         <Head
-          href={path("/docs/cli")}
-          lead="Three commands, each for one leaf."
-          link="Read the CLI reference"
+          href={path("/docs/catalog")}
+          lead="The hand-written sum_bytes executable is 254 bytes."
+          link="Browse the 33-routine catalog"
+          title="Measured artifact size"
+        >
+          We measured ELF64 file sizes on Linux <code>x86_64</code>. Each
+          program reads bytes from <code>stdin</code> and prints their unsigned
+          sum in decimal. File sizes exclude shared libraries.
+        </Head>
+
+        <figure className="-mx-6 mt-14">
+          <SizeFigure />
+        </figure>
+      </section>
+
+      <section className="py-18 sm:py-24">
+        <Head
+          href={path("/docs/getting-started")}
+          lead="When a candidate faults, guest-exec points directly at the hex line."
+          link="Walk through the quickstart"
+          title="Isolated execution and crash triage"
+        >
+          <code>guest-exec</code> maps code, read-only input, and stack behind{" "}
+          <code>PROT_NONE</code> guard pages. Passing <code>--source</code> maps
+          any faulting instruction pointer back to its file, line, label, and
+          author comment without decoding.
+        </Head>
+
+        <figure className="-mx-6 mt-14">
+          <FaultFigure />
+        </figure>
+      </section>
+
+      <section className="py-18 sm:py-24">
+        <Head
+          href={path("/docs")}
+          lead="Measured status of the current repository."
+          link="Read the overview"
           title="What runs today"
         >
-          Whole programs, observe, and edit are defined in the artifact
-          contract and aren&apos;t implemented.
+          Every command, bundle count, and platform below matches the current
+          tree. Capabilities not yet implemented are listed plainly.
         </Head>
-        <ul className="mt-12 grid gap-5 sm:mt-16 md:grid-cols-2 xl:grid-cols-3">
-          {runsToday.map(([name, about]) => (
-            <li
-              className="rounded-xl border border-gray-alpha-400 bg-background-100 p-5"
-              key={name}
-            >
-              <h3 className="font-mono text-sm">{name}</h3>
-              <p className="mt-2 text-pretty text-gray-900 text-sm leading-6">
-                {about}
-              </p>
-            </li>
-          ))}
-          {notYet.map(([name, about]) => (
-            <li
-              className="rounded-xl border border-gray-alpha-400 border-dashed p-5"
-              key={name}
-            >
-              <h3 className="flex items-center gap-2 font-medium text-sm">
-                {name}
-                <span className="rounded-full border border-gray-alpha-400 px-2 py-0.5 font-normal text-gray-900 text-xs">
-                  Not implemented
-                </span>
-              </h3>
-              <p className="mt-2 text-pretty text-gray-900 text-sm leading-6">
-                {about}
-              </p>
-            </li>
-          ))}
-        </ul>
+        <div className="mx-auto mt-10 max-w-[1120px] ">
+          <table className="w-full border-collapse text-left text-sm max-md:block max-md:[&_thead]:hidden max-md:[&_tbody]:block max-md:[&_tr]:block max-md:[&_tr]:py-4 max-md:[&_td]:block max-md:[&_td]:whitespace-normal max-md:[&_td]:px-0 max-md:[&_td]:py-1">
+            <thead>
+              <tr className="text-xs">
+                <th className="px-4 py-3 font-medium text-gray-1000">
+                  Subsystem
+                </th>
+                <th className="px-4 py-3 font-medium text-gray-1000">
+                  Entry Point
+                </th>
+                <th className="px-4 py-3 font-medium text-gray-1000">Status</th>
+                <th className="px-4 py-3 font-medium text-gray-1000">
+                  Current Behavior
+                </th>
+              </tr>
+            </thead>
+            <tbody className="">
+              {capabilities.map((row) => (
+                <tr key={row.area}>
+                  <td className="whitespace-nowrap px-4 py-3 align-top font-medium text-gray-1000">
+                    {row.area}
+                  </td>
+                  <td className="px-4 py-3 align-top font-mono text-gray-1000 text-xs">
+                    {row.commands}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 align-top font-mono text-xs">
+                    <span
+                      className={
+                        row.state === "Not implemented"
+                          ? "text-amber-900"
+                          : "text-gray-1000"
+                      }
+                    >
+                      {row.state}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 align-top text-gray-900 leading-6">
+                    {row.detail}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
 
-      <section className="flex flex-col items-center py-24 text-center sm:py-40">
-        <h2 className={h2}>Run the verifier yourself</h2>
-        <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+      {/* CTA */}
+      <section className="flex flex-col items-center py-18 text-center sm:py-24">
+        <h2 className={h2}>Install zero and verify your first leaf</h2>
+        <p className="mt-3 max-w-[560px] text-base text-gray-900">
+          Download a checksum-verified release binary or build <code>zero</code>{" "}
+          and <code>guest-exec</code> from source, then run the 10-step
+          quickstart.
+        </p>
+        <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
           <Link
-            className={pill}
+            className={`${pill} border-transparent! bg-gray-1000 text-background-100 hover:bg-gray-900!`}
             href={path("/docs/getting-started")}
             prefetch={true}
           >
-            Get started
+            Quickstart
+          </Link>
+          <Link className={pill} href={path("/docs/catalog")} prefetch={true}>
+            Browse catalog
           </Link>
           <a className={pill} href={repository}>
-            View the source
+            View source
           </a>
         </div>
       </section>

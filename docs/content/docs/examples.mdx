@@ -1,21 +1,37 @@
 ---
 title: Examples
-description: Two complete zerolang leaves, with their hex, their test cases, and how each was checked
-summary: A byte sum and a byte maximum, each small enough for a v1 range.
+description: Nine worked walkthroughs verified and executed with zero on Linux x86_64, covering scalar loops, pointer walks, countdown loops, direct catalog calls, trace prediction diffs, ELF64 execution, crash triage, profiling, and hardware debug slots
+summary: Verified leaves, a direct catalog call, a trace prediction diff, a static ELF64 run, crash triage, perf line mapping, and hardware debug-register slots.
 related:
-  - /docs/program-format
   - /docs/getting-started
+  - /docs/program-format
+  - /docs/cli
+  - /docs/catalog
 ---
 
-Two leaves, each complete and each small enough for a v1 range. Both return a single integer, which
-the envelope prints in decimal.
+Every standalone leaf listing on this page is checked by `test/docs-examples.test.ts`, which runs
+`verifyLeaf` over every untagged instruction-framed hex block in this documentation under Node 24
+and, when `ZERO_BIN` is set, under the `scriptc --strict` binary. Every table value and every JSON
+block below was captured verbatim from that binary on Linux `x86_64`.
+
+| # | Walkthrough | Bytes | Insns | Subcommand | Verification |
+| --- | --- | --- | --- | --- | --- |
+| <Num>1</Num> | Sum of the input bytes (`leaf_sum`) | <Num>25</Num> | <Num>10</Num> | `run-leaf` | `leaf-v1` |
+| <Num>2</Num> | Maximum input byte (`leaf_max`) | <Num>27</Num> | <Num>11</Num> | `run-leaf` | `leaf-v1` |
+| <Num>3</Num> | Pointer-walk sum (`leaf_sum_walk`) | <Num>22</Num> | <Num>9</Num> | `run-leaf` | `leaf-v1` |
+| <Num>4</Num> | Countdown to zero (`leaf_sum_from_end`) | <Num>24</Num> | <Num>9</Num> | `run-leaf` | `leaf-v1` |
+| <Num>5</Num> | Direct call to `core/find_byte@0.0.0` | <Num>13</Num> | <Num>5</Num> | `verify-leaf --calls` | `leaf-v1` + `--calls` |
+| <Num>6</Num> | Trace prediction diff | <Num>25</Num> | <Num>10</Num> | `trace-leaf --predict` | `leaf-v1` |
+| <Num>7</Num> | Whole-program ELF64 (`xor.elf`, 8,256 B) | <Num>69</Num> | <Num>22</Num> | `run-elf` | `verified: false` |
+| <Num>8</Num> | Crash triage (`oob.hex`) | <Num>5</Num> | <Num>2</Num> | `run-leaf --unverified` | `verified: false` |
+| <Num>9</Num> | Profile samples and hardware debug slots | <Num>25</Num> | <Num>10</Num> | `profile`, `--break-offset` | `leaf-v1` / `run-elf` |
 
 ## Sum of the input bytes
 
-The leaf adds every byte of the input into a 64-bit accumulator. Each byte contributes its unsigned
-value, so the result for the input `abc` is 97 + 98 + 99 = 294.
+This leaf sums every unsigned byte of the input buffer into `rax`. `test rsi, rsi` branches directly
+to `ret` on empty input, returning `0` before the loop executes.
 
-```text title="leaf_sum, 25 bytes in a 128-byte range"
+```text title="leaf_sum, 25 bytes"
 0000: 31 c0          ; xor eax, eax
 0002: 48 85 f6       ; test rsi, rsi
 0005: 74 11          ; jz 0018 (done)
@@ -28,27 +44,34 @@ value, so the result for the input `abc` is 97 + 98 + 99 = 294.
 0018: c3             ; ret
 ```
 
-Empty input returns zero through the `test rsi, rsi` guard before the loop. The loop has one checked
-bound on the back edge (`cmp rdx, rsi` and `jb`) and monotone progress there (`inc rdx`). The
-accumulator is `rax`, which `xor eax, eax` zeroes before the loop, so the full 64-bit register holds
-the result.
+The verifier certifies the loop from its single checked bound on the back edge (`cmp rdx, rsi` with
+`jb`) and its monotone step (`inc rdx`). `xor eax, eax` zeroes the full 64-bit accumulator before
+the first load. `verify-leaf` records 25 bytes, 10 instructions, 1 loop, 2 branches, 0 stack bytes,
+and 0 calls.
 
-| Case          | stdin_hex          | stdout |
-| ------------- | ------------------ | ------ |
-| empty         | `""`               | `0`    |
-| abc           | `616263`           | `294`  |
-| zerolang-line | `7a65726f6c616e670a` | `876`  |
-| high-bytes    | `80ff`             | `383`  |
-| zero-byte     | `00`               | `0`    |
-| ff-ff         | `ffff`             | `510`  |
+Running `zero run-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex <input>`
+produces the decimal sum in `resultDec`:
+
+| Case | `stdin_hex` | `resultDec` |
+| --- | --- | --- |
+| `empty` | `""` | <Num>0</Num> |
+| `abc` | `616263` | <Num>294</Num> |
+| `zerolang-line` | `7a65726f6c616e670a` | <Num>876</Num> |
+| `high-bytes` | `80ff` | <Num>383</Num> |
+| `zero-byte` | `00` | <Num>0</Num> |
+| `ff-ff` | `ffff` | <Num>510</Num> |
+
+To place these bytes in a project, pass them to `zero create --range leaf_sum:4096:64 --leaf` and
+write the same cases to `tests/public.json`, with the decimal string followed by a newline in
+`stdout`. `zero test` verifies the range and executes each case in the isolated guest.
 
 ## Maximum input byte
 
-The second leaf returns the largest byte value in the input, or 0 for empty input because the
-accumulator starts at 0. It compares each byte with the current maximum and moves the byte into `eax`
-only when it is larger.
+This leaf returns the largest unsigned byte value in the input, or `0` on empty input because `eax`
+starts at `0`. `cmp ecx, eax` followed by `cmova eax, ecx` updates `eax` only when the loaded byte
+is greater, keeping a single control-flow path inside the loop body.
 
-```text title="leaf_max, 27 bytes in a 128-byte range"
+```text title="leaf_max, 27 bytes"
 0000: 31 c0          ; xor eax, eax
 0002: 48 85 f6       ; test rsi, rsi
 0005: 74 13          ; jz 001a (done)
@@ -62,39 +85,488 @@ only when it is larger.
 001a: c3             ; ret
 ```
 
-`cmova` is a conditional move on the flags from `cmp ecx, eax`, so the loop takes the same path for
-equal bytes as for smaller ones. The maximum is the largest unsigned byte value, 255.
+`verify-leaf` records 27 bytes, 11 instructions, 1 loop, 2 branches, 0 stack bytes, and 0 calls.
+Captured `run-leaf` results across the six cases:
 
-| Case          | stdin_hex          | stdout |
-| ------------- | ------------------ | ------ |
-| empty         | `""`               | `0`    |
-| abc           | `616263`           | `99`   |
-| zerolang-line | `7a65726f6c616e670a` | `122`  |
-| high-bytes    | `80ff`             | `255`  |
-| zero-byte     | `00`               | `0`    |
-| ff-ff         | `ffff`             | `255`  |
+| Case | `stdin_hex` | `resultDec` |
+| --- | --- | --- |
+| `empty` | `""` | <Num>0</Num> |
+| `abc` | `616263` | <Num>99</Num> |
+| `zerolang-line` | `7a65726f6c616e670a` | <Num>122</Num> |
+| `high-bytes` | `80ff` | <Num>255</Num> |
+| `zero-byte` | `00` | <Num>0</Num> |
+| `ff-ff` | `ffff` | <Num>255</Num> |
 
-## How these listings were checked
+## Pointer-walk sum
 
-Both leaves pass `zero verify-leaf`. A test in the repository, `test/docs-examples.test.ts`,
-runs the verifier over every hex listing in this documentation, so a listing the verifier rejects
-fails the build.
+This leaf computes the same unsigned byte sum as
+[sum of the input bytes](#sum-of-the-input-bytes) in 22 bytes (3 fewer bytes and 1 fewer
+instruction). It advances `rdi` through the input while decrementing `rsi`, eliminating the separate
+index register `rdx`.
 
-The first leaf was also run with `run-leaf` on Linux `x86_64`: the input `abc` returned 294 and empty
-input returned 0, as in the table above. The second leaf's table was produced by loading the leaf
-into executable memory and calling it with the leaf ABI. It has not been through `run-leaf`.
+```text title="leaf_sum_walk, 22 bytes"
+0000: 31 c0          ; xor eax, eax
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 0e          ; jz 0015 (done)
+0007: 0f b6 0f       ; movzx ecx, byte [rdi]
+000a: 48 01 c8       ; add rax, rcx
+000d: 48 ff c7       ; inc rdi
+0010: 48 ff ce       ; dec rsi
+0013: 75 f2          ; jnz 0007 (loop)
+0015: c3             ; ret
+```
 
-## Use a listing in a project
+The verifier tracks the joint invariant `offset + rsi == len` across `inc rdi` and `dec rsi`,
+proving that `[rdi]` stays within `buf` on every iteration. `verify-leaf` records 22 bytes, 9
+instructions, 1 loop, 2 branches, 0 stack bytes, and 0 calls. Run against the six inputs in Example
+1, `run-leaf` returns the same six `resultDec` values.
 
-Put the byte sequence in a range with the `edit` shape that the [CLI reference](/docs/cli) shows, and
-give the same cases to `tests/public.json` with `"\n"` after each number, because the envelope prints
-one decimal line.
+## Countdown to zero
 
-```json title="Public cases for the first leaf"
+This leaf initializes `rcx` to the input length `rsi` and counts down to zero, reading
+`byte [rdi+rcx-1]` from the last byte of the buffer back to the first.
+
+```text title="leaf_sum_from_end, 24 bytes"
+0000: 31 c0          ; xor eax, eax
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 10          ; jz 0017 (done)
+0007: 48 89 f1       ; mov rcx, rsi
+000a: 0f b6 54 0f ff ; movzx edx, byte [rdi+rcx-1] (loop)
+000f: 48 01 d0       ; add rax, rdx
+0012: 48 ff c9       ; dec rcx
+0015: 75 f3          ; jnz 000a (loop)
+0017: c3             ; ret
+```
+
+The `test rsi, rsi` guard before `mov rcx, rsi` establishes `1 <= rcx <= len` on entry to the loop,
+which keeps `rcx - 1` inside `[0, len - 1]`. The verifier certifies termination from that counter:
+`dec rcx` is the sole write to `rcx`, its step is constant `-1`, and the `jnz` back edge prevents
+`rcx` from reaching zero before the decrement, bounding the loop to at most `rsi` iterations.
+`verify-leaf` records 24 bytes, 9 instructions, 1 loop, 2 branches, 0 stack bytes, and 0 calls.
+Because addition is independent of byte order, the six inputs from
+[sum of the input bytes](#sum-of-the-input-bytes) return the same six values.
+
+## Direct call to a catalog routine
+
+A leaf can invoke a pinned catalog routine through a direct relative `call rel32`. This 13-byte leaf
+calls `catalog/core/find_byte@0.0.0` with `edx = 10` (`0x0a`) to locate the first ASCII newline in
+the input buffer.
+
+<SpecCard title="Direct call contract: leaf_find_nl -> core/find_byte@0.0.0" badge="verified" badgeVariant="green">
+  <Kv label="Caller range"><code>leaf_find_nl</code> at <code>caller_va = 0x1000</code> (4096)</Kv>
+  <Kv label="Callee target"><code>cat_find_byte_0_0_0</code> (<code>catalog/core/find_byte@0.0.0</code>) at <code>entry_va = 0x2000</code> (8192)</Kv>
+  <Kv label="Displacement"><code>0x2000 - 0x100b = 0x0ff5</code>, encoded little-endian as <code>f5 0f 00 00</code></Kv>
+  <Kv label="Stack alignment"><code>push rbx</code> aligns <code>rsp</code> to 16 bytes at the call site (<code>stackBytes: 16</code>) and <code>pop rbx</code> restores <code>rsp</code> and <code>rbx</code> before <code>ret</code></Kv>
+  <Kv label="Verification"><code>verify-leaf --calls</code> checks callee preconditions against caller register facts and applies callee postconditions without re-analyzing the callee body</Kv>
+</SpecCard>
+
+```text non-leaf title="leaf_find_nl, 13 bytes (verified with --calls)"
+0000: ba 0a 00 00 00 ; mov edx, 10
+0005: 53             ; push rbx
+0006: e8 f5 0f 00 00 ; call 0x2000 (core/find_byte@0.0.0)
+000b: 5b             ; pop rbx
+000c: c3             ; ret
+```
+
+`calls.json` declares the caller virtual address, pins the target at `entry_va` 8192, and embeds the
+contents of `catalog/core/find_byte@0.0.0/contract.json`:
+
+```json title="calls.json"
 {
-  "cases": [
-    { "name": "empty", "stdin_hex": "", "stdout": "0\n", "exit": 0 },
-    { "name": "abc", "stdin_hex": "616263", "stdout": "294\n", "exit": 0 }
+  "caller_range_id": "leaf_find_nl",
+  "caller_va": 4096,
+  "targets": [
+    {
+      "range_id": "cat_find_byte_0_0_0",
+      "entry_va": 8192,
+      "contract": { … }
+    }
   ]
 }
 ```
+
+```sh
+$ zero verify-leaf --hex "ba 0a 00 00 00 53 e8 f5 0f 00 00 5b c3" --calls calls.json
+```
+
+```json title="Captured report, without the instruction list"
+{
+  "ok": true,
+  "code": "verified",
+  "facts": {
+    "bytes": 13,
+    "instructions": 5,
+    "loops": 0,
+    "stackBytes": 16,
+    "calleeSavedUsed": ["rbx"],
+    "branches": 0,
+    "calls": 1
+  },
+  "oracle": { "used": true, "name": "builtin-x64", "checked": 5 }
+}
+```
+
+## Trace prediction diff
+
+`trace-leaf --predict` compares a predicted instruction trace against the trace recorded in the
+guest and reports the first step where they diverge. The prediction file is a JSON object with a
+`steps` array where each entry states an instruction offset and any register values asserted at that
+step:
+
+```json title="pred.json"
+{
+  "steps": [
+    { "offset": 0 },
+    { "offset": 2 },
+    { "offset": 5 },
+    { "offset": 7 },
+    { "offset": 9 },
+    { "offset": 13, "rcx": "0x62" }
+  ]
+}
+```
+
+Run against `leaf_sum` from [sum of the input bytes](#sum-of-the-input-bytes) with input `ab`
+(`6162`):
+
+```sh
+$ zero trace-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 6162 --predict pred.json
+```
+
+Step 5 arrives at offset 13 (`add rax, rcx`) on the first pass through the loop. The prediction
+asserts `rcx = 0x62`, while the guest loaded the first input byte `0x61`:
+
+```json title="diff, from the captured report"
+{
+  "ok": false,
+  "steps": 15,
+  "index": 5,
+  "reason": "register",
+  "offset": 13,
+  "field": "rcx",
+  "predicted": "0x62",
+  "actual": "0x61"
+}
+```
+
+The guest itself finished and returned 195 (`0x61 + 0x62`). The prediction mismatch sets the CLI
+exit status to `1`.
+
+## Whole-program ELF64 run
+
+`run-elf` executes a complete static ELF64 binary. Every `PT_LOAD` segment is mapped at the virtual
+address declared in its program header, with zero translation and zero relocation.
+
+The binary `xor.elf` is 8,256 bytes: a 64-byte ELF header and three 56-byte program headers in a
+header page mapped `rx` at `0x400000`, a code page mapped `rx` at `0x401000`, and a writable data
+page mapped `rw` at `0x402000`. Execution starts at `0x401000`. The 69-byte code segment reads up to
+64 bytes from file descriptor 0 into `0x402000`, computes their bitwise XOR in `al`, stores the
+single result byte at `0x402010`, writes that byte to file descriptor 1, and exits with status 0.
+
+<Figure
+  id="fig-elf-regions"
+  caption="Figure 1: Five virtual address regions reported by zero run-elf for xor.elf (8,256 bytes). Code executes directly from 0x401000 with verified set to false."
+>
+  <svg
+    className="h-auto w-full max-w-[760px]"
+    viewBox="0 0 760 144"
+    width="760"
+    height="144"
+    xmlns="http://www.w3.org/2000/svg"
+    role="img"
+    aria-label="Five mapped virtual address regions of xor.elf: text at 0x400000 rx, text at 0x401000 rx entry, data at 0x402000 rw, input at 0x20001000 r, and stack at 0x30001000 rw"
+  >
+    <rect x="6" y="16" width="138" height="110" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
+    <text x="16" y="38" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-gray-1000)">0x400000</text>
+    <text x="16" y="60" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-1000)">text (headers)</text>
+    <text x="16" y="81" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">4,096 B · rx</text>
+    <text x="16" y="105" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">ELF + 3 PHDRs</text>
+
+    <rect x="158" y="16" width="142" height="110" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-blue-900)" strokeWidth="1.4" />
+    <text x="168" y="38" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-blue-900)">0x401000</text>
+    <text x="168" y="60" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-1000)">text (entry)</text>
+    <text x="168" y="81" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">4,096 B · rx</text>
+    <text x="168" y="105" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-blue-900)">69 B code segment</text>
+
+    <rect x="314" y="16" width="142" height="110" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-amber-900)" strokeWidth="1.4" />
+    <text x="324" y="38" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-amber-900)">0x402000</text>
+    <text x="324" y="60" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-1000)">data (I/O page)</text>
+    <text x="324" y="81" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">4,096 B · rw</text>
+    <text x="324" y="105" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-amber-900)">out @ 0x402010</text>
+
+    <rect x="470" y="16" width="136" height="110" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
+    <text x="480" y="38" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-gray-1000)">0x20001000</text>
+    <text x="480" y="60" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-1000)">input</text>
+    <text x="480" y="81" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">4,096 B · r</text>
+    <text x="480" y="105" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">Guest input page</text>
+
+    <rect x="620" y="16" width="134" height="110" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
+    <text x="630" y="38" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-gray-1000)">0x30001000</text>
+    <text x="630" y="60" fontFamily="var(--font-geist-sans)" fontSize="11.5" fill="var(--ds-gray-1000)">stack</text>
+    <text x="630" y="81" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">65,536 B · rw</text>
+    <text x="630" y="105" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">64 KiB guest stack</text>
+  </svg>
+</Figure>
+
+```text elf title="code segment, 69 bytes at image offset 0x1000"
+1000: 31 c0          ; xor eax, eax
+1002: 31 ff          ; xor edi, edi
+1004: be 00 20 40 00 ; mov esi, 0x402000
+1009: ba 40 00 00 00 ; mov edx, 64
+100e: 0f 05          ; syscall (read)
+1010: 49 89 c0       ; mov r8, rax
+1013: 31 c0          ; xor eax, eax
+1015: 4d 85 c0       ; test r8, r8
+1018: 74 0a          ; jz 1024 (write)
+101a: 32 06          ; xor al, byte [rsi] (loop)
+101c: 48 ff c6       ; inc rsi
+101f: 49 ff c8       ; dec r8
+1022: 75 f6          ; jnz 101a (loop)
+1024: be 10 20 40 00 ; mov esi, 0x402010
+1029: 88 06          ; mov byte [rsi], al
+102b: ba 01 00 00 00 ; mov edx, 1
+1030: bf 01 00 00 00 ; mov edi, 1
+1035: b8 01 00 00 00 ; mov eax, 1
+103a: 0f 05          ; syscall (write)
+103c: b8 e7 00 00 00 ; mov eax, 231
+1041: 31 ff          ; xor edi, edi
+1043: 0f 05          ; syscall (exit_group)
+```
+
+`zero run-elf --elf xor.elf --stdin-hex <input>` reports `stdout` as lowercase hex bytes:
+
+| Case | `stdin_hex` | `stdout` | `exit` |
+| --- | --- | --- | --- |
+| `abc` | `616263` | `60` | <Num>0</Num> |
+| `ab` | `6162` | `03` | <Num>0</Num> |
+| `zerolang` | `7a65726f6c616e67` | `06` | <Num>0</Num> |
+| `empty` | `""` | `00` | <Num>0</Num> |
+
+The report records the execution mode, entry address, and mapped regions, and sets `verified` to
+`false` because no whole-program verifier exists:
+
+```json title="Selected fields from the captured report"
+{
+  "ok": true,
+  "outcome": "exited",
+  "mode": "elf",
+  "entry": "0x401000",
+  "exit": 0,
+  "stdout": "60",
+  "verified": false,
+  "regions": [
+    { "name": "text", "base": "0x400000", "size": 4096, "perms": "rx" },
+    { "name": "text", "base": "0x401000", "size": 4096, "perms": "rx" },
+    { "name": "data", "base": "0x402000", "size": 4096, "perms": "rw" },
+    { "name": "input", "base": "0x20001000", "size": 4096, "perms": "r" },
+    { "name": "stack", "base": "0x30001000", "size": 65536, "perms": "rw" }
+  ]
+}
+```
+
+## Crash triage
+
+A 5-byte leaf that reads `byte [rdi+rsi]` fails `verify-leaf` with `illegal-memory-access` because
+the load can exceed the maximum input size. Passing `--unverified` executes the bytes inside the
+isolated guest for fault inspection and marks `verified` as `false` in the report.
+
+```sh
+$ zero run-leaf --code-hex 0fb60437c3 --stdin-hex 616263 --source oob.hex --unverified
+```
+
+With `oob.hex` supplying the line numbers, label, and author comment:
+
+```text non-leaf title="oob.hex"
+; reads one byte past the input
+0000: 0f b6 04 37  ; scan: movzx eax, byte [rdi+rsi]
+0004: c3           ; ret
+```
+
+The guest places the 3-byte input flush against the end of the `input` page (`0x20001ffd` to
+`0x20001fff`), directly before `input-guard` at `0x20002000`. Reading `[rdi+rsi]` with
+`rdi = 0x20001ffd` and `rsi = 3` touches `0x20002000` and triggers `SIGSEGV`.
+
+<Figure
+  id="fig-oob-guard"
+  caption="Figure 2: Input-page placement during the unverified run of oob.hex on stdin 616263. Placing input flush against 0x20002000 turns a 1-byte over-read into an immediate SIGSEGV classified as input-oob-past-end."
+>
+  <svg
+    className="h-auto w-full max-w-[760px]"
+    viewBox="0 0 760 128"
+    width="760"
+    height="128"
+    xmlns="http://www.w3.org/2000/svg"
+    role="img"
+    aria-label="Three input bytes at 0x20001ffd, 0x20001ffe, and 0x20001fff immediately followed by the unmapped input-guard page starting at 0x20002000 where [rdi+rsi] faults with SIGSEGV"
+  >
+    <rect x="8" y="20" width="126" height="84" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
+    <text x="18" y="42" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">0x20001ffd (rdi)</text>
+    <text x="18" y="69" fontFamily="var(--font-geist-mono)" fontSize="15.5" fontWeight="600" fill="var(--ds-gray-1000)">0x61</text>
+    <text x="18" y="92" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">'a' · perms: r</text>
+
+    <rect x="144" y="20" width="122" height="84" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
+    <text x="154" y="42" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">0x20001ffe</text>
+    <text x="154" y="69" fontFamily="var(--font-geist-mono)" fontSize="15.5" fontWeight="600" fill="var(--ds-gray-1000)">0x62</text>
+    <text x="154" y="92" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">'b' · perms: r</text>
+
+    <rect x="276" y="20" width="122" height="84" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
+    <text x="286" y="42" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">0x20001fff</text>
+    <text x="286" y="69" fontFamily="var(--font-geist-mono)" fontSize="15.5" fontWeight="600" fill="var(--ds-gray-1000)">0x63</text>
+    <text x="286" y="92" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">'c' · perms: r</text>
+
+    <line x1="412" y1="12" x2="412" y2="114" stroke="var(--ds-red-900)" strokeWidth="1.5" strokeDasharray="4 3" />
+
+    <rect x="426" y="20" width="326" height="84" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-red-900)" strokeWidth="1.5" />
+    <text x="440" y="42" fontFamily="var(--font-geist-mono)" fontSize="11" fontWeight="600" fill="var(--ds-red-900)">0x20002000 · input-guard (4,096 B, perms: none)</text>
+    <text x="440" y="67" fontFamily="var(--font-geist-mono)" fontSize="11" fill="var(--ds-gray-1000)">fault addr = rdi + rsi = 0x20001ffd + 3 = 0x20002000</text>
+    <text x="440" y="92" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-red-900)">signal 11 · exit 139 · faultClass: input-oob-past-end</text>
+  </svg>
+</Figure>
+
+The report returns the fault class, fault region, signal details, and mapped source line:
+
+```json title="Selected fields from the captured report"
+{
+  "ok": false,
+  "outcome": "fault",
+  "exit": 139,
+  "verified": false,
+  "faultClass": "input-oob-past-end",
+  "faultRegion": { "name": "input-guard", "base": "0x20002000", "size": 4096, "perms": "none" },
+  "fault": { "signal": 11, "addr": "0x20002000", "rip": "0x10001000" },
+  "source": {
+    "file": "oob.hex",
+    "line": 2,
+    "label": "scan",
+    "offset": 0,
+    "authorComment": "movzx eax, byte [rdi+rsi]"
+  }
+}
+```
+
+The same report includes a 64-byte `stackDump` captured from `rsp` while the guest was stopped,
+along with the register values at the fault (`rdi = 0x20001ffd`, `rsi = 3`).
+
+## Profile samples and hardware slots
+
+### Mapping perf samples to hex lines
+
+`zero profile` maps recorded instruction pointers from `perf script` back to the hex lines, labels,
+and author comments of a hex listing. `sum.hex` contains the 25 bytes of `leaf_sum` with labels on
+`entry`, `scan`, and `done`:
+
+```text title="sum.hex"
+0000: 31 c0          ; entry: xor eax, eax
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 11          ; jz done
+0007: 31 d2          ; xor edx, edx
+0009: 0f b6 0c 17    ; scan: movzx ecx, byte [rdi+rdx]
+000d: 48 01 c8       ; add rax, rcx
+0010: 48 ff c2       ; inc rdx
+0013: 48 39 f2       ; cmp rdx, rsi
+0016: 72 f1          ; jb scan
+0018: c3             ; done: ret
+```
+
+`samples.txt` contains five samples in the column order printed by `perf script -F ip,period,event`,
+with the code loaded at virtual address `0x555555554000`:
+
+```text title="samples.txt"
+     80000 cycles:      555555554009
+     60000 cycles:      555555554009
+     40000 cycles:      55555555400d
+     20000 cycles:      555555554016
+     10000 cycles:      555555554000
+```
+
+```sh
+$ zero profile --file sum.hex --perf-input samples.txt --load-va 0x555555554000 --top 3
+```
+
+The report ranks the top three lines by sample period and aggregates counts per labeled range:
+
+```json title="Selected fields from the captured report"
+{
+  "ok": true,
+  "code": "profiled",
+  "samples": 5,
+  "period": 210000,
+  "mappedSamples": 5,
+  "unmappedSamples": 0,
+  "hotLines": [
+    { "line": 5, "offset": 9, "label": "scan", "authorComment": "movzx ecx, byte [rdi+rdx]", "samples": 2, "period": 140000 },
+    { "line": 6, "offset": 13, "label": null, "authorComment": "add rax, rcx", "samples": 1, "period": 40000 },
+    { "line": 9, "offset": 22, "label": null, "authorComment": "jb scan", "samples": 1, "period": 20000 }
+  ],
+  "hotRanges": [
+    { "rangeId": "scan", "startOffset": 9, "endOffset": 24, "samples": 4, "period": 200000 },
+    { "rangeId": "entry", "startOffset": 0, "endOffset": 9, "samples": 1, "period": 10000 }
+  ]
+}
+```
+
+### Hardware breakpoints and watchpoints
+
+`run-leaf`, `trace-leaf`, and `run-elf` expose the processor's four hardware debug registers through
+`--break-offset` and `--watch-addr`. Because traps are armed in debug registers, zero bytes of the
+program image are patched with software breakpoint opcodes.
+
+<SpecCard title="Hardware debug-register slots" badge="4 slots / run" badgeVariant="blue">
+  <Kv label="Execution breakpoint"><code>{"--break-offset <off>"}</code> stops before executing the instruction at byte offset <code>off</code> in the image</Kv>
+  <Kv label="Data watchpoint"><code>--watch-addr ADDR:LEN:RW</code> stops when the guest accesses the watched address range</Kv>
+  <Kv label="Slot capacity">4 slots total per run across both flags</Kv>
+  <Kv label="Image bytes">0 bytes modified in guest memory</Kv>
+  <Kv label="Report fields"><code>hwBreakpoints</code>, <code>hwSlots</code>, and <code>hwHits</code> (including <code>dr6</code> and mapped <code>source</code> when <code>--source</code> is given)</Kv>
+</SpecCard>
+
+Arming an execution breakpoint at offset 13 (`add rax, rcx`) on `leaf_sum` with input `ab` (`6162`)
+records two hits, one per iteration:
+
+```sh
+$ zero run-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 6162 --break-offset 13 --source sum.hex
+```
+
+```json title="Captured hwSlots and the first hit"
+{
+  "hwBreakpoints": 1,
+  "hwSlots": [
+    { "slot": 0, "kind": "execute", "addr": "0x1000100d", "len": 1, "offset": 13, "hits": 2 }
+  ],
+  "hwHits": [
+    {
+      "slot": 0,
+      "kind": "execute",
+      "hit": 1,
+      "rip": "0x1000100d",
+      "offset": 13,
+      "dr6": "0xffff0ff1",
+      "source": { "file": "sum.hex", "line": 6, "authorComment": "add rax, rcx" }
+    }
+  ]
+}
+```
+
+Arming a 1-byte write watchpoint on the output address `0x402010` of `xor.elf` from
+[whole-program ELF64 run](#whole-program-elf64-run) traps when `mov byte [rsi], al` at `0x401029`
+writes the XOR byte. Because x86-64 data watchpoints trap after the writing instruction completes,
+`rip` points to the following instruction at `0x40102b` (image offset 4139):
+
+```json title="Captured hwSlots and hit from zero run-elf --watch-addr 0x402010:1:w"
+{
+  "hwSlots": [
+    { "slot": 0, "kind": "write", "addr": "0x402010", "len": 1, "offset": null, "hits": 1 }
+  ],
+  "hwHits": [
+    { "slot": 0, "kind": "write", "hit": 1, "rip": "0x40102b", "addr": "0x402010", "offset": 4139, "dr6": "0xffff0ff1" }
+  ]
+}
+```
+
+## Verification scope and limits
+
+| Category | Examples | Static proof status |
+| --- | --- | --- |
+| Standalone leaves | 1, 2, 3, 4, 6, 9 (`sum.hex`) | Verified under `zerolang-leaf-v1` and checked by `test/docs-examples.test.ts` |
+| Direct catalog call | 5 (`leaf_find_nl`) | Verified under `zerolang-leaf-v1` with `--calls calls.json` against `catalog/core/find_byte@0.0.0/contract.json` |
+| Whole-program ELF64 | 7 (`xor.elf`), 9 (`--watch-addr`) | Unverified (`verified: false`). No whole-program verifier exists |
+| Fault triage | 8 (`oob.hex`) | Refused by `verify-leaf` (`illegal-memory-access`). Executed only with `--unverified` (`verified: false`) |

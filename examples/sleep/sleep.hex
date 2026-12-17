@@ -1,0 +1,158 @@
+; sleep — delay for a specified amount of time
+; Static PIE ELF64 (Linux x86-64), W^X, non-executable stack
+; Header: 176 bytes (0x0000..0x00af) | Code: 404 bytes (0x00b0..0x0243) | Total: 580 bytes (0x0244)
+
+; === ELF64 Header (64 bytes) ===
+0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; e_ident: ELF64 LSB v1
+0010: 03 00 3e 00 01 00 00 00                          ; e_type=ET_DYN, e_machine=EM_X86_64, e_version=1
+0018: b0 00 00 00 00 00 00 00                          ; e_entry = 0x00b0
+0020: 40 00 00 00 00 00 00 00                          ; e_phoff = 64
+0028: 00 00 00 00 00 00 00 00                          ; e_shoff = 0
+0030: 00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00  ; e_flags=0, ehsize=64, phentsize=56, phnum=2
+
+; === Program Header 0: PT_LOAD (PF_R | PF_X, 56 bytes) ===
+0040: 01 00 00 00 05 00 00 00                          ; p_type=PT_LOAD, p_flags=PF_R|PF_X
+0048: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0050: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0058: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0060: 44 02 00 00 00 00 00 00                          ; p_filesz = 580 (0x0244)
+0068: 44 02 00 00 00 00 00 00                          ; p_memsz  = 580 (0x0244)
+0070: 00 10 00 00 00 00 00 00                          ; p_align  = 4096
+
+; === Program Header 1: PT_GNU_STACK (PF_R | PF_W, 56 bytes) ===
+0078: 51 e5 74 64 06 00 00 00                          ; p_type=PT_GNU_STACK, p_flags=PF_R|PF_W
+0080: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0088: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0090: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0098: 00 00 00 00 00 00 00 00                          ; p_filesz = 0
+00a0: 00 00 00 00 00 00 00 00                          ; p_memsz = 0
+00a8: 10 00 00 00 00 00 00 00                          ; p_align = 16
+
+; === Code (404 bytes, entry 0x00b0) ===
+00b0: 5b                            ; pop rbx                  ; argc
+00b1: 4c 8d 64 24 08                ; lea r12, [rsp+8]         ; &argv[1]
+00b6: 48 83 ec 20                   ; sub rsp, 32              ; req(16) + rem(16)
+00ba: 45 31 ed                      ; xor r13d, r13d           ; total_sec = 0
+00bd: 45 31 f6                      ; xor r14d, r14d           ; total_nsec = 0
+00c0: 48 ff cb                      ; dec rbx                  ; argc - 1
+00c3: 0f 84 3e 01 00 00             ; jz 0207 (bad_arg)
+00c9: 49 8b 34 24                   ; mov rsi, [r12]           ; argv[1]
+00cd: 80 3e 2d                      ; cmp byte [rsi], '-'
+00d0: 75 19                         ; jne 00eb (arg_loop)
+00d2: 80 7e 01 2d                   ; cmp byte [rsi+1], '-'
+00d6: 75 13                         ; jne 00eb (arg_loop)
+00d8: 80 7e 02 00                   ; cmp byte [rsi+2], 0
+00dc: 75 0d                         ; jne 00eb (arg_loop)
+00de: 49 83 c4 08                   ; add r12, 8               ; skip "--"
+00e2: 48 ff cb                      ; dec rbx
+00e5: 0f 84 13 01 00 00             ; jz 01fe (exit_ok)
+; arg_loop:
+00eb: 49 8b 34 24                   ; mov rsi, [r12]
+00ef: 45 31 c0                      ; xor r8d, r8d             ; sec = 0
+00f2: 45 31 c9                      ; xor r9d, r9d             ; nsec = 0
+00f5: 45 31 d2                      ; xor r10d, r10d           ; seen_digit = 0
+; int_loop:
+00f8: 0f b6 06                      ; movzx eax, byte [rsi]
+00fb: 2c 30                         ; sub al, '0'
+00fd: 3c 09                         ; cmp al, 9
+00ff: 77 15                         ; ja 0116 (int_done)
+0101: 41 ba 01 00 00 00             ; mov r10d, 1
+0107: 4d 6b c0 0a                   ; imul r8, r8, 10
+010b: 0f b6 c0                      ; movzx eax, al
+010e: 49 01 c0                      ; add r8, rax
+0111: 48 ff c6                      ; inc rsi
+0114: eb e2                         ; jmp 00f8 (int_loop)
+; int_done:
+0116: 80 3e 2e                      ; cmp byte [rsi], '.'
+0119: 75 3c                         ; jne 0157 (check_digits)
+011b: 48 ff c6                      ; inc rsi
+011e: 41 bb 00 e1 f5 05             ; mov r11d, 100000000      ; 10^8 ns weight
+; frac_loop:
+0124: 0f b6 06                      ; movzx eax, byte [rsi]
+0127: 2c 30                         ; sub al, '0'
+0129: 3c 09                         ; cmp al, 9
+012b: 77 2a                         ; ja 0157 (check_digits)
+012d: 41 ba 01 00 00 00             ; mov r10d, 1
+0133: 4d 85 db                      ; test r11, r11
+0136: 74 1a                         ; jz 0152 (frac_skip)
+0138: 0f b6 c0                      ; movzx eax, al
+013b: 49 0f af c3                   ; imul rax, r11
+013f: 49 01 c1                      ; add r9, rax
+0142: 4c 89 d8                      ; mov rax, r11
+0145: 31 d2                         ; xor edx, edx
+0147: b9 0a 00 00 00                ; mov ecx, 10
+014c: 48 f7 f1                      ; div rcx
+014f: 49 89 c3                      ; mov r11, rax
+; frac_skip:
+0152: 48 ff c6                      ; inc rsi
+0155: eb cd                         ; jmp 0124 (frac_loop)
+; check_digits:
+0157: 4d 85 d2                      ; test r10, r10
+015a: 0f 84 a7 00 00 00             ; jz 0207 (bad_arg)
+0160: 0f b6 06                      ; movzx eax, byte [rsi]
+0163: b9 01 00 00 00                ; mov ecx, 1
+0168: 84 c0                         ; test al, al
+016a: 74 29                         ; jz 0195 (apply_mult)
+016c: 80 7e 01 00                   ; cmp byte [rsi+1], 0
+0170: 0f 85 91 00 00 00             ; jne 0207 (bad_arg)
+0176: 3c 73                         ; cmp al, 's'
+0178: 74 1b                         ; je 0195 (apply_mult)
+017a: b9 3c 00 00 00                ; mov ecx, 60
+017f: 3c 6d                         ; cmp al, 'm'
+0181: 74 12                         ; je 0195 (apply_mult)
+0183: b9 10 0e 00 00                ; mov ecx, 3600
+0188: 3c 68                         ; cmp al, 'h'
+018a: 74 09                         ; je 0195 (apply_mult)
+018c: b9 80 51 01 00                ; mov ecx, 86400
+0191: 3c 64                         ; cmp al, 'd'
+0193: 75 72                         ; jne 0207 (bad_arg)
+; apply_mult:
+0195: 4c 0f af c1                   ; imul r8, rcx
+0199: 4c 0f af c9                   ; imul r9, rcx
+019d: 4c 89 c8                      ; mov rax, r9
+01a0: 31 d2                         ; xor edx, edx
+01a2: b9 00 ca 9a 3b                ; mov ecx, 1000000000
+01a7: 48 f7 f1                      ; div rcx
+01aa: 49 01 c0                      ; add r8, rax
+01ad: 4d 01 c5                      ; add r13, r8
+01b0: 49 01 d6                      ; add r14, rdx
+01b3: 49 39 ce                      ; cmp r14, rcx
+01b6: 72 06                         ; jb 01be (next_arg)
+01b8: 49 29 ce                      ; sub r14, rcx
+01bb: 49 ff c5                      ; inc r13
+; next_arg:
+01be: 49 83 c4 08                   ; add r12, 8
+01c2: 48 ff cb                      ; dec rbx
+01c5: 0f 85 20 ff ff ff             ; jnz 00eb (arg_loop)
+; do_sleep:
+01cb: 4c 89 2c 24                   ; mov [rsp], r13           ; req.tv_sec
+01cf: 4c 89 74 24 08                ; mov [rsp+8], r14         ; req.tv_nsec
+; sleep_loop:
+01d4: b8 23 00 00 00                ; mov eax, 35              ; SYS_nanosleep
+01d9: 48 89 e7                      ; mov rdi, rsp
+01dc: 48 8d 74 24 10                ; lea rsi, [rsp+16]
+01e1: 0f 05                         ; syscall
+01e3: 48 83 f8 fc                   ; cmp rax, -4              ; -EINTR
+01e7: 75 15                         ; jne 01fe (exit_ok)
+01e9: 48 8b 44 24 10                ; mov rax, [rsp+16]
+01ee: 48 89 04 24                   ; mov [rsp], rax
+01f2: 48 8b 44 24 18                ; mov rax, [rsp+24]
+01f7: 48 89 44 24 08                ; mov [rsp+8], rax
+01fc: eb d6                         ; jmp 01d4 (sleep_loop)
+; exit_ok:
+01fe: 31 ff                         ; xor edi, edi
+0200: b8 e7 00 00 00                ; mov eax, 231             ; SYS_exit_group
+0205: 0f 05                         ; syscall
+; bad_arg:
+0207: 48 b8 73 6c 65 65 70 3a 20 69 ; movabs rax, 0x69203a7065656c73  ; "sleep: i"
+0211: 48 89 04 24                   ; mov [rsp], rax
+0215: 48 b8 6e 76 61 6c 69 64 0a 00 ; movabs rax, 0x000a64696c61766e  ; "nvalid\n\0"
+021f: 48 89 44 24 08                ; mov [rsp+8], rax
+0224: b8 01 00 00 00                ; mov eax, 1               ; SYS_write
+0229: bf 02 00 00 00                ; mov edi, 2               ; stderr
+022e: 48 89 e6                      ; mov rsi, rsp
+0231: ba 0f 00 00 00                ; mov edx, 15
+0236: 0f 05                         ; syscall
+0238: bf 01 00 00 00                ; mov edi, 1
+023d: b8 e7 00 00 00                ; mov eax, 231             ; SYS_exit_group
+0242: 0f 05                         ; syscall

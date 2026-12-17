@@ -12,11 +12,13 @@
  */
 import { createHash } from "node:crypto";
 
+import type { RoutineContract } from "../catalog/schema.ts";
 import { toHex } from "./bytes.ts";
 import { verifyStructure, type LeafFacts, type Violation } from "./bounds.ts";
+import type { CallContext, CallTarget } from "./calls.ts";
 import { crossCheck, type Disagreement } from "./cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "./decode-x64.ts";
-import { LEAF_PROFILE, type LeafProfile } from "./isa-profile.ts";
+import { LEAF_PROFILE, leafProfileVerdict, type LeafProfile } from "./isa-profile.ts";
 import type { HexLine } from "./parse-hex.ts";
 import { checkSourceTargets, readSourceTargets, type SourceTargets } from "./source-targets.ts";
 
@@ -48,7 +50,7 @@ export type VerifyResult = {
   bytesHex: string | null;
   violatedInvariant: string | null;
   disagreements: Disagreement[];
-  source: SourceTargets | null;
+  sourceTargets: SourceTargets | null;
   sourceLine: number | null;
   intendedLabel: string | null;
   intendedOffset: number | null;
@@ -79,6 +81,8 @@ function digest(bytes: readonly number[]): string {
 export function verifyLeaf(
   bytes: readonly number[],
   profile: LeafProfile = LEAF_PROFILE,
+  callCtx: CallContext | null = null,
+  contract: RoutineContract | null = null,
   source: readonly HexLine[] | null = null,
 ): VerifyResult {
   const base: VerifyResult = {
@@ -98,7 +102,7 @@ export function verifyLeaf(
     bytesHex: null,
     violatedInvariant: null,
     disagreements: [],
-    source: null,
+    sourceTargets: null,
     sourceLine: null,
     intendedLabel: null,
     intendedOffset: null,
@@ -117,10 +121,26 @@ export function verifyLeaf(
     };
   }
 
+  // Decoding is separate from the allowlist. The decoder reads every form it knows;
+  // the frozen v1 profile decides which of them a leaf may contain.
+  for (const insn of decoded.insns) {
+    const verdict = leafProfileVerdict(insn);
+    if (verdict.ok === false) {
+      return {
+        ...base,
+        code: verdict.code,
+        message: verdict.message,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        violatedInvariant: "decoding",
+      };
+    }
+  }
+
   const instructions = summarize(decoded.insns);
   base.instructions = instructions;
 
-  const structure = verifyStructure(decoded.insns, bytes.length, profile);
+  const structure = verifyStructure(decoded.insns, bytes.length, profile, callCtx, contract);
   if (structure.ok === false) {
     const bad = structure as Violation;
     return {
@@ -160,7 +180,7 @@ export function verifyLeaf(
         actualTarget: bad.actualTarget,
       };
     }
-    base.source = { lines: read.lines, labels: read.labels, checked: read.claims.length };
+    base.sourceTargets = { lines: read.lines, labels: read.labels, checked: read.claims.length };
     const claim = checkSourceTargets(read.claims, decoded.insns);
     if (claim !== null) {
       return {
@@ -188,4 +208,5 @@ export function verifyLeaf(
 }
 
 export { LEAF_PROFILE };
-export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement, HexLine, SourceTargets };
+export { contractEntryState, spanInterval, limitValue, MAX_LENGTH_VARS } from "./contract-check.ts";
+export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement, CallContext, CallTarget, HexLine, SourceTargets };

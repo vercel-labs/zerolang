@@ -1,0 +1,88 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "sys/futex_wake",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-catalog-v1",
+  "verification_mode": "audited_syscall_primitive",
+  "code_sha256": "sha256:9801301a241bc54ca0855cca2d5693b7897706960175c2ed6ec31ee8c3ebeb28",
+  "code_bytes": 28,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "uaddr",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "arena",
+          "stack",
+          "scratch"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 4
+        },
+        "align": 4,
+        "nullable": false
+      },
+      {
+        "reg": "rsi",
+        "name": "count",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 2147483647
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "woken",
+        "kind": "int",
+        "width": 64,
+        "signed": true,
+        "min": -4095,
+        "max": 2147483647,
+        "max_param": "rsi"
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rcx",
+      "rdx",
+      "rsi",
+      "r8",
+      "r10",
+      "r11",
+      "flags"
+    ],
+    "preserves": [
+      "rbx",
+      "rsp",
+      "rbp",
+      "rdi",
+      "r9",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "syscall:futex",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "os_blocking",
+    "max_iterations": null
+  }
+}
