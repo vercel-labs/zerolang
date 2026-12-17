@@ -5,8 +5,8 @@
   "target": "linux-x86_64",
   "isa_profile": "zerolang-simd-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:814a6ecd86b48ae2f22150be08e8f6851ff6e930363eb9dc3bb933bc9833f7c6",
-  "code_bytes": 682,
+  "code_sha256": "sha256:44ce5c066ba4aaf0d52b975cf6c2de1c93a335685290b5d6aedcd70451339b0a",
+  "code_bytes": 802,
   "rodata": null,
   "allowed_entry_offsets": [
     0
@@ -25,8 +25,15 @@
           "arena"
         ],
         "span_bytes": {
-          "op": "const",
-          "value": 32
+          "op": "mul",
+          "a": {
+            "op": "param",
+            "reg": "r9"
+          },
+          "b": {
+            "op": "const",
+            "value": 64
+          }
         },
         "align": 16,
         "nullable": false
@@ -35,7 +42,7 @@
         "reg": "rsi",
         "name": "ray",
         "kind": "struct_ptr",
-        "struct_type": "ray_v1",
+        "struct_type": "ray3_v1",
         "access": "read",
         "regions": [
           "buf",
@@ -55,9 +62,10 @@
         "reg": "rdx",
         "name": "hit_out",
         "kind": "struct_ptr",
-        "struct_type": "hit_v1",
+        "struct_type": "hit3_v1",
         "access": "write",
         "regions": [
+          "buf",
           "scratch",
           "stack",
           "arena"
@@ -81,8 +89,15 @@
           "arena"
         ],
         "span_bytes": {
-          "op": "const",
-          "value": 48
+          "op": "mul",
+          "a": {
+            "op": "param",
+            "reg": "r9"
+          },
+          "b": {
+            "op": "const",
+            "value": 48
+          }
         },
         "align": 16,
         "nullable": false
@@ -93,6 +108,7 @@
         "kind": "ptr",
         "access": "readwrite",
         "regions": [
+          "buf",
           "scratch",
           "stack",
           "arena"
@@ -101,8 +117,17 @@
           "op": "const",
           "value": 256
         },
-        "align": 16,
+        "align": 4,
         "nullable": false
+      },
+      {
+        "reg": "r9",
+        "name": "n_tris",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 65535
       },
       {
         "reg": "xmm0",
@@ -146,20 +171,20 @@
       "flags"
     ],
     "preserves": [
+      "rbx",
       "rcx",
       "rdx",
-      "rbx",
-      "rsp",
-      "rbp",
       "rsi",
       "rdi",
+      "rbp",
+      "rsp",
       "r8",
       "r12",
       "r13",
       "r14",
       "r15"
     ],
-    "stack_bytes": 32,
+    "stack_bytes": 48,
     "stack_align": 8
   },
   "memory": {
@@ -199,8 +224,15 @@
   "termination": {
     "kind": "nested_bounded_loop",
     "max_iterations": {
-      "op": "const",
-      "value": 131072
+      "op": "mul",
+      "a": {
+        "op": "param",
+        "reg": "r9"
+      },
+      "b": {
+        "op": "const",
+        "value": 4
+      }
     }
   }
 }

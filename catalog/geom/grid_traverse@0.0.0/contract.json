@@ -5,8 +5,8 @@
   "target": "linux-x86_64",
   "isa_profile": "zerolang-simd-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:7daea26de52a798b790d3acf477e23c7e777b3416b959c121000929979b5f80c",
-  "code_bytes": 1072,
+  "code_sha256": "sha256:513557f089e5fa14c8d71ed603844d840b59ef6c1559b40e44eb08a35bc9528d",
+  "code_bytes": 1171,
   "rodata": null,
   "allowed_entry_offsets": [
     0
@@ -17,7 +17,7 @@
         "reg": "rdi",
         "name": "grid_hdr",
         "kind": "struct_ptr",
-        "struct_type": "grid_hdr_v1",
+        "struct_type": "grid3_hdr_v1",
         "access": "read",
         "regions": [
           "buf",
@@ -45,8 +45,8 @@
           "arena"
         ],
         "span_bytes": {
-          "op": "const",
-          "value": 1
+          "op": "param",
+          "reg": "r9"
         },
         "align": 1,
         "nullable": false
@@ -55,7 +55,7 @@
         "reg": "rdx",
         "name": "ray",
         "kind": "struct_ptr",
-        "struct_type": "ray_v1",
+        "struct_type": "ray3_v1",
         "access": "read",
         "regions": [
           "buf",
@@ -75,9 +75,10 @@
         "reg": "rcx",
         "name": "hit_out",
         "kind": "struct_ptr",
-        "struct_type": "hit_v1",
+        "struct_type": "hit3_v1",
         "access": "write",
         "regions": [
+          "buf",
           "scratch",
           "stack",
           "arena"
@@ -96,7 +97,16 @@
         "width": 32,
         "signed": false,
         "min": 0,
-        "max": 65535
+        "max": 65536
+      },
+      {
+        "reg": "r9",
+        "name": "voxel_bytes",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 67108864
       },
       {
         "reg": "xmm0",
@@ -141,13 +151,13 @@
       "flags"
     ],
     "preserves": [
+      "rbx",
       "rcx",
       "rdx",
-      "rbx",
-      "rsp",
-      "rbp",
       "rsi",
       "rdi",
+      "rbp",
+      "rsp",
       "r12",
       "r13",
       "r14",

@@ -17,8 +17,8 @@ type BvhSpec = {
 
 const PR7_ROUTINES: readonly BvhSpec[] = [
   { id: "geom/bvh_build_sah", dir: "catalog/geom/bvh_build_sah@0.0.0", expectedBytes: 1341, expectedStack: 144 },
-  { id: "geom/bvh_traverse", dir: "catalog/geom/bvh_traverse@0.0.0", expectedBytes: 682, expectedStack: 32 },
-  { id: "geom/grid_traverse", dir: "catalog/geom/grid_traverse@0.0.0", expectedBytes: 1072, expectedStack: 112 },
+  { id: "geom/bvh_traverse", dir: "catalog/geom/bvh_traverse@0.0.0", expectedBytes: 802, expectedStack: 48 },
+  { id: "geom/grid_traverse", dir: "catalog/geom/grid_traverse@0.0.0", expectedBytes: 1171, expectedStack: 112 },
 ];
 
 test("PR 7: all 3 geom acceleration bundles pass catalog validate and catalog verify", () => {
@@ -94,8 +94,8 @@ p_trav, addr_trav = load_bin("geom/bvh_traverse@0.0.0")
 p_grid, addr_grid = load_bin("geom/grid_traverse@0.0.0")
 
 fn_build = ctypes.CFUNCTYPE(u32, u64, u32, u64, u64)(addr_build)
-fn_trav = ctypes.CFUNCTYPE(u32, u64, u64, u64, u64, u64, f32_c)(addr_trav)
-fn_grid = ctypes.CFUNCTYPE(u32, u64, u64, u64, u64, u32, f32_c)(addr_grid)
+fn_trav = ctypes.CFUNCTYPE(u32, u64, u64, u64, u64, u64, u32, f32_c)(addr_trav)
+fn_grid = ctypes.CFUNCTYPE(u32, u64, u64, u64, u64, u32, u32, f32_c)(addr_grid)
 
 def cross3(a, b):
     return [
@@ -224,7 +224,7 @@ for name, tris_in in mesh_configs:
         tmax = f32(rng.uniform(2.0, 25.0))
         p_ray.seek(0)
         p_ray.write(make_ray_bytes(orig, d))
-        got_hit = fn_trav(a_nodes, a_ray, a_hit, a_tris, a_stk, tmax)
+        got_hit = fn_trav(a_nodes, a_ray, a_hit, a_tris, a_stk, n, tmax)
         want = brute_force(reordered, orig, d, tmax)
         if want is None:
             assert got_hit == 0, (name, r_i, "unexpected hit")
@@ -326,7 +326,7 @@ p_vox.write(vox)
 # max_steps = 0 must miss
 p_ray.seek(0)
 p_ray.write(make_ray_bytes([0.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]))
-assert fn_grid(a_hdr, a_vox, a_ray, a_hit, 0, f32(100.0)) == 0
+assert fn_grid(a_hdr, a_vox, a_ray, a_hit, 0, len(vox), f32(100.0)) == 0
 
 dda_hits = 0
 for r_i in range(500):
@@ -342,7 +342,7 @@ for r_i in range(500):
     max_s = rng.choice([2, 8, 64])
     p_ray.seek(0)
     p_ray.write(make_ray_bytes(orig, d))
-    got = fn_grid(a_hdr, a_vox, a_ray, a_hit, max_s, tmax)
+    got = fn_grid(a_hdr, a_vox, a_ray, a_hit, max_s, len(vox), tmax)
     want = dda_ref(bmin, cell, (nx, ny, nz), vox, orig, d, max_s, tmax)
     if want is None:
         assert got == 0, ("dda unexpected hit", orig, d, max_s, tmax)
@@ -356,6 +356,69 @@ for r_i in range(500):
         assert (gnx, gny, gnz) == tuple(want[4]), ((gnx,gny,gnz), want[4])
 
 assert total_hits > 300 and dda_hits > 50
+
+# 4. Contract-minimum PROT_NONE guard-page tests + hostile BVH and grid inputs
+libc = ctypes.CDLL("libc.so.6")
+libc.mprotect.argtypes = [u64, ctypes.c_size_t, ctypes.c_int]
+libc.mprotect.restype = ctypes.c_int
+
+def alloc_guarded_tail(nbytes):
+    p = mmap.mmap(-1, 8192, prot=mmap.PROT_READ | mmap.PROT_WRITE)
+    base = ctypes.addressof(ctypes.c_char.from_buffer(p))
+    assert libc.mprotect(base + 4096, 4096, 0) == 0
+    return p, base + 4096 - nbytes
+
+# 4a. bvh_traverse: contract-minimum 1-triangle buffers (64 B nodes, 48 B tris) before PROT_NONE guard pages
+pg_nodes, ag_nodes = alloc_guarded_tail(64)
+pg_tris, ag_tris = alloc_guarded_tail(48)
+pg_tris.seek(4096 - 48)
+pg_tris.write(struct.pack("<12f", 0.0,0.0,0.0,0.0, 1.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0))
+p_ray.seek(0)
+p_ray.write(make_ray_bytes([0.25, 0.25, -2.0, 0.0], [0.0, 0.0, 1.0, 0.0]))
+
+# Valid 1-triangle root leaf hits cleanly at exact end of guarded page
+pg_nodes.seek(4096 - 64)
+pg_nodes.write(struct.pack("<3fI3fI", -1,-1,-1, 0, 2,2,2, 1))
+assert fn_trav(ag_nodes, a_ray, a_hit, ag_tris, a_stk, 1, f32(100.0)) == 1
+
+# n_tris == 0 and n_tris > 65535 return 0 without touching guarded buffers
+assert fn_trav(ag_nodes, a_ray, a_hit, ag_tris, a_stk, 0, f32(100.0)) == 0
+assert fn_trav(ag_nodes, a_ray, a_hit, ag_tris, a_stk, 65536, f32(100.0)) == 0
+
+# Hostile BVH nodes: OOB leaf index, count > n_tris, u32 wraparound, OOB internal children, cyclic root
+for left_first, count in (
+    (1, 1),
+    (999999, 1),
+    (0, 2),
+    (0xffffffff, 2),
+    (1, 0),
+    (999999, 0),
+    (0xffffffff, 0),
+    (0, 0),
+):
+    pg_nodes.seek(4096 - 64)
+    pg_nodes.write(struct.pack("<3fI3fI3fI3fI", -1,-1,-1, left_first, 2,2,2, count, -1,-1,-1, 0, 2,2,2, 0))
+    assert fn_trav(ag_nodes, a_ray, a_hit, ag_tris, a_stk, 1, f32(100.0)) == 0, (left_first, count)
+
+# 4b. grid_traverse: contract-minimum 1-byte voxel buffer before PROT_NONE guard page
+pg_vox, ag_vox = alloc_guarded_tail(1)
+pg_vox.seek(4095); pg_vox.write(bytes([1]))
+p_hdr.seek(0); p_hdr.write(struct.pack("<12f4I", 0,0,0,0, 1,1,1,0, 1,1,1,0, 1,1,1,0))
+p_ray.seek(0); p_ray.write(make_ray_bytes([0.5, 0.5, -1.0, 0.0], [0.0, 0.0, 1.0, 0.0]))
+assert fn_grid(a_hdr, ag_vox, a_ray, a_hit, 16, 1, f32(10.0)) == 1
+
+# Hostile voxel_bytes (0 or > 67108864) and hostile header dims (nx*ny*nz > voxel_bytes or overflow)
+assert fn_grid(a_hdr, ag_vox, a_ray, a_hit, 16, 0, f32(10.0)) == 0
+assert fn_grid(a_hdr, ag_vox, a_ray, a_hit, 16, 67108865, f32(10.0)) == 0
+for bx, by, bz in (
+    (2, 1, 1),
+    (100, 100, 100),
+    (65536, 65536, 1),
+    (0xffffffff, 2, 2),
+    (0, 1, 1),
+):
+    p_hdr.seek(0); p_hdr.write(struct.pack("<12f4I", 0,0,0,0, 1,1,1,0, 1,1,1,0, bx,by,bz,0))
+    assert fn_grid(a_hdr, ag_vox, a_ray, a_hit, 16, 1, f32(10.0)) == 0, (bx, by, bz)
 print("ALL_PR7_ORACLES_OK", total_hits, dda_hits)
 `;
   const res = spawnSync("python3", ["-c", pyScript, ROOT], { encoding: "utf8" });

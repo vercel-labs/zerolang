@@ -1,0 +1,34 @@
+0000: 0f 28 d9                         ; movaps xmm3,xmm1
+0003: 0f 59 d8                         ; mulps xmm3,xmm0
+0006: 0f 28 e3                         ; movaps xmm4,xmm3
+0009: 0f c6 e4 55                      ; shufps xmm4,xmm4,0x55
+000d: f3 0f 58 dc                      ; addss xmm3,xmm4
+0011: 0f 12 e3                         ; movhlps xmm4,xmm3
+0014: f3 0f 58 dc                      ; addss xmm3,xmm4
+0018: 0f c6 db 00                      ; shufps xmm3,xmm3,0x0
+001c: 0f 59 d8                         ; mulps xmm3,xmm0
+001f: 0f 5c cb                         ; subps xmm1,xmm3
+0022: 0f c6 d2 00                      ; shufps xmm2,xmm2,0x0
+0026: 0f 59 ca                         ; mulps xmm1,xmm2
+0029: 0f 28 d8                         ; movaps xmm3,xmm0
+002c: 0f 5c d9                         ; subps xmm3,xmm1
+002f: 0f 28 e3                         ; movaps xmm4,xmm3
+0032: 0f 59 e4                         ; mulps xmm4,xmm4
+0035: 0f 28 ec                         ; movaps xmm5,xmm4
+0038: 0f c6 ed 55                      ; shufps xmm5,xmm5,0x55
+003c: f3 0f 58 e5                      ; addss xmm4,xmm5
+0040: 0f 12 ec                         ; movhlps xmm5,xmm4
+0043: f3 0f 58 e5                      ; addss xmm4,xmm5
+0047: b8 60 42 a2 0d                   ; mov eax,0x0da24260
+004c: 66 0f 6e e8                      ; movd xmm5,eax
+0050: 0f 2e e5                         ; ucomiss xmm4,xmm5
+0053: 72 1a                            ; jb 0x6f
+0055: f3 0f 51 e4                      ; sqrtss xmm4,xmm4
+0059: 0f c6 e4 00                      ; shufps xmm4,xmm4,0x0
+005d: 0f 5e dc                         ; divps xmm3,xmm4
+0060: 0f 57 ed                         ; xorps xmm5,xmm5
+0063: 0f 12 e3                         ; movhlps xmm4,xmm3
+0066: 0f 14 e5                         ; unpcklps xmm4,xmm5
+0069: 0f 28 c3                         ; movaps xmm0,xmm3
+006c: 0f 16 c4                         ; movlhps xmm0,xmm4
+006f: c3                               ; ret
