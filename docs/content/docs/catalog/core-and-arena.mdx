@@ -1,6 +1,6 @@
 ---
 title: Core & arena routines
-description: Complete ABI, byte size, test case count, and verification status for all 17 core and 3 arena catalog bundles at version 0.0.0
+description: Complete ABI, byte size, test case count, and verification status for all 19 core and 3 arena catalog bundles at version 0.0.0
 summary: Register conventions, clobbers, side-effect classes, and measured sizes for every core/* and arena/* routine.
 related:
   - /docs/catalog
@@ -8,12 +8,12 @@ related:
   - /docs/catalog/syscalls
 ---
 
-All 20 routines below are declared `self_verified` with `0` bytes of stack allocation and preserve
+All 22 routines below are declared `self_verified` with `0` bytes of stack allocation and preserve
 every callee-saved register (`rbx`, `rbp`, `r12`–`r15`). Each bundle includes `convention.md`,
 `intent.md`, `proof-card.md`, `x86_64.bin`, `x86_64.hex`, `contract.json`, `manifest.json`, and
 `tests/public.json`.
 
-## 1. Core routines (`catalog/core/*@0.0.0`)
+## Core routines (`catalog/core/*@0.0.0`)
 
 | Routine | Bytes | Cases | Side effects | `leaf-v1` status |
 | --- | --- | --- | --- | --- |
@@ -23,10 +23,12 @@ every callee-saved register (`rbx`, `rbp`, `r12`–`r15`). Each bundle includes 
 | `core/fnv1a_64` | <Num>41</Num> | <Num>10</Num> | `pure` | `verified` |
 | `core/parse_u64_dec` | <Num>87</Num> | <Num>15</Num> | `pure` | `verified` |
 | `core/parse_u64_hex` | <Num>95</Num> | <Num>14</Num> | `pure` | `verified` |
+| `core/adler32` | <Num>100</Num> | <Num>8</Num> | `pure` | `verified` |
 | `core/hash64_fast` | <Num>125</Num> | <Num>10</Num> | `pure` | `verified` |
 | `core/parse_i64_dec` | <Num>127</Num> | <Num>16</Num> | `pure` | `verified` |
 | `core/memcpy` | <Num>54</Num> | <Num>10</Num> | `mem_write` | `non-monotone-back-edge` |
 | `core/memcmp` | <Num>60</Num> | <Num>12</Num> | `pure` | `non-monotone-back-edge` |
+| `core/crc32` | <Num>62</Num> | <Num>8</Num> | `pure` | `verified` |
 | `core/memset` | <Num>63</Num> | <Num>10</Num> | `mem_write` | `non-monotone-back-edge` |
 | `core/span_eq` | <Num>68</Num> | <Num>11</Num> | `pure` | `non-monotone-back-edge` |
 | `core/fmt_u64_hex` | <Num>71</Num> | <Num>10</Num> | `mem_write` | `non-monotone-back-edge` |
@@ -35,7 +37,7 @@ every callee-saved register (`rbx`, `rbp`, `r12`–`r15`). Each bundle includes 
 | `core/fmt_u64_dec` | <Num>123</Num> | <Num>10</Num> | `mem_write` | `non-monotone-back-edge` |
 | `core/fmt_i64_dec` | <Num>143</Num> | <Num>9</Num> | `mem_write` | `capacity-overflow` |
 
-### 1.1 Register ABI and clobbers
+### Register ABI and clobbers
 
 | Routine | Parameters & returns | Clobbers |
 | --- | --- | --- |
@@ -49,13 +51,15 @@ every callee-saved register (`rbx`, `rbp`, `r12`–`r15`). Each bundle includes 
 | `core/memcpy`, `memmove` | `rdi:dst, rsi:src, rdx:len -> rax:dst_out` | `rax`, `rcx`, `r8`, `r9`, `flags` |
 | `core/memset` | `rdi:dst, rsi:byte, rdx:len -> rax:dst_out` | `rax`, `rcx`, `r8`, `r9`, `flags` |
 | `core/memcmp` | `rdi:a, rsi:b, rdx:len -> rax:diff` | `rax`, `rcx`, `r8`, `r9`, `flags` |
+| `core/crc32` | `rdi:buf, rsi:len, rdx:seed -> rax:crc` | `rax`, `rcx`, `r8`, `r9`, `r10`, `flags` |
+| `core/adler32` | `rdi:buf, rsi:len, rdx:seed -> rax:adler` | `rax`, `rcx`, `r8`, `r9`, `r10`, `flags` |
 | `core/span_eq` | `rdi:a_ptr, rsi:a_len, rdx:b_ptr, rcx:b_len -> rax:equal` | `rax`, `r8`, `r9`, `r10`, `flags` |
 | `core/fmt_u64_hex` | `rdi:dst, rsi:val -> rax:written` | `rax`, `rcx`, `rdx`, `flags` |
 | `core/fmt_u64_dec` | `rdi:dst, rsi:val -> rax:written` | `rax`, `rcx`, `rdx`, `r8`–`r10`, `flags` |
 | `core/fmt_i64_dec` | `rdi:dst, rsi:val -> rax:written` | `rax`, `rcx`, `rdx`, `r8`–`r11`, `flags` |
 | `core/sort_u64` | `rdi:arr, rsi:count -> (in-place)` | `rax`, `rcx`, `rdx`, `r8`–`r11`, `flags` |
 
-## 2. Arena routines (`catalog/arena/*@0.0.0`)
+## Arena routines (`catalog/arena/*@0.0.0`)
 
 The arena domain provides a fixed-buffer bump allocator operating on a caller-owned `arena` struct
 pointer (`stateful_arena`, `straight_line`, `0` stack bytes).

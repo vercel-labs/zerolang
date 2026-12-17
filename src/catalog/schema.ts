@@ -46,7 +46,9 @@ export type SideEffectClass =
   | "syscall:read"
   | "syscall:write"
   | "syscall:exit"
-  | "syscall:mmap_rw";
+  | "syscall:mmap_rw"
+  | "syscall:futex"
+  | "syscall:clone";
 
 export const SIDE_EFFECT_CLASSES: readonly SideEffectClass[] = [
   "pure",
@@ -56,6 +58,8 @@ export const SIDE_EFFECT_CLASSES: readonly SideEffectClass[] = [
   "syscall:write",
   "syscall:exit",
   "syscall:mmap_rw",
+  "syscall:futex",
+  "syscall:clone",
 ];
 
 export type VerificationMode = "self_verified" | "audited_syscall_primitive";

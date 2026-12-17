@@ -1,6 +1,6 @@
 ---
 title: Syscall primitives
-description: Complete ABI, byte size, side-effect class, and clobber reference for all 13 catalog/sys/*@0.0.0 audited syscall bundles
+description: Complete ABI, byte size, side-effect class, and clobber reference for all 16 catalog/sys/*@0.0.0 audited syscall bundles
 summary: Audited Linux x86-64 syscall wrapper bundles for file I/O, directory scanning, memory mapping, and process exit.
 related:
   - /docs/catalog
@@ -9,13 +9,15 @@ related:
   - /docs/cli
 ---
 
-All 13 bundles under `catalog/sys/` wrap Linux `x86_64` system calls with `verification_mode: "audited_syscall_primitive"`,
-`termination.kind: "os_blocking"`, and `0` bytes of stack allocation. Because `zerolang-leaf-v1`
-forbids `syscall` (`0f 05`) and allows only `pure` side effects, every `sys/*` bundle is rejected by
+All 16 bundles under `catalog/sys/` wrap Linux `x86_64` system calls or a clone of the calling
+process with `verification_mode: "audited_syscall_primitive"` and `termination.kind: "os_blocking"`.
+Fifteen of them allocate no stack of their own, and `sys/spawn_worker` reserves 32 bytes for the
+clone call. Because `zerolang-leaf-v1` forbids `syscall` (`0f 05`) and allows only `pure` side
+effects, every `sys/*` bundle is rejected by
 standalone `verifyLeaf` with `opcode-not-allowed` and by `verify-leaf --calls` with
 `capability-denied`.
 
-## 1. Shipped `catalog/sys/*@0.0.0` bundles
+## Shipped `catalog/sys/*@0.0.0` bundles
 
 Every routine preserves callee-saved registers (`rbx`, `rbp`, `r12`–`r15`) and clobbers at least
 `rax`, `rcx`, `r11`, and `flags` (as required by the x86-64 `syscall` instruction). Four-argument
@@ -37,12 +39,21 @@ and six-argument wrappers move `rcx` to `r10` per the Linux `x86_64` kernel ABI 
 | `sys/newfstatat` | <Num>11</Num> | <Num>3</Num> | `syscall:read` | `rdi:dirfd, rsi:pathname, rdx:statbuf, rcx:flags -> rax:status` | `r10` |
 | `sys/openat` | <Num>11</Num> | <Num>3</Num> | `syscall:write` | `rdi:dirfd, rsi:pathname, rdx:flags, rcx:mode -> rax:fd` | `r10` |
 | `sys/write_all` | <Num>52</Num> | <Num>5</Num> | `syscall:write` | `rdi:fd, rsi:buf, rdx:count -> rax:bytes_written` | `rdx`, `rsi`, `r8` |
+| `sys/futex_wait` | <Num>18</Num> | <Num>5</Num> | `syscall:futex` | `rdi:uaddr, rsi:expected -> rax:status` | `rdx`, `rsi`, `r8`, `r10` |
+| `sys/futex_wake` | <Num>28</Num> | <Num>5</Num> | `syscall:futex` | `rdi:uaddr, rsi:count -> rax:woken` | `rdx`, `rsi`, `r8`, `r10` |
+| `sys/spawn_worker` | <Num>247</Num> | <Num>5</Num> | `syscall:clone` | `rdi:worker, rsi:arg, rdx:stack_bytes -> rax:tid` | `rdx`, `rsi`, `rdi`, `r8`, `r9`, `r10` |
 
-## 2. Error convention and auditing
+## Error convention and auditing
 
 - Each single-instruction wrapper returns the raw Linux kernel `rax` value: non-negative on success,
   or `-errno` in `[-4095, -1]` on failure.
 - `sys/write_all` loops over short `write` returns until all `count` bytes are written or a negative
   error code is returned.
+- `sys/futex_wait` and `sys/futex_wake` pass the word address and the expected value or wake count
+  straight to `futex`, so their return value is the kernel's: `0`, `-11` (`EAGAIN`), `-4`
+  (`EINTR`), or `-22` (`EINVAL`) for a misaligned address.
+- `sys/spawn_worker` maps a stack with a guard page at each end, calls `clone` with the worker's
+  address, and returns the thread id. A worker that returns faults instead of exiting through
+  `sys/exit`.
 - Every `sys/*` bundle is validated by `zero catalog validate` and exercised inside `guest-exec` by
   `test/catalog-group-c.test.ts`.

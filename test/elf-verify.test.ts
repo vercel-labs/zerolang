@@ -1,0 +1,924 @@
+/**
+ * The whole-image ELF64 verifier.
+ *
+ * The fixture is hand-written: the instruction bytes are literals, and the ELF header and
+ * program headers are written around them here, the way a hand-authored image carries its
+ * own header. Nothing in this file is assembled or produced by a compiler.
+ *
+ * Every positive fixture is paired with negatives that change exactly one property, so a
+ * refusal names the check that caught it rather than some later consequence.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { runCli } from "./harness.ts";
+import {
+  ENVELOPE_HEX,
+  LEAF_VA,
+  verifyElf,
+  type AuthoredRange,
+  type CatalogRange,
+  type ElfVerifyResult,
+} from "../src/verify/elf.ts";
+
+/*
+ * The v1 envelope, written out independently of the verifier's own constant so a wrong
+ * pin in either place shows up as a failure. 141 bytes: read(0, 0x402000, 4096), call the
+ * leaf at 0x401100, print rax in decimal and a newline, exit_group(0).
+ */
+const ENVELOPE: string =
+  "31c0" +
+  "31ff" +
+  "be00204000" +
+  "ba00100000" +
+  "0f05" +
+  "4889c6" +
+  "4885c0" +
+  "7902" +
+  "31f6" +
+  "bf00204000" +
+  "e8dc000000" +
+  "4889c3" +
+  "4531c0" +
+  "4885db" +
+  "7909" +
+  "48f7db" +
+  "41b801000000" +
+  "bf00384000" +
+  "c6070a" +
+  "4989fa" +
+  "41b90a000000" +
+  "4889d8" +
+  "31d2" +
+  "49f7f1" +
+  "80c230" +
+  "48ffcf" +
+  "8817" +
+  "4889c3" +
+  "4885db" +
+  "75e8" +
+  "4585c0" +
+  "7406" +
+  "48ffcf" +
+  "c6072d" +
+  "4889fe" +
+  "4c89d2" +
+  "4829fa" +
+  "48ffc2" +
+  "bf01000000" +
+  "b801000000" +
+  "0f05" +
+  "31ff" +
+  "b8e7000000" +
+  "0f05";
+
+/** `xor eax, eax` ; `ret`. A hand-authored leaf. */
+const LEAF: string = "31c0c3";
+
+/** The bytes of `catalog/sys/exit@0.0.0`: `mov eax, 231` ; `syscall` ; `jmp -9`. */
+const CATALOG_EXIT: string = "b8e70000000f05ebf7";
+
+const HEADER_BYTES: number = 0x120;
+const CODE_OFFSET: number = 0x1000;
+const CODE_VA: number = 0x401000;
+const CODE_SIZE: number = 0x400;
+const DATA_OFFSET: number = 0x2000;
+const DATA_VA: number = 0x402000;
+const DATA_SIZE: number = 0x2000;
+const DATA_FILE_SIZE: number = 0x1000;
+
+const LEAF_RANGE_OFFSET: number = 0x1100;
+const LEAF_CAPACITY: number = 0x80;
+const LEAF_USED: number = 3;
+const CATALOG_OFFSET: number = 0x1180;
+const CATALOG_CAPACITY: number = 0x10;
+const CATALOG_USED: number = 9;
+
+function parseHex(hex: string): number[] {
+  const clean = hex.replace(/\s+/g, "");
+  const out: number[] = [];
+  for (let i = 0; i < clean.length; i += 2) {
+    out.push(parseInt(clean.slice(i, i + 2), 16));
+  }
+  return out;
+}
+
+function cc(count: number): string {
+  let out = "";
+  for (let i = 0; i < count; i++) {
+    out += "cc";
+  }
+  return out;
+}
+
+/** The RX payload: envelope, trap padding, leaf, trap padding, catalog range, padding. */
+function codeHex(options: { leafHex?: string; leafUsed?: number; leafHexLength?: number } = {}): string {
+  const leafHex = options.leafHex ?? LEAF;
+  const leafUsed = options.leafHexLength ?? options.leafUsed ?? parseHex(leafHex).length;
+  const envelope = parseHex(ENVELOPE).length;
+  return (
+    ENVELOPE +
+    cc(LEAF_RANGE_OFFSET - CODE_OFFSET - envelope) +
+    leafHex +
+    cc(LEAF_CAPACITY - leafUsed) +
+    CATALOG_EXIT +
+    cc(CATALOG_CAPACITY - parseHex(CATALOG_EXIT).length) +
+    cc(CODE_SIZE - (CATALOG_OFFSET - CODE_OFFSET) - CATALOG_CAPACITY)
+  );
+}
+
+function write16(out: Uint8Array, at: number, value: number): void {
+  out[at] = value & 0xff;
+  out[at + 1] = (value >> 8) & 0xff;
+}
+
+function write32(out: Uint8Array, at: number, value: number): void {
+  let v = value;
+  for (let i = 0; i < 4; i++) {
+    out[at + i] = v & 0xff;
+    v = Math.floor(v / 256);
+  }
+}
+
+function write64(out: Uint8Array, at: number, value: number): void {
+  write32(out, at, value % 4294967296);
+  write32(out, at + 4, Math.floor(value / 4294967296));
+}
+
+/** A program header: type, flags, offset, vaddr, filesz, memsz. The other fields are zero. */
+function writeProgramHeader(
+  out: Uint8Array,
+  index: number,
+  type: number,
+  flags: number,
+  offset: number,
+  vaddr: number,
+  fileSize: number,
+  memorySize: number,
+): void {
+  const at = 64 + index * 56;
+  write32(out, at, type);
+  write32(out, at + 4, flags);
+  write64(out, at + 8, offset);
+  write64(out, at + 16, vaddr);
+  write64(out, at + 24, vaddr);
+  write64(out, at + 32, fileSize);
+  write64(out, at + 40, memorySize);
+  write64(out, at + 48, 0x1000);
+}
+
+type ImageShape = {
+  /** Replace the RX payload. */
+  codeHex?: string;
+  /** e_entry, defaulting to the pinned envelope. */
+  entry?: number;
+  /** e_type, defaulting to ET_EXEC. */
+  type?: number;
+  /** e_machine, defaulting to EM_X86_64. */
+  machine?: number;
+  /** ELF class byte, defaulting to ELFCLASS64. */
+  elfClass?: number;
+  /** Number of program headers written, defaulting to four. */
+  phnum?: number;
+  /** e_phoff, defaulting to 64. */
+  phoff?: number;
+  /** Leave out PT_GNU_STACK. */
+  dropStack?: boolean;
+  /** Give PT_GNU_STACK PF_X. */
+  execStack?: boolean;
+  /** Permissions of the read-write segment, defaulting to rw. */
+  dataFlags?: number;
+  /** Permissions of the executable segment, defaulting to rx. */
+  codeFlags?: number;
+  /** File size of the read-write segment, defaulting to 0. */
+  dataFileSize?: number;
+  /** Address of the read-write segment, defaulting to 0x402000. */
+  dataVaddr?: number;
+  /** File offset of the executable segment, defaulting to 0x1000. */
+  codeOffset?: number;
+  /** Add one SHT_RELA section header at file offset 0x200. */
+  relaSection?: boolean;
+};
+
+/** A whole static ELF64 image laid out at the addresses the envelope names. */
+function image(shape: ImageShape = {}): Uint8Array {
+  const payload = parseHex(shape.codeHex ?? codeHex());
+  const out = new Uint8Array(DATA_OFFSET + DATA_FILE_SIZE);
+  out[0] = 0x7f;
+  out[1] = 0x45;
+  out[2] = 0x4c;
+  out[3] = 0x46;
+  out[4] = shape.elfClass ?? 2;
+  out[5] = 1;
+  out[6] = 1;
+  out[7] = 0;
+  write16(out, 16, shape.type ?? 2);
+  write16(out, 18, shape.machine ?? 62);
+  write32(out, 20, 1);
+  write64(out, 24, shape.entry ?? CODE_VA);
+  write64(out, 32, shape.phoff ?? 64);
+  write64(out, 40, shape.relaSection === true ? 0x200 : 0);
+  write32(out, 48, 0);
+  write16(out, 52, 64);
+  write16(out, 54, 56);
+  write16(out, 56, shape.phnum ?? 4);
+  write16(out, 58, 64);
+  write16(out, 60, shape.relaSection === true ? 1 : 0);
+  write16(out, 62, 0);
+
+  writeProgramHeader(out, 0, 1, 4, 0, 0x400000, HEADER_BYTES, HEADER_BYTES);
+  writeProgramHeader(
+    out,
+    1,
+    1,
+    shape.codeFlags ?? 5,
+    shape.codeOffset ?? CODE_OFFSET,
+    CODE_VA,
+    CODE_SIZE,
+    CODE_SIZE,
+  );
+  writeProgramHeader(
+    out,
+    2,
+    1,
+    shape.dataFlags ?? 6,
+    DATA_OFFSET,
+    shape.dataVaddr ?? DATA_VA,
+    shape.dataFileSize ?? DATA_FILE_SIZE,
+    DATA_SIZE,
+  );
+  if (shape.dropStack !== true) {
+    writeProgramHeader(out, 3, 0x6474e551, shape.execStack === true ? 7 : 6, 0, 0, 0, 0);
+  }
+
+  const codeAt = shape.codeOffset ?? CODE_OFFSET;
+  for (let i = 0; i < payload.length; i++) {
+    out[codeAt + i] = payload[i] as number;
+  }
+
+  if (shape.relaSection === true) {
+    write32(out, 0x200 + 4, 4); /* SHT_RELA */
+    write64(out, 0x200 + 24, 0);
+    write64(out, 0x200 + 32, 0);
+  }
+  return out;
+}
+
+function patch(imageBytes: Uint8Array, at: number, value: number): Uint8Array {
+  const out = imageBytes.slice();
+  out[at] = value;
+  return out;
+}
+
+function patch32(imageBytes: Uint8Array, at: number, value: number): Uint8Array {
+  const out = imageBytes.slice();
+  write32(out, at, value);
+  return out;
+}
+
+function patch64(imageBytes: Uint8Array, at: number, value: number): Uint8Array {
+  const out = imageBytes.slice();
+  write64(out, at, value);
+  return out;
+}
+
+const RANGES: AuthoredRange[] = [
+  {
+    range_id: "leaf_main",
+    file_offset: LEAF_RANGE_OFFSET,
+    capacity: LEAF_CAPACITY,
+    used_length: LEAF_USED,
+    allowed_edges: [],
+  },
+];
+
+const CATALOG: CatalogRange[] = [
+  {
+    range_id: "catalog/sys/exit@0.0.0",
+    file_offset: CATALOG_OFFSET,
+    capacity: CATALOG_CAPACITY,
+    used_length: CATALOG_USED,
+    verification_mode: "audited_syscall_primitive",
+    side_effect_class: "syscall:exit",
+  },
+];
+
+function verify(
+  bytes: readonly number[],
+  options: { ranges?: readonly AuthoredRange[]; catalog?: readonly CatalogRange[] } = {},
+): ElfVerifyResult {
+  return verifyElf(bytes, {
+    ranges: options.ranges ?? RANGES,
+    catalog: options.catalog ?? CATALOG,
+  });
+}
+
+function bytesOf(bytes: Uint8Array): number[] {
+  const out: number[] = [];
+  for (const byte of bytes) {
+    out.push(byte);
+  }
+  return out;
+}
+
+/* ---- the positive fixtures -------------------------------------------- */
+
+test("a hand-authored static ELF64 image verifies", () => {
+  const result = verify(bytesOf(image()));
+
+  assert.equal(result.ok, true, result.message);
+  assert.equal(result.code, "verified");
+  assert.equal(result.elf.entry, CODE_VA);
+  assert.equal(result.elf.envelope.vaddr, CODE_VA);
+  assert.equal(result.elf.envelope.sha256, result.elf.regions[0]?.sha256);
+  assert.equal(result.offset, null);
+  assert.equal(result.syscalls.length, 4, "three syscalls in the envelope, one in the catalog range");
+  for (const site of result.syscalls) {
+    assert.equal(site.allowed, true, site.span_id);
+  }
+});
+
+test("the verifier accounts for every executable byte", () => {
+  const result = verify(bytesOf(image()));
+
+  assert.equal(result.ok, true, result.message);
+  const regions = result.elf.regions;
+  const envelope = regions.find((region) => region.kind === "envelope");
+  const leaf = regions.find((region) => region.range_id === "leaf_main");
+  const catalog = regions.find((region) => region.range_id === "catalog/sys/exit@0.0.0");
+  assert.equal(envelope?.capacity, 141);
+  assert.equal(leaf?.kind, "authored");
+  assert.equal(catalog?.kind, "catalog");
+  assert.equal(catalog?.audited, true);
+  assert.equal(regions.filter((region) => region.kind === "padding").length, 2);
+
+  let total = 0;
+  for (const region of regions) {
+    total += region.capacity;
+  }
+  assert.equal(total, CODE_SIZE, "the regions and padding cover the executable segment exactly");
+});
+
+test("the pinned envelope is the one the verifier names", () => {
+  assert.equal(ENVELOPE.replace(/\s+/g, ""), ENVELOPE_HEX);
+  assert.equal(bytesOf(image()).length, DATA_OFFSET + DATA_FILE_SIZE);
+  assert.equal(LEAF_VA, CODE_VA + 0x100);
+});
+
+/* ---- malformed containers --------------------------------------------- */
+
+test("a truncated image is refused", () => {
+  const result = verify(bytesOf(image()).slice(0, 40));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-malformed");
+});
+
+test("an empty image is refused", () => {
+  const result = verify([]);
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-malformed");
+});
+
+test("a wrong magic is refused", () => {
+  const result = verify(bytesOf(patch(image(), 1, 0x46)));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-malformed");
+  assert.equal(result.offset, 0);
+});
+
+test("a 32-bit class is refused", () => {
+  const result = verify(bytesOf(image({ elfClass: 1 })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-malformed");
+  assert.equal(result.offset, 4);
+});
+
+test("a wrong machine is refused", () => {
+  const result = verify(bytesOf(image({ machine: 3 })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-machine");
+  assert.equal(result.offset, 18);
+});
+
+test("a dynamic executable is refused", () => {
+  const result = verify(bytesOf(image({ type: 3 })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-dynamic-base");
+});
+
+test("an unknown object type is refused", () => {
+  const result = verify(bytesOf(image({ type: 1 })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-type");
+});
+
+test("a program header table past the end of the image is refused", () => {
+  const result = verify(bytesOf(image({ phoff: 0x4000 })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-malformed");
+});
+
+test("no program headers is refused", () => {
+  const result = verify(bytesOf(image({ phnum: 0 })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-malformed");
+});
+
+test("an absurd program header count is refused", () => {
+  const result = verify(bytesOf(image({ phnum: 0xffff })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-malformed");
+});
+
+/* ---- segment policy ---------------------------------------------------- */
+
+test("a writable and executable segment is refused", () => {
+  const result = verify(bytesOf(image({ dataFlags: 7 })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-wx");
+});
+
+test("an unreadable segment is refused", () => {
+  const result = verify(bytesOf(image({ dataFlags: 2 })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-wx");
+});
+
+test("a PT_INTERP request is refused", () => {
+  const result = verify(bytesOf(patch32(image(), 64 + 3 * 56, 3)));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-interpreter");
+});
+
+test("a PT_DYNAMIC section is refused", () => {
+  const result = verify(bytesOf(patch32(image(), 64 + 3 * 56, 2)));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-dynamic");
+});
+
+test("a relocation section is refused", () => {
+  const result = verify(bytesOf(image({ relaSection: true })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-relocation");
+});
+
+test("a missing PT_GNU_STACK is refused", () => {
+  const result = verify(bytesOf(image({ dropStack: true, phnum: 3 })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-stack");
+});
+
+test("an executable stack is refused", () => {
+  const result = verify(bytesOf(image({ execStack: true })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-stack");
+});
+
+test("a segment past the end of the file is refused", () => {
+  const result = verify(bytesOf(image({ dataFileSize: 0x2000 })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-layout");
+});
+
+test("overlapping segments are refused", () => {
+  const result = verify(bytesOf(image({ dataVaddr: CODE_VA })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-segment-overlap");
+});
+
+test("an unaligned segment is refused", () => {
+  const result = verify(bytesOf(image({ codeOffset: 0x1004 })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-segment-unaligned");
+});
+
+/* ---- envelope and entry ------------------------------------------------ */
+
+test("an image entered anywhere but the envelope is refused", () => {
+  const result = verify(bytesOf(image({ entry: LEAF_VA })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-entry");
+  assert.equal(result.offset, 24);
+});
+
+test("a changed envelope byte is refused", () => {
+  const bytes = image();
+  bytes[CODE_OFFSET + 3] = 0x00;
+  const result = verify(bytesOf(bytes));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-envelope");
+  assert.equal(result.offset, CODE_OFFSET + 3);
+});
+
+test("an executable segment that does not start at the envelope is refused", () => {
+  const bytes = image();
+  /* Point the executable segment at a free page, leaving its bytes alone. */
+  const moved = patch64(bytes, 64 + 56 + 16, 0x404000);
+  const result = verify(bytesOf(moved));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-envelope");
+});
+
+/* ---- executable coverage ----------------------------------------------- */
+
+test("an uncovered executable gap byte is refused", () => {
+  /* 0x1090 sits between the envelope and the leaf range. */
+  const result = verify(bytesOf(patch(image(), 0x1090, 0x90)));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-coverage");
+  assert.equal(result.offset, 0x1090);
+});
+
+test("a non-cc byte in a range's padding is refused", () => {
+  /* The leaf holds three bytes; 0x1103 is its first padding byte. */
+  const result = verify(bytesOf(patch(image(), 0x1103, 0x90)));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-padding");
+  assert.equal(result.offset, 0x1103);
+});
+
+test("inline data inside an authored range is refused", () => {
+  /* 0x0e is not a 64-bit instruction, so the sweep cannot frame the range. */
+  const result = verify(bytesOf(image({ codeHex: codeHex({ leafHex: "0ec3" }) })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-inline-data");
+});
+
+test("a raw syscall inside an authored range is refused", () => {
+  const result = verify(bytesOf(image({ codeHex: codeHex({ leafHex: "0f05c3" }) })));
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-syscall");
+  assert.equal(result.offset, LEAF_RANGE_OFFSET);
+});
+
+test("a raw syscall in a catalog range that is not audited is refused", () => {
+  const notAudited: CatalogRange[] = [
+    {
+      range_id: "catalog/sys/exit@0.0.0",
+      file_offset: CATALOG_OFFSET,
+      capacity: CATALOG_CAPACITY,
+      used_length: CATALOG_USED,
+      verification_mode: "self_verified",
+      side_effect_class: "pure",
+    },
+  ];
+  const result = verify(bytesOf(image()), { catalog: notAudited });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-syscall");
+  assert.equal(result.offset, CATALOG_OFFSET + 5);
+});
+
+test("an audited catalog range with a non-syscall side effect cannot issue one", () => {
+  const wrongClass: CatalogRange[] = [
+    {
+      range_id: "catalog/sys/exit@0.0.0",
+      file_offset: CATALOG_OFFSET,
+      capacity: CATALOG_CAPACITY,
+      used_length: CATALOG_USED,
+      verification_mode: "audited_syscall_primitive",
+      side_effect_class: "mem_write",
+    },
+  ];
+  const result = verify(bytesOf(image()), { catalog: wrongClass });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-syscall");
+});
+
+/* ---- range policy ------------------------------------------------------ */
+
+test("a range outside the executable segment is refused", () => {
+  const outside: AuthoredRange[] = [
+    { range_id: "leaf_main", file_offset: 0x1500, capacity: 64, used_length: 3, allowed_edges: [] },
+  ];
+  const result = verify(bytesOf(image()), { ranges: outside });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-region");
+});
+
+test("overlapping ranges are refused", () => {
+  const overlapping: AuthoredRange[] = [
+    ...RANGES,
+    { range_id: "second", file_offset: 0x1102, capacity: 16, used_length: 1, allowed_edges: [] },
+  ];
+  const result = verify(bytesOf(image()), { ranges: overlapping });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-region");
+});
+
+test("a range declared twice is refused", () => {
+  const twice: AuthoredRange[] = [...RANGES, { ...(RANGES[0] as AuthoredRange), file_offset: 0x1300 }];
+  const result = verify(bytesOf(image()), { ranges: twice });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-region");
+});
+
+test("a placed range the range table and the catalog list both name verifies once", () => {
+  // The shape `zero catalog place` publishes: the receipt records the pin on the range, and
+  // the catalog list carries the contract facts for the same slot.
+  const placed = {
+    range_id: "catalog/sys/exit@0.0.0",
+    file_offset: CATALOG_OFFSET,
+    capacity: CATALOG_CAPACITY,
+    used_length: CATALOG_USED,
+    allowed_edges: [],
+  };
+  const result = verify(bytesOf(image()), { ranges: [...RANGES, placed] });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.code, "verified");
+  const regions = result.elf.regions.filter((region) => region.range_id === placed.range_id);
+  assert.equal(regions.length, 1, "the placement is one region, not one per list");
+  assert.equal(regions[0]?.kind, "catalog");
+});
+
+test("a placed range whose two records disagree is refused", () => {
+  const placed = {
+    range_id: "catalog/sys/exit@0.0.0",
+    file_offset: CATALOG_OFFSET,
+    capacity: CATALOG_CAPACITY,
+    used_length: CATALOG_USED - 1,
+    allowed_edges: [],
+  };
+  const result = verify(bytesOf(image()), { ranges: [...RANGES, placed] });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-region");
+});
+
+test("a catalog list that names one range twice is refused", () => {
+  const twice: CatalogRange[] = [...CATALOG, { ...(CATALOG[0] as CatalogRange), file_offset: 0x1190 }];
+  const result = verify(bytesOf(image()), { catalog: twice });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-region");
+});
+
+test("a range with no capacity is refused", () => {
+  const empty: AuthoredRange[] = [
+    { range_id: "leaf_main", file_offset: LEAF_RANGE_OFFSET, capacity: 0, used_length: 0, allowed_edges: [] },
+  ];
+  const result = verify(bytesOf(image()), { ranges: empty });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-region");
+});
+
+test("a used length past the capacity is refused", () => {
+  const over: AuthoredRange[] = [
+    { range_id: "leaf_main", file_offset: LEAF_RANGE_OFFSET, capacity: 16, used_length: 17, allowed_edges: [] },
+  ];
+  const result = verify(bytesOf(image()), { ranges: over });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "elf-region");
+});
+
+test("an edge into a range's trap padding is refused", () => {
+  const badEdge: AuthoredRange[] = [
+    { range_id: "leaf_main", file_offset: LEAF_RANGE_OFFSET, capacity: LEAF_CAPACITY, used_length: LEAF_USED, allowed_edges: [5] },
+  ];
+  const result = verify(bytesOf(image()), { ranges: badEdge });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "edge-into-trap");
+});
+
+/* ---- the command ------------------------------------------------------- */
+
+function projectDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-elf-"));
+  mkdirSync(join(dir, "tests"));
+  const ranges = [
+    {
+      range_id: "leaf_main",
+      file_offset: LEAF_RANGE_OFFSET,
+      capacity: LEAF_CAPACITY,
+      used_length: LEAF_USED,
+      allowed_edges: [],
+    },
+  ];
+  const catalog_ranges = [
+    {
+      range_id: "catalog/sys/exit@0.0.0",
+      file_offset: CATALOG_OFFSET,
+      capacity: CATALOG_CAPACITY,
+      used_length: CATALOG_USED,
+      verification_mode: "audited_syscall_primitive",
+      side_effect_class: "syscall:exit",
+    },
+  ];
+  const spec = {
+    schema: "zerolang-project-v1",
+    target: "linux-x86_64",
+    abi: "zerolang-leaf-v1",
+    ranges,
+    catalog_ranges,
+  };
+  writeFileSync(join(dir, "project.json"), JSON.stringify(spec, null, 2));
+  writeFileSync(join(dir, "intent.md"), "# Intent\n\nPrint zero.\n");
+  writeFileSync(join(dir, "tests", "public.json"), '{ "cases": [] }\n');
+  writeFileSync(join(dir, "app"), image());
+  return dir;
+}
+
+test("verify-elf verifies a project image", () => {
+  const dir = projectDir();
+  const result = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir, "--json"]);
+
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(result.stderr, "");
+  const report = JSON.parse(result.stdout) as ElfVerifyResult;
+  assert.equal(report.ok, true);
+  assert.equal(report.code, "verified");
+  assert.equal(report.elf.regions.length >= 3, true);
+});
+
+test("a project with no catalog placements fails the image as elf-coverage", () => {
+  const dir = projectDir();
+  // The same image with its placements in place verifies; taking them out of the project
+  // file leaves the catalog bytes uncovered, which is what a lost `catalog_ranges` list
+  // costs. A write and a rollback keep that list, so this is the shape of the refusal they
+  // must not cause.
+  const spec = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as Record<string, unknown>;
+  delete spec.catalog_ranges;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(spec, null, 2) + "\n");
+
+  const result = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(result.status, 1);
+  const report = JSON.parse(result.stdout) as ElfVerifyResult;
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "elf-coverage");
+});
+
+test("verify-elf names the ELF refusal and exits 1", () => {
+  const dir = projectDir();
+  writeFileSync(join(dir, "app"), patch(image(), 0x1090, 0x90));
+  const result = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+
+  assert.equal(result.status, 1);
+  const report = JSON.parse(result.stdout) as ElfVerifyResult;
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "elf-coverage");
+});
+
+test("verify-elf needs both paths", () => {
+  const noElf = runCli(["verify-elf"]);
+  assert.equal(noElf.status, 2);
+  assert.match(noElf.stderr, /--elf/);
+
+  const noProject = runCli(["verify-elf", "--elf", "test/fixtures/missing.elf"]);
+  assert.equal(noProject.status, 2);
+  assert.match(noProject.stderr, /--project/);
+});
+
+test("verify-elf refuses an unreadable image", () => {
+  const result = runCli(["verify-elf", "--elf", "/nonexistent/image.elf", "--project", "/nonexistent/project"]);
+
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /cannot read/);
+});
+
+test("verify-elf refuses a missing project", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-elf-"));
+  writeFileSync(join(dir, "image.elf"), image());
+  const result = runCli(["verify-elf", "--elf", join(dir, "image.elf"), "--project", join(dir, "nope")]);
+
+  assert.equal(result.status, 1);
+  const report = JSON.parse(result.stdout) as { ok: boolean; code: string };
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "project-missing");
+});
+
+/**
+ * The project file `zero catalog place` leaves behind: the range holds the bundle's bytes
+ * and its pin, and `catalog_ranges` carries the contract facts `verify-elf` reads. The
+ * placed range is in both lists, which is the shape the command publishes.
+ */
+function placedProjectDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-elf-"));
+  mkdirSync(join(dir, "tests"));
+  const ranges = [
+    {
+      range_id: "leaf_main",
+      file_offset: LEAF_RANGE_OFFSET,
+      capacity: LEAF_CAPACITY,
+      used_length: LEAF_USED,
+      allowed_edges: [],
+    },
+    {
+      range_id: "catalog/sys/exit@0.0.0",
+      file_offset: CATALOG_OFFSET,
+      capacity: CATALOG_CAPACITY,
+      used_length: CATALOG_USED,
+      allowed_edges: [],
+      catalog: { id: "sys/exit", version: "0.0.0", bundle_digest: "sha256:" + "0".repeat(64) },
+    },
+  ];
+  const catalog_ranges = [
+    {
+      range_id: "catalog/sys/exit@0.0.0",
+      file_offset: CATALOG_OFFSET,
+      capacity: CATALOG_CAPACITY,
+      used_length: CATALOG_USED,
+      verification_mode: "audited_syscall_primitive",
+      side_effect_class: "syscall:exit",
+    },
+  ];
+  const spec = {
+    schema: "zerolang-project-v1",
+    target: "linux-x86_64",
+    abi: "zerolang-leaf-v1",
+    ranges,
+    catalog_ranges,
+  };
+  writeFileSync(join(dir, "project.json"), JSON.stringify(spec, null, 2));
+  writeFileSync(join(dir, "intent.md"), "# Intent\n\nPrint zero.\n");
+  writeFileSync(join(dir, "tests", "public.json"), '{ "cases": [] }\n');
+  writeFileSync(join(dir, "app"), image());
+  return dir;
+}
+
+test("verify-elf verifies a placed range that the range table and the catalog list both name", () => {
+  const dir = placedProjectDir();
+  const result = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const report = JSON.parse(result.stdout) as ElfVerifyResult;
+  assert.equal(report.ok, true);
+  assert.equal(report.code, "verified");
+  const placed = report.elf.regions.filter((region) => region.range_id === "catalog/sys/exit@0.0.0");
+  assert.equal(placed.length, 1, "the placement is one region, verified once as a catalog range");
+  assert.equal(placed[0]?.kind, "catalog");
+  assert.equal(placed[0]?.audited, true);
+});
+
+test("verify-elf refuses a placed range whose two records disagree", () => {
+  const dir = placedProjectDir();
+  const spec = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    ranges: { range_id: string; used_length: number }[];
+  };
+  // The range table claims fewer bytes than the catalog list: one of the two records is
+  // describing an image the other does not have.
+  const placed = spec.ranges[1] as { range_id: string; used_length: number };
+  placed.used_length = CATALOG_USED - 1;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(spec, null, 2));
+
+  const result = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(result.status, 1);
+  const report = JSON.parse(result.stdout) as ElfVerifyResult;
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "elf-region");
+});
+
+test("verify-elf refuses a malformed catalog placement list", () => {
+  const dir = projectDir();
+  const spec = {
+    schema: "zerolang-project-v1",
+    target: "linux-x86_64",
+    abi: "zerolang-leaf-v1",
+    ranges: [],
+    catalog_ranges: [{ range_id: "catalog/sys/exit@0.0.0" }],
+  };
+  writeFileSync(join(dir, "project.json"), JSON.stringify(spec));
+  const result = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+
+  assert.equal(result.status, 1);
+  const report = JSON.parse(result.stdout) as { ok: boolean; code: string };
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "project-invalid");
+});

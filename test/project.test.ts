@@ -477,6 +477,46 @@ test("rollback restores the working image with the pointer", () => {
   assert.equal(again.status, 0, "an edit after a rollback builds on the restored image");
 });
 
+test("a write keeps the placements the project file carries, and a rollback rebuilds them", () => {
+  const dir = createProject();
+  const first = String(json(runZerolang(["revisions", "--project", dir])).current);
+  // `verify-elf` reads the catalog placements from the project file. A write leaves the
+  // field it does not set as it was. A rollback restores the range table the target receipt
+  // recorded, so the list is rebuilt from that table: a record for a range the restored
+  // table does not place would declare catalog bytes the restored image does not contain.
+  const placements = [
+    {
+      range_id: "catalog/sys/exit@0.0.0",
+      file_offset: 4480,
+      capacity: 16,
+      used_length: 9,
+      verification_mode: "audited_syscall_primitive",
+      side_effect_class: "syscall:exit",
+    },
+  ];
+  const table = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as Record<string, unknown>;
+  table.catalog_ranges = placements;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(table, null, 2) + "\n");
+
+  const wrote = runZerolang(["write", "--project", dir, "--range", "leaf_sum", "--leaf-hex", "31c0c3"]);
+  assert.equal(wrote.status, 0, wrote.stdout + wrote.stderr);
+  const afterWrite = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    catalog_ranges?: unknown;
+    ranges: { used_length: number }[];
+  };
+  assert.deepEqual(afterWrite.catalog_ranges, placements, "the write keeps the catalog placements");
+  assert.equal(afterWrite.ranges[0]?.used_length, 3, "the write still sets the table it owns");
+
+  const rolled = runZerolang(["rollback", "--project", dir, "--to", first]);
+  assert.equal(rolled.status, 0, rolled.stdout + rolled.stderr);
+  const afterRollback = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    catalog_ranges?: unknown;
+    ranges: { used_length: number }[];
+  };
+  assert.equal(afterRollback.catalog_ranges, undefined, "the restored table places nothing, so it carries no record");
+  assert.equal(afterRollback.ranges[0]?.used_length, LEAF.replace(/ /g, "").length / 2, "the rollback still restores the table it owns");
+});
+
 test("rollback refuses a working image that is a symlink to a file outside the project", () => {
   const dir = createProject();
   const first = String(json(runZerolang(["revisions", "--project", dir])).current);

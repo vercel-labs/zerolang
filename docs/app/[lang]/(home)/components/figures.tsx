@@ -16,7 +16,10 @@ const refusals = [
 export function VerifierFigure({ children }: { children: ReactNode }) {
   return (
     <div className={`${s.plate} ${s.proof}`}>
-      <div>
+      <div className={s.list}>
+        {/* The two elbows link the branches: 0005 to 0018, and 0016 back to 0009. */}
+        <span className={`${s.elbow} ${s.outer}`} aria-hidden="true" />
+        <span className={`${s.elbow} ${s.inner}`} aria-hidden="true" />
         {sum.map(([hex, instruction, role], i) => (
           <div key={hex} className={s.instruction}>
             <code>{address(offset(i))}</code>

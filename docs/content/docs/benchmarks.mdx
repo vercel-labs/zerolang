@@ -18,7 +18,7 @@ accounting rules, and its per-program proof-card protocol as defined in `docs/ga
   in this repository tree, so no gate scorecard or measured benchmark result is published here.
 </Callout>
 
-## <span>1.</span> Gate progression overview
+## Gate progression overview
 
 The four gates test progressively larger slices of direct machine-code authoring, starting from
 standalone leaves and ending at complete 1 to 4 KB programs composed with embedded catalog routines.
@@ -86,7 +86,7 @@ Every gate requires zero accepted candidates wrong on hidden differential vector
 | Gate 3 | Paired maintenance against C controls | <Num>30</Num> | <Num>≥ 29 / 30</Num> | <Num>0</Num> |
 | Gate 4 | Complete 1 to 4 KB programs from spec | <Num>36</Num> | <Num>≥ 30 / 36</Num> | <Num>0</Num> |
 
-## <span>2.</span> Scorecard axes and accounting rules
+## Scorecard axes and accounting rules
 
 Every gate runs the same tasks, verifier, and hidden suites across multiple model providers, scoring
 each provider independently on isolated hardware in randomized paired order with cold and warm runs
@@ -116,9 +116,9 @@ Four accounting rules apply to every gate:
 3. Verification cost is charged equally to both sides of a paired comparison.
 4. Every published number archives its raw per-task log beside it.
 
-## <span>3.</span> Gate definitions
+## Gate definitions
 
-### 3.1 Gate 1: leaf authoring
+### Gate 1: leaf authoring
 
 <SpecCard title="Gate 1: Leaf authoring" badge="90 runs / provider" badgeVariant="blue">
   <Kv label="Scope">Runs before envelope packaging or project write commands exist, measuring standalone leaf authoring</Kv>
@@ -130,7 +130,7 @@ Four accounting rules apply to every gate:
   <Kv label="Kill">If no provider passes, work stops before building an envelope</Kv>
 </SpecCard>
 
-### 3.2 Gate 2: sequential edits
+### Gate 2: sequential edits
 
 <SpecCard title="Gate 2: Sequential edits" badge="100 valid + 20 invalid" badgeVariant="blue">
   <Kv label="Tasks">10 independently frozen programs, each receiving 10 sequential edits (100 valid transactions) split evenly across literal, predicate, loop-state, output-policy, and boundary changes. Plus 20 invalid transactions covering stale <code>base_digest</code>, capacity overflow, invalid branch target, mismatched layout map, and simulated interrupted publication</Kv>
@@ -139,7 +139,7 @@ Four accounting rules apply to every gate:
   <Kv label="Kill">If sequential edit quality degrades across chains, or any invalid transaction corrupts state, the contract is fixed before measuring anything else</Kv>
 </SpecCard>
 
-### 3.3 Gate 3: paired maintenance
+### Gate 3: paired maintenance
 
 <SpecCard title="Gate 3: Paired maintenance" badge="30 paired tasks" badgeVariant="amber">
   <Kv label="Tasks">30 paired maintenance requests across record filters, counters, and validators</Kv>
@@ -149,7 +149,7 @@ Four accounting rules apply to every gate:
   <Kv label="Interpretation">If only the compressed delta is smaller and end-to-end speed is not, report the delta result alone and drop the speed claim. If the fixed-slot C control matches the result, attribute the effect to fixed-slot packaging rather than direct machine-code editing</Kv>
 </SpecCard>
 
-### 3.4 Gate 4: complete programs from specification
+### Gate 4: complete programs from specification
 
 <SpecCard title="Gate 4: Complete programs" badge="36 runs · 1–4 KB" badgeVariant="green">
   <Kv label="Tasks">12 unseen complete programs of roughly 1 to 4 KB executable size: 3 record or text CLI filters, 3 integer or delimiter parsers, 3 hash or checksum utilities, and 3 record sorters or aggregators. Each program decomposes into verified ranges of at most 128 authored bytes calling embedded catalog routines directly. Three fresh sessions per program give 36 runs</Kv>
@@ -161,7 +161,7 @@ Four accounting rules apply to every gate:
   <Kv label="Kill">Fewer than 30 of 36 accepted, any accepted binary failing a hidden test, or median tokens above the <code>5×</code> ceiling means greenfield composition through the catalog is not claimed</Kv>
 </SpecCard>
 
-## <span>4.</span> Per-program proof cards
+## Per-program proof cards
 
 Every accepted program and every catalog routine publishes a proof card comparing it against the
 faster of `clang -O3 -march=<cpu> -static` (musl) and `rustc -C opt-level=3 -C target-cpu=<cpu>`
@@ -184,7 +184,7 @@ A win is claimed only on axes whose 95% bootstrap lower bound clears parity. Mat
 throughput while improving size, startup latency, or edit turnaround is reported as matching
 throughput alongside those specific gains.
 
-## <span>5.</span> Publication limits
+## Publication limits
 
 <SpecCard title="Current measurement status" badge="not measured" badgeVariant="gray">
   <Kv label="Harness status">The automated benchmark runner is not in this repository tree</Kv>

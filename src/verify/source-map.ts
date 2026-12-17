@@ -66,6 +66,9 @@ export type ByteSourceMap = {
 
 export type ParseMapResult = { ok: true; map: ByteSourceMap } | { ok: false; error: ParseError };
 
+/** The largest gap a source may leave between two rulers, in bytes. */
+export const MAX_GAP_FILL: number = 64 * 1024 * 1024;
+
 /** The offset notation the byte ruler uses: hex digits, optionally `0x`-prefixed. */
 function readRuler(text: string): { rulerOffset: number | null; rest: string } {
   const colon = text.indexOf(":");
@@ -167,6 +170,97 @@ export function parseHexWithMap(text: string, file: string): ParseMapResult {
   }
 
   return { ok: true, map: { file, bytes: parsed.bytes, lines, sourceLines: written } };
+}
+
+/**
+ * Parses a hex source whose rulers are absolute byte offsets, the way `xxd -r` writes the
+ * file it describes: a ruler past the current offset moves the writing position forward,
+ * and the bytes it skips are zeros. An author reserves space that way for a segment, an
+ * alignment hole, or a data pack appended after the program, and the image carries zeros
+ * there. A ruler that moves backwards is refused, because two lines would claim the same
+ * bytes. A source without rulers is contiguous, the same as `parseHexWithMap`.
+ *
+ * The bytes are the image's bytes, not `parseHexInput`'s: the gaps are part of them. The
+ * line framing is the same in every other respect, and an offset resolves to its line the
+ * same way.
+ */
+export function parseHexWithGaps(text: string, file: string): ParseMapResult {
+  const parsed = parseHexInput(text);
+  if (parsed.ok === false) {
+    return { ok: false, error: parsed.error };
+  }
+
+  const sourceLines = text.split("\n");
+  const lines: SourceLine[] = [];
+  const written: string[] = [];
+  const bytes: number[] = [];
+  let flat = 0;
+  let spanKind: SpanKind = "code";
+
+  for (let i = 0; i < sourceLines.length; i++) {
+    const raw = sourceLines[i] as string;
+    written.push(withoutCarriageReturn(raw));
+    const semicolon = raw.indexOf(";");
+    const body = semicolon < 0 ? raw : raw.slice(0, semicolon);
+    const annotation = semicolon < 0 ? "" : raw.slice(semicolon + 1).trim();
+    const ruler = readRuler(body.trim());
+    const read = readAnnotation(annotation);
+    if (read.marker !== null) {
+      spanKind = read.marker;
+    }
+
+    if (ruler.rulerOffset !== null && ruler.rulerOffset !== bytes.length) {
+      if (ruler.rulerOffset < bytes.length) {
+        return {
+          ok: false,
+          error: {
+            code: "ruler-backwards",
+            line: i + 1,
+            text: String(ruler.rulerOffset),
+            message: "ruler-backwards on line " + String(i + 1) + ": " + String(ruler.rulerOffset) +
+              " is before the " + String(bytes.length) + " bytes already written",
+          },
+        };
+      }
+      const gap: number = ruler.rulerOffset - bytes.length;
+      if (gap > MAX_GAP_FILL) {
+        return {
+          ok: false,
+          error: {
+            code: "ruler-gap",
+            line: i + 1,
+            text: String(ruler.rulerOffset),
+            message: "ruler-gap on line " + String(i + 1) + ": a gap of " + String(gap) +
+              " bytes is above the " + String(MAX_GAP_FILL) + " byte limit",
+          },
+        };
+      }
+      for (let g = 0; g < gap; g++) bytes.push(0);
+    }
+
+    const startByte = bytes.length;
+    const width = countBytes(ruler.rest);
+    for (let b = 0; b < width; b++) {
+      bytes.push(parsed.bytes[flat + b] as number);
+    }
+    flat += width;
+    const endByte = bytes.length;
+    if (endByte > startByte || annotation.length > 0) {
+      lines.push({
+        file,
+        line: i + 1,
+        startByte,
+        endByte,
+        spanKind,
+        rulerOffset: ruler.rulerOffset,
+        label: read.label,
+        comment: read.comment,
+        rawText: withoutCarriageReturn(raw),
+      });
+    }
+  }
+
+  return { ok: true, map: { file, bytes, lines, sourceLines: written } };
 }
 
 /**

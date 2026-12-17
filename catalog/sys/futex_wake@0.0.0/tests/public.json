@@ -1,0 +1,43 @@
+{
+  "cases": [
+    {
+      "name": "wake_returns_zero_with_no_waiter",
+      "op": "wake_only",
+      "word": 0,
+      "count": 1,
+      "expect_ret": 0
+    },
+    {
+      "name": "wake_one_of_two_waiters",
+      "op": "two_waiters_wake_one",
+      "word": 2,
+      "expected": 2,
+      "count": 1,
+      "expect_ret": 1
+    },
+    {
+      "name": "wake_two_of_three_waiters",
+      "op": "three_waiters_wake_two",
+      "word": 9,
+      "expected": 9,
+      "count": 2,
+      "expect_ret": 2
+    },
+    {
+      "name": "wake_zero_count_wakes_nobody",
+      "op": "one_waiter_wake_zero",
+      "word": 4,
+      "expected": 4,
+      "count": 0,
+      "expect_ret": 0,
+      "expect_still_blocked": 1
+    },
+    {
+      "name": "wake_returns_einval_on_unaligned_address",
+      "op": "wake_unaligned",
+      "word": 0,
+      "count": 1,
+      "expect_ret": -22
+    }
+  ]
+}

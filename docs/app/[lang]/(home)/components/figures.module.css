@@ -51,7 +51,8 @@
   cursor: pointer;
   touch-action: manipulation;
 }
-.narrow {
+.mid,
+.phone {
   display: none;
 }
 .plane text {
@@ -153,8 +154,12 @@
     transform: translateY(-16px);
   }
 }
-@keyframes stay {
-  to {
+@keyframes lift-hold {
+  0% {
+    transform: translateY(0);
+  }
+  25%,
+  100% {
     transform: translateY(-16px);
   }
 }
@@ -167,7 +172,6 @@
 @media (prefers-reduced-motion: no-preference) {
   .hero {
     --duration: 460ms;
-    --end: calc(10 * var(--duration));
   }
   .auto .step {
     --delay: calc(var(--i) * var(--duration));
@@ -197,45 +201,89 @@
     opacity: 0;
     animation: show var(--duration) var(--delay);
   }
-  .auto .plane .rest {
-    animation:
-      active-text var(--duration) var(--delay),
-      active-text 0.2s var(--end) forwards;
+  /*
+   * The scan stops on the load (0009). That step keeps the lift, the accent and
+   * its instruction line at the end of its own animation, so the rest state
+   * does not play the highlight a second time when the scan stops.
+   */
+  .auto .plane .step.final {
+    animation: active-text var(--duration) var(--delay) forwards;
   }
-  .auto .plane .rest .block path:first-child {
-    animation:
-      active-top var(--duration) var(--delay),
-      active-top 0.2s var(--end) forwards;
+  .auto .plane .step.final .block path:first-child {
+    animation: active-top var(--duration) var(--delay) forwards;
   }
-  .auto .plane .rest .block path:nth-child(2) {
-    animation:
-      active-front var(--duration) var(--delay),
-      active-front 0.2s var(--end) forwards;
+  .auto .plane .step.final .block path:nth-child(2) {
+    animation: active-front var(--duration) var(--delay) forwards;
   }
-  .auto .plane .rest .side {
-    animation:
-      active-side var(--duration) var(--delay),
-      active-side 0.2s var(--end) forwards;
+  .auto .plane .step.final .side {
+    animation: active-side var(--duration) var(--delay) forwards;
   }
-  .auto .rest .block {
-    animation:
-      lift var(--duration) var(--delay),
-      stay 0.2s var(--end) forwards;
+  .auto .step.final .block {
+    animation: lift-hold var(--duration) var(--delay) forwards;
   }
-  .auto .decode .rest {
-    animation:
-      show var(--duration) var(--delay),
-      show 0.2s var(--end) forwards;
+  .auto .decode .step.final {
+    animation: show var(--duration) var(--delay) forwards;
   }
 }
 .proof {
   max-width: 1280px;
   padding-inline: 24px;
 }
+/*
+ * The branch arrows are drawn in CSS so their geometry follows the row height
+ * and their strokes stay 1px wide at every width. The old SVG was stretched
+ * with preserveAspectRatio="none", which drew a 0.5px rail beside 1.9px arms
+ * at phone widths and squashed the arrowheads.
+ */
+.list {
+  --row-h: 5cqw;
+  position: relative;
+  padding-left: 7%;
+}
+.elbow {
+  position: absolute;
+  pointer-events: none;
+  border-left-width: 1px;
+  border-left-style: solid;
+}
+.outer {
+  left: 0.6%;
+  width: 4.8%;
+  top: calc(2.5 * var(--row-h) - 0.5px);
+  height: calc(7 * var(--row-h) + 1px);
+  border-color: var(--dim);
+  border-top: 1px solid var(--dim);
+  border-bottom: 1px solid var(--dim);
+}
+.inner {
+  left: 2.9%;
+  width: 2.5%;
+  top: calc(4.5 * var(--row-h) - 0.5px);
+  height: calc(4 * var(--row-h) + 1px);
+  border-color: var(--accent);
+  border-top: 1px solid var(--accent);
+  border-left-width: 1.5px;
+}
+.elbow::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  width: 0;
+  height: 0;
+  border-block: 4px solid transparent;
+}
+.outer::after {
+  bottom: -4px;
+  border-left: 5px solid var(--dim);
+}
+.inner::after {
+  top: -4px;
+  border-left: 5px solid var(--accent);
+}
 .instruction {
   display: grid;
   grid-template-columns: 10% 24% 40% 26%;
-  height: 5cqw;
+  height: var(--row-h);
   align-items: center;
 }
 .instruction code {
@@ -246,8 +294,8 @@
   font-size: 1.5cqw;
   color: var(--dim);
 }
-.instruction:nth-child(5),
-.instruction:nth-child(9) {
+.instruction:nth-of-type(5),
+.instruction:nth-of-type(9) {
   color: var(--accent-text);
 }
 .results {
@@ -442,6 +490,12 @@
   letter-spacing: -0.075em;
 }
 @container (max-width:740px) {
+  .wide {
+    display: none;
+  }
+  .mid {
+    display: block;
+  }
   .decode {
     grid-template-columns: repeat(2, max-content);
   }
@@ -453,8 +507,10 @@
     grid-column: 2;
     font-size: 4.2cqw;
   }
+  .list {
+    --row-h: clamp(74px, 19cqw, 104px);
+  }
   .instruction {
-    height: clamp(74px, 19cqw, 104px);
     grid-template-columns: 18% 82%;
     grid-template-rows: repeat(3, 1fr);
   }
@@ -556,13 +612,13 @@
 }
 
 @container (max-width:550px) {
-  .wide {
+  .mid {
     display: none;
   }
-  .narrow {
+  .phone {
     display: block;
   }
-  .narrow svg:last-child {
-    width: 93.88%;
+  .list {
+    padding-left: 10%;
   }
 }

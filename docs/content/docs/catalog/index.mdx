@@ -1,6 +1,6 @@
 ---
 title: Routine catalog
-description: 33 immutable, SHA-256-sealed x86-64 byte bundles with machine-checked call contracts across core, arena, and sys domains
+description: 40 immutable, SHA-256-sealed x86-64 byte bundles with machine-checked call contracts across core, arena, img, and sys domains
 summary: Audited x86-64 routines stored as immutable byte bundles at version 0.0.0 with RoutineContract and BundleManifest sealing.
 related:
   - /docs/catalog/contracts
@@ -14,7 +14,7 @@ The routine catalog holds audited x86-64 machine-code routines as immutable byte
 ranges instead of re-authoring common primitives. There is no source language, no compiled C stub,
 no linker, and no relocator.
 
-## 1. Bundle layout and SHA-256 sealing
+## Bundle layout and SHA-256 sealing
 
 Every bundle directory holds six required files plus two optional files (`x86_64.hex` and
 `rodata.bin`), sealed by `manifest.json`:
@@ -81,26 +81,28 @@ same string.
   </svg>
 </Figure>
 
-## 2. Shipped domains and measured verification baseline
+## Shipped domains and measured verification baseline
 
-The repository ships 33 bundles across three domains, totaling 1,633 bytes of machine code and 245
-public test cases. Every bundle passes `zero catalog validate` and runs its public test vectors in
-CI.
+The repository ships 40 bundles across four domains, totaling 2,780 bytes of machine code and 287
+public test cases. Every bundle passes `zero catalog validate` and `zero catalog verify`, and
+`verify` runs the public cases it can decide in the isolated guest.
 
 | Domain | Bundles | Code bytes | Public cases | Verification mode | Pass `leaf-v1` |
 | --- | --- | --- | --- | --- | --- |
-| [`catalog/core/`](/docs/catalog/core-and-arena) | <Num>17</Num> | <Num>1,355</Num> | <Num>188</Num> | `self_verified` | <Num>8 / 17</Num> |
+| [`catalog/core/`](/docs/catalog/core-and-arena) | <Num>19</Num> | <Num>1,517</Num> | <Num>204</Num> | `self_verified` | <Num>10 / 19</Num> |
 | [`catalog/arena/`](/docs/catalog/core-and-arena) | <Num>3</Num> | <Num>123</Num> | <Num>13</Num> | `self_verified` | <Num>0 / 3</Num> |
-| [`catalog/sys/`](/docs/catalog/syscalls) | <Num>13</Num> | <Num>155</Num> | <Num>44</Num> | `audited_syscall_primitive` | <Num>0 / 13</Num> |
-| **Total** | <Num>33</Num> | <Num>1,633</Num> | <Num>245</Num> | 20 self-verified, 13 audited | <Num>8 / 33</Num> |
+| `catalog/img/` | <Num>2</Num> | <Num>692</Num> | <Num>11</Num> | `self_verified` | <Num>0 / 2</Num> |
+| [`catalog/sys/`](/docs/catalog/syscalls) | <Num>16</Num> | <Num>448</Num> | <Num>59</Num> | `audited_syscall_primitive` | <Num>0 / 16</Num> |
+| **Total** | <Num>40</Num> | <Num>2,780</Num> | <Num>287</Num> | 24 self-verified, 16 audited | <Num>10 / 40</Num> |
 
-Under default `zerolang-leaf-v1` (`verifyLeaf`), the 12 `self_verified` bundles that do not pass
-standalone verification hit single-buffer leaf limits: 8 use multi-buffer or nested loop shapes
-(`non-monotone-back-edge`), 3 mutate writable arena structs (`illegal-memory-access`), and
-`core/fmt_i64_dec` is 143 bytes (15 bytes above the 128-byte v1 cap). The 13 `sys/*` routines issue
-`syscall` (`0f 05`), which is refused in the leaf profile and audited as `audited_syscall_primitive`.
+Under default `zerolang-leaf-v1` (`verifyLeaf`), the 14 `self_verified` bundles that do not pass
+standalone verification hit single-buffer leaf limits: 7 use multi-buffer or nested loop shapes
+(`non-monotone-back-edge`), 4 need a writable struct or a second buffer (`illegal-memory-access`), and
+3 exceed the 128-byte v1 cap (`core/fmt_i64_dec` at 143 bytes, `img/fmt_ppm_header` at 150, and
+`img/write_png_stored` at 542). The 16 `sys/*` routines issue `syscall` (`0f 05`), which is refused in
+the leaf profile and audited as `audited_syscall_primitive`.
 
-## 3. Validating a bundle
+## Validating a bundle
 
 <SpecCard title="zero catalog validate" badge="exit 0 on valid bundle" badgeVariant="green">
   <Kv label="Bundle check">`zero catalog validate --dir catalog/core/find_byte@0.0.0 --json`</Kv>
@@ -108,10 +110,13 @@ standalone verification hit single-buffer leaf limits: 8 use multi-buffer or nes
   <Kv label="Checks performed">Closed schema check of `contract.json` and `manifest.json`, `code_sha256` and `code_bytes` equality with `x86_64.bin`, version match across directory and files, and recomputed per-file digests plus `bundle_digest`.</Kv>
 </SpecCard>
 
-## 4. Current limits
+## Current limits
 
-- `zero verify-leaf --calls <table.json>` checks direct calls to pinned catalog contracts today.
-- Project commands (`create`, `edit`, `test`) do not yet embed catalog bundles into `app` or pass a
-  call table to `verifyLeaf`.
+- `zero verify-leaf --calls <table.json>` checks direct calls to pinned catalog contracts.
+- `zero catalog place` pins a bundle into a project range, and from then on `create`, `edit`,
+  `write`, and `test` resolve a `call rel32` to that range against the bundle's contract. There is
+  no other way to embed a bundle, and a placed range is never rewritten in place.
+- `zero catalog verify --dir` runs the public cases the leaf ABI can decide; a bundle that needs a
+  writable buffer, a second pointer, or a file descriptor reports those cases as skipped.
 - Benchmarks charge embedded catalog bytes to executable size and report model-authored bytes
   separately from unchanged catalog bytes.

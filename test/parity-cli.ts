@@ -14,6 +14,16 @@ import { ROOT } from "./harness.ts";
 
 const LEAF: string = "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3";
 
+/**
+ * A caller that reads one byte of its input through `core/memchr`: `mov edx, 10`, a
+ * `call rel32` to the placement at 4224, and `ret`. The call ends at 4106, so its
+ * displacement is 4224 - 4106 = 118 = 0x76.
+ */
+const CALLER: string = "ba 0a 00 00 00 e8 76 00 00 00 c3";
+
+/** More bytes than the 64-byte range `b` in the second project holds. */
+const OVER_CAPACITY: string = "90".repeat(80);
+
 type Step = { args: (dir: string) => string[] };
 
 const STEPS: Step[] = [
@@ -36,6 +46,26 @@ const STEPS: Step[] = [
       "--expected", "48 85 f6", "--new", "0f 05 90",
     ],
   },
+  // A proposed length change on a range: the JSON report, the text form with its diff and
+  // its suggested command, and a refusal for an offset inside an instruction.
+  {
+    args: (dir) => [
+      "offset", "propose", "--project", dir, "--range", "leaf_sum", "--at", "2",
+      "--expected", "48 85 f6", "--new", "48 85 f6 90", "--json",
+    ],
+  },
+  {
+    args: (dir) => [
+      "offset", "propose", "--project", dir, "--range", "leaf_sum", "--at", "2",
+      "--expected", "48 85 f6", "--new", "48 85 f6 90",
+    ],
+  },
+  {
+    args: (dir) => [
+      "offset", "propose", "--project", dir, "--range", "leaf_sum", "--at", "3",
+      "--expected", "85 f6", "--new", "90 90",
+    ],
+  },
   { args: (dir) => ["observe", "--project", dir] },
   { args: (dir) => ["receipt", "--project", dir] },
   { args: (dir) => ["test", "--project", dir] },
@@ -49,6 +79,42 @@ const STEPS: Step[] = [
     ],
   },
   { args: (dir) => ["test", "--project", join(dir, "two")] },
+  // A range that starts empty takes its bytes and its used length from a write, and the
+  // range table the project published with it is what `observe`, `test`, and `receipt`
+  // read afterwards.
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-hex", LEAF] },
+  { args: (dir) => ["observe", "--project", join(dir, "two"), "--range", "b"] },
+  { args: (dir) => ["test", "--project", join(dir, "two")] },
+  { args: (dir) => ["receipt", "--project", join(dir, "two")] },
+  // A shorter leaf over the same range moves the used length down and refills the slack.
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-hex", "31 c0 c3"] },
+  { args: (dir) => ["observe", "--project", join(dir, "two"), "--range", "b"] },
+  // Refusals: bytes past the capacity, two sources for the bytes, and no source at all.
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-hex", OVER_CAPACITY] },
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-hex", LEAF, "--leaf-file", "test/fixtures/perf/drop.hex"] },
+  // A framed leaf file, with rulers and comments, is read and applied.
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-file", "catalog/core/fnv1a_64@0.0.0/x86_64.hex"] },
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b"] },
+  { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "leaf_missing", "--leaf-hex", LEAF] },
+  // A starting image: the container is its header page, and its range sits at 0x1000.
+  { args: (dir) => ["create", join(dir, "image"), "--template", "elf64-pie"] },
+  { args: (dir) => ["observe", "--project", join(dir, "image")] },
+  { args: (dir) => ["write", "--project", join(dir, "image"), "--range", "leaf_main", "--leaf-hex", LEAF] },
+  { args: (dir) => ["receipt", "--project", join(dir, "image")] },
+  // A catalog placement: the bundle's bytes go into a range, the project and the receipt
+  // record the bundle, and a caller in another range may then call it.
+  { args: (dir) => ["create", join(dir, "placed"), "--range", "call:4096:128", "--range", "memchr:4224:128", "--leaf", "31 c0 c3"] },
+  { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/memchr@0.0.0", "--range", "memchr"] },
+  { args: (dir) => ["test", "--project", join(dir, "placed")] },
+  { args: (dir) => ["observe", "--project", join(dir, "placed"), "--range", "memchr"] },
+  { args: (dir) => ["receipt", "--project", join(dir, "placed")] },
+  { args: (dir) => ["write", "--project", join(dir, "placed"), "--range", "call", "--leaf-hex", CALLER] },
+  { args: (dir) => ["test", "--project", join(dir, "placed")] },
+  { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/strlen@0.0.0", "--range", "memchr"] },
+  { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/memchr@0.0.0"] },
+  { args: (dir) => ["catalog", "verify", "--dir", "catalog/core/strlen@0.0.0"] },
+  { args: () => ["catalog", "verify", "--dir", "catalog/core/nope@0.0.0"] },
+  { args: (dir) => ["create", join(dir, "unknown"), "--template", "no-such-image"] },
   { args: () => ["--version", "--json"] },
   { args: () => ["--help", "--json"] },
   { args: () => ["frobnicate"] },

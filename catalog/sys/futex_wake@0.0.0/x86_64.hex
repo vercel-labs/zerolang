@@ -1,0 +1,11 @@
+0000: 85 f6                ; test esi, esi
+0002: 74 15                ; je 0019
+0004: 89 f2                ; mov edx, esi
+0006: be 01 00 00 00       ; mov esi, 1
+000b: 45 31 d2             ; xor r10d, r10d
+000e: 45 31 c0             ; xor r8d, r8d
+0011: b8 ca 00 00 00       ; mov eax, 202
+0016: 0f 05                ; syscall
+0018: c3                   ; ret
+0019: 31 c0                ; xor eax, eax
+001b: c3                   ; ret

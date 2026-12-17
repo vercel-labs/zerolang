@@ -12,7 +12,7 @@ related:
 Catalog metadata is parsed through a closed JSON parser (`src/catalog/json.ts`) that rejects
 duplicate object keys, unknown fields, and inputs past the size ceiling.
 
-## 1. `contract.json` (`zerolang-contract-v1`)
+## `contract.json` (`zerolang-contract-v1`)
 
 Every top-level key below is required. Unknown keys are refused with `contract-violation`.
 
@@ -32,7 +32,7 @@ Every top-level key below is required. Unknown keys are refused with `contract-v
 | `memory` | object | `side_effect_class`, `disjoint_pairs`, `writes_only_declared_params` |
 | `termination` | object | `kind` and `max_iterations` (`SpanExpr \| null`) |
 
-### 1.1 Closed vocabulary types
+### Closed vocabulary types
 
 | Type | Allowed values |
 | --- | --- |
@@ -42,7 +42,7 @@ Every top-level key below is required. Unknown keys are refused with `contract-v
 | `IntLimit` | Safe integer, `"profile.max_input_bytes"`, `"profile.max_copy_bytes"`, `"profile.max_tracked"`, `"profile.max_u64"` |
 | `SpanExpr` | Recursive AST (max depth `8`): `const`, `param`, `add`, `sub`, `mul` referencing declared integer parameter registers |
 
-### 1.2 ABI and capability invariants
+### ABI and capability invariants
 
 - `abi.clobbers` and `abi.preserves` must partition all general-purpose registers (plus `flags`)
   with no overlap and no missing register. `rsp` and callee-saved registers (`rbx`, `rbp`,
@@ -56,7 +56,7 @@ Every top-level key below is required. Unknown keys are refused with `contract-v
 - `bounded_loop` and `nested_bounded_loop` routines must specify a non-null `max_iterations`
   `SpanExpr`.
 
-## 2. `manifest.json` (`zerolang-manifest-v1`)
+## `manifest.json` (`zerolang-manifest-v1`)
 
 `manifest.json` seals every other file in the bundle directory. `files` is an object that maps
 each relative bundle path to its `sha256:` digest. This is the shipped
