@@ -123,6 +123,9 @@ const STEPS: Step[] = [
   { args: () => ["--help", "--json"] },
   { args: () => ["frobnicate"] },
   { args: (dir) => ["observe", "--project", join(dir, "missing")] },
+  { args: (dir) => ["pack", "--file", "catalog/core/fnv1a_64@0.0.0/x86_64.hex", "--out", join(dir, "fnv1a.bin")] },
+  { args: (dir) => ["pack", "--file", "catalog/core/fnv1a_64@0.0.0/x86_64.hex", "--out", join(dir, "fnv1a-x.bin"), "--executable"] },
+  { args: () => ["pack"] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };

@@ -2,9 +2,19 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/**
+ * The repository root, one level above this module. A URL's `pathname` is not a file
+ * path: it keeps percent-escapes (`%20` for a space), and on Windows it keeps the slash
+ * before the drive letter (`/C:/...`).
+ */
+export function rootFromModuleUrl(url: string | URL): string {
+  return fileURLToPath(new URL("..", url));
+}
 
 /** Repository root, so tests behave the same however they are invoked. */
-export const ROOT: string = new URL("..", import.meta.url).pathname;
+export const ROOT: string = rootFromModuleUrl(import.meta.url);
 
 /**
  * The evaluator's receipt key never lives in a project, so a suite keeps its own in a

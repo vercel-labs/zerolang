@@ -154,7 +154,9 @@ with no template is a usage error: exit 2 with a `usage` code on `stderr`.
 
 ## `zero observe`
 
-Read-only. It prints the current revision, one range, and the receipt digest that covers it.
+Read-only. It prints the current revision, one range, and the receipt digest that covers it. The
+receipt is authenticated before anything from it is printed: a receipt this evaluator did not sign,
+or one whose range digests do not match the image, is refused as `receipt-untrusted`.
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
@@ -334,10 +336,11 @@ $ zero test --project sum-bytes
 length it uses after the last accepted revision. `recorded_cases` is the number of cases the receipt
 recorded. `executed` says whether cases ran in this call. Each entry in `cases` is
 `{ name, ok, detail }`. A project file edited by hand to list different ranges than the receipt is
-refused as `receipt-untrusted`. A project with no published revision that names a catalog placement
-is refused as `placement-untrusted`. A failing case exits 1 with `code` `case-failed`, a case the
-host could not run exits 1 with `host-unavailable`, and a case that breaks the case schema exits 1
-with `case-invalid`.
+refused as `receipt-untrusted`, and a working image that is not the current revision is refused as
+`stale-base`. A project with no published revision that names a catalog placement is refused as
+`placement-untrusted`. A failing case exits 1 with `code` `case-failed`, a case the host could not
+run exits 1 with `host-unavailable`, and a case that breaks the case schema exits 1 with
+`case-invalid`.
 
 The range whose leaf runs against the cases is the range the leaf ABI enters. When that range holds
 a catalog placement, the bundle's contract has to ask for exactly what the leaf ABI hands it: one
@@ -350,7 +353,7 @@ that asks for more, such as `core/memcpy`, which writes through `rdi`, is refuse
 | Command | Flags | What it does |
 | --- | --- | --- |
 | `zero revisions` | `--project <dir>` | Lists the stored revisions and the current one |
-| `zero receipt` | `--project <dir>` | Re-derives the receipt, checks the seal, and checks the `0xCC` slack of every range |
+| `zero receipt` | `--project <dir>` | Re-derives the receipt and every range digest from the image, checks the seal, and checks the `0xCC` slack of every range |
 | `zero rollback` | `--project <dir> --to <digest>` | Points the project at an earlier revision on the authenticated chain |
 
 ```sh
@@ -389,7 +392,19 @@ and leaves the working criteria in place.
 
 A successful `zero receipt` reports `code` `verified`, the current `revision`, the `receipt_digest`,
 the number of `ranges`, and the number of `cases` the receipt recorded. A receipt that does not
-check is refused with `receipt-untrusted`, or with `envelope-mismatch` and a list of `problems`.
+check is refused with `receipt-untrusted`, or with `envelope-mismatch` and a list of `problems`. A
+range digest that does not match the image bytes is one of those `problems`. The receipt is
+authenticated before its ranges are read, and a receipt whose ranges overlap or run past the image
+is refused.
+
+`zero receipt` and `zero test` refuse with `stale-base` when the working image `app` is not the
+current revision. The receipt covers the revision, so a different working image is refused rather
+than reported as verified.
+
+`test`, `receipt`, `edit`, and `write` refuse a `project.json` whose range table differs from the
+authenticated receipt: the range ids, offsets, capacities, used lengths, and allowed edges must be
+the ones the receipt recorded. The refusal is `receipt-untrusted`, and the receipt, not the editable
+project file, decides which bytes were verified.
 
 A rollback authenticates the target revision before it moves the pointer, so it never lands on a
 receipt this evaluator did not sign. A revision outside the current history is refused, and the

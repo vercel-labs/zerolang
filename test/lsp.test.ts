@@ -573,3 +573,35 @@ test("non-ASCII UTF-8 payloads frame by byte length without desyncing the stream
     server.stop();
   }
 });
+
+test("responses larger than the stdout pipe buffer drain cleanly before the next request", async () => {
+  const server = startServer();
+  try {
+    const bigUri = "file:///large-diagnostics.hex";
+    const lines: string[] = [];
+    for (let i = 0; i < 1500; i++) {
+      lines.push("00ff: 90");
+    }
+    const bigDoc = lines.join("\n") + "\n";
+
+    server.send({
+      jsonrpc: "2.0",
+      method: "textDocument/didOpen",
+      params: { textDocument: { uri: bigUri, languageId: "zerolang", version: 1, text: bigDoc } },
+    });
+
+    const published = await server.receive();
+    assert.equal(published["method"], "textDocument/publishDiagnostics");
+    const serialized = JSON.stringify(published);
+    assert.ok(Buffer.byteLength(serialized, "utf8") > 200000, "response must exceed the stdout pipe buffer");
+
+    server.send({ jsonrpc: "2.0", id: 9, method: "shutdown", params: null });
+    const shutdown = await server.receive();
+    assert.equal(shutdown["id"], 9);
+    assert.equal(shutdown["result"], null);
+    server.send({ jsonrpc: "2.0", method: "exit", params: null });
+    assert.equal(await server.closed, 0);
+  } finally {
+    server.stop();
+  }
+});

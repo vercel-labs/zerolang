@@ -90,13 +90,15 @@ export function currentDigest(dir: string): string | null {
  * planted at a temporary name is refused rather than opened, and `O_NOFOLLOW` keeps that
  * true on a filesystem that does not treat a symbolic link as an existing entry for `O_EXCL`.
  */
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 const EXCLUSIVE_CREATE: number =
-  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG;
 
 function writePointer(dir: string, digest: string): void {
   const target = pointerPath(dir);
-  // A fresh name under the pointer's directory: a rename is only atomic within one
-  // filesystem, and the pointer file is swapped by one.
+  // A fresh name under the pointer's directory, created exclusively: a rename is only
+  // atomic within one filesystem, and a symbolic link planted at a fixed temporary name
+  // would be followed. The rename replaces whatever entry sits at the pointer name.
   const temporary = join(dir, ".current-" + randomBytes(8).toString("hex") + ".tmp");
   const payload: CurrentPointer = { schema: CURRENT_SCHEMA, digest };
   const text = JSON.stringify(payload, null, 2) + "\n";

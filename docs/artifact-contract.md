@@ -169,7 +169,12 @@ Each range record:
 ```
 
 `used_length` never exceeds `capacity`. `allowed_edges` lists the only offsets inside
-the range that something outside the range may branch to.
+the range that something outside the range may branch to. It is a JSON array of
+integers, strictly increasing and shorter than the range has offsets, and a value of
+any other shape is refused before a comparison reads it. Range records name disjoint
+slots inside the image, and a receipt whose ranges overlap or run past the image is
+refused. `digest` covers the range's used bytes and is re-derived from the image on
+every check.
 
 A range that holds a catalog placement carries one more field, and no other range has it:
 
@@ -190,7 +195,9 @@ metadata that the verifier would trust instead of reading the bytes.
 
 - Every accepted image is stored as an immutable snapshot under `revisions/`.
 - Publication is a single atomic pointer swap after durable writes. A reader sees
-  either the prior revision or the new one, never a mixture.
+  either the prior revision or the new one, never a mixture. The pointer is written to a
+  fresh temporary name created exclusively and renamed over `current.json`, so a
+  symbolic link planted at a temporary name is neither followed nor replaced.
 - A transaction whose `base_digest` no longer matches the current revision fails
   cleanly and changes nothing.
 - Rollback selects a prior verified revision pointer. It never rewrites history.
@@ -331,6 +338,13 @@ that address or the offset inside the leaf, and a name that matches neither is
 
 The same rule applies to any other view (spaced hex pairs, decimal byte arrays):
 bytes in, bytes out, nothing assembled in between.
+
+`zero pack --file <path.hex> --out <path> [--executable]` writes the literal authored hex
+bytes of a regular `.hex` file (up to 16 MiB of source text) to `--out`, stripping `;`
+comments and zero-filling skipped ruler gaps (up to the 64 MiB gap bound). It never
+assembles, relocates, or synthesizes any byte, refuses backward or oversized rulers and
+symlink targets (`O_NOFOLLOW`), and sets mode `0755` on the open descriptor when
+`--executable` is passed.
 
 ### 7.1 Profiling a recorded sample stream
 
@@ -540,7 +554,11 @@ only names them.
   the receipt must authenticate, and `project.json` must list the same ranges the
   receipt recorded (id, file offset, capacity, used length, and allowed edges, in the
   same order). Any difference is `receipt-untrusted`. The receipt, not a hand-edited
-  project file, decides which bytes were verified.
+  project file, decides which bytes were verified. `receipt`, `edit`, and `write` refuse
+  the same difference, and `checkReceipt` re-derives every range digest from the image, so
+  a receipt whose digests do not match the bytes it names is refused. The receipt
+  authenticates before its ranges are read: a bad seal or MAC is refused on its own, and
+  the range passes only run for a receipt this evaluator signed.
 - `test` and `receipt` also hash the working image `app` and compare it with the
   receipt's `app_digest`. An image the revision did not publish is `stale-base`, so a
   receipt is never reported for bytes it never covered.
