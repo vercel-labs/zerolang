@@ -12,10 +12,13 @@ import { test } from "node:test";
 import {
   analyze,
   applyChange,
+  byteSpanOf,
+  codeActionsAt,
   definitionAt,
   diagnosticsFor,
   hoverAt,
   offsetAt,
+  offsetPreviewAt,
   referencesAt,
   type Position,
 } from "../src/lsp/handlers.ts";
@@ -205,6 +208,172 @@ test("a branch comment defines a label and names it for the whole source", () =>
   ]);
 });
 
+test("hover shows the verifier's state at the instruction", () => {
+  const value = hoverAt(COUNTED, URI, { line: 2, character: 9 })?.contents.value ?? "";
+
+  assert.match(value, /verifier state before this instruction:/);
+  assert.match(value, /\nlen buf 0\.\.4096\n/);
+  assert.match(value, /\nrdi ptr buf\[0\.\.0\]\n/);
+  assert.match(value, /\ncallee-saved rbx rbp r12 r13 r14 r15 unchanged\n/);
+  assert.match(value, /\nrsp entry-0, frame 0 bytes\n/);
+
+  /* The comparison before `jb check` is what the flags hold at that instruction. */
+  const later = hoverAt(COUNTED, URI, { line: 9, character: 9 })?.contents.value ?? "";
+  assert.match(later, /\nflags cmp rdx,rsi\n/);
+  assert.match(later, /\nrdx 1\.\.4096\n/);
+});
+
+test("hover of a span the verifier refuses shows the instruction and no state", () => {
+  const text = "0000: 31 c0\n0002: 0f 05\n0004: c3\n";
+  const value = hoverAt(text, URI, { line: 0, character: 6 })?.contents.value ?? "";
+
+  assert.match(value, /`xor eax,eax`/);
+  assert.doesNotMatch(value, /verifier state/);
+});
+
+test("hover previews the displacement bytes a length change of the instruction needs", () => {
+  const value = hoverAt(COUNTED, URI, { line: 5, character: 6 })?.contents.value ?? "";
+
+  assert.match(value, /length change preview, proposals only:/);
+  assert.match(value, /1 byte shorter, `jcc` at 0x5 becomes 0x5 with displacement `12` \(was `13`\), reaching 0x1a/);
+  assert.match(value, /1 byte longer, `jcc` at 0x18 becomes 0x19 with displacement `ee` \(was `ef`\), reaching 0x9/);
+  assert.doesNotMatch(value, /2 bytes longer/);
+});
+
+test("hover shows no preview when every transfer moves with the instruction", () => {
+  /* The `je done` at offset 5 is the only transfer whose ends straddle its own span. */
+  const value = hoverAt(COUNTED, URI, { line: 2, character: 9 })?.contents.value ?? "";
+
+  assert.match(value, /verifier state/);
+  assert.doesNotMatch(value, /length change preview/);
+});
+
+test("a selection maps to the bytes it covers", () => {
+  const map = analyze(COUNTED, URI).map;
+  assert.notEqual(map, null);
+  if (map === null) {
+    return;
+  }
+
+  /* `75 03` on the `jne skip` line starts at character 6 and ends just past `03`. */
+  assert.deepEqual(byteSpanOf(map, { start: { line: 5, character: 6 }, end: { line: 5, character: 11 } }), {
+    from: 13,
+    to: 15,
+  });
+  /* A selection that stops on the second digit of `75` covers `75`. */
+  assert.deepEqual(byteSpanOf(map, { start: { line: 5, character: 6 }, end: { line: 5, character: 7 } }), {
+    from: 13,
+    to: 14,
+  });
+  assert.deepEqual(byteSpanOf(map, { start: { line: 5, character: 6 }, end: { line: 5, character: 6 } }), {
+    from: 13,
+    to: 13,
+  });
+});
+
+test("a selected span offers one preview action per length change, and no edit", () => {
+  const actions = codeActionsAt(COUNTED, URI, {
+    start: { line: 5, character: 6 },
+    end: { line: 5, character: 11 },
+  });
+
+  assert.deepEqual(actions.map((action) => action.title), [
+    "Preview displacements if these 2 bytes become 0",
+    "Preview displacements if these 2 bytes become 1",
+    "Preview displacements if these 2 bytes become 3",
+    "Preview displacements if these 2 bytes become 4",
+    "Preview displacements if these 2 bytes become 6",
+  ]);
+  for (const action of actions) {
+    assert.equal(action.kind, "refactor");
+    assert.equal(action.command.command, "zero.offsetPreview");
+    assert.equal("edit" in action, false);
+    const argument = action.command.arguments[0];
+    assert.equal(argument?.uri, URI);
+    assert.equal(argument?.at, 13);
+    assert.equal(argument?.old_length, 2);
+  }
+  assert.equal(actions[0]?.command.arguments[0]?.delta, -2);
+  assert.equal(actions[4]?.command.arguments[0]?.delta, 4);
+});
+
+test("an empty selection and a data span offer no preview", () => {
+  assert.deepEqual(codeActionsAt(COUNTED, URI, {
+    start: { line: 5, character: 6 },
+    end: { line: 5, character: 6 },
+  }), []);
+
+  const withData = "0000: 31 c0\n0002: c3\n0003: ; data:\n0003: ff ff\n";
+  assert.deepEqual(codeActionsAt(withData, URI, {
+    start: { line: 3, character: 6 },
+    end: { line: 3, character: 9 },
+  }), []);
+});
+
+test("a preview request for a length change answers in document offsets", () => {
+  const answer = offsetPreviewAt(COUNTED, { uri: URI, at: 13, old_length: 2, delta: 1 });
+
+  assert.equal(answer.report.ok, true);
+  assert.equal(answer.report.reads_only, true);
+  assert.equal(answer.report.at, 13);
+  assert.equal(answer.report.old_length, 2);
+  assert.equal(answer.report.new_length, 3);
+  assert.equal(answer.report.delta, 1);
+  assert.equal(answer.report.proposed_hex, null);
+  assert.equal(answer.report.relocated.length, 2);
+  const first = answer.report.relocated[0];
+  assert.equal(first?.insn_offset, 5);
+  assert.equal(first?.insn_offset_after, 5);
+  assert.equal(first?.offset, 6);
+  assert.equal(first?.target, 26);
+  assert.equal(first?.old_hex, "13");
+  assert.equal(first?.new_hex, "14");
+  assert.deepEqual(answer.text, [
+    "offset preview: bytes 0xd to 0xf, 2 bytes become 3",
+    "2 displacements move",
+    "- `jcc` at 0x5 becomes 0x5 with displacement `14` (was `13`), reaching 0x1a",
+    "- `jcc` at 0x18 becomes 0x19 with displacement `ee` (was `ef`), reaching 0x9",
+  ]);
+});
+
+test("a preview request for supplied bytes reports the proposed window", () => {
+  const answer = offsetPreviewAt(COUNTED, { uri: URI, at: 13, old_length: 2, new_hex: "48 ff c0 90" });
+
+  assert.equal(answer.report.ok, true);
+  assert.equal(answer.report.delta, 2);
+  assert.equal(answer.report.new_length, 4);
+  assert.equal(answer.report.replacement_hex, "48 ff c0 90");
+  assert.equal(
+    answer.report.proposed_hex,
+    "31 c0 48 85 f6 74 15 31 d2 80 3c 17 0a 48 ff c0 90 48 ff c0 48 ff c2 48 39 f2 72 ed c3",
+  );
+  assert.equal(answer.report.relocated.length, 2);
+  assert.equal(answer.text[answer.text.length - 1], "proposed window: " + String(answer.report.proposed_hex));
+});
+
+test("a preview request refuses what the verifier would refuse", () => {
+  const inside = offsetPreviewAt(COUNTED, { uri: URI, at: 9, old_length: 4, delta: 1 });
+  assert.equal(inside.report.ok, false);
+  assert.equal(inside.report.code, "target-inside-replaced-span");
+  assert.equal(inside.report.offset, 24);
+  assert.match(inside.text[0] ?? "", /^offset preview refused, target-inside-replaced-span: /);
+
+  const unaligned = offsetPreviewAt(COUNTED, { uri: URI, at: 3, old_length: 2, delta: 1 });
+  assert.equal(unaligned.report.code, "unaligned-offset");
+
+  const pastEnd = offsetPreviewAt(COUNTED, { uri: URI, at: 26, old_length: 4, delta: 1 });
+  assert.equal(pastEnd.report.code, "offset-out-of-range");
+
+  const noChange = offsetPreviewAt(COUNTED, { uri: URI, at: 13, old_length: 2 });
+  assert.equal(noChange.report.code, "bad-params");
+
+  const badHex = offsetPreviewAt(COUNTED, { uri: URI, at: 13, old_length: 2, new_hex: "zz" });
+  assert.equal(badHex.report.code, "bad-hex");
+
+  const unopened = offsetPreviewAt(null, { uri: "file:///nope.hex", at: 0, old_length: 1, delta: 1 });
+  assert.equal(unopened.report.code, "document-not-open");
+});
+
 test("a change with a range edits that range and leaves the rest alone", () => {
   const text = "0000: 31 c0\n0005: c3\n";
   const edited = applyChange(text, {
@@ -306,6 +475,9 @@ test("the server initializes, shuts down, and exits with status 0", async () => 
     assert.equal(capabilities["definitionProvider"], true);
     assert.equal(capabilities["referencesProvider"], true);
     assert.equal(capabilities["textDocumentSync"], 2);
+    assert.equal(capabilities["codeActionProvider"], true);
+    const commands = (capabilities["executeCommandProvider"] as Message)["commands"] as string[];
+    assert.deepEqual(commands, ["zero.offsetPreview"]);
     const serverInfo = result["serverInfo"] as Message;
     assert.equal(serverInfo["name"], "zero-lsp");
     assert.equal(serverInfo["version"], packageJson().version);
@@ -442,6 +614,86 @@ test("hover, definition, and references answer a request", async () => {
     assert.deepEqual(references["result"], [
       { uri: URI, range: { start: { line: 9, character: 32 }, end: { line: 9, character: 37 } } },
     ]);
+  } finally {
+    server.stop();
+  }
+});
+
+test("a code action and its command answer with a preview and no edit", async () => {
+  const server = startServer();
+  try {
+    server.send({
+      jsonrpc: "2.0",
+      method: "textDocument/didOpen",
+      params: { textDocument: { uri: URI, languageId: "zerolang", version: 1, text: COUNTED } },
+    });
+    await server.receive();
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 11,
+      method: "textDocument/codeAction",
+      params: {
+        textDocument: { uri: URI },
+        range: { start: { line: 5, character: 6 }, end: { line: 5, character: 11 } },
+        context: { diagnostics: [] },
+      },
+    });
+    const actions = await server.receive();
+    const list = actions["result"] as Message[];
+    assert.equal(list.length, 5);
+    const first = list[0];
+    assert.equal(first?.["title"], "Preview displacements if these 2 bytes become 0");
+    assert.equal(first?.["kind"], "refactor");
+    assert.equal(first?.["edit"], undefined);
+    const command = first?.["command"] as Message;
+    assert.equal(command["command"], "zero.offsetPreview");
+    const argument = (command["arguments"] as Message[])[0];
+    assert.deepEqual(argument, { uri: URI, at: 13, old_length: 2, delta: -2 });
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 12,
+      method: "workspace/executeCommand",
+      params: {
+        command: "zero.offsetPreview",
+        arguments: [{ uri: URI, at: 13, old_length: 2, delta: 1 }],
+      },
+    });
+    const answer = await server.receive();
+    const report = answer["result"] as Message;
+    assert.equal(report["ok"], true);
+    assert.equal(report["reads_only"], true);
+    assert.equal(report["at"], 13);
+    assert.equal(report["new_length"], 3);
+    const relocated = report["relocated"] as Message[];
+    assert.equal(relocated.length, 2);
+    assert.equal(relocated[0]?.["new_hex"], "14");
+
+    const shown = await server.receive();
+    assert.equal(shown["method"], "window/showMessage");
+    const shownParams = shown["params"] as Message;
+    assert.equal(shownParams["type"], 3);
+    assert.match(String(shownParams["message"]), /offset preview: bytes 0xd to 0xf, 2 bytes become 3/);
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 13,
+      method: "workspace/executeCommand",
+      params: { command: "zero.rename", arguments: [] },
+    });
+    const unknown = await server.receive();
+    assert.equal(unknown["id"], 13);
+    assert.equal((unknown["error"] as Message)["code"], -32602);
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 14,
+      method: "textDocument/codeAction",
+      params: { textDocument: { uri: URI } },
+    });
+    const badParams = await server.receive();
+    assert.equal((badParams["error"] as Message)["code"], -32602);
   } finally {
     server.stop();
   }
