@@ -369,7 +369,14 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "geom/ray_aabb", code: "opcode-not-allowed" },
   { id: "geom/ray_tri", code: "opcode-not-allowed" },
   { id: "geom/sdf_round_box", code: "opcode-not-allowed" },
+  /* The SIMD img bundles declare zerolang-simd-v1, so the v1 leaf profile refuses them.
+   * `zero catalog verify` proves them against their own contract. */
+  { id: "img/aa_resolve", code: "opcode-not-allowed" },
+  { id: "img/denoise_atrous", code: "opcode-not-allowed" },
   { id: "img/fmt_ppm_header", code: "capacity-overflow" },
+  { id: "img/linear_to_srgb", code: "opcode-not-allowed" },
+  { id: "img/tonemap_aces", code: "opcode-not-allowed" },
+  { id: "img/tonemap_agx", code: "opcode-not-allowed" },
   { id: "img/write_png_stored", code: "capacity-overflow" },
   /* The rng bundles declare the SIMD profile, so the v1 leaf profile refuses their
    * vector opcodes. `zero catalog verify` proves them against their own contract. */
