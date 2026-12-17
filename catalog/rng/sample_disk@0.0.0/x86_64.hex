@@ -1,0 +1,53 @@
+0000: 0f 59 07                         ; mulps xmm0,XMMWORD PTR [rdi]
+0003: 0f 58 47 10                      ; addps xmm0,XMMWORD PTR [rdi+0x10]
+0007: 0f 28 c8                         ; movaps xmm1,xmm0
+000a: 0f c6 c9 55                      ; shufps xmm1,xmm1,0x55
+000e: 0f 28 d0                         ; movaps xmm2,xmm0
+0011: 0f 54 57 20                      ; andps xmm2,XMMWORD PTR [rdi+0x20]
+0015: 0f 28 d9                         ; movaps xmm3,xmm1
+0018: 0f 54 5f 20                      ; andps xmm3,XMMWORD PTR [rdi+0x20]
+001c: 0f 28 e2                         ; movaps xmm4,xmm2
+001f: f3 0f 58 e3                      ; addss xmm4,xmm3
+0023: 0f 57 ed                         ; xorps xmm5,xmm5
+0026: 0f 2e e5                         ; ucomiss xmm4,xmm5
+0029: 75 04                            ; jne 0x2f
+002b: 0f 57 c0                         ; xorps xmm0,xmm0
+002e: c3                               ; ret
+002f: 31 c0                            ; xor eax,eax
+0031: 0f 2f d3                         ; comiss xmm2,xmm3
+0034: 77 11                            ; ja 0x47
+0036: b8 01 00 00 00                   ; mov eax,0x1
+003b: 0f 28 e1                         ; movaps xmm4,xmm1
+003e: f3 0f 5e c1                      ; divss xmm0,xmm1
+0042: 0f 28 c8                         ; movaps xmm1,xmm0
+0045: eb 07                            ; jmp 0x4e
+0047: 0f 28 e0                         ; movaps xmm4,xmm0
+004a: f3 0f 5e c8                      ; divss xmm1,xmm0
+004e: f3 0f 59 4f 30                   ; mulss xmm1,DWORD PTR [rdi+0x30]
+0053: 0f 28 d1                         ; movaps xmm2,xmm1
+0056: f3 0f 59 d2                      ; mulss xmm2,xmm2
+005a: f3 0f 10 5f 3c                   ; movss xmm3,DWORD PTR [rdi+0x3c]
+005f: f3 0f 59 da                      ; mulss xmm3,xmm2
+0063: f3 0f 58 5f 38                   ; addss xmm3,DWORD PTR [rdi+0x38]
+0068: f3 0f 59 da                      ; mulss xmm3,xmm2
+006c: f3 0f 58 5f 34                   ; addss xmm3,DWORD PTR [rdi+0x34]
+0071: f3 0f 59 da                      ; mulss xmm3,xmm2
+0075: f3 0f 59 d9                      ; mulss xmm3,xmm1
+0079: f3 0f 58 d9                      ; addss xmm3,xmm1
+007d: f3 0f 10 47 4c                   ; movss xmm0,DWORD PTR [rdi+0x4c]
+0082: f3 0f 59 c2                      ; mulss xmm0,xmm2
+0086: f3 0f 58 47 48                   ; addss xmm0,DWORD PTR [rdi+0x48]
+008b: f3 0f 59 c2                      ; mulss xmm0,xmm2
+008f: f3 0f 58 47 44                   ; addss xmm0,DWORD PTR [rdi+0x44]
+0094: f3 0f 59 c2                      ; mulss xmm0,xmm2
+0098: f3 0f 58 47 40                   ; addss xmm0,DWORD PTR [rdi+0x40]
+009d: f3 0f 59 c4                      ; mulss xmm0,xmm4
+00a1: f3 0f 59 dc                      ; mulss xmm3,xmm4
+00a5: 85 c0                            ; test eax,eax
+00a7: 74 09                            ; je 0xb2
+00a9: 0f 28 c8                         ; movaps xmm1,xmm0
+00ac: 0f 28 c3                         ; movaps xmm0,xmm3
+00af: 0f 28 d9                         ; movaps xmm3,xmm1
+00b2: 0f 14 c3                         ; unpcklps xmm0,xmm3
+00b5: 0f 16 c5                         ; movlhps xmm0,xmm5
+00b8: c3                               ; ret

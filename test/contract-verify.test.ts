@@ -379,6 +379,12 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "math/vec3_dot", code: "opcode-not-allowed" },
   { id: "math/vec3_norm", code: "opcode-not-allowed" },
   { id: "math/vec3_reflect", code: "opcode-not-allowed" },
+  // The rng bundles declare the SIMD profile, so the v1 leaf profile refuses their
+  // vector opcodes. `zero catalog verify` proves them against their own contract.
+  { id: "rng/pcg32", code: "opcode-not-allowed" },
+  { id: "rng/sample_disk", code: "opcode-not-allowed" },
+  { id: "rng/sample_hemi_cos", code: "opcode-not-allowed" },
+  { id: "rng/sobol_2d", code: "opcode-not-allowed" },
   { id: "sys/close", code: "opcode-not-allowed" },
   { id: "sys/exit", code: "opcode-not-allowed" },
   { id: "sys/fstat", code: "opcode-not-allowed" },

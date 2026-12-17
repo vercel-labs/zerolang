@@ -64,8 +64,8 @@ entering `FlowState`, without re-analyzing the callee's machine-code body:
 | Check | What is verified | Refusal code |
 | --- | --- | --- |
 | Target resolution | `targetVa` falls inside a pinned range and at an allowed entry offset | `edge-out-of-range` or `entry-into-interior` |
-| Stack budget | Saved registers, the 8-byte return address, and `abi.stack_bytes` stay within `maxStackBytes` | `stack-imbalance` |
-| Stack alignment | When `abi.stack_align` is `16`, the saved bytes plus the return address leave `rsp` on a 16-byte boundary at the call | `stack-imbalance` |
+| Stack budget | Pushed registers, the local frame, the 8-byte return address, and `abi.stack_bytes` stay within `maxStackBytes` | `stack-imbalance` |
+| Stack alignment | When `abi.stack_align` is `16`, the frame plus the return address leave `rsp` on a 16-byte boundary at the call | `stack-imbalance` |
 | Integer parameters | Entering `int` interval lies within `[param.min, max]`. `profile.max_u64` places no upper limit on a tracked value | `contract-precondition-failed` |
 | Pointer parameters | Entering `ptr` region is in `param.regions`, the access mode fits (the input buffer is read-only), any alignment above `INPUT_BASE_ALIGN` (`1`) is proved, and the span stays inside the buffer and the input length | `contract-precondition-failed` |
 | Disjoint pointer pairs | Every pair in `memory.disjoint_pairs` is proved non-overlapping by its spans | `aliasing-unproven` |
