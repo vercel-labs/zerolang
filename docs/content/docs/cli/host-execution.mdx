@@ -137,6 +137,11 @@ a step leaves out is not compared.
 ]
 ```
 
+Every step is checked before the run. A step that is not an object, a step with no `offset`, a
+field whose value is not a finite number or a non-empty string, and a field the format does not
+define are each refused with `predict-invalid` and exit 2. A refused file never reaches the guest,
+so a mistyped register name cannot pass on its `offset` alone.
+
 `diff` then says whether the prediction held. When it did not, `diff` names the first step that
 diverged: its `index`, its `offset`, the `reason` (`offset`, `register`, `missing`, or `extra`),
 the `field`, and the `predicted` and `actual` values. A divergent prediction exits 1 even when the
