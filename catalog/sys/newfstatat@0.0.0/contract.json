@@ -1,0 +1,116 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "sys/newfstatat",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-catalog-v1",
+  "verification_mode": "audited_syscall_primitive",
+  "code_sha256": "sha256:011f161675ed10a135517ab1082ecbd13c37e7fe042a1aca183774c1c95a8352",
+  "code_bytes": 11,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "dirfd",
+        "kind": "int",
+        "width": 32,
+        "signed": true,
+        "min": -100,
+        "max": 2147483647
+      },
+      {
+        "reg": "rsi",
+        "name": "pathname",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "buf",
+          "rodata",
+          "scratch",
+          "arena",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 1
+        },
+        "align": 1,
+        "nullable": false
+      },
+      {
+        "reg": "rdx",
+        "name": "statbuf",
+        "kind": "struct_ptr",
+        "struct_type": "linux_x86_64_stat",
+        "access": "write",
+        "regions": [
+          "scratch",
+          "arena",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 144
+        },
+        "align": 8,
+        "nullable": false
+      },
+      {
+        "reg": "rcx",
+        "name": "flags",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 2147483647
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "status",
+        "kind": "int",
+        "width": 64,
+        "signed": true,
+        "min": -4095,
+        "max": 0
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rcx",
+      "r10",
+      "r11",
+      "flags"
+    ],
+    "preserves": [
+      "rdx",
+      "rbx",
+      "rsp",
+      "rbp",
+      "rsi",
+      "rdi",
+      "r8",
+      "r9",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "syscall:read",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "os_blocking",
+    "max_iterations": null
+  }
+}

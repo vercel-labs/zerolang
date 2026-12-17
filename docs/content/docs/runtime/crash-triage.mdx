@@ -1,0 +1,50 @@
+---
+title: Crash triage & fault classes
+description: How guest-exec classifies memory faults from the region table, captures 64-byte stack dumps, and maps faulting IPs to hex source lines
+summary: Address-based fault classification, stack windows, and --source line mapping across run-leaf, trace-leaf, and run-elf.
+related:
+  - /docs/runtime
+  - /docs/program-format/byte-view
+  - /docs/cli
+---
+
+Every `run-leaf`, `trace-leaf`, and `run-elf` verdict carries a `regions` table naming every virtual
+memory mapping the guest can touch (`name`, `base`, `size`, `perms`, `fileOffset`). When a guest
+terminates on a memory fault, `classifyFault` derives `faultClass` and `faultRegion` from the
+faulting address and `regions` alone without decoding the instruction at `rip`.
+
+## The six `faultClass` values
+
+| `faultClass` | Condition | Typical root cause |
+| --- | --- | --- |
+| `null-near-deref` | Faulting address is `< 4096` (checked ahead of `regions`) | Dereferencing a zero or near-null pointer register |
+| `input-oob-past-end` | Faulting address falls inside `input-guard` (`0x20002000`) | Reading past `buf[len - 1]` (for example, off-by-one `<=` bound or missing `len == 0` guard) |
+| `input-write-readonly` | Faulting address falls inside read-only `input` (`perms: "r"`) | Writing into the read-only input buffer |
+| `stack-guard-overflow` | Faulting address falls inside `stack-guard` (`0x30000000`) | Stack overflow below the 64 KiB stack mapping |
+| `code-write-wx` | Faulting address falls inside an `rx` region (`code` or ELF text) | Attempting to modify executable code (`W^X` violation) |
+| `unmapped` | Faulting address does not match any of the five classes above | Wild pointer dereference into unmapped virtual address space |
+
+Runs that did not fault, as well as instruction/arithmetic exceptions (`SIGILL`, `SIGFPE`), report
+`"faultClass": null` and `"faultRegion": null` so every report keeps one consistent JSON schema.
+
+## 64-byte stack dump and `--source` line mapping
+
+While the guest is stopped at the faulting `ptrace` signal, `guest-exec` reads up to 64 bytes from
+`rsp` via `PTRACE_PEEKDATA` and records them in `fault.stackDumpBase` and `fault.stackDump` (shorter
+if the window crosses into an unmapped page).
+
+Passing `--source <path.hex>` looks up `fault.offset` (or file offset within an ELF segment) in
+`ByteSourceMap` by binary search and populates `source` with the exact line number, label,
+`authorComment`, and surrounding `contextLines`.
+
+A hardware breakpoint or watchpoint hit resolves through the same lookup, so a stop on a line that
+did not fault reports that line in `hwHits[].source`. A breakpoint reports the instruction it
+stands before. A watchpoint reports the instruction after the access that tripped it.
+
+<SpecCard title="Captured OOB fault example (oob.hex)" badge="exit 1 · SIGSEGV" badgeVariant="red">
+  <Kv label="Command">`zero run-leaf --unverified --code-hex 31c04885f674040fb60437c3 --stdin-hex 616263 --source oob.hex`</Kv>
+  <Kv label="faultClass">`input-oob-past-end` in region `input-guard` (`0x20002000`, `perms: "none"`)</Kv>
+  <Kv label="fault.rip / offset">`0x10001007` (leaf offset `7`)</Kv>
+  <Kv label="source">`oob.hex` line `4`, label `"scan"`, `authorComment: "movzx eax, byte [rdi+rsi]"`</Kv>
+  <Kv label="stackDumpBase">`0x30010ff8` (64 bytes captured)</Kv>
+</SpecCard>

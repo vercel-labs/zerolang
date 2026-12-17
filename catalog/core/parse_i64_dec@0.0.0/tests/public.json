@@ -1,0 +1,116 @@
+{
+  "cases": [
+    {
+      "name": "empty",
+      "input_hex": "",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 1,
+      "expected_rcx": 0
+    },
+    {
+      "name": "lone_minus",
+      "input_hex": "2d",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 1,
+      "expected_rcx": 1
+    },
+    {
+      "name": "lone_plus",
+      "input_hex": "2b",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 1,
+      "expected_rcx": 1
+    },
+    {
+      "name": "zero",
+      "input_hex": "30",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 0,
+      "expected_rcx": 1
+    },
+    {
+      "name": "neg_zero",
+      "input_hex": "2d30",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 0,
+      "expected_rcx": 2
+    },
+    {
+      "name": "pos_zero",
+      "input_hex": "2b30",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 0,
+      "expected_rcx": 2
+    },
+    {
+      "name": "neg_one",
+      "input_hex": "2d31",
+      "expected_rax_hex": "ffffffffffffffff",
+      "expected_rdx": 0,
+      "expected_rcx": 2
+    },
+    {
+      "name": "int64_max",
+      "input_hex": "39323233333732303336383534373735383037",
+      "expected_rax_hex": "7fffffffffffffff",
+      "expected_rdx": 0,
+      "expected_rcx": 19
+    },
+    {
+      "name": "plus_int64_max",
+      "input_hex": "2b39323233333732303336383534373735383037",
+      "expected_rax_hex": "7fffffffffffffff",
+      "expected_rdx": 0,
+      "expected_rcx": 20
+    },
+    {
+      "name": "int64_min",
+      "input_hex": "2d39323233333732303336383534373735383038",
+      "expected_rax_hex": "8000000000000000",
+      "expected_rdx": 0,
+      "expected_rcx": 20
+    },
+    {
+      "name": "int64_min_leading_zeros",
+      "input_hex": "2d3030303039323233333732303336383534373735383038",
+      "expected_rax_hex": "8000000000000000",
+      "expected_rdx": 0,
+      "expected_rcx": 24
+    },
+    {
+      "name": "overflow_pos",
+      "input_hex": "39323233333732303336383534373735383038",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 3,
+      "expected_rcx": 18
+    },
+    {
+      "name": "overflow_neg",
+      "input_hex": "2d39323233333732303336383534373735383039",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 3,
+      "expected_rcx": 19
+    },
+    {
+      "name": "overflow_neg_extra_digit",
+      "input_hex": "2d3932323333373230333638353437373538303830",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 3,
+      "expected_rcx": 20
+    },
+    {
+      "name": "bad_double_minus",
+      "input_hex": "2d2d31",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 2,
+      "expected_rcx": 1
+    },
+    {
+      "name": "bad_digit_mid",
+      "input_hex": "2d31326134",
+      "expected_rax_hex": "0000000000000000",
+      "expected_rdx": 2,
+      "expected_rcx": 3
+    }
+  ]
+}

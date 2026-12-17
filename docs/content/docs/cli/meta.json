@@ -1,0 +1,10 @@
+{
+  "title": "CLI reference",
+  "pages": [
+    "index",
+    "verifier-and-catalog",
+    "host-execution",
+    "fuzzing",
+    "project-commands"
+  ]
+}

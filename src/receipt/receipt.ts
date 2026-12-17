@@ -151,21 +151,58 @@ export function sealReceipt(receipt: Receipt, key: string): SealedReceipt {
   };
 }
 
-function rangeProblems(range: RangeRecord): ReceiptProblem[] {
+function rangeShapeProblems(range: RangeRecord): ReceiptProblem[] {
   const problems: ReceiptProblem[] = [];
-  if (range.range_id.length === 0) {
+  if (typeof range.range_id !== "string" || range.range_id.length === 0) {
     problems.push({ code: "range-unknown", message: "a range has an empty id", field: "range_id" });
   }
-  if (range.capacity <= 0) {
+  if (typeof range.file_offset !== "number" || Number.isInteger(range.file_offset) === false || range.file_offset < 0) {
+    problems.push({ code: "envelope-mismatch", message: `range ${range.range_id} has no usable file offset`, field: "file_offset" });
+  }
+  if (typeof range.capacity !== "number" || Number.isInteger(range.capacity) === false || range.capacity <= 0) {
     problems.push({ code: "capacity-overflow", message: `range ${range.range_id} has no capacity`, field: "capacity" });
   }
-  if (range.used_length < 0 || range.used_length > range.capacity) {
+  if (typeof range.used_length !== "number" || Number.isInteger(range.used_length) === false || range.used_length < 0 || range.used_length > range.capacity) {
     problems.push({
       code: "capacity-overflow",
       message: `range ${range.range_id} uses ${range.used_length} of ${range.capacity} bytes`,
       field: "used_length",
     });
   }
+  // The edge list is read from a file, so its shape is checked before anything iterates
+  // it: an array-like value with a huge length would otherwise run the loop unbounded.
+  if (Array.isArray(range.allowed_edges) === false) {
+    problems.push({
+      code: "envelope-mismatch",
+      message: `range ${range.range_id} has no allowed edges list`,
+      field: "allowed_edges",
+    });
+    return problems;
+  }
+  if (Number.isInteger(range.capacity) && range.capacity > 0 && range.allowed_edges.length > range.capacity) {
+    problems.push({
+      code: "edge-out-of-range",
+      message: `range ${range.range_id} lists ${range.allowed_edges.length} allowed edges for a capacity of ${range.capacity}`,
+      field: "allowed_edges",
+    });
+    return problems;
+  }
+  for (const edge of range.allowed_edges) {
+    if (typeof edge !== "number" || Number.isInteger(edge) === false) {
+      problems.push({
+        code: "edge-out-of-range",
+        message: `range ${range.range_id} lists an edge that is not an offset`,
+        field: "allowed_edges",
+      });
+      break;
+    }
+  }
+  return problems;
+}
+
+/** The edge order a checked range needs: strictly increasing, inside the used bytes. */
+function rangeOrderProblems(range: RangeRecord): ReceiptProblem[] {
+  const problems: ReceiptProblem[] = [];
   let previous = -1;
   for (const edge of range.allowed_edges) {
     if (edge <= previous) {
@@ -230,14 +267,30 @@ export function checkReceipt(sealed: SealedReceipt, artifacts: Artifacts, key: s
   }
 
   const seen = new Set<string>();
-  for (const range of receipt.ranges) {
-    if (seen.has(range.range_id)) {
-      problems.push({ code: "range-unknown", message: `range ${range.range_id} appears twice`, field: "ranges" });
+  const shapeProblems: ReceiptProblem[] = [];
+  if (Array.isArray(receipt.ranges) === false) {
+    shapeProblems.push({ code: "envelope-mismatch", message: "the receipt has no ranges list", field: "ranges" });
+  } else {
+    for (const range of receipt.ranges) {
+      if (seen.has(range.range_id)) {
+        shapeProblems.push({ code: "range-unknown", message: `range ${range.range_id} appears twice`, field: "ranges" });
+      }
+      seen.add(range.range_id);
+      for (const problem of rangeShapeProblems(range)) {
+        shapeProblems.push(problem);
+      }
     }
-    seen.add(range.range_id);
-    for (const problem of rangeProblems(range)) {
+  }
+  // A receipt is serialized to check its seal, so the shape of every range is checked
+  // first. An allowed edges value that is not a real list, or one longer than the range
+  // has offsets, is refused before anything serializes or compares it: an array-like
+  // value with a huge length would otherwise run a loop for its claimed length.
+  if (shapeProblems.length > 0) {
+    for (const problem of shapeProblems) {
       problems.push(problem);
     }
+    const first = problems[0] as ReceiptProblem;
+    return { ok: false, code: first.code, message: first.message, field: first.field, problems };
   }
 
   if (sealed.seal.algorithm !== "hmac-sha256") {
@@ -260,6 +313,52 @@ export function checkReceipt(sealed: SealedReceipt, artifacts: Artifacts, key: s
       message: "the receipt was not authenticated by this evaluator",
       field: "mac",
     });
+  }
+
+  // The edge order and the range digests are checked once the shape and the seal hold, so
+  // every list they read is a real array of bounded length.
+  for (const range of receipt.ranges) {
+    for (const problem of rangeOrderProblems(range)) {
+      problems.push(problem);
+    }
+  }
+
+  // The recorded range digests are re-derived from the image, never trusted as written: a
+  // digest over different bytes means the receipt does not describe this app. These run
+  // after the seal checks so a forged seal still reports first with its own field.
+  for (const range of receipt.ranges) {
+    if (range.image_relative_va !== range.file_offset) {
+      problems.push({
+        code: "envelope-mismatch",
+        message: `range ${range.range_id} sits at va ${range.image_relative_va}, not its file offset ${range.file_offset}`,
+        field: "ranges",
+      });
+    }
+    if (range.file_offset < 0 || range.file_offset + range.capacity > artifacts.app.length) {
+      problems.push({
+        code: "capacity-overflow",
+        message: `range ${range.range_id} ends at ${range.file_offset + range.capacity}, past the ${artifacts.app.length}-byte image`,
+        field: "ranges",
+      });
+      continue;
+    }
+    // An out-of-range used_length is already recorded by rangeShapeProblems above; never
+    // size work from it, or a forged receipt turns this loop into unbounded allocation.
+    if (range.used_length < 0 || range.used_length > range.capacity) {
+      continue;
+    }
+    const used: number[] = [];
+    for (let i = range.file_offset; i < range.file_offset + range.used_length; i++) {
+      used.push(artifacts.app[i] as number);
+    }
+    const actualRangeDigest = digestBytes(used);
+    if (actualRangeDigest !== range.digest) {
+      problems.push({
+        code: "envelope-mismatch",
+        message: `range ${range.range_id} digest is ${actualRangeDigest}, receipt says ${range.digest}`,
+        field: "ranges",
+      });
+    }
   }
 
   if (problems.length > 0) {

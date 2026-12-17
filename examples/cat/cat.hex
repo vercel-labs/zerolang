@@ -1,0 +1,187 @@
+; cat — copy each file, or stdin, to stdout
+; Static PIE ELF64 (Linux x86-64), W^X, non-executable stack
+; Header: 176 bytes (0x0000..0x00af) | Code: 527 bytes (0x00b0..0x02be) | Total: 703 bytes (0x02bf)
+
+; === ELF64 Header (64 bytes) ===
+0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; e_ident: ELF64 LSB v1
+0010: 03 00 3e 00 01 00 00 00                          ; e_type=ET_DYN, e_machine=EM_X86_64, e_version=1
+0018: b0 00 00 00 00 00 00 00                          ; e_entry = 0x00b0
+0020: 40 00 00 00 00 00 00 00                          ; e_phoff = 64
+0028: 00 00 00 00 00 00 00 00                          ; e_shoff = 0
+0030: 00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00  ; e_flags=0, ehsize=64, phentsize=56, phnum=2
+
+; === Program Header 0: PT_LOAD (PF_R | PF_X, 56 bytes) ===
+0040: 01 00 00 00 05 00 00 00                          ; p_type=PT_LOAD, p_flags=PF_R|PF_X
+0048: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0050: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0058: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0060: bf 02 00 00 00 00 00 00                          ; p_filesz = 703 (0x02bf)
+0068: bf 02 00 00 00 00 00 00                          ; p_memsz  = 703 (0x02bf)
+0070: 00 10 00 00 00 00 00 00                          ; p_align  = 4096
+
+; === Program Header 1: PT_GNU_STACK (PF_R | PF_W, 56 bytes) ===
+0078: 51 e5 74 64 06 00 00 00                          ; p_type=PT_GNU_STACK, p_flags=PF_R|PF_W
+0080: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0088: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0090: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0098: 00 00 00 00 00 00 00 00                          ; p_filesz = 0
+00a0: 00 00 00 00 00 00 00 00                          ; p_memsz = 0
+00a8: 10 00 00 00 00 00 00 00                          ; p_align = 16
+
+; === Code (527 bytes, entry 0x00b0) ===
+00b0: 41 5d                            ; pop r13 ; argc
+00b2: 4c 8d 24 24                      ; lea r12, [rsp] ; &argv[0]
+00b6: 49 83 c4 08                      ; add r12, 8 ; &argv[1]
+00ba: 45 31 f6                         ; xor r14d, r14d ; exit status = 0
+00bd: 48 81 ec 20 00 01 00             ; sub rsp, 0x10020 ; 32-byte scratch + 64 KiB copy buffer
+00c4: 49 89 e7                         ; mov r15, rsp
+00c7: 49 ff cd                         ; dec r13 ; argc - 1
+00ca: 0f 85 0a 00 00 00                ; jnz @operand_loop ; no operands: copy stdin -> operand_loop (00da)
+00d0: 31 db                            ; xor ebx, ebx ; fd = stdin
+00d2: 45 31 c0                         ; xor r8d, r8d ; do not close stdin
+00d5: e9 42 00 00 00                   ; jmp @copy -> copy (011c)
+; operand_loop:
+00da: 4d 85 ed                         ; test r13, r13
+00dd: 0f 84 a0 00 00 00                ; jz @finish -> finish (0183)
+00e3: 49 8b 34 24                      ; mov rsi, [r12] ; operand
+00e7: 80 3e 2d                         ; cmp byte [rsi], 0x2d ; '-'
+00ea: 75 0d                            ; jne @open_file -> open_file (00f9)
+00ec: 80 7e 01 00                      ; cmp byte [rsi+1], 0
+00f0: 75 07                            ; jne @open_file -> open_file (00f9)
+00f2: 31 db                            ; xor ebx, ebx ; "-" is stdin
+00f4: 45 31 c0                         ; xor r8d, r8d
+00f7: eb 23                            ; jmp @copy -> copy (011c)
+; open_file:
+00f9: b8 01 01 00 00                   ; mov eax, 257 ; SYS_openat
+00fe: bf 9c ff ff ff                   ; mov edi, -100 ; AT_FDCWD
+0103: 31 d2                            ; xor edx, edx ; O_RDONLY
+0105: 45 31 d2                         ; xor r10d, r10d
+0108: 0f 05                            ; syscall
+010a: 48 85 c0                         ; test rax, rax
+010d: 0f 88 7a 00 00 00                ; js @open_error -> open_error (018d)
+0113: 48 89 c3                         ; mov rbx, rax ; fd
+0116: 41 b8 01 00 00 00                ; mov r8d, 1 ; close after copying
+; copy:
+011c: b8 00 00 00 00                   ; mov eax, 0 ; SYS_read
+0121: 89 df                            ; mov edi, ebx
+0123: 49 8d 77 20                      ; lea rsi, [r15+32]
+0127: ba 00 00 01 00                   ; mov edx, 0x10000
+012c: 0f 05                            ; syscall
+012e: 48 85 c0                         ; test rax, rax
+0131: 74 34                            ; jz @copy_done -> copy_done (0167)
+0133: 0f 88 5c 00 00 00                ; js @read_error -> read_error (0195)
+0139: 49 89 c1                         ; mov r9, rax ; bytes read
+013c: 49 8d 77 20                      ; lea rsi, [r15+32]
+; write_loop:
+0140: 4d 85 c9                         ; test r9, r9
+0143: 74 d7                            ; jz @copy -> copy (011c)
+0145: b8 01 00 00 00                   ; mov eax, 1 ; SYS_write
+014a: bf 01 00 00 00                   ; mov edi, 1 ; stdout
+014f: 4c 89 ca                         ; mov rdx, r9
+0152: 0f 05                            ; syscall
+0154: 48 85 c0                         ; test rax, rax
+0157: 7e 08                            ; jle @write_error -> write_error (0161)
+0159: 48 01 c6                         ; add rsi, rax
+015c: 49 29 c1                         ; sub r9, rax
+015f: eb df                            ; jmp @write_loop -> write_loop (0140)
+; write_error:
+0161: 41 be 01 00 00 00                ; mov r14d, 1 ; status 1
+; copy_done:
+0167: 45 85 c0                         ; test r8d, r8d
+016a: 74 09                            ; jz @next_operand -> next_operand (0175)
+016c: b8 03 00 00 00                   ; mov eax, 3 ; SYS_close
+0171: 89 df                            ; mov edi, ebx
+0173: 0f 05                            ; syscall
+; next_operand:
+0175: 49 83 c4 08                      ; add r12, 8
+0179: 49 ff cd                         ; dec r13
+017c: 78 05                            ; js @finish ; implicit stdin: no operand list left -> finish (0183)
+017e: e9 57 ff ff ff                   ; jmp @operand_loop -> operand_loop (00da)
+; finish:
+0183: 44 89 f7                         ; mov edi, r14d ; status
+0186: b8 e7 00 00 00                   ; mov eax, 231 ; SYS_exit_group
+018b: 0f 05                            ; syscall
+; message: "cat: " + operand + ": " + text + "\n" on stderr
+; open_error:
+018d: 49 89 c1                         ; mov r9, rax ; negative errno
+0190: 49 f7 d9                         ; neg r9
+0193: eb 06                            ; jmp @report -> report (019b)
+; read_error:
+0195: 49 89 c1                         ; mov r9, rax
+0198: 49 f7 d9                         ; neg r9
+; report:
+019b: 41 be 01 00 00 00                ; mov r14d, 1 ; status 1
+01a1: 48 b8 63 61 74 3a 20 00 00 00    ; movabs rax, 0x000000203a746163 ; "cat: "
+01ab: 49 89 07                         ; mov [r15], rax
+01ae: 49 8d 7f 05                      ; lea rdi, [r15+5]
+01b2: 49 8b 34 24                      ; mov rsi, [r12] ; operand text
+; name_loop:
+01b6: 8a 06                            ; mov al, [rsi]
+01b8: 84 c0                            ; test al, al
+01ba: 74 0a                            ; jz @name_done -> name_done (01c6)
+01bc: 88 07                            ; mov [rdi], al
+01be: 48 ff c7                         ; inc rdi
+01c1: 48 ff c6                         ; inc rsi
+01c4: eb f0                            ; jmp @name_loop -> name_loop (01b6)
+; name_done:
+01c6: 66 c7 07 3a 20                   ; mov word [rdi], 0x203a ; ": "
+01cb: 48 83 c7 02                      ; add rdi, 2
+01cf: 49 83 f9 02                      ; cmp r9, 2 ; ENOENT
+01d3: 74 11                            ; je @msg_enoent -> msg_enoent (01e6)
+01d5: 49 83 f9 0d                      ; cmp r9, 13 ; EACCES
+01d9: 74 46                            ; je @msg_eacces -> msg_eacces (0221)
+01db: 49 83 f9 15                      ; cmp r9, 21 ; EISDIR
+01df: 74 6a                            ; je @msg_eisdir -> msg_eisdir (024b)
+01e1: e9 8b 00 00 00                   ; jmp @msg_eio -> msg_eio (0271)
+; msg_enoent:
+01e6: 48 b8 4e 6f 20 73 75 63 68 20    ; movabs rax, 0x2068637573206f4e ; "No such "
+01f0: 48 89 07                         ; mov [rdi], rax
+01f3: 48 83 c7 08                      ; add rdi, 8
+01f7: 48 b8 66 69 6c 65 20 6f 72 20    ; movabs rax, 0x20726f20656c6966 ; "file or "
+0201: 48 89 07                         ; mov [rdi], rax
+0204: 48 83 c7 08                      ; add rdi, 8
+0208: 48 b8 64 69 72 65 63 74 6f 72    ; movabs rax, 0x726f746365726964 ; "director" 24 of 25
+0212: 48 89 07                         ; mov [rdi], rax
+0215: 48 83 c7 08                      ; add rdi, 8
+0219: c6 07 79                         ; mov byte [rdi], 0x79 ; "y"
+021c: 48 ff c7                         ; inc rdi
+021f: eb 7b                            ; jmp @err_newline -> err_newline (029c)
+; msg_eacces:
+0221: 48 b8 50 65 72 6d 69 73 73 69    ; movabs rax, 0x697373696d726550 ; "Permissi"
+022b: 48 89 07                         ; mov [rdi], rax
+022e: 48 83 c7 08                      ; add rdi, 8
+0232: 48 b8 6f 6e 20 64 65 6e 69 65    ; movabs rax, 0x65696e6564206e6f ; "on denie"
+023c: 48 89 07                         ; mov [rdi], rax
+023f: 48 83 c7 08                      ; add rdi, 8
+0243: c6 07 64                         ; mov byte [rdi], 0x64 ; "d"
+0246: 48 ff c7                         ; inc rdi
+0249: eb 51                            ; jmp @err_newline -> err_newline (029c)
+; msg_eisdir:
+024b: 48 b8 49 73 20 61 20 64 69 72    ; movabs rax, 0x7269642061207349 ; "Is a dir"
+0255: 48 89 07                         ; mov [rdi], rax
+0258: 48 83 c7 08                      ; add rdi, 8
+025c: c7 07 65 63 74 6f                ; mov dword [rdi], 0x6f746365 ; "ecto"
+0262: 48 83 c7 04                      ; add rdi, 4
+0266: 66 c7 07 72 79                   ; mov word [rdi], 0x7972 ; "ry"
+026b: 48 83 c7 02                      ; add rdi, 2
+026f: eb 2b                            ; jmp @err_newline -> err_newline (029c)
+; msg_eio:
+0271: 48 b8 49 6e 70 75 74 2f 6f 75    ; movabs rax, 0x756f2f7475706e49 ; "Input/ou"
+027b: 48 89 07                         ; mov [rdi], rax
+027e: 48 83 c7 08                      ; add rdi, 8
+0282: 48 b8 74 70 75 74 20 65 72 72    ; movabs rax, 0x7272652074757074 ; "tput err"
+028c: 48 89 07                         ; mov [rdi], rax
+028f: 48 83 c7 08                      ; add rdi, 8
+0293: 66 c7 07 6f 72                   ; mov word [rdi], 0x726f ; "or"
+0298: 48 83 c7 02                      ; add rdi, 2
+; err_newline:
+029c: c6 07 0a                         ; mov byte [rdi], 0x0a ; "\n"
+029f: 48 ff c7                         ; inc rdi
+02a2: 48 89 fa                         ; mov rdx, rdi
+02a5: 4c 29 fa                         ; sub rdx, r15 ; message length
+02a8: 4c 89 fe                         ; mov rsi, r15
+02ab: b8 01 00 00 00                   ; mov eax, 1 ; SYS_write
+02b0: bf 02 00 00 00                   ; mov edi, 2 ; stderr
+02b5: 0f 05                            ; syscall
+02b7: 45 31 c0                         ; xor r8d, r8d ; nothing to close
+02ba: e9 b6 fe ff ff                   ; jmp @next_operand -> next_operand (0175)

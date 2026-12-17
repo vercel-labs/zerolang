@@ -1,0 +1,348 @@
+---
+title: Host execution commands
+description: Flags, isolation, hardware slots, and JSON verdicts for run-leaf, trace-leaf, run-elf, and profile
+summary: Execute verified leaves and static ELF64 programs inside guest-exec, record instruction traces, and map recorded samples to source lines.
+related:
+  - /docs/cli
+  - /docs/cli/verifier-and-catalog
+  - /docs/cli/project-commands
+  - /docs/reference/failure-codes
+---
+
+The host commands run machine code inside `guest-exec` (`native/guest-exec.c`), which the binary
+looks for next to itself. The leaf commands verify the bytes first, so a leaf the verifier rejects
+never reaches the helper. Each command prints one JSON verdict on `stdout` and exits 0 when the
+guest `returned` or `exited` with the prediction, if any, matching, 1 when the verifier refused the
+bytes, the run ended any other way, or a prediction diverged, and 2 when the command itself could
+not run.
+
+The helper needs unprivileged user namespaces. `--allow-no-namespaces` is the opt-out for a host
+that cannot provide them, and `isolation.required` in the report records which way the run went.
+
+## `zero run-leaf` and `zero trace-leaf`
+
+`run-leaf` runs one leaf. `trace-leaf` runs the same guest under single-step tracing and records
+the registers before each instruction.
+
+### `run-leaf` and `trace-leaf` flags
+
+| Flag | Applies to | Default | Meaning |
+| --- | --- | --- | --- |
+| `--code <path>` | both | required | The leaf as a file of raw bytes |
+| `--code-hex <hex>` | both | required | The leaf as hex pairs with no spaces |
+| `--stdin <path>` | both | empty | Input bytes for `rdi` and `rsi` |
+| `--stdin-hex <hex>` | both | empty | Input bytes as a hex string |
+| `--timeout-ms <n>` | both | <Num>2000</Num> | Wall-clock limit |
+| `--cpu-ms <n>` | both | <Num>1000</Num> | CPU-time limit (`RLIMIT_CPU`) |
+| `--rss-bytes <n>` | both | <Num>16777216</Num> | Memory limit, 16 MiB |
+| `--stdout-cap <n>` | both | <Num>65536</Num> | Captured `stdout` before truncation |
+| `--source <path>` | both | none | A hex source, so a fault or a hit reports its line |
+| `--max-steps <n>` | `trace-leaf` | <Num>4096</Num> | Trace length before `step-limit` |
+| `--predict <path>` | `trace-leaf` | none | A predicted trace, compared against the recorded one |
+| `--timings` | both | off | Fills `wallUs`, otherwise 0 |
+| `--unverified` | both | off | Runs bytes the verifier rejects, for lab work |
+| `--allow-no-namespaces` | both | off | Accepts a host without unprivileged namespaces |
+| `--break-offset <off>` | both | none | Stops before the instruction at that code offset |
+| `--watch-addr <addr:len:rw>` | both | none | Stops after the instruction that touches that address |
+| `--json` | both | always JSON | Accepted |
+
+Exactly one of `--code` or `--code-hex` is required. A limit above the helper's ceiling is lowered
+to the ceiling. The ceilings are 60000 ms of wall clock, 60000 ms of CPU, 256 MiB of memory, and
+1 MiB of `stdout`.
+
+### The verdict
+
+```sh
+$ zero run-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 616263
+{"ok":true,"outcome":"returned","result":"0x126","resultDec":"294","exit":0,"stdout":"","stderr":"","stdoutTruncated":false,"stderrTruncated":false,"signal":null,"signalName":null,"fault":null,"isolation":{"seccomp":true,"namespaces":true,"required":true,"root":true,"fs":false},"addresses":{"code":"0x10001000","input":"0x20001ffd","stackTop":"0x30011000"},"limits":{"timeoutMs":2000,"cpuMs":1000,"rssBytes":16777216,"stdoutCap":65536,"stderrCap":65536,"maxCodeBytes":65536,"maxInputBytes":4096,"stackBytes":65536},"steps":0,"trace":[],"diff":null,"mode":"leaf","entry":"0x0","argv":[],"syscalls":{"declared":["read","write","exit_group","rt_sigreturn"]},"regions":[{"name":"code","base":"0x10001000","size":4096,"perms":"rx","fileOffset":0},{"name":"input","base":"0x20001000","size":4096,"perms":"r","fileOffset":null},{"name":"input-guard","base":"0x20002000","size":4096,"perms":"none","fileOffset":null},{"name":"stack","base":"0x30001000","size":65536,"perms":"rw","fileOffset":null},{"name":"stack-guard","base":"0x30000000","size":4096,"perms":"none","fileOffset":null}],"faultClass":null,"faultRegion":null,"source":null,"hwBreakpoints":0,"hwSlots":[],"hwHits":[],"hwHitsTruncated":false,"verified":true,"wallUs":0}
+```
+
+The input `616263` is `abc`, and the leaf returned 97 + 98 + 99 = 294.
+
+| Field | Meaning |
+| --- | --- |
+| `ok`, `outcome` | Whether the run passed, and one of `returned`, `exited`, `trap`, `fault`, `seccomp`, `timeout`, `cpu-limit`, `step-limit`, `setup` |
+| `result`, `resultDec`, `exit` | The value in `rax` as hex and decimal, and the exit status |
+| `stdout`, `stderr`, `stdoutTruncated`, `stderrTruncated` | Captured output as hex, and whether it was cut |
+| `signal`, `signalName`, `fault` | The signal that ended the run, and the fault report: `signal`, `code`, `offset`, `rip`, `addr`, `registers`, `stackDumpBase`, `stackDump` |
+| `isolation` | `seccomp`, `namespaces`, `required`, `root`, and `fs` |
+| `addresses`, `regions` | Where the code, the input, and the stack were mapped, and every mapping the guest could reach |
+| `syscalls.declared` | The syscalls the guest was allowed to issue |
+| `limits` | The limits the helper applied |
+| `faultClass`, `faultRegion` | What a fault address is, and the region it fell in. `faultClass` is `null-near-deref`, `input-oob-past-end`, `input-write-readonly`, `stack-guard-overflow`, `code-write-wx`, or `unmapped` |
+| `source` | With `--source`, the line, label, and author comment a fault or refusal landed on |
+| `hwBreakpoints`, `hwSlots`, `hwHits`, `hwHitsTruncated` | The armed hardware slots, every stop they took, and whether a slot stopped more often than the reply names |
+| `verified` | Whether the verifier accepted the bytes before the run |
+| `wallUs` | Measured wall time in microseconds, and 0 without `--timings` |
+
+A leaf the verifier rejects is refused with status 1 before any guest starts:
+
+```sh
+$ zero run-leaf --code-hex 31c048ffc0ebfb
+{"ok":false,"error":"unverified","code":"non-monotone-back-edge","message":"the counter has no bounded value at its update, so a wrap cannot be ruled out"}
+```
+
+With `--unverified`, the same bytes run and the report carries `"verified": false`.
+
+### Hardware breakpoints and watchpoints
+
+`--break-offset` names an offset in the leaf's bytes. The guest stops before the instruction at
+that offset runs. `--watch-addr` names an address, a length, and the access that trips it, in the
+form `addr:len:rw`. The length is 1, 2, 4, or 8, and the address must be a multiple of it.
+
+| Access | Trips on |
+| --- | --- |
+| `w`, `write` | a write |
+| `rw` | a read or a write |
+| `r`, `read` | a read or a write, because the processor has no watchpoint for a read alone |
+
+The run arms at most four slots in total, shared between breakpoints and watchpoints. A fifth is
+refused as `too-many-debug-slots`, with exit 2. A watch address that is not a multiple of its
+length is refused as `watch-address-unaligned`. A break offset past the end of the bytes is
+refused as `break-offset-outside-code`. A kernel that will not give the run the debug registers
+refuses it before the first instruction as `debug-arming`. Every one of these exits 2.
+
+A stop does not end the run and does not change `outcome` or `exit`. Each stop is one entry in
+`hwHits`, in the order it happened:
+
+| Field | Meaning |
+| --- | --- |
+| `slot` | The slot number, 0 to 3, in the order the flags named them |
+| `kind` | `execute`, `write`, or `read-write` |
+| `hit` | Which stop this was for its slot, counting from 1 |
+| `rip`, `addr`, `dr6` | The instruction the guest stopped at, the address the slot compares against, and `DR6` as the parent read it |
+| `offset` | Where `rip` fell in the leaf's bytes, or null when it fell outside them |
+| `source` | With `--source`, the line, label, and author comment at that offset |
+
+Each armed slot also appears in `hwSlots`, with its `slot`, `kind`, `addr`, `len`, `offset`, and
+how many `hits` it took. A breakpoint counts one stop each time the instruction at its offset runs,
+so a breakpoint inside a loop reports every pass.
+
+## `zero trace-leaf`
+
+Takes the flags of `run-leaf`, and adds one entry to `trace` for each executed instruction. Each
+entry holds `offset` and the registers before the instruction runs: `rax`, `rdi`, `rsi`, `rcx`,
+`rdx`, `r8`, `r9`, `r10`, `r11`, and `rflags`, all as 64-bit hex strings.
+
+`--max-steps` caps the trace. A run that reaches the cap ends with `"outcome": "step-limit"`.
+
+`--predict` names a JSON file with the trace an author expects. The file is a list of steps, or an
+object with a `steps` list. A step gives `offset` and whichever registers it commits to. A register
+a step leaves out is not compared.
+
+```json title="predict.json"
+[
+  { "offset": 0, "rax": "0x0" },
+  { "offset": 2, "rsi": "0x2" }
+]
+```
+
+Every step is checked before the run. A step that is not an object, a step with no `offset`, a
+field whose value is not a finite number or a non-empty string, and a field the format does not
+define are each refused with `predict-invalid` and exit 2. A refused file never reaches the guest,
+so a mistyped register name cannot pass on its `offset` alone.
+
+`diff` then says whether the prediction held. When it did not, `diff` names the first step that
+diverged: its `index`, its `offset`, the `reason` (`offset`, `register`, `missing`, or `extra`),
+the `field`, and the `predicted` and `actual` values. A divergent prediction exits 1 even when the
+leaf itself returned.
+
+## `zero run-elf`
+
+Runs one whole static ELF64 program. Every `PT_LOAD` segment is mapped at the address its own
+program header names. No byte is translated, copied, or relocated. An image that would need any of
+that is refused before the first guest instruction, with status 1: `elf-dynamic-base` for `ET_DYN`,
+`elf-interpreter` for a `PT_INTERP` request, `elf-dynamic` for a `PT_DYNAMIC` section,
+`elf-segment-unaligned`, `elf-segment-overlap`, or `elf-entry` when the entry point is not inside
+an executable segment. An unreadable file is refused as `elf-unreadable` with status 2.
+
+### `run-elf` flags
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--elf <path>` | required | The image, a static `ET_EXEC` ELF64 file |
+| `--argv <value>` | none | One guest argument. Repeat the flag for each one, `argv[0]` is always `image` |
+| `--stdin <path>`, `--stdin-hex <hex>` | empty | The input, on descriptor zero |
+| `--fixture-dir <dir>` | none | The one directory the guest may read, read-only. `fixture.path` in the report names the path to open |
+| `--allow-syscalls <list>` | `elf-static` | A profile or a list of names the guest may issue |
+| `--max-code <n>` | <Num>16777216</Num> | The largest image the helper reads |
+| `--max-input <n>` | <Num>1048576</Num> | The largest input the helper reads |
+| `--stack-bytes <n>` | <Num>65536</Num> | The stack, with a guard page below it |
+| `--source <path>` | none | A hex source for the image, so a fault reports its line |
+| `--break-offset`, `--watch-addr` | none | Hardware slots, four in all, as in `run-leaf` |
+| `--timeout-ms`, `--cpu-ms`, `--rss-bytes`, `--stdout-cap` | as `run-leaf` | The same limits |
+| `--timings`, `--allow-no-namespaces`, `--json` | as `run-leaf` | The timing echo, the namespace opt-out, and the JSON flag |
+
+The ceiling for each size is 64 MiB. To run the same image once per case on generated input and
+report each crash's source line, see [Fuzzing](/docs/cli/fuzzing).
+
+### Syscall profiles
+
+- `leaf` allows 4 syscalls: `read`, `write`, `exit_group`, `rt_sigreturn`.
+- `elf-static` allows 29 syscalls: `read`, `write`, `writev`, `openat`, `close`, `lseek`, `fstat`,
+  `dup`, `dup2`, `dup3`, `fcntl`, `newfstatat`, `getdents64`, `readlinkat`, `mmap`, `munmap`,
+  `mprotect`, `brk`, `arch_prctl`, `set_tid_address`, `set_robust_list`, `rseq`, `prlimit64`,
+  `getrandom`, `futex`, `rt_sigreturn`, `ioctl`, `exit`, `exit_group`.
+
+A list holds names the helper knows, separated by commas or spaces. A name it does not know is
+refused as `unknown-syscall` with status 2. The list is declared, not proved. Nothing checks that
+the image issues only those calls.
+
+### The report
+
+The report is the leaf report with the whole-program fields filled in. `mode` is `elf`. `entry` is
+the address the guest was entered at. `argv` is the vector it was given. `syscalls.declared` is the
+set it could issue. `fixture` names the directory and whether it was mounted, and `regions` lists
+the segments, with the file offset each one came from. There is no whole-program verifier, so
+`verified` is `false`: the report says what ran, not that something proved it.
+
+A fault carries the same triage as a leaf, and `fault.stackDump` holds up to 64 bytes read from
+`rsp` while the guest was stopped.
+
+## `zero profile`
+
+Maps the instruction pointers a profiler recorded back to the lines of a hex file. It reads the
+bytes through the line-framed byte map and does not decode them. Each line keeps its ruler offset,
+its label, and the author comment as written. It reads a recording, it does not collect one.
+
+### `profile` flags
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--file <hex>` | yes | The hex source whose lines receive the samples |
+| `--perf-input <path>` | yes | The recorded samples |
+| `--load-va <hex>` | no | The address the bytes were loaded at, subtracted from every sample. Defaults to `0` |
+| `--top <n>` | no | How many hot lines and hot ranges to keep. Defaults to 20 |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+`--load-va` takes hex with or without `0x`. For a position-independent executable, add the base
+its `/proc/<pid>/maps` entry shows to each file offset. `--top` sets the size of the hot lists. The
+totals, the unmapped addresses, and the listing still cover every sample.
+
+### The recording
+
+The input is the output of `perf script`. `perf` prints its fields in a fixed order whatever order
+`-F` names them in, so a line reads `period event: address` for `-F ip,period,event`, `period
+address` for `-F ip,period`, `address` for `-F ip`, and `address symbol (object)` when the symbol
+and the object are asked for. The default field set puts `comm tid time:` in front. A hand-written
+pair list is also read, with the address first when it carries an `0x` prefix.
+
+A line that is not a sample address is refused as `perf-bad-ip` with its line number and the field
+that should have held the address. A recording with no samples is refused as `perf-empty`. Both
+exit 1. An address above 2^53 - 1, such as a kernel address, is counted and reported as unmapped
+past the end rather than refused.
+
+### Output
+
+```sh
+$ zero profile --file drop.hex --perf-input samples.txt --load-va 0x555555554000 --top 3
+```
+
+`drop.hex` labels its ranges and comments each line:
+
+```text non-leaf title="drop.hex"
+0000: 31 c0              ; entry: xor eax, eax
+0002: 48 85 f6           ; test rsi, rsi
+0005: 74 0c              ; jz done
+0007: 8a 07              ; copy: mov al, byte [rdi]
+0009: 88 47 01           ; mov byte [rdi+1], al
+000c: 48 ff c0           ; inc rax
+000f: 0f b6 0c 17        ; movzx ecx, byte [rdi+rdx]
+0013: 48 ff c2           ; inc rdx
+0016: c3                 ; done: ret
+```
+
+`samples.txt` is the output of `perf script -F ip,period,event`. `perf` prints the period, the
+event, and then the address, whatever order the flag names them in:
+
+```text title="samples.txt"
+    250000 cycles:      555555554000
+     50000 cycles:      555555554002
+     25000 cycles:      555555554002
+     12500 cycles:      555555554007
+     12500 cycles:      555555554009
+      6250 cycles:      555555554013
+    100000 cycles:      555555554100
+     50000 cycles:      555555553000
+```
+
+The report keeps the hottest lines and ranges. The hot-line list is cut to two entries here.
+
+```json title="The report, with the hot lines cut to two entries"
+{
+  "ok": true,
+  "code": "profiled",
+  "file": "drop.hex",
+  "loadVa": "0x555555554000",
+  "samples": 8,
+  "period": 506250,
+  "mappedSamples": 6,
+  "mappedPeriod": 356250,
+  "unmappedSamples": 2,
+  "unmappedPeriod": 150000,
+  "unmappedIps": [
+    { "ip": "0x555555554100", "samples": 1, "period": 100000, "reason": "past-end" },
+    { "ip": "0x555555553000", "samples": 1, "period": 50000, "reason": "below-load-va" }
+  ],
+  "hotLines": [
+    {
+      "file": "drop.hex",
+      "line": 2,
+      "offset": 2,
+      "spanKind": "code",
+      "label": null,
+      "rangeId": "entry",
+      "authorComment": "test rsi, rsi",
+      "samples": 2,
+      "period": 75000,
+      "sharePermille": 250,
+      "periodSharePermille": 148
+    },
+    {
+      "file": "drop.hex",
+      "line": 1,
+      "offset": 0,
+      "spanKind": "code",
+      "label": "entry",
+      "rangeId": "entry",
+      "authorComment": "xor eax, eax",
+      "samples": 1,
+      "period": 250000,
+      "sharePermille": 125,
+      "periodSharePermille": 494
+    }
+  ],
+  "hotRanges": [
+    { "rangeId": "entry", "startOffset": 0, "endOffset": 7, "samples": 3, "period": 325000, "sharePermille": 375, "periodSharePermille": 642 },
+    { "rangeId": "copy", "startOffset": 7, "endOffset": 22, "samples": 3, "period": 31250, "sharePermille": 375, "periodSharePermille": 62 },
+    { "rangeId": "done", "startOffset": 22, "endOffset": 23, "samples": 0, "period": 0, "sharePermille": 0, "periodSharePermille": 0 }
+  ],
+  "listing": [
+    " 12.5%      1 0000: 31 c0              ; entry: xor eax, eax",
+    " 25.0%      2 0002: 48 85 f6           ; test rsi, rsi",
+    "  0.0%      0 0005: 74 0c              ; jz done",
+    " 12.5%      1 0007: 8a 07              ; copy: mov al, byte [rdi]",
+    " 12.5%      1 0009: 88 47 01           ; mov byte [rdi+1], al",
+    "  0.0%      0 000c: 48 ff c0           ; inc rax",
+    "  0.0%      0 000f: 0f b6 0c 17        ; movzx ecx, byte [rdi+rdx]",
+    " 12.5%      1 0013: 48 ff c2           ; inc rdx",
+    "  0.0%      0 0016: c3                 ; done: ret"
+  ],
+  "limits": { "hotLines": 3, "hotRanges": 3 }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `loadVa` | The base subtracted from every address |
+| `samples`, `period` | Every sample in the recording, and the sum of their periods |
+| `mappedSamples`, `mappedPeriod` | The samples whose address falls inside the bytes |
+| `unmappedSamples`, `unmappedPeriod` | The rest, with one entry in `unmappedIps` per address and the reason, `below-load-va` or `past-end` |
+| `hotLines` | Lines that received samples, most samples first, then most period, then the lowest offset |
+| `hotRanges` | The range each label opens, from its first byte to the next label or the end of the bytes, sorted the same way |
+| `sharePermille`, `periodSharePermille` | A part's share of all samples and of all periods, in permille |
+| `listing` | Every source line, with its sample share and count in front |
+| `limits` | How many hot lines and hot ranges the report kept |
+
+The recording must come from a host that permits `perf_event_paranoid` at 2 or lower. Profiling a
+guest run from inside `zero` is not available.

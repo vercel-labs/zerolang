@@ -1,0 +1,52 @@
+{
+  "cases": [
+    {
+      "name": "empty_zero_seed",
+      "input_hex": "",
+      "seed": 0,
+      "expected": 0
+    },
+    {
+      "name": "empty_nonzero_seed",
+      "input_hex": "",
+      "seed": 305419896,
+      "expected": 305419896
+    },
+    {
+      "name": "single_zero",
+      "input_hex": "00",
+      "seed": 0,
+      "expected": 3523407757
+    },
+    {
+      "name": "single_ff",
+      "input_hex": "ff",
+      "seed": 0,
+      "expected": 4278190080
+    },
+    {
+      "name": "check_value_123456789",
+      "input_hex": "313233343536373839",
+      "seed": 0,
+      "expected": 3421780262
+    },
+    {
+      "name": "png_iend",
+      "input_hex": "49454e44",
+      "seed": 0,
+      "expected": 2923585666
+    },
+    {
+      "name": "png_ihdr_1x1",
+      "input_hex": "4948445200000001000000010802000000",
+      "seed": 0,
+      "expected": 2423739358
+    },
+    {
+      "name": "streaming_continue",
+      "input_hex": "3536373839",
+      "seed": 2615402659,
+      "expected": 3421780262
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "name": "zero",
+      "val_hex": "0000000000000000",
+      "expected_out_hex": "30",
+      "expected_rax": 1
+    },
+    {
+      "name": "one",
+      "val_hex": "0000000000000001",
+      "expected_out_hex": "31",
+      "expected_rax": 1
+    },
+    {
+      "name": "nine",
+      "val_hex": "0000000000000009",
+      "expected_out_hex": "39",
+      "expected_rax": 1
+    },
+    {
+      "name": "ten",
+      "val_hex": "000000000000000a",
+      "expected_out_hex": "3130",
+      "expected_rax": 2
+    },
+    {
+      "name": "ninety_nine",
+      "val_hex": "0000000000000063",
+      "expected_out_hex": "3939",
+      "expected_rax": 2
+    },
+    {
+      "name": "u32_max",
+      "val_hex": "00000000ffffffff",
+      "expected_out_hex": "34323934393637323935",
+      "expected_rax": 10
+    },
+    {
+      "name": "int64_max",
+      "val_hex": "7fffffffffffffff",
+      "expected_out_hex": "39323233333732303336383534373735383037",
+      "expected_rax": 19
+    },
+    {
+      "name": "pow2_63",
+      "val_hex": "8000000000000000",
+      "expected_out_hex": "39323233333732303336383534373735383038",
+      "expected_rax": 19
+    },
+    {
+      "name": "pow10_19",
+      "val_hex": "8ac7230489e80000",
+      "expected_out_hex": "3130303030303030303030303030303030303030",
+      "expected_rax": 20
+    },
+    {
+      "name": "uint64_max",
+      "val_hex": "ffffffffffffffff",
+      "expected_out_hex": "3138343436373434303733373039353531363135",
+      "expected_rax": 20
+    }
+  ]
+}

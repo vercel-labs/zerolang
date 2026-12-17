@@ -1,0 +1,168 @@
+---
+title: CFG, bounds & loop proofs
+description: Reducible control-flow analysis, forward abstract interpretation, five-condition loop termination, pointer-walk loops, and memory bounds checking
+summary: How verifyStructure proves control-flow integrity, bounded loops (indexed and pointer-walking), and buffer and stack safety.
+related:
+  - /docs/verifier
+  - /docs/verifier/isa-and-decoders
+  - /docs/verifier/calls-and-contracts
+---
+
+`verifyStructure` (`src/verify/bounds.ts`) orchestrates four proof passes over the decoded
+instruction array. It holds no syntax heuristics of its own.
+
+<Figure
+  id="fig-proof-core"
+  caption="Figure 1: Four sequential passes inside verifyStructure. Every pass consumes the outputs of the previous pass and rejects immediately on any unproven obligation."
+>
+  <svg
+    viewBox="0 0 860 155"
+    width="860"
+    height="155"
+    xmlns="http://www.w3.org/2000/svg"
+    role="img"
+    aria-label="Four passes inside verifyStructure: buildCfg, solveFlow, certifyLoops, and memory and stack checks"
+  >
+    <defs>
+      <marker id="p-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--ds-gray-900)" />
+      </marker>
+    </defs>
+
+    <rect x="10" y="18" width="188" height="118" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
+    <text x="22" y="42" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-gray-1000)">1. buildCfg</text>
+    <text x="22" y="64" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">Instruction CFG</text>
+    <text x="22" y="82" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">Dominators &amp; loops</text>
+    <text x="22" y="100" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">No unreachable bytes</text>
+    <text x="22" y="122" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-gray-900)">cfg.ts</text>
+
+    <line x1="198" y1="77" x2="224" y2="77" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#p-arr)" />
+
+    <rect x="226" y="18" width="198" height="118" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-blue-900)" strokeWidth="1.3" />
+    <text x="238" y="42" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-blue-900)">2. solveFlow</text>
+    <text x="238" y="64" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">Interval &amp; ptr domain</text>
+    <text x="238" y="82" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">Length-guard retention</text>
+    <text x="238" y="100" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">Header widening</text>
+    <text x="238" y="122" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-blue-900)">domain.ts + transfer.ts</text>
+
+    <line x1="424" y1="77" x2="450" y2="77" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#p-arr)" />
+
+    <rect x="452" y="18" width="188" height="118" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-amber-900)" strokeWidth="1.3" />
+    <text x="464" y="42" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-amber-900)">3. certifyLoops</text>
+    <text x="464" y="64" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">5 termination rules</text>
+    <text x="464" y="82" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">Indexed &amp; ptr walks</text>
+    <text x="464" y="100" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">No counter wrap</text>
+    <text x="464" y="122" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-amber-900)">loops.ts</text>
+
+    <line x1="640" y1="77" x2="666" y2="77" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#p-arr)" />
+
+    <rect x="668" y="18" width="182" height="118" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-green-900)" strokeWidth="1.3" />
+    <text x="680" y="42" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-green-900)">4. checkBounds</text>
+    <text x="680" y="64" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-1000)">buf[0..len-1] reads</text>
+    <text x="680" y="82" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">Red-zone stack [-128,0)</text>
+    <text x="680" y="100" fontFamily="var(--font-geist-sans)" fontSize="11" fill="var(--ds-gray-900)">Balanced rsp &amp; regs</text>
+    <text x="680" y="122" fontFamily="var(--font-geist-mono)" fontSize="10.5" fill="var(--ds-green-900)">bounds.ts</text>
+  </svg>
+</Figure>
+
+## Reducible CFG and reachability
+
+`buildCfg` (`src/verify/cfg.ts`) builds an explicit directed graph over decoded instruction indices:
+
+- Every direct jump (`jmp`, `jcc`) must target the exact start offset of a decoded instruction inside
+  `[0, used_length)`. Targets outside the buffer fail with `edge-out-of-range`. A target that lands
+  inside an instruction fails with `entry-into-interior`.
+- Fall-through past the final byte without `ret` or unconditional `jmp` fails with `edge-into-trap`.
+- Every decoded instruction must be reachable from offset `0`. Trailing unreachable payload fails
+  with `unreachable-instruction`.
+- Dominators are computed over the reachable graph. Every cycle must have a header that dominates its
+  back edge. A cycle that survives after its back edges are removed is irreducible and fails with
+  `non-monotone-back-edge`, as does a second back edge into the same header.
+
+## Abstract value domain and length-guard retention
+
+`solveFlow` (`src/verify/domain.ts`, `src/verify/transfer.ts`) computes a sound over-approximation
+of register, stack-slot, and flag states at every instruction:
+
+- **Integer intervals (`int`):** `{ lo, hi, minMinusLen, maxMinusLen }` where `lo` and `hi` stay
+  within `[-0xffffffff, 0xffffffff]` (exact IEEE-754 integers for `scriptc --strict` parity) and the
+  relations record proven bounds `reg >= len + k` and `reg <= len + k`.
+- **Buffer pointers (`ptr`):** `{ base: "buf", offLo, offHi, maxOffMinusLen, walks }` tracking offsets
+  from entry `rdi` plus joint pointer-walk relations `off + v(counter) == L + sum`. At most four
+  walks are kept (`MAX_WALKS`), and a relation whose running sum passes `WALK_CAP` (`4096`) is dropped.
+- **Unknown (`top`):** any value that widens above `WIDEN_CAP` (`8192`) becomes `top` and cannot
+  justify a memory dereference or loop bound.
+- **Length-guard retention:** conditional branches after `cmp` or `test` refine both outgoing edges
+  (`refineOnBranch`) and preserve proven `reg <= len + k` bounds on non-exit paths even when a loop
+  body compares additional registers.
+
+## Five-condition loop termination
+
+`certifyLoops` (`src/verify/loops.ts`) accepts a natural loop only when all five conditions hold for
+some induction register:
+
+| # | Condition | What it prevents |
+| --- | --- | --- |
+| <Num>1</Num> | Exactly one write to the induction register in the loop body | Conflicting or hidden updates |
+| <Num>2</Num> | The update instruction dominates the back edge | Paths that skip the counter update |
+| <Num>3</Num> | Nonzero constant step (`inc`, `dec`, `add`, `sub`, or `lea [reg + imm]` with `\|delta\| <= 4096`) | Zero-step or data-dependent stalls |
+| <Num>4</Num> | Proven no integer wrap or underflow at the update site | Wrap-around infinite loops |
+| <Num>5</Num> | Bounded ranking measure on the back edge (counter or walking pointer) | Unbounded iteration counts |
+
+### Pointer-walk loops
+
+In addition to indexed loops (`movzx ecx, byte [rdi+rdx]` with `inc rdx`), the verifier certifies
+loops that advance the input pointer while counting a length register down by the same step. The
+domain keeps the joint relation `off + counter == len + sum` while both sides move by equal and
+opposite amounts. `walkBounds` then bounds the pointer's offset by `len - counter` (plus `sum`), so a
+read at the walked offset is proved inside the buffer while the counter still covers the read width:
+
+```text title="Pointer-walk byte sum, 22 bytes (verified by zero verify-leaf)"
+0000: 31 c0          ; xor eax, eax
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 0e          ; jz 0015
+0007: 0f b6 0f       ; loop: movzx ecx, byte [rdi]
+000a: 48 01 c8       ; add rax, rcx
+000d: 48 ff c7       ; inc rdi
+0010: 48 ff ce       ; dec rsi
+0013: 75 f2          ; jnz 0007
+0015: c3             ; ret
+```
+
+### Loops that count down to zero
+
+A loop that counts down from a known positive start and repeats on `jnz` or `jne` is certified by
+the same five conditions. The third condition holds for `dec` and for `sub reg, imm`. The fifth rests
+on the guard the update itself sets: `dec` writes the zero flag, so the branch that repeats the loop
+proves the counter is at least one at the top of the next pass.
+
+Two domain details make that proof reachable. The header widens the counter's lower bound to `1`
+before `0`, so the guarded bound survives the loop, and a counter that really does reach zero still
+widens to `0` on the pass after that. A start above `WIDEN_CAP` is refused instead of assumed to
+terminate.
+
+```text title="Countdown loop, 11 bytes (mov ecx, 8 then a dec rcx loop that repeats on jnz)"
+0000: b9 08 00 00 00 ; mov ecx, 8
+0005: 48 ff c9       ; loop: dec rcx
+0008: 75 fb          ; jnz 0005
+000a: c3             ; ret
+```
+
+A countdown loop is refused with `non-monotone-back-edge` when the start is unknown or zero, when the
+body writes the counter twice, when the guard reads flags from another register, when the loop
+repeats while the counter is zero, or when the start is past the widening cap.
+
+## Memory and stack bounds
+
+Every memory operand is checked at its instruction's entry `FlowState` (`src/verify/bounds.ts`):
+
+- **Input buffer reads:** allowed only when the address resolves to `buf + off` with `off >= 0`,
+  `off + width <= maxInputBytes`, and relational proof `off + width <= len` (via `maxOffMinusLen` or
+  `walkBounds`). Writes to `buf` are unconditionally refused (`illegal-memory-access`).
+- **Stack accesses:** restricted to the leaf's red zone `[-128, 0)` with constant displacement and no
+  index register, never overlapping saved registers or the return address at `rsp + 0`. The
+  saved-register stack holds at most six entries (`MAX_STACK_SLOTS`).
+- **Forbidden addressing:** RIP-relative and absolute memory accesses (including `lea`) are refused
+  in `zerolang-leaf-v1`.
+- **Return balance:** at every `ret`, `rsp` must equal its entry offset and every callee-saved
+  register (`rbx`, `rbp`, `r12`–`r15`) must match its entry identity (`stack-imbalance`).
