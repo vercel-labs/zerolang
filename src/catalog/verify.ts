@@ -13,22 +13,23 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import {
+  DEFAULT_ARCH,
+  archById,
+  archGprIndex,
+  archNormalizeReg,
+  type ArchDescriptor,
+} from "../arch/descriptor.ts";
+import {
+  crossCheckForArch,
+  decodeForArch,
+  profileVerdictForArch,
+} from "../arch/dispatch.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
 import { buildCfg, dominates, type Cfg, type NaturalLoop } from "../verify/cfg.ts";
 import { limitValue } from "../verify/contract-check.ts";
-import { crossCheck } from "../verify/cross-check.ts";
-import { decodeLeaf, type DecodedInsn } from "../verify/decode-x64.ts";
 import { MAX_TRACKED, WIDEN_CAP } from "../verify/domain.ts";
-import {
-  CALLEE_SAVED,
-  LEAF_PROFILE,
-  REG64,
-  REG_XMM,
-  SIMD_PROFILE,
-  gprIndex,
-  normalizeReg,
-  profileVerdictFor,
-  type LeafProfile,
-} from "../verify/isa-profile.ts";
+import { LEAF_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { negateCondition } from "../verify/transfer.ts";
 import { runPublicCases, type CaseReport } from "./execute.ts";
@@ -130,9 +131,6 @@ type CatState = {
 const MAX_CATALOG_CODE_BYTES = 4096;
 const MAX_CATALOG_STACK_BYTES = 512;
 
-/** The 64-bit name every write to the stack pointer is canonicalized to. */
-const STACK_POINTER = "rsp";
-
 function fail(
   code: string,
   message: string,
@@ -152,12 +150,12 @@ function fail(
   };
 }
 
-function gprIdx(name: string): number {
-  return gprIndex(name);
+function gprIdx(arch: ArchDescriptor, name: string): number {
+  return archGprIndex(arch, name);
 }
 
-function xmmIdx(name: string): number {
-  return REG_XMM.indexOf(name);
+function xmmIdx(arch: ArchDescriptor, name: string): number {
+  return arch.vectorRegs.indexOf(name);
 }
 
 function widthMax(width: number): number {
@@ -406,7 +404,12 @@ function joinRegVal(a: CatRegVal, b: CatRegVal, widen: boolean): CatRegVal {
   return { tag: "other" };
 }
 
-function normalizeCatState(state: CatState, lengthParamIndices: readonly number[], paramMax: readonly number[]): CatState {
+function normalizeCatState(
+  arch: ArchDescriptor,
+  state: CatState,
+  lengthParamIndices: readonly number[],
+  paramMax: readonly number[],
+): CatState {
   const next = copyState(state);
   for (let i = 0; i < 16; i++) {
     const val = next.regs[i] as CatRegVal;
@@ -421,13 +424,13 @@ function normalizeCatState(state: CatState, lengthParamIndices: readonly number[
       for (const pIdx of lengthParamIndices) {
         const pMin = next.paramMin[pIdx] as number;
         if (hi < pMin) {
-          relReg = REG64[pIdx] as string;
+          relReg = arch.gpr64[pIdx] as string;
           relMaxOff = hi - pMin;
           break;
         }
       }
     } else if (relMaxOff !== null) {
-      const pIdx = gprIdx(relReg);
+      const pIdx = gprIdx(arch, relReg);
       if (pIdx >= 0) {
         const pMin = next.paramMin[pIdx] as number;
         if (hi < pMin && hi - pMin < relMaxOff) {
@@ -481,7 +484,7 @@ function joinStates(
     pushed.push({ reg: sa.reg, val: jv });
   }
   const regs: CatRegVal[] = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < a.regs.length; i++) {
     const ra = a.regs[i] as CatRegVal;
     const rb = b.regs[i] as CatRegVal;
     const jr = joinRegVal(ra, rb, widen);
@@ -554,13 +557,13 @@ function profileForContract(contract: RoutineContract): LeafProfile {
   return contract.isa_profile === "zerolang-simd-v1" ? SIMD_PROFILE : LEAF_PROFILE;
 }
 
-function entryStateFor(contract: RoutineContract): CatState {
+function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatState {
   const profile = profileForContract(contract);
   const regs: CatRegVal[] = [];
   const paramMin: number[] = [];
-  for (let i = 0; i < 16; i++) {
-    const name = REG64[i] as string;
-    if (CALLEE_SAVED.indexOf(name) >= 0) {
+  for (let i = 0; i < arch.gprCount; i++) {
+    const name = arch.gpr64[i] as string;
+    if (arch.calleeSaved.indexOf(name) >= 0) {
       regs.push({ tag: "saved", origReg: name });
     } else {
       regs.push({ tag: "other" });
@@ -573,7 +576,7 @@ function entryStateFor(contract: RoutineContract): CatState {
   const paramMinMap = new Map<string, number>();
   for (const param of contract.abi.params) {
     if (param.kind === "int") {
-      const idx = gprIdx(param.reg);
+      const idx = gprIdx(arch, param.reg);
       const lo = param.min >= 0 ? param.min : 0;
       const declared = limitValue(param.max, profile);
       const clamp = widthMax(param.width);
@@ -586,14 +589,14 @@ function entryStateFor(contract: RoutineContract): CatState {
         }
       }
     } else if (param.kind === "f32" || param.kind === "vec4f") {
-      const xIdx = xmmIdx(param.reg);
+      const xIdx = xmmIdx(arch, param.reg);
       if (xIdx >= 0) xmmDefined[xIdx] = true;
     }
   }
 
   for (const param of contract.abi.params) {
     if (param.kind === "ptr" || param.kind === "struct_ptr") {
-      const idx = gprIdx(param.reg);
+      const idx = gprIdx(arch, param.reg);
       if (idx >= 0) {
         const span = parseSpanSpec(param.span_bytes, paramMinMap);
         const walks: CatWalk[] =
@@ -630,6 +633,7 @@ function isSavedOnStack(state: CatState, reg: string): boolean {
 function checkMemAccesses(
   insn: DecodedInsn,
   state: CatState,
+  arch: ArchDescriptor,
 ): string | null {
   for (const access of insn.memAccess) {
     if (access.ripRelative || access.base === null) {
@@ -638,22 +642,22 @@ function checkMemAccesses(
     if (insn.opClass === "lea" || insn.opClass === "push" || insn.opClass === "pop") {
       continue;
     }
-    if (normalizeReg(access.base) === STACK_POINTER) {
+    if (archNormalizeReg(arch, access.base) === arch.stackReg) {
       if (access.index !== null) {
         return "indexed stack addressing is not allowed in catalog bundles";
       }
       if (state.frameBytes > 0) {
         if (access.disp < 0 || access.disp + access.width > state.frameBytes) {
-          return `stack access [rsp${access.disp >= 0 ? "+" : ""}${String(access.disp)}] (${String(access.width)} B) leaves the ${String(state.frameBytes)}-byte local frame`;
+          return `stack access [${arch.stackReg}${access.disp >= 0 ? "+" : ""}${String(access.disp)}] (${String(access.width)} B) leaves the ${String(state.frameBytes)}-byte local frame`;
         }
       } else {
-        if (access.disp < -128 || access.disp + access.width > 0) {
-          return `stack access [rsp${access.disp >= 0 ? "+" : ""}${String(access.disp)}] (${String(access.width)} B) leaves the 128-byte red zone or reaches saved slots`;
+        if (access.disp < -arch.redZoneBytes || access.disp + access.width > 0) {
+          return `stack access [${arch.stackReg}${access.disp >= 0 ? "+" : ""}${String(access.disp)}] (${String(access.width)} B) leaves the ${String(arch.redZoneBytes)}-byte red zone or reaches saved slots`;
         }
       }
       continue;
     }
-    const baseIdx = gprIdx(access.base);
+    const baseIdx = gprIdx(arch, access.base);
     if (baseIdx < 0) {
       return `unknown memory base register ${access.base}`;
     }
@@ -673,7 +677,7 @@ function checkMemAccesses(
     let walkMaxOffMinusSpan: number | null = null;
     if (access.index === null && baseVal.walks.length > 0) {
       for (const walk of baseVal.walks) {
-        const wIdx = gprIdx(walk.reg);
+        const wIdx = gprIdx(arch, walk.reg);
         const counter = wIdx >= 0 ? (state.regs[wIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
         if (counter.tag !== "int") continue;
         const rel = walk.sum - counter.lo * walk.scale;
@@ -692,7 +696,7 @@ function checkMemAccesses(
     let idxHi = 0;
     let idxVal: IntRegVal | null = null;
     if (access.index !== null) {
-      const iIdx = gprIdx(access.index);
+      const iIdx = gprIdx(arch, access.index);
       const rawIdx = iIdx >= 0 ? (state.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
       if (rawIdx.tag !== "int") {
         return `indexed memory access through ${access.index}, which has no proven bound for ${baseVal.paramReg}`;
@@ -731,10 +735,10 @@ function checkMemAccesses(
       return `memory access through ${access.base} has an unproven upper offset into ${baseVal.paramReg}`;
     }
     const startHi = baseVal.offHi + idxHi + access.disp;
-    const paramIdx = baseVal.spanParamReg !== null ? gprIdx(baseVal.spanParamReg) : -1;
+    const paramIdx = baseVal.spanParamReg !== null ? gprIdx(arch, baseVal.spanParamReg) : -1;
     const liveMin = paramIdx >= 0 ? (state.paramMin[paramIdx] as number) * baseVal.spanScale : baseVal.spanMin;
     const eqParam = paramIdx >= 0 ? (state.paramEq[paramIdx] ?? null) : null;
-    const eqIdx = eqParam !== null ? gprIdx(eqParam) : -1;
+    const eqIdx = eqParam !== null ? gprIdx(arch, eqParam) : -1;
     const eqMin = eqIdx >= 0 ? (state.paramMin[eqIdx] as number) * baseVal.spanScale : 0;
     const minSpan = Math.max(liveMin, eqMin, baseVal.spanMin);
     const provenByMin = startHi + access.width <= minSpan;
@@ -761,6 +765,7 @@ function checkClobbers(
   insn: DecodedInsn,
   state: CatState,
   contract: RoutineContract,
+  arch: ArchDescriptor,
 ): string | null {
   if (
     insn.flagEffect !== "none" &&
@@ -769,14 +774,14 @@ function checkClobbers(
     return `modifies flags via ${insn.opName}, which contract declares in abi.preserves`;
   }
   for (const written of insn.writesRegs) {
-    const canon = normalizeReg(written);
+    const canon = archNormalizeReg(arch, written);
     if (canon === "flags") {
       if (contract.abi.preserves.indexOf("flags") >= 0 || contract.abi.clobbers.indexOf("flags") < 0) {
         return `modifies flags via ${insn.opName}, which contract declares in abi.preserves`;
       }
       continue;
     }
-    if (REG_XMM.indexOf(canon) >= 0) {
+    if (arch.vectorRegs.indexOf(canon) >= 0) {
       if (contract.abi.preserves.indexOf(canon) >= 0) {
         return `writes ${canon}, which contract declares in abi.preserves`;
       }
@@ -785,7 +790,7 @@ function checkClobbers(
       }
       continue;
     }
-    if (REG64.indexOf(canon) >= 0) {
+    if (arch.gpr64.indexOf(canon) >= 0) {
       if (contract.abi.clobbers.indexOf(canon) < 0 && !isSavedOnStack(state, canon)) {
         return `writes ${canon}, which contract declares in abi.preserves without saving it on the stack`;
       }
@@ -802,25 +807,27 @@ function paramRegForName(contract: RoutineContract, name: string): string {
 }
 
 function checkReturnPostconditions(
+  arch: ArchDescriptor,
   state: CatState,
   contract: RoutineContract,
 ): { code: string; message: string } | null {
   const profile = profileForContract(contract);
   for (const ret of contract.abi.returns) {
-    const problem = checkOneReturn(state, contract, ret, profile);
+    const problem = checkOneReturn(arch, state, contract, ret, profile);
     if (problem !== null) return problem;
   }
   return null;
 }
 
 function checkOneReturn(
+  arch: ArchDescriptor,
   state: CatState,
   contract: RoutineContract,
   ret: ContractReturn,
   profile: LeafProfile,
 ): { code: string; message: string } | null {
   if (ret.kind !== "int" && ret.kind !== "ptr" && ret.kind !== "ptr_alias") {
-    const xIdx = xmmIdx(ret.reg);
+    const xIdx = xmmIdx(arch, ret.reg);
     if (xIdx < 0 || state.xmmDefined[xIdx] !== true) {
       return {
         code: "return-value",
@@ -829,7 +836,7 @@ function checkOneReturn(
     }
     return null;
   }
-  const idx = gprIdx(ret.reg);
+  const idx = gprIdx(arch, ret.reg);
   const value: CatRegVal = idx >= 0 ? (state.regs[idx] as CatRegVal) : { tag: "other" };
   if (ret.kind === "int") {
     if (ret.min < 0) {
@@ -893,8 +900,8 @@ function checkOneReturn(
   return null;
 }
 
-function writeGpr(state: CatState, reg: string, sub: string | null, val: CatRegVal): void {
-  const idx = gprIdx(normalizeReg(reg));
+function writeGpr(arch: ArchDescriptor, state: CatState, reg: string, sub: string | null, val: CatRegVal): void {
+  const idx = gprIdx(arch, archNormalizeReg(arch, reg));
   if (idx < 0) return;
   if (sub === null || sub === "full64") {
     state.regs[idx] = val;
@@ -923,8 +930,8 @@ function writeGpr(state: CatState, reg: string, sub: string | null, val: CatRegV
   state.regs[idx] = { tag: "other" };
 }
 
-function readGprSub(state: CatState, reg: string, sub: string | null): CatRegVal {
-  const idx = gprIdx(normalizeReg(reg));
+function readGprSub(arch: ArchDescriptor, state: CatState, reg: string, sub: string | null): CatRegVal {
+  const idx = gprIdx(arch, archNormalizeReg(arch, reg));
   if (idx < 0) return { tag: "other" };
   const val = state.regs[idx] as CatRegVal;
   if (sub === "high8") return { tag: "other" };
@@ -940,32 +947,32 @@ function readGprSub(state: CatState, reg: string, sub: string | null): CatRegVal
   return val;
 }
 
-function catFlagFactFor(insn: DecodedInsn): CatFlagFact | null {
+function catFlagFactFor(arch: ArchDescriptor, insn: DecodedInsn): CatFlagFact | null {
   if (insn.opWidth === 128 || insn.opWidth === 256 || insn.opWidth === 512) return null;
   if (insn.flagEffect === "cmp" && insn.memAccess.length === 0 && insn.dstReg !== null) {
-    const lhsReg = normalizeReg(insn.dstReg);
-    const rhsReg = insn.srcReg !== null ? normalizeReg(insn.srcReg) : null;
+    const lhsReg = archNormalizeReg(arch, insn.dstReg);
+    const rhsReg = insn.srcReg !== null ? archNormalizeReg(arch, insn.srcReg) : null;
     const rhsImm = insn.srcReg === null && insn.immediate !== null && insn.immediate >= 0 ? insn.immediate : null;
     if (rhsReg === null && rhsImm === null) return null;
     return { kind: "cmp", width: insn.opWidth, lhsReg, lhsSub: insn.dstSubReg, rhsReg, rhsSub: insn.srcSubReg, rhsImm };
   }
   if (insn.flagEffect === "test" && insn.memAccess.length === 0 && insn.dstReg !== null && insn.srcReg !== null && insn.dstReg === insn.srcReg && insn.dstSubReg !== "high8") {
-    return { kind: "testSelf", width: insn.opWidth, reg: normalizeReg(insn.dstReg), sub: insn.dstSubReg };
+    return { kind: "testSelf", width: insn.opWidth, reg: archNormalizeReg(arch, insn.dstReg), sub: insn.dstSubReg };
   }
   if (insn.flagEffect === "zero_only" && insn.memAccess.length === 0 && insn.dstReg !== null && insn.dstSubReg !== "high8") {
-    return { kind: "zeroFlag", width: insn.opWidth, reg: normalizeReg(insn.dstReg), sub: insn.dstSubReg };
+    return { kind: "zeroFlag", width: insn.opWidth, reg: archNormalizeReg(arch, insn.dstReg), sub: insn.dstSubReg };
   }
   return null;
 }
 
-function refineCatalogBranch(state: CatState, cc: string): CatState | null {
+function refineCatalogBranch(arch: ArchDescriptor, state: CatState, cc: string): CatState | null {
   const flags = state.flags;
   if (flags === null) return copyState(state);
   const next = copyState(state);
 
   if (flags.kind === "testSelf" || flags.kind === "zeroFlag") {
     if (cc !== "e" && cc !== "ne") return next;
-    const idx = gprIdx(flags.reg);
+    const idx = gprIdx(arch, flags.reg);
     if (idx < 0) return next;
     const held = next.regs[idx] as CatRegVal;
     if (held.tag === "ptr" && held.nullable) {
@@ -988,7 +995,7 @@ function refineCatalogBranch(state: CatState, cc: string): CatState | null {
         if (nextLo > held.hi) return null;
         next.regs[idx] = mkInt(nextLo, held.hi, held.relReg, held.relMaxOff, held.align);
         if (held.relReg !== null && held.relMaxOff !== null) {
-          const pIdx = gprIdx(held.relReg);
+          const pIdx = gprIdx(arch, held.relReg);
           if (pIdx >= 0 && nextLo - held.relMaxOff > (next.paramMin[pIdx] as number)) {
             next.paramMin[pIdx] = nextLo - held.relMaxOff;
           }
@@ -1000,7 +1007,7 @@ function refineCatalogBranch(state: CatState, cc: string): CatState | null {
 
   // cmp lhs, rhs
   if (flags.lhsSub === "high8" || flags.rhsSub === "high8") return next;
-  const lIdx = gprIdx(flags.lhsReg);
+  const lIdx = gprIdx(arch, flags.lhsReg);
   if (lIdx < 0) return next;
   const lRaw = next.regs[lIdx] as CatRegVal;
   if (lRaw.tag !== "int") return next;
@@ -1012,7 +1019,7 @@ function refineCatalogBranch(state: CatState, cc: string): CatState | null {
   let rIdx = -1;
   let rRaw: IntRegVal | null = null;
   if (flags.rhsReg !== null) {
-    rIdx = gprIdx(flags.rhsReg);
+    rIdx = gprIdx(arch, flags.rhsReg);
     const rv = rIdx >= 0 ? (next.regs[rIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
     if (rv.tag !== "int" || rv.hi > wMax) return next;
     rRaw = rv;
@@ -1124,10 +1131,11 @@ function stepCatalogInsn(
   insn: DecodedInsn,
   contract: RoutineContract,
   maxStack: number,
+  arch: ArchDescriptor,
   checkMemAndRet: boolean = true,
 ): { ok: true; state: CatState } | { ok: false; code: string; message: string } {
   if (checkMemAndRet) {
-    const memErr = checkMemAccesses(insn, state);
+    const memErr = checkMemAccesses(insn, state, arch);
     if (memErr !== null) {
       return { ok: false, code: "illegal-memory-access", message: memErr };
     }
@@ -1152,11 +1160,11 @@ function stepCatalogInsn(
       return { ok: false, code: "stack-imbalance", message: `push while a ${String(next.frameBytes)}-byte local frame is active` };
     }
     const reg = insn.readsRegs[0] ?? "";
-    const idx = gprIdx(reg);
-    if (idx < 0 || reg === "rsp") {
+    const idx = gprIdx(arch, reg);
+    if (idx < 0 || reg === arch.stackReg) {
       return { ok: false, code: "stack-imbalance", message: `invalid push register ${reg}` };
     }
-    const used = (next.pushed.length + 1) * 8 + next.frameBytes;
+    const used = (next.pushed.length + 1) * arch.slotBytes + next.frameBytes;
     if (used > contract.abi.stack_bytes || used > maxStack) {
       return {
         ok: false,
@@ -1177,8 +1185,8 @@ function stepCatalogInsn(
       };
     }
     const reg = insn.writesRegs[0] ?? "";
-    const idx = gprIdx(reg);
-    if (idx < 0 || reg === STACK_POINTER) {
+    const idx = gprIdx(arch, reg);
+    if (idx < 0 || reg === arch.stackReg) {
       return { ok: false, code: "stack-imbalance", message: `invalid pop register ${reg}` };
     }
     if (next.pushed.length === 0) {
@@ -1197,11 +1205,12 @@ function stepCatalogInsn(
     return { ok: true, state: next };
   }
 
-  // Stack pointer adjustments: only constant multiple-of-8 sub/add on 64-bit rsp.
-  if (insn.writesRegs.indexOf(STACK_POINTER) >= 0) {
+  // Stack pointer adjustments: only a constant multiple-of-8 sub/add on the 64-bit stack
+  // register, and no other write of it.
+  if (insn.writesRegs.indexOf(arch.stackReg) >= 0) {
     const namesStackPointer =
       insn.dstReg !== null &&
-      normalizeReg(insn.dstReg) === STACK_POINTER &&
+      archNormalizeReg(arch, insn.dstReg) === arch.stackReg &&
       (insn.dstSubReg === null || insn.dstSubReg === "full64");
     if (
       namesStackPointer &&
@@ -1211,17 +1220,17 @@ function stepCatalogInsn(
       insn.memAccess.length === 0 &&
       insn.immediate !== null &&
       insn.immediate > 0 &&
-      insn.immediate % 8 === 0
+      insn.immediate % arch.slotBytes === 0
     ) {
       next.flags = null;
       if (insn.opName === "sub") {
         const nextFrame = next.frameBytes + insn.immediate;
-        const used = next.pushed.length * 8 + nextFrame;
+        const used = next.pushed.length * arch.slotBytes + nextFrame;
         if (used > contract.abi.stack_bytes || used > maxStack) {
           return {
             ok: false,
             code: "stack-imbalance",
-            message: `sub rsp, ${String(insn.immediate)} pushes stack to ${String(used)} B (contract limit ${String(contract.abi.stack_bytes)} B)`,
+            message: `sub ${arch.stackReg}, ${String(insn.immediate)} pushes stack to ${String(used)} B (contract limit ${String(contract.abi.stack_bytes)} B)`,
           };
         }
         next.frameBytes = nextFrame;
@@ -1231,14 +1240,14 @@ function stepCatalogInsn(
           return {
             ok: false,
             code: "stack-imbalance",
-            message: `add rsp, ${String(insn.immediate)} exceeds allocated local frame (${String(next.frameBytes)} B)`,
+            message: `add ${arch.stackReg}, ${String(insn.immediate)} exceeds allocated local frame (${String(next.frameBytes)} B)`,
           };
         }
         next.frameBytes -= insn.immediate;
         return { ok: true, state: next };
       }
     }
-    return { ok: false, code: "stack-imbalance", message: `untracked modification to rsp via ${insn.opName}` };
+    return { ok: false, code: "stack-imbalance", message: `untracked modification to ${arch.stackReg} via ${insn.opName}` };
   }
 
   if (insn.opClass === "ret") {
@@ -1246,11 +1255,11 @@ function stepCatalogInsn(
       return {
         ok: false,
         code: "stack-imbalance",
-        message: `ret with unbalanced stack (${String(next.pushed.length * 8)} B saved, ${String(next.frameBytes)} B local frame)`,
+        message: `ret with unbalanced stack (${String(next.pushed.length * arch.slotBytes)} B saved, ${String(next.frameBytes)} B local frame)`,
       };
     }
-    for (const saved of CALLEE_SAVED) {
-      const idx = gprIdx(saved);
+    for (const saved of arch.calleeSaved) {
+      const idx = gprIdx(arch, saved);
       const val = next.regs[idx] as CatRegVal;
       if (val.tag !== "saved" || val.origReg !== saved) {
         return {
@@ -1261,7 +1270,7 @@ function stepCatalogInsn(
       }
     }
     if (checkMemAndRet) {
-      const retErr = checkReturnPostconditions(next, contract);
+      const retErr = checkReturnPostconditions(arch, next, contract);
       if (retErr !== null) {
         return { ok: false, code: retErr.code, message: retErr.message };
       }
@@ -1269,20 +1278,20 @@ function stepCatalogInsn(
     return { ok: true, state: next };
   }
 
-  const clobberErr = checkClobbers(insn, state, contract);
+  const clobberErr = checkClobbers(insn, state, contract, arch);
   if (clobberErr !== null) {
     return { ok: false, code: "clobber-violation", message: clobberErr };
   }
 
   // Record XMM definitions
   for (const written of insn.writesRegs) {
-    const xIdx = xmmIdx(normalizeReg(written));
+    const xIdx = xmmIdx(arch, archNormalizeReg(arch, written));
     if (xIdx >= 0) next.xmmDefined[xIdx] = true;
   }
 
   // Invalidate flags mentioning written registers before updating flags
   for (const written of insn.writesRegs) {
-    if (flagsMentionReg(next.flags, normalizeReg(written))) {
+    if (flagsMentionReg(next.flags, archNormalizeReg(arch, written))) {
       next.flags = null;
     }
   }
@@ -1291,7 +1300,7 @@ function stepCatalogInsn(
     if (insn.flagEffect === "clobber") {
       next.flags = null;
     } else if (insn.flagEffect === "cmp" || insn.flagEffect === "test" || insn.flagEffect === "zero_only") {
-      next.flags = catFlagFactFor(insn);
+      next.flags = catFlagFactFor(arch, insn);
     }
     // Synchronize walking pointer invariants across any written counter register.
     for (let i = 0; i < 16; i++) {
@@ -1302,7 +1311,7 @@ function stepCatalogInsn(
       for (const walk of rv.walks) {
         let written = false;
         for (const w of insn.writesRegs) {
-          if (normalizeReg(w) === walk.reg) {
+          if (archNormalizeReg(arch, w) === walk.reg) {
             written = true;
             break;
           }
@@ -1314,14 +1323,14 @@ function stepCatalogInsn(
         changed = true;
         // Preserve walk only when `insn` applies an exact constant step to `walk.reg`.
         let step: number | null = null;
-        if (insn.dstReg !== null && normalizeReg(insn.dstReg) === walk.reg && (insn.dstSubReg === null || insn.dstSubReg === "full64" || insn.dstSubReg === "low32")) {
+        if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === walk.reg && (insn.dstSubReg === null || insn.dstSubReg === "full64" || insn.dstSubReg === "low32")) {
           if (insn.opName === "inc") step = 1;
           else if (insn.opName === "dec") step = -1;
           else if (insn.opName === "add" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = insn.immediate;
           else if (insn.opName === "sub" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = -insn.immediate;
         }
         if (step !== null) {
-          const wIdx = gprIdx(walk.reg);
+          const wIdx = gprIdx(arch, walk.reg);
           const pre = state.regs[wIdx] as CatRegVal;
           const post = next.regs[wIdx] as CatRegVal;
           if (pre.tag === "int" && post.tag === "int" && post.lo - pre.lo === step && post.hi - pre.hi === step) {
@@ -1343,7 +1352,7 @@ function stepCatalogInsn(
   if (op === "mov" && insn.dstReg !== null) {
     let val: CatRegVal = { tag: "other" };
     if (insn.srcReg !== null) {
-      val = readGprSub(state, insn.srcReg, insn.srcSubReg);
+      val = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
     } else if (insn.memAccess.length > 0) {
       const w = (insn.memAccess[0] as { width: number }).width;
       if (w === 1) val = mkInt(0, 255);
@@ -1354,12 +1363,12 @@ function stepCatalogInsn(
     } else if (insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
       val = mkInt(insn.immediate, insn.immediate);
     }
-    writeGpr(next, insn.dstReg, insn.dstSubReg, val);
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, val);
     finishFlags();
     if (insn.srcReg !== null) {
       // Copy walking-pointer relations when a full-value copy aliases a walk counter.
-      const srcNorm = normalizeReg(insn.srcReg);
-      const dstNorm = normalizeReg(insn.dstReg);
+      const srcNorm = archNormalizeReg(arch, insn.srcReg);
+      const dstNorm = archNormalizeReg(arch, insn.dstReg);
       if (
         srcNorm !== dstNorm &&
         val.tag === "int" &&
@@ -1398,24 +1407,24 @@ function stepCatalogInsn(
     const mask = insn.srcWidth === 8 ? 255 : 65535;
     let val: CatRegVal = mkInt(0, mask);
     if (insn.srcReg !== null) {
-      const sv = readGprSub(state, insn.srcReg, insn.srcSubReg);
+      const sv = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
       if (sv.tag === "int" && sv.hi <= mask) val = sv;
     }
-    writeGpr(next, insn.dstReg, insn.dstSubReg, val);
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, val);
     finishFlags();
     return { ok: true, state: next };
   }
 
   if (op === "setcc" && insn.dstReg !== null) {
-    writeGpr(next, insn.dstReg, insn.dstSubReg, mkInt(0, 1));
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, mkInt(0, 1));
     finishFlags();
     return { ok: true, state: next };
   }
 
   if (op === "cmovcc" && insn.dstReg !== null) {
-    const dv = readGprSub(state, insn.dstReg, insn.dstSubReg);
-    const sv: CatRegVal = insn.srcReg !== null ? readGprSub(state, insn.srcReg, insn.srcSubReg) : { tag: "other" };
-    writeGpr(next, insn.dstReg, insn.dstSubReg, joinRegVal(dv, sv, false));
+    const dv = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
+    const sv: CatRegVal = insn.srcReg !== null ? readGprSub(arch, state, insn.srcReg, insn.srcSubReg) : { tag: "other" };
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, joinRegVal(dv, sv, false));
     finishFlags();
     return { ok: true, state: next };
   }
@@ -1424,7 +1433,7 @@ function stepCatalogInsn(
     const access = insn.memAccess[0]!;
     let val: CatRegVal = { tag: "other" };
     if (access.base !== null) {
-      const bIdx = gprIdx(access.base);
+      const bIdx = gprIdx(arch, access.base);
       const baseVal = bIdx >= 0 ? (state.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
       if (baseVal.tag === "ptr") {
         // Arithmetic on a nullable pointer drops region provenance.
@@ -1435,7 +1444,7 @@ function stepCatalogInsn(
           const offHi = baseVal.offHi !== null ? baseVal.offHi + access.disp : null;
           val = { ...copyRegVal(baseVal) as PtrRegVal, offLo, offHi };
         } else if (access.scale === 1 && baseVal.offLo === 0 && baseVal.offHi === 0) {
-          const iIdx = gprIdx(access.index);
+          const iIdx = gprIdx(arch, access.index);
           const idxVal = iIdx >= 0 ? (state.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
           if (idxVal.tag === "int") {
             val = {
@@ -1464,19 +1473,19 @@ function stepCatalogInsn(
         }
       }
     }
-    writeGpr(next, insn.dstReg, insn.dstSubReg, val);
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, val);
     finishFlags();
     return { ok: true, state: next };
   }
 
   if ((op === "xor" || op === "sub") && insn.dstReg !== null && insn.srcReg === insn.dstReg && insn.opWidth >= 32) {
-    writeGpr(next, insn.dstReg, insn.dstSubReg, mkInt(0, 0, null, null, MAX_ALIGN));
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, mkInt(0, 0, null, null, MAX_ALIGN));
     finishFlags();
     return { ok: true, state: next };
   }
 
   if ((op === "add" || op === "sub" || op === "inc" || op === "dec") && insn.dstReg !== null) {
-    const dv = readGprSub(state, insn.dstReg, insn.dstSubReg);
+    const dv = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
     const delta =
       op === "inc"
         ? 1
@@ -1506,7 +1515,7 @@ function stepCatalogInsn(
         res = mkInt(lo, hi, dv.relReg, dv.relMaxOff !== null ? dv.relMaxOff + delta : null, align);
       }
     } else if (dv.tag === "int" && insn.srcReg !== null) {
-      const sv = readGprSub(state, insn.srcReg, insn.srcSubReg);
+      const sv = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
       if (sv.tag === "int") {
         const lo = op === "add" ? dv.lo + sv.lo : dv.lo - sv.hi;
         const hi = op === "add" ? dv.hi + sv.hi : dv.hi - sv.lo;
@@ -1515,13 +1524,13 @@ function stepCatalogInsn(
         }
       }
     }
-    writeGpr(next, insn.dstReg, insn.dstSubReg, res);
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
     finishFlags();
     return { ok: true, state: next };
   }
 
   if (op === "and" && insn.dstReg !== null) {
-    const dv = readGprSub(state, insn.dstReg, insn.dstSubReg);
+    const dv = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
     let res: CatRegVal = { tag: "other" };
     if (dv.tag === "int") {
       let hi = dv.hi;
@@ -1555,13 +1564,13 @@ function stepCatalogInsn(
     } else if (insn.srcReg === null && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
       res = mkInt(0, insn.immediate);
     }
-    writeGpr(next, insn.dstReg, insn.dstSubReg, res);
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
     finishFlags();
     return { ok: true, state: next };
   }
 
   if (op === "shl" && insn.dstReg !== null) {
-    const dv = readGprSub(state, insn.dstReg, insn.dstSubReg);
+    const dv = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
     let res: CatRegVal = { tag: "other" };
     if (dv.tag === "int" && insn.immediate !== null && insn.immediate >= 0 && insn.immediate < insn.opWidth) {
       const f = Math.pow(2, insn.immediate);
@@ -1570,13 +1579,13 @@ function stepCatalogInsn(
         res = mkInt(dv.lo * f, dv.hi * f, null, null, align);
       }
     }
-    writeGpr(next, insn.dstReg, insn.dstSubReg, res);
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
     finishFlags();
     return { ok: true, state: next };
   }
 
   if (op === "shr" && insn.dstReg !== null) {
-    const dv = readGprSub(state, insn.dstReg, insn.dstSubReg);
+    const dv = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
     let res: CatRegVal = { tag: "other" };
     if (dv.tag === "int") {
       if (insn.immediate !== null && insn.immediate > 0 && insn.immediate < insn.opWidth) {
@@ -1586,7 +1595,7 @@ function stepCatalogInsn(
         res = mkInt(0, dv.hi);
       }
     }
-    writeGpr(next, insn.dstReg, insn.dstSubReg, res);
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
     finishFlags();
     return { ok: true, state: next };
   }
@@ -1598,10 +1607,10 @@ function stepCatalogInsn(
 
   // Default: any written GPR becomes "other" (or 0..0xffffffff for 32-bit zero-extending writes).
   for (const written of insn.writesRegs) {
-    const canon = normalizeReg(written);
-    const idx = gprIdx(canon);
+    const canon = archNormalizeReg(arch, written);
+    const idx = gprIdx(arch, canon);
     if (idx >= 0) {
-      if (insn.dstReg !== null && normalizeReg(insn.dstReg) === canon && insn.dstSubReg === "low32") {
+      if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === canon && insn.dstSubReg === "low32") {
         next.regs[idx] = mkInt(0, 0xffffffff);
       } else {
         next.regs[idx] = { tag: "other" };
@@ -1613,10 +1622,10 @@ function stepCatalogInsn(
 }
 
 /** Monotone step direction of `insn` on `reg`: +1 increasing, -1 decreasing, 0 non-monotone. */
-function catalogStepSign(insn: DecodedInsn, state: CatState | null, reg: string): number {
-  if (insn.dstReg === null || normalizeReg(insn.dstReg) !== reg) return 0;
+function catalogStepSign(arch: ArchDescriptor, insn: DecodedInsn, state: CatState | null, reg: string): number {
+  if (insn.dstReg === null || archNormalizeReg(arch, insn.dstReg) !== reg) return 0;
   if (insn.dstSubReg !== null && insn.dstSubReg !== "full64" && insn.dstSubReg !== "low32") return 0;
-  const val = state !== null ? (state.regs[gprIdx(reg)] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+  const val = state !== null ? (state.regs[gprIdx(arch, reg)] as CatRegVal) : ({ tag: "other" } as CatRegVal);
   const wide = insn.opWidth === 64 || (insn.opWidth === 32 && val.tag === "int" && val.hi <= 0x7fffffff);
   if (!wide) return 0;
   if (insn.opName === "inc") return 1;
@@ -1627,12 +1636,12 @@ function catalogStepSign(insn: DecodedInsn, state: CatState | null, reg: string)
   if (insn.opName === "sub" && insn.srcReg === null && insn.immediate !== null && insn.immediate > 0 && insn.immediate <= 4096) {
     return -1;
   }
-  if (insn.opName === "add" && insn.srcReg !== null && normalizeReg(insn.srcReg) === reg && val.tag === "int" && val.lo >= 1) {
+  if (insn.opName === "add" && insn.srcReg !== null && archNormalizeReg(arch, insn.srcReg) === reg && val.tag === "int" && val.lo >= 1) {
     return 1;
   }
   if (insn.opName === "lea" && insn.memAccess.length > 0) {
     const access = insn.memAccess[0]!;
-    if (access.index === null && access.base !== null && normalizeReg(access.base) === reg && access.disp !== 0 && Math.abs(access.disp) <= 4096) {
+    if (access.index === null && access.base !== null && archNormalizeReg(arch, access.base) === reg && access.disp !== 0 && Math.abs(access.disp) <= 4096) {
       return access.disp > 0 ? 1 : -1;
     }
   }
@@ -1640,6 +1649,7 @@ function catalogStepSign(insn: DecodedInsn, state: CatState | null, reg: string)
 }
 
 function checkLoops(
+  arch: ArchDescriptor,
   insns: readonly DecodedInsn[],
   cfg: Cfg,
   states: readonly (CatState | null)[],
@@ -1699,8 +1709,8 @@ function checkLoops(
     }
 
     let certified = false;
-    for (const reg of REG64) {
-      if (reg === STACK_POINTER) continue;
+    for (const reg of arch.gpr64) {
+      if (reg === arch.stackReg) continue;
       let commonSign = 0;
       let ok = true;
 
@@ -1708,14 +1718,14 @@ function checkLoops(
         const insn = insns[idx] as DecodedInsn;
         let writes = false;
         for (const w of insn.writesRegs) {
-          if (normalizeReg(w) === reg) {
+          if (archNormalizeReg(arch, w) === reg) {
             writes = true;
             break;
           }
         }
         if (!writes) continue;
         const st = states[idx] ?? null;
-        const sign = catalogStepSign(insn, st, reg);
+        const sign = catalogStepSign(arch, insn, st, reg);
         if (sign === 0) {
           ok = false;
           break;
@@ -1729,7 +1739,7 @@ function checkLoops(
           ok = false;
           break;
         }
-        const beforeVal = st.regs[gprIdx(reg)] as CatRegVal;
+        const beforeVal = st.regs[gprIdx(arch, reg)] as CatRegVal;
         if (beforeVal.tag !== "int") {
           ok = false;
           break;
@@ -1759,7 +1769,7 @@ function checkLoops(
         for (const idx of loop.body) {
           const insn = insns[idx] as DecodedInsn;
           for (const w of insn.writesRegs) {
-            if (normalizeReg(w) === reg) {
+            if (archNormalizeReg(arch, w) === reg) {
               count += 1;
               updateIdx = idx;
             }
@@ -1779,10 +1789,10 @@ function checkLoops(
         if (backInsn.opClass === "jcc" && backInsn.condition !== null) {
           const isTaken = backInsn.branchTarget === (insns[loop.header] as DecodedInsn).offset;
           backState = isTaken
-            ? refineCatalogBranch(backStateRaw, backInsn.condition)
-            : refineCatalogBranch(backStateRaw, negateCondition(backInsn.condition));
+            ? refineCatalogBranch(arch, backStateRaw, backInsn.condition)
+            : refineCatalogBranch(arch, backStateRaw, negateCondition(backInsn.condition));
         }
-        const backVal = backState === null ? null : (backState.regs[gprIdx(reg)] as CatRegVal);
+        const backVal = backState === null ? null : (backState.regs[gprIdx(arch, reg)] as CatRegVal);
         const hiCap = commonSign < 0 ? MAX_TRACKED : WIDEN_CAP;
         if (backVal === null || backVal.tag !== "int" || backVal.hi > hiCap || backVal.lo < 0) {
           ok = false;
@@ -1863,25 +1873,26 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     return fail("contract-violation", "contract validation failed", validated.id, validated.version);
   }
   const contract = contractRes.value;
-  const binBuf = readFileSync(join(dirPath, "x86_64.bin"));
+  const arch = archById(contract.target) ?? DEFAULT_ARCH;
+  const binBuf = readFileSync(join(dirPath, arch.codeBinFile));
   const bytes: number[] = [];
   for (let i = 0; i < binBuf.length; i++) {
     bytes.push(binBuf[i] as number);
   }
 
-  // If x86_64.hex is present, verify exact byte parity with x86_64.bin.
-  const hexPath = join(dirPath, "x86_64.hex");
+  // If the hex view is present, verify exact byte parity with the binary file.
+  const hexPath = join(dirPath, arch.codeHexFile);
   if (existsSync(hexPath)) {
     const parsedHex = parseHexInput(readFileSync(hexPath, "utf8"));
     if (parsedHex.ok === false) {
-      return fail("bad-hex", `x86_64.hex parse failed: ${parsedHex.error.message}`, contract.id, contract.version);
+      return fail("bad-hex", `${arch.codeHexFile} parse failed: ${parsedHex.error.message}`, contract.id, contract.version);
     }
     if (parsedHex.bytes.length !== bytes.length) {
-      return fail("catalog-digest-mismatch", "x86_64.hex length disagrees with x86_64.bin", contract.id, contract.version);
+      return fail("catalog-digest-mismatch", `${arch.codeHexFile} length disagrees with ${arch.codeBinFile}`, contract.id, contract.version);
     }
     for (let i = 0; i < bytes.length; i++) {
       if (parsedHex.bytes[i] !== bytes[i]) {
-        return fail("catalog-digest-mismatch", `x86_64.hex disagrees with x86_64.bin at byte ${String(i)}`, contract.id, contract.version);
+        return fail("catalog-digest-mismatch", `${arch.codeHexFile} disagrees with ${arch.codeBinFile} at byte ${String(i)}`, contract.id, contract.version);
       }
     }
   }
@@ -1895,7 +1906,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     );
   }
 
-  const decoded = decodeLeaf(bytes);
+  const decoded = decodeForArch(arch, bytes);
   if (decoded.ok === false) {
     return {
       ok: false,
@@ -1922,7 +1933,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
         continue;
       }
     }
-    const verdict = profileVerdictFor(contract.isa_profile, insn);
+    const verdict = profileVerdictForArch(arch, contract.isa_profile, insn);
     if (verdict.ok === false) {
       return fail(verdict.code, verdict.message, contract.id, contract.version, insn);
     }
@@ -1937,7 +1948,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     );
   }
 
-  const cross = crossCheck(bytes, insns);
+  const cross = crossCheckForArch(arch, bytes, insns);
   if (cross.ok === false) {
     return fail(cross.code, cross.message, contract.id, contract.version);
   }
@@ -2015,7 +2026,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
   for (let i = 0; i < 16; i++) paramMax.push(MAX_TRACKED);
   for (const param of contract.abi.params) {
     if (param.kind === "int" && param.min >= 0) {
-      const pIdx = gprIdx(param.reg);
+      const pIdx = gprIdx(arch, param.reg);
       if (pIdx >= 0) {
         const declared = limitValue(param.max, profile);
         const clamp = widthMax(param.width);
@@ -2027,7 +2038,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     if (param.kind === "ptr" || param.kind === "struct_ptr") {
       const span = parseSpanSpec(param.span_bytes, new Map<string, number>());
       if (span.spanParamReg !== null) {
-        const pIdx = gprIdx(span.spanParamReg);
+        const pIdx = gprIdx(arch, span.spanParamReg);
         if (pIdx >= 0 && lengthParamIndices.indexOf(pIdx) < 0) {
           lengthParamIndices.push(pIdx);
         }
@@ -2101,12 +2112,12 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
   for (const entryOff of contract.allowed_entry_offsets) {
     const idx = indexOf.get(entryOff) as number;
     entryIndices.push(idx);
-    states[idx] = normalizeCatState(entryStateFor(contract), lengthParamIndices, paramMax);
+    states[idx] = normalizeCatState(arch, entryStateFor(contract, arch), lengthParamIndices, paramMax);
     pushWork(idx);
   }
 
   const deliver = (from: number, succ: number, incomingRaw: CatState): CatalogVerifyReport | null => {
-    const incoming = normalizeCatState(incomingRaw, lengthParamIndices, paramMax);
+    const incoming = normalizeCatState(arch, incomingRaw, lengthParamIndices, paramMax);
     const prev = states[succ];
     if (prev === null || prev === undefined) {
       states[succ] = incoming;
@@ -2117,7 +2128,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     if (joined.ok === false) {
       return fail("stack-imbalance", joined.message, contract.id, contract.version, insns[succ] as DecodedInsn);
     }
-    const normalized = normalizeCatState(joined.state, lengthParamIndices, paramMax);
+    const normalized = normalizeCatState(arch, joined.state, lengthParamIndices, paramMax);
     if (joined.changed) {
       states[succ] = normalized;
       pushWork(succ);
@@ -2140,16 +2151,16 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
 
     // Defer memory and return postcondition checks until after descending narrowing so
     // constant-bounded bottom-tested loops can narrow from WIDEN_CAP back to their guard.
-    const stepped = stepCatalogInsn(state, insn, contract, MAX_CATALOG_STACK_BYTES, false);
+    const stepped = stepCatalogInsn(state, insn, contract, MAX_CATALOG_STACK_BYTES, arch, false);
     if (stepped.ok === false) {
       return fail(stepped.code, stepped.message, contract.id, contract.version, insn);
     }
-    const usedStack = stepped.state.pushed.length * 8 + stepped.state.frameBytes;
+    const usedStack = stepped.state.pushed.length * arch.slotBytes + stepped.state.frameBytes;
     if (usedStack > peakStack) peakStack = usedStack;
 
     if (insn.opClass === "jcc" && insn.condition !== null) {
-      const taken = refineCatalogBranch(stepped.state, insn.condition);
-      const fall = refineCatalogBranch(stepped.state, negateCondition(insn.condition));
+      const taken = refineCatalogBranch(arch, stepped.state, insn.condition);
+      const fall = refineCatalogBranch(arch, stepped.state, negateCondition(insn.condition));
       for (const succ of cfg.succ[idx] as number[]) {
         const isTaken = insn.branchTarget !== null && (insns[succ] as DecodedInsn).offset === insn.branchTarget;
         const edgeState = isTaken ? taken : fall;
@@ -2176,10 +2187,10 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     const narrowed: (CatState | null)[] = [];
     for (let i = 0; i < insns.length; i++) narrowed.push(null);
     for (const idx of entryIndices) {
-      narrowed[idx] = normalizeCatState(entryStateFor(contract), lengthParamIndices, paramMax);
+      narrowed[idx] = normalizeCatState(arch, entryStateFor(contract, arch), lengthParamIndices, paramMax);
     }
     const pushNarrow = (succ: number, incomingRaw: CatState): void => {
-      const incoming = normalizeCatState(incomingRaw, lengthParamIndices, paramMax);
+      const incoming = normalizeCatState(arch, incomingRaw, lengthParamIndices, paramMax);
       const prev = narrowed[succ];
       if (prev === null || prev === undefined) {
         narrowed[succ] = incoming;
@@ -2187,18 +2198,18 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
       }
       const joined = joinStates(prev, incoming, false);
       if (joined.ok) {
-        narrowed[succ] = normalizeCatState(joined.state, lengthParamIndices, paramMax);
+        narrowed[succ] = normalizeCatState(arch, joined.state, lengthParamIndices, paramMax);
       }
     };
     for (let idx = 0; idx < insns.length; idx++) {
       const st = states[idx];
       if (st === null || st === undefined) continue;
       const insn = insns[idx] as DecodedInsn;
-      const stepped = stepCatalogInsn(st, insn, contract, MAX_CATALOG_STACK_BYTES, false);
+      const stepped = stepCatalogInsn(st, insn, contract, MAX_CATALOG_STACK_BYTES, arch, false);
       if (stepped.ok === false) continue;
       if (insn.opClass === "jcc" && insn.condition !== null) {
-        const taken = refineCatalogBranch(stepped.state, insn.condition);
-        const fall = refineCatalogBranch(stepped.state, negateCondition(insn.condition));
+        const taken = refineCatalogBranch(arch, stepped.state, insn.condition);
+        const fall = refineCatalogBranch(arch, stepped.state, negateCondition(insn.condition));
         for (const succ of cfg.succ[idx] as number[]) {
           const isTaken = insn.branchTarget !== null && (insns[succ] as DecodedInsn).offset === insn.branchTarget;
           const edgeState = isTaken ? taken : fall;
@@ -2243,13 +2254,13 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     const st = states[idx];
     if (st === null || st === undefined) continue;
     const insn = insns[idx] as DecodedInsn;
-    const checked = stepCatalogInsn(st, insn, contract, MAX_CATALOG_STACK_BYTES, true);
+    const checked = stepCatalogInsn(st, insn, contract, MAX_CATALOG_STACK_BYTES, arch, true);
     if (checked.ok === false) {
       return fail(checked.code, checked.message, contract.id, contract.version, insn);
     }
   }
 
-  const loopRes = checkLoops(insns, cfg, states, contract);
+  const loopRes = checkLoops(arch, insns, cfg, states, contract);
   if (loopRes.ok === false) {
     return fail(loopRes.code, loopRes.message, contract.id, contract.version, loopRes.insn);
   }

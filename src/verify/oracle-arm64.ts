@@ -400,12 +400,14 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
     if (opc === 3 || nBit !== (wide ? 1 : 0)) return failAt(bytes, offset, "invalid bitfield encoding");
     if (!wide && (immr >= 32 || imms >= 32)) return failAt(bytes, offset, "invalid 32-bit bitfield imm");
     const maxBit = wide ? 63 : 31;
-    // The alias operands are (lsb, width), not the encoded (immr, imms). The width is one
-    // more than `imms`, and an alias that shifts the field left (sbfiz, ubfiz, bfi, bfc)
-    // places it at `(-immr) mod size`, while an alias that extracts from the right (sbfx,
-    // ubfx, bfxil) keeps `immr` as the least significant bit.
+    // The alias operands are (lsb, width), not the encoded (immr, imms). An alias that
+    // shifts the field left (sbfiz, ubfiz, bfi, bfc) places it at `(-immr) mod size` and
+    // takes its width from `imms + 1`. An alias that extracts from the right (sbfx, ubfx,
+    // bfxil) keeps `immr` as the least significant bit and spans `immr..imms`, so its width
+    // is `imms - immr + 1`. `ubfx x0, x1, #4, #8` encodes immr 4, imms 11.
     const size = wide ? 64 : 32;
     const width = imms + 1;
+    const extractWidth = imms - immr + 1;
     const leftLsb = (size - immr) % size;
     const rdText = gpr(rd, wide, false);
     const rnText = gpr(rn, wide, false);
@@ -418,7 +420,7 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
       if (imms < immr) {
         return okInsn(bytes, offset, "sbfiz", rdText + ", " + rnText + ", #" + String(leftLsb) + ", #" + String(width));
       }
-      return okInsn(bytes, offset, "sbfx", rdText + ", " + rnText + ", #" + String(immr) + ", #" + String(width));
+      return okInsn(bytes, offset, "sbfx", rdText + ", " + rnText + ", #" + String(immr) + ", #" + String(extractWidth));
     }
     if (opc === 2) {
       if (imms === maxBit) return okInsn(bytes, offset, "lsr", rdText + ", " + rnText + ", #" + String(immr));
@@ -429,13 +431,13 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
       if (imms < immr) {
         return okInsn(bytes, offset, "ubfiz", rdText + ", " + rnText + ", #" + String(leftLsb) + ", #" + String(width));
       }
-      return okInsn(bytes, offset, "ubfx", rdText + ", " + rnText + ", #" + String(immr) + ", #" + String(width));
+      return okInsn(bytes, offset, "ubfx", rdText + ", " + rnText + ", #" + String(immr) + ", #" + String(extractWidth));
     }
     if (rn === 31 && imms < immr) return okInsn(bytes, offset, "bfc", rdText + ", #" + String(leftLsb) + ", #" + String(width));
     if (imms < immr) {
       return okInsn(bytes, offset, "bfi", rdText + ", " + rnText + ", #" + String(leftLsb) + ", #" + String(width));
     }
-    return okInsn(bytes, offset, "bfxil", rdText + ", " + rnText + ", #" + String(immr) + ", #" + String(width));
+    return okInsn(bytes, offset, "bfxil", rdText + ", " + rnText + ", #" + String(immr) + ", #" + String(extractWidth));
   }
   if (kind === "extract") {
     const op21 = (word >>> 29) & 3;

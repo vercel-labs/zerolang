@@ -8,7 +8,7 @@
  * Operates strictly on closed `JsonValue` trees from `parseJson`, so every validator
  * compiles statically under `scriptc --strict` with zero dynamic-tier fallbacks.
  */
-import { CALLEE_SAVED, REG64, REG_XMM } from "../verify/isa-profile.ts";
+import { DEFAULT_ARCH, DEFAULT_ARCH_ID, archById, type ArchDescriptor, type ArchId } from "../arch/descriptor.ts";
 import {
   asArr,
   asBool,
@@ -24,7 +24,7 @@ export const CONTRACT_SCHEMA = "zerolang-contract-v1";
 export const CONTRACT_SCHEMA_V2 = "zerolang-contract-v2";
 export type ContractSchema = "zerolang-contract-v1" | "zerolang-contract-v2";
 export const MANIFEST_SCHEMA = "zerolang-manifest-v1";
-export const SUPPORTED_TARGET = "linux-x86_64";
+export const SUPPORTED_TARGET: ArchId = DEFAULT_ARCH_ID;
 export const MAX_CONTRACT_STACK_BYTES = 4096;
 export const MAX_SPAN_DEPTH = 8;
 
@@ -188,7 +188,7 @@ export type RoutineContract = {
   schema: ContractSchema;
   id: string;
   version: string;
-  target: "linux-x86_64";
+  target: ArchId;
   isa_profile: string;
   verification_mode: VerificationMode;
   code_sha256: string;
@@ -247,12 +247,12 @@ export const REQUIRED_BUNDLE_FILES: readonly string[] = [
   "intent.md",
   "contract.json",
   "convention.md",
-  "x86_64.bin",
+  DEFAULT_ARCH.codeBinFile,
   "tests/public.json",
   "proof-card.md",
 ];
 
-const OPTIONAL_BUNDLE_FILES: readonly string[] = ["rodata.bin", "x86_64.hex"];
+const OPTIONAL_BUNDLE_FILES: readonly string[] = ["rodata.bin", DEFAULT_ARCH.codeHexFile];
 
 function checkAllowedKeys(
   obj: JsonObject,
@@ -267,12 +267,12 @@ function checkAllowedKeys(
   }
 }
 
-function isReg64(value: string | null): value is string {
-  return value !== null && REG64.indexOf(value) >= 0;
+function isReg64(value: string | null, arch: ArchDescriptor = DEFAULT_ARCH): value is string {
+  return value !== null && arch.gpr64.indexOf(value) >= 0;
 }
 
-function isRegXmm(value: string | null): value is string {
-  return value !== null && REG_XMM.indexOf(value) >= 0;
+function isRegXmm(value: string | null, arch: ArchDescriptor = DEFAULT_ARCH): value is string {
+  return value !== null && arch.vectorRegs.indexOf(value) >= 0;
 }
 
 function parseIntLimit(val: JsonValue | null): IntLimit | null {
@@ -412,9 +412,12 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   if (version === null || !SEMVER_RE.test(version)) {
     errors.push({ path: "version", message: "version must be strict semver X.Y.Z" });
   }
-  if (asString(objGet(root, "target")) !== SUPPORTED_TARGET) {
+  const targetStr = asString(objGet(root, "target"));
+  const resolvedArch = targetStr === null ? null : archById(targetStr);
+  if (resolvedArch === null) {
     errors.push({ path: "target", message: `target must be "${SUPPORTED_TARGET}"` });
   }
+  const arch: ArchDescriptor = resolvedArch ?? DEFAULT_ARCH;
   const isaProfile = asString(objGet(root, "isa_profile"));
   if (isaProfile === null || isaProfile.length === 0) {
     errors.push({ path: "isa_profile", message: "isa_profile must be a non-empty string" });
@@ -929,10 +932,10 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
 
     if (rawClobbers !== null && rawPreserves !== null) {
       const universe: string[] = [];
-      for (const r of REG64) universe.push(r);
+      for (const r of arch.gpr64) universe.push(r);
       universe.push("flags");
       if (trackXmm) {
-        for (const x of REG_XMM) universe.push(x);
+        for (const x of arch.vectorRegs) universe.push(x);
       }
       for (const entry of universe) {
         const inC = clobbers.indexOf(entry) >= 0;
@@ -943,10 +946,10 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           errors.push({ path: "abi", message: entry + " must appear in either clobbers or preserves" });
         }
       }
-      if (preserves.indexOf("rsp") < 0) {
-        errors.push({ path: "abi.preserves", message: "rsp must be in abi.preserves" });
+      if (preserves.indexOf(arch.stackReg) < 0) {
+        errors.push({ path: "abi.preserves", message: arch.stackReg + " must be in abi.preserves" });
       }
-      for (const saved of CALLEE_SAVED) {
+      for (const saved of arch.calleeSaved) {
         if (preserves.indexOf(saved) < 0) {
           errors.push({ path: "abi.preserves", message: "callee-saved register " + saved + " must be in abi.preserves" });
         }
@@ -1007,10 +1010,22 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         });
       }
       if (mode === "audited_syscall_primitive" && sideEffect !== "syscall:exit") {
-        if (clobbers.indexOf("rcx") < 0 || clobbers.indexOf("r11") < 0) {
+        let missing = false;
+        for (const reqReg of arch.syscallClobbers) {
+          if (clobbers.indexOf(reqReg) < 0) {
+            missing = true;
+            break;
+          }
+        }
+        if (missing) {
           errors.push({
             path: "abi.clobbers",
-            message: "Linux x86_64 syscall primitives must list rcx and r11 in abi.clobbers",
+            message:
+              "Linux " +
+              arch.archName +
+              " syscall primitives must list " +
+              arch.syscallClobbers.join(" and ") +
+              " in abi.clobbers",
           });
         }
       }

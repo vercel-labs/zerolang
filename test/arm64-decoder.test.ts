@@ -412,18 +412,23 @@ test("negative fixtures fail closed in both decoders across every A64 base and N
 });
 
 test("the oracle prints bitfield aliases as lsb and width, never the raw immr and imms", () => {
-  // Every word is authored here. A bitfield alias takes (lsb, width), which is not the
-  // encoded (immr, imms): `bfi x0, x1, #4, #8` encodes immr 60 and imms 7, and a left
-  // shifting alias places the field at `(-immr) mod size`.
+  // Every word below was assembled from the text beside it with the AArch64 assembler, so
+  // the expected operands and the encoding are checked against each other: `bfi x0, x1, #4,
+  // #8` encodes immr 60, imms 7, while `ubfx x0, x1, #4, #8` encodes immr 4, imms 11 and
+  // spans immr..imms. A left-shifting alias places the field at `(-immr) mod size`.
   const cases = [
     { word: 0x93780c20, mnemonic: "sbfiz", operands: "x0, x1, #8, #4" },
-    { word: 0x93442c20, mnemonic: "sbfx", operands: "x0, x1, #4, #12" },
+    { word: 0x93443c20, mnemonic: "sbfx", operands: "x0, x1, #4, #12" },
+    { word: 0x93442c20, mnemonic: "sbfx", operands: "x0, x1, #4, #8" },
     { word: 0xd3780c20, mnemonic: "ubfiz", operands: "x0, x1, #8, #4" },
-    { word: 0xd3442c20, mnemonic: "ubfx", operands: "x0, x1, #4, #12" },
+    { word: 0xd3443c20, mnemonic: "ubfx", operands: "x0, x1, #4, #12" },
+    { word: 0xd3442c20, mnemonic: "ubfx", operands: "x0, x1, #4, #8" },
+    { word: 0x53082c20, mnemonic: "ubfx", operands: "w0, w1, #8, #4" },
     { word: 0xb37c1c20, mnemonic: "bfi", operands: "x0, x1, #4, #8" },
-    { word: 0xb37c1fe0, mnemonic: "bfc", operands: "x0, #4, #8" },
-    { word: 0xb3442c20, mnemonic: "bfxil", operands: "x0, x1, #4, #12" },
     { word: 0x331c1c20, mnemonic: "bfi", operands: "w0, w1, #4, #8" },
+    { word: 0xb37c1fe0, mnemonic: "bfc", operands: "x0, #4, #8" },
+    { word: 0xb3443c20, mnemonic: "bfxil", operands: "x0, x1, #4, #12" },
+    { word: 0xb3442c20, mnemonic: "bfxil", operands: "x0, x1, #4, #8" },
   ];
   for (const one of cases) {
     const res = decodeArm64WithOracle(wordsToBytes([one.word]));
