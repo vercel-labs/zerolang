@@ -3,13 +3,13 @@
   "id": "geom/bvh_traverse",
   "version": "0.0.0",
   "files": {
-    "contract.json": "sha256:9c7d9553be738d45b1984fe1e63dd6ae41b9f1e747739a1c8e5c802d83d891f0",
-    "convention.md": "sha256:e07e07137617e9e752245fe5d17cfa9c3e7f124ecce06e58c00e15033244005f",
+    "contract.json": "sha256:2c9ec7d552e633b20b32fd1d2df5af4528051745bb52f7ba20da49a9689bcf49",
+    "convention.md": "sha256:646f1581c14b63ee8b08408b0abdce60189e67ba733faa271a6bfa150df2ca1b",
     "intent.md": "sha256:8151756ae800bffd98b69a5e1e2a28a93421de40eb0fe556545932daf6d9ff3e",
-    "proof-card.md": "sha256:ae41b81ea9aa97f5a85eabe3802de2a8dfb6a77cafa346c1d976cb7b6511c3aa",
+    "proof-card.md": "sha256:4de36b0d42bafa57f02aedf564fb3a656cde542fee12c167364238d9bc1ca798",
     "tests/public.json": "sha256:3f473aa9ad5988b5b70f508f703f03070fada5f6acbb528540defa77bb8939fa",
-    "x86_64.bin": "sha256:44ce5c066ba4aaf0d52b975cf6c2de1c93a335685290b5d6aedcd70451339b0a",
-    "x86_64.hex": "sha256:7bd8a10c5ff6335f22b376d437524678b59c14915fc27bfd67922a399f0d6765"
+    "x86_64.bin": "sha256:e411fc10440ba68468a07431e6bc3533b029fbe4614aec492833690fb44c3111",
+    "x86_64.hex": "sha256:b2718b2fa773659572a8c9e60c3d1b1f5cfc6d4fc4a6e6a34404970a82bdd91f"
   },
-  "bundle_digest": "sha256:68418f3ded7db68aca9a1640092691198e4f2c80948e71715dcf5de158174969"
+  "bundle_digest": "sha256:da2145306bb31c9740067bb3b8f695c04c55e2f1bad4f514ffbf98fb6823587b"
 }

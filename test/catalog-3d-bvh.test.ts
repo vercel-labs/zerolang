@@ -17,7 +17,7 @@ type BvhSpec = {
 
 const PR7_ROUTINES: readonly BvhSpec[] = [
   { id: "geom/bvh_build_sah", dir: "catalog/geom/bvh_build_sah@0.0.0", expectedBytes: 1341, expectedStack: 144 },
-  { id: "geom/bvh_traverse", dir: "catalog/geom/bvh_traverse@0.0.0", expectedBytes: 802, expectedStack: 48 },
+  { id: "geom/bvh_traverse", dir: "catalog/geom/bvh_traverse@0.0.0", expectedBytes: 815, expectedStack: 48 },
   { id: "geom/grid_traverse", dir: "catalog/geom/grid_traverse@0.0.0", expectedBytes: 1171, expectedStack: 112 },
 ];
 
@@ -380,6 +380,23 @@ p_ray.write(make_ray_bytes([0.25, 0.25, -2.0, 0.0], [0.0, 0.0, 1.0, 0.0]))
 pg_nodes.seek(4096 - 64)
 pg_nodes.write(struct.pack("<3fI3fI", -1,-1,-1, 0, 2,2,2, 1))
 assert fn_trav(ag_nodes, a_ray, a_hit, ag_tris, a_stk, 1, f32(100.0)) == 1
+
+# Exact vertex hit on a flat AABB where reciprocal rounding makes t_exit 1 ULP < t_enter
+pg_tris.seek(4096 - 48)
+pg_tris.write(struct.pack("<12f", 1.0,1.0,1.0,0.0, 0.0,-1.0,0.0,0.0, 0.0,0.0,-1.0,0.0))
+pg_nodes.seek(4096 - 64)
+pg_nodes.write(struct.pack("<3fI3fI", 1.0,0.0,0.0, 0, 1.0,1.0,1.0, 1))
+vx_o = [f32(-0.39), f32(-1.11), f32(-2.13), 0.0]
+vx_v = [1.0 - vx_o[0], 1.0 - vx_o[1], 1.0 - vx_o[2]]
+vx_l = math.sqrt(vx_v[0]*vx_v[0] + vx_v[1]*vx_v[1] + vx_v[2]*vx_v[2])
+vx_d = [f32(vx_v[0]/vx_l), f32(vx_v[1]/vx_l), f32(vx_v[2]/vx_l), 0.0]
+p_ray.seek(0)
+p_ray.write(make_ray_bytes(vx_o, vx_d))
+assert fn_trav(ag_nodes, a_ray, a_hit, ag_tris, a_stk, 1, f32(100.0)) == 1
+pg_tris.seek(4096 - 48)
+pg_tris.write(struct.pack("<12f", 0.0,0.0,0.0,0.0, 1.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0))
+p_ray.seek(0)
+p_ray.write(make_ray_bytes([0.25, 0.25, -2.0, 0.0], [0.0, 0.0, 1.0, 0.0]))
 
 # n_tris == 0 and n_tris > 65535 return 0 without touching guarded buffers
 assert fn_trav(ag_nodes, a_ray, a_hit, ag_tris, a_stk, 0, f32(100.0)) == 0
