@@ -1,0 +1,761 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>ocean-wasm — SIMD WebAssembly FFT ocean + WebGPU</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    background: #000;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  #stage {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+  canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    touch-action: none;
+  }
+  #hud {
+    position: fixed;
+    left: max(12px, env(safe-area-inset-left));
+    bottom: max(12px, env(safe-area-inset-bottom));
+    max-width: calc(100vw - max(24px, env(safe-area-inset-left) + env(safe-area-inset-right)));
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.48);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: rgba(235, 245, 255, 0.90);
+    font-size: 11px;
+    line-height: 1.35;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    pointer-events: auto;
+    user-select: none;
+    opacity: 1;
+    transition: opacity 0.45s ease;
+  }
+  #hud.expanded {
+    border-radius: 10px;
+    padding: 6px 10px;
+    white-space: normal;
+  }
+  #hud.faded {
+    opacity: 0;
+    pointer-events: none;
+  }
+  #fallback {
+    display: none;
+    position: fixed;
+    inset: 0;
+    place-items: center;
+    padding: 24px;
+    background: radial-gradient(circle at 70% 20%, #16293d, #060d16 70%);
+    color: #e6f0fa;
+  }
+  #fallback.visible {
+    display: grid;
+  }
+  #fallback .card {
+    max-width: 460px;
+    padding: 22px 24px;
+    border-radius: 10px;
+    border: 1px solid rgba(180, 210, 240, 0.22);
+    background: rgba(8, 18, 30, 0.84);
+    line-height: 1.55;
+    font-size: 14px;
+  }
+  #fallback h1 {
+    margin: 0 0 10px;
+    font-size: 16px;
+    font-weight: 600;
+    color: #fff;
+  }
+  #fallback p {
+    margin: 0 0 10px;
+    color: rgba(226, 238, 250, 0.88);
+  }
+  #fallback p:last-child {
+    margin-bottom: 0;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c"></canvas>
+</div>
+<div id="hud" role="button" tabindex="0" aria-label="Toggle performance details">loading…</div>
+<div id="fallback" role="status" aria-live="polite">
+  <div class="card">
+    <h1>WebGPU is required</h1>
+    <p id="fallback-reason">This browser or context does not expose WebGPU.</p>
+    <p>Open this page over HTTPS or localhost in a WebGPU-capable browser such as Chrome, Edge, or Safari.</p>
+  </div>
+</div>
+<script type="module">
+const LOOP_MS = 10000;
+const DPR_CAP = 2;
+const MIN_DRS_SCALE = 0.50;
+const MAX_DRS_SCALE = 1.00;
+const TARGET_FRAME_MS = 16.67;
+
+const params = new URLSearchParams(location.search);
+const hideHud = params.get("hud") === "0";
+const manual = params.get("manual") === "1";
+const forcedSize = Number(params.get("size") || "0");
+const forcedW = Number(params.get("w") || "0");
+const forcedH = Number(params.get("h") || "0");
+const wantF32 = params.get("f32") === "1";
+const drsEnabled = params.get("drs") !== "0" && !manual && forcedSize < 64 && forcedW < 64 && forcedH < 64;
+let flags = Number(params.get("flags") || "0") | 0;
+let paused = false;
+
+const stage = document.getElementById("stage");
+const canvas = document.getElementById("c");
+const hud = document.getElementById("hud");
+const fallbackEl = document.getElementById("fallback");
+const fallbackReasonEl = document.getElementById("fallback-reason");
+if (hideHud) hud.style.display = "none";
+
+function showFallback(reason) {
+  canvas.style.display = "none";
+  hud.style.display = "none";
+  fallbackReasonEl.textContent = reason;
+  fallbackEl.classList.add("visible");
+  window.__ocean = { ready: false, fallback: true, reason };
+}
+
+function percentile(sorted, p) {
+  if (!sorted.length) return 0;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)));
+  return sorted[idx];
+}
+
+// Fast IEEE-754 float32 -> float16 converter (uses native Float16Array when available)
+const f32Tmp = new Float32Array(1);
+const u32Tmp = new Uint32Array(f32Tmp.buffer);
+function packF16(srcF32, dstU16) {
+  if (typeof Float16Array !== "undefined") {
+    const f16View = new Float16Array(dstU16.buffer, dstU16.byteOffset, dstU16.length);
+    f16View.set(srcF32);
+    return;
+  }
+  for (let i = 0; i < srcF32.length; i++) {
+    f32Tmp[0] = srcF32[i];
+    const x = u32Tmp[0];
+    const s = (x >>> 16) & 0x8000;
+    let e = ((x >>> 23) & 0xff) - 112;
+    const m = x & 0x7fffff;
+    if (e <= 0) dstU16[i] = s;
+    else if (e >= 31) dstU16[i] = s | 0x7c00;
+    else dstU16[i] = s | (e << 10) | (m >>> 13);
+  }
+}
+
+async function start() {
+  if (!navigator.gpu) {
+    showFallback(
+      window.isSecureContext
+        ? "WebGPU is not available in this browser."
+        : "WebGPU requires a secure context (HTTPS or localhost)."
+    );
+    return;
+  }
+  const adapter = (await navigator.gpu.requestAdapter({ powerPreference: "high-performance" })) ||
+    (await navigator.gpu.requestAdapter()) ||
+    (await navigator.gpu.requestAdapter({ forceFallbackAdapter: true }));
+  if (!adapter) {
+    showFallback("No compatible WebGPU adapter was found on this device.");
+    return;
+  }
+  const useF32 = wantF32 && adapter.features.has("float32-filterable");
+  const texMode = useF32 ? "f32" : "f16";
+  const adapterInfo = adapter.info || {};
+  const adapterLabel = [adapterInfo.vendor, adapterInfo.architecture, adapterInfo.description]
+    .filter(Boolean).join(" / ") || "webgpu";
+  const adapterMaxTex = adapter.limits && adapter.limits.maxTextureDimension2D;
+  const device = await adapter.requestDevice({
+    requiredFeatures: useF32 ? ["float32-filterable"] : [],
+    requiredLimits: adapterMaxTex ? { maxTextureDimension2D: adapterMaxTex } : undefined,
+  });
+  const maxTex = device.limits.maxTextureDimension2D || adapterMaxTex || 4096;
+  const context = canvas.getContext("webgpu");
+  if (!context) {
+    showFallback("Could not create a WebGPU canvas context.");
+    return;
+  }
+  const format = navigator.gpu.getPreferredCanvasFormat();
+
+  const [wasmRes, wgslRes] = await Promise.all([
+    fetch("./ocean.wasm"),
+    fetch("./ocean.wgsl"),
+  ]);
+  if (!wasmRes.ok) throw new Error("Failed to load ocean.wasm (pack examples/ocean-wasm/ocean.hex first)");
+  if (!wgslRes.ok) throw new Error("Failed to load ocean.wgsl");
+  const wasmBytes = new Uint8Array(await wasmRes.arrayBuffer());
+  const wgslCode = await wgslRes.text();
+
+  const { instance } = await WebAssembly.instantiate(wasmBytes);
+  const exp = instance.exports;
+  const memBuf = exp.memory.buffer;
+  const memBytes = new Uint8Array(memBuf);
+  const tblPtr = exp.buffer_table_ptr();
+  const tbl = new Uint32Array(memBuf, tblPtr, 18);
+  const specs = [];
+  for (let i = 0; i < 9; i++) {
+    specs.push({ offset: tbl[i * 2], length: tbl[i * 2 + 1] });
+  }
+
+  const uBuf = device.createBuffer({ size: specs[0].length, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const bMaxBuf = device.createBuffer({ size: specs[5].length, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const bMinBuf = device.createBuffer({ size: specs[6].length, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+
+  const rgbaFmt = useF32 ? "rgba32float" : "rgba16float";
+  const rgFmt = useF32 ? "rg32float" : "rg16float";
+  const mkTex = (w, h, fmt) => device.createTexture({
+    size: [w, h, 1],
+    format: fmt,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  const tHD0 = mkTex(256, 256, rgbaFmt);
+  const tSL0 = mkTex(256, 256, rgFmt);
+  const tHD1 = mkTex(256, 256, rgbaFmt);
+  const tSL1 = mkTex(256, 256, rgFmt);
+  const tLUT = mkTex(256, 256, rgbaFmt);
+  const tCap = mkTex(128, 128, rgbaFmt);
+
+  const f16Rgba256 = useF32 ? null : new Uint16Array(256 * 256 * 4);
+  const f16Rg256 = useF32 ? null : new Uint16Array(256 * 256 * 2);
+  const f16Rgba128 = useF32 ? null : new Uint16Array(128 * 128 * 4);
+
+  function uploadTex(tex, specIdx, w, h, channels) {
+    const s = specs[specIdx];
+    if (useF32) {
+      device.queue.writeTexture(
+        { texture: tex },
+        memBytes.subarray(s.offset, s.offset + s.length),
+        { bytesPerRow: w * channels * 4, rowsPerImage: h },
+        { width: w, height: h, depthOrArrayLayers: 1 },
+      );
+    } else {
+      const dst = w === 128 ? f16Rgba128 : (channels === 4 ? f16Rgba256 : f16Rg256);
+      packF16(new Float32Array(memBuf, s.offset, w * h * channels), dst);
+      device.queue.writeTexture(
+        { texture: tex },
+        dst,
+        { bytesPerRow: w * channels * 2, rowsPerImage: h },
+        { width: w, height: h, depthOrArrayLayers: 1 },
+      );
+    }
+  }
+
+  const sampler = device.createSampler({
+    addressModeU: "repeat",
+    addressModeV: "repeat",
+    magFilter: "linear",
+    minFilter: "linear",
+  });
+
+  const shaderModule = device.createShaderModule({ code: wgslCode });
+  const pipeline = device.createRenderPipeline({
+    layout: "auto",
+    vertex: { module: shaderModule, entryPoint: "vs_main" },
+    fragment: { module: shaderModule, entryPoint: "fs_main", targets: [{ format }] },
+    primitive: { topology: "triangle-list" },
+  });
+
+  const bindGroup = device.createBindGroup({
+    layout: pipeline.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: uBuf } },
+      { binding: 1, resource: sampler },
+      { binding: 2, resource: tHD0.createView() },
+      { binding: 3, resource: tSL0.createView() },
+      { binding: 4, resource: tHD1.createView() },
+      { binding: 5, resource: tSL1.createView() },
+      { binding: 6, resource: tLUT.createView() },
+      { binding: 7, resource: tCap.createView() },
+      { binding: 8, resource: { buffer: bMaxBuf } },
+      { binding: 9, resource: { buffer: bMinBuf } },
+    ],
+  });
+
+  let baseW = 1080;
+  let baseH = 1080;
+  let renderW = 1080;
+  let renderH = 1080;
+  let pendingCssW = 0;
+  let pendingCssH = 0;
+  let resizePending = false;
+  let resizeSettlePending = false;
+  let lastResizeAt = 0;
+  let wavesUploaded = false;
+  let resScale = MAX_DRS_SCALE;
+  let safeCeiling = MAX_DRS_SCALE;
+  let drsCooldown = 0;
+  let slowStreak = 0;
+  let goodStreak = 0;
+  let emaDt = TARGET_FRAME_MS;
+  const whPatch = new Float32Array(2);
+
+  function fitAspectDims(rawW, rawH, maxDim) {
+    const rw = Math.max(1, rawW);
+    const rh = Math.max(1, rawH);
+    const fit = Math.min(1, maxDim / Math.max(rw, rh));
+    const w = Math.max(64, Math.min(maxDim, Math.round(rw * fit) & ~1));
+    const h = Math.max(64, Math.min(maxDim, Math.round(rh * fit) & ~1));
+    return [w, h];
+  }
+
+  function computeBaseDims(cssW, cssH) {
+    if (forcedW >= 64 && forcedH >= 64) {
+      return fitAspectDims(forcedW, forcedH, maxTex);
+    }
+    if (forcedSize >= 64) {
+      const s = Math.min(maxTex, forcedSize | 0);
+      return [s, s];
+    }
+    const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
+    return fitAspectDims(cssW * dpr, cssH * dpr, maxTex);
+  }
+
+  function computeScaledDims(bw, bh, scale) {
+    return fitAspectDims(bw * scale, bh * scale, maxTex);
+  }
+
+  // Only updates canvas backing size immediately before encoding a draw pass so the
+  // swapchain is never left cleared/blank between resize and paint.
+  function syncBackingSize(nextW, nextH) {
+    const [w, h] = fitAspectDims(nextW, nextH, maxTex);
+    renderW = w;
+    renderH = h;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+  }
+
+  function encodeAndSubmitPass() {
+    const enc = device.createCommandEncoder();
+    const pass = enc.beginRenderPass({
+      colorAttachments: [{
+        view: context.getCurrentTexture().createView(),
+        clearValue: { r: 0, g: 0, b: 0, a: 1 },
+        loadOp: "clear",
+        storeOp: "store",
+      }],
+    });
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, bindGroup);
+    pass.draw(3, 1, 0, 0);
+    pass.end();
+    device.queue.submit([enc.finish()]);
+  }
+
+  // Synchronous redraw using already-uploaded wave textures so a ResizeObserver tick
+  // that fires after rAF in the same vsync never paints a blank or stretched frame.
+  function redrawAtNewSize(nextW, nextH) {
+    syncBackingSize(nextW, nextH);
+    whPatch[0] = renderW;
+    whPatch[1] = renderH;
+    device.queue.writeBuffer(uBuf, 0, whPatch);
+    encodeAndSubmitPass();
+    if (window.__ocean) {
+      window.__ocean.width = renderW;
+      window.__ocean.height = renderH;
+      window.__ocean.size = renderW;
+    }
+  }
+
+  function resolvePendingResize(now) {
+    if (resizePending) {
+      resizePending = false;
+      const [nw, nh] = computeBaseDims(pendingCssW, pendingCssH);
+      if (nw !== baseW || nh !== baseH) {
+        baseW = nw;
+        baseH = nh;
+        // Hold current resScale steady during active drag to avoid resolution flicker;
+        // cap smoothly if dragging much larger than the active pixel budget.
+        if (drsEnabled && safeCeiling < MAX_DRS_SCALE) {
+          const curPixels = baseW * baseH * resScale * resScale;
+          if (curPixels > 2.4e6) {
+            resScale = Math.max(MIN_DRS_SCALE, Math.min(resScale, Math.round(Math.sqrt(2.1e6 / (baseW * baseH)) * 100) / 100));
+          }
+        }
+        drsCooldown = 20;
+        slowStreak = 0;
+        goodStreak = 0;
+        emaDt = TARGET_FRAME_MS;
+        resizeSettlePending = true;
+      }
+    }
+    if (resizeSettlePending && now - lastResizeAt >= 400) {
+      resizeSettlePending = false;
+      safeCeiling = MAX_DRS_SCALE;
+      // If window settled small enough for native 60 fps, allow smooth upscale back to 100%
+      if (drsEnabled && baseW * baseH <= 1.6e6 && resScale < MAX_DRS_SCALE) {
+        resScale = MAX_DRS_SCALE;
+        drsCooldown = 12;
+      }
+    }
+    return computeScaledDims(baseW, baseH, resScale);
+  }
+
+  function updateDrs(dt, now) {
+    if (!drsEnabled || dt <= 0 || dt > 250) return;
+    if (now - lastResizeAt < 350) return;
+    emaDt = emaDt * 0.78 + dt * 0.22;
+    if (drsCooldown > 0) {
+      drsCooldown -= 1;
+      return;
+    }
+    if (dt > 19.0) slowStreak += 1;
+    else slowStreak = 0;
+
+    if ((emaDt > 17.6 || slowStreak >= 2) && resScale > MIN_DRS_SCALE) {
+      const worst = Math.max(emaDt, dt);
+      const factor = Math.max(0.78, Math.min(0.92, Math.sqrt(15.6 / worst)));
+      const next = Math.max(MIN_DRS_SCALE, Math.round(resScale * factor * 100) / 100);
+      if (next < resScale) {
+        safeCeiling = Math.min(safeCeiling, Math.max(MIN_DRS_SCALE, +(resScale - 0.04).toFixed(2)));
+        resScale = next;
+        drsCooldown = 18;
+        slowStreak = 0;
+        goodStreak = 0;
+        emaDt = TARGET_FRAME_MS;
+      }
+      return;
+    }
+
+    if (emaDt < 16.85 && dt < 17.8) {
+      goodStreak += 1;
+      if (goodStreak >= 180 && resScale < safeCeiling) {
+        resScale = Math.min(safeCeiling, Math.round((resScale + 0.03) * 100) / 100);
+        drsCooldown = 24;
+        goodStreak = 0;
+      }
+    } else {
+      goodStreak = 0;
+    }
+  }
+
+  const initRect = stage.getBoundingClientRect();
+  pendingCssW = initRect.width || window.innerWidth;
+  pendingCssH = initRect.height || window.innerHeight;
+  [baseW, baseH] = computeBaseDims(pendingCssW, pendingCssH);
+  [renderW, renderH] = computeScaledDims(baseW, baseH, resScale);
+  canvas.width = renderW;
+  canvas.height = renderH;
+  context.configure({ device, format, alphaMode: "opaque" });
+
+  // Initial step_frame bakes static h0(k), tLUT (256x256), and tCap (128x128) once in Wasm; upload static LUTs once
+  exp.step_frame(renderW, renderH, 0, flags);
+  uploadTex(tLUT, 7, 256, 256, 4);
+  uploadTex(tCap, 8, 128, 128, 4);
+
+  let t0 = performance.now();
+  let elapsedAtPause = 0;
+  let frames = 0;
+  let totalWasmMs = 0;
+  let totalGpuMs = 0;
+  let totalFrameMs = 0;
+  let gpuDoneCount = 0;
+  let fpsFrames = 0;
+  let fpsMark = performance.now();
+  let liveFps = 0;
+  let prevRaf = 0;
+  const samples = { rafDt: [], wasmMs: [], gpuMs: [] };
+
+  let lastWasmMs = 0;
+  let hudExpanded = false;
+  let hudFadeTimer = 0;
+  const wasmKbLabel = (wasmBytes.length / 1000).toFixed(1) + " KB wasm";
+
+  function renderHudText() {
+    if (hideHud) return;
+    const fpsInt = Math.round(liveFps || 60);
+    if (!hudExpanded) {
+      hud.textContent = wasmKbLabel + " · " + fpsInt + " fps";
+      return;
+    }
+    const pct = Math.round(resScale * 100);
+    hud.textContent =
+      wasmKbLabel + " (" + wasmBytes.length.toLocaleString() + " B) · " +
+      liveFps.toFixed(1) + " fps · " + renderW + "x" + renderH +
+      (pct < 100 ? " (" + pct + "%)" : "") + " · " + texMode +
+      " · wasm " + lastWasmMs.toFixed(1) + " ms · " + adapterLabel;
+  }
+
+  function wakeHud(ms = 3000) {
+    if (hideHud) return;
+    hud.classList.remove("faded");
+    if (hudFadeTimer) clearTimeout(hudFadeTimer);
+    hudFadeTimer = setTimeout(() => {
+      if (!hudExpanded) hud.classList.add("faded");
+    }, ms);
+  }
+
+  hud.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    hudExpanded = !hudExpanded;
+    hud.classList.toggle("expanded", hudExpanded);
+    renderHudText();
+    wakeHud(hudExpanded ? 5000 : 3000);
+  });
+
+  stage.addEventListener("pointerdown", () => {
+    if (hudExpanded) {
+      hudExpanded = false;
+      hud.classList.remove("expanded");
+      renderHudText();
+    }
+    wakeHud(3000);
+  });
+
+  wakeHud(3000);
+
+  function resetStats() {
+    frames = 0;
+    totalWasmMs = 0;
+    totalGpuMs = 0;
+    totalFrameMs = 0;
+    gpuDoneCount = 0;
+    fpsFrames = 0;
+    fpsMark = performance.now();
+    prevRaf = 0;
+    samples.rafDt.length = 0;
+    samples.wasmMs.length = 0;
+    samples.gpuMs.length = 0;
+  }
+
+  function stats() {
+    const dtS = samples.rafDt.slice().sort((a, b) => a - b);
+    const wmS = samples.wasmMs.slice().sort((a, b) => a - b);
+    const gmS = samples.gpuMs.slice().sort((a, b) => a - b);
+    const medDt = percentile(dtS, 0.50);
+    const p99Dt = percentile(dtS, 0.99);
+    const meanDt = dtS.length ? dtS.reduce((a, b) => a + b, 0) / dtS.length : 0;
+    return {
+      adapter: adapterLabel,
+      texMode,
+      adapterInfo: window.__ocean.adapterInfo,
+      width: renderW,
+      height: renderH,
+      baseWidth: baseW,
+      baseHeight: baseH,
+      resScale: +resScale.toFixed(2),
+      drsEnabled,
+      windowInner: [window.innerWidth, window.innerHeight],
+      dpr: window.devicePixelRatio || 1,
+      dprCap: DPR_CAP,
+      frames,
+      rafSamples: dtS.length,
+      medianFps: medDt > 0 ? +(1000 / medDt).toFixed(2) : 0,
+      p1LowFps: p99Dt > 0 ? +(1000 / p99Dt).toFixed(2) : 0,
+      meanFps: meanDt > 0 ? +(1000 / meanDt).toFixed(2) : 0,
+      medianRafMs: +medDt.toFixed(2),
+      p99RafMs: +p99Dt.toFixed(2),
+      medianWasmMs: +percentile(wmS, 0.50).toFixed(2),
+      p99WasmMs: +percentile(wmS, 0.99).toFixed(2),
+      meanWasmMs: wmS.length ? +(wmS.reduce((a, b) => a + b, 0) / wmS.length).toFixed(2) : 0,
+      medianGpuMs: +percentile(gmS, 0.50).toFixed(2),
+      p99GpuMs: +percentile(gmS, 0.99).toFixed(2),
+      gpuSamples: gmS.length,
+    };
+  }
+
+  function submitFrame(tMs, waitForGpu, targetW = renderW, targetH = renderH) {
+    const ms = ((tMs % LOOP_MS) + LOOP_MS) % LOOP_MS | 0;
+    const f0 = performance.now();
+    // Keep the previous canvas backing size displayed until the new frame is ready to present.
+    exp.step_frame(targetW, targetH, ms, flags);
+    const f1 = performance.now();
+    device.queue.writeBuffer(uBuf, 0, memBytes, specs[0].offset, specs[0].length);
+    device.queue.writeBuffer(bMaxBuf, 0, memBytes, specs[5].offset, specs[5].length);
+    device.queue.writeBuffer(bMinBuf, 0, memBytes, specs[6].offset, specs[6].length);
+    uploadTex(tHD0, 1, 256, 256, 4);
+    uploadTex(tSL0, 2, 256, 256, 2);
+    uploadTex(tHD1, 3, 256, 256, 4);
+    uploadTex(tSL1, 4, 256, 256, 2);
+    wavesUploaded = true;
+
+    syncBackingSize(targetW, targetH);
+    encodeAndSubmitPass();
+
+    const wasmMs = f1 - f0;
+    if (samples.wasmMs.length < 4096) samples.wasmMs.push(wasmMs);
+    totalWasmMs += wasmMs;
+    frames += 1;
+    fpsFrames += 1;
+
+    const doneP = device.queue.onSubmittedWorkDone().then(() => {
+      const f2 = performance.now();
+      const gpuMs = f2 - f1;
+      const frameMs = f2 - f0;
+      gpuDoneCount += 1;
+      totalGpuMs += gpuMs;
+      totalFrameMs += frameMs;
+      if (samples.gpuMs.length < 4096) samples.gpuMs.push(gpuMs);
+      Object.assign(window.__ocean, {
+        avgGpuMs: totalGpuMs / gpuDoneCount,
+        avgFrameMs: totalFrameMs / gpuDoneCount,
+        fps: totalFrameMs > 0 ? (gpuDoneCount * 1000) / totalFrameMs : 0,
+      });
+      return frameMs;
+    });
+
+    const now = performance.now();
+    lastWasmMs = wasmMs;
+    const dt = now - fpsMark;
+    if (dt >= 500 || frames === 1) {
+      const instFps = emaDt > 0 ? 1000 / emaDt : 60;
+      const winFps = dt > 0 ? (fpsFrames * 1000) / dt : instFps;
+      liveFps = frames === 1 ? 60 : Math.min(instFps, winFps > 0 ? winFps : instFps);
+      fpsFrames = 0;
+      fpsMark = now;
+      renderHudText();
+    }
+    Object.assign(window.__ocean, {
+      frames,
+      liveFps,
+      avgWasmMs: totalWasmMs / frames,
+      tMs: ms,
+      width: renderW,
+      height: renderH,
+      size: renderW,
+      resScale: +resScale.toFixed(2),
+      flags,
+    });
+    return waitForGpu ? doneP : Promise.resolve(wasmMs);
+  }
+
+  async function renderAt(tMs) {
+    return submitFrame(tMs, true);
+  }
+
+  window.__ocean = {
+    ready: true,
+    fallback: false,
+    wasmBytes: wasmBytes.length,
+    adapter: adapterLabel,
+    texMode,
+    adapterInfo: {
+      vendor: adapterInfo.vendor || "",
+      architecture: adapterInfo.architecture || "",
+      device: adapterInfo.device || "",
+      description: adapterInfo.description || "",
+      isFallbackAdapter: !!adapter.isFallbackAdapter,
+    },
+    width: renderW,
+    height: renderH,
+    size: renderW,
+    resScale,
+    frames: 0,
+    fps: 0,
+    liveFps: 0,
+    avgWasmMs: 0,
+    avgGpuMs: 0,
+    avgFrameMs: 0,
+    tMs: 0,
+    flags,
+    samples,
+    resetStats,
+    stats,
+    renderAt,
+    resize: (w, h) => {
+      const tw = w | 0;
+      const th = (h === undefined ? w : h) | 0;
+      baseW = tw;
+      baseH = th;
+      if (wavesUploaded) redrawAtNewSize(tw, th);
+      else syncBackingSize(tw, th);
+      resetStats();
+    },
+  };
+
+  const ro = new ResizeObserver((entries) => {
+    const entry = entries[entries.length - 1];
+    if (!entry) return;
+    const { width, height } = entry.contentRect;
+    if (width <= 0 || height <= 0) return;
+    pendingCssW = width;
+    pendingCssH = height;
+    resizePending = true;
+    lastResizeAt = performance.now();
+    // In HTML's rendering order, ResizeObserver runs after rAF and right before paint.
+    // Redraw synchronously with the existing GPU wave textures so this vsync paints the
+    // exact new aspect ratio with zero blank, black, or stretched frames.
+    if (wavesUploaded && !manual) {
+      const [tw, th] = resolvePendingResize(lastResizeAt);
+      if (tw !== renderW || th !== renderH) {
+        redrawAtNewSize(tw, th);
+      }
+    }
+  });
+  ro.observe(stage);
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "1") flags = 0;
+    else if (e.key === "2") flags = 2;
+    else if (e.key === "3") flags = 4;
+    else if (e.key === " ") {
+      e.preventDefault();
+      if (!paused) {
+        elapsedAtPause = (performance.now() - t0) % LOOP_MS;
+        paused = true;
+      } else {
+        t0 = performance.now() - elapsedAtPause;
+        paused = false;
+      }
+    }
+  });
+
+  if (!manual) {
+    function tick(now) {
+      if (!paused) {
+        if (prevRaf > 0) {
+          const dt = now - prevRaf;
+          if (samples.rafDt.length < 4096) samples.rafDt.push(dt);
+          updateDrs(dt, now);
+        }
+        prevRaf = now;
+        const [tw, th] = resolvePendingResize(now);
+        submitFrame((now - t0) % LOOP_MS, false, tw, th);
+      } else if (resizePending && wavesUploaded) {
+        const [tw, th] = resolvePendingResize(now);
+        if (tw !== renderW || th !== renderH) redrawAtNewSize(tw, th);
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }
+}
+
+start().catch((err) => {
+  showFallback("WebGPU initialization failed: " + String(err));
+  console.error(err);
+});
+</script>
+</body>
+</html>
