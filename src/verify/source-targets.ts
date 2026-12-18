@@ -212,7 +212,23 @@ export function readSourceTargets(
     if (kind === "") {
       continue;
     }
-    const targetText = chop(tokens[1] as string);
+    let targetText = "";
+    if (arch.id === "linux-aarch64" && (mnemonic === "cbz" || mnemonic === "cbnz" || mnemonic === "tbz" || mnemonic === "tbnz")) {
+      // `cbz x1, done` has the target as operand 1; `tbz x1, #0, done` has it as operand 2.
+      const operandStart = rest.indexOf(tokens[0] as string) + (tokens[0] as string).length;
+      const semi = rest.indexOf(";", operandStart);
+      const operandPart = (semi >= 0 ? rest.slice(operandStart, semi) : rest.slice(operandStart)).trim();
+      const parts = operandPart.split(",");
+      const wantIdx = mnemonic === "tbz" || mnemonic === "tbnz" ? 2 : 1;
+      if (parts.length > wantIdx) {
+        const subTokens = tokensOf((parts[wantIdx] as string).trim());
+        if (subTokens.length > 0) {
+          targetText = chop(subTokens[0] as string);
+        }
+      }
+    } else {
+      targetText = chop(tokens[1] as string);
+    }
     if (targetText.length === 0) {
       continue;
     }

@@ -32,6 +32,7 @@ import {
   trapByteAt,
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
+import { defaultProfileForArch } from "../arch/dispatch.ts";
 import {
   checkReceipt,
   digestBytes,
@@ -524,7 +525,8 @@ function rangeTable(project: Project): RangeSlot[] {
 }
 
 function projectProfile(project: Project): LeafProfile {
-  return profileForAbi(project.file.abi) ?? LEAF_PROFILE;
+  const arch = archById(project.file.target) ?? DEFAULT_ARCH;
+  return profileForAbi(project.file.abi, arch) ?? defaultProfileForArch(arch);
 }
 
 function buildReceipt(
@@ -575,11 +577,15 @@ function slackRefusal(
   usedLength: number,
   capacity: number,
   trapByte: number = 0xcc,
+  target: string = DEFAULT_ARCH_ID,
 ): RangeRefusal | null {
   const end = fileOffset + capacity;
-  const expectedHex = toHex([trapByte]);
-  for (let i = fileOffset + usedLength; i < end; i++) {
-    if (i < app.length && (app[i] as number) === trapByte) {
+  const arch = archById(target);
+  const start = fileOffset + usedLength;
+  const expectedHex = arch !== null ? arch.trapPatternHex : toHex([trapByte]);
+  for (let i = start; i < end; i++) {
+    const expected = arch !== null ? trapByteAt(arch, i - start) : trapByte;
+    if (i < app.length && (app[i] as number) === expected) {
       continue;
     }
     const offset = i - fileOffset;
@@ -709,7 +715,7 @@ export function verifyRangesScoped(
     if (scopeRangeId !== null && range.range_id !== scopeRangeId) {
       continue;
     }
-    const slack = slackRefusal(app, range.range_id, range.file_offset, range.used_length, range.capacity, trapByte);
+    const slack = slackRefusal(app, range.range_id, range.file_offset, range.used_length, range.capacity, trapByte, target);
     if (slack !== null) {
       return { refusal: slack, verifiedRanges };
     }
@@ -1155,7 +1161,8 @@ function createCommand(args: Args): number {
       "verifier for target " + shaped.target + " is not implemented in this build",
     );
   }
-  const profile = profileForAbi(shaped.abi) ?? LEAF_PROFILE;
+  const arch = archById(shaped.target) ?? DEFAULT_ARCH;
+  const profile = profileForAbi(shaped.abi, arch) ?? defaultProfileForArch(arch);
   const verified = verifyLeaf(leaf, profile, null, null, leafSource);
   if (verified.ok === false) {
     emit(JSON.stringify({ ok: false, code: verified.code, message: verified.message, verifier: verified }, null, 2));
@@ -1174,9 +1181,10 @@ function createCommand(args: Args): number {
   }
   first.used_length = leaf.length;
   const trapByte = trapByteForTarget(shaped.target);
+  const shapedArch = archById(shaped.target);
   const app: number[] = [];
   for (let i = 0; i < end; i++) {
-    app.push(trapByte);
+    app.push(shapedArch !== null ? trapByteAt(shapedArch, i) : trapByte);
   }
   for (let i = 0; i < shaped.header.length; i++) {
     app[i] = shaped.header[i] as number;
@@ -1756,9 +1764,15 @@ function writeCommand(args: Args): number {
   }
 
   const trapByte = trapByteForTarget(project.file.target);
+  const writeArch = archById(project.file.target);
   const nextApp = project.app.slice();
   for (let i = 0; i < range.capacity; i++) {
-    nextApp[range.file_offset + i] = i < leaf.length ? (leaf[i] as number) : trapByte;
+    nextApp[range.file_offset + i] =
+      i < leaf.length
+        ? (leaf[i] as number)
+        : writeArch !== null
+          ? trapByteAt(writeArch, i - leaf.length)
+          : trapByte;
   }
   // One range moves. Every byte outside it is still the byte the accepted revision holds.
   let changedOutside = false;
@@ -2266,7 +2280,15 @@ function receiptCommand(args: Args): number {
   // would report bytes the verifier never saw as verified.
   const trapByte = trapByteForTarget(project.file.target);
   for (const range of revision.sealed.receipt.ranges) {
-    const slack = slackRefusal(revision.app, range.range_id, range.file_offset, range.used_length, range.capacity, trapByte);
+    const slack = slackRefusal(
+      revision.app,
+      range.range_id,
+      range.file_offset,
+      range.used_length,
+      range.capacity,
+      trapByte,
+      project.file.target,
+    );
     if (slack !== null) {
       emit(JSON.stringify({ ok: false, code: slack.code, message: slack.message, offset: slack.offset }, null, 2));
       return EXIT_REJECTED;

@@ -5,7 +5,7 @@
  *
  * This module is an orchestrator. It holds no syntax heuristics of its own.
  */
-import { DEFAULT_ARCH, archById, archNormalizeReg, archRegName64 } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, archRegName64, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import {
   applyTailCallContract,
@@ -124,47 +124,71 @@ function rodataBounds(state: FlowState): { lenLo: number; lenHi: number } | null
   return { lenLo: region.lenLo, lenHi: region.lenHi };
 }
 
-/** A stack operand written the way the source writes it, `[rsp-8]` or `[rsp+8]`. */
-function stackOperand(disp: number): string {
-  return disp >= 0 ? "[rsp+" + String(disp) + "]" : "[rsp-" + String(-disp) + "]";
+/** A stack operand written the way the source writes it, `[rsp-8]` or `[sp+8]`. */
+function stackOperand(stackReg: string, disp: number): string {
+  return disp >= 0 ? "[" + stackReg + "+" + String(disp) + "]" : "[" + stackReg + "-" + String(-disp) + "]";
 }
 
 /**
- * Whether an access at `[rsp + disp]` stays in memory the routine owns. It has to lie
- * inside the live frame below the current `rsp`, or in the red zone below that `rsp`.
- * The deepest extent the frame ever reached is not the live frame: once `add rsp`
- * releases it, the bytes below the peak belong to the caller again except for the red
- * zone. Depth zero is the return address at the entry `rsp`, and a slot that holds a
- * saved register is off limits until the `pop` that releases it.
+ * Whether an access at `[rsp + disp]` (or `[sp + disp]`) stays in memory the routine owns.
+ * It has to lie inside the live frame below the current stack pointer, or in the red zone
+ * below it. For AArch64 pre-index stack writeback (`stp ..., [sp, #-16]!`), the hardware
+ * updates `sp` before the memory access, so the check runs against that post-update offset.
  */
 function frameAccessProblem(
   frame: FrameState,
   profile: LeafProfile,
   disp: number,
   width: number,
+  insn: DecodedInsn,
+  arch: ArchDescriptor,
 ): string | null {
-  const range = frameAccessRange(frame, disp, width);
-  const inFrame = range.lo >= 1 && range.hi <= frame.rspOffset;
+  let effectiveFrame = frame;
+  let effectiveDisp = disp;
+  if (insn.writeback === "pre" && insn.stackDelta !== 0) {
+    const nextOffset = frame.rspOffset - insn.stackDelta;
+    if (nextOffset < 0 || nextOffset > profile.maxFrameBytes) {
+      return (
+        "stack access at " +
+        stackOperand(profile.stackReg, disp) +
+        " leaves the " +
+        String(profile.maxFrameBytes) +
+        "-byte frame bound"
+      );
+    }
+    effectiveFrame = {
+      rspOffset: nextOffset,
+      frameAlloc: nextOffset > frame.frameAlloc ? nextOffset : frame.frameAlloc,
+      pushes: frame.pushes,
+      pushedDepths: frame.pushedDepths,
+      slots: frame.slots,
+    };
+    effectiveDisp = disp - insn.stackDelta;
+  }
+  const range = frameAccessRange(effectiveFrame, effectiveDisp, width);
+  const inFrame = range.lo >= 1 && range.hi <= effectiveFrame.rspOffset;
   const inRedZone =
-    profile.redZoneBytes > 0 && range.lo >= frame.rspOffset + 1 && range.hi <= frame.rspOffset + profile.redZoneBytes;
+    profile.redZoneBytes > 0 &&
+    range.lo >= effectiveFrame.rspOffset + 1 &&
+    range.hi <= effectiveFrame.rspOffset + profile.redZoneBytes;
   if (!inFrame && !inRedZone) {
     if (range.lo <= 0) {
       return (
         "stack access at " +
-        stackOperand(disp) +
+        stackOperand(profile.stackReg, disp) +
         " reaches the return address at " +
-        stackOperand(frame.rspOffset) +
+        stackOperand(profile.stackReg, effectiveFrame.rspOffset) +
         " or the caller's frame above it"
       );
     }
-    if (range.hi > frame.rspOffset + profile.redZoneBytes) {
+    if (range.hi > effectiveFrame.rspOffset + profile.redZoneBytes) {
       return "stack access reaches below the " + String(profile.redZoneBytes) + "-byte red zone";
     }
     return (
       "stack access at " +
-      stackOperand(disp) +
+      stackOperand(profile.stackReg, disp) +
       " leaves the " +
-      String(frame.frameAlloc) +
+      String(effectiveFrame.frameAlloc) +
       "-byte frame this routine allocated"
     );
   }
@@ -175,9 +199,8 @@ function frameAccessProblem(
   // The access meets every slot it touches, including the one that holds its highest
   // byte: a store that covers the upper half of a slot rewrites the register saved there.
   const last = frameSlotDepth(range.hi);
-  const arch = archById(profile.target) ?? DEFAULT_ARCH;
   for (; depth <= last; depth += arch.slotBytes) {
-    const slot = frame.slots.get(depth);
+    const slot = effectiveFrame.slots.get(depth);
     if (slot !== undefined && slot.kind === "savedReg") {
       return (
         "stack access overlaps " +
@@ -185,7 +208,7 @@ function frameAccessProblem(
         ", which this routine saved at [" +
         profile.stackReg +
         " + " +
-        String(frame.rspOffset - depth) +
+        String(effectiveFrame.rspOffset - depth) +
         "] and has not popped"
       );
     }
@@ -197,6 +220,7 @@ function checkAccess(
   insn: DecodedInsn,
   state: FlowState,
   profile: LeafProfile,
+  arch: ArchDescriptor,
 ): string | null {
   for (const access of insn.memAccess) {
     if (access.ripRelative) {
@@ -232,14 +256,15 @@ function checkAccess(
       if (access.index !== null) {
         return "indexed stack addressing is not part of the v1 leaf contract";
       }
-      const frameProblem = frameAccessProblem(state.frame, profile, access.disp, access.width);
+      const frameProblem = frameAccessProblem(state.frame, profile, access.disp, access.width, insn, arch);
       if (frameProblem !== null) {
         return frameProblem;
       }
       continue;
     }
 
-    const baseValue = state.regs[regIndex(access.base)] as RegVal;
+    const baseIdx = archGprIndex(arch, access.base);
+    const baseValue = baseIdx >= 0 ? (state.regs[baseIdx] as RegVal) : ({ tag: "top" } as RegVal);
     if (!isPtr(baseValue)) {
       return "memory access through " + access.base + ", which is not a proven pointer to a declared region";
     }
@@ -275,7 +300,7 @@ function checkAccess(
           if (driver === state.lengthRegion) {
             continue;
           }
-          const index = regIndex(driver);
+          const index = archGprIndex(arch, driver);
           const other = index < 0 ? null : (state.regs[index] as RegVal);
           if (other === null || !isLength(other)) {
             return (
@@ -295,11 +320,27 @@ function checkAccess(
       let offMaxMinusLen =
         walked.maxOffMinusLen === null ? null : walked.maxOffMinusLen + access.disp;
       if (access.index !== null) {
-        const indexValue = state.regs[regIndex(access.index)] as RegVal;
+        const zeroIndex = arch.id === "linux-aarch64" && (access.index === "xzr" || access.index === "wzr");
+        let indexValue: RegVal;
+        if (zeroIndex) {
+          indexValue = { tag: "int", lo: 0, hi: 0, minMinusLen: null, maxMinusLen: null, align: 1 };
+        } else {
+          const idxReg = archGprIndex(arch, access.index);
+          indexValue = idxReg >= 0 ? (state.regs[idxReg] as RegVal) : ({ tag: "top" } as RegVal);
+        }
         if (!isInt(indexValue)) {
           return "indexed access through " + access.index + ", which has no bounded value";
         }
-        if (access.scale !== 1 && access.scale !== 2 && access.scale !== 4 && access.scale !== 8) {
+        if (access.indexSigned32 === true && indexValue.hi > 0x7fffffff) {
+          return "signed 32-bit indexed access through " + access.index + " may sign-extend negative";
+        }
+        if (
+          access.scale !== 1 &&
+          access.scale !== 2 &&
+          access.scale !== 4 &&
+          access.scale !== 8 &&
+          access.scale !== 16
+        ) {
           return "unsupported index scale";
         }
         if (indexValue.hi * access.scale > MAX_TRACKED) {
@@ -556,7 +597,7 @@ export function verifyStructure(
       }
     }
     if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "lea") {
-      const problem = checkAccess(insn, state, profile);
+      const problem = checkAccess(insn, state, profile, arch);
       if (problem !== null) {
         return violation("illegal-memory-access", insn, "memory access", problem);
       }

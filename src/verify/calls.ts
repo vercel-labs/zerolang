@@ -25,7 +25,7 @@ import {
 } from "../catalog/schema.ts";
 import type { Violation } from "./cfg.ts";
 import { checkTailCallContractCompat } from "./contract-check.ts";
-import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archById, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import {
   MAX_TRACKED,
@@ -368,14 +368,15 @@ export function checkCallGraphAcyclic(
 
 /** GPRs overwritten by calling `contract` (used by loop termination certification). */
 export function callWritesRegs(contract: RoutineContract): string[] {
+  const arch = archById(contract.target) ?? DEFAULT_ARCH;
   const out: string[] = [];
   for (const r of contract.abi.clobbers) {
-    if (REG64.indexOf(r) >= 0 && out.indexOf(r) < 0) {
+    if (arch.gpr64.indexOf(r) >= 0 && out.indexOf(r) < 0) {
       out.push(r);
     }
   }
   for (const ret of contract.abi.returns) {
-    if (REG64.indexOf(ret.reg) >= 0 && out.indexOf(ret.reg) < 0) {
+    if (arch.gpr64.indexOf(ret.reg) >= 0 && out.indexOf(ret.reg) < 0) {
       out.push(ret.reg);
     }
   }
@@ -395,8 +396,9 @@ export function flagsAfterCall(contract: RoutineContract, flags: FlagFact | null
   if (contract.abi.clobbers.indexOf("flags") >= 0) {
     return null;
   }
+  const arch = archById(contract.target) ?? DEFAULT_ARCH;
   for (const reg of callWritesRegs(contract)) {
-    if (flagsMention(flags, regIndex(reg))) {
+    if (flagsMention(flags, archGprIndex(arch, reg))) {
       return null;
     }
   }
@@ -428,12 +430,12 @@ function evalIntLimit(limit: IntLimit, profile: LeafProfile): number {
   return UNTRACKABLE_LIMIT;
 }
 
-function evalSpan(expr: SpanExpr, state: FlowState): SpanBounds | null {
+function evalSpan(expr: SpanExpr, state: FlowState, arch: ArchDescriptor = DEFAULT_ARCH): SpanBounds | null {
   if (expr.op === "const") {
     return { lo: expr.value, hi: expr.value, maxMinusLen: null };
   }
   if (expr.op === "param") {
-    const idx = regIndex(expr.reg);
+    const idx = archGprIndex(arch, expr.reg);
     if (idx < 0) return null;
     const val = state.regs[idx] as RegVal;
     if (!isInt(val) || val.lo < 0) {
@@ -441,8 +443,8 @@ function evalSpan(expr: SpanExpr, state: FlowState): SpanBounds | null {
     }
     return { lo: val.lo, hi: val.hi, maxMinusLen: val.maxMinusLen };
   }
-  const a = evalSpan(expr.a, state);
-  const b = evalSpan(expr.b, state);
+  const a = evalSpan(expr.a, state, arch);
+  const b = evalSpan(expr.b, state, arch);
   if (a === null || b === null) {
     return null;
   }
@@ -544,6 +546,19 @@ function applyContractCall(
 ): CallTransferResult {
   const contract = target.contract;
   const label = isTailCall ? "tail call" : "call";
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+
+  if (contract.target !== profile.target) {
+    return {
+      ok: false,
+      violation: bad(
+        "contract-violation",
+        insn,
+        "target architecture",
+        `${label} to ${contract.id}@${contract.version} targets "${contract.target}", not "${profile.target}"`,
+      ),
+    };
+  }
 
   // 1. Side-effect and ISA capability gate
   if (profile.allowedSideEffects.indexOf(contract.memory.side_effect_class) < 0) {
@@ -565,6 +580,17 @@ function applyContractCall(
         insn,
         "ISA profile capability",
         `${label} to ${contract.id}@${contract.version} requires profile "zerolang-simd-v1", which profile "${profile.id}" denies`,
+      ),
+    };
+  }
+  if (contract.isa_profile === "zerolang-neon-arm64-v1" && profile.id !== "zerolang-neon-arm64-v1") {
+    return {
+      ok: false,
+      violation: bad(
+        "capability-denied",
+        insn,
+        "ISA profile capability",
+        `${label} to ${contract.id}@${contract.version} requires profile "zerolang-neon-arm64-v1", which profile "${profile.id}" denies`,
       ),
     };
   }
@@ -596,7 +622,7 @@ function applyContractCall(
     }
   } else {
     const callerStackBytes = state.frame.frameAlloc;
-    const totalStack = callerStackBytes + 8 + contract.abi.stack_bytes;
+    const totalStack = callerStackBytes + arch.callReturnPushBytes + contract.abi.stack_bytes;
     if (totalStack > profile.maxStackBytes) {
       return {
         ok: false,
@@ -608,12 +634,7 @@ function applyContractCall(
         ),
       };
     }
-    // The caller was entered by a `call` (the host stub aligns stack_top to 16 and enters
-    // with `callq`), so the 8-byte return address is at [rsp] and the call site is 8 bytes
-    // further down than the current rsp: the site is 16-byte aligned exactly when the
-    // depth of rsp below the entry is 8 modulo 16. The peak the frame reached is not the
-    // depth `rsp` sits at when an `add rsp` released part of it.
-    const preCallResidue = (state.frame.rspOffset + 8) % 16;
+    const preCallResidue = (state.frame.rspOffset + arch.callReturnPushBytes) % 16;
     if (contract.abi.stack_align === 16 && preCallResidue !== 0) {
       return {
         ok: false,
@@ -622,7 +643,7 @@ function applyContractCall(
           insn,
           "stack alignment",
           `call to ${contract.id}@${contract.version} requires 16-byte stack alignment at the call; ` +
-            `the return address and ${String(state.frame.rspOffset)} bytes of frame leave rsp ` +
+            `the return address and ${String(state.frame.rspOffset)} bytes of frame leave ${profile.stackReg} ` +
             `${String(preCallResidue)} bytes past a 16-byte boundary`,
         ),
       };
@@ -633,7 +654,11 @@ function applyContractCall(
   const ptrSpans = new Map<string, SpanBounds>();
   for (const param of contract.abi.params) {
     if (param.kind === "f32" || param.kind === "vec4f") {
-      if (profile.id !== "zerolang-simd-v1" && profile.id !== "zerolang-module-v1") {
+      if (
+        profile.id !== "zerolang-simd-v1" &&
+        profile.id !== "zerolang-module-v1" &&
+        profile.id !== "zerolang-neon-arm64-v1"
+      ) {
         return {
           ok: false,
           violation: bad(
@@ -646,7 +671,7 @@ function applyContractCall(
       }
       continue;
     }
-    const idx = regIndex(param.reg);
+    const idx = archGprIndex(arch, param.reg);
     const val = state.regs[idx] as RegVal;
 
     if (param.kind === "int") {
@@ -702,7 +727,7 @@ function applyContractCall(
         ),
       };
     }
-    const span = evalSpan(param.span_bytes, state);
+    const span = evalSpan(param.span_bytes, state, arch);
     if (span === null) {
       return {
         ok: false,
@@ -805,8 +830,8 @@ function applyContractCall(
   for (const pair of contract.memory.disjoint_pairs) {
     const regA = pair[0];
     const regB = pair[1];
-    const valA = state.regs[regIndex(regA)] as RegVal;
-    const valB = state.regs[regIndex(regB)] as RegVal;
+    const valA = state.regs[archGprIndex(arch, regA)] as RegVal;
+    const valB = state.regs[archGprIndex(arch, regB)] as RegVal;
     if (!isPtr(valA) || !isPtr(valB)) {
       return {
         ok: false,
@@ -877,17 +902,27 @@ function applyContractCall(
   // The call itself writes the return address at [rsp-8] and the callee may use the red
   // zone under it, so every value a store left below this rsp is gone.
   clobberBelowRsp(next.frame);
+  if (!isTailCall) {
+    // Link-register calls (`bl` on AArch64) overwrite the link register (`x30`) regardless of
+    // whether the callee contract lists it as a clobber.
+    for (const written of insn.writesRegs) {
+      const idx = archGprIndex(arch, written);
+      if (idx >= 0) {
+        next.regs[idx] = topVal();
+      }
+    }
+  }
   for (const reg of contract.abi.clobbers) {
-    const idx = regIndex(reg);
+    const idx = archGprIndex(arch, reg);
     if (idx >= 0) {
       next.regs[idx] = topVal();
     }
   }
   for (const ret of contract.abi.returns) {
-    const idx = regIndex(ret.reg);
+    const idx = archGprIndex(arch, ret.reg);
     if (idx < 0) continue;
     if (ret.kind === "ptr_alias") {
-      next.regs[idx] = state.regs[regIndex(ret.same_as_param)] as RegVal;
+      next.regs[idx] = state.regs[archGprIndex(arch, ret.same_as_param)] as RegVal;
     } else if (ret.kind === "int") {
       // Never clamp a return whose declared maximum exceeds MAX_TRACKED down to MAX_TRACKED:
       // doing so would falsely prove a 64-bit return fits in 32 bits. Only keep an interval
@@ -902,7 +937,7 @@ function applyContractCall(
       }
       let maxMinusLen: number | null = null;
       if (ret.max_param !== undefined) {
-        const paramVal = state.regs[regIndex(ret.max_param)] as RegVal;
+        const paramVal = state.regs[archGprIndex(arch, ret.max_param)] as RegVal;
         if (isInt(paramVal)) {
           if (paramVal.hi < hi) {
             hi = paramVal.hi;
@@ -919,13 +954,13 @@ function applyContractCall(
       // A pointer return names a region, not an offset: the callee may hand back an
       // interior pointer, so the offset stays unknown anywhere inside the region and
       // only the bytes the contract's span guarantees are known readable at it.
-      const span = evalSpan(ret.span_bytes, state);
+      const span = evalSpan(ret.span_bytes, state, arch);
       // Resolve the returned region against every argument this call passes into that
       // region. Keep every distinct candidate base on the returned pointer so later memory
       // accesses, call preconditions, disjointness checks, and return postconditions check
       // every candidate allocation's own permissions and bounds instead of collapsing them
       // onto one base.
-      const sources = pointerReturnSources(state, contract, ret.region);
+      const sources = pointerReturnSources(state, contract, ret.region, arch);
       let retBase: string | null = null;
       let retBases: string[] | undefined = undefined;
       let retRelated = false;
@@ -1000,6 +1035,7 @@ function pointerReturnSources(
   state: FlowState,
   contract: RoutineContract,
   label: string,
+  arch: ArchDescriptor = DEFAULT_ARCH,
 ): { base: string; lenLo: number; lenHi: number; related: boolean }[] {
   const out: { base: string; lenLo: number; lenHi: number; related: boolean }[] = [];
   for (const param of contract.abi.params) {
@@ -1009,7 +1045,7 @@ function pointerReturnSources(
     if ((param.regions as readonly string[]).indexOf(label) < 0) {
       continue;
     }
-    const idx = regIndex(param.reg);
+    const idx = archGprIndex(arch, param.reg);
     if (idx < 0) {
       continue;
     }
@@ -1067,8 +1103,9 @@ export function applyTailCallContract(
   profile: LeafProfile,
   callerContract: RoutineContract | null = null,
 ): CallTransferResult {
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
   for (const name of profile.calleeSaved) {
-    const idx = regIndex(name);
+    const idx = archGprIndex(arch, name);
     const val = state.regs[idx] as RegVal;
     if (val.tag !== "saved" || val.origReg !== idx) {
       return {
@@ -1089,7 +1126,7 @@ export function applyTailCallContract(
   }
 
   for (const name of profile.calleeSaved) {
-    const idx = regIndex(name);
+    const idx = archGprIndex(arch, name);
     const val = called.state.regs[idx] as RegVal;
     if (val.tag !== "saved" || val.origReg !== idx) {
       return {

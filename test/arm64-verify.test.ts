@@ -1,0 +1,869 @@
+/**
+ * Static verifier tests for Linux AArch64 (`linux-aarch64`).
+ *
+ * Covers `verify-leaf` (decode, allowlist, cross-check, CFG, bounds proofs, loops, stack
+ * discipline, callee-saved registers, direct calls, cross-range tail calls, and source
+ * branch/call annotations) and `verify-elf` for static `EM_AARCH64` ELF64 images.
+ *
+ * Every positive fixture is paired with negative fixtures that violate one invariant.
+ */
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+
+import { runCli } from "./harness.ts";
+import { COUNT_NEWLINES_LEAF, LENGTH_LEAF, SPIN_LEAF, SVC_LEAF, WRITE_HELLO_LEAF } from "./emu/arm64-fixture.ts";
+
+const scratchDirs: string[] = [];
+
+function makeScratch(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  scratchDirs.push(dir);
+  return dir;
+}
+
+after(() => {
+  for (const dir of scratchDirs) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+type JsonRecord = Record<string, unknown>;
+
+function parseJsonOut(stdout: string): JsonRecord {
+  return JSON.parse(stdout) as JsonRecord;
+}
+
+function parseHexBytes(hex: string): number[] {
+  const clean = hex.replace(/\s+/g, "");
+  const out: number[] = [];
+  for (let i = 0; i < clean.length; i += 2) {
+    out.push(parseInt(clean.slice(i, i + 2), 16));
+  }
+  return out;
+}
+
+function write16(out: Uint8Array, at: number, value: number): void {
+  out[at] = value & 0xff;
+  out[at + 1] = (value >> 8) & 0xff;
+}
+
+function write32(out: Uint8Array, at: number, value: number): void {
+  let v = value;
+  for (let i = 0; i < 4; i++) {
+    out[at + i] = v & 0xff;
+    v = Math.floor(v / 256);
+  }
+}
+
+function write64(out: Uint8Array, at: number, value: number): void {
+  write32(out, at, value % 4294967296);
+  write32(out, at + 4, Math.floor(value / 4294967296));
+}
+
+function writeProgramHeader(
+  out: Uint8Array,
+  index: number,
+  type: number,
+  flags: number,
+  offset: number,
+  vaddr: number,
+  fileSize: number,
+  memorySize: number,
+  align: number,
+): void {
+  const at = 64 + index * 56;
+  write32(out, at, type);
+  write32(out, at + 4, flags);
+  write64(out, at + 8, offset);
+  write64(out, at + 16, vaddr);
+  write64(out, at + 24, vaddr);
+  write64(out, at + 32, fileSize);
+  write64(out, at + 40, memorySize);
+  write64(out, at + 48, align);
+}
+
+const BRK0: readonly number[] = [0x00, 0x00, 0x20, 0xd4];
+
+function fillBrk(out: Uint8Array, start: number, end: number): void {
+  for (let i = start; i < end; i++) {
+    out[i] = BRK0[(i - start) % 4] as number;
+  }
+}
+
+type StandaloneArm64ElfOptions = {
+  codeHex: string;
+  elfType?: number;
+  machine?: number;
+  entry?: number;
+  codeOffset?: number;
+  codeVa?: number;
+  codeSize?: number;
+  codeFlags?: number;
+  includeStack?: boolean;
+  stackFlags?: number;
+  includeInterp?: boolean;
+  includeDynamic?: boolean;
+  tamperOffset?: number;
+  tamperByte?: number;
+};
+
+/** Builds a standalone static EM_AARCH64 ELF64 image with brk #0 trap padding in RX slack. */
+function buildStandaloneArm64Elf(options: StandaloneArm64ElfOptions): Uint8Array {
+  const elfType = options.elfType ?? 2; // ET_EXEC
+  const machine = options.machine ?? 183; // EM_AARCH64
+  const codeOffset = options.codeOffset ?? 0x1000;
+  const codeVa = options.codeVa ?? (elfType === 3 ? 0x1000 : 0x401000);
+  const codeSize = options.codeSize ?? 0x100;
+  const codeFlags = options.codeFlags ?? 5; // RX
+  const includeStack = options.includeStack ?? true;
+  const stackFlags = options.stackFlags ?? 6; // RW
+  const entry = options.entry ?? codeVa;
+
+  const phCount =
+    2 +
+    (includeStack ? 1 : 0) +
+    (options.includeInterp === true ? 1 : 0) +
+    (options.includeDynamic === true ? 1 : 0);
+
+  const imageSize = codeOffset + codeSize;
+  const out = new Uint8Array(imageSize);
+
+  out[0] = 0x7f;
+  out[1] = 0x45;
+  out[2] = 0x4c;
+  out[3] = 0x46;
+  out[4] = 2; // ELFCLASS64
+  out[5] = 1; // ELFDATA2LSB
+  out[6] = 1; // EV_CURRENT
+  out[7] = 0; // ELFOSABI_NONE
+  write16(out, 16, elfType);
+  write16(out, 18, machine);
+  write32(out, 20, 1);
+  write64(out, 24, entry);
+  write64(out, 32, 64); // e_phoff
+  write64(out, 40, 0); // e_shoff
+  write32(out, 48, 0);
+  write16(out, 52, 64);
+  write16(out, 54, 56);
+  write16(out, 56, phCount);
+  write16(out, 58, 64);
+  write16(out, 60, 0);
+  write16(out, 62, 0);
+
+  const headerEnd = 64 + phCount * 56;
+  const baseVa = elfType === 3 ? 0 : 0x400000;
+  let phIdx = 0;
+  writeProgramHeader(out, phIdx++, 1, 4, 0, baseVa, headerEnd, headerEnd, 0x1000);
+  writeProgramHeader(out, phIdx++, 1, codeFlags, codeOffset, codeVa, codeSize, codeSize, 0x1000);
+  if (includeStack) {
+    writeProgramHeader(out, phIdx++, 0x6474e551, stackFlags, 0, 0, 0, 0, 16);
+  }
+  if (options.includeInterp === true) {
+    writeProgramHeader(out, phIdx++, 3, 4, 0, baseVa, 4, 4, 1);
+  }
+  if (options.includeDynamic === true) {
+    writeProgramHeader(out, phIdx++, 2, 6, 0, baseVa, 0, 0, 8);
+  }
+
+  fillBrk(out, codeOffset, codeOffset + codeSize);
+  const code = parseHexBytes(options.codeHex);
+  for (let i = 0; i < code.length; i++) {
+    out[codeOffset + i] = code[i] as number;
+  }
+  if (options.tamperOffset !== undefined && options.tamperByte !== undefined) {
+    out[options.tamperOffset] = options.tamperByte;
+  }
+  return out;
+}
+
+/* ---- Hand-authored AArch64 hex sequences ---- */
+
+const ARM64_ALL_REGS = [
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+  "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+  "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23",
+  "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp", "flags",
+];
+const X64_ALL_REGS = [
+  "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
+  "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "flags",
+];
+function arm64PreservesExcept(clobbers: readonly string[]): string[] {
+  return ARM64_ALL_REGS.filter((r) => clobbers.indexOf(r) < 0);
+}
+function x64PreservesExcept(clobbers: readonly string[]): string[] {
+  return X64_ALL_REGS.filter((r) => clobbers.indexOf(r) < 0);
+}
+const ZERO_SHA256 = "sha256:" + "0".repeat(64);
+
+const INDEXED_SUM_LEAF =
+  "020080d2 030080d2 7f0001eb c2000054 04686338 4200048b 63040091 7f0001eb 83ffff54 e00302aa c0035fd6";
+
+const CBNZ_LOOP_LEAF =
+  "020080d2 c10000b4 03144038 4200038b 210400d1 a1ffffb5 e00302aa c0035fd6";
+
+const NEON_STRIDE16_LEAF =
+  "22ec7c92 030080d2 7f0002eb a2000054 0068e33c 63400091 7f0002eb a3ffff54 000080d2 c0035fd6";
+
+const STP_LDP_FRAME_LEAF = "fd7bbfa9 000080d2 fd7bc1a8 c0035fd6";
+const SUB_SP_FRAME_LEAF = "ff8300d1 f35300a9 fe0b00f9 200080d2 fe0b40f9 f35340a9 ff830091 c0035fd6";
+const SPILL_PTR_OK_LEAF = "ff4300d1 e00300f9 810000b4 e20340f9 40004039 02000014 000080d2 ff430091 c0035fd6";
+
+const UNALIGNED_SP_LEAF = "ff2300d1 e00340f9 ff230091 c0035fd6";
+const CLOBBER_X19_LEAF = "330080d2 c0035fd6";
+const CLOBBER_X30_LEAF = "fe0300aa c0035fd6";
+const CLOBBER_V8_LEAF = "08d4214e c0035fd6";
+const NEON_V0_OK_LEAF = "00d4214e c0035fd6";
+const X18_FORBIDDEN_LEAF = "f20300aa c0035fd6";
+const RET_X1_LEAF = "20005fd6";
+const UNGUARDED_LOAD_LEAF = "00004039 c0035fd6";
+const OFF_BY_ONE_HALF_LEAF = "3f0400f1 63000054 00004079 c0035fd6 000080d2 c0035fd6";
+const WRITE_RO_BUF_LEAF = "01000039 c0035fd6";
+const SHIFTED_CMP_TRAP_LEAF = "030080d2 7f0401eb 62000054 00686338 c0035fd6 000080d2 c0035fd6";
+const SXTW_LOAD_LEAF = "00c86338 c0035fd6";
+const CMN_TRAP_LEAF = "030080d2 7f0001ab 63000054 00686338 c0035fd6 000080d2 c0035fd6";
+const TBZ_TRAP_LEAF = "3f0000f1 61000036 00004039 c0035fd6 000080d2 c0035fd6";
+const REDZONE_ACCESS_LEAF = "e0835ff8 c0035fd6";
+const CALLER_FRAME_LEAF = "ff4300d1 e00b40f9 ff430091 c0035fd6";
+const OVER_FRAME_LEAF = "ff4301d1 ff430191 c0035fd6";
+const CALL_SAVED_LR_LEAF = "fd7bbfa9 3f000094 fd7bc1a8 c0035fd6";
+const CALL_UNSAVED_LR_LEAF = "40000094 c0035fd6";
+const TAIL_CALL_B_LEAF = "40000014";
+const ADR_X0_LEAF = "00000010 c0035fd6";
+const BR_X0_LEAF = "00001fd6";
+const FALLTHROUGH_LEAF = "000080d2";
+const UNREACHABLE_LEAF = "c0035fd6 000080d2 c0035fd6";
+const SVC_1_LEAF = "210000d4 c0035fd6";
+const HVC_0_BYTES = "020000d4 c0035fd6";
+const SMC_0_BYTES = "030000d4 c0035fd6";
+
+/* ---- 1. Decode, allowlist, cross-check, and CLI target/profile validation ---- */
+
+test("verify-leaf --target linux-aarch64 verifies valid scalar and NEON leaves and reports oracle", () => {
+  const scalar = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", LENGTH_LEAF]);
+  assert.equal(scalar.status, 0, scalar.stdout + scalar.stderr);
+  const body = parseJsonOut(scalar.stdout);
+  assert.equal(body.ok, true);
+  assert.equal(body.code, "verified");
+  const leaf = body.leaf as JsonRecord;
+  assert.equal(leaf.profile, "zerolang-leaf-arm64-v1");
+  assert.equal(leaf.bytes, 8);
+  const oracle = body.oracle as JsonRecord;
+  assert.equal(oracle.used, true);
+  assert.equal(oracle.name, "builtin-arm64");
+  assert.equal(oracle.checked, 2);
+
+  const neon = runCli([
+    "verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1", "--hex", NEON_V0_OK_LEAF,
+  ]);
+  assert.equal(neon.status, 0, neon.stdout + neon.stderr);
+  const neonBody = parseJsonOut(neon.stdout);
+  assert.equal(neonBody.ok, true);
+  assert.equal((neonBody.leaf as JsonRecord).profile, "zerolang-neon-arm64-v1");
+});
+
+test("verify-leaf --target linux-aarch64 refuses decode, allowlist, target-mismatch, and capacity violations", () => {
+  const unaligned = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", "e0 03 01"]);
+  assert.equal(unaligned.status, 1);
+  assert.equal(parseJsonOut(unaligned.stdout).code, "undecodable");
+
+  const udf = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", "00 00 00 00"]);
+  assert.equal(udf.status, 1);
+  assert.equal(parseJsonOut(udf.stdout).code, "opcode-not-allowed");
+
+  const unallocated = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", "ff ff ff ff"]);
+  assert.equal(unallocated.status, 1);
+  assert.equal(parseJsonOut(unallocated.stdout).code, "undecodable");
+
+  const brk = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", "00 00 20 d4"]);
+  assert.equal(brk.status, 1);
+  assert.equal(parseJsonOut(brk.stdout).code, "opcode-not-allowed");
+
+  const svc = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", SVC_LEAF + " c0035fd6"]);
+  assert.equal(svc.status, 1);
+  assert.equal(parseJsonOut(svc.stdout).code, "opcode-not-allowed");
+
+  const x18 = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", X18_FORBIDDEN_LEAF]);
+  assert.equal(x18.status, 1);
+  assert.equal(parseJsonOut(x18.stdout).code, "opcode-not-allowed");
+
+  const retX1 = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", RET_X1_LEAF]);
+  assert.equal(retX1.status, 1);
+  assert.equal(parseJsonOut(retX1.stdout).code, "opcode-not-allowed");
+
+  const adr = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", ADR_X0_LEAF]);
+  assert.equal(adr.status, 1);
+  assert.equal(parseJsonOut(adr.stdout).code, "opcode-not-allowed");
+
+  const indirect = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", BR_X0_LEAF]);
+  assert.equal(indirect.status, 1);
+  assert.equal(parseJsonOut(indirect.stdout).code, "opcode-not-allowed");
+
+  const neonInScalar = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", NEON_V0_OK_LEAF]);
+  assert.equal(neonInScalar.status, 1);
+  assert.equal(parseJsonOut(neonInScalar.stdout).code, "opcode-not-allowed");
+
+  // Capacity overflow: 65 nops + ret = 264 bytes > 256-byte leaf limit.
+  const oversizeHex = "1f2003d5 ".repeat(65) + "c0035fd6";
+  const oversize = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", oversizeHex]);
+  assert.equal(oversize.status, 1);
+  assert.equal(parseJsonOut(oversize.stdout).code, "capacity-overflow");
+
+  // Target and profile mismatches exit with usage error 2.
+  const mismatch1 = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-leaf-v1", "--hex", LENGTH_LEAF]);
+  assert.equal(mismatch1.status, 2);
+  const mismatch2 = runCli(["verify-leaf", "--target", "linux-x86_64", "--profile", "zerolang-leaf-arm64-v1", "--hex", "31 c0 c3"]);
+  assert.equal(mismatch2.status, 2);
+});
+
+/* ---- 2. CFG, bounds proofs, loops, and memory safety ---- */
+
+test("verify-leaf --target linux-aarch64 proves bounded loops, post-index walks, and strided NEON scans", () => {
+  const newlines = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", COUNT_NEWLINES_LEAF]);
+  assert.equal(newlines.status, 0, newlines.stdout + newlines.stderr);
+  const nlBody = parseJsonOut(newlines.stdout);
+  assert.equal(nlBody.ok, true);
+  assert.equal((nlBody.facts as JsonRecord).loops, 1);
+
+  const indexed = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", INDEXED_SUM_LEAF]);
+  assert.equal(indexed.status, 0, indexed.stdout + indexed.stderr);
+  assert.equal((parseJsonOut(indexed.stdout).facts as JsonRecord).loops, 1);
+
+  const cbnz = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", CBNZ_LOOP_LEAF]);
+  assert.equal(cbnz.status, 0, cbnz.stdout + cbnz.stderr);
+  assert.equal((parseJsonOut(cbnz.stdout).facts as JsonRecord).loops, 1);
+
+  const stride16 = runCli([
+    "verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1", "--hex", NEON_STRIDE16_LEAF,
+  ]);
+  assert.equal(stride16.status, 0, stride16.stdout + stride16.stderr);
+  assert.equal((parseJsonOut(stride16.stdout).facts as JsonRecord).loops, 1);
+});
+
+test("verify-leaf --target linux-aarch64 refuses CFG violations, unguarded loads, and unsound operand tricks", () => {
+  const fall = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", FALLTHROUGH_LEAF]);
+  assert.equal(fall.status, 1);
+  assert.equal(parseJsonOut(fall.stdout).code, "edge-into-trap");
+
+  const dead = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", UNREACHABLE_LEAF]);
+  assert.equal(dead.status, 1);
+  assert.equal(parseJsonOut(dead.stdout).code, "unreachable-instruction");
+
+  const spin = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", SPIN_LEAF]);
+  assert.equal(spin.status, 1);
+  assert.equal(parseJsonOut(spin.stdout).code, "non-monotone-back-edge");
+
+  const unguarded = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", UNGUARDED_LOAD_LEAF]);
+  assert.equal(unguarded.status, 1);
+  assert.equal(parseJsonOut(unguarded.stdout).code, "illegal-memory-access");
+
+  const offByOne = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", OFF_BY_ONE_HALF_LEAF]);
+  assert.equal(offByOne.status, 1);
+  assert.equal(parseJsonOut(offByOne.stdout).code, "illegal-memory-access");
+
+  const writeRo = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", WRITE_RO_BUF_LEAF]);
+  assert.equal(writeRo.status, 1);
+  assert.equal(parseJsonOut(writeRo.stdout).code, "illegal-memory-access");
+
+  // Soundness traps: shifted cmp, cmn, tbz stale flags, and sxtw signed 32-bit index.
+  const shiftedCmp = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", SHIFTED_CMP_TRAP_LEAF]);
+  assert.equal(shiftedCmp.status, 1);
+  assert.equal(parseJsonOut(shiftedCmp.stdout).code, "illegal-memory-access");
+
+  const cmnTrap = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", CMN_TRAP_LEAF]);
+  assert.equal(cmnTrap.status, 1);
+  assert.equal(parseJsonOut(cmnTrap.stdout).code, "illegal-memory-access");
+
+  const tbzTrap = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", TBZ_TRAP_LEAF]);
+  assert.equal(tbzTrap.status, 1);
+  assert.equal(parseJsonOut(tbzTrap.stdout).code, "illegal-memory-access");
+
+  // Contract with unsigned 32-bit x3 up to 0xffffffff: sxtw can sign-extend bit 31 negative.
+  const dir = makeScratch("zl-arm64-sxtw-");
+  const sxtwContractPath = join(dir, "sxtw-contract.json");
+  writeFileSync(
+    sxtwContractPath,
+    JSON.stringify({
+      schema: "zerolang-contract-v1",
+      id: "test/sxtw_neg",
+      version: "0.0.0",
+      target: "linux-aarch64",
+      isa_profile: "zerolang-leaf-arm64-v1",
+      verification_mode: "self_verified",
+      code_sha256: ZERO_SHA256,
+      code_bytes: 8,
+      rodata: null,
+      allowed_entry_offsets: [0],
+      abi: {
+        params: [
+          { reg: "x0", name: "buf", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 4096 }, align: 1, nullable: false },
+          { reg: "x3", name: "idx", kind: "int", width: 32, signed: false, min: 0, max: 0xffffffff },
+        ],
+        returns: [
+          { reg: "x0", name: "val", kind: "int", width: 32, signed: false, min: 0, max: 255 },
+        ],
+        clobbers: ["x0"],
+        preserves: arm64PreservesExcept(["x0"]),
+        stack_bytes: 0,
+        stack_align: 16,
+      },
+      memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    }),
+  );
+  const sxtwRes = runCli([
+    "verify-leaf", "--target", "linux-aarch64", "--contract", sxtwContractPath, "--hex", SXTW_LOAD_LEAF,
+  ]);
+  assert.equal(sxtwRes.status, 1);
+  assert.equal(parseJsonOut(sxtwRes.stdout).code, "illegal-memory-access");
+});
+
+/* ---- 3. Stack discipline and callee-saved registers ---- */
+
+test("verify-leaf --target linux-aarch64 proves stp/ldp frames, sub/add sp frames, and pointer spills", () => {
+  const stpLdp = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", STP_LDP_FRAME_LEAF]);
+  assert.equal(stpLdp.status, 0, stpLdp.stdout + stpLdp.stderr);
+  assert.equal((parseJsonOut(stpLdp.stdout).facts as JsonRecord).stackBytes, 16);
+
+  const subSp = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", SUB_SP_FRAME_LEAF]);
+  assert.equal(subSp.status, 0, subSp.stdout + subSp.stderr);
+  assert.equal((parseJsonOut(subSp.stdout).facts as JsonRecord).stackBytes, 32);
+
+  const spillPtr = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", SPILL_PTR_OK_LEAF]);
+  assert.equal(spillPtr.status, 0, spillPtr.stdout + spillPtr.stderr);
+  assert.equal((parseJsonOut(spillPtr.stdout).facts as JsonRecord).stackBytes, 16);
+});
+
+test("verify-leaf --target linux-aarch64 refuses unaligned sp, callee-saved clobbers, red-zone reads, and overflows", () => {
+  const unaligned = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", UNALIGNED_SP_LEAF]);
+  assert.equal(unaligned.status, 1);
+  assert.equal(parseJsonOut(unaligned.stdout).code, "stack-imbalance");
+
+  const x19 = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", CLOBBER_X19_LEAF]);
+  assert.equal(x19.status, 1);
+  assert.equal(parseJsonOut(x19.stdout).code, "stack-imbalance");
+
+  const x30 = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", CLOBBER_X30_LEAF]);
+  assert.equal(x30.status, 1);
+  assert.equal(parseJsonOut(x30.stdout).code, "stack-imbalance");
+
+  const v8 = runCli([
+    "verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1", "--hex", CLOBBER_V8_LEAF,
+  ]);
+  assert.equal(v8.status, 1);
+  assert.equal(parseJsonOut(v8.stdout).code, "stack-imbalance");
+
+  const redzone = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", REDZONE_ACCESS_LEAF]);
+  assert.equal(redzone.status, 1);
+  assert.equal(parseJsonOut(redzone.stdout).code, "illegal-memory-access");
+
+  const callerFrame = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", CALLER_FRAME_LEAF]);
+  assert.equal(callerFrame.status, 1);
+  assert.equal(parseJsonOut(callerFrame.stdout).code, "illegal-memory-access");
+
+  const overFrame = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", OVER_FRAME_LEAF]);
+  assert.equal(overFrame.status, 1);
+  assert.equal(parseJsonOut(overFrame.stdout).code, "stack-imbalance");
+});
+
+/* ---- 4. Direct calls (bl), tail calls (b), and contracts ---- */
+
+test("verify-leaf --target linux-aarch64 checks direct bl calls, x30 preservation, tail calls, and writable contracts", () => {
+  const dir = makeScratch("zl-arm64-calls-");
+  const callsPath = join(dir, "calls.json");
+  const helperContract = {
+    schema: "zerolang-contract-v1",
+    id: "core/len_arm64",
+    version: "0.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: ZERO_SHA256,
+    code_bytes: 8,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        { reg: "x0", name: "buf", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "param", reg: "x1" }, align: 1, nullable: false },
+        { reg: "x1", name: "len", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      ],
+      returns: [
+        { reg: "x0", name: "result", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      ],
+      clobbers: ["x0"],
+      preserves: arm64PreservesExcept(["x0"]),
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  writeFileSync(
+    callsPath,
+    JSON.stringify({
+      caller_range_id: "caller",
+      caller_va: 0x401000,
+      targets: [
+        { range_id: "helper", entry_va: 0x401100, contract: helperContract, callees: [] },
+      ],
+    }),
+  );
+
+  // Positive: direct bl with saved/restored x29, x30 and 16-byte aligned sp.
+  const okCall = runCli([
+    "verify-leaf", "--target", "linux-aarch64", "--calls", callsPath, "--hex", CALL_SAVED_LR_LEAF,
+  ]);
+  assert.equal(okCall.status, 0, okCall.stdout + okCall.stderr);
+  assert.equal((parseJsonOut(okCall.stdout).facts as JsonRecord).calls, 1);
+
+  // Positive: annotated direct bl to caller VA target passes source-target check.
+  const annotatedCall = [
+    "0000: fd 7b bf a9  ; stp x29, x30, [sp, #-16]!",
+    "0004: 3f 00 00 94  ; bl 0x401100",
+    "0008: fd 7b c1 a8  ; ldp x29, x30, [sp], #16",
+    "000c: c0 03 5f d6  ; ret",
+  ].join("\n");
+  const okAnnCall = runCli([
+    "verify-leaf", "--target", "linux-aarch64", "--calls", callsPath, "--hex", annotatedCall,
+  ]);
+  assert.equal(okAnnCall.status, 0, okAnnCall.stdout + okAnnCall.stderr);
+  assert.equal((parseJsonOut(okAnnCall.stdout).sourceTargets as JsonRecord).checked, 1);
+
+  // Negative: annotated direct bl naming wrong VA fails with branch-target-mismatch.
+  const badAnnCall = runCli([
+    "verify-leaf", "--target", "linux-aarch64", "--calls", callsPath,
+    "--hex", annotatedCall.replace("bl 0x401100", "bl 0x401104"),
+  ]);
+  assert.equal(badAnnCall.status, 1);
+  assert.equal(parseJsonOut(badAnnCall.stdout).code, "branch-target-mismatch");
+
+  // Negative: direct bl without saving x30 fails because bl overwrites x30.
+  const unsavedLr = runCli([
+    "verify-leaf", "--target", "linux-aarch64", "--calls", callsPath, "--hex", CALL_UNSAVED_LR_LEAF,
+  ]);
+  assert.equal(unsavedLr.status, 1);
+  assert.equal(parseJsonOut(unsavedLr.stdout).code, "stack-imbalance");
+
+  // Negative: direct bl with no call table is refused.
+  const noTable = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", CALL_SAVED_LR_LEAF]);
+  assert.equal(noTable.status, 1);
+  assert.equal(parseJsonOut(noTable.stdout).code, "edge-out-of-range");
+
+  // Negative: direct bl into interior (offset +4, disallowed) is refused.
+  const interiorCallsPath = join(dir, "interior-calls.json");
+  writeFileSync(
+    interiorCallsPath,
+    JSON.stringify({
+      caller_range_id: "caller",
+      caller_va: 0x401000,
+      targets: [
+        { range_id: "helper", entry_va: 0x4010fc, contract: helperContract, callees: [] },
+      ],
+    }),
+  );
+  const interiorCall = runCli([
+    "verify-leaf", "--target", "linux-aarch64", "--calls", interiorCallsPath, "--hex", CALL_SAVED_LR_LEAF,
+  ]);
+  assert.equal(interiorCall.status, 1);
+  assert.equal(parseJsonOut(interiorCall.stdout).code, "entry-into-interior");
+
+  // Negative: call graph cycle (helper calls caller) is refused.
+  const cycleCallsPath = join(dir, "cycle-calls.json");
+  writeFileSync(
+    cycleCallsPath,
+    JSON.stringify({
+      caller_range_id: "caller",
+      caller_va: 0x401000,
+      targets: [
+        { range_id: "helper", entry_va: 0x401100, contract: helperContract, callees: ["caller"] },
+      ],
+    }),
+  );
+  const cycleCall = runCli([
+    "verify-leaf", "--target", "linux-aarch64", "--calls", cycleCallsPath, "--hex", CALL_SAVED_LR_LEAF,
+  ]);
+  assert.equal(cycleCall.status, 1);
+  assert.equal(parseJsonOut(cycleCall.stdout).code, "call-cycle");
+
+  // Negative: x86-64 callee contract on an arm64 caller is refused.
+  const x64CallsPath = join(dir, "x64-calls.json");
+  writeFileSync(
+    x64CallsPath,
+    JSON.stringify({
+      caller_range_id: "caller",
+      caller_va: 0x401000,
+      targets: [
+        {
+          range_id: "helper",
+          entry_va: 0x401100,
+          contract: {
+            ...helperContract,
+            target: "linux-x86_64",
+            isa_profile: "zerolang-leaf-v1",
+            abi: {
+              ...helperContract.abi,
+              params: [
+                { reg: "rdi", name: "buf", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "param", reg: "rsi" }, align: 1, nullable: false },
+                { reg: "rsi", name: "len", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+              ],
+              returns: [{ reg: "rax", name: "result", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" }],
+              clobbers: ["rax"],
+              preserves: x64PreservesExcept(["rax"]),
+            },
+          },
+          callees: [],
+        },
+      ],
+    }),
+  );
+  const crossArchCall = runCli([
+    "verify-leaf", "--target", "linux-aarch64", "--calls", x64CallsPath, "--hex", CALL_SAVED_LR_LEAF,
+  ]);
+  assert.equal(crossArchCall.status, 1);
+  assert.equal(parseJsonOut(crossArchCall.stdout).code, "contract-violation");
+
+  // Positive: cross-range tail call `b helper` with balanced stack.
+  const okTail = runCli([
+    "verify-leaf", "--target", "linux-aarch64", "--calls", callsPath, "--hex", TAIL_CALL_B_LEAF,
+  ]);
+  assert.equal(okTail.status, 0, okTail.stdout + okTail.stderr);
+  assert.equal((parseJsonOut(okTail.stdout).facts as JsonRecord).calls, 1);
+
+  // Positive: WRITE_HELLO_LEAF verified under a writable scratch contract.
+  const writeContractPath = join(dir, "write-contract.json");
+  writeFileSync(
+    writeContractPath,
+    JSON.stringify({
+      schema: "zerolang-contract-v1",
+      id: "test/write_hello",
+      version: "0.0.0",
+      target: "linux-aarch64",
+      isa_profile: "zerolang-neon-arm64-v1",
+      verification_mode: "self_verified",
+      code_sha256: ZERO_SHA256,
+      code_bytes: 28,
+      rodata: null,
+      allowed_entry_offsets: [0],
+      abi: {
+        params: [
+          { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 5 }, align: 1, nullable: false },
+        ],
+        returns: [
+          { reg: "x0", name: "written", kind: "int", width: 64, signed: false, min: 5, max: 5 },
+        ],
+        clobbers: ["x0", "x3", "x4"],
+        preserves: arm64PreservesExcept(["x0", "x3", "x4"]),
+        stack_bytes: 0,
+        stack_align: 16,
+      },
+      memory: { side_effect_class: "mem_write", disjoint_pairs: [], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    }),
+  );
+  const okWrite = runCli([
+    "verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1",
+    "--contract", writeContractPath, "--hex", WRITE_HELLO_LEAF,
+  ]);
+  assert.equal(okWrite.status, 0, okWrite.stdout + okWrite.stderr);
+  assert.equal(parseJsonOut(okWrite.stdout).ok, true);
+});
+
+/* ---- 5. Call and branch source annotation checks ---- */
+
+test("verify-leaf --target linux-aarch64 checks branch and call annotations (cbz, b.cond, b, bl)", () => {
+  const goodSource = [
+    "0000: 02 00 80 d2  ; movz x2, #0",
+    "0004: e1 00 00 b4  ; cbz x1, done",
+    "0008: 03 14 40 38  ; loop: ldrb w3, [x0], #1",
+    "000c: 7f 28 00 71  ; cmp w3, #0x0a",
+    "0010: 41 00 00 54  ; b.ne skip",
+    "0014: 42 04 00 91  ; add x2, x2, #1",
+    "0018: 21 04 00 f1  ; skip: subs x1, x1, #1",
+    "001c: 61 ff ff 54  ; b.ne loop",
+    "0020: e0 03 02 aa  ; done: mov x0, x2",
+    "0024: c0 03 5f d6  ; ret",
+  ].join("\n");
+
+  const ok = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", goodSource]);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  const okBody = parseJsonOut(ok.stdout);
+  assert.equal(okBody.ok, true);
+  const targets = okBody.sourceTargets as JsonRecord;
+  assert.equal(targets.labels, 3);
+  assert.equal(targets.checked, 3);
+
+  // Negative: cbz annotation names wrong label (skip instead of done).
+  const wrongTarget = goodSource.replace("cbz x1, done", "cbz x1, skip");
+  const badTarget = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", wrongTarget]);
+  assert.equal(badTarget.status, 1);
+  assert.equal(parseJsonOut(badTarget.stdout).code, "branch-target-mismatch");
+
+  // Negative: unknown label in b.ne annotation.
+  const unknownLabel = goodSource.replace("b.ne loop", "b.ne missing_label");
+  const badLabel = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", unknownLabel]);
+  assert.equal(badLabel.status, 1);
+  assert.equal(parseJsonOut(badLabel.stdout).code, "label-unknown");
+
+  // Negative: branch kind mismatch (`b done` on a `cbz` instruction).
+  const wrongKind = goodSource.replace("cbz x1, done", "b done");
+  const badKind = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", wrongKind]);
+  assert.equal(badKind.status, 1);
+  assert.equal(parseJsonOut(badKind.stdout).code, "branch-kind-mismatch");
+});
+
+/* ---- 6. Whole-image ELF64 verification (verify-elf for EM_AARCH64) ---- */
+
+test("verify-elf verifies standalone static EM_AARCH64 ET_EXEC and static PIE ET_DYN images", () => {
+  const dir = makeScratch("zl-arm64-elf-ok-");
+  const codeBytes = parseHexBytes(COUNT_NEWLINES_LEAF);
+
+  const projectJson = {
+    schema: "zerolang-project-v1",
+    target: "linux-aarch64",
+    abi: "zerolang-leaf-arm64-v1",
+    ranges: [
+      {
+        range_id: "leaf_main",
+        file_offset: 0x1000,
+        capacity: 0x100,
+        used_length: codeBytes.length,
+        allowed_edges: [0],
+      },
+    ],
+  };
+  writeFileSync(join(dir, "project.json"), JSON.stringify(projectJson, null, 2));
+  writeFileSync(join(dir, "intent.md"), "# Intent\n");
+  mkdirSync(join(dir, "tests"), { recursive: true });
+  writeFileSync(join(dir, "tests", "public.json"), '{"cases":[]}\n');
+
+  const execImage = buildStandaloneArm64Elf({ codeHex: COUNT_NEWLINES_LEAF, elfType: 2 });
+  const execPath = join(dir, "exec.elf");
+  writeFileSync(execPath, execImage);
+  writeFileSync(join(dir, "app"), execImage);
+
+  const execRes = runCli(["verify-elf", "--elf", execPath, "--project", dir, "--layout", "standalone"]);
+  assert.equal(execRes.status, 0, execRes.stdout + execRes.stderr);
+  const execBody = parseJsonOut(execRes.stdout);
+  assert.equal(execBody.ok, true);
+  assert.equal(execBody.code, "verified");
+  assert.equal((execBody.elf as JsonRecord).machine, 183);
+
+  const pieImage = buildStandaloneArm64Elf({ codeHex: COUNT_NEWLINES_LEAF, elfType: 3 });
+  const piePath = join(dir, "pie.elf");
+  writeFileSync(piePath, pieImage);
+  const pieRes = runCli(["verify-elf", "--elf", piePath, "--project", dir, "--layout", "standalone"]);
+  assert.equal(pieRes.status, 0, pieRes.stdout + pieRes.stderr);
+  assert.equal(parseJsonOut(pieRes.stdout).ok, true);
+});
+
+test("verify-elf refuses EM_AARCH64 machine mismatch, envelope default, W^X, bad padding, inline data, and svc/hvc/smc", () => {
+  const dir = makeScratch("zl-arm64-elf-bad-");
+  const leafBytes = parseHexBytes(LENGTH_LEAF);
+
+  const writeProject = (usedLength: number, fileOffset = 0x1000, capacity = 0x100, target = "linux-aarch64") => {
+    const abi = target === "linux-aarch64" ? "zerolang-leaf-arm64-v1" : "zerolang-leaf-v1";
+    writeFileSync(
+      join(dir, "project.json"),
+      JSON.stringify({
+        schema: "zerolang-project-v1",
+        target,
+        abi,
+        ranges: [{ range_id: "leaf_main", file_offset: fileOffset, capacity, used_length: usedLength, allowed_edges: [0] }],
+      }),
+    );
+    writeFileSync(join(dir, "intent.md"), "# Intent\n");
+    mkdirSync(join(dir, "tests"), { recursive: true });
+    writeFileSync(join(dir, "tests", "public.json"), '{"cases":[]}\n');
+  };
+
+  const checkElf = (image: Uint8Array, layout: string = "standalone") => {
+    const p = join(dir, "test.elf");
+    writeFileSync(p, image);
+    writeFileSync(join(dir, "app"), image);
+    return runCli(["verify-elf", "--elf", p, "--project", dir, "--layout", layout]);
+  };
+
+  writeProject(leafBytes.length);
+
+  // Default envelope layout fails closed for arm64 (no pinned envelope).
+  const envRes = checkElf(buildStandaloneArm64Elf({ codeHex: LENGTH_LEAF }), "envelope");
+  assert.equal(envRes.status, 1);
+  assert.equal(parseJsonOut(envRes.stdout).code, "elf-envelope");
+
+  // Wrong e_machine (x86_64 = 62 in linux-aarch64 project).
+  const wrongMach = checkElf(buildStandaloneArm64Elf({ codeHex: LENGTH_LEAF, machine: 62 }));
+  assert.equal(wrongMach.status, 1);
+  assert.equal(parseJsonOut(wrongMach.stdout).code, "elf-machine");
+
+  // W^X violation (RWX code segment).
+  const wxRes = checkElf(buildStandaloneArm64Elf({ codeHex: LENGTH_LEAF, codeFlags: 7 }));
+  assert.equal(wxRes.status, 1);
+  assert.equal(parseJsonOut(wxRes.stdout).code, "elf-wx");
+
+  // Missing PT_GNU_STACK.
+  const noStack = checkElf(buildStandaloneArm64Elf({ codeHex: LENGTH_LEAF, includeStack: false }));
+  assert.equal(noStack.status, 1);
+  assert.equal(parseJsonOut(noStack.stdout).code, "elf-stack");
+
+  // PT_INTERP refused.
+  const interp = checkElf(buildStandaloneArm64Elf({ codeHex: LENGTH_LEAF, includeInterp: true }));
+  assert.equal(interp.status, 1);
+  assert.equal(parseJsonOut(interp.stdout).code, "elf-interpreter");
+
+  // Non-brk #0 trap padding (0xcc in slack).
+  const badPad = checkElf(buildStandaloneArm64Elf({ codeHex: LENGTH_LEAF, tamperOffset: 0x1008, tamperByte: 0xcc }));
+  assert.equal(badPad.status, 1);
+  assert.equal(parseJsonOut(badPad.stdout).code, "elf-padding");
+
+  // Inline data (undecodable word) inside authored range.
+  const inlineData = checkElf(buildStandaloneArm64Elf({ codeHex: "00000000 c0035fd6" }));
+  assert.equal(inlineData.status, 1);
+  assert.equal(parseJsonOut(inlineData.stdout).code, "elf-inline-data");
+
+  // Raw svc #0 and svc #1 (non-zero imm16) inside authored range refused by syscall policy.
+  const svc0 = checkElf(buildStandaloneArm64Elf({ codeHex: SVC_LEAF + " c0035fd6" }));
+  assert.equal(svc0.status, 1);
+  assert.equal(parseJsonOut(svc0.stdout).code, "elf-syscall");
+
+  const svc1 = checkElf(buildStandaloneArm64Elf({ codeHex: SVC_1_LEAF }));
+  assert.equal(svc1.status, 1);
+  assert.equal(parseJsonOut(svc1.stdout).code, "elf-syscall");
+
+  // Raw hvc #0 and smc #0 refused (decoder or syscall policy).
+  const hvc0 = checkElf(buildStandaloneArm64Elf({ codeHex: HVC_0_BYTES }));
+  assert.equal(hvc0.status, 1);
+  const smc0 = checkElf(buildStandaloneArm64Elf({ codeHex: SMC_0_BYTES }));
+  assert.equal(smc0.status, 1);
+
+  // Unaligned range used_length (not multiple of 4).
+  writeProject(6);
+  const unalignedRange = checkElf(buildStandaloneArm64Elf({ codeHex: LENGTH_LEAF }));
+  assert.equal(unalignedRange.status, 1);
+  assert.equal(parseJsonOut(unalignedRange.stdout).code, "elf-region");
+});
+
+/* ---- 7. Project create, observe --flow, write, and receipt for linux-aarch64 ---- */
+
+test("zero create, observe --flow, write, and receipt work end to end for linux-aarch64", () => {
+  const dir = join(makeScratch("zl-arm64-proj-"), "proj");
+  const created = runCli([
+    "create", dir, "--target", "linux-aarch64", "--range", "leaf_main:0:128", "--leaf", LENGTH_LEAF,
+  ]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  assert.equal(parseJsonOut(created.stdout).ok, true);
+
+  const observed = runCli(["observe", "--project", dir, "--range", "leaf_main", "--flow"]);
+  assert.equal(observed.status, 0, observed.stdout + observed.stderr);
+  assert.equal(parseJsonOut(observed.stdout).ok, true);
+
+  const written = runCli(["write", "--project", dir, "--range", "leaf_main", "--leaf-hex", COUNT_NEWLINES_LEAF]);
+  assert.equal(written.status, 0, written.stdout + written.stderr);
+  assert.equal(parseJsonOut(written.stdout).ok, true);
+
+  const receipt = runCli(["receipt", "--project", dir]);
+  assert.equal(receipt.status, 0, receipt.stdout + receipt.stderr);
+  assert.equal(parseJsonOut(receipt.stdout).ok, true);
+});

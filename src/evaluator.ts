@@ -7,7 +7,8 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 
-import { DEFAULT_ARCH, DEFAULT_ARCH_ID, archById } from "./arch/descriptor.ts";
+import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "./arch/descriptor.ts";
+import { defaultProfileForArch, profileByIdForArch } from "./arch/dispatch.ts";
 import { MAX_JSON_CHARS, parseJson, asArr, asBool, asObj, asSafeInt, asString, objGet } from "./catalog/json.ts";
 import { validateContract, type RoutineContract } from "./catalog/schema.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
@@ -370,15 +371,27 @@ function verifyCommand(args: readonly string[]): number {
     return EXIT_REJECTED;
   }
 
-  let profile: LeafProfile = LEAF_PROFILE;
+  const arch = archById(target) ?? DEFAULT_ARCH;
+  let profile: LeafProfile = defaultProfileForArch(arch);
   if (profileArg !== null) {
     const wasmProfile = wasmProfileById(profileArg);
     if (wasmProfile !== null) {
       return usageError(`profile "${profileArg}" belongs to target ${wasmProfile.target}, not ${target}`);
     }
-    const resolved = profileById(profileArg);
+    const resolved = profileByIdForArch(arch, profileArg);
     if (resolved === null) {
-      return usageError(`unknown profile "${profileArg}"; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1`);
+      for (const otherId of SUPPORTED_ARCHS) {
+        if (otherId === arch.id) continue;
+        const otherArch = archById(otherId);
+        if (otherArch !== null && profileByIdForArch(otherArch, profileArg) !== null) {
+          return usageError(`profile "${profileArg}" belongs to target ${otherId}, not ${target}`);
+        }
+      }
+      const known =
+        arch.id === "linux-aarch64"
+          ? "zerolang-leaf-arm64-v1, zerolang-neon-arm64-v1"
+          : "zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1";
+      return usageError(`unknown profile "${profileArg}"; known profiles are ${known}`);
     }
     profile = resolved;
   }

@@ -9,8 +9,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
-import { profileForAbiForArch } from "../arch/dispatch.ts";
+import { DEFAULT_ARCH, SUPPORTED_ARCHS, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { defaultProfileForArch, profileForAbiForArch } from "../arch/dispatch.ts";
 import { digestBytes, digestText } from "../receipt/receipt.ts";
 import type { CatalogRange } from "../verify/elf.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
@@ -71,7 +71,7 @@ export const PROJECT_SCHEMA = "zerolang-project-v1";
 export const DEFAULT_TARGET = "linux-x86_64";
 
 export const KNOWN_TARGETS: readonly string[] = [
-  DEFAULT_TARGET,
+  ...SUPPORTED_ARCHS,
   ...WASM_TARGETS,
 ];
 
@@ -92,8 +92,9 @@ export function isKnownTarget(target: string): boolean {
 }
 
 export function defaultAbiForTarget(target: string): string | null {
-  if (target === DEFAULT_TARGET) {
-    return LEAF_PROFILE.abi;
+  const arch = archById(target);
+  if (arch !== null) {
+    return defaultProfileForArch(arch).abi;
   }
   const wasm = wasmTargetById(target);
   return wasm === null ? null : wasm.defaultAbi;
@@ -102,6 +103,10 @@ export function defaultAbiForTarget(target: string): string | null {
 export function trapByteForTarget(target: string): number {
   if (isWasmTarget(target)) {
     return WASM_TRAP_BYTE;
+  }
+  const arch = archById(target);
+  if (arch !== null) {
+    return arch.trapPattern[0] as number;
   }
   return LEAF_PROFILE.trapByte;
 }
@@ -112,8 +117,9 @@ export type RangeBounds =
 
 /** Resolves the slot capacity bound for a `(target, abi)` pair across native and wasm32 targets. */
 export function rangeBoundsFor(target: string, abi: string): RangeBounds {
-  if (target === DEFAULT_TARGET) {
-    const profile = profileForAbi(abi);
+  const arch = archById(target);
+  if (arch !== null) {
+    const profile = profileForAbi(abi, arch);
     if (profile === null) {
       return { ok: false, code: "usage", message: `no verifier profile for abi ${abi}` };
     }

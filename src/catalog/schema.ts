@@ -432,7 +432,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   const targetStr = asString(objGet(root, "target"));
   const resolvedArch = targetStr === null ? null : archById(targetStr);
   if (resolvedArch === null) {
-    errors.push({ path: "target", message: `target must be "${SUPPORTED_TARGET}"` });
+    errors.push({ path: "target", message: `target must be one of "linux-x86_64", "linux-aarch64"` });
   }
   const arch: ArchDescriptor = resolvedArch ?? DEFAULT_ARCH;
   const isaProfile = asString(objGet(root, "isa_profile"));
@@ -546,7 +546,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         if (item === null) continue;
         const reg = asString(objGet(item, "reg"));
         const kind = asString(objGet(item, "kind"));
-        if (isReg64(reg) && reg !== "rsp") {
+        if (isReg64(reg, arch) && reg !== arch.stackReg) {
           if (kind === "int" && intParamRegs.indexOf(reg) < 0) {
             intParamRegs.push(reg);
           } else if ((kind === "ptr" || kind === "struct_ptr") && ptrParamRegs.indexOf(reg) < 0) {
@@ -571,16 +571,16 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
             errors.push({ path: pPath + ".kind", message: 'float parameters require "zerolang-contract-v2"' });
             continue;
           }
-          if (isaProfile !== "zerolang-simd-v1") {
-            errors.push({ path: pPath + ".kind", message: 'float parameters require isa_profile "zerolang-simd-v1"' });
+          if (isaProfile !== "zerolang-simd-v1" && isaProfile !== "zerolang-neon-arm64-v1") {
+            errors.push({ path: pPath + ".kind", message: 'float parameters require isa_profile "zerolang-simd-v1" or "zerolang-neon-arm64-v1"' });
             continue;
           }
-          if (!isRegXmm(reg)) {
-            errors.push({ path: pPath + ".reg", message: "float param reg must be an XMM register (xmm0..xmm15)" });
+          if (!isRegXmm(reg, arch)) {
+            errors.push({ path: pPath + ".reg", message: "float param reg must be a vector register for " + arch.id });
             continue;
           }
-        } else if (!isReg64(reg) || reg === "rsp") {
-          errors.push({ path: pPath + ".reg", message: "param reg must be a 64-bit GPR other than rsp" });
+        } else if (!isReg64(reg, arch) || reg === arch.stackReg) {
+          errors.push({ path: pPath + ".reg", message: "param reg must be a 64-bit GPR other than " + arch.stackReg });
           continue;
         }
         if (seenParamRegs.indexOf(reg as string) >= 0) {
@@ -763,16 +763,16 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
             errors.push({ path: rPath + ".kind", message: 'float returns require "zerolang-contract-v2"' });
             continue;
           }
-          if (isaProfile !== "zerolang-simd-v1") {
-            errors.push({ path: rPath + ".kind", message: 'float returns require isa_profile "zerolang-simd-v1"' });
+          if (isaProfile !== "zerolang-simd-v1" && isaProfile !== "zerolang-neon-arm64-v1") {
+            errors.push({ path: rPath + ".kind", message: 'float returns require isa_profile "zerolang-simd-v1" or "zerolang-neon-arm64-v1"' });
             continue;
           }
-          if (!isRegXmm(reg)) {
-            errors.push({ path: rPath + ".reg", message: "float return reg must be an XMM register (xmm0..xmm15)" });
+          if (!isRegXmm(reg, arch)) {
+            errors.push({ path: rPath + ".reg", message: "float return reg must be a vector register for " + arch.id });
             continue;
           }
-        } else if (!isReg64(reg) || reg === "rsp") {
-          errors.push({ path: rPath + ".reg", message: "return reg must be a 64-bit GPR other than rsp" });
+        } else if (!isReg64(reg, arch) || reg === arch.stackReg) {
+          errors.push({ path: rPath + ".reg", message: "return reg must be a 64-bit GPR other than " + arch.stackReg });
           continue;
         }
         if (seenRetRegs.indexOf(reg as string) >= 0) {
@@ -904,9 +904,9 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
 
     const rawClobbers = asArr(objGet(abiObj, "clobbers"));
     const rawPreserves = asArr(objGet(abiObj, "preserves"));
-    const trackXmm = isV2 && isaProfile === "zerolang-simd-v1";
+    const trackXmm = isV2 && (isaProfile === "zerolang-simd-v1" || isaProfile === "zerolang-neon-arm64-v1");
     const isAllowedClobberReg = (item: string | null): item is string =>
-      item !== null && (item === "flags" || isReg64(item) || (trackXmm && isRegXmm(item)));
+      item !== null && (item === "flags" || isReg64(item, arch) || (trackXmm && isRegXmm(item, arch)));
 
     if (rawClobbers === null) {
       errors.push({ path: "abi.clobbers", message: "abi.clobbers must be an array" });
@@ -1129,7 +1129,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
       schema,
       id: id as string,
       version: version as string,
-      target: SUPPORTED_TARGET,
+      target: arch.id,
       isa_profile: isaProfile as string,
       verification_mode: mode as VerificationMode,
       code_sha256: codeSha as string,

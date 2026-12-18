@@ -17,7 +17,11 @@ export type MemAccess = {
   disp: number;
   width: number;
   ripRelative: boolean;
+  /** True when a 32-bit index register is sign-extended (AArch64 SXTW). */
+  indexSigned32?: boolean;
 };
+
+export type WritebackMode = "none" | "pre" | "post";
 
 export type BranchKind = "jmp" | "jcc" | "ret" | "call";
 
@@ -53,6 +57,10 @@ export type DecodedInsn = {
   conditional: boolean;
   /** The instruction carries a lock prefix. */
   lockPrefix: boolean;
+  /** True when a source register carries a non-identity shift or extend modifier. */
+  operandModifier: boolean;
+  /** Addressing writeback mode for pre-index or post-index load/store instructions. */
+  writeback: WritebackMode;
 };
 
 export type DecodeFailure = {

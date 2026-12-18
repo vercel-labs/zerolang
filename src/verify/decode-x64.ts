@@ -129,6 +129,8 @@ function readableInsn(
     terminates: false,
     conditional: false,
     lockPrefix: false,
+    operandModifier: false,
+    writeback: "none",
   };
   if (extras.opName !== undefined) insn.opName = extras.opName;
   if (extras.opWidth !== undefined) insn.opWidth = extras.opWidth;
