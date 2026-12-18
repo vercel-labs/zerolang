@@ -10,7 +10,7 @@ import { SizeFigure, VerifierFigure, FaultFigure } from "./components/figures";
 
 const title = "zerolang";
 const description =
-  "The toolchain for agent-written machine code. Programs are x86-64 machine code written directly as hex bytes, with no source language, compiler, assembler, or linker, and a static verifier checks individual routines.";
+  "The toolchain for agent-written machine code. Programs are x86-64 or WebAssembly machine code written directly as hex bytes, with no source language, compiler, assembler, or linker, and a static verifier checks individual routines.";
 
 export const generateMetadata = async ({
   params,
@@ -149,9 +149,9 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
             <span className="whitespace-nowrap">machine code</span>
           </h1>
           <p className="mt-5 max-w-[740px] text-pretty text-gray-900 text-lg leading-7 sm:text-xl sm:leading-8">
-            Write x86-64 machine code directly as hex bytes. Check a routine
-            with two independent decoders and a static verifier. Run it in an
-            isolated Linux guest.
+            Write x86-64 or WebAssembly machine code directly as hex bytes. Check
+            a routine with two independent decoders and a static verifier. Run it
+            in an isolated Linux guest.
           </p>
           <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
             <Link
