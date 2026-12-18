@@ -99,7 +99,9 @@ type ValidationCtx = {
   tables: TableSig[];
   memCount: number;
   dataCount: number;
+  hasDataCount: boolean;
   elemCount: number;
+  declaredFuncs: Set<number>;
   workRemaining: number;
   brTableSeen: Uint32Array;
   brTableStamp: number;
@@ -575,10 +577,25 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
       pushVal(VAL_V128);
       return;
     }
-    // All remaining valid SIMD ops are binary (v128, v128) -> (v128)
-    popExpect(VAL_V128, off);
-    popExpect(VAL_V128, off);
-    pushVal(VAL_V128);
+    if (
+      (sub >= 35 && sub <= 76) ||
+      (sub >= 78 && sub <= 81) ||
+      sub === 101 || sub === 102 ||
+      (sub >= 110 && sub <= 115) ||
+      (sub >= 118 && sub <= 121) || sub === 123 ||
+      sub === 130 || sub === 133 || sub === 134 ||
+      (sub >= 142 && sub <= 147) || (sub >= 149 && sub <= 153) || (sub >= 155 && sub <= 159) ||
+      sub === 174 || sub === 177 || (sub >= 181 && sub <= 186) || (sub >= 188 && sub <= 191) ||
+      sub === 206 || sub === 209 || (sub >= 213 && sub <= 223) ||
+      (sub >= 228 && sub <= 235) ||
+      (sub >= 240 && sub <= 247)
+    ) {
+      popExpect(VAL_V128, off);
+      popExpect(VAL_V128, off);
+      pushVal(VAL_V128);
+      return;
+    }
+    failAt(`unknown 0xFD SIMD sub-opcode ${sub}`, off);
   };
 
   for (let pc = 0; pc < body.insns.length && errMsg === ""; pc++) {
@@ -1044,6 +1061,10 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         failAt(`unknown function index ${insn.immA} in ref.func`, off);
         break;
       }
+      if (!ctx.declaredFuncs.has(insn.immA)) {
+        failAt(`undeclared function reference ${insn.immA} in ref.func`, off);
+        break;
+      }
       pushVal(VAL_FUNCREF);
     } else if (op === 0xfc) {
       const sub = insn.subOpcode;
@@ -1061,6 +1082,10 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         pushVal(VAL_I64);
       } else if (sub === 8) {
         // memory.init
+        if (!ctx.hasDataCount) {
+          failAt("data count section required", off);
+          break;
+        }
         if (ctx.memCount === 0) {
           failAt("unknown memory 0", off);
           break;
@@ -1074,6 +1099,10 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         popExpect(VAL_I32, off);
       } else if (sub === 9) {
         // data.drop
+        if (!ctx.hasDataCount) {
+          failAt("data count section required", off);
+          break;
+        }
         if (insn.immA >= ctx.dataCount) {
           failAt(`unknown data segment ${insn.immA}`, off);
           break;
@@ -1278,6 +1307,8 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
     tables.push({ elemType: valTypeCode(tt.elemType) });
   }
 
+  const declaredFuncs = new Set<number>();
+
   for (let i = 0; i < mod.globals.length; i++) {
     const g = mod.globals[i] as WasmModule["globals"][number];
     workRemaining -= 1 + g.init.length;
@@ -1294,6 +1325,10 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
     if (err !== null) {
       return { ok: false, detail: err, funcIndex: -1, byteOffset: 0 };
     }
+    for (let k = 0; k < g.init.length; k++) {
+      const ci = g.init[k] as ConstInsn;
+      if (ci.opcode === 0xd2) declaredFuncs.add(ci.a);
+    }
     globals.push({ type: gType, mutable: g.type.mutable });
   }
 
@@ -1305,8 +1340,11 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
       return { ok: false, detail: `duplicate export name "${exp.name}"`, funcIndex: -1, byteOffset: 0 };
     }
     exportNames.add(exp.name);
-    if (exp.kind === "func" && exp.index >= funcs.length) {
-      return { ok: false, detail: `export "${exp.name}": unknown func ${exp.index}`, funcIndex: -1, byteOffset: 0 };
+    if (exp.kind === "func") {
+      if (exp.index >= funcs.length) {
+        return { ok: false, detail: `export "${exp.name}": unknown func ${exp.index}`, funcIndex: -1, byteOffset: 0 };
+      }
+      declaredFuncs.add(exp.index);
     }
     if (exp.kind === "table" && exp.index >= tables.length) {
       return { ok: false, detail: `export "${exp.name}": unknown table ${exp.index}`, funcIndex: -1, byteOffset: 0 };
@@ -1352,6 +1390,10 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
         }
         const err = validateConstExpr(el.offsetExpr, VAL_I32, importedGlobals, funcs.length, `element ${i} offset`);
         if (err !== null) return { ok: false, detail: err, funcIndex: -1, byteOffset: 0 };
+        for (let k = 0; k < el.offsetExpr.length; k++) {
+          const ci = el.offsetExpr[k] as ConstInsn;
+          if (ci.opcode === 0xd2) declaredFuncs.add(ci.a);
+        }
       }
     }
     for (let j = 0; j < el.initExprs.length; j++) {
@@ -1367,6 +1409,10 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
       }
       const err = validateConstExpr(expr, elType, importedGlobals, funcs.length, `element ${i} item ${j}`);
       if (err !== null) return { ok: false, detail: err, funcIndex: -1, byteOffset: 0 };
+      for (let k = 0; k < expr.length; k++) {
+        const ci = expr[k] as ConstInsn;
+        if (ci.opcode === 0xd2) declaredFuncs.add(ci.a);
+      }
     }
   }
 
@@ -1400,7 +1446,9 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
     tables,
     memCount,
     dataCount: mod.dataCount !== null ? mod.dataCount : mod.data.length,
+    hasDataCount: mod.dataCount !== null,
     elemCount: mod.elements.length,
+    declaredFuncs,
     workRemaining,
     brTableSeen: new Uint32Array(MAX_BLOCK_DEPTH + 1),
     brTableStamp: 0,
