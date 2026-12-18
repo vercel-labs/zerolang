@@ -438,7 +438,7 @@ test("SIMD catalog routines pass verifyLeaf under SIMD_PROFILE and all self_veri
     if (raw.ok === false) assert.fail(`${id}: ${raw.message}`);
     const validated = validateContract(raw.value);
     if (validated.ok === false) assert.fail(`${id}: contract rejected`);
-    const bytes = Array.from(readFileSync(join(dir, "x86_64.bin")));
+    const bytes = Array.from(readFileSync(join(dir, "x86_64", "code.bin")));
     const res = verifyLeaf(bytes, SIMD_PROFILE, null, validated.value);
     assert.equal(res.ok, true, `${id}: ${res.code} ${res.message}`);
   }
