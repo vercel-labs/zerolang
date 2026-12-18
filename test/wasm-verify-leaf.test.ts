@@ -610,4 +610,27 @@ test("security review regressions (findings 1-9): rejects unsound bounds, stale 
     0x41, 0x00, 0x0f,
   ];
   assert.equal(verifyWasmLeaf(nestedInductionLoop).code, "unbounded-loop", "Finding 4b: outer induction mutated in nested loop refused");
+
+  // Finding 11 (new): A second local mutated by a large step in a top-tested loop must NOT receive
+  // loop-entry refinement from the certified induction variable's step cap.
+  const secondLocalLargeStep = [
+    0x01, 0x02, I32, // params: (ptr=0, len=1); locals: i=2 (0, certified +1), j=3 (0, grows by +100000)
+    0x02, 0x40, // block $exit
+      0x03, 0x40, // loop $L
+        // Load using (j & 0x7fffffff) BEFORE j's exit guard: on iteration 1, j = 100000 (out of bounds of 1-page 65536 memory!)
+        0x20, 0x03, 0x41, ...sleb(0x7fffffff), 0x71, 0x2d, 0x00, 0x00, 0x1a, // i32.load8_u(j & 0x7fffffff); drop
+        0x20, 0x02, 0x20, 0x01, 0x4f, 0x0d, 0x01, // if (i >=u len) br $exit (certifies i)
+        0x20, 0x03, 0x41, ...sleb(100), 0x4b, 0x0d, 0x01, // if (j >u 100) br $exit
+        0x20, 0x03, 0x41, ...sleb(100000), 0x6a, 0x21, 0x03, // j += 100000 (unbounded/large step!)
+        0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02, // i += 1
+        0x0c, 0x00, // br $L
+      0x0b,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(secondLocalLargeStep, { memoryPages: 1 }).code,
+    "memory-out-of-bounds",
+    "Finding 11: second local growing by large step in top-tested loop does not get entry refinement",
+  );
 });

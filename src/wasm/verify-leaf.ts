@@ -1211,12 +1211,20 @@ function guardCertifiesLocal(
   return { ok: false, wrapFailure: null };
 }
 
+type CertifiedInduction = {
+  localIdx: number;
+  sign: number;
+  totalStep: number;
+  firstUpdatePc: number;
+};
+
 function certifyWasmLoops(
   insns: readonly WasmInsn[],
   loops: readonly LoopRange[],
   localTypes: readonly number[],
   lenLocalIdx: number,
   maxInputBytes: number,
+  certifiedOut: Map<number, CertifiedInduction>,
 ): Failure | null {
   for (let li = 0; li < loops.length; li++) {
     const loop = loops[li]!;
@@ -1400,6 +1408,11 @@ function certifyWasmLoops(
 
       if (allBackEdgesGuarded) {
         certified = true;
+        let firstUpdatePc = loop.endPc;
+        for (let u = 0; u < updates.length; u++) {
+          if (updates[u]!.pc < firstUpdatePc) firstUpdatePc = updates[u]!.pc;
+        }
+        certifiedOut.set(li, { localIdx: v, sign, totalStep, firstUpdatePc });
       }
     });
 
@@ -2691,7 +2704,8 @@ function verifyFunctionBody(
         }
       }
 
-      const loopErr = certifyWasmLoops(insns, loopRanges, localTypes, lenLocalIdx, profile.maxInputBytes);
+      const certifiedInductions = new Map<number, CertifiedInduction>();
+      const loopErr = certifyWasmLoops(insns, loopRanges, localTypes, lenLocalIdx, profile.maxInputBytes, certifiedInductions);
       if (loopErr !== null) {
         finalFailure = loopErr;
         break;
@@ -2700,7 +2714,18 @@ function verifyFunctionBody(
       for (let li = 0; li < loopRanges.length; li++) {
         const loop = loopRanges[li]!;
         if (loop.backEdges.length === 0) continue;
-        const map = new Map<number, { hi: number; maxMinusLen: number | null }>();
+        const cert = certifiedInductions.get(li);
+        if (cert === undefined) continue;
+        const v = cert.localIdx;
+
+        // Derive an entry invariant ONLY for the certified induction local `v` with its exact
+        // proven `cert.totalStep`, verified across EVERY back edge of the loop. All other
+        // mutated locals keep the full u32 range `[0, U32_MAX]`.
+        let allBackEdgesBounded = true;
+        let worstHi: number | null = null;
+        let worstRel: number | null = null;
+        let relAvailable = true;
+
         for (let bi = 0; bi < loop.backEdges.length; bi++) {
           const be = loop.backEdges[bi]!;
           const guardCmp = be.guardCmp;
@@ -2713,31 +2738,26 @@ function verifyFunctionBody(
               }
             }
             refineLocalsFromCmp(scratch, guardCmp, !be.guardNegated, lenLocalIdx, profile.maxInputBytes, null, true);
-            loopMutatedLocals[li]!.forEach((lIdx) => {
-              const sv = scratch[lIdx];
-              if (sv === undefined || sv.kind !== "int") return;
-              if (sv.hi < U32_MAX || sv.maxMinusLen !== null) {
-                const prev = map.get(lIdx);
-                if (prev === undefined) {
-                  map.set(lIdx, { hi: sv.hi, maxMinusLen: sv.maxMinusLen });
-                } else {
-                  const hi = sv.hi > prev.hi ? sv.hi : prev.hi;
-                  const rel =
-                    sv.maxMinusLen !== null && prev.maxMinusLen !== null
-                      ? (sv.maxMinusLen > prev.maxMinusLen ? sv.maxMinusLen : prev.maxMinusLen)
-                      : null;
-                  map.set(lIdx, { hi, maxMinusLen: rel });
-                }
-              }
-            });
+            const sv = scratch[v];
+            if (sv === undefined || sv.kind !== "int" || (sv.hi >= U32_MAX && sv.maxMinusLen === null)) {
+              allBackEdgesBounded = false;
+              break;
+            }
+            worstHi = worstHi === null || sv.hi > worstHi ? sv.hi : worstHi;
+            if (sv.maxMinusLen === null) {
+              relAvailable = false;
+              worstRel = null;
+            } else if (relAvailable) {
+              worstRel = worstRel === null || sv.maxMinusLen > worstRel ? sv.maxMinusLen : worstRel;
+            }
           } else if (be.kind === "br" && loop.exitGuards.length > 0) {
-            // For a certified top-tested `while` loop (`exitGuard` before unconditional `br`),
-            // derive a conservative non-wrapping entry `hi` (`guardHi + MAX_STEP_MAGNITUDE`,
-            // `maxMinusLen: null`) so `(i + stride)` is proven non-wrapping at the top-of-loop test
-            // without granting any `maxMinusLen` before the exit guard executes.
+            // For an unconditional `br` back edge in a top-tested `while` loop, only accept a
+            // dominating exit guard that tests `v` BEFORE its first update in the loop body, and
+            // advance its bound by the certified induction local's exact `cert.totalStep`.
+            let bestGuardHi: number | null = null;
             for (let ei = 0; ei < loop.exitGuards.length; ei++) {
               const eg = loop.exitGuards[ei]!;
-              if (eg.guardCmp === null || eg.pc >= be.pc) continue;
+              if (eg.guardCmp === null || eg.pc >= be.pc || eg.pc >= cert.firstUpdatePc) continue;
               const scratch = initLocals();
               if (lenLocalIdx >= 0) scratch[lenLocalIdx] = makeLen(0, profile.maxInputBytes, lenLocalIdx);
               for (let k = 0; k < localTypes.length; k++) {
@@ -2746,23 +2766,34 @@ function verifyFunctionBody(
                 }
               }
               refineLocalsFromCmp(scratch, eg.guardCmp, !eg.guardNegated, lenLocalIdx, profile.maxInputBytes, null, true);
-              loopMutatedLocals[li]!.forEach((lIdx) => {
-                const sv = scratch[lIdx];
-                if (sv === undefined || sv.kind !== "int") return;
-                if (sv.hi + MAX_STEP_MAGNITUDE <= U32_MAX) {
-                  const backHi = sv.hi + MAX_STEP_MAGNITUDE;
-                  const prev = map.get(lIdx);
-                  if (prev === undefined) {
-                    map.set(lIdx, { hi: backHi, maxMinusLen: null });
-                  } else {
-                    map.set(lIdx, { hi: backHi > prev.hi ? backHi : prev.hi, maxMinusLen: null });
-                  }
+              const sv = scratch[v];
+              if (sv !== undefined && sv.kind === "int" && sv.hi < U32_MAX) {
+                if (bestGuardHi === null || sv.hi < bestGuardHi) {
+                  bestGuardHi = sv.hi;
                 }
-              });
+              }
             }
+            if (bestGuardHi === null) {
+              allBackEdgesBounded = false;
+              break;
+            }
+            const backHi = cert.sign > 0 ? bestGuardHi + cert.totalStep : bestGuardHi;
+            if (backHi > U32_MAX) {
+              allBackEdgesBounded = false;
+              break;
+            }
+            worstHi = worstHi === null || backHi > worstHi ? backHi : worstHi;
+            relAvailable = false;
+            worstRel = null;
+          } else {
+            allBackEdgesBounded = false;
+            break;
           }
         }
-        if (map.size > 0) {
+
+        if (allBackEdgesBounded && worstHi !== null && (worstHi < U32_MAX || worstRel !== null)) {
+          const map = new Map<number, { hi: number; maxMinusLen: number | null }>();
+          map.set(v, { hi: worstHi, maxMinusLen: relAvailable ? worstRel : null });
           loopEntryRefinements.set(li, map);
         }
       }
