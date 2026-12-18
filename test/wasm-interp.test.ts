@@ -674,7 +674,9 @@ function buildModule(spec: {
     | { module: string; name: string; kind: "global"; valType: number; mutable: boolean }
     | { module: string; name: string; kind: "table"; elemType: number; min: number; max?: number }
   )[];
+  tables?: { elemType: number; min: number; max?: number }[];
   globals?: { type: number; mutable: boolean; init: number[] }[];
+  declarativeElems?: number[][];
   funcs?: { typeIdx: number; locals?: { count: number; type: number }[]; body: number[] }[];
   exports?: { name: string; kind: "func"; index: number }[];
 }): Uint8Array {
@@ -718,6 +720,17 @@ function buildModule(spec: {
     for (const fn of spec.funcs) p.push(...uleb(fn.typeIdx));
     out.push(...sec(3, p));
   }
+  if (spec.tables && spec.tables.length > 0) {
+    const p: number[] = [...uleb(spec.tables.length)];
+    for (const tbl of spec.tables) {
+      if (tbl.max !== undefined) {
+        p.push(tbl.elemType, 0x01, ...uleb(tbl.min), ...uleb(tbl.max));
+      } else {
+        p.push(tbl.elemType, 0x00, ...uleb(tbl.min));
+      }
+    }
+    out.push(...sec(4, p));
+  }
   if (spec.globals && spec.globals.length > 0) {
     const p: number[] = [...uleb(spec.globals.length)];
     for (const g of spec.globals) {
@@ -731,6 +744,14 @@ function buildModule(spec: {
       p.push(...str(ex.name), 0x00, ...uleb(ex.index));
     }
     out.push(...sec(7, p));
+  }
+  if (spec.declarativeElems && spec.declarativeElems.length > 0) {
+    const p: number[] = [...uleb(spec.declarativeElems.length)];
+    for (const idxs of spec.declarativeElems) {
+      p.push(0x03, 0x00, ...uleb(idxs.length));
+      for (const idx of idxs) p.push(...uleb(idx));
+    }
+    out.push(...sec(9, p));
   }
   if (spec.funcs && spec.funcs.length > 0) {
     const p: number[] = [...uleb(spec.funcs.length)];
@@ -1811,4 +1832,238 @@ test("table import limits enforce declared maximum at link time per spec", () =>
   assert.doesNotThrow(() => new WA.Instance(v8Bounded, { env: { tbl: new WA.Table({ element: "anyfunc", initial: 2, maximum: 3 }) } }));
   assert.doesNotThrow(() => new WA.Instance(v8Unbounded, { env: { tbl: new WA.Table({ element: "anyfunc", initial: 2 }) } }));
   assert.doesNotThrow(() => new WA.Instance(v8Unbounded, { env: { tbl: new WA.Table({ element: "anyfunc", initial: 2, maximum: 5 }) } }));
+});
+
+test("shared mutable reference globals cannot confuse module-local funcref indices across instances", () => {
+  const sharedFuncRef: HostGlobal = {
+    type: VAL_FUNCREF,
+    mutable: true,
+    value: funcRefVal(null),
+  };
+  const funcRefImport = {
+    module: "env",
+    name: "fn",
+    kind: "global" as const,
+    func: null,
+    memory: null,
+    global: sharedFuncRef,
+    table: null,
+  };
+
+  // Guest A writes its own function index 0 into the shared mutable funcref global.
+  const guestABytes = buildModule({
+    types: [
+      { params: [], results: [T_I32] },
+      { params: [], results: [] },
+    ],
+    imports: [{ module: "env", name: "fn", kind: "global", valType: VAL_FUNCREF, mutable: true }],
+    declarativeElems: [[0]],
+    funcs: [
+      { typeIdx: 0, body: [0x41, 0x6f] }, // func 0: i32.const 111
+      { typeIdx: 1, body: [0xd2, 0x00, 0x24, 0x00] }, // publish(): global.set 0 (ref.func 0)
+    ],
+    exports: [{ name: "publish", kind: "func", index: 1 }],
+  });
+
+  // Peer B has a private function at index 0 (not exported, not in any element segment)
+  // and calls whatever funcref is in the shared global via call_indirect.
+  const peerBBytes = buildModule({
+    types: [{ params: [], results: [T_I32] }],
+    imports: [{ module: "env", name: "fn", kind: "global", valType: VAL_FUNCREF, mutable: true }],
+    tables: [{ elemType: VAL_FUNCREF, min: 1, max: 1 }],
+    funcs: [
+      { typeIdx: 0, body: [0x41, 0x8f, 0xce, 0x00] }, // private func 0: i32.const 9999 (0x270f)
+      {
+        typeIdx: 0,
+        body: [
+          0x41, 0x00, // i32.const 0
+          0x23, 0x00, // global.get 0
+          0x26, 0x00, // table.set 0
+          0x41, 0x00, // i32.const 0
+          0x11, 0x00, 0x00, // call_indirect type=0 table=0
+        ],
+      },
+    ],
+    exports: [{ name: "invoke", kind: "func", index: 1 }],
+  });
+
+  // Peer C has a private host import at index 0 and invokes the shared funcref global.
+  let secretHostCalled = false;
+  const peerCBytes = buildModule({
+    types: [{ params: [], results: [T_I32] }],
+    imports: [
+      { module: "env", name: "secret", kind: "func", typeIdx: 0 },
+      { module: "env", name: "fn", kind: "global", valType: VAL_FUNCREF, mutable: true },
+    ],
+    tables: [{ elemType: VAL_FUNCREF, min: 1, max: 1 }],
+    funcs: [
+      {
+        typeIdx: 0,
+        body: [
+          0x41, 0x00,
+          0x23, 0x00,
+          0x26, 0x00,
+          0x41, 0x00,
+          0x11, 0x00, 0x00,
+        ],
+      },
+    ],
+    exports: [{ name: "invoke", kind: "func", index: 1 }],
+  });
+
+  // Confirm all three modules are valid WebAssembly per V8.
+  const WA = (globalThis as unknown as {
+    WebAssembly: { validate: (b: Uint8Array) => boolean };
+  }).WebAssembly;
+  assert.equal(WA.validate(guestABytes), true);
+  assert.equal(WA.validate(peerBBytes), true);
+  assert.equal(WA.validate(peerCBytes), true);
+
+  const decA = decodeWasmModule(guestABytes);
+  const decB = decodeWasmModule(peerBBytes);
+  const decC = decodeWasmModule(peerCBytes);
+  if (!decA.ok) assert.fail(decA.error);
+  if (!decB.ok) assert.fail(decB.error);
+  if (!decC.ok) assert.fail(decC.error);
+
+  const instA = instantiateModule(decA.module, { limits: null, imports: [funcRefImport], hooks: null });
+  const instB = instantiateModule(decB.module, { limits: null, imports: [funcRefImport], hooks: null });
+  const instC = instantiateModule(decC.module, {
+    limits: null,
+    imports: [
+      {
+        module: "env",
+        name: "secret",
+        kind: "func",
+        func: {
+          params: [],
+          results: [VAL_I32],
+          call: () => {
+            secretHostCalled = true;
+            return { ok: true, values: [i32Val(777)] };
+          },
+        },
+        memory: null,
+        global: null,
+        table: null,
+      },
+      funcRefImport,
+    ],
+    hooks: null,
+  });
+
+  if (instA.ok && instB.ok) {
+    const pub = callExport(instA.instance, "publish", []);
+    assert.equal(pub.status, "returned");
+    const invB = callExport(instB.instance, "invoke", []);
+    const gotB = invB.status === "returned" ? invB.values[0]?.a : -1;
+    assert.notEqual(gotB, 9999, "guest write to shared funcref global must not invoke peer private function");
+  }
+  if (instA.ok && instC.ok) {
+    const pub = callExport(instA.instance, "publish", []);
+    assert.equal(pub.status, "returned");
+    callExport(instC.instance, "invoke", []);
+    assert.equal(secretHostCalled, false, "guest write to shared funcref global must not invoke peer host import");
+  }
+
+  // Mutable funcref global imports are rejected at link time.
+  assert.equal(instA.ok, false);
+  assert.equal(instB.ok, false);
+  assert.equal(instC.ok, false);
+  if (!instA.ok) assert.equal(instA.error, "import-mismatch");
+  if (!instB.ok) assert.equal(instB.error, "import-mismatch");
+  if (!instC.ok) assert.equal(instC.error, "import-mismatch");
+
+  // Mutable externref global imports are also rejected at link time.
+  const extModBytes = buildModule({
+    types: [{ params: [], results: [VAL_EXTERNREF] }],
+    imports: [{ module: "env", name: "ext", kind: "global", valType: VAL_EXTERNREF, mutable: true }],
+    funcs: [{ typeIdx: 0, body: [0x23, 0x00] }],
+    exports: [{ name: "get", kind: "func", index: 0 }],
+  });
+  const decExt = decodeWasmModule(extModBytes);
+  if (!decExt.ok) assert.fail(decExt.error);
+  const sharedExt: HostGlobal = { type: VAL_EXTERNREF, mutable: true, value: externRefVal(null) };
+  const extInst = instantiateModule(decExt.module, {
+    limits: null,
+    imports: [{ module: "env", name: "ext", kind: "global", func: null, memory: null, global: sharedExt, table: null }],
+    hooks: null,
+  });
+  assert.equal(extInst.ok, false);
+  if (!extInst.ok) assert.equal(extInst.error, "import-mismatch");
+
+  // Immutable funcref global import: null is accepted, non-null module-local index is rejected.
+  const immFuncModBytes = buildModule({
+    types: [{ params: [], results: [T_I32] }],
+    imports: [{ module: "env", name: "fn", kind: "global", valType: VAL_FUNCREF, mutable: false }],
+    funcs: [{ typeIdx: 0, body: [0x23, 0x00, 0xd1] }], // ref.is_null (global.get 0)
+    exports: [{ name: "is_null", kind: "func", index: 0 }],
+  });
+  const decImmFunc = decodeWasmModule(immFuncModBytes);
+  if (!decImmFunc.ok) assert.fail(decImmFunc.error);
+  const nullImmInst = instantiateModule(decImmFunc.module, {
+    limits: null,
+    imports: [
+      {
+        module: "env",
+        name: "fn",
+        kind: "global",
+        func: null,
+        memory: null,
+        global: { type: VAL_FUNCREF, mutable: false, value: funcRefVal(null) },
+        table: null,
+      },
+    ],
+    hooks: null,
+  });
+  assert.equal(nullImmInst.ok, true);
+  if (nullImmInst.ok) {
+    const r = callExport(nullImmInst.instance, "is_null", []);
+    assert.equal(r.status, "returned");
+    if (r.status === "returned") assert.equal(r.values[0]?.a, 1);
+  }
+  const nonNullImmInst = instantiateModule(decImmFunc.module, {
+    limits: null,
+    imports: [
+      {
+        module: "env",
+        name: "fn",
+        kind: "global",
+        func: null,
+        memory: null,
+        global: { type: VAL_FUNCREF, mutable: false, value: funcRefVal(0) },
+        table: null,
+      },
+    ],
+    hooks: null,
+  });
+  assert.equal(nonNullImmInst.ok, false);
+  if (!nonNullImmInst.ok) assert.equal(nonNullImmInst.error, "import-mismatch");
+
+  // Imported funcref table with a non-null module-local index is rejected at link time.
+  const tblImportModBytes = buildModule({
+    types: [{ params: [], results: [T_I32] }],
+    imports: [{ module: "env", name: "tbl", kind: "table", elemType: VAL_FUNCREF, min: 1, max: 1 }],
+    funcs: [{ typeIdx: 0, body: [0x41, 0x00, 0x11, 0x00, 0x00] }],
+    exports: [{ name: "call0", kind: "func", index: 0 }],
+  });
+  const decTblImport = decodeWasmModule(tblImportModBytes);
+  if (!decTblImport.ok) assert.fail(decTblImport.error);
+  const badTblInst = instantiateModule(decTblImport.module, {
+    limits: null,
+    imports: [
+      {
+        module: "env",
+        name: "tbl",
+        kind: "table",
+        func: null,
+        memory: null,
+        global: null,
+        table: { elemType: VAL_FUNCREF, max: 1, elements: [funcRefVal(0)] },
+      },
+    ],
+    hooks: null,
+  });
+  assert.equal(badTblInst.ok, false);
+  if (!badTblInst.ok) assert.equal(badTblInst.error, "import-mismatch");
 });

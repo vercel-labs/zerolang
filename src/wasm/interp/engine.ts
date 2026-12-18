@@ -475,21 +475,46 @@ export function instantiateModule(
         return { ok: false, error: "import-mismatch", detail: `${imp.module}.${imp.name} global value tag mismatch`, trap: null };
       }
       if (imp.desc.globalType.mutable) {
+        if (wantGlobalType === VAL_FUNCREF || wantGlobalType === VAL_EXTERNREF) {
+          return {
+            ok: false,
+            error: "import-mismatch",
+            detail: `${imp.module}.${imp.name} mutable reference global imports are not supported`,
+            trap: null,
+          };
+        }
         // Share the caller's HostGlobal cell directly so `global.set` updates are
         // visible to the host and peer instances, and host updates reach the guest.
         globals.push(provided.global);
       } else {
         const v = provided.global.value;
+        if (wantGlobalType === VAL_FUNCREF && v.b !== 0) {
+          return {
+            ok: false,
+            error: "import-mismatch",
+            detail: `${imp.module}.${imp.name} non-null funcref global imports are not supported`,
+            trap: null,
+          };
+        }
+        const isRef = wantGlobalType === VAL_FUNCREF || wantGlobalType === VAL_EXTERNREF;
         globals.push({
           type: wantGlobalType,
           mutable: false,
-          value: {
-            tag: wantGlobalType,
-            a: v.a >>> 0,
-            b: v.b >>> 0,
-            c: v.c >>> 0,
-            d: v.d >>> 0,
-          },
+          value: isRef
+            ? {
+                tag: wantGlobalType,
+                a: v.b === 0 ? 0 : v.a >>> 0,
+                b: v.b === 0 ? 0 : 1,
+                c: 0,
+                d: 0,
+              }
+            : {
+                tag: wantGlobalType,
+                a: v.a >>> 0,
+                b: v.b >>> 0,
+                c: v.c >>> 0,
+                d: v.d >>> 0,
+              },
         });
       }
     } else if (imp.desc.kind === "table") {
@@ -520,8 +545,14 @@ export function instantiateModule(
       const b = new Uint8Array(len);
       for (let j = 0; j < len; j++) {
         const el = provided.table.elements[j] as WasmValue;
-        a[j] = el.a >>> 0;
-        b[j] = el.b & 1;
+        if (el.tag !== provided.table.elemType) {
+          return { ok: false, error: "import-mismatch", detail: `${imp.module}.${imp.name} table element ${j} tag mismatch`, trap: null };
+        }
+        if (provided.table.elemType === VAL_FUNCREF && el.b !== 0) {
+          return { ok: false, error: "import-mismatch", detail: `${imp.module}.${imp.name} non-null funcref table imports are not supported`, trap: null };
+        }
+        a[j] = el.b === 0 ? 0 : el.a >>> 0;
+        b[j] = el.b === 0 ? 0 : 1;
       }
       tables.push({ elemType: provided.table.elemType, max: provided.table.max, a, b, len });
       totalTableElements += len;
