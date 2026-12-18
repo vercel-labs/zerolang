@@ -1,0 +1,246 @@
+/**
+ * Core WebAssembly (wasm32) binary format constants, module structure types,
+ * target identifiers, and profile shapes.
+ *
+ * All wasm-specific definitions live under `src/wasm/` so they plug cleanly into
+ * a shared architecture descriptor registry without modifying x86_64 internals.
+ */
+
+export type WasmTargetId = "wasm32-core" | "wasm32-wasi" | "wasm32-browser";
+
+export const WASM_TARGETS: readonly WasmTargetId[] = [
+  "wasm32-core",
+  "wasm32-wasi",
+  "wasm32-browser",
+];
+
+export type WasmProfileId =
+  | "zerolang-wasm32-leaf-v1"
+  | "zerolang-wasm32-simd-v1"
+  | "zerolang-wasm32-wasi-v1"
+  | "zerolang-wasm32-browser-v1";
+
+export const WASM_PROFILE_IDS: readonly WasmProfileId[] = [
+  "zerolang-wasm32-leaf-v1",
+  "zerolang-wasm32-simd-v1",
+  "zerolang-wasm32-wasi-v1",
+  "zerolang-wasm32-browser-v1",
+];
+
+/** WebAssembly 1.0 binary magic header (`\0asm`). */
+export const WASM_MAGIC: readonly number[] = [0x00, 0x61, 0x73, 0x6d];
+
+/** WebAssembly 1.0 binary version header (version 1, little-endian u32). */
+export const WASM_VERSION: readonly number[] = [0x01, 0x00, 0x00, 0x00];
+
+/** Size of one WebAssembly linear memory page in bytes (64 KiB). */
+export const WASM_PAGE_BYTES = 65536;
+
+/** Slack and trap padding byte inside wasm32 slots (`unreachable`). */
+export const WASM_TRAP_BYTE = 0x00;
+
+/** Block and function body closing opcode (`end`). */
+export const WASM_END_BYTE = 0x0b;
+
+/** Explicit function return opcode (`return`). */
+export const WASM_RETURN_BYTE = 0x0f;
+
+/** Fixed width of padded unsigned 32-bit LEB128 sizes (`ceil(32 / 7)`). */
+export const WASM_PADDED_U32_LEB_BYTES = 5;
+
+/** Maximum byte size of a wasm32 project image (1 MiB, matching `MAX_IMAGE_BYTES`). */
+export const WASM_MAX_MODULE_BYTES = 1048576;
+
+/** Maximum byte size of a `wasm32-core` scalar leaf function slot. */
+export const WASM_CORE_LEAF_MAX_BYTES = 256;
+
+/** Maximum byte size of a `wasm32-core` SIMD profile function slot (8 KiB). */
+export const WASM_CORE_SIMD_MAX_BYTES = 8192;
+
+/** Maximum byte size of a `wasm32-wasi` or `wasm32-browser` function slot (8 KiB). */
+export const WASM_MODULE_SLOT_MAX_BYTES = 8192;
+
+/** Default bounded linear memory ceiling in pages for WASI and browser modules (16 MiB). */
+export const WASM_DEFAULT_MAX_MEMORY_PAGES = 256;
+
+export type WasmNumType = "i32" | "i64" | "f32" | "f64";
+export type WasmVecType = "v128";
+export type WasmRefType = "funcref" | "externref";
+export type WasmValType = WasmNumType | WasmVecType | WasmRefType;
+
+/** Binary encoding byte for a WebAssembly value type. */
+export function valTypeCode(valType: WasmValType): number {
+  if (valType === "i32") return 0x7f;
+  if (valType === "i64") return 0x7e;
+  if (valType === "f32") return 0x7d;
+  if (valType === "f64") return 0x7c;
+  if (valType === "v128") return 0x7b;
+  if (valType === "funcref") return 0x70;
+  return 0x6f;
+}
+
+/** Decodes a WebAssembly value type byte, or returns null for an unknown byte. */
+export function valTypeFromCode(byte: number): WasmValType | null {
+  if (byte === 0x7f) return "i32";
+  if (byte === 0x7e) return "i64";
+  if (byte === 0x7d) return "f32";
+  if (byte === 0x7c) return "f64";
+  if (byte === 0x7b) return "v128";
+  if (byte === 0x70) return "funcref";
+  if (byte === 0x6f) return "externref";
+  return null;
+}
+
+export type WasmSectionId = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
+
+export type WasmSectionName =
+  | "custom"
+  | "type"
+  | "import"
+  | "function"
+  | "table"
+  | "memory"
+  | "global"
+  | "export"
+  | "start"
+  | "element"
+  | "code"
+  | "data"
+  | "data_count";
+
+export function sectionName(id: number): WasmSectionName | null {
+  if (id === 0) return "custom";
+  if (id === 1) return "type";
+  if (id === 2) return "import";
+  if (id === 3) return "function";
+  if (id === 4) return "table";
+  if (id === 5) return "memory";
+  if (id === 6) return "global";
+  if (id === 7) return "export";
+  if (id === 8) return "start";
+  if (id === 9) return "element";
+  if (id === 10) return "code";
+  if (id === 11) return "data";
+  if (id === 12) return "data_count";
+  return null;
+}
+
+export type WasmLimits = {
+  min: number;
+  max: number | null;
+};
+
+export type WasmFuncType = {
+  params: readonly WasmValType[];
+  results: readonly WasmValType[];
+};
+
+export type WasmTableType = {
+  elemType: WasmRefType;
+  limits: WasmLimits;
+};
+
+export type WasmMemoryType = {
+  limits: WasmLimits;
+};
+
+export type WasmGlobalType = {
+  valType: WasmValType;
+  mutable: boolean;
+};
+
+export type WasmImportKind = "func" | "table" | "memory" | "global";
+
+export type WasmImportDesc =
+  | { kind: "func"; typeIndex: number }
+  | { kind: "table"; tableType: WasmTableType }
+  | { kind: "memory"; memoryType: WasmMemoryType }
+  | { kind: "global"; globalType: WasmGlobalType };
+
+export type WasmImport = {
+  module: string;
+  name: string;
+  desc: WasmImportDesc;
+};
+
+export type WasmExportKind = "func" | "table" | "memory" | "global";
+
+export type WasmExport = {
+  name: string;
+  kind: WasmExportKind;
+  index: number;
+};
+
+export type WasmLocalDecl = {
+  count: number;
+  valType: WasmValType;
+};
+
+/**
+ * Location and capacity of one fixed-size function slot inside a `.wasm` Code section.
+ *
+ * `sizeOffset` points to the 5-byte padded unsigned 32-bit LEB128 encoding `capacity`,
+ * and `bodyOffset` equals `sizeOffset + 5`. Bytes `0 .. usedLength - 1` hold the local
+ * declarations and authored instructions, bytes `usedLength .. capacity - 2` hold
+ * `unreachable` (`0x00`) slack, and byte `capacity - 1` holds the closing `end` (`0x0b`).
+ */
+export type WasmSlotSpec = {
+  funcIndex: number;
+  sizeOffset: number;
+  bodyOffset: number;
+  capacity: number;
+  usedLength: number;
+};
+
+export type WasmMemoryPolicy = {
+  maxPages: number;
+  requireExplicitMax: boolean;
+  allowMemoryGrow: boolean;
+  maxMemories: number;
+};
+
+export type WasmImportPolicyKind = "none" | "wasi-preview1" | "browser-none";
+
+export type WasmImportPolicy = {
+  kind: WasmImportPolicyKind;
+  allowWasi: boolean;
+  allowedModules: readonly string[];
+};
+
+export type WasmRuntimeKind = "ts-interpreter";
+
+export type WasmProfile = {
+  id: WasmProfileId;
+  target: WasmTargetId;
+  abi: WasmProfileId;
+  maxSlotBytes: number;
+  maxModuleBytes: number;
+  maxInputBytes: number;
+  maxStackDepth: number;
+  maxCallDepth: number;
+  maxLocals: number;
+  trapByte: number;
+  endByte: number;
+  paddedLebBytes: number;
+  simd: boolean;
+  memory: WasmMemoryPolicy;
+  imports: WasmImportPolicy;
+  allowedSideEffects: readonly string[];
+  fixtureMountPath: string | null;
+  fixtureReadOnly: boolean;
+};
+
+export type WasmTargetDescriptor = {
+  id: WasmTargetId;
+  arch: "wasm32";
+  container: "wasm";
+  defaultAbi: WasmProfileId;
+  profiles: readonly WasmProfileId[];
+  trapByte: number;
+  maxMemoryPages: number;
+  requireBoundedMemory: boolean;
+  allowWasiImports: boolean;
+  fixtureMountPath: string | null;
+  fixtureReadOnly: boolean;
+  runtime: WasmRuntimeKind;
+};

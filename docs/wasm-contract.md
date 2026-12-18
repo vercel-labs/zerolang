@@ -1,0 +1,135 @@
+# WebAssembly (`wasm32`) Artifact Contract (v1)
+
+This document is normative for WebAssembly (`wasm32`) targets in zerolang. A `.wasm` artifact that does not satisfy this contract is refused rather than repaired.
+
+Native ELF64 programs remain Linux-only (`linux-x86_64`, governed by `docs/artifact-contract.md`). WebAssembly targets use the WebAssembly 1.0 binary module format (magic `00 61 73 6d`, version `01 00 00 00`, 32-bit linear memory with 65,536-byte pages).
+
+The no-generated-code rule in `AGENTS.md` applies without exception. Bytes in a `.wasm` image are authored directly or placed unmodified from the catalog. `zero` never assembles, compiles, synthesizes, or relocates WebAssembly instructions.
+
+## 1. Execution model and reference oracles
+
+`zero` links no native WebAssembly engine. Execution of `.wasm` artifacts uses `zero`'s own TypeScript interpreter inside the toolchain binary.
+
+External engines and validators (Wasmtime, V8, and `wasm-tools`) are CI reference oracles only. They cross-check binary validation, padded LEB128 acceptance, and interpreter semantics in continuous integration, and `zero` never links them or requires them at runtime.
+
+## 2. Targets and profiles
+
+Three `wasm32` targets and four profiles are defined. Every profile caps a project image at `1,048,576` bytes (1 MiB, matching `MAX_IMAGE_BYTES`) and uses `0x00` (`unreachable`) as its trap and slack byte.
+
+| Target | Profile / ABI | Max slot bytes | SIMD (`v128`) | Imports | Memory ceiling | Fixture |
+| --- | --- | --- | --- | --- | --- | --- |
+| `wasm32-core` | `zerolang-wasm32-leaf-v1` | 256 | no | none | 1 page (64 KiB), explicit `max`, no `memory.grow` | none |
+| `wasm32-core` | `zerolang-wasm32-simd-v1` | 8192 | yes (`0xfd`) | none | 16 pages (1 MiB), explicit `max`, no `memory.grow` | none |
+| `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | 8192 | yes (`0xfd`) | `wasi_snapshot_preview1` (18-function allowlist) | 256 pages (16 MiB), explicit `max` | read-only `/fixture` at fd 3 |
+| `wasm32-browser` | `zerolang-wasm32-browser-v1` | 8192 | yes (`0xfd`) | none (all WASI imports refused) | 256 pages (16 MiB), explicit `max`, no `memory.grow` | none |
+
+### `wasm32-core`
+
+`wasm32-core` targets standalone computational functions and modules with zero host imports.
+
+- `zerolang-wasm32-leaf-v1` reserves a 256-byte fixed function slot, allows scalar WebAssembly 1.0 instructions (`i32`, `i64`, `f32`, `f64`), refuses `v128` SIMD instructions, caps value stack depth at 64, call depth at 16, and locals at 64, and allows side-effect class `pure`.
+- `zerolang-wasm32-simd-v1` reserves an 8,192-byte (8 KiB) fixed function slot, adds fixed-width 128-bit WebAssembly SIMD (`v128`, `0xfd` prefix), caps value stack depth at 256, call depth at 64, and locals at 256, and allows side-effect classes `pure`, `mem_write`, and `stateful_arena`.
+
+### `wasm32-wasi`
+
+`wasm32-wasi` targets CLI and data-processing modules running under WASI preview1 (`wasi_snapshot_preview1`).
+
+- Every import must be a function import from module `wasi_snapshot_preview1` whose name is in the 18-function allowlist in Section 4 and whose declared WebAssembly type matches the exact WASI preview1 signature.
+- Imports from any other module (including `wasi_unstable` and `wasi:*`) and all non-function imports are refused.
+- A read-only fixture directory is preopened at file descriptor `3` under the path `/fixture`. No other directory is preopened.
+- Linear memory must declare an explicit `max` limit at or below 256 pages (16 MiB).
+
+### `wasm32-browser`
+
+`wasm32-browser` targets browser-embeddable modules with zero WASI dependency and bounded linear memory.
+
+- Every WASI import (`wasi_snapshot_preview1`, `wasi_unstable`, or any `wasi:*` module) is refused with `wasi-import-disallowed`.
+- All other imports are refused with `import-not-allowed`. Modules communicate through exported functions and linear memory only.
+- Linear memory must declare an explicit `max` limit (`limits.flags = 0x01`) with `0 <= min <= max <= 256` pages (16 MiB), and `memory.grow` is refused.
+
+## 3. Fixed-size function slots and padded LEB128 sizes
+
+Edits to one function range must never shift byte offsets in any other function or section of a `.wasm` file. To keep every file offset invariant across edits, zerolang uses fixed-size function slots with 5-byte padded unsigned 32-bit LEB128 size headers.
+
+### Padded 5-byte `u32` LEB128
+
+The WebAssembly 1.0 binary specification permits non-minimal unsigned LEB128 encodings up to `ceil(32 / 7) = 5` bytes for `u32` values whenever the fifth byte has its upper four bits clear (`<= 0x0f`).
+
+In a zerolang `.wasm` container, every section byte size and every function `body_size` in the Code section (section ID `10`) is encoded as exactly 5 bytes:
+
+```text non-leaf
+byte 0 = (value & 0x7f) | 0x80
+byte 1 = ((value >>> 7) & 0x7f) | 0x80
+byte 2 = ((value >>> 14) & 0x7f) | 0x80
+byte 3 = ((value >>> 21) & 0x7f) | 0x80
+byte 4 = (value >>> 28) & 0x0f
+```
+
+For example, a 256-byte slot encodes `body_size = 256` as `80 82 80 80 00`, and an 8,192-byte slot encodes `body_size = 8192` as `80 c0 80 80 00`. Decoders refuse truncated headers (`leb128-truncated`), minimal or short headers under 5 bytes (`leb128-unpadded`), and fifth bytes above `0x0f` (`leb128-overflow`).
+
+### Function slot byte layout
+
+A Code section function slot of fixed capacity `C` (`C >= 2`, bounded by `profile.maxSlotBytes`) occupies `5 + C` bytes in the `.wasm` file:
+
+```text non-leaf
+offset -5 .. -1 : 5-byte padded u32 LEB128 equal to C
+offset  0 .. U-1: authored function bytes (vec(locals) + instructions)
+offset  U .. C-2: slack bytes, every byte must be 0x00 (unreachable)
+offset C-1      : closing 0x0b (end) opcode
+```
+
+- `U` is `used_length` (`0 <= U <= C`).
+- Whenever slack bytes exist (`U < C - 1`), the authored instructions end with an unconditional control transfer such as `return` (`0x0f`) or `unreachable` (`0x00`). In WebAssembly validation, the operand stack enters polymorphic state after an unconditional transfer, so any number of `0x00` (`unreachable`) slack bytes followed by the final `0x0b` (`end`) at offset `C - 1` validates under standard WebAssembly 1.0 rules and traps if reached at runtime.
+- An unpopulated slot (`U = 0`) holds `0x00` across offsets `0 .. C - 2` (byte `0` decodes as zero local declarations, followed by `unreachable` instructions) and `0x0b` (`end`) at offset `C - 1`. That slot validates for every function signature and traps immediately if invoked.
+- Any non-`0x00` byte in slack is refused as `outside-span-changed`. A missing `0x0b` at offset `C - 1` is refused as `slot-missing-end`. A 5-byte size header that does not equal `C` is refused as `slot-size-mismatch`.
+- In a standalone raw range outside a `.wasm` container, unused bytes from `used_length` to `capacity` are all `0x00` (`unreachable`).
+
+## 4. `wasm32-wasi` 18-function preview1 allowlist
+
+`wasm32-wasi` imports are limited to the following 18 functions from module `wasi_snapshot_preview1`. Every function must match its declared parameter and result types exactly.
+
+| # | Function | Parameters | Results | Category | Policy |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `args_get` | `i32, i32` | `i32` | `args` | read CLI arguments |
+| 2 | `args_sizes_get` | `i32, i32` | `i32` | `args` | query CLI argument sizes |
+| 3 | `environ_get` | `i32, i32` | `i32` | `environ` | read empty environment |
+| 4 | `environ_sizes_get` | `i32, i32` | `i32` | `environ` | query empty environment sizes |
+| 5 | `clock_time_get` | `i32, i64, i32` | `i32` | `clock` | read monotonic or realtime clock |
+| 6 | `fd_close` | `i32` | `i32` | `fd` | close open descriptor |
+| 7 | `fd_fdstat_get` | `i32, i32` | `i32` | `fd` | inspect descriptor type and rights |
+| 8 | `fd_filestat_get` | `i32, i32` | `i32` | `fd` | inspect file size and metadata |
+| 9 | `fd_prestat_get` | `i32, i32` | `i32` | `fd` | query preopen table (fd 3 is `/fixture`) |
+| 10 | `fd_prestat_dir_name` | `i32, i32, i32` | `i32` | `fd` | read preopen path (`/fixture`) |
+| 11 | `fd_read` | `i32, i32, i32, i32` | `i32` | `fd` | read stdin (fd 0) or open `/fixture` file |
+| 12 | `fd_readdir` | `i32, i32, i32, i64, i32` | `i32` | `fd` | list directory entries under `/fixture` |
+| 13 | `fd_seek` | `i32, i64, i32, i32` | `i32` | `fd` | seek inside open `/fixture` file |
+| 14 | `fd_write` | `i32, i32, i32, i32` | `i32` | `fd` | write stdout (fd 1) or stderr (fd 2) only |
+| 15 | `path_filestat_get` | `i32, i32, i32, i32, i32` | `i32` | `path` | stat path beneath `/fixture` |
+| 16 | `path_open` | `i32, i32, i32, i32, i32, i64, i64, i32, i32` | `i32` | `path` | open file or directory read-only under `/fixture` |
+| 17 | `proc_exit` | `i32` | none | `proc` | terminate module with exit status |
+| 18 | `random_get` | `i32, i32` | `i32` | `random` | fill buffer from bounded entropy source |
+
+### Read-only `/fixture` enforcement
+
+- File descriptors `0`, `1`, and `2` map to `stdin`, `stdout`, and `stderr`. File descriptor `3` is the single preopened directory `/fixture` with read-only rights.
+- `fd_write` is permitted only on fd `1` and fd `2`. Writing to fd `3` or any descriptor opened beneath `/fixture` fails with `EBADF` or `EACCES`.
+- `path_open` refuses `O_CREAT`, `O_TRUNC`, any write right in `fs_rights_base` or `fs_rights_inheriting`, absolute paths, `..` traversal outside `/fixture`, and symbolic links whose target leaves `/fixture`.
+- All mutating filesystem calls (`path_create_directory`, `path_unlink_file`, `path_remove_directory`, `path_rename`, `path_symlink`, `path_link`, `fd_pwrite`, `fd_allocate`, `fd_sync`, `fd_datasync`, `fd_filestat_set_size`, `fd_filestat_set_times`, `fd_fdstat_set_flags`, `fd_fdstat_set_rights`, `fd_renumber`), socket calls (`sock_*`), and signal or scheduler calls (`proc_raise`, `poll_oneoff`, `sched_yield`) are excluded from the allowlist and refused at import validation.
+
+## 5. Memory, safety, and resource bounds
+
+- Single 32-bit linear memory (`memory` index `0`). `memory64`, shared memories, and threads/atomics are refused.
+- Every defined or imported memory must carry an explicit `max` page limit (`limits.flags = 0x01`) with `0 <= min <= max <= profile.memory.maxPages`. Unbounded memories are refused as `memory-unbounded`, and limits above the profile ceiling are refused as `memory-limit-exceeded`.
+- Range tables in `project.json` and `receipt.json` follow the same schema (`zerolang-project-v1` and `zerolang-receipt-v1`) as `docs/artifact-contract.md`, parameterized by `target` and `abi`.
+- `zero create --target <id> [--abi <id>]` and `zero verify-leaf --target <id> [--profile <id>]` validate the `(target, abi)` pairing and enforce the target's slot byte cap before verification.
+
+## 6. Current implementation status
+
+This build implements:
+
+- Target and profile definitions for `wasm32-core`, `wasm32-wasi`, and `wasm32-browser` in `src/wasm/`.
+- Padded 5-byte `u32` LEB128 encoding and decoding, plus fixed-size function slot and `0x00` slack validation in `src/wasm/slot.ts`.
+- The 18-function WASI preview1 allowlist and import/memory policy validators in `src/wasm/wasi.ts` and `src/wasm/targets.ts`.
+- Target parameterization in `project.json` loading, `parseRanges`, `zero create --target`, and `zero verify-leaf --target`.
+
+This build does not yet implement the `wasm32` instruction decoder, static verifier, `.wasm` module validator, or TypeScript interpreter. Commands that invoke verification on a `wasm32-*` target fail closed with exit code `1` and code `target-not-implemented`.

@@ -11,7 +11,8 @@ import { DEFAULT_ARCH, DEFAULT_ARCH_ID, archById } from "./arch/descriptor.ts";
 import { parseJson, asArr, asObj, asSafeInt, asString, objGet } from "./catalog/json.ts";
 import { validateContract, type RoutineContract } from "./catalog/schema.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
-import { verifyCatalogBundle } from "./catalog/verify.ts";
+import { validateContract } from "./catalog/schema.ts";
+import { verifyCatalogBundle, verifyContractBytes } from "./catalog/verify.ts";
 import { hostCommand } from "./host/cli.ts";
 import { parseCallContext, type CallContext } from "./verify/calls.ts";
 import { sourceForOffset } from "./host/source-json.ts";
@@ -30,8 +31,15 @@ import {
   type ElfLayout,
   type ElfVerifyResult,
 } from "./verify/elf.ts";
-import { loadProject, projectPath } from "./project/project.ts";
+import {
+  defaultAbiForTarget,
+  isKnownTarget,
+  KNOWN_TARGETS,
+  loadProject,
+  projectPath,
+} from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
+import { isWasmTarget, validateWasmTargetAndAbi, wasmProfileById } from "./wasm/targets.ts";
 
 const NAME: string = "zero";
 const VERSION: string = "0.12.0";
@@ -49,8 +57,8 @@ const USAGE: string = [
   "Usage:",
   `  ${NAME} --version [--json]                  evaluator version and target profile`,
   `  ${NAME} --help    [--json]                  this message, or the command list as JSON`,
-  `  ${NAME} verify-leaf --hex "<hex>" [--calls <json>] [--json]  verify one leaf from hex bytes`,
-  `  ${NAME} verify-leaf --file <path>  [--calls <json>] [--json]  verify one leaf from a hex file`,
+  `  ${NAME} verify-leaf --hex "<hex>" [--target <id>] [--profile <id>] [--calls <json>] [--json]  verify one leaf from hex bytes`,
+  `  ${NAME} verify-leaf --file <path>  [--target <id>] [--profile <id>] [--calls <json>] [--json]  verify one leaf from a hex file`,
   `  ${NAME} catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle`,
   `  ${NAME} catalog validate --contract <file>  [--json]  validate one catalog contract`,
   `  ${NAME} catalog place --project <dir> --bundle <dir> --range <id>  pin a bundle into a project range`,
@@ -170,6 +178,7 @@ function verifyCommand(args: readonly string[]): number {
   const fileArg = flagValue(args, "--file");
   const callsArg = flagValue(args, "--calls");
   const callerVaArg = flagValue(args, "--caller-va");
+  const targetArg = flagValue(args, "--target");
   const profileArg = flagValue(args, "--profile");
   const contractArg = flagValue(args, "--contract");
 
@@ -180,8 +189,81 @@ function verifyCommand(args: readonly string[]): number {
     return usageError("verify-leaf needs --hex \"<bytes>\" or --file <path>");
   }
 
+  const target = targetArg ?? TARGET;
+  if (isKnownTarget(target) === false) {
+    return usageError(`unknown target "${target}"; known targets are ${KNOWN_TARGETS.join(", ")}`);
+  }
+
+  if (isWasmTarget(target)) {
+    const abi = profileArg ?? (defaultAbiForTarget(target) ?? "");
+    const checked = validateWasmTargetAndAbi(target, abi);
+    if (checked.ok === false) {
+      return usageError(checked.message);
+    }
+    let text = hexArg ?? "";
+    if (fileArg !== null) {
+      try {
+        text = readFileSync(fileArg, "utf8");
+      } catch (error) {
+        return usageError(`cannot read ${fileArg}: ${(error as Error).message}`);
+      }
+    }
+    const parsed = parseHexInput(text);
+    if (parsed.ok === false) {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: parsed.error.code,
+            message: parsed.error.message,
+            line: parsed.error.line,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    if (parsed.bytes.length > checked.profile.maxSlotBytes) {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: "capacity-overflow",
+            target,
+            profile: checked.profile.id,
+            message:
+              `leaf is ${String(parsed.bytes.length)} bytes, past the ${String(checked.profile.maxSlotBytes)}-byte slot ` +
+              `profile ${checked.profile.id} reserves`,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    process.stdout.write(
+      JSON.stringify(
+        {
+          ok: false,
+          code: "target-not-implemented",
+          target,
+          profile: checked.profile.id,
+          message: `verifier for target ${target} is not implemented in this build`,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    return EXIT_REJECTED;
+  }
+
   let profile: LeafProfile = LEAF_PROFILE;
   if (profileArg !== null) {
+    const wasmProfile = wasmProfileById(profileArg);
+    if (wasmProfile !== null) {
+      return usageError(`profile "${profileArg}" belongs to target ${wasmProfile.target}, not ${target}`);
+    }
     const resolved = profileById(profileArg);
     if (resolved === null) {
       return usageError(`unknown profile "${profileArg}"; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1`);
@@ -483,10 +565,60 @@ function catalogCommand(args: readonly string[]): number {
   if (sub === "verify") {
     const rest: readonly string[] = args.slice(1);
     const dirArg = flagValue(rest, "--dir");
-    if (dirArg === null) {
-      return usageError("catalog verify needs --dir <bundle-dir>");
+    const contractArg = flagValue(rest, "--contract");
+    const hexArg = flagValue(rest, "--hex");
+    if (dirArg !== null && (contractArg !== null || hexArg !== null)) {
+      return usageError("pass either --dir, or --contract with --hex");
     }
-    const report = verifyCatalogBundle(dirArg);
+    if (dirArg !== null) {
+      const report = verifyCatalogBundle(dirArg);
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+      return report.ok ? EXIT_OK : EXIT_REJECTED;
+    }
+    if (contractArg === null || hexArg === null) {
+      return usageError("catalog verify needs --dir <bundle-dir>, or --contract <contract.json> with --hex <hex>");
+    }
+    let contractText: string;
+    try {
+      contractText = readFileSync(contractArg, "utf8");
+    } catch (error) {
+      return usageError("cannot read " + contractArg + ": " + (error as Error).message);
+    }
+    const contractJson = parseJson(contractText);
+    if (contractJson.ok === false) {
+      return usageError("invalid JSON in " + contractArg + ": " + contractJson.message);
+    }
+    const contractRes = validateContract(contractJson.value);
+    if (contractRes.ok === false) {
+      const report = {
+        ok: false,
+        code: "contract-violation",
+        message: "contract validation failed",
+        id: null,
+        version: null,
+        offset: null,
+        bytesHex: null,
+        facts: null,
+      };
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    const parsedHex = parseHexInput(hexArg);
+    if (parsedHex.ok === false) {
+      const report = {
+        ok: false,
+        code: "bad-hex",
+        message: parsedHex.error.message,
+        id: contractRes.value.id,
+        version: contractRes.value.version,
+        offset: null,
+        bytesHex: null,
+        facts: null,
+      };
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    const report = verifyContractBytes(contractRes.value, parsedHex.bytes);
     process.stdout.write(JSON.stringify(report, null, 2) + "\n");
     return report.ok ? EXIT_OK : EXIT_REJECTED;
   }

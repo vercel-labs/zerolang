@@ -35,7 +35,7 @@ function projectWith(ranges: readonly RangeSpec[], extra: Record<string, unknown
       allowed_edges: range.allowed_edges,
     });
   }
-  const file = { schema: PROJECT_SCHEMA, target: "x86_64-linux", abi: "zerolang-leaf-v1", ranges: entries, ...extra };
+  const file = { schema: PROJECT_SCHEMA, target: "linux-x86_64", abi: "zerolang-leaf-v1", ranges: entries, ...extra };
   writeFileSync(join(dir, "project.json"), JSON.stringify(file) + "\n");
   return dir;
 }
