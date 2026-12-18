@@ -15,6 +15,7 @@
 #define GUEST_REG_SP_INDEX 15
 #define GUEST_NSTEP_FIELDS 11
 #define GUEST_HW_SLOTS 4
+#define GUEST_HW_NEEDS_STEP_REARM 0
 
 typedef struct user_regs_struct guest_regs_t;
 
@@ -148,6 +149,12 @@ static inline int guest_is_stub_trap(uint64_t pc, const void *label) {
   return pc - 1 == (uint64_t)(uintptr_t)label;
 }
 
+static inline int guest_advance_past_stub_trap(int pid, guest_regs_t *regs) {
+  (void)pid;
+  (void)regs;
+  return 0;
+}
+
 /* A legacy or REX prefix. The CPU ignores all of them in front of a breakpoint opcode: the
  * trap happens, and RIP still lands past the whole instruction. */
 static inline int guest_is_prefix(uint8_t b) {
@@ -191,6 +198,11 @@ static inline void guest_adjust_trap_pc(const uint8_t *code, uint64_t code_len, 
     *fault_pc = pc - 1; /* int3 is one byte long */
     *offset_known = 1;
   }
+}
+
+static inline int guest_is_brkpt_stop(int pid) {
+  (void)pid;
+  return 0;
 }
 
 /* ---- hardware debug registers ---------------------------------------- */
@@ -250,7 +262,17 @@ static inline int guest_arm_debug_regs(int pid, const hw_config *cfg, int *armed
   return 0;
 }
 
-static inline int guest_read_and_clear_hw_status(int pid, uint64_t *status_out) {
+static inline int guest_disarm_debug_regs(int pid, const hw_config *cfg, int mask) {
+  (void)pid;
+  (void)cfg;
+  (void)mask;
+  return 0;
+}
+
+static inline int guest_read_and_clear_hw_status(int pid, const hw_config *cfg, uint64_t pc,
+                                                 uint64_t *status_out) {
+  (void)cfg;
+  (void)pc;
   uint64_t dr6 = 0;
   if (guest_peek_user(pid, offsetof(struct user, u_debugreg[6]), &dr6) != 0) return 0;
   (void)guest_poke_user(pid, offsetof(struct user, u_debugreg[6]), 0);
