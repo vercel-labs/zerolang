@@ -142,4 +142,8 @@ export const CASES: readonly (readonly string[])[] = [
   ["verify-wasm-leaf", "--hex", "00 03 40 0c 00 0b 41 00 0f"],
   ["verify-wasm-leaf", "--profile", "zerolang-wasm32-simd-v1", "--hex", "00 fd 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1a 20 01 0f"],
   ["verify-wasm-leaf", "--wasm", "/nonexistent/leaf.wasm"],
+  ["fmt", "--target", "wasm32-core", "--file", "test/fixtures/wasm/sum-loop.hex", "--check"],
+  ["lint-offsets", "--target", "wasm32-core", "--file", "test/fixtures/wasm/sum-loop.hex"],
+  ["lint", "--target", "wasm32-core", "--file", "test/fixtures/wasm/sum-loop.hex"],
+  ["offset", "propose", "--target", "wasm32-core", "--file", "test/fixtures/wasm/sum-loop.hex", "--at", "13", "--expected", "41 01", "--new", "41 01 01", "--json"],
 ];

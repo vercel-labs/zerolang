@@ -177,3 +177,11 @@ export {
   type WasmLeafVerifyOptions,
   type WasmLeafVerifyResult,
 } from "./verify-leaf.ts";
+
+export {
+  checkWasmOffsets,
+  formatWasmSource,
+  lintWasmSource,
+  proposeWasmOffsets,
+  type WasmOffsetProposal,
+} from "./hex-tools.ts";
