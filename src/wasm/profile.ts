@@ -127,6 +127,7 @@ export type WasmProfileOptions = {
   stdinBytes?: readonly number[] | null;
   sourceMap?: ByteSourceMap | null;
   top?: number;
+  maxBuckets?: number;
   fuel?: number;
   timeoutMs?: number;
   maxMemoryBytes?: number;
@@ -178,7 +179,12 @@ export type WasmProfileReport = {
     maxMemoryBytes: number;
     maxCallDepth: number;
     top: number;
+    maxBuckets: number;
   };
+  hotOffsetsTruncated: boolean;
+  droppedHotOffsetSteps: number;
+  opcodesTruncated: boolean;
+  droppedOpcodeSteps: number;
   functions: WasmHotFunc[];
   opcodes: WasmHotOpcode[];
   hotOffsets: WasmHotOffset[];
@@ -306,9 +312,13 @@ export function profileWasmModule(
   const maxMemoryBytes = options.maxMemoryBytes ?? DEFAULT_LIMITS.maxMemoryBytes;
   const maxCallDepth = options.maxCallDepth ?? DEFAULT_LIMITS.maxCallDepth;
   const top = options.top ?? DEFAULT_WASM_PROFILE_TOP;
+  const maxBuckets =
+    options.maxBuckets !== undefined && options.maxBuckets >= 1
+      ? (options.maxBuckets > MAX_WASM_PROFILE_BUCKETS ? MAX_WASM_PROFILE_BUCKETS : options.maxBuckets)
+      : MAX_WASM_PROFILE_BUCKETS;
   const sourceMap = options.sourceMap ?? null;
 
-  const limitEcho = { fuel, timeoutMs, maxMemoryBytes, maxCallDepth, top };
+  const limitEcho = { fuel, timeoutMs, maxMemoryBytes, maxCallDepth, top, maxBuckets };
 
   const failReport = (
     code: string,
@@ -330,6 +340,10 @@ export function profileWasmModule(
     memoryWrites: 0,
     peakMemoryBytes: 0,
     limits: limitEcho,
+    hotOffsetsTruncated: false,
+    droppedHotOffsetSteps: 0,
+    opcodesTruncated: false,
+    droppedOpcodeSteps: 0,
     functions: [],
     opcodes: [],
     hotOffsets: [],
@@ -354,6 +368,10 @@ export function profileWasmModule(
   const funcCalls = new Map<number, number>();
   const opCounts = new Map<number, { opcode: number; subOpcode: number; mnemonic: string; steps: number }>();
   const offCounts = new Map<number, { funcIndex: number; byteOffset: number; mnemonic: string; steps: number }>();
+  let hotOffsetsTruncated = false;
+  let droppedHotOffsetSteps = 0;
+  let opcodesTruncated = false;
+  let droppedOpcodeSteps = 0;
   let memoryReads = 0;
   let memoryWrites = 0;
 
@@ -365,14 +383,20 @@ export function profileWasmModule(
       const existingOp = opCounts.get(opKey);
       if (existingOp !== undefined) {
         existingOp.steps += 1;
-      } else if (opCounts.size < MAX_WASM_PROFILE_BUCKETS) {
+      } else if (opCounts.size < maxBuckets) {
         opCounts.set(opKey, { opcode: ev.opcode, subOpcode: ev.subOpcode, mnemonic: mnem, steps: 1 });
+      } else {
+        opcodesTruncated = true;
+        droppedOpcodeSteps += 1;
       }
       const existingOff = offCounts.get(ev.byteOffset);
       if (existingOff !== undefined) {
         existingOff.steps += 1;
-      } else if (offCounts.size < MAX_WASM_PROFILE_BUCKETS) {
+      } else if (offCounts.size < maxBuckets) {
         offCounts.set(ev.byteOffset, { funcIndex: ev.funcIndex, byteOffset: ev.byteOffset, mnemonic: mnem, steps: 1 });
+      } else {
+        hotOffsetsTruncated = true;
+        droppedHotOffsetSteps += 1;
       }
     },
     onCall: (ev: CallEvent) => {
@@ -403,6 +427,10 @@ export function profileWasmModule(
   funcCalls.clear();
   opCounts.clear();
   offCounts.clear();
+  hotOffsetsTruncated = false;
+  droppedHotOffsetSteps = 0;
+  opcodesTruncated = false;
+  droppedOpcodeSteps = 0;
   memoryReads = 0;
   memoryWrites = 0;
   let exportName = options.exportName ?? null;
@@ -531,6 +559,10 @@ export function profileWasmModule(
       memoryWrites,
       peakMemoryBytes,
       limits: limitEcho,
+      hotOffsetsTruncated,
+      droppedHotOffsetSteps,
+      opcodesTruncated,
+      droppedOpcodeSteps,
       functions: clippedFuncs,
       opcodes: clippedOps,
       hotOffsets: clippedOffs,
@@ -553,6 +585,10 @@ export function profileWasmModule(
       memoryWrites,
       peakMemoryBytes,
       limits: limitEcho,
+      hotOffsetsTruncated,
+      droppedHotOffsetSteps,
+      opcodesTruncated,
+      droppedOpcodeSteps,
       functions: clippedFuncs,
       opcodes: clippedOps,
       hotOffsets: clippedOffs,
@@ -575,6 +611,10 @@ export function profileWasmModule(
       memoryWrites,
       peakMemoryBytes,
       limits: limitEcho,
+      hotOffsetsTruncated,
+      droppedHotOffsetSteps,
+      opcodesTruncated,
+      droppedOpcodeSteps,
       functions: clippedFuncs,
       opcodes: clippedOps,
       hotOffsets: clippedOffs,

@@ -399,6 +399,18 @@ test("zero fuzz --wasm finds and shrinks traps deterministically and enforces fu
     assert.equal(memlessRes.report.crashes, 1, "memoryless (i32, i32) fuzzing supplies nonzero arg0 and catches trap");
   }
 
+  // 5c. Hot-offset bucket cap explicitly reports truncation instead of silently dropping instructions.
+  const bucketMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("many"), 0x00, 0]),
+    sec(10, [1, ...codeBody([], [0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x41, 0x07])]),
+  );
+  const bucketRep = profileWasmModule(bucketMod, "many.wasm", { maxBuckets: 3 });
+  assert.equal(bucketRep.ok, true);
+  assert.equal(bucketRep.hotOffsetsTruncated, true);
+  assert.ok(bucketRep.droppedHotOffsetSteps > 0, "dropped hot-offset steps must be reported");
+
   // 6. Byte-for-byte parity between Node and compiled dist/zero under ZERO_BIN=dist/zero.
   const bin = join(ROOT, "dist", "zero");
   if (process.env.ZERO_BIN && existsSync(bin)) {
