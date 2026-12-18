@@ -53,6 +53,10 @@ export const MAX_WASM_FUZZ_CONTEXT_LINES = 3;
 export const MAX_WASM_FUZZ_FILE_BYTES = 256;
 /** Maximum UTF-8 bytes kept for a source label in a fuzz report. */
 export const MAX_WASM_FUZZ_LABEL_BYTES = 256;
+/** Maximum UTF-8 bytes kept for the export name and paths the report echoes back. */
+export const MAX_WASM_FUZZ_NAME_BYTES = 256;
+/** The smallest report budget a caller can ask for, which still has to hold the header. */
+export const MIN_WASM_FUZZ_REPORT_BYTES = 4096;
 /** Maximum aggregate serialized JSON bytes for a single fuzz report. */
 export const MAX_WASM_FUZZ_REPORT_BYTES = 1_048_576;
 
@@ -377,8 +381,8 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
         : requestedMaxFaults;
   const requestedReportBytes = options.maxReportBytes ?? MAX_WASM_FUZZ_REPORT_BYTES;
   const maxReportBytes =
-    requestedReportBytes < 1024
-      ? 1024
+    requestedReportBytes < MIN_WASM_FUZZ_REPORT_BYTES
+      ? MIN_WASM_FUZZ_REPORT_BYTES
       : requestedReportBytes > MAX_WASM_FUZZ_REPORT_BYTES
         ? MAX_WASM_FUZZ_REPORT_BYTES
         : requestedReportBytes;
@@ -549,13 +553,17 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
   // label or comment, and the entries then add up past any per-field cap. Spend the
   // budget as entries are admitted, cheapest form first, and say so when it runs out.
   let reportTruncated = false;
+  const reportExportName = exportName !== null && exportName !== undefined ? exportName : "";
   const report: WasmFuzzReport = {
     ok: crashes === 0,
     code: crashes === 0 ? "fuzz-clean" : "fuzz-crashed",
     mode: "wasm-interp",
-    file: options.filePath,
-    exportName,
-    source: options.sourcePath ?? null,
+    file: truncateUtf8(options.filePath, MAX_WASM_FUZZ_NAME_BYTES),
+    exportName: truncateUtf8(reportExportName, MAX_WASM_FUZZ_NAME_BYTES),
+    source:
+      options.sourcePath !== null && options.sourcePath !== undefined
+        ? truncateUtf8(options.sourcePath, MAX_WASM_FUZZ_NAME_BYTES)
+        : null,
     seed,
     iterations,
     cases: totalCases,
@@ -613,10 +621,32 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
     report.faults.push(entry);
   }
   report.reportTruncated = reportTruncated;
-  while (report.faults.length > 0 && headerBytes(report) > maxReportBytes) {
-    report.faults.pop();
-    report.omittedFaults += 1;
-    report.reportTruncated = true;
+  // The document has to fit whatever the entries cost, so the header is measured again and
+  // shed, faults first, until the answer is inside the budget. A caller that asks for less
+  // than the header sheds the echoed names too, and the flag says the answer was cut.
+  while (headerBytes(report) > maxReportBytes) {
+    if (report.faults.length > 0) {
+      report.faults.pop();
+      report.omittedFaults += 1;
+      report.reportTruncated = true;
+      continue;
+    }
+    if (report.source !== null) {
+      report.source = null;
+      report.reportTruncated = true;
+      continue;
+    }
+    if (report.file !== "") {
+      report.file = "";
+      report.reportTruncated = true;
+      continue;
+    }
+    if (report.exportName !== "") {
+      report.exportName = "";
+      report.reportTruncated = true;
+      continue;
+    }
+    break;
   }
 
   return { kind: "report", report };

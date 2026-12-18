@@ -760,3 +760,36 @@ test("wasm fuzz applies one aggregate byte budget across fault entries and flags
     }
   }
 });
+
+test("wasm fuzz keeps the report inside its budget when the export name is long", () => {
+  const longName = "f" + "x".repeat(5000);
+  const trappingMod = wasm(
+    sec(1, [1, ...funcType([I32], [])]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str(longName), 0x00, 0]),
+    sec(10, [1, ...codeBody([], [0x00])]),
+  );
+
+  const budget = 4096;
+  const res = runWasmFuzz({
+    wasmBytes: trappingMod,
+    filePath: "long-export.wasm",
+    iterations: 5,
+    seed: 3,
+    shrink: false,
+    maxReportBytes: budget,
+  });
+  assert.equal(res.kind, "report");
+  if (res.kind !== "report") return;
+  const bytes = Buffer.byteLength(JSON.stringify(res.report), "utf8");
+  assert.ok(bytes <= budget, `serialized fuzz report (${bytes} B) must stay within its ${String(budget)}-byte budget`);
+  assert.equal(res.report.ok, false);
+  assert.equal(res.report.faults.length > 0, true, "the budget must leave room for a fault entry");
+  assert.ok(
+    Buffer.byteLength(res.report.exportName, "utf8") <= 256,
+    `export name must be capped, got ${String(Buffer.byteLength(res.report.exportName, "utf8"))} bytes`,
+  );
+  assert.equal(res.report.exportName.startsWith("fxxx"), true);
+  assert.equal(res.report.exportName.endsWith("..."), true, "a cut export name must say it was cut");
+  assert.equal(res.report.omittedFaults, 0, "the name cap must leave the faults in the report");
+});
