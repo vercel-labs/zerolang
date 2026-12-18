@@ -17,6 +17,10 @@
  * offset. The first input that reaches a fault is shrunk towards the shortest input that
  * still reaches it, within a fixed case budget.
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { runElf, type GuestLimits, type RunReply } from "../host/guest-exec.ts";
 import { imageOffsetOf, triageRun, type GuestRegion } from "../host/fault-class.ts";
 import type { GuestRun } from "../host/protocol.ts";
@@ -52,6 +56,13 @@ export type FuzzOptions = {
   show: number;
   /** Whether a found crash is shrunk towards a shorter input that reaches it. */
   shrink: boolean;
+  /** When true, generate mutated argv values (replacing `@@` or appending) from each case. */
+  fuzzArgv?: boolean;
+  /**
+   * Optional fixture filename (no path separators). When set, each case writes its generated
+   * bytes into a fresh read-only fixture file and substitutes `@FILE@` (or appends the path).
+   */
+  fuzzFile?: string | null;
 };
 
 /** One distinct fault the program reached, with the shortest input that reaches it. */
@@ -77,6 +88,8 @@ export type FuzzFault = {
   iteration: number;
   /** How many cases reached it. */
   occurrences: number;
+  /** Reproducing argv vector when `--fuzz-argv` or `--fuzz-file` modified argv. */
+  argv?: string[];
 };
 
 /** One outcome and how many cases ended in it. */
@@ -165,13 +178,75 @@ function describe(reply: RunReply, map: ByteSourceMap | null): Case {
   };
 }
 
+/** Turn raw bytes into a non-NUL ASCII argument string (capped at 256 bytes) for `--fuzz-argv`. */
+function bytesToArg(bytes: readonly number[]): string {
+  const limit = bytes.length < 256 ? bytes.length : 256;
+  let out = "";
+  for (let i = 0; i < limit; i++) {
+    const b = bytes[i] as number;
+    const ch = b === 0 ? 0x2d : b >= 0x20 && b <= 0x7e ? b : 0x20 + (b % 95);
+    out += String.fromCharCode(ch);
+  }
+  return out;
+}
+
+/** Resolve the argv vector for one fuzz case, applying `--fuzz-argv` and `--fuzz-file` placeholders. */
+function resolveCaseArgv(
+  options: FuzzOptions,
+  input: readonly number[],
+  guestFilePath: string | null,
+): string[] {
+  const fuzzArgv = options.fuzzArgv === true;
+  if (!fuzzArgv && guestFilePath === null) {
+    return options.argv;
+  }
+  const argValue = fuzzArgv ? bytesToArg(input) : "";
+  const out: string[] = [];
+  let replacedArg = false;
+  let replacedFile = false;
+  for (let i = 0; i < options.argv.length; i++) {
+    const item = options.argv[i] as string;
+    if (fuzzArgv && item === "@@") {
+      out.push(argValue);
+      replacedArg = true;
+    } else if (guestFilePath !== null && item === "@FILE@") {
+      out.push(guestFilePath);
+      replacedFile = true;
+    } else {
+      out.push(item);
+    }
+  }
+  if (fuzzArgv && !replacedArg) {
+    out.push(argValue);
+  }
+  if (guestFilePath !== null && !replacedFile) {
+    out.push(guestFilePath);
+  }
+  return out;
+}
+
 /** One case: the same image, the same arguments, one input. */
-function runCase(options: FuzzOptions, input: readonly number[]): RunReply {
-  return runElf({
+function runCase(
+  options: FuzzOptions,
+  input: readonly number[],
+  tempFixtureDir: string | null,
+): { reply: RunReply; argv: string[] } {
+  let fixtureDir: string | null = options.fixtureDir;
+  let guestFilePath: string | null = null;
+  let stdinBytes: Uint8Array = Uint8Array.from(input);
+  if (tempFixtureDir !== null && options.fuzzFile !== null && options.fuzzFile !== undefined) {
+    const hostPath = join(tempFixtureDir, options.fuzzFile);
+    writeFileSync(hostPath, stdinBytes);
+    fixtureDir = tempFixtureDir;
+    guestFilePath = options.requireNamespaces ? "/fixture/" + options.fuzzFile : hostPath;
+    stdinBytes = new Uint8Array(0);
+  }
+  const argv = resolveCaseArgv(options, input, guestFilePath);
+  const reply = runElf({
     elf: options.elf,
-    argv: options.argv,
-    stdin: Uint8Array.from(input),
-    fixtureDir: options.fixtureDir,
+    argv,
+    stdin: stdinBytes,
+    fixtureDir,
     allowSyscalls: options.allowSyscalls,
     limits: options.limits,
     maxCode: options.maxCode,
@@ -179,6 +254,7 @@ function runCase(options: FuzzOptions, input: readonly number[]): RunReply {
     stackBytes: options.stackBytes,
     requireNamespaces: options.requireNamespaces,
   });
+  return { reply, argv };
 }
 
 export function runFuzz(options: FuzzOptions): FuzzResult {
@@ -189,71 +265,92 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
   const counts = new Map<string, number>();
   let cases: number = 0;
   let shrinkCases: number = 0;
+  const hasFuzzFile = options.fuzzFile !== undefined && options.fuzzFile !== null && options.fuzzFile !== "";
+  const tempFixtureDir: string | null = hasFuzzFile
+    ? mkdtempSync(join(tmpdir(), "zerolang-fuzz-fixture-"))
+    : null;
+  const trackArgv = options.fuzzArgv === true || hasFuzzFile;
 
-  /* The case loop. Each iteration advances the generator once, whatever the last case did. */
-  for (let iteration = 1; iteration <= options.iterations; iteration++) {
-    const input: number[] = caseInput(iteration - 1, options.seeds, rng, options.maxInput);
-    const reply: RunReply = runCase(options, input);
-    if (reply.error !== "") {
-      return {
-        kind: "refusal",
-        error: reply.error,
-        detail: reply.detail,
-        status: isImageRefusal(reply.error) ? EXIT_IMAGE : EXIT_HOST,
+  try {
+    /* The case loop. Each iteration advances the generator once, whatever the last case did. */
+    for (let iteration = 1; iteration <= options.iterations; iteration++) {
+      const input: number[] = caseInput(iteration - 1, options.seeds, rng, options.maxInput);
+      const ran = runCase(options, input, tempFixtureDir);
+      const reply: RunReply = ran.reply;
+      if (reply.error !== "") {
+        return {
+          kind: "refusal",
+          error: reply.error,
+          detail: reply.detail,
+          status: isImageRefusal(reply.error) ? EXIT_IMAGE : EXIT_HOST,
+        };
+      }
+      cases += 1;
+      const found: Case = describe(reply, map);
+      const outcome: string = found.run.outcome;
+      const before: number = counts.get(outcome) ?? 0;
+      counts.set(outcome, before + 1);
+      if (outcome !== "fault") {
+        continue;
+      }
+
+      const key: string = faultKey(found.run, found.faultClass, found.offset);
+      const already: number | undefined = seen.get(key);
+      if (already !== undefined) {
+        const fault: FuzzFault = faults[already] as FuzzFault;
+        fault.occurrences += 1;
+        continue;
+      }
+
+      /* The first input that reaches this fault is the one the report names, shrunk towards
+         the shortest input that reaches the same one. */
+      let chosen: number[] = input;
+      let chosenArgv: string[] = ran.argv;
+      if (options.shrink && input.length > 0) {
+        const result = shrinkInput(input, (candidate: readonly number[]): boolean => {
+          const attempt = runCase(options, candidate, tempFixtureDir);
+          shrinkCases += 1;
+          if (attempt.reply.error !== "") {
+            return false;
+          }
+          const again: Case = describe(attempt.reply, map);
+          if (again.run.outcome !== "fault") {
+            return false;
+          }
+          if (faultKey(again.run, again.faultClass, again.offset) === key) {
+            chosenArgv = attempt.argv;
+            return true;
+          }
+          return false;
+        }, SHRINK_BUDGET);
+        chosen = result.input;
+      }
+
+      seen.set(key, faults.length);
+      const entry: FuzzFault = {
+        signal: found.run.signal ?? 0,
+        signalName: found.run.signalName,
+        faultClass: found.faultClass,
+        faultRegion: regionName(found.faultRegion),
+        offset: found.offset,
+        rip: found.run.fault === null ? "" : found.run.fault.rip,
+        addr: found.run.fault === null ? "" : found.run.fault.addr,
+        source: found.source,
+        input: inputHex(chosen, options.show),
+        inputLength: chosen.length,
+        inputTruncated: chosen.length > options.show,
+        iteration,
+        occurrences: 1,
       };
+      if (trackArgv) {
+        entry.argv = chosenArgv;
+      }
+      faults.push(entry);
     }
-    cases += 1;
-    const found: Case = describe(reply, map);
-    const outcome: string = found.run.outcome;
-    const before: number = counts.get(outcome) ?? 0;
-    counts.set(outcome, before + 1);
-    if (outcome !== "fault") {
-      continue;
+  } finally {
+    if (tempFixtureDir !== null) {
+      rmSync(tempFixtureDir, { recursive: true, force: true });
     }
-
-    const key: string = faultKey(found.run, found.faultClass, found.offset);
-    const already: number | undefined = seen.get(key);
-    if (already !== undefined) {
-      const fault: FuzzFault = faults[already] as FuzzFault;
-      fault.occurrences += 1;
-      continue;
-    }
-
-    /* The first input that reaches this fault is the one the report names, shrunk towards
-       the shortest input that reaches the same one. */
-    let chosen: number[] = input;
-    if (options.shrink && input.length > 0) {
-      const result = shrinkInput(input, (candidate: readonly number[]): boolean => {
-        const attempt: RunReply = runCase(options, candidate);
-        shrinkCases += 1;
-        if (attempt.error !== "") {
-          return false;
-        }
-        const again: Case = describe(attempt, map);
-        if (again.run.outcome !== "fault") {
-          return false;
-        }
-        return faultKey(again.run, again.faultClass, again.offset) === key;
-      }, SHRINK_BUDGET);
-      chosen = result.input;
-    }
-
-    seen.set(key, faults.length);
-    faults.push({
-      signal: found.run.signal ?? 0,
-      signalName: found.run.signalName,
-      faultClass: found.faultClass,
-      faultRegion: regionName(found.faultRegion),
-      offset: found.offset,
-      rip: found.run.fault === null ? "" : found.run.fault.rip,
-      addr: found.run.fault === null ? "" : found.run.fault.addr,
-      source: found.source,
-      input: inputHex(chosen, options.show),
-      inputLength: chosen.length,
-      inputTruncated: chosen.length > options.show,
-      iteration,
-      occurrences: 1,
-    });
   }
 
   const outcomes: FuzzOutcomeCount[] = [];

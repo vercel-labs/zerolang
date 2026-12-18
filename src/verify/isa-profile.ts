@@ -242,6 +242,7 @@ export const ALLOWED_OPS: readonly string[] = [
   "pop",
   "ret",
   "nop",
+  "cet_endbr",
 ];
 
 /**

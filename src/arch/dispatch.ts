@@ -155,7 +155,7 @@ export function insnTransferNameForArch(arch: ArchDescriptor, insn: DecodedInsn)
 const X64_LINT_MNEMONICS: readonly string[] = [
   // Scalar integer and system.
   "add", "and", "bswap", "bsf", "bsr", "bt", "bts", "btr", "call", "cdq", "cqo", "cwd",
-  "clc", "cld", "cmc", "cpuid", "cmp", "dec", "div", "idiv", "imul", "inc", "lea",
+  "clc", "cld", "cmc", "cpuid", "cmp", "dec", "div", "endbr64", "idiv", "imul", "inc", "lea",
   "lock", "mov", "movabs", "movsx", "movsxd", "movzx", "mul", "neg", "nop", "not",
   "or", "pop", "popcnt", "push", "rep", "repe", "repne", "ret", "rol", "ror",
   "sal", "sar", "shl", "shr", "std", "stc", "sub", "syscall", "test", "tzcnt",

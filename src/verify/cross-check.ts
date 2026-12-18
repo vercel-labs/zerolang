@@ -89,6 +89,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "flags", prefixes: ["clc", "stc", "cld", "std"] },
   { opClass: "string", prefixes: ["movs", "cmps", "stos", "lods", "scas"] },
   { opClass: "pause", prefixes: ["pause"] },
+  { opClass: "cet_endbr", prefixes: ["endbr64"] },
   { opClass: "cpuid", prefixes: ["cpuid"] },
   { opClass: "xgetbv", prefixes: ["xgetbv"] },
   { opClass: "xadd", prefixes: ["xadd"] },

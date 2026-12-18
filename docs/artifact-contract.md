@@ -72,12 +72,16 @@ returned integer in decimal on `stdout`, and exits. It owns the process boundary
 leaf owns the computation.
 
 A project may start from a template, which carries a hand-authored container in front of its
-range and a starter leaf. This build has one, `elf64-pie`: a static PIE ELF64 image with an
-ELF64 header and four program headers in a read-only segment at relative `0x0000`, a
-read-execute segment at relative `0x1000` holding the 147-byte pinned PIE startup envelope
-at `0x1000` and the 128-byte `leaf_main` range at `0x1100`, a read-write scratch segment at
-relative `0x2000` (`memsz` `0x2000`), and a non-executable `PT_GNU_STACK`. `e_entry` is
-`0x1000`. The container and envelope are fixed bytes, so a write to the range never rewrites
+range and a starter leaf. This build ships `elf64-pie` (static PIE ELF64 with the 147-byte
+pinned PIE startup envelope at `0x1000`, `leaf_main` at `0x1100`, RW scratch at `0x2000`,
+and non-executable `PT_GNU_STACK`) and `elf64-pie-cet` (CET-hardened static PIE ELF64 with
+a 56-byte `PT_GNU_PROPERTY` header and 32-byte `NT_GNU_PROPERTY_TYPE_0` note declaring
+`IBT | SHSTK`, 4 KiB unmapped virtual guard gaps at `[0x1000, 0x2000)` and `[0x3000, 0x4000)`,
+the 151-byte pinned CET PIE envelope beginning with `endbr64` at `0x2000`, `leaf_main` at
+`0x2100`, and RW scratch at `0x4000`). Template projects also scaffold a default
+`tests/fuzz.json`. `verify-elf` reports `elf.hardening` (`wx`, `nx_stack`, `guard_gaps`,
+`cet_ibt`, `cet_shstk`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
+`--cet optional|required`, and `--indirect-targets`. The container and envelope are fixed bytes, so a write to the range never rewrites
 them. Receipts for an ELF64 project carry the SHA-256 digest of the pinned envelope, and
 receipt verification re-hashes the envelope bytes from `app` and refuses any mismatch as
 `envelope-mismatch`. Raw-range projects without an ELF64 header record `"none:unpinned"`.
@@ -691,16 +695,20 @@ Statically accepted bytes are still treated as hostile.
 A leaf is what the verifier accepts; a whole program is a static ELF64 executable, and the
 two are different runs with different reports.
 
-- `guest-exec --elf FILE` maps each `PT_LOAD` segment at the address that segment names.
-  Nothing is translated, copied to another address, or relocated. An image that would need
-  that is refused before anything runs: `elf-dynamic-base` for `ET_DYN`, `elf-interpreter`
-  for a `PT_INTERP` request, `elf-dynamic` for `PT_DYNAMIC`, `elf-segment-unaligned` when
-  an address would need its bytes slid inside a page, `elf-segment-overlap`, `elf-entry`
-  when the entry point is outside an executable segment, and `elf-layout` when a segment
-  address is already taken. Each is exit status 2 and no guest instruction executes.
+- `guest-exec --elf FILE` maps each `PT_LOAD` segment at the address that segment names
+  for `ET_EXEC`, or at fixed base `0x60000000` for zero-relocation static PIE `ET_DYN`
+  images whose lowest `PT_LOAD` segment starts at image-relative `0`. Nothing is
+  translated or relocated. An image that would need relocation or a loader is refused
+  before anything runs: `elf-dynamic-base` for non-zero-based `ET_DYN`, `elf-relocation`
+  for `SHT_REL`/`SHT_RELA`, `elf-interpreter` for `PT_INTERP`, `elf-dynamic` for
+  `PT_DYNAMIC`, `elf-segment-unaligned` when an address would need its bytes slid inside a
+  page, `elf-segment-overlap`, `elf-entry` when the entry point is outside an executable
+  segment, and `elf-layout` when a segment address is already taken. Each is exit status 2
+  and no guest instruction executes.
 - A code segment is mapped `PROT_READ|PROT_EXEC` and never written after its bytes are
-  copied in. A writable segment is never executable, and the stack has a guard page below
-  it.
+  copied in. A writable segment is never executable, the stack has a guard page below it,
+  and every unmapped page immediately before or after a `PT_LOAD` segment is reserved as a
+  `PROT_NONE` `segment-guard` page (faults there classify as `segment-guard-oob`).
 - The stack is the one the kernel would build: the argument strings, a 16-byte `AT_RANDOM`
   block, then `argc`, `argv`, an empty environment, and an auxiliary vector naming the
   program headers, the page size, and the entry point. `argv[0]` is always `image`.
@@ -995,7 +1003,8 @@ apply:
 `label-unknown`, `label-duplicate`, `unaligned-offset`, `span-splits-instruction`,
 `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`,
 `disp32-overflow`, `relocation-unsupported`, `proposal-inconsistent`,
-`catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`.
+`catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`,
+`elf-guard-gap`, `elf-cet`, `elf-relocation`.
 
 The four source codes carry `sourceLine`, `intendedLabel` (the name as written),
 `intendedOffset` (the offset it resolves to, null when it resolves to none), and
