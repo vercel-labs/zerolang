@@ -39,7 +39,18 @@ import {
 } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
 import { readWasmFileBounded } from "./wasm/interp/io.ts";
+import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES, type WasmValue, type WatchKind } from "./wasm/interp/index.ts";
 import { isWasmTarget, validateWasmTargetAndAbi, WASM32_LEAF_PROFILE, wasmProfileById } from "./wasm/targets.ts";
+import {
+  DEFAULT_TRACE_MAX_STEPS,
+  DEFAULT_TRACE_STACK_TOP,
+  MAX_TRACE_MAX_STEPS,
+  parseWasmTypedArg,
+  traceWasmModule,
+  type WasmTraceMemoryWrite,
+  type WasmTracePcBreak,
+  type WasmTraceWatchSpec,
+} from "./wasm/trace.ts";
 import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "./wasm/types.ts";
 import {
   verifyWasmLeaf,
@@ -74,6 +85,8 @@ const USAGE: string = [
   `  ${NAME} catalog place --project <dir> --bundle <dir> --range <id>  pin a bundle into a project range`,
   `  ${NAME} run-leaf   --code <path>  [--json]  run one leaf in an isolated guest`,
   `  ${NAME} trace-leaf --code <path>  [--json]  the same run, with an instruction trace`,
+  `  ${NAME} trace --wasm <path> [--invoke <export>] [--arg <type:val>] [--max-steps N] [--fuel N] [--timeout-ms N] [--max-memory N] [--json]`,
+  `                                          step and trace a .wasm module on the built-in interpreter`,
   `  ${NAME} run-elf    --elf <path>   [--json]  run a static ELF64 program in the guest`,
   `  ${NAME} verify-elf --elf <path> --project <dir> [--json]  verify a whole static ELF64 image`,
   `  ${NAME} validate-wasm (--wasm <path> | --hex "<hex>" | --file <path>) [--target <id>] [--profile <id>] [--require-padded] [--no-simd] [--json]`,
@@ -739,6 +752,273 @@ function catalogCommand(args: readonly string[]): number {
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+function parseHexBytesCompact(text: string): number[] | null {
+  const cleaned = text.replace(/\s+/g, "");
+  if (cleaned.length % 2 !== 0) return null;
+  const out: number[] = [];
+  for (let i = 0; i < cleaned.length; i += 2) {
+    const pair = cleaned.slice(i, i + 2);
+    if (!/^[0-9a-fA-F]{2}$/.test(pair)) return null;
+    out.push(parseInt(pair, 16));
+  }
+  return out;
+}
+
+function traceWasmCommand(args: readonly string[]): number {
+  let wasmPath = "";
+  let hexInput: string | null = null;
+  let exportName: string | null = null;
+  let sourcePath: string | null = null;
+  let stdinPath: string | null = null;
+  let stdinHex: string | null = null;
+  let maxSteps = DEFAULT_TRACE_MAX_STEPS;
+  let fuel = WASM_DEFAULT_LIMITS.fuel;
+  let timeoutMs = WASM_DEFAULT_LIMITS.timeoutMs;
+  let maxMemoryBytes = WASM_DEFAULT_LIMITS.maxMemoryBytes;
+  let maxCallDepth = WASM_DEFAULT_LIMITS.maxCallDepth;
+  let stackTop = DEFAULT_TRACE_STACK_TOP;
+  let recordMemoryEvents = true;
+  let memDump: { offset: number; len: number } | null = null;
+  const argValues: WasmValue[] = [];
+  const memoryWrites: WasmTraceMemoryWrite[] = [];
+  const breakOffsets: number[] = [];
+  const breakPcs: WasmTracePcBreak[] = [];
+  const watchpoints: WasmTraceWatchSpec[] = [];
+
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i] as string;
+    const takeVal = (): string | null => {
+      if (i + 1 >= args.length) return null;
+      i += 1;
+      return args[i] as string;
+    };
+    if (flag === "--json") {
+      continue;
+    } else if (flag === "--no-memory-events") {
+      recordMemoryEvents = false;
+    } else if (flag === "--wasm") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --wasm requires a path");
+      wasmPath = v;
+    } else if (flag === "--hex") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --hex requires hex bytes");
+      hexInput = v;
+    } else if (flag === "--invoke") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --invoke requires an export name");
+      exportName = v;
+    } else if (flag === "--arg") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --arg requires type:value");
+      const parsed = parseWasmTypedArg(v);
+      if (parsed === null) return usageError(`trace: invalid --arg "${v}"`);
+      argValues.push(parsed);
+    } else if (flag === "--source") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --source requires a path");
+      sourcePath = v;
+    } else if (flag === "--stdin") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --stdin requires a path");
+      stdinPath = v;
+    } else if (flag === "--stdin-hex") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --stdin-hex requires hex bytes");
+      stdinHex = v;
+    } else if (flag === "--mem-write") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --mem-write requires offset:hex");
+      const colon = v.indexOf(":");
+      if (colon < 0) return usageError(`trace: invalid --mem-write "${v}"`);
+      const off = parseNonNegativeInt(v.slice(0, colon));
+      const bytes = parseHexBytesCompact(v.slice(colon + 1));
+      if (off === null || bytes === null) return usageError(`trace: invalid --mem-write "${v}"`);
+      memoryWrites.push({ offset: off, bytes });
+    } else if (flag === "--max-steps") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --max-steps requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null || n > MAX_TRACE_MAX_STEPS) {
+        return usageError(`trace: --max-steps must be between 0 and ${String(MAX_TRACE_MAX_STEPS)}`);
+      }
+      maxSteps = n;
+    } else if (flag === "--fuel") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --fuel requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null) return usageError(`trace: invalid --fuel "${v}"`);
+      fuel = n;
+    } else if (flag === "--timeout-ms") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --timeout-ms requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null) return usageError(`trace: invalid --timeout-ms "${v}"`);
+      timeoutMs = n;
+    } else if (flag === "--max-memory") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --max-memory requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null) return usageError(`trace: invalid --max-memory "${v}"`);
+      maxMemoryBytes = n;
+    } else if (flag === "--max-depth") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --max-depth requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null || n < 1) return usageError(`trace: invalid --max-depth "${v}"`);
+      maxCallDepth = n;
+    } else if (flag === "--stack-top") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --stack-top requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null) return usageError(`trace: invalid --stack-top "${v}"`);
+      stackTop = n;
+    } else if (flag === "--break-offset") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --break-offset requires an offset");
+      const n = parseNonNegativeInt(v);
+      if (n === null) return usageError(`trace: invalid --break-offset "${v}"`);
+      breakOffsets.push(n);
+    } else if (flag === "--break-pc") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --break-pc requires func:pc");
+      const colon = v.indexOf(":");
+      if (colon < 0) return usageError(`trace: invalid --break-pc "${v}"`);
+      const fn = parseNonNegativeInt(v.slice(0, colon));
+      const pc = parseNonNegativeInt(v.slice(colon + 1));
+      if (fn === null || pc === null) return usageError(`trace: invalid --break-pc "${v}"`);
+      breakPcs.push({ funcIndex: fn, pc });
+    } else if (flag === "--watch") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --watch requires addr:len:r|w|rw");
+      const parts = v.split(":");
+      if (parts.length !== 3) return usageError(`trace: invalid --watch "${v}"`);
+      const addr = parseNonNegativeInt(parts[0] as string);
+      const len = parseNonNegativeInt(parts[1] as string);
+      const mode = parts[2] as string;
+      let kind: WatchKind | null = null;
+      if (mode === "r" || mode === "read") kind = "read";
+      else if (mode === "w" || mode === "write") kind = "write";
+      else if (mode === "rw" || mode === "read-write") kind = "read-write";
+      if (addr === null || len === null || len < 1 || kind === null) {
+        return usageError(`trace: invalid --watch "${v}"`);
+      }
+      watchpoints.push({ addr, len, kind });
+    } else if (flag === "--mem-dump") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --mem-dump requires offset:len");
+      const colon = v.indexOf(":");
+      if (colon < 0) return usageError(`trace: invalid --mem-dump "${v}"`);
+      const off = parseNonNegativeInt(v.slice(0, colon));
+      const len = parseNonNegativeInt(v.slice(colon + 1));
+      if (off === null || len === null || len < 1) return usageError(`trace: invalid --mem-dump "${v}"`);
+      memDump = { offset: off, len };
+    } else {
+      return usageError(`trace: unknown flag "${flag}"`);
+    }
+  }
+
+  if (wasmPath === "" && hexInput === null) {
+    return usageError("trace needs --wasm <path> or --hex \"<bytes>\"");
+  }
+  if (wasmPath !== "" && hexInput !== null) {
+    return usageError("trace: pass either --wasm or --hex, not both");
+  }
+  if (stdinPath !== null && stdinHex !== null) {
+    return usageError("trace: pass either --stdin or --stdin-hex, not both");
+  }
+
+  let rawBytes: Uint8Array;
+  if (wasmPath !== "") {
+    const read = readWasmFileBounded(wasmPath, MAX_DECODE_MODULE_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        process.stdout.write(
+          JSON.stringify(
+            {
+              ok: false,
+              code: "decode-error",
+              status: "decode-error",
+              detail: `WebAssembly module (${String(read.size)} bytes) exceeds decode byte limit (${String(MAX_DECODE_MODULE_BYTES)} bytes)`,
+            },
+            null,
+            2,
+          ) + "\n",
+        );
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    rawBytes = read.bytes;
+  } else {
+    const parsed = parseHexInput(hexInput as string);
+    if (parsed.ok === false) {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: parsed.error.code,
+            message: parsed.error.message,
+            line: parsed.error.line,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    rawBytes = new Uint8Array(parsed.bytes);
+  }
+
+  let stdinBytes: number[] | null = null;
+  if (stdinPath !== null) {
+    const read = readWasmFileBounded(stdinPath, MAX_DECODE_MODULE_BYTES);
+    if (read.ok === false) {
+      return usageError(read.kind === "too-large" ? `${stdinPath} exceeds input cap` : read.detail);
+    }
+    stdinBytes = [];
+    for (let i = 0; i < read.bytes.length; i++) stdinBytes.push(read.bytes[i] as number);
+  } else if (stdinHex !== null) {
+    const parsed = parseHexBytesCompact(stdinHex);
+    if (parsed === null) return usageError("trace: invalid --stdin-hex bytes");
+    stdinBytes = parsed;
+  }
+
+  let sourceMap = null;
+  if (sourcePath !== null) {
+    const srcRead = readRegularTextFileBounded(sourcePath, MAX_CONTRACT_BYTES);
+    if (srcRead.ok === false) {
+      return usageError(srcRead.kind === "too-large" ? `${sourcePath} exceeds size cap` : srcRead.detail);
+    }
+    const mapped = parseHexWithMap(srcRead.text, sourcePath);
+    if (mapped.ok === false) {
+      return usageError(`cannot parse --source ${sourcePath}: ${mapped.error.message}`);
+    }
+    sourceMap = mapped.map;
+  }
+
+  const report = traceWasmModule(rawBytes, {
+    exportName,
+    args: argValues,
+    stdinBytes,
+    memoryWrites,
+    sourceMap,
+    maxSteps,
+    fuel,
+    timeoutMs,
+    maxMemoryBytes,
+    maxCallDepth,
+    breakOffsets,
+    breakPcs,
+    watchpoints,
+    memDump,
+    recordMemoryEvents,
+    stackTop,
+  });
+  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 function parseWasmValTypeList(text: string): WasmValType[] | null {
   const trimmed = text.trim();
   if (trimmed === "" || trimmed === "none") return [];
@@ -1046,7 +1326,7 @@ function validateWasmCommand(args: readonly string[]): number {
 }
 
 /** The evaluator commands the `zero` entry point forwards to this module. */
-export const EVALUATOR_COMMANDS: readonly string[] = ["verify-leaf", "verify-wasm-leaf", "verify-elf", "validate-wasm", "run-leaf", "trace-leaf", "run-elf", "fuzz", "catalog"];
+export const EVALUATOR_COMMANDS: readonly string[] = ["verify-leaf", "verify-wasm-leaf", "verify-elf", "validate-wasm", "run-leaf", "trace-leaf", "trace", "run-elf", "fuzz", "catalog"];
 
 export function runEvaluator(argv: readonly string[]): number {
   const args: readonly string[] = argv.slice(2);
@@ -1077,6 +1357,10 @@ export function runEvaluator(argv: readonly string[]): number {
 
   if (command === "validate-wasm") {
     return validateWasmCommand(args.slice(1));
+  }
+
+  if (command === "trace") {
+    return traceWasmCommand(args.slice(1));
   }
 
   if (command === "catalog") {

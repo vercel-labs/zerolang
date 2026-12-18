@@ -160,6 +160,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "offset",
   "pack",
   "validate-wasm",
+  "trace",
   "verify-wasm-leaf",
 ];
 
@@ -221,6 +222,8 @@ const USAGE = [
   "                                          write exact raw bytes from a .hex source (zero assembly)",
   "  zero validate-wasm (--wasm <path> | --hex \"<hex>\" | --file <path>) [--target <id>] [--profile <id>] [--require-padded]",
   "                                          validate a WebAssembly Core + SIMD module",
+  "  zero trace --wasm <path> [--invoke <export>] [--arg <type:val>] [--max-steps N] [--fuel N] [--json]",
+  "                                          step and trace a .wasm module on the built-in interpreter",
   "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>]",
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
   "",
