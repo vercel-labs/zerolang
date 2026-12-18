@@ -81,14 +81,21 @@ export type WasmInsn = {
   bytes16: Uint8Array | null;
 };
 
+export type WasmLocalRun = {
+  count: number;
+  valType: number;
+};
+
 export type WasmFuncBody = {
   /** Function-space index (including imported functions). */
   funcIndex: number;
   typeIdx: number;
   /** Module byte offset of the function body's first instruction. */
   codeOffset: number;
-  /** Declared non-parameter local value type byte codes (expanded). */
-  locals: number[];
+  /** Compact declared non-parameter local runs (never eagerly expanded during decode). */
+  localRuns: WasmLocalRun[];
+  /** Total non-parameter local slots declared by `localRuns`. */
+  localCount: number;
   insns: WasmInsn[];
 };
 
@@ -116,7 +123,8 @@ export type DecodeResult =
   | { ok: true; module: WasmModule }
   | { ok: false; error: string; offset: number };
 
-const MAX_LOCALS: number = 65536;
+export const MAX_FUNC_LOCALS: number = 50_000;
+export const MAX_MODULE_LOCALS: number = 262_144;
 const MAX_SECTION_ITEMS: number = 1_000_000;
 
 type Reader = {
@@ -540,13 +548,14 @@ function decodeFuncBody(
   typeIdx: number,
   types: WasmFuncType[],
   dataCount: number | null,
+  budget: { remainingLocals: number },
 ): WasmFuncBody {
   const bodySize = readU32Leb(r);
   const bodyStart = r.pos;
   const bodyEnd = bodyStart + bodySize;
-  if (bodyEnd > r.end) {
+  if (r.error !== "" || bodyEnd > r.end) {
     fail(r, "function body extends past code section", bodyStart);
-    return { funcIndex, typeIdx, codeOffset: bodyStart, locals: [], insns: [] };
+    return { funcIndex, typeIdx, codeOffset: bodyStart, localRuns: [], localCount: 0, insns: [] };
   }
   const br = makeReader(r.bytes, bodyStart, bodyEnd);
   r.pos = bodyEnd;
@@ -554,22 +563,34 @@ function decodeFuncBody(
   const fnType = types[typeIdx];
   if (fnType === undefined) {
     fail(r, `invalid function type index ${typeIdx}`, bodyStart);
-    return { funcIndex, typeIdx, codeOffset: bodyStart, locals: [], insns: [] };
+    return { funcIndex, typeIdx, codeOffset: bodyStart, localRuns: [], localCount: 0, insns: [] };
   }
+  const paramCount = fnType.params.length;
 
-  // Decode local declarations.
+  // Decode compact local runs with per-function and module-wide aggregate budgets checked
+  // before storing anything (never expanded eagerly during decode).
   const localDeclCount = readU32Leb(br);
-  const locals: number[] = [];
+  if (br.error === "" && localDeclCount > br.end - br.pos) {
+    fail(br, "local declaration count exceeds function body size", br.pos);
+  }
+  const localRuns: WasmLocalRun[] = [];
+  let localCount = 0;
   for (let i = 0; i < localDeclCount && br.error === ""; i++) {
     const count = readU32Leb(br);
     const valType = readValTypeCode(br);
     if (br.error !== "") break;
-    if (locals.length + count > MAX_LOCALS) {
+    if (count > MAX_FUNC_LOCALS || paramCount + localCount + count > MAX_FUNC_LOCALS) {
       fail(br, "too many locals in function", br.pos);
       break;
     }
-    for (let j = 0; j < count; j++) {
-      locals.push(valType);
+    if (count > budget.remainingLocals) {
+      fail(br, "module aggregate locals budget exceeded", br.pos);
+      break;
+    }
+    budget.remainingLocals -= count;
+    localCount += count;
+    if (count > 0) {
+      localRuns.push({ count, valType });
     }
   }
 
@@ -590,14 +611,16 @@ function decodeFuncBody(
     if (op === 0x00 || op === 0x01 || op === 0x0f || op === 0x1a || op === 0x1b) {
       // unreachable, nop, return, drop, select (untyped)
     } else if (op === 0x02 || op === 0x03 || op === 0x04) {
-      // block, loop, if
+      // block, loop, if: record exact block type in immA (-1 empty, -valType single, >=0 typeIdx).
       const btByte = br.pos < br.end ? (br.bytes[br.pos] as number) : 0;
       if (btByte === 0x40) {
         br.pos += 1;
+        insn.immA = -1;
         insn.paramArity = 0;
         insn.resultArity = 0;
       } else if (isValType(btByte)) {
         br.pos += 1;
+        insn.immA = -btByte;
         insn.paramArity = 0;
         insn.resultArity = 1;
       } else {
@@ -607,6 +630,7 @@ function decodeFuncBody(
           break;
         }
         const bt = types[btIdx] as WasmFuncType;
+        insn.immA = btIdx;
         insn.paramArity = bt.params.length;
         insn.resultArity = bt.results.length;
       }
@@ -639,17 +663,27 @@ function decodeFuncBody(
       }
     } else if (op === 0x0c || op === 0x0d) {
       // br, br_if
-      insn.immA = readU32Leb(br);
+      const depth = readU32Leb(br);
+      if (br.error === "" && depth >= blockStack.length) {
+        fail(br, `branch label depth ${depth} out of range (max ${blockStack.length - 1})`, insnOffset);
+        break;
+      }
+      insn.immA = depth;
     } else if (op === 0x0e) {
       // br_table
       const count = readU32Leb(br);
-      if (count > MAX_SECTION_ITEMS) {
+      if (count > MAX_SECTION_ITEMS || count > br.end - br.pos) {
         fail(br, "br_table too large", insnOffset);
         break;
       }
       const tbl = new Uint32Array(count + 1);
       for (let i = 0; i <= count && br.error === ""; i++) {
-        tbl[i] = readU32Leb(br);
+        const depth = readU32Leb(br);
+        if (br.error === "" && depth >= blockStack.length) {
+          fail(br, `br_table label depth ${depth} out of range (max ${blockStack.length - 1})`, insnOffset);
+          break;
+        }
+        tbl[i] = depth;
       }
       insn.brTable = tbl;
     } else if (op === 0x10) {
@@ -828,7 +862,7 @@ function decodeFuncBody(
     fail(r, "trailing bytes after function body end", br.pos);
   }
 
-  return { funcIndex, typeIdx, codeOffset, locals, insns };
+  return { funcIndex, typeIdx, codeOffset, localRuns, localCount, insns };
 }
 
 function sectionOrderRank(id: number): number {
@@ -1103,10 +1137,11 @@ export function decodeWasmModule(bytes: Uint8Array): DecodeResult {
       if (count !== mod.funcTypeIndices.length) {
         fail(sr, `function count (${mod.funcTypeIndices.length}) and code count (${count}) differ`, payloadStart);
       }
+      const budget = { remainingLocals: MAX_MODULE_LOCALS };
       for (let i = 0; i < count && sr.error === ""; i++) {
         const funcIndex = mod.importedFuncCount + i;
         const typeIdx = mod.funcTypeIndices[i] as number;
-        const body = decodeFuncBody(sr, funcIndex, typeIdx, mod.types, mod.dataCount);
+        const body = decodeFuncBody(sr, funcIndex, typeIdx, mod.types, mod.dataCount, budget);
         mod.codes.push(body);
       }
     } else if (secId === 11) {

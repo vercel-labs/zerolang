@@ -14,8 +14,10 @@ import type {
   ConstInsn,
   WasmFuncBody,
   WasmInsn,
+  WasmLocalRun,
   WasmModule,
 } from "./decode.ts";
+import { validateWasmModule } from "./validate.ts";
 import {
   F64_OUT,
   FLOAT_OK,
@@ -382,6 +384,16 @@ export function instantiateModule(
   mod: WasmModule,
   options: InstantiateOptions | null = null,
 ): InstantiateResult {
+  const validated = validateWasmModule(mod);
+  if (!validated.ok) {
+    return {
+      ok: false,
+      error: "validation-failed",
+      detail: validated.detail,
+      trap: null,
+    };
+  }
+
   const limits = mergeLimits(options !== null ? options.limits : null);
   const imports = options !== null ? options.imports : null;
   const hooks = options !== null ? options.hooks : null;
@@ -427,6 +439,9 @@ export function instantiateModule(
         return { ok: false, error: "import-mismatch", detail: `${imp.module}.${imp.name} is not a memory`, trap: null };
       }
       const memLim = imp.desc.memoryType.limits;
+      if (provided.memory.bytes.length % WASM_PAGE_BYTES !== 0) {
+        return { ok: false, error: "import-mismatch", detail: "imported memory byte length is not page-aligned", trap: null };
+      }
       const pages = Math.floor(provided.memory.bytes.length / WASM_PAGE_BYTES);
       if (pages < memLim.min) {
         return { ok: false, error: "import-mismatch", detail: `imported memory too small`, trap: null };
@@ -444,7 +459,9 @@ export function instantiateModule(
           trap: null,
         };
       }
-      memories.push({ bytes: provided.memory.bytes, maxPages: provided.memory.maxPages });
+      // Share the caller's HostMemory object directly so `memory.grow` updates the
+      // buffer seen by the host and every other instance importing this memory.
+      memories.push(provided.memory);
     } else if (imp.desc.kind === "global") {
       if (provided.kind !== "global" || provided.global === null) {
         return { ok: false, error: "import-mismatch", detail: `${imp.module}.${imp.name} is not a global`, trap: null };
@@ -856,9 +873,12 @@ function makeCallFrame(
   body: WasmFuncBody,
   fnType: NumericFuncType,
   argStackStart: number,
-): CallFrame {
+): CallFrame | null {
   const paramCount = fnType.params.length;
-  const totalLocals = paramCount + body.locals.length;
+  const totalLocals = paramCount + body.localCount;
+  if (totalLocals > inst.limits.maxValueStack) {
+    return null;
+  }
   const localTag = new Uint8Array(totalLocals);
   const localA = new Uint32Array(totalLocals);
   const localB = new Uint32Array(totalLocals);
@@ -873,8 +893,11 @@ function makeCallFrame(
     localC[i] = inst.valC[sIdx] as number;
     localD[i] = inst.valD[sIdx] as number;
   }
-  for (let i = 0; i < body.locals.length; i++) {
-    localTag[paramCount + i] = body.locals[i] as number;
+  let cursor = paramCount;
+  for (let i = 0; i < body.localRuns.length; i++) {
+    const run = body.localRuns[i] as WasmLocalRun;
+    localTag.fill(run.valType, cursor, cursor + run.count);
+    cursor += run.count;
   }
 
   return {
@@ -968,6 +991,9 @@ export function prepareCallByIndex(
   }
 
   const frame = makeCallFrame(inst, funcIndex, body, fnType, 0);
+  if (frame === null) {
+    return { ok: false, error: "stack-overflow", detail: "function local count exceeds frame allocation budget" };
+  }
   inst.sp = 0;
   inst.frames.push(frame);
   inst.running = true;
@@ -1415,12 +1441,20 @@ export function step(inst: WasmInstance): StepResult {
         const hostFn = inst.hostFuncs[calleeIdx];
         if (hostFn !== null && hostFn !== undefined) {
           const pCount = calleeType.params.length;
+          if (inst.sp < pCount) {
+            return makeTrap(inst, frame, insn, "host-trap", "operand stack underflow before host call");
+          }
           const argStart = inst.sp - pCount;
           const hostArgs: WasmValue[] = [];
           for (let i = 0; i < pCount; i++) {
             const sIdx = argStart + i;
+            const actualTag = inst.valTag[sIdx] as number;
+            const wantTag = calleeType.params[i] as number;
+            if (actualTag !== wantTag) {
+              return makeTrap(inst, frame, insn, "host-trap", `host call argument ${i} type mismatch`);
+            }
             hostArgs.push({
-              tag: inst.valTag[sIdx] as number,
+              tag: actualTag,
               a: inst.valA[sIdx] as number,
               b: inst.valB[sIdx] as number,
               c: inst.valC[sIdx] as number,
@@ -1443,8 +1477,14 @@ export function step(inst: WasmInstance): StepResult {
           if (!hostRes.ok) {
             return makeTrap(inst, frame, insn, hostRes.trap, hostRes.detail);
           }
+          if (hostRes.values.length !== calleeType.results.length) {
+            return makeTrap(inst, frame, insn, "host-trap", "host call return arity mismatch");
+          }
           for (let i = 0; i < hostRes.values.length; i++) {
             const v = hostRes.values[i] as WasmValue;
+            if (v.tag !== calleeType.results[i]) {
+              return makeTrap(inst, frame, insn, "host-trap", `host call return ${i} type mismatch`);
+            }
             if (!pushVal(inst, v.tag, v.a, v.b, v.c, v.d)) {
               return makeTrap(inst, frame, insn, "call-stack-exhausted", "value stack exhausted");
             }
@@ -1466,8 +1506,11 @@ export function step(inst: WasmInstance): StepResult {
           const calleeBody = inst.module.codes[localIdx] as WasmFuncBody;
           const pCount = calleeType.params.length;
           const argStart = inst.sp - pCount;
-          frame.pc += 1;
           const calleeFrame = makeCallFrame(inst, calleeIdx, calleeBody, calleeType, argStart);
+          if (calleeFrame === null) {
+            return makeTrap(inst, frame, insn, "call-stack-exhausted", "callee local count exceeds frame allocation budget");
+          }
+          frame.pc += 1;
           inst.sp = argStart;
           inst.frames.push(calleeFrame);
           if (inst.hooks !== null && inst.hooks.onCall !== null) {

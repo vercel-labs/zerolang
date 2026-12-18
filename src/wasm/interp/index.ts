@@ -20,6 +20,8 @@ export {
   type WasmValType,
 } from "../types.ts";
 export {
+  MAX_FUNC_LOCALS,
+  MAX_MODULE_LOCALS,
   decodeWasmModule,
   type ConstInsn,
   type DataMode,
@@ -30,8 +32,13 @@ export {
   type WasmFuncBody,
   type WasmGlobalDef,
   type WasmInsn,
+  type WasmLocalRun,
   type WasmModule,
 } from "./decode.ts";
+export {
+  validateWasmModule,
+  type ValidationResult,
+} from "./validate.ts";
 export {
   addBreakpointAtOffset,
   addBreakpointAtPc,

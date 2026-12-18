@@ -18,6 +18,9 @@ import {
   WASM32_SIMD_PROFILE,
 } from "../src/wasm/index.ts";
 import {
+  MAX_FUNC_LOCALS,
+  MAX_MODULE_LOCALS,
+  VAL_EXTERNREF,
   VAL_I32,
   VAL_I64,
   WASM_PAGE_BYTES,
@@ -28,6 +31,7 @@ import {
   clearBreakpoints,
   clearWatchpoints,
   decodeWasmModule,
+  externRefVal,
   i32Val,
   i64ToDecimal,
   i64Val,
@@ -43,6 +47,8 @@ import {
   removeWatchpoint,
   run,
   step,
+  validateWasmModule,
+  type HostMemory,
   type CallEvent,
   type MemoryAccessEvent,
   type ReturnEvent,
@@ -51,11 +57,13 @@ import {
 } from "../src/wasm/interp/index.ts";
 import {
   T_I32,
+  T_I64,
   T_VOID,
   buildWasm,
   fcOp,
   i32Const,
   simdOp,
+  uleb,
   v128ConstU32,
 } from "../scripts/wasm-lockstep/wasm-builder.ts";
 import { buildLockstepCorpus, type ValueCheckMode } from "../scripts/wasm-lockstep/corpus.ts";
@@ -600,4 +608,400 @@ test("interpreter compiles under scriptc --strict and matches Node byte-for-byte
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
+});
+
+function buildModule(spec: {
+  types?: { params: number[]; results: number[] }[];
+  imports?: (
+    | { module: string; name: string; kind: "func"; typeIdx: number }
+    | { module: string; name: string; kind: "memory"; min: number; max?: number }
+  )[];
+  globals?: { type: number; mutable: boolean; init: number[] }[];
+  funcs?: { typeIdx: number; locals?: { count: number; type: number }[]; body: number[] }[];
+  exports?: { name: string; kind: "func"; index: number }[];
+}): Uint8Array {
+  const sec = (id: number, payload: number[]): number[] => [id, ...uleb(payload.length), ...payload];
+  const str = (s: string): number[] => {
+    const b = Array.from(Buffer.from(s, "utf8"));
+    return [...uleb(b.length), ...b];
+  };
+  const out: number[] = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  if (spec.types && spec.types.length > 0) {
+    const p: number[] = [...uleb(spec.types.length)];
+    for (const t of spec.types) {
+      p.push(0x60, ...uleb(t.params.length), ...t.params, ...uleb(t.results.length), ...t.results);
+    }
+    out.push(...sec(1, p));
+  }
+  if (spec.imports && spec.imports.length > 0) {
+    const p: number[] = [...uleb(spec.imports.length)];
+    for (const imp of spec.imports) {
+      p.push(...str(imp.module), ...str(imp.name));
+      if (imp.kind === "func") {
+        p.push(0x00, ...uleb(imp.typeIdx));
+      } else if (imp.max !== undefined) {
+        p.push(0x02, 0x01, ...uleb(imp.min), ...uleb(imp.max));
+      } else {
+        p.push(0x02, 0x00, ...uleb(imp.min));
+      }
+    }
+    out.push(...sec(2, p));
+  }
+  if (spec.funcs && spec.funcs.length > 0) {
+    const p: number[] = [...uleb(spec.funcs.length)];
+    for (const fn of spec.funcs) p.push(...uleb(fn.typeIdx));
+    out.push(...sec(3, p));
+  }
+  if (spec.globals && spec.globals.length > 0) {
+    const p: number[] = [...uleb(spec.globals.length)];
+    for (const g of spec.globals) {
+      p.push(g.type, g.mutable ? 1 : 0, ...g.init, 0x0b);
+    }
+    out.push(...sec(6, p));
+  }
+  if (spec.exports && spec.exports.length > 0) {
+    const p: number[] = [...uleb(spec.exports.length)];
+    for (const ex of spec.exports) {
+      p.push(...str(ex.name), 0x00, ...uleb(ex.index));
+    }
+    out.push(...sec(7, p));
+  }
+  if (spec.funcs && spec.funcs.length > 0) {
+    const p: number[] = [...uleb(spec.funcs.length)];
+    for (const fn of spec.funcs) {
+      const locs = fn.locals ?? [];
+      const body: number[] = [...uleb(locs.length)];
+      for (const l of locs) body.push(...uleb(l.count), l.type);
+      body.push(...fn.body, 0x0b);
+      p.push(...uleb(body.length), ...body);
+    }
+    out.push(...sec(10, p));
+  }
+  return Uint8Array.from(out);
+}
+
+test("memory.grow on an imported memory updates the shared HostMemory for host and peer instances", () => {
+  const sharedMem: HostMemory = {
+    bytes: new Uint8Array(WASM_PAGE_BYTES),
+    maxPages: 4,
+  };
+  const memImport = {
+    module: "env",
+    name: "mem",
+    kind: "memory" as const,
+    func: null,
+    memory: sharedMem,
+    global: null,
+    table: null,
+  };
+
+  // Module A imports env.mem (1..4), grows by 1 page, and writes 0x42 at byte 65536.
+  const modABytes = buildModule({
+    types: [{ params: [], results: [T_I32] }],
+    imports: [{ module: "env", name: "mem", kind: "memory", min: 1, max: 4 }],
+    funcs: [
+      {
+        typeIdx: 0,
+        body: [
+          0x41, 0x01, // i32.const 1
+          0x40, 0x00, // memory.grow 0 -> old pages (1)
+          0x1a, // drop
+          0x41, 0x80, 0x80, 0x04, // i32.const 65536
+          0x41, 0x2a, // i32.const 0x2a
+          0x3a, 0x00, 0x00, // i32.store8
+          0x3f, 0x00, // memory.size 0 -> 2
+        ],
+      },
+    ],
+    exports: [{ name: "grow_and_write", kind: "func", index: 0 }],
+  });
+
+  // Module B imports the same env.mem (1..4) and reads memory.size + byte at 65536.
+  const modBBytes = buildModule({
+    types: [{ params: [], results: [T_I32] }],
+    imports: [{ module: "env", name: "mem", kind: "memory", min: 1, max: 4 }],
+    funcs: [
+      {
+        typeIdx: 0,
+        body: [
+          0x3f, 0x00, // memory.size -> 2
+          0x41, 0x08, // i32.const 8
+          0x74, // i32.shl -> 2 << 8
+          0x41, 0x80, 0x80, 0x04, // i32.const 65536
+          0x2d, 0x00, 0x00, // i32.load8_u -> 0x42
+          0x72, // i32.or -> (2 << 8) | 0x42
+        ],
+      },
+    ],
+    exports: [{ name: "read_shared", kind: "func", index: 0 }],
+  });
+
+  const decA = decodeWasmModule(modABytes);
+  const decB = decodeWasmModule(modBBytes);
+  if (!decA.ok) assert.fail(decA.error);
+  if (!decB.ok) assert.fail(decB.error);
+
+  const instA = instantiateModule(decA.module, { limits: null, imports: [memImport], hooks: null });
+  const instB = instantiateModule(decB.module, { limits: null, imports: [memImport], hooks: null });
+  if (!instA.ok) assert.fail(instA.detail);
+  if (!instB.ok) assert.fail(instB.detail);
+
+  const resA = callExport(instA.instance, "grow_and_write", []);
+  assert.equal(resA.status, "returned");
+  if (resA.status === "returned") assert.equal(resA.values[0]?.a, 2);
+
+  // Host observes grown buffer and written byte directly.
+  assert.equal(sharedMem.bytes.length, 2 * WASM_PAGE_BYTES);
+  assert.equal(sharedMem.bytes[WASM_PAGE_BYTES], 0x2a);
+
+  // Peer instance B observes the grown size and written byte without trapping.
+  const resB = callExport(instB.instance, "read_shared", []);
+  assert.equal(resB.status, "returned");
+  if (resB.status === "returned") assert.equal(resB.values[0]?.a, (2 << 8) | 0x2a);
+});
+
+test("out-of-range label depths in br, br_if, and br_table fail closed during decoding", () => {
+  const badBr = buildModule({
+    types: [{ params: [], results: [] }],
+    funcs: [{ typeIdx: 0, body: [0x0c, 0x01] }], // br 1 at depth 0
+  });
+  assert.equal(decodeWasmModule(badBr).ok, false);
+
+  const badBrIf = buildModule({
+    types: [{ params: [], results: [] }],
+    funcs: [{ typeIdx: 0, body: [0x02, 0x40, 0x41, 0x01, 0x0d, 0x02, 0x0b] }], // br_if 2 at depth 1
+  });
+  assert.equal(decodeWasmModule(badBrIf).ok, false);
+
+  const badBrTableTarget = buildModule({
+    types: [{ params: [], results: [] }],
+    funcs: [{ typeIdx: 0, body: [0x41, 0x00, 0x0e, 0x01, 0x05, 0x00] }], // br_table [5] default=0
+  });
+  assert.equal(decodeWasmModule(badBrTableTarget).ok, false);
+
+  const badBrTableDefault = buildModule({
+    types: [{ params: [], results: [] }],
+    funcs: [{ typeIdx: 0, body: [0x41, 0x00, 0x0e, 0x01, 0x00, 0x02] }], // br_table [0] default=2
+  });
+  assert.equal(decodeWasmModule(badBrTableDefault).ok, false);
+});
+
+test("validator rejects forged externref handles, type/control/reference mismatches, and guards host calls", () => {
+  // Forged externref attack: store i32 into externref local and pass to host import.
+  let sinkCalled = false;
+  const forgedModBytes = buildModule({
+    types: [
+      { params: [VAL_EXTERNREF], results: [T_I32] },
+      { params: [], results: [T_I32] },
+    ],
+    imports: [{ module: "env", name: "sink", kind: "func", typeIdx: 0 }],
+    funcs: [
+      {
+        typeIdx: 1,
+        locals: [{ count: 1, type: VAL_EXTERNREF }],
+        body: [
+          0x41, 0x07, // i32.const 7
+          0x21, 0x00, // local.set 0 (externref local!) — must be rejected
+          0x20, 0x00, // local.get 0
+          0x10, 0x00, // call env.sink
+        ],
+      },
+    ],
+    exports: [{ name: "forge", kind: "func", index: 1 }],
+  });
+  const forgedDec = decodeWasmModule(forgedModBytes);
+  if (!forgedDec.ok) assert.fail(forgedDec.error);
+  const forgedVal = validateWasmModule(forgedDec.module);
+  assert.equal(forgedVal.ok, false);
+  const forgedInst = instantiateModule(forgedDec.module, {
+    limits: null,
+    imports: [
+      {
+        module: "env",
+        name: "sink",
+        kind: "func",
+        func: {
+          params: [VAL_EXTERNREF],
+          results: [VAL_I32],
+          call: () => {
+            sinkCalled = true;
+            return { ok: true, values: [i32Val(1)] };
+          },
+        },
+        memory: null,
+        global: null,
+        table: null,
+      },
+    ],
+    hooks: null,
+  });
+  assert.equal(forgedInst.ok, false);
+  if (!forgedInst.ok) assert.equal(forgedInst.error, "validation-failed");
+  assert.equal(sinkCalled, false);
+
+  // Valid externref pass-through succeeds cleanly.
+  const validExtBytes = buildModule({
+    types: [
+      { params: [VAL_EXTERNREF], results: [T_I32] },
+      { params: [VAL_EXTERNREF], results: [T_I32] },
+    ],
+    imports: [{ module: "env", name: "sink", kind: "func", typeIdx: 0 }],
+    funcs: [
+      {
+        typeIdx: 1,
+        body: [0x20, 0x00, 0x10, 0x00],
+      },
+    ],
+    exports: [{ name: "pass", kind: "func", index: 1 }],
+  });
+  const validExtDec = decodeWasmModule(validExtBytes);
+  if (!validExtDec.ok) assert.fail(validExtDec.error);
+  const validExtInst = instantiateModule(validExtDec.module, {
+    limits: null,
+    imports: [
+      {
+        module: "env",
+        name: "sink",
+        kind: "func",
+        func: {
+          params: [VAL_EXTERNREF],
+          results: [VAL_I32],
+          call: (args) => ({ ok: true, values: [i32Val(args[0]!.b === 1 ? args[0]!.a : 0)] }),
+        },
+        memory: null,
+        global: null,
+        table: null,
+      },
+    ],
+    hooks: null,
+  });
+  if (!validExtInst.ok) assert.fail(validExtInst.detail);
+  const passRes = callExport(validExtInst.instance, "pass", [externRefVal(99)]);
+  assert.equal(passRes.status, "returned");
+  if (passRes.status === "returned") assert.equal(passRes.values[0]?.a, 99);
+
+  // Additional invalid operand/control/reference bodies must fail validation.
+  const invalidBodies: Uint8Array[] = [
+    // i32 fed to i64.add
+    buildModule({
+      types: [{ params: [], results: [T_I64] }],
+      funcs: [{ typeIdx: 0, body: [0x41, 0x01, 0x41, 0x02, 0x7c] }],
+    }),
+    // non-void if without else
+    buildModule({
+      types: [{ params: [], results: [T_I32] }],
+      funcs: [{ typeIdx: 0, body: [0x41, 0x01, 0x04, T_I32, 0x41, 0x02, 0x0b] }],
+    }),
+    // untyped select on externref
+    buildModule({
+      types: [{ params: [VAL_EXTERNREF, VAL_EXTERNREF], results: [VAL_EXTERNREF] }],
+      funcs: [{ typeIdx: 0, body: [0x20, 0x00, 0x20, 0x01, 0x41, 0x01, 0x1b] }],
+    }),
+    // ref.is_null on i32
+    buildModule({
+      types: [{ params: [], results: [T_I32] }],
+      funcs: [{ typeIdx: 0, body: [0x41, 0x00, 0xd1] }],
+    }),
+    // global.set on immutable global
+    buildModule({
+      types: [{ params: [], results: [] }],
+      globals: [{ type: T_I32, mutable: false, init: [0x41, 0x00] }],
+      funcs: [{ typeIdx: 0, body: [0x41, 0x01, 0x24, 0x00] }],
+    }),
+    // out-of-range local.get
+    buildModule({
+      types: [{ params: [], results: [T_I32] }],
+      funcs: [{ typeIdx: 0, body: [0x20, 0x05] }],
+    }),
+  ];
+  for (let i = 0; i < invalidBodies.length; i++) {
+    const dec = decodeWasmModule(invalidBodies[i]!);
+    if (!dec.ok) assert.fail(`invalidBodies[${i}] failed decode unexpectedly: ${dec.error}`);
+    const inst = instantiateModule(dec.module);
+    assert.equal(inst.ok, false, `invalidBodies[${i}] must fail validation`);
+    if (!inst.ok) assert.equal(inst.error, "validation-failed");
+  }
+
+  // Defense-in-depth: host function returning wrong value tag traps with host-trap.
+  const badHostInst = instantiateModule(validExtDec.module, {
+    limits: null,
+    imports: [
+      {
+        module: "env",
+        name: "sink",
+        kind: "func",
+        func: {
+          params: [VAL_EXTERNREF],
+          results: [VAL_I32],
+          call: () => ({ ok: true, values: [i64Val(1, 0)] }), // wrong return type!
+        },
+        memory: null,
+        global: null,
+        table: null,
+      },
+    ],
+    hooks: null,
+  });
+  if (!badHostInst.ok) assert.fail(badHostInst.detail);
+  const badHostRes = callExport(badHostInst.instance, "pass", [externRefVal(1)]);
+  assert.equal(badHostRes.status, "trapped");
+  if (badHostRes.status === "trapped") assert.equal(badHostRes.trap, "host-trap");
+});
+
+test("decoder keeps local runs compact, enforces aggregate locals budget, and bounds frame expansion", () => {
+  // 1) Aggregate module locals bomb: 10 tiny functions each declaring 40,000 locals (400,000 > MAX_MODULE_LOCALS).
+  const bombFuncs: { typeIdx: number; locals: { count: number; type: number }[]; body: number[] }[] = [];
+  for (let i = 0; i < 10; i++) {
+    bombFuncs.push({ typeIdx: 0, locals: [{ count: 40_000, type: T_I32 }], body: [] });
+  }
+  const bombBytes = buildModule({
+    types: [{ params: [], results: [] }],
+    funcs: bombFuncs,
+  });
+  assert.equal(40_000 * 10 > MAX_MODULE_LOCALS, true);
+  const bombDec = decodeWasmModule(bombBytes);
+  assert.equal(bombDec.ok, false, "aggregate locals bomb must be refused before expansion");
+
+  // 2) Single function exceeding MAX_FUNC_LOCALS is refused immediately.
+  const hugeFuncBytes = buildModule({
+    types: [{ params: [], results: [] }],
+    funcs: [{ typeIdx: 0, locals: [{ count: MAX_FUNC_LOCALS + 1, type: T_I32 }], body: [] }],
+  });
+  assert.equal(decodeWasmModule(hugeFuncBytes).ok, false);
+
+  // 3) Valid function with 20,000 locals stays a single compact run in decoded form and
+  // respects the runtime frame allocation budget (`maxValueStack`).
+  const compactBytes = buildModule({
+    types: [{ params: [], results: [T_I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        locals: [{ count: 20_000, type: T_I32 }],
+        body: [0x41, 0x2a, 0x21, 0x9f, 0x9c, 0x01, 0x20, 0x9f, 0x9c, 0x01], // set/get local 19999
+      },
+    ],
+    exports: [{ name: "last_local", kind: "func", index: 0 }],
+  });
+  const compactDec = decodeWasmModule(compactBytes);
+  if (!compactDec.ok) assert.fail(compactDec.error);
+  assert.equal(compactDec.module.codes[0]?.localRuns.length, 1);
+  assert.equal(compactDec.module.codes[0]?.localCount, 20_000);
+
+  // Succeeds within default frame budget.
+  const okInst = instantiateModule(compactDec.module);
+  if (!okInst.ok) assert.fail(okInst.detail);
+  const okRes = callExport(okInst.instance, "last_local", []);
+  assert.equal(okRes.status, "returned");
+  if (okRes.status === "returned") assert.equal(okRes.values[0]?.a, 42);
+
+  // Refused cleanly when maxValueStack is smaller than the frame's local count.
+  const tightInst = instantiateModule(compactDec.module, {
+    limits: { maxValueStack: 64 },
+    imports: null,
+    hooks: null,
+  });
+  if (!tightInst.ok) assert.fail(tightInst.detail);
+  const prep = prepareCall(tightInst.instance, "last_local", []);
+  assert.equal(prep.ok, false);
+  if (!prep.ok) assert.equal(prep.error, "stack-overflow");
 });
