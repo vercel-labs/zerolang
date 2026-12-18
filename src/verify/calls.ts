@@ -906,20 +906,65 @@ function applyContractCall(
       // interior pointer, so the offset stays unknown anywhere inside the region and
       // only the bytes the contract's span guarantees are known readable at it.
       const span = evalSpan(ret.span_bytes, state);
-      const retRegion = regionLength(state, ret.region);
+      // Resolve the returned region against the arguments this call actually passes. The
+      // region label alone names every parameter declared in it, and those parameters can
+      // differ in permission and length, so the result takes the base whose permissions
+      // every candidate shares and the tightest bound they all allow.
+      const sources = pointerReturnSources(state, contract, ret.region);
+      let retBase: string | null = null;
+      let retRelated = false;
+      let lenLo = 0;
+      let lenHi = Infinity;
+      if (sources.length === 0) {
+        const own = regionLength(state, ret.region);
+        if (own !== null) {
+          retBase = ret.region;
+          retRelated = own.related;
+          lenLo = own.lenLo;
+          lenHi = own.lenHi;
+        }
+      } else {
+        let allWritable = true;
+        let readOnlyBase: string | null = null;
+        let readOnlyRelated = false;
+        for (const source of sources) {
+          if (source.lenLo > lenLo) {
+            lenLo = source.lenLo;
+          }
+          if (source.lenHi < lenHi) {
+            lenHi = source.lenHi;
+          }
+          if (!regionWritable(state, source.base)) {
+            allWritable = false;
+            if (readOnlyBase === null) {
+              readOnlyBase = source.base;
+              readOnlyRelated = source.related;
+            }
+          }
+        }
+        if (allWritable) {
+          const first = sources[0] as { base: string; related: boolean };
+          retBase = first.base;
+          retRelated = first.related;
+        } else {
+          retBase = readOnlyBase;
+          retRelated = readOnlyRelated;
+        }
+      }
       if (
-        retRegion !== null &&
+        retBase !== null &&
+        lenLo <= lenHi &&
         !ret.nullable &&
         span !== null &&
         span.lo >= 0 &&
-        span.lo <= retRegion.lenHi
+        span.lo <= lenHi
       ) {
-        const maxOffMinusLen = retRegion.related && span.lo > 0 ? -span.lo : null;
+        const maxOffMinusLen = retRelated && span.lo > 0 ? -span.lo : null;
         next.regs[idx] = ptrVal(
           0,
-          retRegion.lenHi - span.lo,
+          lenHi - span.lo,
           maxOffMinusLen,
-          ret.region,
+          retBase,
           ret.nullable,
         );
       } else {
@@ -933,6 +978,54 @@ function applyContractCall(
     state: normalizeState(next),
     calleeStackBytes: (isTailCall ? 0 : 8) + contract.abi.stack_bytes,
   };
+}
+
+
+/**
+ * The caller regions a pointer return may actually name, resolved through the arguments
+ * this call passes. A contract that returns a pointer into a region does not say which
+ * parameter supplied it, and two parameters of one region share its label while carrying
+ * different permissions, so every pointer parameter admitted to that region is a
+ * candidate and the result may only keep what all of them agree on.
+ */
+function pointerReturnSources(
+  state: FlowState,
+  contract: RoutineContract,
+  label: string,
+): { base: string; lenLo: number; lenHi: number; related: boolean }[] {
+  const out: { base: string; lenLo: number; lenHi: number; related: boolean }[] = [];
+  for (const param of contract.abi.params) {
+    if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
+      continue;
+    }
+    if ((param.regions as readonly string[]).indexOf(label) < 0) {
+      continue;
+    }
+    const idx = regIndex(param.reg);
+    if (idx < 0) {
+      continue;
+    }
+    const arg = state.regs[idx] as RegVal;
+    if (!isPtr(arg)) {
+      continue;
+    }
+    let seen = false;
+    for (const existing of out) {
+      if (existing.base === arg.base) {
+        seen = true;
+        break;
+      }
+    }
+    if (seen) {
+      continue;
+    }
+    const region = regionLength(state, arg.base);
+    if (region === null) {
+      continue;
+    }
+    out.push({ base: arg.base, lenLo: region.lenLo, lenHi: region.lenHi, related: region.related });
+  }
+  return out;
 }
 
 /**
