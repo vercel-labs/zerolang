@@ -52,6 +52,7 @@ import {
   refuel,
   removeBreakpoint,
   removeWatchpoint,
+  resetTimeout,
   run,
   step,
   validateWasmModule,
@@ -2270,5 +2271,407 @@ test("security limits: element decoding caps, compact funcIndices, and bulk memo
       assert.equal(resTbl.status, "stopped", "table.fill(10000) must not bypass fuel=1000");
       if (resTbl.status === "stopped") assert.equal(resTbl.reason, "out-of-fuel");
     }
+  }
+});
+
+test("resumable bulk memory and table ops preserve operand stack and externref isolation across refuel and timeout", () => {
+  // Helper: drive an instance to completion across repeated small refuels and assert stop count > 0.
+  function runWithSmallRefuels(
+    inst: Parameters<typeof run>[0],
+    chunkFuel: number,
+  ) {
+    let stops = 0;
+    let res = run(inst);
+    while (res.status === "stopped" && res.reason === "out-of-fuel") {
+      stops += 1;
+      assert.ok(stops < 200, "resumed bulk op must make steady forward progress");
+      refuel(inst, chunkFuel);
+      res = run(inst);
+    }
+    return { res, stops };
+  }
+
+  // 1. memory.init, memory.copy (forward + overlapping backward), memory.fill:
+  // Each pushes a numeric sentinel (0x12345678) BELOW the 3 bulk operands so any stack shift
+  // or double-pop on resume immediately corrupts the return value or traps!
+  const passiveData = new Uint8Array(6000);
+  for (let i = 0; i < passiveData.length; i++) passiveData[i] = (i * 13 + 5) & 0xff;
+  // Build module with passive data segment + DataCount section manually via raw sections:
+  const memBulkSections = [
+    // Type section: type 0 = () -> i32, type 1 = (i32, i32, i32) -> i32
+    0x01, ...uleb(1 + 4 + 7), 2,
+    0x60, 0, 1, T_I32,
+    0x60, 3, T_I32, T_I32, T_I32, 1, T_I32,
+    // Function section: 3 functions (init, copy, fill)
+    0x03, 4, 3, 0, 1, 1,
+    // Memory section: 1 memory, min 2 max 2
+    0x05, 4, 1, 0x01, 2, 2,
+    // Export section
+    0x07, ...uleb(1 + (5 + 2) + (5 + 2) + (5 + 2)), 3,
+    4, 0x69, 0x6e, 0x69, 0x74, 0x00, 0, // "init" -> func 0
+    4, 0x63, 0x6f, 0x70, 0x79, 0x00, 1, // "copy" -> func 1
+    4, 0x66, 0x69, 0x6c, 0x6c, 0x00, 2, // "fill" -> func 2
+    // DataCount section: 1 data segment
+    0x0c, 1, 1,
+  ];
+  const initBody = [
+    0x00, // 0 locals
+    ...i32Const(0x12345678), // sentinel below bulk operands
+    ...i32Const(256), // dst
+    ...i32Const(0), // src
+    ...i32Const(6000), // len
+    0xfc, 0x08, 0x00, 0x00, // memory.init seg=0 mem=0
+    0x0b, // end (returns sentinel)
+  ];
+  const copyBody = [
+    0x00,
+    ...i32Const(0x12345678), // sentinel
+    0x20, 0x00, // d
+    0x20, 0x01, // s
+    0x20, 0x02, // n
+    0xfc, 0x0a, 0x00, 0x00, // memory.copy 0 0
+    0x0b,
+  ];
+  const fillBody = [
+    0x00,
+    ...i32Const(0x12345678), // sentinel
+    0x20, 0x00, // d
+    0x20, 0x01, // v
+    0x20, 0x02, // n
+    0xfc, 0x0b, 0x00, // memory.fill 0
+    0x0b,
+  ];
+  const codePayload = [3, ...uleb(initBody.length), ...initBody, ...uleb(copyBody.length), ...copyBody, ...uleb(fillBody.length), ...fillBody];
+  const dataPayload = [1, 0x01, ...uleb(passiveData.length), ...passiveData]; // 1 passive segment
+  const memBulkWasm = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...memBulkSections,
+    0x0a, ...uleb(codePayload.length), ...codePayload,
+    0x0b, ...uleb(dataPayload.length), ...dataPayload,
+  ]);
+  const decMemBulk = decodeWasmModule(memBulkWasm);
+  assert.equal(decMemBulk.ok, true);
+  if (!decMemBulk.ok) return;
+  assert.equal(validateWasmModule(decMemBulk.module).ok, true);
+
+  // 1a. memory.init: refuel/resume + timeout/resetTimeout resume
+  {
+    const instRes = instantiateModule(decMemBulk.module, { limits: { fuel: 1500, timeoutMs: 5000 }, imports: null, hooks: null });
+    assert.equal(instRes.ok, true);
+    if (instRes.ok) {
+      assert.equal(prepareCall(instRes.instance, "init", []).ok, true);
+      const { res, stops } = runWithSmallRefuels(instRes.instance, 1500);
+      assert.ok(stops >= 3, "memory.init stopped and resumed across multiple small refuels");
+      assert.equal(res.status, "returned");
+      if (res.status === "returned") assert.equal(res.values[0]!.a, 0x12345678);
+      for (let i = 0; i < passiveData.length; i++) {
+        assert.equal(instRes.instance.memories[0]!.bytes[256 + i], passiveData[i], `memory.init byte ${i}`);
+      }
+      // Timeout resume on memory.init
+      assert.equal(prepareCall(instRes.instance, "init", []).ok, true);
+      refuel(instRes.instance, 50_000);
+      step(instRes.instance); step(instRes.instance); step(instRes.instance); step(instRes.instance);
+      instRes.instance.deadlineWallMs = Date.now() - 10;
+      const tStop = run(instRes.instance);
+      assert.equal(tStop.status, "stopped");
+      if (tStop.status === "stopped") assert.equal(tStop.reason, "timeout");
+      resetTimeout(instRes.instance, 5000);
+      const tDone = run(instRes.instance);
+      assert.equal(tDone.status, "returned");
+      if (tDone.status === "returned") assert.equal(tDone.values[0]!.a, 0x12345678);
+    }
+  }
+
+  // 1b. memory.copy (forward AND overlapping backward): refuel/resume + timeout/resume
+  {
+    const instRes = instantiateModule(decMemBulk.module, { limits: { fuel: 1500, timeoutMs: 5000 }, imports: null, hooks: null });
+    assert.equal(instRes.ok, true);
+    if (instRes.ok) {
+      const mem = instRes.instance.memories[0]!.bytes;
+      for (let i = 0; i < 6000; i++) mem[i] = (i * 17 + 11) & 0xff;
+      // Forward copy: [0..6000) -> [10000..16000)
+      assert.equal(prepareCall(instRes.instance, "copy", [i32Val(10000), i32Val(0), i32Val(6000)]).ok, true);
+      const fwd = runWithSmallRefuels(instRes.instance, 1200);
+      assert.ok(fwd.stops >= 4);
+      assert.equal(fwd.res.status, "returned");
+      if (fwd.res.status === "returned") assert.equal(fwd.res.values[0]!.a, 0x12345678);
+      for (let i = 0; i < 6000; i++) assert.equal(mem[10000 + i], (i * 17 + 11) & 0xff);
+
+      // Overlapping backward copy across chunks: [0..6000) -> [200..6200)
+      assert.equal(prepareCall(instRes.instance, "copy", [i32Val(200), i32Val(0), i32Val(6000)]).ok, true);
+      refuel(instRes.instance, 1300);
+      const bwd = runWithSmallRefuels(instRes.instance, 1300);
+      assert.ok(bwd.stops >= 4);
+      assert.equal(bwd.res.status, "returned");
+      if (bwd.res.status === "returned") assert.equal(bwd.res.values[0]!.a, 0x12345678);
+      for (let i = 0; i < 6000; i++) assert.equal(mem[200 + i], (i * 17 + 11) & 0xff, `backward memory.copy byte ${i}`);
+
+      // Timeout resume on memory.copy
+      assert.equal(prepareCall(instRes.instance, "copy", [i32Val(20000), i32Val(10000), i32Val(6000)]).ok, true);
+      refuel(instRes.instance, 50_000);
+      step(instRes.instance); step(instRes.instance); step(instRes.instance); step(instRes.instance);
+      instRes.instance.deadlineWallMs = Date.now() - 10;
+      const tStop = run(instRes.instance);
+      assert.equal(tStop.status, "stopped");
+      if (tStop.status === "stopped") assert.equal(tStop.reason, "timeout");
+      resetTimeout(instRes.instance, 5000);
+      const tDone = run(instRes.instance);
+      assert.equal(tDone.status, "returned");
+      if (tDone.status === "returned") assert.equal(tDone.values[0]!.a, 0x12345678);
+      for (let i = 0; i < 6000; i++) assert.equal(mem[20000 + i], (i * 17 + 11) & 0xff);
+    }
+  }
+
+  // 1c. memory.fill: refuel/resume + timeout/resume
+  {
+    const instRes = instantiateModule(decMemBulk.module, { limits: { fuel: 1000, timeoutMs: 5000 }, imports: null, hooks: null });
+    assert.equal(instRes.ok, true);
+    if (instRes.ok) {
+      assert.equal(prepareCall(instRes.instance, "fill", [i32Val(128), i32Val(0xa5), i32Val(5500)]).ok, true);
+      const resFill = runWithSmallRefuels(instRes.instance, 1000);
+      assert.ok(resFill.stops >= 5);
+      assert.equal(resFill.res.status, "returned");
+      if (resFill.res.status === "returned") assert.equal(resFill.res.values[0]!.a, 0x12345678);
+      for (let i = 0; i < 5500; i++) assert.equal(instRes.instance.memories[0]!.bytes[128 + i], 0xa5);
+
+      // Timeout resume on memory.fill
+      assert.equal(prepareCall(instRes.instance, "fill", [i32Val(7000), i32Val(0x3c), i32Val(5000)]).ok, true);
+      refuel(instRes.instance, 50_000);
+      step(instRes.instance); step(instRes.instance); step(instRes.instance); step(instRes.instance);
+      instRes.instance.deadlineWallMs = Date.now() - 10;
+      const tStop = run(instRes.instance);
+      assert.equal(tStop.status, "stopped");
+      if (tStop.status === "stopped") assert.equal(tStop.reason, "timeout");
+      resetTimeout(instRes.instance, 5000);
+      const tDone = run(instRes.instance);
+      assert.equal(tDone.status, "returned");
+      if (tDone.status === "returned") assert.equal(tDone.values[0]!.a, 0x12345678);
+      for (let i = 0; i < 5000; i++) assert.equal(instRes.instance.memories[0]!.bytes[7000 + i], 0x3c);
+    }
+  }
+
+  // 2. Bulk table ops: table.init (funcref), table.copy (forward + overlapping backward externref),
+  // table.fill (externref reference isolation with numeric sentinel on stack!), and table.grow (externref).
+  const nElem = 3000;
+  const passiveElemPayload: number[] = [1, 0x01, 0x00, ...uleb(nElem)]; // passive funcref elem segment of 3000 funcs
+  for (let i = 0; i < nElem; i++) passiveElemPayload.push(i & 1); // alternates func 0 and func 1
+
+  // Types:
+  // 0: () -> i32
+  // 1: (i32, i32, i32) -> i32
+  // 2: (externref, i32) -> i32
+  // 3: (i32) -> externref
+  const tblTypes = [
+    4,
+    0x60, 0, 1, T_I32,
+    0x60, 3, T_I32, T_I32, T_I32, 1, T_I32,
+    0x60, 2, 0x6f, T_I32, 1, T_I32,
+    0x60, 1, T_I32, 1, 0x6f,
+  ];
+  // Functions: 0 (dummy0), 1 (dummy1), 2 (tinit), 3 (tcopy), 4 (tfill_ext), 5 (tgrow_ext), 6 (tget_ext)
+  const tblFuncs = [7, 0, 0, 0, 1, 2, 2, 3];
+  // Tables: table 0 = funcref min 4000 max 4000; table 1 = externref min 4000 max 8000
+  const tblSec = [
+    2,
+    0x70, 0x01, ...uleb(4000), ...uleb(4000),
+    0x6f, 0x01, ...uleb(4000), ...uleb(8000),
+  ];
+  const tblExpNames: [string, number][] = [
+    ["tinit", 2],
+    ["tcopy", 3],
+    ["tfill_ext", 4],
+    ["tgrow_ext", 5],
+    ["tget_ext", 6],
+  ];
+  const tblExp: number[] = [tblExpNames.length];
+  for (const [name, idx] of tblExpNames) {
+    tblExp.push(name.length);
+    for (let i = 0; i < name.length; i++) tblExp.push(name.charCodeAt(i));
+    tblExp.push(0x00, idx);
+  }
+  const bDummy0 = [0x00, ...i32Const(100), 0x0b];
+  const bDummy1 = [0x00, ...i32Const(200), 0x0b];
+  const bTinit = [
+    0x00,
+    ...i32Const(0x23456789), // sentinel below operands
+    ...i32Const(100), // dst
+    ...i32Const(0), // src
+    ...i32Const(nElem), // n
+    0xfc, 0x0c, 0x00, 0x00, // table.init elem=0 tbl=0
+    0x0b,
+  ];
+  const bTcopy = [
+    0x00,
+    ...i32Const(0x23456789), // sentinel
+    0x20, 0x00, // d
+    0x20, 0x01, // s
+    0x20, 0x02, // n
+    0xfc, 0x0e, 0x01, 0x01, // table.copy dst=1 src=1 (externref table!)
+    0x0b,
+  ];
+  // CRITICAL EXPLOIT REGRESSION: numeric sentinel 0xdeadbeef sits immediately below [d, externref, n]
+  // on the value stack! Before the fix, popping [d, ref, n] before stopping mid-table.fill caused
+  // resume to read the numeric slot 0xdeadbeef as an externref handle (forged externref!).
+  const bTfillExt = [
+    0x00,
+    ...i32Const(0xdeadbeef | 0), // numeric sentinel right under table.fill's operands!
+    ...i32Const(0), // d = 0
+    0x20, 0x00, // local.get 0 (externref)
+    0x20, 0x01, // local.get 1 (n)
+    0xfc, 0x11, 0x01, // table.fill tbl=1
+    0x0b, // returns sentinel (0xdeadbeef)
+  ];
+  const bTgrowExt = [
+    0x00,
+    ...i32Const(0x0badc0de), // sentinel under table.grow operands
+    0x20, 0x00, // local.get 0 (externref init)
+    0x20, 0x01, // local.get 1 (delta)
+    0xfc, 0x0f, 0x01, // table.grow tbl=1 -> pushes oldLen
+    0x6a, // i32.add (sentinel + oldLen) -> proves sentinel was untouched!
+    0x0b,
+  ];
+  const bTgetExt = [
+    0x00,
+    0x20, 0x00, // idx
+    0x25, 0x01, // table.get 1 -> externref
+    0x0b,
+  ];
+  const tblBodies = [bDummy0, bDummy1, bTinit, bTcopy, bTfillExt, bTgrowExt, bTgetExt];
+  const tblCodePayload: number[] = [tblBodies.length];
+  for (const b of tblBodies) tblCodePayload.push(...uleb(b.length), ...b);
+
+  const tblBulkWasm = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, ...uleb(tblTypes.length), ...tblTypes,
+    0x03, ...uleb(tblFuncs.length), ...tblFuncs,
+    0x04, ...uleb(tblSec.length), ...tblSec,
+    0x07, ...uleb(tblExp.length), ...tblExp,
+    0x09, ...uleb(passiveElemPayload.length), ...passiveElemPayload,
+    0x0a, ...uleb(tblCodePayload.length), ...tblCodePayload,
+  ]);
+  const decTblBulk = decodeWasmModule(tblBulkWasm);
+  assert.equal(decTblBulk.ok, true);
+  if (!decTblBulk.ok) return;
+  assert.equal(validateWasmModule(decTblBulk.module).ok, true);
+
+  const instTblRes = instantiateModule(decTblBulk.module, { limits: { fuel: 800, timeoutMs: 5000 }, imports: null, hooks: null });
+  assert.equal(instTblRes.ok, true);
+  if (!instTblRes.ok) return;
+  const ti = instTblRes.instance;
+
+  // 2a. table.init: refuel/resume + timeout/resume
+  assert.equal(prepareCall(ti, "tinit", []).ok, true);
+  const tinitRun = runWithSmallRefuels(ti, 800);
+  assert.ok(tinitRun.stops >= 3);
+  assert.equal(tinitRun.res.status, "returned");
+  if (tinitRun.res.status === "returned") assert.equal(tinitRun.res.values[0]!.a, 0x23456789);
+  for (let k = 0; k < nElem; k++) {
+    assert.equal(ti.tables[0]!.a[100 + k], k & 1);
+    assert.equal(ti.tables[0]!.b[100 + k], 1);
+  }
+  assert.equal(prepareCall(ti, "tinit", []).ok, true);
+  refuel(ti, 50_000);
+  step(ti); step(ti); step(ti); step(ti);
+  ti.deadlineWallMs = Date.now() - 10;
+  const tiTStop = run(ti);
+  assert.equal(tiTStop.status, "stopped");
+  if (tiTStop.status === "stopped") assert.equal(tiTStop.reason, "timeout");
+  resetTimeout(ti, 5000);
+  const tiTDone = run(ti);
+  assert.equal(tiTDone.status, "returned");
+
+  // 2b. table.fill with externref + numeric sentinel (0xdeadbeef) below on stack!
+  // Tests BOTH refuel/resume AND timeout/resume and proves ZERO externref handle forgery!
+  const validExt = externRefVal(77);
+  assert.equal(prepareCall(ti, "tfill_ext", [validExt, i32Val(3500)]).ok, true);
+  refuel(ti, 700);
+  const tfillRun = runWithSmallRefuels(ti, 700);
+  assert.ok(tfillRun.stops >= 4, "table.fill stopped and resumed cleanly across 5+ small refuels");
+  assert.equal(tfillRun.res.status, "returned");
+  if (tfillRun.res.status === "returned") assert.equal(tfillRun.res.values[0]!.a, 0xdeadbeef >>> 0);
+  for (let k = 0; k < 3500; k++) {
+    assert.equal(ti.tables[1]!.a[k], 77, `table.fill slot ${k} must hold genuine externref 77, never numeric sentinel`);
+    assert.equal(ti.tables[1]!.b[k], 1);
+  }
+  // Timeout resume on table.fill with null externref (must NEVER turn sentinel 0xdeadbeef into non-null externref!)
+  const nullExt = { tag: VAL_EXTERNREF, a: 0, b: 0, c: 0, d: 0 };
+  assert.equal(prepareCall(ti, "tfill_ext", [nullExt, i32Val(1000)]).ok, true);
+  refuel(ti, 50_000);
+  step(ti); step(ti); step(ti); step(ti);
+  ti.deadlineWallMs = Date.now() - 10;
+  const tfTStop = run(ti);
+  assert.equal(tfTStop.status, "stopped");
+  if (tfTStop.status === "stopped") assert.equal(tfTStop.reason, "timeout");
+  resetTimeout(ti, 5000);
+  const tfTDone = run(ti);
+  assert.equal(tfTDone.status, "returned");
+  if (tfTDone.status === "returned") assert.equal(tfTDone.values[0]!.a, 0xdeadbeef >>> 0);
+  for (let k = 0; k < 1000; k++) {
+    assert.equal(ti.tables[1]!.a[k], 0);
+    assert.equal(ti.tables[1]!.b[k], 0, "null externref fill after timeout resume stays null");
+  }
+
+  // 2c. table.copy (forward AND overlapping backward on externref table): refuel/resume + timeout/resume
+  for (let k = 0; k < 2000; k++) {
+    ti.tables[1]!.a[k] = 1000 + k;
+    ti.tables[1]!.b[k] = 1;
+  }
+  assert.equal(prepareCall(ti, "tcopy", [i32Val(200), i32Val(0), i32Val(2000)]).ok, true);
+  refuel(ti, 600);
+  const tcopyRun = runWithSmallRefuels(ti, 600);
+  assert.ok(tcopyRun.stops >= 3);
+  assert.equal(tcopyRun.res.status, "returned");
+  if (tcopyRun.res.status === "returned") assert.equal(tcopyRun.res.values[0]!.a, 0x23456789);
+  for (let k = 0; k < 2000; k++) {
+    assert.equal(ti.tables[1]!.a[200 + k], 1000 + k, `backward table.copy slot ${k}`);
+    assert.equal(ti.tables[1]!.b[200 + k], 1);
+  }
+  assert.equal(prepareCall(ti, "tcopy", [i32Val(2000), i32Val(200), i32Val(1500)]).ok, true);
+  refuel(ti, 50_000);
+  step(ti); step(ti); step(ti); step(ti);
+  ti.deadlineWallMs = Date.now() - 10;
+  const tcTStop = run(ti);
+  assert.equal(tcTStop.status, "stopped");
+  if (tcTStop.status === "stopped") assert.equal(tcTStop.reason, "timeout");
+  resetTimeout(ti, 5000);
+  const tcTDone = run(ti);
+  assert.equal(tcTDone.status, "returned");
+  for (let k = 0; k < 1500; k++) assert.equal(ti.tables[1]!.a[2000 + k], 1000 + k);
+
+  // 2d. table.grow with externref: refuel/resume + timeout/resume preserving externref + sentinel!
+  const growExt = externRefVal(999);
+  assert.equal(prepareCall(ti, "tgrow_ext", [growExt, i32Val(1500)]).ok, true);
+  refuel(ti, 500); // insufficient for delta=1500 -> stops cleanly BEFORE popping!
+  const tgFuelStop = run(ti);
+  assert.equal(tgFuelStop.status, "stopped");
+  if (tgFuelStop.status === "stopped") assert.equal(tgFuelStop.reason, "out-of-fuel");
+  assert.equal(ti.tables[1]!.len, 4000, "table not mutated when table.grow stops out-of-fuel");
+  refuel(ti, 2000);
+  const tgFuelDone = run(ti);
+  assert.equal(tgFuelDone.status, "returned");
+  if (tgFuelDone.status === "returned") assert.equal(tgFuelDone.values[0]!.a, (0x0badc0de + 4000) >>> 0);
+  assert.equal(ti.tables[1]!.len, 5500);
+  assert.equal(ti.tables[1]!.a[5499], 999);
+  assert.equal(ti.tables[1]!.b[5499], 1);
+
+  // Timeout resume on table.grow
+  assert.equal(prepareCall(ti, "tgrow_ext", [externRefVal(555), i32Val(500)]).ok, true);
+  refuel(ti, 50_000);
+  step(ti); step(ti); step(ti);
+  ti.deadlineWallMs = Date.now() - 10;
+  const tgTStop = run(ti);
+  assert.equal(tgTStop.status, "stopped");
+  if (tgTStop.status === "stopped") assert.equal(tgTStop.reason, "timeout");
+  resetTimeout(ti, 5000);
+  const tgTDone = run(ti);
+  assert.equal(tgTDone.status, "returned");
+  if (tgTDone.status === "returned") assert.equal(tgTDone.values[0]!.a, (0x0badc0de + 5500) >>> 0);
+  assert.equal(ti.tables[1]!.len, 6000);
+  const readGrown = callExport(ti, "tget_ext", [i32Val(5999)]);
+  assert.equal(readGrown.status, "returned");
+  if (readGrown.status === "returned") {
+    assert.equal(readGrown.values[0]!.tag, VAL_EXTERNREF);
+    assert.equal(readGrown.values[0]!.a, 555);
+    assert.equal(readGrown.values[0]!.b, 1);
   }
 });
