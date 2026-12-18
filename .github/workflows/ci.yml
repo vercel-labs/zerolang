@@ -95,3 +95,38 @@ jobs:
 
       - name: Fuzz the decoder against Zydis
         run: pnpm run crosscheck:fuzz
+
+  wasm-crosscheck:
+    name: Verify (wasm-tools 1.264.0 decode check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned wasm-tools 1.264.0 (Linux x86_64)
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/bytecodealliance/wasm-tools/releases/download/v1.264.0/wasm-tools-1.264.0-x86_64-linux.tar.gz" -o /tmp/wasm-tools.tar.gz
+          echo "cd8f0476b2cf39b5ea938b1617cfd26b288323049ba623db111b49da718fd4a1  /tmp/wasm-tools.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/wasm-tools.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/wasm-tools-1.264.0-x86_64-linux/wasm-tools /usr/local/bin/wasm-tools
+          wasm-tools --version
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Cross-check wasm32 decoders against wasm-tools 1.264.0
+        run: pnpm run test:wasm-crosscheck
+
+      - name: Cross-check the wasm32 corpus against wasm-tools 1.264.0
+        run: pnpm run crosscheck:wasm-corpus

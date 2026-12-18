@@ -99,6 +99,52 @@ export {
 } from "./targets.ts";
 
 export {
+  decodeWasmInstructions,
+  decodeWasmModule,
+  type WasmBlockType,
+  type WasmCustomSection,
+  type WasmDecodeFailure,
+  type WasmDecodedCodeBody,
+  type WasmDecodedDataSegment,
+  type WasmDecodedElement,
+  type WasmDecodedGlobal,
+  type WasmDecodedModule,
+  type WasmDecodedSection,
+  type WasmImmediate,
+  type WasmInsn,
+  type WasmInsnCategory,
+  type WasmInsnDecodeOptions,
+  type WasmInsnDecodeResult,
+  type WasmModuleDecodeOptions,
+  type WasmModuleDecodeResult,
+} from "./decode.ts";
+
+export {
+  WASM_ORACLE_NAME,
+  decodeWasmInstructionsWithOracle,
+  decodeWasmModuleWithOracle,
+  type WasmOracleCodeBody,
+  type WasmOracleFailure,
+  type WasmOracleInsn,
+  type WasmOracleInsnResult,
+  type WasmOracleModule,
+  type WasmOracleModuleResult,
+  type WasmOracleOptions,
+  type WasmOracleSection,
+} from "./oracle.ts";
+
+export {
+  compareWasmInsns,
+  compareWasmModules,
+  crossCheckWasmInstructions,
+  crossCheckWasmModule,
+  formatWasmImmediate,
+  type WasmCrossCheckResult,
+  type WasmDisagreement,
+  type WasmDisagreementField,
+} from "./cross-check.ts";
+
+export {
   WASM_TEMPLATES,
   findWasmTemplate,
   materializeWasmTemplate,
