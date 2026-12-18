@@ -121,15 +121,30 @@ offset C-1      : closing 0x0b (end) opcode
 - Single 32-bit linear memory (`memory` index `0`). `memory64`, shared memories, and threads/atomics are refused.
 - Every defined or imported memory must carry an explicit `max` page limit (`limits.flags = 0x01`) with `0 <= min <= max <= profile.memory.maxPages`. Unbounded memories are refused as `memory-unbounded`, and limits above the profile ceiling are refused as `memory-limit-exceeded`.
 - Range tables in `project.json` and `receipt.json` follow the same schema (`zerolang-project-v1` and `zerolang-receipt-v1`) as `docs/artifact-contract.md`, parameterized by `target` and `abi`.
-- `zero create --target <id> [--abi <id>]` and `zero verify-leaf --target <id> [--profile <id>]` validate the `(target, abi)` pairing and enforce the target's slot byte cap before verification.
+- `zero verify-leaf --target <id> [--profile <id>]` and `zero verify-wasm-leaf --target <id> [--profile <id>]` validate the `(target, abi)` pairing and enforce the target's slot byte cap before verification. `zero create --target <id> [--abi <id>]` validates the pairing too, then refuses a wasm32 target with `target-not-implemented` because a wasm32 project image has no whole-project verifier in this build; see section 6.
 
 ## 6. Current implementation status
 
 This build implements:
 
-- Target and profile definitions for `wasm32-core`, `wasm32-wasi`, and `wasm32-browser` in `src/wasm/`.
-- Padded 5-byte `u32` LEB128 encoding and decoding, plus fixed-size function slot and `0x00` slack validation in `src/wasm/slot.ts`.
-- The 18-function WASI preview1 allowlist and import/memory policy validators in `src/wasm/wasi.ts` and `src/wasm/targets.ts`.
-- Target parameterization in `project.json` loading, `parseRanges`, `zero create --target`, and `zero verify-leaf --target`.
+- Target and profile definitions for `wasm32-core`, `wasm32-wasi`, and `wasm32-browser`, plus the
+  padded 5-byte `u32` LEB128 encoding, fixed-size function slots and `0x00` slack, the 18-function
+  WASI preview1 allowlist, and the import and memory policy validators.
+- The WebAssembly Core and SIMD decoder and module validator, run through a second independent
+  decoder with a disagreement refused. `zero validate-wasm` reports the module facts and the first
+  refusal, including `--require-padded` and a target or profile.
+- The static verifier for wasm32 functions: the profile's instruction allowlist, bounded loops,
+  direct calls against a call table, and 32-bit wrap bounds. `zero verify-wasm-leaf` takes a module,
+  a framed hex source, or one function body as hex.
+- The TypeScript interpreter, which steps a module with fuel, wall-clock, memory, and call-depth
+  limits. `zero trace` reports every step, the call graph, memory events, and the machine at the
+  stop, and takes breakpoints, watchpoints, and a source map.
+- `fmt`, `lint`, `lint-offsets`, `offset propose`, and `pack` for a wasm32 hex source, selected by
+  `--target`.
+- `fuzz` and `profile` on a `.wasm` module.
 
-This build does not yet implement the `wasm32` instruction decoder, static verifier, `.wasm` module validator, or TypeScript interpreter. Commands that invoke verification on a `wasm32-*` target fail closed with exit code `1` and code `target-not-implemented`.
+This build does not yet wire a wasm32 target into the project commands. `zero new --template
+wasm32-*`, `zero create --target wasm32-*`, `zero write`, `zero edit`, and `zero test` on a project
+whose `target` is a wasm32 target refuse with exit code `1` and code `target-not-implemented`,
+because publishing a revision needs a whole-project verifier and the wasm verifier checks a module
+from its bytes.

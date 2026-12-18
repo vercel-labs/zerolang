@@ -1,0 +1,9 @@
+{
+  "title": "WebAssembly",
+  "pages": [
+    "index",
+    "commands",
+    "hex-tools",
+    "fuzz-and-profile"
+  ]
+}

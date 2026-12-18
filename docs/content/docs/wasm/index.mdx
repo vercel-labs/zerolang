@@ -1,0 +1,148 @@
+---
+title: WebAssembly modules
+description: Install zero, build a .wasm module from authored hex, and run it on the built-in interpreter
+summary: The wasm32 targets, the commands that work on a WebAssembly module, and what a build of zero does and does not do with one.
+related:
+  - /docs/wasm/commands
+  - /docs/wasm/hex-tools
+  - /docs/wasm/fuzz-and-profile
+  - /docs/cli
+---
+
+A WebAssembly module in zerolang is authored the same way an x86-64 leaf is: as hex bytes in a
+framed source, decoded and checked by `zero`, and packed into a `.wasm` file with no assembler in
+between. `zero` links no WebAssembly engine. Modules execute on the interpreter built into the
+command, so a `.wasm` file needs no Wasmtime, V8, or `wasm-tools` to run. Those three are reference
+oracles in continuous integration, not runtime dependencies.
+
+The wasm32 targets, profiles, slot layout, and import policy are normative in
+`docs/wasm-contract.md`. This page covers installing `zero`, building one module end to end, and the
+commands that work on a module.
+
+## Install
+
+```sh
+curl -fsSL https://zerolang.ai/install.sh | sh
+```
+
+`zero` is one binary and the wasm commands need nothing beside it. The Linux x86-64 guest helper
+(`guest-exec`) is used by `run-leaf`, `trace-leaf`, `run-elf`, and `fuzz` on native images, not by
+any wasm command.
+
+Building from source needs Node.js, `pnpm`, `clang`, and `lld`:
+
+```sh
+pnpm install
+pnpm run build
+install -m 0755 dist/zero ~/.local/bin/zero
+```
+
+## Quick start
+
+`add.hex` holds one exported function, `add(a: i32, b: i32) -> i32`, and one memory bounded at one
+page. Every line starts with the byte offset it belongs to, and the comment after `;` says what the
+bytes are:
+
+```text non-leaf title="add.hex"
+0000: 00 61 73 6d           ; magic \0asm
+0004: 01 00 00 00           ; version 1
+0008: 01 07                 ; type section, 7 bytes
+000a: 01 60 02 7f 7f 01 7f  ; 1 type: (i32, i32) -> (i32)
+0011: 03 02                 ; function section, 2 bytes
+0013: 01 00                 ; 1 function, type 0
+0015: 05 04                 ; memory section, 4 bytes
+0017: 01 01 01 01           ; 1 memory, min 1 page, max 1 page
+001b: 07 07                 ; export section, 7 bytes
+001d: 01 03 61 64 64 00 00  ; 1 export: "add" -> func 0
+0024: 0a 09                 ; code section, 9 bytes
+0026: 01 07                 ; 1 body, 7 bytes
+0028: 00 20 00 20 01 6a 0b  ; 0 locals, local.get 0, local.get 1, i32.add, end
+```
+
+`--target wasm32-core` is what makes `fmt`, `lint`, and `lint-offsets` read these bytes as
+WebAssembly instructions instead of x86-64 ones:
+
+```sh
+zero fmt --target wasm32-core --file add.hex --check
+zero lint --target wasm32-core --file add.hex
+zero pack --file add.hex --out add.wasm
+```
+
+`zero pack` writes the bytes exactly as framed, gaps and all, and prints the byte count and SHA-256
+of what it wrote. With the section lengths above there are no gaps:
+
+```json
+{
+  "ok": true,
+  "code": "packed",
+  "file": "add.hex",
+  "out": "add.wasm",
+  "bytes": 47,
+  "gaps": 0,
+  "sha256": "sha256:ccf7bea41b9a99560d63f90603c88506f3f85499428e898749eb0d734a988c3e",
+  "executable": false
+}
+```
+
+Then check the module and call it:
+
+```sh
+zero validate-wasm --wasm add.wasm --target wasm32-core
+zero verify-wasm-leaf --wasm add.wasm --target wasm32-core
+zero trace --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
+```
+
+`validate-wasm` decodes and type-checks the module. `verify-wasm-leaf` proves the static properties
+the profile requires of every function. `trace` runs the module on the interpreter and prints every
+step it took:
+
+```json
+{
+  "ok": true,
+  "code": "traced",
+  "status": "returned",
+  "exportName": "add",
+  "values": [
+    { "type": "i32", "hex": "0x0000002a", "dec": "42" }
+  ],
+  "steps": 4,
+  "fuelConsumed": 4,
+  "traceCount": 4
+}
+```
+
+The full report lists each step with its function index, program counter, module byte offset,
+mnemonic, bytes, call depth, stack depth, fuel, and source line. [Commands](/docs/wasm/commands)
+covers every flag and every field.
+
+## Targets and profiles
+
+A module is checked against a target and a profile. `--target` picks the target, and its default
+profile unless `--profile` names one.
+
+| Target | Profile | Function slot | SIMD | Imports | Memory ceiling |
+| --- | --- | ---: | --- | --- | --- |
+| `wasm32-core` | `zerolang-wasm32-leaf-v1` | <Num>256</Num> B | no | none | 1 page, <Num>65536</Num> B |
+| `wasm32-core` | `zerolang-wasm32-simd-v1` | <Num>8192</Num> B | yes | none | 16 pages, <Num>1048576</Num> B |
+| `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | <Num>8192</Num> B | yes | `wasi_snapshot_preview1` | 256 pages, <Num>16777216</Num> B |
+| `wasm32-browser` | `zerolang-wasm32-browser-v1` | <Num>8192</Num> B | yes | none | 256 pages, <Num>16777216</Num> B |
+
+Every profile requires an explicit `max` on every memory and caps a module at
+<Num>1048576</Num> bytes. `--require-padded` also requires every section length and every function
+`body_size` to be a <Num>5</Num>-byte padded LEB128, which is how a fixed-size slot keeps its
+offsets when a body is edited, and a module without the flag may use minimal LEB128 sizes. `--no-simd`
+refuses `v128` instructions even under a profile that allows them.
+
+## What a build of zero does with a wasm32 target
+
+- `validate-wasm`, `trace`, and `verify-wasm-leaf` work on a `.wasm` file, a module in hex
+  (`--hex`), or a framed hex source (`--file`).
+- `fmt`, `lint`, `lint-offsets`, and `offset propose` read and check a wasm32 hex source when
+  `--target wasm32-core`, `wasm32-wasi`, or `wasm32-browser` names the target.
+- The project commands (`new`, `create`, `write`, `edit`, `test`, `receipt`, `rollback`) do not work
+  on a wasm32 target yet. `zero new --template wasm32-core` and
+  `zero create --target wasm32-core` refuse with exit code 1 and code `target-not-implemented`,
+  because publishing a revision needs the verifier to check a whole project image and that is not
+  wired to the wasm verifier. A wasm32 module is checked from its bytes, as above.
+- Nothing in this toolchain assembles, compiles, or relocates WebAssembly. If a module needs
+  different bytes, the author writes those bytes.

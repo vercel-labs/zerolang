@@ -51,8 +51,8 @@ Test and cross-check commands:
 
 ```sh
 pnpm run typecheck       # tsc, no emit
-pnpm run test:node       # 16 suites against Node
-pnpm run test:strict     # 16 suites against dist/zero
+pnpm run test:node       # the suites against Node
+pnpm run test:strict     # the same suites against dist/zero
 pnpm run test:parity     # fails on any Node vs. dist/zero disagreement
 pnpm test                # all three in sequence
 pnpm run test:crosscheck # Zydis differential tests (requires libzydis-dev)
@@ -72,6 +72,11 @@ Not implemented in this tree: the pinned ELF64 startup envelope (`envelope_diges
 `"none:unpinned"`), whole-program static verification, project-level catalog embedding, and the
 benchmark runner harness.
 
+WebAssembly modules are the second target. A `.wasm` module is authored as hex, checked with
+`zero validate-wasm` and `zero verify-wasm-leaf`, and run on the interpreter built into `zero` with
+`zero trace`. The project commands do not take a wasm32 target yet. See
+[WebAssembly modules](https://zerolang.ai/docs/wasm).
+
 ## Premise
 
 The executable image is the only program artifact, and the [artifact contract](docs/artifact-contract.md)
@@ -84,7 +89,7 @@ instructions.
 | --- | --- |
 | Target | Linux `x86_64`, statically linked PIE ELF64 |
 | Leaf profile | `zerolang-leaf-v1` (max 128 B leaf, max 4,096 B stdin, 64 B stack) |
-| CLI commands | 20 (`--version`, `--help`, `verify-leaf`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `lsp`, `catalog`, `create`, `observe`, `edit`, `test`, `revisions`, `receipt`, `rollback`, `offset`) |
+| CLI commands | 28 (`--version`, `--help`, `verify-leaf`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `lsp`, `catalog`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `validate-wasm`, `trace`, `verify-wasm-leaf`) |
 | Catalog bundles | 40 (`arena/`: 3, `core/`: 19, `img/`: 2, `sys/`: 16, totaling 2,780 code bytes and 287 public cases) |
 | Documentation | [zerolang.ai](https://zerolang.ai) |
 
