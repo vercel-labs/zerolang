@@ -183,3 +183,11 @@ export {
   type WasmTraceStep,
   type WasmTraceWatchSpec,
 } from "./trace.ts";
+
+export {
+  checkWasmOffsets,
+  formatWasmSource,
+  lintWasmSource,
+  proposeWasmOffsets,
+  type WasmOffsetProposal,
+} from "./hex-tools.ts";

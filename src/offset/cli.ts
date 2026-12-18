@@ -20,6 +20,8 @@ import { findRange, loadProject } from "../project/project.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { lineAtOffset, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
+import { proposeWasmOffsets } from "../wasm/hex-tools.ts";
+import { isWasmTarget } from "../wasm/targets.ts";
 import { proposeOffsets, type ProposalWindow } from "./propose.ts";
 
 const EXIT_OK = 0;
@@ -216,6 +218,34 @@ export function offsetCommand(args: OffsetArgs): number {
   const replacement = hexOrEmpty(newHex);
   if (replacement === null) {
     return refuse("bad-hex", "--new is not hex", null);
+  }
+
+  const targetFlag = flagValue(args, "target");
+  if (targetFlag !== null && targetFlag !== "linux-x86_64" && targetFlag !== "wasm32" && !isWasmTarget(targetFlag)) {
+    return usageError(`unknown target "${targetFlag}"`);
+  }
+  if (targetFlag === "wasm32" || (targetFlag !== null && isWasmTarget(targetFlag))) {
+    const wasmProp = proposeWasmOffsets(
+      window.bytes,
+      at - window.window_offset,
+      expected,
+      replacement,
+      targetFlag,
+    );
+    if (wasmProp.ok === false) {
+      return refuse(wasmProp.code, wasmProp.message, wasmProp.offset);
+    }
+    if (args.json) {
+      emit(JSON.stringify(wasmProp, null, 2));
+    } else {
+      emit(
+        wasmProp.diff +
+          "\n" +
+          plural(wasmProp.shifted_instructions.length, "shifted instruction", "shifted instructions") +
+          ", 0 byte-displacement relocations (wasm32 structured branches)",
+      );
+    }
+    return EXIT_OK;
   }
 
   const result = proposeOffsets({
