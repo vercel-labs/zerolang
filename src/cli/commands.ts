@@ -161,6 +161,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "pack",
   "validate-wasm",
   "trace",
+  "verify-wasm-leaf",
 ];
 
 const EXIT_OK = 0;
@@ -223,6 +224,8 @@ const USAGE = [
   "                                          validate a WebAssembly Core + SIMD module",
   "  zero trace --wasm <path> [--invoke <export>] [--arg <type:val>] [--max-steps N] [--fuel N] [--json]",
   "                                          step and trace a .wasm module on the built-in interpreter",
+  "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>]",
+  "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
