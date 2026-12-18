@@ -1,0 +1,82 @@
+---
+title: WebAssembly hex tools
+description: fmt, lint, lint-offsets, offset propose, and pack on a wasm32 hex source
+summary: Format, lint, and pack a WebAssembly module written as framed hex, and the target flag that makes these commands read WebAssembly instead of x86-64.
+related:
+  - /docs/wasm
+  - /docs/wasm/commands
+  - /docs/program-format/byte-view
+---
+
+A wasm32 module is authored as a framed hex source, the same shape an x86-64 leaf uses: one line per
+instruction, its byte offset on the left, an optional comment after `;`. Five commands work on that
+source instead of on the packed module.
+
+## `--target` selects WebAssembly
+
+`fmt`, `lint`, `lint-offsets`, and `offset propose` decode hex bytes as x86-64 instructions unless
+`--target` names a wasm32 target. Pass `--target wasm32-core`, `--target wasm32-wasi`, or
+`--target wasm32-browser` and the same commands check the source as WebAssembly instructions:
+
+```sh
+zero fmt --target wasm32-core --file add.hex --check
+zero lint --target wasm32-core --file add.hex
+zero lint-offsets --target wasm32-core --file add.hex
+```
+
+Without the flag these commands read the file as x86-64 bytes and refuse it, because a WebAssembly
+module does not decode as x86-64 instructions.
+
+## `zero fmt`
+
+`zero fmt --target <id> --file <path> [--check]` rewrites the source in canonical form: one
+instruction per line, offsets in order, comments aligned to one column, and its own opcode check on
+every instruction. With `--check` it writes nothing and exits 1 when a rewrite would change the
+file. It exits 0 when the source is canonical after the command, 1 when it refused the source or
+`--check` found a change, and 2 when the command line could not run.
+
+## `zero lint`
+
+`zero lint --target <id> --file <path> [--base <hex>] [--json]` checks each line against its bytes:
+the ruler offset, the instruction the bytes decode to, the comment that names it, and the target a
+block or branch comment claims. `problems` lists each finding with its line, code, and message, and
+`codes` is the sorted set of codes it found. An immediate encoded in more bytes than its value needs
+is an `advisory` with code `long-encoding` rather than a problem, because a padded size is what a
+fixed slot wants and the two cases read the same on a line.
+
+## `zero lint-offsets`
+
+`zero lint-offsets --target <id> --file <path> [--base <hex>] [--json]` checks only the framing: that
+each ruler names the offset where its bytes start, that no ruler skips or repeats a byte, and that a
+branch or block comment names the target or depth its bytes reach. It reports `targets_checked` and
+never rewrites anything.
+
+## `zero offset propose`
+
+`zero offset propose --file <path> --at <offset> --expected <hex> --new <hex>`, with `--target` for a
+wasm32 source, is read-only. It computes the offsets a length-changing replacement would move, and
+the padding a fixed slot needs, and prints them with the arguments that apply them. It writes no
+byte and no revision. The bytes it prints are the author's to supply.
+
+## `zero pack`
+
+`zero pack --file <path> --out <path> [--executable]` writes the exact bytes the source frames, in
+order, and nothing is encoded, decoded, or relocated on the way. A gap between rulers is filled with
+`0x00`, and the report counts the bytes it filled:
+
+```json
+{
+  "ok": true,
+  "code": "packed",
+  "file": "add.hex",
+  "out": "add.wasm",
+  "bytes": 47,
+  "gaps": 0,
+  "sha256": "sha256:ccf7bea4…",
+  "executable": false
+}
+```
+
+A nonzero `gaps` means the source skipped bytes and `pack` filled them, which changes the module. A
+module that is meant to run needs `gaps: 0`. `--executable` marks the output file executable, which
+a `.wasm` file needs only when something runs it directly.
