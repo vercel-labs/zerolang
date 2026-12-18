@@ -405,14 +405,29 @@ export function traceWasmModule(
   let traceTruncated = false;
   let hookSteps = 0;
   let hookFuelConsumed = 0;
+  let lastExecFuncIndex = -1;
+  let lastExecPc = -1;
+  let lastExecByteOffset = -1;
   let traceBytesUsed = 0;
   const instructionBytes: { byteOffset: number; bytesHex: string }[] = [];
   const seenOffsetBytes = new Set<number>();
+
+  const sourceContextCost = (src: SourceContext | null): number => {
+    if (src === null) return 0;
+    let cost = 160 + src.authorComment.length + (src.label !== null ? src.label.length : 0);
+    for (let i = 0; i < src.contextLines.length; i++) {
+      cost += 32 + src.contextLines[i]!.text.length;
+    }
+    return cost;
+  };
 
   const hooks: DebugHooks = {
     onStep: (ev: StepTraceEvent) => {
       hookSteps += 1;
       hookFuelConsumed = ev.fuelConsumed;
+      lastExecFuncIndex = ev.funcIndex;
+      lastExecPc = ev.pc;
+      lastExecByteOffset = ev.byteOffset;
       if (trace.length < maxSteps && !traceTruncated) {
         const info = offsetInfo.get(ev.byteOffset);
         const mnem = info !== undefined ? info.mnemonic : "0x" + ev.opcode.toString(16).padStart(2, "0");
@@ -426,7 +441,7 @@ export function traceWasmModule(
           }
         }
         const src = sourceMap !== null ? sourceForOffset(sourceMap, ev.byteOffset) : null;
-        const srcCost = src !== null ? 160 + src.authorComment.length : 0;
+        const srcCost = sourceContextCost(src);
         const stepCost = 220 + mnem.length + inlineHex.length + srcCost + extraCost;
         if (traceBytesUsed + stepCost > maxTraceBytes) {
           traceTruncated = true;
@@ -486,17 +501,18 @@ export function traceWasmModule(
 
   const instRes = instantiateModule(decoded.module, { limits, imports: null, hooks });
   if (!instRes.ok) {
-    const lastStep = trace.length > 0 ? trace[trace.length - 1]! : null;
+    const faultSource =
+      sourceMap !== null && lastExecByteOffset >= 0 ? sourceForOffset(sourceMap, lastExecByteOffset) : null;
     return failReport(
       instRes.trap !== null ? "trapped" : "instantiate-error",
       instRes.trap !== null ? "trapped" : "instantiate-error",
       instRes.detail,
       {
         trap: instRes.trap,
-        funcIndex: lastStep !== null ? lastStep.funcIndex : null,
-        pc: lastStep !== null ? lastStep.pc : null,
-        byteOffset: lastStep !== null ? lastStep.byteOffset : null,
-        source: lastStep !== null ? lastStep.source : null,
+        funcIndex: lastExecFuncIndex >= 0 ? lastExecFuncIndex : null,
+        pc: lastExecPc >= 0 ? lastExecPc : null,
+        byteOffset: lastExecByteOffset >= 0 ? lastExecByteOffset : null,
+        source: faultSource,
         steps: hookSteps,
         fuelConsumed: hookFuelConsumed,
         traceCount: trace.length,
@@ -522,6 +538,9 @@ export function traceWasmModule(
   traceBytesUsed = 0;
   hookSteps = 0;
   hookFuelConsumed = 0;
+  lastExecFuncIndex = -1;
+  lastExecPc = -1;
+  lastExecByteOffset = -1;
 
   const inst = instRes.instance;
 

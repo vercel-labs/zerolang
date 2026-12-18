@@ -13,6 +13,7 @@ import {
   materializeWasmTemplate,
   traceWasmModule,
 } from "../src/wasm/index.ts";
+import { parseHexWithMap } from "../src/verify/source-map.ts";
 import { runCli } from "./harness.ts";
 
 function fresh(): string {
@@ -351,6 +352,50 @@ test("enforces fuel, timeout, memory caps, max-steps truncation, and fails close
   assert.equal(btRep.traceTruncated, true, "trace capped by aggregate byte budget");
   const serializedLen = JSON.stringify(btRep).length;
   assert.ok(serializedLen < 128 * 1024, `serialized trace stays bounded (got ${String(serializedLen)} bytes)`);
+
+  // Review regression 1: long neighboring source context lines are accounted for in maxTraceBytes
+  // so repeated source context cannot blow past the configured serialized byte cap.
+  const hugeNeighborLine = "; " + "X".repeat(16384);
+  const loopHexLines = [
+    hugeNeighborLine,
+    "0000: 00 61 73 6d 01 00 00 00 ; header",
+    "0008: 01 04 01 60 00 00 ; type",
+    "000e: 03 02 01 00 ; func",
+    "0012: 07 05 01 01 66 00 00 ; export f",
+    "0019: 0a 09 01 07 00 03 40 0c 00 0b 0b ; loop",
+  ].join("\n") + "\n";
+  const parsedNeighbor = parseHexWithMap(loopHexLines, "neighbor.hex");
+  assert.equal(parsedNeighbor.ok, true);
+  if (parsedNeighbor.ok) {
+    const neighborBytes = new Uint8Array(parsedNeighbor.map.bytes);
+    const neighborRep = traceWasmModule(neighborBytes, {
+      exportName: "f",
+      sourceMap: parsedNeighbor.map,
+      fuel: 500,
+      maxSteps: 100,
+      maxTraceBytes: 40_000,
+    });
+    assert.equal(neighborRep.traceTruncated, true);
+    const nLen = JSON.stringify(neighborRep).length;
+    assert.ok(nLen < 80_000, `neighbor context lines must be budgeted in maxTraceBytes (got ${String(nLen)} bytes)`);
+  }
+
+  // Review regression 2: when a start function traps AFTER trace recording was truncated by maxSteps,
+  // the reported fault pc/byteOffset points to the actual trapping instruction, not the last retained step.
+  const startTrapAfterTrunc = wasm(
+    sec(1, [1, ...funcType([], [])]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("noop"), 0x00, 0]),
+    sec(8, [0]), // start func 0: 5 nops then unreachable (pc=5)
+    sec(10, [1, ...codeBody([], [0x01, 0x01, 0x01, 0x01, 0x01, 0x00])]),
+  );
+  const startTruncRep = traceWasmModule(startTrapAfterTrunc, { maxSteps: 2 });
+  assert.equal(startTruncRep.ok, false);
+  assert.equal(startTruncRep.trap, "unreachable");
+  assert.equal(startTruncRep.traceTruncated, true);
+  assert.equal(startTruncRep.traceCount, 2);
+  assert.equal(startTruncRep.pc, 5, "fault pc must point to the trapping unreachable (pc=5), not last retained step (pc=1)");
+  assert.notEqual(startTruncRep.byteOffset, startTruncRep.trace[1]?.byteOffset);
 
   // CLI usage errors exit 2.
   assert.equal(runCli(["trace"]).status, 2);
