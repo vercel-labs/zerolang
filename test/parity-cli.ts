@@ -21,6 +21,12 @@ const LEAF: string = "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 4
  */
 const CALLER: string = "ba 0a 00 00 00 e8 76 00 00 00 c3";
 
+/**
+ * A caller that tail-calls `core/memchr` at 4224 from 4096: `mov edx, 10`, then
+ * `jmp rel32`. The jump ends at 4106, so its displacement is 4224 - 4106 = 118 = 0x76.
+ */
+const TAIL_CALLER: string = "ba 0a 00 00 00 e9 76 00 00 00";
+
 /** More bytes than the 64-byte range `b` in the second project holds. */
 const OVER_CAPACITY: string = "90".repeat(80);
 
@@ -112,6 +118,8 @@ const STEPS: Step[] = [
   { args: (dir) => ["observe", "--project", join(dir, "placed"), "--range", "memchr"] },
   { args: (dir) => ["receipt", "--project", join(dir, "placed")] },
   { args: (dir) => ["write", "--project", join(dir, "placed"), "--range", "call", "--leaf-hex", CALLER] },
+  { args: (dir) => ["test", "--project", join(dir, "placed")] },
+  { args: (dir) => ["write", "--project", join(dir, "placed"), "--range", "call", "--leaf-hex", TAIL_CALLER] },
   { args: (dir) => ["test", "--project", join(dir, "placed")] },
   { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/strlen@0.0.0", "--range", "memchr"] },
   { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/memchr@0.0.0"] },

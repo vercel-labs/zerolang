@@ -74,6 +74,8 @@ export const CASES: readonly (readonly string[])[] = [
   ["verify-leaf", "--hex", "31 c0 c3"],
   ["verify-leaf", "--profile", "zerolang-func-v2", "--hex", "48 83 ec 10 48 89 3c 24 48 8b 04 24 48 83 c4 10 c3"],
   ["verify-leaf", "--profile", "zerolang-func-v2", "--hex", "0f 28 c0 c3"],
+  ["verify-leaf", "--profile", "zerolang-simd-v1", "--hex", "0f 28 c0 c3"],
+  ["verify-leaf", "--profile", "zerolang-simd-v1", "--hex", "0f 28 07 c3"],
   ["verify-leaf", "--profile", "no-such-profile", "--hex", "31 c0 c3"],
   ["verify-leaf", "--hex", "0f 05 c3"],
   ["verify-leaf", "--hex", "31 c0 eb fd"],

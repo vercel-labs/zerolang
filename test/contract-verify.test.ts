@@ -571,3 +571,134 @@ test("widenState preserves pointer nullability when incoming back edge may be nu
     assert.equal(val.nullable, true, "widening non-null header with nullable back edge must stay nullable");
   }
 });
+
+/**
+ * A pointer return names a region, and a region can hold two parameters with different
+ * permissions under one label. The summary must be resolved through the arguments the
+ * call actually passes: a pointer a helper returns must not become the writable
+ * parameter just because that parameter shares the label.
+ */
+test("a pointer return keeps the permission of the argument it may have come from", () => {
+  // The caller declares rdi writable and rsi read-only in one region, "scratch".
+  const caller = contractOf(
+    [
+      ptrParam("rdi", "write", ["scratch"], spanConst(8)),
+      ptrParam("rsi", "read", ["scratch"], spanConst(8)),
+    ],
+    [],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  // The callee takes both, in the same region, and returns a pointer into it.
+  const helper = contractOf(
+    [
+      ptrParam("rdi", "write", ["scratch"], spanConst(8)),
+      ptrParam("rsi", "read", ["scratch"], spanConst(8)),
+    ],
+    [{ reg: "rax", name: "hit", kind: "ptr", region: "scratch", span_bytes: spanConst(1), nullable: false }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  const table = {
+    caller_range_id: "range_main",
+    caller_va: 0x1000,
+    targets: [{ range_id: "cat_helper", entry_va: 0x1100, contract: helper }],
+  };
+  const tableJson = parseJson(JSON.stringify(table));
+  if (tableJson.ok === false) {
+    assert.fail("call table is not JSON: " + tableJson.message);
+  }
+
+  const parsed = parseCallContext(tableJson.value, null);
+  if (parsed.ok === false) {
+    assert.fail("call table rejected: " + parsed.message);
+  }
+
+  // call helper (5B, next 0x1005 -> 0x1100); mov byte [rax], 0 (3B); ret
+  const storeThroughReturn = bytesOf("e8 fb 00 00 00 c6 00 00 c3");
+  const bad = verifyLeaf(storeThroughReturn, LEAF_PROFILE, parsed.context, caller);
+  assert.equal(bad.ok, false, "a store through a possibly read-only return must be refused");
+  assert.equal(bad.code, "illegal-memory-access", bad.message);
+
+  // call helper; movzx eax, byte [rax] (3B); ret — a read stays admissible.
+  const readThroughReturn = bytesOf("e8 fb 00 00 00 0f b6 00 c3");
+  const ok = verifyLeaf(readThroughReturn, LEAF_PROFILE, parsed.context, caller);
+  assert.equal(ok.ok, true, ok.code + ": " + ok.message);
+});
+
+test("a later guard on one candidate base cannot widen reads past another candidate base", () => {
+  // rdi points into read-only dynamic "buf" (0..4096, length rsi) and rdx points into
+  // fixed 8-byte "scratch". The helper admits both into "buf" and returns a pointer in "buf".
+  const caller = contractOf(
+    [
+      ptrParam("rdi", "read", ["buf"], spanParam("rsi")),
+      intParam("rsi", 4096),
+      ptrParam("rdx", "write", ["scratch"], spanConst(8)),
+    ],
+    [],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  const helper = contractOf(
+    [
+      ptrParam("rdi", "read", ["buf"], spanParam("rsi")),
+      intParam("rsi", 4096),
+      ptrParam("rdx", "read", ["buf", "scratch"], spanConst(8)),
+    ],
+    [{ reg: "rax", name: "hit", kind: "ptr", region: "buf", span_bytes: spanConst(1), nullable: false }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  const tableJson = parseJson(
+    JSON.stringify({
+      caller_range_id: "range_main",
+      caller_va: 0x1000,
+      targets: [{ range_id: "cat_helper", entry_va: 0x1100, contract: helper }],
+    }),
+  );
+  if (tableJson.ok === false) assert.fail(tableJson.message);
+  const parsed = parseCallContext(tableJson.value, null);
+  if (parsed.ok === false) assert.fail(parsed.message);
+
+  // call helper; cmp rsi, 64; jb +4; movzx eax, byte [rax + 8]; ret
+  // Guarding rsi >= 64 grows buf's proven length, not scratch's 8-byte allocation.
+  const readPastSmall = bytesOf("e8 fb 00 00 00 48 83 fe 40 72 04 0f b6 40 08 c3");
+  const bad = verifyLeaf(readPastSmall, LEAF_PROFILE, parsed.context, caller);
+  assert.equal(bad.ok, false, "reading past the smaller candidate allocation must be refused");
+  assert.equal(bad.code, "illegal-memory-access", bad.message);
+
+  // call helper; cmp rsi, 8; jb +3; movzx eax, byte [rax]; ret — 1 byte inside both stays allowed.
+  const readWithinBoth = bytesOf("e8 fb 00 00 00 48 83 fe 08 72 03 0f b6 00 c3");
+  const good = verifyLeaf(readWithinBoth, LEAF_PROFILE, parsed.context, caller);
+  assert.equal(good.ok, true, good.code + ": " + good.message);
+});
+
+test("an ambiguous multi-base pointer return cannot satisfy a ptr_alias postcondition", () => {
+  const caller = contractOf(
+    [
+      ptrParam("rdi", "write", ["scratch"], spanConst(8)),
+      ptrParam("rsi", "write", ["scratch"], spanConst(16)),
+    ],
+    [{ reg: "rax", name: "out", kind: "ptr_alias", same_as_param: "rdi" }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  const helper = contractOf(
+    [
+      ptrParam("rdi", "write", ["scratch"], spanConst(8)),
+      ptrParam("rsi", "write", ["scratch"], spanConst(8)),
+    ],
+    [{ reg: "rax", name: "hit", kind: "ptr", region: "scratch", span_bytes: spanConst(8), nullable: false }],
+    { clobbers: ["rax", "flags"], sideEffect: "pure" },
+  );
+  const tableJson = parseJson(
+    JSON.stringify({
+      caller_range_id: "range_main",
+      caller_va: 0x1000,
+      targets: [{ range_id: "cat_helper", entry_va: 0x1100, contract: helper }],
+    }),
+  );
+  if (tableJson.ok === false) assert.fail(tableJson.message);
+  const parsed = parseCallContext(tableJson.value, null);
+  if (parsed.ok === false) assert.fail(parsed.message);
+
+  // call helper; ret — helper may return rsi rather than rdi, so ptr_alias(rdi) must be refused.
+  const bad = verifyLeaf(bytesOf("e8 fb 00 00 00 c3"), LEAF_PROFILE, parsed.context, caller);
+  assert.equal(bad.ok, false, "ambiguous pointer return must not satisfy ptr_alias");
+  assert.equal(bad.code, "return-value", bad.message);
+});

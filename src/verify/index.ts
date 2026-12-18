@@ -186,7 +186,13 @@ export function verifyLeaf(
       };
     }
     base.sourceTargets = { lines: read.lines, labels: read.labels, checked: read.claims.length };
-    const claim = checkSourceTargets(read.claims, decoded.insns, callCtx === null ? null : callCtx.callerVa, arch);
+    const claim = checkSourceTargets(
+      read.claims,
+      decoded.insns,
+      callCtx === null ? null : callCtx.callerVa,
+      arch,
+      structure.tailCallOffsets ?? null,
+    );
     if (claim !== null) {
       return {
         ...base,

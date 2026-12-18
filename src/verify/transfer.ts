@@ -6,11 +6,13 @@
  * unsupported operand shape) it drops the value to `top`, which makes every later
  * proof about that register fail closed.
  */
+import type { RoutineContract } from "../catalog/schema.ts";
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
 import { applyCallContract, type CallTarget } from "./calls.ts";
 import type { Cfg, Violation } from "./cfg.ts";
 import {
+  MAX_ALIGN,
   MAX_STACK_SLOTS,
   normalizeState,
   MAX_TRACKED,
@@ -23,6 +25,7 @@ import {
   flagsMention,
   frameAccessRange,
   frameSlotDepth,
+  gcdAlign,
   intVal,
   isInt,
   isLength,
@@ -33,6 +36,7 @@ import {
   ptrWalking,
   regIndex,
   shiftWalks,
+  stateLeq,
   tightenLowerRel,
   tightenUpperRel,
   topVal,
@@ -366,6 +370,7 @@ function shiftVal(value: RegVal, delta: number): RegVal {
       shiftWalks(value.walks, delta),
       value.base,
       value.nullable,
+      value.bases,
     );
   }
   if (!isInt(value)) {
@@ -376,8 +381,8 @@ function shiftVal(value: RegVal, delta: number): RegVal {
   if (lo < 0 || hi > MAX_TRACKED) {
     return topVal();
   }
-  // A step that is not a multiple of the proven divisor leaves the value unaligned.
-  const align = delta % value.align === 0 ? value.align : 1;
+  // The largest power-of-two divisor dividing both the incoming alignment and the constant step.
+  const align = gcdAlign(value.align, delta);
   return intVal(
     lo,
     hi,
@@ -588,6 +593,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
                 shiftWalks(base.walks, access.disp),
                 base.base,
                 base.nullable,
+                base.bases,
               );
             }
           } else if (isInt(base)) {
@@ -605,6 +611,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
               index.maxMinusLen === null ? null : index.maxMinusLen + access.disp,
               base.base,
               false,
+              base.bases,
             );
           }
         }
@@ -719,7 +726,11 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
           value = intVal(Math.floor(dst.lo / factor), Math.floor(dst.hi / factor), null, null);
         } else if (op === "shl") {
           const factor = Math.pow(2, count);
-          value = dst.hi * factor <= MAX_TRACKED ? intVal(dst.lo * factor, dst.hi * factor, null, null) : topVal();
+          if (dst.hi * factor <= MAX_TRACKED) {
+            const nextAlign = dst.align * factor;
+            const align = nextAlign > MAX_ALIGN ? MAX_ALIGN : nextAlign;
+            value = intVal(dst.lo * factor, dst.hi * factor, null, null, align);
+          }
         } else {
           const signLimit = Math.pow(2, insn.opWidth - 1) - 1;
           if (dst.hi <= signLimit) {
@@ -798,6 +809,20 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
       setReg(state, reg, slot.value);
     } else {
       setReg(state, reg, topVal());
+    }
+    return null;
+  }
+
+  if (op === "movmskps") {
+    if (insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, 15, null, null));
+    }
+    return null;
+  }
+
+  if (op === "pmovmskb") {
+    if (insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, 65535, null, null));
     }
     return null;
   }
@@ -982,6 +1007,7 @@ function syncValueWalks(
     kept,
     value.base,
     value.nullable,
+    value.bases,
   );
 }
 
@@ -1017,6 +1043,7 @@ function establishWalks(state: FlowState, profile: LeafProfile): void {
         walks,
         value.base,
         value.nullable,
+        value.bases,
       );
     }
   }
@@ -1027,6 +1054,7 @@ export function applyInsn(
   insn: DecodedInsn,
   profile: LeafProfile,
   callTargets: ReadonlyMap<number, CallTarget> | null = null,
+  callerContract: RoutineContract | null = null,
 ): Transition {
   if (insn.opClass === "call") {
     const target = callTargets === null ? undefined : callTargets.get(insn.offset);
@@ -1036,7 +1064,7 @@ export function applyInsn(
         violation: bad("edge-out-of-range", insn, "call target", "direct call has no resolved pinned target"),
       };
     }
-    const called = applyCallContract(state, insn, target, profile);
+    const called = applyCallContract(state, insn, target, profile, callerContract);
     if (called.ok === false) {
       return { ok: false, violation: called.violation };
     }
@@ -1328,7 +1356,7 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
         setRegIdx(
           next,
           flags.reg,
-          ptrWalking(held.offLo, held.offHi, held.maxOffMinusLen, held.walks, held.base, false),
+          ptrWalking(held.offLo, held.offHi, held.maxOffMinusLen, held.walks, held.base, false, held.bases),
         );
       }
       return next.lenLo > next.lenHi ? null : next;
@@ -1582,6 +1610,8 @@ export function solveFlow(
   callTargets: ReadonlyMap<number, CallTarget> | null = null,
   entry: FlowState | null = null,
   loopCaps: ReadonlyMap<number, readonly RegCap[]> | null = null,
+  tailCallOffsets: ReadonlySet<number> | null = null,
+  callerContract: RoutineContract | null = null,
 ): FlowOutcome {
   const states: (FlowState | null)[] = [];
   for (let i = 0; i < cfg.n; i++) {
@@ -1759,7 +1789,7 @@ export function solveFlow(
       continue;
     }
     const insn = insns[index] as DecodedInsn;
-    const applied = applyInsn(state, insn, profile, callTargets);
+    const applied = applyInsn(state, insn, profile, callTargets, callerContract);
     if (applied.ok === false) {
       return { ok: false, violation: applied.violation };
     }
@@ -1789,6 +1819,9 @@ export function solveFlow(
     }
 
     if (insn.opClass === "jmp") {
+      if (tailCallOffsets !== null && tailCallOffsets.has(insn.offset)) {
+        continue;
+      }
       const targetIndex = findTarget(insns, index, cfg, false);
       if (targetIndex >= 0) {
         const problem = deliver(index, targetIndex, out);
@@ -1814,7 +1847,189 @@ export function solveFlow(
     }
     resolved.push(state);
   }
+  if (cfg.loops.length > 0) {
+    const narrowed = narrowFlow(
+      insns,
+      cfg,
+      normalizeState(initial),
+      resolved,
+      isHeader,
+      profile,
+      callTargets,
+      tailCallOffsets,
+      callerContract,
+    );
+    return { ok: true, states: narrowed };
+  }
   return { ok: true, states: resolved };
+}
+
+function stepOutEdges(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  index: number,
+  out: FlowState,
+  tailCallOffsets: ReadonlySet<number> | null,
+  emit: (to: number, edgeState: FlowState) => boolean,
+): boolean {
+  const insn = insns[index] as DecodedInsn;
+  if (insn.opClass === "ret") {
+    return true;
+  }
+  if (insn.opClass === "jcc" && insn.condition !== null) {
+    const taken = refineOnBranch(out, insn.condition);
+    const fall = refineOnBranch(out, negateCondition(insn.condition));
+    if (!insn.terminates && fall !== null) {
+      if (!emit(index + 1, normalizeState(fall))) return false;
+    }
+    if (insn.branchTarget !== null && taken !== null) {
+      const targetIndex = cfg.succ[index] !== undefined ? findTarget(insns, index, cfg, true) : -1;
+      if (targetIndex >= 0) {
+        if (!emit(targetIndex, normalizeState(taken))) return false;
+      }
+    }
+    return true;
+  }
+  if (insn.opClass === "jmp") {
+    if (tailCallOffsets !== null && tailCallOffsets.has(insn.offset)) {
+      return true;
+    }
+    const targetIndex = findTarget(insns, index, cfg, false);
+    if (targetIndex >= 0) {
+      if (!emit(targetIndex, normalizeState(out))) return false;
+    }
+    return true;
+  }
+  if (!insn.terminates) {
+    if (!emit(index + 1, normalizeState(out))) return false;
+  }
+  return true;
+}
+
+/**
+ * Sound post-fixpoint narrowing for bounded loops: after widening reaches a post-fixpoint,
+ * re-joins each loop header from its incoming edges (keeping the guard's upper bound that
+ * widening jumped past), propagates through the body in RPO, and adopts the candidate ONLY
+ * after explicitly verifying `F(candidate) <= candidate` on every edge of the CFG.
+ */
+function narrowFlow(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  initial: FlowState,
+  widened: FlowState[],
+  isHeader: Uint8Array,
+  profile: LeafProfile,
+  callTargets: ReadonlyMap<number, CallTarget> | null,
+  tailCallOffsets: ReadonlySet<number> | null,
+  callerContract: RoutineContract | null,
+): FlowState[] {
+  let current = widened;
+  for (let round = 0; round < 2; round++) {
+    // 1. Collect exact joined incoming states at every node under `current`.
+    const joined: (FlowState | null)[] = new Array<FlowState | null>(cfg.n);
+    for (let i = 0; i < cfg.n; i++) joined[i] = null;
+    joined[0] = initial;
+
+    let stepOk = true;
+    for (let i = 0; i < cfg.n; i++) {
+      const applied = applyInsn(current[i] as FlowState, insns[i] as DecodedInsn, profile, callTargets, callerContract);
+      if (applied.ok === false) {
+        stepOk = false;
+        break;
+      }
+      const ok = stepOutEdges(insns, cfg, i, applied.state, tailCallOffsets, (to, edgeState) => {
+        const prev = joined[to];
+        if (prev === null || prev === undefined) {
+          joined[to] = edgeState;
+          return true;
+        }
+        const merged = joinState(prev, edgeState);
+        if (merged === null) return false;
+        joined[to] = merged;
+        return true;
+      });
+      if (!ok) {
+        stepOk = false;
+        break;
+      }
+    }
+    if (!stepOk) break;
+
+    // 2. Propagate tightened headers forward in RPO.
+    const cand: (FlowState | null)[] = new Array<FlowState | null>(cfg.n);
+    for (let i = 0; i < cfg.n; i++) cand[i] = null;
+    cand[0] = isHeader[0] === 1 && joined[0] !== null ? joined[0] : initial;
+
+    for (let k = 0; k < cfg.rpo.length; k++) {
+      const idx = cfg.rpo[k] as number;
+      if (isHeader[idx] === 1 && joined[idx] !== null) {
+        cand[idx] = joined[idx] as FlowState;
+      }
+      const st = cand[idx] ?? (current[idx] as FlowState);
+      cand[idx] = st;
+      const applied = applyInsn(st, insns[idx] as DecodedInsn, profile, callTargets, callerContract);
+      if (applied.ok === false) {
+        stepOk = false;
+        break;
+      }
+      const ok = stepOutEdges(insns, cfg, idx, applied.state, tailCallOffsets, (to, edgeState) => {
+        if (isHeader[to] === 1) {
+          return true;
+        }
+        const prev = cand[to];
+        if (prev === null || prev === undefined) {
+          cand[to] = edgeState;
+          return true;
+        }
+        const merged = joinState(prev, edgeState);
+        if (merged === null) return false;
+        cand[to] = merged;
+        return true;
+      });
+      if (!ok) {
+        stepOk = false;
+        break;
+      }
+    }
+    if (!stepOk) break;
+
+    const finalized: FlowState[] = new Array<FlowState>(cfg.n);
+    for (let i = 0; i < cfg.n; i++) {
+      finalized[i] = cand[i] ?? (current[i] as FlowState);
+    }
+
+    // 3. Verify `F(finalized) <= finalized` on every edge before adopting.
+    if (!stateLeq(initial, finalized[0] as FlowState)) {
+      break;
+    }
+    let sound = true;
+    for (let i = 0; i < cfg.n; i++) {
+      const applied = applyInsn(finalized[i] as FlowState, insns[i] as DecodedInsn, profile, callTargets, callerContract);
+      if (applied.ok === false) {
+        sound = false;
+        break;
+      }
+      const ok = stepOutEdges(insns, cfg, i, applied.state, tailCallOffsets, (to, edgeState) => {
+        return stateLeq(edgeState, finalized[to] as FlowState);
+      });
+      if (!ok) {
+        sound = false;
+        break;
+      }
+    }
+    if (!sound) break;
+
+    let changed = false;
+    for (let i = 0; i < cfg.n; i++) {
+      if (!equalState(current[i] as FlowState, finalized[i] as FlowState)) {
+        changed = true;
+        break;
+      }
+    }
+    current = finalized;
+    if (!changed) break;
+  }
+  return current;
 }
 
 function findTarget(insns: readonly DecodedInsn[], index: number, cfg: Cfg, differing: boolean): number {

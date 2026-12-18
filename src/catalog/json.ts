@@ -24,7 +24,7 @@ const MAX_JSON_DEPTH = 32;
 /** The most keys one object may hold. Past this the refusal is cheaper than the parse. */
 const MAX_OBJECT_KEYS = 4096;
 /** The largest JSON text the evaluator parses, in characters. */
-const MAX_JSON_CHARS = 1_048_576;
+export const MAX_JSON_CHARS = 1_048_576;
 
 type Cursor = { text: string; pos: number };
 
