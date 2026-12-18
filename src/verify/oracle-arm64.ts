@@ -1,0 +1,1107 @@
+/**
+ * The second AArch64 decoder: the verifier's independent in-process cross-check.
+ *
+ * `decode-arm64.ts` walks the ARMv8-A `op0` hierarchy and emits structured facts.
+ * This module reads the same 4-byte little-endian words a different way: it scans a
+ * flat declarative `(word & mask) === match` encoding table, decodes bitfields and
+ * bitmask immediates with independent logic, and renders each word as an AArch64
+ * mnemonic and textual operand string (`OracleInsn`).
+ *
+ * It shares no decode logic, no register tables, and no bitmask helpers with
+ * `decode-arm64.ts`. Anything it does not recognize is a fail-closed failure.
+ */
+import { sliceHex } from "./bytes.ts";
+import type { OracleDecodeFailure, OracleDecodeResult, OracleInsn } from "./oracle-x64.ts";
+
+export type { OracleDecodeFailure, OracleDecodeResult, OracleInsn };
+
+export const ORACLE_ARM64_NAME = "builtin-arm64";
+
+type WordResult = { ok: true; insn: OracleInsn } | OracleDecodeFailure;
+
+const X_SP: readonly string[] = [
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+  "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+  "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23",
+  "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp",
+];
+
+const X_ZR: readonly string[] = [
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+  "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+  "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23",
+  "x24", "x25", "x26", "x27", "x28", "x29", "x30", "xzr",
+];
+
+const W_SP: readonly string[] = [
+  "w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7",
+  "w8", "w9", "w10", "w11", "w12", "w13", "w14", "w15",
+  "w16", "w17", "w18", "w19", "w20", "w21", "w22", "w23",
+  "w24", "w25", "w26", "w27", "w28", "w29", "w30", "wsp",
+];
+
+const W_ZR: readonly string[] = [
+  "w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7",
+  "w8", "w9", "w10", "w11", "w12", "w13", "w14", "w15",
+  "w16", "w17", "w18", "w19", "w20", "w21", "w22", "w23",
+  "w24", "w25", "w26", "w27", "w28", "w29", "w30", "wzr",
+];
+
+const COND_CODE: readonly string[] = [
+  "eq", "ne", "hs", "lo", "mi", "pl", "vs", "vc",
+  "hi", "ls", "ge", "lt", "gt", "le", "al", "nv",
+];
+
+const SHIFT_NAMES: readonly string[] = ["lsl", "lsr", "asr", "ror"];
+const EXTEND_NAMES: readonly string[] = ["uxtb", "uxth", "uxtw", "uxtx", "sxtb", "sxth", "sxtw", "sxtx"];
+
+function gpr(idx: number, wide: boolean, sp: boolean): string {
+  const n = idx & 31;
+  if (wide) return (sp ? X_SP[n] : X_ZR[n]) as string;
+  return (sp ? W_SP[n] : W_ZR[n]) as string;
+}
+
+function fpReg(idx: number, tag: string): string {
+  return tag + String(idx & 31);
+}
+
+function vecArr(idx: number, arr: string): string {
+  return "v" + String(idx & 31) + "." + arr;
+}
+
+function arrName(size: number, q: number): string {
+  if (size === 0) return q === 1 ? "16b" : "8b";
+  if (size === 1) return q === 1 ? "8h" : "4h";
+  if (size === 2) return q === 1 ? "4s" : "2s";
+  return "2d";
+}
+
+function hexSigned(val: number): string {
+  return val < 0 ? "-0x" + (-val).toString(16) : "0x" + val.toString(16);
+}
+
+function sext(raw: number, width: number): number {
+  const signBit = 1 << (width - 1);
+  return (raw & signBit) !== 0 ? raw - (1 << width) : raw;
+}
+
+function failAt(bytes: readonly number[], offset: number, message: string): OracleDecodeFailure {
+  return { ok: false, offset, bytesHex: sliceHex(bytes, offset, offset + 4), message };
+}
+
+function okInsn(bytes: readonly number[], offset: number, mnemonic: string, operands: string): WordResult {
+  return {
+    ok: true,
+    insn: {
+      offset,
+      length: 4,
+      bytesHex: sliceHex(bytes, offset, offset + 4),
+      mnemonic,
+      operands,
+    },
+  };
+}
+
+/**
+ * Independent logical bitmask immediate decoder using `Math.clz32` and explicit
+ * per-element rotation/replication. Returns formatted hex string or null when invalid.
+ */
+function formatBitmaskImm(nBit: number, imms: number, immr: number, wide: boolean): string | null {
+  if (!wide && nBit === 1) return null;
+  const pattern = ((nBit << 6) | ((imms ^ 0x3f) & 0x3f)) & 0x7f;
+  if (pattern === 0) return null;
+  const highest = 31 - Math.clz32(pattern);
+  if (highest < 1) return null;
+  const size = 1 << highest;
+  const maskLevels = size - 1;
+  const s = imms & maskLevels;
+  const r = immr & maskLevels;
+  if (s === maskLevels) return null;
+
+  // Build 32-bit element or 64-bit element using two 32-bit halves.
+  const onesCount = s + 1;
+  let lo = 0;
+  let hi = 0;
+  if (size <= 32) {
+    let elem = onesCount === 32 ? 0xffffffff : (((1 << onesCount) - 1) >>> 0);
+    // Rotate right within `size` bits by `r`.
+    if (r !== 0) {
+      elem = ((elem >>> r) | ((elem << (size - r)) >>> 0)) & (size === 32 ? 0xffffffff : ((1 << size) - 1));
+      elem = elem >>> 0;
+    }
+    // Replicate across 32 bits.
+    let rep = 0;
+    for (let pos = 0; pos < 32; pos += size) {
+      rep = (rep | ((elem << pos) >>> 0)) >>> 0;
+    }
+    lo = rep;
+    hi = wide ? rep : 0;
+  } else {
+    // size === 64 (wide must be true)
+    let baseLo = onesCount >= 32 ? 0xffffffff : (((1 << onesCount) - 1) >>> 0);
+    let baseHi = onesCount <= 32 ? 0 : (((1 << (onesCount - 32)) - 1) >>> 0);
+    // Rotate right 64-bit (baseHi:baseLo) by r (0..63).
+    if (r === 0) {
+      lo = baseLo;
+      hi = baseHi;
+    } else if (r < 32) {
+      lo = ((baseLo >>> r) | (baseHi << (32 - r))) >>> 0;
+      hi = ((baseHi >>> r) | (baseLo << (32 - r))) >>> 0;
+    } else if (r === 32) {
+      lo = baseHi;
+      hi = baseLo;
+    } else {
+      const k = r - 32;
+      lo = ((baseHi >>> k) | (baseLo << (32 - k))) >>> 0;
+      hi = ((baseLo >>> k) | (baseHi << (32 - k))) >>> 0;
+    }
+  }
+  if (!wide || hi === 0) {
+    return "#0x" + (lo >>> 0).toString(16);
+  }
+  return "#0x" + (hi >>> 0).toString(16) + (lo >>> 0).toString(16).padStart(8, "0");
+}
+
+type PatternKind =
+  | "adr"
+  | "addsub_imm"
+  | "log_imm"
+  | "mov_wide"
+  | "bitfield"
+  | "extract"
+  | "branch_imm"
+  | "cond_branch"
+  | "cbz"
+  | "tbz"
+  | "ret"
+  | "svc"
+  | "nop"
+  | "ldr_lit"
+  | "ldst_pair"
+  | "ldst_uimm"
+  | "ldst_imm9"
+  | "ldst_regoff"
+  | "log_reg"
+  | "addsub_shift"
+  | "addsub_ext"
+  | "addsub_carry"
+  | "ccmp"
+  | "csel"
+  | "dp2src"
+  | "dp1src"
+  | "dp3src"
+  | "fp3src"
+  | "fp_int_cvt"
+  | "fp2src"
+  | "fcsel"
+  | "fp1src"
+  | "fcmp"
+  | "fp_imm"
+  | "neon_3same"
+  | "neon_copy"
+  | "neon_perm"
+  | "neon_ext"
+  | "neon_tbl"
+  | "neon_2misc"
+  | "neon_across"
+  | "neon_modimm"
+  | "neon_shimm";
+
+type PatternEntry = {
+  mask: number;
+  match: number;
+  kind: PatternKind;
+};
+
+/**
+ * Flat mask/match table derived from the ARMv8-A A64 fixed-bit encoding diagrams.
+ * Order is unambiguous because every pair of entries has disjoint fixed bits.
+ */
+const PATTERNS: readonly PatternEntry[] = [
+  // Exact single-word / tightly masked system/branch forms first
+  { mask: 0xffffffff, match: 0xd503201f, kind: "nop" },
+  { mask: 0xfffffc1f, match: 0xd65f0000, kind: "ret" },
+  { mask: 0xffe0001f, match: 0xd4000001, kind: "svc" },
+
+  // Branches
+  { mask: 0x7c000000, match: 0x14000000, kind: "branch_imm" },
+  { mask: 0xff000010, match: 0x54000000, kind: "cond_branch" },
+  { mask: 0x7e000000, match: 0x34000000, kind: "cbz" },
+  { mask: 0x7e000000, match: 0x36000000, kind: "tbz" },
+
+  // Data Processing — Immediate
+  { mask: 0x1f000000, match: 0x10000000, kind: "adr" },
+  { mask: 0x1f800000, match: 0x11000000, kind: "addsub_imm" },
+  { mask: 0x1f800000, match: 0x12000000, kind: "log_imm" },
+  { mask: 0x1f800000, match: 0x12800000, kind: "mov_wide" },
+  { mask: 0x1f800000, match: 0x13000000, kind: "bitfield" },
+  { mask: 0x1f800000, match: 0x13800000, kind: "extract" },
+
+  // Loads and Stores
+  { mask: 0x3b000000, match: 0x18000000, kind: "ldr_lit" },
+  { mask: 0x3a000000, match: 0x28000000, kind: "ldst_pair" },
+  { mask: 0x3b000000, match: 0x39000000, kind: "ldst_uimm" },
+  { mask: 0x3b200000, match: 0x38000000, kind: "ldst_imm9" },
+  { mask: 0x3b200c00, match: 0x38200800, kind: "ldst_regoff" },
+
+  // Data Processing — Register
+  { mask: 0x1f000000, match: 0x0a000000, kind: "log_reg" },
+  { mask: 0x1f200000, match: 0x0b000000, kind: "addsub_shift" },
+  { mask: 0x1fe00000, match: 0x0b200000, kind: "addsub_ext" },
+  { mask: 0x1fe0fc00, match: 0x1a000000, kind: "addsub_carry" },
+  { mask: 0x3fe00410, match: 0x3a400000, kind: "ccmp" },
+  { mask: 0x3fe00800, match: 0x1a800000, kind: "csel" },
+  { mask: 0x7fe00000, match: 0x1ac00000, kind: "dp2src" },
+  { mask: 0x7fff0000, match: 0x5ac00000, kind: "dp1src" },
+  { mask: 0x7f000000, match: 0x1b000000, kind: "dp3src" },
+
+  // Scalar Floating-Point
+  { mask: 0xff000000, match: 0x1f000000, kind: "fp3src" },
+  { mask: 0x7f20fc00, match: 0x1e200000, kind: "fp_int_cvt" },
+  { mask: 0xff200c00, match: 0x1e200800, kind: "fp2src" },
+  { mask: 0xff200c00, match: 0x1e200c00, kind: "fcsel" },
+  { mask: 0xff207c00, match: 0x1e204000, kind: "fp1src" },
+  { mask: 0xff20fc07, match: 0x1e202000, kind: "fcmp" },
+  { mask: 0xff201fe0, match: 0x1e201000, kind: "fp_imm" },
+
+  // Advanced SIMD (NEON)
+  { mask: 0x9f200400, match: 0x0e200400, kind: "neon_3same" },
+  { mask: 0x9fe08400, match: 0x0e000400, kind: "neon_copy" },
+  { mask: 0xbf208c00, match: 0x0e000800, kind: "neon_perm" },
+  { mask: 0xbfe08400, match: 0x2e000000, kind: "neon_ext" },
+  { mask: 0xbfe08c00, match: 0x0e000000, kind: "neon_tbl" },
+  { mask: 0x9f3e0c00, match: 0x0e200800, kind: "neon_2misc" },
+  { mask: 0x9f3e0c00, match: 0x0e300800, kind: "neon_across" },
+  { mask: 0x9ff80c00, match: 0x0f000400, kind: "neon_modimm" },
+  { mask: 0x9f800400, match: 0x0f000400, kind: "neon_shimm" },
+];
+
+type SingleMemInfo = { mnem: string; rt: string; scale: number; isLoad: boolean };
+
+function singleMemInfo(size: number, v: number, opc: number, rtIdx: number, unscaled: boolean): SingleMemInfo | null {
+  const u = unscaled ? "u" : "";
+  if (v === 0) {
+    if (size === 0) {
+      if (opc === 0) return { mnem: "st" + u + "rb", rt: gpr(rtIdx, false, false), scale: 1, isLoad: false };
+      if (opc === 1) return { mnem: "ld" + u + "rb", rt: gpr(rtIdx, false, false), scale: 1, isLoad: true };
+      if (opc === 2) return { mnem: "ld" + u + "rsb", rt: gpr(rtIdx, true, false), scale: 1, isLoad: true };
+      return { mnem: "ld" + u + "rsb", rt: gpr(rtIdx, false, false), scale: 1, isLoad: true };
+    }
+    if (size === 1) {
+      if (opc === 0) return { mnem: "st" + u + "rh", rt: gpr(rtIdx, false, false), scale: 2, isLoad: false };
+      if (opc === 1) return { mnem: "ld" + u + "rh", rt: gpr(rtIdx, false, false), scale: 2, isLoad: true };
+      if (opc === 2) return { mnem: "ld" + u + "rsh", rt: gpr(rtIdx, true, false), scale: 2, isLoad: true };
+      return { mnem: "ld" + u + "rsh", rt: gpr(rtIdx, false, false), scale: 2, isLoad: true };
+    }
+    if (size === 2) {
+      if (opc === 0) return { mnem: "st" + u + "r", rt: gpr(rtIdx, false, false), scale: 4, isLoad: false };
+      if (opc === 1) return { mnem: "ld" + u + "r", rt: gpr(rtIdx, false, false), scale: 4, isLoad: true };
+      if (opc === 2) return { mnem: "ld" + u + "rsw", rt: gpr(rtIdx, true, false), scale: 4, isLoad: true };
+      return null;
+    }
+    if (opc === 0) return { mnem: "st" + u + "r", rt: gpr(rtIdx, true, false), scale: 8, isLoad: false };
+    if (opc === 1) return { mnem: "ld" + u + "r", rt: gpr(rtIdx, true, false), scale: 8, isLoad: true };
+    return null;
+  }
+  if (size === 0 && (opc === 2 || opc === 3)) {
+    const isLoad = opc === 3;
+    return { mnem: (isLoad ? "ld" : "st") + u + "r", rt: fpReg(rtIdx, "q"), scale: 16, isLoad };
+  }
+  if (opc === 0 || opc === 1) {
+    const tags = ["b", "h", "s", "d"];
+    const isLoad = opc === 1;
+    return { mnem: (isLoad ? "ld" : "st") + u + "r", rt: fpReg(rtIdx, tags[size] as string), scale: 1 << size, isLoad };
+  }
+  return null;
+}
+
+function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: readonly number[]): WordResult | null {
+  const rd = word & 31;
+  const rn = (word >>> 5) & 31;
+  const rm = (word >>> 16) & 31;
+  const wide = (word >>> 31) === 1;
+
+  if (kind === "nop") return okInsn(bytes, offset, "nop", "");
+  if (kind === "ret") return okInsn(bytes, offset, "ret", rn === 30 ? "" : gpr(rn, true, false));
+  if (kind === "svc") return okInsn(bytes, offset, "svc", "#" + hexSigned((word >>> 5) & 0xffff));
+
+  if (kind === "branch_imm") {
+    const delta = sext(word & 0x03ffffff, 26) * 4;
+    return okInsn(bytes, offset, wide ? "bl" : "b", hexSigned(offset + delta));
+  }
+  if (kind === "cond_branch") {
+    const delta = sext((word >>> 5) & 0x7ffff, 19) * 4;
+    return okInsn(bytes, offset, "b." + (COND_CODE[word & 15] as string), hexSigned(offset + delta));
+  }
+  if (kind === "cbz") {
+    const nz = ((word >>> 24) & 1) === 1;
+    const delta = sext((word >>> 5) & 0x7ffff, 19) * 4;
+    return okInsn(bytes, offset, nz ? "cbnz" : "cbz", gpr(rd, wide, false) + ", " + hexSigned(offset + delta));
+  }
+  if (kind === "tbz") {
+    const b5 = word >>> 31;
+    const nz = ((word >>> 24) & 1) === 1;
+    const bitNum = (b5 << 5) | ((word >>> 19) & 31);
+    const delta = sext((word >>> 5) & 0x3fff, 14) * 4;
+    return okInsn(bytes, offset, nz ? "tbnz" : "tbz", gpr(rd, b5 === 1, false) + ", #" + String(bitNum) + ", " + hexSigned(offset + delta));
+  }
+
+  if (kind === "adr") {
+    const raw = (((word >>> 5) & 0x7ffff) << 2) | ((word >>> 29) & 3);
+    const delta = sext(raw, 21) * (wide ? 4096 : 1);
+    return okInsn(bytes, offset, wide ? "adrp" : "adr", gpr(rd, true, false) + ", " + hexSigned(delta));
+  }
+  if (kind === "addsub_imm") {
+    const sub = ((word >>> 30) & 1) === 1;
+    const setFlags = ((word >>> 29) & 1) === 1;
+    const sh = (word >>> 22) & 1;
+    const imm12 = (word >>> 10) & 0xfff;
+    const imm = sh === 1 ? imm12 << 12 : imm12;
+    const rnText = gpr(rn, wide, true);
+    const rdText = gpr(rd, wide, !setFlags);
+    if (setFlags && rd === 31) {
+      return okInsn(bytes, offset, sub ? "cmp" : "cmn", rnText + ", #" + hexSigned(imm));
+    }
+    if (!sub && !setFlags && sh === 0 && imm12 === 0 && (rd === 31 || rn === 31)) {
+      return okInsn(bytes, offset, "mov", rdText + ", " + rnText);
+    }
+    const mnem = sub ? (setFlags ? "subs" : "sub") : (setFlags ? "adds" : "add");
+    return okInsn(bytes, offset, mnem, rdText + ", " + rnText + ", #" + hexSigned(imm));
+  }
+  if (kind === "log_imm") {
+    const opc = (word >>> 29) & 3;
+    const nBit = (word >>> 22) & 1;
+    const immr = (word >>> 16) & 0x3f;
+    const imms = (word >>> 10) & 0x3f;
+    const immText = formatBitmaskImm(nBit, imms, immr, wide);
+    if (immText === null) return failAt(bytes, offset, "invalid logical bitmask immediate");
+    const rnText = gpr(rn, wide, false);
+    const rdText = gpr(rd, wide, opc !== 3);
+    if (opc === 3 && rd === 31) return okInsn(bytes, offset, "tst", rnText + ", " + immText);
+    if (opc === 1 && rn === 31) return okInsn(bytes, offset, "mov", rdText + ", " + immText);
+    const mnems = ["and", "orr", "eor", "ands"];
+    return okInsn(bytes, offset, mnems[opc] as string, rdText + ", " + rnText + ", " + immText);
+  }
+  if (kind === "mov_wide") {
+    const opc = (word >>> 29) & 3;
+    const hw = (word >>> 21) & 3;
+    const imm16 = (word >>> 5) & 0xffff;
+    if (opc === 1) return failAt(bytes, offset, "unallocated move-wide opc");
+    if (!wide && hw >= 2) return failAt(bytes, offset, "invalid 32-bit move-wide hw");
+    const mnem = opc === 0 ? "movn" : opc === 2 ? "movz" : "movk";
+    const shiftText = hw === 0 ? "" : ", lsl #" + String(hw * 16);
+    return okInsn(bytes, offset, mnem, gpr(rd, wide, false) + ", #" + hexSigned(imm16) + shiftText);
+  }
+  if (kind === "bitfield") {
+    const opc = (word >>> 29) & 3;
+    const nBit = (word >>> 22) & 1;
+    const immr = (word >>> 16) & 0x3f;
+    const imms = (word >>> 10) & 0x3f;
+    if (opc === 3 || nBit !== (wide ? 1 : 0)) return failAt(bytes, offset, "invalid bitfield encoding");
+    if (!wide && (immr >= 32 || imms >= 32)) return failAt(bytes, offset, "invalid 32-bit bitfield imm");
+    const maxBit = wide ? 63 : 31;
+    // The alias operands are (lsb, width), not the encoded (immr, imms). An alias that
+    // shifts the field left (sbfiz, ubfiz, bfi, bfc) places it at `(-immr) mod size` and
+    // takes its width from `imms + 1`. An alias that extracts from the right (sbfx, ubfx,
+    // bfxil) keeps `immr` as the least significant bit and spans `immr..imms`, so its width
+    // is `imms - immr + 1`. `ubfx x0, x1, #4, #8` encodes immr 4, imms 11.
+    const size = wide ? 64 : 32;
+    const width = imms + 1;
+    const extractWidth = imms - immr + 1;
+    const leftLsb = (size - immr) % size;
+    const rdText = gpr(rd, wide, false);
+    const rnText = gpr(rn, wide, false);
+    if (opc === 0) {
+      if (imms === maxBit) return okInsn(bytes, offset, "asr", rdText + ", " + rnText + ", #" + String(immr));
+      if (immr === 0 && (imms === 7 || imms === 15 || (wide && imms === 31))) {
+        const ext = imms === 7 ? "sxtb" : imms === 15 ? "sxth" : "sxtw";
+        return okInsn(bytes, offset, ext, rdText + ", " + gpr(rn, false, false));
+      }
+      if (imms < immr) {
+        return okInsn(bytes, offset, "sbfiz", rdText + ", " + rnText + ", #" + String(leftLsb) + ", #" + String(width));
+      }
+      return okInsn(bytes, offset, "sbfx", rdText + ", " + rnText + ", #" + String(immr) + ", #" + String(extractWidth));
+    }
+    if (opc === 2) {
+      if (imms === maxBit) return okInsn(bytes, offset, "lsr", rdText + ", " + rnText + ", #" + String(immr));
+      if (imms + 1 === immr) return okInsn(bytes, offset, "lsl", rdText + ", " + rnText + ", #" + String(maxBit + 1 - immr));
+      if (!wide && immr === 0 && (imms === 7 || imms === 15)) {
+        return okInsn(bytes, offset, imms === 7 ? "uxtb" : "uxth", rdText + ", " + rnText);
+      }
+      if (imms < immr) {
+        return okInsn(bytes, offset, "ubfiz", rdText + ", " + rnText + ", #" + String(leftLsb) + ", #" + String(width));
+      }
+      return okInsn(bytes, offset, "ubfx", rdText + ", " + rnText + ", #" + String(immr) + ", #" + String(extractWidth));
+    }
+    if (rn === 31 && imms < immr) return okInsn(bytes, offset, "bfc", rdText + ", #" + String(leftLsb) + ", #" + String(width));
+    if (imms < immr) {
+      return okInsn(bytes, offset, "bfi", rdText + ", " + rnText + ", #" + String(leftLsb) + ", #" + String(width));
+    }
+    return okInsn(bytes, offset, "bfxil", rdText + ", " + rnText + ", #" + String(immr) + ", #" + String(extractWidth));
+  }
+  if (kind === "extract") {
+    const op21 = (word >>> 29) & 3;
+    const nBit = (word >>> 22) & 1;
+    const o0 = (word >>> 21) & 1;
+    const imms = (word >>> 10) & 0x3f;
+    if (op21 !== 0 || o0 !== 0 || nBit !== (wide ? 1 : 0)) return failAt(bytes, offset, "invalid extract encoding");
+    if (!wide && imms >= 32) return failAt(bytes, offset, "invalid 32-bit extract imms");
+    const rdText = gpr(rd, wide, false);
+    const rnText = gpr(rn, wide, false);
+    if (rn === rm) return okInsn(bytes, offset, "ror", rdText + ", " + rnText + ", #" + String(imms));
+    return okInsn(bytes, offset, "extr", rdText + ", " + rnText + ", " + gpr(rm, wide, false) + ", #" + String(imms));
+  }
+
+  if (kind === "ldr_lit") {
+    const opc = (word >>> 30) & 3;
+    const v = (word >>> 26) & 1;
+    const target = offset + sext((word >>> 5) & 0x7ffff, 19) * 4;
+    if (v === 0) {
+      if (opc === 3) return failAt(bytes, offset, "prfm literal refused");
+      const mnem = opc === 2 ? "ldrsw" : "ldr";
+      return okInsn(bytes, offset, mnem, gpr(rd, opc !== 0, false) + ", " + hexSigned(target));
+    }
+    if (opc === 3) return failAt(bytes, offset, "invalid SIMD literal load");
+    const tags = ["s", "d", "q"];
+    return okInsn(bytes, offset, "ldr", fpReg(rd, tags[opc] as string) + ", " + hexSigned(target));
+  }
+
+  if (kind === "ldst_pair") {
+    const opc = (word >>> 30) & 3;
+    const v = (word >>> 26) & 1;
+    const mode = (word >>> 23) & 7;
+    const isLoad = ((word >>> 22) & 1) === 1;
+    const imm7 = (word >>> 15) & 0x7f;
+    const rt2 = (word >>> 10) & 31;
+    if (mode !== 1 && mode !== 2 && mode !== 3) return failAt(bytes, offset, "unsupported pair mode");
+    if (opc === 3 || (v === 0 && opc === 1 && !isLoad)) return failAt(bytes, offset, "invalid pair opc");
+    if (isLoad && rd === rt2) return failAt(bytes, offset, "ldp identical target registers");
+    const wback = mode === 1 || mode === 3;
+    if (v === 0 && wback && rn !== 31 && (rd === rn || rt2 === rn)) {
+      return failAt(bytes, offset, "writeback pair base collision");
+    }
+    let scale: number;
+    let t1: string;
+    let t2: string;
+    let mnem: string;
+    if (v === 0) {
+      scale = opc === 2 ? 8 : 4;
+      const is64 = opc !== 0;
+      t1 = gpr(rd, is64, false);
+      t2 = gpr(rt2, is64, false);
+      mnem = opc === 1 ? "ldpsw" : isLoad ? "ldp" : "stp";
+    } else {
+      scale = opc === 0 ? 4 : opc === 1 ? 8 : 16;
+      const tag = opc === 0 ? "s" : opc === 1 ? "d" : "q";
+      t1 = fpReg(rd, tag);
+      t2 = fpReg(rt2, tag);
+      mnem = isLoad ? "ldp" : "stp";
+    }
+    const base = gpr(rn, true, true);
+    const disp = sext(imm7, 7) * scale;
+    const addr =
+      mode === 1 ? "[" + base + "], #" + hexSigned(disp) :
+      mode === 3 ? "[" + base + ", #" + hexSigned(disp) + "]!" :
+      disp === 0 ? "[" + base + "]" : "[" + base + ", #" + hexSigned(disp) + "]";
+    return okInsn(bytes, offset, mnem, t1 + ", " + t2 + ", " + addr);
+  }
+
+  if (kind === "ldst_uimm") {
+    const info = singleMemInfo((word >>> 30) & 3, (word >>> 26) & 1, (word >>> 22) & 3, rd, false);
+    if (info === null) return failAt(bytes, offset, "invalid unsigned-immediate load/store");
+    const disp = ((word >>> 10) & 0xfff) * info.scale;
+    const base = gpr(rn, true, true);
+    const addr = disp === 0 ? "[" + base + "]" : "[" + base + ", #" + hexSigned(disp) + "]";
+    return okInsn(bytes, offset, info.mnem, info.rt + ", " + addr);
+  }
+
+  if (kind === "ldst_imm9") {
+    const mode = (word >>> 10) & 3;
+    if (mode === 2) return failAt(bytes, offset, "unprivileged load/store refused");
+    const v = (word >>> 26) & 1;
+    const info = singleMemInfo((word >>> 30) & 3, v, (word >>> 22) & 3, rd, mode === 0);
+    if (info === null) return failAt(bytes, offset, "invalid imm9 load/store");
+    if (v === 0 && (mode === 1 || mode === 3) && rn !== 31 && rd === rn) {
+      return failAt(bytes, offset, "writeback load/store base collision");
+    }
+    const simm9 = sext((word >>> 12) & 0x1ff, 9);
+    const base = gpr(rn, true, true);
+    const addr =
+      mode === 1 ? "[" + base + "], #" + hexSigned(simm9) :
+      mode === 3 ? "[" + base + ", #" + hexSigned(simm9) + "]!" :
+      simm9 === 0 ? "[" + base + "]" : "[" + base + ", #" + hexSigned(simm9) + "]";
+    return okInsn(bytes, offset, info.mnem, info.rt + ", " + addr);
+  }
+
+  if (kind === "ldst_regoff") {
+    const info = singleMemInfo((word >>> 30) & 3, (word >>> 26) & 1, (word >>> 22) & 3, rd, false);
+    if (info === null) return failAt(bytes, offset, "invalid reg-offset load/store");
+    const option = (word >>> 13) & 7;
+    if (option !== 2 && option !== 3 && option !== 6 && option !== 7) {
+      return failAt(bytes, offset, "invalid reg-offset option");
+    }
+    const sBit = (word >>> 12) & 1;
+    const base = gpr(rn, true, true);
+    const idx = gpr(rm, (option & 1) === 1, false);
+    const ext = option === 3 ? "lsl" : (EXTEND_NAMES[option] as string);
+    const shiftStr = sBit === 1 ? " " + ext + " #" + String(Math.log2(info.scale)) : (option === 3 ? "" : " " + ext);
+    return okInsn(bytes, offset, info.mnem, info.rt + ", [" + base + ", " + idx + (shiftStr === "" ? "" : "," + shiftStr) + "]");
+  }
+
+  if (kind === "log_reg") {
+    const opc = (word >>> 29) & 3;
+    const shift = (word >>> 22) & 3;
+    const nBit = (word >>> 21) & 1;
+    const imm6 = (word >>> 10) & 0x3f;
+    if (!wide && imm6 >= 32) return failAt(bytes, offset, "invalid 32-bit logical shift imm6");
+    const rdText = gpr(rd, wide, false);
+    const rnText = gpr(rn, wide, false);
+    const rmText = gpr(rm, wide, false);
+    const sh = imm6 === 0 && shift === 0 ? "" : ", " + (SHIFT_NAMES[shift] as string) + " #" + String(imm6);
+    if (opc === 1 && nBit === 0 && rn === 31 && shift === 0 && imm6 === 0) {
+      return okInsn(bytes, offset, "mov", rdText + ", " + rmText);
+    }
+    if (opc === 1 && nBit === 1 && rn === 31) {
+      return okInsn(bytes, offset, "mvn", rdText + ", " + rmText + sh);
+    }
+    if (opc === 3 && nBit === 0 && rd === 31) {
+      return okInsn(bytes, offset, "tst", rnText + ", " + rmText + sh);
+    }
+    const mnems = ["and", "bic", "orr", "orn", "eor", "eon", "ands", "bics"];
+    return okInsn(bytes, offset, mnems[(opc << 1) | nBit] as string, rdText + ", " + rnText + ", " + rmText + sh);
+  }
+
+  if (kind === "addsub_shift") {
+    const sub = ((word >>> 30) & 1) === 1;
+    const setFlags = ((word >>> 29) & 1) === 1;
+    const shift = (word >>> 22) & 3;
+    const imm6 = (word >>> 10) & 0x3f;
+    if (shift === 3 || (!wide && imm6 >= 32)) return failAt(bytes, offset, "invalid add/sub shifted reg");
+    const rdText = gpr(rd, wide, false);
+    const rnText = gpr(rn, wide, false);
+    const rmText = gpr(rm, wide, false);
+    const sh = imm6 === 0 && shift === 0 ? "" : ", " + (SHIFT_NAMES[shift] as string) + " #" + String(imm6);
+    if (setFlags && rd === 31) return okInsn(bytes, offset, sub ? "cmp" : "cmn", rnText + ", " + rmText + sh);
+    if (sub && rn === 31) return okInsn(bytes, offset, setFlags ? "negs" : "neg", rdText + ", " + rmText + sh);
+    const mnem = sub ? (setFlags ? "subs" : "sub") : (setFlags ? "adds" : "add");
+    return okInsn(bytes, offset, mnem, rdText + ", " + rnText + ", " + rmText + sh);
+  }
+
+  if (kind === "addsub_ext") {
+    const sub = ((word >>> 30) & 1) === 1;
+    const setFlags = ((word >>> 29) & 1) === 1;
+    const option = (word >>> 13) & 7;
+    const imm3 = (word >>> 10) & 7;
+    if (imm3 > 4) return failAt(bytes, offset, "invalid add/sub extended imm3");
+    const rmWide = wide && (option === 3 || option === 7);
+    const rdText = gpr(rd, wide, !setFlags);
+    const rnText = gpr(rn, wide, true);
+    const rmText = gpr(rm, rmWide, false);
+    const ext = ", " + (EXTEND_NAMES[option] as string) + (imm3 === 0 ? "" : " #" + String(imm3));
+    if (setFlags && rd === 31) return okInsn(bytes, offset, sub ? "cmp" : "cmn", rnText + ", " + rmText + ext);
+    const mnem = sub ? (setFlags ? "subs" : "sub") : (setFlags ? "adds" : "add");
+    return okInsn(bytes, offset, mnem, rdText + ", " + rnText + ", " + rmText + ext);
+  }
+
+  if (kind === "addsub_carry") {
+    const sub = ((word >>> 30) & 1) === 1;
+    const setFlags = ((word >>> 29) & 1) === 1;
+    const rdText = gpr(rd, wide, false);
+    const rnText = gpr(rn, wide, false);
+    const rmText = gpr(rm, wide, false);
+    if (sub && rn === 31) return okInsn(bytes, offset, setFlags ? "ngcs" : "ngc", rdText + ", " + rmText);
+    const mnem = sub ? (setFlags ? "sbcs" : "sbc") : (setFlags ? "adcs" : "adc");
+    return okInsn(bytes, offset, mnem, rdText + ", " + rnText + ", " + rmText);
+  }
+
+  if (kind === "ccmp") {
+    const sub = ((word >>> 30) & 1) === 1;
+    const isImm = ((word >>> 11) & 1) === 1;
+    const cond = COND_CODE[(word >>> 12) & 15] as string;
+    const nzcv = word & 15;
+    const rnText = gpr(rn, wide, false);
+    const op2 = isImm ? "#" + String(rm) : gpr(rm, wide, false);
+    return okInsn(bytes, offset, sub ? "ccmp" : "ccmn", rnText + ", " + op2 + ", #" + String(nzcv) + ", " + cond);
+  }
+
+  if (kind === "csel") {
+    const op = (word >>> 30) & 1;
+    const op2 = (word >>> 10) & 1;
+    const condIdx = (word >>> 12) & 15;
+    const invertible = (condIdx & 0xe) !== 0xe;
+    const rdText = gpr(rd, wide, false);
+    const rnText = gpr(rn, wide, false);
+    const rmText = gpr(rm, wide, false);
+    if (op === 0 && op2 === 1 && rn === 31 && rm === 31 && invertible) {
+      return okInsn(bytes, offset, "cset", rdText + ", " + (COND_CODE[condIdx ^ 1] as string));
+    }
+    if (op === 1 && op2 === 0 && rn === 31 && rm === 31 && invertible) {
+      return okInsn(bytes, offset, "csetm", rdText + ", " + (COND_CODE[condIdx ^ 1] as string));
+    }
+    if (rn === rm && rn !== 31 && invertible && !(op === 0 && op2 === 0)) {
+      const mnem = op === 0 ? "cinc" : op2 === 0 ? "cinv" : "cneg";
+      return okInsn(bytes, offset, mnem, rdText + ", " + rnText + ", " + (COND_CODE[condIdx ^ 1] as string));
+    }
+    const mnem = op === 0 ? (op2 === 0 ? "csel" : "csinc") : (op2 === 0 ? "csinv" : "csneg");
+    return okInsn(bytes, offset, mnem, rdText + ", " + rnText + ", " + rmText + ", " + (COND_CODE[condIdx] as string));
+  }
+
+  if (kind === "dp2src") {
+    const opc = (word >>> 10) & 0x3f;
+    let mnem = "";
+    if (opc === 2) mnem = "udiv";
+    else if (opc === 3) mnem = "sdiv";
+    else if (opc === 8) mnem = "lsl";
+    else if (opc === 9) mnem = "lsr";
+    else if (opc === 10) mnem = "asr";
+    else if (opc === 11) mnem = "ror";
+    else return failAt(bytes, offset, "unallocated dp2src opcode");
+    return okInsn(bytes, offset, mnem, gpr(rd, wide, false) + ", " + gpr(rn, wide, false) + ", " + gpr(rm, wide, false));
+  }
+
+  if (kind === "dp1src") {
+    const opc = (word >>> 10) & 0x3f;
+    let mnem = "";
+    if (opc === 0) mnem = "rbit";
+    else if (opc === 1) mnem = "rev16";
+    else if (opc === 2) mnem = wide ? "rev32" : "rev";
+    else if (opc === 3 && wide) mnem = "rev";
+    else if (opc === 4) mnem = "clz";
+    else if (opc === 5) mnem = "cls";
+    else return failAt(bytes, offset, "unallocated dp1src opcode");
+    return okInsn(bytes, offset, mnem, gpr(rd, wide, false) + ", " + gpr(rn, wide, false));
+  }
+
+  if (kind === "dp3src") {
+    const op31 = (word >>> 21) & 7;
+    const o0 = (word >>> 15) & 1;
+    const ra = (word >>> 10) & 31;
+    if (op31 === 0) {
+      const d = gpr(rd, wide, false);
+      const n = gpr(rn, wide, false);
+      const m = gpr(rm, wide, false);
+      if (ra === 31) return okInsn(bytes, offset, o0 === 0 ? "mul" : "mneg", d + ", " + n + ", " + m);
+      return okInsn(bytes, offset, o0 === 0 ? "madd" : "msub", d + ", " + n + ", " + m + ", " + gpr(ra, wide, false));
+    }
+    if (wide && (op31 === 1 || op31 === 5)) {
+      const p = op31 === 5 ? "u" : "s";
+      const d = gpr(rd, true, false);
+      const n = gpr(rn, false, false);
+      const m = gpr(rm, false, false);
+      if (ra === 31) return okInsn(bytes, offset, o0 === 0 ? p + "mull" : p + "mnegl", d + ", " + n + ", " + m);
+      return okInsn(bytes, offset, o0 === 0 ? p + "maddl" : p + "msubl", d + ", " + n + ", " + m + ", " + gpr(ra, true, false));
+    }
+    if (wide && (op31 === 2 || op31 === 6) && o0 === 0 && ra === 31) {
+      return okInsn(bytes, offset, op31 === 6 ? "umulh" : "smulh", gpr(rd, true, false) + ", " + gpr(rn, true, false) + ", " + gpr(rm, true, false));
+    }
+    return failAt(bytes, offset, "unallocated dp3src encoding");
+  }
+
+  return null;
+}
+
+function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: readonly number[]): WordResult {
+  const rd = word & 31;
+  const rn = (word >>> 5) & 31;
+  const rm = (word >>> 16) & 31;
+  const wide = (word >>> 31) === 1;
+
+  if (kind === "fp3src") {
+    const ftype = (word >>> 22) & 3;
+    if (ftype !== 0 && ftype !== 1) return failAt(bytes, offset, "unsupported fp3src ftype");
+    const tag = ftype === 0 ? "s" : "d";
+    const o1 = (word >>> 21) & 1;
+    const o0 = (word >>> 15) & 1;
+    const ra = (word >>> 10) & 31;
+    const mnem = o1 === 0 ? (o0 === 0 ? "fmadd" : "fmsub") : (o0 === 0 ? "fnmadd" : "fnmsub");
+    return okInsn(bytes, offset, mnem, fpReg(rd, tag) + ", " + fpReg(rn, tag) + ", " + fpReg(rm, tag) + ", " + fpReg(ra, tag));
+  }
+
+  if (kind === "fp_int_cvt") {
+    const ftype = (word >>> 22) & 3;
+    const rmode = (word >>> 19) & 3;
+    const opcode = (word >>> 16) & 7;
+    if (wide && ftype === 2 && rmode === 1 && (opcode === 6 || opcode === 7)) {
+      if (opcode === 6) return okInsn(bytes, offset, "fmov", gpr(rd, true, false) + ", v" + String(rn) + ".d[1]");
+      return okInsn(bytes, offset, "fmov", "v" + String(rd) + ".d[1], " + gpr(rn, true, false));
+    }
+    if (ftype !== 0 && ftype !== 1) return failAt(bytes, offset, "unsupported fp_int_cvt ftype");
+    const tag = ftype === 0 ? "s" : "d";
+    if (rmode === 0 && (opcode === 6 || opcode === 7)) {
+      if ((wide && ftype !== 1) || (!wide && ftype !== 0)) return failAt(bytes, offset, "fmov width mismatch");
+      if (opcode === 6) return okInsn(bytes, offset, "fmov", gpr(rd, wide, false) + ", " + fpReg(rn, tag));
+      return okInsn(bytes, offset, "fmov", fpReg(rd, tag) + ", " + gpr(rn, wide, false));
+    }
+    if (rmode === 0 && (opcode === 2 || opcode === 3)) {
+      return okInsn(bytes, offset, opcode === 2 ? "scvtf" : "ucvtf", fpReg(rd, tag) + ", " + gpr(rn, wide, false));
+    }
+    if (opcode === 0 || opcode === 1) {
+      const modes = ["n", "p", "m", "z"];
+      const mnem = "fcvt" + (modes[rmode] as string) + (opcode === 0 ? "s" : "u");
+      return okInsn(bytes, offset, mnem, gpr(rd, wide, false) + ", " + fpReg(rn, tag));
+    }
+    return failAt(bytes, offset, "unallocated fp_int_cvt opcode");
+  }
+
+  if (kind === "fp2src") {
+    const ftype = (word >>> 22) & 3;
+    const opcode = (word >>> 12) & 15;
+    if (ftype !== 0 && ftype !== 1) return failAt(bytes, offset, "unsupported fp2src ftype");
+    const mnems = ["fmul", "fdiv", "fadd", "fsub", "fmax", "fmin", "fmaxnm", "fminnm", "fnmul"];
+    if (opcode >= mnems.length) return failAt(bytes, offset, "unallocated fp2src opcode");
+    const tag = ftype === 0 ? "s" : "d";
+    return okInsn(bytes, offset, mnems[opcode] as string, fpReg(rd, tag) + ", " + fpReg(rn, tag) + ", " + fpReg(rm, tag));
+  }
+
+  if (kind === "fcsel") {
+    const ftype = (word >>> 22) & 3;
+    if (ftype !== 0 && ftype !== 1) return failAt(bytes, offset, "unsupported fcsel ftype");
+    const tag = ftype === 0 ? "s" : "d";
+    const cond = COND_CODE[(word >>> 12) & 15] as string;
+    return okInsn(bytes, offset, "fcsel", fpReg(rd, tag) + ", " + fpReg(rn, tag) + ", " + fpReg(rm, tag) + ", " + cond);
+  }
+
+  if (kind === "fp1src") {
+    const ftype = (word >>> 22) & 3;
+    const opcode = (word >>> 15) & 0x3f;
+    if (ftype !== 0 && ftype !== 1) return failAt(bytes, offset, "unsupported fp1src ftype");
+    const tag = ftype === 0 ? "s" : "d";
+    if (opcode === 0) return okInsn(bytes, offset, "fmov", fpReg(rd, tag) + ", " + fpReg(rn, tag));
+    if (opcode === 4 && ftype === 1) return okInsn(bytes, offset, "fcvt", fpReg(rd, "s") + ", " + fpReg(rn, "d"));
+    if (opcode === 5 && ftype === 0) return okInsn(bytes, offset, "fcvt", fpReg(rd, "d") + ", " + fpReg(rn, "s"));
+    const map: Record<number, string> = {
+      1: "fabs", 2: "fneg", 3: "fsqrt",
+      8: "frintn", 9: "frintp", 10: "frintm", 11: "frintz", 12: "frinta", 14: "frintx", 15: "frinti",
+    };
+    const mnem = map[opcode];
+    if (mnem === undefined) return failAt(bytes, offset, "unallocated fp1src opcode");
+    return okInsn(bytes, offset, mnem, fpReg(rd, tag) + ", " + fpReg(rn, tag));
+  }
+
+  if (kind === "fcmp") {
+    const ftype = (word >>> 22) & 3;
+    const opc = (word >>> 3) & 3;
+    if (ftype !== 0 && ftype !== 1) return failAt(bytes, offset, "unsupported fcmp ftype");
+    const isZero = (opc & 1) === 1;
+    if (isZero && rm !== 0) return failAt(bytes, offset, "fcmp #0.0 with nonzero Rm");
+    const tag = ftype === 0 ? "s" : "d";
+    const mnem = (opc & 2) === 0 ? "fcmp" : "fcmpe";
+    return okInsn(bytes, offset, mnem, fpReg(rn, tag) + ", " + (isZero ? "#0.0" : fpReg(rm, tag)));
+  }
+
+  if (kind === "fp_imm") {
+    const ftype = (word >>> 22) & 3;
+    if (ftype !== 0 && ftype !== 1) return failAt(bytes, offset, "unsupported fp_imm ftype");
+    const imm8 = (word >>> 13) & 0xff;
+    const tag = ftype === 0 ? "s" : "d";
+    return okInsn(bytes, offset, "fmov", fpReg(rd, tag) + ", #" + hexSigned(imm8));
+  }
+
+  const q = (word >>> 30) & 1;
+  const u = (word >>> 29) & 1;
+  const size = (word >>> 22) & 3;
+
+  if (kind === "neon_3same") {
+    const opcode = (word >>> 11) & 31;
+    if (opcode === 3) {
+      const arr = q === 1 ? "16b" : "8b";
+      if (u === 0 && size === 2 && rn === rm) {
+        return okInsn(bytes, offset, "mov", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      }
+      const mnems = u === 0 ? ["and", "bic", "orr", "orn"] : ["eor", "bsl", "bit", "bif"];
+      return okInsn(bytes, offset, mnems[size] as string, vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", " + vecArr(rm, arr));
+    }
+    const d3Ok = !(size === 3 && q === 0);
+    if (d3Ok) {
+      const arr = arrName(size, q);
+      let mnem = "";
+      if (opcode === 16) mnem = u === 0 ? "add" : "sub";
+      else if (opcode === 1) mnem = u === 0 ? "sqadd" : "uqadd";
+      else if (opcode === 5) mnem = u === 0 ? "sqsub" : "uqsub";
+      else if (opcode === 6) mnem = u === 0 ? "cmgt" : "cmhi";
+      else if (opcode === 7) mnem = u === 0 ? "cmge" : "cmhs";
+      else if (opcode === 17) mnem = u === 0 ? "cmtst" : "cmeq";
+      if (mnem !== "") {
+        return okInsn(bytes, offset, mnem, vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", " + vecArr(rm, arr));
+      }
+    }
+    if (size !== 3) {
+      const arr = arrName(size, q);
+      let mnem = "";
+      if (opcode === 19 && u === 0) mnem = "mul";
+      else if (opcode === 18) mnem = u === 0 ? "mla" : "mls";
+      else if (opcode === 12) mnem = u === 0 ? "smax" : "umax";
+      else if (opcode === 13) mnem = u === 0 ? "smin" : "umin";
+      else if (opcode === 14) mnem = u === 0 ? "sabd" : "uabd";
+      if (mnem !== "") {
+        return okInsn(bytes, offset, mnem, vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", " + vecArr(rm, arr));
+      }
+    }
+    const sz = size & 1;
+    const hi = (size >>> 1) & 1;
+    if (!(sz === 1 && q === 0)) {
+      const arr = sz === 0 ? (q === 1 ? "4s" : "2s") : "2d";
+      let mnem = "";
+      if (u === 0 && hi === 0) {
+        if (opcode === 24) mnem = "fmaxnm";
+        else if (opcode === 25) mnem = "fmla";
+        else if (opcode === 26) mnem = "fadd";
+        else if (opcode === 27) mnem = "fmulx";
+        else if (opcode === 28) mnem = "fcmeq";
+        else if (opcode === 30) mnem = "fmax";
+        else if (opcode === 31) mnem = "frecps";
+      } else if (u === 0 && hi === 1) {
+        if (opcode === 24) mnem = "fminnm";
+        else if (opcode === 25) mnem = "fmls";
+        else if (opcode === 26) mnem = "fsub";
+        else if (opcode === 30) mnem = "fmin";
+        else if (opcode === 31) mnem = "frsqrts";
+      } else if (u === 1 && hi === 0) {
+        if (opcode === 27) mnem = "fmul";
+        else if (opcode === 28) mnem = "fcmge";
+        else if (opcode === 29) mnem = "facge";
+        else if (opcode === 31) mnem = "fdiv";
+      } else {
+        if (opcode === 26) mnem = "fabd";
+        else if (opcode === 28) mnem = "fcmgt";
+        else if (opcode === 29) mnem = "facgt";
+      }
+      if (mnem !== "") {
+        return okInsn(bytes, offset, mnem, vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", " + vecArr(rm, arr));
+      }
+    }
+    return failAt(bytes, offset, "unallocated neon_3same");
+  }
+
+  if (kind === "neon_copy") {
+    const imm5 = (word >>> 16) & 31;
+    const imm4 = (word >>> 11) & 15;
+    if (imm5 === 0) return failAt(bytes, offset, "neon_copy imm5=0");
+    // Trailing zeros of imm5 gives lane size 0..3; imm5=16 gives 4 (invalid).
+    const tz = 31 - Math.clz32(imm5 & -imm5);
+    if (tz > 3) return failAt(bytes, offset, "neon_copy imm5=16");
+    const laneTags = ["b", "h", "s", "d"];
+    const tag = laneTags[tz] as string;
+    const dstIdx = imm5 >>> (tz + 1);
+    if (u === 1) {
+      if (q !== 1) return failAt(bytes, offset, "neon INS element requires Q=1");
+      const srcIdx = imm4 >>> tz;
+      return okInsn(bytes, offset, "mov", "v" + String(rd) + "." + tag + "[" + String(dstIdx) + "], v" + String(rn) + "." + tag + "[" + String(srcIdx) + "]");
+    }
+    if (imm4 === 0) {
+      if (q === 0 && tz === 3) return failAt(bytes, offset, "64-bit DUP elem with D");
+      return okInsn(bytes, offset, "dup", vecArr(rd, arrName(tz, q)) + ", v" + String(rn) + "." + tag + "[" + String(dstIdx) + "]");
+    }
+    if (imm4 === 1) {
+      if (imm5 !== (1 << tz) || (q === 0 && tz === 3)) return failAt(bytes, offset, "invalid DUP gen");
+      return okInsn(bytes, offset, "dup", vecArr(rd, arrName(tz, q)) + ", " + gpr(rn, tz === 3, false));
+    }
+    if (imm4 === 3) {
+      if (q !== 1) return failAt(bytes, offset, "INS gen requires Q=1");
+      return okInsn(bytes, offset, "mov", "v" + String(rd) + "." + tag + "[" + String(dstIdx) + "], " + gpr(rn, tz === 3, false));
+    }
+    if (imm4 === 5) {
+      if ((q === 0 && tz >= 2) || (q === 1 && tz >= 3)) return failAt(bytes, offset, "invalid SMOV");
+      return okInsn(bytes, offset, "smov", gpr(rd, q === 1, false) + ", v" + String(rn) + "." + tag + "[" + String(dstIdx) + "]");
+    }
+    if (imm4 === 7) {
+      if ((q === 0 && tz === 3) || (q === 1 && tz !== 3)) return failAt(bytes, offset, "invalid UMOV");
+      const mnem = tz >= 2 ? "mov" : "umov";
+      return okInsn(bytes, offset, mnem, gpr(rd, q === 1, false) + ", v" + String(rn) + "." + tag + "[" + String(dstIdx) + "]");
+    }
+    return failAt(bytes, offset, "unallocated neon_copy");
+  }
+
+  if (kind === "neon_perm") {
+    if (size === 3 && q === 0) return failAt(bytes, offset, "64-bit permute with D");
+    const opcode = (word >>> 12) & 7;
+    const mnems = ["", "uzp1", "trn1", "zip1", "", "uzp2", "trn2", "zip2"];
+    const mnem = mnems[opcode] as string;
+    if (mnem === "") return failAt(bytes, offset, "unallocated neon_perm");
+    const arr = arrName(size, q);
+    return okInsn(bytes, offset, mnem, vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", " + vecArr(rm, arr));
+  }
+
+  if (kind === "neon_ext") {
+    const imm4 = (word >>> 11) & 15;
+    if (q === 0 && imm4 >= 8) return failAt(bytes, offset, "64-bit EXT imm4 >= 8");
+    const arr = q === 1 ? "16b" : "8b";
+    return okInsn(bytes, offset, "ext", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", " + vecArr(rm, arr) + ", #" + String(imm4));
+  }
+
+  if (kind === "neon_tbl") {
+    const len = (word >>> 13) & 3;
+    const isTbx = ((word >>> 12) & 1) === 1;
+    const arr = q === 1 ? "16b" : "8b";
+    const list: string[] = [];
+    for (let i = 0; i <= len; i++) {
+      list.push(vecArr((rn + i) & 31, "16b"));
+    }
+    return okInsn(bytes, offset, isTbx ? "tbx" : "tbl", vecArr(rd, arr) + ", {" + list.join(", ") + "}, " + vecArr(rm, arr));
+  }
+
+  if (kind === "neon_2misc") {
+    const opcode = (word >>> 12) & 31;
+    if (u === 0 && opcode === 0 && size <= 2) {
+      const arr = arrName(size, q);
+      return okInsn(bytes, offset, "rev64", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+    }
+    if (u === 1 && opcode === 0 && size <= 1) {
+      const arr = arrName(size, q);
+      return okInsn(bytes, offset, "rev32", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+    }
+    if (u === 0 && opcode === 1 && size === 0) {
+      const arr = arrName(0, q);
+      return okInsn(bytes, offset, "rev16", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+    }
+    if (opcode === 5 && size === 0) {
+      const arr = arrName(0, q);
+      return okInsn(bytes, offset, u === 0 ? "cnt" : "mvn", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+    }
+    if (!(size === 3 && q === 0)) {
+      const arr = arrName(size, q);
+      if (opcode === 11) return okInsn(bytes, offset, u === 0 ? "abs" : "neg", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      if (opcode === 8) return okInsn(bytes, offset, u === 0 ? "cmgt" : "cmge", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #0");
+      if (opcode === 9) return okInsn(bytes, offset, u === 0 ? "cmeq" : "cmle", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #0");
+      if (opcode === 10 && u === 0) return okInsn(bytes, offset, "cmlt", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #0");
+    }
+    const sz = size & 1;
+    const hi = (size >>> 1) & 1;
+    if (!(sz === 1 && q === 0)) {
+      const arr = sz === 0 ? (q === 1 ? "4s" : "2s") : "2d";
+      if (hi === 1) {
+        if (opcode === 12) return okInsn(bytes, offset, u === 0 ? "fcmgt" : "fcmge", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #0.0");
+        if (opcode === 13) return okInsn(bytes, offset, u === 0 ? "fcmeq" : "fcmle", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #0.0");
+        if (opcode === 14 && u === 0) return okInsn(bytes, offset, "fcmlt", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #0.0");
+        if (opcode === 15) return okInsn(bytes, offset, u === 0 ? "fabs" : "fneg", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+        if (opcode === 27) return okInsn(bytes, offset, u === 0 ? "fcvtzs" : "fcvtzu", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+        if (opcode === 29) return okInsn(bytes, offset, u === 0 ? "frecpe" : "frsqrte", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+        if (opcode === 31 && u === 1) return okInsn(bytes, offset, "fsqrt", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      } else if (opcode === 29) {
+        return okInsn(bytes, offset, u === 0 ? "scvtf" : "ucvtf", vecArr(rd, arr) + ", " + vecArr(rn, arr));
+      }
+    }
+    return failAt(bytes, offset, "unallocated neon_2misc");
+  }
+
+  if (kind === "neon_across") {
+    const opcode = (word >>> 12) & 31;
+    const intOk = size === 0 || size === 1 || (size === 2 && q === 1);
+    if (intOk) {
+      const arr = arrName(size, q);
+      if (opcode === 3) {
+        const tag = size === 0 ? "h" : size === 1 ? "s" : "d";
+        return okInsn(bytes, offset, u === 0 ? "saddlv" : "uaddlv", fpReg(rd, tag) + ", " + vecArr(rn, arr));
+      }
+      if (opcode === 10 || opcode === 26 || (opcode === 27 && u === 0)) {
+        const tag = size === 0 ? "b" : size === 1 ? "h" : "s";
+        const mnem = opcode === 10 ? (u === 0 ? "smaxv" : "umaxv") : opcode === 26 ? (u === 0 ? "sminv" : "uminv") : "addv";
+        return okInsn(bytes, offset, mnem, fpReg(rd, tag) + ", " + vecArr(rn, arr));
+      }
+    }
+    if (q === 1 && u === 1 && (size & 1) === 0) {
+      const isMin = (size & 2) !== 0;
+      if (opcode === 12) return okInsn(bytes, offset, isMin ? "fminnmv" : "fmaxnmv", fpReg(rd, "s") + ", " + vecArr(rn, "4s"));
+      if (opcode === 15) return okInsn(bytes, offset, isMin ? "fminv" : "fmaxv", fpReg(rd, "s") + ", " + vecArr(rn, "4s"));
+    }
+    return failAt(bytes, offset, "unallocated neon_across");
+  }
+
+  if (kind === "neon_modimm") {
+    const cmode = (word >>> 12) & 15;
+    const imm8 = (((word >>> 16) & 7) << 5) | rn;
+    const arr32 = q === 1 ? "4s" : "2s";
+    const arr16 = q === 1 ? "8h" : "4h";
+    const arr8 = q === 1 ? "16b" : "8b";
+    if (u === 0) {
+      if (cmode <= 7) {
+        const mnem = (cmode & 1) === 0 ? "movi" : "orr";
+        return okInsn(bytes, offset, mnem, vecArr(rd, arr32) + ", #" + hexSigned(imm8));
+      }
+      if (cmode <= 11) {
+        const mnem = (cmode & 1) === 0 ? "movi" : "orr";
+        return okInsn(bytes, offset, mnem, vecArr(rd, arr16) + ", #" + hexSigned(imm8));
+      }
+      if (cmode === 12 || cmode === 13) return okInsn(bytes, offset, "movi", vecArr(rd, arr32) + ", #" + hexSigned(imm8));
+      if (cmode === 14) return okInsn(bytes, offset, "movi", vecArr(rd, arr8) + ", #" + hexSigned(imm8));
+      return okInsn(bytes, offset, "fmov", vecArr(rd, arr32) + ", #" + hexSigned(imm8));
+    }
+    if (cmode <= 7) {
+      const mnem = (cmode & 1) === 0 ? "mvni" : "bic";
+      return okInsn(bytes, offset, mnem, vecArr(rd, arr32) + ", #" + hexSigned(imm8));
+    }
+    if (cmode <= 11) {
+      const mnem = (cmode & 1) === 0 ? "mvni" : "bic";
+      return okInsn(bytes, offset, mnem, vecArr(rd, arr16) + ", #" + hexSigned(imm8));
+    }
+    if (cmode === 12 || cmode === 13) return okInsn(bytes, offset, "mvni", vecArr(rd, arr32) + ", #" + hexSigned(imm8));
+    if (cmode === 14) {
+      const dst = q === 1 ? vecArr(rd, "2d") : fpReg(rd, "d");
+      return okInsn(bytes, offset, "movi", dst + ", #" + hexSigned(imm8));
+    }
+    if (cmode === 15 && q === 1) return okInsn(bytes, offset, "fmov", vecArr(rd, "2d") + ", #" + hexSigned(imm8));
+    return failAt(bytes, offset, "unallocated neon_modimm");
+  }
+
+  if (kind === "neon_shimm") {
+    const immh = (word >>> 19) & 15;
+    if (immh === 0) return failAt(bytes, offset, "neon_shimm immh=0");
+    if ((immh & 8) !== 0 && q === 0) return failAt(bytes, offset, "64-bit neon_shimm requires Q=1");
+    const immb = (word >>> 16) & 7;
+    const opcode = (word >>> 11) & 31;
+    const szIdx = (immh & 8) !== 0 ? 3 : (immh & 4) !== 0 ? 2 : (immh & 2) !== 0 ? 1 : 0;
+    const esize = 8 << szIdx;
+    const immhb = (immh << 3) | immb;
+    const arr = arrName(szIdx, q);
+    if (opcode === 10 && u === 0) {
+      return okInsn(bytes, offset, "shl", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #" + String(immhb - esize));
+    }
+    if (opcode === 0) {
+      return okInsn(bytes, offset, u === 0 ? "sshr" : "ushr", vecArr(rd, arr) + ", " + vecArr(rn, arr) + ", #" + String(2 * esize - immhb));
+    }
+    return failAt(bytes, offset, "unallocated neon_shimm");
+  }
+
+  return failAt(bytes, offset, "unknown pattern kind");
+}
+
+function decodeWordWithOracle(word: number, offset: number, bytes: readonly number[]): WordResult {
+  for (let i = 0; i < PATTERNS.length; i++) {
+    const entry = PATTERNS[i] as PatternEntry;
+    if (((word & entry.mask) >>> 0) === entry.match) {
+      const base = renderBaseKind(entry.kind, word, offset, bytes);
+      if (base !== null) {
+        return base;
+      }
+      return renderSimdKind(entry.kind, word, offset, bytes);
+    }
+  }
+  return failAt(bytes, offset, "word matches no known AArch64 pattern");
+}
+
+/**
+ * Decodes a byte sequence with the second independent AArch64 decoder.
+ * Fails closed on unaligned lengths or unrecognized 32-bit words.
+ */
+export function decodeArm64WithOracle(bytes: readonly number[]): OracleDecodeResult {
+  if ((bytes.length & 3) !== 0) {
+    const alignedOffset = bytes.length - (bytes.length & 3);
+    return failAt(bytes, alignedOffset, `unaligned AArch64 buffer length ${bytes.length}`);
+  }
+  const insns: OracleInsn[] = [];
+  for (let offset = 0; offset < bytes.length; offset += 4) {
+    const word =
+      ((bytes[offset] as number) |
+        ((bytes[offset + 1] as number) << 8) |
+        ((bytes[offset + 2] as number) << 16) |
+        ((bytes[offset + 3] as number) << 24)) >>>
+      0;
+    const res = decodeWordWithOracle(word, offset, bytes);
+    if (res.ok === false) {
+      return res;
+    }
+    insns.push(res.insn);
+  }
+  return { ok: true, insns };
+}
+

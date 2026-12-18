@@ -35,7 +35,7 @@ import { negateCondition } from "../verify/transfer.ts";
 import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
 import { validateContract, type ContractReturn, type RoutineContract, type SpanExpr } from "./schema.ts";
-import { validateBundleDir } from "./validate.ts";
+import { sha256Buffer, validateBundleDir } from "./validate.ts";
 
 export type CatalogVerifyFacts = {
   bytes: number;
@@ -1823,7 +1823,10 @@ function checkLoops(
  * isolated guest. A cases file that is not a list of cases is a refusal of the bundle's own
  * tests, never an empty suite that reads as a pass.
  */
-function publicCases(dirPath: string, contract: RoutineContract, bytes: readonly number[]): CaseReport {
+function publicCases(dirPath: string | null, contract: RoutineContract, bytes: readonly number[]): CaseReport {
+  if (dirPath === null) {
+    return { executed: 0, skipped: 0, failed: 0, host: "", cases: [] };
+  }
   const path = join(dirPath, "tests", "public.json");
   if (existsSync(path) === false) {
     return {
@@ -1897,6 +1900,21 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     }
   }
 
+  return verifyContractBytes(contract, bytes, dirPath);
+}
+
+/**
+ * Verifies the bytes of one routine against a contract, with no bundle around them.
+ *
+ * `dirPath` names the bundle the routine and contract came from when there is one. A
+ * contract and a hex string supplied on the command line have none, so their public cases
+ * are not run.
+ */
+export function verifyContractBytes(
+  contract: RoutineContract,
+  bytes: readonly number[],
+  dirPath: string | null = null,
+): CatalogVerifyReport {
   if (bytes.length > MAX_CATALOG_CODE_BYTES) {
     return fail(
       "capacity-overflow",
@@ -1905,6 +1923,28 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
       contract.version,
     );
   }
+  if (bytes.length !== contract.code_bytes) {
+    return fail(
+      "catalog-digest-mismatch",
+      `code is ${String(bytes.length)} bytes, contract declares ${String(contract.code_bytes)}`,
+      contract.id,
+      contract.version,
+    );
+  }
+  const codeBuf = Buffer.alloc(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    codeBuf[i] = bytes[i] as number;
+  }
+  const actualSha256 = sha256Buffer(codeBuf);
+  if (actualSha256 !== contract.code_sha256) {
+    return fail(
+      "catalog-digest-mismatch",
+      `code digest (${actualSha256}) disagrees with contract.code_sha256 (${contract.code_sha256})`,
+      contract.id,
+      contract.version,
+    );
+  }
+  const arch = archById(contract.target) ?? DEFAULT_ARCH;
 
   const decoded = decodeForArch(arch, bytes);
   if (decoded.ok === false) {
@@ -2290,7 +2330,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
   return {
     ok: true,
     code: "verified",
-    message: "catalog bundle statically verified against contract",
+    message: dirPath === null ? "verified against its contract" : "catalog bundle statically verified against contract",
     id: contract.id,
     version: contract.version,
     offset: null,

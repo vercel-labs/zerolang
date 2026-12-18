@@ -6,11 +6,13 @@
  * lengths and digests against `contract.json`, and the canonical `bundle_digest`.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { join, sep } from "node:path";
 
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { parseJson, type JsonValue } from "./json.ts";
+const MAX_BUNDLE_FILE_BYTES = 16 * 1024 * 1024;
+
 import {
   ARCH_CODE_BIN,
   ARCH_RODATA_BIN,
@@ -52,7 +54,69 @@ export function computeBundleDigest(files: readonly ManifestFileEntry[]): string
   return sha256Buffer(Buffer.from(lines.join(""), "utf8"));
 }
 
+
+/**
+ * Reads one file a bundle names, and nothing else.
+ *
+ * A bundle is untrusted input: a manifest entry may not be a symlink, a directory, an
+ * oversized file, or a path whose resolution leaves the bundle directory, so the bytes a
+ * digest is checked against are the bytes of the file the bundle actually ships.
+ */
+function readContainedRegularFile(
+  rootReal: string,
+  fullPath: string,
+): { ok: true; data: Buffer } | { ok: false; message: string } {
+  if (!existsSync(fullPath)) {
+    return { ok: false, message: "file listed in manifest is missing on disk" };
+  }
+  let st;
+  try {
+    st = lstatSync(fullPath);
+  } catch (error) {
+    return { ok: false, message: (error as Error).message };
+  }
+  if (st.isSymbolicLink()) {
+    return { ok: false, message: "symlinks are not allowed inside a catalog bundle" };
+  }
+  if (!st.isFile()) {
+    return { ok: false, message: "bundle entry must be a regular file" };
+  }
+  if (st.size > MAX_BUNDLE_FILE_BYTES) {
+    return { ok: false, message: `bundle file exceeds maximum size (${String(MAX_BUNDLE_FILE_BYTES)} bytes)` };
+  }
+  let resolved: string;
+  try {
+    resolved = realpathSync(fullPath);
+  } catch (error) {
+    return { ok: false, message: (error as Error).message };
+  }
+  const prefix = rootReal.endsWith(sep) ? rootReal : rootReal + sep;
+  if (!resolved.startsWith(prefix)) {
+    return { ok: false, message: "resolved path escapes the catalog bundle directory" };
+  }
+  try {
+    return { ok: true, data: readFileSync(resolved) };
+  } catch (error) {
+    return { ok: false, message: (error as Error).message };
+  }
+}
+
 function parseJsonFile(filePath: string): { ok: true; value: JsonValue } | { ok: false; message: string } {
+  let st;
+  try {
+    st = lstatSync(filePath);
+  } catch (error) {
+    return { ok: false, message: `cannot read ${filePath}: ${(error as Error).message}` };
+  }
+  if (st.isSymbolicLink()) {
+    return { ok: false, message: `refusing symlink at ${filePath}` };
+  }
+  if (!st.isFile()) {
+    return { ok: false, message: `${filePath} is not a regular file` };
+  }
+  if (st.size > MAX_BUNDLE_FILE_BYTES) {
+    return { ok: false, message: `${filePath} exceeds maximum size (${String(MAX_BUNDLE_FILE_BYTES)} bytes)` };
+  }
   let rawText: string;
   try {
     rawText = readFileSync(filePath, "utf8");
@@ -181,6 +245,14 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
     });
   }
 
+  let rootReal: string;
+  try {
+    rootReal = realpathSync(dirPath);
+  } catch (error) {
+    const msg = `cannot resolve bundle directory ${dirPath}: ${(error as Error).message}`;
+    return { ...base, message: msg, errors: [{ path: "", message: msg }] };
+  }
+
   let checkedFiles = 0;
   let hasRodataInManifest = false;
   for (const entry of manifest.files) {
@@ -188,17 +260,12 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
       hasRodataInManifest = true;
     }
     const full = join(dirPath, entry.path);
-    if (!existsSync(full)) {
-      issues.push({ path: "files." + entry.path, message: "file listed in manifest is missing on disk" });
+    const loaded = readContainedRegularFile(rootReal, full);
+    if (loaded.ok === false) {
+      issues.push({ path: "files." + entry.path, message: loaded.message });
       continue;
     }
-    let data: Buffer;
-    try {
-      data = readFileSync(full);
-    } catch (error) {
-      issues.push({ path: "files." + entry.path, message: (error as Error).message });
-      continue;
-    }
+    const data = loaded.data;
     checkedFiles += 1;
     const actual = sha256Buffer(data);
     if (actual !== entry.sha256) {

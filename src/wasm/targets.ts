@@ -1,0 +1,442 @@
+/**
+ * WebAssembly (wasm32) target descriptors, profiles, memory/import policy checks,
+ * and architecture-registry plug-in entries.
+ *
+ * Three targets are defined:
+ *   - `wasm32-core`: leaf profile (256 B slot, scalar) and SIMD profile (8 KiB slot, v128)
+ *   - `wasm32-wasi`: WASI preview1, 18-function allowlist, read-only `/fixture`
+ *   - `wasm32-browser`: no WASI imports, bounded linear memory
+ *
+ * `zero` links no native WebAssembly engine. `.wasm` modules execute in `zero`'s own
+ * TypeScript interpreter, while Wasmtime, V8, and `wasm-tools` serve as CI references only.
+ */
+import {
+  WASM_CORE_LEAF_MAX_BYTES,
+  WASM_CORE_SIMD_MAX_BYTES,
+  WASM_DEFAULT_MAX_MEMORY_PAGES,
+  WASM_END_BYTE,
+  WASM_MAX_MODULE_BYTES,
+  WASM_MODULE_SLOT_MAX_BYTES,
+  WASM_PADDED_U32_LEB_BYTES,
+  WASM_TARGETS,
+  WASM_TRAP_BYTE,
+  type WasmFuncType,
+  type WasmImport,
+  type WasmLimits,
+  type WasmProfile,
+  type WasmProfileId,
+  type WasmTargetDescriptor,
+  type WasmTargetId,
+} from "./types.ts";
+import {
+  WASI_FIXTURE_PATH,
+  WASI_PREVIEW1_MODULE,
+  checkWasiImport,
+  isWasiModuleName,
+} from "./wasi.ts";
+
+export const WASM32_LEAF_PROFILE: WasmProfile = {
+  id: "zerolang-wasm32-leaf-v1",
+  target: "wasm32-core",
+  abi: "zerolang-wasm32-leaf-v1",
+  maxSlotBytes: WASM_CORE_LEAF_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 64,
+  maxCallDepth: 16,
+  maxLocals: 64,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: false,
+  memory: {
+    maxPages: 1,
+    requireExplicitMax: true,
+    allowMemoryGrow: false,
+    maxMemories: 1,
+  },
+  imports: {
+    kind: "none",
+    allowWasi: false,
+    allowedModules: [],
+  },
+  allowedSideEffects: ["pure"],
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+};
+
+export const WASM32_SIMD_PROFILE: WasmProfile = {
+  id: "zerolang-wasm32-simd-v1",
+  target: "wasm32-core",
+  abi: "zerolang-wasm32-simd-v1",
+  maxSlotBytes: WASM_CORE_SIMD_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 256,
+  maxCallDepth: 64,
+  maxLocals: 256,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: true,
+  memory: {
+    maxPages: 16,
+    requireExplicitMax: true,
+    allowMemoryGrow: false,
+    maxMemories: 1,
+  },
+  imports: {
+    kind: "none",
+    allowWasi: false,
+    allowedModules: [],
+  },
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+};
+
+export const WASM32_WASI_PROFILE: WasmProfile = {
+  id: "zerolang-wasm32-wasi-v1",
+  target: "wasm32-wasi",
+  abi: "zerolang-wasm32-wasi-v1",
+  maxSlotBytes: WASM_MODULE_SLOT_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 256,
+  maxCallDepth: 64,
+  maxLocals: 256,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: true,
+  memory: {
+    maxPages: WASM_DEFAULT_MAX_MEMORY_PAGES,
+    requireExplicitMax: true,
+    allowMemoryGrow: true,
+    maxMemories: 1,
+  },
+  imports: {
+    kind: "wasi-preview1",
+    allowWasi: true,
+    allowedModules: [WASI_PREVIEW1_MODULE],
+  },
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena", "wasi:preview1"],
+  fixtureMountPath: WASI_FIXTURE_PATH,
+  fixtureReadOnly: true,
+};
+
+export const WASM32_BROWSER_PROFILE: WasmProfile = {
+  id: "zerolang-wasm32-browser-v1",
+  target: "wasm32-browser",
+  abi: "zerolang-wasm32-browser-v1",
+  maxSlotBytes: WASM_MODULE_SLOT_MAX_BYTES,
+  maxModuleBytes: WASM_MAX_MODULE_BYTES,
+  maxInputBytes: 4096,
+  maxStackDepth: 256,
+  maxCallDepth: 64,
+  maxLocals: 256,
+  trapByte: WASM_TRAP_BYTE,
+  endByte: WASM_END_BYTE,
+  paddedLebBytes: WASM_PADDED_U32_LEB_BYTES,
+  simd: true,
+  memory: {
+    maxPages: WASM_DEFAULT_MAX_MEMORY_PAGES,
+    requireExplicitMax: true,
+    allowMemoryGrow: false,
+    maxMemories: 1,
+  },
+  imports: {
+    kind: "browser-none",
+    allowWasi: false,
+    allowedModules: [],
+  },
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+};
+
+export const WASM_PROFILES: readonly WasmProfile[] = [
+  WASM32_LEAF_PROFILE,
+  WASM32_SIMD_PROFILE,
+  WASM32_WASI_PROFILE,
+  WASM32_BROWSER_PROFILE,
+];
+
+export const WASM32_CORE_TARGET: WasmTargetDescriptor = {
+  id: "wasm32-core",
+  arch: "wasm32",
+  container: "wasm",
+  defaultAbi: "zerolang-wasm32-leaf-v1",
+  profiles: ["zerolang-wasm32-leaf-v1", "zerolang-wasm32-simd-v1"],
+  trapByte: WASM_TRAP_BYTE,
+  maxMemoryPages: 16,
+  requireBoundedMemory: true,
+  allowWasiImports: false,
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+  runtime: "ts-interpreter",
+};
+
+export const WASM32_WASI_TARGET: WasmTargetDescriptor = {
+  id: "wasm32-wasi",
+  arch: "wasm32",
+  container: "wasm",
+  defaultAbi: "zerolang-wasm32-wasi-v1",
+  profiles: ["zerolang-wasm32-wasi-v1"],
+  trapByte: WASM_TRAP_BYTE,
+  maxMemoryPages: WASM_DEFAULT_MAX_MEMORY_PAGES,
+  requireBoundedMemory: true,
+  allowWasiImports: true,
+  fixtureMountPath: WASI_FIXTURE_PATH,
+  fixtureReadOnly: true,
+  runtime: "ts-interpreter",
+};
+
+export const WASM32_BROWSER_TARGET: WasmTargetDescriptor = {
+  id: "wasm32-browser",
+  arch: "wasm32",
+  container: "wasm",
+  defaultAbi: "zerolang-wasm32-browser-v1",
+  profiles: ["zerolang-wasm32-browser-v1"],
+  trapByte: WASM_TRAP_BYTE,
+  maxMemoryPages: WASM_DEFAULT_MAX_MEMORY_PAGES,
+  requireBoundedMemory: true,
+  allowWasiImports: false,
+  fixtureMountPath: null,
+  fixtureReadOnly: false,
+  runtime: "ts-interpreter",
+};
+
+export const WASM_TARGET_DESCRIPTORS: readonly WasmTargetDescriptor[] = [
+  WASM32_CORE_TARGET,
+  WASM32_WASI_TARGET,
+  WASM32_BROWSER_TARGET,
+];
+
+/**
+ * Self-contained plug-in record for a shared architecture registry (`ArchDescriptor`).
+ * Keeping this adapter inside `src/wasm/` lets the wasm32 targets register beside
+ * `linux-x86_64` and `linux-arm64` without duplicating target constants.
+ */
+export type WasmArchEntry = {
+  target: WasmTargetId;
+  arch: "wasm32";
+  container: "wasm";
+  trapByte: number;
+  defaultAbi: WasmProfileId;
+  maxLeafBytes: number;
+  profiles: readonly WasmProfile[];
+  runtime: "ts-interpreter";
+};
+
+export const WASM_ARCH_ENTRIES: readonly WasmArchEntry[] = [
+  {
+    target: "wasm32-core",
+    arch: "wasm32",
+    container: "wasm",
+    trapByte: WASM_TRAP_BYTE,
+    defaultAbi: "zerolang-wasm32-leaf-v1",
+    maxLeafBytes: WASM_CORE_LEAF_MAX_BYTES,
+    profiles: [WASM32_LEAF_PROFILE, WASM32_SIMD_PROFILE],
+    runtime: "ts-interpreter",
+  },
+  {
+    target: "wasm32-wasi",
+    arch: "wasm32",
+    container: "wasm",
+    trapByte: WASM_TRAP_BYTE,
+    defaultAbi: "zerolang-wasm32-wasi-v1",
+    maxLeafBytes: WASM_MODULE_SLOT_MAX_BYTES,
+    profiles: [WASM32_WASI_PROFILE],
+    runtime: "ts-interpreter",
+  },
+  {
+    target: "wasm32-browser",
+    arch: "wasm32",
+    container: "wasm",
+    trapByte: WASM_TRAP_BYTE,
+    defaultAbi: "zerolang-wasm32-browser-v1",
+    maxLeafBytes: WASM_MODULE_SLOT_MAX_BYTES,
+    profiles: [WASM32_BROWSER_PROFILE],
+    runtime: "ts-interpreter",
+  },
+];
+
+export function isWasmTarget(target: string): target is WasmTargetId {
+  for (let i = 0; i < WASM_TARGETS.length; i++) {
+    if (WASM_TARGETS[i] === target) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function wasmTargetById(target: string): WasmTargetDescriptor | null {
+  for (let i = 0; i < WASM_TARGET_DESCRIPTORS.length; i++) {
+    const desc = WASM_TARGET_DESCRIPTORS[i] as WasmTargetDescriptor;
+    if (desc.id === target) {
+      return desc;
+    }
+  }
+  return null;
+}
+
+export function wasmProfileById(profileId: string): WasmProfile | null {
+  for (let i = 0; i < WASM_PROFILES.length; i++) {
+    const profile = WASM_PROFILES[i] as WasmProfile;
+    if (profile.id === profileId) {
+      return profile;
+    }
+  }
+  return null;
+}
+
+export function wasmProfilesForTarget(target: WasmTargetId): readonly WasmProfile[] {
+  const out: WasmProfile[] = [];
+  for (let i = 0; i < WASM_PROFILES.length; i++) {
+    const profile = WASM_PROFILES[i] as WasmProfile;
+    if (profile.target === target) {
+      out.push(profile);
+    }
+  }
+  return out;
+}
+
+export type WasmTargetAbiCheck =
+  | { ok: true; target: WasmTargetDescriptor; profile: WasmProfile }
+  | { ok: false; code: string; message: string };
+
+/** Checks that `target` is a wasm32 target and that `abi` belongs to it. */
+export function validateWasmTargetAndAbi(target: string, abi: string): WasmTargetAbiCheck {
+  const desc = wasmTargetById(target);
+  if (desc === null) {
+    return {
+      ok: false,
+      code: "unknown-target",
+      message: `unknown wasm target "${target}"`,
+    };
+  }
+  const profile = wasmProfileById(abi);
+  if (profile === null) {
+    return {
+      ok: false,
+      code: "unknown-abi",
+      message: `unknown wasm abi "${abi}" for target ${target}`,
+    };
+  }
+  if (profile.target !== desc.id) {
+    return {
+      ok: false,
+      code: "target-abi-mismatch",
+      message: `abi ${abi} belongs to target ${profile.target}, not ${desc.id}`,
+    };
+  }
+  return { ok: true, target: desc, profile };
+}
+
+export type WasmPolicyCheck =
+  | { ok: true }
+  | { ok: false; code: string; message: string };
+
+/**
+ * Validates linear memory limits against a wasm32 profile's bounded-memory policy.
+ * Fails closed on negative or non-integer page counts, missing explicit `max` when
+ * required, `min > max`, or `max > profile.memory.maxPages`.
+ */
+export function validateWasmMemoryLimits(limits: WasmLimits, profile: WasmProfile): WasmPolicyCheck {
+  if (Number.isInteger(limits.min) === false || limits.min < 0) {
+    return {
+      ok: false,
+      code: "memory-limit-invalid",
+      message: `memory min pages must be a non-negative integer, got ${String(limits.min)}`,
+    };
+  }
+  if (limits.max === null) {
+    if (profile.memory.requireExplicitMax) {
+      return {
+        ok: false,
+        code: "memory-unbounded",
+        message: `profile ${profile.id} requires an explicit memory max limit (<= ${String(profile.memory.maxPages)} pages)`,
+      };
+    }
+    if (limits.min > profile.memory.maxPages) {
+      return {
+        ok: false,
+        code: "memory-limit-exceeded",
+        message: `memory min ${String(limits.min)} exceeds profile ${profile.id} ceiling of ${String(profile.memory.maxPages)} pages`,
+      };
+    }
+    return { ok: true };
+  }
+  if (Number.isInteger(limits.max) === false || limits.max < 0) {
+    return {
+      ok: false,
+      code: "memory-limit-invalid",
+      message: `memory max pages must be a non-negative integer, got ${String(limits.max)}`,
+    };
+  }
+  if (limits.min > limits.max) {
+    return {
+      ok: false,
+      code: "memory-limit-invalid",
+      message: `memory min (${String(limits.min)}) exceeds memory max (${String(limits.max)})`,
+    };
+  }
+  if (limits.max > profile.memory.maxPages) {
+    return {
+      ok: false,
+      code: "memory-limit-exceeded",
+      message: `memory max (${String(limits.max)} pages) exceeds profile ${profile.id} ceiling of ${String(profile.memory.maxPages)} pages`,
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Validates one module import against a wasm32 profile's import policy.
+ *
+ * - `wasm32-core` refuses every import.
+ * - `wasm32-browser` refuses all WASI imports (`wasi_snapshot_preview1`, `wasi_unstable`,
+ *   `wasi:*`) and all host imports.
+ * - `wasm32-wasi` permits only function imports in the 18-function `wasi_snapshot_preview1`
+ *   allowlist whose declared type matches the exact WASI preview1 signature.
+ */
+export function validateWasmImportForProfile(
+  imp: WasmImport,
+  funcType: WasmFuncType | null,
+  profile: WasmProfile,
+): WasmPolicyCheck {
+  if (profile.imports.allowWasi === false && isWasiModuleName(imp.module)) {
+    return {
+      ok: false,
+      code: "wasi-import-disallowed",
+      message: `target ${profile.target} forbids WASI import ${imp.module}.${imp.name}`,
+    };
+  }
+  if (profile.imports.kind === "none" || profile.imports.kind === "browser-none") {
+    return {
+      ok: false,
+      code: "import-not-allowed",
+      message: `profile ${profile.id} does not allow import ${imp.module}.${imp.name}`,
+    };
+  }
+  if (imp.desc.kind !== "func") {
+    return {
+      ok: false,
+      code: "import-not-allowed",
+      message: `profile ${profile.id} allows only function imports from ${WASI_PREVIEW1_MODULE}, got ${imp.desc.kind} ${imp.module}.${imp.name}`,
+    };
+  }
+  if (funcType === null) {
+    return {
+      ok: false,
+      code: "import-signature-mismatch",
+      message: `import ${imp.module}.${imp.name} has no resolved function type`,
+    };
+  }
+  const checked = checkWasiImport(imp.module, imp.name, funcType);
+  if (checked.ok === false) {
+    return { ok: false, code: checked.code, message: checked.message };
+  }
+  return { ok: true };
+}
