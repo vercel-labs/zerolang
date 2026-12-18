@@ -97,3 +97,15 @@ export {
   type WasmPolicyCheck,
   type WasmTargetAbiCheck,
 } from "./targets.ts";
+
+export {
+  WASM_TEMPLATES,
+  findWasmTemplate,
+  materializeWasmTemplate,
+  validatePaddedWasmContainer,
+  wasmTemplateHeader,
+  wasmTemplateStarter,
+  wasmTemplatesForTarget,
+  type WasmTemplate,
+  type WasmTemplateImageResult,
+} from "./templates.ts";

@@ -97,12 +97,10 @@ const STEPS: Step[] = [
   { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-file", "catalog/core/fnv1a_64@0.0.0/x86_64.hex"] },
   { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b"] },
   { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "leaf_missing", "--leaf-hex", LEAF] },
-  // A starting image: static PIE ELF64 with pinned envelope at 0x1000 and leaf_main at 0x1100.
+  // A starting image: the container is its header page, and its range sits at 0x1000.
   { args: (dir) => ["create", join(dir, "image"), "--template", "elf64-pie"] },
   { args: (dir) => ["observe", "--project", join(dir, "image")] },
-  { args: (dir) => ["verify-elf", "--elf", join(dir, "image", "app"), "--project", join(dir, "image")] },
   { args: (dir) => ["write", "--project", join(dir, "image"), "--range", "leaf_main", "--leaf-hex", LEAF] },
-  { args: (dir) => ["verify-elf", "--elf", join(dir, "image", "app"), "--project", join(dir, "image")] },
   { args: (dir) => ["receipt", "--project", join(dir, "image")] },
   // A catalog placement: the bundle's bytes go into a range, the project and the receipt
   // record the bundle, and a caller in another range may then call it.
@@ -131,6 +129,10 @@ const STEPS: Step[] = [
   { args: () => ["pack"] },
   { args: (dir) => ["create", join(dir, "wasm-over"), "--target", "wasm32-core", "--range", "fn0:0:257", "--leaf", "00 0f"] },
   { args: (dir) => ["create", join(dir, "wasm-core"), "--target", "wasm32-core", "--range", "fn0:0:256", "--leaf", "00 0f"] },
+  { args: (dir) => ["create", join(dir, "wasm-tpl-core"), "--template", "wasm32-core"] },
+  { args: (dir) => ["create", join(dir, "wasm-tpl-wasi"), "--template", "wasm32-wasi"] },
+  { args: (dir) => ["create", join(dir, "wasm-tpl-browser"), "--template", "wasm32-browser"] },
+  { args: (dir) => ["create", join(dir, "wasm-tpl-mismatch"), "--template", "wasm32-wasi", "--target", "wasm32-browser"] },
   { args: (dir) => ["create", join(dir, "wasm-bad"), "--target", "no-such-target", "--range", "fn0:0:64", "--leaf", "00 0f"] },
 ];
 

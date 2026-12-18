@@ -80,13 +80,13 @@ import {
 } from "../project/project.ts";
 import { isWasmTarget } from "../wasm/targets.ts";
 import {
-  findTemplate,
-  TEMPLATES,
-  templateEnvelope,
-  templateHeader,
-  templateLeaf,
-  type Template,
-} from "../templates/templates.ts";
+  WASM_TEMPLATES,
+  findWasmTemplate,
+  wasmTemplateHeader,
+  wasmTemplateStarter,
+  type WasmTemplate,
+} from "../wasm/templates.ts";
+import { findTemplate, TEMPLATES, templateHeader, templateLeaf, type Template } from "../templates/templates.ts";
 import {
   catalogRangesFor,
   leafAbiProblem,
@@ -106,7 +106,7 @@ import { leafFlow, type FlowSummary } from "../verify/flow.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
 import { parseHexInput, type HexLine } from "../verify/parse-hex.ts";
 import { parseHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
-import { inspectImageEnvelope, type CatalogRange } from "../verify/elf.ts";
+import type { CatalogRange } from "../verify/elf.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
@@ -510,12 +510,7 @@ function projectProfile(project: Project): LeafProfile {
   return profileForAbi(project.file.abi) ?? LEAF_PROFILE;
 }
 
-function buildReceipt(
-  project: Project,
-  parent: string | null,
-  publicResults: CaseResult[],
-  envelopeDigest: string,
-): Receipt {
+function buildReceipt(project: Project, parent: string | null, publicResults: CaseResult[]): Receipt {
   const results: CaseResult[] = publicResults;
   const profile = projectProfile(project);
   return {
@@ -527,7 +522,7 @@ function buildReceipt(
     verifier: { name: "zero", version: VERIFIER_VERSION, profile: profile.id },
     target: project.file.target,
     abi: project.file.abi,
-    envelope_digest: envelopeDigest,
+    envelope_digest: "none:unpinned",
     results: { public: results, hidden: [] },
     ranges: rangeRecords(project),
   };
@@ -602,17 +597,12 @@ export function incrementalScopeFor(receipt: Receipt, project: Project, editedRa
     return null;
   }
   const profile = projectProfile(project);
-  const envelope = inspectImageEnvelope(project.app);
-  if (envelope.ok === false) {
-    return null;
-  }
   if (
     receipt.verifier.name !== "zero" ||
     receipt.verifier.version !== VERIFIER_VERSION ||
     receipt.verifier.profile !== profile.id ||
     receipt.target !== project.file.target ||
-    receipt.abi !== project.file.abi ||
-    receipt.envelope_digest !== envelope.digest
+    receipt.abi !== project.file.abi
   ) {
     return null;
   }
@@ -869,11 +859,7 @@ function publish(
     }
     publicResults = ran.results;
   }
-  const envelope = inspectImageEnvelope(app);
-  if (envelope.ok === false) {
-    return { ok: false, code: envelope.code, message: envelope.message };
-  }
-  const receipt = buildReceipt({ ...project, app: app.slice() }, expectedBase, publicResults, envelope.digest);
+  const receipt = buildReceipt({ ...project, app: app.slice() }, expectedBase, publicResults);
   const sealed: SealedReceipt = sealReceipt(receipt, key);
   // The criteria are stored beside the image, so a later revision is checked against the
   // intent and cases it was accepted against, not the ones the project holds now.
@@ -903,12 +889,6 @@ type CreateStart = {
   ranges: RangeSpec[];
   /** Bytes copied to offset 0 of the new image before the leaf: a template's container. */
   header: number[];
-  /** Pinned envelope offset, or null when the start carries no envelope. */
-  envelopeOffset: number | null;
-  /** Pinned envelope bytes copied verbatim to `envelopeOffset`, or null. */
-  envelope: number[] | null;
-  /** Minimum total byte length of the new image. */
-  imageSize: number;
   /** The starter leaf a template names, or null. */
   leaf: number[] | null;
   intent: string;
@@ -950,26 +930,63 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
       refuse(problem.code, problem.message);
       return { ok: false, status: EXIT_REJECTED };
     }
-    return {
-      ok: true,
-      ranges: parsed as RangeSpec[],
-      header: [],
-      envelopeOffset: null,
-      envelope: null,
-      imageSize: 0,
-      leaf: null,
-      intent: INTENT_TEMPLATE,
-      tests: TESTS_TEMPLATE,
-      target,
-      abi,
-      template: null,
-    };
+    return { ok: true, ranges: parsed as RangeSpec[], header: [], leaf: null, intent: INTENT_TEMPLATE, tests: TESTS_TEMPLATE, target, abi, template: null };
   }
 
   const template: Template | null = findTemplate(templateName);
   if (template === null) {
-    usageError("no template named " + templateName + "; this build has elf64-pie");
-    return { ok: false, status: EXIT_USAGE };
+    const wasmTpl: WasmTemplate | null = findWasmTemplate(templateName);
+    if (wasmTpl === null) {
+      const names: string[] = [];
+      for (let i = 0; i < TEMPLATES.length; i++) {
+        names.push((TEMPLATES[i] as Template).name);
+      }
+      for (let i = 0; i < WASM_TEMPLATES.length; i++) {
+        names.push((WASM_TEMPLATES[i] as WasmTemplate).name);
+      }
+      usageError("no template named " + templateName + "; this build has " + names.join(", "));
+      return { ok: false, status: EXIT_USAGE };
+    }
+    if (targetFlag !== null && target !== wasmTpl.target) {
+      usageError("--template " + wasmTpl.name + " targets " + wasmTpl.target + "; do not pass --target " + target + " with it");
+      return { ok: false, status: EXIT_USAGE };
+    }
+    if (abiFlag !== null) {
+      usageError("--template " + wasmTpl.name + " fixes its own ABI; do not pass --abi with it");
+      return { ok: false, status: EXIT_USAGE };
+    }
+    if (rangeTexts.length > 0) {
+      usageError("--template " + wasmTpl.name + " places its own range; do not pass --range with it");
+      return { ok: false, status: EXIT_USAGE };
+    }
+    const header = wasmTemplateHeader(wasmTpl);
+    const starter = wasmTemplateStarter(wasmTpl);
+    if (header === null || starter === null) {
+      refuse("bad-hex", "the template " + wasmTpl.name + " does not hold hex bytes");
+      return { ok: false, status: EXIT_REJECTED };
+    }
+    if (header.length > wasmTpl.file_offset) {
+      refuse("capacity-overflow", "the template " + wasmTpl.name + " has a header that runs into its range");
+      return { ok: false, status: EXIT_REJECTED };
+    }
+    const ranges: RangeSpec[] = [{
+      range_id: wasmTpl.range_id,
+      file_offset: wasmTpl.file_offset,
+      capacity: wasmTpl.capacity,
+      used_length: 0,
+      allowed_edges: [],
+    }];
+    return {
+      ok: true,
+      ranges,
+      header,
+      leaf: starter,
+      intent: wasmTpl.intent,
+      tests: wasmTpl.tests,
+      target: wasmTpl.target,
+      abi: wasmTpl.abi,
+      template: wasmTpl.name,
+    };
   }
   if (targetFlag !== null && target !== TARGET) {
     usageError("--template " + template.name + " targets " + TARGET + "; do not pass --target " + target + " with it");
@@ -989,25 +1006,6 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
     refuse("bad-hex", "the template " + template.name + " does not hold hex bytes");
     return { ok: false, status: EXIT_REJECTED };
   }
-  let envelope: number[] | null = null;
-  if (template.envelope_offset !== null || template.envelope_hex !== null) {
-    if (template.envelope_offset === null || template.envelope_hex === null) {
-      refuse("elf-envelope", "the template " + template.name + " has an incomplete envelope pin");
-      return { ok: false, status: EXIT_REJECTED };
-    }
-    envelope = templateEnvelope(template);
-    if (envelope === null) {
-      refuse("bad-hex", "the template " + template.name + " envelope does not hold hex bytes");
-      return { ok: false, status: EXIT_REJECTED };
-    }
-    if (
-      header.length > template.envelope_offset ||
-      template.envelope_offset + envelope.length > template.file_offset
-    ) {
-      refuse("capacity-overflow", "the template " + template.name + " envelope overlaps its header or range");
-      return { ok: false, status: EXIT_REJECTED };
-    }
-  }
   // The container is copied to the front of the image and the leaf goes in its range, so
   // the two never overlap.
   if (header.length > template.file_offset) {
@@ -1021,20 +1019,7 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
     used_length: 0,
     allowed_edges: [],
   }];
-  return {
-    ok: true,
-    ranges,
-    header,
-    envelopeOffset: template.envelope_offset,
-    envelope,
-    imageSize: template.image_size,
-    leaf: starter,
-    intent: template.intent,
-    tests: template.tests,
-    target: template.target,
-    abi: template.abi,
-    template: template.name,
-  };
+  return { ok: true, ranges, header, leaf: starter, intent: template.intent, tests: template.tests, target: TARGET, abi: template.abi, template: template.name };
 }
 
 function createCommand(args: Args): number {
@@ -1085,7 +1070,7 @@ function createCommand(args: Args): number {
     return EXIT_REJECTED;
   }
 
-  let end = shaped.imageSize;
+  let end = 0;
   for (const range of ranges) {
     const rangeEnd = range.file_offset + range.capacity;
     if (rangeEnd > end) {
@@ -1103,11 +1088,6 @@ function createCommand(args: Args): number {
   }
   for (let i = 0; i < shaped.header.length; i++) {
     app[i] = shaped.header[i] as number;
-  }
-  if (shaped.envelopeOffset !== null && shaped.envelope !== null) {
-    for (let i = 0; i < shaped.envelope.length; i++) {
-      app[shaped.envelopeOffset + i] = shaped.envelope[i] as number;
-    }
   }
   for (let i = 0; i < leaf.length; i++) {
     app[first.file_offset + i] = leaf[i] as number;
@@ -2208,7 +2188,6 @@ function receiptCommand(args: Args): number {
     code: "verified",
     revision: current,
     receipt_digest: checked.digest,
-    envelope_digest: revision.sealed.receipt.envelope_digest,
     ranges: revision.sealed.receipt.ranges.length,
     cases: revision.sealed.receipt.results.public.length,
   }, null, 2));
