@@ -5,10 +5,10 @@
  * `scriptc --strict` for the shipped binary. Both must agree exactly on every
  * argument, every byte of output, and every exit code.
  */
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 
 import { DEFAULT_ARCH, DEFAULT_ARCH_ID, archById } from "./arch/descriptor.ts";
-import { parseJson, asArr, asObj, asSafeInt, asString, objGet } from "./catalog/json.ts";
+import { MAX_JSON_CHARS, parseJson, asArr, asObj, asSafeInt, asString, objGet } from "./catalog/json.ts";
 import { validateContract, type RoutineContract } from "./catalog/schema.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
 import { verifyCatalogBundle, verifyContractBytes } from "./catalog/verify.ts";
@@ -149,12 +149,99 @@ function callContextOf(path: string, callerVa: number | null): CallContext | nul
   return context.context;
 }
 
-function contractOf(path: string): RoutineContract | number {
-  let text: string;
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
+
+/** Byte cap for contract files, matching the closed JSON parser's character limit. */
+const MAX_CONTRACT_BYTES: number = MAX_JSON_CHARS;
+
+export type BoundedTextRead =
+  | { ok: true; text: string }
+  | { ok: false; kind: "unreadable"; detail: string }
+  | { ok: false; kind: "too-large"; size: number };
+
+/**
+ * Opens a path without following symlinks or blocking on special files, verifies via `fstat`
+ * that the descriptor refers to a regular file within `maxBytes`, and reads at most
+ * `maxBytes + 1` bytes so a file growing after the size check cannot exceed the cap.
+ */
+export function readRegularTextFileBounded(path: string, maxBytes: number): BoundedTextRead {
+  if (process.platform === "win32") {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return { ok: false, kind: "unreadable", detail: `cannot read ${path}: symbolic link refused` };
+      }
+    } catch {
+      return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
+    }
+  }
+  let fd = -1;
   try {
-    text = readFileSync(path, "utf8");
+    fd = openSync(path, REGULAR_READ_FLAGS);
   } catch (error) {
-    return usageError(`cannot read ${path}: ${(error as Error).message}`);
+    const message = error instanceof Error ? error.message : String(error);
+    let isSym = message.indexOf("ELOOP") >= 0 || message.toLowerCase().indexOf("symbolic link") >= 0;
+    if (isSym === false) {
+      try {
+        isSym = lstatSync(path).isSymbolicLink();
+      } catch {
+        isSym = false;
+      }
+    }
+    if (isSym) {
+      return { ok: false, kind: "unreadable", detail: `cannot read ${path}: symbolic link refused` };
+    }
+    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (stat.isFile() === false) {
+      return { ok: false, kind: "unreadable", detail: `cannot read ${path}: not a regular file` };
+    }
+    if (stat.size > maxBytes) {
+      return { ok: false, kind: "too-large", size: stat.size };
+    }
+    const limit = maxBytes + 1;
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (total < limit) {
+      const remaining = limit - total;
+      const want = remaining < 65536 ? remaining : 65536;
+      const chunk = Buffer.alloc(want);
+      const n = readSync(fd, chunk, 0, want, null);
+      if (n <= 0) break;
+      chunks.push(n === want ? chunk : chunk.subarray(0, n));
+      total += n;
+    }
+    if (total > maxBytes) {
+      return { ok: false, kind: "too-large", size: total };
+    }
+    return { ok: true, text: Buffer.concat(chunks, total).toString("utf8") };
+  } catch {
+    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function readContractText(path: string): string | number {
+  const read = readRegularTextFileBounded(path, MAX_CONTRACT_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      return usageError(
+        `contract file ${path} is ${String(read.size)} bytes, past the ${String(MAX_CONTRACT_BYTES)}-byte limit`,
+      );
+    }
+    return usageError(read.detail);
+  }
+  return read.text;
+}
+
+function contractOf(path: string): RoutineContract | number {
+  const text = readContractText(path);
+  if (typeof text === "number") {
+    return text;
   }
   const parsed = parseJson(text);
   if (parsed.ok === false) {
@@ -577,11 +664,9 @@ function catalogCommand(args: readonly string[]): number {
     if (contractArg === null || hexArg === null) {
       return usageError("catalog verify needs --dir <bundle-dir>, or --contract <contract.json> with --hex <hex>");
     }
-    let contractText: string;
-    try {
-      contractText = readFileSync(contractArg, "utf8");
-    } catch (error) {
-      return usageError("cannot read " + contractArg + ": " + (error as Error).message);
+    const contractText = readContractText(contractArg);
+    if (typeof contractText === "number") {
+      return contractText;
     }
     const contractJson = parseJson(contractText);
     if (contractJson.ok === false) {

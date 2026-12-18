@@ -8,14 +8,16 @@
  * aliasing, capability violations, and caller-contract mismatches).
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { parseJson } from "../src/catalog/json.ts";
+import { MAX_JSON_CHARS, parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
+import { readRegularTextFileBounded } from "../src/evaluator.ts";
 import { verifyLeaf, type VerifyResult } from "../src/verify/index.ts";
 import { LEAF_PROFILE, REG64, REG_XMM, SIMD_PROFILE } from "../src/verify/isa-profile.ts";
 import { ROOT, runCli } from "./harness.ts";
@@ -887,6 +889,174 @@ test("project workflow accepts cross-range tail call to a placed catalog bundle 
     const badReport = JSON.parse(badWrite.stdout) as { ok: boolean; code: string };
     assert.equal(badReport.ok, false);
     assert.equal(badReport.code, "stack-imbalance");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("readRegularTextFileBounded enforces regular files, no symlinks, fstat limit, and read cap", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-bounded-reader-"));
+  try {
+    const validPath = join(dir, "contract.json");
+    const validContract = simdContractRaw({
+      params: [ptrParam("rdi", "write", ["scratch"], spanConst(16))],
+      returns: [],
+      clobbers: ["xmm0", "flags"],
+      termination: { kind: "straight_line", max_iterations: null },
+    });
+    const validText = JSON.stringify(validContract, null, 2);
+    writeFileSync(validPath, validText, "utf8");
+
+    // Exact-size and one-byte-over checks.
+    const exactBytes = Buffer.byteLength(validText, "utf8");
+    const exactRead = readRegularTextFileBounded(validPath, exactBytes);
+    assert.equal(exactRead.ok, true);
+    if (exactRead.ok) {
+      assert.equal(exactRead.text, validText);
+    }
+    const overRead = readRegularTextFileBounded(validPath, exactBytes - 1);
+    assert.equal(overRead.ok, false);
+    if (overRead.ok === false) {
+      assert.equal(overRead.kind, "too-large");
+      assert.equal(overRead.size, exactBytes);
+    }
+
+    // 64 MiB sparse file is rejected by fstat without allocating.
+    const huge = join(dir, "huge.json");
+    writeFileSync(huge, "");
+    truncateSync(huge, 64 * 1024 * 1024);
+    const hugeRead = readRegularTextFileBounded(huge, MAX_JSON_CHARS);
+    assert.equal(hugeRead.ok, false);
+    if (hugeRead.ok === false) {
+      assert.equal(hugeRead.kind, "too-large");
+    }
+
+    // Post-fstat read cap: on Linux procfs, /proc/cpuinfo is S_IFREG with st_size 0 but reads >16 bytes.
+    if (process.platform === "linux" && existsSync("/proc/cpuinfo")) {
+      const growingRead = readRegularTextFileBounded("/proc/cpuinfo", 16);
+      assert.equal(growingRead.ok, false);
+      if (growingRead.ok === false) {
+        assert.equal(growingRead.kind, "too-large");
+        assert.equal(growingRead.size, 17);
+      }
+    }
+
+    // Directory is refused as non-regular.
+    const dirRead = readRegularTextFileBounded(dir, MAX_JSON_CHARS);
+    assert.equal(dirRead.ok, false);
+    if (dirRead.ok === false && dirRead.kind === "unreadable") {
+      assert.match(dirRead.detail, /not a regular file/);
+    } else {
+      assert.fail("expected unreadable refusal for directory");
+    }
+
+    if (process.platform !== "win32") {
+      // Character device directly and through a symlink.
+      const devRead = readRegularTextFileBounded("/dev/zero", MAX_JSON_CHARS);
+      assert.equal(devRead.ok, false);
+      if (devRead.ok === false && devRead.kind === "unreadable") {
+        assert.match(devRead.detail, /not a regular file/);
+      } else {
+        assert.fail("expected unreadable refusal for /dev/zero");
+      }
+
+      const symValid = join(dir, "contract-link.json");
+      symlinkSync(validPath, symValid);
+      const symRead = readRegularTextFileBounded(symValid, MAX_JSON_CHARS);
+      assert.equal(symRead.ok, false);
+      if (symRead.ok === false && symRead.kind === "unreadable") {
+        assert.match(symRead.detail, /symbolic link refused/);
+      } else {
+        assert.fail("expected symlink refusal");
+      }
+
+      const devLink = join(dir, "zero-link.json");
+      symlinkSync("/dev/zero", devLink);
+      const devLinkRead = readRegularTextFileBounded(devLink, MAX_JSON_CHARS);
+      assert.equal(devLinkRead.ok, false);
+      if (devLinkRead.ok === false && devLinkRead.kind === "unreadable") {
+        assert.match(devLinkRead.detail, /symbolic link refused/);
+      } else {
+        assert.fail("expected symlink refusal for /dev/zero link");
+      }
+
+      const fifo = join(dir, "contract.fifo");
+      const mk = spawnSync("mkfifo", [fifo]);
+      if (mk.status === 0) {
+        const fifoRead = readRegularTextFileBounded(fifo, MAX_JSON_CHARS);
+        assert.equal(fifoRead.ok, false);
+        if (fifoRead.ok === false && fifoRead.kind === "unreadable") {
+          assert.match(fifoRead.detail, /not a regular file/);
+        } else {
+          assert.fail("expected non-regular refusal for FIFO");
+        }
+
+        const fifoLink = join(dir, "fifo-link.json");
+        symlinkSync(fifo, fifoLink);
+        const fifoLinkRead = readRegularTextFileBounded(fifoLink, MAX_JSON_CHARS);
+        assert.equal(fifoLinkRead.ok, false);
+        if (fifoLinkRead.ok === false && fifoLinkRead.kind === "unreadable") {
+          assert.match(fifoLinkRead.detail, /symbolic link refused/);
+        } else {
+          assert.fail("expected symlink refusal for FIFO link");
+        }
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function assertContractUsageRefusal(path: string, pattern: RegExp): void {
+  const res = runCli([
+    "verify-leaf",
+    "--profile", "zerolang-simd-v1",
+    "--hex", "0f 29 07 c3",
+    "--contract", path,
+  ]);
+  assert.equal(res.status, 2, `expected exit 2 for ${path}, got ${String(res.status)}: ${res.stdout}${res.stderr}`);
+  assert.equal(res.stdout, "");
+  const err = JSON.parse(res.stderr.trimEnd()) as { ok: boolean; error: string; message: string };
+  assert.equal(err.ok, false);
+  assert.equal(err.error, "usage");
+  assert.match(err.message, pattern);
+}
+
+test("verify-leaf --contract refuses an oversize file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-contract-oversize-"));
+  try {
+    const huge = join(dir, "huge.json");
+    writeFileSync(huge, "");
+    truncateSync(huge, MAX_JSON_CHARS + 1);
+    assertContractUsageRefusal(huge, /past the 1048576-byte limit/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("verify-leaf --contract refuses a FIFO without blocking", () => {
+  if (process.platform === "win32") return;
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-contract-fifo-"));
+  try {
+    const fifo = join(dir, "contract.fifo");
+    const mk = spawnSync("mkfifo", [fifo]);
+    if (mk.status === 0) {
+      assertContractUsageRefusal(fifo, /not a regular file/);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("verify-leaf --contract refuses a symlink", () => {
+  if (process.platform === "win32") return;
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-contract-symlink-"));
+  try {
+    const target = join(dir, "real-contract.json");
+    writeFileSync(target, "{}", "utf8");
+    const link = join(dir, "contract-link.json");
+    symlinkSync(target, link);
+    assertContractUsageRefusal(link, /symbolic link refused/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
