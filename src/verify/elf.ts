@@ -1654,6 +1654,49 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
   }
 
+  /* An `endbr64` is a landing pad wherever its four bytes sit, not only at an instruction
+   * boundary the decoder reports: the pattern hides inside another instruction's immediate
+   * or displacement, or it straddles the end of one range and the start of the next. So the
+   * scan walks every executable byte offset, across range and padding boundaries inside one
+   * segment, and refuses a pattern the project has not declared as a landing site. */
+  if (cetPolicy === "required") {
+    const declaredLanding = new Set<number>();
+    declaredLanding.add(entry);
+    for (const span of spans) {
+      if (span.used === 0) {
+        continue;
+      }
+      declaredLanding.add(span.vaddr);
+      const spanEdges = allowedEdgesBySpan.get(span.id) ?? [];
+      for (const edge of spanEdges) {
+        declaredLanding.add(span.vaddr + edge);
+      }
+    }
+    for (const target of indirectTargets) {
+      declaredLanding.add(target);
+    }
+    for (const seg of executable) {
+      const segStart = seg.fileOffset;
+      const segEnd = seg.fileOffset + seg.fileSize;
+      for (let at = segStart; at + 4 <= segEnd; at++) {
+        if (hasEndbr64At(image, at) === false) {
+          continue;
+        }
+        const landingVa = seg.vaddr + (at - segStart);
+        if (declaredLanding.has(landingVa)) {
+          continue;
+        }
+        return refuse(
+          "elf-cet",
+          "CET required: undeclared endbr64 landing pad at image offset " + String(at) +
+            " (address 0x" + landingVa.toString(16) + ")",
+          at,
+          "CET indirect targets",
+        );
+      }
+    }
+  }
+
   // An authored range holds instructions and then trap padding. Inline data would decode
   // as something, so the sweep has to end exactly at the declared used length.
   const decodedStartsByVa = new Map<number, string>();

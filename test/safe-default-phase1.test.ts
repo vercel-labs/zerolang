@@ -343,6 +343,82 @@ test("elf64-pie-cet template passes verify-elf --require-guard-gaps --cet requir
   }
 });
 
+test("CET required scans every executable byte for endbr64, not only decoded instruction starts", () => {
+  const entryEndbr = [0xf3, 0x0f, 0x1e, 0xfa];
+
+  // endbr64; mov eax, 0xfa1e0ff3 (the pattern sits inside an immediate); ret
+  const immediate = standalonePie({
+    code: [...entryEndbr, 0xb8, 0xf3, 0x0f, 0x1e, 0xfa, 0xc3],
+    cetMask: 0x3,
+    guardGaps: true,
+  });
+  const immediateRes = verifyElf(immediate.image, {
+    layout: "standalone",
+    ranges: immediate.ranges,
+    cet: "required",
+  });
+  assert.equal(immediateRes.ok, false);
+  assert.equal(immediateRes.code, "elf-cet");
+  assert.match(immediateRes.message, /undeclared endbr64 landing pad/);
+
+  // The same bytes pass under the optional policy: only `required` owns the landing pads.
+  const immediateOptional = verifyElf(immediate.image, {
+    layout: "standalone",
+    ranges: immediate.ranges,
+  });
+  assert.equal(immediateOptional.ok, true, immediateOptional.message);
+
+  // Positive: an interior landing pad a range edge declares stays accepted by the scan.
+  const edgeCode = [...entryEndbr, 0x31, 0xc0, ...entryEndbr, 0xc3];
+  const edgeFixture = standalonePie({ code: edgeCode, cetMask: 0x3, guardGaps: true });
+  const edgeRanges: AuthoredRange[] = [
+    { range_id: "main", file_offset: 0x1000, capacity: 128, used_length: edgeCode.length, allowed_edges: [0, 6] },
+  ];
+  const edgeRes = verifyElf(edgeFixture.image, {
+    layout: "standalone",
+    ranges: edgeRanges,
+    cet: "required",
+  });
+  assert.equal(edgeRes.ok, true, edgeRes.message);
+
+  // endbr64; mov rdi, [rax-0x5e1f00d] (the pattern sits inside a disp32); ret
+  const displacement = standalonePie({
+    code: [...entryEndbr, 0x48, 0x8b, 0xb8, 0xf3, 0x0f, 0x1e, 0xfa, 0xc3],
+    cetMask: 0x3,
+    guardGaps: true,
+  });
+  const displacementRes = verifyElf(displacement.image, {
+    layout: "standalone",
+    ranges: displacement.ranges,
+    cet: "required",
+  });
+  assert.equal(displacementRes.ok, false);
+  assert.equal(displacementRes.code, "elf-cet");
+  assert.match(displacementRes.message, /undeclared endbr64 landing pad/);
+  assert.equal(displacementRes.offset, 0x1007);
+
+  /* endbr64; mov esi, 0x1e0ff300 ends with f3 0f 1e, and the next range starts with fa,
+   * so the four-byte pattern straddles the boundary between the two ranges. */
+  const straddle = standalonePie({
+    code: [...entryEndbr, 0xbe, 0x00, 0xf3, 0x0f, 0x1e, 0xfa, 0xc3],
+    cetMask: 0x3,
+    guardGaps: true,
+  });
+  const straddleRanges: AuthoredRange[] = [
+    { range_id: "head", file_offset: 0x1000, capacity: 9, used_length: 9, allowed_edges: [0] },
+    { range_id: "tail", file_offset: 0x1009, capacity: 119, used_length: 2, allowed_edges: [0] },
+  ];
+  const straddleRes = verifyElf(straddle.image, {
+    layout: "standalone",
+    ranges: straddleRanges,
+    cet: "required",
+  });
+  assert.equal(straddleRes.ok, false);
+  assert.equal(straddleRes.code, "elf-cet");
+  assert.match(straddleRes.message, /undeclared endbr64 landing pad/);
+  assert.equal(straddleRes.offset, 0x1006);
+});
+
 test("parseFuzzArgs refuses invalid --fuzz-file paths and classifyFault names segment-guard-oob", () => {
   const dir = fresh("zerolang-fuzz-arg-");
   const dummyElf = join(dir, "dummy.elf");

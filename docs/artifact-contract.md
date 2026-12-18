@@ -81,7 +81,11 @@ the 151-byte pinned CET PIE envelope beginning with `endbr64` at `0x2000`, `leaf
 `0x2100`, and RW scratch at `0x4000`). Template projects also scaffold a default
 `tests/fuzz.json`. `verify-elf` reports `elf.hardening` (`wx`, `nx_stack`, `guard_gaps`,
 `cet_ibt`, `cet_shstk`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
-`--cet optional|required`, and `--indirect-targets`. The container and envelope are fixed bytes, so a write to the range never rewrites
+`--cet optional|required`, and `--indirect-targets`. With `--cet required`, every executable byte offset is scanned for the
+four-byte `endbr64` pattern, including offsets inside another instruction's immediate or
+displacement and offsets that straddle two adjacent ranges, and a match is refused unless it
+is `e_entry`, the start of a declared range, an allowed edge, or a declared indirect target.
+The container and envelope are fixed bytes, so a write to the range never rewrites
 them. Receipts for an ELF64 project carry the SHA-256 digest of the pinned envelope, and
 receipt verification re-hashes the envelope bytes from `app` and refuses any mismatch as
 `envelope-mismatch`. Raw-range projects without an ELF64 header record `"none:unpinned"`.
