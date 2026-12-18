@@ -302,6 +302,38 @@ test("zero offset propose --target wasm32-* validates instruction alignment, con
     assert.ok(elapsed < 5000, `O(N) lint completed quickly (${String(elapsed)} ms)`);
   }
 
+  // Review regression 1: two branches sharing one source line must not check the first branch's
+  // target comment against the second branch.
+  const sharedBranchLine = parseHexWithMap(
+    [
+      "0000: 02 40 ; block $outer",
+      "0002: 03 40 ; loop $inner",
+      "0004: 41 01 ; i32.const 1",
+      "0006: 0d 00 0c 01 ; br_if $inner",
+      "000a: 0b ; end",
+      "000b: 0b ; end",
+    ].join("\n") + "\n",
+    "shared-branch.hex",
+  );
+  assert.equal(sharedBranchLine.ok, true);
+  if (sharedBranchLine.ok) {
+    const offRes = checkWasmOffsets(sharedBranchLine.map);
+    assert.equal(offRes.problems.length, 0, JSON.stringify(offRes.problems));
+    const lintRes = lintWasmSource(sharedBranchLine.map);
+    assert.equal(lintRes.ok, true);
+    if (lintRes.ok) {
+      assert.equal(lintRes.report.problems.length, 0, JSON.stringify(lintRes.report.problems));
+    }
+  }
+
+  // Review regression 2: replacing `01` (nop) with `05` (else) inside valid body `01 0b`
+  // must be refused because the resulting `else` has no matching `if`.
+  const elseProp = proposeWasmOffsets([0x01, 0x0b], 0, [0x01], [0x05], "else-test.hex");
+  assert.equal(elseProp.ok, false);
+  if (elseProp.ok === false) {
+    assert.equal(elseProp.code, "control-depth-mismatch");
+  }
+
   // Unknown target exits 2.
   assert.equal(runCli(["fmt", "--target", "bogus", "--file", "test/fixtures/wasm/sum-loop.hex"]).status, 2);
   assert.equal(runCli(["lint", "--target", "bogus", "--file", "test/fixtures/wasm/sum-loop.hex"]).status, 2);

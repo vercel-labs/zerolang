@@ -524,11 +524,13 @@ export function checkWasmOffsets(
     const bytes = map.bytes.slice(span.startByte, span.endByte);
     let insns: WasmInsn[] = [];
     let baseRelOffset = span.startByte;
+    const workBudget = { remaining: MAX_WASM_HEX_WORK };
 
     if (hasWasmHeader(bytes)) {
       const modRes = decodeWasmModule(bytes, { simd: allowSimd });
       if (modRes.ok === false) continue;
       for (let ci = 0; ci < modRes.module.codes.length; ci++) {
+        if (workBudget.remaining < 0) break;
         const body = modRes.module.codes[ci]!;
         checkBodyBranches(
           body.insns,
@@ -538,6 +540,7 @@ export function checkWasmOffsets(
           problems,
           (b) => { branches += b; },
           (t) => { targetsChecked += t; },
+          workBudget,
         );
       }
       continue;
@@ -554,6 +557,7 @@ export function checkWasmOffsets(
       problems,
       (b) => { branches += b; },
       (t) => { targetsChecked += t; },
+      workBudget,
     );
   }
 
@@ -572,19 +576,29 @@ export function checkWasmOffsets(
   };
 }
 
+/** O(log N) binary search returning the index of the source line covering `absOffset`, or nearest cursor start. */
+function findLineIndexForAbsOffset(span: CodeSpan, absOffset: number): number {
+  const lines = span.lines;
+  let lo = 0;
+  let hi = lines.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (lines[mid]!.endByte <= absOffset) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
 /** O(log N) binary search over a span's byte-ordered source lines. */
 function findLineForAbsOffset(span: CodeSpan, absOffset: number): SourceLine | null {
   const lines = span.lines;
-  let lo = 0;
-  let hi = lines.length - 1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >>> 1;
-    const rec = lines[mid]!;
-    if (absOffset < rec.startByte) {
-      hi = mid - 1;
-    } else if (absOffset >= rec.endByte) {
-      lo = mid + 1;
-    } else {
+  const idx = findLineIndexForAbsOffset(span, absOffset);
+  if (idx < lines.length) {
+    const rec = lines[idx]!;
+    if (rec.startByte <= absOffset && absOffset < rec.endByte) {
       return rec;
     }
   }
@@ -599,12 +613,14 @@ function checkBodyBranches(
   problems: OffsetProblem[],
   addBranches: (n: number) => void,
   addTargetsChecked: (n: number) => void,
+  workBudget: { remaining: number },
 ): void {
   // Function body implicitly opens depth-0 frame at `baseByteOffset`.
   const ctrl: { label: string | null; offset: number }[] = [{ label: null, offset: origin + baseByteOffset }];
   const labeledLines = new Set<number>();
-  let workRemaining = MAX_WASM_HEX_WORK;
-  let lineCursor = 0;
+  const checkedBranchLines = new Set<number>();
+  const firstAbsOff = insns.length > 0 ? baseByteOffset + insns[0]!.offset : baseByteOffset;
+  let lineCursor = findLineIndexForAbsOffset(span, firstAbsOff);
 
   const lineAtAdvancing = (absOff: number): SourceLine | null => {
     const lines = span.lines;
@@ -621,8 +637,8 @@ function checkBodyBranches(
   };
 
   for (let i = 0; i < insns.length; i++) {
-    workRemaining -= 1;
-    if (workRemaining < 0) {
+    workBudget.remaining -= 1;
+    if (workBudget.remaining < 0) {
       problems.push({
         code: "wasm-lint-budget",
         message: `branch check work budget (${String(MAX_WASM_HEX_WORK)}) exceeded`,
@@ -683,9 +699,13 @@ function checkBodyBranches(
       }
 
       const actualFrame = ctrl[ctrl.length - 1 - actualDepth]!;
-      if (record === null) continue;
+      // Only attribute a source line's branch target comment to the first instruction on that
+      // line so two branches sharing one source line do not check the first branch's comment
+      // against the second branch.
+      if (record === null || absOff !== record.startByte || checkedBranchLines.has(record.line)) continue;
       const written = extractBranchTargetLabel(record.comment);
       if (written === null) continue;
+      checkedBranchLines.add(record.line);
 
       addTargetsChecked(1);
       if (written.kind === "depth" && written.depth !== null) {
@@ -1223,9 +1243,10 @@ export function proposeWasmOffsets(
   }
 
   // Verify structured control nesting across the entire proposed stream: never close past
-  // the outer function frame (`depth === 0`) with trailing instructions after it.
+  // the outer function frame (`openStack.length === 0`) with trailing instructions after it,
+  // and reject `else` (`0x05`) without a matching open `if` (`0x04`).
   {
-    let depth = 1;
+    const openStack: number[] = [0x00];
     let closedAt = -1;
     for (let i = 0; i < propDec.insns.length; i++) {
       const insn = propDec.insns[i]!;
@@ -1239,18 +1260,20 @@ export function proposeWasmOffsets(
       }
       const op = insn.opcode;
       if (op === 0x02 || op === 0x03 || op === 0x04) {
-        depth += 1;
-      } else if (op === 0x0b) {
-        depth -= 1;
-        if (depth < 0) {
+        openStack.push(op);
+      } else if (op === 0x05) {
+        if (openStack.length === 0 || openStack[openStack.length - 1] !== 0x04) {
           return {
             ok: false,
             code: "control-depth-mismatch",
-            message: "replacement introduces an unmatched end opcode",
+            message: "replacement introduces an else without a matching if",
             offset: insn.offset,
           };
         }
-        if (depth === 0) {
+        openStack[openStack.length - 1] = 0x05;
+      } else if (op === 0x0b) {
+        openStack.pop();
+        if (openStack.length === 0) {
           closedAt = insn.offset;
         }
       }
