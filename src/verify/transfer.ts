@@ -32,9 +32,12 @@ import {
   isPtr,
   joinState,
   joinVal,
+  markWritten,
+  noWritten,
   ptrVal,
   ptrWalking,
   regIndex,
+  restoreEntry,
   shiftWalks,
   stateLeq,
   tightenLowerRel,
@@ -89,6 +92,8 @@ function setReg(state: FlowState, name: string, value: RegVal): void {
 
 /** Applies a partial-register write the way x86-64 actually does. */
 export function writeReg(state: FlowState, name: string, subReg: string | null, value: RegVal): void {
+  const index = gprIndex(name);
+  markWritten(state, index);
   if (subReg === "full64" || subReg === null) {
     setReg(state, name, value);
     return;
@@ -371,6 +376,7 @@ function shiftVal(value: RegVal, delta: number): RegVal {
       value.base,
       value.nullable,
       value.bases,
+      value.align,
     );
   }
   if (!isInt(value)) {
@@ -594,6 +600,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
                 base.base,
                 base.nullable,
                 base.bases,
+                base.align,
               );
             }
           } else if (isInt(base)) {
@@ -805,10 +812,20 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
     state.frame.pushes = state.frame.pushes - 1;
     if (slot !== undefined && slot.kind === "savedReg") {
       setReg(state, reg, { tag: "saved", origReg: slot.origReg });
+      const index = gprIndex(reg);
+      if (index === slot.origReg) {
+        // The slot holds the value the register was handed, so the register is back to
+        // its entry value and a span it drives measures its region again.
+        restoreEntry(state, index);
+      } else {
+        markWritten(state, index);
+      }
     } else if (slot !== undefined && slot.kind === "spill") {
       setReg(state, reg, slot.value);
+      markWritten(state, gprIndex(reg));
     } else {
       setReg(state, reg, topVal());
+      markWritten(state, gprIndex(reg));
     }
     return null;
   }
@@ -840,6 +857,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
     const index = gprIndex(written);
     if (index >= 0) {
       state.regs[index] = topVal();
+      markWritten(state, index);
     }
   }
   return null;
@@ -1008,6 +1026,7 @@ function syncValueWalks(
     value.base,
     value.nullable,
     value.bases,
+    value.align,
   );
 }
 
@@ -1044,6 +1063,7 @@ function establishWalks(state: FlowState, profile: LeafProfile): void {
         value.base,
         value.nullable,
         value.bases,
+        value.align,
       );
     }
   }
@@ -1348,15 +1368,18 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
     }
     const held = getRegIdx(next, flags.reg);
     // A pointer that may be null is the null pointer on the `e` path and a proven
-    // pointer on the `ne` path, which is what a null check establishes.
+    // pointer on the `ne` path only when the test examines all 64 bits.
     if (isPtr(held) && held.nullable) {
+      if (flags.width !== 64) {
+        return next;
+      }
       if (cc === "e") {
         setRegIdx(next, flags.reg, intVal(0, 0, null, null));
       } else {
         setRegIdx(
           next,
           flags.reg,
-          ptrWalking(held.offLo, held.offHi, held.maxOffMinusLen, held.walks, held.base, false, held.bases),
+          ptrWalking(held.offLo, held.offHi, held.maxOffMinusLen, held.walks, held.base, false, held.bases, held.align),
         );
       }
       return next.lenLo > next.lenHi ? null : next;
@@ -1629,6 +1652,7 @@ export function solveFlow(
           regions: [],
           frame: emptyFrame(),
           flags: null,
+          written: noWritten(arch.gprCount),
         }
       : copyState(entry);
   if (entry === null) {

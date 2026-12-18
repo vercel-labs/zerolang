@@ -1467,19 +1467,23 @@ type FrameEntry = {
   loopIdx: number;
 };
 
+type WasmMemoryBound = {
+  minBytes: number;
+  maxPages: number;
+};
+
 function verifyFunctionBody(
   insns: readonly WasmInsn[],
   rawBytesLength: number,
   localsDecls: readonly WasmLocalDecl[],
   sig: WasmFuncType,
   profile: WasmProfile,
-  memoryBytes: number,
+  memories: readonly WasmMemoryBound[],
   callCtx: WasmCallContext | null,
   moduleTypes: readonly WasmFuncType[],
   moduleGlobals: readonly { valType: WasmValType; mutable: boolean }[],
   allowImplicitReturnEnd: boolean,
   grantLeafAbiBounds: boolean,
-  memoryMaxPages: number = Math.floor(memoryBytes / WASM_PAGE_BYTES),
   prebuiltCalleeMap: ReadonlyMap<number, WasmCalleeSpec> | null = null,
   workBudget: { remaining: number } | null = null,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
@@ -1666,7 +1670,10 @@ function verifyFunctionBody(
     }
   }
 
-  const loopEntryRefinements = new Map<number, Map<number, { hi: number; maxMinusLen: number | null }>>();
+  const loopEntryRefinements = new Map<
+    number,
+    Map<number, { lo: number; hi: number; maxMinusLen: number | null; sign: number }>
+  >();
 
   let finalFacts: WasmLeafFacts | null = null;
   let finalFailure: Failure | null = null;
@@ -1850,6 +1857,8 @@ function verifyFunctionBody(
       return { params, results };
     };
 
+const MAX_LOOP_BACK_EDGES = 256;
+
     const recordBranchToLoop = (
       target: FrameEntry,
       pc: number,
@@ -1861,6 +1870,41 @@ function verifyFunctionBody(
       if (target.opcode !== 0x03 || target.loopIdx < 0) return;
       if (pass !== 0) return;
       const loop = loopRanges[target.loopIdx]!;
+      if (loop.backEdges.length >= MAX_LOOP_BACK_EDGES) {
+        fail(
+          "wasm-verify-budget",
+          `loop back-edge count exceeds limit of ${String(MAX_LOOP_BACK_EDGES)}`,
+          insn,
+          "capacity",
+        );
+        return;
+      }
+      if (kind === "br_table") {
+        // `certifyWasmLoops` always refuses a `br_table` loop back edge, so avoid cloning
+        // local snapshots for it.
+        loop.backEdges.push({
+          pc,
+          kind,
+          insn,
+          guardCmp: null,
+          guardNegated: false,
+          directCondLocal: -1,
+          backEdgeLocals: [],
+        });
+        return;
+      }
+      if (workBudget !== null) {
+        workBudget.remaining -= branchLocals.length;
+        if (workBudget.remaining < 0) {
+          fail(
+            "wasm-verify-budget",
+            `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+            insn,
+            "capacity",
+          );
+          return;
+        }
+      }
       let guardCmp: CmpMeta | null = null;
       let guardNegated = false;
       let directCondLocal = -1;
@@ -1989,7 +2033,8 @@ function verifyFunctionBody(
                       locals[lenLocalIdx]!.kind === "len" &&
                       locals[lenLocalIdx]!.lo >= -ref.maxMinusLen);
                   if (entryFitsHi && entryFitsRel) {
-                    locals[lIdx] = makeInt(cur.lo, ref.hi, ref.maxMinusLen, lIdx, 0, ver);
+                    const entryLo = ref.sign > 0 ? cur.lo : Math.min(cur.lo, ref.lo);
+                    locals[lIdx] = makeInt(entryLo, ref.hi, ref.maxMinusLen, lIdx, 0, ver);
                     return;
                   }
                 }
@@ -2219,21 +2264,37 @@ function verifyFunctionBody(
           break;
         }
         const allTargets = [...insn.imm.targets, insn.imm.defaultTarget];
+        if (workBudget !== null) {
+          workBudget.remaining -= allTargets.length;
+          if (workBudget.remaining < 0) {
+            fail(
+              "wasm-verify-budget",
+              `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+              insn,
+              "capacity",
+            );
+            break;
+          }
+        }
         if (insn.imm.defaultTarget >= ctrlStack.length) {
           fail("wasm-unknown-label", "br_table default depth out of range", insn, "control-flow");
           break;
         }
         const defTypes = labelTypes(ctrlStack[ctrlStack.length - 1 - insn.imm.defaultTarget] as FrameEntry);
+        const seenDepths = new Set<number>();
         for (let i = 0; i < allTargets.length; i++) {
           const d = allTargets[i] as number;
           if (d >= ctrlStack.length) {
             fail("wasm-unknown-label", `br_table label depth ${String(d)} out of range`, insn, "control-flow");
             break;
           }
+          if (seenDepths.has(d)) continue;
+          seenDepths.add(d);
           const target = ctrlStack[ctrlStack.length - 1 - d] as FrameEntry;
           if (!topCtrl().unreachable) {
             // Finding 5: Never pass `br_table` selector as a conditional loop guard!
             recordBranchToLoop(target, pc, "br_table", insn, null, locals);
+            if (failure !== null) break;
             joinIntoBlockExit(target, locals);
           }
           const lt = labelTypes(target);
@@ -2413,7 +2474,12 @@ function verifyFunctionBody(
           addrVal = popExpect(VAL_I32, insn);
         }
         if (failure !== null) break;
-        const memErr = checkMemoryAccess(addrVal, insn.imm.offset, spec.width, memoryBytes, profile.maxInputBytes, insn);
+        const mem0 = memories[0];
+        if (mem0 === undefined) {
+          fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+          break;
+        }
+        const memErr = checkMemoryAccess(addrVal, insn.imm.offset, spec.width, mem0.minBytes, profile.maxInputBytes, insn);
         if (memErr !== null && pass === 1) {
           failure = memErr;
           break;
@@ -2427,9 +2493,14 @@ function verifyFunctionBody(
           push(spec.valType, loaded, insn);
         }
       } else if (op === 0x3f) {
-        const minPages = Math.floor(memoryBytes / WASM_PAGE_BYTES);
+        const mem0 = memories[0];
+        if (mem0 === undefined) {
+          fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+          break;
+        }
+        const minPages = Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
         if (allowMemoryGrow) {
-          const maxPages = memoryMaxPages > minPages ? memoryMaxPages : minPages;
+          const maxPages = mem0.maxPages > minPages ? mem0.maxPages : minPages;
           push(VAL_I32, makeInt(minPages, maxPages), insn);
         } else {
           push(VAL_I32, makeConst(minPages), insn);
@@ -2437,6 +2508,10 @@ function verifyFunctionBody(
       } else if (op === 0x40) {
         if (!allowMemoryGrow) {
           fail("memory-grow-disallowed", `profile ${profile.id} forbids memory.grow`, insn, "allowlist");
+          break;
+        }
+        if (memories[0] === undefined) {
+          fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
           break;
         }
         popExpect(VAL_I32, insn);
@@ -2623,13 +2698,18 @@ function verifyFunctionBody(
           if (failure !== null) break;
           writesMemory = true;
           memOpCount += 1;
+          const mem0 = memories[0];
+          if (mem0 === undefined) {
+            fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+            break;
+          }
           if (pass === 1) {
-            const e1 = checkBulkMemoryRange(dstVal, nVal, memoryBytes, profile.maxInputBytes, insn);
+            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, profile.maxInputBytes, insn);
             if (e1 !== null) {
               failure = e1;
               break;
             }
-            const e2 = checkBulkMemoryRange(srcVal, nVal, memoryBytes, profile.maxInputBytes, insn);
+            const e2 = checkBulkMemoryRange(srcVal, nVal, mem0.minBytes, profile.maxInputBytes, insn);
             if (e2 !== null) {
               failure = e2;
               break;
@@ -2646,8 +2726,13 @@ function verifyFunctionBody(
           if (failure !== null) break;
           writesMemory = true;
           memOpCount += 1;
+          const mem0 = memories[0];
+          if (mem0 === undefined) {
+            fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+            break;
+          }
           if (pass === 1) {
-            const e1 = checkBulkMemoryRange(dstVal, nVal, memoryBytes, profile.maxInputBytes, insn);
+            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, profile.maxInputBytes, insn);
             if (e1 !== null) {
               failure = e1;
               break;
@@ -2689,7 +2774,12 @@ function verifyFunctionBody(
             addrVal = popExpect(VAL_I32, insn);
           }
           if (failure !== null) break;
-          const memErr = checkMemoryAccess(addrVal, memOffset, memInfo.width, memoryBytes, profile.maxInputBytes, insn);
+          const mem0 = memories[0];
+          if (mem0 === undefined) {
+            fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+            break;
+          }
+          const memErr = checkMemoryAccess(addrVal, memOffset, memInfo.width, mem0.minBytes, profile.maxInputBytes, insn);
           if (memErr !== null && pass === 1) {
             failure = memErr;
             break;
@@ -2829,31 +2919,44 @@ function verifyFunctionBody(
         // proven `cert.totalStep`, verified across EVERY back edge of the loop. All other
         // mutated locals keep the full u32 range `[0, U32_MAX]`.
         let allBackEdgesBounded = true;
+        let worstLo: number | null = null;
         let worstHi: number | null = null;
         let worstRel: number | null = null;
         let relAvailable = true;
+
+        const makeLoopScratch = (backEdgeLocals: readonly AbsVal[]): AbsVal[] => {
+          const scratch: AbsVal[] = [];
+          for (let k = 0; k < localTypes.length; k++) {
+            const existing = backEdgeLocals[k];
+            if (k === lenLocalIdx) {
+              scratch.push(
+                !lenMutatedAnywhere
+                  ? makeLen(0, profile.maxInputBytes, lenLocalIdx)
+                  : makeInt(0, U32_MAX, null, lenLocalIdx, 0),
+              );
+            } else if (loopMutatedLocals[li]!.has(k)) {
+              scratch.push(localTypes[k] === VAL_I32 ? makeInt(0, U32_MAX, null, k, 0) : makeTop());
+            } else if (existing !== undefined) {
+              scratch.push(cloneAbs(existing));
+            } else {
+              scratch.push(makeTop());
+            }
+          }
+          return scratch;
+        };
 
         for (let bi = 0; bi < loop.backEdges.length; bi++) {
           const be = loop.backEdges[bi]!;
           const guardCmp = be.guardCmp;
           if (guardCmp !== null) {
-            const scratch = initLocals();
-            if (lenLocalIdx >= 0 && !lenMutatedAnywhere) {
-              scratch[lenLocalIdx] = makeLen(0, profile.maxInputBytes, lenLocalIdx);
-            } else if (lenLocalIdx >= 0) {
-              scratch[lenLocalIdx] = makeInt(0, U32_MAX, null, lenLocalIdx, 0);
-            }
-            for (let k = 0; k < localTypes.length; k++) {
-              if (k !== lenLocalIdx && localTypes[k] === VAL_I32 && loopMutatedLocals[li]!.has(k)) {
-                scratch[k] = makeInt(0, U32_MAX, null, k, 0);
-              }
-            }
+            const scratch = makeLoopScratch(be.backEdgeLocals);
             refineLocalsFromCmp(scratch, guardCmp, !be.guardNegated, lenLocalIdx, profile.maxInputBytes, null, true);
             const sv = scratch[v];
             if (sv === undefined || sv.kind !== "int" || (sv.hi >= U32_MAX && sv.maxMinusLen === null)) {
               allBackEdgesBounded = false;
               break;
             }
+            worstLo = worstLo === null || sv.lo < worstLo ? sv.lo : worstLo;
             worstHi = worstHi === null || sv.hi > worstHi ? sv.hi : worstHi;
             if (sv.maxMinusLen === null) {
               relAvailable = false;
@@ -2869,17 +2972,7 @@ function verifyFunctionBody(
             for (let ei = 0; ei < loop.exitGuards.length; ei++) {
               const eg = loop.exitGuards[ei]!;
               if (eg.guardCmp === null || eg.pc >= be.pc || eg.pc >= cert.firstUpdatePc) continue;
-              const scratch = initLocals();
-              if (lenLocalIdx >= 0 && !lenMutatedAnywhere) {
-                scratch[lenLocalIdx] = makeLen(0, profile.maxInputBytes, lenLocalIdx);
-              } else if (lenLocalIdx >= 0) {
-                scratch[lenLocalIdx] = makeInt(0, U32_MAX, null, lenLocalIdx, 0);
-              }
-              for (let k = 0; k < localTypes.length; k++) {
-                if (k !== lenLocalIdx && localTypes[k] === VAL_I32 && loopMutatedLocals[li]!.has(k)) {
-                  scratch[k] = makeInt(0, U32_MAX, null, k, 0);
-                }
-              }
+              const scratch = makeLoopScratch(be.backEdgeLocals);
               refineLocalsFromCmp(scratch, eg.guardCmp, !eg.guardNegated, lenLocalIdx, profile.maxInputBytes, null, true);
               const sv = scratch[v];
               if (sv !== undefined && sv.kind === "int" && sv.hi < U32_MAX) {
@@ -2897,6 +2990,7 @@ function verifyFunctionBody(
               allBackEdgesBounded = false;
               break;
             }
+            worstLo = 0;
             worstHi = worstHi === null || backHi > worstHi ? backHi : worstHi;
             relAvailable = false;
             worstRel = null;
@@ -2910,12 +3004,16 @@ function verifyFunctionBody(
           // Verify that the derived loop-entry bound actually covers EVERY live back-edge state
           // of the certified induction variable `v`; reject any entry bound that omits a back-edge state.
           let coversAllBackStates = true;
+          let refinedLo = worstLo === null ? 0 : worstLo;
           for (let bi = 0; bi < loop.backEdges.length; bi++) {
             const be = loop.backEdges[bi]!;
             const beState = be.backEdgeLocals[v];
             if (beState === undefined) {
               coversAllBackStates = false;
               break;
+            }
+            if (beState.kind === "int" && beState.lo < refinedLo) {
+              refinedLo = beState.lo;
             }
             if (beState.kind === "int" && beState.hi > worstHi) {
               coversAllBackStates = false;
@@ -2929,8 +3027,8 @@ function verifyFunctionBody(
             }
           }
           if (coversAllBackStates && (worstHi < U32_MAX || (relAvailable && worstRel !== null))) {
-            const map = new Map<number, { hi: number; maxMinusLen: number | null }>();
-            map.set(v, { hi: worstHi, maxMinusLen: relAvailable ? worstRel : null });
+            const map = new Map<number, { lo: number; hi: number; maxMinusLen: number | null; sign: number }>();
+            map.set(v, { lo: refinedLo, hi: worstHi, maxMinusLen: relAvailable ? worstRel : null, sign: cert.sign });
             loopEntryRefinements.set(li, map);
           }
         }
@@ -2947,7 +3045,7 @@ function verifyFunctionBody(
         maxStackDepth: peakStack,
         usesSimd,
         writesMemory,
-        memoryBytes,
+        memoryBytes: memories.length > 0 ? memories[0]!.minBytes : 0,
       };
     }
   }
@@ -3072,13 +3170,12 @@ export function verifyWasmLeaf(
     locRes.locals,
     sig,
     profile,
-    memoryBytes,
+    [{ minBytes: memoryBytes, maxPages: profile.memory.allowMemoryGrow ? profile.memory.maxPages : pages }],
     options.callContext ?? null,
     [],
     [],
     true,
     true,
-    profile.memory.allowMemoryGrow ? profile.memory.maxPages : pages,
     null,
     { remaining: MAX_MODULE_VERIFY_WORK },
   );
@@ -3183,8 +3280,7 @@ export function verifyWasmModuleLeaf(
 
   const mod: WasmDecodedModule = decoded.module;
   let importedFuncs = 0;
-  let memoryBytes = 0;
-  let memoryMaxPages = 0;
+  const memories: WasmMemoryBound[] = [];
   const allFuncTypes: WasmFuncType[] = [];
   const allGlobals: { valType: WasmValType; mutable: boolean }[] = [];
 
@@ -3224,9 +3320,11 @@ export function verifyWasmModuleLeaf(
           oracle: oracleInfo,
         };
       }
-      memoryBytes = imp.desc.memoryType.limits.min * WASM_PAGE_BYTES;
-      memoryMaxPages =
-        imp.desc.memoryType.limits.max !== null ? imp.desc.memoryType.limits.max : profile.memory.maxPages;
+      memories.push({
+        minBytes: imp.desc.memoryType.limits.min * WASM_PAGE_BYTES,
+        maxPages:
+          imp.desc.memoryType.limits.max !== null ? imp.desc.memoryType.limits.max : profile.memory.maxPages,
+      });
     } else if (imp.desc.kind === "global") {
       allGlobals.push(imp.desc.globalType);
     }
@@ -3244,8 +3342,10 @@ export function verifyWasmModuleLeaf(
         oracle: oracleInfo,
       };
     }
-    memoryBytes = lim.min * WASM_PAGE_BYTES;
-    memoryMaxPages = lim.max !== null ? lim.max : profile.memory.maxPages;
+    memories.push({
+      minBytes: lim.min * WASM_PAGE_BYTES,
+      maxPages: lim.max !== null ? lim.max : profile.memory.maxPages,
+    });
   }
 
   if (mod.functions.length !== mod.codes.length) {
@@ -3520,7 +3620,7 @@ export function verifyWasmModuleLeaf(
     maxStackDepth: 0,
     usesSimd: false,
     writesMemory: false,
-    memoryBytes,
+    memoryBytes: memories.length > 0 ? memories[0]!.minBytes : 0,
   };
 
   for (let ti = 0; ti < orderedCodeIndices.length; ti++) {
@@ -3545,13 +3645,12 @@ export function verifyWasmModuleLeaf(
       body.locals,
       ft,
       profile,
-      memoryBytes,
+      memories,
       { selfIndex: fnIdx, callees: [] },
       mod.types,
       allGlobals,
       false,
       !internallyCalled.has(fnIdx),
-      memoryMaxPages,
       verifiedCalleeMap,
       workBudget,
     );

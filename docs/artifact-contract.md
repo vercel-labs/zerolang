@@ -555,11 +555,12 @@ The command decodes the window twice, with `decodeLeaf` and `crossCheck`, and re
   its old and new displacement, the target it keeps, and its old and new bytes;
 - `proposed_hex`, the window after the edit with every relocated field applied;
 - `diff`, a unified diff of the window in 16-byte rows;
-- `suggested_edits`, the equal-length edits that apply an equal-length replacement, and
-  `suggested_commands`, those edits as `zero edit` calls;
+- `suggested_edits`, the equal-length edits that apply an equal-length replacement,
+  `suggested_commands`, those edits as shell-quoted `zero edit` calls, and `suggested_argv`,
+  those same calls as argv arrays that run without a shell;
 - `suggested_write`, the arguments a range write takes for a replacement that changes the
-  length, and the `zero write` call that would apply them in `suggested_commands`. A
-  proposal never applies anything: it reads the range and reports.
+  length, the shell-quoted `zero write` call in `suggested_commands`, and its argv array in
+  `suggested_argv`. A proposal never applies anything: it reads the range and reports.
 
 The proposed window is decoded and cross-checked again before the command reports it, so a
 proposal that does not decode is a refusal. Every refusal exits 1:
@@ -962,9 +963,10 @@ through it. The contract decides the entry state and what every `ret` must leave
   multiple of eight, and a counter stepped by eight from zero stays a multiple of eight,
   so `counter < r9` is `counter + 8 <= r9 <= R`.
 - A RIP-relative operand may only read a pinned constant segment: `rodata` must be
-  declared, the access must be a read, and `disp` and `disp + width` must land inside
-  `rodata.bytes`. A RIP-relative store, a load with no segment declared, or a
-  displacement outside the segment is refused.
+  declared, the access must be a read, and `target = next_rip + disp` plus `width` must
+  land inside `[rodata_base, rodata_base + rodata.bytes)` where `rodata_base` is the code
+  length rounded up to `rodata.align`. A RIP-relative store, a load with no segment
+  declared, or a target outside the segment is refused.
 - At every `ret`, each declared return must hold: an integer return inside its range, a
   pointer return in its declared region and span, an alias return still pointing where
   the parameter it aliases points. A nullable pointer return may hold the null pointer.

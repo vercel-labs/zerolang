@@ -47,6 +47,11 @@ export type PtrVal = {
    * non-null case only, so a dereference has to first prove the flag clear.
    */
   nullable: boolean;
+  /**
+   * Explicit upper cap on proven alignment (in bytes), used when a multi-source pointer
+   * return may point into a larger allocation at an unaligned interior offset.
+   */
+  align?: number;
 };
 
 /** Every candidate region base a pointer value may originate from. */
@@ -196,7 +201,49 @@ export type FlowState = {
   regions: RegionState[];
   frame: FrameState;
   flags: FlagFact | null;
+  /**
+   * The registers the routine has written since entry, by register index. A declared span
+   * measures a region at the driver's *entry* value, which no instruction changes, so a
+   * region whose driver is not the length variable relates to the length pair only while
+   * the driver still holds that entry value. A write of any kind clears the flag, and a
+   * `pop` of the register's saved slot restores it, because the value that comes back is
+   * the one the routine was handed.
+   */
+  written: boolean[];
 };
+
+/** The written set at entry: no register has been written yet. */
+export function noWritten(count: number): boolean[] {
+  const out: boolean[] = [];
+  for (let i = 0; i < count; i++) {
+    out.push(false);
+  }
+  return out;
+}
+
+/** Records that the routine wrote `index`, which ends its entry-value provenance. */
+export function markWritten(state: FlowState, index: number): void {
+  if (index >= 0 && index < state.written.length) {
+    state.written[index] = true;
+  }
+}
+
+/** Records that `index` holds its entry value again, which a restored save slot proves. */
+export function restoreEntry(state: FlowState, index: number): void {
+  if (index >= 0 && index < state.written.length) {
+    state.written[index] = false;
+  }
+}
+
+/** The union of two paths' written sets: a register written on either path is written. */
+export function joinWritten(a: readonly boolean[], b: readonly boolean[]): boolean[] {
+  const out: boolean[] = [];
+  const count = a.length < b.length ? a.length : b.length;
+  for (let i = 0; i < count; i++) {
+    out.push(a[i] === true || b[i] === true);
+  }
+  return out;
+}
 
 /** A frame with nothing allocated and nothing on it: the state at a routine's entry. */
 export function emptyFrame(): FrameState {
@@ -297,7 +344,21 @@ export function regionLength(
     if (region.id !== id) {
       continue;
     }
-    if (!region.related) {
+    let related = region.related;
+    if (!related && region.drivers.length === 1) {
+      const driver = region.drivers[0] as string;
+      const idx = regIndex(driver);
+      const drvVal = idx < 0 ? null : (state.regs[idx] as RegVal);
+      // The span measured the region at the driver's entry value. Relating the region to
+      // the length pair needs that value: the driver still holding it, and the value being
+      // the length variable itself. A copy into the driver moves the register away from
+      // its entry value, so it proves nothing about the region's length.
+      const held = idx >= 0 && idx < state.written.length && !state.written[idx];
+      if (held && drvVal !== null && isLength(drvVal)) {
+        related = true;
+      }
+    }
+    if (!related) {
       return { lenLo: region.lenLo, lenHi: region.lenHi, related: false };
     }
     // The region's own pair is the tightest span any parameter declared for it, so a
@@ -478,6 +539,12 @@ export function topVal(): RegVal {
   return { tag: "top" };
 }
 
+function joinPtrAlign(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return a < b ? a : b;
+}
+
 export function ptrVal(
   offLo: number,
   offHi: number,
@@ -485,12 +552,17 @@ export function ptrVal(
   base: string = "buf",
   nullable: boolean = false,
   bases?: readonly string[],
+  align?: number,
 ): RegVal {
   const norm = canonicalBases(base, bases);
-  if (norm.bases !== undefined) {
-    return { tag: "ptr", base: norm.base, bases: norm.bases, offLo, offHi, maxOffMinusLen, walks: [], nullable };
+  const out: PtrVal =
+    norm.bases !== undefined
+      ? { tag: "ptr", base: norm.base, bases: norm.bases, offLo, offHi, maxOffMinusLen, walks: [], nullable }
+      : { tag: "ptr", base: norm.base, offLo, offHi, maxOffMinusLen, walks: [], nullable };
+  if (align !== undefined) {
+    out.align = align;
   }
-  return { tag: "ptr", base: norm.base, offLo, offHi, maxOffMinusLen, walks: [], nullable };
+  return out;
 }
 
 /** A pointer that also carries its joint relation with the counters it moves against. */
@@ -502,29 +574,34 @@ export function ptrWalking(
   base: string = "buf",
   nullable: boolean = false,
   bases?: readonly string[],
+  align?: number,
 ): RegVal {
   const norm = canonicalBases(base, bases);
-  if (norm.bases !== undefined) {
-    return {
-      tag: "ptr",
-      base: norm.base,
-      bases: norm.bases,
-      offLo,
-      offHi,
-      maxOffMinusLen,
-      walks: copyWalks(walks),
-      nullable,
-    };
+  const out: PtrVal =
+    norm.bases !== undefined
+      ? {
+          tag: "ptr",
+          base: norm.base,
+          bases: norm.bases,
+          offLo,
+          offHi,
+          maxOffMinusLen,
+          walks: copyWalks(walks),
+          nullable,
+        }
+      : {
+          tag: "ptr",
+          base: norm.base,
+          offLo,
+          offHi,
+          maxOffMinusLen,
+          walks: copyWalks(walks),
+          nullable,
+        };
+  if (align !== undefined) {
+    out.align = align;
   }
-  return {
-    tag: "ptr",
-    base: norm.base,
-    offLo,
-    offHi,
-    maxOffMinusLen,
-    walks: copyWalks(walks),
-    nullable,
-  };
+  return out;
 }
 
 export function copyWalks(walks: readonly Walk[]): Walk[] {
@@ -692,7 +769,7 @@ export function normalizeState(state: FlowState): FlowState {
     // recorded is kept when it is the stronger of the two, so a state that learns a
     // tighter length bound also sharpens what its registers are known to be relative to
     // it.
-    if (hi < next.lenLo) {
+    if (hi <= next.lenLo) {
       const rel = hi - next.lenLo;
       if (maxMinusLen === null || rel < maxMinusLen) {
         maxMinusLen = rel;
@@ -743,6 +820,7 @@ export function copyState(state: FlowState): FlowState {
     regions: state.regions.length === 0 ? [] : copyRegions(state.regions),
     frame,
     flags: state.flags,
+    written: state.written.slice(),
   };
 }
 
@@ -820,6 +898,7 @@ export function equalVal(x: RegVal, y: RegVal): boolean {
     return (
       equalPtrBases(x, y) &&
       x.nullable === y.nullable &&
+      x.align === y.align &&
       x.offLo === y.offLo &&
       x.offHi === y.offHi &&
       x.maxOffMinusLen === y.maxOffMinusLen &&
@@ -835,10 +914,10 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
   // A path that ends with the null pointer and a path that ends with a proven pointer
   // join to a pointer that may be null: the offsets stay true of the non-null case.
   if (a.tag === "int" && b.tag === "ptr" && a.lo === 0 && a.hi === 0) {
-    return ptrWalking(b.offLo, b.offHi, b.maxOffMinusLen, b.walks, b.base, true, b.bases);
+    return ptrWalking(b.offLo, b.offHi, b.maxOffMinusLen, b.walks, b.base, true, b.bases, b.align);
   }
   if (a.tag === "ptr" && b.tag === "int" && b.lo === 0 && b.hi === 0) {
-    return ptrWalking(a.offLo, a.offHi, a.maxOffMinusLen, a.walks, a.base, true, a.bases);
+    return ptrWalking(a.offLo, a.offHi, a.maxOffMinusLen, a.walks, a.base, true, a.bases, a.align);
   }
   if (a.tag !== b.tag) return topVal();
   if (a.tag === "top") return topVal();
@@ -859,6 +938,7 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
       a.base,
       a.nullable || b.nullable,
       a.bases,
+      joinPtrAlign(a.align, b.align),
     );
   }
   if (a.tag === "int" && b.tag === "int") {
@@ -894,6 +974,7 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
     regions: joinRegions(a.regions, b.regions),
     frame,
     flags: equalFlags(a.flags, b.flags) ? a.flags : null,
+    written: joinWritten(a.written, b.written),
   });
 }
 
@@ -986,7 +1067,7 @@ function clampReg(value: RegVal, cap: RegCap): RegVal | null {
     if (lo > hi) {
       return null;
     }
-    return ptrWalking(lo, hi, value.maxOffMinusLen, value.walks, value.base, value.nullable, value.bases);
+    return ptrWalking(lo, hi, value.maxOffMinusLen, value.walks, value.base, value.nullable, value.bases, value.align);
   }
   if (value.tag === "int") {
     const lo = value.lo < cap.lo ? cap.lo : value.lo;
@@ -1022,6 +1103,7 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
       oldV.base,
       oldV.nullable || newV.nullable,
       oldV.bases,
+      joinPtrAlign(oldV.align, newV.align),
     );
   }
   return newV;
@@ -1134,6 +1216,7 @@ export function widenState(
     regions: joinRegions(oldState.regions, incoming.regions),
     frame,
     flags: equalFlags(oldState.flags, incoming.flags) ? oldState.flags : null,
+    written: joinWritten(oldState.written, incoming.written),
   });
 }
 
@@ -1218,6 +1301,10 @@ export function equalState(a: FlowState, b: FlowState): boolean {
   if (a.lengthRegion !== b.lengthRegion || !equalRegions(a.regions, b.regions)) return false;
   if (!equalFlags(a.flags, b.flags) || !equalFrame(a.frame, b.frame)) return false;
   if (a.regs.length !== b.regs.length) return false;
+  if (a.written.length !== b.written.length) return false;
+  for (let i = 0; i < a.written.length; i++) {
+    if ((a.written[i] === true) !== (b.written[i] === true)) return false;
+  }
   for (let i = 0; i < a.regs.length; i++) {
     if (!equalVal(a.regs[i] as RegVal, b.regs[i] as RegVal)) return false;
   }

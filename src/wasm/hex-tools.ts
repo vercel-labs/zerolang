@@ -27,6 +27,19 @@ export const MAX_WASM_FMT_COMMENT_COLUMN = 120;
 export const MAX_WASM_FMT_OUTPUT_CHARS = 8 * 1024 * 1024;
 /** Aggregate work budget for wasm hex offset and lint passes. */
 export const MAX_WASM_HEX_WORK = 2_000_000;
+/** Maximum comment length echoed inside any single wasm lint or offset diagnostic. */
+export const MAX_WASM_LINT_COMMENT_CHARS = 256;
+/** Maximum diagnostics stored in a wasm lint or offset report. */
+export const MAX_WASM_LINT_FINDINGS = 2000;
+/** Hard cap on aggregate diagnostic text bytes in a wasm lint or offset report. */
+export const MAX_WASM_LINT_OUTPUT_CHARS = 1024 * 1024;
+
+function boundedComment(text: string): string {
+  if (text.length <= MAX_WASM_LINT_COMMENT_CHARS) {
+    return text;
+  }
+  return text.slice(0, MAX_WASM_LINT_COMMENT_CHARS) + "...";
+}
 
 type CodeSpan = {
   startByte: number;
@@ -459,6 +472,33 @@ export function checkWasmOffsets(
 ): OffsetCheck {
   const origin = originOf(map, base);
   const problems: OffsetProblem[] = [];
+  let problemChars = 0;
+  let problemsCapped = false;
+  const commentedLines = new Set<number>();
+  const pushProblem = (p: OffsetProblem): void => {
+    if (problemsCapped) return;
+    const comment = commentedLines.has(p.line) ? "" : boundedComment(p.authorComment);
+    if (comment.length > 0) commentedLines.add(p.line);
+    const est = p.code.length + p.message.length + comment.length + 128;
+    if (problems.length >= MAX_WASM_LINT_FINDINGS || problemChars + est > MAX_WASM_LINT_OUTPUT_CHARS) {
+      problemsCapped = true;
+      problems.push({
+        code: "wasm-lint-budget",
+        message: `offset diagnostic output capped at ${String(MAX_WASM_LINT_FINDINGS)} items / ${String(MAX_WASM_LINT_OUTPUT_CHARS)} bytes`,
+        line: p.line,
+        offset: p.offset,
+        ruler: p.ruler,
+        expectedOffset: p.expectedOffset,
+        intendedLabel: null,
+        intendedOffset: null,
+        actualTarget: null,
+        authorComment: "",
+      });
+      return;
+    }
+    problemChars += est;
+    problems.push({ ...p, authorComment: comment });
+  };
   let rulers = 0;
   let codeLines = 0;
   let dataLines = 0;
@@ -478,7 +518,7 @@ export function checkWasmOffsets(
     if (record.rulerOffset !== null) {
       rulers += 1;
       if (record.rulerOffset !== expected) {
-        problems.push({
+        pushProblem({
           code: "ruler-mismatch",
           message:
             "ruler says " +
@@ -498,7 +538,7 @@ export function checkWasmOffsets(
     }
     if (record.label !== null) {
       if (labelOffsets.has(record.label)) {
-        problems.push({
+        pushProblem({
           code: "label-duplicate",
           message: 'duplicate label "' + record.label + '"',
           line: record.line,
@@ -530,14 +570,14 @@ export function checkWasmOffsets(
       const modRes = decodeWasmModule(bytes, { simd: allowSimd });
       if (modRes.ok === false) continue;
       for (let ci = 0; ci < modRes.module.codes.length; ci++) {
-        if (workBudget.remaining < 0) break;
+        if (workBudget.remaining < 0 || problemsCapped) break;
         const body = modRes.module.codes[ci]!;
         checkBodyBranches(
           body.insns,
           span,
           span.startByte,
           origin,
-          problems,
+          pushProblem,
           (b) => { branches += b; },
           (t) => { targetsChecked += t; },
           workBudget,
@@ -554,7 +594,7 @@ export function checkWasmOffsets(
       span,
       baseRelOffset,
       origin,
-      problems,
+      pushProblem,
       (b) => { branches += b; },
       (t) => { targetsChecked += t; },
       workBudget,
@@ -610,7 +650,7 @@ function checkBodyBranches(
   span: CodeSpan,
   baseByteOffset: number,
   origin: number,
-  problems: OffsetProblem[],
+  pushProblem: (p: OffsetProblem) => void,
   addBranches: (n: number) => void,
   addTargetsChecked: (n: number) => void,
   workBudget: { remaining: number },
@@ -645,7 +685,7 @@ function checkBodyBranches(
   for (let i = 0; i < insns.length; i++) {
     workBudget.remaining -= 1;
     if (workBudget.remaining < 0) {
-      problems.push({
+      pushProblem({
         code: "wasm-lint-budget",
         message: `branch check work budget (${String(MAX_WASM_HEX_WORK)}) exceeded`,
         line: 1,
@@ -706,7 +746,7 @@ function checkBodyBranches(
       const lineOff = record !== null ? origin + record.startByte : origin + absOff;
 
       if (actualDepth >= ctrl.length) {
-        problems.push({
+        pushProblem({
           code: "branch-target-mismatch",
           message:
             insn.mnemonic +
@@ -740,7 +780,7 @@ function checkBodyBranches(
         if (written.depth !== actualDepth) {
           const intendedFrame =
             written.depth < ctrl.length ? ctrl[ctrl.length - 1 - written.depth]! : null;
-          problems.push({
+          pushProblem({
             code: "branch-target-mismatch",
             message:
               "comment writes " +
@@ -772,7 +812,7 @@ function checkBodyBranches(
           foundOffset = ctrl[targetIdx]!.offset;
         }
         if (foundDepth < 0) {
-          problems.push({
+          pushProblem({
             code: "label-unknown",
             message: 'branch comment names "' + want + '", which is not an enclosing block label',
             line: record.line,
@@ -785,7 +825,7 @@ function checkBodyBranches(
             authorComment: record.comment,
           });
         } else if (foundDepth !== actualDepth) {
-          problems.push({
+          pushProblem({
             code: "branch-target-mismatch",
             message:
               'comment targets "' +
@@ -811,7 +851,7 @@ function checkBodyBranches(
       const targetCount = insn.imm.targets.length + 1;
       workBudget.remaining -= targetCount;
       if (workBudget.remaining < 0) {
-        problems.push({
+        pushProblem({
           code: "wasm-lint-budget",
           message: `branch check work budget (${String(MAX_WASM_HEX_WORK)}) exceeded`,
           line: record !== null ? record.line : 1,
@@ -828,7 +868,7 @@ function checkBodyBranches(
       for (let t = 0; t < targetCount; t++) {
         const d = t < insn.imm.targets.length ? (insn.imm.targets[t] as number) : insn.imm.defaultTarget;
         if (d >= ctrl.length) {
-          problems.push({
+          pushProblem({
             code: "branch-target-mismatch",
             message:
               "br_table encodes depth " +
@@ -968,10 +1008,51 @@ export function lintWasmSource(
   const origin = offsets.base;
   const problems: LintFinding[] = [];
   const advisories: LintFinding[] = [];
+  let outputChars = 0;
+  let problemsCapped = false;
+  let advisoriesCapped = false;
+  const commentedProblemLines = new Set<number>();
+  const commentedAdvisoryLines = new Set<number>();
+
+  const pushLintProblem = (f: LintFinding): void => {
+    if (problemsCapped) return;
+    const comment = commentedProblemLines.has(f.line) ? "" : boundedComment(f.authorComment);
+    if (comment.length > 0) commentedProblemLines.add(f.line);
+    const est = f.code.length + f.message.length + comment.length + (f.decodedMnemonic !== null ? f.decodedMnemonic.length : 0) + 128;
+    if (problems.length >= MAX_WASM_LINT_FINDINGS || outputChars + est > MAX_WASM_LINT_OUTPUT_CHARS) {
+      problemsCapped = true;
+      problems.push({
+        severity: "problem",
+        code: "wasm-lint-budget",
+        message: `lint problem output capped at ${String(MAX_WASM_LINT_FINDINGS)} items / ${String(MAX_WASM_LINT_OUTPUT_CHARS)} bytes`,
+        line: f.line,
+        offset: f.offset,
+        authorComment: "",
+        decodedMnemonic: null,
+        instructionOffset: f.instructionOffset,
+      });
+      return;
+    }
+    outputChars += est;
+    problems.push({ ...f, authorComment: comment });
+  };
+
+  const pushLintAdvisory = (f: LintFinding): void => {
+    if (advisoriesCapped) return;
+    const comment = commentedAdvisoryLines.has(f.line) ? "" : boundedComment(f.authorComment);
+    if (comment.length > 0) commentedAdvisoryLines.add(f.line);
+    const est = f.code.length + f.message.length + comment.length + (f.decodedMnemonic !== null ? f.decodedMnemonic.length : 0) + 128;
+    if (advisories.length >= MAX_WASM_LINT_FINDINGS || outputChars + est > MAX_WASM_LINT_OUTPUT_CHARS) {
+      advisoriesCapped = true;
+      return;
+    }
+    outputChars += est;
+    advisories.push({ ...f, authorComment: comment });
+  };
 
   for (let i = 0; i < offsets.problems.length; i++) {
     const p = offsets.problems[i]!;
-    problems.push({
+    pushLintProblem({
       severity: "problem",
       code: p.code,
       message: p.message,
@@ -1030,10 +1111,11 @@ export function lintWasmSource(
 
       // Advisory: non-minimal LEB128 immediate encodings.
       for (let k = 0; k < lineInsns.length; k++) {
+        if (advisoriesCapped) break;
         const insn = lineInsns[k]!;
         const reason = nonMinimalLebReason(insn);
         if (reason !== null) {
-          advisories.push({
+          pushLintAdvisory({
             severity: "advisory",
             code: "long-encoding",
             message: reason,
@@ -1057,7 +1139,7 @@ export function lintWasmSource(
 
       const insnOff = origin + entry.span.startByte + insn.offset;
       if (firstWord !== insn.mnemonic) {
-        problems.push({
+        pushLintProblem({
           severity: "problem",
           code: "comment-disagreement",
           message:
@@ -1076,7 +1158,7 @@ export function lintWasmSource(
         const secondNum = parseCommentInt(words[1] as string);
         if (secondNum !== null) {
           if (insn.imm.kind === "u32" && insn.opcode !== 0x0c && insn.opcode !== 0x0d && secondNum !== insn.imm.value) {
-            problems.push({
+            pushLintProblem({
               severity: "problem",
               code: "comment-disagreement",
               message:
@@ -1093,7 +1175,7 @@ export function lintWasmSource(
               instructionOffset: insnOff,
             });
           } else if (insn.imm.kind === "i32" && (secondNum | 0) !== (insn.imm.value | 0)) {
-            problems.push({
+            pushLintProblem({
               severity: "problem",
               code: "comment-disagreement",
               message:
@@ -1108,7 +1190,7 @@ export function lintWasmSource(
               instructionOffset: insnOff,
             });
           } else if (insn.imm.kind === "lane" && secondNum !== insn.imm.lane) {
-            problems.push({
+            pushLintProblem({
               severity: "problem",
               code: "comment-disagreement",
               message:

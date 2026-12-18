@@ -476,3 +476,63 @@ test("an insertion at the end of a hex file is inside its last code span", () =>
   assert.equal(past.status, 1);
   assert.equal(json(past).code, "offset-out-of-range");
 });
+
+test("unsafe range IDs and control-character project paths are rejected, and suggested commands quote metacharacters and emit argv", () => {
+  const base = fresh();
+
+  // Unsafe range IDs containing shell metacharacters, whitespace, traversal, or leading dashes are refused.
+  for (const badRange of ["leaf;id", "leaf$(id)", "leaf name", "-leaf", "leaf/../sub", "leaf|id"]) {
+    const dir = join(base, "bad-" + String(Math.random()).slice(2));
+    const created = runCli(["create", dir, "--range", badRange + ":0:128", "--leaf", SMALL]);
+    assert.equal(created.status, 1, `create should reject unsafe range id "${badRange}"`);
+    assert.equal(json(created).code, "usage");
+  }
+
+  // Control characters (e.g. newline) in project path are rejected.
+  const nlCreated = runCli(["create", join(base, "bad\npath"), "--range", "leaf:0:128", "--leaf", SMALL]);
+  assert.equal(nlCreated.status, 2);
+
+  // A project directory containing spaces, semicolons, quotes, and $(...) is quoted in
+  // suggested_commands and passed literally in suggested_argv without a shell.
+  const tricky = join(base, "proj; $(id) 'quoted'");
+  const created = runCli(["create", tricky, "--range", "leaf:0:128", "--leaf", SMALL]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const proposed = runCli([
+    "offset", "propose",
+    "--project", tricky,
+    "--range", "leaf",
+    "--at", "5",
+    "--expected", "b8 01 00 00 00",
+    "--new", "31 c0",
+    "--json",
+  ]);
+  assert.equal(proposed.status, 0, proposed.stdout + proposed.stderr);
+  const report = json(proposed);
+  const expectedQuoted = "'" + tricky.replace(/'/g, "'\\''") + "'";
+  assert.deepEqual(report.suggested_commands, [
+    "zero write --project " + expectedQuoted + " --range leaf --leaf-hex \"48 85 f6 74 02 31 c0 c3\"",
+  ]);
+  const argvList = report.suggested_argv as string[][];
+  assert.deepEqual(argvList, [
+    ["zero", "write", "--project", tricky, "--range", "leaf", "--leaf-hex", "48 85 f6 74 02 31 c0 c3"],
+  ]);
+
+  // Running suggested_argv directly without a shell applies the write cleanly.
+  const applied = runCli((argvList[0] as string[]).slice(1));
+  assert.equal(applied.status, 0, applied.stdout + applied.stderr);
+  assert.equal(json(applied).ok, true);
+
+  // `zero new` also quotes tricky project directories in `next` and provides `next_argv`.
+  const trickyNew = join(base, "new; $(id)");
+  const createdNew = runCli(["new", trickyNew]);
+  assert.equal(createdNew.status, 0, createdNew.stdout + createdNew.stderr);
+  const newRep = json(createdNew);
+  assert.equal(
+    newRep.next,
+    "zero write --project '" + trickyNew + "' --range leaf_main --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json",
+  );
+  assert.deepEqual(newRep.next_argv, [
+    "zero", "write", "--project", trickyNew, "--range", "leaf_main", "--leaf-file", "leaf.hex", "--intent-file", "intent.md", "--tests-file", "tests.json",
+  ]);
+});
