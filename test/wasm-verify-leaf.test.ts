@@ -11,6 +11,7 @@ import { test } from "node:test";
 import {
   WASM32_LEAF_PROFILE,
   WASM32_SIMD_PROFILE,
+  WASM32_WASI_PROFILE,
   WASM_TEMPLATES,
   checkWasmCallGraphAcyclic,
   materializeWasmTemplate,
@@ -633,4 +634,116 @@ test("security review regressions (findings 1-9): rejects unsound bounds, stale 
     "memory-out-of-bounds",
     "Finding 11: second local growing by large step in top-tested loop does not get entry refinement",
   );
+
+  // Finding 12: `--func` MUST verify the transitive closure of reachable defined callees and
+  // reject the caller when any reachable helper fails verification (e.g. unbounded loop).
+  const strBytes = (s: string): number[] => {
+    const out = [s.length];
+    for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i));
+    return out;
+  };
+  const badHelperMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [2, 0, 0]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(7, [1, ...strBytes("entry"), 0x00, 0]),
+    sec(10, [
+      2,
+      // func 0 ("entry"): calls helper func 1
+      ...codeBody([], [0x10, 0x01]),
+      // func 1 (helper): unbounded infinite loop!
+      ...codeBody([], [0x03, 0x40, 0x0c, 0x00, 0x0b, 0x41, 0x00]),
+    ]),
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(badHelperMod, { funcSelector: "entry" }).code,
+    "unbounded-loop",
+    "Finding 12: --func verifies transitive reachable helpers and rejects caller on bad helper",
+  );
+
+  // Finding 13: Under WASI profile (where memory.grow is allowed), memory.size must be modeled
+  // conservatively over [minPages, maxPages], not as constant minPages, so address arithmetic
+  // after a grow cannot be wrongly certified within initial memory.
+  const growAddrMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(5, [1, 0x01, 1, 4]), // min 1 page (65536 B), max 4 pages
+    sec(7, [1, ...strBytes("grow_load"), 0x00, 0]),
+    sec(10, [
+      1,
+      ...codeBody([], [
+        // memory.grow(1); drop
+        0x41, 0x01, 0x40, 0x00, 0x1a,
+        // ((memory.size << 16) - 1) -> if memory.size is modeled as constant 1, gives 65535 (in bounds);
+        // with conservative [1, 4], max is 262143 > 65536 -> rejected!
+        0x3f, 0x00, 0x41, 0x10, 0x74, 0x41, 0x01, 0x6b,
+        0x2d, 0x00, 0x00,
+      ]),
+    ]),
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(growAddrMod, { profile: WASM32_WASI_PROFILE }).code,
+    "memory-out-of-bounds",
+    "Finding 13: memory.size modeled conservatively over [min, max] when memory.grow is allowed",
+  );
+
+  // Finding 14: Reassigning the length parameter (local 1) MUST revoke its trusted input-span
+  // provenance in both conditional guards and loop bounds.
+  const reassignedLenIf = [
+    0x01, 0x01, I32, // params: (ptr=0, len=1); local 2 = i (0)
+    // len = len + 1000 (local 1 now exceeds the original entry input span!)
+    0x20, 0x01, 0x41, ...sleb(1000), 0x6a, 0x21, 0x01,
+    // Guard i <u local1 (not original entry length!) then load ptr + i -> must fail!
+    0x20, 0x02, 0x20, 0x01, 0x49,
+    0x04, 0x40,
+      0x20, 0x00, 0x20, 0x02, 0x6a,
+      0x2d, 0x00, 0x00,
+      0x0f,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(reassignedLenIf).code,
+    "memory-out-of-bounds",
+    "Finding 14a: reassigned local 1 loses entry-length provenance in if guard",
+  );
+
+  const reassignedLenLoop = [
+    0x01, 0x01, I32, // params: (ptr=0, len=1); local 2 = i (0)
+    0x20, 0x01, 0x41, ...sleb(1000), 0x6a, 0x21, 0x01, // local 1 = len + 1000
+    0x02, 0x40,
+      0x03, 0x40,
+        0x20, 0x02, 0x20, 0x01, 0x4f, 0x0d, 0x01, // if (i >=u local1) br $exit
+        0x20, 0x00, 0x20, 0x02, 0x6a,
+        0x2d, 0x00, 0x00, 0x1a, // load8_u(ptr + i) -> past original entry span!
+        0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02,
+        0x0c, 0x00,
+      0x0b,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(reassignedLenLoop).code,
+    "memory-out-of-bounds",
+    "Finding 14b: reassigned local 1 loses entry-length provenance in loop certification",
+  );
+
+  // Finding 15: Prebuilt callee map scales linearly across a 500-function module without N*N rebuild.
+  const nFuncs = 500;
+  const funcTypeList = new Array<number>(nFuncs).fill(0);
+  const bodies: number[] = [];
+  for (let i = 0; i < nFuncs; i++) {
+    bodies.push(...codeBody([], [0x41, 0x00]));
+  }
+  const manyFuncsMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [...uleb(nFuncs), ...funcTypeList]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(10, [...uleb(nFuncs), ...bodies]),
+  );
+  const tMany0 = performance.now();
+  const manyRes = verifyWasmModuleLeaf(manyFuncsMod);
+  const tManyMs = performance.now() - tMany0;
+  assert.equal(manyRes.ok, true, manyRes.message);
+  assert.ok(tManyMs < 2000, `500-function module verifies linearly with prebuilt callee map (took ${tManyMs.toFixed(1)} ms)`);
 });

@@ -48,6 +48,7 @@ const U32_MAX = 0xffffffff;
 const I32_MAX = 0x7fffffff;
 const I32_MIN = -0x80000000;
 const MAX_STEP_MAGNITUDE = 4096;
+const MAX_MODULE_VERIFY_WORK = 250_000;
 const MAX_CTRL_DEPTH = 256;
 
 const VAL_UNKNOWN = 0;
@@ -847,7 +848,10 @@ function refineLocalsFromCmp(
   certifiedLoopLhsWrapSafe: boolean = false,
 ): void {
   if (!cmpStillFresh(cmp, localVersions, lenLocalIdx)) return;
-  const lenHi = lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined ? locals[lenLocalIdx]!.hi : maxInputBytes;
+  const lenHi =
+    lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined && locals[lenLocalIdx]!.kind === "len"
+      ? locals[lenLocalIdx]!.hi
+      : maxInputBytes;
 
   if (cmp.op === 0x45 && cmp.lhsLocal >= 0 && cmp.lhsLocal < locals.length) {
     const cur = locals[cmp.lhsLocal]!;
@@ -864,7 +868,7 @@ function refineLocalsFromCmp(
       } else if (cur.kind === "int") {
         locals[cmp.lhsLocal] = makeInt(nextLo, cur.hi, cur.maxMinusLen, cmp.lhsLocal, 0, cur.localVersion);
       }
-      if (cmp.lhsLocal === lenLocalIdx) {
+      if (cmp.lhsIsLen) {
         for (let idx = 0; idx < locals.length; idx++) {
           const lv = locals[idx]!;
           if (lv.kind === "int" && lv.hi === 0 && (lv.maxMinusLen === null || lv.maxMinusLen > -1)) {
@@ -1105,7 +1109,7 @@ function guardCertifiesLocal(
   const boundMaxKnown: number | null =
     boundConst !== null
       ? boundConst
-      : boundIsLen || boundLocal === lenLocalIdx
+      : boundIsLen
         ? maxInputBytes + boundOffset
         : null;
   if (boundOffset > 0 && boundMaxKnown === null) {
@@ -1461,6 +1465,9 @@ function verifyFunctionBody(
   moduleGlobals: readonly { valType: WasmValType; mutable: boolean }[],
   allowImplicitReturnEnd: boolean,
   grantLeafAbiBounds: boolean,
+  memoryMaxPages: number = Math.floor(memoryBytes / WASM_PAGE_BYTES),
+  prebuiltCalleeMap: ReadonlyMap<number, WasmCalleeSpec> | null = null,
+  workBudget: { remaining: number } | null = null,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowMemoryGrow = profile.memory.allowMemoryGrow;
@@ -1552,12 +1559,18 @@ function verifyFunctionBody(
     fnResults.push(valTypeCode(rt));
   }
 
-  const calleeMap = new Map<number, WasmCalleeSpec>();
-  if (callCtx !== null) {
-    for (let i = 0; i < callCtx.callees.length; i++) {
-      const c = callCtx.callees[i]!;
-      calleeMap.set(c.index, c);
+  let calleeMap: ReadonlyMap<number, WasmCalleeSpec>;
+  if (prebuiltCalleeMap !== null) {
+    calleeMap = prebuiltCalleeMap;
+  } else {
+    const built = new Map<number, WasmCalleeSpec>();
+    if (callCtx !== null) {
+      for (let i = 0; i < callCtx.callees.length; i++) {
+        const c = callCtx.callees[i]!;
+        built.set(c.index, c);
+      }
     }
+    calleeMap = built;
   }
 
   // Finding 1: Only grant `(ptr, len <= maxInputBytes)` ABI bounds when `grantLeafAbiBounds` is true
@@ -1592,6 +1605,22 @@ function verifyFunctionBody(
     const openLoops: { loopIdx: number; depth: number }[] = [];
     let depth = 0;
     for (let pc = 0; pc < insns.length; pc++) {
+      if (workBudget !== null) {
+        workBudget.remaining -= 1;
+        if (workBudget.remaining < 0) {
+          const curInsn = insns[pc] as WasmInsn;
+          return {
+            ok: false,
+            failure: {
+              code: "wasm-verify-budget",
+              message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+              offset: curInsn.offset,
+              bytesHex: curInsn.bytesHex,
+              invariant: "capacity",
+            },
+          };
+        }
+      }
       const insn = insns[pc] as WasmInsn;
       const op = insn.opcode;
       if (op === 0x03) {
@@ -1628,7 +1657,33 @@ function verifyFunctionBody(
   let finalFacts: WasmLeafFacts | null = null;
   let finalFailure: Failure | null = null;
 
+  let lenMutatedAnywhere = false;
+  if (lenLocalIdx >= 0) {
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i]!;
+      if ((insn.opcode === 0x21 || insn.opcode === 0x22) && insn.imm.kind === "u32" && insn.imm.value === lenLocalIdx) {
+        lenMutatedAnywhere = true;
+        break;
+      }
+    }
+  }
+
   for (let pass = 0; pass < 2; pass++) {
+    if (workBudget !== null) {
+      workBudget.remaining -= insns.length;
+      if (workBudget.remaining < 0) {
+        return {
+          ok: false,
+          failure: {
+            code: "wasm-verify-budget",
+            message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+            offset: 0,
+            bytesHex: null,
+            invariant: "capacity",
+          },
+        };
+      }
+    }
     const valTypes: number[] = [];
     const valAbs: AbsVal[] = [];
     const locals: AbsVal[] = initLocals();
@@ -2325,8 +2380,13 @@ function verifyFunctionBody(
           push(spec.valType, loaded, insn);
         }
       } else if (op === 0x3f) {
-        const pages = Math.floor(memoryBytes / WASM_PAGE_BYTES);
-        push(VAL_I32, makeConst(pages), insn);
+        const minPages = Math.floor(memoryBytes / WASM_PAGE_BYTES);
+        if (allowMemoryGrow) {
+          const maxPages = memoryMaxPages > minPages ? memoryMaxPages : minPages;
+          push(VAL_I32, makeInt(minPages, maxPages), insn);
+        } else {
+          push(VAL_I32, makeConst(minPages), insn);
+        }
       } else if (op === 0x40) {
         if (!allowMemoryGrow) {
           fail("memory-grow-disallowed", `profile ${profile.id} forbids memory.grow`, insn, "allowlist");
@@ -2388,8 +2448,8 @@ function verifyFunctionBody(
             lenVersion: lenLocalIdx >= 0 ? (localVersions[lenLocalIdx] as number) : -1,
             lhsConst: lhs.kind === "int" && lhs.lo === lhs.hi ? lhs.lo : null,
             rhsConst: rhs.kind === "int" && rhs.lo === rhs.hi ? rhs.lo : null,
-            lhsIsLen: lhs.kind === "len" || (lhsFresh && lhsLoc === lenLocalIdx && lhs.localOffset === 0),
-            rhsIsLen: rhs.kind === "len" || (rhsFresh && rhsLoc === lenLocalIdx && rhs.localOffset === 0),
+            lhsIsLen: lhs.kind === "len",
+            rhsIsLen: rhs.kind === "len",
             lhsOffset: lhsFresh ? lhs.localOffset : 0,
             rhsOffset: rhsFresh ? rhs.localOffset : 0,
           };
@@ -2690,7 +2750,7 @@ function verifyFunctionBody(
     }
 
     if (pass === 0) {
-      if (directCalls.length > 0 && callCtx !== null) {
+      if (directCalls.length > 0 && callCtx !== null && prebuiltCalleeMap === null) {
         const adj = new Map<number, readonly number[]>();
         adj.set(callCtx.selfIndex, directCalls);
         for (let i = 0; i < callCtx.callees.length; i++) {
@@ -2731,7 +2791,11 @@ function verifyFunctionBody(
           const guardCmp = be.guardCmp;
           if (guardCmp !== null) {
             const scratch = initLocals();
-            if (lenLocalIdx >= 0) scratch[lenLocalIdx] = makeLen(0, profile.maxInputBytes, lenLocalIdx);
+            if (lenLocalIdx >= 0 && !lenMutatedAnywhere) {
+              scratch[lenLocalIdx] = makeLen(0, profile.maxInputBytes, lenLocalIdx);
+            } else if (lenLocalIdx >= 0) {
+              scratch[lenLocalIdx] = makeInt(0, U32_MAX, null, lenLocalIdx, 0);
+            }
             for (let k = 0; k < localTypes.length; k++) {
               if (k !== lenLocalIdx && localTypes[k] === VAL_I32 && loopMutatedLocals[li]!.has(k)) {
                 scratch[k] = makeInt(0, U32_MAX, null, k, 0);
@@ -2759,7 +2823,11 @@ function verifyFunctionBody(
               const eg = loop.exitGuards[ei]!;
               if (eg.guardCmp === null || eg.pc >= be.pc || eg.pc >= cert.firstUpdatePc) continue;
               const scratch = initLocals();
-              if (lenLocalIdx >= 0) scratch[lenLocalIdx] = makeLen(0, profile.maxInputBytes, lenLocalIdx);
+              if (lenLocalIdx >= 0 && !lenMutatedAnywhere) {
+                scratch[lenLocalIdx] = makeLen(0, profile.maxInputBytes, lenLocalIdx);
+              } else if (lenLocalIdx >= 0) {
+                scratch[lenLocalIdx] = makeInt(0, U32_MAX, null, lenLocalIdx, 0);
+              }
               for (let k = 0; k < localTypes.length; k++) {
                 if (k !== lenLocalIdx && localTypes[k] === VAL_I32 && loopMutatedLocals[li]!.has(k)) {
                   scratch[k] = makeInt(0, U32_MAX, null, k, 0);
@@ -2940,6 +3008,9 @@ export function verifyWasmLeaf(
     [],
     true,
     true,
+    profile.memory.allowMemoryGrow ? profile.memory.maxPages : pages,
+    null,
+    { remaining: MAX_MODULE_VERIFY_WORK },
   );
   if (verified.ok === false) {
     return {
@@ -3043,6 +3114,7 @@ export function verifyWasmModuleLeaf(
   const mod: WasmDecodedModule = decoded.module;
   let importedFuncs = 0;
   let memoryBytes = 0;
+  let memoryMaxPages = 0;
   const allFuncTypes: WasmFuncType[] = [];
   const allGlobals: { valType: WasmValType; mutable: boolean }[] = [];
 
@@ -3083,6 +3155,8 @@ export function verifyWasmModuleLeaf(
         };
       }
       memoryBytes = imp.desc.memoryType.limits.min * WASM_PAGE_BYTES;
+      memoryMaxPages =
+        imp.desc.memoryType.limits.max !== null ? imp.desc.memoryType.limits.max : profile.memory.maxPages;
     } else if (imp.desc.kind === "global") {
       allGlobals.push(imp.desc.globalType);
     }
@@ -3101,6 +3175,7 @@ export function verifyWasmModuleLeaf(
       };
     }
     memoryBytes = lim.min * WASM_PAGE_BYTES;
+    memoryMaxPages = lim.max !== null ? lim.max : profile.memory.maxPages;
   }
 
   if (mod.functions.length !== mod.codes.length) {
@@ -3130,21 +3205,43 @@ export function verifyWasmModuleLeaf(
     allGlobals.push(mod.globals[i]!.globalType);
   }
 
-  const callees: WasmCalleeSpec[] = [];
+  const workBudget = { remaining: MAX_MODULE_VERIFY_WORK };
+  const calleesByIndex = new Map<number, WasmCalleeSpec>();
+  const callAdj = new Map<number, number[]>();
+  const internallyCalled = new Set<number>();
+
   for (let i = 0; i < importedFuncs; i++) {
     const ft = allFuncTypes[i]!;
-    callees.push({ index: i, params: ft.params, results: ft.results, calls: [], pure: false });
+    calleesByIndex.set(i, { index: i, params: ft.params, results: ft.results, calls: [], pure: false });
+    callAdj.set(i, []);
   }
   for (let i = 0; i < mod.codes.length; i++) {
     const body = mod.codes[i]!;
+    workBudget.remaining -= body.insns.length + 1;
+    if (workBudget.remaining < 0) {
+      return {
+        ...base,
+        code: "wasm-verify-budget",
+        message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+        offset: body.bodyOffset,
+        violatedInvariant: "capacity",
+        oracle: oracleInfo,
+      };
+    }
     const fnIdx = importedFuncs + i;
     const ft = allFuncTypes[fnIdx]!;
     const calls: number[] = [];
+    const seenCalls = new Set<number>();
     let pure = true;
     for (let k = 0; k < body.insns.length; k++) {
       const insn = body.insns[k]!;
       if (insn.opcode === 0x10 && insn.imm.kind === "u32") {
-        if (calls.indexOf(insn.imm.value) < 0) calls.push(insn.imm.value);
+        const target = insn.imm.value;
+        if (!seenCalls.has(target)) {
+          seenCalls.add(target);
+          calls.push(target);
+          internallyCalled.add(target);
+        }
       }
       if (
         (insn.opcode >= 0x36 && insn.opcode <= 0x3e) ||
@@ -3156,10 +3253,11 @@ export function verifyWasmModuleLeaf(
         pure = false;
       }
     }
-    callees.push({ index: fnIdx, params: ft.params, results: ft.results, calls, pure });
+    calleesByIndex.set(fnIdx, { index: fnIdx, params: ft.params, results: ft.results, calls, pure });
+    callAdj.set(fnIdx, calls);
   }
 
-  const targetIndices: number[] = [];
+  const rootCodeIndices: number[] = [];
   if (options.funcSelector !== undefined && options.funcSelector !== null && options.funcSelector !== "") {
     const sel = options.funcSelector;
     let resolved = -1;
@@ -3185,14 +3283,14 @@ export function verifyWasmModuleLeaf(
         oracle: oracleInfo,
       };
     }
-    targetIndices.push(resolved - importedFuncs);
+    rootCodeIndices.push(resolved - importedFuncs);
   } else {
     for (let i = 0; i < mod.codes.length; i++) {
-      targetIndices.push(i);
+      rootCodeIndices.push(i);
     }
   }
 
-  if (targetIndices.length === 0) {
+  if (rootCodeIndices.length === 0) {
     return {
       ...base,
       code: "empty-leaf",
@@ -3200,6 +3298,60 @@ export function verifyWasmModuleLeaf(
       violatedInvariant: "decoding",
       oracle: oracleInfo,
     };
+  }
+
+  // Verify call graph acyclicity and call depth ONCE per root over the shared adjacency map,
+  // and collect the transitive closure of reachable defined callees in callee-first post-order
+  // so every reachable helper is verified before its caller and only verified summaries are trusted.
+  for (let ri = 0; ri < rootCodeIndices.length; ri++) {
+    const rootFn = importedFuncs + (rootCodeIndices[ri] as number);
+    const callErr = checkWasmCallGraphAcyclic(rootFn, callAdj, profile.maxCallDepth);
+    if (callErr !== null) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: rootFn },
+        code: callErr.code,
+        message: callErr.message,
+        offset: callErr.offset,
+        bytesHex: callErr.bytesHex,
+        violatedInvariant: callErr.invariant,
+        oracle: oracleInfo,
+      };
+    }
+  }
+
+  const orderedCodeIndices: number[] = [];
+  const visitState = new Map<number, number>(); // 1 = visiting, 2 = emitted
+  for (let ri = 0; ri < rootCodeIndices.length; ri++) {
+    const startFn = importedFuncs + (rootCodeIndices[ri] as number);
+    if (visitState.get(startFn) === 2) continue;
+    const dfs: { fn: number; edgeIdx: number }[] = [{ fn: startFn, edgeIdx: 0 }];
+    visitState.set(startFn, 1);
+    while (dfs.length > 0) {
+      const top = dfs[dfs.length - 1]!;
+      const edges = callAdj.get(top.fn);
+      if (edges === undefined || top.edgeIdx >= edges.length) {
+        visitState.set(top.fn, 2);
+        if (top.fn >= importedFuncs && top.fn < importedFuncs + mod.codes.length) {
+          orderedCodeIndices.push(top.fn - importedFuncs);
+        }
+        dfs.pop();
+        continue;
+      }
+      const nextFn = edges[top.edgeIdx] as number;
+      top.edgeIdx += 1;
+      if (nextFn >= importedFuncs && nextFn < importedFuncs + mod.codes.length && !visitState.has(nextFn)) {
+        visitState.set(nextFn, 1);
+        dfs.push({ fn: nextFn, edgeIdx: 0 });
+      }
+    }
+  }
+
+  // Seed verified callee map with imported functions ONLY; defined helpers are added ONLY
+  // after their own body verifies cleanly (callee-first post-order).
+  const verifiedCalleeMap = new Map<number, WasmCalleeSpec>();
+  for (let i = 0; i < importedFuncs; i++) {
+    verifiedCalleeMap.set(i, calleesByIndex.get(i)!);
   }
 
   const combined: WasmLeafFacts = {
@@ -3216,18 +3368,8 @@ export function verifyWasmModuleLeaf(
     memoryBytes,
   };
 
-  // Finding 1: Track every function called internally so internal callees are NOT granted
-  // unverified leaf ABI bounds `(ptr, len <= maxInputBytes)`.
-  const internallyCalled = new Set<number>();
-  for (let i = 0; i < callees.length; i++) {
-    const c = callees[i]!;
-    for (let j = 0; j < c.calls.length; j++) {
-      internallyCalled.add(c.calls[j] as number);
-    }
-  }
-
-  for (let ti = 0; ti < targetIndices.length; ti++) {
-    const ci = targetIndices[ti] as number;
+  for (let ti = 0; ti < orderedCodeIndices.length; ti++) {
+    const ci = orderedCodeIndices[ti] as number;
     const body = mod.codes[ci]!;
     const fnIdx = importedFuncs + ci;
     if (body.bodySize > profile.maxSlotBytes) {
@@ -3249,11 +3391,14 @@ export function verifyWasmModuleLeaf(
       ft,
       profile,
       memoryBytes,
-      { selfIndex: fnIdx, callees },
+      { selfIndex: fnIdx, callees: [] },
       mod.types,
       allGlobals,
       false,
       !internallyCalled.has(fnIdx),
+      memoryMaxPages,
+      verifiedCalleeMap,
+      workBudget,
     );
     if (res.ok === false) {
       return {
@@ -3267,6 +3412,8 @@ export function verifyWasmModuleLeaf(
         oracle: oracleInfo,
       };
     }
+    // Helper verified cleanly: its summary can now be trusted by callers.
+    verifiedCalleeMap.set(fnIdx, calleesByIndex.get(fnIdx)!);
     combined.bytes += res.facts.bytes;
     combined.instructions += res.facts.instructions;
     if (res.facts.locals > combined.locals) combined.locals = res.facts.locals;
@@ -3283,10 +3430,10 @@ export function verifyWasmModuleLeaf(
     ...base,
     ok: true,
     code: "verified",
-    message: `verified ${String(targetIndices.length)} wasm32 function(s) under profile ${profile.id}`,
+    message: `verified ${String(orderedCodeIndices.length)} wasm32 function(s) under profile ${profile.id}`,
     leaf: {
       ...base.leaf,
-      funcIndex: targetIndices.length === 1 ? importedFuncs + (targetIndices[0] as number) : null,
+      funcIndex: rootCodeIndices.length === 1 ? importedFuncs + (rootCodeIndices[0] as number) : null,
     },
     facts: combined,
     oracle: oracleInfo,
