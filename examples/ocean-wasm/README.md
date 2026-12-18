@@ -34,7 +34,7 @@ Serve `examples/ocean-wasm/` over localhost and open `index.html` in a WebGPU-ca
 python3 -m http.server 8000 --directory examples/ocean-wasm
 ```
 
-Then open `http://localhost:8000/`. The canvas fills its container at any aspect ratio via `ResizeObserver`, renders at `devicePixelRatio` capped at `2`, adapts camera framing for wide and tall viewports, scales internal resolution dynamically to hold 60 fps, and shows a fallback notice if WebGPU is unavailable. Pass `?size=1080` (or `?w=W&h=H`) to lock dimensions, `?drs=0` to disable dynamic resolution scaling, or `?f32=1` to request `rgba32float`/`rg32float` textures when `float32-filterable` is available. Press `1`, `2`, or `3` to switch cameras (default, low close-up, aerial) and `Space` to pause or resume the 10-second loop.
+Then open `http://localhost:8000/`. The canvas fills its container at any aspect ratio via `ResizeObserver` (`viewport-fit=cover`, `touch-action: none`, no scroll or zoom), renders at `devicePixelRatio` capped at `2`, adapts camera framing so the horizon and sun stay framed on wide and tall portrait screens, scales internal resolution dynamically to hold 60 fps, shows a compact single-line auto-fading HUD (tap to expand details), and displays a fallback notice if WebGPU is unavailable. Pass `?size=1080` (or `?w=W&h=H`) to lock dimensions, `?drs=0` to disable dynamic resolution scaling, or `?f32=1` to request `rgba32float`/`rg32float` textures when `float32-filterable` is available. Press `1`, `2`, or `3` to switch cameras (default, low close-up, aerial) and `Space` to pause or resume the 10-second loop.
 
 ## Exports and memory layout
 

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>ocean-wasm — SIMD WebAssembly FFT ocean + WebGPU</title>
 <style>
   html, body {
@@ -10,32 +10,60 @@
     padding: 0;
     width: 100%;
     height: 100%;
+    height: 100dvh;
     background: #000;
     overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   #stage {
-    position: relative;
+    position: fixed;
+    inset: 0;
     width: 100%;
     height: 100%;
+    touch-action: none;
   }
   canvas {
     width: 100%;
     height: 100%;
     display: block;
+    touch-action: none;
   }
   #hud {
     position: fixed;
-    left: 12px;
-    bottom: 12px;
-    padding: 5px 9px;
-    border-radius: 6px;
-    background: rgba(0, 0, 0, 0.56);
-    color: rgba(235, 245, 255, 0.92);
-    font-size: 12px;
-    letter-spacing: 0.02em;
-    pointer-events: none;
+    left: max(12px, env(safe-area-inset-left));
+    bottom: max(12px, env(safe-area-inset-bottom));
+    max-width: calc(100vw - max(24px, env(safe-area-inset-left) + env(safe-area-inset-right)));
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.48);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: rgba(235, 245, 255, 0.90);
+    font-size: 11px;
+    line-height: 1.35;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    pointer-events: auto;
     user-select: none;
+    opacity: 1;
+    transition: opacity 0.45s ease;
+  }
+  #hud.expanded {
+    border-radius: 10px;
+    padding: 6px 10px;
+    white-space: normal;
+  }
+  #hud.faded {
+    opacity: 0;
+    pointer-events: none;
   }
   #fallback {
     display: none;
@@ -77,7 +105,7 @@
 <div id="stage">
   <canvas id="c"></canvas>
 </div>
-<div id="hud">ocean-wasm · initializing WebGPU…</div>
+<div id="hud" role="button" tabindex="0" aria-label="Toggle performance details">loading…</div>
 <div id="fallback" role="status" aria-live="polite">
   <div class="card">
     <h1>WebGPU is required</h1>
@@ -453,6 +481,54 @@ async function start() {
   let prevRaf = 0;
   const samples = { rafDt: [], wasmMs: [], gpuMs: [] };
 
+  let lastWasmMs = 0;
+  let hudExpanded = false;
+  let hudFadeTimer = 0;
+  const wasmKbLabel = (wasmBytes.length / 1000).toFixed(1) + " KB wasm";
+
+  function renderHudText() {
+    if (hideHud) return;
+    const fpsInt = Math.round(liveFps || 60);
+    if (!hudExpanded) {
+      hud.textContent = wasmKbLabel + " · " + fpsInt + " fps";
+      return;
+    }
+    const pct = Math.round(resScale * 100);
+    hud.textContent =
+      wasmKbLabel + " (" + wasmBytes.length.toLocaleString() + " B) · " +
+      liveFps.toFixed(1) + " fps · " + renderW + "x" + renderH +
+      (pct < 100 ? " (" + pct + "%)" : "") + " · " + texMode +
+      " · wasm " + lastWasmMs.toFixed(1) + " ms · " + adapterLabel;
+  }
+
+  function wakeHud(ms = 3000) {
+    if (hideHud) return;
+    hud.classList.remove("faded");
+    if (hudFadeTimer) clearTimeout(hudFadeTimer);
+    hudFadeTimer = setTimeout(() => {
+      if (!hudExpanded) hud.classList.add("faded");
+    }, ms);
+  }
+
+  hud.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    hudExpanded = !hudExpanded;
+    hud.classList.toggle("expanded", hudExpanded);
+    renderHudText();
+    wakeHud(hudExpanded ? 5000 : 3000);
+  });
+
+  stage.addEventListener("pointerdown", () => {
+    if (hudExpanded) {
+      hudExpanded = false;
+      hud.classList.remove("expanded");
+      renderHudText();
+    }
+    wakeHud(3000);
+  });
+
+  wakeHud(3000);
+
   function resetStats() {
     frames = 0;
     totalWasmMs = 0;
@@ -544,15 +620,15 @@ async function start() {
     });
 
     const now = performance.now();
+    lastWasmMs = wasmMs;
     const dt = now - fpsMark;
     if (dt >= 500 || frames === 1) {
-      liveFps = dt > 0 ? (fpsFrames * 1000) / dt : 0;
+      const instFps = emaDt > 0 ? 1000 / emaDt : 60;
+      const winFps = dt > 0 ? (fpsFrames * 1000) / dt : instFps;
+      liveFps = frames === 1 ? 60 : Math.min(instFps, winFps > 0 ? winFps : instFps);
       fpsFrames = 0;
       fpsMark = now;
-      const pct = Math.round(resScale * 100);
-      hud.textContent =
-        "ocean-wasm (" + wasmBytes.length.toLocaleString() + " B) + WebGPU [" + adapterLabel + " " + texMode + "] · " +
-        renderW + "x" + renderH + (pct < 100 ? " (" + pct + "%)" : "") + " · " + liveFps.toFixed(1) + " fps (wasm " + wasmMs.toFixed(1) + " ms)";
+      renderHudText();
     }
     Object.assign(window.__ocean, {
       frames,
