@@ -532,4 +532,82 @@ test("security review regressions (findings 1-9): rejects unsound bounds, stale 
     sec(10, [1, ...codeBody([[100_000_000, I32]], [0x41, 0x00])]),
   );
   assert.equal(verifyWasmModuleLeaf(hugeLocalsMod).code, "wasm-locals-limit", "Finding 9: locals cap enforced before allocation");
+
+  // Finding 10 (new): Offset RHS compare (`i <u (k + 100)`) on a taken `br_if` must account for
+  // the RHS displacement (`+100`) instead of treating `i <u k`, so an OOB load after the block fails.
+  const offsetRhsBrIf = [
+    0x01, 0x02, I32, // params: (ptr=0, len=1, raw=2); locals: k=3 (0), idx=4
+    // idx = raw & 0xffff (kind="int", hi=65535), k = 0 (kind="int", hi=0, maxMinusLen=0 after len!=0)
+    0x20, 0x02, 0x41, ...sleb(0xffff), 0x71, 0x21, 0x04,
+    0x02, 0x40, // block $ok
+      0x20, 0x04, // local.get 4 (idx)
+      0x20, 0x03, // local.get 3 (k == 0)
+      0x41, ...sleb(100),
+      0x6a,       // k + 100 (localIdx=3, localOffset=100)
+      0x49,       // idx <u (k + 100)
+      0x0d, 0x00, // br_if $ok (taken exit!)
+      0x41, 0x00, 0x0f, // return 0 on fallthrough
+    0x0b,
+    // After $ok: idx can be 99 -> load8_u(ptr + idx) is out-of-bounds when len < 100!
+    0x20, 0x00, 0x20, 0x04, 0x6a,
+    0x2d, 0x00, 0x00,
+    0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(offsetRhsBrIf, { signature: { params: ["i32", "i32", "i32"], results: ["i32"] } }).code,
+    "memory-out-of-bounds",
+    "Finding 10: offset RHS compare on taken br_if accounts for displacement and refuses OOB load",
+  );
+
+  // Finding 10b: Offset RHS compare against `len + 100` on taken `br_if` refuses OOB load after block.
+  const offsetLenRhsBrIf = [
+    0x01, 0x01, I32, // params: (ptr=0, len=1, raw=2); local: idx=3
+    0x20, 0x02, 0x41, ...sleb(0xffff), 0x71, 0x21, 0x03, // idx = raw & 0xffff (kind="int")
+    0x02, 0x40,
+      0x20, 0x03,
+      0x20, 0x01, 0x41, ...sleb(100), 0x6a, // len + 100 (localIdx=1, localOffset=100)
+      0x49,
+      0x0d, 0x00,
+      0x41, 0x00, 0x0f,
+    0x0b,
+    0x20, 0x00, 0x20, 0x03, 0x6a,
+    0x2d, 0x00, 0x00,
+    0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(offsetLenRhsBrIf, { signature: { params: ["i32", "i32", "i32"], results: ["i32"] } }).code,
+    "memory-out-of-bounds",
+    "Finding 10b: len + offset RHS compare on taken br_if refuses OOB load",
+  );
+
+  // Finding 3b: Comparison fact held ON THE STACK across local reassignment must be invalidated.
+  const staleStackCmp = [
+    0x01, 0x01, I32, // local 2 = idx (starts 0)
+    0x20, 0x02, 0x20, 0x01, 0x49, // push (idx <u len) onto operand stack
+    0x41, ...sleb(0x7fffffff),
+    0x21, 0x02,                   // reassign idx = 0x7fffffff while cmp is on stack!
+    0x04, 0x40,                   // if (stale cmp from stack)
+      0x20, 0x00, 0x20, 0x02, 0x6a,
+      0x2d, 0x00, 0x00,
+      0x0f,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(verifyWasmLeaf(staleStackCmp).code, "memory-out-of-bounds", "Finding 3b: stale stack cmp invalidated on local.set");
+
+  // Finding 4b: Outer induction local updated inside a nested loop must not pass as fixed step.
+  const nestedInductionLoop = [
+    0x01, 0x02, I32, // local 2 = n, local 3 = k
+    0x20, 0x01, 0x21, 0x02,
+    0x03, 0x40, // outer loop
+      0x03, 0x40, // inner loop updating outer n
+        0x20, 0x02, 0x41, 0x01, 0x6b, 0x21, 0x02,
+        0x20, 0x03, 0x41, 0x01, 0x6a, 0x22, 0x03,
+        0x41, 0x02, 0x49, 0x0d, 0x00,
+      0x0b,
+      0x20, 0x02, 0x0d, 0x00,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(verifyWasmLeaf(nestedInductionLoop).code, "unbounded-loop", "Finding 4b: outer induction mutated in nested loop refused");
 });

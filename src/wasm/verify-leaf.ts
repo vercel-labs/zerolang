@@ -134,6 +134,7 @@ type CmpMeta = {
   rhsLocal: number;
   lhsVersion: number;
   rhsVersion: number;
+  lenVersion: number;
   rhsConst: number | null;
   rhsIsLen: boolean;
   lhsConst: number | null;
@@ -813,12 +814,24 @@ function negateCmpOp(op: number): number {
   return op;
 }
 
-function cmpStillFresh(cmp: CmpMeta, localVersions: readonly number[] | null): boolean {
+function cmpStillFresh(
+  cmp: CmpMeta,
+  localVersions: readonly number[] | null,
+  lenLocalIdx: number = -1,
+): boolean {
   if (localVersions === null) return true;
   if (cmp.lhsLocal >= 0 && cmp.lhsVersion >= 0 && localVersions[cmp.lhsLocal] !== cmp.lhsVersion) {
     return false;
   }
   if (cmp.rhsLocal >= 0 && cmp.rhsVersion >= 0 && localVersions[cmp.rhsLocal] !== cmp.rhsVersion) {
+    return false;
+  }
+  if (
+    (cmp.lhsIsLen || cmp.rhsIsLen) &&
+    lenLocalIdx >= 0 &&
+    cmp.lenVersion >= 0 &&
+    localVersions[lenLocalIdx] !== cmp.lenVersion
+  ) {
     return false;
   }
   return true;
@@ -831,8 +844,9 @@ function refineLocalsFromCmp(
   lenLocalIdx: number,
   maxInputBytes: number,
   localVersions: readonly number[] | null = null,
+  certifiedLoopLhsWrapSafe: boolean = false,
 ): void {
-  if (!cmpStillFresh(cmp, localVersions)) return;
+  if (!cmpStillFresh(cmp, localVersions, lenLocalIdx)) return;
   const lenHi = lenLocalIdx >= 0 && locals[lenLocalIdx] !== undefined ? locals[lenLocalIdx]!.hi : maxInputBytes;
 
   if (cmp.op === 0x45 && cmp.lhsLocal >= 0 && cmp.lhsLocal < locals.length) {
@@ -864,10 +878,23 @@ function refineLocalsFromCmp(
 
   const op = truth ? cmp.op : negateCmpOp(cmp.op);
 
-  const applyUpper = (lIdx: number, lOff: number, rConst: number | null, rIsLen: boolean, rLocal: number, strict: boolean): void => {
+  // Account for BOTH operands' offsets (`lOff` and `rOff`) in absolute and length-relative
+  // refinements, and refuse refinement whenever either operand expression can wrap u32.
+  const applyUpper = (
+    lIdx: number,
+    lOff: number,
+    rConst: number | null,
+    rIsLen: boolean,
+    rLocal: number,
+    rOff: number,
+    strict: boolean,
+  ): void => {
     if (lIdx < 0 || lIdx >= locals.length) return;
     const cur = locals[lIdx]!;
     if (cur.kind !== "int" && cur.kind !== "len") return;
+    // Refuse refinement if `l + lOff` can wrap 32-bit unsigned arithmetic (unless `checkBoundedLoops`
+    // has already proven wrap-safe induction for this loop back edge).
+    if (!certifiedLoopLhsWrapSafe && ((lOff > 0 && cur.hi + lOff > U32_MAX) || (lOff < 0 && cur.lo + lOff < 0))) return;
     const slack = strict ? 1 : 0;
     let newHi = cur.hi;
     let newMaxMinusLen = cur.maxMinusLen;
@@ -877,19 +904,26 @@ function refineLocalsFromCmp(
       if (bound >= 0 && bound < newHi) newHi = bound;
     }
     if (rIsLen) {
-      const rel = -(lOff + slack);
-      if (newMaxMinusLen === null || rel < newMaxMinusLen) newMaxMinusLen = rel;
-      const bound = lenHi - lOff - slack;
-      if (bound >= 0 && bound < newHi) newHi = bound;
+      // Check `len + rOff` cannot wrap u32.
+      if (rOff >= 0 && lenHi + rOff <= U32_MAX) {
+        const rel = rOff - lOff - slack;
+        if (newMaxMinusLen === null || rel < newMaxMinusLen) newMaxMinusLen = rel;
+        const bound = lenHi + rOff - lOff - slack;
+        if (bound >= 0 && bound < newHi) newHi = bound;
+      }
     } else if (rLocal >= 0 && rLocal < locals.length) {
       const rv = locals[rLocal]!;
-      if (rv.maxMinusLen !== null) {
-        const rel = rv.maxMinusLen - lOff - slack;
-        if (newMaxMinusLen === null || rel < newMaxMinusLen) newMaxMinusLen = rel;
-      }
       if (rv.kind === "int" || rv.kind === "len") {
-        const bound = rv.hi - lOff - slack;
-        if (bound >= 0 && bound < newHi) newHi = bound;
+        // Refuse RHS-based refinement if `rLocal + rOff` can wrap 32-bit unsigned arithmetic.
+        const rWraps = (rOff > 0 && rv.hi + rOff > U32_MAX) || (rOff < 0 && rv.lo + rOff < 0);
+        if (!rWraps) {
+          if (rv.maxMinusLen !== null) {
+            const rel = rv.maxMinusLen + rOff - lOff - slack;
+            if (newMaxMinusLen === null || rel < newMaxMinusLen) newMaxMinusLen = rel;
+          }
+          const bound = rv.hi + rOff - lOff - slack;
+          if (bound >= 0 && bound < newHi) newHi = bound;
+        }
       }
     }
     if (cur.kind === "len") {
@@ -903,6 +937,7 @@ function refineLocalsFromCmp(
     if (lIdx < 0 || lIdx >= locals.length || rConst === null) return;
     const cur = locals[lIdx]!;
     if (cur.kind !== "int" && cur.kind !== "len") return;
+    if ((lOff > 0 && cur.hi + lOff > U32_MAX) || (lOff < 0 && cur.lo + lOff < 0)) return;
     const bound = rConst - lOff + (strict ? 1 : 0);
     const nextLo = bound > cur.lo ? bound : cur.lo;
     if (cur.kind === "len") {
@@ -927,28 +962,29 @@ function refineLocalsFromCmp(
     if (lIdx < 0 || lIdx >= locals.length) return false;
     const cur = locals[lIdx]!;
     if (cur.kind !== "int" && cur.kind !== "len") return false;
+    if (lOff < 0 && cur.lo + lOff < 0) return false;
     return cur.hi + lOff <= I32_MAX;
   };
 
   if (op === 0x49) {
-    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLocal, true);
+    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLocal, cmp.rhsOffset, true);
     applyLower(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, true);
   } else if (op === 0x4d) {
-    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLocal, false);
+    applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, cmp.rhsIsLen, cmp.rhsLocal, cmp.rhsOffset, false);
     applyLower(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, false);
   } else if (op === 0x4b) {
-    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLocal, true);
+    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLocal, cmp.lhsOffset, true);
     applyLower(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, true);
   } else if (op === 0x4f) {
-    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLocal, false);
+    applyUpper(cmp.rhsLocal, cmp.rhsOffset, cmp.lhsConst, cmp.lhsIsLen, cmp.lhsLocal, cmp.lhsOffset, false);
     applyLower(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false);
   } else if (op === 0x48) {
     // Signed `lhs <s rhs`: ONLY implies unsigned `lhs <u rhs` when `lhs` is ALREADY proven non-negative!
     if (isProvenNonNegative(cmp.lhsLocal, cmp.lhsOffset)) {
       if (cmp.rhsConst !== null && cmp.rhsConst <= I32_MAX) {
-        applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false, -1, true);
-      } else if (cmp.rhsIsLen && lenHi <= I32_MAX) {
-        applyUpper(cmp.lhsLocal, cmp.lhsOffset, null, true, cmp.rhsLocal, true);
+        applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false, -1, 0, true);
+      } else if (cmp.rhsIsLen && cmp.rhsOffset >= 0 && lenHi + cmp.rhsOffset <= I32_MAX) {
+        applyUpper(cmp.lhsLocal, cmp.lhsOffset, null, true, cmp.rhsLocal, cmp.rhsOffset, true);
       }
     }
     // `const >= 0` <s rhs implies rhs >= 1 (non-negative).
@@ -960,9 +996,9 @@ function refineLocalsFromCmp(
     // Signed `lhs <=s rhs`: ONLY implies unsigned `lhs <=u rhs` when `lhs` is ALREADY proven non-negative!
     if (isProvenNonNegative(cmp.lhsLocal, cmp.lhsOffset)) {
       if (cmp.rhsConst !== null && cmp.rhsConst <= I32_MAX) {
-        applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false, -1, false);
-      } else if (cmp.rhsIsLen && lenHi <= I32_MAX) {
-        applyUpper(cmp.lhsLocal, cmp.lhsOffset, null, true, cmp.rhsLocal, false);
+        applyUpper(cmp.lhsLocal, cmp.lhsOffset, cmp.rhsConst, false, -1, 0, false);
+      } else if (cmp.rhsIsLen && cmp.rhsOffset >= 0 && lenHi + cmp.rhsOffset <= I32_MAX) {
+        applyUpper(cmp.lhsLocal, cmp.lhsOffset, null, true, cmp.rhsLocal, cmp.rhsOffset, false);
       }
     }
     if (cmp.lhsConst !== null && cmp.lhsConst <= I32_MAX) {
@@ -1044,6 +1080,7 @@ function guardCertifiesLocal(
   const boundConst = vOnLhs ? guardCmp.rhsConst : guardCmp.lhsConst;
   const boundIsLen = vOnLhs ? guardCmp.rhsIsLen : guardCmp.lhsIsLen;
   const boundLocal = vOnLhs ? guardCmp.rhsLocal : guardCmp.lhsLocal;
+  const boundOffset = vOnLhs ? guardCmp.rhsOffset : guardCmp.lhsOffset;
   const vOffset = vOnLhs ? guardCmp.lhsOffset : guardCmp.rhsOffset;
   if (vOnRhs) {
     if (normOp === 0x48) normOp = 0x4a;
@@ -1061,7 +1098,7 @@ function guardCertifiesLocal(
     boundConst === null &&
     boundLocal >= 0 &&
     (updatesByLocal.has(boundLocal) || nonStepLocals.has(boundLocal));
-  if (boundMutated) {
+  if (boundMutated || boundOffset < 0) {
     return { ok: false, wrapFailure: null };
   }
 
@@ -1069,8 +1106,11 @@ function guardCertifiesLocal(
     boundConst !== null
       ? boundConst
       : boundIsLen || boundLocal === lenLocalIdx
-        ? maxInputBytes
+        ? maxInputBytes + boundOffset
         : null;
+  if (boundOffset > 0 && boundMaxKnown === null) {
+    return { ok: false, wrapFailure: null };
+  }
 
   if (sign > 0) {
     if (normOp === 0x49) {
@@ -1188,20 +1228,32 @@ function certifyWasmLoops(
     const nonStepLocals = new Set<number>();
 
     let relDepth = 0;
+    let nestedLoopDepth = 0;
+    const innerKinds: number[] = [];
     for (let pc = loop.headerPc + 1; pc < loop.endPc; pc++) {
       const insn = insns[pc] as WasmInsn;
       const op = insn.opcode;
       if (op === 0x02 || op === 0x03 || op === 0x04) {
         relDepth += 1;
+        innerKinds.push(op);
+        if (op === 0x03) nestedLoopDepth += 1;
         continue;
       }
       if (op === 0x0b) {
         if (relDepth > 0) relDepth -= 1;
+        const popped = innerKinds.pop();
+        if (popped === 0x03 && nestedLoopDepth > 0) nestedLoopDepth -= 1;
         continue;
       }
       if ((op === 0x21 || op === 0x22) && insn.imm.kind === "u32") {
         const v = insn.imm.value;
         if (localTypes[v] !== VAL_I32) continue;
+        // Any write to an outer induction local inside a nested loop can execute arbitrarily many
+        // times per outer iteration, so refuse to certify `v` as a fixed-step induction local.
+        if (nestedLoopDepth > 0) {
+          nonStepLocals.add(v);
+          continue;
+        }
         let delta: number | null = null;
         if (pc >= loop.headerPc + 4) {
           const i1 = insns[pc - 3] as WasmInsn;
@@ -2294,6 +2346,7 @@ function verifyFunctionBody(
             rhsLocal: -1,
             lhsVersion: v.localVersion,
             rhsVersion: -1,
+            lenVersion: lenLocalIdx >= 0 ? (localVersions[lenLocalIdx] as number) : -1,
             rhsConst: 0,
             rhsIsLen: false,
             lhsConst: null,
@@ -2319,6 +2372,7 @@ function verifyFunctionBody(
             rhsLocal: rhsLoc,
             lhsVersion: lhsFresh ? lhs.localVersion : -1,
             rhsVersion: rhsFresh ? rhs.localVersion : -1,
+            lenVersion: lenLocalIdx >= 0 ? (localVersions[lenLocalIdx] as number) : -1,
             lhsConst: lhs.kind === "int" && lhs.lo === lhs.hi ? lhs.lo : null,
             rhsConst: rhs.kind === "int" && rhs.lo === rhs.hi ? rhs.lo : null,
             lhsIsLen: lhs.kind === "len" || (lhsFresh && lhsLoc === lenLocalIdx && lhs.localOffset === 0),
@@ -2649,32 +2703,64 @@ function verifyFunctionBody(
         const map = new Map<number, { hi: number; maxMinusLen: number | null }>();
         for (let bi = 0; bi < loop.backEdges.length; bi++) {
           const be = loop.backEdges[bi]!;
-          if (be.guardCmp === null) continue;
-          const scratch = initLocals();
-          if (lenLocalIdx >= 0) scratch[lenLocalIdx] = makeLen(0, profile.maxInputBytes, lenLocalIdx);
-          for (let k = 0; k < localTypes.length; k++) {
-            if (k !== lenLocalIdx && localTypes[k] === VAL_I32 && loopMutatedLocals[li]!.has(k)) {
-              scratch[k] = makeInt(0, U32_MAX, null, k, 0);
-            }
-          }
-          refineLocalsFromCmp(scratch, be.guardCmp, !be.guardNegated, lenLocalIdx, profile.maxInputBytes);
-          loopMutatedLocals[li]!.forEach((lIdx) => {
-            const sv = scratch[lIdx];
-            if (sv === undefined || sv.kind !== "int") return;
-            if (sv.hi < U32_MAX || sv.maxMinusLen !== null) {
-              const prev = map.get(lIdx);
-              if (prev === undefined) {
-                map.set(lIdx, { hi: sv.hi, maxMinusLen: sv.maxMinusLen });
-              } else {
-                const hi = sv.hi > prev.hi ? sv.hi : prev.hi;
-                const rel =
-                  sv.maxMinusLen !== null && prev.maxMinusLen !== null
-                    ? (sv.maxMinusLen > prev.maxMinusLen ? sv.maxMinusLen : prev.maxMinusLen)
-                    : null;
-                map.set(lIdx, { hi, maxMinusLen: rel });
+          const guardCmp = be.guardCmp;
+          if (guardCmp !== null) {
+            const scratch = initLocals();
+            if (lenLocalIdx >= 0) scratch[lenLocalIdx] = makeLen(0, profile.maxInputBytes, lenLocalIdx);
+            for (let k = 0; k < localTypes.length; k++) {
+              if (k !== lenLocalIdx && localTypes[k] === VAL_I32 && loopMutatedLocals[li]!.has(k)) {
+                scratch[k] = makeInt(0, U32_MAX, null, k, 0);
               }
             }
-          });
+            refineLocalsFromCmp(scratch, guardCmp, !be.guardNegated, lenLocalIdx, profile.maxInputBytes, null, true);
+            loopMutatedLocals[li]!.forEach((lIdx) => {
+              const sv = scratch[lIdx];
+              if (sv === undefined || sv.kind !== "int") return;
+              if (sv.hi < U32_MAX || sv.maxMinusLen !== null) {
+                const prev = map.get(lIdx);
+                if (prev === undefined) {
+                  map.set(lIdx, { hi: sv.hi, maxMinusLen: sv.maxMinusLen });
+                } else {
+                  const hi = sv.hi > prev.hi ? sv.hi : prev.hi;
+                  const rel =
+                    sv.maxMinusLen !== null && prev.maxMinusLen !== null
+                      ? (sv.maxMinusLen > prev.maxMinusLen ? sv.maxMinusLen : prev.maxMinusLen)
+                      : null;
+                  map.set(lIdx, { hi, maxMinusLen: rel });
+                }
+              }
+            });
+          } else if (be.kind === "br" && loop.exitGuards.length > 0) {
+            // For a certified top-tested `while` loop (`exitGuard` before unconditional `br`),
+            // derive a conservative non-wrapping entry `hi` (`guardHi + MAX_STEP_MAGNITUDE`,
+            // `maxMinusLen: null`) so `(i + stride)` is proven non-wrapping at the top-of-loop test
+            // without granting any `maxMinusLen` before the exit guard executes.
+            for (let ei = 0; ei < loop.exitGuards.length; ei++) {
+              const eg = loop.exitGuards[ei]!;
+              if (eg.guardCmp === null || eg.pc >= be.pc) continue;
+              const scratch = initLocals();
+              if (lenLocalIdx >= 0) scratch[lenLocalIdx] = makeLen(0, profile.maxInputBytes, lenLocalIdx);
+              for (let k = 0; k < localTypes.length; k++) {
+                if (k !== lenLocalIdx && localTypes[k] === VAL_I32 && loopMutatedLocals[li]!.has(k)) {
+                  scratch[k] = makeInt(0, U32_MAX, null, k, 0);
+                }
+              }
+              refineLocalsFromCmp(scratch, eg.guardCmp, !eg.guardNegated, lenLocalIdx, profile.maxInputBytes, null, true);
+              loopMutatedLocals[li]!.forEach((lIdx) => {
+                const sv = scratch[lIdx];
+                if (sv === undefined || sv.kind !== "int") return;
+                if (sv.hi + MAX_STEP_MAGNITUDE <= U32_MAX) {
+                  const backHi = sv.hi + MAX_STEP_MAGNITUDE;
+                  const prev = map.get(lIdx);
+                  if (prev === undefined) {
+                    map.set(lIdx, { hi: backHi, maxMinusLen: null });
+                  } else {
+                    map.set(lIdx, { hi: backHi > prev.hi ? backHi : prev.hi, maxMinusLen: null });
+                  }
+                }
+              });
+            }
+          }
         }
         if (map.size > 0) {
           loopEntryRefinements.set(li, map);
