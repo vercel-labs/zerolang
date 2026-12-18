@@ -97,10 +97,12 @@ const STEPS: Step[] = [
   { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b", "--leaf-file", "catalog/core/fnv1a_64@0.0.0/x86_64.hex"] },
   { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "b"] },
   { args: (dir) => ["write", "--project", join(dir, "two"), "--range", "leaf_missing", "--leaf-hex", LEAF] },
-  // A starting image: the container is its header page, and its range sits at 0x1000.
+  // A starting image: static PIE ELF64 with pinned envelope at 0x1000 and leaf_main at 0x1100.
   { args: (dir) => ["create", join(dir, "image"), "--template", "elf64-pie"] },
   { args: (dir) => ["observe", "--project", join(dir, "image")] },
+  { args: (dir) => ["verify-elf", "--elf", join(dir, "image", "app"), "--project", join(dir, "image")] },
   { args: (dir) => ["write", "--project", join(dir, "image"), "--range", "leaf_main", "--leaf-hex", LEAF] },
+  { args: (dir) => ["verify-elf", "--elf", join(dir, "image", "app"), "--project", join(dir, "image")] },
   { args: (dir) => ["receipt", "--project", join(dir, "image")] },
   // A catalog placement: the bundle's bytes go into a range, the project and the receipt
   // record the bundle, and a caller in another range may then call it.

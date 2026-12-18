@@ -5,10 +5,11 @@
  * every segment. It never shells out to `readelf`, never trusts a section name, and never
  * repairs what it reads. The policy it enforces is `docs/artifact-contract.md` §2:
  *
- *   - ELF64 little-endian x86_64, `ET_EXEC` with no interpreter and no dynamic section;
+ *   - ELF64 little-endian x86_64, `ET_EXEC` or static PIE `ET_DYN`, with no interpreter,
+ *     no dynamic section, and no relocations;
  *   - every `PT_LOAD` segment strictly `W^X`, readable, and page-aligned;
  *   - a non-executable `PT_GNU_STACK`;
- *   - `e_entry` at the pinned startup envelope, whose bytes are pinned by SHA-256;
+ *   - `e_entry` at the pinned startup envelope, whose bytes are hashed and checked by SHA-256;
  *   - every executable byte covered by the envelope, an authored range, a catalog range,
  *     or `0xCC` padding, with no inline data in an executable segment;
  *   - a raw `syscall` only in the envelope or an audited catalog syscall primitive.
@@ -32,12 +33,22 @@ import { decodeForArch } from "../arch/dispatch.ts";
 import { toHex } from "./bytes.ts";
 import { auditedSyscallPrimitives, type AuditedSyscallEntry } from "../catalog/place.ts";
 import {
+  ENVELOPE_PROVED_SYSCALLS,
   syscallPolicy,
   type ImageSpanKind,
+  type SyscallPolicyEvaluator,
   type SyscallPolicyResult,
   type SyscallSite,
   type SyscallSpan,
 } from "./syscalls.ts";
+
+export {
+  ENVELOPE_PROVED_SYSCALLS,
+  type SyscallPolicyEvaluator,
+  type SyscallPolicyResult,
+  type SyscallSite,
+  type SyscallSpan,
+};
 
 export const IMAGE_BASE: number = X86_64_ARCH.imageBase;
 export const PAGE_BYTES: number = X86_64_ARCH.pageBytes;
@@ -60,6 +71,74 @@ export const ENVELOPE_SHA256: string = X86_64_ARCH.envelopeSha256;
 
 /** Where the envelope calls the leaf. The envelope's `call rel32` is pinned to it. */
 export const LEAF_VA: number = X86_64_ARCH.leafVa;
+
+/** Image-relative entry address of the pinned static PIE (`ET_DYN`) startup envelope. */
+export const PIE_ENVELOPE_VA: number = 0x1000;
+
+/** Image-relative address where the static PIE envelope calls `leaf_main`. */
+export const PIE_LEAF_VA: number = 0x1100;
+
+/**
+ * The v1 static PIE startup envelope, hand-authored position-independent machine code.
+ *
+ * Every buffer address is RIP-relative (`lea reg, [rip + disp32]`) and the leaf call is
+ * relative (`call rel32`), so the image runs at any load base chosen by the kernel without
+ * relocations. It reads up to 4096 bytes from stdin into `envelope + 0x1000` (`0x2000`),
+ * calls the leaf at `envelope + 0x100` (`0x1100`) with `rdi` = buffer and `rsi` = byte count,
+ * formats `rax` as a signed decimal downward from `envelope + 0x2800` (`0x3800`), writes it
+ * to stdout, and exits through `exit_group(0)`.
+ */
+export const PIE_ENVELOPE_HEX: string =
+  "31c0" +
+  "31ff" +
+  "488d35f50f0000" +
+  "ba00100000" +
+  "0f05" +
+  "4889c6" +
+  "4885c0" +
+  "7902" +
+  "31f6" +
+  "488d3ddd0f0000" +
+  "e8d8000000" +
+  "4889c3" +
+  "4531c0" +
+  "4885db" +
+  "7909" +
+  "48f7db" +
+  "41b801000000" +
+  "488d3dbd270000" +
+  "c6070a" +
+  "4989fa" +
+  "41b90a000000" +
+  "4889d8" +
+  "31d2" +
+  "49f7f1" +
+  "80c230" +
+  "48ffcf" +
+  "8817" +
+  "4889c3" +
+  "4885db" +
+  "75e8" +
+  "4585c0" +
+  "7406" +
+  "48ffcf" +
+  "c6072d" +
+  "4889fe" +
+  "4c89d2" +
+  "4829fa" +
+  "48ffc2" +
+  "bf01000000" +
+  "b801000000" +
+  "0f05" +
+  "31ff" +
+  "b8e7000000" +
+  "0f05";
+
+export const PIE_ENVELOPE_SHA256: string =
+  "sha256:01c35801f39129af106085f2ad2340621e7f78ba070e221ddf9e021ac34d018e";
+
+/** Sentinel recorded on raw-range project receipts that carry no ELF64 startup envelope. */
+export const NONE_ENVELOPE_DIGEST: string = "none:unpinned";
 
 const ELF_HEADER_BYTES: number = 64;
 const PROGRAM_HEADER_BYTES: number = 56;
@@ -116,11 +195,18 @@ export type ElfVerifyOptions = {
   ranges?: readonly AuthoredRange[];
   catalog?: readonly CatalogRange[];
   /**
-   * `envelope` (default) requires the pinned v1 startup envelope at `ENVELOPE_VA` and
-   * `e_entry === ENVELOPE_VA`. `standalone` allows whole programs without that envelope;
-   * `e_entry` must then land at offset 0 of a declared authored or catalog range.
+   * `envelope` (default) requires the pinned v1 startup envelope (`ENVELOPE_VA` for `ET_EXEC`,
+   * `PIE_ENVELOPE_VA` for static PIE `ET_DYN`) and `e_entry` at that envelope. `standalone`
+   * allows whole programs without that envelope; `e_entry` must then land at offset 0 of a
+   * declared authored or catalog range.
    */
   layout?: ElfLayout;
+  /**
+   * Optional syscall policy evaluator hook run across the verified executable spans. Defaults
+   * to `syscallPolicy` so downstream policy layers (such as derived seccomp-bpf) can inspect
+   * or tighten the same spans without duplicating ELF parsing.
+   */
+  syscallPolicy?: SyscallPolicyEvaluator;
   /** Target Linux architecture descriptor; defaults to `DEFAULT_ARCH` (`linux-x86_64`). */
   arch?: ArchDescriptor;
 };
@@ -189,6 +275,43 @@ function parseHexBytes(hex: string): number[] {
 }
 
 export const ENVELOPE_BYTES: readonly number[] = parseHexBytes(ENVELOPE_HEX);
+export const PIE_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_ENVELOPE_HEX);
+
+export function isPinnedEnvelopeDigest(value: string): boolean {
+  return value === ENVELOPE_SHA256 || value === PIE_ENVELOPE_SHA256;
+}
+
+export function hasElfMagic(bytes: readonly number[]): boolean {
+  return (
+    bytes.length >= 4 &&
+    (bytes[0] as number) === 0x7f &&
+    (bytes[1] as number) === 0x45 &&
+    (bytes[2] as number) === 0x4c &&
+    (bytes[3] as number) === 0x46
+  );
+}
+
+/** Result of inspecting an image's startup envelope bytes and SHA-256 digest. */
+export type ImageEnvelopeCheck =
+  | { kind: "raw"; ok: true; digest: string }
+  | {
+      kind: "pinned";
+      ok: true;
+      elfType: number;
+      vaddr: number;
+      fileOffset: number;
+      bytes: number;
+      digest: string;
+    }
+  | {
+      kind: "invalid";
+      ok: false;
+      code: string;
+      message: string;
+      offset: number | null;
+      actualDigest: string | null;
+      expectedDigest: string | null;
+    };
 
 function readU16(bytes: readonly number[], at: number): number {
   return (bytes[at] as number) + (bytes[at + 1] as number) * 0x100;
@@ -235,6 +358,282 @@ function permsOf(flags: number): string {
 
 export function isAuditedSyscallBundle(mode: string, sideEffectClass: string): boolean {
   return mode === "audited_syscall_primitive" && sideEffectClass.startsWith("syscall:");
+}
+
+type EnvelopePin = {
+  vaddr: number;
+  bytes: readonly number[];
+  sha256: string;
+};
+
+function envelopePinFor(elfType: number): EnvelopePin | null {
+  if (elfType === ET_EXEC) {
+    return { vaddr: ENVELOPE_VA, bytes: ENVELOPE_BYTES, sha256: ENVELOPE_SHA256 };
+  }
+  if (elfType === ET_DYN) {
+    return { vaddr: PIE_ENVELOPE_VA, bytes: PIE_ENVELOPE_BYTES, sha256: PIE_ENVELOPE_SHA256 };
+  }
+  return null;
+}
+
+function envelopePinsConsistent(): boolean {
+  return digest(ENVELOPE_BYTES) === ENVELOPE_SHA256 && digest(PIE_ENVELOPE_BYTES) === PIE_ENVELOPE_SHA256;
+}
+
+/**
+ * Inspects an image's startup envelope and computes its real SHA-256 digest from the image
+ * bytes. Raw-range images without ELF magic return `none:unpinned`. ELF64 images must carry
+ * the pinned envelope for their ELF type (`ET_EXEC` or static PIE `ET_DYN`), and every byte
+ * plus the SHA-256 digest must match the pin.
+ */
+export function inspectImageEnvelope(image: readonly number[]): ImageEnvelopeCheck {
+  if (envelopePinsConsistent() === false) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-envelope",
+      message: "the pinned envelope bytes do not match the pinned digest",
+      offset: null,
+      actualDigest: null,
+      expectedDigest: null,
+    };
+  }
+  if (hasElfMagic(image) === false) {
+    return { kind: "raw", ok: true, digest: NONE_ENVELOPE_DIGEST };
+  }
+  if (image.length < ELF_HEADER_BYTES || image.length > MAX_IMAGE_BYTES) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-malformed",
+      message: "the ELF64 image length is out of bounds",
+      offset: 0,
+      actualDigest: null,
+      expectedDigest: null,
+    };
+  }
+  if (
+    (image[4] as number) !== 2 ||
+    (image[5] as number) !== 1 ||
+    (image[6] as number) !== 1 ||
+    (image[7] as number) !== 0
+  ) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-malformed",
+      message: "the ELF64 header identification is not Linux x86_64 little-endian",
+      offset: 4,
+      actualDigest: null,
+      expectedDigest: null,
+    };
+  }
+  const type = readU16(image, 16);
+  const machine = readU16(image, 18);
+  const version = readU32(image, 20);
+  if (machine !== DEFAULT_ARCH.elfMachine || version !== 1) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-malformed",
+      message: "the ELF64 header is not x86_64 version 1",
+      offset: 18,
+      actualDigest: null,
+      expectedDigest: null,
+    };
+  }
+  const pin = envelopePinFor(type);
+  if (pin === null) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-type",
+      message: "e_type is " + String(type) + "; only ET_EXEC or static PIE ET_DYN carries a pinned envelope",
+      offset: 16,
+      actualDigest: null,
+      expectedDigest: null,
+    };
+  }
+  const entry = readU64(image, 24);
+  const phoff = readU64(image, 32);
+  const ehsize = readU16(image, 52);
+  const phentsize = readU16(image, 54);
+  const phnum = readU16(image, 56);
+  if (
+    entry === null ||
+    phoff === null ||
+    ehsize !== ELF_HEADER_BYTES ||
+    phentsize !== PROGRAM_HEADER_BYTES ||
+    phnum < 1 ||
+    phnum > MAX_PROGRAM_HEADERS ||
+    phoff < ELF_HEADER_BYTES ||
+    phoff + phnum * PROGRAM_HEADER_BYTES > image.length
+  ) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-malformed",
+      message: "the ELF64 program header table is malformed",
+      offset: 32,
+      actualDigest: null,
+      expectedDigest: pin.sha256,
+    };
+  }
+
+  let envelopeOffset: number | null = null;
+  let envelopeFileSize = 0;
+  let hasNonExecStack = false;
+  for (let index = 0; index < phnum; index++) {
+    const at = phoff + index * PROGRAM_HEADER_BYTES;
+    const pType = readU32(image, at);
+    const pFlags = readU32(image, at + 4);
+    const pOffset = readU64(image, at + 8);
+    const pVaddr = readU64(image, at + 16);
+    const pFilesz = readU64(image, at + 32);
+    const pMemsz = readU64(image, at + 40);
+    if (pOffset === null || pVaddr === null || pFilesz === null || pMemsz === null) {
+      return {
+        kind: "invalid",
+        ok: false,
+        code: "elf-malformed",
+        message: "program header " + String(index) + " holds a field past 2^53",
+        offset: at,
+        actualDigest: null,
+        expectedDigest: pin.sha256,
+      };
+    }
+    if (pType === PT_INTERP) {
+      return {
+        kind: "invalid",
+        ok: false,
+        code: "elf-interpreter",
+        message: "the image requests a PT_INTERP interpreter",
+        offset: at,
+        actualDigest: null,
+        expectedDigest: pin.sha256,
+      };
+    }
+    if (pType === PT_DYNAMIC) {
+      return {
+        kind: "invalid",
+        ok: false,
+        code: "elf-dynamic",
+        message: "the image carries a PT_DYNAMIC section",
+        offset: at,
+        actualDigest: null,
+        expectedDigest: pin.sha256,
+      };
+    }
+    if (pType === PT_GNU_STACK) {
+      if ((pFlags & PF_X) !== 0) {
+        return {
+          kind: "invalid",
+          ok: false,
+          code: "elf-stack",
+          message: "the image requests an executable stack",
+          offset: at + 4,
+          actualDigest: null,
+          expectedDigest: pin.sha256,
+        };
+      }
+      hasNonExecStack = true;
+      continue;
+    }
+    if (pType === PT_LOAD && (pFlags & PF_X) !== 0) {
+      if ((pFlags & PF_W) !== 0 || (pFlags & PF_R) === 0) {
+        return {
+          kind: "invalid",
+          ok: false,
+          code: "elf-wx",
+          message: "executable segment " + String(index) + " violates W^X",
+          offset: at + 4,
+          actualDigest: null,
+          expectedDigest: pin.sha256,
+        };
+      }
+      if (pVaddr === pin.vaddr) {
+        envelopeOffset = pOffset;
+        envelopeFileSize = pFilesz;
+      }
+    }
+  }
+  if (hasNonExecStack === false) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-stack",
+      message: "the image has no non-executable PT_GNU_STACK header",
+      offset: phoff,
+      actualDigest: null,
+      expectedDigest: pin.sha256,
+    };
+  }
+  if (envelopeOffset === null) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-envelope",
+      message: "no executable segment starts at the pinned envelope address " + String(pin.vaddr),
+      offset: null,
+      actualDigest: null,
+      expectedDigest: pin.sha256,
+    };
+  }
+  if (entry !== pin.vaddr) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-entry",
+      message: "e_entry is " + String(entry) + ", expected pinned envelope address " + String(pin.vaddr),
+      offset: 24,
+      actualDigest: null,
+      expectedDigest: pin.sha256,
+    };
+  }
+  if (envelopeFileSize < pin.bytes.length || envelopeOffset + pin.bytes.length > image.length) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-envelope",
+      message: "the executable segment is shorter than the pinned envelope",
+      offset: envelopeOffset,
+      actualDigest: null,
+      expectedDigest: pin.sha256,
+    };
+  }
+  const actualBytes: number[] = [];
+  let mismatchAt: number | null = null;
+  for (let i = 0; i < pin.bytes.length; i++) {
+    const b = image[envelopeOffset + i] as number;
+    actualBytes.push(b);
+    if (mismatchAt === null && b !== (pin.bytes[i] as number)) {
+      mismatchAt = i;
+    }
+  }
+  const actualDigest = digest(actualBytes);
+  if (mismatchAt !== null || actualDigest !== pin.sha256) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-envelope",
+      message:
+        mismatchAt !== null
+          ? "the envelope byte at offset " + String(mismatchAt) + " is not the pinned byte"
+          : "the envelope digest " + actualDigest + " does not match pinned digest " + pin.sha256,
+      offset: mismatchAt !== null ? envelopeOffset + mismatchAt : envelopeOffset,
+      actualDigest,
+      expectedDigest: pin.sha256,
+    };
+  }
+  return {
+    kind: "pinned",
+    ok: true,
+    elfType: type,
+    vaddr: pin.vaddr,
+    fileOffset: envelopeOffset,
+    bytes: pin.bytes.length,
+    digest: actualDigest,
+  };
 }
 
 export function verifyElf(image: readonly number[], options: ElfVerifyOptions = {}): ElfVerifyResult {
@@ -333,16 +732,13 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   if (version !== 1) {
     return refuse("elf-malformed", "e_version is not 1", 20, "ELF header");
   }
-  if (type === ET_DYN) {
+  if (type !== ET_EXEC && type !== ET_DYN) {
     return refuse(
-      "elf-dynamic-base",
-      "ET_DYN needs a load address chosen at run time; a zerolang image is ET_EXEC",
+      "elf-type",
+      "e_type is " + String(type) + "; only ET_EXEC or static PIE ET_DYN is a whole program",
       16,
       "ELF header",
     );
-  }
-  if (type !== ET_EXEC) {
-    return refuse("elf-type", "e_type is " + String(type) + "; only ET_EXEC is a whole program", 16, "ELF header");
   }
 
   const entry = readU64(image, 24);
@@ -490,7 +886,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "segments",
       );
     }
-    if (load.vaddr < arch.pageBytes) {
+    // A static PIE is placed by its loader relative to a base the kernel chooses, so its
+    // first segment legitimately sits at image-relative address 0. Only an `ET_EXEC` image
+    // names absolute addresses, and there a segment that maps the null page is refused.
+    if (type === ET_EXEC && load.vaddr < arch.pageBytes) {
       return refuse("elf-layout", "segment " + String(load.index) + " maps the null page", null, "segments");
     }
     if (load.fileSize > 0 && load.fileOffset + load.fileSize > image.length) {
@@ -573,9 +972,17 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   }
 
   let envelopeSeg: LoadSegment | null = null;
+  let envelopeLen = 0;
   if (layout === "envelope") {
+    const pin = envelopePinFor(type) as EnvelopePin;
+    base.elf.envelope = {
+      vaddr: pin.vaddr,
+      file_offset: 0,
+      bytes: pin.bytes.length,
+      sha256: "",
+    };
     for (const seg of executable) {
-      if (seg.vaddr === arch.envelopeVa) {
+      if (seg.vaddr === pin.vaddr) {
         envelopeSeg = seg;
         break;
       }
@@ -584,33 +991,75 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       const firstCode = executable[0] as LoadSegment;
       return refuse(
         "elf-envelope",
-        "the executable segment starts at " + String(firstCode.vaddr) + "; the pinned envelope starts at " + String(arch.envelopeVa),
+        "the executable segment starts at " + String(firstCode.vaddr) + "; the pinned envelope starts at " + String(pin.vaddr),
         null,
         "envelope pin",
       );
     }
     base.elf.envelope.file_offset = envelopeSeg.fileOffset;
-    if (envelopeSeg.fileSize < envelopeBytes.length) {
+    if (envelopeSeg.fileSize < pin.bytes.length) {
       return refuse("elf-envelope", "the executable segment is shorter than the pinned envelope", null, "envelope pin");
     }
-    if (entry !== arch.envelopeVa) {
+    if (entry !== pin.vaddr) {
       return refuse(
         "elf-entry",
-        "e_entry is " + String(entry) + "; every image is entered at the pinned envelope, " + String(arch.envelopeVa),
+        "e_entry is " + String(entry) + "; every image is entered at the pinned envelope, " + String(pin.vaddr),
         24,
         "entry point",
       );
     }
-    for (let i = 0; i < envelopeBytes.length; i++) {
-      if ((image[envelopeSeg.fileOffset + i] as number) !== (envelopeBytes[i] as number)) {
-        return refuse(
-          "elf-envelope",
-          "the envelope byte at offset " + String(i) + " is not the pinned byte",
-          envelopeSeg.fileOffset + i,
-          "envelope pin",
-        );
+    const actualEnvelope: number[] = [];
+    let mismatchAt: number | null = null;
+    for (let i = 0; i < pin.bytes.length; i++) {
+      const byte = image[envelopeSeg.fileOffset + i] as number;
+      actualEnvelope.push(byte);
+      if (mismatchAt === null && byte !== (pin.bytes[i] as number)) {
+        mismatchAt = i;
       }
     }
+    const actualDigest = digest(actualEnvelope);
+    base.elf.envelope.sha256 = actualDigest;
+    if (mismatchAt !== null) {
+      return refuse(
+        "elf-envelope",
+        "the envelope byte at offset " + String(mismatchAt) + " is not the pinned byte",
+        envelopeSeg.fileOffset + mismatchAt,
+        "envelope pin",
+      );
+    }
+    if (actualDigest !== pin.sha256) {
+      return refuse(
+        "elf-envelope",
+        "the envelope digest " + actualDigest + " does not match the pinned digest " + pin.sha256,
+        envelopeSeg.fileOffset,
+        "envelope pin",
+      );
+    }
+    // The pinned envelope reads stdin at envelope+0x1000 and formats decimal digits down from
+    // envelope+0x2800, so a readable-writable segment must cover [vaddr+0x1000, vaddr+0x3000).
+    const rwStart = pin.vaddr + 0x1000;
+    const rwEnd = pin.vaddr + 0x3000;
+    let hasEnvelopeScratch = false;
+    for (const load of loads) {
+      if (
+        (load.flags & PF_W) !== 0 &&
+        (load.flags & PF_X) === 0 &&
+        load.vaddr <= rwStart &&
+        load.vaddr + load.memorySize >= rwEnd
+      ) {
+        hasEnvelopeScratch = true;
+        break;
+      }
+    }
+    if (hasEnvelopeScratch === false) {
+      return refuse(
+        "elf-layout",
+        "the image has no writable scratch segment covering " + String(rwStart) + ".." + String(rwEnd),
+        null,
+        "segments",
+      );
+    }
+    envelopeLen = pin.bytes.length;
   } else {
     base.elf.envelope = {
       vaddr: 0,
@@ -670,8 +1119,8 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       kind: "envelope",
       offset: envelopeSeg.fileOffset,
       vaddr: envelopeSeg.vaddr,
-      capacity: envelopeBytes.length,
-      used: envelopeBytes.length,
+      capacity: envelopeLen,
+      used: envelopeLen,
       audited: true,
       sideEffectClass: null,
       seg: envelopeSeg,
@@ -1001,7 +1450,11 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       side_effect_class: span.sideEffectClass,
     });
   }
-  const policy: SyscallPolicyResult = syscallPolicy(syscallSpans, arch);
+  // A caller may supply its own policy over the same verified spans, so a layer such as a
+  // derived seccomp filter reads the spans without parsing the image again.
+  const customPolicy: SyscallPolicyEvaluator | undefined = options.syscallPolicy;
+  const policy: SyscallPolicyResult =
+    customPolicy === undefined ? syscallPolicy(syscallSpans) : customPolicy(syscallSpans);
   base.syscalls = policy.sites;
   if (policy.ok === false) {
     return {

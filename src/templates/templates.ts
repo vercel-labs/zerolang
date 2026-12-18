@@ -1,28 +1,28 @@
 /**
  * Starting images a project begins from.
  *
- * A template is the same artifacts the contract defines: a container, a range placed
- * inside it at the profile's fixed offset and capacity, the intent written, and a public
- * suite that passes as shipped. Every byte of a template is authored here, including the
- * ELF64 header and program headers; nothing in this module assembles, synthesizes, or
- * rewrites an instruction or a header field. `zero create --template` copies the bytes
- * verbatim into the new project and publishes the first revision.
+ * A template is the same artifacts the contract defines: a container, a pinned startup
+ * envelope, a range placed inside the executable segment at a fixed offset and capacity,
+ * the intent written, and a public suite that passes as shipped. Every byte of a template
+ * is authored here, including the ELF64 header, program headers, and startup envelope;
+ * nothing in this module assembles, synthesizes, or rewrites an instruction or header field.
+ * `zero create --template` copies the bytes verbatim into the new project and publishes the
+ * first revision.
  *
- * The `elf64-pie` layout, all of it page-aligned so a loader maps each segment at the
- * address its program header names:
+ * The `elf64-pie` layout, all of it page-aligned so the Linux loader maps each segment
+ * relative to the chosen PIE load base with zero relocations:
  *
- *   0x0000  ELF header and two program headers   (R,  vaddr 0x400000, 0x200 bytes)
- *   0x1000  the leaf range, `leaf_main`          (RX, vaddr 0x401000, 128 bytes)
+ *   0x0000  ELF header and four program headers  (R,  vaddr 0x0000, 0x120 bytes)
+ *   0x1000  pinned PIE startup envelope          (RX, vaddr 0x1000, 147 bytes)
+ *   0x1100  the leaf range, `leaf_main`          (RX, vaddr 0x1100, 128 bytes)
+ *   0x2000  zero-initialized scratch segment     (RW, vaddr 0x2000, 0x2000 memsz)
+ *   stack   non-executable PT_GNU_STACK          (RW)
  *
- * The entry point is the first byte of the leaf range, so a loader enters the leaf
- * directly. A leaf returns to its caller, and this image has no caller yet: the envelope
- * that reads stdin, calls the range, prints the result, and exits is pinned by the
- * profile in a later step. `zero run-elf` refuses the image as `elf-dynamic-base` today,
- * because the guest helper maps only an image that names its own load address and this
- * one asks to be placed by its loader.
- *
- * The bytes below are the whole first page, so the only `0xCC` in the image is the trap
- * padding inside the range. The gap between the two segments is never mapped or entered.
+ * `e_entry` is 0x1000, the first byte of the pinned PIE envelope. The envelope reads up to
+ * 4096 bytes of stdin into `envelope + 0x1000`, calls `leaf_main` at `envelope + 0x100`,
+ * formats `rax` as signed decimal downward from `envelope + 0x2800`, writes it to stdout,
+ * and exits with `exit_group(0)`. Uncovered executable bytes inside `[0x1000, 0x1400)` are
+ * `0xCC` trap padding.
  */
 import { DEFAULT_ARCH, X86_64_ARCH, type ArchDescriptor, type ArchId } from "../arch/descriptor.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
@@ -45,6 +45,12 @@ export type Template = {
    * container: an ELF64 header and its program headers, never an instruction.
    */
   header_hex: string;
+  /** File offset where the pinned startup envelope is copied, or null when unpinned. */
+  envelope_offset: number | null;
+  /** The pinned startup envelope bytes in hex, copied verbatim, or null when unpinned. */
+  envelope_hex: string | null;
+  /** Total byte length of the starting image. */
+  image_size: number;
   /** The starter leaf, in the instruction-framed view an author reads. */
   leaf_hex: string;
   /** What the starter leaf does, in one line. */
@@ -97,70 +103,111 @@ const ELF64_LEAF = [
 ].join("\n");
 
 /**
- * The first page of the image, authored field by field.
+ * The first 0x120 bytes of the static PIE ELF64 image, authored field by field.
  *
  *   ELF header (64 bytes)
  *     e_ident     7f 'E' 'L' 'F', ELFCLASS64, ELFDATA2LSB, EV_CURRENT, zero padding
- *     e_type      3      ET_DYN: a position-independent executable
+ *     e_type      3      ET_DYN: a static position-independent executable
  *     e_machine   62     EM_X86_64
  *     e_version   1
- *     e_entry     0x401000, the first byte of the leaf range
+ *     e_entry     0x1000, the first byte of the pinned PIE startup envelope
  *     e_phoff     0x40
  *     e_shoff     0, no section headers
- *     e_ehsize    0x40, e_phentsize 0x38, e_phnum 2, e_shentsize 0x40
+ *     e_ehsize    0x40, e_phentsize 0x38, e_phnum 4, e_shentsize 0x40
  *
- *   Program header 0  PT_LOAD, R   : file 0x0 into 0x0..0x200 at 0x400000
- *   Program header 1  PT_LOAD, RX  : file 0x1000 into 0x1000..0x1080 at 0x401000
+ *   Program header 0  PT_LOAD, R        : file 0x0..0x120 at vaddr 0x0
+ *   Program header 1  PT_LOAD, RX       : file 0x1000..0x1400 at vaddr 0x1000
+ *   Program header 2  PT_LOAD, RW       : file 0x2000 (filesz 0, memsz 0x2000) at vaddr 0x2000
+ *   Program header 3  PT_GNU_STACK, RW  : non-executable stack
  *
  * There is no PT_INTERP and no PT_DYNAMIC, so the image loads with no dynamic loader and
- * no relocation. Neither segment is writable, and no segment is both writable and
- * executable.
+ * zero relocations. Every PT_LOAD segment is strictly W^X and page-aligned.
  */
 const ELF64_HEADER = [
   "0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; magic, class 2, LSB, current",
-  "0010: 03 00 3e 00 01 00 00 00 00 10 40 00 00 00 00 00  ; ET_DYN, x86_64, entry 0x401000",
+  "0010: 03 00 3e 00 01 00 00 00 00 10 00 00 00 00 00 00  ; ET_DYN, x86_64, entry 0x1000",
   "0020: 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; phoff 0x40, no sections",
-  "0030: 00 00 00 00 40 00 38 00 02 00 40 00 00 00 00 00  ; ehsize 64, phentsize 56, phnum 2",
-  "0040: 01 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00  ; PT_LOAD, R, offset 0",
-  "0050: 00 00 40 00 00 00 00 00 00 00 40 00 00 00 00 00  ; vaddr 0x400000, paddr 0x400000",
-  "0060: 00 02 00 00 00 00 00 00 00 02 00 00 00 00 00 00  ; filesz 0x200, memsz 0x200",
-  "0070: 00 10 00 00 00 00 00 00 01 00 00 00 05 00 00 00  ; align 0x1000, PT_LOAD, RX",
-  "0080: 00 10 00 00 00 00 00 00 00 10 40 00 00 00 00 00  ; offset 0x1000, vaddr 0x401000",
-  "0090: 00 10 40 00 00 00 00 00 80 00 00 00 00 00 00 00  ; paddr 0x401000, filesz 0x80",
-  "00a0: 80 00 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; memsz 0x80, align 0x1000",
-  "00b0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; rest of the header page",
-  "00c0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "00d0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "00e0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "00f0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "0100: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "0110: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "0120: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "0130: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "0140: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "0150: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "0160: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "0170: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "0180: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "0190: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "01a0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "01b0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "01c0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "01d0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "01e0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
-  "01f0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; end of the header page",
+  "0030: 00 00 00 00 40 00 38 00 04 00 40 00 00 00 00 00  ; ehsize 64, phentsize 56, phnum 4",
+  "0040: 01 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00  ; PH0: PT_LOAD, R, offset 0",
+  "0050: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; vaddr 0x0, paddr 0x0",
+  "0060: 20 01 00 00 00 00 00 00 20 01 00 00 00 00 00 00  ; filesz 0x120, memsz 0x120",
+  "0070: 00 10 00 00 00 00 00 00 01 00 00 00 05 00 00 00  ; align 0x1000 | PH1: PT_LOAD, RX",
+  "0080: 00 10 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; offset 0x1000, vaddr 0x1000",
+  "0090: 00 10 00 00 00 00 00 00 00 04 00 00 00 00 00 00  ; paddr 0x1000, filesz 0x400",
+  "00a0: 00 04 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; memsz 0x400, align 0x1000",
+  "00b0: 01 00 00 00 06 00 00 00 00 20 00 00 00 00 00 00  ; PH2: PT_LOAD, RW, offset 0x2000",
+  "00c0: 00 20 00 00 00 00 00 00 00 20 00 00 00 00 00 00  ; vaddr 0x2000, paddr 0x2000",
+  "00d0: 00 00 00 00 00 00 00 00 00 20 00 00 00 00 00 00  ; filesz 0x0, memsz 0x2000",
+  "00e0: 00 10 00 00 00 00 00 00 51 e5 74 64 06 00 00 00  ; align 0x1000 | PH3: PT_GNU_STACK, RW",
+  "00f0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; offset 0, vaddr 0",
+  "0100: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; paddr 0, filesz 0",
+  "0110: 00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00  ; memsz 0, align 0x10",
+].join("\n");
+
+/**
+ * The pinned v1 static PIE startup envelope (147 bytes), authored instruction by instruction.
+ * Matches `PIE_ENVELOPE_HEX` and `PIE_ENVELOPE_SHA256` in `src/verify/elf.ts`.
+ */
+const ELF64_PIE_ENVELOPE = [
+  "0000: 31 c0                ; xor eax, eax",
+  "0002: 31 ff                ; xor edi, edi",
+  "0004: 48 8d 35 f5 0f 00 00 ; lea rsi, [rip+0x0ff5] ; stdin buf at +0x1000",
+  "000b: ba 00 10 00 00       ; mov edx, 4096",
+  "0010: 0f 05                ; syscall ; read",
+  "0012: 48 89 c6             ; mov rsi, rax",
+  "0015: 48 85 c0             ; test rax, rax",
+  "0018: 79 02                ; jns +2",
+  "001a: 31 f6                ; xor esi, esi",
+  "001c: 48 8d 3d dd 0f 00 00 ; lea rdi, [rip+0x0fdd] ; stdin buf at +0x1000",
+  "0023: e8 d8 00 00 00       ; call +0xd8 ; leaf_main at +0x100",
+  "0028: 48 89 c3             ; mov rbx, rax",
+  "002b: 45 31 c0             ; xor r8d, r8d",
+  "002e: 48 85 db             ; test rbx, rbx",
+  "0031: 79 09                ; jns +9",
+  "0033: 48 f7 db             ; neg rbx",
+  "0036: 41 b8 01 00 00 00    ; mov r8d, 1",
+  "003c: 48 8d 3d bd 27 00 00 ; lea rdi, [rip+0x27bd] ; out end at +0x2800",
+  "0043: c6 07 0a             ; mov byte [rdi], 0x0a",
+  "0046: 49 89 fa             ; mov r10, rdi",
+  "0049: 41 b9 0a 00 00 00    ; mov r9d, 10",
+  "004f: 48 89 d8             ; mov rax, rbx",
+  "0052: 31 d2                ; xor edx, edx",
+  "0054: 49 f7 f1             ; div r9",
+  "0057: 80 c2 30             ; add dl, 0x30",
+  "005a: 48 ff cf             ; dec rdi",
+  "005d: 88 17                ; mov [rdi], dl",
+  "005f: 48 89 c3             ; mov rbx, rax",
+  "0062: 48 85 db             ; test rbx, rbx",
+  "0065: 75 e8                ; jnz -24",
+  "0067: 45 85 c0             ; test r8d, r8d",
+  "006a: 74 06                ; jz +6",
+  "006c: 48 ff cf             ; dec rdi",
+  "006f: c6 07 2d             ; mov byte [rdi], 0x2d",
+  "0072: 48 89 fe             ; mov rsi, rdi",
+  "0075: 4c 89 d2             ; mov rdx, r10",
+  "0078: 48 29 fa             ; sub rdx, rdi",
+  "007b: 48 ff c2             ; inc rdx",
+  "007e: bf 01 00 00 00       ; mov edi, 1",
+  "0083: b8 01 00 00 00       ; mov eax, 1",
+  "0088: 0f 05                ; syscall ; write",
+  "008a: 31 ff                ; xor edi, edi",
+  "008c: b8 e7 00 00 00       ; mov eax, 231",
+  "0091: 0f 05                ; syscall ; exit_group",
 ].join("\n");
 
 export const TEMPLATES: readonly Template[] = [
   {
     name: "elf64-pie",
     target: X86_64_ARCH.id,
-    summary: "a static PIE ELF64 container with one leaf range, at 0x1000 with 128 bytes",
+    summary: "a static PIE ELF64 image with the pinned startup envelope at 0x1000 and leaf_main at 0x1100",
     abi: "zerolang-leaf-v1",
     range_id: "leaf_main",
-    file_offset: 0x1000,
+    file_offset: 0x1100,
     capacity: 128,
     header_hex: ELF64_HEADER,
+    envelope_offset: 0x1000,
+    envelope_hex: ELF64_PIE_ENVELOPE,
+    image_size: 0x2000,
     leaf_hex: ELF64_LEAF,
     starter: "returns the input length",
     intent: ELF64_INTENT,
@@ -190,6 +237,18 @@ export function findTemplate(name: string, arch: ArchDescriptor = DEFAULT_ARCH):
 /** The container bytes a template copies to the start of `app`, or null when they are not hex. */
 export function templateHeader(template: Template): number[] | null {
   const parsed = parseHexInput(template.header_hex);
+  if (parsed.ok === false) {
+    return null;
+  }
+  return parsed.bytes;
+}
+
+/** The pinned startup envelope bytes a template copies, or null when absent or invalid hex. */
+export function templateEnvelope(template: Template): number[] | null {
+  if (template.envelope_hex === null) {
+    return null;
+  }
+  const parsed = parseHexInput(template.envelope_hex);
   if (parsed.ok === false) {
     return null;
   }

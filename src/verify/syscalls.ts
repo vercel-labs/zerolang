@@ -20,6 +20,13 @@ export const SYSCALL_BYTES_HEX: string = "0f 05";
 export const SYSENTER_BYTES_HEX: string = "0f 34";
 
 /**
+ * The exact Linux x86-64 syscalls issued by the pinned v1 startup envelopes (both `ET_EXEC`
+ * and static PIE `ET_DYN`). Every site in those envelopes loads a constant syscall number
+ * directly before `0f 05`: `read` (0), `write` (1), and `exit_group` (231).
+ */
+export const ENVELOPE_PROVED_SYSCALLS: readonly string[] = ["read", "write", "exit_group"];
+
+/**
  * The bytes the scan compares, read from the two encodings above: `0f` opens both, and the
  * second byte tells `syscall` from the refused `sysenter`.
  */
@@ -72,6 +79,13 @@ export type SyscallPolicyRefusal = {
 };
 
 export type SyscallPolicyResult = SyscallPolicyOk | SyscallPolicyRefusal;
+
+/**
+ * Hook for evaluating a syscall policy across an image's verified executable spans.
+ * `verifyElf` defaults to `syscallPolicy` and accepts a custom evaluator so callers and
+ * later policy layers (such as derived seccomp-bpf) can inspect or tighten the same spans.
+ */
+export type SyscallPolicyEvaluator = (spans: readonly SyscallSpan[]) => SyscallPolicyResult;
 
 /**
  * The raw `syscall` encoding is allowed in the pinned envelope and in an audited catalog
