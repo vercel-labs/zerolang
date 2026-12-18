@@ -141,6 +141,24 @@ test("zero lint-offsets --target wasm32-* checks rulers, duplicate labels, and s
     const chk = checkWasmOffsets(deepBr.map);
     assert.equal(chk.problems[0]?.code, "branch-target-mismatch");
   }
+
+  // Positive: two blocks sharing a single line only assign the line's label to the first block,
+  // so `br 1 ; br $outer` resolves to the outer block (depth 1) without collision.
+  const multiBlockLine = parseHexWithMap(
+    [
+      "0000: 02 40 03 40 ; block $outer",
+      "0004: 0c 01       ; br $outer",
+      "0006: 0b          ; end",
+      "0007: 0b          ; end",
+      "",
+    ].join("\n"),
+    "multi-block.hex",
+  );
+  assert.equal(multiBlockLine.ok, true);
+  if (multiBlockLine.ok) {
+    const chk = checkWasmOffsets(multiBlockLine.map);
+    assert.equal(chk.problems.length, 0);
+  }
 });
 
 test("zero lint --target wasm32-* detects comment mnemonic/immediate disagreements and reports non-minimal LEB128 advisories", () => {
@@ -233,6 +251,55 @@ test("zero offset propose --target wasm32-* validates instruction alignment, con
   assert.equal(badDepth.ok, false);
   if (!badDepth.ok) {
     assert.equal(badDepth.code, "control-depth-mismatch");
+  }
+
+  // Refuses net-zero replacement that closes the outer function early (`01` -> `0b 02 40` in `01 0b`).
+  const earlyClose = proposeWasmOffsets([0x01, 0x0b], 0, [0x01], [0x0b, 0x02, 0x40], "wasm32-core");
+  assert.equal(earlyClose.ok, false);
+  if (!earlyClose.ok) {
+    assert.equal(earlyClose.code, "control-depth-mismatch");
+  }
+
+  // Security DoS regression 1: one wide packed line must not pad every short annotated line
+  // to thousands of spaces, and oversized formatted output is rejected before string allocation.
+  const packedLine = "0000: " + "01 ".repeat(1000).trim() + " ; packed nops";
+  const shortLines: string[] = [packedLine];
+  for (let i = 0; i < 500; i++) {
+    shortLines.push((1000 + i).toString(16).padStart(4, "0") + ": 01 ; nop");
+  }
+  const wideText = shortLines.join("\n") + "\n";
+  const wideParsed = parseHexWithMap(wideText, "wide.hex");
+  assert.equal(wideParsed.ok, true);
+  if (wideParsed.ok) {
+    const wideFmt = formatWasmSource(wideParsed.map, wideText);
+    assert.equal(wideFmt.ok, true);
+    if (wideFmt.ok) {
+      // Without column capping this would exceed 1.5 MB; capped it stays compact (< 80 KB).
+      assert.ok(wideFmt.text.length < 100_000, `bounded fmt output (got ${String(wideFmt.text.length)} chars)`);
+    }
+    // Enforcing a smaller output cap fails closed with format-output-too-large.
+    const tooLarge = formatWasmSource(wideParsed.map, wideText, true, 4096);
+    assert.equal(tooLarge.ok, false);
+    if (!tooLarge.ok) {
+      assert.equal(tooLarge.code, "format-output-too-large");
+    }
+  }
+
+  // Security DoS regression 2: linear-time advancing cursor + binary search handles 10,000 lines quickly.
+  const bigLines: string[] = [];
+  for (let i = 0; i < 10_000; i++) {
+    bigLines.push(i.toString(16).padStart(4, "0") + ": 01 ; nop");
+  }
+  const bigParsed = parseHexWithMap(bigLines.join("\n") + "\n", "big.hex");
+  assert.equal(bigParsed.ok, true);
+  if (bigParsed.ok) {
+    const t0 = Date.now();
+    const offRes = checkWasmOffsets(bigParsed.map);
+    const lintRes = lintWasmSource(bigParsed.map);
+    const elapsed = Date.now() - t0;
+    assert.equal(offRes.problems.length, 0);
+    assert.equal(lintRes.ok, true);
+    assert.ok(elapsed < 5000, `O(N) lint completed quickly (${String(elapsed)} ms)`);
   }
 
   // Unknown target exits 2.

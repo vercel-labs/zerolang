@@ -21,6 +21,13 @@ import { crossCheckWasmInstructions, crossCheckWasmModule } from "./cross-check.
 import { decodeWasmInstructions, decodeWasmModule, type WasmInsn } from "./decode.ts";
 import { WASM_MAGIC, WASM_VERSION } from "./types.ts";
 
+/** Maximum aligned comment column so one packed line cannot pad thousands of short lines. */
+export const MAX_WASM_FMT_COMMENT_COLUMN = 120;
+/** Hard cap on canonical formatted output characters checked before allocating output strings. */
+export const MAX_WASM_FMT_OUTPUT_CHARS = 8 * 1024 * 1024;
+/** Aggregate work budget for wasm hex offset and lint passes. */
+export const MAX_WASM_HEX_WORK = 2_000_000;
+
 type CodeSpan = {
   startByte: number;
   endByte: number;
@@ -180,7 +187,11 @@ function firstDifference(left: string, right: string): number {
   return a.length === b.length ? 0 : count + 1;
 }
 
-function renderWasm(spans: readonly WasmDecodedSpan[], map: ByteSourceMap): { text: string; report: FormatReport } {
+function renderWasm(
+  spans: readonly WasmDecodedSpan[],
+  map: ByteSourceMap,
+  maxOutputChars: number = MAX_WASM_FMT_OUTPUT_CHARS,
+): { ok: true; text: string; report: FormatReport } | { ok: false; code: string; message: string; line: number | null } {
   const origin = originOf(map, null);
   const fields = new Map<number, string>();
   let codeLines = 0;
@@ -200,22 +211,65 @@ function renderWasm(spans: readonly WasmDecodedSpan[], map: ByteSourceMap): { te
       fields.set(record.line, field);
       if (annotationOf(record).length > 0) {
         const width = at(origin + record.startByte).length + 2 + field.length;
-        if (width > widest) widest = width;
+        // Bound the global comment column independently of outlier packed lines.
+        if (width <= MAX_WASM_FMT_COMMENT_COLUMN && width > widest) {
+          widest = width;
+        }
         const here = record.rawText.indexOf(";");
-        if (agreed === -1) {
-          agreed = here;
-        } else if (agreed !== here) {
+        if (here <= MAX_WASM_FMT_COMMENT_COLUMN) {
+          if (agreed === -1) {
+            agreed = here;
+          } else if (agreed !== here) {
+            mixed = true;
+          }
+        } else {
           mixed = true;
         }
       }
     }
   }
 
-  const column = mixed || agreed < 0 ? widest + 1 : Math.max(widest + 1, agreed);
+  const rawColumn = mixed || agreed < 0 ? widest + 1 : Math.max(widest + 1, agreed);
+  const column = rawColumn > MAX_WASM_FMT_COMMENT_COLUMN ? MAX_WASM_FMT_COMMENT_COLUMN : rawColumn;
   const framed = new Map<number, SourceLine>();
   for (let i = 0; i < map.lines.length; i++) {
     const rec = map.lines[i]!;
     framed.set(rec.line, rec);
+  }
+
+  // Pre-compute total formatted output size BEFORE allocating padded strings.
+  let estimatedChars = map.sourceLines.length > 0 ? map.sourceLines.length - 1 : 0;
+  for (let i = 0; i < map.sourceLines.length; i++) {
+    const raw = map.sourceLines[i] as string;
+    const record = framed.get(i + 1);
+    if (record === undefined) {
+      estimatedChars += raw.length;
+    } else if (record.spanKind === "data") {
+      estimatedChars += record.rawText.length;
+    } else {
+      const field = fields.get(record.line);
+      const annotation = annotationOf(record);
+      if (field === undefined) {
+        estimatedChars += annotation.length > 0 ? 2 + annotation.length : raw.trim().length;
+      } else {
+        const rulerLen = at(origin + record.startByte).length + 2;
+        if (annotation.length === 0) {
+          estimatedChars += rulerLen + field.length;
+        } else {
+          const gap = column - (rulerLen + field.length);
+          const pad = gap > 1 ? gap : 1;
+          estimatedChars += rulerLen + field.length + pad + 2 + annotation.length;
+        }
+      }
+    }
+    if (estimatedChars > maxOutputChars) {
+      return {
+        ok: false,
+        code: "format-output-too-large",
+        message: `formatted output exceeds limit of ${String(maxOutputChars)} characters`,
+        line: i + 1,
+      };
+    }
   }
 
   const rendered: string[] = [];
@@ -243,11 +297,13 @@ function renderWasm(spans: readonly WasmDecodedSpan[], map: ByteSourceMap): { te
       rendered.push(ruler + field);
       continue;
     }
-    const pad = column - (ruler.length + field.length);
+    const gap = column - (ruler.length + field.length);
+    const pad = gap > 1 ? gap : 1;
     rendered.push(ruler + field + " ".repeat(pad) + "; " + annotation);
   }
 
   return {
+    ok: true,
     text: rendered.join("\n"),
     report: {
       file: map.file,
@@ -269,13 +325,17 @@ export function formatWasmSource(
   map: ByteSourceMap,
   source: string,
   allowSimd: boolean = true,
+  maxOutputChars: number = MAX_WASM_FMT_OUTPUT_CHARS,
 ): FormatResult {
   const decoded = decodeWasmSpans(map, allowSimd);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
   }
 
-  const first = renderWasm(decoded.spans, map);
+  const first = renderWasm(decoded.spans, map, maxOutputChars);
+  if (first.ok === false) {
+    return first;
+  }
   const text = first.text;
 
   const reparsed = parseHexWithMap(text, map.file);
@@ -301,7 +361,11 @@ export function formatWasmSource(
   }
 
   const redecoded = decodeWasmSpans(reparsed.map, allowSimd);
-  const second = redecoded.ok ? renderWasm(redecoded.spans, reparsed.map).text : "";
+  const secondRes = redecoded.ok ? renderWasm(redecoded.spans, reparsed.map, maxOutputChars) : null;
+  if (secondRes !== null && secondRes.ok === false) {
+    return secondRes;
+  }
+  const second = secondRes !== null && secondRes.ok ? secondRes.text : "";
   if (second !== text) {
     return {
       ok: false,
@@ -508,10 +572,19 @@ export function checkWasmOffsets(
   };
 }
 
+/** O(log N) binary search over a span's byte-ordered source lines. */
 function findLineForAbsOffset(span: CodeSpan, absOffset: number): SourceLine | null {
-  for (let i = 0; i < span.lines.length; i++) {
-    const rec = span.lines[i]!;
-    if (rec.startByte <= absOffset && absOffset < rec.endByte) {
+  const lines = span.lines;
+  let lo = 0;
+  let hi = lines.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const rec = lines[mid]!;
+    if (absOffset < rec.startByte) {
+      hi = mid - 1;
+    } else if (absOffset >= rec.endByte) {
+      lo = mid + 1;
+    } else {
       return rec;
     }
   }
@@ -529,15 +602,52 @@ function checkBodyBranches(
 ): void {
   // Function body implicitly opens depth-0 frame at `baseByteOffset`.
   const ctrl: { label: string | null; offset: number }[] = [{ label: null, offset: origin + baseByteOffset }];
+  const labeledLines = new Set<number>();
+  let workRemaining = MAX_WASM_HEX_WORK;
+  let lineCursor = 0;
+
+  const lineAtAdvancing = (absOff: number): SourceLine | null => {
+    const lines = span.lines;
+    while (lineCursor < lines.length && lines[lineCursor]!.endByte <= absOff) {
+      lineCursor += 1;
+    }
+    if (lineCursor < lines.length) {
+      const rec = lines[lineCursor]!;
+      if (rec.startByte <= absOff && absOff < rec.endByte) {
+        return rec;
+      }
+    }
+    return findLineForAbsOffset(span, absOff);
+  };
 
   for (let i = 0; i < insns.length; i++) {
+    workRemaining -= 1;
+    if (workRemaining < 0) {
+      problems.push({
+        code: "wasm-lint-budget",
+        message: `branch check work budget (${String(MAX_WASM_HEX_WORK)}) exceeded`,
+        line: 1,
+        offset: origin + baseByteOffset,
+        ruler: null,
+        expectedOffset: origin + baseByteOffset,
+        intendedLabel: null,
+        intendedOffset: null,
+        actualTarget: null,
+        authorComment: "",
+      });
+      return;
+    }
     const insn = insns[i]!;
     const absOff = baseByteOffset + insn.offset;
-    const record = findLineForAbsOffset(span, absOff);
+    const record = lineAtAdvancing(absOff);
     const op = insn.opcode;
 
     if (op === 0x02 || op === 0x03 || op === 0x04) {
-      const label = record !== null ? extractBlockLabel(record) : null;
+      let label: string | null = null;
+      if (record !== null && absOff === record.startByte && !labeledLines.has(record.line)) {
+        label = extractBlockLabel(record);
+        if (label !== null) labeledLines.add(record.line);
+      }
       ctrl.push({ label, offset: origin + absOff });
       continue;
     }
@@ -812,16 +922,36 @@ export function lintWasmSource(
   }
 
   let totalInstructions = 0;
+  let workRemaining = MAX_WASM_HEX_WORK;
   for (let si = 0; si < decoded.spans.length; si++) {
     const entry = decoded.spans[si]!;
     totalInstructions += entry.insns.length;
 
-    // Group instructions by source line.
+    // Group instructions by source line using an advancing O(N) cursor (with O(log N) fallback).
     const insnsByLine = new Map<number, WasmInsn[]>();
+    let lineCursor = 0;
+    const lines = entry.span.lines;
     for (let k = 0; k < entry.insns.length; k++) {
+      workRemaining -= 1;
+      if (workRemaining < 0) {
+        return {
+          ok: false,
+          code: "wasm-lint-budget",
+          message: `lint work budget (${String(MAX_WASM_HEX_WORK)}) exceeded`,
+          line: null,
+        };
+      }
       const insn = entry.insns[k]!;
       const absOff = entry.span.startByte + insn.offset;
-      const rec = findLineForAbsOffset(entry.span, absOff);
+      while (lineCursor < lines.length && lines[lineCursor]!.endByte <= absOff) {
+        lineCursor += 1;
+      }
+      let rec: SourceLine | null = null;
+      if (lineCursor < lines.length && lines[lineCursor]!.startByte <= absOff && absOff < lines[lineCursor]!.endByte) {
+        rec = lines[lineCursor]!;
+      } else {
+        rec = findLineForAbsOffset(entry.span, absOff);
+      }
       if (rec === null) continue;
       let list = insnsByLine.get(rec.line);
       if (list === undefined) {
@@ -1090,6 +1220,41 @@ export function proposeWasmOffsets(
   const propCheck = crossCheckWasmInstructions(proposed, propDec.insns, { simd: allowSimd, requireEnd: false });
   if (propCheck.ok === false) {
     return { ok: false, code: propCheck.code, message: propCheck.message, offset: null };
+  }
+
+  // Verify structured control nesting across the entire proposed stream: never close past
+  // the outer function frame (`depth === 0`) with trailing instructions after it.
+  {
+    let depth = 1;
+    let closedAt = -1;
+    for (let i = 0; i < propDec.insns.length; i++) {
+      const insn = propDec.insns[i]!;
+      if (closedAt >= 0) {
+        return {
+          ok: false,
+          code: "control-depth-mismatch",
+          message: "replacement closes the outer block early, leaving trailing instructions after end",
+          offset: insn.offset,
+        };
+      }
+      const op = insn.opcode;
+      if (op === 0x02 || op === 0x03 || op === 0x04) {
+        depth += 1;
+      } else if (op === 0x0b) {
+        depth -= 1;
+        if (depth < 0) {
+          return {
+            ok: false,
+            code: "control-depth-mismatch",
+            message: "replacement introduces an unmatched end opcode",
+            offset: insn.offset,
+          };
+        }
+        if (depth === 0) {
+          closedAt = insn.offset;
+        }
+      }
+    }
   }
 
   const delta = replacement.length - expected.length;
