@@ -370,6 +370,7 @@ function shiftVal(value: RegVal, delta: number): RegVal {
       shiftWalks(value.walks, delta),
       value.base,
       value.nullable,
+      value.bases,
     );
   }
   if (!isInt(value)) {
@@ -592,6 +593,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
                 shiftWalks(base.walks, access.disp),
                 base.base,
                 base.nullable,
+                base.bases,
               );
             }
           } else if (isInt(base)) {
@@ -609,6 +611,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
               index.maxMinusLen === null ? null : index.maxMinusLen + access.disp,
               base.base,
               false,
+              base.bases,
             );
           }
         }
@@ -1004,6 +1007,7 @@ function syncValueWalks(
     kept,
     value.base,
     value.nullable,
+    value.bases,
   );
 }
 
@@ -1039,6 +1043,7 @@ function establishWalks(state: FlowState, profile: LeafProfile): void {
         walks,
         value.base,
         value.nullable,
+        value.bases,
       );
     }
   }
@@ -1351,7 +1356,7 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
         setRegIdx(
           next,
           flags.reg,
-          ptrWalking(held.offLo, held.offHi, held.maxOffMinusLen, held.walks, held.base, false),
+          ptrWalking(held.offLo, held.offHi, held.maxOffMinusLen, held.walks, held.base, false, held.bases),
         );
       }
       return next.lenLo > next.lenHi ? null : next;

@@ -31,6 +31,8 @@ import {
   intVal,
   isInt,
   isPtr,
+  ptrBases,
+  ptrIsAmbiguous,
   ptrVal,
   regionLength,
   regionLogicalId,
@@ -746,12 +748,17 @@ export function checkReturnValue(
   if (ret.kind === "ptr_alias") {
     const paramReg = paramRegFor(contract, ret.same_as_param);
     const aliased = returnValue(state, paramReg);
-    if (!isPtr(aliased) || aliased.base !== value.base) {
+    if (
+      !isPtr(aliased) ||
+      ptrIsAmbiguous(value) ||
+      ptrIsAmbiguous(aliased) ||
+      aliased.base !== value.base
+    ) {
       return refuse(
         "return-value",
         insn,
         "return value",
-        `return ${ret.name} (${ret.reg}) must alias parameter ${ret.same_as_param}, which holds a different region or no region at all`,
+        `return ${ret.name} (${ret.reg}) must alias parameter ${ret.same_as_param}, which holds a different region, multiple candidate regions, or no region at all`,
       );
     }
     if (value.offLo !== aliased.offLo || value.offHi !== aliased.offHi) {
@@ -765,24 +772,28 @@ export function checkReturnValue(
     return null;
   }
   const ptrRet = ret as PtrReturn;
-  if (regionLogicalId(value.base) !== ptrRet.region) {
-    return refuse(
-      "return-range-violation",
-      insn,
-      "return value",
-      `return ${ret.name} (${ret.reg}) points into "${value.base}", not the declared region "${ptrRet.region}"`,
-    );
-  }
   const range = spanInterval(ptrRet.span_bytes, [], profile);
-  const region = regionLength(state, value.base);
-  if (range !== null && region !== null) {
-    if (value.offLo < 0 || value.offLo + range.hi > region.lenHi) {
+  const candidateBases = ptrBases(value);
+  for (let bi = 0; bi < candidateBases.length; bi++) {
+    const candidateBase = candidateBases[bi] as string;
+    if (regionLogicalId(candidateBase) !== ptrRet.region) {
       return refuse(
         "return-range-violation",
         insn,
         "return value",
-        `return ${ret.name} (${ret.reg}) can point ${String(value.offLo + range.hi)} bytes into a ${String(region.lenHi)}-byte region`,
+        `return ${ret.name} (${ret.reg}) points into "${candidateBase}", not the declared region "${ptrRet.region}"`,
       );
+    }
+    const region = regionLength(state, candidateBase);
+    if (range !== null && region !== null) {
+      if (value.offLo < 0 || value.offLo + range.hi > region.lenHi) {
+        return refuse(
+          "return-range-violation",
+          insn,
+          "return value",
+          `return ${ret.name} (${ret.reg}) can point ${String(value.offLo + range.hi)} bytes into a ${String(region.lenHi)}-byte region`,
+        );
+      }
     }
   }
   return null;

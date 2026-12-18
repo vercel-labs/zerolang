@@ -11,7 +11,6 @@ import { DEFAULT_ARCH, DEFAULT_ARCH_ID, archById } from "./arch/descriptor.ts";
 import { parseJson, asArr, asObj, asSafeInt, asString, objGet } from "./catalog/json.ts";
 import { validateContract, type RoutineContract } from "./catalog/schema.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
-import { validateContract } from "./catalog/schema.ts";
 import { verifyCatalogBundle, verifyContractBytes } from "./catalog/verify.ts";
 import { hostCommand } from "./host/cli.ts";
 import { parseCallContext, type CallContext } from "./verify/calls.ts";

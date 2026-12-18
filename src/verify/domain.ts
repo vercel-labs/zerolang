@@ -33,6 +33,11 @@ export const READ_ONLY_REGIONS: readonly string[] = ["buf", "rodata"];
 export type PtrVal = {
   tag: "ptr";
   base: string;
+  /**
+   * Sorted unique candidate region bases when a pointer may originate from more than one
+   * allocation. Absent when `base` is the sole guaranteed source.
+   */
+  bases?: readonly string[];
   offLo: number;
   offHi: number;
   maxOffMinusLen: number | null;
@@ -43,6 +48,60 @@ export type PtrVal = {
    */
   nullable: boolean;
 };
+
+/** Every candidate region base a pointer value may originate from. */
+export function ptrBases(value: PtrVal): readonly string[] {
+  return value.bases !== undefined && value.bases.length > 0 ? value.bases : [value.base];
+}
+
+/** True when a pointer value may originate from more than one distinct region base. */
+export function ptrIsAmbiguous(value: PtrVal): boolean {
+  return value.bases !== undefined && value.bases.length > 1;
+}
+
+/** True when two pointers carry the exact same set of candidate region bases. */
+export function equalPtrBases(a: PtrVal, b: PtrVal): boolean {
+  const left = ptrBases(a);
+  const right = ptrBases(b);
+  if (left.length !== right.length) {
+    return false;
+  }
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function subsetPtrBases(a: PtrVal, b: PtrVal): boolean {
+  const left = ptrBases(a);
+  const right = ptrBases(b);
+  for (let i = 0; i < left.length; i++) {
+    if (right.indexOf(left[i] as string) < 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function canonicalBases(base: string, bases?: readonly string[]): { base: string; bases?: readonly string[] } {
+  if (bases === undefined || bases.length === 0) {
+    return { base };
+  }
+  const unique: string[] = [];
+  for (let i = 0; i < bases.length; i++) {
+    const entry = bases[i] as string;
+    if (unique.indexOf(entry) < 0) {
+      unique.push(entry);
+    }
+  }
+  if (unique.length === 1) {
+    return { base: unique[0] as string };
+  }
+  unique.sort();
+  return { base: unique[0] as string, bases: unique };
+}
 
 export type IntVal = {
   tag: "int";
@@ -425,8 +484,13 @@ export function ptrVal(
   maxOffMinusLen: number | null,
   base: string = "buf",
   nullable: boolean = false,
+  bases?: readonly string[],
 ): RegVal {
-  return { tag: "ptr", base, offLo, offHi, maxOffMinusLen, walks: [], nullable: nullable };
+  const norm = canonicalBases(base, bases);
+  if (norm.bases !== undefined) {
+    return { tag: "ptr", base: norm.base, bases: norm.bases, offLo, offHi, maxOffMinusLen, walks: [], nullable };
+  }
+  return { tag: "ptr", base: norm.base, offLo, offHi, maxOffMinusLen, walks: [], nullable };
 }
 
 /** A pointer that also carries its joint relation with the counters it moves against. */
@@ -437,15 +501,29 @@ export function ptrWalking(
   walks: readonly Walk[],
   base: string = "buf",
   nullable: boolean = false,
+  bases?: readonly string[],
 ): RegVal {
+  const norm = canonicalBases(base, bases);
+  if (norm.bases !== undefined) {
+    return {
+      tag: "ptr",
+      base: norm.base,
+      bases: norm.bases,
+      offLo,
+      offHi,
+      maxOffMinusLen,
+      walks: copyWalks(walks),
+      nullable,
+    };
+  }
   return {
     tag: "ptr",
-    base: base,
-    offLo: offLo,
-    offHi: offHi,
-    maxOffMinusLen: maxOffMinusLen,
+    base: norm.base,
+    offLo,
+    offHi,
+    maxOffMinusLen,
     walks: copyWalks(walks),
-    nullable: nullable,
+    nullable,
   };
 }
 
@@ -740,7 +818,7 @@ export function equalVal(x: RegVal, y: RegVal): boolean {
   }
   if (x.tag === "ptr" && y.tag === "ptr") {
     return (
-      x.base === y.base &&
+      equalPtrBases(x, y) &&
       x.nullable === y.nullable &&
       x.offLo === y.offLo &&
       x.offHi === y.offHi &&
@@ -757,10 +835,10 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
   // A path that ends with the null pointer and a path that ends with a proven pointer
   // join to a pointer that may be null: the offsets stay true of the non-null case.
   if (a.tag === "int" && b.tag === "ptr" && a.lo === 0 && a.hi === 0) {
-    return ptrWalking(b.offLo, b.offHi, b.maxOffMinusLen, b.walks, b.base, true);
+    return ptrWalking(b.offLo, b.offHi, b.maxOffMinusLen, b.walks, b.base, true, b.bases);
   }
   if (a.tag === "ptr" && b.tag === "int" && b.lo === 0 && b.hi === 0) {
-    return ptrWalking(a.offLo, a.offHi, a.maxOffMinusLen, a.walks, a.base, true);
+    return ptrWalking(a.offLo, a.offHi, a.maxOffMinusLen, a.walks, a.base, true, a.bases);
   }
   if (a.tag !== b.tag) return topVal();
   if (a.tag === "top") return topVal();
@@ -768,9 +846,9 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
     return a.origReg === b.origReg ? a : topVal();
   }
   if (a.tag === "ptr" && b.tag === "ptr") {
-    // A pointer that one path places in a different region than the other has no region
-    // the analysis can name, so it stops being a pointer at all.
-    if (a.base !== b.base) {
+    // A pointer that one path places in a different region set than the other has no
+    // region set the analysis can keep here, so it stops being a pointer at all.
+    if (!equalPtrBases(a, b)) {
       return topVal();
     }
     return ptrWalking(
@@ -780,6 +858,7 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
       commonWalks(a.walks, b.walks),
       a.base,
       a.nullable || b.nullable,
+      a.bases,
     );
   }
   if (a.tag === "int" && b.tag === "int") {
@@ -907,7 +986,7 @@ function clampReg(value: RegVal, cap: RegCap): RegVal | null {
     if (lo > hi) {
       return null;
     }
-    return ptrWalking(lo, hi, value.maxOffMinusLen, value.walks, value.base, value.nullable);
+    return ptrWalking(lo, hi, value.maxOffMinusLen, value.walks, value.base, value.nullable, value.bases);
   }
   if (value.tag === "int") {
     const lo = value.lo < cap.lo ? cap.lo : value.lo;
@@ -925,7 +1004,7 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
   if (oldV.tag === "int" && newV.tag === "int") {
     return widenInt(oldV, newV, limit);
   }
-  if (oldV.tag === "ptr" && newV.tag === "ptr" && oldV.base === newV.base) {
+  if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
     const offLo = newV.offLo < oldV.offLo ? 0 : oldV.offLo;
     let offHi = newV.offHi <= oldV.offHi ? oldV.offHi : limit;
     if (offHi < offLo) {
@@ -942,6 +1021,7 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
       commonWalks(oldV.walks, newV.walks),
       oldV.base,
       oldV.nullable || newV.nullable,
+      oldV.bases,
     );
   }
   return newV;
@@ -1008,7 +1088,7 @@ export function widenState(
     const newV = joinVal(oldV, incoming.regs[i] as RegVal);
     if (oldV.tag === "int" && newV.tag === "int") {
       regs.push(widenInt(oldV, newV, limit));
-    } else if (oldV.tag === "ptr" && newV.tag === "ptr" && oldV.base === newV.base) {
+    } else if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
       const offLo = newV.offLo < oldV.offLo ? 0 : oldV.offLo;
       let offHi = newV.offHi <= oldV.offHi ? oldV.offHi : limit;
       if (offHi < offLo) {
@@ -1026,6 +1106,7 @@ export function widenState(
           commonWalks(oldV.walks, newV.walks),
           oldV.base,
           oldV.nullable || newV.nullable,
+          oldV.bases,
         ),
       );
     } else {
@@ -1079,7 +1160,7 @@ export function valLeq(a: RegVal, b: RegVal): boolean {
     return true;
   }
   if (a.tag === "ptr" && b.tag === "ptr") {
-    if (a.base !== b.base) return false;
+    if (!subsetPtrBases(a, b)) return false;
     if (a.nullable && !b.nullable) return false;
     if (a.offLo < b.offLo || a.offHi > b.offHi) return false;
     if (b.maxOffMinusLen !== null && (a.maxOffMinusLen === null || a.maxOffMinusLen > b.maxOffMinusLen)) return false;

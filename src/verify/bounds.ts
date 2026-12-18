@@ -25,6 +25,7 @@ import {
   isLength,
   isPtr,
   MAX_TRACKED,
+  ptrBases,
   regionLength,
   regionWritable,
   regIndex,
@@ -245,89 +246,96 @@ function checkAccess(
     if (baseValue.nullable) {
       return "memory access through " + access.base + ", which may be the null pointer";
     }
-    const region = regionLength(state, baseValue.base);
-    if (region === null) {
-      return (
-        "memory access through " +
-        access.base +
-        ', which points into region "' +
-        baseValue.base +
-        '", and no declared span bounds that region'
-      );
-    }
-    if (access.kind !== "read" && !regionWritable(state, baseValue.base)) {
-      return "region " + baseValue.base + " is read-only";
-    }
-    const declared = findRegionState(state, baseValue.base);
-    if (declared !== null && region.related) {
-      // Every span expression that measures this region beyond the length variable's own
-      // must equal the length variable here, or the offset would be checked against a
-      // length the pointer was never declared over.
-      for (let d = 1; d < declared.drivers.length; d++) {
-        const driver = declared.drivers[d] as string;
-        if (driver === state.lengthRegion) {
-          continue;
+    // Check the access against every candidate base this pointer may originate from.
+    // A pointer returned from a multi-parameter region must stay within every candidate's
+    // own permission, length drivers, and bounds, even if a later guard widens one of them.
+    const candidateBases = ptrBases(baseValue);
+    for (let bi = 0; bi < candidateBases.length; bi++) {
+      const candidateBase = candidateBases[bi] as string;
+      const region = regionLength(state, candidateBase);
+      if (region === null) {
+        return (
+          "memory access through " +
+          access.base +
+          ', which points into region "' +
+          candidateBase +
+          '", and no declared span bounds that region'
+        );
+      }
+      if (access.kind !== "read" && !regionWritable(state, candidateBase)) {
+        return "region " + candidateBase + " is read-only";
+      }
+      const declared = findRegionState(state, candidateBase);
+      if (declared !== null && region.related) {
+        // Every span expression that measures this region beyond the length variable's own
+        // must equal the length variable here, or the offset would be checked against a
+        // length the pointer was never declared over.
+        for (let d = 1; d < declared.drivers.length; d++) {
+          const driver = declared.drivers[d] as string;
+          if (driver === state.lengthRegion) {
+            continue;
+          }
+          const index = regIndex(driver);
+          const other = index < 0 ? null : (state.regs[index] as RegVal);
+          if (other === null || !isLength(other)) {
+            return (
+              "region " +
+              candidateBase +
+              " is measured by " +
+              driver +
+              ", which is not proven equal to the length variable at this access"
+            );
+          }
         }
-        const index = regIndex(driver);
-        const other = index < 0 ? null : (state.regs[index] as RegVal);
-        if (other === null || !isLength(other)) {
-          return (
-            "region " +
-            baseValue.base +
-            " is measured by " +
-            driver +
-            ', which is not proven equal to the length variable at this access'
-          );
+      }
+
+      const walked = walkBounds(state, baseValue, region.related);
+      let offLo = walked.offLo + access.disp;
+      let offHi = walked.offHi + access.disp;
+      let offMaxMinusLen =
+        walked.maxOffMinusLen === null ? null : walked.maxOffMinusLen + access.disp;
+      if (access.index !== null) {
+        const indexValue = state.regs[regIndex(access.index)] as RegVal;
+        if (!isInt(indexValue)) {
+          return "indexed access through " + access.index + ", which has no bounded value";
         }
+        if (access.scale !== 1 && access.scale !== 2 && access.scale !== 4 && access.scale !== 8) {
+          return "unsupported index scale";
+        }
+        if (indexValue.hi * access.scale > MAX_TRACKED) {
+          return "the index times its scale is too large to bound";
+        }
+        offLo = walked.offLo + indexValue.lo * access.scale + access.disp;
+        offHi = walked.offHi + indexValue.hi * access.scale + access.disp;
+        const simpleIndex =
+          region.related &&
+          walked.offLo === 0 &&
+          walked.offHi === 0 &&
+          access.scale === 1 &&
+          indexValue.maxMinusLen !== null;
+        offMaxMinusLen = simpleIndex ? (indexValue.maxMinusLen as number) + access.disp : null;
       }
-    }
 
-    const walked = walkBounds(state, baseValue, region.related);
-    let offLo = walked.offLo + access.disp;
-    let offHi = walked.offHi + access.disp;
-    let offMaxMinusLen =
-      walked.maxOffMinusLen === null ? null : walked.maxOffMinusLen + access.disp;
-    if (access.index !== null) {
-      const indexValue = state.regs[regIndex(access.index)] as RegVal;
-      if (!isInt(indexValue)) {
-        return "indexed access through " + access.index + ", which has no bounded value";
+      if (offLo > offHi) {
+        return "this access has no offset the analysis can reach, so it cannot be placed inside the region";
       }
-      if (access.scale !== 1 && access.scale !== 2 && access.scale !== 4 && access.scale !== 8) {
-        return "unsupported index scale";
+      if (offLo < 0) {
+        return "this access starts before the region";
       }
-      if (indexValue.hi * access.scale > MAX_TRACKED) {
-        return "the index times its scale is too large to bound";
+      if (offHi + access.width > region.lenHi) {
+        return (
+          "this access can reach " +
+          String(offHi + access.width) +
+          " bytes into a region bounded at " +
+          String(region.lenHi)
+        );
       }
-      offLo = walked.offLo + indexValue.lo * access.scale + access.disp;
-      offHi = walked.offHi + indexValue.hi * access.scale + access.disp;
-      const simpleIndex =
-        region.related &&
-        walked.offLo === 0 &&
-        walked.offHi === 0 &&
-        access.scale === 1 &&
-        indexValue.maxMinusLen !== null;
-      offMaxMinusLen = simpleIndex ? (indexValue.maxMinusLen as number) + access.disp : null;
-    }
-
-    if (offLo > offHi) {
-      return "this access has no offset the analysis can reach, so it cannot be placed inside the region";
-    }
-    if (offLo < 0) {
-      return "this access starts before the region";
-    }
-    if (offHi + access.width > region.lenHi) {
-      return (
-        "this access can reach " +
-        String(offHi + access.width) +
-        " bytes into a region bounded at " +
-        String(region.lenHi)
-      );
-    }
-    const guardedByLength = offHi + access.width <= region.lenLo;
-    const guardedByRelative =
-      offMaxMinusLen !== null && offMaxMinusLen + access.width <= 0;
-    if (!guardedByLength && !guardedByRelative) {
-      return "this access is not proven to stay inside the region's declared span";
+      const guardedByLength = offHi + access.width <= region.lenLo;
+      const guardedByRelative =
+        offMaxMinusLen !== null && offMaxMinusLen + access.width <= 0;
+      if (!guardedByLength && !guardedByRelative) {
+        return "this access is not proven to stay inside the region's declared span";
+      }
     }
   }
   return null;

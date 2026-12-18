@@ -36,6 +36,7 @@ import {
   isInt,
   isPtr,
   normalizeState,
+  ptrBases,
   ptrVal,
   regionBaseAlign,
   regionLength,
@@ -701,47 +702,6 @@ function applyContractCall(
         ),
       };
     }
-    const logicalBase = regionLogicalId(val.base);
-    if ((param.regions as readonly string[]).indexOf(logicalBase) < 0) {
-      return {
-        ok: false,
-        violation: bad(
-          "contract-precondition-failed",
-          insn,
-          `${label} precondition`,
-          `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) points to "${logicalBase}", which is not in allowed regions`,
-        ),
-      };
-    }
-    if (param.access !== "read" && !regionWritable(state, val.base)) {
-      return {
-        ok: false,
-        violation: bad(
-          "contract-precondition-failed",
-          insn,
-          `${label} precondition`,
-          `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) requires ${param.access} access, but region "${logicalBase}" is read-only`,
-        ),
-      };
-    }
-    const baseAlign = regionBaseAlign(state, val.base);
-    if (
-      param.align > 1 &&
-      (param.align > baseAlign || val.offLo !== val.offHi || val.offLo % param.align !== 0)
-    ) {
-      return {
-        ok: false,
-        violation: bad(
-          "contract-precondition-failed",
-          insn,
-          `${label} precondition`,
-          `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) ` +
-            `is not proven ${String(param.align)}-byte aligned: region "${logicalBase}" ` +
-            `has proven alignment ${String(baseAlign)}`,
-        ),
-      };
-    }
-
     const span = evalSpan(param.span_bytes, state);
     if (span === null) {
       return {
@@ -754,44 +714,89 @@ function applyContractCall(
         ),
       };
     }
-    const region = regionLength(state, val.base);
-    if (region === null) {
-      return {
-        ok: false,
-        violation: bad(
-          "contract-precondition-failed",
-          insn,
-          `${label} precondition`,
-          `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) points to region "${logicalBase}" with no declared span`,
-        ),
-      };
-    }
-    if (val.offLo < 0 || val.offHi + span.hi > region.lenHi) {
-      return {
-        ok: false,
-        violation: bad(
-          "contract-precondition-failed",
-          insn,
-          `${label} precondition`,
-          `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) span [${String(val.offLo)}, ${String(val.offHi + span.hi)}) can exceed region capacity (${String(region.lenHi)})`,
-        ),
-      };
-    }
-    const guardedByLenLo = val.offHi + span.hi <= region.lenLo;
-    const guardedBySpanRel =
-      region.related && val.offLo === 0 && val.offHi === 0 && span.maxMinusLen !== null && span.maxMinusLen <= 0;
-    const guardedByPtrRel =
-      region.related && val.maxOffMinusLen !== null && span.lo === span.hi && val.maxOffMinusLen + span.hi <= 0;
-    if (span.hi > 0 && !guardedByLenLo && !guardedBySpanRel && !guardedByPtrRel) {
-      return {
-        ok: false,
-        violation: bad(
-          "contract-precondition-failed",
-          insn,
-          `${label} precondition`,
-          `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) span is not proven inside the region length`,
-        ),
-      };
+    const candidateBases = ptrBases(val);
+    for (let bi = 0; bi < candidateBases.length; bi++) {
+      const candidateBase = candidateBases[bi] as string;
+      const logicalBase = regionLogicalId(candidateBase);
+      if ((param.regions as readonly string[]).indexOf(logicalBase) < 0) {
+        return {
+          ok: false,
+          violation: bad(
+            "contract-precondition-failed",
+            insn,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) points to "${logicalBase}", which is not in allowed regions`,
+          ),
+        };
+      }
+      if (param.access !== "read" && !regionWritable(state, candidateBase)) {
+        return {
+          ok: false,
+          violation: bad(
+            "contract-precondition-failed",
+            insn,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) requires ${param.access} access, but region "${logicalBase}" is read-only`,
+          ),
+        };
+      }
+      const baseAlign = regionBaseAlign(state, candidateBase);
+      if (
+        param.align > 1 &&
+        (param.align > baseAlign || val.offLo !== val.offHi || val.offLo % param.align !== 0)
+      ) {
+        return {
+          ok: false,
+          violation: bad(
+            "contract-precondition-failed",
+            insn,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: parameter ${param.name} (${param.reg}) ` +
+              `is not proven ${String(param.align)}-byte aligned: region "${logicalBase}" ` +
+              `has proven alignment ${String(baseAlign)}`,
+          ),
+        };
+      }
+
+      const region = regionLength(state, candidateBase);
+      if (region === null) {
+        return {
+          ok: false,
+          violation: bad(
+            "contract-precondition-failed",
+            insn,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) points to region "${logicalBase}" with no declared span`,
+          ),
+        };
+      }
+      if (val.offLo < 0 || val.offHi + span.hi > region.lenHi) {
+        return {
+          ok: false,
+          violation: bad(
+            "contract-precondition-failed",
+            insn,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) span [${String(val.offLo)}, ${String(val.offHi + span.hi)}) can exceed region capacity (${String(region.lenHi)})`,
+          ),
+        };
+      }
+      const guardedByLenLo = val.offHi + span.hi <= region.lenLo;
+      const guardedBySpanRel =
+        region.related && val.offLo === 0 && val.offHi === 0 && span.maxMinusLen !== null && span.maxMinusLen <= 0;
+      const guardedByPtrRel =
+        region.related && val.maxOffMinusLen !== null && span.lo === span.hi && val.maxOffMinusLen + span.hi <= 0;
+      if (span.hi > 0 && !guardedByLenLo && !guardedBySpanRel && !guardedByPtrRel) {
+        return {
+          ok: false,
+          violation: bad(
+            "contract-precondition-failed",
+            insn,
+            `${label} precondition`,
+            `${label} to ${contract.id}@${contract.version}: pointer ${param.name} (${param.reg}) span is not proven inside the region length`,
+          ),
+        };
+      }
     }
     ptrSpans.set(param.reg, span);
   }
@@ -813,46 +818,55 @@ function applyContractCall(
         ),
       };
     }
-    if (regionLogicalId(valA.base) === regionLogicalId(valB.base)) {
-      if (valA.base !== valB.base) {
-        if (!basesDeclaredDisjoint(callerContract, valA.base, valB.base)) {
+    const basesA = ptrBases(valA);
+    const basesB = ptrBases(valB);
+    for (let ai = 0; ai < basesA.length; ai++) {
+      const baseA = basesA[ai] as string;
+      for (let bi = 0; bi < basesB.length; bi++) {
+        const baseB = basesB[bi] as string;
+        if (regionLogicalId(baseA) !== regionLogicalId(baseB)) {
+          continue;
+        }
+        if (baseA !== baseB) {
+          if (!basesDeclaredDisjoint(callerContract, baseA, baseB)) {
+            return {
+              ok: false,
+              violation: bad(
+                "aliasing-unproven",
+                insn,
+                "pointer disjointness",
+                `${label} to ${contract.id}@${contract.version}: ${regA} and ${regB} both point into "${regionLogicalId(baseA)}" and are not proven disjoint`,
+              ),
+            };
+          }
+          continue;
+        }
+        const spanA = ptrSpans.get(regA);
+        const spanB = ptrSpans.get(regB);
+        if (spanA === undefined || spanB === undefined) {
           return {
             ok: false,
             violation: bad(
               "aliasing-unproven",
               insn,
               "pointer disjointness",
-              `${label} to ${contract.id}@${contract.version}: ${regA} and ${regB} both point into "${regionLogicalId(valA.base)}" and are not proven disjoint`,
+              `${label} to ${contract.id}@${contract.version}: missing span bounds to prove ${regA} and ${regB} disjoint`,
             ),
           };
         }
-        continue;
-      }
-      const spanA = ptrSpans.get(regA);
-      const spanB = ptrSpans.get(regB);
-      if (spanA === undefined || spanB === undefined) {
-        return {
-          ok: false,
-          violation: bad(
-            "aliasing-unproven",
-            insn,
-            "pointer disjointness",
-            `${label} to ${contract.id}@${contract.version}: missing span bounds to prove ${regA} and ${regB} disjoint`,
-          ),
-        };
-      }
-      const disjoint =
-        valA.offHi + spanA.hi <= valB.offLo || valB.offHi + spanB.hi <= valA.offLo;
-      if (!disjoint) {
-        return {
-          ok: false,
-          violation: bad(
-            "aliasing-unproven",
-            insn,
-            "pointer disjointness",
-            `${label} to ${contract.id}@${contract.version}: ${regA} [${String(valA.offLo)}, ${String(valA.offHi + spanA.hi)}) may overlap ${regB} [${String(valB.offLo)}, ${String(valB.offHi + spanB.hi)})`,
-          ),
-        };
+        const disjoint =
+          valA.offHi + spanA.hi <= valB.offLo || valB.offHi + spanB.hi <= valA.offLo;
+        if (!disjoint) {
+          return {
+            ok: false,
+            violation: bad(
+              "aliasing-unproven",
+              insn,
+              "pointer disjointness",
+              `${label} to ${contract.id}@${contract.version}: ${regA} [${String(valA.offLo)}, ${String(valA.offHi + spanA.hi)}) may overlap ${regB} [${String(valB.offLo)}, ${String(valB.offHi + spanB.hi)})`,
+            ),
+          };
+        }
       }
     }
   }
@@ -906,54 +920,47 @@ function applyContractCall(
       // interior pointer, so the offset stays unknown anywhere inside the region and
       // only the bytes the contract's span guarantees are known readable at it.
       const span = evalSpan(ret.span_bytes, state);
-      // Resolve the returned region against the arguments this call actually passes. The
-      // region label alone names every parameter declared in it, and those parameters can
-      // differ in permission and length, so the result takes the base whose permissions
-      // every candidate shares and the tightest bound they all allow.
+      // Resolve the returned region against every argument this call passes into that
+      // region. Keep every distinct candidate base on the returned pointer so later memory
+      // accesses, call preconditions, disjointness checks, and return postconditions check
+      // every candidate allocation's own permissions and bounds instead of collapsing them
+      // onto one base.
       const sources = pointerReturnSources(state, contract, ret.region);
       let retBase: string | null = null;
+      let retBases: string[] | undefined = undefined;
       let retRelated = false;
-      let lenLo = 0;
+      let validBounds = true;
       let lenHi = Infinity;
       if (sources.length === 0) {
         const own = regionLength(state, ret.region);
         if (own !== null) {
           retBase = ret.region;
           retRelated = own.related;
-          lenLo = own.lenLo;
+          validBounds = own.lenLo <= own.lenHi;
           lenHi = own.lenHi;
         }
       } else {
-        let allWritable = true;
-        let readOnlyBase: string | null = null;
-        let readOnlyRelated = false;
+        const candidateBases: string[] = [];
+        let allRelated = true;
         for (const source of sources) {
-          if (source.lenLo > lenLo) {
-            lenLo = source.lenLo;
+          if (source.lenLo > source.lenHi) {
+            validBounds = false;
           }
           if (source.lenHi < lenHi) {
             lenHi = source.lenHi;
           }
-          if (!regionWritable(state, source.base)) {
-            allWritable = false;
-            if (readOnlyBase === null) {
-              readOnlyBase = source.base;
-              readOnlyRelated = source.related;
-            }
+          if (!source.related) {
+            allRelated = false;
           }
+          candidateBases.push(source.base);
         }
-        if (allWritable) {
-          const first = sources[0] as { base: string; related: boolean };
-          retBase = first.base;
-          retRelated = first.related;
-        } else {
-          retBase = readOnlyBase;
-          retRelated = readOnlyRelated;
-        }
+        retBase = candidateBases[0] as string;
+        retBases = candidateBases.length > 1 ? candidateBases : undefined;
+        retRelated = allRelated;
       }
       if (
         retBase !== null &&
-        lenLo <= lenHi &&
+        validBounds &&
         !ret.nullable &&
         span !== null &&
         span.lo >= 0 &&
@@ -966,6 +973,7 @@ function applyContractCall(
           maxOffMinusLen,
           retBase,
           ret.nullable,
+          retBases,
         );
       } else {
         next.regs[idx] = topVal();
@@ -1009,21 +1017,25 @@ function pointerReturnSources(
     if (!isPtr(arg)) {
       continue;
     }
-    let seen = false;
-    for (const existing of out) {
-      if (existing.base === arg.base) {
-        seen = true;
-        break;
+    const argBases = ptrBases(arg);
+    for (let bi = 0; bi < argBases.length; bi++) {
+      const candidateBase = argBases[bi] as string;
+      let seen = false;
+      for (const existing of out) {
+        if (existing.base === candidateBase) {
+          seen = true;
+          break;
+        }
       }
+      if (seen) {
+        continue;
+      }
+      const region = regionLength(state, candidateBase);
+      if (region === null) {
+        continue;
+      }
+      out.push({ base: candidateBase, lenLo: region.lenLo, lenHi: region.lenHi, related: region.related });
     }
-    if (seen) {
-      continue;
-    }
-    const region = regionLength(state, arg.base);
-    if (region === null) {
-      continue;
-    }
-    out.push({ base: arg.base, lenLo: region.lenLo, lenHi: region.lenHi, related: region.related });
   }
   return out;
 }

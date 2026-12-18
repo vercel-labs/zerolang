@@ -15,7 +15,7 @@ import type { RoutineContract } from "../catalog/schema.ts";
 import { verifyStructure } from "./bounds.ts";
 import type { CallContext } from "./calls.ts";
 import { decodeLeaf } from "./decode-x64.ts";
-import type { CmpOperand, FlagFact, FlowState, FrameSlot, PtrVal, RegVal } from "./domain.ts";
+import { ptrBases, type CmpOperand, type FlagFact, type FlowState, type FrameSlot, type PtrVal, type RegVal } from "./domain.ts";
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { crossCheckForArch } from "../arch/dispatch.ts";
 import { LEAF_PROFILE, REG8_NO_REX, profileVerdictFor, regName, regName64, type LeafProfile } from "./isa-profile.ts";
@@ -139,7 +139,7 @@ function valueText(value: RegVal): string {
     return value.lo === value.hi ? String(value.lo) : String(value.lo) + ".." + String(value.hi);
   }
   if (value.tag === "ptr") {
-    let text = "ptr " + value.base + "[" + String(value.offLo) + ".." + String(value.offHi) + "]";
+    let text = "ptr " + ptrBases(value).join("|") + "[" + String(value.offLo) + ".." + String(value.offHi) + "]";
     if (value.nullable) {
       text += " may be null";
     }
@@ -186,7 +186,7 @@ export function summarizeState(state: FlowState): FlowSummary {
       name: regName64(index),
       value: {
         kind: "ptr",
-        region: ptr.base,
+        region: ptrBases(ptr).join("|"),
         off_lo: ptr.offLo,
         off_hi: ptr.offHi,
         nullable: ptr.nullable,
