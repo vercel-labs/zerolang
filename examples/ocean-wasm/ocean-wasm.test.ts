@@ -149,6 +149,27 @@ test("examples/ocean-wasm passes fmt, lint-offsets, lint, pack, validate-wasm, v
     assert.ok(html.includes("ocean.wasm") && html.includes("ocean.wgsl") && html.includes("writeTexture"));
     assert.ok(html.includes("ResizeObserver") && html.includes("fallback") && html.includes("updateDrs"));
     assert.ok(html.includes("viewport-fit=cover") && html.includes("touch-action: none") && html.includes("safe-area-inset"));
+    assert.ok(html.includes("adapter.limits.maxTextureDimension2D"), "uses adapter maxTextureDimension2D limit");
+    assert.ok(!html.includes("Math.min(device.limits.maxTextureDimension2D || 4096, 4096)"), "no hardcoded 4096 cap");
+
+    // Regression: uniform aspect-preserving clamp when DPR-scaled dimensions exceed maxTex (e.g. 5000x2000)
+    const fitMatch = /function fitAspectDims\(rawW, rawH, maxDim\)\s*\{[\s\S]*?\n  \}/.exec(html);
+    assert.ok(fitMatch, "fitAspectDims helper present in index.html");
+    const fitAspectDims = new Function(`"use strict"; ${fitMatch[0]}; return fitAspectDims;`)() as (
+      rawW: number,
+      rawH: number,
+      maxDim: number,
+    ) => [number, number];
+    const [w4k, h4k] = fitAspectDims(5000, 2000, 4096);
+    assert.equal(w4k, 4096);
+    assert.equal(h4k, 1638);
+    assert.ok(Math.abs(w4k / h4k - 5000 / 2000) < 0.01, "5000x2000 clamped to 4096 preserves 2.5:1 aspect");
+    const [w8k, h8k] = fitAspectDims(5000, 2000, 8192);
+    assert.deepEqual([w8k, h8k], [5000, 2000], "5000x2000 fits unscaled under 8192 maxTex");
+    const [pw, ph] = fitAspectDims(2000, 5000, 4096);
+    assert.equal(ph, 4096);
+    assert.equal(pw, 1638);
+    assert.ok(Math.abs(pw / ph - 2000 / 5000) < 0.01, "2000x5000 clamped to 4096 preserves 0.4:1 aspect");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

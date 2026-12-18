@@ -194,10 +194,12 @@ async function start() {
   const adapterInfo = adapter.info || {};
   const adapterLabel = [adapterInfo.vendor, adapterInfo.architecture, adapterInfo.description]
     .filter(Boolean).join(" / ") || "webgpu";
+  const adapterMaxTex = adapter.limits && adapter.limits.maxTextureDimension2D;
   const device = await adapter.requestDevice({
     requiredFeatures: useF32 ? ["float32-filterable"] : [],
+    requiredLimits: adapterMaxTex ? { maxTextureDimension2D: adapterMaxTex } : undefined,
   });
-  const maxTex = Math.min(device.limits.maxTextureDimension2D || 4096, 4096);
+  const maxTex = device.limits.maxTextureDimension2D || adapterMaxTex || 4096;
   const context = canvas.getContext("webgpu");
   if (!context) {
     showFallback("Could not create a WebGPU canvas context.");
@@ -317,31 +319,35 @@ async function start() {
   let emaDt = TARGET_FRAME_MS;
   const whPatch = new Float32Array(2);
 
+  function fitAspectDims(rawW, rawH, maxDim) {
+    const rw = Math.max(1, rawW);
+    const rh = Math.max(1, rawH);
+    const fit = Math.min(1, maxDim / Math.max(rw, rh));
+    const w = Math.max(64, Math.min(maxDim, Math.round(rw * fit) & ~1));
+    const h = Math.max(64, Math.min(maxDim, Math.round(rh * fit) & ~1));
+    return [w, h];
+  }
+
   function computeBaseDims(cssW, cssH) {
     if (forcedW >= 64 && forcedH >= 64) {
-      return [Math.min(maxTex, forcedW | 0), Math.min(maxTex, forcedH | 0)];
+      return fitAspectDims(forcedW, forcedH, maxTex);
     }
     if (forcedSize >= 64) {
       const s = Math.min(maxTex, forcedSize | 0);
       return [s, s];
     }
     const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
-    const w = Math.max(64, Math.min(maxTex, Math.round(cssW * dpr) & ~1));
-    const h = Math.max(64, Math.min(maxTex, Math.round(cssH * dpr) & ~1));
-    return [w, h];
+    return fitAspectDims(cssW * dpr, cssH * dpr, maxTex);
   }
 
   function computeScaledDims(bw, bh, scale) {
-    const sw = Math.max(64, Math.min(maxTex, Math.round(bw * scale) & ~1));
-    const sh = Math.max(64, Math.min(maxTex, Math.round(bh * scale) & ~1));
-    return [sw, sh];
+    return fitAspectDims(bw * scale, bh * scale, maxTex);
   }
 
   // Only updates canvas backing size immediately before encoding a draw pass so the
   // swapchain is never left cleared/blank between resize and paint.
   function syncBackingSize(nextW, nextH) {
-    const w = Math.max(64, Math.min(maxTex, nextW | 0));
-    const h = Math.max(64, Math.min(maxTex, nextH | 0));
+    const [w, h] = fitAspectDims(nextW, nextH, maxTex);
     renderW = w;
     renderH = h;
     if (canvas.width !== w || canvas.height !== h) {
