@@ -95,3 +95,42 @@ jobs:
 
       - name: Fuzz the decoder against Zydis
         run: pnpm run crosscheck:fuzz
+
+  wasm-lockstep:
+    name: Verify (Wasm interpreter lockstep against Wasmtime 51.0.1 and V8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang and lld
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld
+          clang --version
+          ld.lld --version
+
+      - name: Install Wasmtime 51.0.1
+        run: |
+          curl -fsSL https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.1/wasmtime-v51.0.1-x86_64-linux.tar.xz \
+            | sudo tar -xJ -C /usr/local/bin --strip-components=1 wasmtime-v51.0.1-x86_64-linux/wasmtime
+          wasmtime --version
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore scriptc helper permissions
+        run: node scripts/fix-scriptc-modes.mjs
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Lockstep Wasm interpreter against Wasmtime 51.0.1 and V8
+        run: pnpm run lockstep:wasm

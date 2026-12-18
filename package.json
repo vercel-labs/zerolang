@@ -26,7 +26,8 @@
     "test:crosscheck": "node --test test/third-decoder.test.ts",
     "crosscheck:corpus": "node scripts/third-decoder/corpus.ts",
     "crosscheck:fuzz": "node scripts/third-decoder/fuzz.ts --count 200000",
-    "crosscheck:fuzz:long": "node scripts/third-decoder/fuzz.ts --count 10000000 --mode mixed --report .third-decoder/fuzz-long.json"
+    "crosscheck:fuzz:long": "node scripts/third-decoder/fuzz.ts --count 10000000 --mode mixed --report .third-decoder/fuzz-long.json",
+    "lockstep:wasm": "node scripts/wasm-lockstep/run.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
