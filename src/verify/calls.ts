@@ -35,6 +35,7 @@ import {
   intVal,
   isInt,
   isPtr,
+  markWritten,
   normalizeState,
   ptrBases,
   ptrVal,
@@ -882,11 +883,13 @@ function applyContractCall(
     const idx = regIndex(reg);
     if (idx >= 0) {
       next.regs[idx] = topVal();
+      markWritten(next, idx);
     }
   }
   for (const ret of contract.abi.returns) {
     const idx = regIndex(ret.reg);
     if (idx < 0) continue;
+    markWritten(next, idx);
     if (ret.kind === "ptr_alias") {
       next.regs[idx] = state.regs[regIndex(ret.same_as_param)] as RegVal;
     } else if (ret.kind === "int") {

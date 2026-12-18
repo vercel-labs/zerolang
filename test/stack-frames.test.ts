@@ -9,6 +9,7 @@ import {
   equalState,
   intVal,
   joinState,
+  noWritten,
   regIndex,
   topVal,
   widenState,
@@ -295,6 +296,7 @@ function stateAt(depth: number, allocated: number, pushes: number): FlowState {
     regions: [],
     frame,
     flags: null,
+    written: noWritten(regs.length),
   };
 }
 

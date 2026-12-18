@@ -201,7 +201,49 @@ export type FlowState = {
   regions: RegionState[];
   frame: FrameState;
   flags: FlagFact | null;
+  /**
+   * The registers the routine has written since entry, by register index. A declared span
+   * measures a region at the driver's *entry* value, which no instruction changes, so a
+   * region whose driver is not the length variable relates to the length pair only while
+   * the driver still holds that entry value. A write of any kind clears the flag, and a
+   * `pop` of the register's saved slot restores it, because the value that comes back is
+   * the one the routine was handed.
+   */
+  written: boolean[];
 };
+
+/** The written set at entry: no register has been written yet. */
+export function noWritten(count: number): boolean[] {
+  const out: boolean[] = [];
+  for (let i = 0; i < count; i++) {
+    out.push(false);
+  }
+  return out;
+}
+
+/** Records that the routine wrote `index`, which ends its entry-value provenance. */
+export function markWritten(state: FlowState, index: number): void {
+  if (index >= 0 && index < state.written.length) {
+    state.written[index] = true;
+  }
+}
+
+/** Records that `index` holds its entry value again, which a restored save slot proves. */
+export function restoreEntry(state: FlowState, index: number): void {
+  if (index >= 0 && index < state.written.length) {
+    state.written[index] = false;
+  }
+}
+
+/** The union of two paths' written sets: a register written on either path is written. */
+export function joinWritten(a: readonly boolean[], b: readonly boolean[]): boolean[] {
+  const out: boolean[] = [];
+  const count = a.length < b.length ? a.length : b.length;
+  for (let i = 0; i < count; i++) {
+    out.push(a[i] === true || b[i] === true);
+  }
+  return out;
+}
 
 /** A frame with nothing allocated and nothing on it: the state at a routine's entry. */
 export function emptyFrame(): FrameState {
@@ -307,7 +349,12 @@ export function regionLength(
       const driver = region.drivers[0] as string;
       const idx = regIndex(driver);
       const drvVal = idx < 0 ? null : (state.regs[idx] as RegVal);
-      if (drvVal !== null && isLength(drvVal)) {
+      // The span measured the region at the driver's entry value. Relating the region to
+      // the length pair needs that value: the driver still holding it, and the value being
+      // the length variable itself. A copy into the driver moves the register away from
+      // its entry value, so it proves nothing about the region's length.
+      const held = idx >= 0 && idx < state.written.length && !state.written[idx];
+      if (held && drvVal !== null && isLength(drvVal)) {
         related = true;
       }
     }
@@ -773,6 +820,7 @@ export function copyState(state: FlowState): FlowState {
     regions: state.regions.length === 0 ? [] : copyRegions(state.regions),
     frame,
     flags: state.flags,
+    written: state.written.slice(),
   };
 }
 
@@ -926,6 +974,7 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
     regions: joinRegions(a.regions, b.regions),
     frame,
     flags: equalFlags(a.flags, b.flags) ? a.flags : null,
+    written: joinWritten(a.written, b.written),
   });
 }
 
@@ -1167,6 +1216,7 @@ export function widenState(
     regions: joinRegions(oldState.regions, incoming.regions),
     frame,
     flags: equalFlags(oldState.flags, incoming.flags) ? oldState.flags : null,
+    written: joinWritten(oldState.written, incoming.written),
   });
 }
 
@@ -1251,6 +1301,10 @@ export function equalState(a: FlowState, b: FlowState): boolean {
   if (a.lengthRegion !== b.lengthRegion || !equalRegions(a.regions, b.regions)) return false;
   if (!equalFlags(a.flags, b.flags) || !equalFrame(a.frame, b.frame)) return false;
   if (a.regs.length !== b.regs.length) return false;
+  if (a.written.length !== b.written.length) return false;
+  for (let i = 0; i < a.written.length; i++) {
+    if ((a.written[i] === true) !== (b.written[i] === true)) return false;
+  }
   for (let i = 0; i < a.regs.length; i++) {
     if (!equalVal(a.regs[i] as RegVal, b.regs[i] as RegVal)) return false;
   }

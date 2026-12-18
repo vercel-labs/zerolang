@@ -32,6 +32,7 @@ import {
   intVal,
   isInt,
   isPtr,
+  noWritten,
   ptrBases,
   ptrIsAmbiguous,
   ptrVal,
@@ -462,6 +463,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
       regions: regions,
       frame: emptyFrame(),
       flags: null,
+      written: noWritten(arch.gprCount),
     },
   };
 }

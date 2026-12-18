@@ -32,9 +32,12 @@ import {
   isPtr,
   joinState,
   joinVal,
+  markWritten,
+  noWritten,
   ptrVal,
   ptrWalking,
   regIndex,
+  restoreEntry,
   shiftWalks,
   stateLeq,
   tightenLowerRel,
@@ -89,6 +92,8 @@ function setReg(state: FlowState, name: string, value: RegVal): void {
 
 /** Applies a partial-register write the way x86-64 actually does. */
 export function writeReg(state: FlowState, name: string, subReg: string | null, value: RegVal): void {
+  const index = gprIndex(name);
+  markWritten(state, index);
   if (subReg === "full64" || subReg === null) {
     setReg(state, name, value);
     return;
@@ -807,10 +812,20 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
     state.frame.pushes = state.frame.pushes - 1;
     if (slot !== undefined && slot.kind === "savedReg") {
       setReg(state, reg, { tag: "saved", origReg: slot.origReg });
+      const index = gprIndex(reg);
+      if (index === slot.origReg) {
+        // The slot holds the value the register was handed, so the register is back to
+        // its entry value and a span it drives measures its region again.
+        restoreEntry(state, index);
+      } else {
+        markWritten(state, index);
+      }
     } else if (slot !== undefined && slot.kind === "spill") {
       setReg(state, reg, slot.value);
+      markWritten(state, gprIndex(reg));
     } else {
       setReg(state, reg, topVal());
+      markWritten(state, gprIndex(reg));
     }
     return null;
   }
@@ -842,6 +857,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
     const index = gprIndex(written);
     if (index >= 0) {
       state.regs[index] = topVal();
+      markWritten(state, index);
     }
   }
   return null;
@@ -1636,6 +1652,7 @@ export function solveFlow(
           regions: [],
           frame: emptyFrame(),
           flags: null,
+          written: noWritten(arch.gprCount),
         }
       : copyState(entry);
   if (entry === null) {

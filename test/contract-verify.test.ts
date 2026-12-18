@@ -15,7 +15,7 @@ import { validateContract, type RoutineContract } from "../src/catalog/schema.ts
 import { sha256Buffer } from "../src/catalog/validate.ts";
 import { verifyContractBytes } from "../src/catalog/verify.ts";
 import { parseCallContext } from "../src/verify/calls.ts";
-import { emptyFrame, isPtr, ptrVal, regIndex, topVal, widenState, type FlowState, type RegVal } from "../src/verify/domain.ts";
+import { emptyFrame, isPtr, noWritten, ptrVal, regIndex, topVal, widenState, type FlowState, type RegVal } from "../src/verify/domain.ts";
 import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
 import { verifyLeaf, type VerifyResult } from "../src/verify/index.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
@@ -227,6 +227,32 @@ test("a second length variable that is not proven equal refuses the access", () 
   assert.equal(result.ok, false);
   assert.equal(result.code, "illegal-memory-access");
   assert.match(result.message, /not proven equal to the length variable/);
+});
+
+// A second region is measured by its own span driver. Relating it to the length variable
+// takes the driver's entry value, which a guard on the length variable bounds only while
+// the driver still holds what the caller passed.
+const DISTINCT_SPAN_REGIONS: unknown[] = [
+  ptrParam("rdi", "read", ["buf"], spanParam("rsi")),
+  ptrParam("rdx", "write", ["scratch"], spanParam("rcx")),
+  intParam("rsi", "profile.max_input_bytes"),
+  intParam("rcx", "profile.max_input_bytes"),
+];
+
+test("a copy of the length variable into an independent span driver does not bound its region", () => {
+  const contract = contractOf(DISTINCT_SPAN_REGIONS, []);
+  // mov rcx,rsi; cmp rsi,0x40; jb ret; mov al,[rdx+0x28]; ret
+  const result = run("48 89 f1 48 83 fe 40 72 03 8a 42 28 c3", contract);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "illegal-memory-access");
+  assert.match(result.message, /scratch is measured by rcx/);
+});
+
+test("an independently measured region verifies once its entry span is proven equal", () => {
+  const contract = contractOf(DISTINCT_SPAN_REGIONS, []);
+  // cmp rsi,rcx; jne ret; cmp rsi,0x40; jb ret; mov al,[rdx+0x28]; ret
+  const result = run("48 39 ce 75 09 48 83 fe 40 72 03 8a 42 28 c3", contract);
+  assert.equal(result.ok, true, result.message);
 });
 
 // Return values.
@@ -584,7 +610,7 @@ test("widenState preserves pointer nullability when incoming back edge may be nu
     const regs: RegVal[] = [];
     for (let i = 0; i < 16; i++) regs.push(topVal());
     regs[regIndex("rdi")] = ptrVal(0, 0, null, "buf", nullable);
-    return { regs, lenLo: 16, lenHi: 16, lengthRegion: "buf", regions: [], frame: emptyFrame(), flags: null };
+    return { regs, lenLo: 16, lenHi: 16, lengthRegion: "buf", regions: [], frame: emptyFrame(), flags: null, written: noWritten(16) };
   };
   const widened = widenState(mkState(false), mkState(true));
   assert.notEqual(widened, null);
