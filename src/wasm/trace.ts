@@ -63,6 +63,10 @@ import {
 export const DEFAULT_TRACE_MAX_STEPS = 1024;
 export const MAX_TRACE_MAX_STEPS = 65536;
 export const DEFAULT_TRACE_STACK_TOP = 16;
+/** Hard cap on aggregate serialized trace payload bytes to prevent DoS from large repeated instructions. */
+export const DEFAULT_MAX_TRACE_BYTES = 2 * 1024 * 1024;
+/** Maximum inline byte count echoed on each step record; larger instructions are stored once in `instructionBytes`. */
+const MAX_INLINE_STEP_HEX_CHARS = 71; // 24 bytes ("xx xx ... xx")
 
 export type SerializedWasmValue = {
   type: string;
@@ -108,6 +112,8 @@ export type WasmTraceOptions = {
   memoryWrites?: readonly WasmTraceMemoryWrite[];
   sourceMap?: ByteSourceMap | null;
   maxSteps?: number;
+  /** Maximum aggregate serialized bytes across trace entries and deduplicated instruction bytes. */
+  maxTraceBytes?: number;
   fuel?: number;
   timeoutMs?: number;
   maxMemoryBytes?: number;
@@ -160,6 +166,8 @@ export type WasmTraceReport = {
   };
   traceCount: number;
   traceTruncated: boolean;
+  /** Deduplicated full hex encodings for instructions larger than the inline cap. */
+  instructionBytes: { byteOffset: number; bytesHex: string }[];
   trace: WasmTraceStep[];
   calls: CallEvent[];
   returns: ReturnEvent[];
@@ -332,6 +340,10 @@ export function traceWasmModule(
     options.maxSteps !== undefined && options.maxSteps >= 0
       ? (options.maxSteps > MAX_TRACE_MAX_STEPS ? MAX_TRACE_MAX_STEPS : options.maxSteps)
       : DEFAULT_TRACE_MAX_STEPS;
+  const maxTraceBytes =
+    options.maxTraceBytes !== undefined && options.maxTraceBytes >= 0
+      ? (options.maxTraceBytes > DEFAULT_MAX_TRACE_BYTES ? DEFAULT_MAX_TRACE_BYTES : options.maxTraceBytes)
+      : DEFAULT_MAX_TRACE_BYTES;
   const fuel = options.fuel ?? DEFAULT_LIMITS.fuel;
   const timeoutMs = options.timeoutMs ?? DEFAULT_LIMITS.timeoutMs;
   const maxMemoryBytes = options.maxMemoryBytes ?? DEFAULT_LIMITS.maxMemoryBytes;
@@ -365,6 +377,7 @@ export function traceWasmModule(
     limits: limitEcho,
     traceCount: 0,
     traceTruncated: false,
+    instructionBytes: [],
     trace: [],
     calls: [],
     returns: [],
@@ -390,11 +403,40 @@ export function traceWasmModule(
   const returns: ReturnEvent[] = [];
   const memoryAccesses: MemoryAccessEvent[] = [];
   let traceTruncated = false;
+  let hookSteps = 0;
+  let hookFuelConsumed = 0;
+  let traceBytesUsed = 0;
+  const instructionBytes: { byteOffset: number; bytesHex: string }[] = [];
+  const seenOffsetBytes = new Set<number>();
 
   const hooks: DebugHooks = {
     onStep: (ev: StepTraceEvent) => {
-      if (trace.length < maxSteps) {
+      hookSteps += 1;
+      hookFuelConsumed = ev.fuelConsumed;
+      if (trace.length < maxSteps && !traceTruncated) {
         const info = offsetInfo.get(ev.byteOffset);
+        const mnem = info !== undefined ? info.mnemonic : "0x" + ev.opcode.toString(16).padStart(2, "0");
+        const fullHex = info !== undefined ? info.bytesHex : "";
+        let inlineHex = fullHex;
+        let extraCost = 0;
+        if (fullHex.length > MAX_INLINE_STEP_HEX_CHARS) {
+          inlineHex = fullHex.slice(0, MAX_INLINE_STEP_HEX_CHARS) + "...";
+          if (!seenOffsetBytes.has(ev.byteOffset)) {
+            extraCost = fullHex.length + 48;
+          }
+        }
+        const src = sourceMap !== null ? sourceForOffset(sourceMap, ev.byteOffset) : null;
+        const srcCost = src !== null ? 160 + src.authorComment.length : 0;
+        const stepCost = 220 + mnem.length + inlineHex.length + srcCost + extraCost;
+        if (traceBytesUsed + stepCost > maxTraceBytes) {
+          traceTruncated = true;
+          return;
+        }
+        traceBytesUsed += stepCost;
+        if (fullHex.length > MAX_INLINE_STEP_HEX_CHARS && !seenOffsetBytes.has(ev.byteOffset)) {
+          seenOffsetBytes.add(ev.byteOffset);
+          instructionBytes.push({ byteOffset: ev.byteOffset, bytesHex: fullHex });
+        }
         trace.push({
           stepIndex: ev.stepIndex,
           funcIndex: ev.funcIndex,
@@ -402,26 +444,35 @@ export function traceWasmModule(
           byteOffset: ev.byteOffset,
           opcode: ev.opcode,
           subOpcode: ev.subOpcode,
-          mnemonic: info !== undefined ? info.mnemonic : "0x" + ev.opcode.toString(16).padStart(2, "0"),
-          bytesHex: info !== undefined ? info.bytesHex : "",
+          mnemonic: mnem,
+          bytesHex: inlineHex,
           callDepth: ev.callDepth,
           stackDepth: ev.stackDepth,
           fuelConsumed: ev.fuelConsumed,
-          source: sourceMap !== null ? sourceForOffset(sourceMap, ev.byteOffset) : null,
+          source: src,
         });
       } else {
         traceTruncated = true;
       }
     },
     onCall: (ev: CallEvent) => {
-      if (calls.length < maxSteps) calls.push(ev);
+      if (calls.length < maxSteps && traceBytesUsed + 128 <= maxTraceBytes) {
+        traceBytesUsed += 128;
+        calls.push(ev);
+      }
     },
     onReturn: (ev: ReturnEvent) => {
-      if (returns.length < maxSteps) returns.push(ev);
+      if (returns.length < maxSteps && traceBytesUsed + 128 <= maxTraceBytes) {
+        traceBytesUsed += 128;
+        returns.push(ev);
+      }
     },
     onMemoryAccess: recordMemoryEvents
       ? (ev: MemoryAccessEvent) => {
-          if (memoryAccesses.length < maxSteps) memoryAccesses.push(ev);
+          if (memoryAccesses.length < maxSteps && traceBytesUsed + 144 <= maxTraceBytes) {
+            traceBytesUsed += 144;
+            memoryAccesses.push(ev);
+          }
         }
       : null,
   };
@@ -435,13 +486,42 @@ export function traceWasmModule(
 
   const instRes = instantiateModule(decoded.module, { limits, imports: null, hooks });
   if (!instRes.ok) {
+    const lastStep = trace.length > 0 ? trace[trace.length - 1]! : null;
     return failReport(
       instRes.trap !== null ? "trapped" : "instantiate-error",
       instRes.trap !== null ? "trapped" : "instantiate-error",
       instRes.detail,
-      { trap: instRes.trap },
+      {
+        trap: instRes.trap,
+        funcIndex: lastStep !== null ? lastStep.funcIndex : null,
+        pc: lastStep !== null ? lastStep.pc : null,
+        byteOffset: lastStep !== null ? lastStep.byteOffset : null,
+        source: lastStep !== null ? lastStep.source : null,
+        steps: hookSteps,
+        fuelConsumed: hookFuelConsumed,
+        traceCount: trace.length,
+        traceTruncated,
+        instructionBytes,
+        trace,
+        calls,
+        returns,
+        memoryAccesses,
+      },
     );
   }
+
+  // Start function succeeded: reset invocation trace buffers so the selected export gets a
+  // fresh trace budget and monotonically increasing step indexes from 0.
+  trace.length = 0;
+  calls.length = 0;
+  returns.length = 0;
+  memoryAccesses.length = 0;
+  instructionBytes.length = 0;
+  seenOffsetBytes.clear();
+  traceTruncated = false;
+  traceBytesUsed = 0;
+  hookSteps = 0;
+  hookFuelConsumed = 0;
 
   const inst = instRes.instance;
 
@@ -585,6 +665,7 @@ export function traceWasmModule(
       limits: limitEcho,
       traceCount: trace.length,
       traceTruncated,
+      instructionBytes,
       trace,
       calls,
       returns,
@@ -615,6 +696,7 @@ export function traceWasmModule(
       limits: limitEcho,
       traceCount: trace.length,
       traceTruncated,
+      instructionBytes,
       trace,
       calls,
       returns,
@@ -645,6 +727,7 @@ export function traceWasmModule(
       limits: limitEcho,
       traceCount: trace.length,
       traceTruncated,
+      instructionBytes,
       trace,
       calls,
       returns,

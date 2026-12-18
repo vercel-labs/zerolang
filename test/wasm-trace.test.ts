@@ -287,6 +287,71 @@ test("enforces fuel, timeout, memory caps, max-steps truncation, and fails close
   assert.equal(badRep.ok, false);
   assert.equal(badRep.code, "decode-error");
 
+  // Start function trap preserves its recorded trace and executed step count.
+  const startTrapMod = wasm(
+    sec(1, [1, ...funcType([], [])]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("noop"), 0x00, 0]),
+    sec(8, [0]), // start func 0: nop; nop; unreachable
+    sec(10, [1, ...codeBody([], [0x01, 0x01, 0x00])]),
+  );
+  const startTrapRep = traceWasmModule(startTrapMod, { exportName: "noop", maxSteps: 32 });
+  assert.equal(startTrapRep.ok, false);
+  assert.equal(startTrapRep.status, "trapped");
+  assert.equal(startTrapRep.trap, "unreachable");
+  assert.ok(startTrapRep.steps >= 3, "preserves start function executed step count");
+  assert.ok(startTrapRep.traceCount >= 3, "preserves start function recorded trace");
+
+  // Start function that succeeds does not consume the export invocation's trace budget or duplicate step indexes.
+  const startOkMod = wasm(
+    sec(1, [2, ...funcType([], []), ...funcType([], [I32])]),
+    sec(3, [2, 0, 1]),
+    sec(7, [1, ...str("get"), 0x00, 1]),
+    sec(8, [0]), // start func 0: 6 nops
+    sec(10, [
+      2,
+      ...codeBody([], [0x01, 0x01, 0x01, 0x01, 0x01, 0x01]),
+      ...codeBody([], [0x41, 0x2a]),
+    ]),
+  );
+  const startOkRep = traceWasmModule(startOkMod, { exportName: "get", maxSteps: 4 });
+  assert.equal(startOkRep.ok, true);
+  assert.equal(startOkRep.values[0]?.dec, "42");
+  assert.equal(startOkRep.traceCount, 2);
+  assert.equal(startOkRep.trace[0]?.funcIndex, 1);
+  assert.equal(startOkRep.trace[0]?.stepIndex, 0);
+
+  // Security DoS regression: looping a large br_table (4096 targets) deduplicates its full
+  // bytes once in `instructionBytes` and respects the aggregate `maxTraceBytes` cap instead
+  // of blowing up serialized JSON to megabytes/gigabytes.
+  const targets4k = new Array<number>(4096).fill(0);
+  const bigBrTableLoop = wasm(
+    sec(1, [1, ...funcType([], [])]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("loop_bt"), 0x00, 0]),
+    sec(10, [
+      1,
+      ...codeBody([], [
+        0x03, 0x40, // loop
+          0x41, 0x00, // i32.const 0
+          0x0e, ...uleb(targets4k.length), ...targets4k, 0x00, // br_table 4096 targets -> loop
+        0x0b,
+      ]),
+    ]),
+  );
+  const btRep = traceWasmModule(bigBrTableLoop, {
+    exportName: "loop_bt",
+    fuel: 3000,
+    maxSteps: 1000,
+    maxTraceBytes: 64 * 1024,
+  });
+  assert.equal(btRep.status, "stopped");
+  assert.equal(btRep.reason, "out-of-fuel");
+  assert.equal(btRep.instructionBytes.length, 1, "large br_table hex stored once in instructionBytes");
+  assert.equal(btRep.traceTruncated, true, "trace capped by aggregate byte budget");
+  const serializedLen = JSON.stringify(btRep).length;
+  assert.ok(serializedLen < 128 * 1024, `serialized trace stays bounded (got ${String(serializedLen)} bytes)`);
+
   // CLI usage errors exit 2.
   assert.equal(runCli(["trace"]).status, 2);
   assert.equal(runCli(["trace", "--wasm", "/nonexistent.wasm"]).status, 2);
