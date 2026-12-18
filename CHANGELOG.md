@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.13.0
+
+<!-- release:start -->
+
+### Features
+
+- `zero validate-wasm` validates a WebAssembly Core and SIMD module against a target and a profile, decodes it with a second independent decoder, and refuses a module the two disagree on ([#586](https://github.com/vercel-labs/zerolang/pull/586))
+- `zero verify-wasm-leaf` proves wasm32 functions under a profile: the instruction allowlist, bounded loops, call tables, and 32-bit wrap bounds ([#588](https://github.com/vercel-labs/zerolang/pull/588))
+- `zero trace` runs a `.wasm` module on the built-in interpreter and reports every step, the call graph, memory events, breakpoints, watchpoints, and the machine state at the stop ([#590](https://github.com/vercel-labs/zerolang/pull/590))
+- The toolchain runs WebAssembly itself, on an interpreter with fuel, wall-clock, memory, and call-depth limits and no linked engine ([#581](https://github.com/vercel-labs/zerolang/pull/581))
+- WebAssembly Core and SIMD decoding with magic, version, section, and padded LEB128 checks ([#583](https://github.com/vercel-labs/zerolang/pull/583))
+- `zero fmt` and `zero lint` read a wasm32 hex source when `--target` names a wasm32 target, and `zero offset propose` computes the displacements a length change makes in a module ([#587](https://github.com/vercel-labs/zerolang/pull/587))
+- wasm32 module templates with fixed-size function slots for `wasm32-core`, `wasm32-core-simd`, `wasm32-wasi`, and `wasm32-browser` ([#582](https://github.com/vercel-labs/zerolang/pull/582))
+- wasm32 targets and profiles, the 18-function WASI preview1 allowlist, and target selection on the command line ([#575](https://github.com/vercel-labs/zerolang/pull/575))
+- `zero fuzz --wasm` runs a module on generated input and shrinks each trap it reaches, and `zero profile --wasm` counts the steps of one run per function, opcode, and module byte offset ([#589](https://github.com/vercel-labs/zerolang/pull/589))
+- AArch64 decoders and leaf ABI profiles ([#574](https://github.com/vercel-labs/zerolang/pull/574))
+- `guest-exec` runs arm64 Linux ELFs, and a verified run is refused when the guest architecture differs from the verifier's ([#585](https://github.com/vercel-labs/zerolang/pull/585))
+- An arm64 emulator backend for tests on x86-64 hosts, matched to Linux on real hardware ([#577](https://github.com/vercel-labs/zerolang/pull/577), [#584](https://github.com/vercel-labs/zerolang/pull/584))
+- An architecture descriptor and static dispatch for the x86-64 tooling ([#578](https://github.com/vercel-labs/zerolang/pull/578))
+- The verifier proves bounded SIMD memory accesses and cross-range tail calls ([#573](https://github.com/vercel-labs/zerolang/pull/573))
+- `zero verify-elf` verifies the static PIE ELF64 envelope digest and the receipt pins it ([#572](https://github.com/vercel-labs/zerolang/pull/572))
+- `zero new` starts a project from a template and `zero write` replaces a range's bytes ([#477](https://github.com/vercel-labs/zerolang/pull/477))
+- The catalog adds verified BVH and 3D voxel grid routines ([#547](https://github.com/vercel-labs/zerolang/pull/547))
+- `zero catalog verify` checks each bundle against its contract ([#568](https://github.com/vercel-labs/zerolang/pull/568))
+- The catalog is grouped by item with per-architecture folders ([#570](https://github.com/vercel-labs/zerolang/pull/570))
+- `zero lsp` and `zero observe` show verifier state and offset previews ([#580](https://github.com/vercel-labs/zerolang/pull/580))
+- `examples/` adds the ocean example and the WebAssembly and WebGPU ocean example ([#579](https://github.com/vercel-labs/zerolang/pull/579), [#596](https://github.com/vercel-labs/zerolang/pull/596), [#597](https://github.com/vercel-labs/zerolang/pull/597))
+
+### Fixes
+
+- The leaf and catalog verifiers close soundness gaps ([#558](https://github.com/vercel-labs/zerolang/pull/558))
+- `zero verify-elf` image checks are hardened ([#560](https://github.com/vercel-labs/zerolang/pull/560))
+- Catalog span checks keep 16-byte stride alignment ([#571](https://github.com/vercel-labs/zerolang/pull/571))
+- WebAssembly element decoding and bulk memory and table operations are bounded and resumed in place ([#591](https://github.com/vercel-labs/zerolang/pull/591))
+- WebAssembly fmt and lint input handling is hardened ([#592](https://github.com/vercel-labs/zerolang/pull/592))
+- Security Review findings on main are fixed ([#595](https://github.com/vercel-labs/zerolang/pull/595))
+- A guest no longer outlives a helper that exits before the first stop ([#598](https://github.com/vercel-labs/zerolang/pull/598))
+
+### Documentation and site
+
+- WebAssembly pages cover install, quick start, the module commands, the hex tools, and fuzzing and profiling ([#599](https://github.com/vercel-labs/zerolang/pull/599))
+- The wasm32 artifact contract's implementation status matches the build ([#599](https://github.com/vercel-labs/zerolang/pull/599))
+
+### Contributors
+
+- @ctate
+
+<!-- release:end -->
+
 ## 0.12.0
 
 <!-- release:start -->
