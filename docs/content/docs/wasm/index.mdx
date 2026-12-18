@@ -5,6 +5,7 @@ summary: The wasm32 targets, the commands that work on a WebAssembly module, and
 related:
   - /docs/wasm/commands
   - /docs/wasm/hex-tools
+  - /docs/wasm/fuzz-and-profile
   - /docs/cli
 ---
 
@@ -139,8 +140,9 @@ refuses `v128` instructions even under a profile that allows them.
 - `trace` takes a `.wasm` file or the whole module as hex (`--hex`).
 - `verify-wasm-leaf` takes a `.wasm` file, or one function body as hex (`--hex`) or as a framed hex
   source (`--file`). A whole module read as a body is refused, so a module goes in with `--wasm`.
-- `fuzz` and `profile` do not take a `.wasm` module in this build. `zero fuzz --wasm` and
-  `zero profile --wasm` are refused as usage errors until the wasm32 fuzzer and profiler land.
+- `fuzz` and `profile` take a `.wasm` module with `--wasm`. `fuzz` runs the module on generated
+  input and shrinks each trap it reaches. `profile` counts the steps of one run per function,
+  opcode, and module byte offset.
 - `fmt`, `lint`, `lint-offsets`, and `offset propose` read and check a wasm32 hex source when
   `--target wasm32-core`, `wasm32-wasi`, or `wasm32-browser` names the target.
 - The project commands (`new`, `create`, `write`, `edit`, `test`, `receipt`, `rollback`) do not work
