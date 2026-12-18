@@ -5,7 +5,6 @@ summary: Decode and validate a module, run it on the built-in interpreter, and p
 related:
   - /docs/wasm
   - /docs/wasm/hex-tools
-  - /docs/wasm/fuzz-and-profile
   - /docs/reference/failure-codes
 ---
 
@@ -142,8 +141,8 @@ arithmetic. It fails closed on a fact it cannot prove.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--wasm <path>` | none | A module, every function of it, or `--func` |
-| `--file <path>` | none | A framed hex source holding the module |
+| `--wasm <path>` | none | A module, and every function in it unless `--func` names one |
+| `--file <path>` | none | One function body as a framed hex source, and no module around it |
 | `--hex <bytes>` | none | One function body as hex bytes, and no module around it |
 | `--target <id>` | `wasm32-core` | The target whose default profile applies |
 | `--profile <id>` | `zerolang-wasm32-leaf-v1` | The profile by name |
@@ -153,9 +152,11 @@ arithmetic. It fails closed on a fact it cannot prove.
 | `--memory-pages <n>` | profile ceiling | Body mode only: the memory the proof may assume |
 | `--calls <path>` | none | Body mode only: a JSON call table of callee signatures |
 
-`--hex` is a function body, not a module: it starts with its local declarations and has no header,
-sections, or exports, which is how a leaf written before any module around it is checked. The
-report names the function, its profile, and the facts the proof established:
+`--hex` and `--file` are a function body, not a module: the bytes start with the local declarations
+and have no header, sections, or exports, which is how a leaf written before any module around it is
+checked. A whole module goes in with `--wasm`, and `zero verify-wasm-leaf --file module.hex` on a
+whole module refuses it with `wasm-unknown-opcode`, because a section id read as an opcode is not one
+the allowlist has. The report names the function, its profile, and the facts the proof established:
 
 ```json
 {
