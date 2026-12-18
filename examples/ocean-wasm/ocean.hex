@@ -3,758 +3,718 @@
 ; radix-2 2D IFFT, spatial slopes, Jacobian foam field, 32x32 block bounds, and baked static
 ; Cloud/Foam (256x256) and Capillary (128x128) LUTs. Linear memory: 256 pages (16 MiB), zero imports.
 
-0000: 00 61 73 6d 01 00 00 00                                                                               ; \0asm, version 1
-0008: 01 b5 80 80 80 00                                                                                     ; type section, padded size 53
-000e: 0a                                                                                                    ; 10 function types
-000f: 60 00 00                                                                                              ; T0: () -> ()
-0012: 60 01 7d 00                                                                                           ; T1: (f32) -> ()
-0016: 60 01 7d 01 7d                                                                                        ; T2: (f32) -> (f32)
-001b: 60 02 7f 7f 01 7d                                                                                     ; T3: (i32, i32) -> (f32)
-0021: 60 03 7d 7d 7f 01 7d                                                                                  ; T4: (f32, f32, i32) -> (f32)
-0028: 60 02 7d 7d 01 7d                                                                                     ; T5: (f32, f32) -> (f32)
-002e: 60 01 7f 00                                                                                           ; T6: (i32) -> ()
-0032: 60 01 7d 01 7f                                                                                        ; T7: (f32) -> (i32)
-0037: 60 04 7f 7f 7f 7f 01 7f                                                                               ; T8: (i32, i32, i32, i32) -> (i32)
-003f: 60 00 01 7f                                                                                           ; T9: () -> (i32)
-0043: 03 8f 80 80 80 00                                                                                     ; function section, padded size 15
-0049: 0e                                                                                                    ; 14 functions
-004a: 01 02 02 03 04 05 00 06 06 06 00 07 08 09                                                             ; F0..F13
-0058: 05 86 80 80 80 00                                                                                     ; memory section, padded size 6
-005e: 01 01 80 02 80 02                                                                                     ; 1 memory: min 256, max 256 pages (16 MiB)
-0064: 07 b4 80 80 80 00                                                                                     ; export section, padded size 52
-006a: 04                                                                                                    ; 4 exports
-006b: 06 6d 65 6d 6f 72 79 02 00                                                                            ; "memory" -> memory 0
-0074: 07 70 72 65 70 61 72 65 00 0b                                                                         ; "prepare" -> func 11
-007e: 0a 73 74 65 70 5f 66 72 61 6d 65 00 0c                                                                ; "step_frame" -> func 12
-008b: 10 62 75 66 66 65 72 5f 74 61 62 6c 65 5f 70 74 72 00 0d                                              ; "buffer_table_ptr" -> func 13
+0000: 00 61 73 6d 01 00 00 00                                                                                        ; \0asm, version 1
+0008: 01 bc 80 80 80 00                                                                                              ; type section, padded size 60
+000e: 0b                                                                                                             ; 11 function types
+000f: 60 00 00                                                                                                       ; T0: () -> ()
+0012: 60 01 7d 00                                                                                                    ; T1: (f32) -> ()
+0016: 60 01 7d 01 7d                                                                                                 ; T2: (f32) -> (f32)
+001b: 60 02 7f 7f 01 7d                                                                                              ; T3: (i32, i32) -> (f32)
+0021: 60 03 7d 7d 7f 01 7d                                                                                           ; T4: (f32, f32, i32) -> (f32)
+0028: 60 02 7d 7d 01 7d                                                                                              ; T5: (f32, f32) -> (f32)
+002e: 60 01 7f 00                                                                                                    ; T6: (i32) -> ()
+0032: 60 01 7d 01 7f                                                                                                 ; T7: (f32) -> (i32)
+0037: 60 04 7f 7f 7f 7f 01 7f                                                                                        ; T8: (i32, i32, i32, i32) -> (i32)
+003f: 60 00 01 7f                                                                                                    ; T9: () -> (i32)
+0043: 60 04 7f 7f 7f 7f 00                                                                                           ; T10: (i32, i32, i32, i32) -> ()
+004a: 03 8f 80 80 80 00                                                                                              ; function section, padded size 15
+0050: 0e                                                                                                             ; 14 functions
+0051: 01 02 02 03 04 05 00 0a 06 06 00 07 08 09                                                                      ; F0..F13 (F7 -> T10)
+005f: 05 86 80 80 80 00                                                                                              ; memory section, padded size 6
+0065: 01 01 80 02 80 02                                                                                              ; 1 memory: min 256, max 256 pages (16 MiB)
+006b: 07 b4 80 80 80 00                                                                                              ; export section, padded size 52
+0071: 04                                                                                                             ; 4 exports
+0072: 06 6d 65 6d 6f 72 79 02 00                                                                                     ; "memory" -> memory 0
+007b: 07 70 72 65 70 61 72 65 00 0b                                                                                  ; "prepare" -> func 11
+0085: 0a 73 74 65 70 5f 66 72 61 6d 65 00 0c                                                                         ; "step_frame" -> func 12
+0092: 10 62 75 66 66 65 72 5f 74 61 62 6c 65 5f 70 74 72 00 0d                                                       ; "buffer_table_ptr" -> func 13
 ; Code section header (exact size patched below)
-009e: 0a a7 a8 80 80 00 0e                                                                                  ; code section, padded size 5159, 14 bodies
+00a5: 0a d8 ab 80 80 00 0e                                                                                           ; code section, padded size 5592, 14 bodies
 
 ; === Func 0: sincos(x: f32) -> () [sin->0x485020, cos->0x485024], slot 176 B ===
-00a5: b0 81 80 80 00                                                                                        ; body_size = 176
-00aa: 02 01 7f 04 7d                                                                                        ; local slots - i32 q(1), f32 r(2), r2(3), s(4), c(5)
-00af: 20 00                                                                                                 ; local.get 0
-00b1: 43 83 f9 22 3f                                                                                        ; f32.const 2/pi
-00b6: 94                                                                                                    ; f32.mul
-00b7: 90                                                                                                    ; f32.nearest
-00b8: fc 00                                                                                                 ; i32.trunc_sat_f32_s
-00ba: 21 01                                                                                                 ; local.set 1
-00bc: 20 00                                                                                                 ; local.get 0
-00be: 20 01                                                                                                 ; local.get 1
-00c0: b2                                                                                                    ; f32.convert_i32_s
-00c1: 43 db 0f c9 3f                                                                                        ; f32.const pi/2
-00c6: 94                                                                                                    ; f32.mul
-00c7: 93                                                                                                    ; f32.sub
-00c8: 22 02                                                                                                 ; local.tee 2
-00ca: 20 02                                                                                                 ; local.get 2
-00cc: 94                                                                                                    ; f32.mul
-00cd: 21 03                                                                                                 ; local.set 3
-00cf: 20 02                                                                                                 ; local.get 2
-00d1: 43 01 0d 50 b9                                                                                        ; f32.const -1/5040
-00d6: 20 03                                                                                                 ; local.get 3
-00d8: 94                                                                                                    ; f32.mul
-00d9: 43 89 88 08 3c                                                                                        ; f32.const 1/120
-00de: 92                                                                                                    ; f32.add
-00df: 20 03                                                                                                 ; local.get 3
-00e1: 94                                                                                                    ; f32.mul
-00e2: 43 ab aa 2a be                                                                                        ; f32.const -1/6
-00e7: 92                                                                                                    ; f32.add
-00e8: 20 03                                                                                                 ; local.get 3
-00ea: 94                                                                                                    ; f32.mul
-00eb: 43 00 00 80 3f                                                                                        ; f32.const 1.0
-00f0: 92                                                                                                    ; f32.add
-00f1: 94                                                                                                    ; f32.mul
-00f2: 21 04                                                                                                 ; local.set 4
-00f4: 43 61 0b b6 ba                                                                                        ; f32.const -1/720
-00f9: 20 03                                                                                                 ; local.get 3
-00fb: 94                                                                                                    ; f32.mul
-00fc: 43 ab aa 2a 3d                                                                                        ; f32.const 1/24
-0101: 92                                                                                                    ; f32.add
-0102: 20 03                                                                                                 ; local.get 3
-0104: 94                                                                                                    ; f32.mul
-0105: 43 00 00 00 bf                                                                                        ; f32.const -0.5
-010a: 92                                                                                                    ; f32.add
-010b: 20 03                                                                                                 ; local.get 3
-010d: 94                                                                                                    ; f32.mul
-010e: 43 00 00 80 3f                                                                                        ; f32.const 1.0
-0113: 92                                                                                                    ; f32.add
-0114: 21 05                                                                                                 ; local.set 5
-0116: 20 01                                                                                                 ; local.get 1
-0118: 41 01                                                                                                 ; i32.const 1
-011a: 71                                                                                                    ; i32.and
-011b: 04 40                                                                                                 ; if
-011d: 20 04                                                                                                 ; local.get 4
-011f: 21 02                                                                                                 ; local.set 2
-0121: 20 05                                                                                                 ; local.get 5
-0123: 21 04                                                                                                 ; local.set 4
-0125: 20 02                                                                                                 ; local.get 2
-0127: 8c                                                                                                    ; f32.neg
-0128: 21 05                                                                                                 ; local.set 5
-012a: 0b                                                                                                    ; end
-012b: 20 01                                                                                                 ; local.get 1
-012d: 41 02                                                                                                 ; i32.const 2
-012f: 71                                                                                                    ; i32.and
-0130: 04 40                                                                                                 ; if
-0132: 20 04                                                                                                 ; local.get 4
-0134: 8c                                                                                                    ; f32.neg
-0135: 21 04                                                                                                 ; local.set 4
-0137: 20 05                                                                                                 ; local.get 5
-0139: 8c                                                                                                    ; f32.neg
-013a: 21 05                                                                                                 ; local.set 5
-013c: 0b                                                                                                    ; end
-013d: 41 00                                                                                                 ; i32.const 0
-013f: 20 04                                                                                                 ; local.get 4
-0141: 38 02 a0 a0 a1 02                                                                                     ; f32.store offset=0x485020
-0147: 41 00                                                                                                 ; i32.const 0
-0149: 20 05                                                                                                 ; local.get 5
-014b: 38 02 a4 a0 a1 02                                                                                     ; f32.store offset=0x485024
-0151: 0f                                                                                                    ; return
-0152: 00 00 00 00 00 00 00                                                                                  ; slack (7 B)
-0159: 0b                                                                                                    ; end
+00ac: b0 81 80 80 00                                                                                                 ; body_size = 176
+00b1: 02 01 7f 04 7d                                                                                                 ; local slots - i32 q(1), f32 r(2), r2(3), s(4), c(5)
+00b6: 20 00                                                                                                          ; local.get 0
+00b8: 43 83 f9 22 3f                                                                                                 ; f32.const 2/pi
+00bd: 94                                                                                                             ; f32.mul
+00be: 90                                                                                                             ; f32.nearest
+00bf: fc 00                                                                                                          ; i32.trunc_sat_f32_s
+00c1: 21 01                                                                                                          ; local.set 1
+00c3: 20 00                                                                                                          ; local.get 0
+00c5: 20 01                                                                                                          ; local.get 1
+00c7: b2                                                                                                             ; f32.convert_i32_s
+00c8: 43 db 0f c9 3f                                                                                                 ; f32.const pi/2
+00cd: 94                                                                                                             ; f32.mul
+00ce: 93                                                                                                             ; f32.sub
+00cf: 22 02                                                                                                          ; local.tee 2
+00d1: 20 02                                                                                                          ; local.get 2
+00d3: 94                                                                                                             ; f32.mul
+00d4: 21 03                                                                                                          ; local.set 3
+00d6: 20 02                                                                                                          ; local.get 2
+00d8: 43 01 0d 50 b9                                                                                                 ; f32.const -1/5040
+00dd: 20 03                                                                                                          ; local.get 3
+00df: 94                                                                                                             ; f32.mul
+00e0: 43 89 88 08 3c                                                                                                 ; f32.const 1/120
+00e5: 92                                                                                                             ; f32.add
+00e6: 20 03                                                                                                          ; local.get 3
+00e8: 94                                                                                                             ; f32.mul
+00e9: 43 ab aa 2a be                                                                                                 ; f32.const -1/6
+00ee: 92                                                                                                             ; f32.add
+00ef: 20 03                                                                                                          ; local.get 3
+00f1: 94                                                                                                             ; f32.mul
+00f2: 43 00 00 80 3f                                                                                                 ; f32.const 1.0
+00f7: 92                                                                                                             ; f32.add
+00f8: 94                                                                                                             ; f32.mul
+00f9: 21 04                                                                                                          ; local.set 4
+00fb: 43 61 0b b6 ba                                                                                                 ; f32.const -1/720
+0100: 20 03                                                                                                          ; local.get 3
+0102: 94                                                                                                             ; f32.mul
+0103: 43 ab aa 2a 3d                                                                                                 ; f32.const 1/24
+0108: 92                                                                                                             ; f32.add
+0109: 20 03                                                                                                          ; local.get 3
+010b: 94                                                                                                             ; f32.mul
+010c: 43 00 00 00 bf                                                                                                 ; f32.const -0.5
+0111: 92                                                                                                             ; f32.add
+0112: 20 03                                                                                                          ; local.get 3
+0114: 94                                                                                                             ; f32.mul
+0115: 43 00 00 80 3f                                                                                                 ; f32.const 1.0
+011a: 92                                                                                                             ; f32.add
+011b: 21 05                                                                                                          ; local.set 5
+011d: 20 01                                                                                                          ; local.get 1
+011f: 41 01                                                                                                          ; i32.const 1
+0121: 71                                                                                                             ; i32.and
+0122: 04 40                                                                                                          ; if
+0124: 20 04                                                                                                          ; local.get 4
+0126: 21 02                                                                                                          ; local.set 2
+0128: 20 05                                                                                                          ; local.get 5
+012a: 21 04                                                                                                          ; local.set 4
+012c: 20 02                                                                                                          ; local.get 2
+012e: 8c                                                                                                             ; f32.neg
+012f: 21 05                                                                                                          ; local.set 5
+0131: 0b                                                                                                             ; end
+0132: 20 01                                                                                                          ; local.get 1
+0134: 41 02                                                                                                          ; i32.const 2
+0136: 71                                                                                                             ; i32.and
+0137: 04 40                                                                                                          ; if
+0139: 20 04                                                                                                          ; local.get 4
+013b: 8c                                                                                                             ; f32.neg
+013c: 21 04                                                                                                          ; local.set 4
+013e: 20 05                                                                                                          ; local.get 5
+0140: 8c                                                                                                             ; f32.neg
+0141: 21 05                                                                                                          ; local.set 5
+0143: 0b                                                                                                             ; end
+0144: 41 00                                                                                                          ; i32.const 0
+0146: 20 04                                                                                                          ; local.get 4
+0148: 38 02 a0 a0 a1 02                                                                                              ; f32.store offset=0x485020
+014e: 41 00                                                                                                          ; i32.const 0
+0150: 20 05                                                                                                          ; local.get 5
+0152: 38 02 a4 a0 a1 02                                                                                              ; f32.store offset=0x485024
+0158: 0f                                                                                                             ; return
+0159: 00 00 00 00 00 00 00                                                                                           ; slack (7 B)
+0160: 0b                                                                                                             ; end
 
 ; === Func 1: expf(x: f32) -> f32, slot 112 B ===
-015a: f0 80 80 80 00                                                                                        ; body_size = 112
-015f: 02 01 7f 01 7d                                                                                        ; local slots - i32 k(1), f32 f(2)
-0164: 20 00                                                                                                 ; local.get 0
-0166: 43 00 00 a0 c2                                                                                        ; f32.const -80.0
-016b: 97                                                                                                    ; f32.max
-016c: 43 00 00 a0 42                                                                                        ; f32.const 80.0
-0171: 96                                                                                                    ; f32.min
-0172: 43 3b aa b8 3f                                                                                        ; f32.const log2e
-0177: 94                                                                                                    ; f32.mul
-0178: 22 02                                                                                                 ; local.tee 2
-017a: 90                                                                                                    ; f32.nearest
-017b: fc 00                                                                                                 ; i32.trunc_sat_f32_s
-017d: 21 01                                                                                                 ; local.set 1
-017f: 20 02                                                                                                 ; local.get 2
-0181: 20 01                                                                                                 ; local.get 1
-0183: b2                                                                                                    ; f32.convert_i32_s
-0184: 93                                                                                                    ; f32.sub
-0185: 21 02                                                                                                 ; local.set 2
-0187: 20 01                                                                                                 ; local.get 1
-0189: 41 ff 00                                                                                              ; i32.const 127
-018c: 6a                                                                                                    ; i32.add
-018d: 41 17                                                                                                 ; i32.const 23
-018f: 74                                                                                                    ; i32.shl
-0190: be                                                                                                    ; f32.reinterpret_i32
-0191: 43 38 95 1d 3c                                                                                        ; f32.const exp_c4
-0196: 20 02                                                                                                 ; local.get 2
-0198: 94                                                                                                    ; f32.mul
-0199: 43 47 58 63 3d                                                                                        ; f32.const exp_c3
-019e: 92                                                                                                    ; f32.add
-019f: 20 02                                                                                                 ; local.get 2
-01a1: 94                                                                                                    ; f32.mul
-01a2: 43 f0 fd 75 3e                                                                                        ; f32.const exp_c2
-01a7: 92                                                                                                    ; f32.add
-01a8: 20 02                                                                                                 ; local.get 2
-01aa: 94                                                                                                    ; f32.mul
-01ab: 43 18 72 31 3f                                                                                        ; f32.const ln2
-01b0: 92                                                                                                    ; f32.add
-01b1: 20 02                                                                                                 ; local.get 2
-01b3: 94                                                                                                    ; f32.mul
-01b4: 43 00 00 80 3f                                                                                        ; f32.const 1.0
-01b9: 92                                                                                                    ; f32.add
-01ba: 94                                                                                                    ; f32.mul
-01bb: 0f                                                                                                    ; return
-01bc: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                 ; slack (18 B)
-01ce: 0b                                                                                                    ; end
+0161: f0 80 80 80 00                                                                                                 ; body_size = 112
+0166: 02 01 7f 01 7d                                                                                                 ; local slots - i32 k(1), f32 f(2)
+016b: 20 00                                                                                                          ; local.get 0
+016d: 43 00 00 a0 c2                                                                                                 ; f32.const -80.0
+0172: 97                                                                                                             ; f32.max
+0173: 43 00 00 a0 42                                                                                                 ; f32.const 80.0
+0178: 96                                                                                                             ; f32.min
+0179: 43 3b aa b8 3f                                                                                                 ; f32.const log2e
+017e: 94                                                                                                             ; f32.mul
+017f: 22 02                                                                                                          ; local.tee 2
+0181: 90                                                                                                             ; f32.nearest
+0182: fc 00                                                                                                          ; i32.trunc_sat_f32_s
+0184: 21 01                                                                                                          ; local.set 1
+0186: 20 02                                                                                                          ; local.get 2
+0188: 20 01                                                                                                          ; local.get 1
+018a: b2                                                                                                             ; f32.convert_i32_s
+018b: 93                                                                                                             ; f32.sub
+018c: 21 02                                                                                                          ; local.set 2
+018e: 20 01                                                                                                          ; local.get 1
+0190: 41 ff 00                                                                                                       ; i32.const 127
+0193: 6a                                                                                                             ; i32.add
+0194: 41 17                                                                                                          ; i32.const 23
+0196: 74                                                                                                             ; i32.shl
+0197: be                                                                                                             ; f32.reinterpret_i32
+0198: 43 38 95 1d 3c                                                                                                 ; f32.const exp_c4
+019d: 20 02                                                                                                          ; local.get 2
+019f: 94                                                                                                             ; f32.mul
+01a0: 43 47 58 63 3d                                                                                                 ; f32.const exp_c3
+01a5: 92                                                                                                             ; f32.add
+01a6: 20 02                                                                                                          ; local.get 2
+01a8: 94                                                                                                             ; f32.mul
+01a9: 43 f0 fd 75 3e                                                                                                 ; f32.const exp_c2
+01ae: 92                                                                                                             ; f32.add
+01af: 20 02                                                                                                          ; local.get 2
+01b1: 94                                                                                                             ; f32.mul
+01b2: 43 18 72 31 3f                                                                                                 ; f32.const ln2
+01b7: 92                                                                                                             ; f32.add
+01b8: 20 02                                                                                                          ; local.get 2
+01ba: 94                                                                                                             ; f32.mul
+01bb: 43 00 00 80 3f                                                                                                 ; f32.const 1.0
+01c0: 92                                                                                                             ; f32.add
+01c1: 94                                                                                                             ; f32.mul
+01c2: 0f                                                                                                             ; return
+01c3: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                          ; slack (18 B)
+01d5: 0b                                                                                                             ; end
 
 ; === Func 2: logf(x: f32) -> f32, slot 160 B ===
-01cf: a0 81 80 80 00                                                                                        ; body_size = 160
-01d4: 02 02 7f 03 7d                                                                                        ; local slots - i32 bits(1), e(2), f32 m(3), t(4), t2(5)
-01d9: 20 00                                                                                                 ; local.get 0
-01db: bc                                                                                                    ; i32.reinterpret_f32
-01dc: 22 01                                                                                                 ; local.tee 1
-01de: 41 17                                                                                                 ; i32.const 23
-01e0: 76                                                                                                    ; i32.shr_u
-01e1: 41 ff 00                                                                                              ; i32.const 127
-01e4: 6b                                                                                                    ; i32.sub
-01e5: 21 02                                                                                                 ; local.set 2
-01e7: 20 01                                                                                                 ; local.get 1
-01e9: 41 ff ff ff 03                                                                                        ; i32.const 0x007fffff
-01ee: 71                                                                                                    ; i32.and
-01ef: 41 80 80 80 fc 03                                                                                     ; i32.const 0x3f800000
-01f5: 72                                                                                                    ; i32.or
-01f6: 22 01                                                                                                 ; local.tee 1
-01f8: 41 f3 89 d4 fd 03                                                                                     ; i32.const 0x3fb504f3
-01fe: 4b                                                                                                    ; i32.gt_u
-01ff: 04 40                                                                                                 ; if
-0201: 20 01                                                                                                 ; local.get 1
-0203: 41 80 80 80 04                                                                                        ; i32.const 0x00800000
-0208: 6b                                                                                                    ; i32.sub
-0209: 21 01                                                                                                 ; local.set 1
-020b: 20 02                                                                                                 ; local.get 2
-020d: 41 01                                                                                                 ; i32.const 1
-020f: 6a                                                                                                    ; i32.add
-0210: 21 02                                                                                                 ; local.set 2
-0212: 0b                                                                                                    ; end
-0213: 20 01                                                                                                 ; local.get 1
-0215: be                                                                                                    ; f32.reinterpret_i32
-0216: 22 03                                                                                                 ; local.tee 3
-0218: 43 00 00 80 3f                                                                                        ; f32.const 1.0
-021d: 93                                                                                                    ; f32.sub
-021e: 20 03                                                                                                 ; local.get 3
-0220: 43 00 00 80 3f                                                                                        ; f32.const 1.0
-0225: 92                                                                                                    ; f32.add
-0226: 95                                                                                                    ; f32.div
-0227: 22 04                                                                                                 ; local.tee 4
-0229: 20 04                                                                                                 ; local.get 4
-022b: 94                                                                                                    ; f32.mul
-022c: 21 05                                                                                                 ; local.set 5
-022e: 43 25 49 12 3e                                                                                        ; f32.const 1/7
-0233: 20 05                                                                                                 ; local.get 5
-0235: 94                                                                                                    ; f32.mul
-0236: 43 cd cc 4c 3e                                                                                        ; f32.const 1/5
-023b: 92                                                                                                    ; f32.add
-023c: 20 05                                                                                                 ; local.get 5
-023e: 94                                                                                                    ; f32.mul
-023f: 43 ab aa aa 3e                                                                                        ; f32.const 1/3
-0244: 92                                                                                                    ; f32.add
-0245: 20 05                                                                                                 ; local.get 5
-0247: 94                                                                                                    ; f32.mul
-0248: 43 00 00 80 3f                                                                                        ; f32.const 1.0
-024d: 92                                                                                                    ; f32.add
-024e: 20 04                                                                                                 ; local.get 4
-0250: 94                                                                                                    ; f32.mul
-0251: 43 00 00 00 40                                                                                        ; f32.const 2.0
-0256: 94                                                                                                    ; f32.mul
-0257: 20 02                                                                                                 ; local.get 2
-0259: b2                                                                                                    ; f32.convert_i32_s
-025a: 43 18 72 31 3f                                                                                        ; f32.const ln2
-025f: 94                                                                                                    ; f32.mul
-0260: 92                                                                                                    ; f32.add
-0261: 0f                                                                                                    ; return
-0262: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                    ; slack (17 B)
-0273: 0b                                                                                                    ; end
+01d6: a0 81 80 80 00                                                                                                 ; body_size = 160
+01db: 02 02 7f 03 7d                                                                                                 ; local slots - i32 bits(1), e(2), f32 m(3), t(4), t2(5)
+01e0: 20 00                                                                                                          ; local.get 0
+01e2: bc                                                                                                             ; i32.reinterpret_f32
+01e3: 22 01                                                                                                          ; local.tee 1
+01e5: 41 17                                                                                                          ; i32.const 23
+01e7: 76                                                                                                             ; i32.shr_u
+01e8: 41 ff 00                                                                                                       ; i32.const 127
+01eb: 6b                                                                                                             ; i32.sub
+01ec: 21 02                                                                                                          ; local.set 2
+01ee: 20 01                                                                                                          ; local.get 1
+01f0: 41 ff ff ff 03                                                                                                 ; i32.const 0x007fffff
+01f5: 71                                                                                                             ; i32.and
+01f6: 41 80 80 80 fc 03                                                                                              ; i32.const 0x3f800000
+01fc: 72                                                                                                             ; i32.or
+01fd: 22 01                                                                                                          ; local.tee 1
+01ff: 41 f3 89 d4 fd 03                                                                                              ; i32.const 0x3fb504f3
+0205: 4b                                                                                                             ; i32.gt_u
+0206: 04 40                                                                                                          ; if
+0208: 20 01                                                                                                          ; local.get 1
+020a: 41 80 80 80 04                                                                                                 ; i32.const 0x00800000
+020f: 6b                                                                                                             ; i32.sub
+0210: 21 01                                                                                                          ; local.set 1
+0212: 20 02                                                                                                          ; local.get 2
+0214: 41 01                                                                                                          ; i32.const 1
+0216: 6a                                                                                                             ; i32.add
+0217: 21 02                                                                                                          ; local.set 2
+0219: 0b                                                                                                             ; end
+021a: 20 01                                                                                                          ; local.get 1
+021c: be                                                                                                             ; f32.reinterpret_i32
+021d: 22 03                                                                                                          ; local.tee 3
+021f: 43 00 00 80 3f                                                                                                 ; f32.const 1.0
+0224: 93                                                                                                             ; f32.sub
+0225: 20 03                                                                                                          ; local.get 3
+0227: 43 00 00 80 3f                                                                                                 ; f32.const 1.0
+022c: 92                                                                                                             ; f32.add
+022d: 95                                                                                                             ; f32.div
+022e: 22 04                                                                                                          ; local.tee 4
+0230: 20 04                                                                                                          ; local.get 4
+0232: 94                                                                                                             ; f32.mul
+0233: 21 05                                                                                                          ; local.set 5
+0235: 43 25 49 12 3e                                                                                                 ; f32.const 1/7
+023a: 20 05                                                                                                          ; local.get 5
+023c: 94                                                                                                             ; f32.mul
+023d: 43 cd cc 4c 3e                                                                                                 ; f32.const 1/5
+0242: 92                                                                                                             ; f32.add
+0243: 20 05                                                                                                          ; local.get 5
+0245: 94                                                                                                             ; f32.mul
+0246: 43 ab aa aa 3e                                                                                                 ; f32.const 1/3
+024b: 92                                                                                                             ; f32.add
+024c: 20 05                                                                                                          ; local.get 5
+024e: 94                                                                                                             ; f32.mul
+024f: 43 00 00 80 3f                                                                                                 ; f32.const 1.0
+0254: 92                                                                                                             ; f32.add
+0255: 20 04                                                                                                          ; local.get 4
+0257: 94                                                                                                             ; f32.mul
+0258: 43 00 00 00 40                                                                                                 ; f32.const 2.0
+025d: 94                                                                                                             ; f32.mul
+025e: 20 02                                                                                                          ; local.get 2
+0260: b2                                                                                                             ; f32.convert_i32_s
+0261: 43 18 72 31 3f                                                                                                 ; f32.const ln2
+0266: 94                                                                                                             ; f32.mul
+0267: 92                                                                                                             ; f32.add
+0268: 0f                                                                                                             ; return
+0269: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                             ; slack (17 B)
+027a: 0b                                                                                                             ; end
 
 ; === Func 3: hash2i(x: i32, y: i32) -> f32, slot 80 B ===
-0274: d0 80 80 80 00                                                                                        ; body_size = 80
-0279: 01 01 7f                                                                                              ; local slots - i32 h(2)
-027c: 20 00                                                                                                 ; local.get 0
-027e: 41 b1 cf d9 b2 01                                                                                     ; i32.const 0x165667b1
-0284: 6c                                                                                                    ; i32.mul
-0285: 20 01                                                                                                 ; local.get 1
-0287: 41 af d6 d3 be 02                                                                                     ; i32.const 0x27d4eb2f
-028d: 6c                                                                                                    ; i32.mul
-028e: 6a                                                                                                    ; i32.add
-028f: 22 02                                                                                                 ; local.tee 2
-0291: 20 02                                                                                                 ; local.get 2
-0293: 41 0d                                                                                                 ; i32.const 13
-0295: 76                                                                                                    ; i32.shr_u
-0296: 73                                                                                                    ; i32.xor
-0297: 41 f1 eb cd df 04                                                                                     ; i32.const 0x4bf375f1
-029d: 6c                                                                                                    ; i32.mul
-029e: 22 02                                                                                                 ; local.tee 2
-02a0: 20 02                                                                                                 ; local.get 2
-02a2: 41 10                                                                                                 ; i32.const 16
-02a4: 76                                                                                                    ; i32.shr_u
-02a5: 73                                                                                                    ; i32.xor
-02a6: 41 ff ff ff 03                                                                                        ; i32.const 0x007fffff
-02ab: 71                                                                                                    ; i32.and
-02ac: b2                                                                                                    ; f32.convert_i32_s
-02ad: 43 00 00 00 34                                                                                        ; f32.const 2^-23
-02b2: 94                                                                                                    ; f32.mul
-02b3: 0f                                                                                                    ; return
-02b4: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                           ; slack (20 B)
-02c8: 0b                                                                                                    ; end
+027b: d0 80 80 80 00                                                                                                 ; body_size = 80
+0280: 01 01 7f                                                                                                       ; local slots - i32 h(2)
+0283: 20 00                                                                                                          ; local.get 0
+0285: 41 b1 cf d9 b2 01                                                                                              ; i32.const 0x165667b1
+028b: 6c                                                                                                             ; i32.mul
+028c: 20 01                                                                                                          ; local.get 1
+028e: 41 af d6 d3 be 02                                                                                              ; i32.const 0x27d4eb2f
+0294: 6c                                                                                                             ; i32.mul
+0295: 6a                                                                                                             ; i32.add
+0296: 22 02                                                                                                          ; local.tee 2
+0298: 20 02                                                                                                          ; local.get 2
+029a: 41 0d                                                                                                          ; i32.const 13
+029c: 76                                                                                                             ; i32.shr_u
+029d: 73                                                                                                             ; i32.xor
+029e: 41 f1 eb cd df 04                                                                                              ; i32.const 0x4bf375f1
+02a4: 6c                                                                                                             ; i32.mul
+02a5: 22 02                                                                                                          ; local.tee 2
+02a7: 20 02                                                                                                          ; local.get 2
+02a9: 41 10                                                                                                          ; i32.const 16
+02ab: 76                                                                                                             ; i32.shr_u
+02ac: 73                                                                                                             ; i32.xor
+02ad: 41 ff ff ff 03                                                                                                 ; i32.const 0x007fffff
+02b2: 71                                                                                                             ; i32.and
+02b3: b2                                                                                                             ; f32.convert_i32_s
+02b4: 43 00 00 00 34                                                                                                 ; f32.const 2^-23
+02b9: 94                                                                                                             ; f32.mul
+02ba: 0f                                                                                                             ; return
+02bb: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                    ; slack (20 B)
+02cf: 0b                                                                                                             ; end
 
 ; === Func 4: noise2d(x: f32, y: f32, p16: i32) -> f32 [i32x4 SIMD 4-corner hash], slot 320 B ===
-02c9: c0 82 80 80 00                                                                                        ; body_size = 320
-02ce: 03 04 7f 04 7d 01 7b                                                                                  ; i32 ix(3),iy(4),ix1(5),iy1(6), f32 fx(7),fy(8),sx(9),sy(10), v128 vh(11)
-02d5: 20 00 43 00 00 80 47 92 22 00 fc 00 21 03                                                             ; x += 65536, ix
-02e3: 20 01 43 00 00 80 47 92 22 01 fc 00 21 04                                                             ; y += 65536, iy
-02f1: 20 00 20 03 b2 93 22 07 20 07 94 43 00 00 40 40 20 07 20 07 92 93 94 21 09                            ; fx, sx = fx*fx*(3-2*fx)
-030a: 20 01 20 04 b2 93 22 08 20 08 94 43 00 00 40 40 20 08 20 08 92 93 94 21 0a                            ; fy, sy = fy*fy*(3-2*fy)
-0323: 20 03 41 01 6a 21 05 20 04 41 01 6a 21 06                                                             ; ix1, iy1
-0331: 20 02 04 40 20 03 41 0f 71 21 03 20 05 41 0f 71 21 05 20 04 41 0f 71 21 04 20 06 41 0f 71 21 06 0b    ; if (p16) mask & 15
-0352: 20 03 fd 11 20 05 fd 1c 01 20 05 fd 1c 03 41 b1 cf d9 b2 01 fd 11 fd b5 01                            ; vx * 0x165667b1
-036b: 20 04 fd 11 20 06 fd 1c 02 20 06 fd 1c 03 41 af d6 d3 be 02 fd 11 fd b5 01                            ; vy * 0x27d4eb2f
-0384: fd ae 01 22 0b 20 0b 41 0d fd ad 01 fd 51                                                             ; h ^= h >>> 13
-0392: 41 f1 eb cd df 04 fd 11 fd b5 01 22 0b 20 0b 41 10 fd ad 01 fd 51                                     ; h = (h * 0x4bf375f1) ^ (>>> 16)
-03a8: 41 ff ff ff 03 fd 11 fd 4e fd fa 01 43 00 00 00 34 fd 13 fd e6 01 21 0b                               ; vh = f32x4(h & 0x7fffff) * 2^-23
-03c0: 20 0b fd 1f 00 20 0b fd 1f 01 20 0b fd 1f 00 93 20 09 94 92 22 07                                     ; a = h00 + (h10-h00)*sx
-03d6: 20 0b fd 1f 02 20 0b fd 1f 03 20 0b fd 1f 02 93 20 09 94 92                                           ; b = h01 + (h11-h01)*sx
-03ea: 20 07 93 20 0a 94 20 07 92 0f                                                                         ; return a + (b-a)*sy
-03f4: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                            ; slack (25 B)
-040d: 0b                                                                                                    ; end
+02d0: c0 82 80 80 00                                                                                                 ; body_size = 320
+02d5: 03 04 7f 04 7d 01 7b                                                                                           ; i32 ix(3),iy(4),ix1(5),iy1(6), f32 fx(7),fy(8),sx(9),sy(10), v128 vh(11)
+02dc: 20 00 43 00 00 80 47 92 22 00 fc 00 21 03                                                                      ; x += 65536, ix
+02ea: 20 01 43 00 00 80 47 92 22 01 fc 00 21 04                                                                      ; y += 65536, iy
+02f8: 20 00 20 03 b2 93 22 07 20 07 94 43 00 00 40 40 20 07 20 07 92 93 94 21 09                                     ; fx, sx = fx*fx*(3-2*fx)
+0311: 20 01 20 04 b2 93 22 08 20 08 94 43 00 00 40 40 20 08 20 08 92 93 94 21 0a                                     ; fy, sy = fy*fy*(3-2*fy)
+032a: 20 03 41 01 6a 21 05 20 04 41 01 6a 21 06                                                                      ; ix1, iy1
+0338: 20 02 04 40 20 03 41 0f 71 21 03 20 05 41 0f 71 21 05 20 04 41 0f 71 21 04 20 06 41 0f 71 21 06 0b             ; if (p16) mask & 15
+0359: 20 03 fd 11 20 05 fd 1c 01 20 05 fd 1c 03 41 b1 cf d9 b2 01 fd 11 fd b5 01                                     ; vx * 0x165667b1
+0372: 20 04 fd 11 20 06 fd 1c 02 20 06 fd 1c 03 41 af d6 d3 be 02 fd 11 fd b5 01                                     ; vy * 0x27d4eb2f
+038b: fd ae 01 22 0b 20 0b 41 0d fd ad 01 fd 51                                                                      ; h ^= h >>> 13
+0399: 41 f1 eb cd df 04 fd 11 fd b5 01 22 0b 20 0b 41 10 fd ad 01 fd 51                                              ; h = (h * 0x4bf375f1) ^ (>>> 16)
+03af: 41 ff ff ff 03 fd 11 fd 4e fd fa 01 43 00 00 00 34 fd 13 fd e6 01 21 0b                                        ; vh = f32x4(h & 0x7fffff) * 2^-23
+03c7: 20 0b fd 1f 00 20 0b fd 1f 01 20 0b fd 1f 00 93 20 09 94 92 22 07                                              ; a = h00 + (h10-h00)*sx
+03dd: 20 0b fd 1f 02 20 0b fd 1f 03 20 0b fd 1f 02 93 20 09 94 92                                                    ; b = h01 + (h11-h01)*sx
+03f1: 20 07 93 20 0a 94 20 07 92 0f                                                                                  ; return a + (b-a)*sy
+03fb: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                     ; slack (25 B)
+0414: 0b                                                                                                             ; end
 
 ; === Func 5: fbm2d(x: f32, y: f32) -> f32 [4-octave rotated (1.6, 1.2)], slot 128 B ===
-040e: 80 81 80 80 00                                                                                        ; body_size = 128
-0413: 02 01 7f 03 7d                                                                                        ; i32 i(2), f32 sum(3), amp(4), nx(5)
-0418: 43 00 00 00 3f 21 04                                                                                  ; amp = 0.5
-041f: 02 40 03 40                                                                                           ; block $done, loop $L
-0423: 20 02 41 04 4f 0d 01                                                                                  ; if (i >=u 4) br $done
-042a: 20 03 20 00 20 01 41 00 10 04 20 04 94 92 21 03                                                       ; sum += noise2d(x, y, 0) * amp
-043a: 20 04 43 00 00 00 3f 94 21 04                                                                         ; amp *= 0.5
-0444: 20 00 43 cd cc cc 3f 94 20 01 43 9a 99 99 3f 94 92 21 05                                              ; nx = 1.6*x + 1.2*y
-0457: 20 01 43 cd cc cc 3f 94 20 00 43 9a 99 99 3f 94 93 21 01                                              ; y = 1.6*y - 1.2*x
-046a: 20 05 21 00 20 02 41 01 6a 21 02 0c 00 0b 0b                                                          ; x = nx; i += 1
-0479: 20 03 0f                                                                                              ; return sum
-047c: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                     ; slack (22 B)
-0492: 0b                                                                                                    ; end
+0415: 80 81 80 80 00                                                                                                 ; body_size = 128
+041a: 02 01 7f 03 7d                                                                                                 ; i32 i(2), f32 sum(3), amp(4), nx(5)
+041f: 43 00 00 00 3f 21 04                                                                                           ; amp = 0.5
+0426: 02 40 03 40                                                                                                    ; block $done, loop $L
+042a: 20 02 41 04 4f 0d 01                                                                                           ; if (i >=u 4) br $done
+0431: 20 03 20 00 20 01 41 00 10 04 20 04 94 92 21 03                                                                ; sum += noise2d(x, y, 0) * amp
+0441: 20 04 43 00 00 00 3f 94 21 04                                                                                  ; amp *= 0.5
+044b: 20 00 43 cd cc cc 3f 94 20 01 43 9a 99 99 3f 94 92 21 05                                                       ; nx = 1.6*x + 1.2*y
+045e: 20 01 43 cd cc cc 3f 94 20 00 43 9a 99 99 3f 94 93 21 01                                                       ; y = 1.6*y - 1.2*x
+0471: 20 05 21 00 20 02 41 01 6a 21 02 0c 00 0b 0b                                                                   ; x = nx; i += 1
+0480: 20 03 0f                                                                                                       ; return sum
+0483: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                              ; slack (22 B)
+0499: 0b                                                                                                             ; end
 
-; === Func 6: init_twiddles() -> () [twiddles + base_haze + 256x256 tLUT @ 0x500000 + 128x128 tCap @ 0x600000] ===
-0493: 80 85 80 80 00                                                                                        ; body_size = 640
-0498: 02 02 7f 04 7d                                                                                        ; i32 k(0), off(1), f32 h(2), fx(3), fy(4), n0(5)
-; Loop 1: 256 FFT twiddles
-049d: 02 40 03 40
-04a1: 20 00 41 80 02 4f 0d 01
-04a9: 20 00 b2 43 db 0f c9 3c 94 10 00
-04b4: 20 00 41 ff 01 71 41 08 6c 41 00 2a 02 a4 a0 a1 02 38 02 80 80 a0 02
-04cb: 20 00 41 ff 01 71 41 08 6c 41 00 2a 02 a0 a0 a1 02 38 02 84 80 a0 02
-04e2: 20 00 41 01 6a 21 00 0c 00 0b 0b
+; === Func 6: init_twiddles() -> () [twiddles + bitrev8*4 + base_haze + 256x256 tLUT @ 0x500000 + 128x128 tCap @ 0x600000] ===
+049a: c2 85 80 80 00                                                                                                 ; body_size = 706
+049f: 03 02 7f 04 7d 03 7f                                                                                           ; i32 k(0), off(1), f32 h(2), fx(3), fy(4), n0(5), i32 tmp(6), rev(7), b(8)
+; Loop 1: 256 FFT twiddles + bitrev8*4 table @ 0x480800
+04a6: 02 40 03 40
+04aa: 20 00 41 80 02 4f 0d 01
+04b2: 20 00 b2 43 db 0f c9 3c 94 10 00
+04bd: 20 00 41 ff 01 71 41 08 6c 41 00 2a 02 a4 a0 a1 02 38 02 80 80 a0 02
+04d4: 20 00 41 ff 01 71 41 08 6c 41 00 2a 02 a0 a0 a1 02 38 02 84 80 a0 02
+; bitrev8(k) * 4 -> i32[0x480800 + (k&255)*4]
+04eb: 20 00 21 06 41 00 21 07 41 00 21 08                                                                            ; tmp = k, rev = 0, b = 0
+04f7: 02 40 03 40 20 08 41 08 4f 0d 01                                                                               ; block, loop; if (b >=u 8) br
+0502: 20 07 41 01 74 20 06 41 01 71 72 21 07 20 06 41 01 76 21 06                                                    ; rev = (rev<<1)|(tmp&1); tmp >>>= 1
+0516: 20 08 41 01 6a 21 08 0c 00 0b 0b                                                                               ; b += 1; br
+0521: 20 00 41 ff 01 71 41 02 74 20 07 41 ff 01 71 41 02 74 36 02 80 90 a0 02                                        ; bitrev[k] = (rev&255)*4
+0539: 20 00 41 01 6a 21 00 0c 00 0b 0b
 ; base_haze_sky
-04ed: 43 75 ee eb 3a 43 9a 99 59 c0 94 10 01 21 02
-04fc: 41 00 43 a6 9b 44 3c 43 cd cc 4c 3e 43 a6 9b 44 3c 93 20 02 94 92 38 02 94 a0 a1 02
-0518: 41 00 43 14 ae e1 3d 43 7b 14 b8 3e 43 14 ae e1 3d 93 20 02 94 92 38 02 98 a0 a1 02
-0534: 41 00 43 3d 0a d7 3e 43 29 5c 0a 3f 43 3d 0a d7 3e 93 20 02 94 92 38 02 9c a0 a1 02
+0544: 43 75 ee eb 3a 43 9a 99 59 c0 94 10 01 21 02
+0553: 41 00 43 a6 9b 44 3c 43 cd cc 4c 3e 43 a6 9b 44 3c 93 20 02 94 92 38 02 94 a0 a1 02
+056f: 41 00 43 14 ae e1 3d 43 7b 14 b8 3e 43 14 ae e1 3d 93 20 02 94 92 38 02 98 a0 a1 02
+058b: 41 00 43 3d 0a d7 3e 43 29 5c 0a 3f 43 3d 0a d7 3e 93 20 02 94 92 38 02 9c a0 a1 02
 ; Loop 2: bake static 256x256 tLUT @ 0x500000 (r = cloud fbm2d, g = tileable period-16 foam fbm)
-0550: 41 00 21 00
-0554: 02 40 03 40
-0558: 20 00 41 80 80 04 4f 0d 01                                                                            ; if (k >=u 65536) br $done
-0561: 20 00 41 ff ff 03 71 41 10 6c 21 01                                                                   ; off = (k & 65535) * 16
-056d: 20 00 41 ff 01 71 b2 43 00 00 00 3f 92 43 00 00 80 3b 94 21 03                                        ; u = ((k&255)+0.5)/256 (1/256 = 0x3b800000)
-0582: 20 00 41 08 76 41 ff 01 71 b2 43 00 00 00 3f 92 43 00 00 80 3b 94 21 04                               ; v = (((k>>>8)&255)+0.5)/256
+05a7: 41 00 21 00
+05ab: 02 40 03 40
+05af: 20 00 41 80 80 04 4f 0d 01                                                                                     ; if (k >=u 65536) br $done
+05b8: 20 00 41 ff ff 03 71 41 10 6c 21 01                                                                            ; off = (k & 65535) * 16
+05c4: 20 00 41 ff 01 71 b2 43 00 00 00 3f 92 43 00 00 80 3b 94 21 03                                                 ; u = ((k&255)+0.5)/256 (1/256 = 0x3b800000)
+05d9: 20 00 41 08 76 41 ff 01 71 b2 43 00 00 00 3f 92 43 00 00 80 3b 94 21 04                                        ; v = (((k>>>8)&255)+0.5)/256
 ; r = fbm2d(u * 6.4 - 3.2, v * 14.4 - 7.2) (6.4=cd cc cc 40, 3.2=cd cc 4c 40, 14.4=66 66 66 41, 7.2=66 66 e6 40)
-059a: 20 01 20 03 43 cd cc cc 40 94 43 cd cc 4c 40 93 20 04 43 66 66 66 41 94 43 66 66 e6 40 93 10 05 38 02 80 80 c0 02
+05f1: 20 01 20 03 43 cd cc cc 40 94 43 cd cc 4c 40 93 20 04 43 66 66 66 41 94 43 66 66 e6 40 93 10 05 38 02 80 80 c0 02
 ; g = tileable period-16 4-octave foam FBM at (u*16, v*16): 0.5*n16(x,y)+0.25*n16(2x,2y)+0.125*n16(4x,4y)+0.0625*n16(8x,8y)
-05c0: 20 03 43 00 00 80 41 94 21 03                                                                         ; fx = u * 16.0
-05ca: 20 04 43 00 00 80 41 94 21 04                                                                         ; fy = v * 16.0
-05d4: 20 01 20 03 20 04 41 01 10 04 43 00 00 00 3f 94
-05e4: 20 03 43 00 00 00 40 94 20 04 43 00 00 00 40 94 41 01 10 04 43 00 00 80 3e 94 92
-05ff: 20 03 43 00 00 80 40 94 20 04 43 00 00 80 40 94 41 01 10 04 43 00 00 00 3e 94 92
-061a: 20 03 43 00 00 00 41 94 20 04 43 00 00 00 41 94 41 01 10 04 43 00 00 80 3d 94 92
-0635: 38 02 84 80 c0 02                                                                                     ; store g at 0x500004 + off
-063b: 20 00 41 01 6a 21 00 0c 00 0b 0b                                                                      ; k += 1
+0617: 20 03 43 00 00 80 41 94 21 03                                                                                  ; fx = u * 16.0
+0621: 20 04 43 00 00 80 41 94 21 04                                                                                  ; fy = v * 16.0
+062b: 20 01 20 03 20 04 41 01 10 04 43 00 00 00 3f 94
+063b: 20 03 43 00 00 00 40 94 20 04 43 00 00 00 40 94 41 01 10 04 43 00 00 80 3e 94 92
+0656: 20 03 43 00 00 80 40 94 20 04 43 00 00 80 40 94 41 01 10 04 43 00 00 00 3e 94 92
+0671: 20 03 43 00 00 00 41 94 20 04 43 00 00 00 41 94 41 01 10 04 43 00 00 80 3d 94 92
+068c: 38 02 84 80 c0 02                                                                                              ; store g at 0x500004 + off
+0692: 20 00 41 01 6a 21 00 0c 00 0b 0b                                                                               ; k += 1
 ; Loop 3: bake static 128x128 tCap @ 0x600000 (rg = oct1 eps=0.08, ba = oct2 eps=0.06)
-0646: 41 00 21 00
-064a: 02 40 03 40
-064e: 20 00 41 80 80 01 4f 0d 01                                                                            ; if (k >=u 16384) br $done (16384 = 0x4000 -> 80 80 01)
-0657: 20 00 41 ff ff 00 71 41 10 6c 21 01                                                                   ; off = (k & 16383) * 16 (16383 = 0x3fff -> ff ff 00)
-0663: 20 00 41 7f 71 b2 43 00 00 00 3e 94 21 03                                                             ; fx = (k & 127) * 0.125
-0671: 20 00 41 07 76 41 7f 71 b2 43 00 00 00 3e 94 21 04                                                    ; fy = ((k >>> 7) & 127) * 0.125
-0682: 20 03 20 04 41 01 10 04 21 05                                                                         ; n0 = noise2d(fx, fy, 1)
-068c: 20 01 20 05 20 03 43 0a d7 a3 3d 92 20 04 41 01 10 04 93 38 02 80 80 80 03                            ; r = n0 - noise(fx+0.08, fy)
-06a5: 20 01 20 05 20 03 20 04 43 0a d7 a3 3d 92 41 01 10 04 93 38 02 84 80 80 03                            ; g = n0 - noise(fx, fy+0.08)
-06be: 20 01 20 05 20 03 43 8f c2 75 3d 92 20 04 41 01 10 04 93 38 02 88 80 80 03                            ; b = n0 - noise(fx+0.06, fy)
-06d7: 20 01 20 05 20 03 20 04 43 8f c2 75 3d 92 41 01 10 04 93 38 02 8c 80 80 03                            ; a = n0 - noise(fx, fy+0.06)
-06f0: 20 00 41 01 6a 21 00 0c 00 0b 0b                                                                      ; k += 1
-06fb: 41 00 41 01 36 02 ec a0 a1 02 0f                                                                      ; twiddles_ready = 1; return
-0706: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                    ; slack (17 B)
-0717: 0b                                                                                                    ; end
+069d: 41 00 21 00
+06a1: 02 40 03 40
+06a5: 20 00 41 80 80 01 4f 0d 01                                                                                     ; if (k >=u 16384) br $done (16384 = 0x4000 -> 80 80 01)
+06ae: 20 00 41 ff ff 00 71 41 10 6c 21 01                                                                            ; off = (k & 16383) * 16 (16383 = 0x3fff -> ff ff 00)
+06ba: 20 00 41 7f 71 b2 43 00 00 00 3e 94 21 03                                                                      ; fx = (k & 127) * 0.125
+06c8: 20 00 41 07 76 41 7f 71 b2 43 00 00 00 3e 94 21 04                                                             ; fy = ((k >>> 7) & 127) * 0.125
+06d9: 20 03 20 04 41 01 10 04 21 05                                                                                  ; n0 = noise2d(fx, fy, 1)
+06e3: 20 01 20 05 20 03 43 0a d7 a3 3d 92 20 04 41 01 10 04 93 38 02 80 80 80 03                                     ; r = n0 - noise(fx+0.08, fy)
+06fc: 20 01 20 05 20 03 20 04 43 0a d7 a3 3d 92 41 01 10 04 93 38 02 84 80 80 03                                     ; g = n0 - noise(fx, fy+0.08)
+0715: 20 01 20 05 20 03 43 8f c2 75 3d 92 20 04 41 01 10 04 93 38 02 88 80 80 03                                     ; b = n0 - noise(fx+0.06, fy)
+072e: 20 01 20 05 20 03 20 04 43 8f c2 75 3d 92 41 01 10 04 93 38 02 8c 80 80 03                                     ; a = n0 - noise(fx, fy+0.06)
+0747: 20 00 41 01 6a 21 00 0c 00 0b 0b                                                                               ; k += 1
+0752: 41 00 41 01 36 02 ec a0 a1 02 0f                                                                               ; twiddles_ready = 1; return
+075d: 00 00 00                                                                                                       ; slack (3 B -> total 704 B)
+0760: 0b                                                                                                             ; end
 
-; === Func 7: fft_1d_x4(row0_base: i32) -> () [4-row f32x4 SIMD radix-2 FFT in L1 @ 0x486000/0x487000] ===
-0718: c0 85 80 80 00                                                                                        ; body_size = 704
-071d: 02 0b 7f 08 7b                                                                                        ; 11 i32 (1..11), 8 v128 (12..19)
-0722: 20 00 41 ff ff ff 01 71 21 00                                                                         ; row0_base &= 0x3fffff
-; Phase 1: bit-reversal gather of 4 rows into L1 re[0..255] @ 0x486000, im[0..255] @ 0x487000
-072c: 41 00 21 01                                                                                           ; i = 0
-0730: 02 40 03 40                                                                                           ; block $p1_done, loop $p1
-0734: 20 01 41 80 02 4f 0d 01                                                                               ; if (i >=u 256) br $p1_done
-073c: 20 01 21 03 41 00 21 02 41 00 21 04                                                                   ; tmp = i, rev = 0, b = 0
-0748: 02 40 03 40                                                                                           ; bitrev8 loop
-074c: 20 04 41 08 4f 0d 01
-0753: 20 02 41 01 74 20 03 41 01 71 72 21 02
-0760: 20 03 41 01 76 21 03
-0767: 20 04 41 01 6a 21 04 0c 00 0b 0b
-0772: 20 00 20 02 41 ff 01 71 41 08 6c 6a 21 0a                                                             ; ao = row0_base + (rev&255)*8
-0780: 20 01 41 ff 01 71 41 10 6c 21 0b                                                                      ; bo = (i&255)*16
-; pack vr = [row0.re, row1.re, row2.re, row3.re] -> store at 0x486000 + bo
-078b: 20 0b 20 0a 2a 02 00 fd 13 20 0a 2a 02 80 10 fd 20 01 20 0a 2a 02 80 20 fd 20 02 20 0a 2a 02 80 30 fd 20 03 fd 0b 02 80 c0 a1 02
-; pack vi = [row0.im, row1.im, row2.im, row3.im] -> store at 0x487000 + bo
-07b6: 20 0b 20 0a 2a 02 04 fd 13 20 0a 2a 02 84 10 fd 20 01 20 0a 2a 02 84 20 fd 20 02 20 0a 2a 02 84 30 fd 20 03 fd 0b 02 80 e0 a1 02
-07e1: 20 01 41 01 6a 21 01 0c 00 0b 0b                                                                      ; i += 1
-; Phase 2: 8 radix-2 SIMD stages in L1 cache (4 rows in parallel per f32x4 butterfly!)
-07ec: 41 01 21 06 41 80 01 21 07 41 00 21 05                                                                ; half = 1, step = 128, stage = 0
-07f9: 02 40 03 40                                                                                           ; block $st_done, loop $st
-07fd: 20 05 41 08 4f 0d 01                                                                                  ; if (stage >=u 8) br $st_done
-0804: 41 00 21 08                                                                                           ; g = 0
-0808: 02 40 03 40                                                                                           ; block $g_done, loop $g
-080c: 20 08 20 07 4f 0d 01                                                                                  ; if (g >=u step) br $g_done
-0813: 20 08 20 06 6c 41 01 74 21 09                                                                         ; base = (g * half) << 1
-081d: 41 00 21 04                                                                                           ; b = 0
-0821: 02 40 03 40                                                                                           ; block $bf_done, loop $bf
-0825: 20 04 20 06 4f 0d 01                                                                                  ; if (b >=u half) br $bf_done
-082c: 20 09 20 04 6a 41 ff 01 71 41 10 6c 21 0a                                                             ; ao = ((base+b)&255)*16
-083a: 20 09 20 04 6a 20 06 6a 41 ff 01 71 41 10 6c 21 0b                                                    ; bo = ((base+b+half)&255)*16
-084b: 20 04 20 07 6c 41 ff 01 71 41 08 6c 22 03                                                             ; tmp = ((b*step)&255)*8
-0859: 2a 02 80 80 a0 02 fd 13 21 12                                                                         ; vwr = splat(tw[tmp].re)
-0863: 20 03 2a 02 84 80 a0 02 fd 13 21 13                                                                   ; vwi = splat(tw[tmp].im)
-086f: 20 0a fd 00 02 80 c0 a1 02 21 0e                                                                      ; var = re[ao]
-087a: 20 0a fd 00 02 80 e0 a1 02 21 0f                                                                      ; vai = im[ao]
-0885: 20 0b fd 00 02 80 c0 a1 02 21 10                                                                      ; vbr = re[bo]
-0890: 20 0b fd 00 02 80 e0 a1 02 21 11                                                                      ; vbi = im[bo]
-089b: 20 10 20 12 fd e6 01 20 11 20 13 fd e6 01 fd e5 01 21 0c                                              ; vr = vbr*vwr - vbi*vwi
-08ae: 20 10 20 13 fd e6 01 20 11 20 12 fd e6 01 fd e4 01 21 0d                                              ; vi = vbr*vwi + vbi*vwr
-08c1: 20 0a 20 0e 20 0c fd e4 01 fd 0b 02 80 c0 a1 02                                                       ; re[ao] = var + vr
-08d1: 20 0a 20 0f 20 0d fd e4 01 fd 0b 02 80 e0 a1 02                                                       ; im[ao] = vai + vi
-08e1: 20 0b 20 0e 20 0c fd e5 01 fd 0b 02 80 c0 a1 02                                                       ; re[bo] = var - vr
-08f1: 20 0b 20 0f 20 0d fd e5 01 fd 0b 02 80 e0 a1 02                                                       ; im[bo] = vai - vi
-0901: 20 04 41 01 6a 21 04 0c 00 0b 0b                                                                      ; b += 1
-090c: 20 08 41 01 6a 21 08 0c 00 0b 0b                                                                      ; g += 1
-0917: 20 06 41 01 74 21 06 20 07 41 01 76 21 07 20 05 41 01 6a 21 05 0c 00 0b 0b                            ; half<<=1, step>>>=1, stage+=1
-; Phase 3: scatter 4 transformed rows from L1 back to row0_base
-0930: 41 00 21 01                                                                                           ; i = 0
-0934: 02 40 03 40                                                                                           ; block $p3_done, loop $p3
-0938: 20 01 41 80 02 4f 0d 01                                                                               ; if (i >=u 256) br $p3_done
-0940: 20 01 41 ff 01 71 41 10 6c 22 0b                                                                      ; bo = (i&255)*16
-094b: fd 00 02 80 c0 a1 02 21 0c                                                                            ; vr = re[bo]
-0954: 20 0b fd 00 02 80 e0 a1 02 21 0d                                                                      ; vi = im[bo]
-095f: 20 00 20 01 41 ff 01 71 41 08 6c 6a 21 0a                                                             ; ao = row0_base + (i&255)*8
-096d: 20 0a 20 0c fd 1f 00 38 02 00 20 0a 20 0d fd 1f 00 38 02 04                                           ; row 0
-0981: 20 0a 20 0c fd 1f 01 38 02 80 10 20 0a 20 0d fd 1f 01 38 02 84 10                                     ; row 1
-0997: 20 0a 20 0c fd 1f 02 38 02 80 20 20 0a 20 0d fd 1f 02 38 02 84 20                                     ; row 2
-09ad: 20 0a 20 0c fd 1f 03 38 02 80 30 20 0a 20 0d fd 1f 03 38 02 84 30                                     ; row 3
-09c3: 20 01 41 01 6a 21 01 0c 00 0b 0b                                                                      ; i += 1
-09ce: 0f                                                                                                    ; return
-09cf: 00 00 00 00 00 00 00 00 00 00 00 00 00                                                                ; slack (13 B)
-09dc: 0b                                                                                                    ; end
+; === Func 7: fft_1d_x4(src_re, dst_re, row_idx, write_im) -> () [4-row f32x4 SoA SIMD FFT, transposed v128 scatter] ===
+0761: a1 85 80 80 00                                                                                                 ; body_size = 673
+; params - src_re(0), dst_re(1), row_idx(2), write_im(3)
+; locals - i32 i(4), stage(5), half(6), step(7), b(8), ao(9), bo(10), row_base(11), p(12), tw_off(13), stride(14), half16(15)
+; v128 vr(16), vi(17), var(18), vai(19), vbr(20), vbi(21), vwr(22), vwi(23)
+0766: 02 0c 7f 08 7b                                                                                                 ; 12 i32 (4..15), 8 v128 (16..23)
+; mask params for bounds proof: src_re &= 0x7fffff, dst_re &= 0x7fffff, row_idx &= 255
+076b: 20 00 41 ff ff ff 03 71 22 00                                                                                  ; src_re &= 0x7fffff
+0775: 20 02 41 ff 01 71 22 02                                                                                        ; row_idx &= 255
+077d: 41 0a 74 6a 21 0b                                                                                              ; row_base = src_re + (row_idx << 10)
+0783: 20 01 41 ff ff ff 03 71 21 01                                                                                  ; dst_re &= 0x7fffff
+; Phase 1: precomputed bitrev8 gather of 4 SoA rows into L1 re[0..255] @ 0x486000, im[0..255] @ 0x487000
+078d: 41 00 21 04                                                                                                    ; i = 0
+0791: 02 40 03 40                                                                                                    ; block $p1_done, loop $p1
+0795: 20 04 41 80 02 4f 0d 01                                                                                        ; if (i >=u 256) br $p1_done
+079d: 20 0b 20 04 41 ff 01 71 41 02 74 28 02 80 90 a0 02 41 fc 07 71 6a 21 0c                                        ; p = row_base + (bitrev[i&255] & 1020)
+07b5: 20 04 41 ff 01 71 41 04 74 22 0a                                                                               ; bo = (i & 255) << 4
+; gather 4 re lanes using load32_zero + load32_lane 1,2,3 (stride 1024 B)
+07c0: 20 0c 20 0c 20 0c 20 0c fd 5c 02 00 fd 56 02 80 08 01 fd 56 02 80 10 02 fd 56 02 80 18 03 fd 0b 02 80 c0 a1 02
+; gather 4 im lanes (+0x40000 = 80 80 10, +0x40400, +0x40800, +0x40c00)
+07e5: 20 0a 20 0c 20 0c 20 0c 20 0c fd 5c 02 80 80 10 fd 56 02 80 88 10 01 fd 56 02 80 90 10 02 fd 56 02 80 98 10 03 fd 0b 02 80 e0 a1 02
+0811: 20 04 41 01 6a 21 04 0c 00 0b 0b                                                                               ; i += 1; br $p1
+; Phase 2: 8 radix-2 SIMD stages (b outer to hoist twiddle load32_splat, g inner)
+081c: 41 01 21 06 41 80 01 21 07 41 00 21 05                                                                         ; half = 1, step = 128, stage = 0
+0829: 02 40 03 40                                                                                                    ; block $st_done, loop $st
+082d: 20 05 41 08 4f 0d 01                                                                                           ; if (stage >=u 8) br $st_done
+0834: 20 06 41 04 74 21 0f 20 06 41 05 74 21 0e                                                                      ; half16 = half<<4, stride = half<<5
+0842: 41 00 21 0d 41 00 21 08                                                                                        ; tw_off = 0, b = 0
+084a: 02 40 03 40                                                                                                    ; block $b_done, loop $b
+084e: 20 08 20 06 4f 0d 01                                                                                           ; if (b >=u half) br $b_done
+0855: 20 0d 41 f8 0f 71 22 0c fd 09 02 80 80 a0 02 21 16                                                             ; vwr = load32_splat(tw[tw_off].re)
+0866: 20 0c fd 09 02 84 80 a0 02 21 17                                                                               ; vwi = load32_splat(tw[tw_off].im)
+0871: 20 08 41 ff 01 71 41 04 74 21 09 41 00 21 04                                                                   ; ao = (b&255)<<4, g = 0
+0880: 02 40 03 40                                                                                                    ; block $g_done, loop $g
+0884: 20 04 20 07 4f 0d 01                                                                                           ; if (g >=u step) br $g_done
+088b: 20 09 41 f0 1f 71 22 09 20 0f 6a 41 f0 1f 71 21 0a                                                             ; ao &= 4080; bo = (ao + half16) & 4080
+089c: 20 09 fd 00 02 80 c0 a1 02 21 12 20 09 fd 00 02 80 e0 a1 02 21 13                                              ; var = re[ao], vai = im[ao]
+08b2: 20 0a fd 00 02 80 c0 a1 02 21 14 20 0a fd 00 02 80 e0 a1 02 21 15                                              ; vbr = re[bo], vbi = im[bo]
+08c8: 20 14 20 16 fd e6 01 20 15 20 17 fd e6 01 fd e5 01 21 10                                                       ; vr = vbr*vwr - vbi*vwi
+08db: 20 14 20 17 fd e6 01 20 15 20 16 fd e6 01 fd e4 01 21 11                                                       ; vi = vbr*vwi + vbi*vwr
+08ee: 20 09 20 12 20 10 fd e4 01 fd 0b 02 80 c0 a1 02                                                                ; re[ao] = var + vr
+08fe: 20 09 20 13 20 11 fd e4 01 fd 0b 02 80 e0 a1 02                                                                ; im[ao] = vai + vi
+090e: 20 0a 20 12 20 10 fd e5 01 fd 0b 02 80 c0 a1 02                                                                ; re[bo] = var - vr
+091e: 20 0a 20 13 20 11 fd e5 01 fd 0b 02 80 e0 a1 02                                                                ; im[bo] = vai - vi
+092e: 20 09 20 0e 6a 21 09 20 04 41 01 6a 21 04 0c 00 0b 0b                                                          ; ao += stride; g += 1; br $g
+0940: 20 0d 20 07 41 03 74 6a 21 0d 20 08 41 01 6a 21 08 0c 00 0b 0b                                                 ; tw_off += step<<3; b += 1; br $b
+0955: 20 06 41 01 74 21 06 20 07 41 01 76 21 07 20 05 41 01 6a 21 05 0c 00 0b 0b                                     ; half<<=1, step>>>=1, stage+=1
+; Phase 3: transposed v128.store scatter directly to dst_re + (i<<10) + (row_idx<<2)
+096e: 20 01 20 02 41 02 74 6a 21 0b                                                                                  ; dst_col = dst_re + (row_idx << 2)
+0978: 41 00 21 04                                                                                                    ; i = 0
+097c: 20 03 04 40                                                                                                    ; if (write_im != 0)
+0980: 02 40 03 40 20 04 41 80 02 4f 0d 01                                                                            ; block, loop; if (i >=u 256) br
+098c: 20 0b 20 04 41 ff 01 71 41 0a 74 6a 22 0c                                                                      ; p = dst_col + ((i&255)<<10)
+099a: 20 04 41 ff 01 71 41 04 74 22 0a fd 00 02 80 c0 a1 02 fd 0b 02 00                                              ; dst_re[p] = L1_re[ao]
+09b0: 20 0c 20 0a fd 00 02 80 e0 a1 02 fd 0b 02 80 80 10                                                             ; dst_im[p] = L1_im[ao]
+09c1: 20 04 41 01 6a 21 04 0c 00 0b 0b                                                                               ; i += 1
+09cc: 05                                                                                                             ; else (write_im == 0: Pass 1 real-only scatter)
+09cd: 02 40 03 40 20 04 41 80 02 4f 0d 01                                                                            ; block, loop; if (i >=u 256) br
+09d9: 20 0b 20 04 41 ff 01 71 41 0a 74 6a                                                                            ; p = dst_col + ((i&255)<<10)
+09e5: 20 04 41 ff 01 71 41 04 74 fd 00 02 80 c0 a1 02 fd 0b 02 00                                                    ; dst_re[p] = L1_re[ao]
+09f9: 20 04 41 01 6a 21 04 0c 00 0b 0b 0b                                                                            ; i += 1; end loop; end if
+0a05: 0f                                                                                                             ; return
+0a06: 0b                                                                                                             ; end
 
-; === Func 8: ifft_2d(buf_base: i32) -> (), slot 320 B ===
-09dd: c0 82 80 80 00                                                                                        ; body_size = 320
-; local slots - i32 pass(1),y(2),x(3),ao(4),bo(5), f32 ar(6),ai(7)
-09e2: 02 05 7f 02 7d                                                                                        ; local decls
-09e7: 20 00 41 ff ff ff 01 71 21 00 01 01                                                                   ; buf_base &= 0x3fffff (+ 2 nop to preserve exact 320 B slot)
-09f3: 02 40 03 40                                                                                           ; block $p_done, loop $p
-09f7: 20 01 41 02 4f 0d 01                                                                                  ; if (pass >=u 2) br $p_done
-09fe: 41 00 21 02                                                                                           ; y = 0
-0a02: 02 40 03 40                                                                                           ; block $r_done, loop $r
-0a06: 20 02 41 80 02 4f 0d 01                                                                               ; if (y >=u 256) br $r_done
-0a0e: 20 00 20 02 41 ff 01 71 41 80 10 6c 6a 10 07                                                          ; call fft_1d(buf_base + (y&255)*2048)
-0a1d: 20 02 41 04 6a 21 02 0c 00 0b 0b                                                                      ; y += 4; br $r
-; transpose 256x256 in place
-0a28: 41 00 21 02                                                                                           ; y = 0
-0a2c: 02 40 03 40                                                                                           ; block $ty_done, loop $ty
-0a30: 20 02 41 80 02 4f 0d 01                                                                               ; if (y >=u 256) br $ty_done
-0a38: 20 02 41 01 6a 21 03                                                                                  ; x = y + 1
-0a3f: 02 40 03 40                                                                                           ; block $tx_done, loop $tx
-0a43: 20 03 41 80 02 4f 0d 01                                                                               ; if (x >=u 256) br $tx_done
-0a4b: 20 00 20 02 41 ff 01 71 41 80 02 6c 20 03 41 ff 01 71 6a 41 08 6c 6a 21 04                            ; ao = buf_base + ((y&255)*256 + (x&255))*8
-0a64: 20 00 20 03 41 ff 01 71 41 80 02 6c 20 02 41 ff 01 71 6a 41 08 6c 6a 21 05                            ; bo = buf_base + ((x&255)*256 + (y&255))*8
-0a7d: 20 04 2a 02 00 21 06                                                                                  ; ar = f32[ao]
-0a84: 20 04 2a 02 04 21 07                                                                                  ; ai = f32[ao+4]
-0a8b: 20 04 20 05 2a 02 00 38 02 00                                                                         ; f32[ao] = f32[bo]
-0a95: 20 04 20 05 2a 02 04 38 02 04                                                                         ; f32[ao+4] = f32[bo+4]
-0a9f: 20 05 20 06 38 02 00                                                                                  ; f32[bo] = ar
-0aa6: 20 05 20 07 38 02 04                                                                                  ; f32[bo+4] = ai
-0aad: 20 03 41 01 6a 21 03 0c 00 0b 0b                                                                      ; x += 1; br $tx
-0ab8: 20 02 41 01 6a 21 02 0c 00 0b 0b                                                                      ; y += 1; br $ty
-0ac3: 20 01 41 01 6a 21 01 0c 00 0b 0b                                                                      ; pass += 1; br $p
-0ace: 0f                                                                                                    ; return
-0acf: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                       ; slack (16)
-0adf: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                       ; slack (32)
-0aef: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                       ; slack (48)
-0aff: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                       ; slack (64)
-0b0f: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                       ; slack (80)
-0b1f: 00 00                                                                                                 ; slack (82 -> total 320 B)
-0b21: 0b                                                                                                    ; end
+; === Func 8: ifft_2d(buf_re: i32) -> (), slot 97 B ===
+0a07: e1 80 80 80 00                                                                                                 ; body_size = 97
+0a0c: 01 01 7f                                                                                                       ; i32 r(1)
+0a0f: 20 00 41 ff ff ff 01 71 21 00                                                                                  ; buf_re &= 0x3fffff
+; Pass 0: 64 x fft_1d_x4(buf_re, 0x640000, r, 1)
+0a19: 02 40 03 40 20 01 41 80 02 4f 0d 01                                                                            ; if (r >=u 256) br
+0a25: 20 00 41 80 80 90 03 20 01 41 01 10 07                                                                         ; call fft_1d_x4(buf_re, 0x640000, r, 1)
+0a32: 20 01 41 04 6a 21 01 0c 00 0b 0b                                                                               ; r += 4
+; Pass 1: 64 x fft_1d_x4(0x640000, buf_re, r, 0)
+0a3d: 41 00 21 01                                                                                                    ; r = 0
+0a41: 02 40 03 40 20 01 41 80 02 4f 0d 01                                                                            ; if (r >=u 256) br
+0a4d: 41 80 80 90 03 20 00 20 01 41 00 10 07                                                                         ; call fft_1d_x4(0x640000, buf_re, r, 0)
+0a5a: 20 01 41 04 6a 21 01 0c 00 0b 0b                                                                               ; r += 4
+0a65: 0f                                                                                                             ; return
+0a66: 00 00 00 00 00 00                                                                                              ; slack (6 B -> total 96 B)
+0a6c: 0b                                                                                                             ; end
 
-; === Func 9: build_cascade(c_idx: i32) -> (), slot 1536 B ===
-0b22: 80 8c 80 80 00                                                                                        ; body_size = 1536
+; === Func 9: build_cascade(c_idx: i32) -> (), slot 2199 B ===
+0a6d: 97 91 80 80 00                                                                                                 ; body_size = 2199
 ; local slots -
-; i32: p_ptr(1),seed(2),hD_base(3),sl_base(4),ebp(5),off8(6),xp(7),xm(8),zp(9),zm(10),off16(11)
-; f32: L(12),U(13),amp(14),lam(15),wx(16),wz(17),kmin(18),kx(19),kz(20),k2(21),k(22),P(23),omega(24),s(25),c(26),s_h(27),s_d(28),dhx(29),dhz(30),Jxx(31),Jzz(32),dDxz(33),dDzx(34),J(35),maxh(36),minh(37),t0(38)
-0b27: 02 0b 7f 1b 7d                                                                                        ; 11 i32 (1..11), 27 f32 (12..38)
+; i32 - p_ptr(1),seed(2),hD_base(3),sl_base(4),ebp(5),off(6),xp(7),xm(8),zp(9),zm(10),off16(11)
+; f32 - L(12),U(13),amp(14),lam(15),wx(16),wz(17),kmin(18),kx(19),kz(20),k2(21),k(22),P(23),omega(24),s(25),c(26),s_h(27),s_d(28),...,maxh(36),minh(37),t0(38)
+; i32 extra - h0_base(39=0x27), pm(40=0x28), pp(41=0x29)
+; v128 - 42..67 (0x2a..0x43)
+0a72: 04 0b 7f 1b 7d 03 7f 1a 7b                                                                                     ; local decls
 ; c_idx &= 1; p_ptr = 0x485980 + c_idx * 32
-0b2c: 20 00 41 01 71 22 00                                                                                  ; c_idx &= 1
-0b33: 41 20 6c 41 80 b3 a1 02 6a 22 01                                                                      ; p_ptr = 0x485980 + c_idx*32 (0x485980 = 0x485800+0x180: 0x485980>>7=0x90b3 -> b3!)
-0b3e: 2a 02 00 21 0c                                                                                        ; L
-0b43: 20 01 2a 02 04 21 0d                                                                                  ; U
-0b4a: 20 01 2a 02 08 21 0e                                                                                  ; amp
-0b51: 20 01 2a 02 0c 21 0f                                                                                  ; lam
-0b58: 20 01 2a 02 10 21 10                                                                                  ; wx
-0b5f: 20 01 2a 02 14 21 11                                                                                  ; wz
-0b66: 20 01 2a 02 18 21 12                                                                                  ; kmin
-0b6d: 20 01 28 02 1c 21 02                                                                                  ; seed
-0b74: 41 80 80 e0 00 20 00 41 80 80 e0 00 6c 6a 21 03                                                       ; hD_base = 0x180000 + c_idx*0x180000
-0b84: 41 80 80 a0 01 20 00 41 80 80 e0 00 6c 6a 21 04                                                       ; sl_base = 0x280000 + c_idx*0x180000
-; Loop 1a (ONCE per cascade): cache static (A, phase0, n_01, kx_n, kz_n) at 0xc00000 + c_idx*0x200000 (stride 32 B)
-; check i32[0x485074 + c_idx*4] == 0
-0b94: 20 00 41 04 6c 28 02 f4 a0 a1 02 45 04 40                                                             ; if (!spec_ready[c_idx])
-0ba2: 02 40 03 40                                                                                           ; block $sp_done, loop $sp
-0ba6: 20 05 41 80 80 04 4f 0d 01                                                                            ; if (ebp >=u 65536) br $sp_done
-0baf: 43 db 0f c9 40 20 0c 95 21 26                                                                         ; t0 = 2*pi / L
-0bb9: 20 05 41 18 74 41 18 75 b2 20 26 94 21 13                                                             ; kx
-0bc7: 20 05 41 08 76 41 18 74 41 18 75 b2 20 26 94 21 14                                                    ; kz
-0bd8: 20 13 20 13 94 20 14 20 14 94 92 22 15 91 21 16                                                       ; k2 = kx^2+kz^2, k = sqrt(k2)
-; off16(local 11) = 0xc00000 + c_idx*0x200000 + (ebp&65535)*32
-0be8: 41 80 80 80 06 20 00 41 80 80 80 01 6c 6a 20 05 41 ff ff 03 71 41 20 6c 6a 21 0b                      ; spec_ptr in local 11
-0c03: 20 16 20 12 43 bd 37 86 35 97 5e 04 40                                                                ; if (k > max(kmin, 1e-6))
-0c10: 20 0d 20 0d 94 43 c3 f5 1c 41 95 20 16 94 21 26                                                       ; t0 = U*U/9.81 * k
-0c20: 43 00 00 80 bf 20 26 20 26 94 95 20 15 43 34 80 b7 b9 94 92 10 01                                     ; expf(-1/(t0*t0) + k2*-0.00035)
-0c36: 20 0e 94 20 15 95 20 15 95 21 17                                                                      ; P = ... * amp / k2 / k2
-0c41: 20 13 20 10 94 20 14 20 11 94 92 20 16 95 22 26                                                       ; dot
-0c51: 43 00 00 00 00 5e 04 7d                                                                               ; if (dot > 0)
-0c59: 20 26 20 26 94 22 26 20 26 94 43 9a 99 59 3f 94 43 9a 99 19 3e 92
-0c6f: 05
-0c70: 20 26 20 26 94 43 8f c2 f5 3d 94
-0c7b: 0b
-0c7c: 20 17 94 21 17                                                                                        ; P *= dir
-0c81: 20 16 43 c3 f5 1c 41 94 91 21 18                                                                      ; omega = sqrt(k*9.81)
-0c8c: 43 48 e1 5a 3f 43 c3 f5 1c 41 94 20 0d 95 21 26                                                       ; wp
-0c9c: 20 18 20 26 93 20 26 43 ec 51 b8 3d 94 95 22 26                                                       ; r
-0cac: 20 26 94 43 00 00 00 bf 94 10 01 43 33 33 13 40 94 43 00 00 80 3f 92                                  ; jonswap
-0cc3: 20 17 94 21 17                                                                                        ; P *= jonswap
-0cc8: 20 05 20 02 73 20 05 41 08 76 10 03 43 bd 37 86 35 97 10 02 8c 20 17 94 91 21 17                      ; A in local 23
-0ce3: 20 05 41 f5 07 6a 20 02 73 20 05 41 08 76 41 e9 f4 01 6a 10 03 43 db 0f c9 40 94 21 19                ; phase0 in local 25(s)
-0d00: 20 18 43 e5 b7 cb 3f 94 90 fc 00 22 07 41 01 48 04 40 41 01 21 07 0b                                  ; n in local 7
-0d17: 20 0b 20 17 38 02 00                                                                                  ; spec[0] = A
-0d1e: 20 0b 20 19 38 02 04                                                                                  ; spec[4] = phase0
-0d25: 20 0b 20 07 b2 38 02 08                                                                               ; spec[8] = f32(n) (exact)
-0d2d: 20 0b 20 13 20 16 95 38 02 0c                                                                         ; spec[12] = kx / k
-0d37: 20 0b 20 14 20 16 95 38 02 10                                                                         ; spec[16] = kz / k
-0d41: 05                                                                                                    ; else (A = 0)
-0d42: 20 0b 43 00 00 00 00 38 02 00
-0d4c: 0b
-0d4d: 20 05 41 01 6a 21 05 0c 00 0b 0b                                                                      ; ebp += 1
-0d58: 20 00 41 04 6c 41 01 36 02 f4 a0 a1 02                                                                ; spec_ready[c_idx] = 1
-0d65: 0b                                                                                                    ; end if (!spec_ready)
-; Loop 1b (EVERY frame, fast): advance phase from cached static spectrum (0xc00000 + c_idx*0x200000) -> H, Dx, Dz
-0d66: 41 00 21 05                                                                                           ; ebp = 0
-0d6a: 41 00 2a 02 80 a0 a1 02 43 cd cc cc 3d 94 21 18                                                       ; time_sec * 0.1 in local 24 (exact 1.0 at t=10s)
-0d7a: 02 40 03 40
-0d7e: 20 05 41 80 80 04 4f 0d 01                                                                            ; if (ebp >=u 65536) br $done
-0d87: 20 05 41 ff ff 03 71 41 08 6c 21 06                                                                   ; off8 = (ebp & 65535) * 8
-0d93: 41 80 80 80 06 20 00 41 80 80 80 01 6c 6a 20 05 41 ff ff 03 71 41 20 6c 6a 22 0b                      ; spec_ptr in local 11
-0dae: 2a 02 00 22 17 43 00 00 00 00 5e 04 40                                                                ; if ((A = spec[0]) > 0)
-0dbb: 20 0b 2a 02 04                                                                                        ; phase0
-0dc0: 20 0b 2a 02 08 20 18 94 22 26 20 26 fc 00 b2 93 43 db 0f c9 40 94                                     ; wt = (cy - trunc(cy)) * 2*pi
-0dd6: 93 10 00                                                                                              ; sincos(phase0 - wt)
-0dd9: 41 00 2a 02 a0 a0 a1 02 20 17 94 21 19                                                                ; s = sc_sin * A
-0de6: 41 00 2a 02 a4 a0 a1 02 20 17 94 21 1a                                                                ; c = sc_cos * A
-0df3: 20 06 20 1a 38 02 00 20 06 20 19 38 02 04                                                             ; H[off8] = (c, s)
-0e01: 20 0b 2a 02 0c 21 13 20 0b 2a 02 10 21 14                                                             ; kx_n, kz_n
-0e0f: 20 06 20 19 8c 20 13 94 38 02 80 80 20 20 06 20 1a 20 13 94 38 02 84 80 20                            ; Dx
-0e28: 20 06 20 19 8c 20 14 94 38 02 80 80 40 20 06 20 1a 20 14 94 38 02 84 80 40                            ; Dz
-0e41: 05                                                                                                    ; else (zero H, Dx, Dz)
-0e42: 20 06 43 00 00 00 00 38 02 00 20 06 43 00 00 00 00 38 02 04
-0e56: 20 06 43 00 00 00 00 38 02 80 80 20 20 06 43 00 00 00 00 38 02 84 80 20
-0e6e: 20 06 43 00 00 00 00 38 02 80 80 40 20 06 43 00 00 00 00 38 02 84 80 40
-0e86: 0b                                                                                                    ; end if
-0e87: 20 05 41 01 6a 21 05 0c 00 0b 0b                                                                      ; ebp += 1
-; 3x ifft_2d
-0e92: 41 00 10 08                                                                                           ; call ifft_2d(0)
-0e96: 41 80 80 20 10 08                                                                                     ; call ifft_2d(0x80000)
-0e9c: 41 80 80 c0 00 10 08                                                                                  ; call ifft_2d(0x100000)
-; Loop 2 - bake_surface (ebp = 0..65535)
-0ea3: 43 00 00 00 43 20 0c 95 22 1b                                                                         ; s_h = 128.0 / L
-0ead: 20 0f 94 21 1c                                                                                        ; s_d = s_h * lam
-0eb2: 41 00 21 05                                                                                           ; ebp = 0
-0eb6: 02 40 03 40                                                                                           ; block $bk_done, loop $bk
-0eba: 20 05 41 80 80 04 4f 0d 01                                                                            ; if (ebp >=u 65536) br $bk_done
-; xp, xm, zp, zm (byte offsets = idx*8, masked & 65535)
-0ec3: 20 05 41 80 fe 03 71 20 05 41 01 6a 41 ff 01 71 72 41 ff ff 03 71 41 08 6c 21 07                      ; xp = ((ebp&0xff00)|((ebp+1)&255))*8
-0ede: 20 05 41 80 fe 03 71 20 05 41 01 6b 41 ff 01 71 72 41 ff ff 03 71 41 08 6c 21 08                      ; xm
-0ef9: 20 05 41 80 02 6a 41 ff ff 03 71 41 08 6c 21 09                                                       ; zp = ((ebp+256)&65535)*8
-0f09: 20 05 41 80 02 6b 41 ff ff 03 71 41 08 6c 21 0a                                                       ; zm = ((ebp-256)&65535)*8
-0f19: 20 07 2a 02 00 20 08 2a 02 00 93 20 1b 94 21 1d                                                       ; dhx
-0f29: 20 09 2a 02 00 20 0a 2a 02 00 93 20 1b 94 21 1e                                                       ; dhz
-0f39: 20 07 2a 02 80 80 20 20 08 2a 02 80 80 20 93 20 1c 94 43 00 00 80 3f 92 21 1f                         ; Jxx = 1 + dDx_dx
-0f53: 20 09 2a 02 80 80 20 20 0a 2a 02 80 80 20 93 20 1c 94 21 21                                           ; dDxz
-0f67: 20 07 2a 02 80 80 40 20 08 2a 02 80 80 40 93 20 1c 94 21 22                                           ; dDzx
-0f7b: 20 09 2a 02 80 80 40 20 0a 2a 02 80 80 40 93 20 1c 94 43 00 00 80 3f 92 21 20                         ; Jzz = 1 + dDz_dz
-0f95: 20 1f 20 20 94 20 21 20 22 94 93 21 23                                                                ; J = Jxx*Jzz - dDxz*dDzx
-0fa2: 20 23 43 00 00 80 3e 97 21 26                                                                         ; t0 = max(J, 0.25)
-0fac: 20 05 41 ff ff 03 71 41 08 6c 21 06                                                                   ; off8
-0fb8: 20 03 20 05 41 ff ff 03 71 41 10 6c 6a 21 0b                                                          ; off16 = hD_base + (ebp&65535)*16
-; h = H[off8]; track maxh/minh
-0fc7: 20 06 2a 02 00 22 19                                                                                  ; h in local 25(s)
-0fce: 20 05 45 04 40 20 19 21 24 20 19 21 25 05 20 24 20 19 97 21 24 20 25 20 19 96 21 25 0b                ; track maxh(36), minh(37)
-; store hD = (h, Dx*lam, Dz*lam, J)
-0feb: 20 0b 20 19 38 02 00                                                                                  ; hD[0] = h
-0ff2: 20 0b 20 06 2a 02 80 80 20 20 0f 94 38 02 04                                                          ; hD[4] = Dx*lam
-1001: 20 0b 20 06 2a 02 80 80 40 20 0f 94 38 02 08                                                          ; hD[8] = Dz*lam
-1010: 20 0b 20 23 38 02 0c                                                                                  ; hD[12] = J
-; store sl = (sx, sz) at sl_base + off8
-1017: 20 04 20 06 6a 22 0b                                                                                  ; sl_addr in off16(11)
-101e: 20 1e 20 22 94 20 1d 20 20 94 93 20 26 95 38 02 00                                                    ; sx = (dhz*dDzx - dhx*Jzz)/denom
-102f: 20 0b 20 1d 20 21 94 20 1e 20 1f 94 93 20 26 95 38 02 04                                              ; sz = (dhx*dDxz - dhz*Jxx)/denom
-1042: 20 05 41 01 6a 21 05 0c 00 0b 0b                                                                      ; ebp += 1; br $bk
+0a7b: 20 00 41 01 71 22 00                                                                                           ; c_idx &= 1
+0a82: 41 20 6c 41 80 b3 a1 02 6a 22 01                                                                               ; p_ptr = 0x485980 + c_idx*32
+0a8d: 2a 02 00 21 0c                                                                                                 ; L
+0a92: 20 01 2a 02 04 21 0d                                                                                           ; U
+0a99: 20 01 2a 02 08 21 0e                                                                                           ; amp
+0aa0: 20 01 2a 02 0c 21 0f                                                                                           ; lam
+0aa7: 20 01 2a 02 10 21 10                                                                                           ; wx
+0aae: 20 01 2a 02 14 21 11                                                                                           ; wz
+0ab5: 20 01 2a 02 18 21 12                                                                                           ; kmin
+0abc: 20 01 28 02 1c 21 02                                                                                           ; seed
+0ac3: 41 80 80 e0 00 20 00 41 80 80 e0 00 6c 6a 21 03                                                                ; hD_base = 0x180000 + c_idx*0x180000
+0ad3: 41 80 80 a0 01 20 00 41 80 80 e0 00 6c 6a 21 04                                                                ; sl_base = 0x280000 + c_idx*0x180000
+0ae3: 41 80 80 80 06 20 00 41 80 80 80 01 6c 6a 21 27                                                                ; h0_base = 0xc00000 + c_idx*0x200000
+; Loop 1a (ONCE per cascade): cache static SoA (amp, ph, n, kx_n, kz_n) at h0_base + {0, 0x40000, 0x80000, 0xc0000, 0x100000}
+0af3: 20 00 41 04 6c 28 02 f4 a0 a1 02 45 04 40                                                                      ; if (!spec_ready[c_idx])
+0b01: 02 40 03 40                                                                                                    ; block $sp_done, loop $sp
+0b05: 20 05 41 80 80 04 4f 0d 01                                                                                     ; if (ebp >=u 65536) br $sp_done
+0b0e: 43 db 0f c9 40 20 0c 95 21 26                                                                                  ; t0 = 2*pi / L
+0b18: 20 05 41 18 74 41 18 75 b2 20 26 94 21 13                                                                      ; kx
+0b26: 20 05 41 08 76 41 18 74 41 18 75 b2 20 26 94 21 14                                                             ; kz
+0b37: 20 13 20 13 94 20 14 20 14 94 92 22 15 91 21 16                                                                ; k2 = kx^2+kz^2, k = sqrt(k2)
+0b47: 20 27 20 05 41 ff ff 03 71 41 02 74 6a 21 0b                                                                   ; spec_ptr = h0_base + ((ebp&65535)<<2)
+0b56: 20 16 20 12 43 bd 37 86 35 97 5e 04 40                                                                         ; if (k > max(kmin, 1e-6))
+0b63: 20 0d 20 0d 94 43 c3 f5 1c 41 95 20 16 94 21 26                                                                ; t0 = U*U/9.81 * k
+0b73: 43 00 00 80 bf 20 26 20 26 94 95 20 15 43 34 80 b7 b9 94 92 10 01                                              ; expf(-1/(t0*t0) + k2*-0.00035)
+0b89: 20 0e 94 20 15 95 20 15 95 21 17                                                                               ; P = ... * amp / k2 / k2
+0b94: 20 13 20 10 94 20 14 20 11 94 92 20 16 95 22 26                                                                ; dot
+0ba4: 43 00 00 00 00 5e 04 7d                                                                                        ; if (dot > 0)
+0bac: 20 26 20 26 94 22 26 20 26 94 43 9a 99 59 3f 94 43 9a 99 19 3e 92
+0bc2: 05
+0bc3: 20 26 20 26 94 43 8f c2 f5 3d 94
+0bce: 0b
+0bcf: 20 17 94 21 17                                                                                                 ; P *= dir
+0bd4: 20 16 43 c3 f5 1c 41 94 91 21 18                                                                               ; omega = sqrt(k*9.81)
+0bdf: 43 48 e1 5a 3f 43 c3 f5 1c 41 94 20 0d 95 21 26                                                                ; wp
+0bef: 20 18 20 26 93 20 26 43 ec 51 b8 3d 94 95 22 26                                                                ; r
+0bff: 20 26 94 43 00 00 00 bf 94 10 01 43 33 33 13 40 94 43 00 00 80 3f 92                                           ; jonswap
+0c16: 20 17 94 21 17                                                                                                 ; P *= jonswap
+0c1b: 20 05 20 02 73 20 05 41 08 76 10 03 43 bd 37 86 35 97 10 02 8c 20 17 94 91 21 17                               ; A in local 23
+0c36: 20 05 41 f5 07 6a 20 02 73 20 05 41 08 76 41 e9 f4 01 6a 10 03 43 db 0f c9 40 94 21 19                         ; phase0 in local 25(s)
+0c53: 20 18 43 e5 b7 cb 3f 94 90 fc 00 22 07 41 01 48 04 40 41 01 21 07 0b                                           ; n in local 7
+0c6a: 20 0b 20 17 38 02 00                                                                                           ; amp[idx] = A
+0c71: 20 0b 20 19 38 02 80 80 10                                                                                     ; ph[idx] = phase0 (+0x40000)
+0c7a: 20 0b 20 07 b2 38 02 80 80 20                                                                                  ; n[idx] = f32(n) (+0x80000)
+0c84: 20 0b 20 13 20 16 95 38 02 80 80 30                                                                            ; kx_n[idx] = kx/k (+0xc0000)
+0c90: 20 0b 20 14 20 16 95 38 02 80 80 40                                                                            ; kz_n[idx] = kz/k (+0x100000)
+0c9c: 05                                                                                                             ; else (A = 0)
+0c9d: 20 0b 43 00 00 00 00 38 02 00
+0ca7: 0b
+0ca8: 20 05 41 01 6a 21 05 0c 00 0b 0b                                                                               ; ebp += 1
+0cb3: 20 00 41 04 6c 41 01 36 02 f4 a0 a1 02                                                                         ; spec_ready[c_idx] = 1
+0cc0: 0b                                                                                                             ; end if (!spec_ready)
+; Loop 1b (EVERY frame): 4-wide f32x4 SIMD spectrum synthesis with branchless f32x4 sincos -> SoA H, Dx, Dz
+0cc1: 41 00 2a 02 80 a0 a1 02 43 cd cc cc 3d 94 fd 13 21 2a                                                          ; v_t10 = splat(time_sec * 0.1)
+0cd3: 43 db 0f c9 40 fd 13 21 2b 43 83 f9 22 3f fd 13 21 2c 43 db 0f c9 3f fd 13 21 2d                               ; v_twopi, v_2opi, v_pio2
+0cee: 43 00 00 80 3f fd 13 21 2e 43 00 00 00 00 fd 13 21 2f                                                          ; v_one, v_zero
+0d00: 43 01 0d 50 b9 fd 13 21 30 43 89 88 08 3c fd 13 21 31 43 ab aa 2a be fd 13 21 32                               ; v_s7, v_s5, v_s3
+0d1b: 43 61 0b b6 ba fd 13 21 33 43 ab aa 2a 3d fd 13 21 34 43 00 00 00 bf fd 13 21 35                               ; v_c6, v_c4, v_c2
+0d36: 41 01 fd 11 21 36 41 02 fd 11 21 37                                                                            ; v_i1 = splat(1), v_i2 = splat(2)
+0d42: 41 00 21 05                                                                                                    ; ebp = 0
+0d46: 02 40 03 40 20 05 41 80 80 04 4f 0d 01                                                                         ; block, loop; if (ebp >=u 65536) br
+0d53: 20 05 41 fc ff 03 71 41 02 74 22 06 20 27 6a 22 0b                                                             ; off = (ebp&65532)<<2; hp = h0_base + off
+0d64: fd 00 02 00 22 38 20 2f fd 44 21 43                                                                            ; v_amp = amp[hp]; v_mpos = (v_amp > 0)
+0d70: 20 0b fd 00 02 80 80 10                                                                                        ; ph[hp]
+0d78: 20 0b fd 00 02 80 80 20 20 2a fd e6 01 22 39                                                                   ; v_cyc = n[hp] * v_t10
+0d87: 20 39 fd f8 01 fd fa 01 fd e5 01 20 2b fd e6 01 fd e5 01 22 39                                                 ; v_ang = ph - (cyc - trunc(cyc))*2pi
+; branchless 4-wide f32x4 sincos(v_ang)
+0d9c: 20 2c fd e6 01 fd 6a fd f8 01 22 3a                                                                            ; v_q = trunc_sat(nearest(v_ang * 2/pi))
+0da8: 20 39 20 3a fd fa 01 20 2d fd e6 01 fd e5 01 22 3b                                                             ; v_r = v_ang - f32(v_q) * pi/2
+0db9: 20 3b fd e6 01 21 3c                                                                                           ; v_r2 = v_r * v_r
+; v_s = v_r * (((v_s7*r2 + v_s5)*r2 + v_s3)*r2 + 1)
+0dc0: 20 3b 20 30 20 3c fd e6 01 20 31 fd e4 01 20 3c fd e6 01 20 32 fd e4 01 20 3c fd e6 01 20 2e fd e4 01 fd e6 01 21 3d
+; v_c = ((v_c6*r2 + v_c4)*r2 + v_c2)*r2 + 1
+0de7: 20 33 20 3c fd e6 01 20 34 fd e4 01 20 3c fd e6 01 20 35 fd e4 01 20 3c fd e6 01 20 2e fd e4 01 21 3e
+; quadrant (q & 1) swap + (q & 2) sign flip
+0e09: 20 3a 20 36 fd 4e 20 36 fd 37 22 3f                                                                            ; v_m1 = (v_q & 1) == 1
+0e15: 20 3e 20 3d 20 3f fd 52 21 41                                                                                  ; v_s1 = bitselect(v_c, v_s, v_m1)
+0e1f: 20 3d fd e1 01 20 3e 20 3f fd 52 21 40                                                                         ; v_c1 = bitselect(-v_s, v_c, v_m1)
+0e2c: 20 3a 20 37 fd 4e 41 1e fd ab 01 22 3f                                                                         ; v_sgn = (v_q & 2) << 30
+0e39: 20 41 fd 51 20 38 fd e6 01 20 43 fd 4e 21 41                                                                   ; v_hi = ((v_s1 ^ v_sgn) * v_amp) & v_mpos
+0e48: 20 40 20 3f fd 51 20 38 fd e6 01 20 43 fd 4e 21 40                                                             ; v_hr = ((v_c1 ^ v_sgn) * v_amp) & v_mpos
+0e59: 20 41 fd e1 01 20 43 fd 4e 21 42                                                                               ; v_nhi = (-v_hi) & v_mpos
+; store SoA H_re, H_im, Dx_re, Dx_im, Dz_re, Dz_im
+0e64: 20 06 20 40 fd 0b 02 00 20 06 20 41 fd 0b 02 80 80 10                                                          ; H_re[off], H_im[off]
+0e76: 20 0b fd 00 02 80 80 30 21 3d                                                                                  ; v_kxn = kx_n[hp]
+0e80: 20 06 20 42 20 3d fd e6 01 20 43 fd 4e fd 0b 02 80 80 20                                                       ; Dx_re[off] = (-hi * kxn) & v_mpos
+0e93: 20 06 20 40 20 3d fd e6 01 20 43 fd 4e fd 0b 02 80 80 30                                                       ; Dx_im[off] = (hr * kxn) & v_mpos
+0ea6: 20 0b fd 00 02 80 80 40 21 3d                                                                                  ; v_kzn = kz_n[hp]
+0eb0: 20 06 20 42 20 3d fd e6 01 20 43 fd 4e fd 0b 02 80 80 40                                                       ; Dz_re[off] = (-hi * kzn) & v_mpos
+0ec3: 20 06 20 40 20 3d fd e6 01 20 43 fd 4e fd 0b 02 80 80 50                                                       ; Dz_im[off] = (hr * kzn) & v_mpos
+0ed6: 20 05 41 04 6a 21 05 0c 00 0b 0b                                                                               ; ebp += 4; br
+; 3x zero-transpose SoA ifft_2d -> leaves real parts in H_re(0x0), Dx_re(0x80000), Dz_re(0x100000)
+0ee1: 41 00 10 08                                                                                                    ; call ifft_2d(0x000000)
+0ee5: 41 80 80 20 10 08                                                                                              ; call ifft_2d(0x080000)
+0eeb: 41 80 80 c0 00 10 08                                                                                           ; call ifft_2d(0x100000)
+; Loop 2 (EVERY frame): 4-wide f32x4 SIMD bake_surface (z = 0..255, x = 0..252 step 4)
+0ef2: 43 00 00 00 43 20 0c 95 22 1b fd 13 21 2a                                                                      ; s_h = 128/L; v_sh = splat(s_h)
+0f00: 20 1b 20 0f 94 fd 13 21 2b 20 0f fd 13 21 2c 43 00 00 80 3e fd 13 21 2d                                        ; v_sd, v_lam, v_025 (v_one=0x2e already 1.0)
+0f18: 41 00 fd 00 02 00 22 2f 21 30                                                                                  ; v_maxh = v_minh = H_re[0..3]
+0f22: 41 00 21 05                                                                                                    ; z = 0
+0f26: 02 40 03 40 20 05 41 80 02 4f 0d 01                                                                            ; block $z_done, loop $z; if (z >=u 256) br
+0f32: 20 05 41 ff 01 71 41 0a 74 21 06                                                                               ; row = (z&255)<<10
+0f3d: 20 05 41 01 6a 41 ff 01 71 41 0a 74 21 09                                                                      ; zp = ((z+1)&255)<<10
+0f4b: 20 05 41 01 6b 41 ff 01 71 41 0a 74 21 0a                                                                      ; zm = ((z-1)&255)<<10
+0f59: 41 00 21 07                                                                                                    ; x = 0
+0f5d: 02 40 03 40 20 07 41 80 02 4f 0d 01                                                                            ; block $x_done, loop $x; if (x >=u 256) br
+0f69: 20 07 41 fc 01 71 41 02 74 22 08 20 06 6a 21 0b                                                                ; x4 = (x&252)<<2; cur = row + x4
+0f79: 20 06 20 07 41 01 6b 41 ff 01 71 41 02 74 6a 21 28                                                             ; pm = row + (((x-1)&255)<<2)
+0f8a: 20 06 20 07 41 04 6a 41 ff 01 71 41 02 74 6a 21 29                                                             ; pp = row + (((x+4)&255)<<2)
+; H: v_h, track v_maxh/v_minh, dhx, dhz
+0f9b: 20 0b fd 00 02 00 22 31 20 2f fd e9 01 21 2f 20 31 20 30 fd e8 01 21 30                                        ; v_h = H[cur]; update v_maxh, v_minh
+0fb3: 20 29 20 31 20 31 fd 0d 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 00 01 02 03 fd 56 02 00 03                         ; h_xp = [h1,h2,h3,H[pp]]
+0fd0: 20 28 20 31 20 31 fd 0d 0c 0d 0e 0f 00 01 02 03 04 05 06 07 08 09 0a 0b fd 56 02 00 00                         ; h_xm = [H[pm],h0,h1,h2]
+0fed: fd e5 01 20 2a fd e6 01 21 34                                                                                  ; v_dhx = (h_xp - h_xm) * v_sh
+0ff7: 20 09 20 08 6a fd 00 02 00 20 0a 20 08 6a fd 00 02 00 fd e5 01 20 2a fd e6 01 21 35                            ; v_dhz = (H[zp+x4] - H[zm+x4]) * v_sh
+; Dx: v_dx, Jxx, dDxz
+1013: 20 0b fd 00 02 80 80 20 21 32                                                                                  ; v_dx = Dx[cur]
+101d: 20 29 20 32 20 32 fd 0d 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 00 01 02 03 fd 56 02 80 80 20 03                   ; dx_xp
+103c: 20 28 20 32 20 32 fd 0d 0c 0d 0e 0f 00 01 02 03 04 05 06 07 08 09 0a 0b fd 56 02 80 80 20 00                   ; dx_xm
+105b: fd e5 01 20 2b fd e6 01 20 2e fd e4 01 21 36                                                                   ; v_jxx = (dx_xp - dx_xm)*v_sd + 1
+106a: 20 09 20 08 6a fd 00 02 80 80 20 20 0a 20 08 6a fd 00 02 80 80 20 fd e5 01 20 2b fd e6 01 21 38                ; v_ddxz
+; Dz: v_dz, dDzx, Jzz
+108a: 20 0b fd 00 02 80 80 40 21 33                                                                                  ; v_dz = Dz[cur]
+1094: 20 29 20 33 20 33 fd 0d 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 00 01 02 03 fd 56 02 80 80 40 03                   ; dz_xp
+10b3: 20 28 20 33 20 33 fd 0d 0c 0d 0e 0f 00 01 02 03 04 05 06 07 08 09 0a 0b fd 56 02 80 80 40 00                   ; dz_xm
+10d2: fd e5 01 20 2b fd e6 01 21 39                                                                                  ; v_ddzx = (dz_xp - dz_xm)*v_sd
+10dc: 20 09 20 08 6a fd 00 02 80 80 40 20 0a 20 08 6a fd 00 02 80 80 40 fd e5 01 20 2b fd e6 01 20 2e fd e4 01 21 37 ; v_jzz
+; J, den, sx, sz
+1101: 20 36 20 37 fd e6 01 20 38 20 39 fd e6 01 fd e5 01 22 3a 20 2d fd e9 01 21 3b                                  ; v_J, v_den = max(v_J, 0.25)
+111b: 20 35 20 39 fd e6 01 20 34 20 37 fd e6 01 fd e5 01 20 3b fd e7 01 21 3c                                        ; v_sx = (dhz*dDzx - dhx*Jzz)/den
+1133: 20 34 20 38 fd e6 01 20 35 20 36 fd e6 01 fd e5 01 20 3b fd e7 01 21 3d                                        ; v_sz = (dhx*dDxz - dhz*Jxx)/den
+; store sl (2x v128.store at sl_base + (cur<<1))
+114b: 20 04 20 0b 41 01 74 6a 22 28                                                                                  ; sl_ptr in local 0x28
+1155: 20 3c 20 3d fd 0d 00 01 02 03 10 11 12 13 04 05 06 07 14 15 16 17 fd 0b 02 00                                  ; sl[0..1]
+116f: 20 28 20 3c 20 3d fd 0d 08 09 0a 0b 18 19 1a 1b 0c 0d 0e 0f 1c 1d 1e 1f fd 0b 02 10                            ; sl[2..3]
+; store hD (4x4 transpose -> 4x v128.store at hD_base + (cur<<2))
+118b: 20 32 20 2c fd e6 01 21 32 20 33 20 2c fd e6 01 21 33                                                          ; v_dx *= lam; v_dz *= lam
+119d: 20 31 20 32 fd 0d 00 01 02 03 10 11 12 13 04 05 06 07 14 15 16 17 21 3e                                        ; t0 = [h0,dx0,h1,dx1]
+11b5: 20 31 20 32 fd 0d 08 09 0a 0b 18 19 1a 1b 0c 0d 0e 0f 1c 1d 1e 1f 21 3f                                        ; t1 = [h2,dx2,h3,dx3]
+11cd: 20 33 20 3a fd 0d 00 01 02 03 10 11 12 13 04 05 06 07 14 15 16 17 21 40                                        ; t2 = [dz0,J0,dz1,J1]
+11e5: 20 33 20 3a fd 0d 08 09 0a 0b 18 19 1a 1b 0c 0d 0e 0f 1c 1d 1e 1f 21 41                                        ; t3 = [dz2,J2,dz3,J3]
+11fd: 20 03 20 0b 41 02 74 6a 22 29                                                                                  ; hD_ptr in local 0x29
+1207: 20 3e 20 40 fd 0d 00 01 02 03 04 05 06 07 10 11 12 13 14 15 16 17 fd 0b 02 00                                  ; hD[0]
+1221: 20 29 20 3e 20 40 fd 0d 08 09 0a 0b 0c 0d 0e 0f 18 19 1a 1b 1c 1d 1e 1f fd 0b 02 10                            ; hD[1]
+123d: 20 29 20 3f 20 41 fd 0d 00 01 02 03 04 05 06 07 10 11 12 13 14 15 16 17 fd 0b 02 20                            ; hD[2]
+1259: 20 29 20 3f 20 41 fd 0d 08 09 0a 0b 0c 0d 0e 0f 18 19 1a 1b 1c 1d 1e 1f fd 0b 02 30                            ; hD[3]
+1275: 20 07 41 04 6a 21 07 0c 00 0b 0b                                                                               ; x += 4; br $x
+1280: 20 05 41 01 6a 21 05 0c 00 0b 0b                                                                               ; z += 1; br $z
+; reduce v_maxh (0x2f) -> maxh (0x24) and v_minh (0x30) -> minh (0x25)
+128b: 20 2f fd 1f 00 20 2f fd 1f 01 97 20 2f fd 1f 02 20 2f fd 1f 03 97 97 21 24                                     ; maxh = max(l0..l3)
+12a4: 20 30 fd 1f 00 20 30 fd 1f 01 96 20 30 fd 1f 02 20 30 fd 1f 03 96 96 21 25                                     ; minh = min(l0..l3)
 ; epilogue - update last_max_h, H_max_exact, last_min_h, H_min_exact
-104d: 41 00 20 24 43 8f c2 f5 3c 92 22 24 38 02 8c a0 a1 02                                                 ; last_max_h = maxh + 0.03
-105f: 41 00 41 00 2a 02 84 a0 a1 02 20 24 92 38 02 84 a0 a1 02                                              ; H_max_exact += last_max_h
-1072: 41 00 20 25 43 8f c2 f5 3c 93 22 25 38 02 90 a0 a1 02                                                 ; last_min_h = minh - 0.03
-1084: 41 00 41 00 2a 02 88 a0 a1 02 20 25 92 38 02 88 a0 a1 02                                              ; H_min_exact += last_min_h
-1097: 0f                                                                                                    ; return
-1098: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                       ; slack (16)
-10a8: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                       ; slack (32)
-10b8: 00 00 00 00 00 00 00 00 00 00 00 00                                                                   ; slack (44)
-10c4: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00       ; slack (+32)
-10e4: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00       ; slack (+64)
-1104: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ; slack (+98)
-1126: 0b                                                                                                    ; end
+12bd: 41 00 20 24 43 8f c2 f5 3c 92 22 24 38 02 8c a0 a1 02                                                          ; last_max_h = maxh + 0.03
+12cf: 41 00 41 00 2a 02 84 a0 a1 02 20 24 92 38 02 84 a0 a1 02                                                       ; H_max_exact += last_max_h
+12e2: 41 00 20 25 43 8f c2 f5 3c 93 22 25 38 02 90 a0 a1 02                                                          ; last_min_h = minh - 0.03
+12f4: 41 00 41 00 2a 02 88 a0 a1 02 20 25 92 38 02 88 a0 a1 02                                                       ; H_min_exact += last_min_h
+1307: 0f                                                                                                             ; return
+1308: 0b                                                                                                             ; end
 
-; === Func 10: build_block_bounds() -> (), slot 448 B ===
-1127: c0 83 80 80 00                                                                                        ; body_size = 448
+; === Func 10: build_block_bounds() -> (), slot 406 B ===
+1309: 96 83 80 80 00                                                                                                 ; body_size = 406
 ; local slots - i32 i(0),b(1),dz(2),dx(3),nb(4), f32 h(5),mx(6),mn(7)
-112c: 02 05 7f 03 7d                                                                                        ; local decls
-; Pass 0 - init 1024 raw_max=-80, raw_min=+80
-1131: 02 40 03 40                                                                                           ; block $p0_done, loop $p0
-1135: 20 00 41 80 08 4f 0d 01                                                                               ; if (i >=u 1024) br $p0_done
-113d: 20 00 41 ff 07 71 41 04 6c 22 01                                                                      ; b = (i&1023)*4
-1148: 43 00 00 a0 c2 38 02 80 a0 a0 02                                                                      ; raw_max[b] = -80.0
-1153: 20 01 43 00 00 a0 42 38 02 80 c0 a0 02                                                                ; raw_min[b] = 80.0
-1160: 20 00 41 01 6a 21 00 0c 00 0b 0b                                                                      ; i += 1
-; Pass 1 - scan 65536 texels of hD_c0 into 32x32 raw_max/raw_min
-116b: 41 00 21 00                                                                                           ; i = 0
-116f: 02 40 03 40                                                                                           ; block $p1_done, loop $p1
-1173: 20 00 41 80 80 04 4f 0d 01                                                                            ; if (i >=u 65536) br $p1_done
-117c: 20 00 41 ff ff 03 71 41 10 6c 2a 02 80 80 60 21 05                                                    ; h = hD_c0[(i&65535)*16]
-118d: 20 00 41 03 76 41 1f 71 20 00 41 0b 76 41 1f 71 41 05 74 72 41 ff 07 71 41 04 6c 21 01                ; b = (((i>>>3)&31)|(((i>>>11)&31)<<5))*4
-11aa: 20 01 20 01 2a 02 80 a0 a0 02 20 05 97 38 02 80 a0 a0 02                                              ; raw_max[b] = max(..., h)
-11bd: 20 01 20 01 2a 02 80 c0 a0 02 20 05 96 38 02 80 c0 a0 02                                              ; raw_min[b] = min(..., h)
-11d0: 20 00 41 01 6a 21 00 0c 00 0b 0b                                                                      ; i += 1
+130e: 02 05 7f 03 7d                                                                                                 ; local decls
+; Pass 1 - 1024 blocks (32x32), each 8x8 pixels reduced in registers -> raw_max/raw_min (zero Pass 0 needed)
+1313: 02 40 03 40 20 00 41 80 08 4f 0d 01                                                                            ; block, loop; if (i >=u 1024) br
+131f: 43 00 00 a0 c2 21 06 43 00 00 a0 42 21 07                                                                      ; mx = -80.0, mn = +80.0
+132d: 20 00 41 1f 71 41 07 74 20 00 41 05 76 41 1f 71 41 0f 74 6a 21 01                                              ; base = ((i&31)<<7) + (((i>>>5)&31)<<15)
+1343: 41 00 21 02                                                                                                    ; rz = 0
+1347: 02 40 03 40 20 02 41 08 4f 0d 01                                                                               ; if (rz >=u 8) br
+1352: 20 01 20 02 41 07 71 41 0c 74 6a 21 04                                                                         ; p = base + ((rz&7)<<12)
+135f: 41 00 21 03                                                                                                    ; rx = 0
+1363: 02 40 03 40 20 03 41 08 4f 0d 01                                                                               ; if (rx >=u 8) br
+136e: 20 04 20 03 41 07 71 41 04 74 6a 2a 02 80 80 60 22 05                                                          ; h = hD0[p + ((rx&7)<<4)]
+1380: 20 06 97 21 06 20 07 20 05 96 21 07                                                                            ; mx = max(mx,h); mn = min(mn,h)
+138c: 20 03 41 01 6a 21 03 0c 00 0b 0b                                                                               ; rx += 1
+1397: 20 02 41 01 6a 21 02 0c 00 0b 0b                                                                               ; rz += 1
+13a2: 20 00 41 ff 07 71 41 02 74 22 01 20 06 38 02 80 a0 a0 02                                                       ; raw_max[b] = mx
+13b5: 20 01 20 07 38 02 80 c0 a0 02                                                                                  ; raw_min[b] = mn
+13bf: 20 00 41 01 6a 21 00 0c 00 0b 0b                                                                               ; i += 1
 ; Pass 2 - 3x3 periodic dilation + C1 bounds -> block_Hmax (0x483000) & block_Hmin (0x484000)
-11db: 41 00 21 00                                                                                           ; i = 0
-11df: 02 40 03 40                                                                                           ; block $p2_done, loop $p2
-11e3: 20 00 41 80 08 4f 0d 01                                                                               ; if (i >=u 1024) br $p2_done
-11eb: 43 00 00 a0 c2 21 06                                                                                  ; mx = -80.0
-11f2: 43 00 00 a0 42 21 07                                                                                  ; mn = +80.0
-11f9: 41 00 21 02                                                                                           ; dz = 0 (offset = dz - 1)
-11fd: 02 40 03 40                                                                                           ; block $dz_done, loop $dz
-1201: 20 02 41 03 4f 0d 01                                                                                  ; if (dz >=u 3) br $dz_done
-1208: 41 00 21 03                                                                                           ; dx = 0 (offset = dx - 1)
-120c: 02 40 03 40                                                                                           ; block $dx_done, loop $dx
-1210: 20 03 41 03 4f 0d 01                                                                                  ; if (dx >=u 3) br $dx_done
-1217: 20 00 20 03 6a 41 01 6b 41 1f 71                                                                      ; (i + dx - 1) & 31
-1222: 20 00 41 05 76 20 02 6a 41 01 6b 41 1f 71 41 05 74 72 41 ff 07 71 41 04 6c 21 04                      ; nb = (...) * 4
-123d: 20 06 20 04 2a 02 80 a0 a0 02 97 21 06                                                                ; mx = max(mx, raw_max[nb])
-124a: 20 07 20 04 2a 02 80 c0 a0 02 96 21 07                                                                ; mn = min(mn, raw_min[nb])
-1257: 20 03 41 01 6a 21 03 0c 00 0b 0b                                                                      ; dx += 1
-1262: 20 02 41 01 6a 21 02 0c 00 0b 0b                                                                      ; dz += 1
-126d: 20 00 41 ff 07 71 41 04 6c 22 01                                                                      ; b = (i&1023)*4
-1278: 20 06 41 00 2a 02 8c a0 a1 02 92 43 8f c2 f5 3c 92 38 02 80 e0 a0 02                                  ; block_Hmax[b] = mx + last_max_h + 0.03
-128f: 20 01 20 07 41 00 2a 02 90 a0 a1 02 92 43 8f c2 f5 3c 93 38 02 80 80 a1 02                            ; block_Hmin[b] = mn + last_min_h - 0.03
-12a8: 20 00 41 01 6a 21 00 0c 00 0b 0b                                                                      ; i += 1
-12b3: 0f                                                                                                    ; return
-12b4: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                       ; slack (16)
-12c4: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                       ; slack (32)
-12d4: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                       ; slack (48)
-12e4: 00 00 00 00 00 00 00                                                                                  ; slack (55 -> total 448 B)
-12eb: 0b                                                                                                    ; end
+13ca: 41 00 21 00                                                                                                    ; i = 0
+13ce: 02 40 03 40                                                                                                    ; block $p2_done, loop $p2
+13d2: 20 00 41 80 08 4f 0d 01                                                                                        ; if (i >=u 1024) br $p2_done
+13da: 43 00 00 a0 c2 21 06                                                                                           ; mx = -80.0
+13e1: 43 00 00 a0 42 21 07                                                                                           ; mn = +80.0
+13e8: 41 00 21 02                                                                                                    ; dz = 0 (offset = dz - 1)
+13ec: 02 40 03 40                                                                                                    ; block $dz_done, loop $dz
+13f0: 20 02 41 03 4f 0d 01                                                                                           ; if (dz >=u 3) br $dz_done
+13f7: 41 00 21 03                                                                                                    ; dx = 0 (offset = dx - 1)
+13fb: 02 40 03 40                                                                                                    ; block $dx_done, loop $dx
+13ff: 20 03 41 03 4f 0d 01                                                                                           ; if (dx >=u 3) br $dx_done
+1406: 20 00 20 03 6a 41 01 6b 41 1f 71                                                                               ; (i + dx - 1) & 31
+1411: 20 00 41 05 76 20 02 6a 41 01 6b 41 1f 71 41 05 74 72 41 ff 07 71 41 04 6c 21 04                               ; nb = (...) * 4
+142c: 20 06 20 04 2a 02 80 a0 a0 02 97 21 06                                                                         ; mx = max(mx, raw_max[nb])
+1439: 20 07 20 04 2a 02 80 c0 a0 02 96 21 07                                                                         ; mn = min(mn, raw_min[nb])
+1446: 20 03 41 01 6a 21 03 0c 00 0b 0b                                                                               ; dx += 1
+1451: 20 02 41 01 6a 21 02 0c 00 0b 0b                                                                               ; dz += 1
+145c: 20 00 41 ff 07 71 41 04 6c 22 01                                                                               ; b = (i&1023)*4
+1467: 20 06 41 00 2a 02 8c a0 a1 02 92 43 8f c2 f5 3c 92 38 02 80 e0 a0 02                                           ; block_Hmax[b] = mx + last_max_h + 0.03
+147e: 20 01 20 07 41 00 2a 02 90 a0 a1 02 92 43 8f c2 f5 3c 93 38 02 80 80 a1 02                                     ; block_Hmin[b] = mn + last_min_h - 0.03
+1497: 20 00 41 01 6a 21 00 0c 00 0b 0b                                                                               ; i += 1
+14a2: 0f                                                                                                             ; return
+14a3: 0b                                                                                                             ; end
 
 
 ; === Func 11: prepare(time_sec: f32) -> i32, slot 96 B ===
-12ec: e0 80 80 80 00                                                                                        ; body_size = 96
-12f1: 00                                                                                                    ; 0 locals
-12f2: 41 00 20 00 38 02 80 a0 a1 02                                                                         ; store time_sec at 0x485000
-12fc: 41 00 28 02 ec a0 a1 02 45 04 40 10 06 0b                                                             ; if (!twiddles_ready) call init_twiddles
-130a: 41 00 43 00 00 00 00 38 02 84 a0 a1 02                                                                ; H_max_exact = 0.0
-1317: 41 00 43 00 00 00 00 38 02 88 a0 a1 02                                                                ; H_min_exact = 0.0
-1324: 41 00 10 09                                                                                           ; call build_cascade(0)
-1328: 41 01 10 09                                                                                           ; call build_cascade(1)
-132c: 10 0a                                                                                                 ; call build_block_bounds()
-132e: 41 00 0f                                                                                              ; return 0
-1331: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00          ; slack (31 B -> total 96 B)
-1350: 0b                                                                                                    ; end
+14a4: e0 80 80 80 00                                                                                                 ; body_size = 96
+14a9: 00                                                                                                             ; 0 locals
+14aa: 41 00 20 00 38 02 80 a0 a1 02                                                                                  ; store time_sec at 0x485000
+14b4: 41 00 28 02 ec a0 a1 02 45 04 40 10 06 0b                                                                      ; if (!twiddles_ready) call init_twiddles
+14c2: 41 00 43 00 00 00 00 38 02 84 a0 a1 02                                                                         ; H_max_exact = 0.0
+14cf: 41 00 43 00 00 00 00 38 02 88 a0 a1 02                                                                         ; H_min_exact = 0.0
+14dc: 41 00 10 09                                                                                                    ; call build_cascade(0)
+14e0: 41 01 10 09                                                                                                    ; call build_cascade(1)
+14e4: 10 0a                                                                                                          ; call build_block_bounds()
+14e6: 41 00 0f                                                                                                       ; return 0
+14e9: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                   ; slack (31 B -> total 96 B)
+1508: 0b                                                                                                             ; end
 
 ; === Func 12: step_frame(w: i32, h: i32, time_ms: i32, flags: i32) -> i32, slot 352 B ===
 ; Wraps time_ms to exact 10 s loop [0, 10000), runs prepare(time_sec), packs 64-byte WebGPU Uniforms at 0x485100
-1351: e0 82 80 80 00                                                                                        ; body_size = 352
+1509: e0 82 80 80 00                                                                                                 ; body_size = 352
 ; params: w(0), h(1), time_ms(2), flags(3)
 ; locals: i32 m(4), cam_ptr(5); f32 time_sec(6), t01(7)
-1356: 02 02 7f 02 7d                                                                                        ; 2 i32, 2 f32
-135b: 20 00 41 00 4c 20 01 41 00 4c 72 04 40 41 00 0f 0b                                                    ; if (w <=s 0 || h <=s 0) return 0
+150e: 02 02 7f 02 7d                                                                                                 ; 2 i32, 2 f32
+1513: 20 00 41 00 4c 20 01 41 00 4c 72 04 40 41 00 0f 0b                                                             ; if (w <=s 0 || h <=s 0) return 0
 ; m = ((time_ms % 10000) + 10000) % 10000 (10000 = 0x2710 -> SLEB128 90 ce 00)
-136c: 20 02 41 90 ce 00 6f 22 04 41 00 48 04 40 20 04 41 90 ce 00 6a 21 04 0b                               ; m in [0, 10000)
-1384: 20 04 b2 43 00 00 7a 44 95 22 06 10 0b 1a                                                             ; time_sec = f32(m)/1000.0; call prepare(time_sec)
-; select camera pointer from flags: Cam A (0x4859c0), bit 1 -> Cam B (0x485af0), bit 2 -> Cam C (0x485b00)
-1392: 41 c0 b3 a1 02 21 05                                                                                  ; cam_ptr = 0x4859c0
-1399: 20 03 41 02 71 04 40 41 f0 b5 a1 02 21 05 0b                                                          ; if (flags & 2) cam_ptr = 0x485af0
-13a8: 20 03 41 04 71 04 40 41 80 b6 a1 02 21 05 0b                                                          ; if (flags & 4) cam_ptr = 0x485b00
+1524: 20 02 41 90 ce 00 6f 22 04 41 00 48 04 40 20 04 41 90 ce 00 6a 21 04 0b                                        ; m in [0, 10000)
+153c: 20 04 b2 43 00 00 7a 44 95 22 06 10 0b 1a                                                                      ; time_sec = f32(m)/1000.0; call prepare(time_sec)
+; select camera pointer from flags: Cam A (0x4859c0), bit 1 -> Cam B (0x4859d0), bit 2 -> Cam C (0x4859e0)
+154a: 41 c0 b3 a1 02 21 05                                                                                           ; cam_ptr = 0x4859c0
+1551: 20 03 41 02 71 04 40 41 d0 b3 a1 02 21 05 0b                                                                   ; if (flags & 2) cam_ptr = 0x4859d0
+1560: 20 03 41 04 71 04 40 41 e0 b3 a1 02 21 05 0b                                                                   ; if (flags & 4) cam_ptr = 0x4859e0
 ; pack 64-byte Uniforms at 0x485100 (offset LEB128: 80 a2 a1 02 .. bc a2 a1 02)
-13b7: 41 00 20 00 b2 38 02 80 a2 a1 02                                                                      ; +00: f32(w)
-13c2: 41 00 20 01 b2 38 02 84 a2 a1 02                                                                      ; +04: f32(h)
-13cd: 41 00 20 06 38 02 88 a2 a1 02                                                                         ; +08: time_sec
-13d7: 41 00 20 06 43 cd cc cc 3d 94 22 07 20 07 fc 00 b2 93 43 00 00 80 41 94 38 02 8c a2 a1 02             ; +0c: shift = 16*frac(t*0.1)
-13f5: 41 00 20 05 2a 02 00 38 02 90 a2 a1 02                                                                ; +10: cam_y
-1402: 41 00 20 05 2a 02 04 38 02 94 a2 a1 02                                                                ; +14: pitch_sin
-140f: 41 00 20 05 2a 02 08 38 02 98 a2 a1 02                                                                ; +18: pitch_cos
-141c: 41 00 20 05 2a 02 0c 38 02 9c a2 a1 02                                                                ; +1c: focal
-1429: 41 00 41 00 2a 02 84 a0 a1 02 38 02 a0 a2 a1 02                                                       ; +20: H_max_exact
-1439: 41 00 41 00 2a 02 88 a0 a1 02 38 02 a4 a2 a1 02                                                       ; +24: H_min_exact
-1449: 41 00 20 03 b2 38 02 a8 a2 a1 02                                                                      ; +28: f32(flags)
-1454: 41 00 43 00 00 00 00 38 02 ac a2 a1 02                                                                ; +2c: pad
-1461: 41 00 41 00 2a 02 94 a0 a1 02 38 02 b0 a2 a1 02                                                       ; +30: base_haze_r
-1471: 41 00 41 00 2a 02 98 a0 a1 02 38 02 b4 a2 a1 02                                                       ; +34: base_haze_g
-1481: 41 00 41 00 2a 02 9c a0 a1 02 38 02 b8 a2 a1 02                                                       ; +38: base_haze_b
-1491: 41 00 43 00 00 00 00 38 02 bc a2 a1 02                                                                ; +3c: pad
-149e: 41 80 a2 a1 02 0f                                                                                     ; return 0x485100
-14a4: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                    ; slack (17 B -> total 352 B)
-14b5: 0b                                                                                                    ; end
+156f: 41 00 20 00 b2 38 02 80 a2 a1 02                                                                               ; +00: f32(w)
+157a: 41 00 20 01 b2 38 02 84 a2 a1 02                                                                               ; +04: f32(h)
+1585: 41 00 20 06 38 02 88 a2 a1 02                                                                                  ; +08: time_sec
+158f: 41 00 20 06 43 cd cc cc 3d 94 22 07 20 07 fc 00 b2 93 43 00 00 80 41 94 38 02 8c a2 a1 02                      ; +0c: shift = 16*frac(t*0.1)
+15ad: 41 00 20 05 2a 02 00 38 02 90 a2 a1 02                                                                         ; +10: cam_y
+15ba: 41 00 20 05 2a 02 04 38 02 94 a2 a1 02                                                                         ; +14: pitch_sin
+15c7: 41 00 20 05 2a 02 08 38 02 98 a2 a1 02                                                                         ; +18: pitch_cos
+15d4: 41 00 20 05 2a 02 0c 38 02 9c a2 a1 02                                                                         ; +1c: focal
+15e1: 41 00 41 00 2a 02 84 a0 a1 02 38 02 a0 a2 a1 02                                                                ; +20: H_max_exact
+15f1: 41 00 41 00 2a 02 88 a0 a1 02 38 02 a4 a2 a1 02                                                                ; +24: H_min_exact
+1601: 41 00 20 03 b2 38 02 a8 a2 a1 02                                                                               ; +28: f32(flags)
+160c: 41 00 43 00 00 00 00 38 02 ac a2 a1 02                                                                         ; +2c: pad
+1619: 41 00 41 00 2a 02 94 a0 a1 02 38 02 b0 a2 a1 02                                                                ; +30: base_haze_r
+1629: 41 00 41 00 2a 02 98 a0 a1 02 38 02 b4 a2 a1 02                                                                ; +34: base_haze_g
+1639: 41 00 41 00 2a 02 9c a0 a1 02 38 02 b8 a2 a1 02                                                                ; +38: base_haze_b
+1649: 41 00 43 00 00 00 00 38 02 bc a2 a1 02                                                                         ; +3c: pad
+1656: 41 80 a2 a1 02 0f                                                                                              ; return 0x485100
+165c: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00                                                             ; slack (17 B -> total 352 B)
+166d: 0b                                                                                                             ; end
 
 ; === Func 13: buffer_table_ptr() -> i32, slot 16 B ===
-14b6: 90 80 80 80 00 00 41 c0 a2 a1 02 0f 00 00 00 00 00 00 00 00 0b                                        ; returns 0x485140 (9-entry GPU buffer table)
+166e: 90 80 80 80 00 00 41 c0 a2 a1 02 0f 00 00 00 00 00 00 00 00 0b                                                 ; returns 0x485140 (9-entry GPU buffer table)
 
-; === Data section: Seg 0 (928 B constants @ 0x485800) + Seg 1 (72 B GPU buffer table @ 0x485140) ===
-14cb: 0b fa 87 80 80 00                                                                                     ; data section, padded size 1018
-14d1: 02                                                                                                    ; 2 active segments
-14d2: 00 41 80 b0 a1 02 0b a0 07                                                                            ; seg 0: mem 0, offset 0x485800, 928 bytes
-14db: 00 00 00 00 00 00 80 3f 00 00 00 40 00 00 00 3f                                                       ; +000: (0.0, 1.0, 2.0, 0.5)
-14eb: 00 00 80 3f 00 00 80 3f 00 00 80 3f 00 00 80 3f                                                       ; +010: vec4(1.0)
-14fb: 00 00 00 80 00 00 00 80 00 00 00 80 00 00 00 80                                                       ; +020: sign mask
-150b: 83 f9 22 3f db 0f c9 3f ab aa 2a be 89 88 08 3c                                                       ; +030: (2/pi, pi/2, -1/6, 1/120)
-151b: 01 0d 50 b9 00 00 00 bf ab aa 2a 3d 61 0b b6 ba                                                       ; +040: (-1/5040, -0.5, 1/24, -1/720)
-152b: 3b aa b8 3f 18 72 31 3f f0 fd 75 3e 47 58 63 3d                                                       ; +050: (log2e, ln2, exp_c2, exp_c3)
-153b: 38 95 1d 3c 00 00 a0 42 00 00 a0 c2 ab aa aa 3e                                                       ; +060: (exp_c4, 80.0, -80.0, 1/3)
-154b: cd cc 4c 3e 25 49 12 3e db 0f c9 40 00 00 40 40                                                       ; +070: (1/5, 1/7, 2*pi, 3.0)
-155b: 8f c2 75 3e 35 5e 3a 3e 93 18 74 3f c3 f5 1c 41                                                       ; +080: sun_dir (0.24, 0.182, 0.9535), g=9.81
-156b: a6 9b 44 3c 14 ae e1 3d 3d 0a d7 3e e7 1d a7 3c                                                       ; +090: sky_zenith, F0=0.0204
-157b: cd cc 4c 3e 7b 14 b8 3e 29 5c 0a 3f 11 c7 7a 3f                                                       ; +0a0: sky_horizon, 1-F0=0.9796
-158b: 00 00 00 3f 00 00 b0 3e 00 00 10 3e 75 ee eb 3a                                                       ; +0b0: mie_glow, haze=0.0018
-159b: 00 00 08 42 00 00 e0 41 00 00 a0 41 83 f9 a2 3e                                                       ; +0c0: sun_col (34, 28, 20), 1/pi
-15ab: 75 ee eb 3a 6f 12 83 3c e3 a5 1b 3d 0a d7 23 3b                                                       ; +0d0: water_deep, 0.0025
-15bb: a6 9b c4 3b 52 b8 1e 3e c3 f5 28 3e 42 60 e5 3c                                                       ; +0e0: water_sss, 0.028
-15cb: 1f 85 6b 3f 33 33 73 3f ec 51 78 3f 75 ee eb 3a                                                       ; +0f0: foam_col, 0.0018
-15db: d7 a3 20 40 d7 a3 20 40 d7 a3 20 40 d7 a3 20 40                                                       ; +100: ACES a = 2.51
-15eb: 8f c2 f5 3c 8f c2 f5 3c 8f c2 f5 3c 8f c2 f5 3c                                                       ; +110: ACES b = 0.03
-15fb: 1f 85 1b 40 1f 85 1b 40 1f 85 1b 40 1f 85 1b 40                                                       ; +120: ACES c = 2.43
-160b: 3d 0a 17 3f 3d 0a 17 3f 3d 0a 17 3f 3d 0a 17 3f                                                       ; +130: ACES d = 0.59
-161b: 29 5c 0f 3e 29 5c 0f 3e 29 5c 0f 3e 29 5c 0f 3e                                                       ; +140: ACES e = 0.14
-162b: fc a9 91 3f fc a9 91 3f fc a9 91 3f fc a9 91 3f                                                       ; +150: sRGB a = 1.138
-163b: df 4f 0d 3e df 4f 0d 3e df 4f 0d 3e df 4f 0d 3e                                                       ; +160: sRGB b = 0.138
-164b: 00 00 7f 43 00 00 7f 43 00 00 7f 43 00 00 7f 43                                                       ; +170: 255.0
-165b: 00 00 34 43 00 00 98 41 36 62 1f 37 33 33 b3 3f                                                       ; +180: Cascade 0: L=180, U=19, amp=9.5e-6, lam=1.40
-166b: 66 66 26 3f 5c 8f 42 3f 00 00 00 00 fe ca 37 13                                                       ; +190: Cascade 0: wx=0.65, wz=0.76, kmin=0, seed=0x1337cafe
-167b: 00 00 b8 41 00 00 50 41 82 a8 fb 39 cd cc ac 3f                                                       ; +1a0: Cascade 1: L=23, U=13, amp=4.8e-4, lam=1.35
-168b: a4 70 3d 3f 1f 85 2b 3f 29 5c 8f 3e b9 79 37 9e                                                       ; +1b0: Cascade 1: wx=0.74, wz=0.67, kmin=0.28, seed=0x9e3779b9
-169b: 66 66 c6 40 a4 70 1e be 7b e7 7c 3f cd cc ac 3f                                                       ; +1c0: Cam A: y=6.2, ps=-0.155, pc=0.9879, f=1.35
-16ab: c3 f5 1c 41 e7 1d a7 3c 11 c7 7a 3f ed 0d be 3a                                                       ; +1d0: g, F0, 1-F0, 0.00145
-16bb: 00 00 61 45 29 5c 0f 3e 6f 12 83 3c 00 00 b0 40                                                       ; +1e0: tmax=3600, dt0=0.14, dts=0.016, Hmax=5.5
-16cb: 6f 63 65 61 6e 2e 70 6e 67 00 00 00 00 00 00 00                                                       ; +1f0: "ocean.png\0"
-16db: 89 50 4e 47 0d 0a 1a 0a 00 00 00 0d 49 48 44 52                                                       ; +200: pad
-16eb: 00 00 00 00 49 45 4e 44 ae 42 60 82 00 00 00 00                                                       ; +210: pad
-16fb: 00 00 80 47 00 00 00 34 cd cc cc 3f 9a 99 99 3f                                                       ; +220: (65536, 2^-23, 1.6, 1.2)
-170b: 9a 99 59 c0 00 00 10 41 00 00 c0 42 bd fb 7f 3f                                                       ; +230: (-3.4, 9.0, 96.0, 0.999935)
-171b: b8 1e eb 3e 14 ae 47 3e 00 00 80 3e cd cc 8c 3f                                                       ; +240: (0.46, 0.195, 0.25, 1.10)
-172b: 00 00 80 43 00 00 00 43 00 00 00 3b 00 00 80 38                                                       ; +250: (256.0, 128.0, 1/512, 1/16384)
-173b: c3 f5 08 3f 00 00 80 3e 66 66 06 3f 00 00 40 3f                                                       ; +260: (0.535, 0.25, 0.525, 0.75)
-174b: 0a d7 23 3c bc 74 13 3d b8 1e 93 3b 8f c2 f5 3b                                                       ; +270: (0.010, 0.036, 0.0045, 0.0075)
-175b: db 0f c9 3c 48 e1 5a 3f ec 51 b8 3d 33 33 13 40                                                       ; +280: (2pi/256, 0.855, 0.09, 2.3)
-176b: 9a 99 19 3e 9a 99 59 3f 8f c2 f5 3d 34 80 b7 b9                                                       ; +290: (0.15, 0.85, 0.12, -0.00035)
-177b: bd 37 86 35 6f 12 03 3c 29 5c 0f 3d ec 51 38 3e                                                       ; +2a0: (1e-6, 0.008, 0.035, 0.18)
-178b: 33 33 b3 3e 66 66 26 3f 66 66 e6 3e 66 66 e6 3f                                                       ; +2b0: (0.35, 0.65, 0.45, 1.8)
-179b: 85 eb 59 3f 33 33 f3 3f cd cc cc 3e 52 49 9d 3a                                                       ; +2c0: (0.85, 1.9, 0.40, 0.0012)
-17ab: 83 f9 a2 3e 00 00 00 3f 9a 99 99 3e cd cc ac 3f                                                       ; +2d0: (1/pi, 0.50, 0.30, 1.35)
-17bb: 61 0b b6 3f 43 16 32 41 0a d7 23 3d 00 00 00 40                                                       ; +2e0: (256/180, 256/23, 0.04, 2.0)
-17cb: 9a 99 19 40 cd cc 4c bd e1 fa 7f 3f cd cc ac 3f                                                       ; +2f0: Cam B: (2.4, -0.05, 0.99875, 1.35)
-17db: 00 00 60 41 00 00 80 be f6 df 77 3f 9a 99 99 3f                                                       ; +300: Cam C: (14.0, -0.25, 0.96825, 1.20)
-17eb: 00 00 80 3f 00 00 00 00 33 33 93 40 0a d7 a3 3d                                                       ; +310: (1.0, 0.0, 4.6, 0.08)
-17fb: 66 66 66 40 00 00 50 41 0a d7 05 3f 3d 0a d7 3e                                                       ; +320: (3.6, 13.0, 0.52, 0.42)
-180b: 9a 99 09 40 66 66 66 3f 31 08 2c 3d 8f c2 75 3d                                                       ; +330: (2.15, 0.90, 0.042, 0.06)
-181b: ec 51 38 3e ae 47 61 3e b8 1e 85 3e 00 00 00 00                                                       ; +340: foam_base_amb (0.18, 0.22, 0.26)
-182b: cd cc cc 3d e5 b7 cb 3f 00 00 80 41 0a d7 a3 3c                                                       ; +350: (0.1, 1.59155, 16.0, 0.02)
-183b: 00 80 54 c4 00 60 ea c5 9a 99 99 3e 9a 99 59 3f                                                       ; +360: (-850.0, -7500.0, 0.30, 0.85)
-184b: 00 00 10 41 66 66 e6 3e 9a 99 19 3f 00 00 20 3f                                                       ; +370: (9.0, 0.45, 0.60, 0.625)
-185b: 00 00 10 3f 00 00 48 3f 00 00 50 3f 00 00 10 40                                                       ; +380: foam_thin_col, 2.25
-186b: 00 00 40 40 00 00 e0 3f 00 00 30 3f 00 00 a0 3e                                                       ; +390: (3.0, 1.75, 0.6875, 0.3125)
-187b: 00 41 c0 a2 a1 02 0b 48                                                                               ; seg 1: mem 0, offset 0x485140, 72 bytes (9 x [offset, byteLength])
-1883: 00 51 48 00 40 00 00 00                                                                               ; [0] uniforms:   0x485100, 64 B
-188b: 00 00 18 00 00 00 10 00                                                                               ; [1] hD0:        0x180000, 1048576 B (256x256 rgba32float)
-1893: 00 00 28 00 00 00 08 00                                                                               ; [2] sl0:        0x280000, 524288 B  (256x256 rg32float)
-189b: 00 00 30 00 00 00 10 00                                                                               ; [3] hD1:        0x300000, 1048576 B (256x256 rgba32float)
-18a3: 00 00 40 00 00 00 08 00                                                                               ; [4] sl1:        0x400000, 524288 B  (256x256 rg32float)
-18ab: 00 30 48 00 00 10 00 00                                                                               ; [5] block_Hmax: 0x483000, 4096 B
-18b3: 00 40 48 00 00 10 00 00                                                                               ; [6] block_Hmin: 0x484000, 4096 B
-18bb: 00 00 50 00 00 00 10 00                                                                               ; [7] tLUT:       0x500000, 1048576 B (256x256 static cloud/foam LUT)
-18c3: 00 00 60 00 00 00 04 00                                                                               ; [8] tCap:       0x600000, 262144 B  (128x128 static capillary LUT)
+; === Data section: Seg 0 (112 B cascade+camera constants @ 0x485980) + Seg 1 (72 B GPU buffer table @ 0x485140) ===
+1683: 0b c9 81 80 80 00                                                                                              ; data section, padded size 201
+1689: 02                                                                                                             ; 2 active segments
+168a: 00 41 80 b3 a1 02 0b 70                                                                                        ; seg 0: mem 0, offset 0x485980, 112 bytes
+1692: 00 00 34 43 00 00 98 41 36 62 1f 37 33 33 b3 3f                                                                ; +000: Cascade 0: L=180, U=19, amp=9.5e-6, lam=1.40
+16a2: 66 66 26 3f 5c 8f 42 3f 00 00 00 00 fe ca 37 13                                                                ; +010: Cascade 0: wx=0.65, wz=0.76, kmin=0, seed=0x1337cafe
+16b2: 00 00 b8 41 00 00 50 41 82 a8 fb 39 cd cc ac 3f                                                                ; +020: Cascade 1: L=23, U=13, amp=4.8e-4, lam=1.35
+16c2: a4 70 3d 3f 1f 85 2b 3f 29 5c 8f 3e b9 79 37 9e                                                                ; +030: Cascade 1: wx=0.74, wz=0.67, kmin=0.28, seed=0x9e3779b9
+16d2: 66 66 c6 40 a4 70 1e be 7b e7 7c 3f cd cc ac 3f                                                                ; +040: Cam A: y=6.2, ps=-0.155, pc=0.9879, f=1.35
+16e2: 9a 99 19 40 cd cc 4c bd e1 fa 7f 3f cd cc ac 3f                                                                ; +050: Cam B: y=2.4, ps=-0.05, pc=0.9999, f=1.35
+16f2: 00 00 60 41 00 00 80 be f6 df 77 3f 9a 99 99 3f                                                                ; +060: Cam C: y=14.0, ps=-0.25, pc=0.9683, f=1.20
+1702: 00 41 c0 a2 a1 02 0b 48                                                                                        ; seg 1: mem 0, offset 0x485140, 72 bytes (9 x [offset, byteLength])
+170a: 00 51 48 00 40 00 00 00                                                                                        ; [0] uniforms:   0x485100, 64 B
+1712: 00 00 18 00 00 00 10 00                                                                                        ; [1] hD0:        0x180000, 1048576 B (256x256 rgba32float)
+171a: 00 00 28 00 00 00 08 00                                                                                        ; [2] sl0:        0x280000, 524288 B  (256x256 rg32float)
+1722: 00 00 30 00 00 00 10 00                                                                                        ; [3] hD1:        0x300000, 1048576 B (256x256 rgba32float)
+172a: 00 00 40 00 00 00 08 00                                                                                        ; [4] sl1:        0x400000, 524288 B  (256x256 rg32float)
+1732: 00 30 48 00 00 10 00 00                                                                                        ; [5] block_Hmax: 0x483000, 4096 B
+173a: 00 40 48 00 00 10 00 00                                                                                        ; [6] block_Hmin: 0x484000, 4096 B
+1742: 00 00 50 00 00 00 10 00                                                                                        ; [7] tLUT:       0x500000, 1048576 B (256x256 static cloud/foam LUT)
+174a: 00 00 60 00 00 00 04 00                                                                                        ; [8] tCap:       0x600000, 262144 B  (128x128 static capillary LUT)
