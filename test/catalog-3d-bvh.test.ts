@@ -17,7 +17,7 @@ type BvhSpec = {
 
 const PR7_ROUTINES: readonly BvhSpec[] = [
   { id: "geom/bvh_build_sah", dir: "catalog/geom/bvh_build_sah@0.0.0", expectedBytes: 1341, expectedStack: 144 },
-  { id: "geom/bvh_traverse", dir: "catalog/geom/bvh_traverse@0.0.0", expectedBytes: 815, expectedStack: 48 },
+  { id: "geom/bvh_traverse", dir: "catalog/geom/bvh_traverse@0.0.0", expectedBytes: 837, expectedStack: 48 },
   { id: "geom/grid_traverse", dir: "catalog/geom/grid_traverse@0.0.0", expectedBytes: 1171, expectedStack: 112 },
 ];
 
@@ -418,6 +418,22 @@ for left_first, count in (
     pg_nodes.seek(4096 - 64)
     pg_nodes.write(struct.pack("<3fI3fI3fI3fI", -1,-1,-1, left_first, 2,2,2, count, -1,-1,-1, 0, 2,2,2, 0))
     assert fn_trav(ag_nodes, a_ray, a_hit, ag_tris, a_stk, 1, f32(100.0)) == 0, (left_first, count)
+
+# 4a-bis. Hostile cyclic BVH whose leaf lists all n_tris triangles must stay linearly budgeted
+import time
+n_cyc = 4096
+p_cn, a_cn = alloc_buf(2 * n_cyc * 32)
+p_ct, a_ct = alloc_buf(n_cyc * 48)
+p_cn.seek(0)
+p_cn.write(struct.pack("<3fI3fI", -10,-10,-10, 1, 10,10,10, 0))
+p_cn.write(struct.pack("<3fI3fI", -10,-10,-10, 0, 10,10,10, n_cyc))
+p_cn.write(struct.pack("<3fI3fI", -10,-10,-10, 1, 10,10,10, 0))
+p_ray.seek(0)
+p_ray.write(make_ray_bytes([0.0, 0.0, -5.0, 0.0], [0.0, 0.0, 1.0, 0.0]))
+t0 = time.perf_counter()
+assert fn_trav(a_cn, a_ray, a_hit, a_ct, a_stk, n_cyc, f32(100.0)) == 0
+dt_ms = (time.perf_counter() - t0) * 1000.0
+assert dt_ms < 25.0, f"cyclic full-leaf BVH took {dt_ms:.2f} ms (expected linear total-work budget)"
 
 # 4b. grid_traverse: contract-minimum 1-byte voxel buffer before PROT_NONE guard page
 pg_vox, ag_vox = alloc_guarded_tail(1)

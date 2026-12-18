@@ -33,8 +33,12 @@ import {
   isPtr,
   joinState,
   joinVal,
+  markWritten,
+  noWritten,
   ptrVal,
   ptrWalking,
+  regIndex,
+  restoreEntry,
   shiftWalks,
   stateLeq,
   tightenLowerRel,
@@ -105,6 +109,7 @@ export function writeReg(
   if (arch.id === "linux-aarch64" && (name === "xzr" || name === "wzr")) {
     return;
   }
+  markWritten(state, archGprIndex(arch, name));
   if (subReg === "full64" || subReg === null) {
     setReg(state, name, value, arch);
     return;
@@ -429,6 +434,7 @@ function shiftVal(value: RegVal, delta: number): RegVal {
       value.base,
       value.nullable,
       value.bases,
+      value.align,
     );
   }
   if (!isInt(value)) {
@@ -1088,6 +1094,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
                 base.base,
                 base.nullable,
                 base.bases,
+                base.align,
               );
             }
           } else if (isInt(base)) {
@@ -1299,10 +1306,20 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     state.frame.pushes = state.frame.pushes - 1;
     if (slot !== undefined && slot.kind === "savedReg") {
       setReg(state, reg, { tag: "saved", origReg: slot.origReg });
+      const index = archGprIndex(arch, reg);
+      if (index === slot.origReg) {
+        // The slot holds the value the register was handed, so the register is back to
+        // its entry value and a span it drives measures its region again.
+        restoreEntry(state, index);
+      } else {
+        markWritten(state, index);
+      }
     } else if (slot !== undefined && slot.kind === "spill") {
       setReg(state, reg, slot.value);
+      markWritten(state, archGprIndex(arch, reg));
     } else {
       setReg(state, reg, topVal());
+      markWritten(state, archGprIndex(arch, reg));
     }
     return null;
   }
@@ -1334,6 +1351,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     const index = archGprIndex(arch, written);
     if (index >= 0) {
       state.regs[index] = topVal();
+      markWritten(state, index);
     }
   }
   return null;
@@ -1524,6 +1542,7 @@ function syncValueWalks(
     value.base,
     value.nullable,
     value.bases,
+    value.align,
   );
 }
 
@@ -1560,6 +1579,7 @@ function establishWalks(state: FlowState, profile: LeafProfile, arch: ArchDescri
         value.base,
         value.nullable,
         value.bases,
+        value.align,
       );
     }
   }
@@ -1944,15 +1964,18 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
     }
     const held = getRegIdx(next, flags.reg);
     // A pointer that may be null is the null pointer on the `e` path and a proven
-    // pointer on the `ne` path, which is what a null check establishes.
+    // pointer on the `ne` path only when the test examines all 64 bits.
     if (isPtr(held) && held.nullable) {
+      if (flags.width !== 64) {
+        return next;
+      }
       if (normCc === "e") {
         setRegIdx(next, flags.reg, intVal(0, 0, null, null));
       } else {
         setRegIdx(
           next,
           flags.reg,
-          ptrWalking(held.offLo, held.offHi, held.maxOffMinusLen, held.walks, held.base, false, held.bases),
+          ptrWalking(held.offLo, held.offHi, held.maxOffMinusLen, held.walks, held.base, false, held.bases, held.align),
         );
       }
       return next.lenLo > next.lenHi ? null : next;
@@ -2220,8 +2243,13 @@ export function refineOnInsnBranch(
         return isZero ? copyState(state) : null;
       }
       const idx = archGprIndex(arch, insn.srcReg);
-      if (idx < 0 || (insn.opWidth !== 32 && insn.opWidth !== 64)) {
+      if (idx < 0) {
         return state;
+      }
+      // A `w` register names the low 32 bits, so a test of it proves nothing about the
+      // 64-bit value the register holds: the edge refines no pointer and no bound.
+      if (insn.opWidth !== 64) {
+        return copyState(state);
       }
       const savedFlags = state.flags;
       const synthetic: FlowState = {
@@ -2283,6 +2311,7 @@ export function solveFlow(
           regions: [],
           frame: emptyFrame(),
           flags: null,
+          written: noWritten(arch.gprCount),
         }
       : copyState(entry);
   if (entry === null) {

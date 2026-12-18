@@ -3,7 +3,7 @@
  * hex sources (`src/wasm/hex-tools.ts`). Runs under both Node and `ZERO_BIN=dist/zero`.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -370,4 +370,43 @@ test("zero offset propose --target wasm32-* validates instruction alignment, con
   assert.equal(runCli(["fmt", "--target", "bogus", "--file", "test/fixtures/wasm/sum-loop.hex"]).status, 2);
   assert.equal(runCli(["lint", "--target", "bogus", "--file", "test/fixtures/wasm/sum-loop.hex"]).status, 2);
   assert.equal(runCli(["lint-offsets", "--target", "bogus", "--file", "test/fixtures/wasm/sum-loop.hex"]).status, 2);
+});
+
+test("wasm lint caps output when packed instructions share a large comment", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-wasm-lint-cap-"));
+  try {
+    // 2500 packed non-minimal LEB128 instructions + 20 KB comment on a single line.
+    const packedLeb = new Array<string>(2500).fill("41 80 00").join(" ");
+    const bigComment = "a".repeat(20000);
+    const lebFile = join(dir, "packed-leb.hex");
+    writeFileSync(lebFile, "0000: " + packedLeb + " ; " + bigComment + "\n");
+
+    const lintRes = runCli(["lint", "--target", "wasm32-core", "--file", lebFile, "--json"]);
+    assert.equal(lintRes.status, 0, lintRes.stderr);
+    assert.ok(
+      lintRes.stdout.length < 2 * 1024 * 1024,
+      `wasm lint output must stay bounded, got ${String(lintRes.stdout.length)} bytes`,
+    );
+    const lintRep = JSON.parse(lintRes.stdout) as { advisories: { authorComment: string }[] };
+    assert.ok(lintRep.advisories.length > 0 && lintRep.advisories.length <= 2000);
+    assert.ok((lintRep.advisories[0]?.authorComment.length ?? 0) <= 260);
+    assert.equal(lintRep.advisories[1]?.authorComment, "");
+
+    // 2500 packed out-of-range branches + 20 KB comment on a single line.
+    const packedBr = new Array<string>(2500).fill("0c 05").join(" ");
+    const brFile = join(dir, "packed-br.hex");
+    writeFileSync(brFile, "0000: " + packedBr + " ; " + bigComment + "\n");
+
+    const offRes = runCli(["lint-offsets", "--target", "wasm32-core", "--file", brFile, "--json"]);
+    assert.equal(offRes.status, 1);
+    assert.ok(
+      offRes.stdout.length < 2 * 1024 * 1024,
+      `wasm lint-offsets output must stay bounded, got ${String(offRes.stdout.length)} bytes`,
+    );
+    const offRep = JSON.parse(offRes.stdout) as { problems: { code: string; authorComment: string }[] };
+    assert.ok(offRep.problems.length <= 2001);
+    assert.equal(offRep.problems[offRep.problems.length - 1]?.code, "wasm-lint-budget");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

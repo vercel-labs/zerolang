@@ -3,7 +3,7 @@
  * profile allowlist, bounded loops, acyclic calls, and memory bounds with 32-bit wrap.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -820,4 +820,177 @@ test("security review regressions (findings 1-9): rejects unsound bounds, stale 
     "memory-out-of-bounds",
     "Finding 18: reassigned local 1 loses entry-length provenance in loop entry refinement check",
   );
+});
+
+test("wasm module with multiple memories tracks memory 0 bounds per index instead of using the last memory", () => {
+  const sec = (id: number, payload: number[]): number[] => [id, payload.length, ...payload];
+  // Function body: 0 locals, i32.const 0, i32.load align=2 offset=0, end
+  const loadZeroBody = [0x00, 0x41, 0x00, 0x28, 0x02, 0x00, 0x0b];
+  // Memory 0 has 0 pages (0 bytes), memory 1 has 1 page (65536 bytes).
+  const multiMemWasm = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [0x01, 0x60, 0x00, 0x01, 0x7f]),
+    ...sec(3, [0x01, 0x00]),
+    ...sec(5, [0x02, 0x01, 0x00, 0x00, 0x01, 0x01, 0x01]),
+    ...sec(10, [0x01, loadZeroBody.length, ...loadZeroBody]),
+  ];
+
+  const dir = mkdtempSync(join(tmpdir(), "zl-wasm-multimem-"));
+  try {
+    const wasmPath = join(dir, "multi.wasm");
+    writeFileSync(wasmPath, Buffer.from(multiMemWasm));
+    const cliRes = runCli(["verify-wasm-leaf", "--wasm", wasmPath, "--json"]);
+    assert.equal(cliRes.status, 1, "load on 0-byte memory 0 must fail even when memory 1 has 1 page");
+    const rep = JSON.parse(cliRes.stdout) as { ok: boolean; code: string };
+    assert.equal(rep.ok, false);
+    assert.equal(rep.code, "memory-wrap-unsafe");
+
+    // Memory 0 has 1 page (65536 B), memory 1 has 2 pages (131072 B) under wasi profile:
+    // loading offset 70000 from memory 0 must fail with memory-out-of-bounds.
+    const load70kBody = [0x00, 0x41, 0xf0, 0xa2, 0x04, 0x28, 0x02, 0x00, 0x0b];
+    const multiWasiWasm = [
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...sec(1, [0x01, 0x60, 0x00, 0x01, 0x7f]),
+      ...sec(3, [0x01, 0x00]),
+      ...sec(5, [0x02, 0x01, 0x01, 0x01, 0x01, 0x02, 0x02]),
+      ...sec(10, [0x01, load70kBody.length, ...load70kBody]),
+    ];
+    const wasm2Path = join(dir, "multi-wasi.wasm");
+    writeFileSync(wasm2Path, Buffer.from(multiWasiWasm));
+    const cliRes2 = runCli(["verify-wasm-leaf", "--wasm", wasm2Path, "--profile", "zerolang-wasm32-wasi-v1", "--json"]);
+    assert.equal(cliRes2.status, 1, "load at 70000 on 1-page memory 0 must fail even when memory 1 has 2 pages");
+    const rep2 = JSON.parse(cliRes2.stdout) as { ok: boolean; code: string };
+    assert.equal(rep2.ok, false);
+    assert.equal(rep2.code, "memory-out-of-bounds");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("wasm verifier loop invariant inference does not reset unchanged locals to zero", () => {
+  // local 2 = i (0), local 3 = bound = 100000 (unchanged inside loop).
+  // Loop loads i32 at address i while i <=u bound -> OOB past 65536-byte memory.
+  const oobHex = [
+    "01 02 7f",
+    "41 a0 8d 06 21 03",
+    "03 40",
+    "20 02 28 02 00 1a",
+    "20 02 41 01 6a 22 02",
+    "20 03 4d 0d 00",
+    "0b",
+    "41 00 0f",
+  ].join(" ");
+  const cliBad = runCli(["verify-wasm-leaf", "--hex", oobHex, "--json"]);
+  assert.equal(cliBad.status, 1, "unchanged bound=100000 must not be reset to 0 in loop invariant inference");
+  const badRep = JSON.parse(cliBad.stdout) as { ok: boolean; code: string };
+  assert.equal(badRep.ok, false);
+  assert.equal(badRep.code, "memory-out-of-bounds");
+
+  // Same loop with bound = 100 (within 65536-byte memory) still verifies.
+  const okHex = [
+    "01 02 7f",
+    "41 e4 00 21 03",
+    "03 40",
+    "20 02 28 02 00 1a",
+    "20 02 41 01 6a 22 02",
+    "20 03 4d 0d 00",
+    "0b",
+    "41 00 0f",
+  ].join(" ");
+  const cliOk = runCli(["verify-wasm-leaf", "--hex", okHex, "--json"]);
+  assert.equal(cliOk.status, 0, cliOk.stdout + cliOk.stderr);
+  assert.equal((JSON.parse(cliOk.stdout) as { ok: boolean }).ok, true);
+});
+
+test("countdown loop refinement drops the pre-loop minimum so underflowing reads fail closed", () => {
+  // i = 10; block { loop { if (i == 0) br $exit; if (i >u 10) br $exit; load8_u(i - 5); i -= 1; br $loop } }
+  // When i reaches 4, i - 5 underflows to 0xffffffff (OOB read).
+  const badCountdownHex = [
+    "01 01 7f",
+    "41 0a 21 02",
+    "02 40",
+    "03 40",
+    "20 02 45 0d 01",
+    "20 02 41 0a 4b 0d 01",
+    "20 02 41 05 6b 2d 00 00 1a",
+    "20 02 41 01 6b 21 02",
+    "0c 00",
+    "0b",
+    "0b",
+    "41 00 0f",
+  ].join(" ");
+  const badRes = runCli(["verify-wasm-leaf", "--hex", badCountdownHex, "--json"]);
+  assert.equal(badRes.status, 1, "countdown loop reading i - 5 when i reaches 1 must be refused");
+  const badRep = JSON.parse(badRes.stdout) as { ok: boolean; code: string };
+  assert.equal(badRep.ok, false);
+  assert.equal(badRep.code, "memory-out-of-bounds");
+
+  // Reading i - 1 after guarding i != 0 stays in [0, 9] and verifies cleanly.
+  const goodCountdownHex = [
+    "01 01 7f",
+    "41 0a 21 02",
+    "02 40",
+    "03 40",
+    "20 02 45 0d 01",
+    "20 02 41 0a 4b 0d 01",
+    "20 02 41 01 6b 2d 00 00 1a",
+    "20 02 41 01 6b 21 02",
+    "0c 00",
+    "0b",
+    "0b",
+    "41 00 0f",
+  ].join(" ");
+  const goodRes = runCli(["verify-wasm-leaf", "--hex", goodCountdownHex, "--json"]);
+  assert.equal(goodRes.status, 0, goodRes.stdout + goodRes.stderr);
+  assert.equal((JSON.parse(goodRes.stdout) as { ok: boolean }).ok, true);
+});
+
+test("repeated br_table targets are deduplicated and stay within bounded memory and time", () => {
+  const uleb = (n: number): number[] => {
+    const out: number[] = [];
+    let v = n;
+    do {
+      let b = v & 0x7f;
+      v >>>= 7;
+      if (v !== 0) b |= 0x80;
+      out.push(b);
+    } while (v !== 0);
+    return out;
+  };
+
+  // 128 locals + loop with br_table repeating depth 0 4000 times.
+  const repeatedTargets = new Array<number>(4000).fill(0);
+  const body = [
+    0x01, ...uleb(128), I32,
+    0x03, 0x40,
+      0x41, 0x00,
+      0x0e, ...uleb(repeatedTargets.length), ...repeatedTargets, 0x00,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  const t0 = performance.now();
+  const heapBefore = process.memoryUsage().heapUsed;
+  const res = verifyWasmLeaf(body, { profile: WASM32_WASI_PROFILE, skipOracle: true });
+  const elapsedMs = performance.now() - t0;
+  const heapDelta = process.memoryUsage().heapUsed - heapBefore;
+
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "unbounded-loop");
+  assert.ok(elapsedMs < 1000, `deduplicated br_table took too long: ${String(elapsedMs)} ms`);
+  assert.ok(heapDelta < 16 * 1024 * 1024, `deduplicated br_table allocated too much heap: ${String(heapDelta)} bytes`);
+
+  // CLI parity check via --file with repeated br_table targets.
+  const dir = mkdtempSync(join(tmpdir(), "zl-wasm-brtable-"));
+  try {
+    const hexPath = join(dir, "brtable.hex");
+    const hexStr = body.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+    writeFileSync(hexPath, "0000: " + hexStr + "\n");
+    const cliRes = runCli(["verify-wasm-leaf", "--file", hexPath, "--profile", "zerolang-wasm32-wasi-v1", "--json"]);
+    assert.equal(cliRes.status, 1);
+    const cliRep = JSON.parse(cliRes.stdout) as { ok: boolean; code: string };
+    assert.equal(cliRep.ok, false);
+    assert.equal(cliRep.code, "unbounded-loop");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

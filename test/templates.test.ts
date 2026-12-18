@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { restoreProjectFileText } from "../src/cli/commands.ts";
 import { runCli } from "./harness.ts";
 
 /** Counts the `0x0a` bytes of the input. Accepted by the verifier as a leaf. */
@@ -657,4 +658,42 @@ test("a symlinked revisions directory is refused and the host directory stays em
   assert.equal(created.status, 1);
   assert.equal(json(created).code, "project-symlink");
   assert.deepEqual(readdirSync(host), [], "no revision is stored outside the project");
+});
+
+test("restoring acceptance files after a failed write or rollback does not follow symlinks", () => {
+  const dir = newProject();
+  const host = fresh();
+
+  // Direct restore on a file path swapped for a symlink must not write through to the target.
+  const victim = join(host, "victim.md");
+  writeFileSync(victim, "host-secret\n");
+  const intentPath = join(dir, "intent.md");
+  rmSync(intentPath, { force: true });
+  symlinkSync(victim, intentPath);
+  restoreProjectFileText(dir, ["intent.md"], "restored-intent\n");
+  assert.equal(readFileSync(victim, "utf8"), "host-secret\n");
+
+  // CLI rollback failure with a symlinked tests directory must not write into the external directory.
+  const dir2 = newProject();
+  const rev = String(json(runCli(["revisions", "--project", dir2])).current);
+  const revHex = rev.replace("sha256:", "");
+  const testsContent = readFileSync(join(dir2, "tests", "public.json"), "utf8");
+  rmSync(join(dir2, "revisions", revHex, "tests", "public.json"));
+  const hostTestsDir = fresh();
+  const hostTestsFile = join(hostTestsDir, "public.json");
+  writeFileSync(hostTestsFile, testsContent);
+  const past = new Date(1000000000000);
+  utimesSync(hostTestsFile, past, past);
+  const beforeMtime = statSync(hostTestsFile).mtimeMs;
+  rmSync(join(dir2, "tests"), { recursive: true, force: true });
+  symlinkSync(hostTestsDir, join(dir2, "tests"));
+  const appHost = join(host, "app-target");
+  writeFileSync(appHost, "x");
+  rmSync(join(dir2, "app"));
+  symlinkSync(appHost, join(dir2, "app"));
+
+  const rolled = runCli(["rollback", "--project", dir2, "--to", rev]);
+  assert.equal(rolled.status, 1);
+  assert.equal(json(rolled).code, "app-symlink");
+  assert.equal(statSync(hostTestsFile).mtimeMs, beforeMtime, "external tests file was not written");
 });

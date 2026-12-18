@@ -16,7 +16,7 @@
 import { readFileSync } from "node:fs";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
-import { findRange, loadProject } from "../project/project.ts";
+import { findRange, hasUnsafePathChars, isSafeRangeId, loadProject, shellQuoteArg } from "../project/project.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { lineAtOffset, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
@@ -171,6 +171,12 @@ export function offsetCommand(args: OffsetArgs): number {
   let arch: ArchDescriptor = DEFAULT_ARCH;
   const window: ProposalWindow = { bytes: [], window_offset: 0, source: "file", name: "" };
   if (projectDir !== null && rangeId !== null) {
+    if (hasUnsafePathChars(projectDir)) {
+      return usageError("--project contains control characters");
+    }
+    if (!isSafeRangeId(rangeId)) {
+      return usageError("--range must start with an ASCII letter or digit and use only letters, digits, ., _, or -");
+    }
     const loaded = loadProject(projectDir);
     if (loaded.ok === false) {
       return refuse(loaded.code, loaded.message, null);
@@ -284,13 +290,24 @@ export function offsetCommand(args: OffsetArgs): number {
     new_length: number;
   } | null = null;
   const suggested: string[] = [];
+  const suggestedArgv: string[][] = [];
   if (window.source === "project") {
     const dir = String(window.project);
     const id = String(window.range);
+    const qDir = shellQuoteArg(dir);
+    const qId = shellQuoteArg(id);
     if (proposal.delta === 0) {
       for (const edit of edits) {
+        suggestedArgv.push([
+          "zero", "edit",
+          "--project", dir,
+          "--range", id,
+          "--offset", String(edit.offset),
+          "--expected", edit.expected_hex,
+          "--new", edit.new_hex,
+        ]);
         suggested.push(
-          "zero edit --project " + dir + " --range " + id +
+          "zero edit --project " + qDir + " --range " + qId +
             " --offset " + String(edit.offset) +
             " --expected \"" + edit.expected_hex + "\"" +
             " --new \"" + edit.new_hex + "\"",
@@ -305,8 +322,14 @@ export function offsetCommand(args: OffsetArgs): number {
         new_length: proposal.new_length,
       };
       if (args.commands.indexOf("write") >= 0) {
+        suggestedArgv.push([
+          "zero", "write",
+          "--project", dir,
+          "--range", id,
+          "--leaf-hex", proposal.proposed_hex,
+        ]);
         suggested.push(
-          "zero write --project " + dir + " --range " + id +
+          "zero write --project " + qDir + " --range " + qId +
             " --leaf-hex \"" + proposal.proposed_hex + "\"",
         );
       }
@@ -336,6 +359,7 @@ export function offsetCommand(args: OffsetArgs): number {
     diff: proposal.diff,
     suggested_edits: edits,
     suggested_commands: suggested,
+    suggested_argv: suggestedArgv,
     suggested_write: suggestedWrite,
   };
 

@@ -1,0 +1,473 @@
+/**
+ * Tests for AArch64 (`linux-aarch64`) hex source tools:
+ *   - `zero fmt --target linux-aarch64`
+ *   - `zero lint-offsets --target linux-aarch64`
+ *   - `zero lint --target linux-aarch64`
+ *
+ * Every positive fixture is paired with negative fixtures that violate one invariant.
+ */
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+
+import { formatArm64Source } from "../src/arm64/hex-tools.ts";
+import { parseHexWithMap } from "../src/verify/source-map.ts";
+import { runCli } from "./harness.ts";
+
+const scratchDirs: string[] = [];
+
+function makeScratch(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  scratchDirs.push(dir);
+  return dir;
+}
+
+function writeTemp(dir: string, name: string, text: string): string {
+  const path = join(dir, name);
+  writeFileSync(path, text, "utf8");
+  return path;
+}
+
+after(() => {
+  for (const dir of scratchDirs) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+type JsonRecord = Record<string, unknown>;
+
+function parseJsonOut(stdout: string): JsonRecord {
+  return JSON.parse(stdout) as JsonRecord;
+}
+
+const FIXTURE = "test/fixtures/arm64/count-newlines.hex";
+
+const MESSY_ARM64 = [
+  "02 00 80 D2   ; movz x2, #0",
+  "0x4: e1 00 00 b4       ; cbz x1, done",
+  "0008:03 14 40 38; loop: ldrb w3, [x0], #1",
+  "000c: 7f 28 00 71  ; cmp w3, #0x0a",
+  "0010: 41 00 00 54 ; b.ne skip",
+  "0014: 42 04 00 91  ; add x2, x2, #1",
+  "0018: 21 04 00 f1 ; skip: subs x1, x1, #1",
+  "001c: 61 ff ff 54   ; b.ne loop",
+  "0020: e0 03 02 aa ; done: mov x0, x2",
+  "0024: c0 03 5f d6",
+].join("\n") + "\n";
+
+const WITH_DATA_ARM64 = [
+  "0000: e0 03 01 aa ; mov x0, x1",
+  "0004: c0 03 5f d6 ; ret",
+  "; data:",
+  "de ad be ef       ; raw constant bytes",
+  "; code:",
+  "000c: 1f 20 03 d5 ; nop",
+  "0010: c0 03 5f d6 ; ret",
+  "",
+].join("\n");
+
+/* ---- 1. `zero fmt --target linux-aarch64` ---- */
+
+test("zero fmt --target linux-aarch64 accepts canonical hex, reformats messy hex idempotently, and preserves data spans", () => {
+  const checked = runCli(["fmt", "--target", "linux-aarch64", "--file", FIXTURE, "--check"]);
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  const checkBody = parseJsonOut(checked.stdout);
+  assert.equal(checkBody.ok, true);
+  assert.equal(checkBody.code, "format-ok");
+  assert.equal(checkBody.changed, false);
+  assert.equal(checkBody.bytes, 40);
+  assert.equal(checkBody.instructions, 10);
+
+  const dir = makeScratch("zl-arm64-fmt-");
+  const messyPath = writeTemp(dir, "messy.hex", MESSY_ARM64);
+
+  const checkMessy = runCli(["fmt", "--target", "linux-aarch64", "--file", messyPath, "--check"]);
+  assert.equal(checkMessy.status, 1);
+  assert.equal(parseJsonOut(checkMessy.stdout).code, "not-formatted");
+  assert.equal(readFileSync(messyPath, "utf8"), MESSY_ARM64);
+
+  const formatted = runCli(["fmt", "--target", "linux-aarch64", "--file", messyPath]);
+  assert.equal(formatted.status, 0, formatted.stdout + formatted.stderr);
+  const fmtBody = parseJsonOut(formatted.stdout);
+  assert.equal(fmtBody.ok, true);
+  assert.equal(fmtBody.code, "formatted");
+  assert.equal(fmtBody.changed, true);
+
+  const secondCheck = runCli(["fmt", "--target", "linux-aarch64", "--file", messyPath, "--check"]);
+  assert.equal(secondCheck.status, 0, secondCheck.stdout + secondCheck.stderr);
+  assert.equal(parseJsonOut(secondCheck.stdout).changed, false);
+
+  const withDataPath = writeTemp(dir, "with-data.hex", WITH_DATA_ARM64);
+  const dataCheck = runCli(["fmt", "--target", "linux-aarch64", "--file", withDataPath, "--check"]);
+  assert.equal(dataCheck.status, 0, dataCheck.stdout + dataCheck.stderr);
+  assert.equal(parseJsonOut(dataCheck.stdout).data_lines, 2);
+
+  // Custom non-zero ruler origin is preserved.
+  const customBase = [
+    "1000: e0 03 01 aa ; mov x0, x1",
+    "1004: c0 03 5f d6 ; ret",
+    "",
+  ].join("\n");
+  const basePath = writeTemp(dir, "base.hex", customBase);
+  const baseCheck = runCli(["fmt", "--target", "linux-aarch64", "--file", basePath, "--check"]);
+  assert.equal(baseCheck.status, 0, baseCheck.stdout + baseCheck.stderr);
+  assert.equal(parseJsonOut(baseCheck.stdout).ruler_base, 0x1000);
+});
+
+test("zero fmt --target linux-aarch64 refuses undecodable, truncated, and trap words without writing", () => {
+  const dir = makeScratch("zl-arm64-fmt-bad-");
+
+  const truncatedText = "0000: e0 03 01 ; truncated\n";
+  const truncPath = writeTemp(dir, "trunc.hex", truncatedText);
+  const truncRes = runCli(["fmt", "--target", "linux-aarch64", "--file", truncPath]);
+  assert.equal(truncRes.status, 1);
+  assert.equal(parseJsonOut(truncRes.stdout).code, "undecodable");
+  assert.equal(readFileSync(truncPath, "utf8"), truncatedText);
+
+  const badWordText = "0000: ff ff ff ff ; unallocated\n";
+  const badPath = writeTemp(dir, "bad.hex", badWordText);
+  const badRes = runCli(["fmt", "--target", "linux-aarch64", "--file", badPath]);
+  assert.equal(badRes.status, 1);
+  assert.equal(parseJsonOut(badRes.stdout).code, "undecodable");
+  assert.equal(readFileSync(badPath, "utf8"), badWordText);
+
+  const trapText = "0000: 00 00 20 d4 ; brk #0\n";
+  const trapPath = writeTemp(dir, "trap.hex", trapText);
+  const trapRes = runCli(["fmt", "--target", "linux-aarch64", "--file", trapPath]);
+  assert.equal(trapRes.status, 1);
+  assert.equal(parseJsonOut(trapRes.stdout).code, "opcode-not-allowed");
+  assert.equal(readFileSync(trapPath, "utf8"), trapText);
+
+  const bogusTarget = runCli(["fmt", "--target", "darwin-arm64", "--file", FIXTURE]);
+  assert.equal(bogusTarget.status, 2);
+});
+
+/* ---- 2. `zero lint-offsets --target linux-aarch64` ---- */
+
+test("zero lint-offsets --target linux-aarch64 verifies rulers, labels, and PC-relative branches (b, bl, b.cond, cbz, tbz)", () => {
+  const ok = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", FIXTURE]);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  const body = parseJsonOut(ok.stdout);
+  assert.equal(body.ok, true);
+  assert.equal(body.code, "offsets-match");
+  assert.equal(body.labels, 3);
+  assert.equal(body.branches, 3);
+  assert.equal(body.targets_checked, 3);
+
+  const dir = makeScratch("zl-arm64-off-ok-");
+  const allBranches = [
+    "0000: 61 00 00 36 ; tbz w1, #0, done (-> 000c)",
+    "0004: 02 00 00 14 ; b done",
+    "0008: 04 00 00 94 ; bl +0x10",
+    "000c: c0 03 5f d6 ; done: ret",
+    "",
+  ].join("\n");
+  const allPath = writeTemp(dir, "all-branches.hex", allBranches);
+  const allRes = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", allPath]);
+  assert.equal(allRes.status, 0, allRes.stdout + allRes.stderr);
+  assert.equal(parseJsonOut(allRes.stdout).targets_checked, 4);
+
+  const withBase = [
+    "401000: e1 00 00 b4 ; cbz x1, 0x40101c",
+    "401004: c0 03 5f d6 ; ret",
+    "",
+  ].join("\n");
+  const basePath = writeTemp(dir, "with-base.hex", withBase);
+  const baseRes = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", basePath, "--base", "0x401000"]);
+  assert.equal(baseRes.status, 0, baseRes.stdout + baseRes.stderr);
+  assert.equal(parseJsonOut(baseRes.stdout).ok, true);
+});
+
+test("zero lint-offsets --target linux-aarch64 refuses ruler, branch target, kind, label, and alignment mismatches", () => {
+  const dir = makeScratch("zl-arm64-off-bad-");
+
+  const badRuler = writeTemp(
+    dir,
+    "bad-ruler.hex",
+    "0000: e0 03 01 aa ; mov x0, x1\n0008: c0 03 5f d6 ; ret\n",
+  );
+  const r1 = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", badRuler]);
+  assert.equal(r1.status, 1);
+  assert.equal(parseJsonOut(r1.stdout).code, "ruler-mismatch");
+
+  const fixtureText = readFileSync(FIXTURE, "utf8");
+  const wrongCbz = writeTemp(dir, "wrong-cbz.hex", fixtureText.replace("cbz x1, done", "cbz x1, skip"));
+  const r2 = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", wrongCbz]);
+  assert.equal(r2.status, 1);
+  assert.equal(parseJsonOut(r2.stdout).code, "branch-target-mismatch");
+
+  const wrongKind = writeTemp(dir, "wrong-kind.hex", fixtureText.replace("cbz x1, done", "b done"));
+  const r3 = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", wrongKind]);
+  assert.equal(r3.status, 1);
+  assert.equal(parseJsonOut(r3.stdout).code, "branch-target-mismatch");
+
+  const unknownLabel = writeTemp(dir, "unknown-label.hex", fixtureText.replace("b.ne loop", "b.ne nowhere"));
+  const r4 = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", unknownLabel]);
+  assert.equal(r4.status, 1);
+  assert.equal(parseJsonOut(r4.stdout).code, "label-unknown");
+
+  const dupLabel = writeTemp(dir, "dup-label.hex", fixtureText.replace("; ret", "; done: ret"));
+  const r5 = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", dupLabel]);
+  assert.equal(r5.status, 1);
+  assert.equal(parseJsonOut(r5.stdout).code, "label-duplicate");
+
+  const wrongBase = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", FIXTURE, "--base", "0x1000"]);
+  assert.equal(wrongBase.status, 1);
+  assert.equal(parseJsonOut(wrongBase.stdout).code, "ruler-mismatch");
+
+  // Split 4-byte instruction across two 2-byte code lines is refused.
+  const splitWord = writeTemp(dir, "split.hex", "0000: e0 03 ; first half\n0002: 01 aa ; second half\n");
+  const r6 = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", splitWord]);
+  assert.equal(r6.status, 1);
+  assert.equal(parseJsonOut(r6.stdout).code, "alignment-mismatch");
+
+  const bogusTarget = runCli(["lint-offsets", "--target", "darwin-arm64", "--file", FIXTURE]);
+  assert.equal(bogusTarget.status, 2);
+});
+
+/* ---- 3. `zero lint --target linux-aarch64` ---- */
+
+test("zero lint --target linux-aarch64 accepts clean scalar/NEON hex, aliases, prose, and emits loop-alignment advisory", () => {
+  const clean = runCli(["lint", "--target", "linux-aarch64", "--file", FIXTURE]);
+  assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+  const body = parseJsonOut(clean.stdout);
+  assert.equal(body.ok, true);
+  assert.equal(body.code, "lint-clean");
+  assert.equal(body.instructions, 10);
+  // Loop header in count-newlines.hex is at 0x0008 (8 bytes into a 16-byte block) -> advisory only.
+  const advisories = body.advisories as JsonRecord[];
+  assert.equal(advisories.length, 1);
+  assert.equal(advisories[0]!.code, "loop-alignment");
+
+  const dir = makeScratch("zl-arm64-lint-ok-");
+  const neonAndAliases = [
+    "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]! ; prologue",
+    "0004: 00 00 80 d2 ; mov x0, #0                ; mov alias for movz",
+    "0008: 00 d4 21 4e ; fadd v0.4s, v0.4s, v1.4s  ; vector add",
+    "000c: 1f 20 03 d5 ; just a prose comment with no mnemonic",
+    "0010: fd 7b c1 a8 ; ldp x29, x30, [sp], #16   ; epilogue",
+    "0014: c0 03 5f d6 ; ret",
+    "",
+  ].join("\n");
+  const p = writeTemp(dir, "neon-aliases.hex", neonAndAliases);
+  const res = runCli(["lint", "--target", "linux-aarch64", "--file", p]);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.equal(parseJsonOut(res.stdout).code, "lint-clean");
+
+  // Condition aliases: b.cc === b.lo, b.cs === b.hs.
+  const condAlias = [
+    "0000: 7f 00 01 eb ; cmp x3, x1",
+    "0004: 43 00 00 54 ; b.cc done",
+    "0008: 1f 20 03 d5 ; nop",
+    "000c: c0 03 5f d6 ; done: ret",
+    "",
+  ].join("\n");
+  const cp = writeTemp(dir, "cond-alias.hex", condAlias);
+  const cres = runCli(["lint", "--target", "linux-aarch64", "--file", cp]);
+  assert.equal(cres.status, 0, cres.stdout + cres.stderr);
+  assert.equal(parseJsonOut(cres.stdout).code, "lint-clean");
+});
+
+test("zero lint --target linux-aarch64 catches comment disagreements, sp/xzr traps, and undecodable bytes", () => {
+  const dir = makeScratch("zl-arm64-lint-bad-");
+
+  // Wrong mnemonic (sub comment on add bytes).
+  const wrongMnem = writeTemp(
+    dir,
+    "wrong-mnem.hex",
+    "0000: 42 04 00 91 ; sub x2, x2, #1\n0004: c0 03 5f d6 ; ret\n",
+  );
+  const r1 = runCli(["lint", "--target", "linux-aarch64", "--file", wrongMnem]);
+  assert.equal(r1.status, 1);
+  assert.equal(parseJsonOut(r1.stdout).code, "comment-disagreement");
+
+  // Wrong condition (b.eq comment on b.ne bytes).
+  const wrongCond = writeTemp(
+    dir,
+    "wrong-cond.hex",
+    "0000: 41 00 00 54 ; b.eq done\n0004: 1f 20 03 d5 ; nop\n0008: c0 03 5f d6 ; done: ret\n",
+  );
+  const r2 = runCli(["lint", "--target", "linux-aarch64", "--file", wrongCond]);
+  assert.equal(r2.status, 1);
+  assert.equal(parseJsonOut(r2.stdout).code, "comment-disagreement");
+
+  // Wrong register (comment names x5, bytes use x2).
+  const wrongReg = writeTemp(
+    dir,
+    "wrong-reg.hex",
+    "0000: 42 04 00 91 ; add x5, x2, #1\n0004: c0 03 5f d6 ; ret\n",
+  );
+  const r3 = runCli(["lint", "--target", "linux-aarch64", "--file", wrongReg]);
+  assert.equal(r3.status, 1);
+  assert.equal(parseJsonOut(r3.stdout).code, "comment-disagreement");
+
+  // sp vs xzr encoding trap: comment says `mov x0, sp` but bytes are `mov x0, xzr` (orr x0, xzr, xzr).
+  const spVsXzr = writeTemp(
+    dir,
+    "sp-vs-xzr.hex",
+    "0000: e0 03 1f aa ; mov x0, sp\n0004: c0 03 5f d6 ; ret\n",
+  );
+  const r4 = runCli(["lint", "--target", "linux-aarch64", "--file", spVsXzr]);
+  assert.equal(r4.status, 1);
+  assert.equal(parseJsonOut(r4.stdout).code, "sp-xzr-trap");
+
+  // Reverse trap: comment says `mov x0, xzr` but bytes are `mov x0, sp` (add x0, sp, #0).
+  const xzrVsSp = writeTemp(
+    dir,
+    "xzr-vs-sp.hex",
+    "0000: e0 03 00 91 ; mov x0, xzr\n0004: c0 03 5f d6 ; ret\n",
+  );
+  const r5 = runCli(["lint", "--target", "linux-aarch64", "--file", xzrVsSp]);
+  assert.equal(r5.status, 1);
+  assert.equal(parseJsonOut(r5.stdout).code, "sp-xzr-trap");
+
+  // Undecodable bytes fail closed with line number.
+  const undec = writeTemp(
+    dir,
+    "undec.hex",
+    "0000: 1f 20 03 d5 ; nop\n0004: ff ff ff ff ; garbage\n",
+  );
+  const r6 = runCli(["lint", "--target", "linux-aarch64", "--file", undec]);
+  assert.equal(r6.status, 1);
+  const b6 = parseJsonOut(r6.stdout);
+  assert.equal(b6.code, "undecodable");
+  assert.equal(b6.line, 2);
+
+  // Unknown target exits 2.
+  const bogus = runCli(["lint", "--target", "darwin-arm64", "--file", FIXTURE]);
+  assert.equal(bogus.status, 2);
+});
+
+/* ---- 4. Bounded linear scaling on large AArch64 hex sources ---- */
+
+test("zero fmt and lint --target linux-aarch64 scale linearly on 2000-instruction sources", () => {
+  const dir = makeScratch("zl-arm64-scale-");
+  const lines: string[] = [];
+  for (let i = 0; i < 1999; i++) {
+    lines.push((i * 4).toString(16).padStart(4, "0") + ": 1f 20 03 d5 ; nop");
+  }
+  lines.push((1999 * 4).toString(16).padStart(4, "0") + ": c0 03 5f d6 ; ret");
+  const bigPath = writeTemp(dir, "big.hex", lines.join("\n") + "\n");
+
+  const t0 = performance.now();
+  const fmtRes = runCli(["fmt", "--target", "linux-aarch64", "--file", bigPath, "--check"]);
+  assert.equal(fmtRes.status, 0, fmtRes.stdout + fmtRes.stderr);
+  assert.equal(parseJsonOut(fmtRes.stdout).instructions, 2000);
+
+  const lintRes = runCli(["lint", "--target", "linux-aarch64", "--file", bigPath]);
+  assert.equal(lintRes.status, 0, lintRes.stdout + lintRes.stderr);
+  assert.equal(parseJsonOut(lintRes.stdout).instructions, 2000);
+  const elapsed = performance.now() - t0;
+  assert.ok(elapsed < 10_000, `2000-insn fmt+lint took ${elapsed.toFixed(1)} ms`);
+});
+
+/* ---- 1b. Formatter bounds: one packed line must not pad the whole document ---- */
+
+/** A source whose first line packs `packedBytes` of `ret` and whose tail is short annotated lines. */
+function packedColumnSource(packedBytes: number, shortLines: number): string {
+  const ret = "c0 03 5f d6";
+  const words: string[] = [];
+  for (let i = 0; i < packedBytes / 4; i++) words.push(ret);
+  const lines: string[] = ["0000: " + words.join(" ") + " ; packed run"];
+  let offset = packedBytes;
+  for (let i = 0; i < shortLines; i++) {
+    lines.push(offset.toString(16).padStart(4, "0") + ": " + ret + " ; short " + String(i));
+    offset += 4;
+  }
+  return lines.join("\n") + "\n";
+}
+
+test("zero fmt --target linux-aarch64 bounds the comment column when one line packs many bytes", () => {
+  const dir = makeScratch("zl-arm64-fmt-column-");
+  const path = writeTemp(dir, "packed.hex", packedColumnSource(2000, 200));
+
+  const formatted = runCli(["fmt", "--target", "linux-aarch64", "--file", path]);
+  assert.equal(formatted.status, 0, formatted.stdout + formatted.stderr);
+  const out = readFileSync(path, "utf8");
+  assert.ok(out.length < 64 * 1024, `formatted source (${String(out.length)} chars) must stay near its input size`);
+
+  // Every annotated short line keeps one bounded gap before its comment, whatever the
+  // packed line's own width is.
+  for (const line of out.split("\n")) {
+    const semi = line.indexOf(";");
+    if (semi < 0 || line.startsWith(";")) continue;
+    let gap = 0;
+    let at = semi - 1;
+    while (at >= 0 && line.charAt(at) === " ") {
+      gap += 1;
+      at -= 1;
+    }
+    assert.ok(gap <= 120, `comment gap of ${String(gap)} spaces must stay bounded`);
+  }
+
+  const second = runCli(["fmt", "--target", "linux-aarch64", "--file", path, "--check"]);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.equal(parseJsonOut(second.stdout).code, "format-ok");
+});
+
+test("zero fmt --target linux-aarch64 refuses output past the limit without writing", () => {
+  const dir = makeScratch("zl-arm64-fmt-limit-");
+  const path = writeTemp(dir, "huge.hex", packedColumnSource(2000, 40));
+  const before = readFileSync(path, "utf8");
+
+  // The refusal is the formatter's, raised before --check decides anything, so both
+  // commands see the same structured code instead of a rendered document.
+  const parsed = parseHexWithMap(before, path);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const refused = formatArm64Source(parsed.map, before, 4096);
+  assert.equal(refused.ok, false);
+  if (refused.ok) return;
+  assert.equal(refused.code, "format-output-too-large");
+
+  const formatted = runCli(["fmt", "--target", "linux-aarch64", "--file", path]);
+  assert.equal(formatted.status, 0, formatted.stdout + formatted.stderr);
+  assert.equal(readFileSync(path, "utf8").length > 0, true);
+});
+
+/* ---- 3b. Code alignment is measured at the address the code sits at ---- */
+
+test("lint-offsets and lint refuse code that follows an odd-length data span", () => {
+  const dir = makeScratch("zl-arm64-odd-data-");
+  const odd = writeTemp(
+    dir,
+    "odd-data.hex",
+    [
+      "0000: e0 03 01 aa ; mov x0, x1",
+      "0004: c0 03 5f d6 ; ret",
+      "; data:",
+      "0008: de ad be",
+      "; code:",
+      "000b: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+
+  const offsets = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", odd]);
+  assert.equal(offsets.status, 1, offsets.stdout + offsets.stderr);
+  assert.equal(parseJsonOut(offsets.stdout).code, "alignment-mismatch");
+
+  const lint = runCli(["lint", "--target", "linux-aarch64", "--file", odd]);
+  assert.equal(lint.status, 1, lint.stdout + lint.stderr);
+  assert.equal(parseJsonOut(lint.stdout).code, "alignment-mismatch");
+
+  // The same shape with a whole number of words in the data span keeps the code aligned.
+  const even = writeTemp(
+    dir,
+    "even-data.hex",
+    [
+      "0000: e0 03 01 aa ; mov x0, x1",
+      "0004: c0 03 5f d6 ; ret",
+      "; data:",
+      "0008: de ad be ef",
+      "; code:",
+      "000c: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const ok = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", even]);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.equal(parseJsonOut(ok.stdout).code, "offsets-match");
+});

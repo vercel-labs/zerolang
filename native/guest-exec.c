@@ -126,6 +126,8 @@
 #define CHILD_ELF_LAYOUT 126
 /* The child could not give the guest the read-only fixture directory its caller asked for. */
 #define CHILD_NO_FIXTURE 127
+/* The child found the helper already gone, and left rather than run on its own. */
+#define CHILD_PARENT_GONE 128
 
 /* PT_LOAD: the one program header type this helper maps. */
 #ifndef PT_LOAD
@@ -1070,9 +1072,12 @@ typedef struct {
 /* Kill the guest and reap it. A traced task that is stopped reports its stop again, so
  * resume it until its death is reported. `reaped` records that this path saw the child
  * die: before the first stop `status` still holds its initial zero, and a zero status
- * reads as a clean exit, so no check of `status` alone can say whether a child is left. */
+ * reads as a clean exit, so no check of `status` alone can say whether a child is left.
+ * The child leads its own process group (see the fork below), so the group kill also ends
+ * anything the guest forked for itself. */
 static void kill_and_reap(int pid, run_state *st) {
   kill(pid, SIGKILL);
+  kill(-pid, SIGKILL);
   for (;;) {
     pid_t got = waitpid(pid, &st->status, 0);
     if (got == pid) {
@@ -1692,7 +1697,10 @@ int main(int argc, char **argv) {
   }
 
   int out_pipe[2], err_pipe[2];
-  if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0) {
+  /* The child holds the write end of `live`; the helper keeps the read end for as long as it
+   * lives. A write that nobody can read means the helper is gone. */
+  int live[2];
+  if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0 || pipe(live) != 0) {
     if (made_root) rmdir(root);
     return fail(2, "setup", "pipes");
   }
@@ -1710,6 +1718,21 @@ int main(int argc, char **argv) {
     return fail(2, "setup", "fork");
   }
   if (pid == 0) {
+    /* A guest must never outlive its helper. PTRACE_O_EXITKILL is only set once the child
+     * has reached the stop its tracer waits for, so a helper that dies before that stop (a
+     * caller's timeout, a signal, a crash) used to leave a child that went on to raise
+     * SIGSTOP with no tracer and stayed stopped forever. Ask the kernel to kill the child
+     * when its parent goes away, and say so on `live` in the same breath: a helper that died
+     * between the fork and the request leaves nobody to read that byte, and SIGPIPE ends the
+     * child there. A parent that is alive reads nothing, which costs one pipe.
+     * The child leads its own process group as well, so anything the guest forks for itself
+     * is killed with it; the helper kills that group too. */
+    signal(SIGPIPE, SIG_DFL);
+    prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
+    close(live[0]);
+    if (write(live[1], "1", 1) != 1) _exit(CHILD_PARENT_GONE);
+    close(live[1]);
+    setpgid(0, 0);
     dup2(in_fd, 0);
     dup2(out_pipe[1], 1);
     dup2(err_pipe[1], 2);
@@ -1736,6 +1759,8 @@ int main(int argc, char **argv) {
   close(in_fd);
   close(out_pipe[1]);
   close(err_pipe[1]);
+  /* Closed by the helper's exit, which is what tells the child it is on its own. */
+  close(live[1]);
 
   run_state st;
   memset(&st, 0, sizeof st);

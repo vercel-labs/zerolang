@@ -32,6 +32,15 @@ import {
   type Watchpoint,
 } from "./guest-exec.ts";
 import { runFuzz, type FuzzOptions } from "../fuzz/runner.ts";
+import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
+import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES } from "../wasm/interp/index.ts";
+import {
+  DEFAULT_WASM_FUZZ_ITERATIONS,
+  DEFAULT_WASM_FUZZ_MAX_INPUT,
+  DEFAULT_WASM_FUZZ_SEED,
+  DEFAULT_WASM_FUZZ_SHOW,
+  runWasmFuzz,
+} from "../wasm/fuzz.ts";
 import {
   lineAtOffset,
   MAX_GAP_FILL,
@@ -759,7 +768,181 @@ function sourceAt(path: string, offset: number | null): SourceContext {
  * that will not parse, a source that does not describe the image) is a JSON line on
  * stdout with the exit status 1, the way the other commands refuse an input.
  */
+function hasWasmFuzzFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a === "--wasm" || a.startsWith("--wasm=")) return true;
+  }
+  return false;
+}
+
+function wasmFuzzCommand(args: readonly string[]): number {
+  let wasmPath = "";
+  let exportName: string | null = null;
+  let sourcePath: string | null = null;
+  let seed = DEFAULT_WASM_FUZZ_SEED;
+  let iterations = DEFAULT_WASM_FUZZ_ITERATIONS;
+  let maxInput = DEFAULT_WASM_FUZZ_MAX_INPUT;
+  let show = DEFAULT_WASM_FUZZ_SHOW;
+  let shrink = true;
+  let fuel = WASM_DEFAULT_LIMITS.fuel;
+  let timeoutMs = WASM_DEFAULT_LIMITS.timeoutMs;
+  let maxMemoryBytes = WASM_DEFAULT_LIMITS.maxMemoryBytes;
+  let maxCallDepth = WASM_DEFAULT_LIMITS.maxCallDepth;
+  const seedPaths: string[] = [];
+
+  const failUsage = (detail: string): number => {
+    process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail, usage: FUZZ_USAGE }) + "\n");
+    return EXIT_USAGE;
+  };
+
+  for (let i = 1; i < args.length; i++) {
+    const raw = args[i] as string;
+    const eq = raw.indexOf("=");
+    const flag = eq > 0 && raw.startsWith("--") ? raw.slice(0, eq) : raw;
+    const takeVal = (): string | null => {
+      if (eq > 0 && raw.startsWith("--")) return raw.slice(eq + 1);
+      if (i + 1 >= args.length) return null;
+      i += 1;
+      return args[i] as string;
+    };
+    if (flag === "--json") continue;
+    if (flag === "--no-shrink") {
+      shrink = false;
+    } else if (flag === "--wasm") {
+      const v = takeVal();
+      if (v === null || v === "") return failUsage("--wasm requires a path");
+      wasmPath = v;
+    } else if (flag === "--invoke") {
+      const v = takeVal();
+      if (v === null || v === "") return failUsage("--invoke requires an export name");
+      exportName = v;
+    } else if (flag === "--source") {
+      const v = takeVal();
+      if (v === null || v === "") return failUsage("--source requires a path");
+      sourcePath = v;
+    } else if (flag === "--stdin-seed") {
+      const v = takeVal();
+      if (v === null || v === "") return failUsage("--stdin-seed requires a path");
+      seedPaths.push(v);
+    } else if (flag === "--iterations") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null || n < 1) return failUsage("--iterations must be >= 1");
+      iterations = n;
+    } else if (flag === "--seed") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null) return failUsage("--seed must be a non-negative integer");
+      seed = n;
+    } else if (flag === "--max-input") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null || n < 0) return failUsage("--max-input must be a non-negative integer");
+      maxInput = n;
+    } else if (flag === "--show") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null || n < 0) return failUsage("--show must be a non-negative integer");
+      show = n;
+    } else if (flag === "--fuel") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null) return failUsage("--fuel must be a non-negative integer");
+      fuel = n;
+    } else if (flag === "--timeout-ms") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null) return failUsage("--timeout-ms must be a non-negative integer");
+      timeoutMs = n;
+    } else if (flag === "--max-memory") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null) return failUsage("--max-memory must be a non-negative integer");
+      maxMemoryBytes = n;
+    } else if (flag === "--max-depth") {
+      const v = takeVal();
+      const n = v === null ? null : parseNumber(v);
+      if (n === null || n < 1) return failUsage("--max-depth must be >= 1");
+      maxCallDepth = n;
+    } else {
+      return failUsage("unknown flag " + flag);
+    }
+  }
+
+  if (wasmPath === "") {
+    return failUsage("fuzz --wasm needs a .wasm file path");
+  }
+
+  const read = readWasmFileBounded(wasmPath, MAX_DECODE_MODULE_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      process.stdout.write(JSON.stringify({ ok: false, code: "decode-error", message: "module exceeds decode byte limit" }) + "\n");
+      return EXIT_FAIL;
+    }
+    return failUsage(read.detail);
+  }
+
+  const seeds: number[][] = [];
+  for (let i = 0; i < seedPaths.length; i++) {
+    const sp = seedPaths[i] as string;
+    const sRead = readWasmFileBounded(sp, maxInput > 0 ? maxInput : 65536);
+    if (sRead.ok === false) {
+      return failUsage(sRead.kind === "too-large" ? sp + " exceeds --max-input" : sRead.detail);
+    }
+    const arr: number[] = [];
+    for (let j = 0; j < sRead.bytes.length; j++) arr.push(sRead.bytes[j] as number);
+    seeds.push(arr);
+  }
+
+  let sourceMap: ByteSourceMap | null = null;
+  if (sourcePath !== null) {
+    const srcRead = readWasmTextFileBounded(sourcePath, MAX_WASM_SOURCE_BYTES);
+    if (srcRead.ok === false) {
+      if (srcRead.kind === "too-large") {
+        return failUsage(
+          sourcePath + " is " + String(srcRead.size) + " bytes, past the " + String(MAX_WASM_SOURCE_BYTES) + "-byte source limit",
+        );
+      }
+      return failUsage(srcRead.detail);
+    }
+    const parsed = parseHexWithMap(srcRead.text, sourcePath);
+    if (parsed.ok === false) {
+      process.stdout.write(JSON.stringify({ ok: false, code: parsed.error.code, message: parsed.error.message, line: parsed.error.line }) + "\n");
+      return EXIT_FAIL;
+    }
+    sourceMap = parsed.map;
+  }
+
+  const result = runWasmFuzz({
+    wasmBytes: read.bytes,
+    filePath: wasmPath,
+    exportName,
+    sourcePath,
+    sourceMap,
+    seed,
+    iterations,
+    seeds,
+    maxInput,
+    show,
+    shrink,
+    fuel,
+    timeoutMs,
+    maxMemoryBytes,
+    maxCallDepth,
+  });
+  if (result.kind === "refusal") {
+    process.stdout.write(JSON.stringify({ ok: false, code: result.code, message: result.detail }) + "\n");
+    return result.status;
+  }
+  process.stdout.write(JSON.stringify(result.report) + "\n");
+  return result.report.ok ? EXIT_OK : EXIT_FAIL;
+}
+
 function fuzzCommand(args: readonly string[]): number {
+  if (hasWasmFuzzFlag(args)) {
+    return wasmFuzzCommand(args);
+  }
   const parsed: FuzzOptionsReply = parseFuzzArgs(args);
   if (parsed.options === null) {
     if (parsed.status === EXIT_USAGE) {
