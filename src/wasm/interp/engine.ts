@@ -624,17 +624,27 @@ export function instantiateModule(
     });
   }
 
-  // 5. Evaluate element segments.
+  // 5. Evaluate element segments (skipping declarative segments, which are dropped immediately).
   const elemSegments: (WasmValue[] | null)[] = [];
   for (let i = 0; i < mod.elements.length; i++) {
     const seg = mod.elements[i] as WasmModule["elements"][number];
+    if (seg.mode === "declarative") {
+      elemSegments.push(null);
+      continue;
+    }
     const vals: WasmValue[] = [];
-    for (let j = 0; j < seg.initExprs.length; j++) {
-      const v = evalConstExpr(seg.initExprs[j] as ConstInsn[], globals);
-      if (v === null) {
-        return { ok: false, error: "invalid-elem-init", detail: `failed to evaluate element ${i}[${j}]`, trap: null };
+    if (seg.funcIndices !== null) {
+      for (let j = 0; j < seg.funcIndices.length; j++) {
+        vals.push({ tag: VAL_FUNCREF, a: (seg.funcIndices[j] as number) >>> 0, b: 1, c: 0, d: 0 });
       }
-      vals.push(v);
+    } else if (seg.initExprs !== null) {
+      for (let j = 0; j < seg.initExprs.length; j++) {
+        const v = evalConstExpr(seg.initExprs[j] as ConstInsn[], globals);
+        if (v === null) {
+          return { ok: false, error: "invalid-elem-init", detail: `failed to evaluate element ${i}[${j}]`, trap: null };
+        }
+        vals.push(v);
+      }
     }
     elemSegments.push(vals);
   }
@@ -1902,9 +1912,12 @@ export function step(inst: WasmInstance): StepResult {
     }
     frame.pc += 1;
   } else if (op === 0xfc) {
-    const err = execPrefixFC(inst, frame, insn);
-    if (err !== null) {
-      return makeTrap(inst, frame, insn, err.trap, err.detail);
+    const fcRes = execPrefixFC(inst, frame, insn);
+    if (fcRes !== null) {
+      if (fcRes.kind === "trap") {
+        return makeTrap(inst, frame, insn, fcRes.trap, fcRes.detail);
+      }
+      return makeStop(inst, frame, insn, fcRes.reason, fcRes.detail, null, null);
     }
     frame.pc += 1;
   } else if (op === 0xfd) {
@@ -2541,7 +2554,40 @@ function execCoreNumeric(inst: WasmInstance, op: number): TrapErr | null {
 // 0xFC prefix dispatcher (saturating truncations, bulk memory, bulk table)
 // ---------------------------------------------------------------------------
 
-function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): TrapErr | null {
+type PrefixFCResult =
+  | null
+  | { kind: "trap"; trap: TrapKind; detail: string }
+  | { kind: "stop"; reason: "out-of-fuel" | "timeout"; detail: string };
+
+const BULK_OP_CHUNK_SIZE = 4096;
+
+function chargeBulkChunk(inst: WasmInstance, units: number): PrefixFCResult {
+  if (units > 0) {
+    if (inst.fuelRemaining >= 0) {
+      if (units > inst.fuelRemaining) {
+        inst.fuelConsumed += inst.fuelRemaining;
+        inst.fuelRemaining = 0;
+        return {
+          kind: "stop",
+          reason: "out-of-fuel",
+          detail: `fuel exhausted during bulk operation after ${inst.fuelConsumed} units`,
+        };
+      }
+      inst.fuelRemaining -= units;
+    }
+    inst.fuelConsumed += units;
+  }
+  if (inst.deadlineWallMs >= 0 && Date.now() > inst.deadlineWallMs) {
+    return {
+      kind: "stop",
+      reason: "timeout",
+      detail: `wall-clock timeout (${inst.limits.timeoutMs} ms) exceeded during bulk operation`,
+    };
+  }
+  return null;
+}
+
+function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): PrefixFCResult {
   const sub = insn.subOpcode;
   const valTag = inst.valTag;
   const valA = inst.valA;
@@ -2610,13 +2656,22 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
     const seg = inst.dataSegments[insn.immA];
     const segLen = seg !== null && seg !== undefined ? seg.length : 0;
     if (s + n > segLen || d + n > mem.bytes.length) {
-      return { trap: "out-of-bounds-memory-access", detail: "memory.init out of bounds" };
+      return { kind: "trap", trap: "out-of-bounds-memory-access", detail: "memory.init out of bounds" };
     }
     if (n > 0 && seg !== null && seg !== undefined) {
-      for (let k = 0; k < n; k++) {
-        mem.bytes[d + k] = seg[s + k] as number;
+      let done = 0;
+      while (done < n) {
+        const chunk = n - done < BULK_OP_CHUNK_SIZE ? n - done : BULK_OP_CHUNK_SIZE;
+        const stop = chargeBulkChunk(inst, chunk);
+        if (stop !== null) return stop;
+        for (let k = 0; k < chunk; k++) {
+          mem.bytes[d + done + k] = seg[s + done + k] as number;
+        }
+        done += chunk;
       }
       noteMemoryAccess(inst, insn.immB, d, n, true, frame, insn);
+      const endCheck = chargeBulkChunk(inst, 0);
+      if (endCheck !== null) return endCheck;
     }
     return null;
   }
@@ -2636,20 +2691,32 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
     const dstMem = inst.memories[insn.immA] as RuntimeMemory;
     const srcMem = inst.memories[insn.immB] as RuntimeMemory;
     if (s + n > srcMem.bytes.length || d + n > dstMem.bytes.length) {
-      return { trap: "out-of-bounds-memory-access", detail: "memory.copy out of bounds" };
+      return { kind: "trap", trap: "out-of-bounds-memory-access", detail: "memory.copy out of bounds" };
     }
     if (n > 0) {
-      if (dstMem === srcMem && d > s && d < s + n) {
-        for (let k = n - 1; k >= 0; k--) {
-          dstMem.bytes[d + k] = srcMem.bytes[s + k] as number;
+      const backward = dstMem === srcMem && d > s && d < s + n;
+      let done = 0;
+      while (done < n) {
+        const chunk = n - done < BULK_OP_CHUNK_SIZE ? n - done : BULK_OP_CHUNK_SIZE;
+        const stop = chargeBulkChunk(inst, chunk);
+        if (stop !== null) return stop;
+        if (backward) {
+          const endIdx = n - done - 1;
+          const startIdx = endIdx - chunk + 1;
+          for (let k = endIdx; k >= startIdx; k--) {
+            dstMem.bytes[d + k] = srcMem.bytes[s + k] as number;
+          }
+        } else {
+          for (let k = 0; k < chunk; k++) {
+            dstMem.bytes[d + done + k] = srcMem.bytes[s + done + k] as number;
+          }
         }
-      } else {
-        for (let k = 0; k < n; k++) {
-          dstMem.bytes[d + k] = srcMem.bytes[s + k] as number;
-        }
+        done += chunk;
       }
       noteMemoryAccess(inst, insn.immB, s, n, false, frame, insn);
       noteMemoryAccess(inst, insn.immA, d, n, true, frame, insn);
+      const endCheck = chargeBulkChunk(inst, 0);
+      if (endCheck !== null) return endCheck;
     }
     return null;
   }
@@ -2662,11 +2729,20 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
     inst.sp -= 3;
     const mem = inst.memories[insn.immA] as RuntimeMemory;
     if (d + n > mem.bytes.length) {
-      return { trap: "out-of-bounds-memory-access", detail: "memory.fill out of bounds" };
+      return { kind: "trap", trap: "out-of-bounds-memory-access", detail: "memory.fill out of bounds" };
     }
     if (n > 0) {
-      mem.bytes.fill(v, d, d + n);
+      let done = 0;
+      while (done < n) {
+        const chunk = n - done < BULK_OP_CHUNK_SIZE ? n - done : BULK_OP_CHUNK_SIZE;
+        const stop = chargeBulkChunk(inst, chunk);
+        if (stop !== null) return stop;
+        mem.bytes.fill(v, d + done, d + done + chunk);
+        done += chunk;
+      }
       noteMemoryAccess(inst, insn.immA, d, n, true, frame, insn);
+      const endCheck = chargeBulkChunk(inst, 0);
+      if (endCheck !== null) return endCheck;
     }
     return null;
   }
@@ -2681,14 +2757,23 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
     const seg = inst.elemSegments[insn.immA];
     const segLen = seg !== null && seg !== undefined ? seg.length : 0;
     if (s + n > segLen || d + n > tbl.len) {
-      return { trap: "out-of-bounds-table-access", detail: "table.init out of bounds" };
+      return { kind: "trap", trap: "out-of-bounds-table-access", detail: "table.init out of bounds" };
     }
     if (n > 0 && seg !== null && seg !== undefined) {
-      for (let k = 0; k < n; k++) {
-        const el = seg[s + k] as WasmValue;
-        tbl.a[d + k] = el.a >>> 0;
-        tbl.b[d + k] = el.b & 1;
+      let done = 0;
+      while (done < n) {
+        const chunk = n - done < BULK_OP_CHUNK_SIZE ? n - done : BULK_OP_CHUNK_SIZE;
+        const stop = chargeBulkChunk(inst, chunk);
+        if (stop !== null) return stop;
+        for (let k = 0; k < chunk; k++) {
+          const el = seg[s + done + k] as WasmValue;
+          tbl.a[d + done + k] = el.a >>> 0;
+          tbl.b[d + done + k] = el.b & 1;
+        }
+        done += chunk;
       }
+      const endCheck = chargeBulkChunk(inst, 0);
+      if (endCheck !== null) return endCheck;
     }
     return null;
   }
@@ -2708,20 +2793,32 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
     const dstTbl = inst.tables[insn.immA] as RuntimeTable;
     const srcTbl = inst.tables[insn.immB] as RuntimeTable;
     if (s + n > srcTbl.len || d + n > dstTbl.len) {
-      return { trap: "out-of-bounds-table-access", detail: "table.copy out of bounds" };
+      return { kind: "trap", trap: "out-of-bounds-table-access", detail: "table.copy out of bounds" };
     }
     if (n > 0) {
-      if (dstTbl === srcTbl && d > s && d < s + n) {
-        for (let k = n - 1; k >= 0; k--) {
-          dstTbl.a[d + k] = srcTbl.a[s + k] as number;
-          dstTbl.b[d + k] = srcTbl.b[s + k] as number;
+      const backward = dstTbl === srcTbl && d > s && d < s + n;
+      let done = 0;
+      while (done < n) {
+        const chunk = n - done < BULK_OP_CHUNK_SIZE ? n - done : BULK_OP_CHUNK_SIZE;
+        const stop = chargeBulkChunk(inst, chunk);
+        if (stop !== null) return stop;
+        if (backward) {
+          const endIdx = n - done - 1;
+          const startIdx = endIdx - chunk + 1;
+          for (let k = endIdx; k >= startIdx; k--) {
+            dstTbl.a[d + k] = srcTbl.a[s + k] as number;
+            dstTbl.b[d + k] = srcTbl.b[s + k] as number;
+          }
+        } else {
+          for (let k = 0; k < chunk; k++) {
+            dstTbl.a[d + done + k] = srcTbl.a[s + done + k] as number;
+            dstTbl.b[d + done + k] = srcTbl.b[s + done + k] as number;
+          }
         }
-      } else {
-        for (let k = 0; k < n; k++) {
-          dstTbl.a[d + k] = srcTbl.a[s + k] as number;
-          dstTbl.b[d + k] = srcTbl.b[s + k] as number;
-        }
+        done += chunk;
       }
+      const endCheck = chargeBulkChunk(inst, 0);
+      if (endCheck !== null) return endCheck;
     }
     return null;
   }
@@ -2746,6 +2843,8 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
       valB[inst.sp - 1] = 0;
     } else {
       if (delta > 0) {
+        const stop = chargeBulkChunk(inst, delta);
+        if (stop !== null) return stop;
         const na = new Uint32Array(newLen);
         const nb = new Uint8Array(newLen);
         na.set(tbl.a, 0);
@@ -2770,7 +2869,7 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
     // table.size
     const tbl = inst.tables[insn.immA] as RuntimeTable;
     if (!pushVal(inst, VAL_I32, tbl.len, 0, 0, 0)) {
-      return { trap: "call-stack-exhausted", detail: "value stack exhausted" };
+      return { kind: "trap", trap: "call-stack-exhausted", detail: "value stack exhausted" };
     }
     return null;
   }
@@ -2784,16 +2883,27 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
     const d = valA[inst.sp - 3] as number;
     inst.sp -= 3;
     if (d + n > tbl.len) {
-      return { trap: "out-of-bounds-table-access", detail: "table.fill out of bounds" };
+      return { kind: "trap", trap: "out-of-bounds-table-access", detail: "table.fill out of bounds" };
     }
-    for (let k = 0; k < n; k++) {
-      tbl.a[d + k] = vA;
-      tbl.b[d + k] = vB;
+    if (n > 0) {
+      let done = 0;
+      while (done < n) {
+        const chunk = n - done < BULK_OP_CHUNK_SIZE ? n - done : BULK_OP_CHUNK_SIZE;
+        const stop = chargeBulkChunk(inst, chunk);
+        if (stop !== null) return stop;
+        for (let k = 0; k < chunk; k++) {
+          tbl.a[d + done + k] = vA;
+          tbl.b[d + done + k] = vB;
+        }
+        done += chunk;
+      }
+      const endCheck = chargeBulkChunk(inst, 0);
+      if (endCheck !== null) return endCheck;
     }
     return null;
   }
 
-  return { trap: "unreachable", detail: `unhandled 0xFC sub-opcode ${sub}` };
+  return { kind: "trap", trap: "unreachable", detail: `unhandled 0xFC sub-opcode ${sub}` };
 }
 
 // ---------------------------------------------------------------------------

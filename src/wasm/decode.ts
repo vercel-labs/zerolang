@@ -1533,9 +1533,21 @@ function decodeExportSection(cur: Cursor, out: WasmExport[]): WasmDecodeFailure 
   return null;
 }
 
+const MAX_DECODE_ELEM_SEGMENTS = 10_000;
+const MAX_DECODE_ELEM_ITEMS = 1_000_000;
+
 function decodeElementSection(cur: Cursor, allowSimd: boolean, out: WasmDecodedElement[]): WasmDecodeFailure | null {
   const count = readU32(cur);
   if (count.ok === false) return count;
+  if (count.value > MAX_DECODE_ELEM_SEGMENTS) {
+    return fail(
+      cur.bytes,
+      "wasm-decode-limit",
+      cur.pos,
+      `element segment count (${String(count.value)}) exceeds limit of ${String(MAX_DECODE_ELEM_SEGMENTS)}`,
+    );
+  }
+  let totalItems = 0;
   for (let i = 0; i < count.value; i++) {
     const flagPos = cur.pos;
     const flagsRes = readU32(cur);
@@ -1583,6 +1595,18 @@ function decodeElementSection(cur: Cursor, allowSimd: boolean, out: WasmDecodedE
 
     const itemCount = readU32(cur);
     if (itemCount.ok === false) return itemCount;
+    if (itemCount.value > cur.end - cur.pos) {
+      return fail(cur.bytes, "wasm-truncated", cur.pos, `element vector count (${String(itemCount.value)}) exceeds remaining section bytes`);
+    }
+    totalItems += itemCount.value;
+    if (totalItems > MAX_DECODE_ELEM_ITEMS) {
+      return fail(
+        cur.bytes,
+        "wasm-decode-limit",
+        cur.pos,
+        `total element items (${String(totalItems)}) exceed limit of ${String(MAX_DECODE_ELEM_ITEMS)}`,
+      );
+    }
     if (usesExprs) {
       const initExprs: WasmInsn[][] = [];
       for (let j = 0; j < itemCount.value; j++) {

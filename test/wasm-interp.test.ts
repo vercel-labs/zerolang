@@ -2067,3 +2067,208 @@ test("shared mutable reference globals cannot confuse module-local funcref indic
   assert.equal(badTblInst.ok, false);
   if (!badTblInst.ok) assert.equal(badTblInst.error, "import-mismatch");
 });
+
+test("security limits: element decoding caps, compact funcIndices, and bulk memory/table fuel + deadline enforcement", () => {
+  // (a1) Compact function-index element vector stores funcIndices as Uint32Array without expanding
+  // each entry into a per-index ConstInsn[] object.
+  const nElems = 5000;
+  const elemVecPayload: number[] = [
+    1, // 1 segment
+    0x03, // declarative, func indices (flags = 3)
+    0x00, // elemkind = funcref
+    ...uleb(nElems),
+  ];
+  for (let i = 0; i < nElems; i++) elemVecPayload.push(0x00);
+  const compactElemWasm = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+    0x03, 0x02, 0x01, 0x00,
+    0x09, ...uleb(elemVecPayload.length), ...elemVecPayload,
+    0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
+  ]);
+  const decCompact = decodeWasmModule(compactElemWasm);
+  assert.equal(decCompact.ok, true);
+  if (decCompact.ok) {
+    assert.equal(decCompact.module.elements.length, 1);
+    const seg = decCompact.module.elements[0]!;
+    assert.ok(seg.funcIndices instanceof Uint32Array, "function-index element vector stays compact Uint32Array");
+    assert.equal(seg.funcIndices.length, nElems);
+    assert.equal(seg.initExprs, null);
+    assert.equal(validateWasmModule(decCompact.module).ok, true);
+  }
+
+  // (a2) Aggregate element item cap rejects > 1,000,000 element items BEFORE allocating.
+  const overItems = 1_000_001;
+  const hugeElemPayload = new Uint8Array(1 + 1 + 1 + 3 + overItems);
+  let p = 0;
+  hugeElemPayload[p++] = 1; // 1 segment
+  hugeElemPayload[p++] = 0x03; // declarative func indices
+  hugeElemPayload[p++] = 0x00; // elemkind
+  for (const b of uleb(overItems)) hugeElemPayload[p++] = b;
+  const hugeHeader = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+    0x03, 0x02, 0x01, 0x00,
+    0x09, ...uleb(hugeElemPayload.length),
+  ];
+  const hugeTail = [0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b];
+  const hugeElemWasm = new Uint8Array(hugeHeader.length + hugeElemPayload.length + hugeTail.length);
+  hugeElemWasm.set(hugeHeader, 0);
+  hugeElemWasm.set(hugeElemPayload, hugeHeader.length);
+  hugeElemWasm.set(hugeTail, hugeHeader.length + hugeElemPayload.length);
+  const decOver = decodeWasmModule(hugeElemWasm);
+  assert.equal(decOver.ok, false, "aggregate element item limit rejects > 1,000,000 items");
+  if (!decOver.ok) assert.match(decOver.error, /element item|limit/i);
+
+  // (a3) Element expression instruction cap rejects > 262,144 element const-expr insns.
+  const exprCount = 132_000; // each ref.null funcref + end = 2 bytes, 2 units -> > 262,144
+  const exprSecLen = 1 + 1 + 1 + 3 + exprCount * 3;
+  const exprBuf = new Uint8Array(8 + 6 + 4 + 1 + uleb(exprSecLen).length + exprSecLen + 6);
+  let ep = 0;
+  for (const b of [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03, 0x02, 0x01, 0x00, 0x09, ...uleb(exprSecLen)]) {
+    exprBuf[ep++] = b;
+  }
+  exprBuf[ep++] = 1; // 1 segment
+  exprBuf[ep++] = 0x07; // declarative + exprs
+  exprBuf[ep++] = 0x70; // funcref
+  for (const b of uleb(exprCount)) exprBuf[ep++] = b;
+  for (let i = 0; i < exprCount; i++) {
+    exprBuf[ep++] = 0xd0; // ref.null
+    exprBuf[ep++] = 0x70; // funcref
+    exprBuf[ep++] = 0x0b; // end
+  }
+  for (const b of [0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b]) exprBuf[ep++] = b;
+  const decOverExpr = decodeWasmModule(exprBuf.subarray(0, ep));
+  assert.equal(decOverExpr.ok, false, "aggregate element expression instruction limit rejects huge expr vectors");
+  if (!decOverExpr.ok) assert.match(decOverExpr.error, /element expression|limit/i);
+
+  // (b1) Bulk memory ops (memory.fill and memory.copy) MUST charge execution fuel per byte
+  // instead of costing 1 step regardless of byte count.
+  const bulkMemBytes = buildWasm({
+    memory: { min: 2, max: 2 }, // 131,072 bytes
+    funcs: [
+      {
+        name: "fill_big",
+        params: [T_I32],
+        results: [],
+        body: [
+          ...i32Const(0),
+          ...i32Const(0x5a),
+          0x20, 0x00, // local.get n
+          0xfc, 0x0b, 0x00, // memory.fill 0
+        ],
+      },
+      {
+        name: "copy_big",
+        params: [T_I32],
+        results: [],
+        body: [
+          ...i32Const(100),
+          ...i32Const(0),
+          0x20, 0x00, // local.get n
+          0xfc, 0x0a, 0x00, 0x00, // memory.copy 0 0 (overlapping forward/backward test too)
+        ],
+      },
+    ],
+  });
+  const decBulk = decodeWasmModule(bulkMemBytes);
+  assert.equal(decBulk.ok, true);
+  if (!decBulk.ok) return;
+
+  // With fuel=5000, filling 65536 bytes MUST stop with out-of-fuel instead of bypassing budget.
+  const instFill = instantiateModule(decBulk.module, {
+    limits: { fuel: 5000, timeoutMs: 5000 },
+    imports: null,
+    hooks: null,
+  });
+  assert.equal(instFill.ok, true);
+  if (instFill.ok) {
+    const resFill = callExport(instFill.instance, "fill_big", [i32Val(65536)]);
+    assert.equal(resFill.status, "stopped", "memory.fill(65536) must not bypass fuel=5000");
+    if (resFill.status === "stopped") assert.equal(resFill.reason, "out-of-fuel");
+  }
+
+  // With fuel=5000, copying 65536 bytes MUST stop with out-of-fuel instead of bypassing budget.
+  const instCopy = instantiateModule(decBulk.module, {
+    limits: { fuel: 5000, timeoutMs: 5000 },
+    imports: null,
+    hooks: null,
+  });
+  assert.equal(instCopy.ok, true);
+  if (instCopy.ok) {
+    const resCopy = callExport(instCopy.instance, "copy_big", [i32Val(65536)]);
+    assert.equal(resCopy.status, "stopped", "memory.copy(65536) must not bypass fuel=5000");
+    if (resCopy.status === "stopped") assert.equal(resCopy.reason, "out-of-fuel");
+  }
+
+  // Overlapping backward memory.copy across multiple 4096-byte chunks still preserves exact bytes.
+  const instOverlap = instantiateModule(decBulk.module, {
+    limits: { fuel: 200_000, timeoutMs: 5000 },
+    imports: null,
+    hooks: null,
+  });
+  assert.equal(instOverlap.ok, true);
+  if (instOverlap.ok) {
+    const mem = instOverlap.instance.memories[0]!.bytes;
+    for (let i = 0; i < 10_000; i++) mem[i] = (i * 7 + 3) & 0xff;
+    const resCopy = callExport(instOverlap.instance, "copy_big", [i32Val(10_000)]);
+    assert.equal(resCopy.status, "returned");
+    for (let i = 0; i < 10_000; i++) {
+      assert.equal(mem[100 + i], (i * 7 + 3) & 0xff, `chunked backward memory.copy mismatch at ${i}`);
+    }
+  }
+
+  // (b2) Bulk memory ops check wall-clock deadline during chunks and before returning.
+  const instTimeout = instantiateModule(decBulk.module, {
+    limits: { fuel: 10_000_000, timeoutMs: 5000 },
+    imports: null,
+    hooks: null,
+  });
+  assert.equal(instTimeout.ok, true);
+  if (instTimeout.ok) {
+    const prep = prepareCall(instTimeout.instance, "fill_big", [i32Val(65536)]);
+    assert.equal(prep.ok, true);
+    // Advance past the 3 i32.const instructions so the next step is memory.fill (steps=3, not on TIMEOUT_CHECK_MASK),
+    // then expire deadlineWallMs to prove memory.fill itself enforces the deadline!
+    step(instTimeout.instance);
+    step(instTimeout.instance);
+    step(instTimeout.instance);
+    instTimeout.instance.deadlineWallMs = Date.now() - 10;
+    const runRes = run(instTimeout.instance);
+    assert.equal(runRes.status, "stopped");
+    if (runRes.status === "stopped") assert.equal(runRes.reason, "timeout");
+  }
+
+  // (b3) Bulk table ops (table.fill) ALSO charge execution fuel per element.
+  const bulkTblBytes = buildWasm({
+    tables: [{ elemType: VAL_FUNCREF, min: 10_000, max: 10_000 }],
+    funcs: [
+      {
+        name: "tfill",
+        params: [T_I32],
+        results: [],
+        body: [
+          ...i32Const(0),
+          0xd0, 0x70, // ref.null funcref
+          0x20, 0x00, // local.get n
+          0xfc, 0x11, 0x00, // table.fill 0
+        ],
+      },
+    ],
+  });
+  const decBulkTbl = decodeWasmModule(bulkTblBytes);
+  assert.equal(decBulkTbl.ok, true);
+  if (decBulkTbl.ok) {
+    const instTbl = instantiateModule(decBulkTbl.module, {
+      limits: { fuel: 1000, timeoutMs: 5000 },
+      imports: null,
+      hooks: null,
+    });
+    assert.equal(instTbl.ok, true);
+    if (instTbl.ok) {
+      const resTbl = callExport(instTbl.instance, "tfill", [i32Val(10_000)]);
+      assert.equal(resTbl.status, "stopped", "table.fill(10000) must not bypass fuel=1000");
+      if (resTbl.status === "stopped") assert.equal(resTbl.reason, "out-of-fuel");
+    }
+  }
+});
