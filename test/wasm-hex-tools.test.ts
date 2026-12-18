@@ -334,6 +334,38 @@ test("zero offset propose --target wasm32-* validates instruction alignment, con
     assert.equal(elseProp.code, "control-depth-mismatch");
   }
 
+  // Security DoS regression 3: O(1) shadowing-aware label stack handles deeply nested blocks
+  // with many labeled branches without quadratic stack scans, and preserves label shadowing on end.
+  const shadowLines: string[] = [];
+  let sOff = 0;
+  shadowLines.push(`${sOff.toString(16).padStart(4, "0")}: 02 40 ; block $outer`); sOff += 2;
+  for (let d = 0; d < 2000; d++) {
+    shadowLines.push(`${sOff.toString(16).padStart(4, "0")}: 02 40 ; block $b${String(d)}`);
+    sOff += 2;
+  }
+  // Inner shadowed $outer block: br 0 targets inner $outer, then after its end, br 2000 targets outer $outer.
+  shadowLines.push(`${sOff.toString(16).padStart(4, "0")}: 02 40 ; block $outer`); sOff += 2;
+  shadowLines.push(`${sOff.toString(16).padStart(4, "0")}: 0c 00 ; br $outer`); sOff += 2;
+  shadowLines.push(`${sOff.toString(16).padStart(4, "0")}: 0b ; end`); sOff += 1;
+  // 2000 in uleb128 = d0 0f
+  for (let b = 0; b < 500; b++) {
+    shadowLines.push(`${sOff.toString(16).padStart(4, "0")}: 0c d0 0f ; br $outer`);
+    sOff += 3;
+  }
+  for (let d = 0; d < 2001; d++) {
+    shadowLines.push(`${sOff.toString(16).padStart(4, "0")}: 0b ; end`);
+    sOff += 1;
+  }
+  const shadowParsed = parseHexWithMap(shadowLines.join("\n") + "\n", "shadow.hex");
+  assert.equal(shadowParsed.ok, true);
+  if (shadowParsed.ok) {
+    const t0 = performance.now();
+    const offShadow = checkWasmOffsets(shadowParsed.map);
+    const dt = performance.now() - t0;
+    assert.equal(offShadow.problems.length, 0, JSON.stringify(offShadow.problems));
+    assert.ok(dt < 2000, `shadowed nested label lookup stays O(1), took ${dt.toFixed(1)} ms`);
+  }
+
   // Unknown target exits 2.
   assert.equal(runCli(["fmt", "--target", "bogus", "--file", "test/fixtures/wasm/sum-loop.hex"]).status, 2);
   assert.equal(runCli(["lint", "--target", "bogus", "--file", "test/fixtures/wasm/sum-loop.hex"]).status, 2);
