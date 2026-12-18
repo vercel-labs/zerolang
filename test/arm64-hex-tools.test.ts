@@ -426,3 +426,48 @@ test("zero fmt --target linux-aarch64 refuses output past the limit without writ
   assert.equal(formatted.status, 0, formatted.stdout + formatted.stderr);
   assert.equal(readFileSync(path, "utf8").length > 0, true);
 });
+
+/* ---- 3b. Code alignment is measured at the address the code sits at ---- */
+
+test("lint-offsets and lint refuse code that follows an odd-length data span", () => {
+  const dir = makeScratch("zl-arm64-odd-data-");
+  const odd = writeTemp(
+    dir,
+    "odd-data.hex",
+    [
+      "0000: e0 03 01 aa ; mov x0, x1",
+      "0004: c0 03 5f d6 ; ret",
+      "; data:",
+      "0008: de ad be",
+      "; code:",
+      "000b: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+
+  const offsets = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", odd]);
+  assert.equal(offsets.status, 1, offsets.stdout + offsets.stderr);
+  assert.equal(parseJsonOut(offsets.stdout).code, "alignment-mismatch");
+
+  const lint = runCli(["lint", "--target", "linux-aarch64", "--file", odd]);
+  assert.equal(lint.status, 1, lint.stdout + lint.stderr);
+  assert.equal(parseJsonOut(lint.stdout).code, "alignment-mismatch");
+
+  // The same shape with a whole number of words in the data span keeps the code aligned.
+  const even = writeTemp(
+    dir,
+    "even-data.hex",
+    [
+      "0000: e0 03 01 aa ; mov x0, x1",
+      "0004: c0 03 5f d6 ; ret",
+      "; data:",
+      "0008: de ad be ef",
+      "; code:",
+      "000c: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const ok = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", even]);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.equal(parseJsonOut(ok.stdout).code, "offsets-match");
+});

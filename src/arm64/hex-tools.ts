@@ -608,8 +608,6 @@ export function checkArm64Offsets(map: ByteSourceMap, base: number | null = null
 
   const labels = new Map<string, number>();
   const claims: Arm64Claim[] = [];
-  let inCodeSpan = false;
-  let spanStart = 0;
 
   for (const record of map.lines) {
     if (record.rulerOffset !== null) {
@@ -653,20 +651,19 @@ export function checkArm64Offsets(map: ByteSourceMap, base: number | null = null
 
     if (record.spanKind === "data") {
       dataLines += 1;
-      inCodeSpan = false;
       continue;
     }
     codeLines += 1;
-    if (!inCodeSpan) {
-      inCodeSpan = true;
-      spanStart = record.startByte;
-    }
 
     const lineBytes = record.endByte - record.startByte;
     if (lineBytes <= 0) {
       continue;
     }
-    if ((record.startByte - spanStart) % 4 !== 0 || lineBytes % 4 !== 0) {
+    // Alignment is a property of the address the line sits at, not of its distance from
+    // the previous line: a data span of an odd length puts the code after it at an odd
+    // address, where the words it holds are not the words a core would fetch.
+    const lineAddress = origin + record.startByte;
+    if ((lineAddress % 4 + 4) % 4 !== 0 || lineBytes % 4 !== 0) {
       problems.push(
         problemOf(
           "alignment-mismatch",
