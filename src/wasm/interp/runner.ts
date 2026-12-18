@@ -5,11 +5,11 @@
  * `scriptc --strict`, test Node vs native parity, and drive the CI lockstep harness
  * against Wasmtime 51.0.1 and V8.
  */
-import { readFileSync } from "node:fs";
-
+import { readWasmFileBounded } from "./io.ts";
 import {
   DEFAULT_LIMITS,
   I64_OUT,
+  MAX_DECODE_MODULE_BYTES,
   VAL_EXTERNREF,
   VAL_F32,
   VAL_F64,
@@ -240,14 +240,23 @@ function main(argv: readonly string[]): number {
     return 2;
   }
 
-  let rawBytes: Uint8Array;
-  try {
-    const buf = readFileSync(wasmPath);
-    rawBytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-  } catch {
-    process.stderr.write(JSON.stringify({ ok: false, error: "io", detail: `cannot read ${wasmPath}` }) + "\n");
+  const read = readWasmFileBounded(wasmPath, MAX_DECODE_MODULE_BYTES);
+  if (!read.ok) {
+    if (read.kind === "too-large") {
+      process.stdout.write(
+        JSON.stringify({
+          ok: false,
+          status: "decode-error",
+          error: `WebAssembly module (${read.size} bytes) exceeds decode byte limit (${MAX_DECODE_MODULE_BYTES} bytes)`,
+          offset: 0,
+        }) + "\n",
+      );
+      return 1;
+    }
+    process.stderr.write(JSON.stringify({ ok: false, error: "io", detail: read.detail }) + "\n");
     return 2;
   }
+  const rawBytes = read.bytes;
 
   const decoded = decodeWasmModule(rawBytes);
   if (!decoded.ok) {

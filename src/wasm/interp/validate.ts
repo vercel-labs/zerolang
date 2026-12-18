@@ -7,12 +7,13 @@
  * bounds, and branch label depths without expanding compact `localRuns`.
  */
 import { valTypeCode, type WasmFuncType } from "../types.ts";
-import type {
-  ConstInsn,
-  WasmFuncBody,
-  WasmInsn,
-  WasmLocalRun,
-  WasmModule,
+import {
+  MAX_BLOCK_DEPTH,
+  type ConstInsn,
+  type WasmFuncBody,
+  type WasmInsn,
+  type WasmLocalRun,
+  type WasmModule,
 } from "./decode.ts";
 import {
   VAL_EXTERNREF,
@@ -29,14 +30,49 @@ import {
 /** Wildcard type produced when popping from an unreachable polymorphic stack. */
 const VAL_UNKNOWN: number = 0;
 
+/**
+ * Aggregate work budget across module validation, counting type-vector walks,
+ * operand stack vector pops/pushes, `br_table` target checks, and instructions.
+ */
+export const MAX_VALIDATION_WORK: number = 4_000_000;
+
 export type ValidationResult =
   | { ok: true }
   | { ok: false; detail: string; funcIndex: number; byteOffset: number };
 
 type FuncSig = {
-  params: number[];
-  results: number[];
+  readonly params: readonly number[];
+  readonly results: readonly number[];
 };
+
+const EMPTY_TYPES: readonly number[] = [];
+const SINGLE_I32: readonly number[] = [VAL_I32];
+const SINGLE_I64: readonly number[] = [VAL_I64];
+const SINGLE_F32: readonly number[] = [VAL_F32];
+const SINGLE_F64: readonly number[] = [VAL_F64];
+const SINGLE_V128: readonly number[] = [VAL_V128];
+const SINGLE_FUNCREF: readonly number[] = [VAL_FUNCREF];
+const SINGLE_EXTERNREF: readonly number[] = [VAL_EXTERNREF];
+
+const EMPTY_SIG: FuncSig = { params: EMPTY_TYPES, results: EMPTY_TYPES };
+const SINGLE_I32_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_I32 };
+const SINGLE_I64_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_I64 };
+const SINGLE_F32_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_F32 };
+const SINGLE_F64_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_F64 };
+const SINGLE_V128_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_V128 };
+const SINGLE_FUNCREF_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_FUNCREF };
+const SINGLE_EXTERNREF_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_EXTERNREF };
+
+function singleResultSig(valType: number): FuncSig | null {
+  if (valType === VAL_I32) return SINGLE_I32_SIG;
+  if (valType === VAL_I64) return SINGLE_I64_SIG;
+  if (valType === VAL_F32) return SINGLE_F32_SIG;
+  if (valType === VAL_F64) return SINGLE_F64_SIG;
+  if (valType === VAL_V128) return SINGLE_V128_SIG;
+  if (valType === VAL_FUNCREF) return SINGLE_FUNCREF_SIG;
+  if (valType === VAL_EXTERNREF) return SINGLE_EXTERNREF_SIG;
+  return null;
+}
 
 type GlobalSig = {
   type: number;
@@ -49,8 +85,8 @@ type TableSig = {
 
 type CtrlFrame = {
   opcode: number;
-  startTypes: number[];
-  endTypes: number[];
+  startTypes: readonly number[];
+  endTypes: readonly number[];
   height: number;
   unreachable: boolean;
 };
@@ -64,6 +100,9 @@ type ValidationCtx = {
   memCount: number;
   dataCount: number;
   elemCount: number;
+  workRemaining: number;
+  brTableSeen: Uint32Array;
+  brTableStamp: number;
 };
 
 function isRefType(t: number): boolean {
@@ -81,13 +120,21 @@ function isNumOrVecType(t: number): boolean {
 }
 
 function toFuncSig(ft: WasmFuncType): FuncSig {
-  const params: number[] = [];
-  for (let i = 0; i < ft.params.length; i++) {
-    params.push(valTypeCode(ft.params[i]!));
+  let params: readonly number[] = EMPTY_TYPES;
+  if (ft.params.length > 0) {
+    const arr: number[] = [];
+    for (let i = 0; i < ft.params.length; i++) {
+      arr.push(valTypeCode(ft.params[i]!));
+    }
+    params = arr;
   }
-  const results: number[] = [];
-  for (let i = 0; i < ft.results.length; i++) {
-    results.push(valTypeCode(ft.results[i]!));
+  let results: readonly number[] = EMPTY_TYPES;
+  if (ft.results.length > 0) {
+    const arr: number[] = [];
+    for (let i = 0; i < ft.results.length; i++) {
+      arr.push(valTypeCode(ft.results[i]!));
+    }
+    results = arr;
   }
   return { params, results };
 }
@@ -235,12 +282,21 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
   }
 
   const loc = buildLocalLookup(fnSig.params, body.localRuns);
+  ctx.workRemaining -= body.localRuns.length;
+  if (ctx.workRemaining < 0) {
+    return {
+      ok: false,
+      detail: `validation work budget (${MAX_VALIDATION_WORK}) exceeded`,
+      funcIndex: body.funcIndex,
+      byteOffset: body.codeOffset,
+    };
+  }
   const valStack: number[] = [];
   const ctrlStack: CtrlFrame[] = [
     {
       opcode: 0x00,
-      startTypes: [],
-      endTypes: fnSig.results.slice(),
+      startTypes: EMPTY_TYPES,
+      endTypes: fnSig.results,
       height: 0,
       unreachable: false,
     },
@@ -256,16 +312,27 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
     }
   };
 
+  const chargeWork = (units: number, off: number): boolean => {
+    ctx.workRemaining -= units;
+    if (ctx.workRemaining < 0) {
+      failAt(`validation work budget (${MAX_VALIDATION_WORK}) exceeded`, off);
+      return false;
+    }
+    return true;
+  };
+
   const topCtrl = (): CtrlFrame => ctrlStack[ctrlStack.length - 1] as CtrlFrame;
 
-  const labelTypes = (frame: CtrlFrame): number[] =>
+  const labelTypes = (frame: CtrlFrame): readonly number[] =>
     frame.opcode === 0x03 ? frame.startTypes : frame.endTypes;
 
   const pushVal = (t: number): void => {
     valStack.push(t);
   };
 
-  const pushVals = (ts: readonly number[]): void => {
+  const pushVals = (ts: readonly number[], off: number): void => {
+    if (ts.length === 0) return;
+    if (!chargeWork(ts.length, off)) return;
     for (let i = 0; i < ts.length; i++) {
       valStack.push(ts[i] as number);
     }
@@ -294,6 +361,8 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
   };
 
   const popVals = (ts: readonly number[], off: number): void => {
+    if (ts.length === 0) return;
+    if (!chargeWork(ts.length, off)) return;
     for (let i = ts.length - 1; i >= 0; i--) {
       popExpect(ts[i] as number, off);
       if (errMsg !== "") return;
@@ -306,12 +375,11 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
     ctrl.unreachable = true;
   };
 
-  const resolveBlockTypes = (immA: number): { params: number[]; results: number[] } | null => {
-    if (immA === -1) return { params: [], results: [] };
-    if (immA < -1) return { params: [], results: [-immA] };
+  const resolveBlockTypes = (immA: number): FuncSig | null => {
+    if (immA === -1) return EMPTY_SIG;
+    if (immA < -1) return singleResultSig(-immA);
     const sig = ctx.types[immA];
-    if (sig === undefined) return null;
-    return { params: sig.params.slice(), results: sig.results.slice() };
+    return sig === undefined ? null : sig;
   };
 
   const validateSimdOp = (insn: WasmInsn): void => {
@@ -517,6 +585,7 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
     const insn = body.insns[pc] as WasmInsn;
     const op = insn.opcode;
     const off = insn.byteOffset;
+    if (!chargeWork(1, off)) break;
 
     if (op === 0x00) {
       // unreachable
@@ -543,7 +612,7 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         height: valStack.length,
         unreachable: false,
       });
-      pushVals(bt.params);
+      pushVals(bt.params, off);
     } else if (op === 0x05) {
       // else
       const frame = ctrlStack.pop();
@@ -566,13 +635,22 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         height: frame.height,
         unreachable: false,
       });
-      pushVals(frame.startTypes);
+      pushVals(frame.startTypes, off);
     } else if (op === 0x0b) {
       // end
       const frame = topCtrl();
-      if (frame.opcode === 0x04 && !typeListEqual(frame.startTypes, frame.endTypes)) {
-        failAt("type mismatch: if without else must have matching param and result types", off);
-        break;
+      if (frame.opcode === 0x04 && frame.startTypes !== frame.endTypes) {
+        if (frame.startTypes.length !== frame.endTypes.length) {
+          failAt("type mismatch: if without else must have matching param and result types", off);
+          break;
+        }
+        if (frame.startTypes.length > 0 && !chargeWork(frame.startTypes.length, off)) {
+          break;
+        }
+        if (!typeListEqual(frame.startTypes, frame.endTypes)) {
+          failAt("type mismatch: if without else must have matching param and result types", off);
+          break;
+        }
       }
       popVals(frame.endTypes, off);
       if (errMsg !== "") break;
@@ -582,7 +660,7 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
       }
       ctrlStack.pop();
       if (ctrlStack.length > 0) {
-        pushVals(frame.endTypes);
+        pushVals(frame.endTypes, off);
       }
     } else if (op === 0x0c) {
       // br
@@ -608,7 +686,7 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
       const lt = labelTypes(target);
       popVals(lt, off);
       if (errMsg !== "") break;
-      pushVals(lt);
+      pushVals(lt, off);
     } else if (op === 0x0e) {
       // br_table
       popExpect(VAL_I32, off);
@@ -618,6 +696,7 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
         failAt("malformed br_table", off);
         break;
       }
+      if (!chargeWork(tbl.length, off)) break;
       const defDepth = tbl[tbl.length - 1] as number;
       if (defDepth >= ctrlStack.length) {
         failAt(`br_table default label depth ${defDepth} out of range`, off);
@@ -627,7 +706,20 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
       const arity = defTypes.length;
       const ctrl = topCtrl();
       const avail = valStack.length - ctrl.height;
-      // Validate every target (cases and default) against the current operand stack without
+      if (ctrlStack.length > ctx.brTableSeen.length) {
+        ctx.brTableSeen = new Uint32Array(ctrlStack.length);
+        ctx.brTableStamp = 0;
+      }
+      ctx.brTableStamp += 1;
+      if (ctx.brTableStamp >= 0xffffffff) {
+        for (let j = 0; j < ctx.brTableSeen.length; j++) {
+          ctx.brTableSeen[j] = 0;
+        }
+        ctx.brTableStamp = 1;
+      }
+      const stamp = ctx.brTableStamp;
+      const seen = ctx.brTableSeen;
+      // Validate each distinct target depth once against the current operand stack without
       // materializing polymorphic VAL_UNKNOWN slots into concrete types from earlier targets.
       for (let i = 0; i < tbl.length; i++) {
         const d = tbl[i] as number;
@@ -635,6 +727,8 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
           failAt(`br_table label depth ${d} out of range`, off);
           break;
         }
+        if ((seen[d] as number) === stamp) continue;
+        seen[d] = stamp;
         const lt = labelTypes(ctrlStack[ctrlStack.length - 1 - d] as CtrlFrame);
         if (lt.length !== arity) {
           failAt("type mismatch: br_table targets have different arities", off);
@@ -644,17 +738,21 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
           failAt("type mismatch: operand stack underflow", off);
           break;
         }
-        for (let k = arity - 1; k >= 0; k--) {
-          const stackIdx = valStack.length - (arity - k);
-          if (stackIdx < ctrl.height) break;
-          const actual = valStack[stackIdx] as number;
-          const expect = lt[k] as number;
-          if (actual !== VAL_UNKNOWN && expect !== VAL_UNKNOWN && actual !== expect) {
-            failAt(
-              `type mismatch: expected ${valTypeName(expect)}, got ${valTypeName(actual)}`,
-              off,
-            );
-            break;
+        const checkCount = avail < arity ? avail : arity;
+        if (checkCount > 0) {
+          if (!chargeWork(checkCount, off)) break;
+          const minK = arity - checkCount;
+          for (let k = arity - 1; k >= minK; k--) {
+            const stackIdx = valStack.length - (arity - k);
+            const actual = valStack[stackIdx] as number;
+            const expect = lt[k] as number;
+            if (actual !== VAL_UNKNOWN && expect !== VAL_UNKNOWN && actual !== expect) {
+              failAt(
+                `type mismatch: expected ${valTypeName(expect)}, got ${valTypeName(actual)}`,
+                off,
+              );
+              break;
+            }
           }
         }
         if (errMsg !== "") break;
@@ -675,7 +773,7 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
       }
       popVals(callee.params, off);
       if (errMsg !== "") break;
-      pushVals(callee.results);
+      pushVals(callee.results, off);
     } else if (op === 0x11) {
       // call_indirect
       const sig = ctx.types[insn.immA];
@@ -696,7 +794,7 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
       if (errMsg !== "") break;
       popVals(sig.params, off);
       if (errMsg !== "") break;
-      pushVals(sig.results);
+      pushVals(sig.results, off);
     } else if (op === 0x1a) {
       // drop
       popVal(off);
@@ -1084,9 +1182,20 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
  * types) before instantiation.
  */
 export function validateWasmModule(mod: WasmModule): ValidationResult {
+  let workRemaining = MAX_VALIDATION_WORK;
   const types: FuncSig[] = [];
   for (let i = 0; i < mod.types.length; i++) {
-    types.push(toFuncSig(mod.types[i] as WasmFuncType));
+    const ft = mod.types[i] as WasmFuncType;
+    workRemaining -= 1 + ft.params.length + ft.results.length;
+    if (workRemaining < 0) {
+      return {
+        ok: false,
+        detail: `validation work budget (${MAX_VALIDATION_WORK}) exceeded`,
+        funcIndex: -1,
+        byteOffset: 0,
+      };
+    }
+    types.push(toFuncSig(ft));
   }
 
   const funcs: FuncSig[] = [];
@@ -1171,6 +1280,15 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
 
   for (let i = 0; i < mod.globals.length; i++) {
     const g = mod.globals[i] as WasmModule["globals"][number];
+    workRemaining -= 1 + g.init.length;
+    if (workRemaining < 0) {
+      return {
+        ok: false,
+        detail: `validation work budget (${MAX_VALIDATION_WORK}) exceeded`,
+        funcIndex: -1,
+        byteOffset: 0,
+      };
+    }
     const gType = valTypeCode(g.type.valType);
     const err = validateConstExpr(g.init, gType, importedGlobals, funcs.length, `global ${i}`);
     if (err !== null) {
@@ -1223,12 +1341,31 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
         return { ok: false, detail: `element ${i}: element type mismatch with table ${el.tableIdx}`, funcIndex: -1, byteOffset: 0 };
       }
       if (el.offsetExpr !== null) {
+        workRemaining -= 1 + el.offsetExpr.length;
+        if (workRemaining < 0) {
+          return {
+            ok: false,
+            detail: `validation work budget (${MAX_VALIDATION_WORK}) exceeded`,
+            funcIndex: -1,
+            byteOffset: 0,
+          };
+        }
         const err = validateConstExpr(el.offsetExpr, VAL_I32, importedGlobals, funcs.length, `element ${i} offset`);
         if (err !== null) return { ok: false, detail: err, funcIndex: -1, byteOffset: 0 };
       }
     }
     for (let j = 0; j < el.initExprs.length; j++) {
-      const err = validateConstExpr(el.initExprs[j]!, elType, importedGlobals, funcs.length, `element ${i} item ${j}`);
+      const expr = el.initExprs[j]!;
+      workRemaining -= 1 + expr.length;
+      if (workRemaining < 0) {
+        return {
+          ok: false,
+          detail: `validation work budget (${MAX_VALIDATION_WORK}) exceeded`,
+          funcIndex: -1,
+          byteOffset: 0,
+        };
+      }
+      const err = validateConstExpr(expr, elType, importedGlobals, funcs.length, `element ${i} item ${j}`);
       if (err !== null) return { ok: false, detail: err, funcIndex: -1, byteOffset: 0 };
     }
   }
@@ -1240,6 +1377,15 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
         return { ok: false, detail: `data ${i}: unknown memory ${seg.memIdx}`, funcIndex: -1, byteOffset: 0 };
       }
       if (seg.offsetExpr !== null) {
+        workRemaining -= 1 + seg.offsetExpr.length;
+        if (workRemaining < 0) {
+          return {
+            ok: false,
+            detail: `validation work budget (${MAX_VALIDATION_WORK}) exceeded`,
+            funcIndex: -1,
+            byteOffset: 0,
+          };
+        }
         const err = validateConstExpr(seg.offsetExpr, VAL_I32, importedGlobals, funcs.length, `data ${i} offset`);
         if (err !== null) return { ok: false, detail: err, funcIndex: -1, byteOffset: 0 };
       }
@@ -1255,6 +1401,9 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
     memCount,
     dataCount: mod.dataCount !== null ? mod.dataCount : mod.data.length,
     elemCount: mod.elements.length,
+    workRemaining,
+    brTableSeen: new Uint32Array(MAX_BLOCK_DEPTH + 1),
+    brTableStamp: 0,
   };
 
   for (let i = 0; i < mod.codes.length; i++) {

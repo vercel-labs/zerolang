@@ -39,6 +39,7 @@ export {
   type WasmModule,
 } from "./decode.ts";
 export {
+  MAX_VALIDATION_WORK,
   validateWasmModule,
   type ValidationResult,
 } from "./validate.ts";

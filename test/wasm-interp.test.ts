@@ -9,7 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -17,11 +17,13 @@ import {
   WASM32_LEAF_PROFILE,
   WASM32_SIMD_PROFILE,
 } from "../src/wasm/index.ts";
+import { readWasmFileBounded } from "../src/wasm/interp/io.ts";
 import {
   MAX_BLOCK_DEPTH,
   MAX_DECODE_MODULE_BYTES,
   MAX_FUNC_LOCALS,
   MAX_MODULE_LOCALS,
+  MAX_VALIDATION_WORK,
   VAL_EXTERNREF,
   VAL_I32,
   VAL_I64,
@@ -606,6 +608,53 @@ test("interpreter compiles under scriptc --strict and matches Node byte-for-byte
       assert.equal(strictRun.status, nodeRun.status, `${c.id}: exit status mismatch`);
       assert.equal(strictRun.stdout, nodeRun.stdout, `${c.id}: stdout mismatch`);
       assert.equal(strictRun.stderr, nodeRun.stderr, `${c.id}: stderr mismatch`);
+    }
+
+    // Bounded runner input parity: oversized regular file, symlink to valid file, FIFO, /dev/zero.
+    const validPath = join(tempDir, "valid-minimal.wasm");
+    writeFileSync(validPath, buildWasm({ funcs: [{ name: "f", params: [], results: [T_I32], body: i32Const(7) }] }));
+    const validLink = join(tempDir, "valid-link.wasm");
+    symlinkSync(validPath, validLink);
+
+    const oversizedPath = join(tempDir, "oversized.wasm");
+    writeFileSync(oversizedPath, new Uint8Array(0));
+    truncateSync(oversizedPath, MAX_DECODE_MODULE_BYTES + 1);
+
+    const ioParityPaths: { label: string; args: string[]; expectedStatus: number }[] = [
+      { label: "symlink-valid", args: ["--wasm", validLink, "--invoke", "f"], expectedStatus: 0 },
+      { label: "oversized-file", args: ["--wasm", oversizedPath], expectedStatus: 1 },
+      { label: "directory", args: ["--wasm", tempDir], expectedStatus: 2 },
+    ];
+    if (process.platform !== "win32") {
+      const fifoPath = join(tempDir, "input.fifo");
+      const mkfifoRes = spawnSync("mkfifo", [fifoPath], { encoding: "utf8", timeout: 5_000 });
+      assert.equal(mkfifoRes.status, 0, `mkfifo failed: ${mkfifoRes.stderr}`);
+      const fifoLink = join(tempDir, "fifo-link.wasm");
+      symlinkSync(fifoPath, fifoLink);
+      const devZeroLink = join(tempDir, "dev-zero-link.wasm");
+      symlinkSync("/dev/zero", devZeroLink);
+      ioParityPaths.push(
+        { label: "fifo", args: ["--wasm", fifoPath], expectedStatus: 2 },
+        { label: "symlink-fifo", args: ["--wasm", fifoLink], expectedStatus: 2 },
+        { label: "symlink-dev-zero", args: ["--wasm", devZeroLink], expectedStatus: 2 },
+      );
+    }
+
+    for (const item of ioParityPaths) {
+      const nodeRun = spawnSync(process.execPath, [join(ROOT, "src/wasm/interp/runner.ts"), ...item.args], {
+        cwd: ROOT,
+        encoding: "utf8",
+        timeout: 5_000,
+      });
+      const strictRun = spawnSync(strictBin, item.args, {
+        cwd: ROOT,
+        encoding: "utf8",
+        timeout: 5_000,
+      });
+      assert.equal(nodeRun.status, item.expectedStatus, `${item.label}: unexpected Node exit status`);
+      assert.equal(strictRun.status, nodeRun.status, `${item.label}: exit status mismatch`);
+      assert.equal(strictRun.stdout, nodeRun.stdout, `${item.label}: stdout mismatch`);
+      assert.equal(strictRun.stderr, nodeRun.stderr, `${item.label}: stderr mismatch`);
     }
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
@@ -1205,4 +1254,276 @@ test("decoder and runtime enforce module size, block depth, memory count, active
   });
   assert.equal(multiTableInst.ok, false);
   if (!multiTableInst.ok) assert.equal(multiTableInst.error, "table-cap");
+});
+
+test("standalone runner rejects non-regular files and oversized inputs without blocking or over-reading", () => {
+  const tempDir = mkdtempSync(join(tmpdir(), "zerolang-wasm-runner-io-"));
+  const runnerPath = join(ROOT, "src/wasm/interp/runner.ts");
+  try {
+    // 1) Oversized sparse regular file (1 GiB) and MAX_DECODE_MODULE_BYTES + 1 fail via fstat before reading.
+    const hugePath = join(tempDir, "huge.wasm");
+    writeFileSync(hugePath, new Uint8Array(0));
+    truncateSync(hugePath, 1024 * 1024 * 1024);
+
+    const overOnePath = join(tempDir, "over-one.wasm");
+    writeFileSync(overOnePath, new Uint8Array(0));
+    truncateSync(overOnePath, MAX_DECODE_MODULE_BYTES + 1);
+
+    const t0 = Date.now();
+    const hugeRead = readWasmFileBounded(hugePath, MAX_DECODE_MODULE_BYTES);
+    assert.equal(hugeRead.ok, false);
+    if (!hugeRead.ok) {
+      assert.equal(hugeRead.kind, "too-large");
+      if (hugeRead.kind === "too-large") assert.equal(hugeRead.size, 1024 * 1024 * 1024);
+    }
+
+    const overOneRead = readWasmFileBounded(overOnePath, MAX_DECODE_MODULE_BYTES);
+    assert.equal(overOneRead.ok, false);
+    if (!overOneRead.ok) assert.equal(overOneRead.kind, "too-large");
+
+    // 2) Symlink to a valid regular wasm file still reads cleanly up to exact cap.
+    const validBytes = buildWasm({ funcs: [{ name: "f", params: [], results: [T_I32], body: i32Const(123) }] });
+    const validPath = join(tempDir, "ok.wasm");
+    writeFileSync(validPath, validBytes);
+    const validLink = join(tempDir, "ok-link.wasm");
+    symlinkSync(validPath, validLink);
+    const validRead = readWasmFileBounded(validLink, validBytes.length);
+    assert.equal(validRead.ok, true);
+    if (validRead.ok) assert.deepEqual(validRead.bytes, validBytes);
+    const tighterRead = readWasmFileBounded(validLink, validBytes.length - 1);
+    assert.equal(tighterRead.ok, false);
+    if (!tighterRead.ok) assert.equal(tighterRead.kind, "too-large");
+
+    // 3) Bounded read loop stops at cap + 1 even when fstat reports size 0 (e.g. Linux /proc/self/stat).
+    if (process.platform === "linux" && existsSync("/proc/self/stat")) {
+      const growingRead = readWasmFileBounded("/proc/self/stat", 16);
+      assert.equal(growingRead.ok, false);
+      if (!growingRead.ok) {
+        assert.equal(growingRead.kind, "too-large");
+        if (growingRead.kind === "too-large") assert.equal(growingRead.size, 17);
+      }
+    }
+
+    // 4) Non-regular files (FIFO, symlink to FIFO, symlink to /dev/zero, directory) fail immediately.
+    if (process.platform !== "win32") {
+      const fifoPath = join(tempDir, "pipe.fifo");
+      const mk = spawnSync("mkfifo", [fifoPath], { encoding: "utf8", timeout: 5_000 });
+      assert.equal(mk.status, 0, `mkfifo failed: ${mk.stderr}`);
+      const fifoLink = join(tempDir, "pipe-link.wasm");
+      symlinkSync(fifoPath, fifoLink);
+      const devZeroLink = join(tempDir, "zero-link.wasm");
+      symlinkSync("/dev/zero", devZeroLink);
+
+      for (const target of [fifoPath, fifoLink, devZeroLink, tempDir]) {
+        const res = readWasmFileBounded(target, MAX_DECODE_MODULE_BYTES);
+        assert.equal(res.ok, false, `${target}: must be rejected`);
+        if (!res.ok) {
+          assert.equal(res.kind, "unreadable", `${target}: expected unreadable`);
+          if (res.kind === "unreadable") {
+            assert.ok(res.detail.includes("not a regular file"), `${target}: expected non-regular error`);
+          }
+        }
+      }
+    }
+
+    assert.ok(Date.now() - t0 < 1_000, "bounded file reads must finish in under 1s");
+
+    // End-to-end runner CLI check on symlink-to-FIFO (does not block).
+    if (process.platform !== "win32") {
+      const fifoLink = join(tempDir, "pipe-link.wasm");
+      const cliFifo = spawnSync(process.execPath, [runnerPath, "--wasm", fifoLink], {
+        cwd: ROOT,
+        encoding: "utf8",
+        timeout: 5_000,
+      });
+      assert.equal(cliFifo.status, 2);
+      const errOut = JSON.parse(cliFifo.stderr) as { ok: boolean; error: string; detail: string };
+      assert.equal(errOut.ok, false);
+      assert.equal(errOut.error, "io");
+      assert.ok(errOut.detail.includes("not a regular file"));
+    }
+
+    // End-to-end runner CLI check on oversized file (returns decode-error).
+    const cliHuge = spawnSync(process.execPath, [runnerPath, "--wasm", hugePath], {
+      cwd: ROOT,
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    assert.equal(cliHuge.status, 1);
+    const hugeOut = JSON.parse(cliHuge.stdout) as { ok: boolean; status: string; error: string };
+    assert.equal(hugeOut.ok, false);
+    assert.equal(hugeOut.status, "decode-error");
+    assert.ok(hugeOut.error.includes("exceeds decode byte limit"));
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("validator deduplicates repeated br_table targets and enforces aggregate validation work budget", () => {
+  const v8Validate = (bytes: Uint8Array): boolean =>
+    (globalThis as unknown as { WebAssembly: { validate(buf: Uint8Array): boolean } }).WebAssembly.validate(bytes);
+
+  // 1) Positive: 50,000 repeated labels targeting a 1,000-result block (50M naive comparisons)
+  // validates cleanly once each distinct target depth is checked only once.
+  const repeatedArity = 1_000;
+  const repeatedCount = 50_000;
+  const wideTypes: number[] = [];
+  for (let i = 0; i < repeatedArity; i++) wideTypes.push(T_I32);
+  const repeatedBody: number[] = [
+    0x00, // unreachable
+    0x02, 0x01, // block (type 1): puts 4,000 concrete i32s on the operand stack
+    0x41, 0x00, // i32.const 0
+    0x0e, ...uleb(repeatedCount), // br_table with 50,000 cases + 1 default
+  ];
+  for (let i = 0; i <= repeatedCount; i++) repeatedBody.push(0x00);
+  repeatedBody.push(0x0b, 0x00); // end block, unreachable for func result ()
+  const repeatedMod = buildModule({
+    types: [
+      { params: [], results: [] },
+      { params: wideTypes, results: wideTypes },
+    ],
+    funcs: [{ typeIdx: 0, body: repeatedBody }],
+  });
+  assert.equal(v8Validate(repeatedMod), true);
+  const t0 = Date.now();
+  const repeatedDec = decodeWasmModule(repeatedMod);
+  if (!repeatedDec.ok) assert.fail(repeatedDec.error);
+  const repeatedVal = validateWasmModule(repeatedDec.module);
+  assert.equal(repeatedVal.ok, true);
+  assert.ok(Date.now() - t0 < 1_000, "deduplicated br_table validation must stay well under 1s");
+
+  // 2) Negative: distinct mismatched target after many repeated valid labels is still rejected.
+  const mismatchBody: number[] = [
+    0x02, 0x02, // outer block: () -> (i32, i64)
+    0x02, 0x01, // inner block: () -> (i32, i32)
+    0x41, 0x00, 0x41, 0x00, // concrete (i32, i32)
+    0x41, 0x00, // br_table selector
+    0x0e, ...uleb(101),
+  ];
+  for (let i = 0; i < 100; i++) mismatchBody.push(0x00); // 100 valid repeated depth 0
+  mismatchBody.push(0x01, 0x00); // distinct mismatched depth 1, default depth 0
+  mismatchBody.push(0x0b, 0x1a, 0x1a, 0x00, 0x0b, 0x1a, 0x1a);
+  const mismatchMod = buildModule({
+    types: [
+      { params: [], results: [] },
+      { params: [], results: [T_I32, T_I32] },
+      { params: [], results: [T_I32, T_I64] },
+    ],
+    funcs: [{ typeIdx: 0, body: mismatchBody }],
+  });
+  assert.equal(v8Validate(mismatchMod), false);
+  const mismatchDec = decodeWasmModule(mismatchMod);
+  if (!mismatchDec.ok) assert.fail(mismatchDec.error);
+  assert.equal(validateWasmModule(mismatchDec.module).ok, false);
+
+  // 3) Negative: distinct br_table targets whose result-vector walks exceed MAX_VALIDATION_WORK
+  // fail cleanly without hanging.
+  const distinctArity = 10_000;
+  const distinctDepths = Math.floor(MAX_VALIDATION_WORK / distinctArity) + 100; // 500 distinct targets -> 5M walks
+  const tenK: number[] = [];
+  for (let i = 0; i < distinctArity; i++) tenK.push(T_I32);
+  const budgetBody: number[] = [];
+  // 0-param blocks enter in O(1); unreachable + innermost block puts 10,000 concrete i32s on the stack.
+  for (let i = 0; i < distinctDepths; i++) budgetBody.push(0x02, 0x01);
+  budgetBody.push(0x00, 0x02, 0x02); // unreachable; innermost (10k i32) -> (10k i32)
+  budgetBody.push(0x41, 0x00); // selector
+  budgetBody.push(0x0e, ...uleb(distinctDepths));
+  for (let i = 0; i <= distinctDepths; i++) budgetBody.push(...uleb(i));
+  for (let i = 0; i <= distinctDepths; i++) budgetBody.push(0x0b);
+  budgetBody.push(0x00);
+  const budgetMod = buildModule({
+    types: [
+      { params: [], results: [] },
+      { params: [], results: tenK },
+      { params: tenK, results: tenK },
+    ],
+    funcs: [{ typeIdx: 0, body: budgetBody }],
+  });
+  const t1 = Date.now();
+  const budgetDec = decodeWasmModule(budgetMod);
+  if (!budgetDec.ok) assert.fail(budgetDec.error);
+  const budgetVal = validateWasmModule(budgetDec.module);
+  assert.equal(budgetVal.ok, false);
+  if (!budgetVal.ok) assert.ok(budgetVal.detail.includes("validation work budget"));
+  assert.ok(Date.now() - t1 < 1_000, "validation work budget rejection must stay well under 1s");
+  const budgetInst = instantiateModule(budgetDec.module);
+  assert.equal(budgetInst.ok, false);
+  if (!budgetInst.ok) assert.equal(budgetInst.error, "validation-failed");
+});
+
+test("validator shares immutable block signatures and bounds nested indexed block work", () => {
+  const v8Validate = (bytes: Uint8Array): boolean =>
+    (globalThis as unknown as { WebAssembly: { validate(buf: Uint8Array): boolean } }).WebAssembly.validate(bytes);
+
+  // 1) Positive: 200 nested indexed blocks with 500-element signatures validate cleanly and fast.
+  const midArity = 500;
+  const midDepth = 200;
+  const midTypes: number[] = [];
+  for (let i = 0; i < midArity; i++) midTypes.push(T_I32);
+  const midBody: number[] = [0x00];
+  for (let i = 0; i < midDepth; i++) midBody.push(0x02, 0x01);
+  midBody.push(0x00);
+  for (let i = 0; i < midDepth; i++) midBody.push(0x0b);
+  midBody.push(0x00);
+  const midMod = buildModule({
+    types: [
+      { params: [], results: [] },
+      { params: midTypes, results: midTypes },
+    ],
+    funcs: [{ typeIdx: 0, body: midBody }],
+  });
+  assert.equal(v8Validate(midMod), true);
+  const t0 = Date.now();
+  const midDec = decodeWasmModule(midMod);
+  if (!midDec.ok) assert.fail(midDec.error);
+  assert.equal(validateWasmModule(midDec.module).ok, true);
+  assert.ok(Date.now() - t0 < 1_000, "nested indexed blocks within budget must validate fast");
+
+  // 2) Negative: deeply nested indexed blocks referencing a 50,000-element signature (~112 KB module)
+  // neither copy signature vectors into control frames nor exceed the aggregate validation budget.
+  const hugeArity = 50_000;
+  const hugeDepth = MAX_BLOCK_DEPTH - 1;
+  const fiftyK: number[] = [];
+  for (let i = 0; i < hugeArity; i++) fiftyK.push(T_I32);
+  const nestedBody: number[] = [0x00];
+  for (let i = 0; i < hugeDepth; i++) nestedBody.push(0x02, 0x01);
+  nestedBody.push(0x00);
+  for (let i = 0; i < hugeDepth; i++) nestedBody.push(0x0b);
+  nestedBody.push(0x00);
+  const nestedMod = buildModule({
+    types: [
+      { params: [], results: [] },
+      { params: fiftyK, results: fiftyK },
+    ],
+    funcs: [{ typeIdx: 0, body: nestedBody }],
+  });
+  const t1 = Date.now();
+  const nestedDec = decodeWasmModule(nestedMod);
+  if (!nestedDec.ok) assert.fail(nestedDec.error);
+  const nestedVal = validateWasmModule(nestedDec.module);
+  assert.equal(nestedVal.ok, false);
+  if (!nestedVal.ok) assert.ok(nestedVal.detail.includes("validation work budget"));
+  assert.ok(Date.now() - t1 < 1_000, "nested wide-signature bomb must fail cleanly in under 1s");
+
+  // 3) Negative: 0-param, 50,000-result nested blocks share endTypes without copying and fail
+  // cleanly on the validation work budget when closing frames.
+  const resultOnlyBody: number[] = [0x00];
+  for (let i = 0; i < 100; i++) resultOnlyBody.push(0x02, 0x01);
+  resultOnlyBody.push(0x00);
+  for (let i = 0; i < 100; i++) resultOnlyBody.push(0x0b);
+  resultOnlyBody.push(0x00);
+  const resultOnlyMod = buildModule({
+    types: [
+      { params: [], results: [] },
+      { params: [], results: fiftyK },
+    ],
+    funcs: [{ typeIdx: 0, body: resultOnlyBody }],
+  });
+  const t2 = Date.now();
+  const resultOnlyDec = decodeWasmModule(resultOnlyMod);
+  if (!resultOnlyDec.ok) assert.fail(resultOnlyDec.error);
+  const resultOnlyVal = validateWasmModule(resultOnlyDec.module);
+  assert.equal(resultOnlyVal.ok, false);
+  if (!resultOnlyVal.ok) assert.ok(resultOnlyVal.detail.includes("validation work budget"));
+  assert.ok(Date.now() - t2 < 1_000, "result-only wide-signature bomb must fail cleanly in under 1s");
 });
