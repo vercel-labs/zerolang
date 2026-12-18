@@ -11,7 +11,7 @@
  */
 import { CONTEXT_RADIUS, type SourceContext, type SourceContextLine } from "../host/source-json.ts";
 import { lineAtOffset, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
-import { decodeWasmModule as decodeWasmRich } from "./decode.ts";
+import { decodeWasmInstructions } from "./decode.ts";
 import {
   DEFAULT_LIMITS,
   F64_OUT,
@@ -34,6 +34,7 @@ import {
   type RuntimeLimits,
   type StepTraceEvent,
   type TrapKind,
+  type WasmModule,
   type WasmValue,
 } from "./interp/index.ts";
 
@@ -267,20 +268,40 @@ export function parseProfileTypedArg(spec: string): WasmValue | null {
   return null;
 }
 
-function buildOffsetMnemonicMap(bytes: Uint8Array): Map<number, string> {
-  const map = new Map<number, string>();
-  const arr: number[] = [];
-  for (let i = 0; i < bytes.length; i++) arr.push(bytes[i] as number);
-  const rich = decodeWasmRich(arr, { simd: true });
-  if (rich.ok === false) return map;
-  for (let i = 0; i < rich.module.codes.length; i++) {
-    const body = rich.module.codes[i]!;
-    for (let j = 0; j < body.insns.length; j++) {
-      const insn = body.insns[j]!;
-      map.set(insn.offset, insn.mnemonic);
+/**
+ * Resolves an instruction's WebAssembly mnemonic directly from the already-decoded
+ * interpreter module + raw bytes, caching by `(opcode, subOpcode)` without re-decoding
+ * the entire module or retaining custom sections.
+ */
+function resolveInsnMnemonic(
+  rawBytes: Uint8Array,
+  mod: WasmModule,
+  funcIndex: number,
+  pc: number,
+  opcode: number,
+  subOpcode: number,
+  cache: Map<number, string>,
+): string {
+  const opKey = (opcode << 16) | (subOpcode < 0 ? 0xffff : subOpcode & 0xffff);
+  const hit = cache.get(opKey);
+  if (hit !== undefined) return hit;
+  let mnem = "0x" + opcode.toString(16).padStart(2, "0");
+  if (opcode === 0x0e) {
+    mnem = "br_table";
+  } else {
+    const body = mod.codes[funcIndex - mod.importedFuncCount];
+    const insn = body !== undefined ? body.insns[pc] : undefined;
+    if (insn !== undefined && insn.length > 0 && insn.length <= 64 && insn.byteOffset + insn.length <= rawBytes.length) {
+      const slice: number[] = [];
+      for (let i = 0; i < insn.length; i++) slice.push(rawBytes[insn.byteOffset + i] as number);
+      const dec = decodeWasmInstructions(slice, { simd: true, requireEnd: false });
+      if (dec.ok && dec.insns.length > 0) {
+        mnem = dec.insns[0]!.mnemonic;
+      }
     }
   }
-  return map;
+  cache.set(opKey, mnem);
+  return mnem;
 }
 
 function resolveDefaultExport(
@@ -355,7 +376,7 @@ export function profileWasmModule(
     return failReport("decode-error", "decode-error", decoded.error);
   }
 
-  const mnemByOffset = buildOffsetMnemonicMap(rawBytes);
+  const mnemonicCache = new Map<number, string>();
   const exportNameByFunc = new Map<number, string>();
   for (let i = 0; i < decoded.module.exports.length; i++) {
     const exp = decoded.module.exports[i]!;
@@ -378,7 +399,15 @@ export function profileWasmModule(
   const hooks: DebugHooks = {
     onStep: (ev: StepTraceEvent) => {
       funcSteps.set(ev.funcIndex, (funcSteps.get(ev.funcIndex) ?? 0) + 1);
-      const mnem = mnemByOffset.get(ev.byteOffset) ?? "0x" + ev.opcode.toString(16).padStart(2, "0");
+      const mnem = resolveInsnMnemonic(
+        rawBytes,
+        decoded.module,
+        ev.funcIndex,
+        ev.pc,
+        ev.opcode,
+        ev.subOpcode,
+        mnemonicCache,
+      );
       const opKey = (ev.opcode << 16) | (ev.subOpcode < 0 ? 0xffff : ev.subOpcode & 0xffff);
       const existingOp = opCounts.get(opKey);
       if (existingOp !== undefined) {

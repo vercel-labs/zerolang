@@ -15,7 +15,7 @@ import { caseInput, createRng, shrinkInput } from "../fuzz/inputs.ts";
 import { SHRINK_BUDGET, type FuzzOutcomeCount } from "../fuzz/runner.ts";
 import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
 import type { ByteSourceMap } from "../verify/source-map.ts";
-import { decodeWasmModule as decodeWasmRich } from "./decode.ts";
+import { decodeWasmInstructions } from "./decode.ts";
 import {
   DEFAULT_LIMITS,
   decodeWasmModule,
@@ -110,20 +110,33 @@ function inputHex(input: readonly number[], show: number): string {
   return out;
 }
 
-function buildOffsetMnemonicMap(bytes: Uint8Array): Map<number, string> {
-  const map = new Map<number, string>();
-  const arr: number[] = [];
-  for (let i = 0; i < bytes.length; i++) arr.push(bytes[i] as number);
-  const rich = decodeWasmRich(arr, { simd: true });
-  if (rich.ok === false) return map;
-  for (let i = 0; i < rich.module.codes.length; i++) {
-    const body = rich.module.codes[i]!;
-    for (let j = 0; j < body.insns.length; j++) {
-      const insn = body.insns[j]!;
-      map.set(insn.offset, insn.mnemonic);
+/** Resolves a faulting instruction's mnemonic from the already-decoded interpreter module without re-decoding custom sections. */
+function resolveFuzzFaultMnemonic(
+  rawBytes: Uint8Array,
+  mod: WasmModule,
+  funcIndex: number,
+  pc: number,
+  cache: Map<number, string>,
+): string {
+  const body = mod.codes[funcIndex - mod.importedFuncCount];
+  const insn = body !== undefined ? body.insns[pc] : undefined;
+  if (insn === undefined) return "unknown";
+  const opKey = (insn.opcode << 16) | (insn.subOpcode < 0 ? 0xffff : insn.subOpcode & 0xffff);
+  const hit = cache.get(opKey);
+  if (hit !== undefined) return hit;
+  let mnem = "0x" + insn.opcode.toString(16).padStart(2, "0");
+  if (insn.opcode === 0x0e) {
+    mnem = "br_table";
+  } else if (insn.length > 0 && insn.length <= 64 && insn.byteOffset + insn.length <= rawBytes.length) {
+    const slice: number[] = [];
+    for (let i = 0; i < insn.length; i++) slice.push(rawBytes[insn.byteOffset + i] as number);
+    const dec = decodeWasmInstructions(slice, { simd: true, requireEnd: false });
+    if (dec.ok && dec.insns.length > 0) {
+      mnem = dec.insns[0]!.mnemonic;
     }
   }
-  return map;
+  cache.set(opKey, mnem);
+  return mnem;
 }
 
 function resolveDefaultExport(
@@ -315,7 +328,7 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
     };
   }
 
-  const mnemByOffset = buildOffsetMnemonicMap(options.wasmBytes);
+  const mnemonicCache = new Map<number, string>();
   const rng = createRng(seed);
   const counts = new Map<string, number>();
   const faults = new Map<string, WasmFuzzFault>();
@@ -387,7 +400,7 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       funcIndex: res.funcIndex,
       pc: res.pc,
       byteOffset: res.byteOffset,
-      mnemonic: mnemByOffset.get(res.byteOffset) ?? "unknown",
+      mnemonic: resolveFuzzFaultMnemonic(options.wasmBytes, mod, res.funcIndex, res.pc, mnemonicCache),
       source: sourceMap !== null ? sourceForOffset(sourceMap, res.byteOffset) : null,
       input: inputHex(minimal, show),
       inputLength: minimal.length,

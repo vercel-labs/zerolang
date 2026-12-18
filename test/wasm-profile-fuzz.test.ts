@@ -411,6 +411,29 @@ test("zero fuzz --wasm finds and shrinks traps deterministically and enforces fu
   assert.equal(bucketRep.hotOffsetsTruncated, true);
   assert.ok(bucketRep.droppedHotOffsetSteps > 0, "dropped hot-offset steps must be reported");
 
+  // 5d. Security DoS regression: a module packed with 50,000 tiny custom sections must NOT
+  // trigger a full rich re-decode retaining custom sections in profileWasmModule or runWasmFuzz.
+  const customSections: number[] = [];
+  for (let i = 0; i < 50_000; i++) {
+    // Custom section id=0, payload size=1, name len=0 -> 3 bytes each (150 KB total)
+    customSections.push(0x00, 0x01, 0x00);
+  }
+  const manyCustomMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("ok"), 0x00, 0]),
+    sec(10, [1, ...codeBody([], [0x41, 0x07])]),
+    customSections,
+  );
+  const tProf0 = performance.now();
+  const customProf = profileWasmModule(manyCustomMod, "custom.wasm");
+  const tProfMs = performance.now() - tProf0;
+  assert.equal(customProf.ok, true);
+  assert.ok(customProf.opcodes.some((o) => o.mnemonic === "i32.const"));
+  assert.ok(tProfMs < 2000, `profileWasmModule skips rich custom-section retention (took ${tProfMs.toFixed(1)} ms)`);
+  const customFuzz = runWasmFuzz({ wasmBytes: manyCustomMod, filePath: "custom.wasm", iterations: 5, seed: 1 });
+  assert.equal(customFuzz.kind, "report");
+
   // 6. Byte-for-byte parity between Node and compiled dist/zero under ZERO_BIN=dist/zero.
   const bin = join(ROOT, "dist", "zero");
   if (process.env.ZERO_BIN && existsSync(bin)) {
