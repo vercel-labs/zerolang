@@ -645,12 +645,36 @@ function ptrWalkBounds(
   return { offLo: offLo, offHi: offHi, maxOffMinusLen: maxOffMinusLen };
 }
 
-function entryIntRanges(contract: RoutineContract, profile: LeafProfile): IntRange[] {
+/**
+ * The declared ranges, narrowed by what the path proves about each parameter register the
+ * routine has not written. A span the leaf measures with a parameter therefore carries the
+ * guard it has already passed: a return span bounded above at 64 bytes is a 64-byte span,
+ * not the entry maximum. A register the routine has written keeps its declared range,
+ * because the span the contract declares is written over the value the caller passed.
+ */
+function stateIntRanges(state: FlowState, contract: RoutineContract, profile: LeafProfile): IntRange[] {
   const ranges: IntRange[] = [];
   for (const param of contract.abi.params) {
-    const range = paramRange(param, profile);
-    if (range !== null && range.lo >= 0) {
-      addIntRange(ranges, range);
+    const entry = paramRange(param, profile);
+    if (entry === null || entry.lo < 0) {
+      continue;
+    }
+    let lo = entry.lo;
+    let hi = entry.hi;
+    const index = regIndex(param.reg);
+    if (index >= 0 && index < state.written.length && !state.written[index]) {
+      const value = state.regs[index] as RegVal;
+      if (isInt(value)) {
+        if (value.lo > lo) {
+          lo = value.lo;
+        }
+        if (value.hi < hi) {
+          hi = value.hi;
+        }
+      }
+    }
+    if (lo <= hi) {
+      addIntRange(ranges, { reg: param.reg, lo: lo, hi: hi });
     }
   }
   return ranges;
@@ -849,7 +873,7 @@ export function checkReturnValue(
     return null;
   }
   const ptrRet = ret as PtrReturn;
-  const range = spanInterval(ptrRet.span_bytes, entryIntRanges(contract, profile), profile);
+  const range = spanInterval(ptrRet.span_bytes, stateIntRanges(state, contract, profile), profile);
   if (range === null) {
     return refuse(
       "return-range-violation",

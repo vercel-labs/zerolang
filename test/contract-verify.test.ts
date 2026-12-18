@@ -916,6 +916,35 @@ test("pointer-return checks refuse readable spans that are not proven", () => {
   assert.equal(verifyContractBytes(unprovenParam, dynBytes).code, "return-range-violation");
 });
 
+test("a pointer return carries the upper bound its span driver has already passed", () => {
+  const contract = contractOf(
+    [
+      ptrParam("rdi", "read", ["buf"], spanParam("rsi")),
+      intParam("rsi", "profile.max_input_bytes"),
+    ],
+    [{ reg: "rax", name: "out", kind: "ptr", region: "buf", span_bytes: spanParam("rsi"), nullable: false }],
+    { clobbers: ["rax", "rsi", "flags"], sideEffect: "pure" },
+  );
+  // mov rax,rdi; cmp rsi,0x40; jbe ret; ret
+  // The taken path proves the span its return declares is at most 64 bytes long, which is
+  // also the path's bound on the region, so the two line up instead of the entry maximum
+  // being measured against the narrowed region.
+  const guarded = bytesOf("48 89 f8 48 83 fe 40 76 01 c3 c3");
+  const guardedResult = verifyLeaf(guarded, LEAF_PROFILE, null, contract);
+  assert.equal(guardedResult.ok, true, guardedResult.code + ": " + guardedResult.message);
+
+  // Without the guard the return would promise 4096 bytes inside a region that may hold none.
+  const unguarded = verifyLeaf(bytesOf("48 89 f8 48 83 fe 40 72 00 c3"), LEAF_PROFILE, null, contract);
+  assert.equal(unguarded.ok, true, "a span that fits the whole region stays provable: " + unguarded.message);
+
+  // mov rax,rdi; cmp rsi,0x40; ja ret; xor rsi,rsi; ret
+  // A driver the routine has written on that path no longer stands for the value the
+  // caller passed, so its declared range, not the narrowed one, measures the return span.
+  const clobbered = verifyLeaf(bytesOf("48 89 f8 48 83 fe 40 77 04 48 31 f6 c3 c3"), LEAF_PROFILE, null, contract);
+  assert.equal(clobbered.ok, false);
+  assert.equal(clobbered.code, "return-range-violation");
+});
+
 test("alias-return checks compare against parameter entry values rather than mutated exit values", () => {
   const aliasContract = contractOf(
     [
