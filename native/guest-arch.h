@@ -10,8 +10,10 @@
 
 #if defined(__x86_64__)
 #include "guest-arch-x64.h"
+#elif defined(__aarch64__)
+#include "guest-arch-arm64.h"
 #else
-#error "guest-exec supports Linux x86_64 only in this build"
+#error "guest-exec supports Linux x86_64 and aarch64 only in this build"
 #endif
 
 #endif /* ZEROLANG_GUEST_ARCH_H */

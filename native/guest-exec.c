@@ -128,11 +128,21 @@
 #define CHILD_NO_FIXTURE 127
 
 /* PT_LOAD: the one program header type this helper maps. */
+#ifndef PT_LOAD
 #define PT_LOAD 1
+#endif
+#ifndef PF_X
 #define PF_X 1
+#endif
+#ifndef PF_W
 #define PF_W 2
+#endif
+#ifndef PF_R
 #define PF_R 4
+#endif
+#ifndef ET_EXEC
 #define ET_EXEC 2
+#endif
 
 /* Signal names live here, so the evaluator prints what the helper reported. */
 static const char *const SIGNAL_NAMES[][2] = {
@@ -296,9 +306,16 @@ static const char *const LEAF_SYSCALLS[] = {"read", "write", "exit_group", "rt_s
  * deriving the set from the image belongs to a later phase. */
 static const char *const ELF_SYSCALLS[] = {
     "read",   "write",   "writev",  "openat", "close",  "lseek",       "fstat",
-    "dup",    "dup2",    "dup3",    "fcntl",  "newfstatat", "getdents64", "readlinkat",
+    "dup",
+#ifdef SYS_dup2
+    "dup2",
+#endif
+    "dup3",    "fcntl",  "newfstatat", "getdents64", "readlinkat",
     "mmap", "munmap", "mprotect", "brk",
-    "arch_prctl", "set_tid_address", "set_robust_list", "rseq", "prlimit64", "getrandom",
+#ifdef SYS_arch_prctl
+    "arch_prctl",
+#endif
+    "set_tid_address", "set_robust_list", "rseq", "prlimit64", "getrandom",
     "futex",  "rt_sigreturn", "ioctl", "exit", "exit_group",
 };
 #define LEAF_SYSCALL_COUNT ((sizeof LEAF_SYSCALLS) / sizeof LEAF_SYSCALLS[0])
@@ -730,6 +747,7 @@ static int map_segments(const elf_image *img, const uint8_t *file, uint64_t file
                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     if (got == MAP_FAILED || got != (void *)(uintptr_t)seg->base) return -1;
     if (seg->file_size > 0) memcpy(got, file + seg->file_off, seg->file_size);
+    if ((seg->flags & PF_X) != 0) __builtin___clear_cache((char *)got, (char *)got + seg->len);
     int prot = segment_protection(seg->flags);
     if (prot != (PROT_READ | PROT_WRITE) && mprotect(got, seg->len, prot) != 0) return -1;
     /* Memory past the file bytes is zero, from the anonymous mapping, as the image asks. */
@@ -899,6 +917,7 @@ static void child_run(const guest_plan *plan) {
     if (code_map == NULL || mprotect(code_map, code_pages, PROT_READ | PROT_WRITE) != 0) _exit(121);
     g_share->code_base = (uint64_t)(uintptr_t)code_map;
     memcpy(code_map, plan->code, plan->code_len);
+    __builtin___clear_cache((char *)code_map, (char *)code_map + plan->code_len);
     if (mprotect(code_map, code_pages, PROT_READ | PROT_EXEC) != 0) _exit(121);
     add_region(REG_CODE, PERM_RX, (uint64_t)(uintptr_t)code_map, code_pages, 0);
     if (add_u64(mapped, code_total, &mapped) != 0) _exit(121);
@@ -1190,6 +1209,9 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
   /* Set when the stop was an execute breakpoint, so the resume clears the fault for the
    * instruction the guest is about to run. */
   int resume_rf = 0;
+  /* Set on architectures (AArch64) where stepping past a hardware breakpoint/watchpoint
+   * temporarily disarms the debug registers for one single-step and re-arms on the next stop. */
+  int rearm_hw = 0;
   /* The first stop is the one the child raises for its tracer. If it never comes, the run
    * is over either way: kill whatever the child is doing and reap it here. Its status is
    * still the initial zero on this path, and a zero status reads as a clean exit, so the
@@ -1256,30 +1278,48 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       /* A hardware breakpoint or watchpoint stops the guest with a debug exception, which
        * arrives as SIGTRAP and names the slot in the arch debug status register. */
       uint64_t dr6 = 0;
-      int have_dr6 = guest_read_and_clear_hw_status(pid, &dr6);
+      int have_dr6 = guest_read_and_clear_hw_status(pid, &hw, rip, &dr6);
       if (have_dr6 && guest_hw_status_has_hit(dr6)) {
         /* One stop can name more than one slot, so each set bit is one hit. */
         int any_execute = 0;
+        int any_watch = 0;
         for (int i = 0; i < GUEST_HW_SLOTS; i++) {
           if (!guest_hw_slot_hit(dr6, i) || hw.slot[i].kind == 0) continue;
           if (hw.slot[i].kind == 1) any_execute = 1;
+          else any_watch = 1;
           record_hit(st, i, hw.slot[i].kind, dr6, rip, hw.slot[i].addr);
         }
         int before_execute = guest_hw_is_before_execute(dr6, any_execute);
         if (before_execute) {
-          resume_rf = 1;
+          resume_rf = (any_execute ? 1 : 0) | (any_watch ? 2 : 0);
+          if (resume_rf == 0) resume_rf = 1;
           counts_as_a_step = 0;
         }
       } else {
+        if (rearm_hw != 0) {
+          int rearmed = 0;
+          rearm_hw = 0;
+          if (guest_arm_debug_regs(pid, &hw, &rearmed) != 0) return;
+          if (!single_step &&
+              !(!program && guest_is_stub_trap(rip, guest_trap_on_return)) &&
+              !guest_is_stub_trap(rip, program ? (const void *)guest_elf_trap : (const void *)guest_trap_after_setup) &&
+              !guest_trap_at(code, code_len, base, prev_rip, rip)) {
+            prev_rip = rip;
+            ptrace(PTRACE_CONT, pid, NULL, NULL);
+            continue;
+          }
+        }
         if (!program && guest_is_stub_trap(rip, guest_trap_on_return)) {
           st->returned = 1;
           st->result = guest_reg_ret(&regs);
+          if (guest_advance_past_stub_trap(pid, &regs) != 0) return;
           ptrace(PTRACE_CONT, pid, NULL, NULL);
           continue;
         }
         if (guest_is_stub_trap(rip, program ? (const void *)guest_elf_trap : (const void *)guest_trap_after_setup)) {
           st->started = 1;
-          prev_rip = rip;
+          if (guest_advance_past_stub_trap(pid, &regs) != 0) return;
+          prev_rip = guest_reg_pc(&regs);
           if (!single_step) ptrace(PTRACE_CONT, pid, NULL, NULL);
           else ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
           continue;
@@ -1339,8 +1379,15 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     /* An execute breakpoint stopped the guest before this instruction ran, so the arch
      * helper prepares the resume state to let it run once without the same fault. */
     if (resume_rf) {
-      guest_resume_after_hw_bp(pid, &regs);
+      int mask = resume_rf;
       resume_rf = 0;
+      if (GUEST_HW_NEEDS_STEP_REARM) {
+        rearm_hw |= mask;
+        if (guest_disarm_debug_regs(pid, &hw, rearm_hw) != 0) return;
+        ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
+        continue;
+      }
+      guest_resume_after_hw_bp(pid, &regs);
     }
     if (single_step) ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
     else ptrace(PTRACE_CONT, pid, NULL, NULL);
