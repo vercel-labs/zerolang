@@ -616,11 +616,17 @@ function checkBodyBranches(
   workBudget: { remaining: number },
 ): void {
   // Function body implicitly opens depth-0 frame at `baseByteOffset`.
-  const ctrl: { label: string | null; offset: number }[] = [{ label: null, offset: origin + baseByteOffset }];
+  const ctrl: { label: string | null; normLabel: string | null; offset: number }[] = [
+    { label: null, normLabel: null, offset: origin + baseByteOffset },
+  ];
+  // Shadowing-aware O(1) label lookup: normalized label (without leading "$") -> stack of `ctrl` indices.
+  const labelStacks = new Map<string, number[]>();
   const labeledLines = new Set<number>();
   const checkedBranchLines = new Set<number>();
   const firstAbsOff = insns.length > 0 ? baseByteOffset + insns[0]!.offset : baseByteOffset;
   let lineCursor = findLineIndexForAbsOffset(span, firstAbsOff);
+
+  const normLabelName = (name: string): string => (name.startsWith("$") ? name.slice(1) : name);
 
   const lineAtAdvancing = (absOff: number): SourceLine | null => {
     const lines = span.lines;
@@ -660,15 +666,37 @@ function checkBodyBranches(
 
     if (op === 0x02 || op === 0x03 || op === 0x04) {
       let label: string | null = null;
+      let normLabel: string | null = null;
       if (record !== null && absOff === record.startByte && !labeledLines.has(record.line)) {
         label = extractBlockLabel(record);
-        if (label !== null) labeledLines.add(record.line);
+        if (label !== null) {
+          labeledLines.add(record.line);
+          normLabel = normLabelName(label);
+        }
       }
-      ctrl.push({ label, offset: origin + absOff });
+      const frameIdx = ctrl.length;
+      ctrl.push({ label, normLabel, offset: origin + absOff });
+      if (normLabel !== null) {
+        let stack = labelStacks.get(normLabel);
+        if (stack === undefined) {
+          stack = [];
+          labelStacks.set(normLabel, stack);
+        }
+        stack.push(frameIdx);
+      }
       continue;
     }
     if (op === 0x0b) {
-      if (ctrl.length > 0) ctrl.pop();
+      if (ctrl.length > 0) {
+        const popped = ctrl.pop()!;
+        if (popped.normLabel !== null) {
+          const stack = labelStacks.get(popped.normLabel);
+          if (stack !== undefined) {
+            stack.pop();
+            if (stack.length === 0) labelStacks.delete(popped.normLabel);
+          }
+        }
+      }
       continue;
     }
     if (op === 0x0c || op === 0x0d) {
@@ -732,18 +760,16 @@ function checkBodyBranches(
           });
         }
       } else if (written.kind === "label") {
-        // Search enclosing control frames from innermost outward for `written.written`.
+        // O(1) shadowing-aware label lookup from innermost enclosing control frame.
         const want = written.written;
-        const wantAlt = want.startsWith("$") ? want.slice(1) : "$" + want;
+        const wantNorm = normLabelName(want);
         let foundDepth = -1;
         let foundOffset = 0;
-        for (let d = 0; d < ctrl.length; d++) {
-          const frame = ctrl[ctrl.length - 1 - d]!;
-          if (frame.label === want || frame.label === wantAlt) {
-            foundDepth = d;
-            foundOffset = frame.offset;
-            break;
-          }
+        const stack = labelStacks.get(wantNorm);
+        if (stack !== undefined && stack.length > 0) {
+          const targetIdx = stack[stack.length - 1]!;
+          foundDepth = ctrl.length - 1 - targetIdx;
+          foundOffset = ctrl[targetIdx]!.offset;
         }
         if (foundDepth < 0) {
           problems.push({
@@ -782,9 +808,25 @@ function checkBodyBranches(
     } else if (op === 0x0e && insn.imm.kind === "br_table") {
       addBranches(1);
       const lineOff = record !== null ? origin + record.startByte : origin + absOff;
-      const all = [...insn.imm.targets, insn.imm.defaultTarget];
-      for (let t = 0; t < all.length; t++) {
-        const d = all[t] as number;
+      const targetCount = insn.imm.targets.length + 1;
+      workBudget.remaining -= targetCount;
+      if (workBudget.remaining < 0) {
+        problems.push({
+          code: "wasm-lint-budget",
+          message: `branch check work budget (${String(MAX_WASM_HEX_WORK)}) exceeded`,
+          line: record !== null ? record.line : 1,
+          offset: lineOff,
+          ruler: record !== null ? rulerOf(record) : null,
+          expectedOffset: lineOff,
+          intendedLabel: null,
+          intendedOffset: null,
+          actualTarget: null,
+          authorComment: record !== null ? record.comment : "",
+        });
+        return;
+      }
+      for (let t = 0; t < targetCount; t++) {
+        const d = t < insn.imm.targets.length ? (insn.imm.targets[t] as number) : insn.imm.defaultTarget;
         if (d >= ctrl.length) {
           problems.push({
             code: "branch-target-mismatch",
