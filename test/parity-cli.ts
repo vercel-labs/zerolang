@@ -131,6 +131,10 @@ const STEPS: Step[] = [
   { args: () => ["pack"] },
   { args: (dir) => ["create", join(dir, "wasm-over"), "--target", "wasm32-core", "--range", "fn0:0:257", "--leaf", "00 0f"] },
   { args: (dir) => ["create", join(dir, "wasm-core"), "--target", "wasm32-core", "--range", "fn0:0:256", "--leaf", "00 0f"] },
+  { args: (dir) => ["create", join(dir, "wasm-tpl-core"), "--template", "wasm32-core"] },
+  { args: (dir) => ["create", join(dir, "wasm-tpl-wasi"), "--template", "wasm32-wasi"] },
+  { args: (dir) => ["create", join(dir, "wasm-tpl-browser"), "--template", "wasm32-browser"] },
+  { args: (dir) => ["create", join(dir, "wasm-tpl-mismatch"), "--template", "wasm32-wasi", "--target", "wasm32-browser"] },
   { args: (dir) => ["create", join(dir, "wasm-bad"), "--target", "no-such-target", "--range", "fn0:0:64", "--leaf", "00 0f"] },
 ];
 

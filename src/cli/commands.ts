@@ -80,6 +80,13 @@ import {
 } from "../project/project.ts";
 import { isWasmTarget } from "../wasm/targets.ts";
 import {
+  WASM_TEMPLATES,
+  findWasmTemplate,
+  wasmTemplateHeader,
+  wasmTemplateStarter,
+  type WasmTemplate,
+} from "../wasm/templates.ts";
+import {
   findTemplate,
   TEMPLATES,
   templateEnvelope,
@@ -968,8 +975,61 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
 
   const template: Template | null = findTemplate(templateName);
   if (template === null) {
-    usageError("no template named " + templateName + "; this build has elf64-pie");
-    return { ok: false, status: EXIT_USAGE };
+    const wasmTpl: WasmTemplate | null = findWasmTemplate(templateName);
+    if (wasmTpl === null) {
+      const names: string[] = [];
+      for (let i = 0; i < TEMPLATES.length; i++) {
+        names.push((TEMPLATES[i] as Template).name);
+      }
+      for (let i = 0; i < WASM_TEMPLATES.length; i++) {
+        names.push((WASM_TEMPLATES[i] as WasmTemplate).name);
+      }
+      usageError("no template named " + templateName + "; this build has " + names.join(", "));
+      return { ok: false, status: EXIT_USAGE };
+    }
+    if (targetFlag !== null && target !== wasmTpl.target) {
+      usageError("--template " + wasmTpl.name + " targets " + wasmTpl.target + "; do not pass --target " + target + " with it");
+      return { ok: false, status: EXIT_USAGE };
+    }
+    if (abiFlag !== null) {
+      usageError("--template " + wasmTpl.name + " fixes its own ABI; do not pass --abi with it");
+      return { ok: false, status: EXIT_USAGE };
+    }
+    if (rangeTexts.length > 0) {
+      usageError("--template " + wasmTpl.name + " places its own range; do not pass --range with it");
+      return { ok: false, status: EXIT_USAGE };
+    }
+    const header = wasmTemplateHeader(wasmTpl);
+    const starter = wasmTemplateStarter(wasmTpl);
+    if (header === null || starter === null) {
+      refuse("bad-hex", "the template " + wasmTpl.name + " does not hold hex bytes");
+      return { ok: false, status: EXIT_REJECTED };
+    }
+    if (header.length > wasmTpl.file_offset) {
+      refuse("capacity-overflow", "the template " + wasmTpl.name + " has a header that runs into its range");
+      return { ok: false, status: EXIT_REJECTED };
+    }
+    const ranges: RangeSpec[] = [{
+      range_id: wasmTpl.range_id,
+      file_offset: wasmTpl.file_offset,
+      capacity: wasmTpl.capacity,
+      used_length: 0,
+      allowed_edges: [],
+    }];
+    return {
+      ok: true,
+      ranges,
+      header,
+      envelopeOffset: null,
+      envelope: null,
+      imageSize: 0,
+      leaf: starter,
+      intent: wasmTpl.intent,
+      tests: wasmTpl.tests,
+      target: wasmTpl.target,
+      abi: wasmTpl.abi,
+      template: wasmTpl.name,
+    };
   }
   if (targetFlag !== null && target !== TARGET) {
     usageError("--template " + template.name + " targets " + TARGET + "; do not pass --target " + target + " with it");

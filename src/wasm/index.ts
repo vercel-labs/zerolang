@@ -143,3 +143,15 @@ export {
   type WasmDisagreement,
   type WasmDisagreementField,
 } from "./cross-check.ts";
+
+export {
+  WASM_TEMPLATES,
+  findWasmTemplate,
+  materializeWasmTemplate,
+  validatePaddedWasmContainer,
+  wasmTemplateHeader,
+  wasmTemplateStarter,
+  wasmTemplatesForTarget,
+  type WasmTemplate,
+  type WasmTemplateImageResult,
+} from "./templates.ts";
