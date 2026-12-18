@@ -439,6 +439,7 @@ export function checkWasmCallGraphAcyclic(
   rootIndex: number,
   adjacency: ReadonlyMap<number, readonly number[]>,
   maxCallDepth: number,
+  workBudget: { remaining: number } | null = null,
 ): Failure | null {
   const state = new Map<number, number>(); // 0 = unvisited, 1 = on stack, 2 = done
   const depthMemo = new Map<number, number>();
@@ -448,6 +449,18 @@ export function checkWasmCallGraphAcyclic(
   state.set(rootIndex, 1);
 
   while (stack.length > 0) {
+    if (workBudget !== null) {
+      workBudget.remaining -= 1;
+      if (workBudget.remaining < 0) {
+        return {
+          code: "wasm-verify-budget",
+          message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded during call-graph check`,
+          offset: null,
+          bytesHex: null,
+          invariant: "capacity",
+        };
+      }
+    }
     const top = stack[stack.length - 1]!;
     const currentDepth = stack.length - 1;
     if (currentDepth > maxCallDepth) {
@@ -545,6 +558,7 @@ type LoopRange = {
     guardCmp: CmpMeta | null;
     guardNegated: boolean;
     directCondLocal: number;
+    backEdgeLocals: readonly AbsVal[];
   }[];
   exitGuards: ExitGuard[];
 };
@@ -1098,7 +1112,6 @@ function guardCertifiesLocal(
   }
 
   const boundMutated =
-    !boundIsLen &&
     boundConst === null &&
     boundLocal >= 0 &&
     (updatesByLocal.has(boundLocal) || nonStepLocals.has(boundLocal));
@@ -1450,6 +1463,7 @@ type FrameEntry = {
   blockExitLocals: AbsVal[] | null;
   ifCondCmp: CmpMeta | null;
   ifCondLocal: number;
+  ifCondLocalVersion: number;
   loopIdx: number;
 };
 
@@ -1703,6 +1717,7 @@ function verifyFunctionBody(
         blockExitLocals: null,
         ifCondCmp: null,
         ifCondLocal: -1,
+        ifCondLocalVersion: -1,
         loopIdx: -1,
       },
     ];
@@ -1841,6 +1856,7 @@ function verifyFunctionBody(
       kind: "br" | "br_if" | "br_table",
       insn: WasmInsn,
       condVal: AbsVal | null,
+      branchLocals: readonly AbsVal[],
     ): void => {
       if (target.opcode !== 0x03 || target.loopIdx < 0) return;
       if (pass !== 0) return;
@@ -1849,8 +1865,16 @@ function verifyFunctionBody(
       let guardNegated = false;
       let directCondLocal = -1;
       if (condVal !== null) {
-        guardCmp = condVal.cmp;
-        if (guardCmp === null && condVal.localIdx >= 0 && condVal.localOffset === 0) {
+        // Require the branch guard comparison/local to still be fresh at the exact back-edge PC.
+        if (condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx)) {
+          guardCmp = condVal.cmp;
+        }
+        if (
+          guardCmp === null &&
+          condVal.localIdx >= 0 &&
+          condVal.localOffset === 0 &&
+          condVal.localVersion === localVersions[condVal.localIdx]
+        ) {
           directCondLocal = condVal.localIdx;
         }
       } else {
@@ -1858,20 +1882,36 @@ function verifyFunctionBody(
           const cf = ctrlStack[ci]!;
           if (cf === target) break;
           if (cf.opcode === 0x04 && (cf.ifCondCmp !== null || cf.ifCondLocal >= 0)) {
-            guardCmp = cf.ifCondCmp;
+            if (cf.ifCondCmp !== null && cmpStillFresh(cf.ifCondCmp, localVersions, lenLocalIdx)) {
+              guardCmp = cf.ifCondCmp;
+            }
             guardNegated = false;
-            directCondLocal = cf.ifCondLocal;
+            if (cf.ifCondLocal >= 0 && cf.ifCondLocalVersion === localVersions[cf.ifCondLocal]) {
+              directCondLocal = cf.ifCondLocal;
+            }
             break;
           }
           if (cf.opcode === 0x05 && (cf.ifCondCmp !== null || cf.ifCondLocal >= 0)) {
-            guardCmp = cf.ifCondCmp;
+            if (cf.ifCondCmp !== null && cmpStillFresh(cf.ifCondCmp, localVersions, lenLocalIdx)) {
+              guardCmp = cf.ifCondCmp;
+            }
             guardNegated = true;
-            directCondLocal = cf.ifCondLocal;
+            if (cf.ifCondLocal >= 0 && cf.ifCondLocalVersion === localVersions[cf.ifCondLocal]) {
+              directCondLocal = cf.ifCondLocal;
+            }
             break;
           }
         }
       }
-      loop.backEdges.push({ pc, kind, insn, guardCmp, guardNegated, directCondLocal });
+      loop.backEdges.push({
+        pc,
+        kind,
+        insn,
+        guardCmp,
+        guardNegated,
+        directCondLocal,
+        backEdgeLocals: branchLocals.map(cloneAbs),
+      });
     };
 
     for (let pc = 0; pc < insns.length && failure === null; pc++) {
@@ -1905,6 +1945,7 @@ function verifyFunctionBody(
         let preIfVersions: number[] | null = null;
         let ifCondCmp: CmpMeta | null = null;
         let ifCondLocal = -1;
+        let ifCondLocalVersion = -1;
         let loopIdx = -1;
         const parentUnreachable = topCtrl().unreachable;
 
@@ -1912,7 +1953,7 @@ function verifyFunctionBody(
           if (op === 0x04 && condVal !== null) {
             preIfLocals = locals.map(cloneAbs);
             preIfVersions = localVersions.slice();
-            if (condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions)) {
+            if (condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx)) {
               ifCondCmp = condVal.cmp;
             }
             if (
@@ -1922,6 +1963,7 @@ function verifyFunctionBody(
               condVal.localVersion === localVersions[condVal.localIdx]
             ) {
               ifCondLocal = condVal.localIdx;
+              ifCondLocalVersion = condVal.localVersion;
             }
             if (ifCondCmp !== null) {
               refineLocalsFromCmp(locals, ifCondCmp, true, lenLocalIdx, profile.maxInputBytes, localVersions);
@@ -1942,7 +1984,10 @@ function verifyFunctionBody(
                   const entryFitsRel =
                     ref.maxMinusLen === null ||
                     (cur.maxMinusLen !== null && cur.maxMinusLen <= ref.maxMinusLen) ||
-                    (cur.hi === 0 && lenLocalIdx >= 0 && locals[lenLocalIdx]!.lo >= -ref.maxMinusLen);
+                    (cur.hi === 0 &&
+                      lenLocalIdx >= 0 &&
+                      locals[lenLocalIdx]!.kind === "len" &&
+                      locals[lenLocalIdx]!.lo >= -ref.maxMinusLen);
                   if (entryFitsHi && entryFitsRel) {
                     locals[lIdx] = makeInt(cur.lo, ref.hi, ref.maxMinusLen, lIdx, 0, ver);
                     return;
@@ -1968,6 +2013,7 @@ function verifyFunctionBody(
           blockExitLocals: null,
           ifCondCmp,
           ifCondLocal,
+          ifCondLocalVersion,
           loopIdx,
         });
         pushValsTop(bt.params, insn);
@@ -2010,6 +2056,7 @@ function verifyFunctionBody(
           blockExitLocals: frame.blockExitLocals,
           ifCondCmp: frame.ifCondCmp,
           ifCondLocal: frame.ifCondLocal,
+          ifCondLocalVersion: frame.ifCondLocalVersion,
           loopIdx: -1,
         });
         pushValsTop(frame.startTypes, insn);
@@ -2101,7 +2148,7 @@ function verifyFunctionBody(
         }
         const target = ctrlStack[ctrlStack.length - 1 - depth] as FrameEntry;
         if (!topCtrl().unreachable) {
-          recordBranchToLoop(target, pc, "br", insn, null);
+          recordBranchToLoop(target, pc, "br", insn, null, locals);
           joinIntoBlockExit(target, locals);
         }
         popVals(labelTypes(target), insn);
@@ -2121,7 +2168,7 @@ function verifyFunctionBody(
         if (failure !== null) break;
         const targetIdx = ctrlStack.length - 1 - depth;
         const target = ctrlStack[targetIdx] as FrameEntry;
-        const freshCmp = condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions) ? condVal.cmp : null;
+        const freshCmp = condVal.cmp !== null && cmpStillFresh(condVal.cmp, localVersions, lenLocalIdx) ? condVal.cmp : null;
         const freshDirectLocal =
           freshCmp === null &&
           condVal.localIdx >= 0 &&
@@ -2136,13 +2183,13 @@ function verifyFunctionBody(
         };
 
         if (!topCtrl().unreachable) {
-          recordBranchToLoop(target, pc, "br_if", insn, condForGuard);
+          const takenLocals = locals.map(cloneAbs);
+          if (freshCmp !== null) {
+            refineLocalsFromCmp(takenLocals, freshCmp, true, lenLocalIdx, profile.maxInputBytes, localVersions);
+          }
+          recordBranchToLoop(target, pc, "br_if", insn, condForGuard, takenLocals);
           // Taken branch exits into `target` with `freshCmp === true`.
           if (target.opcode !== 0x03) {
-            const takenLocals = locals.map(cloneAbs);
-            if (freshCmp !== null) {
-              refineLocalsFromCmp(takenLocals, freshCmp, true, lenLocalIdx, profile.maxInputBytes, localVersions);
-            }
             joinIntoBlockExit(target, takenLocals);
           }
 
@@ -2186,7 +2233,7 @@ function verifyFunctionBody(
           const target = ctrlStack[ctrlStack.length - 1 - d] as FrameEntry;
           if (!topCtrl().unreachable) {
             // Finding 5: Never pass `br_table` selector as a conditional loop guard!
-            recordBranchToLoop(target, pc, "br_table", insn, null);
+            recordBranchToLoop(target, pc, "br_table", insn, null, locals);
             joinIntoBlockExit(target, locals);
           }
           const lt = labelTypes(target);
@@ -2860,9 +2907,32 @@ function verifyFunctionBody(
         }
 
         if (allBackEdgesBounded && worstHi !== null && (worstHi < U32_MAX || worstRel !== null)) {
-          const map = new Map<number, { hi: number; maxMinusLen: number | null }>();
-          map.set(v, { hi: worstHi, maxMinusLen: relAvailable ? worstRel : null });
-          loopEntryRefinements.set(li, map);
+          // Verify that the derived loop-entry bound actually covers EVERY live back-edge state
+          // of the certified induction variable `v`; reject any entry bound that omits a back-edge state.
+          let coversAllBackStates = true;
+          for (let bi = 0; bi < loop.backEdges.length; bi++) {
+            const be = loop.backEdges[bi]!;
+            const beState = be.backEdgeLocals[v];
+            if (beState === undefined) {
+              coversAllBackStates = false;
+              break;
+            }
+            if (beState.kind === "int" && beState.hi > worstHi) {
+              coversAllBackStates = false;
+              break;
+            }
+            if (relAvailable && worstRel !== null && beState.kind === "int") {
+              if (beState.maxMinusLen === null || beState.maxMinusLen > worstRel) {
+                relAvailable = false;
+                worstRel = null;
+              }
+            }
+          }
+          if (coversAllBackStates && (worstHi < U32_MAX || (relAvailable && worstRel !== null))) {
+            const map = new Map<number, { hi: number; maxMinusLen: number | null }>();
+            map.set(v, { hi: worstHi, maxMinusLen: relAvailable ? worstRel : null });
+            loopEntryRefinements.set(li, map);
+          }
         }
       }
     } else {
@@ -3300,50 +3370,135 @@ export function verifyWasmModuleLeaf(
     };
   }
 
-  // Verify call graph acyclicity and call depth ONCE per root over the shared adjacency map,
-  // and collect the transitive closure of reachable defined callees in callee-first post-order
-  // so every reachable helper is verified before its caller and only verified summaries are trusted.
+  // Run cheap body-capacity checks on all roots BEFORE any call-graph traversal so an
+  // oversized function fails fast without scanning shared helpers.
   for (let ri = 0; ri < rootCodeIndices.length; ri++) {
-    const rootFn = importedFuncs + (rootCodeIndices[ri] as number);
-    const callErr = checkWasmCallGraphAcyclic(rootFn, callAdj, profile.maxCallDepth);
-    if (callErr !== null) {
+    const ci = rootCodeIndices[ri] as number;
+    const body = mod.codes[ci]!;
+    if (body.bodySize > profile.maxSlotBytes) {
+      const fnIdx = importedFuncs + ci;
       return {
         ...base,
-        leaf: { ...base.leaf, funcIndex: rootFn },
-        code: callErr.code,
-        message: callErr.message,
-        offset: callErr.offset,
-        bytesHex: callErr.bytesHex,
-        violatedInvariant: callErr.invariant,
+        leaf: { ...base.leaf, funcIndex: fnIdx },
+        code: "capacity-overflow",
+        message: `function ${String(fnIdx)} body is ${String(body.bodySize)} bytes, exceeding profile ${profile.id} cap of ${String(profile.maxSlotBytes)} bytes`,
+        offset: body.bodyOffset,
+        violatedInvariant: "capacity",
         oracle: oracleInfo,
       };
     }
   }
 
+  // Single memoized O(V + E) iterative DFS across all roots: verifies body-size capacity on
+  // reachable helpers, checks acyclicity and maxCallDepth once per node via shared `depthMemo`,
+  // charges every node and edge to `workBudget`, and produces callee-first post-order.
   const orderedCodeIndices: number[] = [];
-  const visitState = new Map<number, number>(); // 1 = visiting, 2 = emitted
+  const visitState = new Map<number, number>(); // 0 = unvisited, 1 = on stack, 2 = done
+  const depthMemo = new Map<number, number>();
   for (let ri = 0; ri < rootCodeIndices.length; ri++) {
     const startFn = importedFuncs + (rootCodeIndices[ri] as number);
-    if (visitState.get(startFn) === 2) continue;
-    const dfs: { fn: number; edgeIdx: number }[] = [{ fn: startFn, edgeIdx: 0 }];
+    const startState = visitState.get(startFn) ?? 0;
+    if (startState === 2) continue;
+    const dfs: { fn: number; edgeIdx: number; maxChild: number }[] = [
+      { fn: startFn, edgeIdx: 0, maxChild: 0 },
+    ];
     visitState.set(startFn, 1);
     while (dfs.length > 0) {
+      workBudget.remaining -= 1;
+      if (workBudget.remaining < 0) {
+        return {
+          ...base,
+          leaf: { ...base.leaf, funcIndex: startFn },
+          code: "wasm-verify-budget",
+          message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded during call-graph check`,
+          violatedInvariant: "capacity",
+          oracle: oracleInfo,
+        };
+      }
       const top = dfs[dfs.length - 1]!;
+      const currentDepth = dfs.length - 1;
+      if (currentDepth > profile.maxCallDepth) {
+        return {
+          ...base,
+          leaf: { ...base.leaf, funcIndex: startFn },
+          code: "call-depth-exceeded",
+          message: `static call depth (${String(currentDepth)}) exceeds profile cap of ${String(profile.maxCallDepth)}`,
+          violatedInvariant: "acyclic-calls",
+          oracle: oracleInfo,
+        };
+      }
       const edges = callAdj.get(top.fn);
       if (edges === undefined || top.edgeIdx >= edges.length) {
         visitState.set(top.fn, 2);
+        depthMemo.set(top.fn, top.maxChild);
+        const finishedDepth = top.maxChild;
         if (top.fn >= importedFuncs && top.fn < importedFuncs + mod.codes.length) {
           orderedCodeIndices.push(top.fn - importedFuncs);
         }
         dfs.pop();
+        if (dfs.length > 0) {
+          const parent = dfs[dfs.length - 1]!;
+          const cand = 1 + finishedDepth;
+          if (cand > parent.maxChild) parent.maxChild = cand;
+          if (parent.maxChild > profile.maxCallDepth) {
+            return {
+              ...base,
+              leaf: { ...base.leaf, funcIndex: startFn },
+              code: "call-depth-exceeded",
+              message: `static call depth (${String(parent.maxChild)}) exceeds profile cap of ${String(profile.maxCallDepth)}`,
+              violatedInvariant: "acyclic-calls",
+              oracle: oracleInfo,
+            };
+          }
+        }
         continue;
       }
       const nextFn = edges[top.edgeIdx] as number;
       top.edgeIdx += 1;
-      if (nextFn >= importedFuncs && nextFn < importedFuncs + mod.codes.length && !visitState.has(nextFn)) {
-        visitState.set(nextFn, 1);
-        dfs.push({ fn: nextFn, edgeIdx: 0 });
+      const st = visitState.get(nextFn) ?? 0;
+      if (st === 1) {
+        return {
+          ...base,
+          leaf: { ...base.leaf, funcIndex: startFn },
+          code: "call-cycle",
+          message: `call graph contains a cycle involving function ${String(nextFn)}`,
+          violatedInvariant: "acyclic-calls",
+          oracle: oracleInfo,
+        };
       }
+      if (st === 2) {
+        const childDepth = depthMemo.get(nextFn) ?? 0;
+        const totalDepth = currentDepth + 1 + childDepth;
+        if (totalDepth > profile.maxCallDepth) {
+          return {
+            ...base,
+            leaf: { ...base.leaf, funcIndex: startFn },
+            code: "call-depth-exceeded",
+            message: `static call depth (${String(totalDepth)}) exceeds profile cap of ${String(profile.maxCallDepth)}`,
+            violatedInvariant: "acyclic-calls",
+            oracle: oracleInfo,
+          };
+        }
+        const cand = 1 + childDepth;
+        if (cand > top.maxChild) top.maxChild = cand;
+        continue;
+      }
+      if (nextFn >= importedFuncs && nextFn < importedFuncs + mod.codes.length) {
+        const nextBody = mod.codes[nextFn - importedFuncs]!;
+        if (nextBody.bodySize > profile.maxSlotBytes) {
+          return {
+            ...base,
+            leaf: { ...base.leaf, funcIndex: nextFn },
+            code: "capacity-overflow",
+            message: `function ${String(nextFn)} body is ${String(nextBody.bodySize)} bytes, exceeding profile ${profile.id} cap of ${String(profile.maxSlotBytes)} bytes`,
+            offset: nextBody.bodyOffset,
+            violatedInvariant: "capacity",
+            oracle: oracleInfo,
+          };
+        }
+      }
+      visitState.set(nextFn, 1);
+      dfs.push({ fn: nextFn, edgeIdx: 0, maxChild: 0 });
     }
   }
 

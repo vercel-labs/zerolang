@@ -746,4 +746,78 @@ test("security review regressions (findings 1-9): rejects unsound bounds, stale 
   const tManyMs = performance.now() - tMany0;
   assert.equal(manyRes.ok, true, manyRes.message);
   assert.ok(tManyMs < 2000, `500-function module verifies linearly with prebuilt callee map (took ${tManyMs.toFixed(1)} ms)`);
+
+  // Finding 16: Oversized first body + 2000 callers over a shared helper DAG must reject
+  // immediately on body capacity and memoize call-graph depth O(V+E) under workBudget.
+  {
+    const nHelpers = 40;
+    const nCallers = 2000;
+    const totalFuncs = 1 + nCallers + nHelpers;
+    const funcTypes = new Array<number>(totalFuncs).fill(0);
+    const bigBody = codeBody([], new Array<number>(5000).fill(0x01));
+    const modBodies: number[] = [...bigBody];
+    const helperStart = 1 + nCallers;
+    for (let i = 0; i < nCallers; i++) {
+      modBodies.push(...codeBody([], [0x10, ...uleb(helperStart)]));
+    }
+    for (let i = 0; i < nHelpers; i++) {
+      const insns: number[] = [];
+      if (i + 1 < nHelpers && i < 4) {
+        for (let j = i + 1; j < nHelpers; j++) insns.push(0x10, ...uleb(helperStart + j));
+      }
+      modBodies.push(...codeBody([], insns));
+    }
+    const oversizedCallGraphMod = wasm(
+      sec(1, [1, ...funcType([], [])]),
+      sec(3, [...uleb(totalFuncs), ...funcTypes]),
+      sec(5, [1, 0x01, 1, 1]),
+      sec(10, [...uleb(totalFuncs), ...modBodies]),
+    );
+    const t0 = performance.now();
+    const r = verifyWasmModuleLeaf(oversizedCallGraphMod);
+    const elapsed = performance.now() - t0;
+    assert.equal(r.code, "capacity-overflow", "Finding 16: oversized first body rejected before call-graph traversal");
+    assert.ok(elapsed < 500, `Finding 16: memoized preflight + early capacity rejection stayed fast (${elapsed.toFixed(1)} ms)`);
+  }
+
+  // Finding 17: Enclosing if-comparison followed by another counter update before the back
+  // branch MUST NOT reuse the stale comparison to certify a loop-entry bound.
+  const staleIfBackEdge = [
+    0x01, 0x01, I32, // local 2 = i (0)
+    0x20, 0x01, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (len == 0) return 0
+    0x03, 0x40, // loop
+      0x20, 0x00, 0x20, 0x02, 0x6a, 0x2d, 0x00, 0x00, 0x1a, // load8_u(ptr + i) -> OOB on iter 2!
+      0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02, // i = i + 1 (unconditional increment)
+      0x20, 0x02, 0x20, 0x01, 0x49, // i <u len (enclosing compare)
+      0x04, 0x40, // if
+        0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02, // i = i + 1 (ANOTHER update before back branch!)
+        0x0c, 0x01, // br $loop
+      0x0b,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(staleIfBackEdge).ok,
+    false,
+    "Finding 17: stale enclosing if-comparison after counter update before back branch is rejected",
+  );
+
+  // Finding 18: Reassigning local 1 (`local 1 = 1000`) when entry_len may be 0 MUST NOT
+  // satisfy loop-entry `entryFitsRel` by checking `locals[1].lo >= 1` without `kind === "len"`.
+  const reassignedLenEntryFits = [
+    0x01, 0x02, I32, // local 2 = i (0), local 3 = saved_len
+    0x20, 0x01, 0x21, 0x03, // local 3 = entry len
+    0x41, ...sleb(1000), 0x21, 0x01, // local 1 = 1000 (loses "len" provenance!)
+    0x03, 0x40,
+      0x20, 0x00, 0x20, 0x02, 0x6a, 0x2d, 0x00, 0x00, 0x1a, // load8_u(ptr + i) -> OOB when entry_len == 0!
+      0x20, 0x02, 0x41, 0x01, 0x6a, 0x22, 0x02, // i = i + 1
+      0x20, 0x03, 0x49, 0x0d, 0x00, // br_if $loop (i <u saved_len)
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(reassignedLenEntryFits).code,
+    "memory-out-of-bounds",
+    "Finding 18: reassigned local 1 loses entry-length provenance in loop entry refinement check",
+  );
 });
