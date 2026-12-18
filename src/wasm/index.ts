@@ -155,3 +155,20 @@ export {
   type WasmTemplate,
   type WasmTemplateImageResult,
 } from "./templates.ts";
+
+export {
+  DEFAULT_TRACE_MAX_STEPS,
+  DEFAULT_TRACE_STACK_TOP,
+  MAX_TRACE_MAX_STEPS,
+  parseWasmTypedArg,
+  serializeWasmValue,
+  traceWasmModule,
+  type SerializedWasmValue,
+  type WasmStateReport,
+  type WasmTraceMemoryWrite,
+  type WasmTraceOptions,
+  type WasmTracePcBreak,
+  type WasmTraceReport,
+  type WasmTraceStep,
+  type WasmTraceWatchSpec,
+} from "./trace.ts";

@@ -1,0 +1,660 @@
+/**
+ * `zero trace`: WebAssembly (`.wasm`) stepping execution trace on the zerolang TypeScript
+ * interpreter (`src/wasm/interp/`).
+ *
+ * Executes a `.wasm` binary module inside the built-in stepping interpreter with fuel,
+ * wall-clock timeout, call-depth, and linear-memory caps, recording per-instruction step
+ * events (with decoded mnemonics, raw bytes, stack/call depths, and optional hex source line
+ * mapping), call/return events, memory-access events, breakpoint and watchpoint hits,
+ * return values, and final VM state snapshots.
+ *
+ * Nothing in this module links an external WebAssembly engine or modifies the `.wasm` bytes.
+ */
+import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
+import type { ByteSourceMap } from "../verify/source-map.ts";
+import { decodeWasmModule as decodeWasmRich } from "./decode.ts";
+import {
+  DEFAULT_LIMITS,
+  F64_OUT,
+  I64_OUT,
+  VAL_EXTERNREF,
+  VAL_F32,
+  VAL_F64,
+  VAL_FUNCREF,
+  VAL_I32,
+  VAL_I64,
+  VAL_V128,
+  addBreakpointAtOffset,
+  addBreakpointAtPc,
+  addWatchpoint,
+  decodeWasmModule,
+  f32BitsVal,
+  f64BitsVal,
+  hex128Bytes,
+  hex32,
+  hex64,
+  i32Val,
+  i64ToDecimal,
+  i64Val,
+  inspectState,
+  instantiateModule,
+  numToF32Bits,
+  numToF64Bits,
+  parseI64Text,
+  prepareCall,
+  readMemory,
+  run,
+  v128Val,
+  valTypeName,
+  type BreakpointHit,
+  type CallEvent,
+  type DebugHooks,
+  type FrameSnapshot,
+  type MemoryAccessEvent,
+  type ReturnEvent,
+  type RuntimeLimits,
+  type StepTraceEvent,
+  type TrapKind,
+  type WatchKind,
+  type WatchpointHit,
+  type WasmValue,
+} from "./interp/index.ts";
+
+export const DEFAULT_TRACE_MAX_STEPS = 1024;
+export const MAX_TRACE_MAX_STEPS = 65536;
+export const DEFAULT_TRACE_STACK_TOP = 16;
+
+export type SerializedWasmValue = {
+  type: string;
+  hex: string;
+  dec: string;
+};
+
+export type WasmTraceStep = {
+  stepIndex: number;
+  funcIndex: number;
+  pc: number;
+  byteOffset: number;
+  opcode: number;
+  subOpcode: number;
+  mnemonic: string;
+  bytesHex: string;
+  callDepth: number;
+  stackDepth: number;
+  fuelConsumed: number;
+  source: SourceContext | null;
+};
+
+export type WasmTraceMemoryWrite = {
+  offset: number;
+  bytes: readonly number[];
+};
+
+export type WasmTraceWatchSpec = {
+  addr: number;
+  len: number;
+  kind: WatchKind;
+};
+
+export type WasmTracePcBreak = {
+  funcIndex: number;
+  pc: number;
+};
+
+export type WasmTraceOptions = {
+  exportName?: string | null;
+  args?: readonly WasmValue[];
+  stdinBytes?: readonly number[] | null;
+  memoryWrites?: readonly WasmTraceMemoryWrite[];
+  sourceMap?: ByteSourceMap | null;
+  maxSteps?: number;
+  fuel?: number;
+  timeoutMs?: number;
+  maxMemoryBytes?: number;
+  maxCallDepth?: number;
+  breakOffsets?: readonly number[];
+  breakPcs?: readonly WasmTracePcBreak[];
+  watchpoints?: readonly WasmTraceWatchSpec[];
+  memDump?: { offset: number; len: number } | null;
+  recordMemoryEvents?: boolean;
+  stackTop?: number;
+};
+
+export type WasmStateReport = {
+  running: boolean;
+  funcIndex: number;
+  pc: number;
+  byteOffset: number;
+  callDepth: number;
+  stackDepth: number;
+  fuelConsumed: number;
+  fuelRemaining: number;
+  steps: number;
+  memoryBytes: number[];
+  stackTop: SerializedWasmValue[];
+  locals: SerializedWasmValue[];
+  frames: FrameSnapshot[];
+};
+
+export type WasmTraceReport = {
+  ok: boolean;
+  code: string;
+  status: string;
+  exportName: string | null;
+  values: SerializedWasmValue[];
+  trap: TrapKind | null;
+  reason: string | null;
+  detail: string | null;
+  funcIndex: number | null;
+  pc: number | null;
+  byteOffset: number | null;
+  source: SourceContext | null;
+  steps: number;
+  fuelConsumed: number;
+  limits: {
+    fuel: number;
+    timeoutMs: number;
+    maxMemoryBytes: number;
+    maxCallDepth: number;
+    maxSteps: number;
+  };
+  traceCount: number;
+  traceTruncated: boolean;
+  trace: WasmTraceStep[];
+  calls: CallEvent[];
+  returns: ReturnEvent[];
+  memoryAccesses: MemoryAccessEvent[];
+  breakpointHit: BreakpointHit | null;
+  watchpointHit: WatchpointHit | null;
+  memDumpHex: string | null;
+  state: WasmStateReport | null;
+};
+
+export function serializeWasmValue(v: WasmValue): SerializedWasmValue {
+  if (v.tag === VAL_I32) {
+    return { type: "i32", hex: "0x" + hex32(v.a), dec: (v.a | 0).toString(10) };
+  }
+  if (v.tag === VAL_I64) {
+    return { type: "i64", hex: "0x" + hex64(v.a, v.b), dec: i64ToDecimal(v.a, v.b) };
+  }
+  if (v.tag === VAL_F32) {
+    return { type: "f32", hex: "0x" + hex32(v.a), dec: "" };
+  }
+  if (v.tag === VAL_F64) {
+    return { type: "f64", hex: "0x" + hex64(v.a, v.b), dec: "" };
+  }
+  if (v.tag === VAL_V128) {
+    return { type: "v128", hex: "0x" + hex128Bytes(v.a, v.b, v.c, v.d), dec: "" };
+  }
+  if (v.tag === VAL_FUNCREF) {
+    return {
+      type: "funcref",
+      hex: v.b === 0 ? "null" : "0x" + hex32(v.a),
+      dec: v.b === 0 ? "null" : v.a.toString(10),
+    };
+  }
+  if (v.tag === VAL_EXTERNREF) {
+    return {
+      type: "externref",
+      hex: v.b === 0 ? "null" : "0x" + hex32(v.a),
+      dec: v.b === 0 ? "null" : v.a.toString(10),
+    };
+  }
+  return { type: valTypeName(v.tag), hex: "0x0", dec: "0" };
+}
+
+function parseHexU32(text: string): number | null {
+  const s = text.startsWith("0x") || text.startsWith("0X") ? text.slice(2) : text;
+  if (s.length === 0 || s.length > 8) return null;
+  let val = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    let d = -1;
+    if (ch >= 48 && ch <= 57) d = ch - 48;
+    else if (ch >= 97 && ch <= 102) d = ch - 87;
+    else if (ch >= 65 && ch <= 70) d = ch - 55;
+    else return null;
+    val = ((val << 4) | d) >>> 0;
+  }
+  return val >>> 0;
+}
+
+/** Parses one CLI `--arg <type:val>` specification into a runtime `WasmValue`. */
+export function parseWasmTypedArg(spec: string): WasmValue | null {
+  const colon = spec.indexOf(":");
+  if (colon < 0) return null;
+  const kind = spec.slice(0, colon);
+  const raw = spec.slice(colon + 1);
+  if (kind === "i32") {
+    if (raw.startsWith("0x") || raw.startsWith("0X")) {
+      const h = parseHexU32(raw);
+      return h === null ? null : i32Val(h);
+    }
+    if (!/^-?[0-9]+$/.test(raw)) return null;
+    const n = Number.parseInt(raw, 10);
+    if (Number.isNaN(n)) return null;
+    return i32Val(n);
+  }
+  if (kind === "i64") {
+    if (!parseI64Text(raw)) return null;
+    return i64Val(I64_OUT[0] as number, I64_OUT[1] as number);
+  }
+  if (kind === "f32bits") {
+    const h = parseHexU32(raw);
+    return h === null ? null : f32BitsVal(h);
+  }
+  if (kind === "f32") {
+    const n = Number.parseFloat(raw);
+    if (Number.isNaN(n) && raw.toLowerCase() !== "nan") return null;
+    return f32BitsVal(numToF32Bits(n));
+  }
+  if (kind === "f64bits") {
+    const s = raw.startsWith("0x") || raw.startsWith("0X") ? raw.slice(2) : raw;
+    if (s.length !== 16) return null;
+    const hi = parseHexU32(s.slice(0, 8));
+    const lo = parseHexU32(s.slice(8, 16));
+    if (hi === null || lo === null) return null;
+    return f64BitsVal(lo, hi);
+  }
+  if (kind === "f64") {
+    const n = Number.parseFloat(raw);
+    if (Number.isNaN(n) && raw.toLowerCase() !== "nan") return null;
+    numToF64Bits(n);
+    return f64BitsVal(F64_OUT[0] as number, F64_OUT[1] as number);
+  }
+  if (kind === "v128hex") {
+    const s = raw.startsWith("0x") || raw.startsWith("0X") ? raw.slice(2) : raw;
+    if (s.length !== 32) return null;
+    const bytes = new Uint8Array(16);
+    for (let i = 0; i < 16; i++) {
+      const b = parseHexU32(s.slice(i * 2, i * 2 + 2));
+      if (b === null) return null;
+      bytes[i] = b;
+    }
+    const w0 = ((bytes[0] as number) | ((bytes[1] as number) << 8) | ((bytes[2] as number) << 16) | ((bytes[3] as number) << 24)) >>> 0;
+    const w1 = ((bytes[4] as number) | ((bytes[5] as number) << 8) | ((bytes[6] as number) << 16) | ((bytes[7] as number) << 24)) >>> 0;
+    const w2 = ((bytes[8] as number) | ((bytes[9] as number) << 8) | ((bytes[10] as number) << 16) | ((bytes[11] as number) << 24)) >>> 0;
+    const w3 = ((bytes[12] as number) | ((bytes[13] as number) << 8) | ((bytes[14] as number) << 16) | ((bytes[15] as number) << 24)) >>> 0;
+    return v128Val(w0, w1, w2, w3);
+  }
+  return null;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    const h = (bytes[i] as number).toString(16);
+    out += h.length === 1 ? "0" + h : h;
+  }
+  return out;
+}
+
+function buildOffsetInfoMap(bytes: Uint8Array): Map<number, { mnemonic: string; bytesHex: string }> {
+  const map = new Map<number, { mnemonic: string; bytesHex: string }>();
+  const arr: number[] = [];
+  for (let i = 0; i < bytes.length; i++) arr.push(bytes[i] as number);
+  const rich = decodeWasmRich(arr, { simd: true });
+  if (rich.ok === false) return map;
+  for (let i = 0; i < rich.module.codes.length; i++) {
+    const body = rich.module.codes[i]!;
+    for (let j = 0; j < body.insns.length; j++) {
+      const insn = body.insns[j]!;
+      map.set(insn.offset, { mnemonic: insn.mnemonic, bytesHex: insn.bytesHex });
+    }
+  }
+  return map;
+}
+
+function resolveDefaultExport(
+  exports: readonly { name: string; kind: string; index: number }[],
+): string | null {
+  const funcExports: string[] = [];
+  for (let i = 0; i < exports.length; i++) {
+    const exp = exports[i]!;
+    if (exp.kind === "func") funcExports.push(exp.name);
+  }
+  if (funcExports.length === 1) return funcExports[0]!;
+  for (const preferred of ["_start", "leaf_main", "simd_main", "run", "main"]) {
+    if (funcExports.indexOf(preferred) >= 0) return preferred;
+  }
+  return null;
+}
+
+/**
+ * Decodes, validates, instantiates, and runs a `.wasm` binary module on the built-in
+ * stepping interpreter, returning a complete structured trace report.
+ */
+export function traceWasmModule(
+  rawBytes: Uint8Array,
+  options: WasmTraceOptions = {},
+): WasmTraceReport {
+  const maxSteps =
+    options.maxSteps !== undefined && options.maxSteps >= 0
+      ? (options.maxSteps > MAX_TRACE_MAX_STEPS ? MAX_TRACE_MAX_STEPS : options.maxSteps)
+      : DEFAULT_TRACE_MAX_STEPS;
+  const fuel = options.fuel ?? DEFAULT_LIMITS.fuel;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_LIMITS.timeoutMs;
+  const maxMemoryBytes = options.maxMemoryBytes ?? DEFAULT_LIMITS.maxMemoryBytes;
+  const maxCallDepth = options.maxCallDepth ?? DEFAULT_LIMITS.maxCallDepth;
+  const stackTop = options.stackTop ?? DEFAULT_TRACE_STACK_TOP;
+  const sourceMap = options.sourceMap ?? null;
+  const recordMemoryEvents = options.recordMemoryEvents ?? true;
+
+  const limitEcho = { fuel, timeoutMs, maxMemoryBytes, maxCallDepth, maxSteps };
+
+  const failReport = (
+    code: string,
+    status: string,
+    detail: string,
+    extra: Partial<WasmTraceReport> = {},
+  ): WasmTraceReport => ({
+    ok: false,
+    code,
+    status,
+    exportName: options.exportName ?? null,
+    values: [],
+    trap: null,
+    reason: null,
+    detail,
+    funcIndex: null,
+    pc: null,
+    byteOffset: null,
+    source: null,
+    steps: 0,
+    fuelConsumed: 0,
+    limits: limitEcho,
+    traceCount: 0,
+    traceTruncated: false,
+    trace: [],
+    calls: [],
+    returns: [],
+    memoryAccesses: [],
+    breakpointHit: null,
+    watchpointHit: null,
+    memDumpHex: null,
+    state: null,
+    ...extra,
+  });
+
+  const decoded = decodeWasmModule(rawBytes);
+  if (!decoded.ok) {
+    return failReport("decode-error", "decode-error", decoded.error, {
+      byteOffset: decoded.offset,
+      source: sourceMap !== null ? sourceForOffset(sourceMap, decoded.offset) : null,
+    });
+  }
+
+  const offsetInfo = buildOffsetInfoMap(rawBytes);
+  const trace: WasmTraceStep[] = [];
+  const calls: CallEvent[] = [];
+  const returns: ReturnEvent[] = [];
+  const memoryAccesses: MemoryAccessEvent[] = [];
+  let traceTruncated = false;
+
+  const hooks: DebugHooks = {
+    onStep: (ev: StepTraceEvent) => {
+      if (trace.length < maxSteps) {
+        const info = offsetInfo.get(ev.byteOffset);
+        trace.push({
+          stepIndex: ev.stepIndex,
+          funcIndex: ev.funcIndex,
+          pc: ev.pc,
+          byteOffset: ev.byteOffset,
+          opcode: ev.opcode,
+          subOpcode: ev.subOpcode,
+          mnemonic: info !== undefined ? info.mnemonic : "0x" + ev.opcode.toString(16).padStart(2, "0"),
+          bytesHex: info !== undefined ? info.bytesHex : "",
+          callDepth: ev.callDepth,
+          stackDepth: ev.stackDepth,
+          fuelConsumed: ev.fuelConsumed,
+          source: sourceMap !== null ? sourceForOffset(sourceMap, ev.byteOffset) : null,
+        });
+      } else {
+        traceTruncated = true;
+      }
+    },
+    onCall: (ev: CallEvent) => {
+      if (calls.length < maxSteps) calls.push(ev);
+    },
+    onReturn: (ev: ReturnEvent) => {
+      if (returns.length < maxSteps) returns.push(ev);
+    },
+    onMemoryAccess: recordMemoryEvents
+      ? (ev: MemoryAccessEvent) => {
+          if (memoryAccesses.length < maxSteps) memoryAccesses.push(ev);
+        }
+      : null,
+  };
+
+  const limits: Partial<RuntimeLimits> = {
+    fuel,
+    timeoutMs,
+    maxMemoryBytes,
+    maxCallDepth,
+  };
+
+  const instRes = instantiateModule(decoded.module, { limits, imports: null, hooks });
+  if (!instRes.ok) {
+    return failReport(
+      instRes.trap !== null ? "trapped" : "instantiate-error",
+      instRes.trap !== null ? "trapped" : "instantiate-error",
+      instRes.detail,
+      { trap: instRes.trap },
+    );
+  }
+
+  const inst = instRes.instance;
+
+  // Resolve export name.
+  let exportName = options.exportName ?? null;
+  if (exportName === null || exportName === "") {
+    exportName = resolveDefaultExport(decoded.module.exports);
+    if (exportName === null) {
+      return failReport(
+        "no-export",
+        "prepare-error",
+        "no function export specified and module has no single or standard entrypoint export",
+      );
+    }
+  }
+
+  // Write stdin / memory writes into linear memory 0 before invocation.
+  const stdinBytes = options.stdinBytes ?? null;
+  if (stdinBytes !== null && stdinBytes.length > 0) {
+    if (inst.memories.length === 0) {
+      return failReport("no-memory", "prepare-error", "cannot write --stdin bytes: module defines no linear memory");
+    }
+    const mem0 = inst.memories[0]!.bytes;
+    if (stdinBytes.length > mem0.length) {
+      return failReport(
+        "memory-out-of-bounds",
+        "prepare-error",
+        `stdin (${String(stdinBytes.length)} bytes) exceeds linear memory 0 (${String(mem0.length)} bytes)`,
+      );
+    }
+    for (let i = 0; i < stdinBytes.length; i++) {
+      mem0[i] = (stdinBytes[i] as number) & 0xff;
+    }
+  }
+
+  const memWrites = options.memoryWrites ?? [];
+  for (let wi = 0; wi < memWrites.length; wi++) {
+    const w = memWrites[wi]!;
+    if (inst.memories.length === 0) {
+      return failReport("no-memory", "prepare-error", "cannot apply --mem-write: module defines no linear memory");
+    }
+    const mem0 = inst.memories[0]!.bytes;
+    if (w.offset < 0 || w.offset + w.bytes.length > mem0.length) {
+      return failReport(
+        "memory-out-of-bounds",
+        "prepare-error",
+        `--mem-write range [${String(w.offset)}, ${String(w.offset + w.bytes.length)}) exceeds linear memory 0 (${String(mem0.length)} bytes)`,
+      );
+    }
+    for (let i = 0; i < w.bytes.length; i++) {
+      mem0[w.offset + i] = (w.bytes[i] as number) & 0xff;
+    }
+  }
+
+  // Install breakpoints and watchpoints.
+  const breakOffsets = options.breakOffsets ?? [];
+  for (let i = 0; i < breakOffsets.length; i++) {
+    addBreakpointAtOffset(inst, breakOffsets[i] as number);
+  }
+  const breakPcs = options.breakPcs ?? [];
+  for (let i = 0; i < breakPcs.length; i++) {
+    const bp = breakPcs[i]!;
+    addBreakpointAtPc(inst, bp.funcIndex, bp.pc);
+  }
+  const watchpoints = options.watchpoints ?? [];
+  for (let i = 0; i < watchpoints.length; i++) {
+    const wp = watchpoints[i]!;
+    addWatchpoint(inst, 0, wp.addr, wp.len, wp.kind);
+  }
+
+  // Build argument list. If --stdin was provided without explicit --arg and the export
+  // has signature `(i32, i32) -> ...`, pass `(0, stdinBytes.length)`.
+  const args: WasmValue[] = [];
+  if (options.args !== undefined && options.args.length > 0) {
+    for (let i = 0; i < options.args.length; i++) args.push(options.args[i]!);
+  } else if (stdinBytes !== null) {
+    let expFuncIdx = -1;
+    for (let i = 0; i < decoded.module.exports.length; i++) {
+      const exp = decoded.module.exports[i]!;
+      if (exp.kind === "func" && exp.name === exportName) {
+        expFuncIdx = exp.index;
+        break;
+      }
+    }
+    if (expFuncIdx >= decoded.module.importedFuncCount) {
+      const typeIdx = decoded.module.funcTypeIndices[expFuncIdx - decoded.module.importedFuncCount];
+      const ft = typeIdx !== undefined ? decoded.module.types[typeIdx] : undefined;
+      if (ft !== undefined && ft.params.length === 2 && ft.params[0] === "i32" && ft.params[1] === "i32") {
+        args.push(i32Val(0));
+        args.push(i32Val(stdinBytes.length));
+      }
+    }
+  }
+
+  const prep = prepareCall(inst, exportName, args);
+  if (!prep.ok) {
+    return failReport("prepare-error", "prepare-error", prep.detail, { exportName });
+  }
+
+  const res = run(inst);
+
+  let memDumpHex: string | null = null;
+  if (options.memDump !== undefined && options.memDump !== null) {
+    const slice = readMemory(inst, 0, options.memDump.offset, options.memDump.len);
+    memDumpHex = slice !== null ? bytesToHex(slice) : null;
+  }
+
+  const snap = inspectState(inst, stackTop);
+  const stateReport: WasmStateReport = {
+    running: snap.running,
+    funcIndex: snap.funcIndex,
+    pc: snap.pc,
+    byteOffset: snap.byteOffset,
+    callDepth: snap.callDepth,
+    stackDepth: snap.stackDepth,
+    fuelConsumed: snap.fuelConsumed,
+    fuelRemaining: snap.fuelRemaining,
+    steps: snap.steps,
+    memoryBytes: snap.memoryBytes,
+    stackTop: snap.stackTop.map(serializeWasmValue),
+    locals: snap.locals.map(serializeWasmValue),
+    frames: snap.frames,
+  };
+
+  if (res.status === "returned") {
+    return {
+      ok: true,
+      code: "traced",
+      status: "returned",
+      exportName,
+      values: res.values.map(serializeWasmValue),
+      trap: null,
+      reason: null,
+      detail: null,
+      funcIndex: null,
+      pc: null,
+      byteOffset: null,
+      source: null,
+      steps: res.steps,
+      fuelConsumed: res.fuelConsumed,
+      limits: limitEcho,
+      traceCount: trace.length,
+      traceTruncated,
+      trace,
+      calls,
+      returns,
+      memoryAccesses,
+      breakpointHit: null,
+      watchpointHit: null,
+      memDumpHex,
+      state: stateReport,
+    };
+  }
+
+  if (res.status === "trapped") {
+    return {
+      ok: false,
+      code: "trapped",
+      status: "trapped",
+      exportName,
+      values: [],
+      trap: res.trap,
+      reason: null,
+      detail: res.detail,
+      funcIndex: res.funcIndex,
+      pc: res.pc,
+      byteOffset: res.byteOffset,
+      source: sourceMap !== null ? sourceForOffset(sourceMap, res.byteOffset) : null,
+      steps: res.steps,
+      fuelConsumed: res.fuelConsumed,
+      limits: limitEcho,
+      traceCount: trace.length,
+      traceTruncated,
+      trace,
+      calls,
+      returns,
+      memoryAccesses,
+      breakpointHit: null,
+      watchpointHit: null,
+      memDumpHex,
+      state: stateReport,
+    };
+  }
+
+  if (res.status === "stopped") {
+    return {
+      ok: false,
+      code: res.reason,
+      status: "stopped",
+      exportName,
+      values: [],
+      trap: null,
+      reason: res.reason,
+      detail: res.detail,
+      funcIndex: res.funcIndex,
+      pc: res.pc,
+      byteOffset: res.byteOffset,
+      source: sourceMap !== null ? sourceForOffset(sourceMap, res.byteOffset) : null,
+      steps: res.steps,
+      fuelConsumed: res.fuelConsumed,
+      limits: limitEcho,
+      traceCount: trace.length,
+      traceTruncated,
+      trace,
+      calls,
+      returns,
+      memoryAccesses,
+      breakpointHit: res.breakpointHit,
+      watchpointHit: res.watchpointHit,
+      memDumpHex,
+      state: stateReport,
+    };
+  }
+
+  return failReport("stopped", "stopped", "execution stopped unexpectedly", { exportName, state: stateReport });
+}

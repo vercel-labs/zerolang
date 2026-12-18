@@ -131,4 +131,8 @@ export const CASES: readonly (readonly string[])[] = [
   ["lint"],
   ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex"],
   ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--base", "0x1000"],
+  ["trace"],
+  ["trace", "--hex", "00 61 73 6d 01 00 00 00 01 07 01 60 02 7f 7f 01 7f 03 02 01 00 07 07 01 03 61 64 64 00 00 0a 09 01 07 00 20 00 20 01 6a 0b", "--invoke", "add", "--arg", "i32:17", "--arg", "i32:25"],
+  ["trace", "--hex", "00 61 73 6d 01 00 00 00 01 04 01 60 00 00 03 02 01 00 07 08 01 04 74 72 61 70 00 00 0a 05 01 03 00 00 0b", "--invoke", "trap"],
+  ["trace", "--wasm", "/nonexistent/module.wasm"],
 ];
