@@ -121,7 +121,7 @@ offset C-1      : closing 0x0b (end) opcode
 - Single 32-bit linear memory (`memory` index `0`). `memory64`, shared memories, and threads/atomics are refused.
 - Every defined or imported memory must carry an explicit `max` page limit (`limits.flags = 0x01`) with `0 <= min <= max <= profile.memory.maxPages`. Unbounded memories are refused as `memory-unbounded`, and limits above the profile ceiling are refused as `memory-limit-exceeded`.
 - Range tables in `project.json` and `receipt.json` follow the same schema (`zerolang-project-v1` and `zerolang-receipt-v1`) as `docs/artifact-contract.md`, parameterized by `target` and `abi`.
-- `zero verify-leaf --target <id> [--profile <id>]` and `zero verify-wasm-leaf --target <id> [--profile <id>]` validate the `(target, abi)` pairing and enforce the target's slot byte cap before verification. `zero create --target <id> [--abi <id>]` validates the pairing too, then refuses a wasm32 target with `target-not-implemented` because a wasm32 project image has no whole-project verifier in this build; see section 6.
+- `zero verify-leaf --target <id> [--profile <id>]` and `zero verify-wasm-leaf --target <id> [--profile <id>]` validate the `(target, abi)` pairing and enforce the target's slot byte cap before verification. `zero create --target <id> [--abi <id>]` validates the pairing too, then refuses a wasm32 target with `target-not-implemented` because a wasm32 project image has no whole-project verifier in this build. See section 6.
 
 ## 6. Current implementation status
 
@@ -141,7 +141,9 @@ This build implements:
   stop, and takes breakpoints, watchpoints, and a source map.
 - `fmt`, `lint`, `lint-offsets`, `offset propose`, and `pack` for a wasm32 hex source, selected by
   `--target`.
-- `fuzz` and `profile` on a `.wasm` module.
+- `fuzz` and `profile` on a native image only. Neither takes a `.wasm` module with `--wasm` in this
+  build, so `zero fuzz --wasm` and `zero profile --wasm` are refused as usage errors with exit
+  code 2.
 
 This build does not yet wire a wasm32 target into the project commands. `zero new --template
 wasm32-*`, `zero create --target wasm32-*`, `zero write`, `zero edit`, and `zero test` on a project
