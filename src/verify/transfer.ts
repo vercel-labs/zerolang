@@ -371,6 +371,7 @@ function shiftVal(value: RegVal, delta: number): RegVal {
       value.base,
       value.nullable,
       value.bases,
+      value.align,
     );
   }
   if (!isInt(value)) {
@@ -594,6 +595,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile)
                 base.base,
                 base.nullable,
                 base.bases,
+                base.align,
               );
             }
           } else if (isInt(base)) {
@@ -1008,6 +1010,7 @@ function syncValueWalks(
     value.base,
     value.nullable,
     value.bases,
+    value.align,
   );
 }
 
@@ -1044,6 +1047,7 @@ function establishWalks(state: FlowState, profile: LeafProfile): void {
         value.base,
         value.nullable,
         value.bases,
+        value.align,
       );
     }
   }
@@ -1348,15 +1352,18 @@ export function refineOnBranch(state: FlowState, cc: string): FlowState | null {
     }
     const held = getRegIdx(next, flags.reg);
     // A pointer that may be null is the null pointer on the `e` path and a proven
-    // pointer on the `ne` path, which is what a null check establishes.
+    // pointer on the `ne` path only when the test examines all 64 bits.
     if (isPtr(held) && held.nullable) {
+      if (flags.width !== 64) {
+        return next;
+      }
       if (cc === "e") {
         setRegIdx(next, flags.reg, intVal(0, 0, null, null));
       } else {
         setRegIdx(
           next,
           flags.reg,
-          ptrWalking(held.offLo, held.offHi, held.maxOffMinusLen, held.walks, held.base, false, held.bases),
+          ptrWalking(held.offLo, held.offHi, held.maxOffMinusLen, held.walks, held.base, false, held.bases, held.align),
         );
       }
       return next.lenLo > next.lenHi ? null : next;

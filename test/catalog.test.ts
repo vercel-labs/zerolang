@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -635,4 +635,221 @@ test("CLI `catalog verify` asks for --hex when it is given --contract", () => {
   assert.equal(missing.status, 2);
   const both = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/memcpy@0.0.0"), "--hex", "c3"]);
   assert.equal(both.status, 2);
+});
+
+test("catalog verifier does not prune reachable unsafe branches via 64-bit integer truncation", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-cat-trunc-"));
+  try {
+    // shr rsi, 32; test rsi, rsi; je +4; mov byte [rdi+16], 0; ret
+    const hex = "48 c1 ee 20 48 85 f6 74 04 c6 47 10 00 c3";
+    const bin = Buffer.from(hex.split(" ").map((x) => Number.parseInt(x, 16)));
+    const contractPath = join(dir, "contract.json");
+    writeFileSync(
+      contractPath,
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/trunc_prune",
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-leaf-v1",
+        verification_mode: "self_verified",
+        code_sha256: sha256Buffer(bin),
+        code_bytes: bin.length,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [
+            { reg: "rdi", name: "buf", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 8 }, align: 1, nullable: false },
+            { reg: "rsi", name: "x", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+          ],
+          returns: [],
+          clobbers: ["rsi", "flags"],
+          preserves: ["rax", "rbx", "rcx", "rdx", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+          stack_bytes: 0,
+          stack_align: 8,
+        },
+        memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+        termination: { kind: "straight_line", max_iterations: null },
+      }),
+    );
+
+    const res = runCli(["catalog", "verify", "--contract", contractPath, "--hex", hex, "--json"]);
+    assert.equal(res.status, 1, "reachable branch on high 32 bits of u64 param must not be pruned");
+    const rep = JSON.parse(res.stdout) as CatalogReport;
+    assert.equal(rep.ok, false);
+    assert.equal(rep.code, "illegal-memory-access");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("catalog verifier inequality refinement does not prune reachable branches when rhs is only <= param", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-cat-ne-"));
+  try {
+    // mov rax, rsi; and rax, -16; cmp rsi, rax; je +4; mov byte [rdi+32], 0; ret
+    const hex = "48 89 f0 48 83 e0 f0 48 39 c6 74 04 c6 47 20 00 c3";
+    const bin = Buffer.from(hex.split(" ").map((x) => Number.parseInt(x, 16)));
+    const contractPath = join(dir, "contract.json");
+    writeFileSync(
+      contractPath,
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/ne_prune",
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-leaf-v1",
+        verification_mode: "self_verified",
+        code_sha256: sha256Buffer(bin),
+        code_bytes: bin.length,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [
+            { reg: "rdi", name: "buf", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "param", reg: "rsi" }, align: 1, nullable: false },
+            { reg: "rsi", name: "len", kind: "int", width: 64, signed: false, min: 16, max: 31 },
+          ],
+          returns: [],
+          clobbers: ["rax", "flags"],
+          preserves: ["rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+          stack_bytes: 0,
+          stack_align: 8,
+        },
+        memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+        termination: { kind: "straight_line", max_iterations: null },
+      }),
+    );
+
+    const res = runCli(["catalog", "verify", "--contract", contractPath, "--hex", hex, "--json"]);
+    assert.equal(res.status, 1, "reachable jne branch when rsi=17 and rax=16 must not be pruned");
+    const rep = JSON.parse(res.stdout) as CatalogReport;
+    assert.equal(rep.ok, false);
+    assert.equal(rep.code, "illegal-memory-access");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("catalog verifier does not refine nullable 64-bit pointers on narrow sub-64-bit tests", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-cat-narrow-ptr-"));
+  try {
+    // test edi, edi (32-bit); jne +9(ret); test rdi, rdi (64-bit); je +4(ret); mov byte [rdi+16], 0; ret
+    const hex = "85 ff 75 09 48 85 ff 74 04 c6 47 10 00 c3";
+    const bin = Buffer.from(hex.split(" ").map((x) => Number.parseInt(x, 16)));
+    const contractPath = join(dir, "contract.json");
+    writeFileSync(
+      contractPath,
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/narrow_ptr",
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-leaf-v1",
+        verification_mode: "self_verified",
+        code_sha256: sha256Buffer(bin),
+        code_bytes: bin.length,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [
+            { reg: "rdi", name: "buf", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 8 }, align: 1, nullable: true },
+          ],
+          returns: [],
+          clobbers: ["flags"],
+          preserves: ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+          stack_bytes: 0,
+          stack_align: 8,
+        },
+        memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+        termination: { kind: "straight_line", max_iterations: null },
+      }),
+    );
+
+    const res = runCli(["catalog", "verify", "--contract", contractPath, "--hex", hex, "--json"]);
+    assert.equal(res.status, 1, "32-bit test edi,edi must not mark 64-bit rdi as null and prune subsequent branch");
+    const rep = JSON.parse(res.stdout) as CatalogReport;
+    assert.equal(rep.ok, false);
+    assert.equal(rep.code, "illegal-memory-access");
+
+    // A full 64-bit null check (test rdi, rdi; je +2; mov al, [rdi]; ret) still verifies.
+    const okHex = "48 85 ff 74 02 8a 07 c3";
+    const okBin = Buffer.from(okHex.split(" ").map((x) => Number.parseInt(x, 16)));
+    const okContractPath = join(dir, "ok-contract.json");
+    writeFileSync(
+      okContractPath,
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/wide_ptr",
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-leaf-v1",
+        verification_mode: "self_verified",
+        code_sha256: sha256Buffer(okBin),
+        code_bytes: okBin.length,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [
+            { reg: "rdi", name: "buf", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 8 }, align: 1, nullable: true },
+          ],
+          returns: [],
+          clobbers: ["rax", "flags"],
+          preserves: ["rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+          stack_bytes: 0,
+          stack_align: 8,
+        },
+        memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+        termination: { kind: "straight_line", max_iterations: null },
+      }),
+    );
+    const okRes = runCli(["catalog", "verify", "--contract", okContractPath, "--hex", okHex, "--json"]);
+    assert.equal(okRes.status, 0, okRes.stdout + okRes.stderr);
+    assert.equal((JSON.parse(okRes.stdout) as CatalogReport).ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("catalog verifier does not prune fallthrough on zero-displacement conditional branches", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-cat-zdisp-"));
+  try {
+    // xor eax, eax; cmp eax, 1; je +0 (74 00); mov byte [rdi+16], 0; ret
+    const hex = "31 c0 83 f8 01 74 00 c6 47 10 00 c3";
+    const bin = Buffer.from(hex.split(" ").map((x) => Number.parseInt(x, 16)));
+    const contractPath = join(dir, "contract.json");
+    writeFileSync(
+      contractPath,
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/zero_disp",
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-leaf-v1",
+        verification_mode: "self_verified",
+        code_sha256: sha256Buffer(bin),
+        code_bytes: bin.length,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [
+            { reg: "rdi", name: "buf", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 8 }, align: 1, nullable: false },
+          ],
+          returns: [],
+          clobbers: ["rax", "flags"],
+          preserves: ["rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+          stack_bytes: 0,
+          stack_align: 8,
+        },
+        memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+        termination: { kind: "straight_line", max_iterations: null },
+      }),
+    );
+
+    const res = runCli(["catalog", "verify", "--contract", contractPath, "--hex", hex, "--json"]);
+    assert.equal(res.status, 1, "zero-displacement je +0 must still deliver fallthrough state to the next instruction");
+    const rep = JSON.parse(res.stdout) as CatalogReport;
+    assert.equal(rep.ok, false);
+    assert.equal(rep.code, "illegal-memory-access");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

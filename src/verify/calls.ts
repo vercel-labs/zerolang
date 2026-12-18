@@ -740,7 +740,8 @@ function applyContractCall(
           ),
         };
       }
-      const baseAlign = regionBaseAlign(state, candidateBase);
+      const rawBaseAlign = regionBaseAlign(state, candidateBase);
+      const baseAlign = val.align !== undefined && val.align < rawBaseAlign ? val.align : rawBaseAlign;
       if (
         param.align > 1 &&
         (param.align > baseAlign || val.offLo !== val.offHi || val.offLo % param.align !== 0)
@@ -931,6 +932,8 @@ function applyContractCall(
       let retRelated = false;
       let validBounds = true;
       let lenHi = Infinity;
+      let maxLenHi = 0;
+      let minBaseAlign = Infinity;
       if (sources.length === 0) {
         const own = regionLength(state, ret.region);
         if (own !== null) {
@@ -938,6 +941,8 @@ function applyContractCall(
           retRelated = own.related;
           validBounds = own.lenLo <= own.lenHi;
           lenHi = own.lenHi;
+          maxLenHi = own.lenHi;
+          minBaseAlign = regionBaseAlign(state, ret.region);
         }
       } else {
         const candidateBases: string[] = [];
@@ -948,6 +953,12 @@ function applyContractCall(
           }
           if (source.lenHi < lenHi) {
             lenHi = source.lenHi;
+          }
+          if (source.lenHi > maxLenHi) {
+            maxLenHi = source.lenHi;
+          }
+          if (source.baseAlign < minBaseAlign) {
+            minBaseAlign = source.baseAlign;
           }
           if (!source.related) {
             allRelated = false;
@@ -967,6 +978,10 @@ function applyContractCall(
         span.lo <= lenHi
       ) {
         const maxOffMinusLen = retRelated && span.lo > 0 ? -span.lo : null;
+        // Alignment is only guaranteed across every candidate source: if any candidate
+        // allocation is larger than the guaranteed return span, the callee may return an
+        // arbitrary interior offset (alignment 1). Otherwise take the weakest base alignment.
+        const guaranteedAlign = maxLenHi > span.lo ? 1 : (Number.isFinite(minBaseAlign) ? minBaseAlign : 1);
         next.regs[idx] = ptrVal(
           0,
           lenHi - span.lo,
@@ -974,6 +989,7 @@ function applyContractCall(
           retBase,
           ret.nullable,
           retBases,
+          guaranteedAlign,
         );
       } else {
         next.regs[idx] = topVal();
@@ -1000,8 +1016,8 @@ function pointerReturnSources(
   state: FlowState,
   contract: RoutineContract,
   label: string,
-): { base: string; lenLo: number; lenHi: number; related: boolean }[] {
-  const out: { base: string; lenLo: number; lenHi: number; related: boolean }[] = [];
+): { base: string; lenLo: number; lenHi: number; related: boolean; baseAlign: number }[] {
+  const out: { base: string; lenLo: number; lenHi: number; related: boolean; baseAlign: number }[] = [];
   for (const param of contract.abi.params) {
     if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
       continue;
@@ -1020,21 +1036,32 @@ function pointerReturnSources(
     const argBases = ptrBases(arg);
     for (let bi = 0; bi < argBases.length; bi++) {
       const candidateBase = argBases[bi] as string;
-      let seen = false;
+      const rawAlign = regionBaseAlign(state, candidateBase);
+      const effectiveAlign = arg.align !== undefined && arg.align < rawAlign ? arg.align : rawAlign;
+      let existingMatch: { base: string; lenLo: number; lenHi: number; related: boolean; baseAlign: number } | null = null;
       for (const existing of out) {
         if (existing.base === candidateBase) {
-          seen = true;
+          existingMatch = existing;
           break;
         }
       }
-      if (seen) {
+      if (existingMatch !== null) {
+        if (effectiveAlign < existingMatch.baseAlign) {
+          existingMatch.baseAlign = effectiveAlign;
+        }
         continue;
       }
       const region = regionLength(state, candidateBase);
       if (region === null) {
         continue;
       }
-      out.push({ base: candidateBase, lenLo: region.lenLo, lenHi: region.lenHi, related: region.related });
+      out.push({
+        base: candidateBase,
+        lenLo: region.lenLo,
+        lenHi: region.lenHi,
+        related: region.related,
+        baseAlign: effectiveAlign,
+      });
     }
   }
   return out;

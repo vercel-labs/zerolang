@@ -115,13 +115,17 @@ function walkBounds(
   return { offLo: offLo, offHi: offHi, maxOffMinusLen: maxOffMinusLen };
 }
 
-/** The memory region a RIP-relative operand reads, when the contract pins one. */
-function rodataBounds(state: FlowState): { lenLo: number; lenHi: number } | null {
-  const region = regionLength(state, "rodata");
-  if (region === null) {
+/** The pinned constant segment's address span `[base, end)` after `byteLength` code bytes. */
+function rodataSegment(
+  contract: RoutineContract | null,
+  byteLength: number,
+): { base: number; end: number; bytes: number } | null {
+  if (contract === null || contract.rodata === null || contract.rodata.bytes <= 0) {
     return null;
   }
-  return { lenLo: region.lenLo, lenHi: region.lenHi };
+  const align = contract.rodata.align;
+  const base = Math.ceil(byteLength / align) * align;
+  return { base: base, end: base + contract.rodata.bytes, bytes: contract.rodata.bytes };
 }
 
 /** A stack operand written the way the source writes it, `[rsp-8]` or `[rsp+8]`. */
@@ -197,28 +201,28 @@ function checkAccess(
   insn: DecodedInsn,
   state: FlowState,
   profile: LeafProfile,
+  rodata: { base: number; end: number; bytes: number } | null,
 ): string | null {
   for (const access of insn.memAccess) {
     if (access.ripRelative) {
-      // A RIP-relative operand reads the routine's pinned constant segment. The segment
-      // is read-only and its size is the contract's, so a load is allowed exactly where
-      // it stays inside those bytes.
-      const pinned = rodataBounds(state);
-      if (pinned === null) {
+      // A RIP-relative operand addresses `(insn.offset + insn.length) + disp` and may only
+      // read inside the routine's pinned constant segment `[rodata.base, rodata.end)`.
+      if (rodata === null) {
         return "RIP-relative addressing needs a pinned read-only constant segment, and this routine declares none";
       }
       if (access.kind !== "read") {
         return "the pinned constant segment is read-only";
       }
-      if (access.disp < 0) {
+      const target = insn.offset + insn.length + access.disp;
+      if (target < rodata.base) {
         return "this RIP-relative read addresses bytes before the pinned constant segment";
       }
-      if (access.disp + access.width > pinned.lenLo) {
+      if (target + access.width > rodata.end) {
         return (
           "this RIP-relative read reaches " +
-          String(access.disp + access.width) +
+          String(target + access.width - rodata.base) +
           " bytes into a " +
-          String(pinned.lenLo) +
+          String(rodata.bytes) +
           "-byte constant segment"
         );
       }
@@ -266,27 +270,15 @@ function checkAccess(
         return "region " + candidateBase + " is read-only";
       }
       const declared = findRegionState(state, candidateBase);
-      if (declared !== null && region.related) {
-        // Every span expression that measures this region beyond the length variable's own
-        // must equal the length variable here, or the offset would be checked against a
-        // length the pointer was never declared over.
-        for (let d = 1; d < declared.drivers.length; d++) {
-          const driver = declared.drivers[d] as string;
-          if (driver === state.lengthRegion) {
-            continue;
-          }
-          const index = regIndex(driver);
-          const other = index < 0 ? null : (state.regs[index] as RegVal);
-          if (other === null || !isLength(other)) {
-            return (
-              "region " +
-              candidateBase +
-              " is measured by " +
-              driver +
-              ", which is not proven equal to the length variable at this access"
-            );
-          }
-        }
+      if (declared !== null && declared.drivers.length > 0 && !region.related) {
+        const driver = declared.drivers[0] as string;
+        return (
+          "region " +
+          candidateBase +
+          " is measured by " +
+          driver +
+          ", which is not proven equal to the length variable at this access"
+        );
       }
 
       const walked = walkBounds(state, baseValue, region.related);
@@ -528,14 +520,15 @@ export function verifyStructure(
         calleeSavedUsed.add(reg);
       }
     }
+    const rodata = rodataSegment(contract, byteLength);
     if (insn.opName === "lea") {
       /* `lea` computes an address without touching memory, so it is not a dereference
        * and the load that follows is checked on its own. A RIP-relative operand may only
        * name the pinned constant segment, and an absolute one is refused. */
       for (const access of insn.memAccess) {
         if (access.ripRelative) {
-          const pinned = rodataBounds(state);
-          if (pinned === null || access.disp < 0 || access.disp > pinned.lenLo) {
+          const target = insn.offset + insn.length + access.disp;
+          if (rodata === null || target < rodata.base || target > rodata.end) {
             return violation(
               "illegal-memory-access",
               insn,
@@ -556,7 +549,7 @@ export function verifyStructure(
       }
     }
     if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "lea") {
-      const problem = checkAccess(insn, state, profile);
+      const problem = checkAccess(insn, state, profile, rodata);
       if (problem !== null) {
         return violation("illegal-memory-access", insn, "memory access", problem);
       }

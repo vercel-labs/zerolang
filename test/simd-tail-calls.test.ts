@@ -364,8 +364,9 @@ test("negative SIMD memory tests refuse out-of-bounds loads/stores, read-only wr
   );
 
   // Positive baseline: in-bounds rodata RIP-relative load + in-frame stack spill + in-bounds store.
-  // sub rsp,16; movups xmm0,[rip+0]; movups [rsp],xmm0; movups xmm0,[rsp]; movups [rdi],xmm0; add rsp,16; ret
-  const okAll = runSimd("48 83 ec 10 0f 10 05 00 00 00 00 0f 11 04 24 0f 10 04 24 0f 11 07 48 83 c4 10 c3", rwContract);
+  // 27-byte code -> 16-byte aligned rodata starts at 32 (0x20); movups ends at 11 -> disp = 21 (0x15).
+  // sub rsp,16; movups xmm0,[rip+0x15]; movups [rsp],xmm0; movups xmm0,[rsp]; movups [rdi],xmm0; add rsp,16; ret
+  const okAll = runSimd("48 83 ec 10 0f 10 05 15 00 00 00 0f 11 04 24 0f 10 04 24 0f 11 07 48 83 c4 10 c3", rwContract);
   assert.equal(okAll.ok, true, okAll.message);
 
   const oobCases: { name: string; hex: string }[] = [

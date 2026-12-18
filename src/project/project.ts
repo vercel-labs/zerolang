@@ -182,6 +182,46 @@ function rangeOverlap(ranges: readonly RangeSpec[]): Problem | null {
   return null;
 }
 
+/** Maximum byte length of a range identifier. */
+export const MAX_RANGE_ID_LENGTH = 64;
+
+/**
+ * Whether `id` is a safe range identifier: starts with an ASCII letter or digit and holds
+ * only ASCII letters, digits, `.`, `_`, `/`, `@`, or `-` (with no `..`), up to 64
+ * characters. Rejects leading `-`, whitespace, control characters, traversal, and shell
+ * metacharacters.
+ */
+export function isSafeRangeId(id: string): boolean {
+  return (
+    id.length > 0 &&
+    id.length <= MAX_RANGE_ID_LENGTH &&
+    /^[A-Za-z0-9][A-Za-z0-9._/@-]*$/.test(id) &&
+    id.indexOf("..") < 0
+  );
+}
+
+/** Whether `path` contains NUL or ASCII control characters (including CR/LF). */
+export function hasUnsafePathChars(path: string): boolean {
+  for (let i = 0; i < path.length; i++) {
+    const code = path.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Quotes one CLI argument for a POSIX shell when it contains whitespace, shell
+ * metacharacters, or a leading `-`. Plain safe tokens stay unquoted.
+ */
+export function shellQuoteArg(arg: string): string {
+  if (arg.length > 0 && /^[A-Za-z0-9_./:@%+=,-]+$/.test(arg) && !arg.startsWith("-")) {
+    return arg;
+  }
+  return "'" + arg.replace(/'/g, "'\\''") + "'";
+}
+
 export function parseRanges(
   texts: readonly string[],
   abi: string,
@@ -203,6 +243,13 @@ export function parseRanges(
     const capacity = Number(parts[2]);
     if (range_id.length === 0 || Number.isInteger(file_offset) === false || Number.isInteger(capacity) === false) {
       return { ok: false, code: "usage", message: `range needs id:offset:capacity, got ${text}` };
+    }
+    if (!isSafeRangeId(range_id)) {
+      return {
+        ok: false,
+        code: "usage",
+        message: `range id "${range_id}" must start with an ASCII letter or digit and use only letters, digits, ., _, or -`,
+      };
     }
     if (file_offset < 0 || capacity <= 0 || capacity > bounds.maxBytes) {
       return {
@@ -247,6 +294,9 @@ export function parseRanges(
 }
 
 export function loadProject(dir: string): { ok: true; project: Project } | Problem {
+  if (hasUnsafePathChars(dir)) {
+    return { ok: false, code: "project-invalid", message: "the project path contains control characters" };
+  }
   const file = projectPath(dir);
   if (!existsSync(file)) {
     return { ok: false, code: "project-missing", message: `${dir} does not hold a project` };
@@ -290,6 +340,13 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     }
     if (typeof range.range_id !== "string" || range.range_id.length === 0) {
       return { ok: false, code: "project-invalid", message: "the project has a range with no id" };
+    }
+    if (!isSafeRangeId(range.range_id)) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: `range id "${range.range_id}" uses disallowed characters`,
+      };
     }
     if (Number.isInteger(range.file_offset) === false || range.file_offset < 0) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no usable offset` };

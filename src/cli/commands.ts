@@ -61,12 +61,14 @@ import {
   defaultAbiForTarget,
   edgesProblem,
   findRange,
+  hasUnsafePathChars,
   intentDigest,
   isKnownTarget,
   KNOWN_TARGETS,
   loadProject,
   parseRanges,
   profileForAbi,
+  shellQuoteArg,
   PROJECT_SCHEMA,
   projectPath,
   rangeBoundsFor,
@@ -1119,6 +1121,9 @@ function createCommand(args: Args): number {
   if (target === "") {
     return usageError("a project needs a directory: zero new <dir>, or zero create <dir> --range id:offset:capacity --leaf <hex>");
   }
+  if (hasUnsafePathChars(target)) {
+    return usageError("project directory path contains control characters");
+  }
   if (existsSync(join(target, "project.json"))) {
     return refuse("exists", target + " already holds a project");
   }
@@ -1258,7 +1263,10 @@ function createCommand(args: Args): number {
     starter_hex: shaped.template === null ? null : toHex(leaf),
     next: shaped.template === null
       ? null
-      : "zero write --project " + target + " --range " + first.range_id + " --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json",
+      : "zero write --project " + shellQuoteArg(target) + " --range " + shellQuoteArg(first.range_id) + " --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json",
+    next_argv: shaped.template === null
+      ? null
+      : ["zero", "write", "--project", target, "--range", first.range_id, "--leaf-file", "leaf.hex", "--intent-file", "intent.md", "--tests-file", "tests.json"],
     cases: published.cases,
   };
   emit(JSON.stringify(report, null, 2));
@@ -1863,31 +1871,29 @@ function writeCommand(args: Args): number {
   // first and put back when publication refuses, so a refused write leaves all three as
   // they were. The criteria files are written by renaming over their entries, and a symlink
   // at either name is refused, so the text never lands on a file the project does not own.
-  const intentPath = join(project.dir, "intent.md");
-  const testsPath = join(project.dir, "tests", "public.json");
   const previousText = readProjectText(project.dir);
-  const previousIntent = readFileText(intentPath);
-  const previousTests = readFileText(testsPath);
+  const previousIntent = readProjectFileText(project.dir, ["intent.md"]);
+  const previousTests = readProjectFileText(project.dir, ["tests", "public.json"]);
   const intentWritten = writeProjectText(project.dir, ["intent.md"], nextIntent);
   if (intentWritten !== null) {
     return refuse(intentWritten.code, intentWritten.message);
   }
   const testsWritten = writeProjectText(project.dir, ["tests", "public.json"], nextTests);
   if (testsWritten !== null) {
-    restoreFileText(intentPath, previousIntent);
+    restoreProjectFileText(project.dir, ["intent.md"], previousIntent);
     return refuse(testsWritten.code, testsWritten.message);
   }
   const written = writeProjectFile(project.dir, nextFile);
   if (written !== null) {
-    restoreFileText(intentPath, previousIntent);
-    restoreFileText(testsPath, previousTests);
+    restoreProjectFileText(project.dir, ["intent.md"], previousIntent);
+    restoreProjectFileText(project.dir, ["tests", "public.json"], previousTests);
     return refuse(written.code, written.message);
   }
   const published = publish(nextProject, key, nextApp, range.range_id, base);
   if (published.ok === false) {
     restoreProjectText(project.dir, previousText);
-    restoreFileText(intentPath, previousIntent);
-    restoreFileText(testsPath, previousTests);
+    restoreProjectFileText(project.dir, ["intent.md"], previousIntent);
+    restoreProjectFileText(project.dir, ["tests", "public.json"], previousTests);
     return refuse(published.code, published.message);
   }
   emit(JSON.stringify({
@@ -1959,59 +1965,80 @@ function readProjectText(dir: string): string | null {
   }
 }
 
-/** A working file's text, or null when it is not a regular file the tool wrote. */
-function readFileText(path: string): string | null {
+/**
+ * A working file's text inside `dir`, or null when the file or any directory leading to it
+ * is a symlink, lies outside `dir`, or is not a regular file.
+ */
+function readProjectFileText(dir: string, parts: readonly string[]): string | null {
   try {
-    if (lstatSync(path).isSymbolicLink()) {
+    if (lstatSync(dir).isSymbolicLink()) {
       return null;
     }
-    return readFileSync(path, "utf8");
+    let current = dir;
+    for (let i = 0; i < parts.length; i++) {
+      current = join(current, parts[i] as string);
+      const entry = lstatSync(current);
+      if (entry.isSymbolicLink()) {
+        return null;
+      }
+      if (i < parts.length - 1 && entry.isDirectory() === false) {
+        return null;
+      }
+    }
+    let fd = -1;
+    try {
+      fd = openSync(current, NO_FOLLOW_READ);
+    } catch {
+      return null;
+    }
+    try {
+      if (fstatSync(fd).isFile() === false) {
+        return null;
+      }
+      if (insideDirectory(current, dir) === false) {
+        return null;
+      }
+      return readFileSync(fd, "utf8");
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return null;
   }
 }
 
 /**
- * Puts a working file back after a refused publication. A restore that fails leaves the
+ * Puts a working file back after a refused publication without following symlinks at the
+ * file or any parent directory inside the project. A restore that fails leaves the
  * project's text ahead of the store, and the next command refuses rather than accepting
  * criteria the authenticated revision never recorded.
  */
-function restoreFileText(path: string, text: string | null): void {
+export function restoreProjectFileText(dir: string, parts: readonly string[], text: string | null): void {
   if (text === null) {
     return;
   }
   try {
-    writeFileSync(path, text);
+    writeProjectText(dir, parts, text);
   } catch {
     // The store still decides what was verified.
   }
 }
 
 /**
- * Puts the project file back after a refused publication. The text goes to a fresh file
- * that a rename swaps in, so a link planted at `project.json` is replaced rather than
- * written through, and a restore never reaches a file outside the project. A restore that
- * fails leaves the table ahead of the store, and the next `test` or `receipt` refuses
- * rather than accepting a range the authenticated revision never recorded.
+ * Puts the project file back after a refused publication without following symlinks. The
+ * text goes to a fresh file inside the verified project directory and a rename swaps the
+ * entry in. A restore that fails leaves the table ahead of the store, and the next `test`
+ * or `receipt` refuses rather than accepting a range the authenticated revision never
+ * recorded.
  */
 function restoreProjectText(dir: string, text: string | null): void {
   if (text === null) {
     return;
   }
-  const temporary = join(dir, ".project-restore-" + randomBytes(8).toString("hex") + ".tmp");
   try {
-    writeFileSync(temporary, text, { flag: "wx" });
+    writeProjectText(dir, ["project.json"], text);
   } catch {
-    return;
-  }
-  try {
-    renameSync(temporary, projectPath(dir));
-  } catch {
-    try {
-      unlinkSync(temporary);
-    } catch {
-      // Nothing was renamed, so the table in place is the one the publication refused.
-    }
+    // Nothing was renamed, so the table in place is the one the publication refused.
   }
 }
 
@@ -2372,11 +2399,9 @@ function rollbackCommand(args: Args): number {
     ranges: restoredRanges,
     catalog_ranges: restoredCatalog.list.length > 0 ? restoredCatalog.list : undefined,
   };
-  const intentPath = join(project.dir, "intent.md");
-  const testsPath = join(project.dir, "tests", "public.json");
   const previousText = readProjectText(project.dir);
-  const previousIntent = readFileText(intentPath);
-  const previousTests = readFileText(testsPath);
+  const previousIntent = readProjectFileText(project.dir, ["intent.md"]);
+  const previousTests = readProjectFileText(project.dir, ["tests", "public.json"]);
   const table = writeProjectFile(project.dir, restored);
   if (table !== null) {
     return refuse(table.code, table.message);
@@ -2392,15 +2417,15 @@ function rollbackCommand(args: Args): number {
     const written = writeProjectText(project.dir, ["tests", "public.json"], revision.tests);
     if (written !== null) {
       restoreProjectText(project.dir, previousText);
-      restoreFileText(intentPath, previousIntent);
+      restoreProjectFileText(project.dir, ["intent.md"], previousIntent);
       return refuse(written.code, written.message);
     }
   }
   const result = rollback(project.dir, target, currentDigest(project.dir), key);
   if (result.ok === false) {
     restoreProjectText(project.dir, previousText);
-    restoreFileText(intentPath, previousIntent);
-    restoreFileText(testsPath, previousTests);
+    restoreProjectFileText(project.dir, ["intent.md"], previousIntent);
+    restoreProjectFileText(project.dir, ["tests", "public.json"], previousTests);
     return refuse(result.code, result.message);
   }
   emit(JSON.stringify({
