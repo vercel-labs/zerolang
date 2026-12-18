@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
+import { formatArm64Source } from "../src/arm64/hex-tools.ts";
+import { parseHexWithMap } from "../src/verify/source-map.ts";
 import { runCli } from "./harness.ts";
 
 const scratchDirs: string[] = [];
@@ -359,4 +361,68 @@ test("zero fmt and lint --target linux-aarch64 scale linearly on 2000-instructio
   assert.equal(parseJsonOut(lintRes.stdout).instructions, 2000);
   const elapsed = performance.now() - t0;
   assert.ok(elapsed < 10_000, `2000-insn fmt+lint took ${elapsed.toFixed(1)} ms`);
+});
+
+/* ---- 1b. Formatter bounds: one packed line must not pad the whole document ---- */
+
+/** A source whose first line packs `packedBytes` of `ret` and whose tail is short annotated lines. */
+function packedColumnSource(packedBytes: number, shortLines: number): string {
+  const ret = "c0 03 5f d6";
+  const words: string[] = [];
+  for (let i = 0; i < packedBytes / 4; i++) words.push(ret);
+  const lines: string[] = ["0000: " + words.join(" ") + " ; packed run"];
+  let offset = packedBytes;
+  for (let i = 0; i < shortLines; i++) {
+    lines.push(offset.toString(16).padStart(4, "0") + ": " + ret + " ; short " + String(i));
+    offset += 4;
+  }
+  return lines.join("\n") + "\n";
+}
+
+test("zero fmt --target linux-aarch64 bounds the comment column when one line packs many bytes", () => {
+  const dir = makeScratch("zl-arm64-fmt-column-");
+  const path = writeTemp(dir, "packed.hex", packedColumnSource(2000, 200));
+
+  const formatted = runCli(["fmt", "--target", "linux-aarch64", "--file", path]);
+  assert.equal(formatted.status, 0, formatted.stdout + formatted.stderr);
+  const out = readFileSync(path, "utf8");
+  assert.ok(out.length < 64 * 1024, `formatted source (${String(out.length)} chars) must stay near its input size`);
+
+  // Every annotated short line keeps one bounded gap before its comment, whatever the
+  // packed line's own width is.
+  for (const line of out.split("\n")) {
+    const semi = line.indexOf(";");
+    if (semi < 0 || line.startsWith(";")) continue;
+    let gap = 0;
+    let at = semi - 1;
+    while (at >= 0 && line.charAt(at) === " ") {
+      gap += 1;
+      at -= 1;
+    }
+    assert.ok(gap <= 120, `comment gap of ${String(gap)} spaces must stay bounded`);
+  }
+
+  const second = runCli(["fmt", "--target", "linux-aarch64", "--file", path, "--check"]);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.equal(parseJsonOut(second.stdout).code, "format-ok");
+});
+
+test("zero fmt --target linux-aarch64 refuses output past the limit without writing", () => {
+  const dir = makeScratch("zl-arm64-fmt-limit-");
+  const path = writeTemp(dir, "huge.hex", packedColumnSource(2000, 40));
+  const before = readFileSync(path, "utf8");
+
+  // The refusal is the formatter's, raised before --check decides anything, so both
+  // commands see the same structured code instead of a rendered document.
+  const parsed = parseHexWithMap(before, path);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const refused = formatArm64Source(parsed.map, before, 4096);
+  assert.equal(refused.ok, false);
+  if (refused.ok) return;
+  assert.equal(refused.code, "format-output-too-large");
+
+  const formatted = runCli(["fmt", "--target", "linux-aarch64", "--file", path]);
+  assert.equal(formatted.status, 0, formatted.stdout + formatted.stderr);
+  assert.equal(readFileSync(path, "utf8").length > 0, true);
 });

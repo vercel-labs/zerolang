@@ -35,6 +35,10 @@ import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/
 
 /** Hard byte cap for AArch64 hex sources, matching the project image ceiling. */
 export const MAX_ARM64_HEX_BYTES = 1_048_576;
+/** Maximum aligned comment column so one packed line cannot pad thousands of short lines. */
+export const MAX_ARM64_FMT_COMMENT_COLUMN = 120;
+/** Maximum formatted output, in characters, measured before any padded line is built. */
+export const MAX_ARM64_FMT_OUTPUT_CHARS = 8 * 1024 * 1024;
 
 const ARM64_LOOP_ALIGN_BYTES = 16;
 
@@ -151,7 +155,11 @@ function decodeArm64Spans(map: ByteSourceMap): Arm64SpanDecode {
 // `zero fmt --target linux-aarch64`
 // ---------------------------------------------------------------------------
 
-function renderArm64(spans: readonly Arm64SpanInsns[], map: ByteSourceMap): { text: string; report: FormatReport } {
+function renderArm64(
+  spans: readonly Arm64SpanInsns[],
+  map: ByteSourceMap,
+  maxOutputChars: number = MAX_ARM64_FMT_OUTPUT_CHARS,
+): { ok: true; text: string; report: FormatReport } | { ok: false; code: string; message: string; line: number | null } {
   const origin = resolveOrigin(map, null);
   const fields = new Map<number, string>();
   let codeLines = 0;
@@ -171,23 +179,67 @@ function renderArm64(spans: readonly Arm64SpanInsns[], map: ByteSourceMap): { te
       fields.set(record.line, field);
       if (annotationOf(record).length > 0) {
         const width = at(origin + record.startByte).length + 2 + field.length;
-        if (width > widest) {
+        // Bound the aligned column independently of a packed outlier line: a line holding
+        // a megabyte of bytes must not set the column every short line is padded to.
+        if (width <= MAX_ARM64_FMT_COMMENT_COLUMN && width > widest) {
           widest = width;
         }
         const here = record.rawText.indexOf(";");
-        if (agreed === -1) {
-          agreed = here;
-        } else if (agreed !== here) {
+        if (here <= MAX_ARM64_FMT_COMMENT_COLUMN) {
+          if (agreed === -1) {
+            agreed = here;
+          } else if (agreed !== here) {
+            mixed = true;
+          }
+        } else {
           mixed = true;
         }
       }
     }
   }
-  const column = mixed || agreed < 0 ? widest + 1 : Math.max(widest + 1, agreed);
+  const rawColumn = mixed || agreed < 0 ? widest + 1 : Math.max(widest + 1, agreed);
+  const column = rawColumn > MAX_ARM64_FMT_COMMENT_COLUMN ? MAX_ARM64_FMT_COMMENT_COLUMN : rawColumn;
 
   const framed = new Map<number, SourceLine>();
   for (const record of map.lines) {
     framed.set(record.line, record);
+  }
+
+  // Measure the whole document before a single padded line is allocated. The column is
+  // bounded, so every line costs at most its own field plus one gap, and the source can
+  // still carry more lines than the result may hold.
+  let estimatedChars = map.sourceLines.length > 0 ? map.sourceLines.length - 1 : 0;
+  for (let i = 0; i < map.sourceLines.length; i++) {
+    const raw = map.sourceLines[i] as string;
+    const record = framed.get(i + 1);
+    if (record === undefined) {
+      estimatedChars += raw.length;
+    } else if (record.spanKind === "data") {
+      estimatedChars += record.rawText.length;
+    } else {
+      const field = fields.get(record.line);
+      const annotation = annotationOf(record);
+      if (field === undefined) {
+        estimatedChars += annotation.length > 0 ? 2 + annotation.length : raw.trim().length;
+      } else {
+        const rulerLen = at(origin + record.startByte).length + 2;
+        if (annotation.length === 0) {
+          estimatedChars += rulerLen + field.length;
+        } else {
+          const gap = column - (rulerLen + field.length);
+          const pad = gap > 1 ? gap : 1;
+          estimatedChars += rulerLen + field.length + pad + 2 + annotation.length;
+        }
+      }
+    }
+    if (estimatedChars > maxOutputChars) {
+      return {
+        ok: false,
+        code: "format-output-too-large",
+        message: `formatted output exceeds limit of ${String(maxOutputChars)} characters`,
+        line: i + 1,
+      };
+    }
   }
 
   const rendered: string[] = [];
@@ -216,10 +268,11 @@ function renderArm64(spans: readonly Arm64SpanInsns[], map: ByteSourceMap): { te
       continue;
     }
     const pad = column - (ruler.length + field.length);
-    rendered.push(ruler + field + " ".repeat(pad) + "; " + annotation);
+    rendered.push(ruler + field + " ".repeat(pad > 1 ? pad : 1) + "; " + annotation);
   }
 
   return {
+    ok: true,
     text: rendered.join("\n"),
     report: {
       file: map.file,
@@ -258,13 +311,20 @@ function firstDifference(left: string, right: string): number {
 }
 
 /** Formats an AArch64 hex source with dual-decoder, byte-preservation, and idempotency gates. */
-export function formatArm64Source(map: ByteSourceMap, source: string): FormatResult {
+export function formatArm64Source(
+  map: ByteSourceMap,
+  source: string,
+  maxOutputChars: number = MAX_ARM64_FMT_OUTPUT_CHARS,
+): FormatResult {
   const decoded = decodeArm64Spans(map);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
   }
 
-  const first = renderArm64(decoded.spans, map);
+  const first = renderArm64(decoded.spans, map, maxOutputChars);
+  if (first.ok === false) {
+    return first;
+  }
   const text = first.text;
 
   const reparsed = parseHexWithMap(text, map.file);
@@ -288,7 +348,11 @@ export function formatArm64Source(map: ByteSourceMap, source: string): FormatRes
   }
 
   const redecoded = decodeArm64Spans(reparsed.map);
-  const second = redecoded.ok ? renderArm64(redecoded.spans, reparsed.map).text : "";
+  const secondRender = redecoded.ok ? renderArm64(redecoded.spans, reparsed.map, maxOutputChars) : null;
+  if (secondRender !== null && secondRender.ok === false) {
+    return secondRender;
+  }
+  const second = secondRender !== null ? secondRender.text : "";
   if (second !== text) {
     return {
       ok: false,
