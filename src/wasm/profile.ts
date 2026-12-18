@@ -93,7 +93,7 @@ function jsonStringByteLength(text: string): number {
   return bytes;
 }
 
-function truncateUtf8(text: string, maxBytes: number): string {
+export function truncateUtf8(text: string, maxBytes: number): string {
   if (maxBytes <= 0) return "";
   let bytes = 0;
   for (let i = 0; i < text.length; i++) {

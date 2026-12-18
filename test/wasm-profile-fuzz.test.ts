@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -517,5 +517,187 @@ test("zero fuzz --wasm finds and shrinks traps deterministically and enforces fu
       assert.equal(s.stdout, n.stdout, `stdout parity for ${args.join(" ")}`);
       assert.equal(s.stderr, n.stderr, `stderr parity for ${args.join(" ")}`);
     }
+  }
+});
+
+test("wasm fuzz caps distinct fault entries and flags truncation", () => {
+  const N = 300;
+  const insns: number[] = [];
+  for (let i = 0; i < N; i++) insns.push(0x02, 0x40);
+  // local.get 0; i32.const 300; i32.rem_u; br_table [0..299]
+  insns.push(0x20, 0x00, 0x41, 0xac, 0x02, 0x70, 0x0e, ...uleb(N));
+  for (let i = 0; i < N; i++) insns.push(...uleb(i));
+  insns.push(...uleb(N - 1));
+  for (let i = 0; i < N; i++) insns.push(0x0b, 0x00);
+  const manyTrapMod = wasm(
+    sec(1, [1, ...funcType([I32], [])]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("f"), 0x00, 0]),
+    sec(10, [1, ...codeBody([], insns)]),
+  );
+
+  const seeds: number[][] = [];
+  for (let i = 0; i < N; i++) {
+    seeds.push([i & 0xff, (i >> 8) & 0xff, 0, 0]);
+  }
+  const res = runWasmFuzz({
+    wasmBytes: manyTrapMod,
+    filePath: "many-traps.wasm",
+    iterations: N + 1,
+    seeds,
+    shrink: false,
+  });
+  assert.equal(res.kind, "report");
+  if (res.kind !== "report") return;
+  assert.equal(res.report.ok, false);
+  assert.equal(res.report.code, "fuzz-crashed");
+  assert.equal(res.report.faults.length, 256, "distinct faults must be capped at MAX_WASM_FUZZ_FAULTS");
+  assert.equal(res.report.crashes, 256);
+  assert.equal(res.report.faultsTruncated, true);
+  assert.ok(res.report.omittedFaults >= 43, `expected omittedFaults >= 43, got ${String(res.report.omittedFaults)}`);
+
+  // CLI check under both Node and dist/zero (random inputs hit > 256 distinct offsets across 1200 iterations).
+  const dir = mkdtempSync(join(tmpdir(), "zl-fuzz-cap-"));
+  const wasmPath = join(dir, "many-traps.wasm");
+  writeFileSync(wasmPath, manyTrapMod);
+  const cli = runCli(["fuzz", "--wasm", wasmPath, "--iterations", "1200", "--seed", "7", "--no-shrink", "--json"]);
+  assert.equal(cli.status, 1, cli.stderr);
+  const cliRep = JSON.parse(cli.stdout) as {
+    ok: boolean;
+    faults: unknown[];
+    faultsTruncated: boolean;
+    omittedFaults: number;
+  };
+  assert.equal(cliRep.ok, false);
+  assert.ok(cliRep.faults.length <= 256);
+  assert.equal(cliRep.faultsTruncated, true);
+  assert.ok(cliRep.omittedFaults > 0);
+});
+
+test("wasm fuzz truncates echoed author comments and context lines and deduplicates shared context lines", () => {
+  const N = 20;
+  const insns: number[] = [];
+  for (let i = 0; i < N; i++) insns.push(0x02, 0x40);
+  insns.push(0x20, 0x00, 0x41, N, 0x70, 0x0e, ...uleb(N));
+  for (let i = 0; i < N; i++) insns.push(...uleb(i));
+  insns.push(...uleb(N - 1));
+  for (let i = 0; i < N; i++) insns.push(0x0b, 0x00);
+  const packedMod = wasm(
+    sec(1, [1, ...funcType([I32], [])]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("f"), 0x00, 0]),
+    sec(10, [1, ...codeBody([], insns)]),
+  );
+
+  const hexBytes = Array.from(packedMod).map((b) => b.toString(16).padStart(2, "0")).join(" ");
+  const hugeComment = "a".repeat(20_000);
+  const packedHex = "0000: " + hexBytes + " ; " + hugeComment + "\n";
+
+  const dir = mkdtempSync(join(tmpdir(), "zl-fuzz-comment-"));
+  const wasmPath = join(dir, "packed.wasm");
+  const hexPath = join(dir, "packed.hex");
+  writeFileSync(wasmPath, packedMod);
+  writeFileSync(hexPath, packedHex);
+
+  const cli = runCli([
+    "fuzz",
+    "--wasm", wasmPath,
+    "--source", hexPath,
+    "--iterations", "120",
+    "--seed", "5",
+    "--no-shrink",
+    "--json",
+  ]);
+  assert.equal(cli.status, 1, cli.stderr);
+  assert.ok(cli.stdout.length < 32 * 1024, `bounded fuzz JSON should stay under 32 KiB, got ${String(cli.stdout.length)} B`);
+  const rep = JSON.parse(cli.stdout) as {
+    ok: boolean;
+    faults: { source: { line: number | null; authorComment: string; contextLines: { line: number; text: string }[] } | null }[];
+  };
+  assert.equal(rep.ok, false);
+  assert.ok(rep.faults.length >= 10, `expected >= 10 distinct faults, got ${String(rep.faults.length)}`);
+
+  const seenCtxLines = new Set<number>();
+  let nonEmptyComments = 0;
+  for (const fault of rep.faults) {
+    assert.ok(fault.source !== null);
+    if (fault.source === null) continue;
+    assert.ok(
+      Buffer.byteLength(fault.source.authorComment, "utf8") <= 512,
+      `authorComment must be <= 512 bytes, got ${String(Buffer.byteLength(fault.source.authorComment, "utf8"))}`,
+    );
+    if (fault.source.authorComment.length > 0) nonEmptyComments += 1;
+    for (const cl of fault.source.contextLines) {
+      assert.ok(
+        Buffer.byteLength(cl.text, "utf8") <= 512,
+        `context line text must be <= 512 bytes, got ${String(Buffer.byteLength(cl.text, "utf8"))}`,
+      );
+      assert.equal(seenCtxLines.has(cl.line), false, `context line ${String(cl.line)} must not repeat across faults`);
+      seenCtxLines.add(cl.line);
+    }
+  }
+  assert.equal(nonEmptyComments, 1, "shared packed-line comment should appear at most once");
+});
+
+test("wasm profile and fuzz bound --source reads and refuse oversized, symlinked, directory, and FIFO paths", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-wasm-src-bound-"));
+  try {
+    const trivialMod = wasm(
+      sec(1, [1, ...funcType([], [])]),
+      sec(3, [1, 0]),
+      sec(7, [1, ...str("f"), 0x00, 0]),
+      sec(10, [1, ...codeBody([], [0x01])]),
+    );
+    const wasmPath = join(dir, "trivial.wasm");
+    writeFileSync(wasmPath, trivialMod);
+
+    // Oversized (> 8 MiB) sparse regular file is refused before allocating/reading.
+    const bigSrc = join(dir, "big.hex");
+    writeFileSync(bigSrc, "0000: 00\n");
+    truncateSync(bigSrc, 9 * 1024 * 1024);
+
+    // Symlinked source file is refused without following.
+    const smallSrc = join(dir, "small.hex");
+    writeFileSync(smallSrc, "0000: 00 ; ok\n");
+    const linkSrc = join(dir, "link.hex");
+    symlinkSync(smallSrc, linkSrc);
+
+    const profBig = runCli(["profile", "--wasm", wasmPath, "--source", bigSrc]);
+    assert.equal(profBig.status, 2, "profile --source must refuse >8 MiB file");
+    assert.match(profBig.stderr, /source limit/);
+
+    const fuzzBig = runCli(["fuzz", "--wasm", wasmPath, "--source", bigSrc, "--iterations", "2"]);
+    assert.equal(fuzzBig.status, 2, "fuzz --source must refuse >8 MiB file");
+    assert.match(fuzzBig.stderr, /source limit/);
+
+    const profLink = runCli(["profile", "--wasm", wasmPath, "--source", linkSrc]);
+    assert.equal(profLink.status, 2, "profile --source must refuse symlink");
+    assert.match(profLink.stderr, /symbolic link refused/);
+
+    const fuzzLink = runCli(["fuzz", "--wasm", wasmPath, "--source", linkSrc, "--iterations", "2"]);
+    assert.equal(fuzzLink.status, 2, "fuzz --source must refuse symlink");
+    assert.match(fuzzLink.stderr, /symbolic link refused/);
+
+    const profDir = runCli(["profile", "--wasm", wasmPath, "--source", dir]);
+    assert.equal(profDir.status, 2, "profile --source must refuse directory");
+
+    const fuzzDir = runCli(["fuzz", "--wasm", wasmPath, "--source", dir, "--iterations", "2"]);
+    assert.equal(fuzzDir.status, 2, "fuzz --source must refuse directory");
+
+    if (process.platform !== "win32") {
+      const fifoPath = join(dir, "src.fifo");
+      const mk = spawnSync("mkfifo", [fifoPath], { encoding: "utf8" });
+      if (mk.status === 0) {
+        const profFifo = runCli(["profile", "--wasm", wasmPath, "--source", fifoPath]);
+        assert.equal(profFifo.status, 2, "profile --source must refuse FIFO without blocking");
+        assert.match(profFifo.stderr, /not a regular file/);
+
+        const fuzzFifo = runCli(["fuzz", "--wasm", wasmPath, "--source", fifoPath, "--iterations", "2"]);
+        assert.equal(fuzzFifo.status, 2, "fuzz --source must refuse FIFO without blocking");
+        assert.match(fuzzFifo.stderr, /not a regular file/);
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

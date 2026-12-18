@@ -32,7 +32,7 @@ import {
   type Watchpoint,
 } from "./guest-exec.ts";
 import { runFuzz, type FuzzOptions } from "../fuzz/runner.ts";
-import { readWasmFileBounded } from "../wasm/interp/io.ts";
+import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
 import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES } from "../wasm/interp/index.ts";
 import {
   DEFAULT_WASM_FUZZ_ITERATIONS,
@@ -897,13 +897,16 @@ function wasmFuzzCommand(args: readonly string[]): number {
 
   let sourceMap: ByteSourceMap | null = null;
   if (sourcePath !== null) {
-    let text: string;
-    try {
-      text = readFileSync(sourcePath, "utf8");
-    } catch (error) {
-      return failUsage("cannot read " + sourcePath + ": " + (error as Error).message);
+    const srcRead = readWasmTextFileBounded(sourcePath, MAX_WASM_SOURCE_BYTES);
+    if (srcRead.ok === false) {
+      if (srcRead.kind === "too-large") {
+        return failUsage(
+          sourcePath + " is " + String(srcRead.size) + " bytes, past the " + String(MAX_WASM_SOURCE_BYTES) + "-byte source limit",
+        );
+      }
+      return failUsage(srcRead.detail);
     }
-    const parsed = parseHexWithMap(text, sourcePath);
+    const parsed = parseHexWithMap(srcRead.text, sourcePath);
     if (parsed.ok === false) {
       process.stdout.write(JSON.stringify({ ok: false, code: parsed.error.code, message: parsed.error.message, line: parsed.error.line }) + "\n");
       return EXIT_FAIL;

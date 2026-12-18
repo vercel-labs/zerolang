@@ -80,7 +80,7 @@ import {
 } from "../project/project.ts";
 import { isWasmTarget } from "../wasm/targets.ts";
 import { checkWasmOffsets } from "../wasm/hex-tools.ts";
-import { readWasmFileBounded } from "../wasm/interp/io.ts";
+import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
 import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES, type WasmValue } from "../wasm/interp/index.ts";
 import { DEFAULT_WASM_PROFILE_TOP, parseProfileTypedArg, profileWasmModule } from "../wasm/profile.ts";
 import {
@@ -2667,13 +2667,16 @@ function wasmProfileCommand(args: Args): number {
 
   let sourceMap: ByteSourceMap | null = null;
   if (sourcePath !== null) {
-    let hexText: string;
-    try {
-      hexText = readFileSync(sourcePath, "utf8");
-    } catch (error) {
-      return usageError("cannot read " + sourcePath + ": " + (error as Error).message);
+    const srcRead = readWasmTextFileBounded(sourcePath, MAX_WASM_SOURCE_BYTES);
+    if (srcRead.ok === false) {
+      if (srcRead.kind === "too-large") {
+        return usageError(
+          sourcePath + " is " + String(srcRead.size) + " bytes, past the " + String(MAX_WASM_SOURCE_BYTES) + "-byte source limit",
+        );
+      }
+      return usageError(srcRead.detail);
     }
-    const framed = parseHexWithMap(hexText, sourcePath);
+    const framed = parseHexWithMap(srcRead.text, sourcePath);
     if (framed.ok === false) {
       emit(JSON.stringify({ ok: false, code: framed.error.code, message: framed.error.message, line: framed.error.line }, null, 2));
       return EXIT_REJECTED;

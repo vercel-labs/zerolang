@@ -13,9 +13,10 @@
  */
 import { caseInput, createRng, shrinkInput } from "../fuzz/inputs.ts";
 import { SHRINK_BUDGET, type FuzzOutcomeCount } from "../fuzz/runner.ts";
-import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
+import { sourceForOffset, type SourceContext, type SourceContextLine } from "../host/source-json.ts";
 import type { ByteSourceMap } from "../verify/source-map.ts";
 import { decodeWasmInstructions } from "./decode.ts";
+import { truncateUtf8 } from "./profile.ts";
 import {
   DEFAULT_LIMITS,
   decodeWasmModule,
@@ -38,6 +39,14 @@ export const DEFAULT_WASM_FUZZ_ITERATIONS = 100;
 export const DEFAULT_WASM_FUZZ_SEED = 1;
 export const DEFAULT_WASM_FUZZ_MAX_INPUT = 4096;
 export const DEFAULT_WASM_FUZZ_SHOW = 64;
+/** Maximum bytes of a shrunk input echoed as hex per fault entry. */
+export const MAX_WASM_FUZZ_SHOW = 4096;
+/** Maximum distinct deduplicated trap entries stored in a single fuzz report. */
+export const MAX_WASM_FUZZ_FAULTS = 256;
+/** Maximum UTF-8 bytes kept for a single author comment in a fuzz report. */
+export const MAX_WASM_FUZZ_COMMENT_BYTES = 512;
+/** Maximum UTF-8 bytes kept for a single raw source context line in a fuzz report. */
+export const MAX_WASM_FUZZ_CONTEXT_LINE_BYTES = 512;
 
 export type WasmFuzzOptions = {
   wasmBytes: Uint8Array;
@@ -55,6 +64,8 @@ export type WasmFuzzOptions = {
   timeoutMs?: number;
   maxMemoryBytes?: number;
   maxCallDepth?: number;
+  /** Optional cap on distinct tracked fault entries (clamped to MAX_WASM_FUZZ_FAULTS). */
+  maxFaults?: number;
 };
 
 export type WasmFuzzFault = {
@@ -94,6 +105,8 @@ export type WasmFuzzReport = {
     maxCallDepth: number;
     maxInput: number;
   };
+  faultsTruncated: boolean;
+  omittedFaults: number;
   faults: WasmFuzzFault[];
 };
 
@@ -108,6 +121,42 @@ function inputHex(input: readonly number[], show: number): string {
     out += (input[i] as number).toString(16).padStart(2, "0");
   }
   return out;
+}
+
+function boundFuzzSource(
+  ctx: SourceContext,
+  seenCommentLines: Set<number>,
+  seenContextLines: Set<number>,
+): SourceContext {
+  let authorComment = "";
+  if (ctx.authorComment !== "") {
+    if (ctx.line === null || !seenCommentLines.has(ctx.line)) {
+      authorComment = truncateUtf8(ctx.authorComment, MAX_WASM_FUZZ_COMMENT_BYTES);
+      if (ctx.line !== null) {
+        seenCommentLines.add(ctx.line);
+      }
+    }
+  }
+  const contextLines: SourceContextLine[] = [];
+  for (let i = 0; i < ctx.contextLines.length; i++) {
+    const cl = ctx.contextLines[i]!;
+    if (seenContextLines.has(cl.line)) continue;
+    seenContextLines.add(cl.line);
+    contextLines.push({
+      line: cl.line,
+      text: truncateUtf8(cl.text, MAX_WASM_FUZZ_CONTEXT_LINE_BYTES),
+    });
+  }
+  return {
+    file: ctx.file,
+    line: ctx.line,
+    label: ctx.label,
+    rangeId: ctx.rangeId,
+    offset: ctx.offset,
+    authorComment,
+    contextLines,
+    fromLabelLine: ctx.fromLabelLine,
+  };
 }
 
 /** Resolves a faulting instruction's mnemonic from the already-decoded interpreter module without re-decoding custom sections. */
@@ -265,13 +314,21 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
   const iterations = options.iterations ?? DEFAULT_WASM_FUZZ_ITERATIONS;
   const seeds = options.seeds ?? [];
   const maxInput = options.maxInput ?? DEFAULT_WASM_FUZZ_MAX_INPUT;
-  const show = options.show ?? DEFAULT_WASM_FUZZ_SHOW;
+  const rawShow = options.show ?? DEFAULT_WASM_FUZZ_SHOW;
+  const show = rawShow < 0 ? 0 : rawShow > MAX_WASM_FUZZ_SHOW ? MAX_WASM_FUZZ_SHOW : rawShow;
   const shrink = options.shrink ?? true;
   const fuel = options.fuel ?? DEFAULT_LIMITS.fuel;
   const timeoutMs = options.timeoutMs ?? DEFAULT_LIMITS.timeoutMs;
   const maxMemoryBytes = options.maxMemoryBytes ?? DEFAULT_LIMITS.maxMemoryBytes;
   const maxCallDepth = options.maxCallDepth ?? DEFAULT_LIMITS.maxCallDepth;
   const sourceMap = options.sourceMap ?? null;
+  const requestedMaxFaults = options.maxFaults ?? MAX_WASM_FUZZ_FAULTS;
+  const maxFaults =
+    requestedMaxFaults < 1
+      ? 1
+      : requestedMaxFaults > MAX_WASM_FUZZ_FAULTS
+        ? MAX_WASM_FUZZ_FAULTS
+        : requestedMaxFaults;
 
   const decoded = decodeWasmModule(options.wasmBytes);
   if (!decoded.ok) {
@@ -332,10 +389,14 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
   const rng = createRng(seed);
   const counts = new Map<string, number>();
   const faults = new Map<string, WasmFuzzFault>();
+  const seenCommentLines = new Set<number>();
+  const seenContextLines = new Set<number>();
   let totalCases = 0;
   let shrinkCases = 0;
   let fuelExhausted = 0;
   let timeouts = 0;
+  let faultsTruncated = false;
+  let omittedFaults = 0;
 
   const bumpOutcome = (name: string): void => {
     counts.set(name, (counts.get(name) ?? 0) + 1);
@@ -373,6 +434,11 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       existing.occurrences += 1;
       continue;
     }
+    if (faults.size >= maxFaults) {
+      faultsTruncated = true;
+      omittedFaults += 1;
+      continue;
+    }
 
     let minimal: readonly number[] = input;
     if (shrink && input.length > 0) {
@@ -401,7 +467,7 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       pc: res.pc,
       byteOffset: res.byteOffset,
       mnemonic: resolveFuzzFaultMnemonic(options.wasmBytes, mod, res.funcIndex, res.pc, mnemonicCache),
-      source: sourceMap !== null ? sourceForOffset(sourceMap, res.byteOffset) : null,
+      source: sourceMap !== null ? boundFuzzSource(sourceForOffset(sourceMap, res.byteOffset), seenCommentLines, seenContextLines) : null,
       input: inputHex(minimal, show),
       inputLength: minimal.length,
       inputTruncated: minimal.length > show,
@@ -441,6 +507,8 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       timeouts,
       outcomes,
       limits: { fuel, timeoutMs, maxMemoryBytes, maxCallDepth, maxInput },
+      faultsTruncated,
+      omittedFaults,
       faults: faultList,
     },
   };
