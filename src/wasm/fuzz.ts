@@ -149,9 +149,9 @@ function readU32Padded(bytes: readonly number[], offset: number): number {
   return (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
 }
 
-function buildFuzzArgs(ft: WasmFuncType, input: readonly number[]): WasmValue[] {
-  // Standard `(ptr: i32, len: i32) -> ...` leaf ABI passes `(0, input.length)`.
-  if (ft.params.length === 2 && ft.params[0] === "i32" && ft.params[1] === "i32") {
+function buildFuzzArgs(ft: WasmFuncType, input: readonly number[], hasMemory: boolean): WasmValue[] {
+  // Standard `(ptr: i32, len: i32) -> ...` leaf ABI passes `(0, input.length)` when linear memory exists.
+  if (hasMemory && ft.params.length === 2 && ft.params[0] === "i32" && ft.params[1] === "i32") {
     return [i32Val(0), i32Val(input.length)];
   }
   const out: WasmValue[] = [];
@@ -218,7 +218,7 @@ function runOneFuzzCase(
       mem0[i] = (input[i] as number) & 0xff;
     }
   }
-  const args = buildFuzzArgs(funcType, input);
+  const args = buildFuzzArgs(funcType, input, inst.memories.length > 0);
   const prep = prepareCall(inst, exportName, args);
   if (!prep.ok) {
     return { kind: "refusal", code: "prepare-error", detail: prep.detail };

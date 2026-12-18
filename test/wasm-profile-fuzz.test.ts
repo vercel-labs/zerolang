@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { parseHexWithMap } from "../src/verify/source-map.ts";
 import {
   WASM_TEMPLATES,
   materializeWasmTemplate,
@@ -221,6 +222,55 @@ test("zero profile --wasm counts hot functions, opcodes, offsets, source lines, 
   assert.equal(timeoutRep.ok, false);
   assert.equal(timeoutRep.code, "timeout");
 
+  // Start function initialization steps are excluded from export profile shares so shares never exceed 1000 permille.
+  const startProfMod = wasm(
+    sec(1, [2, ...funcType([], []), ...funcType([], [I32])]),
+    sec(3, [2, 0, 1]),
+    sec(7, [1, ...str("get"), 0x00, 1]),
+    sec(8, [0]), // start func 0 executes 10 nops
+    sec(10, [
+      2,
+      ...codeBody([], [0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01]),
+      ...codeBody([], [0x41, 0x07]),
+    ]),
+  );
+  const startProfRep = profileWasmModule(startProfMod, "start.wasm", { exportName: "get" });
+  assert.equal(startProfRep.ok, true);
+  assert.equal(startProfRep.functions.length, 1);
+  assert.equal(startProfRep.functions[0]?.funcIndex, 1);
+  assert.ok((startProfRep.functions[0]?.sharePermille ?? 0) <= 1000);
+
+  // Security DoS regression: profiling a module with 2,500 distinct executed offsets against a
+  // 5,000-line source map clips to --top FIRST and resolves labels via O(log L) index cleanly.
+  const nops2500 = new Array<number>(2500).fill(0x01);
+  const wideProfMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("many"), 0x00, 0]),
+    sec(10, [1, ...codeBody([], [...nops2500, 0x41, 0x01])]),
+  );
+  const wideSrcLines: string[] = [];
+  for (let i = 0; i < wideProfMod.length; i++) {
+    const lbl = i % 200 === 0 ? `lbl_${String(i)}: ` : "";
+    wideSrcLines.push(i.toString(16).padStart(4, "0") + ": " + (wideProfMod[i] as number).toString(16).padStart(2, "0") + " ; " + lbl + "b" + String(i));
+  }
+  const wideMap = parseHexWithMap(wideSrcLines.join("\n") + "\n", "wide-prof.hex");
+  assert.equal(wideMap.ok, true);
+  if (wideMap.ok) {
+    const t0 = Date.now();
+    const wideRep = profileWasmModule(wideProfMod, "wide.wasm", {
+      exportName: "many",
+      sourceMap: wideMap.map,
+      top: 8,
+    });
+    const elapsed = Date.now() - t0;
+    assert.equal(wideRep.ok, true);
+    assert.equal(wideRep.hotOffsets.length, 8);
+    assert.ok(wideRep.hotOffsets[0]?.source !== null);
+    assert.ok(wideRep.hotOffsets[0]?.source?.label !== null);
+    assert.ok(elapsed < 5000, `top-K indexed source profile completed quickly (${String(elapsed)} ms)`);
+  }
+
   // Memory cap rejects oversized module (exit 1, instantiate-error).
   const bigPath = join(dir, "big.wasm");
   writeFileSync(bigPath, buildBigMemModule());
@@ -325,6 +375,29 @@ test("zero fuzz --wasm finds and shrinks traps deterministically and enforces fu
   const memFuzz = runCli(["fuzz", "--wasm", bigPath, "--max-memory", "65536", "--iterations", "3"]);
   assert.equal(memFuzz.status, 1);
   assert.equal((JSON.parse(memFuzz.stdout) as { code: string }).code, "instantiate-error");
+
+  // 5b. Memoryless function with two i32 params receives fuzz-derived nonzero arg0 (not hardcoded 0).
+  const memlessTwoArg = wasm(
+    sec(1, [1, ...funcType([I32, I32], [I32])]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("check"), 0x00, 0]),
+    sec(10, [
+      1,
+      ...codeBody([], [
+        // if arg0 != 0 -> unreachable
+        0x20, 0x00,
+        0x04, 0x40,
+          0x00,
+        0x0b,
+        0x20, 0x01,
+      ]),
+    ]),
+  );
+  const memlessRes = runWasmFuzz({ wasmBytes: memlessTwoArg, filePath: "memless.wasm", iterations: 20, seed: 1 });
+  assert.equal(memlessRes.kind, "report");
+  if (memlessRes.kind === "report") {
+    assert.equal(memlessRes.report.crashes, 1, "memoryless (i32, i32) fuzzing supplies nonzero arg0 and catches trap");
+  }
 
   // 6. Byte-for-byte parity between Node and compiled dist/zero under ZERO_BIN=dist/zero.
   const bin = join(ROOT, "dist", "zero");

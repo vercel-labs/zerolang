@@ -9,8 +9,8 @@
  *
  * Nothing in this module links an external WebAssembly engine or modifies the `.wasm` bytes.
  */
-import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
-import type { ByteSourceMap } from "../verify/source-map.ts";
+import { CONTEXT_RADIUS, type SourceContext, type SourceContextLine } from "../host/source-json.ts";
+import { lineAtOffset, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 import { decodeWasmModule as decodeWasmRich } from "./decode.ts";
 import {
   DEFAULT_LIMITS,
@@ -38,6 +38,88 @@ import {
 } from "./interp/index.ts";
 
 export const DEFAULT_WASM_PROFILE_TOP = 16;
+/** Maximum distinct tracked offset/opcode/function buckets inside the profiler. */
+export const MAX_WASM_PROFILE_BUCKETS = 262_144;
+/** Separate post-processing work budget (source label indexing and top-K assembly). */
+export const MAX_WASM_PROFILE_POSTPROCESS_WORK = 1_000_000;
+
+type IndexedLabels = {
+  separateByOffset: Map<number, SourceLine>;
+  sortedLabels: { startByte: number; label: string }[];
+};
+
+/** Pre-indexes source labels once in O(L) so each top-K offset resolves in O(log L). */
+function buildLabelIndex(map: ByteSourceMap, workCap: number): IndexedLabels {
+  const separateByOffset = new Map<number, SourceLine>();
+  const sortedLabels: { startByte: number; label: string }[] = [];
+  const limit = map.lines.length < workCap ? map.lines.length : workCap;
+  for (let i = 0; i < limit; i++) {
+    const rec = map.lines[i]!;
+    if (rec.label !== null) {
+      sortedLabels.push({ startByte: rec.startByte, label: rec.label });
+      if (rec.startByte === rec.endByte && !separateByOffset.has(rec.startByte)) {
+        separateByOffset.set(rec.startByte, rec);
+      }
+    }
+  }
+  return { separateByOffset, sortedLabels };
+}
+
+function nearestLabelIndexed(labels: readonly { startByte: number; label: string }[], offset: number): string | null {
+  let lo = 0;
+  let hi = labels.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (labels[mid]!.startByte <= offset) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo === 0 ? null : labels[lo - 1]!.label;
+}
+
+function indexedSourceForOffset(
+  map: ByteSourceMap,
+  labels: IndexedLabels,
+  offset: number,
+): SourceContext {
+  const empty: SourceContext = {
+    file: map.file,
+    line: null,
+    label: null,
+    rangeId: null,
+    offset,
+    authorComment: "",
+    contextLines: [],
+    fromLabelLine: false,
+  };
+  const held = lineAtOffset(map, offset);
+  const separate = labels.separateByOffset.get(offset) ?? null;
+  if (held === null && separate === null) return empty;
+  const lineNumber = held !== null ? held.line : separate !== null ? separate.line : null;
+  if (lineNumber === null) return empty;
+  const own = held !== null ? held.label : null;
+  const label = own !== null ? own : separate !== null ? separate.label : nearestLabelIndexed(labels.sortedLabels, offset);
+  const comment = held !== null && held.comment !== "" ? held.comment : separate !== null ? separate.comment : "";
+  const contextLines: SourceContextLine[] = [];
+  const first = lineNumber - CONTEXT_RADIUS;
+  const last = lineNumber + CONTEXT_RADIUS;
+  for (let l = first; l <= last; l++) {
+    if (l < 1 || l > map.sourceLines.length) continue;
+    contextLines.push({ line: l, text: map.sourceLines[l - 1] as string });
+  }
+  return {
+    file: map.file,
+    line: lineNumber,
+    label,
+    rangeId: null,
+    offset,
+    authorComment: comment,
+    contextLines,
+    fromLabelLine: own === null && separate !== null,
+  };
+}
 
 export type WasmProfileOptions = {
   exportName?: string | null;
@@ -283,13 +365,13 @@ export function profileWasmModule(
       const existingOp = opCounts.get(opKey);
       if (existingOp !== undefined) {
         existingOp.steps += 1;
-      } else {
+      } else if (opCounts.size < MAX_WASM_PROFILE_BUCKETS) {
         opCounts.set(opKey, { opcode: ev.opcode, subOpcode: ev.subOpcode, mnemonic: mnem, steps: 1 });
       }
       const existingOff = offCounts.get(ev.byteOffset);
       if (existingOff !== undefined) {
         existingOff.steps += 1;
-      } else {
+      } else if (offCounts.size < MAX_WASM_PROFILE_BUCKETS) {
         offCounts.set(ev.byteOffset, { funcIndex: ev.funcIndex, byteOffset: ev.byteOffset, mnemonic: mnem, steps: 1 });
       }
     },
@@ -315,6 +397,14 @@ export function profileWasmModule(
   }
 
   const inst = instRes.instance;
+  // Reset hot counters after start-function initialization so the export invocation's
+  // per-function, per-opcode, and per-offset shares sum accurately against `res.steps`.
+  funcSteps.clear();
+  funcCalls.clear();
+  opCounts.clear();
+  offCounts.clear();
+  memoryReads = 0;
+  memoryWrites = 0;
   let exportName = options.exportName ?? null;
   if (exportName === null || exportName === "") {
     exportName = resolveDefaultExport(decoded.module.exports);
@@ -391,22 +481,39 @@ export function profileWasmModule(
   });
   opcodes.sort((a, b) => (b.steps !== a.steps ? b.steps - a.steps : a.opcode - b.opcode));
 
-  const hotOffsets: WasmHotOffset[] = [];
+  // Sort raw offset counts and clip to `--top` FIRST so source context is resolved only for
+  // the top K offsets using a single pre-built O(log L) label index and a separate work budget.
+  const rawOffs: { funcIndex: number; byteOffset: number; mnemonic: string; steps: number }[] = [];
+  let postWork = MAX_WASM_PROFILE_POSTPROCESS_WORK;
   offCounts.forEach((entry) => {
-    hotOffsets.push({
+    if (postWork > 0) {
+      postWork -= 1;
+      rawOffs.push(entry);
+    }
+  });
+  rawOffs.sort((a, b) => (b.steps !== a.steps ? b.steps - a.steps : a.byteOffset - b.byteOffset));
+  const topRawOffs = rawOffs.slice(0, top);
+
+  const labelIndex: IndexedLabels | null =
+    sourceMap !== null && topRawOffs.length > 0
+      ? buildLabelIndex(sourceMap, postWork > 0 ? postWork : 0)
+      : null;
+
+  const clippedOffs: WasmHotOffset[] = [];
+  for (let i = 0; i < topRawOffs.length; i++) {
+    const entry = topRawOffs[i]!;
+    clippedOffs.push({
       funcIndex: entry.funcIndex,
       byteOffset: entry.byteOffset,
       mnemonic: entry.mnemonic,
       steps: entry.steps,
       sharePermille: sharePermille(entry.steps, totalSteps),
-      source: sourceMap !== null ? sourceForOffset(sourceMap, entry.byteOffset) : null,
+      source: sourceMap !== null && labelIndex !== null ? indexedSourceForOffset(sourceMap, labelIndex, entry.byteOffset) : null,
     });
-  });
-  hotOffsets.sort((a, b) => (b.steps !== a.steps ? b.steps - a.steps : a.byteOffset - b.byteOffset));
+  }
 
   const clippedFuncs = functions.slice(0, top);
   const clippedOps = opcodes.slice(0, top);
-  const clippedOffs = hotOffsets.slice(0, top);
 
   if (res.status === "returned") {
     return {
