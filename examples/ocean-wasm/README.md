@@ -22,6 +22,8 @@ zero verify-wasm-leaf --wasm examples/ocean-wasm/ocean.wasm --target wasm32-brow
 zero trace --wasm examples/ocean-wasm/ocean.wasm --invoke buffer_table_ptr --fuel 1000 --max-steps 16 --json
 ```
 
+The packed `ocean.wasm` (`6,347` bytes, `sha256:4a5ea415b3884314c06edf0ccd9043a59827b17804b48b090a725a5d6842e7a8`) is committed next to `ocean.hex`, so the example runs on any static host with no build step and the test fails if the two files drift. Run `zero pack` only when `ocean.hex` changes, then commit the regenerated `ocean.wasm` with it.
+
 Run the test:
 
 ```sh
@@ -34,7 +36,7 @@ Serve `examples/ocean-wasm/` over localhost and open `index.html` in a WebGPU-ca
 python3 -m http.server 8000 --directory examples/ocean-wasm
 ```
 
-Then open `http://localhost:8000/`. The canvas fills its container at any aspect ratio via `ResizeObserver` (`viewport-fit=cover`, `touch-action: none`, no scroll or zoom), renders at `devicePixelRatio` capped at `2`, adapts camera framing so the horizon and sun stay framed on wide and tall portrait screens, scales internal resolution dynamically to hold 60 fps, shows a compact single-line auto-fading HUD (tap to expand details), and displays a fallback notice if WebGPU is unavailable. Pass `?size=1080` (or `?w=W&h=H`) to lock dimensions, `?drs=0` to disable dynamic resolution scaling, or `?f32=1` to request `rgba32float`/`rg32float` textures when `float32-filterable` is available. Press `1`, `2`, or `3` to switch cameras (default, low close-up, aerial) and `Space` to pause or resume the 10-second loop.
+Then open `http://localhost:8000/`. The page fetches the committed `ocean.wasm`. The folder is a static site that deploys as is: set the Vercel Root Directory to `examples/ocean-wasm`, leave the build command empty, and set the output directory to `.`, with no headers or rewrites. The canvas fills its container at any aspect ratio via `ResizeObserver` (`viewport-fit=cover`, `touch-action: none`, no scroll or zoom), renders at `devicePixelRatio` capped at `2`, adapts camera framing so the horizon and sun stay framed on wide and tall portrait screens, scales internal resolution dynamically to hold 60 fps, shows a compact single-line auto-fading HUD (tap to expand details), and displays a fallback notice that names the cause when WebGPU is unavailable or the program files fail to load. Pass `?size=1080` (or `?w=W&h=H`) to lock dimensions, `?drs=0` to disable dynamic resolution scaling, or `?f32=1` to request `rgba32float`/`rg32float` textures when `float32-filterable` is available. Press `1`, `2`, or `3` to switch cameras (default, low close-up, aerial) and `Space` to pause or resume the 10-second loop.
 
 ## Exports and memory layout
 
