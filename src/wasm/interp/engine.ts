@@ -157,6 +157,7 @@ import {
   type DebugHooks,
   type FrameSnapshot,
   type HostFunc,
+  type HostGlobal,
   type ImportEntry,
   type InstantiateOptions,
   type RuntimeLimits,
@@ -174,14 +175,7 @@ type RuntimeMemory = {
   maxPages: number | null;
 };
 
-type RuntimeGlobal = {
-  type: number;
-  mutable: boolean;
-  a: number;
-  b: number;
-  c: number;
-  d: number;
-};
+type RuntimeGlobal = HostGlobal;
 
 type RuntimeTable = {
   elemType: number;
@@ -348,7 +342,8 @@ function evalConstExpr(expr: ConstInsn[], globals: RuntimeGlobal[]): WasmValue |
     } else if (insn.opcode === 0x23) {
       const g = globals[insn.a];
       if (g === undefined) return null;
-      stack.push({ tag: g.type, a: g.a, b: g.b, c: g.c, d: g.d });
+      const v = g.value;
+      stack.push({ tag: g.type, a: v.a >>> 0, b: v.b >>> 0, c: v.c >>> 0, d: v.d >>> 0 });
     } else if (insn.opcode === 0xfd && insn.subOpcode === 12 && insn.bytes16 !== null) {
       const b16 = insn.bytes16;
       const w0 = ((b16[0] as number) | ((b16[1] as number) << 8) | ((b16[2] as number) << 16) | ((b16[3] as number) << 24)) >>> 0;
@@ -476,15 +471,27 @@ export function instantiateModule(
       ) {
         return { ok: false, error: "import-mismatch", detail: `${imp.module}.${imp.name} global type mismatch`, trap: null };
       }
-      const v = provided.global.value;
-      globals.push({
-        type: wantGlobalType,
-        mutable: imp.desc.globalType.mutable,
-        a: v.a >>> 0,
-        b: v.b >>> 0,
-        c: v.c >>> 0,
-        d: v.d >>> 0,
-      });
+      if (provided.global.value.tag !== wantGlobalType) {
+        return { ok: false, error: "import-mismatch", detail: `${imp.module}.${imp.name} global value tag mismatch`, trap: null };
+      }
+      if (imp.desc.globalType.mutable) {
+        // Share the caller's HostGlobal cell directly so `global.set` updates are
+        // visible to the host and peer instances, and host updates reach the guest.
+        globals.push(provided.global);
+      } else {
+        const v = provided.global.value;
+        globals.push({
+          type: wantGlobalType,
+          mutable: false,
+          value: {
+            tag: wantGlobalType,
+            a: v.a >>> 0,
+            b: v.b >>> 0,
+            c: v.c >>> 0,
+            d: v.d >>> 0,
+          },
+        });
+      }
     } else if (imp.desc.kind === "table") {
       if (provided.kind !== "table" || provided.table === null) {
         return { ok: false, error: "import-mismatch", detail: `${imp.module}.${imp.name} is not a table`, trap: null };
@@ -493,8 +500,17 @@ export function instantiateModule(
       if (provided.table.elemType !== wantElemCode) {
         return { ok: false, error: "import-mismatch", detail: `${imp.module}.${imp.name} table elemType mismatch`, trap: null };
       }
-      if (provided.table.elements.length < imp.desc.tableType.limits.min) {
+      const tableLim = imp.desc.tableType.limits;
+      if (provided.table.elements.length < tableLim.min) {
         return { ok: false, error: "import-mismatch", detail: `imported table too small`, trap: null };
+      }
+      if (provided.table.max !== null && provided.table.max < provided.table.elements.length) {
+        return { ok: false, error: "import-mismatch", detail: `imported table max is smaller than current length`, trap: null };
+      }
+      if (tableLim.max !== null) {
+        if (provided.table.max === null || provided.table.max > tableLim.max) {
+          return { ok: false, error: "import-mismatch", detail: `imported table max exceeds limit`, trap: null };
+        }
       }
       if (provided.table.elements.length > limits.maxTableElements || totalTableElements + provided.table.elements.length > limits.maxTableElements) {
         return { ok: false, error: "table-cap", detail: `imported table exceeds cap`, trap: null };
@@ -563,13 +579,17 @@ export function instantiateModule(
     if (val === null) {
       return { ok: false, error: "invalid-global-init", detail: `failed to evaluate global ${i} initializer`, trap: null };
     }
+    const gType = valTypeCode(gdef.type.valType);
     globals.push({
-      type: valTypeCode(gdef.type.valType),
+      type: gType,
       mutable: gdef.type.mutable,
-      a: val.a >>> 0,
-      b: val.b >>> 0,
-      c: val.c >>> 0,
-      d: val.d >>> 0,
+      value: {
+        tag: gType,
+        a: val.a >>> 0,
+        b: val.b >>> 0,
+        c: val.c >>> 0,
+        d: val.d >>> 0,
+      },
     });
   }
 
@@ -787,7 +807,8 @@ export function readMemory(inst: WasmInstance, memIndex: number, offset: number,
 export function readGlobal(inst: WasmInstance, globalIndex: number): WasmValue | null {
   const g = inst.globals[globalIndex];
   if (g === undefined) return null;
-  return { tag: g.type, a: g.a, b: g.b, c: g.c, d: g.d };
+  const v = g.value;
+  return { tag: g.type, a: v.a >>> 0, b: v.b >>> 0, c: v.c >>> 0, d: v.d >>> 0 };
 }
 
 export function inspectState(inst: WasmInstance, maxStackTop: number = 16): StateSnapshot {
@@ -1605,7 +1626,8 @@ export function step(inst: WasmInstance): StepResult {
       case 0x23: {
         // global.get
         const g = inst.globals[idx] as RuntimeGlobal;
-        if (!pushVal(inst, g.type, g.a, g.b, g.c, g.d)) {
+        const v = g.value;
+        if (!pushVal(inst, g.type, v.a >>> 0, v.b >>> 0, v.c >>> 0, v.d >>> 0)) {
           return makeTrap(inst, frame, insn, "call-stack-exhausted", "value stack exhausted");
         }
         break;
@@ -1615,10 +1637,13 @@ export function step(inst: WasmInstance): StepResult {
         inst.sp -= 1;
         const s = inst.sp;
         const g = inst.globals[idx] as RuntimeGlobal;
-        g.a = inst.valA[s] as number;
-        g.b = inst.valB[s] as number;
-        g.c = inst.valC[s] as number;
-        g.d = inst.valD[s] as number;
+        g.value = {
+          tag: g.type,
+          a: (inst.valA[s] as number) >>> 0,
+          b: (inst.valB[s] as number) >>> 0,
+          c: (inst.valC[s] as number) >>> 0,
+          d: (inst.valD[s] as number) >>> 0,
+        };
         break;
       }
       case 0x25: {

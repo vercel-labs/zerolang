@@ -25,6 +25,7 @@ import {
   MAX_MODULE_LOCALS,
   MAX_VALIDATION_WORK,
   VAL_EXTERNREF,
+  VAL_FUNCREF,
   VAL_I32,
   VAL_I64,
   WASM_PAGE_BYTES,
@@ -36,6 +37,7 @@ import {
   clearWatchpoints,
   decodeWasmModule,
   externRefVal,
+  funcRefVal,
   i32Val,
   i64ToDecimal,
   i64Val,
@@ -45,6 +47,7 @@ import {
   parseI64Text,
   I64_OUT,
   prepareCall,
+  readGlobal,
   readMemory,
   refuel,
   removeBreakpoint,
@@ -52,7 +55,9 @@ import {
   run,
   step,
   validateWasmModule,
+  type HostGlobal,
   type HostMemory,
+  type HostTable,
   type CallEvent,
   type MemoryAccessEvent,
   type ReturnEvent,
@@ -666,6 +671,8 @@ function buildModule(spec: {
   imports?: (
     | { module: string; name: string; kind: "func"; typeIdx: number }
     | { module: string; name: string; kind: "memory"; min: number; max?: number }
+    | { module: string; name: string; kind: "global"; valType: number; mutable: boolean }
+    | { module: string; name: string; kind: "table"; elemType: number; min: number; max?: number }
   )[];
   globals?: { type: number; mutable: boolean; init: number[] }[];
   funcs?: { typeIdx: number; locals?: { count: number; type: number }[]; body: number[] }[];
@@ -690,6 +697,14 @@ function buildModule(spec: {
       p.push(...str(imp.module), ...str(imp.name));
       if (imp.kind === "func") {
         p.push(0x00, ...uleb(imp.typeIdx));
+      } else if (imp.kind === "table") {
+        if (imp.max !== undefined) {
+          p.push(0x01, imp.elemType, 0x01, ...uleb(imp.min), ...uleb(imp.max));
+        } else {
+          p.push(0x01, imp.elemType, 0x00, ...uleb(imp.min));
+        }
+      } else if (imp.kind === "global") {
+        p.push(0x03, imp.valType, imp.mutable ? 0x01 : 0x00);
       } else if (imp.max !== undefined) {
         p.push(0x02, 0x01, ...uleb(imp.min), ...uleb(imp.max));
       } else {
@@ -1526,4 +1541,274 @@ test("validator shares immutable block signatures and bounds nested indexed bloc
   assert.equal(resultOnlyVal.ok, false);
   if (!resultOnlyVal.ok) assert.ok(resultOnlyVal.detail.includes("validation work budget"));
   assert.ok(Date.now() - t2 < 1_000, "result-only wide-signature bomb must fail cleanly in under 1s");
+});
+
+test("imported mutable globals share one cell across host and peer instances", () => {
+  const sharedI32: HostGlobal = {
+    type: VAL_I32,
+    mutable: true,
+    value: i32Val(10),
+  };
+  const sharedI64: HostGlobal = {
+    type: VAL_I64,
+    mutable: true,
+    value: i64Val(0x11223344, 0x55667788),
+  };
+  const globalImports = [
+    {
+      module: "env",
+      name: "g32",
+      kind: "global" as const,
+      func: null,
+      memory: null,
+      global: sharedI32,
+      table: null,
+    },
+    {
+      module: "env",
+      name: "g64",
+      kind: "global" as const,
+      func: null,
+      memory: null,
+      global: sharedI64,
+      table: null,
+    },
+  ];
+
+  // Module A writes and reads both shared mutable globals.
+  const modABytes = buildModule({
+    types: [
+      { params: [T_I32], results: [] },
+      { params: [], results: [T_I32] },
+      { params: [T_I64], results: [] },
+      { params: [], results: [T_I64] },
+    ],
+    imports: [
+      { module: "env", name: "g32", kind: "global", valType: T_I32, mutable: true },
+      { module: "env", name: "g64", kind: "global", valType: T_I64, mutable: true },
+    ],
+    funcs: [
+      { typeIdx: 0, body: [0x20, 0x00, 0x24, 0x00] }, // set32(x): global.set 0
+      { typeIdx: 1, body: [0x23, 0x00] }, // get32(): global.get 0
+      { typeIdx: 2, body: [0x20, 0x00, 0x24, 0x01] }, // set64(x): global.set 1
+      { typeIdx: 3, body: [0x23, 0x01] }, // get64(): global.get 1
+    ],
+    exports: [
+      { name: "set32", kind: "func", index: 0 },
+      { name: "get32", kind: "func", index: 1 },
+      { name: "set64", kind: "func", index: 2 },
+      { name: "get64", kind: "func", index: 3 },
+    ],
+  });
+
+  // Module B imports the same shared mutable globals and reads/updates them.
+  const modBBytes = buildModule({
+    types: [
+      { params: [], results: [T_I32] },
+      { params: [T_I32], results: [T_I32] },
+      { params: [], results: [T_I64] },
+    ],
+    imports: [
+      { module: "env", name: "g32", kind: "global", valType: T_I32, mutable: true },
+      { module: "env", name: "g64", kind: "global", valType: T_I64, mutable: true },
+    ],
+    funcs: [
+      { typeIdx: 0, body: [0x23, 0x00] }, // get32(): global.get 0
+      { typeIdx: 1, body: [0x23, 0x00, 0x20, 0x00, 0x6a, 0x24, 0x00, 0x23, 0x00] }, // add32(d): g0 += d; return g0
+      { typeIdx: 2, body: [0x23, 0x01] }, // get64(): global.get 1
+    ],
+    exports: [
+      { name: "get32", kind: "func", index: 0 },
+      { name: "add32", kind: "func", index: 1 },
+      { name: "get64", kind: "func", index: 2 },
+    ],
+  });
+
+  const decA = decodeWasmModule(modABytes);
+  const decB = decodeWasmModule(modBBytes);
+  if (!decA.ok) assert.fail(decA.error);
+  if (!decB.ok) assert.fail(decB.error);
+
+  const instA = instantiateModule(decA.module, { limits: null, imports: globalImports, hooks: null });
+  const instB = instantiateModule(decB.module, { limits: null, imports: globalImports, hooks: null });
+  if (!instA.ok) assert.fail(instA.detail);
+  if (!instB.ok) assert.fail(instB.detail);
+
+  // Guest A global.set -> visible to host and peer instance B.
+  const setA = callExport(instA.instance, "set32", [i32Val(42)]);
+  assert.equal(setA.status, "returned");
+  assert.equal(sharedI32.value.a, 42);
+  const getB1 = callExport(instB.instance, "get32", []);
+  assert.equal(getB1.status, "returned");
+  if (getB1.status === "returned") assert.equal(getB1.values[0]?.a, 42);
+  assert.equal(readGlobal(instB.instance, 0)?.a, 42);
+
+  // Peer instance B global.set -> visible to host and instance A.
+  const addB = callExport(instB.instance, "add32", [i32Val(8)]);
+  assert.equal(addB.status, "returned");
+  if (addB.status === "returned") assert.equal(addB.values[0]?.a, 50);
+  assert.equal(sharedI32.value.a, 50);
+  const getA1 = callExport(instA.instance, "get32", []);
+  assert.equal(getA1.status, "returned");
+  if (getA1.status === "returned") assert.equal(getA1.values[0]?.a, 50);
+
+  // Host replacing sharedGlobal.value -> visible to both instances.
+  sharedI32.value = i32Val(99);
+  const getA2 = callExport(instA.instance, "get32", []);
+  const getB2 = callExport(instB.instance, "get32", []);
+  assert.equal(getA2.status, "returned");
+  assert.equal(getB2.status, "returned");
+  if (getA2.status === "returned") assert.equal(getA2.values[0]?.a, 99);
+  if (getB2.status === "returned") assert.equal(getB2.values[0]?.a, 99);
+  assert.equal(readGlobal(instA.instance, 0)?.a, 99);
+
+  // Host mutating sharedGlobal.value in place -> visible to both instances.
+  sharedI32.value.a = 123;
+  const getA3 = callExport(instA.instance, "get32", []);
+  assert.equal(getA3.status, "returned");
+  if (getA3.status === "returned") assert.equal(getA3.values[0]?.a, 123);
+
+  // Multi-word i64 global: guest set -> host & peer see both words; host update -> guest sees both words.
+  const set64A = callExport(instA.instance, "set64", [i64Val(0xdeadbeef, 0xcafebabe)]);
+  assert.equal(set64A.status, "returned");
+  assert.equal(sharedI64.value.a, 0xdeadbeef);
+  assert.equal(sharedI64.value.b, 0xcafebabe);
+  const get64B = callExport(instB.instance, "get64", []);
+  assert.equal(get64B.status, "returned");
+  if (get64B.status === "returned") {
+    assert.equal(get64B.values[0]?.a, 0xdeadbeef);
+    assert.equal(get64B.values[0]?.b, 0xcafebabe);
+  }
+  sharedI64.value = i64Val(0x01020304, 0x05060708);
+  const get64A = callExport(instA.instance, "get64", []);
+  assert.equal(get64A.status, "returned");
+  if (get64A.status === "returned") {
+    assert.equal(get64A.values[0]?.a, 0x01020304);
+    assert.equal(get64A.values[0]?.b, 0x05060708);
+  }
+
+  // Negative: mutability mismatch fails closed at link time.
+  const immHost: HostGlobal = { type: VAL_I32, mutable: false, value: i32Val(1) };
+  const mismatch = instantiateModule(decA.module, {
+    limits: null,
+    imports: [
+      { module: "env", name: "g32", kind: "global", func: null, memory: null, global: immHost, table: null },
+      globalImports[1] as (typeof globalImports)[number],
+    ],
+    hooks: null,
+  });
+  assert.equal(mismatch.ok, false);
+  if (!mismatch.ok) assert.equal(mismatch.error, "import-mismatch");
+});
+
+test("table import limits enforce declared maximum at link time per spec", () => {
+  const makeHostTable = (len: number, max: number | null): HostTable => ({
+    elemType: VAL_FUNCREF,
+    max,
+    elements: Array.from({ length: len }, () => funcRefVal(null)),
+  });
+
+  // Module importing table (min=2, max=4) funcref, exporting grow(delta) -> old_size | -1.
+  const boundedModBytes = buildModule({
+    types: [{ params: [T_I32], results: [T_I32] }],
+    imports: [{ module: "env", name: "tbl", kind: "table", elemType: VAL_FUNCREF, min: 2, max: 4 }],
+    funcs: [
+      {
+        typeIdx: 0,
+        body: [
+          0xd0, VAL_FUNCREF, // ref.null funcref
+          0x20, 0x00, // local.get 0 (delta)
+          ...fcOp(15, 0), // table.grow 0
+        ],
+      },
+    ],
+    exports: [{ name: "grow", kind: "func", index: 0 }],
+  });
+
+  // Module importing table (min=2, no max) funcref.
+  const unboundedModBytes = buildModule({
+    types: [{ params: [], results: [T_I32] }],
+    imports: [{ module: "env", name: "tbl", kind: "table", elemType: VAL_FUNCREF, min: 2 }],
+    funcs: [{ typeIdx: 0, body: fcOp(16, 0) }], // table.size 0
+    exports: [{ name: "size", kind: "func", index: 0 }],
+  });
+
+  const decBounded = decodeWasmModule(boundedModBytes);
+  const decUnbounded = decodeWasmModule(unboundedModBytes);
+  if (!decBounded.ok) assert.fail(decBounded.error);
+  if (!decUnbounded.ok) assert.fail(decUnbounded.error);
+
+  const link = (mod: typeof decBounded.module, tbl: HostTable) =>
+    instantiateModule(mod, {
+      limits: null,
+      imports: [{ module: "env", name: "tbl", kind: "table", func: null, memory: null, global: null, table: tbl }],
+      hooks: null,
+    });
+
+  // Negative: import declares max=4, host table has no max -> must reject.
+  const noMaxRes = link(decBounded.module, makeHostTable(2, null));
+  assert.equal(noMaxRes.ok, false);
+  if (!noMaxRes.ok) assert.equal(noMaxRes.error, "import-mismatch");
+
+  // Negative: import declares max=4, host table has larger max=5 -> must reject.
+  const largerMaxRes = link(decBounded.module, makeHostTable(2, 5));
+  assert.equal(largerMaxRes.ok, false);
+  if (!largerMaxRes.ok) assert.equal(largerMaxRes.error, "import-mismatch");
+
+  // Negative: host table smaller than import min -> must reject.
+  const tooSmallRes = link(decBounded.module, makeHostTable(1, 4));
+  assert.equal(tooSmallRes.ok, false);
+  if (!tooSmallRes.ok) assert.equal(tooSmallRes.error, "import-mismatch");
+
+  // Negative: malformed host table with max < current length -> must reject.
+  const invalidHostMaxRes = link(decBounded.module, makeHostTable(2, 1));
+  assert.equal(invalidHostMaxRes.ok, false);
+  if (!invalidHostMaxRes.ok) assert.equal(invalidHostMaxRes.error, "import-mismatch");
+
+  // Positive: host table max equal to import max (4) -> accepted, growth capped at 4.
+  const equalMaxRes = link(decBounded.module, makeHostTable(2, 4));
+  assert.equal(equalMaxRes.ok, true);
+  if (equalMaxRes.ok) {
+    const g1 = callExport(equalMaxRes.instance, "grow", [i32Val(2)]);
+    assert.equal(g1.status, "returned");
+    if (g1.status === "returned") assert.equal(g1.values[0]?.a, 2);
+    const g2 = callExport(equalMaxRes.instance, "grow", [i32Val(1)]);
+    assert.equal(g2.status, "returned");
+    if (g2.status === "returned") assert.equal(g2.values[0]?.a, 0xffffffff);
+  }
+
+  // Positive: host table max smaller than import max (3 <= 4) -> accepted, growth capped at 3.
+  const smallerMaxRes = link(decBounded.module, makeHostTable(2, 3));
+  assert.equal(smallerMaxRes.ok, true);
+  if (smallerMaxRes.ok) {
+    const g1 = callExport(smallerMaxRes.instance, "grow", [i32Val(1)]);
+    assert.equal(g1.status, "returned");
+    if (g1.status === "returned") assert.equal(g1.values[0]?.a, 2);
+    const g2 = callExport(smallerMaxRes.instance, "grow", [i32Val(1)]);
+    assert.equal(g2.status, "returned");
+    if (g2.status === "returned") assert.equal(g2.values[0]?.a, 0xffffffff);
+  }
+
+  // Positive: import declares no max -> accepts host tables with no max or any max >= min.
+  const unboundedAcceptsNoMax = link(decUnbounded.module, makeHostTable(2, null));
+  assert.equal(unboundedAcceptsNoMax.ok, true);
+  const unboundedAcceptsBounded = link(decUnbounded.module, makeHostTable(2, 5));
+  assert.equal(unboundedAcceptsBounded.ok, true);
+
+  // Cross-check link rules against V8 WebAssembly engine.
+  const WA = (globalThis as unknown as {
+    WebAssembly: {
+      Module: new (b: Uint8Array) => object;
+      Instance: new (m: object, imports: object) => object;
+      Table: new (desc: { element: string; initial: number; maximum?: number }) => object;
+    };
+  }).WebAssembly;
+  const v8Bounded = new WA.Module(boundedModBytes);
+  const v8Unbounded = new WA.Module(unboundedModBytes);
+  assert.throws(() => new WA.Instance(v8Bounded, { env: { tbl: new WA.Table({ element: "anyfunc", initial: 2 }) } }));
+  assert.throws(() => new WA.Instance(v8Bounded, { env: { tbl: new WA.Table({ element: "anyfunc", initial: 2, maximum: 5 }) } }));
+  assert.doesNotThrow(() => new WA.Instance(v8Bounded, { env: { tbl: new WA.Table({ element: "anyfunc", initial: 2, maximum: 4 }) } }));
+  assert.doesNotThrow(() => new WA.Instance(v8Bounded, { env: { tbl: new WA.Table({ element: "anyfunc", initial: 2, maximum: 3 }) } }));
+  assert.doesNotThrow(() => new WA.Instance(v8Unbounded, { env: { tbl: new WA.Table({ element: "anyfunc", initial: 2 }) } }));
+  assert.doesNotThrow(() => new WA.Instance(v8Unbounded, { env: { tbl: new WA.Table({ element: "anyfunc", initial: 2, maximum: 5 }) } }));
 });
