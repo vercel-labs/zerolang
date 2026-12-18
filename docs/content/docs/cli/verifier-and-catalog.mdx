@@ -207,14 +207,16 @@ as a catalog range, and refuses a disagreement between the two as `elf-region`.
 
 ### Checks
 
-- The header is ELF64 little-endian x86_64, `ET_EXEC`, with `e_ehsize` 64 and `e_phentsize` 56. A
-  dynamic executable is refused as `elf-dynamic-base`.
+- The header is ELF64 little-endian x86_64, `ET_EXEC` or static PIE `ET_DYN`, with `e_ehsize` 64
+  and `e_phentsize` 56.
 - No `PT_INTERP`, no `PT_DYNAMIC`, and no `SHT_REL` or `SHT_RELA` section.
 - Every `PT_LOAD` is readable and strictly `W^X`. A segment that is writable and executable is
   `elf-wx`. Segments are page-aligned and do not overlap in memory or in the file.
 - One `PT_GNU_STACK` exists without `PF_X`.
-- `e_entry` is the pinned envelope at `0x401000`, whose 141 bytes and SHA-256 are fixed by the
-  verifier.
+- In default `--layout envelope` mode, `e_entry` is the pinned startup envelope (`0x401000` and 141
+  bytes for `ET_EXEC`, or image-relative `0x1000` and 147 RIP-relative bytes for static PIE
+  `ET_DYN`). The verifier hashes the envelope bytes from the image and checks both the bytes and the
+  SHA-256 digest against the pin, plus a writable scratch segment covering `[vaddr+0x1000, vaddr+0x3000)`.
 - Every byte of the executable segment is covered by the envelope, an authored range, a catalog
   range, or `0xCC` padding. An uncovered byte becomes `elf-coverage`, and a non-`0xCC` byte past a
   range's used length becomes `elf-padding`.
@@ -240,7 +242,7 @@ schemas in `src/catalog/schema.ts`.
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
-| `--dir <bundle-dir>` | one of `--dir` or `--contract` | Checks every required file, the `x86_64.bin` digest and size, the version strings, and `bundle_digest` |
+| `--dir <bundle-dir>` | one of `--dir` or `--contract` | Checks every required file, the `x86_64/code.bin` digest and size, the version strings, and `bundle_digest` |
 | `--contract <file>` | one of `--dir` or `--contract` | Checks one `contract.json` against `zerolang-contract-v1`, without the files around it |
 | `--json` | no | Accepted. The command always prints JSON. |
 
@@ -260,7 +262,7 @@ $ zero catalog validate --dir catalog/core/find_byte@0.0.0
   "message": "catalog bundle valid",
   "id": "core/find_byte",
   "version": "0.0.0",
-  "bundleDigest": "sha256:68346543b61ba712598c580d0e1f91347e98fc0c7630458337b87b93c4200c4f",
+  "bundleDigest": "sha256:012678448c1a3b874d8f8079f7b5b24f54ecf7cae917d1f079eeaea8f973ef47",
   "codeSha256": "sha256:f89bc455c3cc01ed81770bc68ce9cc1851af2512d440c753f79068a1b4c6ff92",
   "codeBytes": 21,
   "checkedFiles": 7,
@@ -370,7 +372,7 @@ zero catalog place --project <dir> --bundle <bundle-dir> --range <id>
 ```
 
 - The bundle is validated and statically verified before anything is written.
-- Its `x86_64.bin` bytes are copied verbatim into the range, and the rest of the range up to its
+- Its `x86_64/code.bin` bytes are copied verbatim into the range, and the rest of the range up to its
   capacity becomes `0xCC` trap padding. The range's `used_length` becomes the bundle's `code_bytes`.
 - The range records the bundle's `id`, `version`, and `bundle_digest`, and the receipt records the
   same three fields on its range record. `catalog_ranges`, the list `verify-elf` reads, gains a record

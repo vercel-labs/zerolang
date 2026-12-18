@@ -38,12 +38,12 @@ test("PR 6: all 3 geom/ bundles pass catalog validate and catalog verify", () =>
   }
 });
 
-test("PR 6: tampered x86_64.bin fails closed with catalog-digest-mismatch", () => {
+test("PR 6: tampered x86_64/code.bin fails closed with catalog-digest-mismatch", () => {
   const scratch = mkdtempSync(join(tmpdir(), "zero-pr6-neg-"));
   try {
     const copy = join(scratch, "ray_aabb");
     cpSync(join(ROOT, "catalog/geom/ray_aabb@0.0.0"), copy, { recursive: true });
-    const binPath = join(copy, "x86_64.bin");
+    const binPath = join(copy, "x86_64", "code.bin");
     const data = Buffer.from(readFileSync(binPath));
     data[0] = (data[0] as number) ^ 0xff;
     writeFileSync(binPath, data);
@@ -92,7 +92,7 @@ def ulp_diff(a, b):
     return abs(ia - ib)
 
 def load_bin(rel):
-    data = open(os.path.join(root, "catalog", rel, "x86_64.bin"), "rb").read()
+    data = open(os.path.join(root, "catalog", rel, "x86_64", "code.bin"), "rb").read()
     page = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
     page.write(data)
     return page, ctypes.addressof(ctypes.c_char.from_buffer(page))

@@ -625,7 +625,11 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
       }
       const defTypes = labelTypes(ctrlStack[ctrlStack.length - 1 - defDepth] as CtrlFrame);
       const arity = defTypes.length;
-      for (let i = 0; i < tbl.length - 1; i++) {
+      const ctrl = topCtrl();
+      const avail = valStack.length - ctrl.height;
+      // Validate every target (cases and default) against the current operand stack without
+      // materializing polymorphic VAL_UNKNOWN slots into concrete types from earlier targets.
+      for (let i = 0; i < tbl.length; i++) {
         const d = tbl[i] as number;
         if (d >= ctrlStack.length) {
           failAt(`br_table label depth ${d} out of range`, off);
@@ -636,18 +640,25 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
           failAt("type mismatch: br_table targets have different arities", off);
           break;
         }
-        const saved: number[] = [];
-        for (let k = lt.length - 1; k >= 0; k--) {
-          saved.push(popExpect(lt[k] as number, off));
-          if (errMsg !== "") break;
+        if (avail < arity && !ctrl.unreachable) {
+          failAt("type mismatch: operand stack underflow", off);
+          break;
+        }
+        for (let k = arity - 1; k >= 0; k--) {
+          const stackIdx = valStack.length - (arity - k);
+          if (stackIdx < ctrl.height) break;
+          const actual = valStack[stackIdx] as number;
+          const expect = lt[k] as number;
+          if (actual !== VAL_UNKNOWN && expect !== VAL_UNKNOWN && actual !== expect) {
+            failAt(
+              `type mismatch: expected ${valTypeName(expect)}, got ${valTypeName(actual)}`,
+              off,
+            );
+            break;
+          }
         }
         if (errMsg !== "") break;
-        for (let k = saved.length - 1; k >= 0; k--) {
-          pushVal(saved[k] as number);
-        }
       }
-      if (errMsg !== "") break;
-      popVals(defTypes, off);
       if (errMsg !== "") break;
       setUnreachable();
     } else if (op === 0x0f) {
@@ -1129,6 +1140,25 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
       return { ok: false, detail: `memory ${i}: invalid memory limits`, funcIndex: -1, byteOffset: 0 };
     }
     memCount += 1;
+  }
+  if (memCount > 1) {
+    return { ok: false, detail: "multiple memories are not supported in wasm32 core", funcIndex: -1, byteOffset: 0 };
+  }
+  if (mod.funcTypeIndices.length !== mod.codes.length) {
+    return {
+      ok: false,
+      detail: `function section count (${mod.funcTypeIndices.length}) does not match code section count (${mod.codes.length})`,
+      funcIndex: -1,
+      byteOffset: 0,
+    };
+  }
+  if (mod.dataCount !== null && mod.dataCount !== mod.data.length) {
+    return {
+      ok: false,
+      detail: `data count (${mod.data.length}) does not match DataCount section (${mod.dataCount})`,
+      funcIndex: -1,
+      byteOffset: 0,
+    };
   }
 
   for (let i = 0; i < mod.tables.length; i++) {

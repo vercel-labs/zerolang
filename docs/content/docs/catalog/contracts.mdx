@@ -24,10 +24,10 @@ Every top-level key below is required. Unknown keys are refused with `contract-v
 | `target` | `"linux-x86_64"` | Target ISA and OS |
 | `isa_profile` | string | ISA profile required to verify or audit the routine |
 | `verification_mode` | `"self_verified"` \| `"audited_syscall_primitive"` | Whether the verifier proves the body or it is an audited raw syscall primitive |
-| `code_sha256` | `"sha256:<64 hex>"` | Exact SHA-256 digest of `x86_64.bin` |
-| `code_bytes` | integer | Exact byte length of `x86_64.bin` |
-| `rodata` | `{ sha256, bytes, align }` \| `null` | Optional read-only constant blob sealed beside the routine |
-| `allowed_entry_offsets` | `number[]` | Valid call entry offsets inside `x86_64.bin` (usually `[0]`) |
+| `code_sha256` | `"sha256:<64 hex>"` | Exact SHA-256 digest of `x86_64/code.bin` |
+| `code_bytes` | integer | Exact byte length of `x86_64/code.bin` |
+| `rodata` | `{ sha256, bytes, align }` \| `null` | Optional read-only constant blob sealed at `x86_64/rodata.bin` |
+| `allowed_entry_offsets` | `number[]` | Valid call entry offsets inside `x86_64/code.bin` (usually `[0]`) |
 | `abi` | object | `params`, `returns`, `clobbers`, `preserves`, `stack_bytes` (`<= 4096`), `stack_align` (`8` or `16`) |
 | `memory` | object | `side_effect_class`, `disjoint_pairs`, `writes_only_declared_params` |
 | `termination` | object | `kind` and `max_iterations` (`SpanExpr \| null`) |
@@ -69,14 +69,14 @@ each relative bundle path to its `sha256:` digest. This is the shipped
   "version": "0.0.0",
   "files": {
     "contract.json": "sha256:c0d7709ab2532bcb00cff0d8dd06e28ca85fd78b291fc1b8bbcacf4b88479b59",
-    "convention.md": "sha256:8d184e0e8eff9f2921583606e2125536efece050b9dcae5bb21061dddb1db274",
     "intent.md": "sha256:233c31952049c9118e1045686592d50c8e5f23b028504b201f7df7a631133571",
-    "proof-card.md": "sha256:e4ad7a8f67f2b969f67f09debfe35e5f3684da2be84de083aaaeabd95c797979",
     "tests/public.json": "sha256:e155728281f6622e5896599d87b611a7e4d495b47945ae8997bd266b9af2ec2d",
-    "x86_64.bin": "sha256:f89bc455c3cc01ed81770bc68ce9cc1851af2512d440c753f79068a1b4c6ff92",
-    "x86_64.hex": "sha256:3ea61eb14d57ca0dfab9a96a8a864930e76b30f85733d3918724527145bb3d9f"
+    "x86_64/code.bin": "sha256:f89bc455c3cc01ed81770bc68ce9cc1851af2512d440c753f79068a1b4c6ff92",
+    "x86_64/code.hex": "sha256:3ea61eb14d57ca0dfab9a96a8a864930e76b30f85733d3918724527145bb3d9f",
+    "x86_64/convention.md": "sha256:8d184e0e8eff9f2921583606e2125536efece050b9dcae5bb21061dddb1db274",
+    "x86_64/proof-card.md": "sha256:e4ad7a8f67f2b969f67f09debfe35e5f3684da2be84de083aaaeabd95c797979"
   },
-  "bundle_digest": "sha256:68346543b61ba712598c580d0e1f91347e98fc0c7630458337b87b93c4200c4f"
+  "bundle_digest": "sha256:012678448c1a3b874d8f8079f7b5b24f54ecf7cae917d1f079eeaea8f973ef47"
 }
 ```
 

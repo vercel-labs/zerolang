@@ -22,7 +22,7 @@ import type { CatalogRange } from "../verify/elf.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import { parseJson } from "./json.ts";
-import { validateContract, type RoutineContract } from "./schema.ts";
+import { ARCH_CODE_BIN, validateContract, type RoutineContract } from "./schema.ts";
 import { validateBundleDir } from "./validate.ts";
 import { verifyCatalogBundle } from "./verify.ts";
 

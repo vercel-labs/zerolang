@@ -8,7 +8,14 @@
  * Operates strictly on closed `JsonValue` trees from `parseJson`, so every validator
  * compiles statically under `scriptc --strict` with zero dynamic-tier fallbacks.
  */
-import { DEFAULT_ARCH, DEFAULT_ARCH_ID, archById, type ArchDescriptor, type ArchId } from "../arch/descriptor.ts";
+import {
+  DEFAULT_ARCH,
+  DEFAULT_ARCH_ID,
+  X86_64_ARCH,
+  archById,
+  type ArchDescriptor,
+  type ArchId,
+} from "../arch/descriptor.ts";
 import {
   asArr,
   asBool,
@@ -243,16 +250,26 @@ const IDENT_RE = /^[a-z][a-z0-9_]*$/;
 const VALID_ALIGN: readonly number[] = [1, 2, 4, 8, 16, 32, 64];
 const VALID_WIDTH: readonly number[] = [8, 16, 32, 64];
 
+/**
+ * The bundle-relative names of a routine's per-architecture files. They come from the
+ * architecture descriptor, so a bundle and the verifier that reads it agree on one layout.
+ */
+export const ARCH_CODE_BIN: string = X86_64_ARCH.codeBinFile;
+export const ARCH_CODE_HEX: string = X86_64_ARCH.codeHexFile;
+export const ARCH_RODATA_BIN: string = X86_64_ARCH.rodataBin;
+export const ARCH_CONVENTION_MD: string = X86_64_ARCH.conventionMd;
+export const ARCH_PROOF_CARD_MD: string = X86_64_ARCH.proofCardMd;
+
 export const REQUIRED_BUNDLE_FILES: readonly string[] = [
   "intent.md",
   "contract.json",
-  "convention.md",
-  DEFAULT_ARCH.codeBinFile,
   "tests/public.json",
-  "proof-card.md",
+  ARCH_CONVENTION_MD,
+  ARCH_CODE_BIN,
+  ARCH_PROOF_CARD_MD,
 ];
 
-const OPTIONAL_BUNDLE_FILES: readonly string[] = ["rodata.bin", DEFAULT_ARCH.codeHexFile];
+const OPTIONAL_BUNDLE_FILES: readonly string[] = [ARCH_RODATA_BIN, ARCH_CODE_HEX];
 
 function checkAllowedKeys(
   obj: JsonObject,

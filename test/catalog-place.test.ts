@@ -95,7 +95,7 @@ test("place pins a bundle into a range and records it in the project and the rec
 
   // The image's own bytes are the bundle's, padded with 0xCC to the capacity.
   const app = readFileSync(join(dir, "app"));
-  const code = readFileSync(join(ROOT, "catalog", "core", "memchr@0.0.0", "x86_64.bin"));
+  const code = readFileSync(join(ROOT, "catalog", "core", "memchr@0.0.0", "x86_64", "code.bin"));
   assert.deepEqual(app.subarray(4224, 4224 + code.length), code);
   for (let i = 4224 + code.length; i < 4352; i++) {
     assert.equal(app[i], 0xcc, "the rest of the slot is trap padding");

@@ -123,8 +123,11 @@ export type DecodeResult =
   | { ok: true; module: WasmModule }
   | { ok: false; error: string; offset: number };
 
+export const MAX_DECODE_MODULE_BYTES: number = 16 * 1024 * 1024;
 export const MAX_FUNC_LOCALS: number = 50_000;
 export const MAX_MODULE_LOCALS: number = 262_144;
+export const MAX_MODULE_INSNS: number = 1_000_000;
+export const MAX_BLOCK_DEPTH: number = 4096;
 const MAX_SECTION_ITEMS: number = 1_000_000;
 
 type Reader = {
@@ -548,7 +551,7 @@ function decodeFuncBody(
   typeIdx: number,
   types: WasmFuncType[],
   dataCount: number | null,
-  budget: { remainingLocals: number },
+  budget: { remainingLocals: number; remainingInsns: number },
 ): WasmFuncBody {
   const bodySize = readU32Leb(r);
   const bodyStart = r.pos;
@@ -633,6 +636,10 @@ function decodeFuncBody(
         insn.immA = btIdx;
         insn.paramArity = bt.params.length;
         insn.resultArity = bt.results.length;
+      }
+      if (blockStack.length >= MAX_BLOCK_DEPTH) {
+        fail(br, "control block nesting depth limit exceeded", insnOffset);
+        break;
       }
       blockStack.push({
         kind: op === 0x02 ? "block" : op === 0x03 ? "loop" : "if",
@@ -852,6 +859,11 @@ function decodeFuncBody(
       break;
     }
 
+    if (budget.remainingInsns <= 0) {
+      fail(br, "module instruction count budget exceeded", insnOffset);
+      break;
+    }
+    budget.remainingInsns -= 1;
     insn.length = br.pos - insnOffset;
     insns.push(insn);
   }
@@ -885,6 +897,13 @@ function sectionOrderRank(id: number): number {
 
 /** Decode a WebAssembly binary module (Core + Fixed-Width SIMD). Fails closed on any malformed input. */
 export function decodeWasmModule(bytes: Uint8Array): DecodeResult {
+  if (bytes.length > MAX_DECODE_MODULE_BYTES) {
+    return {
+      ok: false,
+      error: `WebAssembly module (${bytes.length} bytes) exceeds decode byte limit (${MAX_DECODE_MODULE_BYTES} bytes)`,
+      offset: 0,
+    };
+  }
   if (bytes.length < 8) {
     return { ok: false, error: "binary too short for WebAssembly header", offset: 0 };
   }
@@ -977,9 +996,17 @@ export function decodeWasmModule(bytes: Uint8Array): DecodeResult {
           break;
         }
         const pCount = readU32Leb(sr);
+        if (sr.error === "" && pCount > MAX_FUNC_LOCALS) {
+          fail(sr, "too many function parameters", sr.pos);
+          break;
+        }
         const params: WasmValType[] = [];
         for (let j = 0; j < pCount && sr.error === ""; j++) params.push(readValType(sr));
         const rCount = readU32Leb(sr);
+        if (sr.error === "" && rCount > MAX_FUNC_LOCALS) {
+          fail(sr, "too many function results", sr.pos);
+          break;
+        }
         const results: WasmValType[] = [];
         for (let j = 0; j < rCount && sr.error === ""; j++) results.push(readValType(sr));
         mod.types.push({ params, results });
@@ -1007,6 +1034,10 @@ export function decodeWasmModule(bytes: Uint8Array): DecodeResult {
           mod.imports.push({ module: moduleName, name: fieldName, desc });
           mod.importedTableCount += 1;
         } else if (kind === 0x02) {
+          if (mod.importedMemCount >= 1) {
+            fail(sr, "multiple memories are not supported in wasm32 core", sr.pos);
+            break;
+          }
           const limits = readLimits(sr, 65536);
           const desc: WasmImportDesc = { kind: "memory", memoryType: { limits } };
           mod.imports.push({ module: moduleName, name: fieldName, desc });
@@ -1137,7 +1168,7 @@ export function decodeWasmModule(bytes: Uint8Array): DecodeResult {
       if (count !== mod.funcTypeIndices.length) {
         fail(sr, `function count (${mod.funcTypeIndices.length}) and code count (${count}) differ`, payloadStart);
       }
-      const budget = { remainingLocals: MAX_MODULE_LOCALS };
+      const budget = { remainingLocals: MAX_MODULE_LOCALS, remainingInsns: MAX_MODULE_INSNS };
       for (let i = 0; i < count && sr.error === ""; i++) {
         const funcIndex = mod.importedFuncCount + i;
         const typeIdx = mod.funcTypeIndices[i] as number;
@@ -1193,6 +1224,13 @@ export function decodeWasmModule(bytes: Uint8Array): DecodeResult {
     return {
       ok: false,
       error: `function section count (${mod.funcTypeIndices.length}) does not match code section count (${mod.codes.length})`,
+      offset: bytes.length,
+    };
+  }
+  if (mod.dataCount !== null && mod.dataCount !== mod.data.length) {
+    return {
+      ok: false,
+      error: `data count (${mod.data.length}) does not match DataCount section (${mod.dataCount})`,
       offset: bytes.length,
     };
   }

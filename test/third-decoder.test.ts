@@ -514,7 +514,7 @@ test("a leaf longer than 64 instructions is decoded whole", { skip: unavailable 
 });
 
 test("a catalog bundle longer than 256 bytes is decoded whole", { skip: unavailable }, () => {
-  const bytes = Array.from(readFileSync(join(ROOT, "catalog/img/write_png_stored@0.0.0/x86_64.bin")));
+  const bytes = Array.from(readFileSync(join(ROOT, "catalog/img/write_png_stored@0.0.0/x86_64/code.bin")));
   assert.equal(bytes.length > 256, true);
 
   const ours = decodeLeaf(bytes);

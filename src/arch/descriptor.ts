@@ -31,6 +31,12 @@ export type ArchDescriptor = {
   os: "linux";
   codeBinFile: string;
   codeHexFile: string;
+  /** The bundle-relative convention card, inside this architecture's folder. */
+  conventionMd: string;
+  /** The bundle-relative proof card, inside this architecture's folder. */
+  proofCardMd: string;
+  /** The bundle-relative read-only data, inside this architecture's folder, when a routine has any. */
+  rodataBin: string;
   elfMachine: number;
   elfClass: number;
   elfData: number;
@@ -192,8 +198,11 @@ export const X86_64_ARCH: ArchDescriptor = {
   id: "linux-x86_64",
   archName: "x86_64",
   os: "linux",
-  codeBinFile: "x86_64.bin",
-  codeHexFile: "x86_64.hex",
+  codeBinFile: "x86_64/code.bin",
+  codeHexFile: "x86_64/code.hex",
+  conventionMd: "x86_64/convention.md",
+  proofCardMd: "x86_64/proof-card.md",
+  rodataBin: "x86_64/rodata.bin",
   elfMachine: 62,
   elfClass: 2,
   elfData: 1,

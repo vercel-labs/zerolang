@@ -256,6 +256,8 @@ export type WasmInstance = {
 
   // Call frames
   frames: CallFrame[];
+  activeLocals: number;
+  totalTableElements: number;
 
   // Execution & metering state
   running: boolean;
@@ -407,6 +409,7 @@ export function instantiateModule(
   const memories: RuntimeMemory[] = [];
   const globals: RuntimeGlobal[] = [];
   const tables: RuntimeTable[] = [];
+  let totalTableElements = 0;
 
   // 1. Resolve imports.
   for (let i = 0; i < mod.imports.length; i++) {
@@ -493,7 +496,7 @@ export function instantiateModule(
       if (provided.table.elements.length < imp.desc.tableType.limits.min) {
         return { ok: false, error: "import-mismatch", detail: `imported table too small`, trap: null };
       }
-      if (provided.table.elements.length > limits.maxTableElements) {
+      if (provided.table.elements.length > limits.maxTableElements || totalTableElements + provided.table.elements.length > limits.maxTableElements) {
         return { ok: false, error: "table-cap", detail: `imported table exceeds cap`, trap: null };
       }
       const len = provided.table.elements.length;
@@ -505,6 +508,7 @@ export function instantiateModule(
         b[j] = el.b & 1;
       }
       tables.push({ elemType: provided.table.elemType, max: provided.table.max, a, b, len });
+      totalTableElements += len;
     }
   }
 
@@ -533,7 +537,7 @@ export function instantiateModule(
   // 3. Allocate locally defined tables.
   for (let i = 0; i < mod.tables.length; i++) {
     const tt = mod.tables[i] as WasmModule["tables"][number];
-    if (tt.limits.min > limits.maxTableElements) {
+    if (tt.limits.min > limits.maxTableElements || totalTableElements + tt.limits.min > limits.maxTableElements) {
       return {
         ok: false,
         error: "table-cap",
@@ -549,6 +553,7 @@ export function instantiateModule(
       b: new Uint8Array(len),
       len,
     });
+    totalTableElements += len;
   }
 
   // 4. Evaluate global initializers.
@@ -667,6 +672,8 @@ export function instantiateModule(
     valD: new Uint32Array(stackCap),
     sp: 0,
     frames: [],
+    activeLocals: 0,
+    totalTableElements,
     running: false,
     fuelRemaining: limits.fuel,
     fuelConsumed: 0,
@@ -876,7 +883,7 @@ function makeCallFrame(
 ): CallFrame | null {
   const paramCount = fnType.params.length;
   const totalLocals = paramCount + body.localCount;
-  if (totalLocals > inst.limits.maxValueStack) {
+  if (totalLocals > inst.limits.maxValueStack || inst.activeLocals + totalLocals > inst.limits.maxValueStack) {
     return null;
   }
   const localTag = new Uint8Array(totalLocals);
@@ -960,6 +967,7 @@ export function prepareCallByIndex(
 
   inst.sp = 0;
   inst.frames.length = 0;
+  inst.activeLocals = 0;
   inst.pendingWatchHit = null;
   inst.skipBreakpointOnce = false;
   inst.fuelRemaining = inst.limits.fuel;
@@ -996,6 +1004,7 @@ export function prepareCallByIndex(
   }
   inst.sp = 0;
   inst.frames.push(frame);
+  inst.activeLocals += frame.localTag.length;
   inst.running = true;
 
   if (inst.hooks !== null && inst.hooks.onCall !== null) {
@@ -1142,6 +1151,7 @@ function unwindValues(inst: WasmInstance, targetHeight: number, arity: number): 
 function returnFromFrame(inst: WasmInstance, frame: CallFrame): WasmValue[] | null {
   unwindValues(inst, frame.stackBase, frame.returnArity);
   inst.frames.pop();
+  inst.activeLocals = Math.max(0, inst.activeLocals - frame.localTag.length);
   if (inst.hooks !== null && inst.hooks.onReturn !== null) {
     inst.hooks.onReturn({
       funcIndex: frame.funcIndex,
@@ -1513,6 +1523,7 @@ export function step(inst: WasmInstance): StepResult {
           frame.pc += 1;
           inst.sp = argStart;
           inst.frames.push(calleeFrame);
+          inst.activeLocals += calleeFrame.localTag.length;
           if (inst.hooks !== null && inst.hooks.onCall !== null) {
             inst.hooks.onCall({
               callerFunc: execFunc,
@@ -2669,7 +2680,11 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
     const oldLen = tbl.len;
     const newLen = oldLen + delta;
     const maxLen = tbl.max !== null ? tbl.max : inst.limits.maxTableElements;
-    if (newLen > maxLen || newLen > inst.limits.maxTableElements) {
+    if (
+      newLen > maxLen ||
+      newLen > inst.limits.maxTableElements ||
+      inst.totalTableElements + delta > inst.limits.maxTableElements
+    ) {
       valTag[inst.sp - 1] = VAL_I32;
       valA[inst.sp - 1] = 0xffffffff;
       valB[inst.sp - 1] = 0;
@@ -2686,6 +2701,7 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
         tbl.a = na;
         tbl.b = nb;
         tbl.len = newLen;
+        inst.totalTableElements += delta;
       }
       valTag[inst.sp - 1] = VAL_I32;
       valA[inst.sp - 1] = oldLen >>> 0;

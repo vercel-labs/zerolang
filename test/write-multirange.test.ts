@@ -13,7 +13,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { buildGuest } from "../src/host/guest-exec.ts";
-import { findTemplate, TEMPLATES, templateHeader, templateLeaf } from "../src/templates/templates.ts";
+import { findTemplate, TEMPLATES, templateEnvelope, templateHeader, templateLeaf } from "../src/templates/templates.ts";
+import { PIE_ENVELOPE_BYTES, PIE_ENVELOPE_SHA256 } from "../src/verify/elf.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { ROOT, runCli } from "./harness.ts";
@@ -188,7 +189,7 @@ test("a leaf file past the ceiling is refused without being read", () => {
 
 test("a framed leaf file whose bytes fit the range is read however long its text is", () => {
   const dir = twoRanges();
-  const relative = "catalog/core/fnv1a_64@0.0.0/x86_64.hex";
+  const relative = "catalog/core/fnv1a_64@0.0.0/x86_64/code.hex";
   const framed = readFileSync(join(ROOT, relative), "utf8");
   const parsed = parseHexInput(framed);
   assert.equal(parsed.ok, true);
@@ -340,36 +341,46 @@ function segments(bytes: readonly number[]): Segment[] {
   return out;
 }
 
-test("the elf64-pie template is a static PIE ELF64 container with its range inside the code segment", () => {
+test("the elf64-pie template is a static PIE ELF64 container with a pinned envelope and its range inside the code segment", () => {
   const template = findTemplate("elf64-pie");
   assert.notEqual(template, null);
   const image = template === null ? null : templateHeader(template);
+  const envelope = template === null ? null : templateEnvelope(template);
   const leaf = template === null ? null : templateLeaf(template);
   assert.notEqual(image, null);
+  assert.notEqual(envelope, null);
   assert.notEqual(leaf, null);
 
   const bytes = image as number[];
   assert.deepEqual(bytes.slice(0, 7), [0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01], "ELF64, little endian, current");
   assert.equal(read16(bytes, 16), 3, "ET_DYN: a position-independent executable");
   assert.equal(read16(bytes, 18), 62, "EM_X86_64");
-  assert.equal(read64(bytes, 24), 0x401000, "the entry point is the range's first byte");
+  assert.equal(read64(bytes, 24), 0x1000, "the entry point is the pinned PIE envelope");
   assert.equal(read16(bytes, 54), 56, "one program header is 56 bytes");
-  assert.equal(read16(bytes, 56), 2, "two program headers");
+  assert.equal(read16(bytes, 56), 4, "four program headers");
 
   const headers = segments(bytes);
-  assert.equal(headers.length, 2);
+  assert.equal(headers.length, 4);
   const text = headers[0] as Segment;
   const code = headers[1] as Segment;
+  const data = headers[2] as Segment;
+  const stack = headers[3] as Segment;
   assert.deepEqual(
     [text.type, text.flags, text.offset, text.vaddr, text.filesz],
-    [1, 4, 0, 0x400000, bytes.length],
-    "the header page is mapped read-only at 0x400000",
+    [1, 4, 0, 0x0, bytes.length],
+    "the header page is mapped read-only at relative vaddr 0x0",
   );
   assert.deepEqual(
     [code.type, code.flags, code.offset, code.vaddr, code.filesz, code.memsz],
-    [1, 5, 0x1000, 0x401000, 0x80, 0x80],
-    "the code segment is mapped read-execute at 0x401000",
+    [1, 5, 0x1000, 0x1000, 0x400, 0x400],
+    "the code segment is mapped read-execute at relative vaddr 0x1000",
   );
+  assert.deepEqual(
+    [data.type, data.flags, data.offset, data.vaddr, data.filesz, data.memsz],
+    [1, 6, 0x2000, 0x2000, 0, 0x2000],
+    "the scratch segment is mapped read-write at relative vaddr 0x2000",
+  );
+  assert.deepEqual([stack.type, stack.flags], [0x6474e551, 6], "PT_GNU_STACK is non-executable");
   for (const segment of headers) {
     assert.equal(segment.type === 3, false, "no PT_INTERP: nothing is loaded from outside the image");
     assert.equal(segment.type === 2, false, "no PT_DYNAMIC: no relocation at load time");
@@ -378,6 +389,7 @@ test("the elf64-pie template is a static PIE ELF64 container with its range insi
   }
 
   const placed = template as NonNullable<typeof template>;
+  assert.deepEqual(envelope, [...PIE_ENVELOPE_BYTES], "the template carries the pinned PIE envelope bytes");
   assert.equal(bytes.length <= placed.file_offset, true, "the container ends before its range starts");
   assert.equal(placed.file_offset >= code.offset, true, "the range starts inside the code segment");
   assert.equal(placed.file_offset + placed.capacity <= code.offset + code.filesz, true, "the range ends inside the code segment");
@@ -385,30 +397,32 @@ test("the elf64-pie template is a static PIE ELF64 container with its range insi
   assert.equal(verifyLeaf(leaf as number[]).ok, true, "the starter leaf passes the verifier");
 });
 
-test("create from the template copies the container and puts the starter leaf in its range", () => {
+test("create from the template copies the container, pinned envelope, and starter leaf", () => {
   const dir = fresh();
   const created = runCli(["create", dir, "--template", "elf64-pie"]);
   assert.equal(created.status, 0, created.stdout + created.stderr);
   const template = findTemplate("elf64-pie");
   const image = templateHeader(template as NonNullable<typeof template>) as number[];
+  const envelope = templateEnvelope(template as NonNullable<typeof template>) as number[];
   const leaf = templateLeaf(template as NonNullable<typeof template>) as number[];
 
   const app = appBytes(dir);
   assert.deepEqual(app.slice(0, image.length), image, "the container is copied byte for byte");
-  assert.deepEqual(app.slice(0x1000, 0x1000 + leaf.length), leaf, "the leaf sits at its range's offset");
-  assert.equal(allBytes(0xcc, 0x1004, 0x1080, app), true, "the rest of the range is trap padding");
-  assert.equal(app.length, 0x1080, "the image runs to the end of its range");
+  assert.deepEqual(app.slice(0x1000, 0x1000 + envelope.length), envelope, "the pinned envelope sits at 0x1000");
+  assert.deepEqual(app.slice(0x1100, 0x1100 + leaf.length), leaf, "the leaf sits at its range's offset");
+  assert.equal(allBytes(0xcc, 0x1104, 0x1180, app), true, "the rest of the range is trap padding");
+  assert.equal(app.length, 0x2000, "the image runs to its template size");
 
   const file = projectFile(dir);
   assert.equal(file.abi, "zerolang-leaf-v1");
   assert.equal(file.target, "linux-x86_64");
   assert.deepEqual(
     file.ranges.map((range) => [range.range_id, range.file_offset, range.capacity, range.used_length, range.allowed_edges.length]),
-    [["leaf_main", 0x1000, 128, 4, 0]],
+    [["leaf_main", 0x1100, 128, 4, 0]],
   );
 
   const observed = json(runCli(["observe", "--project", dir]));
-  assert.equal(observed.file_offset, 0x1000);
+  assert.equal(observed.file_offset, 0x1100);
   assert.equal(observed.used_length, 4);
 
   const tested = runCli(["test", "--project", dir]);
@@ -417,10 +431,16 @@ test("create from the template copies the container and puts the starter leaf in
   const receipt = runCli(["receipt", "--project", dir]);
   assert.equal(receipt.status, 0, receipt.stdout);
   assert.equal(json(receipt).code, "verified");
+  assert.equal(json(receipt).envelope_digest, PIE_ENVELOPE_SHA256);
+
+  const verifiedElf = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(verifiedElf.status, 0, verifiedElf.stdout + verifiedElf.stderr);
+  assert.equal(json(verifiedElf).code, "verified");
 
   const written = runCli(["write", "--project", dir, "--range", "leaf_main", "--leaf-hex", LEAF]);
   assert.equal(written.status, 0, written.stdout + written.stderr);
   assert.deepEqual(appBytes(dir).slice(0, image.length), image, "a write never rewrites the container");
+  assert.deepEqual(appBytes(dir).slice(0x1000, 0x1000 + envelope.length), envelope, "a write never rewrites the envelope");
 });
 
 test("create --template refuses a name it does not have and ranges passed beside it", () => {

@@ -41,12 +41,12 @@ test("PR 7: all 3 geom acceleration bundles pass catalog validate and fail close
   }
 });
 
-test("PR 7: tampered bvh_traverse x86_64.bin fails closed with catalog-digest-mismatch", () => {
+test("PR 7: tampered bvh_traverse x86_64/code.bin fails closed with catalog-digest-mismatch", () => {
   const scratch = mkdtempSync(join(tmpdir(), "zero-pr7-neg-"));
   try {
     const copy = join(scratch, "bvh_traverse");
     cpSync(join(ROOT, "catalog/geom/bvh_traverse@0.0.0"), copy, { recursive: true });
-    const binPath = join(copy, "x86_64.bin");
+    const binPath = join(copy, "x86_64", "code.bin");
     const data = Buffer.from(readFileSync(binPath));
     data[0] = (data[0] as number) ^ 0xff;
     writeFileSync(binPath, data);
@@ -81,7 +81,7 @@ def f32(x):
         return math.copysign(float("inf"), x)
 
 def load_bin(rel):
-    data = open(os.path.join(root, "catalog", rel, "x86_64.bin"), "rb").read()
+    data = open(os.path.join(root, "catalog", rel, "x86_64", "code.bin"), "rb").read()
     page = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
     page.write(data)
     return page, ctypes.addressof(ctypes.c_char.from_buffer(page))

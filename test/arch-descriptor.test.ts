@@ -49,8 +49,8 @@ test("default target is linux-x86_64 and ArchDescriptor carries plain data only"
   assert.deepEqual(SUPPORTED_ARCHS, ["linux-x86_64"]);
   assert.equal(DEFAULT_ARCH.os, "linux");
   assert.equal(DEFAULT_ARCH.elfMachine, 62);
-  assert.equal(DEFAULT_ARCH.codeBinFile, "x86_64.bin");
-  assert.equal(DEFAULT_ARCH.codeHexFile, "x86_64.hex");
+  assert.equal(DEFAULT_ARCH.codeBinFile, "x86_64/code.bin");
+  assert.equal(DEFAULT_ARCH.codeHexFile, "x86_64/code.hex");
   assert.deepEqual(DEFAULT_ARCH.trapPattern, [0xcc]);
 
   for (const [key, value] of Object.entries(DEFAULT_ARCH)) {

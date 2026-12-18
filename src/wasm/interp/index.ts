@@ -20,7 +20,10 @@ export {
   type WasmValType,
 } from "../types.ts";
 export {
+  MAX_BLOCK_DEPTH,
+  MAX_DECODE_MODULE_BYTES,
   MAX_FUNC_LOCALS,
+  MAX_MODULE_INSNS,
   MAX_MODULE_LOCALS,
   decodeWasmModule,
   type ConstInsn,

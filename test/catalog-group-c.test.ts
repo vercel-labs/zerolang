@@ -75,12 +75,12 @@ test("all 16 Group C bundles pass catalog validate with exact digests, hex parit
     };
     assert.equal(contract.verification_mode, spec.mode, `${spec.id} verification_mode`);
 
-    const bin = readFileSync(join(spec.dir, "x86_64.bin"));
-    const hexText = readFileSync(join(spec.dir, "x86_64.hex"), "utf8");
+    const bin = readFileSync(join(spec.dir, "x86_64", "code.bin"));
+    const hexText = readFileSync(join(spec.dir, "x86_64", "code.hex"), "utf8");
     const parsed = parseHexInput(hexText);
-    assert.equal(parsed.ok, true, `${spec.id} x86_64.hex parse`);
+    assert.equal(parsed.ok, true, `${spec.id} x86_64/code.hex parse`);
     if (parsed.ok) {
-      assert.deepEqual(Buffer.from(parsed.bytes), bin, `${spec.id} x86_64.hex != x86_64.bin`);
+      assert.deepEqual(Buffer.from(parsed.bytes), bin, `${spec.id} x86_64/code.hex != x86_64/code.bin`);
     }
 
     const pub = JSON.parse(readFileSync(join(spec.dir, "tests/public.json"), "utf8")) as {
@@ -90,12 +90,12 @@ test("all 16 Group C bundles pass catalog validate with exact digests, hex parit
   }
 });
 
-test("Group C bundle validation fails closed when x86_64.bin is tampered", () => {
+test("Group C bundle validation fails closed when x86_64/code.bin is tampered", () => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-group-c-tamper-"));
   try {
     const copy = join(dir, "write_all@0.0.0");
     cpSync("catalog/sys/write_all@0.0.0", copy, { recursive: true });
-    const binPath = join(copy, "x86_64.bin");
+    const binPath = join(copy, "x86_64", "code.bin");
     const bytes = readFileSync(binPath);
     bytes[0] = (bytes[0] as number) ^ 0x01;
     writeFileSync(binPath, bytes);
@@ -111,7 +111,7 @@ test("Group C bundle validation fails closed when x86_64.bin is tampered", () =>
 
 test("arena routines pass decodeLeaf, buildCfg, and dual-decoder crossCheck; sys routines disassemble cleanly", () => {
   for (const spec of GROUP_C_ROUTINES) {
-    const raw = readFileSync(join(spec.dir, "x86_64.bin"));
+    const raw = readFileSync(join(spec.dir, "x86_64", "code.bin"));
     const bytes = Array.from(raw);
     if (spec.mode === "self_verified") {
       const dec = decodeLeaf(bytes);
@@ -213,7 +213,7 @@ static void on_sigusr1(int sig) {
   g_sig_count++;
 }
 
-/* Map raw x86_64.bin bytes as PROT_READ|PROT_EXEC between PROT_NONE guard pages. */
+/* Map raw x86_64/code.bin bytes as PROT_READ|PROT_EXEC between PROT_NONE guard pages. */
 static void *map_routine(const char *path, size_t *out_len) {
   int fd = open(path, O_RDONLY);
   if (fd < 0) { perror("open bin"); _exit(2); }
@@ -350,7 +350,7 @@ static int run_in_child(void (*fn)(const char *, const char *), const char *repo
 
 static void test_sys_read(const char *repo, const char *work) {
   (void)work;
-  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/read@0.0.0/x86_64.bin", repo);
+  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/read@0.0.0/x86_64/code.bin", repo);
   size_t len = 0; void *fn = map_routine(p, &len);
 
   /* 1. read_full_pipe */
@@ -385,7 +385,7 @@ static void test_sys_read(const char *repo, const char *work) {
 
 static void test_sys_write(const char *repo, const char *work) {
   (void)work;
-  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/write@0.0.0/x86_64.bin", repo);
+  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/write@0.0.0/x86_64/code.bin", repo);
   size_t len = 0; void *fn = map_routine(p, &len);
 
   int fds[2]; CHECK(pipe2(fds, 0) == 0, "pipe");
@@ -418,7 +418,7 @@ static void test_sys_write(const char *repo, const char *work) {
 
 static void test_sys_write_all(const char *repo, const char *work) {
   (void)work;
-  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/write_all@0.0.0/x86_64.bin", repo);
+  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/write_all@0.0.0/x86_64/code.bin", repo);
   size_t len = 0; void *fn = map_routine(p, &len);
 
   /* 1. write_all_zero_bytes */
@@ -512,9 +512,9 @@ static void test_sys_write_all(const char *repo, const char *work) {
 
 static void test_sys_open_openat_close(const char *repo, const char *work) {
   char p_open[512], p_openat[512], p_close[512];
-  snprintf(p_open, sizeof p_open, "%s/catalog/sys/open@0.0.0/x86_64.bin", repo);
-  snprintf(p_openat, sizeof p_openat, "%s/catalog/sys/openat@0.0.0/x86_64.bin", repo);
-  snprintf(p_close, sizeof p_close, "%s/catalog/sys/close@0.0.0/x86_64.bin", repo);
+  snprintf(p_open, sizeof p_open, "%s/catalog/sys/open@0.0.0/x86_64/code.bin", repo);
+  snprintf(p_openat, sizeof p_openat, "%s/catalog/sys/openat@0.0.0/x86_64/code.bin", repo);
+  snprintf(p_close, sizeof p_close, "%s/catalog/sys/close@0.0.0/x86_64/code.bin", repo);
   size_t l1, l2, l3;
   void *fn_open = map_routine(p_open, &l1);
   void *fn_openat = map_routine(p_openat, &l2);
@@ -561,7 +561,7 @@ static void test_sys_open_openat_close(const char *repo, const char *work) {
 }
 
 static void test_sys_exit_code(const char *repo, int code) {
-  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/exit@0.0.0/x86_64.bin", repo);
+  char p[512]; snprintf(p, sizeof p, "%s/catalog/sys/exit@0.0.0/x86_64/code.bin", repo);
   size_t len = 0; void *fn = map_routine(p, &len);
   pid_t pid = fork();
   CHECK(pid >= 0, "fork exit");
@@ -576,10 +576,10 @@ static void test_sys_exit_code(const char *repo, int code) {
 
 static void test_sys_getcwd_getdents_stat(const char *repo, const char *work) {
   char p_cwd[512], p_gd[512], p_fs[512], p_nfs[512];
-  snprintf(p_cwd, sizeof p_cwd, "%s/catalog/sys/getcwd@0.0.0/x86_64.bin", repo);
-  snprintf(p_gd, sizeof p_gd, "%s/catalog/sys/getdents64@0.0.0/x86_64.bin", repo);
-  snprintf(p_fs, sizeof p_fs, "%s/catalog/sys/fstat@0.0.0/x86_64.bin", repo);
-  snprintf(p_nfs, sizeof p_nfs, "%s/catalog/sys/newfstatat@0.0.0/x86_64.bin", repo);
+  snprintf(p_cwd, sizeof p_cwd, "%s/catalog/sys/getcwd@0.0.0/x86_64/code.bin", repo);
+  snprintf(p_gd, sizeof p_gd, "%s/catalog/sys/getdents64@0.0.0/x86_64/code.bin", repo);
+  snprintf(p_fs, sizeof p_fs, "%s/catalog/sys/fstat@0.0.0/x86_64/code.bin", repo);
+  snprintf(p_nfs, sizeof p_nfs, "%s/catalog/sys/newfstatat@0.0.0/x86_64/code.bin", repo);
   size_t l1, l2, l3, l4;
   void *fn_cwd = map_routine(p_cwd, &l1);
   void *fn_gd  = map_routine(p_gd,  &l2);
@@ -655,11 +655,11 @@ static void test_sys_getcwd_getdents_stat(const char *repo, const char *work) {
 static void test_sys_mmap_munmap_and_arena(const char *repo, const char *work) {
   (void)work;
   char p_mm[512], p_mu[512], p_ai[512], p_aa[512], p_ar[512];
-  snprintf(p_mm, sizeof p_mm, "%s/catalog/sys/mmap@0.0.0/x86_64.bin", repo);
-  snprintf(p_mu, sizeof p_mu, "%s/catalog/sys/munmap@0.0.0/x86_64.bin", repo);
-  snprintf(p_ai, sizeof p_ai, "%s/catalog/arena/init@0.0.0/x86_64.bin", repo);
-  snprintf(p_aa, sizeof p_aa, "%s/catalog/arena/alloc@0.0.0/x86_64.bin", repo);
-  snprintf(p_ar, sizeof p_ar, "%s/catalog/arena/reset@0.0.0/x86_64.bin", repo);
+  snprintf(p_mm, sizeof p_mm, "%s/catalog/sys/mmap@0.0.0/x86_64/code.bin", repo);
+  snprintf(p_mu, sizeof p_mu, "%s/catalog/sys/munmap@0.0.0/x86_64/code.bin", repo);
+  snprintf(p_ai, sizeof p_ai, "%s/catalog/arena/init@0.0.0/x86_64/code.bin", repo);
+  snprintf(p_aa, sizeof p_aa, "%s/catalog/arena/alloc@0.0.0/x86_64/code.bin", repo);
+  snprintf(p_ar, sizeof p_ar, "%s/catalog/arena/reset@0.0.0/x86_64/code.bin", repo);
   size_t l1, l2, l3, l4, l5;
   void *fn_mmap   = map_routine(p_mm, &l1);
   void *fn_munmap = map_routine(p_mu, &l2);

@@ -71,11 +71,11 @@ test("new publishes a skeleton and reports the starter it placed", () => {
   assert.equal(report.ok, true);
   assert.equal(report.template, "elf64-pie");
   assert.equal(report.range_id, "leaf_main");
-  assert.equal(report.range_offset, 4096);
+  assert.equal(report.range_offset, 4352);
   assert.equal(report.range_capacity, 128);
   assert.equal(report.used_length, 4);
   assert.equal(report.starter_hex, "48 89 f0 c3");
-  assert.equal(report.bytes, 4224);
+  assert.equal(report.bytes, 8192);
   assert.match(String(report.revision), /^sha256:[0-9a-f]{64}$/);
   assert.match(String(report.next), /^zero write --project /);
 
@@ -88,7 +88,7 @@ test("new publishes a skeleton and reports the starter it placed", () => {
   };
   assert.equal(project.ranges.length, 1);
   assert.equal(project.ranges[0]?.range_id, "leaf_main");
-  assert.equal(project.ranges[0]?.file_offset, 4096);
+  assert.equal(project.ranges[0]?.file_offset, 4352);
   assert.equal(project.ranges[0]?.capacity, 128);
   assert.equal(project.ranges[0]?.used_length, 4);
 
@@ -143,7 +143,7 @@ test("write replaces the range, records its length, and publishes a revision", (
 
   const after = readFileSync(join(dir, "app"));
   assert.equal(after.length, before.length);
-  for (let i = 0; i < 4096; i++) {
+  for (let i = 0; i < 4352; i++) {
     assert.equal(after[i], before[i], `byte ${i} outside the range changed`);
   }
   const leafBytes: number[] = [];
@@ -155,7 +155,7 @@ test("write replaces the range, records its length, and publishes a revision", (
   }
   assert.equal(leafBytes.length, 30);
   for (let i = 0; i < leafBytes.length; i++) {
-    assert.equal(after[4096 + i], leafBytes[i], `range byte ${i} does not match the leaf`);
+    assert.equal(after[4352 + i], leafBytes[i], `range byte ${i} does not match the leaf`);
   }
 
   const tested = runCli(["test", "--project", dir]);

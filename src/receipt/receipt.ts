@@ -10,6 +10,13 @@
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
+import {
+  hasElfMagic,
+  inspectImageEnvelope,
+  isPinnedEnvelopeDigest,
+  NONE_ENVELOPE_DIGEST,
+} from "../verify/elf.ts";
+
 export type CaseResult = { name: string; ok: boolean; detail: string };
 
 export type RangeRecord = {
@@ -384,6 +391,46 @@ export function checkReceipt(sealed: SealedReceipt, artifacts: Artifacts, key: s
       message: `tests digest is ${testsDigest}, receipt says ${receipt.tests_digest}`,
       field: "tests_digest",
     });
+  }
+  if (typeof receipt.envelope_digest !== "string" || receipt.envelope_digest.length === 0) {
+    problems.push({
+      code: "envelope-mismatch",
+      message: "the receipt has no envelope digest",
+      field: "envelope_digest",
+    });
+  } else if (receipt.envelope_digest === NONE_ENVELOPE_DIGEST) {
+    if (hasElfMagic(artifacts.app)) {
+      problems.push({
+        code: "envelope-mismatch",
+        message: "an ELF64 image must carry a pinned envelope digest, not none:unpinned",
+        field: "envelope_digest",
+      });
+    }
+  } else if (isPinnedEnvelopeDigest(receipt.envelope_digest) === false) {
+    problems.push({
+      code: "envelope-mismatch",
+      message: `receipt names unknown envelope digest ${receipt.envelope_digest}`,
+      field: "envelope_digest",
+    });
+  } else {
+    const checkedEnvelope = inspectImageEnvelope(artifacts.app);
+    if (checkedEnvelope.kind !== "pinned") {
+      const detail =
+        checkedEnvelope.kind === "invalid"
+          ? checkedEnvelope.message
+          : "the image does not carry a pinned ELF64 envelope";
+      problems.push({
+        code: "envelope-mismatch",
+        message: detail,
+        field: "envelope_digest",
+      });
+    } else if (checkedEnvelope.digest !== receipt.envelope_digest) {
+      problems.push({
+        code: "envelope-mismatch",
+        message: `envelope digest is ${checkedEnvelope.digest}, receipt says ${receipt.envelope_digest}`,
+        field: "envelope_digest",
+      });
+    }
   }
   if (problems.length > 0) {
     const first = problems[0] as ReceiptProblem;

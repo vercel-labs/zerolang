@@ -24,7 +24,6 @@ from unicorn import (
     UC_HOOK_INTR,
     UC_HOOK_MEM_READ,
     UC_HOOK_MEM_WRITE,
-    UC_PROT_ALL,
     UC_PROT_EXEC,
     UC_PROT_READ,
     UC_PROT_WRITE,
@@ -80,6 +79,21 @@ def read_hex(text, name):
         raise ValueError(name + " is not hex")
 
 
+def uses_sp_base(word):
+    """Return True if an A64 instruction is a load/store whose base register Rn is SP (31)."""
+    if (word & 0x0A000000) != 0x08000000:
+        return False
+    if ((word >> 5) & 0x1F) != 31:
+        return False
+    if (word & 0x3B000000) == 0x18000000:  # PC-relative literal load
+        return False
+    if (word & 0xFFC00000) == 0xF9800000:  # PRFM (unsigned offset)
+        return False
+    if (word & 0xFFE00C00) in (0xF8800000, 0xF8A00800):  # PRFUM / PRFM (register)
+        return False
+    return True
+
+
 def run(request):
     code = read_hex(request.get("code", ""), "code")
     data = read_hex(request.get("input", ""), "input")
@@ -101,7 +115,7 @@ def run(request):
     uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
     uc.mem_map(CODE_BASE, CODE_SIZE, UC_PROT_READ | UC_PROT_EXEC)
     uc.mem_map(DATA_BASE, DATA_SIZE, UC_PROT_READ | UC_PROT_WRITE)
-    uc.mem_map(STACK_BASE, STACK_SIZE, UC_PROT_ALL)
+    uc.mem_map(STACK_BASE, STACK_SIZE, UC_PROT_READ | UC_PROT_WRITE)
     uc.mem_write(CODE_BASE, code)
     if len(data) > 0:
         uc.mem_write(DATA_BASE, data)
@@ -109,10 +123,11 @@ def run(request):
     uc.reg_write(UC_ARM64_REG_X1, len(data))
     uc.reg_write(UC_ARM64_REG_SP, STACK_TOP)
     uc.reg_write(UC_ARM64_REG_LR, SENTINEL)
+    uc.reg_write(UC_ARM64_REG_NZCV, 0)
 
     trace = []
     stops = []
-    state = {"stopped": False, "intr": 0, "steps": 0}
+    state = {"stopped": False, "intr": 0, "steps": 0, "fault": ""}
 
     def stop_registers():
         return {
@@ -125,7 +140,6 @@ def run(request):
         }
 
     def on_code(uc_, address, size, user):
-        state["steps"] += 1
         if address in breaks:
             stops.append(
                 {
@@ -140,6 +154,13 @@ def run(request):
             state["stopped"] = True
             uc_.emu_stop()
             return
+        if (uc_.reg_read(UC_ARM64_REG_SP) & 0xF) != 0 and size == 4:
+            word = int.from_bytes(uc_.mem_read(address, 4), "little")
+            if uses_sp_base(word):
+                state["fault"] = "SP alignment fault at " + hex64(address)
+                uc_.emu_stop()
+                return
+        state["steps"] += 1
         if wants_trace and len(trace) < TRACE_LIMIT:
             step = {"offset": address - CODE_BASE, "pc": hex64(address), "size": size}
             for name in TRACE_REGISTERS:
@@ -201,14 +222,21 @@ def run(request):
 
     if outcome == "returned":
         pc = uc.reg_read(UC_ARM64_REG_PC)
-        if state["intr"]:
+        if state["fault"]:
+            outcome = "fault"
+            detail = state["fault"]
+        elif state["intr"]:
             outcome = "trap"
             detail = "interrupt %d" % state["intr"]
         elif state["stopped"]:
             outcome = "stopped"
         elif pc != SENTINEL:
-            outcome = "step-limit"
-            detail = "stopped at " + hex64(pc) + " after %d instructions" % max_steps
+            if max_steps > 0 and state["steps"] >= max_steps:
+                outcome = "step-limit"
+                detail = "stopped at " + hex64(pc) + " after %d instructions" % max_steps
+            else:
+                outcome = "timeout"
+                detail = "stopped at " + hex64(pc) + " after %d us" % timeout_us
 
     result = uc.reg_read(UC_ARM64_REG_X0)
     memory = bytes(uc.mem_read(DATA_BASE, len(data))) if len(data) > 0 else b""

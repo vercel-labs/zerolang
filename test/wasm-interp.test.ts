@@ -18,6 +18,8 @@ import {
   WASM32_SIMD_PROFILE,
 } from "../src/wasm/index.ts";
 import {
+  MAX_BLOCK_DEPTH,
+  MAX_DECODE_MODULE_BYTES,
   MAX_FUNC_LOCALS,
   MAX_MODULE_LOCALS,
   VAL_EXTERNREF,
@@ -1004,4 +1006,203 @@ test("decoder keeps local runs compact, enforces aggregate locals budget, and bo
   const prep = prepareCall(tightInst.instance, "last_local", []);
   assert.equal(prep.ok, false);
   if (!prep.ok) assert.equal(prep.error, "stack-overflow");
+});
+
+test("unreachable br_table with equal-arity targets of different result types matches WebAssembly.validate", () => {
+  const v8Validate = (bytes: Uint8Array): boolean =>
+    (globalThis as unknown as { WebAssembly: { validate(buf: Uint8Array): boolean } }).WebAssembly.validate(bytes);
+  // 1) Unreachable empty polymorphic stack: block(i64) { block(i32) { unreachable; br_table 0 1 } drop; unreachable } drop
+  const emptyPoly = buildModule({
+    types: [{ params: [], results: [] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        body: [0x02, 0x7e, 0x02, 0x7f, 0x00, 0x0e, 0x01, 0x00, 0x01, 0x0b, 0x1a, 0x00, 0x0b, 0x1a],
+      },
+    ],
+  });
+  assert.equal(v8Validate(emptyPoly), true);
+  const emptyPolyDec = decodeWasmModule(emptyPoly);
+  if (!emptyPolyDec.ok) assert.fail(emptyPolyDec.error);
+  assert.equal(validateWasmModule(emptyPolyDec.module).ok, true);
+  assert.equal(instantiateModule(emptyPolyDec.module).ok, true);
+
+  // 2) Partial concrete stack: top i32 matches both [f32, i32] and [i64, i32], lower slot is polymorphic.
+  const partialPoly = buildModule({
+    types: [
+      { params: [], results: [] },
+      { params: [], results: [0x7e, 0x7f] },
+      { params: [], results: [0x7d, 0x7f] },
+    ],
+    funcs: [
+      {
+        typeIdx: 0,
+        body: [
+          0x02, 0x01,
+          0x02, 0x02,
+          0x00,
+          0x41, 0x00,
+          0x41, 0x00,
+          0x0e, 0x01, 0x00, 0x01,
+          0x0b, 0x1a, 0x1a, 0x00,
+          0x0b, 0x1a, 0x1a,
+        ],
+      },
+    ],
+  });
+  assert.equal(v8Validate(partialPoly), true);
+  const partialPolyDec = decodeWasmModule(partialPoly);
+  if (!partialPolyDec.ok) assert.fail(partialPolyDec.error);
+  assert.equal(validateWasmModule(partialPolyDec.module).ok, true);
+
+  // 3) Unreachable polymorphic value from select stays unknown across targets.
+  const selectPoly = buildModule({
+    types: [{ params: [], results: [] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        body: [0x02, 0x7e, 0x02, 0x7f, 0x00, 0x1b, 0x41, 0x00, 0x0e, 0x01, 0x00, 0x01, 0x0b, 0x1a, 0x00, 0x0b, 0x1a],
+      },
+    ],
+  });
+  assert.equal(v8Validate(selectPoly), true);
+  const selectPolyDec = decodeWasmModule(selectPoly);
+  if (!selectPolyDec.ok) assert.fail(selectPolyDec.error);
+  assert.equal(validateWasmModule(selectPolyDec.module).ok, true);
+
+  // 4) Negative: unreachable with concrete i32 payload cannot satisfy i64 default target.
+  const concreteMismatch = buildModule({
+    types: [{ params: [], results: [] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        body: [0x02, 0x7e, 0x02, 0x7f, 0x00, 0x41, 0x00, 0x41, 0x00, 0x0e, 0x01, 0x00, 0x01, 0x0b, 0x1a, 0x00, 0x0b, 0x1a],
+      },
+    ],
+  });
+  assert.equal(v8Validate(concreteMismatch), false);
+  const concreteMismatchDec = decodeWasmModule(concreteMismatch);
+  if (!concreteMismatchDec.ok) assert.fail(concreteMismatchDec.error);
+  assert.equal(validateWasmModule(concreteMismatchDec.module).ok, false);
+
+  // 5) Negative: reachable mismatched targets fail validation.
+  const reachableMismatch = buildModule({
+    types: [{ params: [], results: [] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        body: [0x02, 0x7e, 0x02, 0x7f, 0x41, 0x00, 0x41, 0x00, 0x0e, 0x01, 0x00, 0x01, 0x0b, 0x1a, 0x00, 0x0b, 0x1a],
+      },
+    ],
+  });
+  assert.equal(v8Validate(reachableMismatch), false);
+  const reachableMismatchDec = decodeWasmModule(reachableMismatch);
+  if (!reachableMismatchDec.ok) assert.fail(reachableMismatchDec.error);
+  assert.equal(validateWasmModule(reachableMismatchDec.module).ok, false);
+
+  // 6) Negative: unreachable targets with different arities fail validation.
+  const arityMismatch = buildModule({
+    types: [
+      { params: [], results: [] },
+      { params: [], results: [0x7e, 0x7f] },
+    ],
+    funcs: [
+      {
+        typeIdx: 0,
+        body: [0x02, 0x01, 0x02, 0x7f, 0x00, 0x0e, 0x01, 0x00, 0x01, 0x0b, 0x1a, 0x00, 0x0b, 0x1a, 0x1a],
+      },
+    ],
+  });
+  assert.equal(v8Validate(arityMismatch), false);
+  const arityMismatchDec = decodeWasmModule(arityMismatch);
+  if (!arityMismatchDec.ok) assert.fail(arityMismatchDec.error);
+  assert.equal(validateWasmModule(arityMismatchDec.module).ok, false);
+});
+
+test("decoder and runtime enforce module size, block depth, memory count, active locals, and aggregate table caps", () => {
+  // 1) Oversized binary fails decode immediately.
+  const oversized = new Uint8Array(MAX_DECODE_MODULE_BYTES + 1);
+  oversized[0] = 0x00;
+  oversized[1] = 0x61;
+  oversized[2] = 0x73;
+  oversized[3] = 0x6d;
+  oversized[4] = 0x01;
+  assert.equal(decodeWasmModule(oversized).ok, false);
+
+  // 2) Excessive block nesting depth fails decode.
+  const deepBody: number[] = [];
+  for (let i = 0; i < MAX_BLOCK_DEPTH; i++) deepBody.push(0x02, 0x40);
+  for (let i = 0; i < MAX_BLOCK_DEPTH; i++) deepBody.push(0x0b);
+  const deepMod = buildModule({
+    types: [{ params: [], results: [] }],
+    funcs: [{ typeIdx: 0, body: deepBody }],
+  });
+  assert.equal(decodeWasmModule(deepMod).ok, false);
+
+  // 3) Multiple imported memories with no memory section fail decode.
+  const twoImportedMems = buildModule({
+    imports: [
+      { module: "env", name: "m0", kind: "memory", min: 1 },
+      { module: "env", name: "m1", kind: "memory", min: 1 },
+    ],
+  });
+  assert.equal(decodeWasmModule(twoImportedMems).ok, false);
+
+  // 4) DataCount section without matching Data section fails decode.
+  const badDataCount = Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x0c, 0x01, 0x01, // DataCount = 1, no Data section
+  ]);
+  assert.equal(decodeWasmModule(badDataCount).ok, false);
+
+  // 5) Recursive function with many locals traps when aggregate activeLocals exceeds maxValueStack.
+  const recLocalsMod = buildModule({
+    types: [{ params: [T_I32], results: [] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        locals: [{ count: 100, type: T_I32 }],
+        body: [
+          0x20, 0x00, // local.get 0
+          0x45, // i32.eqz
+          0x04, 0x40, // if
+          0x0f, // return
+          0x0b, // end
+          0x20, 0x00, // local.get 0
+          0x41, 0x01, // i32.const 1
+          0x6b, // i32.sub
+          0x10, 0x00, // call 0
+        ],
+      },
+    ],
+    exports: [{ name: "rec", kind: "func", index: 0 }],
+  });
+  const recDec = decodeWasmModule(recLocalsMod);
+  if (!recDec.ok) assert.fail(recDec.error);
+  const recInst = instantiateModule(recDec.module, {
+    limits: { maxValueStack: 250, maxCallDepth: 64 },
+    imports: null,
+    hooks: null,
+  });
+  if (!recInst.ok) assert.fail(recInst.detail);
+  const recRes = callExport(recInst.instance, "rec", [i32Val(10)]);
+  assert.equal(recRes.status, "trapped");
+  if (recRes.status === "trapped") assert.equal(recRes.trap, "call-stack-exhausted");
+
+  // 6) Multiple tables whose combined initial size exceeds maxTableElements fail instantiation.
+  const multiTable = Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x04, 0x07, 0x02, // Table section, 2 tables
+    0x70, 0x00, 0x0a, // funcref min=10
+    0x70, 0x00, 0x0a, // funcref min=10
+  ]);
+  const multiTableDec = decodeWasmModule(multiTable);
+  if (!multiTableDec.ok) assert.fail(multiTableDec.error);
+  const multiTableInst = instantiateModule(multiTableDec.module, {
+    limits: { maxTableElements: 15 },
+    imports: null,
+    hooks: null,
+  });
+  assert.equal(multiTableInst.ok, false);
+  if (!multiTableInst.ok) assert.equal(multiTableInst.error, "table-cap");
 });
