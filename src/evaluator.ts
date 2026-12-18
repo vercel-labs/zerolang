@@ -47,6 +47,7 @@ import {
   type WasmCallContext,
   type WasmCalleeSpec,
 } from "./wasm/verify-leaf.ts";
+import { validateWasmModuleBytes } from "./wasm/validate.ts";
 
 const NAME: string = "zero";
 const VERSION: string = "0.12.0";
@@ -75,6 +76,8 @@ const USAGE: string = [
   `  ${NAME} trace-leaf --code <path>  [--json]  the same run, with an instruction trace`,
   `  ${NAME} run-elf    --elf <path>   [--json]  run a static ELF64 program in the guest`,
   `  ${NAME} verify-elf --elf <path> --project <dir> [--json]  verify a whole static ELF64 image`,
+  `  ${NAME} validate-wasm (--wasm <path> | --hex "<hex>" | --file <path>) [--target <id>] [--profile <id>] [--require-padded] [--no-simd] [--json]`,
+  `                                          validate a WebAssembly Core + SIMD module`,
   `  ${NAME} fuzz       --elf <path> [--source <path>] [--iterations N] [--seed N] [--json]`,
   `                                          run a program on generated input, report each crash's line`,
   "",
@@ -935,8 +938,115 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   return result.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+function validateWasmCommand(args: readonly string[]): number {
+  const wasmArg = flagValue(args, "--wasm");
+  const hexArg = flagValue(args, "--hex");
+  const fileArg = flagValue(args, "--file");
+  const targetArg = flagValue(args, "--target");
+  const profileArg = flagValue(args, "--profile");
+  const requirePadded = args.includes("--require-padded");
+  const noSimd = args.includes("--no-simd");
+
+  let sources = 0;
+  if (wasmArg !== null) sources += 1;
+  if (hexArg !== null) sources += 1;
+  if (fileArg !== null) sources += 1;
+  if (sources === 0) {
+    return usageError("validate-wasm needs --wasm <path>, --hex \"<bytes>\", or --file <path>");
+  }
+  if (sources > 1) {
+    return usageError("pass only one of --wasm, --hex, or --file");
+  }
+
+  let profile: WasmProfile | null = null;
+  if (targetArg !== null) {
+    const abi = profileArg ?? (defaultAbiForTarget(targetArg) ?? "");
+    const checked = validateWasmTargetAndAbi(targetArg, abi);
+    if (checked.ok === false) {
+      return usageError(checked.message);
+    }
+    profile = checked.profile;
+  } else if (profileArg !== null) {
+    const resolved = wasmProfileById(profileArg);
+    if (resolved === null) {
+      return usageError(`unknown wasm profile "${profileArg}"`);
+    }
+    profile = resolved;
+  }
+
+  const maxModuleBytes = profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES;
+  let rawBytes: number[];
+  if (wasmArg !== null) {
+    const read = readWasmFileBounded(wasmArg, maxModuleBytes);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        process.stdout.write(
+          JSON.stringify(
+            {
+              ok: false,
+              code: "module-too-large",
+              message: `WebAssembly module (${String(read.size)} bytes) exceeds limit of ${String(maxModuleBytes)} bytes`,
+              section: null,
+              funcIndex: null,
+              offset: 0,
+              bytesHex: null,
+              facts: null,
+              oracle: { used: false, name: null, checked: 0 },
+              disagreements: [],
+            },
+            null,
+            2,
+          ) + "\n",
+        );
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    rawBytes = [];
+    for (let i = 0; i < read.bytes.length; i++) {
+      rawBytes.push(read.bytes[i] as number);
+    }
+  } else {
+    let text = hexArg ?? "";
+    if (fileArg !== null) {
+      const read = readRegularTextFileBounded(fileArg, maxModuleBytes * 8);
+      if (read.ok === false) {
+        return usageError(read.kind === "too-large" ? `${fileArg} exceeds hex input size cap` : read.detail);
+      }
+      text = read.text;
+    }
+    const parsed = parseHexInput(text);
+    if (parsed.ok === false) {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: parsed.error.code,
+            message: parsed.error.message,
+            line: parsed.error.line,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    rawBytes = parsed.bytes;
+  }
+
+  const simd = noSimd ? false : (profile !== null ? profile.simd : true);
+  const result = validateWasmModuleBytes(rawBytes, {
+    profile,
+    simd,
+    requirePadded,
+    maxModuleBytes,
+  });
+  process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+  return result.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 /** The evaluator commands the `zero` entry point forwards to this module. */
-export const EVALUATOR_COMMANDS: readonly string[] = ["verify-leaf", "verify-wasm-leaf", "verify-elf", "run-leaf", "trace-leaf", "run-elf", "fuzz", "catalog"];
+export const EVALUATOR_COMMANDS: readonly string[] = ["verify-leaf", "verify-wasm-leaf", "verify-elf", "validate-wasm", "run-leaf", "trace-leaf", "run-elf", "fuzz", "catalog"];
 
 export function runEvaluator(argv: readonly string[]): number {
   const args: readonly string[] = argv.slice(2);
@@ -963,6 +1073,10 @@ export function runEvaluator(argv: readonly string[]): number {
 
   if (command === "verify-elf") {
     return verifyElfCommand(args.slice(1));
+  }
+
+  if (command === "validate-wasm") {
+    return validateWasmCommand(args.slice(1));
   }
 
   if (command === "catalog") {

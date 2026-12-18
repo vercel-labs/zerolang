@@ -158,6 +158,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "rollback",
   "offset",
   "pack",
+  "validate-wasm",
   "verify-wasm-leaf",
 ];
 
@@ -217,6 +218,8 @@ const USAGE = [
   "                                          read-only: the displacements a length change breaks",
   "  zero pack --file <path> --out <path> [--executable]",
   "                                          write exact raw bytes from a .hex source (zero assembly)",
+  "  zero validate-wasm (--wasm <path> | --hex \"<hex>\" | --file <path>) [--target <id>] [--profile <id>] [--require-padded]",
+  "                                          validate a WebAssembly Core + SIMD module",
   "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>]",
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
   "",
