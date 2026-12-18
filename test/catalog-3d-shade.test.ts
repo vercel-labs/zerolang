@@ -45,12 +45,12 @@ test("PR 9: all 8 shade/ bundles pass catalog validate and catalog verify", () =
   }
 });
 
-test("PR 9: tampered sky_nishita rodata.bin fails closed with catalog-digest-mismatch", () => {
+test("PR 9: tampered sky_nishita x86_64/rodata.bin fails closed with catalog-digest-mismatch", () => {
   const scratch = mkdtempSync(join(tmpdir(), "zero-pr9-neg-"));
   try {
     const copy = join(scratch, "sky_nishita");
     cpSync(join(ROOT, "catalog/shade/sky_nishita@0.0.0"), copy, { recursive: true });
-    const roPath = join(copy, "rodata.bin");
+    const roPath = join(copy, "x86_64", "rodata.bin");
     const data = Buffer.from(readFileSync(roPath));
     data[0] = (data[0] as number) ^ 0xff;
     writeFileSync(roPath, data);
@@ -89,13 +89,13 @@ def ulp_diff(a, b):
     return abs(ia - ib)
 
 def load_bin(rel):
-    data = open(os.path.join(root, "catalog", rel, "x86_64.bin"), "rb").read()
+    data = open(os.path.join(root, "catalog", rel, "x86_64", "code.bin"), "rb").read()
     page = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
     page.write(data)
     return page, ctypes.addressof(ctypes.c_char.from_buffer(page))
 
 def load_rodata(rel):
-    data = open(os.path.join(root, "catalog", rel, "rodata.bin"), "rb").read()
+    data = open(os.path.join(root, "catalog", rel, "x86_64", "rodata.bin"), "rb").read()
     page = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE)
     page.write(data)
     return page, ctypes.addressof(ctypes.c_char.from_buffer(page))

@@ -85,8 +85,8 @@ it is larger (`48 39 c1`, `76 03`, `48 89 c8`).
 ## The catalog
 
 `catalog/core/` holds verified routines, each with `contract.json` (ABI, memory, side effects,
-termination), `manifest.json` (file digests), `x86_64.hex`, tests, a convention card, and a proof
-card:
+termination), `manifest.json` (file digests), and an `x86_64/` folder holding `code.bin`,
+`code.hex`, `convention.md`, and `proof-card.md`, beside the tests and the intent:
 
 ```sh
 zero catalog validate --dir catalog/core/find_byte@0.0.0

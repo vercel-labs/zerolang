@@ -903,7 +903,7 @@ const codeCache = new Map<string, Uint8Array>();
 function routineCode(id: string): Uint8Array {
   const cached: Uint8Array | undefined = codeCache.get(id);
   if (cached !== undefined) return cached;
-  const bytes: Uint8Array = new Uint8Array(readFileSync(join(ROOT, "catalog", `${id}@0.0.0`, "x86_64.bin")));
+  const bytes: Uint8Array = new Uint8Array(readFileSync(join(ROOT, "catalog", `${id}@0.0.0`, "x86_64", "code.bin")));
   codeCache.set(id, bytes);
   return bytes;
 }

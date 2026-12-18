@@ -16,20 +16,24 @@ no linker, and no relocator.
 
 ## Bundle layout and SHA-256 sealing
 
-Every bundle directory holds six required files plus two optional files (`x86_64.hex` and
-`rodata.bin`), sealed by `manifest.json`:
+Every bundle directory keeps `intent.md`, `contract.json`, `tests/public.json`, and `manifest.json`
+at the item level, and places per-architecture code and metadata under an architecture subfolder
+(`x86_64/`, with future architectures such as `aarch64/` and `wasm32/` beside it). Six files are
+required and two are optional (`x86_64/code.hex` and `x86_64/rodata.bin`), all sealed by
+`manifest.json`:
 
 ```text
 catalog/<domain>/<name>@<version>/
-  intent.md          behavior, non-goals, limits, ambiguity rulings
-  convention.md      registers, clobbers, stack bytes, bounds, side-effect class
-  proof-card.md      correctness, size, latency, and throughput records
-  x86_64.bin         verbatim machine-code bytes
-  x86_64.hex         optional instruction-framed hex view (exact byte match)
-  rodata.bin         optional read-only constant bytes
-  tests/public.json  literal test cases
-  contract.json      verifier ABI, memory, side-effect, and termination summary
-  manifest.json      per-file SHA-256 digests and overall bundle_digest
+  intent.md              behavior, non-goals, limits, ambiguity rulings
+  tests/public.json      literal test cases
+  contract.json          verifier ABI, memory, side-effect, and termination summary
+  manifest.json          per-file SHA-256 digests and overall bundle_digest
+  x86_64/
+    code.bin             verbatim machine-code bytes
+    code.hex             optional instruction-framed hex view (exact byte match)
+    rodata.bin           optional read-only constant bytes
+    convention.md        registers, clobbers, stack bytes, bounds, side-effect class
+    proof-card.md        correctness, size, latency, and throughput records
 ```
 
 Versions start at `0.0.0`. Every new version of a routine is a patch bump (`0.0.1`, `0.0.2`). The
@@ -56,11 +60,11 @@ same string.
 
     <rect x="10" y="16" width="246" height="132" rx="6" fill="var(--ds-background-200)" stroke="var(--ds-gray-alpha-400)" strokeWidth="1.2" />
     <text x="24" y="38" fontFamily="var(--font-geist-mono)" fontSize="11.5" fontWeight="600" fill="var(--ds-gray-1000)">catalog/domain/name@0.0.0/</text>
-    <text x="24" y="60" fontFamily="var(--font-geist-mono)" fontSize="10.8" fill="var(--ds-gray-900)">x86_64.bin (raw bytes)</text>
+    <text x="24" y="60" fontFamily="var(--font-geist-mono)" fontSize="10.8" fill="var(--ds-gray-900)">x86_64/code.bin (raw bytes)</text>
     <text x="24" y="78" fontFamily="var(--font-geist-mono)" fontSize="10.8" fill="var(--ds-gray-900)">contract.json (ABI + bounds)</text>
-    <text x="24" y="96" fontFamily="var(--font-geist-mono)" fontSize="10.8" fill="var(--ds-gray-900)">intent.md + convention.md</text>
+    <text x="24" y="96" fontFamily="var(--font-geist-mono)" fontSize="10.8" fill="var(--ds-gray-900)">intent.md + x86_64/convention</text>
     <text x="24" y="114" fontFamily="var(--font-geist-mono)" fontSize="10.8" fill="var(--ds-gray-900)">tests/public.json + proof-card</text>
-    <text x="24" y="136" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">Optional: x86_64.hex, rodata.bin</text>
+    <text x="24" y="136" fontFamily="var(--font-geist-sans)" fontSize="10.5" fill="var(--ds-gray-900)">Optional: x86_64/code.hex, rodata.bin</text>
 
     <line x1="256" y1="82" x2="298" y2="82" stroke="var(--ds-gray-900)" strokeWidth="1.4" markerEnd="url(#c-arr)" />
 
@@ -107,7 +111,7 @@ the leaf profile and audited as `audited_syscall_primitive`.
 <SpecCard title="zero catalog validate" badge="exit 0 on valid bundle" badgeVariant="green">
   <Kv label="Bundle check">`zero catalog validate --dir catalog/core/find_byte@0.0.0 --json`</Kv>
   <Kv label="Contract only">`zero catalog validate --contract catalog/core/find_byte@0.0.0/contract.json --json`</Kv>
-  <Kv label="Checks performed">Closed schema check of `contract.json` and `manifest.json`, `code_sha256` and `code_bytes` equality with `x86_64.bin`, version match across directory and files, and recomputed per-file digests plus `bundle_digest`.</Kv>
+  <Kv label="Checks performed">Closed schema check of `contract.json` and `manifest.json`, `code_sha256` and `code_bytes` equality with `x86_64/code.bin`, version match across directory and files, and recomputed per-file digests plus `bundle_digest`.</Kv>
 </SpecCard>
 
 ## Current limits

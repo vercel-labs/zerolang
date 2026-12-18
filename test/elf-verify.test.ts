@@ -92,6 +92,11 @@ const LEAF: string = "31c0c3";
 /** The bytes of `catalog/sys/exit@0.0.0`: `mov eax, 231` ; `syscall` ; `jmp -9`. */
 const CATALOG_EXIT: string = "b8e70000000f05ebf7";
 
+/** The digest the shipped `sys/exit` bundle seals itself with, read from its manifest. */
+const EXIT_BUNDLE_DIGEST: string = (JSON.parse(
+  readFileSync(new URL("../catalog/sys/exit@0.0.0/manifest.json", import.meta.url), "utf8"),
+) as { bundle_digest: string }).bundle_digest;
+
 const HEADER_BYTES: number = 0x120;
 const CODE_OFFSET: number = 0x1000;
 const CODE_VA: number = 0x401000;
@@ -860,7 +865,7 @@ function placedProjectDir(): string {
       catalog: {
         id: "sys/exit",
         version: "0.0.0",
-        bundle_digest: "sha256:17ce789f4c8c062f6614bf182bf3145668d76ddeb7222d3435db9589e3aaa0af",
+        bundle_digest: EXIT_BUNDLE_DIGEST,
       },
     },
   ];

@@ -2,7 +2,7 @@
  * Contract-parameterized static verifier for catalog bundles (`zero catalog verify --dir`).
  *
  * Verifies a catalog bundle against its own `contract.json`:
- *   1. Content-addressed bundle integrity (`validateBundleDir`) plus `x86_64.hex` parity.
+ *   1. Content-addressed bundle integrity (`validateBundleDir`) plus `x86_64/code.hex` parity.
  *   2. Instruction decoding (`decodeLeaf`) and ISA profile verdict (`profileVerdictFor`).
  *   3. Independent in-process second-decoder cross-check (`crossCheck` / `builtin-x64`).
  *   4. Reducible CFG, entry-offset boundaries, zero external calls, and monotone loop termination.

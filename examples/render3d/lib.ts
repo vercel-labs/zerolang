@@ -109,11 +109,11 @@ export function buildRender3dElf(repoRoot: string): {
     } else {
       assert.equal(v.ok, true, `${p.dir}: ${v.code} ${v.message}`);
     }
-    const code = readFileSync(join(abs, "x86_64.bin"));
+    const code = readFileSync(join(abs, "x86_64", "code.bin"));
     elf.set(code, 0x1000 + (p.va - 0x401000));
     catalogBytes += code.length;
     if (p.roVa !== undefined) {
-      const ro = readFileSync(join(abs, "rodata.bin"));
+      const ro = readFileSync(join(abs, "x86_64", "rodata.bin"));
       elf.set(ro, 0x2000 + (p.roVa - 0x402000));
     }
   }

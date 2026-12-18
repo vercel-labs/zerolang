@@ -205,7 +205,7 @@ test("standalone layout fails closed on invalid entry, uncovered bytes, raw sysc
   // An audited syscall exception is granted for the bytes of a verified catalog primitive,
   // not for a label, so the case uses the sys/exit bundle as shipped.
   const withAuditedSys = makeBase();
-  const auditedBytes = readFileSync(join(ROOT, "catalog/sys/exit@0.0.0/x86_64.bin"));
+  const auditedBytes = readFileSync(join(ROOT, "catalog/sys/exit@0.0.0/x86_64/code.bin"));
   for (let i = 0; i < auditedBytes.length; i++) {
     withAuditedSys[0x2000 + i] = auditedBytes[i] as number;
   }

@@ -90,8 +90,8 @@ function contractOf(spec: BundleSpec): Record<string, unknown> {
 
 function decodeBundle(spec: BundleSpec): DecodedInsn[] {
   const dir = join(ROOT, spec.dir);
-  const parsed = parseHexInput(readFileSync(join(dir, "x86_64.hex"), "utf8"));
-  if (parsed.ok === false) assert.fail(`${spec.id} x86_64.hex parse failed: ${parsed.error.message}`);
+  const parsed = parseHexInput(readFileSync(join(dir, "x86_64", "code.hex"), "utf8"));
+  if (parsed.ok === false) assert.fail(`${spec.id} x86_64/code.hex parse failed: ${parsed.error.message}`);
   const decoded = decodeLeaf(parsed.bytes);
   if (decoded.ok === false) assert.fail(`${spec.id} decodeLeaf failed: ${decoded.message}`);
   return decoded.insns;
@@ -147,14 +147,14 @@ test("thread and futex bundles pass `catalog validate --dir` and `catalog verify
 
 test("every hex ruler matches the bytes, and every branch lands on an instruction", () => {
   for (const spec of THREAD_ROUTINES) {
-    const path = join(ROOT, spec.dir, "x86_64.hex");
+    const path = join(ROOT, spec.dir, "x86_64", "code.hex");
     const mapped = parseHexWithMap(readFileSync(path, "utf8"), path);
-    if (mapped.ok === false) assert.fail(`${spec.id} x86_64.hex did not parse for the ruler check`);
+    if (mapped.ok === false) assert.fail(`${spec.id} x86_64/code.hex did not parse for the ruler check`);
     const check = checkOffsets(mapped.map, null);
     assert.deepEqual(check.problems, [], `${spec.id} hex ruler or branch comment disagrees with the bytes`);
 
     const parsed = parseHexInput(readFileSync(path, "utf8"));
-    if (parsed.ok === false) assert.fail(`${spec.id} x86_64.hex parse failed: ${parsed.error.message}`);
+    if (parsed.ok === false) assert.fail(`${spec.id} x86_64/code.hex parse failed: ${parsed.error.message}`);
     const decoded = decodeLeaf(parsed.bytes);
     if (decoded.ok === false) assert.fail(`${spec.id} decodeLeaf failed: ${decoded.message}`);
     const boundaries = new Set(decoded.insns.map((insn) => insn.offset));
@@ -170,14 +170,14 @@ test("every hex ruler matches the bytes, and every branch lands on an instructio
   }
 });
 
-test("thread and futex bundles keep x86_64.hex parity and pass both decoders", () => {
+test("thread and futex bundles keep x86_64/code.hex parity and pass both decoders", () => {
   for (const spec of THREAD_ROUTINES) {
     const dir = join(ROOT, spec.dir);
-    const bin = readFileSync(join(dir, "x86_64.bin"));
-    const parsed = parseHexInput(readFileSync(join(dir, "x86_64.hex"), "utf8"));
-    if (parsed.ok === false) assert.fail(`${spec.id} x86_64.hex parse failed: ${parsed.error.message}`);
+    const bin = readFileSync(join(dir, "x86_64", "code.bin"));
+    const parsed = parseHexInput(readFileSync(join(dir, "x86_64", "code.hex"), "utf8"));
+    if (parsed.ok === false) assert.fail(`${spec.id} x86_64/code.hex parse failed: ${parsed.error.message}`);
     assert.equal(bin.length, spec.codeBytes, `${spec.id} code_bytes`);
-    assert.deepEqual(Array.from(bin), parsed.bytes, `${spec.id} x86_64.bin disagrees with x86_64.hex`);
+    assert.deepEqual(Array.from(bin), parsed.bytes, `${spec.id} x86_64/code.bin disagrees with x86_64/code.hex`);
 
     const decoded = decodeLeaf(parsed.bytes);
     if (decoded.ok === false) assert.fail(`${spec.id} decodeLeaf failed: ${decoded.message}`);
@@ -355,7 +355,7 @@ test("tampered manifests and code bytes are refused", () => {
     // A flipped code byte breaks the manifest seal.
     const binDir = join(root, "bin");
     cpSync(join(ROOT, spec.dir), binDir, { recursive: true });
-    const binPath = join(binDir, "x86_64.bin");
+    const binPath = join(binDir, "x86_64", "code.bin");
     const bytes = readFileSync(binPath);
     bytes[0] = (bytes[0] as number) ^ 0x01;
     writeFileSync(binPath, bytes);
@@ -379,7 +379,7 @@ test("tampered manifests and code bytes are refused", () => {
     cpSync(join(ROOT, spec.dir), missingDir, { recursive: true });
     const missingManifestPath = join(missingDir, "manifest.json");
     const missing = JSON.parse(readFileSync(missingManifestPath, "utf8")) as { files: Record<string, string> };
-    delete missing.files["proof-card.md"];
+    delete missing.files["x86_64/proof-card.md"];
     writeFileSync(missingManifestPath, JSON.stringify(missing, null, 2) + "\n", "utf8");
     const missingRes = runCli(["catalog", "validate", "--dir", missingDir, "--json"]);
     assert.equal(missingRes.status, 1, missingRes.stdout + missingRes.stderr);

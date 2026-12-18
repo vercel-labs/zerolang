@@ -107,6 +107,7 @@ function parseContractObj(obj: Record<string, unknown>) {
 function createTempBundle(options?: { withRodata?: boolean; tamperCode?: boolean; tamperBundleDigest?: boolean }): string {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-bundle-"));
   mkdirSync(join(dir, "tests"), { recursive: true });
+  mkdirSync(join(dir, "x86_64"), { recursive: true });
 
   // Hand-authored 15-byte render/q16_mul (movsxd rax,edi; movsxd rcx,esi; imul rax,rcx; sar rax,16; ret)
   const codeBytes = Buffer.from([
@@ -155,13 +156,13 @@ function createTempBundle(options?: { withRodata?: boolean; tamperCode?: boolean
   const fileContents = new Map<string, Buffer>([
     ["intent.md", Buffer.from("# render/q16_mul\nQ16.16 signed fixed-point multiply.\n", "utf8")],
     ["contract.json", Buffer.from(JSON.stringify(contractObj, null, 2) + "\n", "utf8")],
-    ["convention.md", Buffer.from("rdi=a, rsi=b -> rax=prod\n", "utf8")],
-    ["x86_64.bin", codeBytes],
     ["tests/public.json", Buffer.from('{"cases":[]}\n', "utf8")],
-    ["proof-card.md", Buffer.from("# Proof card\n", "utf8")],
+    ["x86_64/convention.md", Buffer.from("rdi=a, rsi=b -> rax=prod\n", "utf8")],
+    ["x86_64/code.bin", codeBytes],
+    ["x86_64/proof-card.md", Buffer.from("# Proof card\n", "utf8")],
   ]);
   if (options?.withRodata) {
-    fileContents.set("rodata.bin", rodataBytes);
+    fileContents.set("x86_64/rodata.bin", rodataBytes);
   }
 
   const filesMap: Record<string, string> = {};
@@ -189,7 +190,7 @@ function createTempBundle(options?: { withRodata?: boolean; tamperCode?: boolean
   if (options?.tamperCode) {
     const tampered = Buffer.from(codeBytes);
     tampered[0] = (tampered[0] as number) ^ 0xff;
-    writeFileSync(join(dir, "x86_64.bin"), tampered);
+    writeFileSync(join(dir, "x86_64", "code.bin"), tampered);
   }
 
   return dir;
@@ -469,7 +470,31 @@ test("CLI `catalog validate --dir` accepts a valid bundle with and without rodat
   }
 });
 
-test("CLI `catalog validate --dir` rejects tampered x86_64.bin with catalog-digest-mismatch", () => {
+test("validateManifest rejects a manifest that keeps the flat legacy architecture paths", () => {
+  const raw = parseJson(
+    JSON.stringify({
+      schema: "zerolang-manifest-v1",
+      id: "core/fnv1a_64",
+      version: "0.0.0",
+      files: {
+        "intent.md": VALID_SHA,
+        "contract.json": VALID_SHA,
+        "convention.md": VALID_SHA,
+        "x86_64.bin": VALID_SHA,
+        "tests/public.json": VALID_SHA,
+        "proof-card.md": VALID_SHA,
+      },
+      bundle_digest: VALID_SHA,
+    }),
+  );
+  assert.equal(raw.ok, true);
+  if (raw.ok) {
+    const res = validateManifest(raw.value);
+    assert.equal(res.ok, false);
+  }
+});
+
+test("CLI `catalog validate --dir` rejects tampered x86_64/code.bin with catalog-digest-mismatch", () => {
   const dir = createTempBundle({ tamperCode: true });
   const result = runCli(["catalog", "validate", "--dir", dir, "--json"]);
   assert.equal(result.status, 1);
@@ -505,7 +530,7 @@ test("CLI `catalog` usage errors return exit 2", () => {
 
 test("CLI `catalog validate --dir` rejects symlinks inside a bundle directory", () => {
   const dir = createTempBundle();
-  const target = join(dir, "x86_64.bin");
+  const target = join(dir, "x86_64", "code.bin");
   unlinkSync(target);
   symlinkSync(join(dir, "intent.md"), target);
   const result = runCli(["catalog", "validate", "--dir", dir, "--json"]);
@@ -517,7 +542,7 @@ test("CLI `catalog validate --dir` rejects symlinks inside a bundle directory", 
 
 test("CLI `catalog validate --dir` rejects an oversized bundle file", () => {
   const dir = createTempBundle();
-  const target = join(dir, "proof-card.md");
+  const target = join(dir, "x86_64", "proof-card.md");
   unlinkSync(target);
   writeFileSync(target, "");
   truncateSync(target, 16 * 1024 * 1024 + 1);
@@ -530,7 +555,7 @@ test("CLI `catalog validate --dir` rejects an oversized bundle file", () => {
 
 test("CLI `catalog validate --dir` rejects a bundle entry that is not a regular file", () => {
   const dir = createTempBundle();
-  const target = join(dir, "convention.md");
+  const target = join(dir, "x86_64", "convention.md");
   unlinkSync(target);
   mkdirSync(target);
   const result = runCli(["catalog", "validate", "--dir", dir, "--json"]);
@@ -543,7 +568,7 @@ test("CLI `catalog validate --dir` rejects a bundle entry that is not a regular 
 test("CLI `catalog verify --contract --hex` verifies bytes against a contract and refuses bad bytes", () => {
   const dir = join(ROOT, "catalog/core/memcpy@0.0.0");
   const contractFile = join(dir, "contract.json");
-  const bin = readFileSync(join(dir, "x86_64.bin"));
+  const bin = readFileSync(join(dir, "x86_64", "code.bin"));
   const hex = Array.from(bin, (b) => b.toString(16).padStart(2, "0")).join(" ");
   const ok = runCli(["catalog", "verify", "--contract", contractFile, "--hex", hex, "--json"]);
   assert.equal(ok.status, 0, ok.stdout);
@@ -566,7 +591,7 @@ test("CLI `catalog verify --contract --hex` verifies bytes against a contract an
 test("CLI `catalog verify --contract --hex` refuses bytes whose length or digest disagrees with the contract", () => {
   const dir = join(ROOT, "catalog/sys/close@0.0.0");
   const contractFile = join(dir, "contract.json");
-  const bin = readFileSync(join(dir, "x86_64.bin"));
+  const bin = readFileSync(join(dir, "x86_64", "code.bin"));
   const exactHex = Array.from(bin, (b) => b.toString(16).padStart(2, "0")).join(" ");
 
   const exact = runCli(["catalog", "verify", "--contract", contractFile, "--hex", exactHex, "--json"]);
