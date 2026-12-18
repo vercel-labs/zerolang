@@ -275,12 +275,19 @@ async function start() {
   let baseH = 1080;
   let renderW = 1080;
   let renderH = 1080;
+  let pendingCssW = 0;
+  let pendingCssH = 0;
+  let resizePending = false;
+  let resizeSettlePending = false;
+  let lastResizeAt = 0;
+  let wavesUploaded = false;
   let resScale = MAX_DRS_SCALE;
   let safeCeiling = MAX_DRS_SCALE;
   let drsCooldown = 0;
   let slowStreak = 0;
   let goodStreak = 0;
   let emaDt = TARGET_FRAME_MS;
+  const whPatch = new Float32Array(2);
 
   function computeBaseDims(cssW, cssH) {
     if (forcedW >= 64 && forcedH >= 64) {
@@ -296,38 +303,94 @@ async function start() {
     return [w, h];
   }
 
-  function applySurfaceSize(nextW, nextH) {
+  function computeScaledDims(bw, bh, scale) {
+    const sw = Math.max(64, Math.min(maxTex, Math.round(bw * scale) & ~1));
+    const sh = Math.max(64, Math.min(maxTex, Math.round(bh * scale) & ~1));
+    return [sw, sh];
+  }
+
+  // Only updates canvas backing size immediately before encoding a draw pass so the
+  // swapchain is never left cleared/blank between resize and paint.
+  function syncBackingSize(nextW, nextH) {
     const w = Math.max(64, Math.min(maxTex, nextW | 0));
     const h = Math.max(64, Math.min(maxTex, nextH | 0));
-    if (canvas.width === w && canvas.height === h && renderW === w && renderH === h) return false;
     renderW = w;
     renderH = h;
-    canvas.width = w;
-    canvas.height = h;
-    context.configure({ device, format, alphaMode: "opaque" });
-    return true;
-  }
-
-  function updateContainerSize(cssW, cssH) {
-    const [nw, nh] = computeBaseDims(cssW, cssH);
-    const baseChanged = nw !== baseW || nh !== baseH;
-    baseW = nw;
-    baseH = nh;
-    if (baseChanged) {
-      resScale = MAX_DRS_SCALE;
-      safeCeiling = MAX_DRS_SCALE;
-      drsCooldown = 12;
-      slowStreak = 0;
-      goodStreak = 0;
-      emaDt = TARGET_FRAME_MS;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
     }
-    const sw = Math.max(64, Math.min(maxTex, Math.round(baseW * resScale) & ~1));
-    const sh = Math.max(64, Math.min(maxTex, Math.round(baseH * resScale) & ~1));
-    return applySurfaceSize(sw, sh);
   }
 
-  function updateDrs(dt) {
+  function encodeAndSubmitPass() {
+    const enc = device.createCommandEncoder();
+    const pass = enc.beginRenderPass({
+      colorAttachments: [{
+        view: context.getCurrentTexture().createView(),
+        clearValue: { r: 0, g: 0, b: 0, a: 1 },
+        loadOp: "clear",
+        storeOp: "store",
+      }],
+    });
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, bindGroup);
+    pass.draw(3, 1, 0, 0);
+    pass.end();
+    device.queue.submit([enc.finish()]);
+  }
+
+  // Synchronous redraw using already-uploaded wave textures so a ResizeObserver tick
+  // that fires after rAF in the same vsync never paints a blank or stretched frame.
+  function redrawAtNewSize(nextW, nextH) {
+    syncBackingSize(nextW, nextH);
+    whPatch[0] = renderW;
+    whPatch[1] = renderH;
+    device.queue.writeBuffer(uBuf, 0, whPatch);
+    encodeAndSubmitPass();
+    if (window.__ocean) {
+      window.__ocean.width = renderW;
+      window.__ocean.height = renderH;
+      window.__ocean.size = renderW;
+    }
+  }
+
+  function resolvePendingResize(now) {
+    if (resizePending) {
+      resizePending = false;
+      const [nw, nh] = computeBaseDims(pendingCssW, pendingCssH);
+      if (nw !== baseW || nh !== baseH) {
+        baseW = nw;
+        baseH = nh;
+        // Hold current resScale steady during active drag to avoid resolution flicker;
+        // cap smoothly if dragging much larger than the active pixel budget.
+        if (drsEnabled && safeCeiling < MAX_DRS_SCALE) {
+          const curPixels = baseW * baseH * resScale * resScale;
+          if (curPixels > 2.4e6) {
+            resScale = Math.max(MIN_DRS_SCALE, Math.min(resScale, Math.round(Math.sqrt(2.1e6 / (baseW * baseH)) * 100) / 100));
+          }
+        }
+        drsCooldown = 20;
+        slowStreak = 0;
+        goodStreak = 0;
+        emaDt = TARGET_FRAME_MS;
+        resizeSettlePending = true;
+      }
+    }
+    if (resizeSettlePending && now - lastResizeAt >= 400) {
+      resizeSettlePending = false;
+      safeCeiling = MAX_DRS_SCALE;
+      // If window settled small enough for native 60 fps, allow smooth upscale back to 100%
+      if (drsEnabled && baseW * baseH <= 1.6e6 && resScale < MAX_DRS_SCALE) {
+        resScale = MAX_DRS_SCALE;
+        drsCooldown = 12;
+      }
+    }
+    return computeScaledDims(baseW, baseH, resScale);
+  }
+
+  function updateDrs(dt, now) {
     if (!drsEnabled || dt <= 0 || dt > 250) return;
+    if (now - lastResizeAt < 350) return;
     emaDt = emaDt * 0.78 + dt * 0.22;
     if (drsCooldown > 0) {
       drsCooldown -= 1;
@@ -343,10 +406,7 @@ async function start() {
       if (next < resScale) {
         safeCeiling = Math.min(safeCeiling, Math.max(MIN_DRS_SCALE, +(resScale - 0.04).toFixed(2)));
         resScale = next;
-        const sw = Math.max(64, Math.min(maxTex, Math.round(baseW * resScale) & ~1));
-        const sh = Math.max(64, Math.min(maxTex, Math.round(baseH * resScale) & ~1));
-        applySurfaceSize(sw, sh);
-        drsCooldown = 14;
+        drsCooldown = 18;
         slowStreak = 0;
         goodStreak = 0;
         emaDt = TARGET_FRAME_MS;
@@ -358,10 +418,7 @@ async function start() {
       goodStreak += 1;
       if (goodStreak >= 180 && resScale < safeCeiling) {
         resScale = Math.min(safeCeiling, Math.round((resScale + 0.03) * 100) / 100);
-        const sw = Math.max(64, Math.min(maxTex, Math.round(baseW * resScale) & ~1));
-        const sh = Math.max(64, Math.min(maxTex, Math.round(baseH * resScale) & ~1));
-        applySurfaceSize(sw, sh);
-        drsCooldown = 20;
+        drsCooldown = 24;
         goodStreak = 0;
       }
     } else {
@@ -370,7 +427,13 @@ async function start() {
   }
 
   const initRect = stage.getBoundingClientRect();
-  updateContainerSize(initRect.width || window.innerWidth, initRect.height || window.innerHeight);
+  pendingCssW = initRect.width || window.innerWidth;
+  pendingCssH = initRect.height || window.innerHeight;
+  [baseW, baseH] = computeBaseDims(pendingCssW, pendingCssH);
+  [renderW, renderH] = computeScaledDims(baseW, baseH, resScale);
+  canvas.width = renderW;
+  canvas.height = renderH;
+  context.configure({ device, format, alphaMode: "opaque" });
 
   // Initial step_frame bakes static h0(k), tLUT (256x256), and tCap (128x128) once in Wasm; upload static LUTs once
   exp.step_frame(renderW, renderH, 0, flags);
@@ -440,10 +503,11 @@ async function start() {
     };
   }
 
-  function submitFrame(tMs, waitForGpu) {
+  function submitFrame(tMs, waitForGpu, targetW = renderW, targetH = renderH) {
     const ms = ((tMs % LOOP_MS) + LOOP_MS) % LOOP_MS | 0;
     const f0 = performance.now();
-    exp.step_frame(renderW, renderH, ms, flags);
+    // Keep the previous canvas backing size displayed until the new frame is ready to present.
+    exp.step_frame(targetW, targetH, ms, flags);
     const f1 = performance.now();
     device.queue.writeBuffer(uBuf, 0, memBytes, specs[0].offset, specs[0].length);
     device.queue.writeBuffer(bMaxBuf, 0, memBytes, specs[5].offset, specs[5].length);
@@ -452,21 +516,10 @@ async function start() {
     uploadTex(tSL0, 2, 256, 256, 2);
     uploadTex(tHD1, 3, 256, 256, 4);
     uploadTex(tSL1, 4, 256, 256, 2);
+    wavesUploaded = true;
 
-    const enc = device.createCommandEncoder();
-    const pass = enc.beginRenderPass({
-      colorAttachments: [{
-        view: context.getCurrentTexture().createView(),
-        clearValue: { r: 0, g: 0, b: 0, a: 1 },
-        loadOp: "clear",
-        storeOp: "store",
-      }],
-    });
-    pass.setPipeline(pipeline);
-    pass.setBindGroup(0, bindGroup);
-    pass.draw(3, 1, 0, 0);
-    pass.end();
-    device.queue.submit([enc.finish()]);
+    syncBackingSize(targetW, targetH);
+    encodeAndSubmitPass();
 
     const wasmMs = f1 - f0;
     if (samples.wasmMs.length < 4096) samples.wasmMs.push(wasmMs);
@@ -548,15 +601,34 @@ async function start() {
     resetStats,
     stats,
     renderAt,
-    resize: (w, h) => { applySurfaceSize(w, h === undefined ? w : h); resetStats(); },
+    resize: (w, h) => {
+      const tw = w | 0;
+      const th = (h === undefined ? w : h) | 0;
+      baseW = tw;
+      baseH = th;
+      if (wavesUploaded) redrawAtNewSize(tw, th);
+      else syncBackingSize(tw, th);
+      resetStats();
+    },
   };
 
   const ro = new ResizeObserver((entries) => {
-    const entry = entries[0];
+    const entry = entries[entries.length - 1];
     if (!entry) return;
     const { width, height } = entry.contentRect;
-    if (width > 0 && height > 0) {
-      updateContainerSize(width, height);
+    if (width <= 0 || height <= 0) return;
+    pendingCssW = width;
+    pendingCssH = height;
+    resizePending = true;
+    lastResizeAt = performance.now();
+    // In HTML's rendering order, ResizeObserver runs after rAF and right before paint.
+    // Redraw synchronously with the existing GPU wave textures so this vsync paints the
+    // exact new aspect ratio with zero blank, black, or stretched frames.
+    if (wavesUploaded && !manual) {
+      const [tw, th] = resolvePendingResize(lastResizeAt);
+      if (tw !== renderW || th !== renderH) {
+        redrawAtNewSize(tw, th);
+      }
     }
   });
   ro.observe(stage);
@@ -583,10 +655,14 @@ async function start() {
         if (prevRaf > 0) {
           const dt = now - prevRaf;
           if (samples.rafDt.length < 4096) samples.rafDt.push(dt);
-          updateDrs(dt);
+          updateDrs(dt, now);
         }
         prevRaf = now;
-        submitFrame((now - t0) % LOOP_MS, false);
+        const [tw, th] = resolvePendingResize(now);
+        submitFrame((now - t0) % LOOP_MS, false, tw, th);
+      } else if (resizePending && wavesUploaded) {
+        const [tw, th] = resolvePendingResize(now);
+        if (tw !== renderW || th !== renderH) redrawAtNewSize(tw, th);
       }
       requestAnimationFrame(tick);
     }
