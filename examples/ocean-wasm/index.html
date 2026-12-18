@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ocean-wasm — SIMD WebAssembly FFT ocean + WebGPU</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: #000;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  canvas {
+    width: min(100vw, 100vh);
+    height: min(100vw, 100vh);
+    display: block;
+  }
+  #hud {
+    position: fixed;
+    left: 12px;
+    bottom: 12px;
+    padding: 5px 9px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.56);
+    color: rgba(235, 245, 255, 0.92);
+    font-size: 12px;
+    letter-spacing: 0.02em;
+    pointer-events: none;
+    user-select: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">ocean-wasm · initializing WebGPU…</div>
+<script type="module">
+const LOOP_MS = 10000;
+const params = new URLSearchParams(location.search);
+const hideHud = params.get("hud") === "0";
+const manual = params.get("manual") === "1";
+const forcedSize = Number(params.get("size") || "0");
+const wantF32 = params.get("f32") === "1";
+let flags = Number(params.get("flags") || "0") | 0;
+let paused = false;
+
+const canvas = document.getElementById("c");
+const hud = document.getElementById("hud");
+if (hideHud) hud.style.display = "none";
+
+function computeSquareSize(maxTex) {
+  if (forcedSize >= 64) return Math.min(maxTex, forcedSize | 0);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const side = Math.floor(Math.min(window.innerWidth, window.innerHeight) * dpr);
+  return Math.max(64, Math.min(maxTex, side & ~1));
+}
+
+function percentile(sorted, p) {
+  if (!sorted.length) return 0;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)));
+  return sorted[idx];
+}
+
+// Fast IEEE-754 float32 -> float16 converter (uses native Float16Array when available)
+const f32Tmp = new Float32Array(1);
+const u32Tmp = new Uint32Array(f32Tmp.buffer);
+function packF16(srcF32, dstU16) {
+  if (typeof Float16Array !== "undefined") {
+    const f16View = new Float16Array(dstU16.buffer, dstU16.byteOffset, dstU16.length);
+    f16View.set(srcF32);
+    return;
+  }
+  for (let i = 0; i < srcF32.length; i++) {
+    f32Tmp[0] = srcF32[i];
+    const x = u32Tmp[0];
+    const s = (x >>> 16) & 0x8000;
+    let e = ((x >>> 23) & 0xff) - 112;
+    const m = x & 0x7fffff;
+    if (e <= 0) dstU16[i] = s;
+    else if (e >= 31) dstU16[i] = s | 0x7c00;
+    else dstU16[i] = s | (e << 10) | (m >>> 13);
+  }
+}
+
+async function start() {
+  if (!navigator.gpu) {
+    hud.textContent = "WebGPU is unavailable in this browser or context (requires HTTPS or localhost)";
+    return;
+  }
+  const adapter = (await navigator.gpu.requestAdapter({ powerPreference: "high-performance" })) ||
+    (await navigator.gpu.requestAdapter()) ||
+    (await navigator.gpu.requestAdapter({ forceFallbackAdapter: true }));
+  if (!adapter) {
+    hud.textContent = "No WebGPU adapter available";
+    return;
+  }
+  const useF32 = wantF32 && adapter.features.has("float32-filterable");
+  const texMode = useF32 ? "f32" : "f16";
+  const adapterInfo = adapter.info || {};
+  const adapterLabel = [adapterInfo.vendor, adapterInfo.architecture, adapterInfo.description]
+    .filter(Boolean).join(" / ") || "webgpu";
+  const device = await adapter.requestDevice({
+    requiredFeatures: useF32 ? ["float32-filterable"] : [],
+  });
+  const maxTex = Math.min(device.limits.maxTextureDimension2D || 4096, 4096);
+  const context = canvas.getContext("webgpu");
+  const format = navigator.gpu.getPreferredCanvasFormat();
+
+  const [wasmRes, wgslRes] = await Promise.all([
+    fetch("./ocean.wasm"),
+    fetch("./ocean.wgsl"),
+  ]);
+  if (!wasmRes.ok) throw new Error("Failed to load ocean.wasm (pack examples/ocean-wasm/ocean.hex first)");
+  if (!wgslRes.ok) throw new Error("Failed to load ocean.wgsl");
+  const wasmBytes = new Uint8Array(await wasmRes.arrayBuffer());
+  const wgslCode = await wgslRes.text();
+
+  const { instance } = await WebAssembly.instantiate(wasmBytes);
+  const exp = instance.exports;
+  const memBuf = exp.memory.buffer;
+  const memBytes = new Uint8Array(memBuf);
+  const tblPtr = exp.buffer_table_ptr();
+  const tbl = new Uint32Array(memBuf, tblPtr, 18);
+  const specs = [];
+  for (let i = 0; i < 9; i++) {
+    specs.push({ offset: tbl[i * 2], length: tbl[i * 2 + 1] });
+  }
+
+  // Uniform + 32x32 block bound storage buffers
+  const uBuf = device.createBuffer({ size: specs[0].length, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const bMaxBuf = device.createBuffer({ size: specs[5].length, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const bMinBuf = device.createBuffer({ size: specs[6].length, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+
+  const rgbaFmt = useF32 ? "rgba32float" : "rgba16float";
+  const rgFmt = useF32 ? "rg32float" : "rg16float";
+  const mkTex = (w, h, fmt) => device.createTexture({
+    size: [w, h, 1],
+    format: fmt,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  const tHD0 = mkTex(256, 256, rgbaFmt);
+  const tSL0 = mkTex(256, 256, rgFmt);
+  const tHD1 = mkTex(256, 256, rgbaFmt);
+  const tSL1 = mkTex(256, 256, rgFmt);
+  const tLUT = mkTex(256, 256, rgbaFmt);
+  const tCap = mkTex(128, 128, rgbaFmt);
+
+  // Scratch conversion buffers when running core rgba16float/rg16float mode
+  const f16Rgba256 = useF32 ? null : new Uint16Array(256 * 256 * 4);
+  const f16Rg256 = useF32 ? null : new Uint16Array(256 * 256 * 2);
+  const f16Rgba128 = useF32 ? null : new Uint16Array(128 * 128 * 4);
+
+  function uploadTex(tex, specIdx, w, h, channels) {
+    const s = specs[specIdx];
+    if (useF32) {
+      device.queue.writeTexture(
+        { texture: tex },
+        memBytes.subarray(s.offset, s.offset + s.length),
+        { bytesPerRow: w * channels * 4, rowsPerImage: h },
+        { width: w, height: h, depthOrArrayLayers: 1 },
+      );
+    } else {
+      const dst = w === 128 ? f16Rgba128 : (channels === 4 ? f16Rgba256 : f16Rg256);
+      packF16(new Float32Array(memBuf, s.offset, w * h * channels), dst);
+      device.queue.writeTexture(
+        { texture: tex },
+        dst,
+        { bytesPerRow: w * channels * 2, rowsPerImage: h },
+        { width: w, height: h, depthOrArrayLayers: 1 },
+      );
+    }
+  }
+
+  const sampler = device.createSampler({
+    addressModeU: "repeat",
+    addressModeV: "repeat",
+    magFilter: "linear",
+    minFilter: "linear",
+  });
+
+  const shaderModule = device.createShaderModule({ code: wgslCode });
+  const pipeline = device.createRenderPipeline({
+    layout: "auto",
+    vertex: { module: shaderModule, entryPoint: "vs_main" },
+    fragment: { module: shaderModule, entryPoint: "fs_main", targets: [{ format }] },
+    primitive: { topology: "triangle-list" },
+  });
+
+  const bindGroup = device.createBindGroup({
+    layout: pipeline.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: uBuf } },
+      { binding: 1, resource: sampler },
+      { binding: 2, resource: tHD0.createView() },
+      { binding: 3, resource: tSL0.createView() },
+      { binding: 4, resource: tHD1.createView() },
+      { binding: 5, resource: tSL1.createView() },
+      { binding: 6, resource: tLUT.createView() },
+      { binding: 7, resource: tCap.createView() },
+      { binding: 8, resource: { buffer: bMaxBuf } },
+      { binding: 9, resource: { buffer: bMinBuf } },
+    ],
+  });
+
+  let size = computeSquareSize(maxTex);
+  function configureCanvas(nextSize) {
+    size = Math.max(64, Math.min(maxTex, nextSize | 0));
+    canvas.width = size;
+    canvas.height = size;
+    context.configure({ device, format, alphaMode: "opaque" });
+  }
+  configureCanvas(size);
+
+  // Initial step_frame bakes static h0(k), tLUT (256x256), and tCap (128x128) once in Wasm; upload static LUTs once!
+  exp.step_frame(size, size, 0, flags);
+  uploadTex(tLUT, 7, 256, 256, 4);
+  uploadTex(tCap, 8, 128, 128, 4);
+
+  let t0 = performance.now();
+  let elapsedAtPause = 0;
+  let frames = 0;
+  let totalWasmMs = 0;
+  let totalGpuMs = 0;
+  let totalFrameMs = 0;
+  let gpuDoneCount = 0;
+  let fpsFrames = 0;
+  let fpsMark = performance.now();
+  let liveFps = 0;
+  let prevRaf = 0;
+  const samples = { rafDt: [], wasmMs: [], gpuMs: [] };
+
+  function resetStats() {
+    frames = 0;
+    totalWasmMs = 0;
+    totalGpuMs = 0;
+    totalFrameMs = 0;
+    gpuDoneCount = 0;
+    fpsFrames = 0;
+    fpsMark = performance.now();
+    prevRaf = 0;
+    samples.rafDt.length = 0;
+    samples.wasmMs.length = 0;
+    samples.gpuMs.length = 0;
+  }
+
+  function stats() {
+    const dtS = samples.rafDt.slice().sort((a, b) => a - b);
+    const wmS = samples.wasmMs.slice().sort((a, b) => a - b);
+    const gmS = samples.gpuMs.slice().sort((a, b) => a - b);
+    const medDt = percentile(dtS, 0.50);
+    const p99Dt = percentile(dtS, 0.99);
+    const meanDt = dtS.length ? dtS.reduce((a, b) => a + b, 0) / dtS.length : 0;
+    return {
+      adapter: adapterLabel,
+      texMode,
+      adapterInfo: window.__ocean.adapterInfo,
+      size,
+      windowInner: [window.innerWidth, window.innerHeight],
+      dpr: window.devicePixelRatio || 1,
+      frames,
+      rafSamples: dtS.length,
+      medianFps: medDt > 0 ? +(1000 / medDt).toFixed(2) : 0,
+      p1LowFps: p99Dt > 0 ? +(1000 / p99Dt).toFixed(2) : 0,
+      meanFps: meanDt > 0 ? +(1000 / meanDt).toFixed(2) : 0,
+      medianRafMs: +medDt.toFixed(2),
+      p99RafMs: +p99Dt.toFixed(2),
+      medianWasmMs: +percentile(wmS, 0.50).toFixed(2),
+      p99WasmMs: +percentile(wmS, 0.99).toFixed(2),
+      meanWasmMs: wmS.length ? +(wmS.reduce((a, b) => a + b, 0) / wmS.length).toFixed(2) : 0,
+      medianGpuMs: +percentile(gmS, 0.50).toFixed(2),
+      p99GpuMs: +percentile(gmS, 0.99).toFixed(2),
+      gpuSamples: gmS.length,
+    };
+  }
+
+  function submitFrame(tMs, waitForGpu) {
+    const ms = ((tMs % LOOP_MS) + LOOP_MS) % LOOP_MS | 0;
+    const f0 = performance.now();
+    exp.step_frame(size, size, ms, flags);
+    const f1 = performance.now();
+    device.queue.writeBuffer(uBuf, 0, memBytes, specs[0].offset, specs[0].length);
+    device.queue.writeBuffer(bMaxBuf, 0, memBytes, specs[5].offset, specs[5].length);
+    device.queue.writeBuffer(bMinBuf, 0, memBytes, specs[6].offset, specs[6].length);
+    uploadTex(tHD0, 1, 256, 256, 4);
+    uploadTex(tSL0, 2, 256, 256, 2);
+    uploadTex(tHD1, 3, 256, 256, 4);
+    uploadTex(tSL1, 4, 256, 256, 2);
+
+    const enc = device.createCommandEncoder();
+    const pass = enc.beginRenderPass({
+      colorAttachments: [{
+        view: context.getCurrentTexture().createView(),
+        clearValue: { r: 0, g: 0, b: 0, a: 1 },
+        loadOp: "clear",
+        storeOp: "store",
+      }],
+    });
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, bindGroup);
+    pass.draw(3, 1, 0, 0);
+    pass.end();
+    device.queue.submit([enc.finish()]);
+
+    const wasmMs = f1 - f0;
+    if (samples.wasmMs.length < 4096) samples.wasmMs.push(wasmMs);
+    totalWasmMs += wasmMs;
+    frames += 1;
+    fpsFrames += 1;
+
+    const doneP = device.queue.onSubmittedWorkDone().then(() => {
+      const f2 = performance.now();
+      const gpuMs = f2 - f1;
+      const frameMs = f2 - f0;
+      gpuDoneCount += 1;
+      totalGpuMs += gpuMs;
+      totalFrameMs += frameMs;
+      if (samples.gpuMs.length < 4096) samples.gpuMs.push(gpuMs);
+      Object.assign(window.__ocean, {
+        avgGpuMs: totalGpuMs / gpuDoneCount,
+        avgFrameMs: totalFrameMs / gpuDoneCount,
+        fps: totalFrameMs > 0 ? (gpuDoneCount * 1000) / totalFrameMs : 0,
+      });
+      return frameMs;
+    });
+
+    const now = performance.now();
+    const dt = now - fpsMark;
+    if (dt >= 500 || frames === 1) {
+      liveFps = dt > 0 ? (fpsFrames * 1000) / dt : 0;
+      fpsFrames = 0;
+      fpsMark = now;
+      hud.textContent =
+        "ocean-wasm (" + wasmBytes.length.toLocaleString() + " B) + WebGPU [" + adapterLabel + " " + texMode + "] · " +
+        size + "x" + size + " · " + liveFps.toFixed(1) + " fps (wasm " + wasmMs.toFixed(1) + " ms)";
+    }
+    Object.assign(window.__ocean, {
+      frames,
+      liveFps,
+      avgWasmMs: totalWasmMs / frames,
+      tMs: ms,
+      size,
+      flags,
+    });
+    return waitForGpu ? doneP : Promise.resolve(wasmMs);
+  }
+
+  async function renderAt(tMs) {
+    return submitFrame(tMs, true);
+  }
+
+  window.__ocean = {
+    ready: true,
+    wasmBytes: wasmBytes.length,
+    adapter: adapterLabel,
+    texMode,
+    adapterInfo: {
+      vendor: adapterInfo.vendor || "",
+      architecture: adapterInfo.architecture || "",
+      device: adapterInfo.device || "",
+      description: adapterInfo.description || "",
+      isFallbackAdapter: !!adapter.isFallbackAdapter,
+    },
+    size,
+    frames: 0,
+    fps: 0,
+    liveFps: 0,
+    avgWasmMs: 0,
+    avgGpuMs: 0,
+    avgFrameMs: 0,
+    tMs: 0,
+    flags,
+    samples,
+    resetStats,
+    stats,
+    renderAt,
+    resize: (s) => { configureCanvas(s); resetStats(); },
+  };
+
+  window.addEventListener("resize", () => {
+    if (forcedSize >= 64) return;
+    const next = computeSquareSize(maxTex);
+    if (next !== size) { configureCanvas(next); resetStats(); }
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "1") flags = 0;
+    else if (e.key === "2") flags = 2;
+    else if (e.key === "3") flags = 4;
+    else if (e.key === " ") {
+      e.preventDefault();
+      if (!paused) {
+        elapsedAtPause = (performance.now() - t0) % LOOP_MS;
+        paused = true;
+      } else {
+        t0 = performance.now() - elapsedAtPause;
+        paused = false;
+      }
+    }
+  });
+
+  if (!manual) {
+    function tick(now) {
+      if (!paused) {
+        if (prevRaf > 0 && samples.rafDt.length < 4096) {
+          samples.rafDt.push(now - prevRaf);
+        }
+        prevRaf = now;
+        submitFrame((now - t0) % LOOP_MS, false);
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }
+}
+
+start().catch((err) => {
+  hud.textContent = "ocean-wasm error: " + String(err);
+  console.error(err);
+});
+</script>
+</body>
+</html>
