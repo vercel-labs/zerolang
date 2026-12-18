@@ -782,6 +782,16 @@ function transferInsnArm64(
     insn.dstReg !== null &&
     archNormalizeReg(arch, insn.dstReg) === profile.stackReg
   ) {
+    // A narrow spelling of the stack pointer only moves the low half of the address, so
+    // the register keeps a value the frame cannot be placed at: refuse it instead of
+    // stepping the depth as though the whole pointer had moved.
+    if (
+      insn.dstReg !== profile.stackReg ||
+      (insn.srcReg !== null && insn.srcReg !== profile.stackReg) ||
+      (arch.id === "linux-aarch64" && insn.opWidth !== 64)
+    ) {
+      return "narrow-stack-arith";
+    }
     if (
       insn.operandModifier ||
       insn.srcReg === null ||
@@ -1596,15 +1606,32 @@ export function applyInsn(
   const next = copyState(state);
 
   for (const written of insn.writesRegs) {
-    if (written === profile.stackReg && insn.opName !== "push" && insn.opName !== "pop") {
+    if (archNormalizeReg(arch, written) === profile.stackReg && insn.opName !== "push" && insn.opName !== "pop") {
       if (arch.id === "linux-aarch64") {
+        // Only the 64-bit spelling names the stack pointer. `wsp` is the low half of the
+        // same register, and an arithmetic write through it truncates the address the
+        // frame is placed at, which no depth the analysis tracks can describe.
+        const narrowSpelling =
+          (insn.dstReg !== null && insn.dstReg !== profile.stackReg && archNormalizeReg(arch, insn.dstReg) === profile.stackReg) ||
+          (insn.srcReg !== null && insn.srcReg !== profile.stackReg && archNormalizeReg(arch, insn.srcReg) === profile.stackReg) ||
+          ((insn.opName === "add" || insn.opName === "sub") && insn.opWidth !== 64);
+        if (narrowSpelling) {
+          return {
+            ok: false,
+            violation: bad(
+              "stack-imbalance",
+              insn,
+              "stack pointer",
+              `sp may only be written at 64 bits; a narrow stack register truncates the stack address`,
+            ),
+          };
+        }
         const isAlignedArith =
           (insn.opName === "sub" || insn.opName === "add") &&
           !insn.operandModifier &&
-          insn.dstReg !== null &&
-          archNormalizeReg(arch, insn.dstReg) === profile.stackReg &&
-          insn.srcReg !== null &&
-          archNormalizeReg(arch, insn.srcReg) === profile.stackReg &&
+          insn.opWidth === 64 &&
+          insn.dstReg === profile.stackReg &&
+          insn.srcReg === profile.stackReg &&
           insn.srcReg2 === null &&
           insn.memAccess.length === 0 &&
           insn.immediate !== null &&
@@ -1705,6 +1732,17 @@ export function applyInsn(
         arch.id === "linux-aarch64"
           ? "this release moves sp above the entry stack frame"
           : "this release moves rsp above the registers this routine has pushed",
+      ),
+    };
+  }
+  if (refusal === "narrow-stack-arith") {
+    return {
+      ok: false,
+      violation: bad(
+        "stack-imbalance",
+        insn,
+        "stack pointer",
+        `${profile.stackReg} moves at 32 bits, which truncates the stack address; only a full 64-bit ${profile.stackReg} operand can be tracked`,
       ),
     };
   }

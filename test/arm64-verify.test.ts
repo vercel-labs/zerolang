@@ -213,6 +213,10 @@ const SUB_SP_FRAME_LEAF = "ff8300d1 f35300a9 fe0b00f9 200080d2 fe0b40f9 f35340a9
 const SPILL_PTR_OK_LEAF = "ff4300d1 e00300f9 810000b4 e20340f9 40004039 02000014 000080d2 ff430091 c0035fd6";
 
 const UNALIGNED_SP_LEAF = "ff2300d1 e00340f9 ff230091 c0035fd6";
+// The 32-bit spelling of the same frame: `sub wsp, wsp, #16` and `add wsp, wsp, #16`.
+const WSP_SUB_ADD_LEAF = "ff430051 ff430011 c0035fd6";
+const WSP_FRAME_STORE_LEAF = "ff430051 e00300f9 ff430011 c0035fd6";
+const SP_FRAME_STORE_LEAF = "ff4300d1 e00300f9 ff430091 c0035fd6";
 const CLOBBER_X19_LEAF = "330080d2 c0035fd6";
 const CLOBBER_X30_LEAF = "fe0300aa c0035fd6";
 const CLOBBER_V8_LEAF = "08d4214e c0035fd6";
@@ -467,6 +471,25 @@ test("verify-leaf --target linux-aarch64 refuses unaligned sp, callee-saved clob
   const overFrame = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", OVER_FRAME_LEAF]);
   assert.equal(overFrame.status, 1);
   assert.equal(parseJsonOut(overFrame.stdout).code, "stack-imbalance");
+});
+
+test("verify-leaf --target linux-aarch64 refuses stack arithmetic through the 32-bit wsp spelling", () => {
+  // A caller's stack pointer is an address far above 4 GiB, so arithmetic through `wsp`
+  // keeps only its low 32 bits: the frame would be placed at the truncated address while
+  // the depth the analysis tracks stays balanced.
+  const subAdd = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", WSP_SUB_ADD_LEAF]);
+  assert.equal(subAdd.status, 1);
+  assert.equal(parseJsonOut(subAdd.stdout).code, "stack-imbalance");
+  assert.match(String(parseJsonOut(subAdd.stdout).message), /32 bits|narrow/);
+
+  const frameStore = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", WSP_FRAME_STORE_LEAF]);
+  assert.equal(frameStore.status, 1);
+  assert.equal(parseJsonOut(frameStore.stdout).code, "stack-imbalance");
+
+  // The same fixture written at 64 bits is the positive pair.
+  const fullWidth = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", SP_FRAME_STORE_LEAF]);
+  assert.equal(fullWidth.status, 0, fullWidth.stdout + fullWidth.stderr);
+  assert.equal((parseJsonOut(fullWidth.stdout).facts as JsonRecord).stackBytes, 16);
 });
 
 /* ---- 4. Direct calls (bl), tail calls (b), and contracts ---- */
