@@ -13,7 +13,9 @@ import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.
 import { profileForAbiForArch } from "../arch/dispatch.ts";
 import { digestBytes, digestText } from "../receipt/receipt.ts";
 import type { CatalogRange } from "../verify/elf.ts";
-import type { LeafProfile } from "../verify/isa-profile.ts";
+import { FUNC_V2_PROFILE, LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
+import { isWasmTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
+import { WASM_TARGETS, WASM_TRAP_BYTE } from "../wasm/types.ts";
 
 /** The catalog bundle a range holds: its name, its version, and the digest that pins it. */
 export type CatalogRecord = {
@@ -66,6 +68,12 @@ export type Project = {
 export type Problem = { ok: false; code: string; message: string };
 
 export const PROJECT_SCHEMA = "zerolang-project-v1";
+export const DEFAULT_TARGET = "linux-x86_64";
+
+export const KNOWN_TARGETS: readonly string[] = [
+  DEFAULT_TARGET,
+  ...WASM_TARGETS,
+];
 
 /**
  * The largest image a project may describe. `create` fills an image up to the furthest
@@ -73,6 +81,50 @@ export const PROJECT_SCHEMA = "zerolang-project-v1";
  * bounded by the profile, not by arithmetic on that token.
  */
 export const MAX_IMAGE_BYTES = 1048576;
+
+export function isKnownTarget(target: string): boolean {
+  for (let i = 0; i < KNOWN_TARGETS.length; i++) {
+    if (KNOWN_TARGETS[i] === target) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function defaultAbiForTarget(target: string): string | null {
+  if (target === DEFAULT_TARGET) {
+    return LEAF_PROFILE.abi;
+  }
+  const wasm = wasmTargetById(target);
+  return wasm === null ? null : wasm.defaultAbi;
+}
+
+export function trapByteForTarget(target: string): number {
+  if (isWasmTarget(target)) {
+    return WASM_TRAP_BYTE;
+  }
+  return LEAF_PROFILE.trapByte;
+}
+
+export type RangeBounds =
+  | { ok: true; maxBytes: number; profileId: string }
+  | { ok: false; code: string; message: string };
+
+/** Resolves the slot capacity bound for a `(target, abi)` pair across native and wasm32 targets. */
+export function rangeBoundsFor(target: string, abi: string): RangeBounds {
+  if (target === DEFAULT_TARGET) {
+    const profile = profileForAbi(abi);
+    if (profile === null) {
+      return { ok: false, code: "usage", message: `no verifier profile for abi ${abi}` };
+    }
+    return { ok: true, maxBytes: profile.maxLeafBytes, profileId: profile.id };
+  }
+  const wasm = validateWasmTargetAndAbi(target, abi);
+  if (wasm.ok === false) {
+    return { ok: false, code: wasm.code, message: wasm.message };
+  }
+  return { ok: true, maxBytes: wasm.profile.maxSlotBytes, profileId: wasm.profile.id };
+}
 
 /**
  * The profile a project's ABI names, or null when this build has no profile for it. A
@@ -130,10 +182,14 @@ function rangeOverlap(ranges: readonly RangeSpec[]): Problem | null {
   return null;
 }
 
-export function parseRanges(texts: readonly string[], abi: string): RangeSpec[] | Problem {
-  const profile = profileForAbi(abi);
-  if (profile === null) {
-    return { ok: false, code: "usage", message: `no verifier profile for abi ${abi}` };
+export function parseRanges(
+  texts: readonly string[],
+  abi: string,
+  target: string = DEFAULT_TARGET,
+): RangeSpec[] | Problem {
+  const bounds = rangeBoundsFor(target, abi);
+  if (bounds.ok === false) {
+    return { ok: false, code: "usage", message: bounds.message };
   }
   const ranges: RangeSpec[] = [];
   for (const text of texts) {
@@ -148,11 +204,11 @@ export function parseRanges(texts: readonly string[], abi: string): RangeSpec[] 
     if (range_id.length === 0 || Number.isInteger(file_offset) === false || Number.isInteger(capacity) === false) {
       return { ok: false, code: "usage", message: `range needs id:offset:capacity, got ${text}` };
     }
-    if (file_offset < 0 || capacity <= 0 || capacity > profile.maxLeafBytes) {
+    if (file_offset < 0 || capacity <= 0 || capacity > bounds.maxBytes) {
       return {
         ok: false,
         code: "capacity-overflow",
-        message: `range ${range_id} has an impossible offset or capacity; profile ${profile.id} caps a range at ${profile.maxLeafBytes} bytes`,
+        message: `range ${range_id} has an impossible offset or capacity; profile ${bounds.profileId} caps a range at ${bounds.maxBytes} bytes`,
       };
     }
     if (file_offset + capacity > MAX_IMAGE_BYTES) {
@@ -207,13 +263,23 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
   if (parsed.schema !== PROJECT_SCHEMA) {
     return { ok: false, code: "project-invalid", message: `unknown project schema ${parsed.schema}` };
   }
+  if (typeof parsed.target !== "string" || isKnownTarget(parsed.target) === false) {
+    return { ok: false, code: "project-invalid", message: `the project names no known target: ${String(parsed.target)}` };
+  }
   // The ranges a project file holds are bounded by the profile the project names, not by a
   // number written into this build: a range larger than its profile's slot could never
   // hold a leaf the verifier accepts.
-  const arch = archById(parsed.target) ?? DEFAULT_ARCH;
-  const profile = profileForAbi(parsed.abi, arch);
-  if (profile === null) {
+  const bounds = rangeBoundsFor(parsed.target, parsed.abi);
+  if (bounds.ok === false) {
     return { ok: false, code: "project-invalid", message: `the project names no known abi: ${String(parsed.abi)}` };
+  }
+  // A native target also has to name an ABI its architecture descriptor knows. A wasm
+  // target's ABI is the one its target names, and `rangeBoundsFor` has just checked it.
+  if (isWasmTarget(parsed.target) === false) {
+    const arch = archById(parsed.target) ?? DEFAULT_ARCH;
+    if (profileForAbi(parsed.abi, arch) === null) {
+      return { ok: false, code: "project-invalid", message: `the project names no known abi: ${String(parsed.abi)}` };
+    }
   }
   if (Array.isArray(parsed.ranges) === false) {
     return { ok: false, code: "project-invalid", message: "the project has no ranges list" };
@@ -231,11 +297,11 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     if (Number.isInteger(range.capacity) === false || range.capacity <= 0) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no usable capacity` };
     }
-    if (range.capacity > profile.maxLeafBytes) {
+    if (range.capacity > bounds.maxBytes) {
       return {
         ok: false,
         code: "project-invalid",
-        message: `range ${range.range_id} has capacity ${range.capacity}, past the ${profile.maxLeafBytes}-byte slot profile ${profile.id} reserves`,
+        message: `range ${range.range_id} has capacity ${range.capacity}, past the ${bounds.maxBytes}-byte slot profile ${bounds.profileId} reserves`,
       };
     }
     if (range.file_offset + range.capacity > MAX_IMAGE_BYTES) {

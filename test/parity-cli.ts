@@ -129,6 +129,9 @@ const STEPS: Step[] = [
   { args: (dir) => ["pack", "--file", "catalog/core/fnv1a_64@0.0.0/x86_64.hex", "--out", join(dir, "fnv1a.bin")] },
   { args: (dir) => ["pack", "--file", "catalog/core/fnv1a_64@0.0.0/x86_64.hex", "--out", join(dir, "fnv1a-x.bin"), "--executable"] },
   { args: () => ["pack"] },
+  { args: (dir) => ["create", join(dir, "wasm-over"), "--target", "wasm32-core", "--range", "fn0:0:257", "--leaf", "00 0f"] },
+  { args: (dir) => ["create", join(dir, "wasm-core"), "--target", "wasm32-core", "--range", "fn0:0:256", "--leaf", "00 0f"] },
+  { args: (dir) => ["create", join(dir, "wasm-bad"), "--target", "no-such-target", "--range", "fn0:0:64", "--leaf", "00 0f"] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };

@@ -1,0 +1,425 @@
+/**
+ * The AArch64 decoder cross-check: two independent decoders, one verdict.
+ *
+ * `decode-arm64.ts` emits structured facts; `oracle-arm64.ts` independently matches
+ * fixed-bit patterns and renders AArch64 assembly text. This module compares both on
+ * every instruction boundary, length, canonical opcode class, and explicit register
+ * operand (including width and `sp` vs `xzr` identity).
+ */
+import type { CrossCheckResult, Disagreement } from "./cross-check.ts";
+import type { DecodedInsn } from "./decode-x64.ts";
+import {
+  ARM64_REG32,
+  ARM64_REG64,
+  ARM64_REG_B,
+  ARM64_REG_D,
+  ARM64_REG_H,
+  ARM64_REG_Q,
+  ARM64_REG_S,
+  ARM64_REG_V,
+  arm64NormalizeReg,
+} from "./isa-arm64.ts";
+import {
+  ORACLE_ARM64_NAME,
+  decodeArm64WithOracle,
+  type OracleInsn,
+} from "./oracle-arm64.ts";
+
+export type { CrossCheckResult, Disagreement, OracleInsn };
+
+type Arm64RegToken = {
+  name: string;
+  canonical: string;
+  kind: "x" | "w" | "sp" | "wsp" | "zr" | "v" | "q" | "d" | "s" | "h" | "b";
+};
+
+function buildRegTokenMap(): Map<string, Arm64RegToken> {
+  const map = new Map<string, Arm64RegToken>();
+  for (let i = 0; i < 31; i++) {
+    const x = ARM64_REG64[i] as string;
+    const w = ARM64_REG32[i] as string;
+    map.set(x, { name: x, canonical: x, kind: "x" });
+    map.set(w, { name: w, canonical: x, kind: "w" });
+  }
+  map.set("sp", { name: "sp", canonical: "sp", kind: "sp" });
+  map.set("wsp", { name: "wsp", canonical: "sp", kind: "wsp" });
+  map.set("xzr", { name: "xzr", canonical: "xzr", kind: "zr" });
+  map.set("wzr", { name: "wzr", canonical: "xzr", kind: "zr" });
+  for (let i = 0; i < 32; i++) {
+    const v = ARM64_REG_V[i] as string;
+    const q = ARM64_REG_Q[i] as string;
+    const d = ARM64_REG_D[i] as string;
+    const s = ARM64_REG_S[i] as string;
+    const h = ARM64_REG_H[i] as string;
+    const b = ARM64_REG_B[i] as string;
+    map.set(v, { name: v, canonical: v, kind: "v" });
+    map.set(q, { name: q, canonical: v, kind: "q" });
+    map.set(d, { name: d, canonical: v, kind: "d" });
+    map.set(s, { name: s, canonical: v, kind: "s" });
+    map.set(h, { name: h, canonical: v, kind: "h" });
+    map.set(b, { name: b, canonical: v, kind: "b" });
+  }
+  return map;
+}
+
+const REG_TOKENS: Map<string, Arm64RegToken> = buildRegTokenMap();
+
+function isVectorToken(tok: Arm64RegToken): boolean {
+  return (
+    tok.kind === "v" ||
+    tok.kind === "q" ||
+    tok.kind === "d" ||
+    tok.kind === "s" ||
+    tok.kind === "h" ||
+    tok.kind === "b"
+  );
+}
+
+function pushToken(list: Arm64RegToken[], tok: Arm64RegToken): void {
+  for (let i = 0; i < list.length; i++) {
+    if ((list[i] as Arm64RegToken).name === tok.name) {
+      return;
+    }
+  }
+  list.push(tok);
+}
+
+/** Extracts AArch64 register tokens from oracle operand text without repeats. */
+function oracleArm64Registers(mnemonic: string, operands: string): Arm64RegToken[] {
+  const out: Arm64RegToken[] = [];
+  if (mnemonic === "ret" && operands.trim() === "") {
+    const x30 = REG_TOKENS.get("x30");
+    if (x30 !== undefined) out.push(x30);
+    return out;
+  }
+  // Strip `.16b`, `.4s`, `.d[1]` lane suffixes after vector register names so `v0.16b`
+  // yields `v0` without misreading arrangement suffixes as register names.
+  let pos = 0;
+  while (pos < operands.length) {
+    const ch = operands.charCodeAt(pos);
+    const isAlpha = (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122);
+    if (!isAlpha) {
+      pos += 1;
+      continue;
+    }
+    const prev = pos > 0 ? operands.charCodeAt(pos - 1) : 0;
+    // Skip words preceded by '.' (arrangement like `.16b`, `.d[1]`) or digits (`0x...`).
+    const precededByDotOrDigit = prev === 46 || (prev >= 48 && prev <= 57);
+    let end = pos + 1;
+    while (end < operands.length) {
+      const c = operands.charCodeAt(end);
+      const isAlnum = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57);
+      if (!isAlnum) break;
+      end += 1;
+    }
+    if (!precededByDotOrDigit) {
+      const word = operands.slice(pos, end).toLowerCase();
+      const tok = REG_TOKENS.get(word);
+      if (tok !== undefined) {
+        pushToken(out, tok);
+      }
+    }
+    pos = end;
+  }
+  return out;
+}
+
+/**
+ * Derives the canonical `opClass` solely from the oracle's mnemonic and operand text.
+ * Never falls back to `mine.opClass`, so any scalar/NEON or alias mismatch is caught.
+ */
+export function classOfArm64Mnemonic(mnemonic: string, operands: string): string {
+  const m = mnemonic.toLowerCase();
+  const regs = oracleArm64Registers(m, operands);
+  const firstReg = regs.length > 0 ? (regs[0] as Arm64RegToken) : null;
+  const hasVec = regs.some(isVectorToken);
+  const isVecTarget = firstReg !== null && isVectorToken(firstReg);
+
+  // Branches, calls, returns, syscalls, nops, PC-relative.
+  if (m === "b") return "jmp";
+  if (m === "bl") return "call";
+  if (m === "ret") return "ret";
+  if (m === "nop") return "nop";
+  if (m === "svc") return "syscall";
+  if (m === "adr" || m === "adrp") return "adr";
+  if (m.startsWith("b.") || m === "cbz" || m === "cbnz" || m === "tbz" || m === "tbnz") return "jcc";
+
+  // Literal loads: `ldr` / `ldrsw` with no `[` memory bracket.
+  if ((m === "ldr" || m === "ldrsw") && operands.indexOf("[") < 0) {
+    return "ldr_lit";
+  }
+
+  // Loads and stores.
+  if (m === "ldrb" || m === "ldrh" || m === "ldurb" || m === "ldurh") return "movzx";
+  if (
+    m === "ldrsb" || m === "ldrsh" || m === "ldrsw" || m === "ldpsw" ||
+    m === "ldursb" || m === "ldursh" || m === "ldursw"
+  ) {
+    return "movsx";
+  }
+  if (
+    m === "ldr" || m === "str" || m === "ldur" || m === "stur" ||
+    m === "ldp" || m === "stp" || m === "strb" || m === "strh" ||
+    m === "sturb" || m === "sturh"
+  ) {
+    return isVecTarget ? "neon_mov" : "mov";
+  }
+
+  // Explicit NEON/FP mnemonics.
+  if (m === "fmov" || m === "movi" || m === "mvni" || m === "umov" || m === "smov") return "neon_mov";
+  if (m === "fcsel") return "neon_cmovcc";
+  if (m === "fcmp" || m === "fcmpe" || m === "fcmeq" || m === "fcmge" || m === "fcmgt" || m === "fcmlt" || m === "fcmle" || m === "facge" || m === "facgt") {
+    return "neon_cmp";
+  }
+  if (m === "cmeq" || m === "cmgt" || m === "cmge" || m === "cmhi" || m === "cmhs" || m === "cmlt" || m === "cmle" || m === "cmtst") {
+    return "neon_cmp";
+  }
+  if (
+    m === "fcvt" || m === "scvtf" || m === "ucvtf" ||
+    m === "fcvtzs" || m === "fcvtzu" || m === "fcvtns" || m === "fcvtnu" ||
+    m === "fcvtps" || m === "fcvtpu" || m === "fcvtms" || m === "fcvtmu"
+  ) {
+    return "neon_cvt";
+  }
+  if (
+    m === "fadd" || m === "fsub" || m === "fmul" || m === "fmulx" || m === "fnmul" || m === "fdiv" ||
+    m === "fmadd" || m === "fmsub" || m === "fnmadd" || m === "fnmsub" ||
+    m === "fmla" || m === "fmls" || m === "fabs" || m === "fneg" || m === "fsqrt" ||
+    m === "fmax" || m === "fmin" || m === "fmaxnm" || m === "fminnm" || m === "fabd" ||
+    m === "frecpe" || m === "frecps" || m === "frsqrte" || m === "frsqrts" ||
+    m === "fmaxv" || m === "fminv" || m === "fmaxnmv" || m === "fminnmv" ||
+    m.startsWith("frint")
+  ) {
+    return "neon_fp_arith";
+  }
+  if (
+    m === "dup" || m === "ext" || m === "tbl" || m === "tbx" ||
+    m === "zip1" || m === "zip2" || m === "uzp1" || m === "uzp2" ||
+    m === "trn1" || m === "trn2" || m === "rev64"
+  ) {
+    return "neon_shuffle";
+  }
+  if (m === "shl" || m === "sshr" || m === "ushr") return "neon_shift";
+  if (m === "bsl" || m === "bit" || m === "bif") return "neon_bitwise";
+  if (
+    m === "cnt" || m === "abs" || m === "mla" || m === "mls" ||
+    m === "smax" || m === "umax" || m === "smin" || m === "umin" ||
+    m === "sabd" || m === "uabd" || m === "sqadd" || m === "uqadd" ||
+    m === "sqsub" || m === "uqsub" || m === "addv" || m === "saddlv" || m === "uaddlv" ||
+    m === "smaxv" || m === "umaxv" || m === "sminv" || m === "uminv"
+  ) {
+    return "neon_arith";
+  }
+
+  // Mnemonics shared between scalar and NEON (`mov`, `mvn`, `rev16`, `rev32`, `add`, `sub`, `mul`, `neg`, `and`, `bic`, `orr`, `orn`, `eor`).
+  if (m === "mov") return hasVec ? "neon_mov" : "mov";
+  if (m === "movz" || m === "movn" || m === "movk") return "mov";
+  if (m === "mvn") return hasVec ? "neon_bitwise" : "unary";
+  if (m === "neg" || m === "negs") return hasVec ? "neon_arith" : "unary";
+  if (m === "rev16" || m === "rev32") return hasVec ? "neon_shuffle" : "bswap";
+  if (m === "rev") return "bswap";
+  if (m === "add" || m === "sub") return hasVec ? "neon_arith" : "alu";
+  if (m === "and" || m === "bic" || m === "orr" || m === "orn" || m === "eor") {
+    return hasVec ? "neon_bitwise" : "alu";
+  }
+  if (m === "mul") return hasVec ? "neon_arith" : "imul";
+
+  // Pure scalar integer mnemonics.
+  if (m === "adds" || m === "subs" || m === "ands" || m === "bics" || m === "eon") return "alu";
+  if (m === "adc" || m === "adcs" || m === "sbc" || m === "sbcs" || m === "ngc" || m === "ngcs") return "alu_carry";
+  if (m === "cmp" || m === "cmn" || m === "ccmp" || m === "ccmn") return "cmp";
+  if (m === "tst") return "test";
+  if (m === "lsl" || m === "lsr" || m === "asr") return "shift";
+  if (m === "ror") return "rotate";
+  if (m === "uxtb" || m === "uxth") return "movzx";
+  if (m === "sxtb" || m === "sxth" || m === "sxtw") return "movsx";
+  if (m === "bfi" || m === "bfxil" || m === "bfc" || m === "ubfx" || m === "sbfx" || m === "ubfiz" || m === "sbfiz" || m === "extr") {
+    return "bitfield";
+  }
+  if (m === "clz" || m === "cls") return "bitscan";
+  if (m === "rbit") return "bitops";
+  if (m === "csel" || m === "csinc" || m === "csinv" || m === "csneg" || m === "cset" || m === "csetm" || m === "cinc" || m === "cinv" || m === "cneg") {
+    return "cmovcc";
+  }
+  if (m === "madd" || m === "msub" || m === "mneg" || m === "smaddl" || m === "smsubl" || m === "smull" || m === "smnegl" || m === "smulh") {
+    return "imul";
+  }
+  if (m === "umaddl" || m === "umsubl" || m === "umull" || m === "umnegl" || m === "umulh") {
+    return "mul";
+  }
+  if (m === "udiv") return "div";
+  if (m === "sdiv") return "idiv";
+
+  return m;
+}
+
+/** Collects every explicit register name `decode-arm64.ts` reported for an instruction. */
+function decodedArm64OperandRegisters(insn: DecodedInsn): string[] {
+  const names: string[] = [];
+  const add = (reg: string | null): void => {
+    if (reg !== null && names.indexOf(reg) < 0) {
+      names.push(reg);
+    }
+  };
+  add(insn.dstReg);
+  add(insn.srcReg);
+  add(insn.srcReg2);
+  for (let i = 0; i < insn.memAccess.length; i++) {
+    const access = insn.memAccess[i] as { base: string | null; index: string | null };
+    add(access.base);
+    add(access.index);
+  }
+  // Include any additional operand register (such as `ra` in madd/fmadd or `tbl` table regs)
+  // that was recorded in readsRegs/writesRegs.
+  const canonicalSeen: string[] = [];
+  for (let i = 0; i < names.length; i++) {
+    canonicalSeen.push(arm64NormalizeReg(names[i] as string));
+  }
+  for (let i = 0; i < insn.readsRegs.length; i++) {
+    const reg = insn.readsRegs[i] as string;
+    if (canonicalSeen.indexOf(arm64NormalizeReg(reg)) < 0) {
+      names.push(reg);
+      canonicalSeen.push(arm64NormalizeReg(reg));
+    }
+  }
+  for (let i = 0; i < insn.writesRegs.length; i++) {
+    const reg = insn.writesRegs[i] as string;
+    // `bl` writes `x30` implicitly, which the oracle does not list in operands.
+    if (insn.opClass === "call" && reg === "x30") continue;
+    if (canonicalSeen.indexOf(arm64NormalizeReg(reg)) < 0) {
+      names.push(reg);
+      canonicalSeen.push(arm64NormalizeReg(reg));
+    }
+  }
+  return names;
+}
+
+function sortedJoin(names: readonly string[]): string {
+  return names.slice().sort().join(",");
+}
+
+/**
+ * Compares explicit registers named by both decoders: exact canonical set equality, plus
+ * matching register spellings (`sp` vs `xzr`, `w` vs `x`, and exact SIMD prefix) on
+ * every explicitly named operand.
+ */
+export function compareArm64OperandRegisters(mine: DecodedInsn, oracle: OracleInsn): string | null {
+  const theirs = oracleArm64Registers(oracle.mnemonic, oracle.operands);
+  const ours: Arm64RegToken[] = [];
+  for (const name of decodedArm64OperandRegisters(mine)) {
+    const tok = REG_TOKENS.get(name.toLowerCase());
+    if (tok !== undefined) {
+      pushToken(ours, tok);
+    }
+  }
+
+  const ourCanonical: string[] = [];
+  for (let i = 0; i < ours.length; i++) {
+    const c = (ours[i] as Arm64RegToken).canonical;
+    if (ourCanonical.indexOf(c) < 0) ourCanonical.push(c);
+  }
+  const theirCanonical: string[] = [];
+  for (let i = 0; i < theirs.length; i++) {
+    const c = (theirs[i] as Arm64RegToken).canonical;
+    if (theirCanonical.indexOf(c) < 0) theirCanonical.push(c);
+  }
+
+  const ourText = sortedJoin(ourCanonical);
+  const theirText = sortedJoin(theirCanonical);
+  if (ourText !== theirText) {
+    return `ours names [${ourText}], oracle names [${theirText}]`;
+  }
+
+  // Also check `sp` vs `wsp` and `x` vs `w` vs vector prefix spellings on matching registers
+  // whenever neither side only listed a canonical fallback from readsRegs.
+  const theirNames: string[] = [];
+  for (let i = 0; i < theirs.length; i++) {
+    theirNames.push((theirs[i] as Arm64RegToken).name);
+  }
+  const explicitOurs: string[] = [];
+  if (mine.dstReg !== null) explicitOurs.push(mine.dstReg);
+  if (mine.srcReg !== null) explicitOurs.push(mine.srcReg);
+  if (mine.srcReg2 !== null) explicitOurs.push(mine.srcReg2);
+  for (let i = 0; i < mine.memAccess.length; i++) {
+    const access = mine.memAccess[i] as { base: string | null; index: string | null };
+    if (access.base !== null) explicitOurs.push(access.base);
+    if (access.index !== null) explicitOurs.push(access.index);
+  }
+  for (let i = 0; i < explicitOurs.length; i++) {
+    const name = explicitOurs[i] as string;
+    if (theirNames.indexOf(name) < 0) {
+      return `ours spells ${name}, oracle operands (${oracle.operands}) spell [${sortedJoin(theirNames)}]`;
+    }
+  }
+  return null;
+}
+
+export function compareWithArm64Oracle(
+  ours: readonly DecodedInsn[],
+  oracle: readonly OracleInsn[],
+): Disagreement[] {
+  const out: Disagreement[] = [];
+  if (ours.length !== oracle.length) {
+    out.push({ offset: 0, field: "count", ours: ours.length, oracle: oracle.length });
+    return out;
+  }
+  for (let i = 0; i < ours.length; i++) {
+    const mine = ours[i] as DecodedInsn;
+    const theirs = oracle[i] as OracleInsn;
+    if (mine.offset !== theirs.offset) {
+      out.push({ offset: mine.offset, field: "offset", ours: mine.offset, oracle: theirs.offset });
+      continue;
+    }
+    if (mine.length !== theirs.length) {
+      out.push({ offset: mine.offset, field: "length", ours: mine.length, oracle: theirs.length });
+      continue;
+    }
+    const theirClass = classOfArm64Mnemonic(theirs.mnemonic, theirs.operands);
+    if (theirClass !== mine.opClass) {
+      out.push({
+        offset: mine.offset,
+        field: "class",
+        ours: mine.opClass,
+        oracle: `${theirClass} (${theirs.mnemonic} ${theirs.operands})`,
+      });
+      continue;
+    }
+    const regProblem = compareArm64OperandRegisters(mine, theirs);
+    if (regProblem !== null) {
+      out.push({
+        offset: mine.offset,
+        field: "operands",
+        ours: decodedArm64OperandRegisters(mine).join(","),
+        oracle: `${regProblem}; oracle: ${theirs.mnemonic} ${theirs.operands}`,
+      });
+    }
+  }
+  return out;
+}
+
+export function crossCheckArm64(bytes: readonly number[], ours: readonly DecodedInsn[]): CrossCheckResult {
+  const disassembled = decodeArm64WithOracle(bytes);
+  if (disassembled.ok === false) {
+    return {
+      ok: false,
+      code: "oracle-failed",
+      message:
+        "the second AArch64 decoder could not decode at offset " +
+        String(disassembled.offset) +
+        ": " +
+        disassembled.message,
+      disagreements: [],
+    };
+  }
+  const disagreements = compareWithArm64Oracle(ours, disassembled.insns);
+  if (disagreements.length > 0) {
+    const first = disagreements[0] as Disagreement;
+    return {
+      ok: false,
+      code: "decoder-disagreement",
+      message: `AArch64 decoders disagree at offset ${first.offset} on ${first.field}: ours ${first.ours}, oracle ${first.oracle}`,
+      disagreements,
+    };
+  }
+  return { ok: true, oracle: ORACLE_ARM64_NAME, checked: ours.length };
+}
