@@ -61,6 +61,7 @@ import {
   type ByteSourceMap,
   type SourceLine,
 } from "../verify/source-map.ts";
+import { lintArm64Source } from "../arm64/hex-tools.ts";
 import { checkOffsets, type OffsetProblem } from "./offsets.ts";
 import { lintWasmSource } from "../wasm/hex-tools.ts";
 import { isWasmTarget } from "../wasm/targets.ts";
@@ -533,7 +534,13 @@ export function runLint(argv: readonly string[]): number {
     }
   }
   const target = flagValue(flags, "target");
-  if (target !== null && target !== "linux-x86_64" && target !== "wasm32" && !isWasmTarget(target)) {
+  if (
+    target !== null &&
+    target !== "linux-x86_64" &&
+    target !== "linux-aarch64" &&
+    target !== "wasm32" &&
+    !isWasmTarget(target)
+  ) {
     return usageError(`unknown target "${target}"`);
   }
 
@@ -557,7 +564,11 @@ export function runLint(argv: readonly string[]): number {
   }
 
   const isWasm = target === "wasm32" || (target !== null && isWasmTarget(target));
-  const outcome = isWasm ? lintWasmSource(parsed.map, base) : lintSource(parsed.map, base);
+  const outcome = isWasm
+    ? lintWasmSource(parsed.map, base)
+    : target === "linux-aarch64"
+      ? lintArm64Source(parsed.map, base)
+      : lintSource(parsed.map, base);
   if (outcome.ok === false) {
     emit(JSON.stringify({
       ok: false,
