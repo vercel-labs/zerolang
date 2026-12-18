@@ -1,0 +1,823 @@
+/**
+ * Tests for `zero verify-wasm-leaf` (`src/wasm/verify-leaf.ts`):
+ * profile allowlist, bounded loops, acyclic calls, and memory bounds with 32-bit wrap.
+ */
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import {
+  WASM32_LEAF_PROFILE,
+  WASM32_SIMD_PROFILE,
+  WASM32_WASI_PROFILE,
+  WASM_TEMPLATES,
+  checkWasmCallGraphAcyclic,
+  materializeWasmTemplate,
+  verifyWasmLeaf,
+  verifyWasmModuleLeaf,
+} from "../src/wasm/index.ts";
+import { runCli } from "./harness.ts";
+
+function fresh(): string {
+  return mkdtempSync(join(tmpdir(), "zerolang-wasm-verify-leaf-"));
+}
+
+function uleb(n: number): number[] {
+  const out: number[] = [];
+  let v = n >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+  return out;
+}
+
+function sleb(n: number): number[] {
+  const out: number[] = [];
+  let v = n | 0;
+  while (true) {
+    const b = v & 0x7f;
+    v >>= 7;
+    const done = (v === 0 && (b & 0x40) === 0) || (v === -1 && (b & 0x40) !== 0);
+    out.push(done ? b : b | 0x80);
+    if (done) break;
+  }
+  return out;
+}
+
+function sec(id: number, payload: readonly number[]): number[] {
+  return [id, ...uleb(payload.length), ...payload];
+}
+
+function funcType(params: readonly number[], results: readonly number[]): number[] {
+  return [0x60, ...uleb(params.length), ...params, ...uleb(results.length), ...results];
+}
+
+function codeBody(locals: readonly (readonly [number, number])[], body: readonly number[]): number[] {
+  const payload: number[] = [...uleb(locals.length)];
+  for (const [count, vt] of locals) {
+    payload.push(...uleb(count), vt);
+  }
+  payload.push(...body, 0x0b);
+  return [...uleb(payload.length), ...payload];
+}
+
+function wasm(...sections: (readonly number[])[]): number[] {
+  const out: number[] = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  for (const s of sections) {
+    for (let i = 0; i < s.length; i++) out.push(s[i] as number);
+  }
+  return out;
+}
+
+const I32 = 0x7f;
+
+test("profile allowlist accepts valid leaves and templates and refuses disallowed opcodes and side effects", () => {
+  // Starter leaf `return len`: 0 locals, local.get 1, return
+  const okLeaf = verifyWasmLeaf([0x00, 0x20, 0x01, 0x0f]);
+  assert.equal(okLeaf.ok, true, okLeaf.message);
+  assert.equal(okLeaf.code, "verified");
+  assert.equal(okLeaf.oracle.used, true);
+
+  // All 4 materialized templates verify under their own profiles.
+  for (const tpl of WASM_TEMPLATES) {
+    const mat = materializeWasmTemplate(tpl);
+    assert.equal(mat.ok, true);
+    if (!mat.ok) continue;
+    const profRes = runCli([
+      "verify-wasm-leaf",
+      "--wasm", (() => { const f = join(fresh(), tpl.name + ".wasm"); writeFileSync(f, Buffer.from(mat.bytes)); return f; })(),
+      "--target", tpl.target,
+      "--profile", tpl.abi,
+    ]);
+    assert.equal(profRes.status, 0, `${tpl.name}: ${profRes.stdout} ${profRes.stderr}`);
+  }
+
+  // SIMD v128.const refused on leaf profile, accepted on simd profile.
+  const simdLeaf = [0x00, 0xfd, 0x0c, ...new Array(16).fill(0), 0x1a, 0x20, 0x01, 0x0f];
+  assert.equal(verifyWasmLeaf(simdLeaf, { profile: WASM32_LEAF_PROFILE }).code, "simd-disallowed");
+  assert.equal(verifyWasmLeaf(simdLeaf, { profile: WASM32_SIMD_PROFILE }).ok, true);
+
+  // Memory store refused on pure leaf profile, accepted on simd profile (with safe offset).
+  const storeLeaf = [0x00, 0x41, 0x00, 0x41, 0x2a, 0x36, 0x02, 0x00, 0x41, 0x00, 0x0f];
+  assert.equal(verifyWasmLeaf(storeLeaf, { profile: WASM32_LEAF_PROFILE }).code, "side-effect-disallowed");
+  assert.equal(verifyWasmLeaf(storeLeaf, { profile: WASM32_SIMD_PROFILE }).ok, true);
+
+  // memory.grow refused on leaf and simd profiles.
+  const growLeaf = [0x00, 0x41, 0x01, 0x40, 0x00, 0x0f];
+  assert.equal(verifyWasmLeaf(growLeaf, { profile: WASM32_LEAF_PROFILE }).code, "memory-grow-disallowed");
+  assert.equal(verifyWasmLeaf(growLeaf, { profile: WASM32_SIMD_PROFILE }).code, "memory-grow-disallowed");
+
+  // call_indirect refused.
+  const indirectLeaf = [0x00, 0x41, 0x00, 0x11, 0x00, 0x00, 0x0f];
+  assert.equal(verifyWasmLeaf(indirectLeaf).code, "indirect-call-disallowed");
+
+  // Capacity overflow > 256 B on leaf profile.
+  const overCap = [0x00, ...new Array(260).fill(0x01), 0x41, 0x00, 0x0f];
+  assert.equal(verifyWasmLeaf(overCap, { profile: WASM32_LEAF_PROFILE }).code, "capacity-overflow");
+});
+
+test("bounded loops certify bottom-tested do-while, top-tested while, countdown, and SIMD stride loops, and reject unbounded/wrapping loops", () => {
+  // Positive 1: bottom-tested byte-sum loop over [ptr, ptr + len)
+  // locals: 2 i32 (local 2 = i, local 3 = acc)
+  const doWhileSum = [
+    0x01, 0x02, I32,
+    0x20, 0x01, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (len == 0) return 0
+    0x03, 0x40,                                           // loop
+      0x20, 0x00, 0x20, 0x02, 0x6a,                       // ptr + i
+      0x2d, 0x00, 0x00,                                   // i32.load8_u
+      0x20, 0x03, 0x6a, 0x21, 0x03,                       // acc += byte
+      0x20, 0x02, 0x41, 0x01, 0x6a, 0x22, 0x02,           // i = i + 1 (tee)
+      0x20, 0x01, 0x49,                                   // i <u len
+      0x0d, 0x00,                                         // br_if 0
+    0x0b,
+    0x20, 0x03, 0x0f,                                     // return acc
+  ];
+  const r1 = verifyWasmLeaf(doWhileSum);
+  assert.equal(r1.ok, true, r1.message);
+  assert.equal(r1.facts?.loops, 1);
+  assert.equal(r1.facts?.boundedLoops, 1);
+  assert.equal(r1.facts?.memoryOps, 1);
+
+  // Positive 2: top-tested while loop (`block; loop; i >=u len; br_if 1; load8_u [ptr+i]; i += 1; br 0; end; end`)
+  const whileSum = [
+    0x01, 0x02, I32,
+    0x02, 0x40,                                           // block $exit
+      0x03, 0x40,                                         // loop $L
+        0x20, 0x02, 0x20, 0x01, 0x4f,                     // i >=u len
+        0x0d, 0x01,                                       // br_if $exit
+        0x20, 0x00, 0x20, 0x02, 0x6a,                     // ptr + i
+        0x2d, 0x00, 0x00,                                 // i32.load8_u
+        0x20, 0x03, 0x6a, 0x21, 0x03,                     // acc += byte
+        0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02,         // i += 1
+        0x0c, 0x00,                                       // br $L
+      0x0b,
+    0x0b,
+    0x20, 0x03, 0x0f,
+  ];
+  const r2 = verifyWasmLeaf(whileSum);
+  assert.equal(r2.ok, true, r2.message);
+  assert.equal(r2.facts?.boundedLoops, 1);
+
+  // Positive 3: decreasing countdown loop (`n = len; loop: n -= 1; br_if 0 (n != 0)`)
+  const countdown = [
+    0x01, 0x01, I32,
+    0x20, 0x01, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+    0x20, 0x01, 0x21, 0x02,                               // n = len
+    0x03, 0x40,
+      0x20, 0x02, 0x41, 0x01, 0x6b, 0x22, 0x02,           // n = n - 1 (tee)
+      0x0d, 0x00,                                         // br_if 0 (n != 0)
+    0x0b,
+    0x20, 0x02, 0x0f,
+  ];
+  assert.equal(verifyWasmLeaf(countdown).ok, true);
+
+  // Positive 4: SIMD 16-byte stride loop (`i + 16 <=u len`, `v128.load`)
+  const simdLoop = [
+    0x01, 0x01, I32,
+    0x02, 0x40,
+      0x03, 0x40,
+        0x20, 0x02, 0x41, 0x10, 0x6a,                     // i + 16
+        0x20, 0x01, 0x4b,                                 // (i + 16) >u len
+        0x0d, 0x01,                                       // br_if $exit
+        0x20, 0x00, 0x20, 0x02, 0x6a,                     // ptr + i
+        0xfd, 0x00, 0x00, 0x00,                           // v128.load align=0 offset=0
+        0x1a,                                             // drop
+        0x20, 0x02, 0x41, 0x10, 0x6a, 0x21, 0x02,         // i += 16
+        0x0c, 0x00,                                       // br $L
+      0x0b,
+    0x0b,
+    0x20, 0x02, 0x0f,
+  ];
+  const r4 = verifyWasmLeaf(simdLoop, { profile: WASM32_SIMD_PROFILE });
+  assert.equal(r4.ok, true, r4.message);
+  assert.equal(r4.facts?.usesSimd, true);
+
+  // Negative 1: unconditional infinite loop `loop; br 0; end`
+  const infLoop = [0x00, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x41, 0x00, 0x0f];
+  assert.equal(verifyWasmLeaf(infLoop).code, "unbounded-loop");
+
+  // Negative 2: loop without induction update (`br_if 0` on unmodified local 1)
+  const noStep = [0x00, 0x03, 0x40, 0x20, 0x01, 0x0d, 0x00, 0x0b, 0x41, 0x00, 0x0f];
+  assert.equal(verifyWasmLeaf(noStep).code, "unbounded-loop");
+
+  // Negative 3: oscillating induction variable (+1 and -1 in same loop)
+  const oscillate = [
+    0x01, 0x01, I32,
+    0x03, 0x40,
+      0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02,
+      0x20, 0x02, 0x41, 0x01, 0x6b, 0x22, 0x02,
+      0x20, 0x01, 0x49,
+      0x0d, 0x00,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(verifyWasmLeaf(oscillate).code, "non-monotone-back-edge");
+
+  // Negative 4: wrap-unsafe step +4 against arbitrary u32 param (param 2 is not len!)
+  const wrapLoop = [
+    0x01, 0x01, I32,
+    0x03, 0x40,
+      0x20, 0x03, 0x41, 0x04, 0x6a, 0x22, 0x03,           // i += 4
+      0x20, 0x02, 0x49,                                   // i <u arbitrary_u32_param
+      0x0d, 0x00,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(wrapLoop, { signature: { params: ["i32", "i32", "i32"], results: ["i32"] } }).code,
+    "loop-wrap-unsafe",
+  );
+
+  // Negative 5: decrement with `>=u 0` (always true, infinite loop)
+  const underflowLoop = [
+    0x01, 0x01, I32,
+    0x03, 0x40,
+      0x20, 0x02, 0x41, 0x01, 0x6b, 0x22, 0x02,
+      0x41, 0x00, 0x4f,                                   // n >=u 0
+      0x0d, 0x00,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(verifyWasmLeaf(underflowLoop).code, "loop-wrap-unsafe");
+});
+
+test("acyclic call graph check accepts DAG calls and rejects recursion, mutual cycles, unknown callees, and depth overflow", () => {
+  // Acyclic module: func 0 calls pure func 1.
+  const acyclicMod = wasm(
+    sec(1, [1, ...funcType([I32, I32], [I32])]),
+    sec(3, [2, 0, 0]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(10, [
+      2,
+      ...codeBody([], [0x20, 0x00, 0x20, 0x01, 0x10, 0x01]),
+      ...codeBody([], [0x20, 0x01]),
+    ]),
+  );
+  const okDag = verifyWasmModuleLeaf(acyclicMod, { profile: WASM32_LEAF_PROFILE });
+  assert.equal(okDag.ok, true, okDag.message);
+  assert.equal(okDag.facts?.calls, 1);
+
+  // Direct self-recursion: func 0 calls func 0.
+  const selfRecMod = wasm(
+    sec(1, [1, ...funcType([I32, I32], [I32])]),
+    sec(3, [1, 0]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(10, [1, ...codeBody([], [0x20, 0x00, 0x20, 0x01, 0x10, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(selfRecMod).code, "call-cycle");
+
+  // Mutual recursion: func 0 -> func 1 -> func 0.
+  const mutualRecMod = wasm(
+    sec(1, [1, ...funcType([I32, I32], [I32])]),
+    sec(3, [2, 0, 0]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(10, [
+      2,
+      ...codeBody([], [0x20, 0x00, 0x20, 0x01, 0x10, 0x01]),
+      ...codeBody([], [0x20, 0x00, 0x20, 0x01, 0x10, 0x00]),
+    ]),
+  );
+  assert.equal(verifyWasmModuleLeaf(mutualRecMod).code, "call-cycle");
+
+  // Standalone call without --calls table fails closed.
+  const bareCall = [0x00, 0x20, 0x00, 0x20, 0x01, 0x10, 0x01, 0x0f];
+  assert.equal(verifyWasmLeaf(bareCall).code, "call-target-unknown");
+
+  // Standalone call with pure DAG callContext passes; impure callee fails on leaf profile.
+  assert.equal(
+    verifyWasmLeaf(bareCall, {
+      callContext: {
+        selfIndex: 0,
+        callees: [{ index: 1, params: ["i32", "i32"], results: ["i32"], calls: [], pure: true }],
+      },
+    }).ok,
+    true,
+  );
+  assert.equal(
+    verifyWasmLeaf(bareCall, {
+      callContext: {
+        selfIndex: 0,
+        callees: [{ index: 1, params: ["i32", "i32"], results: ["i32"], calls: [], pure: false }],
+      },
+    }).code,
+    "side-effect-disallowed",
+  );
+
+  // Static call chain deeper than leaf profile's maxCallDepth (16) fails closed.
+  const deepCallees = [];
+  for (let i = 1; i <= 18; i++) {
+    deepCallees.push({
+      index: i,
+      params: ["i32", "i32"] as const,
+      results: ["i32"] as const,
+      calls: i < 18 ? [i + 1] : [],
+      pure: true,
+    });
+  }
+  assert.equal(
+    verifyWasmLeaf(bareCall, { callContext: { selfIndex: 0, callees: deepCallees } }).code,
+    "call-depth-exceeded",
+  );
+});
+
+test("memory bounds enforce linear memory ceiling and catch 32-bit wraparound in memarg.offset, i32.add, and width overflows", () => {
+  // Positive: static constant load at exact end of 1-page (65536 B) memory: 65532 + 4 == 65536.
+  const exactEndLoad = [0x00, 0x41, ...sleb(65532), 0x28, 0x02, 0x00, 0x0f];
+  assert.equal(verifyWasmLeaf(exactEndLoad).ok, true);
+
+  // Negative 1: 1 byte past end of 1-page memory: 65533 + 4 == 65537 > 65536.
+  const onePastEnd = [0x00, 0x41, ...sleb(65533), 0x28, 0x02, 0x00, 0x0f];
+  assert.equal(verifyWasmLeaf(onePastEnd).code, "memory-out-of-bounds");
+
+  // Negative 2: 32-bit wrap in memarg.offset: addr = 0, offset = 0xfffffffc, width = 4 -> 0x100000000!
+  const offsetWrap = [0x00, 0x41, 0x00, 0x28, 0x02, ...uleb(0xfffffffc), 0x0f];
+  assert.equal(verifyWasmLeaf(offsetWrap).code, "memory-wrap-unsafe");
+
+  // Negative 3: 32-bit wrap in addr + memarg.offset: addr = 0x80000000, offset = 0x80000000!
+  const addrPlusOffsetWrap = [0x00, 0x41, ...sleb(-0x80000000), 0x28, 0x02, ...uleb(0x80000000), 0x0f];
+  assert.equal(verifyWasmLeaf(addrPlusOffsetWrap).code, "memory-wrap-unsafe");
+
+  // Negative 4: 32-bit wrap in i32.add(ptr, -1) -> loses pointer provenance -> refused!
+  const ptrWrap = [0x00, 0x20, 0x00, 0x41, 0x7f, 0x6a, 0x2d, 0x00, 0x00, 0x0f];
+  assert.equal(verifyWasmLeaf(ptrWrap).code, "memory-out-of-bounds");
+
+  // Negative 5: width overflow inside loop: `i <u len` only proves 1 byte, NOT 4-byte `i32.load`!
+  const widthOverflow = [
+    0x01, 0x01, I32,
+    0x02, 0x40,
+      0x03, 0x40,
+        0x20, 0x02, 0x20, 0x01, 0x4f, // i >=u len
+        0x0d, 0x01,                   // br_if $exit
+        0x20, 0x00, 0x20, 0x02, 0x6a, // ptr + i
+        0x28, 0x02, 0x00,             // i32.load (width 4!) -> unsafe at i = len - 1!
+        0x1a,
+        0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02,
+        0x0c, 0x00,
+      0x0b,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(verifyWasmLeaf(widthOverflow).code, "memory-out-of-bounds");
+
+  // Positive + Negative 6: bulk memory.fill bounds & 32-bit wrap check under SIMD profile.
+  const okFill = [0x00, 0x41, 0x00, 0x41, 0x00, 0x41, ...sleb(1024), 0xfc, 0x0b, 0x00, 0x41, 0x00, 0x0f];
+  assert.equal(verifyWasmLeaf(okFill, { profile: WASM32_SIMD_PROFILE }).ok, true);
+
+  const wrapFill = [0x00, 0x41, ...sleb(-16), 0x41, 0x00, 0x41, 0x20, 0xfc, 0x0b, 0x00, 0x41, 0x00, 0x0f];
+  assert.equal(verifyWasmLeaf(wrapFill, { profile: WASM32_SIMD_PROFILE }).code, "memory-wrap-unsafe");
+});
+
+test("zero verify-wasm-leaf CLI handles --hex, --file, --wasm, --calls, and usage errors consistently", () => {
+  const dir = fresh();
+  const callsPath = join(dir, "calls.json");
+  writeFileSync(
+    callsPath,
+    JSON.stringify({
+      self: 0,
+      callees: [{ index: 1, params: ["i32", "i32"], results: ["i32"], calls: [], pure: true }],
+    }),
+  );
+
+  const okCli = runCli([
+    "verify-wasm-leaf",
+    "--hex", "00 20 00 20 01 10 01 0f",
+    "--calls", callsPath,
+    "--json",
+  ]);
+  assert.equal(okCli.status, 0, okCli.stdout + okCli.stderr);
+  const okBody = JSON.parse(okCli.stdout) as { ok: boolean; code: string; facts: { calls: number } };
+  assert.equal(okBody.ok, true);
+  assert.equal(okBody.code, "verified");
+  assert.equal(okBody.facts.calls, 1);
+
+  // Offset wrap rejected with exit 1.
+  const wrapCli = runCli(["verify-wasm-leaf", "--hex", "00 41 00 28 02 fc ff ff ff 0f 0f"]);
+  assert.equal(wrapCli.status, 1);
+  assert.equal((JSON.parse(wrapCli.stdout) as { code: string }).code, "memory-wrap-unsafe");
+
+  // Missing input exits 2.
+  assert.equal(runCli(["verify-wasm-leaf"]).status, 2);
+});
+
+test("security review regressions (findings 1-9): rejects unsound bounds, stale comparisons, multi-step loops, br_table guards, dead-code leaks, if/else drops, deep chains, and huge locals", () => {
+  // Finding 1: Internal callee must NOT receive unverified leaf ABI bounds `(ptr, len <= maxInputBytes)`.
+  // Exported func 0 calls internal func 1 with arbitrary huge (0x7fffffff, 0x7fffffff); func 1 checks
+  // `if (len == 0) return 0` and loads `[ptr + 0]`. Must fail closed!
+  const internalAbiBypass = wasm(
+    sec(1, [1, ...funcType([I32, I32], [I32])]),
+    sec(3, [2, 0, 0]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(10, [
+      2,
+      // func 0: calls func 1 with (0x7fffffff, 0x7fffffff)
+      ...codeBody([], [0x41, ...sleb(0x7fffffff), 0x41, ...sleb(0x7fffffff), 0x10, 0x01]),
+      // func 1 (internally called): if len == 0 return 0; load8_u(ptr)
+      ...codeBody([], [
+        0x20, 0x01, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+        0x20, 0x00, 0x2d, 0x00, 0x00,
+      ]),
+    ]),
+  );
+  assert.equal(verifyWasmModuleLeaf(internalAbiBypass).code, "memory-out-of-bounds", "Finding 1: internal callee ABI bounds refused");
+
+  // Finding 2: Signed compare (`i32.lt_s`) without proving non-negativity must NOT grant unsigned bounds
+  // (negative i32 `-1` = `0xffffffff` is `<s len` yet wraps memory address!).
+  const signedNegAddr = [
+    0x00,
+    // params: (ptr=0, len=1, idx=2). If idx <s len (no idx >=s 0 check!), load8_u(ptr + idx).
+    0x20, 0x02, 0x20, 0x01, 0x48, // idx <s len
+    0x04, 0x40,
+      0x20, 0x00, 0x20, 0x02, 0x6a,
+      0x2d, 0x00, 0x00,
+      0x0f,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(signedNegAddr, { signature: { params: ["i32", "i32", "i32"], results: ["i32"] } }).code,
+    "memory-out-of-bounds",
+    "Finding 2: signed lt_s without non-negativity refused",
+  );
+
+  // Finding 3: Comparison facts invalidated on local.set/tee (including facts held in another local or stack).
+  const staleCmp = [
+    0x01, 0x02, I32, // local 2 = idx, local 3 = saved_cond
+    0x20, 0x02, 0x20, 0x01, 0x49, // idx <u len (while idx == 0)
+    0x21, 0x03,                   // local.set 3 (save comparison)
+    0x41, ...sleb(0x7fffffff),
+    0x21, 0x02,                   // reassign idx = 0x7fffffff!
+    0x20, 0x03,                   // reload stale saved_cond
+    0x04, 0x40,
+      0x20, 0x00, 0x20, 0x02, 0x6a,
+      0x2d, 0x00, 0x00,
+      0x0f,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(verifyWasmLeaf(staleCmp).code, "memory-out-of-bounds", "Finding 3: stale comparison fact invalidated on local.set");
+
+  // Finding 4: Two +1 updates per loop iteration sum to totalStep = 2 (NOT unit step 1),
+  // so `i <u arbitrary_u32` (or `n != 0` with two -1s) must fail wrap safety!
+  const doubleDecLoop = [
+    0x01, 0x01, I32,
+    0x20, 0x01, 0x21, 0x02, // n = len
+    0x03, 0x40,
+      0x20, 0x02, 0x41, 0x01, 0x6b, 0x21, 0x02, // n -= 1
+      0x20, 0x02, 0x41, 0x01, 0x6b, 0x22, 0x02, // n -= 1 again (totalStep = 2!)
+      0x0d, 0x00,                               // br_if 0 (n != 0): skips 0 when n is odd!
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(verifyWasmLeaf(doubleDecLoop).code, "loop-wrap-unsafe", "Finding 4: summed loop step rejects double decrement with != 0");
+
+  // Finding 5: `br_table` selector must NEVER be accepted as a conditional loop guard.
+  const brTableLoop = [
+    0x01, 0x01, I32,
+    0x03, 0x40,
+      0x20, 0x02, 0x41, 0x01, 0x6a, 0x22, 0x02, // i += 1
+      0x20, 0x01, 0x49,                         // i <u len (selector)
+      0x0e, 0x01, 0x00, 0x00,                   // br_table [0] default 0 -> always loops!
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(verifyWasmLeaf(brTableLoop).code, "unbounded-loop", "Finding 5: br_table selector not accepted as loop guard");
+
+  // Finding 6: Dead code after `br` must NOT overwrite live local bounds past `end`.
+  const deadCodeLeak = [
+    0x00, // params: (ptr=0, len=1, raw_addr=2)
+    0x02, 0x40,
+      0x0c, 0x00,             // br 0 (exits block with raw_addr == top)
+      0x41, 0x00, 0x21, 0x02, // dead code: raw_addr = 0!
+    0x0b,
+    0x20, 0x02, 0x2d, 0x00, 0x00, // load8_u(raw_addr) -> must still see raw_addr == top!
+    0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(deadCodeLeak, { signature: { params: ["i32", "i32", "i32"], results: ["i32"] } }).code,
+    "memory-out-of-bounds",
+    "Finding 6: dead code after br does not leak bounds past end",
+  );
+
+  // Finding 7: `if`/`else` join must join BOTH the `then` arm and the `else` arm.
+  const ifElseDrop = [
+    0x01, 0x01, I32, // local 2 = addr
+    0x20, 0x01,      // cond = len
+    0x04, 0x40,
+      0x41, ...sleb(0x7fffffff), 0x21, 0x02, // then: addr = 0x7fffffff (OOB!)
+    0x05,
+      0x41, 0x00, 0x21, 0x02,                // else: addr = 0 (in bounds)
+    0x0b,
+    0x20, 0x02, 0x2d, 0x00, 0x00,            // load8_u(addr) -> OOB on then arm!
+    0x0f,
+  ];
+  assert.equal(verifyWasmLeaf(ifElseDrop).code, "memory-out-of-bounds", "Finding 7: if/else joins then arm and refuses OOB load");
+
+  // Finding 8: Iterative call-depth check enforces cap while walking deep chains without stack overflow.
+  const deepAdj = new Map<number, readonly number[]>();
+  for (let i = 0; i < 5000; i++) {
+    deepAdj.set(i, i < 4999 ? [i + 1] : []);
+  }
+  const deepRes = checkWasmCallGraphAcyclic(0, deepAdj, 16);
+  assert.ok(deepRes !== null && deepRes.code === "call-depth-exceeded", "Finding 8: iterative walk caps 5000-deep chain cleanly");
+
+  // Finding 9: Huge declared local run count (`100_000_000` i32 locals) fails cap BEFORE allocating.
+  const hugeLocalsMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(10, [1, ...codeBody([[100_000_000, I32]], [0x41, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(hugeLocalsMod).code, "wasm-locals-limit", "Finding 9: locals cap enforced before allocation");
+
+  // Finding 10 (new): Offset RHS compare (`i <u (k + 100)`) on a taken `br_if` must account for
+  // the RHS displacement (`+100`) instead of treating `i <u k`, so an OOB load after the block fails.
+  const offsetRhsBrIf = [
+    0x01, 0x02, I32, // params: (ptr=0, len=1, raw=2); locals: k=3 (0), idx=4
+    // idx = raw & 0xffff (kind="int", hi=65535), k = 0 (kind="int", hi=0, maxMinusLen=0 after len!=0)
+    0x20, 0x02, 0x41, ...sleb(0xffff), 0x71, 0x21, 0x04,
+    0x02, 0x40, // block $ok
+      0x20, 0x04, // local.get 4 (idx)
+      0x20, 0x03, // local.get 3 (k == 0)
+      0x41, ...sleb(100),
+      0x6a,       // k + 100 (localIdx=3, localOffset=100)
+      0x49,       // idx <u (k + 100)
+      0x0d, 0x00, // br_if $ok (taken exit!)
+      0x41, 0x00, 0x0f, // return 0 on fallthrough
+    0x0b,
+    // After $ok: idx can be 99 -> load8_u(ptr + idx) is out-of-bounds when len < 100!
+    0x20, 0x00, 0x20, 0x04, 0x6a,
+    0x2d, 0x00, 0x00,
+    0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(offsetRhsBrIf, { signature: { params: ["i32", "i32", "i32"], results: ["i32"] } }).code,
+    "memory-out-of-bounds",
+    "Finding 10: offset RHS compare on taken br_if accounts for displacement and refuses OOB load",
+  );
+
+  // Finding 10b: Offset RHS compare against `len + 100` on taken `br_if` refuses OOB load after block.
+  const offsetLenRhsBrIf = [
+    0x01, 0x01, I32, // params: (ptr=0, len=1, raw=2); local: idx=3
+    0x20, 0x02, 0x41, ...sleb(0xffff), 0x71, 0x21, 0x03, // idx = raw & 0xffff (kind="int")
+    0x02, 0x40,
+      0x20, 0x03,
+      0x20, 0x01, 0x41, ...sleb(100), 0x6a, // len + 100 (localIdx=1, localOffset=100)
+      0x49,
+      0x0d, 0x00,
+      0x41, 0x00, 0x0f,
+    0x0b,
+    0x20, 0x00, 0x20, 0x03, 0x6a,
+    0x2d, 0x00, 0x00,
+    0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(offsetLenRhsBrIf, { signature: { params: ["i32", "i32", "i32"], results: ["i32"] } }).code,
+    "memory-out-of-bounds",
+    "Finding 10b: len + offset RHS compare on taken br_if refuses OOB load",
+  );
+
+  // Finding 3b: Comparison fact held ON THE STACK across local reassignment must be invalidated.
+  const staleStackCmp = [
+    0x01, 0x01, I32, // local 2 = idx (starts 0)
+    0x20, 0x02, 0x20, 0x01, 0x49, // push (idx <u len) onto operand stack
+    0x41, ...sleb(0x7fffffff),
+    0x21, 0x02,                   // reassign idx = 0x7fffffff while cmp is on stack!
+    0x04, 0x40,                   // if (stale cmp from stack)
+      0x20, 0x00, 0x20, 0x02, 0x6a,
+      0x2d, 0x00, 0x00,
+      0x0f,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(verifyWasmLeaf(staleStackCmp).code, "memory-out-of-bounds", "Finding 3b: stale stack cmp invalidated on local.set");
+
+  // Finding 4b: Outer induction local updated inside a nested loop must not pass as fixed step.
+  const nestedInductionLoop = [
+    0x01, 0x02, I32, // local 2 = n, local 3 = k
+    0x20, 0x01, 0x21, 0x02,
+    0x03, 0x40, // outer loop
+      0x03, 0x40, // inner loop updating outer n
+        0x20, 0x02, 0x41, 0x01, 0x6b, 0x21, 0x02,
+        0x20, 0x03, 0x41, 0x01, 0x6a, 0x22, 0x03,
+        0x41, 0x02, 0x49, 0x0d, 0x00,
+      0x0b,
+      0x20, 0x02, 0x0d, 0x00,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(verifyWasmLeaf(nestedInductionLoop).code, "unbounded-loop", "Finding 4b: outer induction mutated in nested loop refused");
+
+  // Finding 11 (new): A second local mutated by a large step in a top-tested loop must NOT receive
+  // loop-entry refinement from the certified induction variable's step cap.
+  const secondLocalLargeStep = [
+    0x01, 0x02, I32, // params: (ptr=0, len=1); locals: i=2 (0, certified +1), j=3 (0, grows by +100000)
+    0x02, 0x40, // block $exit
+      0x03, 0x40, // loop $L
+        // Load using (j & 0x7fffffff) BEFORE j's exit guard: on iteration 1, j = 100000 (out of bounds of 1-page 65536 memory!)
+        0x20, 0x03, 0x41, ...sleb(0x7fffffff), 0x71, 0x2d, 0x00, 0x00, 0x1a, // i32.load8_u(j & 0x7fffffff); drop
+        0x20, 0x02, 0x20, 0x01, 0x4f, 0x0d, 0x01, // if (i >=u len) br $exit (certifies i)
+        0x20, 0x03, 0x41, ...sleb(100), 0x4b, 0x0d, 0x01, // if (j >u 100) br $exit
+        0x20, 0x03, 0x41, ...sleb(100000), 0x6a, 0x21, 0x03, // j += 100000 (unbounded/large step!)
+        0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02, // i += 1
+        0x0c, 0x00, // br $L
+      0x0b,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(secondLocalLargeStep, { memoryPages: 1 }).code,
+    "memory-out-of-bounds",
+    "Finding 11: second local growing by large step in top-tested loop does not get entry refinement",
+  );
+
+  // Finding 12: `--func` MUST verify the transitive closure of reachable defined callees and
+  // reject the caller when any reachable helper fails verification (e.g. unbounded loop).
+  const strBytes = (s: string): number[] => {
+    const out = [s.length];
+    for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i));
+    return out;
+  };
+  const badHelperMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [2, 0, 0]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(7, [1, ...strBytes("entry"), 0x00, 0]),
+    sec(10, [
+      2,
+      // func 0 ("entry"): calls helper func 1
+      ...codeBody([], [0x10, 0x01]),
+      // func 1 (helper): unbounded infinite loop!
+      ...codeBody([], [0x03, 0x40, 0x0c, 0x00, 0x0b, 0x41, 0x00]),
+    ]),
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(badHelperMod, { funcSelector: "entry" }).code,
+    "unbounded-loop",
+    "Finding 12: --func verifies transitive reachable helpers and rejects caller on bad helper",
+  );
+
+  // Finding 13: Under WASI profile (where memory.grow is allowed), memory.size must be modeled
+  // conservatively over [minPages, maxPages], not as constant minPages, so address arithmetic
+  // after a grow cannot be wrongly certified within initial memory.
+  const growAddrMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(5, [1, 0x01, 1, 4]), // min 1 page (65536 B), max 4 pages
+    sec(7, [1, ...strBytes("grow_load"), 0x00, 0]),
+    sec(10, [
+      1,
+      ...codeBody([], [
+        // memory.grow(1); drop
+        0x41, 0x01, 0x40, 0x00, 0x1a,
+        // ((memory.size << 16) - 1) -> if memory.size is modeled as constant 1, gives 65535 (in bounds);
+        // with conservative [1, 4], max is 262143 > 65536 -> rejected!
+        0x3f, 0x00, 0x41, 0x10, 0x74, 0x41, 0x01, 0x6b,
+        0x2d, 0x00, 0x00,
+      ]),
+    ]),
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(growAddrMod, { profile: WASM32_WASI_PROFILE }).code,
+    "memory-out-of-bounds",
+    "Finding 13: memory.size modeled conservatively over [min, max] when memory.grow is allowed",
+  );
+
+  // Finding 14: Reassigning the length parameter (local 1) MUST revoke its trusted input-span
+  // provenance in both conditional guards and loop bounds.
+  const reassignedLenIf = [
+    0x01, 0x01, I32, // params: (ptr=0, len=1); local 2 = i (0)
+    // len = len + 1000 (local 1 now exceeds the original entry input span!)
+    0x20, 0x01, 0x41, ...sleb(1000), 0x6a, 0x21, 0x01,
+    // Guard i <u local1 (not original entry length!) then load ptr + i -> must fail!
+    0x20, 0x02, 0x20, 0x01, 0x49,
+    0x04, 0x40,
+      0x20, 0x00, 0x20, 0x02, 0x6a,
+      0x2d, 0x00, 0x00,
+      0x0f,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(reassignedLenIf).code,
+    "memory-out-of-bounds",
+    "Finding 14a: reassigned local 1 loses entry-length provenance in if guard",
+  );
+
+  const reassignedLenLoop = [
+    0x01, 0x01, I32, // params: (ptr=0, len=1); local 2 = i (0)
+    0x20, 0x01, 0x41, ...sleb(1000), 0x6a, 0x21, 0x01, // local 1 = len + 1000
+    0x02, 0x40,
+      0x03, 0x40,
+        0x20, 0x02, 0x20, 0x01, 0x4f, 0x0d, 0x01, // if (i >=u local1) br $exit
+        0x20, 0x00, 0x20, 0x02, 0x6a,
+        0x2d, 0x00, 0x00, 0x1a, // load8_u(ptr + i) -> past original entry span!
+        0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02,
+        0x0c, 0x00,
+      0x0b,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(reassignedLenLoop).code,
+    "memory-out-of-bounds",
+    "Finding 14b: reassigned local 1 loses entry-length provenance in loop certification",
+  );
+
+  // Finding 15: Prebuilt callee map scales linearly across a 500-function module without N*N rebuild.
+  const nFuncs = 500;
+  const funcTypeList = new Array<number>(nFuncs).fill(0);
+  const bodies: number[] = [];
+  for (let i = 0; i < nFuncs; i++) {
+    bodies.push(...codeBody([], [0x41, 0x00]));
+  }
+  const manyFuncsMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [...uleb(nFuncs), ...funcTypeList]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(10, [...uleb(nFuncs), ...bodies]),
+  );
+  const tMany0 = performance.now();
+  const manyRes = verifyWasmModuleLeaf(manyFuncsMod);
+  const tManyMs = performance.now() - tMany0;
+  assert.equal(manyRes.ok, true, manyRes.message);
+  assert.ok(tManyMs < 2000, `500-function module verifies linearly with prebuilt callee map (took ${tManyMs.toFixed(1)} ms)`);
+
+  // Finding 16: Oversized first body + 2000 callers over a shared helper DAG must reject
+  // immediately on body capacity and memoize call-graph depth O(V+E) under workBudget.
+  {
+    const nHelpers = 40;
+    const nCallers = 2000;
+    const totalFuncs = 1 + nCallers + nHelpers;
+    const funcTypes = new Array<number>(totalFuncs).fill(0);
+    const bigBody = codeBody([], new Array<number>(5000).fill(0x01));
+    const modBodies: number[] = [...bigBody];
+    const helperStart = 1 + nCallers;
+    for (let i = 0; i < nCallers; i++) {
+      modBodies.push(...codeBody([], [0x10, ...uleb(helperStart)]));
+    }
+    for (let i = 0; i < nHelpers; i++) {
+      const insns: number[] = [];
+      if (i + 1 < nHelpers && i < 4) {
+        for (let j = i + 1; j < nHelpers; j++) insns.push(0x10, ...uleb(helperStart + j));
+      }
+      modBodies.push(...codeBody([], insns));
+    }
+    const oversizedCallGraphMod = wasm(
+      sec(1, [1, ...funcType([], [])]),
+      sec(3, [...uleb(totalFuncs), ...funcTypes]),
+      sec(5, [1, 0x01, 1, 1]),
+      sec(10, [...uleb(totalFuncs), ...modBodies]),
+    );
+    const t0 = performance.now();
+    const r = verifyWasmModuleLeaf(oversizedCallGraphMod);
+    const elapsed = performance.now() - t0;
+    assert.equal(r.code, "capacity-overflow", "Finding 16: oversized first body rejected before call-graph traversal");
+    assert.ok(elapsed < 500, `Finding 16: memoized preflight + early capacity rejection stayed fast (${elapsed.toFixed(1)} ms)`);
+  }
+
+  // Finding 17: Enclosing if-comparison followed by another counter update before the back
+  // branch MUST NOT reuse the stale comparison to certify a loop-entry bound.
+  const staleIfBackEdge = [
+    0x01, 0x01, I32, // local 2 = i (0)
+    0x20, 0x01, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (len == 0) return 0
+    0x03, 0x40, // loop
+      0x20, 0x00, 0x20, 0x02, 0x6a, 0x2d, 0x00, 0x00, 0x1a, // load8_u(ptr + i) -> OOB on iter 2!
+      0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02, // i = i + 1 (unconditional increment)
+      0x20, 0x02, 0x20, 0x01, 0x49, // i <u len (enclosing compare)
+      0x04, 0x40, // if
+        0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02, // i = i + 1 (ANOTHER update before back branch!)
+        0x0c, 0x01, // br $loop
+      0x0b,
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(staleIfBackEdge).ok,
+    false,
+    "Finding 17: stale enclosing if-comparison after counter update before back branch is rejected",
+  );
+
+  // Finding 18: Reassigning local 1 (`local 1 = 1000`) when entry_len may be 0 MUST NOT
+  // satisfy loop-entry `entryFitsRel` by checking `locals[1].lo >= 1` without `kind === "len"`.
+  const reassignedLenEntryFits = [
+    0x01, 0x02, I32, // local 2 = i (0), local 3 = saved_len
+    0x20, 0x01, 0x21, 0x03, // local 3 = entry len
+    0x41, ...sleb(1000), 0x21, 0x01, // local 1 = 1000 (loses "len" provenance!)
+    0x03, 0x40,
+      0x20, 0x00, 0x20, 0x02, 0x6a, 0x2d, 0x00, 0x00, 0x1a, // load8_u(ptr + i) -> OOB when entry_len == 0!
+      0x20, 0x02, 0x41, 0x01, 0x6a, 0x22, 0x02, // i = i + 1
+      0x20, 0x03, 0x49, 0x0d, 0x00, // br_if $loop (i <u saved_len)
+    0x0b,
+    0x41, 0x00, 0x0f,
+  ];
+  assert.equal(
+    verifyWasmLeaf(reassignedLenEntryFits).code,
+    "memory-out-of-bounds",
+    "Finding 18: reassigned local 1 loses entry-length provenance in loop entry refinement check",
+  );
+});

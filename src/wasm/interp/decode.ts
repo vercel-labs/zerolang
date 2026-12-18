@@ -44,7 +44,8 @@ export type WasmElemSegment = {
   tableIdx: number;
   elemType: WasmRefType;
   offsetExpr: ConstInsn[] | null;
-  initExprs: ConstInsn[][];
+  funcIndices: Uint32Array | null;
+  initExprs: ConstInsn[][] | null;
 };
 
 export type DataMode = "active" | "passive";
@@ -1109,8 +1110,18 @@ export function decodeWasmModule(bytes: Uint8Array): DecodeResult {
       // Start section
       mod.startFunc = readU32Leb(sr);
     } else if (secId === 9) {
-      // Element section (all 8 segment encodings 0..7)
+      // Element section (all 8 segment encodings 0..7) with aggregate decode limits and
+      // compact Uint32Array representation for function-index element vectors.
+      const MAX_ELEM_SEGMENTS = 10_000;
+      const MAX_ELEM_ITEMS = 1_000_000;
+      const MAX_ELEM_EXPR_INSNS = 262_144;
       const count = readU32Leb(sr);
+      if (count > MAX_ELEM_SEGMENTS) {
+        fail(sr, `element segment count (${count}) exceeds limit (${MAX_ELEM_SEGMENTS})`, sr.pos);
+        break;
+      }
+      let totalElemItems = 0;
+      let totalElemExprInsns = 0;
       for (let i = 0; i < count && sr.error === ""; i++) {
         const flags = readU32Leb(sr);
         if (flags > 7) {
@@ -1146,18 +1157,35 @@ export function decodeWasmModule(bytes: Uint8Array): DecodeResult {
         }
 
         const vecLen = readU32Leb(sr);
-        const initExprs: ConstInsn[][] = [];
-        if (usesExprs) {
-          for (let j = 0; j < vecLen && sr.error === ""; j++) {
-            initExprs.push(readConstExpr(sr));
-          }
-        } else {
-          for (let j = 0; j < vecLen && sr.error === ""; j++) {
-            const fnIdx = readU32Leb(sr);
-            initExprs.push([{ opcode: 0xd2, subOpcode: 0, a: fnIdx, b: 0, bytes16: null }]);
-          }
+        if (sr.error !== "") break;
+        if (vecLen > sr.end - sr.pos) {
+          fail(sr, `element item count (${vecLen}) exceeds remaining section bytes`, sr.pos);
+          break;
         }
-        mod.elements.push({ mode, tableIdx, elemType, offsetExpr, initExprs });
+        totalElemItems += vecLen;
+        if (totalElemItems > MAX_ELEM_ITEMS) {
+          fail(sr, `total element items (${totalElemItems}) exceed limit (${MAX_ELEM_ITEMS})`, sr.pos);
+          break;
+        }
+        if (usesExprs) {
+          const initExprs: ConstInsn[][] = [];
+          for (let j = 0; j < vecLen && sr.error === ""; j++) {
+            const expr = readConstExpr(sr);
+            totalElemExprInsns += expr.length + 1;
+            if (totalElemExprInsns > MAX_ELEM_EXPR_INSNS) {
+              fail(sr, `total element expression instructions (${totalElemExprInsns}) exceed limit (${MAX_ELEM_EXPR_INSNS})`, sr.pos);
+              break;
+            }
+            initExprs.push(expr);
+          }
+          mod.elements.push({ mode, tableIdx, elemType, offsetExpr, funcIndices: null, initExprs });
+        } else {
+          const funcIndices = new Uint32Array(vecLen);
+          for (let j = 0; j < vecLen && sr.error === ""; j++) {
+            funcIndices[j] = readU32Leb(sr);
+          }
+          mod.elements.push({ mode, tableIdx, elemType, offsetExpr, funcIndices, initExprs: null });
+        }
       }
     } else if (secId === 12) {
       // DataCount section

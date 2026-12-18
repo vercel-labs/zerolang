@@ -191,6 +191,17 @@ export {
 } from "./fuzz.ts";
 
 export {
+  checkWasmCallGraphAcyclic,
+  verifyWasmLeaf,
+  verifyWasmModuleLeaf,
+  type WasmCallContext,
+  type WasmCalleeSpec,
+  type WasmLeafFacts,
+  type WasmLeafVerifyOptions,
+  type WasmLeafVerifyResult,
+} from "./verify-leaf.ts";
+
+export {
   DEFAULT_TRACE_MAX_STEPS,
   DEFAULT_TRACE_STACK_TOP,
   MAX_TRACE_MAX_STEPS,
