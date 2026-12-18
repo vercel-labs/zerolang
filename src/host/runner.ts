@@ -5,6 +5,7 @@
  * an exit status, and optional limits. Nothing here computes an expected value. A test
  * that needs one belongs to the evaluator's own oracle instead.
  */
+import { DEFAULT_ARCH } from "../arch/descriptor.ts";
 import { clampLimits, DEFAULT_LIMITS, runGuest, type GuestLimits, type RunReply } from "./guest-exec.ts";
 import type { GuestRun } from "./protocol.ts";
 
@@ -163,7 +164,12 @@ export function limitsFor(testCase: TestCase): GuestLimits {
  * Run one case. A case passes only on exact stdout bytes, exact exit, and a clean run.
  * The bytes are verified first unless the caller says they are lab fixtures.
  */
-export function runCase(code: Uint8Array, testCase: TestCase, unverified: boolean = false): CaseReply {
+export function runCase(
+  code: Uint8Array,
+  testCase: TestCase,
+  unverified: boolean = false,
+  targetArch: string = DEFAULT_ARCH.id,
+): CaseReply {
   const input: Uint8Array | null = hexToBytes(testCase.stdin_hex);
   if (input === null) {
     return { result: null, error: "case-invalid", detail: testCase.name + ": stdin_hex is not hex" };
@@ -176,6 +182,7 @@ export function runCase(code: Uint8Array, testCase: TestCase, unverified: boolea
     maxSteps: 0,
     unverified,
     requireNamespaces: true,
+    targetArch: unverified ? undefined : targetArch,
   });
   if (reply.error !== "") return { result: null, error: reply.error, detail: reply.detail };
   const run: GuestRun = reply.run;
@@ -194,10 +201,15 @@ export function runCase(code: Uint8Array, testCase: TestCase, unverified: boolea
   };
 }
 
-export function runSuite(code: Uint8Array, suite: Suite, unverified: boolean = false): SuiteReply {
+export function runSuite(
+  code: Uint8Array,
+  suite: Suite,
+  unverified: boolean = false,
+  targetArch: string = DEFAULT_ARCH.id,
+): SuiteReply {
   const cases: CaseResult[] = [];
   for (const testCase of suite.cases) {
-    const reply: CaseReply = runCase(code, testCase, unverified);
+    const reply: CaseReply = runCase(code, testCase, unverified, targetArch);
     if (reply.error !== "") {
       return { report: null, error: reply.error, detail: reply.detail };
     }

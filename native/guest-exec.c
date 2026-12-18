@@ -1196,11 +1196,22 @@ static void record_hit(run_state *st, int slot, int kind, uint64_t dr6, uint64_t
   }
 }
 
+/* Check whether `rip` holds a guest trap instruction in either leaf mode (single code range)
+ * or ELF mode (mapped segments backed by the ELF file buffer `code[0..file_len)`). */
+static int guest_image_trap_at(const uint8_t *code, uint64_t file_len, uint64_t base, uint64_t code_len,
+                               uint64_t prev_rip, uint64_t rip, int program) {
+  if (!program) return guest_trap_at(code, code_len, base, prev_rip, rip);
+  uint64_t off = 0;
+  if (!image_offset_of(rip, &off) || off >= file_len) return 0;
+  if (rip < off) return 0;
+  return guest_trap_at(code, file_len, rip - off, prev_rip, rip);
+}
+
 /* Drive the guest from its first instruction to its exit, and record what it did. Every
  * outcome here is read from a stop or from the exit status, so a guest that forges what
  * it can write still cannot forge its verdict. */
-static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint8_t *code, int single_step,
-                      int program, run_state *st) {
+static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint8_t *code, uint64_t code_file_len,
+                      int single_step, int program, run_state *st) {
   pipes pl = {&st->out, &st->err, st->out_fd, st->err_fd};
   /* Where the last stop left the guest, which is where the next instruction starts. A
    * SIGTRAP is traced back to the instruction that raised it from here. */
@@ -1303,7 +1314,8 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           if (!single_step &&
               !(!program && guest_is_stub_trap(rip, guest_trap_on_return)) &&
               !guest_is_stub_trap(rip, program ? (const void *)guest_elf_trap : (const void *)guest_trap_after_setup) &&
-              !guest_trap_at(code, code_len, base, prev_rip, rip)) {
+              !guest_image_trap_at(code, code_file_len, base, code_len, prev_rip, rip, program) &&
+              !guest_is_brkpt_stop(pid)) {
             prev_rip = rip;
             ptrace(PTRACE_CONT, pid, NULL, NULL);
             continue;
@@ -1483,6 +1495,7 @@ static int resolve_slots(const elf_image *image, int program, uint64_t code_len,
 int main(int argc, char **argv) {
   const char *code_path = NULL, *stdin_path = NULL, *root_path = NULL;
   const char *elf_path = NULL, *fixture_path = NULL, *output_path = NULL, *syscall_spec = NULL;
+  const char *expected_arch = NULL;
   const char *extra_argv[MAX_ARGV];
   int extra_argc = 0;
   uint64_t timeout_ms = 2000, cpu_ms = 1000, rss_bytes = 16 * 1024 * 1024;
@@ -1518,6 +1531,7 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--max-input") == 0) { max_input = strtoull(v, NULL, 10); max_input_given = 1; }
     else if (strcmp(a, "--stack-bytes") == 0) stack_bytes = strtoull(v, NULL, 10);
     else if (strcmp(a, "--code") == 0) code_path = v;
+    else if (strcmp(a, "--arch") == 0) expected_arch = v;
     else if (strcmp(a, "--stdin") == 0) stdin_path = v;
     else if (strcmp(a, "--root") == 0) root_path = v;
     else if (strcmp(a, "--timeout-ms") == 0) timeout_ms = strtoull(v, NULL, 10);
@@ -1552,6 +1566,12 @@ int main(int argc, char **argv) {
   }
   if (elf_path != NULL && code_path != NULL) return fail(2, "usage", "pass either --elf or --code, not both");
   if (elf_path == NULL && code_path == NULL) return fail(2, "usage", "--code FILE or --elf FILE is required");
+  if (expected_arch != NULL && strcmp(expected_arch, GUEST_ARCH_NAME) != 0) {
+    char detail[160];
+    snprintf(detail, sizeof detail, "target arch %s does not match host helper arch %s",
+             expected_arch, GUEST_ARCH_NAME);
+    return fail(2, "arch-mismatch", detail);
+  }
   if (elf_path == NULL && (fixture_path != NULL || output_path != NULL || extra_argc > 0))
     return fail(2, "usage", "--argv, --fixture-dir, and --output-dir need --elf");
   /* A trace is one entry per instruction, and a whole program has far more of them than a
@@ -1728,7 +1748,7 @@ int main(int argc, char **argv) {
   uint64_t start = now_us();
   uint64_t deadline = start + timeout_ms * 1000;
 
-  run_guest(pid, deadline, max_steps, code, trace, elf_path != NULL, &st);
+  run_guest(pid, deadline, max_steps, code, code_len, trace, elf_path != NULL, &st);
   st.wall_us = now_us() - start;
   if (!st.reaped) kill_and_reap(pid, &st);
   drain(out_pipe[0], &st.out);

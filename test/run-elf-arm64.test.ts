@@ -17,6 +17,7 @@ import { triageRun, type FaultTriage } from "../src/host/fault-class.ts";
 import {
   DEFAULT_LIMITS,
   buildGuest,
+  guestArguments,
   guestBinaryPath,
   runElf,
   runGuest,
@@ -100,6 +101,10 @@ const TRAP_BRK: string = "1f2003d5 000020d4";
 /** Writes `w1 = 3, 2, 1` to `[0x402000]` in a 3-iteration loop (store at code offset 0x0c), then exits 0. */
 const LOOP_3_WRITES: string =
   "000084d2 0008a0f2 610080d2 010000b9 210400f1 c1ffff54 000080d2 c80b80d2 010000d4";
+
+/** 8-byte store `str x1, [x0]` at `[0x402000]` (offset 0x0c) overlapping `[0x402004, 0x402008)`, then exits 0. */
+const OVERLAP_STORE_8B: string =
+  "000084d2 0008a0f2 a10a80d2 010000f9 000080d2 c80b80d2 010000d4";
 
 let scratch: string = "";
 
@@ -417,7 +422,181 @@ arm64Test("arm64 leaf execution and PTRACE_SINGLESTEP trace agree with hardware 
   assert.deepEqual(withBp.run.trace, plain.run.trace);
 });
 
-test("native/guest-arch-arm64.h never writes a guest byte", () => {
+test("native/guest-arch-arm64.h never writes a guest byte and queries runtime page size", () => {
   const archArm64: string = readFileSync(join(ROOT, "native", "guest-arch-arm64.h"), "utf8");
   assert.equal(archArm64.includes("PTRACE_POKETEXT"), false, "the arm64 arch header never writes a guest byte");
+  assert.equal(archArm64.includes("sysconf(_SC_PAGESIZE)"), true, "arm64 guest queries runtime kernel page size");
+});
+
+test("verified leaf requests pass --arch and refuse unsupported verifier targets", () => {
+  const verifiedArgs: string[] = guestArguments(
+    {
+      code: new Uint8Array([0x31, 0xc0, 0xc3]),
+      stdin: new Uint8Array(0),
+      limits: DEFAULT_LIMITS,
+      trace: false,
+      maxSteps: 0,
+      unverified: false,
+      requireNamespaces: true,
+    },
+    "code.bin",
+    "stdin.bin",
+  );
+  const archFlag: number = verifiedArgs.indexOf("--arch");
+  assert.ok(archFlag >= 0, "verified leaf request passes --arch to guest-exec");
+  assert.equal(verifiedArgs[archFlag + 1], "linux-x86_64");
+
+  const unverifiedArgs: string[] = guestArguments(
+    {
+      code: new Uint8Array([0xc0, 0x03, 0x5f, 0xd6]),
+      stdin: new Uint8Array(0),
+      limits: DEFAULT_LIMITS,
+      trace: false,
+      maxSteps: 0,
+      unverified: true,
+      requireNamespaces: true,
+    },
+    "code.bin",
+    "stdin.bin",
+  );
+  assert.equal(unverifiedArgs.includes("--arch"), false, "untargeted unverified lab run omits --arch");
+
+  const noArm64Verifier = runGuest({
+    code: new Uint8Array([0xc0, 0x03, 0x5f, 0xd6]),
+    stdin: new Uint8Array(0),
+    limits: DEFAULT_LIMITS,
+    trace: false,
+    maxSteps: 0,
+    unverified: false,
+    requireNamespaces: true,
+    targetArch: "linux-aarch64",
+  });
+  assert.equal(noArm64Verifier.error, "arch-mismatch");
+  assert.equal(noArm64Verifier.verified, false);
+});
+
+arm64Test("verified x86-64 leaves are refused on an arm64 helper across runGuest, run-leaf, and project test", () => {
+  const x64RetZero: Uint8Array = new Uint8Array([0x31, 0xc0, 0xc3]);
+
+  const direct = runGuest({
+    code: x64RetZero,
+    stdin: new Uint8Array(0),
+    limits: DEFAULT_LIMITS,
+    trace: false,
+    maxSteps: 0,
+    unverified: false,
+    requireNamespaces: true,
+  });
+  assert.equal(direct.error, "arch-mismatch");
+  assert.equal(direct.verified, false);
+
+  const cliRes = runCli(["run-leaf", "--code-hex", "31c0c3", "--json"]);
+  assert.equal(cliRes.status, 2);
+  const err = JSON.parse(cliRes.stderr) as { ok: boolean; error: string; detail: string };
+  assert.equal(err.ok, false);
+  assert.equal(err.error, "arch-mismatch");
+  assert.match(err.detail, /linux-x86_64/);
+  assert.match(err.detail, /linux-aarch64/);
+
+  /* Project creation and `zero test` with public cases also enforce the target-arch boundary
+   * and refuse with host-unavailable instead of running x86-64 bytes as arm64. */
+  const projDir: string = join(scratch, "x64-proj");
+  const testsPath: string = join(scratch, "tests.json");
+  writeFileSync(testsPath, JSON.stringify({ cases: [{ name: "zero", stdin_hex: "", stdout: "0\n", exit: 0 }] }));
+  const projRes = runCli([
+    "create",
+    projDir,
+    "--range",
+    "main:0:64",
+    "--leaf",
+    "31 c0 c3",
+    "--tests-file",
+    testsPath,
+    "--json",
+  ]);
+  assert.equal(projRes.status, 1, projRes.stdout + projRes.stderr);
+  const projJson = JSON.parse(projRes.stdout) as { ok: boolean; code: string; message: string };
+  assert.equal(projJson.ok, false);
+  assert.equal(projJson.code, "host-unavailable");
+  assert.match(projJson.message, /arch-mismatch/);
+
+  /* Create without public cases, then add public cases and run `zero test`: refused with
+   * host-unavailable (exit 1) rather than running x86-64 bytes on arm64. */
+  const projDir2: string = join(scratch, "x64-proj-test");
+  const createdNoCases = runCli([
+    "create",
+    projDir2,
+    "--range",
+    "main:0:64",
+    "--leaf",
+    "31 c0 c3",
+    "--json",
+  ]);
+  assert.equal(createdNoCases.status, 0, createdNoCases.stdout + createdNoCases.stderr);
+  rmSync(join(projDir2, "current.json"));
+  writeFileSync(
+    join(projDir2, "tests", "public.json"),
+    JSON.stringify({ cases: [{ name: "zero", stdin_hex: "", stdout: "0\n", exit: 0 }] }),
+  );
+  const testRes = runCli(["test", "--project", projDir2, "--json"]);
+  assert.equal(testRes.status, 1, testRes.stdout + testRes.stderr);
+  const testJson = JSON.parse(testRes.stdout) as { ok: boolean; code: string; message: string };
+  assert.equal(testJson.ok, false);
+  assert.equal(testJson.code, "host-unavailable");
+  assert.match(testJson.message, /arch-mismatch/);
+});
+
+arm64Test("an arm64 execute breakpoint on an ELF brk instruction reports the trap without looping", () => {
+  const image: Uint8Array = arm64Elf({ codeHex: TRAP_BRK });
+  const elfPath: string = join(scratch, "brk-bp.elf");
+  writeFileSync(elfPath, image);
+  const sourcePath: string = writeAnnotatedSource("brk-bp.hex", image, {
+    [CODE_OFFSET]: " ; trap_entry: brk trap under breakpoint",
+  });
+
+  const res = runCli([
+    "run-elf",
+    "--elf",
+    elfPath,
+    "--source",
+    sourcePath,
+    "--break-offset",
+    "0x" + (CODE_OFFSET + 4).toString(16),
+    "--timeout-ms",
+    "1000",
+    "--json",
+  ]);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  const report = JSON.parse(res.stdout) as {
+    outcome: string;
+    signalName: string | null;
+    hwSlots: Array<{ hits: number }>;
+    hwHits: Array<{ kind: string; offset: number | null }>;
+    source: { offset: number; line: number; label: string | null };
+  };
+  assert.equal(report.outcome, "trap");
+  assert.equal(report.signalName, "SIGTRAP");
+  assert.equal(report.hwSlots[0]?.hits, 1);
+  assert.equal(report.hwHits.length, 1);
+  assert.equal(report.hwHits[0]?.kind, "execute");
+  assert.equal(report.hwHits[0]?.offset, CODE_OFFSET + 4);
+  assert.equal(report.source.offset, CODE_OFFSET + 4);
+  assert.equal(report.source.label, "trap_entry");
+});
+
+arm64Test("an arm64 wide store overlapping a watched range reports a watchpoint hit instead of a trap", () => {
+  /* 8-byte store to 0x402000 overlaps the 4-byte watchpoint at 0x402004..0x402008; hardware
+   * reports si_addr = 0x402000 (below the watched range). */
+  const image: Uint8Array = arm64Elf({ codeHex: OVERLAP_STORE_8B, dataHex: "0000000000000000", dataWrite: true });
+  const result = run(image, {
+    watchpoints: [{ addr: DATA_VA + 4, len: 4, access: "w" }],
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.outcome, "exited");
+  assert.equal(result.exit, 0);
+  assert.equal(result.hwBreakpoints, 1);
+  assert.equal(result.hwSlots[0]?.hits, 1);
+  assert.equal(result.hwHits.length, 1);
+  assert.equal(result.hwHits[0]?.kind, "write");
+  assert.equal(result.hwHits[0]?.offset, CODE_OFFSET + 0x0c);
 });

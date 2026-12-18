@@ -743,7 +743,11 @@ function verifyRanges(
  * number as a line; the guest returns it in `rax`, which is the same value one layer
  * lower. A case that cannot be run is a refusal, not a pass.
  */
-function runCases(leaf: readonly number[], tests: string): { ok: true; results: CaseResult[] } | { ok: false; code: string; message: string; results: CaseResult[] } {
+function runCases(
+  leaf: readonly number[],
+  tests: string,
+  targetArch: string = DEFAULT_ARCH.id,
+): { ok: true; results: CaseResult[] } | { ok: false; code: string; message: string; results: CaseResult[] } {
   const parsed = parseSuite(tests);
   const results: CaseResult[] = [];
   if (parsed.suite === null) {
@@ -765,12 +769,15 @@ function runCases(leaf: readonly number[], tests: string): { ok: true; results: 
       /* A project is untrusted input, so its cases never get to run on a host without the
        * namespaces: the run is refused, the same way the command line refuses it. */
       requireNamespaces: true,
+      targetArch,
     });
     if (reply.error !== "") {
-      /* A host that cannot build the helper, give the guest its namespaces, or deny it the
-       * host file system did not run the case: that is the host, not the project's case. */
+      /* A host that cannot build the helper, match the target architecture, give the guest
+       * its namespaces, or deny it the host file system did not run the case: that is the
+       * host, not the project's case. */
       const host: boolean =
         reply.error.indexOf("helper") >= 0 ||
+        reply.error === "arch-mismatch" ||
         reply.error === "namespaces-unavailable" ||
         reply.error === "isolation-unavailable";
       const code = host ? "host-unavailable" : "case-invalid";
@@ -863,7 +870,7 @@ function publish(
     if (range === null) {
       return { ok: false, code: "range-unknown", message: "no range named " + String(rangeId) };
     }
-    const ran = runCases(usedBytes(app, range), project.tests);
+    const ran = runCases(usedBytes(app, range), project.tests, project.file.target);
     if (ran.ok === false) {
       return { ok: false, code: ran.code, message: ran.message };
     }
@@ -1123,7 +1130,7 @@ function createCommand(args: Args): number {
     return refuse("suite-invalid", suite.message);
   }
   if (suite.kind === "cases") {
-    const ran = runCases(leaf, tests);
+    const ran = runCases(leaf, tests, shaped.target);
     if (ran.ok === false) {
       return refuse(ran.code, ran.message);
     }
@@ -2116,7 +2123,7 @@ function testCommand(args: Args): number {
     }, null, 2));
     return EXIT_OK;
   }
-  const ran = runCases(usedBytes(project.app, range), project.tests);
+  const ran = runCases(usedBytes(project.app, range), project.tests, project.file.target);
   const cases: { name: string; ok: boolean; detail: string }[] = [];
   for (const result of ran.results) {
     cases.push({ name: result.name, ok: result.ok, detail: result.detail });

@@ -200,6 +200,11 @@ static inline void guest_adjust_trap_pc(const uint8_t *code, uint64_t code_len, 
   }
 }
 
+static inline int guest_is_brkpt_stop(int pid) {
+  (void)pid;
+  return 0;
+}
+
 /* ---- hardware debug registers ---------------------------------------- */
 
 typedef struct {

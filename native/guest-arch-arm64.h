@@ -14,7 +14,17 @@
 #define GUEST_ARCH_NAME "linux-aarch64"
 #define GUEST_ELF_MACHINE 183
 #define GUEST_AUDIT_ARCH AUDIT_ARCH_AARCH64
-#define GUEST_PAGE_BYTES ((uint64_t)4096)
+
+static inline uint64_t guest_page_bytes(void) {
+  static uint64_t cached = 0;
+  if (cached == 0) {
+    long ps = sysconf(_SC_PAGESIZE);
+    cached = ps > 0 ? (uint64_t)ps : (uint64_t)4096;
+  }
+  return cached;
+}
+
+#define GUEST_PAGE_BYTES guest_page_bytes()
 #define GUEST_NGREGS 32
 #define GUEST_REG_SP_INDEX 31
 #define GUEST_NSTEP_FIELDS 11
@@ -249,6 +259,15 @@ static inline void guest_adjust_trap_pc(const uint8_t *code, uint64_t code_len, 
   }
 }
 
+/* Whether the current SIGTRAP stop came from a software breakpoint (`brk #imm`), as opposed to
+ * a single-step (`TRAP_TRACE = 2`) or hardware debug register (`TRAP_HWBKPT = 4`). */
+static inline int guest_is_brkpt_stop(int pid) {
+  siginfo_t si;
+  memset(&si, 0, sizeof si);
+  if (ptrace(PTRACE_GETSIGINFO, pid, NULL, &si) != 0) return 0;
+  return si.si_code == 1 /* TRAP_BRKPT */;
+}
+
 /* ---- hardware debug registers ---------------------------------------- */
 
 typedef struct {
@@ -335,7 +354,6 @@ static inline int guest_disarm_debug_regs(int pid, const hw_config *cfg, int mas
 
 static inline int guest_read_and_clear_hw_status(int pid, const hw_config *cfg, uint64_t pc,
                                                  uint64_t *status_out) {
-  (void)pc;
   *status_out = 0;
   if (cfg->count == 0) return 0;
   siginfo_t si;
@@ -344,12 +362,57 @@ static inline int guest_read_and_clear_hw_status(int pid, const hw_config *cfg, 
   if (si.si_code != 4 /* TRAP_HWBKPT */) return 0;
   uint64_t addr = (uint64_t)(uintptr_t)si.si_addr;
   uint64_t mask = 0;
+  /* Pass 1: exact match on execute PC/address or inside a watched [addr, addr + len) window. */
   for (int i = 0; i < GUEST_HW_SLOTS; i++) {
     const hw_slot *slot = &cfg->slot[i];
     if (slot->kind == 1) {
-      if (addr == slot->addr) mask |= (uint64_t)1 << i;
+      if (addr == slot->addr && pc == slot->addr) mask |= (uint64_t)1 << i;
     } else if (slot->kind == 2 || slot->kind == 3) {
       if (addr >= slot->addr && addr < slot->addr + (uint64_t)slot->len) mask |= (uint64_t)1 << i;
+    }
+  }
+  /* Pass 2: on AArch64, a wide load/store (e.g. 8-byte `str x` or 16-byte `stp`) overlapping a
+   * watched range reports FAR_EL1 (`si_addr`) at the lowest accessed address, which can sit
+   * below `slot->addr` (or elsewhere in the same 8-byte watchpoint granule). Attribute such
+   * TRAP_HWBKPT stops to the overlapping watchpoint(s) instead of misclassifying as a trap. */
+  if (mask == 0) {
+    uint64_t best_dist = UINT64_MAX;
+    for (int i = 0; i < GUEST_HW_SLOTS; i++) {
+      const hw_slot *slot = &cfg->slot[i];
+      if (slot->kind != 2 && slot->kind != 3) continue;
+      int same_granule = (addr & ~(uint64_t)7) == (slot->addr & ~(uint64_t)7);
+      int below_overlap = slot->addr >= addr && (slot->addr - addr) < 64;
+      if (!same_granule && !below_overlap) continue;
+      uint64_t dist = slot->addr >= addr ? (slot->addr - addr) : (addr - slot->addr);
+      if (dist < best_dist) {
+        best_dist = dist;
+        mask = (uint64_t)1 << i;
+      } else if (dist == best_dist) {
+        mask |= (uint64_t)1 << i;
+      }
+    }
+  }
+  /* Pass 3: guaranteed fallback so a kernel-confirmed TRAP_HWBKPT never becomes OUT_TRAP. */
+  if (mask == 0) {
+    int best_slot = -1;
+    uint64_t best_dist = UINT64_MAX;
+    for (int i = 0; i < GUEST_HW_SLOTS; i++) {
+      const hw_slot *slot = &cfg->slot[i];
+      if (slot->kind != 2 && slot->kind != 3) continue;
+      uint64_t dist = slot->addr >= addr ? (slot->addr - addr) : (addr - slot->addr);
+      if (dist < best_dist) {
+        best_dist = dist;
+        best_slot = i;
+      }
+    }
+    if (best_slot >= 0) {
+      mask = (uint64_t)1 << best_slot;
+    } else {
+      for (int i = 0; i < GUEST_HW_SLOTS; i++) {
+        if (cfg->slot[i].kind == 1 && (addr == cfg->slot[i].addr || pc == cfg->slot[i].addr)) {
+          mask |= (uint64_t)1 << i;
+        }
+      }
     }
   }
   *status_out = mask;
