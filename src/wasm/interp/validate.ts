@@ -1396,9 +1396,8 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
         }
       }
     }
-    for (let j = 0; j < el.initExprs.length; j++) {
-      const expr = el.initExprs[j]!;
-      workRemaining -= 1 + expr.length;
+    if (el.funcIndices !== null) {
+      workRemaining -= el.funcIndices.length;
       if (workRemaining < 0) {
         return {
           ok: false,
@@ -1407,11 +1406,44 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
           byteOffset: 0,
         };
       }
-      const err = validateConstExpr(expr, elType, importedGlobals, funcs.length, `element ${i} item ${j}`);
-      if (err !== null) return { ok: false, detail: err, funcIndex: -1, byteOffset: 0 };
-      for (let k = 0; k < expr.length; k++) {
-        const ci = expr[k] as ConstInsn;
-        if (ci.opcode === 0xd2) declaredFuncs.add(ci.a);
+      if (elType !== VAL_FUNCREF) {
+        return {
+          ok: false,
+          detail: `element ${i}: function index vector requires funcref element type`,
+          funcIndex: -1,
+          byteOffset: 0,
+        };
+      }
+      for (let j = 0; j < el.funcIndices.length; j++) {
+        const fnIdx = el.funcIndices[j] as number;
+        if (fnIdx >= funcs.length) {
+          return {
+            ok: false,
+            detail: `element ${i} item ${j}: unknown function ${fnIdx}`,
+            funcIndex: -1,
+            byteOffset: 0,
+          };
+        }
+        declaredFuncs.add(fnIdx);
+      }
+    } else if (el.initExprs !== null) {
+      for (let j = 0; j < el.initExprs.length; j++) {
+        const expr = el.initExprs[j]!;
+        workRemaining -= 1 + expr.length;
+        if (workRemaining < 0) {
+          return {
+            ok: false,
+            detail: `validation work budget (${MAX_VALIDATION_WORK}) exceeded`,
+            funcIndex: -1,
+            byteOffset: 0,
+          };
+        }
+        const err = validateConstExpr(expr, elType, importedGlobals, funcs.length, `element ${i} item ${j}`);
+        if (err !== null) return { ok: false, detail: err, funcIndex: -1, byteOffset: 0 };
+        for (let k = 0; k < expr.length; k++) {
+          const ci = expr[k] as ConstInsn;
+          if (ci.opcode === 0xd2) declaredFuncs.add(ci.a);
+        }
       }
     }
   }

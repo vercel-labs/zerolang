@@ -624,17 +624,27 @@ export function instantiateModule(
     });
   }
 
-  // 5. Evaluate element segments.
+  // 5. Evaluate element segments (skipping declarative segments, which are dropped immediately).
   const elemSegments: (WasmValue[] | null)[] = [];
   for (let i = 0; i < mod.elements.length; i++) {
     const seg = mod.elements[i] as WasmModule["elements"][number];
+    if (seg.mode === "declarative") {
+      elemSegments.push(null);
+      continue;
+    }
     const vals: WasmValue[] = [];
-    for (let j = 0; j < seg.initExprs.length; j++) {
-      const v = evalConstExpr(seg.initExprs[j] as ConstInsn[], globals);
-      if (v === null) {
-        return { ok: false, error: "invalid-elem-init", detail: `failed to evaluate element ${i}[${j}]`, trap: null };
+    if (seg.funcIndices !== null) {
+      for (let j = 0; j < seg.funcIndices.length; j++) {
+        vals.push({ tag: VAL_FUNCREF, a: (seg.funcIndices[j] as number) >>> 0, b: 1, c: 0, d: 0 });
       }
-      vals.push(v);
+    } else if (seg.initExprs !== null) {
+      for (let j = 0; j < seg.initExprs.length; j++) {
+        const v = evalConstExpr(seg.initExprs[j] as ConstInsn[], globals);
+        if (v === null) {
+          return { ok: false, error: "invalid-elem-init", detail: `failed to evaluate element ${i}[${j}]`, trap: null };
+        }
+        vals.push(v);
+      }
     }
     elemSegments.push(vals);
   }
@@ -1902,9 +1912,15 @@ export function step(inst: WasmInstance): StepResult {
     }
     frame.pc += 1;
   } else if (op === 0xfc) {
-    const err = execPrefixFC(inst, frame, insn);
-    if (err !== null) {
-      return makeTrap(inst, frame, insn, err.trap, err.detail);
+    const fcRes = execPrefixFC(inst, frame, insn);
+    if (fcRes !== null) {
+      if (fcRes.kind === "trap") {
+        return makeTrap(inst, frame, insn, fcRes.trap, fcRes.detail);
+      }
+      if (fcRes.kind === "stop-after-pc") {
+        frame.pc += 1;
+      }
+      return makeStop(inst, frame, insn, fcRes.reason, fcRes.detail, null, null);
     }
     frame.pc += 1;
   } else if (op === 0xfd) {
@@ -2541,7 +2557,66 @@ function execCoreNumeric(inst: WasmInstance, op: number): TrapErr | null {
 // 0xFC prefix dispatcher (saturating truncations, bulk memory, bulk table)
 // ---------------------------------------------------------------------------
 
-function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): TrapErr | null {
+type PrefixFCResult =
+  | null
+  | { kind: "trap"; trap: TrapKind; detail: string }
+  | { kind: "stop"; reason: "out-of-fuel" | "timeout"; detail: string }
+  | { kind: "stop-after-pc"; reason: "out-of-fuel" | "timeout"; detail: string };
+
+const BULK_OP_CHUNK_SIZE = 4096;
+
+/**
+ * Checks wall-clock timeout and computes the next resumable chunk size for a bulk
+ * memory/table operation while keeping operands intact on the value stack until completion.
+ * Returns a positive chunk size to execute, or a stop result (leaving stack/PC resumable).
+ */
+function nextBulkChunkSize(
+  inst: WasmInstance,
+  remaining: number,
+): { ok: true; chunk: number } | { ok: false; stop: PrefixFCResult } {
+  if (inst.deadlineWallMs >= 0 && Date.now() > inst.deadlineWallMs) {
+    return {
+      ok: false,
+      stop: {
+        kind: "stop",
+        reason: "timeout",
+        detail: `wall-clock timeout (${inst.limits.timeoutMs} ms) exceeded during bulk operation`,
+      },
+    };
+  }
+  let chunk = remaining < BULK_OP_CHUNK_SIZE ? remaining : BULK_OP_CHUNK_SIZE;
+  if (inst.fuelRemaining >= 0) {
+    if (inst.fuelRemaining === 0) {
+      return {
+        ok: false,
+        stop: {
+          kind: "stop",
+          reason: "out-of-fuel",
+          detail: `fuel exhausted during bulk operation after ${inst.fuelConsumed} units`,
+        },
+      };
+    }
+    if (chunk > inst.fuelRemaining) {
+      chunk = inst.fuelRemaining;
+    }
+    inst.fuelRemaining -= chunk;
+  }
+  inst.fuelConsumed += chunk;
+  return { ok: true, chunk };
+}
+
+function checkBulkEndTimeout(inst: WasmInstance): PrefixFCResult {
+  if (inst.deadlineWallMs >= 0 && Date.now() > inst.deadlineWallMs) {
+    return {
+      kind: "stop-after-pc",
+      reason: "timeout",
+      detail: `wall-clock timeout (${inst.limits.timeoutMs} ms) exceeded during bulk operation`,
+    };
+  }
+  return null;
+}
+
+function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): PrefixFCResult {
   const sub = insn.subOpcode;
   const valTag = inst.valTag;
   const valA = inst.valA;
@@ -2601,23 +2676,38 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
   }
 
   if (sub === 8) {
-    // memory.init
-    const n = valA[inst.sp - 1] as number;
-    const s = valA[inst.sp - 2] as number;
-    const d = valA[inst.sp - 3] as number;
-    inst.sp -= 3;
+    // memory.init: keep [d, s, n] on the stack and update in-place per chunk so fuel/timeout
+    // stops are cleanly resumable without ever popping operands mid-instruction.
+    let rem = valA[inst.sp - 1] as number;
+    let curS = valA[inst.sp - 2] as number;
+    let curD = valA[inst.sp - 3] as number;
     const mem = inst.memories[insn.immB] as RuntimeMemory;
     const seg = inst.dataSegments[insn.immA];
     const segLen = seg !== null && seg !== undefined ? seg.length : 0;
-    if (s + n > segLen || d + n > mem.bytes.length) {
-      return { trap: "out-of-bounds-memory-access", detail: "memory.init out of bounds" };
+    if (curS + rem > segLen || curD + rem > mem.bytes.length) {
+      inst.sp -= 3;
+      return { kind: "trap", trap: "out-of-bounds-memory-access", detail: "memory.init out of bounds" };
     }
-    if (n > 0 && seg !== null && seg !== undefined) {
-      for (let k = 0; k < n; k++) {
-        mem.bytes[d + k] = seg[s + k] as number;
+    if (rem > 0 && seg !== null && seg !== undefined) {
+      while (rem > 0) {
+        const next = nextBulkChunkSize(inst, rem);
+        if (!next.ok) return next.stop;
+        const chunk = next.chunk;
+        for (let k = 0; k < chunk; k++) {
+          mem.bytes[curD + k] = seg[curS + k] as number;
+        }
+        noteMemoryAccess(inst, insn.immB, curD, chunk, true, frame, insn);
+        curD += chunk;
+        curS += chunk;
+        rem -= chunk;
+        valA[inst.sp - 3] = curD >>> 0;
+        valA[inst.sp - 2] = curS >>> 0;
+        valA[inst.sp - 1] = rem >>> 0;
       }
-      noteMemoryAccess(inst, insn.immB, d, n, true, frame, insn);
+      inst.sp -= 3;
+      return checkBulkEndTimeout(inst);
     }
+    inst.sp -= 3;
     return null;
   }
 
@@ -2628,68 +2718,116 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
   }
 
   if (sub === 10) {
-    // memory.copy
-    const n = valA[inst.sp - 1] as number;
-    const s = valA[inst.sp - 2] as number;
-    const d = valA[inst.sp - 3] as number;
-    inst.sp -= 3;
+    // memory.copy: keep [d, s, n] on the stack and update in-place per chunk (both forward
+    // and backward overlapping directions remain exact on refuel/timeout resume).
+    let rem = valA[inst.sp - 1] as number;
+    let curS = valA[inst.sp - 2] as number;
+    let curD = valA[inst.sp - 3] as number;
     const dstMem = inst.memories[insn.immA] as RuntimeMemory;
     const srcMem = inst.memories[insn.immB] as RuntimeMemory;
-    if (s + n > srcMem.bytes.length || d + n > dstMem.bytes.length) {
-      return { trap: "out-of-bounds-memory-access", detail: "memory.copy out of bounds" };
+    if (curS + rem > srcMem.bytes.length || curD + rem > dstMem.bytes.length) {
+      inst.sp -= 3;
+      return { kind: "trap", trap: "out-of-bounds-memory-access", detail: "memory.copy out of bounds" };
     }
-    if (n > 0) {
-      if (dstMem === srcMem && d > s && d < s + n) {
-        for (let k = n - 1; k >= 0; k--) {
-          dstMem.bytes[d + k] = srcMem.bytes[s + k] as number;
-        }
-      } else {
-        for (let k = 0; k < n; k++) {
-          dstMem.bytes[d + k] = srcMem.bytes[s + k] as number;
+    if (rem > 0) {
+      const backward = dstMem === srcMem && curD > curS && curD < curS + rem;
+      while (rem > 0) {
+        const next = nextBulkChunkSize(inst, rem);
+        if (!next.ok) return next.stop;
+        const chunk = next.chunk;
+        if (backward) {
+          const endIdx = rem - 1;
+          const startIdx = rem - chunk;
+          for (let k = endIdx; k >= startIdx; k--) {
+            dstMem.bytes[curD + k] = srcMem.bytes[curS + k] as number;
+          }
+          noteMemoryAccess(inst, insn.immB, curS + startIdx, chunk, false, frame, insn);
+          noteMemoryAccess(inst, insn.immA, curD + startIdx, chunk, true, frame, insn);
+          rem -= chunk;
+          valA[inst.sp - 1] = rem >>> 0;
+        } else {
+          for (let k = 0; k < chunk; k++) {
+            dstMem.bytes[curD + k] = srcMem.bytes[curS + k] as number;
+          }
+          noteMemoryAccess(inst, insn.immB, curS, chunk, false, frame, insn);
+          noteMemoryAccess(inst, insn.immA, curD, chunk, true, frame, insn);
+          curD += chunk;
+          curS += chunk;
+          rem -= chunk;
+          valA[inst.sp - 3] = curD >>> 0;
+          valA[inst.sp - 2] = curS >>> 0;
+          valA[inst.sp - 1] = rem >>> 0;
         }
       }
-      noteMemoryAccess(inst, insn.immB, s, n, false, frame, insn);
-      noteMemoryAccess(inst, insn.immA, d, n, true, frame, insn);
+      inst.sp -= 3;
+      return checkBulkEndTimeout(inst);
     }
+    inst.sp -= 3;
     return null;
   }
 
   if (sub === 11) {
-    // memory.fill
-    const n = valA[inst.sp - 1] as number;
+    // memory.fill: keep [d, v, n] on the stack and update [d, n] in-place per chunk.
+    let rem = valA[inst.sp - 1] as number;
     const v = (valA[inst.sp - 2] as number) & 0xff;
-    const d = valA[inst.sp - 3] as number;
-    inst.sp -= 3;
+    let curD = valA[inst.sp - 3] as number;
     const mem = inst.memories[insn.immA] as RuntimeMemory;
-    if (d + n > mem.bytes.length) {
-      return { trap: "out-of-bounds-memory-access", detail: "memory.fill out of bounds" };
+    if (curD + rem > mem.bytes.length) {
+      inst.sp -= 3;
+      return { kind: "trap", trap: "out-of-bounds-memory-access", detail: "memory.fill out of bounds" };
     }
-    if (n > 0) {
-      mem.bytes.fill(v, d, d + n);
-      noteMemoryAccess(inst, insn.immA, d, n, true, frame, insn);
+    if (rem > 0) {
+      while (rem > 0) {
+        const next = nextBulkChunkSize(inst, rem);
+        if (!next.ok) return next.stop;
+        const chunk = next.chunk;
+        mem.bytes.fill(v, curD, curD + chunk);
+        noteMemoryAccess(inst, insn.immA, curD, chunk, true, frame, insn);
+        curD += chunk;
+        rem -= chunk;
+        valA[inst.sp - 3] = curD >>> 0;
+        valA[inst.sp - 1] = rem >>> 0;
+      }
+      inst.sp -= 3;
+      return checkBulkEndTimeout(inst);
     }
+    inst.sp -= 3;
     return null;
   }
 
   if (sub === 12) {
-    // table.init
-    const n = valA[inst.sp - 1] as number;
-    const s = valA[inst.sp - 2] as number;
-    const d = valA[inst.sp - 3] as number;
-    inst.sp -= 3;
+    // table.init: keep [d, s, n] on the stack and update in-place per chunk.
+    let rem = valA[inst.sp - 1] as number;
+    let curS = valA[inst.sp - 2] as number;
+    let curD = valA[inst.sp - 3] as number;
     const tbl = inst.tables[insn.immB] as RuntimeTable;
     const seg = inst.elemSegments[insn.immA];
     const segLen = seg !== null && seg !== undefined ? seg.length : 0;
-    if (s + n > segLen || d + n > tbl.len) {
-      return { trap: "out-of-bounds-table-access", detail: "table.init out of bounds" };
+    if (curS + rem > segLen || curD + rem > tbl.len) {
+      inst.sp -= 3;
+      return { kind: "trap", trap: "out-of-bounds-table-access", detail: "table.init out of bounds" };
     }
-    if (n > 0 && seg !== null && seg !== undefined) {
-      for (let k = 0; k < n; k++) {
-        const el = seg[s + k] as WasmValue;
-        tbl.a[d + k] = el.a >>> 0;
-        tbl.b[d + k] = el.b & 1;
+    if (rem > 0 && seg !== null && seg !== undefined) {
+      while (rem > 0) {
+        const next = nextBulkChunkSize(inst, rem);
+        if (!next.ok) return next.stop;
+        const chunk = next.chunk;
+        for (let k = 0; k < chunk; k++) {
+          const el = seg[curS + k] as WasmValue;
+          tbl.a[curD + k] = el.a >>> 0;
+          tbl.b[curD + k] = el.b & 1;
+        }
+        curD += chunk;
+        curS += chunk;
+        rem -= chunk;
+        valA[inst.sp - 3] = curD >>> 0;
+        valA[inst.sp - 2] = curS >>> 0;
+        valA[inst.sp - 1] = rem >>> 0;
       }
+      inst.sp -= 3;
+      return checkBulkEndTimeout(inst);
     }
+    inst.sp -= 3;
     return null;
   }
 
@@ -2700,39 +2838,58 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
   }
 
   if (sub === 14) {
-    // table.copy
-    const n = valA[inst.sp - 1] as number;
-    const s = valA[inst.sp - 2] as number;
-    const d = valA[inst.sp - 3] as number;
-    inst.sp -= 3;
+    // table.copy: keep [d, s, n] on the stack and update in-place per chunk.
+    let rem = valA[inst.sp - 1] as number;
+    let curS = valA[inst.sp - 2] as number;
+    let curD = valA[inst.sp - 3] as number;
     const dstTbl = inst.tables[insn.immA] as RuntimeTable;
     const srcTbl = inst.tables[insn.immB] as RuntimeTable;
-    if (s + n > srcTbl.len || d + n > dstTbl.len) {
-      return { trap: "out-of-bounds-table-access", detail: "table.copy out of bounds" };
+    if (curS + rem > srcTbl.len || curD + rem > dstTbl.len) {
+      inst.sp -= 3;
+      return { kind: "trap", trap: "out-of-bounds-table-access", detail: "table.copy out of bounds" };
     }
-    if (n > 0) {
-      if (dstTbl === srcTbl && d > s && d < s + n) {
-        for (let k = n - 1; k >= 0; k--) {
-          dstTbl.a[d + k] = srcTbl.a[s + k] as number;
-          dstTbl.b[d + k] = srcTbl.b[s + k] as number;
-        }
-      } else {
-        for (let k = 0; k < n; k++) {
-          dstTbl.a[d + k] = srcTbl.a[s + k] as number;
-          dstTbl.b[d + k] = srcTbl.b[s + k] as number;
+    if (rem > 0) {
+      const backward = dstTbl === srcTbl && curD > curS && curD < curS + rem;
+      while (rem > 0) {
+        const next = nextBulkChunkSize(inst, rem);
+        if (!next.ok) return next.stop;
+        const chunk = next.chunk;
+        if (backward) {
+          const endIdx = rem - 1;
+          const startIdx = rem - chunk;
+          for (let k = endIdx; k >= startIdx; k--) {
+            dstTbl.a[curD + k] = srcTbl.a[curS + k] as number;
+            dstTbl.b[curD + k] = srcTbl.b[curS + k] as number;
+          }
+          rem -= chunk;
+          valA[inst.sp - 1] = rem >>> 0;
+        } else {
+          for (let k = 0; k < chunk; k++) {
+            dstTbl.a[curD + k] = srcTbl.a[curS + k] as number;
+            dstTbl.b[curD + k] = srcTbl.b[curS + k] as number;
+          }
+          curD += chunk;
+          curS += chunk;
+          rem -= chunk;
+          valA[inst.sp - 3] = curD >>> 0;
+          valA[inst.sp - 2] = curS >>> 0;
+          valA[inst.sp - 1] = rem >>> 0;
         }
       }
+      inst.sp -= 3;
+      return checkBulkEndTimeout(inst);
     }
+    inst.sp -= 3;
     return null;
   }
 
   if (sub === 15) {
-    // table.grow
+    // table.grow: verify fuel and deadline BEFORE popping [initVal, delta] or mutating table
+    // so refuel/timeout resume always sees the original typed reference value intact.
     const tbl = inst.tables[insn.immA] as RuntimeTable;
     const delta = valA[inst.sp - 1] as number;
     const initA = valA[inst.sp - 2] as number;
     const initB = valB[inst.sp - 2] as number;
-    inst.sp -= 1;
     const oldLen = tbl.len;
     const newLen = oldLen + delta;
     const maxLen = tbl.max !== null ? tbl.max : inst.limits.maxTableElements;
@@ -2741,28 +2898,53 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
       newLen > inst.limits.maxTableElements ||
       inst.totalTableElements + delta > inst.limits.maxTableElements
     ) {
+      inst.sp -= 1;
       valTag[inst.sp - 1] = VAL_I32;
       valA[inst.sp - 1] = 0xffffffff;
       valB[inst.sp - 1] = 0;
-    } else {
-      if (delta > 0) {
-        const na = new Uint32Array(newLen);
-        const nb = new Uint8Array(newLen);
-        na.set(tbl.a, 0);
-        nb.set(tbl.b, 0);
-        for (let k = oldLen; k < newLen; k++) {
-          na[k] = initA;
-          nb[k] = initB;
-        }
-        tbl.a = na;
-        tbl.b = nb;
-        tbl.len = newLen;
-        inst.totalTableElements += delta;
+      return null;
+    }
+    if (delta > 0) {
+      if (inst.deadlineWallMs >= 0 && Date.now() > inst.deadlineWallMs) {
+        return {
+          kind: "stop",
+          reason: "timeout",
+          detail: `wall-clock timeout (${inst.limits.timeoutMs} ms) exceeded during table.grow`,
+        };
       }
+      if (inst.fuelRemaining >= 0 && delta > inst.fuelRemaining) {
+        inst.fuelConsumed += inst.fuelRemaining;
+        inst.fuelRemaining = 0;
+        return {
+          kind: "stop",
+          reason: "out-of-fuel",
+          detail: `fuel exhausted during table.grow after ${inst.fuelConsumed} units`,
+        };
+      }
+      if (inst.fuelRemaining >= 0) inst.fuelRemaining -= delta;
+      inst.fuelConsumed += delta;
+      const na = new Uint32Array(newLen);
+      const nb = new Uint8Array(newLen);
+      na.set(tbl.a, 0);
+      nb.set(tbl.b, 0);
+      for (let k = oldLen; k < newLen; k++) {
+        na[k] = initA;
+        nb[k] = initB;
+      }
+      tbl.a = na;
+      tbl.b = nb;
+      tbl.len = newLen;
+      inst.totalTableElements += delta;
+      inst.sp -= 1;
       valTag[inst.sp - 1] = VAL_I32;
       valA[inst.sp - 1] = oldLen >>> 0;
       valB[inst.sp - 1] = 0;
+      return checkBulkEndTimeout(inst);
     }
+    inst.sp -= 1;
+    valTag[inst.sp - 1] = VAL_I32;
+    valA[inst.sp - 1] = oldLen >>> 0;
+    valB[inst.sp - 1] = 0;
     return null;
   }
 
@@ -2770,30 +2952,45 @@ function execPrefixFC(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
     // table.size
     const tbl = inst.tables[insn.immA] as RuntimeTable;
     if (!pushVal(inst, VAL_I32, tbl.len, 0, 0, 0)) {
-      return { trap: "call-stack-exhausted", detail: "value stack exhausted" };
+      return { kind: "trap", trap: "call-stack-exhausted", detail: "value stack exhausted" };
     }
     return null;
   }
 
   if (sub === 17) {
-    // table.fill
+    // table.fill: keep [d, refVal, n] on the stack with refVal's exact tag/a/b untouched
+    // across fuel/timeout stops so resume can NEVER read a numeric slot as a reference.
     const tbl = inst.tables[insn.immA] as RuntimeTable;
-    const n = valA[inst.sp - 1] as number;
+    let rem = valA[inst.sp - 1] as number;
     const vA = valA[inst.sp - 2] as number;
     const vB = valB[inst.sp - 2] as number;
-    const d = valA[inst.sp - 3] as number;
+    let curD = valA[inst.sp - 3] as number;
+    if (curD + rem > tbl.len) {
+      inst.sp -= 3;
+      return { kind: "trap", trap: "out-of-bounds-table-access", detail: "table.fill out of bounds" };
+    }
+    if (rem > 0) {
+      while (rem > 0) {
+        const next = nextBulkChunkSize(inst, rem);
+        if (!next.ok) return next.stop;
+        const chunk = next.chunk;
+        for (let k = 0; k < chunk; k++) {
+          tbl.a[curD + k] = vA;
+          tbl.b[curD + k] = vB;
+        }
+        curD += chunk;
+        rem -= chunk;
+        valA[inst.sp - 3] = curD >>> 0;
+        valA[inst.sp - 1] = rem >>> 0;
+      }
+      inst.sp -= 3;
+      return checkBulkEndTimeout(inst);
+    }
     inst.sp -= 3;
-    if (d + n > tbl.len) {
-      return { trap: "out-of-bounds-table-access", detail: "table.fill out of bounds" };
-    }
-    for (let k = 0; k < n; k++) {
-      tbl.a[d + k] = vA;
-      tbl.b[d + k] = vB;
-    }
     return null;
   }
 
-  return { trap: "unreachable", detail: `unhandled 0xFC sub-opcode ${sub}` };
+  return { kind: "trap", trap: "unreachable", detail: `unhandled 0xFC sub-opcode ${sub}` };
 }
 
 // ---------------------------------------------------------------------------
