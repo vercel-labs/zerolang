@@ -1652,6 +1652,8 @@ export function validateDecodedWasmModule(
   const allowSimd = options.simd ?? (profile !== null ? profile.simd : true);
   const allowMemoryGrow = profile !== null ? profile.memory.allowMemoryGrow : true;
   const requirePadded = options.requirePadded ?? false;
+  const maxModuleBytes =
+    options.maxModuleBytes ?? (profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES);
 
   const failRes = (f: ValidationFailure): WasmValidateResult => ({
     ok: false,
@@ -1665,6 +1667,21 @@ export function validateDecodedWasmModule(
     oracle: { used: false, name: null, checked: 0 },
     disagreements: [],
   });
+
+  if (mod.byteLength > maxModuleBytes) {
+    return {
+      ok: false,
+      code: "module-too-large",
+      message: `WebAssembly module (${String(mod.byteLength)} bytes) exceeds limit of ${String(maxModuleBytes)} bytes`,
+      section: null,
+      funcIndex: null,
+      offset: 0,
+      bytesHex: null,
+      facts: null,
+      oracle: { used: false, name: null, checked: 0 },
+      disagreements: [],
+    };
+  }
 
   let workRemaining = WASM_MAX_VALIDATION_WORK;
   let usesSimd = false;

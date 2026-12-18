@@ -16,7 +16,9 @@ import {
   WASM32_SIMD_PROFILE,
   WASM32_WASI_PROFILE,
   WASM_TEMPLATES,
+  decodeWasmModule,
   materializeWasmTemplate,
+  validateDecodedWasmModule,
   validateWasmModuleBytes,
 } from "../src/wasm/index.ts";
 import { runCli } from "./harness.ts";
@@ -653,6 +655,15 @@ test("profile policies enforce SIMD, memory bounds, memory.grow, imports, and pa
   // Unpadded minimal LEB128 module fails requirePadded.
   const minimalMod = wasm(sec(1, [1, ...funcType([], [])]), sec(3, [1, 0]), sec(10, [1, ...codeBody([], [])]));
   assert.equal(validateWasmModuleBytes(minimalMod, { requirePadded: true }).code, "leb128-unpadded");
+
+  // Direct validateDecodedWasmModule enforces maxModuleBytes and profile.maxModuleBytes.
+  const decodedMinimal = decodeWasmModule(minimalMod);
+  assert.equal(decodedMinimal.ok, true);
+  if (decodedMinimal.ok) {
+    assert.equal(validateDecodedWasmModule(decodedMinimal.module, { maxModuleBytes: 4 }).code, "module-too-large");
+    const fakeHuge = { ...decodedMinimal.module, byteLength: WASM32_LEAF_PROFILE.maxModuleBytes + 1 };
+    assert.equal(validateDecodedWasmModule(fakeHuge, { profile: WASM32_LEAF_PROFILE }).code, "module-too-large");
+  }
 });
 
 test("zero validate-wasm CLI validates files, hex, targets, profiles, and padded containers", () => {
