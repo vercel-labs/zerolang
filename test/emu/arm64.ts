@@ -439,8 +439,7 @@ export function runArm64Elf(request: ElfRequest): ElfRun {
   chmodSync(path, 0o755);
   const started: number = Date.now();
   const cap: number = Math.max(0, Math.trunc(request.stdoutCap ?? DEFAULT_STDOUT_CAP));
-  const result: SpawnSyncReturns<string> = spawnSync(sandbox.file, sandbox.prefix.concat(["qemu-aarch64", path]), {
-    encoding: "utf8",
+  const result: SpawnSyncReturns<Buffer> = spawnSync(sandbox.file, sandbox.prefix.concat(["qemu-aarch64", path]), {
     timeout: request.timeoutMs,
     maxBuffer: cap * 2 + 1024 * 1024,
     cwd: dir,
@@ -448,10 +447,10 @@ export function runArm64Elf(request: ElfRequest): ElfRun {
   reply.wallUs = (Date.now() - started) * 1000;
   rmSync(dir, { recursive: true, force: true });
 
-  const output: Uint8Array = new TextEncoder().encode(result.stdout ?? "");
-  reply.stdout = hex(output.slice(0, cap));
+  const output: Uint8Array = result.stdout ?? new Uint8Array(0);
+  reply.stdout = hex(output.subarray(0, cap));
   reply.stdoutTruncated = output.length > cap;
-  reply.stderr = firstLine(result.stderr ?? "");
+  reply.stderr = firstLine(new TextDecoder().decode(result.stderr ?? new Uint8Array(0)));
   if (result.error !== undefined && result.error.message.includes("ETIMEDOUT")) {
     reply.outcome = "timeout";
     reply.detail = "the run exceeded " + String(request.timeoutMs) + " ms";
