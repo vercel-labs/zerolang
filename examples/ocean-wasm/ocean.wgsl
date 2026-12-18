@@ -55,8 +55,9 @@ fn sky(d: vec3<f32>) -> vec3<f32> {
 }
 
 @fragment fn fs_main(@builtin(position) fp: vec4<f32>) -> @location(0) vec4<f32> {
-  let px = floor(fp.x) / u.wh.x - 0.5;
-  let py = 0.5 - floor(fp.y) / u.wh.y;
+  let ref_d = select(u.wh.y, u.wh.x * pow(u.wh.y / u.wh.x, 0.25), u.wh.x < u.wh.y);
+  let px = (floor(fp.x) - 0.5 * u.wh.x) / ref_d;
+  let py = (0.5 * u.wh.y - floor(fp.y)) / ref_d;
   let D = normalize(vec3<f32>(px, py * u.cam.z + u.cam.w * u.cam.y, u.cam.w * u.cam.z - py * u.cam.y));
   let V = -D;
   let cy = u.cam.x;

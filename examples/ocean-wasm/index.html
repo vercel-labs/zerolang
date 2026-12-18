@@ -12,13 +12,16 @@
     height: 100%;
     background: #000;
     overflow: hidden;
-    display: grid;
-    place-items: center;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
+  #stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+  }
   canvas {
-    width: min(100vw, 100vh);
-    height: min(100vw, 100vh);
+    width: 100%;
+    height: 100%;
     display: block;
   }
   #hud {
@@ -34,30 +37,85 @@
     pointer-events: none;
     user-select: none;
   }
+  #fallback {
+    display: none;
+    position: fixed;
+    inset: 0;
+    place-items: center;
+    padding: 24px;
+    background: radial-gradient(circle at 70% 20%, #16293d, #060d16 70%);
+    color: #e6f0fa;
+  }
+  #fallback.visible {
+    display: grid;
+  }
+  #fallback .card {
+    max-width: 460px;
+    padding: 22px 24px;
+    border-radius: 10px;
+    border: 1px solid rgba(180, 210, 240, 0.22);
+    background: rgba(8, 18, 30, 0.84);
+    line-height: 1.55;
+    font-size: 14px;
+  }
+  #fallback h1 {
+    margin: 0 0 10px;
+    font-size: 16px;
+    font-weight: 600;
+    color: #fff;
+  }
+  #fallback p {
+    margin: 0 0 10px;
+    color: rgba(226, 238, 250, 0.88);
+  }
+  #fallback p:last-child {
+    margin-bottom: 0;
+  }
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<div id="stage">
+  <canvas id="c"></canvas>
+</div>
 <div id="hud">ocean-wasm · initializing WebGPU…</div>
+<div id="fallback" role="status" aria-live="polite">
+  <div class="card">
+    <h1>WebGPU is required</h1>
+    <p id="fallback-reason">This browser or context does not expose WebGPU.</p>
+    <p>Open this page over HTTPS or localhost in a WebGPU-capable browser such as Chrome, Edge, or Safari.</p>
+  </div>
+</div>
 <script type="module">
 const LOOP_MS = 10000;
+const DPR_CAP = 2;
+const MIN_DRS_SCALE = 0.50;
+const MAX_DRS_SCALE = 1.00;
+const TARGET_FRAME_MS = 16.67;
+
 const params = new URLSearchParams(location.search);
 const hideHud = params.get("hud") === "0";
 const manual = params.get("manual") === "1";
 const forcedSize = Number(params.get("size") || "0");
+const forcedW = Number(params.get("w") || "0");
+const forcedH = Number(params.get("h") || "0");
 const wantF32 = params.get("f32") === "1";
+const drsEnabled = params.get("drs") !== "0" && !manual && forcedSize < 64 && forcedW < 64 && forcedH < 64;
 let flags = Number(params.get("flags") || "0") | 0;
 let paused = false;
 
+const stage = document.getElementById("stage");
 const canvas = document.getElementById("c");
 const hud = document.getElementById("hud");
+const fallbackEl = document.getElementById("fallback");
+const fallbackReasonEl = document.getElementById("fallback-reason");
 if (hideHud) hud.style.display = "none";
 
-function computeSquareSize(maxTex) {
-  if (forcedSize >= 64) return Math.min(maxTex, forcedSize | 0);
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const side = Math.floor(Math.min(window.innerWidth, window.innerHeight) * dpr);
-  return Math.max(64, Math.min(maxTex, side & ~1));
+function showFallback(reason) {
+  canvas.style.display = "none";
+  hud.style.display = "none";
+  fallbackReasonEl.textContent = reason;
+  fallbackEl.classList.add("visible");
+  window.__ocean = { ready: false, fallback: true, reason };
 }
 
 function percentile(sorted, p) {
@@ -89,14 +147,18 @@ function packF16(srcF32, dstU16) {
 
 async function start() {
   if (!navigator.gpu) {
-    hud.textContent = "WebGPU is unavailable in this browser or context (requires HTTPS or localhost)";
+    showFallback(
+      window.isSecureContext
+        ? "WebGPU is not available in this browser."
+        : "WebGPU requires a secure context (HTTPS or localhost)."
+    );
     return;
   }
   const adapter = (await navigator.gpu.requestAdapter({ powerPreference: "high-performance" })) ||
     (await navigator.gpu.requestAdapter()) ||
     (await navigator.gpu.requestAdapter({ forceFallbackAdapter: true }));
   if (!adapter) {
-    hud.textContent = "No WebGPU adapter available";
+    showFallback("No compatible WebGPU adapter was found on this device.");
     return;
   }
   const useF32 = wantF32 && adapter.features.has("float32-filterable");
@@ -109,6 +171,10 @@ async function start() {
   });
   const maxTex = Math.min(device.limits.maxTextureDimension2D || 4096, 4096);
   const context = canvas.getContext("webgpu");
+  if (!context) {
+    showFallback("Could not create a WebGPU canvas context.");
+    return;
+  }
   const format = navigator.gpu.getPreferredCanvasFormat();
 
   const [wasmRes, wgslRes] = await Promise.all([
@@ -131,7 +197,6 @@ async function start() {
     specs.push({ offset: tbl[i * 2], length: tbl[i * 2 + 1] });
   }
 
-  // Uniform + 32x32 block bound storage buffers
   const uBuf = device.createBuffer({ size: specs[0].length, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const bMaxBuf = device.createBuffer({ size: specs[5].length, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const bMinBuf = device.createBuffer({ size: specs[6].length, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -150,7 +215,6 @@ async function start() {
   const tLUT = mkTex(256, 256, rgbaFmt);
   const tCap = mkTex(128, 128, rgbaFmt);
 
-  // Scratch conversion buffers when running core rgba16float/rg16float mode
   const f16Rgba256 = useF32 ? null : new Uint16Array(256 * 256 * 4);
   const f16Rg256 = useF32 ? null : new Uint16Array(256 * 256 * 2);
   const f16Rgba128 = useF32 ? null : new Uint16Array(128 * 128 * 4);
@@ -207,17 +271,109 @@ async function start() {
     ],
   });
 
-  let size = computeSquareSize(maxTex);
-  function configureCanvas(nextSize) {
-    size = Math.max(64, Math.min(maxTex, nextSize | 0));
-    canvas.width = size;
-    canvas.height = size;
-    context.configure({ device, format, alphaMode: "opaque" });
-  }
-  configureCanvas(size);
+  let baseW = 1080;
+  let baseH = 1080;
+  let renderW = 1080;
+  let renderH = 1080;
+  let resScale = MAX_DRS_SCALE;
+  let safeCeiling = MAX_DRS_SCALE;
+  let drsCooldown = 0;
+  let slowStreak = 0;
+  let goodStreak = 0;
+  let emaDt = TARGET_FRAME_MS;
 
-  // Initial step_frame bakes static h0(k), tLUT (256x256), and tCap (128x128) once in Wasm; upload static LUTs once!
-  exp.step_frame(size, size, 0, flags);
+  function computeBaseDims(cssW, cssH) {
+    if (forcedW >= 64 && forcedH >= 64) {
+      return [Math.min(maxTex, forcedW | 0), Math.min(maxTex, forcedH | 0)];
+    }
+    if (forcedSize >= 64) {
+      const s = Math.min(maxTex, forcedSize | 0);
+      return [s, s];
+    }
+    const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
+    const w = Math.max(64, Math.min(maxTex, Math.round(cssW * dpr) & ~1));
+    const h = Math.max(64, Math.min(maxTex, Math.round(cssH * dpr) & ~1));
+    return [w, h];
+  }
+
+  function applySurfaceSize(nextW, nextH) {
+    const w = Math.max(64, Math.min(maxTex, nextW | 0));
+    const h = Math.max(64, Math.min(maxTex, nextH | 0));
+    if (canvas.width === w && canvas.height === h && renderW === w && renderH === h) return false;
+    renderW = w;
+    renderH = h;
+    canvas.width = w;
+    canvas.height = h;
+    context.configure({ device, format, alphaMode: "opaque" });
+    return true;
+  }
+
+  function updateContainerSize(cssW, cssH) {
+    const [nw, nh] = computeBaseDims(cssW, cssH);
+    const baseChanged = nw !== baseW || nh !== baseH;
+    baseW = nw;
+    baseH = nh;
+    if (baseChanged) {
+      resScale = MAX_DRS_SCALE;
+      safeCeiling = MAX_DRS_SCALE;
+      drsCooldown = 12;
+      slowStreak = 0;
+      goodStreak = 0;
+      emaDt = TARGET_FRAME_MS;
+    }
+    const sw = Math.max(64, Math.min(maxTex, Math.round(baseW * resScale) & ~1));
+    const sh = Math.max(64, Math.min(maxTex, Math.round(baseH * resScale) & ~1));
+    return applySurfaceSize(sw, sh);
+  }
+
+  function updateDrs(dt) {
+    if (!drsEnabled || dt <= 0 || dt > 250) return;
+    emaDt = emaDt * 0.78 + dt * 0.22;
+    if (drsCooldown > 0) {
+      drsCooldown -= 1;
+      return;
+    }
+    if (dt > 19.0) slowStreak += 1;
+    else slowStreak = 0;
+
+    if ((emaDt > 17.6 || slowStreak >= 2) && resScale > MIN_DRS_SCALE) {
+      const worst = Math.max(emaDt, dt);
+      const factor = Math.max(0.78, Math.min(0.92, Math.sqrt(15.6 / worst)));
+      const next = Math.max(MIN_DRS_SCALE, Math.round(resScale * factor * 100) / 100);
+      if (next < resScale) {
+        safeCeiling = Math.min(safeCeiling, Math.max(MIN_DRS_SCALE, +(resScale - 0.04).toFixed(2)));
+        resScale = next;
+        const sw = Math.max(64, Math.min(maxTex, Math.round(baseW * resScale) & ~1));
+        const sh = Math.max(64, Math.min(maxTex, Math.round(baseH * resScale) & ~1));
+        applySurfaceSize(sw, sh);
+        drsCooldown = 14;
+        slowStreak = 0;
+        goodStreak = 0;
+        emaDt = TARGET_FRAME_MS;
+      }
+      return;
+    }
+
+    if (emaDt < 16.85 && dt < 17.8) {
+      goodStreak += 1;
+      if (goodStreak >= 180 && resScale < safeCeiling) {
+        resScale = Math.min(safeCeiling, Math.round((resScale + 0.03) * 100) / 100);
+        const sw = Math.max(64, Math.min(maxTex, Math.round(baseW * resScale) & ~1));
+        const sh = Math.max(64, Math.min(maxTex, Math.round(baseH * resScale) & ~1));
+        applySurfaceSize(sw, sh);
+        drsCooldown = 20;
+        goodStreak = 0;
+      }
+    } else {
+      goodStreak = 0;
+    }
+  }
+
+  const initRect = stage.getBoundingClientRect();
+  updateContainerSize(initRect.width || window.innerWidth, initRect.height || window.innerHeight);
+
+  // Initial step_frame bakes static h0(k), tLUT (256x256), and tCap (128x128) once in Wasm; upload static LUTs once
+  exp.step_frame(renderW, renderH, 0, flags);
   uploadTex(tLUT, 7, 256, 256, 4);
   uploadTex(tCap, 8, 128, 128, 4);
 
@@ -259,9 +415,15 @@ async function start() {
       adapter: adapterLabel,
       texMode,
       adapterInfo: window.__ocean.adapterInfo,
-      size,
+      width: renderW,
+      height: renderH,
+      baseWidth: baseW,
+      baseHeight: baseH,
+      resScale: +resScale.toFixed(2),
+      drsEnabled,
       windowInner: [window.innerWidth, window.innerHeight],
       dpr: window.devicePixelRatio || 1,
+      dprCap: DPR_CAP,
       frames,
       rafSamples: dtS.length,
       medianFps: medDt > 0 ? +(1000 / medDt).toFixed(2) : 0,
@@ -281,7 +443,7 @@ async function start() {
   function submitFrame(tMs, waitForGpu) {
     const ms = ((tMs % LOOP_MS) + LOOP_MS) % LOOP_MS | 0;
     const f0 = performance.now();
-    exp.step_frame(size, size, ms, flags);
+    exp.step_frame(renderW, renderH, ms, flags);
     const f1 = performance.now();
     device.queue.writeBuffer(uBuf, 0, memBytes, specs[0].offset, specs[0].length);
     device.queue.writeBuffer(bMaxBuf, 0, memBytes, specs[5].offset, specs[5].length);
@@ -334,16 +496,20 @@ async function start() {
       liveFps = dt > 0 ? (fpsFrames * 1000) / dt : 0;
       fpsFrames = 0;
       fpsMark = now;
+      const pct = Math.round(resScale * 100);
       hud.textContent =
         "ocean-wasm (" + wasmBytes.length.toLocaleString() + " B) + WebGPU [" + adapterLabel + " " + texMode + "] · " +
-        size + "x" + size + " · " + liveFps.toFixed(1) + " fps (wasm " + wasmMs.toFixed(1) + " ms)";
+        renderW + "x" + renderH + (pct < 100 ? " (" + pct + "%)" : "") + " · " + liveFps.toFixed(1) + " fps (wasm " + wasmMs.toFixed(1) + " ms)";
     }
     Object.assign(window.__ocean, {
       frames,
       liveFps,
       avgWasmMs: totalWasmMs / frames,
       tMs: ms,
-      size,
+      width: renderW,
+      height: renderH,
+      size: renderW,
+      resScale: +resScale.toFixed(2),
       flags,
     });
     return waitForGpu ? doneP : Promise.resolve(wasmMs);
@@ -355,6 +521,7 @@ async function start() {
 
   window.__ocean = {
     ready: true,
+    fallback: false,
     wasmBytes: wasmBytes.length,
     adapter: adapterLabel,
     texMode,
@@ -365,7 +532,10 @@ async function start() {
       description: adapterInfo.description || "",
       isFallbackAdapter: !!adapter.isFallbackAdapter,
     },
-    size,
+    width: renderW,
+    height: renderH,
+    size: renderW,
+    resScale,
     frames: 0,
     fps: 0,
     liveFps: 0,
@@ -378,14 +548,18 @@ async function start() {
     resetStats,
     stats,
     renderAt,
-    resize: (s) => { configureCanvas(s); resetStats(); },
+    resize: (w, h) => { applySurfaceSize(w, h === undefined ? w : h); resetStats(); },
   };
 
-  window.addEventListener("resize", () => {
-    if (forcedSize >= 64) return;
-    const next = computeSquareSize(maxTex);
-    if (next !== size) { configureCanvas(next); resetStats(); }
+  const ro = new ResizeObserver((entries) => {
+    const entry = entries[0];
+    if (!entry) return;
+    const { width, height } = entry.contentRect;
+    if (width > 0 && height > 0) {
+      updateContainerSize(width, height);
+    }
   });
+  ro.observe(stage);
 
   window.addEventListener("keydown", (e) => {
     if (e.key === "1") flags = 0;
@@ -406,8 +580,10 @@ async function start() {
   if (!manual) {
     function tick(now) {
       if (!paused) {
-        if (prevRaf > 0 && samples.rafDt.length < 4096) {
-          samples.rafDt.push(now - prevRaf);
+        if (prevRaf > 0) {
+          const dt = now - prevRaf;
+          if (samples.rafDt.length < 4096) samples.rafDt.push(dt);
+          updateDrs(dt);
         }
         prevRaf = now;
         submitFrame((now - t0) % LOOP_MS, false);
@@ -419,7 +595,7 @@ async function start() {
 }
 
 start().catch((err) => {
-  hud.textContent = "ocean-wasm error: " + String(err);
+  showFallback("WebGPU initialization failed: " + String(err));
   console.error(err);
 });
 </script>

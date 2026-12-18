@@ -34,7 +34,7 @@ Serve `examples/ocean-wasm/` over localhost and open `index.html` in a WebGPU-ca
 python3 -m http.server 8000 --directory examples/ocean-wasm
 ```
 
-Then open `http://localhost:8000/`. Pass `?size=1080` to lock canvas resolution or `?f32=1` to request `rgba32float`/`rg32float` textures when `float32-filterable` is available. Press `1`, `2`, or `3` to switch cameras (default, low close-up, aerial) and `Space` to pause or resume the 10-second loop.
+Then open `http://localhost:8000/`. The canvas fills its container at any aspect ratio via `ResizeObserver`, renders at `devicePixelRatio` capped at `2`, adapts camera framing for wide and tall viewports, scales internal resolution dynamically to hold 60 fps, and shows a fallback notice if WebGPU is unavailable. Pass `?size=1080` (or `?w=W&h=H`) to lock dimensions, `?drs=0` to disable dynamic resolution scaling, or `?f32=1` to request `rgba32float`/`rg32float` textures when `float32-filterable` is available. Press `1`, `2`, or `3` to switch cameras (default, low close-up, aerial) and `Space` to pause or resume the 10-second loop.
 
 ## Exports and memory layout
 
@@ -70,9 +70,8 @@ FFT scratch buffers occupy `0x000000..0x17ffff` (`1.5 MiB`), L1 4-row SIMD FFT s
 - Static verification: all `14` functions pass `zero verify-wasm-leaf --target wasm32-browser` (`22/22` bounded loops)
 - Seamless 10-second loop wrap (`t = 0 ms` vs `t = 10,000 ms`): `0` differing bytes across all `4,464,768` bytes of GPU upload buffers
 - Visual fidelity at `t = 3.5 s` (`1080x1080` WebGPU render vs `examples/ocean` x86-64 PNG): `51.29` dB PSNR (`f32` textures, `0.21%` of pixels `> 5/255`) and `49.66` dB PSNR (`f16` textures, `0.35%` `> 5/255`)
-- Chrome WebGPU on Apple M1 (8-core Apple M1 GPU, `apple / metal-3`, Chrome 159, 620+ frames, recorder off):
-  - `1080x1080` (`f16`, `624` frames): `59.88` fps median (`60.01` fps mean, `58.48` fps p1 low), `8.4` ms median Wasm `step_frame` (`8.6` ms p99)
-  - `1080x1080` (`f32`, `628` frames): `59.88` fps median (`60.00` fps mean, `55.87` fps p1 low), `8.5` ms median Wasm `step_frame` (`8.7` ms p99)
-  - `2100x2100` full-window Retina (`f16`, `620` frames): `59.88` fps median (`54.23` fps mean, `29.94` fps p1 low), `8.5` ms median Wasm `step_frame` (`8.9` ms p99)
-  - `2100x2100` full-window Retina (`f32`, `624` frames): `59.52` fps median (`40.57` fps mean, `20.00` fps p1 low), `8.4` ms median Wasm `step_frame` (`10.9` ms p99)
+- Chrome WebGPU on Apple M1 (8-core Apple M1 GPU, `apple / metal-3`, Chrome 159, `f16` default, 620+ frames, recorder off):
+  - `1080x1080` (`540x540` pt at 2x, `100%` scale, `630` frames): `59.88` fps median (`60.00` fps mean, `56.18` fps worst 1%), `8.4` ms median Wasm `step_frame` (`8.6` ms p99)
+  - Full Retina window (`1200x1050` pt at 2x, DRS `64%` -> `1536x1344`, `629` frames): `59.88` fps median (`59.91` fps mean, `54.95` fps worst 1%), `8.4` ms median Wasm `step_frame` (`8.6` ms p99)
+  - Tall 9:16 window (`540x960` pt at 2x, `100%` scale -> `1080x1920`, `628` frames): `59.88` fps median (`60.00` fps mean, `58.48` fps worst 1%), `8.4` ms median Wasm `step_frame` (`8.6` ms p99)
 - Single-core Wasm simulation on 1 Intel Xeon vCPU @ 2.50 GHz (Node V8): `15.51` ms average `step_frame` (`1.78x` faster than scalar `27.67` ms)

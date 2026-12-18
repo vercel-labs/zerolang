@@ -147,6 +147,7 @@ test("examples/ocean-wasm passes fmt, lint-offsets, lint, pack, validate-wasm, v
     assert.ok(wgsl.includes("textureSampleLevel") && wgsl.includes("fn vs_main") && wgsl.includes("fn fs_main"));
     const html = readFileSync(HTML_PATH, "utf8");
     assert.ok(html.includes("ocean.wasm") && html.includes("ocean.wgsl") && html.includes("writeTexture"));
+    assert.ok(html.includes("ResizeObserver") && html.includes("fallback") && html.includes("updateDrs"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
