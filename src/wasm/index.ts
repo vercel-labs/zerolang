@@ -166,3 +166,11 @@ export {
   type WasmValidateOptions,
   type WasmValidateResult,
 } from "./validate.ts";
+
+export {
+  checkWasmOffsets,
+  formatWasmSource,
+  lintWasmSource,
+  proposeWasmOffsets,
+  type WasmOffsetProposal,
+} from "./hex-tools.ts";
