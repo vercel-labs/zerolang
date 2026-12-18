@@ -158,6 +158,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "rollback",
   "offset",
   "pack",
+  "verify-wasm-leaf",
 ];
 
 const EXIT_OK = 0;
@@ -216,6 +217,8 @@ const USAGE = [
   "                                          read-only: the displacements a length change breaks",
   "  zero pack --file <path> --out <path> [--executable]",
   "                                          write exact raw bytes from a .hex source (zero assembly)",
+  "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>]",
+  "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",

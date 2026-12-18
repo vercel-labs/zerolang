@@ -155,3 +155,14 @@ export {
   type WasmTemplate,
   type WasmTemplateImageResult,
 } from "./templates.ts";
+
+export {
+  checkWasmCallGraphAcyclic,
+  verifyWasmLeaf,
+  verifyWasmModuleLeaf,
+  type WasmCallContext,
+  type WasmCalleeSpec,
+  type WasmLeafFacts,
+  type WasmLeafVerifyOptions,
+  type WasmLeafVerifyResult,
+} from "./verify-leaf.ts";

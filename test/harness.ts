@@ -131,4 +131,10 @@ export const CASES: readonly (readonly string[])[] = [
   ["lint"],
   ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex"],
   ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--base", "0x1000"],
+  ["verify-wasm-leaf"],
+  ["verify-wasm-leaf", "--hex", "00 20 01 0f"],
+  ["verify-wasm-leaf", "--hex", "00 41 00 28 02 fc ff ff ff 0f 0f"],
+  ["verify-wasm-leaf", "--hex", "00 03 40 0c 00 0b 41 00 0f"],
+  ["verify-wasm-leaf", "--profile", "zerolang-wasm32-simd-v1", "--hex", "00 fd 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1a 20 01 0f"],
+  ["verify-wasm-leaf", "--wasm", "/nonexistent/leaf.wasm"],
 ];

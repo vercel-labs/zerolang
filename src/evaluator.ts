@@ -8,7 +8,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 
 import { DEFAULT_ARCH, DEFAULT_ARCH_ID, archById } from "./arch/descriptor.ts";
-import { MAX_JSON_CHARS, parseJson, asArr, asObj, asSafeInt, asString, objGet } from "./catalog/json.ts";
+import { MAX_JSON_CHARS, parseJson, asArr, asBool, asObj, asSafeInt, asString, objGet } from "./catalog/json.ts";
 import { validateContract, type RoutineContract } from "./catalog/schema.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
 import { verifyCatalogBundle, verifyContractBytes } from "./catalog/verify.ts";
@@ -38,7 +38,15 @@ import {
   projectPath,
 } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
-import { isWasmTarget, validateWasmTargetAndAbi, wasmProfileById } from "./wasm/targets.ts";
+import { readWasmFileBounded } from "./wasm/interp/io.ts";
+import { isWasmTarget, validateWasmTargetAndAbi, WASM32_LEAF_PROFILE, wasmProfileById } from "./wasm/targets.ts";
+import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "./wasm/types.ts";
+import {
+  verifyWasmLeaf,
+  verifyWasmModuleLeaf,
+  type WasmCallContext,
+  type WasmCalleeSpec,
+} from "./wasm/verify-leaf.ts";
 
 const NAME: string = "zero";
 const VERSION: string = "0.12.0";
@@ -58,6 +66,8 @@ const USAGE: string = [
   `  ${NAME} --help    [--json]                  this message, or the command list as JSON`,
   `  ${NAME} verify-leaf --hex "<hex>" [--target <id>] [--profile <id>] [--calls <json>] [--json]  verify one leaf from hex bytes`,
   `  ${NAME} verify-leaf --file <path>  [--target <id>] [--profile <id>] [--calls <json>] [--json]  verify one leaf from a hex file`,
+  `  ${NAME} verify-wasm-leaf (--hex "<hex>" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--func <idx|name>] [--calls <json>] [--params <types>] [--results <types>] [--memory-pages <n>] [--json]`,
+  `                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)`,
   `  ${NAME} catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle`,
   `  ${NAME} catalog validate --contract <file>  [--json]  validate one catalog contract`,
   `  ${NAME} catalog place --project <dir> --bundle <dir> --range <id>  pin a bundle into a project range`,
@@ -726,8 +736,207 @@ function catalogCommand(args: readonly string[]): number {
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+function parseWasmValTypeList(text: string): WasmValType[] | null {
+  const trimmed = text.trim();
+  if (trimmed === "" || trimmed === "none") return [];
+  const parts = trimmed.split(",");
+  const out: WasmValType[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const p = (parts[i] as string).trim();
+    if (p === "i32" || p === "i64" || p === "f32" || p === "f64" || p === "v128" || p === "funcref" || p === "externref") {
+      out.push(p);
+    } else {
+      return null;
+    }
+  }
+  return out;
+}
+
+function parseWasmCallContextFile(path: string): WasmCallContext | number {
+  const read = readRegularTextFileBounded(path, MAX_CONTRACT_BYTES);
+  if (read.ok === false) {
+    return usageError(read.kind === "too-large" ? `${path} exceeds size cap` : read.detail);
+  }
+  const parsed = parseJson(read.text);
+  if (parsed.ok === false) {
+    return usageError(`invalid JSON in ${path} at offset ${String(parsed.offset)}: ${parsed.message}`);
+  }
+  const root = asObj(parsed.value);
+  if (root === null) {
+    return usageError(`${path}: expected JSON object`);
+  }
+  const selfIdx = asSafeInt(objGet(root, "self"));
+  if (selfIdx === null || selfIdx < 0) {
+    return usageError(`${path}: expected non-negative integer "self"`);
+  }
+  const rawCallees = asArr(objGet(root, "callees"));
+  if (rawCallees === null) {
+    return usageError(`${path}: expected array "callees"`);
+  }
+  const callees: WasmCalleeSpec[] = [];
+  for (let i = 0; i < rawCallees.length; i++) {
+    const item = asObj(rawCallees[i] ?? null);
+    if (item === null) return usageError(`${path}: callees[${String(i)}] must be an object`);
+    const index = asSafeInt(objGet(item, "index"));
+    if (index === null || index < 0) return usageError(`${path}: callees[${String(i)}].index must be non-negative int`);
+    const rawParams = asArr(objGet(item, "params"));
+    const rawResults = asArr(objGet(item, "results"));
+    const rawCalls = asArr(objGet(item, "calls"));
+    const pureVal = asBool(objGet(item, "pure"));
+    if (rawParams === null || rawResults === null || rawCalls === null || pureVal === null) {
+      return usageError(`${path}: callees[${String(i)}] needs params, results, calls, and boolean pure`);
+    }
+    const params: WasmValType[] = [];
+    for (let j = 0; j < rawParams.length; j++) {
+      const s = asString(rawParams[j] ?? null);
+      if (s === null) return usageError(`${path}: invalid param type`);
+      const vt = parseWasmValTypeList(s);
+      if (vt === null || vt.length !== 1) return usageError(`${path}: invalid param type "${s}"`);
+      params.push(vt[0]!);
+    }
+    const results: WasmValType[] = [];
+    for (let j = 0; j < rawResults.length; j++) {
+      const s = asString(rawResults[j] ?? null);
+      if (s === null) return usageError(`${path}: invalid result type`);
+      const vt = parseWasmValTypeList(s);
+      if (vt === null || vt.length !== 1) return usageError(`${path}: invalid result type "${s}"`);
+      results.push(vt[0]!);
+    }
+    const calls: number[] = [];
+    for (let j = 0; j < rawCalls.length; j++) {
+      const ci = asSafeInt(rawCalls[j] ?? null);
+      if (ci === null || ci < 0) return usageError(`${path}: invalid call target index`);
+      calls.push(ci);
+    }
+    callees.push({ index, params, results, calls, pure: pureVal });
+  }
+  return { selfIndex: selfIdx, callees };
+}
+
+function verifyWasmLeafCommand(args: readonly string[]): number {
+  const hexArg = flagValue(args, "--hex");
+  const fileArg = flagValue(args, "--file");
+  const wasmArg = flagValue(args, "--wasm");
+  const targetArg = flagValue(args, "--target");
+  const profileArg = flagValue(args, "--profile");
+  const funcArg = flagValue(args, "--func");
+  const callsArg = flagValue(args, "--calls");
+  const paramsArg = flagValue(args, "--params");
+  const resultsArg = flagValue(args, "--results");
+  const memPagesArg = flagValue(args, "--memory-pages");
+
+  let sources = 0;
+  if (hexArg !== null) sources += 1;
+  if (fileArg !== null) sources += 1;
+  if (wasmArg !== null) sources += 1;
+  if (sources === 0) {
+    return usageError("verify-wasm-leaf needs --hex \"<bytes>\", --file <path>, or --wasm <path>");
+  }
+  if (sources > 1) {
+    return usageError("pass only one of --hex, --file, or --wasm");
+  }
+
+  let profile: WasmProfile = WASM32_LEAF_PROFILE;
+  if (targetArg !== null) {
+    const abi = profileArg ?? (defaultAbiForTarget(targetArg) ?? "");
+    const checked = validateWasmTargetAndAbi(targetArg, abi);
+    if (checked.ok === false) return usageError(checked.message);
+    profile = checked.profile;
+  } else if (profileArg !== null) {
+    const resolved = wasmProfileById(profileArg);
+    if (resolved === null) return usageError(`unknown wasm profile "${profileArg}"`);
+    profile = resolved;
+  }
+
+  if (wasmArg !== null) {
+    const read = readWasmFileBounded(wasmArg, profile.maxModuleBytes);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        process.stdout.write(
+          JSON.stringify(
+            {
+              ok: false,
+              code: "module-too-large",
+              message: `module (${String(read.size)} bytes) exceeds cap of ${String(profile.maxModuleBytes)} bytes`,
+              profile: profile.id,
+              target: profile.target,
+            },
+            null,
+            2,
+          ) + "\n",
+        );
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const bytes: number[] = [];
+    for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
+    const result = verifyWasmModuleLeaf(bytes, { profile, funcSelector: funcArg });
+    process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+    return result.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+
+  let text = hexArg ?? "";
+  if (fileArg !== null) {
+    const read = readRegularTextFileBounded(fileArg, WASM_MAX_MODULE_BYTES);
+    if (read.ok === false) {
+      return usageError(read.kind === "too-large" ? `${fileArg} exceeds size cap` : read.detail);
+    }
+    text = read.text;
+  }
+
+  const parsed = parseHexInput(text);
+  if (parsed.ok === false) {
+    process.stdout.write(
+      JSON.stringify(
+        {
+          ok: false,
+          code: parsed.error.code,
+          message: parsed.error.message,
+          line: parsed.error.line,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    return EXIT_REJECTED;
+  }
+
+  let signature: WasmFuncType = { params: ["i32", "i32"], results: ["i32"] };
+  if (paramsArg !== null || resultsArg !== null) {
+    const pList = paramsArg !== null ? parseWasmValTypeList(paramsArg) : ["i32", "i32"] as WasmValType[];
+    const rList = resultsArg !== null ? parseWasmValTypeList(resultsArg) : ["i32"] as WasmValType[];
+    if (pList === null) return usageError(`invalid --params value: ${paramsArg}`);
+    if (rList === null) return usageError(`invalid --results value: ${resultsArg}`);
+    signature = { params: pList, results: rList };
+  }
+
+  let memoryPages: number = profile.memory.maxPages;
+  if (memPagesArg !== null) {
+    const parsedPages = parseNonNegativeInt(memPagesArg);
+    if (parsedPages === null) return usageError(`invalid --memory-pages value: ${memPagesArg}`);
+    memoryPages = parsedPages;
+  }
+
+  let callContext: WasmCallContext | null = null;
+  if (callsArg !== null) {
+    const cc = parseWasmCallContextFile(callsArg);
+    if (typeof cc === "number") return cc;
+    callContext = cc;
+  }
+
+  const result = verifyWasmLeaf(parsed.bytes, {
+    profile,
+    signature,
+    memoryPages,
+    callContext,
+  });
+  process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+  return result.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 /** The evaluator commands the `zero` entry point forwards to this module. */
-export const EVALUATOR_COMMANDS: readonly string[] = ["verify-leaf", "verify-elf", "run-leaf", "trace-leaf", "run-elf", "fuzz", "catalog"];
+export const EVALUATOR_COMMANDS: readonly string[] = ["verify-leaf", "verify-wasm-leaf", "verify-elf", "run-leaf", "trace-leaf", "run-elf", "fuzz", "catalog"];
 
 export function runEvaluator(argv: readonly string[]): number {
   const args: readonly string[] = argv.slice(2);
@@ -746,6 +955,10 @@ export function runEvaluator(argv: readonly string[]): number {
 
   if (command === "verify-leaf") {
     return verifyCommand(args.slice(1));
+  }
+
+  if (command === "verify-wasm-leaf") {
+    return verifyWasmLeafCommand(args.slice(1));
   }
 
   if (command === "verify-elf") {
