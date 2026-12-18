@@ -155,3 +155,26 @@ export {
   type WasmTemplate,
   type WasmTemplateImageResult,
 } from "./templates.ts";
+
+export {
+  DEFAULT_WASM_PROFILE_TOP,
+  parseProfileTypedArg,
+  profileWasmModule,
+  type WasmHotFunc,
+  type WasmHotOffset,
+  type WasmHotOpcode,
+  type WasmProfileOptions,
+  type WasmProfileReport,
+} from "./profile.ts";
+
+export {
+  DEFAULT_WASM_FUZZ_ITERATIONS,
+  DEFAULT_WASM_FUZZ_MAX_INPUT,
+  DEFAULT_WASM_FUZZ_SEED,
+  DEFAULT_WASM_FUZZ_SHOW,
+  runWasmFuzz,
+  type WasmFuzzFault,
+  type WasmFuzzOptions,
+  type WasmFuzzReport,
+  type WasmFuzzResult,
+} from "./fuzz.ts";

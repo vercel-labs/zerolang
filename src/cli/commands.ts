@@ -79,6 +79,9 @@ import {
   type RangeSpec,
 } from "../project/project.ts";
 import { isWasmTarget } from "../wasm/targets.ts";
+import { readWasmFileBounded } from "../wasm/interp/io.ts";
+import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES, type WasmValue } from "../wasm/interp/index.ts";
+import { DEFAULT_WASM_PROFILE_TOP, parseProfileTypedArg, profileWasmModule } from "../wasm/profile.ts";
 import {
   WASM_TEMPLATES,
   findWasmTemplate,
@@ -2549,7 +2552,139 @@ const PROFILE_TOP = 20;
  * `parseHexWithMap`'s bytes, unchanged; a sample becomes a line by subtracting
  * `--load-va` and searching the line frames. Nothing is decoded and nothing is built.
  */
+function parseWasmHexCompact(text: string): number[] | null {
+  const cleaned = text.replace(/\s+/g, "");
+  if (cleaned.length % 2 !== 0) return null;
+  const out: number[] = [];
+  for (let i = 0; i < cleaned.length; i += 2) {
+    const pair = cleaned.slice(i, i + 2);
+    if (!/^[0-9a-fA-F]{2}$/.test(pair)) return null;
+    out.push(parseInt(pair, 16));
+  }
+  return out;
+}
+
+function wasmProfileCommand(args: Args): number {
+  const wasmPath = flagValue(args, "wasm");
+  if (wasmPath === null || wasmPath === "") {
+    return usageError("profile --wasm needs a .wasm file path");
+  }
+  const exportName = flagValue(args, "invoke");
+  const sourcePath = flagValue(args, "source");
+  const stdinPath = flagValue(args, "stdin");
+  const stdinHex = flagValue(args, "stdin-hex");
+  if (stdinPath !== null && stdinHex !== null) {
+    return usageError("profile: pass either --stdin or --stdin-hex, not both");
+  }
+
+  let top = DEFAULT_WASM_PROFILE_TOP;
+  const topText = flagValue(args, "top");
+  if (topText !== null) {
+    const parsed = /^[0-9]+$/.test(topText) ? Number(topText) : null;
+    if (parsed === null || Number.isSafeInteger(parsed) === false || parsed < 1) {
+      return usageError("invalid --top value: " + topText);
+    }
+    top = parsed;
+  }
+
+  let fuel = WASM_DEFAULT_LIMITS.fuel;
+  const fuelText = flagValue(args, "fuel");
+  if (fuelText !== null) {
+    const parsed = offsetNumber(fuelText);
+    if (parsed === null) return usageError("invalid --fuel value: " + fuelText);
+    fuel = parsed;
+  }
+
+  let timeoutMs = WASM_DEFAULT_LIMITS.timeoutMs;
+  const timeoutText = flagValue(args, "timeout-ms");
+  if (timeoutText !== null) {
+    const parsed = offsetNumber(timeoutText);
+    if (parsed === null) return usageError("invalid --timeout-ms value: " + timeoutText);
+    timeoutMs = parsed;
+  }
+
+  let maxMemoryBytes = WASM_DEFAULT_LIMITS.maxMemoryBytes;
+  const memText = flagValue(args, "max-memory");
+  if (memText !== null) {
+    const parsed = offsetNumber(memText);
+    if (parsed === null) return usageError("invalid --max-memory value: " + memText);
+    maxMemoryBytes = parsed;
+  }
+
+  let maxCallDepth = WASM_DEFAULT_LIMITS.maxCallDepth;
+  const depthText = flagValue(args, "max-depth");
+  if (depthText !== null) {
+    const parsed = offsetNumber(depthText);
+    if (parsed === null || parsed < 1) return usageError("invalid --max-depth value: " + depthText);
+    maxCallDepth = parsed;
+  }
+
+  const argSpecs = flagValues(args, "arg");
+  const argValues: WasmValue[] = [];
+  for (let i = 0; i < argSpecs.length; i++) {
+    const parsed = parseProfileTypedArg(argSpecs[i] as string);
+    if (parsed === null) return usageError("invalid --arg value: " + (argSpecs[i] as string));
+    argValues.push(parsed);
+  }
+
+  const read = readWasmFileBounded(wasmPath, MAX_DECODE_MODULE_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      emit(JSON.stringify({ ok: false, code: "decode-error", detail: "module exceeds decode byte limit" }, null, 2));
+      return EXIT_REJECTED;
+    }
+    return usageError(read.detail);
+  }
+
+  let stdinBytes: number[] | null = null;
+  if (stdinPath !== null) {
+    const inRead = readWasmFileBounded(stdinPath, MAX_DECODE_MODULE_BYTES);
+    if (inRead.ok === false) {
+      return usageError(inRead.kind === "too-large" ? stdinPath + " exceeds input cap" : inRead.detail);
+    }
+    stdinBytes = [];
+    for (let i = 0; i < inRead.bytes.length; i++) stdinBytes.push(inRead.bytes[i] as number);
+  } else if (stdinHex !== null) {
+    const parsed = parseWasmHexCompact(stdinHex);
+    if (parsed === null) return usageError("invalid --stdin-hex bytes");
+    stdinBytes = parsed;
+  }
+
+  let sourceMap: ByteSourceMap | null = null;
+  if (sourcePath !== null) {
+    let hexText: string;
+    try {
+      hexText = readFileSync(sourcePath, "utf8");
+    } catch (error) {
+      return usageError("cannot read " + sourcePath + ": " + (error as Error).message);
+    }
+    const framed = parseHexWithMap(hexText, sourcePath);
+    if (framed.ok === false) {
+      emit(JSON.stringify({ ok: false, code: framed.error.code, message: framed.error.message, line: framed.error.line }, null, 2));
+      return EXIT_REJECTED;
+    }
+    sourceMap = framed.map;
+  }
+
+  const report = profileWasmModule(read.bytes, wasmPath, {
+    exportName,
+    args: argValues,
+    stdinBytes,
+    sourceMap,
+    top,
+    fuel,
+    timeoutMs,
+    maxMemoryBytes,
+    maxCallDepth,
+  });
+  emit(JSON.stringify(report, null, 2));
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 function profileCommand(args: Args): number {
+  if (flagValue(args, "wasm") !== null) {
+    return wasmProfileCommand(args);
+  }
   const file = flagValue(args, "file");
   const perfPath = flagValue(args, "perf-input");
   if (file === null || perfPath === null) {

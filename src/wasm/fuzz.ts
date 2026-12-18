@@ -1,0 +1,434 @@
+/**
+ * `zero fuzz --wasm <path>`: deterministic seeded fuzzer running `.wasm` modules inside the
+ * built-in WebAssembly stepping interpreter (`src/wasm/interp/`) with fuel, wall-clock
+ * timeout, call-depth, and linear-memory caps.
+ *
+ * Uses `src/fuzz/inputs.ts` (`createRng`, `caseInput`, `shrinkInput`) so every fuzzing run
+ * is 100% reproducible across Node and `scriptc --strict` from `(seed, iterations)` alone.
+ * Each iteration runs in a fresh `WasmInstance` so linear memory and mutable globals never
+ * leak across cases. Distinct traps are deduplicated by `(trap, funcIndex, byteOffset)` and
+ * shrunk towards the shortest reproducing input.
+ *
+ * Nothing in this module links an external WebAssembly engine or modifies the `.wasm` bytes.
+ */
+import { caseInput, createRng, shrinkInput } from "../fuzz/inputs.ts";
+import { SHRINK_BUDGET, type FuzzOutcomeCount } from "../fuzz/runner.ts";
+import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
+import type { ByteSourceMap } from "../verify/source-map.ts";
+import { decodeWasmModule as decodeWasmRich } from "./decode.ts";
+import {
+  DEFAULT_LIMITS,
+  decodeWasmModule,
+  f32BitsVal,
+  f64BitsVal,
+  i32Val,
+  i64Val,
+  instantiateModule,
+  prepareCall,
+  run,
+  v128Val,
+  type RuntimeLimits,
+  type TrapKind,
+  type WasmModule,
+  type WasmValue,
+} from "./interp/index.ts";
+import type { WasmFuncType } from "./types.ts";
+
+export const DEFAULT_WASM_FUZZ_ITERATIONS = 100;
+export const DEFAULT_WASM_FUZZ_SEED = 1;
+export const DEFAULT_WASM_FUZZ_MAX_INPUT = 4096;
+export const DEFAULT_WASM_FUZZ_SHOW = 64;
+
+export type WasmFuzzOptions = {
+  wasmBytes: Uint8Array;
+  filePath: string;
+  exportName?: string | null;
+  sourcePath?: string | null;
+  sourceMap?: ByteSourceMap | null;
+  seed?: number;
+  iterations?: number;
+  seeds?: readonly (readonly number[])[];
+  maxInput?: number;
+  show?: number;
+  shrink?: boolean;
+  fuel?: number;
+  timeoutMs?: number;
+  maxMemoryBytes?: number;
+  maxCallDepth?: number;
+};
+
+export type WasmFuzzFault = {
+  trap: TrapKind;
+  detail: string;
+  funcIndex: number;
+  pc: number;
+  byteOffset: number;
+  mnemonic: string;
+  source: SourceContext | null;
+  input: string;
+  inputLength: number;
+  inputTruncated: boolean;
+  iteration: number;
+  occurrences: number;
+};
+
+export type WasmFuzzReport = {
+  ok: boolean;
+  code: string;
+  mode: "wasm-interp";
+  file: string;
+  exportName: string;
+  source: string | null;
+  seed: number;
+  iterations: number;
+  cases: number;
+  crashes: number;
+  shrinkCases: number;
+  fuelExhausted: number;
+  timeouts: number;
+  outcomes: FuzzOutcomeCount[];
+  limits: {
+    fuel: number;
+    timeoutMs: number;
+    maxMemoryBytes: number;
+    maxCallDepth: number;
+    maxInput: number;
+  };
+  faults: WasmFuzzFault[];
+};
+
+export type WasmFuzzResult =
+  | { kind: "report"; report: WasmFuzzReport }
+  | { kind: "refusal"; code: string; detail: string; status: number };
+
+function inputHex(input: readonly number[], show: number): string {
+  let out = "";
+  const limit = input.length < show ? input.length : show;
+  for (let i = 0; i < limit; i++) {
+    out += (input[i] as number).toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+function buildOffsetMnemonicMap(bytes: Uint8Array): Map<number, string> {
+  const map = new Map<number, string>();
+  const arr: number[] = [];
+  for (let i = 0; i < bytes.length; i++) arr.push(bytes[i] as number);
+  const rich = decodeWasmRich(arr, { simd: true });
+  if (rich.ok === false) return map;
+  for (let i = 0; i < rich.module.codes.length; i++) {
+    const body = rich.module.codes[i]!;
+    for (let j = 0; j < body.insns.length; j++) {
+      const insn = body.insns[j]!;
+      map.set(insn.offset, insn.mnemonic);
+    }
+  }
+  return map;
+}
+
+function resolveDefaultExport(
+  exports: readonly { name: string; kind: string; index: number }[],
+): string | null {
+  const funcExports: string[] = [];
+  for (let i = 0; i < exports.length; i++) {
+    const exp = exports[i]!;
+    if (exp.kind === "func") funcExports.push(exp.name);
+  }
+  if (funcExports.length === 1) return funcExports[0]!;
+  for (const preferred of ["_start", "leaf_main", "simd_main", "run", "main"]) {
+    if (funcExports.indexOf(preferred) >= 0) return preferred;
+  }
+  return null;
+}
+
+function readU32Padded(bytes: readonly number[], offset: number): number {
+  const b0 = offset < bytes.length ? (bytes[offset] as number) : 0;
+  const b1 = offset + 1 < bytes.length ? (bytes[offset + 1] as number) : 0;
+  const b2 = offset + 2 < bytes.length ? (bytes[offset + 2] as number) : 0;
+  const b3 = offset + 3 < bytes.length ? (bytes[offset + 3] as number) : 0;
+  return (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
+}
+
+function buildFuzzArgs(ft: WasmFuncType, input: readonly number[]): WasmValue[] {
+  // Standard `(ptr: i32, len: i32) -> ...` leaf ABI passes `(0, input.length)`.
+  if (ft.params.length === 2 && ft.params[0] === "i32" && ft.params[1] === "i32") {
+    return [i32Val(0), i32Val(input.length)];
+  }
+  const out: WasmValue[] = [];
+  let cursor = 0;
+  for (let i = 0; i < ft.params.length; i++) {
+    const pt = ft.params[i]!;
+    if (pt === "i32") {
+      out.push(i32Val(readU32Padded(input, cursor)));
+      cursor += 4;
+    } else if (pt === "i64") {
+      const lo = readU32Padded(input, cursor);
+      const hi = readU32Padded(input, cursor + 4);
+      out.push(i64Val(lo, hi));
+      cursor += 8;
+    } else if (pt === "f32") {
+      out.push(f32BitsVal(readU32Padded(input, cursor)));
+      cursor += 4;
+    } else if (pt === "f64") {
+      out.push(f64BitsVal(readU32Padded(input, cursor), readU32Padded(input, cursor + 4)));
+      cursor += 8;
+    } else if (pt === "v128") {
+      out.push(
+        v128Val(
+          readU32Padded(input, cursor),
+          readU32Padded(input, cursor + 4),
+          readU32Padded(input, cursor + 8),
+          readU32Padded(input, cursor + 12),
+        ),
+      );
+      cursor += 16;
+    } else {
+      out.push(i32Val(0));
+    }
+  }
+  return out;
+}
+
+type SingleCaseOutcome =
+  | { kind: "returned" }
+  | { kind: "trapped"; trap: TrapKind; detail: string; funcIndex: number; pc: number; byteOffset: number }
+  | { kind: "out-of-fuel" }
+  | { kind: "timeout" }
+  | { kind: "refusal"; code: string; detail: string };
+
+function runOneFuzzCase(
+  mod: WasmModule,
+  exportName: string,
+  funcType: WasmFuncType,
+  input: readonly number[],
+  limits: Partial<RuntimeLimits>,
+): SingleCaseOutcome {
+  const instRes = instantiateModule(mod, { limits, imports: null, hooks: null });
+  if (!instRes.ok) {
+    if (instRes.trap !== null) {
+      return { kind: "trapped", trap: instRes.trap, detail: instRes.detail, funcIndex: -1, pc: -1, byteOffset: 0 };
+    }
+    return { kind: "refusal", code: "instantiate-error", detail: instRes.detail };
+  }
+  const inst = instRes.instance;
+  if (inst.memories.length > 0 && input.length > 0) {
+    const mem0 = inst.memories[0]!.bytes;
+    const n = input.length < mem0.length ? input.length : mem0.length;
+    for (let i = 0; i < n; i++) {
+      mem0[i] = (input[i] as number) & 0xff;
+    }
+  }
+  const args = buildFuzzArgs(funcType, input);
+  const prep = prepareCall(inst, exportName, args);
+  if (!prep.ok) {
+    return { kind: "refusal", code: "prepare-error", detail: prep.detail };
+  }
+  const res = run(inst);
+  if (res.status === "returned") return { kind: "returned" };
+  if (res.status === "trapped") {
+    return {
+      kind: "trapped",
+      trap: res.trap,
+      detail: res.detail,
+      funcIndex: res.funcIndex,
+      pc: res.pc,
+      byteOffset: res.byteOffset,
+    };
+  }
+  if (res.status === "stopped") {
+    if (res.reason === "out-of-fuel") return { kind: "out-of-fuel" };
+    if (res.reason === "timeout") return { kind: "timeout" };
+    return { kind: "returned" };
+  }
+  return { kind: "returned" };
+}
+
+/**
+ * Fuzzes a `.wasm` binary module inside the stepping interpreter with fuel, timeout, and
+ * memory caps, shrinking each distinct trap input to a minimal reproducer.
+ */
+export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
+  const seed = options.seed ?? DEFAULT_WASM_FUZZ_SEED;
+  const iterations = options.iterations ?? DEFAULT_WASM_FUZZ_ITERATIONS;
+  const seeds = options.seeds ?? [];
+  const maxInput = options.maxInput ?? DEFAULT_WASM_FUZZ_MAX_INPUT;
+  const show = options.show ?? DEFAULT_WASM_FUZZ_SHOW;
+  const shrink = options.shrink ?? true;
+  const fuel = options.fuel ?? DEFAULT_LIMITS.fuel;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_LIMITS.timeoutMs;
+  const maxMemoryBytes = options.maxMemoryBytes ?? DEFAULT_LIMITS.maxMemoryBytes;
+  const maxCallDepth = options.maxCallDepth ?? DEFAULT_LIMITS.maxCallDepth;
+  const sourceMap = options.sourceMap ?? null;
+
+  const decoded = decodeWasmModule(options.wasmBytes);
+  if (!decoded.ok) {
+    return { kind: "refusal", code: "decode-error", detail: decoded.error, status: 1 };
+  }
+
+  const mod = decoded.module;
+  let exportName = options.exportName ?? null;
+  if (exportName === null || exportName === "") {
+    exportName = resolveDefaultExport(mod.exports);
+    if (exportName === null) {
+      return {
+        kind: "refusal",
+        code: "no-export",
+        detail: "no function export specified and module has no single or standard entrypoint",
+        status: 1,
+      };
+    }
+  }
+
+  // Locate export's function type.
+  let expFuncIdx = -1;
+  for (let i = 0; i < mod.exports.length; i++) {
+    const exp = mod.exports[i]!;
+    if (exp.kind === "func" && exp.name === exportName) {
+      expFuncIdx = exp.index;
+      break;
+    }
+  }
+  if (expFuncIdx < mod.importedFuncCount) {
+    return {
+      kind: "refusal",
+      code: "export-not-found",
+      detail: `exported function "${exportName}" not found in module`,
+      status: 1,
+    };
+  }
+  const typeIdx = mod.funcTypeIndices[expFuncIdx - mod.importedFuncCount];
+  const funcType = typeIdx !== undefined ? mod.types[typeIdx] : undefined;
+  if (funcType === undefined) {
+    return { kind: "refusal", code: "export-not-found", detail: `invalid type for export "${exportName}"`, status: 1 };
+  }
+
+  const limits: Partial<RuntimeLimits> = { fuel, timeoutMs, maxMemoryBytes, maxCallDepth };
+
+  // Probe instantiation once up-front so memory-cap / validation / missing-import errors fail closed immediately.
+  const probe = instantiateModule(mod, { limits, imports: null, hooks: null });
+  if (!probe.ok) {
+    return {
+      kind: "refusal",
+      code: probe.trap !== null ? "trapped" : "instantiate-error",
+      detail: probe.detail,
+      status: 1,
+    };
+  }
+
+  const mnemByOffset = buildOffsetMnemonicMap(options.wasmBytes);
+  const rng = createRng(seed);
+  const counts = new Map<string, number>();
+  const faults = new Map<string, WasmFuzzFault>();
+  let totalCases = 0;
+  let shrinkCases = 0;
+  let fuelExhausted = 0;
+  let timeouts = 0;
+
+  const bumpOutcome = (name: string): void => {
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  };
+
+  for (let iteration = 1; iteration <= iterations; iteration++) {
+    const input = caseInput(iteration - 1, seeds, rng, maxInput);
+    const res = runOneFuzzCase(mod, exportName, funcType, input, limits);
+    totalCases += 1;
+
+    if (res.kind === "refusal") {
+      return { kind: "refusal", code: res.code, detail: res.detail, status: 1 };
+    }
+
+    if (res.kind === "out-of-fuel") {
+      fuelExhausted += 1;
+      bumpOutcome("out-of-fuel");
+      continue;
+    }
+    if (res.kind === "timeout") {
+      timeouts += 1;
+      bumpOutcome("timeout");
+      continue;
+    }
+    if (res.kind === "returned") {
+      bumpOutcome("returned");
+      continue;
+    }
+
+    // Trapped!
+    bumpOutcome("trapped");
+    const key = res.trap + ":" + String(res.funcIndex) + ":" + String(res.byteOffset);
+    const existing = faults.get(key);
+    if (existing !== undefined) {
+      existing.occurrences += 1;
+      continue;
+    }
+
+    let minimal: readonly number[] = input;
+    if (shrink && input.length > 0) {
+      const shrunk = shrinkInput(
+        input,
+        (candidate) => {
+          const probeRes = runOneFuzzCase(mod, exportName, funcType, candidate, limits);
+          return (
+            probeRes.kind === "trapped" &&
+            probeRes.trap === res.trap &&
+            probeRes.funcIndex === res.funcIndex &&
+            probeRes.byteOffset === res.byteOffset
+          );
+        },
+        SHRINK_BUDGET,
+      );
+      minimal = shrunk.input;
+      shrinkCases += shrunk.runs;
+      totalCases += shrunk.runs;
+    }
+
+    faults.set(key, {
+      trap: res.trap,
+      detail: res.detail,
+      funcIndex: res.funcIndex,
+      pc: res.pc,
+      byteOffset: res.byteOffset,
+      mnemonic: mnemByOffset.get(res.byteOffset) ?? "unknown",
+      source: sourceMap !== null ? sourceForOffset(sourceMap, res.byteOffset) : null,
+      input: inputHex(minimal, show),
+      inputLength: minimal.length,
+      inputTruncated: minimal.length > show,
+      iteration,
+      occurrences: 1,
+    });
+  }
+
+  const outcomes: FuzzOutcomeCount[] = [];
+  counts.forEach((n, outcome) => {
+    outcomes.push({ outcome, cases: n });
+  });
+  outcomes.sort((a, b) => (a.outcome < b.outcome ? -1 : a.outcome > b.outcome ? 1 : 0));
+
+  const faultList: WasmFuzzFault[] = [];
+  faults.forEach((f) => {
+    faultList.push(f);
+  });
+  faultList.sort((a, b) => a.iteration - b.iteration);
+
+  const crashes = faultList.length;
+  return {
+    kind: "report",
+    report: {
+      ok: crashes === 0,
+      code: crashes === 0 ? "fuzz-clean" : "fuzz-crashed",
+      mode: "wasm-interp",
+      file: options.filePath,
+      exportName,
+      source: options.sourcePath ?? null,
+      seed,
+      iterations,
+      cases: totalCases,
+      crashes,
+      shrinkCases,
+      fuelExhausted,
+      timeouts,
+      outcomes,
+      limits: { fuel, timeoutMs, maxMemoryBytes, maxCallDepth, maxInput },
+      faults: faultList,
+    },
+  };
+}

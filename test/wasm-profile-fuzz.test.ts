@@ -1,0 +1,345 @@
+/**
+ * Tests for `zero profile --wasm` (`src/wasm/profile.ts`) and `zero fuzz --wasm`
+ * (`src/wasm/fuzz.ts`) running on the built-in stepping interpreter with fuel, timeout,
+ * and linear-memory caps. Runs under both Node and `ZERO_BIN=dist/zero`.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import {
+  WASM_TEMPLATES,
+  materializeWasmTemplate,
+  profileWasmModule,
+  runWasmFuzz,
+} from "../src/wasm/index.ts";
+import { ROOT, runCli } from "./harness.ts";
+
+function fresh(): string {
+  return mkdtempSync(join(tmpdir(), "zerolang-wasm-prof-fuzz-"));
+}
+
+function uleb(n: number): number[] {
+  const out: number[] = [];
+  let v = n >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+  return out;
+}
+
+function sec(id: number, payload: readonly number[]): number[] {
+  return [id, ...uleb(payload.length), ...payload];
+}
+
+function str(s: string): number[] {
+  const b = Buffer.from(s, "utf8");
+  const arr: number[] = [];
+  for (let i = 0; i < b.length; i++) arr.push(b[i] as number);
+  return [...uleb(arr.length), ...arr];
+}
+
+function funcType(params: readonly number[], results: readonly number[]): number[] {
+  return [0x60, ...uleb(params.length), ...params, ...uleb(results.length), ...results];
+}
+
+function codeBody(locals: readonly (readonly [number, number])[], body: readonly number[]): number[] {
+  const payload: number[] = [...uleb(locals.length)];
+  for (const [count, vt] of locals) {
+    payload.push(...uleb(count), vt);
+  }
+  payload.push(...body, 0x0b);
+  return [...uleb(payload.length), ...payload];
+}
+
+function wasm(...sections: (readonly number[])[]): Uint8Array {
+  const out: number[] = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  for (const s of sections) {
+    for (let i = 0; i < s.length; i++) out.push(s[i] as number);
+  }
+  return new Uint8Array(out);
+}
+
+const I32 = 0x7f;
+
+/** Byte-sum loop over `(ptr: i32, len: i32) -> i32`, calling helper `add_one` per byte. */
+function buildLoopSumModule(): Uint8Array {
+  return wasm(
+    sec(1, [
+      2,
+      ...funcType([I32, I32], [I32]), // type 0
+      ...funcType([I32], [I32]),      // type 1
+    ]),
+    sec(3, [2, 1, 0]),                // func 0 = helper(x)->x+1, func 1 = sum(ptr,len)->i32
+    sec(5, [1, 0x01, 1, 1]),
+    sec(7, [1, ...str("sum"), 0x00, 1]),
+    sec(10, [
+      2,
+      ...codeBody([], [0x20, 0x00, 0x41, 0x01, 0x6a]),
+      ...codeBody([[2, I32]], [
+        0x02, 0x40,
+          0x03, 0x40,
+            0x20, 0x02, 0x20, 0x01, 0x4f,       // i >=u len
+            0x0d, 0x01,                         // br_if exit
+            0x20, 0x00, 0x20, 0x02, 0x6a,       // ptr + i
+            0x2d, 0x00, 0x00,                   // i32.load8_u
+            0x10, 0x00,                         // call helper
+            0x20, 0x03, 0x6a, 0x21, 0x03,       // acc += helper(b)
+            0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02, // i += 1
+            0x0c, 0x00,                         // br loop
+          0x0b,
+        0x0b,
+        0x20, 0x03,
+      ]),
+    ]),
+  );
+}
+
+/** Module that traps with `unreachable` whenever any input byte equals 0x2a (`*`). */
+function buildTrapOnStarModule(): Uint8Array {
+  return wasm(
+    sec(1, [1, ...funcType([I32, I32], [I32])]),
+    sec(3, [1, 0]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(7, [1, ...str("scan"), 0x00, 0]),
+    sec(10, [
+      1,
+      ...codeBody([[1, I32]], [
+        0x02, 0x40,
+          0x03, 0x40,
+            0x20, 0x02, 0x20, 0x01, 0x4f, // i >=u len
+            0x0d, 0x01,
+            0x20, 0x00, 0x20, 0x02, 0x6a, // ptr + i
+            0x2d, 0x00, 0x00,             // i32.load8_u
+            0x41, 0x2a, 0x46,             // byte == 0x2a ('*')
+            0x04, 0x40,
+              0x00,                       // unreachable!
+            0x0b,
+            0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02,
+            0x0c, 0x00,
+          0x0b,
+        0x0b,
+        0x20, 0x01,
+      ]),
+    ]),
+  );
+}
+
+/** Infinite loop module for testing fuel and timeout caps. */
+function buildInfiniteLoopModule(): Uint8Array {
+  return wasm(
+    sec(1, [1, ...funcType([I32, I32], [I32])]),
+    sec(3, [1, 0]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(7, [1, ...str("spin"), 0x00, 0]),
+    sec(10, [1, ...codeBody([], [0x03, 0x40, 0x0c, 0x00, 0x0b, 0x41, 0x00])]),
+  );
+}
+
+/** Oversized memory module (4 pages = 256 KiB) for testing --max-memory caps. */
+function buildBigMemModule(): Uint8Array {
+  return wasm(
+    sec(1, [1, ...funcType([], [])]),
+    sec(3, [1, 0]),
+    sec(5, [1, 0x01, 4, 4]),
+    sec(7, [1, ...str("noop"), 0x00, 0]),
+    sec(10, [1, ...codeBody([], [])]),
+  );
+}
+
+test("zero profile --wasm counts hot functions, opcodes, offsets, source lines, and enforces fuel, timeout, and memory caps", () => {
+  const dir = fresh();
+  const sumBytes = buildLoopSumModule();
+  const sumPath = join(dir, "sum.wasm");
+  writeFileSync(sumPath, sumBytes);
+
+  const hexLines: string[] = [];
+  for (let i = 0; i < sumBytes.length; i++) {
+    hexLines.push(i.toString(16).padStart(4, "0") + ": " + (sumBytes[i] as number).toString(16).padStart(2, "0") + " ; off_" + String(i));
+  }
+  const srcPath = join(dir, "sum.hex");
+  writeFileSync(srcPath, hexLines.join("\n") + "\n");
+
+  const cli = runCli([
+    "profile",
+    "--wasm", sumPath,
+    "--stdin-hex", "0102030405060708",
+    "--source", srcPath,
+    "--top", "8",
+  ]);
+  assert.equal(cli.status, 0, cli.stdout + cli.stderr);
+  const report = JSON.parse(cli.stdout) as {
+    ok: boolean;
+    code: string;
+    steps: number;
+    fuelConsumed: number;
+    memoryReads: number;
+    peakMemoryBytes: number;
+    functions: { funcIndex: number; calls: number; steps: number }[];
+    opcodes: { mnemonic: string; steps: number }[];
+    hotOffsets: { byteOffset: number; source: { line: number } | null }[];
+  };
+  assert.equal(report.ok, true);
+  assert.equal(report.code, "profiled");
+  assert.ok(report.steps > 50);
+  assert.equal(report.fuelConsumed, report.steps);
+  assert.equal(report.memoryReads, 8);
+  assert.equal(report.peakMemoryBytes, 65536);
+  const helperEntry = report.functions.find((f) => f.funcIndex === 0);
+  assert.ok(helperEntry !== undefined && helperEntry.calls === 8, "helper called 8 times");
+  assert.ok(report.opcodes.length > 0 && report.opcodes.length <= 8);
+  assert.ok(report.hotOffsets[0]?.source !== null, "hot offset maps back to source line");
+
+  // Fuel cap stops infinite loop cleanly (exit 1, code out-of-fuel).
+  const spinPath = join(dir, "spin.wasm");
+  writeFileSync(spinPath, buildInfiniteLoopModule());
+  const fuelCli = runCli([
+    "profile",
+    "--wasm", spinPath,
+    "--arg", "i32:0",
+    "--arg", "i32:0",
+    "--fuel", "40",
+  ]);
+  assert.equal(fuelCli.status, 1);
+  const fuelRep = JSON.parse(fuelCli.stdout) as { ok: boolean; code: string; fuelConsumed: number };
+  assert.equal(fuelRep.ok, false);
+  assert.equal(fuelRep.code, "out-of-fuel");
+  assert.equal(fuelRep.fuelConsumed, 40);
+
+  // Timeout cap stops infinite loop cleanly (exit 1, code timeout).
+  const timeoutRep = profileWasmModule(buildInfiniteLoopModule(), "spin.wasm", {
+    args: [{ tag: 0x7f, a: 0, b: 0, c: 0, d: 0 }, { tag: 0x7f, a: 0, b: 0, c: 0, d: 0 }],
+    fuel: 50_000_000,
+    timeoutMs: 25,
+  });
+  assert.equal(timeoutRep.ok, false);
+  assert.equal(timeoutRep.code, "timeout");
+
+  // Memory cap rejects oversized module (exit 1, instantiate-error).
+  const bigPath = join(dir, "big.wasm");
+  writeFileSync(bigPath, buildBigMemModule());
+  const memCli = runCli(["profile", "--wasm", bigPath, "--max-memory", "65536"]);
+  assert.equal(memCli.status, 1);
+  assert.equal((JSON.parse(memCli.stdout) as { code: string }).code, "instantiate-error");
+});
+
+test("zero fuzz --wasm finds and shrinks traps deterministically and enforces fuel, timeout, and memory caps", () => {
+  const dir = fresh();
+
+  // 1. Clean template module passes fuzzing with 0 crashes.
+  const mat = materializeWasmTemplate(WASM_TEMPLATES[0]!);
+  assert.equal(mat.ok, true);
+  if (mat.ok) {
+    const cleanPath = join(dir, "clean.wasm");
+    writeFileSync(cleanPath, Buffer.from(mat.bytes));
+    const cleanCli = runCli(["fuzz", "--wasm", cleanPath, "--iterations", "40", "--seed", "7"]);
+    assert.equal(cleanCli.status, 0, cleanCli.stdout + cleanCli.stderr);
+    const cleanRep = JSON.parse(cleanCli.stdout) as { ok: boolean; code: string; crashes: number; iterations: number };
+    assert.equal(cleanRep.ok, true);
+    assert.equal(cleanRep.code, "fuzz-clean");
+    assert.equal(cleanRep.crashes, 0);
+    assert.equal(cleanRep.iterations, 40);
+  }
+
+  // 2. Buggy module trapping on 0x2a ('*') is caught, mapped to source, and shrunk to 1 byte ("2a").
+  const bugBytes = buildTrapOnStarModule();
+  const bugPath = join(dir, "bug.wasm");
+  writeFileSync(bugPath, bugBytes);
+  const bugHexLines: string[] = [];
+  for (let i = 0; i < bugBytes.length; i++) {
+    bugHexLines.push(i.toString(16).padStart(4, "0") + ": " + (bugBytes[i] as number).toString(16).padStart(2, "0") + " ; b_" + String(i));
+  }
+  const bugSrc = join(dir, "bug.hex");
+  writeFileSync(bugSrc, bugHexLines.join("\n") + "\n");
+
+  const bugCli1 = runCli([
+    "fuzz",
+    "--wasm", bugPath,
+    "--source", bugSrc,
+    "--iterations", "80",
+    "--seed", "3",
+  ]);
+  assert.equal(bugCli1.status, 1, bugCli1.stdout + bugCli1.stderr);
+  const bugRep = JSON.parse(bugCli1.stdout) as {
+    ok: boolean;
+    code: string;
+    crashes: number;
+    faults: {
+      trap: string;
+      mnemonic: string;
+      input: string;
+      inputLength: number;
+      source: { line: number } | null;
+    }[];
+  };
+  assert.equal(bugRep.ok, false);
+  assert.equal(bugRep.code, "fuzz-crashed");
+  assert.equal(bugRep.crashes, 1);
+  assert.equal(bugRep.faults[0]?.trap, "unreachable");
+  assert.equal(bugRep.faults[0]?.mnemonic, "unreachable");
+  assert.equal(bugRep.faults[0]?.input, "2a");
+  assert.equal(bugRep.faults[0]?.inputLength, 1);
+  assert.ok(bugRep.faults[0]?.source !== null, "fault mapped to hex source line");
+
+  // Reproducibility: identical seed + iterations produces identical output.
+  const bugCli2 = runCli([
+    "fuzz",
+    "--wasm", bugPath,
+    "--source", bugSrc,
+    "--iterations", "80",
+    "--seed", "3",
+  ]);
+  assert.equal(bugCli2.stdout, bugCli1.stdout);
+
+  // 3. Fuel cap stops every infinite-loop iteration cleanly.
+  const spinPath = join(dir, "spin.wasm");
+  writeFileSync(spinPath, buildInfiniteLoopModule());
+  const fuelFuzz = runCli(["fuzz", "--wasm", spinPath, "--iterations", "5", "--fuel", "30"]);
+  assert.equal(fuelFuzz.status, 0, fuelFuzz.stdout + fuelFuzz.stderr);
+  const fuelRep = JSON.parse(fuelFuzz.stdout) as { fuelExhausted: number; crashes: number };
+  assert.equal(fuelRep.fuelExhausted, 5);
+  assert.equal(fuelRep.crashes, 0);
+
+  // 4. Timeout cap stops infinite-loop iterations cleanly.
+  const timeoutFuzz = runWasmFuzz({
+    wasmBytes: buildInfiniteLoopModule(),
+    filePath: "spin.wasm",
+    iterations: 2,
+    fuel: 50_000_000,
+    timeoutMs: 20,
+  });
+  assert.equal(timeoutFuzz.kind, "report");
+  if (timeoutFuzz.kind === "report") {
+    assert.equal(timeoutFuzz.report.timeouts, 2);
+  }
+
+  // 5. Memory cap refuses oversized initial memory up front.
+  const bigPath = join(dir, "big.wasm");
+  writeFileSync(bigPath, buildBigMemModule());
+  const memFuzz = runCli(["fuzz", "--wasm", bigPath, "--max-memory", "65536", "--iterations", "3"]);
+  assert.equal(memFuzz.status, 1);
+  assert.equal((JSON.parse(memFuzz.stdout) as { code: string }).code, "instantiate-error");
+
+  // 6. Byte-for-byte parity between Node and compiled dist/zero under ZERO_BIN=dist/zero.
+  const bin = join(ROOT, "dist", "zero");
+  if (process.env.ZERO_BIN && existsSync(bin)) {
+    const cases: string[][] = [
+      ["profile", "--wasm", join(dir, "clean.wasm"), "--stdin-hex", "68656c6c6f"],
+      ["fuzz", "--wasm", bugPath, "--iterations", "40", "--seed", "3"],
+      ["fuzz", "--wasm", spinPath, "--iterations", "3", "--fuel", "25"],
+    ];
+    for (const args of cases) {
+      const n = spawnSync(process.execPath, ["src/cli.ts", ...args], { cwd: ROOT, encoding: "utf8" });
+      const s = spawnSync(bin, args, { cwd: ROOT, encoding: "utf8" });
+      assert.equal(s.status, n.status, `status parity for ${args.join(" ")}`);
+      assert.equal(s.stdout, n.stdout, `stdout parity for ${args.join(" ")}`);
+      assert.equal(s.stderr, n.stderr, `stderr parity for ${args.join(" ")}`);
+    }
+  }
+});

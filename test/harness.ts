@@ -131,4 +131,7 @@ export const CASES: readonly (readonly string[])[] = [
   ["lint"],
   ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex"],
   ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--base", "0x1000"],
+  ["profile", "--wasm", "/nonexistent/module.wasm"],
+  ["fuzz", "--wasm", "/nonexistent/module.wasm"],
+  ["fuzz", "--wasm", "/nonexistent/module.wasm", "--iterations", "0"],
 ];
