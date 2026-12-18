@@ -86,6 +86,14 @@ test("examples/ocean-wasm passes fmt, lint-offsets, lint, pack, validate-wasm, v
     assert.equal(wasmBytes.length, 6347);
     assert.equal(WebAssembly.validate(wasmBytes), true, "V8 WebAssembly.validate accepts ocean.wasm");
 
+    // The committed binary must stay identical to what zero pack builds from ocean.hex.
+    const committedWasm = readFileSync(join(HERE, "ocean.wasm"));
+    assert.equal(committedWasm.length, wasmBytes.length, "committed ocean.wasm has the packed length");
+    assert.deepEqual(committedWasm, wasmBytes, "committed ocean.wasm matches zero pack of ocean.hex");
+    const decodedDrift = Buffer.from(wasmBytes);
+    decodedDrift[0] ^= 0xff;
+    assert.notDeepEqual(decodedDrift, committedWasm, "a changed byte is detected as drift");
+
     const inst = new WebAssembly.Instance(new WebAssembly.Module(wasmBytes));
     const exp = inst.exports as {
       memory: WebAssembly.Memory;
@@ -147,6 +155,9 @@ test("examples/ocean-wasm passes fmt, lint-offsets, lint, pack, validate-wasm, v
     assert.ok(wgsl.includes("textureSampleLevel") && wgsl.includes("fn vs_main") && wgsl.includes("fn fs_main"));
     const html = readFileSync(HTML_PATH, "utf8");
     assert.ok(html.includes("ocean.wasm") && html.includes("ocean.wgsl") && html.includes("writeTexture"));
+    assert.ok(html.includes("Could not load the ocean program"), "load failures get their own fallback title");
+    assert.ok(html.includes("Could not start the ocean simulation"), "instantiate failures get their own fallback title");
+    assert.ok(html.includes("fallback-title"), "fallback headline is set per failure");
     assert.ok(html.includes("ResizeObserver") && html.includes("fallback") && html.includes("updateDrs"));
     assert.ok(html.includes("viewport-fit=cover") && html.includes("touch-action: none") && html.includes("safe-area-inset"));
     assert.ok(html.includes("adapter.limits.maxTextureDimension2D"), "uses adapter maxTextureDimension2D limit");

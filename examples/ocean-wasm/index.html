@@ -108,9 +108,9 @@
 <div id="hud" role="button" tabindex="0" aria-label="Toggle performance details">loading…</div>
 <div id="fallback" role="status" aria-live="polite">
   <div class="card">
-    <h1>WebGPU is required</h1>
+    <h1 id="fallback-title">WebGPU is required</h1>
     <p id="fallback-reason">This browser or context does not expose WebGPU.</p>
-    <p>Open this page over HTTPS or localhost in a WebGPU-capable browser such as Chrome, Edge, or Safari.</p>
+    <p id="fallback-hint">Open this page over HTTPS or localhost in a WebGPU-capable browser such as Chrome, Edge, or Safari.</p>
   </div>
 </div>
 <script type="module">
@@ -135,15 +135,19 @@ const stage = document.getElementById("stage");
 const canvas = document.getElementById("c");
 const hud = document.getElementById("hud");
 const fallbackEl = document.getElementById("fallback");
+const fallbackTitleEl = document.getElementById("fallback-title");
 const fallbackReasonEl = document.getElementById("fallback-reason");
+const fallbackHintEl = document.getElementById("fallback-hint");
 if (hideHud) hud.style.display = "none";
 
-function showFallback(reason) {
+function showFallback(reason, title = "WebGPU is required", hint = "") {
   canvas.style.display = "none";
   hud.style.display = "none";
+  fallbackTitleEl.textContent = title;
   fallbackReasonEl.textContent = reason;
+  fallbackHintEl.textContent = hint || "Open this page over HTTPS or localhost in a WebGPU-capable browser such as Chrome, Edge, or Safari.";
   fallbackEl.classList.add("visible");
-  window.__ocean = { ready: false, fallback: true, reason };
+  window.__ocean = { ready: false, fallback: true, reason, error: title };
 }
 
 function percentile(sorted, p) {
@@ -174,6 +178,41 @@ function packF16(srcF32, dstU16) {
 }
 
 async function start() {
+  // Load the program first, so a missing file reads as a load failure rather
+  // than as a WebGPU problem.
+  let wasmBytes;
+  let wgslCode;
+  try {
+    const [wasmRes, wgslRes] = await Promise.all([
+      fetch("./ocean.wasm"),
+      fetch("./ocean.wgsl"),
+    ]);
+    if (!wasmRes.ok) throw new Error(`Failed to load ocean.wasm (HTTP ${wasmRes.status})`);
+    if (!wgslRes.ok) throw new Error(`Failed to load ocean.wgsl (HTTP ${wgslRes.status})`);
+    wasmBytes = new Uint8Array(await wasmRes.arrayBuffer());
+    wgslCode = await wgslRes.text();
+  } catch (err) {
+    showFallback(
+      "The page could not load its program files: " + String((err && err.message) || err),
+      "Could not load the ocean program",
+      "Serve this folder over HTTP with ocean.wasm and ocean.wgsl next to index.html.",
+    );
+    console.error(err);
+    return;
+  }
+  let exp;
+  try {
+    ({ instance: { exports: exp } } = await WebAssembly.instantiate(wasmBytes));
+  } catch (err) {
+    showFallback(
+      "WebAssembly could not instantiate ocean.wasm: " + String((err && err.message) || err),
+      "Could not start the ocean simulation",
+      "Rebuild ocean.wasm with zero pack --file ocean.hex --out ocean.wasm.",
+    );
+    console.error(err);
+    return;
+  }
+
   if (!navigator.gpu) {
     showFallback(
       window.isSecureContext
@@ -207,17 +246,6 @@ async function start() {
   }
   const format = navigator.gpu.getPreferredCanvasFormat();
 
-  const [wasmRes, wgslRes] = await Promise.all([
-    fetch("./ocean.wasm"),
-    fetch("./ocean.wgsl"),
-  ]);
-  if (!wasmRes.ok) throw new Error("Failed to load ocean.wasm (pack examples/ocean-wasm/ocean.hex first)");
-  if (!wgslRes.ok) throw new Error("Failed to load ocean.wgsl");
-  const wasmBytes = new Uint8Array(await wasmRes.arrayBuffer());
-  const wgslCode = await wgslRes.text();
-
-  const { instance } = await WebAssembly.instantiate(wasmBytes);
-  const exp = instance.exports;
   const memBuf = exp.memory.buffer;
   const memBytes = new Uint8Array(memBuf);
   const tblPtr = exp.buffer_table_ptr();
@@ -753,7 +781,10 @@ async function start() {
 }
 
 start().catch((err) => {
-  showFallback("WebGPU initialization failed: " + String(err));
+  showFallback(
+    "Initialization failed: " + String((err && err.message) || err),
+    "The ocean simulation did not start",
+  );
   console.error(err);
 });
 </script>
