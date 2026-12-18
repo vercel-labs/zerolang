@@ -83,7 +83,7 @@ test("examples/ocean-wasm passes fmt, lint-offsets, lint, pack, validate-wasm, v
     assert.equal(trJson.values[0]?.hex, "0x00485140");
 
     const wasmBytes = readFileSync(wasmPath);
-    assert.equal(wasmBytes.length, 6347);
+    assert.equal(wasmBytes.length, 5970);
     assert.equal(WebAssembly.validate(wasmBytes), true, "V8 WebAssembly.validate accepts ocean.wasm");
 
     // The committed binary must stay identical to what zero pack builds from ocean.hex.
