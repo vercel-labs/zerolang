@@ -155,3 +155,14 @@ export {
   type WasmTemplate,
   type WasmTemplateImageResult,
 } from "./templates.ts";
+
+export {
+  WASM_MAX_CONTROL_DEPTH,
+  WASM_MAX_VALIDATION_WORK,
+  WASM_SPEC_MAX_PAGES,
+  validateDecodedWasmModule,
+  validateWasmModuleBytes,
+  type WasmModuleFacts,
+  type WasmValidateOptions,
+  type WasmValidateResult,
+} from "./validate.ts";
