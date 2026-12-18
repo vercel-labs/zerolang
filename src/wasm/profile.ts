@@ -43,6 +43,66 @@ export const DEFAULT_WASM_PROFILE_TOP = 16;
 export const MAX_WASM_PROFILE_BUCKETS = 262_144;
 /** Separate post-processing work budget (source label indexing and top-K assembly). */
 export const MAX_WASM_PROFILE_POSTPROCESS_WORK = 1_000_000;
+/** Maximum UTF-8 bytes kept for a single author comment in a profile report. */
+export const MAX_WASM_PROFILE_COMMENT_BYTES = 512;
+/** Maximum UTF-8 bytes kept for a single raw source context line in a profile report. */
+export const MAX_WASM_PROFILE_CONTEXT_LINE_BYTES = 512;
+/** Maximum aggregate estimated serialized JSON bytes for a single profile report. */
+export const MAX_WASM_PROFILE_REPORT_BYTES = 1_048_576;
+
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      bytes += 4;
+      i += 1;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+function truncateUtf8(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    let step = 1;
+    let inc = 1;
+    if (code < 0x80) inc = 1;
+    else if (code < 0x800) inc = 2;
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      inc = 4;
+      step = 2;
+    } else inc = 3;
+    if (bytes + inc > maxBytes) {
+      const suffix = maxBytes >= 3 ? "..." : "";
+      const target = maxBytes - suffix.length;
+      let cut = 0;
+      let used = 0;
+      while (cut < text.length) {
+        const c = text.charCodeAt(cut);
+        let s = 1;
+        let n = 1;
+        if (c < 0x80) n = 1;
+        else if (c < 0x800) n = 2;
+        else if (c >= 0xd800 && c <= 0xdbff && cut + 1 < text.length) {
+          n = 4;
+          s = 2;
+        } else n = 3;
+        if (used + n > target) break;
+        used += n;
+        cut += s;
+      }
+      return text.slice(0, cut) + suffix;
+    }
+    bytes += inc;
+    if (step === 2) i += 1;
+  }
+  return text;
+}
 
 type IndexedLabels = {
   separateByOffset: Map<number, SourceLine>;
@@ -84,9 +144,12 @@ function indexedSourceForOffset(
   map: ByteSourceMap,
   labels: IndexedLabels,
   offset: number,
+  seenContextLines: Set<number>,
+  budget: { remaining: number; truncated: boolean },
 ): SourceContext {
+  const safeFile = truncateUtf8(map.file, 256);
   const empty: SourceContext = {
-    file: map.file,
+    file: safeFile,
     line: null,
     label: null,
     rangeId: null,
@@ -101,17 +164,52 @@ function indexedSourceForOffset(
   const lineNumber = held !== null ? held.line : separate !== null ? separate.line : null;
   if (lineNumber === null) return empty;
   const own = held !== null ? held.label : null;
-  const label = own !== null ? own : separate !== null ? separate.label : nearestLabelIndexed(labels.sortedLabels, offset);
-  const comment = held !== null && held.comment !== "" ? held.comment : separate !== null ? separate.comment : "";
+  const rawLabel = own !== null ? own : separate !== null ? separate.label : nearestLabelIndexed(labels.sortedLabels, offset);
+  const label = rawLabel !== null ? truncateUtf8(rawLabel, 256) : null;
+  const rawComment = held !== null && held.comment !== "" ? held.comment : separate !== null ? separate.comment : "";
+  const comment = truncateUtf8(rawComment, MAX_WASM_PROFILE_COMMENT_BYTES);
+  // Charge fixed metadata + comment + label + file conservatively against the aggregate report budget.
+  const baseCost =
+    160 +
+    utf8ByteLength(safeFile) * 2 +
+    (label !== null ? utf8ByteLength(label) * 2 : 4) +
+    utf8ByteLength(comment) * 2;
+  if (budget.remaining < baseCost) {
+    budget.truncated = true;
+    return {
+      file: safeFile,
+      line: lineNumber,
+      label,
+      rangeId: null,
+      offset,
+      authorComment: "",
+      contextLines: [],
+      fromLabelLine: own === null && separate !== null,
+    };
+  }
+  budget.remaining -= baseCost;
+
+  // Deduplicate shared source context lines across hot offsets: each source line number
+  // is emitted at most once in the report, with every line capped to MAX_WASM_PROFILE_CONTEXT_LINE_BYTES.
   const contextLines: SourceContextLine[] = [];
   const first = lineNumber - CONTEXT_RADIUS;
   const last = lineNumber + CONTEXT_RADIUS;
   for (let l = first; l <= last; l++) {
     if (l < 1 || l > map.sourceLines.length) continue;
-    contextLines.push({ line: l, text: map.sourceLines[l - 1] as string });
+    if (seenContextLines.has(l)) continue;
+    const rawLine = map.sourceLines[l - 1] as string;
+    const text = truncateUtf8(rawLine, MAX_WASM_PROFILE_CONTEXT_LINE_BYTES);
+    const lineCost = 32 + utf8ByteLength(text) * 2;
+    if (budget.remaining < lineCost) {
+      budget.truncated = true;
+      break;
+    }
+    budget.remaining -= lineCost;
+    seenContextLines.add(l);
+    contextLines.push({ line: l, text });
   }
   return {
-    file: map.file,
+    file: safeFile,
     line: lineNumber,
     label,
     rangeId: null,
@@ -129,6 +227,7 @@ export type WasmProfileOptions = {
   sourceMap?: ByteSourceMap | null;
   top?: number;
   maxBuckets?: number;
+  maxReportBytes?: number;
   fuel?: number;
   timeoutMs?: number;
   maxMemoryBytes?: number;
@@ -186,6 +285,7 @@ export type WasmProfileReport = {
   droppedHotOffsetSteps: number;
   opcodesTruncated: boolean;
   droppedOpcodeSteps: number;
+  reportTruncated: boolean;
   functions: WasmHotFunc[];
   opcodes: WasmHotOpcode[];
   hotOffsets: WasmHotOffset[];
@@ -337,6 +437,10 @@ export function profileWasmModule(
     options.maxBuckets !== undefined && options.maxBuckets >= 1
       ? (options.maxBuckets > MAX_WASM_PROFILE_BUCKETS ? MAX_WASM_PROFILE_BUCKETS : options.maxBuckets)
       : MAX_WASM_PROFILE_BUCKETS;
+  const maxReportBytes =
+    options.maxReportBytes !== undefined && options.maxReportBytes >= 1024
+      ? (options.maxReportBytes > MAX_WASM_PROFILE_REPORT_BYTES ? MAX_WASM_PROFILE_REPORT_BYTES : options.maxReportBytes)
+      : MAX_WASM_PROFILE_REPORT_BYTES;
   const sourceMap = options.sourceMap ?? null;
 
   const limitEcho = { fuel, timeoutMs, maxMemoryBytes, maxCallDepth, top, maxBuckets };
@@ -365,6 +469,7 @@ export function profileWasmModule(
     droppedHotOffsetSteps: 0,
     opcodesTruncated: false,
     droppedOpcodeSteps: 0,
+    reportTruncated: false,
     functions: [],
     opcodes: [],
     hotOffsets: [],
@@ -556,21 +661,61 @@ export function profileWasmModule(
       ? buildLabelIndex(sourceMap, postWork > 0 ? postWork : 0)
       : null;
 
+  // Enforce an aggregate report byte budget BEFORE serializing, deduplicating shared
+  // source context lines across hot offsets and bounding every function/opcode/offset entry.
+  const reportBudget = { remaining: maxReportBytes - 1024, truncated: false };
+  if (reportBudget.remaining < 0) reportBudget.remaining = 0;
+
+  const clippedFuncs: WasmHotFunc[] = [];
+  const funcLimit = functions.length < top ? functions.length : top;
+  for (let i = 0; i < funcLimit; i++) {
+    const f = functions[i]!;
+    const safeName = f.exportName !== null ? truncateUtf8(f.exportName, 256) : null;
+    const cost = 128 + (safeName !== null ? utf8ByteLength(safeName) * 2 : 4);
+    if (reportBudget.remaining < cost) {
+      reportBudget.truncated = true;
+      break;
+    }
+    reportBudget.remaining -= cost;
+    clippedFuncs.push({ ...f, exportName: safeName });
+  }
+
+  const clippedOps: WasmHotOpcode[] = [];
+  const opLimit = opcodes.length < top ? opcodes.length : top;
+  for (let i = 0; i < opLimit; i++) {
+    const o = opcodes[i]!;
+    const cost = 112 + utf8ByteLength(o.mnemonic) * 2;
+    if (reportBudget.remaining < cost) {
+      reportBudget.truncated = true;
+      break;
+    }
+    reportBudget.remaining -= cost;
+    clippedOps.push(o);
+  }
+
+  const seenContextLines = new Set<number>();
   const clippedOffs: WasmHotOffset[] = [];
   for (let i = 0; i < topRawOffs.length; i++) {
     const entry = topRawOffs[i]!;
+    const entryCost = 144 + utf8ByteLength(entry.mnemonic) * 2;
+    if (reportBudget.remaining < entryCost) {
+      reportBudget.truncated = true;
+      hotOffsetsTruncated = true;
+      break;
+    }
+    reportBudget.remaining -= entryCost;
     clippedOffs.push({
       funcIndex: entry.funcIndex,
       byteOffset: entry.byteOffset,
       mnemonic: entry.mnemonic,
       steps: entry.steps,
       sharePermille: sharePermille(entry.steps, totalSteps),
-      source: sourceMap !== null && labelIndex !== null ? indexedSourceForOffset(sourceMap, labelIndex, entry.byteOffset) : null,
+      source:
+        sourceMap !== null && labelIndex !== null
+          ? indexedSourceForOffset(sourceMap, labelIndex, entry.byteOffset, seenContextLines, reportBudget)
+          : null,
     });
   }
-
-  const clippedFuncs = functions.slice(0, top);
-  const clippedOps = opcodes.slice(0, top);
 
   if (res.status === "returned") {
     return {
@@ -592,6 +737,7 @@ export function profileWasmModule(
       droppedHotOffsetSteps,
       opcodesTruncated,
       droppedOpcodeSteps,
+      reportTruncated: reportBudget.truncated,
       functions: clippedFuncs,
       opcodes: clippedOps,
       hotOffsets: clippedOffs,
@@ -618,6 +764,7 @@ export function profileWasmModule(
       droppedHotOffsetSteps,
       opcodesTruncated,
       droppedOpcodeSteps,
+      reportTruncated: reportBudget.truncated,
       functions: clippedFuncs,
       opcodes: clippedOps,
       hotOffsets: clippedOffs,
@@ -644,6 +791,7 @@ export function profileWasmModule(
       droppedHotOffsetSteps,
       opcodesTruncated,
       droppedOpcodeSteps,
+      reportTruncated: reportBudget.truncated,
       functions: clippedFuncs,
       opcodes: clippedOps,
       hotOffsets: clippedOffs,

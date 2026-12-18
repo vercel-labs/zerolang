@@ -431,6 +431,49 @@ test("zero fuzz --wasm finds and shrinks traps deterministically and enforces fu
   assert.equal(customProf.ok, true);
   assert.ok(customProf.opcodes.some((o) => o.mnemonic === "i32.const"));
   assert.ok(tProfMs < 2000, `profileWasmModule skips rich custom-section retention (took ${tProfMs.toFixed(1)} ms)`);
+
+  // 5e. Security DoS regression: huge author comments + raw source lines across many hot offsets
+  // must be capped per-comment/per-line, deduplicated across shared context lines, and bounded
+  // by the aggregate report byte budget before serialization.
+  const hugeComment = "C".repeat(50_000);
+  const nNops = 120;
+  const nopBody = new Array<number>(nNops).fill(0x01);
+  nopBody.push(0x41, 0x07);
+  const hugeSourceMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("many"), 0x00, 0]),
+    sec(10, [1, ...codeBody([], nopBody)]),
+  );
+  const hugeHexLines: string[] = [];
+  for (let i = 0; i < hugeSourceMod.length; i++) {
+    const b = (hugeSourceMod[i] as number).toString(16).padStart(2, "0");
+    hugeHexLines.push(`${i.toString(16).padStart(4, "0")}: ${b} ; ${hugeComment}`);
+  }
+  const hugeMap = parseHexWithMap(hugeHexLines.join("\n"), "huge-comments.hex");
+  assert.equal(hugeMap.ok, true);
+  if (hugeMap.ok) {
+    const boundedRep = profileWasmModule(hugeSourceMod, "huge-comments.wasm", {
+      sourceMap: hugeMap.map,
+      top: 120,
+      maxReportBytes: 64 * 1024,
+    });
+    assert.equal(boundedRep.ok, true);
+    const jsonSize = JSON.stringify(boundedRep).length;
+    assert.ok(jsonSize <= 64 * 1024, `serialized profile JSON (${jsonSize} B) must stay within 64 KiB budget`);
+    assert.equal(boundedRep.reportTruncated, true, "reportTruncated must flag budget enforcement");
+    const seenLineNums = new Set<number>();
+    for (const off of boundedRep.hotOffsets) {
+      if (off.source !== null) {
+        assert.ok(off.source.authorComment.length <= 512, "authorComment must be capped to 512 bytes");
+        for (const cl of off.source.contextLines) {
+          assert.ok(cl.text.length <= 512, "context line text must be capped to 512 bytes");
+          assert.equal(seenLineNums.has(cl.line), false, `context line ${cl.line} must be deduplicated across hot offsets`);
+          seenLineNums.add(cl.line);
+        }
+      }
+    }
+  }
   const customFuzz = runWasmFuzz({ wasmBytes: manyCustomMod, filePath: "custom.wasm", iterations: 5, seed: 1 });
   assert.equal(customFuzz.kind, "report");
 
