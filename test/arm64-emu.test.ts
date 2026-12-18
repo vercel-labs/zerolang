@@ -12,7 +12,9 @@
  * so neither reaches `dist/zero`.
  */
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -260,3 +262,134 @@ test("a host with no user namespace refuses both runners instead of spawning an 
     useSandboxForTest(null);
   }
 });
+
+/* ---- hardware cross-check regressions ------------------------------------ */
+
+emuTest("initial NZCV is zero so entry flags match clean hardware state", () => {
+  /* `cset x0, eq` (`e0 17 9f 9a`) ; `ret` (`c0 03 5f d6`). With NZCV = 0, Z is clear so
+   * `cset x0, eq` must produce 0, not 1. */
+  const run: LeafRun = leaf("e0179f9a c0035fd6", new Uint8Array(0), { trace: true });
+  assert.equal(run.outcome, "returned");
+  assert.equal(run.ok, true);
+  assert.equal(run.result, "0x0");
+  assert.equal(run.trace[0]?.nzcv, "0x0");
+});
+
+emuTest("the stack is non-executable so branching into stack bytes faults", () => {
+  /* Write `movz x0, #42; ret` (`400580d2 c0035fd6`) onto the stack and branch to it:
+   *   0000: ff 43 00 d1   sub  sp, sp, #16
+   *   0004: 09 a8 80 d2   movz x9, #0x0540           (low16 of 0xd2800540 = movz x0,#42)
+   *   0008: 09 50 ba f2   movk x9, #0xd280, lsl #16
+   *   000c: 09 78 c0 f2   movk x9, #0x03c0, lsl #32  (low16 of 0xd65f03c0 = ret)
+   *   0010: e9 cb fa f2   movk x9, #0xd65f, lsl #48
+   *   0014: e9 03 00 f9   str  x9, [sp]
+   *   0018: e9 03 00 91   mov  x9, sp
+   *   001c: 20 01 1f d6   br   x9
+   */
+  const run: LeafRun = leaf(
+    "ff4300d1 09a880d2 0950baf2 0978c0f2 e9cbfaf2 e90300f9 e9030091 20011fd6",
+    new Uint8Array(0),
+  );
+  assert.equal(run.outcome, "fault");
+  assert.equal(run.ok, false);
+  assert.match(run.detail, /FETCH_PROT/);
+});
+
+emuTest("an unaligned SP load or store faults while unaligned SP arithmetic returns", () => {
+  /* `sub sp, sp, #8` ; `ldr x0, [sp]` ; `add sp, sp, #8` ; `ret` */
+  const faultRun: LeafRun = leaf("ff2300d1 e00340f9 ff230091 c0035fd6", new Uint8Array(0));
+  assert.equal(faultRun.outcome, "fault");
+  assert.equal(faultRun.ok, false);
+  assert.match(faultRun.detail, /SP alignment/);
+
+  /* `sub sp, sp, #8` ; `add sp, sp, #8` ; `ret` — SP is never dereferenced while unaligned. */
+  const okRun: LeafRun = leaf("ff2300d1 ff230091 c0035fd6", new Uint8Array(0));
+  assert.equal(okRun.outcome, "returned");
+  assert.equal(okRun.ok, true);
+});
+
+emuTest("breakpoints stop before execution without inflating steps or traceTruncated", () => {
+  const atZero: LeafRun = leaf(LENGTH_LEAF, INPUT, { breaks: [0], trace: true });
+  assert.equal(atZero.outcome, "stopped");
+  assert.equal(atZero.steps, 0);
+  assert.equal(atZero.trace.length, 0);
+  assert.equal(atZero.traceTruncated, false);
+
+  const midLoop: LeafRun = leaf(COUNT_NEWLINES_LEAF, new TextEncoder().encode("a\n"), {
+    breaks: [0x14],
+    trace: true,
+  });
+  assert.equal(midLoop.outcome, "stopped");
+  assert.equal(midLoop.steps, midLoop.trace.length);
+  assert.equal(midLoop.traceTruncated, false);
+});
+
+emuTest("an internal Unicorn timeout reports timeout instead of step-limit", () => {
+  const runnerPath: string = join(ROOT, "test", "emu", "unicorn-runner.py");
+  const proc = spawnSync("python3", [runnerPath], {
+    input: JSON.stringify({
+      code: SPIN_LEAF,
+      input: "",
+      max_steps: 0,
+      timeout_us: 50_000,
+      trace: false,
+      breaks: [],
+      watch: [],
+    }),
+    encoding: "utf8",
+    timeout: 5_000,
+  });
+  assert.equal(proc.status, 0);
+  const parsed = JSON.parse(proc.stdout) as { ok: boolean; outcome: string };
+  assert.equal(parsed.ok, false);
+  assert.equal(parsed.outcome, "timeout");
+});
+
+emuTest("runArm64Elf preserves non-UTF-8 binary bytes on stdout", () => {
+  const binaryHex: string = "00017f80feff";
+  const run: ElfRun = elf(arm64Elf({ codeHex: HELLO_CODE, dataHex: binaryHex }));
+  assert.equal(run.outcome, "exited");
+  assert.equal(run.exit, 0);
+  assert.equal(run.stdout, binaryHex);
+});
+
+const NATIVE_ARM64_LINUX: boolean = process.platform === "linux" && process.arch === "arm64";
+if (NATIVE_ARM64_LINUX && !SKIP) {
+  test("qemu-aarch64 ELF runs agree with native Linux arm64 execution", () => {
+    const cases: Array<{ name: string; image: Uint8Array }> = [
+      { name: "wrapped-length", image: arm64Elf({ codeHex: WRAPPED_LENGTH.codeHex, dataHex: WRAPPED_LENGTH.dataHex }) },
+      { name: "wrapped-count", image: arm64Elf({ codeHex: WRAPPED_COUNT.codeHex, dataHex: WRAPPED_COUNT.dataHex }) },
+      {
+        name: "wrapped-write",
+        image: arm64Elf({ codeHex: WRAPPED_WRITE.codeHex, dataHex: WRAPPED_WRITE.dataHex, dataWrite: true }),
+      },
+      {
+        name: "hello",
+        image: arm64Elf({ codeHex: HELLO_CODE, dataHex: bytesHex(new TextEncoder().encode(HELLO_MESSAGE)) }),
+      },
+      { name: "binary-stdout", image: arm64Elf({ codeHex: HELLO_CODE, dataHex: "00017f80feff" }) },
+      { name: "exit-255", image: arm64Elf({ codeHex: "e01f80d2 a80b80d2 010000d4" }) },
+      { name: "sigsegv", image: arm64Elf({ codeHex: "000080d2 000040f9" }) },
+      { name: "sigill", image: arm64Elf({ codeHex: "00000000" }) },
+      { name: "sigtrap", image: arm64Elf({ codeHex: "000020d4" }) },
+    ];
+    for (const item of cases) {
+      const dir: string = mkdtempSync(join(tmpdir(), "zerolang-native-arm64-"));
+      const binPath: string = join(dir, "image.elf");
+      writeFileSync(binPath, item.image);
+      chmodSync(binPath, 0o755);
+      const nat = spawnSync("unshare", ["-Urn", "--", binPath], { timeout: DEFAULT_TIMEOUT_MS });
+      rmSync(dir, { recursive: true, force: true });
+
+      const emu: ElfRun = elf(item.image);
+      const natStdout: string = bytesHex(nat.stdout ?? new Uint8Array(0));
+      assert.equal(emu.stdout, natStdout, item.name + ": stdout mismatch");
+      if (nat.signal !== null) {
+        assert.equal(emu.outcome, "signal", item.name + ": expected signal");
+      } else {
+        assert.equal(emu.outcome, "exited", item.name + ": expected exited");
+        assert.equal(emu.exit, nat.status, item.name + ": exit status mismatch");
+      }
+    }
+  });
+}
