@@ -50,13 +50,13 @@ root = sys.argv[1]
 u64 = ctypes.c_uint64
 
 def load_bin(rel):
-    data = open(os.path.join(root, "catalog", rel, "x86_64.bin"), "rb").read()
+    data = open(os.path.join(root, "catalog", rel, "x86_64", "code.bin"), "rb").read()
     page = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
     page.write(data)
     return page, ctypes.addressof(ctypes.c_char.from_buffer(page))
 
 def load_rodata(rel):
-    data = open(os.path.join(root, "catalog", rel, "rodata.bin"), "rb").read()
+    data = open(os.path.join(root, "catalog", rel, "x86_64", "rodata.bin"), "rb").read()
     page = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE)
     page.write(data)
     return page, ctypes.addressof(ctypes.c_char.from_buffer(page))

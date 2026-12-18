@@ -6,7 +6,7 @@
  *     README.md and docs/**, the same rules the docs example test uses;
  *   - hex byte strings in test/**, written either as spaced bytes ("31 c0 c3") or
  *     compact ("31c0c3");
- *   - catalog/<area>/<name>@<version>/x86_64.bin, for every bundle in the catalog.
+ *   - catalog/<area>/<name>@<version>/x86_64/code.bin, for every bundle in the catalog.
  *
  * Our decoder accepts a byte string when it can read every instruction in it. The leaf
  * profile is a separate decision: the decoder reads `syscall`, the one-operand multiply
@@ -141,9 +141,9 @@ function catalogLeaves(): Leaf[] {
   if (existsSync(dir) === false) {
     return found;
   }
-  // Bundles are grouped by area: catalog/<area>/<name>@<version>/x86_64.bin.
+  // Bundles are grouped by area: catalog/<area>/<name>@<version>/x86_64/code.bin.
   walk(dir, (path) => {
-    if (path.endsWith("x86_64.bin") === false) {
+    if (path.replace(/\\/g, "/").endsWith("/x86_64/code.bin") === false) {
       return;
     }
     const bytes: number[] = [];

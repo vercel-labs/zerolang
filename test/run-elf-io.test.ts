@@ -52,12 +52,12 @@ function write64(buf: Uint8Array, at: number, value: number): void {
 }
 
 /** Static ELF64 image whose RW segment requests `bssBytes` of virtual memory (`p_memsz`). */
-function elfWithBss(code: readonly number[], bssBytes: number): Uint8Array {
+function elfWithBss(code: readonly number[], bssBytes: number, machine: number = 62): Uint8Array {
   const out = new Uint8Array(0x2000);
   out[0] = 0x7f; out[1] = 0x45; out[2] = 0x4c; out[3] = 0x46;
   out[4] = 2; out[5] = 1; out[6] = 1;
   write16(out, 16, 2); // ET_EXEC
-  write16(out, 18, 62); // EM_X86_64
+  write16(out, 18, machine);
   write32(out, 20, 1);
   write64(out, 24, 0x401000);
   write64(out, 32, 64);
@@ -179,20 +179,31 @@ test("guest-exec captures >1 MiB stdout and allows writing inside --output-dir w
     t.skip("no guest on this host: " + built.error);
     return;
   }
-  // Write 2 MiB of zero bytes from the RW segment to fd 1 and exit(0):
-  // mov eax, 1 ; mov edi, 1 ; mov esi, 0x402000 ; mov edx, 0x200000 ; syscall ;
-  // mov eax, 231 ; xor edi, edi ; syscall
-  const code = [
-    0xb8, 0x01, 0x00, 0x00, 0x00,
-    0xbf, 0x01, 0x00, 0x00, 0x00,
-    0xbe, 0x00, 0x20, 0x40, 0x00,
-    0xba, 0x00, 0x00, 0x20, 0x00,
-    0x0f, 0x05,
-    0xb8, 0xe7, 0x00, 0x00, 0x00,
-    0x31, 0xff,
-    0x0f, 0x05,
-  ];
-  const img = elfWithBss(code, 2 * 1024 * 1024);
+  // Write 2 MiB of zero bytes from the RW segment (0x402000) to fd 1 and exit(0).
+  const isArm64 = process.arch === "arm64";
+  const code = isArm64
+    ? [
+        0x20, 0x00, 0x80, 0xd2, // mov  x0, #1
+        0x01, 0x00, 0x84, 0xd2, // movz x1, #0x2000
+        0x01, 0x08, 0xa0, 0xf2, // movk x1, #0x40, lsl #16
+        0x02, 0x04, 0xa0, 0xd2, // movz x2, #0x20, lsl #16  (2 MiB)
+        0x08, 0x08, 0x80, 0xd2, // mov  x8, #64             (SYS_write)
+        0x01, 0x00, 0x00, 0xd4, // svc  #0
+        0x00, 0x00, 0x80, 0xd2, // mov  x0, #0
+        0xc8, 0x0b, 0x80, 0xd2, // mov  x8, #94             (SYS_exit_group)
+        0x01, 0x00, 0x00, 0xd4, // svc  #0
+      ]
+    : [
+        0xb8, 0x01, 0x00, 0x00, 0x00,
+        0xbf, 0x01, 0x00, 0x00, 0x00,
+        0xbe, 0x00, 0x20, 0x40, 0x00,
+        0xba, 0x00, 0x00, 0x20, 0x00,
+        0x0f, 0x05,
+        0xb8, 0xe7, 0x00, 0x00, 0x00,
+        0x31, 0xff,
+        0x0f, 0x05,
+      ];
+  const img = elfWithBss(code, 2 * 1024 * 1024, isArm64 ? 183 : 62);
   const reply = runElf({
     elf: img,
     argv: [],

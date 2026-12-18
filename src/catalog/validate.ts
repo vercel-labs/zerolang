@@ -2,7 +2,7 @@
  * On-disk validator for catalog contracts and content-addressed catalog bundles.
  *
  * Checks schema conformance (`contract.json` + `manifest.json`), cross-file identity,
- * SHA-256 digests of every listed bundle file, exact `x86_64.bin` / `rodata.bin` byte
+ * SHA-256 digests of every listed bundle file, exact `x86_64/code.bin` / `x86_64/rodata.bin` byte
  * lengths and digests against `contract.json`, and the canonical `bundle_digest`.
  */
 import { createHash } from "node:crypto";
@@ -14,6 +14,8 @@ import { parseJson, type JsonValue } from "./json.ts";
 const MAX_BUNDLE_FILE_BYTES = 16 * 1024 * 1024;
 
 import {
+  ARCH_CODE_BIN,
+  ARCH_RODATA_BIN,
   validateContract,
   validateManifest,
   type BundleManifest,
@@ -254,7 +256,7 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
   let checkedFiles = 0;
   let hasRodataInManifest = false;
   for (const entry of manifest.files) {
-    if (entry.path === "rodata.bin") {
+    if (entry.path === ARCH_RODATA_BIN) {
       hasRodataInManifest = true;
     }
     const full = join(dirPath, entry.path);
@@ -286,20 +288,20 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
         });
       }
     }
-    if (entry.path === "rodata.bin") {
+    if (entry.path === ARCH_RODATA_BIN) {
       if (contract.rodata === null) {
-        issues.push({ path: "contract.rodata", message: "manifest lists rodata.bin, but contract.rodata is null" });
+        issues.push({ path: "contract.rodata", message: `manifest lists ${ARCH_RODATA_BIN}, but contract.rodata is null` });
       } else {
         if (data.length !== contract.rodata.bytes) {
           issues.push({
             path: "contract.rodata.bytes",
-            message: `rodata.bin is ${String(data.length)} bytes, contract declares ${String(contract.rodata.bytes)}`,
+            message: `${ARCH_RODATA_BIN} is ${String(data.length)} bytes, contract declares ${String(contract.rodata.bytes)}`,
           });
         }
         if (actual !== contract.rodata.sha256) {
           issues.push({
             path: "contract.rodata.sha256",
-            message: `rodata.bin digest (${actual}) disagrees with contract.rodata.sha256 (${contract.rodata.sha256})`,
+            message: `${ARCH_RODATA_BIN} digest (${actual}) disagrees with contract.rodata.sha256 (${contract.rodata.sha256})`,
           });
         }
       }
@@ -307,7 +309,7 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
   }
 
   if (contract.rodata !== null && !hasRodataInManifest) {
-    issues.push({ path: "files.rodata.bin", message: "contract declares rodata, but manifest does not list rodata.bin" });
+    issues.push({ path: "files." + ARCH_RODATA_BIN, message: `contract declares rodata, but manifest does not list ${ARCH_RODATA_BIN}` });
   }
 
   const expectedBundleDigest = computeBundleDigest(manifest.files);

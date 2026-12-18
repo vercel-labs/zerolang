@@ -857,14 +857,17 @@ The JSON is printed in every case.
 A catalog entry is an immutable, versioned bundle:
 
 ```text
-catalog/<name>@<version>/
+catalog/<group>/<name>@<version>/
   intent.md
   tests/public.json
-  x86_64.bin
-  convention.md          # registers, clobbers, stack bytes, bounds, side-effect class
-  proof-card.md          # correctness, size, latency/throughput vs. clang/rustc -O3
   contract.json          # the verifier's view: digests, ABI, memory and termination summary
   manifest.json          # a SHA-256 digest for every other file, and the bundle digest
+  x86_64/
+    code.bin             # verbatim x86-64 machine-code bytes
+    code.hex             # optional instruction-framed hex view
+    rodata.bin           # optional read-only constant bytes
+    convention.md        # registers, clobbers, stack bytes, bounds, side-effect class
+    proof-card.md        # correctness, size, latency/throughput vs. clang/rustc -O3
 ```
 
 - Versions start at `0.0.0`. A new version of a routine is a patch bump: `0.0.1`, `0.0.2`, and so on.
@@ -894,7 +897,7 @@ catalog/<name>@<version>/
   to move with it.
 - A bundle enters a program only through `zero catalog place --project <dir> --bundle <dir>
   --range <id>`. The command validates and statically verifies the bundle, copies
-  `x86_64.bin` verbatim into the range, pads the rest of the capacity with `0xCC`, sets the
+  `x86_64/code.bin` verbatim into the range, pads the rest of the capacity with `0xCC`, sets the
   range's `used_length` to the bundle's `code_bytes`, and publishes a revision whose range
   table and receipt record the bundle's `id`, `version`, and `bundle_digest`. `project.json`
   then carries one `catalog_ranges` record for that range, which is the list `verify-elf`

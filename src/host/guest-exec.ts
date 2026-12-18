@@ -171,6 +171,13 @@ export type GuestRequest = {
    * the reply records both what was asked for and what the host could do.
    */
   requireNamespaces: boolean;
+  /**
+   * Target architecture the leaf bytes were verified for (e.g. `linux-x86_64`). Passed to
+   * `guest-exec --arch` so a helper built for a different native architecture refuses to
+   * execute verified bytes instead of running them under the wrong ISA. Defaults to
+   * `DEFAULT_ARCH.id` whenever `unverified` is false.
+   */
+  targetArch?: string;
 };
 
 /** A run reply always carries a run. When `error` is empty, that run is the verdict. */
@@ -314,6 +321,12 @@ export function missingHelperReply(candidates: readonly string[]): RunReply {
   };
 }
 
+/** Target architecture passed to `guest-exec --arch`, or empty for untargeted unverified lab runs. */
+function effectiveLeafArch(req: GuestRequest): string {
+  if (req.targetArch !== undefined && req.targetArch !== "") return req.targetArch;
+  return req.unverified ? "" : DEFAULT_ARCH.id;
+}
+
 /**
  * The argument vector for one helper run. Split out so a test can assert what the host
  * asks the helper for without starting a process, and so the namespace requirement has
@@ -338,6 +351,11 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
     String(limits.stderrCap),
     req.requireNamespaces ? "--require-namespaces" : "--allow-no-namespaces",
   ];
+  const arch: string = effectiveLeafArch(req);
+  if (arch !== "") {
+    args.push("--arch");
+    args.push(arch);
+  }
   if (req.trace) {
     args.push("--trace");
     args.push("--max-steps");
@@ -353,9 +371,20 @@ export function runGuest(req: GuestRequest): RunReply {
     return { run: emptyRun(), error: refusal.error, detail: refusal.detail, verified: false, verification: null };
   }
   /* Verification is the first boundary, and it sits here so that every caller gets it:
-   * the command line, the literal suite runner, and anything built on either. */
+   * the command line, the literal suite runner, and anything built on either. Verified runs
+   * only execute on a helper whose native architecture matches the verifier's target. */
   let verification: VerifyResult | null = null;
   if (!req.unverified) {
+    const verifiedArch: string = effectiveLeafArch(req);
+    if (verifiedArch !== DEFAULT_ARCH.id) {
+      return {
+        run: emptyRun(),
+        error: "arch-mismatch",
+        detail: "no leaf verifier for target " + verifiedArch + " (verified leaves support " + DEFAULT_ARCH.id + " only)",
+        verified: false,
+        verification: null,
+      };
+    }
     verification = verifyLeaf(Array.from(req.code));
     if (!verification.ok) {
       return {

@@ -13,6 +13,7 @@
  * with no adapter runs nothing, and a case that omits a field its adapter names is a
  * failure, never a skip that reads as success.
  */
+import { DEFAULT_ARCH } from "../arch/descriptor.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "./json.ts";
 import type { RoutineContract } from "./schema.ts";
 import { DEFAULT_LIMITS, runGuest, type RunReply } from "../host/guest-exec.ts";
@@ -229,6 +230,7 @@ function hostProblem(error: string): boolean {
   return (
     error === "guest-exec-missing" ||
     error === "guest-build" ||
+    error === "arch-mismatch" ||
     error === "namespaces-unavailable" ||
     error === "isolation-unavailable" ||
     error === "guest-spawn" ||
@@ -332,6 +334,7 @@ export function runPublicCases(id: string, bytes: readonly number[], raw: JsonVa
       maxSteps: planned.trace ? MAX_TRACE_STEPS : 0,
       unverified: false,
       requireNamespaces: true,
+      targetArch: DEFAULT_ARCH.id,
     });
     if (reply.error !== "") {
       if (hostProblem(reply.error)) {

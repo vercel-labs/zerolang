@@ -470,7 +470,7 @@ test("the contract engine proves every catalog routine the boundary table accept
     if (validated.ok === false) {
       throw new Error(bundle.id + " contract rejected");
     }
-    const bin = readFileSync(join(bundle.dir, "x86_64.bin"));
+    const bin = readFileSync(join(bundle.dir, "x86_64", "code.bin"));
     const bytes: number[] = [];
     for (let i = 0; i < bin.length; i++) {
       bytes.push(bin[i] as number);
