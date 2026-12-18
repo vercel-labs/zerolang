@@ -1,0 +1,15 @@
+0000: 02 40       ; block $exit
+0002: 03 40       ; loop $L
+0004: 20 00       ; local.get 0
+0006: 20 01       ; local.get 1
+0008: 4f          ; i32.ge_u
+0009: 0d 01       ; br_if $exit
+000b: 20 00       ; local.get 0
+000d: 41 01       ; i32.const 1
+000f: 6a          ; i32.add
+0010: 21 00       ; local.set 0
+0012: 0c 00       ; br $L
+0014: 0b          ; end
+0015: 0b          ; end
+0016: 20 00       ; local.get 0
+0018: 0f          ; return

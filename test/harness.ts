@@ -131,4 +131,8 @@ export const CASES: readonly (readonly string[])[] = [
   ["lint"],
   ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex"],
   ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--base", "0x1000"],
+  ["fmt", "--target", "wasm32-core", "--file", "test/fixtures/wasm/sum-loop.hex", "--check"],
+  ["lint-offsets", "--target", "wasm32-core", "--file", "test/fixtures/wasm/sum-loop.hex"],
+  ["lint", "--target", "wasm32-core", "--file", "test/fixtures/wasm/sum-loop.hex"],
+  ["offset", "propose", "--target", "wasm32-core", "--file", "test/fixtures/wasm/sum-loop.hex", "--at", "13", "--expected", "41 01", "--new", "41 01 01", "--json"],
 ];

@@ -79,6 +79,7 @@ import {
   type RangeSpec,
 } from "../project/project.ts";
 import { isWasmTarget } from "../wasm/targets.ts";
+import { checkWasmOffsets } from "../wasm/hex-tools.ts";
 import {
   WASM_TEMPLATES,
   findWasmTemplate,
@@ -1456,6 +1457,10 @@ function lintOffsetsCommand(args: Args): number {
     }
     base = parsed;
   }
+  const target = flagValue(args, "target");
+  if (target !== null && target !== "linux-x86_64" && target !== "wasm32" && !isWasmTarget(target)) {
+    return usageError(`unknown target "${target}"`);
+  }
   let text: string;
   try {
     text = readFileSync(file, "utf8");
@@ -1473,7 +1478,8 @@ function lintOffsetsCommand(args: Args): number {
     }, null, 2));
     return EXIT_REJECTED;
   }
-  const report = checkOffsets(parsed.map, base);
+  const isWasm = target === "wasm32" || (target !== null && isWasmTarget(target));
+  const report = isWasm ? checkWasmOffsets(parsed.map, base) : checkOffsets(parsed.map, base);
   const first = report.problems[0] ?? null;
   emit(JSON.stringify({
     ok: first === null,

@@ -155,3 +155,11 @@ export {
   type WasmTemplate,
   type WasmTemplateImageResult,
 } from "./templates.ts";
+
+export {
+  checkWasmOffsets,
+  formatWasmSource,
+  lintWasmSource,
+  proposeWasmOffsets,
+  type WasmOffsetProposal,
+} from "./hex-tools.ts";

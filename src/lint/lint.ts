@@ -62,6 +62,8 @@ import {
   type SourceLine,
 } from "../verify/source-map.ts";
 import { checkOffsets, type OffsetProblem } from "./offsets.ts";
+import { lintWasmSource } from "../wasm/hex-tools.ts";
+import { isWasmTarget } from "../wasm/targets.ts";
 
 /** One finding. Problems exit 1; advisories are printed and exit 0. */
 export type LintFinding = {
@@ -530,6 +532,10 @@ export function runLint(argv: readonly string[]): number {
       return usageError("--base must be a non-negative integer, in decimal or 0x hex");
     }
   }
+  const target = flagValue(flags, "target");
+  if (target !== null && target !== "linux-x86_64" && target !== "wasm32" && !isWasmTarget(target)) {
+    return usageError(`unknown target "${target}"`);
+  }
 
   let text: string;
   try {
@@ -550,7 +556,8 @@ export function runLint(argv: readonly string[]): number {
     return EXIT_REFUSED;
   }
 
-  const outcome = lintSource(parsed.map, base);
+  const isWasm = target === "wasm32" || (target !== null && isWasmTarget(target));
+  const outcome = isWasm ? lintWasmSource(parsed.map, base) : lintSource(parsed.map, base);
   if (outcome.ok === false) {
     emit(JSON.stringify({
       ok: false,
