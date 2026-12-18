@@ -139,4 +139,8 @@ export const CASES: readonly (readonly string[])[] = [
   ["profile", "--wasm", "/nonexistent/module.wasm"],
   ["fuzz", "--wasm", "/nonexistent/module.wasm"],
   ["fuzz", "--wasm", "/nonexistent/module.wasm", "--iterations", "0"],
+  ["fmt", "--target", "wasm32-core", "--file", "test/fixtures/wasm/sum-loop.hex", "--check"],
+  ["lint-offsets", "--target", "wasm32-core", "--file", "test/fixtures/wasm/sum-loop.hex"],
+  ["lint", "--target", "wasm32-core", "--file", "test/fixtures/wasm/sum-loop.hex"],
+  ["offset", "propose", "--target", "wasm32-core", "--file", "test/fixtures/wasm/sum-loop.hex", "--at", "13", "--expected", "41 01", "--new", "41 01 01", "--json"],
 ];

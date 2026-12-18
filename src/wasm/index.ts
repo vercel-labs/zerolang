@@ -189,3 +189,11 @@ export {
   type WasmFuzzReport,
   type WasmFuzzResult,
 } from "./fuzz.ts";
+
+export {
+  checkWasmOffsets,
+  formatWasmSource,
+  lintWasmSource,
+  proposeWasmOffsets,
+  type WasmOffsetProposal,
+} from "./hex-tools.ts";

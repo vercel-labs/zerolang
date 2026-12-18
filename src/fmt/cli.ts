@@ -13,6 +13,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { parseHexWithMap } from "../verify/source-map.ts";
+import { formatWasmSource } from "../wasm/hex-tools.ts";
+import { isWasmTarget } from "../wasm/targets.ts";
 import { formatSource, type FormatReport } from "./format.ts";
 
 const EXIT_OK = 0;
@@ -85,6 +87,10 @@ export function runFmt(argv: readonly string[]): number {
     return usageError("fmt needs --file <path>");
   }
   const check = has(flags, "check");
+  const target = flagValue(flags, "target");
+  if (target !== null && target !== "linux-x86_64" && target !== "wasm32" && !isWasmTarget(target)) {
+    return usageError(`unknown target "${target}"`);
+  }
 
   let text: string;
   try {
@@ -105,7 +111,8 @@ export function runFmt(argv: readonly string[]): number {
     return EXIT_REFUSED;
   }
 
-  const formatted = formatSource(parsed.map, text);
+  const isWasm = target === "wasm32" || (target !== null && isWasmTarget(target));
+  const formatted = isWasm ? formatWasmSource(parsed.map, text) : formatSource(parsed.map, text);
   if (formatted.ok === false) {
     emit(JSON.stringify({
       ok: false,
