@@ -47,6 +47,14 @@ export const MAX_WASM_FUZZ_FAULTS = 256;
 export const MAX_WASM_FUZZ_COMMENT_BYTES = 512;
 /** Maximum UTF-8 bytes kept for a single raw source context line in a fuzz report. */
 export const MAX_WASM_FUZZ_CONTEXT_LINE_BYTES = 512;
+/** Maximum source context lines kept for a single fault entry. */
+export const MAX_WASM_FUZZ_CONTEXT_LINES = 3;
+/** Maximum UTF-8 bytes kept for a source file path in a fuzz report. */
+export const MAX_WASM_FUZZ_FILE_BYTES = 256;
+/** Maximum UTF-8 bytes kept for a source label in a fuzz report. */
+export const MAX_WASM_FUZZ_LABEL_BYTES = 256;
+/** Maximum aggregate serialized JSON bytes for a single fuzz report. */
+export const MAX_WASM_FUZZ_REPORT_BYTES = 1_048_576;
 
 export type WasmFuzzOptions = {
   wasmBytes: Uint8Array;
@@ -66,6 +74,8 @@ export type WasmFuzzOptions = {
   maxCallDepth?: number;
   /** Optional cap on distinct tracked fault entries (clamped to MAX_WASM_FUZZ_FAULTS). */
   maxFaults?: number;
+  /** Optional aggregate JSON byte budget for the report (clamped to MAX_WASM_FUZZ_REPORT_BYTES). */
+  maxReportBytes?: number;
 };
 
 export type WasmFuzzFault = {
@@ -76,6 +86,8 @@ export type WasmFuzzFault = {
   byteOffset: number;
   mnemonic: string;
   source: SourceContext | null;
+  /** True when the byte budget dropped part of this fault's source context. */
+  sourceTruncated: boolean;
   input: string;
   inputLength: number;
   inputTruncated: boolean;
@@ -107,6 +119,8 @@ export type WasmFuzzReport = {
   };
   faultsTruncated: boolean;
   omittedFaults: number;
+  /** True when the aggregate byte budget dropped fault entries or their source context. */
+  reportTruncated: boolean;
   faults: WasmFuzzFault[];
 };
 
@@ -139,6 +153,7 @@ function boundFuzzSource(
   }
   const contextLines: SourceContextLine[] = [];
   for (let i = 0; i < ctx.contextLines.length; i++) {
+    if (contextLines.length >= MAX_WASM_FUZZ_CONTEXT_LINES) break;
     const cl = ctx.contextLines[i]!;
     if (seenContextLines.has(cl.line)) continue;
     seenContextLines.add(cl.line);
@@ -148,15 +163,46 @@ function boundFuzzSource(
     });
   }
   return {
-    file: ctx.file,
+    file: truncateUtf8(ctx.file, MAX_WASM_FUZZ_FILE_BYTES),
     line: ctx.line,
-    label: ctx.label,
-    rangeId: ctx.rangeId,
+    label: ctx.label !== null ? truncateUtf8(ctx.label, MAX_WASM_FUZZ_LABEL_BYTES) : null,
+    rangeId: ctx.rangeId !== null ? truncateUtf8(ctx.rangeId, MAX_WASM_FUZZ_LABEL_BYTES) : null,
     offset: ctx.offset,
     authorComment,
     contextLines,
     fromLabelLine: ctx.fromLabelLine,
   };
+}
+
+/** The UTF-8 byte length of a string, the way a written JSON file measures it. */
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      bytes += 4;
+      i += 1;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+/** The exact serialized size of one fault entry, escapes and all. */
+function faultBytes(fault: WasmFuzzFault): number {
+  const text = JSON.stringify(fault);
+  return text === undefined ? 4 : utf8ByteLength(text);
+}
+
+/** The exact serialized size of the report's fields other than its fault entries. */
+function headerBytes(report: WasmFuzzReport): number {
+  const text = JSON.stringify(report);
+  return text === undefined ? 4 : utf8ByteLength(text);
 }
 
 /** Resolves a faulting instruction's mnemonic from the already-decoded interpreter module without re-decoding custom sections. */
@@ -329,6 +375,13 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       : requestedMaxFaults > MAX_WASM_FUZZ_FAULTS
         ? MAX_WASM_FUZZ_FAULTS
         : requestedMaxFaults;
+  const requestedReportBytes = options.maxReportBytes ?? MAX_WASM_FUZZ_REPORT_BYTES;
+  const maxReportBytes =
+    requestedReportBytes < 1024
+      ? 1024
+      : requestedReportBytes > MAX_WASM_FUZZ_REPORT_BYTES
+        ? MAX_WASM_FUZZ_REPORT_BYTES
+        : requestedReportBytes;
 
   const decoded = decodeWasmModule(options.wasmBytes);
   if (!decoded.ok) {
@@ -468,6 +521,7 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       byteOffset: res.byteOffset,
       mnemonic: resolveFuzzFaultMnemonic(options.wasmBytes, mod, res.funcIndex, res.pc, mnemonicCache),
       source: sourceMap !== null ? boundFuzzSource(sourceForOffset(sourceMap, res.byteOffset), seenCommentLines, seenContextLines) : null,
+      sourceTruncated: false,
       input: inputHex(minimal, show),
       inputLength: minimal.length,
       inputTruncated: minimal.length > show,
@@ -489,27 +543,100 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
   faultList.sort((a, b) => a.iteration - b.iteration);
 
   const crashes = faultList.length;
+
+  // The report is serialized as one JSON object, so the bound has to hold for the whole
+  // document, not for one entry: a hostile source lets every fault carry its own long
+  // label or comment, and the entries then add up past any per-field cap. Spend the
+  // budget as entries are admitted, cheapest form first, and say so when it runs out.
+  let reportTruncated = false;
+  const report: WasmFuzzReport = {
+    ok: crashes === 0,
+    code: crashes === 0 ? "fuzz-clean" : "fuzz-crashed",
+    mode: "wasm-interp",
+    file: options.filePath,
+    exportName,
+    source: options.sourcePath ?? null,
+    seed,
+    iterations,
+    cases: totalCases,
+    crashes,
+    shrinkCases,
+    fuelExhausted,
+    timeouts,
+    outcomes,
+    limits: { fuel, timeoutMs, maxMemoryBytes, maxCallDepth, maxInput },
+    faultsTruncated,
+    omittedFaults,
+    reportTruncated: false,
+    faults: [],
+  };
+  // The counters above change by a few digits as the budget drops entries, so the header
+  // is measured again before the last answer is given.
+  let usedBytes = headerBytes(report);
+  for (const fault of faultList) {
+    let entry = fault;
+    let cost = faultBytes(entry) + 1;
+    if (usedBytes + cost > maxReportBytes && fault.source !== null) {
+      const stripped: SourceContext = {
+        file: fault.source.file,
+        line: fault.source.line,
+        label: fault.source.label,
+        rangeId: fault.source.rangeId,
+        offset: fault.source.offset,
+        authorComment: "",
+        contextLines: [],
+        fromLabelLine: fault.source.fromLabelLine,
+      };
+      const reduced = copyFault(fault, stripped, true);
+      const reducedCost = faultBytes(reduced) + 1;
+      if (reducedCost < cost) {
+        entry = reduced;
+        cost = reducedCost;
+        reportTruncated = true;
+      }
+    }
+    if (usedBytes + cost > maxReportBytes && entry.source !== null) {
+      const bare = copyFault(fault, null, true);
+      const bareCost = faultBytes(bare) + 1;
+      if (bareCost < cost) {
+        entry = bare;
+        cost = bareCost;
+        reportTruncated = true;
+      }
+    }
+    if (usedBytes + cost > maxReportBytes) {
+      reportTruncated = true;
+      report.omittedFaults += 1;
+      continue;
+    }
+    usedBytes += cost;
+    report.faults.push(entry);
+  }
+  report.reportTruncated = reportTruncated;
+  while (report.faults.length > 0 && headerBytes(report) > maxReportBytes) {
+    report.faults.pop();
+    report.omittedFaults += 1;
+    report.reportTruncated = true;
+  }
+
+  return { kind: "report", report };
+}
+
+/** One fault entry with a different source context, for the byte budget's cheaper forms. */
+function copyFault(fault: WasmFuzzFault, source: SourceContext | null, sourceTruncated: boolean): WasmFuzzFault {
   return {
-    kind: "report",
-    report: {
-      ok: crashes === 0,
-      code: crashes === 0 ? "fuzz-clean" : "fuzz-crashed",
-      mode: "wasm-interp",
-      file: options.filePath,
-      exportName,
-      source: options.sourcePath ?? null,
-      seed,
-      iterations,
-      cases: totalCases,
-      crashes,
-      shrinkCases,
-      fuelExhausted,
-      timeouts,
-      outcomes,
-      limits: { fuel, timeoutMs, maxMemoryBytes, maxCallDepth, maxInput },
-      faultsTruncated,
-      omittedFaults,
-      faults: faultList,
-    },
+    trap: fault.trap,
+    detail: fault.detail,
+    funcIndex: fault.funcIndex,
+    pc: fault.pc,
+    byteOffset: fault.byteOffset,
+    mnemonic: fault.mnemonic,
+    source,
+    sourceTruncated,
+    input: fault.input,
+    inputLength: fault.inputLength,
+    inputTruncated: fault.inputTruncated,
+    iteration: fault.iteration,
+    occurrences: fault.occurrences,
   };
 }

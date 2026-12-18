@@ -701,3 +701,62 @@ test("wasm profile and fuzz bound --source reads and refuse oversized, symlinked
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("wasm fuzz applies one aggregate byte budget across fault entries and flags it", () => {
+  const N = 300;
+  const insns: number[] = [];
+  for (let i = 0; i < N; i++) insns.push(0x02, 0x40);
+  insns.push(0x20, 0x00, 0x41, 0xac, 0x02, 0x70, 0x0e, ...uleb(N));
+  for (let i = 0; i < N; i++) insns.push(...uleb(i));
+  insns.push(...uleb(N - 1));
+  for (let i = 0; i < N; i++) insns.push(0x0b, 0x00);
+  const manyTrapMod = wasm(
+    sec(1, [1, ...funcType([I32], [])]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("f"), 0x00, 0]),
+    sec(10, [1, ...codeBody([], insns)]),
+  );
+
+  // Every byte of the module gets its own line, with its own long label and comment, so
+  // no shared annotation can be deduplicated away: each distinct trap carries its own.
+  const longLabel = "l" + "a".repeat(4000);
+  const longComment = "c".repeat(4000);
+  const hexLines: string[] = [];
+  for (let i = 0; i < manyTrapMod.length; i++) {
+    const b = (manyTrapMod[i] as number).toString(16).padStart(2, "0");
+    hexLines.push(`${i.toString(16).padStart(4, "0")}: ${b} ; ${longLabel}${String(i)}: ${longComment}`);
+  }
+  const parsedMap = parseHexWithMap(hexLines.join("\n"), "hostile-labels.hex");
+  assert.equal(parsedMap.ok, true);
+  if (!parsedMap.ok) return;
+
+  const seeds: number[][] = [];
+  for (let i = 0; i < N; i++) {
+    seeds.push([i & 0xff, (i >> 8) & 0xff, 0, 0]);
+  }
+  const budget = 64 * 1024;
+  const res = runWasmFuzz({
+    wasmBytes: manyTrapMod,
+    filePath: "hostile-labels.wasm",
+    sourcePath: "hostile-labels.hex",
+    sourceMap: parsedMap.map,
+    iterations: N + 1,
+    seeds,
+    shrink: false,
+    maxReportBytes: budget,
+  });
+  assert.equal(res.kind, "report");
+  if (res.kind !== "report") return;
+  const bytes = Buffer.byteLength(JSON.stringify(res.report), "utf8");
+  assert.ok(bytes <= budget, `serialized fuzz report (${bytes} B) must stay within its ${String(budget)}-byte budget`);
+  assert.equal(res.report.reportTruncated, true, "reportTruncated must flag byte-budget enforcement");
+  assert.ok(res.report.faults.length < res.report.crashes, "budget must drop entries it cannot afford");
+  for (const fault of res.report.faults) {
+    if (fault.source === null) continue;
+    assert.ok(Buffer.byteLength(fault.source.authorComment, "utf8") <= 512);
+    assert.ok(fault.source.contextLines.length <= 3);
+    if (fault.source.label !== null) {
+      assert.ok(Buffer.byteLength(fault.source.label, "utf8") <= 256, "source label must be capped to 256 bytes");
+    }
+  }
+});

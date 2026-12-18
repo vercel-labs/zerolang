@@ -54,7 +54,7 @@ export const MAX_WASM_PROFILE_REPORT_BYTES = 1_048_576;
  * Exact UTF-8 byte length of `JSON.stringify(text)` (including surrounding quotes and
  * 6-byte `\uXXXX` escapes for JSON control characters and lone surrogates).
  */
-function jsonStringByteLength(text: string): number {
+export function jsonStringByteLength(text: string): number {
   let bytes = 2; // surrounding quotes
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
