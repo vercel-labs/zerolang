@@ -474,6 +474,31 @@ test("zero fuzz --wasm finds and shrinks traps deterministically and enforces fu
       }
     }
   }
+
+  // 5f. Review regression: source comments filled with JSON-escaped control characters (\x01 -> \u0001,
+  // 6 bytes each in JSON) must be accounted for accurately so serialized JSON never exceeds maxReportBytes.
+  const ctrlComment = "\x01".repeat(500);
+  const ctrlHexLines: string[] = [];
+  for (let i = 0; i < hugeSourceMod.length; i++) {
+    const b = (hugeSourceMod[i] as number).toString(16).padStart(2, "0");
+    ctrlHexLines.push(`${i.toString(16).padStart(4, "0")}: ${b} ; ${ctrlComment}`);
+  }
+  const ctrlMap = parseHexWithMap(ctrlHexLines.join("\n"), "ctrl-comments.hex");
+  assert.equal(ctrlMap.ok, true);
+  if (ctrlMap.ok) {
+    const ctrlRep = profileWasmModule(hugeSourceMod, "ctrl-comments.wasm", {
+      sourceMap: ctrlMap.map,
+      top: 120,
+      maxReportBytes: 64 * 1024,
+    });
+    assert.equal(ctrlRep.ok, true);
+    const ctrlJsonBytes = Buffer.byteLength(JSON.stringify(ctrlRep), "utf8");
+    assert.ok(
+      ctrlJsonBytes <= 64 * 1024,
+      `serialized profile JSON with control-char comments (${ctrlJsonBytes} B) must stay within 64 KiB cap`,
+    );
+    assert.equal(ctrlRep.reportTruncated, true);
+  }
   const customFuzz = runWasmFuzz({ wasmBytes: manyCustomMod, filePath: "custom.wasm", iterations: 5, seed: 1 });
   assert.equal(customFuzz.kind, "report");
 

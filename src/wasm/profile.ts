@@ -50,16 +50,45 @@ export const MAX_WASM_PROFILE_CONTEXT_LINE_BYTES = 512;
 /** Maximum aggregate estimated serialized JSON bytes for a single profile report. */
 export const MAX_WASM_PROFILE_REPORT_BYTES = 1_048_576;
 
-function utf8ByteLength(text: string): number {
-  let bytes = 0;
+/**
+ * Exact UTF-8 byte length of `JSON.stringify(text)` (including surrounding quotes and
+ * 6-byte `\uXXXX` escapes for JSON control characters and lone surrogates).
+ */
+function jsonStringByteLength(text: string): number {
+  let bytes = 2; // surrounding quotes
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
-    if (code < 0x80) bytes += 1;
-    else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
-      bytes += 4;
-      i += 1;
-    } else bytes += 3;
+    if (
+      code === 0x22 ||
+      code === 0x5c ||
+      code === 0x08 ||
+      code === 0x09 ||
+      code === 0x0a ||
+      code === 0x0c ||
+      code === 0x0d
+    ) {
+      bytes += 2;
+    } else if (code < 0x20) {
+      bytes += 6; // \u00XX
+    } else if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 < text.length) {
+        const low = text.charCodeAt(i + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) {
+          bytes += 4;
+          i += 1;
+          continue;
+        }
+      }
+      bytes += 6; // lone high surrogate -> \uXXXX
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      bytes += 6; // lone low surrogate -> \uXXXX
+    } else {
+      bytes += 3;
+    }
   }
   return bytes;
 }
@@ -146,36 +175,47 @@ function indexedSourceForOffset(
   offset: number,
   seenContextLines: Set<number>,
   budget: { remaining: number; truncated: boolean },
-): SourceContext {
+): SourceContext | null {
   const safeFile = truncateUtf8(map.file, 256);
-  const empty: SourceContext = {
-    file: safeFile,
-    line: null,
-    label: null,
-    rangeId: null,
-    offset,
-    authorComment: "",
-    contextLines: [],
-    fromLabelLine: false,
-  };
   const held = lineAtOffset(map, offset);
   const separate = labels.separateByOffset.get(offset) ?? null;
-  if (held === null && separate === null) return empty;
+  if (held === null && separate === null) {
+    const emptyCost = 160 + jsonStringByteLength(safeFile);
+    if (budget.remaining < emptyCost) {
+      budget.truncated = true;
+      return null;
+    }
+    budget.remaining -= emptyCost;
+    return {
+      file: safeFile,
+      line: null,
+      label: null,
+      rangeId: null,
+      offset,
+      authorComment: "",
+      contextLines: [],
+      fromLabelLine: false,
+    };
+  }
   const lineNumber = held !== null ? held.line : separate !== null ? separate.line : null;
-  if (lineNumber === null) return empty;
+  if (lineNumber === null) return null;
   const own = held !== null ? held.label : null;
   const rawLabel = own !== null ? own : separate !== null ? separate.label : nearestLabelIndexed(labels.sortedLabels, offset);
   const label = rawLabel !== null ? truncateUtf8(rawLabel, 256) : null;
   const rawComment = held !== null && held.comment !== "" ? held.comment : separate !== null ? separate.comment : "";
   const comment = truncateUtf8(rawComment, MAX_WASM_PROFILE_COMMENT_BYTES);
-  // Charge fixed metadata + comment + label + file conservatively against the aggregate report budget.
-  const baseCost =
+  const fileAndLabelCost =
     160 +
-    utf8ByteLength(safeFile) * 2 +
-    (label !== null ? utf8ByteLength(label) * 2 : 4) +
-    utf8ByteLength(comment) * 2;
-  if (budget.remaining < baseCost) {
+    jsonStringByteLength(safeFile) +
+    (label !== null ? jsonStringByteLength(label) : 4);
+  const commentCost = jsonStringByteLength(comment);
+  if (budget.remaining < fileAndLabelCost + commentCost) {
     budget.truncated = true;
+    // Try omitting the comment if metadata itself fits; otherwise omit source context completely.
+    if (budget.remaining < fileAndLabelCost + 2) {
+      return null;
+    }
+    budget.remaining -= fileAndLabelCost + 2;
     return {
       file: safeFile,
       line: lineNumber,
@@ -187,7 +227,7 @@ function indexedSourceForOffset(
       fromLabelLine: own === null && separate !== null,
     };
   }
-  budget.remaining -= baseCost;
+  budget.remaining -= fileAndLabelCost + commentCost;
 
   // Deduplicate shared source context lines across hot offsets: each source line number
   // is emitted at most once in the report, with every line capped to MAX_WASM_PROFILE_CONTEXT_LINE_BYTES.
@@ -199,7 +239,7 @@ function indexedSourceForOffset(
     if (seenContextLines.has(l)) continue;
     const rawLine = map.sourceLines[l - 1] as string;
     const text = truncateUtf8(rawLine, MAX_WASM_PROFILE_CONTEXT_LINE_BYTES);
-    const lineCost = 32 + utf8ByteLength(text) * 2;
+    const lineCost = 36 + jsonStringByteLength(text);
     if (budget.remaining < lineCost) {
       budget.truncated = true;
       break;
@@ -662,8 +702,12 @@ export function profileWasmModule(
       : null;
 
   // Enforce an aggregate report byte budget BEFORE serializing, deduplicating shared
-  // source context lines across hot offsets and bounding every function/opcode/offset entry.
-  const reportBudget = { remaining: maxReportBytes - 1024, truncated: false };
+  // source context lines across hot offsets and accounting for exact JSON string escaping.
+  const headerOverhead =
+    768 +
+    jsonStringByteLength(fileLabel) +
+    (exportName !== null ? jsonStringByteLength(exportName) : 4);
+  const reportBudget = { remaining: maxReportBytes - headerOverhead, truncated: false };
   if (reportBudget.remaining < 0) reportBudget.remaining = 0;
 
   const clippedFuncs: WasmHotFunc[] = [];
@@ -671,7 +715,7 @@ export function profileWasmModule(
   for (let i = 0; i < funcLimit; i++) {
     const f = functions[i]!;
     const safeName = f.exportName !== null ? truncateUtf8(f.exportName, 256) : null;
-    const cost = 128 + (safeName !== null ? utf8ByteLength(safeName) * 2 : 4);
+    const cost = 128 + (safeName !== null ? jsonStringByteLength(safeName) : 4);
     if (reportBudget.remaining < cost) {
       reportBudget.truncated = true;
       break;
@@ -684,7 +728,7 @@ export function profileWasmModule(
   const opLimit = opcodes.length < top ? opcodes.length : top;
   for (let i = 0; i < opLimit; i++) {
     const o = opcodes[i]!;
-    const cost = 112 + utf8ByteLength(o.mnemonic) * 2;
+    const cost = 112 + jsonStringByteLength(o.mnemonic);
     if (reportBudget.remaining < cost) {
       reportBudget.truncated = true;
       break;
@@ -697,7 +741,7 @@ export function profileWasmModule(
   const clippedOffs: WasmHotOffset[] = [];
   for (let i = 0; i < topRawOffs.length; i++) {
     const entry = topRawOffs[i]!;
-    const entryCost = 144 + utf8ByteLength(entry.mnemonic) * 2;
+    const entryCost = 144 + jsonStringByteLength(entry.mnemonic);
     if (reportBudget.remaining < entryCost) {
       reportBudget.truncated = true;
       hotOffsetsTruncated = true;
