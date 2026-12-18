@@ -397,6 +397,29 @@ test("enforces fuel, timeout, memory caps, max-steps truncation, and fails close
   assert.equal(startTruncRep.pc, 5, "fault pc must point to the trapping unreachable (pc=5), not last retained step (pc=1)");
   assert.notEqual(startTruncRep.byteOffset, startTruncRep.trace[1]?.byteOffset);
 
+  // Security DoS regression 2: a module with 100,000 zero-count local groups (00 7f) must NOT
+  // expand into 100,000 local-decl objects via full rich re-decode during traceWasmModule.
+  const zeroGroupsCount = 100_000;
+  const zeroGroupBytes: number[] = [...uleb(zeroGroupsCount)];
+  for (let i = 0; i < zeroGroupsCount; i++) {
+    zeroGroupBytes.push(0x00, I32);
+  }
+  const zeroBodyPayload = [...zeroGroupBytes, 0x41, 0x2a, 0x0b];
+  const zeroLocalsMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(7, [1, ...str("z"), 0x00, 0]),
+    sec(10, [1, ...uleb(zeroBodyPayload.length), ...zeroBodyPayload]),
+  );
+  const tZero0 = performance.now();
+  const zeroRep = traceWasmModule(zeroLocalsMod, { exportName: "z", maxSteps: 10 });
+  const tZeroMs = performance.now() - tZero0;
+  assert.equal(zeroRep.ok, true);
+  assert.equal(zeroRep.values[0]?.dec, "42");
+  assert.equal(zeroRep.trace[0]?.mnemonic, "i32.const");
+  assert.equal(zeroRep.trace[0]?.bytesHex, "41 2a");
+  assert.ok(tZeroMs < 2000, `traceWasmModule derives metadata from bounded interp without expanding zero-count local groups (took ${tZeroMs.toFixed(1)} ms)`);
+
   // CLI usage errors exit 2.
   assert.equal(runCli(["trace"]).status, 2);
   assert.equal(runCli(["trace", "--wasm", "/nonexistent.wasm"]).status, 2);

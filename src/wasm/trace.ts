@@ -12,7 +12,7 @@
  */
 import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
 import type { ByteSourceMap } from "../verify/source-map.ts";
-import { decodeWasmModule as decodeWasmRich } from "./decode.ts";
+import { decodeWasmInstructions } from "./decode.ts";
 import {
   DEFAULT_LIMITS,
   F64_OUT,
@@ -57,6 +57,7 @@ import {
   type TrapKind,
   type WatchKind,
   type WatchpointHit,
+  type WasmModule,
   type WasmValue,
 } from "./interp/index.ts";
 
@@ -297,20 +298,51 @@ function bytesToHex(bytes: Uint8Array): string {
   return out;
 }
 
-function buildOffsetInfoMap(bytes: Uint8Array): Map<number, { mnemonic: string; bytesHex: string }> {
-  const map = new Map<number, { mnemonic: string; bytesHex: string }>();
-  const arr: number[] = [];
-  for (let i = 0; i < bytes.length; i++) arr.push(bytes[i] as number);
-  const rich = decodeWasmRich(arr, { simd: true });
-  if (rich.ok === false) return map;
-  for (let i = 0; i < rich.module.codes.length; i++) {
-    const body = rich.module.codes[i]!;
-    for (let j = 0; j < body.insns.length; j++) {
-      const insn = body.insns[j]!;
-      map.set(insn.offset, { mnemonic: insn.mnemonic, bytesHex: insn.bytesHex });
+function sliceBytesHex(rawBytes: Uint8Array, start: number, len: number): string {
+  let out = "";
+  const end = start + len <= rawBytes.length ? start + len : rawBytes.length;
+  for (let i = start; i < end; i++) {
+    const h = (rawBytes[i] as number).toString(16);
+    if (i > start) out += " ";
+    out += h.length === 1 ? "0" + h : h;
+  }
+  return out;
+}
+
+/**
+ * Resolves a single instruction's WebAssembly mnemonic directly from the already-decoded
+ * interpreter module + raw bytes, caching by `(opcode, subOpcode)` without re-decoding
+ * the whole module (avoiding zero-count local group or custom-section amplification).
+ */
+function resolveTraceMnemonic(
+  rawBytes: Uint8Array,
+  mod: WasmModule,
+  funcIndex: number,
+  pc: number,
+  opcode: number,
+  subOpcode: number,
+  cache: Map<number, string>,
+): string {
+  const opKey = (opcode << 16) | (subOpcode < 0 ? 0xffff : subOpcode & 0xffff);
+  const hit = cache.get(opKey);
+  if (hit !== undefined) return hit;
+  let mnem = "0x" + opcode.toString(16).padStart(2, "0");
+  if (opcode === 0x0e) {
+    mnem = "br_table";
+  } else {
+    const body = mod.codes[funcIndex - mod.importedFuncCount];
+    const insn = body !== undefined ? body.insns[pc] : undefined;
+    if (insn !== undefined && insn.length > 0 && insn.length <= 64 && insn.byteOffset + insn.length <= rawBytes.length) {
+      const slice: number[] = [];
+      for (let i = 0; i < insn.length; i++) slice.push(rawBytes[insn.byteOffset + i] as number);
+      const dec = decodeWasmInstructions(slice, { simd: true, requireEnd: false });
+      if (dec.ok && dec.insns.length > 0) {
+        mnem = dec.insns[0]!.mnemonic;
+      }
     }
   }
-  return map;
+  cache.set(opKey, mnem);
+  return mnem;
 }
 
 function resolveDefaultExport(
@@ -397,7 +429,7 @@ export function traceWasmModule(
     });
   }
 
-  const offsetInfo = buildOffsetInfoMap(rawBytes);
+  const mnemonicCache = new Map<number, string>();
   const trace: WasmTraceStep[] = [];
   const calls: CallEvent[] = [];
   const returns: ReturnEvent[] = [];
@@ -429,28 +461,46 @@ export function traceWasmModule(
       lastExecPc = ev.pc;
       lastExecByteOffset = ev.byteOffset;
       if (trace.length < maxSteps && !traceTruncated) {
-        const info = offsetInfo.get(ev.byteOffset);
-        const mnem = info !== undefined ? info.mnemonic : "0x" + ev.opcode.toString(16).padStart(2, "0");
-        const fullHex = info !== undefined ? info.bytesHex : "";
-        let inlineHex = fullHex;
-        let extraCost = 0;
-        if (fullHex.length > MAX_INLINE_STEP_HEX_CHARS) {
-          inlineHex = fullHex.slice(0, MAX_INLINE_STEP_HEX_CHARS) + "...";
-          if (!seenOffsetBytes.has(ev.byteOffset)) {
-            extraCost = fullHex.length + 48;
-          }
-        }
+        const mnem = resolveTraceMnemonic(
+          rawBytes,
+          decoded.module,
+          ev.funcIndex,
+          ev.pc,
+          ev.opcode,
+          ev.subOpcode,
+          mnemonicCache,
+        );
+        const body = decoded.module.codes[ev.funcIndex - decoded.module.importedFuncCount];
+        const insn = body !== undefined ? body.insns[ev.pc] : undefined;
+        const insnLen = insn !== undefined && insn.length > 0 ? insn.length : 0;
+        const fullHexLen = insnLen > 0 ? insnLen * 3 - 1 : 0;
+        const isLarge = fullHexLen > MAX_INLINE_STEP_HEX_CHARS;
+        const inlineHexLen = isLarge ? MAX_INLINE_STEP_HEX_CHARS + 3 : fullHexLen;
+        const needFullRecord = isLarge && !seenOffsetBytes.has(ev.byteOffset);
+        const extraCost = needFullRecord ? fullHexLen + 48 : 0;
         const src = sourceMap !== null ? sourceForOffset(sourceMap, ev.byteOffset) : null;
         const srcCost = sourceContextCost(src);
-        const stepCost = 220 + mnem.length + inlineHex.length + srcCost + extraCost;
+        const stepCost = 220 + mnem.length + inlineHexLen + srcCost + extraCost;
         if (traceBytesUsed + stepCost > maxTraceBytes) {
           traceTruncated = true;
           return;
         }
         traceBytesUsed += stepCost;
-        if (fullHex.length > MAX_INLINE_STEP_HEX_CHARS && !seenOffsetBytes.has(ev.byteOffset)) {
-          seenOffsetBytes.add(ev.byteOffset);
-          instructionBytes.push({ byteOffset: ev.byteOffset, bytesHex: fullHex });
+        let inlineHex = "";
+        if (insn !== undefined && insnLen > 0) {
+          if (isLarge) {
+            const prefixBytes = Math.ceil((MAX_INLINE_STEP_HEX_CHARS + 1) / 3);
+            inlineHex = sliceBytesHex(rawBytes, insn.byteOffset, prefixBytes).slice(0, MAX_INLINE_STEP_HEX_CHARS) + "...";
+            if (needFullRecord) {
+              seenOffsetBytes.add(ev.byteOffset);
+              instructionBytes.push({
+                byteOffset: ev.byteOffset,
+                bytesHex: sliceBytesHex(rawBytes, insn.byteOffset, insnLen),
+              });
+            }
+          } else {
+            inlineHex = sliceBytesHex(rawBytes, insn.byteOffset, insnLen);
+          }
         }
         trace.push({
           stepIndex: ev.stepIndex,
