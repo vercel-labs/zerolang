@@ -13,6 +13,9 @@
  * Decoding is serialization, not assembly: bytes go in, facts come out.
  */
 import type {
+  Arm64ExtendKind,
+  Arm64OperandModifier,
+  Arm64ShiftKind,
   BranchKind,
   DecodeFailure,
   DecodeResult,
@@ -40,6 +43,9 @@ import {
 } from "./isa-profile.ts";
 
 export type {
+  Arm64ExtendKind,
+  Arm64OperandModifier,
+  Arm64ShiftKind,
   BranchKind,
   DecodeFailure,
   DecodeResult,

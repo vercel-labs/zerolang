@@ -25,13 +25,14 @@ import {
   decodeForArch,
   profileVerdictForArch,
 } from "../arch/dispatch.ts";
-import type { DecodedInsn } from "../arch/insn.ts";
+import type { Arm64OperandModifier, DecodedInsn } from "../arch/insn.ts";
 import { buildCfg, dominates, type Cfg, type NaturalLoop } from "../verify/cfg.ts";
 import { limitValue } from "../verify/contract-check.ts";
 import { MAX_TRACKED, WIDEN_CAP } from "../verify/domain.ts";
 import { LEAF_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { negateCondition } from "../verify/transfer.ts";
+import { arm64AluBound, arm64ModifierBound } from "./alu.ts";
 import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
 import { validateContract, type ContractReturn, type RoutineContract, type SpanExpr } from "./schema.ts";
@@ -268,6 +269,24 @@ function shiftCatalogPtr(value: PtrRegVal, delta: number): CatRegVal {
     nullable: value.nullable,
     walks: shiftCatWalks(value.walks, delta),
   };
+}
+
+/**
+ * The value an AArch64 operand modifier leaves in `Rm`, in the verifier's domain. A
+ * pointer, a saved register, or an unknown value stays unknown once a modifier applies,
+ * and an integer keeps its bound only when the model can compute what the modifier does to
+ * it: the bound it produces is the bound of the value the instruction actually reads.
+ */
+function applyCatalogModifier(
+  value: CatRegVal,
+  modifier: Arm64OperandModifier | null,
+  width: number,
+): CatRegVal {
+  if (modifier === null) return value;
+  if (value.tag !== "int") return { tag: "other" };
+  const bound = arm64ModifierBound({ lo: value.lo, hi: value.hi, align: value.align }, modifier, width);
+  if (bound === null) return { tag: "other" };
+  return mkInt(bound.lo, bound.hi, null, null, bound.align);
 }
 
 function copyRegVal(v: CatRegVal): CatRegVal {
@@ -1691,8 +1710,9 @@ function stepCatalogInsn(
    * `Rm` (or an immediate). The x86-64 rules below read the destination as an operand, so
    * an AArch64 instruction judged by them takes `sub x0, x0, x1` for the `sub eax, eax`
    * zeroing idiom and records a result the hardware never computes. These rules read the
-   * two sources, and a subtraction or exclusive-or zeroes the register only when both
-   * sources name the same register.
+   * two sources, apply the operand modifier the instruction puts on `Rm`, and take the
+   * same-source shortcuts only when there is no modifier: `sub x0, x0, x1` is not the
+   * zeroing idiom, and `eon x0, x0, x0` sets every bit rather than clearing the register.
    */
   if (
     arch.id === "linux-aarch64" &&
@@ -1701,41 +1721,46 @@ function stepCatalogInsn(
     archNormalizeReg(arch, insn.dstReg) !== arch.stackReg
   ) {
     const srcSub = insn.opWidth === 32 ? "low32" : null;
+    const width = insn.opWidth === 32 ? 32 : 64;
+    const modifier = insn.src2Modifier === undefined ? null : insn.src2Modifier;
     const left: CatRegVal = insn.srcReg === null ? { tag: "other" } : readGprSub(arch, state, insn.srcReg, srcSub);
     let right: CatRegVal = { tag: "other" };
-    let rightExact: number | null = null;
     if (insn.srcReg2 !== null) {
-      right = readGprSub(arch, state, insn.srcReg2, srcSub);
-      if (right.tag === "int" && right.lo === right.hi) {
-        rightExact = right.lo;
-      }
+      right = applyCatalogModifier(readGprSub(arch, state, insn.srcReg2, srcSub), modifier, width);
     } else if (insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
-      rightExact = insn.immediate;
-      right = mkInt(rightExact, rightExact);
+      right = mkInt(insn.immediate, insn.immediate);
     }
-    const sameSources = insn.srcReg !== null && insn.srcReg2 !== null && insn.srcReg === insn.srcReg2;
-    const limit = widthMax(insn.opWidth);
+    const rightExact: number | null = right.tag === "int" && right.lo === right.hi ? right.lo : null;
+    const sameSources =
+      modifier === null && insn.srcReg !== null && insn.srcReg2 !== null && insn.srcReg === insn.srcReg2;
     let res: CatRegVal = { tag: "other" };
-    if (op === "add" || op === "adds") {
-      if (left.tag === "int" && right.tag === "int" && left.hi + right.hi <= limit) {
-        res = mkInt(left.lo + right.lo, left.hi + right.hi, null, null, Math.min(left.align, right.align));
-      } else if (left.tag === "ptr" && rightExact !== null) {
-        res = shiftCatalogPtr(left, rightExact);
-      } else if (right.tag === "ptr" && left.tag === "int" && left.lo === left.hi) {
-        res = shiftCatalogPtr(right, left.lo);
-      }
-    } else if (op === "sub" || op === "subs") {
-      if (sameSources) {
+    if (sameSources && (left.tag !== "int" || right.tag !== "int")) {
+      // The same value on both sides with no modifier: these results do not depend on what
+      // the value is, so they hold even when the register carries a pointer or an unknown.
+      if (op === "sub" || op === "subs" || op === "eor" || op === "bic" || op === "bics") {
         res = mkInt(0, 0, null, null, MAX_ALIGN);
-      } else if (left.tag === "int" && right.tag === "int" && left.lo - right.hi >= 0 && left.hi - right.lo <= limit) {
-        res = mkInt(left.lo - right.hi, left.hi - right.lo);
-      } else if (left.tag === "ptr" && rightExact !== null) {
+      } else if (op === "and" || op === "ands" || op === "orr") {
+        res = left;
+      } else if ((op === "eon" || op === "orn") && width === 32) {
+        res = mkInt(0xffffffff, 0xffffffff);
+      }
+      // A 64-bit `eon`/`orn` of a value with itself sets every bit, which the tracked range
+      // cannot hold: the result stays unknown.
+    } else if (left.tag === "ptr" || right.tag === "ptr") {
+      if (op === "add" || op === "adds") {
+        if (left.tag === "ptr" && rightExact !== null) {
+          res = shiftCatalogPtr(left, rightExact);
+        } else if (right.tag === "ptr" && left.tag === "int" && left.lo === left.hi) {
+          res = shiftCatalogPtr(right, left.lo);
+        }
+      } else if ((op === "sub" || op === "subs") && left.tag === "ptr" && rightExact !== null) {
         res = shiftCatalogPtr(left, -rightExact);
       }
-    } else if ((op === "and" || op === "ands" || op === "orr") && sameSources) {
-      res = left;
-    } else if ((op === "eor" || op === "eon") && sameSources) {
-      res = mkInt(0, 0, null, null, MAX_ALIGN);
+    } else if (left.tag === "int" && right.tag === "int") {
+      const bound = arm64AluBound(op, left, right, width, sameSources);
+      if (bound !== null) {
+        res = mkInt(bound.lo, bound.hi, null, null, bound.align);
+      }
     }
     writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
     finishFlags();

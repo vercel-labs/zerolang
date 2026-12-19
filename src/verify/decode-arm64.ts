@@ -11,6 +11,9 @@
  */
 import { sliceHex } from "./bytes.ts";
 import type {
+  Arm64ExtendKind,
+  Arm64OperandModifier,
+  Arm64ShiftKind,
   BranchKind,
   DecodedInsn,
   DecodeFailure,
@@ -63,6 +66,29 @@ export function readArm64Word(bytes: readonly number[], offset: number): number 
   const b2 = bytes[offset + 2] as number;
   const b3 = bytes[offset + 3] as number;
   return (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
+}
+
+const ARM64_SHIFT_KINDS: readonly Arm64ShiftKind[] = ["lsl", "lsr", "asr", "ror"];
+
+/** The extended-register `option` field, in encoding order. */
+const ARM64_EXTEND_KINDS: readonly Arm64ExtendKind[] = [
+  "uxtb", "uxth", "uxtw", "uxtx", "sxtb", "sxth", "sxtw", "sxtx",
+];
+
+/**
+ * The modifier on `Rm` for a shifted-register form, or null for the identity (`lsl #0`).
+ * The shift kind comes from bits[23:22], which past the add/sub forms is only ever `lsl`
+ * or `lsr`; `ror` is the logical group's own encoding of the fourth kind.
+ */
+function shiftModifier(shiftField: number, imm6: number): Arm64OperandModifier | null {
+  if (imm6 === 0) return null;
+  return { kind: "shift", shift: ARM64_SHIFT_KINDS[shiftField] as Arm64ShiftKind, amount: imm6 };
+}
+
+/** The modifier on `Rm` for an extended-register form, or null when it is the identity. */
+function extendModifier(option: number, imm3: number, identity: boolean): Arm64OperandModifier | null {
+  if (identity) return null;
+  return { kind: "extend", extend: ARM64_EXTEND_KINDS[option] as Arm64ExtendKind, amount: imm3 };
 }
 
 function subRegOfArm64(name: string | null, width: OperandWidth): SubRegKind | null {
@@ -138,6 +164,7 @@ function makeInsn(
   if (extras.terminates !== undefined) insn.terminates = extras.terminates;
   if (extras.conditional !== undefined) insn.conditional = extras.conditional;
   if (extras.operandModifier !== undefined) insn.operandModifier = extras.operandModifier;
+  if (extras.src2Modifier !== undefined) insn.src2Modifier = extras.src2Modifier;
   if (extras.writeback !== undefined) insn.writeback = extras.writeback;
 
   if (extras.readsRegs !== undefined) {
@@ -1099,6 +1126,8 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
         writesRegs: [dst],
         opWidth: width,
         srcWidth: width,
+        operandModifier: imm6 !== 0,
+        src2Modifier: shiftModifier(shift, imm6),
       });
     }
     if (opc === 3 && nBit === 0 && rd === 31) {
@@ -1110,6 +1139,7 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
         srcWidth: width,
         flagEffect: imm6 === 0 ? "test" : "clobber",
         operandModifier: imm6 !== 0,
+        src2Modifier: shiftModifier(shift, imm6),
       });
     }
     const table = [
@@ -1130,6 +1160,7 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
       srcWidth: width,
       flagEffect,
       operandModifier: imm6 !== 0,
+      src2Modifier: shiftModifier(shift, imm6),
     });
   }
 
@@ -1162,6 +1193,7 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
         srcWidth: width,
         flagEffect: op === 1 && !shifted ? "cmp" : "clobber",
         operandModifier: shifted,
+        src2Modifier: shiftModifier(shift, imm6),
       });
     }
     if (op === 1 && rn === 31) {
@@ -1174,6 +1206,7 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
         srcWidth: width,
         flagEffect: sBit === 1 ? "clobber" : "none",
         operandModifier: shifted,
+        src2Modifier: shiftModifier(shift, imm6),
       });
     }
     const name = op === 0 ? (sBit === 1 ? "adds" : "add") : (sBit === 1 ? "subs" : "sub");
@@ -1187,6 +1220,7 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
       srcWidth: width,
       flagEffect: sBit === 1 ? "zero_only" : "none",
       operandModifier: shifted,
+      src2Modifier: shiftModifier(shift, imm6),
     });
   }
 
@@ -1220,6 +1254,7 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
         srcWidth: width,
         flagEffect: op === 1 && identityExt ? "cmp" : "clobber",
         operandModifier: !identityExt,
+        src2Modifier: extendModifier(option, imm3, identityExt),
       });
     }
     const name = op === 0 ? (sBit === 1 ? "adds" : "add") : (sBit === 1 ? "subs" : "sub");
@@ -1233,6 +1268,7 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
       srcWidth: width,
       flagEffect: sBit === 1 ? "zero_only" : "none",
       operandModifier: !identityExt,
+      src2Modifier: extendModifier(option, imm3, identityExt),
     });
   }
 
