@@ -839,6 +839,68 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
     }, null);
     assert.equal(imulOfProved.emit.ok, true);
     if (hasZ3) assert.equal(imulOfProved.verdict, "PROVED");
+
+    // 3e. 8-bit and 16-bit SHL/SHR with count == operand width leave CF undefined (Intel SDM)
+    // `mov eax, edi; shl al, 8; jc +3; xor eax, eax; ret; mov eax, 1; ret`
+    const shl8EqW = checkAllVcs([0x89, 0xf8, 0xc0, 0xe0, 0x08, 0x72, 0x03, 0x31, 0xc0, 0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3], {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "bitand", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 1 } } }],
+    }, null);
+    assert.equal(shl8EqW.emit.ok, true);
+    if (hasZ3) assert.equal(shl8EqW.verdict, "REFUTED");
+
+    // `mov eax, edi; shr al, 8; jc +3; xor eax, eax; ret; mov eax, 1; ret`
+    const shr8EqW = checkAllVcs([0x89, 0xf8, 0xc0, 0xe8, 0x08, 0x72, 0x03, 0x31, 0xc0, 0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3], {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "bitand", a: { op: "lshr", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 7 } }, b: { op: "lit", sort: "u32", v: 1 } } }],
+    }, null);
+    assert.equal(shr8EqW.emit.ok, true);
+    if (hasZ3) assert.equal(shr8EqW.verdict, "REFUTED");
+
+    // `mov eax, edi; shl ax, 16; jc +3; xor eax, eax; ret; mov eax, 1; ret`
+    const shl16EqW = checkAllVcs([0x89, 0xf8, 0x66, 0xc1, 0xe0, 0x10, 0x72, 0x03, 0x31, 0xc0, 0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3], {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "bitand", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 1 } } }],
+    }, null);
+    assert.equal(shl16EqW.emit.ok, true);
+    if (hasZ3) assert.equal(shl16EqW.verdict, "REFUTED");
+
+    // Variable CL 8-bit shift: `mov eax, edi; mov ecx, esi; shl al, cl; jc +3; xor eax, eax; ret; mov eax, 1; ret`
+    const shl8ClBytes = [0x89, 0xf8, 0x89, 0xf1, 0xd2, 0xe0, 0x72, 0x03, 0x31, 0xc0, 0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3];
+    const shl8Cl8 = checkAllVcs(shl8ClBytes, {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "x", kind: "int", sort: "u32" },
+        { name: "s", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [{ op: "eq", a: { op: "param", name: "s" }, b: { op: "lit", sort: "u32", v: 8 } }],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "bitand", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 1 } } }],
+    }, null);
+    assert.equal(shl8Cl8.emit.ok, true);
+    if (hasZ3) assert.equal(shl8Cl8.verdict, "REFUTED");
+
+    const shl8Cl7 = checkAllVcs(shl8ClBytes, {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "x", kind: "int", sort: "u32" },
+        { name: "s", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [{ op: "eq", a: { op: "param", name: "s" }, b: { op: "lit", sort: "u32", v: 7 } }],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "bitand", a: { op: "lshr", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 1 } }, b: { op: "lit", sort: "u32", v: 1 } } }],
+    }, null);
+    assert.equal(shl8Cl7.emit.ok, true);
+    if (hasZ3) assert.equal(shl8Cl7.verdict, "PROVED");
   }
 
   // Finding 4: chained `lets` share SMT constants linearly (no 2^N blowup) + fail-closed term-size budget
@@ -1005,5 +1067,50 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
     }, null);
     assert.equal(shlMask.emit.ok, true);
     if (hasZ3) assert.equal(shlMask.verdict, "PROVED");
+  }
+
+  // Agent Review Thread 3 (PRRT_kwDOSejWrM7GjpZZ): fold shifts use actual accSort (u32) and elemSort (u64le), not hardcoded u64/u8
+  {
+    const u32AccFold = checkAllVcs([0x31, 0xc0, 0xc3], {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      folds: [{
+        name: "f32",
+        elem: "u8",
+        ptr: "p",
+        count: "len",
+        init: { op: "lit", sort: "u32", v: 0 },
+        step: { op: "shl", a: { op: "acc" }, b: { op: "lit", sort: "u32", v: 1 } },
+      }],
+      requires: [{ op: "eq", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 0 } }],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "fold_at", name: "f32", index: { op: "param", name: "len" } } }],
+    }, null);
+    assert.equal(u32AccFold.emit.ok, true);
+    if (hasZ3) assert.equal(u32AccFold.verdict, "PROVED");
+
+    const u64ElemFold = checkAllVcs([0x31, 0xc0, 0xc3], {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u64", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "r", sort: "u64" }],
+      folds: [{
+        name: "f64",
+        elem: "u64le",
+        ptr: "p",
+        count: "len",
+        init: { op: "lit", sort: "u64", v: 0 },
+        step: { op: "add", a: { op: "acc" }, b: { op: "lshr", a: { op: "elem" }, b: { op: "lit", sort: "u64", v: 1 } } },
+      }],
+      requires: [{ op: "eq", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 0 } }],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "fold_at", name: "f64", index: { op: "param", name: "len" } } }],
+    }, null);
+    assert.equal(u64ElemFold.emit.ok, true);
+    if (hasZ3) assert.equal(u64ElemFold.verdict, "PROVED");
   }
 });

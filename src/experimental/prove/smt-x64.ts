@@ -648,7 +648,7 @@ function stepInsn(st: SymState, ins: DecodedInsn): StepResult {
       const msbR = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ")";
       s.zf = bindBool(s, "(= " + r + " " + zero + ")");
       s.sf = bindBool(s, "(= " + msbR + " #b1)");
-      if (k <= w) {
+      if (k < w) {
         const km1 = bvLit(k - 1, w);
         const cfExpr =
           op === "shl"
@@ -697,7 +697,7 @@ function stepInsn(st: SymState, ins: DecodedInsn): StepResult {
       s.cf = bindBool(s, "(ite " + isZero + " " + st.cf + " " + definedCf + ")");
     } else {
       const undefCf = freshUndefBool(s);
-      s.cf = bindBool(s, "(ite " + isZero + " " + st.cf + " (ite (bvule " + cnt + " " + bvLit(w, w) + ") " + definedCf + " " + undefCf + "))");
+      s.cf = bindBool(s, "(ite " + isZero + " " + st.cf + " (ite (bvult " + cnt + " " + bvLit(w, w) + ") " + definedCf + " " + undefCf + "))");
     }
     const undefOf = freshUndefBool(s);
     s.of = bindBool(s, "(ite " + isZero + " " + st.of + " (ite " + isOne + " " + definedOf1 + " " + undefOf + "))");
@@ -788,6 +788,8 @@ type LowerCtx = {
   vars: Map<string, string>;
   accTerm: string | null;
   elemTerm: string | null;
+  accSort: SpecSort | null;
+  elemSort: SpecSort | null;
   foldFnNames: Map<string, string>;
   nextQuantId: { n: number };
   termBudget: { remaining: number };
@@ -822,7 +824,8 @@ function smtSortOf(s: SpecSort): string {
   return "(_ BitVec " + String(sortWidth(s)) + ")";
 }
 
-function exprSort(expr: SpecExpr, spec: RoutineSpec): SpecSort {
+function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
+  const spec = ctx.spec;
   switch (expr.op) {
     case "param": {
       const p = findParam(spec, expr.name);
@@ -840,11 +843,11 @@ function exprSort(expr: SpecExpr, spec: RoutineSpec): SpecSort {
       }
       return "u64";
     }
-    case "acc": return "u64";
-    case "elem": return "u8";
+    case "acc": return ctx.accSort ?? "u64";
+    case "elem": return ctx.elemSort ?? "u8";
     case "lit": return expr.sort;
-    case "bin": return exprSort(expr.a, spec);
-    case "bitnot": return exprSort(expr.x, spec);
+    case "bin": return exprSort(expr.a, ctx);
+    case "bitnot": return exprSort(expr.x, ctx);
     case "zext": return expr.target;
     case "trunc": return expr.target;
     case "cmp":
@@ -856,7 +859,7 @@ function exprSort(expr: SpecExpr, spec: RoutineSpec): SpecSort {
     case "frame_outside":
     case "flag":
       return "bool";
-    case "ite": return exprSort(expr.thenExpr, spec);
+    case "ite": return exprSort(expr.thenExpr, ctx);
     case "load": return expr.width === 1 ? "u8" : "u64";
     case "fold_at": {
       for (let i = 0; i < spec.folds.length; i++) {
@@ -913,7 +916,7 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): string | null {
       };
       if (expr.binOp === "shl" || expr.binOp === "lshr" || expr.binOp === "ashr") {
         // Match `spec-eval` shift-count masking (`b & (width - 1)`).
-        const w = sortWidth(exprSort(expr.a, ctx.spec));
+        const w = sortWidth(exprSort(expr.a, ctx));
         const maskedB = "(bvand " + b + " " + bvLit(w - 1, w) + ")";
         return "(" + (opMap[expr.binOp] as string) + " " + a + " " + maskedB + ")";
       }
@@ -926,7 +929,7 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): string | null {
     case "zext": {
       const x = lowerExpr(expr.x, ctx);
       if (x === null) return null;
-      const fromW = sortWidth(exprSort(expr.x, ctx.spec));
+      const fromW = sortWidth(exprSort(expr.x, ctx));
       const toW = sortWidth(expr.target);
       return fromW === toW ? x : "((_ zero_extend " + String(toW - fromW) + ") " + x + ")";
     }
@@ -1305,6 +1308,8 @@ export function emitX64ProofVcs(
     vars: new Map<string, string>(),
     accTerm: null,
     elemTerm: null,
+    accSort: null,
+    elemSort: null,
     foldFnNames,
     nextQuantId,
     termBudget,
@@ -1336,9 +1341,13 @@ export function emitX64ProofVcs(
     const stepOff = elemWidth === 1 ? stepIdx : "(bvmul " + stepIdx + " " + bv64Int(8) + ")";
     ctxBase.accTerm = "(" + fnName + " " + stepIdx + ")";
     ctxBase.elemTerm = loadMem(entry.st.mem, "(bvadd " + ptrTerm + " " + stepOff + ")", elemWidth);
+    ctxBase.accSort = f.sort;
+    ctxBase.elemSort = f.elem === "u8" ? "u8" : "u64";
     const stepTerm = lowerExpr(f.step, ctxBase);
     ctxBase.accTerm = null;
     ctxBase.elemTerm = null;
+    ctxBase.accSort = null;
+    ctxBase.elemSort = null;
     if (stepTerm === null) {
       return termBudget.remaining < 0
         ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering fold '${f.name}' step` }
