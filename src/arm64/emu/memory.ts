@@ -96,8 +96,18 @@ export class EmuMemory {
 
   /** Maps `[base, base + size)` (page-aligned) with `perms`. Guard pages (`PERM_NONE`) allocate no backing data beyond a shared zero sentinel. */
   public mapPages(base: number, size: number, perms: number, countTowardsRss: boolean = true): boolean {
+    if (base < 0 || size <= 0 || !Number.isSafeInteger(base) || !Number.isSafeInteger(size)) {
+      return false;
+    }
     const startPage: number = Math.floor(base / EMU_PAGE_SIZE);
     const numPages: number = Math.ceil(size / EMU_PAGE_SIZE);
+    const maxPages: number = Math.ceil(this.maxBytes / EMU_PAGE_SIZE);
+    if (numPages <= 0 || (countTowardsRss && perms !== PERM_NONE && numPages > maxPages)) {
+      return false;
+    }
+    if (!countTowardsRss && numPages > maxPages + 64) {
+      return false;
+    }
     if (countTowardsRss && perms !== PERM_NONE) {
       let newPages: number = 0;
       for (let i = 0; i < numPages; i++) {
@@ -118,6 +128,9 @@ export class EmuMemory {
         }
       } else {
         if (existing.data.length === 0 && perms !== PERM_NONE) {
+          if (countTowardsRss && this.mappedBytes + EMU_PAGE_SIZE > this.maxBytes) {
+            return false;
+          }
           existing.data = new Uint8Array(EMU_PAGE_SIZE);
           if (countTowardsRss) this.mappedBytes += EMU_PAGE_SIZE;
         }
@@ -128,13 +141,28 @@ export class EmuMemory {
   }
 
   public protectPages(base: number, size: number, perms: number): boolean {
+    if (base < 0 || size <= 0 || !Number.isSafeInteger(base) || !Number.isSafeInteger(size)) {
+      return false;
+    }
     const startPage: number = Math.floor(base / EMU_PAGE_SIZE);
     const numPages: number = Math.ceil(size / EMU_PAGE_SIZE);
+    if (numPages <= 0 || numPages > this.pages.size) {
+      return false;
+    }
+    let newlyBacked: number = 0;
     for (let i = 0; i < numPages; i++) {
       const page = this.pages.get(startPage + i);
       if (page === undefined) return false;
+      if (page.data.length === 0 && perms !== PERM_NONE) newlyBacked++;
+    }
+    if (this.mappedBytes + newlyBacked * EMU_PAGE_SIZE > this.maxBytes) {
+      return false;
+    }
+    for (let i = 0; i < numPages; i++) {
+      const page = this.pages.get(startPage + i) as PageEntry;
       if (page.data.length === 0 && perms !== PERM_NONE) {
         page.data = new Uint8Array(EMU_PAGE_SIZE);
+        this.mappedBytes += EMU_PAGE_SIZE;
       }
       page.perms = perms;
     }
@@ -142,8 +170,29 @@ export class EmuMemory {
   }
 
   public unmapPages(base: number, size: number): void {
+    if (base < 0 || size <= 0 || !Number.isSafeInteger(base) || !Number.isSafeInteger(size)) {
+      return;
+    }
     const startPage: number = Math.floor(base / EMU_PAGE_SIZE);
     const numPages: number = Math.ceil(size / EMU_PAGE_SIZE);
+    const endPage: number = startPage + numPages;
+    if (numPages > this.pages.size) {
+      const toDelete: number[] = [];
+      for (const idx of this.pages.keys()) {
+        if (idx >= startPage && idx < endPage) toDelete.push(idx);
+      }
+      for (let i = 0; i < toDelete.length; i++) {
+        const idx: number = toDelete[i] as number;
+        const page = this.pages.get(idx);
+        if (page !== undefined) {
+          if (page.data.length > 0 && this.mappedBytes >= EMU_PAGE_SIZE) {
+            this.mappedBytes -= EMU_PAGE_SIZE;
+          }
+          this.pages.delete(idx);
+        }
+      }
+      return;
+    }
     for (let i = 0; i < numPages; i++) {
       const idx: number = startPage + i;
       const page = this.pages.get(idx);
@@ -158,8 +207,9 @@ export class EmuMemory {
 
   /** Allocates anonymous pages for `mmap` and returns the base VA, or `-1` if out of budget. */
   public allocAnonymous(size: number, perms: number): number {
+    if (size <= 0 || !Number.isSafeInteger(size) || size > this.maxBytes) return -1;
     const aligned: number = Math.ceil(size / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
-    if (aligned <= 0) return -1;
+    if (aligned <= 0 || aligned > this.maxBytes) return -1;
     let candidate: number = this.mmapCursor;
     // Skip any already-mapped pages.
     while (true) {
@@ -485,14 +535,20 @@ export class EmuMemory {
     }
   }
 
-  /** Syscall helper: reads `len` readable guest bytes, or null on EFAULT. */
-  public readGuestBytes(addr: number, len: number): Uint8Array | null {
-    if (addr < 0 || len < 0) return null;
+  /** Syscall helper: reads `len` readable guest bytes (bounded to `maxLen`), or null on EFAULT. */
+  public readGuestBytes(addr: number, len: number, maxLen: number = 4 * 1024 * 1024): Uint8Array | null {
+    if (addr < 0 || len < 0 || len > maxLen || !Number.isSafeInteger(addr + len)) return null;
+    if (len === 0) return new Uint8Array(0);
+    const firstPage: number = Math.floor(addr / EMU_PAGE_SIZE);
+    const lastPage: number = Math.floor((addr + len - 1) / EMU_PAGE_SIZE);
+    for (let p = firstPage; p <= lastPage; p++) {
+      const page = this.pages.get(p);
+      if (page === undefined || (page.perms & PERM_R) === 0) return null;
+    }
     const out = new Uint8Array(len);
     for (let i = 0; i < len; i++) {
       const a: number = addr + i;
-      const page = this.pages.get(Math.floor(a / EMU_PAGE_SIZE));
-      if (page === undefined || (page.perms & PERM_R) === 0) return null;
+      const page = this.pages.get(Math.floor(a / EMU_PAGE_SIZE)) as PageEntry;
       out[i] = page.data[a & EMU_PAGE_MASK] as number;
     }
     return out;
@@ -502,23 +558,30 @@ export class EmuMemory {
   public readCString(addr: number, maxLen: number = 4096): string | null {
     if (addr < 0) return null;
     const bytes: number[] = [];
+    let foundNul: boolean = false;
     for (let i = 0; i < maxLen; i++) {
       const a: number = addr + i;
       const page = this.pages.get(Math.floor(a / EMU_PAGE_SIZE));
       if (page === undefined || (page.perms & PERM_R) === 0) return null;
       const b: number = page.data[a & EMU_PAGE_MASK] as number;
-      if (b === 0) break;
+      if (b === 0) {
+        foundNul = true;
+        break;
+      }
       bytes.push(b);
     }
+    if (!foundNul) return null;
     return new TextDecoder("utf-8").decode(Uint8Array.from(bytes));
   }
 
   /** Syscall helper: writes `src[0..len)` into writable guest memory, or false on EFAULT. */
   public writeGuestBytes(addr: number, src: Uint8Array, len: number = src.length): boolean {
-    if (addr < 0 || len < 0) return false;
-    for (let i = 0; i < len; i++) {
-      const a: number = addr + i;
-      const page = this.pages.get(Math.floor(a / EMU_PAGE_SIZE));
+    if (addr < 0 || len < 0 || len > src.length || !Number.isSafeInteger(addr + len)) return false;
+    if (len === 0) return true;
+    const firstPage: number = Math.floor(addr / EMU_PAGE_SIZE);
+    const lastPage: number = Math.floor((addr + len - 1) / EMU_PAGE_SIZE);
+    for (let p = firstPage; p <= lastPage; p++) {
+      const page = this.pages.get(p);
       if (page === undefined || (page.perms & PERM_W) === 0) return false;
     }
     for (let i = 0; i < len; i++) {

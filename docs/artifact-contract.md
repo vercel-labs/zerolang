@@ -52,6 +52,9 @@ There is no parallel source tree, no per-module hex directory, and no build step
 - A profile reserves each model-authored range at a **fixed entry address** with a
   **fixed capacity**. Unused capacity inside a range is filled with `0xCC` (trap)
   padding.
+- A range's `used_length` names the bytes it holds. A range that declares bytes past the
+  end of `app` is refused as `image-truncated`: the verifier never reads and certifies a
+  shorter leaf in its place.
 - A project's ranges are disjoint slots. Two ranges that overlap, or two ranges with the
   same name, are refused: a write through one range may not change a byte another
   range's receipt covers.
@@ -108,17 +111,36 @@ rax = int64_t      result   // on return; printed in decimal by the envelope
 
 ## 3. `intent.md`
 
-Plain prose. It records:
+Plain freeform Markdown prose with no schema. Tooling hashes `intent.md` as raw bytes
+(`intent_digest`), never parses it into solver constraints, and never links it directly
+to test cases.
 
-- the behavior the program must exhibit, in terms specific enough to decide edge
-  cases;
-- explicit non-goals;
-- resource budgets (input size, time, memory);
-- the ruling made wherever the intent was ambiguous.
+For a routine or catalog item, `intent.md` records:
 
-Acceptance criteria are frozen **before** bytes change. Editing intent and editing
-bytes are two separate steps, and the intent is the one that decides whether the edit
-was correct.
+- the behavior the routine must exhibit, in terms specific enough to decide edge cases
+- explicit non-goals
+- resource budgets (input size, time, memory, stack depth)
+- the ruling made wherever the intent was ambiguous
+
+For a project or whole program, `intent.md` adds five product-level topics at the top:
+
+- purpose
+- users
+- ordered priorities
+- out of scope
+- trade-offs
+
+Acceptance criteria are frozen **before** bytes change. Editing intent and editing bytes
+are two separate steps, and the intent is the one that decides whether the edit was
+correct. An edit to `intent.md` lands in its own commit touching no `.hex`,
+`contract.json`, `spec.json`, or test files, with human approval.
+
+Author agents read `intent.md` first, derive `contract.json`, `spec.json`, and tests from
+it, and stop to ask when a request conflicts with `intent.md` or leaves a corner case
+ambiguous. Audit agents check in both directions: downward (`intent.md` against
+`spec.json`, `contract.json`, and concrete cases, catching specs that prove the wrong
+behavior) and upward (conflicts and uncovered edge cases escalated to the human as
+questions).
 
 ## 4. `tests/*.json`
 
@@ -171,6 +193,7 @@ It binds, at minimum:
 | `results` | per-case pass/fail for public and hidden suites |
 | `ranges` | one record per named range (below) |
 | `envelope_digest` | SHA-256 digest of the pinned startup envelope re-derived from `app`, or `"none:unpinned"` for raw-range projects |
+| `exceptions_digest` | optional SHA-256 digest of `exceptions.json` when the project carries reviewed exceptions (omitted when absent) |
 
 Each range record:
 
@@ -1021,7 +1044,20 @@ apply:
 `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`,
 `disp32-overflow`, `relocation-unsupported`, `proposal-inconsistent`,
 `catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`,
-`elf-guard-gap`, `elf-cet`, `elf-relocation`.
+`elf-guard-gap`, `elf-cet`, `elf-relocation`, `exception-unapproved`, `exception-stale`,
+`exception-unused`, `exception-unnecessary`, `exception-span-too-large`,
+`exception-budget-exceeded`, `exception-invalid`, `image-truncated`.
+
+An approved exception waives only the violation at the instruction it covers. `zero verify`
+keeps checking the rest of the range, so a violation the exception does not cover is
+reported and fails the range, and a range whose every violation is covered reports
+`waived` with the exceptions that waived them.
+
+A range is analyzed once. The spans its exceptions cover are indexed before that pass and
+looked up as the pass reaches each instruction, so the number of exceptions does not
+multiply the number of analyses. A span waives a violation only when it covers the whole
+violating instruction, and a ledger whose spans would take more lookups than the pass
+budgets is refused as `exception-budget-exceeded`.
 
 The four source codes carry `sourceLine`, `intendedLabel` (the name as written),
 `intendedOffset` (the offset it resolves to, null when it resolves to none), and

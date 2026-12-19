@@ -64,6 +64,10 @@ const HOST_O_CREAT: number = constants.O_CREAT;
 const HOST_O_EXCL: number = constants.O_EXCL;
 const HOST_O_TRUNC: number = constants.O_TRUNC;
 const HOST_O_APPEND: number = constants.O_APPEND;
+const HOST_O_NOFOLLOW: number = constants.O_NOFOLLOW ?? 0;
+const HOST_O_NONBLOCK: number = constants.O_NONBLOCK ?? 0;
+const MAX_SYSCALL_IO_BYTES: number = 4 * 1024 * 1024;
+const MAX_GETDENTS_BYTES: number = 65536;
 
 const PROT_READ: number = 1;
 const PROT_WRITE: number = 2;
@@ -332,11 +336,17 @@ export class Arm64SyscallEnv {
         if (base === undefined || base.kind !== "dir") {
           return { ok: false, errno: EBADF };
         }
-        // Derive virtual prefix from hostPath.
-        if (this.fixtureRoot !== null && base.hostPath.startsWith(this.fixtureRoot)) {
+        // Derive virtual prefix from hostPath with explicit separator boundary.
+        if (
+          this.fixtureRoot !== null &&
+          (base.hostPath === this.fixtureRoot || base.hostPath.startsWith(this.fixtureRoot + sep))
+        ) {
           const rel: string = base.hostPath.slice(this.fixtureRoot.length);
           virtualPath = "/fixture" + rel + "/" + virtualPath;
-        } else if (this.outputRoot !== null && base.hostPath.startsWith(this.outputRoot)) {
+        } else if (
+          this.outputRoot !== null &&
+          (base.hostPath === this.outputRoot || base.hostPath.startsWith(this.outputRoot + sep))
+        ) {
           const rel: string = base.hostPath.slice(this.outputRoot.length);
           virtualPath = "/output" + rel + "/" + virtualPath;
         } else {
@@ -391,12 +401,12 @@ export class Arm64SyscallEnv {
 
   private writeStatStruct(mem: EmuMemory, bufAddr: number, st: Stats): boolean {
     const buf = new Uint8Array(128);
-    putU32Le(buf, 0, st.dev >>> 0);
+    putU32Le(buf, 0, 0);
     putU32Le(buf, 8, st.ino >>> 0);
     putU32Le(buf, 16, st.mode >>> 0);
     putU32Le(buf, 20, st.nlink >>> 0);
-    putU32Le(buf, 24, st.uid >>> 0);
-    putU32Le(buf, 28, st.gid >>> 0);
+    putU32Le(buf, 24, 0);
+    putU32Le(buf, 28, 0);
     const sizeLo: number = st.size >>> 0;
     const sizeHi: number = Math.floor(st.size / 4294967296) >>> 0;
     putU32Le(buf, 48, sizeLo);
@@ -504,7 +514,8 @@ export class Arm64SyscallEnv {
     // write (64)
     if (nr === 64) {
       if (a2 < 0) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
-      const bytes = mem.readGuestBytes(a1, a2);
+      const want: number = a2 > MAX_SYSCALL_IO_BYTES ? MAX_SYSCALL_IO_BYTES : a2;
+      const bytes = mem.readGuestBytes(a1, want, MAX_SYSCALL_IO_BYTES);
       if (bytes === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
       this.setRet(cpu, this.writeFromFd(a0Signed, bytes));
       return SYS_RESULT_CONTINUE;
@@ -517,13 +528,16 @@ export class Arm64SyscallEnv {
       let total: number = 0;
       for (let i = 0; i < iovcnt; i++) {
         const entryAddr: number = a1 + i * 16;
-        const raw = mem.readGuestBytes(entryAddr, 16);
+        const raw = mem.readGuestBytes(entryAddr, 16, 16);
         if (raw === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
         const base: number = u64ToAddr(getU32Le(raw, 0), getU32Le(raw, 4));
         const len: number = u64ToAddr(getU32Le(raw, 8), getU32Le(raw, 12));
         if (len < 0) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
         if (len === 0) continue;
-        const chunk = mem.readGuestBytes(base, len);
+        const remaining: number = MAX_SYSCALL_IO_BYTES - total;
+        if (remaining <= 0) break;
+        const want: number = len > remaining ? remaining : len;
+        const chunk = mem.readGuestBytes(base, want, MAX_SYSCALL_IO_BYTES);
         if (chunk === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
         const w: number = this.writeFromFd(a0Signed, chunk);
         if (w < 0) { this.setRet(cpu, w); return SYS_RESULT_CONTINUE; }
@@ -539,19 +553,22 @@ export class Arm64SyscallEnv {
       if (iovcnt < 0 || iovcnt > 1024) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
       let total: number = 0;
       for (let i = 0; i < iovcnt; i++) {
-        const raw = mem.readGuestBytes(a1 + i * 16, 16);
+        const raw = mem.readGuestBytes(a1 + i * 16, 16, 16);
         if (raw === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
         const base: number = u64ToAddr(getU32Le(raw, 0), getU32Le(raw, 4));
         const len: number = u64ToAddr(getU32Le(raw, 8), getU32Le(raw, 12));
         if (len <= 0) continue;
-        const r: FdReadResult = this.readFromFd(a0Signed, len, null);
+        const remaining: number = MAX_SYSCALL_IO_BYTES - total;
+        if (remaining <= 0) break;
+        const want: number = len > remaining ? remaining : len;
+        const r: FdReadResult = this.readFromFd(a0Signed, want, null);
         if (r.ok === false) { this.setRet(cpu, -r.errno); return SYS_RESULT_CONTINUE; }
         if (r.data.length > 0 && !mem.writeGuestBytes(base, r.data, r.data.length)) {
           this.setRet(cpu, -EFAULT);
           return SYS_RESULT_CONTINUE;
         }
         total += r.data.length;
-        if (r.data.length < len) break;
+        if (r.data.length < want) break;
       }
       this.setRet(cpu, total);
       return SYS_RESULT_CONTINUE;
@@ -577,10 +594,14 @@ export class Arm64SyscallEnv {
         this.setRet(cpu, -EMFILE);
         return SYS_RESULT_CONTINUE;
       }
-      // Check if opening a directory.
+      // Check without following symlinks whether the target is a directory.
       let isDir: boolean = false;
       try {
-        const st = statSync(resolved.hostPath);
+        const st = lstatSync(resolved.hostPath);
+        if (st.isSymbolicLink()) {
+          this.setRet(cpu, -EACCES);
+          return SYS_RESULT_CONTINUE;
+        }
         isDir = st.isDirectory();
       } catch {
         isDir = false;
@@ -603,19 +624,23 @@ export class Arm64SyscallEnv {
         this.setRet(cpu, -ENOENT);
         return SYS_RESULT_CONTINUE;
       }
-      let hostFlags: number = HOST_O_RDONLY;
-      if (acc === O_WRONLY) hostFlags = HOST_O_WRONLY;
-      else if (acc === O_RDWR) hostFlags = HOST_O_RDWR;
+      let hostFlags: number = HOST_O_RDONLY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK;
+      if (acc === O_WRONLY) hostFlags = HOST_O_WRONLY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK;
+      else if (acc === O_RDWR) hostFlags = HOST_O_RDWR | HOST_O_NOFOLLOW | HOST_O_NONBLOCK;
       if ((flags & O_CREAT) !== 0) hostFlags |= HOST_O_CREAT;
       if ((flags & O_EXCL) !== 0) hostFlags |= HOST_O_EXCL;
       if ((flags & O_TRUNC) !== 0) hostFlags |= HOST_O_TRUNC;
       if ((flags & O_APPEND) !== 0) hostFlags |= HOST_O_APPEND;
+      let hostFd: number = -1;
       try {
-        const hostFd: number = openSync(resolved.hostPath, hostFlags, mode === 0 ? 0o644 : mode);
-        let startPos: number = 0;
-        if ((flags & O_APPEND) !== 0) {
-          startPos = fstatSync(hostFd).size;
+        hostFd = openSync(resolved.hostPath, hostFlags, mode === 0 ? 0o644 : mode);
+        const st = fstatSync(hostFd);
+        if (!st.isFile()) {
+          closeSync(hostFd);
+          this.setRet(cpu, -EACCES);
+          return SYS_RESULT_CONTINUE;
         }
+        const startPos: number = (flags & O_APPEND) !== 0 ? st.size : 0;
         const fd: number = this.nextFd++;
         this.fds.set(fd, {
           kind: "file",
@@ -626,6 +651,9 @@ export class Arm64SyscallEnv {
         });
         this.setRet(cpu, fd);
       } catch {
+        if (hostFd >= 0) {
+          try { closeSync(hostFd); } catch { /* ignore */ }
+        }
         this.setRet(cpu, -ENOENT);
       }
       return SYS_RESULT_CONTINUE;
@@ -650,13 +678,23 @@ export class Arm64SyscallEnv {
         this.setRet(cpu, -EBADF);
         return SYS_RESULT_CONTINUE;
       }
-      const off: number = cpu.getRegLo(1, false) | 0;
+      const offLo: number = cpu.getRegLo(1, false);
+      const offHi: number = cpu.getRegHi(1, false);
+      let off: number;
+      if (offHi === 0) off = offLo;
+      else if (offHi === 0xffffffff && (offLo & 0x80000000) !== 0) off = offLo | 0;
+      else { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
       const whence: number = cpu.getRegLo(2, false);
       let next: number = entry.pos;
-      if (whence === 0) next = off;
-      else if (whence === 1) next = entry.pos + off;
-      else if (whence === 2) next = fstatSync(entry.hostFd).size + off;
-      else { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+      try {
+        if (whence === 0) next = off;
+        else if (whence === 1) next = entry.pos + off;
+        else if (whence === 2) next = fstatSync(entry.hostFd).size + off;
+        else { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+      } catch {
+        this.setRet(cpu, -EBADF);
+        return SYS_RESULT_CONTINUE;
+      }
       if (next < 0) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
       entry.pos = next;
       this.setRet(cpu, next);
@@ -668,13 +706,21 @@ export class Arm64SyscallEnv {
       const entry = this.fds.get(a0Signed);
       if (entry === undefined) { this.setRet(cpu, -EBADF); return SYS_RESULT_CONTINUE; }
       if (entry.kind === "file") {
-        const st = fstatSync(entry.hostFd);
-        this.setRet(cpu, this.writeStatStruct(mem, a1, st) ? 0 : -EFAULT);
+        try {
+          const st = fstatSync(entry.hostFd);
+          this.setRet(cpu, this.writeStatStruct(mem, a1, st) ? 0 : -EFAULT);
+        } catch {
+          this.setRet(cpu, -EBADF);
+        }
         return SYS_RESULT_CONTINUE;
       }
       if (entry.kind === "dir") {
-        const st = statSync(entry.hostPath);
-        this.setRet(cpu, this.writeStatStruct(mem, a1, st) ? 0 : -EFAULT);
+        try {
+          const st = statSync(entry.hostPath);
+          this.setRet(cpu, this.writeStatStruct(mem, a1, st) ? 0 : -EFAULT);
+        } catch {
+          this.setRet(cpu, -EBADF);
+        }
         return SYS_RESULT_CONTINUE;
       }
       // stdin/stdout/stderr synthetic char device stat
@@ -707,7 +753,7 @@ export class Arm64SyscallEnv {
         this.setRet(cpu, -EBADF);
         return SYS_RESULT_CONTINUE;
       }
-      const cap: number = a2;
+      const cap: number = a2 > MAX_GETDENTS_BYTES ? MAX_GETDENTS_BYTES : a2;
       if (cap <= 0) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
       const out: number[] = [];
       const enc = new TextEncoder();

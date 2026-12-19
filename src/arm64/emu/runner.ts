@@ -592,6 +592,20 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
     return errorReply("elf-segment", "ELF image has no PT_LOAD segments");
   }
 
+  // Reject overlapping PT_LOAD virtual mappings or segments exceeding safe bounds.
+  for (let i = 0; i < segments.length; i++) {
+    const a = segments[i] as ElfSegment;
+    if (a.mapBase < 0 || a.mapSize <= 0 || !Number.isSafeInteger(a.mapBase + a.mapSize)) {
+      return errorReply("elf-segment", "PT_LOAD segment virtual address overflows");
+    }
+    for (let j = i + 1; j < segments.length; j++) {
+      const b = segments[j] as ElfSegment;
+      if (a.mapBase < b.mapBase + b.mapSize && b.mapBase < a.mapBase + a.mapSize) {
+        return errorReply("elf-segment", "PT_LOAD segments overlap in virtual address space");
+      }
+    }
+  }
+
   // Verify entry point sits inside an executable PT_LOAD segment.
   let entryMapped: boolean = false;
   for (let i = 0; i < segments.length; i++) {
@@ -700,14 +714,21 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
 
   // Populate initial Linux ELF stack: strings at top, then 16-byte-aligned [argc, argv..., 0, envp=0, auxv...].
   const fullArgv: string[] = ["image", ...opts.argv];
+  if (fullArgv.length > 256) {
+    return errorReply("argv-too-large", "too many argv entries");
+  }
   const enc = new TextEncoder();
+  const nulByte = new Uint8Array(1);
   let sp: number = stackBase + stackSize;
   const argAddrs: number[] = [];
   for (let i = fullArgv.length - 1; i >= 0; i--) {
     const bytes: Uint8Array = enc.encode(fullArgv[i] as string);
     sp -= bytes.length + 1;
+    if (sp < stackBase) {
+      return errorReply("argv-too-large", "argv strings exceed guest stack size");
+    }
     mem.loadBytes(sp, bytes, 0, bytes.length);
-    mem.loadBytes(sp + bytes.length, new Uint8Array([0]), 0, 1);
+    mem.loadBytes(sp + bytes.length, nulByte, 0, 1);
     argAddrs.push(sp);
   }
   argAddrs.reverse();
@@ -715,6 +736,9 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
   // Entries on stack (each 8 bytes): argc + argv[0..n-1] + NULL + envp NULL + AT_PAGESZ(6, 4096) + AT_NULL(0, 0)
   const wordsCount: number = 1 + fullArgv.length + 1 + 1 + 4;
   sp = Math.floor((sp - wordsCount * 8) / 16) * 16;
+  if (sp < stackBase) {
+    return errorReply("argv-too-large", "argv vector exceeds guest stack size");
+  }
   const writeStackU64 = (addr: number, val: number): void => {
     const lo: number = val >>> 0;
     const hi: number = Math.floor(val / 4294967296) >>> 0;
