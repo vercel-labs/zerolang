@@ -2022,31 +2022,18 @@ int main(int argc, char **argv) {
   }
   out_addf(&b, "]}");
   /* The fixture directory, when the run had one, at the path the guest must use: the
-   * fixed name inside a root it entered, the mount point on the host when the mount holds
-   * but the root did not, and the caller's own path when the ruleset is the boundary. */
+   * fixed name inside a root it entered, and the caller's own path when it entered no
+   * root, where the ruleset is the boundary. A mount inside a root the run did not enter
+   * is not a path the guest was given, and that root does not outlive the run. */
   if (elf_path != NULL && fixture_path != NULL) {
-    char wherever[4096];
-    const char *where = fixture_path;
-    if (g_share->fixture && g_share->root) {
-      where = "/fixture";
-    } else if (g_share->fixture && root_dir != NULL &&
-               snprintf(wherever, sizeof wherever, "%s/fixture", root_dir) > 0) {
-      where = wherever;
-    }
+    const char *where = (g_share->fixture && g_share->root) ? "/fixture" : fixture_path;
     out_addf(&b, ",\"fixture\":{\"path\":\"%s\",\"readOnly\":true,\"mounted\":%s}",
              where, g_share->fixture ? "true" : "false");
   } else {
     out_addf(&b, ",\"fixture\":null");
   }
   if (elf_path != NULL && output_path != NULL) {
-    char wherever[4096];
-    const char *where = output_path;
-    if (g_share->output && g_share->root) {
-      where = "/output";
-    } else if (g_share->output && root_dir != NULL &&
-               snprintf(wherever, sizeof wherever, "%s/output", root_dir) > 0) {
-      where = wherever;
-    }
+    const char *where = (g_share->output && g_share->root) ? "/output" : output_path;
     out_addf(&b, ",\"output\":{\"path\":\"%s\",\"readOnly\":false,\"mounted\":%s}",
              where, g_share->output ? "true" : "false");
   } else {

@@ -539,8 +539,12 @@ function parseGnuPropertyNote(
   }
   let pos = start;
   let foundPropertyNote = false;
-  let ibt = false;
-  let shstk = false;
+  /* `GNU_PROPERTY_X86_FEATURE_1_AND` names what it does: a loader starts with every bit
+     set and ANDs each note's entry into it, so a feature is on only when every note that
+     declares the entry declares that bit. Reading one note's bits as the answer would
+     accept an image whose notes disagree, and the loader would then run it without CET. */
+  let feature1Seen = false;
+  let feature1And = 0xffffffff;
   while (pos < end) {
     if (pos + 12 > end) {
       return { ok: false, offset: pos, message: "truncated Elf64_Nhdr inside PT_GNU_PROPERTY" };
@@ -588,8 +592,8 @@ function parseGnuPropertyNote(
             return { ok: false, offset: p, message: "GNU_PROPERTY_X86_FEATURE_1_AND must have 4-byte data" };
           }
           const mask = readU32(image, dataPos);
-          if ((mask & GNU_PROPERTY_X86_FEATURE_1_IBT) !== 0) ibt = true;
-          if ((mask & GNU_PROPERTY_X86_FEATURE_1_SHSTK) !== 0) shstk = true;
+          feature1Seen = true;
+          feature1And = feature1And & mask;
         }
         p += step;
       }
@@ -603,7 +607,11 @@ function parseGnuPropertyNote(
       message: "PT_GNU_PROPERTY carries no NT_GNU_PROPERTY_TYPE_0 GNU note",
     };
   }
-  return { ok: true, ibt, shstk };
+  return {
+    ok: true,
+    ibt: feature1Seen && (feature1And & GNU_PROPERTY_X86_FEATURE_1_IBT) !== 0,
+    shstk: feature1Seen && (feature1And & GNU_PROPERTY_X86_FEATURE_1_SHSTK) !== 0,
+  };
 }
 
 /**
@@ -1158,8 +1166,11 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   }
 
   const rawMaxBss = options.maxBssBytes === undefined ? MAX_IMAGE_BYTES : options.maxBssBytes;
+  /* A bound that is not a finite number would compare false against every size and let any
+     BSS through, so it falls back to the default bound instead of turning the check off. */
+  const finiteMaxBss = Number.isFinite(rawMaxBss) ? rawMaxBss : MAX_IMAGE_BYTES;
   const maxBssBytes =
-    rawMaxBss < MAX_IMAGE_BYTES ? MAX_IMAGE_BYTES : rawMaxBss > MAX_BSS_BYTES ? MAX_BSS_BYTES : rawMaxBss;
+    finiteMaxBss < MAX_IMAGE_BYTES ? MAX_IMAGE_BYTES : finiteMaxBss > MAX_BSS_BYTES ? MAX_BSS_BYTES : finiteMaxBss;
 
   for (const load of loads) {
     if (load.fileOffset % arch.pageBytes !== 0 || load.vaddr % arch.pageBytes !== 0) {

@@ -49,14 +49,19 @@ function writeU64(buf: Uint8Array, at: number, v: number): void {
 function standalonePie(options: {
   code: readonly number[];
   cetMask?: number | null;
+  /** One note per mask, so a test can make the notes disagree about a feature bit. */
+  cetMasks?: readonly number[];
   guardGaps?: boolean;
   bssBytes?: number;
 }): { image: number[]; ranges: AuthoredRange[]; entryVa: number } {
   const guardGaps = options.guardGaps ?? true;
-  const hasCet = options.cetMask !== null && options.cetMask !== undefined;
+  const masks: readonly number[] =
+    options.cetMasks ?? (options.cetMask === null || options.cetMask === undefined ? [] : [options.cetMask]);
+  const hasCet = masks.length > 0;
   const phnum = hasCet ? 5 : 4;
   const noteOffset = 64 + phnum * 56;
-  const hdrEnd = hasCet ? noteOffset + 32 : noteOffset;
+  const noteBytes = masks.length * 32;
+  const hdrEnd = hasCet ? noteOffset + noteBytes : noteOffset;
   const codeVa = guardGaps ? 0x2000 : 0x1000;
   const rwVa = guardGaps ? 0x4000 : 0x2000;
   const bssBytes = options.bssBytes ?? 0x2000;
@@ -100,16 +105,19 @@ function standalonePie(options: {
     // PH4: PT_GNU_PROPERTY R
     writeU32(buf, ph, 0x6474e553); writeU32(buf, ph + 4, 4);
     writeU64(buf, ph + 8, noteOffset); writeU64(buf, ph + 16, noteOffset); writeU64(buf, ph + 24, noteOffset);
-    writeU64(buf, ph + 32, 32); writeU64(buf, ph + 40, 32); writeU64(buf, ph + 48, 8);
-    // NT_GNU_PROPERTY_TYPE_0
-    writeU32(buf, noteOffset, 4); // namesz
-    writeU32(buf, noteOffset + 4, 16); // descsz
-    writeU32(buf, noteOffset + 8, 5); // NT_GNU_PROPERTY_TYPE_0
-    buf[noteOffset + 12] = 0x47; buf[noteOffset + 13] = 0x4e; buf[noteOffset + 14] = 0x55; buf[noteOffset + 15] = 0x00;
-    writeU32(buf, noteOffset + 16, 0xc0000002); // GNU_PROPERTY_X86_FEATURE_1_AND
-    writeU32(buf, noteOffset + 20, 4);
-    writeU32(buf, noteOffset + 24, options.cetMask as number);
-    writeU32(buf, noteOffset + 28, 0);
+    writeU64(buf, ph + 32, noteBytes); writeU64(buf, ph + 40, noteBytes); writeU64(buf, ph + 48, 8);
+    for (let note = 0; note < masks.length; note++) {
+      const at = noteOffset + note * 32;
+      // NT_GNU_PROPERTY_TYPE_0
+      writeU32(buf, at, 4); // namesz
+      writeU32(buf, at + 4, 16); // descsz
+      writeU32(buf, at + 8, 5); // NT_GNU_PROPERTY_TYPE_0
+      buf[at + 12] = 0x47; buf[at + 13] = 0x4e; buf[at + 14] = 0x55; buf[at + 15] = 0x00;
+      writeU32(buf, at + 16, 0xc0000002); // GNU_PROPERTY_X86_FEATURE_1_AND
+      writeU32(buf, at + 20, 4);
+      writeU32(buf, at + 24, masks[note] as number);
+      writeU32(buf, at + 28, 0);
+    }
   }
 
   for (let i = 0; i < options.code.length; i++) {
@@ -156,6 +164,17 @@ test("verifyElf enforces maxBssBytes, guard gaps, CET notes, entry endbr64, indi
     indirectTargets: [okFixture.entryVa],
   });
   assert.equal(okRes.ok, true, okRes.message);
+
+  // A bound that is not a finite number falls back to the default bound, never to no bound.
+  for (const unusable of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const fallback = verifyElf(okFixture.image, {
+      layout: "standalone",
+      ranges: okFixture.ranges,
+      maxBssBytes: unusable,
+    });
+    assert.equal(fallback.ok, false, String(unusable));
+    assert.equal(fallback.code, "elf-layout", String(unusable));
+  }
   assert.deepEqual(okRes.elf.hardening, {
     wx: true,
     nx_stack: true,
@@ -235,6 +254,38 @@ test("verifyElf enforces maxBssBytes, guard gaps, CET notes, entry endbr64, indi
   });
   assert.equal(badTarget.ok, false);
   assert.equal(badTarget.code, "elf-cet");
+});
+
+test("CET feature bits are ANDed across GNU property notes, the way a loader reads them", () => {
+  const endbrRet = [0xf3, 0x0f, 0x1e, 0xfa, 0x31, 0xc0, 0xc3];
+
+  // Every note declares both bits, so the AND keeps them.
+  const agree = standalonePie({ code: endbrRet, cetMasks: [0x3, 0x3] });
+  const agreeRes = verifyElf(agree.image, { layout: "standalone", ranges: agree.ranges, cet: "required" });
+  assert.equal(agreeRes.ok, true, agreeRes.message);
+  assert.equal(agreeRes.elf.hardening.cet_ibt, true);
+  assert.equal(agreeRes.elf.hardening.cet_shstk, true);
+
+  // One note sets IBT only and the next sets SHSTK only. A loader ANDs the entries, so the
+  // image runs without either feature, and the verifier must not report them.
+  const split = standalonePie({ code: endbrRet, cetMasks: [0x1, 0x2] });
+  const splitOptional = verifyElf(split.image, { layout: "standalone", ranges: split.ranges });
+  assert.equal(splitOptional.ok, true, splitOptional.message);
+  assert.equal(splitOptional.elf.hardening.cet_ibt, false);
+  assert.equal(splitOptional.elf.hardening.cet_shstk, false);
+  const splitRequired = verifyElf(split.image, { layout: "standalone", ranges: split.ranges, cet: "required" });
+  assert.equal(splitRequired.ok, false);
+  assert.equal(splitRequired.code, "elf-cet");
+
+  // One note clears both bits, so the AND clears them.
+  const cleared = standalonePie({ code: endbrRet, cetMasks: [0x3, 0x0] });
+  const clearedOptional = verifyElf(cleared.image, { layout: "standalone", ranges: cleared.ranges });
+  assert.equal(clearedOptional.ok, true, clearedOptional.message);
+  assert.equal(clearedOptional.elf.hardening.cet_ibt, false);
+  assert.equal(clearedOptional.elf.hardening.cet_shstk, false);
+  const clearedRequired = verifyElf(cleared.image, { layout: "standalone", ranges: cleared.ranges, cet: "required" });
+  assert.equal(clearedRequired.ok, false);
+  assert.equal(clearedRequired.code, "elf-cet");
 });
 
 test("elf64-pie-cet template passes verify-elf --require-guard-gaps --cet required, executes natively, and fuzzes in guest-exec", () => {

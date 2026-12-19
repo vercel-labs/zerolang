@@ -81,7 +81,10 @@ the 151-byte pinned CET PIE envelope beginning with `endbr64` at `0x2000`, `leaf
 `0x2100`, and RW scratch at `0x4000`). Template projects also scaffold a default
 `tests/fuzz.json`. `verify-elf` reports `elf.hardening` (`wx`, `nx_stack`, `guard_gaps`,
 `cet_ibt`, `cet_shstk`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
-`--cet optional|required`, and `--indirect-targets`. With `--cet required`, every executable byte offset is scanned for the
+`--cet optional|required`, and `--indirect-targets`. `cet_ibt` and `cet_shstk` are on only
+when every `GNU_PROPERTY_X86_FEATURE_1_AND` entry in the image sets that bit: the entries are
+ANDed across all notes, so notes that disagree leave the feature off, as a loader reads them.
+With `--cet required`, every executable byte offset is scanned for the
 four-byte `endbr64` pattern, including offsets inside another instruction's immediate or
 displacement and offsets that straddle two adjacent ranges, and a match is refused unless it
 is `e_entry`, the start of a declared range, an allowed edge, or a declared indirect target.
