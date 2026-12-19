@@ -999,11 +999,26 @@ function projectFuzzCommand(args: readonly string[]): number {
     } else if (flag === "--invoke") {
       exportName = value;
     } else if (flag === "--timeout-ms") {
-      timeoutMs = Number(value);
+      const n = readCount(value);
+      if (n === null || n < 1) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--timeout-ms must be a positive integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      timeoutMs = n;
     } else if (flag === "--cpu-ms") {
-      cpuMs = Number(value);
+      const n = readCount(value);
+      if (n === null || n < 1) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--cpu-ms must be a positive integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      cpuMs = n;
     } else if (flag === "--rss-bytes") {
-      rssBytes = Number(value);
+      const n = readCount(value);
+      if (n === null || n < 1) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--rss-bytes must be a positive integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      rssBytes = n;
     } else {
       process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: flag, usage: FUZZ_USAGE }) + "\n");
       return EXIT_USAGE;

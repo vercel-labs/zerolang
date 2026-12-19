@@ -39,7 +39,7 @@ import {
   type Project,
 } from "../project/project.ts";
 import { readEvaluatorKey } from "../receipt/key.ts";
-import { checkReceipt, digestBytes } from "../receipt/receipt.ts";
+import { checkReceipt, digestBytes, type RangeRecord } from "../receipt/receipt.ts";
 import { currentDigest, loadRevision } from "../store/store.ts";
 import {
   hasElfMagic,
@@ -104,17 +104,26 @@ export type ProjectVerifyReport = {
   lint: ProjectLintSummary;
 };
 
+function sameEdges(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 /**
  * Checks whether the current revision's authenticated receipt allows skipping unchanged
- * ranges whose live bytes match the recorded digest and have no exceptions attached.
+ * ranges whose live bytes, placement offsets, capacity, used length, and allowed edges
+ * match the recorded receipt verbatim, and whose catalog placements are unchanged.
  */
-function authenticatedRangeDigests(
+function authenticatedRangeRecords(
   project: Project,
   verifierVersion: string,
   exceptionsText: string | null,
   full: boolean,
-): Map<string, string> {
-  const cached = new Map<string, string>();
+): Map<string, RangeRecord> {
+  const cached = new Map<string, RangeRecord>();
   if (full) return cached;
   const key = readEvaluatorKey();
   if (key === null) return cached;
@@ -137,26 +146,39 @@ function authenticatedRangeDigests(
   );
   if (checked.ok === false) return cached;
 
-  // Never trust a cached range if any placed catalog bundle changed since the receipt.
-  const receiptBundleById = new Map<string, string>();
+  // Never trust any cached range if any placed catalog bundle changed, moved, or was added/removed.
+  const receiptCatalogById = new Map<string, RangeRecord>();
   for (let i = 0; i < receipt.ranges.length; i++) {
     const rr = receipt.ranges[i]!;
     if (rr.bundle !== undefined) {
-      receiptBundleById.set(rr.range_id, rr.bundle.digest);
+      receiptCatalogById.set(rr.range_id, rr);
     }
   }
+  let projectCatalogCount = 0;
   for (let i = 0; i < project.file.ranges.length; i++) {
     const range = project.file.ranges[i]!;
     if (range.catalog !== undefined) {
-      if (receiptBundleById.get(range.range_id) !== range.catalog.bundle_digest) {
-        return new Map<string, string>();
+      projectCatalogCount += 1;
+      const rr = receiptCatalogById.get(range.range_id);
+      if (
+        rr === undefined ||
+        rr.bundle === undefined ||
+        rr.bundle.digest !== range.catalog.bundle_digest ||
+        rr.file_offset !== range.file_offset ||
+        rr.capacity !== range.capacity ||
+        rr.used_length !== range.used_length
+      ) {
+        return new Map<string, RangeRecord>();
       }
     }
+  }
+  if (projectCatalogCount !== receiptCatalogById.size) {
+    return new Map<string, RangeRecord>();
   }
 
   for (let i = 0; i < receipt.ranges.length; i++) {
     const rr = receipt.ranges[i]!;
-    cached.set(rr.range_id, rr.digest);
+    cached.set(rr.range_id, rr);
   }
   return cached;
 }
@@ -182,16 +204,49 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
   }
   const project = loaded.project;
 
-  // Read exceptions.json (if present) once for both receipt validation and audit.
+  // Read and validate exceptions.json (if present) up front, failing closed immediately on
+  // symlink/oversized/malformed ledgers before any caching or verification runs.
   const exFile = readProjectExceptions(project.dir);
+  if (exFile.kind === "error") {
+    return {
+      ok: false,
+      code: exFile.code,
+      message: exFile.message,
+      project: project.dir,
+      target: project.file.target,
+      abi: project.file.abi,
+      elf: null,
+      derived_syscalls: [],
+      ranges: [],
+      cached_ranges: 0,
+      verified_ranges: 0,
+      audit: null,
+      lint: { checked: false, ok: true, problems: [] },
+    };
+  }
   let ledger: ExceptionsLedger | null = null;
   let exceptionsText: string | null = null;
   if (exFile.kind === "present") {
     exceptionsText = exFile.text;
     const parsed = parseExceptionsJson(exFile.text);
-    if (parsed.ok) {
-      ledger = parsed.ledger;
+    if (parsed.ok === false) {
+      return {
+        ok: false,
+        code: parsed.code,
+        message: parsed.message,
+        project: project.dir,
+        target: project.file.target,
+        abi: project.file.abi,
+        elf: null,
+        derived_syscalls: [],
+        ranges: [],
+        cached_ranges: 0,
+        verified_ranges: 0,
+        audit: null,
+        lint: { checked: false, ok: true, problems: [] },
+      };
     }
+    ledger = parsed.ledger;
   }
 
   const rangesWithExceptions = new Set<string>();
@@ -201,7 +256,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     }
   }
 
-  const cachedDigests = authenticatedRangeDigests(
+  const cachedRecords = authenticatedRangeRecords(
     project,
     options.verifierVersion,
     exceptionsText,
@@ -362,11 +417,15 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       }
 
       const bytes = usedBytes(project.app, range);
-      const cachedDigest = cachedDigests.get(range.range_id);
+      const cachedRec = cachedRecords.get(range.range_id);
       const canUseCache =
-        cachedDigest !== undefined &&
+        cachedRec !== undefined &&
         !rangesWithExceptions.has(range.range_id) &&
-        digestBytes(bytes) === cachedDigest;
+        cachedRec.file_offset === range.file_offset &&
+        cachedRec.capacity === range.capacity &&
+        cachedRec.used_length === range.used_length &&
+        sameEdges(cachedRec.allowed_edges, range.allowed_edges) &&
+        digestBytes(bytes) === cachedRec.digest;
 
       if (canUseCache) {
         cachedCount += 1;
@@ -417,6 +476,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         ok: res.ok,
         code: res.code,
         offset: res.offset,
+        bytesHex: res.bytesHex,
         message: res.message,
       };
       failureFacts.push(fact);

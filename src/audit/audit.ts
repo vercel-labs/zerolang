@@ -22,6 +22,7 @@ import { isWasmTarget } from "../wasm/targets.ts";
 import {
   EXCEPTION_KINDS,
   exceptionKindWaivesCode,
+  isBannedNonOverridableBytes,
   isNonOverridableCode,
   parseExceptionsJson,
   parseSourceUnsafeMarkers,
@@ -77,6 +78,7 @@ export type RangeFailureFact = {
   ok: boolean;
   code: string;
   offset: number | null;
+  bytesHex?: string | null;
   message: string;
 };
 
@@ -136,8 +138,23 @@ function verifyRangeForAudit(project: Project, range: RangeSpec): RangeFailureFa
     ok: res.ok,
     code: res.code,
     offset: res.offset,
+    bytesHex: res.bytesHex,
     message: res.message,
   };
+}
+
+/**
+ * Checks whether a single approved exception entry covers a specific failing verdict.
+ * Fails closed on `offset === null`, non-overridable codes, and permanently banned opcodes.
+ */
+function entryCoversFailure(entry: ExceptionEntry, verdict: RangeFailureFact): boolean {
+  if (verdict.ok) return false;
+  if (isNonOverridableCode(verdict.code)) return false;
+  if (entry.range_id !== verdict.range_id) return false;
+  if (!exceptionKindWaivesCode(entry.kind, verdict.code)) return false;
+  if (isBannedNonOverridableBytes(verdict.bytesHex, entry.kind)) return false;
+  if (verdict.offset === null) return false;
+  return verdict.offset >= entry.offset && verdict.offset < entry.offset + entry.length;
 }
 
 /**
@@ -150,12 +167,10 @@ export function coveringExceptionForFailure(
 ): ExceptionEntry | null {
   if (ledger === null || verdict.ok) return null;
   if (isNonOverridableCode(verdict.code)) return null;
+  if (verdict.offset === null) return null;
   for (let i = 0; i < ledger.exceptions.length; i++) {
     const entry = ledger.exceptions[i]!;
-    if (entry.range_id !== verdict.range_id) continue;
-    if (!exceptionKindWaivesCode(entry.kind, verdict.code)) continue;
-    if (verdict.offset === null) return entry;
-    if (verdict.offset >= entry.offset && verdict.offset < entry.offset + entry.length) {
+    if (entryCoversFailure(entry, verdict)) {
       return entry;
     }
   }
@@ -315,6 +330,15 @@ export function auditProject(options: AuditOptions): AuditReport {
             'exception "' + entry.id + '" is unnecessary because range "' + range.range_id +
             '" verifies without waiving any check',
         });
+      } else if (verdict !== undefined && !verdict.ok && !entryCoversFailure(entry, verdict)) {
+        problems.push({
+          code: "exception-unused",
+          id: entry.id,
+          range_id: entry.range_id,
+          offset: entry.offset,
+          message:
+            'exception "' + entry.id + '" does not cover a waivable failure in range "' + range.range_id + '"',
+        });
       }
 
       const fuzzHits =
@@ -388,6 +412,17 @@ export function auditProject(options: AuditOptions): AuditReport {
         message:
           'line ' + String(marker.line) + ': inline @unsafe "' + marker.id + '" starts at offset ' +
           String(marker.offset) + ", but exceptions.json pins offset " + String(approved.offset),
+      });
+    }
+    if (marker.bytes_sha256 !== approved.bytes_sha256) {
+      problems.push({
+        code: "exception-stale",
+        id: marker.id,
+        range_id: approved.range_id,
+        offset: marker.offset,
+        message:
+          'line ' + String(marker.line) + ': inline @unsafe "' + marker.id + '" source bytes digest ' +
+          marker.bytes_sha256 + " disagrees with exceptions.json " + approved.bytes_sha256,
       });
     }
   }

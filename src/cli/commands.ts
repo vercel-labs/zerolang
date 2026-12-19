@@ -547,6 +547,17 @@ function projectProfile(project: Project): LeafProfile {
   return profileForAbi(project.file.abi, arch) ?? defaultProfileForArch(arch);
 }
 
+/** Reads optional `exceptions.json` text for receipt verification, failing closed on error. */
+function projectExceptionsText(
+  dir: string,
+): { ok: true; text: string | null } | { ok: false; code: string; message: string } {
+  const ex = readProjectExceptions(dir);
+  if (ex.kind === "error") {
+    return { ok: false, code: ex.code, message: ex.message };
+  }
+  return { ok: true, text: ex.kind === "present" ? ex.text : null };
+}
+
 function buildReceipt(
   project: Project,
   parent: string | null,
@@ -1354,7 +1365,13 @@ function observeCommand(args: Args): number {
   if (key === null) {
     return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
   }
-  const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, key);
+  const exRes = projectExceptionsText(project.dir);
+  if (exRes.ok === false) return refuse(exRes.code, exRes.message);
+  const checked = checkReceipt(
+    revision.sealed,
+    { app: revision.app, intent: project.intent, tests: project.tests, exceptions: exRes.text },
+    key,
+  );
   if (checked.ok === false) {
     return refuse("receipt-untrusted", checked.message);
   }
@@ -1624,9 +1641,11 @@ function editCommand(args: Args): number {
   if (sameBytes(project.app, accepted.app) === false) {
     return refuse("stale-base", "the working image is not revision " + base);
   }
+  const exRes = projectExceptionsText(project.dir);
+  if (exRes.ok === false) return refuse(exRes.code, exRes.message);
   const authenticated = checkReceipt(
     accepted.sealed,
-    { app: accepted.app, intent: project.intent, tests: project.tests },
+    { app: accepted.app, intent: project.intent, tests: project.tests, exceptions: exRes.text },
     key,
   );
   if (authenticated.ok === false) {
@@ -1806,9 +1825,11 @@ function writeCommand(args: Args): number {
   // criteria were kept beside the image has none, and the working files stand in for it.
   const acceptedIntent = accepted.intent === null ? project.intent : accepted.intent;
   const acceptedTests = accepted.tests === null ? project.tests : accepted.tests;
+  const exRes = projectExceptionsText(project.dir);
+  if (exRes.ok === false) return refuse(exRes.code, exRes.message);
   const authenticated = checkReceipt(
     accepted.sealed,
-    { app: accepted.app, intent: acceptedIntent, tests: acceptedTests },
+    { app: accepted.app, intent: acceptedIntent, tests: acceptedTests, exceptions: exRes.text },
     key,
   );
   if (authenticated.ok === false) {
@@ -2218,7 +2239,13 @@ function testCommand(args: Args): number {
     if (revision.ok === false) {
       return refuse(revision.code, revision.message);
     }
-    const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, key);
+    const exRes = projectExceptionsText(project.dir);
+    if (exRes.ok === false) return refuse(exRes.code, exRes.message);
+    const checked = checkReceipt(
+      revision.sealed,
+      { app: revision.app, intent: project.intent, tests: project.tests, exceptions: exRes.text },
+      key,
+    );
     if (checked.ok === false) {
       return refuse("receipt-untrusted", checked.message);
     }
@@ -2345,7 +2372,13 @@ function receiptCommand(args: Args): number {
   if (sameBytes(project.app, revision.app) === false) {
     return refuse("stale-base", "the working image is not revision " + current);
   }
-  const checked = checkReceipt(revision.sealed, { app: revision.app, intent: project.intent, tests: project.tests }, key);
+  const exRes = projectExceptionsText(project.dir);
+  if (exRes.ok === false) return refuse(exRes.code, exRes.message);
+  const checked = checkReceipt(
+    revision.sealed,
+    { app: revision.app, intent: project.intent, tests: project.tests, exceptions: exRes.text },
+    key,
+  );
   if (checked.ok === false) {
     emit(JSON.stringify({ ok: false, code: checked.code, message: checked.message, field: checked.field, problems: checked.problems }, null, 2));
     return EXIT_REJECTED;
@@ -2446,7 +2479,13 @@ function rollbackCommand(args: Args): number {
   // moves.
   const targetIntent = revision.intent === null ? project.intent : revision.intent;
   const targetTests = revision.tests === null ? project.tests : revision.tests;
-  const checked = checkReceipt(revision.sealed, { app: revision.app, intent: targetIntent, tests: targetTests }, key);
+  const exRes = projectExceptionsText(project.dir);
+  if (exRes.ok === false) return refuse(exRes.code, exRes.message);
+  const checked = checkReceipt(
+    revision.sealed,
+    { app: revision.app, intent: targetIntent, tests: targetTests, exceptions: exRes.text },
+    key,
+  );
   if (checked.ok === false) {
     return refuse("receipt-untrusted", checked.message);
   }
@@ -2556,9 +2595,11 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   if (sameBytes(project.app, accepted.app) === false) {
     return refuse("stale-base", "the working image is not revision " + base);
   }
+  const exRes = projectExceptionsText(project.dir);
+  if (exRes.ok === false) return refuse(exRes.code, exRes.message);
   const authenticated = checkReceipt(
     accepted.sealed,
-    { app: accepted.app, intent: project.intent, tests: project.tests },
+    { app: accepted.app, intent: project.intent, tests: project.tests, exceptions: exRes.text },
     key,
   );
   if (authenticated.ok === false) {

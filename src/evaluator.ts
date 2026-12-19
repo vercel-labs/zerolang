@@ -1405,32 +1405,71 @@ function validateWasmCommand(args: readonly string[]): number {
   return result.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+const MAX_SOURCE_TEXT_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Reads a regular text file up to `maxBytes` via `openSync(REGULAR_READ_FLAGS)` + `fstatSync`
+ * + bounded `readSync`, refusing symlinks, devices, FIFOs, and oversized inputs without TOCTOU.
+ */
+function readBoundedTextFile(
+  path: string,
+  maxBytes: number,
+): { ok: true; text: string } | { ok: false; message: string } {
+  let fd = -1;
+  try {
+    fd = openSync(path, REGULAR_READ_FLAGS);
+  } catch (error) {
+    return { ok: false, message: (error as Error).message };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, message: path + " must be a regular file" };
+    }
+    if (st.size > maxBytes) {
+      return { ok: false, message: path + " exceeds " + String(maxBytes) + "-byte limit" };
+    }
+    const buf = Buffer.allocUnsafe(maxBytes + 1);
+    let total = 0;
+    while (total <= maxBytes) {
+      const n = readSync(fd, buf, total, maxBytes + 1 - total, null);
+      if (n <= 0) break;
+      total += n;
+    }
+    if (total > maxBytes) {
+      return { ok: false, message: path + " exceeds " + String(maxBytes) + "-byte limit" };
+    }
+    return { ok: true, text: buf.subarray(0, total).toString("utf8") };
+  } catch (error) {
+    return { ok: false, message: (error as Error).message };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Parses per-exception hit counts from a `zero fuzz --project` JSON report. */
 function parseFuzzHitsFile(path: string): Map<string, number> | null {
-  try {
-    const text = readFileSync(path, "utf8");
-    const parsed = parseJson(text);
-    if (parsed.ok === false) return null;
-    const root = asObj(parsed.value);
-    if (root === null) return null;
-    const cov = asObj(objGet(root, "exception_coverage"));
-    if (cov === null) return null;
-    const hitsArr = asArr(objGet(cov, "hits"));
-    if (hitsArr === null) return null;
-    const out = new Map<string, number>();
-    for (let i = 0; i < hitsArr.length; i++) {
-      const item = asObj(hitsArr[i] as JsonValue);
-      if (item === null) continue;
-      const id = asString(objGet(item, "id"));
-      const count = asSafeInt(objGet(item, "hits"));
-      if (id !== null && count !== null && count >= 0) {
-        out.set(id, count);
-      }
+  const file = readBoundedTextFile(path, MAX_JSON_CHARS);
+  if (file.ok === false) return null;
+  const parsed = parseJson(file.text);
+  if (parsed.ok === false) return null;
+  const root = asObj(parsed.value);
+  if (root === null) return null;
+  const cov = asObj(objGet(root, "exception_coverage"));
+  if (cov === null) return null;
+  const hitsArr = asArr(objGet(cov, "hits"));
+  if (hitsArr === null) return null;
+  const out = new Map<string, number>();
+  for (let i = 0; i < hitsArr.length; i++) {
+    const item = asObj(hitsArr[i] as JsonValue);
+    if (item === null) continue;
+    const id = asString(objGet(item, "id"));
+    const count = asSafeInt(objGet(item, "hits"));
+    if (id !== null && count !== null && count >= 0) {
+      out.set(id, count);
     }
-    return out;
-  } catch {
-    return null;
   }
+  return out;
 }
 
 function auditCommand(args: readonly string[]): number {
@@ -1448,11 +1487,11 @@ function auditCommand(args: readonly string[]): number {
   }
   let sourceText: string | null = null;
   if (sourceArg !== null) {
-    try {
-      sourceText = readFileSync(sourceArg, "utf8");
-    } catch (error) {
-      return usageError("cannot read --source " + sourceArg + ": " + (error as Error).message);
+    const read = readBoundedTextFile(sourceArg, MAX_SOURCE_TEXT_BYTES);
+    if (read.ok === false) {
+      return usageError("cannot read --source " + sourceArg + ": " + read.message);
     }
+    sourceText = read.text;
   }
   let fuzzHitsById: Map<string, number> | null = null;
   if (fuzzReportArg !== null) {
@@ -1523,11 +1562,11 @@ function projectVerifyCommand(args: readonly string[]): number {
   }
   let sourceText: string | null = null;
   if (sourceArg !== null) {
-    try {
-      sourceText = readFileSync(sourceArg, "utf8");
-    } catch (error) {
-      return usageError("cannot read --source " + sourceArg + ": " + (error as Error).message);
+    const read = readBoundedTextFile(sourceArg, MAX_SOURCE_TEXT_BYTES);
+    if (read.ok === false) {
+      return usageError("cannot read --source " + sourceArg + ": " + read.message);
     }
+    sourceText = read.text;
   }
   const report = verifyProject({
     projectDir: projectArg,

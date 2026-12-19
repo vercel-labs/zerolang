@@ -1,0 +1,245 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { parseSourceUnsafeMarkers } from "../src/audit/exceptions.ts";
+import { digestBytes } from "../src/receipt/receipt.ts";
+import { deriveAllowedSyscalls } from "../src/verify/syscalls.ts";
+import { runCli } from "./harness.ts";
+
+function fresh(prefix: string = "zerolang-p2-sec-"): string {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+function parseOut(res: { stdout: string }): Record<string, unknown> {
+  return JSON.parse(res.stdout) as Record<string, unknown>;
+}
+
+test("repro 1: untrusted tests/fuzz.json cannot widen seccomp allow_syscalls beyond verified derived syscalls", () => {
+  const dir = fresh("zerolang-sec-fuzz-");
+  assert.equal(runCli(["new", dir, "--template", "elf64-pie-cet"]).status, 0);
+
+  // Attacker writes a widened allow_syscalls list into untrusted tests/fuzz.json
+  writeFileSync(
+    join(dir, "tests", "fuzz.json"),
+    JSON.stringify({
+      schema: "zerolang-fuzz-v1",
+      seed: 1,
+      iterations: 2,
+      max_input: 64,
+      allow_syscalls: "read,write,openat,mmap,exit_group",
+    }),
+  );
+  const res = runCli(["fuzz", "--project", dir, "--iterations", "2", "--seed", "1"]);
+  assert.equal(res.status, 1, "untrusted fuzz.json widening allow_syscalls must be refused");
+  const json = parseOut(res);
+  assert.equal(json.ok, false);
+  assert.equal(json.code, "fuzz-config-invalid");
+
+  // Also test "elf-static" widening in untrusted fuzz.json
+  writeFileSync(
+    join(dir, "tests", "fuzz.json"),
+    JSON.stringify({
+      schema: "zerolang-fuzz-v1",
+      seed: 1,
+      iterations: 2,
+      max_input: 64,
+      allow_syscalls: "elf-static",
+    }),
+  );
+  const res2 = runCli(["fuzz", "--project", dir, "--iterations", "2", "--seed", "1"]);
+  assert.equal(res2.status, 1, "untrusted fuzz.json requesting elf-static must be refused");
+  assert.equal(parseOut(res2).code, "fuzz-config-invalid");
+});
+
+test("repro 2: deriveAllowedSyscalls rejects arbitrary or comma-injected syscall:* strings", () => {
+  const derived = deriveAllowedSyscalls([
+    {
+      span_id: "malicious",
+      span_kind: "catalog",
+      file_offset: 0x1000,
+      bytes_hex: "0f 05",
+      encoding: "syscall",
+      allowed: true,
+      side_effect_class: "syscall:read,execve,socket",
+    },
+    {
+      span_id: "execve_site",
+      span_kind: "catalog",
+      file_offset: 0x1010,
+      bytes_hex: "0f 05",
+      encoding: "syscall",
+      allowed: true,
+      side_effect_class: "syscall:execve",
+    },
+  ]);
+  assert.equal(derived.includes("execve"), false, "execve must never be derived");
+  assert.equal(derived.includes("socket"), false, "socket must never be derived");
+  assert.equal(derived.some((s) => s.indexOf(",") >= 0), false, "comma-injected syscall name must be rejected");
+});
+
+test("repro 3: opcode-ext exception cannot waive banned opcodes (ud2/hlt/int/sysenter) in a raw-range project", () => {
+  const dir = fresh("zerolang-sec-banned-");
+  mkdirSync(join(dir, "tests"), { recursive: true });
+  // Raw range containing ud2 (`0f 0b`) + ret (`c3`) — no ELF header, so only verifyLeaf + audit runs
+  const code = [0x0f, 0x0b, 0xc3];
+  writeFileSync(join(dir, "app"), Buffer.from(code));
+  writeFileSync(join(dir, "intent.md"), "# raw range\n");
+  writeFileSync(join(dir, "tests", "public.json"), '{"cases":[]}\n');
+  writeFileSync(
+    join(dir, "project.json"),
+    JSON.stringify({
+      schema: "zerolang-project-v1",
+      target: "linux-x86_64",
+      abi: "zerolang-leaf-v1",
+      ranges: [{ range_id: "r0", file_offset: 0, capacity: 3, used_length: 3, allowed_edges: [] }],
+    }),
+  );
+  writeFileSync(
+    join(dir, "exceptions.json"),
+    JSON.stringify({
+      schema: "zerolang-exceptions-v1",
+      max_exceptions: 1,
+      exceptions: [
+        {
+          id: "smuggle-ud2",
+          range_id: "r0",
+          offset: 0,
+          length: 2,
+          bytes_sha256: digestBytes([0x0f, 0x0b]),
+          kind: "opcode-ext",
+          invariant: "trying to waive banned ud2",
+          mitigation: "none",
+          reviewed_by: "attacker",
+        },
+      ],
+    }),
+  );
+
+  const res = runCli(["verify", "--project", dir, "--full"]);
+  assert.equal(res.status, 1, "opcode-ext must NEVER waive banned ud2");
+  assert.equal(parseOut(res).ok, false);
+});
+
+test("repro 4: rogue exceptions.json added after receipt publication is detected by zero receipt", () => {
+  const dir = fresh("zerolang-sec-receipt-");
+  assert.equal(runCli(["new", dir, "--template", "elf64-pie-cet"]).status, 0);
+  // Drop an unauthenticated exceptions.json into the project directory
+  writeFileSync(
+    join(dir, "exceptions.json"),
+    JSON.stringify({
+      schema: "zerolang-exceptions-v1",
+      max_exceptions: 1,
+      exceptions: [],
+    }),
+  );
+  const res = runCli(["receipt", "--project", dir]);
+  assert.equal(res.status, 1, "zero receipt must reject unauthenticated exceptions.json");
+  assert.equal(parseOut(res).code, "receipt-untrusted");
+});
+
+test("repro 5: audit rejects unused exception pointing at harmless offset and rejects --source bytes diverging from app", () => {
+  const dir = fresh("zerolang-sec-audit-");
+  assert.equal(runCli(["new", dir, "--template", "elf64-pie-cet"]).status, 0);
+  const appPath = join(dir, "app");
+  const appBytes = Buffer.from(readFileSync(appPath));
+  const leafOff = 0x1100;
+  // Offset 0..2: unguarded read (`0f b6 07`), Offset 3: `90` (nop), Offset 4: `c3` (ret)
+  appBytes[leafOff] = 0x0f;
+  appBytes[leafOff + 1] = 0xb6;
+  appBytes[leafOff + 2] = 0x07;
+  appBytes[leafOff + 3] = 0x90;
+  appBytes[leafOff + 4] = 0xc3;
+  writeFileSync(appPath, appBytes);
+  // Update used_length to 5 in project.json
+  const proj = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+  proj.ranges[0].used_length = 5;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(proj, null, 2));
+
+  // Exception points at harmless nop at offset 3 instead of failing offset 0 -> must fail as exception-unused
+  writeFileSync(
+    join(dir, "exceptions.json"),
+    JSON.stringify({
+      schema: "zerolang-exceptions-v1",
+      max_exceptions: 1,
+      exceptions: [
+        {
+          id: "wrong-offset",
+          range_id: "leaf_main",
+          offset: 3,
+          length: 1,
+          bytes_sha256: digestBytes([0x90]),
+          kind: "mem-bounds",
+          invariant: "points at harmless nop",
+          mitigation: "none",
+          reviewed_by: "reviewer",
+        },
+      ],
+    }),
+  );
+  const auditUnused = runCli(["audit", "--project", dir]);
+  assert.equal(auditUnused.status, 1, "exception not covering failing site must fail audit");
+  assert.equal(parseOut(auditUnused).code, "exception-unused");
+
+  // Now point exception at real failing offset 0, but pass a --source file whose bytes at offset 0 are innocent nops
+  writeFileSync(
+    join(dir, "exceptions.json"),
+    JSON.stringify({
+      schema: "zerolang-exceptions-v1",
+      max_exceptions: 1,
+      exceptions: [
+        {
+          id: "real-site",
+          range_id: "leaf_main",
+          offset: 0,
+          length: 3,
+          bytes_sha256: digestBytes([0x0f, 0xb6, 0x07]),
+          kind: "mem-bounds",
+          invariant: "bounds checked by caller",
+          mitigation: "fuzzing",
+          reviewed_by: "reviewer",
+        },
+      ],
+    }),
+  );
+  const decoySrc = join(dir, "decoy.hex");
+  writeFileSync(decoySrc, "0000: 90 90 90 ; @unsafe(id=real-site, kind=mem-bounds) fake nops\n0003: 90\n0004: c3\n");
+  const auditDecoy = runCli(["audit", "--project", dir, "--source", decoySrc, "--range", "leaf_main"]);
+  assert.equal(auditDecoy.status, 1, "decoy --source bytes disagreeing with app must fail audit");
+  assert.equal(parseOut(auditDecoy).code, "exception-stale");
+});
+
+test("repro 6: malformed @unsafe comments fail closed and NaN --timeout-ms is rejected as usage error", () => {
+  const malformed = parseSourceUnsafeMarkers("0000: 90 ; @unsafe (id=foo, kind=mem-bounds) nop\n", "bad.hex");
+  assert.equal(malformed.ok, false, "malformed @unsafe comment must fail closed, not be silently ignored");
+
+  const dir = fresh("zerolang-sec-nan-");
+  assert.equal(runCli(["new", dir, "--template", "elf64-pie-cet"]).status, 0);
+  const nanRes = runCli(["fuzz", "--project", dir, "--timeout-ms", "NaN"]);
+  assert.equal(nanRes.status, 2, "NaN --timeout-ms must be refused with exit 2");
+});
+
+test("repro 7: relocating an authored range in project.json invalidates receipt cache during zero verify", () => {
+  const dir = fresh("zerolang-sec-cache-");
+  assert.equal(runCli(["new", dir, "--template", "elf64-pie-cet"]).status, 0);
+  // Copy leaf_main's exact bytes to a shifted file_offset inside the same image and edit project.json
+  // without changing leaf_main's bytes -> receipt cache MUST NOT skip verification!
+  const projPath = join(dir, "project.json");
+  const proj = JSON.parse(readFileSync(projPath, "utf8"));
+  const origOff = proj.ranges[0].file_offset;
+  const app = Buffer.from(readFileSync(join(dir, "app")));
+  const slice = app.subarray(origOff, origOff + proj.ranges[0].used_length);
+  // Shift range by +4 bytes (inside RX segment) with identical bytes
+  const newOff = origOff + 4;
+  slice.copy(app, newOff);
+  writeFileSync(join(dir, "app"), app);
+  proj.ranges[0].file_offset = newOff;
+  proj.ranges[0].capacity = proj.ranges[0].capacity - 4;
+  writeFileSync(projPath, JSON.stringify(proj, null, 2));
+
+  const res = runCli(["verify", "--project", dir]);
+  const json = parseOut(res) as { cached_ranges: number; ok: boolean };
+  assert.equal(json.cached_ranges, 0, "relocated range must not hit receipt cache");
+});

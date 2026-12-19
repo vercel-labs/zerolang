@@ -8,13 +8,14 @@
  * (`wasm32`), and measures how many reviewed exceptions in `exceptions.json` were hit
  * using `guest-exec` hardware breakpoints (`MAX_DEBUG_SLOTS = 4` per batch).
  */
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { readProjectExceptions } from "../audit/audit.ts";
 import { parseExceptionsJson } from "../audit/exceptions.ts";
 import {
+  MAX_JSON_CHARS,
   asArr,
   asBool,
   asObj,
@@ -48,6 +49,12 @@ import { caseInput, createRng } from "./inputs.ts";
 import { runFuzz, type FuzzReport } from "./runner.ts";
 
 export const FUZZ_CONFIG_SCHEMA = "zerolang-fuzz-v1";
+const MAX_FUZZ_ITERATIONS = 100000;
+const MAX_FUZZ_ARGV = 64;
+const MAX_FUZZ_ARG_BYTES = 4096;
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
 
 export type ProjectFuzzConfig = {
   seed: number;
@@ -124,14 +131,35 @@ function readFuzzConfig(
     return { ok: true, config: defaultConfig() };
   }
   let text: string;
+  let fd = -1;
   try {
-    const st = lstatSync(path);
-    if (st.isSymbolicLink() || !st.isFile()) {
+    fd = openSync(path, REGULAR_READ_FLAGS);
+  } catch (error) {
+    return { ok: false, code: "fuzz-config-invalid", detail: "cannot open tests/fuzz.json: " + (error as Error).message };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
       return { ok: false, code: "fuzz-config-invalid", detail: "tests/fuzz.json must be a regular file" };
     }
-    text = readFileSync(path, "utf8");
+    if (st.size > MAX_JSON_CHARS) {
+      return { ok: false, code: "fuzz-config-invalid", detail: "tests/fuzz.json exceeds " + String(MAX_JSON_CHARS) + "-byte limit" };
+    }
+    const buf = Buffer.allocUnsafe(MAX_JSON_CHARS + 1);
+    let total = 0;
+    while (total <= MAX_JSON_CHARS) {
+      const n = readSync(fd, buf, total, MAX_JSON_CHARS + 1 - total, null);
+      if (n <= 0) break;
+      total += n;
+    }
+    if (total > MAX_JSON_CHARS) {
+      return { ok: false, code: "fuzz-config-invalid", detail: "tests/fuzz.json exceeds " + String(MAX_JSON_CHARS) + "-byte limit" };
+    }
+    text = buf.subarray(0, total).toString("utf8");
   } catch (error) {
     return { ok: false, code: "fuzz-config-invalid", detail: "cannot read tests/fuzz.json: " + (error as Error).message };
+  } finally {
+    closeSync(fd);
   }
   const parsed = parseJson(text);
   if (parsed.ok === false) {
@@ -155,7 +183,9 @@ function readFuzzConfig(
   const iterations = objGet(root, "iterations");
   if (iterations !== null) {
     const v = asSafeInt(iterations);
-    if (v === null || v < 1) return { ok: false, code: "fuzz-config-invalid", detail: "iterations must be a positive integer" };
+    if (v === null || v < 1 || v > MAX_FUZZ_ITERATIONS) {
+      return { ok: false, code: "fuzz-config-invalid", detail: "iterations must be an integer between 1 and " + String(MAX_FUZZ_ITERATIONS) };
+    }
     cfg.iterations = v;
   }
   const maxInput = objGet(root, "max_input");
@@ -169,11 +199,15 @@ function readFuzzConfig(
   const rawArgv = objGet(root, "argv");
   if (rawArgv !== null) {
     const arr = asArr(rawArgv);
-    if (arr === null) return { ok: false, code: "fuzz-config-invalid", detail: "argv must be an array of strings" };
+    if (arr === null || arr.length > MAX_FUZZ_ARGV) {
+      return { ok: false, code: "fuzz-config-invalid", detail: "argv must be an array of at most " + String(MAX_FUZZ_ARGV) + " strings" };
+    }
     const out: string[] = [];
     for (let i = 0; i < arr.length; i++) {
       const s = asString(arr[i] as JsonValue);
-      if (s === null) return { ok: false, code: "fuzz-config-invalid", detail: "argv entries must be strings" };
+      if (s === null || s.length > MAX_FUZZ_ARG_BYTES) {
+        return { ok: false, code: "fuzz-config-invalid", detail: "argv entries must be strings up to " + String(MAX_FUZZ_ARG_BYTES) + " bytes" };
+      }
       out.push(s);
     }
     cfg.argv = out;
@@ -374,14 +408,61 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     arch,
   });
   const derivedSyscalls = elfCheck.ok ? deriveAllowedSyscalls(elfCheck.syscalls) : [];
-  const chosenSyscalls =
-    options.allowSyscalls !== undefined && options.allowSyscalls !== null
-      ? options.allowSyscalls
-      : cfg.allowSyscalls !== null && cfg.allowSyscalls !== "derived"
-        ? cfg.allowSyscalls
-        : derivedSyscalls.length > 0
-          ? derivedSyscalls.join(",")
-          : "elf-static";
+  let chosenSyscalls: string;
+  if (options.allowSyscalls !== undefined && options.allowSyscalls !== null) {
+    // Explicit CLI `--allow-syscalls` supplied by the trusted caller.
+    chosenSyscalls = options.allowSyscalls;
+  } else {
+    // Without an explicit caller override, fail closed on unverified ELF images rather than
+    // silently falling back to a broader seccomp allowlist.
+    if (elfCheck.ok === false || derivedSyscalls.length === 0) {
+      return {
+        kind: "refusal",
+        code: elfCheck.ok ? "elf-syscall" : elfCheck.code,
+        detail: elfCheck.ok
+          ? "no verified syscalls could be derived for project app"
+          : "cannot derive seccomp allowlist for unverified ELF: " + elfCheck.message,
+        status: 1,
+      };
+    }
+    // Untrusted `tests/fuzz.json` may only request "derived" or a strict subset of
+    // `derivedSyscalls`; widening beyond the verified span syscalls is refused.
+    if (cfg.allowSyscalls === null || cfg.allowSyscalls === "derived") {
+      chosenSyscalls = derivedSyscalls.join(",");
+    } else {
+      const requested =
+        cfg.allowSyscalls === "leaf"
+          ? ["read", "write", "exit_group", "rt_sigreturn"]
+          : cfg.allowSyscalls.split(",");
+      const narrowed: string[] = [];
+      for (let i = 0; i < requested.length; i++) {
+        const name = (requested[i] as string).trim();
+        if (name.length === 0 || derivedSyscalls.indexOf(name) < 0) {
+          return {
+            kind: "refusal",
+            code: "fuzz-config-invalid",
+            detail:
+              'tests/fuzz.json allow_syscalls entry "' +
+              name +
+              '" is not in the verified derived syscall set (' +
+              derivedSyscalls.join(",") +
+              ")",
+            status: 1,
+          };
+        }
+        if (narrowed.indexOf(name) < 0) narrowed.push(name);
+      }
+      if (narrowed.length === 0) {
+        return {
+          kind: "refusal",
+          code: "fuzz-config-invalid",
+          detail: "tests/fuzz.json allow_syscalls must name at least one verified syscall",
+          status: 1,
+        };
+      }
+      chosenSyscalls = narrowed.join(",");
+    }
+  }
 
   const limits: GuestLimits = clampLimits({
     timeoutMs: options.timeoutMs ?? 1000,

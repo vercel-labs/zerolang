@@ -9,10 +9,11 @@
  * Inline `@unsafe(...)` / `@unsafe-begin(...)` / `@unsafe-end(...)` comments are strictly
  * read-only claims: they emit zero bytes and never alter decoding or instruction framing.
  */
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  MAX_JSON_CHARS,
   asArr,
   asObj,
   asSafeInt,
@@ -21,7 +22,7 @@ import {
   parseJson,
   type JsonValue,
 } from "../catalog/json.ts";
-import { digestText } from "../receipt/receipt.ts";
+import { digestBytes, digestText } from "../receipt/receipt.ts";
 import { parseHexWithMap } from "../verify/source-map.ts";
 
 export const EXCEPTIONS_SCHEMA = "zerolang-exceptions-v1";
@@ -100,6 +101,7 @@ export type SourceUnsafeMarker = {
   offset: number;
   length: number;
   line: number;
+  bytes_sha256: string;
 };
 
 export type ParseMarkersResult =
@@ -165,9 +167,47 @@ export function exceptionKindWaivesCode(kind: ExceptionKind, code: string): bool
 }
 
 /**
+ * Checks whether the failing instruction's raw bytes represent a permanently banned
+ * non-overridable opcode (`ud2`, `hlt`, `int`/`int3`/`into`, `sysenter`, or `syscall`
+ * when not under a `raw-syscall` exception).
+ */
+export function isBannedNonOverridableBytes(
+  bytesHex: string | null | undefined,
+  kind: ExceptionKind,
+): boolean {
+  if (bytesHex === undefined || bytesHex === null) return false;
+  const norm = bytesHex.trim().toLowerCase();
+  if (norm.length === 0) return false;
+  if (
+    norm === "0f 0b" ||
+    norm.startsWith("0f 0b ") || // ud2
+    norm === "0f 34" ||
+    norm.startsWith("0f 34 ") || // sysenter
+    norm === "f4" ||
+    norm.startsWith("f4 ") || // hlt
+    norm === "cc" ||
+    norm.startsWith("cc ") || // int3
+    norm === "cd" ||
+    norm.startsWith("cd ") || // int imm8
+    norm === "ce" ||
+    norm.startsWith("ce ") // into
+  ) {
+    return true;
+  }
+  if (kind !== "raw-syscall" && (norm === "0f 05" || norm.startsWith("0f 05 "))) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Reads `exceptions.json` from a project directory without following symlinks.
  * Returns `{ kind: "absent" }` when the file does not exist.
  */
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
+
 export function readProjectExceptions(
   projectDir: string,
 ): { kind: "absent" } | { kind: "present"; text: string; sha256: string } | { kind: "error"; code: string; message: string } {
@@ -175,15 +215,44 @@ export function readProjectExceptions(
   if (!existsSync(path)) {
     return { kind: "absent" };
   }
+  let fd = -1;
   try {
-    const stat = lstatSync(path);
-    if (stat.isSymbolicLink() || !stat.isFile()) {
+    fd = openSync(path, REGULAR_READ_FLAGS);
+  } catch (error) {
+    return { kind: "error", code: "exception-invalid", message: "cannot open exceptions.json (must be a regular file, not a symlink): " + (error as Error).message };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) {
       return { kind: "error", code: "exception-invalid", message: "exceptions.json must be a regular file, not a symlink" };
     }
-    const text = readFileSync(path, "utf8");
+    if (stat.size > MAX_JSON_CHARS) {
+      return {
+        kind: "error",
+        code: "exception-invalid",
+        message: "exceptions.json exceeds " + String(MAX_JSON_CHARS) + "-byte limit",
+      };
+    }
+    const buf = Buffer.allocUnsafe(MAX_JSON_CHARS + 1);
+    let total = 0;
+    while (total <= MAX_JSON_CHARS) {
+      const n = readSync(fd, buf, total, MAX_JSON_CHARS + 1 - total, null);
+      if (n <= 0) break;
+      total += n;
+    }
+    if (total > MAX_JSON_CHARS) {
+      return {
+        kind: "error",
+        code: "exception-invalid",
+        message: "exceptions.json exceeds " + String(MAX_JSON_CHARS) + "-byte limit",
+      };
+    }
+    const text = buf.subarray(0, total).toString("utf8");
     return { kind: "present", text, sha256: digestText(text) };
   } catch (error) {
     return { kind: "error", code: "exception-invalid", message: "cannot read exceptions.json: " + (error as Error).message };
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -406,6 +475,23 @@ export function parseSourceUnsafeMarkers(text: string, sourceName: string = "sou
     const endIdx = comment.indexOf("@unsafe-end(");
     const singleIdx = beginIdx < 0 && endIdx < 0 ? comment.indexOf("@unsafe(") : -1;
 
+    if (beginIdx < 0 && endIdx < 0 && singleIdx < 0) {
+      return {
+        ok: false,
+        code: "exception-invalid",
+        message: "line " + String(rec.line) + ": malformed @unsafe directive; expected @unsafe(...), @unsafe-begin(...), or @unsafe-end(...)",
+        line: rec.line,
+      };
+    }
+    if ((beginIdx >= 0 && endIdx >= 0) || (beginIdx >= 0 && comment.indexOf("@unsafe-begin(", beginIdx + 14) >= 0) || (endIdx >= 0 && comment.indexOf("@unsafe-end(", endIdx + 12) >= 0) || (singleIdx >= 0 && comment.indexOf("@unsafe(", singleIdx + 8) >= 0)) {
+      return {
+        ok: false,
+        code: "exception-invalid",
+        message: "line " + String(rec.line) + ": at most one @unsafe directive is allowed per line",
+        line: rec.line,
+      };
+    }
+
     if (beginIdx >= 0) {
       if (openSpan !== null) {
         return {
@@ -486,6 +572,7 @@ export function parseSourceUnsafeMarkers(text: string, sourceName: string = "sou
         offset: openSpan.startByte,
         length: len,
         line: openSpan.line,
+        bytes_sha256: digestBytes(mapped.map.bytes.slice(openSpan.startByte, openSpan.endByte)),
       });
       openSpan = null;
       continue;
@@ -547,6 +634,7 @@ export function parseSourceUnsafeMarkers(text: string, sourceName: string = "sou
         offset: rec.startByte,
         length: len,
         line: rec.line,
+        bytes_sha256: digestBytes(mapped.map.bytes.slice(rec.startByte, rec.endByte)),
       });
       continue;
     }
