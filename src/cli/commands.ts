@@ -23,7 +23,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 import {
   DEFAULT_ARCH,
@@ -1973,7 +1973,7 @@ function insideDirectory(path: string, dir: string): boolean {
   } catch {
     return false;
   }
-  const prefix = root.endsWith("/") ? root : root + "/";
+  const prefix = root.endsWith(sep) ? root : root + sep;
   return real === root || real.startsWith(prefix);
 }
 

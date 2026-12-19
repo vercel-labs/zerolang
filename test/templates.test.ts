@@ -603,6 +603,28 @@ test("rollback refuses a criteria file that is a symlink and leaves the host fil
   assert.equal(readFileSync(join(snapshot, "tests", "public.json"), "utf8"), writtenTests);
 });
 
+test("a refused write restores the starter's criteria and keeps its receipt valid", () => {
+  const dir = newProject();
+  const intent = join(dir, "intent.md");
+  const tests = join(dir, "tests", "public.json");
+  const beforeIntent = readFileSync(intent, "utf8");
+  const beforeTests = readFileSync(tests, "utf8");
+
+  // Reusing the starter bytes with different criteria fails at publication, after
+  // both files have been written. Empty cases keep this runnable without a guest.
+  const files = writeFiles("48 89 f0 c3", '{"cases":[]}');
+  const refused = runCli([
+    "write", "--project", dir, "--range", "leaf_main", "--leaf-file", files.leafFile,
+    "--intent-file", files.intentFile, "--tests-file", files.testsFile,
+  ]);
+  assert.equal(refused.status, 1);
+  assert.equal(json(refused).code, "revision-exists");
+  assert.equal(readFileSync(intent, "utf8"), beforeIntent);
+  assert.equal(readFileSync(tests, "utf8"), beforeTests);
+  const receipt = runCli(["receipt", "--project", dir]);
+  assert.equal(receipt.status, 0, receipt.stdout + receipt.stderr);
+});
+
 test("a revision's criteria cannot be rewritten for the same bytes, even from the skeleton", () => {
   const dir = newProject();
   const starter = String(json(runCli(["revisions", "--project", dir])).current);
