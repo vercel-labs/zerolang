@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {
+      "name": "munmap_anon_rw",
+      "op": "munmap"
+    }
+  ]
+}

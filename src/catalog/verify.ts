@@ -2270,6 +2270,15 @@ export function verifyContractBytes(
     if (insn.opClass === "syscall") {
       syscallCount += 1;
       if (contract.verification_mode === "audited_syscall_primitive") {
+        if (arch.id === "linux-aarch64" && insn.immediate !== 0) {
+          return fail(
+            "opcode-not-allowed",
+            "linux-aarch64 audited_syscall_primitive bundles may only issue svc #0",
+            contract.id,
+            contract.version,
+            insn,
+          );
+        }
         continue;
       }
     }

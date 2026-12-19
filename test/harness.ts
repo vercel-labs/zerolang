@@ -76,6 +76,10 @@ export const CASES: readonly (readonly string[])[] = [
   ["verify-leaf", "--target", "linux-aarch64", "--hex", "020080d2 e10000b4 03144038 7f280071 41000054 42040091 210400f1 61ffff54 e00302aa c0035fd6"],
   ["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1", "--hex", "22ec7c92 030080d2 7f0002eb a2000054 0068e33c 63400091 7f0002eb a3ffff54 000080d2 c0035fd6"],
   ["verify-leaf", "--target", "linux-aarch64", "--hex", "01 00 00 d4 c0 03 5f d6"],
+  ["verify-leaf", "--target", "linux-aarch64", "--hex", "bf 3f 03 d5 c0 03 5f d6"],
+  ["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1", "--hex", "20 84 0c 0f c0 03 5f d6"],
+  ["catalog", "validate", "--dir", "catalog/sys-arm64/exit@0.0.0", "--json"],
+  ["catalog", "verify", "--dir", "catalog/sys-arm64/exit@0.0.0", "--json"],
   ["verify-leaf", "--target", "linux-aarch64", "--hex", "00 00 40 39 c0 03 5f d6"],
   ["verify-leaf", "--target", "linux-aarch64", "--hex", "ff 23 00 d1 e0 03 40 f9 ff 23 00 91 c0 03 5f d6"],
   [

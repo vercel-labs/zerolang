@@ -205,7 +205,8 @@ export function syscallPolicy(
         const hex = toHex([b0, b1, b2, b3]);
         const encoding: "svc" | "hvc" | "smc" =
           masked === 0xd4000001 ? "svc" : masked === 0xd4000002 ? "hvc" : "smc";
-        const allowed = encoding === "svc" && straddles === false && allowsRawSyscall(firstOwner);
+        const isSvcZero = word === 0xd4000001;
+        const allowed = isSvcZero && straddles === false && allowsRawSyscall(firstOwner);
         sites.push({
           span_id: firstOwner.span_id,
           span_kind: firstOwner.kind,

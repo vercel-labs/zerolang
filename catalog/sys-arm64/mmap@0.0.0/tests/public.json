@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {
+      "name": "mmap_anon_rw",
+      "op": "mmap"
+    }
+  ]
+}

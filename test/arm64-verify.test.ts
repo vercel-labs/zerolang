@@ -8,12 +8,13 @@
  * Every positive fixture is paired with negative fixtures that violate one invariant.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { runCli } from "./harness.ts";
+import { ROOT, runCli } from "./harness.ts";
 import { COUNT_NEWLINES_LEAF, LENGTH_LEAF, SPIN_LEAF, SVC_LEAF, WRITE_HELLO_LEAF } from "./emu/arm64-fixture.ts";
 
 const scratchDirs: string[] = [];
@@ -889,4 +890,191 @@ test("zero create, observe --flow, write, and receipt work end to end for linux-
   const receipt = runCli(["receipt", "--project", dir]);
   assert.equal(receipt.status, 0, receipt.stdout + receipt.stderr);
   assert.equal(parseJsonOut(receipt.stdout).ok, true);
+});
+
+/* ---- 8. Audited linux-aarch64 syscall primitive catalog bundles & standalone verify-elf ---- */
+
+const ARM64_SYSCALL_BUNDLES: readonly { id: string; dir: string; sideEffect: string }[] = [
+  { id: "sys-arm64/exit", dir: "catalog/sys-arm64/exit@0.0.0", sideEffect: "syscall:exit" },
+  { id: "sys-arm64/read", dir: "catalog/sys-arm64/read@0.0.0", sideEffect: "syscall:read" },
+  { id: "sys-arm64/write", dir: "catalog/sys-arm64/write@0.0.0", sideEffect: "syscall:write" },
+  { id: "sys-arm64/openat", dir: "catalog/sys-arm64/openat@0.0.0", sideEffect: "syscall:write" },
+  { id: "sys-arm64/close", dir: "catalog/sys-arm64/close@0.0.0", sideEffect: "syscall:write" },
+  { id: "sys-arm64/fstat", dir: "catalog/sys-arm64/fstat@0.0.0", sideEffect: "syscall:read" },
+  { id: "sys-arm64/newfstatat", dir: "catalog/sys-arm64/newfstatat@0.0.0", sideEffect: "syscall:read" },
+  { id: "sys-arm64/getcwd", dir: "catalog/sys-arm64/getcwd@0.0.0", sideEffect: "syscall:read" },
+  { id: "sys-arm64/getdents64", dir: "catalog/sys-arm64/getdents64@0.0.0", sideEffect: "syscall:read" },
+  { id: "sys-arm64/mmap", dir: "catalog/sys-arm64/mmap@0.0.0", sideEffect: "syscall:mmap_rw" },
+  { id: "sys-arm64/munmap", dir: "catalog/sys-arm64/munmap@0.0.0", sideEffect: "syscall:mmap_rw" },
+];
+
+test("all linux-aarch64 audited syscall primitive catalog bundles validate, verify, and fail closed on tampering", () => {
+  for (const spec of ARM64_SYSCALL_BUNDLES) {
+    const dir = join(ROOT, spec.dir);
+    const val = runCli(["catalog", "validate", "--dir", dir, "--json"]);
+    assert.equal(val.status, 0, `${spec.id} validate: ${val.stdout}${val.stderr}`);
+    const valJson = parseJsonOut(val.stdout);
+    assert.equal(valJson.ok, true);
+    assert.equal(valJson.id, spec.id);
+
+    const ver = runCli(["catalog", "verify", "--dir", dir, "--json"]);
+    assert.equal(ver.status, 0, `${spec.id} verify: ${ver.stdout}${ver.stderr}`);
+    const verJson = parseJsonOut(ver.stdout);
+    assert.equal(verJson.ok, true);
+    assert.equal(verJson.code, "audited-syscall-verified");
+
+    const hexPath = join(dir, "aarch64", "code.hex");
+    const fmt = runCli(["fmt", "--target", "linux-aarch64", "--file", hexPath, "--check"]);
+    assert.equal(fmt.status, 0, `${spec.id} fmt: ${fmt.stdout}${fmt.stderr}`);
+    const lint = runCli(["lint", "--target", "linux-aarch64", "--file", hexPath]);
+    assert.equal(lint.status, 0, `${spec.id} lint: ${lint.stdout}${lint.stderr}`);
+  }
+
+  // Negative: tampering a byte in aarch64/code.bin fails closed with catalog-digest-mismatch.
+  const scratch = makeScratch("zl-arm64-cat-tamper-");
+  const copy = join(scratch, "exit@0.0.0");
+  cpSync(join(ROOT, "catalog/sys-arm64/exit@0.0.0"), copy, { recursive: true });
+  const binPath = join(copy, "aarch64", "code.bin");
+  const raw = readFileSync(binPath);
+  raw[0] = (raw[0] as number) ^ 0x01;
+  writeFileSync(binPath, raw);
+  const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
+  assert.equal(bad.status, 1);
+  assert.equal(parseJsonOut(bad.stdout).code, "catalog-digest-mismatch");
+});
+
+test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aarch64 catalog ranges", () => {
+  const dir = makeScratch("zl-arm64-elf-syscall-");
+  // entry_main at 0x1000 (8 B): movz x0, #0 ; b +4 (-> 0x1008)
+  const ENTRY_HEX = "000080d2 01000014";
+  // catalog/sys-arm64/exit@0.0.0 at 0x1008 (12 B): movz w8, #0x5e ; svc #0 ; b -8
+  const EXIT_HEX = "c80b8052 010000d4 feffff17";
+
+  const writeProject = (catalogRanges: unknown[], ranges: unknown[]) => {
+    writeFileSync(
+      join(dir, "project.json"),
+      JSON.stringify(
+        {
+          schema: "zerolang-project-v1",
+          target: "linux-aarch64",
+          abi: "zerolang-leaf-arm64-v1",
+          ranges,
+          catalog_ranges: catalogRanges,
+        },
+        null,
+        2,
+      ),
+    );
+    writeFileSync(join(dir, "intent.md"), "# Intent\n");
+    mkdirSync(join(dir, "tests"), { recursive: true });
+    writeFileSync(join(dir, "tests", "public.json"), '{"cases":[]}\n');
+  };
+
+  // Positive: static PIE EM_AARCH64 with svc #0 only in catalog/sys-arm64/exit@0.0.0.
+  writeProject(
+    [
+      {
+        range_id: "catalog/sys-arm64/exit@0.0.0",
+        file_offset: 0x1008,
+        capacity: 12,
+        used_length: 12,
+        verification_mode: "audited_syscall_primitive",
+        side_effect_class: "syscall:exit",
+      },
+    ],
+    [
+      { range_id: "entry_main", file_offset: 0x1000, capacity: 8, used_length: 8, allowed_edges: [0] },
+    ],
+  );
+  const okImage = buildStandaloneArm64Elf({ codeHex: ENTRY_HEX + " " + EXIT_HEX, elfType: 3 });
+  const okPath = join(dir, "exit0.elf");
+  writeFileSync(okPath, okImage);
+  const okRes = runCli(["verify-elf", "--elf", okPath, "--project", dir, "--layout", "standalone"]);
+  assert.equal(okRes.status, 0, okRes.stdout + okRes.stderr);
+  const okJson = parseJsonOut(okRes.stdout);
+  assert.equal(okJson.ok, true);
+  const sites = okJson.syscalls as { encoding: string; allowed: boolean; side_effect_class: string }[];
+  assert.equal(sites.length, 1);
+  assert.equal(sites[0]?.encoding, "svc");
+  assert.equal(sites[0]?.allowed, true);
+  assert.equal(sites[0]?.side_effect_class, "syscall:exit");
+
+  if (process.platform === "linux" && process.arch === "arm64") {
+    chmodSync(okPath, 0o755);
+    const run = spawnSync(okPath, [], { timeout: 3000 });
+    assert.equal(run.status, 0, `native exit0.elf failed: signal=${String(run.signal)}`);
+  }
+
+  // Negative 1: same bytes declared as an authored range instead of catalog -> elf-syscall.
+  writeProject(
+    [],
+    [{ range_id: "entry_main", file_offset: 0x1000, capacity: 20, used_length: 20, allowed_edges: [0] }],
+  );
+  const authoredRes = runCli(["verify-elf", "--elf", okPath, "--project", dir, "--layout", "standalone"]);
+  assert.equal(authoredRes.status, 1);
+  assert.equal(parseJsonOut(authoredRes.stdout).code, "elf-syscall");
+
+  // Negative 2: tampered catalog bytes (movz w8, #93 instead of #94) -> digest not in audited catalog -> elf-syscall.
+  writeProject(
+    [
+      {
+        range_id: "catalog/sys-arm64/exit@0.0.0",
+        file_offset: 0x1008,
+        capacity: 12,
+        used_length: 12,
+        verification_mode: "audited_syscall_primitive",
+        side_effect_class: "syscall:exit",
+      },
+    ],
+    [{ range_id: "entry_main", file_offset: 0x1000, capacity: 8, used_length: 8, allowed_edges: [0] }],
+  );
+  const tamperedImage = buildStandaloneArm64Elf({ codeHex: ENTRY_HEX + " a80b8052 010000d4 feffff17", elfType: 3 });
+  const tamperedPath = join(dir, "tampered.elf");
+  writeFileSync(tamperedPath, tamperedImage);
+  const tamperedRes = runCli(["verify-elf", "--elf", tamperedPath, "--project", dir, "--layout", "standalone"]);
+  assert.equal(tamperedRes.status, 1);
+  assert.equal(parseJsonOut(tamperedRes.stdout).code, "elf-syscall");
+
+  // Negative 3: wrong side_effect_class declared on the catalog range -> elf-syscall.
+  writeProject(
+    [
+      {
+        range_id: "catalog/sys-arm64/exit@0.0.0",
+        file_offset: 0x1008,
+        capacity: 12,
+        used_length: 12,
+        verification_mode: "audited_syscall_primitive",
+        side_effect_class: "syscall:read",
+      },
+    ],
+    [{ range_id: "entry_main", file_offset: 0x1000, capacity: 8, used_length: 8, allowed_edges: [0] }],
+  );
+  const wrongClassRes = runCli(["verify-elf", "--elf", okPath, "--project", dir, "--layout", "standalone"]);
+  assert.equal(wrongClassRes.status, 1);
+  assert.equal(parseJsonOut(wrongClassRes.stdout).code, "elf-syscall");
+
+  // Negative 4: verify-leaf (both leaf and NEON profiles) refuses decode-only arm64 instructions fail-closed.
+  const decodeOnlyWords = [
+    "bf3f03d5 c0035fd6", // dmb sy; ret
+    "9f3b03d5 c0035fd6", // dsb ish; ret
+    "df3f03d5 c0035fd6", // isb; ret
+    "3f2003d5 c0035fd6", // yield; ret
+    "40d03bd5 c0035fd6", // mrs x0, tpidr_el0; ret
+    "20fc5fc8 c0035fd6", // ldaxr x0, [x1]; ret
+    "20fc02c8 c0035fd6", // stlxr w2, x0, [x1]; ret
+    "20fcdfc8 c0035fd6", // ldar x0, [x1]; ret
+    "20fc9fc8 c0035fd6", // stlr x0, [x1]; ret
+    "41fce0c8 c0035fd6", // casal x0, x1, [x2]; ret
+    "4100e0f8 c0035fd6", // ldaddal x0, x1, [x2]; ret
+    "20840c0f c0035fd6", // shrn v0.8b, v1.8h, #4; ret
+    "20bc224e c0035fd6", // addp v0.16b, v1.16b, v2.16b; ret
+    "20b8f15e c0035fd6", // addp d0, v1.2d; ret
+  ];
+  for (const hex of decodeOnlyWords) {
+    for (const profile of ["zerolang-leaf-arm64-v1", "zerolang-neon-arm64-v1"]) {
+      const res = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", profile, "--hex", hex]);
+      assert.equal(res.status, 1, `expected ${profile} to refuse ${hex}`);
+      assert.equal(parseJsonOut(res.stdout).code, "opcode-not-allowed", `${profile} ${hex}`);
+    }
+  }
 });
