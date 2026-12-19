@@ -156,6 +156,7 @@ function makeInsn(
   if (extras.dstReg !== undefined) insn.dstReg = extras.dstReg;
   if (extras.srcReg !== undefined) insn.srcReg = extras.srcReg;
   if (extras.srcReg2 !== undefined) insn.srcReg2 = extras.srcReg2;
+  if (extras.srcReg3 !== undefined) insn.srcReg3 = extras.srcReg3;
   if (extras.branchTarget !== undefined) insn.branchTarget = extras.branchTarget;
   if (extras.branchKind !== undefined) insn.branchKind = extras.branchKind;
   if (extras.memAccess !== undefined) insn.memAccess = extras.memAccess;
@@ -1748,6 +1749,7 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
         dstReg: dst,
         srcReg: src1,
         srcReg2: src2,
+        srcReg3: isAlias ? null : acc,
         readsRegs: reads,
         writesRegs: [dst],
         opWidth: width,
@@ -1768,6 +1770,7 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
         dstReg: dst,
         srcReg: src1,
         srcReg2: src2,
+        srcReg3: isAlias ? null : acc,
         readsRegs: reads,
         writesRegs: [dst],
         opWidth: 64,

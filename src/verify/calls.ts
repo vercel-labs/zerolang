@@ -785,7 +785,7 @@ function applyContractCall(
         };
       }
 
-      const region = regionLength(state, candidateBase);
+      const region = regionLength(state, candidateBase, arch);
       if (region === null) {
         return {
           ok: false,
@@ -808,11 +808,12 @@ function applyContractCall(
           ),
         };
       }
+      const unitScale = region.scale === 1 && region.bias === 0;
       const guardedByLenLo = val.offHi + span.hi <= region.lenLo;
       const guardedBySpanRel =
-        region.related && val.offLo === 0 && val.offHi === 0 && span.maxMinusLen !== null && span.maxMinusLen <= 0;
+        region.related && unitScale && val.offLo === 0 && val.offHi === 0 && span.maxMinusLen !== null && span.maxMinusLen <= 0;
       const guardedByPtrRel =
-        region.related && val.maxOffMinusLen !== null && span.lo === span.hi && val.maxOffMinusLen + span.hi <= 0;
+        region.related && unitScale && val.maxOffMinusLen !== null && span.lo === span.hi && val.maxOffMinusLen + span.hi <= 0;
       if (span.hi > 0 && !guardedByLenLo && !guardedBySpanRel && !guardedByPtrRel) {
         return {
           ok: false,
@@ -968,15 +969,17 @@ function applyContractCall(
       let retBase: string | null = null;
       let retBases: string[] | undefined = undefined;
       let retRelated = false;
+      let retUnitScale = false;
       let validBounds = true;
       let lenHi = Infinity;
       let maxLenHi = 0;
       let minBaseAlign = Infinity;
       if (sources.length === 0) {
-        const own = regionLength(state, ret.region);
+        const own = regionLength(state, ret.region, arch);
         if (own !== null) {
           retBase = ret.region;
           retRelated = own.related;
+          retUnitScale = own.scale === 1 && own.bias === 0;
           validBounds = own.lenLo <= own.lenHi;
           lenHi = own.lenHi;
           maxLenHi = own.lenHi;
@@ -985,6 +988,7 @@ function applyContractCall(
       } else {
         const candidateBases: string[] = [];
         let allRelated = true;
+        let allUnitScale = true;
         for (const source of sources) {
           if (source.lenLo > source.lenHi) {
             validBounds = false;
@@ -1001,11 +1005,15 @@ function applyContractCall(
           if (!source.related) {
             allRelated = false;
           }
+          if (source.scale !== 1 || source.bias !== 0) {
+            allUnitScale = false;
+          }
           candidateBases.push(source.base);
         }
         retBase = candidateBases[0] as string;
         retBases = candidateBases.length > 1 ? candidateBases : undefined;
         retRelated = allRelated;
+        retUnitScale = allUnitScale;
       }
       if (
         retBase !== null &&
@@ -1015,7 +1023,7 @@ function applyContractCall(
         span.lo >= 0 &&
         span.lo <= lenHi
       ) {
-        const maxOffMinusLen = retRelated && span.lo > 0 ? -span.lo : null;
+        const maxOffMinusLen = retRelated && retUnitScale && span.lo > 0 ? -span.lo : null;
         // Alignment is only guaranteed across every candidate source: if any candidate
         // allocation is larger than the guaranteed return span, the callee may return an
         // arbitrary interior offset (alignment 1). Otherwise take the weakest base alignment.
@@ -1055,8 +1063,8 @@ function pointerReturnSources(
   contract: RoutineContract,
   label: string,
   arch: ArchDescriptor = DEFAULT_ARCH,
-): { base: string; lenLo: number; lenHi: number; related: boolean; baseAlign: number }[] {
-  const out: { base: string; lenLo: number; lenHi: number; related: boolean; baseAlign: number }[] = [];
+): { base: string; lenLo: number; lenHi: number; related: boolean; scale: number; bias: number; baseAlign: number }[] {
+  const out: { base: string; lenLo: number; lenHi: number; related: boolean; scale: number; bias: number; baseAlign: number }[] = [];
   for (const param of contract.abi.params) {
     if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
       continue;
@@ -1077,7 +1085,7 @@ function pointerReturnSources(
       const candidateBase = argBases[bi] as string;
       const rawAlign = regionBaseAlign(state, candidateBase);
       const effectiveAlign = arg.align !== undefined && arg.align < rawAlign ? arg.align : rawAlign;
-      let existingMatch: { base: string; lenLo: number; lenHi: number; related: boolean; baseAlign: number } | null = null;
+      let existingMatch: { base: string; lenLo: number; lenHi: number; related: boolean; scale: number; bias: number; baseAlign: number } | null = null;
       for (const existing of out) {
         if (existing.base === candidateBase) {
           existingMatch = existing;
@@ -1090,7 +1098,7 @@ function pointerReturnSources(
         }
         continue;
       }
-      const region = regionLength(state, candidateBase);
+      const region = regionLength(state, candidateBase, arch);
       if (region === null) {
         continue;
       }
@@ -1099,6 +1107,8 @@ function pointerReturnSources(
         lenLo: region.lenLo,
         lenHi: region.lenHi,
         related: region.related,
+        scale: region.scale,
+        bias: region.bias,
         baseAlign: effectiveAlign,
       });
     }

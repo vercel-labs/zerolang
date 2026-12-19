@@ -18,6 +18,7 @@ import { buildCfg, type Cfg, type Violation } from "./cfg.ts";
 import { checkContractRegisters, checkContractReturns, contractEntryState } from "./contract-check.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import {
+  evalWalkInterval,
   findRegionState,
   frameAccessRange,
   frameSlotDepth,
@@ -102,35 +103,37 @@ function walkBounds(
     if (!isInt(counter)) {
       continue;
     }
-    const baseLo = walk.lenScale * state.lenLo + walk.sum;
-    const baseHi = walk.lenScale * state.lenHi + walk.sum;
-    let lo: number;
-    let hi: number;
+    const interval = evalWalkInterval(walk, counter, state.lenLo, state.lenHi);
+    if (interval === null) {
+      continue;
+    }
     if (walk.coeff > 0) {
-      lo = baseLo - walk.coeff * counter.hi;
-      hi = baseHi - walk.coeff * counter.lo;
       if (related && walk.lenScale === scale) {
-        const rel = walk.sum - walk.coeff * counter.lo - bias;
-        if (maxOffMinusLen === null || rel < maxOffMinusLen) {
-          maxOffMinusLen = rel;
+        const prod = walk.coeff * counter.lo;
+        const rel = walk.sum - prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
         }
       }
     } else {
       const m = -walk.coeff;
-      lo = baseLo + m * counter.lo;
-      hi = baseHi + m * counter.hi;
       if (related && walk.lenScale === 0 && m === scale && counter.maxMinusLen !== null) {
-        const rel = walk.sum + m * counter.maxMinusLen - bias;
-        if (maxOffMinusLen === null || rel < maxOffMinusLen) {
-          maxOffMinusLen = rel;
+        const prod = m * counter.maxMinusLen;
+        const rel = walk.sum + prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
         }
       }
     }
-    if (lo > offLo) {
-      offLo = lo;
+    if (interval.lo > offLo) {
+      offLo = interval.lo;
     }
-    if (hi < offHi) {
-      offHi = hi;
+    if (interval.hi < offHi) {
+      offHi = interval.hi;
     }
   }
   return { offLo: offLo, offHi: offHi, maxOffMinusLen: maxOffMinusLen };
@@ -390,9 +393,13 @@ function checkAccess(
           walked.offHi === 0 &&
           access.scale === region.scale &&
           indexValue.maxMinusLen !== null;
-        offMaxMinusLen = simpleIndex
-          ? (indexValue.maxMinusLen as number) * access.scale + access.disp - region.bias
-          : null;
+        if (simpleIndex) {
+          const prod = (indexValue.maxMinusLen as number) * access.scale;
+          const rel = prod + access.disp - region.bias;
+          offMaxMinusLen = Number.isSafeInteger(prod) && Number.isSafeInteger(rel) ? rel : null;
+        } else {
+          offMaxMinusLen = null;
+        }
       }
 
       if (offLo > offHi) {

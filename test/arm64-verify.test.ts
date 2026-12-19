@@ -1365,3 +1365,108 @@ test("strict arm64 bounds shifted-reg ALU, ubfx, and-on-top, bitwise eor, madd, 
     { reg: "x2", name: "idx", kind: "int", width: 32, signed: false, min: 0, max: 0x80000000 },
   ])).code, "illegal-memory-access");
 });
+
+test("strict arm64 hardening: duplicate-operand madd, overflow bounds, scaled call returns, and threshold cap", () => {
+  // Positive & Negative 1: madd with duplicate operands (rn === rm: madd w2, w1, w1, w3 = w1*w1 + w3).
+  // w1 in 0..10, w3 in 0..5 -> max = 105 -> 106B buffer passes, 105B buffer fails.
+  // madd w2, w1, w1, w3 = 0x1b010c22; strb w4, [x0, x2] = 0x38226804; ret = 0xd65f03c0
+  const maddDup = wordsToBytes([0x1b010c22, 0x38226804, 0xd65f03c0]);
+  assert.equal(verifyLeaf(maddDup, NEON_ARM64_PROFILE, null, neonContract("madd_ok", maddDup, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 106 }, align: 1, nullable: false },
+    { reg: "x1", name: "a", kind: "int", width: 32, signed: false, min: 0, max: 10 },
+    { reg: "x3", name: "c", kind: "int", width: 32, signed: false, min: 0, max: 5 },
+  ])).ok, true);
+  assert.equal(verifyLeaf(maddDup, NEON_ARM64_PROFILE, null, neonContract("madd_short", maddDup, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 105 }, align: 1, nullable: false },
+    { reg: "x1", name: "a", kind: "int", width: 32, signed: false, min: 0, max: 10 },
+    { reg: "x3", name: "c", kind: "int", width: 32, signed: false, min: 0, max: 5 },
+  ])).code, "illegal-memory-access");
+  // Overflowing madd (w1 up to 0x10000 -> w1*w1 = 0x100000000 wraps 32-bit) must fail closed.
+  assert.equal(verifyLeaf(maddDup, NEON_ARM64_PROFILE, null, neonContract("madd_ovf", maddDup, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 100000 }, align: 1, nullable: false },
+    { reg: "x1", name: "a", kind: "int", width: 32, signed: false, min: 0, max: 0x10000 },
+    { reg: "x3", name: "c", kind: "int", width: 32, signed: false, min: 0, max: 5 },
+  ])).code, "illegal-memory-access");
+
+  // Negative 2: huge linear span scale (> MAX_WALK_COEFF) fails closed rather than risking float64 overflow.
+  // cbz w1, done; str s0, [x0]; done: ret
+  const hugeScale = wordsToBytes([0x34000041, 0xbd000000, 0xd65f03c0]);
+  assert.equal(verifyLeaf(hugeScale, NEON_ARM64_PROFILE, null, neonContract("huge_scale", hugeScale, [
+    {
+      reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"],
+      span_bytes: { op: "mul", a: { op: "param", reg: "x1" }, b: { op: "const", value: 100000000 } },
+      align: 1, nullable: false,
+    },
+    { reg: "x1", name: "n", kind: "int", width: 32, signed: false, min: 0, max: 10 },
+  ])).code, "illegal-memory-access");
+
+  // Negative 3: pointer returned from a callee over a scaled (8*L) and unit (1*L) region must NOT
+  // carry a bogus 1*L relative offset bound onto the unscaled candidate base.
+  // stp x29, x30, [sp, #-16]!; bl +0x100; ldr w4, [x0]; ldp x29, x30, [sp], #16; ret
+  const scaledCall = wordsToBytes([0xa9bf7bfd, 0x94000040, 0xb9400004, 0xa8c17bfd, 0xd65f03c0]);
+  const callerC = neonContract("scaled_caller", scaledCall, [
+    { reg: "x0", name: "a", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "param", reg: "x1" }, align: 1, nullable: false },
+    { reg: "x1", name: "n", kind: "int", width: 32, signed: false, min: 4, max: 100 },
+    {
+      reg: "x2", name: "b", kind: "ptr", access: "read", regions: ["buf"],
+      span_bytes: { op: "mul", a: { op: "param", reg: "x1" }, b: { op: "const", value: 8 } },
+      align: 1, nullable: false,
+    },
+  ]);
+  callerC.abi.stack_bytes = 16;
+  const calleeC: RoutineContract = {
+    schema: "zerolang-contract-v2",
+    id: "test/pick_ptr",
+    version: "0.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-neon-arm64-v1",
+    verification_mode: "self_verified",
+    code_bytes: 4,
+    code_sha256: "sha256:" + "0".repeat(64),
+    rodata: null,
+    abi: {
+      params: [
+        { reg: "x0", name: "a", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 4 }, align: 1, nullable: false },
+        { reg: "x2", name: "b", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 4 }, align: 1, nullable: false },
+      ],
+      returns: [
+        { reg: "x0", name: "out", kind: "ptr", region: "buf", span_bytes: { op: "const", value: 4 }, nullable: false },
+      ],
+      clobbers: ["x0"],
+      preserves: NEON_PRESERVES.slice(),
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+    allowed_entry_offsets: [0],
+  };
+  const rScaledCall = verifyLeaf(
+    scaledCall,
+    NEON_ARM64_PROFILE,
+    {
+      callerRangeId: "caller",
+      callerVa: 0x401000,
+      targets: [{ rangeId: "callee", entryVa: 0x401104, allowedOffsets: [0], contract: calleeC, callees: [] }],
+    },
+    callerC,
+  );
+  // x0 may originate from b (lenHi=800) with offHi = 100 - 4 = 96; checking against a (lenLo=4) fails
+  // because retUnitScale is false when any candidate source has scale != 1.
+  assert.equal(rScaledCall.ok, false);
+  assert.equal(rScaledCall.code, "illegal-memory-access");
+
+  // Positive 4: crafted loop with 200 distinct cmp instructions converges quickly because thresholds
+  // per register are capped at MAX_THRESHOLDS_PER_REG.
+  const manyCmps: number[] = [0x52800001]; // movz w1, #0
+  for (let i = 1; i <= 200; i++) {
+    manyCmps.push((0x7100001f | (((i * 4) & 0xfff) << 10) | (1 << 5)) >>> 0); // cmp w1, #(i*4)
+  }
+  manyCmps.push(0x11000421); // add w1, w1, #1
+  manyCmps.push((0x7100001f | ((2000 & 0xfff) << 10) | (1 << 5)) >>> 0); // cmp w1, #2000
+  manyCmps.push((0x54000000 | (((-202) & 0x7ffff) << 5) | 3) >>> 0); // b.lo back
+  manyCmps.push(0xd65f03c0); // ret
+  const manyCmpBytes = wordsToBytes(manyCmps);
+  const rMany = verifyLeaf(manyCmpBytes, NEON_ARM64_PROFILE);
+  assert.equal(rMany.ok, true, rMany.code + ": " + rMany.message);
+});

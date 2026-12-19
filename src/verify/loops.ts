@@ -96,7 +96,7 @@ function arm64DirectStep(
     }
     if (insn.opName === "lsl") {
       const factor = Math.pow(2, imm);
-      if (value.lo >= 1 && value.hi * factor <= maxBound) {
+      if (value.lo >= 1 && value.hi <= Math.floor(maxBound / factor)) {
         return { sign: 1, delta: null, checkedBounds: true };
       }
       return null;

@@ -13,6 +13,8 @@ export const MAX_STACK_SLOTS = 6;
 export const WIDEN_CAP = 8192;
 export const MAX_WALKS = 6;
 export const WALK_CAP = 16777216;
+/** Maximum absolute affine walk coefficient or linear span scale (keeps products < 2^48). */
+export const MAX_WALK_COEFF = 65536;
 
 /**
  * A pointer's exact affine relation with a counter it moves against:
@@ -376,10 +378,22 @@ export function regionLength(
     }
     // The region's own pair is the tightest span any parameter declared for it, so a
     // length pair that has moved past it still cannot widen the region.
-    const dynLo = state.lenLo * scale + bias;
-    const dynHi = state.lenHi * scale + bias;
+    const scaledLo = state.lenLo * scale;
+    const scaledHi = state.lenHi * scale;
+    const dynLo = scaledLo + bias;
+    const dynHi = scaledHi + bias;
+    if (
+      !Number.isSafeInteger(scaledLo) ||
+      !Number.isSafeInteger(scaledHi) ||
+      !Number.isSafeInteger(dynLo) ||
+      !Number.isSafeInteger(dynHi) ||
+      dynLo > MAX_TRACKED
+    ) {
+      return { lenLo: region.lenLo, lenHi: region.lenHi, related: false, scale, bias };
+    }
+    const clampedDynHi = dynHi > MAX_TRACKED ? MAX_TRACKED : dynHi;
     const lenLo = region.lenLo > dynLo ? region.lenLo : dynLo;
-    const lenHi = region.lenHi < dynHi ? region.lenHi : dynHi;
+    const lenHi = region.lenHi < clampedDynHi ? region.lenHi : clampedDynHi;
     return { lenLo: lenLo, lenHi: lenHi, related: true, scale, bias };
   }
   // A state without a region table is the working leaf: its only region is the input the
@@ -649,6 +663,61 @@ export function shiftWalks(walks: readonly Walk[], delta: number): Walk[] {
   return out;
 }
 
+/**
+ * Evaluates a pointer's affine walk `off + coeff * v(reg) == lenScale * L + sum` against
+ * `counter` and `[lenLo, lenHi]`. Returns `{ lo, hi }` only when every intermediate product
+ * and sum is an exact safe JavaScript integer; returns null on any overflow.
+ */
+export function evalWalkInterval(
+  walk: Walk,
+  counter: IntVal,
+  lenLo: number,
+  lenHi: number,
+): { lo: number; hi: number } | null {
+  if (
+    walk.coeff === 0 ||
+    Math.abs(walk.coeff) > MAX_WALK_COEFF ||
+    walk.lenScale < 0 ||
+    walk.lenScale > MAX_WALK_COEFF
+  ) {
+    return null;
+  }
+  const lsLo = walk.lenScale * lenLo;
+  const lsHi = walk.lenScale * lenHi;
+  if (!Number.isSafeInteger(lsLo) || !Number.isSafeInteger(lsHi)) {
+    return null;
+  }
+  const baseLo = lsLo + walk.sum;
+  const baseHi = lsHi + walk.sum;
+  if (!Number.isSafeInteger(baseLo) || !Number.isSafeInteger(baseHi)) {
+    return null;
+  }
+  let lo: number;
+  let hi: number;
+  if (walk.coeff > 0) {
+    const pHi = walk.coeff * counter.hi;
+    const pLo = walk.coeff * counter.lo;
+    if (!Number.isSafeInteger(pHi) || !Number.isSafeInteger(pLo)) {
+      return null;
+    }
+    lo = baseLo - pHi;
+    hi = baseHi - pLo;
+  } else {
+    const m = -walk.coeff;
+    const pLo = m * counter.lo;
+    const pHi = m * counter.hi;
+    if (!Number.isSafeInteger(pLo) || !Number.isSafeInteger(pHi)) {
+      return null;
+    }
+    lo = baseLo + pLo;
+    hi = baseHi + pHi;
+  }
+  if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi)) {
+    return null;
+  }
+  return { lo, hi };
+}
+
 /** Adds a relation the state proves now, unless that (counter, coeff, lenScale) is already related. */
 export function addWalk(
   walks: readonly Walk[],
@@ -657,7 +726,13 @@ export function addWalk(
   coeff: number = 1,
   lenScale: number = 1,
 ): Walk[] {
-  if (coeff === 0) {
+  if (
+    coeff === 0 ||
+    Math.abs(coeff) > MAX_WALK_COEFF ||
+    lenScale < 0 ||
+    lenScale > MAX_WALK_COEFF ||
+    !Number.isSafeInteger(sum)
+  ) {
     return copyWalks(walks);
   }
   for (const walk of walks) {
@@ -864,23 +939,15 @@ export function normalizeState(state: FlowState): FlowState {
       if (counter.tag !== "int") {
         continue;
       }
-      const baseLo = walk.lenScale * next.lenLo + walk.sum;
-      const baseHi = walk.lenScale * next.lenHi + walk.sum;
-      let lo: number;
-      let hi: number;
-      if (walk.coeff > 0) {
-        lo = baseLo - walk.coeff * counter.hi;
-        hi = baseHi - walk.coeff * counter.lo;
-      } else {
-        const m = -walk.coeff;
-        lo = baseLo + m * counter.lo;
-        hi = baseHi + m * counter.hi;
+      const interval = evalWalkInterval(walk, counter, next.lenLo, next.lenHi);
+      if (interval === null) {
+        continue;
       }
-      if (lo > offLo && lo <= offHi) {
-        offLo = lo;
+      if (interval.lo > offLo && interval.lo <= offHi) {
+        offLo = interval.lo;
       }
-      if (hi < offHi && hi >= offLo) {
-        offHi = hi;
+      if (interval.hi < offHi && interval.hi >= offLo) {
+        offHi = interval.hi;
       }
     }
     if (offLo !== value.offLo || offHi !== value.offHi) {
@@ -1205,10 +1272,9 @@ function walksUpperBound(
     if (walk.reg < 0 || walk.reg >= regs.length) continue;
     const counter = regs[walk.reg] as RegVal;
     if (counter.tag !== "int") continue;
-    const baseHi = walk.lenScale * lenHi + walk.sum;
-    const hi = walk.coeff > 0 ? baseHi - walk.coeff * counter.lo : baseHi + (-walk.coeff) * counter.hi;
-    if (hi >= 0 && hi <= MAX_TRACKED && (best === null || hi < best)) {
-      best = hi;
+    const interval = evalWalkInterval(walk, counter, 0, lenHi);
+    if (interval !== null && interval.hi >= 0 && interval.hi <= MAX_TRACKED && (best === null || interval.hi < best)) {
+      best = interval.hi;
     }
   }
   return best;
@@ -1300,6 +1366,7 @@ export function widenState(
   caps: readonly RegCap[] | null = null,
   limit: number = WIDEN_CAP,
   thresholdsByReg: ReadonlyMap<number, WidenThresholds> | null = null,
+  maxLenHi: number = profileLengthCap(),
 ): FlowState | null {
   if (oldState.lengthRegion !== incoming.lengthRegion) {
     return null;
@@ -1308,10 +1375,10 @@ export function widenState(
   if (frame === null) {
     return null;
   }
-  const lenCap = profileLengthCap();
+  const lenCap = maxLenHi >= profileLengthCap() ? maxLenHi : profileLengthCap();
   const nextLenHi =
     incoming.lenHi > oldState.lenHi
-      ? (incoming.lenHi > lenCap ? incoming.lenHi : lenCap)
+      ? (incoming.lenHi <= lenCap ? lenCap : MAX_TRACKED)
       : oldState.lenHi;
   // Widen integer registers first so pointer walks can read the widened counter bounds.
   const regs: RegVal[] = new Array<RegVal>(oldState.regs.length);

@@ -59,6 +59,8 @@ export type DecodedInsn = {
   srcReg: string | null;
   /** The second source of a three-operand vector form, or null. */
   srcReg2: string | null;
+  /** The third source (accumulator) of a four-operand AArch64 form such as `madd`, when present. */
+  srcReg3?: string | null;
   readsRegs: string[];
   writesRegs: string[];
   branchTarget: number | null;

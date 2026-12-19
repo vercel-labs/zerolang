@@ -26,8 +26,10 @@ import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescri
 import type { DecodedInsn } from "../arch/insn.ts";
 import {
   MAX_TRACKED,
+  MAX_WALK_COEFF,
   READ_ONLY_REGIONS,
   emptyFrame,
+  evalWalkInterval,
   findRegionState,
   intVal,
   isInt,
@@ -147,10 +149,10 @@ function linearSpan(expr: SpanExpr): { reg: string; scale: number; bias: number 
     return { reg: expr.reg, scale: 1, bias: 0 };
   }
   if (expr.op === "mul") {
-    if (expr.a.op === "param" && expr.b.op === "const" && expr.b.value >= 1 && expr.b.value <= MAX_TRACKED) {
+    if (expr.a.op === "param" && expr.b.op === "const" && expr.b.value >= 1 && expr.b.value <= MAX_WALK_COEFF) {
       return { reg: expr.a.reg, scale: expr.b.value, bias: 0 };
     }
-    if (expr.b.op === "param" && expr.a.op === "const" && expr.a.value >= 1 && expr.a.value <= MAX_TRACKED) {
+    if (expr.b.op === "param" && expr.a.op === "const" && expr.a.value >= 1 && expr.a.value <= MAX_WALK_COEFF) {
       return { reg: expr.b.reg, scale: expr.a.value, bias: 0 };
     }
     return null;
@@ -689,35 +691,37 @@ function ptrWalkBounds(
     if (!isInt(counter)) {
       continue;
     }
-    const baseLo = walk.lenScale * state.lenLo + walk.sum;
-    const baseHi = walk.lenScale * state.lenHi + walk.sum;
-    let lo: number;
-    let hi: number;
+    const interval = evalWalkInterval(walk, counter, state.lenLo, state.lenHi);
+    if (interval === null) {
+      continue;
+    }
     if (walk.coeff > 0) {
-      lo = baseLo - walk.coeff * counter.hi;
-      hi = baseHi - walk.coeff * counter.lo;
       if (related && walk.lenScale === scale) {
-        const rel = walk.sum - walk.coeff * counter.lo - bias;
-        if (maxOffMinusLen === null || rel < maxOffMinusLen) {
-          maxOffMinusLen = rel;
+        const prod = walk.coeff * counter.lo;
+        const rel = walk.sum - prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
         }
       }
     } else {
       const m = -walk.coeff;
-      lo = baseLo + m * counter.lo;
-      hi = baseHi + m * counter.hi;
       if (related && walk.lenScale === 0 && m === scale && counter.maxMinusLen !== null) {
-        const rel = walk.sum + m * counter.maxMinusLen - bias;
-        if (maxOffMinusLen === null || rel < maxOffMinusLen) {
-          maxOffMinusLen = rel;
+        const prod = m * counter.maxMinusLen;
+        const rel = walk.sum + prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
         }
       }
     }
-    if (lo > offLo) {
-      offLo = lo;
+    if (interval.lo > offLo) {
+      offLo = interval.lo;
     }
-    if (hi < offHi) {
-      offHi = hi;
+    if (interval.hi < offHi) {
+      offHi = interval.hi;
     }
   }
   return { offLo: offLo, offHi: offHi, maxOffMinusLen: maxOffMinusLen };
@@ -1010,7 +1014,9 @@ export function checkReturnValue(
         walked.offHi === 0 &&
         declared !== null &&
         declared.drivers.length === 1 &&
-        declared.drivers[0] === retSpanDriver;
+        declared.drivers[0] === retSpanDriver &&
+        (declared.spanScale ?? 1) === 1 &&
+        (declared.spanBias ?? 0) === 0;
       if (!guardedByLenLo && !guardedByPtrRel && !sameDriverAtZero) {
         return refuse(
           "return-range-violation",
