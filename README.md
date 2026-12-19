@@ -6,8 +6,8 @@
   <a href="https://github.com/vercel-labs/zerolang/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/vercel-labs/zerolang.svg?style=for-the-badge&amp;labelColor=000000" height="28"></a>
 </p>
 
-The toolchain for agent-written x86-64 machine code. Programs are authored directly as hex bytes,
-with no source language, compiler, assembler, or linker.
+The toolchain for agent-written machine code. Programs are authored directly as x86-64 or
+WebAssembly hex bytes, with no source language, compiler, assembler, or linker.
 
 ## Install
 
@@ -51,8 +51,8 @@ Test and cross-check commands:
 
 ```sh
 pnpm run typecheck       # tsc, no emit
-pnpm run test:node       # 16 suites against Node
-pnpm run test:strict     # 16 suites against dist/zero
+pnpm run test:node       # the suites against Node
+pnpm run test:strict     # the same suites against dist/zero
 pnpm run test:parity     # fails on any Node vs. dist/zero disagreement
 pnpm test                # all three in sequence
 pnpm run test:crosscheck # Zydis differential tests (requires libzydis-dev)
@@ -72,19 +72,25 @@ Not implemented in this tree: the pinned ELF64 startup envelope (`envelope_diges
 `"none:unpinned"`), whole-program static verification, project-level catalog embedding, and the
 benchmark runner harness.
 
+WebAssembly modules are the second target. A `.wasm` module is authored as hex, checked with
+`zero validate-wasm` and `zero verify-wasm-leaf`, and run on the interpreter built into `zero` with
+`zero trace`. The project commands do not take a wasm32 target yet. See
+[WebAssembly modules](https://zerolang.ai/docs/wasm).
+
 ## Premise
 
 The executable image is the only program artifact, and the [artifact contract](docs/artifact-contract.md)
 specifies how the verifier checks an image before a change is accepted. In zerolang, an author reads
-and writes a program's code directly as x86-64 hex bytes. No generated code is stored alongside
-authored bytes, and no tool in this repository assembles, synthesizes, relocates, or rewrites
-instructions.
+and writes a program's code directly as x86-64 or WebAssembly hex bytes. No generated code is stored
+alongside authored bytes, and no tool in this repository assembles, synthesizes, relocates, or
+rewrites instructions.
 
 | Property | Current value |
 | --- | --- |
-| Target | Linux `x86_64`, statically linked PIE ELF64 |
+| Native target | Linux `x86_64`, statically linked PIE ELF64 |
+| WebAssembly targets | `wasm32-core`, `wasm32-wasi`, `wasm32-browser` |
 | Leaf profile | `zerolang-leaf-v1` (max 128 B leaf, max 4,096 B stdin, 64 B stack) |
-| CLI commands | 20 (`--version`, `--help`, `verify-leaf`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `lsp`, `catalog`, `create`, `observe`, `edit`, `test`, `revisions`, `receipt`, `rollback`, `offset`) |
+| CLI commands | 28 (`--version`, `--help`, `verify-leaf`, `verify-elf`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `lsp`, `catalog`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `validate-wasm`, `trace`, `verify-wasm-leaf`) |
 | Catalog bundles | 40 (`arena/`: 3, `core/`: 19, `img/`: 2, `sys/`: 16, totaling 2,780 code bytes and 287 public cases) |
 | Documentation | [zerolang.ai](https://zerolang.ai) |
 
@@ -100,8 +106,10 @@ verification history:
 
 ## Program format and byte view
 
-- **Target:** Linux `x86_64`, ELF64, statically linked, position-independent, no `PT_INTERP`, no
-  dynamic section, `W^X` segments, and a non-executable stack.
+- **Native target:** Linux `x86_64`, ELF64, statically linked, position-independent, no
+  `PT_INTERP`, no dynamic section, `W^X` segments, and a non-executable stack.
+- **WebAssembly targets:** `wasm32-core`, `wasm32-wasi`, and `wasm32-browser` modules, specified in
+  `docs/wasm-contract.md` and described in [WebAssembly modules](https://zerolang.ai/docs/wasm).
 - **Fixed ranges:** authored code lives in named byte ranges with fixed entry addresses and fixed
   capacities (project images are bounded by `MAX_IMAGE_BYTES = 1,048,576`). Unused bytes inside a
   range must equal `0xCC` trap padding.

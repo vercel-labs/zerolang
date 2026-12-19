@@ -786,6 +786,11 @@ change, and nothing is assembled, rewritten, or relocated.
   computation `run-elf` uses for `--source`. The offset becomes a line of `--source` through the
   byte map. A fault outside the image has a null `offset`, and one outside the source has a null
   `source`.
+- `--fuzz-file NAME` writes each case's input to a fresh file the run may read, and substitutes
+  its path for `@FILE@` in `--argv`, or appends the path when no argument holds the placeholder.
+  The path is the one the guest must use: `/fixture/NAME` when the run entered a root and mounted
+  the directory, and the directory's own path when the host gave the run no root. The run reports
+  which boundary it used in `fixture`, and one empty run reads that path before the first case.
 - `--source` is read with its rulers as byte offsets. A ruler that skips ahead marks bytes the
   source does not write, and those bytes are zeros. The bytes the source describes are compared
   with the image's own before the first case runs, and the first difference is refused as

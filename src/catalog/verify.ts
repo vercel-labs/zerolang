@@ -25,13 +25,14 @@ import {
   decodeForArch,
   profileVerdictForArch,
 } from "../arch/dispatch.ts";
-import type { DecodedInsn } from "../arch/insn.ts";
+import type { Arm64OperandModifier, DecodedInsn } from "../arch/insn.ts";
 import { buildCfg, dominates, type Cfg, type NaturalLoop } from "../verify/cfg.ts";
 import { limitValue } from "../verify/contract-check.ts";
 import { MAX_TRACKED, WIDEN_CAP } from "../verify/domain.ts";
 import { LEAF_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { negateCondition } from "../verify/transfer.ts";
+import { arm64AluBound, arm64ModifierBound } from "./alu.ts";
 import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
 import { validateContract, type ContractReturn, type RoutineContract, type SpanExpr } from "./schema.ts";
@@ -242,6 +243,50 @@ function shiftCatWalks(walks: readonly CatWalk[], delta: number): CatWalk[] {
     }
   }
   return out;
+}
+
+/** A pointer moved by a constant, which keeps its region, bounds, and walk relations. */
+function shiftCatalogPtr(value: PtrRegVal, delta: number): CatRegVal {
+  if (value.nullable && delta !== 0) {
+    return { tag: "other" };
+  }
+  if (value.offLo === null || value.offLo + delta < 0) {
+    return { tag: "other" };
+  }
+  const offHi = value.offHi !== null && value.offHi + delta <= MAX_TRACKED ? value.offHi + delta : null;
+  return {
+    tag: "ptr",
+    paramReg: value.paramReg,
+    regions: value.regions,
+    access: value.access,
+    fixedSpan: value.fixedSpan,
+    spanParamReg: value.spanParamReg,
+    spanScale: value.spanScale,
+    spanMin: value.spanMin,
+    offLo: value.offLo + delta,
+    offHi: offHi,
+    maxOffMinusSpan: value.maxOffMinusSpan === null ? null : value.maxOffMinusSpan + delta,
+    nullable: value.nullable,
+    walks: shiftCatWalks(value.walks, delta),
+  };
+}
+
+/**
+ * The value an AArch64 operand modifier leaves in `Rm`, in the verifier's domain. A
+ * pointer, a saved register, or an unknown value stays unknown once a modifier applies,
+ * and an integer keeps its bound only when the model can compute what the modifier does to
+ * it: the bound it produces is the bound of the value the instruction actually reads.
+ */
+function applyCatalogModifier(
+  value: CatRegVal,
+  modifier: Arm64OperandModifier | null,
+  width: number,
+): CatRegVal {
+  if (modifier === null) return value;
+  if (value.tag !== "int") return { tag: "other" };
+  const bound = arm64ModifierBound({ lo: value.lo, hi: value.hi, align: value.align }, modifier, width);
+  if (bound === null) return { tag: "other" };
+  return mkInt(bound.lo, bound.hi, null, null, bound.align);
 }
 
 function copyRegVal(v: CatRegVal): CatRegVal {
@@ -1253,6 +1298,49 @@ function refineCatalogBranch(arch: ArchDescriptor, state: CatState, cc: string):
   return next;
 }
 
+/**
+ * Refines a branch edge for the instruction that branches, not for the flags the previous
+ * instruction left behind. AArch64 `cbz`/`cbnz` test their own register and `tbz`/`tbnz`,
+ * `b.al`, and `b.nv` consult no flag at all, so only a 64-bit `cbz`/`cbnz` refines anything
+ * here and it refines the register it names. Every other conditional branch reads NZCV as
+ * the x86-64 path does.
+ */
+function refineCatalogInsnBranch(
+  arch: ArchDescriptor,
+  state: CatState,
+  insn: DecodedInsn,
+  taken: boolean,
+): CatState | null {
+  if (insn.condition === null) {
+    return copyState(state);
+  }
+  if (arch.id === "linux-aarch64") {
+    if (insn.opName === "cbz" || insn.opName === "cbnz") {
+      const testsZero = (insn.opName === "cbz") === taken;
+      // A `w` register names the low 32 bits, so a test of it says nothing about the
+      // 64-bit value the register holds.
+      if (insn.opWidth !== 64 || insn.srcReg === null) {
+        return copyState(state);
+      }
+      const saved = state.flags;
+      const synthetic: CatState = {
+        ...state,
+        flags: { kind: "testSelf", width: 64, reg: archNormalizeReg(arch, insn.srcReg), sub: insn.srcSubReg },
+      };
+      const refined = refineCatalogBranch(arch, synthetic, testsZero ? "e" : "ne");
+      if (refined === null) {
+        return null;
+      }
+      refined.flags = saved;
+      return refined;
+    }
+    if (insn.opName === "tbz" || insn.opName === "tbnz" || insn.opName === "b.al" || insn.opName === "b.nv") {
+      return copyState(state);
+    }
+  }
+  return refineCatalogBranch(arch, state, taken ? insn.condition : negateCondition(insn.condition));
+}
+
 function stepCatalogInsn(
   state: CatState,
   insn: DecodedInsn,
@@ -1617,13 +1705,85 @@ function stepCatalogInsn(
     return { ok: true, state: next };
   }
 
-  if ((op === "xor" || op === "sub") && insn.dstReg !== null && insn.srcReg === insn.dstReg && insn.opWidth >= 32) {
+  /*
+   * AArch64 arithmetic is three-address: the instruction writes `Rd` and reads `Rn` and
+   * `Rm` (or an immediate). The x86-64 rules below read the destination as an operand, so
+   * an AArch64 instruction judged by them takes `sub x0, x0, x1` for the `sub eax, eax`
+   * zeroing idiom and records a result the hardware never computes. These rules read the
+   * two sources, apply the operand modifier the instruction puts on `Rm`, and take the
+   * same-source shortcuts only when there is no modifier: `sub x0, x0, x1` is not the
+   * zeroing idiom, and `eon x0, x0, x0` sets every bit rather than clearing the register.
+   */
+  if (
+    arch.id === "linux-aarch64" &&
+    insn.opClass === "alu" &&
+    insn.dstReg !== null &&
+    archNormalizeReg(arch, insn.dstReg) !== arch.stackReg
+  ) {
+    const srcSub = insn.opWidth === 32 ? "low32" : null;
+    const width = insn.opWidth === 32 ? 32 : 64;
+    const modifier = insn.src2Modifier === undefined ? null : insn.src2Modifier;
+    const left: CatRegVal = insn.srcReg === null ? { tag: "other" } : readGprSub(arch, state, insn.srcReg, srcSub);
+    let right: CatRegVal = { tag: "other" };
+    if (insn.srcReg2 !== null) {
+      right = applyCatalogModifier(readGprSub(arch, state, insn.srcReg2, srcSub), modifier, width);
+    } else if (insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
+      right = mkInt(insn.immediate, insn.immediate);
+    }
+    const rightExact: number | null = right.tag === "int" && right.lo === right.hi ? right.lo : null;
+    const sameSources =
+      modifier === null && insn.srcReg !== null && insn.srcReg2 !== null && insn.srcReg === insn.srcReg2;
+    let res: CatRegVal = { tag: "other" };
+    if (sameSources && (left.tag !== "int" || right.tag !== "int")) {
+      // The same value on both sides with no modifier: these results do not depend on what
+      // the value is, so they hold even when the register carries a pointer or an unknown.
+      if (op === "sub" || op === "subs" || op === "eor" || op === "bic" || op === "bics") {
+        res = mkInt(0, 0, null, null, MAX_ALIGN);
+      } else if (op === "and" || op === "ands" || op === "orr") {
+        res = left;
+      } else if ((op === "eon" || op === "orn") && width === 32) {
+        res = mkInt(0xffffffff, 0xffffffff);
+      }
+      // A 64-bit `eon`/`orn` of a value with itself sets every bit, which the tracked range
+      // cannot hold: the result stays unknown.
+    } else if (left.tag === "ptr" || right.tag === "ptr") {
+      if (op === "add" || op === "adds") {
+        if (left.tag === "ptr" && rightExact !== null) {
+          res = shiftCatalogPtr(left, rightExact);
+        } else if (right.tag === "ptr" && left.tag === "int" && left.lo === left.hi) {
+          res = shiftCatalogPtr(right, left.lo);
+        }
+      } else if ((op === "sub" || op === "subs") && left.tag === "ptr" && rightExact !== null) {
+        res = shiftCatalogPtr(left, -rightExact);
+      }
+    } else if (left.tag === "int" && right.tag === "int") {
+      const bound = arm64AluBound(op, left, right, width, sameSources);
+      if (bound !== null) {
+        res = mkInt(bound.lo, bound.hi, null, null, bound.align);
+      }
+    }
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  if (
+    arch.id === "linux-x86_64" &&
+    (op === "xor" || op === "sub") &&
+    insn.dstReg !== null &&
+    insn.srcReg === insn.dstReg &&
+    insn.opWidth >= 32
+  ) {
     writeGpr(arch, next, insn.dstReg, insn.dstSubReg, mkInt(0, 0, null, null, MAX_ALIGN));
     finishFlags();
     return { ok: true, state: next };
   }
 
-  if ((op === "add" || op === "sub" || op === "inc" || op === "dec") && insn.dstReg !== null) {
+  if (
+    arch.id === "linux-x86_64" &&
+    (op === "add" || op === "sub" || op === "inc" || op === "dec") &&
+    insn.dstReg !== null
+  ) {
     const dv = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
     const delta =
       op === "inc"
@@ -1930,9 +2090,7 @@ function checkLoops(
         let backState: CatState | null = backStateRaw;
         if (backInsn.opClass === "jcc" && backInsn.condition !== null) {
           const isTaken = backInsn.branchTarget === (insns[loop.header] as DecodedInsn).offset;
-          backState = isTaken
-            ? refineCatalogBranch(arch, backStateRaw, backInsn.condition)
-            : refineCatalogBranch(arch, backStateRaw, negateCondition(backInsn.condition));
+          backState = refineCatalogInsnBranch(arch, backStateRaw, backInsn, isTaken);
         }
         const backVal = backState === null ? null : (backState.regs[gprIdx(arch, reg)] as CatRegVal);
         const hiCap = commonSign < 0 ? MAX_TRACKED : WIDEN_CAP;
@@ -2345,8 +2503,8 @@ export function verifyContractBytes(
     if (usedStack > peakStack) peakStack = usedStack;
 
     if (insn.opClass === "jcc" && insn.condition !== null) {
-      const taken = refineCatalogBranch(arch, stepped.state, insn.condition);
-      const fall = refineCatalogBranch(arch, stepped.state, negateCondition(insn.condition));
+      const taken = refineCatalogInsnBranch(arch, stepped.state, insn, true);
+      const fall = refineCatalogInsnBranch(arch, stepped.state, insn, false);
       for (const succ of cfg.succ[idx] as number[]) {
         const succOff = (insns[succ] as DecodedInsn).offset;
         const isTaken = insn.branchTarget !== null && succOff === insn.branchTarget;
@@ -2399,8 +2557,8 @@ export function verifyContractBytes(
       const stepped = stepCatalogInsn(st, insn, contract, MAX_CATALOG_STACK_BYTES, arch, false);
       if (stepped.ok === false) continue;
       if (insn.opClass === "jcc" && insn.condition !== null) {
-        const taken = refineCatalogBranch(arch, stepped.state, insn.condition);
-        const fall = refineCatalogBranch(arch, stepped.state, negateCondition(insn.condition));
+        const taken = refineCatalogInsnBranch(arch, stepped.state, insn, true);
+        const fall = refineCatalogInsnBranch(arch, stepped.state, insn, false);
         for (const succ of cfg.succ[idx] as number[]) {
           const succOff = (insns[succ] as DecodedInsn).offset;
           const isTaken = insn.branchTarget !== null && succOff === insn.branchTarget;

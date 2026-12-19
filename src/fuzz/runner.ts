@@ -23,7 +23,7 @@ import { join } from "node:path";
 
 import { runElf, type GuestLimits, type RunReply } from "../host/guest-exec.ts";
 import { imageOffsetOf, triageRun, type GuestRegion } from "../host/fault-class.ts";
-import type { GuestRun } from "../host/protocol.ts";
+import type { GuestFixture, GuestRun } from "../host/protocol.ts";
 import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
 import type { ByteSourceMap } from "../verify/source-map.ts";
 import { caseInput, createRng, shrinkInput, type Rng } from "./inputs.ts";
@@ -225,20 +225,43 @@ function resolveCaseArgv(
   return out;
 }
 
+/**
+ * The path the guest must use for the generated file. The boundary decides the name:
+ * `/fixture/NAME` inside a root the run entered, and the caller's own path when the host
+ * gave no namespace and the ruleset is what holds the directory. `--allow-no-namespaces`
+ * permits a run without a root, it does not ask for one, so the caller's requirement says
+ * nothing about which boundary this host will use. One empty run asks the helper, and the
+ * cases read the path it reports.
+ */
+function guestFixturePath(options: FuzzOptions, dir: string, name: string): string {
+  const probe: RunReply = runElf({
+    elf: options.elf,
+    argv: options.argv,
+    stdin: new Uint8Array(0),
+    fixtureDir: dir,
+    allowSyscalls: options.allowSyscalls,
+    limits: options.limits,
+    maxCode: options.maxCode,
+    maxInput: 0,
+    stackBytes: options.stackBytes,
+    requireNamespaces: options.requireNamespaces,
+  });
+  const fixture: GuestFixture | null = probe.run.fixture;
+  return join(fixture === null ? dir : fixture.path, name);
+}
+
 /** One case: the same image, the same arguments, one input. */
 function runCase(
   options: FuzzOptions,
   input: readonly number[],
   tempFixtureDir: string | null,
+  guestFilePath: string | null,
 ): { reply: RunReply; argv: string[] } {
   let fixtureDir: string | null = options.fixtureDir;
-  let guestFilePath: string | null = null;
   let stdinBytes: Uint8Array = Uint8Array.from(input);
   if (tempFixtureDir !== null && options.fuzzFile !== null && options.fuzzFile !== undefined) {
-    const hostPath = join(tempFixtureDir, options.fuzzFile);
-    writeFileSync(hostPath, stdinBytes);
+    writeFileSync(join(tempFixtureDir, options.fuzzFile), stdinBytes);
     fixtureDir = tempFixtureDir;
-    guestFilePath = options.requireNamespaces ? "/fixture/" + options.fuzzFile : hostPath;
     stdinBytes = new Uint8Array(0);
   }
   const argv = resolveCaseArgv(options, input, guestFilePath);
@@ -269,13 +292,19 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
   const tempFixtureDir: string | null = hasFuzzFile
     ? mkdtempSync(join(tmpdir(), "zerolang-fuzz-fixture-"))
     : null;
+  /* Asked once, outside the case loop: the path the guest sees for this directory does not
+     change between cases, and asking costs one run. */
+  const guestFilePath: string | null =
+    tempFixtureDir !== null && options.fuzzFile !== null && options.fuzzFile !== undefined
+      ? guestFixturePath(options, tempFixtureDir, options.fuzzFile)
+      : null;
   const trackArgv = options.fuzzArgv === true || hasFuzzFile;
 
   try {
     /* The case loop. Each iteration advances the generator once, whatever the last case did. */
     for (let iteration = 1; iteration <= options.iterations; iteration++) {
       const input: number[] = caseInput(iteration - 1, options.seeds, rng, options.maxInput);
-      const ran = runCase(options, input, tempFixtureDir);
+      const ran = runCase(options, input, tempFixtureDir, guestFilePath);
       const reply: RunReply = ran.reply;
       if (reply.error !== "") {
         return {
@@ -308,7 +337,7 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
       let chosenArgv: string[] = ran.argv;
       if (options.shrink && input.length > 0) {
         const result = shrinkInput(input, (candidate: readonly number[]): boolean => {
-          const attempt = runCase(options, candidate, tempFixtureDir);
+          const attempt = runCase(options, candidate, tempFixtureDir, guestFilePath);
           shrinkCases += 1;
           if (attempt.reply.error !== "") {
             return false;

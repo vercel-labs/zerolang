@@ -6,7 +6,8 @@
  * reports structured facts; this module decides whether a profile accepts each decoded
  * instruction, including enforcing that the platform register `x18` is never used.
  */
-import type { OperandWidth, PolicyInsn, PolicyVerdict } from "./isa-profile.ts";
+import type { ArchId } from "../arch/descriptor.ts";
+import type { LeafProfile, OperandWidth, PolicyInsn, PolicyVerdict } from "./isa-profile.ts";
 
 export const ARM64_REG64: readonly string[] = [
   "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
@@ -184,32 +185,15 @@ export const ARM64_CALLER_SAVED: readonly string[] = [
   "x16", "x17",
 ];
 
-export type Arm64LeafProfile = {
-  id: string;
-  target: string;
-  abi: string;
-  maxLeafBytes: number;
-  maxInputBytes: number;
-  maxStackBytes: number;
-  maxFrameBytes: number;
-  maxLocalBytes: number;
-  /** Linux AAPCS64 has no red zone below `sp`. */
-  redZoneBytes: number;
-  widenCap: number;
-  allowedSideEffects: readonly string[];
+export type Arm64LeafProfile = LeafProfile & {
+  target: ArchId;
   /** 32-bit little-endian trap-padding word (`brk #0`, 0xd4200000). */
   trapWord: number;
   trapBytes: readonly number[];
-  stackReg: string;
   linkReg: string;
   frameReg: string;
-  inputPointerReg: string;
-  inputLengthReg: string;
-  resultReg: string;
   forbiddenRegs: readonly string[];
-  calleeSaved: readonly string[];
   calleeSavedSimd: readonly string[];
-  callerSaved: readonly string[];
 };
 
 export const LEAF_ARM64_PROFILE: Arm64LeafProfile = {
@@ -224,6 +208,7 @@ export const LEAF_ARM64_PROFILE: Arm64LeafProfile = {
   redZoneBytes: 0,
   widenCap: 8192,
   allowedSideEffects: ["pure"],
+  trapByte: ARM64_TRAP_BYTES[0] as number,
   trapWord: ARM64_TRAP_WORD,
   trapBytes: ARM64_TRAP_BYTES,
   stackReg: "sp",
@@ -250,6 +235,7 @@ export const NEON_ARM64_PROFILE: Arm64LeafProfile = {
   redZoneBytes: 0,
   widenCap: 8192,
   allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: ARM64_TRAP_BYTES[0] as number,
   trapWord: ARM64_TRAP_WORD,
   trapBytes: ARM64_TRAP_BYTES,
   stackReg: "sp",

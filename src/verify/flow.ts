@@ -14,11 +14,10 @@
 import type { RoutineContract } from "../catalog/schema.ts";
 import { verifyStructure } from "./bounds.ts";
 import type { CallContext } from "./calls.ts";
-import { decodeLeaf } from "./decode-x64.ts";
 import { ptrBases, type CmpOperand, type FlagFact, type FlowState, type FrameSlot, type PtrVal, type RegVal } from "./domain.ts";
-import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
-import { crossCheckForArch } from "../arch/dispatch.ts";
-import { LEAF_PROFILE, REG8_NO_REX, profileVerdictFor, regName, regName64, type LeafProfile } from "./isa-profile.ts";
+import { DEFAULT_ARCH, archById, archRegName64, type ArchDescriptor } from "../arch/descriptor.ts";
+import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
+import { LEAF_PROFILE, REG8_NO_REX, regName, type LeafProfile } from "./isa-profile.ts";
 
 /** A register the verifier can account for, and what it holds. */
 export type FlowRegister = {
@@ -86,7 +85,13 @@ export type FlowRefusal = {
  * A register at the width the comparison read it. `cmp al, 0` sets SF from the low byte,
  * so naming `rax` there would describe a condition the flags never held.
  */
-function cmpRegText(reg: number, sub: string): string {
+function cmpRegText(reg: number, sub: string, arch: ArchDescriptor = DEFAULT_ARCH): string {
+  if (arch.id === "linux-aarch64") {
+    if (sub === "low32") {
+      return (arch.gpr32[reg] as string) ?? archRegName64(arch, reg);
+    }
+    return archRegName64(arch, reg);
+  }
   if (sub === "low8") {
     return regName(reg, 8, reg >= 4);
   }
@@ -99,23 +104,23 @@ function cmpRegText(reg: number, sub: string): string {
   if (sub === "low32") {
     return regName(reg, 32, false);
   }
-  return regName64(reg);
+  return archRegName64(arch, reg);
 }
 
 /** A comparison operand the way the source writes it: its own register name or a signed number. */
-function operandText(operand: CmpOperand): string {
-  return operand.kind === "reg" ? cmpRegText(operand.reg, operand.sub) : String(operand.signedVal);
+function operandText(operand: CmpOperand, arch: ArchDescriptor = DEFAULT_ARCH): string {
+  return operand.kind === "reg" ? cmpRegText(operand.reg, operand.sub, arch) : String(operand.signedVal);
 }
 
 /** The last flag fact as one phrase, or null when the flags hold nothing. */
-function flagText(flags: FlagFact | null): string | null {
+function flagText(flags: FlagFact | null, arch: ArchDescriptor = DEFAULT_ARCH): string | null {
   if (flags === null) {
     return null;
   }
   if (flags.kind === "cmp") {
-    return "cmp " + operandText(flags.lhs) + "," + operandText(flags.rhs);
+    return "cmp " + operandText(flags.lhs, arch) + "," + operandText(flags.rhs, arch);
   }
-  const name = cmpRegText(flags.reg, flags.sub);
+  const name = cmpRegText(flags.reg, flags.sub, arch);
   if (flags.kind === "testSelf") {
     return "test " + name + "," + name;
   }
@@ -123,9 +128,9 @@ function flagText(flags: FlagFact | null): string | null {
 }
 
 /** A slot's contents: the register it saved, the value it spilled, or scratch. */
-function slotText(slot: FrameSlot): string {
+function slotText(slot: FrameSlot, arch: ArchDescriptor = DEFAULT_ARCH): string {
   if (slot.kind === "savedReg") {
-    return "saved " + regName64(slot.origReg);
+    return "saved " + archRegName64(arch, slot.origReg);
   }
   if (slot.kind === "spill") {
     return "spill " + valueText(slot.value);
@@ -152,10 +157,10 @@ function valueText(value: RegVal): string {
 }
 
 /** What the verifier proved in one state, in the shape both readers print. */
-export function summarizeState(state: FlowState): FlowSummary {
+export function summarizeState(state: FlowState, arch: ArchDescriptor = DEFAULT_ARCH): FlowSummary {
   const registers: FlowRegister[] = [];
   const saved: string[] = [];
-  for (let index = 0; index < 16; index++) {
+  for (let index = 0; index < state.regs.length; index++) {
     const value = state.regs[index];
     if (value === undefined || value.tag === "top") {
       continue;
@@ -165,13 +170,13 @@ export function summarizeState(state: FlowState): FlowSummary {
       // is the one it arrived with. A copy of another register's saved value is a value
       // the summary does not name, and reporting it as unchanged would be wrong.
       if (value.origReg === index) {
-        saved.push(regName64(index));
+        saved.push(archRegName64(arch, index));
       }
       continue;
     }
     if (value.tag === "int") {
       registers.push({
-        name: regName64(index),
+        name: archRegName64(arch, index),
         value: {
           kind: "int",
           lo: value.lo,
@@ -183,7 +188,7 @@ export function summarizeState(state: FlowState): FlowSummary {
     }
     const ptr: PtrVal = value;
     registers.push({
-      name: regName64(index),
+      name: archRegName64(arch, index),
       value: {
         kind: "ptr",
         region: ptrBases(ptr).join("|"),
@@ -198,7 +203,7 @@ export function summarizeState(state: FlowState): FlowSummary {
   for (let depth = 8; depth <= state.frame.frameAlloc; depth += 8) {
     const slot = state.frame.slots.get(depth);
     if (slot !== undefined) {
-      slots.push({ depth, value: slotText(slot) });
+      slots.push({ depth, value: slotText(slot, arch) });
     }
   }
   const regions: FlowRegion[] = [];
@@ -221,7 +226,7 @@ export function summarizeState(state: FlowState): FlowSummary {
       pushes: state.frame.pushes,
       slots,
     },
-    flags: flagText(state.flags),
+    flags: flagText(state.flags, arch),
     regions,
   };
 }
@@ -240,12 +245,13 @@ export function leafFlow(
   contract: RoutineContract | null = null,
   callCtx: CallContext | null = null,
 ): FlowReport {
-  const decoded = decodeLeaf(bytes);
+  const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
+  const decoded = decodeForArch(arch, bytes);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, offset: decoded.offset };
   }
   for (const insn of decoded.insns) {
-    const verdict = profileVerdictFor(profile.id, insn);
+    const verdict = profileVerdictForArch(arch, profile.id, insn);
     if (verdict.ok === false) {
       return { ok: false, code: verdict.code, message: verdict.message, offset: insn.offset };
     }
@@ -253,7 +259,6 @@ export function leafFlow(
   // `verifyLeaf` proves a span only when both decoders agree on it, so a disagreement is a
   // refusal here too: a state read from one decoder's view of bytes the other rejects is a
   // proof for a span the verifier never accepted.
-  const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
   const cross = crossCheckForArch(arch, bytes, decoded.insns);
   if (cross.ok === false) {
     return { ok: false, code: cross.code, message: cross.message, offset: null };
@@ -274,7 +279,7 @@ export function leafFlow(
       bytes_hex: insn.bytesHex,
       op: insn.opName,
       target: insn.branchTarget,
-      state: summarizeState(solved.states[i] as FlowState),
+      state: summarizeState(solved.states[i] as FlowState, arch),
     });
   }
   return { ok: true, steps: steps };

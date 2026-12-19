@@ -2,7 +2,7 @@
 title: Overview
 description: Architecture, program format, static verifier, isolated guest runtime, and current scope of zerolang
 type: overview
-summary: Toolchain for agent-written x86-64 machine code with dual-decoder static verification and isolated Linux execution.
+summary: Toolchain for agent-written x86-64 and WebAssembly machine code with dual-decoder static verification and isolated Linux execution.
 related:
   - /docs/install
   - /docs/getting-started
@@ -10,10 +10,10 @@ related:
   - /docs/program-format
 ---
 
-zerolang (`zero 0.13.0`) is a toolchain for x86-64 machine code authored directly as hex bytes.
-There is no source language, compiler, assembler, or linker. A fail-closed static verifier checks
-each routine before acceptance, and `guest-exec` executes candidate bytes and public test cases in
-an isolated Linux guest.
+zerolang (`zero 0.13.0`) is a toolchain for x86-64 and WebAssembly machine code authored directly as
+hex bytes. There is no source language, compiler, assembler, or linker. A fail-closed static verifier
+checks each routine before acceptance, and `guest-exec` executes candidate x86-64 bytes and public
+test cases in an isolated Linux guest. WebAssembly modules run on the interpreter built into `zero`.
 
 ## Premise
 

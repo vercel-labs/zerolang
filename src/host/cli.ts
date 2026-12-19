@@ -974,6 +974,8 @@ const FUZZ_USAGE: readonly string[] = [
   "  loop is reproducible from --seed. A run that faults is a crash: its faulting",
   "  instruction is mapped to the image offset and then to the line of --source, and the",
   "  input that reaches it is shrunk towards the shortest one that reaches the same fault.",
+  "  With --fuzz-file the guest sees the generated file at /fixture/NAME, or at the caller's",
+  "  own path when the host gives the run no root, and argv carries that path.",
   "  Exit status is 0 when no case faulted, 1 when a case faulted, 2 when the command or",
   "  the host could not run.",
 ];

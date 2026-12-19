@@ -15,6 +15,7 @@
  */
 
 import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
+import { toHex } from "./bytes.ts";
 
 export const SYSCALL_BYTES_HEX: string = "0f 05";
 export const SYSENTER_BYTES_HEX: string = "0f 34";
@@ -57,10 +58,10 @@ export type SyscallSpan = {
 export type SyscallSite = {
   span_id: string;
   span_kind: ImageSpanKind;
-  /** File offset of the `0f 05` or `0f 34` bytes. */
+  /** File offset of the syscall instruction bytes. */
   file_offset: number;
   bytes_hex: string;
-  encoding: "syscall" | "sysenter";
+  encoding: "syscall" | "sysenter" | "svc" | "hvc" | "smc";
   allowed: boolean;
   side_effect_class: string | null;
 };
@@ -180,6 +181,61 @@ export function syscallPolicy(
       runEnd = span.file_offset + span.bytes.length;
       runEndVaddr = span.vaddr + span.bytes.length;
       idx++;
+    }
+
+    if (arch.id === "linux-aarch64") {
+      const step = firstSpan.vaddr % 4 === 0 && runStart % 4 === 0 ? 4 : 1;
+      for (let i = 0; i + 3 < runBytes.length; i += step) {
+        const b0 = runBytes[i] as number;
+        const b1 = runBytes[i + 1] as number;
+        const b2 = runBytes[i + 2] as number;
+        const b3 = runBytes[i + 3] as number;
+        const word = (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
+        const masked = (word & 0xffe0001f) >>> 0;
+        if (masked !== 0xd4000001 && masked !== 0xd4000002 && masked !== 0xd4000003) {
+          continue;
+        }
+        const firstOwner = runOwners[i] as SyscallSpan;
+        const lastOwner = runOwners[i + 3] as SyscallSpan;
+        const straddles =
+          firstOwner !== (runOwners[i + 1] as SyscallSpan) ||
+          firstOwner !== (runOwners[i + 2] as SyscallSpan) ||
+          firstOwner !== lastOwner;
+        const fileOffset = runStart + i;
+        const hex = toHex([b0, b1, b2, b3]);
+        const encoding: "svc" | "hvc" | "smc" =
+          masked === 0xd4000001 ? "svc" : masked === 0xd4000002 ? "hvc" : "smc";
+        const allowed = encoding === "svc" && straddles === false && allowsRawSyscall(firstOwner);
+        sites.push({
+          span_id: firstOwner.span_id,
+          span_kind: firstOwner.kind,
+          file_offset: fileOffset,
+          bytes_hex: hex,
+          encoding,
+          allowed,
+          side_effect_class: straddles ? null : firstOwner.side_effect_class,
+        });
+        if (allowed === false && refusal === null) {
+          const where = straddles
+            ? "straddling " + describeSpan(firstOwner) + " and " + describeSpan(lastOwner)
+            : "in " + describeSpan(firstOwner);
+          refusal = {
+            ok: false,
+            code: "elf-syscall",
+            message:
+              encoding === "svc"
+                ? "raw svc at image offset " + String(fileOffset) + " " + where +
+                  "; only the pinned envelope and an audited catalog syscall primitive may issue one"
+                : encoding + " at image offset " + String(fileOffset) + " " + where +
+                  "; no zerolang image may contain it",
+            offset: fileOffset,
+            bytesHex: hex,
+            violatedInvariant: "syscall policy",
+            sites,
+          };
+        }
+      }
+      continue;
     }
 
     for (let i = 0; i + 1 < runBytes.length; i++) {

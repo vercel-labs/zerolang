@@ -23,6 +23,7 @@
 import { createHash } from "node:crypto";
 
 import {
+  AARCH64_ARCH,
   DEFAULT_ARCH,
   X86_64_ARCH,
   firstNonTrapOffset,
@@ -474,7 +475,10 @@ type EnvelopePin = {
   sha256: string;
 };
 
-function envelopePinFor(elfType: number, entry: number | null = null): EnvelopePin | null {
+function envelopePinFor(arch: ArchDescriptor, elfType: number, entry: number | null = null): EnvelopePin | null {
+  if (arch.id !== X86_64_ARCH.id) {
+    return null;
+  }
   if (elfType === ET_EXEC) {
     return { vaddr: ENVELOPE_VA, scratchOffset: 0x1000, bytes: ENVELOPE_BYTES, sha256: ENVELOPE_SHA256 };
   }
@@ -653,6 +657,17 @@ export function inspectImageEnvelope(image: readonly number[]): ImageEnvelopeChe
   const type = readU16(image, 16);
   const machine = readU16(image, 18);
   const version = readU32(image, 20);
+  if (machine === AARCH64_ARCH.elfMachine && version === 1) {
+    return {
+      kind: "invalid",
+      ok: false,
+      code: "elf-envelope",
+      message: "no pinned startup envelope is defined for aarch64",
+      offset: 18,
+      actualDigest: null,
+      expectedDigest: null,
+    };
+  }
   if (machine !== DEFAULT_ARCH.elfMachine || version !== 1) {
     return {
       kind: "invalid",
@@ -665,7 +680,7 @@ export function inspectImageEnvelope(image: readonly number[]): ImageEnvelopeChe
     };
   }
   const entry = readU64(image, 24);
-  const pin = envelopePinFor(type, entry);
+  const pin = envelopePinFor(X86_64_ARCH, type, entry);
   if (pin === null) {
     return {
       kind: "invalid",
@@ -907,10 +922,22 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     };
   }
 
-  // The pinned envelope is a constant of the verifier, so it is checked before the image
-  // is read at all. If the two halves of the pin disagree, nothing else can be trusted.
-  if (digest(envelopeBytes) !== arch.envelopeSha256) {
-    return refuse("elf-envelope", "the pinned envelope bytes do not match the pinned digest", null, "envelope pin");
+  const layout: ElfLayout = options.layout ?? "envelope";
+
+  // The pinned envelope is a constant of the verifier, so when the envelope layout is
+  // requested it is checked before the image is read at all.
+  if (layout === "envelope") {
+    if (arch.envelopeHex === "" || arch.envelopeSha256 === "") {
+      return refuse(
+        "elf-envelope",
+        "no pinned startup envelope is defined for " + arch.archName + "; pass --layout standalone",
+        null,
+        "envelope pin",
+      );
+    }
+    if (digest(envelopeBytes) !== arch.envelopeSha256) {
+      return refuse("elf-envelope", "the pinned envelope bytes do not match the pinned digest", null, "envelope pin");
+    }
   }
 
   if (image.length < ELF_HEADER_BYTES) {
@@ -1279,7 +1306,6 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
   }
 
-  const layout: ElfLayout = options.layout ?? "envelope";
   const executable = loads.filter((load) => (load.flags & PF_X) !== 0);
   if (executable.length === 0) {
     return refuse("elf-layout", "the image has no executable segment", phoff, "segments");
@@ -1289,12 +1315,29 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     if (seg.fileSize !== seg.memorySize) {
       return refuse("elf-layout", "the executable segment has a zero-filled tail", null, "segments");
     }
+    if (arch.insnAlign > 1 && seg.fileSize % arch.insnAlign !== 0) {
+      return refuse(
+        "elf-layout",
+        "executable segment " + String(seg.index) + " size " + String(seg.fileSize) +
+          " is not a multiple of " + String(arch.insnAlign),
+        null,
+        "segments",
+      );
+    }
   }
 
   let envelopeSeg: LoadSegment | null = null;
   let envelopeLen = 0;
   if (layout === "envelope") {
-    const pin = envelopePinFor(type, entry) as EnvelopePin;
+    const pin = envelopePinFor(arch, type, entry);
+    if (pin === null) {
+      return refuse(
+        "elf-envelope",
+        "no pinned startup envelope is defined for " + arch.archName + "; pass --layout standalone",
+        null,
+        "envelope pin",
+      );
+    }
     base.elf.envelope = {
       vaddr: pin.vaddr,
       file_offset: 0,
@@ -1483,6 +1526,19 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "range layout",
       );
     }
+    if (
+      arch.insnAlign > 1 &&
+      (range.file_offset % arch.insnAlign !== 0 ||
+        range.capacity % arch.insnAlign !== 0 ||
+        range.used_length % arch.insnAlign !== 0)
+    ) {
+      return refuse(
+        "elf-region",
+        "range " + range.range_id + " offset, capacity, and used_length must be multiples of " + String(arch.insnAlign),
+        null,
+        "range layout",
+      );
+    }
     const seg = segmentFor(range.file_offset, range.capacity);
     if (seg === null) {
       return refuse(
@@ -1493,10 +1549,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       );
     }
     for (const edge of range.allowed_edges) {
-      if (edge < 0 || edge >= range.used_length) {
+      if (edge < 0 || edge >= range.used_length || (arch.insnAlign > 1 && edge % arch.insnAlign !== 0)) {
         return refuse(
           "edge-into-trap",
-          "range " + range.range_id + " names edge " + String(edge) + " past its used length " + String(range.used_length),
+          "range " + range.range_id + " names invalid edge " + String(edge) + " for used length " + String(range.used_length),
           range.file_offset + Math.max(edge, 0),
           "allowed edges",
         );
@@ -1545,6 +1601,19 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "range layout",
       );
     }
+    if (
+      arch.insnAlign > 1 &&
+      (range.file_offset % arch.insnAlign !== 0 ||
+        range.capacity % arch.insnAlign !== 0 ||
+        range.used_length % arch.insnAlign !== 0)
+    ) {
+      return refuse(
+        "elf-region",
+        "catalog range " + range.range_id + " offset, capacity, and used_length must be multiples of " + String(arch.insnAlign),
+        null,
+        "range layout",
+      );
+    }
     const seg = segmentFor(range.file_offset, range.capacity);
     if (seg === null) {
       return refuse(
@@ -1585,6 +1654,14 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   }
 
   if (layout === "standalone") {
+    if (arch.insnAlign > 1 && entry % arch.insnAlign !== 0) {
+      return refuse(
+        "elf-entry",
+        "e_entry " + String(entry) + " is not aligned to " + String(arch.insnAlign) + " bytes",
+        24,
+        "entry point",
+      );
+    }
     let entryMatchesRange = false;
     for (const span of spans) {
       if (span.used > 0 && span.vaddr === entry) {
@@ -1911,7 +1988,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   // derived seccomp filter reads the spans without parsing the image again.
   const customPolicy: SyscallPolicyEvaluator | undefined = options.syscallPolicy;
   const policy: SyscallPolicyResult =
-    customPolicy === undefined ? syscallPolicy(syscallSpans) : customPolicy(syscallSpans);
+    customPolicy === undefined ? syscallPolicy(syscallSpans, arch) : customPolicy(syscallSpans);
   base.syscalls = policy.sites;
   if (policy.ok === false) {
     return {

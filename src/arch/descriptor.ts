@@ -11,14 +11,14 @@
 import type { OperandWidth } from "./insn.ts";
 
 /** Closed set of supported Linux targets. */
-export type ArchId = "linux-x86_64";
+export type ArchId = "linux-x86_64" | "linux-aarch64";
 
 /** One raw syscall byte sequence scanned by the whole-image ELF policy. */
 export type SyscallPattern = {
-  encoding: "syscall" | "sysenter";
+  encoding: "syscall" | "sysenter" | "svc" | "hvc" | "smc";
   bytes: readonly number[];
   bytesHex: string;
-  /** Byte stride between candidate offsets: 1 for variable-length x86-64. */
+  /** Byte stride between candidate offsets: 1 for variable-length x86-64, 4 for AArch64. */
   stride: number;
   /** True when permitted in the pinned envelope and audited catalog syscall primitives. */
   auditable: boolean;
@@ -248,17 +248,121 @@ export const X86_64_ARCH: ArchDescriptor = {
   guestHelperName: "guest-exec",
 };
 
+const ARM64_DESC_REG64: readonly string[] = [
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+  "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+  "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23",
+  "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp",
+];
+
+const ARM64_DESC_REG32: readonly string[] = [
+  "w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7",
+  "w8", "w9", "w10", "w11", "w12", "w13", "w14", "w15",
+  "w16", "w17", "w18", "w19", "w20", "w21", "w22", "w23",
+  "w24", "w25", "w26", "w27", "w28", "w29", "w30", "wsp",
+];
+
+const ARM64_DESC_VEC: readonly string[] = [
+  "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
+  "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15",
+  "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",
+  "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31",
+];
+
+const ARM64_DESC_CALLEE_SAVED: readonly string[] = [
+  "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30",
+];
+
+const ARM64_DESC_CALLER_SAVED: readonly string[] = [
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+  "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+  "x16", "x17",
+];
+
+const ARM64_DESC_LOOP_RANK_REGS: readonly string[] = [
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+  "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+  "x16", "x17", "x19", "x20", "x21", "x22", "x23", "x24",
+  "x25", "x26", "x27", "x28", "x29",
+];
+
+const ARM64_SYSCALL_PATTERNS: readonly SyscallPattern[] = [
+  { encoding: "svc", bytes: [0x01, 0x00, 0x00, 0xd4], bytesHex: "01 00 00 d4", stride: 4, auditable: true },
+];
+
+const ARM64_TRACE_REGISTERS: readonly string[] = [
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+  "x8", "x9", "x10", "x11", "x29", "x30", "sp", "pstate",
+];
+
+export const AARCH64_ARCH: ArchDescriptor = {
+  id: "linux-aarch64",
+  archName: "aarch64",
+  os: "linux",
+  codeBinFile: "aarch64/code.bin",
+  codeHexFile: "aarch64/code.hex",
+  conventionMd: "aarch64/convention.md",
+  proofCardMd: "aarch64/proof-card.md",
+  rodataBin: "aarch64/rodata.bin",
+  elfMachine: 183,
+  elfClass: 2,
+  elfData: 1,
+  pageBytes: 0x1000,
+  imageBase: 0x400000,
+  envelopeVa: 0x401000,
+  leafVa: 0x401100,
+  envelopeHex: "",
+  envelopeSha256: "",
+  trapPattern: [0x00, 0x00, 0x20, 0xd4],
+  trapPatternHex: "00 00 20 d4",
+  insnAlign: 4,
+  minInsnBytes: 4,
+  maxInsnBytes: 4,
+  loopAlignBytes: 16,
+  gprCount: 32,
+  gpr64: ARM64_DESC_REG64,
+  gpr32: ARM64_DESC_REG32,
+  gpr16: [],
+  gpr8: [],
+  gpr8NoRex: [],
+  vectorRegs: ARM64_DESC_VEC,
+  vectorRegs256: [],
+  vectorRegs512: [],
+  maskRegs: [],
+  calleeSaved: ARM64_DESC_CALLEE_SAVED,
+  callerSaved: ARM64_DESC_CALLER_SAVED,
+  loopRankRegs: ARM64_DESC_LOOP_RANK_REGS,
+  stackReg: "sp",
+  inputPointerReg: "x0",
+  inputLengthReg: "x1",
+  resultReg: "x0",
+  syscallClobbers: [],
+  redZoneBytes: 0,
+  stackAlignBytes: 16,
+  slotBytes: 8,
+  callReturnPushBytes: 0,
+  hasHighByteRegs: false,
+  oracleName: "builtin-arm64",
+  syscallPatterns: ARM64_SYSCALL_PATTERNS,
+  hwDebugSlots: 4,
+  traceRegisters: ARM64_TRACE_REGISTERS,
+  guestHelperName: "guest-exec",
+};
+
 export const DEFAULT_ARCH_ID: ArchId = "linux-x86_64";
 export const DEFAULT_ARCH: ArchDescriptor = X86_64_ARCH;
-export const SUPPORTED_ARCHS: readonly ArchId[] = ["linux-x86_64"];
+export const SUPPORTED_ARCHS: readonly ArchId[] = ["linux-x86_64", "linux-aarch64"];
 
 export function isSupportedArch(target: string): target is ArchId {
-  return target === "linux-x86_64";
+  return target === "linux-x86_64" || target === "linux-aarch64";
 }
 
 export function archById(target: string): ArchDescriptor | null {
   if (target === "linux-x86_64") {
     return X86_64_ARCH;
+  }
+  if (target === "linux-aarch64") {
+    return AARCH64_ARCH;
   }
   return null;
 }
@@ -314,10 +418,48 @@ X64_GPR_INDEX_MAP.set("ch", 1);
 X64_GPR_INDEX_MAP.set("dh", 2);
 X64_GPR_INDEX_MAP.set("bh", 3);
 
+/** O(1) lookup from any AArch64 GPR spelling to its index 0..31 (`x0..x30`, `sp`). */
+const ARM64_GPR_INDEX_MAP: Map<string, number> = new Map<string, number>();
+const ARM64_VEC_INDEX_MAP: Map<string, number> = new Map<string, number>();
+const ARM64_REG_WIDTH_MAP: Map<string, OperandWidth> = new Map<string, OperandWidth>();
+for (let i = 0; i < 32; i++) {
+  const xName = ARM64_DESC_REG64[i] as string;
+  const wName = ARM64_DESC_REG32[i] as string;
+  ARM64_GPR_INDEX_MAP.set(xName, i);
+  ARM64_GPR_INDEX_MAP.set(wName, i);
+  ARM64_REG_WIDTH_MAP.set(xName, 64);
+  ARM64_REG_WIDTH_MAP.set(wName, 32);
+
+  const vName = ARM64_DESC_VEC[i] as string;
+  const qName = "q" + String(i);
+  const dName = "d" + String(i);
+  const sName = "s" + String(i);
+  const hName = "h" + String(i);
+  const bName = "b" + String(i);
+  ARM64_VEC_INDEX_MAP.set(vName, i);
+  ARM64_VEC_INDEX_MAP.set(qName, i);
+  ARM64_VEC_INDEX_MAP.set(dName, i);
+  ARM64_VEC_INDEX_MAP.set(sName, i);
+  ARM64_VEC_INDEX_MAP.set(hName, i);
+  ARM64_VEC_INDEX_MAP.set(bName, i);
+  ARM64_REG_WIDTH_MAP.set(vName, 128);
+  ARM64_REG_WIDTH_MAP.set(qName, 128);
+  ARM64_REG_WIDTH_MAP.set(dName, 64);
+  ARM64_REG_WIDTH_MAP.set(sName, 32);
+  ARM64_REG_WIDTH_MAP.set(hName, 16);
+  ARM64_REG_WIDTH_MAP.set(bName, 8);
+}
+ARM64_REG_WIDTH_MAP.set("xzr", 64);
+ARM64_REG_WIDTH_MAP.set("wzr", 32);
+
 /** The integer index of a general-purpose register at any width, or -1 for non-GPRs. */
 export function archGprIndex(arch: ArchDescriptor, name: string): number {
   if (arch.id === "linux-x86_64") {
     const idx = X64_GPR_INDEX_MAP.get(name);
+    return idx === undefined ? -1 : idx;
+  }
+  if (arch.id === "linux-aarch64") {
+    const idx = ARM64_GPR_INDEX_MAP.get(name);
     return idx === undefined ? -1 : idx;
   }
   return -1;
@@ -328,8 +470,22 @@ export function archRegName64(arch: ArchDescriptor, index: number): string {
   return arch.gpr64[index] as string;
 }
 
-/** Maps any width-specific GPR name to its canonical 64-bit name. */
+/** Maps any width-specific register name to its canonical name (`wN` -> `xN`, `dN` -> `vN`). */
 export function archNormalizeReg(arch: ArchDescriptor, name: string): string {
+  if (arch.id === "linux-aarch64") {
+    if (name === "wzr" || name === "xzr") {
+      return "xzr";
+    }
+    const gpr = ARM64_GPR_INDEX_MAP.get(name);
+    if (gpr !== undefined) {
+      return ARM64_DESC_REG64[gpr] as string;
+    }
+    const vec = ARM64_VEC_INDEX_MAP.get(name);
+    if (vec !== undefined) {
+      return ARM64_DESC_VEC[vec] as string;
+    }
+    return name;
+  }
   const idx = archGprIndex(arch, name);
   return idx < 0 ? name : (arch.gpr64[idx] as string);
 }
@@ -353,6 +509,10 @@ export function archWidthOfReg(arch: ArchDescriptor, name: string): OperandWidth
       if (name === X64_REG_K[i]) return 64;
     }
     return 64;
+  }
+  if (arch.id === "linux-aarch64") {
+    const width = ARM64_REG_WIDTH_MAP.get(name);
+    return width === undefined ? 64 : width;
   }
   return 64;
 }

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { caseInput, createRng, mutate, nextUint, shrinkInput, type Rng } from "../src/fuzz/inputs.ts";
-import { CODE_OFFSET, CODE_VA, DATA_OFFSET, elfImage } from "./elf-fixture.ts";
+import { CODE_OFFSET, CODE_VA, DATA_OFFSET, elfImage, OPEN_ARGV1_OR_UD2 } from "./elf-fixture.ts";
 import { ROOT, runCli } from "./harness.ts";
 
 /**
@@ -295,6 +295,27 @@ test("a crash names the line, the author comment, and the smallest input that re
 
   /* The data segment the program reads into is part of the image the source describes. */
   assert.ok(image.length > DATA_OFFSET, "the image carries the data segment");
+});
+
+test("--fuzz-file gives the guest the path its own boundary names, not the host's", () => {
+  if (process.platform !== "linux" || process.arch !== "x64") return;
+
+  /* The program opens argv[1] and faults when the open failed, so a case only passes when
+     the guest can read the generated file. `--allow-no-namespaces` permits a run without a
+     root; it does not ask for one, and on a host that still gives a root the guest sees the
+     file only under `/fixture`. Both invocations therefore run the same four cases clean. */
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fuzz-guest-file-"));
+  const elf = join(dir, "open-argv1.elf");
+  writeFileSync(elf, elfImage({ codeHex: OPEN_ARGV1_OR_UD2 }));
+  const variants: readonly (readonly string[])[] = [[], ["--allow-no-namespaces"]];
+  for (const variant of variants) {
+    const result = runCli(["fuzz", "--elf", elf, "--fuzz-file", "input.bin", ...variant, "--iterations", "4", "--seed", "4"]);
+    assert.equal(result.status, 0, JSON.stringify(variant) + ": " + result.stdout + result.stderr);
+    const report = JSON.parse(result.stdout.trimEnd()) as Report;
+    assert.equal(report.code, "fuzzed", JSON.stringify(variant));
+    assert.equal(report.crashes, 0, JSON.stringify(variant) + ": " + JSON.stringify(report.faults));
+    assert.deepEqual(report.outcomes, [{ outcome: "exited", cases: 4 }], JSON.stringify(variant));
+  }
 });
 
 test("the same seed prints the same report twice", () => {
