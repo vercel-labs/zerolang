@@ -50,6 +50,11 @@ export type Receipt = {
   envelope_digest: string;
   results: { public: CaseResult[]; hidden: CaseResult[] };
   ranges: RangeRecord[];
+  /**
+   * SHA-256 of `exceptions.json` when the project carries reviewed safety exceptions.
+   * Omitted when absent so receipts without exceptions serialize identically to v1.
+   */
+  exceptions_digest?: string;
 };
 
 export type SealedReceipt = {
@@ -139,6 +144,10 @@ export function serializeReceipt(receipt: Receipt): string {
     ranges.push(serializeRange(range));
   }
   const parent = receipt.parent_digest === null ? "null" : quoted(receipt.parent_digest);
+  const exceptions =
+    receipt.exceptions_digest === undefined
+      ? ""
+      : "," + quoted("exceptions_digest") + ":" + quoted(receipt.exceptions_digest);
   return (
     "{" +
     quoted("schema") + ":" + quoted(receipt.schema) + "," +
@@ -159,6 +168,7 @@ export function serializeReceipt(receipt: Receipt): string {
     quoted("hidden") + ":" + serializeResults(receipt.results.hidden) +
     "}," +
     quoted("ranges") + ":[" + ranges.join(",") + "]" +
+    exceptions +
     "}"
   );
 }
@@ -279,7 +289,7 @@ function rangeOrderProblems(range: RangeRecord): ReceiptProblem[] {
   return problems;
 }
 
-export type Artifacts = { app: readonly number[]; intent: string; tests: string };
+export type Artifacts = { app: readonly number[]; intent: string; tests: string; exceptions?: string | null };
 
 /**
  * Checks a receipt against the artifacts it claims to describe and against the
@@ -431,6 +441,30 @@ export function checkReceipt(sealed: SealedReceipt, artifacts: Artifacts, key: s
         field: "envelope_digest",
       });
     }
+  }
+  if (receipt.exceptions_digest !== undefined) {
+    if (artifacts.exceptions === undefined || artifacts.exceptions === null) {
+      problems.push({
+        code: "receipt-untrusted",
+        message: "receipt binds exceptions.json (" + receipt.exceptions_digest + "), but exceptions.json is absent",
+        field: "exceptions_digest",
+      });
+    } else {
+      const actualEx = digestText(artifacts.exceptions);
+      if (actualEx !== receipt.exceptions_digest) {
+        problems.push({
+          code: "receipt-untrusted",
+          message: `exceptions.json digest is ${actualEx}, receipt says ${receipt.exceptions_digest}`,
+          field: "exceptions_digest",
+        });
+      }
+    }
+  } else if (artifacts.exceptions !== undefined && artifacts.exceptions !== null) {
+    problems.push({
+      code: "receipt-untrusted",
+      message: "project carries exceptions.json, but the authenticated receipt does not bind it",
+      field: "exceptions_digest",
+    });
   }
   if (problems.length > 0) {
     const first = problems[0] as ReceiptProblem;

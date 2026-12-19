@@ -110,6 +110,7 @@ caller runs with a contract attached.
 | `exists` | <Num>1</Num> | `zero create` names a directory that already holds a `project.json` |
 | `project-missing` | <Num>1</Num> | The directory, or a file a project needs, is not there |
 | `project-invalid` | <Num>1</Num> | `project.json` fails its schema, or a range breaks a limit |
+| `image-truncated` | <Num>1</Num> | A range declares `used_length` bytes past the end of `app`, so the image does not hold the leaf the project declares |
 | `range-unknown` | <Num>1</Num> | The named range is not in the project, or the project has no published revision |
 | `leaf-file-too-large` | <Num>1</Num> | A `--leaf-file` is larger than <Num>1048576</Num> bytes. Its size alone decides the refusal, and the text it holds is read up to that limit only. A leaf path that is not a regular file is a usage error, exit <Num>2</Num> |
 | `stale-base` | <Num>1</Num> | `app` no longer equals the current revision, or `test` and `receipt` find a working image the revision's receipt does not describe |
