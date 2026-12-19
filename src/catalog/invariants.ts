@@ -10,7 +10,7 @@
 import { archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import type { RoutineContract } from "./schema.ts";
-import type { Cfg, NaturalLoop } from "../verify/cfg.ts";
+import { dominates, type Cfg, type NaturalLoop } from "../verify/cfg.ts";
 
 export type ThreeCycleClipCert = {
   loopHeader: number;
@@ -20,6 +20,9 @@ export type ThreeCycleClipCert = {
   cntReg: string;
   cReg: string;
   stepBytes: number;
+  /** Exact instruction indices of the 2 verified output stores. */
+  emit0WriteIdx: number;
+  emit1WriteIdx: number;
   /** Maximum offset reached by `outPtrReg` at any store inside the loop (before step). */
   maxStoreOff: number;
   /** Maximum offset of `outPtrReg` at loop exit (and maximum `cntReg` at exit). */
@@ -218,13 +221,15 @@ export function certifyThreeCycleClip(
   const v1Xmm = i10.dstReg;
   if (v1Xmm === v0Xmm) return null;
 
-  // Identical coordinate extraction from v0 -> c0 and v1 -> c1.
+  // Identical lane-0-overwriting coordinate extraction from v0 -> c0 and v1 -> c1.
+  // Partial-lane moves that preserve lane 0 (e.g. `movlhps`, `movhps`, `movlps`) are strictly refused!
+  const LANE0_EXTRACT_OPS: readonly string[] = ["movhlps", "movaps", "movups", "movdqa", "movdqu", "movss"];
   const i11 = insns[h + 11] as DecodedInsn;
   const i12 = insns[h + 12] as DecodedInsn;
   if (
     !isSingleFallthrough(h + 11) || !isSingleFallthrough(h + 12) ||
     i11.opName !== i12.opName ||
-    i11.opClass !== "sse_mov" ||
+    LANE0_EXTRACT_OPS.indexOf(i11.opName) < 0 ||
     i11.memAccess.length !== 0 || i12.memAccess.length !== 0 ||
     i11.dstReg === null || i11.srcReg !== v0Xmm ||
     i12.dstReg === null || i12.srcReg !== v1Xmm ||
@@ -342,10 +347,14 @@ export function certifyThreeCycleClip(
   }
 
   // Verify emission block 1 (`jcc1Idx + 1 .. latchIdx - 1`): straight-line, no branches,
-  // single store `[outPtr]` + `add outPtr, step` + `inc cnt`, and no writes to `inPtrReg`, `rhsXmm`, `cReg`, `b0`, or `b1`.
+  // single store `[outPtr]` strictly BEFORE `add outPtr, step`, single `inc cnt`, and no
+  // writes to `inPtrReg`, `rhsXmm`, `cReg`, `b0`, or `b1`.
   let emit1Writes = 0;
   let emit1Adds = 0;
   let emit1Incs = 0;
+  let emit1WriteIdx = -1;
+  let emit1AddIdx = -1;
+  let emit1IncIdx = -1;
   for (let k = jcc1Idx + 1; k < latchIdx; k++) {
     if (!isSingleFallthrough(k)) return null;
     const insn = insns[k] as DecodedInsn;
@@ -363,6 +372,7 @@ export function certifyThreeCycleClip(
         insn.memAccess[0]!.index === null
       ) {
         emit1Writes += 1;
+        emit1WriteIdx = k;
       } else {
         return null;
       }
@@ -374,18 +384,46 @@ export function certifyThreeCycleClip(
       if (wn === outPtrReg) {
         if (insn.opName !== "add" || insn.srcReg !== null || insn.immediate !== outPtrAddStep) return null;
         emit1Adds += 1;
+        emit1AddIdx = k;
       } else if (wn === cntReg) {
         if (insn.opName !== "inc") return null;
         emit1Incs += 1;
+        emit1IncIdx = k;
       }
     }
   }
-  if (emit1Writes !== 1 || emit1Adds !== 1 || emit1Incs !== 1) return null;
+  if (
+    emit1Writes !== 1 ||
+    emit1Adds !== 1 ||
+    emit1Incs !== 1 ||
+    emit1WriteIdx < 0 ||
+    emit1AddIdx < 0 ||
+    emit1IncIdx < 0 ||
+    emit1WriteIdx >= emit1AddIdx
+  ) {
+    return null;
+  }
 
   // Confirm the loop body contains ONLY `[h .. latchIdx + 1]` and no hidden extra instructions.
   const body = loop.body.slice().sort((a, b) => a - b);
   if (body.length !== latchIdx + 1 - h + 1 || body[0] !== h || body[body.length - 1] !== latchIdx + 1) {
     return null;
+  }
+
+  // Global write ban across the ENTIRE routine `[0 .. insns.length)`:
+  // certificate-guarded registers may ONLY be written at their exact certified instruction indices!
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    for (const w of insn.writesRegs) {
+      if (w === rhsXmm && i >= h && i <= latchIdx + 1) return null;
+      const wn = archNormalizeReg(arch, w);
+      if (wn === inPtrReg) return null;
+      if (wn === outPtrReg && i !== outInitIdx && i !== add0Idx && i !== emit1AddIdx) return null;
+      if (wn === cntReg && i !== cntInitIdx && i !== inc0Idx && i !== emit1IncIdx) return null;
+      if (wn === cReg && i !== cInitIdx && i !== latchIdx) return null;
+      if (wn === b0 && i >= h && i <= latchIdx + 1 && i !== h + 13 && i !== h + 15) return null;
+      if (wn === b1 && i >= h && i <= latchIdx + 1 && i !== h + 16 && i !== h + 18) return null;
+    }
   }
 
   // Exhaustively evaluate all 2^3 = 8 boolean assignments (p0, p1, p2) to confirm max emissions.
@@ -414,6 +452,8 @@ export function certifyThreeCycleClip(
     cntReg,
     cReg,
     stepBytes: outPtrAddStep,
+    emit0WriteIdx: w0Idx,
+    emit1WriteIdx,
     maxStoreOff,
     maxExitOff,
     maxExitCount: maxEmissions,
@@ -463,6 +503,19 @@ export type DfsBvhBuildCert = {
   maxSpHeader: number;
   /** Maximum `sp` on the push path after `depth < maxDepth` (`maxDepth - 1`, e.g. 61). */
   maxSpPush: number;
+  /** Unique non-back-edge predecessor entering `loopHeader`. */
+  entryPredIdx: number;
+  /** Exact instruction indices of the 4 verified pre-loop root init stores. */
+  rootFirstIdx: number;
+  rootCountIdx: number;
+  rootStackNodeIdx: number;
+  rootStackDepthIdx: number;
+  /** Inclusive instruction index range of the 4 verified AABB + restore stores. */
+  aabbStoreStart: number;
+  aabbStoreEnd: number;
+  /** Exact instruction indices of the 2 verified parent leaf-to-internal stores. */
+  parentLeftIdx: number;
+  parentCountZeroIdx: number;
   /** Inclusive instruction index range of the 4 verified child-node init stores. */
   childStoreStart: number;
   childStoreEnd: number;
@@ -552,15 +605,27 @@ export function certifyDfsBvhBuild(
     for (const idx of loop.body) loopBodySet.add(idx);
   }
 
+  // Require a single non-back-edge entry predecessor into `loopHeader`.
+  const headerBackSet = new Set<number>();
+  for (const loop of headerLoops) {
+    for (const b of loop.backs) headerBackSet.add(b);
+  }
+  const entryPreds: number[] = [];
+  for (const p of cfg.pred[loopHeader] as number[]) {
+    if (!headerBackSet.has(p)) entryPreds.push(p);
+  }
+  if (entryPreds.length !== 1) return null;
+  const entryPredIdx = entryPreds[0] as number;
+
   // Verify pre-loop initialization:
   //   [nodesPtr + 0xc] = 0, [nodesPtr + 0x1c] = nParam
   //   [stackPtr + 0] = 0, [stackPtr + 4] = 0
   //   nodeCountReg = 1, spReg = 1
   //   And entry guards `test nParam, nParam; jne` so nParam >= 1 inside the loop.
-  let rootFirstZero = false;
-  let rootCountN = false;
-  let stack0NodeZero = false;
-  let stack0DepthZero = false;
+  let rootFirstIdx = -1;
+  let rootCountIdx = -1;
+  let rootStackNodeIdx = -1;
+  let rootStackDepthIdx = -1;
   let spInit1 = false;
   let nodeCountReg: string | null = null;
   let nGuardedNonZero = false;
@@ -582,14 +647,18 @@ export function certifyDfsBvhBuild(
       const m = insn.memAccess[0]!;
       if (m.kind === "write" && m.base !== null && m.index === null) {
         const b = archNormalizeReg(arch, m.base);
-        if (b === nodesPtrReg && m.disp === 0xc && insn.immediate === 0 && m.width === 4) {
-          rootFirstZero = true;
+        if (b === nodesPtrReg && m.disp === 0xc && insn.srcReg === null && insn.immediate === 0 && m.width === 4) {
+          if (rootFirstIdx >= 0) return null;
+          rootFirstIdx = i;
         } else if (b === nodesPtrReg && m.disp === 0x1c && insn.srcReg !== null && archNormalizeReg(arch, insn.srcReg) === nParamReg && m.width === 4) {
-          rootCountN = true;
-        } else if (b === stackPtrReg && m.disp === 0 && insn.immediate === 0 && m.width === 4) {
-          stack0NodeZero = true;
-        } else if (b === stackPtrReg && m.disp === 4 && insn.immediate === 0 && m.width === 4) {
-          stack0DepthZero = true;
+          if (rootCountIdx >= 0) return null;
+          rootCountIdx = i;
+        } else if (b === stackPtrReg && m.disp === 0 && insn.srcReg === null && insn.immediate === 0 && m.width === 4) {
+          if (rootStackNodeIdx >= 0) return null;
+          rootStackNodeIdx = i;
+        } else if (b === stackPtrReg && m.disp === 4 && insn.srcReg === null && insn.immediate === 0 && m.width === 4) {
+          if (rootStackDepthIdx >= 0) return null;
+          rootStackDepthIdx = i;
         }
       }
     }
@@ -599,7 +668,19 @@ export function certifyDfsBvhBuild(
       else nodeCountReg = r;
     }
   }
-  if (!nGuardedNonZero || !rootFirstZero || !rootCountN || !stack0NodeZero || !stack0DepthZero || !spInit1 || nodeCountReg === null) {
+  if (
+    !nGuardedNonZero ||
+    rootFirstIdx < 0 ||
+    rootCountIdx < 0 ||
+    rootStackNodeIdx < 0 ||
+    rootStackDepthIdx < 0 ||
+    !dominates(cfg, rootFirstIdx, loopHeader) ||
+    !dominates(cfg, rootCountIdx, loopHeader) ||
+    !dominates(cfg, rootStackNodeIdx, loopHeader) ||
+    !dominates(cfg, rootStackDepthIdx, loopHeader) ||
+    !spInit1 ||
+    nodeCountReg === null
+  ) {
     return null;
   }
 
@@ -814,7 +895,11 @@ export function certifyDfsBvhBuild(
     rightCountReg === null ||
     leftCheckIdx < 0 ||
     rightCheckIdx <= leftCheckIdx ||
-    rightCheckIdx + 2 >= spAddIdx - 13
+    rightCheckIdx + 2 >= spAddIdx - 13 ||
+    !dominates(cfg, countGuardIdx, depthGuardIdx) ||
+    !dominates(cfg, depthGuardIdx, leftCheckIdx) ||
+    !dominates(cfg, leftCheckIdx, rightCheckIdx) ||
+    !dominates(cfg, rightCheckIdx, spAddIdx)
   ) {
     return null;
   }
@@ -955,6 +1040,91 @@ export function certifyDfsBvhBuild(
   // provenance) in `src/catalog/verify.ts` using `childStoreStart..childStoreEnd` and
   // `pushStoreStart..pushStoreEnd`.
 
+  // Verify the exact 4-instruction AABB + first/count restore sequence on `nodePtrReg` between
+  // `popBase + 10` and `countGuardIdx` (with `nodePtrReg` unmodified from `popBase + 7` to `aabbStoreEnd`).
+  let aabbStoreStart = -1;
+  for (let i = popBase + 10; i + 3 < countGuardIdx; i++) {
+    const a0 = insns[i] as DecodedInsn;
+    const a1 = insns[i + 1] as DecodedInsn;
+    const a2 = insns[i + 2] as DecodedInsn;
+    const a3 = insns[i + 3] as DecodedInsn;
+    if (
+      a0.opClass === "sse_mov" && a0.memAccess.length === 1 &&
+      a0.memAccess[0]!.kind === "write" && a0.memAccess[0]!.base !== null &&
+      archNormalizeReg(arch, a0.memAccess[0]!.base) === nodePtrReg && a0.memAccess[0]!.index === null &&
+      a0.memAccess[0]!.disp === 0 && a0.memAccess[0]!.width === 16 &&
+      a1.opClass === "sse_mov" && a1.memAccess.length === 1 &&
+      a1.memAccess[0]!.kind === "write" && a1.memAccess[0]!.base !== null &&
+      archNormalizeReg(arch, a1.memAccess[0]!.base) === nodePtrReg && a1.memAccess[0]!.index === null &&
+      a1.memAccess[0]!.disp === 0x10 && a1.memAccess[0]!.width === 16 &&
+      a2.opName === "mov" && a2.srcReg !== null && archNormalizeReg(arch, a2.srcReg) === firstReg &&
+      a2.memAccess.length === 1 && a2.memAccess[0]!.kind === "write" && a2.memAccess[0]!.base !== null &&
+      archNormalizeReg(arch, a2.memAccess[0]!.base) === nodePtrReg && a2.memAccess[0]!.index === null &&
+      a2.memAccess[0]!.disp === 0x0c && a2.memAccess[0]!.width === 4 &&
+      a3.opName === "mov" && a3.srcReg !== null && archNormalizeReg(arch, a3.srcReg) === countReg &&
+      a3.memAccess.length === 1 && a3.memAccess[0]!.kind === "write" && a3.memAccess[0]!.base !== null &&
+      archNormalizeReg(arch, a3.memAccess[0]!.base) === nodePtrReg && a3.memAccess[0]!.index === null &&
+      a3.memAccess[0]!.disp === 0x1c && a3.memAccess[0]!.width === 4
+    ) {
+      aabbStoreStart = i;
+      break;
+    }
+  }
+  if (aabbStoreStart < 0) return null;
+  const aabbStoreEnd = aabbStoreStart + 3;
+  // Require straight-line flow across `aabbStoreStart..aabbStoreEnd` and `nodePtrReg` unmodified since `popBase + 7`.
+  for (let k = aabbStoreStart + 1; k <= aabbStoreEnd; k++) {
+    const preds = cfg.pred[k] as number[];
+    if (preds.length !== 1 || preds[0] !== k - 1) return null;
+  }
+  for (let k = popBase + 8; k <= aabbStoreEnd; k++) {
+    const insn = insns[k] as DecodedInsn;
+    for (const w of insn.writesRegs) {
+      if (archNormalizeReg(arch, w) === nodePtrReg) return null;
+    }
+  }
+
+  // Verify the exact 5-instruction parent leaf-to-internal conversion right before `c0`
+  // (`spAddIdx - 21 .. spAddIdx - 17`):
+  //   mov tmp, nodeIdxReg; shl tmp, 5; lea parentPtr, [nodesPtr + tmp]
+  //   mov [parentPtr + 0x0c], nodeCountReg; mov [parentPtr + 0x1c], 0
+  if (spAddIdx < popBase + 21) return null;
+  const pm0 = insns[spAddIdx - 21] as DecodedInsn;
+  const pm1 = insns[spAddIdx - 20] as DecodedInsn;
+  const pm2 = insns[spAddIdx - 19] as DecodedInsn;
+  const parentLeftIdx = spAddIdx - 18;
+  const parentCountZeroIdx = spAddIdx - 17;
+  const pm3 = insns[parentLeftIdx] as DecodedInsn;
+  const pm4 = insns[parentCountZeroIdx] as DecodedInsn;
+  if (
+    pm0.opName !== "mov" || pm0.dstReg === null || pm0.srcReg === null || pm0.memAccess.length !== 0 ||
+    archNormalizeReg(arch, pm0.srcReg) !== nodeIdxReg ||
+    pm1.opName !== "shl" || pm1.dstReg === null || archNormalizeReg(arch, pm1.dstReg) !== archNormalizeReg(arch, pm0.dstReg) || pm1.immediate !== 5 ||
+    pm2.opName !== "lea" || pm2.dstReg === null || pm2.memAccess.length !== 1 ||
+    pm2.memAccess[0]!.base === null || archNormalizeReg(arch, pm2.memAccess[0]!.base) !== nodesPtrReg ||
+    pm2.memAccess[0]!.index === null || archNormalizeReg(arch, pm2.memAccess[0]!.index) !== archNormalizeReg(arch, pm0.dstReg) ||
+    pm2.memAccess[0]!.scale !== 1 || pm2.memAccess[0]!.disp !== 0
+  ) {
+    return null;
+  }
+  const parentPtrReg = archNormalizeReg(arch, pm2.dstReg);
+  if (
+    pm3.opName !== "mov" || pm3.srcReg === null || archNormalizeReg(arch, pm3.srcReg) !== nodeCountReg ||
+    pm3.memAccess.length !== 1 || pm3.memAccess[0]!.kind !== "write" || pm3.memAccess[0]!.base === null ||
+    archNormalizeReg(arch, pm3.memAccess[0]!.base) !== parentPtrReg || pm3.memAccess[0]!.index !== null ||
+    pm3.memAccess[0]!.disp !== 0x0c || pm3.memAccess[0]!.width !== 4 ||
+    pm4.opName !== "mov" || pm4.srcReg !== null || pm4.immediate !== 0 ||
+    pm4.memAccess.length !== 1 || pm4.memAccess[0]!.kind !== "write" || pm4.memAccess[0]!.base === null ||
+    archNormalizeReg(arch, pm4.memAccess[0]!.base) !== parentPtrReg || pm4.memAccess[0]!.index !== null ||
+    pm4.memAccess[0]!.disp !== 0x1c || pm4.memAccess[0]!.width !== 4
+  ) {
+    return null;
+  }
+  for (let k = spAddIdx - 20; k <= spAddIdx - 16; k++) {
+    const preds = cfg.pred[k] as number[];
+    if (preds.length !== 1 || preds[0] !== k - 1) return null;
+  }
+
   // Verify the jump right after `spAddIdx`/`ncAddIdx` returns to `loopHeader`.
   const jumpIdx = Math.max(spAddIdx, ncAddIdx) + 1;
   const jumpInsn = insns[jumpIdx];
@@ -962,7 +1132,21 @@ export function certifyDfsBvhBuild(
     return null;
   }
 
-  // Verify `firstReg` and `countReg` are not overwritten inside the loop after their pop loads.
+  // Global write ban on `stackPtrReg` and `nodesPtrReg` across the ENTIRE routine,
+  // on `nParamReg` before `rootCountIdx` (when `[nodesPtr+0x1c] = nParamReg` runs),
+  // and on `firstReg`/`countReg`/`nodeIdxReg` inside the loop.
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    for (const w of insn.writesRegs) {
+      const wn = archNormalizeReg(arch, w);
+      if (wn === stackPtrReg || wn === nodesPtrReg) {
+        return null;
+      }
+      if (wn === nParamReg && i <= rootCountIdx) {
+        return null;
+      }
+    }
+  }
   for (let i = popBase + 10; i <= jumpIdx; i++) {
     const insn = insns[i] as DecodedInsn;
     for (const w of insn.writesRegs) {
@@ -995,6 +1179,15 @@ export function certifyDfsBvhBuild(
     countGuardIdx,
     maxSpHeader: maxDepth + 1,
     maxSpPush: maxDepth - 1,
+    entryPredIdx,
+    rootFirstIdx,
+    rootCountIdx,
+    rootStackNodeIdx,
+    rootStackDepthIdx,
+    aabbStoreStart,
+    aabbStoreEnd,
+    parentLeftIdx,
+    parentCountZeroIdx,
     childStoreStart: spAddIdx - 13,
     childStoreEnd: spAddIdx - 10,
     pushStoreStart: spAddIdx - 4,

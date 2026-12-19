@@ -458,6 +458,31 @@ test("negative: clipping certificate rejects overwritten setcc predicates and mi
   ];
   const resC = verifyContractBytes(withSha(contract, preAdvance), preAdvance);
   assert.equal(resC.ok, false, "clipping loop with non-zero initial outPtr offset must fail closed");
+
+  // Case D: swap emission 1's `movaps [rdx], xmm0` (0076: 0f 29 02) and `add rdx, 16` (0079: 48 83 c2 10)
+  // so `add rdx, 16` runs BEFORE the store -> 4th emission writes at [rdx + 64..80) past 64-byte buffer!
+  const swappedEmit1 = code.slice();
+  assert.equal(swappedEmit1[0x76], 0x0f);
+  assert.equal(swappedEmit1[0x77], 0x29);
+  assert.equal(swappedEmit1[0x78], 0x02);
+  assert.equal(swappedEmit1[0x79], 0x48);
+  assert.equal(swappedEmit1[0x7a], 0x83);
+  assert.equal(swappedEmit1[0x7b], 0xc2);
+  assert.equal(swappedEmit1[0x7c], 0x10);
+  swappedEmit1.splice(0x76, 7, 0x48, 0x83, 0xc2, 0x10, 0x0f, 0x29, 0x02);
+  const resD = verifyContractBytes(withSha(contract, swappedEmit1), swappedEmit1);
+  assert.equal(resD.ok, false, "clipping emission advancing outPtr before store must fail closed");
+
+  // Case E: replace `movhlps` (`0f 12`) at 0031 and 0034 with `movlhps` (`0f 16`), which does NOT overwrite lane 0!
+  const movlhps = code.slice();
+  assert.equal(movlhps[0x31], 0x0f);
+  assert.equal(movlhps[0x32], 0x12);
+  assert.equal(movlhps[0x34], 0x0f);
+  assert.equal(movlhps[0x35], 0x12);
+  movlhps[0x32] = 0x16;
+  movlhps[0x35] = 0x16;
+  const resE = verifyContractBytes(withSha(contract, movlhps), movlhps);
+  assert.equal(resE.ok, false, "clipping loop using movlhps (leaves lane 0 stale) must fail closed");
 });
 
 test("negative: loopMaxTrips refuses conditional inc that does not dominate loop back-edge", () => {
@@ -500,6 +525,26 @@ test("negative: loopMaxTrips refuses conditional inc that does not dominate loop
   const res = verifyContractBytes(makeSmallContract(repro, params, returns), repro);
   assert.equal(res.ok, false, "conditional inc that does not dominate back-edge must not bound loop trips");
   assert.equal(res.code, "illegal-memory-access");
+
+  // Variant B: header-only counter executes once MORE than the back-edge induction increment (`16` vs `15`),
+  // writing at offset 16 of a 16-byte buffer!
+  //   00: 31 c9          xor ecx, ecx
+  //   02: 31 d2          xor edx, edx
+  //   04: ff c2          inc edx        ; runs on exiting header pass too -> reaches 16!
+  //   06: 83 f9 0f       cmp ecx, 15
+  //   09: 73 04          jae 0x0f
+  //   0b: ff c1          inc ecx        ; runs 15 times (0..14)
+  //   0d: eb f5          jmp 0x04
+  //   0f: c6 04 17 01    mov byte ptr [rdi + rdx], 1  ; OOB write at offset 16!
+  //   13: 31 c0          xor eax, eax
+  //   15: c3             ret
+  const headerRepro = [
+    0x31, 0xc9, 0x31, 0xd2, 0xff, 0xc2, 0x83, 0xf9, 0x0f, 0x73, 0x04,
+    0xff, 0xc1, 0xeb, 0xf5, 0xc6, 0x04, 0x17, 0x01, 0x31, 0xc0, 0xc3,
+  ];
+  const resB = verifyContractBytes(makeSmallContract(headerRepro, params, returns), headerRepro);
+  assert.equal(resB.ok, false, "header counter executing on exiting pass must be bounded by backEdges + 1");
+  assert.equal(resB.code, "illegal-memory-access");
 });
 
 test("negative: DFS BVH certificate refuses clobbered split counts and stack-spill pointer alias writes", () => {
@@ -556,4 +601,25 @@ test("negative: DFS BVH certificate refuses clobbered split counts and stack-spi
   ]);
   const resB = verifyContractBytes(withSha(contract, spillCorrupt), spillCorrupt);
   assert.equal(resB.ok, false, "corrupting worklist[0] via stack-spill pointer alias must fail closed");
+
+  // Helper to inject pre-loop bytes at 0x56 (right before loopHeader `0056: test r13d, r13d`):
+  // No branches cross 0x56 from before (0x02: jne 0x7 lands at 0x7 < 0x56; all loop jumps stay >= 0x56)!
+  function injectBeforeLoopHeader(patchBytes: readonly number[]): number[] {
+    return [...code.slice(0, 0x56), ...patchBytes, ...code.slice(0x56)];
+  }
+
+  // Case C: overwrite root node count `[rdx + 0x1c]` before loopHeader (`c7 42 1c 00 ff 7f 00`).
+  const corruptRootCount = injectBeforeLoopHeader([0xc7, 0x42, 0x1c, 0x00, 0xff, 0x7f, 0x00]);
+  const resC = verifyContractBytes(withSha(contract, corruptRootCount), corruptRootCount);
+  assert.equal(resC.ok, false, "overwriting root node count before loopHeader must fail closed");
+
+  // Case D: inflate `spReg` (`add r13d, 0x3c` = `41 83 c5 3c`) before loopHeader so sp != 1 on entry!
+  const inflateSp = injectBeforeLoopHeader([0x41, 0x83, 0xc5, 0x3c]);
+  const resD = verifyContractBytes(withSha(contract, inflateSp), inflateSp);
+  assert.equal(resD.ok, false, "non-1 spReg entering BVH worklist loop must fail closed");
+
+  // Case E: write `nodeCountReg` into root node's `count` field inside the loop (`44 89 62 1c` = `mov [rdx+0x1c], r12d` at 0x4cc)!
+  const corruptNodeCount = injectAt0x4cc([0x44, 0x89, 0x62, 0x1c]);
+  const resE = verifyContractBytes(withSha(contract, corruptNodeCount), corruptNodeCount);
+  assert.equal(resE.ok, false, "writing nodeCountReg into arbitrary node count field must fail closed");
 });
