@@ -8,12 +8,12 @@
  * counter grows past the profile's widening cap and becomes `top`, so the proof cannot
  * be made.
  */
-import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archById, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import { callWritesRegs, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type NaturalLoop, type Violation } from "./cfg.ts";
-import { MAX_TRACKED, isInt, regIndex, type FlowState, type RegVal } from "./domain.ts";
-import { applyInsn, negateCondition, refineOnBranch } from "./transfer.ts";
+import { MAX_TRACKED, isInt, type FlowState, type RegVal } from "./domain.ts";
+import { applyInsn, refineOnInsnBranch } from "./transfer.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 
 export type LoopVerdict = { ok: true; loops: number } | { ok: false; violation: Violation };
@@ -26,13 +26,37 @@ function refuse(insn: DecodedInsn, message: string): Refusal {
   return { code: "non-monotone-back-edge", offset: insn.offset, bytesHex: insn.bytesHex, message };
 }
 
-function stepOf(insn: DecodedInsn, state: FlowState, reg: string): Step | null {
-  const value = state.regs[regIndex(reg)] as RegVal;
+function stepOf(insn: DecodedInsn, state: FlowState, reg: string, arch: ArchDescriptor): Step | null {
+  const regIdx = archGprIndex(arch, reg);
+  if (regIdx < 0) {
+    return null;
+  }
+  const value = state.regs[regIdx] as RegVal;
   const isWide = insn.opWidth === 64 || (insn.opWidth === 32 && isInt(value) && value.hi <= 0x7fffffff);
   if (!isWide) {
     return null;
   }
   const imm = insn.immediate;
+  if (arch.id === "linux-aarch64") {
+    if (insn.operandModifier || insn.srcReg2 !== null || insn.memAccess.length > 0) {
+      return null;
+    }
+    if (
+      insn.dstReg === null ||
+      insn.srcReg === null ||
+      archGprIndex(arch, insn.dstReg) !== regIdx ||
+      archGprIndex(arch, insn.srcReg) !== regIdx
+    ) {
+      return null;
+    }
+    if ((insn.opName === "add" || insn.opName === "adds") && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
+      return { delta: imm, index: 0 };
+    }
+    if ((insn.opName === "sub" || insn.opName === "subs") && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
+      return { delta: -imm, index: 0 };
+    }
+    return null;
+  }
   if (insn.opName === "inc") {
     return { delta: 1, index: 0 };
   }
@@ -79,8 +103,10 @@ function certifyHeaderWith(
   unionBody: readonly number[],
   reg: string,
   callTargets: ReadonlyMap<number, CallTarget> | null,
+  arch: ArchDescriptor,
 ): Refusal | null {
   let commonSign = 0;
+  const regIdx = archGprIndex(arch, reg);
 
   // Every write to `reg` anywhere in the union body must be a constant step in the same
   // direction with no wrap or underflow, so multiple back edges cannot oscillate or reset
@@ -97,7 +123,7 @@ function certifyHeaderWith(
     if (!writesReg) {
       continue;
     }
-    const step = stepOf(insn, states[index] as FlowState, reg);
+    const step = stepOf(insn, states[index] as FlowState, reg, arch);
     if (step === null) {
       return refuse(insn, "the counter update is not inc, dec, add, sub, or lea with a nonzero constant step");
     }
@@ -108,7 +134,7 @@ function certifyHeaderWith(
       return refuse(insn, "the counter moves in opposite directions across loop paths, so it can oscillate");
     }
     const before = states[index] as FlowState;
-    const beforeValue = before.regs[regIndex(reg)] as RegVal;
+    const beforeValue = before.regs[regIdx] as RegVal;
     if (!isInt(beforeValue)) {
       return refuse(insn, "the counter has no bounded value at its update, so a wrap cannot be ruled out");
     }
@@ -157,11 +183,9 @@ function certifyHeaderWith(
     if (backInsn.opClass === "jcc" && backInsn.condition !== null) {
       const headerOffset = (insns[loop.header] as DecodedInsn).offset;
       const isTakenBack = backInsn.branchTarget === headerOffset;
-      backState = isTakenBack
-        ? refineOnBranch(applied.state, backInsn.condition)
-        : refineOnBranch(applied.state, negateCondition(backInsn.condition));
+      backState = refineOnInsnBranch(applied.state, backInsn, isTakenBack, arch);
     }
-    const backValue = backState === null ? null : (backState.regs[regIndex(reg)] as RegVal);
+    const backValue = backState === null ? null : (backState.regs[regIdx] as RegVal);
     if (backValue === null || !isInt(backValue)) {
       return refuse(
         backInsn,
@@ -232,15 +256,16 @@ export function certifyLoops(
       }
     }
 
+    const arch = archById(profile.target) ?? DEFAULT_ARCH;
     const firstLoop = headerLoops[0] as NaturalLoop;
     const backInsn = insns[firstLoop.back] as DecodedInsn;
     const candidates: string[] = [];
-    // Every register may rank a loop except the stack pointer, which the domain tracks
-    // through push and pop, and the input pointer, whose value is an address interval
-    // rather than a count. A candidate must be written exactly once in each back edge's
-    // natural loop body so every iteration on every back edge advances it monotonically.
-    for (const name of ["rax", "rcx", "rdx", "rbx", "rbp", "rsi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]) {
-      if (name === profile.stackReg || name === profile.inputPointerReg) {
+    // Every register in `arch.loopRankRegs` may rank a loop except the stack pointer, which
+    // the domain tracks through frame adjustments. A candidate must be written exactly once
+    // in each back edge's natural loop body so every iteration on every back edge advances
+    // it monotonically.
+    for (const name of arch.loopRankRegs) {
+      if (name === profile.stackReg) {
         continue;
       }
       let fitsAll = true;
@@ -289,6 +314,7 @@ export function certifyLoops(
         unionBody,
         candidate,
         callTargets,
+        arch,
       );
       if (refusal === null) {
         lastRefusal = null;

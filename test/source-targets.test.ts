@@ -309,6 +309,8 @@ function insn(offset: number, opName: string, branchTarget: number | null): Deco
     terminates: branchKind !== null && !conditional,
     conditional,
     lockPrefix: false,
+    operandModifier: false,
+    writeback: "none",
   };
 }
 

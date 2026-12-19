@@ -475,7 +475,7 @@ test("fixed-size function slots with padded LEB128 and 0x00 slack validate in sl
 });
 
 test("project target parameterization resolves bounds, defaults, trap bytes, and rejects mismatches", () => {
-  assert.deepEqual(KNOWN_TARGETS, ["linux-x86_64", "wasm32-core", "wasm32-wasi", "wasm32-browser"]);
+  assert.deepEqual(KNOWN_TARGETS, ["linux-x86_64", "linux-aarch64", "wasm32-core", "wasm32-wasi", "wasm32-browser"]);
   assert.equal(isKnownTarget(DEFAULT_TARGET), true);
   assert.equal(isKnownTarget("wasm32-core"), true);
   assert.equal(isKnownTarget("wasm32-wasi"), true);

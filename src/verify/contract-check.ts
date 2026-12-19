@@ -211,6 +211,17 @@ type PtrBinding = {
  * region the profile keeps read-only.
  */
 export function contractEntryState(contract: RoutineContract, profile: LeafProfile): ContractEntry {
+  if (contract.target !== profile.target) {
+    return {
+      ok: false,
+      violation: refuse(
+        "contract-violation",
+        null,
+        "target architecture",
+        `contract targets "${contract.target}", not "${profile.target}"`,
+      ),
+    };
+  }
   const ranges: IntRange[] = [];
   const wideIntRegs: string[] = [];
   for (const param of contract.abi.params) {
@@ -419,7 +430,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
     regs[index] = topVal();
   }
   for (const range of ranges) {
-    const index = regIndex(range.reg);
+    const index = archGprIndex(arch, range.reg);
     if (index < 0) {
       return {
         ok: false,
@@ -438,7 +449,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
     }
   }
   for (const binding of bindings) {
-    const index = regIndex(binding.reg);
+    const index = archGprIndex(arch, binding.reg);
     if (index < 0) {
       return {
         ok: false,
@@ -702,8 +713,8 @@ function contractLengthVar(contract: RoutineContract): string | null {
   return null;
 }
 
-function returnValue(state: FlowState, reg: string): RegVal {
-  const index = regIndex(reg);
+function returnValue(state: FlowState, reg: string, arch: ArchDescriptor = DEFAULT_ARCH): RegVal {
+  const index = archGprIndex(arch, reg);
   if (index < 0) {
     return topVal();
   }
@@ -731,8 +742,13 @@ export function checkReturnValue(
   insn: DecodedInsn,
   profile: LeafProfile,
 ): Violation | null {
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
   if (ret.kind === "f32" || ret.kind === "vec4f") {
-    if (profile.id !== "zerolang-simd-v1" && profile.id !== "zerolang-module-v1") {
+    if (
+      profile.id !== "zerolang-simd-v1" &&
+      profile.id !== "zerolang-module-v1" &&
+      profile.id !== "zerolang-neon-arm64-v1"
+    ) {
       return refuse(
         "return-value",
         insn,
@@ -742,7 +758,7 @@ export function checkReturnValue(
     }
     return null;
   }
-  const value = returnValue(state, ret.reg);
+  const value = returnValue(state, ret.reg, arch);
   // A range that reaches below zero is outside the domain's value set, so a comparison
   // there would put a wrapped value against a signed bound. Such a return is unchecked.
   if (ret.kind === "int" && ret.min < 0) {
@@ -847,7 +863,7 @@ export function checkReturnValue(
   if (ret.kind === "ptr_alias") {
     const paramReg = paramRegFor(contract, ret.same_as_param);
     const entry = contractEntryState(contract, profile);
-    const aliased = entry.ok ? returnValue(entry.state, paramReg) : topVal();
+    const aliased = entry.ok ? returnValue(entry.state, paramReg, arch) : topVal();
     if (
       !isPtr(aliased) ||
       ptrIsAmbiguous(value) ||

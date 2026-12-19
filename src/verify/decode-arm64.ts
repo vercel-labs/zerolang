@@ -11,6 +11,9 @@
  */
 import { sliceHex } from "./bytes.ts";
 import type {
+  Arm64ExtendKind,
+  Arm64OperandModifier,
+  Arm64ShiftKind,
   BranchKind,
   DecodedInsn,
   DecodeFailure,
@@ -63,6 +66,29 @@ export function readArm64Word(bytes: readonly number[], offset: number): number 
   const b2 = bytes[offset + 2] as number;
   const b3 = bytes[offset + 3] as number;
   return (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
+}
+
+const ARM64_SHIFT_KINDS: readonly Arm64ShiftKind[] = ["lsl", "lsr", "asr", "ror"];
+
+/** The extended-register `option` field, in encoding order. */
+const ARM64_EXTEND_KINDS: readonly Arm64ExtendKind[] = [
+  "uxtb", "uxth", "uxtw", "uxtx", "sxtb", "sxth", "sxtw", "sxtx",
+];
+
+/**
+ * The modifier on `Rm` for a shifted-register form, or null for the identity (`lsl #0`).
+ * The shift kind comes from bits[23:22], which past the add/sub forms is only ever `lsl`
+ * or `lsr`; `ror` is the logical group's own encoding of the fourth kind.
+ */
+function shiftModifier(shiftField: number, imm6: number): Arm64OperandModifier | null {
+  if (imm6 === 0) return null;
+  return { kind: "shift", shift: ARM64_SHIFT_KINDS[shiftField] as Arm64ShiftKind, amount: imm6 };
+}
+
+/** The modifier on `Rm` for an extended-register form, or null when it is the identity. */
+function extendModifier(option: number, imm3: number, identity: boolean): Arm64OperandModifier | null {
+  if (identity) return null;
+  return { kind: "extend", extend: ARM64_EXTEND_KINDS[option] as Arm64ExtendKind, amount: imm3 };
 }
 
 function subRegOfArm64(name: string | null, width: OperandWidth): SubRegKind | null {
@@ -119,6 +145,8 @@ function makeInsn(
     terminates: false,
     conditional: false,
     lockPrefix: false,
+    operandModifier: false,
+    writeback: "none",
   };
   if (extras.opWidth !== undefined) insn.opWidth = extras.opWidth;
   if (extras.srcWidth !== undefined) insn.srcWidth = extras.srcWidth;
@@ -135,6 +163,9 @@ function makeInsn(
   if (extras.stackDelta !== undefined) insn.stackDelta = extras.stackDelta;
   if (extras.terminates !== undefined) insn.terminates = extras.terminates;
   if (extras.conditional !== undefined) insn.conditional = extras.conditional;
+  if (extras.operandModifier !== undefined) insn.operandModifier = extras.operandModifier;
+  if (extras.src2Modifier !== undefined) insn.src2Modifier = extras.src2Modifier;
+  if (extras.writeback !== undefined) insn.writeback = extras.writeback;
 
   if (extras.readsRegs !== undefined) {
     const reads: string[] = [];
@@ -229,6 +260,10 @@ function safeBitmaskNumber(mask: { lo: number; hi: number }, is64: boolean): num
   if ((mask.hi >>> 21) === 0) {
     return mask.hi * 4294967296 + mask.lo;
   }
+  // Signed 32-bit negative mask (such as -16 = 0xfffffffffffffff0 for alignment rounding).
+  if (mask.hi === 0xffffffff && (mask.lo & 0x80000000) !== 0) {
+    return mask.lo | 0;
+  }
   return null;
 }
 
@@ -281,7 +316,7 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
         immediateU32: imm >>> 0,
         opWidth: width,
         srcWidth: width,
-        flagEffect: "cmp",
+        flagEffect: op === 1 ? "cmp" : "clobber",
       });
     }
     if (op === 0 && sBit === 0 && sh === 0 && imm12 === 0 && (rd === 31 || rn === 31)) {
@@ -295,7 +330,7 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
       });
     }
     const name = op === 0 ? (sBit === 1 ? "adds" : "add") : (sBit === 1 ? "subs" : "sub");
-    const flagEffect: FlagEffect = sBit === 1 ? "clobber" : "none";
+    const flagEffect: FlagEffect = sBit === 1 ? "zero_only" : "none";
     return makeInsn(offset, bytes, "alu", name, {
       dstReg: dst,
       srcReg: src,
@@ -912,6 +947,7 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
     if (wback) {
       writes.push(base);
     }
+    const writeback = mode === 1 ? "post" : mode === 3 ? "pre" : "none";
     return makeInsn(offset, bytes, opClass, opName, {
       dstReg: isLoad ? rtName : null,
       srcReg: isLoad ? null : rtName,
@@ -921,6 +957,7 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
       memAccess: mem,
       immediate: immOffset,
       stackDelta,
+      writeback,
       opWidth,
       srcWidth: (accessBytes * 8) as OperandWidth,
     });
@@ -985,6 +1022,7 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
       if (wback) {
         writes.push(base);
       }
+      const writeback = mode === 1 ? "post" : mode === 3 ? "pre" : "none";
       return makeInsn(offset, bytes, shape.opClass, shape.opName, {
         dstReg: shape.isLoad ? shape.rtName : null,
         srcReg: shape.isLoad ? null : shape.rtName,
@@ -993,6 +1031,7 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
         memAccess: mem,
         immediate: simm9,
         stackDelta,
+        writeback,
         opWidth: shape.opWidth,
         srcWidth: (shape.accessBytes * 8) as OperandWidth,
       });
@@ -1014,7 +1053,16 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
       const indexReg = arm64GprName(rm, indexIs64, false);
       const scale = sFlag === 1 ? shape.accessBytes : 1;
       const mem: MemAccess[] = [
-        { kind: shape.isLoad ? "read" : "write", base, index: indexReg, scale, disp: 0, width: shape.accessBytes, ripRelative: false },
+        {
+          kind: shape.isLoad ? "read" : "write",
+          base,
+          index: indexReg,
+          scale,
+          disp: 0,
+          width: shape.accessBytes,
+          ripRelative: false,
+          indexSigned32: option === 6,
+        },
       ];
       return makeInsn(offset, bytes, shape.opClass, shape.opName, {
         dstReg: shape.isLoad ? shape.rtName : null,
@@ -1078,6 +1126,8 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
         writesRegs: [dst],
         opWidth: width,
         srcWidth: width,
+        operandModifier: imm6 !== 0,
+        src2Modifier: shiftModifier(shift, imm6),
       });
     }
     if (opc === 3 && nBit === 0 && rd === 31) {
@@ -1087,7 +1137,9 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
         readsRegs: [src1, src2],
         opWidth: width,
         srcWidth: width,
-        flagEffect: "test",
+        flagEffect: imm6 === 0 ? "test" : "clobber",
+        operandModifier: imm6 !== 0,
+        src2Modifier: shiftModifier(shift, imm6),
       });
     }
     const table = [
@@ -1107,6 +1159,8 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
       opWidth: width,
       srcWidth: width,
       flagEffect,
+      operandModifier: imm6 !== 0,
+      src2Modifier: shiftModifier(shift, imm6),
     });
   }
 
@@ -1128,6 +1182,7 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
     const dst = arm64GprName(rd, sf, false);
     const src1 = arm64GprName(rn, sf, false);
     const src2 = arm64GprName(rm, sf, false);
+    const shifted = imm6 !== 0;
 
     if (sBit === 1 && rd === 31) {
       return makeInsn(offset, bytes, "cmp", op === 1 ? "cmp" : "cmn", {
@@ -1136,7 +1191,9 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
         readsRegs: [src1, src2],
         opWidth: width,
         srcWidth: width,
-        flagEffect: "cmp",
+        flagEffect: op === 1 && !shifted ? "cmp" : "clobber",
+        operandModifier: shifted,
+        src2Modifier: shiftModifier(shift, imm6),
       });
     }
     if (op === 1 && rn === 31) {
@@ -1148,6 +1205,8 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
         opWidth: width,
         srcWidth: width,
         flagEffect: sBit === 1 ? "clobber" : "none",
+        operandModifier: shifted,
+        src2Modifier: shiftModifier(shift, imm6),
       });
     }
     const name = op === 0 ? (sBit === 1 ? "adds" : "add") : (sBit === 1 ? "subs" : "sub");
@@ -1159,7 +1218,9 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
       writesRegs: [dst],
       opWidth: width,
       srcWidth: width,
-      flagEffect: sBit === 1 ? "clobber" : "none",
+      flagEffect: sBit === 1 ? "zero_only" : "none",
+      operandModifier: shifted,
+      src2Modifier: shiftModifier(shift, imm6),
     });
   }
 
@@ -1182,6 +1243,7 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
     const dst = arm64GprName(rd, sf, sBit === 0);
     const src1 = arm64GprName(rn, sf, true);
     const src2 = arm64GprName(rm, rmIs64, false);
+    const identityExt = imm3 === 0 && ((sf && option === 3) || (!sf && option === 2));
 
     if (sBit === 1 && rd === 31) {
       return makeInsn(offset, bytes, "cmp", op === 1 ? "cmp" : "cmn", {
@@ -1190,7 +1252,9 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
         readsRegs: [src1, src2],
         opWidth: width,
         srcWidth: width,
-        flagEffect: "cmp",
+        flagEffect: op === 1 && identityExt ? "cmp" : "clobber",
+        operandModifier: !identityExt,
+        src2Modifier: extendModifier(option, imm3, identityExt),
       });
     }
     const name = op === 0 ? (sBit === 1 ? "adds" : "add") : (sBit === 1 ? "subs" : "sub");
@@ -1202,7 +1266,9 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
       writesRegs: [dst],
       opWidth: width,
       srcWidth: width,
-      flagEffect: sBit === 1 ? "clobber" : "none",
+      flagEffect: sBit === 1 ? "zero_only" : "none",
+      operandModifier: !identityExt,
+      src2Modifier: extendModifier(option, imm3, identityExt),
     });
   }
 

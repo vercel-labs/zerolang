@@ -5,8 +5,16 @@
  * on `ArchDescriptor`, so `scriptc --strict` compiles all dispatch sites statically.
  */
 import { readIntLE, toHex } from "../verify/bytes.ts";
+import { crossCheckArm64 } from "../verify/cross-check-arm64.ts";
 import { crossCheck, type CrossCheckResult } from "../verify/cross-check.ts";
+import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
+import {
+  LEAF_ARM64_PROFILE,
+  NEON_ARM64_PROFILE,
+  arm64ProfileById,
+  arm64ProfileVerdictFor,
+} from "../verify/isa-arm64.ts";
 import {
   FUNC_V2_PROFILE,
   LEAF_PROFILE,
@@ -18,6 +26,7 @@ import {
   type PolicyInsn,
   type PolicyVerdict,
 } from "../verify/isa-profile.ts";
+import { decodeArm64WithOracle } from "../verify/oracle-arm64.ts";
 import { decodeWithOracle } from "../verify/oracle-x64.ts";
 import type { ArchDescriptor } from "./descriptor.ts";
 import type { DecodeResult, DecodedInsn, OracleDecodeResult } from "./insn.ts";
@@ -29,6 +38,9 @@ import type { DecodeResult, DecodedInsn, OracleDecodeResult } from "./insn.ts";
 export function decodeForArch(arch: ArchDescriptor, bytes: readonly number[]): DecodeResult {
   if (arch.id === "linux-x86_64") {
     return decodeLeaf(bytes);
+  }
+  if (arch.id === "linux-aarch64") {
+    return decodeArm64Leaf(bytes);
   }
   return {
     ok: false,
@@ -42,6 +54,9 @@ export function decodeForArch(arch: ArchDescriptor, bytes: readonly number[]): D
 export function decodeOracleForArch(arch: ArchDescriptor, bytes: readonly number[]): OracleDecodeResult {
   if (arch.id === "linux-x86_64") {
     return decodeWithOracle(bytes);
+  }
+  if (arch.id === "linux-aarch64") {
+    return decodeArm64WithOracle(bytes);
   }
   return {
     ok: false,
@@ -59,6 +74,9 @@ export function crossCheckForArch(
   if (arch.id === "linux-x86_64") {
     return crossCheck(bytes, ours);
   }
+  if (arch.id === "linux-aarch64") {
+    return crossCheckArm64(bytes, ours);
+  }
   return {
     ok: false,
     code: "unsupported-arch",
@@ -75,12 +93,18 @@ export function defaultProfileForArch(arch: ArchDescriptor): LeafProfile {
   if (arch.id === "linux-x86_64") {
     return LEAF_PROFILE;
   }
+  if (arch.id === "linux-aarch64") {
+    return LEAF_ARM64_PROFILE;
+  }
   return LEAF_PROFILE;
 }
 
 export function profileByIdForArch(arch: ArchDescriptor, profileId: string): LeafProfile | null {
   if (arch.id === "linux-x86_64") {
     return profileById(profileId);
+  }
+  if (arch.id === "linux-aarch64") {
+    return arm64ProfileById(profileId);
   }
   return null;
 }
@@ -92,6 +116,10 @@ export function profileForAbiForArch(arch: ArchDescriptor, abi: string): LeafPro
     if (abi === SIMD_PROFILE.abi) return SIMD_PROFILE;
     if (abi === MODULE_PROFILE.abi) return MODULE_PROFILE;
   }
+  if (arch.id === "linux-aarch64") {
+    if (abi === LEAF_ARM64_PROFILE.abi) return LEAF_ARM64_PROFILE;
+    if (abi === NEON_ARM64_PROFILE.abi) return NEON_ARM64_PROFILE;
+  }
   return null;
 }
 
@@ -102,6 +130,9 @@ export function profileVerdictForArch(
 ): PolicyVerdict {
   if (arch.id === "linux-x86_64") {
     return profileVerdictFor(profileId, insn);
+  }
+  if (arch.id === "linux-aarch64") {
+    return arm64ProfileVerdictFor(profileId, insn);
   }
   return {
     ok: false,
@@ -120,11 +151,22 @@ const X64_JCC_MNEMONICS: readonly string[] = [
   "jno", "jnp", "jns", "jnz", "jo", "jp", "jpe", "jpo", "js", "jz",
 ];
 
+const ARM64_COND_MNEMONICS: readonly string[] = [
+  "b.eq", "b.ne", "b.cs", "b.hs", "b.cc", "b.lo", "b.mi", "b.pl",
+  "b.vs", "b.vc", "b.hi", "b.ls", "b.ge", "b.lt", "b.gt", "b.le",
+  "b.al", "b.nv", "cbz", "cbnz", "tbz", "tbnz",
+];
+
 export function transferKindForArch(arch: ArchDescriptor, mnemonic: string): string {
   if (arch.id === "linux-x86_64") {
     if (mnemonic === "jmp") return "jmp";
     if (mnemonic === "call") return "call";
     if (X64_JCC_MNEMONICS.indexOf(mnemonic) >= 0) return "cond";
+  }
+  if (arch.id === "linux-aarch64") {
+    if (mnemonic === "b") return "jmp";
+    if (mnemonic === "bl") return "call";
+    if (ARM64_COND_MNEMONICS.indexOf(mnemonic) >= 0) return "cond";
   }
   return "";
 }
@@ -134,6 +176,11 @@ export function insnTransferKindForArch(arch: ArchDescriptor, insn: DecodedInsn)
     if (insn.opName === "jmp") return "jmp";
     if (insn.opName === "call") return "call";
     if (insn.opName === "jcc") return "cond";
+  }
+  if (arch.id === "linux-aarch64") {
+    if (insn.opClass === "jmp") return "jmp";
+    if (insn.opClass === "call") return "call";
+    if (insn.opClass === "jcc") return "cond";
   }
   return "";
 }

@@ -6,7 +6,7 @@
  * which stays far below 2^53, so Node and the scriptc-compiled binary compute the same
  * answers with no precision loss and no BigInt.
  */
-import { gprIndex } from "./isa-profile.ts";
+import { DEFAULT_ARCH, archGprIndex, type ArchDescriptor } from "../arch/descriptor.ts";
 
 export const MAX_TRACKED = 0xffffffff;
 export const MAX_STACK_SLOTS = 6;
@@ -490,8 +490,8 @@ export function equalRegions(a: readonly RegionState[], b: readonly RegionState[
   return true;
 }
 
-export function regIndex(name: string): number {
-  return gprIndex(name);
+export function regIndex(name: string, arch: ArchDescriptor = DEFAULT_ARCH): number {
+  return archGprIndex(arch, name);
 }
 
 export function minNull(a: number | null, b: number | null): number | null {
@@ -1290,7 +1290,8 @@ export function stateLeq(a: FlowState, b: FlowState): boolean {
   if (!equalRegions(a.regions, b.regions)) return false;
   if (!frameLeq(a.frame, b.frame)) return false;
   if (b.flags !== null && !equalFlags(a.flags, b.flags)) return false;
-  for (let i = 0; i < 16; i++) {
+  if (a.regs.length !== b.regs.length) return false;
+  for (let i = 0; i < a.regs.length; i++) {
     if (!valLeq(a.regs[i] as RegVal, b.regs[i] as RegVal)) return false;
   }
   return true;

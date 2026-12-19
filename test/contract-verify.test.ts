@@ -16,6 +16,7 @@ import { sha256Buffer } from "../src/catalog/validate.ts";
 import { verifyContractBytes } from "../src/catalog/verify.ts";
 import { parseCallContext } from "../src/verify/calls.ts";
 import { emptyFrame, isPtr, noWritten, ptrVal, regIndex, topVal, widenState, type FlowState, type RegVal } from "../src/verify/domain.ts";
+import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
 import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
 import { verifyLeaf, type VerifyResult } from "../src/verify/index.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
@@ -23,6 +24,13 @@ import { ROOT } from "./harness.ts";
 
 const ALL_GPRS: readonly string[] = [
   "rax", "rcx", "rdx", "rbx", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rsp",
+];
+
+const ALL_ARM64_GPRS: readonly string[] = [
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+  "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+  "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23",
+  "x24", "x25", "x26", "x27", "x28", "x29", "x30", "sp",
 ];
 
 function bytesOf(hex: string): number[] {
@@ -33,6 +41,9 @@ type ContractOptions = {
   clobbers?: string[];
   preserves?: string[];
   stackBytes?: number;
+  stackAlign?: number;
+  target?: string;
+  isaProfile?: string;
   sideEffect?: string;
   termination?: { kind: string; max_iterations: unknown };
   rodata?: { sha256: string; bytes: number; align: number } | null;
@@ -61,14 +72,14 @@ function contractOf(
     clobbers: clobbers,
     preserves: options.preserves ?? preservesFor(clobbers.concat(["flags"])),
     stack_bytes: options.stackBytes ?? 0,
-    stack_align: 8,
+    stack_align: options.stackAlign ?? 8,
   };
   const raw = {
     schema: "zerolang-contract-v1",
     id: "test/routine",
     version: "0.0.0",
-    target: "linux-x86_64",
-    isa_profile: "zerolang-leaf-v1",
+    target: options.target ?? "linux-x86_64",
+    isa_profile: options.isaProfile ?? "zerolang-leaf-v1",
     verification_mode: "self_verified",
     code_sha256: "sha256:" + "0".repeat(64),
     code_bytes: 64,
@@ -1079,4 +1090,159 @@ test("multi-source pointer returns use the weakest guaranteed alignment instead 
   );
   assert.equal(verifyLeaf(code, LEAF_PROFILE, mkCtx(alignedUse8), exactCaller).ok, true);
   assert.equal(verifyLeaf(code, LEAF_PROFILE, mkCtx(alignedUse16), exactCaller).code, "contract-precondition-failed");
+});
+
+/* ---- AArch64: the same two engines, judged by AArch64 rules ---- */
+
+function arm64PreservesExcept(clobbers: readonly string[]): string[] {
+  return ALL_ARM64_GPRS.concat(["flags"]).filter((reg) => clobbers.indexOf(reg) < 0);
+}
+
+/** An AArch64 contract whose `x0` is an 8-byte writable buffer. */
+function arm64Contract(code: readonly number[], clobbers: string[], nullable: boolean): RoutineContract {
+  const contract = contractOf(
+    [
+      ptrParam("x0", "write", ["scratch"], spanConst(8), nullable),
+      intParam("x1", "profile.max_tracked"),
+      intParam("x3", "profile.max_tracked"),
+    ],
+    [],
+    {
+      clobbers: clobbers,
+      preserves: arm64PreservesExcept(clobbers),
+      stackAlign: 16,
+      target: "linux-aarch64",
+      isaProfile: "zerolang-leaf-arm64-v1",
+    },
+  );
+  contract.code_bytes = code.length;
+  contract.code_sha256 = sha256Buffer(Buffer.from(code));
+  return contract;
+}
+
+test("AArch64 self-subtraction zeroes a register only when both sources name it", () => {
+  // sub x3, x3, x1; strb w4, [x0, x3]; ret - the store is indexed by x3 - x1, which is no
+  // bound at all. The catalog engine must not read the subtraction as the x86-64
+  // `sub eax, eax` zeroing idiom, and the leaf engine must agree with it.
+  const unresolved = bytesOf("63 00 01 cb 04 68 23 38 c0 03 5f d6");
+  const unresolvedContract = arm64Contract(unresolved, ["x3"], false);
+  const catalog = verifyContractBytes(unresolvedContract, unresolved);
+  assert.equal(catalog.ok, false, "an index the routine never proves must be refused");
+  assert.equal(catalog.code, "illegal-memory-access", catalog.message);
+  const leaf = verifyLeaf(unresolved, LEAF_ARM64_PROFILE, null, unresolvedContract);
+  assert.equal(leaf.ok, false, "the leaf engine must refuse the same access");
+  assert.equal(leaf.code, "illegal-memory-access", leaf.message);
+
+  // sub x3, x1, x1; strb w4, [x0, x3]; ret - both sources are the same register, so the
+  // index is proven zero and the access stays inside the 8-byte span.
+  const zeroed = bytesOf("23 00 01 cb 04 68 23 38 c0 03 5f d6");
+  const zeroedContract = arm64Contract(zeroed, ["x3"], false);
+  const catalogOk = verifyContractBytes(zeroedContract, zeroed);
+  assert.equal(catalogOk.ok, true, catalogOk.code + ": " + catalogOk.message);
+  const leafOk = verifyLeaf(zeroed, LEAF_ARM64_PROFILE, null, zeroedContract);
+  assert.equal(leafOk.ok, true, leafOk.code + ": " + leafOk.message);
+});
+
+test("AArch64 cbz refines only a 64-bit register, never a w spelling", () => {
+  // cbz x0, done; strb w4, [x0]; done: ret - the 64-bit test proves the parameter is not
+  // the null pointer on the path that stores.
+  const wide = bytesOf("40 00 00 b4 04 00 00 39 c0 03 5f d6");
+  const wideContract = arm64Contract(wide, ["flags"], true);
+  const wideLeaf = verifyLeaf(wide, LEAF_ARM64_PROFILE, null, wideContract);
+  assert.equal(wideLeaf.ok, true, wideLeaf.code + ": " + wideLeaf.message);
+  const wideCatalog = verifyContractBytes(wideContract, wide);
+  assert.equal(wideCatalog.ok, true, wideCatalog.code + ": " + wideCatalog.message);
+
+  // cbz w0, done; strb w4, [x0]; done: ret - a test of the low 32 bits says nothing about
+  // the 64-bit value, so the store may be a store through the null pointer.
+  const narrow = bytesOf("40 00 00 34 04 00 00 39 c0 03 5f d6");
+  const narrowContract = arm64Contract(narrow, ["flags"], true);
+  const narrowLeaf = verifyLeaf(narrow, LEAF_ARM64_PROFILE, null, narrowContract);
+  assert.equal(narrowLeaf.ok, false, "a w-register test must not prove the pointer non-null");
+  assert.equal(narrowLeaf.code, "illegal-memory-access", narrowLeaf.message);
+  const narrowCatalog = verifyContractBytes(narrowContract, narrow);
+  assert.equal(narrowCatalog.ok, false, "the catalog engine must refuse the same store");
+  assert.equal(narrowCatalog.code, "illegal-memory-access", narrowCatalog.message);
+});
+
+/** An AArch64 contract whose `x0` is a writable `span`-byte buffer and `x3` is a small index. */
+function arm64IndexContract(code: readonly number[], span: number, max: number): RoutineContract {
+  const contract = contractOf(
+    [
+      ptrParam("x0", "write", ["scratch"], spanConst(span)),
+      intParam("x3", max),
+    ],
+    [],
+    {
+      clobbers: ["x3"],
+      preserves: arm64PreservesExcept(["x3"]),
+      stackAlign: 16,
+      target: "linux-aarch64",
+      isaProfile: "zerolang-leaf-arm64-v1",
+    },
+  );
+  contract.code_bytes = code.length;
+  contract.code_sha256 = sha256Buffer(Buffer.from(code));
+  return contract;
+}
+
+test("AArch64 eon of a register with itself sets every bit instead of clearing it", () => {
+  // eon x3, x3, x3; strb w4, [x0, x3]; ret - EON is the exclusive-or with the complement of
+  // the second source, so both sources naming one register leaves x3 all ones and the store
+  // lands far outside the 8-byte span. Reading EON as the XOR zeroing idiom certifies it.
+  const eon = bytesOf("63 00 23 ca 04 68 23 38 c0 03 5f d6");
+  const eonContract = arm64Contract(eon, ["x3"], false);
+  const eonCatalog = verifyContractBytes(eonContract, eon);
+  assert.equal(eonCatalog.ok, false, "EON of a register with itself is not zero");
+  assert.equal(eonCatalog.code, "illegal-memory-access", eonCatalog.message);
+
+  // orn x3, x3, x3 is the same mistake one instruction over: x OR NOT(x) is all ones.
+  const orn = bytesOf("63 00 23 aa 04 68 23 38 c0 03 5f d6");
+  const ornCatalog = verifyContractBytes(arm64Contract(orn, ["x3"], false), orn);
+  assert.equal(ornCatalog.ok, false, "ORN of a register with itself is not zero");
+  assert.equal(ornCatalog.code, "illegal-memory-access", ornCatalog.message);
+
+  // The 32-bit spelling sets every bit of a 32-bit register, which is no better an index.
+  const eon32 = bytesOf("63 00 23 4a 04 68 23 38 c0 03 5f d6");
+  const eon32Catalog = verifyContractBytes(arm64Contract(eon32, ["x3"], false), eon32);
+  assert.equal(eon32Catalog.ok, false, "EON of a w register with itself is not zero");
+  assert.equal(eon32Catalog.code, "illegal-memory-access", eon32Catalog.message);
+
+  // eor x3, x3, x3 really does clear the register, so the same store stays inside the span.
+  const eor = bytesOf("63 00 03 ca 04 68 23 38 c0 03 5f d6");
+  const eorContract = arm64Contract(eor, ["x3"], false);
+  const eorCatalog = verifyContractBytes(eorContract, eor);
+  assert.equal(eorCatalog.ok, true, eorCatalog.code + ": " + eorCatalog.message);
+  const eorLeaf = verifyLeaf(eor, LEAF_ARM64_PROFILE, null, eorContract);
+  assert.equal(eorLeaf.ok, true, eorLeaf.code + ": " + eorLeaf.message);
+});
+
+test("AArch64 operand modifiers are applied to the bound of the second source", () => {
+  // add x3, x3, x3, lsl #1; strb w4, [x0, x3]; ret - the addend is x3 shifted left one,
+  // so the index reaches 6 for an x3 up to 2, and a 5-byte span cannot hold it. Ignoring
+  // the shift certifies 4 and accepts a store the hardware puts one past the span.
+  const shifted = bytesOf("63 04 03 8b 04 68 23 38 c0 03 5f d6");
+  const tight = verifyContractBytes(arm64IndexContract(shifted, 5, 2), shifted);
+  assert.equal(tight.ok, false, "the shifted addend must widen the index bound");
+  assert.equal(tight.code, "illegal-memory-access", tight.message);
+
+  // The same routine with a span that does hold index 6 stays accepted.
+  const roomy = verifyContractBytes(arm64IndexContract(shifted, 7, 2), shifted);
+  assert.equal(roomy.ok, true, roomy.code + ": " + roomy.message);
+
+  // sub x3, x3, x3, lsl #1 is x3 - 2*x3, not the zero the same-source shortcut proves, so
+  // the store has no proven index at all.
+  const negated = bytesOf("63 04 03 cb 04 68 23 38 c0 03 5f d6");
+  const negatedCatalog = verifyContractBytes(arm64Contract(negated, ["x3"], false), negated);
+  assert.equal(negatedCatalog.ok, false, "a shifted subtrahend breaks the same-source zero");
+  assert.equal(negatedCatalog.code, "illegal-memory-access", negatedCatalog.message);
+
+  // The unshifted forms keep their old verdicts: x3 + x3 fits a 5-byte span, and the
+  // 4-byte span next to it does not.
+  const doubled = bytesOf("63 00 03 8b 04 68 23 38 c0 03 5f d6");
+  const doubledOk = verifyContractBytes(arm64IndexContract(doubled, 5, 2), doubled);
+  assert.equal(doubledOk.ok, true, doubledOk.code + ": " + doubledOk.message);
+  const doubledTight = verifyContractBytes(arm64IndexContract(doubled, 4, 2), doubled);
+  assert.equal(doubledTight.ok, false, "index 4 needs five bytes of span");
+  assert.equal(doubledTight.code, "illegal-memory-access", doubledTight.message);
 });

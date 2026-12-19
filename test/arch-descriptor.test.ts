@@ -46,7 +46,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 test("default target is linux-x86_64 and ArchDescriptor carries plain data only", () => {
   assert.equal(DEFAULT_ARCH_ID, "linux-x86_64");
   assert.equal(DEFAULT_ARCH, X86_64_ARCH);
-  assert.deepEqual(SUPPORTED_ARCHS, ["linux-x86_64"]);
+  assert.deepEqual(SUPPORTED_ARCHS, ["linux-x86_64", "linux-aarch64"]);
   assert.equal(DEFAULT_ARCH.os, "linux");
   assert.equal(DEFAULT_ARCH.elfMachine, 62);
   assert.equal(DEFAULT_ARCH.codeBinFile, "x86_64/code.bin");
@@ -56,16 +56,28 @@ test("default target is linux-x86_64 and ArchDescriptor carries plain data only"
   for (const [key, value] of Object.entries(DEFAULT_ARCH)) {
     assert.notEqual(typeof value, "function", `ArchDescriptor.${key} must not hold a function`);
   }
+  const arm64 = archById("linux-aarch64");
+  assert.notEqual(arm64, null);
+  if (arm64 !== null) {
+    assert.equal(arm64.os, "linux");
+    assert.equal(arm64.elfMachine, 183);
+    assert.deepEqual(arm64.trapPattern, [0x00, 0x00, 0x20, 0xd4]);
+    for (const [key, value] of Object.entries(arm64)) {
+      assert.notEqual(typeof value, "function", `AARCH64_ARCH.${key} must not hold a function`);
+    }
+  }
 });
 
-test("arch resolution accepts linux-x86_64 and refuses unknown or non-Linux targets", () => {
+test("arch resolution accepts linux-x86_64 and linux-aarch64 and refuses unknown or non-Linux targets", () => {
   assert.equal(isSupportedArch("linux-x86_64"), true);
+  assert.equal(isSupportedArch("linux-aarch64"), true);
   assert.equal(archById("linux-x86_64"), X86_64_ARCH);
+  assert.equal(archById("linux-aarch64")?.id, "linux-aarch64");
   assert.equal(resolveArch(null), X86_64_ARCH);
   assert.equal(resolveArch(undefined), X86_64_ARCH);
   assert.equal(resolveArch(""), X86_64_ARCH);
 
-  for (const rejected of ["darwin-arm64", "darwin-x86_64", "windows-x86_64", "linux-aarch64", "bogus"]) {
+  for (const rejected of ["darwin-arm64", "darwin-x86_64", "windows-x86_64", "bogus"]) {
     assert.equal(isSupportedArch(rejected), false, rejected);
     assert.equal(archById(rejected), null, rejected);
     assert.equal(resolveArch(rejected), null, rejected);
