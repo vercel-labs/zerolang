@@ -420,6 +420,8 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       return okBv("u64", { lo, hi, bit64: 0 });
     }
     case "quant": {
+      const enterErr = chargeStep(env.budget, expr.quant);
+      if (enterErr !== null) return err("concrete-eval-bound", enterErr);
       const loRes = evalExpr(expr.lo, env);
       if (!loRes.ok) return loRes;
       const hiRes = evalExpr(expr.hi, env);
@@ -451,6 +453,8 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       return okBool(expr.quant === "forall");
     }
     case "fold_at": {
+      const enterErr = chargeStep(env.budget, `fold '${expr.name}'`);
+      if (enterErr !== null) return err("concrete-eval-bound", enterErr);
       const fold = findFold(env.spec.folds, expr.name);
       if (fold === null) return err("eval-invalid", `unknown fold '${expr.name}'`);
       const buf = findBuffer(env.caseData.buffers, fold.ptr);

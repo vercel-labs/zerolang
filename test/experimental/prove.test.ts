@@ -317,6 +317,59 @@ test("security regression: nested quantifiers share one global evaluation work b
   assert.equal(rep.ok, false);
   assert.equal(rep.cases[0]?.code, "concrete-eval-bound");
   assert.ok(elapsedMs < 5000, `expected fast shared-budget stop, took ${String(elapsedMs)}ms`);
+
+  // 20-deep zero-length fold chain: f_i.init = add(fold_at(f_{i-1}, 0), fold_at(f_{i-1}, 0)) = 2^20 calls
+  const folds: unknown[] = [
+    {
+      name: "f0",
+      elem: "u8",
+      ptr: "p",
+      count: "n",
+      init: { op: "lit", sort: "u64", v: 1 },
+      step: { op: "acc" },
+    },
+  ];
+  for (let i = 1; i <= 20; i++) {
+    folds.push({
+      name: `f${String(i)}`,
+      elem: "u8",
+      ptr: "p",
+      count: "n",
+      init: {
+        op: "add",
+        a: { op: "fold_at", name: `f${String(i - 1)}`, index: { op: "lit", sort: "u64", v: 0 } },
+        b: { op: "fold_at", name: `f${String(i - 1)}`, index: { op: "lit", sort: "u64", v: 0 } },
+      },
+      step: { op: "acc" },
+    });
+  }
+  const zeroFoldSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "n" },
+        { name: "n", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "out", sort: "u64" }],
+      folds,
+      requires: [],
+      ensures: [
+        { op: "eq", a: { op: "result", name: "out" }, b: { op: "fold_at", name: "f20", index: { op: "lit", sort: "u64", v: 0 } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(zeroFoldSpec.ok, true, zeroFoldSpec.ok ? "" : zeroFoldSpec.message);
+  if (!zeroFoldSpec.ok) return;
+  const t1 = Date.now();
+  const zRep = evaluateCasesJson(
+    zeroFoldSpec.spec,
+    JSON.stringify({ cases: [{ name: "zero_fold_dag", inputs: { p_hex: "", n: 0 }, expected: { out: 0 } }] }),
+  );
+  const zElapsed = Date.now() - t1;
+  assert.equal(zRep.ok, false);
+  assert.equal(zRep.cases[0]?.code, "concrete-eval-bound");
+  assert.ok(zElapsed < 5000, `expected fast zero-length fold budget stop, took ${String(zElapsed)}ms`);
 });
 
 test("review regressions: arithmetic span_bytes, oversized buffer reads, fold_at past count, disjoint_pairs", () => {
