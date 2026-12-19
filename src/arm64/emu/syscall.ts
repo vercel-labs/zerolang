@@ -16,7 +16,6 @@ import {
   readSync,
   readdirSync,
   realpathSync,
-  statSync,
   writeSync,
   type Stats,
 } from "node:fs";
@@ -732,7 +731,7 @@ export class Arm64SyscallEnv {
       }
       if (entry.kind === "dir") {
         try {
-          const st = statSync(entry.hostPath);
+          const st = lstatSync(entry.hostPath);
           this.setRet(cpu, this.writeStatStruct(mem, a1, st) ? 0 : -EFAULT);
         } catch {
           this.setRet(cpu, -EBADF);

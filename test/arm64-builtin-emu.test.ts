@@ -764,3 +764,85 @@ test("security regressions: symlinks in any path component, huge PROT_NONE mmap/
   assert.equal(rWv.status, 0, rWv.stdout + rWv.stderr);
   assert.equal((JSON.parse(rWv.stdout) as { exit: number }).exit, 242); // -EFAULT
 });
+
+test("NEON ld1/st1 multiple-structure and scalar FP fmadd/fmsub/fnmadd/fnmsub execute accurately", () => {
+  // 1. LD1 {v0.8b}, [x0] (0x0c407000) + ST1 {v0.8b}, [sp] (0x0c0073e0) + LD1 {v1.8b}, [sp], #8 (0x0cdf73e1) + ADDV b0, v1.8b + UMOV w0, v0.b[0]
+  // Input: [1, 2, 3, 4, 5, 6, 7, 8] -> sum = 36.
+  //   sub  sp, sp, #16            -> ff 43 00 d1
+  //   ld1  {v0.8b}, [x0]          -> 00 70 40 0c
+  //   st1  {v0.8b}, [sp]          -> e0 73 00 0c
+  //   ld1  {v1.8b}, [sp], #8      -> e1 73 df 0c  (post-index sp += 8)
+  //   add  sp, sp, #8             -> ff 23 00 91  (restore sp to 16-byte aligned entry)
+  //   addv b0, v1.8b              -> 20 b8 31 0e
+  //   umov w0, v0.b[0]            -> 00 3c 01 0e
+  //   ret                         -> c0 03 5f d6
+  const ld1Hex = "ff4300d1 0070400c e073000c e173df0c ff230091 20b8310e 003c010e c0035fd6";
+  const rLd1 = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--unverified",
+    "--code-hex", compactHex(ld1Hex),
+    "--stdin-hex", "0102030405060708",
+    "--json",
+  ]);
+  assert.equal(rLd1.status, 0, rLd1.stdout + rLd1.stderr);
+  assert.equal((JSON.parse(rLd1.stdout) as { resultDec: string }).resultDec, "36");
+
+  // 2. Scalar FP 3-source: fmadd d0, d1, d2, d3 -> 3.0 + 10.0 * 2.0 = 23.0; fmsub d0, d1, d2, d0 -> 23.0 - 20.0 = 3.0;
+  //    fnmadd d0, d1, d2, d0 -> -(3.0 + 20.0) = -23.0; fnmsub d0, d1, d2, d0 -> -(-23.0 - 20.0) = 43.0
+  //   scvtf  d1, x1               -> 21 00 62 9e  (d1 = 10.0)
+  //   fmov   d2, #2.0             -> 02 10 60 1e  (imm8 = 0x00 -> 2.0)
+  //   fmov   d3, #3.0             -> 03 10 61 1e  (imm8 = 0x08 -> 3.0)
+  //   fmadd  d0, d1, d2, d3       -> 20 0c 42 1f  (ftype=1, o1=0, rm=2, o0=0, ra=3, rn=1, rd=0)
+  //   fmsub  d0, d1, d2, d0       -> 20 80 42 1f  (ftype=1, o1=0, rm=2, o0=1, ra=0, rn=1, rd=0)
+  //   fnmadd d0, d1, d2, d0       -> 20 00 62 1f  (ftype=1, o1=1, rm=2, o0=0, ra=0, rn=1, rd=0)
+  //   fnmsub d0, d1, d2, d0       -> 20 80 62 1f  (ftype=1, o1=1, rm=2, o0=1, ra=0, rn=1, rd=0)
+  //   fcvtzs x0, d0               -> 00 00 78 9e
+  //   ret                         -> c0 03 5f d6
+  const fmaHex = "2100629e 0210601e 0310611e 200c421f 2080421f 2000621f 2080621f 0000789e c0035fd6";
+  const rFma = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--unverified",
+    "--code-hex", compactHex(fmaHex),
+    "--stdin-hex", "00010203040506070809",
+    "--json",
+  ]);
+  assert.equal(rFma.status, 0, rFma.stdout + rFma.stderr);
+  assert.equal((JSON.parse(rFma.stdout) as { resultDec: string }).resultDec, "43");
+});
+
+test("tight mmap and 4 MiB write syscall loops stop near --timeout-ms", () => {
+  // 1. Tight 3-instruction mmap(0, 256 MiB, RW, ANON) loop with --timeout-ms 100.
+  const MMAP_LOOP =
+    "0100a2d2 620080d2 430480d2 04008092 050080d2 c81b80d2 000080d2 010000d4 feffff17";
+  const mmapLoopPath = join(scratch, "sec-mmap-loop.elf");
+  writeFileSync(mmapLoopPath, arm64Elf({ codeHex: MMAP_LOOP }));
+  const t0 = performance.now();
+  const rMmapLoop = runCli([
+    "run-elf", "--elf", mmapLoopPath, "--rss-bytes", "300000000", "--timeout-ms", "100", "--timings", "--json",
+  ]);
+  const wallMmapMs = performance.now() - t0;
+  assert.equal(rMmapLoop.status, 1, rMmapLoop.stdout + rMmapLoop.stderr);
+  const jMmapLoop = JSON.parse(rMmapLoop.stdout) as { outcome: string; wallUs: number };
+  assert.equal(jMmapLoop.outcome, "timeout");
+  assert.ok(jMmapLoop.wallUs < 1_000_000, `mmap loop ran ${String(jMmapLoop.wallUs)} us (> 1s for 100ms timeout)`);
+  assert.ok(wallMmapMs < 5_000, `mmap loop CLI took ${String(Math.round(wallMmapMs))} ms`);
+
+  // 2. Map a 4 MiB RW buffer, then run a tight 3-instruction write(1, buf, 4 MiB) loop with --timeout-ms 100.
+  const WRITE_4M_LOOP =
+    "000080d2 0108a0d2 620080d2 430480d2 04008092 050080d2 c81b80d2 010000d4 " +
+    "e90300aa e10309aa 0208a0d2 080880d2 200080d2 010000d4 feffff17";
+  const writeLoopPath = join(scratch, "sec-write4m-loop.elf");
+  writeFileSync(writeLoopPath, arm64Elf({ codeHex: WRITE_4M_LOOP }));
+  const t1 = performance.now();
+  const rWriteLoop = runCli([
+    "run-elf", "--elf", writeLoopPath, "--timeout-ms", "100", "--timings", "--json",
+  ]);
+  const wallWriteMs = performance.now() - t1;
+  assert.equal(rWriteLoop.status, 1, rWriteLoop.stdout + rWriteLoop.stderr);
+  const jWriteLoop = JSON.parse(rWriteLoop.stdout) as { outcome: string; wallUs: number };
+  assert.equal(jWriteLoop.outcome, "timeout");
+  assert.ok(jWriteLoop.wallUs < 1_000_000, `4 MiB write loop ran ${String(jWriteLoop.wallUs)} us (> 1s for 100ms timeout)`);
+  assert.ok(wallWriteMs < 5_000, `4 MiB write loop CLI took ${String(Math.round(wallWriteMs))} ms`);
+});

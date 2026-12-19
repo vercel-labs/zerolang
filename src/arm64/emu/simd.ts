@@ -182,7 +182,8 @@ function ill(cpu: Arm64Cpu): number {
 /** Executes AArch64 Advanced SIMD `ld1`/`st1` structure load/store instructions. */
 export function execSimdLoadStore(word: number, cpu: Arm64Cpu, mem: EmuMemory): number {
   // Multiple structures: [31]0 [30]Q [29:24]001100 [23]R [22]L [21]0 ...
-  if (((word & 0xbfe00000) >>> 0) === 0x0c000000 || ((word & 0xbfe00000) >>> 0) === 0x0c800000) {
+  // Non-post-index (R=0) requires [21:16]=000000; post-index (R=1) requires [21]=0. Bit 22 (L) is 0 for ST1, 1 for LD1.
+  if (((word & 0xbfbf0000) >>> 0) === 0x0c000000 || ((word & 0xbfa00000) >>> 0) === 0x0c800000) {
     const q: number = (word >>> 30) & 1;
     const isLoad: boolean = ((word >>> 22) & 1) !== 0;
     const isPost: boolean = ((word >>> 23) & 1) !== 0;
@@ -249,8 +250,8 @@ export function execSimdLoadStore(word: number, cpu: Arm64Cpu, mem: EmuMemory): 
 export function execSimdFp(word: number, cpu: Arm64Cpu): number {
   const op0: number = (word >>> 28) & 0xf;
 
-  // ---- Scalar FP (bit 28 === 0, bit 24 === 1) ----
-  if ((word & 0x5f000000) === 0x1e000000) {
+  // ---- Scalar FP (bit 30 === 0, bit 28 === 1, bits 27:25 === 111: 0x1e/0x1f/0x9e) ----
+  if ((word & 0x5e000000) === 0x1e000000) {
     const sf: number = (word >>> 31) & 1;
     const ftype: number = (word >>> 22) & 3; // 0 = f32 (S), 1 = f64 (D)
     const rn: number = (word >>> 5) & 31;

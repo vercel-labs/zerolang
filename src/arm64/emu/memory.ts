@@ -69,6 +69,10 @@ export class EmuMemory {
   public brkBase: number = 0x50000000;
   public brkCurrent: number = 0x50000000;
   public brkLimit: number = 0x58000000;
+  /** Wall-clock deadline in epoch ms (`0` = disabled); checked inside bulk page loops. */
+  public deadlineMs: number = 0;
+  /** Set to true when a bulk page loop aborts due to `deadlineMs`. */
+  public timedOut: boolean = false;
 
   constructor(maxBytes: number) {
     this.maxBytes = maxBytes;
@@ -111,6 +115,10 @@ export class EmuMemory {
     let totalNewEntries: number = 0;
     let newBackedPages: number = 0;
     for (let i = 0; i < numPages; i++) {
+      if ((i & 1023) === 0 && this.deadlineMs > 0 && Date.now() >= this.deadlineMs) {
+        this.timedOut = true;
+        return false;
+      }
       const existing = this.pages.get(startPage + i);
       if (existing === undefined) {
         totalNewEntries++;
@@ -126,6 +134,10 @@ export class EmuMemory {
       return false;
     }
     for (let i = 0; i < numPages; i++) {
+      if ((i & 1023) === 0 && this.deadlineMs > 0 && Date.now() >= this.deadlineMs) {
+        this.timedOut = true;
+        return false;
+      }
       const idx: number = startPage + i;
       const existing = this.pages.get(idx);
       if (existing === undefined) {
@@ -156,6 +168,10 @@ export class EmuMemory {
     }
     let newlyBacked: number = 0;
     for (let i = 0; i < numPages; i++) {
+      if ((i & 1023) === 0 && this.deadlineMs > 0 && Date.now() >= this.deadlineMs) {
+        this.timedOut = true;
+        return false;
+      }
       const page = this.pages.get(startPage + i);
       if (page === undefined) return false;
       if (page.data.length === 0 && perms !== PERM_NONE) newlyBacked++;
@@ -164,6 +180,10 @@ export class EmuMemory {
       return false;
     }
     for (let i = 0; i < numPages; i++) {
+      if ((i & 1023) === 0 && this.deadlineMs > 0 && Date.now() >= this.deadlineMs) {
+        this.timedOut = true;
+        return false;
+      }
       const page = this.pages.get(startPage + i) as PageEntry;
       if (page.data.length === 0 && perms !== PERM_NONE) {
         page.data = new Uint8Array(EMU_PAGE_SIZE);
@@ -218,10 +238,18 @@ export class EmuMemory {
     let candidate: number = this.mmapCursor;
     // Skip any already-mapped pages.
     while (true) {
+      if (this.deadlineMs > 0 && Date.now() >= this.deadlineMs) {
+        this.timedOut = true;
+        return -1;
+      }
       const startPage: number = Math.floor(candidate / EMU_PAGE_SIZE);
       const numPages: number = aligned / EMU_PAGE_SIZE;
       let free: boolean = true;
       for (let i = 0; i < numPages; i++) {
+        if ((i & 1023) === 0 && this.deadlineMs > 0 && Date.now() >= this.deadlineMs) {
+          this.timedOut = true;
+          return -1;
+        }
         if (this.pages.has(startPage + i)) {
           candidate = (startPage + i + 1) * EMU_PAGE_SIZE;
           free = false;
@@ -540,7 +568,7 @@ export class EmuMemory {
     }
   }
 
-  /** Syscall helper: reads `len` readable guest bytes (bounded to `maxLen`), or null on EFAULT. */
+  /** Syscall helper: reads `len` readable guest bytes page-wise (bounded to `maxLen`), or null on EFAULT. */
   public readGuestBytes(addr: number, len: number, maxLen: number = 4 * 1024 * 1024): Uint8Array | null {
     if (addr < 0 || len < 0 || len > maxLen || !Number.isSafeInteger(addr + len)) return null;
     if (len === 0) return new Uint8Array(0);
@@ -551,10 +579,17 @@ export class EmuMemory {
       if (page === undefined || (page.perms & PERM_R) === 0) return null;
     }
     const out = new Uint8Array(len);
-    for (let i = 0; i < len; i++) {
-      const a: number = addr + i;
-      const page = this.pages.get(Math.floor(a / EMU_PAGE_SIZE)) as PageEntry;
-      out[i] = page.data[a & EMU_PAGE_MASK] as number;
+    let copied: number = 0;
+    let curAddr: number = addr;
+    while (copied < len) {
+      const page = this.pages.get(Math.floor(curAddr / EMU_PAGE_SIZE)) as PageEntry;
+      const pageOff: number = curAddr & EMU_PAGE_MASK;
+      const avail: number = EMU_PAGE_SIZE - pageOff;
+      const rem: number = len - copied;
+      const take: number = rem < avail ? rem : avail;
+      out.set(page.data.subarray(pageOff, pageOff + take), copied);
+      copied += take;
+      curAddr += take;
     }
     return out;
   }
@@ -592,13 +627,20 @@ export class EmuMemory {
     return true;
   }
 
-  /** Syscall helper: writes `src[0..len)` into writable guest memory, or false on EFAULT. */
+  /** Syscall helper: writes `src[0..len)` page-wise into writable guest memory, or false on EFAULT. */
   public writeGuestBytes(addr: number, src: Uint8Array, len: number = src.length): boolean {
     if (len > src.length || !this.canWriteRange(addr, len)) return false;
-    for (let i = 0; i < len; i++) {
-      const a: number = addr + i;
-      const page = this.pages.get(Math.floor(a / EMU_PAGE_SIZE)) as PageEntry;
-      page.data[a & EMU_PAGE_MASK] = src[i] as number;
+    let copied: number = 0;
+    let curAddr: number = addr;
+    while (copied < len) {
+      const page = this.pages.get(Math.floor(curAddr / EMU_PAGE_SIZE)) as PageEntry;
+      const pageOff: number = curAddr & EMU_PAGE_MASK;
+      const avail: number = EMU_PAGE_SIZE - pageOff;
+      const rem: number = len - copied;
+      const take: number = rem < avail ? rem : avail;
+      page.data.set(src.subarray(copied, copied + take), pageOff);
+      copied += take;
+      curAddr += take;
     }
     return true;
   }

@@ -776,6 +776,7 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
   const hwHits: GuestHwHit[] = [];
   let hwHitsTruncated: boolean = false;
   const deadlineMs: number = Date.now() + opts.limits.timeoutMs;
+  mem.deadlineMs = deadlineMs;
   let totalSteps: number = 0;
   let outcome: GuestRun["outcome"] = "exited";
   let ok: boolean = true;
@@ -851,7 +852,23 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
       }
 
       if (st === STEP_SVC) {
+        if (Date.now() >= deadlineMs) {
+          outcome = "timeout";
+          ok = false;
+          sig = SIGKILL;
+          sigName = signalName(SIGKILL);
+          exit = 128 + SIGKILL;
+          break;
+        }
         const sysRes: number = sysEnv.handleSyscall(cpu, mem);
+        if (mem.timedOut || Date.now() >= deadlineMs) {
+          outcome = "timeout";
+          ok = false;
+          sig = SIGKILL;
+          sigName = signalName(SIGKILL);
+          exit = 128 + SIGKILL;
+          break;
+        }
         if (sysRes === SYS_RESULT_EXIT) {
           outcome = "exited";
           ok = true;
@@ -866,14 +883,6 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
           exit = 128 + SIGSYS;
           cpu.setPc(pc);
           fault = makeFault(cpu, mem, SIGSYS, 1, pc, elfOffsetOf(mem.regions, pc));
-          break;
-        }
-        if ((totalSteps & TIMEOUT_CHECK_MASK) === 0 && Date.now() >= deadlineMs) {
-          outcome = "timeout";
-          ok = false;
-          sig = SIGKILL;
-          sigName = signalName(SIGKILL);
-          exit = 128 + SIGKILL;
           break;
         }
         continue;
