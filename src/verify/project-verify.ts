@@ -19,6 +19,7 @@ import {
   coveringExceptionForFailure,
   readProjectExceptions,
   verifyRangeWithWaivers,
+  waiverWindowsByRange,
   type AuditReport,
   type RangeFailureFact,
   type WaivedViolation,
@@ -318,6 +319,8 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
   const failureFacts: RangeFailureFact[] = [];
   /** Violations an exception waived, so audit judges each exception against what it covered. */
   const waivedFacts: RangeFailureFact[] = [];
+  /** Waiver spans by range, built once so no range's verification walks the whole ledger. */
+  const waiverWindows = waiverWindowsByRange(ledger);
   let cachedCount = 0;
   let verifiedCount = 0;
   /** The wasm module's own verdict, which is independent of how many ranges a project declares. */
@@ -510,7 +513,13 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       /* An exception waives the violation it covers, at the instruction it was reviewed
        * at. Verification still runs every other instruction, so a later access the
        * exception does not cover is reported and fails the range. */
-      const scan = verifyRangeWithWaivers(range.range_id, bytes, profile, callCtx, ledger);
+      const scan = verifyRangeWithWaivers(
+        range.range_id,
+        bytes,
+        profile,
+        callCtx,
+        waiverWindows.get(range.range_id) ?? null,
+      );
       const waivers: string[] = [];
       for (let w = 0; w < scan.waived.length; w++) {
         const site = scan.waived[w] as WaivedViolation;

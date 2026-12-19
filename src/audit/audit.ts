@@ -19,6 +19,7 @@ import {
 import { digestBytes } from "../receipt/receipt.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { CallContext } from "../verify/calls.ts";
+import type { WaivedSite, WaiverWindow } from "../verify/bounds.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { isWasmTarget } from "../wasm/targets.ts";
 import {
@@ -99,40 +100,67 @@ export type RangeWaiverScan = {
 };
 
 /**
- * Verifies one range, letting each approved exception waive only the violation it covers.
- * Verification continues after a waived violation, so a later access no exception covers is
- * found and fails the range. Every step waives an offset not yet waived and within the
- * range's own instructions, and a failure at an already waived offset stops the scan, so
- * the loop ends.
+ * Builds the spans approved exceptions cover, one sorted list per range, in one pass over the
+ * ledger. A range's verification gets its own list once, so neither the range count nor the
+ * exception count multiplies the work.
+ */
+export function waiverWindowsByRange(ledger: ExceptionsLedger | null): Map<string, WaiverWindow[]> {
+  const byRange = new Map<string, WaiverWindow[]>();
+  if (ledger === null) {
+    return byRange;
+  }
+  for (let i = 0; i < ledger.exceptions.length; i++) {
+    const entry = ledger.exceptions[i] as ExceptionEntry;
+    if (entry.length <= 0) continue;
+    if (exceptionKindWaivesCode(entry.kind, "illegal-memory-access") === false) continue;
+    const window: WaiverWindow = {
+      start: entry.offset,
+      end: entry.offset + entry.length,
+      exceptionId: entry.id,
+    };
+    const list = byRange.get(entry.range_id);
+    if (list === undefined) {
+      byRange.set(entry.range_id, [window]);
+    } else {
+      list.push(window);
+    }
+  }
+  byRange.forEach((list: WaiverWindow[]) => {
+    list.sort((a: WaiverWindow, b: WaiverWindow) => a.start - b.start);
+  });
+  return byRange;
+}
+
+/**
+ * Verifies one range in a single pass, letting each approved exception waive only the
+ * violation whose whole instruction its span covers. Every other instruction is checked in
+ * the same pass, so a later access no exception covers is found and fails the range. The
+ * spans must come from `waiverWindowsByRange` for this range.
  */
 export function verifyRangeWithWaivers(
   rangeId: string,
   bytes: readonly number[],
   profile: LeafProfile,
   callCtx: CallContext | null,
-  ledger: ExceptionsLedger | null,
+  windows: readonly WaiverWindow[] | null,
 ): RangeWaiverScan {
+  const res = verifyLeaf(bytes, profile, callCtx, null, null, "bytes", windows);
   const waived: WaivedViolation[] = [];
-  const waivedOffsets: number[] = [];
-  let res = verifyLeaf(bytes, profile, callCtx);
-  while (res.ok === false) {
-    const fact: RangeFailureFact = {
-      range_id: rangeId,
-      ok: false,
-      code: res.code,
-      offset: res.offset,
-      bytesHex: res.bytesHex,
-      message: res.message,
-    };
-    const covering = coveringExceptionForFailure(ledger, fact);
-    if (covering === null || res.offset === null || waivedOffsets.indexOf(res.offset) >= 0) {
-      break;
-    }
-    waived.push({ exceptionId: covering.id, fact });
-    waivedOffsets.push(res.offset);
-    res = verifyLeaf(bytes, profile, callCtx, null, null, "bytes", waivedOffsets);
+  for (let i = 0; i < res.waived.length; i++) {
+    const site = res.waived[i] as WaivedSite;
+    waived.push({
+      exceptionId: site.exceptionId,
+      fact: {
+        range_id: rangeId,
+        ok: false,
+        code: site.code,
+        offset: site.offset,
+        bytesHex: site.bytesHex,
+        message: site.message,
+      },
+    });
   }
-  if (waived.length > 0 && res.ok) {
+  if (res.ok && waived.length > 0) {
     return { ok: true, verdict: (waived[0] as WaivedViolation).fact, waived };
   }
   return {
@@ -186,7 +214,11 @@ function totalCodeBytesOf(project: Project): number {
  * Evaluates a single native range when `rangeVerdicts` was not supplied by `zero verify`,
  * so standalone `zero audit` sees the same waivers and the same first uncovered failure.
  */
-function verifyRangeForAudit(project: Project, range: RangeSpec, ledger: ExceptionsLedger | null): RangeWaiverScan {
+function verifyRangeForAudit(
+  project: Project,
+  range: RangeSpec,
+  windows: readonly WaiverWindow[] | null,
+): RangeWaiverScan {
   if (isWasmTarget(project.file.target)) {
     return {
       ok: false,
@@ -216,7 +248,7 @@ function verifyRangeForAudit(project: Project, range: RangeSpec, ledger: Excepti
       ? { callerRangeId: range.range_id, callerVa: range.file_offset, targets: targets.targets }
       : null;
   const bytes = usedBytes(project.app, range);
-  return verifyRangeWithWaivers(range.range_id, bytes, profile, callCtx, ledger);
+  return verifyRangeWithWaivers(range.range_id, bytes, profile, callCtx, windows);
 }
 
 /**
@@ -341,6 +373,7 @@ export function auditProject(options: AuditOptions): AuditReport {
   let unsafeBytes = 0;
   const waivedByRange = new Map<string, RangeFailureFact[]>();
   const scansByRange = new Map<string, RangeWaiverScan>();
+  const waiverWindows = waiverWindowsByRange(ledger);
   if (options.waivedSites !== undefined && options.waivedSites !== null) {
     for (let i = 0; i < options.waivedSites.length; i++) {
       const site = options.waivedSites[i]!;
@@ -417,7 +450,7 @@ export function auditProject(options: AuditOptions): AuditReport {
       if (verdict === undefined && !isWasmTarget(project.file.target)) {
         let scan = scansByRange.get(range.range_id);
         if (scan === undefined) {
-          scan = verifyRangeForAudit(project, range, ledger);
+          scan = verifyRangeForAudit(project, range, waiverWindows.get(range.range_id) ?? null);
           scansByRange.set(range.range_id, scan);
           verdictsByRange.set(range.range_id, scan.verdict);
         }

@@ -362,6 +362,95 @@ test("an exception waives only the violation it covers, and a later uncovered st
   assert.deepEqual(bothJson.ranges[0]?.waivers, ["covered-read", "covered-store"]);
 });
 
+test("many waived spans are verified in one bounded pass", () => {
+  // 32,767 unguarded stores followed by a ret: every store needs its own exception, so this
+  // is the ledger size the waiver index has to handle without re-verifying the range.
+  const dir = fresh("zerolang-sec-many-waivers-");
+  mkdirSync(join(dir, "tests"), { recursive: true });
+  const store = [0x88, 0x07];
+  const code: number[] = [];
+  for (let i = 0; i < 32_767; i++) {
+    code.push(store[0] as number, store[1] as number);
+  }
+  code.push(0xc3);
+  writeFileSync(join(dir, "app"), Buffer.from(code));
+  writeFileSync(join(dir, "intent.md"), "# many waived stores\n");
+  writeFileSync(join(dir, "tests", "public.json"), '{"cases":[]}\n');
+  writeFileSync(
+    join(dir, "project.json"),
+    JSON.stringify({
+      schema: "zerolang-project-v1",
+      target: "linux-x86_64",
+      abi: "zerolang-module-v1",
+      ranges: [{ range_id: "body", file_offset: 0, capacity: 65536, used_length: code.length, allowed_edges: [] }],
+    }),
+  );
+  const exceptions: object[] = [];
+  for (let i = 0; i < 1_024; i++) {
+    exceptions.push({
+      id: "w" + String(i),
+      range_id: "body",
+      offset: 2 * i,
+      length: 2,
+      bytes_sha256: digestBytes(store),
+      kind: "mem-bounds",
+      invariant: "the caller checks this store",
+      mitigation: "none",
+      reviewed_by: "reviewer",
+    });
+  }
+  const writeLedger = (count: number): void => {
+    writeFileSync(
+      join(dir, "exceptions.json"),
+      JSON.stringify({ schema: "zerolang-exceptions-v1", max_exceptions: 1_024, exceptions: exceptions.slice(0, count) }),
+    );
+  };
+
+  // With every waived store covered up to offset 2046, the first uncovered store ends the
+  // range in the same pass that waived the ones before it.
+  writeLedger(1_024);
+  const started = process.hrtime.bigint();
+  const partial = runCli(["verify", "--project", dir, "--full"]);
+  const elapsedMs = Number(process.hrtime.bigint() - started) / 1_000_000;
+  const partialJson = parseOut(partial) as {
+    ok: boolean;
+    code: string;
+    ranges: { offset: number | null; waivers?: string[] }[];
+  };
+  assert.equal(partial.status, 1);
+  assert.equal(partialJson.ok, false);
+  assert.equal(partialJson.code, "illegal-memory-access");
+  assert.equal(partialJson.ranges[0]?.offset, 2_048, "the first store past the covered spans fails the range");
+  assert.equal(partialJson.ranges[0]?.waivers?.length, 1_024, "every covered store before it was waived");
+
+  // The work does not grow with the restart count: the whole run stays well inside the
+  // budget a single analysis pass needs.
+  assert.equal(elapsedMs < 30_000, true, `verification with 1,024 waived spans took ${elapsedMs.toFixed(0)} ms`);
+
+  // The ledger ceiling is 1,024 entries, so the same 1,024 stores as the whole range is the
+  // case where every violation is covered: it verifies in the one pass.
+  const shortCode: number[] = [];
+  for (let i = 0; i < 1_024; i++) {
+    shortCode.push(store[0] as number, store[1] as number);
+  }
+  shortCode.push(0xc3);
+  writeFileSync(join(dir, "app"), Buffer.from(shortCode));
+  const project = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    ranges: { used_length: number }[];
+  };
+  project.ranges[0]!.used_length = shortCode.length;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(project));
+  const startedAll = process.hrtime.bigint();
+  const all = runCli(["verify", "--project", dir, "--full"]);
+  const elapsedAllMs = Number(process.hrtime.bigint() - startedAll) / 1_000_000;
+  const allJson = parseOut(all) as { ok: boolean; ranges: { code: string; waivers?: string[] }[] };
+  assert.equal(all.status, 0, all.stdout.slice(0, 400) + all.stderr);
+  assert.equal(allJson.ok, true);
+  assert.equal(allJson.ranges[0]?.code, "waived");
+  assert.equal(allJson.ranges[0]?.waivers?.length, 1_024);
+  assert.equal(elapsedAllMs < 30_000, true, `verification with 1,024 waived spans over the whole range took ${elapsedAllMs.toFixed(0)} ms`);
+});
+
 test("repro 7: relocating an authored range in project.json invalidates receipt cache during zero verify", () => {
   const dir = fresh("zerolang-sec-cache-");
   assert.equal(runCli(["new", dir, "--template", "elf64-pie-cet"]).status, 0);

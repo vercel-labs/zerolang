@@ -17,7 +17,7 @@ import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch
 import type { DecodedInsn } from "../arch/insn.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import { toHex } from "./bytes.ts";
-import { verifyStructure, type LeafFacts, type Violation } from "./bounds.ts";
+import { verifyStructure, type LeafFacts, type Violation, type WaivedSite, type WaiverWindow } from "./bounds.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
 import type { Disagreement } from "./cross-check.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById, type LeafProfile } from "./isa-profile.ts";
@@ -52,6 +52,8 @@ export type VerifyResult = {
   offset: number | null;
   bytesHex: string | null;
   violatedInvariant: string | null;
+  /** Every violation an approved exception waived, in the order the instructions appear. */
+  waived: WaivedSite[];
   disagreements: Disagreement[];
   sourceTargets: SourceTargets | null;
   sourceLine: number | null;
@@ -104,8 +106,8 @@ export function verifyLeaf(
   contract: RoutineContract | null = null,
   source: readonly HexLine[] | null = null,
   wordOrder: WordOrder = "bytes",
-  /** Instruction offsets whose memory-access violation an approved exception covers. */
-  waivedOffsets: readonly number[] | null = null,
+  /** Spans, sorted by start, that approved exceptions cover. */
+  waiverWindows: readonly WaiverWindow[] | null = null,
 ): VerifyResult {
   const base: VerifyResult = {
     ok: false,
@@ -123,6 +125,7 @@ export function verifyLeaf(
     offset: null,
     bytesHex: null,
     violatedInvariant: null,
+    waived: [],
     disagreements: [],
     sourceTargets: null,
     sourceLine: null,
@@ -180,7 +183,7 @@ export function verifyLeaf(
   const instructions = summarize(decoded.insns);
   base.instructions = instructions;
 
-  const structure = verifyStructure(decoded.insns, bytes.length, profile, callCtx, contract, waivedOffsets);
+  const structure = verifyStructure(decoded.insns, bytes.length, profile, callCtx, contract, waiverWindows, base.waived);
   if (structure.ok === false) {
     const bad = structure as Violation;
     return {

@@ -1031,6 +1031,12 @@ keeps checking the rest of the range, so a violation the exception does not cove
 reported and fails the range, and a range whose every violation is covered reports
 `waived` with the exceptions that waived them.
 
+A range is analyzed once. The spans its exceptions cover are indexed before that pass and
+looked up as the pass reaches each instruction, so the number of exceptions does not
+multiply the number of analyses. A span waives a violation only when it covers the whole
+violating instruction, and a ledger whose spans would take more lookups than the pass
+budgets is refused as `exception-budget-exceeded`.
+
 The four source codes carry `sourceLine`, `intendedLabel` (the name as written),
 `intendedOffset` (the offset it resolves to, null when it resolves to none), and
 `actualTarget` (the target the decoded instruction reaches). Offsets are in the ruler's
