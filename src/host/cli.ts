@@ -32,6 +32,7 @@ import {
   type Watchpoint,
 } from "./guest-exec.ts";
 import { runFuzz, type FuzzOptions } from "../fuzz/runner.ts";
+import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
 import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS, MAX_DECODE_MODULE_BYTES } from "../wasm/interp/index.ts";
 import {
@@ -939,7 +940,108 @@ function wasmFuzzCommand(args: readonly string[]): number {
   return result.report.ok ? EXIT_OK : EXIT_FAIL;
 }
 
+function hasProjectFuzzFlag(args: readonly string[]): boolean {
+  for (let i = 1; i < args.length; i++) {
+    if (args[i] === "--project") return true;
+  }
+  return false;
+}
+
+function projectFuzzCommand(args: readonly string[]): number {
+  let projectDir: string | null = null;
+  let iterations: number | null = null;
+  let seed: number | null = null;
+  let maxInput: number | null = null;
+  let allowSyscalls: string | null = null;
+  let requireNamespaces = true;
+  let timeoutMs: number | null = null;
+  let cpuMs: number | null = null;
+  let rssBytes: number | null = null;
+  let exportName: string | null = null;
+
+  for (let i = 1; i < args.length; i++) {
+    const flag = args[i] as string;
+    if (flag === "--json") continue;
+    if (flag === "--allow-no-namespaces") {
+      requireNamespaces = false;
+      continue;
+    }
+    const value = args[i + 1];
+    if (value === undefined) {
+      process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: flag + " needs a value", usage: FUZZ_USAGE }) + "\n");
+      return EXIT_USAGE;
+    }
+    if (flag === "--project") {
+      projectDir = value;
+    } else if (flag === "--iterations") {
+      const n = readCount(value);
+      if (n === null || n < 1) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--iterations must be a positive integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      iterations = n;
+    } else if (flag === "--seed") {
+      const n = readCount(value);
+      if (n === null) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--seed must be a non-negative integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      seed = n;
+    } else if (flag === "--max-input") {
+      const n = readCount(value);
+      if (n === null) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--max-input must be a non-negative integer", usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      maxInput = n;
+    } else if (flag === "--allow-syscalls") {
+      allowSyscalls = value;
+    } else if (flag === "--invoke") {
+      exportName = value;
+    } else if (flag === "--timeout-ms") {
+      timeoutMs = Number(value);
+    } else if (flag === "--cpu-ms") {
+      cpuMs = Number(value);
+    } else if (flag === "--rss-bytes") {
+      rssBytes = Number(value);
+    } else {
+      process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: flag, usage: FUZZ_USAGE }) + "\n");
+      return EXIT_USAGE;
+    }
+    i++;
+  }
+  if (projectDir === null) {
+    process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: "--project DIR is required", usage: FUZZ_USAGE }) + "\n");
+    return EXIT_USAGE;
+  }
+  const result = runProjectFuzz({
+    projectDir,
+    iterations,
+    seed,
+    maxInput,
+    allowSyscalls,
+    requireNamespaces,
+    timeoutMs,
+    cpuMs,
+    rssBytes,
+    exportName,
+  });
+  if (result.kind === "refusal") {
+    if (result.status === EXIT_USAGE) {
+      process.stderr.write(JSON.stringify({ ok: false, error: result.code, detail: result.detail, usage: FUZZ_USAGE }) + "\n");
+      return result.status;
+    }
+    process.stdout.write(JSON.stringify({ ok: false, code: result.code, message: result.detail }) + "\n");
+    return result.status;
+  }
+  process.stdout.write(JSON.stringify(result.report) + "\n");
+  return result.report.ok ? EXIT_OK : EXIT_FAIL;
+}
+
 function fuzzCommand(args: readonly string[]): number {
+  if (hasProjectFuzzFlag(args)) {
+    return projectFuzzCommand(args);
+  }
   if (hasWasmFuzzFlag(args)) {
     return wasmFuzzCommand(args);
   }

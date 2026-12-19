@@ -171,6 +171,7 @@ It binds, at minimum:
 | `results` | per-case pass/fail for public and hidden suites |
 | `ranges` | one record per named range (below) |
 | `envelope_digest` | SHA-256 digest of the pinned startup envelope re-derived from `app`, or `"none:unpinned"` for raw-range projects |
+| `exceptions_digest` | optional SHA-256 digest of `exceptions.json` when the project carries reviewed exceptions (omitted when absent) |
 
 Each range record:
 
@@ -1018,7 +1019,9 @@ apply:
 `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`,
 `disp32-overflow`, `relocation-unsupported`, `proposal-inconsistent`,
 `catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`,
-`elf-guard-gap`, `elf-cet`, `elf-relocation`.
+`elf-guard-gap`, `elf-cet`, `elf-relocation`, `exception-unapproved`, `exception-stale`,
+`exception-unused`, `exception-unnecessary`, `exception-span-too-large`,
+`exception-budget-exceeded`, `exception-invalid`.
 
 The four source codes carry `sourceLine`, `intendedLabel` (the name as written),
 `intendedOffset` (the offset it resolves to, null when it resolves to none), and

@@ -9,7 +9,10 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, rea
 
 import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "./arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "./arch/dispatch.ts";
-import { MAX_JSON_CHARS, parseJson, asArr, asBool, asObj, asSafeInt, asString, objGet } from "./catalog/json.ts";
+import { MAX_JSON_CHARS, asBool } from "./catalog/json.ts";
+import { auditProject } from "./audit/audit.ts";
+import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "./catalog/json.ts";
+import { verifyProject } from "./verify/project-verify.ts";
 import { validateContract, type RoutineContract } from "./catalog/schema.ts";
 import { validateBundleDir, validateContractFile } from "./catalog/validate.ts";
 import { verifyCatalogBundle, verifyContractBytes } from "./catalog/verify.ts";
@@ -1402,8 +1405,162 @@ function validateWasmCommand(args: readonly string[]): number {
   return result.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+/** Parses per-exception hit counts from a `zero fuzz --project` JSON report. */
+function parseFuzzHitsFile(path: string): Map<string, number> | null {
+  try {
+    const text = readFileSync(path, "utf8");
+    const parsed = parseJson(text);
+    if (parsed.ok === false) return null;
+    const root = asObj(parsed.value);
+    if (root === null) return null;
+    const cov = asObj(objGet(root, "exception_coverage"));
+    if (cov === null) return null;
+    const hitsArr = asArr(objGet(cov, "hits"));
+    if (hitsArr === null) return null;
+    const out = new Map<string, number>();
+    for (let i = 0; i < hitsArr.length; i++) {
+      const item = asObj(hitsArr[i] as JsonValue);
+      if (item === null) continue;
+      const id = asString(objGet(item, "id"));
+      const count = asSafeInt(objGet(item, "hits"));
+      if (id !== null && count !== null && count >= 0) {
+        out.set(id, count);
+      }
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function auditCommand(args: readonly string[]): number {
+  const projectArg = flagValue(args, "--project");
+  const sourceArg = flagValue(args, "--source");
+  const rangeArg = flagValue(args, "--range");
+  const fuzzReportArg = flagValue(args, "--fuzz-report");
+  if (projectArg === null) {
+    return usageError("audit needs --project <dir>");
+  }
+  const loaded = loadProject(projectArg);
+  if (loaded.ok === false) {
+    process.stdout.write(JSON.stringify({ ok: false, code: loaded.code, message: loaded.message }, null, 2) + "\n");
+    return EXIT_REJECTED;
+  }
+  let sourceText: string | null = null;
+  if (sourceArg !== null) {
+    try {
+      sourceText = readFileSync(sourceArg, "utf8");
+    } catch (error) {
+      return usageError("cannot read --source " + sourceArg + ": " + (error as Error).message);
+    }
+  }
+  let fuzzHitsById: Map<string, number> | null = null;
+  if (fuzzReportArg !== null) {
+    fuzzHitsById = parseFuzzHitsFile(fuzzReportArg);
+    if (fuzzHitsById === null) {
+      return usageError("cannot parse --fuzz-report " + fuzzReportArg);
+    }
+  }
+  const report = auditProject({
+    project: loaded.project,
+    sourceText,
+    sourceName: sourceArg,
+    sourceRangeId: rangeArg,
+    fuzzHitsById,
+  });
+  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+function projectVerifyCommand(args: readonly string[]): number {
+  const projectArg = flagValue(args, "--project");
+  const layoutArg = flagValue(args, "--layout");
+  const maxBssArg = flagValue(args, "--max-bss-bytes");
+  const cetArg = flagValue(args, "--cet");
+  const indirectArg = flagValue(args, "--indirect-targets");
+  const sourceArg = flagValue(args, "--source");
+  const rangeArg = flagValue(args, "--range");
+  const requireGuardGaps = args.indexOf("--require-guard-gaps") >= 0;
+  const full = args.indexOf("--full") >= 0;
+  if (projectArg === null) {
+    return usageError("verify needs --project <dir>");
+  }
+  let layout: ElfLayout = "envelope";
+  if (layoutArg !== null) {
+    if (layoutArg !== "envelope" && layoutArg !== "standalone") {
+      return usageError(`unknown --layout "${layoutArg}"; expected "envelope" or "standalone"`);
+    }
+    layout = layoutArg;
+  }
+  let maxBssBytes: number | undefined = undefined;
+  if (maxBssArg !== null) {
+    const parsedBss = parseNonNegInt(maxBssArg);
+    if (parsedBss === null || parsedBss < MAX_IMAGE_BYTES || parsedBss > MAX_BSS_BYTES) {
+      return usageError(
+        `--max-bss-bytes must be an integer between ${String(MAX_IMAGE_BYTES)} and ${String(MAX_BSS_BYTES)}`,
+      );
+    }
+    maxBssBytes = parsedBss;
+  }
+  let cet: ElfCetPolicy = "optional";
+  if (cetArg !== null) {
+    if (cetArg !== "optional" && cetArg !== "required") {
+      return usageError(`unknown --cet "${cetArg}"; expected "optional" or "required"`);
+    }
+    cet = cetArg;
+  }
+  const indirectTargets: number[] = [];
+  if (indirectArg !== null && indirectArg.trim().length > 0) {
+    const parts = indirectArg.split(",");
+    for (let i = 0; i < parts.length; i++) {
+      const token = (parts[i] as string).trim();
+      const parsedVa = parseNonNegInt(token);
+      if (parsedVa === null) {
+        return usageError(`invalid --indirect-targets entry "${token}"`);
+      }
+      indirectTargets.push(parsedVa);
+    }
+  }
+  let sourceText: string | null = null;
+  if (sourceArg !== null) {
+    try {
+      sourceText = readFileSync(sourceArg, "utf8");
+    } catch (error) {
+      return usageError("cannot read --source " + sourceArg + ": " + (error as Error).message);
+    }
+  }
+  const report = verifyProject({
+    projectDir: projectArg,
+    verifierVersion: VERSION,
+    layout,
+    maxBssBytes,
+    requireGuardGaps,
+    cet,
+    indirectTargets,
+    full,
+    sourceText,
+    sourceName: sourceArg,
+    sourceRangeId: rangeArg,
+  });
+  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 /** The evaluator commands the `zero` entry point forwards to this module. */
-export const EVALUATOR_COMMANDS: readonly string[] = ["verify-leaf", "verify-wasm-leaf", "verify-elf", "validate-wasm", "run-leaf", "trace-leaf", "trace", "run-elf", "fuzz", "catalog"];
+export const EVALUATOR_COMMANDS: readonly string[] = [
+  "verify",
+  "audit",
+  "verify-leaf",
+  "verify-wasm-leaf",
+  "verify-elf",
+  "validate-wasm",
+  "run-leaf",
+  "trace-leaf",
+  "trace",
+  "run-elf",
+  "fuzz",
+  "catalog",
+];
 
 export function runEvaluator(argv: readonly string[]): number {
   const args: readonly string[] = argv.slice(2);
@@ -1418,6 +1575,14 @@ export function runEvaluator(argv: readonly string[]): number {
   if (command === "--help" || command === "-h" || command === "help") {
     process.stdout.write((wantsJson ? helpReport() : USAGE) + "\n");
     return EXIT_OK;
+  }
+
+  if (command === "verify") {
+    return projectVerifyCommand(args.slice(1));
+  }
+
+  if (command === "audit") {
+    return auditCommand(args.slice(1));
   }
 
   if (command === "verify-leaf") {

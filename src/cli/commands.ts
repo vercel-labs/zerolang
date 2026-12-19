@@ -56,6 +56,7 @@ import {
   writeProjectText,
   writeWorkingImage,
 } from "../store/store.ts";
+import { readProjectExceptions } from "../audit/exceptions.ts";
 import { openEvaluatorKey, readEvaluatorKey } from "../receipt/key.ts";
 import {
   appDigest,
@@ -144,6 +145,8 @@ const LEAF_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
 export const ALL_COMMANDS: readonly string[] = [
   "--version",
   "--help",
+  "verify",
+  "audit",
   "verify-leaf",
   "verify-elf",
   "run-leaf",
@@ -206,6 +209,10 @@ export const USAGE = [
   "  zero receipt --project <dir>            check the current receipt against the artifacts",
   "  zero rollback --project <dir> --to <digest>",
   "                                          point the project at an earlier revision",
+  "  zero verify --project <dir> [--source <hex>] [--cet optional|required] [--require-guard-gaps] [--full] [--json]",
+  "                                          verify a whole project (ELF, ranges, exceptions, and optional lint)",
+  "  zero audit --project <dir> [--source <hex>] [--fuzz-report <json>] [--json]",
+  "                                          audit exceptions.json and inline @unsafe markers against app bytes",
   "  zero verify-leaf --hex \"<hex>\" [--calls <json>] [--json]  verify one leaf from hex bytes",
   "  zero verify-elf --elf <path> --project <dir> [--json]",
   "                                          verify a whole static ELF64 image",
@@ -545,10 +552,11 @@ function buildReceipt(
   parent: string | null,
   publicResults: CaseResult[],
   envelopeDigest: string,
+  exceptionsDigest: string | null = null,
 ): Receipt {
   const results: CaseResult[] = publicResults;
   const profile = projectProfile(project);
-  return {
+  const receipt: Receipt = {
     schema: RECEIPT_SCHEMA,
     app_digest: appDigest(project),
     intent_digest: intentDigest(project),
@@ -561,6 +569,10 @@ function buildReceipt(
     results: { public: results, hidden: [] },
     ranges: rangeRecords(project),
   };
+  if (exceptionsDigest !== null) {
+    receipt.exceptions_digest = exceptionsDigest;
+  }
+  return receipt;
 }
 
 /** The refusal a range check reports: the fields the edit and test commands print. */
@@ -914,7 +926,12 @@ function publish(
   if (envelope.ok === false) {
     return { ok: false, code: envelope.code, message: envelope.message };
   }
-  const receipt = buildReceipt({ ...project, app: app.slice() }, expectedBase, publicResults, envelope.digest);
+  const exFile = readProjectExceptions(project.dir);
+  if (exFile.kind === "error") {
+    return { ok: false, code: exFile.code, message: exFile.message };
+  }
+  const exceptionsDigest = exFile.kind === "present" ? exFile.sha256 : null;
+  const receipt = buildReceipt({ ...project, app: app.slice() }, expectedBase, publicResults, envelope.digest, exceptionsDigest);
   const sealed: SealedReceipt = sealReceipt(receipt, key);
   // The criteria are stored beside the image, so a later revision is checked against the
   // intent and cases it was accepted against, not the ones the project holds now.
