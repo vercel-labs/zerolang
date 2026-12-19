@@ -1393,7 +1393,7 @@ function decodeVectorLayout(
       dstReg: dst,
       srcReg: src,
       opWidth: ll,
-      srcWidth: src !== null ? 8 : 8,
+      srcWidth: src !== null && st.evex ? 128 : 8,
       readsRegs: reads,
       writesRegs: [dst],
       memAccess: op0.mem === null ? [] : [op0.mem],

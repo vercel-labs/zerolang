@@ -21,7 +21,7 @@
 import { toHex } from "../../src/verify/bytes.ts";
 import { classOfMnemonic } from "../../src/verify/cross-check.ts";
 import type { DecodedInsn, MemAccess } from "../../src/verify/decode-x64.ts";
-import { REG_XMM, normalizeReg } from "../../src/verify/isa-profile.ts";
+import { REG_K, REG_XMM, normalizeReg } from "../../src/verify/isa-profile.ts";
 import type { OracleInsn, OracleOperand } from "./oracle.ts";
 
 export type Field =
@@ -98,6 +98,17 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
   const out: OurOperand[] = [];
   if (insn.dstReg !== null) {
     out.push(registerOperand(insn.dstReg, insn.opWidth));
+    // Masked EVEX compare-to-mask forms (`vpcmpeqb k1{k2}, zmm, m512`) carry the selected
+    // opmask in readsRegs; Zydis lists it as operand 2 directly after the destination mask.
+    if (insn.opName === "vpcmpeqb" && REG_K.indexOf(insn.dstReg) >= 0) {
+      for (let i = 0; i < insn.readsRegs.length; i++) {
+        const rr = insn.readsRegs[i] as string;
+        if (REG_K.indexOf(rr) >= 0) {
+          out.push(registerOperand(rr, 64));
+          break;
+        }
+      }
+    }
     if (insn.srcReg !== null) {
       out.push(registerOperand(insn.srcReg, insn.srcWidth));
       if (insn.srcReg2 !== null) {
