@@ -318,3 +318,79 @@ export function syscallPolicy(
 function describeSpan(span: SyscallSpan): string {
   return span.kind + " " + span.span_id;
 }
+
+/**
+ * Closed allowlist of single Linux syscall names that `deriveAllowedSyscalls` may emit from
+ * an audited catalog bundle's `syscall:<name>` side-effect class. Process-creation, tracing,
+ * and arbitrary comma-separated names are intentionally excluded.
+ */
+const SAFE_DERIVED_SYSCALLS: readonly string[] = [
+  "read",
+  "write",
+  "readv",
+  "writev",
+  "close",
+  "fstat",
+  "lseek",
+  "pread64",
+  "mmap",
+  "mprotect",
+  "munmap",
+  "mremap",
+  "brk",
+  "ioctl",
+  "pipe2",
+  "statx",
+  "clock_gettime",
+  "futex",
+  "exit",
+  "exit_group",
+  "rt_sigreturn",
+];
+
+function isSafeDerivedSyscall(name: string): boolean {
+  for (let i = 0; i < SAFE_DERIVED_SYSCALLS.length; i++) {
+    if (SAFE_DERIVED_SYSCALLS[i] === name) return true;
+  }
+  return false;
+}
+
+/**
+ * Derives the exact Linux syscall allowlist required by an ELF64 image's verified
+ * executable spans: the pinned startup envelope's syscalls plus each audited catalog
+ * syscall primitive's declared `syscall:*` side-effect class from the closed allowlist.
+ */
+export function deriveAllowedSyscalls(sites: readonly SyscallSite[]): string[] {
+  const out: string[] = [];
+  const push = (name: string): void => {
+    if (isSafeDerivedSyscall(name) && out.indexOf(name) < 0) out.push(name);
+  };
+  for (let i = 0; i < sites.length; i++) {
+    const site = sites[i]!;
+    if (!site.allowed) continue;
+    if (site.span_kind === "envelope") {
+      for (let j = 0; j < ENVELOPE_PROVED_SYSCALLS.length; j++) {
+        push(ENVELOPE_PROVED_SYSCALLS[j] as string);
+      }
+      push("rt_sigreturn");
+      continue;
+    }
+    const cls = site.side_effect_class;
+    if (cls === "syscall:read") push("read");
+    else if (cls === "syscall:write") push("write");
+    else if (cls === "syscall:exit") {
+      push("exit");
+      push("exit_group");
+    } else if (cls === "syscall:mmap_rw") {
+      push("mmap");
+      push("munmap");
+      push("mprotect");
+    } else if (cls === "syscall:futex") push("futex");
+    else if (cls !== null && cls.startsWith("syscall:")) {
+      const bare = cls.slice("syscall:".length);
+      if (isSafeDerivedSyscall(bare)) push(bare);
+    }
+  }
+  push("rt_sigreturn");
+  return out;
+}

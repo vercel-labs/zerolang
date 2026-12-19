@@ -60,6 +60,64 @@ export type StructureOk = {
 
 export type StructureResult = StructureOk | Violation;
 
+/** A byte span inside one range that an approved exception covers. */
+export type WaiverWindow = {
+  start: number;
+  end: number;
+  exceptionId: string;
+};
+
+/** A memory-access violation an approved exception waived. */
+export type WaivedSite = {
+  offset: number;
+  length: number;
+  code: string;
+  message: string;
+  bytesHex: string;
+  exceptionId: string;
+};
+
+/** Where a waiver sweep has reached, and how much work it may still do. */
+export type WaiverCursor = {
+  index: number;
+  work: number;
+  exhausted: boolean;
+};
+
+/**
+ * The window that covers a whole instruction, or null. Instructions are visited in offset
+ * order and the windows are sorted by start, so the cursor walks the list once. Each window
+ * is passed at most twice, and `work` bounds the whole sweep: a list that would cost more is
+ * refused rather than searched, so a crafted ledger cannot buy unlimited checking.
+ */
+function waiverAt(
+  windows: readonly WaiverWindow[],
+  cursor: WaiverCursor,
+  insn: DecodedInsn,
+): WaiverWindow | null {
+  while (cursor.index < windows.length) {
+    const head = windows[cursor.index] as WaiverWindow;
+    if (head.end > insn.offset) break;
+    cursor.index += 1;
+    cursor.work -= 1;
+    if (cursor.work < 0) {
+      cursor.exhausted = true;
+      return null;
+    }
+  }
+  for (let i = cursor.index; i < windows.length; i++) {
+    const window = windows[i] as WaiverWindow;
+    if (window.start > insn.offset) break;
+    cursor.work -= 1;
+    if (cursor.work < 0) {
+      cursor.exhausted = true;
+      return null;
+    }
+    if (window.end >= insn.offset + insn.length) return window;
+  }
+  return null;
+}
+
 function violation(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
   return {
     ok: false,
@@ -565,6 +623,9 @@ export function verifyStructure(
   profile: LeafProfile,
   callCtx: CallContext | null = null,
   contract: RoutineContract | null = null,
+  /** Spans, sorted by start, that approved exceptions cover, and where waived sites go. */
+  waiverWindows: readonly WaiverWindow[] | null = null,
+  waivedSites: WaivedSite[] | null = null,
 ): StructureResult {
   const solved = structureStates(insns, byteLength, profile, callCtx, contract);
   if (solved.ok === false) {
@@ -579,6 +640,12 @@ export function verifyStructure(
   let branches = 0;
   let calls = 0;
   const calleeSavedUsed = new Set<string>();
+  const windows: readonly WaiverWindow[] = waiverWindows ?? [];
+  const cursor: WaiverCursor = {
+    index: 0,
+    work: 4 * (insns.length + windows.length) + 64,
+    exhausted: false,
+  };
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
     const state = states[i] as FlowState;
@@ -619,33 +686,64 @@ export function verifyStructure(
       /* `lea` computes an address without touching memory, so it is not a dereference
        * and the load that follows is checked on its own. A RIP-relative operand may only
        * name the pinned constant segment, and an absolute one is refused. */
+      let leaProblem: string | null = null;
       for (const access of insn.memAccess) {
         if (access.ripRelative) {
           const target = insn.offset + insn.length + access.disp;
           if (rodata === null || target < rodata.base || target > rodata.end) {
-            return violation(
-              "illegal-memory-access",
-              insn,
-              "memory access",
-              "this RIP-relative address leaves the pinned read-only constant segment",
-            );
+            leaProblem = "this RIP-relative address leaves the pinned read-only constant segment";
+            break;
           }
           continue;
         }
         if (access.base === null) {
-          return violation(
-            "illegal-memory-access",
-            insn,
-            "memory access",
-            "absolute addressing is not part of the leaf contract",
-          );
+          leaProblem = "absolute addressing is not part of the leaf contract";
+          break;
+        }
+      }
+      if (leaProblem !== null) {
+        const window = waiverAt(windows, cursor, insn);
+        if (cursor.exhausted) {
+          return violation("exception-budget-exceeded", insn, "waivers", "the waiver index is past its work budget");
+        }
+        if (window === null) {
+          return violation("illegal-memory-access", insn, "memory access", leaProblem);
+        }
+        if (waivedSites !== null) {
+          waivedSites.push({
+            offset: insn.offset,
+            length: insn.length,
+            code: "illegal-memory-access",
+            message: leaProblem,
+            bytesHex: insn.bytesHex,
+            exceptionId: window.exceptionId,
+          });
         }
       }
     }
     if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "lea") {
       const problem = checkAccess(insn, state, profile, rodata, arch);
       if (problem !== null) {
-        return violation("illegal-memory-access", insn, "memory access", problem);
+        /* An approved exception waives the violation it covers, at the instruction it was
+         * reviewed at. Every other instruction is still checked in this same pass, so a
+         * later access the exception does not cover is found and fails the range. */
+        const window = waiverAt(windows, cursor, insn);
+        if (cursor.exhausted) {
+          return violation("exception-budget-exceeded", insn, "waivers", "the waiver index is past its work budget");
+        }
+        if (window === null) {
+          return violation("illegal-memory-access", insn, "memory access", problem);
+        }
+        if (waivedSites !== null) {
+          waivedSites.push({
+            offset: insn.offset,
+            length: insn.length,
+            code: "illegal-memory-access",
+            message: problem,
+            bytesHex: insn.bytesHex,
+            exceptionId: window.exceptionId,
+          });
+        }
       }
     }
     if (contract !== null && insn.opClass === "ret") {
