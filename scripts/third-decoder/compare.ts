@@ -200,8 +200,8 @@ function operandProblem(ours: OurOperand, outside: OracleOperand, ignoreMemoryWi
       // half-vector SSE forms. Memory operand widths and GPR widths still match exactly.
       const xmmLaneMatch =
         (REG_XMM.indexOf(ours.canonical) >= 0 || REG_XMM_EXT.indexOf(ours.canonical) >= 0) &&
-        ours.bits === 128 &&
-        (outside.bits === 32 || outside.bits === 64 || outside.bits === 128);
+        ((ours.bits === 128 && (outside.bits === 32 || outside.bits === 64 || outside.bits === 128)) ||
+          (outside.bits === 128 && (ours.bits === 8 || ours.bits === 32 || ours.bits === 64)));
       if (!xmmLaneMatch) {
         return `we name ${ours.name} at ${ours.bits} bits, the outside decoder names it at ${outside.bits} bits`;
       }

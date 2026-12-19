@@ -681,6 +681,7 @@ type VecFormO = {
 
 const VECTOR_FORMS_O: readonly VecFormO[] = [
   { map: 1, opcode: 0xdb, pp: 1, w: -1, mnemonic: "vpand", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0xdf, pp: 1, w: -1, mnemonic: "vpandn", layout: "vec3", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0xeb, pp: 1, w: -1, mnemonic: "vpor", layout: "vec3", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0xef, pp: 1, w: -1, mnemonic: "vpxor", layout: "vec3", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x74, pp: 1, w: -1, mnemonic: "vpcmpeqb", layout: "vec3", encoding: "vex", ll: 0 },
@@ -689,6 +690,7 @@ const VECTOR_FORMS_O: readonly VecFormO[] = [
   { map: 1, opcode: 0xd4, pp: 1, w: -1, mnemonic: "vpaddq", layout: "vec3", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0xf8, pp: 1, w: -1, mnemonic: "vpsubb", layout: "vec3", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0xda, pp: 1, w: -1, mnemonic: "vpminub", layout: "vec3", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0xde, pp: 1, w: -1, mnemonic: "vpmaxub", layout: "vec3", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0xf6, pp: 1, w: -1, mnemonic: "vpsadbw", layout: "vec3", encoding: "vex", ll: 0 },
   { map: 2, opcode: 0x00, pp: 1, w: -1, mnemonic: "vpshufb", layout: "vec3", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x71, pp: 1, w: -1, mnemonic: "vpsrlw", layout: "vshiftimm", encoding: "vex", ll: 0 },
@@ -696,33 +698,91 @@ const VECTOR_FORMS_O: readonly VecFormO[] = [
   { map: 1, opcode: 0xd7, pp: 1, w: -1, mnemonic: "vpmovmskb", layout: "vgprfromvec", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x6e, pp: 1, w: -1, mnemonic: "vmovd", layout: "vvectogpr", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x7e, pp: 1, w: -1, mnemonic: "vmovd", layout: "vgprdstvecsrc", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x6f, pp: 1, w: -1, mnemonic: "vmovdqa", layout: "vload", encoding: "vex", ll: 0 },
+  { map: 1, opcode: 0x7f, pp: 1, w: -1, mnemonic: "vmovdqa", layout: "vstore", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x6f, pp: 2, w: -1, mnemonic: "vmovdqu", layout: "vload", encoding: "vex", ll: 0 },
   { map: 1, opcode: 0x7f, pp: 2, w: -1, mnemonic: "vmovdqu", layout: "vstore", encoding: "vex", ll: 0 },
   { map: 2, opcode: 0x78, pp: 1, w: 0, mnemonic: "vpbroadcastb", layout: "vbcast8", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0x58, pp: 1, w: 0, mnemonic: "vpbroadcastd", layout: "vbcast32", encoding: "vex", ll: 0 },
+  { map: 2, opcode: 0x59, pp: 1, w: 0, mnemonic: "vpbroadcastq", layout: "vbcast64", encoding: "vex", ll: 0 },
   { map: 2, opcode: 0x5a, pp: 1, w: 0, mnemonic: "vbroadcasti128", layout: "vbcast128", encoding: "vex", ll: 2 },
   { map: 3, opcode: 0x39, pp: 1, w: 0, mnemonic: "vextracti128", layout: "vextract", encoding: "vex", ll: 2 },
   { map: 1, opcode: 0x77, pp: 0, w: 0, mnemonic: "vzeroupper", layout: "vzero", encoding: "vex", ll: 1 },
   { map: 2, opcode: 0xf5, pp: 0, w: -1, mnemonic: "bzhi", layout: "vbmi", encoding: "vex", ll: 1 },
   { map: 2, opcode: 0xf7, pp: 0, w: -1, mnemonic: "bextr", layout: "vbmi", encoding: "vex", ll: 1 },
-  { map: 1, opcode: 0x45, pp: 0, w: 1, mnemonic: "korq", layout: "vkbinop", encoding: "vex", ll: 2 },
   { map: 1, opcode: 0x90, pp: 0, w: 1, mnemonic: "kmovq", layout: "vkmov_kk", encoding: "vex", ll: 1 },
   { map: 1, opcode: 0x92, pp: 3, w: 1, mnemonic: "kmovq", layout: "vkmov_kr", encoding: "vex", ll: 1 },
   { map: 1, opcode: 0x93, pp: 3, w: 1, mnemonic: "kmovq", layout: "vkmov_rk", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x90, pp: 1, w: 1, mnemonic: "kmovd", layout: "vkmov_kk", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x92, pp: 3, w: 0, mnemonic: "kmovd", layout: "vkmov_kr", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x93, pp: 3, w: 0, mnemonic: "kmovd", layout: "vkmov_rk", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x90, pp: 0, w: 0, mnemonic: "kmovw", layout: "vkmov_kk", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x92, pp: 0, w: 0, mnemonic: "kmovw", layout: "vkmov_kr", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x93, pp: 0, w: 0, mnemonic: "kmovw", layout: "vkmov_rk", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x90, pp: 1, w: 0, mnemonic: "kmovb", layout: "vkmov_kk", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x92, pp: 1, w: 0, mnemonic: "kmovb", layout: "vkmov_kr", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x93, pp: 1, w: 0, mnemonic: "kmovb", layout: "vkmov_rk", encoding: "vex", ll: 1 },
   { map: 1, opcode: 0x98, pp: 0, w: 1, mnemonic: "kortestq", layout: "vkortest", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x98, pp: 1, w: 1, mnemonic: "kortestd", layout: "vkortest", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x98, pp: 0, w: 0, mnemonic: "kortestw", layout: "vkortest", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x98, pp: 1, w: 0, mnemonic: "kortestb", layout: "vkortest", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x45, pp: 0, w: 1, mnemonic: "korq", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x45, pp: 1, w: 1, mnemonic: "kord", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x45, pp: 0, w: 0, mnemonic: "korw", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x45, pp: 1, w: 0, mnemonic: "korb", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x41, pp: 0, w: 1, mnemonic: "kandq", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x41, pp: 1, w: 1, mnemonic: "kandd", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x41, pp: 0, w: 0, mnemonic: "kandw", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x41, pp: 1, w: 0, mnemonic: "kandb", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x42, pp: 0, w: 1, mnemonic: "kandnq", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x42, pp: 1, w: 1, mnemonic: "kandnd", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x42, pp: 0, w: 0, mnemonic: "kandnw", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x42, pp: 1, w: 0, mnemonic: "kandnb", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x47, pp: 0, w: 1, mnemonic: "kxorq", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x47, pp: 1, w: 1, mnemonic: "kxord", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x47, pp: 0, w: 0, mnemonic: "kxorw", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x47, pp: 1, w: 0, mnemonic: "kxorb", layout: "vkbin", encoding: "vex", ll: 2 },
+  { map: 1, opcode: 0x44, pp: 0, w: 1, mnemonic: "knotq", layout: "vkunary", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x44, pp: 1, w: 1, mnemonic: "knotd", layout: "vkunary", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x44, pp: 0, w: 0, mnemonic: "knotw", layout: "vkunary", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x44, pp: 1, w: 0, mnemonic: "knotb", layout: "vkunary", encoding: "vex", ll: 1 },
+  { map: 3, opcode: 0x33, pp: 1, w: 1, mnemonic: "kshiftlq", layout: "vkshift", encoding: "vex", ll: 1 },
+  { map: 3, opcode: 0x31, pp: 1, w: 1, mnemonic: "kshiftrq", layout: "vkshift", encoding: "vex", ll: 1 },
+  { map: 3, opcode: 0x33, pp: 1, w: 0, mnemonic: "kshiftld", layout: "vkshift", encoding: "vex", ll: 1 },
+  { map: 3, opcode: 0x31, pp: 1, w: 0, mnemonic: "kshiftrd", layout: "vkshift", encoding: "vex", ll: 1 },
   { map: 1, opcode: 0xdb, pp: 1, w: 0, mnemonic: "vpandd", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xdf, pp: 1, w: 0, mnemonic: "vpandnd", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0xeb, pp: 1, w: 0, mnemonic: "vpord", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0xef, pp: 1, w: 0, mnemonic: "vpxord", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0x74, pp: 1, w: 0, mnemonic: "vpcmpeqb", layout: "vcmp_eq_to_mask", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xdb, pp: 1, w: 1, mnemonic: "vpandq", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xdf, pp: 1, w: 1, mnemonic: "vpandnq", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xeb, pp: 1, w: 1, mnemonic: "vporq", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xef, pp: 1, w: 1, mnemonic: "vpxorq", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xfc, pp: 1, w: 0, mnemonic: "vpaddb", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xf8, pp: 1, w: 0, mnemonic: "vpsubb", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0xda, pp: 1, w: 0, mnemonic: "vpminub", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xde, pp: 1, w: 0, mnemonic: "vpmaxub", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x71, pp: 1, w: 0, mnemonic: "vpsrlw", layout: "vshiftimm", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x00, pp: 1, w: 0, mnemonic: "vpshufb", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x78, pp: 1, w: 0, mnemonic: "vpbroadcastb", layout: "vbcast8", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x7a, pp: 1, w: 0, mnemonic: "vpbroadcastb", layout: "vbcast_gpr8", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x58, pp: 1, w: 0, mnemonic: "vpbroadcastd", layout: "vbcast32", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x5a, pp: 1, w: 0, mnemonic: "vbroadcasti32x4", layout: "vbcast128", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x6f, pp: 3, w: 0, mnemonic: "vmovdqu8", layout: "vload", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x7f, pp: 3, w: 0, mnemonic: "vmovdqu8", layout: "vstore", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x6f, pp: 2, w: 0, mnemonic: "vmovdqu32", layout: "vload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x7f, pp: 2, w: 0, mnemonic: "vmovdqu32", layout: "vstore", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x6f, pp: 2, w: 1, mnemonic: "vmovdqu64", layout: "vload", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x7f, pp: 2, w: 1, mnemonic: "vmovdqu64", layout: "vstore", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x6f, pp: 1, w: 1, mnemonic: "vmovdqa64", layout: "vload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x7f, pp: 1, w: 1, mnemonic: "vmovdqa64", layout: "vstore", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x74, pp: 1, w: 0, mnemonic: "vpcmpeqb", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x64, pp: 1, w: 0, mnemonic: "vpcmpgtb", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x26, pp: 1, w: 0, mnemonic: "vptestmb", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x26, pp: 2, w: 0, mnemonic: "vptestnmb", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x27, pp: 1, w: 1, mnemonic: "vptestmq", layout: "vcmp_to_mask_noimm", encoding: "evex", ll: 0 },
   { map: 3, opcode: 0x3f, pp: 1, w: 0, mnemonic: "vpcmpb", layout: "vcmp_to_mask", encoding: "evex", ll: 0 },
+  { map: 3, opcode: 0x3e, pp: 1, w: 0, mnemonic: "vpcmpub", layout: "vcmp_to_mask", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x29, pp: 2, w: 0, mnemonic: "vpmovb2m", layout: "vmov_to_mask", encoding: "evex", ll: 0 },
 ];
 
@@ -901,13 +961,24 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
     return finish(cur, offset, form.mnemonic, toVector ? reg + "," + eff.value.text : eff.value.text + "," + reg);
   }
 
-  if (layout === "vbcast8") {
-    // The register source is an XMM register whatever the destination length is: the
-    // form reads one byte from it, not a 256-bit or 512-bit window.
-    const eff = effective(cur, p, 1, true, 1, evexHighRm);
+  if (layout === "vbcast8" || layout === "vbcast32" || layout === "vbcast64") {
+    const elemBytes = layout === "vbcast8" ? 1 : layout === "vbcast32" ? 4 : 8;
+    const eff = effective(cur, p, elemBytes, true, 1, evexHighRm);
     if (eff.ok === false) return eff;
     if (st.vvvv !== 0) return fail(cur, offset, form.mnemonic + " carries no third operand");
-    const reg = vecName(evexRegIdx(((cur.bytes[modrmAt] as number) >> 3) & 7 | (p.r ? 8 : 0)), st.ll);
+    if (st.evex && st.aaa !== 0) return fail(cur, offset, "a masked " + form.mnemonic + " is not a form this decoder knows");
+    const reg = vecName(evexRegIdx((((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0)), st.ll);
+    return finish(cur, offset, form.mnemonic, reg + "," + eff.value.text);
+  }
+
+  if (layout === "vbcast_gpr8") {
+    if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
+    if (((cur.bytes[cur.pos] as number) >> 6) !== 3) return fail(cur, offset, form.mnemonic + " requires a register source");
+    if (st.vvvv !== 0) return fail(cur, offset, form.mnemonic + " carries no third operand");
+    if (st.evex && st.aaa !== 0) return fail(cur, offset, "a masked " + form.mnemonic + " is not a form this decoder knows");
+    const eff = effective(cur, p, 4, false);
+    if (eff.ok === false) return eff;
+    const reg = vecName(evexRegIdx((((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0)), st.ll);
     return finish(cur, offset, form.mnemonic, reg + "," + eff.value.text);
   }
 
@@ -946,15 +1017,15 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
     const modrm = cur.bytes[cur.pos] as number;
     const needsRegister = layout !== "vkmov_kk";
     if (needsRegister && (modrm >> 6) !== 3) return fail(cur, offset, form.mnemonic + " requires a register operand");
-    const gprBytes = st.w ? 8 : 4;
-    const eff = effective(cur, p, gprBytes, false);
+    const gprBytes = st.w && form.mnemonic === "kmovq" ? 8 : 4;
+    const memBytesO = form.mnemonic === "kmovq" ? 8 : form.mnemonic === "kmovd" ? 4 : form.mnemonic === "kmovw" ? 2 : 1;
+    const eff = effective(cur, p, layout === "vkmov_kk" ? memBytesO : gprBytes, false);
     if (eff.ok === false) return eff;
     const regIndex = ((modrm >> 3) & 7) | (p.r ? 8 : 0);
-    if (regIndex > 7) return fail(cur, offset, form.mnemonic + " names a mask register from k0 to k7");
-    const dstMask = RK[regIndex] as string;
+    if (layout !== "vkmov_rk" && regIndex > 7) return fail(cur, offset, form.mnemonic + " names a mask register from k0 to k7");
+    const dstMask = RK[regIndex & 7] as string;
     const rmIndex = (modrm & 7) | (p.b ? 8 : 0);
     if (layout === "vkmov_kk") {
-      // The r/m field names a mask register or a memory operand, never a GPR.
       if ((modrm >> 6) === 3) {
         if (rmIndex > 7) return fail(cur, offset, form.mnemonic + " names a mask register from k0 to k7");
         return finish(cur, offset, form.mnemonic, dstMask + "," + (RK[rmIndex] as string));
@@ -974,20 +1045,30 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
     return finish(cur, offset, form.mnemonic, dstMask + "," + (RK[rmIndex] as string));
   }
 
-  if (layout === "vkbinop") {
+  if (layout === "vkbin" || layout === "vkunary" || layout === "vkshift") {
     if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
     const modrm = cur.bytes[cur.pos] as number;
-    if ((modrm >> 6) !== 3) return fail(cur, offset, form.mnemonic + " requires a register operand");
+    if ((modrm >> 6) !== 3) return fail(cur, offset, form.mnemonic + " requires register mask operands");
     cur.pos += 1;
     const regIndex = ((modrm >> 3) & 7) | (p.r ? 8 : 0);
     const rmIndex = (modrm & 7) | (p.b ? 8 : 0);
-    if (regIndex > 7 || rmIndex > 7 || st.vvvv > 7) {
-      return fail(cur, offset, form.mnemonic + " names a mask register from k0 to k7");
+    if (regIndex > 7 || rmIndex > 7) return fail(cur, offset, form.mnemonic + " names a mask register from k0 to k7");
+    const dst = RK[regIndex] as string;
+    const src2 = RK[rmIndex] as string;
+    if (layout === "vkbin") {
+      if (st.vvvv > 7) return fail(cur, offset, form.mnemonic + " names a mask register from k0 to k7");
+      return finish(cur, offset, form.mnemonic, dst + "," + (RK[st.vvvv] as string) + "," + src2);
     }
-    return finish(cur, offset, form.mnemonic, (RK[regIndex] as string) + "," + (RK[st.vvvv] as string) + "," + (RK[rmIndex] as string));
+    if (st.vvvv !== 0) return fail(cur, offset, form.mnemonic + " carries no third operand");
+    if (layout === "vkshift") {
+      const imm = readImm(cur, 1, false);
+      if (imm === null) return fail(cur, cur.pos, "truncated imm8");
+      return finish(cur, offset, form.mnemonic, dst + "," + src2 + "," + hexNum(imm));
+    }
+    return finish(cur, offset, form.mnemonic, dst + "," + src2);
   }
 
-  if (layout === "vcmp_to_mask" || layout === "vcmp_eq_to_mask") {
+  if (layout === "vcmp_to_mask" || layout === "vcmp_to_mask_noimm") {
     if (layout === "vcmp_to_mask" && st.aaa !== 0) return fail(cur, offset, "a masked " + form.mnemonic + " is not a form this decoder knows");
     const eff = effective(cur, p, memSize, true, st.ll, evexHighRm);
     if (eff.ok === false) return eff;
@@ -1038,12 +1119,16 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
       cur.pos += 1;
       return finish(cur, offset, "endbr64", "");
     }
-    if (op2 === 0xb8) {
-      const sz = widthBytes(rex);
-      const eff = effective(cur, rex, sz, false);
+    if (op2 === 0xb8 || op2 === 0xbc || op2 === 0xbd) {
+      if (rex.op16 && rex.w) {
+        return fail(cur, offset, "a 66 prefix combined with REX.W is redundant");
+      }
+      const bSize = widthBytes(rex);
+      const eff = effective(cur, rex, bSize);
       if (eff.ok === false) return eff;
-      const dst = nameOf((((cur.bytes[at + 1] as number) >> 3) & 7) | (rex.r ? 8 : 0), sz, rex.present);
-      return finish(cur, offset, "popcnt", dst + "," + eff.value.text);
+      const reg = nameOf((((cur.bytes[at + 1] as number) >> 3) & 7) | (rex.r ? 8 : 0), bSize, rex.present);
+      const mn = op2 === 0xb8 ? "popcnt" : op2 === 0xbc ? "tzcnt" : "lzcnt";
+      return finish(cur, offset, mn, reg + "," + eff.value.text);
     }
     const sse = SSE_F3.get(op2);
     if (sse !== undefined) {

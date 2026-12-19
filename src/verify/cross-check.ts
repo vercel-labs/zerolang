@@ -83,7 +83,8 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   },
   { opClass: "sse_pack", prefixes: ["packssdw", "packuswb"] },
   { opClass: "rotate", prefixes: ["rol", "ror"] },
-  { opClass: "bitscan", prefixes: ["bsf", "bsr", "popcnt"] },
+  { opClass: "bitscan", prefixes: ["bsf", "bsr", "tzcnt", "lzcnt"] },
+  { opClass: "popcnt", prefixes: ["popcnt"] },
   { opClass: "bittest", prefixes: ["bt", "bts", "btr", "btc"] },
   { opClass: "bswap", prefixes: ["bswap"] },
   { opClass: "flags", prefixes: ["clc", "stc", "cld", "std"] },
@@ -94,22 +95,32 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "xgetbv", prefixes: ["xgetbv"] },
   { opClass: "xadd", prefixes: ["xadd"] },
   { opClass: "cmpxchg", prefixes: ["cmpxchg"] },
-  { opClass: "avx_bitwise", prefixes: ["vpand", "vpor", "vpxor"] },
+  { opClass: "avx_bitwise", prefixes: ["vpandn", "vpand", "vpor", "vpxor"] },
   { opClass: "avx_cmp", prefixes: ["vpcmpeqb", "vpcmpgtb"] },
   { opClass: "avx_shuffle", prefixes: ["vpshufb"] },
-  { opClass: "avx_arith", prefixes: ["vpaddb", "vpaddq", "vpsubb", "vpminub", "vpsadbw"] },
+  { opClass: "avx_arith", prefixes: ["vpaddb", "vpaddq", "vpsubb", "vpminub", "vpmaxub", "vpsadbw"] },
   { opClass: "avx_shift", prefixes: ["vpsrlw", "vpsrldq"] },
   { opClass: "avx_bitmask", prefixes: ["vpmovmskb"] },
-  { opClass: "avx_mov", prefixes: ["vmovd", "vmovq", "vmovdqu"] },
-  { opClass: "avx_broadcast", prefixes: ["vpbroadcastb", "vbroadcasti128"] },
+  { opClass: "avx_mov", prefixes: ["vmovdqa", "vmovdqu", "vmovd", "vmovq"] },
+  { opClass: "avx_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti128"] },
   { opClass: "avx_extract", prefixes: ["vextracti128"] },
   { opClass: "avx_vzero", prefixes: ["vzeroupper"] },
   { opClass: "bmi", prefixes: ["bzhi", "bextr"] },
-  { opClass: "kmask", prefixes: ["kmov", "kor", "kortest"] },
-  { opClass: "evex_bitwise", prefixes: ["vpandd", "vpord", "vpxord"] },
-  { opClass: "evex_broadcast", prefixes: ["vbroadcasti32x4"] },
-  { opClass: "evex_mov", prefixes: ["vmovdqu8", "vmovdqu64"] },
-  { opClass: "evex_cmp", prefixes: ["vpcmpb", "vpcmpub", "vpcmpneqb"] },
+  { opClass: "kmask", prefixes: ["kmov", "kortest", "kor", "kandn", "kand", "kxor", "knot", "kshiftl", "kshiftr"] },
+  { opClass: "evex_bitwise", prefixes: ["vpandnd", "vpandnq", "vpandd", "vpandq", "vpord", "vporq", "vpxord", "vpxorq"] },
+  { opClass: "evex_arith", prefixes: ["vpaddb", "vpsubb", "vpminub", "vpmaxub"] },
+  { opClass: "evex_shuffle", prefixes: ["vpshufb"] },
+  { opClass: "evex_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastd", "vbroadcasti32x4"] },
+  { opClass: "evex_mov", prefixes: ["vmovdqu8", "vmovdqu32", "vmovdqu64", "vmovdqa64"] },
+  {
+    opClass: "evex_cmp",
+    prefixes: [
+      "vpcmpb", "vpcmpub", "vpcmpeqb", "vpcmpequb", "vpcmpgtb", "vpcmpgtub",
+      "vpcmpltb", "vpcmpltub", "vpcmpleb", "vpcmpleub", "vpcmpneqb", "vpcmpnequb",
+      "vpcmpnltb", "vpcmpnltub", "vpcmpnleb", "vpcmpnleub", "vpcmpfalseb", "vpcmptrueb",
+      "vptestmb", "vptestnmb", "vptestmq",
+    ],
+  },
   { opClass: "evex_movmask", prefixes: ["vpmovb2m"] },
 ];
 
@@ -122,6 +133,12 @@ export function classOfMnemonic(mnemonic: string, opClass: string): string {
   let bestLength = 0;
   for (const entry of CLASS_MNEMONICS) {
     if (entry.opClass === "jcc" && opClass === "jmp") {
+      continue;
+    }
+    if (entry.opClass.startsWith("avx_") && opClass.startsWith("evex_")) {
+      continue;
+    }
+    if (entry.opClass.startsWith("evex_") && opClass.startsWith("avx_")) {
       continue;
     }
     for (const prefix of entry.prefixes) {
