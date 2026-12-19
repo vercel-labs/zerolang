@@ -128,6 +128,7 @@ import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script
 import { profileWithMap } from "../profile/sample-map.ts";
 import { runLspServer } from "../lsp/server.ts";
 import { offsetCommand } from "../offset/cli.ts";
+import { skillsCommand } from "../skills/skills.ts";
 
 export const NAME = "zero";
 export const VERSION = "0.13.0";
@@ -166,6 +167,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "rollback",
   "offset",
   "pack",
+  "skills",
   "validate-wasm",
   "trace",
   "verify-wasm-leaf",
@@ -227,6 +229,8 @@ const USAGE = [
   "                                          read-only: the displacements a length change breaks",
   "  zero pack --file <path> --out <path> [--executable]",
   "                                          write exact raw bytes from a .hex source (zero assembly)",
+  "  zero skills [list | get <name> | path [<name>]] [--json]",
+  "                                          print the skill this build ships, as markdown or a report",
   "  zero validate-wasm (--wasm <path> | --hex \"<hex>\" | --file <path>) [--target <id>] [--profile <id>] [--require-padded]",
   "                                          validate a WebAssembly Core + SIMD module",
   "  zero trace --wasm <path> [--invoke <export>] [--arg <type:val>] [--max-steps N] [--fuel N] [--json]",
@@ -3070,6 +3074,9 @@ export function runCli(argv: readonly string[]): number {
   if (command === "rollback") return rollbackCommand(parsed);
   if (command === "profile") return profileCommand(parsed);
   if (command === "pack") return packCommand(parsed);
+  if (command === "skills") {
+    return skillsCommand({ positionals: parsed.positionals, flags: parsed.flags, json: wantsJson });
+  }
   if (command === "offset") {
     return offsetCommand({
       sub: parsed.positionals[0] ?? null,
