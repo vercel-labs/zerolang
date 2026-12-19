@@ -102,6 +102,7 @@
 #define INPUT_BASE ((uint64_t)0x20000000)
 #define STACK_BASE ((uint64_t)0x30000000)
 #define SHARE_BASE ((uint64_t)0x50000000)
+#define PIE_LOAD_BASE ((uint64_t)0x60000000)
 #define STACK_SIZE ((uint64_t)64 * 1024)
 #define MAX_INPUT ((uint64_t)4096)
 #define MAX_CODE ((uint64_t)65536)
@@ -144,6 +145,9 @@
 #endif
 #ifndef ET_EXEC
 #define ET_EXEC 2
+#endif
+#ifndef ET_DYN
+#define ET_DYN 3
 #endif
 
 /* Signal names live here, so the evaluator prints what the helper reported. */
@@ -232,6 +236,7 @@ typedef struct { const char *name; int nr; } syscall_name;
 static const syscall_name SYSCALL_NAMES[] = {
     {"read", SYS_read},
     {"write", SYS_write},
+    {"pread64", SYS_pread64},
     {"readv", SYS_readv},
     {"writev", SYS_writev},
 #ifdef SYS_open
@@ -239,6 +244,12 @@ static const syscall_name SYSCALL_NAMES[] = {
 #endif
     {"openat", SYS_openat},
     {"close", SYS_close},
+#ifdef SYS_stat
+    {"stat", SYS_stat},
+#endif
+#ifdef SYS_lstat
+    {"lstat", SYS_lstat},
+#endif
     {"lseek", SYS_lseek},
     {"fstat", SYS_fstat},
     {"dup", SYS_dup},
@@ -264,7 +275,12 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"mmap", SYS_mmap},
     {"munmap", SYS_munmap},
     {"mprotect", SYS_mprotect},
+    {"mremap", SYS_mremap},
     {"madvise", SYS_madvise},
+#ifdef SYS_fadvise64
+    {"fadvise64", SYS_fadvise64},
+#endif
+    {"pipe2", SYS_pipe2},
     {"brk", SYS_brk},
 #ifdef SYS_arch_prctl
     {"arch_prctl", SYS_arch_prctl},
@@ -511,7 +527,7 @@ typedef struct {
   const char *output_dir;
   uint64_t cpu_ms, rss_bytes;
 } guest_plan;
-#define MAX_REGIONS 20
+#define MAX_REGIONS 64
 typedef struct {
   uint64_t base, len, file_off;
   uint32_t name, perms;
@@ -531,7 +547,7 @@ typedef struct { uint64_t v[GUEST_NSTEP_FIELDS]; } trace_step;
 
 static shared_page *g_share;
 
-enum { REG_CODE = 1, REG_INPUT, REG_INPUT_GUARD, REG_STACK, REG_STACK_GUARD, REG_TEXT, REG_DATA, REG_RODATA };
+enum { REG_CODE = 1, REG_INPUT, REG_INPUT_GUARD, REG_STACK, REG_STACK_GUARD, REG_TEXT, REG_DATA, REG_RODATA, REG_SEG_GUARD };
 enum { PERM_NONE = 0, PERM_R, PERM_RW, PERM_RX };
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }
@@ -578,24 +594,26 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
     return -1;
   }
   uint16_t type = rd16(p + 16);
-  if (type == 3) {
-    /* ET_DYN: the image asks to be placed at an address of the loader's choosing, and
-     * choosing one would be the helper deciding where the program's bytes go. */
-    *error = "elf-dynamic-base";
-    return -1;
-  }
-  if (type != ET_EXEC) {
+  if (type != ET_EXEC && type != ET_DYN) {
     *error = "elf-type";
     return -1;
   }
+  uint64_t pie_base = type == ET_DYN ? PIE_LOAD_BASE : 0;
   if (rd16(p + 18) != GUEST_ELF_MACHINE) {
     *error = "elf-machine";
     return -1;
   }
-  img->entry = rd64(p + 24);
+  uint64_t raw_entry = rd64(p + 24);
+  if (add_u64(raw_entry, pie_base, &img->entry) != 0) {
+    *error = "elf-entry";
+    return -1;
+  }
   img->phoff = rd64(p + 32);
+  uint64_t shoff = rd64(p + 40);
   img->phentsize = rd16(p + 54);
   img->phnum = rd16(p + 56);
+  uint16_t shentsize = rd16(p + 58);
+  uint16_t shnum = rd16(p + 60);
   if (img->phentsize != 56 || img->phnum == 0) {
     *error = "elf-header-short";
     return -1;
@@ -606,7 +624,28 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
     *error = "elf-header-short";
     return -1;
   }
+  if (shnum > 0) {
+    uint64_t sh_bytes = 0, sh_end = 0;
+    if (shentsize != 64 || shnum > 256 || mul_u64(shnum, shentsize, &sh_bytes) != 0 ||
+        add_u64(shoff, sh_bytes, &sh_end) != 0 || sh_end > len) {
+      *error = "elf-header-short";
+      return -1;
+    }
+    for (uint64_t i = 0; i < shnum; i++) {
+      uint32_t shtype = rd32(p + shoff + i * 64 + 4);
+      if (shtype == 4 || shtype == 9) {
+        *error = "elf-relocation";
+        return -1;
+      }
+      if (shtype == 6) {
+        *error = "elf-dynamic";
+        return -1;
+      }
+    }
+  }
   uint64_t total_mapped = 0;
+  int have_load = 0;
+  uint64_t min_raw_vaddr = UINT64_MAX;
   for (uint64_t i = 0; i < img->phnum; i++) {
     uint64_t ph_step = 0, ph_at = 0;
     if (mul_u64(i, img->phentsize, &ph_step) != 0 || add_u64(img->phoff, ph_step, &ph_at) != 0) {
@@ -632,7 +671,7 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
     elf_segment seg;
     seg.flags = rd32(ph + 4);
     uint64_t file_off = rd64(ph + 8);
-    uint64_t vaddr = rd64(ph + 16);
+    uint64_t raw_vaddr = rd64(ph + 16);
     uint64_t file_size = rd64(ph + 32);
     uint64_t mem_size = rd64(ph + 40);
     uint64_t file_end = 0;
@@ -641,6 +680,13 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
       return -1;
     }
     if (mem_size == 0) continue; /* nothing to map, so nothing to check */
+    have_load = 1;
+    if (raw_vaddr < min_raw_vaddr) min_raw_vaddr = raw_vaddr;
+    uint64_t vaddr = 0;
+    if (add_u64(raw_vaddr, pie_base, &vaddr) != 0) {
+      *error = "elf-segment";
+      return -1;
+    }
     /* The only alignment the image has to keep is the one that lets a segment's bytes
      * land where its header puts them: its file offset reaches the page boundary the same
      * way its address does. A segment that breaks that would need its bytes moved inside
@@ -666,6 +712,12 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
   }
   if (img->count == 0) {
     *error = "elf-segment";
+    return -1;
+  }
+  if (type == ET_DYN && (!have_load || min_raw_vaddr != 0)) {
+    /* A static PIE ET_DYN image starts at image-relative vaddr 0; a non-zero base is not a
+     * zero-relocation static PIE image. */
+    *error = "elf-dynamic-base";
     return -1;
   }
   for (int i = 0; i < img->count; i++) {
@@ -734,10 +786,27 @@ static int segment_protection(uint32_t flags) {
   return PROT_READ;
 }
 
+static int page_in_any_segment(const elf_image *img, uint64_t page_addr) {
+  for (int i = 0; i < img->count; i++) {
+    const elf_segment *s = &img->segment[i];
+    if (page_addr >= s->base && page_addr < s->base + s->len) return 1;
+  }
+  return 0;
+}
+
+static int guard_already_recorded(uint64_t page_addr) {
+  for (int i = 0; i < g_share->region_count; i++) {
+    if (g_share->region[i].name == REG_SEG_GUARD && g_share->region[i].base == page_addr) return 1;
+  }
+  return 0;
+}
+
 /* Map the page each PT_LOAD segment starts in, and copy its bytes so that its first one
  * lands at the address the header names. A page already taken is a setup error, never a
- * relocation. */
-static int map_segments(const elf_image *img, const uint8_t *file, uint64_t file_len) {
+ * relocation. Any immediately adjacent unmapped page around a segment is reserved as a
+ * PROT_NONE guard page. */
+static int map_segments(const elf_image *img, const uint8_t *file, uint64_t file_len, uint64_t *guards_bytes_out) {
+  uint64_t guards_bytes = 0;
   for (int i = 0; i < img->count; i++) {
     const elf_segment *seg = &img->segment[i];
     uint64_t seg_end = 0, file_end = 0;
@@ -757,6 +826,31 @@ static int map_segments(const elf_image *img, const uint8_t *file, uint64_t file
     uint32_t perms = (seg->flags & PF_X) != 0 ? PERM_RX : ((seg->flags & PF_W) != 0 ? PERM_RW : PERM_R);
     add_region(name, perms, seg->base, seg->len, seg->file_off);
   }
+  for (int i = 0; i < img->count; i++) {
+    const elf_segment *seg = &img->segment[i];
+    if (seg->base >= 2 * PAGE) {
+      uint64_t before = seg->base - PAGE;
+      if (!page_in_any_segment(img, before) && !guard_already_recorded(before)) {
+        void *g = mmap((void *)(uintptr_t)before, PAGE, PROT_NONE,
+                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+        if (g != MAP_FAILED && g == (void *)(uintptr_t)before) {
+          add_region(REG_SEG_GUARD, PERM_NONE, before, PAGE, 0);
+          if (add_u64(guards_bytes, PAGE, &guards_bytes) != 0) return -1;
+        }
+      }
+    }
+    uint64_t after = 0;
+    if (add_u64(seg->base, seg->len, &after) == 0 && !page_in_any_segment(img, after) &&
+        !guard_already_recorded(after)) {
+      void *g = mmap((void *)(uintptr_t)after, PAGE, PROT_NONE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+      if (g != MAP_FAILED && g == (void *)(uintptr_t)after) {
+        add_region(REG_SEG_GUARD, PERM_NONE, after, PAGE, 0);
+        if (add_u64(guards_bytes, PAGE, &guards_bytes) != 0) return -1;
+      }
+    }
+  }
+  *guards_bytes_out = guards_bytes;
   return 0;
 }
 
@@ -903,12 +997,14 @@ static void child_run(const guest_plan *plan) {
 
   uint64_t mapped = 0;
   if (plan->elf != NULL) {
-    if (map_segments(plan->elf, plan->code, plan->code_len) != 0) _exit(CHILD_ELF_LAYOUT);
+    uint64_t guards_bytes = 0;
+    if (map_segments(plan->elf, plan->code, plan->code_len, &guards_bytes) != 0) _exit(CHILD_ELF_LAYOUT);
     /* The leaf's single code range does not exist here: the segments are the ranges, and
      * they are in the region table. */
     g_share->code_base = 0;
     g_share->code_len = 0;
     g_share->entry = plan->elf->entry;
+    if (add_u64(mapped, guards_bytes, &mapped) != 0) _exit(CHILD_ELF_LAYOUT);
     for (int i = 0; i < plan->elf->count; i++) {
       if (add_u64(mapped, plan->elf->segment[i].len, &mapped) != 0) _exit(CHILD_ELF_LAYOUT);
     }
@@ -1523,7 +1619,7 @@ int main(int argc, char **argv) {
       require_namespaces = 0;
       continue;
     }
-    if (*v == 0) return fail(2, "usage", a);
+    if (*v == 0 && strcmp(a, "--argv") != 0) return fail(2, "usage", a);
     if (strcmp(a, "--elf") == 0) elf_path = v;
     else if (strcmp(a, "--fixture-dir") == 0) fixture_path = v;
     else if (strcmp(a, "--output-dir") == 0) output_path = v;
@@ -1926,31 +2022,18 @@ int main(int argc, char **argv) {
   }
   out_addf(&b, "]}");
   /* The fixture directory, when the run had one, at the path the guest must use: the
-   * fixed name inside a root it entered, the mount point on the host when the mount holds
-   * but the root did not, and the caller's own path when the ruleset is the boundary. */
+   * fixed name inside a root it entered, and the caller's own path when it entered no
+   * root, where the ruleset is the boundary. A mount inside a root the run did not enter
+   * is not a path the guest was given, and that root does not outlive the run. */
   if (elf_path != NULL && fixture_path != NULL) {
-    char wherever[4096];
-    const char *where = fixture_path;
-    if (g_share->fixture && g_share->root) {
-      where = "/fixture";
-    } else if (g_share->fixture && root_dir != NULL &&
-               snprintf(wherever, sizeof wherever, "%s/fixture", root_dir) > 0) {
-      where = wherever;
-    }
+    const char *where = (g_share->fixture && g_share->root) ? "/fixture" : fixture_path;
     out_addf(&b, ",\"fixture\":{\"path\":\"%s\",\"readOnly\":true,\"mounted\":%s}",
              where, g_share->fixture ? "true" : "false");
   } else {
     out_addf(&b, ",\"fixture\":null");
   }
   if (elf_path != NULL && output_path != NULL) {
-    char wherever[4096];
-    const char *where = output_path;
-    if (g_share->output && g_share->root) {
-      where = "/output";
-    } else if (g_share->output && root_dir != NULL &&
-               snprintf(wherever, sizeof wherever, "%s/output", root_dir) > 0) {
-      where = wherever;
-    }
+    const char *where = (g_share->output && g_share->root) ? "/output" : output_path;
     out_addf(&b, ",\"output\":{\"path\":\"%s\",\"readOnly\":false,\"mounted\":%s}",
              where, g_share->output ? "true" : "false");
   } else {
@@ -1970,6 +2053,7 @@ int main(int argc, char **argv) {
       case REG_TEXT: name = "text"; break;
       case REG_DATA: name = "data"; break;
       case REG_RODATA: name = "rodata"; break;
+      case REG_SEG_GUARD: name = "segment-guard"; break;
       default: break;
     }
     const char *perms = "none";

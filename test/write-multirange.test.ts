@@ -448,7 +448,7 @@ test("create --template refuses a name it does not have and ranges passed beside
   assert.equal(unknown.status, 2);
   assert.equal(unknown.stdout, "");
   assert.equal((JSON.parse(unknown.stderr) as Record<string, unknown>).code, "usage");
-  assert.equal(TEMPLATES.length, 1);
+  assert.deepEqual(TEMPLATES.map((template) => template.name), ["elf64-pie", "elf64-pie-cet"]);
 
   const both = runCli(["create", fresh(), "--template", "elf64-pie", "--range", "leaf_a:0:64"]);
   assert.equal(both.status, 2);

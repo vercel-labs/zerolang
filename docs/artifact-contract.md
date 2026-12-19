@@ -72,12 +72,23 @@ returned integer in decimal on `stdout`, and exits. It owns the process boundary
 leaf owns the computation.
 
 A project may start from a template, which carries a hand-authored container in front of its
-range and a starter leaf. This build has one, `elf64-pie`: a static PIE ELF64 image with an
-ELF64 header and four program headers in a read-only segment at relative `0x0000`, a
-read-execute segment at relative `0x1000` holding the 147-byte pinned PIE startup envelope
-at `0x1000` and the 128-byte `leaf_main` range at `0x1100`, a read-write scratch segment at
-relative `0x2000` (`memsz` `0x2000`), and a non-executable `PT_GNU_STACK`. `e_entry` is
-`0x1000`. The container and envelope are fixed bytes, so a write to the range never rewrites
+range and a starter leaf. This build ships `elf64-pie` (static PIE ELF64 with the 147-byte
+pinned PIE startup envelope at `0x1000`, `leaf_main` at `0x1100`, RW scratch at `0x2000`,
+and non-executable `PT_GNU_STACK`) and `elf64-pie-cet` (CET-hardened static PIE ELF64 with
+a 56-byte `PT_GNU_PROPERTY` header and 32-byte `NT_GNU_PROPERTY_TYPE_0` note declaring
+`IBT | SHSTK`, 4 KiB unmapped virtual guard gaps at `[0x1000, 0x2000)` and `[0x3000, 0x4000)`,
+the 151-byte pinned CET PIE envelope beginning with `endbr64` at `0x2000`, `leaf_main` at
+`0x2100`, and RW scratch at `0x4000`). Template projects also scaffold a default
+`tests/fuzz.json`. `verify-elf` reports `elf.hardening` (`wx`, `nx_stack`, `guard_gaps`,
+`cet_ibt`, `cet_shstk`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
+`--cet optional|required`, and `--indirect-targets`. `cet_ibt` and `cet_shstk` are on only
+when every `GNU_PROPERTY_X86_FEATURE_1_AND` entry in the image sets that bit: the entries are
+ANDed across all notes, so notes that disagree leave the feature off, as a loader reads them.
+With `--cet required`, every executable byte offset is scanned for the
+four-byte `endbr64` pattern, including offsets inside another instruction's immediate or
+displacement and offsets that straddle two adjacent ranges, and a match is refused unless it
+is `e_entry`, the start of a declared range, an allowed edge, or a declared indirect target.
+The container and envelope are fixed bytes, so a write to the range never rewrites
 them. Receipts for an ELF64 project carry the SHA-256 digest of the pinned envelope, and
 receipt verification re-hashes the envelope bytes from `app` and refuses any mismatch as
 `envelope-mismatch`. Raw-range projects without an ELF64 header record `"none:unpinned"`.
@@ -178,10 +189,12 @@ Each range record:
 `used_length` never exceeds `capacity`. `allowed_edges` lists the only offsets inside
 the range that something outside the range may branch to. It is a JSON array of
 integers, strictly increasing and shorter than the range has offsets, and a value of
-any other shape is refused before a comparison reads it. Range records name disjoint
-slots inside the image, and a receipt whose ranges overlap or run past the image is
-refused. `digest` covers the range's used bytes and is re-derived from the image on
-every check.
+any other shape is refused before a comparison reads it. The ranges of one image hold
+at most as many edge entries, counted together, as the image has bytes, and a longer
+list is refused as `elf-region` before an instruction is decoded. Range records name
+disjoint slots inside the image, and a receipt whose ranges overlap or run past the
+image is refused. `digest` covers the range's used bytes and is re-derived from the
+image on every check.
 
 A range that holds a catalog placement carries one more field, and no other range has it:
 
@@ -691,16 +704,20 @@ Statically accepted bytes are still treated as hostile.
 A leaf is what the verifier accepts; a whole program is a static ELF64 executable, and the
 two are different runs with different reports.
 
-- `guest-exec --elf FILE` maps each `PT_LOAD` segment at the address that segment names.
-  Nothing is translated, copied to another address, or relocated. An image that would need
-  that is refused before anything runs: `elf-dynamic-base` for `ET_DYN`, `elf-interpreter`
-  for a `PT_INTERP` request, `elf-dynamic` for `PT_DYNAMIC`, `elf-segment-unaligned` when
-  an address would need its bytes slid inside a page, `elf-segment-overlap`, `elf-entry`
-  when the entry point is outside an executable segment, and `elf-layout` when a segment
-  address is already taken. Each is exit status 2 and no guest instruction executes.
+- `guest-exec --elf FILE` maps each `PT_LOAD` segment at the address that segment names
+  for `ET_EXEC`, or at fixed base `0x60000000` for zero-relocation static PIE `ET_DYN`
+  images whose lowest `PT_LOAD` segment starts at image-relative `0`. Nothing is
+  translated or relocated. An image that would need relocation or a loader is refused
+  before anything runs: `elf-dynamic-base` for non-zero-based `ET_DYN`, `elf-relocation`
+  for `SHT_REL`/`SHT_RELA`, `elf-interpreter` for `PT_INTERP`, `elf-dynamic` for
+  `PT_DYNAMIC`, `elf-segment-unaligned` when an address would need its bytes slid inside a
+  page, `elf-segment-overlap`, `elf-entry` when the entry point is outside an executable
+  segment, and `elf-layout` when a segment address is already taken. Each is exit status 2
+  and no guest instruction executes.
 - A code segment is mapped `PROT_READ|PROT_EXEC` and never written after its bytes are
-  copied in. A writable segment is never executable, and the stack has a guard page below
-  it.
+  copied in. A writable segment is never executable, the stack has a guard page below it,
+  and every unmapped page immediately before or after a `PT_LOAD` segment is reserved as a
+  `PROT_NONE` `segment-guard` page (faults there classify as `segment-guard-oob`).
 - The stack is the one the kernel would build: the argument strings, a 16-byte `AT_RANDOM`
   block, then `argc`, `argv`, an empty environment, and an auxiliary vector naming the
   program headers, the page size, and the entry point. `argv[0]` is always `image`.
@@ -774,6 +791,11 @@ change, and nothing is assembled, rewritten, or relocated.
   computation `run-elf` uses for `--source`. The offset becomes a line of `--source` through the
   byte map. A fault outside the image has a null `offset`, and one outside the source has a null
   `source`.
+- `--fuzz-file NAME` writes each case's input to a fresh file the run may read, and substitutes
+  its path for `@FILE@` in `--argv`, or appends the path when no argument holds the placeholder.
+  The path is the one the guest must use: `/fixture/NAME` when the run entered a root and mounted
+  the directory, and the directory's own path when the host gave the run no root. The run reports
+  which boundary it used in `fixture`, and one empty run reads that path before the first case.
 - `--source` is read with its rulers as byte offsets. A ruler that skips ahead marks bytes the
   source does not write, and those bytes are zeros. The bytes the source describes are compared
   with the image's own before the first case runs, and the first difference is refused as
@@ -995,7 +1017,8 @@ apply:
 `label-unknown`, `label-duplicate`, `unaligned-offset`, `span-splits-instruction`,
 `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`,
 `disp32-overflow`, `relocation-unsupported`, `proposal-inconsistent`,
-`catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`.
+`catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`,
+`elf-guard-gap`, `elf-cet`, `elf-relocation`.
 
 The four source codes carry `sourceLine`, `intendedLabel` (the name as written),
 `intendedOffset` (the offset it resolves to, null when it resolves to none), and

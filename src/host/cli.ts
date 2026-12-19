@@ -965,6 +965,7 @@ function fuzzCommand(args: readonly string[]): number {
 
 const FUZZ_USAGE: readonly string[] = [
   "  fuzz --elf FILE [--source FILE] [--stdin-seed FILE] [--argv VALUE]...",
+  "       [--fuzz-argv] [--fuzz-file NAME]",
   "       [--iterations N] [--seed N] [--max-input N] [--show N] [--no-shrink]",
   "       [--allow-syscalls LIST|elf-static] [--fixture-dir DIR]",
   "       [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--stdout-cap N]",
@@ -973,6 +974,8 @@ const FUZZ_USAGE: readonly string[] = [
   "  loop is reproducible from --seed. A run that faults is a crash: its faulting",
   "  instruction is mapped to the image offset and then to the line of --source, and the",
   "  input that reaches it is shrunk towards the shortest one that reaches the same fault.",
+  "  With --fuzz-file the guest sees the generated file at /fixture/NAME, or at the caller's",
+  "  own path when the host gives the run no root, and argv carries that path.",
   "  Exit status is 0 when no case faulted, 1 when a case faulted, 2 when the command or",
   "  the host could not run.",
 ];
@@ -1045,6 +1048,8 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
     seeds: [],
     show: FUZZ_SHOW,
     shrink: true,
+    fuzzArgv: false,
+    fuzzFile: null,
   };
   let elf: Uint8Array | null = null;
   let seedPath: string | null = null;
@@ -1054,6 +1059,10 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
     if (flag === "--json") continue;
     if (flag === "--no-shrink") {
       options.shrink = false;
+      continue;
+    }
+    if (flag === "--fuzz-argv") {
+      options.fuzzArgv = true;
       continue;
     }
     if (flag === "--allow-no-namespaces") {
@@ -1082,6 +1091,19 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
       options.argv.push(value);
     } else if (flag === "--fixture-dir") {
       options.fixtureDir = value;
+    } else if (flag === "--fuzz-file") {
+      if (
+        value.length === 0 ||
+        value.length > 64 ||
+        value === "." ||
+        value === ".." ||
+        value.indexOf("/") >= 0 ||
+        value.indexOf("\\") >= 0 ||
+        value.indexOf("\0") >= 0
+      ) {
+        return fuzzUsage("--fuzz-file must be a plain filename without path separators");
+      }
+      options.fuzzFile = value;
     } else if (flag === "--allow-syscalls") {
       options.allowSyscalls = value;
     } else if (flag === "--iterations") {

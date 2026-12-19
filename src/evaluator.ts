@@ -24,10 +24,12 @@ import {
   ENVELOPE_BYTES,
   ENVELOPE_SHA256,
   ENVELOPE_VA,
+  MAX_BSS_BYTES,
   MAX_IMAGE_BYTES,
   verifyElf,
   type AuthoredRange,
   type CatalogRange,
+  type ElfCetPolicy,
   type ElfLayout,
   type ElfVerifyResult,
 } from "./verify/elf.ts";
@@ -585,10 +587,26 @@ function readElfFileBounded(path: string): ElfFileRead {
   }
 }
 
+function parseNonNegInt(raw: string): number | null {
+  const hex = raw.startsWith("0x") || raw.startsWith("0X");
+  const digits = hex ? raw.slice(2) : raw;
+  if (digits.length === 0) return null;
+  if (hex ? /^[0-9a-fA-F]+$/.test(digits) === false : /^[0-9]+$/.test(digits) === false) {
+    return null;
+  }
+  const value = parseInt(digits, hex ? 16 : 10);
+  if (!Number.isSafeInteger(value) || value < 0) return null;
+  return value;
+}
+
 function verifyElfCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const projectArg = flagValue(args, "--project");
   const layoutArg = flagValue(args, "--layout");
+  const maxBssArg = flagValue(args, "--max-bss-bytes");
+  const cetArg = flagValue(args, "--cet");
+  const indirectArg = flagValue(args, "--indirect-targets");
+  const requireGuardGaps = args.indexOf("--require-guard-gaps") >= 0;
   if (elfArg === null) {
     return usageError("verify-elf needs --elf <path>");
   }
@@ -601,6 +619,35 @@ function verifyElfCommand(args: readonly string[]): number {
       return usageError(`unknown --layout "${layoutArg}"; expected "envelope" or "standalone"`);
     }
     layout = layoutArg;
+  }
+  let maxBssBytes: number | undefined = undefined;
+  if (maxBssArg !== null) {
+    const parsedBss = parseNonNegInt(maxBssArg);
+    if (parsedBss === null || parsedBss < MAX_IMAGE_BYTES || parsedBss > MAX_BSS_BYTES) {
+      return usageError(
+        `--max-bss-bytes must be an integer between ${String(MAX_IMAGE_BYTES)} and ${String(MAX_BSS_BYTES)}`,
+      );
+    }
+    maxBssBytes = parsedBss;
+  }
+  let cet: ElfCetPolicy = "optional";
+  if (cetArg !== null) {
+    if (cetArg !== "optional" && cetArg !== "required") {
+      return usageError(`unknown --cet "${cetArg}"; expected "optional" or "required"`);
+    }
+    cet = cetArg;
+  }
+  const indirectTargets: number[] = [];
+  if (indirectArg !== null && indirectArg.trim().length > 0) {
+    const parts = indirectArg.split(",");
+    for (let i = 0; i < parts.length; i++) {
+      const token = (parts[i] as string).trim();
+      const parsedVa = parseNonNegInt(token);
+      if (parsedVa === null) {
+        return usageError(`invalid --indirect-targets entry "${token}"`);
+      }
+      indirectTargets.push(parsedVa);
+    }
   }
 
   const read = readElfFileBounded(elfArg);
@@ -628,6 +675,14 @@ function verifyElfCommand(args: readonly string[]): number {
           file_offset: 0,
           bytes: ENVELOPE_BYTES.length,
           sha256: ENVELOPE_SHA256,
+        },
+        hardening: {
+          wx: false,
+          nx_stack: false,
+          guard_gaps: false,
+          cet_ibt: false,
+          cet_shstk: false,
+          entry_endbr64: false,
         },
       },
       syscalls: [],
@@ -658,7 +713,16 @@ function verifyElfCommand(args: readonly string[]): number {
   }
 
   const arch = archById(loaded.project.file.target) ?? DEFAULT_ARCH;
-  const result: ElfVerifyResult = verifyElf(image, { ranges, catalog, layout, arch });
+  const result: ElfVerifyResult = verifyElf(image, {
+    ranges,
+    catalog,
+    layout,
+    arch,
+    maxBssBytes,
+    requireGuardGaps,
+    cet,
+    indirectTargets,
+  });
   if (result.ok === false) {
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return EXIT_REJECTED;

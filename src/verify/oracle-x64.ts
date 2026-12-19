@@ -995,6 +995,19 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
   cur.pos += 1;
 
   if (rex.f3) {
+    if (op2 === 0x1e) {
+      if (rex.op16 || rex.present || rex.lock) {
+        return fail(cur, offset, "endbr64 is encoded as f3 0f 1e fa only");
+      }
+      if (!need(cur, 1)) {
+        return fail(cur, offset, "truncated endbr64 encoding");
+      }
+      if ((cur.bytes[cur.pos] as number) !== 0xfa) {
+        return fail(cur, offset, "two-byte opcode f3 0f 1e is only allowed as endbr64 (f3 0f 1e fa)");
+      }
+      cur.pos += 1;
+      return finish(cur, offset, "endbr64", "");
+    }
     const sse = SSE_F3.get(op2);
     if (sse !== undefined) {
       return decodeSseOracle(cur, offset, rex, at, op2, sse);

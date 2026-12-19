@@ -949,6 +949,7 @@ type CreateStart = {
   leaf: number[] | null;
   intent: string;
   tests: string;
+  fuzz: string | null;
   target: string;
   abi: string;
   /** The template the start came from, or null when explicit `--range` tokens supplied it. */
@@ -996,6 +997,7 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
       leaf: null,
       intent: INTENT_TEMPLATE,
       tests: TESTS_TEMPLATE,
+      fuzz: null,
       target,
       abi,
       template: null,
@@ -1055,6 +1057,7 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
       leaf: starter,
       intent: wasmTpl.intent,
       tests: wasmTpl.tests,
+      fuzz: '{\n  "schema": "zerolang-fuzz-v1",\n  "mode": "wasm",\n  "seed": 1,\n  "iterations": 200,\n  "max_input": 4096\n}\n',
       target: wasmTpl.target,
       abi: wasmTpl.abi,
       template: wasmTpl.name,
@@ -1120,6 +1123,7 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
     leaf: starter,
     intent: template.intent,
     tests: template.tests,
+    fuzz: template.fuzz ?? null,
     target: template.target,
     abi: template.abi,
     template: template.name,
@@ -1245,6 +1249,12 @@ function createCommand(args: Args): number {
   const testsWritten = writeProjectText(target, ["tests", "public.json"], tests);
   if (testsWritten !== null) {
     return refuse(testsWritten.code, testsWritten.message);
+  }
+  if (shaped.fuzz !== null) {
+    const fuzzWritten = writeProjectText(target, ["tests", "fuzz.json"], shaped.fuzz);
+    if (fuzzWritten !== null) {
+      return refuse(fuzzWritten.code, fuzzWritten.message);
+    }
   }
   const table = writeProjectFile(target, file);
   if (table !== null) {

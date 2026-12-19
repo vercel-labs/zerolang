@@ -598,6 +598,20 @@ function decodeSseTwoByte(
 ): DecodedInsn | DecodeFailure | null {
   // F3 0F: scalar single-precision (ss) and movdqu / movq
   if (pfx.f3) {
+    if (op2 === 0x1e) {
+      if (pfx.op16 || pfx.rexPresent || pfx.lockPrefix) {
+        return failure("opcode-not-allowed", offset, cur.bytes, "endbr64 is encoded as f3 0f 1e fa only");
+      }
+      if (!need(cur, 1)) {
+        return failure("undecodable", offset, cur.bytes, "truncated endbr64 encoding");
+      }
+      const modrm = cur.bytes[cur.pos] as number;
+      if (modrm !== 0xfa) {
+        return failure("opcode-not-allowed", offset, cur.bytes, "two-byte opcode f3 0f 1e is only allowed as endbr64 (f3 0f 1e fa)");
+      }
+      cur.pos += 1;
+      return readableInsn(offset, cur, "cet_endbr", { opName: "endbr64" });
+    }
     if (op2 === 0x10) {
       // movss xmm, xmm preserves the upper 96 bits of dst, while movss xmm, m32 zeros them.
       const isReg = need(cur, 1) && ((cur.bytes[cur.pos] as number) >> 6) === 3;

@@ -59,6 +59,8 @@ export type Template = {
   intent: string;
   /** `tests/public.json` for the project. */
   tests: string;
+  /** Default `tests/fuzz.json` configuration for the project. */
+  fuzz?: string;
 };
 
 const ELF64_INTENT = [
@@ -91,6 +93,16 @@ const ELF64_TESTS = [
   "}",
   "",
 ].join("\n");
+
+const ELF64_FUZZ =
+  "{\n" +
+  '  "schema": "zerolang-fuzz-v1",\n' +
+  '  "seed": 1,\n' +
+  '  "iterations": 200,\n' +
+  '  "max_input": 4096,\n' +
+  '  "argv": [],\n' +
+  '  "allow_syscalls": "leaf"\n' +
+  "}\n";
 
 /**
  * The starter leaf returns the input length: `mov rax, rsi` then `ret`. It is the
@@ -195,6 +207,96 @@ const ELF64_PIE_ENVELOPE = [
   "0091: 0f 05                ; syscall ; exit_group",
 ].join("\n");
 
+/**
+ * The first 0x178 bytes of the CET-hardened static PIE ELF64 image (`elf64-pie-cet`),
+ * authored field by field with 4 KiB unmapped virtual guard gaps between every adjacent
+ * `PT_LOAD` segment and a `PT_GNU_PROPERTY` note declaring Intel CET `IBT | SHSTK`.
+ *
+ *   PH0  PT_LOAD, R         : file 0x0..0x178 at vaddr 0x0     (header + 5 phdrs + 32 B CET note)
+ *   gap  unmapped           : vaddr 0x1000..0x2000             (4 KiB guard page)
+ *   PH1  PT_LOAD, RX        : file 0x1000..0x1400 at vaddr 0x2000
+ *   gap  unmapped           : vaddr 0x3000..0x4000             (4 KiB guard page)
+ *   PH2  PT_LOAD, RW        : file 0x2000 (filesz 0, memsz 0x2000) at vaddr 0x4000
+ *   PH3  PT_GNU_STACK, RW   : non-executable stack
+ *   PH4  PT_GNU_PROPERTY, R : file 0x158..0x178 at vaddr 0x158 (NT_GNU_PROPERTY_TYPE_0, IBT | SHSTK)
+ */
+const ELF64_CET_HEADER =
+  "0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; magic, class 2, LSB, current\n" +
+  "0010: 03 00 3e 00 01 00 00 00 00 20 00 00 00 00 00 00  ; ET_DYN, x86_64, entry 0x2000\n" +
+  "0020: 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; phoff 0x40, no sections\n" +
+  "0030: 00 00 00 00 40 00 38 00 05 00 40 00 00 00 00 00  ; ehsize 64, phentsize 56, phnum 5\n" +
+  "0040: 01 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00  ; PH0: PT_LOAD, R, offset 0\n" +
+  "0050: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; vaddr 0x0, paddr 0x0\n" +
+  "0060: 78 01 00 00 00 00 00 00 78 01 00 00 00 00 00 00  ; filesz 0x178, memsz 0x178\n" +
+  "0070: 00 10 00 00 00 00 00 00 01 00 00 00 05 00 00 00  ; align 0x1000 | PH1: PT_LOAD, RX\n" +
+  "0080: 00 10 00 00 00 00 00 00 00 20 00 00 00 00 00 00  ; offset 0x1000, vaddr 0x2000\n" +
+  "0090: 00 20 00 00 00 00 00 00 00 04 00 00 00 00 00 00  ; paddr 0x2000, filesz 0x400\n" +
+  "00a0: 00 04 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; memsz 0x400, align 0x1000\n" +
+  "00b0: 01 00 00 00 06 00 00 00 00 20 00 00 00 00 00 00  ; PH2: PT_LOAD, RW, offset 0x2000\n" +
+  "00c0: 00 40 00 00 00 00 00 00 00 40 00 00 00 00 00 00  ; vaddr 0x4000, paddr 0x4000\n" +
+  "00d0: 00 00 00 00 00 00 00 00 00 20 00 00 00 00 00 00  ; filesz 0x0, memsz 0x2000\n" +
+  "00e0: 00 10 00 00 00 00 00 00 51 e5 74 64 06 00 00 00  ; align 0x1000 | PH3: PT_GNU_STACK, RW\n" +
+  "00f0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; offset 0, vaddr 0\n" +
+  "0100: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; paddr 0, filesz 0\n" +
+  "0110: 00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00  ; memsz 0, align 0x10\n" +
+  "0120: 53 e5 74 64 04 00 00 00 58 01 00 00 00 00 00 00  ; PH4: PT_GNU_PROPERTY, R, offset 0x158\n" +
+  "0130: 58 01 00 00 00 00 00 00 58 01 00 00 00 00 00 00  ; vaddr 0x158, paddr 0x158\n" +
+  "0140: 20 00 00 00 00 00 00 00 20 00 00 00 00 00 00 00  ; filesz 0x20, memsz 0x20\n" +
+  "0150: 08 00 00 00 00 00 00 00 04 00 00 00 10 00 00 00  ; align 8 | note namesz 4, descsz 16\n" +
+  "0160: 05 00 00 00 47 4e 55 00 02 00 00 c0 04 00 00 00  ; type 5, GNU\\0, X86_FEATURE_1_AND, len 4\n" +
+  "0170: 03 00 00 00 00 00 00 00                          ; IBT | SHSTK, 8-byte pad";
+
+/**
+ * The CET-hardened pinned v1 static PIE startup envelope (151 bytes).
+ * Matches `PIE_CET_ENVELOPE_HEX` and `PIE_CET_ENVELOPE_SHA256` in `src/verify/elf.ts`.
+ */
+const ELF64_PIE_CET_ENVELOPE =
+  "0000: f3 0f 1e fa          ; endbr64\n" +
+  "0004: 31 c0                ; xor eax, eax\n" +
+  "0006: 31 ff                ; xor edi, edi\n" +
+  "0008: 48 8d 35 f1 1f 00 00 ; lea rsi, [rip+0x1ff1] ; stdin buf at +0x2000 (vaddr 0x4000)\n" +
+  "000f: ba 00 10 00 00       ; mov edx, 4096\n" +
+  "0014: 0f 05                ; syscall ; read\n" +
+  "0016: 48 89 c6             ; mov rsi, rax\n" +
+  "0019: 48 85 c0             ; test rax, rax\n" +
+  "001c: 79 02                ; jns +2\n" +
+  "001e: 31 f6                ; xor esi, esi\n" +
+  "0020: 48 8d 3d d9 1f 00 00 ; lea rdi, [rip+0x1fd9] ; stdin buf at vaddr 0x4000\n" +
+  "0027: e8 d4 00 00 00       ; call +0xd4 ; leaf_main at +0x100 (vaddr 0x2100)\n" +
+  "002c: 48 89 c3             ; mov rbx, rax\n" +
+  "002f: 45 31 c0             ; xor r8d, r8d\n" +
+  "0032: 48 85 db             ; test rbx, rbx\n" +
+  "0035: 79 09                ; jns +9\n" +
+  "0037: 48 f7 db             ; neg rbx\n" +
+  "003a: 41 b8 01 00 00 00    ; mov r8d, 1\n" +
+  "0040: 48 8d 3d b9 37 00 00 ; lea rdi, [rip+0x37b9] ; out end at vaddr 0x5800\n" +
+  "0047: c6 07 0a             ; mov byte [rdi], 0x0a\n" +
+  "004a: 49 89 fa             ; mov r10, rdi\n" +
+  "004d: 41 b9 0a 00 00 00    ; mov r9d, 10\n" +
+  "0053: 48 89 d8             ; mov rax, rbx\n" +
+  "0056: 31 d2                ; xor edx, edx\n" +
+  "0058: 49 f7 f1             ; div r9\n" +
+  "005b: 80 c2 30             ; add dl, 0x30\n" +
+  "005e: 48 ff cf             ; dec rdi\n" +
+  "0061: 88 17                ; mov [rdi], dl\n" +
+  "0063: 48 89 c3             ; mov rbx, rax\n" +
+  "0066: 48 85 db             ; test rbx, rbx\n" +
+  "0069: 75 e8                ; jnz -24\n" +
+  "006b: 45 85 c0             ; test r8d, r8d\n" +
+  "006e: 74 06                ; jz +6\n" +
+  "0070: 48 ff cf             ; dec rdi\n" +
+  "0073: c6 07 2d             ; mov byte [rdi], 0x2d\n" +
+  "0076: 48 89 fe             ; mov rsi, rdi\n" +
+  "0079: 4c 89 d2             ; mov rdx, r10\n" +
+  "007c: 48 29 fa             ; sub rdx, rdi\n" +
+  "007f: 48 ff c2             ; inc rdx\n" +
+  "0082: bf 01 00 00 00       ; mov edi, 1\n" +
+  "0087: b8 01 00 00 00       ; mov eax, 1\n" +
+  "008c: 0f 05                ; syscall ; write\n" +
+  "008e: 31 ff                ; xor edi, edi\n" +
+  "0090: b8 e7 00 00 00       ; mov eax, 231\n" +
+  "0095: 0f 05                ; syscall ; exit_group";
+
 export const TEMPLATES: readonly Template[] = [
   {
     name: "elf64-pie",
@@ -212,6 +314,25 @@ export const TEMPLATES: readonly Template[] = [
     starter: "returns the input length",
     intent: ELF64_INTENT,
     tests: ELF64_TESTS,
+    fuzz: ELF64_FUZZ,
+  },
+  {
+    name: "elf64-pie-cet",
+    target: X86_64_ARCH.id,
+    summary: "a CET-hardened static PIE ELF64 image with PT_GNU_PROPERTY (IBT+SHSTK), endbr64 entry, and 4 KiB segment guard gaps",
+    abi: "zerolang-leaf-v1",
+    range_id: "leaf_main",
+    file_offset: 0x1100,
+    capacity: 128,
+    header_hex: ELF64_CET_HEADER,
+    envelope_offset: 0x1000,
+    envelope_hex: ELF64_PIE_CET_ENVELOPE,
+    image_size: 0x2000,
+    leaf_hex: ELF64_LEAF,
+    starter: "returns the input length",
+    intent: ELF64_INTENT,
+    tests: ELF64_TESTS,
+    fuzz: ELF64_FUZZ,
   },
 ];
 

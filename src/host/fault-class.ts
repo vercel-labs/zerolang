@@ -31,6 +31,7 @@ export type FaultClass =
   | "input-oob-past-end"
   | "input-write-readonly"
   | "stack-guard-overflow"
+  | "segment-guard-oob"
   | "code-write-wx"
   | "unmapped";
 
@@ -82,6 +83,7 @@ export function classifyFault(input: FaultInput): FaultClass | null {
   if (region === null) return "unmapped";
   if (region.name === "input-guard") return "input-oob-past-end";
   if (region.name === "stack-guard") return "stack-guard-overflow";
+  if (region.name === "segment-guard") return "segment-guard-oob";
   if (region.perms === "rx") return "code-write-wx";
   if (region.name === "input") return "input-write-readonly";
   return "unmapped";
