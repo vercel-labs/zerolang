@@ -50,6 +50,7 @@ import {
   type RegVal,
 } from "./domain.ts";
 import { REG64, type LeafProfile } from "./isa-profile.ts";
+import { recursiveCycleParticipants } from "./recursion.ts";
 
 export type CallTarget = {
   rangeId: string;
@@ -210,6 +211,7 @@ export function resolveCallTarget(
   insn: DecodedInsn,
   ctx: CallContext | null,
   kind: "call" | "tail-call" = "call",
+  callerContract: RoutineContract | null = null,
 ): CallResolveResult {
   const label = kind === "tail-call" ? "tail call" : "call";
   if (insn.branchTarget === null) {
@@ -251,15 +253,19 @@ export function resolveCallTarget(
         };
       }
       if (target.rangeId === ctx.callerRangeId) {
-        return {
-          ok: false,
-          violation: bad(
-            "call-cycle",
-            insn,
-            "acyclic call graph",
-            `direct recursive ${label} to ${target.rangeId} is not allowed`,
-          ),
-        };
+        const callerRec = callerContract?.abi.recursion;
+        const targetRec = target.contract.abi.recursion;
+        if (callerRec === undefined || targetRec === undefined || callerRec.max_depth !== targetRec.max_depth) {
+          return {
+            ok: false,
+            violation: bad(
+              "call-cycle",
+              insn,
+              "acyclic call graph",
+              `direct recursive ${label} to ${target.rangeId} is not allowed without matching abi.recursion`,
+            ),
+          };
+        }
       }
       return { ok: true, target };
     }
@@ -284,6 +290,7 @@ export function checkCallGraphAcyclic(
   ctx: CallContext,
   callerEdges: readonly string[],
   firstCallInsn: DecodedInsn | null,
+  callerContract: RoutineContract | null = null,
 ): Violation | null {
   const nodes: string[] = [ctx.callerRangeId];
   const nodeIndex = new Map<string, number>();
@@ -357,11 +364,73 @@ export function checkCallGraphAcyclic(
   }
 
   if (visited !== n) {
+    // Allow cycles ONLY when every cycle participant is part of a bounded recursion group
+    // with matching `abi.recursion.max_depth` and removing that group's internal edges leaves a DAG.
+    const callerRec = callerContract?.abi.recursion;
+    if (callerRec !== undefined) {
+      const cycleNodes = recursiveCycleParticipants(ctx.callerRangeId, callerEdges, ctx.targets);
+      if (cycleNodes.size > 0) {
+        let allDeclared = true;
+        for (const id of cycleNodes) {
+          if (id === ctx.callerRangeId) continue;
+          let matched = false;
+          for (let ti = 0; ti < ctx.targets.length; ti++) {
+            const tgt = ctx.targets[ti] as CallTarget;
+            if (tgt.rangeId === id) {
+              if (tgt.contract.abi.recursion !== undefined && tgt.contract.abi.recursion.max_depth === callerRec.max_depth) {
+                matched = true;
+              }
+              break;
+            }
+          }
+          if (!matched) {
+            allDeclared = false;
+            break;
+          }
+        }
+        if (allDeclared) {
+          // Verify no uncertified cycles remain outside `cycleNodes`.
+          const remIndeg: number[] = [];
+          const remSucc: number[][] = [];
+          for (let i = 0; i < n; i++) {
+            remIndeg.push(0);
+            remSucc.push([]);
+          }
+          for (let u = 0; u < n; u++) {
+            const uId = nodes[u] as string;
+            const outs = succ[u] as number[];
+            for (let k = 0; k < outs.length; k++) {
+              const v = outs[k] as number;
+              const vId = nodes[v] as string;
+              if (cycleNodes.has(uId) && cycleNodes.has(vId)) continue;
+              (remSucc[u] as number[]).push(v);
+              remIndeg[v] = (remIndeg[v] as number) + 1;
+            }
+          }
+          const q2: number[] = [];
+          for (let i = 0; i < n; i++) {
+            if ((remIndeg[i] as number) === 0) q2.push(i);
+          }
+          let v2 = 0;
+          while (q2.length > 0) {
+            const u = q2.pop() as number;
+            v2 += 1;
+            for (const v of remSucc[u] as number[]) {
+              remIndeg[v] = (remIndeg[v] as number) - 1;
+              if ((remIndeg[v] as number) === 0) q2.push(v);
+            }
+          }
+          if (v2 === n) {
+            return null;
+          }
+        }
+      }
+    }
     return bad(
       "call-cycle",
       firstCallInsn,
       "acyclic call graph",
-      "inter-range call graph contains a cycle (direct or mutual recursion is not allowed)",
+      "inter-range call graph contains a cycle (direct or mutual recursion requires bounded abi.recursion)",
     );
   }
   return null;

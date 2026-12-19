@@ -1,0 +1,384 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
+import { parseJson } from "../src/catalog/json.ts";
+import { verifyLeaf } from "../src/verify/index.ts";
+import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
+import type { CallContext } from "../src/verify/calls.ts";
+import { runCli } from "./harness.ts";
+
+function le32(v: number): number[] {
+  return [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
+}
+
+function toHex(bytes: readonly number[]): string {
+  return bytes.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+}
+
+function makeRecContractRaw(
+  id: string,
+  codeBytes: number,
+  maxN: number,
+  maxDepth: number | null,
+  stackBytes: number = 16,
+): Record<string, unknown> {
+  return {
+    schema: "zerolang-contract-v1",
+    id,
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-func-v2",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "0".repeat(64),
+    code_bytes: codeBytes,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        { reg: "rdi", name: "n", kind: "int", width: 64, signed: false, min: 0, max: maxN },
+      ],
+      returns: [
+        { reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+      ],
+      clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+      stack_bytes: stackBytes,
+      stack_align: 8,
+      ...(maxDepth !== null ? { recursion: { measure_reg: "rdi", max_depth: maxDepth } } : {}),
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: maxDepth !== null ? "bounded_recursion" : "straight_line" },
+  };
+}
+
+function makeRecContract(
+  id: string,
+  codeBytes: number,
+  maxN: number,
+  maxDepth: number | null,
+  stackBytes: number = 16,
+): RoutineContract {
+  const raw = makeRecContractRaw(id, codeBytes, maxN, maxDepth, stackBytes);
+  const parsed = parseJson(JSON.stringify(raw));
+  assert.equal(parsed.ok, true);
+  const val = validateContract(parsed.value);
+  assert.equal(val.ok, true, val.ok ? "" : JSON.stringify(val.errors));
+  return val.value;
+}
+
+/**
+ * Direct recursive `sum_to_n(rdi)`:
+ *   00: 48 85 ff          test rdi, rdi
+ *   03: 74 11             jz 0x16 (base)
+ *   05: 53                push rbx
+ *   06: 48 89 fb          mov rbx, rdi
+ *   09: 48 ff cf          dec rdi
+ *   0c: e8 ef ff ff ff    call 0x00 (rel32 = -17)
+ *   11: 48 01 d8          add rax, rbx
+ *   14: 5b                pop rbx
+ *   15: c3                ret
+ *   16: 31 c0             xor eax, eax
+ *   18: c3                ret
+ */
+const SUM_TO_N: number[] = [
+  0x48, 0x85, 0xff,
+  0x74, 0x11,
+  0x53,
+  0x48, 0x89, 0xfb,
+  0x48, 0xff, 0xcf,
+  0xe8, ...le32(-17),
+  0x48, 0x01, 0xd8,
+  0x5b,
+  0xc3,
+  0x31, 0xc0,
+  0xc3,
+];
+
+test("positive: direct bounded recursion sum_to_n(rdi) verifies via API and CLI", () => {
+  const contract = makeRecContract("test/sum_to_n", SUM_TO_N.length, 16, 16, 16);
+  const callCtx: CallContext = {
+    callerRangeId: "sum_to_n",
+    callerVa: 0x1000,
+    targets: [
+      {
+        rangeId: "sum_to_n",
+        entryVa: 0x1000,
+        allowedOffsets: [0],
+        contract,
+        callees: ["sum_to_n"],
+      },
+    ],
+  };
+
+  const res = verifyLeaf(SUM_TO_N, FUNC_V2_PROFILE, callCtx, contract);
+  assert.equal(res.ok, true, `${res.code}: ${res.message}`);
+  assert.equal(res.facts?.maxRecursionDepth, 16);
+  // 16 nested calls x (8B push rbx + 8B return address) + 8B base-path max frame = 264 B <= 512 B
+  assert.equal(res.facts?.stackBytes, 16 * 16 + 8);
+
+  // Also test via CLI (`verify-leaf --profile zerolang-func-v2 --contract ... --calls ...`)
+  const dir = mkdtempSync(join(tmpdir(), "zero-p3-rec-"));
+  try {
+    const contractPath = join(dir, "contract.json");
+    const callsPath = join(dir, "calls.json");
+    const rawContract = makeRecContractRaw("test/sum_to_n", SUM_TO_N.length, 16, 16, 16);
+    writeFileSync(contractPath, JSON.stringify(rawContract, null, 2));
+    writeFileSync(
+      callsPath,
+      JSON.stringify({
+        caller_range_id: "sum_to_n",
+        caller_va: 0x1000,
+        targets: [{ range_id: "sum_to_n", entry_va: 0x1000, contract: rawContract, callees: ["sum_to_n"] }],
+      }),
+    );
+    const cli = runCli([
+      "verify-leaf",
+      "--profile",
+      "zerolang-func-v2",
+      "--hex",
+      toHex(SUM_TO_N),
+      "--contract",
+      contractPath,
+      "--calls",
+      callsPath,
+    ]);
+    assert.equal(cli.status, 0, cli.stdout + cli.stderr);
+    const out = JSON.parse(cli.stdout) as { ok: boolean; facts: { maxRecursionDepth?: number; stackBytes: number } };
+    assert.equal(out.ok, true);
+    assert.equal(out.facts.maxRecursionDepth, 16);
+    assert.equal(out.facts.stackBytes, 264);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("positive: double recursion fib(rdi) with callee-saved spill and shr halving recursion both verify", () => {
+  // fib(rdi):
+  //   00: 48 83 ff 02          cmp rdi, 2
+  //   04: 72 20                jb 0x26 (base: mov rax, rdi; ret)
+  //   06: 53                   push rbx
+  //   07: 41 54                push r12
+  //   09: 48 89 fb             mov rbx, rdi
+  //   0c: 48 8d 7b ff          lea rdi, [rbx - 1]
+  //   10: e8 eb ff ff ff       call 0x00 (rel32 = -21)
+  //   15: 49 89 c4             mov r12, rax
+  //   18: 48 8d 7b fe          lea rdi, [rbx - 2]
+  //   1c: e8 df ff ff ff       call 0x00 (rel32 = -33)
+  //   21: 4c 01 e0             add rax, r12
+  //   24: 41 5c                pop r12
+  //   26: 5b                   pop rbx
+  //   27: c3                   ret
+  //   28: 48 89 f8             mov rax, rdi   ; wait: jb target is 0x28 -> rel8 = 0x28 - 0x06 = 0x22!
+  //   2b: c3                   ret
+  const fib: number[] = [
+    0x48, 0x83, 0xff, 0x02,
+    0x72, 0x22,
+    0x53,
+    0x41, 0x54,
+    0x48, 0x89, 0xfb,
+    0x48, 0x8d, 0x7b, 0xff,
+    0xe8, ...le32(-21),
+    0x49, 0x89, 0xc4,
+    0x48, 0x8d, 0x7b, 0xfe,
+    0xe8, ...le32(-33),
+    0x4c, 0x01, 0xe0,
+    0x41, 0x5c,
+    0x5b,
+    0xc3,
+    0x48, 0x89, 0xf8,
+    0xc3,
+  ];
+  const fibContract = makeRecContract("test/fib", fib.length, 10, 10, 24);
+  const fibCtx: CallContext = {
+    callerRangeId: "fib",
+    callerVa: 0x1000,
+    targets: [{ rangeId: "fib", entryVa: 0x1000, allowedOffsets: [0], contract: fibContract, callees: ["fib"] }],
+  };
+  const fibRes = verifyLeaf(fib, FUNC_V2_PROFILE, fibCtx, fibContract);
+  assert.equal(fibRes.ok, true, `${fibRes.code}: ${fibRes.message}`);
+  assert.equal(fibRes.facts?.maxRecursionDepth, 10);
+
+  // Halving recursion: `test rdi, rdi; jz base; shr rdi, 1; call self; inc rax; ret; base: xor eax, eax; ret`
+  const halve: number[] = [
+    0x48, 0x85, 0xff,       // 00: test rdi, rdi
+    0x74, 0x0c,             // 03: jz 0x11
+    0x48, 0xd1, 0xef,       // 05: shr rdi, 1
+    0xe8, ...le32(-13),     // 08: call 0x00 (rel32 = -13)
+    0x48, 0xff, 0xc0,       // 0d: inc rax
+    0xc3,                   // 10: ret
+    0x31, 0xc0,             // 11: xor eax, eax
+    0xc3,                   // 13: ret
+  ];
+  const halveContract = makeRecContract("test/halve", halve.length, 16, 16, 8);
+  const halveCtx: CallContext = {
+    callerRangeId: "halve",
+    callerVa: 0x1000,
+    targets: [{ rangeId: "halve", entryVa: 0x1000, allowedOffsets: [0], contract: halveContract, callees: ["halve"] }],
+  };
+  const halveRes = verifyLeaf(halve, FUNC_V2_PROFILE, halveCtx, halveContract);
+  assert.equal(halveRes.ok, true, `${halveRes.code}: ${halveRes.message}`);
+  assert.equal(halveRes.facts?.maxRecursionDepth, 16);
+});
+
+test("positive: mutual bounded recursion even(rdi) <-> odd(rdi) verifies", () => {
+  // even(rdi) at 0x1000 calls odd(rdi-1) at 0x1100:
+  //   00: 48 85 ff          test rdi, rdi
+  //   03: 74 09             jz 0x0e (return 1)
+  //   05: 48 ff cf          dec rdi
+  //   08: e8 f3 00 00 00    call 0x1100 (rel32 = 0x1100 - 0x100d = 0xf3)
+  //   0d: c3                ret
+  //   0e: b8 01 00 00 00    mov eax, 1
+  //   13: c3                ret
+  const evenCode: number[] = [
+    0x48, 0x85, 0xff,
+    0x74, 0x09,
+    0x48, 0xff, 0xcf,
+    0xe8, ...le32(0x1100 - 0x100d),
+    0xc3,
+    0xb8, 0x01, 0x00, 0x00, 0x00,
+    0xc3,
+  ];
+  const evenContract = makeRecContract("test/even", evenCode.length, 12, 12, 8);
+  const oddContract = makeRecContract("test/odd", 20, 12, 12, 8);
+  const ctx: CallContext = {
+    callerRangeId: "even",
+    callerVa: 0x1000,
+    targets: [
+      { rangeId: "odd", entryVa: 0x1100, allowedOffsets: [0], contract: oddContract, callees: ["even"] },
+    ],
+  };
+  const res = verifyLeaf(evenCode, FUNC_V2_PROFILE, ctx, evenContract);
+  assert.equal(res.ok, true, `${res.code}: ${res.message}`);
+  assert.equal(res.facts?.maxRecursionDepth, 12);
+});
+
+test("negative: undeclared recursion, non-decreasing call, missing guard, depth overflow, and stack overflow all fail closed", () => {
+  // 1. Missing abi.recursion -> call-cycle
+  {
+    const noRec = makeRecContract("test/sum_to_n", SUM_TO_N.length, 16, null, 16);
+    const ctx: CallContext = {
+      callerRangeId: "sum_to_n",
+      callerVa: 0x1000,
+      targets: [{ rangeId: "sum_to_n", entryVa: 0x1000, allowedOffsets: [0], contract: noRec, callees: ["sum_to_n"] }],
+    };
+    const res = verifyLeaf(SUM_TO_N, FUNC_V2_PROFILE, ctx, noRec);
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "call-cycle");
+  }
+
+  // 2. Non-decreasing recursive call (omits `dec rdi`, calls self(rdi) directly!) -> recursion-unbounded
+  {
+    const nonDec: number[] = [
+      0x48, 0x85, 0xff,       // 00: test rdi, rdi
+      0x74, 0x06,             // 03: jz 0x0b
+      0xe8, ...le32(-10),     // 05: call 0x00 (rel32 = -10)
+      0xc3,                   // 0a: ret
+      0x31, 0xc0,             // 0b: xor eax, eax
+      0xc3,                   // 0d: ret
+    ];
+    const c = makeRecContract("test/nondec", nonDec.length, 8, 8, 8);
+    const ctx: CallContext = {
+      callerRangeId: "nondec",
+      callerVa: 0x1000,
+      targets: [{ rangeId: "nondec", entryVa: 0x1000, allowedOffsets: [0], contract: c, callees: ["nondec"] }],
+    };
+    const res = verifyLeaf(nonDec, FUNC_V2_PROFILE, ctx, c);
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "recursion-unbounded");
+  }
+
+  // 3. Missing base-case guard (`dec rdi; call self` when rdi can be 0 -> unsigned wrap!) -> fails closed
+  {
+    const unguarded: number[] = [
+      0x48, 0xff, 0xcf,       // 00: dec rdi (wraps when rdi == 0!)
+      0xe8, ...le32(-8),      // 03: call 0x00
+      0xc3,                   // 08: ret
+    ];
+    const c = makeRecContract("test/unguarded", unguarded.length, 8, 8, 8);
+    const ctx: CallContext = {
+      callerRangeId: "unguarded",
+      callerVa: 0x1000,
+      targets: [{ rangeId: "unguarded", entryVa: 0x1000, allowedOffsets: [0], contract: c, callees: ["unguarded"] }],
+    };
+    const res = verifyLeaf(unguarded, FUNC_V2_PROFILE, ctx, c);
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "contract-precondition-failed");
+  }
+
+  // 3b. Strictly increasing recursive call (`cmp rdi, 7; jae base; inc rdi; call self`) -> recursion-unbounded
+  {
+    const increasing: number[] = [
+      0x48, 0x83, 0xff, 0x07, // 00: cmp rdi, 7
+      0x73, 0x09,             // 04: jae 0x0f
+      0x48, 0xff, 0xc7,       // 06: inc rdi
+      0xe8, ...le32(-14),     // 09: call 0x00
+      0xc3,                   // 0e: ret
+      0x31, 0xc0,             // 0f: xor eax, eax
+      0xc3,                   // 11: ret
+    ];
+    const c = makeRecContract("test/increasing", increasing.length, 8, 8, 8);
+    const ctx: CallContext = {
+      callerRangeId: "increasing",
+      callerVa: 0x1000,
+      targets: [{ rangeId: "increasing", entryVa: 0x1000, allowedOffsets: [0], contract: c, callees: ["increasing"] }],
+    };
+    const res = verifyLeaf(increasing, FUNC_V2_PROFILE, ctx, c);
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "recursion-unbounded");
+  }
+
+  // 4. Depth overflow: param.max = 32 exceeds max_depth = 16 -> recursion-depth-exceeded
+  {
+    const deep = makeRecContract("test/sum_to_n", SUM_TO_N.length, 32, 16, 16);
+    const ctx: CallContext = {
+      callerRangeId: "sum_to_n",
+      callerVa: 0x1000,
+      targets: [{ rangeId: "sum_to_n", entryVa: 0x1000, allowedOffsets: [0], contract: deep, callees: ["sum_to_n"] }],
+    };
+    const res = verifyLeaf(SUM_TO_N, FUNC_V2_PROFILE, ctx, deep);
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "recursion-depth-exceeded");
+  }
+
+  // 5. Stack budget exceeded: max_depth = 40 x 16 B + 8 B = 648 B > 512 B FUNC_V2_PROFILE.maxStackBytes -> stack-imbalance
+  {
+    const bigStack = makeRecContract("test/sum_to_n", SUM_TO_N.length, 40, 40, 16);
+    const ctx: CallContext = {
+      callerRangeId: "sum_to_n",
+      callerVa: 0x1000,
+      targets: [{ rangeId: "sum_to_n", entryVa: 0x1000, allowedOffsets: [0], contract: bigStack, callees: ["sum_to_n"] }],
+    };
+    const res = verifyLeaf(SUM_TO_N, FUNC_V2_PROFILE, ctx, bigStack);
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "stack-imbalance");
+  }
+
+  // 6. Mutual cycle where callee omits abi.recursion -> call-cycle
+  {
+    const evenCode: number[] = [
+      0x48, 0x85, 0xff,
+      0x74, 0x09,
+      0x48, 0xff, 0xcf,
+      0xe8, ...le32(0x1100 - 0x100d),
+      0xc3,
+      0xb8, 0x01, 0x00, 0x00, 0x00,
+      0xc3,
+    ];
+    const evenContract = makeRecContract("test/even", evenCode.length, 12, 12, 8);
+    const oddNoRec = makeRecContract("test/odd", 20, 12, null, 8);
+    const ctx: CallContext = {
+      callerRangeId: "even",
+      callerVa: 0x1000,
+      targets: [
+        { rangeId: "odd", entryVa: 0x1100, allowedOffsets: [0], contract: oddNoRec, callees: ["even"] },
+      ],
+    };
+    const res = verifyLeaf(evenCode, FUNC_V2_PROFILE, ctx, evenContract);
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "call-cycle");
+  }
+});

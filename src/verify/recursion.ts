@@ -1,0 +1,605 @@
+/**
+ * Fail-closed bounded recursion certification.
+ *
+ * A routine may participate in direct or mutual recursion only when its contract declares
+ * `abi.recursion = { measure_reg, max_depth }` (and every member of a mutual cycle
+ * declares the same `max_depth`), every recursive call edge strictly decreases the
+ * non-negative integer measure (`0 <= measure_call <= measure_entry - 1`), the measure at
+ * every recursive call is bounded below `max_depth`, and worst-case stack consumption
+ * across `max_depth` nested activations fits inside `profile.maxStackBytes`.
+ *
+ * Any recursion lacking a contract declaration, strict measure decrease, non-negativity,
+ * depth bound, or stack budget fails closed.
+ */
+import { archGprIndex, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
+import type { RecursionSpec, RoutineContract } from "../catalog/schema.ts";
+import type { CallTarget } from "./calls.ts";
+import { callWritesRegs } from "./calls.ts";
+import type { Cfg, Violation } from "./cfg.ts";
+import { isInt, type FlowState, type RegVal } from "./domain.ts";
+import type { LeafProfile } from "./isa-profile.ts";
+
+/**
+ * Per-instruction upper-bound offset relative to entry measure `M_0`:
+ *   `regs[r] = d` means at this point, register `r` holds an integer `<= M_0 + d`.
+ *   `null` means unknown / not proven bounded by `M_0 + d`.
+ * Stack slots track spills by frame depth (bytes below entry `rsp`) so callee-saved
+ * saves (`push rbx; mov rbx, rdi; ...; call self; ...; lea rdi, [rbx - 2]; call self`)
+ * and frame spills (`mov [rsp + k], rdi; ...; mov rdi, [rsp + k]`) retain exact deltas!
+ */
+type DeltaState = {
+  regs: (number | null)[];
+  slots: Map<number, number>;
+};
+
+export type BoundedRecursionResult =
+  | { ok: true; maxDepth: number; totalStackBytes: number; recursiveCallSites: number }
+  | { ok: false; violation: Violation };
+
+function bad(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
+  return {
+    ok: false,
+    code,
+    offset: insn === null ? 0 : insn.offset,
+    bytesHex: insn === null ? "" : insn.bytesHex,
+    violatedInvariant: invariant,
+    message,
+  };
+}
+
+function emptyDelta(numRegs: number): DeltaState {
+  const regs: (number | null)[] = [];
+  for (let i = 0; i < numRegs; i++) regs.push(null);
+  return { regs, slots: new Map<number, number>() };
+}
+
+function copyDelta(s: DeltaState): DeltaState {
+  const slots = new Map<number, number>();
+  for (const [k, v] of s.slots.entries()) {
+    slots.set(k, v);
+  }
+  return { regs: s.regs.slice(), slots };
+}
+
+function joinDelta(a: DeltaState, b: DeltaState): DeltaState {
+  const regs: (number | null)[] = [];
+  for (let i = 0; i < a.regs.length; i++) {
+    const va = a.regs[i] ?? null;
+    const vb = b.regs[i] ?? null;
+    if (va !== null && vb !== null) {
+      regs.push(va > vb ? va : vb);
+    } else {
+      regs.push(null);
+    }
+  }
+  const slots = new Map<number, number>();
+  for (const [k, va] of a.slots.entries()) {
+    const vb = b.slots.get(k);
+    if (vb !== undefined) {
+      slots.set(k, va > vb ? va : vb);
+    }
+  }
+  return { regs, slots };
+}
+
+function equalDelta(a: DeltaState, b: DeltaState): boolean {
+  if (a.regs.length !== b.regs.length) return false;
+  for (let i = 0; i < a.regs.length; i++) {
+    if ((a.regs[i] ?? null) !== (b.regs[i] ?? null)) return false;
+  }
+  if (a.slots.size !== b.slots.size) return false;
+  for (const [k, v] of a.slots.entries()) {
+    if (b.slots.get(k) !== v) return false;
+  }
+  return true;
+}
+
+function frameSlotAt(flowState: FlowState, disp: number): number | null {
+  // Depth below entry rsp = frameAlloc - disp (when disp >= 0 and within allocated frame).
+  const depth = flowState.frame.frameAlloc - disp;
+  return depth >= 0 ? depth : null;
+}
+
+function stepDelta(
+  s: DeltaState,
+  insn: DecodedInsn,
+  flowState: FlowState,
+  callTarget: CallTarget | undefined,
+  arch: ArchDescriptor,
+): DeltaState {
+  const next = copyDelta(s);
+  const op = insn.opName;
+
+  // Stack push: record pushed register's delta at the new slot depth `frameAlloc + 8`.
+  if (op === "push" && insn.srcReg !== null) {
+    const sIdx = archGprIndex(arch, archNormalizeReg(arch, insn.srcReg));
+    const slotDepth = flowState.frame.frameAlloc + 8;
+    const d = sIdx >= 0 ? (s.regs[sIdx] ?? null) : null;
+    if (d !== null) next.slots.set(slotDepth, d);
+    else next.slots.delete(slotDepth);
+    return next;
+  }
+
+  // Stack pop: restore popped register's delta from `frameAlloc`.
+  if (op === "pop" && insn.dstReg !== null) {
+    const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
+    const slotDepth = flowState.frame.frameAlloc;
+    const d = s.slots.get(slotDepth);
+    if (dIdx >= 0) next.regs[dIdx] = d !== undefined ? d : null;
+    next.slots.delete(slotDepth);
+    return next;
+  }
+
+  // Call: clobbers declared clobber + return registers; preserves callee-saved regs and stack slots.
+  if (insn.opClass === "call") {
+    if (callTarget !== undefined) {
+      const clob = callWritesRegs(callTarget.contract);
+      for (let i = 0; i < clob.length; i++) {
+        const idx = archGprIndex(arch, clob[i] as string);
+        if (idx >= 0) next.regs[idx] = null;
+      }
+    } else {
+      for (let i = 0; i < next.regs.length; i++) next.regs[i] = null;
+    }
+    return next;
+  }
+
+  // Stack spill store: `mov [rsp + disp], srcReg`
+  if (
+    op === "mov" &&
+    insn.srcReg !== null &&
+    insn.memAccess.length === 1 &&
+    (insn.memAccess[0]!).kind === "write" &&
+    (insn.memAccess[0]!).base !== null &&
+    archNormalizeReg(arch, (insn.memAccess[0]!).base as string) === arch.stackReg &&
+    (insn.memAccess[0]!).index === null
+  ) {
+    const depth = frameSlotAt(flowState, (insn.memAccess[0]!).disp);
+    if (depth !== null) {
+      const sIdx = archGprIndex(arch, archNormalizeReg(arch, insn.srcReg));
+      const d = sIdx >= 0 ? (s.regs[sIdx] ?? null) : null;
+      if (d !== null) next.slots.set(depth, d);
+      else next.slots.delete(depth);
+    }
+    return next;
+  }
+
+  // Stack spill reload: `mov dstReg, [rsp + disp]`
+  if (
+    op === "mov" &&
+    insn.dstReg !== null &&
+    insn.memAccess.length === 1 &&
+    (insn.memAccess[0]!).kind === "read" &&
+    (insn.memAccess[0]!).base !== null &&
+    archNormalizeReg(arch, (insn.memAccess[0]!).base as string) === arch.stackReg &&
+    (insn.memAccess[0]!).index === null
+  ) {
+    const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
+    const depth = frameSlotAt(flowState, (insn.memAccess[0]!).disp);
+    if (dIdx >= 0) {
+      const d = depth !== null ? s.slots.get(depth) : undefined;
+      next.regs[dIdx] = d !== undefined ? d : null;
+    }
+    return next;
+  }
+
+  // Register-to-register copy (`mov` / `movzx` at 32/64-bit).
+  if (
+    (op === "mov" || op === "movzx") &&
+    insn.memAccess.length === 0 &&
+    insn.dstReg !== null &&
+    insn.srcReg !== null &&
+    (insn.opWidth === 32 || insn.opWidth === 64)
+  ) {
+    const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
+    const sIdx = archGprIndex(arch, archNormalizeReg(arch, insn.srcReg));
+    if (dIdx >= 0) {
+      next.regs[dIdx] = sIdx >= 0 ? (s.regs[sIdx] ?? null) : null;
+    }
+    return next;
+  }
+
+  // `lea dst, [base + disp]` with no index and `disp < 0` (e.g. `lea rdi, [rbx - 1]` or `[rbx - 2]`).
+  if (op === "lea" && insn.dstReg !== null && insn.memAccess.length === 1) {
+    const m = insn.memAccess[0]!;
+    const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
+    if (dIdx >= 0) {
+      if (!m.ripRelative && m.base !== null && m.index === null) {
+        const bIdx = archGprIndex(arch, archNormalizeReg(arch, m.base));
+        const bd = bIdx >= 0 ? (s.regs[bIdx] ?? null) : null;
+        const bv: RegVal = bIdx >= 0 ? (flowState.regs[bIdx] as RegVal) : { tag: "top" };
+        if (bd !== null && isInt(bv) && bv.lo >= 0) {
+          if (m.disp < 0 && bv.lo + m.disp >= 0) {
+            next.regs[dIdx] = bd + m.disp;
+            return next;
+          }
+          if (m.disp === 0) {
+            next.regs[dIdx] = bd;
+            return next;
+          }
+          if (m.disp > 0 && bd + m.disp <= 0) {
+            next.regs[dIdx] = bd + m.disp;
+            return next;
+          }
+        }
+      }
+      next.regs[dIdx] = null;
+    }
+    return next;
+  }
+
+  // `dec dst`, `sub dst, imm`, `add dst, imm` (with no unsigned underflow!).
+  if (
+    (op === "dec" || op === "sub" || op === "add") &&
+    insn.dstReg !== null &&
+    insn.srcReg === null &&
+    insn.memAccess.length === 0 &&
+    (insn.opWidth === 32 || insn.opWidth === 64)
+  ) {
+    const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
+    if (dIdx >= 0) {
+      const prevD = s.regs[dIdx] ?? null;
+      const dv: RegVal = flowState.regs[dIdx] as RegVal;
+      const delta =
+        op === "dec"
+          ? -1
+          : insn.immediate !== null
+            ? op === "sub"
+              ? -insn.immediate
+              : insn.immediate
+            : null;
+      if (prevD !== null && delta !== null && isInt(dv) && dv.lo >= 0) {
+        if (delta < 0 && dv.lo + delta >= 0) {
+          next.regs[dIdx] = prevD + delta;
+          return next;
+        }
+        if (delta > 0 && prevD + delta <= 0) {
+          next.regs[dIdx] = prevD + delta;
+          return next;
+        }
+        if (delta === 0) {
+          next.regs[dIdx] = prevD;
+          return next;
+        }
+      }
+      next.regs[dIdx] = null;
+    }
+    return next;
+  }
+
+  // `shr dst, k` (`k >= 1`): for any integer `x >= 1`, `floor(x / 2^k) <= x - 1`!
+  if (
+    op === "shr" &&
+    insn.dstReg !== null &&
+    insn.immediate !== null &&
+    insn.immediate >= 1 &&
+    insn.memAccess.length === 0 &&
+    (insn.opWidth === 32 || insn.opWidth === 64)
+  ) {
+    const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
+    if (dIdx >= 0) {
+      const prevD = s.regs[dIdx] ?? null;
+      const dv: RegVal = flowState.regs[dIdx] as RegVal;
+      if (prevD !== null && isInt(dv) && dv.lo >= 1) {
+        next.regs[dIdx] = prevD - 1;
+        return next;
+      }
+      next.regs[dIdx] = null;
+    }
+    return next;
+  }
+
+  // Default: any other write clobbers the written register's delta.
+  for (let i = 0; i < insn.writesRegs.length; i++) {
+    const idx = archGprIndex(arch, archNormalizeReg(arch, insn.writesRegs[i] as string));
+    if (idx >= 0) {
+      next.regs[idx] = null;
+    }
+  }
+  return next;
+}
+
+/**
+ * Computes the set of target range IDs participating in any cycle with `callerRangeId`.
+ */
+export function recursiveCycleParticipants(
+  callerRangeId: string,
+  callerEdges: readonly string[],
+  targets: readonly CallTarget[],
+): Set<string> {
+  // Build adjacency list over all ranges.
+  const adj = new Map<string, string[]>();
+  adj.set(callerRangeId, callerEdges.slice());
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i] as CallTarget;
+    adj.set(t.rangeId, t.callees.slice());
+  }
+
+  // A node `u` is on a cycle with `callerRangeId` iff `u` is reachable from `callerRangeId`
+  // AND `callerRangeId` is reachable from `u` (including direct self-edge).
+  const canReachCaller = new Set<string>();
+  const revAdj = new Map<string, string[]>();
+  for (const [u, vs] of adj.entries()) {
+    for (let i = 0; i < vs.length; i++) {
+      const v = vs[i] as string;
+      let list = revAdj.get(v);
+      if (list === undefined) {
+        list = [];
+        revAdj.set(v, list);
+      }
+      list.push(u);
+    }
+  }
+  const revQueue: string[] = [];
+  const callersOfCaller = revAdj.get(callerRangeId) ?? [];
+  for (let i = 0; i < callersOfCaller.length; i++) {
+    const c = callersOfCaller[i] as string;
+    if (!canReachCaller.has(c)) {
+      canReachCaller.add(c);
+      revQueue.push(c);
+    }
+  }
+  while (revQueue.length > 0) {
+    const cur = revQueue.pop() as string;
+    const preds = revAdj.get(cur) ?? [];
+    for (let i = 0; i < preds.length; i++) {
+      const p = preds[i] as string;
+      if (!canReachCaller.has(p)) {
+        canReachCaller.add(p);
+        revQueue.push(p);
+      }
+    }
+  }
+
+  const fromCaller = new Set<string>();
+  const fwdQueue: string[] = [];
+  for (let i = 0; i < callerEdges.length; i++) {
+    const e = callerEdges[i] as string;
+    if (!fromCaller.has(e)) {
+      fromCaller.add(e);
+      fwdQueue.push(e);
+    }
+  }
+  while (fwdQueue.length > 0) {
+    const cur = fwdQueue.pop() as string;
+    const nexts = adj.get(cur) ?? [];
+    for (let i = 0; i < nexts.length; i++) {
+      const nxt = nexts[i] as string;
+      if (!fromCaller.has(nxt)) {
+        fromCaller.add(nxt);
+        fwdQueue.push(nxt);
+      }
+    }
+  }
+
+  const cycleNodes = new Set<string>();
+  for (const node of fromCaller) {
+    if (canReachCaller.has(node)) {
+      cycleNodes.add(node);
+    }
+  }
+  if (cycleNodes.size > 0) {
+    cycleNodes.add(callerRangeId);
+  }
+  return cycleNodes;
+}
+
+/**
+ * Certifies bounded recursion for `callerContract` over `insns`, `cfg`, and `states`.
+ */
+export function verifyBoundedRecursion(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  states: readonly FlowState[],
+  callTargets: ReadonlyMap<number, CallTarget>,
+  tailCallTargets: ReadonlyMap<number, CallTarget>,
+  recursiveTargetIds: ReadonlySet<string>,
+  callerContract: RoutineContract | null,
+  profile: LeafProfile,
+  arch: ArchDescriptor,
+): BoundedRecursionResult {
+  if (recursiveTargetIds.size === 0) {
+    return { ok: true, maxDepth: 0, totalStackBytes: 0, recursiveCallSites: 0 };
+  }
+
+  // Caller MUST declare `abi.recursion` to participate in bounded recursion.
+  const recSpec: RecursionSpec | undefined = callerContract?.abi.recursion;
+  if (callerContract === null || recSpec === undefined) {
+    return {
+      ok: false,
+      violation: bad(
+        "call-cycle",
+        insns[0] ?? null,
+        "bounded recursion contract",
+        "recursive routine must declare abi.recursion with measure_reg and max_depth",
+      ),
+    };
+  }
+
+  const entryMeasureReg = archNormalizeReg(arch, recSpec.measure_reg);
+  const entryMeasureIdx = archGprIndex(arch, entryMeasureReg);
+  if (entryMeasureIdx < 0) {
+    return {
+      ok: false,
+      violation: bad(
+        "recursion-unbounded",
+        insns[0] ?? null,
+        "recursion measure",
+        "declared recursion measure_reg " + recSpec.measure_reg + " is not a GPR",
+      ),
+    };
+  }
+
+  // Run forward dataflow for `delta` relative to entry measure `M_0`.
+  const n = insns.length;
+  const deltaStates: (DeltaState | null)[] = [];
+  for (let i = 0; i < n; i++) deltaStates.push(null);
+
+  const init = emptyDelta(arch.gpr64.length);
+  init.regs[entryMeasureIdx] = 0;
+  deltaStates[0] = init;
+
+  const worklist: number[] = [0];
+  let steps = 0;
+  const maxSteps = Math.max(4096, n * 32);
+
+  while (worklist.length > 0) {
+    if (++steps > maxSteps) {
+      return {
+        ok: false,
+        violation: bad(
+          "recursion-unbounded",
+          insns[0] ?? null,
+          "recursion analysis limit",
+          "recursion measure dataflow did not converge",
+        ),
+      };
+    }
+    const idx = worklist.pop() as number;
+    const cur = deltaStates[idx] ?? null;
+    if (cur === null) continue;
+    const insn = insns[idx] as DecodedInsn;
+    const flow = states[idx] as FlowState;
+    const out = stepDelta(cur, insn, flow, callTargets.get(insn.offset), arch);
+    const succs = cfg.succ[idx] as number[];
+    for (let s = 0; s < succs.length; s++) {
+      const to = succs[s] as number;
+      const prev = deltaStates[to] ?? null;
+      if (prev === null) {
+        deltaStates[to] = copyDelta(out);
+        worklist.push(to);
+      } else {
+        const joined = joinDelta(prev, out);
+        if (!equalDelta(prev, joined)) {
+          deltaStates[to] = joined;
+          worklist.push(to);
+        }
+      }
+    }
+  }
+
+  // Verify every recursive call / tail-call site AND compute worst-case recursive stack depth.
+  let recursiveCallSites = 0;
+  let maxFrameAtNonTailRec = 0;
+  let hasNonTailRec = false;
+  let maxBaseFrame = 0;
+
+  for (let i = 0; i < n; i++) {
+    const insn = insns[i] as DecodedInsn;
+    const flow = states[i] as FlowState;
+    if (flow.frame.frameAlloc > maxBaseFrame) {
+      maxBaseFrame = flow.frame.frameAlloc;
+    }
+
+    const isCall = insn.opClass === "call";
+    const target = isCall ? callTargets.get(insn.offset) : tailCallTargets.get(insn.offset);
+    if (target === undefined || !recursiveTargetIds.has(target.rangeId)) {
+      continue;
+    }
+
+    recursiveCallSites += 1;
+    const targetRec = target.contract.abi.recursion;
+    if (targetRec === undefined || targetRec.max_depth !== recSpec.max_depth) {
+      return {
+        ok: false,
+        violation: bad(
+          "call-cycle",
+          insn,
+          "bounded recursion contract",
+          "recursive target " + target.rangeId + " must declare matching abi.recursion max_depth",
+        ),
+      };
+    }
+
+    const targetMeasureReg = archNormalizeReg(arch, targetRec.measure_reg);
+    const targetMeasureIdx = archGprIndex(arch, targetMeasureReg);
+    const dState = deltaStates[i] ?? null;
+    const callDelta = dState !== null && targetMeasureIdx >= 0 ? (dState.regs[targetMeasureIdx] ?? null) : null;
+
+    // 1. Strict decrease: `measure_call <= M_0 - 1`.
+    if (callDelta === null || callDelta >= 0) {
+      return {
+        ok: false,
+        violation: bad(
+          "recursion-unbounded",
+          insn,
+          "strict recursion measure decrease",
+          "recursive call to " +
+            target.rangeId +
+            " does not prove " +
+            targetMeasureReg +
+            " strictly less than entry " +
+            entryMeasureReg,
+        ),
+      };
+    }
+
+    // 2. Non-negativity and upper depth bound: `0 <= measure_call <= max_depth - 1`.
+    const argVal: RegVal = targetMeasureIdx >= 0 ? (flow.regs[targetMeasureIdx] as RegVal) : { tag: "top" };
+    if (!isInt(argVal) || argVal.lo < 0 || argVal.hi >= recSpec.max_depth) {
+      const detail = isInt(argVal)
+        ? "[" + String(argVal.lo) + ", " + String(argVal.hi) + "]"
+        : argVal.tag;
+      return {
+        ok: false,
+        violation: bad(
+          "recursion-depth-exceeded",
+          insn,
+          "bounded recursion depth",
+          "recursive call argument " +
+            targetMeasureReg +
+            " has range " +
+            detail +
+            ", outside [0, " +
+            String(recSpec.max_depth - 1) +
+            "] for max_depth " +
+            String(recSpec.max_depth),
+        ),
+      };
+    }
+
+    if (isCall) {
+      hasNonTailRec = true;
+      const framePlusRet = flow.frame.frameAlloc + arch.callReturnPushBytes;
+      if (framePlusRet > maxFrameAtNonTailRec) {
+        maxFrameAtNonTailRec = framePlusRet;
+      }
+    }
+  }
+
+  // 3. Worst-case stack across `max_depth` nested calls + base-case activation.
+  //    For pure tail recursion (`hasNonTailRec === false`), stack does not grow with depth.
+  const totalStackBytes = hasNonTailRec
+    ? recSpec.max_depth * maxFrameAtNonTailRec + maxBaseFrame
+    : maxBaseFrame;
+
+  if (totalStackBytes > profile.maxStackBytes) {
+    return {
+      ok: false,
+      violation: bad(
+        "stack-imbalance",
+        insns[0] ?? null,
+        "bounded recursion stack budget",
+        "worst-case recursive stack " +
+          String(totalStackBytes) +
+          " bytes (max_depth " +
+          String(recSpec.max_depth) +
+          " x " +
+          String(maxFrameAtNonTailRec) +
+          " + " +
+          String(maxBaseFrame) +
+          ") exceeds profile limit " +
+          String(profile.maxStackBytes) +
+          " bytes",
+      ),
+    };
+  }
+
+  return {
+    ok: true,
+    maxDepth: recSpec.max_depth,
+    totalStackBytes,
+    recursiveCallSites,
+  };
+}

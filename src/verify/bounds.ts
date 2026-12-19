@@ -36,6 +36,7 @@ import {
   type RegVal,
 } from "./domain.ts";
 import { certifyLoops } from "./loops.ts";
+import { recursiveCycleParticipants, verifyBoundedRecursion } from "./recursion.ts";
 import { solveFlow } from "./transfer.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 
@@ -49,6 +50,7 @@ export type LeafFacts = {
   calleeSavedUsed: string[];
   branches: number;
   calls: number;
+  maxRecursionDepth?: number;
 };
 
 export type StructureOk = {
@@ -498,6 +500,8 @@ export type StructureFlow = {
   tailCallOffsets: ReadonlySet<number> | null;
   /** The natural loops the certificate covered. */
   loops: number;
+  maxRecursionDepth: number;
+  recursiveStackBytes: number;
 };
 
 /**
@@ -544,7 +548,7 @@ export function structureStates(
       if (firstCallInsn === null) {
         firstCallInsn = insn;
       }
-      const resolved = resolveCallTarget(insn, callCtx, "call");
+      const resolved = resolveCallTarget(insn, callCtx, "call", contract);
       if (resolved.ok === false) {
         return resolved.violation;
       }
@@ -561,7 +565,7 @@ export function structureStates(
       if (firstCallInsn === null) {
         firstCallInsn = insn;
       }
-      const resolved = resolveCallTarget(insn, callCtx, "tail-call");
+      const resolved = resolveCallTarget(insn, callCtx, "tail-call", contract);
       if (resolved.ok === false) {
         return resolved.violation;
       }
@@ -573,7 +577,7 @@ export function structureStates(
     }
   }
   if (callCtx !== null && callerCallees.length > 0) {
-    const cycle = checkCallGraphAcyclic(callCtx, callerCallees, firstCallInsn);
+    const cycle = checkCallGraphAcyclic(callCtx, callerCallees, firstCallInsn, contract);
     if (cycle !== null) {
       return cycle;
     }
@@ -614,7 +618,42 @@ export function structureStates(
     return certified.violation;
   }
 
-  return { ok: true, cfg, states, callTargets, tailCallTargets, tailCallOffsets: tailSet, loops: certified.loops };
+  let maxRecursionDepth = 0;
+  let recursiveStackBytes = 0;
+  if (callCtx !== null && callerCallees.length > 0) {
+    const cycleIds = recursiveCycleParticipants(callCtx.callerRangeId, callerCallees, callCtx.targets);
+    if (cycleIds.size > 0) {
+      const arch = archById(profile.target) ?? DEFAULT_ARCH;
+      const recCheck = verifyBoundedRecursion(
+        insns,
+        cfg,
+        states,
+        callTargets,
+        tailCallTargets,
+        cycleIds,
+        contract,
+        profile,
+        arch,
+      );
+      if (recCheck.ok === false) {
+        return recCheck.violation;
+      }
+      maxRecursionDepth = recCheck.maxDepth;
+      recursiveStackBytes = recCheck.totalStackBytes;
+    }
+  }
+
+  return {
+    ok: true,
+    cfg,
+    states,
+    callTargets,
+    tailCallTargets,
+    tailCallOffsets: tailSet,
+    loops: certified.loops,
+    maxRecursionDepth,
+    recursiveStackBytes,
+  };
 }
 
 export function verifyStructure(
@@ -754,6 +793,10 @@ export function verifyStructure(
     }
   }
 
+  if (solved.recursiveStackBytes > maxStackBytes) {
+    maxStackBytes = solved.recursiveStackBytes;
+  }
+
   const facts: LeafFacts = {
     bytes: byteLength,
     instructions: insns.length,
@@ -763,5 +806,8 @@ export function verifyStructure(
     branches,
     calls,
   };
+  if (solved.maxRecursionDepth > 0) {
+    facts.maxRecursionDepth = solved.maxRecursionDepth;
+  }
   return { ok: true, facts, states, tailCallOffsets: tailSet ?? undefined };
 }
