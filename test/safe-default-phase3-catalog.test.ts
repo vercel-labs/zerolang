@@ -500,3 +500,96 @@ test("negative: geom/bvh_build_sah and rast/clip_tri_frustum are refused without
   ];
   assert.equal(verifyContractBytes(withSha(clip.contract, preAdvance), preAdvance).ok, false);
 });
+
+test("negative: alternate entry offsets, 64-bit sentinel cmp, counter-copy join, and zero-disp jcc fail closed", () => {
+  const bufParam = {
+    reg: "rdi",
+    name: "buf",
+    kind: "ptr",
+    access: "write",
+    regions: ["scratch"],
+    span_bytes: { op: "const", value: 16 },
+    align: 1,
+    nullable: false,
+  };
+  const returns = [
+    { reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+  ];
+
+  // (a) Alternate entry offset at byte 2 skips `xor edx, edx` at byte 0 -> attacker `rdx` must not be narrowed!
+  const altEntryCode = [
+    0x31, 0xd2, 0x31, 0xc9, 0x83, 0xf9, 0x08, 0x73, 0x06,
+    0xff, 0xc2, 0xff, 0xc1, 0xeb, 0xf5,
+    0xc6, 0x04, 0x17, 0x01, 0x31, 0xc0, 0xc3,
+  ];
+  const altContract = makeSmallContract(
+    altEntryCode,
+    [bufParam, { reg: "rdx", name: "x", kind: "int", width: 32, signed: false, min: 0, max: 4294967295 }],
+    returns,
+  );
+  altContract.allowed_entry_offsets = [0, 2];
+  const resA = verifyContractBytes(altContract, altEntryCode);
+  assert.equal(resA.ok, false, "alternate entry skipping counter init must not apply dominance counter bound");
+  assert.equal(resA.code, "illegal-memory-access");
+
+  // (b) 64-bit comparison against UNBOUNDED_HI sentinel (`cmp rdx, rsi; jae exit; shr rdx, 53`):
+  // must NEVER subtract 1 from MAX_SAFE_INTEGER to turn unbounded u64 into a finite value <= 2^53 - 2!
+  const sentinelCode = [
+    0x48, 0x85, 0xd2, 0x78, 0x13,
+    0x48, 0x85, 0xf6, 0x78, 0x0e,
+    0x48, 0x39, 0xf2, 0x73, 0x09,
+    0x48, 0xc1, 0xea, 0x35,
+    0xc6, 0x44, 0x17, 0x0f, 0x01,
+    0x31, 0xc0, 0xc3,
+  ];
+  const sentinelContract = makeSmallContract(
+    sentinelCode,
+    [
+      bufParam,
+      { reg: "rdx", name: "a", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+      { reg: "rsi", name: "b", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+    ],
+    returns,
+  );
+  sentinelContract.termination = { kind: "straight_line", max_iterations: null };
+  const resB = verifyContractBytes(sentinelContract, sentinelCode);
+  assert.equal(resB.ok, false, "64-bit comparison against unbounded sentinel must not yield finite upper bound");
+  assert.equal(resB.code, "illegal-memory-access");
+
+  // (c) Counter-copy propagation across CFG join where one incoming branch overwrites `eax = 100`:
+  // must require ALL incoming paths to preserve the copy (MUST-analysis).
+  const copyJoinCode = [
+    0x31, 0xd2, 0x31, 0xc9,
+    0xff, 0xc2, 0xff, 0xc1, 0x83, 0xf9, 0x08, 0x72, 0xf7,
+    0x89, 0xd0,                   // mov eax, edx
+    0x48, 0x85, 0xf6,             // test rsi, rsi
+    0x74, 0x05,                   // je join
+    0xb8, 0x64, 0x00, 0x00, 0x00, // mov eax, 100
+    0xc6, 0x04, 0x07, 0x01,       // mov byte [rdi+rax], 1
+    0x31, 0xc0, 0xc3,
+  ];
+  const copyJoinContract = makeSmallContract(
+    copyJoinCode,
+    [bufParam, { reg: "rsi", name: "flag", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+    returns,
+  );
+  const resC = verifyContractBytes(copyJoinContract, copyJoinCode);
+  assert.equal(resC.ok, false, "counter-copy bound must not cross CFG join where another path overwrote dst");
+  assert.equal(resC.code, "illegal-memory-access");
+
+  // (d) Zero-displacement conditional branches (`jne +0` and `je +0`) where taken target == fallthrough:
+  // impossible taken/fall condition must never prune the real fallthrough edge!
+  const jcc0Code1 = [0x31, 0xc0, 0x85, 0xc0, 0x75, 0x00, 0xc6, 0x47, 0x64, 0x01, 0xc3];
+  const jcc0C1 = makeSmallContract(jcc0Code1, [bufParam], returns);
+  jcc0C1.termination = { kind: "straight_line", max_iterations: null };
+  const resD1 = verifyContractBytes(jcc0C1, jcc0Code1);
+  assert.equal(resD1.ok, false, "jne +0 with impossible taken branch must still verify fallthrough");
+  assert.equal(resD1.code, "illegal-memory-access");
+
+  const jcc0Code2 = [0x31, 0xc0, 0x85, 0xc0, 0x74, 0x00, 0xc6, 0x47, 0x64, 0x01, 0xc3];
+  const jcc0C2 = makeSmallContract(jcc0Code2, [bufParam], returns);
+  jcc0C2.termination = { kind: "straight_line", max_iterations: null };
+  const resD2 = verifyContractBytes(jcc0C2, jcc0Code2);
+  assert.equal(resD2.ok, false, "je +0 with impossible fallthrough branch must still verify fallthrough");
+  assert.equal(resD2.code, "illegal-memory-access");
+});

@@ -2383,12 +2383,14 @@ function refineCatalogBranch(
     if (held.tag !== "int") return next;
     const align = Math.min(held.align, exactAlign(flags.imm));
     if (cc === "ns") {
+      if (held.hi > signMax(flags.width)) return next;
       const nLo = Math.max(0, held.lo);
       const nHi = Math.min(signMax(flags.width), held.hi);
       if (nLo > nHi) return null;
       const rebuilt = mkInt(nLo, nHi, null, null, align);
       next.regs[idx] = rebuilt;
     } else if (cc === "s") {
+      if (held.hi > signMax(flags.width)) return next;
       const nLo = held.lo;
       const nHi = Math.min(-1, held.hi);
       if (nLo > nHi) return null;
@@ -2554,7 +2556,8 @@ function refineCatalogBranch(
   if (lIdx < 0) return next;
   const lRaw = next.regs[lIdx] as CatRegVal;
   if (lRaw.tag !== "int") return next;
-  const wMax = flags.width === 64 ? Number.MAX_SAFE_INTEGER : widthMax(flags.width);
+  const UNBOUNDED_HI = Number.MAX_SAFE_INTEGER;
+  const wMax = flags.width === 64 ? UNBOUNDED_HI : widthMax(flags.width);
   if (lRaw.hi > wMax) return next;
 
   let rLo: number;
@@ -2597,7 +2600,7 @@ function refineCatalogBranch(
     cond === "le" || cond === "ng" || cond === "g" || cond === "nle";
   if (isSignedCond) {
     const sMax = signMax(flags.width);
-    if (lRaw.hi > sMax || rHi > sMax) return next;
+    if (lRaw.hi >= UNBOUNDED_HI || rHi >= UNBOUNDED_HI || lRaw.hi > sMax || rHi > sMax) return next;
     if (cond === "l" || cond === "nge") cond = "b";
     else if (cond === "ge" || cond === "nl") cond = "ae";
     else if (cond === "le" || cond === "ng") cond = "be";
@@ -2622,7 +2625,9 @@ function refineCatalogBranch(
     let nHi = Math.min(lRaw.hi, hi);
     if (lRaw.align > 1 && nLo >= 0) {
       nLo = Math.ceil(nLo / lRaw.align) * lRaw.align;
-      nHi = Math.floor(nHi / lRaw.align) * lRaw.align;
+      if (nHi < UNBOUNDED_HI) {
+        nHi = Math.floor(nHi / lRaw.align) * lRaw.align;
+      }
     }
     if (nLo > nHi) return false;
     // Keep a register's exact symbolic identity (e.g. `rdx`) when the new bound is only a looser
@@ -2664,8 +2669,10 @@ function refineCatalogBranch(
       ? rRaw.symMax !== null && !hasLocalSymbol(rRaw.symMax) && polyConstValue(rRaw.symMax) === null
         ? rRaw.symMax
         : (rRaw.symExact ?? rRaw.symMax)
-      : polyConst(rHi);
-  const rSymExact = rRaw !== null ? rRaw.symExact : (rLo === rHi ? polyConst(rLo) : null);
+      : rHi < UNBOUNDED_HI
+        ? polyConst(rHi)
+        : null;
+  const rSymExact = rRaw !== null ? rRaw.symExact : (rLo === rHi && rHi < UNBOUNDED_HI ? polyConst(rLo) : null);
 
   if (cond === "b") {
     const sharedAlign = rRaw !== null && lRaw.lo >= 0 && rLo >= 0 ? Math.min(lRaw.align, rRaw.align) : 1;
@@ -2685,7 +2692,9 @@ function refineCatalogBranch(
       const minus = polyAddConst(rSymMax, -sharedAlign);
       if (minus !== null) nextSymMax = minus;
     }
-    if (!updateL(lRaw.lo, rHi - sharedAlign, relReg, relMaxOff, nextSymMax)) return null;
+    // Never subtract from the UNBOUNDED_HI sentinel: an unbounded RHS gives no finite upper bound!
+    const nextUpper = rHi < UNBOUNDED_HI ? rHi - sharedAlign : UNBOUNDED_HI;
+    if (!updateL(lRaw.lo, nextUpper, relReg, relMaxOff, nextSymMax)) return null;
     if (rIdx >= 0 && rRaw !== null) {
       const nrLo = Math.max(rRaw.lo, lRaw.lo + sharedAlign);
       if (nrLo > rRaw.hi) return null;
@@ -2762,15 +2771,16 @@ function refineCatalogBranch(
   } else if (cond === "ne") {
     if (rLo === 0 && rHi === 0) {
       if (!updateL(1, lRaw.hi, lRaw.relReg, lRaw.relMaxOff)) return null;
-    } else if (rLo === rHi) {
+    } else if (rLo === rHi && rHi < UNBOUNDED_HI) {
       // Exact endpoint exclusion: `x != lo => x >= lo + 1`, `x != hi => x <= hi - 1`.
       let nLo = lRaw.lo;
       let nHi = lRaw.hi;
       if (rLo === nLo) nLo += 1;
-      if (rHi === nHi) nHi -= 1;
+      if (rHi === nHi && nHi < UNBOUNDED_HI) nHi -= 1;
       if (!updateL(nLo, nHi, lRaw.relReg, lRaw.relMaxOff)) return null;
     } else if (rRaw !== null && rRaw.exactParam !== null && lRaw.relReg === rRaw.exactParam && lRaw.relMaxOff === 0) {
-      if (!updateL(lRaw.lo, rHi - 1, lRaw.relReg, -1)) return null;
+      const neHi = rHi < UNBOUNDED_HI ? rHi - 1 : UNBOUNDED_HI;
+      if (!updateL(lRaw.lo, neHi, lRaw.relReg, -1)) return null;
     }
   }
   return next;
@@ -5622,18 +5632,22 @@ export function verifyContractBytes(
     if (usedStack > peakStack) peakStack = usedStack;
 
     if (insn.opClass === "jcc" && insn.condition !== null) {
-      const taken = refineCatalogInsnBranch(arch, stepped.state, insn, true, aux, idx);
-      const fall = refineCatalogInsnBranch(arch, stepped.state, insn, false, aux, idx);
-      for (const succ of cfg.succ[idx] as number[]) {
-        const succOff = (insns[succ] as DecodedInsn).offset;
-        const isTaken = insn.branchTarget !== null && succOff === insn.branchTarget;
-        const isFall = !insn.terminates && succ === idx + 1;
-        if (isTaken && taken !== null) {
-          const problem = deliver(idx, succ, taken);
+      const fallIdx = !insn.terminates && idx + 1 < insns.length ? idx + 1 : -1;
+      const targetIdx = insn.branchTarget !== null ? (indexOf.get(insn.branchTarget) ?? -1) : -1;
+      if (fallIdx >= 0 && fallIdx === targetIdx) {
+        // Zero-displacement conditional branch: both taken and fallthrough reach `fallIdx`,
+        // so never prune the fallthrough edge regardless of branch-condition feasibility.
+        const problem = deliver(idx, fallIdx, stepped.state);
+        if (problem !== null) return problem;
+      } else {
+        const taken = refineCatalogInsnBranch(arch, stepped.state, insn, true, aux, idx);
+        const fall = refineCatalogInsnBranch(arch, stepped.state, insn, false, aux, idx);
+        if (targetIdx >= 0 && taken !== null) {
+          const problem = deliver(idx, targetIdx, taken);
           if (problem !== null) return problem;
         }
-        if (isFall && fall !== null) {
-          const problem = deliver(idx, succ, fall);
+        if (fallIdx >= 0 && fall !== null) {
+          const problem = deliver(idx, fallIdx, fall);
           if (problem !== null) return problem;
         }
       }
@@ -5758,14 +5772,15 @@ export function verifyContractBytes(
         }
       }
       if (insn.opClass === "jcc" && insn.condition !== null) {
-        const taken = refineCatalogInsnBranch(arch, stepped.state, insn, true, aux, idx);
-        const fall = refineCatalogInsnBranch(arch, stepped.state, insn, false, aux, idx);
-        for (const succ of cfg.succ[idx] as number[]) {
-          const succOff = (insns[succ] as DecodedInsn).offset;
-          const isTaken = insn.branchTarget !== null && succOff === insn.branchTarget;
-          const isFall = !insn.terminates && succ === idx + 1;
-          if (isTaken && taken !== null) pushNarrow(idx, succ, taken);
-          if (isFall && fall !== null) pushNarrow(idx, succ, fall);
+        const fallIdx = !insn.terminates && idx + 1 < insns.length ? idx + 1 : -1;
+        const targetIdx = insn.branchTarget !== null ? (indexOf.get(insn.branchTarget) ?? -1) : -1;
+        if (fallIdx >= 0 && fallIdx === targetIdx) {
+          pushNarrow(idx, fallIdx, stepped.state);
+        } else {
+          const taken = refineCatalogInsnBranch(arch, stepped.state, insn, true, aux, idx);
+          const fall = refineCatalogInsnBranch(arch, stepped.state, insn, false, aux, idx);
+          if (targetIdx >= 0 && taken !== null) pushNarrow(idx, targetIdx, taken);
+          if (fallIdx >= 0 && fall !== null) pushNarrow(idx, fallIdx, fall);
         }
       } else {
         for (const succ of cfg.succ[idx] as number[]) {
@@ -5807,7 +5822,9 @@ export function verifyContractBytes(
   // induction step `stepIdx` executes. Any `incIdx` that is dominated by `stepIdx` or cannot
   // reach a loop exit without hitting `stepIdx` executes at most `backEdgeTrips` times; a
   // header-only `incIdx` that can exit before `stepIdx` executes at most `backEdgeTrips + 1` times.
-  if (cfg.loops.length > 0 && arch.id === "linux-x86_64") {
+  // Only run dominance-based event-counter bounds when instruction 0 is the sole allowed entry
+  // (since `cfg` dominance is rooted at instruction 0; alternate entry offsets can bypass `initZeroIdx`).
+  if (cfg.loops.length > 0 && arch.id === "linux-x86_64" && entryIndices.length === 1 && entryIndices[0] === 0) {
     type LoopTripInfo = { backEdgeTrips: number; stepIdx: number; header: number; bodySet: Set<number> };
     const loopsByHeader = new Map<number, Set<number>>();
     const backsByHeader = new Map<number, Set<number>>();
@@ -6018,7 +6035,8 @@ export function verifyContractBytes(
             st.regs[cIdx] = copy;
           }
           // Also propagate to `mov dst, cntReg` right after loops (e.g. `mov eax, r15d` before `ret`)
-          // only to instructions strictly dominated by `i` with no intervening write to `dst`.
+          // using exact MUST-analysis: narrow `dst` at `j` ONLY when `i` dominates `j` AND NO path
+          // from `i` to `j` overwrites `dst` (so CFG joins with an overwriting path are never narrowed).
           const insn = insns[i] as DecodedInsn;
           if (
             insn.opName === "mov" &&
@@ -6030,39 +6048,44 @@ export function verifyContractBytes(
           ) {
             const dstName = archNormalizeReg(arch, insn.dstReg);
             const dIdx = gprIdx(arch, dstName);
-            const visited = new Set<number>();
-            const q: number[] = [];
-            for (const s of cfg.succ[i] as number[]) {
-              if (!visited.has(s) && dominates(cfg, i, s)) {
-                visited.add(s);
-                q.push(s);
-              }
-            }
-            while (q.length > 0) {
-              const j = q.pop() as number;
-              const jSt = states[j];
-              if (jSt !== null && jSt !== undefined) {
-                const jv = jSt.regs[dIdx] as CatRegVal;
-                if (jv.tag === "int" && jv.lo >= 0 && jv.hi > prod) {
-                  const jCopy = copyRegVal(jv) as IntRegVal;
-                  jCopy.hi = prod;
-                  jSt.regs[dIdx] = jCopy;
-                }
-              }
-              const jInsn = insns[j] as DecodedInsn;
-              let overwritesDst = false;
-              for (const wr of jInsn.writesRegs) {
+            const killed = new Set<number>();
+            const killQ: number[] = [];
+            for (let k = 0; k < insns.length; k++) {
+              if (k === i) continue;
+              const kInsn = insns[k] as DecodedInsn;
+              let writesDst = false;
+              for (const wr of kInsn.writesRegs) {
                 if (archNormalizeReg(arch, wr) === dstName) {
-                  overwritesDst = true;
+                  writesDst = true;
                   break;
                 }
               }
-              if (overwritesDst) continue;
-              for (const s of cfg.succ[j] as number[]) {
-                if (!visited.has(s) && dominates(cfg, i, s)) {
-                  visited.add(s);
-                  q.push(s);
+              if (!writesDst) continue;
+              for (const s of cfg.succ[k] as number[]) {
+                if (s !== i && !killed.has(s)) {
+                  killed.add(s);
+                  killQ.push(s);
                 }
+              }
+            }
+            while (killQ.length > 0) {
+              const u = killQ.pop() as number;
+              for (const s of cfg.succ[u] as number[]) {
+                if (s !== i && !killed.has(s)) {
+                  killed.add(s);
+                  killQ.push(s);
+                }
+              }
+            }
+            for (let j = 0; j < insns.length; j++) {
+              if (j === i || !dominates(cfg, i, j) || killed.has(j)) continue;
+              const jSt = states[j];
+              if (jSt === null || jSt === undefined) continue;
+              const jv = jSt.regs[dIdx] as CatRegVal;
+              if (jv.tag === "int" && jv.lo >= 0 && jv.hi > prod) {
+                const jCopy = copyRegVal(jv) as IntRegVal;
+                jCopy.hi = prod;
+                jSt.regs[dIdx] = jCopy;
               }
             }
           }
