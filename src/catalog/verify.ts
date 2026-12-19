@@ -1758,6 +1758,9 @@ function checkMemAccesses(
     if (
       aux.clipCert !== null &&
       archNormalizeReg(arch, access.base) === aux.clipCert.outPtrReg &&
+      baseVal.paramReg === aux.clipCert.outParamReg &&
+      baseVal.offLo !== null &&
+      baseVal.offLo >= 0 &&
       insn.opClass === "sse_mov" &&
       access.kind === "write" &&
       access.index === null &&
@@ -5930,6 +5933,7 @@ export function verifyContractBytes(
       for (const indReg of arch.gpr64) {
         if (indReg === arch.stackReg) continue;
         let writes = 0;
+        let writeIdx = -1;
         let sign = 0;
         let ok = true;
         let maxVal = -1;
@@ -5941,6 +5945,9 @@ export function verifyContractBytes(
             const iv = bSt.regs[gprIdx(arch, indReg)] as CatRegVal;
             if (iv.tag === "int" && iv.lo >= 0) {
               if (iv.lo < minVal) minVal = iv.lo;
+            } else {
+              ok = false;
+              break;
             }
           }
           let w = false;
@@ -5949,6 +5956,7 @@ export function verifyContractBytes(
           }
           if (!w) continue;
           writes += 1;
+          writeIdx = bIdx;
           const s = catalogStepSign(arch, bInsn, bSt ?? null, indReg);
           if (s !== 1) { ok = false; break; }
           sign = s;
@@ -5957,6 +5965,16 @@ export function verifyContractBytes(
             if (iv.tag === "int" && iv.lo >= 0 && iv.hi <= 1048576) {
               if (iv.hi > maxVal) maxVal = iv.hi;
             } else {
+              ok = false;
+              break;
+            }
+          }
+        }
+        // Structural dominance check: the single step of `indReg` MUST dominate every back-edge
+        // of `loop` so every iteration is guaranteed to advance `indReg` by at least +1!
+        if (ok && writeIdx >= 0) {
+          for (const backIdx of loop.backs) {
+            if (!dominates(cfg, writeIdx, backIdx)) {
               ok = false;
               break;
             }
@@ -6118,6 +6136,182 @@ export function verifyContractBytes(
                   q.push(s);
                 }
               }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Structural verification of `clipCert` entry state on the unified converged `CatState`:
+  // `outPtrReg` MUST enter `loopHeader` at offset 0 of `outParamReg`, with `cntReg == 0` and `cReg == 0`.
+  if (aux.clipCert !== null) {
+    const cc = aux.clipCert;
+    const preIdx = cc.loopHeader - 1;
+    const preSt = preIdx >= 0 ? states[preIdx] : null;
+    let entryValid = false;
+    if (preSt !== null && preSt !== undefined) {
+      const stepped = stepCatalogInsn(preSt, insns[preIdx] as DecodedInsn, contract, MAX_CATALOG_STACK_BYTES, arch, aux, preIdx, false);
+      if (stepped.ok) {
+        const outVal = stepped.state.regs[gprIdx(arch, cc.outPtrReg)] as CatRegVal;
+        const cntVal = stepped.state.regs[gprIdx(arch, cc.cntReg)] as CatRegVal;
+        const cVal = stepped.state.regs[gprIdx(arch, cc.cReg)] as CatRegVal;
+        if (
+          outVal.tag === "ptr" &&
+          outVal.paramReg === cc.outParamReg &&
+          outVal.offLo === 0 &&
+          outVal.offHi === 0 &&
+          cntVal.tag === "int" &&
+          cntVal.lo === 0 &&
+          cntVal.hi === 0 &&
+          cVal.tag === "int" &&
+          cVal.lo === 0 &&
+          cVal.hi === 0
+        ) {
+          entryValid = true;
+        }
+      }
+    }
+    if (!entryValid) {
+      return fail(
+        "illegal-memory-access",
+        "certified clipping loop does not enter with zero output offset and counters",
+        contract.id,
+        contract.version,
+        insns[cc.loopHeader] as DecodedInsn,
+      );
+    }
+  }
+
+  // Structural unified-provenance verification of `bvhCert` memory isolation on the converged
+  // `CatState` (which tracks GPRs, `lea`/`add`/`sub`, `push`/`pop`, AND `stackSlots` reloads):
+  //   1. No write anywhere may touch the worklist stack `[stackPtr + 0 .. 0x3ff]` except root
+  //      init (`[stackPtr+0]=0`, `[stackPtr+4]=0`) and the 4 verified push stores.
+  //   2. No write inside the loop may touch node `first`/`count` fields (`% 32 === 0x0c` or `0x1c`)
+  //      except the 4 verified child-init stores and verified parent-node leaf/internal updates.
+  if (aux.bvhCert !== null) {
+    const bc = aux.bvhCert;
+    for (let idx = 0; idx < insns.length; idx++) {
+      const st = states[idx];
+      if (st === null || st === undefined) continue;
+      const insn = insns[idx] as DecodedInsn;
+      for (const m of insn.memAccess) {
+        if (m.kind === "read") continue;
+        if (m.base === null) continue;
+        const bName = archNormalizeReg(arch, m.base);
+        if (bName === arch.stackReg) continue;
+        const bIdx = gprIdx(arch, bName);
+        const baseVal = bIdx >= 0 ? (st.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        if (baseVal.tag !== "ptr") {
+          return fail(
+            "illegal-memory-access",
+            `write through ${m.base} has unproven provenance under certified BVH invariant`,
+            contract.id,
+            contract.version,
+            insn,
+          );
+        }
+        if (baseVal.paramReg === bc.stackPtrReg) {
+          const isBinScratch =
+            m.index === null &&
+            baseVal.offLo !== null &&
+            baseVal.offLo + m.disp >= 0x400;
+          if (idx < bc.loopHeader) {
+            const isRootPush =
+              insn.opName === "mov" &&
+              m.index === null &&
+              m.width === 4 &&
+              insn.srcReg === null &&
+              insn.immediate === 0 &&
+              baseVal.offLo === 0 &&
+              baseVal.offHi === 0 &&
+              (m.disp === 0 || m.disp === 4);
+            if (!isRootPush && !isBinScratch) {
+              return fail(
+                "illegal-memory-access",
+                `pre-loop write through ${m.base} may corrupt certified BVH worklist stack`,
+                contract.id,
+                contract.version,
+                insn,
+              );
+            }
+          } else {
+            const isVerifiedPush = idx >= bc.pushStoreStart && idx <= bc.pushStoreEnd;
+            if (!isVerifiedPush && !isBinScratch) {
+              return fail(
+                "illegal-memory-access",
+                `write through ${m.base} may corrupt certified BVH worklist stack`,
+                contract.id,
+                contract.version,
+                insn,
+              );
+            }
+          }
+        } else if (baseVal.paramReg === bc.nodesPtrReg && idx >= bc.loopHeader) {
+          const mod32 = ((m.disp % 32) + 32) % 32;
+          const exactAlignedBase =
+            baseVal.offLo !== null &&
+            baseVal.offLo % 32 === 0 &&
+            (baseVal.offHi === baseVal.offLo || baseVal.offPoly !== null || baseVal.offMaxPoly !== null);
+          const mayTouchFirstOrCount =
+            m.index !== null ||
+            !exactAlignedBase ||
+            mod32 === 0x0c ||
+            mod32 === 0x1c ||
+            (mod32 < 0x0c && mod32 + m.width > 0x0c) ||
+            (mod32 < 0x1c && mod32 + m.width > 0x1c);
+          if (mayTouchFirstOrCount) {
+            const isChildInit = idx >= bc.childStoreStart && idx <= bc.childStoreEnd;
+            const isParentWrite =
+              insn.opName === "mov" &&
+              m.width === 4 &&
+              m.index === null &&
+              (mod32 === 0x0c || mod32 === 0x1c) &&
+              ((insn.srcReg !== null &&
+                (archNormalizeReg(arch, insn.srcReg) === bc.firstReg ||
+                  archNormalizeReg(arch, insn.srcReg) === bc.countReg ||
+                  archNormalizeReg(arch, insn.srcReg) === bc.nodeCountReg)) ||
+                (insn.srcReg === null && insn.immediate === 0));
+            const isAabbWrite =
+              insn.opClass === "sse_mov" &&
+              m.index === null &&
+              exactAlignedBase &&
+              (mod32 === 0x00 || mod32 === 0x10) &&
+              m.width === 16;
+            // Note: AABB `movaps` at +0x00/+0x10 writes 16 bytes (overlapping +0x0c/+0x1c),
+            // which `bvh_build_sah` immediately follows with restoring `[r8+0x0c]=r14d` and `[r8+0x1c]=r15d`!
+            const nextInsn1 = insns[idx + 1];
+            const nextInsn2 = insns[idx + 2];
+            const p1 = cfg.pred[idx + 1];
+            const p2 = cfg.pred[idx + 2];
+            const straight2 =
+              p1 !== undefined && p1.length === 1 && p1[0] === idx &&
+              p2 !== undefined && p2.length === 1 && p2[0] === idx + 1;
+            const restoresField = (ins: DecodedInsn | undefined, reg: string, disp: number): boolean =>
+              ins !== undefined &&
+              ins.opName === "mov" &&
+              ins.srcReg !== null &&
+              archNormalizeReg(arch, ins.srcReg) === reg &&
+              ins.memAccess.length === 1 &&
+              ins.memAccess[0]!.kind === "write" &&
+              ins.memAccess[0]!.base !== null &&
+              archNormalizeReg(arch, ins.memAccess[0]!.base) === bName &&
+              ins.memAccess[0]!.index === null &&
+              ins.memAccess[0]!.disp === disp &&
+              ins.memAccess[0]!.width === 4;
+            const isRestoredAabb =
+              isAabbWrite &&
+              straight2 &&
+              ((mod32 === 0x00 && restoresField(nextInsn2, bc.firstReg, 0x0c)) ||
+                (mod32 === 0x10 && restoresField(nextInsn2, bc.countReg, 0x1c)));
+            if (!isChildInit && !isParentWrite && !isRestoredAabb) {
+              return fail(
+                "illegal-memory-access",
+                `write through ${m.base} may corrupt certified BVH node first/count fields`,
+                contract.id,
+                contract.version,
+                insn,
+              );
             }
           }
         }

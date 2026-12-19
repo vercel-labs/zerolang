@@ -447,4 +447,113 @@ test("negative: clipping certificate rejects overwritten setcc predicates and mi
   wrongVert[0x33] = 0xd1;
   const resB = verifyContractBytes(withSha(contract, wrongVert), wrongVert);
   assert.equal(resB.ok, false, "clipping loop comparing wrong vertex coordinate must fail closed");
+
+  // Case C: advance `outPtrReg` (`add rdx, 64` = 48 83 c2 40) BEFORE loop header (offset 0x0a),
+  // adjusting `jae 0x83` (+4) and `jmp 0x0a` (unchanged relative offset since loop body didn't move!).
+  // Loop now enters with `rdx = rsi + 64` -> every store is out-of-bounds!
+  const preAdvance = [
+    ...code.slice(0, 0x0a),
+    0x48, 0x83, 0xc2, 0x40, // add rdx, 64 before loop header!
+    ...code.slice(0x0a),
+  ];
+  const resC = verifyContractBytes(withSha(contract, preAdvance), preAdvance);
+  assert.equal(resC.ok, false, "clipping loop with non-zero initial outPtr offset must fail closed");
+});
+
+test("negative: loopMaxTrips refuses conditional inc that does not dominate loop back-edge", () => {
+  // Exact repro: `r8d` only increments when `r8d < 1`, while `ecx` runs 100 iterations incrementing `edx`.
+  // `edx` reaches 100 and writes `[rdi + rdx]` into a 16-byte buffer!
+  //   00: 31 c9          xor ecx, ecx
+  //   02: 31 d2          xor edx, edx
+  //   04: 45 31 c0       xor r8d, r8d
+  //   07: 41 83 f8 01    cmp r8d, 1
+  //   0b: 73 03          jae 0x10
+  //   0d: 41 ff c0       inc r8d
+  //   10: ff c2          inc edx
+  //   12: ff c1          inc ecx
+  //   14: 83 f9 64       cmp ecx, 100
+  //   17: 72 ee          jb 0x07
+  //   19: c6 04 17 01    mov byte ptr [rdi + rdx], 1
+  //   1d: 31 c0          xor eax, eax
+  //   1f: c3             ret
+  const repro = [
+    0x31, 0xc9, 0x31, 0xd2, 0x45, 0x31, 0xc0,
+    0x41, 0x83, 0xf8, 0x01, 0x73, 0x03, 0x41, 0xff, 0xc0,
+    0xff, 0xc2, 0xff, 0xc1, 0x83, 0xf9, 0x64, 0x72, 0xee,
+    0xc6, 0x04, 0x17, 0x01, 0x31, 0xc0, 0xc3,
+  ];
+  const params = [
+    {
+      reg: "rdi",
+      name: "buf",
+      kind: "ptr",
+      access: "write",
+      regions: ["scratch"],
+      span_bytes: { op: "const", value: 16 },
+      align: 1,
+      nullable: false,
+    },
+  ];
+  const returns = [
+    { reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+  ];
+  const res = verifyContractBytes(makeSmallContract(repro, params, returns), repro);
+  assert.equal(res.ok, false, "conditional inc that does not dominate back-edge must not bound loop trips");
+  assert.equal(res.code, "illegal-memory-access");
+});
+
+test("negative: DFS BVH certificate refuses clobbered split counts and stack-spill pointer alias writes", () => {
+  const { contract, code } = loadBundle("geom/bvh_build_sah@0.0.0");
+  assert.equal(verifyContractBytes(contract, code).ok, true);
+
+  // Helper to insert `patchBytes` at `insertAt` (0x4cc, strictly after all backward jumps except the
+  // final `0x526: jmp 0x56` and after `0x4c6: je 0x56`, and before `0x52b: exit`!).
+  // Only `0x59: je 0x52b` (at 0x59..0x5e, rel32 at 0x5b..0x5e) and `0x526: jmp 0x56` (rel32 at 0x527..0x52a)
+  // cross `0x4cc`! Adjust both rel32 displacements by `+delta` / `-delta`.
+  function injectAt0x4cc(patchBytes: readonly number[]): number[] {
+    const out = [...code.slice(0, 0x4cc), ...patchBytes, ...code.slice(0x4cc)];
+    const delta = patchBytes.length;
+    // Patch `0059: 0f 84 cc 04 00 00` (je 0x52b): rel32 at 0x5b..0x5e += delta
+    const jeRel =
+      (out[0x5b] as number) |
+      ((out[0x5c] as number) << 8) |
+      ((out[0x5d] as number) << 16) |
+      ((out[0x5e] as number) << 24);
+    const newJe = jeRel + delta;
+    out[0x5b] = newJe & 0xff;
+    out[0x5c] = (newJe >>> 8) & 0xff;
+    out[0x5d] = (newJe >>> 16) & 0xff;
+    out[0x5e] = (newJe >>> 24) & 0xff;
+    // Patch `0526: e9 2b fb ff ff` (jmp 0x56) now at `0x526 + delta`: rel32 -= delta
+    const jmpAt = 0x526 + delta;
+    const jmpRel =
+      (out[jmpAt + 1] as number) |
+      ((out[jmpAt + 2] as number) << 8) |
+      ((out[jmpAt + 3] as number) << 16) |
+      ((out[jmpAt + 4] as number) << 24);
+    const newJmp = jmpRel - delta;
+    out[jmpAt + 1] = newJmp & 0xff;
+    out[jmpAt + 2] = (newJmp >>> 8) & 0xff;
+    out[jmpAt + 3] = (newJmp >>> 16) & 0xff;
+    out[jmpAt + 4] = (newJmp >>> 24) & 0xff;
+    return out;
+  }
+
+  // Case A: clobber `r9d` (leftCount) after non-zero check and before child-node store:
+  //   `41 b9 00 ff 7f 00` -> `mov r9d, 0x7fff00`
+  const clobberCount = injectAt0x4cc([0x41, 0xb9, 0x00, 0xff, 0x7f, 0x00]);
+  const resA = verifyContractBytes(withSha(contract, clobberCount), clobberCount);
+  assert.equal(resA.ok, false, "clobbering leftCount between non-zero check and child store must fail closed");
+
+  // Case B: spill `rcx` (worklist pointer) into `[rsp+0x50]`, reload into `rax`, and corrupt `worklist[0]`:
+  //   `48 89 4c 24 50`          mov [rsp+0x50], rcx
+  //   `48 8b 44 24 50`          mov rax, [rsp+0x50]
+  //   `c7 00 00 ff 7f 00`       mov dword ptr [rax], 0x7fff00
+  const spillCorrupt = injectAt0x4cc([
+    0x48, 0x89, 0x4c, 0x24, 0x50,
+    0x48, 0x8b, 0x44, 0x24, 0x50,
+    0xc7, 0x00, 0x00, 0xff, 0x7f, 0x00,
+  ]);
+  const resB = verifyContractBytes(withSha(contract, spillCorrupt), spillCorrupt);
+  assert.equal(resB.ok, false, "corrupting worklist[0] via stack-spill pointer alias must fail closed");
 });

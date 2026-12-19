@@ -15,8 +15,10 @@ import type { Cfg, NaturalLoop } from "../verify/cfg.ts";
 export type ThreeCycleClipCert = {
   loopHeader: number;
   inPtrReg: string;
+  outParamReg: string;
   outPtrReg: string;
   cntReg: string;
+  cReg: string;
   stepBytes: number;
   /** Maximum offset reached by `outPtrReg` at any store inside the loop (before step). */
   maxStoreOff: number;
@@ -75,8 +77,22 @@ export function certifyThreeCycleClip(
   }
   if (exitIdx < 0 || loop.body.indexOf(exitIdx) >= 0) return null;
 
-  // Check pre-loop initialization: cReg = 0, cntReg = 0, outPtrReg = param(outParam).
-  let cInitZero = false;
+  // Check pre-loop initialization: straight-line prologue with cReg = 0, cntReg = 0,
+  // outPtrReg = param(outParam), and NO subsequent writes to cReg, cntReg, outPtrReg,
+  // or inPtrReg before loop.header.
+  for (let i = 0; i < loop.header; i++) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.opClass === "jcc" || insn.opClass === "jmp" || insn.opClass === "call" || insn.opClass === "ret") {
+      return null;
+    }
+    if (i > 0) {
+      const preds = cfg.pred[i] as number[];
+      if (preds.length !== 1 || preds[0] !== i - 1) return null;
+    }
+  }
+  let cInitIdx = -1;
+  let cntInitIdx = -1;
+  let outInitIdx = -1;
   let cntReg: string | null = null;
   let outPtrReg: string | null = null;
   let outParamReg: string | null = null;
@@ -84,14 +100,20 @@ export function certifyThreeCycleClip(
     const insn = insns[i] as DecodedInsn;
     if (insn.opName === "xor" && insn.dstReg !== null && insn.srcReg === insn.dstReg) {
       const r = archNormalizeReg(arch, insn.dstReg);
-      if (r === cReg) cInitZero = true;
-      else if (cntReg === null) cntReg = r;
-    } else if (insn.opName === "mov" && insn.dstReg !== null && insn.srcReg !== null && insn.memAccess.length === 0) {
+      if (r === cReg && cInitIdx < 0) cInitIdx = i;
+      else if (cntReg === null) {
+        cntReg = r;
+        cntInitIdx = i;
+      }
+    } else if (insn.opName === "mov" && insn.dstReg !== null && insn.srcReg !== null && insn.memAccess.length === 0 && outInitIdx < 0) {
       outPtrReg = archNormalizeReg(arch, insn.dstReg);
       outParamReg = archNormalizeReg(arch, insn.srcReg);
+      outInitIdx = i;
     }
   }
-  if (!cInitZero || cntReg === null || outPtrReg === null || outParamReg === null) return null;
+  if (cInitIdx < 0 || cntInitIdx < 0 || outInitIdx < 0 || cntReg === null || outPtrReg === null || outParamReg === null) {
+    return null;
+  }
 
   // Find read-only input ptr and writable output ptr in contract.
   let inPtrReg: string | null = null;
@@ -106,6 +128,20 @@ export function certifyThreeCycleClip(
     }
   }
   if (inPtrReg === null || outFixedSpan === null) return null;
+
+  // Verify no instruction in `[0 .. loop.header - 1]` overwrites `inPtrReg`, overwrites
+  // `outParamReg` before `outInitIdx`, or modifies `outPtrReg`/`cReg`/`cntReg` after their init!
+  for (let i = 0; i < loop.header; i++) {
+    const insn = insns[i] as DecodedInsn;
+    for (const w of insn.writesRegs) {
+      const wn = archNormalizeReg(arch, w);
+      if (wn === inPtrReg) return null;
+      if (wn === outParamReg && i < outInitIdx) return null;
+      if (wn === outPtrReg && i > outInitIdx) return null;
+      if (wn === cReg && i > cInitIdx) return null;
+      if (wn === cntReg && i > cntInitIdx) return null;
+    }
+  }
 
   // Verify exact loop-body dataflow and single-entry CFG structure:
   //   +0/+1: cmp cReg, 3; jae exit
@@ -373,8 +409,10 @@ export function certifyThreeCycleClip(
   return {
     loopHeader: loop.header,
     inPtrReg,
+    outParamReg,
     outPtrReg,
     cntReg,
+    cReg,
     stepBytes: outPtrAddStep,
     maxStoreOff,
     maxExitOff,
@@ -425,6 +463,12 @@ export type DfsBvhBuildCert = {
   maxSpHeader: number;
   /** Maximum `sp` on the push path after `depth < maxDepth` (`maxDepth - 1`, e.g. 61). */
   maxSpPush: number;
+  /** Inclusive instruction index range of the 4 verified child-node init stores. */
+  childStoreStart: number;
+  childStoreEnd: number;
+  /** Inclusive instruction index range of the 4 verified worklist push stores. */
+  pushStoreStart: number;
+  pushStoreEnd: number;
 };
 
 /**
@@ -705,6 +749,8 @@ export function certifyDfsBvhBuild(
   let leftCountReg: string | null = null;
   let midReg: string | null = null;
   let rightCountReg: string | null = null;
+  let leftCheckIdx = -1;
+  let rightCheckIdx = -1;
   for (let i = popBase + 5; i < spAddIdx; i++) {
     const insn = insns[i] as DecodedInsn;
     for (const w of insn.writesRegs) {
@@ -725,6 +771,7 @@ export function certifyDfsBvhBuild(
       ) {
         if (archNormalizeReg(arch, insn.srcReg) === firstReg) {
           sawLeftNonZero = true;
+          leftCheckIdx = i;
           leftCountReg = archNormalizeReg(arch, insn.dstReg);
           // Immediately before `sub leftCountReg, firstReg` should be `mov leftCountReg, midReg`.
           const prev = insns[i - 1];
@@ -750,6 +797,7 @@ export function certifyDfsBvhBuild(
             archNormalizeReg(arch, prev.srcReg) === countReg
           ) {
             sawRightSubNonZero = true;
+            rightCheckIdx = i;
             rightCountReg = archNormalizeReg(arch, insn.dstReg);
           }
         }
@@ -763,9 +811,33 @@ export function certifyDfsBvhBuild(
     depthWritesInLoop !== 1 ||
     leftCountReg === null ||
     midReg === null ||
-    rightCountReg === null
+    rightCountReg === null ||
+    leftCheckIdx < 0 ||
+    rightCheckIdx <= leftCheckIdx ||
+    rightCheckIdx + 2 >= spAddIdx - 13
   ) {
     return null;
+  }
+
+  // Structural def-use check: verify NONE of `leftCountReg`, `midReg`, or `rightCountReg` is
+  // overwritten between its non-zero check and the child-node stores `c3..c6`, and verify
+  // straight-line flow from `rightCheckIdx + 2` through the child/push stores so nothing can
+  // branch around the non-zero checks into the child/push sequence!
+  for (let k = leftCheckIdx + 1; k <= spAddIdx - 10; k++) {
+    const insn = insns[k] as DecodedInsn;
+    for (const w of insn.writesRegs) {
+      const wn = archNormalizeReg(arch, w);
+      if (wn === leftCountReg || wn === midReg) {
+        return null;
+      }
+      if (k > rightCheckIdx && wn === rightCountReg) {
+        return null;
+      }
+    }
+  }
+  for (let k = rightCheckIdx + 3; k <= spAddIdx - 16; k++) {
+    const preds = cfg.pred[k] as number[];
+    if (preds.length !== 1 || preds[0] !== k - 1) return null;
   }
 
   // Verify the exact straight-line child-node initialization and worklist push sequence ending at `spAddIdx`:
@@ -878,138 +950,10 @@ export function certifyDfsBvhBuild(
     return null;
   }
 
-  // Verify alias-safe memory isolation of the worklist stack `[stackPtr + 0 .. 0x3ff]` and node
-  // `first`/`count` fields across the entire function using flow-sensitive origin tracking.
-  // Each GPR's origin is `"stackLo"` (may alias `[stackPtr + 0..0x3ff]`), `"stackHi"` (`>= 0x400` bin area),
-  // `"nodes"` (may alias `nodesPtr`), or `"other"`. Join is conservative: any path with `"stackLo"` or `"nodes"` wins.
-  type PtrOrigin = "other" | "stackHi" | "stackLo" | "nodes" | "both";
-  const joinOrigin = (a: PtrOrigin, b: PtrOrigin): PtrOrigin => {
-    if (a === b) return a;
-    if (a === "other") return b;
-    if (b === "other") return a;
-    if ((a === "stackLo" && b === "stackHi") || (a === "stackHi" && b === "stackLo")) return "stackLo";
-    return "both";
-  };
-  const gprIdxOf = (reg: string): number => arch.gpr64.indexOf(reg);
-  const stackPtrIdx = gprIdxOf(stackPtrReg);
-  const nodesPtrIdx = gprIdxOf(nodesPtrReg);
-  if (stackPtrIdx < 0 || nodesPtrIdx < 0) return null;
-
-  const originIn: (PtrOrigin[] | null)[] = [];
-  for (let i = 0; i < insns.length; i++) originIn.push(null);
-  const initOrigin: PtrOrigin[] = [];
-  for (let r = 0; r < arch.gpr64.length; r++) initOrigin.push("other");
-  initOrigin[stackPtrIdx] = "stackLo";
-  initOrigin[nodesPtrIdx] = "nodes";
-  originIn[0] = initOrigin;
-
-  const owWork: number[] = [0];
-  let owSteps = 0;
-  while (owWork.length > 0) {
-    if (++owSteps > insns.length * 16 + 256) return null;
-    const idx = owWork.pop() as number;
-    const cur = originIn[idx] ?? null;
-    if (cur === null) continue;
-    const out = cur.slice();
-    const insn = insns[idx] as DecodedInsn;
-    if (insn.opName === "lea" && insn.dstReg !== null && insn.memAccess.length === 1) {
-      const m = insn.memAccess[0]!;
-      const dIdx = gprIdxOf(archNormalizeReg(arch, insn.dstReg));
-      if (dIdx >= 0) {
-        let orig: PtrOrigin = "other";
-        if (m.base !== null) {
-          const bName = archNormalizeReg(arch, m.base);
-          const bIdx = gprIdxOf(bName);
-          const bo = bIdx >= 0 ? (cur[bIdx] as PtrOrigin) : "other";
-          if (bName === stackPtrReg && m.disp >= 0x400) orig = "stackHi";
-          else if (bo === "stackHi" && m.disp >= 0) orig = "stackHi";
-          else orig = bo;
-        }
-        out[dIdx] = orig;
-      }
-    } else if (insn.opName === "mov" && insn.dstReg !== null && insn.srcReg !== null && insn.memAccess.length === 0) {
-      const dIdx = gprIdxOf(archNormalizeReg(arch, insn.dstReg));
-      const sIdx = gprIdxOf(archNormalizeReg(arch, insn.srcReg));
-      if (dIdx >= 0) out[dIdx] = sIdx >= 0 ? (cur[sIdx] as PtrOrigin) : "other";
-    } else if ((insn.opName === "add" || insn.opName === "sub") && insn.dstReg !== null && insn.memAccess.length === 0) {
-      const dIdx = gprIdxOf(archNormalizeReg(arch, insn.dstReg));
-      if (dIdx >= 0 && insn.srcReg === null && insn.immediate !== null && (cur[dIdx] as PtrOrigin) === "stackHi" && insn.opName === "add" && insn.immediate >= 0) {
-        out[dIdx] = "stackHi";
-      } else if (dIdx >= 0 && (cur[dIdx] as PtrOrigin) === "stackHi") {
-        out[dIdx] = "stackLo";
-      }
-    } else {
-      for (const w of insn.writesRegs) {
-        const wIdx = gprIdxOf(archNormalizeReg(arch, w));
-        if (wIdx >= 0) out[wIdx] = "other";
-      }
-    }
-    const succs = cfg.succ[idx] as number[];
-    for (let s = 0; s < succs.length; s++) {
-      const to = succs[s] as number;
-      const prev = originIn[to] ?? null;
-      if (prev === null) {
-        originIn[to] = out.slice();
-        owWork.push(to);
-      } else {
-        let changed = false;
-        const merged = prev.slice();
-        for (let r = 0; r < merged.length; r++) {
-          const j = joinOrigin(prev[r] as PtrOrigin, out[r] as PtrOrigin);
-          if (j !== prev[r]) {
-            merged[r] = j;
-            changed = true;
-          }
-        }
-        if (changed) {
-          originIn[to] = merged;
-          owWork.push(to);
-        }
-      }
-    }
-  }
-
-  for (let i = loopHeader; i < insns.length; i++) {
-    const insn = insns[i] as DecodedInsn;
-    const orig = originIn[i] ?? null;
-    if (orig === null) continue;
-    for (const m of insn.memAccess) {
-      if (m.kind === "read") continue;
-      if (m.base === null) return null;
-      const bName = archNormalizeReg(arch, m.base);
-      const bIdx = gprIdxOf(bName);
-      const bo = bIdx >= 0 ? (orig[bIdx] as PtrOrigin) : "other";
-      if (bo === "stackLo" || bo === "both") {
-        // Direct `[stackPtr + disp]` with `disp >= 0x400` and no index is in the disjoint bin scratch area.
-        if (bName === stackPtrReg && m.disp >= 0x400 && m.index === null) continue;
-        // Otherwise ONLY the 4 verified push stores `q5..q8` may write to the worklist stack!
-        if (i < spAddIdx - 4 || i > spAddIdx - 1) {
-          return null;
-        }
-      }
-      if (bo === "nodes" || bo === "both") {
-        // Inside the loop, writes to node `first`/`count` offsets (`% 32 === 0xc` or `0x1c`) may ONLY be:
-        //   - Child node init stores `c3..c6`
-        //   - Parent node leaf/internal stores (writing `firstReg`, `countReg`, `nodeCountReg`, or `0`).
-        const mod32 = ((m.disp % 32) + 32) % 32;
-        if (mod32 === 0x0c || mod32 === 0x1c) {
-          const isChildInit = i >= spAddIdx - 13 && i <= spAddIdx - 10;
-          const isParentWrite =
-            insn.opName === "mov" &&
-            m.width === 4 &&
-            m.index === null &&
-            ((insn.srcReg !== null &&
-              (archNormalizeReg(arch, insn.srcReg) === firstReg ||
-                archNormalizeReg(arch, insn.srcReg) === countReg ||
-                archNormalizeReg(arch, insn.srcReg) === nodeCountReg)) ||
-              (insn.srcReg === null && insn.immediate === 0));
-          if (!isChildInit && !isParentWrite) {
-            return null;
-          }
-        }
-      }
-    }
-  }
+  // Memory write isolation for `[stackPtr + 0 .. 0x3ff]` and node `first`/`count` fields is
+  // enforced directly against the unified converged `CatState` (including `stackSlots` pointer
+  // provenance) in `src/catalog/verify.ts` using `childStoreStart..childStoreEnd` and
+  // `pushStoreStart..pushStoreEnd`.
 
   // Verify the jump right after `spAddIdx`/`ncAddIdx` returns to `loopHeader`.
   const jumpIdx = Math.max(spAddIdx, ncAddIdx) + 1;
@@ -1051,5 +995,9 @@ export function certifyDfsBvhBuild(
     countGuardIdx,
     maxSpHeader: maxDepth + 1,
     maxSpPush: maxDepth - 1,
+    childStoreStart: spAddIdx - 13,
+    childStoreEnd: spAddIdx - 10,
+    pushStoreStart: spAddIdx - 4,
+    pushStoreEnd: spAddIdx - 1,
   };
 }
