@@ -26,7 +26,7 @@ import {
   writeSync,
   type Stats,
 } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 import { allCasesPassed, digestBytes, receiptAuthentic, type Receipt, type SealedReceipt } from "../receipt/receipt.ts";
 import type { ProjectFile } from "../project/project.ts";
@@ -415,7 +415,8 @@ export function writeProjectText(dir: string, parts: readonly string[], text: st
   // A directory that resolves outside the project would put the text somewhere the project
   // does not own, even when no single entry on the way is a link.
   const resolved = realpathSync(parent);
-  if (resolved !== root && resolved.startsWith(root + "/") === false) {
+  const prefix = root.endsWith(sep) ? root : root + sep;
+  if (resolved !== root && resolved.startsWith(prefix) === false) {
     return {
       ok: false,
       code: "project-symlink",
