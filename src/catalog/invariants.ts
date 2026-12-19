@@ -107,148 +107,250 @@ export function certifyThreeCycleClip(
   }
   if (inPtrReg === null || outFixedSpan === null) return null;
 
-  // Ensure the loop body never writes to `inPtrReg` (read-only input), only steps `cReg`
-  // once by +1 at the end, and contains exactly two conditional write blocks guarded by
-  // `test b0, b0; je` and `cmp b0, b1; je` where b0 and b1 come from identical `ucomiss` +
-  // `setcc` on `[inPtr + cReg*16]` and `[inPtr + ((cReg+1)%3)*16]`.
-  const body = loop.body.slice().sort((a, b) => a - b);
-  let loadCount = 0;
-  let setccRegs: string[] = [];
-  let setccCond: string | null = null;
-  let ucomissRhs: string | null = null;
-  let writeSites: number[] = [];
-  let outPtrAddStep: number | null = null;
-  let outPtrAdds = 0;
-  let cntIncs = 0;
-  let cIncs = 0;
-  let sawMod3 = false;
+  // Verify exact loop-body dataflow and single-entry CFG structure:
+  //   +0/+1: cmp cReg, 3; jae exit
+  //   +2..+4: mov idx0, cReg; shl idx0, 4; movaps v0, [inPtr + idx0]
+  //   +5..+10: lea idx1, [cReg+1]; cmp idx1, 3; jne +2; xor idx1, idx1; shl idx1, 4; movaps v1, [inPtr + idx1]
+  //   +11..+12: identical pure XMM extraction v0 -> c0 and v1 -> c1
+  //   +13..+15: xor b0, b0; ucomiss c0, rhs; setcc b0
+  //   +16..+18: xor b1, b1; ucomiss c1, rhs; setcc b1  (same rhs, same setcc condition)
+  //   +19..+20: test b0, b0; je guard1
+  //   +21..+23: movaps [outPtr], ...; add outPtr, step; inc cnt
+  //   guard1/+1: cmp b0, b1; je latch
+  //   guard1+2..latch-1: pure straight-line math + single (movaps [outPtr], ...; add outPtr, step; inc cnt)
+  //   latch/+1: inc cReg; jmp header
+  const h = loop.header;
+  if (h + 26 >= insns.length) return null;
 
-  for (const idx of body) {
-    const insn = insns[idx] as DecodedInsn;
-    // No writes through inPtrReg.
-    for (const m of insn.memAccess) {
-      if (m.kind !== "read" && m.base !== null && archNormalizeReg(arch, m.base) === inPtrReg) {
-        return null;
-      }
-    }
-    // Check loads from inPtrReg.
-    if (insn.opClass === "sse_mov" && insn.memAccess.length === 1) {
-      const m = insn.memAccess[0]!;
-      if (m.kind === "read" && m.base !== null && archNormalizeReg(arch, m.base) === inPtrReg) {
-        loadCount += 1;
-      } else if (m.kind === "write" && m.base !== null && archNormalizeReg(arch, m.base) === outPtrReg && m.disp === 0 && m.index === null) {
-        writeSites.push(idx);
-      } else {
-        return null;
-      }
-    }
-    // Check `cmp r9d, 3; jne ...; xor r9d, r9d` mod-3 wrap for vertex (i+1)%3.
-    if (
-      insn.opName === "cmp" &&
-      insn.dstReg !== null &&
-      archNormalizeReg(arch, insn.dstReg) !== cReg &&
-      insn.immediate === 3
-    ) {
-      const next1 = insns[idx + 1];
-      const next2 = insns[idx + 2];
-      if (
-        next1 !== undefined &&
-        next1.opClass === "jcc" &&
-        next1.condition === "ne" &&
-        next2 !== undefined &&
-        next2.opName === "xor" &&
-        next2.dstReg !== null &&
-        next2.srcReg === next2.dstReg &&
-        archNormalizeReg(arch, next2.dstReg) === archNormalizeReg(arch, insn.dstReg)
-      ) {
-        sawMod3 = true;
-      }
-    }
-    if (insn.opName === "ucomiss" && insn.srcReg !== null) {
-      if (ucomissRhs === null) ucomissRhs = insn.srcReg;
-      else if (ucomissRhs !== insn.srcReg) return null;
-    }
-    if (insn.opName === "setcc" && insn.dstReg !== null) {
-      // Extract the 0f 9x opcode byte from bytesHex so both setcc sites match the same condition.
-      const parts = insn.bytesHex.trim().split(" ");
-      const opByte = parts.length >= 2 ? parts[parts.length - 2] : "";
-      if (setccCond === null) setccCond = opByte ?? "";
-      else if (setccCond !== opByte) return null;
-      setccRegs.push(archNormalizeReg(arch, insn.dstReg));
-    }
-    // Track writes to outPtrReg, cntReg, cReg.
-    for (const w of insn.writesRegs) {
-      const wn = archNormalizeReg(arch, w);
-      if (wn === outPtrReg) {
-        if (insn.opName !== "add" || insn.srcReg !== null || insn.immediate === null || insn.immediate <= 0) {
-          return null;
-        }
-        if (outPtrAddStep === null) outPtrAddStep = insn.immediate;
-        else if (outPtrAddStep !== insn.immediate) return null;
-        outPtrAdds += 1;
-      } else if (wn === cntReg) {
-        if (insn.opName !== "inc") return null;
-        cntIncs += 1;
-      } else if (wn === cReg) {
-        if (insn.opName !== "inc") return null;
-        cIncs += 1;
-      }
-    }
+  const isSingleFallthrough = (idx: number): boolean => {
+    const preds = cfg.pred[idx] as number[];
+    return preds.length === 1 && preds[0] === idx - 1;
+  };
+
+  const i2 = insns[h + 2] as DecodedInsn;   // mov idx0, cReg
+  const i3 = insns[h + 3] as DecodedInsn;   // shl idx0, 4
+  const i4 = insns[h + 4] as DecodedInsn;   // movaps v0, [inPtr + idx0]
+  if (
+    !isSingleFallthrough(h + 2) || !isSingleFallthrough(h + 3) || !isSingleFallthrough(h + 4) ||
+    i2.opName !== "mov" || i2.dstReg === null || i2.srcReg === null || i2.memAccess.length !== 0 ||
+    archNormalizeReg(arch, i2.srcReg) !== cReg ||
+    i3.opName !== "shl" || i3.dstReg === null || archNormalizeReg(arch, i3.dstReg) !== archNormalizeReg(arch, i2.dstReg) || i3.immediate !== 4 ||
+    i4.opClass !== "sse_mov" || i4.dstReg === null || i4.memAccess.length !== 1 ||
+    i4.memAccess[0]!.kind !== "read" || i4.memAccess[0]!.base === null ||
+    archNormalizeReg(arch, i4.memAccess[0]!.base) !== inPtrReg ||
+    i4.memAccess[0]!.index === null || archNormalizeReg(arch, i4.memAccess[0]!.index) !== archNormalizeReg(arch, i2.dstReg) ||
+    i4.memAccess[0]!.scale !== 1 || i4.memAccess[0]!.disp !== 0
+  ) {
+    return null;
+  }
+  const v0Xmm = i4.dstReg;
+
+  const i5 = insns[h + 5] as DecodedInsn;   // lea idx1, [cReg + 1]
+  const i6 = insns[h + 6] as DecodedInsn;   // cmp idx1, 3
+  const i7 = insns[h + 7] as DecodedInsn;   // jne (h + 9)
+  const i8 = insns[h + 8] as DecodedInsn;   // xor idx1, idx1
+  const i9 = insns[h + 9] as DecodedInsn;   // shl idx1, 4
+  const i10 = insns[h + 10] as DecodedInsn; // movaps v1, [inPtr + idx1]
+  if (
+    !isSingleFallthrough(h + 5) || !isSingleFallthrough(h + 6) || !isSingleFallthrough(h + 7) ||
+    !isSingleFallthrough(h + 8) || !isSingleFallthrough(h + 10) ||
+    i5.opName !== "lea" || i5.dstReg === null || i5.memAccess.length !== 1 ||
+    i5.memAccess[0]!.base === null || archNormalizeReg(arch, i5.memAccess[0]!.base) !== cReg ||
+    i5.memAccess[0]!.index !== null || i5.memAccess[0]!.disp !== 1
+  ) {
+    return null;
+  }
+  const idx1Reg = archNormalizeReg(arch, i5.dstReg);
+  if (
+    idx1Reg === cReg ||
+    i6.opName !== "cmp" || i6.dstReg === null || archNormalizeReg(arch, i6.dstReg) !== idx1Reg || i6.immediate !== 3 ||
+    i7.opClass !== "jcc" || i7.condition !== "ne" || i7.branchTarget !== i9.offset ||
+    i8.opName !== "xor" || i8.dstReg === null || i8.srcReg !== i8.dstReg || archNormalizeReg(arch, i8.dstReg) !== idx1Reg ||
+    i9.opName !== "shl" || i9.dstReg === null || archNormalizeReg(arch, i9.dstReg) !== idx1Reg || i9.immediate !== 4 ||
+    i10.opClass !== "sse_mov" || i10.dstReg === null || i10.memAccess.length !== 1 ||
+    i10.memAccess[0]!.kind !== "read" || i10.memAccess[0]!.base === null ||
+    archNormalizeReg(arch, i10.memAccess[0]!.base) !== inPtrReg ||
+    i10.memAccess[0]!.index === null || archNormalizeReg(arch, i10.memAccess[0]!.index) !== idx1Reg ||
+    i10.memAccess[0]!.scale !== 1 || i10.memAccess[0]!.disp !== 0
+  ) {
+    return null;
+  }
+  const i9Preds = cfg.pred[h + 9] as number[];
+  if (i9Preds.length !== 2 || i9Preds.indexOf(h + 7) < 0 || i9Preds.indexOf(h + 8) < 0) {
+    return null;
+  }
+  const v1Xmm = i10.dstReg;
+  if (v1Xmm === v0Xmm) return null;
+
+  // Identical coordinate extraction from v0 -> c0 and v1 -> c1.
+  const i11 = insns[h + 11] as DecodedInsn;
+  const i12 = insns[h + 12] as DecodedInsn;
+  if (
+    !isSingleFallthrough(h + 11) || !isSingleFallthrough(h + 12) ||
+    i11.opName !== i12.opName ||
+    i11.opClass !== "sse_mov" ||
+    i11.memAccess.length !== 0 || i12.memAccess.length !== 0 ||
+    i11.dstReg === null || i11.srcReg !== v0Xmm ||
+    i12.dstReg === null || i12.srcReg !== v1Xmm ||
+    i11.dstReg === i12.dstReg || i11.dstReg === v1Xmm
+  ) {
+    return null;
+  }
+  const c0Xmm = i11.dstReg;
+  const c1Xmm = i12.dstReg;
+
+  // Predicate 0 (`xor b0, b0; ucomiss c0, rhs; setcc b0`) and Predicate 1 (`xor b1, b1; ucomiss c1, rhs; setcc b1`).
+  const i13 = insns[h + 13] as DecodedInsn;
+  const i14 = insns[h + 14] as DecodedInsn;
+  const i15 = insns[h + 15] as DecodedInsn;
+  const i16 = insns[h + 16] as DecodedInsn;
+  const i17 = insns[h + 17] as DecodedInsn;
+  const i18 = insns[h + 18] as DecodedInsn;
+  for (let k = h + 13; k <= h + 19; k++) {
+    if (!isSingleFallthrough(k)) return null;
+  }
+  if (
+    i13.opName !== "xor" || i13.dstReg === null || i13.srcReg !== i13.dstReg ||
+    i14.opName !== "ucomiss" || i14.dstReg !== c0Xmm || i14.srcReg === null || i14.memAccess.length !== 0 ||
+    i15.opName !== "setcc" || i15.dstReg === null ||
+    archNormalizeReg(arch, i15.dstReg) !== archNormalizeReg(arch, i13.dstReg)
+  ) {
+    return null;
+  }
+  const rhsXmm = i14.srcReg;
+  const b0 = archNormalizeReg(arch, i15.dstReg);
+  const parts0 = i15.bytesHex.trim().split(" ");
+  const opByte0 = parts0.length >= 2 ? (parts0[parts0.length - 2] ?? "") : "";
+  if (
+    opByte0.length === 0 ||
+    i16.opName !== "xor" || i16.dstReg === null || i16.srcReg !== i16.dstReg ||
+    i17.opName !== "ucomiss" || i17.dstReg !== c1Xmm || i17.srcReg !== rhsXmm || i17.memAccess.length !== 0 ||
+    i18.opName !== "setcc" || i18.dstReg === null ||
+    archNormalizeReg(arch, i18.dstReg) !== archNormalizeReg(arch, i16.dstReg)
+  ) {
+    return null;
+  }
+  const b1 = archNormalizeReg(arch, i18.dstReg);
+  const parts1 = i18.bytesHex.trim().split(" ");
+  const opByte1 = parts1.length >= 2 ? (parts1[parts1.length - 2] ?? "") : "";
+  if (b0 === b1 || opByte0 !== opByte1) return null;
+  if (rhsXmm === v0Xmm || rhsXmm === v1Xmm || rhsXmm === c0Xmm || rhsXmm === c1Xmm) return null;
+
+  // Guard 0 (`test b0, b0; je guard1`) and Emission block 0 (`movaps [outPtr], ...; add outPtr, step; inc cnt`).
+  const guard0Idx = h + 19;
+  const jcc0Idx = h + 20;
+  const w0Idx = h + 21;
+  const add0Idx = h + 22;
+  const inc0Idx = h + 23;
+  const guard1Idx = h + 24;
+  const jcc1Idx = h + 25;
+  const g0 = insns[guard0Idx] as DecodedInsn;
+  const j0 = insns[jcc0Idx] as DecodedInsn;
+  const w0 = insns[w0Idx] as DecodedInsn;
+  const a0 = insns[add0Idx] as DecodedInsn;
+  const n0 = insns[inc0Idx] as DecodedInsn;
+  const g1 = insns[guard1Idx] as DecodedInsn;
+  const j1 = insns[jcc1Idx] as DecodedInsn;
+  if (
+    !isSingleFallthrough(jcc0Idx) || !isSingleFallthrough(w0Idx) || !isSingleFallthrough(add0Idx) || !isSingleFallthrough(inc0Idx) ||
+    g0.opName !== "test" || g0.dstReg === null || g0.srcReg !== g0.dstReg || archNormalizeReg(arch, g0.dstReg) !== b0 ||
+    j0.opClass !== "jcc" || j0.condition !== "e" || j0.branchTarget !== g1.offset ||
+    w0.opClass !== "sse_mov" || w0.memAccess.length !== 1 ||
+    w0.memAccess[0]!.kind !== "write" || w0.memAccess[0]!.base === null ||
+    archNormalizeReg(arch, w0.memAccess[0]!.base) !== outPtrReg ||
+    w0.memAccess[0]!.disp !== 0 || w0.memAccess[0]!.index !== null ||
+    a0.opName !== "add" || a0.dstReg === null || archNormalizeReg(arch, a0.dstReg) !== outPtrReg ||
+    a0.srcReg !== null || a0.immediate === null || a0.immediate <= 0 ||
+    n0.opName !== "inc" || n0.dstReg === null || archNormalizeReg(arch, n0.dstReg) !== cntReg
+  ) {
+    return null;
+  }
+  const outPtrAddStep = a0.immediate;
+  const g1Preds = cfg.pred[guard1Idx] as number[];
+  if (g1Preds.length !== 2 || g1Preds.indexOf(jcc0Idx) < 0 || g1Preds.indexOf(inc0Idx) < 0) {
+    return null;
   }
 
+  // Guard 1 (`cmp b0, b1; je latch`).
   if (
-    loadCount !== 2 ||
-    !sawMod3 ||
-    setccRegs.length !== 2 ||
-    setccRegs[0] === setccRegs[1] ||
-    writeSites.length !== 2 ||
-    outPtrAdds !== 2 ||
-    cntIncs !== 2 ||
-    cIncs !== 1 ||
-    outPtrAddStep === null
+    !isSingleFallthrough(jcc1Idx) ||
+    g1.opName !== "cmp" || g1.dstReg === null || g1.srcReg === null ||
+    !((archNormalizeReg(arch, g1.dstReg) === b0 && archNormalizeReg(arch, g1.srcReg) === b1) ||
+      (archNormalizeReg(arch, g1.dstReg) === b1 && archNormalizeReg(arch, g1.srcReg) === b0)) ||
+    j1.opClass !== "jcc" || j1.condition !== "e" || j1.branchTarget === null
   ) {
     return null;
   }
 
-  const b0 = setccRegs[0] as string;
-  const b1 = setccRegs[1] as string;
-  const w0 = writeSites[0] as number;
-  const w1 = writeSites[1] as number;
-
-  // Verify write 0 is guarded by `test b0, b0; je` jumping past write 0 + add + inc,
-  // and write 1 is guarded by `cmp b0, b1; je` jumping past write 1 + add + inc.
-  let guard0Ok = false;
-  let guard1Ok = false;
-  for (const idx of body) {
-    const insn = insns[idx] as DecodedInsn;
-    const next = insns[idx + 1];
-    if (next === undefined || next.opClass !== "jcc" || next.condition !== "e" || next.branchTarget === null) {
-      continue;
-    }
-    if (
-      insn.opName === "test" &&
-      insn.dstReg !== null &&
-      insn.srcReg === insn.dstReg &&
-      archNormalizeReg(arch, insn.dstReg) === b0 &&
-      idx + 1 < w0 &&
-      next.branchTarget > (insns[w0 + 2] as DecodedInsn).offset &&
-      next.branchTarget <= (insns[w1] as DecodedInsn).offset
-    ) {
-      guard0Ok = true;
-    }
-    if (
-      insn.opName === "cmp" &&
-      insn.dstReg !== null &&
-      insn.srcReg !== null &&
-      ((archNormalizeReg(arch, insn.dstReg) === b0 && archNormalizeReg(arch, insn.srcReg) === b1) ||
-        (archNormalizeReg(arch, insn.dstReg) === b1 && archNormalizeReg(arch, insn.srcReg) === b0)) &&
-      idx + 1 < w1 &&
-      next.branchTarget > (insns[w1 + 2] as DecodedInsn).offset
-    ) {
-      guard1Ok = true;
+  // Locate latch (`inc cReg; jmp header`) at `j1.branchTarget`.
+  let latchIdx = -1;
+  for (let i = jcc1Idx + 1; i < insns.length; i++) {
+    if ((insns[i] as DecodedInsn).offset === j1.branchTarget) {
+      latchIdx = i;
+      break;
     }
   }
-  if (!guard0Ok || !guard1Ok) return null;
+  if (latchIdx < jcc1Idx + 4 || latchIdx + 1 >= insns.length) return null;
+  const latchInc = insns[latchIdx] as DecodedInsn;
+  const latchJmp = insns[latchIdx + 1] as DecodedInsn;
+  if (
+    latchInc.opName !== "inc" || latchInc.dstReg === null || archNormalizeReg(arch, latchInc.dstReg) !== cReg ||
+    latchJmp.opClass !== "jmp" || latchJmp.branchTarget !== headerInsn.offset ||
+    !isSingleFallthrough(latchIdx + 1)
+  ) {
+    return null;
+  }
+  const latchPreds = cfg.pred[latchIdx] as number[];
+  if (latchPreds.length !== 2 || latchPreds.indexOf(jcc1Idx) < 0 || latchPreds.indexOf(latchIdx - 1) < 0) {
+    return null;
+  }
+
+  // Verify emission block 1 (`jcc1Idx + 1 .. latchIdx - 1`): straight-line, no branches,
+  // single store `[outPtr]` + `add outPtr, step` + `inc cnt`, and no writes to `inPtrReg`, `rhsXmm`, `cReg`, `b0`, or `b1`.
+  let emit1Writes = 0;
+  let emit1Adds = 0;
+  let emit1Incs = 0;
+  for (let k = jcc1Idx + 1; k < latchIdx; k++) {
+    if (!isSingleFallthrough(k)) return null;
+    const insn = insns[k] as DecodedInsn;
+    if (insn.opClass === "jcc" || insn.opClass === "jmp" || insn.opClass === "call" || insn.opClass === "ret") {
+      return null;
+    }
+    if (insn.memAccess.length > 0) {
+      if (
+        insn.opClass === "sse_mov" &&
+        insn.memAccess.length === 1 &&
+        insn.memAccess[0]!.kind === "write" &&
+        insn.memAccess[0]!.base !== null &&
+        archNormalizeReg(arch, insn.memAccess[0]!.base) === outPtrReg &&
+        insn.memAccess[0]!.disp === 0 &&
+        insn.memAccess[0]!.index === null
+      ) {
+        emit1Writes += 1;
+      } else {
+        return null;
+      }
+    }
+    for (const w of insn.writesRegs) {
+      if (w === rhsXmm) return null;
+      const wn = archNormalizeReg(arch, w);
+      if (wn === inPtrReg || wn === cReg || wn === b0 || wn === b1) return null;
+      if (wn === outPtrReg) {
+        if (insn.opName !== "add" || insn.srcReg !== null || insn.immediate !== outPtrAddStep) return null;
+        emit1Adds += 1;
+      } else if (wn === cntReg) {
+        if (insn.opName !== "inc") return null;
+        emit1Incs += 1;
+      }
+    }
+  }
+  if (emit1Writes !== 1 || emit1Adds !== 1 || emit1Incs !== 1) return null;
+
+  // Confirm the loop body contains ONLY `[h .. latchIdx + 1]` and no hidden extra instructions.
+  const body = loop.body.slice().sort((a, b) => a - b);
+  if (body.length !== latchIdx + 1 - h + 1 || body[0] !== h || body[body.length - 1] !== latchIdx + 1) {
+    return null;
+  }
 
   // Exhaustively evaluate all 2^3 = 8 boolean assignments (p0, p1, p2) to confirm max emissions.
   let maxEmissions = 0;
@@ -593,13 +695,16 @@ export function certifyDfsBvhBuild(
   if (spAddIdx < 0 || ncAddIdx < 0 || Math.abs(spAddIdx - ncAddIdx) !== 1) return null;
 
   // Verify the push block sits strictly after depthGuardIdx and has:
-  //   - `test leftCount, leftCount; je header`
-  //   - `sub rightCount, leftCount; test rightCount, rightCount; je header`
+  //   - `sub leftCountReg, firstReg; test leftCountReg, leftCountReg; je header`
+  //   - `mov rightCountReg, countReg; sub rightCountReg, leftCountReg; test rightCountReg, rightCountReg; je header`
   //   - `inc depthReg` (and depthReg is not modified elsewhere between pop and push)
   let sawLeftNonZero = false;
   let sawRightSubNonZero = false;
   let sawDepthInc = false;
   let depthWritesInLoop = 0;
+  let leftCountReg: string | null = null;
+  let midReg: string | null = null;
+  let rightCountReg: string | null = null;
   for (let i = popBase + 5; i < spAddIdx; i++) {
     const insn = insns[i] as DecodedInsn;
     for (const w of insn.writesRegs) {
@@ -620,26 +725,287 @@ export function certifyDfsBvhBuild(
       ) {
         if (archNormalizeReg(arch, insn.srcReg) === firstReg) {
           sawLeftNonZero = true;
-        } else if (sawLeftNonZero) {
-          sawRightSubNonZero = true;
+          leftCountReg = archNormalizeReg(arch, insn.dstReg);
+          // Immediately before `sub leftCountReg, firstReg` should be `mov leftCountReg, midReg`.
+          const prev = insns[i - 1];
+          if (
+            prev !== undefined &&
+            prev.opName === "mov" &&
+            prev.dstReg !== null &&
+            prev.srcReg !== null &&
+            prev.memAccess.length === 0 &&
+            archNormalizeReg(arch, prev.dstReg) === leftCountReg
+          ) {
+            midReg = archNormalizeReg(arch, prev.srcReg);
+          }
+        } else if (sawLeftNonZero && leftCountReg !== null && archNormalizeReg(arch, insn.srcReg) === leftCountReg) {
+          const prev = insns[i - 1];
+          if (
+            prev !== undefined &&
+            prev.opName === "mov" &&
+            prev.dstReg !== null &&
+            prev.srcReg !== null &&
+            prev.memAccess.length === 0 &&
+            archNormalizeReg(arch, prev.dstReg) === archNormalizeReg(arch, insn.dstReg) &&
+            archNormalizeReg(arch, prev.srcReg) === countReg
+          ) {
+            sawRightSubNonZero = true;
+            rightCountReg = archNormalizeReg(arch, insn.dstReg);
+          }
         }
       }
     }
   }
-  if (!sawLeftNonZero || !sawRightSubNonZero || !sawDepthInc || depthWritesInLoop !== 1) {
+  if (
+    !sawLeftNonZero ||
+    !sawRightSubNonZero ||
+    !sawDepthInc ||
+    depthWritesInLoop !== 1 ||
+    leftCountReg === null ||
+    midReg === null ||
+    rightCountReg === null
+  ) {
     return null;
   }
 
-  // Verify no stray writes into stack slots `[stackPtr + 0 .. 0x3ff]` outside init and the
-  // two child pushes right before `spAddIdx`.
-  // Check that every non-init write to `stackPtr` uses `disp >= 0x400` or occurs in `[spAddIdx-9, spAddIdx]`.
+  // Verify the exact straight-line child-node initialization and worklist push sequence ending at `spAddIdx`:
+  //   c0..c6 (spAddIdx-16 .. spAddIdx-10):
+  //     mov tmp, nodeCountReg; shl tmp, 5; lea childPtr, [nodesPtr + tmp]
+  //     mov [childPtr+0x0c], firstReg; mov [childPtr+0x1c], leftCountReg
+  //     mov [childPtr+0x2c], midReg;   mov [childPtr+0x3c], rightCountReg
+  //   q0..q8 (spAddIdx-9 .. spAddIdx-1):
+  //     inc depthReg
+  //     mov tmp, spReg; shl tmp, 4; lea pushPtr, [stackPtr + tmp]
+  //     lea child1Reg, [nodeCountReg + 1]
+  //     mov [pushPtr+0x00], child1Reg; mov [pushPtr+0x04], depthReg
+  //     mov [pushPtr+0x10], nodeCountReg; mov [pushPtr+0x14], depthReg
+  if (spAddIdx < popBase + 16) return null;
+  // Require single-entry straight-line flow across `[spAddIdx - 16 .. max(spAddIdx, ncAddIdx) + 1]`.
+  const pushSeqStart = spAddIdx - 16;
+  const pushSeqEnd = Math.max(spAddIdx, ncAddIdx) + 1;
+  for (let k = pushSeqStart + 1; k <= pushSeqEnd; k++) {
+    const preds = cfg.pred[k] as number[];
+    if (preds.length !== 1 || preds[0] !== k - 1) return null;
+  }
+
+  const c0 = insns[spAddIdx - 16] as DecodedInsn;
+  const c1 = insns[spAddIdx - 15] as DecodedInsn;
+  const c2 = insns[spAddIdx - 14] as DecodedInsn;
+  const c3 = insns[spAddIdx - 13] as DecodedInsn;
+  const c4 = insns[spAddIdx - 12] as DecodedInsn;
+  const c5 = insns[spAddIdx - 11] as DecodedInsn;
+  const c6 = insns[spAddIdx - 10] as DecodedInsn;
+  if (
+    c0.opName !== "mov" || c0.dstReg === null || c0.srcReg === null || c0.memAccess.length !== 0 ||
+    archNormalizeReg(arch, c0.srcReg) !== nodeCountReg ||
+    c1.opName !== "shl" || c1.dstReg === null || archNormalizeReg(arch, c1.dstReg) !== archNormalizeReg(arch, c0.dstReg) || c1.immediate !== 5 ||
+    c2.opName !== "lea" || c2.dstReg === null || c2.memAccess.length !== 1 ||
+    c2.memAccess[0]!.base === null || archNormalizeReg(arch, c2.memAccess[0]!.base) !== nodesPtrReg ||
+    c2.memAccess[0]!.index === null || archNormalizeReg(arch, c2.memAccess[0]!.index) !== archNormalizeReg(arch, c0.dstReg) ||
+    c2.memAccess[0]!.scale !== 1 || c2.memAccess[0]!.disp !== 0
+  ) {
+    return null;
+  }
+  const childPtrReg = archNormalizeReg(arch, c2.dstReg);
+  const checkChildStore = (ins: DecodedInsn, disp: number, srcExpected: string): boolean =>
+    ins.opName === "mov" &&
+    ins.srcReg !== null &&
+    archNormalizeReg(arch, ins.srcReg) === srcExpected &&
+    ins.memAccess.length === 1 &&
+    ins.memAccess[0]!.kind === "write" &&
+    ins.memAccess[0]!.base !== null &&
+    archNormalizeReg(arch, ins.memAccess[0]!.base) === childPtrReg &&
+    ins.memAccess[0]!.index === null &&
+    ins.memAccess[0]!.disp === disp &&
+    ins.memAccess[0]!.width === 4;
+  if (
+    !checkChildStore(c3, 0x0c, firstReg) ||
+    !checkChildStore(c4, 0x1c, leftCountReg) ||
+    !checkChildStore(c5, 0x2c, midReg) ||
+    !checkChildStore(c6, 0x3c, rightCountReg)
+  ) {
+    return null;
+  }
+
+  const q0 = insns[spAddIdx - 9] as DecodedInsn;
+  const q1 = insns[spAddIdx - 8] as DecodedInsn;
+  const q2 = insns[spAddIdx - 7] as DecodedInsn;
+  const q3 = insns[spAddIdx - 6] as DecodedInsn;
+  const q4 = insns[spAddIdx - 5] as DecodedInsn;
+  const q5 = insns[spAddIdx - 4] as DecodedInsn;
+  const q6 = insns[spAddIdx - 3] as DecodedInsn;
+  const q7 = insns[spAddIdx - 2] as DecodedInsn;
+  const q8 = insns[spAddIdx - 1] as DecodedInsn;
+  if (
+    q0.opName !== "inc" || q0.dstReg === null || archNormalizeReg(arch, q0.dstReg) !== depthReg ||
+    q1.opName !== "mov" || q1.dstReg === null || q1.srcReg === null || q1.memAccess.length !== 0 ||
+    archNormalizeReg(arch, q1.srcReg) !== spReg ||
+    q2.opName !== "shl" || q2.dstReg === null || archNormalizeReg(arch, q2.dstReg) !== archNormalizeReg(arch, q1.dstReg) || q2.immediate !== 4 ||
+    q3.opName !== "lea" || q3.dstReg === null || q3.memAccess.length !== 1 ||
+    q3.memAccess[0]!.base === null || archNormalizeReg(arch, q3.memAccess[0]!.base) !== stackPtrReg ||
+    q3.memAccess[0]!.index === null || archNormalizeReg(arch, q3.memAccess[0]!.index) !== archNormalizeReg(arch, q1.dstReg) ||
+    q3.memAccess[0]!.scale !== 1 || q3.memAccess[0]!.disp !== 0
+  ) {
+    return null;
+  }
+  const pushPtrReg = archNormalizeReg(arch, q3.dstReg);
+  if (
+    q4.opName !== "lea" || q4.dstReg === null || q4.memAccess.length !== 1 ||
+    q4.memAccess[0]!.base === null || archNormalizeReg(arch, q4.memAccess[0]!.base) !== nodeCountReg ||
+    q4.memAccess[0]!.index !== null || q4.memAccess[0]!.disp !== 1
+  ) {
+    return null;
+  }
+  const child1Reg = archNormalizeReg(arch, q4.dstReg);
+  if (child1Reg === pushPtrReg || child1Reg === depthReg || child1Reg === nodeCountReg) return null;
+  const checkPushStore = (ins: DecodedInsn, disp: number, srcExpected: string): boolean =>
+    ins.opName === "mov" &&
+    ins.srcReg !== null &&
+    archNormalizeReg(arch, ins.srcReg) === srcExpected &&
+    ins.memAccess.length === 1 &&
+    ins.memAccess[0]!.kind === "write" &&
+    ins.memAccess[0]!.base !== null &&
+    archNormalizeReg(arch, ins.memAccess[0]!.base) === pushPtrReg &&
+    ins.memAccess[0]!.index === null &&
+    ins.memAccess[0]!.disp === disp &&
+    ins.memAccess[0]!.width === 4;
+  if (
+    !checkPushStore(q5, 0x00, child1Reg) ||
+    !checkPushStore(q6, 0x04, depthReg) ||
+    !checkPushStore(q7, 0x10, nodeCountReg) ||
+    !checkPushStore(q8, 0x14, depthReg)
+  ) {
+    return null;
+  }
+
+  // Verify alias-safe memory isolation of the worklist stack `[stackPtr + 0 .. 0x3ff]` and node
+  // `first`/`count` fields across the entire function using flow-sensitive origin tracking.
+  // Each GPR's origin is `"stackLo"` (may alias `[stackPtr + 0..0x3ff]`), `"stackHi"` (`>= 0x400` bin area),
+  // `"nodes"` (may alias `nodesPtr`), or `"other"`. Join is conservative: any path with `"stackLo"` or `"nodes"` wins.
+  type PtrOrigin = "other" | "stackHi" | "stackLo" | "nodes" | "both";
+  const joinOrigin = (a: PtrOrigin, b: PtrOrigin): PtrOrigin => {
+    if (a === b) return a;
+    if (a === "other") return b;
+    if (b === "other") return a;
+    if ((a === "stackLo" && b === "stackHi") || (a === "stackHi" && b === "stackLo")) return "stackLo";
+    return "both";
+  };
+  const gprIdxOf = (reg: string): number => arch.gpr64.indexOf(reg);
+  const stackPtrIdx = gprIdxOf(stackPtrReg);
+  const nodesPtrIdx = gprIdxOf(nodesPtrReg);
+  if (stackPtrIdx < 0 || nodesPtrIdx < 0) return null;
+
+  const originIn: (PtrOrigin[] | null)[] = [];
+  for (let i = 0; i < insns.length; i++) originIn.push(null);
+  const initOrigin: PtrOrigin[] = [];
+  for (let r = 0; r < arch.gpr64.length; r++) initOrigin.push("other");
+  initOrigin[stackPtrIdx] = "stackLo";
+  initOrigin[nodesPtrIdx] = "nodes";
+  originIn[0] = initOrigin;
+
+  const owWork: number[] = [0];
+  let owSteps = 0;
+  while (owWork.length > 0) {
+    if (++owSteps > insns.length * 16 + 256) return null;
+    const idx = owWork.pop() as number;
+    const cur = originIn[idx] ?? null;
+    if (cur === null) continue;
+    const out = cur.slice();
+    const insn = insns[idx] as DecodedInsn;
+    if (insn.opName === "lea" && insn.dstReg !== null && insn.memAccess.length === 1) {
+      const m = insn.memAccess[0]!;
+      const dIdx = gprIdxOf(archNormalizeReg(arch, insn.dstReg));
+      if (dIdx >= 0) {
+        let orig: PtrOrigin = "other";
+        if (m.base !== null) {
+          const bName = archNormalizeReg(arch, m.base);
+          const bIdx = gprIdxOf(bName);
+          const bo = bIdx >= 0 ? (cur[bIdx] as PtrOrigin) : "other";
+          if (bName === stackPtrReg && m.disp >= 0x400) orig = "stackHi";
+          else if (bo === "stackHi" && m.disp >= 0) orig = "stackHi";
+          else orig = bo;
+        }
+        out[dIdx] = orig;
+      }
+    } else if (insn.opName === "mov" && insn.dstReg !== null && insn.srcReg !== null && insn.memAccess.length === 0) {
+      const dIdx = gprIdxOf(archNormalizeReg(arch, insn.dstReg));
+      const sIdx = gprIdxOf(archNormalizeReg(arch, insn.srcReg));
+      if (dIdx >= 0) out[dIdx] = sIdx >= 0 ? (cur[sIdx] as PtrOrigin) : "other";
+    } else if ((insn.opName === "add" || insn.opName === "sub") && insn.dstReg !== null && insn.memAccess.length === 0) {
+      const dIdx = gprIdxOf(archNormalizeReg(arch, insn.dstReg));
+      if (dIdx >= 0 && insn.srcReg === null && insn.immediate !== null && (cur[dIdx] as PtrOrigin) === "stackHi" && insn.opName === "add" && insn.immediate >= 0) {
+        out[dIdx] = "stackHi";
+      } else if (dIdx >= 0 && (cur[dIdx] as PtrOrigin) === "stackHi") {
+        out[dIdx] = "stackLo";
+      }
+    } else {
+      for (const w of insn.writesRegs) {
+        const wIdx = gprIdxOf(archNormalizeReg(arch, w));
+        if (wIdx >= 0) out[wIdx] = "other";
+      }
+    }
+    const succs = cfg.succ[idx] as number[];
+    for (let s = 0; s < succs.length; s++) {
+      const to = succs[s] as number;
+      const prev = originIn[to] ?? null;
+      if (prev === null) {
+        originIn[to] = out.slice();
+        owWork.push(to);
+      } else {
+        let changed = false;
+        const merged = prev.slice();
+        for (let r = 0; r < merged.length; r++) {
+          const j = joinOrigin(prev[r] as PtrOrigin, out[r] as PtrOrigin);
+          if (j !== prev[r]) {
+            merged[r] = j;
+            changed = true;
+          }
+        }
+        if (changed) {
+          originIn[to] = merged;
+          owWork.push(to);
+        }
+      }
+    }
+  }
+
   for (let i = loopHeader; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
+    const orig = originIn[i] ?? null;
+    if (orig === null) continue;
     for (const m of insn.memAccess) {
       if (m.kind === "read") continue;
-      if (m.base !== null && archNormalizeReg(arch, m.base) === stackPtrReg && m.disp < 0x400) {
-        if (i < spAddIdx - 10 || i > spAddIdx) {
+      if (m.base === null) return null;
+      const bName = archNormalizeReg(arch, m.base);
+      const bIdx = gprIdxOf(bName);
+      const bo = bIdx >= 0 ? (orig[bIdx] as PtrOrigin) : "other";
+      if (bo === "stackLo" || bo === "both") {
+        // Direct `[stackPtr + disp]` with `disp >= 0x400` and no index is in the disjoint bin scratch area.
+        if (bName === stackPtrReg && m.disp >= 0x400 && m.index === null) continue;
+        // Otherwise ONLY the 4 verified push stores `q5..q8` may write to the worklist stack!
+        if (i < spAddIdx - 4 || i > spAddIdx - 1) {
           return null;
+        }
+      }
+      if (bo === "nodes" || bo === "both") {
+        // Inside the loop, writes to node `first`/`count` offsets (`% 32 === 0xc` or `0x1c`) may ONLY be:
+        //   - Child node init stores `c3..c6`
+        //   - Parent node leaf/internal stores (writing `firstReg`, `countReg`, `nodeCountReg`, or `0`).
+        const mod32 = ((m.disp % 32) + 32) % 32;
+        if (mod32 === 0x0c || mod32 === 0x1c) {
+          const isChildInit = i >= spAddIdx - 13 && i <= spAddIdx - 10;
+          const isParentWrite =
+            insn.opName === "mov" &&
+            m.width === 4 &&
+            m.index === null &&
+            ((insn.srcReg !== null &&
+              (archNormalizeReg(arch, insn.srcReg) === firstReg ||
+                archNormalizeReg(arch, insn.srcReg) === countReg ||
+                archNormalizeReg(arch, insn.srcReg) === nodeCountReg)) ||
+              (insn.srcReg === null && insn.immediate === 0));
+          if (!isChildInit && !isParentWrite) {
+            return null;
+          }
         }
       }
     }

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -208,4 +209,242 @@ test("negative: 2D and polynomial span routines fail closed when declared span s
     assert.equal(res.ok, false, "tri_raster_z with 2*w*h color_buf span must fail closed");
     assert.equal(res.code, "illegal-memory-access");
   }
+});
+
+function makeSmallContract(
+  code: readonly number[],
+  params: readonly Record<string, unknown>[],
+  returns: readonly Record<string, unknown>[],
+): RoutineContract {
+  const sha = createHash("sha256").update(Buffer.from(code)).digest("hex");
+  const raw = {
+    schema: "zerolang-contract-v1",
+    id: "test/repro",
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-leaf-v1",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + sha,
+    code_bytes: code.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params,
+      returns,
+      clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+    memory: { side_effect_class: "mem_write", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "bounded_loop", max_iterations: { op: "const", value: 16 } },
+  };
+  const parsed = parseJson(JSON.stringify(raw));
+  assert.equal(parsed.ok, true);
+  const val = validateContract(parsed.value);
+  assert.equal(val.ok, true, val.ok ? "" : JSON.stringify(val.errors));
+  return val.value;
+}
+
+test("negative: event-counter postpass refuses untrusted input before reset and post-loop zeroing", () => {
+  // Case A: zeroing `xor esi, esi` occurs AFTER the loop; untrusted rsi (0..1000) reads 16-byte rdi at offset 0.
+  //   00: 0f b6 04 37  movzx eax, byte ptr [rdi + rsi]
+  //   04: 31 c9        xor ecx, ecx
+  //   06: ff c6        inc esi
+  //   08: ff c1        inc ecx
+  //   0a: 83 f9 04     cmp ecx, 4
+  //   0d: 72 f7        jb 0x06
+  //   0f: 31 f6        xor esi, esi
+  //   11: c3           ret
+  const postZero = [
+    0x0f, 0xb6, 0x04, 0x37,
+    0x31, 0xc9,
+    0xff, 0xc6,
+    0xff, 0xc1,
+    0x83, 0xf9, 0x04,
+    0x72, 0xf7,
+    0x31, 0xf6,
+    0xc3,
+  ];
+  const params = [
+    {
+      reg: "rdi",
+      name: "buf",
+      kind: "ptr",
+      access: "readwrite",
+      regions: ["scratch"],
+      span_bytes: { op: "const", value: 16 },
+      align: 1,
+      nullable: false,
+    },
+    { reg: "rsi", name: "idx", kind: "int", width: 32, signed: false, min: 0, max: 1000 },
+  ];
+  const returns = [
+    { reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+  ];
+  const cA = makeSmallContract(postZero, params, returns);
+  const resA = verifyContractBytes(cA, postZero);
+  assert.equal(resA.ok, false, "post-loop zeroing must not narrow pre-loop untrusted index");
+  assert.equal(resA.code, "illegal-memory-access");
+
+  // Case B: zeroing `xor esi, esi` dominates the loop, but occurs AFTER the OOB read at offset 0.
+  const midZero = [
+    0x0f, 0xb6, 0x04, 0x37, // 00: movzx eax, [rdi + rsi] (OOB!)
+    0x31, 0xf6,             // 04: xor esi, esi
+    0x31, 0xc9,             // 06: xor ecx, ecx
+    0xff, 0xc6,             // 08: inc esi
+    0xff, 0xc1,             // 0a: inc ecx
+    0x83, 0xf9, 0x04,       // 0c: cmp ecx, 4
+    0x72, 0xf7,             // 0f: jb 0x08
+    0xc3,                   // 11: ret
+  ];
+  const cB = makeSmallContract(midZero, params, returns);
+  const resB = verifyContractBytes(cB, midZero);
+  assert.equal(resB.ok, false, "event-counter bound must not apply to instructions before its zeroing");
+  assert.equal(resB.code, "illegal-memory-access");
+});
+
+test("negative: 64-bit arithmetic transfers never clamp maxima down to 32-bit MAX_TRACKED", () => {
+  const params = [
+    {
+      reg: "rdi",
+      name: "buf",
+      kind: "ptr",
+      access: "write",
+      regions: ["scratch"],
+      span_bytes: { op: "const", value: 16 },
+      align: 1,
+      nullable: false,
+    },
+    { reg: "rsi", name: "n", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_tracked" },
+  ];
+  const returns = [
+    { reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+  ];
+
+  // Case A: `shl rsi, 8; shr rsi, 32; mov byte ptr [rdi + rsi], 1` (real rsi can be 255 > 16!)
+  const shlCase = [
+    0x48, 0xc1, 0xe6, 0x08, // shl rsi, 8
+    0x48, 0xc1, 0xee, 0x20, // shr rsi, 32
+    0xc6, 0x04, 0x37, 0x01, // mov byte ptr [rdi + rsi], 1
+    0x31, 0xc0,             // xor eax, eax
+    0xc3,                   // ret
+  ];
+  const resShl = verifyContractBytes(makeSmallContract(shlCase, params, returns), shlCase);
+  assert.equal(resShl.ok, false, "64-bit shl must not clamp upper bound to MAX_TRACKED");
+  assert.equal(resShl.code, "illegal-memory-access");
+
+  // Case B: `imul rax, rsi, 256; shr rax, 32; mov byte ptr [rdi + rax], 1`
+  const imulCase = [
+    0x48, 0x69, 0xc6, 0x00, 0x01, 0x00, 0x00, // imul rax, rsi, 256
+    0x48, 0xc1, 0xe8, 0x20,                   // shr rax, 32
+    0xc6, 0x04, 0x07, 0x01,                   // mov byte ptr [rdi + rax], 1
+    0x31, 0xc0,                               // xor eax, eax
+    0xc3,                                     // ret
+  ];
+  const resImul = verifyContractBytes(makeSmallContract(imulCase, params, returns), imulCase);
+  assert.equal(resImul.ok, false, "64-bit imul must not clamp upper bound to MAX_TRACKED");
+  assert.equal(resImul.code, "illegal-memory-access");
+
+  // Case C: `lea rax, [rsi + rsi*8]; add rax, rax; add rax, rax; add rax, rax; shr rax, 32; mov [rdi+rax], 1` (real max 71 > 16!)
+  const addLeaCase = [
+    0x48, 0x8d, 0x04, 0xf6, // lea rax, [rsi + rsi*8]  (max 9*(2^32-1))
+    0x48, 0x01, 0xc0,       // add rax, rax            (max 18*(2^32-1))
+    0x48, 0x01, 0xc0,       // add rax, rax            (max 36*(2^32-1))
+    0x48, 0x01, 0xc0,       // add rax, rax            (max 72*(2^32-1))
+    0x48, 0xc1, 0xe8, 0x20, // shr rax, 32             (max 71!)
+    0xc6, 0x04, 0x07, 0x01, // mov byte ptr [rdi + rax], 1
+    0x31, 0xc0,             // xor eax, eax
+    0xc3,                   // ret
+  ];
+  const resAddLea = verifyContractBytes(makeSmallContract(addLeaCase, params, returns), addLeaCase);
+  assert.equal(resAddLea.ok, false, "64-bit lea/add must not clamp upper bound to MAX_TRACKED");
+  assert.equal(resAddLea.code, "illegal-memory-access");
+
+  // Case D: `profile.max_u64` entry parameter shifted right by 32 into 16-byte buffer!
+  const u64Params = [
+    params[0]!,
+    { reg: "rsi", name: "n", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+  ];
+  const u64Case = [
+    0x48, 0xc1, 0xee, 0x20, // shr rsi, 32 (real max 0xffffffff!)
+    0xc6, 0x04, 0x37, 0x01, // mov byte ptr [rdi + rsi], 1
+    0x31, 0xc0,
+    0xc3,
+  ];
+  const resU64 = verifyContractBytes(makeSmallContract(u64Case, u64Params, returns), u64Case);
+  assert.equal(resU64.ok, false, "profile.max_u64 parameter must not clamp upper bound to MAX_TRACKED");
+  assert.equal(resU64.code, "illegal-memory-access");
+});
+
+function withSha(contract: RoutineContract, code: readonly number[]): RoutineContract {
+  const copy: RoutineContract = structuredClone(contract);
+  copy.code_sha256 = "sha256:" + createHash("sha256").update(Buffer.from(code)).digest("hex");
+  copy.code_bytes = code.length;
+  return copy;
+}
+
+test("negative: DFS BVH certificate rejects forged worklist child indices and corrupted push depth", () => {
+  const { contract, code } = loadBundle("geom/bvh_build_sah@0.0.0");
+  assert.equal(verifyContractBytes(contract, code).ok, true);
+
+  // Case A: patch `lea eax, [r12 + 1]` (41 8d 44 24 01 at 0x50a) -> `lea eax, [r12 + 0x7f]`
+  // so worklist pushes an out-of-bounds child node index past `2*n - 1`!
+  const leaIdx = code.findIndex(
+    (_, i) =>
+      code[i] === 0x41 &&
+      code[i + 1] === 0x8d &&
+      code[i + 2] === 0x44 &&
+      code[i + 3] === 0x24 &&
+      code[i + 4] === 0x01,
+  );
+  assert.ok(leaIdx >= 0, "expected `lea eax, [r12 + 1]` at BVH push site");
+  const badChild1 = code.slice();
+  badChild1[leaIdx + 4] = 0x7f;
+  const resA = verifyContractBytes(withSha(contract, badChild1), badChild1);
+  assert.equal(resA.ok, false, "BVH builder pushing out-of-bounds child node index must fail closed");
+
+  // Case B: patch `mov [r11+0x10], r12d` (45 89 63 10 at 0x516) -> `mov [r11+0x10], r14d` (45 89 73 10)
+  // so worklist pushes arbitrary primitive index `r14d` instead of allocated `nodeCount`!
+  const pushIdx = code.findIndex(
+    (_, i) =>
+      code[i] === 0x45 &&
+      code[i + 1] === 0x89 &&
+      code[i + 2] === 0x63 &&
+      code[i + 3] === 0x10,
+  );
+  assert.ok(pushIdx >= 0, "expected `mov [r11+0x10], r12d` at BVH push site");
+  const badChild0 = code.slice();
+  badChild0[pushIdx + 2] = 0x73;
+  const resB = verifyContractBytes(withSha(contract, badChild0), badChild0);
+  assert.equal(resB.ok, false, "BVH builder pushing non-allocated child index must fail closed");
+});
+
+test("negative: clipping certificate rejects overwritten setcc predicates and mismatched vertex extraction", () => {
+  const { contract, code } = loadBundle("rast/clip_tri_frustum@0.0.0");
+  assert.equal(verifyContractBytes(contract, code).ok, true);
+
+  // Case A: insert `mov r10b, 1; mov r11b, 0` (6 bytes: 41 b2 01 41 b3 00) right after `0047: setae r11b`
+  // (offset 0x4b), forcing b0=1 and b1=0 on all 3 edges -> 6 emissions (96 bytes into 64-byte buffer!).
+  // Adjust `000d: jae 0x83` (+6 -> 0x7a) and `0081: jmp 0x0a` (-6 -> 0x81) to keep CFG intact.
+  const injected = [
+    ...code.slice(0, 0x4b),
+    0x41, 0xb2, 0x01, // mov r10b, 1
+    0x41, 0xb3, 0x00, // mov r11b, 0
+    ...code.slice(0x4b),
+  ];
+  injected[0x0e] = (injected[0x0e] as number) + 6; // jae exit
+  injected[injected.length - 2] = ((injected[injected.length - 2] as number) - 6) & 0xff; // jmp header
+  const resA = verifyContractBytes(withSha(contract, injected), injected);
+  assert.equal(resA.ok, false, "clipping loop overwriting setcc predicates must fail closed");
+
+  // Case B: corrupt `0031: movhlps xmm2, xmm0` (0f 12 d0) -> `movhlps xmm2, xmm1` (0f 12 d1)
+  // so both predicates read vertex (i+1)%3 instead of (i, (i+1)%3), breaking the 3-cycle invariant!
+  const wrongVert = code.slice();
+  assert.equal(wrongVert[0x31], 0x0f);
+  assert.equal(wrongVert[0x32], 0x12);
+  assert.equal(wrongVert[0x33], 0xd0);
+  wrongVert[0x33] = 0xd1;
+  const resB = verifyContractBytes(withSha(contract, wrongVert), wrongVert);
+  assert.equal(resB.ok, false, "clipping loop comparing wrong vertex coordinate must fail closed");
 });

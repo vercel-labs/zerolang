@@ -915,7 +915,7 @@ function widenUpper(hi: number, thresholds: readonly number[]): number {
   }
   if (hi <= WIDEN_CAP) return WIDEN_CAP;
   if (hi <= MAX_TRACKED) return MAX_TRACKED;
-  return MAX_TRACKED;
+  return Number.MAX_SAFE_INTEGER;
 }
 
 function joinRegVal(
@@ -1012,7 +1012,16 @@ function joinRegVal(
       if (b.hi > a.hi) {
         if (b.hi <= MAX_TRACKED) {
           hi = widenUpper(b.hi, thresholds);
-        } else if (a.ratio !== null || b.ratio !== null || a.maxDigits10 !== null || b.maxDigits10 !== null) {
+        } else if (
+          a.ratio !== null ||
+          b.ratio !== null ||
+          a.maxDigits10 !== null ||
+          b.maxDigits10 !== null ||
+          a.relReg !== null ||
+          b.relReg !== null ||
+          a.symMax !== null ||
+          b.symMax !== null
+        ) {
           hi = Number.MAX_SAFE_INTEGER;
         } else {
           return { tag: "other" };
@@ -1803,15 +1812,12 @@ function checkMemAccesses(
       if (capHi !== null && capHi < effHi) {
         effHi = capHi;
       }
-      if (effHi > MAX_TRACKED) {
-        return `indexed memory access through ${access.index} exceeds tracked span bounds`;
-      }
-      if (effHi * access.scale > MAX_TRACKED) {
+      if (effHi > MAX_TRACKED || effHi * access.scale > MAX_TRACKED) {
         idxExceedsU32 = true;
       }
       idxVal = rawIdx;
       idxLo = rawIdx.lo * access.scale;
-      idxHi = effHi * access.scale;
+      idxHi = idxExceedsU32 ? Number.MAX_SAFE_INTEGER : effHi * access.scale;
       idxSymMax = rawIdx.symMax ?? rawIdx.symExact;
       if (capHi !== null) {
         const capPoly = polyConst(capHi);
@@ -2028,7 +2034,50 @@ function checkOneReturn(
     if (aux.clipCert !== null && ret.reg === aux.clipCert.cntReg && aux.clipCert.maxExitCount < effHi) {
       effHi = aux.clipCert.maxExitCount;
     }
-    if (value.lo < ret.min || effHi > hi) {
+    const retSym = value.symMax ?? value.symExact;
+    if (retSym !== null) {
+      const pMax = new Map<string, number>();
+      const pMin = new Map<string, number>();
+      for (const p of contract.abi.params) {
+        if (p.kind === "int" && p.min >= 0 && !isWideU64Param(p.width, p.max)) {
+          const lim = limitValue(p.max, profile);
+          const cap = widthMax(p.width);
+          pMax.set(p.reg, lim < cap ? lim : cap);
+          pMin.set(p.reg, p.min);
+        }
+      }
+      let sum = 0;
+      let validPoly = true;
+      for (let ti = 0; ti < retSym.length; ti++) {
+        const term = retSym[ti]!;
+        let termVal = term.coeff;
+        for (let vi = 0; vi < term.vars.length; vi++) {
+          const vn = term.vars[vi] as string;
+          const bound = term.coeff >= 0 ? pMax.get(vn) : pMin.get(vn);
+          if (bound === undefined) {
+            validPoly = false;
+            break;
+          }
+          termVal *= bound;
+          if (!Number.isSafeInteger(termVal)) {
+            validPoly = false;
+            break;
+          }
+        }
+        if (!validPoly) break;
+        sum += termVal;
+        if (!Number.isSafeInteger(sum)) {
+          validPoly = false;
+          break;
+        }
+      }
+      if (validPoly && sum >= 0 && sum < effHi) {
+        effHi = sum;
+      }
+    }
+    const unboundedU64Ret =
+      ret.width === 64 && !ret.signed && ret.max === "profile.max_u64";
+    if (value.lo < ret.min || (!unboundedU64Ret && effHi > hi)) {
       return {
         code: "return-range-violation",
         message: `return ${ret.name} (${ret.reg}) can be ${String(value.lo)}..${String(effHi)}, outside declared ${String(ret.min)}..${String(hi)}`,
@@ -2530,7 +2579,7 @@ function refineCatalogBranch(
   if (lIdx < 0) return next;
   const lRaw = next.regs[lIdx] as CatRegVal;
   if (lRaw.tag !== "int") return next;
-  const wMax = widthMax(flags.width);
+  const wMax = flags.width === 64 ? Number.MAX_SAFE_INTEGER : widthMax(flags.width);
   if (lRaw.hi > wMax) return next;
 
   let rLo: number;
@@ -3892,7 +3941,7 @@ function stepCatalogInsn(
           const lo = baseVal.lo + idxVal.lo * access.scale + access.disp;
           const hi = baseVal.hi + idxVal.hi * access.scale + access.disp;
           const wLimit = insn.opWidth === 64 ? Number.MAX_SAFE_INTEGER : widthMax(insn.opWidth);
-          if (lo >= 0 && hi <= wLimit) {
+          if (lo >= 0 && Number.isSafeInteger(hi) && hi < Number.MAX_SAFE_INTEGER && hi <= wLimit) {
             let symExact: Poly | null = null;
             if (baseVal.symExact !== null && idxVal.symExact !== null) {
               const sc = polyScale(idxVal.symExact, access.scale);
@@ -3907,8 +3956,7 @@ function stepCatalogInsn(
               const sum = sc !== null ? polyAdd(bm, sc) : null;
               symMax = sum !== null ? polyAddConst(sum, access.disp) : null;
             }
-            const clampedHi = hi <= MAX_TRACKED ? hi : MAX_TRACKED;
-            const iv = mkInt(lo, clampedHi, null, null, 1, null, symExact, symMax);
+            const iv = mkInt(lo, hi, null, null, 1, null, symExact, symMax);
             // Track ratio for `lea r9, [r8 + r8*4]` (= 5 * r8) in fmt_u64_dec / fmt_i64_dec.
             if (
               archNormalizeReg(arch, access.base) === archNormalizeReg(arch, access.index) &&
@@ -4063,21 +4111,22 @@ function stepCatalogInsn(
         symMaxProd !== null &&
         insn.opWidth === 32 &&
         polyProvesLeq(symMaxProd, polyConst(0xffffffff) as Poly, stateVarMins(arch, state), state.ineqs);
-      if ((Number.isSafeInteger(hi) && hi <= wLimit) || polyFitsWidth) {
+      if ((Number.isSafeInteger(hi) && hi < Number.MAX_SAFE_INTEGER && hi <= wLimit) || polyFitsWidth) {
         const symExact = left.symExact !== null && right.symExact !== null ? polyMul(left.symExact, right.symExact) : null;
         const symMax = symMaxProd;
-        const clampedHi = Number.isSafeInteger(hi) && hi <= MAX_TRACKED ? hi : MAX_TRACKED;
-        const iv = mkInt(lo, clampedHi, null, null, 1, null, symExact, symMax);
+        const trueHi = Number.isSafeInteger(hi) && hi < Number.MAX_SAFE_INTEGER && hi <= wLimit ? hi : (polyFitsWidth ? 0xffffffff : Number.MAX_SAFE_INTEGER);
+        const iv = mkInt(lo, trueHi, null, null, 1, null, symExact, symMax);
         // Track magic-multiplier ratio (e.g. `imul r9d, r8d, 0xcccd` with `r8d <= 65535`).
         if (left.ratioId !== null && right.lo === right.hi && right.lo > 0) {
           iv.ratio = makeRatio(left.ratioId, right.lo, 1);
         }
         res = iv;
       } else if (insn.opWidth === 64 && left.symExact !== null && right.symExact !== null) {
-        // 64-bit product (e.g. `imul rax, r10` checking `w * h <= n_pixels` where w, h <= 16M -> 2^48 << 2^64).
+        // 64-bit product (e.g. `imul rax, r10` checking `w * h <= n_pixels` where w, h <= 16M -> 2^48 << 2^53).
         if (left.hi <= 0x1000000 && right.hi <= 0x1000000) {
           const symExact = polyMul(left.symExact, right.symExact);
-          const iv = mkInt(0, MAX_TRACKED, null, null, 1, null, symExact, symExact);
+          const prodHi = left.hi * right.hi;
+          const iv = mkInt(0, prodHi < Number.MAX_SAFE_INTEGER ? prodHi : Number.MAX_SAFE_INTEGER, null, null, 1, null, symExact, symExact);
           res = iv;
         }
       }
@@ -4091,7 +4140,7 @@ function stepCatalogInsn(
     const dv = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
     let res: CatRegVal = { tag: "other" };
     if (dv.tag === "int" && dv.pow2MaskOf !== null) {
-      const iv = mkInt(0, MAX_TRACKED);
+      const iv = mkInt(0, insn.opWidth === 64 ? Number.MAX_SAFE_INTEGER : widthMax(insn.opWidth));
       iv.notPow2Mask = true;
       res = iv;
     }
@@ -4232,7 +4281,7 @@ function stepCatalogInsn(
         const sv = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
         if (sv.tag === "ptr" && sv.paramReg === dv.paramReg && dv.offLo !== null && sv.offHi !== null) {
           let lo = dv.offLo - sv.offHi;
-          const hi = dv.offHi !== null && sv.offLo !== null ? dv.offHi - sv.offLo : MAX_TRACKED;
+          const hi = dv.offHi !== null && sv.offLo !== null ? dv.offHi - sv.offLo : Number.MAX_SAFE_INTEGER;
           let symExact: Poly | null = null;
           if (dv.offPoly !== null && sv.offPoly !== null) {
             symExact = polySub(dv.offPoly, sv.offPoly);
@@ -4266,8 +4315,12 @@ function stepCatalogInsn(
             }
             if (allNonNeg && minEval > lo) lo = minEval;
           }
+          let symMax: Poly | null = symExact;
+          if (symMax === null && dv.offMaxPoly !== null && sv.offPoly !== null) {
+            symMax = polySub(dv.offMaxPoly, sv.offPoly);
+          }
           if (lo >= 0) {
-            res = mkInt(lo, Math.min(hi, MAX_TRACKED), null, null, 1, null, symExact, symExact);
+            res = mkInt(lo, hi < Number.MAX_SAFE_INTEGER ? hi : Number.MAX_SAFE_INTEGER, null, null, 1, null, symExact, symMax);
           }
         } else {
           res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [], offPoly: null, offMaxPoly: null, symWalks: [], symWalks2D: [] };
@@ -4382,9 +4435,12 @@ function stepCatalogInsn(
           symMax !== null &&
           insn.opWidth === 32 &&
           polyProvesLeq(symMax, polyConst(0xffffffff) as Poly, stateVarMins(arch, state), state.ineqs);
-        if (lo >= 0 && ((hi <= wLimit && Number.isSafeInteger(hi)) || addPolyFits)) {
-          const clampedHi = Number.isSafeInteger(hi) && hi <= MAX_TRACKED ? hi : (nextRatio !== null ? Number.MAX_SAFE_INTEGER : MAX_TRACKED);
-          const iv = mkInt(lo, clampedHi, null, null, 1, null, symExact, symMax);
+        if (lo >= 0 && ((hi < Number.MAX_SAFE_INTEGER && hi <= wLimit && Number.isSafeInteger(hi)) || addPolyFits)) {
+          const trueHi =
+            Number.isSafeInteger(hi) && hi < Number.MAX_SAFE_INTEGER && hi <= wLimit
+              ? hi
+              : (addPolyFits ? 0xffffffff : Number.MAX_SAFE_INTEGER);
+          const iv = mkInt(lo, trueHi, null, null, 1, null, symExact, symMax);
           iv.ratio = nextRatio;
           iv.geomShiftReg = nextGeom;
           res = iv;
@@ -4453,12 +4509,11 @@ function stepCatalogInsn(
     if (dv.tag === "int" && dv.lo >= 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate < insn.opWidth) {
       const f = Math.pow(2, insn.immediate);
       const wLimit = insn.opWidth === 64 ? Number.MAX_SAFE_INTEGER : widthMax(insn.opWidth);
-      if (Number.isSafeInteger(dv.hi * f) && dv.hi * f <= wLimit) {
+      if (Number.isSafeInteger(dv.hi * f) && dv.hi * f < Number.MAX_SAFE_INTEGER && dv.hi * f <= wLimit) {
         const align = Math.min(MAX_ALIGN, dv.align * f);
         const symExact = dv.symExact !== null ? polyScale(dv.symExact, f) : null;
         const symMax = (dv.symMax ?? dv.symExact) !== null ? polyScale((dv.symMax ?? dv.symExact) as Poly, f) : null;
-        const clampedHi = dv.hi * f <= MAX_TRACKED ? dv.hi * f : MAX_TRACKED;
-        res = mkInt(dv.lo * f, clampedHi, null, null, align, null, symExact, symMax);
+        res = mkInt(dv.lo * f, dv.hi * f, null, null, align, null, symExact, symMax);
       }
     }
     writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
@@ -4473,7 +4528,7 @@ function stepCatalogInsn(
       if (insn.immediate !== null && insn.immediate > 0 && insn.immediate < insn.opWidth) {
         const f = Math.pow(2, insn.immediate);
         const lo = dv.lo >= 0 ? Math.floor(dv.lo / f) : 0;
-        const hi = dv.hi <= MAX_TRACKED ? Math.floor(dv.hi / f) : Number.MAX_SAFE_INTEGER;
+        const hi = dv.hi < Number.MAX_SAFE_INTEGER ? Math.floor(dv.hi / f) : Number.MAX_SAFE_INTEGER;
         const relReg = dv.relReg;
         const relMaxOff =
           relReg !== null && dv.relMaxOff !== null && dv.lo >= 2
@@ -5947,6 +6002,53 @@ export function verifyContractBytes(
       for (const loop of cfg.loops) {
         if (loop.body.indexOf(incIdx) >= 0) enclosingHeaders.add(loop.header);
       }
+      // Every enclosing loop header MUST be strictly dominated by `initZeroIdx`.
+      let dominatesAllHeaders = enclosingHeaders.size > 0;
+      for (const h of enclosingHeaders) {
+        if (initZeroIdx === h || !dominates(cfg, initZeroIdx, h)) {
+          dominatesAllHeaders = false;
+          break;
+        }
+      }
+      if (!dominatesAllHeaders) continue;
+
+      // Track instructions reachable after any `pop cntReg` (since `pop` restores an arbitrary
+      // saved value and ends the zero-based counter invariant).
+      const popCntSet = new Set<number>();
+      for (let i = 0; i < insns.length; i++) {
+        const insn = insns[i] as DecodedInsn;
+        if (insn.opClass !== "pop") continue;
+        for (const wr of insn.writesRegs) {
+          if (archNormalizeReg(arch, wr) === cntReg) {
+            popCntSet.add(i);
+            break;
+          }
+        }
+      }
+      const reachedAfterPop = new Set<number>();
+      if (popCntSet.size > 0) {
+        const popQueue: number[] = [];
+        for (const pIdx of popCntSet) {
+          for (const s of cfg.succ[pIdx] as number[]) {
+            if (!reachedAfterPop.has(s)) {
+              reachedAfterPop.add(s);
+              popQueue.push(s);
+            }
+          }
+        }
+        while (popQueue.length > 0) {
+          const u = popQueue.pop() as number;
+          if (u === initZeroIdx) continue;
+          for (const s of cfg.succ[u] as number[]) {
+            if (!reachedAfterPop.has(s)) {
+              reachedAfterPop.add(s);
+              popQueue.push(s);
+            }
+          }
+        }
+      }
+      if (reachedAfterPop.has(incIdx)) continue;
+
       let prod = 1;
       let bounded = enclosingHeaders.size > 0;
       for (const h of enclosingHeaders) {
@@ -5960,6 +6062,7 @@ export function verifyContractBytes(
       if (bounded) {
         const cIdx = gprIdx(arch, cntReg);
         for (let i = 0; i < insns.length; i++) {
+          if (i === initZeroIdx || !dominates(cfg, initZeroIdx, i) || reachedAfterPop.has(i)) continue;
           const st = states[i];
           if (st === null || st === undefined) continue;
           const cur = st.regs[cIdx] as CatRegVal;
@@ -5968,7 +6071,8 @@ export function verifyContractBytes(
             copy.hi = prod;
             st.regs[cIdx] = copy;
           }
-          // Also propagate to `mov dst, cntReg` right after loops (e.g. `mov eax, r15d` before `ret`).
+          // Also propagate to `mov dst, cntReg` right after loops (e.g. `mov eax, r15d` before `ret`)
+          // only to instructions strictly dominated by `i` with no intervening write to `dst`.
           const insn = insns[i] as DecodedInsn;
           if (
             insn.opName === "mov" &&
@@ -5978,22 +6082,42 @@ export function verifyContractBytes(
             archNormalizeReg(arch, insn.srcReg) === cntReg &&
             !allLoopBody.has(i)
           ) {
-            const dIdx = gprIdx(arch, archNormalizeReg(arch, insn.dstReg));
-            for (let j = i + 1; j < insns.length; j++) {
+            const dstName = archNormalizeReg(arch, insn.dstReg);
+            const dIdx = gprIdx(arch, dstName);
+            const visited = new Set<number>();
+            const q: number[] = [];
+            for (const s of cfg.succ[i] as number[]) {
+              if (!visited.has(s) && dominates(cfg, i, s)) {
+                visited.add(s);
+                q.push(s);
+              }
+            }
+            while (q.length > 0) {
+              const j = q.pop() as number;
               const jSt = states[j];
-              if (jSt === null || jSt === undefined) continue;
-              const jv = jSt.regs[dIdx] as CatRegVal;
-              if (jv.tag === "int" && jv.lo >= 0 && jv.hi > prod) {
-                const jCopy = copyRegVal(jv) as IntRegVal;
-                jCopy.hi = prod;
-                jSt.regs[dIdx] = jCopy;
+              if (jSt !== null && jSt !== undefined) {
+                const jv = jSt.regs[dIdx] as CatRegVal;
+                if (jv.tag === "int" && jv.lo >= 0 && jv.hi > prod) {
+                  const jCopy = copyRegVal(jv) as IntRegVal;
+                  jCopy.hi = prod;
+                  jSt.regs[dIdx] = jCopy;
+                }
               }
               const jInsn = insns[j] as DecodedInsn;
-              let overwrites = false;
+              let overwritesDst = false;
               for (const wr of jInsn.writesRegs) {
-                if (archNormalizeReg(arch, wr) === archNormalizeReg(arch, insn.dstReg)) { overwrites = true; break; }
+                if (archNormalizeReg(arch, wr) === dstName) {
+                  overwritesDst = true;
+                  break;
+                }
               }
-              if (overwrites) break;
+              if (overwritesDst) continue;
+              for (const s of cfg.succ[j] as number[]) {
+                if (!visited.has(s) && dominates(cfg, i, s)) {
+                  visited.add(s);
+                  q.push(s);
+                }
+              }
             }
           }
         }
