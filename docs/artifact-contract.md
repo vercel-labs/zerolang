@@ -1026,6 +1026,11 @@ apply:
 `exception-unused`, `exception-unnecessary`, `exception-span-too-large`,
 `exception-budget-exceeded`, `exception-invalid`, `image-truncated`.
 
+An approved exception waives only the violation at the instruction it covers. `zero verify`
+keeps checking the rest of the range, so a violation the exception does not cover is
+reported and fails the range, and a range whose every violation is covered reports
+`waived` with the exceptions that waived them.
+
 The four source codes carry `sourceLine`, `intendedLabel` (the name as written),
 `intendedOffset` (the offset it resolves to, null when it resolves to none), and
 `actualTarget` (the target the decoded instruction reaches). Offsets are in the ruler's

@@ -282,6 +282,86 @@ test("a wasm project with no ranges still fails when the module does not verify"
   assert.equal(parseOut(ok).ok, true);
 });
 
+test("an exception waives only the violation it covers, and a later uncovered store fails the range", () => {
+  const dir = fresh("zerolang-sec-waiver-span-");
+  assert.equal(runCli(["new", dir, "--template", "elf64-pie-cet"]).status, 0);
+  const appPath = join(dir, "app");
+  const app = Buffer.from(readFileSync(appPath));
+  const leafOff = 0x1100;
+  // `movzx eax, byte [rdi]` is the covered read, `mov [rdi], al` stores to the read-only
+  // input buffer, and `ret` ends the leaf. Only the read has an approved exception.
+  const covered = [0x0f, 0xb6, 0x07];
+  const uncovered = [0x88, 0x07];
+  const code = covered.concat(uncovered, [0xc3]);
+  for (let i = 0; i < code.length; i++) {
+    app[leafOff + i] = code[i] as number;
+  }
+  writeFileSync(appPath, app);
+  const projectPath = join(dir, "project.json");
+  const project = JSON.parse(readFileSync(projectPath, "utf8")) as {
+    ranges: { range_id: string; used_length: number }[];
+  };
+  project.ranges[0]!.used_length = code.length;
+  writeFileSync(projectPath, JSON.stringify(project, null, 2));
+
+  const exceptionsPath = join(dir, "exceptions.json");
+  const exceptions = {
+    schema: "zerolang-exceptions-v1",
+    max_exceptions: 2,
+    exceptions: [
+      {
+        id: "covered-read",
+        range_id: "leaf_main",
+        offset: 0,
+        length: covered.length,
+        bytes_sha256: digestBytes(covered),
+        kind: "mem-bounds",
+        invariant: "the caller checks the first byte",
+        mitigation: "none",
+        reviewed_by: "reviewer",
+      },
+    ],
+  };
+  writeFileSync(exceptionsPath, JSON.stringify(exceptions, null, 2));
+
+  const res = runCli(["verify", "--project", dir, "--full"]);
+  assert.equal(res.status, 1, "a store the exception does not cover must fail the range");
+  const json = parseOut(res) as {
+    ok: boolean;
+    code: string;
+    ranges: { offset: number | null; code: string; waivers?: string[] }[];
+  };
+  assert.equal(json.ok, false);
+  assert.equal(json.code, "illegal-memory-access");
+  assert.equal(json.ranges[0]?.offset, covered.length, "the failure is the store after the waived read");
+  assert.deepEqual(json.ranges[0]?.waivers, ["covered-read"]);
+
+  // With an exception on the store too, verification continues through the range and both
+  // violations are waived by the exception that covers each one.
+  exceptions.exceptions.push({
+    id: "covered-store",
+    range_id: "leaf_main",
+    offset: covered.length,
+    length: uncovered.length,
+    bytes_sha256: digestBytes(uncovered),
+    kind: "mem-bounds",
+    invariant: "the caller checks the store",
+    mitigation: "none",
+    reviewed_by: "reviewer",
+  });
+  writeFileSync(exceptionsPath, JSON.stringify(exceptions, null, 2));
+
+  const both = runCli(["verify", "--project", dir, "--full"]);
+  assert.equal(both.status, 0, both.stdout + both.stderr);
+  const bothJson = parseOut(both) as {
+    ok: boolean;
+    ranges: { code: string; waived_by: string | null; waivers?: string[] }[];
+  };
+  assert.equal(bothJson.ok, true);
+  assert.equal(bothJson.ranges[0]?.code, "waived");
+  assert.deepEqual(bothJson.ranges[0]?.waivers, ["covered-read", "covered-store"]);
+});
+
 test("repro 7: relocating an authored range in project.json invalidates receipt cache during zero verify", () => {
   const dir = fresh("zerolang-sec-cache-");
   assert.equal(runCli(["new", dir, "--template", "elf64-pie-cet"]).status, 0);

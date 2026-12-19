@@ -565,6 +565,7 @@ export function verifyStructure(
   profile: LeafProfile,
   callCtx: CallContext | null = null,
   contract: RoutineContract | null = null,
+  waivedOffsets: readonly number[] | null = null,
 ): StructureResult {
   const solved = structureStates(insns, byteLength, profile, callCtx, contract);
   if (solved.ok === false) {
@@ -620,6 +621,12 @@ export function verifyStructure(
        * and the load that follows is checked on its own. A RIP-relative operand may only
        * name the pinned constant segment, and an absolute one is refused. */
       for (const access of insn.memAccess) {
+        /* An approved exception waives the violation reviewed at this instruction, not the
+         * checks that follow it: every instruction is still checked, and a later access the
+         * exception does not cover is reported and fails the range. */
+        if (waivedOffsets !== null && waivedOffsets.indexOf(insn.offset) >= 0) {
+          continue;
+        }
         if (access.ripRelative) {
           const target = insn.offset + insn.length + access.disp;
           if (rodata === null || target < rodata.base || target > rodata.end) {
@@ -644,7 +651,7 @@ export function verifyStructure(
     }
     if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "lea") {
       const problem = checkAccess(insn, state, profile, rodata, arch);
-      if (problem !== null) {
+      if (problem !== null && (waivedOffsets === null || waivedOffsets.indexOf(insn.offset) < 0)) {
         return violation("illegal-memory-access", insn, "memory access", problem);
       }
     }

@@ -18,6 +18,8 @@ import {
 } from "../project/project.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import { verifyLeaf } from "../verify/index.ts";
+import type { CallContext } from "../verify/calls.ts";
+import type { LeafProfile } from "../verify/isa-profile.ts";
 import { isWasmTarget } from "../wasm/targets.ts";
 import {
   EXCEPTION_KINDS,
@@ -82,6 +84,71 @@ export type RangeFailureFact = {
   message: string;
 };
 
+/** One violation an approved exception covered, and the exception that covered it. */
+export type WaivedViolation = {
+  exceptionId: string;
+  fact: RangeFailureFact;
+};
+
+export type RangeWaiverScan = {
+  /** Whether the range verified once every covered violation was waived. */
+  ok: boolean;
+  /** The first waived violation when `ok`, otherwise the failure that stands. */
+  verdict: RangeFailureFact;
+  waived: WaivedViolation[];
+};
+
+/**
+ * Verifies one range, letting each approved exception waive only the violation it covers.
+ * Verification continues after a waived violation, so a later access no exception covers is
+ * found and fails the range. Every step waives an offset not yet waived and within the
+ * range's own instructions, and a failure at an already waived offset stops the scan, so
+ * the loop ends.
+ */
+export function verifyRangeWithWaivers(
+  rangeId: string,
+  bytes: readonly number[],
+  profile: LeafProfile,
+  callCtx: CallContext | null,
+  ledger: ExceptionsLedger | null,
+): RangeWaiverScan {
+  const waived: WaivedViolation[] = [];
+  const waivedOffsets: number[] = [];
+  let res = verifyLeaf(bytes, profile, callCtx);
+  while (res.ok === false) {
+    const fact: RangeFailureFact = {
+      range_id: rangeId,
+      ok: false,
+      code: res.code,
+      offset: res.offset,
+      bytesHex: res.bytesHex,
+      message: res.message,
+    };
+    const covering = coveringExceptionForFailure(ledger, fact);
+    if (covering === null || res.offset === null || waivedOffsets.indexOf(res.offset) >= 0) {
+      break;
+    }
+    waived.push({ exceptionId: covering.id, fact });
+    waivedOffsets.push(res.offset);
+    res = verifyLeaf(bytes, profile, callCtx, null, null, "bytes", waivedOffsets);
+  }
+  if (waived.length > 0 && res.ok) {
+    return { ok: true, verdict: (waived[0] as WaivedViolation).fact, waived };
+  }
+  return {
+    ok: res.ok,
+    verdict: {
+      range_id: rangeId,
+      ok: res.ok,
+      code: res.code,
+      offset: res.offset,
+      bytesHex: res.bytesHex,
+      message: res.message,
+    },
+    waived,
+  };
+}
+
 export type AuditOptions = {
   project: Project;
   sourceText?: string | null;
@@ -90,6 +157,11 @@ export type AuditOptions = {
   sourceRangeId?: string | null;
   /** Optional pre-computed per-range verification verdicts (from `zero verify`). */
   rangeVerdicts?: readonly RangeFailureFact[] | null;
+  /**
+   * Optional violations a range's verification waived, from `zero verify`. An exception is
+   * judged against the violations it covered, not only the one the range last reported.
+   */
+  waivedSites?: readonly RangeFailureFact[] | null;
   /** Optional map of `exception.id -> fuzz hit count` from a fuzz coverage run. */
   fuzzHitsById?: ReadonlyMap<string, number> | null;
 };
@@ -112,19 +184,31 @@ function totalCodeBytesOf(project: Project): number {
 
 /**
  * Evaluates a single native range when `rangeVerdicts` was not supplied by `zero verify`,
- * so standalone `zero audit` can still detect `exception-unnecessary`.
+ * so standalone `zero audit` sees the same waivers and the same first uncovered failure.
  */
-function verifyRangeForAudit(project: Project, range: RangeSpec): RangeFailureFact {
+function verifyRangeForAudit(project: Project, range: RangeSpec, ledger: ExceptionsLedger | null): RangeWaiverScan {
   if (isWasmTarget(project.file.target)) {
-    return { range_id: range.range_id, ok: false, code: "wasm-not-checked", offset: null, message: "" };
+    return {
+      ok: false,
+      verdict: { range_id: range.range_id, ok: false, code: "wasm-not-checked", offset: null, message: "" },
+      waived: [],
+    };
   }
   const arch = archById(project.file.target);
   if (arch === null) {
-    return { range_id: range.range_id, ok: false, code: "target-unsupported", offset: null, message: "" };
+    return {
+      ok: false,
+      verdict: { range_id: range.range_id, ok: false, code: "target-unsupported", offset: null, message: "" },
+      waived: [],
+    };
   }
   const profile = profileForAbi(project.file.abi, arch);
   if (profile === null) {
-    return { range_id: range.range_id, ok: false, code: "abi-unsupported", offset: null, message: "" };
+    return {
+      ok: false,
+      verdict: { range_id: range.range_id, ok: false, code: "abi-unsupported", offset: null, message: "" },
+      waived: [],
+    };
   }
   const targets = placementTargets(project.app, project.file.ranges);
   const callCtx =
@@ -132,15 +216,7 @@ function verifyRangeForAudit(project: Project, range: RangeSpec): RangeFailureFa
       ? { callerRangeId: range.range_id, callerVa: range.file_offset, targets: targets.targets }
       : null;
   const bytes = usedBytes(project.app, range);
-  const res = verifyLeaf(bytes, profile, callCtx);
-  return {
-    range_id: range.range_id,
-    ok: res.ok,
-    code: res.code,
-    offset: res.offset,
-    bytesHex: res.bytesHex,
-    message: res.message,
-  };
+  return verifyRangeWithWaivers(range.range_id, bytes, profile, callCtx, ledger);
 }
 
 /**
@@ -155,6 +231,14 @@ function entryCoversFailure(entry: ExceptionEntry, verdict: RangeFailureFact): b
   if (isBannedNonOverridableBytes(verdict.bytesHex, entry.kind)) return false;
   if (verdict.offset === null) return false;
   return verdict.offset >= entry.offset && verdict.offset < entry.offset + entry.length;
+}
+
+/** Whether an approved exception covers any violation a range's verification waived. */
+function entryCoversAnyWaived(entry: ExceptionEntry, waived: readonly RangeFailureFact[]): boolean {
+  for (let i = 0; i < waived.length; i++) {
+    if (entryCoversFailure(entry, waived[i] as RangeFailureFact)) return true;
+  }
+  return false;
 }
 
 /**
@@ -255,6 +339,19 @@ export function auditProject(options: AuditOptions): AuditReport {
   }
 
   let unsafeBytes = 0;
+  const waivedByRange = new Map<string, RangeFailureFact[]>();
+  const scansByRange = new Map<string, RangeWaiverScan>();
+  if (options.waivedSites !== undefined && options.waivedSites !== null) {
+    for (let i = 0; i < options.waivedSites.length; i++) {
+      const site = options.waivedSites[i]!;
+      const list = waivedByRange.get(site.range_id);
+      if (list === undefined) {
+        waivedByRange.set(site.range_id, [site]);
+      } else {
+        list.push(site);
+      }
+    }
+  }
   if (ledger !== null) {
     for (let i = 0; i < ledger.exceptions.length; i++) {
       const entry = ledger.exceptions[i]!;
@@ -316,11 +413,28 @@ export function auditProject(options: AuditOptions): AuditReport {
       // Check `exception-unnecessary`: if the verifier proves this range safe without any
       // waiver, keeping an exception on it is refused so dead exceptions cannot linger.
       let verdict = verdictsByRange.get(range.range_id);
+      let waivedHere = waivedByRange.get(range.range_id);
       if (verdict === undefined && !isWasmTarget(project.file.target)) {
-        verdict = verifyRangeForAudit(project, range);
-        verdictsByRange.set(range.range_id, verdict);
+        let scan = scansByRange.get(range.range_id);
+        if (scan === undefined) {
+          scan = verifyRangeForAudit(project, range, ledger);
+          scansByRange.set(range.range_id, scan);
+          verdictsByRange.set(range.range_id, scan.verdict);
+        }
+        verdict = scan.verdict;
+        if (waivedHere === undefined && scan.waived.length > 0) {
+          const facts: RangeFailureFact[] = [];
+          for (let w = 0; w < scan.waived.length; w++) {
+            facts.push((scan.waived[w] as WaivedViolation).fact);
+          }
+          waivedHere = facts;
+          waivedByRange.set(range.range_id, facts);
+        }
       }
-      if (verdict !== undefined && verdict.ok) {
+      if (waivedHere === undefined) {
+        waivedHere = [];
+      }
+      if (verdict !== undefined && verdict.ok && waivedHere.length === 0) {
         problems.push({
           code: "exception-unnecessary",
           id: entry.id,
@@ -330,7 +444,12 @@ export function auditProject(options: AuditOptions): AuditReport {
             'exception "' + entry.id + '" is unnecessary because range "' + range.range_id +
             '" verifies without waiving any check',
         });
-      } else if (verdict !== undefined && !verdict.ok && !entryCoversFailure(entry, verdict)) {
+      } else if (
+        verdict !== undefined &&
+        !verdict.ok &&
+        !entryCoversFailure(entry, verdict) &&
+        !entryCoversAnyWaived(entry, waivedHere)
+      ) {
         problems.push({
           code: "exception-unused",
           id: entry.id,

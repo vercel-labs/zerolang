@@ -18,8 +18,10 @@ import {
   auditProject,
   coveringExceptionForFailure,
   readProjectExceptions,
+  verifyRangeWithWaivers,
   type AuditReport,
   type RangeFailureFact,
+  type WaivedViolation,
 } from "../audit/audit.ts";
 import {
   parseExceptionsJson,
@@ -49,7 +51,6 @@ import {
   type ElfLayout,
   type ElfVerifyResult,
 } from "./elf.ts";
-import { verifyLeaf } from "./index.ts";
 import { parseHexWithMap } from "./source-map.ts";
 import { deriveAllowedSyscalls } from "./syscalls.ts";
 import { isWasmTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
@@ -78,6 +79,8 @@ export type RangeVerifySummary = {
   message: string;
   cached: boolean;
   waived_by: string | null;
+  /** Every exception that waived a violation in this range, in the order they were found. */
+  waivers?: string[];
   bytes: number;
   offset: number | null;
 };
@@ -313,6 +316,8 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
 
   const rangeSummaries: RangeVerifySummary[] = [];
   const failureFacts: RangeFailureFact[] = [];
+  /** Violations an exception waived, so audit judges each exception against what it covered. */
+  const waivedFacts: RangeFailureFact[] = [];
   let cachedCount = 0;
   let verifiedCount = 0;
   /** The wasm module's own verdict, which is independent of how many ranges a project declares. */
@@ -502,27 +507,28 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         targets.targets.length > 0
           ? { callerRangeId: range.range_id, callerVa: range.file_offset, targets: targets.targets }
           : null;
-      const res = verifyLeaf(bytes, profile, callCtx);
-      const fact: RangeFailureFact = {
-        range_id: range.range_id,
-        ok: res.ok,
-        code: res.code,
-        offset: res.offset,
-        bytesHex: res.bytesHex,
-        message: res.message,
-      };
-      failureFacts.push(fact);
-      const waiver = coveringExceptionForFailure(ledger, fact);
+      /* An exception waives the violation it covers, at the instruction it was reviewed
+       * at. Verification still runs every other instruction, so a later access the
+       * exception does not cover is reported and fails the range. */
+      const scan = verifyRangeWithWaivers(range.range_id, bytes, profile, callCtx, ledger);
+      const waivers: string[] = [];
+      for (let w = 0; w < scan.waived.length; w++) {
+        const site = scan.waived[w] as WaivedViolation;
+        waivers.push(site.exceptionId);
+        waivedFacts.push(site.fact);
+      }
+      failureFacts.push(scan.verdict);
       rangeSummaries.push({
         range_id: range.range_id,
         kind: "authored",
-        ok: res.ok || waiver !== null,
-        code: res.ok ? "verified" : waiver !== null ? "waived" : res.code,
-        message: res.message,
+        ok: scan.ok,
+        code: scan.ok ? (waivers.length === 0 ? "verified" : "waived") : scan.verdict.code,
+        message: scan.verdict.message,
         cached: false,
-        waived_by: waiver === null ? null : waiver.id,
+        waived_by: !scan.ok || waivers.length === 0 ? null : (waivers[0] as string),
+        waivers: waivers.length === 0 ? undefined : waivers,
         bytes: bytes.length,
-        offset: res.offset,
+        offset: scan.verdict.offset,
       });
     }
   }
@@ -533,6 +539,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     sourceName: options.sourceName,
     sourceRangeId: options.sourceRangeId,
     rangeVerdicts: failureFacts,
+    waivedSites: waivedFacts,
   });
 
   const lintSummary: ProjectLintSummary = { checked: false, ok: true, problems: [] };

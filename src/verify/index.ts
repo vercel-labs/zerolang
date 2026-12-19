@@ -104,6 +104,8 @@ export function verifyLeaf(
   contract: RoutineContract | null = null,
   source: readonly HexLine[] | null = null,
   wordOrder: WordOrder = "bytes",
+  /** Instruction offsets whose memory-access violation an approved exception covers. */
+  waivedOffsets: readonly number[] | null = null,
 ): VerifyResult {
   const base: VerifyResult = {
     ok: false,
@@ -178,7 +180,7 @@ export function verifyLeaf(
   const instructions = summarize(decoded.insns);
   base.instructions = instructions;
 
-  const structure = verifyStructure(decoded.insns, bytes.length, profile, callCtx, contract);
+  const structure = verifyStructure(decoded.insns, bytes.length, profile, callCtx, contract, waivedOffsets);
   if (structure.ok === false) {
     const bad = structure as Violation;
     return {
