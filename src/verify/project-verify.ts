@@ -52,6 +52,7 @@ import {
   type ElfLayout,
   type ElfVerifyResult,
 } from "./elf.ts";
+import { codeVaForRange, extractElfRoRegions, type JumpTableContext } from "./jump-tables.ts";
 import { parseHexWithMap } from "./source-map.ts";
 import { deriveAllowedSyscalls } from "./syscalls.ts";
 import { isWasmTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
@@ -510,6 +511,14 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         targets.targets.length > 0
           ? { callerRangeId: range.range_id, callerVa: range.file_offset, targets: targets.targets }
           : null;
+      let jumpTableCtx: JumpTableContext | null = null;
+      if (elfResult !== null && elfResult.elf.segments.length > 0) {
+        const rangeCodeVa = codeVaForRange(elfResult.elf.segments, range.file_offset, bytes.length);
+        const roRegions = extractElfRoRegions(project.app, elfResult.elf.segments);
+        if (rangeCodeVa !== null && roRegions.length > 0) {
+          jumpTableCtx = { codeVa: rangeCodeVa, roRegions };
+        }
+      }
       /* An exception waives the violation it covers, at the instruction it was reviewed
        * at. Verification still runs every other instruction, so a later access the
        * exception does not cover is reported and fails the range. */
@@ -519,6 +528,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         profile,
         callCtx,
         waiverWindows.get(range.range_id) ?? null,
+        jumpTableCtx,
       );
       const waivers: string[] = [];
       for (let w = 0; w < scan.waived.length; w++) {
