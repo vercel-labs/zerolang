@@ -18,7 +18,8 @@ import type { LintFinding, LintOutcome, LintReport } from "../lint/lint.ts";
 import type { OffsetCheck, OffsetProblem } from "../lint/offsets.ts";
 import { toHex } from "../verify/bytes.ts";
 import { crossCheckArm64 } from "../verify/cross-check-arm64.ts";
-import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
+import { byteReversedWord, decodeArm64Leaf, wordOrderMessage } from "../verify/decode-arm64.ts";
+import { commentIndex, splitComment, type WordOrder } from "../verify/parse-hex.ts";
 import {
   ARM64_CONDITIONS,
   ARM64_REG32,
@@ -85,8 +86,7 @@ function rulerTextOf(record: SourceLine): string | null {
 }
 
 function annotationOf(record: SourceLine): string {
-  const semicolon = record.rawText.indexOf(";");
-  return semicolon < 0 ? "" : record.rawText.slice(semicolon + 1).trim();
+  return splitComment(record.rawText).comment;
 }
 
 /** Finds the 1-based source line holding `span.startByte + offset` via binary search. */
@@ -129,6 +129,16 @@ function decodeArm64Spans(map: ByteSourceMap): Arm64SpanDecode {
     const bytes = map.bytes.slice(span.startByte, span.endByte);
     const decoded = decodeArm64Leaf(bytes);
     if (decoded.ok === false) {
+      const reversed = byteReversedWord(bytes, decoded.offset);
+      if (reversed !== null) {
+        const line = lineOfSpanOffset(span, reversed.offset);
+        return {
+          ok: false,
+          code: "word-order",
+          message: wordOrderMessage(line === null ? 0 : line, reversed, map.wordOrder === "le32"),
+          line,
+        };
+      }
       return {
         ok: false,
         code: decoded.code,
@@ -155,6 +165,24 @@ function decodeArm64Spans(map: ByteSourceMap): Arm64SpanDecode {
 // `zero fmt --target linux-aarch64`
 // ---------------------------------------------------------------------------
 
+/** The byte field of a line, in the word form the source declares. */
+function fieldOf(bytes: readonly number[], wordOrder: WordOrder): string {
+  if (wordOrder !== "le32") {
+    return toHex(bytes);
+  }
+  const fields: string[] = [];
+  let index = 0;
+  while (index + 4 <= bytes.length) {
+    const pairs = toHex(bytes.slice(index, index + 4)).split(" ");
+    fields.push(pairs.slice().reverse().join(""));
+    index += 4;
+  }
+  if (index < bytes.length) {
+    fields.push(toHex(bytes.slice(index)));
+  }
+  return fields.join(" ");
+}
+
 function renderArm64(
   spans: readonly Arm64SpanInsns[],
   map: ByteSourceMap,
@@ -175,7 +203,7 @@ function renderArm64(
       if (record.endByte <= record.startByte) {
         continue;
       }
-      const field = toHex(map.bytes.slice(record.startByte, record.endByte));
+      const field = fieldOf(map.bytes.slice(record.startByte, record.endByte), map.wordOrder);
       fields.set(record.line, field);
       if (annotationOf(record).length > 0) {
         const width = at(origin + record.startByte).length + 2 + field.length;
@@ -184,7 +212,7 @@ function renderArm64(
         if (width <= MAX_ARM64_FMT_COMMENT_COLUMN && width > widest) {
           widest = width;
         }
-        const here = record.rawText.indexOf(";");
+        const here = commentIndex(record.rawText);
         if (here <= MAX_ARM64_FMT_COMMENT_COLUMN) {
           if (agreed === -1) {
             agreed = here;

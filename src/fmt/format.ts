@@ -20,7 +20,8 @@
  *   agrees on one, and otherwise one space past the widest byte field in the file, so a
  *   file written in one column keeps it and a file with mixed spacing ends up in one
  *   column. The comment text itself is the author's and is carried over exactly,
- *   including a `; name:` label and a `; data:` or `; code:` marker.
+ *   including a `; name:` label and a `; data:` or `; code:` marker. A comment written
+ *   after `#` is carried over after `;`, because `;` is the one canonical marker.
  *
  * A `; data:` span is left untouched: a constant table is not instructions, and nothing
  * here reads it.
@@ -34,6 +35,7 @@ import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import { crossCheckForArch, decodeForArch } from "../arch/dispatch.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import { toHex } from "../verify/bytes.ts";
+import { commentIndex, splitComment } from "../verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 
 /** A maximal run of consecutive code lines, decoded as one stream. */
@@ -95,10 +97,9 @@ function rulerOrigin(map: ByteSourceMap): number {
   return 0;
 }
 
-/** The annotation a line writes, without its `;`, or the empty string. */
+/** The annotation a line writes, without its comment character, or the empty string. */
 function annotationOf(record: SourceLine): string {
-  const semicolon = record.rawText.indexOf(";");
-  return semicolon < 0 ? "" : record.rawText.slice(semicolon + 1).trim();
+  return splitComment(record.rawText).comment;
 }
 
 /** Every maximal run of consecutive code lines, in source order. */
@@ -193,9 +194,9 @@ function render(spans: readonly SpanInsns[], map: ByteSourceMap): { text: string
         if (width > widest) {
           widest = width;
         }
-        // The column the source already writes its `;` in, which every annotated line
-        // agrees on or none does.
-        const here = record.rawText.indexOf(";");
+        // The column the source already writes its comment character in, which every
+        // annotated line agrees on or none does.
+        const here = commentIndex(record.rawText);
         if (agreed === -1) {
           agreed = here;
         } else if (agreed !== here) {

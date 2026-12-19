@@ -119,7 +119,7 @@ import { checkOffsets } from "../lint/offsets.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
-import { parseHexInput, type HexLine } from "../verify/parse-hex.ts";
+import { parseHexInput, type HexLine, type WordOrder } from "../verify/parse-hex.ts";
 import { parseHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { inspectImageEnvelope, type CatalogRange } from "../verify/elf.ts";
 import { toHex } from "../verify/bytes.ts";
@@ -1150,6 +1150,7 @@ function createCommand(args: Args): number {
    * annotation on a branch or call is checked against the bytes, so `create` passes the
    * lines it was given rather than only the bytes it decoded. */
   let leafSource: readonly HexLine[] | null = null;
+  let leafWordOrder: WordOrder = "bytes";
   if (leafHex !== null) {
     const parsedLeaf = parseHexInput(leafHex);
     if (parsedLeaf.ok === false) {
@@ -1157,6 +1158,7 @@ function createCommand(args: Args): number {
     }
     leaf = parsedLeaf.bytes;
     leafSource = parsedLeaf.lines;
+    leafWordOrder = parsedLeaf.wordOrder;
   } else if (leaf === null) {
     return usageError("create needs --leaf \"<hex>\" for the first range");
   }
@@ -1172,7 +1174,7 @@ function createCommand(args: Args): number {
   }
   const arch = archById(shaped.target) ?? DEFAULT_ARCH;
   const profile = profileForAbi(shaped.abi, arch) ?? defaultProfileForArch(arch);
-  const verified = verifyLeaf(leaf, profile, null, null, leafSource);
+  const verified = verifyLeaf(leaf, profile, null, null, leafSource, leafWordOrder);
   if (verified.ok === false) {
     emit(JSON.stringify({ ok: false, code: verified.code, message: verified.message, verifier: verified }, null, 2));
     return EXIT_REJECTED;

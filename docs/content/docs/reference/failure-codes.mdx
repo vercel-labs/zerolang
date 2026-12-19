@@ -45,12 +45,15 @@ part of the binary that produces them.
 | `bad-hex` | <Num>1</Num> | A token is not hex, or a `--leaf` value is not hex bytes |
 | `odd-digit` | <Num>1</Num> | A token has an odd number of hex digits |
 | `bad-offset` | <Num>1</Num> | A line ruler such as `0000:` is not hex |
+| `bad-word` | <Num>1</Num> | A token in a source declaring `word-order: le32` is neither a 2-digit byte nor an 8-digit word |
+| `bad-word-order` | <Num>1</Num> | A `word-order:` comment names an unknown order, or two comments declare different orders |
 
 ## Decoding and the allowlist
 
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `undecodable` | <Num>1</Num> | A byte cannot be decoded, or an instruction is truncated |
+| `word-order` | <Num>1</Num> | An AArch64 source's bytes decode as A64 only when each 4-byte word is reversed, so it reads as 32-bit words without a declaration. The message names the line, the word, the bytes in memory order, and the declaration to add |
 | `opcode-not-allowed` | <Num>1</Num> | A decoded instruction is outside the 20 classes the v1 profile allows. The 13 encodings refused by name report their name and reason |
 
 ## Structure, bounds, and loops
@@ -196,7 +199,7 @@ caller runs with a contract attached.
 | `source-length-mismatch` | <Num>1</Num> | The source describes more bytes than the image holds |
 | `ruler-backwards` | <Num>1</Num> | A ruler names an offset before the bytes the source already wrote |
 | `ruler-gap` | <Num>1</Num> | A ruler skips more than <Num>64</Num> MiB of zeros |
-| `bad-hex`, `odd-digit`, `bad-offset`, `empty-input` | <Num>1</Num> | The source is not hex, with the line that holds the problem |
+| `bad-hex`, `odd-digit`, `bad-offset`, `empty-input`, `bad-word`, `bad-word-order` | <Num>1</Num> | The source is not hex, with the line that holds the problem |
 | `crash` | <Num>1</Num> | A case faulted. This is the report's `code`, not a refusal |
 
 The four host codes of section 7 apply here too: a helper that cannot run, a host without

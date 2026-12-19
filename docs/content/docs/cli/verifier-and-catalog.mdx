@@ -27,7 +27,7 @@ cannot account for fails as `undecodable`. A decoded instruction outside the pro
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
-| `--hex "<hex>"` | one of `--hex` or `--file` | The bytes, as spaced hex pairs or as instruction-framed lines. Text after `;` on a line is a comment. |
+| `--hex "<hex>"` | one of `--hex` or `--file` | The bytes, as spaced hex pairs or as instruction-framed lines. Text after `;` or `#` on a line is a comment. A line may declare `word-order: bytes` or `word-order: le32` in a comment |
 | `--file <path>` | one of `--hex` or `--file` | A hex file. The report then also carries a `source` object for the refused offset. |
 | `--calls <path>` | no | A call-target table. Without it, a `call rel32` is refused because its target cannot be resolved. |
 | `--caller-va <int\|0xhex>` | no | The caller's address, as a non-negative decimal or a `0x` value. Overrides `caller_va` in the table. |
@@ -496,7 +496,12 @@ field is lowercase pairs separated by single spaces. The comment column is the c
 already uses when every annotated line agrees on one, and otherwise one space past the widest byte
 field, so a file written in one column keeps it. The comment text is the author's and is carried
 over exactly, including a `; name:` label and a `; data:` or `; code:` marker. A `; data:` span is
-left as written, ruler included. The output uses `\n` line endings.
+left as written, ruler included. The output uses `\n` line endings, and `#` comments are rewritten
+with `;`.
+
+A source that declares `# word-order: le32` keeps its words: with `--target linux-aarch64` each
+4-byte word is written back as 8 hex digits, in the order the source wrote it. Other targets write
+byte pairs, which the declaration reads as single bytes, so the byte array is unchanged either way.
 
 Three gates decide whether a source is written. Every code span must decode under `decodeLeaf` and
 agree with the second decoder. The reparsed output must hold the input's bytes. A second pass must

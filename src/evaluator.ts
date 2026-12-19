@@ -443,7 +443,7 @@ function verifyCommand(args: readonly string[]): number {
     contract = resolved;
   }
 
-  const result: VerifyResult = verifyLeaf(parsed.bytes, profile, callCtx, contract, parsed.lines);
+  const result: VerifyResult = verifyLeaf(parsed.bytes, profile, callCtx, contract, parsed.lines, parsed.wordOrder);
   /* A hex file is a source with lines, so a refusal names the line, the label, and the
    * author comment it landed on. The verifier's own report is unchanged: the source JSON
    * is added beside it, never in place of it. */

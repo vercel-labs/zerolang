@@ -36,7 +36,7 @@ import {
 import { proposeOffsets } from "../offset/propose.ts";
 import { leafFlow, flowLines, type FlowReport } from "../verify/flow.ts";
 import { verifyLeaf } from "../verify/index.ts";
-import { parseHexInput, type ParseError } from "../verify/parse-hex.ts";
+import { commentIndex, parseHexInput, type ParseError } from "../verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 
 export type Position = { line: number; character: number };
@@ -102,8 +102,8 @@ type HexRegion = {
  * a byte offset and back.
  */
 function hexRegion(raw: string): HexRegion {
-  const semicolon = raw.indexOf(";");
-  const body = semicolon < 0 ? raw : raw.slice(0, semicolon);
+  const comment = commentIndex(raw);
+  const body = comment < 0 ? raw : raw.slice(0, comment);
   const leading = body.length - body.trimStart().length;
   const trimmed = body.trim();
   let regionStart = leading;
@@ -363,7 +363,7 @@ export function diagnosticsFor(
   const profile = defaultProfileForArch(arch);
   for (const span of codeSpans(map)) {
     const bytes = map.bytes.slice(span.startByte, span.endByte);
-    const result = verifyLeaf(bytes, profile);
+    const result = verifyLeaf(bytes, profile, null, null, null, map.wordOrder);
     if (result.ok) {
       continue;
     }
@@ -608,11 +608,11 @@ function wordAt(raw: string, character: number): string | null {
 
 /** Whether a word appears in a line's annotation as a whole name. */
 function mentions(record: SourceLine, name: string): boolean {
-  const semicolon = record.rawText.indexOf(";");
-  if (semicolon < 0) {
+  const comment = commentIndex(record.rawText);
+  if (comment < 0) {
     return false;
   }
-  const annotation = record.rawText.slice(semicolon + 1);
+  const annotation = record.rawText.slice(comment + 1);
   let at = annotation.indexOf(name);
   while (at >= 0) {
     const before = at > 0 ? annotation.charAt(at - 1) : "";
@@ -660,8 +660,8 @@ function labelAt(map: ByteSourceMap, position: Position): string | null {
 
 /** The range of a label's name in the line that defines it. */
 function rangeOfLabel(record: SourceLine, name: string): Range {
-  const semicolon = record.rawText.indexOf(";");
-  const at = semicolon < 0 ? -1 : record.rawText.indexOf(name, semicolon);
+  const comment = commentIndex(record.rawText);
+  const at = comment < 0 ? -1 : record.rawText.indexOf(name, comment);
   const character = at < 0 ? 0 : at;
   return {
     start: { line: record.line - 1, character },
@@ -712,8 +712,8 @@ export function referencesAt(
     if (mentions(record, name) === false) {
       continue;
     }
-    const semicolon = record.rawText.indexOf(";");
-    const at = semicolon < 0 ? -1 : record.rawText.indexOf(name, semicolon);
+    const comment = commentIndex(record.rawText);
+    const at = comment < 0 ? -1 : record.rawText.indexOf(name, comment);
     if (at < 0) {
       continue;
     }

@@ -21,7 +21,8 @@ import { verifyStructure, type LeafFacts, type Violation } from "./bounds.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
 import type { Disagreement } from "./cross-check.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById, type LeafProfile } from "./isa-profile.ts";
-import type { HexLine } from "./parse-hex.ts";
+import type { HexLine, WordOrder } from "./parse-hex.ts";
+import { byteReversedWord, wordOrderMessage } from "./decode-arm64.ts";
 import { checkSourceTargets, readSourceTargets, type SourceTargets } from "./source-targets.ts";
 
 export type InstructionSummary = {
@@ -80,12 +81,29 @@ function digest(bytes: readonly number[]): string {
   return "sha256:" + createHash("sha256").update(buffer).digest("hex");
 }
 
+/** The 1-based source line holding a byte offset; line 1 when no source was supplied. */
+function sourceLineAt(source: readonly HexLine[] | null, offset: number): number {
+  if (source === null || source.length === 0) {
+    return 1;
+  }
+  let line = (source[0] as HexLine).line;
+  for (const entry of source) {
+    if (entry.offset <= offset) {
+      line = entry.line;
+    } else {
+      break;
+    }
+  }
+  return line;
+}
+
 export function verifyLeaf(
   bytes: readonly number[],
   profile: LeafProfile = LEAF_PROFILE,
   callCtx: CallContext | null = null,
   contract: RoutineContract | null = null,
   source: readonly HexLine[] | null = null,
+  wordOrder: WordOrder = "bytes",
 ): VerifyResult {
   const base: VerifyResult = {
     ok: false,
@@ -115,6 +133,21 @@ export function verifyLeaf(
 
   const decoded = decodeForArch(arch, bytes);
   if (decoded.ok === false) {
+    if (arch.id === "linux-aarch64") {
+      const reversed = byteReversedWord(bytes, decoded.offset);
+      if (reversed !== null) {
+        const line = sourceLineAt(source, reversed.offset);
+        return {
+          ...base,
+          code: "word-order",
+          message: wordOrderMessage(line, reversed, wordOrder === "le32"),
+          offset: reversed.offset,
+          bytesHex: reversed.bytesHex,
+          violatedInvariant: "decoding",
+          sourceLine: line,
+        };
+      }
+    }
     return {
       ...base,
       code: decoded.code,
