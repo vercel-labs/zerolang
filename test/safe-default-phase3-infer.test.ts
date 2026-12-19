@@ -6,7 +6,9 @@ import { join } from "node:path";
 
 import { inferContract, parseContractOverrides } from "../src/verify/infer-contract.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE } from "../src/verify/isa-profile.ts";
+import type { CallContext } from "../src/verify/calls.ts";
 import { parseJson } from "../src/catalog/json.ts";
+import { validateContract } from "../src/catalog/schema.ts";
 import { runCli } from "./harness.ts";
 
 function toHex(bytes: readonly number[]): string {
@@ -193,5 +195,174 @@ test("negative: unprovable memory access, unbounded loop, disallowed opcode, and
       assert.equal(badOv.ok, false, "override violating actual memory read must fail closed");
       assert.equal(badOv.code, "illegal-memory-access");
     }
+  }
+});
+
+test("security & review fixes: callee stack/clobbers, immediate stores, pure override refusal, exact loop max_iterations, and reverse-layout liveness", () => {
+  // 1. Security (a) + Thread 1: wrapper calling a callee returning in rax with callee stack_bytes = 64:
+  //    must infer rax in returns & clobbers (NOT preserves) AND full transitive stack_bytes >= 8 + 64 = 72!
+  {
+    const calleeCode = [0xb8, 0x2a, 0x00, 0x00, 0x00, 0xc3]; // mov eax, 42; ret
+    const calleeRaw = parseJson(
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/callee",
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-func-v2",
+        verification_mode: "self_verified",
+        code_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        code_bytes: calleeCode.length,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [],
+          returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 42, max: 42 }],
+          clobbers: ["rax"],
+          preserves: ["rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "flags"],
+          stack_bytes: 64,
+          stack_align: 16,
+        },
+        memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+        termination: { kind: "straight_line" },
+      }),
+    );
+    assert.equal(calleeRaw.ok, true);
+    const calleeVal = calleeRaw.ok ? validateContract(calleeRaw.value) : null;
+    assert.ok(calleeVal !== null && calleeVal.ok);
+    if (calleeVal !== null && calleeVal.ok) {
+      // Wrapper: sub rsp, 8; call 0x1100; add rsp, 8; ret
+      // 00: 48 83 ec 08       sub rsp, 8
+      // 04: e8 f7 00 00 00    call 0x1100 (0x1009 + 0xf7 = 0x1100)
+      // 09: 48 83 c4 08       add rsp, 8
+      // 0d: c3                ret
+      const wrapperCode = [
+        0x48, 0x83, 0xec, 0x08,
+        0xe8, 0xf7, 0x00, 0x00, 0x00,
+        0x48, 0x83, 0xc4, 0x08,
+        0xc3,
+      ];
+      const callCtx: CallContext = {
+        callerRangeId: "wrapper",
+        callerVa: 0x1000,
+        targets: [
+          { rangeId: "callee", entryVa: 0x1100, allowedOffsets: [0], contract: calleeVal.value, callees: [] },
+        ],
+      };
+      const res = inferContract(wrapperCode, { id: "test/wrapper", profile: FUNC_V2_PROFILE, callCtx });
+      assert.equal(res.ok, true, res.ok ? "" : `${res.code}: ${res.message}`);
+      if (res.ok) {
+        assert.equal(res.contract.abi.clobbers.includes("rax"), true, "wrapper must declare rax clobbered");
+        assert.equal(res.contract.abi.preserves.includes("rax"), false, "wrapper must not declare rax preserved");
+        assert.equal(res.contract.abi.returns.some((r) => r.reg === "rax"), true, "wrapper must infer rax return");
+        // Full stack = 8 (local sub rsp,8) + 8 (call return push) + 64 (callee stack_bytes) = 80!
+        assert.ok(res.contract.abi.stack_bytes >= 80, `expected stack_bytes >= 80, got ${res.contract.abi.stack_bytes}`);
+      }
+    }
+  }
+
+  // 2. Thread 3: immediate store `mov byte [rdi], 1; ret` whose pointer is otherwise unused infers `rdi` ptr param!
+  {
+    const immStore = [0xc6, 0x07, 0x01, 0xc3];
+    const res = inferContract(immStore, { id: "mem/set_one", profile: LEAF_PROFILE });
+    assert.equal(res.ok, true, res.ok ? "" : `${res.code}: ${res.message}`);
+    if (res.ok) {
+      assert.equal(res.contract.abi.params.length, 1);
+      const p0 = res.contract.abi.params[0]!;
+      assert.equal(p0.kind, "ptr");
+      if (p0.kind === "ptr") {
+        assert.equal(p0.reg, "rdi");
+        assert.equal(p0.access, "write");
+        assert.deepEqual(p0.span_bytes, { op: "const", value: 1 });
+      }
+      assert.equal(res.contract.memory.side_effect_class, "mem_write");
+    }
+
+    // 3. Thread 4: overriding `side_effect_class: "pure"` on a memory-writing routine MUST fail closed!
+    const badPureRaw = parseJson(JSON.stringify({ side_effect_class: "pure" }));
+    assert.equal(badPureRaw.ok, true);
+    if (badPureRaw.ok) {
+      const parsedOv = parseContractOverrides(badPureRaw.value);
+      assert.equal(parsedOv.ok, true);
+      if (parsedOv.ok) {
+        const resPure = inferContract(immStore, {
+          id: "mem/bad_pure",
+          profile: LEAF_PROFILE,
+          overrides: parsedOv.overrides,
+        });
+        assert.equal(resPure.ok, false, "pure override on memory-writing routine must fail closed");
+        assert.equal(resPure.code, "contract-inference-failed");
+      }
+    }
+  }
+
+  // 4. Thread 2: certified loop running more than `profile.maxInputBytes` iterations MUST NOT emit
+  //    a false `max_iterations = profile.maxInputBytes` bound:
+  //    (a) 10,000-iteration loop under LEAF_PROFILE (where maxInputBytes = 4096) proves real >= 10000 bound (or fails closed).
+  //    (b) 100,000-iteration loop past WIDEN_CAP fails closed!
+  {
+    // 00: 31 c9                   xor ecx, ecx
+    // 02: 81 f9 10 27 00 00       cmp ecx, 10000
+    // 08: 73 04                   jae 0x0e
+    // 0a: ff c1                   inc ecx
+    // 0c: eb f4                   jmp 0x02
+    // 0e: 89 c8                   mov eax, ecx
+    // 10: c3                      ret
+    const tenKLoop = [
+      0x31, 0xc9,
+      0x81, 0xf9, 0x10, 0x27, 0x00, 0x00,
+      0x73, 0x04,
+      0xff, 0xc1,
+      0xeb, 0xf4,
+      0x89, 0xc8,
+      0xc3,
+    ];
+    const res10k = inferContract(tenKLoop, { id: "loop/ten_k", profile: LEAF_PROFILE });
+    if (res10k.ok) {
+      const mi = res10k.contract.termination.max_iterations;
+      assert.ok(mi !== null && mi.op === "const" && mi.value >= 10000, `expected max_iterations >= 10000, got ${JSON.stringify(mi)}`);
+    } else {
+      assert.equal(res10k.ok, false);
+    }
+
+    const hundredKLoop = [
+      0x31, 0xc9,
+      0x81, 0xf9, 0xa0, 0x86, 0x01, 0x00,
+      0x73, 0x04,
+      0xff, 0xc1,
+      0xeb, 0xf4,
+      0x89, 0xc8,
+      0xc3,
+    ];
+    const res100k = inferContract(hundredKLoop, { id: "loop/hundred_k", profile: FUNC_V2_PROFILE });
+    assert.equal(res100k.ok, false, "100k-iteration loop past WIDEN_CAP must fail closed");
+  }
+
+  // 5. Security (b): reverse-layout chain of 120 backward-linked blocks converges cleanly via RPO worklist!
+  {
+    // Entry jumps to last block (block N-1); each block k (k > 0) jumps backwards to block k-1; block 0 returns eax.
+    // Block size = 7 bytes: `01 f8` (add eax, edi, 2B) + `e9 rel32` (5B). Entry = `31 c0` (2B) + `e9 rel32` (5B) = 7B.
+    const numBlocks = 120;
+    const blockBytes = 7;
+    const entryLen = 7;
+    const le32 = (v: number): number[] => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
+    const code: number[] = [];
+    // Entry at 0: xor eax, eax; jmp block (numBlocks - 1) at offset entryLen + (numBlocks - 1) * blockBytes
+    const lastBlockOff = entryLen + (numBlocks - 1) * blockBytes;
+    code.push(0x31, 0xc0, 0xe9, ...le32(lastBlockOff - entryLen));
+    for (let k = 0; k < numBlocks; k++) {
+      if (k === 0) {
+        // Block 0: add eax, edi; nop x4; ret (7B)
+        code.push(0x01, 0xf8, 0x90, 0x90, 0x90, 0x90, 0xc3);
+      } else {
+        // Block k: add eax, edi; jmp block (k - 1) (rel32 = -2 * blockBytes = -14!)
+        code.push(0x01, 0xf8, 0xe9, ...le32(-2 * blockBytes));
+      }
+    }
+    const t0 = Date.now();
+    const res = inferContract(code, { id: "cfg/reverse_chain", profile: FUNC_V2_PROFILE });
+    const elapsed = Date.now() - t0;
+    assert.equal(res.ok, true, res.ok ? "" : `${res.code}: ${res.message}`);
+    assert.ok(elapsed < 2000, `reverse-layout chain took ${elapsed}ms, expected linear RPO worklist`);
   }
 });

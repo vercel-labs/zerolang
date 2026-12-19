@@ -30,9 +30,9 @@ import {
   type TerminationKind,
 } from "../catalog/schema.ts";
 import { structureStates, type LeafFacts } from "./bounds.ts";
-import type { CallContext } from "./calls.ts";
-import { buildCfg, type Cfg } from "./cfg.ts";
-import { isInt, type FlowState, type RegVal } from "./domain.ts";
+import { callWritesRegs, resolveCallTarget, type CallContext, type CallTarget } from "./calls.ts";
+import { buildCfg, dominates, type Cfg } from "./cfg.ts";
+import { MAX_TRACKED, isInt, type FlowState, type RegVal } from "./domain.ts";
 import { verifyLeaf, type VerifyResult } from "./index.ts";
 import { LEAF_PROFILE, type LeafProfile } from "./isa-profile.ts";
 
@@ -99,27 +99,32 @@ function isSelfZeroXor(arch: ArchDescriptor, insn: DecodedInsn, reg: string): bo
 }
 
 /**
- * Backward liveness analysis over `cfg` to compute the exact set of GPRs that may be read
- * before being overwritten on any path from entry (index 0).
+ * Backward liveness analysis over `cfg` using a postorder (reverse of RPO) worklist with a
+ * strict fail-closed work cap. Includes memory address base/index registers and resolved
+ * callee parameter uses, and kills full-width writes and callee clobbers/returns.
+ * Returns `null` if the worklist cap is exceeded (caller fails closed with `analysis-limit`).
  */
-function computeLiveInGprs(arch: ArchDescriptor, insns: readonly DecodedInsn[], cfg: Cfg): Set<string> {
+function computeLiveInGprs(
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  callTargets: ReadonlyMap<number, CallTarget>,
+  tailCallTargets: ReadonlyMap<number, CallTarget>,
+): Set<string> | null {
   const n = insns.length;
   const numGprs = arch.gpr64.length;
   const useMask: boolean[][] = [];
   const defMask: boolean[][] = [];
   const liveIn: boolean[][] = [];
-  const liveOut: boolean[][] = [];
 
   for (let i = 0; i < n; i++) {
     const u: boolean[] = [];
     const d: boolean[] = [];
     const li: boolean[] = [];
-    const lo: boolean[] = [];
     for (let r = 0; r < numGprs; r++) {
       u.push(false);
       d.push(false);
       li.push(false);
-      lo.push(false);
     }
     const insn = insns[i] as DecodedInsn;
     for (let j = 0; j < insn.readsRegs.length; j++) {
@@ -128,6 +133,25 @@ function computeLiveInGprs(arch: ArchDescriptor, insns: readonly DecodedInsn[], 
       const idx = archGprIndex(arch, reg);
       if (idx >= 0) u[idx] = true;
     }
+    // Include memory address base/index registers (e.g. immediate stores `mov byte [rdi], 1`
+    // whose destination pointer is otherwise unused!).
+    for (let j = 0; j < insn.memAccess.length; j++) {
+      const m = insn.memAccess[j]!;
+      if (m.base !== null) {
+        const bReg = archNormalizeReg(arch, m.base);
+        if (bReg !== arch.stackReg) {
+          const bIdx = archGprIndex(arch, bReg);
+          if (bIdx >= 0) u[bIdx] = true;
+        }
+      }
+      if (m.index !== null) {
+        const iReg = archNormalizeReg(arch, m.index);
+        if (iReg !== arch.stackReg) {
+          const iIdx = archGprIndex(arch, iReg);
+          if (iIdx >= 0) u[iIdx] = true;
+        }
+      }
+    }
     for (let j = 0; j < insn.writesRegs.length; j++) {
       const reg = archNormalizeReg(arch, insn.writesRegs[j] as string);
       const idx = archGprIndex(arch, reg);
@@ -135,37 +159,88 @@ function computeLiveInGprs(arch: ArchDescriptor, insns: readonly DecodedInsn[], 
       const kills = insn.opWidth === 32 || insn.opWidth === 64 || insn.dstSubReg === "full64" || insn.dstSubReg === "low32";
       if (idx >= 0 && kills) d[idx] = true;
     }
+    // Include resolved callee parameter reads and clobber/return writes.
+    const callee = insn.opClass === "call"
+      ? callTargets.get(insn.offset)
+      : insn.opClass === "jmp"
+        ? tailCallTargets.get(insn.offset)
+        : undefined;
+    if (callee !== undefined) {
+      const cParams = callee.contract.abi.params;
+      for (let p = 0; p < cParams.length; p++) {
+        const pReg = archNormalizeReg(arch, (cParams[p]!).reg);
+        const pIdx = archGprIndex(arch, pReg);
+        if (pIdx >= 0) u[pIdx] = true;
+      }
+      const cWrites = callWritesRegs(callee.contract);
+      for (let w = 0; w < cWrites.length; w++) {
+        const wReg = archNormalizeReg(arch, cWrites[w] as string);
+        const wIdx = archGprIndex(arch, wReg);
+        if (wIdx >= 0) d[wIdx] = true;
+      }
+    }
     useMask.push(u);
     defMask.push(d);
     liveIn.push(li);
-    liveOut.push(lo);
   }
 
-  let changed = true;
-  let guard = 0;
-  while (changed && guard < n * 16 + 64) {
-    changed = false;
-    guard += 1;
-    for (let i = n - 1; i >= 0; i--) {
-      const lo = liveOut[i] as boolean[];
-      const li = liveIn[i] as boolean[];
-      const u = useMask[i] as boolean[];
-      const d = defMask[i] as boolean[];
-      const succs = cfg.succ[i] as number[];
-      for (let r = 0; r < numGprs; r++) {
-        let outBit = false;
-        for (let s = 0; s < succs.length; s++) {
-          const sIn = liveIn[succs[s] as number] as boolean[];
-          if (sIn[r] === true) {
-            outBit = true;
-            break;
-          }
+  // Worklist seeded in postorder (reverse of cfg.rpo: exits first, entry last) for O(V + E) convergence.
+  const work: number[] = [];
+  const inQueue: boolean[] = [];
+  for (let i = 0; i < n; i++) inQueue.push(false);
+  for (let k = cfg.rpo.length - 1; k >= 0; k--) {
+    const node = cfg.rpo[k] as number;
+    if (!inQueue[node]) {
+      inQueue[node] = true;
+      work.push(node);
+    }
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    if (!inQueue[i]) {
+      inQueue[i] = true;
+      work.push(i);
+    }
+  }
+
+  const maxWork = Math.max(256, n * 32);
+  let steps = 0;
+  let head = 0;
+  while (head < work.length) {
+    steps += 1;
+    if (steps > maxWork) {
+      return null;
+    }
+    const i = work[head] as number;
+    head += 1;
+    inQueue[i] = false;
+
+    const li = liveIn[i] as boolean[];
+    const u = useMask[i] as boolean[];
+    const d = defMask[i] as boolean[];
+    const succs = cfg.succ[i] as number[];
+    let nodeChanged = false;
+    for (let r = 0; r < numGprs; r++) {
+      let outBit = false;
+      for (let s = 0; s < succs.length; s++) {
+        const sIn = liveIn[succs[s] as number] as boolean[];
+        if (sIn[r] === true) {
+          outBit = true;
+          break;
         }
-        lo[r] = outBit;
-        const nextIn = (u[r] === true) || (outBit && d[r] !== true);
-        if (nextIn !== li[r]) {
-          li[r] = nextIn;
-          changed = true;
+      }
+      const nextIn = (u[r] === true) || (outBit && d[r] !== true);
+      if (nextIn !== li[r]) {
+        li[r] = nextIn;
+        nodeChanged = true;
+      }
+    }
+    if (nodeChanged) {
+      const preds = cfg.pred[i] as number[];
+      for (let p = 0; p < preds.length; p++) {
+        const pred = preds[p] as number;
+        if (!inQueue[pred]) {
+          inQueue[pred] = true;
+          work.push(pred);
         }
       }
     }
@@ -506,7 +581,48 @@ export function inferContract(
   for (let i = 0; i < insns.length; i++) {
     indexOf.set((insns[i] as DecodedInsn).offset, i);
   }
-  const built = buildCfg(insns, indexOf, bytes.length);
+
+  // Resolve direct calls and cross-range tail calls up front so liveness, clobbers, side effects,
+  // and stack depth reflect every resolved callee.
+  const callTargets = new Map<number, CallTarget>();
+  const tailCallTargets = new Map<number, CallTarget>();
+  const tailCallOffsets = new Set<number>();
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.opClass === "call") {
+      const resolved = resolveCallTarget(insn, callCtx, "call");
+      if (resolved.ok === false) {
+        return {
+          ok: false,
+          code: resolved.violation.code,
+          message: resolved.violation.message,
+          offset: resolved.violation.offset,
+          bytesHex: resolved.violation.bytesHex,
+        };
+      }
+      callTargets.set(insn.offset, resolved.target);
+    } else if (
+      insn.opClass === "jmp" &&
+      insn.branchTarget !== null &&
+      (insn.branchTarget < 0 || insn.branchTarget >= bytes.length) &&
+      callCtx !== null
+    ) {
+      const resolved = resolveCallTarget(insn, callCtx, "tail-call");
+      if (resolved.ok === false) {
+        return {
+          ok: false,
+          code: resolved.violation.code,
+          message: resolved.violation.message,
+          offset: resolved.violation.offset,
+          bytesHex: resolved.violation.bytesHex,
+        };
+      }
+      tailCallTargets.set(insn.offset, resolved.target);
+      tailCallOffsets.add(insn.offset);
+    }
+  }
+
+  const built = buildCfg(insns, indexOf, bytes.length, tailCallOffsets.size > 0 ? tailCallOffsets : null);
   if (built.ok === false) {
     return {
       ok: false,
@@ -519,7 +635,16 @@ export function inferContract(
   const cfg = built.cfg;
 
   // 2. Compute live-in ABI parameters and classify pointers vs. integers.
-  const liveIn = computeLiveInGprs(arch, insns, cfg);
+  const liveIn = computeLiveInGprs(arch, insns, cfg, callTargets, tailCallTargets);
+  if (liveIn === null) {
+    return {
+      ok: false,
+      code: "analysis-limit",
+      message: "backward liveness analysis exceeded work cap",
+      offset: null,
+      bytesHex: null,
+    };
+  }
   const argRegs = argRegsFor(arch);
   const liveArgs: string[] = [];
   for (let i = 0; i < argRegs.length; i++) {
@@ -622,7 +747,8 @@ export function inferContract(
 
   const finalParams = mergeJsonOverrides(rawParams, overrides?.params);
 
-  // 3. Determine exact register clobbers & preserves partition (accounting for balanced callee-saved push/pop).
+  // 3. Determine exact register clobbers & preserves partition (accounting for balanced
+  //    callee-saved push/pop AND every resolved callee's clobbers, returns, flags, and writes).
   const writtenGprs = new Set<string>();
   const pushedRegs = new Set<string>();
   const poppedRegs = new Set<string>();
@@ -631,7 +757,36 @@ export function inferContract(
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
     if (insn.flagEffect !== "none") modifiesFlags = true;
+    for (let mi = 0; mi < insn.memAccess.length; mi++) {
+      const m = insn.memAccess[mi]!;
+      if (m.kind !== "read") {
+        const bReg = m.base !== null ? archNormalizeReg(arch, m.base) : null;
+        if (bReg !== arch.stackReg) {
+          hasMemWrite = true;
+        }
+      }
+    }
+    const callee = insn.opClass === "call"
+      ? callTargets.get(insn.offset)
+      : insn.opClass === "jmp"
+        ? tailCallTargets.get(insn.offset)
+        : undefined;
     if (insn.opClass === "call") hasCall = true;
+    if (callee !== undefined) {
+      const cWrites = callWritesRegs(callee.contract);
+      for (let cw = 0; cw < cWrites.length; cw++) {
+        const reg = archNormalizeReg(arch, cWrites[cw] as string);
+        if (archGprIndex(arch, reg) >= 0) {
+          writtenGprs.add(reg);
+        }
+      }
+      if (callee.contract.abi.clobbers.indexOf("flags") >= 0) {
+        modifiesFlags = true;
+      }
+      if (callee.contract.memory.side_effect_class !== "pure") {
+        hasMemWrite = true;
+      }
+    }
     if (insn.opName === "push" && insn.srcReg !== null) {
       pushedRegs.add(archNormalizeReg(arch, insn.srcReg));
       continue;
@@ -711,12 +866,25 @@ export function inferContract(
     termKind = nested ? "nested_bounded_loop" : "bounded_loop";
   }
 
+  if (hasMemWrite && overrides?.side_effect_class === "pure") {
+    return {
+      ok: false,
+      code: "contract-inference-failed",
+      message: 'override declares side_effect_class "pure", but routine writes memory or calls a non-pure callee',
+      offset: null,
+      bytesHex: null,
+    };
+  }
   const sideEffect: SideEffectClass = overrides?.side_effect_class ?? (hasMemWrite ? "mem_write" : "pure");
   const stackAlign: 8 | 16 = overrides?.stack_align ?? (hasCall ? 16 : 8);
   const finalDisjoint = overrides?.disjoint_pairs !== undefined ? overrides.disjoint_pairs : disjointPairs;
 
-  // Helper to assemble + validate a candidate contract with a given stack_bytes and returns.
-  const buildCandidate = (stackBytes: number, retList: readonly JsonObject[]): RoutineContract | string => {
+  // Helper to assemble + validate a candidate contract with a given stack_bytes, returns, and proven max_iterations.
+  const buildCandidate = (
+    stackBytes: number,
+    retList: readonly JsonObject[],
+    maxIterationsValue: number | null,
+  ): RoutineContract | string => {
     const clobItems: JsonValue[] = [];
     for (let i = 0; i < clobbers.length; i++) clobItems.push(jStr(clobbers[i] as string));
     const presItems: JsonValue[] = [];
@@ -735,7 +903,7 @@ export function inferContract(
         ? jObj([["kind", jStr("straight_line")]])
         : jObj([
             ["kind", jStr(termKind)],
-            ["max_iterations", jObj([["op", jStr("const")], ["value", jNum(profile.maxInputBytes)]])],
+            ["max_iterations", jObj([["op", jStr("const")], ["value", jNum(maxIterationsValue ?? profile.maxInputBytes)]])],
           ]);
 
     const rawDoc = jObj([
@@ -778,9 +946,9 @@ export function inferContract(
     return val.value;
   };
 
-  // First pass: validate with profile.maxStackBytes so we can solve flow states and tighten
-  // exact `stack_bytes` and exact return `[lo, hi]` bounds!
-  const initialCandidate = buildCandidate(profile.maxStackBytes, finalReturns);
+  // First pass: validate with profile.maxStackBytes so we can solve flow states, compute exact
+  // transitive stack depth, prove exact loop iteration bounds, and tighten return `[lo, hi]`!
+  const initialCandidate = buildCandidate(profile.maxStackBytes, finalReturns, profile.maxInputBytes);
   if (typeof initialCandidate === "string") {
     return {
       ok: false,
@@ -802,12 +970,148 @@ export function inferContract(
     };
   }
 
-  let maxFrame = 0;
+  const initialVerify = verifyLeaf(bytes, profile, callCtx, initialCandidate);
+  if (initialVerify.ok === false || initialVerify.facts === null) {
+    return {
+      ok: false,
+      code: initialVerify.code,
+      message: initialVerify.message,
+      offset: initialVerify.offset,
+      bytesHex: initialVerify.bytesHex,
+    };
+  }
+
+  // Full worst-case stack depth: verifier's full stackBytes (including return addresses and
+  // transitive callees), checked against every local frame and call/tail-call site!
+  let maxFullStack = initialVerify.facts.stackBytes;
   for (let i = 0; i < insns.length; i++) {
     const fb = (solved.states[i] as FlowState).frame.frameAlloc;
-    if (fb > maxFrame) maxFrame = fb;
+    if (fb > maxFullStack) maxFullStack = fb;
+    const insn = insns[i] as DecodedInsn;
+    if (insn.opClass === "call") {
+      const target = callTargets.get(insn.offset);
+      if (target !== undefined) {
+        const callDepth = fb + arch.callReturnPushBytes + target.contract.abi.stack_bytes;
+        if (callDepth > maxFullStack) maxFullStack = callDepth;
+      }
+    } else if (insn.opClass === "jmp") {
+      const target = tailCallTargets.get(insn.offset);
+      if (target !== undefined) {
+        const tailDepth = fb + target.contract.abi.stack_bytes;
+        if (tailDepth > maxFullStack) maxFullStack = tailDepth;
+      }
+    }
   }
-  const exactStackBytes = Math.ceil(maxFrame / 8) * 8;
+  const exactStackBytes = Math.ceil(maxFullStack / 8) * 8;
+
+  // Prove a sound finite `max_iterations` upper bound for every loop directly from the
+  // converged flow states; never emit an unproven `profile.maxInputBytes` claim!
+  let provenMaxIterations: number | null = null;
+  if (cfg.loops.length > 0) {
+    const headerBodies = new Map<number, Set<number>>();
+    const headerBacks = new Map<number, Set<number>>();
+    for (let li = 0; li < cfg.loops.length; li++) {
+      const loop = cfg.loops[li]!;
+      let bSet = headerBodies.get(loop.header);
+      if (bSet === undefined) {
+        bSet = new Set<number>();
+        headerBodies.set(loop.header, bSet);
+      }
+      for (let bi = 0; bi < loop.body.length; bi++) bSet.add(loop.body[bi] as number);
+      let bkSet = headerBacks.get(loop.header);
+      if (bkSet === undefined) {
+        bkSet = new Set<number>();
+        headerBacks.set(loop.header, bkSet);
+      }
+      for (let bi = 0; bi < loop.backs.length; bi++) bkSet.add(loop.backs[bi] as number);
+    }
+
+    const headerBounds = new Map<number, number>();
+    for (const [header, bodySet] of headerBodies.entries()) {
+      const backs = headerBacks.get(header) as Set<number>;
+      let bestBound: number | null = null;
+      for (let r = 0; r < arch.gpr64.length; r++) {
+        const reg = arch.gpr64[r] as string;
+        if (reg === arch.stackReg) continue;
+        let writes = 0;
+        let writeIdx = -1;
+        let stepSign = 0;
+        let minLo = Number.POSITIVE_INFINITY;
+        let maxHi = -1;
+        let ok = true;
+        for (const bIdx of bodySet) {
+          const bInsn = insns[bIdx] as DecodedInsn;
+          const bSt = solved.states[bIdx] as FlowState;
+          const rv = bSt.regs[r] as RegVal;
+          if (!isInt(rv) || rv.lo < 0 || rv.hi > MAX_TRACKED) {
+            ok = false;
+            break;
+          }
+          if (rv.lo < minLo) minLo = rv.lo;
+          if (rv.hi > maxHi) maxHi = rv.hi;
+          let writesThis = false;
+          for (let w = 0; w < bInsn.writesRegs.length; w++) {
+            if (archNormalizeReg(arch, bInsn.writesRegs[w] as string) === reg) {
+              writesThis = true;
+              break;
+            }
+          }
+          if (!writesThis) continue;
+          writes += 1;
+          writeIdx = bIdx;
+          if (bInsn.opName === "inc" || (bInsn.opName === "add" && bInsn.srcReg === null && bInsn.immediate !== null && bInsn.immediate > 0)) {
+            stepSign = 1;
+          } else if (bInsn.opName === "dec" || (bInsn.opName === "sub" && bInsn.srcReg === null && bInsn.immediate !== null && bInsn.immediate > 0)) {
+            stepSign = -1;
+          } else {
+            ok = false;
+            break;
+          }
+        }
+        if (ok && writes === 1 && stepSign !== 0 && writeIdx >= 0 && minLo <= maxHi) {
+          let domAll = true;
+          for (const bk of backs) {
+            if (!dominates(cfg, writeIdx, bk)) {
+              domAll = false;
+              break;
+            }
+          }
+          if (domAll) {
+            // +1 for initial header execution + (maxHi - minLo + 1) distinct counter values.
+            const trips = maxHi - minLo + 1;
+            if (bestBound === null || trips < bestBound) {
+              bestBound = trips;
+            }
+          }
+        }
+      }
+      if (bestBound === null) {
+        return {
+          ok: false,
+          code: "contract-inference-failed",
+          message: "cannot prove a sound finite max_iterations bound for loop at offset " + String((insns[header] as DecodedInsn).offset),
+          offset: (insns[header] as DecodedInsn).offset,
+          bytesHex: (insns[header] as DecodedInsn).bytesHex,
+        };
+      }
+      headerBounds.set(header, bestBound);
+    }
+
+    let totalIters = 1;
+    for (const bound of headerBounds.values()) {
+      if (totalIters * bound > MAX_TRACKED) {
+        return {
+          ok: false,
+          code: "contract-inference-failed",
+          message: "proven loop iteration product exceeds MAX_TRACKED",
+          offset: null,
+          bytesHex: null,
+        };
+      }
+      totalIters *= bound;
+    }
+    provenMaxIterations = totalIters;
+  }
 
   const tightenedReturns: JsonObject[] = [];
   for (let i = 0; i < finalReturns.length; i++) tightenedReturns.push(jCloneObj(finalReturns[i] as JsonObject));
@@ -839,7 +1143,7 @@ export function inferContract(
     }
   }
 
-  const finalCandidate = buildCandidate(exactStackBytes, tightenedReturns);
+  const finalCandidate = buildCandidate(exactStackBytes, tightenedReturns, provenMaxIterations);
   if (typeof finalCandidate === "string") {
     return {
       ok: false,
