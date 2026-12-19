@@ -17,6 +17,7 @@
  * computed import has no build to point at.
  */
 import { ALL_COMMANDS, NAME, USAGE, VERSION } from "../cli/commands.ts";
+import { HEX_INDEX_FEATURE } from "./hex-index/index.ts";
 
 /** Exit status for a usage error, the same one the stable commands use. */
 const EXIT_USAGE = 2;
@@ -43,6 +44,11 @@ export type ExperimentalResult = {
    * framework owns that field, so a command cannot leave it out.
    */
   report: ExperimentalObject | null;
+  /**
+   * Pre-serialized JSON object report when a command serializes a typed shape directly.
+   * Printed on one line with `"experimental": "<name>"` added by the framework.
+   */
+  json?: string | null;
   /** Text printed on stdout when there is no report. */
   text: string | null;
   /** Text printed on stderr when the run fails. */
@@ -76,6 +82,11 @@ export type ExperimentalFeature = {
   /** One line for `--help --json`. */
   summary: string;
   commands: readonly ExperimentalCommand[];
+  /**
+   * Optional flag-gated handler for extending an existing command when this feature is on.
+   * Returns null when the command line does not request the extension.
+   */
+  intercept?: (command: string, args: readonly string[]) => ExperimentalResult | null;
 };
 
 /**
@@ -85,7 +96,7 @@ export type ExperimentalFeature = {
  * no dynamic discovery and no wildcard name: an experiment that is not in this list
  * cannot be turned on.
  */
-export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = [];
+export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = [HEX_INDEX_FEATURE];
 
 function usageLine(message: string): string {
   return JSON.stringify({ ok: false, code: "usage", message });
@@ -218,11 +229,32 @@ function line(text: string): string {
  * every object, so the splice lands before the last character and the result is the same
  * object with one more key at the end.
  */
-function reportLine(report: ExperimentalObject, feature: string): string {
-  const text = JSON.stringify(report);
-  const body = text.slice(0, text.length - 1);
+function stampJsonLine(text: string, feature: string): string {
+  const trimmed = text.trimEnd();
+  const body = trimmed.slice(0, trimmed.length - 1);
   const separator = body === "{" ? "" : ",";
   return body + separator + JSON.stringify("experimental") + ":" + JSON.stringify(feature) + "}\n";
+}
+
+function reportLine(report: ExperimentalObject, feature: string): string {
+  return stampJsonLine(JSON.stringify(report), feature);
+}
+
+function finishExperimentalResult(result: ExperimentalResult, featureName: string): ExperimentalRun {
+  let stdout = "";
+  if (result.report !== null) {
+    stdout = reportLine(result.report, featureName);
+  } else if (result.json !== undefined && result.json !== null) {
+    stdout = stampJsonLine(result.json, featureName);
+  } else if (result.text !== null) {
+    stdout = line(result.text);
+  }
+  return {
+    handled: true,
+    status: result.status,
+    stdout,
+    stderr: result.error === "" ? "" : line(result.error),
+  };
 }
 
 /**
@@ -234,24 +266,19 @@ export function experimentalRun(
   features: readonly ExperimentalFeature[],
 ): ExperimentalRun {
   const command = commandOf(argv);
+  const rest = argv.slice(3);
   for (const feature of features) {
     for (const candidate of feature.commands) {
       if (candidate.name !== command) {
         continue;
       }
-      const result = candidate.run(argv.slice(3));
-      let stdout = "";
-      if (result.report !== null) {
-        stdout = reportLine(result.report, feature.name);
-      } else if (result.text !== null) {
-        stdout = line(result.text);
+      return finishExperimentalResult(candidate.run(rest), feature.name);
+    }
+    if (feature.intercept !== undefined) {
+      const intercepted = feature.intercept(command, rest);
+      if (intercepted !== null) {
+        return finishExperimentalResult(intercepted, feature.name);
       }
-      return {
-        handled: true,
-        status: result.status,
-        stdout,
-        stderr: result.error === "" ? "" : line(result.error),
-      };
     }
   }
   return { handled: false, status: 0, stdout: "", stderr: "" };
