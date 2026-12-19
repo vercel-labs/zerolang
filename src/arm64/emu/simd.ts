@@ -966,7 +966,12 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
         const lanes: number = totalBytes >>> elemSize;
         for (let i = 0; i < lanes; i++) {
           const v: number = readLane(VEC_BYTES_A, i, elemSize);
-          const r: number = u === 0 ? (signExtLane(v, elemSize) >> shift) >>> 0 : (v >>> shift);
+          let r: number;
+          if (shift >= elemBits) {
+            r = u === 0 && signExtLane(v, elemSize) < 0 ? 0xffffffff : 0;
+          } else {
+            r = u === 0 ? ((signExtLane(v, elemSize) >> shift) >>> 0) : (v >>> shift);
+          }
           writeLane(VEC_BYTES_R, i, elemSize, r);
         }
         writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);

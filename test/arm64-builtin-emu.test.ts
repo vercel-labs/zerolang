@@ -810,6 +810,21 @@ test("NEON ld1/st1 multiple-structure and scalar FP fmadd/fmsub/fnmadd/fnmsub ex
   ]);
   assert.equal(rFma.status, 0, rFma.stdout + rFma.stderr);
   assert.equal((JSON.parse(rFma.stdout) as { resultDec: string }).resultDec, "43");
+
+  // 3. NEON 32-bit SSHR/USHR by immediate #32: sshr(-5, 32) -> -1 (0xffffffff), ushr(7, 32) -> 0.
+  //    Sum w0 = 0xffffffff + 0 = 0xffffffff (4294967295 zero-extended in x0); buggy >> 32 / >>> 32 would give 2.
+  const shr32Hex =
+    "82008012 400c044e 0004204f e3008052 610c044e 2104206f 0000261e 2400261e 0000040b c0035fd6";
+  const rShr32 = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--unverified",
+    "--code-hex", compactHex(shr32Hex),
+    "--stdin-hex", "",
+    "--json",
+  ]);
+  assert.equal(rShr32.status, 0, rShr32.stdout + rShr32.stderr);
+  assert.equal((JSON.parse(rShr32.stdout) as { resultDec: string }).resultDec, "4294967295");
 });
 
 test("tight mmap and 4 MiB write syscall loops stop near --timeout-ms", () => {
