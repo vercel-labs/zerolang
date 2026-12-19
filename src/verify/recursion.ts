@@ -28,9 +28,15 @@ import type { LeafProfile } from "./isa-profile.ts";
  * saves (`push rbx; mov rbx, rdi; ...; call self; ...; lea rdi, [rbx - 2]; call self`)
  * and frame spills (`mov [rsp + k], rdi; ...; mov rdi, [rsp + k]`) retain exact deltas!
  */
+type StackDeltaSlot = {
+  delta: number;
+  width: number;
+};
+
 type DeltaState = {
   regs: (number | null)[];
-  slots: Map<number, number>;
+  /** Spilled measure deltas keyed by signed byte offset relative to entry `rsp` (`disp - frameAlloc`). */
+  slots: Map<number, StackDeltaSlot>;
 };
 
 export type BoundedRecursionResult =
@@ -51,13 +57,13 @@ function bad(code: string, insn: DecodedInsn | null, invariant: string, message:
 function emptyDelta(numRegs: number): DeltaState {
   const regs: (number | null)[] = [];
   for (let i = 0; i < numRegs; i++) regs.push(null);
-  return { regs, slots: new Map<number, number>() };
+  return { regs, slots: new Map<number, StackDeltaSlot>() };
 }
 
 function copyDelta(s: DeltaState): DeltaState {
-  const slots = new Map<number, number>();
+  const slots = new Map<number, StackDeltaSlot>();
   for (const [k, v] of s.slots.entries()) {
-    slots.set(k, v);
+    slots.set(k, { delta: v.delta, width: v.width });
   }
   return { regs: s.regs.slice(), slots };
 }
@@ -73,11 +79,11 @@ function joinDelta(a: DeltaState, b: DeltaState): DeltaState {
       regs.push(null);
     }
   }
-  const slots = new Map<number, number>();
+  const slots = new Map<number, StackDeltaSlot>();
   for (const [k, va] of a.slots.entries()) {
     const vb = b.slots.get(k);
-    if (vb !== undefined) {
-      slots.set(k, va > vb ? va : vb);
+    if (vb !== undefined && vb.width === va.width) {
+      slots.set(k, { delta: va.delta > vb.delta ? va.delta : vb.delta, width: va.width });
     }
   }
   return { regs, slots };
@@ -90,15 +96,31 @@ function equalDelta(a: DeltaState, b: DeltaState): boolean {
   }
   if (a.slots.size !== b.slots.size) return false;
   for (const [k, v] of a.slots.entries()) {
-    if (b.slots.get(k) !== v) return false;
+    const bv = b.slots.get(k);
+    if (bv === undefined || bv.delta !== v.delta || bv.width !== v.width) return false;
   }
   return true;
 }
 
-function frameSlotAt(flowState: FlowState, disp: number): number | null {
-  // Depth below entry rsp = frameAlloc - disp (when disp >= 0 and within allocated frame).
-  const depth = flowState.frame.frameAlloc - disp;
-  return depth >= 0 ? depth : null;
+function invalidateOverlappingSlots(slots: Map<number, StackDeltaSlot>, writeOff: number, writeWidth: number): void {
+  const writeEnd = writeOff + writeWidth;
+  const toDelete: number[] = [];
+  for (const [slotOff, slot] of slots.entries()) {
+    const slotEnd = slotOff + slot.width;
+    if (writeOff < slotEnd && slotOff < writeEnd) {
+      toDelete.push(slotOff);
+    }
+  }
+  for (let i = 0; i < toDelete.length; i++) {
+    slots.delete(toDelete[i] as number);
+  }
+}
+
+function isFullWidthGprDef(insn: DecodedInsn): boolean {
+  return (
+    (insn.opWidth === 64 && insn.dstSubReg === "full64") ||
+    (insn.opWidth === 32 && insn.dstSubReg === "low32")
+  );
 }
 
 function stepDelta(
@@ -111,27 +133,29 @@ function stepDelta(
   const next = copyDelta(s);
   const op = insn.opName;
 
-  // Stack push: record pushed register's delta at the new slot depth `frameAlloc + 8`.
+  // Stack push: record pushed register's delta at signed offset `-(frameAlloc + 8)`.
   if (op === "push" && insn.srcReg !== null) {
     const sIdx = archGprIndex(arch, archNormalizeReg(arch, insn.srcReg));
-    const slotDepth = flowState.frame.frameAlloc + 8;
+    const slotOff = -(flowState.frame.frameAlloc + 8);
+    invalidateOverlappingSlots(next.slots, slotOff, 8);
     const d = sIdx >= 0 ? (s.regs[sIdx] ?? null) : null;
-    if (d !== null) next.slots.set(slotDepth, d);
-    else next.slots.delete(slotDepth);
+    if (d !== null) next.slots.set(slotOff, { delta: d, width: 8 });
     return next;
   }
 
-  // Stack pop: restore popped register's delta from `frameAlloc`.
+  // Stack pop: restore popped register's delta from `-frameAlloc` and invalidate the popped slot.
   if (op === "pop" && insn.dstReg !== null) {
     const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
-    const slotDepth = flowState.frame.frameAlloc;
-    const d = s.slots.get(slotDepth);
-    if (dIdx >= 0) next.regs[dIdx] = d !== undefined ? d : null;
-    next.slots.delete(slotDepth);
+    const slotOff = -flowState.frame.frameAlloc;
+    const entry = s.slots.get(slotOff);
+    if (dIdx >= 0) {
+      next.regs[dIdx] = entry !== undefined && entry.width === 8 ? entry.delta : null;
+    }
+    invalidateOverlappingSlots(next.slots, slotOff, 8);
     return next;
   }
 
-  // Call: clobbers declared clobber + return registers; preserves callee-saved regs and stack slots.
+  // Call: clobbers declared clobber + return registers; preserves callee-saved regs and caller frame slots.
   if (insn.opClass === "call") {
     if (callTarget !== undefined) {
       const clob = callWritesRegs(callTarget.contract);
@@ -145,52 +169,70 @@ function stepDelta(
     return next;
   }
 
-  // Stack spill store: `mov [rsp + disp], srcReg`
+  // First: invalidate stack slots on ANY memory write that may overlap or alias the stack frame!
+  // This catches immediate stores (`mov [rsp+k], 0`), read-modify-writes (`add [rsp+k], 1`),
+  // partial-byte overwrites, indexed stack writes, and pointer-aliased writes (`mov [rax], ...`).
+  for (let mi = 0; mi < insn.memAccess.length; mi++) {
+    const m = insn.memAccess[mi]!;
+    if (m.kind === "read") continue;
+    if (m.base !== null && archNormalizeReg(arch, m.base) === arch.stackReg && m.index === null) {
+      const writeOff = m.disp - flowState.frame.frameAlloc;
+      invalidateOverlappingSlots(next.slots, writeOff, m.width);
+    } else {
+      next.slots.clear();
+      break;
+    }
+  }
+
+  // Stack spill store: `mov [rsp + disp], srcReg` (full 32-bit or 64-bit register store).
   if (
     op === "mov" &&
     insn.srcReg !== null &&
+    (insn.opWidth === 32 || insn.opWidth === 64) &&
     insn.memAccess.length === 1 &&
     (insn.memAccess[0]!).kind === "write" &&
     (insn.memAccess[0]!).base !== null &&
     archNormalizeReg(arch, (insn.memAccess[0]!).base as string) === arch.stackReg &&
     (insn.memAccess[0]!).index === null
   ) {
-    const depth = frameSlotAt(flowState, (insn.memAccess[0]!).disp);
-    if (depth !== null) {
+    const m = insn.memAccess[0]!;
+    const writeOff = m.disp - flowState.frame.frameAlloc;
+    if (writeOff < 0) {
       const sIdx = archGprIndex(arch, archNormalizeReg(arch, insn.srcReg));
       const d = sIdx >= 0 ? (s.regs[sIdx] ?? null) : null;
-      if (d !== null) next.slots.set(depth, d);
-      else next.slots.delete(depth);
+      if (d !== null) next.slots.set(writeOff, { delta: d, width: m.width });
     }
     return next;
   }
 
-  // Stack spill reload: `mov dstReg, [rsp + disp]`
+  // Stack spill reload: `mov dstReg, [rsp + disp]` (matching exact spilled width, 32/64-bit).
   if (
     op === "mov" &&
     insn.dstReg !== null &&
+    isFullWidthGprDef(insn) &&
     insn.memAccess.length === 1 &&
     (insn.memAccess[0]!).kind === "read" &&
     (insn.memAccess[0]!).base !== null &&
     archNormalizeReg(arch, (insn.memAccess[0]!).base as string) === arch.stackReg &&
     (insn.memAccess[0]!).index === null
   ) {
+    const m = insn.memAccess[0]!;
     const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
-    const depth = frameSlotAt(flowState, (insn.memAccess[0]!).disp);
+    const readOff = m.disp - flowState.frame.frameAlloc;
     if (dIdx >= 0) {
-      const d = depth !== null ? s.slots.get(depth) : undefined;
-      next.regs[dIdx] = d !== undefined ? d : null;
+      const entry = s.slots.get(readOff);
+      next.regs[dIdx] = entry !== undefined && entry.width === m.width ? entry.delta : null;
     }
     return next;
   }
 
-  // Register-to-register copy (`mov` / `movzx` at 32/64-bit).
+  // Register-to-register copy (`mov` / `movzx` at 32/64-bit full zero-extending width).
   if (
     (op === "mov" || op === "movzx") &&
     insn.memAccess.length === 0 &&
     insn.dstReg !== null &&
     insn.srcReg !== null &&
-    (insn.opWidth === 32 || insn.opWidth === 64)
+    isFullWidthGprDef(insn)
   ) {
     const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
     const sIdx = archGprIndex(arch, archNormalizeReg(arch, insn.srcReg));
@@ -201,7 +243,7 @@ function stepDelta(
   }
 
   // `lea dst, [base + disp]` with no index and `disp < 0` (e.g. `lea rdi, [rbx - 1]` or `[rbx - 2]`).
-  if (op === "lea" && insn.dstReg !== null && insn.memAccess.length === 1) {
+  if (op === "lea" && insn.dstReg !== null && isFullWidthGprDef(insn) && insn.memAccess.length === 1) {
     const m = insn.memAccess[0]!;
     const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
     if (dIdx >= 0) {
@@ -235,7 +277,7 @@ function stepDelta(
     insn.dstReg !== null &&
     insn.srcReg === null &&
     insn.memAccess.length === 0 &&
-    (insn.opWidth === 32 || insn.opWidth === 64)
+    isFullWidthGprDef(insn)
   ) {
     const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
     if (dIdx >= 0) {
@@ -268,20 +310,30 @@ function stepDelta(
     return next;
   }
 
-  // `shr dst, k` (`k >= 1`): for any integer `x >= 1`, `floor(x / 2^k) <= x - 1`!
+  // `shr dst, k`: x86-64 masks shift counts mod 32 (32-bit) / mod 64 (64-bit), so a shift by
+  // 32 (32-bit) or 64 (64-bit) is a no-op! Require `1 <= k < opWidth` AND `effShift >= 1`
+  // AND `dv.lo >= 1` to prove strict decrease `floor(x / 2^effShift) <= x - 1`.
   if (
     op === "shr" &&
     insn.dstReg !== null &&
     insn.immediate !== null &&
-    insn.immediate >= 1 &&
     insn.memAccess.length === 0 &&
-    (insn.opWidth === 32 || insn.opWidth === 64)
+    isFullWidthGprDef(insn)
   ) {
     const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
     if (dIdx >= 0) {
+      const shiftMask = insn.opWidth === 64 ? 63 : 31;
+      const effShift = insn.immediate & shiftMask;
       const prevD = s.regs[dIdx] ?? null;
       const dv: RegVal = flowState.regs[dIdx] as RegVal;
-      if (prevD !== null && isInt(dv) && dv.lo >= 1) {
+      if (
+        insn.immediate >= 1 &&
+        insn.immediate < insn.opWidth &&
+        effShift >= 1 &&
+        prevD !== null &&
+        isInt(dv) &&
+        dv.lo >= 1
+      ) {
         next.regs[dIdx] = prevD - 1;
         return next;
       }
@@ -494,7 +546,19 @@ export function verifyBoundedRecursion(
 
     const isCall = insn.opClass === "call";
     const target = isCall ? callTargets.get(insn.offset) : tailCallTargets.get(insn.offset);
-    if (target === undefined || !recursiveTargetIds.has(target.rangeId)) {
+    if (target === undefined) {
+      continue;
+    }
+
+    // Account for non-recursive callee stack usage while the recursive activation chain is live!
+    if (!recursiveTargetIds.has(target.rangeId)) {
+      const calleeStack =
+        flow.frame.frameAlloc +
+        (isCall ? arch.callReturnPushBytes : 0) +
+        target.contract.abi.stack_bytes;
+      if (calleeStack > maxBaseFrame) {
+        maxBaseFrame = calleeStack;
+      }
       continue;
     }
 
@@ -561,9 +625,15 @@ export function verifyBoundedRecursion(
 
     if (isCall) {
       hasNonTailRec = true;
-      const framePlusRet = flow.frame.frameAlloc + arch.callReturnPushBytes;
-      if (framePlusRet > maxFrameAtNonTailRec) {
-        maxFrameAtNonTailRec = framePlusRet;
+      const callerFramePlusRet = flow.frame.frameAlloc + arch.callReturnPushBytes;
+      const isSelfCall =
+        target.contract.id === callerContract.id &&
+        target.contract.code_sha256 === callerContract.code_sha256;
+      const worstFrame = isSelfCall
+        ? callerFramePlusRet
+        : Math.max(callerFramePlusRet, target.contract.abi.stack_bytes + arch.callReturnPushBytes);
+      if (worstFrame > maxFrameAtNonTailRec) {
+        maxFrameAtNonTailRec = worstFrame;
       }
     }
   }

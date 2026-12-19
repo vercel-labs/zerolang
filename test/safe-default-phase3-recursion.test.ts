@@ -382,3 +382,110 @@ test("negative: undeclared recursion, non-decreasing call, missing guard, depth 
     assert.equal(res.code, "call-cycle");
   }
 });
+
+test("negative: non-recursive callee stack budget, overwritten stack spills, and zero-masked shifts fail closed", () => {
+  // (a) Non-recursive helper callee uses 4040 bytes of stack; combined with max_depth=8 * 8 = 64 + 8 + 4040 = 4112 > 4096 -> stack-imbalance!
+  {
+    // 00: 48 85 ff          test rdi, rdi
+    // 03: 74 09             jz base (0x0e)
+    // 05: 48 ff cf          dec rdi
+    // 08: e8 <self>         call 0x1000 (end=0x0d -> rel = -13)
+    // 0d: c3                ret
+    // 0e: e8 <helper>       call 0x1200 (end=0x13 -> rel = 0x1ed)
+    // 13: c3                ret
+    const recWithHelper: number[] = [
+      0x48, 0x85, 0xff,
+      0x74, 0x09,
+      0x48, 0xff, 0xcf,
+      0xe8, ...le32(-13),
+      0xc3,
+      0xe8, ...le32(0x1200 - 0x1013),
+      0xc3,
+    ];
+    const recContract = makeRecContract("test/rec_helper", recWithHelper.length, 8, 8, 8);
+    const helperContract = makeRecContract("test/heavy_helper", 16, 8, null, 4040);
+    const ctx: CallContext = {
+      callerRangeId: "rec_helper",
+      callerVa: 0x1000,
+      targets: [
+        { rangeId: "rec_helper", entryVa: 0x1000, allowedOffsets: [0], contract: recContract, callees: ["rec_helper", "heavy_helper"] },
+        { rangeId: "heavy_helper", entryVa: 0x1200, allowedOffsets: [0], contract: helperContract, callees: [] },
+      ],
+    };
+    const res = verifyLeaf(recWithHelper, FUNC_V2_PROFILE, ctx, recContract);
+    assert.equal(res.ok, false, "non-recursive callee stack exceeding remaining budget must fail closed");
+    assert.equal(res.code, "stack-imbalance");
+  }
+
+  // (b) Immediate overwrite of spilled measure slot (`mov qword [rsp], 5`) invalidates the spilled delta -> recursion-unbounded!
+  {
+    // 00: 48 83 ec 10             sub rsp, 16
+    // 04: 48 85 ff                test rdi, rdi
+    // 07: 74 1a                   jz base (0x23)
+    // 09: 48 ff cf                dec rdi            ; rdi = M_0 - 1
+    // 0c: 48 89 3c 24             mov [rsp], rdi     ; spill M_0 - 1
+    // 10: 48 c7 04 24 05 00 00 00 mov qword [rsp], 5 ; overwrite spilled slot with constant 5!
+    // 18: 48 8b 3c 24             mov rdi, [rsp]     ; reload overwritten slot (NOT M_0 - 1!)
+    // 1c: e8 <self>               call 0x1000 (end=0x21 -> rel = -33)
+    // 21: eb 02                   jmp done (0x25)
+    // 23: 31 c0                   xor eax, eax
+    // 25: 48 83 c4 10             add rsp, 16
+    // 29: c3                      ret
+    const spillOverwrite: number[] = [
+      0x48, 0x83, 0xec, 0x10,
+      0x48, 0x85, 0xff,
+      0x74, 0x1a,
+      0x48, 0xff, 0xcf,
+      0x48, 0x89, 0x3c, 0x24,
+      0x48, 0xc7, 0x04, 0x24, 0x05, 0x00, 0x00, 0x00,
+      0x48, 0x8b, 0x3c, 0x24,
+      0xe8, ...le32(-33),
+      0xeb, 0x02,
+      0x31, 0xc0,
+      0x48, 0x83, 0xc4, 0x10,
+      0xc3,
+    ];
+    const c = makeRecContract("test/spill_overwrite", spillOverwrite.length, 8, 8, 16);
+    const ctx: CallContext = {
+      callerRangeId: "spill_overwrite",
+      callerVa: 0x1000,
+      targets: [
+        { rangeId: "spill_overwrite", entryVa: 0x1000, allowedOffsets: [0], contract: c, callees: ["spill_overwrite"] },
+      ],
+    };
+    const res = verifyLeaf(spillOverwrite, FUNC_V2_PROFILE, ctx, c);
+    assert.equal(res.ok, false, "overwriting spilled measure slot with immediate must invalidate delta");
+    assert.equal(res.code, "recursion-unbounded");
+  }
+
+  // (c) Shift whose immediate masks to 0 on x86-64 (`shr rdi, 64` = `48 c1 ef 40` -> shift by 0, infinite recursion!) must fail closed!
+  {
+    // 00: 48 85 ff          test rdi, rdi
+    // 03: 74 0a             jz base (0x0f)
+    // 05: 48 c1 ef 40       shr rdi, 64  (64 & 63 === 0 -> no-op!)
+    // 09: e8 <self>         call 0x1000 (end=0x0e -> rel = -14)
+    // 0e: c3                ret
+    // 0f: 31 c0             xor eax, eax
+    // 11: c3                ret
+    const shiftMaskZero: number[] = [
+      0x48, 0x85, 0xff,
+      0x74, 0x0a,
+      0x48, 0xc1, 0xef, 0x40,
+      0xe8, ...le32(-14),
+      0xc3,
+      0x31, 0xc0,
+      0xc3,
+    ];
+    const c = makeRecContract("test/shr_zero", shiftMaskZero.length, 8, 8, 8);
+    const ctx: CallContext = {
+      callerRangeId: "shr_zero",
+      callerVa: 0x1000,
+      targets: [
+        { rangeId: "shr_zero", entryVa: 0x1000, allowedOffsets: [0], contract: c, callees: ["shr_zero"] },
+      ],
+    };
+    const res = verifyLeaf(shiftMaskZero, FUNC_V2_PROFILE, ctx, c);
+    assert.equal(res.ok, false, "shr by 64 (masks to 0 on x86-64) must never count as measure decrease");
+    assert.equal(res.code, "recursion-unbounded");
+  }
+});
