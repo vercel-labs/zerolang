@@ -18,6 +18,7 @@ import { buildCfg, type Cfg, type Violation } from "./cfg.ts";
 import { checkContractRegisters, checkContractReturns, contractEntryState } from "./contract-check.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import {
+  evalWalkInterval,
   findRegionState,
   frameAccessRange,
   frameSlotDepth,
@@ -83,33 +84,56 @@ function walkBounds(
   state: FlowState,
   value: PtrVal,
   related: boolean,
+  scale: number = 1,
+  bias: number = 0,
 ): { offLo: number; offHi: number; maxOffMinusLen: number | null } {
   let offLo = value.offLo;
   let offHi = value.offHi;
-  let maxOffMinusLen = value.maxOffMinusLen;
-  if (!related) {
-    return { offLo: offLo, offHi: offHi, maxOffMinusLen: null };
-  }
+  let maxOffMinusLen =
+    related && scale === 1 && value.maxOffMinusLen !== null ? value.maxOffMinusLen - bias : null;
   for (const walk of value.walks) {
+    if (walk.lenScale > 0 && !related) {
+      continue;
+    }
     const index = walk.reg;
-    if (index < 0) {
+    if (index < 0 || index >= state.regs.length) {
       continue;
     }
     const counter = state.regs[index] as RegVal;
     if (!isInt(counter)) {
       continue;
     }
-    const lo = state.lenLo + walk.sum - counter.hi;
-    const hi = state.lenHi + walk.sum - counter.lo;
-    if (lo > offLo) {
-      offLo = lo;
+    const interval = evalWalkInterval(walk, counter, state.lenLo, state.lenHi);
+    if (interval === null) {
+      continue;
     }
-    if (hi < offHi) {
-      offHi = hi;
+    if (walk.coeff > 0) {
+      if (related && walk.lenScale === scale) {
+        const prod = walk.coeff * counter.lo;
+        const rel = walk.sum - prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
+        }
+      }
+    } else {
+      const m = -walk.coeff;
+      if (related && walk.lenScale === 0 && m === scale && counter.maxMinusLen !== null) {
+        const prod = m * counter.maxMinusLen;
+        const rel = walk.sum + prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
+        }
+      }
     }
-    const rel = walk.sum - counter.lo;
-    if (maxOffMinusLen === null || rel < maxOffMinusLen) {
-      maxOffMinusLen = rel;
+    if (interval.lo > offLo) {
+      offLo = interval.lo;
+    }
+    if (interval.hi < offHi) {
+      offHi = interval.hi;
     }
   }
   return { offLo: offLo, offHi: offHi, maxOffMinusLen: maxOffMinusLen };
@@ -281,7 +305,7 @@ function checkAccess(
     const candidateBases = ptrBases(baseValue);
     for (let bi = 0; bi < candidateBases.length; bi++) {
       const candidateBase = candidateBases[bi] as string;
-      const region = regionLength(state, candidateBase);
+      const region = regionLength(state, candidateBase, arch);
       if (region === null) {
         return (
           "memory access through " +
@@ -329,7 +353,7 @@ function checkAccess(
         );
       }
 
-      const walked = walkBounds(state, baseValue, region.related);
+      const walked = walkBounds(state, baseValue, region.related, region.scale, region.bias);
       let offLo = walked.offLo + access.disp;
       let offHi = walked.offHi + access.disp;
       let offMaxMinusLen =
@@ -367,9 +391,15 @@ function checkAccess(
           region.related &&
           walked.offLo === 0 &&
           walked.offHi === 0 &&
-          access.scale === 1 &&
+          access.scale === region.scale &&
           indexValue.maxMinusLen !== null;
-        offMaxMinusLen = simpleIndex ? (indexValue.maxMinusLen as number) + access.disp : null;
+        if (simpleIndex) {
+          const prod = (indexValue.maxMinusLen as number) * access.scale;
+          const rel = prod + access.disp - region.bias;
+          offMaxMinusLen = Number.isSafeInteger(prod) && Number.isSafeInteger(rel) ? rel : null;
+        } else {
+          offMaxMinusLen = null;
+        }
       }
 
       if (offLo > offHi) {

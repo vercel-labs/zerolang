@@ -26,8 +26,10 @@ import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescri
 import type { DecodedInsn } from "../arch/insn.ts";
 import {
   MAX_TRACKED,
+  MAX_WALK_COEFF,
   READ_ONLY_REGIONS,
   emptyFrame,
+  evalWalkInterval,
   findRegionState,
   intVal,
   isInt,
@@ -139,6 +141,41 @@ function spanParam(expr: SpanExpr): string | null {
 }
 
 /**
+ * Recognizes a linear span `scale * param(reg) + bias` with `scale >= 1` and `bias >= 0`,
+ * such as `param("x1")`, `mul(param("x1"), const(8))`, or `add(mul(param("x1"), const(8)), const(16))`.
+ */
+function linearSpan(expr: SpanExpr): { reg: string; scale: number; bias: number } | null {
+  if (expr.op === "param") {
+    return { reg: expr.reg, scale: 1, bias: 0 };
+  }
+  if (expr.op === "mul") {
+    if (expr.a.op === "param" && expr.b.op === "const" && expr.b.value >= 1 && expr.b.value <= MAX_WALK_COEFF) {
+      return { reg: expr.a.reg, scale: expr.b.value, bias: 0 };
+    }
+    if (expr.b.op === "param" && expr.a.op === "const" && expr.a.value >= 1 && expr.a.value <= MAX_WALK_COEFF) {
+      return { reg: expr.b.reg, scale: expr.a.value, bias: 0 };
+    }
+    return null;
+  }
+  if (expr.op === "add") {
+    if (expr.b.op === "const" && expr.b.value >= 0) {
+      const inner = linearSpan(expr.a);
+      if (inner !== null && inner.bias + expr.b.value <= MAX_TRACKED) {
+        return { reg: inner.reg, scale: inner.scale, bias: inner.bias + expr.b.value };
+      }
+    }
+    if (expr.a.op === "const" && expr.a.value >= 0) {
+      const inner = linearSpan(expr.b);
+      if (inner !== null && inner.bias + expr.a.value <= MAX_TRACKED) {
+        return { reg: inner.reg, scale: inner.scale, bias: inner.bias + expr.a.value };
+      }
+    }
+    return null;
+  }
+  return null;
+}
+
+/**
  * The interval a span expression covers, given the declared ranges of the integer
  * parameters. Null means an operand has no bounded value, so the span cannot be used.
  */
@@ -196,6 +233,8 @@ type PtrBinding = {
   spanLo: number;
   spanHi: number;
   driver: string | null;
+  spanScale: number;
+  spanBias: number;
   writable: boolean;
   align: number;
   nullable: boolean;
@@ -285,7 +324,10 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
         ),
       };
     }
-    const driver = spanParam(param.span_bytes);
+    const lin = linearSpan(param.span_bytes);
+    const driver = lin === null ? null : lin.reg;
+    const spanScale = lin === null ? 1 : lin.scale;
+    const spanBias = lin === null ? 0 : lin.bias;
     if (driver !== null && lengthVars.indexOf(driver) < 0) {
       if (lengthVars.length >= MAX_LENGTH_VARS) {
         return {
@@ -300,22 +342,25 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
       }
       lengthVars.push(driver);
     }
-    // A span wider than the profile can hand a routine is bounded by the profile: no
-    // caller can pass more, so the region is the length the ABI allows.
-    const spanHi = span.hi < profile.maxInputBytes ? span.hi : profile.maxInputBytes;
+    // `spanInterval` has already evaluated `"profile.max_input_bytes"` to `profile.maxInputBytes`
+    // and bounded every span to `[0, MAX_TRACKED]`. Explicit larger constant or scaled spans
+    // (such as lookup tables or NEON tile buffers) keep their declared upper bound.
+    const spanHi = span.hi;
     bindings.push({
       reg: param.reg,
       region: region,
       spanLo: span.lo,
       spanHi: spanHi,
       driver: driver,
+      spanScale: spanScale,
+      spanBias: spanBias,
       writable: writable,
       align: param.align,
       nullable: param.nullable,
     });
   }
 
-  const lengthVar = lengthVars.length > 0 ? (lengthVars[0] as string) : null;
+  const lengthVar = contractLengthVar(contract);
   let lengthRegion = "buf";
   let stateLo = 0;
   let stateHi = profile.maxInputBytes;
@@ -360,7 +405,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
       regionId = binding.region + "#" + binding.reg;
     }
     binding.region = regionId;
-    regions.push({
+    const regEntry: RegionState = {
       id: regionId,
       lenLo: binding.spanLo,
       lenHi: binding.spanHi,
@@ -368,7 +413,10 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
       related: binding.driver !== null && binding.driver === lengthVar,
       drivers: binding.driver === null ? [] : [binding.driver],
       baseAlign: binding.align,
-    });
+    };
+    if (binding.spanScale !== 1) regEntry.spanScale = binding.spanScale;
+    if (binding.spanBias !== 0) regEntry.spanBias = binding.spanBias;
+    regions.push(regEntry);
     if (lengthVar !== null && binding.driver === lengthVar) {
       lengthRegion = binding.region;
     }
@@ -415,7 +463,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
     }
   }
   for (const reg of wideIntRegs) {
-    const index = regIndex(reg);
+    const index = archGprIndex(arch, reg);
     if (index < 0) {
       return {
         ok: false,
@@ -624,33 +672,56 @@ function ptrWalkBounds(
   state: FlowState,
   value: PtrVal,
   related: boolean,
+  scale: number = 1,
+  bias: number = 0,
 ): { offLo: number; offHi: number; maxOffMinusLen: number | null } {
   let offLo = value.offLo;
   let offHi = value.offHi;
-  let maxOffMinusLen = value.maxOffMinusLen;
-  if (!related) {
-    return { offLo: offLo, offHi: offHi, maxOffMinusLen: null };
-  }
+  let maxOffMinusLen =
+    related && scale === 1 && value.maxOffMinusLen !== null ? value.maxOffMinusLen - bias : null;
   for (const walk of value.walks) {
+    if (walk.lenScale > 0 && !related) {
+      continue;
+    }
     const index = walk.reg;
-    if (index < 0) {
+    if (index < 0 || index >= state.regs.length) {
       continue;
     }
     const counter = state.regs[index] as RegVal;
     if (!isInt(counter)) {
       continue;
     }
-    const lo = state.lenLo + walk.sum - counter.hi;
-    const hi = state.lenHi + walk.sum - counter.lo;
-    if (lo > offLo) {
-      offLo = lo;
+    const interval = evalWalkInterval(walk, counter, state.lenLo, state.lenHi);
+    if (interval === null) {
+      continue;
     }
-    if (hi < offHi) {
-      offHi = hi;
+    if (walk.coeff > 0) {
+      if (related && walk.lenScale === scale) {
+        const prod = walk.coeff * counter.lo;
+        const rel = walk.sum - prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
+        }
+      }
+    } else {
+      const m = -walk.coeff;
+      if (related && walk.lenScale === 0 && m === scale && counter.maxMinusLen !== null) {
+        const prod = m * counter.maxMinusLen;
+        const rel = walk.sum + prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
+        }
+      }
     }
-    const rel = walk.sum - counter.lo;
-    if (maxOffMinusLen === null || rel < maxOffMinusLen) {
-      maxOffMinusLen = rel;
+    if (interval.lo > offLo) {
+      offLo = interval.lo;
+    }
+    if (interval.hi < offHi) {
+      offHi = interval.hi;
     }
   }
   return { offLo: offLo, offHi: offHi, maxOffMinusLen: maxOffMinusLen };
@@ -664,6 +735,7 @@ function ptrWalkBounds(
  * because the span the contract declares is written over the value the caller passed.
  */
 function stateIntRanges(state: FlowState, contract: RoutineContract, profile: LeafProfile): IntRange[] {
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
   const ranges: IntRange[] = [];
   for (const param of contract.abi.params) {
     const entry = paramRange(param, profile);
@@ -672,7 +744,7 @@ function stateIntRanges(state: FlowState, contract: RoutineContract, profile: Le
     }
     let lo = entry.lo;
     let hi = entry.hi;
-    const index = regIndex(param.reg);
+    const index = archGprIndex(arch, param.reg);
     if (index >= 0 && index < state.written.length && !state.written[index]) {
       const value = state.regs[index] as RegVal;
       if (isInt(value)) {
@@ -700,14 +772,21 @@ function intParamEntryMin(contract: RoutineContract, reg: string): number | null
   return null;
 }
 
+/**
+ * The contract's length variable: the driver of the first pointer parameter whose span is a
+ * linear expression. The entry state measures every related region against this register, so
+ * the return bounds (`max_param`, the `lenLo`/`maxMinusLen` proofs) must name it too: a bare
+ * span could name a different register than the one the entry state counts, and a proof that
+ * measures the length pair would then be read as a bound on that other parameter.
+ */
 function contractLengthVar(contract: RoutineContract): string | null {
   for (const param of contract.abi.params) {
     if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
       continue;
     }
-    const driver = spanParam(param.span_bytes);
-    if (driver !== null) {
-      return driver;
+    const linear = linearSpan(param.span_bytes);
+    if (linear !== null) {
+      return linear.reg;
     }
   }
   return null;
@@ -823,7 +902,7 @@ export function checkReturnValue(
       const provenByLenRel = isLenParam && value.maxMinusLen !== null && value.maxMinusLen <= 0;
       const provenByLenLo = isLenParam && value.hi <= state.lenLo;
       const paramPreserved = contract.abi.preserves.indexOf(paramReg) >= 0;
-      const liveParam = paramPreserved ? returnValue(state, paramReg) : topVal();
+      const liveParam = paramPreserved ? returnValue(state, paramReg, arch) : topVal();
       const provenByLiveMin = isInt(liveParam) && value.hi <= liveParam.lo;
       if (!provenByMin && !provenByLenRel && !provenByLenLo && !provenByLiveMin) {
         return refuse(
@@ -910,7 +989,7 @@ export function checkReturnValue(
         `return ${ret.name} (${ret.reg}) points into "${candidateBase}", not the declared region "${ptrRet.region}"`,
       );
     }
-    const region = regionLength(state, candidateBase);
+    const region = regionLength(state, candidateBase, arch);
     if (region === null) {
       return refuse(
         "return-range-violation",
@@ -919,7 +998,7 @@ export function checkReturnValue(
         `return ${ret.name} (${ret.reg}) points into "${candidateBase}", which has no proven span`,
       );
     }
-    const walked = ptrWalkBounds(state, value, region.related);
+    const walked = ptrWalkBounds(state, value, region.related, region.scale, region.bias);
     if (walked.offLo < 0 || walked.offHi + range.hi > region.lenHi) {
       return refuse(
         "return-range-violation",
@@ -942,7 +1021,9 @@ export function checkReturnValue(
         walked.offHi === 0 &&
         declared !== null &&
         declared.drivers.length === 1 &&
-        declared.drivers[0] === retSpanDriver;
+        declared.drivers[0] === retSpanDriver &&
+        (declared.spanScale ?? 1) === 1 &&
+        (declared.spanBias ?? 0) === 0;
       if (!guardedByLenLo && !guardedByPtrRel && !sameDriverAtZero) {
         return refuse(
           "return-range-violation",

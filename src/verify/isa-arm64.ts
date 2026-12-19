@@ -233,7 +233,7 @@ export const NEON_ARM64_PROFILE: Arm64LeafProfile = {
   maxFrameBytes: 512,
   maxLocalBytes: 512,
   redZoneBytes: 0,
-  widenCap: 8192,
+  widenCap: 131072,
   allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
   trapByte: ARM64_TRAP_BYTES[0] as number,
   trapWord: ARM64_TRAP_WORD,

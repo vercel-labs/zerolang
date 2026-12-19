@@ -156,6 +156,7 @@ function makeInsn(
   if (extras.dstReg !== undefined) insn.dstReg = extras.dstReg;
   if (extras.srcReg !== undefined) insn.srcReg = extras.srcReg;
   if (extras.srcReg2 !== undefined) insn.srcReg2 = extras.srcReg2;
+  if (extras.srcReg3 !== undefined) insn.srcReg3 = extras.srcReg3;
   if (extras.branchTarget !== undefined) insn.branchTarget = extras.branchTarget;
   if (extras.branchKind !== undefined) insn.branchKind = extras.branchKind;
   if (extras.memAccess !== undefined) insn.memAccess = extras.memAccess;
@@ -166,6 +167,8 @@ function makeInsn(
   if (extras.operandModifier !== undefined) insn.operandModifier = extras.operandModifier;
   if (extras.src2Modifier !== undefined) insn.src2Modifier = extras.src2Modifier;
   if (extras.writeback !== undefined) insn.writeback = extras.writeback;
+  if (extras.bitfieldLsb !== undefined) insn.bitfieldLsb = extras.bitfieldLsb;
+  if (extras.bitfieldWidth !== undefined) insn.bitfieldWidth = extras.bitfieldWidth;
 
   if (extras.readsRegs !== undefined) {
     const reads: string[] = [];
@@ -438,6 +441,8 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
       immediateU32: !sf && imm !== null ? (imm >>> 0) : null,
       opWidth: width,
       srcWidth: width,
+      bitfieldLsb: opc === 3 ? shift : undefined,
+      bitfieldWidth: opc === 3 ? 16 : undefined,
     });
   }
 
@@ -538,6 +543,8 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
         });
       }
       const name = imms < immr ? "ubfiz" : "ubfx";
+      const bfLsb = imms < immr ? regBits - immr : immr;
+      const bfWidth = imms < immr ? imms + 1 : imms - immr + 1;
       return makeInsn(offset, bytes, "bitfield", name, {
         dstReg: dst,
         srcReg: src,
@@ -545,6 +552,8 @@ function decodeDataProcImm(word: number, offset: number, bytes: readonly number[
         writesRegs: [dst],
         opWidth: width,
         srcWidth: width,
+        bitfieldLsb: bfLsb,
+        bitfieldWidth: bfWidth,
       });
     }
     // BFM (opc === 1)
@@ -1740,6 +1749,7 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
         dstReg: dst,
         srcReg: src1,
         srcReg2: src2,
+        srcReg3: isAlias ? null : acc,
         readsRegs: reads,
         writesRegs: [dst],
         opWidth: width,
@@ -1760,6 +1770,7 @@ function decodeDataProcReg(word: number, offset: number, bytes: readonly number[
         dstReg: dst,
         srcReg: src1,
         srcReg2: src2,
+        srcReg3: isAlias ? null : acc,
         readsRegs: reads,
         writesRegs: [dst],
         opWidth: 64,

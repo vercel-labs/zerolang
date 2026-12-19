@@ -59,6 +59,8 @@ export type DecodedInsn = {
   srcReg: string | null;
   /** The second source of a three-operand vector form, or null. */
   srcReg2: string | null;
+  /** The third source (accumulator) of a four-operand AArch64 form such as `madd`, when present. */
+  srcReg3?: string | null;
   readsRegs: string[];
   writesRegs: string[];
   branchTarget: number | null;
@@ -79,6 +81,10 @@ export type DecodedInsn = {
   src2Modifier?: Arm64OperandModifier | null;
   /** Addressing writeback mode for pre-index or post-index load/store instructions. */
   writeback: WritebackMode;
+  /** Bitfield LSB position for AArch64 `ubfx`/`ubfiz`/`movk`, when decoded. */
+  bitfieldLsb?: number;
+  /** Bitfield width in bits for AArch64 `ubfx`/`ubfiz`/`movk`, when decoded. */
+  bitfieldWidth?: number;
 };
 
 export type DecodeFailure = {
