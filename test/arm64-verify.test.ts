@@ -1470,3 +1470,40 @@ test("strict arm64 hardening: duplicate-operand madd, overflow bounds, scaled ca
   const rMany = verifyLeaf(manyCmpBytes, NEON_ARM64_PROFILE);
   assert.equal(rMany.ok, true, rMany.code + ": " + rMany.message);
 });
+
+test("strict arm64 return bounds measure the length variable the span analysis chose", () => {
+  // Two lengths that measure different regions: the first pointer's span is the scaled
+  // `8 * w2`, which makes w2 the length the entry state measures against, and the second
+  // pointer's span names w3. A return may only claim `<= w3` when the proof bounds it by
+  // w3, never when the bound it proved is w2's.
+  // mov w0, w2; ret
+  const bytes = wordsToBytes([0x2a0203e0, 0xd65f03c0]);
+  const contract = neonContract("two_lengths", bytes, [
+    {
+      reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"],
+      span_bytes: { op: "mul", a: { op: "param", reg: "x2" }, b: { op: "const", value: 8 } },
+      align: 1, nullable: false,
+    },
+    {
+      reg: "x1", name: "src", kind: "ptr", access: "read", regions: ["buf"],
+      span_bytes: { op: "param", reg: "x3" },
+      align: 1, nullable: false,
+    },
+    { reg: "x2", name: "wide", kind: "int", width: 32, signed: false, min: 0, max: 100 },
+    { reg: "x3", name: "narrow", kind: "int", width: 32, signed: false, min: 0, max: 4 },
+  ]);
+  contract.abi.returns = [
+    { reg: "x0", name: "out", kind: "int", width: 32, signed: false, min: 0, max: 100, max_param: "narrow" },
+  ];
+  const result = verifyLeaf(bytes, NEON_ARM64_PROFILE, null, contract);
+  assert.equal(result.code, "return-range-violation");
+  assert.equal(result.ok, false);
+
+  // The same routine bounded by the parameter it actually returns verifies.
+  const bounded = neonContract("two_lengths_bounded", bytes, contract.abi.params);
+  bounded.abi.returns = [
+    { reg: "x0", name: "out", kind: "int", width: 32, signed: false, min: 0, max: 100, max_param: "wide" },
+  ];
+  const verified = verifyLeaf(bytes, NEON_ARM64_PROFILE, null, bounded);
+  assert.equal(verified.ok, true, verified.code + ": " + verified.message);
+});

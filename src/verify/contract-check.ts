@@ -360,7 +360,7 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
     });
   }
 
-  const lengthVar = lengthVars.length > 0 ? (lengthVars[0] as string) : null;
+  const lengthVar = contractLengthVar(contract);
   let lengthRegion = "buf";
   let stateLo = 0;
   let stateHi = profile.maxInputBytes;
@@ -772,14 +772,21 @@ function intParamEntryMin(contract: RoutineContract, reg: string): number | null
   return null;
 }
 
+/**
+ * The contract's length variable: the driver of the first pointer parameter whose span is a
+ * linear expression. The entry state measures every related region against this register, so
+ * the return bounds (`max_param`, the `lenLo`/`maxMinusLen` proofs) must name it too: a bare
+ * span could name a different register than the one the entry state counts, and a proof that
+ * measures the length pair would then be read as a bound on that other parameter.
+ */
 function contractLengthVar(contract: RoutineContract): string | null {
   for (const param of contract.abi.params) {
     if (param.kind !== "ptr" && param.kind !== "struct_ptr") {
       continue;
     }
-    const driver = spanParam(param.span_bytes);
-    if (driver !== null) {
-      return driver;
+    const linear = linearSpan(param.span_bytes);
+    if (linear !== null) {
+      return linear.reg;
     }
   }
   return null;
