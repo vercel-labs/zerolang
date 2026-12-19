@@ -205,6 +205,55 @@ function filterAllowedRoutines(
   return allowed;
 }
 
+function insnMatchesFilters(
+  insn: IndexedInstruction,
+  mnemonicLower: string | null,
+  regNorm: string | null,
+  syscallLower: string | null,
+): boolean {
+  if (
+    mnemonicLower !== null &&
+    insn.mnemonic.toLowerCase() !== mnemonicLower &&
+    insn.opClass.toLowerCase() !== mnemonicLower
+  ) {
+    return false;
+  }
+  if (regNorm !== null) {
+    if (
+      insn.readsRegs.indexOf(regNorm) < 0 &&
+      insn.writesRegs.indexOf(regNorm) < 0
+    ) {
+      return false;
+    }
+  }
+  if (syscallLower !== null && insnMatchesSyscall(insn, syscallLower) === false) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Finds the first index into `instructions` (sorted by `fileOffset`) whose byte span
+ * `[fileOffset, fileOffset + length)` can overlap `[matchStart, matchEnd)`.
+ */
+function firstOverlappingInsnIndex(
+  instructions: readonly IndexedInstruction[],
+  matchStart: number,
+): number {
+  let lo = 0;
+  let hi = instructions.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const insn = instructions[mid] as IndexedInstruction;
+    if (insn.fileOffset + insn.length <= matchStart) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
 export function searchHexText(
   text: string,
   file: string,
@@ -226,8 +275,9 @@ export function searchHexText(
   const mnemonicLower = query.mnemonic !== null ? query.mnemonic.toLowerCase() : null;
   const regNorm = query.reg !== null ? normalizeSearchReg(target, query.reg) : null;
   const syscallLower = query.syscall !== null ? query.syscall.toLowerCase() : null;
+  const hasInsnFilter = mnemonicLower !== null || regNorm !== null || syscallLower !== null;
 
-  // Mode 1: Exact byte pattern search.
+  // Mode 1: Exact byte pattern search (honoring any instruction/routine/text/comment filters).
   if (query.bytes !== null) {
     const pat = query.bytes;
     const patLen = pat.length;
@@ -247,6 +297,27 @@ export function searchHexText(
       if (allowedRoutines !== null && (routine === null || allowedRoutines.has(routine) === false)) {
         continue;
       }
+
+      let matchedMnemonic: string | null = null;
+      if (hasInsnFilter) {
+        const matchEnd = i + patLen;
+        let idx = firstOverlappingInsnIndex(analyzed.instructions, i);
+        let foundInsn: IndexedInstruction | null = null;
+        while (idx < analyzed.instructions.length) {
+          const cand = analyzed.instructions[idx] as IndexedInstruction;
+          if (cand.fileOffset >= matchEnd) break;
+          if (insnMatchesFilters(cand, mnemonicLower, regNorm, syscallLower)) {
+            foundInsn = cand;
+            break;
+          }
+          idx += 1;
+        }
+        if (foundInsn === null) {
+          continue;
+        }
+        matchedMnemonic = foundInsn.mnemonic;
+      }
+
       const lineIdx = findByteLineIdxFromAnalyzed(
         analyzed.lineByOffsetStart,
         analyzed.lineByOffsetEnd,
@@ -254,8 +325,11 @@ export function searchHexText(
       );
       const lineNum = lineIdx >= 0 ? (analyzed.lineNumbers[lineIdx] as number) : 1;
       const rawLine = analyzed.sourceLines[lineNum - 1] as string;
-      if (queryLower !== null && rawLine.toLowerCase().indexOf(queryLower) < 0) {
-        continue;
+      if (queryLower !== null) {
+        const hitLine = rawLine.toLowerCase().indexOf(queryLower) >= 0;
+        const hitRoutine = routine !== null && routine.toLowerCase().indexOf(queryLower) >= 0;
+        const hitMn = matchedMnemonic !== null && matchedMnemonic.toLowerCase().indexOf(queryLower) >= 0;
+        if (hitLine === false && hitRoutine === false && hitMn === false) continue;
       }
       if (commentLower !== null) {
         const lineComment = lineIdx >= 0 ? (analyzed.lineComments[lineIdx] as string) : "";
@@ -266,35 +340,20 @@ export function searchHexText(
         routine,
         line: lineNum,
         offset: absOffset,
-        mnemonic: null,
+        mnemonic: matchedMnemonic,
         bytesHex: sliceHex(bytes, i, i + patLen),
         text: rawLine,
         context: buildContext(analyzed.sourceLines, lineNum, query.context),
       });
     }
-  } else if (mnemonicLower !== null || regNorm !== null || syscallLower !== null) {
+  } else if (hasInsnFilter) {
     // Mode 2: Instruction-level search (mnemonic, register, syscall, optionally refined by query/comment/routine filters).
     for (let i = 0; i < analyzed.instructions.length; i++) {
       const insn = analyzed.instructions[i] as IndexedInstruction;
       if (allowedRoutines !== null && allowedRoutines.has(insn.routineName) === false) {
         continue;
       }
-      if (
-        mnemonicLower !== null &&
-        insn.mnemonic.toLowerCase() !== mnemonicLower &&
-        insn.opClass.toLowerCase() !== mnemonicLower
-      ) {
-        continue;
-      }
-      if (regNorm !== null) {
-        if (
-          insn.readsRegs.indexOf(regNorm) < 0 &&
-          insn.writesRegs.indexOf(regNorm) < 0
-        ) {
-          continue;
-        }
-      }
-      if (syscallLower !== null && insnMatchesSyscall(insn, syscallLower) === false) {
+      if (insnMatchesFilters(insn, mnemonicLower, regNorm, syscallLower) === false) {
         continue;
       }
       const rawLine = analyzed.sourceLines[insn.line - 1] as string;

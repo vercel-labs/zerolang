@@ -14,7 +14,7 @@
  * output includes the edited span plus every error or refusal anywhere else, and the exit
  * status matches an unscoped run.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
 import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "../../arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "../../arch/dispatch.ts";
@@ -204,12 +204,11 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): Experimen
   ) {
     return usageResult(`unknown target "${target}"`);
   }
-  let text: string;
-  try {
-    text = readFileSync(file, "utf8");
-  } catch (error) {
-    return usageResult("cannot read " + file + ": " + (error as Error).message);
+  const read = readHexFileBounded(file);
+  if (read.ok === false) {
+    return usageResult(read.message);
   }
+  const text = read.text;
 
   const parsed = parseHexWithMap(text, file);
   if (parsed.ok === false) {
@@ -284,12 +283,11 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): Ex
   ) {
     return usageResult(`unknown target "${target}"`);
   }
-  let text: string;
-  try {
-    text = readFileSync(file, "utf8");
-  } catch (error) {
-    return usageResult("cannot read " + file + ": " + (error as Error).message);
+  const read = readHexFileBounded(file);
+  if (read.ok === false) {
+    return usageResult(read.message);
   }
+  const text = read.text;
 
   const parsed = parseHexWithMap(text, file);
   if (parsed.ok === false) {
@@ -329,13 +327,11 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): Ex
 }
 
 function loadCallContext(path: string, callerVa: number | null): { ok: true; ctx: CallContext } | { ok: false; result: ExperimentalResult } {
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (error) {
-    return { ok: false, result: usageResult(`cannot read ${path}: ${(error as Error).message}`) };
+  const read = readHexFileBounded(path, MAX_JSON_CHARS);
+  if (read.ok === false) {
+    return { ok: false, result: usageResult(read.message) };
   }
-  const parsed = parseJson(text);
+  const parsed = parseJson(read.text);
   if (parsed.ok === false) {
     return {
       ok: false,
@@ -433,11 +429,11 @@ function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): Exp
 
   let text = hexArg ?? "";
   if (fileArg !== null) {
-    try {
-      text = readFileSync(fileArg, "utf8");
-    } catch (error) {
-      return usageResult(`cannot read ${fileArg}: ${(error as Error).message}`);
+    const read = readHexFileBounded(fileArg);
+    if (read.ok === false) {
+      return usageResult(read.message);
     }
+    text = read.text;
   }
 
   const parsed = parseHexInput(text);
@@ -506,13 +502,11 @@ function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): Exp
 }
 
 function loadCatalogRanges(dir: string): { ok: true; ranges: CatalogRange[] } | { ok: false; result: ExperimentalResult } {
-  let text: string;
-  try {
-    text = readFileSync(projectPath(dir), "utf8");
-  } catch (error) {
-    return { ok: false, result: usageResult(`cannot read the project file in ${dir}: ${(error as Error).message}`) };
+  const read = readHexFileBounded(projectPath(dir), MAX_JSON_CHARS);
+  if (read.ok === false) {
+    return { ok: false, result: usageResult(read.message) };
   }
-  const parsed = parseJson(text);
+  const parsed = parseJson(read.text);
   if (parsed.ok === false) {
     return {
       ok: false,
@@ -735,22 +729,28 @@ function loadWasmCallContext(path: string): { ok: true; ctx: WasmCallContext } |
   const read = readHexFileBounded(path, MAX_JSON_CHARS);
   if (read.ok === false) return { ok: false, result: usageResult(read.message) };
   const parsed = parseJson(read.text);
-  if (parsed.ok === false) return { ok: false, result: usageResult(`invalid JSON in ${path}: ${parsed.message}`) };
+  if (parsed.ok === false) return { ok: false, result: usageResult(`invalid JSON in ${path} at offset ${String(parsed.offset)}: ${parsed.message}`) };
   const root = asObj(parsed.value);
-  if (root === null) return { ok: false, result: usageResult(`${path} must be a JSON object`) };
-  const selfIdx = asSafeInt(objGet(root, "selfIndex")) ?? 0;
+  if (root === null) return { ok: false, result: usageResult(`${path}: expected JSON object`) };
+  const selfIdx = asSafeInt(objGet(root, "self"));
+  if (selfIdx === null || selfIdx < 0) {
+    return { ok: false, result: usageResult(`${path}: expected non-negative integer "self"`) };
+  }
   const rawCallees = asArr(objGet(root, "callees"));
-  if (rawCallees === null) return { ok: false, result: usageResult(`${path} requires a "callees" array`) };
+  if (rawCallees === null) return { ok: false, result: usageResult(`${path}: expected array "callees"`) };
   const callees: WasmCalleeSpec[] = [];
   for (let i = 0; i < rawCallees.length; i++) {
     const item = asObj(rawCallees[i] ?? null);
-    if (item === null) return { ok: false, result: usageResult(`${path}: callee entry must be an object`) };
+    if (item === null) return { ok: false, result: usageResult(`${path}: callees[${String(i)}] must be an object`) };
     const index = asSafeInt(objGet(item, "index"));
-    const rawParams = asArr(objGet(item, "params")) ?? [];
-    const rawResults = asArr(objGet(item, "results")) ?? [];
-    const rawCalls = asArr(objGet(item, "calls")) ?? [];
-    const pureVal = asBool(objGet(item, "pure")) ?? true;
-    if (index === null || index < 0) return { ok: false, result: usageResult(`${path}: invalid callee index`) };
+    if (index === null || index < 0) return { ok: false, result: usageResult(`${path}: callees[${String(i)}].index must be non-negative int`) };
+    const rawParams = asArr(objGet(item, "params"));
+    const rawResults = asArr(objGet(item, "results"));
+    const rawCalls = asArr(objGet(item, "calls"));
+    const pureVal = asBool(objGet(item, "pure"));
+    if (rawParams === null || rawResults === null || rawCalls === null || pureVal === null) {
+      return { ok: false, result: usageResult(`${path}: callees[${String(i)}] needs params, results, calls, and boolean pure`) };
+    }
     const params: WasmValType[] = [];
     for (let j = 0; j < rawParams.length; j++) {
       const s = asString(rawParams[j] ?? null);

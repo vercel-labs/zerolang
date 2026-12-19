@@ -146,6 +146,7 @@ function resolveLabelSpanInMap(
     spec: name,
     kind: "routine",
     name,
+    origin,
     startOffset: foundStartOffset,
     endOffset,
     startLine: foundLine,
@@ -170,6 +171,7 @@ export function resolveScopeForHexSource(
           spec: spec.raw,
           kind: "lines",
           name: null,
+          origin: base ?? 0,
           startOffset: null,
           endOffset: null,
           startLine: spec.startLine,
@@ -184,6 +186,7 @@ export function resolveScopeForHexSource(
           spec: spec.raw,
           kind: "bytes",
           name: null,
+          origin: base ?? 0,
           startOffset: spec.startOffset,
           endOffset: spec.endOffset,
           startLine: null,
@@ -228,6 +231,7 @@ export function resolveScopeForHexSource(
         spec: spec.raw,
         kind: "lines",
         name: null,
+        origin,
         startOffset: minOff >= 0 ? minOff : null,
         endOffset: maxOff >= 0 ? maxOff : null,
         startLine: spec.startLine,
@@ -263,6 +267,7 @@ export function resolveScopeForHexSource(
         spec: spec.raw,
         kind: "bytes",
         name: null,
+        origin,
         startOffset: spec.startOffset,
         endOffset: spec.endOffset,
         startLine: minLine >= 0 ? minLine : null,
@@ -285,6 +290,7 @@ export function resolveScopeForHexSource(
             spec: spec.raw,
             kind: "routine",
             name: r.name,
+            origin,
             startOffset: r.span.startOffset,
             endOffset: r.span.endOffset,
             startLine: r.span.startLine,
@@ -303,6 +309,7 @@ export function resolveScopeForHexSource(
         spec: spec.raw,
         kind: "routine",
         name: spec.name,
+        origin,
         startOffset: labelFallback.startOffset,
         endOffset: labelFallback.endOffset,
         startLine: labelFallback.startLine,
@@ -321,6 +328,7 @@ export function resolveScopeForHexSource(
         spec: spec.raw,
         kind: "routine",
         name: spec.name,
+        origin,
         startOffset: origin + def.offset,
         endOffset: origin + map.bytes.length,
         startLine: def.line,
@@ -362,6 +370,7 @@ export function resolveScopeForElf(
         spec: spec.raw,
         kind: "bytes",
         name: null,
+        origin: 0,
         startOffset: spec.startOffset,
         endOffset: spec.endOffset,
         startLine: null,
@@ -378,6 +387,7 @@ export function resolveScopeForElf(
           spec: spec.raw,
           kind: "routine",
           name: r.range_id,
+          origin: 0,
           startOffset: r.file_offset,
           endOffset: r.file_offset + r.capacity,
           startLine: null,
@@ -418,6 +428,7 @@ export function resolveScopeForWasmBinary(
         spec: spec.raw,
         kind: "bytes",
         name: null,
+        origin: 0,
         startOffset: spec.startOffset,
         endOffset: spec.endOffset,
         startLine: null,
@@ -462,6 +473,7 @@ export function resolveScopeForWasmBinary(
           spec: spec.raw,
           kind: "routine",
           name: spec.name,
+          origin: 0,
           startOffset: body.sizeOffset,
           endOffset: body.bodyOffset + body.bodySize,
           startLine: null,
@@ -482,19 +494,31 @@ export function isLocationInScope(
   line: number | null,
   offset: number | null,
 ): boolean {
-  if (
-    scope.startLine !== null &&
-    scope.endLine !== null &&
-    line !== null
-  ) {
-    return line >= scope.startLine && line <= scope.endLine;
+  if (scope.kind === "bytes") {
+    if (scope.startOffset !== null && scope.endOffset !== null && offset !== null) {
+      return offset >= scope.startOffset && offset < scope.endOffset;
+    }
+    if (scope.startLine !== null && scope.endLine !== null && line !== null) {
+      return line >= scope.startLine && line <= scope.endLine;
+    }
+    return false;
   }
-  if (
-    scope.startOffset !== null &&
-    scope.endOffset !== null &&
-    offset !== null
-  ) {
+  if (scope.kind === "lines") {
+    if (scope.startLine !== null && scope.endLine !== null && line !== null) {
+      return line >= scope.startLine && line <= scope.endLine;
+    }
+    if (scope.startOffset !== null && scope.endOffset !== null && offset !== null) {
+      return offset >= scope.startOffset && offset < scope.endOffset;
+    }
+    return false;
+  }
+  // Routine scope: prefer exact byte bounds when an offset is available so multiple routines
+  // sharing a line still classify strictly by their own byte span.
+  if (scope.startOffset !== null && scope.endOffset !== null && offset !== null) {
     return offset >= scope.startOffset && offset < scope.endOffset;
+  }
+  if (scope.startLine !== null && scope.endLine !== null && line !== null) {
+    return line >= scope.startLine && line <= scope.endLine;
   }
   return false;
 }
@@ -546,7 +570,7 @@ export function buildScopedLintPayload(report: LintReport, scope: ResolvedScope)
   const outsideProblems: LintFinding[] = [];
   for (let i = 0; i < report.problems.length; i++) {
     const p = report.problems[i] as LintFinding;
-    if (isLocationInScope(scope, p.line, p.offset)) {
+    if (isLocationInScope(scope, p.line, p.instructionOffset)) {
       inScopeProblems.push(p);
     } else {
       outsideProblems.push(p);
@@ -557,7 +581,7 @@ export function buildScopedLintPayload(report: LintReport, scope: ResolvedScope)
   let suppressedAdvisories = 0;
   for (let i = 0; i < report.advisories.length; i++) {
     const a = report.advisories[i] as LintFinding;
-    if (isLocationInScope(scope, a.line, a.offset)) {
+    if (isLocationInScope(scope, a.line, a.instructionOffset)) {
       inScopeAdvisories.push(a);
     } else {
       suppressedAdvisories += 1;
@@ -639,7 +663,7 @@ export function buildScopedVerifyLeafPayload(
   let omittedInstructions = 0;
   for (let i = 0; i < result.instructions.length; i++) {
     const insn = result.instructions[i]!;
-    if (isLocationInScope(scope, null, insn.offset)) {
+    if (isLocationInScope(scope, null, insn.offset + scope.origin)) {
       keptInsns.push(insn);
     } else {
       omittedInstructions += 1;
@@ -666,7 +690,7 @@ export function buildScopedVerifyLeafPayload(
     });
   }
   const failLine = source !== null ? source.line : result.sourceLine;
-  const failOffset = result.offset;
+  const failOffset = result.offset !== null ? result.offset + scope.origin : null;
   const inScope = isLocationInScope(scope, failLine, failOffset);
   return JSON.stringify({
     ok: false,
@@ -793,7 +817,8 @@ export function buildScopedValidateWasmPayload(
       facts: result.facts,
     });
   }
-  const inScope = isLocationInScope(scope, null, result.offset);
+  const failOffset = result.offset !== null ? result.offset + scope.origin : null;
+  const inScope = isLocationInScope(scope, null, failOffset);
   return JSON.stringify({
     ok: false,
     code: result.code,
@@ -830,7 +855,7 @@ export function buildScopedVerifyWasmLeafPayload(
       },
     });
   }
-  const failOffset = result.offset;
+  const failOffset = result.offset !== null ? result.offset + scope.origin : null;
   const inScope = isLocationInScope(scope, null, failOffset);
   return JSON.stringify({
     ok: false,

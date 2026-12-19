@@ -194,6 +194,7 @@ export type ResolvedScope = {
   spec: string;
   kind: "bytes" | "lines" | "routine";
   name: string | null;
+  origin: number;
   startOffset: number | null;
   endOffset: number | null;
   startLine: number | null;

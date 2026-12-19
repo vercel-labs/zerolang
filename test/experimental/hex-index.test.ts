@@ -8,6 +8,8 @@ import { join } from "node:path";
 
 import { ROOT, cli, runCli } from "../harness.ts";
 import { EXPERIMENTAL_ENV } from "../../src/experimental/registry.ts";
+import { analyzeHexText } from "../../src/experimental/hex-index/analyze.ts";
+import { isLocationInScope } from "../../src/experimental/hex-index/scope.ts";
 import { estimateTokens } from "../../src/experimental/hex-index/tokens.ts";
 
 function runCliWithEnv(args: readonly string[], env: Record<string, string>) {
@@ -973,4 +975,273 @@ test("0grep-size (~367k tokens) single .hex navigation reads dramatically fewer 
 
   // Confirm read-only: file untouched.
   assert.equal(sha256File(bigFile), beforeHash);
+});
+
+// ---------------------------------------------------------------------------
+// 7. Regression tests for PR #610 Security Review & code review findings
+// ---------------------------------------------------------------------------
+
+test("security regression 1: single long source line with thousands of call targets runs in linear time", () => {
+  // 2,500 chained `call +0` instructions (`e8 00 00 00 00`) + `ret` (`c3`) packed on ONE line:
+  // creates 2,501 distinct routine entries sharing line 1.
+  const callCount = 2500;
+  const lineBody = "e8 00 00 00 00 ".repeat(callCount) + "c3";
+  const text = `0000: ${lineBody} ; packed calls\n`;
+  const expectedLineTokens = estimateTokens(`0000: ${lineBody} ; packed calls`);
+
+  const t0 = performance.now();
+  const analyzed = analyzeHexText(text, "packed.hex", "linux-x86_64", null);
+  const elapsedMs = performance.now() - t0;
+
+  assert.equal(analyzed.ok, true);
+  if (analyzed.ok) {
+    assert.equal(analyzed.analyzed.summary.routineCount, callCount + 1);
+    assert.equal(analyzed.analyzed.summary.routines[0]!.tokens, expectedLineTokens);
+    assert.equal(analyzed.analyzed.summary.routines[callCount]!.tokens, expectedLineTokens);
+    assert.ok(elapsedMs < 5000, `expected linear-time analysis under 5000ms, took ${String(Math.round(elapsedMs))}ms`);
+  }
+});
+
+test("security regression 2: scoped verify-wasm-leaf reads `self` and refuses nonzero self-recursion and missing `self`", () => {
+  const dir = makeTempDir("zero-wasm-self-");
+
+  // Call context declaring `self: 2` with callee 2 matching (i32, i32) -> i32.
+  const validCalls = join(dir, "calls-self2.json");
+  writeFileSync(
+    validCalls,
+    JSON.stringify({
+      self: 2,
+      callees: [{ index: 2, params: ["i32", "i32"], results: ["i32"], calls: [], pure: true }],
+    }),
+  );
+
+  // Leaf body calling function 2 (`00` locals, `local.get 0`, `local.get 1`, `call 2`, `end`).
+  const selfCallRes = runCli([
+    "--experimental=hex-index",
+    "verify-wasm-leaf",
+    "--hex",
+    "00 20 00 20 01 10 02 0b",
+    "--calls",
+    validCalls,
+    "--scope",
+    "0x0..0x8",
+  ]);
+  assert.equal(selfCallRes.status, 1, "self-calling body at nonzero self=2 MUST be refused");
+  const selfCallOut = JSON.parse(selfCallRes.stdout) as { ok: boolean; code: string };
+  assert.equal(selfCallOut.ok, false);
+  assert.equal(selfCallOut.code, "call-cycle");
+
+  // Malformed call context using `selfIndex` instead of `self` MUST be refused (exit 2), never default to 0.
+  const badCalls = join(dir, "calls-missing-self.json");
+  writeFileSync(
+    badCalls,
+    JSON.stringify({
+      selfIndex: 2,
+      callees: [{ index: 2, params: ["i32", "i32"], results: ["i32"], calls: [], pure: true }],
+    }),
+  );
+  const badCallsRes = runCli([
+    "--experimental=hex-index",
+    "verify-wasm-leaf",
+    "--hex",
+    "00 20 00 20 01 10 02 0b",
+    "--calls",
+    badCalls,
+    "--scope",
+    "0x0..0x8",
+  ]);
+  assert.equal(badCallsRes.status, 2, "missing `self` field MUST be rejected as usage error");
+});
+
+test("review regression 1: byte-range scopes exclude out-of-range offsets on an overlapping source line", () => {
+  // Direct unit check on isLocationInScope.
+  const byteScope = {
+    spec: "0x0..0x2",
+    kind: "bytes" as const,
+    name: null,
+    origin: 0,
+    startOffset: 0,
+    endOffset: 2,
+    startLine: 1,
+    endLine: 1,
+  };
+  assert.equal(isLocationInScope(byteScope, 1, 0), true);
+  assert.equal(isLocationInScope(byteScope, 1, 2), false);
+
+  // CLI end-to-end check: line 1 holds `e9 00 00 00 00` (long-encoding advisory at offset 0)
+  // followed by `c3` (offset 5) on the SAME line. Scoping to 0x5..0x6 overlaps line 1 but excludes offset 0.
+  const dir = makeTempDir("zero-scope-bytes-");
+  const file = join(dir, "same-line.hex");
+  writeFileSync(file, "0000: e9 00 00 00 00 c3 ; packed\n");
+
+  const outOfRange = runCli(["--experimental=hex-index", "lint", "--file", file, "--scope", "0x5..0x6"]);
+  assert.equal(outOfRange.status, 0, outOfRange.stderr);
+  const outObj = JSON.parse(outOfRange.stdout) as {
+    advisories: unknown[];
+    scope: { suppressedAdvisories: number };
+  };
+  assert.equal(outObj.advisories.length, 0);
+  assert.equal(outObj.scope.suppressedAdvisories, 1);
+
+  const inRange = runCli(["--experimental=hex-index", "lint", "--file", file, "--scope", "0x0..0x5"]);
+  assert.equal(inRange.status, 0, inRange.stderr);
+  const inObj = JSON.parse(inRange.stdout) as {
+    advisories: Array<{ instructionOffset: number }>;
+    scope: { suppressedAdvisories: number };
+  };
+  assert.equal(inObj.advisories.length, 1);
+  assert.equal(inObj.advisories[0]!.instructionOffset, 0);
+  assert.equal(inObj.scope.suppressedAdvisories, 0);
+});
+
+test("review regression 2: combining --bytes with --mnemonic, --reg, or --syscall enforces logical AND", () => {
+  // All `0f 05` bytes in ls.hex vs those specifically invoking `openat`.
+  const allSyscalls = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/ls.hex", "--bytes", "0f 05"]);
+  assert.equal(allSyscalls.status, 0, allSyscalls.stderr);
+  const allCount = (JSON.parse(allSyscalls.stdout) as { totalMatches: number }).totalMatches;
+  assert.ok(allCount > 2);
+
+  const onlyOpenat = runCli([
+    "--experimental=hex-index",
+    "search",
+    "--file",
+    "examples/ls/ls.hex",
+    "--bytes",
+    "0f 05",
+    "--syscall",
+    "openat",
+  ]);
+  assert.equal(onlyOpenat.status, 0, onlyOpenat.stderr);
+  const openatOut = JSON.parse(onlyOpenat.stdout) as {
+    totalMatches: number;
+    matches: Array<{ routine: string; mnemonic: string | null }>;
+  };
+  assert.equal(openatOut.totalMatches, 2);
+  assert.equal(openatOut.matches[0]!.mnemonic, "syscall");
+
+  // Contradictory conjunction (`0f 05` is `syscall`, not `add`) must return 0 matches.
+  const impossible = runCli([
+    "--experimental=hex-index",
+    "search",
+    "--file",
+    "examples/ls/ls.hex",
+    "--bytes",
+    "0f 05",
+    "--mnemonic",
+    "add",
+  ]);
+  assert.equal(impossible.status, 0, impossible.stderr);
+  assert.equal((JSON.parse(impossible.stdout) as { totalMatches: number }).totalMatches, 0);
+
+  // Register conjunction on `31 c0` (`xor eax, eax` touches `rax`, not `rbx`).
+  const dir = makeTempDir("zero-search-conj-");
+  const leaf = join(dir, "leaf.hex");
+  writeFileSync(leaf, "0000: 31 c0 ; xor eax, eax\n0002: c3 ; ret\n");
+  const wrongReg = runCli([
+    "--experimental=hex-index",
+    "search",
+    "--file",
+    leaf,
+    "--bytes",
+    "31 c0",
+    "--reg",
+    "rbx",
+  ]);
+  assert.equal(wrongReg.status, 0);
+  assert.equal((JSON.parse(wrongReg.stdout) as { totalMatches: number }).totalMatches, 0);
+
+  const rightReg = runCli([
+    "--experimental=hex-index",
+    "search",
+    "--file",
+    leaf,
+    "--bytes",
+    "31 c0",
+    "--mnemonic",
+    "xor",
+    "--reg",
+    "rax",
+  ]);
+  assert.equal(rightReg.status, 0);
+  const rightOut = JSON.parse(rightReg.stdout) as {
+    totalMatches: number;
+    matches: Array<{ mnemonic: string | null }>;
+  };
+  assert.equal(rightOut.totalMatches, 1);
+  assert.equal(rightOut.matches[0]!.mnemonic, "xor");
+});
+
+test("review regression 3: verify-leaf --scope aligns nonzero byte rulers with zero-based verifier offsets", () => {
+  const dir = makeTempDir("zero-ruler-scope-");
+
+  // Valid leaf starting at ruler 0x1000: 3 instructions at 0x1000 (2B), 0x1002 (4B), 0x1006 (1B).
+  const okFile = join(dir, "ok-1000.hex");
+  writeFileSync(
+    okFile,
+    [
+      "1000: 31 c0 ; xor eax, eax",
+      "1002: 48 83 c0 01 ; add rax, 1",
+      "1006: c3 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const okRes = runCli([
+    "--experimental=hex-index",
+    "verify-leaf",
+    "--file",
+    okFile,
+    "--scope",
+    "0x1000..0x1006",
+  ]);
+  assert.equal(okRes.status, 0, okRes.stderr);
+  const okOut = JSON.parse(okRes.stdout) as {
+    ok: boolean;
+    instructions: Array<{ offset: number }>;
+    scope: { omittedInstructions: number; brokenElsewhere: boolean };
+  };
+  assert.equal(okOut.ok, true);
+  assert.deepEqual(okOut.instructions.map((i) => i.offset), [0, 2]);
+  assert.equal(okOut.scope.omittedInstructions, 1);
+  assert.equal(okOut.scope.brokenElsewhere, false);
+
+  // Failing leaf starting at ruler 0x1000 with disallowed `syscall` (`0f 05`) at ruler 0x1002 (verifier offset 2).
+  const failFile = join(dir, "fail-1000.hex");
+  writeFileSync(
+    failFile,
+    [
+      "1000: 31 c0 ; xor eax, eax",
+      "1002: 0f 05 ; syscall",
+      "1004: c3 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const failIn = runCli([
+    "--experimental=hex-index",
+    "verify-leaf",
+    "--file",
+    failFile,
+    "--scope",
+    "0x1000..0x1004",
+  ]);
+  assert.equal(failIn.status, 1);
+  const failInOut = JSON.parse(failIn.stdout) as {
+    scope: { failureInScope: boolean; brokenElsewhere: boolean };
+  };
+  assert.equal(failInOut.scope.failureInScope, true);
+  assert.equal(failInOut.scope.brokenElsewhere, false);
+
+  const failOut = runCli([
+    "--experimental=hex-index",
+    "verify-leaf",
+    "--file",
+    failFile,
+    "--scope",
+    "0x1000..0x1002",
+  ]);
+  assert.equal(failOut.status, 1);
+  const failOutObj = JSON.parse(failOut.stdout) as {
+    scope: { failureInScope: boolean; brokenElsewhere: boolean };
+  };
+  assert.equal(failOutObj.scope.failureInScope, false);
+  assert.equal(failOutObj.scope.brokenElsewhere, true);
 });

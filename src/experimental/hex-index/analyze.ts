@@ -29,7 +29,11 @@ import {
   resolveOrigin,
   type ByteLineIndex,
 } from "./parse.ts";
-import { countLinesChars, estimateLinesTokens } from "./tokens.ts";
+import {
+  buildLineTokenPrefixSums,
+  rangeCharsFromPrefix,
+  rangeTokensFromPrefix,
+} from "./tokens.ts";
 import type {
   AnalyzeResult,
   HexIndexArchId,
@@ -185,6 +189,15 @@ function addUnique(list: string[], value: string): void {
   if (list.indexOf(value) < 0) {
     list.push(value);
   }
+}
+
+function sortedFromSet(values: Set<string>): string[] {
+  const out: string[] = [];
+  for (const v of values) {
+    out.push(v);
+  }
+  out.sort();
+  return out;
 }
 
 function sortedUnique(list: readonly string[]): string[] {
@@ -396,13 +409,14 @@ function analyzeNativeHex(
   }
 
   // Build callers/callees graph and per-routine static summaries.
-  const callersLists: string[][] = [];
-  const calleesLists: string[][] = [];
+  const callersSets: Set<string>[] = [];
+  const calleesSets: Set<string>[] = [];
   for (let r = 0; r < routineRanges.length; r++) {
-    callersLists.push([]);
-    calleesLists.push([]);
+    callersSets.push(new Set<string>());
+    calleesSets.push(new Set<string>());
   }
 
+  const tokenPrefix = buildLineTokenPrefixSums(map.sourceLines);
   const instructions: IndexedInstruction[] = [];
   const routines: RoutineEntry[] = [];
   const frameBaseRegs: readonly string[] =
@@ -559,16 +573,15 @@ function analyzeNativeHex(
       if (insn.branchKind === "call") {
         isCall = true;
         if (rec.absBranchTarget === null) {
-          addUnique(calleesLists[r] as string[], "indirect");
+          (calleesSets[r] as Set<string>).add("indirect");
         } else {
           const targetRoutineIdx = entryOffsetToRoutineIdx.get(rec.absBranchTarget);
           if (targetRoutineIdx !== undefined) {
             const targetName = routineNames[targetRoutineIdx] as string;
-            addUnique(calleesLists[r] as string[], targetName);
-            addUnique(callersLists[targetRoutineIdx] as string[], name);
+            (calleesSets[r] as Set<string>).add(targetName);
+            (callersSets[targetRoutineIdx] as Set<string>).add(name);
           } else {
-            addUnique(
-              calleesLists[r] as string[],
+            (calleesSets[r] as Set<string>).add(
               "offset:0x" + formatOffsetHex(origin + rec.absBranchTarget),
             );
           }
@@ -581,8 +594,8 @@ function analyzeNativeHex(
         if (targetRoutineIdx !== undefined && targetRoutineIdx !== r) {
           isTailTarget = true;
           const targetName = routineNames[targetRoutineIdx] as string;
-          addUnique(calleesLists[r] as string[], targetName);
-          addUnique(callersLists[targetRoutineIdx] as string[], name);
+          (calleesSets[r] as Set<string>).add(targetName);
+          (callersSets[targetRoutineIdx] as Set<string>).add(name);
         }
       }
 
@@ -636,8 +649,8 @@ function analyzeNativeHex(
     const sortedRead = sortedUnique(regsRead);
     const sortedWritten = sortedUnique(regsWritten);
     const sortedBases = sortedUnique(memBases);
-    const routineTokens = estimateLinesTokens(map.sourceLines, startLine - 1, endLine);
-    const routineChars = countLinesChars(map.sourceLines, startLine - 1, endLine);
+    const routineTokens = rangeTokensFromPrefix(tokenPrefix, startLine - 1, endLine);
+    const routineChars = rangeCharsFromPrefix(tokenPrefix, startLine - 1, endLine);
 
     routines.push({
       name,
@@ -681,12 +694,12 @@ function analyzeNativeHex(
 
   for (let r = 0; r < routines.length; r++) {
     const entry = routines[r] as RoutineEntry;
-    entry.callers = sortedUnique(callersLists[r] as string[]);
-    entry.callees = sortedUnique(calleesLists[r] as string[]);
+    entry.callers = sortedFromSet(callersSets[r] as Set<string>);
+    entry.callees = sortedFromSet(calleesSets[r] as Set<string>);
   }
 
-  const totalTokens = estimateLinesTokens(map.sourceLines, 0, map.sourceLines.length);
-  const totalChars = countLinesChars(map.sourceLines, 0, map.sourceLines.length);
+  const totalTokens = rangeTokensFromPrefix(tokenPrefix, 0, map.sourceLines.length);
+  const totalChars = rangeCharsFromPrefix(tokenPrefix, 0, map.sourceLines.length);
 
   return {
     ok: true,
@@ -878,13 +891,14 @@ function analyzeWasmModuleHex(
     globalIdxToRoutineIdx.set(globalFuncIdx, i);
   }
 
-  const callersLists: string[][] = [];
-  const calleesLists: string[][] = [];
+  const callersSets: Set<string>[] = [];
+  const calleesSets: Set<string>[] = [];
   for (let i = 0; i < mod.codes.length; i++) {
-    callersLists.push([]);
-    calleesLists.push([]);
+    callersSets.push(new Set<string>());
+    calleesSets.push(new Set<string>());
   }
 
+  const tokenPrefix = buildLineTokenPrefixSums(map.sourceLines);
   const instructions: IndexedInstruction[] = [];
   const routines: RoutineEntry[] = [];
   let codeBytes = 0;
@@ -984,7 +998,7 @@ function analyzeWasmModuleHex(
         const targetFuncIdx = insn.imm.value;
         if (targetFuncIdx < importedFuncCount) {
           const imp = importedFuncs[targetFuncIdx]!;
-          addUnique(calleesLists[i] as string[], imp.fullName);
+          (calleesSets[i] as Set<string>).add(imp.fullName);
           if (imp.isWasi) {
             syscallNumber = targetFuncIdx;
             syscallName = imp.fullName;
@@ -1000,15 +1014,15 @@ function analyzeWasmModuleHex(
           const targetRoutineIdx = globalIdxToRoutineIdx.get(targetFuncIdx);
           if (targetRoutineIdx !== undefined) {
             const targetName = routineNames[targetRoutineIdx] as string;
-            addUnique(calleesLists[i] as string[], targetName);
-            addUnique(callersLists[targetRoutineIdx] as string[], name);
+            (calleesSets[i] as Set<string>).add(targetName);
+            (callersSets[targetRoutineIdx] as Set<string>).add(name);
           } else {
-            addUnique(calleesLists[i] as string[], "func_" + String(targetFuncIdx));
+            (calleesSets[i] as Set<string>).add("func_" + String(targetFuncIdx));
           }
         }
       } else if (insn.mnemonic === "call_indirect") {
         isCall = true;
-        addUnique(calleesLists[i] as string[], "indirect");
+        (calleesSets[i] as Set<string>).add("indirect");
       }
 
       instructions.push({
@@ -1037,8 +1051,8 @@ function analyzeWasmModuleHex(
 
     const sortedRead = sortedUnique(regsRead);
     const sortedWritten = sortedUnique(regsWritten);
-    const routineTokens = estimateLinesTokens(map.sourceLines, startLine - 1, endLine);
-    const routineChars = countLinesChars(map.sourceLines, startLine - 1, endLine);
+    const routineTokens = rangeTokensFromPrefix(tokenPrefix, startLine - 1, endLine);
+    const routineChars = rangeCharsFromPrefix(tokenPrefix, startLine - 1, endLine);
 
     routines.push({
       name,
@@ -1082,12 +1096,12 @@ function analyzeWasmModuleHex(
 
   for (let i = 0; i < routines.length; i++) {
     const entry = routines[i] as RoutineEntry;
-    entry.callers = sortedUnique(callersLists[i] as string[]);
-    entry.callees = sortedUnique(calleesLists[i] as string[]);
+    entry.callers = sortedFromSet(callersSets[i] as Set<string>);
+    entry.callees = sortedFromSet(calleesSets[i] as Set<string>);
   }
 
-  const totalTokens = estimateLinesTokens(map.sourceLines, 0, map.sourceLines.length);
-  const totalChars = countLinesChars(map.sourceLines, 0, map.sourceLines.length);
+  const totalTokens = rangeTokensFromPrefix(tokenPrefix, 0, map.sourceLines.length);
+  const totalChars = rangeCharsFromPrefix(tokenPrefix, 0, map.sourceLines.length);
 
   return {
     ok: true,
@@ -1154,6 +1168,7 @@ function analyzeWasmHex(map: ByteSourceMap, base: number | null): AnalyzeResult 
 
   // Standalone wasm instruction stream (one routine per code span).
   const spans = extractCodeSpans(map, null);
+  const tokenPrefix = buildLineTokenPrefixSums(map.sourceLines);
   const instructions: IndexedInstruction[] = [];
   const routines: RoutineEntry[] = [];
   let codeBytes = 0;
@@ -1307,8 +1322,8 @@ function analyzeWasmHex(map: ByteSourceMap, base: number | null): AnalyzeResult 
 
     const sortedRead = sortedUnique(regsRead);
     const sortedWritten = sortedUnique(regsWritten);
-    const routineTokens = estimateLinesTokens(map.sourceLines, startLine - 1, endLine);
-    const routineChars = countLinesChars(map.sourceLines, startLine - 1, endLine);
+    const routineTokens = rangeTokensFromPrefix(tokenPrefix, startLine - 1, endLine);
+    const routineChars = rangeCharsFromPrefix(tokenPrefix, startLine - 1, endLine);
 
     routines.push({
       name,
@@ -1350,8 +1365,8 @@ function analyzeWasmHex(map: ByteSourceMap, base: number | null): AnalyzeResult 
     });
   }
 
-  const totalTokens = estimateLinesTokens(map.sourceLines, 0, map.sourceLines.length);
-  const totalChars = countLinesChars(map.sourceLines, 0, map.sourceLines.length);
+  const totalTokens = rangeTokensFromPrefix(tokenPrefix, 0, map.sourceLines.length);
+  const totalChars = rangeCharsFromPrefix(tokenPrefix, 0, map.sourceLines.length);
 
   return {
     ok: true,
