@@ -1,0 +1,1159 @@
+/**
+ * AArch64 Scalar Floating-Point and Advanced SIMD (NEON) instruction execution.
+ *
+ * Covers the scalar f32/f64 and 64/128-bit NEON vector instructions decoded by
+ * `src/verify/decode-arm64.ts` and allowed by `zerolang-neon-arm64-v1`.
+ */
+import {
+  F64_OUT,
+  f32BitsToNum,
+  f64BitsToNum,
+  isF32Nan,
+  isF64Nan,
+  numToF32Bits,
+  numToF64Bits,
+} from "../../wasm/interp/float.ts";
+import { I64_OUT, i64Add, i64Sub, i64ToDecimal, popcnt32 } from "../../wasm/interp/i64.ts";
+import { FLAG_C, FLAG_N, FLAG_V, FLAG_Z, evalCond, rev16_32, rev32_32 } from "./arith.ts";
+import { BUS_ADRALN, EmuMemory, SIGBUS } from "./memory.ts";
+import { Arm64Cpu, SIGILL, STEP_FAULT, STEP_ILL, STEP_OK } from "./state.ts";
+
+const VEC_BYTES_A: Uint8Array = new Uint8Array(16);
+const VEC_BYTES_B: Uint8Array = new Uint8Array(16);
+const VEC_BYTES_R: Uint8Array = new Uint8Array(16);
+
+function readVecBytes(v: Uint32Array, reg: number, out: Uint8Array): void {
+  const base: number = (reg & 31) * 4;
+  for (let w = 0; w < 4; w++) {
+    const word: number = v[base + w] as number;
+    out[w * 4] = word & 0xff;
+    out[w * 4 + 1] = (word >>> 8) & 0xff;
+    out[w * 4 + 2] = (word >>> 16) & 0xff;
+    out[w * 4 + 3] = (word >>> 24) & 0xff;
+  }
+}
+
+function writeVecBytes(v: Uint32Array, reg: number, src: Uint8Array, q: number): void {
+  const base: number = (reg & 31) * 4;
+  const words: number = q !== 0 ? 4 : 2;
+  for (let w = 0; w < words; w++) {
+    v[base + w] =
+      ((src[w * 4] as number) |
+        ((src[w * 4 + 1] as number) << 8) |
+        ((src[w * 4 + 2] as number) << 16) |
+        ((src[w * 4 + 3] as number) << 24)) >>>
+      0;
+  }
+  if (q === 0) {
+    v[base + 2] = 0;
+    v[base + 3] = 0;
+  }
+}
+
+function setScalarS(cpu: Arm64Cpu, reg: number, bits: number): void {
+  const base: number = (reg & 31) * 4;
+  cpu.v[base] = bits >>> 0;
+  cpu.v[base + 1] = 0;
+  cpu.v[base + 2] = 0;
+  cpu.v[base + 3] = 0;
+}
+
+function setScalarD(cpu: Arm64Cpu, reg: number, lo: number, hi: number): void {
+  const base: number = (reg & 31) * 4;
+  cpu.v[base] = lo >>> 0;
+  cpu.v[base + 1] = hi >>> 0;
+  cpu.v[base + 2] = 0;
+  cpu.v[base + 3] = 0;
+}
+
+/** Decodes AArch64 8-bit floating-point immediate into f32 or f64 bits. */
+function expandFpImm32(imm8: number): number {
+  const sign: number = (imm8 >>> 7) & 1;
+  const b6: number = (imm8 >>> 6) & 1;
+  const exp: number = ((b6 ^ 1) << 7) | (b6 !== 0 ? 0x7c : 0x00) | ((imm8 >>> 4) & 3);
+  const frac: number = (imm8 & 0xf) << 19;
+  return ((sign << 31) | ((exp & 0xff) << 23) | frac) >>> 0;
+}
+
+function expandFpImm64(imm8: number): void {
+  const sign: number = (imm8 >>> 7) & 1;
+  const b6: number = (imm8 >>> 6) & 1;
+  const exp: number = ((b6 ^ 1) << 10) | (b6 !== 0 ? 0x3fc : 0x00) | ((imm8 >>> 4) & 3);
+  const fracHi: number = (imm8 & 0xf) << 16;
+  F64_OUT[0] = 0;
+  F64_OUT[1] = ((sign << 31) | ((exp & 0x7ff) << 20) | fracHi) >>> 0;
+}
+
+/** Converts a JS double to saturating signed/unsigned 32-bit or 64-bit integer (AArch64 FCVTZ*). */
+function fcvtToInt(val: number, is64: boolean, unsigned: boolean): void {
+  if (Number.isNaN(val)) {
+    I64_OUT[0] = 0;
+    I64_OUT[1] = 0;
+    return;
+  }
+  const t: number = Math.trunc(val);
+  if (!is64) {
+    if (unsigned) {
+      if (t <= 0) { I64_OUT[0] = 0; I64_OUT[1] = 0; return; }
+      if (t >= 4294967295) { I64_OUT[0] = 0xffffffff; I64_OUT[1] = 0; return; }
+      I64_OUT[0] = t >>> 0;
+      I64_OUT[1] = 0;
+      return;
+    }
+    if (t <= -2147483648) { I64_OUT[0] = 0x80000000; I64_OUT[1] = 0; return; }
+    if (t >= 2147483647) { I64_OUT[0] = 0x7fffffff; I64_OUT[1] = 0; return; }
+    I64_OUT[0] = (t | 0) >>> 0;
+    I64_OUT[1] = 0;
+    return;
+  }
+  if (unsigned) {
+    if (t <= 0) { I64_OUT[0] = 0; I64_OUT[1] = 0; return; }
+    if (t >= 18446744073709551616) { I64_OUT[0] = 0xffffffff; I64_OUT[1] = 0xffffffff; return; }
+    const hi: number = Math.floor(t / 4294967296) >>> 0;
+    const lo: number = (t - hi * 4294967296) >>> 0;
+    I64_OUT[0] = lo;
+    I64_OUT[1] = hi;
+    return;
+  }
+  if (t <= -9223372036854775808) { I64_OUT[0] = 0; I64_OUT[1] = 0x80000000; return; }
+  if (t >= 9223372036854775808) { I64_OUT[0] = 0xffffffff; I64_OUT[1] = 0x7fffffff; return; }
+  if (t >= 0) {
+    const hi: number = Math.floor(t / 4294967296) >>> 0;
+    const lo: number = (t - hi * 4294967296) >>> 0;
+    I64_OUT[0] = lo;
+    I64_OUT[1] = hi;
+  } else {
+    const pos: number = -t;
+    const hi: number = Math.floor(pos / 4294967296) >>> 0;
+    const lo: number = (pos - hi * 4294967296) >>> 0;
+    const negLo: number = (~lo + 1) >>> 0;
+    const carry: number = negLo === 0 && lo === 0 ? 1 : 0;
+    I64_OUT[0] = negLo;
+    I64_OUT[1] = (~hi + carry) >>> 0;
+  }
+}
+
+function intToDouble(lo: number, hi: number, is64: boolean, unsigned: boolean): number {
+  if (!is64) {
+    return unsigned ? (lo >>> 0) : (lo | 0);
+  }
+  if (unsigned) {
+    return (hi >>> 0) * 4294967296 + (lo >>> 0);
+  }
+  return Number(i64ToDecimal(lo, hi));
+}
+
+function readLane(bytes: Uint8Array, lane: number, size: number): number {
+  const off: number = lane * (1 << size);
+  if (size === 0) return bytes[off] as number;
+  if (size === 1) return ((bytes[off] as number) | ((bytes[off + 1] as number) << 8)) >>> 0;
+  return (
+    ((bytes[off] as number) |
+      ((bytes[off + 1] as number) << 8) |
+      ((bytes[off + 2] as number) << 16) |
+      ((bytes[off + 3] as number) << 24)) >>>
+    0
+  );
+}
+
+function writeLane(bytes: Uint8Array, lane: number, size: number, val: number): void {
+  const off: number = lane * (1 << size);
+  bytes[off] = val & 0xff;
+  if (size >= 1) bytes[off + 1] = (val >>> 8) & 0xff;
+  if (size >= 2) {
+    bytes[off + 2] = (val >>> 16) & 0xff;
+    bytes[off + 3] = (val >>> 24) & 0xff;
+  }
+}
+
+function signExtLane(val: number, size: number): number {
+  if (size === 0) return (val << 24) >> 24;
+  if (size === 1) return (val << 16) >> 16;
+  return val | 0;
+}
+
+function ill(cpu: Arm64Cpu): number {
+  cpu.faultSignal = SIGILL;
+  cpu.faultCode = 1;
+  cpu.faultAddr = cpu.getPc();
+  return STEP_ILL;
+}
+
+/** Executes AArch64 Advanced SIMD `ld1`/`st1` structure load/store instructions. */
+export function execSimdLoadStore(word: number, cpu: Arm64Cpu, mem: EmuMemory): number {
+  // Multiple structures: [31]0 [30]Q [29:24]001100 [23]R [22]L [21]0 ...
+  if (((word & 0xbfe00000) >>> 0) === 0x0c000000 || ((word & 0xbfe00000) >>> 0) === 0x0c800000) {
+    const q: number = (word >>> 30) & 1;
+    const isLoad: boolean = ((word >>> 22) & 1) !== 0;
+    const isPost: boolean = ((word >>> 23) & 1) !== 0;
+    const opcode: number = (word >>> 12) & 0xf;
+    const rn: number = (word >>> 5) & 31;
+    const rt: number = word & 31;
+    const rm: number = (word >>> 16) & 31;
+    // Support ld1/st1 1..4 registers (opcode 7=1reg, 10=2reg, 6=3reg, 2=4reg).
+    let nregs: number = 0;
+    if (opcode === 7) nregs = 1;
+    else if (opcode === 10) nregs = 2;
+    else if (opcode === 6) nregs = 3;
+    else if (opcode === 2) nregs = 4;
+    else return ill(cpu);
+
+    const baseAddr: number = cpu.getRegAddr(rn, true);
+    if (rn === 31 && (baseAddr & 15) !== 0) {
+      cpu.faultSignal = SIGBUS;
+      cpu.faultCode = BUS_ADRALN;
+      cpu.faultAddr = baseAddr;
+      return STEP_FAULT;
+    }
+    const bytesPerReg: number = q !== 0 ? 16 : 8;
+    let cursor: number = baseAddr;
+    for (let r = 0; r < nregs; r++) {
+      const regIdx: number = (rt + r) & 31;
+      if (isLoad) {
+        for (let b = 0; b < bytesPerReg; b++) {
+          const byte: number = mem.readU8(cursor + b);
+          if (byte < 0) {
+            const f = mem.lastFault!;
+            cpu.faultSignal = f.signal;
+            cpu.faultCode = f.code;
+            cpu.faultAddr = f.addr;
+            return STEP_FAULT;
+          }
+          VEC_BYTES_R[b] = byte;
+        }
+        writeVecBytes(cpu.v, regIdx, VEC_BYTES_R, q);
+      } else {
+        readVecBytes(cpu.v, regIdx, VEC_BYTES_A);
+        for (let b = 0; b < bytesPerReg; b++) {
+          if (!mem.writeU8(cursor + b, VEC_BYTES_A[b] as number)) {
+            const f = mem.lastFault!;
+            cpu.faultSignal = f.signal;
+            cpu.faultCode = f.code;
+            cpu.faultAddr = f.addr;
+            return STEP_FAULT;
+          }
+        }
+      }
+      cursor += bytesPerReg;
+    }
+    if (isPost) {
+      const delta: number = rm === 31 ? nregs * bytesPerReg : cpu.getRegAddr(rm, false);
+      cpu.setRegAddr(rn, baseAddr + delta, true);
+    }
+    return STEP_OK;
+  }
+  return ill(cpu);
+}
+
+/** Executes AArch64 Scalar FP and Advanced SIMD instructions (`(word >>> 25) & 7 === 7`). */
+export function execSimdFp(word: number, cpu: Arm64Cpu): number {
+  const op0: number = (word >>> 28) & 0xf;
+
+  // ---- Scalar FP (bit 28 === 0, bit 24 === 1) ----
+  if ((word & 0x5f000000) === 0x1e000000) {
+    const sf: number = (word >>> 31) & 1;
+    const ftype: number = (word >>> 22) & 3; // 0 = f32 (S), 1 = f64 (D)
+    const rn: number = (word >>> 5) & 31;
+    const rd: number = word & 31;
+    const rm: number = (word >>> 16) & 31;
+
+    // Conversion between FP and integer / FMOV GPR<->FP: [21]=1, [15:10]=000000
+    if ((word & 0x7f20fc00) === 0x1e200000) {
+      const rmode: number = (word >>> 19) & 3;
+      const opcode: number = (word >>> 16) & 7;
+      const is64: boolean = sf === 1;
+
+      // SCVTF / UCVTF (int -> fp): rmode=0, opcode=2 (signed) or 3 (unsigned)
+      if (rmode === 0 && (opcode === 2 || opcode === 3)) {
+        const val: number = intToDouble(cpu.getRegLo(rn, false), cpu.getRegHi(rn, false), is64, opcode === 3);
+        if (ftype === 0) {
+          setScalarS(cpu, rd, numToF32Bits(val));
+          return STEP_OK;
+        }
+        if (ftype === 1) {
+          numToF64Bits(val);
+          setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number);
+          return STEP_OK;
+        }
+        return ill(cpu);
+      }
+
+      // FCVTZS / FCVTZU (fp -> int, round toward zero): rmode=3, opcode=0 (signed) or 1 (unsigned)
+      if (rmode === 3 && (opcode === 0 || opcode === 1)) {
+        let fval: number;
+        if (ftype === 0) {
+          fval = f32BitsToNum(cpu.v[rn * 4] as number);
+        } else if (ftype === 1) {
+          fval = f64BitsToNum(cpu.v[rn * 4] as number, cpu.v[rn * 4 + 1] as number);
+        } else {
+          return ill(cpu);
+        }
+        fcvtToInt(fval, is64, opcode === 1);
+        cpu.setReg(rd, I64_OUT[0] as number, I64_OUT[1] as number, is64, false);
+        return STEP_OK;
+      }
+
+      // FMOV GPR <-> FP: rmode=0, opcode=6 (FP->GPR) or 7 (GPR->FP)
+      if (rmode === 0 && opcode === 6) {
+        if (ftype === 0 && !is64) {
+          cpu.setReg(rd, cpu.v[rn * 4] as number, 0, false, false);
+          return STEP_OK;
+        }
+        if (ftype === 1 && is64) {
+          cpu.setReg(rd, cpu.v[rn * 4] as number, cpu.v[rn * 4 + 1] as number, true, false);
+          return STEP_OK;
+        }
+        return ill(cpu);
+      }
+      if (rmode === 0 && opcode === 7) {
+        if (ftype === 0 && !is64) {
+          setScalarS(cpu, rd, cpu.getRegLo(rn, false));
+          return STEP_OK;
+        }
+        if (ftype === 1 && is64) {
+          setScalarD(cpu, rd, cpu.getRegLo(rn, false), cpu.getRegHi(rn, false));
+          return STEP_OK;
+        }
+        return ill(cpu);
+      }
+      // FMOV top half of 128-bit Vn <-> Xd: rmode=1, ftype=2, sf=1, opcode=6 or 7
+      if (rmode === 1 && ftype === 2 && is64) {
+        if (opcode === 6) {
+          cpu.setReg(rd, cpu.v[rn * 4 + 2] as number, cpu.v[rn * 4 + 3] as number, true, false);
+          return STEP_OK;
+        }
+        if (opcode === 7) {
+          cpu.v[rd * 4 + 2] = cpu.getRegLo(rn, false);
+          cpu.v[rd * 4 + 3] = cpu.getRegHi(rn, false);
+          return STEP_OK;
+        }
+      }
+      return ill(cpu);
+    }
+
+    // Scalar FP data-processing (1 source): [31:24]=00011110, [21]=1, [14:10]=10000
+    if (((word & 0xff207c00) >>> 0) === 0x1e204000) {
+      const opc: number = (word >>> 15) & 0x3f;
+      if (ftype === 0) {
+        const aBits: number = cpu.v[rn * 4] as number;
+        if (opc === 0) { setScalarS(cpu, rd, aBits); return STEP_OK; } // FMOV
+        if (opc === 1) { setScalarS(cpu, rd, (aBits & 0x7fffffff) >>> 0); return STEP_OK; } // FABS
+        if (opc === 2) { setScalarS(cpu, rd, (aBits ^ 0x80000000) >>> 0); return STEP_OK; } // FNEG
+        if (opc === 3) { setScalarS(cpu, rd, numToF32Bits(Math.sqrt(f32BitsToNum(aBits)))); return STEP_OK; } // FSQRT
+        if (opc === 5) { // FCVT Dd, Sn
+          numToF64Bits(f32BitsToNum(aBits));
+          setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number);
+          return STEP_OK;
+        }
+        const aNum: number = f32BitsToNum(aBits);
+        if (opc === 9) { setScalarS(cpu, rd, numToF32Bits(Math.ceil(aNum))); return STEP_OK; } // FRINTP
+        if (opc === 10) { setScalarS(cpu, rd, numToF32Bits(Math.floor(aNum))); return STEP_OK; } // FRINTM
+        if (opc === 11) { setScalarS(cpu, rd, numToF32Bits(Math.trunc(aNum))); return STEP_OK; } // FRINTZ
+        return ill(cpu);
+      }
+      if (ftype === 1) {
+        const aLo: number = cpu.v[rn * 4] as number;
+        const aHi: number = cpu.v[rn * 4 + 1] as number;
+        if (opc === 0) { setScalarD(cpu, rd, aLo, aHi); return STEP_OK; } // FMOV
+        if (opc === 1) { setScalarD(cpu, rd, aLo, (aHi & 0x7fffffff) >>> 0); return STEP_OK; } // FABS
+        if (opc === 2) { setScalarD(cpu, rd, aLo, (aHi ^ 0x80000000) >>> 0); return STEP_OK; } // FNEG
+        if (opc === 3) { numToF64Bits(Math.sqrt(f64BitsToNum(aLo, aHi))); setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number); return STEP_OK; }
+        if (opc === 4) { setScalarS(cpu, rd, numToF32Bits(f64BitsToNum(aLo, aHi))); return STEP_OK; } // FCVT Sd, Dn
+        const aNum: number = f64BitsToNum(aLo, aHi);
+        if (opc === 9) { numToF64Bits(Math.ceil(aNum)); setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number); return STEP_OK; }
+        if (opc === 10) { numToF64Bits(Math.floor(aNum)); setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number); return STEP_OK; }
+        if (opc === 11) { numToF64Bits(Math.trunc(aNum)); setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number); return STEP_OK; }
+        return ill(cpu);
+      }
+      return ill(cpu);
+    }
+
+    // Scalar FP compare: [31:24]=00011110, [21]=1, [15:10]=001000
+    if (((word & 0xff20fc00) >>> 0) === 0x1e202000) {
+      const opc2: number = word & 0x1f;
+      const cmpZero: boolean = (opc2 & 0x08) !== 0;
+      let a: number;
+      let b: number;
+      let nan: boolean;
+      if (ftype === 0) {
+        const aBits: number = cpu.v[rn * 4] as number;
+        const bBits: number = cmpZero ? 0 : (cpu.v[rm * 4] as number);
+        nan = isF32Nan(aBits) || isF32Nan(bBits);
+        a = f32BitsToNum(aBits);
+        b = f32BitsToNum(bBits);
+      } else if (ftype === 1) {
+        const aLo: number = cpu.v[rn * 4] as number;
+        const aHi: number = cpu.v[rn * 4 + 1] as number;
+        const bLo: number = cmpZero ? 0 : (cpu.v[rm * 4] as number);
+        const bHi: number = cmpZero ? 0 : (cpu.v[rm * 4 + 1] as number);
+        nan = isF64Nan(aLo, aHi) || isF64Nan(bLo, bHi);
+        a = f64BitsToNum(aLo, aHi);
+        b = f64BitsToNum(bLo, bHi);
+      } else {
+        return ill(cpu);
+      }
+      if (nan) {
+        cpu.nzcv = (FLAG_C | FLAG_V) >>> 0;
+      } else if (a === b) {
+        cpu.nzcv = (FLAG_Z | FLAG_C) >>> 0;
+      } else if (a < b) {
+        cpu.nzcv = FLAG_N >>> 0;
+      } else {
+        cpu.nzcv = FLAG_C >>> 0;
+      }
+      return STEP_OK;
+    }
+
+    // Scalar FP immediate (FMOV): [31:24]=00011110, [21]=1, [12:10]=100, [9:5]=00000
+    if (((word & 0xff201fe0) >>> 0) === 0x1e201000) {
+      const imm8: number = (word >>> 13) & 0xff;
+      if (ftype === 0) {
+        setScalarS(cpu, rd, expandFpImm32(imm8));
+        return STEP_OK;
+      }
+      if (ftype === 1) {
+        expandFpImm64(imm8);
+        setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number);
+        return STEP_OK;
+      }
+      return ill(cpu);
+    }
+
+    // Scalar FP conditional select (FCSEL): [31:24]=00011110, [21]=1, [11:10]=11
+    if (((word & 0xff200c00) >>> 0) === 0x1e200c00) {
+      const cond: number = (word >>> 12) & 0xf;
+      const src: number = evalCond(cond, cpu.nzcv) ? rn : rm;
+      if (ftype === 0) {
+        setScalarS(cpu, rd, cpu.v[src * 4] as number);
+        return STEP_OK;
+      }
+      if (ftype === 1) {
+        setScalarD(cpu, rd, cpu.v[src * 4] as number, cpu.v[src * 4 + 1] as number);
+        return STEP_OK;
+      }
+      return ill(cpu);
+    }
+
+    // Scalar FP data-processing (2 source): [31:24]=00011110, [21]=1, [11:10]=10
+    if (((word & 0xff200c00) >>> 0) === 0x1e200800) {
+      const opcode: number = (word >>> 12) & 0xf;
+      if (ftype === 0) {
+        const a: number = f32BitsToNum(cpu.v[rn * 4] as number);
+        const b: number = f32BitsToNum(cpu.v[rm * 4] as number);
+        let r: number;
+        if (opcode === 0) r = a * b;
+        else if (opcode === 1) r = a / b;
+        else if (opcode === 2) r = a + b;
+        else if (opcode === 3) r = a - b;
+        else if (opcode === 4) r = Math.max(a, b);
+        else if (opcode === 5) r = Math.min(a, b);
+        else if (opcode === 6) r = Number.isNaN(a) ? b : (Number.isNaN(b) ? a : Math.max(a, b));
+        else if (opcode === 7) r = Number.isNaN(a) ? b : (Number.isNaN(b) ? a : Math.min(a, b));
+        else if (opcode === 8) r = -(a * b);
+        else return ill(cpu);
+        setScalarS(cpu, rd, numToF32Bits(r));
+        return STEP_OK;
+      }
+      if (ftype === 1) {
+        const a: number = f64BitsToNum(cpu.v[rn * 4] as number, cpu.v[rn * 4 + 1] as number);
+        const b: number = f64BitsToNum(cpu.v[rm * 4] as number, cpu.v[rm * 4 + 1] as number);
+        let r: number;
+        if (opcode === 0) r = a * b;
+        else if (opcode === 1) r = a / b;
+        else if (opcode === 2) r = a + b;
+        else if (opcode === 3) r = a - b;
+        else if (opcode === 4) r = Math.max(a, b);
+        else if (opcode === 5) r = Math.min(a, b);
+        else if (opcode === 6) r = Number.isNaN(a) ? b : (Number.isNaN(b) ? a : Math.max(a, b));
+        else if (opcode === 7) r = Number.isNaN(a) ? b : (Number.isNaN(b) ? a : Math.min(a, b));
+        else if (opcode === 8) r = -(a * b);
+        else return ill(cpu);
+        numToF64Bits(r);
+        setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number);
+        return STEP_OK;
+      }
+      return ill(cpu);
+    }
+
+    // Scalar FP data-processing (3 source): FMADD/FMSUB/FNMADD/FNMSUB
+    if (((word & 0xff000000) >>> 0) === 0x1f000000) {
+      const o1: number = (word >>> 21) & 1;
+      const o0: number = (word >>> 15) & 1;
+      const ra: number = (word >>> 10) & 31;
+      if (ftype === 0) {
+        const a: number = f32BitsToNum(cpu.v[rn * 4] as number);
+        const b: number = f32BitsToNum(cpu.v[rm * 4] as number);
+        const c: number = f32BitsToNum(cpu.v[ra * 4] as number);
+        let r: number;
+        if (o1 === 0 && o0 === 0) r = c + a * b;
+        else if (o1 === 0 && o0 === 1) r = c - a * b;
+        else if (o1 === 1 && o0 === 0) r = -(c + a * b);
+        else r = -(c - a * b);
+        setScalarS(cpu, rd, numToF32Bits(r));
+        return STEP_OK;
+      }
+      if (ftype === 1) {
+        const a: number = f64BitsToNum(cpu.v[rn * 4] as number, cpu.v[rn * 4 + 1] as number);
+        const b: number = f64BitsToNum(cpu.v[rm * 4] as number, cpu.v[rm * 4 + 1] as number);
+        const c: number = f64BitsToNum(cpu.v[ra * 4] as number, cpu.v[ra * 4 + 1] as number);
+        let r: number;
+        if (o1 === 0 && o0 === 0) r = c + a * b;
+        else if (o1 === 0 && o0 === 1) r = c - a * b;
+        else if (o1 === 1 && o0 === 0) r = -(c + a * b);
+        else r = -(c - a * b);
+        numToF64Bits(r);
+        setScalarD(cpu, rd, F64_OUT[0] as number, F64_OUT[1] as number);
+        return STEP_OK;
+      }
+      return ill(cpu);
+    }
+  }
+
+  // ---- Advanced SIMD (NEON) ----
+  const q: number = (word >>> 30) & 1;
+  const u: number = (word >>> 29) & 1;
+  const rn: number = (word >>> 5) & 31;
+  const rd: number = word & 31;
+  const rm: number = (word >>> 16) & 31;
+  const size: number = (word >>> 22) & 3;
+  const totalBytes: number = q !== 0 ? 16 : 8;
+
+  // NEON copy (DUP general/element, INS, UMOV, SMOV): [28:21]=01110000, [15]=0, [10]=1
+  if (((word & 0x9fe08400) >>> 0) === 0x0e000400) {
+    const imm5: number = (word >>> 16) & 0x1f;
+    const imm4: number = (word >>> 11) & 0xf;
+    if (imm5 === 0) return ill(cpu);
+    const lsb: number = 31 - Math.clz32(imm5 & -imm5);
+    const laneSize: number = lsb; // 0=b, 1=h, 2=s, 3=d
+    const laneIdx: number = imm5 >>> (lsb + 1);
+    const op: number = u;
+
+    if (op === 0 && imm4 === 0) {
+      // DUP Vd.T, Vn.Ts[index]
+      readVecBytes(cpu.v, rn, VEC_BYTES_A);
+      const elemBytes: number = 1 << laneSize;
+      const srcOff: number = laneIdx * elemBytes;
+      for (let off = 0; off < totalBytes; off += elemBytes) {
+        for (let b = 0; b < elemBytes; b++) {
+          VEC_BYTES_R[off + b] = VEC_BYTES_A[srcOff + b] as number;
+        }
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    if (op === 0 && imm4 === 1) {
+      // DUP Vd.T, Rn
+      const gLo: number = cpu.getRegLo(rn, false);
+      const gHi: number = cpu.getRegHi(rn, false);
+      const elemBytes: number = 1 << laneSize;
+      for (let off = 0; off < totalBytes; off += elemBytes) {
+        if (laneSize === 3) {
+          for (let b = 0; b < 4; b++) VEC_BYTES_R[off + b] = (gLo >>> (b * 8)) & 0xff;
+          for (let b = 0; b < 4; b++) VEC_BYTES_R[off + 4 + b] = (gHi >>> (b * 8)) & 0xff;
+        } else {
+          for (let b = 0; b < elemBytes; b++) VEC_BYTES_R[off + b] = (gLo >>> (b * 8)) & 0xff;
+        }
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    if (op === 0 && imm4 === 3 && q === 1) {
+      // INS Vd.Ts[index], Rn
+      readVecBytes(cpu.v, rd, VEC_BYTES_R);
+      const elemBytes: number = 1 << laneSize;
+      const dstOff: number = laneIdx * elemBytes;
+      const gLo: number = cpu.getRegLo(rn, false);
+      const gHi: number = cpu.getRegHi(rn, false);
+      if (laneSize === 3) {
+        for (let b = 0; b < 4; b++) VEC_BYTES_R[dstOff + b] = (gLo >>> (b * 8)) & 0xff;
+        for (let b = 0; b < 4; b++) VEC_BYTES_R[dstOff + 4 + b] = (gHi >>> (b * 8)) & 0xff;
+      } else {
+        for (let b = 0; b < elemBytes; b++) VEC_BYTES_R[dstOff + b] = (gLo >>> (b * 8)) & 0xff;
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, 1);
+      return STEP_OK;
+    }
+    if (op === 0 && (imm4 === 5 || imm4 === 7)) {
+      // SMOV (imm4=5) / UMOV (imm4=7) Rd, Vn.Ts[index]
+      readVecBytes(cpu.v, rn, VEC_BYTES_A);
+      const is64: boolean = q === 1;
+      if (laneSize === 3) {
+        const off: number = laneIdx * 8;
+        const lo: number =
+          ((VEC_BYTES_A[off] as number) |
+            ((VEC_BYTES_A[off + 1] as number) << 8) |
+            ((VEC_BYTES_A[off + 2] as number) << 16) |
+            ((VEC_BYTES_A[off + 3] as number) << 24)) >>> 0;
+        const hi: number =
+          ((VEC_BYTES_A[off + 4] as number) |
+            ((VEC_BYTES_A[off + 5] as number) << 8) |
+            ((VEC_BYTES_A[off + 6] as number) << 16) |
+            ((VEC_BYTES_A[off + 7] as number) << 24)) >>> 0;
+        cpu.setReg(rd, lo, hi, true, false);
+        return STEP_OK;
+      }
+      const raw: number = readLane(VEC_BYTES_A, laneIdx, laneSize);
+      if (imm4 === 7) {
+        cpu.setReg(rd, raw, 0, is64, false);
+      } else {
+        const s: number = signExtLane(raw, laneSize);
+        cpu.setReg(rd, s >>> 0, s < 0 ? 0xffffffff : 0, is64, false);
+      }
+      return STEP_OK;
+    }
+    if (op === 1 && q === 1) {
+      // INS Vd.Ts[dstIndex], Vn.Ts[srcIndex]
+      const srcIdx: number = imm4 >>> lsb;
+      readVecBytes(cpu.v, rd, VEC_BYTES_R);
+      readVecBytes(cpu.v, rn, VEC_BYTES_A);
+      const elemBytes: number = 1 << laneSize;
+      for (let b = 0; b < elemBytes; b++) {
+        VEC_BYTES_R[laneIdx * elemBytes + b] = VEC_BYTES_A[srcIdx * elemBytes + b] as number;
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, 1);
+      return STEP_OK;
+    }
+    return ill(cpu);
+  }
+
+  // NEON modified immediate (MOVI / MVNI / ORR / BIC / FMOV): [28:19]=0111100000, [10]=1
+  if (((word & 0x9ff80400) >>> 0) === 0x0f000400) {
+    const cmode: number = (word >>> 12) & 0xf;
+    const o2: number = (word >>> 11) & 1;
+    const abc: number = (word >>> 16) & 7;
+    const defgh: number = (word >>> 5) & 0x1f;
+    const imm8: number = (abc << 5) | defgh;
+    const op: number = u;
+
+    if (cmode === 0xe && op === 0 && o2 === 0) {
+      // MOVI Vd.8B/16B, #imm8
+      for (let i = 0; i < totalBytes; i++) VEC_BYTES_R[i] = imm8;
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    if (cmode === 0xe && op === 1 && o2 === 0) {
+      // MOVI Vd.2D (each bit of imm8 expanded to 8 bits)
+      for (let b = 0; b < 8; b++) {
+        const byte: number = ((imm8 >>> b) & 1) !== 0 ? 0xff : 0x00;
+        VEC_BYTES_R[b] = byte;
+        VEC_BYTES_R[b + 8] = byte;
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    if ((cmode & 0x9) === 0x0 && o2 === 0) {
+      // MOVI / MVNI 32-bit shifted
+      const shift: number = ((cmode >>> 1) & 3) * 8;
+      let val: number = (imm8 << shift) >>> 0;
+      if (op === 1) val = (~val) >>> 0;
+      const lanes: number = totalBytes >>> 2;
+      for (let i = 0; i < lanes; i++) writeLane(VEC_BYTES_R, i, 2, val);
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    if (cmode === 0xf && o2 === 0) {
+      // FMOV Vd.2S/4S/2D, #imm8
+      if (op === 0) {
+        const bits: number = expandFpImm32(imm8);
+        const lanes: number = totalBytes >>> 2;
+        for (let i = 0; i < lanes; i++) writeLane(VEC_BYTES_R, i, 2, bits);
+        writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+        return STEP_OK;
+      }
+      if (op === 1 && q === 1) {
+        expandFpImm64(imm8);
+        cpu.v[rd * 4] = F64_OUT[0] as number;
+        cpu.v[rd * 4 + 1] = F64_OUT[1] as number;
+        cpu.v[rd * 4 + 2] = F64_OUT[0] as number;
+        cpu.v[rd * 4 + 3] = F64_OUT[1] as number;
+        return STEP_OK;
+      }
+    }
+    return ill(cpu);
+  }
+
+  // NEON EXT: [31]=0, [29:21]=001110000, [15]=0, [10:10]=0
+  if (((word & 0xbfe08400) >>> 0) === 0x2e000000) {
+    const imm4: number = (word >>> 11) & 0xf;
+    readVecBytes(cpu.v, rn, VEC_BYTES_A);
+    readVecBytes(cpu.v, rm, VEC_BYTES_B);
+    for (let i = 0; i < totalBytes; i++) {
+      const idx: number = i + imm4;
+      VEC_BYTES_R[i] = idx < totalBytes ? (VEC_BYTES_A[idx] as number) : (VEC_BYTES_B[idx - totalBytes] as number);
+    }
+    writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+    return STEP_OK;
+  }
+
+  // NEON permute (UZP1, TRN1, ZIP1, UZP2, TRN2, ZIP2): [29:21]=001110000, [15]=0, [11:10]=10
+  if (((word & 0xbf208c00) >>> 0) === 0x0e000800) {
+    const opc: number = (word >>> 12) & 7;
+    const elemBytes: number = 1 << size;
+    const lanes: number = totalBytes / elemBytes;
+    readVecBytes(cpu.v, rn, VEC_BYTES_A);
+    readVecBytes(cpu.v, rm, VEC_BYTES_B);
+    const half: number = lanes >>> 1;
+    if (opc === 1 || opc === 5) {
+      // UZP1 (1) / UZP2 (5)
+      const parity: number = opc === 1 ? 0 : 1;
+      for (let i = 0; i < half; i++) {
+        const src: number = (i * 2 + parity) * elemBytes;
+        for (let b = 0; b < elemBytes; b++) {
+          VEC_BYTES_R[i * elemBytes + b] = VEC_BYTES_A[src + b] as number;
+          VEC_BYTES_R[(half + i) * elemBytes + b] = VEC_BYTES_B[src + b] as number;
+        }
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    if (opc === 3 || opc === 7) {
+      // ZIP1 (3) / ZIP2 (7)
+      const start: number = opc === 3 ? 0 : half;
+      for (let i = 0; i < half; i++) {
+        const src: number = (start + i) * elemBytes;
+        for (let b = 0; b < elemBytes; b++) {
+          VEC_BYTES_R[(i * 2) * elemBytes + b] = VEC_BYTES_A[src + b] as number;
+          VEC_BYTES_R[(i * 2 + 1) * elemBytes + b] = VEC_BYTES_B[src + b] as number;
+        }
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    if (opc === 2 || opc === 6) {
+      // TRN1 (2) / TRN2 (6)
+      const parity: number = opc === 2 ? 0 : 1;
+      for (let i = 0; i < half; i++) {
+        const src: number = (i * 2 + parity) * elemBytes;
+        for (let b = 0; b < elemBytes; b++) {
+          VEC_BYTES_R[(i * 2) * elemBytes + b] = VEC_BYTES_A[src + b] as number;
+          VEC_BYTES_R[(i * 2 + 1) * elemBytes + b] = VEC_BYTES_B[src + b] as number;
+        }
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    return ill(cpu);
+  }
+
+  // NEON TBL (1..4 source registers): [29:21]=001110000, [15]=0, [11:10]=00
+  if (((word & 0xbfe08c00) >>> 0) === 0x0e000000) {
+    const len: number = ((word >>> 13) & 3) + 1;
+    const isTbx: boolean = ((word >>> 12) & 1) !== 0;
+    const table = new Uint8Array(len * 16);
+    for (let t = 0; t < len; t++) {
+      readVecBytes(cpu.v, (rn + t) & 31, VEC_BYTES_A);
+      for (let b = 0; b < 16; b++) table[t * 16 + b] = VEC_BYTES_A[b] as number;
+    }
+    readVecBytes(cpu.v, rm, VEC_BYTES_B);
+    if (isTbx) readVecBytes(cpu.v, rd, VEC_BYTES_R);
+    else VEC_BYTES_R.fill(0);
+    for (let i = 0; i < totalBytes; i++) {
+      const idx: number = VEC_BYTES_B[i] as number;
+      if (idx < len * 16) VEC_BYTES_R[i] = table[idx] as number;
+    }
+    writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+    return STEP_OK;
+  }
+
+  // NEON across-lanes (ADDV, SMAXV, UMAXV, SMINV, UMINV): [28:24]=01110, [21:17]=11000, [11:10]=10
+  if (((word & 0x9f3e0c00) >>> 0) === 0x0e300800) {
+    const opcode: number = (word >>> 12) & 0x1f;
+    readVecBytes(cpu.v, rn, VEC_BYTES_A);
+    const lanes: number = totalBytes >>> size;
+    if (opcode === 0x1b && u === 0) {
+      // ADDV
+      let sum: number = 0;
+      for (let i = 0; i < lanes; i++) sum = (sum + readLane(VEC_BYTES_A, i, size)) >>> 0;
+      const mask: number = size === 0 ? 0xff : (size === 1 ? 0xffff : 0xffffffff);
+      setScalarS(cpu, rd, (sum & mask) >>> 0);
+      return STEP_OK;
+    }
+    if (opcode === 0x0a || opcode === 0x1a) {
+      // SMAXV (u=0,op=0x0a), UMAXV (u=1,op=0x0a), SMINV (u=0,op=0x1a), UMINV (u=1,op=0x1a)
+      const isMin: boolean = opcode === 0x1a;
+      let best: number = readLane(VEC_BYTES_A, 0, size);
+      let bestSigned: number = signExtLane(best, size);
+      for (let i = 1; i < lanes; i++) {
+        const cur: number = readLane(VEC_BYTES_A, i, size);
+        if (u === 1) {
+          if (isMin ? cur < best : cur > best) best = cur;
+        } else {
+          const cs: number = signExtLane(cur, size);
+          if (isMin ? cs < bestSigned : cs > bestSigned) { best = cur; bestSigned = cs; }
+        }
+      }
+      setScalarS(cpu, rd, best);
+      return STEP_OK;
+    }
+    return ill(cpu);
+  }
+
+  // NEON two-reg misc: [28:24]=01110, [21:17]=10000, [11:10]=10
+  if (((word & 0x9f3e0c00) >>> 0) === 0x0e200800) {
+    const opcode: number = (word >>> 12) & 0x1f;
+    readVecBytes(cpu.v, rn, VEC_BYTES_A);
+    const lanes: number = totalBytes >>> size;
+    // NOT / MVN (u=1, size=0, opcode=5)
+    if (u === 1 && size === 0 && opcode === 5) {
+      for (let i = 0; i < totalBytes; i++) VEC_BYTES_R[i] = (~(VEC_BYTES_A[i] as number)) & 0xff;
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    // CNT (u=0, size=0, opcode=5)
+    if (u === 0 && size === 0 && opcode === 5) {
+      for (let i = 0; i < totalBytes; i++) VEC_BYTES_R[i] = popcnt32(VEC_BYTES_A[i] as number);
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    // REV64 (u=0, opcode=0), REV32 (u=1, opcode=0), REV16 (u=0, opcode=1)
+    if (opcode === 0 && u === 0) {
+      const elemBytes: number = 1 << size;
+      const per64: number = 8 / elemBytes;
+      for (let blk = 0; blk < totalBytes; blk += 8) {
+        for (let i = 0; i < per64; i++) {
+          for (let b = 0; b < elemBytes; b++) {
+            VEC_BYTES_R[blk + i * elemBytes + b] = VEC_BYTES_A[blk + (per64 - 1 - i) * elemBytes + b] as number;
+          }
+        }
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    if (opcode === 0 && u === 1) {
+      for (let w = 0; w < (totalBytes >>> 2); w++) {
+        const val: number = readLane(VEC_BYTES_A, w, 2);
+        writeLane(VEC_BYTES_R, w, 2, size === 0 ? rev32_32(val) : (((val << 16) | (val >>> 16)) >>> 0));
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    if (opcode === 1 && u === 0 && size === 0) {
+      for (let w = 0; w < (totalBytes >>> 2); w++) {
+        writeLane(VEC_BYTES_R, w, 2, rev16_32(readLane(VEC_BYTES_A, w, 2)));
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    // ABS (u=0, op=0xb) / NEG (u=1, op=0xb)
+    if (opcode === 0x0b && size <= 2) {
+      for (let i = 0; i < lanes; i++) {
+        const s: number = signExtLane(readLane(VEC_BYTES_A, i, size), size);
+        const r: number = u === 0 ? (s < 0 ? (-s) >>> 0 : s >>> 0) : (-s) >>> 0;
+        writeLane(VEC_BYTES_R, i, size, r);
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    // Compare with zero: CMGT (u=0,op=8), CMGE (u=1,op=8), CMEQ (u=0,op=9), CMLE (u=1,op=9), CMLT (u=0,op=10)
+    if ((opcode === 8 || opcode === 9 || opcode === 10) && size <= 2) {
+      for (let i = 0; i < lanes; i++) {
+        const s: number = signExtLane(readLane(VEC_BYTES_A, i, size), size);
+        let cond: boolean = false;
+        if (opcode === 8 && u === 0) cond = s > 0;
+        else if (opcode === 8 && u === 1) cond = s >= 0;
+        else if (opcode === 9 && u === 0) cond = s === 0;
+        else if (opcode === 9 && u === 1) cond = s <= 0;
+        else if (opcode === 10 && u === 0) cond = s < 0;
+        writeLane(VEC_BYTES_R, i, size, cond ? 0xffffffff : 0);
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+    // Vector FABS (u=0,sz=2,op=0xf), FNEG (u=1,sz=2,op=0xf), FSQRT (u=1,sz=2,op=0x1f), SCVTF/UCVTF (sz=0/1,op=0x1d), FCVTZS/FCVTZU (sz=2/3,op=0x1b)
+    if ((size === 2 || size === 3) && (opcode === 0x0f || opcode === 0x1f)) {
+      const isF64: boolean = size === 3;
+      const wCount: number = totalBytes >>> 2;
+      if (!isF64) {
+        for (let i = 0; i < wCount; i++) {
+          const bits: number = cpu.v[rn * 4 + i] as number;
+          let r: number;
+          if (opcode === 0x0f && u === 0) r = (bits & 0x7fffffff) >>> 0;
+          else if (opcode === 0x0f && u === 1) r = (bits ^ 0x80000000) >>> 0;
+          else r = numToF32Bits(Math.sqrt(f32BitsToNum(bits)));
+          cpu.v[rd * 4 + i] = r;
+        }
+        if (q === 0) { cpu.v[rd * 4 + 2] = 0; cpu.v[rd * 4 + 3] = 0; }
+        return STEP_OK;
+      }
+    }
+    if (opcode === 0x1d && size === 0) {
+      // SCVTF / UCVTF Vd.2S/4S, Vn.2S/4S
+      const wCount: number = totalBytes >>> 2;
+      for (let i = 0; i < wCount; i++) {
+        const raw: number = cpu.v[rn * 4 + i] as number;
+        const val: number = u === 0 ? (raw | 0) : (raw >>> 0);
+        cpu.v[rd * 4 + i] = numToF32Bits(val);
+      }
+      if (q === 0) { cpu.v[rd * 4 + 2] = 0; cpu.v[rd * 4 + 3] = 0; }
+      return STEP_OK;
+    }
+    if (opcode === 0x1b && size === 2) {
+      // FCVTZS / FCVTZU Vd.2S/4S, Vn.2S/4S
+      const wCount: number = totalBytes >>> 2;
+      for (let i = 0; i < wCount; i++) {
+        const val: number = f32BitsToNum(cpu.v[rn * 4 + i] as number);
+        fcvtToInt(val, false, u === 1);
+        cpu.v[rd * 4 + i] = I64_OUT[0] as number;
+      }
+      if (q === 0) { cpu.v[rd * 4 + 2] = 0; cpu.v[rd * 4 + 3] = 0; }
+      return STEP_OK;
+    }
+    return ill(cpu);
+  }
+
+  // NEON shift by immediate: [28:23]=011110, [10]=1
+  if (((word & 0x9f800400) >>> 0) === 0x0f000400) {
+    const immh: number = (word >>> 19) & 0xf;
+    const immb: number = (word >>> 16) & 7;
+    const opcode: number = (word >>> 11) & 0x1f;
+    if (immh !== 0) {
+      const elemSize: number = 31 - Math.clz32(immh); // 0=b, 1=h, 2=s, 3=d
+      const elemBits: number = 8 << elemSize;
+      const immhb: number = (immh << 3) | immb;
+      readVecBytes(cpu.v, rn, VEC_BYTES_A);
+      if (opcode === 0x0a && u === 0) {
+        // SHL
+        const shift: number = immhb - elemBits;
+        if (elemSize === 3) {
+          for (let lane = 0; lane < (q !== 0 ? 2 : 1); lane++) {
+            const lo: number = cpu.v[rn * 4 + lane * 2] as number;
+            const hi: number = cpu.v[rn * 4 + lane * 2 + 1] as number;
+            let rLo: number;
+            let rHi: number;
+            if (shift === 0) { rLo = lo; rHi = hi; }
+            else if (shift < 32) { rLo = (lo << shift) >>> 0; rHi = ((hi << shift) | (lo >>> (32 - shift))) >>> 0; }
+            else { rLo = 0; rHi = (lo << (shift - 32)) >>> 0; }
+            cpu.v[rd * 4 + lane * 2] = rLo;
+            cpu.v[rd * 4 + lane * 2 + 1] = rHi;
+          }
+          if (q === 0) { cpu.v[rd * 4 + 2] = 0; cpu.v[rd * 4 + 3] = 0; }
+          return STEP_OK;
+        }
+        const lanes: number = totalBytes >>> elemSize;
+        for (let i = 0; i < lanes; i++) {
+          writeLane(VEC_BYTES_R, i, elemSize, (readLane(VEC_BYTES_A, i, elemSize) << shift) >>> 0);
+        }
+        writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+        return STEP_OK;
+      }
+      if (opcode === 0x00) {
+        // SSHR (u=0) / USHR (u=1)
+        const shift: number = elemBits * 2 - immhb;
+        if (elemSize === 3) {
+          for (let lane = 0; lane < (q !== 0 ? 2 : 1); lane++) {
+            const lo: number = cpu.v[rn * 4 + lane * 2] as number;
+            const hi: number = cpu.v[rn * 4 + lane * 2 + 1] as number;
+            let rLo: number;
+            let rHi: number;
+            if (shift >= 64) {
+              const fill: number = u === 0 && (hi & 0x80000000) !== 0 ? 0xffffffff : 0;
+              rLo = fill; rHi = fill;
+            } else if (shift < 32) {
+              rLo = ((lo >>> shift) | (hi << (32 - shift))) >>> 0;
+              rHi = u === 0 ? ((hi | 0) >> shift) >>> 0 : (hi >>> shift);
+            } else {
+              const k: number = shift - 32;
+              rLo = u === 0 ? ((hi | 0) >> k) >>> 0 : (hi >>> k);
+              rHi = u === 0 && (hi & 0x80000000) !== 0 ? 0xffffffff : 0;
+            }
+            cpu.v[rd * 4 + lane * 2] = rLo;
+            cpu.v[rd * 4 + lane * 2 + 1] = rHi;
+          }
+          if (q === 0) { cpu.v[rd * 4 + 2] = 0; cpu.v[rd * 4 + 3] = 0; }
+          return STEP_OK;
+        }
+        const lanes: number = totalBytes >>> elemSize;
+        for (let i = 0; i < lanes; i++) {
+          const v: number = readLane(VEC_BYTES_A, i, elemSize);
+          const r: number = u === 0 ? (signExtLane(v, elemSize) >> shift) >>> 0 : (v >>> shift);
+          writeLane(VEC_BYTES_R, i, elemSize, r);
+        }
+        writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+        return STEP_OK;
+      }
+    }
+  }
+
+  // NEON three same: [28:24]=01110, [21]=1, [10]=1
+  if (((word & 0x9f200400) >>> 0) === 0x0e200400) {
+    const opcode: number = (word >>> 11) & 0x1f;
+    const wCount: number = q !== 0 ? 4 : 2;
+
+    // Bitwise ops (opcode === 0x03): AND, BIC, ORR, ORN, EOR, BSL, BIT, BIF
+    if (opcode === 0x03) {
+      for (let w = 0; w < wCount; w++) {
+        const a: number = cpu.v[rn * 4 + w] as number;
+        const b: number = cpu.v[rm * 4 + w] as number;
+        const d: number = cpu.v[rd * 4 + w] as number;
+        let r: number;
+        if (u === 0 && size === 0) r = (a & b) >>> 0; // AND
+        else if (u === 0 && size === 1) r = (a & ~b) >>> 0; // BIC
+        else if (u === 0 && size === 2) r = (a | b) >>> 0; // ORR / MOV
+        else if (u === 0 && size === 3) r = (a | ~b) >>> 0; // ORN
+        else if (u === 1 && size === 0) r = (a ^ b) >>> 0; // EOR
+        else if (u === 1 && size === 1) r = ((a & d) | (b & ~d)) >>> 0; // BSL
+        else if (u === 1 && size === 2) r = ((a & b) | (d & ~b)) >>> 0; // BIT
+        else r = ((a & ~b) | (d & b)) >>> 0; // BIF
+        cpu.v[rd * 4 + w] = r;
+      }
+      if (q === 0) { cpu.v[rd * 4 + 2] = 0; cpu.v[rd * 4 + 3] = 0; }
+      return STEP_OK;
+    }
+
+    // Integer ADD (u=0,op=0x10) / SUB (u=1,op=0x10)
+    if (opcode === 0x10) {
+      if (size === 3) {
+        const dLanes: number = q !== 0 ? 2 : 1;
+        for (let i = 0; i < dLanes; i++) {
+          const aLo: number = cpu.v[rn * 4 + i * 2] as number;
+          const aHi: number = cpu.v[rn * 4 + i * 2 + 1] as number;
+          const bLo: number = cpu.v[rm * 4 + i * 2] as number;
+          const bHi: number = cpu.v[rm * 4 + i * 2 + 1] as number;
+          if (u === 0) i64Add(aLo, aHi, bLo, bHi);
+          else i64Sub(aLo, aHi, bLo, bHi);
+          cpu.v[rd * 4 + i * 2] = I64_OUT[0] as number;
+          cpu.v[rd * 4 + i * 2 + 1] = I64_OUT[1] as number;
+        }
+        if (q === 0) { cpu.v[rd * 4 + 2] = 0; cpu.v[rd * 4 + 3] = 0; }
+        return STEP_OK;
+      }
+      readVecBytes(cpu.v, rn, VEC_BYTES_A);
+      readVecBytes(cpu.v, rm, VEC_BYTES_B);
+      const lanes: number = totalBytes >>> size;
+      for (let i = 0; i < lanes; i++) {
+        const a: number = readLane(VEC_BYTES_A, i, size);
+        const b: number = readLane(VEC_BYTES_B, i, size);
+        writeLane(VEC_BYTES_R, i, size, u === 0 ? ((a + b) >>> 0) : ((a - b) >>> 0));
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+
+    // Integer MUL (u=0,op=0x13), MLA (u=0,op=0x12), MLS (u=1,op=0x12)
+    if ((opcode === 0x13 && u === 0) || opcode === 0x12) {
+      readVecBytes(cpu.v, rn, VEC_BYTES_A);
+      readVecBytes(cpu.v, rm, VEC_BYTES_B);
+      readVecBytes(cpu.v, rd, VEC_BYTES_R);
+      const lanes: number = totalBytes >>> size;
+      for (let i = 0; i < lanes; i++) {
+        const prod: number = Math.imul(readLane(VEC_BYTES_A, i, size), readLane(VEC_BYTES_B, i, size)) >>> 0;
+        let res: number = prod;
+        if (opcode === 0x12) {
+          const acc: number = readLane(VEC_BYTES_R, i, size);
+          res = u === 0 ? ((acc + prod) >>> 0) : ((acc - prod) >>> 0);
+        }
+        writeLane(VEC_BYTES_R, i, size, res);
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+
+    // Integer comparisons: CMGT(u=0,op=6), CMHI(u=1,op=6), CMGE(u=0,op=7), CMHS(u=1,op=7), CMEQ(u=1,op=0x11), CMTST(u=0,op=0x11)
+    if ((opcode === 6 || opcode === 7 || opcode === 0x11) && size <= 2) {
+      readVecBytes(cpu.v, rn, VEC_BYTES_A);
+      readVecBytes(cpu.v, rm, VEC_BYTES_B);
+      const lanes: number = totalBytes >>> size;
+      for (let i = 0; i < lanes; i++) {
+        const a: number = readLane(VEC_BYTES_A, i, size);
+        const b: number = readLane(VEC_BYTES_B, i, size);
+        let cond: boolean = false;
+        if (opcode === 6) cond = u === 0 ? (signExtLane(a, size) > signExtLane(b, size)) : (a > b);
+        else if (opcode === 7) cond = u === 0 ? (signExtLane(a, size) >= signExtLane(b, size)) : (a >= b);
+        else cond = u === 1 ? (a === b) : ((a & b) !== 0);
+        writeLane(VEC_BYTES_R, i, size, cond ? 0xffffffff : 0);
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+
+    // Integer SMAX/UMAX (op=0x0c), SMIN/UMIN (op=0x0d)
+    if ((opcode === 0x0c || opcode === 0x0d) && size <= 2) {
+      readVecBytes(cpu.v, rn, VEC_BYTES_A);
+      readVecBytes(cpu.v, rm, VEC_BYTES_B);
+      const lanes: number = totalBytes >>> size;
+      const isMin: boolean = opcode === 0x0d;
+      for (let i = 0; i < lanes; i++) {
+        const a: number = readLane(VEC_BYTES_A, i, size);
+        const b: number = readLane(VEC_BYTES_B, i, size);
+        let pickA: boolean;
+        if (u === 1) pickA = isMin ? a <= b : a >= b;
+        else {
+          const sa: number = signExtLane(a, size);
+          const sb: number = signExtLane(b, size);
+          pickA = isMin ? sa <= sb : sa >= sb;
+        }
+        writeLane(VEC_BYTES_R, i, size, pickA ? a : b);
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+      return STEP_OK;
+    }
+
+    // Vector FP (size bit 1 = 0 -> f32 when size&1=0, f64 when size&1=1)
+    // FADD (u=0,sz=0/1,op=0x1a), FSUB (u=0,sz=2/3,op=0x1a), FMUL (u=1,sz=0/1,op=0x1b), FDIV (u=1,sz=0/1,op=0x1f),
+    // FMAX (u=0,sz=0/1,op=0x1e), FMIN (u=0,sz=2/3,op=0x1e), FMLA (u=0,sz=0/1,op=0x19), FMLS (u=0,sz=2/3,op=0x19),
+    // FCMEQ (u=0,sz=0/1,op=0x1c), FCMGE (u=1,sz=0/1,op=0x1c), FCMGT (u=1,sz=2/3,op=0x1c)
+    if (opcode === 0x19 || opcode === 0x1a || opcode === 0x1b || opcode === 0x1c || opcode === 0x1e || opcode === 0x1f) {
+      const isF64: boolean = (size & 1) !== 0;
+      const hiBit: number = (size >>> 1) & 1;
+      if (!isF64) {
+        for (let i = 0; i < wCount; i++) {
+          const a: number = f32BitsToNum(cpu.v[rn * 4 + i] as number);
+          const b: number = f32BitsToNum(cpu.v[rm * 4 + i] as number);
+          if (opcode === 0x1c) {
+            let cond: boolean = false;
+            if (u === 0 && hiBit === 0) cond = a === b;
+            else if (u === 1 && hiBit === 0) cond = a >= b;
+            else if (u === 1 && hiBit === 1) cond = a > b;
+            cpu.v[rd * 4 + i] = cond ? 0xffffffff : 0;
+            continue;
+          }
+          let r: number;
+          if (opcode === 0x1a && u === 0 && hiBit === 0) r = a + b;
+          else if (opcode === 0x1a && u === 0 && hiBit === 1) r = a - b;
+          else if (opcode === 0x1b && u === 1 && hiBit === 0) r = a * b;
+          else if (opcode === 0x1f && u === 1 && hiBit === 0) r = a / b;
+          else if (opcode === 0x1e && u === 0 && hiBit === 0) r = Math.max(a, b);
+          else if (opcode === 0x1e && u === 0 && hiBit === 1) r = Math.min(a, b);
+          else if (opcode === 0x19 && u === 0 && hiBit === 0) r = f32BitsToNum(cpu.v[rd * 4 + i] as number) + a * b;
+          else if (opcode === 0x19 && u === 0 && hiBit === 1) r = f32BitsToNum(cpu.v[rd * 4 + i] as number) - a * b;
+          else return ill(cpu);
+          cpu.v[rd * 4 + i] = numToF32Bits(r);
+        }
+        if (q === 0) { cpu.v[rd * 4 + 2] = 0; cpu.v[rd * 4 + 3] = 0; }
+        return STEP_OK;
+      }
+      if (isF64 && q === 1) {
+        for (let i = 0; i < 2; i++) {
+          const a: number = f64BitsToNum(cpu.v[rn * 4 + i * 2] as number, cpu.v[rn * 4 + i * 2 + 1] as number);
+          const b: number = f64BitsToNum(cpu.v[rm * 4 + i * 2] as number, cpu.v[rm * 4 + i * 2 + 1] as number);
+          if (opcode === 0x1c) {
+            let cond: boolean = false;
+            if (u === 0 && hiBit === 0) cond = a === b;
+            else if (u === 1 && hiBit === 0) cond = a >= b;
+            else if (u === 1 && hiBit === 1) cond = a > b;
+            cpu.v[rd * 4 + i * 2] = cond ? 0xffffffff : 0;
+            cpu.v[rd * 4 + i * 2 + 1] = cond ? 0xffffffff : 0;
+            continue;
+          }
+          let r: number;
+          if (opcode === 0x1a && u === 0 && hiBit === 0) r = a + b;
+          else if (opcode === 0x1a && u === 0 && hiBit === 1) r = a - b;
+          else if (opcode === 0x1b && u === 1 && hiBit === 0) r = a * b;
+          else if (opcode === 0x1f && u === 1 && hiBit === 0) r = a / b;
+          else if (opcode === 0x1e && u === 0 && hiBit === 0) r = Math.max(a, b);
+          else if (opcode === 0x1e && u === 0 && hiBit === 1) r = Math.min(a, b);
+          else if (opcode === 0x19 && u === 0 && hiBit === 0) r = f64BitsToNum(cpu.v[rd * 4 + i * 2] as number, cpu.v[rd * 4 + i * 2 + 1] as number) + a * b;
+          else if (opcode === 0x19 && u === 0 && hiBit === 1) r = f64BitsToNum(cpu.v[rd * 4 + i * 2] as number, cpu.v[rd * 4 + i * 2 + 1] as number) - a * b;
+          else return ill(cpu);
+          numToF64Bits(r);
+          cpu.v[rd * 4 + i * 2] = F64_OUT[0] as number;
+          cpu.v[rd * 4 + i * 2 + 1] = F64_OUT[1] as number;
+        }
+        return STEP_OK;
+      }
+    }
+  }
+
+  void op0;
+  return ill(cpu);
+}

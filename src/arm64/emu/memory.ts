@@ -1,0 +1,544 @@
+/**
+ * Page-granular virtual address space for the built-in AArch64 emulator.
+ *
+ * Enforces exact W^X / read / write / execute permissions per 4 KiB page, guard pages with
+ * `PERM_NONE`, total mapped memory caps (`rssBytes`), region tables matching `guest-exec`,
+ * and hardware watchpoint range checks.
+ */
+import type { GuestRegion } from "../../host/protocol.ts";
+import { formatAddr } from "./arith.ts";
+
+export const EMU_PAGE_SIZE: number = 4096;
+export const EMU_PAGE_MASK: number = 4095;
+
+export const PERM_NONE: number = 0;
+export const PERM_R: number = 1;
+export const PERM_W: number = 2;
+export const PERM_X: number = 4;
+
+export const SIGSEGV: number = 11;
+export const SIGBUS: number = 7;
+
+export const SEGV_MAPERR: number = 1;
+export const SEGV_ACCERR: number = 2;
+export const BUS_ADRALN: number = 1;
+
+export type PageEntry = {
+  data: Uint8Array;
+  perms: number;
+};
+
+export type WatchSlotSpec = {
+  slot: number;
+  addr: number;
+  len: number;
+  /** True for `read-write`, false for `write`-only. */
+  onRead: boolean;
+};
+
+export type WatchTrigger = {
+  slot: number;
+  addr: number;
+};
+
+export type MemFault = {
+  signal: number;
+  code: number;
+  addr: number;
+};
+
+/** Scratch buffer for 64-bit memory reads: `[lo, hi]`. */
+export const MEM_U64: Uint32Array = new Uint32Array(2);
+
+function permsLabel(perms: number): string {
+  if (perms === PERM_NONE) return "none";
+  if ((perms & PERM_X) !== 0) return "rx";
+  if ((perms & PERM_W) !== 0) return "rw";
+  return "r";
+}
+
+export class EmuMemory {
+  private readonly pages: Map<number, PageEntry> = new Map<number, PageEntry>();
+  public readonly regions: GuestRegion[] = [];
+  public readonly maxBytes: number;
+  public mappedBytes: number = 0;
+  public lastFault: MemFault | null = null;
+  public readonly watchSlots: WatchSlotSpec[] = [];
+  public readonly pendingWatches: WatchTrigger[] = [];
+  public mmapCursor: number = 0x40000000;
+  public brkBase: number = 0x50000000;
+  public brkCurrent: number = 0x50000000;
+  public brkLimit: number = 0x58000000;
+
+  constructor(maxBytes: number) {
+    this.maxBytes = maxBytes;
+  }
+
+  public addRegionRecord(
+    name: string,
+    perms: number,
+    base: number,
+    size: number,
+    fileOffset: number | null,
+  ): void {
+    this.regions.push({
+      name,
+      base: formatAddr(base),
+      size,
+      perms: permsLabel(perms),
+      fileOffset,
+    });
+  }
+
+  public hasPage(pageIndex: number): boolean {
+    return this.pages.has(pageIndex);
+  }
+
+  /** Maps `[base, base + size)` (page-aligned) with `perms`. Guard pages (`PERM_NONE`) allocate no backing data beyond a shared zero sentinel. */
+  public mapPages(base: number, size: number, perms: number, countTowardsRss: boolean = true): boolean {
+    const startPage: number = Math.floor(base / EMU_PAGE_SIZE);
+    const numPages: number = Math.ceil(size / EMU_PAGE_SIZE);
+    if (countTowardsRss && perms !== PERM_NONE) {
+      let newPages: number = 0;
+      for (let i = 0; i < numPages; i++) {
+        if (!this.pages.has(startPage + i)) newPages++;
+      }
+      if (this.mappedBytes + newPages * EMU_PAGE_SIZE > this.maxBytes) {
+        return false;
+      }
+    }
+    for (let i = 0; i < numPages; i++) {
+      const idx: number = startPage + i;
+      const existing = this.pages.get(idx);
+      if (existing === undefined) {
+        const data: Uint8Array = perms === PERM_NONE ? new Uint8Array(0) : new Uint8Array(EMU_PAGE_SIZE);
+        this.pages.set(idx, { data, perms });
+        if (countTowardsRss && perms !== PERM_NONE) {
+          this.mappedBytes += EMU_PAGE_SIZE;
+        }
+      } else {
+        if (existing.data.length === 0 && perms !== PERM_NONE) {
+          existing.data = new Uint8Array(EMU_PAGE_SIZE);
+          if (countTowardsRss) this.mappedBytes += EMU_PAGE_SIZE;
+        }
+        existing.perms = perms;
+      }
+    }
+    return true;
+  }
+
+  public protectPages(base: number, size: number, perms: number): boolean {
+    const startPage: number = Math.floor(base / EMU_PAGE_SIZE);
+    const numPages: number = Math.ceil(size / EMU_PAGE_SIZE);
+    for (let i = 0; i < numPages; i++) {
+      const page = this.pages.get(startPage + i);
+      if (page === undefined) return false;
+      if (page.data.length === 0 && perms !== PERM_NONE) {
+        page.data = new Uint8Array(EMU_PAGE_SIZE);
+      }
+      page.perms = perms;
+    }
+    return true;
+  }
+
+  public unmapPages(base: number, size: number): void {
+    const startPage: number = Math.floor(base / EMU_PAGE_SIZE);
+    const numPages: number = Math.ceil(size / EMU_PAGE_SIZE);
+    for (let i = 0; i < numPages; i++) {
+      const idx: number = startPage + i;
+      const page = this.pages.get(idx);
+      if (page !== undefined) {
+        if (page.data.length > 0 && this.mappedBytes >= EMU_PAGE_SIZE) {
+          this.mappedBytes -= EMU_PAGE_SIZE;
+        }
+        this.pages.delete(idx);
+      }
+    }
+  }
+
+  /** Allocates anonymous pages for `mmap` and returns the base VA, or `-1` if out of budget. */
+  public allocAnonymous(size: number, perms: number): number {
+    const aligned: number = Math.ceil(size / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
+    if (aligned <= 0) return -1;
+    let candidate: number = this.mmapCursor;
+    // Skip any already-mapped pages.
+    while (true) {
+      const startPage: number = Math.floor(candidate / EMU_PAGE_SIZE);
+      const numPages: number = aligned / EMU_PAGE_SIZE;
+      let free: boolean = true;
+      for (let i = 0; i < numPages; i++) {
+        if (this.pages.has(startPage + i)) {
+          candidate = (startPage + i + 1) * EMU_PAGE_SIZE;
+          free = false;
+          break;
+        }
+      }
+      if (free) break;
+      if (candidate >= 0x70000000) return -1;
+    }
+    if (!this.mapPages(candidate, aligned, perms, true)) {
+      return -1;
+    }
+    this.mmapCursor = candidate + aligned + EMU_PAGE_SIZE; // Leave a 1-page gap.
+    return candidate;
+  }
+
+  /** Loader helper: copies bytes directly into mapped pages ignoring guest write permission. */
+  public loadBytes(addr: number, bytes: Uint8Array, srcOffset: number = 0, length: number = bytes.length): void {
+    for (let i = 0; i < length; i++) {
+      const a: number = addr + i;
+      const page = this.pages.get(Math.floor(a / EMU_PAGE_SIZE));
+      if (page !== undefined && page.data.length === EMU_PAGE_SIZE) {
+        page.data[a & EMU_PAGE_MASK] = bytes[srcOffset + i] as number;
+      }
+    }
+  }
+
+  /** Loader helper: fills a range with a repeating pattern (e.g. `brk #0` trap padding). */
+  public fillPattern(addr: number, length: number, pattern: readonly number[]): void {
+    const plen: number = pattern.length;
+    for (let i = 0; i < length; i++) {
+      const a: number = addr + i;
+      const page = this.pages.get(Math.floor(a / EMU_PAGE_SIZE));
+      if (page !== undefined && page.data.length === EMU_PAGE_SIZE) {
+        page.data[a & EMU_PAGE_MASK] = pattern[i % plen] as number;
+      }
+    }
+  }
+
+  private setFault(signal: number, code: number, addr: number): false {
+    this.lastFault = { signal, code, addr };
+    return false;
+  }
+
+  private checkWatch(addr: number, len: number, isWrite: boolean): void {
+    if (this.watchSlots.length === 0) return;
+    const end: number = addr + len;
+    for (let i = 0; i < this.watchSlots.length; i++) {
+      const w = this.watchSlots[i] as WatchSlotSpec;
+      if (!isWrite && !w.onRead) continue;
+      if (addr < w.addr + w.len && end > w.addr) {
+        this.pendingWatches.push({ slot: w.slot, addr: w.addr });
+      }
+    }
+  }
+
+  /** Fetches a 32-bit little-endian instruction at `pc` (must be 4-byte aligned and `PERM_X`). */
+  public fetchInsn(pc: number): number {
+    if (pc < 0 || (pc & 3) !== 0) {
+      this.setFault(SIGBUS, BUS_ADRALN, pc < 0 ? 0 : pc);
+      return -1;
+    }
+    const page = this.pages.get(Math.floor(pc / EMU_PAGE_SIZE));
+    if (page === undefined) {
+      this.setFault(SIGSEGV, SEGV_MAPERR, pc);
+      return -1;
+    }
+    if ((page.perms & PERM_X) === 0) {
+      this.setFault(SIGSEGV, SEGV_ACCERR, pc);
+      return -1;
+    }
+    const off: number = pc & EMU_PAGE_MASK;
+    const d: Uint8Array = page.data;
+    return (
+      ((d[off] as number) |
+        ((d[off + 1] as number) << 8) |
+        ((d[off + 2] as number) << 16) |
+        ((d[off + 3] as number) << 24)) >>>
+      0
+    );
+  }
+
+  public readU8(addr: number): number {
+    if (addr < 0) {
+      this.setFault(SIGSEGV, SEGV_MAPERR, 0);
+      return -1;
+    }
+    const page = this.pages.get(Math.floor(addr / EMU_PAGE_SIZE));
+    if (page === undefined) {
+      this.setFault(SIGSEGV, SEGV_MAPERR, addr);
+      return -1;
+    }
+    if ((page.perms & PERM_R) === 0) {
+      this.setFault(SIGSEGV, SEGV_ACCERR, addr);
+      return -1;
+    }
+    this.checkWatch(addr, 1, false);
+    return page.data[addr & EMU_PAGE_MASK] as number;
+  }
+
+  public readU16(addr: number): number {
+    if (addr < 0) {
+      this.setFault(SIGSEGV, SEGV_MAPERR, 0);
+      return -1;
+    }
+    const off: number = addr & EMU_PAGE_MASK;
+    if (off <= EMU_PAGE_SIZE - 2) {
+      const page = this.pages.get(Math.floor(addr / EMU_PAGE_SIZE));
+      if (page === undefined) {
+        this.setFault(SIGSEGV, SEGV_MAPERR, addr);
+        return -1;
+      }
+      if ((page.perms & PERM_R) === 0) {
+        this.setFault(SIGSEGV, SEGV_ACCERR, addr);
+        return -1;
+      }
+      this.checkWatch(addr, 2, false);
+      const d: Uint8Array = page.data;
+      return ((d[off] as number) | ((d[off + 1] as number) << 8)) >>> 0;
+    }
+    const b0: number = this.readU8NoWatch(addr);
+    if (b0 < 0) return -1;
+    const b1: number = this.readU8NoWatch(addr + 1);
+    if (b1 < 0) return -1;
+    this.checkWatch(addr, 2, false);
+    return (b0 | (b1 << 8)) >>> 0;
+  }
+
+  public readU32(addr: number): number {
+    if (addr < 0) {
+      this.setFault(SIGSEGV, SEGV_MAPERR, 0);
+      return -1;
+    }
+    const off: number = addr & EMU_PAGE_MASK;
+    if (off <= EMU_PAGE_SIZE - 4) {
+      const page = this.pages.get(Math.floor(addr / EMU_PAGE_SIZE));
+      if (page === undefined) {
+        this.setFault(SIGSEGV, SEGV_MAPERR, addr);
+        return -1;
+      }
+      if ((page.perms & PERM_R) === 0) {
+        this.setFault(SIGSEGV, SEGV_ACCERR, addr);
+        return -1;
+      }
+      this.checkWatch(addr, 4, false);
+      const d: Uint8Array = page.data;
+      return (
+        ((d[off] as number) |
+          ((d[off + 1] as number) << 8) |
+          ((d[off + 2] as number) << 16) |
+          ((d[off + 3] as number) << 24)) >>>
+        0
+      );
+    }
+    const b0: number = this.readU8NoWatch(addr);
+    if (b0 < 0) return -1;
+    const b1: number = this.readU8NoWatch(addr + 1);
+    if (b1 < 0) return -1;
+    const b2: number = this.readU8NoWatch(addr + 2);
+    if (b2 < 0) return -1;
+    const b3: number = this.readU8NoWatch(addr + 3);
+    if (b3 < 0) return -1;
+    this.checkWatch(addr, 4, false);
+    return (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
+  }
+
+  /** Reads 64-bit little-endian integer into `MEM_U64[0..1]`; returns false on fault. */
+  public readU64(addr: number): boolean {
+    if (addr < 0) return this.setFault(SIGSEGV, SEGV_MAPERR, 0);
+    const off: number = addr & EMU_PAGE_MASK;
+    if (off <= EMU_PAGE_SIZE - 8) {
+      const page = this.pages.get(Math.floor(addr / EMU_PAGE_SIZE));
+      if (page === undefined) return this.setFault(SIGSEGV, SEGV_MAPERR, addr);
+      if ((page.perms & PERM_R) === 0) return this.setFault(SIGSEGV, SEGV_ACCERR, addr);
+      this.checkWatch(addr, 8, false);
+      const d: Uint8Array = page.data;
+      MEM_U64[0] =
+        ((d[off] as number) |
+          ((d[off + 1] as number) << 8) |
+          ((d[off + 2] as number) << 16) |
+          ((d[off + 3] as number) << 24)) >>>
+        0;
+      MEM_U64[1] =
+        ((d[off + 4] as number) |
+          ((d[off + 5] as number) << 8) |
+          ((d[off + 6] as number) << 16) |
+          ((d[off + 7] as number) << 24)) >>>
+        0;
+      return true;
+    }
+    let lo: number = 0;
+    let hi: number = 0;
+    for (let i = 0; i < 4; i++) {
+      const b: number = this.readU8NoWatch(addr + i);
+      if (b < 0) return false;
+      lo = (lo | (b << (i * 8))) >>> 0;
+    }
+    for (let i = 0; i < 4; i++) {
+      const b: number = this.readU8NoWatch(addr + 4 + i);
+      if (b < 0) return false;
+      hi = (hi | (b << (i * 8))) >>> 0;
+    }
+    this.checkWatch(addr, 8, false);
+    MEM_U64[0] = lo;
+    MEM_U64[1] = hi;
+    return true;
+  }
+
+  public writeU8(addr: number, val: number): boolean {
+    if (addr < 0) return this.setFault(SIGSEGV, SEGV_MAPERR, 0);
+    const page = this.pages.get(Math.floor(addr / EMU_PAGE_SIZE));
+    if (page === undefined) return this.setFault(SIGSEGV, SEGV_MAPERR, addr);
+    if ((page.perms & PERM_W) === 0) return this.setFault(SIGSEGV, SEGV_ACCERR, addr);
+    page.data[addr & EMU_PAGE_MASK] = val & 0xff;
+    this.checkWatch(addr, 1, true);
+    return true;
+  }
+
+  public writeU16(addr: number, val: number): boolean {
+    if (addr < 0) return this.setFault(SIGSEGV, SEGV_MAPERR, 0);
+    const off: number = addr & EMU_PAGE_MASK;
+    if (off <= EMU_PAGE_SIZE - 2) {
+      const page = this.pages.get(Math.floor(addr / EMU_PAGE_SIZE));
+      if (page === undefined) return this.setFault(SIGSEGV, SEGV_MAPERR, addr);
+      if ((page.perms & PERM_W) === 0) return this.setFault(SIGSEGV, SEGV_ACCERR, addr);
+      const d: Uint8Array = page.data;
+      d[off] = val & 0xff;
+      d[off + 1] = (val >>> 8) & 0xff;
+      this.checkWatch(addr, 2, true);
+      return true;
+    }
+    if (!this.checkWriteRange(addr, 2)) return false;
+    this.writeU8NoWatch(addr, val & 0xff);
+    this.writeU8NoWatch(addr + 1, (val >>> 8) & 0xff);
+    this.checkWatch(addr, 2, true);
+    return true;
+  }
+
+  public writeU32(addr: number, val: number): boolean {
+    if (addr < 0) return this.setFault(SIGSEGV, SEGV_MAPERR, 0);
+    const off: number = addr & EMU_PAGE_MASK;
+    if (off <= EMU_PAGE_SIZE - 4) {
+      const page = this.pages.get(Math.floor(addr / EMU_PAGE_SIZE));
+      if (page === undefined) return this.setFault(SIGSEGV, SEGV_MAPERR, addr);
+      if ((page.perms & PERM_W) === 0) return this.setFault(SIGSEGV, SEGV_ACCERR, addr);
+      const d: Uint8Array = page.data;
+      d[off] = val & 0xff;
+      d[off + 1] = (val >>> 8) & 0xff;
+      d[off + 2] = (val >>> 16) & 0xff;
+      d[off + 3] = (val >>> 24) & 0xff;
+      this.checkWatch(addr, 4, true);
+      return true;
+    }
+    if (!this.checkWriteRange(addr, 4)) return false;
+    this.writeU8NoWatch(addr, val & 0xff);
+    this.writeU8NoWatch(addr + 1, (val >>> 8) & 0xff);
+    this.writeU8NoWatch(addr + 2, (val >>> 16) & 0xff);
+    this.writeU8NoWatch(addr + 3, (val >>> 24) & 0xff);
+    this.checkWatch(addr, 4, true);
+    return true;
+  }
+
+  public writeU64(addr: number, lo: number, hi: number): boolean {
+    if (addr < 0) return this.setFault(SIGSEGV, SEGV_MAPERR, 0);
+    const off: number = addr & EMU_PAGE_MASK;
+    if (off <= EMU_PAGE_SIZE - 8) {
+      const page = this.pages.get(Math.floor(addr / EMU_PAGE_SIZE));
+      if (page === undefined) return this.setFault(SIGSEGV, SEGV_MAPERR, addr);
+      if ((page.perms & PERM_W) === 0) return this.setFault(SIGSEGV, SEGV_ACCERR, addr);
+      const d: Uint8Array = page.data;
+      d[off] = lo & 0xff;
+      d[off + 1] = (lo >>> 8) & 0xff;
+      d[off + 2] = (lo >>> 16) & 0xff;
+      d[off + 3] = (lo >>> 24) & 0xff;
+      d[off + 4] = hi & 0xff;
+      d[off + 5] = (hi >>> 8) & 0xff;
+      d[off + 6] = (hi >>> 16) & 0xff;
+      d[off + 7] = (hi >>> 24) & 0xff;
+      this.checkWatch(addr, 8, true);
+      return true;
+    }
+    if (!this.checkWriteRange(addr, 8)) return false;
+    for (let i = 0; i < 4; i++) this.writeU8NoWatch(addr + i, (lo >>> (i * 8)) & 0xff);
+    for (let i = 0; i < 4; i++) this.writeU8NoWatch(addr + 4 + i, (hi >>> (i * 8)) & 0xff);
+    this.checkWatch(addr, 8, true);
+    return true;
+  }
+
+  private readU8NoWatch(addr: number): number {
+    const page = this.pages.get(Math.floor(addr / EMU_PAGE_SIZE));
+    if (page === undefined) {
+      this.setFault(SIGSEGV, SEGV_MAPERR, addr);
+      return -1;
+    }
+    if ((page.perms & PERM_R) === 0) {
+      this.setFault(SIGSEGV, SEGV_ACCERR, addr);
+      return -1;
+    }
+    return page.data[addr & EMU_PAGE_MASK] as number;
+  }
+
+  private checkWriteRange(addr: number, len: number): boolean {
+    for (let i = 0; i < len; i++) {
+      const a: number = addr + i;
+      const page = this.pages.get(Math.floor(a / EMU_PAGE_SIZE));
+      if (page === undefined) return this.setFault(SIGSEGV, SEGV_MAPERR, a);
+      if ((page.perms & PERM_W) === 0) return this.setFault(SIGSEGV, SEGV_ACCERR, a);
+    }
+    return true;
+  }
+
+  private writeU8NoWatch(addr: number, val: number): void {
+    const page = this.pages.get(Math.floor(addr / EMU_PAGE_SIZE));
+    if (page !== undefined) {
+      page.data[addr & EMU_PAGE_MASK] = val & 0xff;
+    }
+  }
+
+  /** Syscall helper: reads `len` readable guest bytes, or null on EFAULT. */
+  public readGuestBytes(addr: number, len: number): Uint8Array | null {
+    if (addr < 0 || len < 0) return null;
+    const out = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      const a: number = addr + i;
+      const page = this.pages.get(Math.floor(a / EMU_PAGE_SIZE));
+      if (page === undefined || (page.perms & PERM_R) === 0) return null;
+      out[i] = page.data[a & EMU_PAGE_MASK] as number;
+    }
+    return out;
+  }
+
+  /** Syscall helper: reads a NUL-terminated UTF-8 string up to `maxLen` bytes, or null on EFAULT. */
+  public readCString(addr: number, maxLen: number = 4096): string | null {
+    if (addr < 0) return null;
+    const bytes: number[] = [];
+    for (let i = 0; i < maxLen; i++) {
+      const a: number = addr + i;
+      const page = this.pages.get(Math.floor(a / EMU_PAGE_SIZE));
+      if (page === undefined || (page.perms & PERM_R) === 0) return null;
+      const b: number = page.data[a & EMU_PAGE_MASK] as number;
+      if (b === 0) break;
+      bytes.push(b);
+    }
+    return new TextDecoder("utf-8").decode(Uint8Array.from(bytes));
+  }
+
+  /** Syscall helper: writes `src[0..len)` into writable guest memory, or false on EFAULT. */
+  public writeGuestBytes(addr: number, src: Uint8Array, len: number = src.length): boolean {
+    if (addr < 0 || len < 0) return false;
+    for (let i = 0; i < len; i++) {
+      const a: number = addr + i;
+      const page = this.pages.get(Math.floor(a / EMU_PAGE_SIZE));
+      if (page === undefined || (page.perms & PERM_W) === 0) return false;
+    }
+    for (let i = 0; i < len; i++) {
+      const a: number = addr + i;
+      const page = this.pages.get(Math.floor(a / EMU_PAGE_SIZE)) as PageEntry;
+      page.data[a & EMU_PAGE_MASK] = src[i] as number;
+    }
+    return true;
+  }
+
+  /** Reads up to 64 readable bytes starting at `sp` as lowercase hex for fault reports. */
+  public dumpStackHex(sp: number): string {
+    if (sp < 0) return "";
+    let out: string = "";
+    for (let i = 0; i < 64; i++) {
+      const a: number = sp + i;
+      const page = this.pages.get(Math.floor(a / EMU_PAGE_SIZE));
+      if (page === undefined || (page.perms & PERM_R) === 0) break;
+      out += (page.data[a & EMU_PAGE_MASK] as number).toString(16).padStart(2, "0");
+    }
+    return out;
+  }
+}

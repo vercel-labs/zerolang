@@ -1,0 +1,646 @@
+/**
+ * Built-in pure-TypeScript AArch64 (`linux-aarch64`) emulator tests.
+ *
+ * Exercises `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `create`/`write`/`test`,
+ * fault classification, breakpoints/watchpoints, syscall allowlists, `/fixture` and
+ * `/output` confinement, scalar ALU/bitfield/multiply/divide, and scalar FP/NEON
+ * under both Node and the `scriptc --strict` binary on any host architecture or OS.
+ */
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+
+import {
+  CODE_OFFSET,
+  COUNT_NEWLINES_LEAF,
+  DATA_VA,
+  HELLO_CODE,
+  HELLO_MESSAGE,
+  LENGTH_LEAF,
+  SPIN_LEAF,
+  SVC_LEAF,
+  WRAPPED_COUNT,
+  WRAPPED_LENGTH,
+  arm64Elf,
+  hexBytes,
+} from "./emu/arm64-fixture.ts";
+import { runCli } from "./harness.ts";
+
+/** `mov x0, #42` ; `mov x8, #94 (exit_group)` ; `svc #0` */
+const EXIT_42: string = "400580d2 c80b80d2 010000d4";
+
+/** `ldr x0, [sp]` (argc) ; `mov x8, #94` ; `svc #0` */
+const EXIT_ARGC: string = "e00340f9 c80b80d2 010000d4";
+
+/** `sub sp, sp, #16` ; `read(0, sp, 1)` ; `ldrb w0, [sp]` ; `exit_group(w0)` */
+const READ_STDIN_EXIT: string =
+  "ff4300d1 000080d2 e1030091 220080d2 e80780d2 010000d4 e0034039 c80b80d2 010000d4";
+
+/** `openat(AT_FDCWD=-100, argv[1], O_RDONLY=0, 0)` ; `exit_group(fd)` */
+const OPEN_ARGV1_RDONLY: string =
+  "600c8092 e10b40f9 020080d2 030080d2 080780d2 010000d4 c80b80d2 010000d4";
+
+/** `openat(AT_FDCWD=-100, argv[1], O_WRONLY=1, 0)` ; `exit_group(fd)` */
+const OPEN_ARGV1_WRONLY: string =
+  "600c8092 e10b40f9 220080d2 030080d2 080780d2 010000d4 c80b80d2 010000d4";
+
+/** `openat(-100, argv[1], O_WRONLY|O_CREAT|O_TRUNC=0x241, 0644)` ; `write(fd, 0x402000, 3)` ; `close(fd)` ; `exit_group(0)` */
+const CREATE_WRITE_ARGV1: string =
+  "600c8092 e10b40f9 224880d2 833480d2 080780d2 010000d4 e90300aa " +
+  "010084d2 0108a0f2 620080d2 080880d2 010000d4 e00309aa 280780d2 010000d4 000080d2 c80b80d2 010000d4";
+
+/** `getpid()` (`x8=172`) ; `exit_group(0)` */
+const GETPID: string = "881580d2 010000d4 000080d2 c80b80d2 010000d4";
+
+/** `mov x0, #0` ; `ldr x0, [x0]` — SIGSEGV `null-near-deref` at offset 4 */
+const READ_NULL: string = "000080d2 000040f9";
+
+/** `movz x0, #0x1000` ; `movk x0, #0x40, lsl #16` ; `str w0, [x0]` — SIGSEGV `code-write-wx` at offset 8 */
+const WRITE_CODE: string = "000082d2 0008a0f2 000000b9";
+
+/** `movz x9, #0x1, lsl #16` (64 KiB) ; `sub sp, sp, x9` ; `str xzr, [sp]` — SIGSEGV `stack-guard-overflow` at offset 8 */
+const HIT_STACK_GUARD: string = "2900a0d2 ff6329cb ff0300f9";
+
+/** `sub sp, sp, #8` ; `ldr x0, [sp]` — SIGBUS at offset 4 */
+const UNALIGNED_SP: string = "ff2300d1 e00340f9";
+
+/** `brk #0` — SIGTRAP at offset 0 */
+const TRAP_BRK: string = "000020d4";
+
+/** `sub sp, sp, #16`; `read(0, sp, 1)`; `cbz x0, +16 (exit)`; `ldrb w1, [sp]`; `cmp w1, #0x42 ('B')`; `b.ne +8`; `mov x2, #0`; `ldr x2, [x2]`; `mov x0, #0`; `mov x8, #94`; `svc #0` */
+const CRASH_ON_B: string =
+  "ff4300d1 000080d2 e1030091 220080d2 e80780d2 010000d4 " +
+  "c00000b4 e1034039 3f080171 61000054 020080d2 420040f9 " +
+  "000080d2 c80b80d2 010000d4";
+
+/** Writes a static PIE (`ET_DYN`) arm64 ELF64 image with entry at 0x1000. */
+function arm64PieElf(codeHex: string): Uint8Array {
+  const code = hexBytes(codeHex);
+  const out = new Uint8Array(0x1000 + code.length);
+  out[0] = 0x7f; out[1] = 0x45; out[2] = 0x4c; out[3] = 0x46;
+  out[4] = 2; out[5] = 1; out[6] = 1;
+  const view = new DataView(out.buffer);
+  view.setUint16(16, 3, true); // ET_DYN
+  view.setUint16(18, 183, true); // EM_AARCH64
+  view.setUint32(20, 1, true);
+  view.setUint32(24, 0x1000, true); // e_entry
+  view.setUint32(32, 64, true); // e_phoff
+  view.setUint16(52, 64, true);
+  view.setUint16(54, 56, true);
+  view.setUint16(56, 2, true);
+  // PH0: PT_LOAD R 0..0x200 at 0x0
+  view.setUint32(64, 1, true);
+  view.setUint32(68, 4, true);
+  view.setUint32(96, 0x200, true);
+  view.setUint32(104, 0x200, true);
+  view.setUint32(112, 0x1000, true);
+  // PH1: PT_LOAD RX 0x1000.. at 0x1000
+  const p1 = 64 + 56;
+  view.setUint32(p1, 1, true);
+  view.setUint32(p1 + 4, 5, true);
+  view.setUint32(p1 + 8, 0x1000, true);
+  view.setUint32(p1 + 16, 0x1000, true);
+  view.setUint32(p1 + 24, 0x1000, true);
+  view.setUint32(p1 + 32, code.length, true);
+  view.setUint32(p1 + 40, code.length, true);
+  view.setUint32(p1 + 48, 0x1000, true);
+  out.set(code, 0x1000);
+  return out;
+}
+
+function compactHex(text: string): string {
+  return text.replace(/\s+/g, "");
+}
+
+let scratch: string = "";
+
+before(() => {
+  scratch = mkdtempSync(join(tmpdir(), "zerolang-arm64-emu-"));
+});
+
+after(() => {
+  if (scratch !== "") rmSync(scratch, { recursive: true, force: true });
+});
+
+test("run-leaf --target linux-aarch64 verifies and executes leaves", () => {
+  const r1 = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--code-hex", compactHex(LENGTH_LEAF),
+    "--stdin-hex", "6162636465",
+    "--json",
+  ]);
+  assert.equal(r1.status, 0, r1.stdout + r1.stderr);
+  const j1 = JSON.parse(r1.stdout) as { ok: boolean; outcome: string; verified: boolean; resultDec: string };
+  assert.equal(j1.ok, true);
+  assert.equal(j1.outcome, "returned");
+  assert.equal(j1.verified, true);
+  assert.equal(j1.resultDec, "5");
+
+  const r2 = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--code-hex", compactHex(COUNT_NEWLINES_LEAF),
+    "--stdin-hex", "610a62620a6363630a64",
+    "--json",
+  ]);
+  assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+  const j2 = JSON.parse(r2.stdout) as { ok: boolean; outcome: string; verified: boolean; resultDec: string };
+  assert.equal(j2.ok, true);
+  assert.equal(j2.verified, true);
+  assert.equal(j2.resultDec, "3");
+});
+
+test("run-leaf --target linux-aarch64 refuses disallowed leaves and reports unverified faults", () => {
+  // Refused by verifier before execution.
+  const refused = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--code-hex", compactHex(SVC_LEAF),
+    "--json",
+  ]);
+  assert.equal(refused.status, 1);
+  const rj = JSON.parse(refused.stdout) as { ok: boolean; error: string; code: string };
+  assert.equal(rj.ok, false);
+  assert.equal(rj.error, "unverified");
+  assert.equal(rj.code, "opcode-not-allowed");
+
+  // Unknown target exits 2.
+  const badTarget = runCli(["run-leaf", "--target", "linux-riscv64", "--code-hex", "c0035fd6"]);
+  assert.equal(badTarget.status, 2);
+
+  // Unverified svc #0 -> seccomp / SIGSYS.
+  const seccomp = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--unverified",
+    "--code-hex", compactHex(SVC_LEAF),
+    "--json",
+  ]);
+  assert.equal(seccomp.status, 1);
+  const sj = JSON.parse(seccomp.stdout) as { outcome: string; signalName: string; verified: boolean };
+  assert.equal(sj.outcome, "seccomp");
+  assert.equal(sj.signalName, "SIGSYS");
+  assert.equal(sj.verified, false);
+
+  // Unverified brk #0 -> trap / SIGTRAP.
+  const trap = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--unverified",
+    "--code-hex", compactHex(TRAP_BRK),
+    "--json",
+  ]);
+  assert.equal(trap.status, 1);
+  const tj = JSON.parse(trap.stdout) as { outcome: string; signalName: string };
+  assert.equal(tj.outcome, "trap");
+  assert.equal(tj.signalName, "SIGTRAP");
+
+  // Unverified null deref -> fault / SIGSEGV / null-near-deref at offset 4.
+  const nullDeref = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--unverified",
+    "--code-hex", compactHex(READ_NULL),
+    "--json",
+  ]);
+  assert.equal(nullDeref.status, 1);
+  const nj = JSON.parse(nullDeref.stdout) as {
+    outcome: string;
+    signalName: string;
+    faultClass: string;
+    fault: { offset: number };
+  };
+  assert.equal(nj.outcome, "fault");
+  assert.equal(nj.signalName, "SIGSEGV");
+  assert.equal(nj.faultClass, "null-near-deref");
+  assert.equal(nj.fault.offset, 4);
+
+  // Unverified input OOB read past end -> input-oob-past-end (`ldrb w2, [x0, x1]`).
+  const oob = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--unverified",
+    "--code-hex", "02686138c0035fd6",
+    "--stdin-hex", "4142",
+    "--json",
+  ]);
+  assert.equal(oob.status, 1);
+  const oj = JSON.parse(oob.stdout) as { outcome: string; faultClass: string };
+  assert.equal(oj.outcome, "fault");
+  assert.equal(oj.faultClass, "input-oob-past-end");
+
+  // Unverified write to read-only input -> input-write-readonly (`strb w1, [x0]`).
+  const ro = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--unverified",
+    "--code-hex", "01000039c0035fd6",
+    "--stdin-hex", "4142",
+    "--json",
+  ]);
+  assert.equal(ro.status, 1);
+  const roj = JSON.parse(ro.stdout) as { outcome: string; faultClass: string };
+  assert.equal(roj.outcome, "fault");
+  assert.equal(roj.faultClass, "input-write-readonly");
+
+  // Unaligned SP -> SIGBUS.
+  const bus = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--unverified",
+    "--code-hex", compactHex(UNALIGNED_SP),
+    "--json",
+  ]);
+  assert.equal(bus.status, 1);
+  const bj = JSON.parse(bus.stdout) as { outcome: string; signalName: string };
+  assert.equal(bj.outcome, "fault");
+  assert.equal(bj.signalName, "SIGBUS");
+
+  // Illegal instruction 0x00000000 -> SIGILL.
+  const ill = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--unverified",
+    "--code-hex", "00000000",
+    "--json",
+  ]);
+  assert.equal(ill.status, 1);
+  const ij = JSON.parse(ill.stdout) as { outcome: string; signalName: string };
+  assert.equal(ij.outcome, "fault");
+  assert.equal(ij.signalName, "SIGILL");
+});
+
+test("trace-leaf --target linux-aarch64 traces registers, checks --predict, and enforces --max-steps", () => {
+  const predOk = join(scratch, "pred-ok.json");
+  writeFileSync(
+    predOk,
+    JSON.stringify({
+      steps: [
+        { offset: 0, x1: "0x4" },
+        { offset: 4, x0: "0x4" },
+      ],
+    }),
+  );
+  const rOk = runCli([
+    "trace-leaf",
+    "--target", "linux-aarch64",
+    "--code-hex", compactHex(LENGTH_LEAF),
+    "--stdin-hex", "01020304",
+    "--predict", predOk,
+    "--json",
+  ]);
+  assert.equal(rOk.status, 0, rOk.stdout + rOk.stderr);
+  const jOk = JSON.parse(rOk.stdout) as {
+    ok: boolean;
+    steps: number;
+    trace: { offset: number; x0: string; x1: string }[];
+    diff: { ok: boolean };
+  };
+  assert.equal(jOk.ok, true);
+  assert.equal(jOk.steps, 2);
+  assert.equal(jOk.trace[0]?.offset, 0);
+  assert.equal(jOk.trace[1]?.x0, "0x4");
+  assert.equal(jOk.diff.ok, true);
+
+  const predBad = join(scratch, "pred-bad.json");
+  writeFileSync(
+    predBad,
+    JSON.stringify({
+      steps: [
+        { offset: 0, x1: "0x4" },
+        { offset: 4, x0: "0x99" },
+      ],
+    }),
+  );
+  const rBad = runCli([
+    "trace-leaf",
+    "--target", "linux-aarch64",
+    "--code-hex", compactHex(LENGTH_LEAF),
+    "--stdin-hex", "01020304",
+    "--predict", predBad,
+    "--json",
+  ]);
+  assert.equal(rBad.status, 1);
+  const jBad = JSON.parse(rBad.stdout) as { diff: { ok: boolean; reason: string; field: string } };
+  assert.equal(jBad.diff.ok, false);
+  assert.equal(jBad.diff.reason, "register");
+  assert.equal(jBad.diff.field, "x0");
+
+  // Step limit stops infinite loop `b .`
+  const spin = runCli([
+    "trace-leaf",
+    "--target", "linux-aarch64",
+    "--unverified",
+    "--code-hex", compactHex(SPIN_LEAF),
+    "--max-steps", "16",
+    "--json",
+  ]);
+  assert.equal(spin.status, 1);
+  const spj = JSON.parse(spin.stdout) as { outcome: string; steps: number };
+  assert.equal(spj.outcome, "step-limit");
+  assert.equal(spj.steps, 16);
+});
+
+test("breakpoints and watchpoints work on arm64 leaves", () => {
+  // Break at offset 4 (`ret`) in LENGTH_LEAF.
+  const bp = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--code-hex", compactHex(LENGTH_LEAF),
+    "--stdin-hex", "616263",
+    "--break-offset", "4",
+    "--json",
+  ]);
+  assert.equal(bp.status, 0, bp.stdout + bp.stderr);
+  const bpj = JSON.parse(bp.stdout) as {
+    ok: boolean;
+    resultDec: string;
+    hwBreakpoints: number;
+    hwSlots: { hits: number; offset: number }[];
+    hwHits: { offset: number; kind: string }[];
+  };
+  assert.equal(bpj.ok, true);
+  assert.equal(bpj.resultDec, "3");
+  assert.equal(bpj.hwBreakpoints, 1);
+  assert.equal(bpj.hwSlots[0]?.hits, 1);
+  assert.equal(bpj.hwHits[0]?.offset, 4);
+
+  // Breakpoint outside code refused with exit 2.
+  const badBp = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--code-hex", compactHex(LENGTH_LEAF),
+    "--break-offset", "64",
+    "--json",
+  ]);
+  assert.equal(badBp.status, 2);
+
+  // Watchpoint on stack slot (`0x3000fff0`, 8 bytes, write): `sub sp, sp, #16; str x1, [sp]; add sp, sp, #16; mov x0, x1; ret`
+  const stackStore = "ff4300d1 e10300f9 ff430091 e00301aa c0035fd6";
+  const wp = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--unverified",
+    "--code-hex", compactHex(stackStore),
+    "--stdin-hex", "6162",
+    "--watch-addr", "0x3000fff0:8:w",
+    "--json",
+  ]);
+  assert.equal(wp.status, 0, wp.stdout + wp.stderr);
+  const wpj = JSON.parse(wp.stdout) as {
+    ok: boolean;
+    hwSlots: { hits: number; kind: string }[];
+    hwHits: { offset: number; kind: string }[];
+  };
+  assert.equal(wpj.ok, true);
+  assert.equal(wpj.hwSlots[0]?.hits, 1);
+  assert.equal(wpj.hwHits[0]?.kind, "write");
+  assert.equal(wpj.hwHits[0]?.offset, 8);
+});
+
+test("run-elf executes static ET_EXEC and ET_DYN EM_AARCH64 binaries with syscalls and isolation", () => {
+  const helloPath = join(scratch, "hello.elf");
+  writeFileSync(
+    helloPath,
+    arm64Elf({ codeHex: HELLO_CODE, dataHex: Buffer.from(HELLO_MESSAGE).toString("hex") }),
+  );
+  const rh = runCli(["run-elf", "--elf", helloPath, "--json"]);
+  assert.equal(rh.status, 0, rh.stdout + rh.stderr);
+  const jh = JSON.parse(rh.stdout) as { ok: boolean; outcome: string; exit: number; stdout: string };
+  assert.equal(jh.ok, true);
+  assert.equal(jh.outcome, "exited");
+  assert.equal(jh.exit, 0);
+  assert.equal(Buffer.from(jh.stdout, "hex").toString("utf8"), "hello\n");
+
+  const countPath = join(scratch, "count.elf");
+  writeFileSync(countPath, arm64Elf({ codeHex: WRAPPED_COUNT.codeHex, dataHex: WRAPPED_COUNT.dataHex }));
+  const rc = runCli(["run-elf", "--elf", countPath, "--json"]);
+  assert.equal(rc.status, 0, rc.stdout + rc.stderr);
+  assert.equal((JSON.parse(rc.stdout) as { exit: number }).exit, 3);
+
+  const argcPath = join(scratch, "argc.elf");
+  writeFileSync(argcPath, arm64Elf({ codeHex: EXIT_ARGC }));
+  const ra = runCli(["run-elf", "--elf", argcPath, "--argv", "one", "--argv", "two", "--json"]);
+  assert.equal(ra.status, 0, ra.stdout + ra.stderr);
+  assert.equal((JSON.parse(ra.stdout) as { exit: number }).exit, 3);
+
+  const stdinPath = join(scratch, "stdin.elf");
+  writeFileSync(stdinPath, arm64Elf({ codeHex: READ_STDIN_EXIT }));
+  const rs = runCli(["run-elf", "--elf", stdinPath, "--stdin-hex", "2a", "--json"]);
+  assert.equal(rs.status, 0, rs.stdout + rs.stderr);
+  assert.equal((JSON.parse(rs.stdout) as { exit: number }).exit, 42);
+
+  // Static PIE ET_DYN ELF64
+  const piePath = join(scratch, "pie42.elf");
+  writeFileSync(piePath, arm64PieElf(EXIT_42));
+  const rp = runCli(["run-elf", "--elf", piePath, "--json"]);
+  assert.equal(rp.status, 0, rp.stdout + rp.stderr);
+  assert.equal((JSON.parse(rp.stdout) as { exit: number }).exit, 42);
+
+  // Syscall allowlist: getpid denied under default elf-static, allowed when declared
+  const pidPath = join(scratch, "getpid.elf");
+  writeFileSync(pidPath, arm64Elf({ codeHex: GETPID }));
+  const rDenied = runCli(["run-elf", "--elf", pidPath, "--json"]);
+  assert.equal(rDenied.status, 1);
+  assert.equal((JSON.parse(rDenied.stdout) as { outcome: string; signalName: string }).outcome, "seccomp");
+  const rAllowed = runCli(["run-elf", "--elf", pidPath, "--allow-syscalls", "getpid,exit_group", "--json"]);
+  assert.equal(rAllowed.status, 0, rAllowed.stdout + rAllowed.stderr);
+  assert.equal((JSON.parse(rAllowed.stdout) as { ok: boolean }).ok, true);
+
+  // Fixture (read-only) and output (read-write) isolation
+  const fixDir = join(scratch, "fix");
+  const outDir = join(scratch, "out");
+  mkdirSync(fixDir, { recursive: true });
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(join(fixDir, "data.txt"), "abc");
+
+  const openRoPath = join(scratch, "open-ro.elf");
+  writeFileSync(openRoPath, arm64Elf({ codeHex: OPEN_ARGV1_RDONLY }));
+  const rFixRo = runCli(["run-elf", "--elf", openRoPath, "--fixture-dir", fixDir, "--argv", "/fixture/data.txt", "--json"]);
+  assert.equal(rFixRo.status, 0, rFixRo.stdout + rFixRo.stderr);
+  assert.equal((JSON.parse(rFixRo.stdout) as { exit: number }).exit, 3); // fd 3
+
+  // Host path outside /fixture is invisible (-ENOENT -> 254 as exit & 0xff)
+  const rEscape = runCli(["run-elf", "--elf", openRoPath, "--fixture-dir", fixDir, "--argv", "/etc/passwd", "--json"]);
+  assert.equal(rEscape.status, 0);
+  assert.equal((JSON.parse(rEscape.stdout) as { exit: number }).exit, 254);
+
+  // Writing into /fixture is refused (-EROFS -> 226 as exit & 0xff)
+  const openWoPath = join(scratch, "open-wo.elf");
+  writeFileSync(openWoPath, arm64Elf({ codeHex: OPEN_ARGV1_WRONLY }));
+  const rFixWo = runCli(["run-elf", "--elf", openWoPath, "--fixture-dir", fixDir, "--argv", "/fixture/data.txt", "--json"]);
+  assert.equal(rFixWo.status, 0);
+  assert.equal((JSON.parse(rFixWo.stdout) as { exit: number }).exit, 226);
+
+  // Writing into /output creates the file with exact bytes
+  const createOutPath = join(scratch, "create-out.elf");
+  writeFileSync(createOutPath, arm64Elf({ codeHex: CREATE_WRITE_ARGV1, dataHex: "6f6b21" }));
+  const rOut = runCli(["run-elf", "--elf", createOutPath, "--output-dir", outDir, "--argv", "/output/out.txt", "--json"]);
+  assert.equal(rOut.status, 0, rOut.stdout + rOut.stderr);
+  assert.equal(readFileSync(join(outDir, "out.txt"), "utf8"), "ok!");
+});
+
+test("run-elf triages arm64 memory faults accurately", () => {
+  const cases: { name: string; code: string; wantClass: string; wantOff: number }[] = [
+    { name: "null", code: READ_NULL, wantClass: "null-near-deref", wantOff: CODE_OFFSET + 4 },
+    { name: "wx", code: WRITE_CODE, wantClass: "code-write-wx", wantOff: CODE_OFFSET + 8 },
+    { name: "stack", code: HIT_STACK_GUARD, wantClass: "stack-guard-overflow", wantOff: CODE_OFFSET + 8 },
+  ];
+  for (const c of cases) {
+    const p = join(scratch, `fault-${c.name}.elf`);
+    writeFileSync(p, arm64Elf({ codeHex: c.code }));
+    const res = runCli(["run-elf", "--elf", p, "--json"]);
+    assert.equal(res.status, 1);
+    const j = JSON.parse(res.stdout) as { outcome: string; faultClass: string; fault: { offset: number } };
+    assert.equal(j.outcome, "fault", c.name);
+    assert.equal(j.faultClass, c.wantClass, c.name);
+    assert.equal(j.fault.offset, c.wantOff, c.name);
+  }
+});
+
+test("fuzz runs against arm64 ELF images and finds crashes", () => {
+  const cleanPath = join(scratch, "fuzz-clean.elf");
+  writeFileSync(cleanPath, arm64Elf({ codeHex: WRAPPED_LENGTH.codeHex, dataHex: WRAPPED_LENGTH.dataHex }));
+  const rClean = runCli(["fuzz", "--elf", cleanPath, "--iterations", "10", "--seed", "7", "--json"]);
+  assert.equal(rClean.status, 0, rClean.stdout + rClean.stderr);
+  const jClean = JSON.parse(rClean.stdout) as { ok: boolean; cases: number; faults: unknown[] };
+  assert.equal(jClean.ok, true);
+  assert.equal(jClean.cases, 10);
+  assert.equal(jClean.faults.length, 0);
+
+  const crashPath = join(scratch, "fuzz-crash.elf");
+  writeFileSync(crashPath, arm64Elf({ codeHex: CRASH_ON_B }));
+  const seedPath = join(scratch, "seed-b.bin");
+  writeFileSync(seedPath, "B");
+  const rCrash = runCli([
+    "fuzz",
+    "--elf", crashPath,
+    "--stdin-seed", seedPath,
+    "--iterations", "5",
+    "--seed", "1",
+    "--json",
+  ]);
+  assert.equal(rCrash.status, 1, rCrash.stdout + rCrash.stderr);
+  const jCrash = JSON.parse(rCrash.stdout) as { ok: boolean; faults: { faultClass: string }[] };
+  assert.equal(jCrash.ok, false);
+  assert.ok(jCrash.faults.length >= 1);
+  assert.equal(jCrash.faults[0]?.faultClass, "null-near-deref");
+});
+
+test("project create, write, and test execute linux-aarch64 public test cases", () => {
+  const projDir = join(scratch, "arm64-proj");
+  const testsPass = join(scratch, "pass.json");
+  writeFileSync(
+    testsPass,
+    JSON.stringify({
+      cases: [
+        { name: "empty", stdin_hex: "", stdout: "0\n", exit: 0 },
+        { name: "three", stdin_hex: "610a62620a6363630a64", stdout: "3\n", exit: 0 },
+      ],
+    }),
+  );
+
+  const created = runCli([
+    "create",
+    projDir,
+    "--target", "linux-aarch64",
+    "--range", "leaf_main:0:128",
+    "--leaf", COUNT_NEWLINES_LEAF,
+    "--tests-file", testsPass,
+  ]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const tested = runCli(["test", "--project", projDir]);
+  assert.equal(tested.status, 0, tested.stdout + tested.stderr);
+  const tj = JSON.parse(tested.stdout) as { ok: boolean; executed: boolean; recorded_cases: number };
+  assert.equal(tj.ok, true);
+  assert.equal(tj.executed, true);
+  assert.equal(tj.recorded_cases, 2);
+
+  // Failing public case is refused by write.
+  const testsFail = join(scratch, "fail.json");
+  writeFileSync(
+    testsFail,
+    JSON.stringify({
+      cases: [{ name: "wrong", stdin_hex: "610a", stdout: "99\n", exit: 0 }],
+    }),
+  );
+  const writtenFail = runCli([
+    "write",
+    "--project", projDir,
+    "--range", "leaf_main",
+    "--leaf-hex", COUNT_NEWLINES_LEAF,
+    "--tests-file", testsFail,
+  ]);
+  assert.equal(writtenFail.status, 1);
+  const wj = JSON.parse(writtenFail.stdout) as { ok: boolean; code: string };
+  assert.equal(wj.ok, false);
+  assert.equal(wj.code, "case-failed");
+});
+
+test("scalar ALU, bitfields, multiply/divide, and FP/NEON instructions execute accurately", () => {
+  // Compute: x0 = ((len * 7) / 2) + clz(0x00ff0000) + ubfx(0xabcd, 4, 8)
+  // For len=10: (70 / 2) = 35; clz(0x00ff0000 on w2 = 8); ubfx(0xabcd, 4, 8) = 0xbc = 188 -> 35 + 8 + 188 = 231
+  //   mov x2, #7                -> e2 00 80 d2
+  //   mul x0, x1, x2            -> 20 7c 02 9b
+  //   lsr x0, x0, #1            -> 00 fc 41 d3  (ubfm x0, x0, #1, #63)
+  //   mov w2, #0x00ff, lsl #16  -> e2 1f a0 52
+  //   clz w2, w2                -> 42 10 c0 5a
+  //   add x0, x0, x2            -> 00 00 02 8b
+  //   mov w3, #0xabcd           -> a3 79 95 52
+  //   ubfx w3, w3, #4, #8       -> 63 2c 04 53  (ubfm w3, w3, #4, #11)
+  //   add x0, x0, x3            -> 00 00 03 8b
+  //   ret                       -> c0 03 5f d6
+  const aluHex = "e20080d2 207c029b 00fc41d3 e21fa052 4210c05a 0000028b a3799552 632c0453 0000038b c0035fd6";
+  const rAlu = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--code-hex", compactHex(aluHex),
+    "--stdin-hex", "00010203040506070809",
+    "--json",
+  ]);
+  assert.equal(rAlu.status, 0, rAlu.stdout + rAlu.stderr);
+  assert.equal((JSON.parse(rAlu.stdout) as { resultDec: string }).resultDec, "231");
+
+  // Scalar FP: scvtf d0, x1; fmov d1, #2.5 (imm8=0x04 -> 2.5? Wait: #2.0 is imm8=0x00, #3.0 is imm8=0x08 -> 10.0 * 3.0 = 30.0); fmul d0, d0, d1; fcvtzs x0, d0; ret
+  //   scvtf d0, x1              -> 20 00 62 9e
+  //   fmov  d1, #3.0            -> 01 10 61 1e  (imm8 = 0x08 -> sign=0, exp=0b10000000000=1024 -> 2^1 * 1.5 = 3.0)
+  //   fmul  d0, d0, d1          -> 00 08 61 1e
+  //   fcvtzs x0, d0             -> 00 00 78 9e
+  //   ret                       -> c0 03 5f d6
+  const fpHex = "2000629e 0110611e 0008611e 0000789e c0035fd6";
+  const rFp = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--unverified",
+    "--code-hex", compactHex(fpHex),
+    "--stdin-hex", "00010203040506070809",
+    "--json",
+  ]);
+  assert.equal(rFp.status, 0, rFp.stdout + rFp.stderr);
+  assert.equal((JSON.parse(rFp.stdout) as { resultDec: string }).resultDec, "30");
+
+  // NEON vector: dup v0.4s, w1 (4 lanes of 10); add v0.4s, v0.4s, v0.4s (4 lanes of 20); addv s0, v0.4s (80); fmov w0, s0; ret
+  //   dup  v0.4s, w1            -> 20 0c 04 4e
+  //   add  v0.4s, v0.4s, v0.4s  -> 00 84 a0 4e
+  //   addv s0, v0.4s            -> 00 b8 b1 4e
+  //   fmov w0, s0               -> 00 00 26 1e
+  //   ret                       -> c0 03 5f d6
+  const neonHex = "200c044e 0084a04e 00b8b14e 0000261e c0035fd6";
+  const rNeon = runCli([
+    "run-leaf",
+    "--target", "linux-aarch64",
+    "--unverified",
+    "--code-hex", compactHex(neonHex),
+    "--stdin-hex", "00010203040506070809",
+    "--json",
+  ]);
+  assert.equal(rNeon.status, 0, rNeon.stdout + rNeon.stderr);
+  assert.equal((JSON.parse(rNeon.stdout) as { resultDec: string }).resultDec, "80");
+
+  // Unused DATA_VA sanity check to keep import used cleanly
+  assert.equal(DATA_VA, 0x402000);
+});
