@@ -36,6 +36,33 @@ import { arm64AluBound, arm64ModifierBound } from "./alu.ts";
 import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
 import { validateContract, type ContractReturn, type RoutineContract, type SpanExpr } from "./schema.ts";
+import {
+  makeRatio,
+  maxDigits10,
+  polyAdd,
+  polyAddConst,
+  polyConst,
+  polyConstValue,
+  polyEqual,
+  polyGuaranteedNonNeg,
+  polyMul,
+  polyProvesLeq,
+  polyScale,
+  polySub,
+  polyVar,
+  ratioAdd,
+  ratioShr,
+  spanExprToPoly,
+  type Poly,
+  type PolyIneq,
+  type RatioBound,
+} from "./sym.ts";
+import {
+  certifyDfsBvhBuild,
+  certifyThreeCycleClip,
+  type DfsBvhBuildCert,
+  type ThreeCycleClipCert,
+} from "./invariants.ts";
 import { sha256Buffer, validateBundleDir } from "./validate.ts";
 
 export type CatalogVerifyFacts = {
@@ -70,6 +97,22 @@ type CatWalk = {
   sum: number;
 };
 
+type SymPtrWalk = {
+  counterReg: string;
+  initPoly: Poly;
+  stridePoly: Poly;
+};
+
+type SymPtrWalk2D = {
+  outerReg: string;
+  innerReg: string;
+  outerStridePoly: Poly;
+  innerStride: number;
+  initConst: number;
+  /** True after `inc outerReg` (when `innerReg == outerStridePoly`) until `innerReg` is reset to 0. */
+  awaitingInnerReset: boolean;
+};
+
 type PtrRegVal = {
   tag: "ptr";
   paramReg: string;
@@ -85,6 +128,24 @@ type PtrRegVal = {
   maxOffMinusSpan: number | null;
   nullable: boolean;
   walks: CatWalk[];
+  structType: string | null;
+  spanPoly: Poly | null;
+  offPoly: Poly | null;
+  offMaxPoly: Poly | null;
+  symWalks: SymPtrWalk[];
+  symWalks2D: SymPtrWalk2D[];
+  arenaStructParam: string | null;
+  arenaAlignPending: boolean;
+  arenaAlignOverflowOk: boolean;
+};
+
+type ArenaEndRegVal = {
+  tag: "arena_end";
+  baseReg: string;
+  arenaStructParam: string;
+  spanParamReg: string;
+  spanScale: number;
+  overflowOk: boolean;
 };
 
 type IntRegVal = {
@@ -98,6 +159,26 @@ type IntRegVal = {
   align: number;
   /** Parameter register whose entry value this register is proven equal to, or null. */
   exactParam: string | null;
+  /** Exact polynomial expression over entry parameters / runtime positive symbols. */
+  symExact: Poly | null;
+  /** Upper-bound polynomial expression (`val <= symMax`). */
+  symMax: Poly | null;
+  /** Set when `val == param(pow2MaskOf) - 1` and `pow2MaskOf` is proven a power of 2. */
+  pow2MaskOf: string | null;
+  /** True when `val == ~(2^k - 1)` after `not` of a verified power-of-two mask. */
+  notPow2Mask: boolean;
+  /** Deterministic snapshot ID for rational/div10 tracking. */
+  ratioId: number | null;
+  /** Rational upper bound `val <= (num / den) * base(baseId)`. */
+  ratio: RatioBound | null;
+  /** Register `cl` when `val <= (4/5) * (1 - 2^-v(cl)) * base(ratioId)`. */
+  geomShiftReg: string | null;
+  /** `ratioId` of value `x` when proven `val <= floor(x / 10)`. */
+  div10Of: number | null;
+  /** Proven upper bound on base-10 digits (0..20) when `val` is a wide u64/i64 or narrow int. */
+  maxDigits10: number | null;
+  /** Stack offset this value was loaded from (for guarded conditional stack slot facts). */
+  fromStackDisp: number | null;
 };
 
 type SavedRegVal = {
@@ -109,17 +190,46 @@ type OtherRegVal = {
   tag: "other";
 };
 
-type CatRegVal = PtrRegVal | IntRegVal | SavedRegVal | OtherRegVal;
+type CatRegVal = PtrRegVal | ArenaEndRegVal | IntRegVal | SavedRegVal | OtherRegVal;
 
 type SavedSlot = {
   reg: string;
   val: CatRegVal;
 };
 
+type StackSlotVal = {
+  width: number;
+  val: CatRegVal;
+};
+
+type CondSlotFact = {
+  guardDisp: number;
+  targetDisp: number;
+  width: number;
+  val: CatRegVal;
+};
+
+type XmmFloatBound = {
+  lo: number;
+  hi: number;
+  nonNan: boolean;
+  symMax: Poly | null;
+};
+
+type AffineCap =
+  | { kind: "linear"; regA: string; coeffA: number; regB: string; coeffB: number; maxSum: number }
+  | { kind: "linearLo"; regA: string; coeffA: number; regB: string; coeffB: number; minSum: number }
+  | { kind: "digits"; countReg: string; valReg: string; valId: number; maxSum: number; outerReg: string | null; outerCoeff: number };
+
 type CatFlagFact =
-  | { kind: "cmp"; width: number; lhsReg: string; lhsSub: string | null; rhsReg: string | null; rhsSub: string | null; rhsImm: number | null }
+  | { kind: "cmp"; width: number; lhsReg: string; lhsSub: string | null; rhsReg: string | null; rhsSub: string | null; rhsImm: number | null; rhsSlotVal: IntRegVal | null }
   | { kind: "testSelf"; width: number; reg: string; sub: string | null }
-  | { kind: "zeroFlag"; width: number; reg: string; sub: string | null };
+  | { kind: "zeroFlag"; width: number; reg: string; sub: string | null }
+  | { kind: "subImm"; width: number; reg: string; imm: number }
+  | { kind: "testPow2"; maskReg: string; valReg: string }
+  | { kind: "carryAdd"; reg: string; isArenaAlign: boolean; isArenaEnd: boolean }
+  | { kind: "cmpArenaEnd"; lhsReg: string; arenaStructParam: string }
+  | { kind: "ucomiss"; lhsXmm: number; rhsXmm: number };
 
 type CatState = {
   regs: CatRegVal[];
@@ -127,10 +237,25 @@ type CatState = {
   frameBytes: number;
   flags: CatFlagFact | null;
   xmmDefined: boolean[];
+  xmmBounds: (XmmFloatBound | null)[];
   /** Per-GPR-index lower bound proven on each length parameter register. */
   paramMin: number[];
   /** Per-GPR-index aliased length parameter proven equal on this path (e.g. `cmp rsi, rcx; je`). */
   paramEq: (string | null)[];
+  /** Local stack frame spill slots keyed by byte offset from current `rsp`. */
+  stackSlots: Map<number, StackSlotVal>;
+  /** Guarded conditional stack slot facts (`slot[guardDisp] != 0 => slot[targetDisp] holds val`). */
+  condSlots: CondSlotFact[];
+  /** Proven non-negative polynomial inequalities (`diff >= 0`). */
+  ineqs: PolyIneq[];
+  /** Proven linear/digit-budget register caps. */
+  affineCaps: AffineCap[];
+};
+
+type VerifyAux = {
+  thresholds: readonly number[];
+  clipCert: ThreeCycleClipCert | null;
+  bvhCert: DfsBvhBuildCert | null;
 };
 
 const MAX_CATALOG_CODE_BYTES = 4096;
@@ -196,9 +321,158 @@ function mkInt(
   relMaxOff: number | null = null,
   align: number = 1,
   exactParam: string | null = null,
+  symExact: Poly | null = null,
+  symMax: Poly | null = null,
 ): IntRegVal {
-  const a = align === 1 && lo === hi ? exactAlign(lo) : align;
-  return { tag: "int", lo, hi, relReg, relMaxOff, align: a, exactParam };
+  const a = align === 1 && lo === hi && lo >= 0 ? exactAlign(lo) : align;
+  const ex = symExact !== null ? symExact : (lo === hi && lo >= 0 ? polyConst(lo) : null);
+  const mx = symMax !== null ? symMax : ex;
+  const d10 = lo >= 0 && hi <= MAX_TRACKED ? maxDigits10(hi) : null;
+  return {
+    tag: "int",
+    lo,
+    hi,
+    relReg,
+    relMaxOff,
+    align: a,
+    exactParam,
+    symExact: ex,
+    symMax: mx,
+    pow2MaskOf: null,
+    notPow2Mask: false,
+    ratioId: null,
+    ratio: null,
+    geomShiftReg: null,
+    div10Of: null,
+    maxDigits10: d10,
+    fromStackDisp: null,
+  };
+}
+
+function copySymWalks(walks: readonly SymPtrWalk[]): SymPtrWalk[] {
+  const out: SymPtrWalk[] = [];
+  for (const w of walks) out.push({ counterReg: w.counterReg, initPoly: w.initPoly, stridePoly: w.stridePoly });
+  return out;
+}
+
+function equalSymWalks(a: readonly SymPtrWalk[], b: readonly SymPtrWalk[]): boolean {
+  if (a.length !== b.length) return false;
+  for (const x of a) {
+    let found = false;
+    for (const y of b) {
+      if (x.counterReg === y.counterReg && polyEqual(x.initPoly, y.initPoly) && polyEqual(x.stridePoly, y.stridePoly)) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return false;
+  }
+  return true;
+}
+
+function commonSymWalks(a: readonly SymPtrWalk[], b: readonly SymPtrWalk[]): SymPtrWalk[] {
+  const out: SymPtrWalk[] = [];
+  for (const x of a) {
+    for (const y of b) {
+      if (x.counterReg === y.counterReg && polyEqual(x.initPoly, y.initPoly) && polyEqual(x.stridePoly, y.stridePoly)) {
+        out.push({ counterReg: x.counterReg, initPoly: x.initPoly, stridePoly: x.stridePoly });
+      }
+    }
+  }
+  return out;
+}
+
+function copySymWalks2D(walks: readonly SymPtrWalk2D[]): SymPtrWalk2D[] {
+  const out: SymPtrWalk2D[] = [];
+  for (const w of walks) {
+    out.push({
+      outerReg: w.outerReg,
+      innerReg: w.innerReg,
+      outerStridePoly: w.outerStridePoly,
+      innerStride: w.innerStride,
+      initConst: w.initConst,
+      awaitingInnerReset: w.awaitingInnerReset,
+    });
+  }
+  return out;
+}
+
+function equalSymWalks2D(a: readonly SymPtrWalk2D[], b: readonly SymPtrWalk2D[]): boolean {
+  if (a.length !== b.length) return false;
+  for (const x of a) {
+    let found = false;
+    for (const y of b) {
+      if (
+        x.outerReg === y.outerReg &&
+        x.innerReg === y.innerReg &&
+        polyEqual(x.outerStridePoly, y.outerStridePoly) &&
+        x.innerStride === y.innerStride &&
+        x.initConst === y.initConst &&
+        x.awaitingInnerReset === y.awaitingInnerReset
+      ) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return false;
+  }
+  return true;
+}
+
+function commonSymWalks2D(a: readonly SymPtrWalk2D[], b: readonly SymPtrWalk2D[]): SymPtrWalk2D[] {
+  const out: SymPtrWalk2D[] = [];
+  for (const x of a) {
+    for (const y of b) {
+      if (
+        x.outerReg === y.outerReg &&
+        x.innerReg === y.innerReg &&
+        polyEqual(x.outerStridePoly, y.outerStridePoly) &&
+        x.innerStride === y.innerStride &&
+        x.initConst === y.initConst &&
+        x.awaitingInnerReset === y.awaitingInnerReset
+      ) {
+        out.push({
+          outerReg: x.outerReg,
+          innerReg: x.innerReg,
+          outerStridePoly: x.outerStridePoly,
+          innerStride: x.innerStride,
+          initConst: x.initConst,
+          awaitingInnerReset: x.awaitingInnerReset,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function shiftSymWalks(walks: readonly SymPtrWalk[], delta: number): SymPtrWalk[] {
+  const out: SymPtrWalk[] = [];
+  for (const w of walks) {
+    const nextInit = polyAddConst(w.initPoly, delta);
+    if (nextInit !== null) {
+      out.push({ counterReg: w.counterReg, initPoly: nextInit, stridePoly: w.stridePoly });
+    }
+  }
+  return out;
+}
+
+function shiftSymWalks2D(walks: readonly SymPtrWalk2D[], delta: number): SymPtrWalk2D[] {
+  const out: SymPtrWalk2D[] = [];
+  for (const w of walks) {
+    if (w.awaitingInnerReset) continue;
+    const nextInit = w.initConst + delta;
+    if (nextInit >= -4096 && nextInit <= 4096) {
+      out.push({
+        outerReg: w.outerReg,
+        innerReg: w.innerReg,
+        outerStridePoly: w.outerStridePoly,
+        innerStride: w.innerStride,
+        initConst: nextInit,
+        awaitingInnerReset: false,
+      });
+    }
+  }
+  return out;
 }
 
 function copyCatWalks(walks: readonly CatWalk[]): CatWalk[] {
@@ -254,6 +528,8 @@ function shiftCatalogPtr(value: PtrRegVal, delta: number): CatRegVal {
     return { tag: "other" };
   }
   const offHi = value.offHi !== null && value.offHi + delta <= MAX_TRACKED ? value.offHi + delta : null;
+  const offPoly = value.offPoly !== null ? polyAddConst(value.offPoly, delta) : null;
+  const offMaxPoly = value.offMaxPoly !== null ? polyAddConst(value.offMaxPoly, delta) : offPoly;
   return {
     tag: "ptr",
     paramReg: value.paramReg,
@@ -268,6 +544,15 @@ function shiftCatalogPtr(value: PtrRegVal, delta: number): CatRegVal {
     maxOffMinusSpan: value.maxOffMinusSpan === null ? null : value.maxOffMinusSpan + delta,
     nullable: value.nullable,
     walks: shiftCatWalks(value.walks, delta),
+    structType: delta === 0 ? value.structType : null,
+    spanPoly: value.spanPoly,
+    offPoly,
+    offMaxPoly,
+    symWalks: shiftSymWalks(value.symWalks, delta),
+    symWalks2D: shiftSymWalks2D(value.symWalks2D, delta),
+    arenaStructParam: delta === 0 ? value.arenaStructParam : null,
+    arenaAlignPending: false,
+    arenaAlignOverflowOk: false,
   };
 }
 
@@ -305,6 +590,25 @@ function copyRegVal(v: CatRegVal): CatRegVal {
       maxOffMinusSpan: v.maxOffMinusSpan,
       nullable: v.nullable,
       walks: copyCatWalks(v.walks),
+      structType: v.structType,
+      spanPoly: v.spanPoly,
+      offPoly: v.offPoly,
+      offMaxPoly: v.offMaxPoly,
+      symWalks: copySymWalks(v.symWalks),
+      symWalks2D: copySymWalks2D(v.symWalks2D),
+      arenaStructParam: v.arenaStructParam,
+      arenaAlignPending: v.arenaAlignPending,
+      arenaAlignOverflowOk: v.arenaAlignOverflowOk,
+    };
+  }
+  if (v.tag === "arena_end") {
+    return {
+      tag: "arena_end",
+      baseReg: v.baseReg,
+      arenaStructParam: v.arenaStructParam,
+      spanParamReg: v.spanParamReg,
+      spanScale: v.spanScale,
+      overflowOk: v.overflowOk,
     };
   }
   if (v.tag === "int") {
@@ -316,6 +620,16 @@ function copyRegVal(v: CatRegVal): CatRegVal {
       relMaxOff: v.relMaxOff,
       align: v.align,
       exactParam: v.exactParam,
+      symExact: v.symExact,
+      symMax: v.symMax,
+      pow2MaskOf: v.pow2MaskOf,
+      notPow2Mask: v.notPow2Mask,
+      ratioId: v.ratioId,
+      ratio: v.ratio !== null ? { baseId: v.ratio.baseId, num: v.ratio.num, den: v.ratio.den } : null,
+      geomShiftReg: v.geomShiftReg,
+      div10Of: v.div10Of,
+      maxDigits10: v.maxDigits10,
+      fromStackDisp: v.fromStackDisp,
     };
   }
   if (v.tag === "saved") {
@@ -324,36 +638,191 @@ function copyRegVal(v: CatRegVal): CatRegVal {
   return { tag: "other" };
 }
 
+function copyXmmBound(b: XmmFloatBound | null): XmmFloatBound | null {
+  if (b === null) return null;
+  return { lo: b.lo, hi: b.hi, nonNan: b.nonNan, symMax: b.symMax };
+}
+
+function xmmBoundEqual(a: XmmFloatBound | null, b: XmmFloatBound | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.lo === b.lo && a.hi === b.hi && a.nonNan === b.nonNan && polyEqual(a.symMax, b.symMax);
+}
+
+function joinXmmBound(a: XmmFloatBound | null, b: XmmFloatBound | null): XmmFloatBound | null {
+  if (a === null || b === null) return null;
+  return {
+    lo: Math.min(a.lo, b.lo),
+    hi: Math.max(a.hi, b.hi),
+    nonNan: a.nonNan && b.nonNan,
+    symMax: polyEqual(a.symMax, b.symMax) ? a.symMax : null,
+  };
+}
+
+function affineCapEqual(a: AffineCap, b: AffineCap): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "linear" && b.kind === "linear") {
+    return (
+      a.regA === b.regA &&
+      a.coeffA === b.coeffA &&
+      a.regB === b.regB &&
+      a.coeffB === b.coeffB &&
+      a.maxSum === b.maxSum
+    );
+  }
+  if (a.kind === "linearLo" && b.kind === "linearLo") {
+    return (
+      a.regA === b.regA &&
+      a.coeffA === b.coeffA &&
+      a.regB === b.regB &&
+      a.coeffB === b.coeffB &&
+      a.minSum === b.minSum
+    );
+  }
+  if (a.kind === "digits" && b.kind === "digits") {
+    return (
+      a.countReg === b.countReg &&
+      a.valReg === b.valReg &&
+      a.valId === b.valId &&
+      a.maxSum === b.maxSum &&
+      a.outerReg === b.outerReg &&
+      a.outerCoeff === b.outerCoeff
+    );
+  }
+  return false;
+}
+
+function joinAffineCaps(a: readonly AffineCap[], b: readonly AffineCap[], widen: boolean): AffineCap[] {
+  const out: AffineCap[] = [];
+  for (const ca of a) {
+    for (const cb of b) {
+      if (ca.kind !== cb.kind) continue;
+      if (ca.kind === "linear" && cb.kind === "linear") {
+        if (ca.regA === cb.regA && ca.coeffA === cb.coeffA && ca.regB === cb.regB && ca.coeffB === cb.coeffB) {
+          if (!widen || cb.maxSum <= ca.maxSum) {
+            out.push({
+              kind: "linear",
+              regA: ca.regA,
+              coeffA: ca.coeffA,
+              regB: ca.regB,
+              coeffB: ca.coeffB,
+              maxSum: Math.max(ca.maxSum, cb.maxSum),
+            });
+          }
+        }
+      } else if (ca.kind === "linearLo" && cb.kind === "linearLo") {
+        if (ca.regA === cb.regA && ca.coeffA === cb.coeffA && ca.regB === cb.regB && ca.coeffB === cb.coeffB) {
+          if (!widen || cb.minSum >= ca.minSum) {
+            out.push({
+              kind: "linearLo",
+              regA: ca.regA,
+              coeffA: ca.coeffA,
+              regB: ca.regB,
+              coeffB: ca.coeffB,
+              minSum: Math.min(ca.minSum, cb.minSum),
+            });
+          }
+        }
+      } else if (ca.kind === "digits" && cb.kind === "digits") {
+        if (
+          ca.countReg === cb.countReg &&
+          ca.valReg === cb.valReg &&
+          ca.outerReg === cb.outerReg &&
+          ca.outerCoeff === cb.outerCoeff
+        ) {
+          if (!widen || cb.maxSum <= ca.maxSum) {
+            out.push({
+              kind: "digits",
+              countReg: ca.countReg,
+              valReg: ca.valReg,
+              valId: ca.valId === cb.valId ? ca.valId : 0,
+              maxSum: Math.max(ca.maxSum, cb.maxSum),
+              outerReg: ca.outerReg,
+              outerCoeff: ca.outerCoeff,
+            });
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function joinIneqs(a: readonly PolyIneq[], b: readonly PolyIneq[]): PolyIneq[] {
+  const out: PolyIneq[] = [];
+  for (const ia of a) {
+    for (const ib of b) {
+      if (polyEqual(ia.diff, ib.diff)) {
+        out.push({ diff: ia.diff });
+        break;
+      }
+    }
+  }
+  return out;
+}
+
 function copyState(s: CatState): CatState {
   const regs: CatRegVal[] = [];
   for (const r of s.regs) regs.push(copyRegVal(r));
   const pushed: SavedSlot[] = [];
   for (const slot of s.pushed) pushed.push({ reg: slot.reg, val: copyRegVal(slot.val) });
+  const xmmBounds: (XmmFloatBound | null)[] = [];
+  for (const xb of s.xmmBounds) xmmBounds.push(copyXmmBound(xb));
+  const stackSlots = new Map<number, StackSlotVal>();
+  for (const [disp, slot] of s.stackSlots.entries()) {
+    stackSlots.set(disp, { width: slot.width, val: copyRegVal(slot.val) });
+  }
+  const condSlots: CondSlotFact[] = [];
+  for (const cs of s.condSlots) {
+    condSlots.push({ guardDisp: cs.guardDisp, targetDisp: cs.targetDisp, width: cs.width, val: copyRegVal(cs.val) });
+  }
+  const ineqs: PolyIneq[] = [];
+  for (const iq of s.ineqs) ineqs.push({ diff: iq.diff });
+  const affineCaps: AffineCap[] = [];
+  for (const ac of s.affineCaps) affineCaps.push({ ...ac });
   return {
     regs,
     pushed,
     frameBytes: s.frameBytes,
     flags: s.flags,
     xmmDefined: s.xmmDefined.slice(),
+    xmmBounds,
     paramMin: s.paramMin.slice(),
     paramEq: s.paramEq.slice(),
+    stackSlots,
+    condSlots,
+    ineqs,
+    affineCaps,
   };
 }
 
 function flagsEqual(a: CatFlagFact | null, b: CatFlagFact | null): boolean {
   if (a === null || b === null) return a === b;
-  if (a.kind !== b.kind || a.width !== b.width) return false;
+  if (a.kind !== b.kind) return false;
   if (a.kind === "cmp" && b.kind === "cmp") {
     return (
+      a.width === b.width &&
       a.lhsReg === b.lhsReg &&
       a.lhsSub === b.lhsSub &&
       a.rhsReg === b.rhsReg &&
       a.rhsSub === b.rhsSub &&
-      a.rhsImm === b.rhsImm
+      a.rhsImm === b.rhsImm &&
+      ((a.rhsSlotVal === null && b.rhsSlotVal === null) ||
+        (a.rhsSlotVal !== null && b.rhsSlotVal !== null && regValEqual(a.rhsSlotVal, b.rhsSlotVal)))
     );
   }
-  if (a.kind === "testSelf" && b.kind === "testSelf") return a.reg === b.reg && a.sub === b.sub;
-  if (a.kind === "zeroFlag" && b.kind === "zeroFlag") return a.reg === b.reg && a.sub === b.sub;
+  if (a.kind === "testSelf" && b.kind === "testSelf") return a.width === b.width && a.reg === b.reg && a.sub === b.sub;
+  if (a.kind === "zeroFlag" && b.kind === "zeroFlag") return a.width === b.width && a.reg === b.reg && a.sub === b.sub;
+  if (a.kind === "subImm" && b.kind === "subImm") {
+    return a.width === b.width && a.reg === b.reg && a.imm === b.imm;
+  }
+  if (a.kind === "testPow2" && b.kind === "testPow2") return a.maskReg === b.maskReg && a.valReg === b.valReg;
+  if (a.kind === "carryAdd" && b.kind === "carryAdd") {
+    return a.reg === b.reg && a.isArenaAlign === b.isArenaAlign && a.isArenaEnd === b.isArenaEnd;
+  }
+  if (a.kind === "cmpArenaEnd" && b.kind === "cmpArenaEnd") {
+    return a.lhsReg === b.lhsReg && a.arenaStructParam === b.arenaStructParam;
+  }
+  if (a.kind === "ucomiss" && b.kind === "ucomiss") return a.lhsXmm === b.lhsXmm && a.rhsXmm === b.rhsXmm;
   return false;
 }
 
@@ -362,13 +831,36 @@ function flagsMentionReg(flags: CatFlagFact | null, reg: string): boolean {
   if (flags.kind === "cmp") {
     return flags.lhsReg === reg || flags.rhsReg === reg;
   }
+  if (flags.kind === "testPow2") {
+    return flags.maskReg === reg || flags.valReg === reg;
+  }
+  if (flags.kind === "cmpArenaEnd") {
+    return flags.lhsReg === reg || flags.arenaStructParam === reg;
+  }
+  if (flags.kind === "ucomiss") {
+    return false;
+  }
   return flags.reg === reg;
+}
+
+function ratioEqual(a: RatioBound | null, b: RatioBound | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.baseId === b.baseId && a.num === b.num && a.den === b.den;
 }
 
 function regValEqual(a: CatRegVal, b: CatRegVal): boolean {
   if (a.tag !== b.tag) return false;
   if (a.tag === "other") return true;
   if (a.tag === "saved" && b.tag === "saved") return a.origReg === b.origReg;
+  if (a.tag === "arena_end" && b.tag === "arena_end") {
+    return (
+      a.baseReg === b.baseReg &&
+      a.arenaStructParam === b.arenaStructParam &&
+      a.spanParamReg === b.spanParamReg &&
+      a.spanScale === b.spanScale &&
+      a.overflowOk === b.overflowOk
+    );
+  }
   if (a.tag === "int" && b.tag === "int") {
     return (
       a.lo === b.lo &&
@@ -376,7 +868,17 @@ function regValEqual(a: CatRegVal, b: CatRegVal): boolean {
       a.relReg === b.relReg &&
       a.relMaxOff === b.relMaxOff &&
       a.align === b.align &&
-      a.exactParam === b.exactParam
+      a.exactParam === b.exactParam &&
+      polyEqual(a.symExact, b.symExact) &&
+      polyEqual(a.symMax, b.symMax) &&
+      a.pow2MaskOf === b.pow2MaskOf &&
+      a.notPow2Mask === b.notPow2Mask &&
+      a.ratioId === b.ratioId &&
+      ratioEqual(a.ratio, b.ratio) &&
+      a.geomShiftReg === b.geomShiftReg &&
+      a.div10Of === b.div10Of &&
+      a.maxDigits10 === b.maxDigits10 &&
+      a.fromStackDisp === b.fromStackDisp
     );
   }
   if (a.tag === "ptr" && b.tag === "ptr") {
@@ -391,13 +893,38 @@ function regValEqual(a: CatRegVal, b: CatRegVal): boolean {
       a.offHi === b.offHi &&
       a.maxOffMinusSpan === b.maxOffMinusSpan &&
       a.nullable === b.nullable &&
-      equalCatWalks(a.walks, b.walks)
+      equalCatWalks(a.walks, b.walks) &&
+      a.structType === b.structType &&
+      polyEqual(a.spanPoly, b.spanPoly) &&
+      polyEqual(a.offPoly, b.offPoly) &&
+      polyEqual(a.offMaxPoly, b.offMaxPoly) &&
+      equalSymWalks(a.symWalks, b.symWalks) &&
+      equalSymWalks2D(a.symWalks2D, b.symWalks2D) &&
+      a.arenaStructParam === b.arenaStructParam &&
+      a.arenaAlignPending === b.arenaAlignPending &&
+      a.arenaAlignOverflowOk === b.arenaAlignOverflowOk
     );
   }
   return false;
 }
 
-function joinRegVal(a: CatRegVal, b: CatRegVal, widen: boolean): CatRegVal {
+function widenUpper(hi: number, thresholds: readonly number[]): number {
+  for (let i = 0; i < thresholds.length; i++) {
+    const t = thresholds[i] as number;
+    if (t >= hi) return t;
+  }
+  if (hi <= WIDEN_CAP) return WIDEN_CAP;
+  if (hi <= MAX_TRACKED) return MAX_TRACKED;
+  return MAX_TRACKED;
+}
+
+function joinRegVal(
+  a: CatRegVal,
+  b: CatRegVal,
+  widen: boolean,
+  thresholds: readonly number[] = [],
+  varMins: ReadonlyMap<string, number> = new Map<string, number>(),
+): CatRegVal {
   if (regValEqual(a, b)) return copyRegVal(a);
   if (a.tag === "int" && b.tag === "ptr" && a.lo === 0 && a.hi === 0) {
     return { ...copyRegVal(b) as PtrRegVal, nullable: true };
@@ -413,7 +940,8 @@ function joinRegVal(a: CatRegVal, b: CatRegVal, widen: boolean): CatRegVal {
     }
     if (a.offHi !== null && b.offHi !== null) {
       if (widen && b.offHi > a.offHi) {
-        offHi = b.offHi <= WIDEN_CAP ? WIDEN_CAP : null;
+        const w = widenUpper(b.offHi, thresholds);
+        offHi = w <= WIDEN_CAP ? w : (b.offHi <= MAX_TRACKED ? MAX_TRACKED : null);
       } else {
         offHi = Math.max(a.offHi, b.offHi);
       }
@@ -422,6 +950,28 @@ function joinRegVal(a: CatRegVal, b: CatRegVal, widen: boolean): CatRegVal {
     if (a.maxOffMinusSpan !== null && b.maxOffMinusSpan !== null) {
       if (!widen || b.maxOffMinusSpan <= a.maxOffMinusSpan) {
         maxOffMinusSpan = Math.max(a.maxOffMinusSpan, b.maxOffMinusSpan);
+      }
+    }
+    const offPoly = polyEqual(a.offPoly, b.offPoly) ? a.offPoly : null;
+    let offMaxPoly: Poly | null = null;
+    if (a.offMaxPoly !== null && b.offMaxPoly !== null) {
+      if (polyEqual(a.offMaxPoly, b.offMaxPoly)) {
+        offMaxPoly = a.offMaxPoly;
+      } else if (!widen) {
+        if (polyProvesLeq(a.offMaxPoly, b.offMaxPoly, varMins, [])) {
+          offMaxPoly = b.offMaxPoly;
+        } else if (polyProvesLeq(b.offMaxPoly, a.offMaxPoly, varMins, [])) {
+          offMaxPoly = a.offMaxPoly;
+        }
+      } else {
+        if (polyProvesLeq(b.offMaxPoly, a.offMaxPoly, varMins, [])) {
+          offMaxPoly = a.offMaxPoly;
+        } else if (
+          b.offMaxPoly.length > a.offMaxPoly.length &&
+          polyProvesLeq(a.offMaxPoly, b.offMaxPoly, varMins, [])
+        ) {
+          offMaxPoly = b.offMaxPoly;
+        }
       }
     }
     return {
@@ -438,6 +988,15 @@ function joinRegVal(a: CatRegVal, b: CatRegVal, widen: boolean): CatRegVal {
       maxOffMinusSpan,
       nullable: a.nullable || b.nullable,
       walks: commonCatWalks(a.walks, b.walks),
+      structType: a.structType === b.structType ? a.structType : null,
+      spanPoly: polyEqual(a.spanPoly, b.spanPoly) ? a.spanPoly : null,
+      offPoly,
+      offMaxPoly,
+      symWalks: commonSymWalks(a.symWalks, b.symWalks),
+      symWalks2D: commonSymWalks2D(a.symWalks2D, b.symWalks2D),
+      arenaStructParam: a.arenaStructParam === b.arenaStructParam ? a.arenaStructParam : null,
+      arenaAlignPending: a.arenaAlignPending && b.arenaAlignPending,
+      arenaAlignOverflowOk: a.arenaAlignOverflowOk && b.arenaAlignOverflowOk,
     };
   }
   if (a.tag === "int" && b.tag === "int") {
@@ -445,11 +1004,16 @@ function joinRegVal(a: CatRegVal, b: CatRegVal, widen: boolean): CatRegVal {
     let hi = Math.max(a.hi, b.hi);
     if (widen) {
       if (b.lo < a.lo) {
-        lo = b.lo >= 1 ? 1 : 0;
+        if (b.lo >= 1) lo = 1;
+        else if (b.lo >= 0) lo = 0;
+        else if (b.lo >= -64) lo = -64;
+        else lo = -0x80000000;
       }
       if (b.hi > a.hi) {
-        if (b.hi <= WIDEN_CAP) {
-          hi = WIDEN_CAP;
+        if (b.hi <= MAX_TRACKED) {
+          hi = widenUpper(b.hi, thresholds);
+        } else if (a.ratio !== null || b.ratio !== null || a.maxDigits10 !== null || b.maxDigits10 !== null) {
+          hi = Number.MAX_SAFE_INTEGER;
         } else {
           return { tag: "other" };
         }
@@ -468,7 +1032,49 @@ function joinRegVal(a: CatRegVal, b: CatRegVal, widen: boolean): CatRegVal {
     }
     const align = a.align < b.align ? a.align : b.align;
     const exactParam = a.exactParam !== null && a.exactParam === b.exactParam ? a.exactParam : null;
-    return mkInt(lo, hi, relReg, relMaxOff, align, exactParam);
+    const symExact = polyEqual(a.symExact, b.symExact) ? a.symExact : null;
+    let symMax: Poly | null = null;
+    if (a.symMax !== null && b.symMax !== null) {
+      if (polyEqual(a.symMax, b.symMax)) {
+        symMax = a.symMax;
+      } else if (!widen) {
+        if (polyProvesLeq(a.symMax, b.symMax, varMins, [])) {
+          symMax = b.symMax;
+        } else if (polyProvesLeq(b.symMax, a.symMax, varMins, [])) {
+          symMax = a.symMax;
+        }
+      } else {
+        if (polyProvesLeq(b.symMax, a.symMax, varMins, [])) {
+          symMax = a.symMax;
+        } else if (polyConstValue(b.symMax) === null && polyProvesLeq(a.symMax, b.symMax, varMins, [])) {
+          symMax = b.symMax;
+        }
+      }
+    }
+    const out = mkInt(lo, hi, relReg, relMaxOff, align, exactParam, symExact, symMax);
+    out.pow2MaskOf = a.pow2MaskOf === b.pow2MaskOf ? a.pow2MaskOf : null;
+    out.notPow2Mask = a.notPow2Mask && b.notPow2Mask;
+    out.ratioId = a.ratioId === b.ratioId ? a.ratioId : null;
+    if (a.ratio !== null && b.ratio !== null && a.ratio.baseId === b.ratio.baseId) {
+      if (!widen || a.ratio.num * b.ratio.den >= b.ratio.num * a.ratio.den) {
+        out.ratio = a.ratio.num * b.ratio.den >= b.ratio.num * a.ratio.den
+          ? { ...a.ratio }
+          : { ...b.ratio };
+      }
+    }
+    out.geomShiftReg = a.geomShiftReg === b.geomShiftReg ? a.geomShiftReg : null;
+    out.div10Of = a.div10Of === b.div10Of ? a.div10Of : null;
+    if (a.maxDigits10 !== null && b.maxDigits10 !== null) {
+      if (!widen || b.maxDigits10 <= a.maxDigits10) {
+        out.maxDigits10 = Math.max(a.maxDigits10, b.maxDigits10);
+      } else {
+        out.maxDigits10 = 20;
+      }
+    } else {
+      out.maxDigits10 = null;
+    }
+    out.fromStackDisp = a.fromStackDisp === b.fromStackDisp ? a.fromStackDisp : null;
+    return out;
   }
   return { tag: "other" };
 }
@@ -487,9 +1093,9 @@ function normalizeCatState(
     let hi = val.hi;
     let relReg = val.relReg;
     let relMaxOff = val.relMaxOff;
-    const align = val.align === 1 && lo === hi ? exactAlign(lo) : val.align;
+    const align = val.align === 1 && lo === hi && lo >= 0 ? exactAlign(lo) : val.align;
     // If `val.hi <= paramMin[p]`, then `val <= param(p) + (hi - paramMin[p])`.
-    if (relReg === null) {
+    if (relReg === null && lo >= 0) {
       for (const pIdx of lengthParamIndices) {
         const pMin = next.paramMin[pIdx] as number;
         if (hi <= pMin) {
@@ -498,7 +1104,7 @@ function normalizeCatState(
           break;
         }
       }
-    } else if (relMaxOff !== null) {
+    } else if (relReg !== null && relMaxOff !== null) {
       const pIdx = gprIdx(arch, relReg);
       if (pIdx >= 0) {
         const pMin = next.paramMin[pIdx] as number;
@@ -511,19 +1117,45 @@ function normalizeCatState(
         }
       }
     }
-    if (align > 1) {
+    if (align > 1 && lo >= 0 && hi <= MAX_TRACKED) {
       lo = Math.ceil(lo / align) * align;
       hi = Math.floor(hi / align) * align;
     }
-    next.regs[i] = lo > hi ? { tag: "other" } : mkInt(lo, hi, relReg, relMaxOff, align, val.exactParam);
+    const capHi = affineCapUpper(arch, next, arch.gpr64[i] as string);
+    if (capHi !== null && capHi < hi) {
+      hi = capHi;
+    }
+    const capLo = affineCapLower(arch, next, arch.gpr64[i] as string);
+    if (capLo !== null && capLo > lo && capLo <= hi) {
+      lo = capLo;
+    }
+    if (lo > hi) {
+      next.regs[i] = { tag: "other" };
+    } else {
+      const rebuilt = mkInt(lo, hi, relReg, relMaxOff, align, val.exactParam, val.symExact, val.symMax);
+      rebuilt.pow2MaskOf = val.pow2MaskOf;
+      rebuilt.notPow2Mask = val.notPow2Mask;
+      rebuilt.ratioId = val.ratioId;
+      rebuilt.ratio = val.ratio;
+      rebuilt.geomShiftReg = val.geomShiftReg;
+      rebuilt.div10Of = val.div10Of;
+      if (val.maxDigits10 !== null && (rebuilt.maxDigits10 === null || val.maxDigits10 < rebuilt.maxDigits10)) {
+        rebuilt.maxDigits10 = val.maxDigits10;
+      }
+      rebuilt.fromStackDisp = val.fromStackDisp;
+      next.regs[i] = rebuilt;
+    }
   }
   return next;
 }
 
 function joinStates(
+  arch: ArchDescriptor,
   a: CatState,
   b: CatState,
   widen: boolean,
+  thresholds: readonly number[] = [],
+  contractParamMin: readonly number[] = [],
 ): { ok: true; state: CatState; changed: boolean } | { ok: false; message: string } {
   if (a.frameBytes !== b.frameBytes) {
     return {
@@ -537,6 +1169,29 @@ function joinStates(
       message: `saved-register stack depth mismatch at join (${String(a.pushed.length)} vs ${String(b.pushed.length)})`,
     };
   }
+  const sharedVarMins = new Map<string, number>();
+  for (let i = 0; i < 16 && i < arch.gpr64.length; i++) {
+    const mn = Math.min(a.paramMin[i] as number, b.paramMin[i] as number);
+    if (mn > 0) sharedVarMins.set(arch.gpr64[i] as string, mn);
+  }
+  // Also include runtime-loaded positive variables (e.g. L40, L43 in denoise_atrous) whose
+  // stack slots prove lo >= 1 on both sides!
+  for (const [disp, sa] of a.stackSlots.entries()) {
+    const sb = b.stackSlots.get(disp);
+    if (
+      sb !== undefined &&
+      sa.val.tag === "int" &&
+      sb.val.tag === "int" &&
+      sa.val.symExact !== null &&
+      polyEqual(sa.val.symExact, sb.val.symExact) &&
+      sa.val.symExact.length === 1 &&
+      sa.val.symExact[0]!.coeff === 1 &&
+      sa.val.symExact[0]!.vars.length === 1
+    ) {
+      const mn = Math.min(sa.val.lo, sb.val.lo);
+      if (mn > 0) sharedVarMins.set(sa.val.symExact[0]!.vars[0] as string, mn);
+    }
+  }
   const pushed: SavedSlot[] = [];
   let changed = false;
   for (let i = 0; i < a.pushed.length; i++) {
@@ -548,29 +1203,99 @@ function joinStates(
         message: `saved-register slot ${String(i)} disagrees at join (${sa.reg} vs ${sb.reg})`,
       };
     }
-    const jv = joinRegVal(sa.val, sb.val, widen);
+    const jv = joinRegVal(sa.val, sb.val, widen, thresholds, sharedVarMins);
     if (!regValEqual(sa.val, jv)) changed = true;
     pushed.push({ reg: sa.reg, val: jv });
+  }
+  // Before joining registers, if one side of a join is a loop-entry edge with an exact offset
+  // that satisfies a pointer walk invariant carried on the other side, attach that walk so
+  // `commonCatWalks` / `commonSymWalks` / `commonSymWalks2D` keeps the proven invariant!
+  for (let i = 0; i < a.regs.length && i < b.regs.length; i++) {
+    const ra = a.regs[i] as CatRegVal;
+    const rb = b.regs[i] as CatRegVal;
+    if (ra.tag !== "ptr" || rb.tag !== "ptr" || ra.paramReg !== rb.paramReg) continue;
+    const attachFrom = (entryState: CatState, entryPtr: PtrRegVal, loopPtr: PtrRegVal): void => {
+      if (entryPtr.fixedSpan !== null && entryPtr.offLo !== null && entryPtr.offLo === entryPtr.offHi && loopPtr.walks.length > 0) {
+        for (const w of loopPtr.walks) {
+          const cIdx = gprIdx(arch, w.reg);
+          const cv = cIdx >= 0 ? (entryState.regs[cIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+          if (cv.tag === "int" && cv.lo === cv.hi && entryPtr.offLo + cv.lo * w.scale === entryPtr.fixedSpan + w.sum) {
+            let dup = false;
+            for (const ex of entryPtr.walks) {
+              if (ex.reg === w.reg && ex.scale === w.scale && ex.sum === w.sum) { dup = true; break; }
+            }
+            if (!dup) entryPtr.walks.push({ reg: w.reg, scale: w.scale, sum: w.sum });
+          }
+        }
+      }
+      if (entryPtr.offPoly !== null && loopPtr.symWalks.length > 0) {
+        for (const sw of loopPtr.symWalks) {
+          const cIdx = gprIdx(arch, sw.counterReg);
+          const cv = cIdx >= 0 ? (entryState.regs[cIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+          if (cv.tag === "int" && cv.lo === cv.hi && cv.lo >= 0) {
+            const step = polyScale(sw.stridePoly, cv.lo);
+            const expected = step !== null ? polyAdd(sw.initPoly, step) : null;
+            if (expected !== null && polyEqual(entryPtr.offPoly, expected)) {
+              let dup = false;
+              for (const ex of entryPtr.symWalks) {
+                if (ex.counterReg === sw.counterReg && polyEqual(ex.initPoly, sw.initPoly) && polyEqual(ex.stridePoly, sw.stridePoly)) { dup = true; break; }
+              }
+              if (!dup) entryPtr.symWalks.push(sw);
+            }
+          }
+        }
+      }
+      if (entryPtr.offPoly !== null && loopPtr.symWalks2D.length > 0) {
+        for (const sw2 of loopPtr.symWalks2D) {
+          const oIdx = gprIdx(arch, sw2.outerReg);
+          const iIdx = gprIdx(arch, sw2.innerReg);
+          const ov = oIdx >= 0 ? (entryState.regs[oIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+          const iv = iIdx >= 0 ? (entryState.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+          const outerZero = ov.tag === "int" && ov.lo === 0 && ov.hi === 0;
+          const innerExact = iv.tag === "int" && iv.lo === iv.hi && iv.lo >= 0 ? iv.lo : null;
+          const offVal = polyConstValue(entryPtr.offPoly);
+          const matches =
+            offVal !== null &&
+            outerZero &&
+            ((sw2.awaitingInnerReset && offVal === sw2.initConst) ||
+              (!sw2.awaitingInnerReset && innerExact !== null && offVal === sw2.initConst + innerExact * sw2.innerStride));
+          if (matches) {
+            let dup = false;
+            for (const ex of entryPtr.symWalks2D) {
+              if (ex.outerReg === sw2.outerReg && ex.innerReg === sw2.innerReg && polyEqual(ex.outerStridePoly, sw2.outerStridePoly) && ex.innerStride === sw2.innerStride && ex.initConst === sw2.initConst && ex.awaitingInnerReset === sw2.awaitingInnerReset) { dup = true; break; }
+            }
+            if (!dup) entryPtr.symWalks2D.push(sw2);
+          }
+        }
+      }
+    };
+    attachFrom(a, ra, rb);
+    attachFrom(b, rb, ra);
   }
   const regs: CatRegVal[] = [];
   for (let i = 0; i < a.regs.length; i++) {
     const ra = a.regs[i] as CatRegVal;
     const rb = b.regs[i] as CatRegVal;
-    const jr = joinRegVal(ra, rb, widen);
+    const jr = joinRegVal(ra, rb, widen, thresholds, sharedVarMins);
     if (!regValEqual(ra, jr)) changed = true;
     regs.push(jr);
   }
   const xmmDefined: boolean[] = [];
+  const xmmBounds: (XmmFloatBound | null)[] = [];
   for (let i = 0; i < 16; i++) {
     const nextDef = (a.xmmDefined[i] as boolean) && (b.xmmDefined[i] as boolean);
     if (nextDef !== a.xmmDefined[i]) changed = true;
     xmmDefined.push(nextDef);
+    const jb = joinXmmBound(a.xmmBounds[i] ?? null, b.xmmBounds[i] ?? null);
+    if (!xmmBoundEqual(a.xmmBounds[i] ?? null, jb)) changed = true;
+    xmmBounds.push(jb);
   }
   const paramMin: number[] = [];
   for (let i = 0; i < 16; i++) {
     const ma = a.paramMin[i] as number;
     const mb = b.paramMin[i] as number;
-    const mn = widen && mb < ma ? 0 : Math.min(ma, mb);
+    const floorMin = contractParamMin[i] ?? 0;
+    const mn = widen && mb < ma ? floorMin : Math.max(floorMin, Math.min(ma, mb));
     if (mn !== ma) changed = true;
     paramMin.push(mn);
   }
@@ -582,11 +1307,104 @@ function joinStates(
     if (eq !== ea) changed = true;
     paramEq.push(eq);
   }
+  // Join local stack slots (retain slots present on both sides with same width).
+  const stackSlots = new Map<number, StackSlotVal>();
+  for (const [disp, sa] of a.stackSlots.entries()) {
+    const sb = b.stackSlots.get(disp);
+    if (sb !== undefined && sa.width === sb.width) {
+      const jv = joinRegVal(sa.val, sb.val, widen, thresholds);
+      if (!regValEqual(sa.val, jv)) changed = true;
+      stackSlots.set(disp, { width: sa.width, val: jv });
+    } else {
+      changed = true;
+    }
+  }
+  // Join guarded conditional stack slot facts (`slot[guardDisp] != 0 => slot[targetDisp] holds val`).
+  // If one side guarantees `slot[guardDisp] == 0`, the implication holds vacuously on that side!
+  const guardZeroOn = (st: CatState, guardDisp: number): boolean => {
+    const g = st.stackSlots.get(guardDisp);
+    return g !== undefined && g.val.tag === "int" && g.val.lo === 0 && g.val.hi === 0;
+  };
+  const condSlots: CondSlotFact[] = [];
+  const allCondCandidates: CondSlotFact[] = [];
+  for (const cs of a.condSlots) allCondCandidates.push(cs);
+  for (const cs of b.condSlots) {
+    let seen = false;
+    for (const ex of allCondCandidates) {
+      if (ex.guardDisp === cs.guardDisp && ex.targetDisp === cs.targetDisp && ex.width === cs.width) {
+        seen = true;
+        break;
+      }
+    }
+    if (!seen) allCondCandidates.push(cs);
+  }
+  for (const cand of allCondCandidates) {
+    const findIn = (st: CatState): CatRegVal | "vacuous" | null => {
+      if (guardZeroOn(st, cand.guardDisp)) return "vacuous";
+      for (const cs of st.condSlots) {
+        if (cs.guardDisp === cand.guardDisp && cs.targetDisp === cand.targetDisp && cs.width === cand.width) {
+          return cs.val;
+        }
+      }
+      const direct = st.stackSlots.get(cand.targetDisp);
+      if (direct !== undefined && direct.width === cand.width) return direct.val;
+      return null;
+    };
+    const va = findIn(a);
+    const vb = findIn(b);
+    if (va === null || vb === null) continue;
+    if (va === "vacuous" && vb === "vacuous") continue;
+    const merged =
+      va === "vacuous"
+        ? copyRegVal(vb as CatRegVal)
+        : vb === "vacuous"
+          ? copyRegVal(va)
+          : joinRegVal(va, vb, widen, thresholds);
+    condSlots.push({ guardDisp: cand.guardDisp, targetDisp: cand.targetDisp, width: cand.width, val: merged });
+  }
+  if (condSlots.length !== a.condSlots.length) {
+    changed = true;
+  } else {
+    for (let i = 0; i < condSlots.length; i++) {
+      const ca = a.condSlots[i]!;
+      const cb = condSlots[i]!;
+      if (ca.guardDisp !== cb.guardDisp || ca.targetDisp !== cb.targetDisp || ca.width !== cb.width || !regValEqual(ca.val, cb.val)) {
+        changed = true;
+        break;
+      }
+    }
+  }
+  const ineqs = joinIneqs(a.ineqs, b.ineqs);
+  if (ineqs.length !== a.ineqs.length) changed = true;
+  const affineCaps = joinAffineCaps(a.affineCaps, b.affineCaps, widen);
+  if (affineCaps.length !== a.affineCaps.length) {
+    changed = true;
+  } else {
+    for (let i = 0; i < affineCaps.length; i++) {
+      if (!affineCapEqual(a.affineCaps[i]!, affineCaps[i]!)) {
+        changed = true;
+        break;
+      }
+    }
+  }
   const nextFlags = flagsEqual(a.flags, b.flags) ? a.flags : null;
   if (!flagsEqual(a.flags, nextFlags)) changed = true;
   return {
     ok: true,
-    state: { regs, pushed, frameBytes: a.frameBytes, flags: nextFlags, xmmDefined, paramMin, paramEq },
+    state: {
+      regs,
+      pushed,
+      frameBytes: a.frameBytes,
+      flags: nextFlags,
+      xmmDefined,
+      xmmBounds,
+      paramMin,
+      paramEq,
+      stackSlots,
+      condSlots,
+      ineqs,
+      affineCaps,
+    },
     changed,
   };
 }
@@ -632,6 +1450,90 @@ function isWideU64Param(width: number, max: RoutineContract["abi"]["params"][num
   return typeof max === "number" && max > MAX_TRACKED;
 }
 
+function hasLocalSymbol(p: Poly): boolean {
+  for (let i = 0; i < p.length; i++) {
+    const vars = p[i]!.vars;
+    for (let j = 0; j < vars.length; j++) {
+      const v = vars[j] as string;
+      if (v.startsWith("L") || v.startsWith("bf_") || v.startsWith("R_")) return true;
+    }
+  }
+  return false;
+}
+
+function stateVarMins(arch: ArchDescriptor, state: CatState): Map<string, number> {
+  const m = new Map<string, number>();
+  for (let i = 0; i < state.paramMin.length && i < arch.gpr64.length; i++) {
+    const v = state.paramMin[i] as number;
+    if (v > 0) m.set(arch.gpr64[i] as string, v);
+  }
+  return m;
+}
+
+/** Tightest upper bound on `reg` implied by any linear or digit-budget `AffineCap` in `state`. */
+function affineCapUpper(arch: ArchDescriptor, state: CatState, reg: string): number | null {
+  let best: number | null = null;
+  for (const cap of state.affineCaps) {
+    if (cap.kind === "linear") {
+      if (cap.regA === reg && cap.coeffA > 0) {
+        const bIdx = gprIdx(arch, cap.regB);
+        const bv = bIdx >= 0 ? (state.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        if (bv.tag === "int") {
+          const bBound = cap.coeffB >= 0 ? (bv.lo >= 0 ? bv.lo : 0) : bv.hi;
+          if (bBound <= MAX_TRACKED) {
+            const rhs = cap.maxSum - cap.coeffB * bBound;
+            if (rhs >= 0) {
+              const hi = Math.floor(rhs / cap.coeffA);
+              if (best === null || hi < best) best = hi;
+            }
+          }
+        }
+      } else if (cap.regB === reg && cap.coeffB > 0) {
+        const aIdx = gprIdx(arch, cap.regA);
+        const av = aIdx >= 0 ? (state.regs[aIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        if (av.tag === "int") {
+          const aBound = cap.coeffA >= 0 ? (av.lo >= 0 ? av.lo : 0) : av.hi;
+          if (aBound <= MAX_TRACKED) {
+            const rhs = cap.maxSum - cap.coeffA * aBound;
+            if (rhs >= 0) {
+              const hi = Math.floor(rhs / cap.coeffB);
+              if (best === null || hi < best) best = hi;
+            }
+          }
+        }
+      }
+    } else if (cap.kind === "digits" && cap.countReg === reg) {
+      const vIdx = gprIdx(arch, cap.valReg);
+      const vv = vIdx >= 0 ? (state.regs[vIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+      const minDigits = vv.tag === "int" && vv.lo >= 1 ? 1 : 0;
+      let rhs = cap.maxSum - minDigits;
+      if (cap.outerReg !== null && cap.outerCoeff < 0) {
+        const oIdx = gprIdx(arch, cap.outerReg);
+        const ov = oIdx >= 0 ? (state.regs[oIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        if (ov.tag !== "int" || ov.hi > 1024) continue;
+        rhs += (-cap.outerCoeff) * ov.hi;
+      }
+      if (rhs >= 0 && (best === null || rhs < best)) best = rhs;
+    }
+  }
+  return best;
+}
+
+function affineCapLower(arch: ArchDescriptor, state: CatState, reg: string): number | null {
+  let best: number | null = null;
+  for (const cap of state.affineCaps) {
+    if (cap.kind === "linearLo" && cap.regA === reg && cap.coeffA > 0) {
+      const bIdx = gprIdx(arch, cap.regB);
+      const bv = bIdx >= 0 ? (state.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+      if (bv.tag === "int" && cap.coeffB < 0 && bv.lo >= 0 && bv.lo <= 1024) {
+        const lo = Math.ceil((cap.minSum - cap.coeffB * bv.lo) / cap.coeffA);
+        if (lo >= 0 && (best === null || lo > best)) best = lo;
+      }
+    }
+  }
+  return best;
+}
+
 function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatState {
   const profile = profileForContract(contract);
   const regs: CatRegVal[] = [];
@@ -646,7 +1548,11 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
     paramMin.push(0);
   }
   const xmmDefined: boolean[] = [];
-  for (let i = 0; i < 16; i++) xmmDefined.push(false);
+  const xmmBounds: (XmmFloatBound | null)[] = [];
+  for (let i = 0; i < 16; i++) {
+    xmmDefined.push(false);
+    xmmBounds.push(null);
+  }
 
   const paramMinMap = new Map<string, number>();
   for (const param of contract.abi.params) {
@@ -658,14 +1564,26 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
         if (idx >= 0) {
           paramMin[idx] = lo;
           if (isWideU64Param(param.width, param.max)) {
+            // Wide unsigned 64-bit integer: cannot fit in 32-bit interval, but has at most 20 base-10 digits.
+            const wide = mkInt(0, MAX_TRACKED);
+            wide.maxDigits10 = 20;
             regs[idx] = { tag: "other" };
+            void wide;
           } else {
             const declared = limitValue(param.max, profile);
             const clamp = widthMax(param.width);
             const hi = declared < clamp ? declared : clamp;
-            regs[idx] = mkInt(lo, hi, param.reg, 0, 1, param.reg);
+            const sym = polyVar(param.reg, 1);
+            const iv = mkInt(lo, hi, param.reg, 0, 1, param.reg, sym, sym);
+            iv.ratioId = 0x40000 + idx;
+            iv.maxDigits10 = maxDigits10(hi);
+            regs[idx] = iv;
           }
         }
+      } else if (idx >= 0 && param.width === 64 && param.signed) {
+        // Signed 64-bit parameter (e.g. fmt_i64_dec): keep as "other" (negative values possible),
+        // handled when tested with `test reg, reg; jns` / `neg reg`.
+        regs[idx] = { tag: "other" };
       }
     } else if (param.kind === "f32" || param.kind === "vec4f") {
       const xIdx = xmmIdx(arch, param.reg);
@@ -678,6 +1596,7 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
       const idx = gprIdx(arch, param.reg);
       if (idx >= 0) {
         const span = parseSpanSpec(param.span_bytes, paramMinMap);
+        const spanPoly = spanExprToPoly(param.span_bytes);
         const walks: CatWalk[] =
           span.spanParamReg !== null ? [{ reg: span.spanParamReg, scale: span.spanScale, sum: 0 }] : [];
         regs[idx] = {
@@ -694,13 +1613,35 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
           maxOffMinusSpan: null,
           nullable: param.nullable,
           walks,
+          structType: param.kind === "struct_ptr" ? param.struct_type : null,
+          spanPoly,
+          offPoly: polyConst(0),
+          offMaxPoly: polyConst(0),
+          symWalks: [],
+          symWalks2D: [],
+          arenaStructParam: null,
+          arenaAlignPending: false,
+          arenaAlignOverflowOk: false,
         };
       }
     }
   }
   const paramEq: (string | null)[] = [];
   for (let i = 0; i < 16; i++) paramEq.push(null);
-  return { regs, pushed: [], frameBytes: 0, flags: null, xmmDefined, paramMin, paramEq };
+  return {
+    regs,
+    pushed: [],
+    frameBytes: 0,
+    flags: null,
+    xmmDefined,
+    xmmBounds,
+    paramMin,
+    paramEq,
+    stackSlots: new Map<number, StackSlotVal>(),
+    condSlots: [],
+    ineqs: [],
+    affineCaps: [],
+  };
 }
 
 function isSavedOnStack(state: CatState, reg: string): boolean {
@@ -710,11 +1651,63 @@ function isSavedOnStack(state: CatState, reg: string): boolean {
   return false;
 }
 
+/** Collects all proven polynomial upper bounds on a pointer's current byte offset. */
+function ptrOffsetMaxPolys(arch: ArchDescriptor, state: CatState, ptr: PtrRegVal): Poly[] {
+  const out: Poly[] = [];
+  if (ptr.offMaxPoly !== null) out.push(ptr.offMaxPoly);
+  else if (ptr.offPoly !== null) out.push(ptr.offPoly);
+  if (ptr.offHi !== null) {
+    const c = polyConst(ptr.offHi);
+    if (c !== null) out.push(c);
+  }
+  for (const sw of ptr.symWalks) {
+    const cIdx = gprIdx(arch, sw.counterReg);
+    const cv = cIdx >= 0 ? (state.regs[cIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+    if (cv.tag === "int" && cv.lo >= 0) {
+      const cPoly = cv.symMax ?? cv.symExact ?? (cv.lo === cv.hi ? polyConst(cv.hi) : null);
+      if (cPoly !== null) {
+        const prod = polyMul(cPoly, sw.stridePoly);
+        if (prod !== null) {
+          const sum = polyAdd(sw.initPoly, prod);
+          if (sum !== null) out.push(sum);
+        }
+      }
+    }
+  }
+  for (const sw2 of ptr.symWalks2D) {
+    if (sw2.awaitingInnerReset) continue;
+    const oIdx = gprIdx(arch, sw2.outerReg);
+    const iIdx = gprIdx(arch, sw2.innerReg);
+    const ov = oIdx >= 0 ? (state.regs[oIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+    const iv = iIdx >= 0 ? (state.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+    if (ov.tag === "int" && ov.lo >= 0 && iv.tag === "int" && iv.lo >= 0) {
+      const oPoly = ov.symMax ?? ov.symExact;
+      const iPoly = iv.symMax ?? iv.symExact;
+      if (oPoly !== null && iPoly !== null) {
+        const row = polyMul(oPoly, sw2.outerStridePoly);
+        if (row !== null) {
+          const lin = polyAdd(row, iPoly);
+          if (lin !== null) {
+            const scaled = polyScale(lin, sw2.innerStride);
+            if (scaled !== null) {
+              const total = polyAddConst(scaled, sw2.initConst);
+              if (total !== null) out.push(total);
+            }
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
 function checkMemAccesses(
   insn: DecodedInsn,
   state: CatState,
   arch: ArchDescriptor,
+  aux: VerifyAux,
 ): string | null {
+  const varMins = stateVarMins(arch, state);
   for (const access of insn.memAccess) {
     if (access.ripRelative || access.base === null) {
       return "RIP-relative or absolute memory addressing is not allowed in catalog bundles";
@@ -752,6 +1745,20 @@ function checkMemAccesses(
       return `write through ${access.base} targets read-only parameter ${baseVal.paramReg}`;
     }
 
+    // Certified 3-cycle read-only polygon clipping store through outPtrReg.
+    if (
+      aux.clipCert !== null &&
+      archNormalizeReg(arch, access.base) === aux.clipCert.outPtrReg &&
+      insn.opClass === "sse_mov" &&
+      access.kind === "write" &&
+      access.index === null &&
+      access.disp === 0 &&
+      baseVal.fixedSpan !== null &&
+      aux.clipCert.maxStoreOff + access.width <= baseVal.fixedSpan
+    ) {
+      continue;
+    }
+
     // Check walking-pointer invariants (`off + scale * counter == span + sum`), which bound
     // `off <= span + sum - counter.lo * scale` even after `offHi` widens.
     let walkMaxOffMinusSpan: number | null = null;
@@ -767,26 +1774,49 @@ function checkMemAccesses(
       }
     }
 
+    const basePolys = ptrOffsetMaxPolys(arch, state, baseVal);
+
     // Fail-closed span check: every access (constant, offset, or indexed) must be proven
     // inside the parameter's declared span.
-    if (baseVal.offLo === null || (baseVal.offHi === null && walkMaxOffMinusSpan === null)) {
+    if (
+      baseVal.offLo === null ||
+      (baseVal.offHi === null && walkMaxOffMinusSpan === null && basePolys.length === 0)
+    ) {
       return `memory access through ${access.base} has an unproven offset into ${baseVal.paramReg}`;
     }
     let idxLo = 0;
     let idxHi = 0;
     let idxVal: IntRegVal | null = null;
+    let idxSymMax: Poly | null = null;
+    let idxExceedsU32 = false;
     if (access.index !== null) {
       const iIdx = gprIdx(arch, access.index);
       const rawIdx = iIdx >= 0 ? (state.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
       if (rawIdx.tag !== "int") {
         return `indexed memory access through ${access.index}, which has no proven bound for ${baseVal.paramReg}`;
       }
-      if (rawIdx.hi * access.scale > MAX_TRACKED) {
+      if (rawIdx.lo < 0) {
+        return `indexed memory access through ${access.index} may be negative`;
+      }
+      let effHi = rawIdx.hi;
+      const capHi = affineCapUpper(arch, state, archNormalizeReg(arch, access.index));
+      if (capHi !== null && capHi < effHi) {
+        effHi = capHi;
+      }
+      if (effHi > MAX_TRACKED) {
         return `indexed memory access through ${access.index} exceeds tracked span bounds`;
+      }
+      if (effHi * access.scale > MAX_TRACKED) {
+        idxExceedsU32 = true;
       }
       idxVal = rawIdx;
       idxLo = rawIdx.lo * access.scale;
-      idxHi = rawIdx.hi * access.scale;
+      idxHi = effHi * access.scale;
+      idxSymMax = rawIdx.symMax ?? rawIdx.symExact;
+      if (capHi !== null) {
+        const capPoly = polyConst(capHi);
+        if (capPoly !== null && idxSymMax === null) idxSymMax = capPoly;
+      }
     }
 
     const startLo = baseVal.offLo + idxLo + access.disp;
@@ -794,9 +1824,44 @@ function checkMemAccesses(
       return `memory access at offset ${String(startLo)} starts before ${baseVal.paramReg}`;
     }
 
+    // Check polynomial span proof when `baseVal.spanPoly` is known.
+    let provenByPoly = false;
+    if (baseVal.spanPoly !== null && basePolys.length > 0) {
+      let scaledIdxPoly: Poly | null = polyConst(0);
+      if (access.index !== null) {
+        if (idxSymMax !== null) {
+          scaledIdxPoly = polyScale(idxSymMax, access.scale);
+        } else if (!idxExceedsU32) {
+          scaledIdxPoly = polyConst(idxHi);
+        } else {
+          scaledIdxPoly = null;
+        }
+      }
+      if (scaledIdxPoly !== null) {
+        for (const bp of basePolys) {
+          const sum = polyAdd(bp, scaledIdxPoly);
+          if (sum === null) continue;
+          const endPoly = polyAddConst(sum, access.disp + access.width);
+          if (endPoly !== null && polyProvesLeq(endPoly, baseVal.spanPoly, varMins, state.ineqs)) {
+            provenByPoly = true;
+            break;
+          }
+        }
+      }
+    }
+    if (provenByPoly) {
+      continue;
+    }
+
     if (baseVal.fixedSpan !== null) {
+      if (walkMaxOffMinusSpan !== null && walkMaxOffMinusSpan + access.disp + access.width <= 0) {
+        continue;
+      }
       if (baseVal.offHi === null) {
         return `memory access through ${access.base} has an unproven upper offset into ${baseVal.paramReg}`;
+      }
+      if (idxExceedsU32) {
+        return `indexed memory access through ${access.index} exceeds tracked span bounds`;
       }
       const startHi = baseVal.offHi + idxHi + access.disp;
       if (startHi + access.width > baseVal.fixedSpan) {
@@ -814,14 +1879,12 @@ function checkMemAccesses(
     if (baseVal.offHi === null) {
       return `memory access through ${access.base} has an unproven upper offset into ${baseVal.paramReg}`;
     }
-    const startHi = baseVal.offHi + idxHi + access.disp;
     const paramIdx = baseVal.spanParamReg !== null ? gprIdx(arch, baseVal.spanParamReg) : -1;
     const liveMin = paramIdx >= 0 ? (state.paramMin[paramIdx] as number) * baseVal.spanScale : baseVal.spanMin;
     const eqParam = paramIdx >= 0 ? (state.paramEq[paramIdx] ?? null) : null;
     const eqIdx = eqParam !== null ? gprIdx(arch, eqParam) : -1;
     const eqMin = eqIdx >= 0 ? (state.paramMin[eqIdx] as number) * baseVal.spanScale : 0;
     const minSpan = Math.max(liveMin, eqMin, baseVal.spanMin);
-    const provenByMin = startHi + access.width <= minSpan;
     const relMatchesSpan =
       idxVal !== null &&
       idxVal.relReg !== null &&
@@ -833,8 +1896,16 @@ function checkMemAccesses(
       idxVal.relMaxOff !== null &&
       access.scale === baseVal.spanScale &&
       baseVal.offHi + access.disp + access.width <= -idxVal.relMaxOff * access.scale;
+    if (provenByRel) {
+      continue;
+    }
+    if (idxExceedsU32) {
+      return `indexed memory access through ${access.index} exceeds tracked span bounds`;
+    }
+    const startHi = baseVal.offHi + idxHi + access.disp;
+    const provenByMin = startHi + access.width <= minSpan;
 
-    if (!provenByMin && !provenByRel) {
+    if (!provenByMin) {
       return `memory access through ${access.base} is not proven within the declared span of ${baseVal.paramReg}`;
     }
   }
@@ -890,10 +1961,11 @@ function checkReturnPostconditions(
   arch: ArchDescriptor,
   state: CatState,
   contract: RoutineContract,
+  aux: VerifyAux,
 ): { code: string; message: string } | null {
   const profile = profileForContract(contract);
   for (const ret of contract.abi.returns) {
-    const problem = checkOneReturn(arch, state, contract, ret, profile);
+    const problem = checkOneReturn(arch, state, contract, ret, profile, aux);
     if (problem !== null) return problem;
   }
   return null;
@@ -905,6 +1977,7 @@ function checkOneReturn(
   contract: RoutineContract,
   ret: ContractReturn,
   profile: LeafProfile,
+  aux: VerifyAux,
 ): { code: string; message: string } | null {
   if (ret.kind !== "int" && ret.kind !== "ptr" && ret.kind !== "ptr_alias") {
     const xIdx = xmmIdx(arch, ret.reg);
@@ -920,12 +1993,12 @@ function checkOneReturn(
   const value: CatRegVal = idx >= 0 ? (state.regs[idx] as CatRegVal) : { tag: "other" };
   if (ret.kind === "int") {
     if (ret.min < 0) {
-      if (value.tag === "ptr") {
+      if (value.tag === "ptr" || value.tag === "arena_end") {
         return { code: "return-value", message: `return ${ret.name} (${ret.reg}) is declared an integer but holds a pointer` };
       }
       return null;
     }
-    if (value.tag === "ptr") {
+    if (value.tag === "ptr" || value.tag === "arena_end") {
       return { code: "return-value", message: `return ${ret.name} (${ret.reg}) is declared an integer but holds a pointer` };
     }
     const clamp = widthMax(ret.width);
@@ -949,10 +2022,16 @@ function checkOneReturn(
     if (value.tag === "saved") {
       return { code: "return-value", message: `return ${ret.name} (${ret.reg}) holds a saved register, not an integer` };
     }
-    if (value.lo < ret.min || value.hi > hi) {
+    let effHi = value.hi;
+    const capHi = affineCapUpper(arch, state, ret.reg);
+    if (capHi !== null && capHi < effHi) effHi = capHi;
+    if (aux.clipCert !== null && ret.reg === aux.clipCert.cntReg && aux.clipCert.maxExitCount < effHi) {
+      effHi = aux.clipCert.maxExitCount;
+    }
+    if (value.lo < ret.min || effHi > hi) {
       return {
         code: "return-range-violation",
-        message: `return ${ret.name} (${ret.reg}) can be ${String(value.lo)}..${String(value.hi)}, outside declared ${String(ret.min)}..${String(hi)}`,
+        message: `return ${ret.name} (${ret.reg}) can be ${String(value.lo)}..${String(effHi)}, outside declared ${String(ret.min)}..${String(hi)}`,
       };
     }
     if (ret.max_param !== undefined) {
@@ -960,7 +2039,7 @@ function checkOneReturn(
       const pIdx = gprIdx(arch, paramReg);
       const liveMin = pIdx >= 0 ? (state.paramMin[pIdx] as number) : 0;
       const eqParam = pIdx >= 0 ? (state.paramEq[pIdx] ?? null) : null;
-      const provenByMin = value.hi <= liveMin;
+      const provenByMin = effHi <= liveMin;
       const provenByRel =
         value.relReg !== null &&
         (value.relReg === paramReg || (eqParam !== null && value.relReg === eqParam)) &&
@@ -1109,17 +2188,85 @@ function readGprSub(arch: ArchDescriptor, state: CatState, reg: string, sub: str
   return val;
 }
 
-function catFlagFactFor(arch: ArchDescriptor, insn: DecodedInsn): CatFlagFact | null {
-  if (insn.opWidth === 128 || insn.opWidth === 256 || insn.opWidth === 512) return null;
-  if (insn.flagEffect === "cmp" && insn.memAccess.length === 0 && insn.dstReg !== null) {
-    const lhsReg = archNormalizeReg(arch, insn.dstReg);
-    const rhsReg = insn.srcReg !== null ? archNormalizeReg(arch, insn.srcReg) : null;
-    const rhsImm = insn.srcReg === null && insn.immediate !== null && insn.immediate >= 0 ? insn.immediate : null;
-    if (rhsReg === null && rhsImm === null) return null;
-    return { kind: "cmp", width: insn.opWidth, lhsReg, lhsSub: insn.dstSubReg, rhsReg, rhsSub: insn.srcSubReg, rhsImm };
+function catFlagFactFor(arch: ArchDescriptor, state: CatState, insn: DecodedInsn): CatFlagFact | null {
+  if (insn.opName === "ucomiss" && insn.dstReg !== null && insn.srcReg !== null && insn.memAccess.length === 0) {
+    const lXmm = xmmIdx(arch, archNormalizeReg(arch, insn.dstReg));
+    const rXmm = xmmIdx(arch, archNormalizeReg(arch, insn.srcReg));
+    if (lXmm >= 0 && rXmm >= 0) {
+      return { kind: "ucomiss", lhsXmm: lXmm, rhsXmm: rXmm };
+    }
+    return null;
   }
-  if (insn.flagEffect === "test" && insn.memAccess.length === 0 && insn.dstReg !== null && insn.srcReg !== null && insn.dstReg === insn.srcReg && insn.dstSubReg !== "high8") {
-    return { kind: "testSelf", width: insn.opWidth, reg: archNormalizeReg(arch, insn.dstReg), sub: insn.dstSubReg };
+  if (insn.opWidth === 128 || insn.opWidth === 256 || insn.opWidth === 512) return null;
+  if (insn.flagEffect === "cmp" && insn.dstReg !== null) {
+    const lhsReg = archNormalizeReg(arch, insn.dstReg);
+    if (insn.memAccess.length === 0) {
+      const rhsReg = insn.srcReg !== null ? archNormalizeReg(arch, insn.srcReg) : null;
+      const rhsImm = insn.srcReg === null && insn.immediate !== null && insn.immediate >= 0 ? insn.immediate : null;
+      if (rhsReg === null && rhsImm === null) return null;
+      return { kind: "cmp", width: insn.opWidth, lhsReg, lhsSub: insn.dstSubReg, rhsReg, rhsSub: insn.srcSubReg, rhsImm, rhsSlotVal: null };
+    }
+    if (insn.memAccess.length === 1 && insn.srcReg === null) {
+      const m = insn.memAccess[0]!;
+      if (m.kind === "read" && m.base !== null && m.index === null) {
+        const baseNorm = archNormalizeReg(arch, m.base);
+        // Comparing against a tracked local stack spill slot: `cmp reg, [rsp + disp]`.
+        if (baseNorm === arch.stackReg) {
+          const slot = state.stackSlots.get(m.disp);
+          if (slot !== undefined && slot.width === m.width && slot.val.tag === "int") {
+            return {
+              kind: "cmp",
+              width: insn.opWidth,
+              lhsReg,
+              lhsSub: insn.dstSubReg,
+              rhsReg: null,
+              rhsSub: null,
+              rhsImm: null,
+              rhsSlotVal: copyRegVal(slot.val) as IntRegVal,
+            };
+          }
+          return null;
+        }
+        // Comparing an arena end-check candidate against `[arena_v1 + 16]` (`arena.end`).
+        const bIdx = gprIdx(arch, baseNorm);
+        const bv = bIdx >= 0 ? (state.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        const lIdx = gprIdx(arch, lhsReg);
+        const lv = lIdx >= 0 ? (state.regs[lIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        if (
+          bv.tag === "ptr" &&
+          bv.structType === "arena_v1" &&
+          bv.offLo === 0 &&
+          bv.offHi === 0 &&
+          m.disp === 16 &&
+          m.width === 8 &&
+          lv.tag === "arena_end" &&
+          lv.arenaStructParam === bv.paramReg &&
+          lv.overflowOk
+        ) {
+          return { kind: "cmpArenaEnd", lhsReg, arenaStructParam: bv.paramReg };
+        }
+      }
+    }
+    return null;
+  }
+  if (insn.flagEffect === "test" && insn.memAccess.length === 0 && insn.dstReg !== null && insn.srcReg !== null && insn.dstSubReg !== "high8") {
+    const dNorm = archNormalizeReg(arch, insn.dstReg);
+    const sNorm = archNormalizeReg(arch, insn.srcReg);
+    if (dNorm === sNorm) {
+      return { kind: "testSelf", width: insn.opWidth, reg: dNorm, sub: insn.dstSubReg };
+    }
+    // `test rcx, rdx` checking power-of-two `(rdx - 1) & rdx == 0`.
+    const dIdx = gprIdx(arch, dNorm);
+    const sIdx = gprIdx(arch, sNorm);
+    const dv = dIdx >= 0 ? (state.regs[dIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+    const sv = sIdx >= 0 ? (state.regs[sIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+    if (dv.tag === "int" && dv.pow2MaskOf === sNorm && sv.tag === "int" && sv.lo >= 1) {
+      return { kind: "testPow2", maskReg: dNorm, valReg: sNorm };
+    }
+    if (sv.tag === "int" && sv.pow2MaskOf === dNorm && dv.tag === "int" && dv.lo >= 1) {
+      return { kind: "testPow2", maskReg: sNorm, valReg: dNorm };
+    }
+    return null;
   }
   if (
     insn.flagEffect === "zero_only" &&
@@ -1134,38 +2281,115 @@ function catFlagFactFor(arch: ArchDescriptor, insn: DecodedInsn): CatFlagFact | 
   return null;
 }
 
-function refineCatalogBranch(arch: ArchDescriptor, state: CatState, cc: string): CatState | null {
+function refineCatalogBranch(
+  arch: ArchDescriptor,
+  state: CatState,
+  cc: string,
+  aux: VerifyAux | null = null,
+  insnIdx: number = -1,
+): CatState | null {
   const flags = state.flags;
   if (flags === null) return copyState(state);
   const next = copyState(state);
 
-  if (flags.kind === "testSelf" || flags.kind === "zeroFlag") {
-    if (cc !== "e" && cc !== "ne") return next;
+  if (flags.kind === "testPow2") {
+    if (cc === "e") {
+      // Confirmed `(val - 1) & val == 0` with `val >= 1`, so `mask = val - 1 = 2^k - 1`.
+      const mIdx = gprIdx(arch, flags.maskReg);
+      if (mIdx >= 0) {
+        const mv = next.regs[mIdx] as CatRegVal;
+        if (mv.tag === "int") {
+          const copy = copyRegVal(mv) as IntRegVal;
+          copy.pow2MaskOf = flags.valReg;
+          next.regs[mIdx] = copy;
+        }
+      }
+    }
+    return next;
+  }
+
+  if (flags.kind === "carryAdd") {
+    // `jb` / `jc` tests CF == 1 (unsigned wrap); `jae` / `jnc` / `jnb` tests CF == 0 (no wrap).
+    if (cc === "ae" || cc === "nb" || cc === "nc") {
+      const idx = gprIdx(arch, flags.reg);
+      if (idx >= 0) {
+        const v = next.regs[idx] as CatRegVal;
+        if (flags.isArenaAlign && v.tag === "ptr" && v.arenaAlignPending) {
+          next.regs[idx] = { ...v, arenaAlignOverflowOk: true };
+        } else if (flags.isArenaEnd && v.tag === "arena_end") {
+          next.regs[idx] = { ...v, overflowOk: true };
+        }
+      }
+    }
+    return next;
+  }
+
+  if (flags.kind === "cmpArenaEnd") {
+    // `cmp r8, [rdi+16]; ja fail`: on fallthrough (`be` / `na`), `r8 <= arena.end`!
+    if (cc === "be" || cc === "na" || cc === "b" || cc === "c" || cc === "e") {
+      const lIdx = gprIdx(arch, flags.lhsReg);
+      const lv = lIdx >= 0 ? (next.regs[lIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+      if (lv.tag === "arena_end" && lv.overflowOk && lv.arenaStructParam === flags.arenaStructParam) {
+        const bIdx = gprIdx(arch, lv.baseReg);
+        const bv = bIdx >= 0 ? (next.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        if (bv.tag === "ptr" && bv.arenaStructParam === flags.arenaStructParam && !bv.nullable) {
+          const spanP = polyVar(lv.spanParamReg, lv.spanScale);
+          next.regs[bIdx] = {
+            ...bv,
+            regions: ["arena"],
+            spanParamReg: lv.spanParamReg,
+            spanScale: lv.spanScale,
+            spanPoly: spanP,
+            offLo: 0,
+            offHi: 0,
+            offPoly: polyConst(0),
+            offMaxPoly: polyConst(0),
+            nullable: false,
+          };
+        }
+      }
+    }
+    return next;
+  }
+
+  if (flags.kind === "subImm") {
     const idx = gprIdx(arch, flags.reg);
     if (idx < 0) return next;
     const held = next.regs[idx] as CatRegVal;
-    if (held.tag === "ptr" && held.nullable) {
-      if (flags.width !== 64) {
-        return next;
+    if (held.tag !== "int") return next;
+    const align = Math.min(held.align, exactAlign(flags.imm));
+    if (cc === "ns") {
+      const nLo = Math.max(0, held.lo);
+      const nHi = Math.min(signMax(flags.width), held.hi);
+      if (nLo > nHi) return null;
+      const rebuilt = mkInt(nLo, nHi, null, null, align);
+      next.regs[idx] = rebuilt;
+    } else if (cc === "s") {
+      const nLo = held.lo;
+      const nHi = Math.min(-1, held.hi);
+      if (nLo > nHi) return null;
+      let adjLo = nLo;
+      let adjHi = nHi;
+      if (align > 1) {
+        adjLo = Math.ceil(adjLo / align) * align;
+        adjHi = Math.floor(adjHi / align) * align;
       }
-      if (cc === "e") {
-        next.regs[idx] = mkInt(0, 0);
-      } else {
-        next.regs[idx] = { ...held, nullable: false };
-      }
-      return next;
-    }
-    if (held.tag === "int" && held.hi <= widthMax(flags.width)) {
-      if (cc === "e") {
-        if (held.lo > 0) return null;
-        next.regs[idx] = mkInt(0, 0, held.relReg, held.relMaxOff, MAX_ALIGN, held.exactParam);
-      } else {
-        let nextLo = Math.max(held.lo, 1);
-        if (held.align > 1) {
+      if (adjLo > adjHi) return null;
+      const rebuilt = mkInt(adjLo, adjHi, null, null, align);
+      next.regs[idx] = rebuilt;
+    } else if (cc === "e") {
+      if (held.lo > 0 || held.hi < 0) return null;
+      next.regs[idx] = mkInt(0, 0, null, null, MAX_ALIGN);
+    } else if (cc === "ne") {
+      if (held.lo === 0) {
+        let nextLo = 1;
+        if (held.align > 1 && held.hi <= MAX_TRACKED) {
           nextLo = Math.ceil(nextLo / held.align) * held.align;
         }
         if (nextLo > held.hi) return null;
-        next.regs[idx] = mkInt(nextLo, held.hi, held.relReg, held.relMaxOff, held.align, held.exactParam);
+        const copy = copyRegVal(held) as IntRegVal;
+        copy.lo = nextLo;
+        next.regs[idx] = copy;
         if (held.relReg !== null && held.relMaxOff !== null) {
           const pIdx = gprIdx(arch, held.relReg);
           if (pIdx >= 0 && nextLo - held.relMaxOff > (next.paramMin[pIdx] as number)) {
@@ -1177,7 +2401,130 @@ function refineCatalogBranch(arch: ArchDescriptor, state: CatState, cc: string):
     return next;
   }
 
-  // cmp lhs, rhs
+  if (flags.kind === "ucomiss") {
+    const lb = next.xmmBounds[flags.lhsXmm] ?? null;
+    const rb = next.xmmBounds[flags.rhsXmm] ?? null;
+    if (rb !== null && rb.nonNan) {
+      if (cc === "ae" || cc === "nb" || cc === "nc" || cc === "a" || cc === "nbe") {
+        // CF == 0 guarantees lhs is NOT NaN AND lhs >= rhs!
+        const lo = lb !== null ? Math.max(lb.lo, rb.lo) : rb.lo;
+        const hi = lb !== null ? lb.hi : Number.POSITIVE_INFINITY;
+        next.xmmBounds[flags.lhsXmm] = { lo, hi, nonNan: true, symMax: lb !== null ? lb.symMax : null };
+      } else if (cc === "be" || cc === "na") {
+        // Fallthrough of `ja`: either lhs <= rhs OR unordered (NaN).
+        const lo = lb !== null ? lb.lo : Number.NEGATIVE_INFINITY;
+        const hi = lb !== null ? Math.min(lb.hi, rb.hi) : rb.hi;
+        const symMax = rb.symMax ?? (lb !== null ? lb.symMax : null);
+        next.xmmBounds[flags.lhsXmm] = { lo, hi, nonNan: lb !== null && lb.nonNan, symMax };
+      }
+    }
+    return next;
+  }
+
+  if (flags.kind === "testSelf" || flags.kind === "zeroFlag") {
+    const idx = gprIdx(arch, flags.reg);
+    if (idx < 0) return next;
+    const held = next.regs[idx] as CatRegVal;
+    // Signed non-negative refinement on `test r32, r32; jge` / `jns` (OF=0, SF=0 => [0, 2^31-1]).
+    if ((cc === "ge" || cc === "nl" || cc === "ns") && flags.kind === "testSelf") {
+      if (flags.width === 32) {
+        if (held.tag === "int") {
+          const nLo = Math.max(0, held.lo);
+          const nHi = Math.min(0x7fffffff, held.hi);
+          if (nLo > nHi) return null;
+          const copy = copyRegVal(held) as IntRegVal;
+          copy.lo = nLo;
+          copy.hi = nHi;
+          next.regs[idx] = copy;
+        } else if (held.tag === "other") {
+          next.regs[idx] = mkInt(0, 0x7fffffff);
+        }
+        return next;
+      }
+      if (flags.width === 64 && held.tag === "other") {
+        // Non-negative signed 64-bit integer: [0, 2^63 - 1] (at most 19 base-10 digits).
+        const wid = 0x40000 + idx;
+        const iv = mkInt(0, Number.MAX_SAFE_INTEGER);
+        iv.maxDigits10 = 19;
+        iv.ratioId = wid;
+        next.regs[idx] = iv;
+        for (let ci = 0; ci < 16; ci++) {
+          if (ci === idx) continue;
+          const cv = next.regs[ci] as CatRegVal;
+          if (cv.tag === "int" && cv.lo >= 0 && cv.hi <= 4) {
+            addAffineCap(next, { kind: "digits", countReg: arch.gpr64[ci] as string, valReg: flags.reg, valId: wid, maxSum: cv.hi + 19, outerReg: null, outerCoeff: 0 });
+          }
+        }
+        return next;
+      }
+      return next;
+    }
+    if ((cc === "l" || cc === "nge" || cc === "s") && flags.kind === "testSelf") {
+      return next;
+    }
+    if (cc !== "e" && cc !== "ne") return next;
+    if (held.tag === "ptr" && held.nullable) {
+      if (flags.width !== 64) {
+        return next;
+      }
+      if (cc === "e") {
+        next.regs[idx] = mkInt(0, 0);
+      } else {
+        next.regs[idx] = { ...held, nullable: false };
+      }
+      return next;
+    }
+    if (held.tag === "int" && (held.hi <= widthMax(flags.width) || flags.width === 64)) {
+      if (cc === "e") {
+        if (held.lo > 0) return null;
+        const zero = mkInt(0, 0, held.relReg, held.relMaxOff, MAX_ALIGN, held.exactParam);
+        zero.maxDigits10 = 0;
+        zero.ratioId = held.ratioId;
+        next.regs[idx] = zero;
+        // When `valReg == 0`, `digits10(valReg) == 0`, so any `digits` cap carrying `outerReg`
+        // converts cleanly back into a `linear` cap `countReg + outerCoeff * outerReg <= maxSum`!
+        for (const cap of next.affineCaps) {
+          if (cap.kind === "digits" && cap.valReg === flags.reg && cap.outerReg !== null) {
+            addAffineCap(next, {
+              kind: "linear",
+              regA: cap.countReg,
+              coeffA: 1,
+              regB: cap.outerReg,
+              coeffB: cap.outerCoeff,
+              maxSum: cap.maxSum,
+            });
+          }
+        }
+      } else {
+        let nextLo = Math.max(held.lo, 1);
+        if (held.align > 1 && nextLo > 0 && held.hi <= MAX_TRACKED) {
+          nextLo = Math.ceil(nextLo / held.align) * held.align;
+        }
+        if (nextLo > held.hi) return null;
+        const copy = copyRegVal(held) as IntRegVal;
+        copy.lo = nextLo;
+        next.regs[idx] = copy;
+        if (held.relReg !== null && held.relMaxOff !== null) {
+          const pIdx = gprIdx(arch, held.relReg);
+          if (pIdx >= 0 && nextLo - held.relMaxOff > (next.paramMin[pIdx] as number)) {
+            next.paramMin[pIdx] = nextLo - held.relMaxOff;
+          }
+        }
+        // If this register was loaded from a guard stack slot `fromStackDisp`, instantiate
+        // every conditional stack slot fact guarded by `slot[fromStackDisp] != 0`!
+        if (held.fromStackDisp !== null) {
+          for (const cs of next.condSlots) {
+            if (cs.guardDisp === held.fromStackDisp) {
+              next.stackSlots.set(cs.targetDisp, { width: cs.width, val: copyRegVal(cs.val) });
+            }
+          }
+        }
+      }
+    }
+    return next;
+  }
+
+  // cmp lhs, rhs (register, immediate, or spilled stack slot)
   if (flags.lhsSub === "high8" || flags.rhsSub === "high8") return next;
   const lIdx = gprIdx(arch, flags.lhsReg);
   if (lIdx < 0) return next;
@@ -1197,6 +2544,11 @@ function refineCatalogBranch(arch: ArchDescriptor, state: CatState, cc: string):
     rRaw = rv;
     rLo = rv.lo;
     rHi = rv.hi;
+  } else if (flags.rhsSlotVal !== null) {
+    if (flags.rhsSlotVal.hi > wMax) return next;
+    rRaw = flags.rhsSlotVal;
+    rLo = flags.rhsSlotVal.lo;
+    rHi = flags.rhsSlotVal.hi;
   } else if (flags.rhsImm !== null && flags.rhsImm <= wMax) {
     rLo = flags.rhsImm;
     rHi = flags.rhsImm;
@@ -1207,42 +2559,92 @@ function refineCatalogBranch(arch: ArchDescriptor, state: CatState, cc: string):
   if (cc === "ns" && flags.rhsImm === 0 && flags.width !== 64) {
     const nextHi = Math.min(lRaw.hi, signMax(flags.width));
     if (lRaw.lo > nextHi) return null;
-    next.regs[lIdx] = mkInt(lRaw.lo, nextHi, lRaw.relReg, lRaw.relMaxOff, lRaw.align, lRaw.exactParam);
+    const copy = copyRegVal(lRaw) as IntRegVal;
+    copy.hi = nextHi;
+    next.regs[lIdx] = copy;
     return next;
   }
 
-  // Unsigned comparisons (and signed when both operands sit inside [0, signMax])
+  // Signed comparisons when operands fit inside signed range [-2^(w-1), 2^(w-1)-1],
+  // or unsigned comparisons when non-negative.
   let cond = cc;
-  if (cond === "l" || cond === "nge" || cond === "ge" || cond === "nl" || cond === "le" || cond === "ng" || cond === "g" || cond === "nle") {
+  const isSignedCond =
+    cond === "l" || cond === "nge" || cond === "ge" || cond === "nl" ||
+    cond === "le" || cond === "ng" || cond === "g" || cond === "nle";
+  if (isSignedCond) {
     const sMax = signMax(flags.width);
     if (lRaw.hi > sMax || rHi > sMax) return next;
     if (cond === "l" || cond === "nge") cond = "b";
     else if (cond === "ge" || cond === "nl") cond = "ae";
     else if (cond === "le" || cond === "ng") cond = "be";
     else cond = "a";
+  } else if (lRaw.lo < 0 || rLo < 0) {
+    return next;
   }
   if (cond === "c" || cond === "nae") cond = "b";
   if (cond === "nb" || cond === "nc") cond = "ae";
   if (cond === "na") cond = "be";
   if (cond === "nbe") cond = "a";
 
-  const updateL = (lo: number, hi: number, relReg: string | null, relMaxOff: number | null): boolean => {
+  const updateL = (
+    lo: number,
+    hi: number,
+    relReg: string | null,
+    relMaxOff: number | null,
+    symMax: Poly | null = lRaw.symMax,
+    symExact: Poly | null = lRaw.symExact,
+  ): boolean => {
     let nLo = Math.max(lRaw.lo, lo);
     let nHi = Math.min(lRaw.hi, hi);
-    if (lRaw.align > 1) {
+    if (lRaw.align > 1 && nLo >= 0) {
       nLo = Math.ceil(nLo / lRaw.align) * lRaw.align;
       nHi = Math.floor(nHi / lRaw.align) * lRaw.align;
     }
     if (nLo > nHi) return false;
-    next.regs[lIdx] = mkInt(nLo, nHi, relReg, relMaxOff, lRaw.align, lRaw.exactParam);
+    // Keep a register's exact symbolic identity (e.g. `rdx`) when the new bound is only a looser
+    // constant (`4096`), but accept a tighter symbolic bound (e.g. `2 * r9 - 1` over `L159`).
+    const symMaxIsConst = symMax !== null && polyConstValue(symMax) !== null;
+    const symExactIsConst = symExact !== null && polyConstValue(symExact) !== null;
+    const effSymMax =
+      symExact !== null && (symMax === null || symMaxIsConst || (!hasLocalSymbol(symExact) && !symExactIsConst))
+        ? symExact
+        : symMax;
+    const rebuilt = mkInt(nLo, nHi, relReg, relMaxOff, lRaw.align, lRaw.exactParam, symExact, effSymMax);
+    rebuilt.pow2MaskOf = lRaw.pow2MaskOf;
+    rebuilt.notPow2Mask = lRaw.notPow2Mask;
+    rebuilt.ratioId = lRaw.ratioId;
+    rebuilt.ratio = lRaw.ratio;
+    rebuilt.geomShiftReg = lRaw.geomShiftReg;
+    rebuilt.div10Of = lRaw.div10Of;
+    rebuilt.fromStackDisp = lRaw.fromStackDisp;
+    next.regs[lIdx] = rebuilt;
+    if (lRaw.fromStackDisp !== null) {
+      const sl = next.stackSlots.get(lRaw.fromStackDisp);
+      if (sl !== undefined && sl.val.tag === "int") {
+        const sCopy = copyRegVal(sl.val) as IntRegVal;
+        if (nLo > sCopy.lo) sCopy.lo = nLo;
+        if (nHi < sCopy.hi) sCopy.hi = nHi;
+        if (sCopy.lo <= sCopy.hi) {
+          next.stackSlots.set(lRaw.fromStackDisp, { width: sl.width, val: sCopy });
+        }
+      }
+    }
     if (relReg === flags.lhsReg && relMaxOff === 0 && nLo > (next.paramMin[lIdx] as number)) {
       next.paramMin[lIdx] = nLo;
     }
     return true;
   };
 
+  const rSymMax =
+    rRaw !== null
+      ? rRaw.symMax !== null && !hasLocalSymbol(rRaw.symMax) && polyConstValue(rRaw.symMax) === null
+        ? rRaw.symMax
+        : (rRaw.symExact ?? rRaw.symMax)
+      : polyConst(rHi);
+  const rSymExact = rRaw !== null ? rRaw.symExact : (rLo === rHi ? polyConst(rLo) : null);
+
   if (cond === "b") {
-    const sharedAlign = rRaw !== null ? Math.min(lRaw.align, rRaw.align) : 1;
+    const sharedAlign = rRaw !== null && lRaw.lo >= 0 && rLo >= 0 ? Math.min(lRaw.align, rRaw.align) : 1;
     let relReg = lRaw.relReg;
     let relMaxOff = lRaw.relMaxOff;
     if (rRaw !== null && rRaw.relReg !== null && rRaw.relMaxOff !== null) {
@@ -1254,11 +2656,36 @@ function refineCatalogBranch(arch: ArchDescriptor, state: CatState, cc: string):
         relMaxOff = bound;
       }
     }
-    if (!updateL(lRaw.lo, rHi - sharedAlign, relReg, relMaxOff)) return null;
+    let nextSymMax = lRaw.symMax;
+    if (rSymMax !== null) {
+      const minus = polyAddConst(rSymMax, -sharedAlign);
+      if (minus !== null) nextSymMax = minus;
+    }
+    if (!updateL(lRaw.lo, rHi - sharedAlign, relReg, relMaxOff, nextSymMax)) return null;
+    // Certified DFS BVH depth guard `cmp depthReg, maxDepth; jae`: on `< maxDepth`,
+    // the inductive invariant `stack[i].depth >= i` proves `spReg <= maxDepth - 1`!
+    if (
+      aux !== null &&
+      aux.bvhCert !== null &&
+      insnIdx === aux.bvhCert.depthGuardIdx + 1 &&
+      flags.lhsReg === aux.bvhCert.depthReg
+    ) {
+      const spIdx = gprIdx(arch, aux.bvhCert.spReg);
+      if (spIdx >= 0) {
+        const spv = next.regs[spIdx] as CatRegVal;
+        if (spv.tag === "int" && spv.lo <= aux.bvhCert.maxSpPush) {
+          const spCopy = copyRegVal(spv) as IntRegVal;
+          spCopy.hi = Math.min(spCopy.hi, aux.bvhCert.maxSpPush);
+          next.regs[spIdx] = spCopy;
+        }
+      }
+    }
     if (rIdx >= 0 && rRaw !== null) {
       const nrLo = Math.max(rRaw.lo, lRaw.lo + sharedAlign);
       if (nrLo > rRaw.hi) return null;
-      next.regs[rIdx] = mkInt(nrLo, rRaw.hi, rRaw.relReg, rRaw.relMaxOff, rRaw.align, rRaw.exactParam);
+      const rCopy = copyRegVal(rRaw) as IntRegVal;
+      rCopy.lo = nrLo;
+      next.regs[rIdx] = rCopy;
       if (rRaw.relReg === flags.rhsReg && rRaw.relMaxOff === 0 && nrLo > (next.paramMin[rIdx] as number)) {
         next.paramMin[rIdx] = nrLo;
       }
@@ -1275,13 +2702,73 @@ function refineCatalogBranch(arch: ArchDescriptor, state: CatState, cc: string):
         relMaxOff = bound;
       }
     }
-    if (!updateL(lRaw.lo, rHi, relReg, relMaxOff)) return null;
+    // If lhs already has an exact symbolic identity (e.g. `L40`) and rhs is a single variable (`r9`),
+    // keep `L40` as its `symMax` and record `rhs - lhs >= 0` in `next.ineqs`; if rhs is a compound
+    // bound like `r9 - L309`, adopt `rSymMax` so later additions cancel `-L309`!
+    const rIsSingleVar = rSymMax !== null && rSymMax.length === 1 && rSymMax[0]!.coeff === 1 && rSymMax[0]!.vars.length === 1;
+    const nextSymMax = lRaw.symExact !== null && rIsSingleVar ? lRaw.symExact : (rSymMax ?? lRaw.symMax);
+    if (!updateL(lRaw.lo, rHi, relReg, relMaxOff, nextSymMax)) return null;
+    // Symmetrically refine RHS lower bound `rhs >= lhs.lo` (crucial for converging loops `cmp r8d, r9d; jg` when `r9d` can decrement to `-1`).
+    if (rIdx >= 0 && rRaw !== null && lRaw.lo > rRaw.lo) {
+      if (lRaw.lo > rRaw.hi) return null;
+      const rCopy = copyRegVal(rRaw) as IntRegVal;
+      rCopy.lo = lRaw.lo;
+      next.regs[rIdx] = rCopy;
+      if (rRaw.relReg === flags.rhsReg && rRaw.relMaxOff === 0 && lRaw.lo > (next.paramMin[rIdx] as number)) {
+        next.paramMin[rIdx] = lRaw.lo;
+      }
+    }
+    // Record polynomial inequality `rhs - lhs >= 0` when both sides have exact polynomials
+    // (e.g. `w * h <= n_pixels` in `img/denoise_atrous`).
+    if (lRaw.symExact !== null && rSymExact !== null) {
+      const diff = polySub(rSymExact, lRaw.symExact);
+      if (diff !== null && diff.length > 0) {
+        let dup = false;
+        for (const iq of next.ineqs) {
+          if (polyEqual(iq.diff, diff)) {
+            dup = true;
+            break;
+          }
+        }
+        if (!dup && next.ineqs.length < 8) {
+          next.ineqs.push({ diff });
+        }
+      }
+    }
   } else if (cond === "ae") {
     if (!updateL(rLo, lRaw.hi, lRaw.relReg, lRaw.relMaxOff)) return null;
+    // If lhs was bounded `<= rhs` (e.g. loop counter stepping +1 from 0 to rhs) and now `lhs >= rhs`,
+    // then `lhs == rhs`!
+    const nextL = next.regs[lIdx] as CatRegVal;
+    if (nextL.tag === "int" && rSymExact !== null && lRaw.symMax !== null && polyEqual(lRaw.symMax, rSymExact)) {
+      nextL.symExact = rSymExact;
+    }
   } else if (cond === "a") {
     if (!updateL(rLo + 1, lRaw.hi, lRaw.relReg, lRaw.relMaxOff)) return null;
+    // Certified DFS BVH count guard `cmp countReg, 2; jbe`: on `count >= 3`, the popped node
+    // contributes `count - 1 >= 2` to the potential `P`, proving `nodeCount <= 2 * n - 3`!
+    if (
+      aux !== null &&
+      aux.bvhCert !== null &&
+      insnIdx === aux.bvhCert.countGuardIdx + 1 &&
+      flags.lhsReg === aux.bvhCert.countReg
+    ) {
+      const ncIdx = gprIdx(arch, aux.bvhCert.nodeCountReg);
+      if (ncIdx >= 0) {
+        const ncv = next.regs[ncIdx] as CatRegVal;
+        if (ncv.tag === "int") {
+          const nP = polyVar(aux.bvhCert.nParamReg, 2);
+          const maxNc = nP !== null ? polyAddConst(nP, -3) : null;
+          if (maxNc !== null) {
+            const ncCopy = copyRegVal(ncv) as IntRegVal;
+            ncCopy.symMax = maxNc;
+            next.regs[ncIdx] = ncCopy;
+          }
+        }
+      }
+    }
   } else if (cond === "e") {
-    if (!updateL(rLo, rHi, lRaw.relReg, lRaw.relMaxOff)) return null;
+    if (!updateL(rLo, rHi, lRaw.relReg, lRaw.relMaxOff, rSymMax ?? lRaw.symMax, rSymExact ?? lRaw.symExact)) return null;
     if (rIdx >= 0 && rRaw !== null && flags.rhsReg !== null) {
       if (lRaw.exactParam === flags.lhsReg && rRaw.exactParam === flags.rhsReg) {
         next.paramEq[lIdx] = flags.rhsReg;
@@ -1291,6 +2778,13 @@ function refineCatalogBranch(arch: ArchDescriptor, state: CatState, cc: string):
   } else if (cond === "ne") {
     if (rLo === 0 && rHi === 0) {
       if (!updateL(1, lRaw.hi, lRaw.relReg, lRaw.relMaxOff)) return null;
+    } else if (rLo === rHi) {
+      // Exact endpoint exclusion: `x != lo => x >= lo + 1`, `x != hi => x <= hi - 1`.
+      let nLo = lRaw.lo;
+      let nHi = lRaw.hi;
+      if (rLo === nLo) nLo += 1;
+      if (rHi === nHi) nHi -= 1;
+      if (!updateL(nLo, nHi, lRaw.relReg, lRaw.relMaxOff)) return null;
     } else if (rRaw !== null && rRaw.exactParam !== null && lRaw.relReg === rRaw.exactParam && lRaw.relMaxOff === 0) {
       if (!updateL(lRaw.lo, rHi - 1, lRaw.relReg, -1)) return null;
     }
@@ -1310,6 +2804,8 @@ function refineCatalogInsnBranch(
   state: CatState,
   insn: DecodedInsn,
   taken: boolean,
+  aux: VerifyAux | null = null,
+  insnIdx: number = -1,
 ): CatState | null {
   if (insn.condition === null) {
     return copyState(state);
@@ -1327,7 +2823,7 @@ function refineCatalogInsnBranch(
         ...state,
         flags: { kind: "testSelf", width: 64, reg: archNormalizeReg(arch, insn.srcReg), sub: insn.srcSubReg },
       };
-      const refined = refineCatalogBranch(arch, synthetic, testsZero ? "e" : "ne");
+      const refined = refineCatalogBranch(arch, synthetic, testsZero ? "e" : "ne", aux, insnIdx);
       if (refined === null) {
         return null;
       }
@@ -1338,7 +2834,247 @@ function refineCatalogInsnBranch(
       return copyState(state);
     }
   }
-  return refineCatalogBranch(arch, state, taken ? insn.condition : negateCondition(insn.condition));
+  return refineCatalogBranch(arch, state, taken ? insn.condition : negateCondition(insn.condition), aux, insnIdx);
+}
+
+function writeStackSlot(state: CatState, disp: number, width: number, val: CatRegVal): void {
+  const end = disp + width;
+  // Invalidate any overlapping existing stack slots.
+  const toDelete: number[] = [];
+  for (const [k, slot] of state.stackSlots.entries()) {
+    if (k < end && k + slot.width > disp) {
+      toDelete.push(k);
+    }
+  }
+  for (const k of toDelete) {
+    state.stackSlots.delete(k);
+  }
+  // If writing a proven non-zero integer to a slot, snapshot currently live stack slots as
+  // conditional facts guarded by `slot[disp] != 0`.
+  const isNonZeroGuard = val.tag === "int" && val.lo >= 1;
+  // Drop any existing conditional slot whose target or guard overlaps this write.
+  const keptCond: CondSlotFact[] = [];
+  for (const cs of state.condSlots) {
+    const overlapTarget = cs.targetDisp < end && cs.targetDisp + cs.width > disp;
+    const overlapGuard = cs.guardDisp < end && cs.guardDisp + 4 > disp;
+    if (!overlapTarget && !overlapGuard) {
+      keptCond.push(cs);
+    }
+  }
+  if (isNonZeroGuard && width === 4) {
+    for (const [k, slot] of state.stackSlots.entries()) {
+      if (k !== disp && slot.val.tag === "int" && keptCond.length < 16) {
+        keptCond.push({ guardDisp: disp, targetDisp: k, width: slot.width, val: copyRegVal(slot.val) });
+      }
+    }
+  }
+  state.condSlots = keptCond;
+  for (let i = 0; i < state.regs.length; i++) {
+    const rv = state.regs[i] as CatRegVal;
+    if (rv.tag === "int" && rv.fromStackDisp !== null && rv.fromStackDisp < end && rv.fromStackDisp + 8 > disp) {
+      rv.fromStackDisp = null;
+    }
+  }
+  state.stackSlots.set(disp, { width, val: copyRegVal(val) });
+}
+
+function invalidateStackSlotsOverlap(state: CatState, disp: number, width: number): void {
+  const end = disp + width;
+  const toDelete: number[] = [];
+  for (const [k, slot] of state.stackSlots.entries()) {
+    if (k < end && k + slot.width > disp) toDelete.push(k);
+  }
+  for (const k of toDelete) state.stackSlots.delete(k);
+  const keptCond: CondSlotFact[] = [];
+  for (const cs of state.condSlots) {
+    const overlapTarget = cs.targetDisp < end && cs.targetDisp + cs.width > disp;
+    const overlapGuard = cs.guardDisp < end && cs.guardDisp + 4 > disp;
+    if (!overlapTarget && !overlapGuard) keptCond.push(cs);
+  }
+  state.condSlots = keptCond;
+}
+
+function updateAffineCapsOnStep(
+  arch: ArchDescriptor,
+  state: CatState,
+  next: CatState,
+  insn: DecodedInsn,
+): void {
+  const kept: AffineCap[] = [];
+  for (const cap of next.affineCaps) {
+    if (cap.kind === "linear") {
+      let mentionsA = false;
+      let mentionsB = false;
+      for (const w of insn.writesRegs) {
+        const wn = archNormalizeReg(arch, w);
+        if (wn === cap.regA) mentionsA = true;
+        if (wn === cap.regB) mentionsB = true;
+      }
+      if (!mentionsA && !mentionsB) {
+        kept.push(cap);
+        continue;
+      }
+      if (mentionsA && mentionsB) continue;
+      const target = mentionsA ? cap.regA : cap.regB;
+      const coeff = mentionsA ? cap.coeffA : cap.coeffB;
+      let delta: number | null = null;
+      if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === target) {
+        if (insn.opName === "inc") delta = 1;
+        else if (insn.opName === "dec") delta = -1;
+        else if (insn.opName === "add" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null) delta = insn.immediate;
+        else if (insn.opName === "sub" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null) delta = -insn.immediate;
+      }
+      if (delta !== null) {
+        const nextMax = cap.maxSum + coeff * delta;
+        if (nextMax >= 0 && nextMax <= 4096) {
+          kept.push({ ...cap, maxSum: nextMax });
+        }
+      }
+    } else if (cap.kind === "linearLo") {
+      let mentionsA = false;
+      let mentionsB = false;
+      for (const w of insn.writesRegs) {
+        const wn = archNormalizeReg(arch, w);
+        if (wn === cap.regA) mentionsA = true;
+        if (wn === cap.regB) mentionsB = true;
+      }
+      if (!mentionsA && !mentionsB) {
+        kept.push(cap);
+        continue;
+      }
+      if (mentionsA && mentionsB) continue;
+      const target = mentionsA ? cap.regA : cap.regB;
+      const coeff = mentionsA ? cap.coeffA : cap.coeffB;
+      let delta: number | null = null;
+      if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === target) {
+        if (insn.opName === "inc") delta = 1;
+        else if (insn.opName === "dec") delta = -1;
+        else if (insn.opName === "add" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null) delta = insn.immediate;
+        else if (insn.opName === "sub" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null) delta = -insn.immediate;
+      }
+      if (delta !== null) {
+        const nextMin = cap.minSum + coeff * delta;
+        if (nextMin >= -4096 && nextMin <= 4096) {
+          kept.push({ ...cap, minSum: nextMin });
+        }
+      }
+    } else if (cap.kind === "digits") {
+      let writesCount = false;
+      let writesVal = false;
+      let writesOuter = false;
+      for (const w of insn.writesRegs) {
+        const wn = archNormalizeReg(arch, w);
+        if (wn === cap.countReg) writesCount = true;
+        if (wn === cap.valReg) writesVal = true;
+        if (cap.outerReg !== null && wn === cap.outerReg) writesOuter = true;
+      }
+      if (writesOuter) continue;
+      if (!writesCount && !writesVal) {
+        kept.push(cap);
+        continue;
+      }
+      if (writesCount && !writesVal) {
+        let delta: number | null = null;
+        if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === cap.countReg) {
+          if (insn.opName === "inc") delta = 1;
+          else if (insn.opName === "add" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0) {
+            delta = insn.immediate;
+          }
+        }
+        if (delta !== null && cap.maxSum + delta <= 64) {
+          kept.push({ ...cap, maxSum: cap.maxSum + delta });
+        }
+      } else if (writesVal && !writesCount) {
+        // Check `mov valReg, divReg` where `divReg` is proven `<= floor(valReg / 10)`.
+        if (insn.opName === "mov" && insn.srcReg !== null && insn.memAccess.length === 0) {
+          const oldValIdx = gprIdx(arch, cap.valReg);
+          const oldVal = oldValIdx >= 0 ? (state.regs[oldValIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+          const srcIdx = gprIdx(arch, archNormalizeReg(arch, insn.srcReg));
+          const srcVal = srcIdx >= 0 ? (state.regs[srcIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+          const targetId = cap.valId !== 0 ? cap.valId : (oldVal.tag === "int" && oldVal.ratioId !== null ? oldVal.ratioId : 0);
+          if (
+            targetId !== 0 &&
+            srcVal.tag === "int" &&
+            srcVal.div10Of === targetId &&
+            cap.maxSum >= 1
+          ) {
+            const newId = 0x40000 + oldValIdx;
+            // Clear stale `div10Of === targetId` tags on all registers now that `valReg` has stepped to `valReg / 10`.
+            for (let ri = 0; ri < 16; ri++) {
+              const rv = next.regs[ri] as CatRegVal;
+              if (rv.tag === "int" && rv.div10Of === targetId) {
+                rv.div10Of = null;
+              }
+            }
+            const postDst = next.regs[oldValIdx] as CatRegVal;
+            if (postDst.tag === "int") postDst.ratioId = newId;
+            kept.push({ ...cap, valId: newId, maxSum: cap.maxSum - 1 });
+          }
+        } else {
+          // If `valReg` is temporarily clobbered (e.g. `sub r8d, r10d; add r8d, 48` for ASCII digit)
+          // while another register STILL holds `div10Of === cap.valId`, retain the cap with `cap.valId`!
+          let hasDivLive = false;
+          if (cap.valId !== 0) {
+            for (let ri = 0; ri < 16; ri++) {
+              const rv = next.regs[ri] as CatRegVal;
+              if (rv.tag === "int" && rv.div10Of === cap.valId) {
+                hasDivLive = true;
+                break;
+              }
+            }
+          }
+          if (hasDivLive) {
+            kept.push(cap);
+          }
+        }
+      }
+    }
+  }
+  next.affineCaps = kept;
+}
+
+function addAffineCap(state: CatState, cap: AffineCap): void {
+  for (let i = 0; i < state.affineCaps.length; i++) {
+    const cur = state.affineCaps[i]!;
+    if (cur.kind === cap.kind) {
+      if (
+        cur.kind === "linear" &&
+        cap.kind === "linear" &&
+        cur.regA === cap.regA &&
+        cur.coeffA === cap.coeffA &&
+        cur.regB === cap.regB &&
+        cur.coeffB === cap.coeffB
+      ) {
+        if (cap.maxSum < cur.maxSum) state.affineCaps[i] = cap;
+        return;
+      }
+      if (
+        cur.kind === "linearLo" &&
+        cap.kind === "linearLo" &&
+        cur.regA === cap.regA &&
+        cur.coeffA === cap.coeffA &&
+        cur.regB === cap.regB &&
+        cur.coeffB === cap.coeffB
+      ) {
+        if (cap.minSum > cur.minSum) state.affineCaps[i] = cap;
+        return;
+      }
+      if (
+        cur.kind === "digits" &&
+        cap.kind === "digits" &&
+        cur.countReg === cap.countReg &&
+        cur.valReg === cap.valReg &&
+        cur.outerReg === cap.outerReg &&
+        cur.outerCoeff === cap.outerCoeff
+      ) {
+        if (cap.maxSum < cur.maxSum) state.affineCaps[i] = cap;
+        return;
+      }
+    }
+  }
+  if (state.affineCaps.length < 12) {
+    state.affineCaps.push(cap);
+  }
 }
 
 function stepCatalogInsn(
@@ -1347,10 +3083,12 @@ function stepCatalogInsn(
   contract: RoutineContract,
   maxStack: number,
   arch: ArchDescriptor,
+  aux: VerifyAux,
+  insnIdx: number = -1,
   checkMemAndRet: boolean = true,
 ): { ok: true; state: CatState } | { ok: false; code: string; message: string } {
   if (checkMemAndRet) {
-    const memErr = checkMemAccesses(insn, state, arch);
+    const memErr = checkMemAccesses(insn, state, arch, aux);
     if (memErr !== null) {
       return { ok: false, code: "illegal-memory-access", message: memErr };
     }
@@ -1449,6 +3187,9 @@ function stepCatalogInsn(
           };
         }
         next.frameBytes = nextFrame;
+        const shifted = new Map<number, StackSlotVal>();
+        for (const [d, s] of next.stackSlots.entries()) shifted.set(d + insn.immediate, s);
+        next.stackSlots = shifted;
         return { ok: true, state: next };
       } else {
         if (next.frameBytes < insn.immediate) {
@@ -1459,6 +3200,12 @@ function stepCatalogInsn(
           };
         }
         next.frameBytes -= insn.immediate;
+        const shifted = new Map<number, StackSlotVal>();
+        for (const [d, s] of next.stackSlots.entries()) {
+          if (d >= insn.immediate) shifted.set(d - insn.immediate, s);
+        }
+        next.stackSlots = shifted;
+        next.condSlots = [];
         return { ok: true, state: next };
       }
     }
@@ -1485,7 +3232,7 @@ function stepCatalogInsn(
       }
     }
     if (checkMemAndRet) {
-      const retErr = checkReturnPostconditions(arch, next, contract);
+      const retErr = checkReturnPostconditions(arch, next, contract, aux);
       if (retErr !== null) {
         return { ok: false, code: retErr.code, message: retErr.message };
       }
@@ -1511,71 +3258,405 @@ function stepCatalogInsn(
     }
   }
 
-  const finishFlags = (): void => {
-    if (insn.flagEffect === "clobber") {
+  const finishFlags = (customFlag: CatFlagFact | null = null): void => {
+    if (customFlag !== null) {
+      next.flags = customFlag;
+    } else if (insn.opName === "ucomiss") {
+      next.flags = catFlagFactFor(arch, state, insn);
+    } else if (insn.flagEffect === "clobber") {
       next.flags = null;
     } else if (insn.flagEffect === "cmp" || insn.flagEffect === "test" || insn.flagEffect === "zero_only") {
-      next.flags = catFlagFactFor(arch, insn);
+      next.flags = catFlagFactFor(arch, state, insn);
     }
-    // Synchronize walking pointer invariants across any written counter register.
+    updateAffineCapsOnStep(arch, state, next, insn);
+    // Synchronize walking pointer invariants (`walks`, `symWalks`, `symWalks2D`) across written counters.
     for (let i = 0; i < 16; i++) {
       const rv = next.regs[i] as CatRegVal;
-      if (rv.tag !== "ptr" || rv.walks.length === 0) continue;
+      if (rv.tag !== "ptr") continue;
       let changed = false;
-      const kept: CatWalk[] = [];
-      for (const walk of rv.walks) {
-        let written = false;
-        for (const w of insn.writesRegs) {
-          if (archNormalizeReg(arch, w) === walk.reg) {
-            written = true;
-            break;
+      let keptWalks = rv.walks;
+      if (rv.walks.length > 0) {
+        keptWalks = [];
+        for (const walk of rv.walks) {
+          let written = false;
+          for (const w of insn.writesRegs) {
+            if (archNormalizeReg(arch, w) === walk.reg) {
+              written = true;
+              break;
+            }
+          }
+          if (!written) {
+            keptWalks.push(walk);
+            continue;
+          }
+          changed = true;
+          let step: number | null = null;
+          if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === walk.reg && (insn.dstSubReg === null || insn.dstSubReg === "full64" || insn.dstSubReg === "low32")) {
+            if (insn.opName === "inc") step = 1;
+            else if (insn.opName === "dec") step = -1;
+            else if (insn.opName === "add" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = insn.immediate;
+            else if (insn.opName === "sub" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = -insn.immediate;
+          }
+          if (step !== null) {
+            const wIdx = gprIdx(arch, walk.reg);
+            const pre = state.regs[wIdx] as CatRegVal;
+            const post = next.regs[wIdx] as CatRegVal;
+            if (pre.tag === "int" && post.tag === "int" && post.lo - pre.lo === step && post.hi - pre.hi === step) {
+              const nextSum = walk.sum + step * walk.scale;
+              if (nextSum >= -4096 && nextSum <= 4096) {
+                keptWalks.push({ reg: walk.reg, scale: walk.scale, sum: nextSum });
+              }
+            }
           }
         }
-        if (!written) {
-          kept.push(walk);
-          continue;
+      }
+      let keptSymWalks = rv.symWalks;
+      let materializedOffPoly = rv.offPoly;
+      let materializedOffMaxPoly = rv.offMaxPoly;
+      if (rv.symWalks.length > 0) {
+        keptSymWalks = [];
+        for (const sw of rv.symWalks) {
+          let written = false;
+          for (const w of insn.writesRegs) {
+            if (archNormalizeReg(arch, w) === sw.counterReg) {
+              written = true;
+              break;
+            }
+          }
+          if (!written) {
+            keptSymWalks.push(sw);
+            continue;
+          }
+          changed = true;
+          if (insn.opName === "inc" && insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === sw.counterReg) {
+            const nextInit = polySub(sw.initPoly, sw.stridePoly);
+            if (nextInit !== null) {
+              keptSymWalks.push({ counterReg: sw.counterReg, initPoly: nextInit, stridePoly: sw.stridePoly });
+            }
+          } else {
+            // Before dropping a symbolic walk because its counter register is reused (e.g. `xor r15d, r15d`
+            // after `r15 == rdx` in `write_png_stored`), materialize `offPoly = initPoly + counter * stridePoly`!
+            const cIdx = gprIdx(arch, sw.counterReg);
+            const preCounter = cIdx >= 0 ? (state.regs[cIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+            if (preCounter.tag === "int") {
+              if (preCounter.symExact !== null) {
+                const prod = polyMul(preCounter.symExact, sw.stridePoly);
+                const mat = prod !== null ? polyAdd(sw.initPoly, prod) : null;
+                if (mat !== null) {
+                  materializedOffPoly = mat;
+                  materializedOffMaxPoly = mat;
+                }
+              } else if (preCounter.symMax !== null) {
+                const prod = polyMul(preCounter.symMax, sw.stridePoly);
+                const mat = prod !== null ? polyAdd(sw.initPoly, prod) : null;
+                if (mat !== null) {
+                  materializedOffMaxPoly = mat;
+                }
+              }
+            }
+          }
         }
-        changed = true;
-        // Preserve walk only when `insn` applies an exact constant step to `walk.reg`.
-        let step: number | null = null;
-        if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === walk.reg && (insn.dstSubReg === null || insn.dstSubReg === "full64" || insn.dstSubReg === "low32")) {
-          if (insn.opName === "inc") step = 1;
-          else if (insn.opName === "dec") step = -1;
-          else if (insn.opName === "add" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = insn.immediate;
-          else if (insn.opName === "sub" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = -insn.immediate;
-        }
-        if (step !== null) {
-          const wIdx = gprIdx(arch, walk.reg);
-          const pre = state.regs[wIdx] as CatRegVal;
-          const post = next.regs[wIdx] as CatRegVal;
-          if (pre.tag === "int" && post.tag === "int" && post.lo - pre.lo === step && post.hi - pre.hi === step) {
-            const nextSum = walk.sum + step * walk.scale;
-            if (nextSum >= -4096 && nextSum <= 4096) {
-              kept.push({ reg: walk.reg, scale: walk.scale, sum: nextSum });
+      }
+      let keptSymWalks2D = rv.symWalks2D;
+      if (rv.symWalks2D.length > 0) {
+        keptSymWalks2D = [];
+        for (const sw2 of rv.symWalks2D) {
+          let writesOuter = false;
+          let writesInner = false;
+          for (const w of insn.writesRegs) {
+            const wn = archNormalizeReg(arch, w);
+            if (wn === sw2.outerReg) writesOuter = true;
+            if (wn === sw2.innerReg) writesInner = true;
+          }
+          if (!writesOuter && !writesInner) {
+            keptSymWalks2D.push(sw2);
+            continue;
+          }
+          changed = true;
+          if (writesInner && !writesOuter) {
+            if (!sw2.awaitingInnerReset && insn.opName === "inc" && insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === sw2.innerReg) {
+              const nextInit = sw2.initConst - sw2.innerStride;
+              if (nextInit >= -4096 && nextInit <= 4096) {
+                keptSymWalks2D.push({ ...sw2, initConst: nextInit, awaitingInnerReset: false });
+              }
+            } else if (insn.opName === "xor" && insn.dstReg !== null && insn.srcReg === insn.dstReg && archNormalizeReg(arch, insn.dstReg) === sw2.innerReg) {
+              keptSymWalks2D.push({ ...sw2, awaitingInnerReset: false });
+            }
+          } else if (writesOuter && !writesInner) {
+            const iIdx = gprIdx(arch, sw2.innerReg);
+            const iv = iIdx >= 0 ? (state.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+            if (
+              !sw2.awaitingInnerReset &&
+              insn.opName === "inc" &&
+              insn.dstReg !== null &&
+              archNormalizeReg(arch, insn.dstReg) === sw2.outerReg &&
+              iv.tag === "int" &&
+              iv.symExact !== null &&
+              polyEqual(iv.symExact, sw2.outerStridePoly)
+            ) {
+              keptSymWalks2D.push({ ...sw2, awaitingInnerReset: true });
             }
           }
         }
       }
       if (changed) {
-        next.regs[i] = { ...rv, walks: kept };
+        next.regs[i] = {
+          ...rv,
+          offPoly: materializedOffPoly,
+          offMaxPoly: materializedOffMaxPoly,
+          walks: keptWalks,
+          symWalks: keptSymWalks,
+          symWalks2D: keptSymWalks2D,
+        };
       }
     }
   };
 
-  // Abstract transfer for GPR instructions
+  // Track writes to local stack frame `[rsp + disp]` (e.g. `mov [rsp+disp], reg/imm`, `inc [rsp+disp]`, `movss [rsp+disp], xmm`).
   const op = insn.opName;
+  if (arch.id === "linux-x86_64" && insn.memAccess.length === 1) {
+    const m = insn.memAccess[0]!;
+    if (m.base !== null && archNormalizeReg(arch, m.base) === arch.stackReg && m.index === null && m.kind !== "read") {
+      if (op === "mov" && insn.dstReg === null) {
+        let storeVal: CatRegVal = { tag: "other" };
+        if (insn.srcReg !== null) {
+          storeVal = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
+        } else if (insn.immediateU32 !== null) {
+          storeVal = mkInt(insn.immediateU32, insn.immediateU32);
+        } else if (insn.immediate !== null && insn.immediate >= -0x80000000 && insn.immediate <= MAX_TRACKED) {
+          storeVal = mkInt(insn.immediate, insn.immediate);
+        }
+        writeStackSlot(next, m.disp, m.width, storeVal);
+        finishFlags();
+        return { ok: true, state: next };
+      }
+      if ((op === "inc" || op === "dec") && insn.dstReg === null) {
+        const delta = op === "inc" ? 1 : -1;
+        const curSlot = state.stackSlots.get(m.disp);
+        if (curSlot !== undefined && curSlot.width === m.width && curSlot.val.tag === "int") {
+          const dv = curSlot.val;
+          const lo = dv.lo + delta;
+          const hi = dv.hi + delta;
+          if (lo >= 0 && hi <= widthMax(m.width * 8)) {
+            writeStackSlot(next, m.disp, m.width, mkInt(lo, hi, dv.relReg, dv.relMaxOff !== null ? dv.relMaxOff + delta : null, Math.min(dv.align, 1)));
+          } else {
+            invalidateStackSlotsOverlap(next, m.disp, m.width);
+          }
+        } else {
+          invalidateStackSlotsOverlap(next, m.disp, m.width);
+        }
+        finishFlags();
+        return { ok: true, state: next };
+      }
+      // Any other stack write (e.g. movss/movups [rsp+disp], xmm) invalidates overlapping tracked slots.
+      invalidateStackSlotsOverlap(next, m.disp, m.width);
+    }
+  }
+
+  // SSE scalar float tracking for `xorps`, `movaps`, `cvtsi2ss`, `maxss`, `minss`, `cvttss2si`, `ucomiss`.
+  if (arch.id === "linux-x86_64" && (insn.opClass === "sse_bitwise" || insn.opClass === "sse_mov" || insn.opClass === "sse_cvt" || insn.opClass === "sse_arith" || insn.opClass === "sse_cmp")) {
+    if (op === "xorps" && insn.dstReg !== null && insn.srcReg === insn.dstReg) {
+      const dXmm = xmmIdx(arch, archNormalizeReg(arch, insn.dstReg));
+      if (dXmm >= 0) {
+        next.xmmBounds[dXmm] = { lo: 0, hi: 0, nonNan: true, symMax: polyConst(0) };
+      }
+      finishFlags();
+      return { ok: true, state: next };
+    }
+    if (op === "movaps" && insn.dstReg !== null && insn.srcReg !== null && insn.memAccess.length === 0) {
+      const dXmm = xmmIdx(arch, archNormalizeReg(arch, insn.dstReg));
+      const sXmm = xmmIdx(arch, archNormalizeReg(arch, insn.srcReg));
+      if (dXmm >= 0 && sXmm >= 0) {
+        next.xmmBounds[dXmm] = copyXmmBound(state.xmmBounds[sXmm] ?? null);
+      }
+      finishFlags();
+      return { ok: true, state: next };
+    }
+    if (op === "cvtsi2ss" && insn.dstReg !== null && insn.srcReg !== null && insn.memAccess.length === 0) {
+      const dXmm = xmmIdx(arch, archNormalizeReg(arch, insn.dstReg));
+      const sv = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
+      if (dXmm >= 0) {
+        if (sv.tag === "int" && sv.lo >= 0 && sv.hi <= 16777215) {
+          next.xmmBounds[dXmm] = { lo: sv.lo, hi: sv.hi, nonNan: true, symMax: sv.symMax ?? sv.symExact };
+        } else {
+          next.xmmBounds[dXmm] = null;
+        }
+      }
+      finishFlags();
+      return { ok: true, state: next };
+    }
+    if (op === "maxss" && insn.dstReg !== null && insn.srcReg !== null && insn.memAccess.length === 0) {
+      const dXmm = xmmIdx(arch, archNormalizeReg(arch, insn.dstReg));
+      const sXmm = xmmIdx(arch, archNormalizeReg(arch, insn.srcReg));
+      if (dXmm >= 0 && sXmm >= 0) {
+        const db = state.xmmBounds[dXmm] ?? null;
+        const sb = state.xmmBounds[sXmm] ?? null;
+        // On x86, maxss(a, b) returns b if a is NaN or a <= b, else a.
+        // So if b is non-NaN and a has a proven finite upper bound hi, result is non-NaN in [b.lo, max(a.hi, b.hi)]!
+        if (sb !== null && sb.nonNan && db !== null && Number.isFinite(db.hi)) {
+          next.xmmBounds[dXmm] = {
+            lo: Math.max(sb.lo, db.nonNan ? db.lo : sb.lo),
+            hi: Math.max(db.hi, sb.hi),
+            nonNan: true,
+            symMax: sb.hi <= 0 ? db.symMax : null,
+          };
+        } else {
+          next.xmmBounds[dXmm] = null;
+        }
+      }
+      finishFlags();
+      return { ok: true, state: next };
+    }
+    if (op === "minss" && insn.dstReg !== null && insn.srcReg !== null && insn.memAccess.length === 0) {
+      const dXmm = xmmIdx(arch, archNormalizeReg(arch, insn.dstReg));
+      const sXmm = xmmIdx(arch, archNormalizeReg(arch, insn.srcReg));
+      if (dXmm >= 0 && sXmm >= 0) {
+        const db = state.xmmBounds[dXmm] ?? null;
+        const sb = state.xmmBounds[sXmm] ?? null;
+        // On x86, minss(a, b) returns b if either is NaN or b <= a, else a.
+        // So if b is non-NaN and a is non-NaN with a.lo >= 0, result is non-NaN in [min(a.lo, b.lo), b.hi]!
+        if (sb !== null && sb.nonNan && db !== null && db.nonNan && Number.isFinite(db.lo)) {
+          next.xmmBounds[dXmm] = {
+            lo: Math.min(db.lo, sb.lo),
+            hi: Math.min(db.hi, sb.hi),
+            nonNan: true,
+            symMax: sb.symMax,
+          };
+        } else {
+          next.xmmBounds[dXmm] = null;
+        }
+      }
+      finishFlags();
+      return { ok: true, state: next };
+    }
+    if (op === "cvttss2si" && insn.dstReg !== null && insn.srcReg !== null && insn.memAccess.length === 0) {
+      const sXmm = xmmIdx(arch, archNormalizeReg(arch, insn.srcReg));
+      const sb = sXmm >= 0 ? (state.xmmBounds[sXmm] ?? null) : null;
+      let res: CatRegVal = insn.dstSubReg === "low32" ? mkInt(0, 0xffffffff) : { tag: "other" };
+      if (sb !== null && sb.nonNan && sb.lo >= 0 && sb.hi <= 16777215) {
+        res = mkInt(Math.floor(sb.lo), Math.floor(sb.hi), null, null, 1, null, null, sb.symMax);
+      }
+      writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
+      finishFlags();
+      return { ok: true, state: next };
+    }
+    if (op === "ucomiss") {
+      finishFlags();
+      return { ok: true, state: next };
+    }
+    // Any other SSE instruction writing an XMM clears its float bound.
+    for (const written of insn.writesRegs) {
+      const xIdx = xmmIdx(arch, archNormalizeReg(arch, written));
+      if (xIdx >= 0) next.xmmBounds[xIdx] = null;
+    }
+  }
+
+  // Abstract transfer for GPR instructions
   if (op === "mov" && insn.dstReg !== null) {
     let val: CatRegVal = { tag: "other" };
     if (insn.srcReg !== null) {
       val = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
+      // Preserve ratioId / div10Of on full 64-bit or 32-bit copies.
+      if (val.tag === "int") {
+        const copy = copyRegVal(val) as IntRegVal;
+        const dstIdx = gprIdx(arch, archNormalizeReg(arch, insn.dstReg));
+        const srcIdx = gprIdx(arch, archNormalizeReg(arch, insn.srcReg));
+        const srcId = 0x40000 + srcIdx;
+        if (copy.ratioId === null) copy.ratioId = srcId;
+        if (insn.opWidth === 64 && (copy.ratio === null || copy.ratio.num === copy.ratio.den)) {
+          copy.ratio = makeRatio(srcId, 1, 1);
+        }
+        // When writing into `dst`, keep `dst`'s own deterministic `0x40000 + dstIdx` ratioId
+        // (while preserving `ratio` pointing to `srcId` so `shr`/`add` tracks `dst <= f * src`)!
+        if (dstIdx >= 0) {
+          copy.ratioId = 0x40000 + dstIdx;
+          if (copy.div10Of !== null) {
+            copy.ratio = null;
+            copy.geomShiftReg = null;
+          }
+        }
+        val = copy;
+      }
     } else if (insn.memAccess.length > 0) {
-      const w = (insn.memAccess[0] as { width: number }).width;
-      if (w === 1) val = mkInt(0, 255);
-      else if (w === 2) val = mkInt(0, 65535);
-      else if (w === 4) val = mkInt(0, 0xffffffff);
+      const m = insn.memAccess[0]!;
+      const baseNorm = m.base !== null ? archNormalizeReg(arch, m.base) : null;
+      if (baseNorm === arch.stackReg && m.index === null) {
+        const slot = state.stackSlots.get(m.disp);
+        if (slot !== undefined && slot.width === m.width) {
+          const loaded = copyRegVal(slot.val);
+          if (loaded.tag === "int") loaded.fromStackDisp = m.disp;
+          val = loaded;
+        } else {
+          if (m.width === 1) val = mkInt(0, 255);
+          else if (m.width === 2) val = mkInt(0, 65535);
+          else if (m.width === 4) {
+            const iv = mkInt(0, 0xffffffff);
+            iv.fromStackDisp = m.disp;
+            val = iv;
+          }
+        }
+      } else if (aux.bvhCert !== null && insnIdx === aux.bvhCert.popNodeLoadIdx) {
+        const nP = polyVar(aux.bvhCert.nParamReg, 2);
+        const symMax = nP !== null ? polyAddConst(nP, -1) : null;
+        val = mkInt(0, 131069, null, null, 1, null, null, symMax);
+      } else if (aux.bvhCert !== null && insnIdx === aux.bvhCert.popDepthLoadIdx) {
+        val = mkInt(0, aux.bvhCert.maxDepth);
+      } else if (aux.bvhCert !== null && insnIdx === aux.bvhCert.nodeFirstLoadIdx) {
+        const sym = polyVar("bf_" + String(insn.offset), 1);
+        val = mkInt(0, 65535, aux.bvhCert.nParamReg, 0, 1, null, sym, sym);
+      } else if (aux.bvhCert !== null && insnIdx === aux.bvhCert.nodeCountLoadIdx) {
+        const firstSym = polyVar("bf_" + String((insn.offset - 4)), 1);
+        // Look up exact first offset from bvhCert.nodeFirstLoadIdx
+        const fInsn = state.regs[gprIdx(arch, aux.bvhCert.firstReg)] as CatRegVal;
+        const fPoly = fInsn.tag === "int" && fInsn.symExact !== null ? fInsn.symExact : firstSym;
+        const nP = polyVar(aux.bvhCert.nParamReg, 1);
+        const symMax = nP !== null && fPoly !== null ? polySub(nP, fPoly) : nP;
+        val = mkInt(1, 65535, aux.bvhCert.nParamReg, 0, 1, null, null, symMax);
+      } else if (baseNorm !== null && m.index === null && m.disp === 8 && m.width === 8) {
+        const bIdx = gprIdx(arch, baseNorm);
+        const bv = bIdx >= 0 ? (state.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        if (bv.tag === "ptr" && bv.structType === "arena_v1" && bv.offLo === 0 && bv.offHi === 0) {
+          // Loading `arena.cur` from `[arena_v1 + 8]`: produces a nullable cursor in region `"arena"`.
+          val = {
+            tag: "ptr",
+            paramReg: bv.paramReg,
+            regions: ["arena"],
+            access: "readwrite",
+            fixedSpan: null,
+            spanParamReg: null,
+            spanScale: 1,
+            spanMin: 0,
+            offLo: 0,
+            offHi: 0,
+            maxOffMinusSpan: null,
+            nullable: true,
+            walks: [],
+            structType: null,
+            spanPoly: null,
+            offPoly: null,
+            offMaxPoly: null,
+            symWalks: [],
+            symWalks2D: [],
+            arenaStructParam: bv.paramReg,
+            arenaAlignPending: false,
+            arenaAlignOverflowOk: false,
+          };
+        }
+      } else {
+        const w = m.width;
+        if (w === 1) val = mkInt(0, 255);
+        else if (w === 2) val = mkInt(0, 65535);
+        else if (w === 4) {
+          const sym = polyVar("L" + String(insn.offset), 1);
+          val = mkInt(0, 0xffffffff, null, null, 1, null, sym, sym);
+        }
+      }
     } else if (insn.immediateU32 !== null) {
       val = mkInt(insn.immediateU32, insn.immediateU32);
     } else if (insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
+      val = mkInt(insn.immediate, insn.immediate);
+    } else if (insn.immediate !== null && insn.immediate < 0 && insn.immediate >= -0x80000000 && insn.opWidth === 32) {
+      // Signed 32-bit small negative constant (e.g. `mov r14d, -2` in `denoise_atrous`).
       val = mkInt(insn.immediate, insn.immediate);
     }
     writeGpr(arch, next, insn.dstReg, insn.dstSubReg, val);
@@ -1637,10 +3718,52 @@ function stepCatalogInsn(
   }
 
   if (op === "cmovcc" && insn.dstReg !== null) {
+    const dstNorm = archNormalizeReg(arch, insn.dstReg);
     const dv = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
     const sv: CatRegVal = insn.srcReg !== null ? readGprSub(arch, state, insn.srcReg, insn.srcSubReg) : { tag: "other" };
-    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, joinRegVal(dv, sv, false));
+    const joined = joinRegVal(dv, sv, false, aux.thresholds, stateVarMins(arch, state));
+    const dstIdx = gprIdx(arch, dstNorm);
+    if (joined.tag === "int" && dstIdx >= 0 && joined.maxDigits10 !== null && joined.maxDigits10 <= 10) {
+      joined.ratioId = 0x40000 + dstIdx;
+    }
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, joined);
     finishFlags();
+    if (joined.tag === "int" && joined.ratioId !== null && joined.maxDigits10 !== null && joined.maxDigits10 >= 1 && joined.maxDigits10 <= 10) {
+      for (let ci = 0; ci < 16; ci++) {
+        const cName = arch.gpr64[ci] as string;
+        if (cName === dstNorm) continue;
+        const cv = next.regs[ci] as CatRegVal;
+        if (cv.tag === "int" && cv.lo >= 0 && cv.hi <= 20) {
+          // Check if `cName` carries an outer-loop linear cap `1 * cName + (-k) * outerReg <= M`:
+          let linkedOuter = false;
+          for (const cap of next.affineCaps) {
+            if (cap.kind === "linear" && cap.regA === cName && cap.coeffA === 1 && cap.coeffB < 0) {
+              addAffineCap(next, {
+                kind: "digits",
+                countReg: cName,
+                valReg: dstNorm,
+                valId: joined.ratioId,
+                maxSum: cap.maxSum + joined.maxDigits10,
+                outerReg: cap.regB,
+                outerCoeff: cap.coeffB,
+              });
+              linkedOuter = true;
+            }
+          }
+          if (!linkedOuter) {
+            addAffineCap(next, {
+              kind: "digits",
+              countReg: cName,
+              valReg: dstNorm,
+              valId: joined.ratioId,
+              maxSum: cv.hi + joined.maxDigits10,
+              outerReg: null,
+              outerCoeff: 0,
+            });
+          }
+        }
+      }
+    }
     return { ok: true, state: next };
   }
 
@@ -1658,31 +3781,86 @@ function stepCatalogInsn(
           const offLo = baseVal.offLo !== null ? baseVal.offLo + access.disp : null;
           const offHi = baseVal.offHi !== null ? baseVal.offHi + access.disp : null;
           const maxOffMinusSpan = baseVal.maxOffMinusSpan !== null ? baseVal.maxOffMinusSpan + access.disp : null;
-          val = { ...copyRegVal(baseVal) as PtrRegVal, offLo, offHi, maxOffMinusSpan, walks: shiftCatWalks(baseVal.walks, access.disp) };
-        } else if (access.scale === 1 && baseVal.offLo === 0 && baseVal.offHi === 0) {
+          const offPoly = baseVal.offPoly !== null ? polyAddConst(baseVal.offPoly, access.disp) : null;
+          const offMaxPoly = baseVal.offMaxPoly !== null ? polyAddConst(baseVal.offMaxPoly, access.disp) : offPoly;
+          val = {
+            ...copyRegVal(baseVal) as PtrRegVal,
+            offLo,
+            offHi,
+            maxOffMinusSpan,
+            walks: shiftCatWalks(baseVal.walks, access.disp),
+            offPoly,
+            offMaxPoly,
+            symWalks: shiftSymWalks(baseVal.symWalks, access.disp),
+            symWalks2D: shiftSymWalks2D(baseVal.symWalks2D, access.disp),
+          };
+        } else {
           const iIdx = gprIdx(arch, access.index);
           const idxVal = iIdx >= 0 ? (state.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
-          if (idxVal.tag === "int") {
+          if (idxVal.tag === "int" && idxVal.lo >= 0) {
+            const idxLo = idxVal.lo * access.scale;
+            const idxHi = idxVal.hi * access.scale;
+            const offLo = baseVal.offLo !== null ? baseVal.offLo + idxLo + access.disp : null;
+            const offHi =
+              baseVal.offHi !== null && baseVal.offHi + idxHi + access.disp <= MAX_TRACKED
+                ? baseVal.offHi + idxHi + access.disp
+                : null;
             let maxOffMinusSpan: number | null = null;
-            if (idxVal.relReg !== null && idxVal.relMaxOff !== null && baseVal.spanParamReg !== null && baseVal.spanScale === 1) {
+            if (
+              access.scale === 1 &&
+              baseVal.offLo === 0 &&
+              baseVal.offHi === 0 &&
+              idxVal.relReg !== null &&
+              idxVal.relMaxOff !== null &&
+              baseVal.spanParamReg !== null &&
+              baseVal.spanScale === 1
+            ) {
               const pIdx = gprIdx(arch, baseVal.spanParamReg);
               const eqParam = pIdx >= 0 ? (state.paramEq[pIdx] ?? null) : null;
               if (idxVal.relReg === baseVal.spanParamReg || (eqParam !== null && idxVal.relReg === eqParam)) {
                 maxOffMinusSpan = idxVal.relMaxOff + access.disp;
               }
             }
+            const idxExactP = idxVal.symExact !== null ? polyScale(idxVal.symExact, access.scale) : null;
+            const idxMaxP = (idxVal.symMax ?? idxVal.symExact) !== null
+              ? polyScale((idxVal.symMax ?? idxVal.symExact) as Poly, access.scale)
+              : (idxHi <= MAX_TRACKED ? polyConst(idxHi) : null);
+            let offPoly: Poly | null = null;
+            if (baseVal.offPoly !== null && idxExactP !== null) {
+              const s = polyAdd(baseVal.offPoly, idxExactP);
+              offPoly = s !== null ? polyAddConst(s, access.disp) : null;
+            }
+            let offMaxPoly: Poly | null = null;
+            const baseMaxP = baseVal.offMaxPoly ?? baseVal.offPoly ?? (baseVal.offHi !== null ? polyConst(baseVal.offHi) : null);
+            if (baseMaxP !== null && idxMaxP !== null) {
+              const s = polyAdd(baseMaxP, idxMaxP);
+              offMaxPoly = s !== null ? polyAddConst(s, access.disp) : null;
+            }
+            if (offMaxPoly === null) offMaxPoly = offPoly;
             val = {
               ...copyRegVal(baseVal) as PtrRegVal,
-              offLo: idxVal.lo + access.disp,
-              offHi: idxVal.hi + access.disp,
+              offLo,
+              offHi,
               maxOffMinusSpan,
               walks: [],
+              offPoly,
+              offMaxPoly,
+              symWalks: [],
+              symWalks2D: [],
             };
           } else {
-            val = { ...copyRegVal(baseVal) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [] };
+            val = {
+              ...copyRegVal(baseVal) as PtrRegVal,
+              offLo: null,
+              offHi: null,
+              maxOffMinusSpan: null,
+              walks: [],
+              offPoly: null,
+              offMaxPoly: null,
+              symWalks: [],
+              symWalks2D: [],
+            };
           }
-        } else {
-          val = { ...copyRegVal(baseVal) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [] };
         }
       } else if (baseVal.tag === "int" && access.index === null) {
         const lo = baseVal.lo + access.disp;
@@ -1690,13 +3868,57 @@ function stepCatalogInsn(
         const wLimit = widthMax(insn.opWidth);
         if (lo >= 0 && hi <= wLimit) {
           const align = Math.min(baseVal.align, exactAlign(access.disp));
-          val = mkInt(
+          const symExact = baseVal.symExact !== null ? polyAddConst(baseVal.symExact, access.disp) : null;
+          const symMax = baseVal.symMax !== null ? polyAddConst(baseVal.symMax, access.disp) : symExact;
+          const iv = mkInt(
             lo,
             hi,
             baseVal.relReg,
             baseVal.relMaxOff !== null ? baseVal.relMaxOff + access.disp : null,
             align,
+            null,
+            symExact,
+            symMax,
           );
+          if (access.disp === -1 && baseVal.lo >= 1) {
+            iv.pow2MaskOf = archNormalizeReg(arch, access.base);
+          }
+          val = iv;
+        }
+      } else if (baseVal.tag === "int" && access.index !== null) {
+        const iIdx = gprIdx(arch, access.index);
+        const idxVal = iIdx >= 0 ? (state.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        if (idxVal.tag === "int" && baseVal.lo >= 0 && idxVal.lo >= 0) {
+          const lo = baseVal.lo + idxVal.lo * access.scale + access.disp;
+          const hi = baseVal.hi + idxVal.hi * access.scale + access.disp;
+          const wLimit = insn.opWidth === 64 ? Number.MAX_SAFE_INTEGER : widthMax(insn.opWidth);
+          if (lo >= 0 && hi <= wLimit) {
+            let symExact: Poly | null = null;
+            if (baseVal.symExact !== null && idxVal.symExact !== null) {
+              const sc = polyScale(idxVal.symExact, access.scale);
+              const sum = sc !== null ? polyAdd(baseVal.symExact, sc) : null;
+              symExact = sum !== null ? polyAddConst(sum, access.disp) : null;
+            }
+            let symMax: Poly | null = symExact;
+            const bm = baseVal.symMax ?? baseVal.symExact;
+            const im = idxVal.symMax ?? idxVal.symExact;
+            if (symMax === null && bm !== null && im !== null) {
+              const sc = polyScale(im, access.scale);
+              const sum = sc !== null ? polyAdd(bm, sc) : null;
+              symMax = sum !== null ? polyAddConst(sum, access.disp) : null;
+            }
+            const clampedHi = hi <= MAX_TRACKED ? hi : MAX_TRACKED;
+            const iv = mkInt(lo, clampedHi, null, null, 1, null, symExact, symMax);
+            // Track ratio for `lea r9, [r8 + r8*4]` (= 5 * r8) in fmt_u64_dec / fmt_i64_dec.
+            if (
+              archNormalizeReg(arch, access.base) === archNormalizeReg(arch, access.index) &&
+              baseVal.ratio !== null &&
+              access.disp === 0
+            ) {
+              iv.ratio = makeRatio(baseVal.ratio.baseId, baseVal.ratio.num * (1 + access.scale), baseVal.ratio.den);
+            }
+            val = iv;
+          }
         }
       }
     }
@@ -1757,7 +3979,13 @@ function stepCatalogInsn(
         res = shiftCatalogPtr(left, -rightExact);
       }
     } else if (left.tag === "int" && right.tag === "int") {
-      const bound = arm64AluBound(op, left, right, width, sameSources);
+      const bound = arm64AluBound(
+        op,
+        { lo: left.lo, hi: left.hi, align: left.align },
+        { lo: right.lo, hi: right.hi, align: right.align },
+        width,
+        sameSources,
+      );
       if (bound !== null) {
         res = mkInt(bound.lo, bound.hi, null, null, bound.align);
       }
@@ -1774,8 +4002,130 @@ function stepCatalogInsn(
     insn.srcReg === insn.dstReg &&
     insn.opWidth >= 32
   ) {
+    const dstNorm = archNormalizeReg(arch, insn.dstReg);
     writeGpr(arch, next, insn.dstReg, insn.dstSubReg, mkInt(0, 0, null, null, MAX_ALIGN));
     finishFlags();
+    // Seed linear affine caps `4 * dst + other <= other.hi` when `other` is aligned to 4
+    // (e.g. `xor eax, eax` with `ecx in [0, 60], align = 4` in `fmt_u64_hex`), and digit caps
+    // `dst + digits10(other) <= other.maxDigits10` when `other` has a known decimal digit bound.
+    for (let i = 0; i < 16; i++) {
+      const rName = arch.gpr64[i] as string;
+      if (rName === dstNorm) continue;
+      const rv = next.regs[i] as CatRegVal;
+      if (rv.tag === "int" && rv.hi >= 0 && rv.hi <= 64 && rv.align >= 4) {
+        addAffineCap(next, { kind: "linear", regA: dstNorm, coeffA: 4, regB: rName, coeffB: 1, maxSum: rv.hi });
+      }
+      if (rv.tag === "int" && rv.lo >= 1 && rv.lo === rv.hi && rv.hi <= 16) {
+        addAffineCap(next, { kind: "linear", regA: rName, coeffA: 1, regB: dstNorm, coeffB: -6, maxSum: rv.hi });
+        addAffineCap(next, { kind: "linearLo", regA: rName, coeffA: 1, regB: dstNorm, coeffB: -2, minSum: rv.lo });
+      }
+      if (rv.tag === "int" && rv.maxDigits10 !== null && rv.maxDigits10 >= 1 && rv.maxDigits10 <= 20) {
+        const vId = rv.ratioId ?? (0x40000 + i);
+        rv.ratioId = vId;
+        addAffineCap(next, { kind: "digits", countReg: dstNorm, valReg: rName, valId: vId, maxSum: rv.maxDigits10, outerReg: null, outerCoeff: 0 });
+      }
+    }
+    return { ok: true, state: next };
+  }
+
+  if (arch.id === "linux-x86_64" && op === "imul" && insn.dstReg !== null) {
+    let left: CatRegVal = { tag: "other" };
+    let right: CatRegVal = { tag: "other" };
+    if (insn.immediate !== null && insn.srcReg !== null) {
+      // 3-operand `imul dst, src, imm`
+      left = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
+      if (insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
+        right = mkInt(insn.immediate, insn.immediate);
+      }
+    } else if (insn.srcReg !== null) {
+      // 2-operand `imul dst, src`
+      left = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
+      right = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
+    } else if (insn.memAccess.length === 1) {
+      // 2-operand `imul dst, [rsp + disp]`
+      left = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
+      const m = insn.memAccess[0]!;
+      if (m.base !== null && archNormalizeReg(arch, m.base) === arch.stackReg && m.index === null) {
+        const slot = state.stackSlots.get(m.disp);
+        if (slot !== undefined && slot.width === m.width) right = slot.val;
+      }
+    }
+    let res: CatRegVal = insn.dstSubReg === "low32" ? mkInt(0, 0xffffffff) : { tag: "other" };
+    if (left.tag === "int" && right.tag === "int" && left.lo >= 0 && right.lo >= 0) {
+      const lo = left.lo * right.lo;
+      const hi = left.hi * right.hi;
+      const wLimit = insn.opWidth === 64 ? Number.MAX_SAFE_INTEGER : widthMax(insn.opWidth);
+      const lm = left.symExact ?? left.symMax;
+      const rm = right.symExact ?? right.symMax;
+      const symMaxProd = (left.symExact !== null && right.symExact !== null ? polyMul(left.symExact, right.symExact) : null) ??
+        (lm !== null && rm !== null ? polyMul(lm, rm) : null);
+      const polyFitsWidth =
+        symMaxProd !== null &&
+        insn.opWidth === 32 &&
+        polyProvesLeq(symMaxProd, polyConst(0xffffffff) as Poly, stateVarMins(arch, state), state.ineqs);
+      if ((Number.isSafeInteger(hi) && hi <= wLimit) || polyFitsWidth) {
+        const symExact = left.symExact !== null && right.symExact !== null ? polyMul(left.symExact, right.symExact) : null;
+        const symMax = symMaxProd;
+        const clampedHi = Number.isSafeInteger(hi) && hi <= MAX_TRACKED ? hi : MAX_TRACKED;
+        const iv = mkInt(lo, clampedHi, null, null, 1, null, symExact, symMax);
+        // Track magic-multiplier ratio (e.g. `imul r9d, r8d, 0xcccd` with `r8d <= 65535`).
+        if (left.ratioId !== null && right.lo === right.hi && right.lo > 0) {
+          iv.ratio = makeRatio(left.ratioId, right.lo, 1);
+        }
+        res = iv;
+      } else if (insn.opWidth === 64 && left.symExact !== null && right.symExact !== null) {
+        // 64-bit product (e.g. `imul rax, r10` checking `w * h <= n_pixels` where w, h <= 16M -> 2^48 << 2^64).
+        if (left.hi <= 0x1000000 && right.hi <= 0x1000000) {
+          const symExact = polyMul(left.symExact, right.symExact);
+          const iv = mkInt(0, MAX_TRACKED, null, null, 1, null, symExact, symExact);
+          res = iv;
+        }
+      }
+    }
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  if (arch.id === "linux-x86_64" && op === "not" && insn.dstReg !== null) {
+    const dv = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
+    let res: CatRegVal = { tag: "other" };
+    if (dv.tag === "int" && dv.pow2MaskOf !== null) {
+      const iv = mkInt(0, MAX_TRACKED);
+      iv.notPow2Mask = true;
+      res = iv;
+    }
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  if (arch.id === "linux-x86_64" && op === "neg" && insn.dstReg !== null) {
+    const dstNorm = archNormalizeReg(arch, insn.dstReg);
+    const dv = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
+    let res: CatRegVal = insn.dstSubReg === "low32" ? mkInt(0, 0xffffffff) : { tag: "other" };
+    if (insn.opWidth === 64 && dv.tag === "other") {
+      // `neg r10` on signed 64-bit negative value yields unsigned magnitude `1..2^63` (<= 19 base-10 digits).
+      const wid = 0x40000 + gprIdx(arch, dstNorm);
+      const iv = mkInt(1, Number.MAX_SAFE_INTEGER);
+      iv.maxDigits10 = 19;
+      iv.ratioId = wid;
+      res = iv;
+    } else if (dv.tag === "int" && dv.lo >= -0x7fffffff && dv.hi <= 0x7fffffff) {
+      res = mkInt(-dv.hi, -dv.lo);
+    }
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
+    finishFlags();
+    if (res.tag === "int" && res.maxDigits10 === 19 && res.ratioId !== null) {
+      for (let ci = 0; ci < 16; ci++) {
+        const cName = arch.gpr64[ci] as string;
+        if (cName === dstNorm) continue;
+        const cv = next.regs[ci] as CatRegVal;
+        if (cv.tag === "int" && cv.lo >= 0 && cv.hi <= 4) {
+          addAffineCap(next, { kind: "digits", countReg: cName, valReg: dstNorm, valId: res.ratioId, maxSum: cv.hi + 19, outerReg: null, outerCoeff: 0 });
+        }
+      }
+    }
     return { ok: true, state: next };
   }
 
@@ -1784,6 +4134,7 @@ function stepCatalogInsn(
     (op === "add" || op === "sub" || op === "inc" || op === "dec") &&
     insn.dstReg !== null
   ) {
+    const dstNorm = archNormalizeReg(arch, insn.dstReg);
     const dv = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
     const delta =
       op === "inc"
@@ -1796,6 +4147,8 @@ function stepCatalogInsn(
               : -insn.immediate
             : null;
     let res: CatRegVal = { tag: "other" };
+    let customFlag: CatFlagFact | null = null;
+
     if (dv.tag === "ptr") {
       if (dv.nullable && delta !== 0) {
         res = { tag: "other" };
@@ -1803,38 +4156,261 @@ function stepCatalogInsn(
         const offLo = dv.offLo !== null && dv.offLo + delta >= 0 ? dv.offLo + delta : null;
         const offHi = dv.offHi !== null && dv.offHi + delta >= 0 && dv.offHi + delta <= MAX_TRACKED ? dv.offHi + delta : null;
         const maxOffMinusSpan = dv.maxOffMinusSpan !== null ? dv.maxOffMinusSpan + delta : null;
-        res = offLo !== null ? { ...copyRegVal(dv) as PtrRegVal, offLo, offHi, maxOffMinusSpan, walks: shiftCatWalks(dv.walks, delta) } : { tag: "other" };
+        const offPoly = dv.offPoly !== null ? polyAddConst(dv.offPoly, delta) : null;
+        const offMaxPoly = dv.offMaxPoly !== null ? polyAddConst(dv.offMaxPoly, delta) : offPoly;
+        res = offLo !== null
+          ? {
+              ...copyRegVal(dv) as PtrRegVal,
+              offLo,
+              offHi,
+              maxOffMinusSpan,
+              walks: shiftCatWalks(dv.walks, delta),
+              offPoly,
+              offMaxPoly,
+              symWalks: shiftSymWalks(dv.symWalks, delta),
+              symWalks2D: shiftSymWalks2D(dv.symWalks2D, delta),
+            }
+          : { tag: "other" };
+      } else if (op === "add" && insn.srcReg !== null) {
+        const sv = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
+        if (dv.arenaStructParam !== null && !dv.nullable && sv.tag === "int" && sv.pow2MaskOf !== null) {
+          // `add rax, rcx` aligning an arena cursor up by `align - 1`; requires `jb` overflow check!
+          res = { ...copyRegVal(dv) as PtrRegVal, arenaAlignPending: true, arenaAlignOverflowOk: false };
+          customFlag = { kind: "carryAdd", reg: dstNorm, isArenaAlign: true, isArenaEnd: false };
+        } else if (dv.arenaStructParam !== null && !dv.nullable && !dv.arenaAlignPending && sv.tag === "int" && sv.exactParam !== null) {
+          // `add r8, rsi` computing `aligned_cur + size` for `cmp r8, [arena_v1 + 16]`; find baseReg holding same cursor!
+          let baseReg = dstNorm;
+          for (let ri = 0; ri < 16; ri++) {
+            const rn = arch.gpr64[ri] as string;
+            const rv = state.regs[ri] as CatRegVal;
+            if (rn !== dstNorm && rv.tag === "ptr" && rv.arenaStructParam === dv.arenaStructParam && !rv.nullable && !rv.arenaAlignPending) {
+              baseReg = rn;
+              break;
+            }
+          }
+          res = {
+            tag: "arena_end",
+            baseReg,
+            arenaStructParam: dv.arenaStructParam,
+            spanParamReg: sv.exactParam,
+            spanScale: 1,
+            overflowOk: false,
+          };
+          customFlag = { kind: "carryAdd", reg: dstNorm, isArenaAlign: false, isArenaEnd: true };
+        } else if (sv.tag === "int" && sv.lo >= 0) {
+          const offLo = dv.offLo !== null ? dv.offLo + sv.lo : null;
+          const offHi = dv.offHi !== null && dv.offHi + sv.hi <= MAX_TRACKED ? dv.offHi + sv.hi : null;
+          const offPoly = dv.offPoly !== null && sv.symExact !== null ? polyAdd(dv.offPoly, sv.symExact) : null;
+          const offMaxPoly =
+            offPoly ??
+            (dv.offMaxPoly !== null && (sv.symMax ?? sv.symExact) !== null
+              ? polyAdd(dv.offMaxPoly, (sv.symMax ?? sv.symExact) as Poly)
+              : null);
+          const nextSymWalks: SymPtrWalk[] = [];
+          if (sv.symExact !== null) {
+            for (const sw of dv.symWalks) {
+              const ni = polyAdd(sw.initPoly, sv.symExact);
+              if (ni !== null) nextSymWalks.push({ counterReg: sw.counterReg, initPoly: ni, stridePoly: sw.stridePoly });
+            }
+          }
+          res = {
+            ...copyRegVal(dv) as PtrRegVal,
+            offLo,
+            offHi,
+            maxOffMinusSpan: null,
+            walks: [],
+            offPoly,
+            offMaxPoly,
+            symWalks: nextSymWalks,
+            symWalks2D: [],
+          };
+        } else {
+          res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [], offPoly: null, offMaxPoly: null, symWalks: [], symWalks2D: [] };
+        }
+      } else if (op === "sub" && insn.srcReg !== null) {
+        // Pointer subtraction `sub ptrA, ptrB` with same base yields integer offset difference!
+        const sv = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
+        if (sv.tag === "ptr" && sv.paramReg === dv.paramReg && dv.offLo !== null && sv.offHi !== null) {
+          let lo = dv.offLo - sv.offHi;
+          const hi = dv.offHi !== null && sv.offLo !== null ? dv.offHi - sv.offLo : MAX_TRACKED;
+          let symExact: Poly | null = null;
+          if (dv.offPoly !== null && sv.offPoly !== null) {
+            symExact = polySub(dv.offPoly, sv.offPoly);
+          } else if (dv.symWalks.length > 0 && sv.offPoly !== null) {
+            for (const sw of dv.symWalks) {
+              const cIdx = gprIdx(arch, sw.counterReg);
+              const cv = cIdx >= 0 ? (state.regs[cIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+              if (cv.tag === "int" && cv.symExact !== null) {
+                const prod = polyMul(cv.symExact, sw.stridePoly);
+                const sum = prod !== null ? polyAdd(sw.initPoly, prod) : null;
+                if (sum !== null) {
+                  symExact = polySub(sum, sv.offPoly);
+                  break;
+                }
+              }
+            }
+          }
+          if (symExact !== null) {
+            // Compute guaranteed lower bound from variable minimums (e.g. 63 + 6*rdx + 3*rdx*rsi >= 72).
+            const varMins = stateVarMins(arch, state);
+            let minEval = 0;
+            let allNonNeg = true;
+            for (const term of symExact) {
+              if (term.coeff < 0) {
+                allNonNeg = false;
+                break;
+              }
+              let prod = term.coeff;
+              for (const v of term.vars) prod *= varMins.get(v) ?? 0;
+              minEval += prod;
+            }
+            if (allNonNeg && minEval > lo) lo = minEval;
+          }
+          if (lo >= 0) {
+            res = mkInt(lo, Math.min(hi, MAX_TRACKED), null, null, 1, null, symExact, symExact);
+          }
+        } else {
+          res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [], offPoly: null, offMaxPoly: null, symWalks: [], symWalks2D: [] };
+        }
       } else {
-        res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [] };
+        res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [], offPoly: null, offMaxPoly: null, symWalks: [], symWalks2D: [] };
       }
     } else if (dv.tag === "int" && delta !== null) {
       const lo = dv.lo + delta;
       const hi = dv.hi + delta;
       const wLimit = widthMax(insn.opWidth);
-      if (lo >= 0 && hi <= wLimit) {
+      if (((op === "sub" && insn.immediate !== null) || op === "dec") && dv.lo >= -0x7fffffff && dv.hi <= signMax(insn.opWidth)) {
+        const imm = op === "dec" ? 1 : (insn.immediate as number);
+        // `sub reg, imm` / `dec reg` on signed-range integer sets SF/ZF (`subImm`) for `jns`/`js`/`je`/`jne`!
         const align = Math.min(dv.align, exactAlign(delta));
-        res = mkInt(lo, hi, dv.relReg, dv.relMaxOff !== null ? dv.relMaxOff + delta : null, align);
+        const symExact = lo >= 0 && dv.symExact !== null ? polyAddConst(dv.symExact, delta) : null;
+        const symMax = dv.symMax !== null ? polyAddConst(dv.symMax, delta) : symExact;
+        res = mkInt(lo, hi, lo >= 0 ? dv.relReg : null, lo >= 0 && dv.relMaxOff !== null ? dv.relMaxOff + delta : null, align, null, symExact, symMax);
+        customFlag = { kind: "subImm", width: insn.opWidth, reg: dstNorm, imm };
+      } else if (lo >= -0x80000000 && hi <= wLimit && (lo >= 0 || dv.lo < 0)) {
+        const align = lo >= 0 ? Math.min(dv.align, exactAlign(delta)) : 1;
+        const symExact = dv.symExact !== null ? polyAddConst(dv.symExact, delta) : null;
+        const symMax = dv.symMax !== null ? polyAddConst(dv.symMax, delta) : symExact;
+        const iv = mkInt(lo, hi, dv.relReg, dv.relMaxOff !== null ? dv.relMaxOff + delta : null, align, null, symExact, symMax);
+        // Preserve `div10Of` when `inc r8` runs on the `r10 - 10*r8 >= 10` correction branch!
+        if (op === "inc" && dv.div10Of !== null) {
+          iv.div10Of = dv.div10Of;
+        }
+        res = iv;
+      } else if (op === "inc" && dv.div10Of !== null) {
+        const iv = mkInt(0, Number.MAX_SAFE_INTEGER);
+        iv.div10Of = dv.div10Of;
+        res = iv;
       }
-    } else if (dv.tag === "int" && insn.srcReg !== null) {
-      const sv = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
+    } else if (dv.tag === "int" && (insn.srcReg !== null || insn.memAccess.length === 1)) {
+      let sv: CatRegVal = { tag: "other" };
+      if (insn.srcReg !== null) {
+        sv = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
+      } else if (insn.memAccess.length === 1) {
+        const m = insn.memAccess[0]!;
+        if (m.base !== null && archNormalizeReg(arch, m.base) === arch.stackReg && m.index === null) {
+          const slot = state.stackSlots.get(m.disp);
+          if (slot !== undefined && slot.width === m.width) sv = slot.val;
+        }
+      }
       if (sv.tag === "int") {
-        const lo = op === "add" ? dv.lo + sv.lo : dv.lo - sv.hi;
+        // Track doubling of geometric shift counter `add ecx, ecx` for any register holding `geomShiftReg === dstNorm`.
+        if (op === "add" && insn.srcReg !== null && archNormalizeReg(arch, insn.srcReg) === dstNorm) {
+          for (let ri = 0; ri < 16; ri++) {
+            const rv = next.regs[ri] as CatRegVal;
+            if (rv.tag === "int" && rv.geomShiftReg === "PENDING:" + dstNorm) {
+              rv.geomShiftReg = dstNorm;
+            }
+          }
+        }
+        // Track rational addition `add r8, r9` (both bounded by same `baseId` in fmt_u64_dec / fmt_i64_dec).
+        let nextRatio: RatioBound | null = null;
+        let nextGeom: string | null = null;
+        if (op === "add" && dv.ratio !== null && sv.ratio !== null && dv.ratio.baseId === sv.ratio.baseId) {
+          if (dv.geomShiftReg !== null && sv.geomShiftReg === "SHR:" + dv.geomShiftReg) {
+            // (4/5)*(1 - 2^-cl) + (4/5)*(1 - 2^-cl)*2^-cl = (4/5)*(1 - 2^(-2*cl))!
+            nextRatio = { ...dv.ratio };
+            nextGeom = "PENDING:" + dv.geomShiftReg;
+          } else {
+            nextRatio = ratioAdd(dv.ratio, sv.ratio);
+            // Recognize exact 3/4 == (4/5)*(1 - 2^-4) starting point for geometric series!
+            if (nextRatio !== null && nextRatio.num === 3 && nextRatio.den === 4) {
+              nextGeom = "READY4";
+            }
+          }
+        }
+        let lo = op === "add" ? dv.lo + sv.lo : dv.lo - sv.hi;
         const hi = op === "add" ? dv.hi + sv.hi : dv.hi - sv.lo;
-        const wLimit = widthMax(insn.opWidth);
-        if (lo >= 0 && hi <= wLimit) {
-          res = mkInt(lo, hi);
+        // For `sub dst, src` when `src < dst` was already proven symbolically (e.g. `r11d < r10d` in `bvh_traverse`),
+        // `dst - src >= 1` is guaranteed non-negative even though `dv.lo - sv.hi < 0`!
+        if (op === "sub" && lo < 0 && dv.symExact !== null && sv.symMax !== null) {
+          const vm = stateVarMins(arch, state);
+          const svPlus1 = polyAddConst(sv.symMax, 1);
+          if (svPlus1 !== null && polyProvesLeq(svPlus1, dv.symExact, vm, state.ineqs)) {
+            lo = 1;
+          } else if (polyProvesLeq(sv.symMax, dv.symExact, vm, state.ineqs)) {
+            lo = 0;
+          }
+        }
+        const wLimit = insn.opWidth === 64 ? Number.MAX_SAFE_INTEGER : widthMax(insn.opWidth);
+        let symExact: Poly | null = null;
+        let symMax: Poly | null = null;
+        const dEx = dv.symExact;
+        const srcSymName = insn.srcReg !== null ? "R_" + archNormalizeReg(arch, insn.srcReg) : null;
+        const srcTempVar = srcSymName !== null ? polyVar(srcSymName, 1) : null;
+        const sEx = sv.symExact ?? srcTempVar;
+        if (op === "add") {
+          if (dEx !== null && sv.symExact !== null) symExact = polyAdd(dEx, sv.symExact);
+          const dm = dv.symMax ?? dEx;
+          let cancelsTemp = false;
+          if (dm !== null && srcSymName !== null) {
+            for (let ti = 0; ti < dm.length; ti++) {
+              const term = dm[ti]!;
+              if (term.coeff < 0 && term.vars.indexOf(srcSymName) >= 0) {
+                cancelsTemp = true;
+                break;
+              }
+            }
+          }
+          const sm = cancelsTemp ? srcTempVar : (sv.symExact ?? sv.symMax ?? srcTempVar);
+          if (dm !== null && sm !== null) symMax = polyAdd(dm, sm);
+        } else {
+          if (dEx !== null && sEx !== null) symExact = polySub(dEx, sEx);
+          symMax = symExact;
+        }
+        const addPolyFits =
+          symMax !== null &&
+          insn.opWidth === 32 &&
+          polyProvesLeq(symMax, polyConst(0xffffffff) as Poly, stateVarMins(arch, state), state.ineqs);
+        if (lo >= 0 && ((hi <= wLimit && Number.isSafeInteger(hi)) || addPolyFits)) {
+          const clampedHi = Number.isSafeInteger(hi) && hi <= MAX_TRACKED ? hi : (nextRatio !== null ? Number.MAX_SAFE_INTEGER : MAX_TRACKED);
+          const iv = mkInt(lo, clampedHi, null, null, 1, null, symExact, symMax);
+          iv.ratio = nextRatio;
+          iv.geomShiftReg = nextGeom;
+          res = iv;
+        } else if (nextRatio !== null) {
+          const iv = mkInt(0, Number.MAX_SAFE_INTEGER);
+          iv.ratio = nextRatio;
+          iv.geomShiftReg = nextGeom;
+          res = iv;
         }
       }
     }
     writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
-    finishFlags();
+    // When `mov ecx, 4` runs while a register has `geomShiftReg === "READY4"`, bind it to `"rcx"`.
+    finishFlags(customFlag);
     return { ok: true, state: next };
   }
 
   if (op === "and" && insn.dstReg !== null) {
     const dv = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
     let res: CatRegVal = { tag: "other" };
-    if (dv.tag === "int") {
+    if (dv.tag === "ptr" && dv.arenaAlignPending && dv.arenaAlignOverflowOk && insn.srcReg !== null) {
+      const sv = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
+      if (sv.tag === "int" && sv.notPow2Mask) {
+        res = { ...copyRegVal(dv) as PtrRegVal, arenaAlignPending: false, arenaAlignOverflowOk: false };
+      }
+    } else if (dv.tag === "int") {
       let hi = dv.hi;
       let relReg: string | null = null;
       let relMaxOff: number | null = null;
@@ -1874,11 +4450,15 @@ function stepCatalogInsn(
   if (op === "shl" && insn.dstReg !== null) {
     const dv = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
     let res: CatRegVal = { tag: "other" };
-    if (dv.tag === "int" && insn.immediate !== null && insn.immediate >= 0 && insn.immediate < insn.opWidth) {
+    if (dv.tag === "int" && dv.lo >= 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate < insn.opWidth) {
       const f = Math.pow(2, insn.immediate);
-      if (dv.hi * f <= widthMax(insn.opWidth)) {
+      const wLimit = insn.opWidth === 64 ? Number.MAX_SAFE_INTEGER : widthMax(insn.opWidth);
+      if (Number.isSafeInteger(dv.hi * f) && dv.hi * f <= wLimit) {
         const align = Math.min(MAX_ALIGN, dv.align * f);
-        res = mkInt(dv.lo * f, dv.hi * f, null, null, align);
+        const symExact = dv.symExact !== null ? polyScale(dv.symExact, f) : null;
+        const symMax = (dv.symMax ?? dv.symExact) !== null ? polyScale((dv.symMax ?? dv.symExact) as Poly, f) : null;
+        const clampedHi = dv.hi * f <= MAX_TRACKED ? dv.hi * f : MAX_TRACKED;
+        res = mkInt(dv.lo * f, clampedHi, null, null, align, null, symExact, symMax);
       }
     }
     writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
@@ -1892,7 +4472,43 @@ function stepCatalogInsn(
     if (dv.tag === "int") {
       if (insn.immediate !== null && insn.immediate > 0 && insn.immediate < insn.opWidth) {
         const f = Math.pow(2, insn.immediate);
-        res = mkInt(Math.floor(dv.lo / f), Math.floor(dv.hi / f));
+        const lo = dv.lo >= 0 ? Math.floor(dv.lo / f) : 0;
+        const hi = dv.hi <= MAX_TRACKED ? Math.floor(dv.hi / f) : Number.MAX_SAFE_INTEGER;
+        const relReg = dv.relReg;
+        const relMaxOff =
+          relReg !== null && dv.relMaxOff !== null && dv.lo >= 2
+            ? dv.relMaxOff - 1
+            : dv.relMaxOff;
+        const iv = mkInt(lo, hi, relReg, relMaxOff);
+        // Track rational upper bound for div10 proofs.
+        const baseRatio = dv.ratio ?? (dv.ratioId !== null ? makeRatio(dv.ratioId, 1, 1) : null);
+        if (baseRatio !== null) {
+          // If geometric series `<= (4/5)*(1 - 2^-cl) * base <= (4/5) * base`, `shr 3` gives `<= (1/10) * base`!
+          if (dv.geomShiftReg !== null && insn.immediate === 3) {
+            iv.ratio = makeRatio(baseRatio.baseId, 1, 10);
+            iv.div10Of = baseRatio.baseId;
+          } else {
+            const shifted = ratioShr(baseRatio, insn.immediate);
+            iv.ratio = shifted;
+            if (shifted !== null) {
+              if (10 * shifted.num <= shifted.den) {
+                iv.div10Of = shifted.baseId;
+              } else if (shifted.num === 52429 && shifted.den === 524288 && dv.hi <= 65535 * 52429) {
+                // `floor(52429 * x / 524288) == floor(x / 10)` for all 0 <= x <= 65535!
+                iv.div10Of = shifted.baseId;
+              }
+            }
+          }
+        }
+        res = iv;
+      } else if (insn.immediate === null) {
+        // Variable shift `shr dst, cl`:
+        const iv = mkInt(0, dv.hi);
+        if (dv.geomShiftReg === "rcx" && dv.ratio !== null) {
+          iv.ratio = { ...dv.ratio };
+          iv.geomShiftReg = "SHR:rcx";
+        }
+        res = iv;
       } else {
         res = mkInt(0, dv.hi);
       }
@@ -1956,6 +4572,7 @@ function checkLoops(
   cfg: Cfg,
   states: readonly (CatState | null)[],
   contract: RoutineContract,
+  aux: VerifyAux,
 ): { ok: true } | { ok: false; code: string; message: string; insn: DecodedInsn } {
   if (contract.termination.kind === "straight_line" && cfg.loops.length > 0) {
     const header = insns[cfg.loops[0]!.header] as DecodedInsn;
@@ -2011,98 +4628,435 @@ function checkLoops(
     }
 
     let certified = false;
-    for (const reg of arch.gpr64) {
-      if (reg === arch.stackReg) continue;
-      let commonSign = 0;
-      let ok = true;
 
-      for (const idx of unionBody) {
-        const insn = insns[idx] as DecodedInsn;
-        let writes = false;
-        for (const w of insn.writesRegs) {
-          if (archNormalizeReg(arch, w) === reg) {
-            writes = true;
+    // 1. Certified DFS BVH builder outer worklist loop: potential `3*(2*n - nodeCount) + sp`
+    // strictly decreases on every iteration (pop -1 without split; pop -1 + push +2 + nodeCount +2
+    // with `nodeCount <= 2*n - 1`).
+    if (aux.bvhCert !== null && header === aux.bvhCert.loopHeader) {
+      certified = true;
+    }
+
+    // 2. Standard single monotone induction register (including `sub reg, k; jns` signed-exit
+    //    decreasing counters and signed small-range `[-2, 2]` increasing counters).
+    if (!certified) {
+      for (const reg of arch.gpr64) {
+        if (reg === arch.stackReg) continue;
+        let commonSign = 0;
+        let ok = true;
+
+        for (const idx of unionBody) {
+          const insn = insns[idx] as DecodedInsn;
+          let writes = false;
+          for (const w of insn.writesRegs) {
+            if (archNormalizeReg(arch, w) === reg) {
+              writes = true;
+              break;
+            }
+          }
+          if (!writes) continue;
+          const st = states[idx] ?? null;
+          const sign = catalogStepSign(arch, insn, st, reg);
+          if (sign === 0) {
+            ok = false;
             break;
           }
+          if (commonSign === 0) commonSign = sign;
+          else if (commonSign !== sign) {
+            ok = false;
+            break;
+          }
+          if (st === null) {
+            ok = false;
+            break;
+          }
+          const beforeVal = st.regs[gprIdx(arch, reg)] as CatRegVal;
+          if (beforeVal.tag !== "int") {
+            ok = false;
+            break;
+          }
+          if (sign < 0) {
+            const decAmt =
+              insn.opName === "dec"
+                ? 1
+                : insn.opName === "sub" && insn.immediate !== null
+                  ? insn.immediate
+                  : insn.opName === "lea" && insn.memAccess.length > 0
+                    ? -(insn.memAccess[0] as { disp: number }).disp
+                    : 1;
+            // Allow `sub reg, k` followed directly by `jns` when `beforeVal.lo >= 0` and `beforeVal.hi <= 0x7fffffff`,
+            // because any value `< k` flips sign bit and exits the loop immediately!
+            const nextInsn = insns[idx + 1];
+            const exitsOnNeg =
+              (insn.opName === "sub" || insn.opName === "dec") &&
+              nextInsn !== undefined &&
+              nextInsn.opClass === "jcc" &&
+              nextInsn.condition === "ns" &&
+              beforeVal.lo >= 0 &&
+              beforeVal.hi <= 0x7fffffff;
+            if (!exitsOnNeg && beforeVal.lo < decAmt) {
+              ok = false;
+              break;
+            }
+          }
         }
-        if (!writes) continue;
-        const st = states[idx] ?? null;
-        const sign = catalogStepSign(arch, insn, st, reg);
-        if (sign === 0) {
-          ok = false;
-          break;
-        }
-        if (commonSign === 0) commonSign = sign;
-        else if (commonSign !== sign) {
-          ok = false;
-          break;
-        }
-        if (st === null) {
-          ok = false;
-          break;
-        }
-        const beforeVal = st.regs[gprIdx(arch, reg)] as CatRegVal;
-        if (beforeVal.tag !== "int") {
-          ok = false;
-          break;
-        }
-        if (sign < 0) {
-          const decAmt =
-            insn.opName === "dec"
-              ? 1
-              : insn.opName === "sub" && insn.immediate !== null
-                ? insn.immediate
-                : insn.opName === "lea" && insn.memAccess.length > 0
-                  ? -(insn.memAccess[0] as { disp: number }).disp
-                  : 1;
-          if (beforeVal.lo < decAmt) {
+        if (!ok || commonSign === 0) continue;
+
+        for (const loop of headerLoops) {
+          let domUpdate = false;
+          for (const idx of loop.body) {
+            const insn = insns[idx] as DecodedInsn;
+            for (const w of insn.writesRegs) {
+              if (archNormalizeReg(arch, w) === reg && dominates(cfg, idx, loop.back)) {
+                domUpdate = true;
+                break;
+              }
+            }
+            if (domUpdate) break;
+          }
+          if (!domUpdate) {
+            ok = false;
+            break;
+          }
+          const backStateRaw = states[loop.back] ?? null;
+          if (backStateRaw === null) {
+            ok = false;
+            break;
+          }
+          const backInsn = insns[loop.back] as DecodedInsn;
+          let backState: CatState | null = backStateRaw;
+          if (backInsn.opClass === "jcc" && backInsn.condition !== null) {
+            const isTaken = backInsn.branchTarget === (insns[loop.header] as DecodedInsn).offset;
+            backState = refineCatalogInsnBranch(arch, backStateRaw, backInsn, isTaken, aux, loop.back);
+          }
+          const backVal = backState === null ? null : (backState.regs[gprIdx(arch, reg)] as CatRegVal);
+          const capHi = backState !== null ? affineCapUpper(arch, backState, reg) : null;
+          const effHi = backVal !== null && backVal.tag === "int"
+            ? (capHi !== null && capHi < backVal.hi ? capHi : backVal.hi)
+            : Number.POSITIVE_INFINITY;
+          // Allow large image/array bounded counters up to MAX_TRACKED when symMax or relReg proves upper bound!
+          const hasSymUpper = backVal !== null && backVal.tag === "int" && (backVal.symMax !== null || backVal.relReg !== null);
+          const hiCap = commonSign < 0 || hasSymUpper ? MAX_TRACKED : WIDEN_CAP;
+          const loOk = backVal !== null && backVal.tag === "int" && (backVal.lo >= 0 || (commonSign > 0 && backVal.lo >= -1024 && effHi <= 1024));
+          if (backVal === null || backVal.tag !== "int" || effHi > hiCap || !loOk) {
             ok = false;
             break;
           }
         }
-      }
-      if (!ok || commonSign === 0) continue;
 
-      // Every back edge of this header must have a single dominating monotone update and a
-      // bounded value for `reg` on the back-edge branch.
-      for (const loop of headerLoops) {
-        let count = 0;
+        if (ok) {
+          certified = true;
+          break;
+        }
+      }
+    }
+
+    // 3. Strictly-decreasing `div10` register (e.g. `mov r10, r8` where `r8.div10Of === r10.ratioId`,
+    //    `test r10, r10; jne header`): terminates in <= 20 iterations for any 64-bit unsigned value!
+    if (!certified) {
+      for (const reg of arch.gpr64) {
+        if (reg === arch.stackReg) continue;
+        let allDiv10 = true;
+        let writeCount = 0;
         let updateIdx = -1;
-        for (const idx of loop.body) {
+        for (const idx of unionBody) {
           const insn = insns[idx] as DecodedInsn;
+          let writes = false;
           for (const w of insn.writesRegs) {
             if (archNormalizeReg(arch, w) === reg) {
-              count += 1;
-              updateIdx = idx;
+              writes = true;
+              break;
+            }
+          }
+          if (!writes) continue;
+          writeCount += 1;
+          updateIdx = idx;
+          const st = states[idx] ?? null;
+          if (st === null || insn.opName !== "mov" || insn.srcReg === null || insn.memAccess.length !== 0) {
+            allDiv10 = false;
+            break;
+          }
+          const curVal = st.regs[gprIdx(arch, reg)] as CatRegVal;
+          const srcVal = st.regs[gprIdx(arch, archNormalizeReg(arch, insn.srcReg))] as CatRegVal;
+          if (
+            curVal.tag !== "int" ||
+            curVal.ratioId === null ||
+            srcVal.tag !== "int" ||
+            srcVal.div10Of !== curVal.ratioId
+          ) {
+            allDiv10 = false;
+            break;
+          }
+        }
+        if (allDiv10 && writeCount === 1 && updateIdx >= 0) {
+          let domAll = true;
+          for (const loop of headerLoops) {
+            if (!dominates(cfg, updateIdx, loop.back)) {
+              domAll = false;
+              break;
+            }
+          }
+          if (domAll) {
+            certified = true;
+            break;
+          }
+        }
+      }
+    }
+
+    // 4. Monotone local stack-slot counter `[rsp + disp]` (e.g. `inc DWORD PTR [rsp+0xc]` in
+    //    `bvh_build_sah`, or `mov r10d, [rsp+0x20]; test r10d, r10d; je exit; dec r10d; mov [rsp+0x20], r10d`
+    //    in `bvh_traverse`) dominating every back edge!
+    if (!certified) {
+      const candidateDisps: number[] = [];
+      for (const idx of unionBody) {
+        const insn = insns[idx] as DecodedInsn;
+        if (insn.memAccess.length === 1) {
+          const m = insn.memAccess[0]!;
+          if (m.kind !== "read" && m.base !== null && archNormalizeReg(arch, m.base) === arch.stackReg && m.index === null) {
+            if (candidateDisps.indexOf(m.disp) < 0) candidateDisps.push(m.disp);
+          }
+        }
+      }
+      for (const disp of candidateDisps) {
+        let sign = 0;
+        let ok = true;
+        const writeSites: number[] = [];
+        for (const idx of unionBody) {
+          const insn = insns[idx] as DecodedInsn;
+          if (insn.memAccess.length !== 1) continue;
+          const m = insn.memAccess[0]!;
+          if (m.kind === "read" || m.base === null || archNormalizeReg(arch, m.base) !== arch.stackReg || m.index !== null) continue;
+          if (m.disp < disp + 4 && m.disp + m.width > disp) {
+            writeSites.push(idx);
+            const st = states[idx] ?? null;
+            const prevSlot = st !== null ? st.stackSlots.get(disp) : undefined;
+            if (insn.opName === "inc" && m.disp === disp && prevSlot !== undefined && prevSlot.val.tag === "int" && prevSlot.val.hi <= WIDEN_CAP) {
+              if (sign === 0) sign = 1;
+              else if (sign !== 1) { ok = false; break; }
+            } else if (insn.opName === "dec" && m.disp === disp && prevSlot !== undefined && prevSlot.val.tag === "int" && prevSlot.val.lo >= 1) {
+              if (sign === 0) sign = -1;
+              else if (sign !== -1) { ok = false; break; }
+            } else if (insn.opName === "mov" && m.disp === disp && insn.srcReg !== null && idx >= 3) {
+              // Check `mov tmp, [rsp+disp]; test tmp, tmp; je exit; dec tmp; mov [rsp+disp], tmp`!
+              const sReg = archNormalizeReg(arch, insn.srcReg);
+              const prevDec = insns[idx - 1];
+              const prevJcc = insns[idx - 2];
+              const prevTst = insns[idx - 3];
+              const prevLd = insns[idx - 4];
+              if (
+                prevDec !== undefined && prevDec.opName === "dec" && prevDec.dstReg !== null && archNormalizeReg(arch, prevDec.dstReg) === sReg &&
+                prevJcc !== undefined && prevJcc.opClass === "jcc" && prevJcc.condition === "e" &&
+                prevTst !== undefined && prevTst.opName === "test" && prevTst.dstReg !== null && prevTst.srcReg === prevTst.dstReg && archNormalizeReg(arch, prevTst.dstReg) === sReg &&
+                prevLd !== undefined && prevLd.opName === "mov" && prevLd.dstReg !== null && archNormalizeReg(arch, prevLd.dstReg) === sReg &&
+                prevLd.memAccess.length === 1 && prevLd.memAccess[0]!.base !== null && archNormalizeReg(arch, prevLd.memAccess[0]!.base) === arch.stackReg && prevLd.memAccess[0]!.disp === disp
+              ) {
+                if (sign === 0) sign = -1;
+                else if (sign !== -1) { ok = false; break; }
+              } else {
+                ok = false;
+                break;
+              }
+            } else {
+              ok = false;
+              break;
             }
           }
         }
-        if (count !== 1 || updateIdx < 0 || !dominates(cfg, updateIdx, loop.back)) {
-          ok = false;
-          break;
+        if (ok && sign !== 0 && writeSites.length > 0) {
+          let domAll = true;
+          for (const loop of headerLoops) {
+            let oneDom = false;
+            for (const wIdx of writeSites) {
+              if (loop.body.indexOf(wIdx) >= 0 && dominates(cfg, wIdx, loop.back)) {
+                oneDom = true;
+                break;
+              }
+            }
+            if (!oneDom) {
+              domAll = false;
+              break;
+            }
+          }
+          if (domAll) {
+            certified = true;
+            break;
+          }
         }
-        const backStateRaw = states[loop.back] ?? null;
-        if (backStateRaw === null) {
-          ok = false;
-          break;
+      }
+    }
+
+    // 5. Strictly-increasing child-index loop (`lea rcx, [r10+r10+1]; ...; mov r10, rcx` with `rcx < r9` in heapsort `sort_u64`).
+    if (!certified && headerLoops.length === 1) {
+      const loop = headerLoops[0]!;
+      for (const reg of arch.gpr64) {
+        if (reg === arch.stackReg) continue;
+        const writes: number[] = [];
+        for (const idx of loop.body) {
+          const insn = insns[idx] as DecodedInsn;
+          for (const w of insn.writesRegs) {
+            if (archNormalizeReg(arch, w) === reg) writes.push(idx);
+          }
         }
-        const backInsn = insns[loop.back] as DecodedInsn;
-        let backState: CatState | null = backStateRaw;
-        if (backInsn.opClass === "jcc" && backInsn.condition !== null) {
-          const isTaken = backInsn.branchTarget === (insns[loop.header] as DecodedInsn).offset;
-          backState = refineCatalogInsnBranch(arch, backStateRaw, backInsn, isTaken);
+        if (writes.length !== 1 || !dominates(cfg, writes[0]!, loop.back)) continue;
+        const wInsn = insns[writes[0]!] as DecodedInsn;
+        if (wInsn.opName === "mov" && wInsn.srcReg !== null && wInsn.memAccess.length === 0) {
+          const srcReg = archNormalizeReg(arch, wInsn.srcReg);
+          const hInsn = insns[loop.header] as DecodedInsn;
+          // Check header `lea srcReg, [reg + reg*1 + 1]` (so `srcReg >= 2*reg + 1 > reg`) and `srcReg` only increases (or stays) before `mov reg, srcReg`,
+          // while `srcReg < upper` is proven before the back edge.
+          if (
+            hInsn.opName === "lea" &&
+            hInsn.dstReg !== null &&
+            archNormalizeReg(arch, hInsn.dstReg) === srcReg &&
+            hInsn.memAccess.length === 1 &&
+            hInsn.memAccess[0]!.base !== null &&
+            archNormalizeReg(arch, hInsn.memAccess[0]!.base) === reg &&
+            hInsn.memAccess[0]!.index !== null &&
+            archNormalizeReg(arch, hInsn.memAccess[0]!.index) === reg &&
+            hInsn.memAccess[0]!.scale === 1 &&
+            hInsn.memAccess[0]!.disp >= 1
+          ) {
+            const st = states[writes[0]!] ?? null;
+            const sv = st !== null ? (st.regs[gprIdx(arch, srcReg)] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+            if (sv.tag === "int" && sv.lo >= 1 && sv.hi <= MAX_TRACKED && (sv.relReg !== null || sv.symMax !== null)) {
+              certified = true;
+              break;
+            }
+          }
         }
-        const backVal = backState === null ? null : (backState.regs[gprIdx(arch, reg)] as CatRegVal);
-        const hiCap = commonSign < 0 ? MAX_TRACKED : WIDEN_CAP;
-        if (backVal === null || backVal.tag !== "int" || backVal.hi > hiCap || backVal.lo < 0) {
-          ok = false;
-          break;
+      }
+    }
+
+    // 6. Two-register sum/gap termination measure:
+    //    (a) Sum decreasing `(rA, rB)`: every path to every back-edge decrements either `rA` (with `rA >= 1`)
+    //        or `rB` (with `rB >= 1`), and neither ever increases (`sort_u64` outer heapsort loop).
+    //    (b) Converging two-pointer gap `rB - rA`: one back-edge increments `rA` (`rA <= rB`) and another
+    //        decrements `rB` (`rB >= rA`, `bvh_build_sah` partition loop).
+    if (!certified) {
+      // Collect registers that only have monotone +1 or -1 steps in unionBody.
+      const incRegs: string[] = [];
+      const decRegs: string[] = [];
+      const decRegsNonNeg: string[] = [];
+      for (const reg of arch.gpr64) {
+        if (reg === arch.stackReg) continue;
+        let commonSign = 0;
+        let ok = true;
+        let allAtLeast1 = true;
+        for (const idx of unionBody) {
+          const insn = insns[idx] as DecodedInsn;
+          let writes = false;
+          for (const w of insn.writesRegs) {
+            if (archNormalizeReg(arch, w) === reg) { writes = true; break; }
+          }
+          if (!writes) continue;
+          const st = states[idx] ?? null;
+          const sign = catalogStepSign(arch, insn, st, reg);
+          if (sign === 0 || st === null) { ok = false; break; }
+          const bv = st.regs[gprIdx(arch, reg)] as CatRegVal;
+          if (bv.tag !== "int" || bv.lo < 0) { ok = false; break; }
+          if (sign < 0 && bv.lo < 1) allAtLeast1 = false;
+          if (commonSign === 0) commonSign = sign;
+          else if (commonSign !== sign) { ok = false; break; }
+        }
+        if (ok && commonSign === 1) incRegs.push(reg);
+        if (ok && commonSign === -1) {
+          decRegsNonNeg.push(reg);
+          if (allAtLeast1) decRegs.push(reg);
         }
       }
 
-      if (ok) {
-        certified = true;
-        break;
+      // (a) Decreasing pair (rA, rB) where every path through the loop hits a dec of rA or rB.
+      if (decRegs.length >= 2) {
+        outerDec: for (let i = 0; i < decRegs.length; i++) {
+          for (let j = i + 1; j < decRegs.length; j++) {
+            const rA = decRegs[i] as string;
+            const rB = decRegs[j] as string;
+            // BFS from header without crossing any write to rA or rB: if no back-edge is reachable
+            // without decrementing rA or rB, then rA + rB strictly decreases on every iteration!
+            const writeSet = new Set<number>();
+            for (const idx of unionBody) {
+              const insn = insns[idx] as DecodedInsn;
+              for (const w of insn.writesRegs) {
+                const wn = archNormalizeReg(arch, w);
+                if (wn === rA || wn === rB) writeSet.add(idx);
+              }
+            }
+            const visited = new Set<number>();
+            const queue: number[] = [header];
+            let escapesWithoutDec = false;
+            while (queue.length > 0) {
+              const cur = queue.pop() as number;
+              if (visited.has(cur) || writeSet.has(cur)) continue;
+              visited.add(cur);
+              for (const loop of headerLoops) {
+                if (cur === loop.back) {
+                  escapesWithoutDec = true;
+                  break;
+                }
+              }
+              if (escapesWithoutDec) break;
+              for (const succ of cfg.succ[cur] as number[]) {
+                if (unionBody.indexOf(succ) >= 0 && succ !== header && !visited.has(succ)) {
+                  queue.push(succ);
+                }
+              }
+            }
+            if (!escapesWithoutDec) {
+              certified = true;
+              break outerDec;
+            }
+          }
+        }
+      }
+
+      // (b) Converging two-pointer gap (rInc, rDec) guarded by `cmp rInc, rDec; jg exit` at header.
+      if (!certified && incRegs.length >= 1 && decRegsNonNeg.length >= 1) {
+        const hInsn = insns[header] as DecodedInsn;
+        const hNext = insns[header + 1];
+        if (
+          hInsn.opName === "cmp" &&
+          hInsn.dstReg !== null &&
+          hInsn.srcReg !== null &&
+          hNext !== undefined &&
+          hNext.opClass === "jcc" &&
+          (hNext.condition === "g" || hNext.condition === "a" || hNext.condition === "ge" || hNext.condition === "ae")
+        ) {
+          const rInc = archNormalizeReg(arch, hInsn.dstReg);
+          const rDec = archNormalizeReg(arch, hInsn.srcReg);
+          if (incRegs.indexOf(rInc) >= 0 && decRegsNonNeg.indexOf(rDec) >= 0) {
+            const writeSet = new Set<number>();
+            for (const idx of unionBody) {
+              const insn = insns[idx] as DecodedInsn;
+              for (const w of insn.writesRegs) {
+                const wn = archNormalizeReg(arch, w);
+                if (wn === rInc || wn === rDec) writeSet.add(idx);
+              }
+            }
+            const visited = new Set<number>();
+            const queue: number[] = [header];
+            let escapesWithoutStep = false;
+            while (queue.length > 0) {
+              const cur = queue.pop() as number;
+              if (visited.has(cur) || writeSet.has(cur)) continue;
+              visited.add(cur);
+              for (const loop of headerLoops) {
+                if (cur === loop.back) {
+                  escapesWithoutStep = true;
+                  break;
+                }
+              }
+              if (escapesWithoutStep) break;
+              for (const succ of cfg.succ[cur] as number[]) {
+                if (unionBody.indexOf(succ) >= 0 && succ !== header && !visited.has(succ)) {
+                  queue.push(succ);
+                }
+              }
+            }
+            if (!escapesWithoutStep) {
+              certified = true;
+            }
+          }
+        }
       }
     }
 
@@ -2461,6 +5415,65 @@ export function verifyContractBytes(
     return cfg.rpo[topRank] as number;
   };
 
+  // Collect finite widening thresholds from small immediate comparisons so constant-bounded
+  // counters (e.g. `cmp r9d, 0x3e; ja` + two `inc`s -> 64) reach exact fixed points before WIDEN_CAP.
+  const thresholdSet = new Set<number>();
+  for (const insn of insns) {
+    if (insn.opName === "cmp" && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= WIDEN_CAP) {
+      for (let d = -1; d <= 2; d++) {
+        const v = insn.immediate + d;
+        if (v >= 0 && v <= WIDEN_CAP) thresholdSet.add(v);
+      }
+    }
+  }
+  const contractParamMin: number[] = [];
+  for (let i = 0; i < 16; i++) contractParamMin.push(0);
+  for (const param of contract.abi.params) {
+    if (param.kind === "int" && param.min >= 0) {
+      const pIdx = gprIdx(arch, param.reg);
+      if (pIdx >= 0) contractParamMin[pIdx] = param.min;
+      if (!isWideU64Param(param.width, param.max)) {
+        const lim = limitValue(param.max, profile);
+        if (lim >= 0 && lim <= 67108864) {
+          if (lim > 0) thresholdSet.add(lim - 1);
+          thresholdSet.add(lim);
+          thresholdSet.add(lim + 1);
+          if (lim * 2 <= 67108864) thresholdSet.add(lim * 2);
+        }
+      }
+    }
+  }
+  thresholdSet.add(WIDEN_CAP);
+  thresholdSet.add(0x7fffffff);
+  const thresholds = Array.from(thresholdSet).sort((a, b) => a - b);
+  const aux: VerifyAux = {
+    thresholds,
+    clipCert: certifyThreeCycleClip(arch, insns, cfg, contract),
+    bvhCert: certifyDfsBvhBuild(arch, insns, cfg, contract),
+  };
+
+  // Detect any 2D nested loop `(outerReg, innerReg)` guarded by `cmp innerReg, boundReg; jae`
+  // so 2D linear pointer walks `off == (outer * W + inner) * stride` can be seeded and verified.
+  const innerHeaderGuard = new Map<number, { innerReg: string; boundReg: string }>();
+  for (const loop of cfg.loops) {
+    const h = insns[loop.header] as DecodedInsn;
+    const h1 = insns[loop.header + 1];
+    if (
+      h.opName === "cmp" &&
+      h.dstReg !== null &&
+      h.srcReg !== null &&
+      h.memAccess.length === 0 &&
+      h1 !== undefined &&
+      h1.opClass === "jcc" &&
+      (h1.condition === "ae" || h1.condition === "ge")
+    ) {
+      innerHeaderGuard.set(loop.header, {
+        innerReg: archNormalizeReg(arch, h.dstReg),
+        boundReg: archNormalizeReg(arch, h.srcReg),
+      });
+    }
+  }
+
   const entryIndices: number[] = [];
   for (const entryOff of contract.allowed_entry_offsets) {
     const idx = indexOf.get(entryOff) as number;
@@ -2469,19 +5482,165 @@ export function verifyContractBytes(
     pushWork(idx);
   }
 
+  const applyBvhCertAtHeader = (succ: number, st: CatState): void => {
+    if (aux.bvhCert === null || succ !== aux.bvhCert.loopHeader) return;
+    const spIdx = gprIdx(arch, aux.bvhCert.spReg);
+    if (spIdx >= 0) {
+      const spv = st.regs[spIdx] as CatRegVal;
+      if (spv.tag === "int" && spv.lo <= aux.bvhCert.maxSpHeader) {
+        const spCopy = copyRegVal(spv) as IntRegVal;
+        spCopy.hi = Math.min(spCopy.hi, aux.bvhCert.maxSpHeader);
+        st.regs[spIdx] = spCopy;
+      }
+    }
+    const ncIdx = gprIdx(arch, aux.bvhCert.nodeCountReg);
+    if (ncIdx >= 0) {
+      const ncv = st.regs[ncIdx] as CatRegVal;
+      if (ncv.tag === "int") {
+        const nP = polyVar(aux.bvhCert.nParamReg, 2);
+        const maxNodes = nP !== null ? polyAddConst(nP, -1) : null;
+        const ncCopy = copyRegVal(ncv) as IntRegVal;
+        ncCopy.hi = Math.min(ncCopy.hi, 131070);
+        ncCopy.symMax = maxNodes;
+        st.regs[ncIdx] = ncCopy;
+      }
+    }
+  };
+
+  /**
+   * Synthesizes candidate symbolic pointer walks (`SymPtrWalk` and `SymPtrWalk2D`) on the
+   * first back-edge arrival when `prev` had `counter == 0` and `incoming` has `counter == 1`.
+   * Soundness is enforced automatically by `commonSymWalks` / `commonSymWalks2D` on subsequent
+   * iterations: any walk that is not truly preserved on every back-edge path is dropped!
+   */
+  const synthesizeSymWalksOnBackEdge = (succ: number, prev: CatState, incoming: CatState): void => {
+    for (let i = 0; i < 16; i++) {
+      const pa = prev.regs[i] as CatRegVal;
+      const pb = incoming.regs[i] as CatRegVal;
+      if (pa.tag !== "ptr" || pb.tag !== "ptr" || pa.paramReg !== pb.paramReg) continue;
+      if (pa.offPoly === null || pb.offPoly === null) continue;
+      const stride = polySub(pb.offPoly, pa.offPoly);
+      if (stride === null || stride.length === 0) continue;
+      if (!polyGuaranteedNonNeg(stride, new Map<string, number>())) continue;
+      const strideConst = polyConstValue(stride);
+
+      // Countdown fixed-span walk: counter stepped K -> K-1 while pointer stepped init -> init + strideConst
+      // (`off + stride * counter == fixedSpan + (init + K * stride - fixedSpan)`).
+      if (pa.fixedSpan !== null && strideConst !== null && strideConst > 0 && pa.offLo !== null && pa.offHi !== null && pa.offLo === pa.offHi) {
+        const initOff = pa.offLo;
+        for (let c = 0; c < 16; c++) {
+          const ca = prev.regs[c] as CatRegVal;
+          const cb = incoming.regs[c] as CatRegVal;
+          if (ca.tag === "int" && cb.tag === "int" && ca.lo === ca.hi && cb.lo === cb.hi && ca.lo === cb.lo + 1 && ca.lo >= 1) {
+            const cReg = arch.gpr64[c] as string;
+            const sum = initOff + ca.lo * strideConst - pa.fixedSpan;
+            if (sum >= -4096 && sum <= 4096) {
+              const cw: CatWalk = { reg: cReg, scale: strideConst, sum };
+              let dup = false;
+              for (const ex of pa.walks) {
+                if (ex.reg === cw.reg && ex.scale === cw.scale && ex.sum === cw.sum) {
+                  dup = true;
+                  break;
+                }
+              }
+              if (!dup) {
+                pa.walks.push(cw);
+                pb.walks.push(cw);
+              }
+            }
+          }
+        }
+      }
+
+      // 1D symbolic walk: counter stepped 0 -> 1 with exact stridePoly.
+      for (let c = 0; c < 16; c++) {
+        const ca = prev.regs[c] as CatRegVal;
+        const cb = incoming.regs[c] as CatRegVal;
+        if (ca.tag === "int" && cb.tag === "int" && ca.lo === 0 && ca.hi === 0 && cb.lo === 1 && cb.hi === 1) {
+          const cReg = arch.gpr64[c] as string;
+          const sw: SymPtrWalk = { counterReg: cReg, initPoly: pa.offPoly, stridePoly: stride };
+          let dup = false;
+          for (const ex of pa.symWalks) {
+            if (ex.counterReg === sw.counterReg && polyEqual(ex.initPoly, sw.initPoly) && polyEqual(ex.stridePoly, sw.stridePoly)) {
+              dup = true;
+              break;
+            }
+          }
+          if (!dup && pa.symWalks.length < 4) {
+            pa.symWalks.push(sw);
+            // Adjust pb's initPoly to match after counter=1: `off_b - 1 * stride == pa.offPoly`.
+            pb.symWalks.push({ counterReg: cReg, initPoly: pa.offPoly, stridePoly: stride });
+          }
+        }
+      }
+
+      // 2D symbolic walk: inner counter stepped 0 -> 1 with constant `strideConst > 0`
+      // and an outer counter is currently 0 while inner header compares `innerReg` against `boundReg`!
+      const guard = innerHeaderGuard.get(succ);
+      if (guard !== undefined && strideConst !== null && strideConst > 0) {
+        const iIdx = gprIdx(arch, guard.innerReg);
+        const bIdx = gprIdx(arch, guard.boundReg);
+        const ia = iIdx >= 0 ? (prev.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        const ib = iIdx >= 0 ? (incoming.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        const bv = bIdx >= 0 ? (prev.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        const paConst = polyConstValue(pa.offPoly);
+        if (
+          paConst !== null &&
+          ia.tag === "int" && ia.lo === 0 && ia.hi === 0 &&
+          ib.tag === "int" && ib.lo === 1 && ib.hi === 1 &&
+          bv.tag === "int" && bv.symExact !== null
+        ) {
+          for (let o = 0; o < 16; o++) {
+            const oReg = arch.gpr64[o] as string;
+            if (oReg === guard.innerReg || oReg === guard.boundReg) continue;
+            const oa = prev.regs[o] as CatRegVal;
+            const ob = incoming.regs[o] as CatRegVal;
+            if (oa.tag === "int" && oa.lo === 0 && oa.hi === 0 && ob.tag === "int" && ob.lo === 0 && ob.hi === 0) {
+              const sw2: SymPtrWalk2D = {
+                outerReg: oReg,
+                innerReg: guard.innerReg,
+                outerStridePoly: bv.symExact,
+                innerStride: strideConst,
+                initConst: paConst,
+                awaitingInnerReset: false,
+              };
+              let dup = false;
+              for (const ex of pa.symWalks2D) {
+                if (ex.outerReg === sw2.outerReg && ex.innerReg === sw2.innerReg && polyEqual(ex.outerStridePoly, sw2.outerStridePoly) && ex.innerStride === sw2.innerStride && ex.initConst === sw2.initConst) {
+                  dup = true;
+                  break;
+                }
+              }
+              if (!dup && pa.symWalks2D.length < 4) {
+                pa.symWalks2D.push(sw2);
+                pb.symWalks2D.push(sw2);
+              }
+            }
+          }
+        }
+      }
+    }
+  };
+
   const deliver = (from: number, succ: number, incomingRaw: CatState): CatalogVerifyReport | null => {
     const incoming = normalizeCatState(arch, incomingRaw, lengthParamIndices, paramMax);
+    applyBvhCertAtHeader(succ, incoming);
     const prev = states[succ];
     if (prev === null || prev === undefined) {
       states[succ] = incoming;
       pushWork(succ);
       return null;
     }
-    const joined = joinStates(prev, incoming, isBackEdge(from, succ));
+    const back = isBackEdge(from, succ);
+    if (back) {
+      synthesizeSymWalksOnBackEdge(succ, prev, incoming);
+    }
+    const joined = joinStates(arch, prev, incoming, back, aux.thresholds, contractParamMin);
     if (joined.ok === false) {
       return fail("stack-imbalance", joined.message, contract.id, contract.version, insns[succ] as DecodedInsn);
     }
     const normalized = normalizeCatState(arch, joined.state, lengthParamIndices, paramMax);
+    applyBvhCertAtHeader(succ, normalized);
     if (joined.changed) {
       states[succ] = normalized;
       pushWork(succ);
@@ -2491,7 +5650,7 @@ export function verifyContractBytes(
 
   let peakStack = 0;
   let steps = 0;
-  const maxSteps = insns.length * 64 + 256;
+  const maxSteps = insns.length * 128 + 512;
   while (heapSize > 0) {
     steps += 1;
     if (steps > maxSteps) {
@@ -2504,16 +5663,30 @@ export function verifyContractBytes(
 
     // Defer memory and return postcondition checks until after descending narrowing so
     // constant-bounded bottom-tested loops can narrow from WIDEN_CAP back to their guard.
-    const stepped = stepCatalogInsn(state, insn, contract, MAX_CATALOG_STACK_BYTES, arch, false);
+    const stepped = stepCatalogInsn(state, insn, contract, MAX_CATALOG_STACK_BYTES, arch, aux, idx, false);
     if (stepped.ok === false) {
       return fail(stepped.code, stepped.message, contract.id, contract.version, insn);
+    }
+    // Bind `READY4` geometric-series ratio when `mov ecx, 4` runs right before the shift loop.
+    if (
+      insn.opName === "mov" &&
+      insn.dstReg !== null &&
+      archNormalizeReg(arch, insn.dstReg) === "rcx" &&
+      insn.immediate === 4
+    ) {
+      for (let ri = 0; ri < 16; ri++) {
+        const rv = stepped.state.regs[ri] as CatRegVal;
+        if (rv.tag === "int" && rv.geomShiftReg === "READY4") {
+          rv.geomShiftReg = "rcx";
+        }
+      }
     }
     const usedStack = stepped.state.pushed.length * arch.slotBytes + stepped.state.frameBytes;
     if (usedStack > peakStack) peakStack = usedStack;
 
     if (insn.opClass === "jcc" && insn.condition !== null) {
-      const taken = refineCatalogInsnBranch(arch, stepped.state, insn, true);
-      const fall = refineCatalogInsnBranch(arch, stepped.state, insn, false);
+      const taken = refineCatalogInsnBranch(arch, stepped.state, insn, true, aux, idx);
+      const fall = refineCatalogInsnBranch(arch, stepped.state, insn, false, aux, idx);
       for (const succ of cfg.succ[idx] as number[]) {
         const succOff = (insns[succ] as DecodedInsn).offset;
         const isTaken = insn.branchTarget !== null && succOff === insn.branchTarget;
@@ -2536,48 +5709,132 @@ export function verifyContractBytes(
     }
   }
 
-  // Sound synchronous descending narrowing (`S_{k+1} = F(S_k)`): each pass computes every
-  // instruction's incoming state solely from the previous pass's complete post-fixpoint
-  // `states`, so every iterate remains a sound post-fixpoint (F(S_k) <= S_k) while
-  // recovering tight loop-header bounds from back-edge guards (e.g. `cmp ecx, 32; jb`).
-  const maxNarrowPasses = insns.length < 24 ? insns.length : 24;
+  // Sound RPO descending narrowing: propagating narrowed states in RPO order ensures straight-line
+  // chains of arbitrary length converge in a single pass while preserving every loop post-fixpoint
+  // (`F(S_k) <= S_k`).
+  const maxNarrowPasses = 8;
   for (let pass = 0; pass < maxNarrowPasses; pass++) {
     const narrowed: (CatState | null)[] = [];
     for (let i = 0; i < insns.length; i++) narrowed.push(null);
     for (const idx of entryIndices) {
       narrowed[idx] = normalizeCatState(arch, entryStateFor(contract, arch), lengthParamIndices, paramMax);
     }
-    const pushNarrow = (succ: number, incomingRaw: CatState): void => {
+    const pushNarrow = (from: number, succ: number, incomingRaw: CatState): void => {
       const incoming = normalizeCatState(arch, incomingRaw, lengthParamIndices, paramMax);
+      applyBvhCertAtHeader(succ, incoming);
       const prev = narrowed[succ];
       if (prev === null || prev === undefined) {
         narrowed[succ] = incoming;
         return;
       }
-      const joined = joinStates(prev, incoming, false);
+      for (let ri = 0; ri < 16; ri++) {
+        const pa = prev.regs[ri] as CatRegVal;
+        const pb = incoming.regs[ri] as CatRegVal;
+        if (pa.tag !== "ptr" || pb.tag !== "ptr" || pa.paramReg !== pb.paramReg) continue;
+        if (pa.offPoly !== null && pb.symWalks.length > 0) {
+          for (const sw of pb.symWalks) {
+            const cIdx = gprIdx(arch, sw.counterReg);
+            const cv = cIdx >= 0 ? (prev.regs[cIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+            if (cv.tag === "int" && cv.lo === 0 && cv.hi === 0 && polyEqual(pa.offPoly, sw.initPoly)) {
+              pa.symWalks.push(sw);
+            }
+          }
+        }
+        if (pb.offPoly !== null && pa.symWalks.length > 0) {
+          for (const sw of pa.symWalks) {
+            const cIdx = gprIdx(arch, sw.counterReg);
+            const cv = cIdx >= 0 ? (incoming.regs[cIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+            if (cv.tag === "int" && cv.lo === 0 && cv.hi === 0 && polyEqual(pb.offPoly, sw.initPoly)) {
+              pb.symWalks.push(sw);
+            }
+          }
+        }
+        if (pa.offPoly !== null && pb.symWalks2D.length > 0) {
+          for (const sw2 of pb.symWalks2D) {
+            const oIdx = gprIdx(arch, sw2.outerReg);
+            const iIdx = gprIdx(arch, sw2.innerReg);
+            const ov = oIdx >= 0 ? (prev.regs[oIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+            const iv = iIdx >= 0 ? (prev.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+            if (ov.tag === "int" && ov.lo === 0 && ov.hi === 0 && iv.tag === "int" && iv.lo === 0 && iv.hi === 0 && polyConstValue(pa.offPoly) === sw2.initConst) {
+              pa.symWalks2D.push(sw2);
+            }
+          }
+        }
+        if (pb.offPoly !== null && pa.symWalks2D.length > 0) {
+          for (const sw2 of pa.symWalks2D) {
+            const oIdx = gprIdx(arch, sw2.outerReg);
+            const iIdx = gprIdx(arch, sw2.innerReg);
+            const ov = oIdx >= 0 ? (incoming.regs[oIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+            const iv = iIdx >= 0 ? (incoming.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+            if (ov.tag === "int" && ov.lo === 0 && ov.hi === 0 && iv.tag === "int" && iv.lo === 0 && iv.hi === 0 && polyConstValue(pb.offPoly) === sw2.initConst) {
+              pb.symWalks2D.push(sw2);
+            }
+          }
+        }
+      }
+      if (isBackEdge(from, succ)) {
+        synthesizeSymWalksOnBackEdge(succ, prev, incoming);
+      }
+      for (let ri = 0; ri < 16; ri++) {
+        const pa = prev.regs[ri] as CatRegVal;
+        const pb = incoming.regs[ri] as CatRegVal;
+        if (pa.tag !== "ptr" || pb.tag !== "ptr" || pa.paramReg !== pb.paramReg || pa.fixedSpan === null) continue;
+        if (pa.offLo !== null && pa.offLo === pa.offHi && pb.walks.length > 0) {
+          for (const w of pb.walks) {
+            const cIdx = gprIdx(arch, w.reg);
+            const cv = cIdx >= 0 ? (prev.regs[cIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+            if (cv.tag === "int" && cv.lo === cv.hi && pa.offLo + cv.lo * w.scale === pa.fixedSpan + w.sum) {
+              pa.walks.push(w);
+            }
+          }
+        }
+      }
+      const joined = joinStates(arch, prev, incoming, false, aux.thresholds, contractParamMin);
       if (joined.ok) {
-        narrowed[succ] = normalizeCatState(arch, joined.state, lengthParamIndices, paramMax);
+        const norm = normalizeCatState(arch, joined.state, lengthParamIndices, paramMax);
+        applyBvhCertAtHeader(succ, norm);
+        narrowed[succ] = norm;
       }
     };
-    for (let idx = 0; idx < insns.length; idx++) {
-      const st = states[idx];
+    // Seed loop headers with their previous post-fixpoint state before sweeping in RPO order,
+    // so back-edge predecessors remain soundly covered while straight-line chains narrow in 1 pass!
+    const loopHeaderSet = new Set<number>();
+    for (const loop of cfg.loops) loopHeaderSet.add(loop.header);
+    for (let k = 0; k < cfg.rpo.length; k++) {
+      const idx = cfg.rpo[k] as number;
+      // At a loop header, use `states[idx]` (sound post-fixpoint); at non-header nodes, use
+      // `narrowed[idx]` (already computed from all dominating RPO predecessors) when available!
+      const st = loopHeaderSet.has(idx) ? states[idx] : (narrowed[idx] ?? states[idx]);
       if (st === null || st === undefined) continue;
       const insn = insns[idx] as DecodedInsn;
-      const stepped = stepCatalogInsn(st, insn, contract, MAX_CATALOG_STACK_BYTES, arch, false);
+      const stepped = stepCatalogInsn(st, insn, contract, MAX_CATALOG_STACK_BYTES, arch, aux, idx, false);
       if (stepped.ok === false) continue;
+      if (
+        insn.opName === "mov" &&
+        insn.dstReg !== null &&
+        archNormalizeReg(arch, insn.dstReg) === "rcx" &&
+        insn.immediate === 4
+      ) {
+        for (let ri = 0; ri < 16; ri++) {
+          const rv = stepped.state.regs[ri] as CatRegVal;
+          if (rv.tag === "int" && rv.geomShiftReg === "READY4") {
+            rv.geomShiftReg = "rcx";
+          }
+        }
+      }
       if (insn.opClass === "jcc" && insn.condition !== null) {
-        const taken = refineCatalogInsnBranch(arch, stepped.state, insn, true);
-        const fall = refineCatalogInsnBranch(arch, stepped.state, insn, false);
+        const taken = refineCatalogInsnBranch(arch, stepped.state, insn, true, aux, idx);
+        const fall = refineCatalogInsnBranch(arch, stepped.state, insn, false, aux, idx);
         for (const succ of cfg.succ[idx] as number[]) {
           const succOff = (insns[succ] as DecodedInsn).offset;
           const isTaken = insn.branchTarget !== null && succOff === insn.branchTarget;
           const isFall = !insn.terminates && succ === idx + 1;
-          if (isTaken && taken !== null) pushNarrow(succ, taken);
-          if (isFall && fall !== null) pushNarrow(succ, fall);
+          if (isTaken && taken !== null) pushNarrow(idx, succ, taken);
+          if (isFall && fall !== null) pushNarrow(idx, succ, fall);
         }
       } else {
         for (const succ of cfg.succ[idx] as number[]) {
-          pushNarrow(succ, stepped.state);
+          pushNarrow(idx, succ, stepped.state);
         }
       }
     }
@@ -2608,19 +5865,155 @@ export function verifyContractBytes(
     if (!anyChanged) break;
   }
 
+  // Sound nested-loop event-counter upper bound: if a register `r` is initialized to 0 before
+  // all loops and modified inside loops ONLY by a single `inc r` (with no other writes except
+  // callee-saved pop after loop exit), then `r <= product(maxTrips of each enclosing loop)`.
+  if (cfg.loops.length > 0 && arch.id === "linux-x86_64") {
+    const loopMaxTrips = new Map<number, number>();
+    for (const loop of cfg.loops) {
+      let bestTrips: number | null = null;
+      for (const indReg of arch.gpr64) {
+        if (indReg === arch.stackReg) continue;
+        let writes = 0;
+        let sign = 0;
+        let ok = true;
+        let maxVal = -1;
+        let minVal = Number.POSITIVE_INFINITY;
+        for (const bIdx of loop.body) {
+          const bInsn = insns[bIdx] as DecodedInsn;
+          const bSt = states[bIdx];
+          if (bSt !== null && bSt !== undefined) {
+            const iv = bSt.regs[gprIdx(arch, indReg)] as CatRegVal;
+            if (iv.tag === "int" && iv.lo >= 0) {
+              if (iv.lo < minVal) minVal = iv.lo;
+            }
+          }
+          let w = false;
+          for (const wr of bInsn.writesRegs) {
+            if (archNormalizeReg(arch, wr) === indReg) { w = true; break; }
+          }
+          if (!w) continue;
+          writes += 1;
+          const s = catalogStepSign(arch, bInsn, bSt ?? null, indReg);
+          if (s !== 1) { ok = false; break; }
+          sign = s;
+          if (bSt !== null && bSt !== undefined) {
+            const iv = bSt.regs[gprIdx(arch, indReg)] as CatRegVal;
+            if (iv.tag === "int" && iv.lo >= 0 && iv.hi <= 1048576) {
+              if (iv.hi > maxVal) maxVal = iv.hi;
+            } else {
+              ok = false;
+              break;
+            }
+          }
+        }
+        if (ok && sign === 1 && writes === 1 && maxVal >= 0 && minVal <= maxVal) {
+          const trips = maxVal - minVal + 1;
+          if (bestTrips === null || trips < bestTrips) bestTrips = trips;
+        }
+      }
+      if (bestTrips !== null) loopMaxTrips.set(loop.header, bestTrips);
+    }
+
+    const allLoopBody = new Set<number>();
+    for (const loop of cfg.loops) {
+      for (const bIdx of loop.body) allLoopBody.add(bIdx);
+    }
+    for (const cntReg of arch.gpr64) {
+      if (cntReg === arch.stackReg) continue;
+      let initZeroIdx = -1;
+      let incIdx = -1;
+      let valid = true;
+      for (let i = 0; i < insns.length; i++) {
+        const insn = insns[i] as DecodedInsn;
+        if (insn.opClass === "pop") continue;
+        let writes = false;
+        for (const wr of insn.writesRegs) {
+          if (archNormalizeReg(arch, wr) === cntReg) { writes = true; break; }
+        }
+        if (!writes) continue;
+        if (insn.opName === "xor" && insn.dstReg !== null && insn.srcReg === insn.dstReg && !allLoopBody.has(i) && initZeroIdx < 0) {
+          initZeroIdx = i;
+        } else if (insn.opName === "inc" && allLoopBody.has(i) && incIdx < 0) {
+          incIdx = i;
+        } else {
+          valid = false;
+          break;
+        }
+      }
+      if (!valid || initZeroIdx < 0 || incIdx < 0) continue;
+      // Multiply max trips of all distinct enclosing loop headers containing `incIdx`.
+      const enclosingHeaders = new Set<number>();
+      for (const loop of cfg.loops) {
+        if (loop.body.indexOf(incIdx) >= 0) enclosingHeaders.add(loop.header);
+      }
+      let prod = 1;
+      let bounded = enclosingHeaders.size > 0;
+      for (const h of enclosingHeaders) {
+        const t = loopMaxTrips.get(h);
+        if (t === undefined || prod * t > MAX_TRACKED) {
+          bounded = false;
+          break;
+        }
+        prod *= t;
+      }
+      if (bounded) {
+        const cIdx = gprIdx(arch, cntReg);
+        for (let i = 0; i < insns.length; i++) {
+          const st = states[i];
+          if (st === null || st === undefined) continue;
+          const cur = st.regs[cIdx] as CatRegVal;
+          if (cur.tag === "int" && cur.lo >= 0 && cur.hi > prod) {
+            const copy = copyRegVal(cur) as IntRegVal;
+            copy.hi = prod;
+            st.regs[cIdx] = copy;
+          }
+          // Also propagate to `mov dst, cntReg` right after loops (e.g. `mov eax, r15d` before `ret`).
+          const insn = insns[i] as DecodedInsn;
+          if (
+            insn.opName === "mov" &&
+            insn.dstReg !== null &&
+            insn.srcReg !== null &&
+            insn.memAccess.length === 0 &&
+            archNormalizeReg(arch, insn.srcReg) === cntReg &&
+            !allLoopBody.has(i)
+          ) {
+            const dIdx = gprIdx(arch, archNormalizeReg(arch, insn.dstReg));
+            for (let j = i + 1; j < insns.length; j++) {
+              const jSt = states[j];
+              if (jSt === null || jSt === undefined) continue;
+              const jv = jSt.regs[dIdx] as CatRegVal;
+              if (jv.tag === "int" && jv.lo >= 0 && jv.hi > prod) {
+                const jCopy = copyRegVal(jv) as IntRegVal;
+                jCopy.hi = prod;
+                jSt.regs[dIdx] = jCopy;
+              }
+              const jInsn = insns[j] as DecodedInsn;
+              let overwrites = false;
+              for (const wr of jInsn.writesRegs) {
+                if (archNormalizeReg(arch, wr) === archNormalizeReg(arch, insn.dstReg)) { overwrites = true; break; }
+              }
+              if (overwrites) break;
+            }
+          }
+        }
+      }
+    }
+  }
+
   // Final fail-closed verification of every reachable instruction's memory accesses,
   // stack/clobber invariants, and return postconditions on the converged post-fixpoint.
   for (let idx = 0; idx < insns.length; idx++) {
     const st = states[idx];
     if (st === null || st === undefined) continue;
     const insn = insns[idx] as DecodedInsn;
-    const checked = stepCatalogInsn(st, insn, contract, MAX_CATALOG_STACK_BYTES, arch, true);
+    const checked = stepCatalogInsn(st, insn, contract, MAX_CATALOG_STACK_BYTES, arch, aux, idx, true);
     if (checked.ok === false) {
       return fail(checked.code, checked.message, contract.id, contract.version, insn);
     }
   }
 
-  const loopRes = checkLoops(arch, insns, cfg, states, contract);
+  const loopRes = checkLoops(arch, insns, cfg, states, contract, aux);
   if (loopRes.ok === false) {
     return fail(loopRes.code, loopRes.message, contract.id, contract.version, loopRes.insn);
   }

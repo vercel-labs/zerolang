@@ -32,15 +32,10 @@ test("PR 8: all 3 rast/ bundles pass catalog validate and catalog verify", () =>
     assert.equal(vRep.checkedFiles, 7, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
-    if (spec.id === "rast/zbuf_clear") {
-      assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
-      assert.equal(verRep.code, "verified", spec.id);
-      assert.equal(verRep.facts?.isaProfile, "zerolang-simd-v1", spec.id);
-      assert.equal(verRep.facts?.stackBytes, spec.expectedStack, spec.id);
-    } else {
-      assert.equal(verRep.ok, false, `${spec.id}: non-linear span access must fail closed`);
-      assert.equal(verRep.code, "illegal-memory-access", `${spec.id}: ${verRep.code}: ${verRep.message}`);
-    }
+    assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
+    assert.equal(verRep.code, "verified", spec.id);
+    assert.equal(verRep.facts?.isaProfile, "zerolang-simd-v1", spec.id);
+    assert.equal(verRep.facts?.stackBytes, spec.expectedStack, spec.id);
   }
 });
 
