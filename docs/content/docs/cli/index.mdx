@@ -20,7 +20,7 @@ the host commands run code through that helper.
 | Command | Aliases | Page | Summary |
 | --- | --- | --- | --- |
 | `zero --version [--json]` | `-v`, `version` | this page | Prints the version, target, leaf ABI, and contract version |
-| `zero --help [--json]` | `-h`, `help` | this page | Prints the usage text, or the 24-command list as JSON |
+| `zero --help [--json]` | `-h`, `help` | this page | Prints the usage text, or the command list as JSON |
 | `zero verify-leaf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies one leaf from `--hex` or `--file`, with an optional call table |
 | `zero verify-elf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a whole static ELF64 image against its project's ranges |
 | `zero catalog validate` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Validates a catalog bundle (`--dir`) or one `contract.json` (`--contract`) |
@@ -46,6 +46,7 @@ the host commands run code through that helper.
 | `zero rollback` | | [Project commands](/docs/cli/project-commands) | Points the project at an earlier revision |
 | `zero offset propose` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Reports the displacements a length-changing edit breaks, read-only |
 | `zero pack` | | this page | Writes exact raw bytes from an authored `.hex` file to `--out` |
+| `zero skills` | | this page | Prints the skill this build ships, or lists and locates it |
 
 `--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
 `create` also answers to `init`, and `observe` also answers to `read`.
@@ -88,7 +89,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.13.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","validate-wasm","trace","verify-wasm-leaf"]}
+{"name":"zero","version":"0.13.0","commands":["--version","--help","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","validate-wasm","trace","verify-wasm-leaf"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.13.0 (linux-x86_64)`, and
@@ -96,12 +97,13 @@ Without `--json`, `zero --version` prints one line, `zero 0.13.0 (linux-x86_64)`
 
 ## Flag index
 
-Every command accepts `--json`, whether or not it changes anything. These are the 55 long option
+Every command accepts `--json`, whether or not it changes anything. These are the 56 long option
 strings the binary parses. `--version` and `--help` are commands in the first position, not flags
 that a command takes after its name.
 
 | Flag | Commands |
 | --- | --- |
+| `--all` | `skills get` |
 | `--allow-no-namespaces` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
 | `--allow-syscalls` | `run-elf`, `fuzz` |
 | `--argv` | `run-elf`, `fuzz` |
@@ -163,6 +165,32 @@ that a command takes after its name.
 `-v` and `-h` are the only single-dash forms. A project or evaluator command also takes a value
 after an equals sign, as in `--offset=13`. A host command takes its value as the next argument, so
 `--code-hex=31c0` is a usage error.
+
+## Skills
+
+`zero skills` prints the skill that ships with this version of the tool, so the instructions an agent
+loads match the installed version instead of a copy that drifts.
+
+```sh
+$ zero skills                 # the name and description of every skill
+$ zero skills get zerolang    # the SKILL.md text, which is the markdown an agent loads
+$ zero skills path zerolang   # the directory that holds it
+$ zero skills list --json     # the same list as a report
+```
+
+The command reads the first directory that holds a `SKILL.md`, in this order:
+
+1. `ZEROLANG_SKILLS_DIR`, which replaces the rest of the list.
+2. `skills` beside the `zero` binary.
+3. `skills` one directory above the binary, which is `$HOME/.zerolang` for a release install.
+4. `skills` at the root of a checkout.
+5. `~/.zerolang/skills`.
+
+The skill text is a file, not part of the binary, so a checkout finds it at the repository root and
+a release binary finds it only under `~/.zerolang/skills` or a directory that `ZEROLANG_SKILLS_DIR`
+names. When no directory holds a skill, the command exits 1 with `skills-not-found` instead of
+printing nothing. `zero skills get <name>` for a name the directory does not hold exits 1 with
+`skill-unknown` and reports the names that exist.
 
 ## Pages in this section
 

@@ -55,6 +55,7 @@ test("--help lists the commands that exist", () => {
   assert.match(result.stdout, /zero create/);
   assert.match(result.stdout, /zero write/);
   assert.match(result.stdout, /zero catalog validate/);
+  assert.match(result.stdout, /zero skills/);
 });
 
 test("--help --json lists the commands as JSON", () => {

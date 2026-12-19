@@ -259,6 +259,16 @@ inside the result, as `ok` false with `code`, `message`, and `offset`, and again
 | `negative-length` | The span cannot shrink to the length the request asks for |
 | `unaligned-offset`, `offset-out-of-range`, `target-inside-replaced-span`, `rel8-overflow`, `disp32-overflow`, `span-splits-instruction`, `relocation-unsupported` | The conditions `zero offset propose` refuses, checked the same way |
 
+## Skills
+
+`zero skills` prints `{"ok":false,"code":<code>,"message":<text>}` on `stdout`, and `skill-unknown`
+also carries the names that exist in `available`.
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `skills-not-found` | <Num>1</Num> | No skills directory holds a `SKILL.md`, `ZEROLANG_SKILLS_DIR` included |
+| `skill-unknown` | <Num>1</Num> | `skills get` or `skills path` names a skill the directory does not hold |
+
 ## Usage
 
 | Code | Exit | Condition |
