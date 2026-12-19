@@ -179,7 +179,8 @@ const EXIT_USAGE = 2;
 /** A case that did not pass, or a guest that could not run, is a rejection. */
 const EXIT_REFUSED_HOST = 1;
 
-const USAGE = [
+/** The help message, up to the experimental section. */
+export const USAGE = [
   NAME + " " + VERSION + ": build and change programs written as hex bytes",
   "",
   "Usage:",
