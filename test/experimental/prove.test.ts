@@ -10,13 +10,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  emitX64ProofVcs,
   evaluateCasesJson,
   formatSpecInfix,
   parseAndValidateSpec,
+  parseProofHints,
+  resolveSolver,
 } from "../../src/experimental/prove/index.ts";
 import { ROOT, cli } from "../harness.ts";
 
@@ -496,5 +500,158 @@ test("review regressions: arithmetic span_bytes, oversized buffer reads, fold_at
     );
     assert.equal(overlapRep.ok, false);
     assert.equal(overlapRep.cases[0]?.code, "contract-precondition-failed");
+  }
+});
+
+test("L2 x86-64 SMT prover: deterministic VC emission, negative fail-closed checks, and live z3 proofs", () => {
+  // 1. Deterministic VC emission via CLI (--solver none --emit-smt2) on 3 real routines
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-prove-l2-"));
+  try {
+    const wordHex = join(FIXTURES, "0grep-is_ascii_word_byte.hex");
+    const wordSpec = join(FIXTURES, "0grep-is_ascii_word_byte.spec.json");
+    const wordHints = join(FIXTURES, "0grep-is_ascii_word_byte.x86_64.proof.json");
+
+    const emitA = runZero(
+      ["--experimental=prove", "prove", "--hex", wordHex, "--spec", wordSpec, "--hints", wordHints, "--solver", "none", "--emit-smt2", tmpDir],
+    );
+    assert.equal(emitA.status, 0, emitA.stderr);
+    const repA = JSON.parse(emitA.stdout) as { ok: boolean; verdict: string; vc_set_sha256: string; vcs: { name: string }[] };
+    assert.equal(repA.ok, true);
+    assert.equal(repA.verdict, "EMITTED");
+    assert.ok(repA.vcs.length >= 2);
+    assert.ok(readFileSync(join(tmpDir, "vc_non_vacuity.smt2"), "utf8").includes("(check-sat)"));
+
+    const emitB = runZero(
+      ["--experimental=prove", "prove", "--hex", wordHex, "--spec", wordSpec, "--hints", wordHints, "--solver", "none"],
+    );
+    assert.equal(emitB.status, 0, emitB.stderr);
+    const repB = JSON.parse(emitB.stdout) as { vc_set_sha256: string };
+    assert.equal(repA.vc_set_sha256, repB.vc_set_sha256);
+
+    // 2. Fail-closed negative checks (no solver required):
+    // 2a. Unmodeled instruction (`0f 05` syscall) -> UNMODELED
+    const spWord = parseAndValidateSpec(readFileSync(wordSpec, "utf8"), null);
+    assert.equal(spWord.ok, true);
+    if (!spWord.ok) return;
+    const hWord = parseProofHints(readFileSync(wordHints, "utf8"), spWord.spec);
+    assert.equal(hWord.ok, true);
+    if (!hWord.ok) return;
+    const unmod = emitX64ProofVcs([0x0f, 0x05, 0xc3], spWord.spec, hWord.hints);
+    assert.equal(unmod.ok, false);
+    if (!unmod.ok) assert.equal(unmod.code, "prove-unmodeled-insn");
+
+    // 2b. Loop without invariant -> prove-missing-invariant
+    const lfSpec = parseAndValidateSpec(readFixture("0grep-count_lf_scalar.spec.json"), null);
+    assert.equal(lfSpec.ok, true);
+    if (!lfSpec.ok) return;
+    const lfBytes = [
+      0x31, 0xc0, 0x48, 0x85, 0xf6, 0x74, 0x16, 0x31, 0xd2, 0x0f, 0xb6, 0x0c, 0x17, 0x83, 0xf9, 0x0a,
+      0x75, 0x03, 0x48, 0xff, 0xc0, 0x48, 0xff, 0xc2, 0x48, 0x39, 0xf2, 0x72, 0xec, 0xc3,
+    ];
+    const noInv = emitX64ProofVcs(lfBytes, lfSpec.spec, null);
+    assert.equal(noInv.ok, false);
+    if (!noInv.ok) assert.equal(noInv.code, "prove-missing-invariant");
+
+    // 2c. Loop invariant without termination ranking -> prove-missing-ranking
+    const noRankHints = parseProofHints(
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { p: "rdi", len: "rsi" },
+        ret_bindings: { count: "rax" },
+        invariants: [
+          {
+            offset: "0x09",
+            expr: { op: "ult", a: { op: "reg", name: "rdx", sort: "u64" }, b: { op: "param", name: "len" } },
+          },
+        ],
+      }),
+      lfSpec.spec,
+    );
+    assert.equal(noRankHints.ok, true);
+    if (noRankHints.ok) {
+      const noRank = emitX64ProofVcs(lfBytes, lfSpec.spec, noRankHints.hints);
+      assert.equal(noRank.ok, false);
+      if (!noRank.ok) assert.equal(noRank.code, "prove-missing-ranking");
+    }
+
+    // 2d. Invalid hints (unknown key, unknown param, invalid reg) fail closed
+    assert.equal(parseProofHints('{"schema":"zerolang-proof-hints-v1","target":"linux-x86_64","extra":1}', spWord.spec).ok, false);
+    assert.equal(parseProofHints('{"schema":"zerolang-proof-hints-v1","target":"linux-x86_64","reg_bindings":{"nope":"al"}}', spWord.spec).ok, false);
+    assert.equal(parseProofHints('{"schema":"zerolang-proof-hints-v1","target":"linux-x86_64","reg_bindings":{"b":"notareg"}}', spWord.spec).ok, false);
+
+    // 3. Live Z3 verification when z3 is on PATH (PROVED x3, REFUTED mutation, VACUOUS spec)
+    const solverCheck = resolveSolver("z3");
+    if (solverCheck.ok) {
+      // 3a. 0grep is_ascii_word_byte -> PROVED
+      const pWord = runZero(
+        ["--experimental=prove", "prove", "--hex", wordHex, "--spec", wordSpec, "--hints", wordHints, "--solver", "z3"],
+      );
+      assert.equal(pWord.status, 0, pWord.stdout + pWord.stderr);
+      const jWord = JSON.parse(pWord.stdout) as { ok: boolean; verdict: string; solver: string; solver_version: string };
+      assert.equal(jWord.ok, true);
+      assert.equal(jWord.verdict, "PROVED");
+      assert.equal(jWord.solver, "z3");
+      assert.ok(jWord.solver_version.length > 0);
+
+      // 3b. 0grep count_lf_scalar (inductive fold + ranking measure) -> PROVED
+      const pLf = runZero([
+        "--experimental=prove", "prove",
+        "--hex", join(FIXTURES, "0grep-count_lf_scalar.hex"),
+        "--spec", join(FIXTURES, "0grep-count_lf_scalar.spec.json"),
+        "--hints", join(FIXTURES, "0grep-count_lf_scalar.x86_64.proof.json"),
+        "--solver", "z3",
+      ]);
+      assert.equal(pLf.status, 0, pLf.stdout + pLf.stderr);
+      assert.equal((JSON.parse(pLf.stdout) as { verdict: string }).verdict, "PROVED");
+
+      // 3c. catalog/core/memchr@0.0.0 (contract-imported + forall invariant + ranking) -> PROVED
+      const pMemchr = runZero([
+        "--experimental=prove", "prove",
+        "--hex", join(ROOT, "catalog/core/memchr@0.0.0/x86_64/code.hex"),
+        "--spec", join(FIXTURES, "core-memchr.spec.json"),
+        "--contract", join(ROOT, "catalog/core/memchr@0.0.0/contract.json"),
+        "--hints", join(FIXTURES, "core-memchr.x86_64.proof.json"),
+        "--solver", "z3",
+      ]);
+      assert.equal(pMemchr.status, 0, pMemchr.stdout + pMemchr.stderr);
+      assert.equal((JSON.parse(pMemchr.stdout) as { verdict: string }).verdict, "PROVED");
+
+      // 3d. 1-byte mutation (`5f -> 5e`: '_' becomes '^') -> REFUTED
+      const mutHex = join(tmpDir, "mut-word.hex");
+      writeFileSync(mutHex, "3c 5e 74 15 0f b6 f8 83 ef 30 83 ff 09 76 0a 0c 20 2c 61 3c 19 76 02 f8 c3 f9 c3\n", "utf8");
+      const pMut = runZero(
+        ["--experimental=prove", "prove", "--hex", mutHex, "--spec", wordSpec, "--hints", wordHints, "--solver", "z3"],
+      );
+      assert.equal(pMut.status, 1);
+      const jMut = JSON.parse(pMut.stdout) as { ok: boolean; verdict: string; code: string };
+      assert.equal(jMut.ok, false);
+      assert.equal(jMut.verdict, "REFUTED");
+      assert.equal(jMut.code, "prove-refuted");
+
+      // 3e. Vacuous spec (`requires: [false]`) -> VACUOUS
+      const vacSpec = join(tmpDir, "vacuous.spec.json");
+      writeFileSync(
+        vacSpec,
+        JSON.stringify({
+          schema: "zerolang-spec-v1",
+          params: [{ name: "b", kind: "int", sort: "u8" }],
+          returns: [{ name: "is_word", sort: "bool" }],
+          requires: [{ op: "lit", sort: "bool", v: false }],
+          ensures: [{ op: "lit", sort: "bool", v: false }],
+        }),
+        "utf8",
+      );
+      const pVac = runZero(
+        ["--experimental=prove", "prove", "--hex", wordHex, "--spec", vacSpec, "--hints", wordHints, "--solver", "z3"],
+      );
+      assert.equal(pVac.status, 1);
+      const jVac = JSON.parse(pVac.stdout) as { ok: boolean; verdict: string; code: string };
+      assert.equal(jVac.ok, false);
+      assert.equal(jVac.verdict, "VACUOUS");
+      assert.equal(jVac.code, "prove-vacuous");
+    }
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 });

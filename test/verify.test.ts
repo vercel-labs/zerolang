@@ -1236,7 +1236,16 @@ const BATCH2_DECODED_AND_REFUSED: Batch2Fixture[] = [
   { name: "vpcmpb", hex: "62 f3 7d 48 3f c9 04 c3", opClass: "evex_cmp", opName: "vpcmpb", dstReg: "k1", srcReg: "zmm0", srcReg2: "zmm1", opWidth: 64, srcWidth: 512, imm: 4, memBytes: null, locked: false },
   { name: "vpmovb2m", hex: "62 f2 7e 48 29 c8 c3", opClass: "evex_movmask", opName: "vpmovb2m", dstReg: "k1", srcReg: "zmm0", srcReg2: null, opWidth: 64, srcWidth: 512, imm: null, memBytes: null, locked: false },
   { name: "kmovq k,k", hex: "c4 e1 f8 90 ca c3", opClass: "kmask", opName: "kmovq", dstReg: "k1", srcReg: "k2", srcReg2: null, opWidth: 64, srcWidth: 64, imm: null, memBytes: null, locked: false },
+  { name: "korq k,k,k", hex: "c4 e1 f4 45 ea c3", opClass: "kmask", opName: "korq", dstReg: "k5", srcReg: "k1", srcReg2: "k2", opWidth: 64, srcWidth: 64, imm: null, memBytes: null, locked: false },
   { name: "kortestq", hex: "c4 e1 f8 98 ca c3", opClass: "kmask", opName: "kortestq", dstReg: "k1", srcReg: "k2", srcReg2: null, opWidth: 64, srcWidth: 64, imm: null, memBytes: null, locked: false },
+  { name: "popcnt 64", hex: "f3 48 0f b8 f6 c3", opClass: "bitscan", opName: "popcnt", dstReg: "rsi", srcReg: "rsi", srcReg2: null, opWidth: 64, srcWidth: 64, imm: null, memBytes: null, locked: false },
+  { name: "punpcklqdq", hex: "66 0f 6c c0 c3", opClass: "sse_shuffle", opName: "punpcklqdq", dstReg: "xmm0", srcReg: "xmm0", srcReg2: null, opWidth: 128, srcWidth: 128, imm: null, memBytes: null, locked: false },
+  { name: "EVEX vpcmpeqb k,zmm,m512", hex: "62 f1 05 48 74 3f c3", opClass: "avx_cmp", opName: "vpcmpeqb", dstReg: "k7", srcReg: "zmm15", srcReg2: null, opWidth: 64, srcWidth: 512, imm: null, memBytes: 64, locked: false },
+  { name: "EVEX vpcmpeqb k{k},zmm,m512", hex: "62 f1 75 49 74 0e c3", opClass: "avx_cmp", opName: "vpcmpeqb", dstReg: "k1", srcReg: "zmm1", srcReg2: null, opWidth: 64, srcWidth: 512, imm: null, memBytes: 64, locked: false },
+  { name: "EVEX vpminub zmm,zmm,zmm", hex: "62 f1 75 48 da ca c3", opClass: "avx_arith", opName: "vpminub", dstReg: "zmm1", srcReg: "zmm1", srcReg2: "zmm2", opWidth: 512, srcWidth: 512, imm: null, memBytes: null, locked: false },
+  { name: "EVEX vpsrlw zmm,zmm,imm8", hex: "62 f1 7d 48 71 d0 04 c3", opClass: "avx_shift", opName: "vpsrlw", dstReg: "zmm0", srcReg: "zmm0", srcReg2: null, opWidth: 512, srcWidth: 512, imm: 4, memBytes: null, locked: false },
+  { name: "EVEX vpbroadcastb zmm16,xmm7", hex: "62 e2 7d 48 78 c7 c3", opClass: "avx_broadcast", opName: "vpbroadcastb", dstReg: "zmm16", srcReg: "xmm7", srcReg2: null, opWidth: 512, srcWidth: 8, imm: null, memBytes: null, locked: false },
+  { name: "EVEX vpshufb zmm3,zmm16,zmm1", hex: "62 f2 7d 40 00 d9 c3", opClass: "avx_shuffle", opName: "vpshufb", dstReg: "zmm3", srcReg: "zmm16", srcReg2: "zmm1", opWidth: 512, srcWidth: 512, imm: null, memBytes: null, locked: false },
 ];
 
 test("batch-two scalar, SSE2, VEX, and EVEX forms decode, cross-check, and stay refused by zerolang-leaf-v1", () => {
@@ -1283,14 +1292,34 @@ test("batch-two scalar, SSE2, VEX, and EVEX forms decode, cross-check, and stay 
   }
 });
 
-test("the batch-two vector forms refuse what the outside decoder refuses", () => {
-  // EVEX spends the X bit as the fifth bit of a register-form r/m operand, so this
-  // encoding names zmm17, which this decoder does not read.
-  const above = decodeLeaf(hexBytesOf("62 31 75 48 db c1"));
-  assert.equal(above.ok, false);
-  if (above.ok === false) {
-    assert.equal(above.code, "opcode-not-allowed");
-    assert.match(above.message, /above 15/);
+test("the batch-two vector forms decode high EVEX registers and refuse invalid forms", () => {
+  // EVEX spends the X bit as the fifth bit of a register-form r/m operand (zmm17).
+  const aboveBytes = hexBytesOf("62 31 75 48 db c1 c3");
+  const above = decodeLeaf(aboveBytes);
+  assert.equal(above.ok, true);
+  if (above.ok) {
+    assert.equal(above.insns[0]?.opName, "vpandd");
+    assert.equal(above.insns[0]?.dstReg, "zmm8");
+    assert.equal(above.insns[0]?.srcReg, "zmm1");
+    assert.equal(above.insns[0]?.srcReg2, "zmm17");
+    const cc = crossCheck(aboveBytes, above.insns);
+    assert.equal(cc.ok, true, cc.ok ? "" : cc.message);
+  }
+
+  // EVEX zeroing mask (z=1) remains refused.
+  const zeroMask = decodeLeaf(hexBytesOf("62 f1 75 c9 74 0e"));
+  assert.equal(zeroMask.ok, false);
+  if (zeroMask.ok === false) {
+    assert.equal(zeroMask.code, "opcode-not-allowed");
+    assert.match(zeroMask.message, /zeroing mask/);
+  }
+
+  // korq requires register mask operands.
+  const memKorq = decodeLeaf(hexBytesOf("c4 e1 f4 45 00"));
+  assert.equal(memKorq.ok, false);
+  if (memKorq.ok === false) {
+    assert.equal(memKorq.code, "opcode-not-allowed");
+    assert.match(memKorq.message, /register operand/);
   }
 
   // vpmovb2m has no memory form.

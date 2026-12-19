@@ -555,6 +555,9 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       }
       return okBool(true);
     }
+    case "reg":
+    case "flag":
+      return err("eval-invalid", "machine register/flag ops are only valid in per-arch proof hints");
   }
 }
 

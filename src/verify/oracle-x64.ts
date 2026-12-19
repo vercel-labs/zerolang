@@ -48,6 +48,8 @@ const R64: readonly string[] = [
 const RXMM: readonly string[] = [
   "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
   "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+  "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "xmm22", "xmm23",
+  "xmm24", "xmm25", "xmm26", "xmm27", "xmm28", "xmm29", "xmm30", "xmm31",
 ];
 
 /** A register name for an index and a size in bytes; sizes above 8 fall back to 64. */
@@ -303,7 +305,7 @@ function fail(cur: Cursor, offset: number, message: string): OracleDecodeFailure
  * Reads a ModRM byte and any SIB byte, displacement, or register it selects, and
  * renders the result as Intel-syntax text.
  */
-function effective(cur: Cursor, rex: Rex, size: number, xmmRm: boolean = false, vecLen: number = 1): EffOrFailure {
+function effective(cur: Cursor, rex: Rex, size: number, xmmRm: boolean = false, vecLen: number = 1, evexHighRm: boolean = false): EffOrFailure {
   const at = cur.pos;
   if (!need(cur, 1)) {
     return fail(cur, at, "truncated ModRM byte");
@@ -311,7 +313,7 @@ function effective(cur: Cursor, rex: Rex, size: number, xmmRm: boolean = false, 
   const byte = cur.bytes[cur.pos] as number;
   cur.pos += 1;
   const mod = byte >> 6;
-  const rmIndex = (byte & 7) | (rex.b ? 8 : 0);
+  const rmIndex = (byte & 7) | (rex.b ? 8 : 0) | (mod === 3 && xmmRm && evexHighRm ? 16 : 0);
   if (mod === 3) {
     const reg = xmmRm ? vecName(rmIndex, vecLen) : nameOf(rmIndex, size, rex.present);
     return { ok: true, value: { text: reg, reg, size: xmmRm ? vecBytes(vecLen) : size } };
@@ -475,6 +477,7 @@ function buildSse66(): Map<number, SseEntry> {
   m.set(0x5b, sseEntry("cvtps2dq", "xmm,xm", 16));
   m.set(0x67, sseEntry("packuswb", "xmm,xm", 16));
   m.set(0x6b, sseEntry("packssdw", "xmm,xm", 16));
+  m.set(0x6c, sseEntry("punpcklqdq", "xmm,xm", 16));
   m.set(0x6e, sseEntry("movd", "xmm,gp", 4));
   m.set(0x6f, sseEntry("movdqa", "xmm,xm", 16));
   m.set(0x70, sseEntry("pshufd", "xmm,xm,i", 16));
@@ -613,10 +616,14 @@ function stringForms(): Map<number, string> {
 const RYMM: readonly string[] = [
   "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
   "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+  "ymm16", "ymm17", "ymm18", "ymm19", "ymm20", "ymm21", "ymm22", "ymm23",
+  "ymm24", "ymm25", "ymm26", "ymm27", "ymm28", "ymm29", "ymm30", "ymm31",
 ];
 const RZMM: readonly string[] = [
   "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7",
   "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15",
+  "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23",
+  "zmm24", "zmm25", "zmm26", "zmm27", "zmm28", "zmm29", "zmm30", "zmm31",
 ];
 const RK: readonly string[] = ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"];
 
@@ -641,6 +648,7 @@ type VecRead = {
   r: boolean;
   x: boolean;
   b: boolean;
+  r2: boolean;
   evex: boolean;
   aaa: number;
 };
@@ -696,6 +704,7 @@ const VECTOR_FORMS_O: readonly VecFormO[] = [
   { map: 1, opcode: 0x77, pp: 0, w: 0, mnemonic: "vzeroupper", layout: "vzero", encoding: "vex", ll: 1 },
   { map: 2, opcode: 0xf5, pp: 0, w: -1, mnemonic: "bzhi", layout: "vbmi", encoding: "vex", ll: 1 },
   { map: 2, opcode: 0xf7, pp: 0, w: -1, mnemonic: "bextr", layout: "vbmi", encoding: "vex", ll: 1 },
+  { map: 1, opcode: 0x45, pp: 0, w: 1, mnemonic: "korq", layout: "vkbinop", encoding: "vex", ll: 2 },
   { map: 1, opcode: 0x90, pp: 0, w: 1, mnemonic: "kmovq", layout: "vkmov_kk", encoding: "vex", ll: 1 },
   { map: 1, opcode: 0x92, pp: 3, w: 1, mnemonic: "kmovq", layout: "vkmov_kr", encoding: "vex", ll: 1 },
   { map: 1, opcode: 0x93, pp: 3, w: 1, mnemonic: "kmovq", layout: "vkmov_rk", encoding: "vex", ll: 1 },
@@ -703,6 +712,11 @@ const VECTOR_FORMS_O: readonly VecFormO[] = [
   { map: 1, opcode: 0xdb, pp: 1, w: 0, mnemonic: "vpandd", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0xeb, pp: 1, w: 0, mnemonic: "vpord", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0xef, pp: 1, w: 0, mnemonic: "vpxord", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x74, pp: 1, w: 0, mnemonic: "vpcmpeqb", layout: "vcmp_eq_to_mask", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0xda, pp: 1, w: 0, mnemonic: "vpminub", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x71, pp: 1, w: 0, mnemonic: "vpsrlw", layout: "vshiftimm", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x00, pp: 1, w: 0, mnemonic: "vpshufb", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x78, pp: 1, w: 0, mnemonic: "vpbroadcastb", layout: "vbcast8", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x5a, pp: 1, w: 0, mnemonic: "vbroadcasti32x4", layout: "vbcast128", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x6f, pp: 3, w: 0, mnemonic: "vmovdqu8", layout: "vload", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0x7f, pp: 3, w: 0, mnemonic: "vmovdqu8", layout: "vstore", encoding: "evex", ll: 0 },
@@ -735,6 +749,7 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
     r: false,
     x: false,
     b: false,
+    r2: false,
     evex: false,
     aaa: 0,
   };
@@ -774,21 +789,21 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
     if (((p1 >> 2) & 1) !== 1) return fail(cur, offset, "the reserved EVEX P1 bit is not set");
     st.map = p0 & 3;
     if (st.map === 0) return fail(cur, offset, "EVEX opcode map 0 is not a map this decoder knows");
-    if (((p0 >> 4) & 1) === 0 || ((p2 >> 3) & 1) === 0) {
-      return fail(cur, offset, "an EVEX encoding that names a register above 15 is not a form this decoder knows");
-    }
     const llField = (p2 >> 5) & 3;
     if (llField === 3) return fail(cur, offset, "the EVEX rounding vector length is not a form this decoder knows");
     if (((p2 >> 4) & 1) !== 0) return fail(cur, offset, "an EVEX broadcast or rounding operand is not a form this decoder knows");
     if (((p2 >> 7) & 1) !== 0) return fail(cur, offset, "an EVEX zeroing mask is not a form this decoder knows");
+    const r2 = ((p0 >> 4) & 1) === 0;
+    const v2 = ((p2 >> 3) & 1) === 0;
     st.evex = true;
     st.pp = p1 & 3;
     st.w = ((p1 >> 7) & 1) !== 0;
     st.ll = llField === 2 ? 4 : llField === 1 ? 2 : 1;
-    st.vvvv = ~(p1 >> 3) & 0xf;
+    st.vvvv = (~(p1 >> 3) & 0xf) | (v2 ? 16 : 0);
     st.r = ((p0 >> 7) & 1) === 0;
     st.x = ((p0 >> 6) & 1) === 0;
     st.b = ((p0 >> 5) & 1) === 0;
+    st.r2 = r2;
     st.aaa = p2 & 7;
   }
 
@@ -819,11 +834,8 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
   const layout = form.layout;
   const modrmAt = cur.pos;
 
-  // On a register form the EVEX X bit is the fifth bit of the r/m register, so a set bit
-  // names a register above 15, which this decoder does not read.
-  if (st.evex && st.x && layout !== "vzero" && need(cur, 1) && ((cur.bytes[cur.pos] as number) >> 6) === 3) {
-    return fail(cur, offset, "an EVEX register operand above 15 is not a form this decoder knows");
-  }
+  const evexHighRm = st.evex && st.x;
+  const evexRegIdx = (reg: number): number => reg | (st.evex && st.r2 ? 16 : 0);
 
   if (layout === "vzero") {
     if (st.vvvv !== 0 || st.pp !== 0) return fail(cur, offset, form.mnemonic + " carries no sources");
@@ -831,11 +843,11 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
   }
 
   if (layout === "vec3") {
-    const eff = effective(cur, p, memSize, true, st.ll);
+    const eff = effective(cur, p, memSize, true, st.ll, evexHighRm);
     if (eff.ok === false) return eff;
     if (st.evex && st.aaa !== 0) return fail(cur, offset, "a masked " + form.mnemonic + " is not a form this decoder knows");
     const modrm = cur.bytes[modrmAt] as number;
-    const dst = vecName(((modrm >> 3) & 7) | (p.r ? 8 : 0), st.ll);
+    const dst = vecName(evexRegIdx(((modrm >> 3) & 7) | (p.r ? 8 : 0)), st.ll);
     const src1 = vecName(st.vvvv, st.ll);
     return finish(cur, offset, form.mnemonic, dst + "," + src1 + "," + eff.value.text);
   }
@@ -849,18 +861,18 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
     if ((modrm >> 6) !== 3) return fail(cur, offset, form.mnemonic + " by an immediate requires a register source");
     cur.pos += 1;
     const dst = vecName(st.vvvv, st.ll);
-    const src = vecName((modrm & 7) | (p.b ? 8 : 0), st.ll);
+    const src = vecName((modrm & 7) | (p.b ? 8 : 0) | (evexHighRm ? 16 : 0), st.ll);
     const imm = readImm(cur, 1, false);
     if (imm === null) return fail(cur, cur.pos, "truncated imm8");
     return finish(cur, offset, form.mnemonic, dst + "," + src + "," + hexNum(imm));
   }
 
   if (layout === "vload" || layout === "vstore") {
-    const eff = effective(cur, p, memSize, true, st.ll);
+    const eff = effective(cur, p, memSize, true, st.ll, evexHighRm);
     if (eff.ok === false) return eff;
     if (st.evex && st.aaa !== 0) return fail(cur, offset, "a masked " + form.mnemonic + " is not a form this decoder knows");
     const modrm = cur.bytes[modrmAt] as number;
-    const reg = vecName(((modrm >> 3) & 7) | (p.r ? 8 : 0), st.ll);
+    const reg = vecName(evexRegIdx(((modrm >> 3) & 7) | (p.r ? 8 : 0)), st.ll);
     if (layout === "vload") {
       return finish(cur, offset, form.mnemonic, reg + "," + eff.value.text);
     }
@@ -892,10 +904,10 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
   if (layout === "vbcast8") {
     // The register source is an XMM register whatever the destination length is: the
     // form reads one byte from it, not a 256-bit or 512-bit window.
-    const eff = effective(cur, p, 1, true, 1);
+    const eff = effective(cur, p, 1, true, 1, evexHighRm);
     if (eff.ok === false) return eff;
     if (st.vvvv !== 0) return fail(cur, offset, form.mnemonic + " carries no third operand");
-    const reg = vecName((((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0), st.ll);
+    const reg = vecName(evexRegIdx(((cur.bytes[modrmAt] as number) >> 3) & 7 | (p.r ? 8 : 0)), st.ll);
     return finish(cur, offset, form.mnemonic, reg + "," + eff.value.text);
   }
 
@@ -905,7 +917,7 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
     if (st.vvvv !== 0 || (st.evex && st.ll === 1)) return fail(cur, offset, form.mnemonic + " carries no third operand");
     const eff = effective(cur, p, 16, false);
     if (eff.ok === false) return eff;
-    const reg = vecName((((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0), st.ll);
+    const reg = vecName(evexRegIdx((((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0)), st.ll);
     return finish(cur, offset, form.mnemonic, reg + "," + eff.value.text);
   }
 
@@ -962,24 +974,42 @@ function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFa
     return finish(cur, offset, form.mnemonic, dstMask + "," + (RK[rmIndex] as string));
   }
 
-  if (layout === "vcmp_to_mask") {
-    if (st.aaa !== 0) return fail(cur, offset, "a masked " + form.mnemonic + " is not a form this decoder knows");
-    const eff = effective(cur, p, memSize, true, st.ll);
+  if (layout === "vkbinop") {
+    if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
+    const modrm = cur.bytes[cur.pos] as number;
+    if ((modrm >> 6) !== 3) return fail(cur, offset, form.mnemonic + " requires a register operand");
+    cur.pos += 1;
+    const regIndex = ((modrm >> 3) & 7) | (p.r ? 8 : 0);
+    const rmIndex = (modrm & 7) | (p.b ? 8 : 0);
+    if (regIndex > 7 || rmIndex > 7 || st.vvvv > 7) {
+      return fail(cur, offset, form.mnemonic + " names a mask register from k0 to k7");
+    }
+    return finish(cur, offset, form.mnemonic, (RK[regIndex] as string) + "," + (RK[st.vvvv] as string) + "," + (RK[rmIndex] as string));
+  }
+
+  if (layout === "vcmp_to_mask" || layout === "vcmp_eq_to_mask") {
+    if (layout === "vcmp_to_mask" && st.aaa !== 0) return fail(cur, offset, "a masked " + form.mnemonic + " is not a form this decoder knows");
+    const eff = effective(cur, p, memSize, true, st.ll, evexHighRm);
     if (eff.ok === false) return eff;
     const regIndex = (((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0);
-    if (regIndex > 7) return fail(cur, offset, form.mnemonic + " names a mask register from k0 to k7");
+    if (regIndex > 7 || st.r2) return fail(cur, offset, form.mnemonic + " names a mask register from k0 to k7");
     const src1 = vecName(st.vvvv, st.ll);
-    const imm = readImm(cur, 1, false);
-    if (imm === null) return fail(cur, cur.pos, "truncated imm8");
-    return finish(cur, offset, form.mnemonic, (RK[regIndex] as string) + "," + src1 + "," + eff.value.text + "," + hexNum(imm));
+    const dstText = st.aaa !== 0 ? (RK[regIndex] as string) + "{" + (RK[st.aaa] as string) + "}" : (RK[regIndex] as string);
+    if (layout === "vcmp_to_mask") {
+      const imm = readImm(cur, 1, false);
+      if (imm === null) return fail(cur, cur.pos, "truncated imm8");
+      return finish(cur, offset, form.mnemonic, dstText + "," + src1 + "," + eff.value.text + "," + hexNum(imm));
+    }
+    return finish(cur, offset, form.mnemonic, dstText + "," + src1 + "," + eff.value.text);
   }
 
   if (layout === "vmov_to_mask") {
     if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
     if (((cur.bytes[cur.pos] as number) >> 6) !== 3) return fail(cur, offset, form.mnemonic + " requires a register source");
-    const eff = effective(cur, p, memSize, true, st.ll);
+    const eff = effective(cur, p, memSize, true, st.ll, evexHighRm);
     if (eff.ok === false) return eff;
-    const regIndex = ((cur.bytes[modrmAt] as number) >> 3) & 7;
+    const regIndex = (((cur.bytes[modrmAt] as number) >> 3) & 7) | (p.r ? 8 : 0);
+    if (regIndex > 7 || st.r2) return fail(cur, offset, form.mnemonic + " names a mask register from k0 to k7");
     return finish(cur, offset, form.mnemonic, (RK[regIndex] as string) + "," + eff.value.text);
   }
 
@@ -1007,6 +1037,13 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
       }
       cur.pos += 1;
       return finish(cur, offset, "endbr64", "");
+    }
+    if (op2 === 0xb8) {
+      const sz = widthBytes(rex);
+      const eff = effective(cur, rex, sz, false);
+      if (eff.ok === false) return eff;
+      const dst = nameOf((((cur.bytes[at + 1] as number) >> 3) & 7) | (rex.r ? 8 : 0), sz, rex.present);
+      return finish(cur, offset, "popcnt", dst + "," + eff.value.text);
     }
     const sse = SSE_F3.get(op2);
     if (sse !== undefined) {

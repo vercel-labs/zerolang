@@ -88,7 +88,9 @@ export type SpecExpr =
   | { op: "quant"; quant: "forall" | "exists"; varName: string; lo: SpecExpr; hi: SpecExpr; body: SpecExpr }
   | { op: "fold_at"; name: string; index: SpecExpr }
   | { op: "mem_unchanged_all" }
-  | { op: "frame_outside"; ptr: string; off: SpecExpr; len: SpecExpr };
+  | { op: "frame_outside"; ptr: string; off: SpecExpr; len: SpecExpr }
+  | { op: "reg"; name: string; sort: "u8" | "u32" | "u64" }
+  | { op: "flag"; name: string };
 
 export type SpecLet = {
   name: string;

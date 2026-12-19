@@ -332,6 +332,7 @@ type TypeEnv = {
   vars: { name: string; sort: SpecSort }[];
   allowResult: boolean;
   allowPostMem: boolean;
+  allowMachineRefs?: boolean;
   accSort: SpecSort | null;
   elemSort: SpecSort | null;
 };
@@ -417,7 +418,33 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
   }
 
   if (op === "reg") {
-    return { ok: false, code: "spec-invalid", message: "op 'reg' is allowed only in per-arch proof.json, never in portable spec.json" };
+    if (env.allowMachineRefs !== true) {
+      return { ok: false, code: "spec-invalid", message: "op 'reg' is allowed only in per-arch proof.json, never in portable spec.json" };
+    }
+    const bad = checkAllowedKeys(obj, ["op", "name", "sort"], "reg");
+    if (bad !== null) return { ok: false, code: "hints-invalid", message: bad };
+    const name = asString(objGet(obj, "name"));
+    if (name === null || name.length === 0) return { ok: false, code: "hints-invalid", message: "reg.name must be a register string" };
+    const rawSortVal = objGet(obj, "sort");
+    const rawSort = rawSortVal === null ? null : asString(rawSortVal);
+    if (rawSortVal !== null && rawSort !== "u8" && rawSort !== "u32" && rawSort !== "u64") {
+      return { ok: false, code: "hints-invalid", message: "reg.sort must be u8, u32, or u64" };
+    }
+    const sort: "u8" | "u32" | "u64" = rawSort === "u8" ? "u8" : rawSort === "u32" ? "u32" : "u64";
+    return { ok: true, expr: { op: "reg", name, sort }, sort };
+  }
+
+  if (op === "flag") {
+    if (env.allowMachineRefs !== true) {
+      return { ok: false, code: "spec-invalid", message: "op 'flag' is allowed only in per-arch proof.json, never in portable spec.json" };
+    }
+    const bad = checkAllowedKeys(obj, ["op", "name"], "flag");
+    if (bad !== null) return { ok: false, code: "hints-invalid", message: bad };
+    const name = asString(objGet(obj, "name"));
+    if (name !== "cf" && name !== "zf" && name !== "sf" && name !== "of") {
+      return { ok: false, code: "hints-invalid", message: "flag.name must be one of cf, zf, sf, of" };
+    }
+    return { ok: true, expr: { op: "flag", name }, sort: "bool" };
   }
 
   if (op === "param") {
@@ -904,4 +931,29 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
       disjointPairs,
     },
   };
+}
+
+export function parseExprForHints(
+  val: JsonValue,
+  spec: RoutineSpec,
+  expectedSort: SpecSort,
+): { ok: true; expr: SpecExpr } | { ok: false; code: string; message: string } {
+  const env: TypeEnv = {
+    params: spec.params,
+    returns: spec.returns,
+    lets: spec.lets,
+    folds: spec.folds,
+    vars: [],
+    allowResult: false,
+    allowPostMem: true,
+    allowMachineRefs: true,
+    accSort: null,
+    elemSort: null,
+  };
+  const checked = parseAndCheckExpr(val, env, 0);
+  if (!checked.ok) return checked;
+  if (checked.sort !== expectedSort) {
+    return { ok: false, code: "hints-type-error", message: `hint expression has sort '${checked.sort}', expected '${expectedSort}'` };
+  }
+  return { ok: true, expr: checked.expr };
 }
