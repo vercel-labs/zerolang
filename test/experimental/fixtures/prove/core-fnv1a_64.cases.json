@@ -1,0 +1,26 @@
+{
+  "cases": [
+    {
+      "name": "empty",
+      "inputs": {
+        "buf_hex": "",
+        "len": 0,
+        "seed": "0xcbf29ce484222325"
+      },
+      "expected": {
+        "hash": "0xcbf29ce484222325"
+      }
+    },
+    {
+      "name": "foobar",
+      "inputs": {
+        "buf_hex": "666f6f626172",
+        "len": 6,
+        "seed": "0xcbf29ce484222325"
+      },
+      "expected": {
+        "hash": "0x85944171f73967e8"
+      }
+    }
+  ]
+}

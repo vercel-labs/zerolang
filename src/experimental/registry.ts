@@ -18,6 +18,7 @@
  */
 import { ALL_COMMANDS, NAME, USAGE, VERSION } from "../cli/commands.ts";
 import { HEX_INDEX_FEATURE } from "./hex-index/index.ts";
+import { PROVE_FEATURE } from "./prove/index.ts";
 
 /** Exit status for a usage error, the same one the stable commands use. */
 const EXIT_USAGE = 2;
@@ -96,7 +97,10 @@ export type ExperimentalFeature = {
  * no dynamic discovery and no wildcard name: an experiment that is not in this list
  * cannot be turned on.
  */
-export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = [HEX_INDEX_FEATURE];
+export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = [
+  HEX_INDEX_FEATURE,
+  PROVE_FEATURE,
+];
 
 function usageLine(message: string): string {
   return JSON.stringify({ ok: false, code: "usage", message });

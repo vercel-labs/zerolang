@@ -1,0 +1,70 @@
+{
+  "cases": [
+    {
+      "name": "underscore",
+      "inputs": {
+        "b": 95
+      },
+      "expected": {
+        "is_word": true
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "digit_9",
+      "inputs": {
+        "b": 57
+      },
+      "expected": {
+        "is_word": true
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "upper_A",
+      "inputs": {
+        "b": 65
+      },
+      "expected": {
+        "is_word": true
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "lower_z",
+      "inputs": {
+        "b": 122
+      },
+      "expected": {
+        "is_word": true
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "punctuation_dash_and_high_byte",
+      "inputs": {
+        "b": 45
+      },
+      "expected": {
+        "is_word": false
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "high_byte_0xc3",
+      "inputs": {
+        "b": 195
+      },
+      "expected": {
+        "is_word": false
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    }
+  ]
+}

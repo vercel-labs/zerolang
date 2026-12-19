@@ -1,0 +1,881 @@
+/**
+ * Closed-JSON parser, static sort checker, and `contract.json` importer for
+ * `zerolang-spec-v1`.
+ *
+ * Uses `src/catalog/json.ts` exclusively so duplicate keys, unknown fields, and
+ * oversized inputs fail closed and compile statically under `scriptc --strict`.
+ */
+import {
+  MAX_JSON_CHARS,
+  asArr,
+  asBool,
+  asObj,
+  asSafeInt,
+  asString,
+  objGet,
+  parseJson,
+  type JsonObject,
+  type JsonValue,
+} from "../../catalog/json.ts";
+import { validateContract, type ContractParam, type ContractReturn, type RoutineContract } from "../../catalog/schema.ts";
+import { LEAF_PROFILE } from "../../verify/isa-profile.ts";
+import {
+  MAX_SPEC_DEPTH,
+  SPEC_SCHEMA,
+  type RoutineSpec,
+  type SpecBinaryOp,
+  type SpecCmpOp,
+  type SpecExpr,
+  type SpecFold,
+  type SpecLet,
+  type SpecParam,
+  type SpecParseResult,
+  type SpecResult,
+  type SpecSort,
+  type U65,
+} from "./types.ts";
+
+const U32_MOD = 4_294_967_296;
+const PROFILE_MAX_TRACKED = 0xffffffff;
+
+function fail(code: string, message: string): SpecParseResult {
+  return { ok: false, code, message };
+}
+
+export function u65Zero(): U65 {
+  return { lo: 0, hi: 0, bit64: 0 };
+}
+
+export function u65FromSafeInt(n: number): U65 {
+  const lo = n >>> 0;
+  const hi = Math.floor(n / U32_MOD) >>> 0;
+  return { lo, hi, bit64: 0 };
+}
+
+/** Parses an unsigned integer literal in decimal or `0x...` hex up to 65 bits. */
+export function parseU65String(text: string): U65 | null {
+  if (text.length === 0) return null;
+  let lo = 0;
+  let hi = 0;
+  let bit64 = 0;
+  if (text.startsWith("0x") || text.startsWith("0X")) {
+    const digits = text.slice(2);
+    if (digits.length === 0) return null;
+    for (let i = 0; i < digits.length; i++) {
+      const c = digits.charCodeAt(i);
+      let d = -1;
+      if (c >= 0x30 && c <= 0x39) d = c - 0x30;
+      else if (c >= 0x41 && c <= 0x46) d = c - 0x41 + 10;
+      else if (c >= 0x61 && c <= 0x66) d = c - 0x61 + 10;
+      else return null;
+      // Multiply (lo, hi, bit64) by 16 and add d; reject overflow past 65 bits.
+      const nextBit64 = bit64 * 16 + (hi >>> 28);
+      if (nextBit64 > 1) return null;
+      const nextHi = (((hi << 4) >>> 0) | (lo >>> 28)) >>> 0;
+      const nextLo = (((lo << 4) >>> 0) | d) >>> 0;
+      lo = nextLo;
+      hi = nextHi;
+      bit64 = nextBit64;
+    }
+    return { lo, hi, bit64 };
+  }
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0x30 || c > 0x39) return null;
+    const d = c - 0x30;
+    const lo10 = lo * 10 + d;
+    const carry1 = Math.floor(lo10 / U32_MOD);
+    const nextLo = (lo10 - carry1 * U32_MOD) >>> 0;
+    const hi10 = hi * 10 + carry1;
+    const carry2 = Math.floor(hi10 / U32_MOD);
+    const nextHi = (hi10 - carry2 * U32_MOD) >>> 0;
+    const nextBit64 = bit64 * 10 + carry2;
+    if (nextBit64 > 1) return null;
+    lo = nextLo;
+    hi = nextHi;
+    bit64 = nextBit64;
+  }
+  return { lo, hi, bit64 };
+}
+
+export function fitsSort(v: U65, sort: SpecSort): boolean {
+  if (sort === "bool") return false;
+  if (sort === "u8") return v.bit64 === 0 && v.hi === 0 && v.lo <= 0xff;
+  if (sort === "u32") return v.bit64 === 0 && v.hi === 0;
+  if (sort === "u64") return v.bit64 === 0;
+  return v.bit64 === 0 || v.bit64 === 1;
+}
+
+function parseSort(raw: string): SpecSort | null {
+  if (raw === "u8" || raw === "u32" || raw === "u64" || raw === "u65" || raw === "bool") {
+    return raw;
+  }
+  return null;
+}
+
+function checkAllowedKeys(obj: JsonObject, allowed: readonly string[], ctx: string): string | null {
+  for (let i = 0; i < obj.keys.length; i++) {
+    const k = obj.keys[i] as string;
+    if (allowed.indexOf(k) < 0) {
+      return `unknown key '${k}' in ${ctx}`;
+    }
+  }
+  return null;
+}
+
+function parseContractIntLimit(limit: number | string): U65 {
+  if (typeof limit === "number") return u65FromSafeInt(limit);
+  if (limit === "profile.max_input_bytes") return u65FromSafeInt(LEAF_PROFILE.maxInputBytes);
+  if (limit === "profile.max_copy_bytes") return u65FromSafeInt(LEAF_PROFILE.maxInputBytes);
+  if (limit === "profile.max_tracked") return { lo: PROFILE_MAX_TRACKED, hi: 0, bit64: 0 };
+  return { lo: 0xffffffff, hi: 0xffffffff, bit64: 0 };
+}
+
+function paramSortFromWidth(width: number): "u8" | "u32" | "u64" | null {
+  if (width === 8) return "u8";
+  if (width === 32) return "u32";
+  if (width === 64) return "u64";
+  return null;
+}
+
+function findParamNameByReg(params: readonly ContractParam[], reg: string): string | null {
+  for (let i = 0; i < params.length; i++) {
+    const p = params[i] as ContractParam;
+    if (p.reg === reg) return p.name;
+  }
+  return null;
+}
+
+function importContractSignature(
+  contract: RoutineContract,
+): { ok: true; params: SpecParam[]; returns: SpecResult[]; stackBytes: number; redZoneBytes: number; disjointPairs: [string, string][] } | { ok: false; code: string; message: string } {
+  if (contract.memory.side_effect_class.startsWith("syscall:")) {
+    return {
+      ok: false,
+      code: "spec-unsupported-syscall",
+      message: `zerolang-spec-v1 refuses syscall side-effect class '${contract.memory.side_effect_class}'`,
+    };
+  }
+  const params: SpecParam[] = [];
+  for (let i = 0; i < contract.abi.params.length; i++) {
+    const cp = contract.abi.params[i] as ContractParam;
+    if (cp.kind === "int") {
+      const sort = paramSortFromWidth(cp.width);
+      if (sort === null) {
+        return { ok: false, code: "spec-type-error", message: `unsupported int parameter width ${String(cp.width)} for '${cp.name}'` };
+      }
+      params.push({
+        name: cp.name,
+        kind: "int",
+        sort,
+        min: cp.min >= 0 ? u65FromSafeInt(cp.min) : u65Zero(),
+        max: parseContractIntLimit(cp.max),
+      });
+    } else if (cp.kind === "ptr" || cp.kind === "struct_ptr") {
+      let spanParam: string | null = null;
+      let fixedSpan: number | null = null;
+      if (cp.span_bytes.op === "param") {
+        spanParam = findParamNameByReg(contract.abi.params, cp.span_bytes.reg);
+      } else if (cp.span_bytes.op === "const") {
+        fixedSpan = cp.span_bytes.value;
+      }
+      params.push({
+        name: cp.name,
+        kind: "ptr",
+        elem: "u8",
+        access: cp.access,
+        spanParam,
+        fixedSpan,
+        nullable: cp.nullable,
+      });
+    } else {
+      return { ok: false, code: "spec-type-error", message: `float parameter '${cp.name}' is not supported in minimal zerolang-spec-v1` };
+    }
+  }
+
+  const returns: SpecResult[] = [];
+  for (let i = 0; i < contract.abi.returns.length; i++) {
+    const cr = contract.abi.returns[i] as ContractReturn;
+    if (cr.kind === "int") {
+      const sort = paramSortFromWidth(cr.width);
+      if (sort === null) {
+        return { ok: false, code: "spec-type-error", message: `unsupported return width ${String(cr.width)} for '${cr.name}'` };
+      }
+      returns.push({ name: cr.name, sort });
+    } else if (cr.kind === "ptr" || cr.kind === "ptr_alias") {
+      returns.push({ name: cr.name, sort: "u64" });
+    } else {
+      return { ok: false, code: "spec-type-error", message: `float return '${cr.name}' is not supported in minimal zerolang-spec-v1` };
+    }
+  }
+
+  const disjointPairs: [string, string][] = [];
+  for (let i = 0; i < contract.memory.disjoint_pairs.length; i++) {
+    const pair = contract.memory.disjoint_pairs[i] as [string, string];
+    const a = findParamNameByReg(contract.abi.params, pair[0]) ?? pair[0];
+    const b = findParamNameByReg(contract.abi.params, pair[1]) ?? pair[1];
+    disjointPairs.push([a, b]);
+  }
+
+  const redZoneBytes = contract.isa_profile === "zerolang-leaf-v1" && contract.abi.stack_bytes === 0 ? 128 : 0;
+  return {
+    ok: true,
+    params,
+    returns,
+    stackBytes: contract.abi.stack_bytes,
+    redZoneBytes,
+    disjointPairs,
+  };
+}
+
+function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam[] } | { ok: false; code: string; message: string } {
+  const arr = asArr(arrVal);
+  if (arr === null) return { ok: false, code: "spec-invalid", message: "params must be an array" };
+  const out: SpecParam[] = [];
+  for (let i = 0; i < arr.length; i++) {
+    const obj = asObj(arr[i] as JsonValue);
+    if (obj === null) return { ok: false, code: "spec-invalid", message: `params[${String(i)}] must be an object` };
+    const badKey = checkAllowedKeys(obj, ["name", "kind", "sort", "elem", "access", "span_param", "fixed_span", "nullable"], `params[${String(i)}]`);
+    if (badKey !== null) return { ok: false, code: "spec-invalid", message: badKey };
+    const name = asString(objGet(obj, "name"));
+    const kind = asString(objGet(obj, "kind"));
+    if (name === null || name.length === 0) return { ok: false, code: "spec-invalid", message: `params[${String(i)}].name must be a non-empty string` };
+    for (let j = 0; j < out.length; j++) {
+      if ((out[j] as SpecParam).name === name) return { ok: false, code: "spec-invalid", message: `duplicate parameter '${name}'` };
+    }
+    if (kind === "int") {
+      const sRaw = asString(objGet(obj, "sort"));
+      if (sRaw !== "u8" && sRaw !== "u32" && sRaw !== "u64") {
+        return { ok: false, code: "spec-type-error", message: `int param '${name}' sort must be u8, u32, or u64` };
+      }
+      out.push({ name, kind: "int", sort: sRaw, min: null, max: null });
+    } else if (kind === "ptr") {
+      const eRaw = asString(objGet(obj, "elem")) ?? "u8";
+      if (eRaw !== "u8" && eRaw !== "u64") {
+        return { ok: false, code: "spec-type-error", message: `ptr param '${name}' elem must be u8 or u64` };
+      }
+      const aRaw = asString(objGet(obj, "access")) ?? "read";
+      if (aRaw !== "read" && aRaw !== "write" && aRaw !== "readwrite") {
+        return { ok: false, code: "spec-invalid", message: `ptr param '${name}' access must be read, write, or readwrite` };
+      }
+      const spVal = objGet(obj, "span_param");
+      const spanParam = spVal === null || spVal.kind === "null" ? null : asString(spVal);
+      if (spVal !== null && spVal.kind !== "null" && spanParam === null) {
+        return { ok: false, code: "spec-invalid", message: `ptr param '${name}' span_param must be string or null` };
+      }
+      const fsVal = objGet(obj, "fixed_span");
+      const fixedSpan = fsVal === null || fsVal.kind === "null" ? null : asSafeInt(fsVal);
+      if (fsVal !== null && fsVal.kind !== "null" && (fixedSpan === null || fixedSpan < 0)) {
+        return { ok: false, code: "spec-invalid", message: `ptr param '${name}' fixed_span must be non-negative int or null` };
+      }
+      const nullVal = objGet(obj, "nullable");
+      const nullable = nullVal === null ? false : (asBool(nullVal) ?? false);
+      out.push({ name, kind: "ptr", elem: eRaw, access: aRaw, spanParam, fixedSpan, nullable });
+    } else {
+      return { ok: false, code: "spec-invalid", message: `params[${String(i)}].kind must be 'int' or 'ptr'` };
+    }
+  }
+  return { ok: true, params: out };
+}
+
+function parseStandaloneReturns(arrVal: JsonValue): { ok: true; returns: SpecResult[] } | { ok: false; code: string; message: string } {
+  const arr = asArr(arrVal);
+  if (arr === null) return { ok: false, code: "spec-invalid", message: "returns must be an array" };
+  const out: SpecResult[] = [];
+  for (let i = 0; i < arr.length; i++) {
+    const obj = asObj(arr[i] as JsonValue);
+    if (obj === null) return { ok: false, code: "spec-invalid", message: `returns[${String(i)}] must be an object` };
+    const badKey = checkAllowedKeys(obj, ["name", "sort"], `returns[${String(i)}]`);
+    if (badKey !== null) return { ok: false, code: "spec-invalid", message: badKey };
+    const name = asString(objGet(obj, "name"));
+    const sRaw = asString(objGet(obj, "sort"));
+    const sort = sRaw === null ? null : parseSort(sRaw);
+    if (name === null || name.length === 0 || sort === null) {
+      return { ok: false, code: "spec-type-error", message: `returns[${String(i)}] needs valid name and sort` };
+    }
+    out.push({ name, sort });
+  }
+  return { ok: true, returns: out };
+}
+
+type TypeEnv = {
+  params: readonly SpecParam[];
+  returns: readonly SpecResult[];
+  lets: readonly SpecLet[];
+  folds: readonly SpecFold[];
+  vars: { name: string; sort: SpecSort }[];
+  allowResult: boolean;
+  allowPostMem: boolean;
+  accSort: SpecSort | null;
+  elemSort: SpecSort | null;
+};
+
+type ExprCheckResult =
+  | { ok: true; expr: SpecExpr; sort: SpecSort }
+  | { ok: false; code: string; message: string };
+
+function lookupParam(params: readonly SpecParam[], name: string): SpecParam | null {
+  for (let i = 0; i < params.length; i++) {
+    const p = params[i] as SpecParam;
+    if (p.name === name) return p;
+  }
+  return null;
+}
+
+function lookupResult(returns: readonly SpecResult[], name: string): SpecResult | null {
+  for (let i = 0; i < returns.length; i++) {
+    const r = returns[i] as SpecResult;
+    if (r.name === name) return r;
+  }
+  return null;
+}
+
+function lookupLet(lets: readonly SpecLet[], name: string): SpecLet | null {
+  for (let i = 0; i < lets.length; i++) {
+    const l = lets[i] as SpecLet;
+    if (l.name === name) return l;
+  }
+  return null;
+}
+
+function lookupFold(folds: readonly SpecFold[], name: string): SpecFold | null {
+  for (let i = 0; i < folds.length; i++) {
+    const f = folds[i] as SpecFold;
+    if (f.name === name) return f;
+  }
+  return null;
+}
+
+function lookupVar(vars: readonly { name: string; sort: SpecSort }[], name: string): SpecSort | null {
+  for (let i = vars.length - 1; i >= 0; i--) {
+    const v = vars[i] as { name: string; sort: SpecSort };
+    if (v.name === name) return v.sort;
+  }
+  return null;
+}
+
+function isBvSort(sort: SpecSort): boolean {
+  return sort === "u8" || sort === "u32" || sort === "u64" || sort === "u65";
+}
+
+function sortBits(sort: SpecSort): number {
+  if (sort === "u8") return 8;
+  if (sort === "u32") return 32;
+  if (sort === "u64") return 64;
+  if (sort === "u65") return 65;
+  return 1;
+}
+
+function isBinaryOp(op: string): op is SpecBinaryOp {
+  return (
+    op === "add" || op === "sub" || op === "mul" || op === "udiv" || op === "urem" ||
+    op === "bitand" || op === "bitor" || op === "bitxor" || op === "shl" || op === "lshr" || op === "ashr"
+  );
+}
+
+function isCmpOp(op: string): op is SpecCmpOp {
+  return op === "eq" || op === "ne" || op === "ult" || op === "ule" || op === "ugt" || op === "uge";
+}
+
+function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprCheckResult {
+  if (depth > MAX_SPEC_DEPTH) {
+    return { ok: false, code: "spec-depth-exceeded", message: `expression nesting exceeds ${String(MAX_SPEC_DEPTH)}` };
+  }
+  const obj = asObj(val);
+  if (obj === null) {
+    return { ok: false, code: "spec-invalid", message: "expression must be an object with 'op'" };
+  }
+  const op = asString(objGet(obj, "op"));
+  if (op === null) {
+    return { ok: false, code: "spec-invalid", message: "expression missing string 'op'" };
+  }
+
+  if (op === "reg") {
+    return { ok: false, code: "spec-invalid", message: "op 'reg' is allowed only in per-arch proof.json, never in portable spec.json" };
+  }
+
+  if (op === "param") {
+    const bad = checkAllowedKeys(obj, ["op", "name"], "param");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const name = asString(objGet(obj, "name"));
+    if (name === null) return { ok: false, code: "spec-invalid", message: "param.name must be string" };
+    const p = lookupParam(env.params, name);
+    if (p === null) return { ok: false, code: "spec-unknown-ident", message: `unknown parameter '${name}'` };
+    return { ok: true, expr: { op: "param", name }, sort: p.kind === "int" ? p.sort : "u64" };
+  }
+
+  if (op === "result") {
+    const bad = checkAllowedKeys(obj, ["op", "name"], "result");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    if (!env.allowResult) return { ok: false, code: "spec-invalid", message: "op 'result' is not allowed in requires, lets, or folds" };
+    const name = asString(objGet(obj, "name"));
+    if (name === null) return { ok: false, code: "spec-invalid", message: "result.name must be string" };
+    const r = lookupResult(env.returns, name);
+    if (r === null) return { ok: false, code: "spec-unknown-ident", message: `unknown result '${name}'` };
+    return { ok: true, expr: { op: "result", name }, sort: r.sort };
+  }
+
+  if (op === "var") {
+    const bad = checkAllowedKeys(obj, ["op", "name"], "var");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const name = asString(objGet(obj, "name"));
+    if (name === null) return { ok: false, code: "spec-invalid", message: "var.name must be string" };
+    const sort = lookupVar(env.vars, name);
+    if (sort === null) return { ok: false, code: "spec-unknown-ident", message: `unbound quantifier variable '${name}'` };
+    return { ok: true, expr: { op: "var", name }, sort };
+  }
+
+  if (op === "let") {
+    const bad = checkAllowedKeys(obj, ["op", "name"], "let");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const name = asString(objGet(obj, "name"));
+    if (name === null) return { ok: false, code: "spec-invalid", message: "let.name must be string" };
+    const l = lookupLet(env.lets, name);
+    if (l === null) return { ok: false, code: "spec-unknown-ident", message: `unknown let binding '${name}'` };
+    return { ok: true, expr: { op: "let", name }, sort: l.sort };
+  }
+
+  if (op === "acc") {
+    const bad = checkAllowedKeys(obj, ["op"], "acc");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    if (env.accSort === null) return { ok: false, code: "spec-invalid", message: "op 'acc' is valid only inside a fold step" };
+    return { ok: true, expr: { op: "acc" }, sort: env.accSort };
+  }
+
+  if (op === "elem") {
+    const bad = checkAllowedKeys(obj, ["op"], "elem");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    if (env.elemSort === null) return { ok: false, code: "spec-invalid", message: "op 'elem' is valid only inside a fold step" };
+    return { ok: true, expr: { op: "elem" }, sort: env.elemSort };
+  }
+
+  if (op === "lit") {
+    const bad = checkAllowedKeys(obj, ["op", "sort", "v"], "lit");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const sRaw = asString(objGet(obj, "sort"));
+    const sort = sRaw === null ? null : parseSort(sRaw);
+    if (sort === null) return { ok: false, code: "spec-type-error", message: "lit.sort must be u8, u32, u64, u65, or bool" };
+    const vNode = objGet(obj, "v");
+    if (vNode === null) return { ok: false, code: "spec-invalid", message: "lit.v is required" };
+    if (sort === "bool") {
+      const b = asBool(vNode);
+      if (b === null) return { ok: false, code: "spec-type-error", message: "bool literal requires boolean v" };
+      return { ok: true, expr: { op: "lit", sort: "bool", raw: b ? "true" : "false", value: u65Zero(), boolValue: b }, sort: "bool" };
+    }
+    let parsed: U65 | null = null;
+    let raw = "";
+    if (vNode.kind === "num") {
+      const n = asSafeInt(vNode);
+      if (n === null || n < 0) return { ok: false, code: "spec-type-error", message: "numeric literal must be non-negative safe integer (use string for > 2^53)" };
+      parsed = u65FromSafeInt(n);
+      raw = String(n);
+    } else if (vNode.kind === "str") {
+      parsed = parseU65String(vNode.value);
+      raw = vNode.value;
+    }
+    if (parsed === null || !fitsSort(parsed, sort)) {
+      return { ok: false, code: "spec-type-error", message: `literal '${raw}' does not fit sort ${sort}` };
+    }
+    return { ok: true, expr: { op: "lit", sort, raw, value: parsed, boolValue: false }, sort };
+  }
+
+  if (isBinaryOp(op)) {
+    const bad = checkAllowedKeys(obj, ["op", "a", "b"], op);
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const aVal = objGet(obj, "a");
+    const bVal = objGet(obj, "b");
+    if (aVal === null || bVal === null) return { ok: false, code: "spec-invalid", message: `${op} requires 'a' and 'b'` };
+    const a = parseAndCheckExpr(aVal, env, depth + 1);
+    if (!a.ok) return a;
+    const b = parseAndCheckExpr(bVal, env, depth + 1);
+    if (!b.ok) return b;
+    if (!isBvSort(a.sort) || a.sort !== b.sort) {
+      return { ok: false, code: "spec-type-error", message: `${op} requires matching bitvector sorts, got ${a.sort} and ${b.sort}` };
+    }
+    return { ok: true, expr: { op: "bin", binOp: op, a: a.expr, b: b.expr }, sort: a.sort };
+  }
+
+  if (op === "bitnot") {
+    const bad = checkAllowedKeys(obj, ["op", "x"], "bitnot");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const xVal = objGet(obj, "x");
+    if (xVal === null) return { ok: false, code: "spec-invalid", message: "bitnot requires 'x'" };
+    const x = parseAndCheckExpr(xVal, env, depth + 1);
+    if (!x.ok) return x;
+    if (!isBvSort(x.sort)) return { ok: false, code: "spec-type-error", message: `bitnot requires bitvector sort, got ${x.sort}` };
+    return { ok: true, expr: { op: "bitnot", x: x.expr }, sort: x.sort };
+  }
+
+  if (op === "zext") {
+    const bad = checkAllowedKeys(obj, ["op", "target", "x"], "zext");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const target = asString(objGet(obj, "target"));
+    if (target !== "u32" && target !== "u64" && target !== "u65") {
+      return { ok: false, code: "spec-type-error", message: "zext.target must be u32, u64, or u65" };
+    }
+    const xVal = objGet(obj, "x");
+    if (xVal === null) return { ok: false, code: "spec-invalid", message: "zext requires 'x'" };
+    const x = parseAndCheckExpr(xVal, env, depth + 1);
+    if (!x.ok) return x;
+    if (!isBvSort(x.sort) || sortBits(x.sort) >= sortBits(target)) {
+      return { ok: false, code: "spec-type-error", message: `zext cannot widen ${x.sort} to ${target}` };
+    }
+    return { ok: true, expr: { op: "zext", target, x: x.expr }, sort: target };
+  }
+
+  if (op === "trunc") {
+    const bad = checkAllowedKeys(obj, ["op", "target", "x"], "trunc");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const target = asString(objGet(obj, "target"));
+    if (target !== "u8" && target !== "u32" && target !== "u64") {
+      return { ok: false, code: "spec-type-error", message: "trunc.target must be u8, u32, or u64" };
+    }
+    const xVal = objGet(obj, "x");
+    if (xVal === null) return { ok: false, code: "spec-invalid", message: "trunc requires 'x'" };
+    const x = parseAndCheckExpr(xVal, env, depth + 1);
+    if (!x.ok) return x;
+    if (!isBvSort(x.sort) || sortBits(x.sort) <= sortBits(target)) {
+      return { ok: false, code: "spec-type-error", message: `trunc cannot narrow ${x.sort} to ${target}` };
+    }
+    return { ok: true, expr: { op: "trunc", target, x: x.expr }, sort: target };
+  }
+
+  if (isCmpOp(op)) {
+    const bad = checkAllowedKeys(obj, ["op", "a", "b"], op);
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const aVal = objGet(obj, "a");
+    const bVal = objGet(obj, "b");
+    if (aVal === null || bVal === null) return { ok: false, code: "spec-invalid", message: `${op} requires 'a' and 'b'` };
+    const a = parseAndCheckExpr(aVal, env, depth + 1);
+    if (!a.ok) return a;
+    const b = parseAndCheckExpr(bVal, env, depth + 1);
+    if (!b.ok) return b;
+    if (a.sort !== b.sort) {
+      return { ok: false, code: "spec-type-error", message: `${op} requires matching sorts, got ${a.sort} and ${b.sort}` };
+    }
+    if ((op !== "eq" && op !== "ne") && !isBvSort(a.sort)) {
+      return { ok: false, code: "spec-type-error", message: `${op} requires bitvector sort, got ${a.sort}` };
+    }
+    return { ok: true, expr: { op: "cmp", cmpOp: op, a: a.expr, b: b.expr }, sort: "bool" };
+  }
+
+  if (op === "and" || op === "or") {
+    const bad = checkAllowedKeys(obj, ["op", "args"], op);
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const argsVal = asArr(objGet(obj, "args"));
+    if (argsVal === null || argsVal.length === 0) return { ok: false, code: "spec-invalid", message: `${op}.args must be a non-empty array` };
+    const args: SpecExpr[] = [];
+    for (let i = 0; i < argsVal.length; i++) {
+      const item = parseAndCheckExpr(argsVal[i] as JsonValue, env, depth + 1);
+      if (!item.ok) return item;
+      if (item.sort !== "bool") return { ok: false, code: "spec-type-error", message: `${op}.args[${String(i)}] must be bool, got ${item.sort}` };
+      args.push(item.expr);
+    }
+    return { ok: true, expr: op === "and" ? { op: "and", args } : { op: "or", args }, sort: "bool" };
+  }
+
+  if (op === "not") {
+    const bad = checkAllowedKeys(obj, ["op", "x"], "not");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const xVal = objGet(obj, "x");
+    if (xVal === null) return { ok: false, code: "spec-invalid", message: "not requires 'x'" };
+    const x = parseAndCheckExpr(xVal, env, depth + 1);
+    if (!x.ok) return x;
+    if (x.sort !== "bool") return { ok: false, code: "spec-type-error", message: `not requires bool, got ${x.sort}` };
+    return { ok: true, expr: { op: "not", x: x.expr }, sort: "bool" };
+  }
+
+  if (op === "ite") {
+    const bad = checkAllowedKeys(obj, ["op", "cond", "then", "else"], "ite");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const cVal = objGet(obj, "cond");
+    const tVal = objGet(obj, "then");
+    const eVal = objGet(obj, "else");
+    if (cVal === null || tVal === null || eVal === null) return { ok: false, code: "spec-invalid", message: "ite requires cond, then, else" };
+    const c = parseAndCheckExpr(cVal, env, depth + 1);
+    if (!c.ok) return c;
+    if (c.sort !== "bool") return { ok: false, code: "spec-type-error", message: `ite.cond must be bool, got ${c.sort}` };
+    const t = parseAndCheckExpr(tVal, env, depth + 1);
+    if (!t.ok) return t;
+    const e = parseAndCheckExpr(eVal, env, depth + 1);
+    if (!e.ok) return e;
+    if (t.sort !== e.sort) return { ok: false, code: "spec-type-error", message: `ite branches must match, got ${t.sort} and ${e.sort}` };
+    return { ok: true, expr: { op: "ite", cond: c.expr, thenExpr: t.expr, elseExpr: e.expr }, sort: t.sort };
+  }
+
+  if (op === "load_u8" || op === "load_u64") {
+    const bad = checkAllowedKeys(obj, ["op", "mem", "ptr", "off"], op);
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const mem = asString(objGet(obj, "mem"));
+    if (mem !== "pre" && mem !== "post") return { ok: false, code: "spec-invalid", message: `${op}.mem must be 'pre' or 'post'` };
+    if (mem === "post" && !env.allowPostMem) return { ok: false, code: "spec-invalid", message: "post-state memory load is allowed only in ensures" };
+    const ptr = asString(objGet(obj, "ptr"));
+    if (ptr === null) return { ok: false, code: "spec-invalid", message: `${op}.ptr must be parameter name string` };
+    const p = lookupParam(env.params, ptr);
+    if (p === null || p.kind !== "ptr") return { ok: false, code: "spec-type-error", message: `${op}.ptr '${ptr}' is not a declared pointer parameter` };
+    const offVal = objGet(obj, "off");
+    if (offVal === null) return { ok: false, code: "spec-invalid", message: `${op}.off is required` };
+    const off = parseAndCheckExpr(offVal, env, depth + 1);
+    if (!off.ok) return off;
+    if (off.sort !== "u64") return { ok: false, code: "spec-type-error", message: `${op}.off must have sort u64, got ${off.sort}` };
+    const width: 1 | 8 = op === "load_u8" ? 1 : 8;
+    const outSort: SpecSort = width === 1 ? "u8" : "u64";
+    return { ok: true, expr: { op: "load", width, mem, ptr, off: off.expr }, sort: outSort };
+  }
+
+  if (op === "forall_u64" || op === "exists_u64") {
+    const bad = checkAllowedKeys(obj, ["op", "var", "lo", "hi", "body"], op);
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const varName = asString(objGet(obj, "var"));
+    if (varName === null || varName.length === 0) return { ok: false, code: "spec-invalid", message: `${op}.var must be non-empty string` };
+    const loVal = objGet(obj, "lo");
+    const hiVal = objGet(obj, "hi");
+    const bodyVal = objGet(obj, "body");
+    if (loVal === null || hiVal === null || bodyVal === null) return { ok: false, code: "spec-invalid", message: `${op} requires var, lo, hi, body` };
+    const lo = parseAndCheckExpr(loVal, env, depth + 1);
+    if (!lo.ok) return lo;
+    const hi = parseAndCheckExpr(hiVal, env, depth + 1);
+    if (!hi.ok) return hi;
+    if (lo.sort !== "u64" || hi.sort !== "u64") {
+      return { ok: false, code: "spec-type-error", message: `${op} bounds must have sort u64` };
+    }
+    env.vars.push({ name: varName, sort: "u64" });
+    const body = parseAndCheckExpr(bodyVal, env, depth + 1);
+    env.vars.pop();
+    if (!body.ok) return body;
+    if (body.sort !== "bool") return { ok: false, code: "spec-type-error", message: `${op}.body must be bool, got ${body.sort}` };
+    return {
+      ok: true,
+      expr: { op: "quant", quant: op === "forall_u64" ? "forall" : "exists", varName, lo: lo.expr, hi: hi.expr, body: body.expr },
+      sort: "bool",
+    };
+  }
+
+  if (op === "fold_at") {
+    const bad = checkAllowedKeys(obj, ["op", "name", "index"], "fold_at");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const name = asString(objGet(obj, "name"));
+    const idxVal = objGet(obj, "index");
+    if (name === null || idxVal === null) return { ok: false, code: "spec-invalid", message: "fold_at requires name and index" };
+    const fold = lookupFold(env.folds, name);
+    if (fold === null) return { ok: false, code: "spec-unknown-ident", message: `unknown fold '${name}'` };
+    const idx = parseAndCheckExpr(idxVal, env, depth + 1);
+    if (!idx.ok) return idx;
+    if (idx.sort !== "u64") return { ok: false, code: "spec-type-error", message: `fold_at.index must be u64, got ${idx.sort}` };
+    return { ok: true, expr: { op: "fold_at", name, index: idx.expr }, sort: fold.sort };
+  }
+
+  if (op === "mem_unchanged_all") {
+    const bad = checkAllowedKeys(obj, ["op"], "mem_unchanged_all");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    if (!env.allowPostMem) return { ok: false, code: "spec-invalid", message: "mem_unchanged_all is allowed only in ensures" };
+    return { ok: true, expr: { op: "mem_unchanged_all" }, sort: "bool" };
+  }
+
+  if (op === "frame_outside") {
+    const bad = checkAllowedKeys(obj, ["op", "ptr", "off", "len"], "frame_outside");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    if (!env.allowPostMem) return { ok: false, code: "spec-invalid", message: "frame_outside is allowed only in ensures" };
+    const ptr = asString(objGet(obj, "ptr"));
+    if (ptr === null) return { ok: false, code: "spec-invalid", message: "frame_outside.ptr must be string" };
+    const p = lookupParam(env.params, ptr);
+    if (p === null || p.kind !== "ptr") return { ok: false, code: "spec-type-error", message: `frame_outside.ptr '${ptr}' is not a pointer parameter` };
+    const offVal = objGet(obj, "off");
+    const lenVal = objGet(obj, "len");
+    if (offVal === null || lenVal === null) return { ok: false, code: "spec-invalid", message: "frame_outside requires ptr, off, len" };
+    const off = parseAndCheckExpr(offVal, env, depth + 1);
+    if (!off.ok) return off;
+    const len = parseAndCheckExpr(lenVal, env, depth + 1);
+    if (!len.ok) return len;
+    if (off.sort !== "u64" || len.sort !== "u64") return { ok: false, code: "spec-type-error", message: "frame_outside off and len must be u64" };
+    return { ok: true, expr: { op: "frame_outside", ptr, off: off.expr, len: len.expr }, sort: "bool" };
+  }
+
+  return { ok: false, code: "spec-invalid", message: `unknown expression op '${op}'` };
+}
+
+/**
+ * Parses and statically sort-checks a `zerolang-spec-v1` JSON string.
+ * When `contractText` is supplied, imports ABI parameter/result types and contract
+ * bounds from `contract.json` and enforces `requires: []` (preconditions belong in
+ * `contract.json` until Track E5b checks caller-side `requires`).
+ */
+export function parseAndValidateSpec(specText: string, contractText: string | null): SpecParseResult {
+  if (specText.length > MAX_JSON_CHARS) {
+    return fail("spec-too-large", `spec exceeds ${String(MAX_JSON_CHARS)} characters`);
+  }
+  const parsed = parseJson(specText);
+  if (!parsed.ok) {
+    return fail("spec-parse-error", `${parsed.message} at offset ${String(parsed.offset)}`);
+  }
+  const root = asObj(parsed.value);
+  if (root === null) {
+    return fail("spec-invalid", "spec root must be a JSON object");
+  }
+  const badRoot = checkAllowedKeys(root, ["schema", "params", "returns", "lets", "folds", "requires", "ensures"], "spec root");
+  if (badRoot !== null) {
+    return fail("spec-invalid", badRoot);
+  }
+  const schema = asString(objGet(root, "schema"));
+  if (schema !== SPEC_SCHEMA) {
+    return fail("spec-invalid", `schema must be '${SPEC_SCHEMA}'`);
+  }
+
+  let contractId: string | null = null;
+  let params: SpecParam[] = [];
+  let returns: SpecResult[] = [];
+  let stackBytes = 0;
+  let redZoneBytes = 0;
+  let disjointPairs: [string, string][] = [];
+
+  if (contractText !== null) {
+    const cParsed = parseJson(contractText);
+    if (!cParsed.ok) {
+      return fail("contract-parse-error", `${cParsed.message} at offset ${String(cParsed.offset)}`);
+    }
+    const cVal = validateContract(cParsed.value);
+    if (!cVal.ok) {
+      const msg = cVal.errors.length > 0 ? (cVal.errors[0] as { message: string }).message : "contract validation failed";
+      return fail("contract-invalid", msg);
+    }
+    const imported = importContractSignature(cVal.value);
+    if (!imported.ok) {
+      return fail(imported.code, imported.message);
+    }
+    if (objGet(root, "params") !== null || objGet(root, "returns") !== null) {
+      return fail("spec-invalid", "when --contract is supplied, params and returns are imported from contract.json and must not be duplicated in spec.json");
+    }
+    contractId = cVal.value.id;
+    params = imported.params;
+    returns = imported.returns;
+    stackBytes = imported.stackBytes;
+    redZoneBytes = imported.redZoneBytes;
+    disjointPairs = imported.disjointPairs;
+  } else {
+    const pVal = objGet(root, "params");
+    const rVal = objGet(root, "returns");
+    if (pVal === null || rVal === null) {
+      return fail("spec-invalid", "standalone spec.json (without --contract) requires 'params' and 'returns'");
+    }
+    const pRes = parseStandaloneParams(pVal);
+    if (!pRes.ok) return fail(pRes.code, pRes.message);
+    const rRes = parseStandaloneReturns(rVal);
+    if (!rRes.ok) return fail(rRes.code, rRes.message);
+    params = pRes.params;
+    returns = rRes.returns;
+  }
+
+  const lets: SpecLet[] = [];
+  const folds: SpecFold[] = [];
+
+  // Parse optional folds
+  const foldsVal = objGet(root, "folds");
+  if (foldsVal !== null) {
+    const fArr = asArr(foldsVal);
+    if (fArr === null) return fail("spec-invalid", "folds must be an array");
+    for (let i = 0; i < fArr.length; i++) {
+      const fObj = asObj(fArr[i] as JsonValue);
+      if (fObj === null) return fail("spec-invalid", `folds[${String(i)}] must be an object`);
+      const badF = checkAllowedKeys(fObj, ["name", "elem", "ptr", "count", "init", "step"], `folds[${String(i)}]`);
+      if (badF !== null) return fail("spec-invalid", badF);
+      const name = asString(objGet(fObj, "name"));
+      const elem = asString(objGet(fObj, "elem"));
+      const ptr = asString(objGet(fObj, "ptr"));
+      const count = asString(objGet(fObj, "count"));
+      if (name === null || name.length === 0) return fail("spec-invalid", `folds[${String(i)}].name must be string`);
+      if (elem !== "u8" && elem !== "u64le") return fail("spec-type-error", `fold '${name}' elem must be 'u8' or 'u64le'`);
+      if (ptr === null || count === null) return fail("spec-invalid", `fold '${name}' requires ptr and count parameter names`);
+      const pPtr = lookupParam(params, ptr);
+      if (pPtr === null || pPtr.kind !== "ptr") return fail("spec-type-error", `fold '${name}' ptr '${ptr}' is not a pointer parameter`);
+      const pCnt = lookupParam(params, count);
+      if (pCnt === null || pCnt.kind !== "int" || pCnt.sort !== "u64") {
+        return fail("spec-type-error", `fold '${name}' count '${count}' must be a u64 parameter`);
+      }
+      const initVal = objGet(fObj, "init");
+      const stepVal = objGet(fObj, "step");
+      if (initVal === null || stepVal === null) return fail("spec-invalid", `fold '${name}' requires init and step`);
+      const initEnv: TypeEnv = {
+        params, returns, lets, folds, vars: [], allowResult: false, allowPostMem: false, accSort: null, elemSort: null,
+      };
+      const initRes = parseAndCheckExpr(initVal, initEnv, 0);
+      if (!initRes.ok) return fail(initRes.code, initRes.message);
+      const elemSort: SpecSort = elem === "u8" ? "u8" : "u64";
+      const stepEnv: TypeEnv = {
+        params, returns, lets, folds, vars: [], allowResult: false, allowPostMem: false, accSort: initRes.sort, elemSort,
+      };
+      const stepRes = parseAndCheckExpr(stepVal, stepEnv, 0);
+      if (!stepRes.ok) return fail(stepRes.code, stepRes.message);
+      if (stepRes.sort !== initRes.sort) {
+        return fail("spec-type-error", `fold '${name}' step sort (${stepRes.sort}) must match init sort (${initRes.sort})`);
+      }
+      folds.push({ name, elem, ptr, count, init: initRes.expr, step: stepRes.expr, sort: initRes.sort });
+    }
+  }
+
+  // Parse optional lets (in declaration order)
+  const letsVal = objGet(root, "lets");
+  if (letsVal !== null) {
+    const lObj = asObj(letsVal);
+    if (lObj === null) return fail("spec-invalid", "lets must be an object");
+    for (let i = 0; i < lObj.keys.length; i++) {
+      const name = lObj.keys[i] as string;
+      const exprVal = lObj.values[i] as JsonValue;
+      const letEnv: TypeEnv = {
+        params, returns, lets, folds, vars: [], allowResult: false, allowPostMem: false, accSort: null, elemSort: null,
+      };
+      const checked = parseAndCheckExpr(exprVal, letEnv, 0);
+      if (!checked.ok) return fail(checked.code, checked.message);
+      lets.push({ name, expr: checked.expr, sort: checked.sort });
+    }
+  }
+
+  // Parse requires (required array)
+  const reqVal = objGet(root, "requires");
+  const reqArr = asArr(reqVal);
+  if (reqArr === null) return fail("spec-invalid", "requires must be an array");
+  if (contractText !== null && reqArr.length > 0) {
+    return fail("spec-requires-with-contract", "contracted items must leave spec.requires empty until Track E5b checks caller-side requires");
+  }
+  const requires: SpecExpr[] = [];
+  for (let i = 0; i < reqArr.length; i++) {
+    const reqEnv: TypeEnv = {
+      params, returns, lets, folds, vars: [], allowResult: false, allowPostMem: false, accSort: null, elemSort: null,
+    };
+    const checked = parseAndCheckExpr(reqArr[i] as JsonValue, reqEnv, 0);
+    if (!checked.ok) return fail(checked.code, checked.message);
+    if (checked.sort !== "bool") return fail("spec-type-error", `requires[${String(i)}] must be bool, got ${checked.sort}`);
+    requires.push(checked.expr);
+  }
+
+  // Parse ensures (required non-empty array)
+  const ensVal = objGet(root, "ensures");
+  const ensArr = asArr(ensVal);
+  if (ensArr === null || ensArr.length === 0) return fail("spec-invalid", "ensures must be a non-empty array");
+  const ensures: SpecExpr[] = [];
+  for (let i = 0; i < ensArr.length; i++) {
+    const ensEnv: TypeEnv = {
+      params, returns, lets, folds, vars: [], allowResult: true, allowPostMem: true, accSort: null, elemSort: null,
+    };
+    const checked = parseAndCheckExpr(ensArr[i] as JsonValue, ensEnv, 0);
+    if (!checked.ok) return fail(checked.code, checked.message);
+    if (checked.sort !== "bool") return fail("spec-type-error", `ensures[${String(i)}] must be bool, got ${checked.sort}`);
+    ensures.push(checked.expr);
+  }
+
+  return {
+    ok: true,
+    spec: {
+      schema: SPEC_SCHEMA,
+      contractId,
+      params,
+      returns,
+      lets,
+      folds,
+      requires,
+      ensures,
+      stackBytes,
+      redZoneBytes,
+      disjointPairs,
+    },
+  };
+}

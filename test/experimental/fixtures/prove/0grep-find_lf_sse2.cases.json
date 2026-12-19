@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "name": "empty",
+      "inputs": {
+        "p_hex": "",
+        "len": 0
+      },
+      "expected": {
+        "index": 0
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "first_byte",
+      "inputs": {
+        "p_hex": "0a616263646566",
+        "len": 7
+      },
+      "expected": {
+        "index": 0
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "boundary_15_and_16",
+      "inputs": {
+        "p_hex": "6161616161616161616161616161610a0a",
+        "len": 17
+      },
+      "expected": {
+        "index": 15
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "second_xmm_lane_23",
+      "inputs": {
+        "p_hex": "61616161616161616161616161616161616161616161610a62626262626262626262",
+        "len": 34
+      },
+      "expected": {
+        "index": 23
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "not_found_35b",
+      "inputs": {
+        "p_hex": "7878787878787878787878787878787878787878787878787878787878787878787878",
+        "len": 35
+      },
+      "expected": {
+        "index": 35
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "cases": [
+    {
+      "name": "empty",
+      "inputs": {
+        "haystack_hex": "",
+        "pattern_lower_hex": "",
+        "len": 0
+      },
+      "expected": {
+        "equal": true
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "mixed_case_match",
+      "inputs": {
+        "haystack_hex": "48654c4c6f5f31323321",
+        "pattern_lower_hex": "68656c6c6f5f31323321",
+        "len": 10
+      },
+      "expected": {
+        "equal": true
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "non_letter_0x40_not_folded",
+      "inputs": {
+        "haystack_hex": "40",
+        "pattern_lower_hex": "60",
+        "len": 1
+      },
+      "expected": {
+        "equal": false
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "non_letter_0x5b_not_folded",
+      "inputs": {
+        "haystack_hex": "5b",
+        "pattern_lower_hex": "7b",
+        "len": 1
+      },
+      "expected": {
+        "equal": false
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "mismatch_last_char",
+      "inputs": {
+        "haystack_hex": "41424344454647",
+        "pattern_lower_hex": "61626364656678",
+        "len": 7
+      },
+      "expected": {
+        "equal": false
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    }
+  ]
+}

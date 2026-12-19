@@ -1,0 +1,750 @@
+/**
+ * Bounded concrete evaluator for `zerolang-spec-v1`.
+ *
+ * Evaluates `requires`, `lets`, guarded `folds`, `ensures`, bounded `forall_u64` /
+ * `exists_u64`, pre/post `load_u8` / `load_u64`, and frame predicates on concrete
+ * input/output cases using exact 64/65-bit `(lo, hi, bit64)` unsigned arithmetic
+ * (zero `BigInt`, static compilation under `scriptc --strict`).
+ *
+ * Fails closed on:
+ *   - out-of-span memory reads (`out-of-span-load`)
+ *   - quantifier or fold iteration cap overflow (`concrete-eval-bound`)
+ *   - division or remainder by zero (`eval-div-zero`)
+ *   - contract precondition violations (`contract-precondition-failed`)
+ *   - `requires` or `ensures` failures (`requires-failed`, `ensures-failed`)
+ */
+import {
+  MAX_JSON_CHARS,
+  asArr,
+  asBool,
+  asObj,
+  asSafeInt,
+  asString,
+  objGet,
+  parseJson,
+  type JsonObject,
+  type JsonValue,
+} from "../../catalog/json.ts";
+import {
+  I64_OK,
+  I64_OUT,
+  i64Add,
+  i64DivU,
+  i64Mul,
+  i64RemU,
+  i64Shl,
+  i64ShrS,
+  i64ShrU,
+  i64Sub,
+} from "../../wasm/interp/i64.ts";
+import { fitsSort, parseU65String, u65FromSafeInt, u65Zero } from "./schema.ts";
+import {
+  DEFAULT_QUANTIFIER_CAP,
+  type CaseEvalOutcome,
+  type ClauseOutcome,
+  type ConcreteEvalCase,
+  type EvalBufferCase,
+  type EvalScalarBinding,
+  type EvalSuiteReport,
+  type RoutineSpec,
+  type SpecExpr,
+  type SpecFold,
+  type SpecParam,
+  type SpecResult,
+  type SpecSort,
+  type U65,
+} from "./types.ts";
+
+const DEFAULT_BASE_STEP = 0x10_0000;
+const U32_MOD = 4_294_967_296;
+
+type EvalVal = {
+  sort: SpecSort;
+  u: U65;
+  b: boolean;
+};
+
+type EvalResult =
+  | { ok: true; val: EvalVal }
+  | { ok: false; code: string; message: string };
+
+type RuntimeEnv = {
+  spec: RoutineSpec;
+  caseData: ConcreteEvalCase;
+  lets: { name: string; val: EvalVal }[];
+  vars: { name: string; val: EvalVal }[];
+  acc: EvalVal | null;
+  elem: EvalVal | null;
+  maxIters: number;
+};
+
+function okBv(sort: SpecSort, u: U65): EvalResult {
+  return { ok: true, val: { sort, u, b: false } };
+}
+
+function okBool(b: boolean): EvalResult {
+  return { ok: true, val: { sort: "bool", u: u65Zero(), b } };
+}
+
+function err(code: string, message: string): EvalResult {
+  return { ok: false, code, message };
+}
+
+function maskToSort(u: U65, sort: SpecSort): U65 {
+  if (sort === "u8") return { lo: u.lo & 0xff, hi: 0, bit64: 0 };
+  if (sort === "u32") return { lo: u.lo >>> 0, hi: 0, bit64: 0 };
+  if (sort === "u64") return { lo: u.lo >>> 0, hi: u.hi >>> 0, bit64: 0 };
+  return { lo: u.lo >>> 0, hi: u.hi >>> 0, bit64: u.bit64 & 1 };
+}
+
+export function cmpU65(a: U65, b: U65): number {
+  if (a.bit64 !== b.bit64) return a.bit64 < b.bit64 ? -1 : 1;
+  const ah = a.hi >>> 0;
+  const bh = b.hi >>> 0;
+  if (ah !== bh) return ah < bh ? -1 : 1;
+  const al = a.lo >>> 0;
+  const bl = b.lo >>> 0;
+  if (al !== bl) return al < bl ? -1 : 1;
+  return 0;
+}
+
+function addU65(a: U65, b: U65): U65 {
+  const loSum = (a.lo >>> 0) + (b.lo >>> 0);
+  const c1 = loSum >= U32_MOD ? 1 : 0;
+  const hiSum = (a.hi >>> 0) + (b.hi >>> 0) + c1;
+  const c2 = hiSum >= U32_MOD ? 1 : 0;
+  return {
+    lo: loSum >>> 0,
+    hi: hiSum >>> 0,
+    bit64: (a.bit64 + b.bit64 + c2) & 1,
+  };
+}
+
+function subU65(a: U65, b: U65): U65 {
+  const al = a.lo >>> 0;
+  const bl = b.lo >>> 0;
+  const b1 = al < bl ? 1 : 0;
+  const lo = (al - bl) >>> 0;
+  const ah = a.hi >>> 0;
+  const bh = b.hi >>> 0;
+  const diffHi = ah - bh - b1;
+  const b2 = diffHi < 0 ? 1 : 0;
+  return {
+    lo,
+    hi: diffHi >>> 0,
+    bit64: (a.bit64 - b.bit64 - b2) & 1,
+  };
+}
+
+function toSafeNumber(u: U65): number | null {
+  if (u.bit64 !== 0) return null;
+  if ((u.hi >>> 0) > 0x1fffff) return null;
+  return (u.hi >>> 0) * U32_MOD + (u.lo >>> 0);
+}
+
+function findScalar(list: readonly EvalScalarBinding[], name: string): EvalScalarBinding | null {
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i] as EvalScalarBinding;
+    if (item.name === name) return item;
+  }
+  return null;
+}
+
+function findBuffer(list: readonly EvalBufferCase[], name: string): EvalBufferCase | null {
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i] as EvalBufferCase;
+    if (item.name === name) return item;
+  }
+  return null;
+}
+
+function findLetVal(list: readonly { name: string; val: EvalVal }[], name: string): EvalVal | null {
+  for (let i = list.length - 1; i >= 0; i--) {
+    const item = list[i] as { name: string; val: EvalVal };
+    if (item.name === name) return item.val;
+  }
+  return null;
+}
+
+function findFold(list: readonly SpecFold[], name: string): SpecFold | null {
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i] as SpecFold;
+    if (item.name === name) return item;
+  }
+  return null;
+}
+
+function evalBinary(op: string, sort: SpecSort, a: U65, b: U65): EvalResult {
+  if (sort === "u65") {
+    if (op === "add") return okBv("u65", addU65(a, b));
+    if (op === "sub") return okBv("u65", subU65(a, b));
+    if (op === "bitand") return okBv("u65", { lo: (a.lo & b.lo) >>> 0, hi: (a.hi & b.hi) >>> 0, bit64: a.bit64 & b.bit64 });
+    if (op === "bitor") return okBv("u65", { lo: (a.lo | b.lo) >>> 0, hi: (a.hi | b.hi) >>> 0, bit64: a.bit64 | b.bit64 });
+    if (op === "bitxor") return okBv("u65", { lo: (a.lo ^ b.lo) >>> 0, hi: (a.hi ^ b.hi) >>> 0, bit64: a.bit64 ^ b.bit64 });
+    return err("eval-unsupported-u65-op", `operator '${op}' is not supported on sort u65 in concrete evaluator`);
+  }
+  if (sort === "u8" || sort === "u32") {
+    const mask = sort === "u8" ? 0xff : 0xffffffff;
+    const width = sort === "u8" ? 8 : 32;
+    const av = (a.lo & mask) >>> 0;
+    const bv = (b.lo & mask) >>> 0;
+    let out = 0;
+    if (op === "add") out = (av + bv) & mask;
+    else if (op === "sub") out = (av - bv) & mask;
+    else if (op === "mul") out = Math.imul(av, bv) & mask;
+    else if (op === "udiv") {
+      if (bv === 0) return err("eval-div-zero", `division by zero in ${sort} udiv`);
+      out = Math.floor(av / bv) & mask;
+    } else if (op === "urem") {
+      if (bv === 0) return err("eval-div-zero", `remainder by zero in ${sort} urem`);
+      out = (av % bv) & mask;
+    } else if (op === "bitand") out = (av & bv) & mask;
+    else if (op === "bitor") out = (av | bv) & mask;
+    else if (op === "bitxor") out = (av ^ bv) & mask;
+    else if (op === "shl") out = (av << (bv & (width - 1))) & mask;
+    else if (op === "lshr") out = (av >>> (bv & (width - 1))) & mask;
+    else if (op === "ashr") {
+      const signed = sort === "u8" ? ((av << 24) >> 24) : (av | 0);
+      out = (signed >> (bv & (width - 1))) & mask;
+    }
+    return okBv(sort, { lo: out >>> 0, hi: 0, bit64: 0 });
+  }
+  // Exact 64-bit via src/wasm/interp/i64.ts
+  if (op === "add") {
+    i64Add(a.lo, a.hi, b.lo, b.hi);
+    return okBv("u64", { lo: I64_OUT[0] as number, hi: I64_OUT[1] as number, bit64: 0 });
+  }
+  if (op === "sub") {
+    i64Sub(a.lo, a.hi, b.lo, b.hi);
+    return okBv("u64", { lo: I64_OUT[0] as number, hi: I64_OUT[1] as number, bit64: 0 });
+  }
+  if (op === "mul") {
+    i64Mul(a.lo, a.hi, b.lo, b.hi);
+    return okBv("u64", { lo: I64_OUT[0] as number, hi: I64_OUT[1] as number, bit64: 0 });
+  }
+  if (op === "udiv") {
+    const rc = i64DivU(a.lo, a.hi, b.lo, b.hi);
+    if (rc !== I64_OK) return err("eval-div-zero", "division by zero in u64 udiv");
+    return okBv("u64", { lo: I64_OUT[0] as number, hi: I64_OUT[1] as number, bit64: 0 });
+  }
+  if (op === "urem") {
+    const rc = i64RemU(a.lo, a.hi, b.lo, b.hi);
+    if (rc !== I64_OK) return err("eval-div-zero", "remainder by zero in u64 urem");
+    return okBv("u64", { lo: I64_OUT[0] as number, hi: I64_OUT[1] as number, bit64: 0 });
+  }
+  if (op === "bitand") return okBv("u64", { lo: (a.lo & b.lo) >>> 0, hi: (a.hi & b.hi) >>> 0, bit64: 0 });
+  if (op === "bitor") return okBv("u64", { lo: (a.lo | b.lo) >>> 0, hi: (a.hi | b.hi) >>> 0, bit64: 0 });
+  if (op === "bitxor") return okBv("u64", { lo: (a.lo ^ b.lo) >>> 0, hi: (a.hi ^ b.hi) >>> 0, bit64: 0 });
+  if (op === "shl") {
+    i64Shl(a.lo, a.hi, b.lo);
+    return okBv("u64", { lo: I64_OUT[0] as number, hi: I64_OUT[1] as number, bit64: 0 });
+  }
+  if (op === "lshr") {
+    i64ShrU(a.lo, a.hi, b.lo);
+    return okBv("u64", { lo: I64_OUT[0] as number, hi: I64_OUT[1] as number, bit64: 0 });
+  }
+  i64ShrS(a.lo, a.hi, b.lo);
+  return okBv("u64", { lo: I64_OUT[0] as number, hi: I64_OUT[1] as number, bit64: 0 });
+}
+
+function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
+  switch (expr.op) {
+    case "param": {
+      const sc = findScalar(env.caseData.scalars, expr.name);
+      if (sc !== null) return { ok: true, val: { sort: sc.sort, u: sc.value, b: sc.boolValue } };
+      const buf = findBuffer(env.caseData.buffers, expr.name);
+      if (buf !== null) return okBv("u64", buf.base);
+      return err("eval-missing-input", `missing input value for parameter '${expr.name}'`);
+    }
+    case "result": {
+      const res = findScalar(env.caseData.outputs, expr.name);
+      if (res === null) return err("eval-missing-output", `missing output value for result '${expr.name}'`);
+      return { ok: true, val: { sort: res.sort, u: res.value, b: res.boolValue } };
+    }
+    case "var": {
+      const v = findLetVal(env.vars, expr.name);
+      if (v === null) return err("eval-unbound-var", `unbound variable '${expr.name}'`);
+      return { ok: true, val: v };
+    }
+    case "let": {
+      const v = findLetVal(env.lets, expr.name);
+      if (v === null) return err("eval-unbound-let", `unbound let '${expr.name}'`);
+      return { ok: true, val: v };
+    }
+    case "acc":
+      if (env.acc === null) return err("eval-invalid", "acc outside fold");
+      return { ok: true, val: env.acc };
+    case "elem":
+      if (env.elem === null) return err("eval-invalid", "elem outside fold");
+      return { ok: true, val: env.elem };
+    case "lit":
+      return expr.sort === "bool" ? okBool(expr.boolValue) : okBv(expr.sort, expr.value);
+    case "bin": {
+      const a = evalExpr(expr.a, env);
+      if (!a.ok) return a;
+      const b = evalExpr(expr.b, env);
+      if (!b.ok) return b;
+      return evalBinary(expr.binOp, a.val.sort, a.val.u, b.val.u);
+    }
+    case "bitnot": {
+      const x = evalExpr(expr.x, env);
+      if (!x.ok) return x;
+      const inv: U65 = { lo: (~x.val.u.lo) >>> 0, hi: (~x.val.u.hi) >>> 0, bit64: x.val.u.bit64 ^ 1 };
+      return okBv(x.val.sort, maskToSort(inv, x.val.sort));
+    }
+    case "zext": {
+      const x = evalExpr(expr.x, env);
+      if (!x.ok) return x;
+      return okBv(expr.target, { lo: x.val.u.lo >>> 0, hi: x.val.u.hi >>> 0, bit64: x.val.u.bit64 });
+    }
+    case "trunc": {
+      const x = evalExpr(expr.x, env);
+      if (!x.ok) return x;
+      return okBv(expr.target, maskToSort(x.val.u, expr.target));
+    }
+    case "cmp": {
+      const a = evalExpr(expr.a, env);
+      if (!a.ok) return a;
+      const b = evalExpr(expr.b, env);
+      if (!b.ok) return b;
+      if (a.val.sort === "bool") {
+        const eq = a.val.b === b.val.b;
+        return okBool(expr.cmpOp === "eq" ? eq : !eq);
+      }
+      const c = cmpU65(a.val.u, b.val.u);
+      if (expr.cmpOp === "eq") return okBool(c === 0);
+      if (expr.cmpOp === "ne") return okBool(c !== 0);
+      if (expr.cmpOp === "ult") return okBool(c < 0);
+      if (expr.cmpOp === "ule") return okBool(c <= 0);
+      if (expr.cmpOp === "ugt") return okBool(c > 0);
+      return okBool(c >= 0);
+    }
+    case "and": {
+      for (let i = 0; i < expr.args.length; i++) {
+        const item = evalExpr(expr.args[i] as SpecExpr, env);
+        if (!item.ok) return item;
+        if (!item.val.b) return okBool(false);
+      }
+      return okBool(true);
+    }
+    case "or": {
+      for (let i = 0; i < expr.args.length; i++) {
+        const item = evalExpr(expr.args[i] as SpecExpr, env);
+        if (!item.ok) return item;
+        if (item.val.b) return okBool(true);
+      }
+      return okBool(false);
+    }
+    case "not": {
+      const x = evalExpr(expr.x, env);
+      if (!x.ok) return x;
+      return okBool(!x.val.b);
+    }
+    case "ite": {
+      const c = evalExpr(expr.cond, env);
+      if (!c.ok) return c;
+      return evalExpr(c.val.b ? expr.thenExpr : expr.elseExpr, env);
+    }
+    case "load": {
+      const buf = findBuffer(env.caseData.buffers, expr.ptr);
+      if (buf === null) return err("eval-missing-buffer", `missing buffer '${expr.ptr}'`);
+      const offRes = evalExpr(expr.off, env);
+      if (!offRes.ok) return offRes;
+      const offNum = toSafeNumber(offRes.val.u);
+      const bytes = expr.mem === "pre" ? buf.preBytes : buf.postBytes;
+      if (offNum === null || offNum < 0 || offNum + expr.width > bytes.length) {
+        return err(
+          "out-of-span-load",
+          `${expr.mem} load of ${String(expr.width)}B at ${expr.ptr}+${offNum === null ? "overflow" : String(offNum)} exceeds span ${String(bytes.length)}`,
+        );
+      }
+      if (expr.width === 1) {
+        return okBv("u8", { lo: bytes[offNum] as number, hi: 0, bit64: 0 });
+      }
+      const lo =
+        ((bytes[offNum] as number) |
+          ((bytes[offNum + 1] as number) << 8) |
+          ((bytes[offNum + 2] as number) << 16) |
+          ((bytes[offNum + 3] as number) << 24)) >>> 0;
+      const hi =
+        ((bytes[offNum + 4] as number) |
+          ((bytes[offNum + 5] as number) << 8) |
+          ((bytes[offNum + 6] as number) << 16) |
+          ((bytes[offNum + 7] as number) << 24)) >>> 0;
+      return okBv("u64", { lo, hi, bit64: 0 });
+    }
+    case "quant": {
+      const loRes = evalExpr(expr.lo, env);
+      if (!loRes.ok) return loRes;
+      const hiRes = evalExpr(expr.hi, env);
+      if (!hiRes.ok) return hiRes;
+      if (cmpU65(loRes.val.u, hiRes.val.u) >= 0) {
+        return okBool(expr.quant === "forall");
+      }
+      const diff = subU65(hiRes.val.u, loRes.val.u);
+      const count = toSafeNumber(diff);
+      if (count === null || count > env.maxIters) {
+        return err(
+          "concrete-eval-bound",
+          `${expr.quant} range exceeds concrete iteration cap ${String(env.maxIters)}`,
+        );
+      }
+      let cur = loRes.val.u;
+      const one = u65FromSafeInt(1);
+      for (let step = 0; step < count; step++) {
+        env.vars.push({ name: expr.varName, val: { sort: "u64", u: cur, b: false } });
+        const bRes = evalExpr(expr.body, env);
+        env.vars.pop();
+        if (!bRes.ok) return bRes;
+        if (expr.quant === "forall" && !bRes.val.b) return okBool(false);
+        if (expr.quant === "exists" && bRes.val.b) return okBool(true);
+        cur = addU65(cur, one);
+      }
+      return okBool(expr.quant === "forall");
+    }
+    case "fold_at": {
+      const fold = findFold(env.spec.folds, expr.name);
+      if (fold === null) return err("eval-invalid", `unknown fold '${expr.name}'`);
+      const buf = findBuffer(env.caseData.buffers, fold.ptr);
+      if (buf === null) return err("eval-missing-buffer", `missing fold buffer '${fold.ptr}'`);
+      const idxRes = evalExpr(expr.index, env);
+      if (!idxRes.ok) return idxRes;
+      const n = toSafeNumber(idxRes.val.u);
+      if (n === null || n > env.maxIters) {
+        return err("concrete-eval-bound", `fold '${fold.name}' index exceeds iteration cap ${String(env.maxIters)}`);
+      }
+      const elemWidth = fold.elem === "u8" ? 1 : 8;
+      if (n * elemWidth > buf.preBytes.length) {
+        return err("out-of-span-load", `fold '${fold.name}' reads ${String(n * elemWidth)}B past buffer span ${String(buf.preBytes.length)}`);
+      }
+      const initRes = evalExpr(fold.init, env);
+      if (!initRes.ok) return initRes;
+      let acc = initRes.val;
+      const prevAcc = env.acc;
+      const prevElem = env.elem;
+      for (let i = 0; i < n; i++) {
+        const off = i * elemWidth;
+        let elemVal: EvalVal;
+        if (elemWidth === 1) {
+          elemVal = { sort: "u8", u: { lo: buf.preBytes[off] as number, hi: 0, bit64: 0 }, b: false };
+        } else {
+          const lo =
+            ((buf.preBytes[off] as number) |
+              ((buf.preBytes[off + 1] as number) << 8) |
+              ((buf.preBytes[off + 2] as number) << 16) |
+              ((buf.preBytes[off + 3] as number) << 24)) >>> 0;
+          const hi =
+            ((buf.preBytes[off + 4] as number) |
+              ((buf.preBytes[off + 5] as number) << 8) |
+              ((buf.preBytes[off + 6] as number) << 16) |
+              ((buf.preBytes[off + 7] as number) << 24)) >>> 0;
+          elemVal = { sort: "u64", u: { lo, hi, bit64: 0 }, b: false };
+        }
+        env.acc = acc;
+        env.elem = elemVal;
+        const stepRes = evalExpr(fold.step, env);
+        if (!stepRes.ok) {
+          env.acc = prevAcc;
+          env.elem = prevElem;
+          return stepRes;
+        }
+        acc = stepRes.val;
+      }
+      env.acc = prevAcc;
+      env.elem = prevElem;
+      return { ok: true, val: acc };
+    }
+    case "mem_unchanged_all": {
+      for (let i = 0; i < env.caseData.buffers.length; i++) {
+        const buf = env.caseData.buffers[i] as EvalBufferCase;
+        if (buf.preBytes.length !== buf.postBytes.length) return okBool(false);
+        for (let j = 0; j < buf.preBytes.length; j++) {
+          if (buf.preBytes[j] !== buf.postBytes[j]) return okBool(false);
+        }
+      }
+      return okBool(true);
+    }
+    case "frame_outside": {
+      const offRes = evalExpr(expr.off, env);
+      if (!offRes.ok) return offRes;
+      const lenRes = evalExpr(expr.len, env);
+      if (!lenRes.ok) return lenRes;
+      const offNum = toSafeNumber(offRes.val.u);
+      const lenNum = toSafeNumber(lenRes.val.u);
+      if (offNum === null || lenNum === null) {
+        return err("concrete-eval-bound", "frame_outside bounds exceed safe integer");
+      }
+      for (let i = 0; i < env.caseData.buffers.length; i++) {
+        const buf = env.caseData.buffers[i] as EvalBufferCase;
+        if (buf.preBytes.length !== buf.postBytes.length) return okBool(false);
+        for (let j = 0; j < buf.preBytes.length; j++) {
+          const inAllowed = buf.name === expr.ptr && j >= offNum && j < offNum + lenNum;
+          if (!inAllowed && buf.preBytes[j] !== buf.postBytes[j]) return okBool(false);
+        }
+      }
+      return okBool(true);
+    }
+  }
+}
+
+function checkContractBounds(spec: RoutineSpec, c: ConcreteEvalCase): ClauseOutcome | null {
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    if (p.kind === "int") {
+      const sc = findScalar(c.scalars, p.name);
+      if (sc === null) {
+        return { kind: "requires", index: -1, ok: false, code: "eval-missing-input", message: `missing int parameter '${p.name}'` };
+      }
+      if (p.min !== null && cmpU65(sc.value, p.min) < 0) {
+        return { kind: "requires", index: -1, ok: false, code: "contract-precondition-failed", message: `parameter '${p.name}' below contract min` };
+      }
+      if (p.max !== null && cmpU65(sc.value, p.max) > 0) {
+        return { kind: "requires", index: -1, ok: false, code: "contract-precondition-failed", message: `parameter '${p.name}' above contract max` };
+      }
+    } else {
+      const buf = findBuffer(c.buffers, p.name);
+      if (buf === null) {
+        return { kind: "requires", index: -1, ok: false, code: "eval-missing-buffer", message: `missing pointer buffer '${p.name}'` };
+      }
+      if (!p.nullable && buf.base.lo === 0 && buf.base.hi === 0 && buf.base.bit64 === 0) {
+        return { kind: "requires", index: -1, ok: false, code: "contract-precondition-failed", message: `non-nullable pointer '${p.name}' is null` };
+      }
+      if (p.spanParam !== null) {
+        const sp = findScalar(c.scalars, p.spanParam);
+        if (sp !== null) {
+          const spNum = toSafeNumber(sp.value);
+          if (spNum === null || spNum > buf.preBytes.length) {
+            return {
+              kind: "requires",
+              index: -1,
+              ok: false,
+              code: "contract-precondition-failed",
+              message: `buffer '${p.name}' length (${String(buf.preBytes.length)}) is smaller than span parameter '${p.spanParam}'`,
+            };
+          }
+        }
+      }
+      if (p.fixedSpan !== null && buf.preBytes.length < p.fixedSpan) {
+        return {
+          kind: "requires",
+          index: -1,
+          ok: false,
+          code: "contract-precondition-failed",
+          message: `buffer '${p.name}' length (${String(buf.preBytes.length)}) is smaller than fixed span ${String(p.fixedSpan)}`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+export function evaluateCase(spec: RoutineSpec, c: ConcreteEvalCase, maxIters: number = DEFAULT_QUANTIFIER_CAP): CaseEvalOutcome {
+  const boundFail = checkContractBounds(spec, c);
+  if (boundFail !== null) {
+    return { name: c.name, ok: false, code: boundFail.code, message: boundFail.message, failedClause: boundFail };
+  }
+
+  const env: RuntimeEnv = {
+    spec,
+    caseData: c,
+    lets: [],
+    vars: [],
+    acc: null,
+    elem: null,
+    maxIters,
+  };
+
+  for (let i = 0; i < spec.lets.length; i++) {
+    const l = spec.lets[i] as (typeof spec.lets)[number];
+    const r = evalExpr(l.expr, env);
+    if (!r.ok) {
+      const clause: ClauseOutcome = { kind: "requires", index: -1, ok: false, code: r.code, message: r.message };
+      return { name: c.name, ok: false, code: r.code, message: r.message, failedClause: clause };
+    }
+    env.lets.push({ name: l.name, val: r.val });
+  }
+
+  for (let i = 0; i < spec.requires.length; i++) {
+    const r = evalExpr(spec.requires[i] as SpecExpr, env);
+    if (!r.ok) {
+      const clause: ClauseOutcome = { kind: "requires", index: i, ok: false, code: r.code, message: r.message };
+      return { name: c.name, ok: false, code: r.code, message: r.message, failedClause: clause };
+    }
+    if (!r.val.b) {
+      const clause: ClauseOutcome = { kind: "requires", index: i, ok: false, code: "requires-failed", message: `requires[${String(i)}] evaluated to false` };
+      return { name: c.name, ok: false, code: "requires-failed", message: clause.message, failedClause: clause };
+    }
+  }
+
+  for (let i = 0; i < spec.ensures.length; i++) {
+    const r = evalExpr(spec.ensures[i] as SpecExpr, env);
+    if (!r.ok) {
+      const clause: ClauseOutcome = { kind: "ensures", index: i, ok: false, code: r.code, message: r.message };
+      return { name: c.name, ok: false, code: r.code, message: r.message, failedClause: clause };
+    }
+    if (!r.val.b) {
+      const clause: ClauseOutcome = { kind: "ensures", index: i, ok: false, code: "ensures-failed", message: `ensures[${String(i)}] evaluated to false` };
+      return { name: c.name, ok: false, code: "ensures-failed", message: clause.message, failedClause: clause };
+    }
+  }
+
+  return { name: c.name, ok: true, code: "ok", message: "all requires and ensures clauses satisfied", failedClause: null };
+}
+
+function parseHexBytes(hex: string): Uint8Array | null {
+  if (hex.length % 2 !== 0) return null;
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    const hi = parseHexNibble(hex.charCodeAt(i * 2));
+    const lo = parseHexNibble(hex.charCodeAt(i * 2 + 1));
+    if (hi < 0 || lo < 0) return null;
+    out[i] = (hi << 4) | lo;
+  }
+  return out;
+}
+
+function parseHexNibble(c: number): number {
+  if (c >= 0x30 && c <= 0x39) return c - 0x30;
+  if (c >= 0x41 && c <= 0x46) return c - 0x41 + 10;
+  if (c >= 0x61 && c <= 0x66) return c - 0x61 + 10;
+  return -1;
+}
+
+function parseScalarJson(vNode: JsonValue, sort: SpecSort): { ok: true; u: U65; b: boolean } | { ok: false; message: string } {
+  if (sort === "bool") {
+    const b = asBool(vNode);
+    if (b === null) return { ok: false, message: "expected boolean value" };
+    return { ok: true, u: u65Zero(), b };
+  }
+  let u: U65 | null = null;
+  if (vNode.kind === "num") {
+    const n = asSafeInt(vNode);
+    if (n === null || n < 0) return { ok: false, message: "expected non-negative safe integer or string" };
+    u = u65FromSafeInt(n);
+  } else if (vNode.kind === "str") {
+    u = parseU65String(vNode.value);
+  }
+  if (u === null || !fitsSort(u, sort)) {
+    return { ok: false, message: `value does not fit sort ${sort}` };
+  }
+  return { ok: true, u, b: false };
+}
+
+function parseOneCase(spec: RoutineSpec, obj: JsonObject, index: number): { ok: true; item: ConcreteEvalCase } | { ok: false; message: string } {
+  const name = asString(objGet(obj, "name")) ?? `case_${String(index)}`;
+  const inputsObj = asObj(objGet(obj, "inputs"));
+  const expectedObj = asObj(objGet(obj, "expected"));
+  if (inputsObj === null || expectedObj === null) {
+    return { ok: false, message: `case '${name}' requires 'inputs' and 'expected' objects` };
+  }
+
+  const scalars: EvalScalarBinding[] = [];
+  const buffers: EvalBufferCase[] = [];
+  let nextBase = DEFAULT_BASE_STEP;
+
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    if (p.kind === "int") {
+      const vNode = objGet(inputsObj, p.name);
+      if (vNode === null) return { ok: false, message: `case '${name}' missing input '${p.name}'` };
+      const parsed = parseScalarJson(vNode, p.sort);
+      if (!parsed.ok) return { ok: false, message: `case '${name}' input '${p.name}': ${parsed.message}` };
+      scalars.push({ name: p.name, sort: p.sort, value: parsed.u, boolValue: parsed.b });
+    } else {
+      const hexStr = asString(objGet(inputsObj, p.name + "_hex"));
+      if (hexStr === null) return { ok: false, message: `case '${name}' missing buffer hex '${p.name}_hex'` };
+      const preBytes = parseHexBytes(hexStr);
+      if (preBytes === null) return { ok: false, message: `case '${name}' invalid hex in '${p.name}_hex'` };
+      const postHex = asString(objGet(expectedObj, p.name + "_post_hex"));
+      let postBytes = preBytes;
+      if (postHex !== null) {
+        const parsedPost = parseHexBytes(postHex);
+        if (parsedPost === null) return { ok: false, message: `case '${name}' invalid hex in '${p.name}_post_hex'` };
+        postBytes = parsedPost;
+      }
+      const baseNode = objGet(inputsObj, p.name + "_base");
+      let base = u65FromSafeInt(nextBase);
+      nextBase += DEFAULT_BASE_STEP;
+      if (baseNode !== null) {
+        const bParsed = parseScalarJson(baseNode, "u64");
+        if (!bParsed.ok) return { ok: false, message: `case '${name}' invalid '${p.name}_base': ${bParsed.message}` };
+        base = bParsed.u;
+      }
+      buffers.push({ name: p.name, base, preBytes, postBytes });
+    }
+  }
+
+  const outputs: EvalScalarBinding[] = [];
+  for (let i = 0; i < spec.returns.length; i++) {
+    const r = spec.returns[i] as SpecResult;
+    const vNode = objGet(expectedObj, r.name);
+    if (vNode === null) return { ok: false, message: `case '${name}' missing expected output '${r.name}'` };
+    // Convenience: allow `"offset_from": { "ptr": "buf", "offset": N }` or null for pointer returns
+    const vObj = asObj(vNode);
+    if (r.sort === "u64" && vObj !== null) {
+      const ptrName = asString(objGet(vObj, "ptr"));
+      const offNode = objGet(vObj, "offset");
+      if (ptrName !== null && offNode !== null) {
+        const buf = findBuffer(buffers, ptrName);
+        if (buf === null) return { ok: false, message: `case '${name}' unknown ptr '${ptrName}' in expected.${r.name}` };
+        const offP = parseScalarJson(offNode, "u64");
+        if (!offP.ok) return { ok: false, message: `case '${name}' invalid offset in expected.${r.name}` };
+        const addr = addU65(buf.base, offP.u);
+        outputs.push({ name: r.name, sort: "u64", value: { lo: addr.lo, hi: addr.hi, bit64: 0 }, boolValue: false });
+        continue;
+      }
+    }
+    const parsed = parseScalarJson(vNode, r.sort);
+    if (!parsed.ok) return { ok: false, message: `case '${name}' expected '${r.name}': ${parsed.message}` };
+    outputs.push({ name: r.name, sort: r.sort, value: parsed.u, boolValue: parsed.b });
+  }
+
+  return { ok: true, item: { name, scalars, buffers, outputs } };
+}
+
+export function evaluateCasesJson(
+  spec: RoutineSpec,
+  casesText: string,
+  maxIters: number = DEFAULT_QUANTIFIER_CAP,
+): EvalSuiteReport {
+  if (casesText.length > MAX_JSON_CHARS) {
+    return { ok: false, code: "cases-too-large", message: `cases file exceeds ${String(MAX_JSON_CHARS)} characters`, total: 0, passed: 0, failed: 0, maxIters, cases: [] };
+  }
+  const parsed = parseJson(casesText);
+  if (!parsed.ok) {
+    return { ok: false, code: "cases-parse-error", message: `${parsed.message} at offset ${String(parsed.offset)}`, total: 0, passed: 0, failed: 0, maxIters, cases: [] };
+  }
+  const root = asObj(parsed.value);
+  const arr = root === null ? null : asArr(objGet(root, "cases"));
+  if (arr === null) {
+    return { ok: false, code: "cases-invalid", message: "cases file must be an object with a 'cases' array", total: 0, passed: 0, failed: 0, maxIters, cases: [] };
+  }
+  const outcomes: CaseEvalOutcome[] = [];
+  let passed = 0;
+  let failed = 0;
+  for (let i = 0; i < arr.length; i++) {
+    const cObj = asObj(arr[i] as JsonValue);
+    if (cObj === null) {
+      return { ok: false, code: "cases-invalid", message: `cases[${String(i)}] must be an object`, total: arr.length, passed, failed, maxIters, cases: outcomes };
+    }
+    const parsedCase = parseOneCase(spec, cObj, i);
+    if (!parsedCase.ok) {
+      return { ok: false, code: "cases-invalid", message: parsedCase.message, total: arr.length, passed, failed, maxIters, cases: outcomes };
+    }
+    const outcome = evaluateCase(spec, parsedCase.item, maxIters);
+    if (outcome.ok) passed += 1;
+    else failed += 1;
+    outcomes.push(outcome);
+  }
+  const allOk = failed === 0;
+  return {
+    ok: allOk,
+    code: allOk ? "ok" : "spec-eval-failed",
+    message: allOk ? `${String(passed)}/${String(outcomes.length)} cases satisfied spec` : `${String(failed)}/${String(outcomes.length)} cases failed spec`,
+    total: outcomes.length,
+    passed,
+    failed,
+    maxIters,
+    cases: outcomes,
+  };
+}
