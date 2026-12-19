@@ -16,5 +16,5 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "scripts/third-decoder/**/*.ts", "scripts/wasm-lockstep/**/*.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "scripts/*.ts", "scripts/third-decoder/**/*.ts", "scripts/wasm-lockstep/**/*.ts"]
 }

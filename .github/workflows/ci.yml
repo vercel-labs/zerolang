@@ -45,6 +45,9 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck
 
+      - name: Check experimental isolation
+        run: pnpm run check:experimental
+
       - name: Build zero with scriptc --strict
         run: pnpm run build
 
