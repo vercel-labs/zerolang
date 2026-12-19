@@ -21,6 +21,7 @@ import {
   parseAndValidateSpec,
   parseProofHints,
   resolveSolver,
+  runSmt2,
 } from "../../src/experimental/prove/index.ts";
 import { ROOT, cli } from "../harness.ts";
 
@@ -653,5 +654,356 @@ test("L2 x86-64 SMT prover: deterministic VC emission, negative fail-closed chec
     }
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("L2 security and soundness regressions: all 6 Security Review findings and 2 Agent Review threads", () => {
+  const z3Info = resolveSolver("z3");
+  const hasZ3 = z3Info.ok;
+
+  function checkAllVcs(bytes: number[], specObj: unknown, hintsObj: unknown | null): {
+    emit: ReturnType<typeof emitX64ProofVcs>;
+    verdict: "PROVED" | "REFUTED" | "VACUOUS" | "NO_Z3" | "EMIT_ERR";
+  } {
+    const sp = parseAndValidateSpec(JSON.stringify(specObj), null);
+    if (!sp.ok) assert.fail(sp.message);
+    let hints = null;
+    if (hintsObj !== null) {
+      const hr = parseProofHints(JSON.stringify(hintsObj), sp.spec);
+      if (!hr.ok) assert.fail(hr.message);
+      hints = hr.hints;
+    }
+    const emit = emitX64ProofVcs(bytes, sp.spec, hints);
+    if (!emit.ok) return { emit, verdict: "EMIT_ERR" };
+    if (!hasZ3) return { emit, verdict: "NO_Z3" };
+    for (const vc of emit.vcs) {
+      const r = runSmt2("z3", vc.smt2, 5000);
+      if (vc.kind === "non_vacuity") {
+        if (r.status === "unsat") return { emit, verdict: "VACUOUS" };
+        assert.equal(r.status, "sat", `non_vacuity expected sat, got ${r.status}: ${r.detail}`);
+      } else {
+        if (r.status === "sat") return { emit, verdict: "REFUTED" };
+        assert.equal(r.status, "unsat", `VC ${vc.name} expected unsat, got ${r.status}: ${r.detail}`);
+      }
+    }
+    return { emit, verdict: "PROVED" };
+  }
+
+  // Finding 1: nested quantifiers with identical source var name get distinct scoped SMT binders
+  {
+    const nestedFalse = checkAllVcs([0xc3], {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "n", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{
+        op: "forall_u64",
+        var: "i",
+        lo: { op: "lit", sort: "u64", v: 0 },
+        hi: { op: "lit", sort: "u64", v: 3 },
+        body: {
+          op: "forall_u64",
+          var: "i",
+          lo: { op: "lit", sort: "u64", v: 0 },
+          hi: { op: "var", name: "i" },
+          body: { op: "lit", sort: "bool", v: false },
+        },
+      }],
+    }, null);
+    assert.equal(nestedFalse.emit.ok, true);
+    if (nestedFalse.emit.ok) {
+      const proofVc = nestedFalse.emit.vcs.find((v) => v.kind === "proof")!;
+      assert.match(proofVc.smt2, /\(forall \(\(qv_0 /);
+      assert.match(proofVc.smt2, /\(forall \(\(qv_1 /);
+      assert.match(proofVc.smt2, /\(bvult qv_1 qv_0\)/);
+    }
+    if (hasZ3) assert.equal(nestedFalse.verdict, "REFUTED");
+
+    const nestedTrue = checkAllVcs([0xc3], {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "n", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{
+        op: "forall_u64",
+        var: "i",
+        lo: { op: "lit", sort: "u64", v: 0 },
+        hi: { op: "lit", sort: "u64", v: 3 },
+        body: {
+          op: "forall_u64",
+          var: "i",
+          lo: { op: "lit", sort: "u64", v: 0 },
+          hi: { op: "var", name: "i" },
+          body: { op: "ult", a: { op: "var", name: "i" }, b: { op: "lit", sort: "u64", v: 2 } },
+        },
+      }],
+    }, null);
+    if (hasZ3) assert.equal(nestedTrue.verdict, "PROVED");
+  }
+
+  // Finding 2: 3-operand memory-immediate `imul rax, qword ptr [rdi], 5; ret` (`48 6b 07 05 c3`)
+  {
+    const imulBytes = [0x48, 0x6b, 0x07, 0x05, 0xc3];
+    const good = checkAllVcs(imulBytes, {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "p", kind: "ptr", elem: "u64", access: "read", fixed_span: 8 }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{
+        op: "eq",
+        a: { op: "result", name: "r" },
+        b: { op: "mul", a: { op: "load_u64", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 0 } }, b: { op: "lit", sort: "u64", v: 5 } },
+      }],
+    }, null);
+    assert.equal(good.emit.ok, true);
+    if (hasZ3) assert.equal(good.verdict, "PROVED");
+
+    // Wrong postcondition `r == mem * 6` must refute
+    const bad = checkAllVcs(imulBytes, {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "p", kind: "ptr", elem: "u64", access: "read", fixed_span: 8 }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{
+        op: "eq",
+        a: { op: "result", name: "r" },
+        b: { op: "mul", a: { op: "load_u64", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 0 } }, b: { op: "lit", sort: "u64", v: 6 } },
+      }],
+    }, null);
+    if (hasZ3) assert.equal(bad.verdict, "REFUTED");
+  }
+
+  // Finding 3: CPU-accurate shift/IMUL flags and unknown undefined flags
+  {
+    // 3a. `stc; mov eax, edi; shl eax, 1; jc +3; xor eax, eax; ret; mov eax, 1; ret`
+    // Bytes: f9 | 89 f8 | d1 e0 | 72 03 | 31 c0 | c3 | b8 01 00 00 00 | c3
+    const shlCfBytes = [0xf9, 0x89, 0xf8, 0xd1, 0xe0, 0x72, 0x03, 0x31, 0xc0, 0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3];
+    const shlCfOk = checkAllVcs(shlCfBytes, {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{
+        op: "eq",
+        a: { op: "result", name: "r" },
+        b: { op: "lshr", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 31 } },
+      }],
+    }, null);
+    assert.equal(shlCfOk.emit.ok, true);
+    if (hasZ3) assert.equal(shlCfOk.verdict, "PROVED");
+
+    const shlCfStale = checkAllVcs(shlCfBytes, {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 1 } }],
+    }, null);
+    if (hasZ3) assert.equal(shlCfStale.verdict, "REFUTED");
+
+    // 3b. `xor eax, eax; shl eax, 2; jo +3; xor eax, eax; ret; mov eax, 1; ret` -> OF undefined for count > 1, cannot prove r == 0
+    // Bytes: 31 c0 | c1 e0 02 | 70 03 | 31 c0 | c3 | b8 01 00 00 00 | c3
+    const shlUndefOf = checkAllVcs([0x31, 0xc0, 0xc1, 0xe0, 0x02, 0x70, 0x03, 0x31, 0xc0, 0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3], {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 0 } }],
+    }, null);
+    assert.equal(shlUndefOf.emit.ok, true);
+    if (shlUndefOf.emit.ok) {
+      assert.match(shlUndefOf.emit.vcs[1]!.smt2, /\(declare-const uf_\d+ Bool\)/);
+    }
+    if (hasZ3) assert.equal(shlUndefOf.verdict, "REFUTED");
+
+    // 3c. `xor eax, eax; imul eax, edi; jz +3; xor eax, eax; ret; mov eax, 1; ret` -> ZF undefined after IMUL, cannot prove r == 1
+    // Bytes: 31 c0 | 0f af c7 | 74 03 | 31 c0 | c3 | b8 01 00 00 00 | c3
+    const imulUndefZf = checkAllVcs([0x31, 0xc0, 0x0f, 0xaf, 0xc7, 0x74, 0x03, 0x31, 0xc0, 0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3], {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 1 } }],
+    }, null);
+    assert.equal(imulUndefZf.emit.ok, true);
+    if (hasZ3) assert.equal(imulUndefZf.verdict, "REFUTED");
+
+    // 3d. `mov eax, 0x40000000; imul eax, edi; jo +3; xor eax, eax; ret; mov eax, 1; ret` with x == 2 -> OF == 1 proved
+    // Bytes: b8 00 00 00 40 | 0f af c7 | 70 03 | 31 c0 | c3 | b8 01 00 00 00 | c3
+    const imulOfProved = checkAllVcs([0xb8, 0x00, 0x00, 0x00, 0x40, 0x0f, 0xaf, 0xc7, 0x70, 0x03, 0x31, 0xc0, 0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3], {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [{ op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 2 } }],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 1 } }],
+    }, null);
+    assert.equal(imulOfProved.emit.ok, true);
+    if (hasZ3) assert.equal(imulOfProved.verdict, "PROVED");
+  }
+
+  // Finding 4: chained `lets` share SMT constants linearly (no 2^N blowup) + fail-closed term-size budget
+  {
+    const letsObj: Record<string, unknown> = {
+      l0: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 1 } },
+    };
+    for (let i = 1; i <= 28; i++) {
+      const prev = "l" + String(i - 1);
+      letsObj["l" + String(i)] = { op: "add", a: { op: "let", name: prev }, b: { op: "let", name: prev } };
+    }
+    const t0 = Date.now();
+    const res = checkAllVcs([0x48, 0x89, 0xf8, 0xc3], {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      lets: letsObj,
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "x" } }],
+    }, null);
+    const dt = Date.now() - t0;
+    assert.equal(res.emit.ok, true);
+    assert.ok(dt < 5000, `28-step doubling let chain should be fast, took ${String(dt)}ms`);
+    if (res.emit.ok) {
+      assert.ok(res.emit.vcs[1]!.smt2.length < 16384, `shared let chain SMT should stay compact, got ${String(res.emit.vcs[1]!.smt2.length)} chars`);
+    }
+    if (hasZ3) assert.equal(res.verdict, "PROVED");
+
+    // Term-size budget fails closed on huge unshared expressions
+    const bigArgs: unknown[] = [];
+    for (let i = 0; i < 6000; i++) {
+      bigArgs.push({ op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: i } });
+    }
+    const bigSpec = parseAndValidateSpec(JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "or", args: bigArgs }],
+    }), null);
+    assert.equal(bigSpec.ok, true);
+    if (bigSpec.ok) {
+      const bigEmit = emitX64ProofVcs([0x48, 0x89, 0xf8, 0xc3], bigSpec.spec, null);
+      assert.equal(bigEmit.ok, false);
+      if (!bigEmit.ok) assert.equal(bigEmit.code, "prove-term-budget");
+    }
+  }
+
+  // Finding 5: two-cutpoint cycle `0x1 -> 0x4 -> 0x1` requires ranking on EVERY cyclic edge
+  {
+    // 0x0: nop (90); 0x1: jmp 0x4 (eb 01); 0x3: ret (c3); 0x4: jmp 0x1 (eb fb)
+    const twoCutLoop = [0x90, 0xeb, 0x01, 0xc3, 0xeb, 0xfb];
+    const loopSpecObj = {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: false }],
+    };
+    const noRank = checkAllVcs(twoCutLoop, loopSpecObj, {
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      invariants: [
+        { offset: "0x1", expr: { op: "lit", sort: "bool", v: true } },
+        { offset: "0x4", expr: { op: "lit", sort: "bool", v: true } },
+      ],
+    });
+    assert.equal(noRank.emit.ok, false);
+    if (!noRank.emit.ok) assert.equal(noRank.emit.code, "prove-missing-ranking");
+
+    const equalRank = checkAllVcs(twoCutLoop, loopSpecObj, {
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      invariants: [
+        { offset: "0x1", expr: { op: "lit", sort: "bool", v: true }, ranking: { op: "lit", sort: "u64", v: 1 } },
+        { offset: "0x4", expr: { op: "lit", sort: "bool", v: true }, ranking: { op: "lit", sort: "u64", v: 1 } },
+      ],
+    });
+    assert.equal(equalRank.emit.ok, true);
+    if (hasZ3) assert.equal(equalRank.verdict, "REFUTED");
+  }
+
+  // Finding 6: SMT-LIB2 injection blocked by schema validation, generated SMT names, and strict single-line solver parser
+  {
+    const badFold = parseAndValidateSpec(JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "n" },
+        { name: "n", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "r", sort: "u64" }],
+      folds: [{
+        name: 'f) (echo "unsat") (declare-fun g',
+        elem: "u8",
+        ptr: "p",
+        count: "n",
+        init: { op: "lit", sort: "u64", v: 0 },
+        step: { op: "acc" },
+      }],
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }), null);
+    assert.equal(badFold.ok, false);
+    if (!badFold.ok) assert.equal(badFold.code, "spec-invalid");
+
+    const badQuant = parseAndValidateSpec(JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "n", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{
+        op: "forall_u64",
+        var: 'i) (echo "unsat")',
+        lo: { op: "lit", sort: "u64", v: 0 },
+        hi: { op: "param", name: "n" },
+        body: { op: "lit", sort: "bool", v: true },
+      }],
+    }), null);
+    assert.equal(badQuant.ok, false);
+    if (!badQuant.ok) assert.equal(badQuant.code, "spec-invalid");
+
+    if (hasZ3) {
+      const forged = runSmt2("z3", '(echo "unsat")\n(assert true)\n(check-sat)\n', 5000);
+      assert.equal(forged.status, "error");
+    }
+  }
+
+  // Agent Review Thread 1 (PRRT_kwDOSejWrM7GjbMv): fold spec requiring len == 5 is NOT forced to len == 2 (not VACUOUS)
+  {
+    const len5Fold = checkAllVcs([0x31, 0xc0, 0xc3], {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "r", sort: "u64" }],
+      folds: [{
+        name: "zeros",
+        elem: "u8",
+        ptr: "p",
+        count: "len",
+        init: { op: "lit", sort: "u64", v: 0 },
+        step: { op: "acc" },
+      }],
+      requires: [{ op: "eq", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 5 } }],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "fold_at", name: "zeros", index: { op: "param", name: "len" } } }],
+    }, null);
+    assert.equal(len5Fold.emit.ok, true);
+    if (hasZ3) assert.equal(len5Fold.verdict, "PROVED");
+  }
+
+  // Agent Review Thread 2 (PRRT_kwDOSejWrM7GjbMz): spec shift count masks mod width (parity with spec-eval)
+  {
+    // `mov eax, edi; mov ecx, esi; shl eax, cl; ret` (`89 f8 89 f1 d3 e0 c3`)
+    const shlMask = checkAllVcs([0x89, 0xf8, 0x89, 0xf1, 0xd3, 0xe0, 0xc3], {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "x", kind: "int", sort: "u32" },
+        { name: "s", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [{ op: "eq", a: { op: "param", name: "s" }, b: { op: "lit", sort: "u32", v: 33 } }],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "shl", a: { op: "param", name: "x" }, b: { op: "param", name: "s" } } }],
+    }, null);
+    assert.equal(shlMask.emit.ok, true);
+    if (hasZ3) assert.equal(shlMask.verdict, "PROVED");
   }
 });

@@ -21,7 +21,7 @@
 import { toHex } from "../../src/verify/bytes.ts";
 import { classOfMnemonic } from "../../src/verify/cross-check.ts";
 import type { DecodedInsn, MemAccess } from "../../src/verify/decode-x64.ts";
-import { REG_K, REG_XMM, normalizeReg } from "../../src/verify/isa-profile.ts";
+import { REG_K, REG_XMM, REG_XMM_EXT, normalizeReg } from "../../src/verify/isa-profile.ts";
 import type { OracleInsn, OracleOperand } from "./oracle.ts";
 
 export type Field =
@@ -199,7 +199,7 @@ function operandProblem(ours: OurOperand, outside: OracleOperand, ignoreMemoryWi
       // while Zydis reports the accessed lane width (32, 64, or 128 bits) for scalar and
       // half-vector SSE forms. Memory operand widths and GPR widths still match exactly.
       const xmmLaneMatch =
-        REG_XMM.indexOf(ours.canonical) >= 0 &&
+        (REG_XMM.indexOf(ours.canonical) >= 0 || REG_XMM_EXT.indexOf(ours.canonical) >= 0) &&
         ours.bits === 128 &&
         (outside.bits === 32 || outside.bits === 64 || outside.bits === 128);
       if (!xmmLaneMatch) {

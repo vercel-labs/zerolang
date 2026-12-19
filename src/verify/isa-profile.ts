@@ -27,6 +27,7 @@ export const REG16: readonly string[] = X86_64_ARCH.gpr16;
 export const REG32: readonly string[] = X86_64_ARCH.gpr32;
 export const REG64: readonly string[] = X86_64_ARCH.gpr64;
 export const REG_XMM: readonly string[] = X86_64_ARCH.vectorRegs;
+export const REG_XMM_EXT: readonly string[] = X86_64_ARCH.vectorRegsExt;
 export const REG_YMM: readonly string[] = X86_64_ARCH.vectorRegs256;
 export const REG_ZMM: readonly string[] = X86_64_ARCH.vectorRegs512;
 /** The AVX-512 mask registers k0 through k7. */
@@ -35,7 +36,7 @@ export const REG_K: readonly string[] = X86_64_ARCH.maskRegs;
 export function vectorName(index: number, width: VectorWidth): string {
   if (width === 512) return REG_ZMM[index] as string;
   if (width === 256) return REG_YMM[index] as string;
-  return REG_XMM[index] as string;
+  return index < 16 ? (REG_XMM[index] as string) : (REG_XMM_EXT[index - 16] as string);
 }
 
 export function maskName(index: number): string {
@@ -43,7 +44,7 @@ export function maskName(index: number): string {
 }
 
 export function xmmName(index: number): string {
-  return REG_XMM[index] as string;
+  return index < 16 ? (REG_XMM[index] as string) : (REG_XMM_EXT[index - 16] as string);
 }
 
 export function regName(index: number, width: RegisterWidth, rexPresent: boolean): string {

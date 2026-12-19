@@ -43,6 +43,24 @@ function fail(code: string, message: string): SpecParseResult {
   return { ok: false, code, message };
 }
 
+/** Strict ASCII identifier check (`^[A-Za-z_][A-Za-z0-9_]{0,63}$`) for all spec names. */
+function isValidSpecIdent(s: string): boolean {
+  if (s.length === 0 || s.length > 64) return false;
+  const c0 = s.charCodeAt(0);
+  const startOk = (c0 >= 0x41 && c0 <= 0x5a) || (c0 >= 0x61 && c0 <= 0x7a) || c0 === 0x5f;
+  if (!startOk) return false;
+  for (let i = 1; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    const ok =
+      (c >= 0x41 && c <= 0x5a) ||
+      (c >= 0x61 && c <= 0x7a) ||
+      (c >= 0x30 && c <= 0x39) ||
+      c === 0x5f;
+    if (!ok) return false;
+  }
+  return true;
+}
+
 export function u65Zero(): U65 {
   return { lo: 0, hi: 0, bit64: 0 };
 }
@@ -263,7 +281,9 @@ function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam
     if (badKey !== null) return { ok: false, code: "spec-invalid", message: badKey };
     const name = asString(objGet(obj, "name"));
     const kind = asString(objGet(obj, "kind"));
-    if (name === null || name.length === 0) return { ok: false, code: "spec-invalid", message: `params[${String(i)}].name must be a non-empty string` };
+    if (name === null || !isValidSpecIdent(name)) {
+      return { ok: false, code: "spec-invalid", message: `params[${String(i)}].name must be a valid identifier` };
+    }
     for (let j = 0; j < out.length; j++) {
       if ((out[j] as SpecParam).name === name) return { ok: false, code: "spec-invalid", message: `duplicate parameter '${name}'` };
     }
@@ -316,8 +336,8 @@ function parseStandaloneReturns(arrVal: JsonValue): { ok: true; returns: SpecRes
     const name = asString(objGet(obj, "name"));
     const sRaw = asString(objGet(obj, "sort"));
     const sort = sRaw === null ? null : parseSort(sRaw);
-    if (name === null || name.length === 0 || sort === null) {
-      return { ok: false, code: "spec-type-error", message: `returns[${String(i)}] needs valid name and sort` };
+    if (name === null || !isValidSpecIdent(name) || sort === null) {
+      return { ok: false, code: "spec-type-error", message: `returns[${String(i)}] needs valid identifier name and sort` };
     }
     out.push({ name, sort });
   }
@@ -680,7 +700,9 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     const bad = checkAllowedKeys(obj, ["op", "var", "lo", "hi", "body"], op);
     if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
     const varName = asString(objGet(obj, "var"));
-    if (varName === null || varName.length === 0) return { ok: false, code: "spec-invalid", message: `${op}.var must be non-empty string` };
+    if (varName === null || !isValidSpecIdent(varName)) {
+      return { ok: false, code: "spec-invalid", message: `${op}.var must be a valid identifier` };
+    }
     const loVal = objGet(obj, "lo");
     const hiVal = objGet(obj, "hi");
     const bodyVal = objGet(obj, "body");
@@ -835,7 +857,7 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
       const elem = asString(objGet(fObj, "elem"));
       const ptr = asString(objGet(fObj, "ptr"));
       const count = asString(objGet(fObj, "count"));
-      if (name === null || name.length === 0) return fail("spec-invalid", `folds[${String(i)}].name must be string`);
+      if (name === null || !isValidSpecIdent(name)) return fail("spec-invalid", `folds[${String(i)}].name must be a valid identifier`);
       if (elem !== "u8" && elem !== "u64le") return fail("spec-type-error", `fold '${name}' elem must be 'u8' or 'u64le'`);
       if (ptr === null || count === null) return fail("spec-invalid", `fold '${name}' requires ptr and count parameter names`);
       const pPtr = lookupParam(params, ptr);
@@ -872,6 +894,7 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
     if (lObj === null) return fail("spec-invalid", "lets must be an object");
     for (let i = 0; i < lObj.keys.length; i++) {
       const name = lObj.keys[i] as string;
+      if (!isValidSpecIdent(name)) return fail("spec-invalid", `lets key '${name}' must be a valid identifier`);
       const exprVal = lObj.values[i] as JsonValue;
       const letEnv: TypeEnv = {
         params, returns, lets, folds, vars: [], allowResult: false, allowPostMem: false, accSort: null, elemSort: null,

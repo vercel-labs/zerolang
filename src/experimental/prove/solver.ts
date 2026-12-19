@@ -108,14 +108,28 @@ export function runSmt2(solver: ActiveSolver, smt2: string, timeoutMs: number): 
     return { status: "timeout", ms, detail: `${solver} killed by ${res.signal} after ${String(clamped)}ms` };
   }
 
-  const lines = (res.stdout ?? "").split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const tok = (lines[i] as string).trim();
-    if (tok === "unsat") return { status: "unsat", ms, detail: "unsat" };
-    if (tok === "sat") return { status: "sat", ms, detail: (res.stdout ?? "").trim().slice(0, 400) };
-    if (tok === "unknown") return { status: "unknown", ms, detail: (res.stdout ?? "").trim().slice(0, 400) };
-    if (tok === "timeout") return { status: "timeout", ms, detail: "timeout" };
+  const stderrTrim = (res.stderr ?? "").trim();
+  const rawLines = (res.stdout ?? "").split(/\r?\n/);
+  const nonEmpty: string[] = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const t = (rawLines[i] as string).trim();
+    if (t.length > 0) nonEmpty.push(t);
   }
-  const errDetail = ((res.stderr ?? "") + " " + (res.stdout ?? "")).trim().slice(0, 400);
-  return { status: "error", ms, detail: errDetail.length > 0 ? errDetail : `${solver} exited ${String(res.status)}` };
+  // Timeout exits non-zero on some solvers after printing a lone "timeout" or "unknown".
+  if (nonEmpty.length === 1 && nonEmpty[0] === "timeout" && stderrTrim.length === 0) {
+    return { status: "timeout", ms, detail: "timeout" };
+  }
+  if (res.status !== 0 || stderrTrim.length > 0) {
+    const errDetail = (stderrTrim + " " + nonEmpty.join(" ")).trim().slice(0, 400);
+    return { status: "error", ms, detail: errDetail.length > 0 ? errDetail : `${solver} exited ${String(res.status)}` };
+  }
+  // Fail closed unless stdout is one exact solver verdict line (prevents injected echo forgery).
+  if (nonEmpty.length === 1) {
+    const tok = nonEmpty[0] as string;
+    if (tok === "unsat") return { status: "unsat", ms, detail: "unsat" };
+    if (tok === "sat") return { status: "sat", ms, detail: "sat" };
+    if (tok === "unknown") return { status: "unknown", ms, detail: "unknown" };
+  }
+  const errDetail = nonEmpty.join(" | ").slice(0, 400);
+  return { status: "error", ms, detail: errDetail.length > 0 ? `unexpected solver output: ${errDetail}` : `${solver} produced no output` };
 }

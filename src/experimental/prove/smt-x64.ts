@@ -49,6 +49,9 @@ const ABI_PARAM_REGS: readonly string[] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9
 
 const MAX_ACYCLIC_STEPS = 256;
 const MAX_PATH_STATES = 64;
+const MAX_TERM_CHARS = 262_144;
+const MAX_VC_CHARS = 524_288;
+const MAX_TOTAL_SMT_CHARS = 4_194_304;
 
 type SubRegInfo = { base: string; part: "full64" | "low32" | "low16" | "low8" | "high8"; width: number };
 
@@ -158,7 +161,65 @@ type SymState = {
   of: string;
   pc: number;
   path: string[];
+  decls: string[];
+  defs: string[];
+  nextSym: { n: number };
+  termBudget: { remaining: number };
 };
+
+function chargeChars(budget: { remaining: number }, chars: number): boolean {
+  budget.remaining -= chars;
+  return budget.remaining >= 0;
+}
+
+function isAtomicTerm(expr: string): boolean {
+  return expr.indexOf("(") < 0;
+}
+
+function freshUndefBool(s: SymState): string {
+  const sym = "uf_" + String(s.nextSym.n);
+  s.nextSym.n += 1;
+  const decl = "(declare-const " + sym + " Bool)";
+  s.decls.push(decl);
+  chargeChars(s.termBudget, decl.length);
+  return sym;
+}
+
+function bindBv(s: SymState, w: number, expr: string): string {
+  if (isAtomicTerm(expr)) return expr;
+  const sym = "t_" + String(s.nextSym.n);
+  s.nextSym.n += 1;
+  const decl = "(declare-const " + sym + " (_ BitVec " + String(w) + "))";
+  const def = "(= " + sym + " " + expr + ")";
+  s.decls.push(decl);
+  s.defs.push(def);
+  chargeChars(s.termBudget, decl.length + def.length);
+  return sym;
+}
+
+function bindBool(s: SymState, expr: string): string {
+  if (isAtomicTerm(expr)) return expr;
+  const sym = "tb_" + String(s.nextSym.n);
+  s.nextSym.n += 1;
+  const decl = "(declare-const " + sym + " Bool)";
+  const def = "(= " + sym + " " + expr + ")";
+  s.decls.push(decl);
+  s.defs.push(def);
+  chargeChars(s.termBudget, decl.length + def.length);
+  return sym;
+}
+
+function bindMem(s: SymState, expr: string): string {
+  if (isAtomicTerm(expr)) return expr;
+  const sym = "tm_" + String(s.nextSym.n);
+  s.nextSym.n += 1;
+  const decl = "(declare-const " + sym + " (Array (_ BitVec 64) (_ BitVec 8)))";
+  const def = "(= " + sym + " " + expr + ")";
+  s.decls.push(decl);
+  s.defs.push(def);
+  chargeChars(s.termBudget, decl.length + def.length);
+  return sym;
+}
 
 function cloneState(st: SymState): SymState {
   const regs = new Map<string, string>();
@@ -175,10 +236,14 @@ function cloneState(st: SymState): SymState {
     of: st.of,
     pc: st.pc,
     path: st.path.slice(),
+    decls: st.decls.slice(),
+    defs: st.defs.slice(),
+    nextSym: st.nextSym,
+    termBudget: st.termBudget,
   };
 }
 
-function freshState(prefix: string, pc: number): { st: SymState; decls: string[] } {
+function freshState(prefix: string, pc: number, nextSym: { n: number }, termBudget: { remaining: number }): { st: SymState; decls: string[] } {
   const regs = new Map<string, string>();
   const decls: string[] = [];
   for (let i = 0; i < REG64_LIST.length; i++) {
@@ -197,7 +262,10 @@ function freshState(prefix: string, pc: number): { st: SymState; decls: string[]
   decls.push("(declare-const " + zf + " Bool)");
   decls.push("(declare-const " + sf + " Bool)");
   decls.push("(declare-const " + of + " Bool)");
-  return { st: { regs, mem, cf, zf, sf, of, pc, path: [] }, decls };
+  return {
+    st: { regs, mem, cf, zf, sf, of, pc, path: [], decls: [], defs: [], nextSym, termBudget },
+    decls,
+  };
 }
 
 function readReg(st: SymState, name: string): string | null {
@@ -215,17 +283,19 @@ function writeReg(st: SymState, name: string, val: string): boolean {
   const info = lookupSubReg(name);
   if (info === null) return false;
   const old = st.regs.get(info.base) as string;
+  let nextVal: string;
   if (info.part === "full64") {
-    st.regs.set(info.base, val);
+    nextVal = val;
   } else if (info.part === "low32") {
-    st.regs.set(info.base, "((_ zero_extend 32) " + val + ")");
+    nextVal = "((_ zero_extend 32) " + val + ")";
   } else if (info.part === "low16") {
-    st.regs.set(info.base, "(concat ((_ extract 63 16) " + old + ") " + val + ")");
+    nextVal = "(concat ((_ extract 63 16) " + old + ") " + val + ")";
   } else if (info.part === "low8") {
-    st.regs.set(info.base, "(concat ((_ extract 63 8) " + old + ") " + val + ")");
+    nextVal = "(concat ((_ extract 63 8) " + old + ") " + val + ")";
   } else {
-    st.regs.set(info.base, "(concat ((_ extract 63 16) " + old + ") " + val + " ((_ extract 7 0) " + old + "))");
+    nextVal = "(concat ((_ extract 63 16) " + old + ") " + val + " ((_ extract 7 0) " + old + "))";
   }
+  st.regs.set(info.base, bindBv(st, 64, nextVal));
   return true;
 }
 
@@ -272,32 +342,39 @@ function storeMem(mem: string, addr: string, val: string, nb: number): string {
   return cur;
 }
 
-function setFlagsAdd(st: SymState, a: string, b: string, r: string, w: number): void {
+function setFlagsAdd(st: SymState, aRaw: string, bRaw: string, rRaw: string, w: number): void {
+  const a = bindBv(st, w, aRaw);
+  const b = bindBv(st, w, bRaw);
+  const r = bindBv(st, w, rRaw);
   const sumExt = "(bvadd ((_ zero_extend 1) " + a + ") ((_ zero_extend 1) " + b + "))";
-  st.cf = "(= ((_ extract " + String(w) + " " + String(w) + ") " + sumExt + ") #b1)";
-  st.zf = "(= " + r + " " + bvLit(0, w) + ")";
-  st.sf = "(= ((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ") #b1)";
+  st.cf = bindBool(st, "(= ((_ extract " + String(w) + " " + String(w) + ") " + sumExt + ") #b1)");
+  st.zf = bindBool(st, "(= " + r + " " + bvLit(0, w) + ")");
+  st.sf = bindBool(st, "(= ((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ") #b1)");
   const sa = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + a + ")";
   const sb = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + b + ")";
   const sr = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ")";
-  st.of = "(and (= " + sa + " " + sb + ") (not (= " + sr + " " + sa + ")))";
+  st.of = bindBool(st, "(and (= " + sa + " " + sb + ") (not (= " + sr + " " + sa + ")))");
 }
 
-function setFlagsSub(st: SymState, a: string, b: string, r: string, w: number): void {
-  st.cf = "(bvult " + a + " " + b + ")";
-  st.zf = "(= " + r + " " + bvLit(0, w) + ")";
-  st.sf = "(= ((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ") #b1)";
+function setFlagsSub(st: SymState, aRaw: string, bRaw: string, rRaw: string, w: number): void {
+  const a = bindBv(st, w, aRaw);
+  const b = bindBv(st, w, bRaw);
+  const r = bindBv(st, w, rRaw);
+  st.cf = bindBool(st, "(bvult " + a + " " + b + ")");
+  st.zf = bindBool(st, "(= " + r + " " + bvLit(0, w) + ")");
+  st.sf = bindBool(st, "(= ((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ") #b1)");
   const sa = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + a + ")";
   const sb = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + b + ")";
   const sr = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ")";
-  st.of = "(and (not (= " + sa + " " + sb + ")) (not (= " + sr + " " + sa + ")))";
+  st.of = bindBool(st, "(and (not (= " + sa + " " + sb + ")) (not (= " + sr + " " + sa + ")))");
 }
 
-function setFlagsLogic(st: SymState, r: string, w: number): void {
+function setFlagsLogic(st: SymState, rRaw: string, w: number): void {
+  const r = bindBv(st, w, rRaw);
   st.cf = "false";
   st.of = "false";
-  st.zf = "(= " + r + " " + bvLit(0, w) + ")";
-  st.sf = "(= ((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ") #b1)";
+  st.zf = bindBool(st, "(= " + r + " " + bvLit(0, w) + ")");
+  st.sf = bindBool(st, "(= ((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ") #b1)");
 }
 
 function evalCond(st: SymState, cond: string): string | null {
@@ -368,16 +445,16 @@ function stepInsn(st: SymState, ins: DecodedInsn): StepResult {
     if (reg === undefined) return { ok: false, code: "prove-unmodeled-insn", message: `push without register at 0x${ins.offset.toString(16)}` };
     const v = s.regs.get(reg);
     if (v === undefined) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled push reg '${reg}'` };
-    const newRsp = "(bvsub " + (s.regs.get("rsp") as string) + " " + bv64Int(8) + ")";
+    const newRsp = bindBv(s, 64, "(bvsub " + (s.regs.get("rsp") as string) + " " + bv64Int(8) + ")");
     s.regs.set("rsp", newRsp);
-    s.mem = storeMem(s.mem, newRsp, v, 8);
+    s.mem = bindMem(s, storeMem(s.mem, newRsp, v, 8));
     return { ok: true, next: [s] };
   }
   if (op === "pop") {
     if (ins.dstReg === null) return { ok: false, code: "prove-unmodeled-insn", message: `pop without dstReg at 0x${ins.offset.toString(16)}` };
     const curRsp = s.regs.get("rsp") as string;
     const val = loadMem(s.mem, curRsp, 8);
-    s.regs.set("rsp", "(bvadd " + curRsp + " " + bv64Int(8) + ")");
+    s.regs.set("rsp", bindBv(s, 64, "(bvadd " + curRsp + " " + bv64Int(8) + ")"));
     if (!writeReg(s, ins.dstReg, val)) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled pop dst '${ins.dstReg}'` };
     return { ok: true, next: [s] };
   }
@@ -402,7 +479,7 @@ function stepInsn(st: SymState, ins: DecodedInsn): StepResult {
       if (ins.srcReg !== null) sv = readReg(s, ins.srcReg);
       else if (ins.immediate !== null) sv = bvLit(ins.immediate, mem.width * 8);
       if (sv === null) return { ok: false, code: "prove-unmodeled-insn", message: `mov store missing source/immediate at 0x${ins.offset.toString(16)}` };
-      s.mem = storeMem(s.mem, addr, sv, mem.width);
+      s.mem = bindMem(s, storeMem(s.mem, bindBv(s, 64, addr), bindBv(s, mem.width * 8, sv), mem.width));
       return { ok: true, next: [s] };
     }
     if (ins.dstReg !== null && ins.srcReg !== null) {
@@ -476,9 +553,9 @@ function stepInsn(st: SymState, ins: DecodedInsn): StepResult {
       }
     }
     if (a === null || b === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op} operands at 0x${ins.offset.toString(16)}` };
-    const r = "(" + bvOp + " " + a + " " + b + ")";
+    const r = bindBv(s, dstWidth, "(" + bvOp + " " + a + " " + b + ")");
     if (dstAddr !== null && mem !== null) {
-      s.mem = storeMem(s.mem, dstAddr, r, mem.width);
+      s.mem = bindMem(s, storeMem(s.mem, bindBv(s, 64, dstAddr), r, mem.width));
     } else if (ins.dstReg !== null) {
       if (!writeReg(s, ins.dstReg, r)) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op} dst` };
     }
@@ -550,22 +627,80 @@ function stepInsn(st: SymState, ins: DecodedInsn): StepResult {
 
   if (op === "shl" || op === "shr" || op === "sar") {
     if (ins.dstReg === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled mem ${op}` };
-    const a = readReg(s, ins.dstReg);
-    if (a === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op}` };
+    const aRaw = readReg(s, ins.dstReg);
+    if (aRaw === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled ${op}` };
+    const a = bindBv(s, w, aRaw);
     const mask = w === 64 ? 63 : 31;
-    let cnt: string;
-    if (ins.immediate !== null) {
-      cnt = bvLit(ins.immediate & mask, w);
-    } else {
-      const cl = "((_ extract 7 0) " + (s.regs.get("rcx") as string) + ")";
-      cnt = "((_ zero_extend " + String(w - 8) + ") (bvand " + cl + " " + bvLit(mask, 8) + "))";
-    }
     const bvOp = op === "shl" ? "bvshl" : op === "shr" ? "bvlshr" : "bvashr";
-    const r = "(" + bvOp + " " + a + " " + cnt + ")";
+    const zero = bvLit(0, w);
+    const one = bvLit(1, w);
+    const msbA = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + a + ")";
+
+    if (ins.immediate !== null) {
+      const k = ins.immediate & mask;
+      const cnt = bvLit(k, w);
+      const r = bindBv(s, w, "(" + bvOp + " " + a + " " + cnt + ")");
+      writeReg(s, ins.dstReg, r);
+      if (k === 0) {
+        // Intel SDM: count == 0 leaves all flags unchanged.
+        return { ok: true, next: [s] };
+      }
+      const msbR = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ")";
+      s.zf = bindBool(s, "(= " + r + " " + zero + ")");
+      s.sf = bindBool(s, "(= " + msbR + " #b1)");
+      if (k <= w) {
+        const km1 = bvLit(k - 1, w);
+        const cfExpr =
+          op === "shl"
+            ? "(= ((_ extract " + String(w - 1) + " " + String(w - 1) + ") (bvshl " + a + " " + km1 + ")) #b1)"
+            : "(= ((_ extract 0 0) (" + bvOp + " " + a + " " + km1 + ")) #b1)";
+        s.cf = bindBool(s, cfExpr);
+      } else {
+        s.cf = freshUndefBool(s);
+      }
+      if (k === 1) {
+        const ofExpr =
+          op === "shl"
+            ? "(not (= " + msbR + " " + msbA + "))"
+            : op === "shr"
+              ? "(= " + msbA + " #b1)"
+              : "false";
+        s.of = bindBool(s, ofExpr);
+      } else {
+        s.of = freshUndefBool(s);
+      }
+      return { ok: true, next: [s] };
+    }
+
+    const cl = "((_ extract 7 0) " + (s.regs.get("rcx") as string) + ")";
+    const maskedCl = "(bvand " + cl + " " + bvLit(mask, 8) + ")";
+    const cnt = bindBv(s, w, w === 8 ? maskedCl : "((_ zero_extend " + String(w - 8) + ") " + maskedCl + ")");
+    const r = bindBv(s, w, "(" + bvOp + " " + a + " " + cnt + ")");
     writeReg(s, ins.dstReg, r);
-    const isZeroCnt = "(= " + cnt + " " + bvLit(0, w) + ")";
-    s.zf = "(ite " + isZeroCnt + " " + st.zf + " (= " + r + " " + bvLit(0, w) + "))";
-    s.sf = "(ite " + isZeroCnt + " " + st.sf + " (= ((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ") #b1))";
+    const msbR = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ")";
+    const isZero = "(= " + cnt + " " + zero + ")";
+    const isOne = "(= " + cnt + " " + one + ")";
+    const cntM1 = "(bvsub " + cnt + " " + one + ")";
+    const definedCf =
+      op === "shl"
+        ? "(= ((_ extract " + String(w - 1) + " " + String(w - 1) + ") (bvshl " + a + " " + cntM1 + ")) #b1)"
+        : "(= ((_ extract 0 0) (" + bvOp + " " + a + " " + cntM1 + ")) #b1)";
+    const definedOf1 =
+      op === "shl"
+        ? "(not (= " + msbR + " " + msbA + "))"
+        : op === "shr"
+          ? "(= " + msbA + " #b1)"
+          : "false";
+    s.zf = bindBool(s, "(ite " + isZero + " " + st.zf + " (= " + r + " " + zero + "))");
+    s.sf = bindBool(s, "(ite " + isZero + " " + st.sf + " (= " + msbR + " #b1))");
+    if (w === 32 || w === 64) {
+      s.cf = bindBool(s, "(ite " + isZero + " " + st.cf + " " + definedCf + ")");
+    } else {
+      const undefCf = freshUndefBool(s);
+      s.cf = bindBool(s, "(ite " + isZero + " " + st.cf + " (ite (bvule " + cnt + " " + bvLit(w, w) + ") " + definedCf + " " + undefCf + "))");
+    }
+    const undefOf = freshUndefBool(s);
+    s.of = bindBool(s, "(ite " + isZero + " " + st.of + " (ite " + isOne + " " + definedOf1 + " " + undefOf + "))");
     return { ok: true, next: [s] };
   }
 
@@ -594,22 +729,49 @@ function stepInsn(st: SymState, ins: DecodedInsn): StepResult {
   }
 
   if (op === "imul" && ins.dstReg !== null) {
-    const a = readReg(s, ins.dstReg);
-    let b: string | null = null;
-    if (ins.srcReg !== null && ins.immediate !== null) {
-      const sr = readReg(s, ins.srcReg);
-      if (sr === null) return { ok: false, code: "prove-unmodeled-insn", message: "unmodeled imul src" };
-      const r = "(bvmul " + sr + " " + bvLit(ins.immediate, w) + ")";
-      writeReg(s, ins.dstReg, r);
-      return { ok: true, next: [s] };
+    let lhsRaw: string | null = null;
+    let rhsRaw: string | null = null;
+    if (ins.immediate !== null) {
+      // Three-operand IMUL: `imul r, r/m, imm` -> `r = r/m * imm`
+      rhsRaw = bvLit(ins.immediate, w);
+      if (ins.srcReg !== null) {
+        lhsRaw = readReg(s, ins.srcReg);
+      } else if (mem !== null) {
+        if (mem.width * 8 !== w) {
+          return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled imul mem width at 0x${ins.offset.toString(16)}` };
+        }
+        const addr = calcAddr(s, mem);
+        if (addr !== null) lhsRaw = loadMem(s.mem, bindBv(s, 64, addr), mem.width);
+      } else {
+        lhsRaw = readReg(s, ins.dstReg);
+      }
+    } else {
+      // Two-operand IMUL: `imul r, r/m` -> `r = r * r/m`
+      lhsRaw = readReg(s, ins.dstReg);
+      if (ins.srcReg !== null) {
+        rhsRaw = readReg(s, ins.srcReg);
+      } else if (mem !== null) {
+        if (mem.width * 8 !== w) {
+          return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled imul mem width at 0x${ins.offset.toString(16)}` };
+        }
+        const addr = calcAddr(s, mem);
+        if (addr !== null) rhsRaw = loadMem(s.mem, bindBv(s, 64, addr), mem.width);
+      }
     }
-    if (ins.srcReg !== null) b = readReg(s, ins.srcReg);
-    else if (mem !== null) {
-      const addr = calcAddr(s, mem);
-      if (addr !== null) b = loadMem(s.mem, addr, mem.width);
+    if (lhsRaw === null || rhsRaw === null) {
+      return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled imul at 0x${ins.offset.toString(16)}` };
     }
-    if (a === null || b === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled imul at 0x${ins.offset.toString(16)}` };
-    writeReg(s, ins.dstReg, "(bvmul " + a + " " + b + ")");
+    const lhs = bindBv(s, w, lhsRaw);
+    const rhs = bindBv(s, w, rhsRaw);
+    const r = bindBv(s, w, "(bvmul " + lhs + " " + rhs + ")");
+    writeReg(s, ins.dstReg, r);
+    // Intel SDM IMUL: CF=OF=1 iff signed full 2w-bit product differs from sign-extended w-bit result; ZF/SF undefined.
+    const fullProd = "(bvmul ((_ sign_extend " + String(w) + ") " + lhs + ") ((_ sign_extend " + String(w) + ") " + rhs + "))";
+    const ovf = bindBool(s, "(not (= ((_ sign_extend " + String(w) + ") " + r + ") " + fullProd + "))");
+    s.cf = ovf;
+    s.of = ovf;
+    s.zf = freshUndefBool(s);
+    s.sf = freshUndefBool(s);
     return { ok: true, next: [s] };
   }
 
@@ -627,6 +789,8 @@ type LowerCtx = {
   accTerm: string | null;
   elemTerm: string | null;
   foldFnNames: Map<string, string>;
+  nextQuantId: { n: number };
+  termBudget: { remaining: number };
 };
 
 function findParam(spec: RoutineSpec, name: string): SpecParam | null {
@@ -706,6 +870,14 @@ function exprSort(expr: SpecExpr, spec: RoutineSpec): SpecSort {
 }
 
 function lowerExpr(expr: SpecExpr, ctx: LowerCtx): string | null {
+  if (ctx.termBudget.remaining < 0) return null;
+  const out = lowerExprInner(expr, ctx);
+  if (out === null) return null;
+  if (!chargeChars(ctx.termBudget, out.length)) return null;
+  return out;
+}
+
+function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): string | null {
   switch (expr.op) {
     case "param": {
       const regName = ctx.paramBindings.get(expr.name);
@@ -739,6 +911,12 @@ function lowerExpr(expr: SpecExpr, ctx: LowerCtx): string | null {
         add: "bvadd", sub: "bvsub", mul: "bvmul", udiv: "bvudiv", urem: "bvurem",
         bitand: "bvand", bitor: "bvor", bitxor: "bvxor", shl: "bvshl", lshr: "bvlshr", ashr: "bvashr",
       };
+      if (expr.binOp === "shl" || expr.binOp === "lshr" || expr.binOp === "ashr") {
+        // Match `spec-eval` shift-count masking (`b & (width - 1)`).
+        const w = sortWidth(exprSort(expr.a, ctx.spec));
+        const maskedB = "(bvand " + b + " " + bvLit(w - 1, w) + ")";
+        return "(" + (opMap[expr.binOp] as string) + " " + a + " " + maskedB + ")";
+      }
       return "(" + (opMap[expr.binOp] as string) + " " + a + " " + b + ")";
     }
     case "bitnot": {
@@ -810,7 +988,8 @@ function lowerExpr(expr: SpecExpr, ctx: LowerCtx): string | null {
       const lo = lowerExpr(expr.lo, ctx);
       const hi = lowerExpr(expr.hi, ctx);
       if (lo === null || hi === null) return null;
-      const qv = "qv_" + expr.varName;
+      const qv = "qv_" + String(ctx.nextQuantId.n);
+      ctx.nextQuantId.n += 1;
       const prev = ctx.vars.get(expr.varName);
       ctx.vars.set(expr.varName, qv);
       const body = lowerExpr(expr.body, ctx);
@@ -836,7 +1015,9 @@ function lowerExpr(expr: SpecExpr, ctx: LowerCtx): string | null {
       }
       const rsp0 = ctx.entryState.regs.get("rsp") as string;
       const lo = "(bvsub " + rsp0 + " " + bv64Int(privBytes) + ")";
-      return "(forall ((fa (_ BitVec 64))) (=> (or (bvult fa " + lo + ") (bvuge fa " + rsp0 + ")) (= (select " + ctx.curState.mem + " fa) (select " + ctx.entryState.mem + " fa))))";
+      const fa = "fa_" + String(ctx.nextQuantId.n);
+      ctx.nextQuantId.n += 1;
+      return "(forall ((" + fa + " (_ BitVec 64))) (=> (or (bvult " + fa + " " + lo + ") (bvuge " + fa + " " + rsp0 + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))";
     }
     case "frame_outside": {
       const baseReg = ctx.paramBindings.get(expr.ptr);
@@ -847,7 +1028,9 @@ function lowerExpr(expr: SpecExpr, ctx: LowerCtx): string | null {
       if (base === null || off === null || len === null) return null;
       const wLo = "(bvadd " + base + " " + off + ")";
       const wHi = "(bvadd " + wLo + " " + len + ")";
-      return "(forall ((fa (_ BitVec 64))) (=> (or (bvult fa " + wLo + ") (bvuge fa " + wHi + ")) (= (select " + ctx.curState.mem + " fa) (select " + ctx.entryState.mem + " fa))))";
+      const fa = "fa_" + String(ctx.nextQuantId.n);
+      ctx.nextQuantId.n += 1;
+      return "(forall ((" + fa + " (_ BitVec 64))) (=> (or (bvult " + fa + " " + wLo + ") (bvuge " + fa + " " + wHi + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))";
     }
     case "reg":
       return readReg(ctx.curState, expr.name);
@@ -939,6 +1122,13 @@ function runAcyclic(
     nextSeen.add(st.pc);
     const stepped = stepInsn(st, ins);
     if (!stepped.ok) return stepped;
+    if (st.termBudget.remaining < 0) {
+      return {
+        ok: false,
+        code: "prove-term-budget",
+        message: `symbolic term size exceeded ${String(MAX_TERM_CHARS)} chars near offset 0x${st.pc.toString(16)}`,
+      };
+    }
     for (let i = 0; i < stepped.next.length; i++) {
       work.push({ st: stepped.next[i] as SymState, steps: item.steps + 1, seen: nextSeen });
       if (work.length + exits.length > MAX_PATH_STATES) {
@@ -953,9 +1143,65 @@ function runAcyclic(
   return { ok: true, exits };
 }
 
-function makeVc(name: string, kind: SmtVcKind, lines: string[]): SmtVc {
+function makeVc(name: string, kind: SmtVcKind, lines: string[]): SmtVc | null {
   const smt2 = lines.join("\n") + "\n";
+  if (smt2.length > MAX_VC_CHARS) return null;
   return { name, kind, smt2, sha256: sha256Text(smt2) };
+}
+
+/**
+ * Computes strongly connected components of the cutpoint transition graph using Tarjan's
+ * algorithm. An edge `(u -> v)` lies on a cycle iff `u === v` or `sccOf(u) === sccOf(v)`.
+ */
+function computeCutpointSccs(nodes: readonly number[], adj: Map<number, Set<number>>): Map<number, number> {
+  const index = new Map<number, number>();
+  const lowlink = new Map<number, number>();
+  const onStack = new Set<number>();
+  const stack: number[] = [];
+  const sccOf = new Map<number, number>();
+  let nextIdx = 0;
+  let nextScc = 0;
+
+  function strongConnect(v: number): void {
+    index.set(v, nextIdx);
+    lowlink.set(v, nextIdx);
+    nextIdx += 1;
+    stack.push(v);
+    onStack.add(v);
+
+    const neighbors = adj.get(v);
+    if (neighbors !== undefined) {
+      for (const w of neighbors) {
+        if (!index.has(w)) {
+          strongConnect(w);
+          const lv = lowlink.get(v) as number;
+          const lw = lowlink.get(w) as number;
+          if (lw < lv) lowlink.set(v, lw);
+        } else if (onStack.has(w)) {
+          const lv = lowlink.get(v) as number;
+          const iw = index.get(w) as number;
+          if (iw < lv) lowlink.set(v, iw);
+        }
+      }
+    }
+
+    if ((lowlink.get(v) as number) === (index.get(v) as number)) {
+      const id = nextScc;
+      nextScc += 1;
+      while (stack.length > 0) {
+        const w = stack.pop() as number;
+        onStack.delete(w);
+        sccOf.set(w, id);
+        if (w === v) break;
+      }
+    }
+  }
+
+  for (let i = 0; i < nodes.length; i++) {
+    const v = nodes[i] as number;
+    if (!index.has(v)) strongConnect(v);
+  }
+  return sccOf;
 }
 
 export function emitX64ProofVcs(
@@ -990,7 +1236,9 @@ export function emitX64ProofVcs(
   }
 
   const { paramBindings, retBindings } = buildBindings(spec, hints);
-  const entry = freshState("s0", 0);
+  const nextSym = { n: 0 };
+  const termBudget = { remaining: MAX_TERM_CHARS };
+  const entry = freshState("s0", 0, nextSym, termBudget);
   const foldFnNames = new Map<string, string>();
   const baseHeader: string[] = [
     "(set-option :produce-models false)",
@@ -1046,6 +1294,7 @@ export function emitX64ProofVcs(
   }
 
   // Declare guarded fold functions + axioms (`n < count`, `count < 2^64 - 1`)
+  const nextQuantId = { n: 0 };
   const ctxBase: LowerCtx = {
     spec,
     entryState: entry.st,
@@ -1057,12 +1306,14 @@ export function emitX64ProofVcs(
     accTerm: null,
     elemTerm: null,
     foldFnNames,
+    nextQuantId,
+    termBudget,
   };
   const foldAxioms: string[] = [];
-  const foldWitnessAsserts: string[] = [];
   for (let i = 0; i < spec.folds.length; i++) {
     const f = spec.folds[i] as SpecFold;
-    const fnName = "fold_" + f.name;
+    // Always use generated sequential SMT identifiers so untrusted spec names never reach SMT-LIB2.
+    const fnName = "fold_" + String(i);
     foldFnNames.set(f.name, fnName);
     baseHeader.push("(declare-fun " + fnName + " ((_ BitVec 64)) " + smtSortOf(f.sort) + ")");
     const cntReg = paramBindings.get(f.count);
@@ -1074,51 +1325,78 @@ export function emitX64ProofVcs(
     }
     preAsserts.push("(bvult " + cntTerm + " #xffffffffffffffff)");
     const initTerm = lowerExpr(f.init, ctxBase);
-    if (initTerm === null) return { ok: false, code: "prove-lower-error", message: `cannot lower fold '${f.name}' init` };
+    if (initTerm === null) {
+      return termBudget.remaining < 0
+        ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering fold '${f.name}' init` }
+        : { ok: false, code: "prove-lower-error", message: `cannot lower fold '${f.name}' init` };
+    }
     foldAxioms.push("(= (" + fnName + " " + bv64Int(0) + ") " + initTerm + ")");
     const elemWidth = f.elem === "u8" ? 1 : 8;
-    const stepIdx = "fn_n";
+    const stepIdx = "fn_" + String(i);
     const stepOff = elemWidth === 1 ? stepIdx : "(bvmul " + stepIdx + " " + bv64Int(8) + ")";
     ctxBase.accTerm = "(" + fnName + " " + stepIdx + ")";
     ctxBase.elemTerm = loadMem(entry.st.mem, "(bvadd " + ptrTerm + " " + stepOff + ")", elemWidth);
     const stepTerm = lowerExpr(f.step, ctxBase);
     ctxBase.accTerm = null;
     ctxBase.elemTerm = null;
-    if (stepTerm === null) return { ok: false, code: "prove-lower-error", message: `cannot lower fold '${f.name}' step` };
+    if (stepTerm === null) {
+      return termBudget.remaining < 0
+        ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering fold '${f.name}' step` }
+        : { ok: false, code: "prove-lower-error", message: `cannot lower fold '${f.name}' step` };
+    }
     foldAxioms.push(
       "(forall ((" + stepIdx + " (_ BitVec 64))) (=> (bvult " + stepIdx + " " + cntTerm + ") (= (" + fnName + " (bvadd " + stepIdx + " " + bv64Int(1) + ")) " + stepTerm + ")))",
     );
-    // Finite witness `count == 2` so non-vacuity `sat` check finishes in ms even with MBQI
-    foldWitnessAsserts.push("(= " + cntTerm + " " + bv64Int(2) + ")");
   }
 
-  // Lower lets
+  // Share `lets` as declared SMT constants (`let_I`) so chained lets stay O(N) instead of O(2^N).
   for (let i = 0; i < spec.lets.length; i++) {
     const l = spec.lets[i] as (typeof spec.lets)[number];
     const t = lowerExpr(l.expr, ctxBase);
-    if (t === null) return { ok: false, code: "prove-lower-error", message: `cannot lower let '${l.name}'` };
-    ctxBase.letTerms.set(l.name, t);
+    if (t === null) {
+      return termBudget.remaining < 0
+        ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering let '${l.name}'` }
+        : { ok: false, code: "prove-lower-error", message: `cannot lower let '${l.name}'` };
+    }
+    const letSym = "let_" + String(i);
+    baseHeader.push("(declare-const " + letSym + " " + smtSortOf(l.sort) + ")");
+    preAsserts.push("(= " + letSym + " " + t + ")");
+    ctxBase.letTerms.set(l.name, letSym);
   }
 
   // Lower requires
   for (let i = 0; i < spec.requires.length; i++) {
     const req = lowerExpr(spec.requires[i] as SpecExpr, ctxBase);
-    if (req === null) return { ok: false, code: "prove-lower-error", message: `cannot lower requires[${String(i)}]` };
+    if (req === null) {
+      return termBudget.remaining < 0
+        ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering requires[${String(i)}]` }
+        : { ok: false, code: "prove-lower-error", message: `cannot lower requires[${String(i)}]` };
+    }
     preAsserts.push(req);
   }
 
   const vcs: SmtVc[] = [];
+  let totalSmtChars = 0;
+  function pushVc(name: string, kind: SmtVcKind, lines: string[]): { ok: true } | { ok: false; code: string; message: string } {
+    const vc = makeVc(name, kind, lines);
+    if (vc === null || totalSmtChars + vc.smt2.length > MAX_TOTAL_SMT_CHARS) {
+      return { ok: false, code: "prove-term-budget", message: `SMT-LIB2 output exceeded size budget on VC '${name}'` };
+    }
+    totalSmtChars += vc.smt2.length;
+    vcs.push(vc);
+    return { ok: true };
+  }
 
-  // VC 0: Non-vacuity check (MUST be `sat`)
+  // VC 0: Non-vacuity check (MUST be `sat`; never constrains fold counts to a fixed value)
   const nvLines: string[] = [...baseHeader];
   for (let i = 0; i < preAsserts.length; i++) nvLines.push("(assert " + (preAsserts[i] as string) + ")");
   for (let i = 0; i < foldAxioms.length; i++) nvLines.push("(assert " + (foldAxioms[i] as string) + ")");
-  for (let i = 0; i < foldWitnessAsserts.length; i++) nvLines.push("(assert " + (foldWitnessAsserts[i] as string) + ")");
   nvLines.push("(check-sat)");
-  vcs.push(makeVc("vc_non_vacuity", "non_vacuity", nvLines));
+  const nvPush = pushVc("vc_non_vacuity", "non_vacuity", nvLines);
+  if (!nvPush.ok) return nvPush;
 
   function lowerPost(curState: SymState): string | null {
-    const ctx: LowerCtx = { ...ctxBase, curState };
+    const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
     const clauses: string[] = [];
     for (let i = 0; i < spec.ensures.length; i++) {
       const c = lowerExpr(spec.ensures[i] as SpecExpr, ctx);
@@ -1130,13 +1408,13 @@ export function emitX64ProofVcs(
   }
 
   function lowerInv(inv: HintInvariant, curState: SymState): string | null {
-    const ctx: LowerCtx = { ...ctxBase, curState };
+    const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
     return lowerExpr(inv.expr, ctx);
   }
 
   function lowerRank(inv: HintInvariant, curState: SymState): string | null {
     if (inv.ranking === null) return null;
-    const ctx: LowerCtx = { ...ctxBase, curState };
+    const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
     return lowerExpr(inv.ranking, ctx);
   }
 
@@ -1155,29 +1433,71 @@ export function emitX64ProofVcs(
       goal = lowerInv(inv, ex);
       tag = "inv_" + ex.pc.toString(16);
     }
-    if (goal === null) return { ok: false, code: "prove-lower-error", message: `cannot lower goal for entry_${String(i)}_${tag}` };
-    const lines: string[] = [...baseHeader];
+    if (goal === null) {
+      return termBudget.remaining < 0
+        ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on entry_${String(i)}_${tag}` }
+        : { ok: false, code: "prove-lower-error", message: `cannot lower goal for entry_${String(i)}_${tag}` };
+    }
+    const lines: string[] = [...baseHeader, ...ex.decls];
     for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
     for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
+    for (let k = 0; k < ex.defs.length; k++) lines.push("(assert " + (ex.defs[k] as string) + ")");
     for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
     lines.push("(assert (not " + goal + "))");
     lines.push("(check-sat)");
-    vcs.push(makeVc("vc_entry_" + String(i) + "_" + tag, "proof", lines));
+    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines);
+    if (!pushed.ok) return pushed;
   }
 
-  // Cutpoint / loop VCs: for every invariant offset -> {cutpoints, ret}
-  if (hints !== null) {
+  // Cutpoint / loop VCs: first symbolically execute all cutpoints to build the cutpoint CFG,
+  // compute SCCs, and require strict ranking decrease on EVERY cyclic edge (including multi-cutpoint cycles).
+  if (hints !== null && hints.invariants.length > 0) {
+    type CutRun = {
+      inv: HintInvariant;
+      lpDecls: string[];
+      preInv: string;
+      preRank: string | null;
+      exits: SymState[];
+    };
+    const cutRuns: CutRun[] = [];
+    const cutNodes: number[] = [];
+    const adj = new Map<number, Set<number>>();
+
     for (let h = 0; h < hints.invariants.length; h++) {
       const inv = hints.invariants[h] as HintInvariant;
-      const lp = freshState("sl_" + inv.offset.toString(16), inv.offset);
+      const lp = freshState("sl_" + inv.offset.toString(16), inv.offset, nextSym, termBudget);
       const preInv = lowerInv(inv, lp.st);
-      if (preInv === null) return { ok: false, code: "prove-lower-error", message: `cannot lower invariant at 0x${inv.offset.toString(16)}` };
+      if (preInv === null) {
+        return termBudget.remaining < 0
+          ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on invariant 0x${inv.offset.toString(16)}` }
+          : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at 0x${inv.offset.toString(16)}` };
+      }
       const preRank = lowerRank(inv, lp.st);
-
+      if (inv.ranking !== null && preRank === null) {
+        return termBudget.remaining < 0
+          ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on ranking 0x${inv.offset.toString(16)}` }
+          : { ok: false, code: "prove-lower-error", message: `cannot lower ranking at 0x${inv.offset.toString(16)}` };
+      }
       const lpRun = runAcyclic(insnMap, lp.st, stopOffsets);
       if (!lpRun.ok) return lpRun;
+      const targets = new Set<number>();
       for (let i = 0; i < lpRun.exits.length; i++) {
         const ex = lpRun.exits[i] as SymState;
+        if (ex.pc !== -1) targets.add(ex.pc);
+      }
+      cutNodes.push(inv.offset);
+      adj.set(inv.offset, targets);
+      cutRuns.push({ inv, lpDecls: lp.decls, preInv, preRank, exits: lpRun.exits });
+    }
+
+    const sccOf = computeCutpointSccs(cutNodes, adj);
+
+    for (let h = 0; h < cutRuns.length; h++) {
+      const cr = cutRuns[h] as CutRun;
+      const inv = cr.inv;
+      const srcScc = sccOf.get(inv.offset);
+      for (let i = 0; i < cr.exits.length; i++) {
+        const ex = cr.exits[i] as SymState;
         let goal: string | null = null;
         let tag = "ret";
         if (ex.pc === -1) {
@@ -1186,32 +1506,44 @@ export function emitX64ProofVcs(
           const dstInv = invByOffset.get(ex.pc);
           if (dstInv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at 0x${ex.pc.toString(16)}` };
           const postInv = lowerInv(dstInv, ex);
-          if (postInv === null) return { ok: false, code: "prove-lower-error", message: `cannot lower invariant at 0x${ex.pc.toString(16)}` };
-          // Every loop back-edge to the same cutpoint MUST discharge a strict termination ranking measure!
-          if (ex.pc === inv.offset) {
+          if (postInv === null) {
+            return termBudget.remaining < 0
+              ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on invariant 0x${ex.pc.toString(16)}` }
+              : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at 0x${ex.pc.toString(16)}` };
+          }
+          // Every edge lying on ANY cycle in the cutpoint graph (self-loop or multi-cutpoint SCC)
+          // MUST strictly decrease a well-founded unsigned 64-bit termination ranking measure.
+          const isCyclicEdge = ex.pc === inv.offset || (srcScc !== undefined && sccOf.get(ex.pc) === srcScc);
+          if (isCyclicEdge) {
             const postRank = lowerRank(dstInv, ex);
-            if (preRank === null || postRank === null) {
+            if (cr.preRank === null || postRank === null) {
               return {
                 ok: false,
                 code: "prove-missing-ranking",
-                message: `loop back-edge at 0x${inv.offset.toString(16)} requires a termination ranking measure in proof.json`,
+                message: `cyclic cutpoint edge 0x${inv.offset.toString(16)} -> 0x${ex.pc.toString(16)} requires termination ranking measures on both cutpoints in proof.json`,
               };
             }
-            goal = "(and " + postInv + " (bvult " + postRank + " " + preRank + "))";
+            goal = "(and " + postInv + " (bvult " + postRank + " " + cr.preRank + "))";
           } else {
             goal = postInv;
           }
           tag = "inv_" + ex.pc.toString(16);
         }
-        if (goal === null) return { ok: false, code: "prove-lower-error", message: `cannot lower goal for loop 0x${inv.offset.toString(16)}` };
-        const lines: string[] = [...baseHeader, ...lp.decls];
+        if (goal === null) {
+          return termBudget.remaining < 0
+            ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on loop 0x${inv.offset.toString(16)}` }
+            : { ok: false, code: "prove-lower-error", message: `cannot lower goal for loop 0x${inv.offset.toString(16)}` };
+        }
+        const lines: string[] = [...baseHeader, ...cr.lpDecls, ...ex.decls];
         for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
         for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
-        lines.push("(assert " + preInv + ")");
+        lines.push("(assert " + cr.preInv + ")");
+        for (let k = 0; k < ex.defs.length; k++) lines.push("(assert " + (ex.defs[k] as string) + ")");
         for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
         lines.push("(assert (not " + goal + "))");
         lines.push("(check-sat)");
-        vcs.push(makeVc("vc_loop_" + inv.offset.toString(16) + "_" + String(i) + "_" + tag, "proof", lines));
+        const pushed = pushVc("vc_loop_" + inv.offset.toString(16) + "_" + String(i) + "_" + tag, "proof", lines);
+        if (!pushed.ok) return pushed;
       }
     }
   }

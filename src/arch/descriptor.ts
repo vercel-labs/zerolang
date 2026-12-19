@@ -59,6 +59,7 @@ export type ArchDescriptor = {
   gpr8: readonly string[];
   gpr8NoRex: readonly string[];
   vectorRegs: readonly string[];
+  vectorRegsExt: readonly string[];
   vectorRegs256: readonly string[];
   vectorRegs512: readonly string[];
   maskRegs: readonly string[];
@@ -111,6 +112,9 @@ const X64_REG64: readonly string[] = [
 const X64_REG_XMM: readonly string[] = [
   "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
   "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+];
+
+const X64_REG_XMM_EXT: readonly string[] = [
   "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "xmm22", "xmm23",
   "xmm24", "xmm25", "xmm26", "xmm27", "xmm28", "xmm29", "xmm30", "xmm31",
 ];
@@ -231,6 +235,7 @@ export const X86_64_ARCH: ArchDescriptor = {
   gpr8: X64_REG8,
   gpr8NoRex: X64_REG8_NO_REX,
   vectorRegs: X64_REG_XMM,
+  vectorRegsExt: X64_REG_XMM_EXT,
   vectorRegs256: X64_REG_YMM,
   vectorRegs512: X64_REG_ZMM,
   maskRegs: X64_REG_K,
@@ -332,6 +337,7 @@ export const AARCH64_ARCH: ArchDescriptor = {
   gpr8: [],
   gpr8NoRex: [],
   vectorRegs: ARM64_DESC_VEC,
+  vectorRegsExt: [],
   vectorRegs256: [],
   vectorRegs512: [],
   maskRegs: [],
@@ -507,7 +513,9 @@ export function archWidthOfReg(arch: ArchDescriptor, name: string): OperandWidth
       if (name === X64_REG32[i]) return 32;
       if (name === X64_REG16[i]) return 16;
       if (name === X64_REG8[i]) return 8;
-      if (name === X64_REG_XMM[i]) return 128;
+      if (name === X64_REG_XMM[i] || name === X64_REG_XMM_EXT[i]) return 128;
+    }
+    for (let i = 0; i < 32; i++) {
       if (name === X64_REG_YMM[i]) return 256;
       if (name === X64_REG_ZMM[i]) return 512;
     }

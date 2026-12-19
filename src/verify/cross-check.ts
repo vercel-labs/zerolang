@@ -152,6 +152,7 @@ function registerSpellings(): Map<string, RegSpelling> {
   addAll(X86_64_ARCH.gpr8NoRex, true);
   addAll(X86_64_ARCH.gpr8, true);
   addAll(X86_64_ARCH.vectorRegs, false);
+  addAll(X86_64_ARCH.vectorRegsExt, false);
   addAll(X86_64_ARCH.vectorRegs256, false);
   addAll(X86_64_ARCH.vectorRegs512, false);
   addAll(X86_64_ARCH.maskRegs, false);
