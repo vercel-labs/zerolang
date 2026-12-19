@@ -243,6 +243,7 @@ test("negative evaluator fixtures fail closed: out-of-span load, iteration cap, 
 });
 
 test("CLI opt-in isolation and end-to-end spec-check, spec-fmt, spec-eval commands", () => {
+  // CLI opt-in isolation and end-to-end spec-check, spec-fmt, spec-eval commands
   const specPath = join(FIXTURES, "0grep-count_lf_scalar.spec.json");
   const casesPath = join(FIXTURES, "0grep-count_lf_scalar.cases.json");
 
@@ -271,4 +272,176 @@ test("CLI opt-in isolation and end-to-end spec-check, spec-fmt, spec-eval comman
   assert.equal(evJson.ok, true);
   assert.equal(evJson.experimental, "prove");
   assert.equal(evJson.passed, 5);
+});
+
+test("security regression: nested quantifiers share one global evaluation work budget", () => {
+  // 3 nested forall_u64 over [0, 100) = 1,000,000 steps; each single range (100) is far below 65536
+  const nestedSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "n", kind: "int", sort: "u64" }],
+      returns: [{ name: "ok", sort: "bool" }],
+      requires: [],
+      ensures: [
+        {
+          op: "forall_u64",
+          var: "i",
+          lo: { op: "lit", sort: "u64", v: 0 },
+          hi: { op: "param", name: "n" },
+          body: {
+            op: "forall_u64",
+            var: "j",
+            lo: { op: "lit", sort: "u64", v: 0 },
+            hi: { op: "param", name: "n" },
+            body: {
+              op: "forall_u64",
+              var: "k",
+              lo: { op: "lit", sort: "u64", v: 0 },
+              hi: { op: "param", name: "n" },
+              body: { op: "result", name: "ok" },
+            },
+          },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(nestedSpec.ok, true);
+  if (!nestedSpec.ok) return;
+  const t0 = Date.now();
+  const rep = evaluateCasesJson(
+    nestedSpec.spec,
+    JSON.stringify({ cases: [{ name: "cubic_100", inputs: { n: 100 }, expected: { ok: true } }] }),
+  );
+  const elapsedMs = Date.now() - t0;
+  assert.equal(rep.ok, false);
+  assert.equal(rep.cases[0]?.code, "concrete-eval-bound");
+  assert.ok(elapsedMs < 5000, `expected fast shared-budget stop, took ${String(elapsedMs)}ms`);
+});
+
+test("review regressions: arithmetic span_bytes, oversized buffer reads, fold_at past count, disjoint_pairs", () => {
+  // 1. Arithmetic span_bytes from catalog/core/sort_u64@0.0.0/contract.json: mul(param(count), 8)
+  const sortContract = readFileSync(join(ROOT, "catalog/core/sort_u64@0.0.0/contract.json"), "utf8");
+  const sortSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "load_u8", mem: "pre", ptr: "arr", off: { op: "lit", sort: "u64", v: 16 } }, b: { op: "lit", sort: "u8", v: 0 } }],
+    }),
+    sortContract,
+  );
+  assert.equal(sortSpec.ok, true, sortSpec.ok ? "" : sortSpec.message);
+  if (sortSpec.ok) {
+    // Undersized buffer (12B < count*8 = 16B) rejected
+    const under = evaluateCasesJson(
+      sortSpec.spec,
+      JSON.stringify({ cases: [{ name: "undersized", inputs: { arr_hex: "00".repeat(12), count: 2 }, expected: {} }] }),
+    );
+    assert.equal(under.ok, false);
+    assert.equal(under.cases[0]?.code, "contract-precondition-failed");
+
+    // Oversized fixture buffer (24B) cannot read past declared span (count*8 = 16B)
+    const pastSpan = evaluateCasesJson(
+      sortSpec.spec,
+      JSON.stringify({ cases: [{ name: "past_span", inputs: { arr_hex: "00".repeat(24), count: 2 }, expected: {} }] }),
+    );
+    assert.equal(pastSpan.ok, false);
+    assert.equal(pastSpan.cases[0]?.code, "out-of-span-load");
+  }
+
+  // 2. Oversized fixture buffer with span_param: load_u8 past declared len fails closed
+  const spanLoadSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "b", sort: "u8" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 4 } }, b: { op: "result", name: "b" } }],
+    }),
+    null,
+  );
+  assert.equal(spanLoadSpec.ok, true);
+  if (spanLoadSpec.ok) {
+    const rep = evaluateCasesJson(
+      spanLoadSpec.spec,
+      JSON.stringify({ cases: [{ name: "oversized_buf", inputs: { p_hex: "0102030405060708090a", len: 3 }, expected: { b: 5 } }] }),
+    );
+    assert.equal(rep.ok, false);
+    assert.equal(rep.cases[0]?.code, "out-of-span-load");
+  }
+
+  // 3. fold_at index past declared fold count fails closed even if buffer has extra bytes
+  const foldPastSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "c", sort: "u64" }],
+      folds: [
+        {
+          name: "lf_count",
+          elem: "u8",
+          ptr: "p",
+          count: "len",
+          init: { op: "lit", sort: "u64", v: 0 },
+          step: { op: "add", a: { op: "acc" }, b: { op: "lit", sort: "u64", v: 1 } },
+        },
+      ],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "c" }, b: { op: "fold_at", name: "lf_count", index: { op: "lit", sort: "u64", v: 4 } } }],
+    }),
+    null,
+  );
+  assert.equal(foldPastSpec.ok, true);
+  if (foldPastSpec.ok) {
+    const rep = evaluateCasesJson(
+      foldPastSpec.spec,
+      JSON.stringify({ cases: [{ name: "fold_past_count", inputs: { p_hex: "0a0a0a0a0a0a", len: 2 }, expected: { c: 4 } }] }),
+    );
+    assert.equal(rep.ok, false);
+    assert.equal(rep.cases[0]?.code, "out-of-span-load");
+  }
+
+  // 4. memory.disjoint_pairs enforced on catalog/core/memcpy@0.0.0/contract.json
+  const memcpyContract = readFileSync(join(ROOT, "catalog/core/memcpy@0.0.0/contract.json"), "utf8");
+  const memcpySpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "dst_out" }, b: { op: "param", name: "dst" } }],
+    }),
+    memcpyContract,
+  );
+  assert.equal(memcpySpec.ok, true, memcpySpec.ok ? "" : memcpySpec.message);
+  if (memcpySpec.ok) {
+    const okRep = evaluateCasesJson(
+      memcpySpec.spec,
+      JSON.stringify({
+        cases: [{
+          name: "disjoint",
+          inputs: { dst_hex: "00000000", src_hex: "01020304", len: 4, dst_base: "0x10000", src_base: "0x20000" },
+          expected: { dst_out: "0x10000", dst_post_hex: "01020304" },
+        }],
+      }),
+    );
+    assert.equal(okRep.ok, true, JSON.stringify(okRep));
+
+    const overlapRep = evaluateCasesJson(
+      memcpySpec.spec,
+      JSON.stringify({
+        cases: [{
+          name: "overlapping",
+          inputs: { dst_hex: "00000000", src_hex: "01020304", len: 4, dst_base: "0x10000", src_base: "0x10002" },
+          expected: { dst_out: "0x10000", dst_post_hex: "01020304" },
+        }],
+      }),
+    );
+    assert.equal(overlapRep.ok, false);
+    assert.equal(overlapRep.cases[0]?.code, "contract-precondition-failed");
+  }
 });

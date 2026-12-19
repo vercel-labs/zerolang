@@ -28,5 +28,6 @@ export {
   type SpecParseSuccess,
   type SpecResult,
   type SpecSort,
+  type SpecSpanExpr,
   type U65,
 } from "./types.ts";

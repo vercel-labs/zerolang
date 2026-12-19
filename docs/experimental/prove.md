@@ -36,6 +36,9 @@ zero --experimental=prove spec-eval  --spec <path> --cases <path> [--contract <p
 - **Stack-aware frame rule:** `mem_unchanged_all` and `frame_outside` cover all memory
   outside declared writable parameter spans and outside the routine's private stack
   window `[rsp0 - abi.stack_bytes - red_zone_bytes, rsp0)`.
-- **Fail-closed concrete evaluation:** out-of-span reads fail with `out-of-span-load`,
-  quantifier or fold counts past `--max-iters` (default `65536`) fail with
-  `concrete-eval-bound`, and division or remainder by zero fails with `eval-div-zero`.
+- **Fail-closed concrete evaluation:** out-of-span reads (including reads past declared
+  `span_bytes` on oversized fixture buffers and `fold_at` indices past the fold's
+  declared `count`) fail with `out-of-span-load`, `memory.disjoint_pairs` overlaps fail
+  with `contract-precondition-failed`, total quantifier and fold steps across the entire
+  evaluation share one budget (`--max-iters`, default `65536`, failing with
+  `concrete-eval-bound`), and division or remainder by zero fails with `eval-div-zero`.

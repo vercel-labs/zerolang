@@ -7,7 +7,7 @@
  * Commands return `ExperimentalResult` and write nothing directly. The experimental
  * registry appends `"experimental": "prove"` to every JSON report.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
 import { MAX_JSON_CHARS } from "../../catalog/json.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
@@ -70,27 +70,92 @@ function jsonOut(status: number, json: string): ExperimentalResult {
   return { status, report: null, json, text: null, error: "" };
 }
 
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
+
 function readBoundedUtf8(path: string, label: string): { ok: true; text: string } | { ok: false; result: ExperimentalResult } {
-  if (!existsSync(path)) {
+  if (process.platform === "win32") {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return {
+          ok: false,
+          result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-unreadable", message: `${label} path refuses symbolic links: ${path}` })),
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-not-found", message: `${label} file not found: ${path}` })),
+      };
+    }
+  }
+  let fd = -1;
+  try {
+    fd = openSync(path, REGULAR_READ_FLAGS);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    let isSym = msg.indexOf("ELOOP") >= 0 || msg.toLowerCase().indexOf("symbolic link") >= 0;
+    if (!isSym) {
+      try {
+        isSym = lstatSync(path).isSymbolicLink();
+      } catch {
+        isSym = false;
+      }
+    }
+    const code = isSym ? "file-symlink-refused" : msg.indexOf("ENOENT") >= 0 ? "file-not-found" : "file-unreadable";
     return {
       ok: false,
-      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-not-found", message: `${label} file not found: ${path}` })),
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code, message: `${label} file unreadable: ${path}` })),
     };
   }
-  const st = statSync(path);
-  if (!st.isFile()) {
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-not-regular", message: `${label} path is not a regular file: ${path}` })),
+      };
+    }
+    if (st.size > MAX_JSON_CHARS) {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-too-large", message: `${label} file exceeds ${String(MAX_JSON_CHARS)} bytes` })),
+      };
+    }
+    const limit = MAX_JSON_CHARS + 1;
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (total < limit) {
+      const remaining = limit - total;
+      const want = remaining < 65536 ? remaining : 65536;
+      const chunk = Buffer.alloc(want);
+      const n = readSync(fd, chunk, 0, want, null);
+      if (n <= 0) break;
+      chunks.push(n === want ? chunk : chunk.subarray(0, n));
+      total += n;
+    }
+    if (total > MAX_JSON_CHARS) {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-too-large", message: `${label} file exceeds ${String(MAX_JSON_CHARS)} bytes` })),
+      };
+    }
+    return { ok: true, text: Buffer.concat(chunks, total).toString("utf8") };
+  } catch {
     return {
       ok: false,
-      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-not-regular", message: `${label} path is not a regular file: ${path}` })),
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-unreadable", message: `${label} file unreadable: ${path}` })),
     };
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close failure
+      }
+    }
   }
-  if (st.size > MAX_JSON_CHARS) {
-    return {
-      ok: false,
-      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-too-large", message: `${label} file exceeds ${String(MAX_JSON_CHARS)} bytes` })),
-    };
-  }
-  return { ok: true, text: readFileSync(path, "utf8") };
 }
 
 function parseMaxIters(raw: string | null): { ok: true; value: number } | { ok: false; result: ExperimentalResult } {

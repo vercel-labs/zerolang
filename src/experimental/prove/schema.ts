@@ -17,7 +17,7 @@ import {
   type JsonObject,
   type JsonValue,
 } from "../../catalog/json.ts";
-import { validateContract, type ContractParam, type ContractReturn, type RoutineContract } from "../../catalog/schema.ts";
+import { validateContract, type ContractParam, type ContractReturn, type RoutineContract, type SpanExpr } from "../../catalog/schema.ts";
 import { LEAF_PROFILE } from "../../verify/isa-profile.ts";
 import {
   MAX_SPEC_DEPTH,
@@ -32,6 +32,7 @@ import {
   type SpecParseResult,
   type SpecResult,
   type SpecSort,
+  type SpecSpanExpr,
   type U65,
 } from "./types.ts";
 
@@ -146,6 +147,29 @@ function findParamNameByReg(params: readonly ContractParam[], reg: string): stri
   return null;
 }
 
+function lowerContractSpan(
+  expr: SpanExpr,
+  params: readonly ContractParam[],
+): { ok: true; span: SpecSpanExpr } | { ok: false; message: string } {
+  if (expr.op === "const") {
+    return { ok: true, span: { op: "const", value: expr.value } };
+  }
+  if (expr.op === "param") {
+    const name = findParamNameByReg(params, expr.reg);
+    if (name === null) {
+      return { ok: false, message: `span_bytes references undeclared parameter register '${expr.reg}'` };
+    }
+    return { ok: true, span: { op: "param", name } };
+  }
+  const a = lowerContractSpan(expr.a, params);
+  if (!a.ok) return a;
+  const b = lowerContractSpan(expr.b, params);
+  if (!b.ok) return b;
+  if (expr.op === "add") return { ok: true, span: { op: "add", a: a.span, b: b.span } };
+  if (expr.op === "sub") return { ok: true, span: { op: "sub", a: a.span, b: b.span } };
+  return { ok: true, span: { op: "mul", a: a.span, b: b.span } };
+}
+
 function importContractSignature(
   contract: RoutineContract,
 ): { ok: true; params: SpecParam[]; returns: SpecResult[]; stackBytes: number; redZoneBytes: number; disjointPairs: [string, string][] } | { ok: false; code: string; message: string } {
@@ -172,18 +196,18 @@ function importContractSignature(
         max: parseContractIntLimit(cp.max),
       });
     } else if (cp.kind === "ptr" || cp.kind === "struct_ptr") {
-      let spanParam: string | null = null;
-      let fixedSpan: number | null = null;
-      if (cp.span_bytes.op === "param") {
-        spanParam = findParamNameByReg(contract.abi.params, cp.span_bytes.reg);
-      } else if (cp.span_bytes.op === "const") {
-        fixedSpan = cp.span_bytes.value;
+      const lowered = lowerContractSpan(cp.span_bytes, contract.abi.params);
+      if (!lowered.ok) {
+        return { ok: false, code: "contract-invalid", message: `pointer '${cp.name}': ${lowered.message}` };
       }
+      const spanParam = lowered.span.op === "param" ? lowered.span.name : null;
+      const fixedSpan = lowered.span.op === "const" ? lowered.span.value : null;
       params.push({
         name: cp.name,
         kind: "ptr",
         elem: "u8",
         access: cp.access,
+        spanExpr: lowered.span,
         spanParam,
         fixedSpan,
         nullable: cp.nullable,
@@ -270,7 +294,9 @@ function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam
       }
       const nullVal = objGet(obj, "nullable");
       const nullable = nullVal === null ? false : (asBool(nullVal) ?? false);
-      out.push({ name, kind: "ptr", elem: eRaw, access: aRaw, spanParam, fixedSpan, nullable });
+      const spanExpr: SpecSpanExpr | null =
+        spanParam !== null ? { op: "param", name: spanParam } : fixedSpan !== null ? { op: "const", value: fixedSpan } : null;
+      out.push({ name, kind: "ptr", elem: eRaw, access: aRaw, spanExpr, spanParam, fixedSpan, nullable });
     } else {
       return { ok: false, code: "spec-invalid", message: `params[${String(i)}].kind must be 'int' or 'ptr'` };
     }

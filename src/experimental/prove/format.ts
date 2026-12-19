@@ -5,7 +5,7 @@
  * for human review and downward intent auditing, in the same spirit as the
  * read-only disassembly lens.
  */
-import type { RoutineSpec, SpecBinaryOp, SpecCmpOp, SpecExpr, SpecParam, SpecResult, U65 } from "./types.ts";
+import type { RoutineSpec, SpecBinaryOp, SpecCmpOp, SpecExpr, SpecParam, SpecResult, SpecSpanExpr, U65 } from "./types.ts";
 
 function formatU65(v: U65): string {
   if (v.bit64 === 0 && v.hi === 0) return String(v.lo >>> 0);
@@ -99,6 +99,13 @@ export function formatExpr(expr: SpecExpr): string {
   }
 }
 
+function formatSpanExpr(expr: SpecSpanExpr): string {
+  if (expr.op === "const") return String(expr.value);
+  if (expr.op === "param") return expr.name;
+  const sym = expr.op === "add" ? "+" : expr.op === "sub" ? "-" : "*";
+  return "(" + formatSpanExpr(expr.a) + " " + sym + " " + formatSpanExpr(expr.b) + ")";
+}
+
 function formatParam(p: SpecParam): string {
   if (p.kind === "int") {
     let bounds = "";
@@ -107,7 +114,7 @@ function formatParam(p: SpecParam): string {
     }
     return p.name + ": " + p.sort + bounds;
   }
-  const span = p.spanParam !== null ? p.spanParam : p.fixedSpan !== null ? String(p.fixedSpan) : "?";
+  const span = p.spanExpr !== null ? formatSpanExpr(p.spanExpr) : "?";
   const nullTag = p.nullable ? " nullable" : " nonnull";
   return p.name + ": ptr<" + p.elem + ">(" + p.access + ", span=" + span + nullTag + ")";
 }

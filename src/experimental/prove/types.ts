@@ -21,6 +21,13 @@ export type U65 = {
   bit64: number;
 };
 
+export type SpecSpanExpr =
+  | { op: "const"; value: number }
+  | { op: "param"; name: string }
+  | { op: "add"; a: SpecSpanExpr; b: SpecSpanExpr }
+  | { op: "sub"; a: SpecSpanExpr; b: SpecSpanExpr }
+  | { op: "mul"; a: SpecSpanExpr; b: SpecSpanExpr };
+
 export type SpecParam =
   | {
       name: string;
@@ -34,6 +41,7 @@ export type SpecParam =
       kind: "ptr";
       elem: "u8" | "u64";
       access: "read" | "write" | "readwrite";
+      spanExpr: SpecSpanExpr | null;
       spanParam: string | null;
       fixedSpan: number | null;
       nullable: boolean;

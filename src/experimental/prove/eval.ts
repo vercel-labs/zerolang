@@ -52,11 +52,18 @@ import {
   type SpecParam,
   type SpecResult,
   type SpecSort,
+  type SpecSpanExpr,
   type U65,
 } from "./types.ts";
 
 const DEFAULT_BASE_STEP = 0x10_0000;
 const U32_MOD = 4_294_967_296;
+const MAX_U64: U65 = { lo: 0xffffffff, hi: 0xffffffff, bit64: 0 };
+
+type WorkBudget = {
+  spent: number;
+  limit: number;
+};
 
 type EvalVal = {
   sort: SpecSort;
@@ -75,8 +82,45 @@ type RuntimeEnv = {
   vars: { name: string; val: EvalVal }[];
   acc: EvalVal | null;
   elem: EvalVal | null;
-  maxIters: number;
+  budget: WorkBudget;
+  spans: { name: string; len: number }[];
 };
+
+function chargeStep(budget: WorkBudget, label: string): string | null {
+  budget.spent += 1;
+  if (budget.spent > budget.limit) {
+    return `${label} exceeded shared evaluation work budget (${String(budget.limit)} steps)`;
+  }
+  return null;
+}
+
+function evalSpanExpr(expr: SpecSpanExpr, scalars: readonly EvalScalarBinding[]): number | null {
+  if (expr.op === "const") {
+    return expr.value >= 0 && Number.isSafeInteger(expr.value) ? expr.value : null;
+  }
+  if (expr.op === "param") {
+    const sc = findScalar(scalars, expr.name);
+    if (sc === null) return null;
+    return toSafeNumber(sc.value);
+  }
+  const a = evalSpanExpr(expr.a, scalars);
+  const b = evalSpanExpr(expr.b, scalars);
+  if (a === null || b === null) return null;
+  let res = 0;
+  if (expr.op === "add") res = a + b;
+  else if (expr.op === "sub") res = a - b;
+  else res = a * b;
+  if (!Number.isSafeInteger(res) || res < 0) return null;
+  return res;
+}
+
+function lookupSpan(spans: readonly { name: string; len: number }[], name: string): number | null {
+  for (let i = 0; i < spans.length; i++) {
+    const s = spans[i] as { name: string; len: number };
+    if (s.name === name) return s.len;
+  }
+  return null;
+}
 
 function okBv(sort: SpecSort, u: U65): EvalResult {
   return { ok: true, val: { sort, u, b: false } };
@@ -352,10 +396,12 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       if (!offRes.ok) return offRes;
       const offNum = toSafeNumber(offRes.val.u);
       const bytes = expr.mem === "pre" ? buf.preBytes : buf.postBytes;
-      if (offNum === null || offNum < 0 || offNum + expr.width > bytes.length) {
+      const declSpan = lookupSpan(env.spans, expr.ptr);
+      const limit = declSpan !== null && declSpan < bytes.length ? declSpan : bytes.length;
+      if (offNum === null || offNum < 0 || offNum + expr.width > limit) {
         return err(
           "out-of-span-load",
-          `${expr.mem} load of ${String(expr.width)}B at ${expr.ptr}+${offNum === null ? "overflow" : String(offNum)} exceeds span ${String(bytes.length)}`,
+          `${expr.mem} load of ${String(expr.width)}B at ${expr.ptr}+${offNum === null ? "overflow" : String(offNum)} exceeds declared span ${String(limit)}`,
         );
       }
       if (expr.width === 1) {
@@ -383,15 +429,17 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       }
       const diff = subU65(hiRes.val.u, loRes.val.u);
       const count = toSafeNumber(diff);
-      if (count === null || count > env.maxIters) {
+      if (count === null || count > env.budget.limit - env.budget.spent) {
         return err(
           "concrete-eval-bound",
-          `${expr.quant} range exceeds concrete iteration cap ${String(env.maxIters)}`,
+          `${expr.quant} range exceeds shared evaluation work budget (${String(env.budget.limit)} steps)`,
         );
       }
       let cur = loRes.val.u;
       const one = u65FromSafeInt(1);
       for (let step = 0; step < count; step++) {
+        const budgetErr = chargeStep(env.budget, expr.quant);
+        if (budgetErr !== null) return err("concrete-eval-bound", budgetErr);
         env.vars.push({ name: expr.varName, val: { sort: "u64", u: cur, b: false } });
         const bRes = evalExpr(expr.body, env);
         env.vars.pop();
@@ -407,15 +455,28 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       if (fold === null) return err("eval-invalid", `unknown fold '${expr.name}'`);
       const buf = findBuffer(env.caseData.buffers, fold.ptr);
       if (buf === null) return err("eval-missing-buffer", `missing fold buffer '${fold.ptr}'`);
+      const cntBinding = findScalar(env.caseData.scalars, fold.count);
+      if (cntBinding === null) return err("eval-missing-input", `missing fold count parameter '${fold.count}'`);
+      if (cmpU65(cntBinding.value, MAX_U64) >= 0) {
+        return err("concrete-eval-bound", `fold '${fold.name}' count must be strictly below 2^64 - 1`);
+      }
       const idxRes = evalExpr(expr.index, env);
       if (!idxRes.ok) return idxRes;
+      if (cmpU65(idxRes.val.u, cntBinding.value) > 0) {
+        return err("out-of-span-load", `fold '${fold.name}' index exceeds declared count parameter '${fold.count}'`);
+      }
       const n = toSafeNumber(idxRes.val.u);
-      if (n === null || n > env.maxIters) {
-        return err("concrete-eval-bound", `fold '${fold.name}' index exceeds iteration cap ${String(env.maxIters)}`);
+      if (n === null || n > env.budget.limit - env.budget.spent) {
+        return err(
+          "concrete-eval-bound",
+          `fold '${fold.name}' index exceeds shared evaluation work budget (${String(env.budget.limit)} steps)`,
+        );
       }
       const elemWidth = fold.elem === "u8" ? 1 : 8;
-      if (n * elemWidth > buf.preBytes.length) {
-        return err("out-of-span-load", `fold '${fold.name}' reads ${String(n * elemWidth)}B past buffer span ${String(buf.preBytes.length)}`);
+      const declSpan = lookupSpan(env.spans, fold.ptr);
+      const spanLimit = declSpan !== null && declSpan < buf.preBytes.length ? declSpan : buf.preBytes.length;
+      if (n * elemWidth > spanLimit) {
+        return err("out-of-span-load", `fold '${fold.name}' reads ${String(n * elemWidth)}B past declared span ${String(spanLimit)}`);
       }
       const initRes = evalExpr(fold.init, env);
       if (!initRes.ok) return initRes;
@@ -423,6 +484,12 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       const prevAcc = env.acc;
       const prevElem = env.elem;
       for (let i = 0; i < n; i++) {
+        const budgetErr = chargeStep(env.budget, `fold '${fold.name}'`);
+        if (budgetErr !== null) {
+          env.acc = prevAcc;
+          env.elem = prevElem;
+          return err("concrete-eval-bound", budgetErr);
+        }
         const off = i * elemWidth;
         let elemVal: EvalVal;
         if (elemWidth === 1) {
@@ -487,61 +554,122 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
   }
 }
 
-function checkContractBounds(spec: RoutineSpec, c: ConcreteEvalCase): ClauseOutcome | null {
+function checkContractBounds(
+  spec: RoutineSpec,
+  c: ConcreteEvalCase,
+): { ok: true; spans: { name: string; len: number }[] } | { ok: false; fail: ClauseOutcome } {
+  const spans: { name: string; len: number }[] = [];
   for (let i = 0; i < spec.params.length; i++) {
     const p = spec.params[i] as SpecParam;
     if (p.kind === "int") {
       const sc = findScalar(c.scalars, p.name);
       if (sc === null) {
-        return { kind: "requires", index: -1, ok: false, code: "eval-missing-input", message: `missing int parameter '${p.name}'` };
+        return { ok: false, fail: { kind: "requires", index: -1, ok: false, code: "eval-missing-input", message: `missing int parameter '${p.name}'` } };
       }
       if (p.min !== null && cmpU65(sc.value, p.min) < 0) {
-        return { kind: "requires", index: -1, ok: false, code: "contract-precondition-failed", message: `parameter '${p.name}' below contract min` };
+        return { ok: false, fail: { kind: "requires", index: -1, ok: false, code: "contract-precondition-failed", message: `parameter '${p.name}' below contract min` } };
       }
       if (p.max !== null && cmpU65(sc.value, p.max) > 0) {
-        return { kind: "requires", index: -1, ok: false, code: "contract-precondition-failed", message: `parameter '${p.name}' above contract max` };
+        return { ok: false, fail: { kind: "requires", index: -1, ok: false, code: "contract-precondition-failed", message: `parameter '${p.name}' above contract max` } };
       }
     } else {
       const buf = findBuffer(c.buffers, p.name);
       if (buf === null) {
-        return { kind: "requires", index: -1, ok: false, code: "eval-missing-buffer", message: `missing pointer buffer '${p.name}'` };
+        return { ok: false, fail: { kind: "requires", index: -1, ok: false, code: "eval-missing-buffer", message: `missing pointer buffer '${p.name}'` } };
       }
       if (!p.nullable && buf.base.lo === 0 && buf.base.hi === 0 && buf.base.bit64 === 0) {
-        return { kind: "requires", index: -1, ok: false, code: "contract-precondition-failed", message: `non-nullable pointer '${p.name}' is null` };
+        return { ok: false, fail: { kind: "requires", index: -1, ok: false, code: "contract-precondition-failed", message: `non-nullable pointer '${p.name}' is null` } };
       }
-      if (p.spanParam !== null) {
-        const sp = findScalar(c.scalars, p.spanParam);
-        if (sp !== null) {
-          const spNum = toSafeNumber(sp.value);
-          if (spNum === null || spNum > buf.preBytes.length) {
-            return {
+      let declLen = buf.preBytes.length;
+      if (p.spanExpr !== null) {
+        const spanVal = evalSpanExpr(p.spanExpr, c.scalars);
+        if (spanVal === null) {
+          return {
+            ok: false,
+            fail: {
               kind: "requires",
               index: -1,
               ok: false,
               code: "contract-precondition-failed",
-              message: `buffer '${p.name}' length (${String(buf.preBytes.length)}) is smaller than span parameter '${p.spanParam}'`,
-            };
-          }
+              message: `pointer '${p.name}' span_bytes expression overflowed or could not be evaluated`,
+            },
+          };
         }
+        if (spanVal > buf.preBytes.length) {
+          return {
+            ok: false,
+            fail: {
+              kind: "requires",
+              index: -1,
+              ok: false,
+              code: "contract-precondition-failed",
+              message: `buffer '${p.name}' length (${String(buf.preBytes.length)}) is smaller than declared span (${String(spanVal)})`,
+            },
+          };
+        }
+        declLen = spanVal;
       }
-      if (p.fixedSpan !== null && buf.preBytes.length < p.fixedSpan) {
+      // Verify pointer span [base, base + declLen) does not wrap 64-bit address space
+      const end65 = addU65(buf.base, u65FromSafeInt(declLen));
+      if (end65.bit64 !== 0) {
         return {
+          ok: false,
+          fail: {
+            kind: "requires",
+            index: -1,
+            ok: false,
+            code: "contract-precondition-failed",
+            message: `pointer '${p.name}' span wraps 64-bit address space`,
+          },
+        };
+      }
+      spans.push({ name: p.name, len: declLen });
+    }
+  }
+
+  // Enforce memory.disjoint_pairs from contract.json
+  for (let i = 0; i < spec.disjointPairs.length; i++) {
+    const pair = spec.disjointPairs[i] as [string, string];
+    const bufA = findBuffer(c.buffers, pair[0]);
+    const bufB = findBuffer(c.buffers, pair[1]);
+    if (bufA === null || bufB === null) {
+      return {
+        ok: false,
+        fail: {
           kind: "requires",
           index: -1,
           ok: false,
           code: "contract-precondition-failed",
-          message: `buffer '${p.name}' length (${String(buf.preBytes.length)}) is smaller than fixed span ${String(p.fixedSpan)}`,
-        };
-      }
+          message: `disjoint_pairs references missing buffer '${pair[0]}' or '${pair[1]}'`,
+        },
+      };
+    }
+    const lenA = lookupSpan(spans, pair[0]) ?? bufA.preBytes.length;
+    const lenB = lookupSpan(spans, pair[1]) ?? bufB.preBytes.length;
+    if (lenA === 0 || lenB === 0) continue;
+    const endA = addU65(bufA.base, u65FromSafeInt(lenA));
+    const endB = addU65(bufB.base, u65FromSafeInt(lenB));
+    const disjoint = cmpU65(endA, bufB.base) <= 0 || cmpU65(endB, bufA.base) <= 0;
+    if (!disjoint) {
+      return {
+        ok: false,
+        fail: {
+          kind: "requires",
+          index: -1,
+          ok: false,
+          code: "contract-precondition-failed",
+          message: `pointer spans '${pair[0]}' and '${pair[1]}' overlap, violating memory.disjoint_pairs`,
+        },
+      };
     }
   }
-  return null;
+  return { ok: true, spans };
 }
 
-export function evaluateCase(spec: RoutineSpec, c: ConcreteEvalCase, maxIters: number = DEFAULT_QUANTIFIER_CAP): CaseEvalOutcome {
-  const boundFail = checkContractBounds(spec, c);
-  if (boundFail !== null) {
-    return { name: c.name, ok: false, code: boundFail.code, message: boundFail.message, failedClause: boundFail };
+function evaluateCaseWithBudget(spec: RoutineSpec, c: ConcreteEvalCase, budget: WorkBudget): CaseEvalOutcome {
+  const boundRes = checkContractBounds(spec, c);
+  if (!boundRes.ok) {
+    return { name: c.name, ok: false, code: boundRes.fail.code, message: boundRes.fail.message, failedClause: boundRes.fail };
   }
 
   const env: RuntimeEnv = {
@@ -551,7 +679,8 @@ export function evaluateCase(spec: RoutineSpec, c: ConcreteEvalCase, maxIters: n
     vars: [],
     acc: null,
     elem: null,
-    maxIters,
+    budget,
+    spans: boundRes.spans,
   };
 
   for (let i = 0; i < spec.lets.length; i++) {
@@ -589,6 +718,10 @@ export function evaluateCase(spec: RoutineSpec, c: ConcreteEvalCase, maxIters: n
   }
 
   return { name: c.name, ok: true, code: "ok", message: "all requires and ensures clauses satisfied", failedClause: null };
+}
+
+export function evaluateCase(spec: RoutineSpec, c: ConcreteEvalCase, maxIters: number = DEFAULT_QUANTIFIER_CAP): CaseEvalOutcome {
+  return evaluateCaseWithBudget(spec, c, { spent: 0, limit: maxIters });
 }
 
 function parseHexBytes(hex: string): Uint8Array | null {
@@ -720,6 +853,7 @@ export function evaluateCasesJson(
     return { ok: false, code: "cases-invalid", message: "cases file must be an object with a 'cases' array", total: 0, passed: 0, failed: 0, maxIters, cases: [] };
   }
   const outcomes: CaseEvalOutcome[] = [];
+  const sharedBudget: WorkBudget = { spent: 0, limit: maxIters };
   let passed = 0;
   let failed = 0;
   for (let i = 0; i < arr.length; i++) {
@@ -731,7 +865,7 @@ export function evaluateCasesJson(
     if (!parsedCase.ok) {
       return { ok: false, code: "cases-invalid", message: parsedCase.message, total: arr.length, passed, failed, maxIters, cases: outcomes };
     }
-    const outcome = evaluateCase(spec, parsedCase.item, maxIters);
+    const outcome = evaluateCaseWithBudget(spec, parsedCase.item, sharedBudget);
     if (outcome.ok) passed += 1;
     else failed += 1;
     outcomes.push(outcome);
