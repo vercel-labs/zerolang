@@ -1,0 +1,5 @@
+# Catalog manifests pin the exact bytes of each file on disk.
+catalog/**/*.hex  text eol=lf
+catalog/**/*.json text eol=lf
+catalog/**/*.md   text eol=lf
+catalog/**/*.bin  binary
