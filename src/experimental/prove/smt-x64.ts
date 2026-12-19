@@ -1352,6 +1352,31 @@ export function emitX64ProofVcs(
   spec: RoutineSpec,
   hints: ProofHints | null,
 ): VcEmitResult {
+  const seenParams = new Set<string>();
+  for (let i = 0; i < spec.params.length; i++) {
+    const nm = (spec.params[i] as { name: string }).name;
+    if (seenParams.has(nm)) return { ok: false, code: "spec-invalid", message: `duplicate parameter name '${nm}'` };
+    seenParams.add(nm);
+  }
+  const seenReturns = new Set<string>();
+  for (let i = 0; i < spec.returns.length; i++) {
+    const nm = (spec.returns[i] as { name: string }).name;
+    if (seenReturns.has(nm)) return { ok: false, code: "spec-invalid", message: `duplicate return name '${nm}'` };
+    seenReturns.add(nm);
+  }
+  const seenFolds = new Set<string>();
+  for (let i = 0; i < spec.folds.length; i++) {
+    const nm = (spec.folds[i] as { name: string }).name;
+    if (seenFolds.has(nm)) return { ok: false, code: "spec-invalid", message: `duplicate fold name '${nm}'` };
+    seenFolds.add(nm);
+  }
+  const seenLets = new Set<string>();
+  for (let i = 0; i < spec.lets.length; i++) {
+    const nm = (spec.lets[i] as { name: string }).name;
+    if (seenLets.has(nm)) return { ok: false, code: "spec-invalid", message: `duplicate let name '${nm}'` };
+    seenLets.add(nm);
+  }
+
   const decoded = decodeLeaf(bytes);
   if (!decoded.ok) {
     return { ok: false, code: "prove-decode-failed", message: decoded.message };

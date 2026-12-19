@@ -1277,5 +1277,67 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
     );
     assert.equal(dupContractRetSpec.ok, false);
     if (!dupContractRetSpec.ok) assert.match(dupContractRetSpec.message, /duplicate return name/);
+
+    // End-to-end CLI repro: --contract with duplicate param 'x' (rdi int + rsi ptr) or duplicate return 'out'
+    // on `mov rax, rsi; ret` (48 89 f0 c3) must fail closed on spec-check, spec-eval, and prove.
+    const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-dup-contract-"));
+    try {
+      const hexFile = join(tmpDir, "r.hex");
+      const specFile = join(tmpDir, "s.spec.json");
+      const casesFile = join(tmpDir, "c.cases.json");
+      const pContractFile = join(tmpDir, "dup-param.contract.json");
+      const rContractFile = join(tmpDir, "dup-ret.contract.json");
+      writeFileSync(hexFile, "48 89 f0 c3\n", "utf8");
+      writeFileSync(specFile, JSON.stringify({
+        schema: "zerolang-spec-v1",
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "found" }, b: { op: "param", name: "x" } }],
+      }), "utf8");
+      writeFileSync(casesFile, JSON.stringify({ cases: [{ name: "c0", inputs: { x: 1 }, expected: { found: 1 } }] }), "utf8");
+      writeFileSync(pContractFile, JSON.stringify(dupParamContract), "utf8");
+      writeFileSync(rContractFile, JSON.stringify(dupRetContract), "utf8");
+
+      const cCheck = runZero(["--experimental=prove", "spec-check", "--spec", specFile, "--contract", pContractFile]);
+      assert.equal(cCheck.status, 1);
+      assert.equal(JSON.parse(cCheck.stdout).code, "contract-invalid");
+
+      const cEval = runZero(["--experimental=prove", "spec-eval", "--spec", specFile, "--contract", pContractFile, "--cases", casesFile]);
+      assert.equal(cEval.status, 1);
+      assert.equal(JSON.parse(cEval.stdout).code, "contract-invalid");
+
+      const cProve = runZero(["--experimental=prove", "prove", "--hex", hexFile, "--spec", specFile, "--contract", pContractFile, "--emit-only"]);
+      assert.equal(cProve.status, 1);
+      assert.equal(JSON.parse(cProve.stdout).code, "contract-invalid");
+
+      const rProve = runZero(["--experimental=prove", "prove", "--hex", hexFile, "--spec", specFile, "--contract", rContractFile, "--emit-only"]);
+      assert.equal(rProve.status, 1);
+      assert.equal(JSON.parse(rProve.stdout).code, "contract-invalid");
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // Defensive check: programmatic emitX64ProofVcs also refuses duplicate params/returns even if parseAndValidateSpec is bypassed
+    const validBase = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "out", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "x" } }],
+      }),
+      null,
+    );
+    assert.equal(validBase.ok, true);
+    if (validBase.ok) {
+      const badEmit = emitX64ProofVcs([0x48, 0x89, 0xf0, 0xc3], {
+        ...validBase.spec,
+        params: [
+          { name: "x", kind: "int", sort: "u64", min: null, max: null },
+          { name: "x", kind: "ptr", elem: "u8", access: "read", spanExpr: null, spanParam: null, fixedSpan: 8, nullable: false },
+        ],
+      }, null);
+      assert.equal(badEmit.ok, false);
+      if (!badEmit.ok) assert.match(badEmit.message, /duplicate parameter name/);
+    }
   }
 });
