@@ -452,9 +452,19 @@ test("verify-leaf --profile selects zerolang-func-v2 and refuses unknown profile
   assert.equal(bad.status, 2);
 });
 
-test("all self_verified catalog routines pass static verification", () => {
+/**
+ * Bundles waiting on prover (proofs L2) with audited entries in `catalog/exceptions.json`.
+ * Without an exception, the catalog verifier fails closed on each of them.
+ */
+const SELF_VERIFIED_REFUSALS: ReadonlyMap<string, string> = new Map([
+  ["geom/bvh_build_sah", "analysis-limit"],
+  ["rast/clip_tri_frustum", "illegal-memory-access"],
+]);
+
+test("all self_verified catalog routines pass static verification or fail closed at the audited exception boundary", () => {
   const catalogRoot = join(ROOT, "catalog");
   const selfVerified: string[] = [];
+  let refused = 0;
   for (const domain of readdirSync(catalogRoot).sort()) {
     const domainDir = join(catalogRoot, domain);
     let entries: string[] = [];
@@ -480,8 +490,16 @@ test("all self_verified catalog routines pass static verification", () => {
       selfVerified.push(bundleDir);
       const id = raw.id ?? entry;
       const report = verifyCatalogBundle(bundleDir);
-      assert.equal(report.ok, true, id + ": " + report.code + " " + report.message);
+      const expectedRefusal = SELF_VERIFIED_REFUSALS.get(id);
+      if (expectedRefusal !== undefined) {
+        assert.equal(report.ok, false, id + ": expected fail-closed refusal " + expectedRefusal);
+        assert.equal(report.code, expectedRefusal, id + ": " + report.code + " " + report.message);
+        refused += 1;
+      } else {
+        assert.equal(report.ok, true, id + ": " + report.code + " " + report.message);
+      }
     }
   }
   assert.ok(selfVerified.length >= 61, "expected at least 61 self_verified bundles, found " + String(selfVerified.length));
+  assert.equal(refused, SELF_VERIFIED_REFUSALS.size);
 });

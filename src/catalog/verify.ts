@@ -57,12 +57,6 @@ import {
   type PolyIneq,
   type RatioBound,
 } from "./sym.ts";
-import {
-  certifyDfsBvhBuild,
-  certifyThreeCycleClip,
-  type DfsBvhBuildCert,
-  type ThreeCycleClipCert,
-} from "./invariants.ts";
 import { sha256Buffer, validateBundleDir } from "./validate.ts";
 
 export type CatalogVerifyFacts = {
@@ -254,8 +248,6 @@ type CatState = {
 
 type VerifyAux = {
   thresholds: readonly number[];
-  clipCert: ThreeCycleClipCert | null;
-  bvhCert: DfsBvhBuildCert | null;
 };
 
 const MAX_CATALOG_CODE_BYTES = 4096;
@@ -1754,23 +1746,6 @@ function checkMemAccesses(
       return `write through ${access.base} targets read-only parameter ${baseVal.paramReg}`;
     }
 
-    // Certified 3-cycle read-only polygon clipping store through outPtrReg.
-    if (
-      aux.clipCert !== null &&
-      archNormalizeReg(arch, access.base) === aux.clipCert.outPtrReg &&
-      baseVal.paramReg === aux.clipCert.outParamReg &&
-      baseVal.offLo !== null &&
-      baseVal.offLo >= 0 &&
-      insn.opClass === "sse_mov" &&
-      access.kind === "write" &&
-      access.index === null &&
-      access.disp === 0 &&
-      baseVal.fixedSpan !== null &&
-      aux.clipCert.maxStoreOff + access.width <= baseVal.fixedSpan
-    ) {
-      continue;
-    }
-
     // Check walking-pointer invariants (`off + scale * counter == span + sum`), which bound
     // `off <= span + sum - counter.lo * scale` even after `offHi` widens.
     let walkMaxOffMinusSpan: number | null = null;
@@ -2034,9 +2009,6 @@ function checkOneReturn(
     let effHi = value.hi;
     const capHi = affineCapUpper(arch, state, ret.reg);
     if (capHi !== null && capHi < effHi) effHi = capHi;
-    if (aux.clipCert !== null && ret.reg === aux.clipCert.cntReg && aux.clipCert.maxExitCount < effHi) {
-      effHi = aux.clipCert.maxExitCount;
-    }
     const retSym = value.symMax ?? value.symExact;
     if (retSym !== null) {
       const pMax = new Map<string, number>();
@@ -2714,24 +2686,6 @@ function refineCatalogBranch(
       if (minus !== null) nextSymMax = minus;
     }
     if (!updateL(lRaw.lo, rHi - sharedAlign, relReg, relMaxOff, nextSymMax)) return null;
-    // Certified DFS BVH depth guard `cmp depthReg, maxDepth; jae`: on `< maxDepth`,
-    // the inductive invariant `stack[i].depth >= i` proves `spReg <= maxDepth - 1`!
-    if (
-      aux !== null &&
-      aux.bvhCert !== null &&
-      insnIdx === aux.bvhCert.depthGuardIdx + 1 &&
-      flags.lhsReg === aux.bvhCert.depthReg
-    ) {
-      const spIdx = gprIdx(arch, aux.bvhCert.spReg);
-      if (spIdx >= 0) {
-        const spv = next.regs[spIdx] as CatRegVal;
-        if (spv.tag === "int" && spv.lo <= aux.bvhCert.maxSpPush) {
-          const spCopy = copyRegVal(spv) as IntRegVal;
-          spCopy.hi = Math.min(spCopy.hi, aux.bvhCert.maxSpPush);
-          next.regs[spIdx] = spCopy;
-        }
-      }
-    }
     if (rIdx >= 0 && rRaw !== null) {
       const nrLo = Math.max(rRaw.lo, lRaw.lo + sharedAlign);
       if (nrLo > rRaw.hi) return null;
@@ -2797,28 +2751,6 @@ function refineCatalogBranch(
     }
   } else if (cond === "a") {
     if (!updateL(rLo + 1, lRaw.hi, lRaw.relReg, lRaw.relMaxOff)) return null;
-    // Certified DFS BVH count guard `cmp countReg, 2; jbe`: on `count >= 3`, the popped node
-    // contributes `count - 1 >= 2` to the potential `P`, proving `nodeCount <= 2 * n - 3`!
-    if (
-      aux !== null &&
-      aux.bvhCert !== null &&
-      insnIdx === aux.bvhCert.countGuardIdx + 1 &&
-      flags.lhsReg === aux.bvhCert.countReg
-    ) {
-      const ncIdx = gprIdx(arch, aux.bvhCert.nodeCountReg);
-      if (ncIdx >= 0) {
-        const ncv = next.regs[ncIdx] as CatRegVal;
-        if (ncv.tag === "int") {
-          const nP = polyVar(aux.bvhCert.nParamReg, 2);
-          const maxNc = nP !== null ? polyAddConst(nP, -3) : null;
-          if (maxNc !== null) {
-            const ncCopy = copyRegVal(ncv) as IntRegVal;
-            ncCopy.symMax = maxNc;
-            next.regs[ncIdx] = ncCopy;
-          }
-        }
-      }
-    }
   } else if (cond === "e") {
     if (!updateL(rLo, rHi, lRaw.relReg, lRaw.relMaxOff, rSymMax ?? lRaw.symMax, rSymExact ?? lRaw.symExact)) return null;
     if (rIdx >= 0 && rRaw !== null && flags.rhsReg !== null) {
@@ -3647,23 +3579,6 @@ function stepCatalogInsn(
             val = iv;
           }
         }
-      } else if (aux.bvhCert !== null && insnIdx === aux.bvhCert.popNodeLoadIdx) {
-        const nP = polyVar(aux.bvhCert.nParamReg, 2);
-        const symMax = nP !== null ? polyAddConst(nP, -1) : null;
-        val = mkInt(0, 131069, null, null, 1, null, null, symMax);
-      } else if (aux.bvhCert !== null && insnIdx === aux.bvhCert.popDepthLoadIdx) {
-        val = mkInt(0, aux.bvhCert.maxDepth);
-      } else if (aux.bvhCert !== null && insnIdx === aux.bvhCert.nodeFirstLoadIdx) {
-        const sym = polyVar("bf_" + String(insn.offset), 1);
-        val = mkInt(0, 65535, aux.bvhCert.nParamReg, 0, 1, null, sym, sym);
-      } else if (aux.bvhCert !== null && insnIdx === aux.bvhCert.nodeCountLoadIdx) {
-        const firstSym = polyVar("bf_" + String((insn.offset - 4)), 1);
-        // Look up exact first offset from bvhCert.nodeFirstLoadIdx
-        const fInsn = state.regs[gprIdx(arch, aux.bvhCert.firstReg)] as CatRegVal;
-        const fPoly = fInsn.tag === "int" && fInsn.symExact !== null ? fInsn.symExact : firstSym;
-        const nP = polyVar(aux.bvhCert.nParamReg, 1);
-        const symMax = nP !== null && fPoly !== null ? polySub(nP, fPoly) : nP;
-        val = mkInt(1, 65535, aux.bvhCert.nParamReg, 0, 1, null, null, symMax);
       } else if (baseNorm !== null && m.index === null && m.disp === 8 && m.width === 8) {
         const bIdx = gprIdx(arch, baseNorm);
         const bv = bIdx >= 0 ? (state.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
@@ -4687,14 +4602,7 @@ function checkLoops(
 
     let certified = false;
 
-    // 1. Certified DFS BVH builder outer worklist loop: potential `3*(2*n - nodeCount) + sp`
-    // strictly decreases on every iteration (pop -1 without split; pop -1 + push +2 + nodeCount +2
-    // with `nodeCount <= 2*n - 1`).
-    if (aux.bvhCert !== null && header === aux.bvhCert.loopHeader) {
-      certified = true;
-    }
-
-    // 2. Standard single monotone induction register (including `sub reg, k; jns` signed-exit
+    // 1. Standard single monotone induction register (including `sub reg, k; jns` signed-exit
     //    decreasing counters and signed small-range `[-2, 2]` increasing counters).
     if (!certified) {
       for (const reg of arch.gpr64) {
@@ -5506,8 +5414,6 @@ export function verifyContractBytes(
   const thresholds = Array.from(thresholdSet).sort((a, b) => a - b);
   const aux: VerifyAux = {
     thresholds,
-    clipCert: certifyThreeCycleClip(arch, insns, cfg, contract),
-    bvhCert: certifyDfsBvhBuild(arch, insns, cfg, contract),
   };
 
   // Detect any 2D nested loop `(outerReg, innerReg)` guarded by `cmp innerReg, boundReg; jae`
@@ -5539,31 +5445,6 @@ export function verifyContractBytes(
     states[idx] = normalizeCatState(arch, entryStateFor(contract, arch), lengthParamIndices, paramMax);
     pushWork(idx);
   }
-
-  const applyBvhCertAtHeader = (succ: number, st: CatState): void => {
-    if (aux.bvhCert === null || succ !== aux.bvhCert.loopHeader) return;
-    const spIdx = gprIdx(arch, aux.bvhCert.spReg);
-    if (spIdx >= 0) {
-      const spv = st.regs[spIdx] as CatRegVal;
-      if (spv.tag === "int" && spv.lo <= aux.bvhCert.maxSpHeader) {
-        const spCopy = copyRegVal(spv) as IntRegVal;
-        spCopy.hi = Math.min(spCopy.hi, aux.bvhCert.maxSpHeader);
-        st.regs[spIdx] = spCopy;
-      }
-    }
-    const ncIdx = gprIdx(arch, aux.bvhCert.nodeCountReg);
-    if (ncIdx >= 0) {
-      const ncv = st.regs[ncIdx] as CatRegVal;
-      if (ncv.tag === "int") {
-        const nP = polyVar(aux.bvhCert.nParamReg, 2);
-        const maxNodes = nP !== null ? polyAddConst(nP, -1) : null;
-        const ncCopy = copyRegVal(ncv) as IntRegVal;
-        ncCopy.hi = Math.min(ncCopy.hi, 131070);
-        ncCopy.symMax = maxNodes;
-        st.regs[ncIdx] = ncCopy;
-      }
-    }
-  };
 
   /**
    * Synthesizes candidate symbolic pointer walks (`SymPtrWalk` and `SymPtrWalk2D`) on the
@@ -5682,7 +5563,6 @@ export function verifyContractBytes(
 
   const deliver = (from: number, succ: number, incomingRaw: CatState): CatalogVerifyReport | null => {
     const incoming = normalizeCatState(arch, incomingRaw, lengthParamIndices, paramMax);
-    applyBvhCertAtHeader(succ, incoming);
     const prev = states[succ];
     if (prev === null || prev === undefined) {
       states[succ] = incoming;
@@ -5698,7 +5578,6 @@ export function verifyContractBytes(
       return fail("stack-imbalance", joined.message, contract.id, contract.version, insns[succ] as DecodedInsn);
     }
     const normalized = normalizeCatState(arch, joined.state, lengthParamIndices, paramMax);
-    applyBvhCertAtHeader(succ, normalized);
     if (joined.changed) {
       states[succ] = normalized;
       pushWork(succ);
@@ -5779,7 +5658,6 @@ export function verifyContractBytes(
     }
     const pushNarrow = (from: number, succ: number, incomingRaw: CatState): void => {
       const incoming = normalizeCatState(arch, incomingRaw, lengthParamIndices, paramMax);
-      applyBvhCertAtHeader(succ, incoming);
       const prev = narrowed[succ];
       if (prev === null || prev === undefined) {
         narrowed[succ] = incoming;
@@ -5850,7 +5728,6 @@ export function verifyContractBytes(
       const joined = joinStates(arch, prev, incoming, false, aux.thresholds, contractParamMin);
       if (joined.ok) {
         const norm = normalizeCatState(arch, joined.state, lengthParamIndices, paramMax);
-        applyBvhCertAtHeader(succ, norm);
         narrowed[succ] = norm;
       }
     };
@@ -6188,206 +6065,6 @@ export function verifyContractBytes(
                 }
               }
             }
-          }
-        }
-      }
-    }
-  }
-
-  // Structural verification of `clipCert` entry state and global write allowlist on the unified
-  // converged `CatState`: `outPtrReg` MUST enter `loopHeader` at offset 0 of `outParamReg`,
-  // `inPtrReg` at offset 0, `cntReg == 0`, `cReg == 0`, and NO memory write anywhere in the
-  // routine may touch `outParamReg` outside the 2 exact certified emit stores (`emit0WriteIdx`, `emit1WriteIdx`)!
-  if (aux.clipCert !== null) {
-    const cc = aux.clipCert;
-    const preIdx = cc.loopHeader - 1;
-    const preSt = preIdx >= 0 ? states[preIdx] : null;
-    let entryValid = false;
-    if (preSt !== null && preSt !== undefined) {
-      const stepped = stepCatalogInsn(preSt, insns[preIdx] as DecodedInsn, contract, MAX_CATALOG_STACK_BYTES, arch, aux, preIdx, false);
-      if (stepped.ok) {
-        const outVal = stepped.state.regs[gprIdx(arch, cc.outPtrReg)] as CatRegVal;
-        const inVal = stepped.state.regs[gprIdx(arch, cc.inPtrReg)] as CatRegVal;
-        const cntVal = stepped.state.regs[gprIdx(arch, cc.cntReg)] as CatRegVal;
-        const cVal = stepped.state.regs[gprIdx(arch, cc.cReg)] as CatRegVal;
-        if (
-          outVal.tag === "ptr" &&
-          outVal.paramReg === cc.outParamReg &&
-          outVal.offLo === 0 &&
-          outVal.offHi === 0 &&
-          inVal.tag === "ptr" &&
-          inVal.paramReg === cc.inPtrReg &&
-          inVal.offLo === 0 &&
-          inVal.offHi === 0 &&
-          cntVal.tag === "int" &&
-          cntVal.lo === 0 &&
-          cntVal.hi === 0 &&
-          cVal.tag === "int" &&
-          cVal.lo === 0 &&
-          cVal.hi === 0
-        ) {
-          entryValid = true;
-        }
-      }
-    }
-    if (!entryValid) {
-      return fail(
-        "illegal-memory-access",
-        "certified clipping loop does not enter with zero output offset and counters",
-        contract.id,
-        contract.version,
-        insns[cc.loopHeader] as DecodedInsn,
-      );
-    }
-    for (let idx = 0; idx < insns.length; idx++) {
-      const st = states[idx];
-      if (st === null || st === undefined) continue;
-      const insn = insns[idx] as DecodedInsn;
-      for (const m of insn.memAccess) {
-        if (m.kind === "read" || m.base === null) continue;
-        const bName = archNormalizeReg(arch, m.base);
-        if (bName === arch.stackReg) continue;
-        const bIdx = gprIdx(arch, bName);
-        const baseVal = bIdx >= 0 ? (st.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
-        if (baseVal.tag !== "ptr") {
-          return fail(
-            "illegal-memory-access",
-            `write through ${m.base} has unproven provenance under certified clipping invariant`,
-            contract.id,
-            contract.version,
-            insn,
-          );
-        }
-        if (baseVal.paramReg === cc.inPtrReg) {
-          return fail(
-            "illegal-memory-access",
-            `write through ${m.base} targets read-only clipping input ${cc.inPtrReg}`,
-            contract.id,
-            contract.version,
-            insn,
-          );
-        }
-        if (baseVal.paramReg === cc.outParamReg && idx !== cc.emit0WriteIdx && idx !== cc.emit1WriteIdx) {
-          return fail(
-            "illegal-memory-access",
-            `unexpected write through ${m.base} to clipping output outside certified emit sites`,
-            contract.id,
-            contract.version,
-            insn,
-          );
-        }
-      }
-    }
-  }
-
-  // Structural unified-provenance verification of `bvhCert` entry state and global write allowlist
-  // on the converged `CatState` (which tracks GPRs, `lea`/`add`/`sub`, `push`/`pop`, AND `stackSlots`):
-  //   1. Exact entry state entering `loopHeader`: `spReg == 1`, `nodeCountReg == 1`,
-  //      `stackPtrReg == ptr(stackPtrReg, 0..0)`, `nodesPtrReg == ptr(nodesPtrReg, 0..0)`, `nParamReg >= 1`.
-  //   2. Global write allowlist across `[0 .. insns.length)`:
-  //      - `stackPtrReg`: ONLY `rootStackNodeIdx`, `rootStackDepthIdx`, `pushStoreStart..pushStoreEnd`,
-  //        or disjoint bin-scratch writes (`m.index === null && offLo + m.disp >= 0x400`).
-  //      - `nodesPtrReg`: ONLY `rootFirstIdx`, `rootCountIdx`, `aabbStoreStart..aabbStoreEnd`,
-  //        `parentLeftIdx`, `parentCountZeroIdx`, or `childStoreStart..childStoreEnd` — ZERO other writes!
-  if (aux.bvhCert !== null) {
-    const bc = aux.bvhCert;
-    const preSt = states[bc.entryPredIdx];
-    let bvhEntryValid = false;
-    if (preSt !== null && preSt !== undefined) {
-      const stepped = stepCatalogInsn(preSt, insns[bc.entryPredIdx] as DecodedInsn, contract, MAX_CATALOG_STACK_BYTES, arch, aux, bc.entryPredIdx, false);
-      if (stepped.ok) {
-        const spVal = stepped.state.regs[gprIdx(arch, bc.spReg)] as CatRegVal;
-        const ncVal = stepped.state.regs[gprIdx(arch, bc.nodeCountReg)] as CatRegVal;
-        const stPtr = stepped.state.regs[gprIdx(arch, bc.stackPtrReg)] as CatRegVal;
-        const ndPtr = stepped.state.regs[gprIdx(arch, bc.nodesPtrReg)] as CatRegVal;
-        const nVal = stepped.state.regs[gprIdx(arch, bc.nParamReg)] as CatRegVal;
-        if (
-          spVal.tag === "int" &&
-          spVal.lo === 1 &&
-          spVal.hi === 1 &&
-          ncVal.tag === "int" &&
-          ncVal.lo === 1 &&
-          ncVal.hi === 1 &&
-          stPtr.tag === "ptr" &&
-          stPtr.paramReg === bc.stackPtrReg &&
-          stPtr.offLo === 0 &&
-          stPtr.offHi === 0 &&
-          ndPtr.tag === "ptr" &&
-          ndPtr.paramReg === bc.nodesPtrReg &&
-          ndPtr.offLo === 0 &&
-          ndPtr.offHi === 0 &&
-          nVal.tag === "int" &&
-          nVal.lo >= 1
-        ) {
-          bvhEntryValid = true;
-        }
-      }
-    }
-    if (!bvhEntryValid) {
-      return fail(
-        "illegal-memory-access",
-        "certified BVH worklist loop does not enter with sp == 1, nodeCount == 1, and base pointers at offset 0",
-        contract.id,
-        contract.version,
-        insns[bc.loopHeader] as DecodedInsn,
-      );
-    }
-
-    for (let idx = 0; idx < insns.length; idx++) {
-      const st = states[idx];
-      if (st === null || st === undefined) continue;
-      const insn = insns[idx] as DecodedInsn;
-      for (const m of insn.memAccess) {
-        if (m.kind === "read") continue;
-        if (m.base === null) continue;
-        const bName = archNormalizeReg(arch, m.base);
-        if (bName === arch.stackReg) continue;
-        const bIdx = gprIdx(arch, bName);
-        const baseVal = bIdx >= 0 ? (st.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
-        if (baseVal.tag !== "ptr") {
-          return fail(
-            "illegal-memory-access",
-            `write through ${m.base} has unproven provenance under certified BVH invariant`,
-            contract.id,
-            contract.version,
-            insn,
-          );
-        }
-        if (baseVal.paramReg === bc.stackPtrReg) {
-          const isBinScratch =
-            m.index === null &&
-            baseVal.offLo !== null &&
-            baseVal.offLo + m.disp >= 0x400;
-          const isAllowedStackStore =
-            idx === bc.rootStackNodeIdx ||
-            idx === bc.rootStackDepthIdx ||
-            (idx >= bc.pushStoreStart && idx <= bc.pushStoreEnd) ||
-            isBinScratch;
-          if (!isAllowedStackStore) {
-            return fail(
-              "illegal-memory-access",
-              `write through ${m.base} may corrupt certified BVH worklist stack`,
-              contract.id,
-              contract.version,
-              insn,
-            );
-          }
-        } else if (baseVal.paramReg === bc.nodesPtrReg) {
-          const isAllowedNodeStore =
-            idx === bc.rootFirstIdx ||
-            idx === bc.rootCountIdx ||
-            (idx >= bc.aabbStoreStart && idx <= bc.aabbStoreEnd) ||
-            idx === bc.parentLeftIdx ||
-            idx === bc.parentCountZeroIdx ||
-            (idx >= bc.childStoreStart && idx <= bc.childStoreEnd);
-          if (!isAllowedNodeStore) {
-            return fail(
-              "illegal-memory-access",
-              `write through ${m.base} to BVH nodes outside exact certified node store sites`,
-              contract.id,
-              contract.version,
-              insn,
-            );
           }
         }
       }

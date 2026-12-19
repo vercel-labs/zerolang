@@ -201,9 +201,19 @@ test("zerolang-contract-v2 accepts valid f32/vec4f XMM contracts and refuses inv
   assert.equal(parseContractObj(retInPreserves).ok, false);
 });
 
-test("zero catalog verify --dir verifies every catalog bundle in the repository", () => {
+/**
+ * Bundles waiting on prover (proofs L2) with audited entries in `catalog/exceptions.json`.
+ * Without an exception, the catalog verifier fails closed on each of them.
+ */
+const CATALOG_VERIFY_REFUSALS: ReadonlyMap<string, string> = new Map([
+  ["geom/bvh_build_sah@0.0.0", "analysis-limit"],
+  ["rast/clip_tri_frustum@0.0.0", "illegal-memory-access"],
+]);
+
+test("zero catalog verify --dir verifies 86/88 catalog bundles and fails closed on the 2 audited exceptions", () => {
   const root = join(ROOT, "catalog");
   let verified = 0;
+  let refused = 0;
   for (const dom of readdirSync(root).sort()) {
     const dp = join(root, dom);
     if (!statSync(dp).isDirectory()) continue;
@@ -211,11 +221,19 @@ test("zero catalog verify --dir verifies every catalog bundle in the repository"
       const key = `${dom}/${dir}`;
       const full = join(dp, dir);
       const report = verifyCatalogBundle(full);
-      assert.equal(report.ok, true, `${key}: ${report.code}: ${report.message}`);
-      verified += 1;
+      const expectedRefusal = CATALOG_VERIFY_REFUSALS.get(key);
+      if (expectedRefusal !== undefined) {
+        assert.equal(report.ok, false, `${key}: expected fail-closed refusal ${expectedRefusal}`);
+        assert.equal(report.code, expectedRefusal, `${key}: ${report.code}: ${report.message}`);
+        refused += 1;
+      } else {
+        assert.equal(report.ok, true, `${key}: ${report.code}: ${report.message}`);
+        verified += 1;
+      }
     }
   }
-  assert.ok(verified >= 88, `expected at least 88 verified catalog bundles, got ${verified}`);
+  assert.ok(verified >= 86, `expected at least 86 verified catalog bundles, got ${verified}`);
+  assert.equal(refused, CATALOG_VERIFY_REFUSALS.size);
 
   // Also test CLI invocation on one self_verified and one audited_syscall_primitive bundle
   const cliSelf = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/memcpy@0.0.0"), "--json"]);

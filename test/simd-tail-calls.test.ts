@@ -447,8 +447,14 @@ test("SIMD catalog routines pass verifyLeaf under SIMD_PROFILE and all self_veri
   }
 
   // Gate check: every self_verified catalog routine either passes verification or fails
+  // closed at the audited exception boundary (waiting on prover proofs L2).
+  const expectedRefusals: ReadonlyMap<string, string> = new Map([
+    ["geom/bvh_build_sah", "analysis-limit"],
+    ["rast/clip_tri_frustum", "illegal-memory-access"],
+  ]);
   const catalogRoot = join(ROOT, "catalog");
   let selfVerifiedCount = 0;
+  let refusedCount = 0;
   for (const group of readdirSync(catalogRoot).sort()) {
     const groupDir = join(catalogRoot, group);
     let entries: string[] = [];
@@ -470,11 +476,20 @@ test("SIMD catalog routines pass verifyLeaf under SIMD_PROFILE and all self_veri
       }
       if (raw.verification_mode !== "self_verified") continue;
       selfVerifiedCount += 1;
+      const id = raw.id ?? entry;
       const report = verifyCatalogBundle(dir);
-      assert.equal(report.ok, true, `${raw.id ?? entry}: ${report.code} ${report.message}`);
+      const expectedCode = expectedRefusals.get(id);
+      if (expectedCode !== undefined) {
+        assert.equal(report.ok, false, `${id}: expected fail-closed refusal ${expectedCode}`);
+        assert.equal(report.code, expectedCode, `${id}: ${report.code} ${report.message}`);
+        refusedCount += 1;
+      } else {
+        assert.equal(report.ok, true, `${id}: ${report.code} ${report.message}`);
+      }
     }
   }
   assert.ok(selfVerifiedCount >= 61, `expected at least 61 self_verified bundles, found ${String(selfVerifiedCount)}`);
+  assert.equal(refusedCount, expectedRefusals.size);
 });
 
 // ---------------------------------------------------------------------------
