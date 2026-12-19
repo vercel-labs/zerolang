@@ -456,7 +456,10 @@ function runProve(args: readonly string[]): ExperimentalResult {
   let code = "ok";
   for (let i = 0; i < emitted.vcs.length; i++) {
     const vc = emitted.vcs[i] as (typeof emitted.vcs)[number];
-    const r = runSmt2(resolved.solver, vc.smt2, timeoutMs);
+    let r = vc.kind === "proof" && vc.qfSmt2 !== undefined ? runSmt2(resolved.solver, vc.qfSmt2, timeoutMs) : null;
+    if (r === null || r.status !== "unsat") {
+      r = runSmt2(resolved.solver, vc.smt2, timeoutMs);
+    }
     vcReports.push({ name: vc.name, kind: vc.kind, status: r.status, ms: r.ms, sha256: vc.sha256, detail: r.status === "unsat" || r.status === "sat" ? undefined : r.detail });
     if (vc.kind === "non_vacuity") {
       if (r.status === "unsat") {

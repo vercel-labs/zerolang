@@ -201,6 +201,14 @@ function importContractSignature(
   const params: SpecParam[] = [];
   for (let i = 0; i < contract.abi.params.length; i++) {
     const cp = contract.abi.params[i] as ContractParam;
+    if (!isValidSpecIdent(cp.name)) {
+      return { ok: false, code: "contract-invalid", message: `invalid contract parameter name '${cp.name}'` };
+    }
+    for (let j = 0; j < params.length; j++) {
+      if ((params[j] as SpecParam).name === cp.name) {
+        return { ok: false, code: "contract-invalid", message: `duplicate contract parameter name '${cp.name}'` };
+      }
+    }
     if (cp.kind === "int") {
       const sort = paramSortFromWidth(cp.width);
       if (sort === null) {
@@ -238,6 +246,14 @@ function importContractSignature(
   const returns: SpecResult[] = [];
   for (let i = 0; i < contract.abi.returns.length; i++) {
     const cr = contract.abi.returns[i] as ContractReturn;
+    if (!isValidSpecIdent(cr.name)) {
+      return { ok: false, code: "contract-invalid", message: `invalid contract return name '${cr.name}'` };
+    }
+    for (let j = 0; j < returns.length; j++) {
+      if ((returns[j] as SpecResult).name === cr.name) {
+        return { ok: false, code: "contract-invalid", message: `duplicate contract return name '${cr.name}'` };
+      }
+    }
     if (cr.kind === "int") {
       const sort = paramSortFromWidth(cr.width);
       if (sort === null) {

@@ -1237,5 +1237,45 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
     const dupLetRaw = '{"schema":"zerolang-spec-v1","params":[{"name":"x","kind":"int","sort":"u64"}],"returns":[{"name":"r","sort":"u64"}],"lets":{"a":{"op":"lit","sort":"u64","v":0},"a":{"op":"lit","sort":"u64","v":1}},"requires":[],"ensures":[{"op":"eq","a":{"op":"result","name":"r"},"b":{"op":"let","name":"a"}}]}';
     const dupLet = parseAndValidateSpec(dupLetRaw, null);
     assert.equal(dupLet.ok, false);
+
+    // Duplicate param name imported via --contract (rdi 'x' int + rsi 'x' ptr) must fail closed
+    const memchrBase = JSON.parse(readFileSync(join(ROOT, "catalog/core/memchr@0.0.0/contract.json"), "utf8")) as {
+      abi: { params: unknown[]; returns: unknown[] };
+    };
+    const dupParamContract = structuredClone(memchrBase);
+    dupParamContract.abi.params = [
+      { reg: "rdi", name: "x", kind: "int", width: 64, signed: false, min: 0, max: 1000 },
+      { reg: "rsi", name: "x", kind: "ptr", access: "read", span_bytes: { op: "const", value: 8 }, nullable: false, align: 1 },
+    ];
+    const dupContractParamSpec = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "found" }, b: { op: "param", name: "x" } }],
+      }),
+      JSON.stringify(dupParamContract),
+    );
+    assert.equal(dupContractParamSpec.ok, false);
+    if (!dupContractParamSpec.ok) assert.match(dupContractParamSpec.message, /duplicate parameter name/);
+
+    // Duplicate return name imported via --contract (rax 'out' + rdx 'out') must fail closed
+    const dupRetContract = structuredClone(memchrBase);
+    dupRetContract.abi.params = [
+      { reg: "rdi", name: "x", kind: "int", width: 64, signed: false, min: 0, max: 1000 },
+    ];
+    dupRetContract.abi.returns = [
+      { reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: 1000 },
+      { reg: "rdx", name: "out", kind: "int", width: 64, signed: false, min: 0, max: 1000 },
+    ];
+    const dupContractRetSpec = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "x" } }],
+      }),
+      JSON.stringify(dupRetContract),
+    );
+    assert.equal(dupContractRetSpec.ok, false);
+    if (!dupContractRetSpec.ok) assert.match(dupContractRetSpec.message, /duplicate return name/);
   }
 });

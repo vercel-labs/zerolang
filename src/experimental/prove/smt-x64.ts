@@ -23,6 +23,8 @@ export type SmtVc = {
   name: string;
   kind: SmtVcKind;
   smt2: string;
+  /** Optional sound quantifier-free weakening (∀-elimination on fold step axioms); `unsat` here guarantees `smt2` is `unsat`. */
+  qfSmt2?: string;
   sha256: string;
 };
 
@@ -1146,10 +1148,123 @@ function runAcyclic(
   return { ok: true, exits };
 }
 
-function makeVc(name: string, kind: SmtVcKind, lines: string[]): SmtVc | null {
+function makeVc(name: string, kind: SmtVcKind, lines: string[], qfLines?: string[]): SmtVc | null {
   const smt2 = lines.join("\n") + "\n";
   if (smt2.length > MAX_VC_CHARS) return null;
-  return { name, kind, smt2, sha256: sha256Text(smt2) };
+  let qfSmt2: string | undefined = undefined;
+  if (qfLines !== undefined) {
+    const q = qfLines.join("\n") + "\n";
+    if (q.length <= MAX_VC_CHARS) qfSmt2 = q;
+  }
+  return { name, kind, smt2, qfSmt2, sha256: sha256Text(smt2) };
+}
+
+type FoldAxiomInfo = {
+  fnName: string;
+  stepIdx: string;
+  baseAssert: string;
+  stepBody: string;
+};
+
+function findMatchingParenSmt(s: string, openIdx: number): number {
+  let depth = 0;
+  for (let i = openIdx; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 0x28) depth += 1;
+    else if (c === 0x29) {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function isSmtIdentChar(c: number): boolean {
+  return (
+    (c >= 0x41 && c <= 0x5a) ||
+    (c >= 0x61 && c <= 0x7a) ||
+    (c >= 0x30 && c <= 0x39) ||
+    c === 0x5f
+  );
+}
+
+function substSmtSymbol(expr: string, sym: string, repl: string): string {
+  let out = "";
+  let i = 0;
+  while (i < expr.length) {
+    const idx = expr.indexOf(sym, i);
+    if (idx < 0) {
+      out += expr.slice(i);
+      break;
+    }
+    const prevOk = idx === 0 || !isSmtIdentChar(expr.charCodeAt(idx - 1));
+    const end = idx + sym.length;
+    const nextOk = end === expr.length || !isSmtIdentChar(expr.charCodeAt(end));
+    if (prevOk && nextOk) {
+      out += expr.slice(i, idx) + repl;
+      i = end;
+    } else {
+      out += expr.slice(i, idx + 1);
+      i = idx + 1;
+    }
+  }
+  return out;
+}
+
+/**
+ * Sound ∀-elimination weakening for fold proof VCs: replaces each fold's quantified step
+ * axiom `forall fn. step(fn)` with its ground instances at the `(fold_I arg)` terms already
+ * appearing in `preInv` / `goal`. Because `H => H_weak`, `unsat` on the resulting QF_ABV VC
+ * mathematically guarantees `unsat` on the full quantified VC.
+ */
+function buildFoldQfWeakeningLines(
+  headerDecls: readonly string[],
+  preAsserts: readonly string[],
+  foldInfos: readonly FoldAxiomInfo[],
+  preInv: string | null,
+  defs: readonly string[],
+  path: readonly string[],
+  goal: string,
+): string[] | null {
+  if (foldInfos.length === 0) return null;
+  if (goal.indexOf("(forall ") >= 0 || goal.indexOf("(exists ") >= 0) return null;
+  if (preInv !== null && (preInv.indexOf("(forall ") >= 0 || preInv.indexOf("(exists ") >= 0)) return null;
+  for (let i = 0; i < preAsserts.length; i++) {
+    const a = preAsserts[i] as string;
+    if (a.indexOf("(forall ") >= 0 || a.indexOf("(exists ") >= 0) return null;
+  }
+  const scanText = (preInv ?? "") + " " + goal;
+  const lines: string[] = [...headerDecls];
+  for (let i = 0; i < preAsserts.length; i++) lines.push("(assert " + (preAsserts[i] as string) + ")");
+  for (let f = 0; f < foldInfos.length; f++) {
+    const info = foldInfos[f] as FoldAxiomInfo;
+    lines.push("(assert " + info.baseAssert + ")");
+    const callPfx = "(" + info.fnName + " ";
+    const args: string[] = [];
+    const seen = new Set<string>();
+    let pos = 0;
+    while (pos < scanText.length) {
+      const idx = scanText.indexOf(callPfx, pos);
+      if (idx < 0) break;
+      const end = findMatchingParenSmt(scanText, idx);
+      if (end < 0) break;
+      const arg = scanText.slice(idx + callPfx.length, end).trim();
+      if (arg.length > 0 && !seen.has(arg)) {
+        seen.add(arg);
+        args.push(arg);
+      }
+      pos = idx + callPfx.length;
+    }
+    for (let j = 0; j < args.length && j < 16; j++) {
+      lines.push("(assert " + substSmtSymbol(info.stepBody, info.stepIdx, args[j] as string) + ")");
+    }
+  }
+  if (preInv !== null) lines.push("(assert " + preInv + ")");
+  for (let i = 0; i < defs.length; i++) lines.push("(assert " + (defs[i] as string) + ")");
+  for (let i = 0; i < path.length; i++) lines.push("(assert " + (path[i] as string) + ")");
+  lines.push("(assert (not " + goal + "))");
+  lines.push("(check-sat)");
+  return lines;
 }
 
 /**
@@ -1350,6 +1465,8 @@ export function emitX64ProofVcs(
     termBudget,
   };
   const foldAxioms: string[] = [];
+  const foldNonVacuityAxioms: string[] = [];
+  const foldInfos: FoldAxiomInfo[] = [];
   for (let i = 0; i < spec.folds.length; i++) {
     const f = spec.folds[i] as SpecFold;
     // Always use generated sequential SMT identifiers so untrusted spec names never reach SMT-LIB2.
@@ -1370,7 +1487,9 @@ export function emitX64ProofVcs(
         ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering fold '${f.name}' init` }
         : { ok: false, code: "prove-lower-error", message: `cannot lower fold '${f.name}' init` };
     }
-    foldAxioms.push("(= (" + fnName + " " + bv64Int(0) + ") " + initTerm + ")");
+    const baseAssert = "(= (" + fnName + " " + bv64Int(0) + ") " + initTerm + ")";
+    foldAxioms.push(baseAssert);
+    foldNonVacuityAxioms.push(baseAssert);
     const elemWidth = f.elem === "u8" ? 1 : 8;
     const stepIdx = "fn_" + String(i);
     const stepOff = elemWidth === 1 ? stepIdx : "(bvmul " + stepIdx + " " + bv64Int(8) + ")";
@@ -1388,9 +1507,10 @@ export function emitX64ProofVcs(
         ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering fold '${f.name}' step` }
         : { ok: false, code: "prove-lower-error", message: `cannot lower fold '${f.name}' step` };
     }
-    foldAxioms.push(
-      "(forall ((" + stepIdx + " (_ BitVec 64))) (=> (bvult " + stepIdx + " " + cntTerm + ") (= (" + fnName + " (bvadd " + stepIdx + " " + bv64Int(1) + ")) " + stepTerm + ")))",
-    );
+    const stepBody = "(=> (bvult " + stepIdx + " " + cntTerm + ") (= (" + fnName + " (bvadd " + stepIdx + " " + bv64Int(1) + ")) " + stepTerm + "))";
+    foldAxioms.push("(forall ((" + stepIdx + " (_ BitVec 64))) " + stepBody + ")");
+    foldNonVacuityAxioms.push("(forall ((" + stepIdx + " (_ BitVec 64))) (! " + stepBody + " :pattern ((" + fnName + " " + stepIdx + "))))");
+    foldInfos.push({ fnName, stepIdx, baseAssert, stepBody });
   }
 
   // Share `lets` as declared SMT constants (`let_I`) so chained lets stay O(N) instead of O(2^N).
@@ -1421,8 +1541,8 @@ export function emitX64ProofVcs(
 
   const vcs: SmtVc[] = [];
   let totalSmtChars = 0;
-  function pushVc(name: string, kind: SmtVcKind, lines: string[]): { ok: true } | { ok: false; code: string; message: string } {
-    const vc = makeVc(name, kind, lines);
+  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfLines?: string[]): { ok: true } | { ok: false; code: string; message: string } {
+    const vc = makeVc(name, kind, lines, qfLines);
     if (vc === null || totalSmtChars + vc.smt2.length > MAX_TOTAL_SMT_CHARS) {
       return { ok: false, code: "prove-term-budget", message: `SMT-LIB2 output exceeded size budget on VC '${name}'` };
     }
@@ -1434,7 +1554,7 @@ export function emitX64ProofVcs(
   // VC 0: Non-vacuity check (MUST be `sat`; never constrains fold counts to a fixed value)
   const nvLines: string[] = [...baseHeader];
   for (let i = 0; i < preAsserts.length; i++) nvLines.push("(assert " + (preAsserts[i] as string) + ")");
-  for (let i = 0; i < foldAxioms.length; i++) nvLines.push("(assert " + (foldAxioms[i] as string) + ")");
+  for (let i = 0; i < foldNonVacuityAxioms.length; i++) nvLines.push("(assert " + (foldNonVacuityAxioms[i] as string) + ")");
   nvLines.push("(check-sat)");
   const nvPush = pushVc("vc_non_vacuity", "non_vacuity", nvLines);
   if (!nvPush.ok) return nvPush;
@@ -1489,7 +1609,8 @@ export function emitX64ProofVcs(
     for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
     lines.push("(assert (not " + goal + "))");
     lines.push("(check-sat)");
-    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines);
+    const qfLines = buildFoldQfWeakeningLines([...baseHeader, ...ex.decls], preAsserts, foldInfos, null, ex.defs, ex.path, goal);
+    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfLines ?? undefined);
     if (!pushed.ok) return pushed;
   }
 
@@ -1586,7 +1707,8 @@ export function emitX64ProofVcs(
         for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
         lines.push("(assert (not " + goal + "))");
         lines.push("(check-sat)");
-        const pushed = pushVc("vc_loop_" + inv.offset.toString(16) + "_" + String(i) + "_" + tag, "proof", lines);
+        const qfLines = buildFoldQfWeakeningLines([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal);
+        const pushed = pushVc("vc_loop_" + inv.offset.toString(16) + "_" + String(i) + "_" + tag, "proof", lines, qfLines ?? undefined);
         if (!pushed.ok) return pushed;
       }
     }
