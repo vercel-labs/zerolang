@@ -116,6 +116,7 @@ rule. Tests are not shipped and may import the registry directly.
 
 ## This version
 
-This version ships one experimental feature:
+This version ships two experimental features:
 
 - `hex-index`: read-only `index`, `search`, and `slice` commands plus `--scope` output filtering on check commands (`docs/experimental/hex-index.md`).
+- `prove`: check, render, and concretely evaluate `zerolang-spec-v1` routine specifications (`docs/experimental/prove.md`).

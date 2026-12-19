@@ -108,17 +108,36 @@ rax = int64_t      result   // on return; printed in decimal by the envelope
 
 ## 3. `intent.md`
 
-Plain prose. It records:
+Plain freeform Markdown prose with no schema. Tooling hashes `intent.md` as raw bytes
+(`intent_digest`), never parses it into solver constraints, and never links it directly
+to test cases.
 
-- the behavior the program must exhibit, in terms specific enough to decide edge
-  cases;
-- explicit non-goals;
-- resource budgets (input size, time, memory);
-- the ruling made wherever the intent was ambiguous.
+For a routine or catalog item, `intent.md` records:
 
-Acceptance criteria are frozen **before** bytes change. Editing intent and editing
-bytes are two separate steps, and the intent is the one that decides whether the edit
-was correct.
+- the behavior the routine must exhibit, in terms specific enough to decide edge cases
+- explicit non-goals
+- resource budgets (input size, time, memory, stack depth)
+- the ruling made wherever the intent was ambiguous
+
+For a project or whole program, `intent.md` adds five product-level topics at the top:
+
+- purpose
+- users
+- ordered priorities
+- out of scope
+- trade-offs
+
+Acceptance criteria are frozen **before** bytes change. Editing intent and editing bytes
+are two separate steps, and the intent is the one that decides whether the edit was
+correct. An edit to `intent.md` lands in its own commit touching no `.hex`,
+`contract.json`, `spec.json`, or test files, with human approval.
+
+Author agents read `intent.md` first, derive `contract.json`, `spec.json`, and tests from
+it, and stop to ask when a request conflicts with `intent.md` or leaves a corner case
+ambiguous. Audit agents check in both directions: downward (`intent.md` against
+`spec.json`, `contract.json`, and concrete cases, catching specs that prove the wrong
+behavior) and upward (conflicts and uncovered edge cases escalated to the human as
+questions).
 
 ## 4. `tests/*.json`
 

@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-spec-v1",
+  "folds": [
+    {
+      "name": "fnv1a",
+      "elem": "u8",
+      "ptr": "buf",
+      "count": "len",
+      "init": {
+        "op": "param",
+        "name": "seed"
+      },
+      "step": {
+        "op": "mul",
+        "a": {
+          "op": "bitxor",
+          "a": {
+            "op": "acc"
+          },
+          "b": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "elem"
+            }
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0x100000001b3"
+        }
+      }
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "hash"
+      },
+      "b": {
+        "op": "fold_at",
+        "name": "fnv1a",
+        "index": {
+          "op": "param",
+          "name": "len"
+        }
+      }
+    }
+  ]
+}
