@@ -1,0 +1,69 @@
+{
+  "cases": [
+    {
+      "name": "empty_nul",
+      "inputs": {
+        "p_hex": "",
+        "len": 0,
+        "c": 0
+      },
+      "expected": {
+        "index": 0
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "find_nul_in_tail",
+      "inputs": {
+        "p_hex": "61626300646566",
+        "len": 7,
+        "c": 0
+      },
+      "expected": {
+        "index": 3
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "find_nul_in_zmm",
+      "inputs": {
+        "p_hex": "61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161610062626262626262626262",
+        "len": 76,
+        "c": 0
+      },
+      "expected": {
+        "index": 65
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "find_0xff_at_63",
+      "inputs": {
+        "p_hex": "010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101ffff",
+        "len": 65,
+        "c": 255
+      },
+      "expected": {
+        "index": 63
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    },
+    {
+      "name": "not_found_0x0a_in_129b",
+      "inputs": {
+        "p_hex": "787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878",
+        "len": 129,
+        "c": 10
+      },
+      "expected": {
+        "index": 129
+      },
+      "verified_against_real_bytes": true,
+      "guard_page_checked": true
+    }
+  ]
+}

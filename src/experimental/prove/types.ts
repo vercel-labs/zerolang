@@ -1,0 +1,182 @@
+/**
+ * Closed types for `--experimental=prove`: the `zerolang-spec-v1` structured AST,
+ * imported contract facts, and bounded concrete evaluator reports.
+ *
+ * Uses closed discriminated unions and exact `(lo, hi)` unsigned 32-bit pairs for
+ * 64-bit/65-bit literals so Node 24 and `scriptc --strict` share identical semantics
+ * with zero `BigInt` or dynamic-tier fallbacks.
+ */
+
+export const SPEC_SCHEMA = "zerolang-spec-v1";
+export const MAX_SPEC_DEPTH = 32;
+export const DEFAULT_QUANTIFIER_CAP = 65_536;
+export const MAX_QUANTIFIER_CAP = 1_000_000;
+
+export type SpecSort = "u8" | "u32" | "u64" | "u65" | "bool";
+
+/** Exact 65-bit unsigned integer as `(lo, hi, bit64)` where `lo` and `hi` are u32 and `bit64` is 0 or 1. */
+export type U65 = {
+  lo: number;
+  hi: number;
+  bit64: number;
+};
+
+export type SpecSpanExpr =
+  | { op: "const"; value: number }
+  | { op: "param"; name: string }
+  | { op: "add"; a: SpecSpanExpr; b: SpecSpanExpr }
+  | { op: "sub"; a: SpecSpanExpr; b: SpecSpanExpr }
+  | { op: "mul"; a: SpecSpanExpr; b: SpecSpanExpr };
+
+export type SpecParam =
+  | {
+      name: string;
+      kind: "int";
+      sort: "u8" | "u32" | "u64";
+      min: U65 | null;
+      max: U65 | null;
+    }
+  | {
+      name: string;
+      kind: "ptr";
+      elem: "u8" | "u64";
+      access: "read" | "write" | "readwrite";
+      spanExpr: SpecSpanExpr | null;
+      spanParam: string | null;
+      fixedSpan: number | null;
+      nullable: boolean;
+    };
+
+export type SpecResult = {
+  name: string;
+  sort: SpecSort;
+};
+
+export type SpecBinaryOp =
+  | "add"
+  | "sub"
+  | "mul"
+  | "udiv"
+  | "urem"
+  | "bitand"
+  | "bitor"
+  | "bitxor"
+  | "shl"
+  | "lshr"
+  | "ashr";
+
+export type SpecCmpOp = "eq" | "ne" | "ult" | "ule" | "ugt" | "uge";
+
+export type SpecExpr =
+  | { op: "param"; name: string }
+  | { op: "result"; name: string }
+  | { op: "var"; name: string }
+  | { op: "let"; name: string }
+  | { op: "acc" }
+  | { op: "elem" }
+  | { op: "lit"; sort: SpecSort; raw: string; value: U65; boolValue: boolean }
+  | { op: "bin"; binOp: SpecBinaryOp; a: SpecExpr; b: SpecExpr }
+  | { op: "bitnot"; x: SpecExpr }
+  | { op: "zext"; target: "u32" | "u64" | "u65"; x: SpecExpr }
+  | { op: "trunc"; target: "u8" | "u32" | "u64"; x: SpecExpr }
+  | { op: "cmp"; cmpOp: SpecCmpOp; a: SpecExpr; b: SpecExpr }
+  | { op: "and"; args: SpecExpr[] }
+  | { op: "or"; args: SpecExpr[] }
+  | { op: "not"; x: SpecExpr }
+  | { op: "ite"; cond: SpecExpr; thenExpr: SpecExpr; elseExpr: SpecExpr }
+  | { op: "load"; width: 1 | 8; mem: "pre" | "post"; ptr: string; off: SpecExpr }
+  | { op: "quant"; quant: "forall" | "exists"; varName: string; lo: SpecExpr; hi: SpecExpr; body: SpecExpr }
+  | { op: "fold_at"; name: string; index: SpecExpr }
+  | { op: "mem_unchanged_all" }
+  | { op: "frame_outside"; ptr: string; off: SpecExpr; len: SpecExpr };
+
+export type SpecLet = {
+  name: string;
+  expr: SpecExpr;
+  sort: SpecSort;
+};
+
+export type SpecFold = {
+  name: string;
+  elem: "u8" | "u64le";
+  ptr: string;
+  count: string;
+  init: SpecExpr;
+  step: SpecExpr;
+  sort: SpecSort;
+};
+
+export type RoutineSpec = {
+  schema: "zerolang-spec-v1";
+  contractId: string | null;
+  params: SpecParam[];
+  returns: SpecResult[];
+  lets: SpecLet[];
+  folds: SpecFold[];
+  requires: SpecExpr[];
+  ensures: SpecExpr[];
+  stackBytes: number;
+  redZoneBytes: number;
+  disjointPairs: [string, string][];
+};
+
+export type SpecParseFailure = {
+  ok: false;
+  code: string;
+  message: string;
+};
+
+export type SpecParseSuccess = {
+  ok: true;
+  spec: RoutineSpec;
+};
+
+export type SpecParseResult = SpecParseSuccess | SpecParseFailure;
+
+export type EvalBufferCase = {
+  name: string;
+  base: U65;
+  preBytes: Uint8Array;
+  postBytes: Uint8Array;
+};
+
+export type EvalScalarBinding = {
+  name: string;
+  sort: SpecSort;
+  value: U65;
+  boolValue: boolean;
+};
+
+export type ConcreteEvalCase = {
+  name: string;
+  scalars: EvalScalarBinding[];
+  buffers: EvalBufferCase[];
+  outputs: EvalScalarBinding[];
+};
+
+export type ClauseOutcome = {
+  kind: "requires" | "ensures";
+  index: number;
+  ok: boolean;
+  code: string;
+  message: string;
+};
+
+export type CaseEvalOutcome = {
+  name: string;
+  ok: boolean;
+  code: string;
+  message: string;
+  failedClause: ClauseOutcome | null;
+};
+
+export type EvalSuiteReport = {
+  ok: boolean;
+  code: string;
+  message: string;
+  total: number;
+  passed: number;
+  failed: number;
+  maxIters: number;
+  cases: CaseEvalOutcome[];
+};

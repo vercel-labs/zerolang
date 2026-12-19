@@ -1,0 +1,192 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "haystack",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "span_param": "len"
+    },
+    {
+      "name": "pattern_lower",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "span_param": "len"
+    },
+    {
+      "name": "len",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "equal",
+      "sort": "bool"
+    }
+  ],
+  "requires": [
+    {
+      "op": "forall_u64",
+      "var": "i",
+      "lo": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "hi": {
+        "op": "param",
+        "name": "len"
+      },
+      "body": {
+        "op": "not",
+        "x": {
+          "op": "and",
+          "args": [
+            {
+              "op": "uge",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "pattern_lower",
+                "off": {
+                  "op": "var",
+                  "name": "i"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 65
+              }
+            },
+            {
+              "op": "ule",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "pattern_lower",
+                "off": {
+                  "op": "var",
+                  "name": "i"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 90
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "equal"
+      },
+      "b": {
+        "op": "forall_u64",
+        "var": "i",
+        "lo": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        },
+        "hi": {
+          "op": "param",
+          "name": "len"
+        },
+        "body": {
+          "op": "eq",
+          "a": {
+            "op": "ite",
+            "cond": {
+              "op": "and",
+              "args": [
+                {
+                  "op": "uge",
+                  "a": {
+                    "op": "load_u8",
+                    "mem": "pre",
+                    "ptr": "haystack",
+                    "off": {
+                      "op": "var",
+                      "name": "i"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 65
+                  }
+                },
+                {
+                  "op": "ule",
+                  "a": {
+                    "op": "load_u8",
+                    "mem": "pre",
+                    "ptr": "haystack",
+                    "off": {
+                      "op": "var",
+                      "name": "i"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 90
+                  }
+                }
+              ]
+            },
+            "then": {
+              "op": "bitor",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "haystack",
+                "off": {
+                  "op": "var",
+                  "name": "i"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 32
+              }
+            },
+            "else": {
+              "op": "load_u8",
+              "mem": "pre",
+              "ptr": "haystack",
+              "off": {
+                "op": "var",
+                "name": "i"
+              }
+            }
+          },
+          "b": {
+            "op": "load_u8",
+            "mem": "pre",
+            "ptr": "pattern_lower",
+            "off": {
+              "op": "var",
+              "name": "i"
+            }
+          }
+        }
+      }
+    }
+  ]
+}
