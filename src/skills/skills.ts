@@ -9,8 +9,7 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-
-import { stripDriveLetterSlash } from "../host/guest-exec.ts";
+import { fileURLToPath } from "node:url";
 
 const EXIT_OK = 0;
 const EXIT_REFUSED = 1;
@@ -157,10 +156,18 @@ export function discoverSkills(directory: string): SkillEntry[] {
   return found;
 }
 
+/**
+ * The repository root that holds the module at `url`, which sits three directories down. A URL
+ * escapes a space as `%20` and a Windows path keeps the slash before its drive letter, so the
+ * path comes from `fileURLToPath`, which undoes both.
+ */
+export function moduleRoot(url: string): string {
+  return dirname(dirname(dirname(fileURLToPath(url))));
+}
+
 /** The directory this module was built from, which is the repository root in a checkout. */
 function buildRoot(): string {
-  const path: string = MODULE_URL.startsWith("file://") ? MODULE_URL.slice("file://".length) : MODULE_URL;
-  return dirname(dirname(dirname(stripDriveLetterSlash(path, process.platform === "win32"))));
+  return moduleRoot(MODULE_URL);
 }
 
 /**

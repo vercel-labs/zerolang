@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { ROOT, runCli } from "./harness.ts";
-import { parseFrontmatter } from "../src/skills/skills.ts";
+import { parseFrontmatter, moduleRoot } from "../src/skills/skills.ts";
 
 /** The skill this repository ships, which the command serves. */
 const SHIPPED: string = join(ROOT, "skills", "zerolang", "SKILL.md");
@@ -29,6 +29,14 @@ function skillsDirectory(name: string): string {
   );
   return directory;
 }
+
+test("moduleRoot reads a module URL whose path holds a space", () => {
+  const url = process.platform === "win32"
+    ? "file:///C:/zero%20skills/src/skills/skills.ts"
+    : "file:///tmp/zero%20skills/src/skills/skills.ts";
+
+  assert.match(moduleRoot(url), /zero skills$/);
+});
 
 test("parseFrontmatter joins a description that continues on indented lines", () => {
   const front = parseFrontmatter("---\nname: example\ndescription: First line\n  and the rest\n---\n\n# Example\n");
