@@ -14,7 +14,7 @@
 
 import { createHash } from "node:crypto";
 import { decodeLeaf, type DecodedInsn, type MemAccess } from "../../verify/decode-x64.ts";
-import type { HintInvariant, ProofHints } from "./hints.ts";
+import { MAX_CUTPOINTS, type HintInvariant, type ProofHints } from "./hints.ts";
 import type { RoutineSpec, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, U65 } from "./types.ts";
 
 export type SmtVcKind = "non_vacuity" | "proof";
@@ -1153,56 +1153,81 @@ function makeVc(name: string, kind: SmtVcKind, lines: string[]): SmtVc | null {
 }
 
 /**
- * Computes strongly connected components of the cutpoint transition graph using Tarjan's
- * algorithm. An edge `(u -> v)` lies on a cycle iff `u === v` or `sccOf(u) === sccOf(v)`.
+ * Computes strongly connected components of the cutpoint transition graph using an
+ * iterative Tarjan's algorithm (explicit call-frame stack, never overflows host stack).
+ * An edge `(u -> v)` lies on a cycle iff `u === v` or `sccOf(u) === sccOf(v)`.
  */
-function computeCutpointSccs(nodes: readonly number[], adj: Map<number, Set<number>>): Map<number, number> {
+export function computeCutpointSccs(nodes: readonly number[], adj: Map<number, Set<number>>): Map<number, number> {
   const index = new Map<number, number>();
   const lowlink = new Map<number, number>();
   const onStack = new Set<number>();
-  const stack: number[] = [];
+  const tarjanStack: number[] = [];
   const sccOf = new Map<number, number>();
   let nextIdx = 0;
   let nextScc = 0;
 
-  function strongConnect(v: number): void {
-    index.set(v, nextIdx);
-    lowlink.set(v, nextIdx);
-    nextIdx += 1;
-    stack.push(v);
-    onStack.add(v);
+  type Frame = { v: number; neighbors: number[]; idx: number };
+  const frames: Frame[] = [];
 
-    const neighbors = adj.get(v);
-    if (neighbors !== undefined) {
-      for (const w of neighbors) {
+  for (let i = 0; i < nodes.length; i++) {
+    const start = nodes[i] as number;
+    if (index.has(start)) continue;
+
+    index.set(start, nextIdx);
+    lowlink.set(start, nextIdx);
+    nextIdx += 1;
+    tarjanStack.push(start);
+    onStack.add(start);
+    const startSet = adj.get(start);
+    const startNbrs: number[] = [];
+    if (startSet !== undefined) {
+      for (const n of startSet) startNbrs.push(n);
+    }
+    frames.push({ v: start, neighbors: startNbrs, idx: 0 });
+
+    while (frames.length > 0) {
+      const top = frames[frames.length - 1] as Frame;
+      if (top.idx < top.neighbors.length) {
+        const w = top.neighbors[top.idx] as number;
+        top.idx += 1;
         if (!index.has(w)) {
-          strongConnect(w);
-          const lv = lowlink.get(v) as number;
-          const lw = lowlink.get(w) as number;
-          if (lw < lv) lowlink.set(v, lw);
+          index.set(w, nextIdx);
+          lowlink.set(w, nextIdx);
+          nextIdx += 1;
+          tarjanStack.push(w);
+          onStack.add(w);
+          const wSet = adj.get(w);
+          const wNbrs: number[] = [];
+          if (wSet !== undefined) {
+            for (const n of wSet) wNbrs.push(n);
+          }
+          frames.push({ v: w, neighbors: wNbrs, idx: 0 });
         } else if (onStack.has(w)) {
-          const lv = lowlink.get(v) as number;
+          const lv = lowlink.get(top.v) as number;
           const iw = index.get(w) as number;
-          if (iw < lv) lowlink.set(v, iw);
+          if (iw < lv) lowlink.set(top.v, iw);
+        }
+      } else {
+        frames.pop();
+        const v = top.v;
+        const lv = lowlink.get(v) as number;
+        if ((index.get(v) as number) === lv) {
+          const id = nextScc;
+          nextScc += 1;
+          while (tarjanStack.length > 0) {
+            const w = tarjanStack.pop() as number;
+            onStack.delete(w);
+            sccOf.set(w, id);
+            if (w === v) break;
+          }
+        }
+        if (frames.length > 0) {
+          const parent = frames[frames.length - 1] as Frame;
+          const lp = lowlink.get(parent.v) as number;
+          if (lv < lp) lowlink.set(parent.v, lv);
         }
       }
     }
-
-    if ((lowlink.get(v) as number) === (index.get(v) as number)) {
-      const id = nextScc;
-      nextScc += 1;
-      while (stack.length > 0) {
-        const w = stack.pop() as number;
-        onStack.delete(w);
-        sccOf.set(w, id);
-        if (w === v) break;
-      }
-    }
-  }
-
-  for (let i = 0; i < nodes.length; i++) {
-    const v = nodes[i] as number;
-    if (!index.has(v)) strongConnect(v);
   }
   return sccOf;
 }
@@ -1228,10 +1253,20 @@ export function emitX64ProofVcs(
   const invByOffset = new Map<number, HintInvariant>();
   const stopOffsets = new Set<number>();
   if (hints !== null) {
+    if (hints.invariants.length > MAX_CUTPOINTS) {
+      return {
+        ok: false,
+        code: "prove-cutpoint-limit",
+        message: `cutpoint count (${String(hints.invariants.length)}) exceeds cap of ${String(MAX_CUTPOINTS)}`,
+      };
+    }
     for (let i = 0; i < hints.invariants.length; i++) {
       const inv = hints.invariants[i] as HintInvariant;
       if (!insnMap.has(inv.offset)) {
         return { ok: false, code: "hints-invalid", message: `invariant offset 0x${inv.offset.toString(16)} is not an instruction boundary` };
+      }
+      if (invByOffset.has(inv.offset)) {
+        return { ok: false, code: "hints-invalid", message: `duplicate invariant offset 0x${inv.offset.toString(16)}` };
       }
       invByOffset.set(inv.offset, inv);
       stopOffsets.add(inv.offset);

@@ -11,6 +11,7 @@ import { parseExprForHints } from "./schema.ts";
 import type { RoutineSpec, SpecExpr } from "./types.ts";
 
 export const HINTS_SCHEMA = "zerolang-proof-hints-v1";
+export const MAX_CUTPOINTS = 64;
 
 export type RegBinding = {
   param: string;
@@ -191,6 +192,10 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
     if (rawInvs.kind !== "arr") {
       return { ok: false, code: "hints-invalid", message: "invariants must be an array" };
     }
+    if (rawInvs.items.length > MAX_CUTPOINTS) {
+      return { ok: false, code: "hints-invalid", message: `invariants count (${String(rawInvs.items.length)}) exceeds cap of ${String(MAX_CUTPOINTS)}` };
+    }
+    const seenOffsets = new Set<number>();
     for (let i = 0; i < rawInvs.items.length; i++) {
       const item = asObj(rawInvs.items[i] as JsonValue);
       if (item === null) {
@@ -204,6 +209,10 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       if (off === null) {
         return { ok: false, code: "hints-invalid", message: `invariants[${String(i)}].offset must be a non-negative int or 0x hex` };
       }
+      if (seenOffsets.has(off)) {
+        return { ok: false, code: "hints-invalid", message: `duplicate invariant offset 0x${off.toString(16)}` };
+      }
+      seenOffsets.add(off);
       let label: string | null = null;
       const rawLabel = objGet(item, "label");
       if (rawLabel !== null && rawLabel.kind !== "null") {

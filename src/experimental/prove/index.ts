@@ -4,9 +4,9 @@
 export { PROVE_FEATURE } from "./cli.ts";
 export { cmpU65, evaluateCase, evaluateCasesJson } from "./eval.ts";
 export { formatExpr, formatSpecInfix } from "./format.ts";
-export { HINTS_SCHEMA, parseProofHints, type HintInvariant, type HintsParseResult, type ProofHints } from "./hints.ts";
+export { HINTS_SCHEMA, MAX_CUTPOINTS, parseProofHints, type HintInvariant, type HintsParseResult, type ProofHints } from "./hints.ts";
 export { fitsSort, parseAndValidateSpec, parseExprForHints, parseU65String, u65FromSafeInt, u65Zero } from "./schema.ts";
-export { emitX64ProofVcs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
+export { computeCutpointSccs, emitX64ProofVcs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 export { clampSolverTimeout, resolveSolver, runSmt2, type ActiveSolver, type SmtCheckResult, type SolverChoice } from "./solver.ts";
 export {
   DEFAULT_QUANTIFIER_CAP,

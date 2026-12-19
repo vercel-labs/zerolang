@@ -15,6 +15,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  MAX_CUTPOINTS,
+  computeCutpointSccs,
   emitX64ProofVcs,
   evaluateCasesJson,
   formatSpecInfix,
@@ -22,6 +24,7 @@ import {
   parseProofHints,
   resolveSolver,
   runSmt2,
+  type RoutineSpec,
 } from "../../src/experimental/prove/index.ts";
 import { ROOT, cli } from "../harness.ts";
 
@@ -689,9 +692,9 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
     return { emit, verdict: "PROVED" };
   }
 
-  // Finding 1: nested quantifiers with identical source var name get distinct scoped SMT binders
+  // Finding 1: schema rejects duplicate nested quantifier var names AND SMT layer still assigns distinct scoped binders defensively
   {
-    const nestedFalse = checkAllVcs([0xc3], {
+    const nestedDupJson = JSON.stringify({
       schema: "zerolang-spec-v1",
       params: [{ name: "n", kind: "int", sort: "u64" }],
       returns: [{ name: "r", sort: "u64" }],
@@ -709,15 +712,50 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
           body: { op: "lit", sort: "bool", v: false },
         },
       }],
-    }, null);
-    assert.equal(nestedFalse.emit.ok, true);
-    if (nestedFalse.emit.ok) {
-      const proofVc = nestedFalse.emit.vcs.find((v) => v.kind === "proof")!;
+    });
+    const dupRes = parseAndValidateSpec(nestedDupJson, null);
+    assert.equal(dupRes.ok, false);
+    if (!dupRes.ok) assert.equal(dupRes.code, "spec-invalid");
+
+    // Defense-in-depth: even a programmatically constructed AST with shadowed var names gets distinct qv_0 / qv_1
+    const baseSpecRes = parseAndValidateSpec(JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "n", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }), null);
+    if (!baseSpecRes.ok) assert.fail(baseSpecRes.message);
+    const progFalseSpec: RoutineSpec = {
+      ...baseSpecRes.spec,
+      ensures: [{
+        op: "quant",
+        quant: "forall",
+        varName: "i",
+        lo: { op: "lit", sort: "u64", raw: "0", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: false },
+        hi: { op: "lit", sort: "u64", raw: "3", value: { lo: 3, hi: 0, bit64: 0 }, boolValue: false },
+        body: {
+          op: "quant",
+          quant: "forall",
+          varName: "i",
+          lo: { op: "lit", sort: "u64", raw: "0", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: false },
+          hi: { op: "var", name: "i" },
+          body: { op: "lit", sort: "bool", raw: "false", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: false },
+        },
+      }],
+    };
+    const progEmit = emitX64ProofVcs([0xc3], progFalseSpec, null);
+    assert.equal(progEmit.ok, true);
+    if (progEmit.ok) {
+      const proofVc = progEmit.vcs.find((v) => v.kind === "proof")!;
       assert.match(proofVc.smt2, /\(forall \(\(qv_0 /);
       assert.match(proofVc.smt2, /\(forall \(\(qv_1 /);
       assert.match(proofVc.smt2, /\(bvult qv_1 qv_0\)/);
+      if (hasZ3) {
+        const zr = runSmt2("z3", proofVc.smt2, 5000);
+        assert.equal(zr.status, "sat");
+      }
     }
-    if (hasZ3) assert.equal(nestedFalse.verdict, "REFUTED");
 
     const nestedTrue = checkAllVcs([0xc3], {
       schema: "zerolang-spec-v1",
@@ -731,10 +769,10 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
         hi: { op: "lit", sort: "u64", v: 3 },
         body: {
           op: "forall_u64",
-          var: "i",
+          var: "j",
           lo: { op: "lit", sort: "u64", v: 0 },
           hi: { op: "var", name: "i" },
-          body: { op: "ult", a: { op: "var", name: "i" }, b: { op: "lit", sort: "u64", v: 2 } },
+          body: { op: "ult", a: { op: "var", name: "j" }, b: { op: "lit", sort: "u64", v: 2 } },
         },
       }],
     }, null);
@@ -1112,5 +1150,92 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
     }, null);
     assert.equal(u64ElemFold.emit.ok, true);
     if (hasZ3) assert.equal(u64ElemFold.verdict, "PROVED");
+  }
+
+  // Round-2 Security Finding 1: iterative Tarjan SCC handles 15,000-node chains without stack overflow, and cutpoint cap fails closed
+  {
+    const chainLen = 15_000;
+    const nodes: number[] = [];
+    const adj = new Map<number, Set<number>>();
+    for (let i = 0; i < chainLen; i++) {
+      nodes.push(i);
+      adj.set(i, i + 1 < chainLen ? new Set<number>([i + 1]) : new Set<number>());
+    }
+    const sccChain = computeCutpointSccs(nodes, adj);
+    assert.equal(sccChain.size, chainLen);
+    assert.notEqual(sccChain.get(0), sccChain.get(chainLen - 1));
+
+    // Close the 15,000-node chain into a single cycle -> 1 SCC
+    (adj.get(chainLen - 1) as Set<number>).add(0);
+    const sccCycle = computeCutpointSccs(nodes, adj);
+    assert.equal(sccCycle.get(0), sccCycle.get(chainLen - 1));
+
+    // Hints parser refuses > MAX_CUTPOINTS invariants
+    const simpleSp = parseAndValidateSpec(JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }), null);
+    if (!simpleSp.ok) assert.fail(simpleSp.message);
+    const tooManyInvs = [];
+    for (let i = 0; i <= MAX_CUTPOINTS; i++) {
+      tooManyInvs.push({ offset: i, expr: { op: "lit", sort: "bool", v: true } });
+    }
+    const hTooMany = parseProofHints(JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      invariants: tooManyInvs,
+    }), simpleSp.spec);
+    assert.equal(hTooMany.ok, false);
+    if (!hTooMany.ok) assert.equal(hTooMany.code, "hints-invalid");
+
+    // Emitter also refuses > MAX_CUTPOINTS programmatically
+    const nopBytes: number[] = [];
+    const progInvs = [];
+    for (let i = 0; i <= MAX_CUTPOINTS; i++) {
+      nopBytes.push(0x90);
+      progInvs.push({
+        offset: i,
+        label: null,
+        expr: { op: "lit" as const, sort: "bool" as const, raw: "true", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: true },
+        ranking: null,
+      });
+    }
+    nopBytes.push(0xc3);
+    const emTooMany = emitX64ProofVcs(nopBytes, simpleSp.spec, {
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      regBindings: [],
+      retBindings: [],
+      invariants: progInvs,
+    });
+    assert.equal(emTooMany.ok, false);
+    if (!emTooMany.ok) assert.equal(emTooMany.code, "prove-cutpoint-limit");
+  }
+
+  // Round-2 Security Finding 2: duplicate fold, duplicate let, and duplicate nested quantifier names fail closed in schema validation
+  {
+    const dupFold = parseAndValidateSpec(JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "n" },
+        { name: "n", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "r", sort: "u64" }],
+      folds: [
+        { name: "f", elem: "u8", ptr: "p", count: "n", init: { op: "lit", sort: "u64", v: 0 }, step: { op: "acc" } },
+        { name: "f", elem: "u8", ptr: "p", count: "n", init: { op: "lit", sort: "u64", v: 1 }, step: { op: "acc" } },
+      ],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "fold_at", name: "f", index: { op: "param", name: "n" } } }],
+    }), null);
+    assert.equal(dupFold.ok, false);
+    if (!dupFold.ok) assert.equal(dupFold.code, "spec-invalid");
+
+    const dupLetRaw = '{"schema":"zerolang-spec-v1","params":[{"name":"x","kind":"int","sort":"u64"}],"returns":[{"name":"r","sort":"u64"}],"lets":{"a":{"op":"lit","sort":"u64","v":0},"a":{"op":"lit","sort":"u64","v":1}},"requires":[],"ensures":[{"op":"eq","a":{"op":"result","name":"r"},"b":{"op":"let","name":"a"}}]}';
+    const dupLet = parseAndValidateSpec(dupLetRaw, null);
+    assert.equal(dupLet.ok, false);
   }
 });

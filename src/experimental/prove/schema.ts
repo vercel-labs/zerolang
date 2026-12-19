@@ -339,6 +339,11 @@ function parseStandaloneReturns(arrVal: JsonValue): { ok: true; returns: SpecRes
     if (name === null || !isValidSpecIdent(name) || sort === null) {
       return { ok: false, code: "spec-type-error", message: `returns[${String(i)}] needs valid identifier name and sort` };
     }
+    for (let j = 0; j < out.length; j++) {
+      if ((out[j] as SpecResult).name === name) {
+        return { ok: false, code: "spec-invalid", message: `duplicate return '${name}'` };
+      }
+    }
     out.push({ name, sort });
   }
   return { ok: true, returns: out };
@@ -703,6 +708,11 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     if (varName === null || !isValidSpecIdent(varName)) {
       return { ok: false, code: "spec-invalid", message: `${op}.var must be a valid identifier` };
     }
+    for (let i = 0; i < env.vars.length; i++) {
+      if ((env.vars[i] as { name: string; sort: SpecSort }).name === varName) {
+        return { ok: false, code: "spec-invalid", message: `duplicate quantifier variable '${varName}'` };
+      }
+    }
     const loVal = objGet(obj, "lo");
     const hiVal = objGet(obj, "hi");
     const bodyVal = objGet(obj, "body");
@@ -858,6 +868,11 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
       const ptr = asString(objGet(fObj, "ptr"));
       const count = asString(objGet(fObj, "count"));
       if (name === null || !isValidSpecIdent(name)) return fail("spec-invalid", `folds[${String(i)}].name must be a valid identifier`);
+      for (let j = 0; j < folds.length; j++) {
+        if ((folds[j] as SpecFold).name === name) {
+          return fail("spec-invalid", `duplicate fold '${name}'`);
+        }
+      }
       if (elem !== "u8" && elem !== "u64le") return fail("spec-type-error", `fold '${name}' elem must be 'u8' or 'u64le'`);
       if (ptr === null || count === null) return fail("spec-invalid", `fold '${name}' requires ptr and count parameter names`);
       const pPtr = lookupParam(params, ptr);
@@ -895,6 +910,11 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
     for (let i = 0; i < lObj.keys.length; i++) {
       const name = lObj.keys[i] as string;
       if (!isValidSpecIdent(name)) return fail("spec-invalid", `lets key '${name}' must be a valid identifier`);
+      for (let j = 0; j < lets.length; j++) {
+        if ((lets[j] as SpecLet).name === name) {
+          return fail("spec-invalid", `duplicate let '${name}'`);
+        }
+      }
       const exprVal = lObj.values[i] as JsonValue;
       const letEnv: TypeEnv = {
         params, returns, lets, folds, vars: [], allowResult: false, allowPostMem: false, accSort: null, elemSort: null,
