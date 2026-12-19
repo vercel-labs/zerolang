@@ -221,6 +221,67 @@ test("repro 6: malformed @unsafe comments fail closed and NaN --timeout-ms is re
   assert.equal(nanRes.status, 2, "NaN --timeout-ms must be refused with exit 2");
 });
 
+test("a range that declares bytes past the end of app is refused, not verified on a shorter leaf", () => {
+  const dir = fresh("zerolang-sec-trunc-");
+  mkdirSync(join(dir, "tests"), { recursive: true });
+  // Three real bytes (`xor eax, eax; ret`) declared as eight: the image does not hold the
+  // other five, and a verify that read only what is there would certify a shorter leaf.
+  writeFileSync(join(dir, "app"), Buffer.from([0x31, 0xc0, 0xc3]));
+  writeFileSync(join(dir, "intent.md"), "# truncated image\n");
+  writeFileSync(join(dir, "tests", "public.json"), '{"cases":[]}\n');
+  const projectPath = join(dir, "project.json");
+  const project = {
+    schema: "zerolang-project-v1",
+    target: "linux-x86_64",
+    abi: "zerolang-leaf-v1",
+    ranges: [{ range_id: "leaf_main", file_offset: 0, capacity: 8, used_length: 8, allowed_edges: [] }],
+  };
+  writeFileSync(projectPath, JSON.stringify(project));
+
+  const res = runCli(["verify", "--project", dir, "--full"]);
+  assert.equal(res.status, 1, "a range past the end of app must be refused");
+  const json = parseOut(res);
+  assert.equal(json.ok, false);
+  assert.equal(json.code, "image-truncated");
+
+  // The declared length the image does hold verifies, so the refusal names the declaration.
+  project.ranges[0]!.used_length = 3;
+  writeFileSync(projectPath, JSON.stringify(project));
+  const ok = runCli(["verify", "--project", dir, "--full"]);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.equal(parseOut(ok).ok, true);
+});
+
+test("a wasm project with no ranges still fails when the module does not verify", () => {
+  const dir = fresh("zerolang-sec-wasm-empty-");
+  mkdirSync(join(dir, "tests"), { recursive: true });
+  writeFileSync(join(dir, "intent.md"), "# wasm module\n");
+  writeFileSync(join(dir, "tests", "public.json"), '{"cases":[]}\n');
+  // A module whose version field is wrong: `verifyWasmModuleLeaf` refuses it at offset 4.
+  writeFileSync(join(dir, "app"), Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x02, 0x00, 0x00, 0x00]));
+  writeFileSync(
+    join(dir, "project.json"),
+    JSON.stringify({
+      schema: "zerolang-project-v1",
+      target: "wasm32-browser",
+      abi: "zerolang-wasm32-browser-v1",
+      ranges: [],
+    }),
+  );
+
+  const res = runCli(["verify", "--project", dir]);
+  assert.equal(res.status, 1, "a module failure must fail the project even with no ranges");
+  const json = parseOut(res);
+  assert.equal(json.ok, false);
+  assert.equal(json.code, "wasm-bad-version");
+
+  // The same empty range table over a module the verifier accepts passes.
+  writeFileSync(join(dir, "app"), readFileSync(new URL("../examples/ocean-wasm/ocean.wasm", import.meta.url)));
+  const ok = runCli(["verify", "--project", dir]);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.equal(parseOut(ok).ok, true);
+});
+
 test("repro 7: relocating an authored range in project.json invalidates receipt cache during zero verify", () => {
   const dir = fresh("zerolang-sec-cache-");
   assert.equal(runCli(["new", dir, "--template", "elf64-pie-cet"]).status, 0);

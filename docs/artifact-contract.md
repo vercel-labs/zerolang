@@ -52,6 +52,9 @@ There is no parallel source tree, no per-module hex directory, and no build step
 - A profile reserves each model-authored range at a **fixed entry address** with a
   **fixed capacity**. Unused capacity inside a range is filled with `0xCC` (trap)
   padding.
+- A range's `used_length` names the bytes it holds. A range that declares bytes past the
+  end of `app` is refused as `image-truncated`: the verifier never reads and certifies a
+  shorter leaf in its place.
 - A project's ranges are disjoint slots. Two ranges that overlap, or two ranges with the
   same name, are refused: a write through one range may not change a byte another
   range's receipt covers.
@@ -1021,7 +1024,7 @@ apply:
 `catalog-digest-mismatch`, `range-occupied`, `bundle-unknown`, `case-failed`,
 `elf-guard-gap`, `elf-cet`, `elf-relocation`, `exception-unapproved`, `exception-stale`,
 `exception-unused`, `exception-unnecessary`, `exception-span-too-large`,
-`exception-budget-exceeded`, `exception-invalid`.
+`exception-budget-exceeded`, `exception-invalid`, `image-truncated`.
 
 The four source codes carry `sourceLine`, `intendedLabel` (the name as written),
 `intendedOffset` (the offset it resolves to, null when it resolves to none), and

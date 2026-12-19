@@ -53,7 +53,7 @@ import { verifyLeaf } from "./index.ts";
 import { parseHexWithMap } from "./source-map.ts";
 import { deriveAllowedSyscalls } from "./syscalls.ts";
 import { isWasmTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
-import { verifyWasmModuleLeaf } from "../wasm/verify-leaf.ts";
+import { type WasmLeafVerifyResult, verifyWasmModuleLeaf } from "../wasm/verify-leaf.ts";
 
 export type ProjectVerifyOptions = {
   projectDir: string;
@@ -315,6 +315,9 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
   const failureFacts: RangeFailureFact[] = [];
   let cachedCount = 0;
   let verifiedCount = 0;
+  /** The wasm module's own verdict, which is independent of how many ranges a project declares. */
+  let wasmFailure: WasmLeafVerifyResult | null = null;
+  let wasmWaivedRanges = 0;
 
   if (isWasmTarget(project.file.target)) {
     const checked = validateWasmTargetAndAbi(project.file.target, project.file.abi);
@@ -336,6 +339,9 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       };
     }
     const wasmRes = verifyWasmModuleLeaf(project.app, { profile: checked.profile });
+    if (wasmRes.ok === false) {
+      wasmFailure = wasmRes;
+    }
     verifiedCount = project.file.ranges.length;
     for (let i = 0; i < project.file.ranges.length; i++) {
       const r = project.file.ranges[i]!;
@@ -348,6 +354,9 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       };
       failureFacts.push(fact);
       const waiver = coveringExceptionForFailure(ledger, fact);
+      if (waiver !== null) {
+        wasmWaivedRanges += 1;
+      }
       rangeSummaries.push({
         range_id: r.range_id,
         kind: "authored",
@@ -410,6 +419,29 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           cached: false,
           waived_by: null,
           bytes: range.used_length,
+          offset: null,
+        });
+        verifiedCount += 1;
+        continue;
+      }
+
+      // `usedBytes` stops at the end of the image, so a range that declares more bytes than
+      // the image holds would verify a shorter leaf than the project declares. Refuse it
+      // before either the receipt cache or fresh verification sees a truncated leaf.
+      const declaredEnd = range.file_offset + range.used_length;
+      if (declaredEnd > project.app.length) {
+        rangeSummaries.push({
+          range_id: range.range_id,
+          kind: "authored",
+          ok: false,
+          code: "image-truncated",
+          message:
+            "declares " + String(range.used_length) + " bytes at offset " +
+            String(range.file_offset) + ", ending at " + String(declaredEnd) +
+            ", past the image's " + String(project.app.length) + " bytes",
+          cached: false,
+          waived_by: null,
+          bytes: project.app.length > range.file_offset ? project.app.length - range.file_offset : 0,
           offset: null,
         });
         verifiedCount += 1;
@@ -551,6 +583,28 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       ok: false,
       code: elfResult.code,
       message: elfResult.message,
+      project: project.dir,
+      target: project.file.target,
+      abi: project.file.abi,
+      elf: elfResult,
+      derived_syscalls: derivedSyscalls,
+      ranges: rangeSummaries,
+      cached_ranges: cachedCount,
+      verified_ranges: verifiedCount,
+      audit,
+      lint: lintSummary,
+    };
+  }
+  // The wasm module is verified as one image, so its failure fails the project unless an
+  // exception waives it for every range that declares bytes. A project that declares no
+  // ranges has no range to carry a waiver, so its module failure always stands.
+  const wasmFailureWaived =
+    wasmWaivedRanges > 0 && wasmWaivedRanges === project.file.ranges.length;
+  if (wasmFailure !== null && wasmFailureWaived === false) {
+    return {
+      ok: false,
+      code: wasmFailure.code,
+      message: wasmFailure.message,
       project: project.dir,
       target: project.file.target,
       abi: project.file.abi,
