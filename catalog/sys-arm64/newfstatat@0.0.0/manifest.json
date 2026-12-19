@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sys-arm64/newfstatat",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/code.bin": "sha256:e056d839ce1f31e67b7067a5089ae96e5c86f7a8fefcc8499d045f80366d3380",
+    "aarch64/code.hex": "sha256:2b33cf0bee0bae9922eb0a515c57f40804c761899e36785f76d2f2fdc3fd73b5",
+    "aarch64/convention.md": "sha256:e819b6cf73bbba3791c72b0e1db623e7879998f58ad716732463c4768ec83bc5",
+    "aarch64/proof-card.md": "sha256:253a0c30b65f56c3d4f61ca6f0c78c7e67d3dea555ebfe31b5dfb032ac54abca",
+    "contract.json": "sha256:af628fa3acc218e69e971b0d001547a1ed61a6e2125845b411aac8a03c005e7b",
+    "intent.md": "sha256:d7120a7976f380c5164daad0c44f4861451988ecac612a38e4ca53b2ef1c75b8",
+    "tests/public.json": "sha256:397905192b487a870eb4557837292b7e6e0ec0145a9ec3d9108338135d4619a4"
+  },
+  "bundle_digest": "sha256:ce83f5471c7641f847fced88ff0f5f0a71eb11ae8ce5556f2c235ff1b97de44f"
+}

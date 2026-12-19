@@ -9,13 +9,11 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 
-import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
-import { parseJson, type JsonValue } from "./json.ts";
+import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { asObj, asString, objGet, parseJson, type JsonValue } from "./json.ts";
 const MAX_BUNDLE_FILE_BYTES = 16 * 1024 * 1024;
 
 import {
-  ARCH_CODE_BIN,
-  ARCH_RODATA_BIN,
   validateContract,
   validateManifest,
   type BundleManifest,
@@ -201,7 +199,17 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
       errors: [{ path: "manifest.json", message: manifestJson.message }],
     };
   }
-  const manifestRes = validateManifest(manifestJson.value);
+  const contractJson = parseJsonFile(contractPath);
+  let manifestArch: ArchDescriptor = DEFAULT_ARCH;
+  if (contractJson.ok) {
+    const contractRoot = asObj(contractJson.value);
+    const targetStr = contractRoot === null ? null : asString(objGet(contractRoot, "target"));
+    const resolved = targetStr === null ? null : archById(targetStr);
+    if (resolved !== null) {
+      manifestArch = resolved;
+    }
+  }
+  const manifestRes = validateManifest(manifestJson.value, manifestArch);
   if (manifestRes.ok === false) {
     return {
       ...base,
@@ -211,7 +219,6 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
   }
   const manifest: BundleManifest = manifestRes.value;
 
-  const contractJson = parseJsonFile(contractPath);
   if (contractJson.ok === false) {
     return {
       ...base,
@@ -256,7 +263,7 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
   let checkedFiles = 0;
   let hasRodataInManifest = false;
   for (const entry of manifest.files) {
-    if (entry.path === ARCH_RODATA_BIN) {
+    if (entry.path === arch.rodataBin) {
       hasRodataInManifest = true;
     }
     const full = join(dirPath, entry.path);
@@ -288,20 +295,20 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
         });
       }
     }
-    if (entry.path === ARCH_RODATA_BIN) {
+    if (entry.path === arch.rodataBin) {
       if (contract.rodata === null) {
-        issues.push({ path: "contract.rodata", message: `manifest lists ${ARCH_RODATA_BIN}, but contract.rodata is null` });
+        issues.push({ path: "contract.rodata", message: `manifest lists ${arch.rodataBin}, but contract.rodata is null` });
       } else {
         if (data.length !== contract.rodata.bytes) {
           issues.push({
             path: "contract.rodata.bytes",
-            message: `${ARCH_RODATA_BIN} is ${String(data.length)} bytes, contract declares ${String(contract.rodata.bytes)}`,
+            message: `${arch.rodataBin} is ${String(data.length)} bytes, contract declares ${String(contract.rodata.bytes)}`,
           });
         }
         if (actual !== contract.rodata.sha256) {
           issues.push({
             path: "contract.rodata.sha256",
-            message: `${ARCH_RODATA_BIN} digest (${actual}) disagrees with contract.rodata.sha256 (${contract.rodata.sha256})`,
+            message: `${arch.rodataBin} digest (${actual}) disagrees with contract.rodata.sha256 (${contract.rodata.sha256})`,
           });
         }
       }
@@ -309,7 +316,7 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
   }
 
   if (contract.rodata !== null && !hasRodataInManifest) {
-    issues.push({ path: "files." + ARCH_RODATA_BIN, message: `contract declares rodata, but manifest does not list ${ARCH_RODATA_BIN}` });
+    issues.push({ path: "files." + arch.rodataBin, message: `contract declares rodata, but manifest does not list ${arch.rodataBin}` });
   }
 
   const expectedBundleDigest = computeBundleDigest(manifest.files);

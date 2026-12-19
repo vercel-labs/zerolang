@@ -1,0 +1,103 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "sys-arm64/fstat",
+  "version": "0.0.0",
+  "target": "linux-aarch64",
+  "isa_profile": "zerolang-leaf-arm64-v1",
+  "verification_mode": "audited_syscall_primitive",
+  "code_sha256": "sha256:10c1febb584bd7db9c6e5156a7917b5d194a142a7614d2334bac2ebe80290527",
+  "code_bytes": 12,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "x0",
+        "name": "fd",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 2147483647
+      },
+      {
+        "reg": "x1",
+        "name": "statbuf",
+        "kind": "ptr",
+        "access": "write",
+        "regions": [
+          "scratch",
+          "arena",
+          "stack"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 128
+        },
+        "align": 8,
+        "nullable": false
+      }
+    ],
+    "returns": [
+      {
+        "reg": "x0",
+        "name": "result",
+        "kind": "int",
+        "width": 64,
+        "signed": true,
+        "min": -4095,
+        "max": 0
+      }
+    ],
+    "clobbers": [
+      "x0",
+      "x8",
+      "flags"
+    ],
+    "preserves": [
+      "x1",
+      "x2",
+      "x3",
+      "x4",
+      "x5",
+      "x6",
+      "x7",
+      "x9",
+      "x10",
+      "x11",
+      "x12",
+      "x13",
+      "x14",
+      "x15",
+      "x16",
+      "x17",
+      "x18",
+      "x19",
+      "x20",
+      "x21",
+      "x22",
+      "x23",
+      "x24",
+      "x25",
+      "x26",
+      "x27",
+      "x28",
+      "x29",
+      "x30",
+      "sp"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 16
+  },
+  "memory": {
+    "side_effect_class": "syscall:read",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "os_blocking",
+    "max_iterations": null
+  }
+}

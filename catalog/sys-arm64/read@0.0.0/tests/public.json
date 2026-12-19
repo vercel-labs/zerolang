@@ -1,0 +1,10 @@
+{
+  "cases": [
+    {
+      "name": "read_zero_bytes",
+      "op": "read",
+      "count": 0,
+      "expect_ret": 0
+    }
+  ]
+}

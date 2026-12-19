@@ -10,6 +10,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { DEFAULT_ARCH, archById } from "../src/arch/descriptor.ts";
 import { parseJson, type JsonObject } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { sha256Buffer } from "../src/catalog/validate.ts";
@@ -493,6 +494,17 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "sys/spawn_worker", code: "opcode-not-allowed" },
   { id: "sys/write", code: "opcode-not-allowed" },
   { id: "sys/write_all", code: "opcode-not-allowed" },
+  { id: "sys-arm64/close", code: "opcode-not-allowed" },
+  { id: "sys-arm64/exit", code: "opcode-not-allowed" },
+  { id: "sys-arm64/fstat", code: "opcode-not-allowed" },
+  { id: "sys-arm64/getcwd", code: "opcode-not-allowed" },
+  { id: "sys-arm64/getdents64", code: "opcode-not-allowed" },
+  { id: "sys-arm64/mmap", code: "opcode-not-allowed" },
+  { id: "sys-arm64/munmap", code: "opcode-not-allowed" },
+  { id: "sys-arm64/newfstatat", code: "opcode-not-allowed" },
+  { id: "sys-arm64/openat", code: "opcode-not-allowed" },
+  { id: "sys-arm64/read", code: "opcode-not-allowed" },
+  { id: "sys-arm64/write", code: "opcode-not-allowed" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
@@ -530,12 +542,14 @@ test("the contract engine proves every catalog routine the boundary table accept
     if (validated.ok === false) {
       throw new Error(bundle.id + " contract rejected");
     }
-    const bin = readFileSync(join(bundle.dir, "x86_64", "code.bin"));
+    const arch = archById(validated.value.target) ?? DEFAULT_ARCH;
+    const bin = readFileSync(join(bundle.dir, arch.codeBinFile));
     const bytes: number[] = [];
     for (let i = 0; i < bin.length; i++) {
       bytes.push(bin[i] as number);
     }
-    const result = verifyLeaf(bytes, LEAF_PROFILE, null, validated.value);
+    const profile = arch.id === "linux-aarch64" ? LEAF_ARM64_PROFILE : LEAF_PROFILE;
+    const result = verifyLeaf(bytes, profile, null, validated.value);
     let refusal: { id: string; code: string } | null = null;
     for (const entry of CATALOG_REFUSALS) {
       if (entry.id === bundle.id) {

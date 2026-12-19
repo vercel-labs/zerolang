@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {
+      "name": "getcwd_buf",
+      "op": "getcwd"
+    }
+  ]
+}

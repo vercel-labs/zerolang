@@ -1315,6 +1315,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     const audited =
       isAuditedSyscallBundle(range.verification_mode, range.side_effect_class) &&
       verifiedPrimitive !== undefined &&
+      verifiedPrimitive.target === arch.id &&
       verifiedPrimitive.code_bytes === range.used_length &&
       verifiedPrimitive.side_effect_class === range.side_effect_class;
     spans.push({

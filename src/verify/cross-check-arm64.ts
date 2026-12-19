@@ -103,12 +103,12 @@ function oracleArm64Registers(mnemonic: string, operands: string): Arm64RegToken
       continue;
     }
     const prev = pos > 0 ? operands.charCodeAt(pos - 1) : 0;
-    // Skip words preceded by '.' (arrangement like `.16b`, `.d[1]`) or digits (`0x...`).
-    const precededByDotOrDigit = prev === 46 || (prev >= 48 && prev <= 57);
+    // Skip words preceded by '.' (arrangement like `.16b`, `.d[1]`), '_' (sysreg), or digits (`0x...`).
+    const precededByDotOrDigit = prev === 46 || prev === 95 || (prev >= 48 && prev <= 57);
     let end = pos + 1;
     while (end < operands.length) {
       const c = operands.charCodeAt(end);
-      const isAlnum = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57);
+      const isAlnum = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95;
       if (!isAlnum) break;
       end += 1;
     }
@@ -135,14 +135,35 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
   const hasVec = regs.some(isVectorToken);
   const isVecTarget = firstReg !== null && isVectorToken(firstReg);
 
-  // Branches, calls, returns, syscalls, nops, PC-relative.
+  // Branches, calls, returns, syscalls, nops, hints, barriers, sysregs, PC-relative.
   if (m === "b") return "jmp";
   if (m === "bl") return "call";
   if (m === "ret") return "ret";
   if (m === "nop") return "nop";
+  if (m === "yield") return "hint";
+  if (m === "dmb" || m === "dsb" || m === "isb" || m === "ssbb" || m === "pssbb" || m === "dfb") return "barrier";
+  if (m === "mrs") return "sysreg";
   if (m === "svc") return "syscall";
   if (m === "adr" || m === "adrp") return "adr";
   if (m.startsWith("b.") || m === "cbz" || m === "cbnz" || m === "tbz" || m === "tbnz") return "jcc";
+
+  // Exclusives, load-acquire / store-release, and LSE atomics.
+  if (
+    m === "ldxr" || m === "ldxrb" || m === "ldxrh" ||
+    m === "ldaxr" || m === "ldaxrb" || m === "ldaxrh" ||
+    m === "stxr" || m === "stxrb" || m === "stxrh" ||
+    m === "stlxr" || m === "stlxrb" || m === "stlxrh" ||
+    m === "ldxp" || m === "ldaxp" || m === "stxp" || m === "stlxp" ||
+    m === "ldar" || m === "ldarb" || m === "ldarh" ||
+    m === "stlr" || m === "stlrb" || m === "stlrh" ||
+    m.startsWith("cas") || m.startsWith("swp") ||
+    m.startsWith("ldadd") || m.startsWith("ldclr") || m.startsWith("ldeor") || m.startsWith("ldset") ||
+    m.startsWith("ldsmax") || m.startsWith("ldsmin") || m.startsWith("ldumax") || m.startsWith("ldumin") ||
+    m.startsWith("stadd") || m.startsWith("stclr") || m.startsWith("steor") || m.startsWith("stset") ||
+    m.startsWith("stsmax") || m.startsWith("stsmin") || m.startsWith("stumax") || m.startsWith("stumin")
+  ) {
+    return "atomic";
+  }
 
   // Literal loads: `ldr` / `ldrsw` with no `[` memory bracket.
   if ((m === "ldr" || m === "ldrsw") && operands.indexOf("[") < 0) {
@@ -200,6 +221,8 @@ export function classOfArm64Mnemonic(mnemonic: string, operands: string): string
     return "neon_shuffle";
   }
   if (m === "shl" || m === "sshr" || m === "ushr") return "neon_shift";
+  if (m === "shrn" || m === "shrn2") return "neon_narrow";
+  if (m === "addp") return "neon_pairwise";
   if (m === "bsl" || m === "bit" || m === "bif") return "neon_bitwise";
   if (
     m === "cnt" || m === "abs" || m === "mla" || m === "mls" ||

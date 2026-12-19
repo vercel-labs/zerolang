@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sys-arm64/getcwd",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/code.bin": "sha256:5ed5e9f05254d5b39cc8702509c050bbdfb499142186b36e8a257464f8e79462",
+    "aarch64/code.hex": "sha256:d721fbfdec17d1cd41a9da071a7cdcccd4b5f48de77fcfc33581a805731b1c0e",
+    "aarch64/convention.md": "sha256:58387175d350f02d9a36a41ae2c7bab0154a9747e7c83e2828b14cc6dfe51932",
+    "aarch64/proof-card.md": "sha256:38081cc746aa8cd58c724e16afd75dc1e769b33bcf7d11accc0ab4c91ebbd676",
+    "contract.json": "sha256:efe914faf4f981957d2aa884a588e2b37337ab63198e5b764cb47ed41f956d44",
+    "intent.md": "sha256:3afd8b7ec40a298df25833fd05041932e706b4027fc946238e1252da76ceb558",
+    "tests/public.json": "sha256:cd322fbddf8ebe750a01f02479e4370a27fc007bf632eb4ec920f16f06b9217d"
+  },
+  "bundle_digest": "sha256:9b3b0f91fad3eee42cb26ac2f3411ccfaea7c1c6f19d1d7bb63d69ff9a9000ac"
+}

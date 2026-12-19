@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {
+      "name": "getdents64_dir",
+      "op": "getdents64"
+    }
+  ]
+}

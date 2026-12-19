@@ -721,6 +721,35 @@ function decodeBranchSystem(word: number, offset: number, bytes: readonly number
       if (word === 0xd503201f) {
         return makeInsn(offset, bytes, "nop", "nop", {});
       }
+      if (word === 0xd503203f) {
+        return makeInsn(offset, bytes, "hint", "yield", {});
+      }
+      // Barriers: DSB (op2=4), DMB (op2=5), ISB (op2=6) — bits[31:12]=0xd5033, bits[4:0]=31.
+      if (bits(word, 31, 12) === 0xd5033 && bits(word, 4, 0) === 31) {
+        const crm = bits(word, 11, 8);
+        const op2 = bits(word, 7, 5);
+        if (op2 === 4 || op2 === 5 || op2 === 6) {
+          const opName = op2 === 4 ? "dsb" : op2 === 5 ? "dmb" : "isb";
+          return makeInsn(offset, bytes, "barrier", opName, {
+            immediate: crm,
+            immediateU32: crm,
+          });
+        }
+      }
+      // MRS Xt, <systemreg>: bits[31:20] = 0xd53 (L=1, op0 in {2,3}).
+      if (bits(word, 31, 20) === 0xd53) {
+        const rt = bits(word, 4, 0);
+        const sysreg = bits(word, 19, 5);
+        const dst = arm64GprName(rt, true, false);
+        return makeInsn(offset, bytes, "sysreg", "mrs", {
+          dstReg: dst,
+          writesRegs: [dst],
+          immediate: sysreg,
+          immediateU32: sysreg,
+          opWidth: 64,
+          srcWidth: 64,
+        });
+      }
       if (bits(word, 23, 22) === 0) {
         return fail("opcode-not-allowed", offset, bytes, "system, barrier, and hint instructions are not allowed");
       }
@@ -1074,9 +1103,222 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
         srcWidth: (shape.accessBytes * 8) as OperandWidth,
       });
     }
+    // LSE atomic memory operations: V = 0, bit 24 = 0, bit 21 = 1, bits[11:10] = 00.
+    if (vBit === 0 && bit(word, 24) === 0 && bit(word, 21) === 1 && bits(word, 11, 10) === 0) {
+      const aBit = bit(word, 23);
+      const rBit = bit(word, 22);
+      const rs = bits(word, 20, 16);
+      const o3 = bit(word, 15);
+      const atomicOpc = bits(word, 14, 12);
+      const accessBytes = 1 << size;
+      const is64 = size === 3;
+      const opWidth: OperandWidth = (accessBytes * 8) as OperandWidth;
+      const sizeSuffix = size === 0 ? "b" : size === 1 ? "h" : "";
+      const ordSuffix = aBit === 1 ? (rBit === 1 ? "al" : "a") : (rBit === 1 ? "l" : "");
+      const rsName = arm64GprName(rs, is64, false);
+      const rtName = arm64GprName(rt, is64, false);
+      const mem: MemAccess[] = [
+        { kind: "readwrite", base, index: null, scale: 1, disp: 0, width: accessBytes, ripRelative: false },
+      ];
+      if (o3 === 0) {
+        const stAlias = rt === 31 && aBit === 0;
+        const baseNames: readonly string[] = stAlias
+          ? ["stadd", "stclr", "steor", "stset", "stsmax", "stsmin", "stumax", "stumin"]
+          : ["ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin"];
+        const opName = (baseNames[atomicOpc] as string) + ordSuffix + sizeSuffix;
+        return makeInsn(offset, bytes, "atomic", opName, {
+          dstReg: stAlias ? null : rtName,
+          srcReg: rsName,
+          readsRegs: [rsName, base],
+          writesRegs: stAlias ? [] : [rtName],
+          memAccess: mem,
+          opWidth,
+          srcWidth: opWidth,
+        });
+      }
+      if (o3 === 1 && atomicOpc === 0) {
+        const opName = "swp" + ordSuffix + sizeSuffix;
+        return makeInsn(offset, bytes, "atomic", opName, {
+          dstReg: rtName,
+          srcReg: rsName,
+          readsRegs: [rsName, base],
+          writesRegs: [rtName],
+          memAccess: mem,
+          opWidth,
+          srcWidth: opWidth,
+        });
+      }
+      return fail("undecodable", offset, bytes, "unallocated LSE atomic memory operation");
+    }
   }
 
-  // Explicitly refuse load/store exclusive and atomic forms.
+  // Load/Store exclusive, Load-Acquire/Store-Release, and LSE CAS/CASP: bits[29:24] = 001000.
+  if (bits(word, 29, 24) === 0x08) {
+    const size = bits(word, 31, 30);
+    const o2 = bit(word, 23);
+    const lBit = bit(word, 22);
+    const o1 = bit(word, 21);
+    const rs = bits(word, 20, 16);
+    const o0 = bit(word, 15);
+    const rt2 = bits(word, 14, 10);
+    const rn = bits(word, 9, 5);
+    const rt = bits(word, 4, 0);
+    const base = arm64GprName(rn, true, true);
+    const accessBytes = 1 << size;
+    const is64 = size === 3;
+    const sizeSuffix = size === 0 ? "b" : size === 1 ? "h" : "";
+
+    // Single-register exclusives: o2=0, o1=0, Rt2=31.
+    if (o2 === 0 && o1 === 0) {
+      if (rt2 !== 31) {
+        return fail("undecodable", offset, bytes, "exclusive load/store with Rt2 != 31");
+      }
+      const rtName = arm64GprName(rt, is64, false);
+      const opWidth: OperandWidth = (accessBytes * 8) as OperandWidth;
+      if (lBit === 1) {
+        if (rs !== 31) {
+          return fail("undecodable", offset, bytes, "exclusive load with Rs != 31");
+        }
+        const opName = (o0 === 1 ? "ldaxr" : "ldxr") + sizeSuffix;
+        return makeInsn(offset, bytes, "atomic", opName, {
+          dstReg: rtName,
+          readsRegs: [base],
+          writesRegs: [rtName],
+          memAccess: [{ kind: "read", base, index: null, scale: 1, disp: 0, width: accessBytes, ripRelative: false }],
+          opWidth,
+          srcWidth: opWidth,
+        });
+      }
+      const wsName = arm64GprName(rs, false, false);
+      const opName = (o0 === 1 ? "stlxr" : "stxr") + sizeSuffix;
+      return makeInsn(offset, bytes, "atomic", opName, {
+        dstReg: wsName,
+        srcReg: rtName,
+        readsRegs: [rtName, base],
+        writesRegs: [wsName],
+        memAccess: [{ kind: "write", base, index: null, scale: 1, disp: 0, width: accessBytes, ripRelative: false }],
+        opWidth,
+        srcWidth: opWidth,
+      });
+    }
+
+    // Pair exclusives (size=2,3) and LSE CASP (size=0,1): o2=0, o1=1.
+    if (o2 === 0 && o1 === 1) {
+      if (size === 0 || size === 1) {
+        // LSE CASP: Rt2=31, Rs and Rt even.
+        if (rt2 !== 31 || (rs & 1) !== 0 || (rt & 1) !== 0) {
+          return fail("undecodable", offset, bytes, "invalid LSE casp encoding");
+        }
+        const pair64 = size === 1;
+        const elemBytes = pair64 ? 8 : 4;
+        const rsName = arm64GprName(rs, pair64, false);
+        const rs2Name = arm64GprName(rs + 1, pair64, false);
+        const rtName = arm64GprName(rt, pair64, false);
+        const rt2Name = arm64GprName(rt + 1, pair64, false);
+        const ordSuffix = lBit === 1 ? (o0 === 1 ? "al" : "a") : (o0 === 1 ? "l" : "");
+        const src2 = rs === 30 ? rs2Name : rt2Name;
+        return makeInsn(offset, bytes, "atomic", "casp" + ordSuffix, {
+          dstReg: rsName,
+          srcReg: rtName,
+          srcReg2: src2,
+          readsRegs: [rsName, rs2Name, rtName, rt2Name, base],
+          writesRegs: [rsName, rs2Name],
+          memAccess: [
+            { kind: "readwrite", base, index: null, scale: 1, disp: 0, width: elemBytes, ripRelative: false },
+            { kind: "readwrite", base, index: null, scale: 1, disp: elemBytes, width: elemBytes, ripRelative: false },
+          ],
+          opWidth: pair64 ? 64 : 32,
+          srcWidth: pair64 ? 64 : 32,
+        });
+      }
+      // Pair exclusives: LDXP/LDAXP/STXP/STLXP (size=2 or 3).
+      const rtName = arm64GprName(rt, is64, false);
+      const rt2Name = arm64GprName(rt2, is64, false);
+      const opWidth: OperandWidth = is64 ? 64 : 32;
+      if (lBit === 1) {
+        if (rs !== 31 || rt === rt2) {
+          return fail("undecodable", offset, bytes, "invalid pair exclusive load");
+        }
+        return makeInsn(offset, bytes, "atomic", o0 === 1 ? "ldaxp" : "ldxp", {
+          dstReg: rtName,
+          srcReg2: rt2Name,
+          readsRegs: [base],
+          writesRegs: [rtName, rt2Name],
+          memAccess: [
+            { kind: "read", base, index: null, scale: 1, disp: 0, width: accessBytes, ripRelative: false },
+            { kind: "read", base, index: null, scale: 1, disp: accessBytes, width: accessBytes, ripRelative: false },
+          ],
+          opWidth,
+          srcWidth: opWidth,
+        });
+      }
+      const wsName = arm64GprName(rs, false, false);
+      return makeInsn(offset, bytes, "atomic", o0 === 1 ? "stlxp" : "stxp", {
+        dstReg: wsName,
+        srcReg: rtName,
+        srcReg2: rt2Name,
+        readsRegs: [rtName, rt2Name, base],
+        writesRegs: [wsName],
+        memAccess: [
+          { kind: "write", base, index: null, scale: 1, disp: 0, width: accessBytes, ripRelative: false },
+          { kind: "write", base, index: null, scale: 1, disp: accessBytes, width: accessBytes, ripRelative: false },
+        ],
+        opWidth,
+        srcWidth: opWidth,
+      });
+    }
+
+    // Load-Acquire / Store-Release: o2=1, o1=0, o0=1, Rs=31, Rt2=31.
+    if (o2 === 1 && o1 === 0 && o0 === 1) {
+      if (rs !== 31 || rt2 !== 31) {
+        return fail("undecodable", offset, bytes, "ldar/stlr with Rs != 31 or Rt2 != 31");
+      }
+      const rtName = arm64GprName(rt, is64, false);
+      const opWidth: OperandWidth = (accessBytes * 8) as OperandWidth;
+      if (lBit === 1) {
+        return makeInsn(offset, bytes, "atomic", "ldar" + sizeSuffix, {
+          dstReg: rtName,
+          readsRegs: [base],
+          writesRegs: [rtName],
+          memAccess: [{ kind: "read", base, index: null, scale: 1, disp: 0, width: accessBytes, ripRelative: false }],
+          opWidth,
+          srcWidth: opWidth,
+        });
+      }
+      return makeInsn(offset, bytes, "atomic", "stlr" + sizeSuffix, {
+        srcReg: rtName,
+        readsRegs: [rtName, base],
+        writesRegs: [],
+        memAccess: [{ kind: "write", base, index: null, scale: 1, disp: 0, width: accessBytes, ripRelative: false }],
+        opWidth,
+        srcWidth: opWidth,
+      });
+    }
+
+    // LSE Compare-and-Swap (CAS): o2=1, o1=1, Rt2=31.
+    if (o2 === 1 && o1 === 1) {
+      if (rt2 !== 31) {
+        return fail("undecodable", offset, bytes, "LSE cas with Rt2 != 31");
+      }
+      const rsName = arm64GprName(rs, is64, false);
+      const rtName = arm64GprName(rt, is64, false);
+      const ordSuffix = lBit === 1 ? (o0 === 1 ? "al" : "a") : (o0 === 1 ? "l" : "");
+      const opWidth: OperandWidth = (accessBytes * 8) as OperandWidth;
+      return makeInsn(offset, bytes, "atomic", "cas" + ordSuffix + sizeSuffix, {
+        dstReg: rsName,
+        srcReg: rtName,
+        readsRegs: [rsName, rtName, base],
+        writesRegs: [rsName],
+        memAccess: [{ kind: "readwrite", base, index: null, scale: 1, disp: 0, width: accessBytes, ripRelative: false }],
+        opWidth,
+        srcWidth: opWidth,
+      });
+    }
+
+    return fail("undecodable", offset, bytes, "unallocated exclusive/ordered load/store instruction");
+  }
+
+  // Explicitly refuse any remaining load/store exclusive/atomic space.
   if ((op0 & 0x3) === 0 && op1 === 0 && (op2 === 0 || op2 === 1)) {
     return fail("opcode-not-allowed", offset, bytes, "load/store exclusive and atomic instructions are not allowed");
   }
@@ -1601,6 +1843,11 @@ function decodeNeonThreeSame(word: number, offset: number, bytes: readonly numbe
   const size3NeedsQ = !(size === 3 && qBit === 0);
   if (opcode === 16 && size3NeedsQ) {
     return makeInsn(offset, bytes, "neon_arith", uBit === 0 ? "add" : "sub", {
+      dstReg: dst, srcReg: src1, srcReg2: src2, readsRegs: [src1, src2], writesRegs: [dst], opWidth, srcWidth: opWidth,
+    });
+  }
+  if (opcode === 23 && uBit === 0 && size3NeedsQ) {
+    return makeInsn(offset, bytes, "neon_pairwise", "addp", {
       dstReg: dst, srcReg: src1, srcReg2: src2, readsRegs: [src1, src2], writesRegs: [dst], opWidth, srcWidth: opWidth,
     });
   }
@@ -2335,6 +2582,22 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
     }
   }
 
+  // Advanced SIMD scalar pairwise ADDP Dd, Vn.2D: 01011110 11110001 101110 Rn Rd.
+  if (bits(word, 31, 10) === 0x17bc6e) {
+    const rn = bits(word, 9, 5);
+    const rd = bits(word, 4, 0);
+    const dst = arm64VecName(rd, "d");
+    const src = arm64VecName(rn, "v");
+    return makeInsn(offset, bytes, "neon_pairwise", "addp", {
+      dstReg: dst,
+      srcReg: src,
+      readsRegs: [src],
+      writesRegs: [dst],
+      opWidth: 64,
+      srcWidth: 128,
+    });
+  }
+
   // Advanced SIMD modified immediate & shift by immediate: bit 31 = 0, bits[28:23] = 011110, bit 10 = 1.
   if (bit(word, 31) === 0 && bits(word, 28, 23) === 0x1e && bit(word, 10) === 1) {
     const immh = bits(word, 22, 19);
@@ -2348,6 +2611,25 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
     const opcode = bits(word, 15, 11);
     const rn = bits(word, 9, 5);
     const rd = bits(word, 4, 0);
+    // SHRN / SHRN2: U=0, opcode=10000 (16), immh in 1..7 (bit 3 must be 0).
+    if (opcode === 16 && uBit === 0 && (immh & 8) === 0) {
+      let esizeBits = 8;
+      if ((immh & 4) !== 0) esizeBits = 32;
+      else if ((immh & 2) !== 0) esizeBits = 16;
+      const immhb = (immh << 3) | immb;
+      const dst = arm64VecName(rd, "v");
+      const src = arm64VecName(rn, "v");
+      const opWidth: OperandWidth = qBit === 1 ? 128 : 64;
+      return makeInsn(offset, bytes, "neon_narrow", qBit === 1 ? "shrn2" : "shrn", {
+        dstReg: dst,
+        srcReg: src,
+        readsRegs: qBit === 1 ? [dst, src] : [src],
+        writesRegs: [dst],
+        immediate: 2 * esizeBits - immhb,
+        opWidth,
+        srcWidth: 128,
+      });
+    }
     // immh = 1xxx requires Q = 1 (64-bit element vector 2d).
     if ((immh & 8) !== 0 && qBit === 0) {
       return fail("undecodable", offset, bytes, "64-bit SIMD shift by immediate requires Q=1");

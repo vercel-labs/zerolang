@@ -1,0 +1,9 @@
+{
+  "cases": [
+    {
+      "name": "openat_readonly",
+      "op": "openat",
+      "flags": 0
+    }
+  ]
+}

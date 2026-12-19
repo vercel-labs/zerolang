@@ -260,16 +260,24 @@ export const ARCH_RODATA_BIN: string = X86_64_ARCH.rodataBin;
 export const ARCH_CONVENTION_MD: string = X86_64_ARCH.conventionMd;
 export const ARCH_PROOF_CARD_MD: string = X86_64_ARCH.proofCardMd;
 
-export const REQUIRED_BUNDLE_FILES: readonly string[] = [
-  "intent.md",
-  "contract.json",
-  "tests/public.json",
-  ARCH_CONVENTION_MD,
-  ARCH_CODE_BIN,
-  ARCH_PROOF_CARD_MD,
-];
+export function requiredBundleFilesFor(arch: ArchDescriptor = DEFAULT_ARCH): readonly string[] {
+  return [
+    "intent.md",
+    "contract.json",
+    "tests/public.json",
+    arch.conventionMd,
+    arch.codeBinFile,
+    arch.proofCardMd,
+  ];
+}
 
-const OPTIONAL_BUNDLE_FILES: readonly string[] = [ARCH_RODATA_BIN, ARCH_CODE_HEX];
+export function optionalBundleFilesFor(arch: ArchDescriptor = DEFAULT_ARCH): readonly string[] {
+  return [arch.rodataBin, arch.codeHexFile];
+}
+
+export const REQUIRED_BUNDLE_FILES: readonly string[] = requiredBundleFilesFor(X86_64_ARCH);
+
+const OPTIONAL_BUNDLE_FILES: readonly string[] = optionalBundleFilesFor(X86_64_ARCH);
 
 function checkAllowedKeys(
   obj: JsonObject,
@@ -1157,14 +1165,19 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   };
 }
 
-function isAllowedBundleRelPath(path: string): boolean {
+function isAllowedBundleRelPath(path: string, arch: ArchDescriptor): boolean {
   if (path.length === 0 || path.startsWith("/") || path.indexOf("..") >= 0 || path.indexOf("\\") >= 0) {
     return false;
   }
-  return REQUIRED_BUNDLE_FILES.indexOf(path) >= 0 || OPTIONAL_BUNDLE_FILES.indexOf(path) >= 0;
+  const required = requiredBundleFilesFor(arch);
+  const optional = optionalBundleFilesFor(arch);
+  return required.indexOf(path) >= 0 || optional.indexOf(path) >= 0;
 }
 
-export function validateManifest(raw: JsonValue): ValidationResult<BundleManifest> {
+export function validateManifest(
+  raw: JsonValue,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): ValidationResult<BundleManifest> {
   const errors: SchemaIssue[] = [];
   const root = asObj(raw);
   if (root === null) {
@@ -1189,6 +1202,7 @@ export function validateManifest(raw: JsonValue): ValidationResult<BundleManifes
     errors.push({ path: "bundle_digest", message: "bundle_digest must be sha256:<64 lowercase hex>" });
   }
 
+  const requiredFiles = requiredBundleFilesFor(arch);
   const entries: ManifestFileEntry[] = [];
   const filesObj = asObj(objGet(root, "files"));
   if (filesObj === null) {
@@ -1196,7 +1210,7 @@ export function validateManifest(raw: JsonValue): ValidationResult<BundleManifes
   } else {
     const paths = filesObj.keys.slice().sort();
     for (const relPath of paths) {
-      if (!isAllowedBundleRelPath(relPath)) {
+      if (!isAllowedBundleRelPath(relPath, arch)) {
         errors.push({ path: "files." + relPath, message: "unexpected or unsafe bundle file path" });
         continue;
       }
@@ -1207,7 +1221,7 @@ export function validateManifest(raw: JsonValue): ValidationResult<BundleManifes
       }
       entries.push({ path: relPath, sha256: digest });
     }
-    for (const req of REQUIRED_BUNDLE_FILES) {
+    for (const req of requiredFiles) {
       if (paths.indexOf(req) < 0) {
         errors.push({ path: "files." + req, message: "required bundle file missing from manifest" });
       }

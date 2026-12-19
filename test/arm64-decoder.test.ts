@@ -135,6 +135,15 @@ const POSITIVE_FIXTURES: readonly PositiveFixture[] = [
   { group: "branch:ret", label: "ret x16", word: 0xd65f0200, opClass: "ret", opName: "ret" },
   { group: "branch:svc", label: "svc #0", word: 0xd4000001, opClass: "syscall", opName: "svc" },
   { group: "branch:sys", label: "nop", word: 0xd503201f, opClass: "nop", opName: "nop" },
+  { group: "branch:sys", label: "yield", word: 0xd503203f, opClass: "hint", opName: "yield" },
+  { group: "branch:barrier", label: "dmb sy", word: 0xd5033fbf, opClass: "barrier", opName: "dmb" },
+  { group: "branch:barrier", label: "dmb ish", word: 0xd5033bbf, opClass: "barrier", opName: "dmb" },
+  { group: "branch:barrier", label: "dsb ish", word: 0xd5033b9f, opClass: "barrier", opName: "dsb" },
+  { group: "branch:barrier", label: "isb", word: 0xd5033fdf, opClass: "barrier", opName: "isb" },
+  { group: "branch:sysreg", label: "mrs x0, nzcv", word: 0xd53b4200, opClass: "sysreg", opName: "mrs" },
+  { group: "branch:sysreg", label: "mrs x1, tpidr_el0", word: 0xd53bd041, opClass: "sysreg", opName: "mrs" },
+  { group: "branch:sysreg", label: "mrs x2, cntvct_el0", word: 0xd53be042, opClass: "sysreg", opName: "mrs" },
+  { group: "branch:sysreg", label: "mrs x0, s3_3_c0_c0_7", word: 0xd53b00e0, opClass: "sysreg", opName: "mrs" },
 
   // Group 3: Data Processing — Register
   { group: "dp-reg:logical", label: "and x0, x1, x2", word: 0x8a020020, opClass: "alu", opName: "and" },
@@ -265,6 +274,40 @@ const POSITIVE_FIXTURES: readonly PositiveFixture[] = [
   { group: "neon:shimm", label: "shl v0.16b, v1.16b, #3", word: 0x4f0b5420, opClass: "neon_shift", opName: "shl" },
   { group: "neon:shimm", label: "sshr v0.16b, v1.16b, #3", word: 0x4f0d0420, opClass: "neon_shift", opName: "sshr" },
   { group: "neon:shimm", label: "ushr v0.4s, v1.4s, #1", word: 0x6f3f0420, opClass: "neon_shift", opName: "ushr" },
+  { group: "neon:narrow", label: "shrn v0.8b, v1.8h, #4", word: 0x0f0c8420, opClass: "neon_narrow", opName: "shrn" },
+  { group: "neon:narrow", label: "shrn2 v0.16b, v1.8h, #4", word: 0x4f0c8420, opClass: "neon_narrow", opName: "shrn2" },
+  { group: "neon:narrow", label: "shrn v0.4h, v1.4s, #8", word: 0x0f188420, opClass: "neon_narrow", opName: "shrn" },
+  { group: "neon:narrow", label: "shrn2 v0.4s, v1.2d, #16", word: 0x4f308420, opClass: "neon_narrow", opName: "shrn2" },
+  { group: "neon:pairwise", label: "addp v0.16b, v1.16b, v2.16b", word: 0x4e22bc20, opClass: "neon_pairwise", opName: "addp" },
+  { group: "neon:pairwise", label: "addp v0.8b, v1.8b, v2.8b", word: 0x0e22bc20, opClass: "neon_pairwise", opName: "addp" },
+  { group: "neon:pairwise", label: "addp v0.2d, v1.2d, v2.2d", word: 0x4ee2bc20, opClass: "neon_pairwise", opName: "addp" },
+  { group: "neon:pairwise", label: "addp d0, v1.2d", word: 0x5ef1b820, opClass: "neon_pairwise", opName: "addp" },
+  // Exclusives, load-acquire / store-release, and LSE atomics (decode-only; refused by leaf/NEON profiles)
+  { group: "ldst:atomic", label: "ldxr x0, [x1]", word: 0xc85f7c20, opClass: "atomic", opName: "ldxr" },
+  { group: "ldst:atomic", label: "ldaxr x0, [x1]", word: 0xc85ffc20, opClass: "atomic", opName: "ldaxr" },
+  { group: "ldst:atomic", label: "ldaxrb w0, [x1]", word: 0x085ffc20, opClass: "atomic", opName: "ldaxrb" },
+  { group: "ldst:atomic", label: "stlxr w2, x0, [x1]", word: 0xc802fc20, opClass: "atomic", opName: "stlxr" },
+  { group: "ldst:atomic", label: "stlxrh w2, w0, [x1]", word: 0x4802fc20, opClass: "atomic", opName: "stlxrh" },
+  { group: "ldst:atomic", label: "ldaxp x0, x1, [x2]", word: 0xc87f8440, opClass: "atomic", opName: "ldaxp" },
+  { group: "ldst:atomic", label: "stlxp w3, x0, x1, [x2]", word: 0xc8238440, opClass: "atomic", opName: "stlxp" },
+  { group: "ldst:atomic", label: "ldar x0, [x1]", word: 0xc8dffc20, opClass: "atomic", opName: "ldar" },
+  { group: "ldst:atomic", label: "ldarb w0, [x1]", word: 0x08dffc20, opClass: "atomic", opName: "ldarb" },
+  { group: "ldst:atomic", label: "stlr w0, [x1]", word: 0x889ffc20, opClass: "atomic", opName: "stlr" },
+  { group: "ldst:atomic", label: "stlrh w0, [x1]", word: 0x489ffc20, opClass: "atomic", opName: "stlrh" },
+  { group: "ldst:atomic", label: "cas w0, w1, [x2]", word: 0x88a07c41, opClass: "atomic", opName: "cas" },
+  { group: "ldst:atomic", label: "casal x0, x1, [x2]", word: 0xc8e0fc41, opClass: "atomic", opName: "casal" },
+  { group: "ldst:atomic", label: "casalb w0, w1, [x2]", word: 0x08e0fc41, opClass: "atomic", opName: "casalb" },
+  { group: "ldst:atomic", label: "caspal x0, x1, x2, x3, [x4]", word: 0x4860fc82, opClass: "atomic", opName: "caspal" },
+  { group: "ldst:atomic", label: "swpal x0, x1, [x2]", word: 0xf8e08041, opClass: "atomic", opName: "swpal" },
+  { group: "ldst:atomic", label: "ldaddal x0, x1, [x2]", word: 0xf8e00041, opClass: "atomic", opName: "ldaddal" },
+  { group: "ldst:atomic", label: "stadd x0, [x2]", word: 0xf820005f, opClass: "atomic", opName: "stadd" },
+  { group: "ldst:atomic", label: "staddl x0, [x2]", word: 0xf860005f, opClass: "atomic", opName: "staddl" },
+  { group: "ldst:atomic", label: "ldaddal x0, xzr, [x2]", word: 0xf8e0005f, opClass: "atomic", opName: "ldaddal" },
+  { group: "ldst:atomic", label: "ldclr x0, x1, [x2]", word: 0xf8201041, opClass: "atomic", opName: "ldclr" },
+  { group: "ldst:atomic", label: "ldeor x0, x1, [x2]", word: 0xf8202041, opClass: "atomic", opName: "ldeor" },
+  { group: "ldst:atomic", label: "ldset x0, x1, [x2]", word: 0xf8203041, opClass: "atomic", opName: "ldset" },
+  { group: "ldst:atomic", label: "ldsmax x0, x1, [x2]", word: 0xf8204041, opClass: "atomic", opName: "ldsmax" },
+  { group: "ldst:atomic", label: "ldumin x0, x1, [x2]", word: 0xf8207041, opClass: "atomic", opName: "ldumin" },
 ];
 
 const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
@@ -296,9 +339,9 @@ const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
   { group: "branch:exc", label: "hlt #0", word: 0xd4400000, code: "opcode-not-allowed" },
   { group: "branch:exc", label: "hvc #0", word: 0xd4000002, code: "opcode-not-allowed" },
   { group: "branch:exc", label: "smc #0", word: 0xd4000003, code: "opcode-not-allowed" },
-  { group: "branch:sys", label: "yield hint", word: 0xd503203f, code: "opcode-not-allowed" },
-  { group: "branch:sys", label: "mrs x0, nzcv", word: 0xd53b4200, code: "opcode-not-allowed" },
-  { group: "branch:sys", label: "dmb sy barrier", word: 0xd5033fbf, code: "opcode-not-allowed" },
+  { group: "branch:sys", label: "wfe hint (unsupported)", word: 0xd503205f, code: "opcode-not-allowed" },
+  { group: "branch:sys", label: "msr nzcv, x0 (write sysreg refused)", word: 0xd51b4200, code: "opcode-not-allowed" },
+  { group: "branch:sys", label: "clrex (barrier op2=2 refused)", word: 0xd5033f5f, code: "opcode-not-allowed" },
 
   // Group 3: Data Processing — Register
   { group: "dp-reg:logical", label: "32-bit logical shift imm6=32", word: 0x0a008000, code: "undecodable" },
@@ -326,7 +369,15 @@ const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
   { group: "ldst:imm9", label: "ldtr unprivileged load", word: 0xf8400800, code: "opcode-not-allowed" },
   { group: "ldst:imm9", label: "ldr x0, [x0], #8 writeback collision", word: 0xf8408400, code: "undecodable" },
   { group: "ldst:regoff", label: "ldr reg-offset invalid option=000", word: 0xf8620800, code: "undecodable" },
-  { group: "ldst:excl", label: "ldxr exclusive load", word: 0xc85f7c00, code: "opcode-not-allowed" },
+  { group: "ldst:excl", label: "ldxr with Rs != 31", word: 0xc85e7c20, code: "undecodable" },
+  { group: "ldst:excl", label: "ldxr with Rt2 != 31", word: 0xc85f7820, code: "undecodable" },
+  { group: "ldst:excl", label: "ldar with Rs != 31", word: 0xc8defc20, code: "undecodable" },
+  { group: "ldst:excl", label: "ldaxp identical targets", word: 0xc87f8040, code: "undecodable" },
+  { group: "ldst:atomic", label: "casp odd Rs", word: 0x48217c40, code: "undecodable" },
+  { group: "ldst:atomic", label: "casp odd Rt", word: 0x48207c41, code: "undecodable" },
+  { group: "ldst:atomic", label: "LSE o3=1 unallocated opc=1", word: 0xf8209041, code: "undecodable" },
+  { group: "neon:narrow", label: "shrn immh=8 (64-bit unallocated)", word: 0x0f408420, code: "undecodable" },
+  { group: "neon:pairwise", label: "addp 64-bit D lane (size=3, Q=0)", word: 0x0ee2bc20, code: "undecodable" },
 
   // Group 5: Scalar FP & Advanced SIMD (NEON)
   { group: "fp:3src", label: "fp3src ftype=10", word: 0x1f800000, code: "undecodable" },
@@ -488,11 +539,37 @@ test("stack delta, branch targets, and x18 / policy refusals behave as specified
     if (vNeon.ok === false) assert.match(vNeon.message, /x18/);
   }
 
-  // svc, adr, adrp, ret x16, and ret xzr are decoded then refused by both profiles.
-  for (const word of [0xd4000001, 0x10000080, 0xb0000001, 0xd65f0200, 0xd65f03e0]) {
+  // svc, adr, adrp, ret x16, ret xzr, barriers, yield, mrs, atomics, and decode-only NEON
+  // shrn/shrn2/addp are decoded then refused fail-closed by BOTH leaf and NEON profiles.
+  const decodeOnlyRefused: readonly number[] = [
+    0xd4000001, // svc #0
+    0x10000080, // adr x0, +0x10
+    0xb0000001, // adrp x1, +0x1000
+    0xd65f0200, // ret x16
+    0xd65f03e0, // ret xzr
+    0xd503203f, // yield
+    0xd5033fbf, // dmb sy
+    0xd5033b9f, // dsb ish
+    0xd5033fdf, // isb
+    0xd53bd041, // mrs x1, tpidr_el0
+    0xc85ffc20, // ldaxr x0, [x1]
+    0xc802fc20, // stlxr w2, x0, [x1]
+    0xc8dffc20, // ldar x0, [x1]
+    0xc89ffc20, // stlr x0, [x1]
+    0xc8e0fc41, // casal x0, x1, [x2]
+    0x4860fc82, // caspal x0, x1, x2, x3, [x4]
+    0xf8e08041, // swpal x0, x1, [x2]
+    0xf8e00041, // ldaddal x0, x1, [x2]
+    0xf820005f, // stadd x0, [x2]
+    0x0f0c8420, // shrn v0.8b, v1.8h, #4
+    0x4f0c8420, // shrn2 v0.16b, v1.8h, #4
+    0x4e22bc20, // addp v0.16b, v1.16b, v2.16b
+    0x5ef1b820, // addp d0, v1.2d
+  ];
+  for (const word of decodeOnlyRefused) {
     const insn = decodeValid(word);
-    assert.equal(arm64LeafProfileVerdict(insn).ok, false);
-    assert.equal(arm64NeonProfileVerdict(insn).ok, false);
+    assert.equal(arm64LeafProfileVerdict(insn).ok, false, `leaf profile must refuse 0x${word.toString(16)} (${insn.opName})`);
+    assert.equal(arm64NeonProfileVerdict(insn).ok, false, `NEON profile must refuse 0x${word.toString(16)} (${insn.opName})`);
   }
 
   // `ret xzr` reads no register, so it must not fall back to x30: it would return to
@@ -645,9 +722,11 @@ test("the two independent AArch64 decoders agree on 250,000 fuzzed 32-bit words"
   // both deep random noise and dense valid/near-valid encodings across every decoder group.
   const structuredMasks: readonly [number, number][] = [
     [0xfffffc1f, 0xd65f0000], [0xffe0001f, 0xd4000001], [0x7c000000, 0x14000000],
+    [0xfffff01f, 0xd503301f], [0xfff00000, 0xd5300000],
     [0xff000010, 0x54000000], [0x7e000000, 0x34000000], [0x7e000000, 0x36000000],
     [0x1f000000, 0x10000000], [0x1f800000, 0x11000000], [0x1f800000, 0x12000000],
     [0x1f800000, 0x12800000], [0x1f800000, 0x13000000], [0x1f800000, 0x13800000],
+    [0x3f000000, 0x08000000], [0x3f200c00, 0x38200000],
     [0x3b000000, 0x18000000], [0x3a000000, 0x28000000], [0x3b000000, 0x39000000],
     [0x3b200000, 0x38000000], [0x3b200c00, 0x38200800],
     [0x1f000000, 0x0a000000], [0x1f200000, 0x0b000000], [0x1fe00000, 0x0b200000],
@@ -659,6 +738,7 @@ test("the two independent AArch64 decoders agree on 250,000 fuzzed 32-bit words"
     [0x9f200400, 0x0e200400], [0x9fe08400, 0x0e000400], [0xbf208c00, 0x0e000800],
     [0xbfe08400, 0x2e000000], [0xbfe08c00, 0x0e000000], [0x9f3e0c00, 0x0e200800],
     [0x9f3e0c00, 0x0e300800], [0x9ff80c00, 0x0f000400], [0x9f800400, 0x0f000400],
+    [0xfffffc00, 0x5ef1b800],
   ];
 
   const TOTAL = 250_000;

@@ -15,6 +15,7 @@ import {
   archById,
   firstNonTrapOffset,
   trapByteAt,
+  type ArchId,
 } from "../arch/descriptor.ts";
 import type { CatalogRecord, RangeSpec } from "../project/project.ts";
 import type { CallTarget } from "../verify/calls.ts";
@@ -116,6 +117,7 @@ function readBundleDir(dir: string, verify: boolean): CatalogBundle | PlacementP
 export type AuditedSyscallEntry = {
   id: string;
   version: string;
+  target: ArchId;
   bundle_digest: string;
   code_sha256: string;
   code_bytes: number;
@@ -182,6 +184,7 @@ export function auditedSyscallPrimitives(): Map<string, AuditedSyscallEntry> {
     map.set(bundle.contract.code_sha256, {
       id: bundle.id,
       version: bundle.version,
+      target: bundle.contract.target,
       bundle_digest: bundle.bundle_digest,
       code_sha256: bundle.contract.code_sha256,
       code_bytes: bundle.contract.code_bytes,

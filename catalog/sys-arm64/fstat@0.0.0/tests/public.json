@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {
+      "name": "fstat_fd",
+      "op": "fstat"
+    }
+  ]
+}

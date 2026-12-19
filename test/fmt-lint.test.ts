@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
+import { formatArm64Source, lintArm64Source } from "../src/arm64/hex-tools.ts";
 import { formatSource, type FormatResult } from "../src/fmt/format.ts";
 import { lintSource, type LintReport } from "../src/lint/lint.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
@@ -99,7 +100,8 @@ test("fmt leaves every catalog bundle unchanged", () => {
   for (const path of files) {
     const name = relative(ROOT, path);
     const text = readFileSync(path, "utf8");
-    const result = formatSource(mapOf(text, name), text);
+    const isArm64 = name.includes("/aarch64/") || name.includes("\\aarch64\\");
+    const result = isArm64 ? formatArm64Source(mapOf(text, name), text) : formatSource(mapOf(text, name), text);
     assert.equal(result.ok, true, name + ": " + (result.ok === false ? result.message : ""));
     assert.equal((result as { changed: boolean }).changed, false, name + " is already in canonical form");
   }
@@ -259,9 +261,18 @@ test("lint finds no problem in every catalog bundle or in a canonical source", (
   assert.equal(files.length >= 37, true, "every catalog bundle was checked");
 
   for (const path of files) {
+    const name = relative(ROOT, path);
     const text = readFileSync(path, "utf8");
-    const report = linted(text, relative(ROOT, path));
-    assert.deepEqual(report.problems, [], relative(ROOT, path) + " has no problem");
+    const isArm64 = name.includes("/aarch64/") || name.includes("\\aarch64\\");
+    let report: LintReport;
+    if (isArm64) {
+      const outcome = lintArm64Source(mapOf(text, name), null);
+      assert.equal(outcome.ok, true, outcome.ok === false ? outcome.message : "");
+      report = (outcome as { ok: true; report: LintReport }).report;
+    } else {
+      report = linted(text, name);
+    }
+    assert.deepEqual(report.problems, [], name + " has no problem");
   }
   assert.deepEqual(linted(WITH_DATA).problems, []);
 });
