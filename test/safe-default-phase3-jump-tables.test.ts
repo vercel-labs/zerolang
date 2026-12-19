@@ -340,3 +340,140 @@ test("negative: missing bounds check, oversized limit, non-RO table, mid-instruc
     assert.equal(res.code, "non-monotone-back-edge");
   }
 });
+
+test("negative: partial-width LEA/MOVZX, abs64 in static PIE, and deep bound-scan chains fail closed", () => {
+  const codeVa = 0x401000;
+  const tableVa = 0x402000;
+
+  // (a1) 32-bit LEA (`8d 0d ...` -> `lea ecx, [rip+disp]` instead of 64-bit `48 8d 0d ...`) must fail closed!
+  {
+    const disp = tableVa - (codeVa + 0x0c);
+    const badLeaCode = [
+      0x48, 0x83, 0xfe, 0x02,       // 00: cmp rsi, 2
+      0x73, 0x0f,                   // 04: jae 0x15
+      0x8d, 0x0d, ...le32(disp),    // 06: lea ecx, [rip+disp] (32-bit!)
+      0x48, 0x63, 0x04, 0xb1,       // 0c: movsxd rax, [rcx+rsi*4]
+      0x48, 0x01, 0xc8,             // 10: add rax, rcx
+      0xff, 0xe0,                   // 13: jmp rax
+      0x31, 0xc0, 0xc3,             // 15: default: xor eax,eax; ret
+      0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3, // 18: case 0
+      0xb8, 0x02, 0x00, 0x00, 0x00, 0xc3, // 1e: case 1
+    ];
+    const roBytes = [
+      ...le32((codeVa + 0x18) - tableVa),
+      ...le32((codeVa + 0x1e) - tableVa),
+    ];
+    const res = verifyLeaf(badLeaCode, FUNC_V2_PROFILE, null, null, null, "bytes", null, {
+      codeVa,
+      roRegions: [{ va: tableVa, bytes: roBytes }],
+    });
+    assert.equal(res.ok, false, "32-bit lea base definition must fail closed");
+    assert.equal(res.code, "unproven-indirect-jump");
+  }
+
+  // (a2) 16-bit MOVZX (`66 0f b6 04 31` -> `movzx ax, byte [rcx+rsi]`) keeps attacker upper 48 bits of rax -> must fail closed!
+  {
+    const disp = tableVa - (codeVa + 0x0d);
+    const badMovzxCode = [
+      0x48, 0x83, 0xfe, 0x02,       // 00: cmp rsi, 2
+      0x73, 0x11,                   // 04: jae 0x17
+      0x48, 0x8d, 0x0d, ...le32(disp), // 06: lea rcx, [rip+disp]
+      0x66, 0x0f, 0xb6, 0x04, 0x31, // 0d: movzx ax, byte [rcx+rsi] (16-bit partial write!)
+      0x48, 0x01, 0xc8,             // 12: add rax, rcx
+      0xff, 0xe0,                   // 15: jmp rax
+      0x31, 0xc0, 0xc3,             // 17: default
+      0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3, // 1a: case 0
+      0xb8, 0x02, 0x00, 0x00, 0x00, 0xc3, // 20: case 1
+    ];
+    const res = verifyLeaf(badMovzxCode, FUNC_V2_PROFILE, null, null, null, "bytes", null, {
+      codeVa,
+      roRegions: [{ va: codeVa, bytes: [0x1a, 0x20] }],
+    });
+    assert.equal(res.ok, false, "16-bit movzx partial write must fail closed");
+    assert.equal(res.code, "unproven-indirect-jump");
+  }
+
+  // (b) Absolute 64-bit jump table in static PIE (`isPie: true`) MUST fail closed, while relative rel32s in PIE verifies!
+  {
+    const disp = tableVa - (codeVa + 0x0d);
+    const absCode = [
+      0x48, 0x83, 0xfe, 0x02,       // 00: cmp rsi, 2
+      0x73, 0x0d,                   // 04: jae 0x13
+      0x48, 0x8d, 0x0d, ...le32(disp), // 06: lea rcx, [rip+disp]
+      0x48, 0x8b, 0x04, 0xf1,       // 0d: mov rax, [rcx+rsi*8]
+      0xff, 0xe0,                   // 11: jmp rax
+      0x31, 0xc0, 0xc3,             // 13: default
+      0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3, // 16: case 0
+      0xb8, 0x02, 0x00, 0x00, 0x00, 0xc3, // 1c: case 1
+    ];
+    const roBytes = [...le64(codeVa + 0x16), ...le64(codeVa + 0x1c)];
+    const nonPie = verifyLeaf(absCode, FUNC_V2_PROFILE, null, null, null, "bytes", null, {
+      codeVa,
+      roRegions: [{ va: tableVa, bytes: roBytes }],
+      isPie: false,
+    });
+    assert.equal(nonPie.ok, true, nonPie.message);
+
+    const pieAbs = verifyLeaf(absCode, FUNC_V2_PROFILE, null, null, null, "bytes", null, {
+      codeVa,
+      roRegions: [{ va: tableVa, bytes: roBytes }],
+      isPie: true,
+    });
+    assert.equal(pieAbs.ok, false, "abs64 jump table in static PIE must fail closed");
+    assert.equal(pieAbs.code, "unproven-indirect-jump");
+
+    // Relative rel32s jump table IS position-independent and still verifies under PIE!
+    const rel = buildRel32Switch(codeVa, tableVa, 4);
+    const pieRel = verifyLeaf(rel.code, FUNC_V2_PROFILE, null, null, null, "bytes", null, {
+      ...rel.ctx,
+      isPie: true,
+    });
+    assert.equal(pieRel.ok, true, pieRel.message);
+  }
+
+  // (c) Deep chain of 128 `movzx esi, sil` instructions before table load must terminate iteratively
+  // without stack overflow and fail closed when scan budget is exceeded!
+  {
+    const chain: number[] = [
+      0x48, 0x83, 0xfe, 0x02, // cmp rsi, 2
+      0x73, 0x00,             // patched jae default
+    ];
+    for (let k = 0; k < 128; k++) {
+      chain.push(0x40, 0x0f, 0xb6, 0xf6); // movzx esi, sil (4 bytes each -> 512 bytes)
+    }
+    const leaOff = chain.length;
+    const disp = tableVa - (codeVa + leaOff + 7);
+    chain.push(
+      0x48, 0x8d, 0x0d, ...le32(disp), // lea rcx, [rip+disp]
+      0x48, 0x63, 0x04, 0xb1,          // movsxd rax, [rcx+rsi*4]
+      0x48, 0x01, 0xc8,                // add rax, rcx
+      0xff, 0xe0,                      // jmp rax
+    );
+    const defOff = chain.length;
+    // Use 32-bit `jae rel32` instead of rel8 since chain is 512+ bytes:
+    const fullCode: number[] = [
+      0x48, 0x83, 0xfe, 0x02,                   // 00: cmp rsi, 2
+      0x0f, 0x83, ...le32(defOff - 6),          // 04: jae default (10 bytes total vs 6 -> shift disp by +4!)
+      ...chain.slice(6),
+      0x31, 0xc0, 0xc3,                         // default
+      0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3,       // case 0
+      0xb8, 0x02, 0x00, 0x00, 0x00, 0xc3,       // case 1
+    ];
+    // Re-patch lea disp for the +4 byte shift from jae rel32!
+    const actualLeaOff = leaOff + 4;
+    const fixedDisp = le32(tableVa - (codeVa + actualLeaOff + 7));
+    for (let i = 0; i < 4; i++) fullCode[actualLeaOff + 3 + i] = fixedDisp[i]!;
+    const case0Off = defOff + 4 + 3;
+    const case1Off = case0Off + 6;
+    const roBytes = [
+      ...le32((codeVa + case0Off) - tableVa),
+      ...le32((codeVa + case1Off) - tableVa),
+    ];
+    const res = verifyLeaf(fullCode, FUNC_V2_PROFILE, null, null, null, "bytes", null, {
+      codeVa,
+      roRegions: [{ va: tableVa, bytes: roBytes }],
+    });
+    assert.equal(res.ok, false, "deep bound-scan chain exceeding scan cap must fail closed");
+    assert.equal(res.code, "jump-table-unbounded");
+  }
+});

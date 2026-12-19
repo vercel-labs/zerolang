@@ -20,6 +20,7 @@ import { isInt, regIndex } from "./domain.ts";
 import type { SegmentFacts } from "./elf.ts";
 
 export const MAX_JUMP_TABLE_ENTRIES = 1024;
+const MAX_BOUND_SCAN_STEPS = 64;
 
 export type RoDataRegion = {
   /** Base virtual address of this read-only constant region. */
@@ -33,6 +34,8 @@ export type JumpTableContext = {
   codeVa: number;
   /** Read-only (non-writable) constant data regions available to the routine. */
   roRegions: readonly RoDataRegion[];
+  /** True when the containing ELF image is static PIE (`ET_DYN`), where ASLR adds a load bias. */
+  isPie?: boolean;
 };
 
 export type JumpTableEncoding = "rel32s" | "rel32u" | "rel16u" | "rel8u" | "abs64";
@@ -175,24 +178,40 @@ function writesReg(arch: ArchDescriptor, insn: DecodedInsn, reg: string): boolea
   return false;
 }
 
+function isFull64Def(insn: DecodedInsn): boolean {
+  return insn.opWidth === 64 && insn.dstSubReg === "full64";
+}
+
+function isFullZeroExtDef(insn: DecodedInsn): boolean {
+  return (
+    (insn.opWidth === 64 && insn.dstSubReg === "full64") ||
+    (insn.opWidth === 32 && insn.dstSubReg === "low32")
+  );
+}
+
 function isSimpleRegCopy(arch: ArchDescriptor, insn: DecodedInsn, dst: string): string | null {
   if (
     (insn.opName === "mov" || insn.opName === "movzx") &&
     insn.memAccess.length === 0 &&
     insn.dstReg !== null &&
     insn.srcReg !== null &&
+    isFullZeroExtDef(insn) &&
     archNormalizeReg(arch, insn.dstReg) === dst
   ) {
+    if (insn.opName === "mov" && insn.srcSubReg !== insn.dstSubReg) {
+      return null;
+    }
     return archNormalizeReg(arch, insn.srcReg);
   }
   return null;
 }
 
 /**
- * Finds the syntactic upper bound on `indexReg` from the nearest dominating unsigned
- * guard (`cmp idx, K; jae/ja ...` or `and idx, mask`) immediately preceding `loadIndex`.
- * This candidate is later verified against the converged abstract flow state after CFG
- * construction so no path can bypass it.
+ * Iteratively finds the syntactic upper bound on `indexReg` from the nearest dominating
+ * unsigned guard (`cmp idx, K; jae/ja ...` or `and idx, mask`) preceding `loadIndex`.
+ * Uses a bounded iterative scan (never recursive) and fails closed if the scan budget is
+ * exceeded. The candidate bound is verified against the converged abstract flow state after
+ * CFG construction so no path can bypass it.
  */
 function findIndexUpperBound(
   arch: ArchDescriptor,
@@ -201,66 +220,82 @@ function findIndexUpperBound(
   indexReg: string,
 ): number | null {
   let tracked = indexReg;
-  const minScan = Math.max(0, loadIndex - 16);
-  for (let i = loadIndex - 1; i >= minScan; i--) {
-    const insn = insns[i] as DecodedInsn;
-    // Direct unsigned bitmask: `and idx, mask` where `mask >= 0 && mask < MAX_JUMP_TABLE_ENTRIES`.
+  let pos = loadIndex - 1;
+  let steps = 0;
+  let implicitCap: number | null = null;
+  let windowFloor = Math.max(0, loadIndex - 16);
+
+  while (pos >= windowFloor) {
+    steps += 1;
+    if (steps > MAX_BOUND_SCAN_STEPS) {
+      // Fail closed if the register-copy/guard chain exceeds the fixed scan budget.
+      return null;
+    }
+    const insn = insns[pos] as DecodedInsn;
+
+    // Direct unsigned bitmask: `and idx, mask` (full 32-bit zero-extending or 64-bit write).
     if (
       insn.opName === "and" &&
       insn.dstReg !== null &&
       insn.srcReg === null &&
       insn.memAccess.length === 0 &&
       insn.immediate !== null &&
+      isFullZeroExtDef(insn) &&
       archNormalizeReg(arch, insn.dstReg) === tracked
     ) {
       const mask = insn.immediateU32 !== null ? insn.immediateU32 : insn.immediate;
       if (mask >= 0 && mask < MAX_JUMP_TABLE_ENTRIES) {
-        return mask;
+        return implicitCap !== null && implicitCap < mask ? implicitCap : mask;
       }
-      return null;
+      return implicitCap;
     }
 
-    // Unsigned range check: `cmp idx, K` followed by `jae`/`ja` (jumping out to default).
+    // Unsigned range check: `cmp idx, K` (32-bit or 64-bit) followed by `jae`/`ja`.
     if (
       insn.opClass === "jcc" &&
       (insn.condition === "ae" || insn.condition === "a") &&
-      i > 0
+      pos > 0
     ) {
-      const prev = insns[i - 1] as DecodedInsn;
+      const prev = insns[pos - 1] as DecodedInsn;
       if (
         prev.opName === "cmp" &&
         prev.dstReg !== null &&
         prev.srcReg === null &&
         prev.memAccess.length === 0 &&
         prev.immediate !== null &&
+        isFullZeroExtDef(prev) &&
         archNormalizeReg(arch, prev.dstReg) === tracked
       ) {
         const imm = prev.immediateU32 !== null ? prev.immediateU32 : prev.immediate;
         if (imm >= 0) {
           const maxIdx = insn.condition === "ae" ? imm - 1 : imm;
           if (maxIdx >= 0 && maxIdx < MAX_JUMP_TABLE_ENTRIES) {
-            return maxIdx;
+            return implicitCap !== null && implicitCap < maxIdx ? implicitCap : maxIdx;
           }
         }
       }
     }
 
-    // Follow a zero-extending/register move backwards (`mov eax, edi` or `movzx eax, dil`).
+    // Follow a full-width zero-extending register move backwards (`mov eax, edi` or `movzx eax, dil`).
     if (writesReg(arch, insn, tracked)) {
       const src = isSimpleRegCopy(arch, insn, tracked);
       if (src !== null) {
         if (insn.opName === "movzx" && insn.srcWidth === 8) {
-          // `movzx reg, byte` inherently bounds `tracked` to 0..255 even if no earlier cmp!
-          const earlier = findIndexUpperBound(arch, insns, i, src);
-          return earlier !== null && earlier < 255 ? earlier : 255;
+          // `movzx r32/r64, r8` zero-extends into full 64-bit register, bounding to 0..255.
+          if (implicitCap === null || 255 < implicitCap) {
+            implicitCap = 255;
+          }
+          windowFloor = Math.max(0, pos - 16);
         }
         tracked = src;
+        pos -= 1;
         continue;
       }
-      return null;
+      return implicitCap;
     }
+    pos -= 1;
   }
-  return null;
+  return implicitCap;
 }
 
 type MatchedDispatch = {
@@ -290,6 +325,7 @@ function findRipLeaBackwards(
     if (
       insn.opName === "lea" &&
       insn.dstReg !== null &&
+      isFull64Def(insn) &&
       archNormalizeReg(arch, insn.dstReg) === reg &&
       insn.memAccess.length === 1
     ) {
@@ -333,19 +369,19 @@ function matchTableLoad(
 
   let encoding: JumpTableEncoding | null = null;
   let entrySize = 0;
-  if ((insn.opName === "movsx" || insn.opName === "movsxd") && m.width === 4 && m.scale === 4) {
+  if ((insn.opName === "movsx" || insn.opName === "movsxd") && isFull64Def(insn) && m.width === 4 && m.scale === 4) {
     encoding = "rel32s";
     entrySize = 4;
-  } else if (insn.opName === "mov" && insn.opWidth === 32 && m.width === 4 && m.scale === 4) {
+  } else if (insn.opName === "mov" && insn.opWidth === 32 && insn.dstSubReg === "low32" && m.width === 4 && m.scale === 4) {
     encoding = "rel32u";
     entrySize = 4;
-  } else if (insn.opName === "movzx" && m.width === 2 && m.scale === 2) {
+  } else if (insn.opName === "movzx" && isFullZeroExtDef(insn) && m.width === 2 && m.scale === 2) {
     encoding = "rel16u";
     entrySize = 2;
-  } else if (insn.opName === "movzx" && m.width === 1 && m.scale === 1) {
+  } else if (insn.opName === "movzx" && isFullZeroExtDef(insn) && m.width === 1 && m.scale === 1) {
     encoding = "rel8u";
     entrySize = 1;
-  } else if (insn.opName === "mov" && insn.opWidth === 64 && m.width === 8 && m.scale === 8) {
+  } else if (insn.opName === "mov" && isFull64Def(insn) && m.width === 8 && m.scale === 8) {
     encoding = "abs64";
     entrySize = 8;
   } else {
@@ -395,8 +431,10 @@ function matchDispatch(
     };
   }
 
-  // Form B & C: `jmp targetReg` (register indirect).
-  if (jmpInsn.srcReg === null) return null;
+  // Form B & C: `jmp targetReg` (register indirect, full 64-bit target register).
+  if (jmpInsn.srcReg === null || jmpInsn.opWidth !== 64 || (jmpInsn.srcSubReg !== null && jmpInsn.srcSubReg !== "full64")) {
+    return null;
+  }
   const targetReg = archNormalizeReg(arch, jmpInsn.srcReg);
 
   // Locate the defining instruction of `targetReg` inside the same straight-line block.
@@ -432,9 +470,10 @@ function matchDispatch(
     let regB: string | null = null;
     if (
       insn.opName === "add" &&
-      insn.opWidth === 64 &&
+      isFull64Def(insn) &&
       insn.dstReg !== null &&
       insn.srcReg !== null &&
+      insn.srcSubReg === "full64" &&
       insn.memAccess.length === 0 &&
       archNormalizeReg(arch, insn.dstReg) === targetReg
     ) {
@@ -442,7 +481,7 @@ function matchDispatch(
       regB = archNormalizeReg(arch, insn.srcReg);
     } else if (
       insn.opName === "lea" &&
-      insn.opWidth === 64 &&
+      isFull64Def(insn) &&
       insn.dstReg !== null &&
       archNormalizeReg(arch, insn.dstReg) === targetReg &&
       insn.memAccess.length === 1
@@ -549,6 +588,18 @@ export function discoverJumpTables(
           insn,
           "constant jump table",
           "indirect jump does not match a provable read-only constant jump-table dispatch",
+        ),
+      };
+    }
+
+    if (ctx.isPie === true && matched.encoding === "abs64") {
+      return {
+        ok: false,
+        violation: bad(
+          "unproven-indirect-jump",
+          insn,
+          "position-independent jump table",
+          "absolute 64-bit jump tables are rejected in static PIE (ET_DYN) because runtime load bias relocates code addresses",
         ),
       };
     }

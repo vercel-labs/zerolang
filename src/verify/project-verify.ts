@@ -516,7 +516,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         const rangeCodeVa = codeVaForRange(elfResult.elf.segments, range.file_offset, bytes.length);
         const roRegions = extractElfRoRegions(project.app, elfResult.elf.segments);
         if (rangeCodeVa !== null && roRegions.length > 0) {
-          jumpTableCtx = { codeVa: rangeCodeVa, roRegions };
+          jumpTableCtx = { codeVa: rangeCodeVa, roRegions, isPie: elfResult.elf.type === 3 };
         }
       }
       /* An exception waives the violation it covers, at the instruction it was reviewed
