@@ -119,7 +119,7 @@ import { checkOffsets } from "../lint/offsets.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
-import { parseHexInput, type HexLine } from "../verify/parse-hex.ts";
+import { parseHexInput, type HexLine, type WordOrder } from "../verify/parse-hex.ts";
 import { parseHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { inspectImageEnvelope, type CatalogRange } from "../verify/elf.ts";
 import { toHex } from "../verify/bytes.ts";
@@ -950,6 +950,7 @@ type CreateStart = {
   leaf: number[] | null;
   intent: string;
   tests: string;
+  fuzz: string | null;
   target: string;
   abi: string;
   /** The template the start came from, or null when explicit `--range` tokens supplied it. */
@@ -997,6 +998,7 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
       leaf: null,
       intent: INTENT_TEMPLATE,
       tests: TESTS_TEMPLATE,
+      fuzz: null,
       target,
       abi,
       template: null,
@@ -1056,6 +1058,7 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
       leaf: starter,
       intent: wasmTpl.intent,
       tests: wasmTpl.tests,
+      fuzz: '{\n  "schema": "zerolang-fuzz-v1",\n  "mode": "wasm",\n  "seed": 1,\n  "iterations": 200,\n  "max_input": 4096\n}\n',
       target: wasmTpl.target,
       abi: wasmTpl.abi,
       template: wasmTpl.name,
@@ -1121,6 +1124,7 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
     leaf: starter,
     intent: template.intent,
     tests: template.tests,
+    fuzz: template.fuzz ?? null,
     target: template.target,
     abi: template.abi,
     template: template.name,
@@ -1151,6 +1155,7 @@ function createCommand(args: Args): number {
    * annotation on a branch or call is checked against the bytes, so `create` passes the
    * lines it was given rather than only the bytes it decoded. */
   let leafSource: readonly HexLine[] | null = null;
+  let leafWordOrder: WordOrder = "bytes";
   if (leafHex !== null) {
     const parsedLeaf = parseHexInput(leafHex);
     if (parsedLeaf.ok === false) {
@@ -1158,6 +1163,7 @@ function createCommand(args: Args): number {
     }
     leaf = parsedLeaf.bytes;
     leafSource = parsedLeaf.lines;
+    leafWordOrder = parsedLeaf.wordOrder;
   } else if (leaf === null) {
     return usageError("create needs --leaf \"<hex>\" for the first range");
   }
@@ -1173,7 +1179,7 @@ function createCommand(args: Args): number {
   }
   const arch = archById(shaped.target) ?? DEFAULT_ARCH;
   const profile = profileForAbi(shaped.abi, arch) ?? defaultProfileForArch(arch);
-  const verified = verifyLeaf(leaf, profile, null, null, leafSource);
+  const verified = verifyLeaf(leaf, profile, null, null, leafSource, leafWordOrder);
   if (verified.ok === false) {
     emit(JSON.stringify({ ok: false, code: verified.code, message: verified.message, verifier: verified }, null, 2));
     return EXIT_REJECTED;
@@ -1246,6 +1252,12 @@ function createCommand(args: Args): number {
   const testsWritten = writeProjectText(target, ["tests", "public.json"], tests);
   if (testsWritten !== null) {
     return refuse(testsWritten.code, testsWritten.message);
+  }
+  if (shaped.fuzz !== null) {
+    const fuzzWritten = writeProjectText(target, ["tests", "fuzz.json"], shaped.fuzz);
+    if (fuzzWritten !== null) {
+      return refuse(fuzzWritten.code, fuzzWritten.message);
+    }
   }
   const table = writeProjectFile(target, file);
   if (table !== null) {
