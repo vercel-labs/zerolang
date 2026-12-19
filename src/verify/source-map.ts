@@ -9,7 +9,8 @@
  * from the source text alone. Mapping an offset to a line is a binary search over
  * `[startByte, endByte)`.
  *
- * Three annotations are read, all of them strictly read-only:
+ * Three annotations are read, all of them strictly read-only. A comment starts at the first
+ * `;` or `#` on a line, and both characters are read the same way:
  *
  *   `; data:` and `; code:` set the span kind of the line they appear on and of every
  *   following line, until the next marker. They are reserved names and never labels.
@@ -24,7 +25,7 @@
  * A comment never changes a byte, and no field here is a decoded mnemonic. A diagnostic
  * prints the annotation as `authorComment`, separate from anything a decoder says.
  */
-import { parseHexInput, type ParseError } from "./parse-hex.ts";
+import { parseHexInput, splitComment, type ParseError, type WordOrder } from "./parse-hex.ts";
 
 /** Whether a line holds instructions or data. The default is `code`. */
 export type SpanKind = "code" | "data";
@@ -55,6 +56,10 @@ export type SourceLine = {
 export type ByteSourceMap = {
   file: string;
   bytes: number[];
+  /** The word order the source declares, `bytes` when it declares none. */
+  wordOrder: WordOrder;
+  /** The 1-based line that declares the word order; 0 when it declares none. */
+  wordOrderLine: number;
   lines: SourceLine[];
   /**
    * Every line of the source as written, without its line terminator, indexed by
@@ -114,6 +119,10 @@ function readAnnotation(annotation: string): Annotation {
     if (head === "data" || head === "code") {
       return { label: null, comment: rest, marker: head };
     }
+    // A word-order declaration belongs to the whole source, not to a label or a comment.
+    if (head === "word-order") {
+      return { label: null, comment: rest, marker: null };
+    }
     if (isLabelName(head)) {
       return { label: head, comment: rest, marker: null };
     }
@@ -144,9 +153,9 @@ export function parseHexWithMap(text: string, file: string): ParseMapResult {
   for (let i = 0; i < sourceLines.length; i++) {
     const raw = sourceLines[i] as string;
     written.push(withoutCarriageReturn(raw));
-    const semicolon = raw.indexOf(";");
-    const body = semicolon < 0 ? raw : raw.slice(0, semicolon);
-    const annotation = semicolon < 0 ? "" : raw.slice(semicolon + 1).trim();
+    const split = splitComment(raw);
+    const body = split.body;
+    const annotation = split.comment;
     const ruler = readRuler(body.trim());
     const read = readAnnotation(annotation);
     if (read.marker !== null) {
@@ -171,7 +180,17 @@ export function parseHexWithMap(text: string, file: string): ParseMapResult {
     cursor = endByte;
   }
 
-  return { ok: true, map: { file, bytes: parsed.bytes, lines, sourceLines: written } };
+  return {
+    ok: true,
+    map: {
+      file,
+      bytes: parsed.bytes,
+      wordOrder: parsed.wordOrder,
+      wordOrderLine: parsed.wordOrderLine,
+      lines,
+      sourceLines: written,
+    },
+  };
 }
 
 /**
@@ -192,8 +211,7 @@ export function measureHexWithGaps(
   let totalGap = 0;
   for (let i = 0; i < sourceLines.length; i++) {
     const raw = sourceLines[i] as string;
-    const semicolon = raw.indexOf(";");
-    const body = semicolon < 0 ? raw : raw.slice(0, semicolon);
+    const body = splitComment(raw).body;
     const ruler = readRuler(body.trim());
 
     if (ruler.rulerOffset !== null && ruler.rulerOffset !== cursor) {
@@ -281,9 +299,9 @@ export function parseHexWithGaps(
   for (let i = 0; i < sourceLines.length; i++) {
     const raw = sourceLines[i] as string;
     written.push(withoutCarriageReturn(raw));
-    const semicolon = raw.indexOf(";");
-    const body = semicolon < 0 ? raw : raw.slice(0, semicolon);
-    const annotation = semicolon < 0 ? "" : raw.slice(semicolon + 1).trim();
+    const split = splitComment(raw);
+    const body = split.body;
+    const annotation = split.comment;
     const ruler = readRuler(body.trim());
     const read = readAnnotation(annotation);
     if (read.marker !== null) {
@@ -317,7 +335,17 @@ export function parseHexWithGaps(
     }
   }
 
-  return { ok: true, map: { file, bytes, lines, sourceLines: written } };
+  return {
+    ok: true,
+    map: {
+      file,
+      bytes,
+      wordOrder: parsed.wordOrder,
+      wordOrderLine: parsed.wordOrderLine,
+      lines,
+      sourceLines: written,
+    },
+  };
 }
 
 /**

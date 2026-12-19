@@ -2728,3 +2728,77 @@ export function decodeArm64Leaf(bytes: readonly number[]): DecodeResult {
   return { ok: true, insns };
 }
 
+/** A 32-bit word a source wrote most-significant byte first, and the bytes memory holds. */
+export type ByteReversedWord = {
+  /** Byte offset of the word whose written and memory forms differ. */
+  offset: number;
+  /** The word as a source writing it would print it, such as `d503201f`. */
+  word: string;
+  /** The bytes in memory order, such as `1f 20 03 d5`. */
+  bytesHex: string;
+};
+
+/**
+ * Reads a candidate view of the bytes: one where every aligned 4-byte word is reversed.
+ * A hex source that writes each instruction as a 32-bit word (`d503201f` for the bytes
+ * `1f 20 03 d5` in memory) produces bytes that only decode after this reversal.
+ *
+ * Read-only lab equipment: it decodes the candidate and changes no byte. When the reversed
+ * bytes decode as A64 it returns the word at `at`, aligned down to its 4-byte group, or the
+ * first word whose written and memory forms differ when `at` names no word; otherwise null.
+ * A word that reads the same both ways disqualifies the candidate: it says nothing about
+ * which order the source wrote. The caller decides whether the bytes it already tried to
+ * decode failed, so a source that decodes as written is never described this way.
+ */
+export function byteReversedWord(bytes: readonly number[], at: number = 0): ByteReversedWord | null {
+  if (bytes.length === 0 || (bytes.length & 3) !== 0) {
+    return null;
+  }
+  const reversed: number[] = [];
+  let first = -1;
+  let mirrored = 0;
+  for (let offset = 0; offset < bytes.length; offset += 4) {
+    const b0 = bytes[offset] as number;
+    const b1 = bytes[offset + 1] as number;
+    const b2 = bytes[offset + 2] as number;
+    const b3 = bytes[offset + 3] as number;
+    reversed.push(b3, b2, b1, b0);
+    if (b0 === b3 && b1 === b2) {
+      // A word that reads the same both ways is no evidence of a word-order mistake.
+      mirrored += 1;
+    } else if (first < 0) {
+      first = offset;
+    }
+  }
+  if (first < 0 || mirrored > 0) {
+    return null;
+  }
+  const decoded = decodeArm64Leaf(reversed);
+  if (decoded.ok === false) {
+    return null;
+  }
+  // Describe the word the caller's failure landed on, aligned to its 4-byte group.
+  const offset = at < 0 ? first : at - (at & 3);
+  const bounded = offset + 4 <= bytes.length ? offset : first;
+  const writtenHex = sliceHex(bytes, bounded, bounded + 4);
+  const pairs = writtenHex.split(" ");
+  return { offset: bounded, word: pairs.join(""), bytesHex: pairs.slice().reverse().join(" ") };
+}
+
+/** The refusal text for a source that reads as 32-bit words in the opposite byte order. */
+export function wordOrderMessage(line: number, reversed: ByteReversedWord, declared: boolean): string {
+  const where = line > 0 ? "line " + String(line) + ": " : "";
+  if (declared) {
+    return (
+      where + 'the source declares "# word-order: le32", but its bytes decode as A64 only when ' +
+      "each 4-byte word is reversed; write the words in memory order or remove the declaration"
+    );
+  }
+  return (
+    where + "this source reads as 32-bit words in the opposite byte order: the word " +
+    reversed.word + " is the bytes " + reversed.bytesHex + " in memory, and those bytes decode " +
+    "as A64 while the written order does not. Write each word's bytes in memory order, or add " +
+    '"# word-order: le32" on a line of its own'
+  );
+}
+

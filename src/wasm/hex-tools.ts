@@ -16,6 +16,7 @@ import type { FormatReport, FormatResult } from "../fmt/format.ts";
 import type { LintFinding, LintOutcome, LintReport } from "../lint/lint.ts";
 import type { OffsetCheck, OffsetProblem } from "../lint/offsets.ts";
 import { sliceHex, toHex } from "../verify/bytes.ts";
+import { commentIndex, splitComment } from "../verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 import { crossCheckWasmInstructions, crossCheckWasmModule } from "./cross-check.ts";
 import { decodeWasmInstructions, decodeWasmModule, type WasmInsn } from "./decode.ts";
@@ -71,8 +72,7 @@ function originOf(map: ByteSourceMap, base: number | null): number {
 }
 
 function annotationOf(record: SourceLine): string {
-  const semi = record.rawText.indexOf(";");
-  return semi < 0 ? "" : record.rawText.slice(semi + 1).trim();
+  return splitComment(record.rawText).comment;
 }
 
 function codeSpans(map: ByteSourceMap): CodeSpan[] {
@@ -228,7 +228,7 @@ function renderWasm(
         if (width <= MAX_WASM_FMT_COMMENT_COLUMN && width > widest) {
           widest = width;
         }
-        const here = record.rawText.indexOf(";");
+        const here = commentIndex(record.rawText);
         if (here <= MAX_WASM_FMT_COMMENT_COLUMN) {
           if (agreed === -1) {
             agreed = here;
