@@ -377,26 +377,37 @@ export class Arm64SyscallEnv {
     if (candidate !== root && !candidate.startsWith(root + sep)) {
       return { ok: false, errno: EACCES };
     }
-    // Check existing path or parent directory does not escape via symlink.
-    try {
-      const real: string = realpathSync(candidate);
-      if (real !== root && !real.startsWith(root + sep)) {
-        return { ok: false, errno: EACCES };
-      }
-      return { ok: true, hostPath: real, writable };
-    } catch {
-      // File may not exist yet (e.g. O_CREAT inside /output); verify parent realpath.
-      const parent: string = resolve(candidate, "..");
-      try {
-        const realParent: string = realpathSync(parent);
-        if (realParent !== root && !realParent.startsWith(root + sep)) {
+    // Walk every path component under root with lstatSync and reject symlinks in any component
+    // (including dangling symlinks and intermediate directory symlinks).
+    if (rel !== "") {
+      const parts: string[] = rel.split("/");
+      let cur: string = root;
+      for (let i = 0; i < parts.length; i++) {
+        const part: string = parts[i] as string;
+        if (part === "" || part === ".") continue;
+        if (part === "..") return { ok: false, errno: EACCES };
+        cur = join(cur, part);
+        if (cur !== root && !cur.startsWith(root + sep)) {
           return { ok: false, errno: EACCES };
         }
-        return { ok: true, hostPath: candidate, writable };
-      } catch {
-        return { ok: false, errno: ENOENT };
+        const isLast: boolean = i === parts.length - 1;
+        try {
+          const st = lstatSync(cur);
+          if (st.isSymbolicLink()) {
+            return { ok: false, errno: EACCES };
+          }
+          if (!isLast && !st.isDirectory()) {
+            return { ok: false, errno: ENOENT };
+          }
+        } catch {
+          if (!isLast) {
+            return { ok: false, errno: ENOENT };
+          }
+        }
       }
+      return { ok: true, hostPath: cur, writable };
     }
+    return { ok: true, hostPath: root, writable };
   }
 
   private writeStatStruct(mem: EmuMemory, bufAddr: number, st: Stats): boolean {
@@ -488,7 +499,9 @@ export class Arm64SyscallEnv {
     // read (63)
     if (nr === 63) {
       if (a2 < 0) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
-      const r: FdReadResult = this.readFromFd(a0Signed, a2, null);
+      const want: number = a2 > MAX_SYSCALL_IO_BYTES ? MAX_SYSCALL_IO_BYTES : a2;
+      if (want > 0 && !mem.canWriteRange(a1, want)) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      const r: FdReadResult = this.readFromFd(a0Signed, want, null);
       if (r.ok === false) { this.setRet(cpu, -r.errno); return SYS_RESULT_CONTINUE; }
       if (r.data.length > 0 && !mem.writeGuestBytes(a1, r.data, r.data.length)) {
         this.setRet(cpu, -EFAULT);
@@ -501,7 +514,9 @@ export class Arm64SyscallEnv {
     // pread64 (67)
     if (nr === 67) {
       if (a2 < 0 || a3 < 0) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
-      const r: FdReadResult = this.readFromFd(a0Signed, a2, a3);
+      const want: number = a2 > MAX_SYSCALL_IO_BYTES ? MAX_SYSCALL_IO_BYTES : a2;
+      if (want > 0 && !mem.canWriteRange(a1, want)) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      const r: FdReadResult = this.readFromFd(a0Signed, want, a3);
       if (r.ok === false) { this.setRet(cpu, -r.errno); return SYS_RESULT_CONTINUE; }
       if (r.data.length > 0 && !mem.writeGuestBytes(a1, r.data, r.data.length)) {
         this.setRet(cpu, -EFAULT);
@@ -561,6 +576,7 @@ export class Arm64SyscallEnv {
         const remaining: number = MAX_SYSCALL_IO_BYTES - total;
         if (remaining <= 0) break;
         const want: number = len > remaining ? remaining : len;
+        if (!mem.canWriteRange(base, want)) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
         const r: FdReadResult = this.readFromFd(a0Signed, want, null);
         if (r.ok === false) { this.setRet(cpu, -r.errno); return SYS_RESULT_CONTINUE; }
         if (r.data.length > 0 && !mem.writeGuestBytes(base, r.data, r.data.length)) {
@@ -770,7 +786,9 @@ export class Arm64SyscallEnv {
           dType = 4; // DT_DIR
         } else {
           try {
-            if (statSync(join(entry.hostPath, name)).isDirectory()) dType = 4;
+            const st = lstatSync(join(entry.hostPath, name));
+            if (st.isSymbolicLink()) dType = 10; // DT_LNK
+            else if (st.isDirectory()) dType = 4;
           } catch { /* default DT_REG */ }
         }
         const rec = new Uint8Array(recLen);
@@ -830,6 +848,7 @@ export class Arm64SyscallEnv {
       const prot: number = cpu.getRegLo(2, false);
       const flags: number = cpu.getRegLo(3, false);
       if (length <= 0) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+      if (length > mem.maxBytes) { this.setRet(cpu, -ENOMEM); return SYS_RESULT_CONTINUE; }
       // Enforce W^X: reject PROT_WRITE | PROT_EXEC.
       if ((prot & PROT_WRITE) !== 0 && (prot & PROT_EXEC) !== 0) {
         this.setRet(cpu, -EPERM);
@@ -883,6 +902,7 @@ export class Arm64SyscallEnv {
     // getrandom (278)
     if (nr === 278) {
       if (a1 < 0 || a1 > 1048576) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+      if (a1 > 0 && !mem.canWriteRange(a0, a1)) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
       const raw = randomBytes(a1);
       const buf = new Uint8Array(a1);
       for (let i = 0; i < a1; i++) buf[i] = raw[i] as number;

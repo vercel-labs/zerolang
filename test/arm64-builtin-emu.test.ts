@@ -7,7 +7,7 @@
  * under both Node and the `scriptc --strict` binary on any host architecture or OS.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -643,4 +643,124 @@ test("scalar ALU, bitfields, multiply/divide, and FP/NEON instructions execute a
 
   // Unused DATA_VA sanity check to keep import used cleanly
   assert.equal(DATA_VA, 0x402000);
+});
+
+test("security regressions: symlinks in any path component, huge PROT_NONE mmap/munmap/mprotect, and huge unmapped write/writev", () => {
+  // 1. Dangling symlink in /output, intermediate symlink in /output, and symlink in /fixture must all be rejected.
+  const secFix = join(scratch, "sec-fix");
+  const secOut = join(scratch, "sec-out");
+  const secRealSub = join(secOut, "real-sub");
+  const outsideTarget = join(scratch, "outside-must-not-exist.txt");
+  mkdirSync(secFix, { recursive: true });
+  mkdirSync(secRealSub, { recursive: true });
+  writeFileSync(join(secFix, "real.txt"), "secret");
+  symlinkSync(join(secFix, "real.txt"), join(secFix, "link.txt"));
+  symlinkSync(outsideTarget, join(secOut, "dangling.txt"));
+  symlinkSync(secRealSub, join(secOut, "sub-link"));
+
+  const createOutPath = join(scratch, "sec-create.elf");
+  writeFileSync(createOutPath, arm64Elf({ codeHex: CREATE_WRITE_ARGV1, dataHex: "6f6b21" }));
+
+  // Dangling symlink pointing outside /output must not create outsideTarget.
+  const rDangling = runCli([
+    "run-elf", "--elf", createOutPath, "--output-dir", secOut, "--argv", "/output/dangling.txt", "--json",
+  ]);
+  assert.equal(rDangling.status, 0, rDangling.stdout + rDangling.stderr);
+  assert.equal(existsSync(outsideTarget), false, "dangling symlink must never create file outside /output");
+
+  // Intermediate symlink component inside /output must be rejected (file must not be created).
+  const rSubLink = runCli([
+    "run-elf", "--elf", createOutPath, "--output-dir", secOut, "--argv", "/output/sub-link/new.txt", "--json",
+  ]);
+  assert.equal(rSubLink.status, 0, rSubLink.stdout + rSubLink.stderr);
+  assert.equal(existsSync(join(secRealSub, "new.txt")), false, "symlink in intermediate path component must be rejected");
+
+  // Symlink inside /fixture (even pointing inside /fixture) must be rejected (openat returns negative errno).
+  const openRoPath = join(scratch, "sec-open-ro.elf");
+  writeFileSync(openRoPath, arm64Elf({ codeHex: OPEN_ARGV1_RDONLY }));
+  const rFixLink = runCli([
+    "run-elf", "--elf", openRoPath, "--fixture-dir", secFix, "--argv", "/fixture/link.txt", "--json",
+  ]);
+  assert.equal(rFixLink.status, 0, rFixLink.stdout + rFixLink.stderr);
+  const fixLinkExit = (JSON.parse(rFixLink.stdout) as { exit: number }).exit;
+  assert.ok(fixLinkExit >= 128, `expected negative errno exit byte for symlink in /fixture, got ${String(fixLinkExit)}`);
+
+  // 2. Huge PROT_NONE MAP_FIXED mmap (16 GiB) must fail fast with -ENOMEM (-12 -> exit 244), not loop.
+  //   movz x0, #0x4000, lsl #16   -> 00 00 a8 d2  (0x40000000)
+  //   movz x1, #0x0004, lsl #32   -> 81 00 c0 d2  (16 GiB)
+  //   movz x2, #0                 -> 02 00 80 d2  (PROT_NONE)
+  //   movz x3, #0x32              -> 43 06 80 d2  (MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED)
+  //   movn x4, #0                 -> 04 00 80 92  (-1)
+  //   movz x5, #0                 -> 05 00 80 d2  (0)
+  //   movz x8, #222               -> c8 1b 80 d2  (SYS_mmap)
+  //   svc  #0                     -> 01 00 00 d4
+  //   movz x8, #94                -> c8 0b 80 d2  (SYS_exit_group)
+  //   svc  #0                     -> 01 00 00 d4
+  const HUGE_PROT_NONE_MMAP =
+    "0000a8d2 8100c0d2 020080d2 430680d2 04008092 050080d2 c81b80d2 010000d4 c80b80d2 010000d4";
+  const mmapPath = join(scratch, "sec-mmap.elf");
+  writeFileSync(mmapPath, arm64Elf({ codeHex: HUGE_PROT_NONE_MMAP }));
+  const rMmap = runCli(["run-elf", "--elf", mmapPath, "--timeout-ms", "1500", "--json"]);
+  assert.equal(rMmap.status, 0, rMmap.stdout + rMmap.stderr);
+  const jMmap = JSON.parse(rMmap.stdout) as { outcome: string; exit: number };
+  assert.equal(jMmap.outcome, "exited");
+  assert.equal(jMmap.exit, 244); // -ENOMEM (-12 & 0xff)
+
+  // 3. Huge write(1, 0x0, 1 GiB) against unmapped memory must fail fast with -EFAULT (-14 -> exit 242).
+  //   movz x0, #1                 -> 20 00 80 d2
+  //   movz x1, #0                 -> 01 00 80 d2
+  //   movz x2, #0x4000, lsl #16   -> 02 00 a8 d2  (1 GiB)
+  //   movz x8, #64                -> 08 08 80 d2  (SYS_write)
+  //   svc  #0                     -> 01 00 00 d4
+  //   movz x8, #94                -> c8 0b 80 d2  (SYS_exit_group)
+  //   svc  #0                     -> 01 00 00 d4
+  const HUGE_WRITE_UNMAPPED =
+    "200080d2 010080d2 0200a8d2 080880d2 010000d4 c80b80d2 010000d4";
+  const writePath = join(scratch, "sec-write.elf");
+  writeFileSync(writePath, arm64Elf({ codeHex: HUGE_WRITE_UNMAPPED }));
+  const rWrite = runCli(["run-elf", "--elf", writePath, "--json"]);
+  assert.equal(rWrite.status, 0, rWrite.stdout + rWrite.stderr);
+  const jWrite = JSON.parse(rWrite.stdout) as { outcome: string; exit: number };
+  assert.equal(jWrite.outcome, "exited");
+  assert.equal(jWrite.exit, 242); // -EFAULT (-14 & 0xff)
+
+  // Huge munmap (16 GiB -> returns 0 fast) and huge mprotect (16 GiB -> returns -ENOMEM = 244 fast).
+  //   movz x0, #0x4000, lsl #16   -> 00 00 a8 d2
+  //   movz x1, #0x0004, lsl #32   -> 81 00 c0 d2
+  //   movz x8, #215               -> e8 1a 80 d2  (SYS_munmap)
+  //   svc  #0                     -> 01 00 00 d4
+  //   movz x0, #0x4000, lsl #16   -> 00 00 a8 d2
+  //   movz x1, #0x0004, lsl #32   -> 81 00 c0 d2
+  //   movz x2, #1                 -> 22 00 80 d2  (PROT_READ)
+  //   movz x8, #226               -> 48 1c 80 d2  (SYS_mprotect)
+  //   svc  #0                     -> 01 00 00 d4
+  //   movz x8, #94                -> c8 0b 80 d2  (SYS_exit_group)
+  //   svc  #0                     -> 01 00 00 d4
+  const HUGE_MUNMAP_MPROTECT =
+    "0000a8d2 8100c0d2 e81a80d2 010000d4 0000a8d2 8100c0d2 220080d2 481c80d2 010000d4 c80b80d2 010000d4";
+  const mpPath = join(scratch, "sec-mp.elf");
+  writeFileSync(mpPath, arm64Elf({ codeHex: HUGE_MUNMAP_MPROTECT }));
+  const rMp = runCli(["run-elf", "--elf", mpPath, "--timeout-ms", "1500", "--json"]);
+  assert.equal(rMp.status, 0, rMp.stdout + rMp.stderr);
+  assert.equal((JSON.parse(rMp.stdout) as { exit: number }).exit, 244); // -ENOMEM
+
+  // Huge writev(1, sp, 1) with iov = { base: 0x0, len: 1 GiB } -> -EFAULT (242) fast.
+  //   sub  sp, sp, #16            -> ff 43 00 d1
+  //   str  xzr, [sp]              -> ff 03 00 f9  (iov_base = 0)
+  //   movz x9, #0x4000, lsl #16   -> 09 00 a8 d2  (1 GiB)
+  //   str  x9, [sp, #8]           -> e9 07 00 f9  (iov_len = 1 GiB)
+  //   movz x0, #1                 -> 20 00 80 d2
+  //   add  x1, sp, #0             -> e1 03 00 91
+  //   movz x2, #1                 -> 22 00 80 d2
+  //   movz x8, #66                -> 48 08 80 d2  (SYS_writev)
+  //   svc  #0                     -> 01 00 00 d4
+  //   movz x8, #94                -> c8 0b 80 d2  (SYS_exit_group)
+  //   svc  #0                     -> 01 00 00 d4
+  const HUGE_WRITEV_UNMAPPED =
+    "ff4300d1 ff0300f9 0900a8d2 e90700f9 200080d2 e1030091 220080d2 480880d2 010000d4 c80b80d2 010000d4";
+  const wvPath = join(scratch, "sec-writev.elf");
+  writeFileSync(wvPath, arm64Elf({ codeHex: HUGE_WRITEV_UNMAPPED }));
+  const rWv = runCli(["run-elf", "--elf", wvPath, "--json"]);
+  assert.equal(rWv.status, 0, rWv.stdout + rWv.stderr);
+  assert.equal((JSON.parse(rWv.stdout) as { exit: number }).exit, 242); // -EFAULT
 });
