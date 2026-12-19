@@ -72,8 +72,8 @@ function runZero(args: readonly string[], env: Record<string, string> = {}): Out
 
 const PROGRAM: readonly string[] = ["node", "src/cli.ts"];
 
-test("this build ships no experiments", () => {
-  assert.deepEqual(EXPERIMENTAL_FEATURES, []);
+test("the registry lists the shipped experiments", () => {
+  assert.deepEqual(names(EXPERIMENTAL_FEATURES), ["hex-index"]);
   assert.equal(EXPERIMENTAL_ENV, "ZERO_EXPERIMENTAL");
 });
 

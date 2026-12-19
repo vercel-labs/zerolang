@@ -6,8 +6,7 @@ print, and it may change or be removed at any time.
 
 ## Turning one on
 
-Name the feature on the command line, before or after the command. `<name>` is the
-feature name, and this version accepts no name at all:
+Name the feature on the command line, before or after the command:
 
 ```sh
 zero --experimental=<name> <command>
@@ -117,5 +116,6 @@ rule. Tests are not shipped and may import the registry directly.
 
 ## This version
 
-No experiment ships in this version. The framework, the tests, and the check are in
-place, and `EXPERIMENTAL_FEATURES` is empty.
+This version ships one experimental feature:
+
+- `hex-index`: read-only `index`, `search`, and `slice` commands plus `--scope` output filtering on check commands (`docs/experimental/hex-index.md`).
