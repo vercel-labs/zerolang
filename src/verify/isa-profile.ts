@@ -202,6 +202,48 @@ export const MODULE_PROFILE: LeafProfile = {
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
+export const AVX2_PROFILE: LeafProfile = {
+  id: "zerolang-avx2-v1",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-avx2-v1",
+  maxLeafBytes: 4096,
+  maxInputBytes: 4096,
+  maxStackBytes: 512,
+  maxFrameBytes: 512,
+  maxLocalBytes: 512,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
+export const AVX512_PROFILE: LeafProfile = {
+  id: "zerolang-avx512-v1",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-avx512-v1",
+  maxLeafBytes: 4096,
+  maxInputBytes: 4096,
+  maxStackBytes: 512,
+  maxFrameBytes: 512,
+  maxLocalBytes: 512,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
 /**
  * Opcodes that are refused by name, so the diagnostic says why rather than
  * "unknown opcode". Every one of these is outside the v1 leaf contract.
@@ -471,6 +513,65 @@ export function moduleProfileVerdict(insn: PolicyInsn): PolicyVerdict {
   return { ok: true };
 }
 
+const AVX2_EXTRA_CLASSES: readonly string[] = [
+  "avx_bitwise",
+  "avx_cmp",
+  "avx_shuffle",
+  "avx_arith",
+  "avx_shift",
+  "avx_bitmask",
+  "avx_mov",
+  "avx_broadcast",
+  "avx_extract",
+  "avx_vzero",
+  "bmi",
+  "bitscan",
+  "popcnt",
+];
+
+const AVX512_EXTRA_CLASSES: readonly string[] = [
+  "kmask",
+  "evex_bitwise",
+  "evex_arith",
+  "evex_shuffle",
+  "evex_broadcast",
+  "evex_mov",
+  "evex_cmp",
+  "evex_movmask",
+];
+
+export function avx2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  const base = simdProfileVerdict(insn);
+  if (base.ok) return base;
+  if (insn.lockPrefix === true) {
+    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} under a lock prefix is not allowed in zerolang-avx2-v1` };
+  }
+  if (AVX2_EXTRA_CLASSES.indexOf(insn.opClass) >= 0) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    code: REFUSAL_CODE,
+    message: `${insn.opName} is not part of the zerolang-avx2-v1 allowlist`,
+  };
+}
+
+export function avx512ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  const base = avx2ProfileVerdict(insn);
+  if (base.ok) return base;
+  if (insn.lockPrefix === true) {
+    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} under a lock prefix is not allowed in zerolang-avx512-v1` };
+  }
+  if (AVX512_EXTRA_CLASSES.indexOf(insn.opClass) >= 0) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    code: REFUSAL_CODE,
+    message: `${insn.opName} is not part of the zerolang-avx512-v1 allowlist`,
+  };
+}
+
 /** Dispatches the allowlist verdict for a declared catalog or project ISA profile. */
 export function profileVerdictFor(profileId: string, insn: PolicyInsn): PolicyVerdict {
   if (profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1") {
@@ -484,6 +585,12 @@ export function profileVerdictFor(profileId: string, insn: PolicyInsn): PolicyVe
   }
   if (profileId === "zerolang-module-v1") {
     return moduleProfileVerdict(insn);
+  }
+  if (profileId === "zerolang-avx2-v1") {
+    return avx2ProfileVerdict(insn);
+  }
+  if (profileId === "zerolang-avx512-v1") {
+    return avx512ProfileVerdict(insn);
   }
   return {
     ok: false,
@@ -505,6 +612,12 @@ export function profileById(profileId: string): LeafProfile | null {
   }
   if (profileId === MODULE_PROFILE.id) {
     return MODULE_PROFILE;
+  }
+  if (profileId === AVX2_PROFILE.id) {
+    return AVX2_PROFILE;
+  }
+  if (profileId === AVX512_PROFILE.id) {
+    return AVX512_PROFILE;
   }
   return null;
 }
