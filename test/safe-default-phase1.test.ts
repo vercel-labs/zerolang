@@ -129,6 +129,72 @@ function standalonePie(options: {
   return { image: Array.from(buf), ranges, entryVa: codeVa };
 }
 
+/**
+ * A standalone CET static PIE whose executable segment is `endbr64` instructions every four
+ * bytes, with a property note declaring `IBT | SHSTK` and one authored range covering the
+ * whole segment. `edges` is the range's allowed-edge list as supplied.
+ */
+function endbrPie(
+  codeBytes: number,
+  edges: readonly number[],
+): { image: number[]; ranges: AuthoredRange[]; entryVa: number } {
+  const hdrEnd = 64 + 5 * 56 + 32;
+  const codeOff = 0x1000;
+  const codeVa = 0x1000;
+  const noteAt = 64 + 5 * 56;
+  const buf = new Uint8Array(codeOff + codeBytes);
+  buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+  buf[4] = 2; buf[5] = 1; buf[6] = 1;
+  writeU16(buf, 16, 3); // ET_DYN
+  writeU16(buf, 18, 62); // EM_X86_64
+  writeU32(buf, 20, 1);
+  writeU64(buf, 24, codeVa); // e_entry
+  writeU64(buf, 32, 64); // e_phoff
+  writeU16(buf, 52, 64);
+  writeU16(buf, 54, 56);
+  writeU16(buf, 56, 5);
+  writeU16(buf, 58, 64);
+  let ph = 64;
+  // PH0: PT_LOAD R over the header and the property note
+  writeU32(buf, ph, 1); writeU32(buf, ph + 4, 4);
+  writeU64(buf, ph + 8, 0); writeU64(buf, ph + 16, 0);
+  writeU64(buf, ph + 32, hdrEnd); writeU64(buf, ph + 40, hdrEnd); writeU64(buf, ph + 48, 0x1000);
+  ph += 56;
+  // PH1: PT_LOAD RX over the code
+  writeU32(buf, ph, 1); writeU32(buf, ph + 4, 5);
+  writeU64(buf, ph + 8, codeOff); writeU64(buf, ph + 16, codeVa); writeU64(buf, ph + 24, codeVa);
+  writeU64(buf, ph + 32, codeBytes); writeU64(buf, ph + 40, codeBytes); writeU64(buf, ph + 48, 0x1000);
+  ph += 56;
+  // PH2: PT_LOAD RW, zero-filled
+  writeU32(buf, ph, 1); writeU32(buf, ph + 4, 6);
+  writeU64(buf, ph + 8, codeOff + codeBytes); writeU64(buf, ph + 16, codeVa + codeBytes);
+  writeU64(buf, ph + 24, codeVa + codeBytes);
+  writeU64(buf, ph + 32, 0); writeU64(buf, ph + 40, 0x1000); writeU64(buf, ph + 48, 0x1000);
+  ph += 56;
+  // PH3: PT_GNU_STACK RW
+  writeU32(buf, ph, 0x6474e551); writeU32(buf, ph + 4, 6);
+  writeU64(buf, ph + 48, 0x10);
+  ph += 56;
+  // PH4: PT_GNU_PROPERTY R, NT_GNU_PROPERTY_TYPE_0 with IBT | SHSTK
+  writeU32(buf, ph, 0x6474e553); writeU32(buf, ph + 4, 4);
+  writeU64(buf, ph + 8, noteAt); writeU64(buf, ph + 16, noteAt); writeU64(buf, ph + 24, noteAt);
+  writeU64(buf, ph + 32, 32); writeU64(buf, ph + 40, 32); writeU64(buf, ph + 48, 8);
+  writeU32(buf, noteAt, 4);
+  writeU32(buf, noteAt + 4, 16);
+  writeU32(buf, noteAt + 8, 5);
+  buf[noteAt + 12] = 0x47; buf[noteAt + 13] = 0x4e; buf[noteAt + 14] = 0x55; buf[noteAt + 15] = 0x00;
+  writeU32(buf, noteAt + 16, 0xc0000002);
+  writeU32(buf, noteAt + 20, 4);
+  writeU32(buf, noteAt + 24, 0x3);
+  for (let at = codeOff; at < codeOff + codeBytes; at += 4) {
+    buf[at] = 0xf3; buf[at + 1] = 0x0f; buf[at + 2] = 0x1e; buf[at + 3] = 0xfa;
+  }
+  const ranges: AuthoredRange[] = [
+    { range_id: "main", file_offset: codeOff, capacity: codeBytes, used_length: codeBytes, allowed_edges: edges },
+  ];
+  return { image: Array.from(buf), ranges, entryVa: codeVa };
+}
+
 test("endbr64 verifies under both decoders and all scalar/SIMD profiles, and malformed forms fail closed", () => {
   const good = [0xf3, 0x0f, 0x1e, 0xfa, 0x31, 0xc0, 0xc3]; // endbr64; xor eax, eax; ret
   for (const profile of [LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE, MODULE_PROFILE]) {
@@ -490,4 +556,55 @@ test("parseFuzzArgs refuses invalid --fuzz-file paths and classifyFault names se
     ],
   });
   assert.equal(cls, "segment-guard-oob");
+});
+
+test("CET allowed edges are looked up in a set, and an edge list past the image is refused", () => {
+  const codeBytes = 0x60000;
+  const edges: number[] = [];
+  for (let i = 0; i < 290000; i++) {
+    edges.push(0);
+  }
+  for (let off = 0; off < codeBytes; off += 4) {
+    edges.push(off);
+  }
+  const built = endbrPie(codeBytes, edges);
+  assert.ok(edges.length < built.image.length);
+  const started = Date.now();
+  const result = verifyElf(built.image, {
+    layout: "standalone",
+    ranges: built.ranges,
+    cet: "required",
+    indirectTargets: [built.entryVa],
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(result.ok, true, result.message);
+  assert.ok(elapsed < 5000, "verification of a duplicate-heavy edge list took " + String(elapsed) + " ms");
+
+  // The same image with one edge more than the image has bytes says nothing new, and is
+  // refused before any instruction is decoded.
+  const overlong = edges.slice();
+  for (let i = edges.length; i <= built.image.length; i++) {
+    overlong.push(0);
+  }
+  const refused = verifyElf(endbrPie(codeBytes, overlong).image, {
+    layout: "standalone",
+    ranges: [{ ...(built.ranges[0] as AuthoredRange), allowed_edges: overlong }],
+    cet: "required",
+    indirectTargets: [built.entryVa],
+  });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, "elf-region");
+  assert.match(refused.message, /more allowed edges than the image has bytes/);
+
+  // A short, unduplicated list still names the landing pads, and one it omits is refused.
+  const missing = edges.slice(290000);
+  missing.splice(missing.indexOf(8), 1);
+  const missingRes = verifyElf(endbrPie(codeBytes, missing).image, {
+    layout: "standalone",
+    ranges: [{ ...(built.ranges[0] as AuthoredRange), allowed_edges: missing }],
+    cet: "required",
+    indirectTargets: [built.entryVa],
+  });
+  assert.equal(missingRes.ok, false);
+  assert.equal(missingRes.code, "elf-cet");
 });

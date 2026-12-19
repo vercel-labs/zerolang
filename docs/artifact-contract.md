@@ -189,10 +189,12 @@ Each range record:
 `used_length` never exceeds `capacity`. `allowed_edges` lists the only offsets inside
 the range that something outside the range may branch to. It is a JSON array of
 integers, strictly increasing and shorter than the range has offsets, and a value of
-any other shape is refused before a comparison reads it. Range records name disjoint
-slots inside the image, and a receipt whose ranges overlap or run past the image is
-refused. `digest` covers the range's used bytes and is re-derived from the image on
-every check.
+any other shape is refused before a comparison reads it. The ranges of one image hold
+at most as many edge entries, counted together, as the image has bytes, and a longer
+list is refused as `elf-region` before an instruction is decoded. Range records name
+disjoint slots inside the image, and a receipt whose ranges overlap or run past the
+image is refused. `digest` covers the range's used bytes and is re-derived from the
+image on every check.
 
 A range that holds a catalog placement carries one more field, and no other range has it:
 

@@ -1524,6 +1524,15 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
     return null;
   };
+  /* Each range's allowed edges become a set once, before any instruction is decoded: a
+   * membership test per decoded `endbr64` against the list itself costs one comparison per
+   * entry, so a list padded with duplicates would multiply the whole decode sweep. An edge
+   * is a byte offset inside its own range, and the ranges are disjoint slots in the image,
+   * so the image's own byte count is the most entries every list together can add: a longer
+   * list is refused rather than deduplicated, because the extra entries say nothing the
+   * image has room for. */
+  const allowedEdgesBySpan = new Map<string, ReadonlySet<number>>();
+  let allowedEdgeEntries = 0;
   for (const range of authored) {
     if (seenIds.indexOf(range.range_id) >= 0) {
       return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
@@ -1559,6 +1568,16 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "range layout",
       );
     }
+    allowedEdgeEntries += range.allowed_edges.length;
+    if (allowedEdgeEntries > image.length) {
+      return refuse(
+        "elf-region",
+        "the ranges list more allowed edges than the image has bytes (" + String(image.length) + ")",
+        null,
+        "allowed edges",
+      );
+    }
+    const spanEdges = new Set<number>();
     for (const edge of range.allowed_edges) {
       if (edge < 0 || edge >= range.used_length || (arch.insnAlign > 1 && edge % arch.insnAlign !== 0)) {
         return refuse(
@@ -1568,7 +1587,9 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           "allowed edges",
         );
       }
+      spanEdges.add(edge);
     }
+    allowedEdgesBySpan.set(range.range_id, spanEdges);
     const placement = placedRecord(range.range_id);
     if (placement !== null) {
       if (
@@ -1718,11 +1739,19 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   }
 
   const cetPolicy: ElfCetPolicy = options.cet ?? "optional";
-  const indirectTargets: readonly number[] = options.indirectTargets ?? [];
-  const allowedEdgesBySpan = new Map<string, readonly number[]>();
-  for (const range of authored) {
-    allowedEdgesBySpan.set(range.range_id, range.allowed_edges);
+  /* Every declared indirect target is looked up per decoded `endbr64`, so the list is held
+   * as a set, and a list longer than the image's byte count (the most distinct addresses an
+   * image can hold) is refused before the lookup table is built. */
+  const declaredTargets: readonly number[] = options.indirectTargets ?? [];
+  if (declaredTargets.length > image.length) {
+    return refuse(
+      "elf-cet",
+      "the declared indirect targets are more than the image has bytes (" + String(image.length) + ")",
+      null,
+      "CET indirect targets",
+    );
   }
+  const indirectTargets = new Set<number>(declaredTargets);
   if (cetPolicy === "required") {
     if (base.elf.hardening.cet_ibt === false || base.elf.hardening.cet_shstk === false) {
       return refuse(
@@ -1755,7 +1784,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         continue;
       }
       declaredLanding.add(span.vaddr);
-      const spanEdges = allowedEdgesBySpan.get(span.id) ?? [];
+      const spanEdges = allowedEdgesBySpan.get(span.id);
+      if (spanEdges === undefined) {
+        continue;
+      }
       for (const edge of spanEdges) {
         declaredLanding.add(span.vaddr + edge);
       }
@@ -1806,15 +1838,15 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "inline data",
       );
     }
-    const spanEdges = allowedEdgesBySpan.get(span.id) ?? [];
+    const spanEdges = allowedEdgesBySpan.get(span.id) ?? new Set<number>();
     for (const insn of decoded.insns) {
       const va = span.vaddr + insn.offset;
       decodedStartsByVa.set(va, insn.opClass);
       if (cetPolicy === "required" && insn.opClass === "cet_endbr") {
         const isAllowedStart =
           insn.offset === 0 ||
-          spanEdges.indexOf(insn.offset) >= 0 ||
-          indirectTargets.indexOf(va) >= 0;
+          spanEdges.has(insn.offset) ||
+          indirectTargets.has(va);
         if (!isAllowedStart) {
           return refuse(
             "elf-cet",
@@ -1827,7 +1859,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
   }
 
-  if (cetPolicy === "required" && indirectTargets.length > 0) {
+  if (cetPolicy === "required" && indirectTargets.size > 0) {
     for (const targetVa of indirectTargets) {
       let targetFileOff: number | null = null;
       for (const seg of executable) {
