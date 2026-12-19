@@ -13,12 +13,12 @@ import type { DecodedInsn } from "../arch/insn.ts";
 import { callWritesRegs, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type NaturalLoop, type Violation } from "./cfg.ts";
 import { MAX_TRACKED, isInt, type FlowState, type RegVal } from "./domain.ts";
-import { applyInsn, refineOnInsnBranch } from "./transfer.ts";
+import { applyArm64Modifier, applyInsn, refineOnInsnBranch } from "./transfer.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 
 export type LoopVerdict = { ok: true; loops: number } | { ok: false; violation: Violation };
 
-type Step = { delta: number; index: number };
+type Step = { sign: 1 | -1; delta: number | null; checkedBounds: boolean };
 
 type Refusal = { code: string; offset: number; bytesHex: string; message: string };
 
@@ -26,9 +26,182 @@ function refuse(insn: DecodedInsn, message: string): Refusal {
   return { code: "non-monotone-back-edge", offset: insn.offset, bytesHex: insn.bytesHex, message };
 }
 
-function stepOf(insn: DecodedInsn, state: FlowState, reg: string, arch: ArchDescriptor): Step | null {
+function readRegForLoop(state: FlowState, name: string | null, arch: ArchDescriptor): RegVal {
+  if (name === null) return { tag: "top" };
+  if (arch.id === "linux-aarch64" && (name === "xzr" || name === "wzr")) {
+    return { tag: "int", lo: 0, hi: 0, minMinusLen: null, maxMinusLen: null, align: 1 };
+  }
+  const idx = archGprIndex(arch, name);
+  if (idx < 0 || idx >= state.regs.length) return { tag: "top" };
+  const val = state.regs[idx] as RegVal;
+  if (name.startsWith("w") && isInt(val) && val.hi > 0xffffffff) {
+    return { tag: "int", lo: 0, hi: 0xffffffff, minMinusLen: null, maxMinusLen: null, align: 1 };
+  }
+  return val;
+}
+
+function arm64DirectStep(
+  insn: DecodedInsn,
+  state: FlowState,
+  regIdx: number,
+  expectedDstIdx: number,
+  arch: ArchDescriptor,
+): Step | null {
+  if (insn.memAccess.length > 0 || insn.dstReg === null || archGprIndex(arch, insn.dstReg) !== expectedDstIdx) {
+    return null;
+  }
+  const value = state.regs[regIdx] as RegVal;
+  if (!isInt(value)) {
+    return null;
+  }
+  const isWide = insn.opWidth === 64 || (insn.opWidth === 32 && value.hi <= 0x7fffffff);
+  if (!isWide) {
+    return null;
+  }
+  const maxBound = insn.opWidth === 32 ? 0x7fffffff : MAX_TRACKED;
+  const imm = insn.immediate;
+
+  // Constant state transition (`movz`/`mov` immediate): strictly advances when `before` is
+  // strictly below (increasing) or strictly above (decreasing) the constant target.
+  if (
+    expectedDstIdx === regIdx &&
+    (insn.opName === "movz" || insn.opName === "mov") &&
+    insn.srcReg === null &&
+    insn.srcReg2 === null &&
+    imm !== null &&
+    imm >= 0 &&
+    imm <= maxBound
+  ) {
+    if (value.hi < imm) {
+      return { sign: 1, delta: null, checkedBounds: true };
+    }
+    if (value.lo > imm) {
+      return { sign: -1, delta: null, checkedBounds: true };
+    }
+    return null;
+  }
+
+  if (insn.srcReg === null || archGprIndex(arch, insn.srcReg) !== regIdx) {
+    return null;
+  }
+
+  // Shift-step loops (`lsr #k` strictly decreases positive integers; `lsl #k` strictly
+  // increases positive integers without wrapping).
+  if (insn.srcReg2 === null && !insn.operandModifier && imm !== null && imm >= 1 && imm <= 31) {
+    if (insn.opName === "lsr") {
+      if (value.lo >= 1) {
+        return { sign: -1, delta: null, checkedBounds: true };
+      }
+      return null;
+    }
+    if (insn.opName === "lsl") {
+      const factor = Math.pow(2, imm);
+      if (value.lo >= 1 && value.hi * factor <= maxBound) {
+        return { sign: 1, delta: null, checkedBounds: true };
+      }
+      return null;
+    }
+  }
+
+  // Immediate `add`/`adds`/`sub`/`subs`.
+  if (insn.srcReg2 === null && !insn.operandModifier) {
+    if ((insn.opName === "add" || insn.opName === "adds") && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
+      if (imm > 0 && value.hi + imm > maxBound) return null;
+      if (imm < 0 && value.lo + imm < 0) return null;
+      return { sign: imm > 0 ? 1 : -1, delta: imm, checkedBounds: true };
+    }
+    if ((insn.opName === "sub" || insn.opName === "subs") && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
+      const d = -imm;
+      if (d > 0 && value.hi + d > maxBound) return null;
+      if (d < 0 && value.lo + d < 0) return null;
+      return { sign: d > 0 ? 1 : -1, delta: d, checkedBounds: true };
+    }
+    return null;
+  }
+
+  // Register-step `add`/`adds`/`sub`/`subs` (including shifted/extended `src2Modifier`).
+  if (insn.srcReg2 !== null) {
+    if (insn.operandModifier && (insn.src2Modifier === undefined || insn.src2Modifier === null)) {
+      return null;
+    }
+    const rawRhs = readRegForLoop(state, insn.srcReg2, arch);
+    const rhs = applyArm64Modifier(rawRhs, insn.src2Modifier, insn.opWidth);
+    if (!isInt(rhs) || rhs.lo < 1) {
+      return null;
+    }
+    if (insn.opName === "add" || insn.opName === "adds") {
+      if (value.hi + rhs.hi <= maxBound) {
+        return { sign: 1, delta: null, checkedBounds: true };
+      }
+      return null;
+    }
+    if (insn.opName === "sub" || insn.opName === "subs") {
+      if (value.lo - rhs.hi >= 0) {
+        return { sign: -1, delta: null, checkedBounds: true };
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
+function stepOf(
+  insn: DecodedInsn,
+  state: FlowState,
+  reg: string,
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  states: readonly FlowState[],
+  unionBody: readonly number[],
+  updateIdx: number,
+  callTargets: ReadonlyMap<number, CallTarget> | null,
+): Step | null {
   const regIdx = archGprIndex(arch, reg);
   if (regIdx < 0) {
+    return null;
+  }
+  if (arch.id === "linux-aarch64") {
+    const direct = arm64DirectStep(insn, state, regIdx, regIdx, arch);
+    if (direct !== null) {
+      return direct;
+    }
+    // Single-hop temporary update: `tmp = step(reg); ...; mov reg, tmp` where `tmp` is
+    // written once in `unionBody` at an instruction dominating `mov`, and `reg` is written
+    // only at `mov` in `unionBody`.
+    if (
+      insn.opName === "mov" &&
+      insn.memAccess.length === 0 &&
+      insn.dstReg !== null &&
+      insn.srcReg !== null &&
+      archGprIndex(arch, insn.dstReg) === regIdx
+    ) {
+      const tmpIdx = archGprIndex(arch, insn.srcReg);
+      if (tmpIdx >= 0 && tmpIdx !== regIdx) {
+        let defIdx = -1;
+        let tmpWrites = 0;
+        let regWrites = 0;
+        for (const bi of unionBody) {
+          const bodyInsn = insns[bi] as DecodedInsn;
+          for (const written of insnWrites(bodyInsn, callTargets)) {
+            const wIdx = archGprIndex(arch, written);
+            if (wIdx === tmpIdx) {
+              tmpWrites += 1;
+              defIdx = bi;
+            }
+            if (wIdx === regIdx) {
+              regWrites += 1;
+            }
+          }
+        }
+        if (tmpWrites === 1 && regWrites === 1 && defIdx >= 0 && dominates(cfg, defIdx, updateIdx)) {
+          const defInsn = insns[defIdx] as DecodedInsn;
+          if (defInsn.opWidth <= insn.opWidth) {
+            return arm64DirectStep(defInsn, states[defIdx] as FlowState, regIdx, tmpIdx, arch);
+          }
+        }
+      }
+    }
     return null;
   }
   const value = state.regs[regIdx] as RegVal;
@@ -37,42 +210,23 @@ function stepOf(insn: DecodedInsn, state: FlowState, reg: string, arch: ArchDesc
     return null;
   }
   const imm = insn.immediate;
-  if (arch.id === "linux-aarch64") {
-    if (insn.operandModifier || insn.srcReg2 !== null || insn.memAccess.length > 0) {
-      return null;
-    }
-    if (
-      insn.dstReg === null ||
-      insn.srcReg === null ||
-      archGprIndex(arch, insn.dstReg) !== regIdx ||
-      archGprIndex(arch, insn.srcReg) !== regIdx
-    ) {
-      return null;
-    }
-    if ((insn.opName === "add" || insn.opName === "adds") && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
-      return { delta: imm, index: 0 };
-    }
-    if ((insn.opName === "sub" || insn.opName === "subs") && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
-      return { delta: -imm, index: 0 };
-    }
-    return null;
-  }
   if (insn.opName === "inc") {
-    return { delta: 1, index: 0 };
+    return { sign: 1, delta: 1, checkedBounds: false };
   }
   if (insn.opName === "dec") {
-    return { delta: -1, index: 0 };
+    return { sign: -1, delta: -1, checkedBounds: false };
   }
   if (insn.opName === "add" && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
-    return { delta: imm, index: 0 };
+    return { sign: imm > 0 ? 1 : -1, delta: imm, checkedBounds: false };
   }
   if (insn.opName === "sub" && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
-    return { delta: -imm, index: 0 };
+    const d = -imm;
+    return { sign: d > 0 ? 1 : -1, delta: d, checkedBounds: false };
   }
   if (insn.opName === "lea" && insn.memAccess.length > 0) {
     const access = insn.memAccess[0] as { base: string | null; index: string | null; disp: number };
     if (access.index === null && access.base === reg && access.disp !== 0 && Math.abs(access.disp) <= 4096) {
-      return { delta: access.disp, index: 0 };
+      return { sign: access.disp > 0 ? 1 : -1, delta: access.disp, checkedBounds: false };
     }
   }
   return null;
@@ -123,11 +277,22 @@ function certifyHeaderWith(
     if (!writesReg) {
       continue;
     }
-    const step = stepOf(insn, states[index] as FlowState, reg, arch);
+    const step = stepOf(
+      insn,
+      states[index] as FlowState,
+      reg,
+      arch,
+      insns,
+      cfg,
+      states,
+      unionBody,
+      index,
+      callTargets,
+    );
     if (step === null) {
       return refuse(insn, "the counter update is not inc, dec, add, sub, or lea with a nonzero constant step");
     }
-    const sign = step.delta > 0 ? 1 : -1;
+    const sign = step.sign;
     if (commonSign === 0) {
       commonSign = sign;
     } else if (commonSign !== sign) {
@@ -138,11 +303,13 @@ function certifyHeaderWith(
     if (!isInt(beforeValue)) {
       return refuse(insn, "the counter has no bounded value at its update, so a wrap cannot be ruled out");
     }
-    if (step.delta > 0 && beforeValue.hi + step.delta > MAX_TRACKED) {
-      return refuse(insn, "the counter can wrap at its update");
-    }
-    if (step.delta < 0 && beforeValue.lo + step.delta < 0) {
-      return refuse(insn, "the counter can underflow at its update");
+    if (!step.checkedBounds && step.delta !== null) {
+      if (step.delta > 0 && beforeValue.hi + step.delta > MAX_TRACKED) {
+        return refuse(insn, "the counter can wrap at its update");
+      }
+      if (step.delta < 0 && beforeValue.lo + step.delta < 0) {
+        return refuse(insn, "the counter can underflow at its update");
+      }
     }
   }
 

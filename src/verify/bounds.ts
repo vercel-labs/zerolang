@@ -83,33 +83,54 @@ function walkBounds(
   state: FlowState,
   value: PtrVal,
   related: boolean,
+  scale: number = 1,
+  bias: number = 0,
 ): { offLo: number; offHi: number; maxOffMinusLen: number | null } {
   let offLo = value.offLo;
   let offHi = value.offHi;
-  let maxOffMinusLen = value.maxOffMinusLen;
-  if (!related) {
-    return { offLo: offLo, offHi: offHi, maxOffMinusLen: null };
-  }
+  let maxOffMinusLen =
+    related && scale === 1 && value.maxOffMinusLen !== null ? value.maxOffMinusLen - bias : null;
   for (const walk of value.walks) {
+    if (walk.lenScale > 0 && !related) {
+      continue;
+    }
     const index = walk.reg;
-    if (index < 0) {
+    if (index < 0 || index >= state.regs.length) {
       continue;
     }
     const counter = state.regs[index] as RegVal;
     if (!isInt(counter)) {
       continue;
     }
-    const lo = state.lenLo + walk.sum - counter.hi;
-    const hi = state.lenHi + walk.sum - counter.lo;
+    const baseLo = walk.lenScale * state.lenLo + walk.sum;
+    const baseHi = walk.lenScale * state.lenHi + walk.sum;
+    let lo: number;
+    let hi: number;
+    if (walk.coeff > 0) {
+      lo = baseLo - walk.coeff * counter.hi;
+      hi = baseHi - walk.coeff * counter.lo;
+      if (related && walk.lenScale === scale) {
+        const rel = walk.sum - walk.coeff * counter.lo - bias;
+        if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+          maxOffMinusLen = rel;
+        }
+      }
+    } else {
+      const m = -walk.coeff;
+      lo = baseLo + m * counter.lo;
+      hi = baseHi + m * counter.hi;
+      if (related && walk.lenScale === 0 && m === scale && counter.maxMinusLen !== null) {
+        const rel = walk.sum + m * counter.maxMinusLen - bias;
+        if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+          maxOffMinusLen = rel;
+        }
+      }
+    }
     if (lo > offLo) {
       offLo = lo;
     }
     if (hi < offHi) {
       offHi = hi;
-    }
-    const rel = walk.sum - counter.lo;
-    if (maxOffMinusLen === null || rel < maxOffMinusLen) {
-      maxOffMinusLen = rel;
     }
   }
   return { offLo: offLo, offHi: offHi, maxOffMinusLen: maxOffMinusLen };
@@ -281,7 +302,7 @@ function checkAccess(
     const candidateBases = ptrBases(baseValue);
     for (let bi = 0; bi < candidateBases.length; bi++) {
       const candidateBase = candidateBases[bi] as string;
-      const region = regionLength(state, candidateBase);
+      const region = regionLength(state, candidateBase, arch);
       if (region === null) {
         return (
           "memory access through " +
@@ -329,7 +350,7 @@ function checkAccess(
         );
       }
 
-      const walked = walkBounds(state, baseValue, region.related);
+      const walked = walkBounds(state, baseValue, region.related, region.scale, region.bias);
       let offLo = walked.offLo + access.disp;
       let offHi = walked.offHi + access.disp;
       let offMaxMinusLen =
@@ -367,9 +388,11 @@ function checkAccess(
           region.related &&
           walked.offLo === 0 &&
           walked.offHi === 0 &&
-          access.scale === 1 &&
+          access.scale === region.scale &&
           indexValue.maxMinusLen !== null;
-        offMaxMinusLen = simpleIndex ? (indexValue.maxMinusLen as number) + access.disp : null;
+        offMaxMinusLen = simpleIndex
+          ? (indexValue.maxMinusLen as number) * access.scale + access.disp - region.bias
+          : null;
       }
 
       if (offLo > offHi) {

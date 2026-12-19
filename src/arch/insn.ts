@@ -79,6 +79,10 @@ export type DecodedInsn = {
   src2Modifier?: Arm64OperandModifier | null;
   /** Addressing writeback mode for pre-index or post-index load/store instructions. */
   writeback: WritebackMode;
+  /** Bitfield LSB position for AArch64 `ubfx`/`ubfiz`/`movk`, when decoded. */
+  bitfieldLsb?: number;
+  /** Bitfield width in bits for AArch64 `ubfx`/`ubfiz`/`movk`, when decoded. */
+  bitfieldWidth?: number;
 };
 
 export type DecodeFailure = {

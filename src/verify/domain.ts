@@ -11,17 +11,21 @@ import { DEFAULT_ARCH, archGprIndex, type ArchDescriptor } from "../arch/descrip
 export const MAX_TRACKED = 0xffffffff;
 export const MAX_STACK_SLOTS = 6;
 export const WIDEN_CAP = 8192;
-export const MAX_WALKS = 4;
-export const WALK_CAP = 4096;
+export const MAX_WALKS = 6;
+export const WALK_CAP = 16777216;
 
 /**
- * A pointer's joint relation with a counter it moves against: the pointer's offset
- * and the counter's value change by equal and opposite steps, so `off + v(reg)`
- * stays at the immutable input length plus `sum`. The relation is exact, not an
- * interval: it is kept only while both sides can be tracked exactly, and dropped the
- * moment a step cannot be accounted for.
+ * A pointer's exact affine relation with a counter it moves against:
+ * `off + coeff * v(reg) == lenScale * L + sum`.
+ *
+ * The classic byte-walk relation (`off + v(reg) == L + sum`) is `coeff = 1, lenScale = 1`.
+ * Constant-bounded strided loops use `lenScale = 0` (e.g., `off + 16 * w6 == 4096`), and
+ * count-up strided loops use negative `coeff` (e.g., `off - 32 * w10 == 0`).
+ *
+ * The relation is exact, not an interval: it is kept only while both sides can be tracked
+ * exactly, and dropped the moment a step cannot be accounted for.
  */
-export type Walk = { reg: number; sum: number };
+export type Walk = { reg: number; coeff: number; lenScale: number; sum: number };
 
 /**
  * The regions a routine may only read: the immutable input the leaf ABI hands it, and the
@@ -178,6 +182,12 @@ export type RegionState = {
   drivers: string[];
   /** Proven base address alignment in bytes (power of two, >= 1). */
   baseAlign: number;
+  /**
+   * When `related` is true, the region's byte span is `spanScale * L + spanBias`
+   * (defaults to `spanScale = 1, spanBias = 0`).
+   */
+  spanScale?: number;
+  spanBias?: number;
 };
 
 export type CmpOperand =
@@ -339,15 +349,18 @@ export function equalFrame(a: FrameState, b: FrameState): boolean {
 export function regionLength(
   state: FlowState,
   id: string,
-): { lenLo: number; lenHi: number; related: boolean } | null {
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): { lenLo: number; lenHi: number; related: boolean; scale: number; bias: number } | null {
   for (const region of state.regions) {
     if (region.id !== id) {
       continue;
     }
+    const scale = region.spanScale ?? 1;
+    const bias = region.spanBias ?? 0;
     let related = region.related;
     if (!related && region.drivers.length === 1) {
       const driver = region.drivers[0] as string;
-      const idx = regIndex(driver);
+      const idx = archGprIndex(arch, driver);
       const drvVal = idx < 0 ? null : (state.regs[idx] as RegVal);
       // The span measured the region at the driver's entry value. Relating the region to
       // the length pair needs that value: the driver still holding it, and the value being
@@ -359,18 +372,20 @@ export function regionLength(
       }
     }
     if (!related) {
-      return { lenLo: region.lenLo, lenHi: region.lenHi, related: false };
+      return { lenLo: region.lenLo, lenHi: region.lenHi, related: false, scale, bias };
     }
     // The region's own pair is the tightest span any parameter declared for it, so a
     // length pair that has moved past it still cannot widen the region.
-    const lenLo = region.lenLo > state.lenLo ? region.lenLo : state.lenLo;
-    const lenHi = region.lenHi < state.lenHi ? region.lenHi : state.lenHi;
-    return { lenLo: lenLo, lenHi: lenHi, related: true };
+    const dynLo = state.lenLo * scale + bias;
+    const dynHi = state.lenHi * scale + bias;
+    const lenLo = region.lenLo > dynLo ? region.lenLo : dynLo;
+    const lenHi = region.lenHi < dynHi ? region.lenHi : dynHi;
+    return { lenLo: lenLo, lenHi: lenHi, related: true, scale, bias };
   }
   // A state without a region table is the working leaf: its only region is the input the
   // length variable measures, which is the state's own length pair.
   if (id === state.lengthRegion) {
-    return { lenLo: state.lenLo, lenHi: state.lenHi, related: true };
+    return { lenLo: state.lenLo, lenHi: state.lenHi, related: true, scale: 1, bias: 0 };
   }
   return null;
 }
@@ -422,7 +437,7 @@ function equalDrivers(a: readonly string[], b: readonly string[]): boolean {
 export function copyRegions(regions: readonly RegionState[]): RegionState[] {
   const out: RegionState[] = [];
   for (const region of regions) {
-    out.push({
+    const entry: RegionState = {
       id: region.id,
       lenLo: region.lenLo,
       lenHi: region.lenHi,
@@ -430,7 +445,10 @@ export function copyRegions(regions: readonly RegionState[]): RegionState[] {
       related: region.related,
       drivers: region.drivers.slice(),
       baseAlign: region.baseAlign,
-    });
+    };
+    if (region.spanScale !== undefined) entry.spanScale = region.spanScale;
+    if (region.spanBias !== undefined) entry.spanBias = region.spanBias;
+    out.push(entry);
   }
   return out;
 }
@@ -453,15 +471,19 @@ export function joinRegions(a: readonly RegionState[], b: readonly RegionState[]
       if (left.id !== right.id) {
         continue;
       }
-      out.push({
+      const sameScale = (left.spanScale ?? 1) === (right.spanScale ?? 1) && (left.spanBias ?? 0) === (right.spanBias ?? 0);
+      const entry: RegionState = {
         id: left.id,
         lenLo: Math.max(left.lenLo, right.lenLo),
         lenHi: Math.min(left.lenHi, right.lenHi),
         writable: left.writable && right.writable,
-        related: left.related && right.related,
+        related: left.related && right.related && sameScale,
         drivers: left.drivers.slice(),
         baseAlign: left.baseAlign < right.baseAlign ? left.baseAlign : right.baseAlign,
-      });
+      };
+      if (sameScale && left.spanScale !== undefined) entry.spanScale = left.spanScale;
+      if (sameScale && left.spanBias !== undefined) entry.spanBias = left.spanBias;
+      out.push(entry);
       break;
     }
   }
@@ -480,6 +502,8 @@ export function equalRegions(a: readonly RegionState[], b: readonly RegionState[
         left.writable === right.writable &&
         left.related === right.related &&
         left.baseAlign === right.baseAlign &&
+        (left.spanScale ?? 1) === (right.spanScale ?? 1) &&
+        (left.spanBias ?? 0) === (right.spanBias ?? 0) &&
         equalDrivers(left.drivers, right.drivers)
       ) {
         found = true;
@@ -607,7 +631,7 @@ export function ptrWalking(
 export function copyWalks(walks: readonly Walk[]): Walk[] {
   const out: Walk[] = [];
   for (const walk of walks) {
-    out.push({ reg: walk.reg, sum: walk.sum });
+    out.push({ reg: walk.reg, coeff: walk.coeff, lenScale: walk.lenScale, sum: walk.sum });
   }
   return out;
 }
@@ -620,15 +644,24 @@ export function shiftWalks(walks: readonly Walk[], delta: number): Walk[] {
     if (sum < -WALK_CAP || sum > WALK_CAP) {
       continue;
     }
-    out.push({ reg: walk.reg, sum });
+    out.push({ reg: walk.reg, coeff: walk.coeff, lenScale: walk.lenScale, sum });
   }
   return out;
 }
 
-/** Adds a relation the state proves now, unless that counter is already related. */
-export function addWalk(walks: readonly Walk[], reg: number, sum: number): Walk[] {
+/** Adds a relation the state proves now, unless that (counter, coeff, lenScale) is already related. */
+export function addWalk(
+  walks: readonly Walk[],
+  reg: number,
+  sum: number,
+  coeff: number = 1,
+  lenScale: number = 1,
+): Walk[] {
+  if (coeff === 0) {
+    return copyWalks(walks);
+  }
   for (const walk of walks) {
-    if (walk.reg === reg) {
+    if (walk.reg === reg && walk.coeff === coeff && walk.lenScale === lenScale) {
       return copyWalks(walks);
     }
   }
@@ -636,7 +669,7 @@ export function addWalk(walks: readonly Walk[], reg: number, sum: number): Walk[
     return copyWalks(walks);
   }
   const out = copyWalks(walks);
-  out.push({ reg, sum });
+  out.push({ reg, coeff, lenScale, sum });
   return out;
 }
 
@@ -645,8 +678,13 @@ export function commonWalks(a: readonly Walk[], b: readonly Walk[]): Walk[] {
   const out: Walk[] = [];
   for (const left of a) {
     for (const right of b) {
-      if (left.reg === right.reg && left.sum === right.sum) {
-        out.push({ reg: left.reg, sum: left.sum });
+      if (
+        left.reg === right.reg &&
+        left.coeff === right.coeff &&
+        left.lenScale === right.lenScale &&
+        left.sum === right.sum
+      ) {
+        out.push({ reg: left.reg, coeff: left.coeff, lenScale: left.lenScale, sum: left.sum });
       }
     }
   }
@@ -658,7 +696,12 @@ export function equalWalks(a: readonly Walk[], b: readonly Walk[]): boolean {
   for (const left of a) {
     let found = false;
     for (const right of b) {
-      if (left.reg === right.reg && left.sum === right.sum) {
+      if (
+        left.reg === right.reg &&
+        left.coeff === right.coeff &&
+        left.lenScale === right.lenScale &&
+        left.sum === right.sum
+      ) {
         found = true;
       }
     }
@@ -801,6 +844,57 @@ export function normalizeState(state: FlowState): FlowState {
       }
     }
     next.regs[i] = intVal(lo, hi, minMinusLen, maxMinusLen, align);
+  }
+  // Tighten every pointer's offset interval from its proven affine walks. When a loop
+  // exits and its counter reaches an exact constant (such as 0), this snaps the pointer
+  // offset back to its exact post-loop value so subsequent accesses or sequential loops
+  // inherit the exact offset instead of the widened loop range.
+  for (let i = 0; i < next.regs.length; i++) {
+    const value = next.regs[i] as RegVal;
+    if (value.tag !== "ptr" || value.walks.length === 0) {
+      continue;
+    }
+    let offLo = value.offLo;
+    let offHi = value.offHi;
+    for (const walk of value.walks) {
+      if (walk.reg < 0 || walk.reg >= next.regs.length) {
+        continue;
+      }
+      const counter = next.regs[walk.reg] as RegVal;
+      if (counter.tag !== "int") {
+        continue;
+      }
+      const baseLo = walk.lenScale * next.lenLo + walk.sum;
+      const baseHi = walk.lenScale * next.lenHi + walk.sum;
+      let lo: number;
+      let hi: number;
+      if (walk.coeff > 0) {
+        lo = baseLo - walk.coeff * counter.hi;
+        hi = baseHi - walk.coeff * counter.lo;
+      } else {
+        const m = -walk.coeff;
+        lo = baseLo + m * counter.lo;
+        hi = baseHi + m * counter.hi;
+      }
+      if (lo > offLo && lo <= offHi) {
+        offLo = lo;
+      }
+      if (hi < offHi && hi >= offLo) {
+        offHi = hi;
+      }
+    }
+    if (offLo !== value.offLo || offHi !== value.offHi) {
+      next.regs[i] = ptrWalking(
+        offLo,
+        offHi,
+        value.maxOffMinusLen,
+        value.walks,
+        value.base,
+        value.nullable,
+        value.bases,
+        value.align,
+      );
+    }
   }
   return next;
 }
@@ -991,22 +1085,34 @@ export function joinState(a: FlowState, b: FlowState): FlowState | null {
  */
 const LOWER_WIDEN_BOUNDS: readonly number[] = [1, 0];
 
+/** Sorted ascending widening thresholds for one register at a loop header. */
+export type WidenThresholds = { lo: readonly number[]; hi: readonly number[] };
+
 /** The lower bound a widening may jump to, which is the largest one no higher than `lo`. */
-function widenLower(lo: number): number {
+function widenLower(lo: number, extra: readonly number[] | null = null): number {
+  let best = 0;
   for (const bound of LOWER_WIDEN_BOUNDS) {
-    if (bound <= lo) {
-      return bound;
+    if (bound <= lo && bound > best) {
+      best = bound;
     }
   }
-  return 0;
+  if (extra !== null) {
+    for (const bound of extra) {
+      if (bound >= 0 && bound <= lo && bound > best) {
+        best = bound;
+      }
+    }
+  }
+  return best;
 }
 
 function widenInt(
   oldV: { lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null; align: number },
   newV: { lo: number; hi: number; minMinusLen: number | null; maxMinusLen: number | null; align: number },
   limit: number,
+  thresholds: WidenThresholds | null = null,
 ): RegVal {
-  const lo = newV.lo < oldV.lo ? widenLower(newV.lo) : oldV.lo;
+  const lo = newV.lo < oldV.lo ? widenLower(newV.lo, thresholds === null ? null : thresholds.lo) : oldV.lo;
   // `val >= L + k` weakens downward: a value whose k falls keeps the smaller k once,
   // and loses the bound when it falls again. Without that second step a counter that
   // loses one more unit of the length on every pass would change its facts forever.
@@ -1041,6 +1147,14 @@ function widenInt(
     hi = oldV.hi;
   } else if (newV.hi <= limit) {
     hi = limit;
+    if (thresholds !== null) {
+      for (const t of thresholds.hi) {
+        if (t >= newV.hi && t <= limit) {
+          hi = t;
+          break;
+        }
+      }
+    }
   } else {
     return topVal();
   }
@@ -1080,6 +1194,26 @@ function clampReg(value: RegVal, cap: RegCap): RegVal | null {
   return value;
 }
 
+/** Upper bound on a pointer's offset proven by its surviving walks under `regs` and `lenHi`. */
+function walksUpperBound(
+  walks: readonly Walk[],
+  regs: readonly RegVal[],
+  lenHi: number,
+): number | null {
+  let best: number | null = null;
+  for (const walk of walks) {
+    if (walk.reg < 0 || walk.reg >= regs.length) continue;
+    const counter = regs[walk.reg] as RegVal;
+    if (counter.tag !== "int") continue;
+    const baseHi = walk.lenScale * lenHi + walk.sum;
+    const hi = walk.coeff > 0 ? baseHi - walk.coeff * counter.lo : baseHi + (-walk.coeff) * counter.hi;
+    if (hi >= 0 && hi <= MAX_TRACKED && (best === null || hi < best)) {
+      best = hi;
+    }
+  }
+  return best;
+}
+
 function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
   const newV = joinVal(oldV, incomingV);
   if (oldV.tag === "int" && newV.tag === "int") {
@@ -1087,9 +1221,18 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
   }
   if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
     const offLo = newV.offLo < oldV.offLo ? 0 : oldV.offLo;
-    let offHi = newV.offHi <= oldV.offHi ? oldV.offHi : limit;
+    let offHi: number;
+    if (newV.offHi <= oldV.offHi) {
+      offHi = oldV.offHi;
+    } else if (newV.offHi <= limit) {
+      offHi = limit;
+    } else {
+      // A pointer whose offset grows past the widening ceiling with no surviving bound
+      // cannot be proven to stay inside any region; never clamp it down to `limit`.
+      return topVal();
+    }
     if (offHi < offLo) {
-      offHi = newV.offHi <= limit ? limit : newV.offHi;
+      return topVal();
     }
     // `offset <= L + k` weakens upward, like every upper relation. A joint relation
     // with a counter survives only when the back edge delivers the same one, so a
@@ -1156,6 +1299,7 @@ export function widenState(
   incoming: FlowState,
   caps: readonly RegCap[] | null = null,
   limit: number = WIDEN_CAP,
+  thresholdsByReg: ReadonlyMap<number, WidenThresholds> | null = null,
 ): FlowState | null {
   if (oldState.lengthRegion !== incoming.lengthRegion) {
     return null;
@@ -1164,35 +1308,59 @@ export function widenState(
   if (frame === null) {
     return null;
   }
-  const regs: RegVal[] = [];
+  const lenCap = profileLengthCap();
+  const nextLenHi =
+    incoming.lenHi > oldState.lenHi
+      ? (incoming.lenHi > lenCap ? incoming.lenHi : lenCap)
+      : oldState.lenHi;
+  // Widen integer registers first so pointer walks can read the widened counter bounds.
+  const regs: RegVal[] = new Array<RegVal>(oldState.regs.length);
   for (let i = 0; i < oldState.regs.length; i++) {
     const oldV = oldState.regs[i] as RegVal;
     const newV = joinVal(oldV, incoming.regs[i] as RegVal);
     if (oldV.tag === "int" && newV.tag === "int") {
-      regs.push(widenInt(oldV, newV, limit));
+      const regThresholds = thresholdsByReg === null ? null : (thresholdsByReg.get(i) ?? null);
+      regs[i] = widenInt(oldV, newV, limit, regThresholds);
     } else if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
-      const offLo = newV.offLo < oldV.offLo ? 0 : oldV.offLo;
-      let offHi = newV.offHi <= oldV.offHi ? oldV.offHi : limit;
-      if (offHi < offLo) {
-        offHi = newV.offHi <= limit ? limit : newV.offHi;
-      }
-      // `offset <= L + k` weakens upward, like every upper relation. A joint relation
-      // with a counter survives only when the back edge delivers the same one, so a
-      // pointer that outruns its counter loses the relation instead of growing it.
-      const rel = maxNull(oldV.maxOffMinusLen, newV.maxOffMinusLen);
-      regs.push(
-        ptrWalking(
-          offLo,
-          offHi,
-          rel,
-          commonWalks(oldV.walks, newV.walks),
-          oldV.base,
-          oldV.nullable || newV.nullable,
-          oldV.bases,
-        ),
-      );
+      regs[i] = newV;
     } else {
-      regs.push(newV);
+      regs[i] = newV;
+    }
+  }
+  for (let i = 0; i < oldState.regs.length; i++) {
+    const oldV = oldState.regs[i] as RegVal;
+    const newV = regs[i] as RegVal;
+    if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
+      const walks = commonWalks(oldV.walks, newV.walks);
+      const offLo = newV.offLo < oldV.offLo ? 0 : oldV.offLo;
+      const walkHi = walks.length > 0 ? walksUpperBound(walks, regs, nextLenHi) : null;
+      let offHi: number;
+      if (newV.offHi <= oldV.offHi) {
+        offHi = oldV.offHi;
+      } else if (walkHi !== null && newV.offHi <= walkHi) {
+        offHi = walkHi;
+      } else if (newV.offHi <= limit) {
+        offHi = limit;
+      } else {
+        // Never clamp an unbounded pointer offset back down to `limit`.
+        regs[i] = topVal();
+        continue;
+      }
+      if (offHi < offLo) {
+        regs[i] = topVal();
+        continue;
+      }
+      const rel = maxNull(oldV.maxOffMinusLen, newV.maxOffMinusLen);
+      regs[i] = ptrWalking(
+        offLo,
+        offHi,
+        rel,
+        walks,
+        oldV.base,
+        oldV.nullable || newV.nullable,
+        oldV.bases,
+        joinPtrAlign(oldV.align, newV.align),
+      );
     }
   }
   if (caps !== null) {
@@ -1211,7 +1379,7 @@ export function widenState(
   return normalizeState({
     regs,
     lenLo: incoming.lenLo < oldState.lenLo ? 0 : oldState.lenLo,
-    lenHi: incoming.lenHi > oldState.lenHi ? profileLengthCap() : oldState.lenHi,
+    lenHi: nextLenHi,
     lengthRegion: oldState.lengthRegion,
     regions: joinRegions(oldState.regions, incoming.regions),
     frame,
@@ -1250,7 +1418,12 @@ export function valLeq(a: RegVal, b: RegVal): boolean {
     for (const bw of b.walks) {
       let matched = false;
       for (const aw of a.walks) {
-        if (aw.reg === bw.reg && aw.sum === bw.sum) {
+        if (
+          aw.reg === bw.reg &&
+          aw.coeff === bw.coeff &&
+          aw.lenScale === bw.lenScale &&
+          aw.sum === bw.sum
+        ) {
           matched = true;
           break;
         }

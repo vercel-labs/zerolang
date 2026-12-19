@@ -14,6 +14,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
+import type { RoutineContract } from "../src/catalog/schema.ts";
+import { verifyLeaf } from "../src/verify/index.ts";
+import { LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
 import { ROOT, runCli } from "./harness.ts";
 import { COUNT_NEWLINES_LEAF, LENGTH_LEAF, SPIN_LEAF, SVC_LEAF, WRITE_HELLO_LEAF } from "./emu/arm64-fixture.ts";
 
@@ -1077,4 +1080,288 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
       assert.equal(parseJsonOut(res.stdout).code, "opcode-not-allowed", `${profile} ${hex}`);
     }
   }
+});
+
+/* ---- 7. Strict AArch64 NEON loop-bound and memory-bound proofs ---- */
+
+function wordsToBytes(words: readonly number[]): number[] {
+  const out: number[] = [];
+  for (const w of words) {
+    const u = w >>> 0;
+    out.push(u & 0xff, (u >>> 8) & 0xff, (u >>> 16) & 0xff, (u >>> 24) & 0xff);
+  }
+  return out;
+}
+
+const NEON_CLOBBERS: readonly string[] = [
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17",
+  "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",
+  "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "flags",
+];
+const NEON_PRESERVES: readonly string[] = [
+  "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30",
+  "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15",
+];
+
+function neonContract(
+  id: string,
+  bytes: readonly number[],
+  params: RoutineContract["abi"]["params"],
+): RoutineContract {
+  return {
+    schema: "zerolang-contract-v2",
+    id,
+    version: "0.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-neon-arm64-v1",
+    verification_mode: "self_verified",
+    code_bytes: bytes.length,
+    code_sha256: "sha256:" + "0".repeat(64),
+    rodata: null,
+    abi: {
+      params,
+      returns: [],
+      clobbers: NEON_CLOBBERS.slice(),
+      preserves: NEON_PRESERVES.slice(),
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: {
+      side_effect_class: "mem_write",
+      disjoint_pairs: [],
+      writes_only_declared_params: true,
+    },
+    termination: { kind: "bounded_loop", max_iterations: { op: "const", value: 131072 } },
+    allowed_entry_offsets: [0],
+  };
+}
+
+test("strict arm64 NEON proves affine strided walks, scaled spans, sequential loops, and refuses OOB/widening traps", () => {
+  // Positive 1: constant-count strided NEON loop + exact post-loop wraparound store.
+  // movz w3, #15; loop: str q0, [x0], #16; subs w3, w3, #1; b.ne loop; str s0, [x0]; ret
+  const constWalk = wordsToBytes([0x528001e3, 0x3c810400, 0x71000463, 0x54ffffc1, 0xbd000000, 0xd65f03c0]);
+  const cOk = neonContract("const_walk_ok", constWalk, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 244 }, align: 1, nullable: false },
+  ]);
+  const rOk = verifyLeaf(constWalk, NEON_ARM64_PROFILE, null, cOk);
+  assert.equal(rOk.ok, true, rOk.code + ": " + rOk.message);
+
+  // Negative 1: post-loop store reaches 240..244 inside a 240-byte buffer -> refused.
+  const cShort = neonContract("const_walk_short", constWalk, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 240 }, align: 1, nullable: false },
+  ]);
+  const rShort = verifyLeaf(constWalk, NEON_ARM64_PROFILE, null, cShort);
+  assert.equal(rShort.ok, false);
+  assert.equal(rShort.code, "illegal-memory-access");
+
+  // Positive 2: two sequential loops advancing x0 (15*16 + 6*16 = 336 B).
+  // movz w3, #15; l1: str q0, [x0], #16; subs w3, w3, #1; b.ne l1;
+  // movz w3, #6;  l2: str q0, [x0], #16; subs w3, w3, #1; b.ne l2; ret
+  const seqWalk = wordsToBytes([
+    0x528001e3, 0x3c810400, 0x71000463, 0x54ffffc1,
+    0x528000c3, 0x3c810400, 0x71000463, 0x54ffffc1,
+    0xd65f03c0,
+  ]);
+  const rSeqOk = verifyLeaf(seqWalk, NEON_ARM64_PROFILE, null, neonContract("seq_ok", seqWalk, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 336 }, align: 1, nullable: false },
+  ]));
+  assert.equal(rSeqOk.ok, true, rSeqOk.code + ": " + rSeqOk.message);
+  const rSeqBad = verifyLeaf(seqWalk, NEON_ARM64_PROFILE, null, neonContract("seq_bad", seqWalk, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 335 }, align: 1, nullable: false },
+  ]));
+  assert.equal(rSeqBad.ok, false);
+  assert.equal(rSeqBad.code, "illegal-memory-access");
+
+  // Positive 3: parameter-count scaled span (x1 * 8) guarded by 32-bit cbz w1.
+  // cbz w1, done; loop: str d0, [x0], #8; subs w1, w1, #1; b.ne loop; done: ret
+  const scaledGuarded = wordsToBytes([0x34000081, 0xfc008400, 0x71000421, 0x54ffffc1, 0xd65f03c0]);
+  const scaledParams: RoutineContract["abi"]["params"] = [
+    {
+      reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"],
+      span_bytes: { op: "mul", a: { op: "param", reg: "x1" }, b: { op: "const", value: 8 } },
+      align: 1, nullable: false,
+    },
+    { reg: "x1", name: "count", kind: "int", width: 32, signed: false, min: 0, max: 4096 },
+  ];
+  const rScaledOk = verifyLeaf(scaledGuarded, NEON_ARM64_PROFILE, null, neonContract("scaled_ok", scaledGuarded, scaledParams));
+  assert.equal(rScaledOk.ok, true, rScaledOk.code + ": " + rScaledOk.message);
+
+  // Negative 3a: without cbz guard, min=0 underflows subs w1, w1, #1 -> refused.
+  const scaledUnguarded = wordsToBytes([0xfc008400, 0x71000421, 0x54ffffc1, 0xd65f03c0]);
+  const rScaledUnderflow = verifyLeaf(scaledUnguarded, NEON_ARM64_PROFILE, null, neonContract("scaled_u", scaledUnguarded, scaledParams));
+  assert.equal(rScaledUnderflow.ok, false);
+  assert.equal(rScaledUnderflow.code, "non-monotone-back-edge");
+
+  // Negative 3b: stride 16 in a span of 8 * x1 -> refused.
+  const wrongStride = wordsToBytes([0x34000081, 0xfc010400, 0x71000421, 0x54ffffc1, 0xd65f03c0]);
+  const rWrongStride = verifyLeaf(wrongStride, NEON_ARM64_PROFILE, null, neonContract("stride_bad", wrongStride, scaledParams));
+  assert.equal(rWrongStride.ok, false);
+  assert.equal(rWrongStride.code, "illegal-memory-access");
+
+  // Positive 4: count-up loop `cmp w1, #256; b.ne` advancing x0 by 4 + post-loop store at 1024..1028.
+  // movz w1, #0; loop: str s0, [x0], #4; add w1, w1, #1; cmp w1, #256; b.ne loop; str s0, [x0]; ret
+  const countUp = wordsToBytes([0x52800001, 0xbc004400, 0x11000421, 0x7104003f, 0x54ffffa1, 0xbd000000, 0xd65f03c0]);
+  const rUpOk = verifyLeaf(countUp, NEON_ARM64_PROFILE, null, neonContract("up_ok", countUp, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 1028 }, align: 1, nullable: false },
+  ]));
+  assert.equal(rUpOk.ok, true, rUpOk.code + ": " + rUpOk.message);
+  const rUpBad = verifyLeaf(countUp, NEON_ARM64_PROFILE, null, neonContract("up_bad", countUp, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 1024 }, align: 1, nullable: false },
+  ]));
+  assert.equal(rUpBad.ok, false);
+  assert.equal(rUpBad.code, "illegal-memory-access");
+
+  // Negative 5: pointer widening soundness trap in a region larger than widenCap (262144 > 131072).
+  // 20000 * 16 = 320000 > 262144 must be refused; 320000 passes.
+  const largeWalk = wordsToBytes([0x5289c401, 0xbc010400, 0x71000421, 0x54ffffc1, 0xd65f03c0]);
+  const rTrap = verifyLeaf(largeWalk, NEON_ARM64_PROFILE, null, neonContract("trap", largeWalk, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 262144 }, align: 1, nullable: false },
+  ]));
+  assert.equal(rTrap.ok, false);
+  assert.equal(rTrap.code, "illegal-memory-access");
+  const rTrapOk = verifyLeaf(largeWalk, NEON_ARM64_PROFILE, null, neonContract("trap_ok", largeWalk, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 320000 }, align: 1, nullable: false },
+  ]));
+  assert.equal(rTrapOk.ok, true, rTrapOk.code + ": " + rTrapOk.message);
+
+  // Negative 6: unwalked pointer with unknown stride in a large region (262144 B) must widen to top and fail closed.
+  const unwalked = wordsToBytes([0x52807d01, 0xbd000000, 0x8b020000, 0x71000421, 0x54ffffa1, 0xd65f03c0]);
+  const rUnwalked = verifyLeaf(unwalked, NEON_ARM64_PROFILE, null, neonContract("unwalked", unwalked, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 262144 }, align: 1, nullable: false },
+    { reg: "x2", name: "stride", kind: "int", width: 32, signed: false, min: 0, max: 512 },
+  ]));
+  assert.equal(rUnwalked.ok, false);
+  assert.equal(rUnwalked.code, "illegal-memory-access");
+});
+
+test("strict arm64 proves shift-step, register-step, and state-transition loops and refuses non-monotone variants", () => {
+  // Positive 1: halving lsr loop with 32-bit cbnz.
+  // movz w1, #8192; loop: lsr w1, w1, #1; cbnz w1, loop; ret
+  const lsrOk = wordsToBytes([0x52840001, 0x53017c21, 0x35ffffe1, 0xd65f03c0]);
+  assert.equal(verifyLeaf(lsrOk, NEON_ARM64_PROFILE).ok, true);
+
+  // Negative 1a: lsr starting at 0 looping while eq 0 -> infinite loop, ret unreachable -> refused.
+  const lsrZero = wordsToBytes([0x52800001, 0x53017c21, 0x7100003f, 0x54ffffc0, 0xd65f03c0]);
+  assert.equal(verifyLeaf(lsrZero, NEON_ARM64_PROFILE).ok, false);
+  // Negative 1b: lsr with w1 in 0..100 looping while <= 25 (ret reachable for w1>50, infinite loop at 0) -> non-monotone-back-edge.
+  const lsrMayBeZero = wordsToBytes([0x53017c21, 0x7100643f, 0x54ffffc9, 0xd65f03c0]);
+  assert.equal(verifyLeaf(lsrMayBeZero, NEON_ARM64_PROFILE, null, neonContract("lsr_zero", lsrMayBeZero, [
+    { reg: "x1", name: "n", kind: "int", width: 32, signed: false, min: 0, max: 100 },
+  ])).code, "non-monotone-back-edge");
+
+  // Positive 2: doubling lsl loop with upper guard.
+  // movz w1, #1; loop: lsl w1, w1, #1; cmp w1, #256; b.lt loop; ret
+  const lslOk = wordsToBytes([0x52800021, 0x531f7821, 0x7104003f, 0x54ffffcb, 0xd65f03c0]);
+  assert.equal(verifyLeaf(lslOk, NEON_ARM64_PROFILE).ok, true);
+
+  // Negative 2a: lsl starting at 0 -> infinite loop -> refused.
+  const lslZero = wordsToBytes([0x52800001, 0x531f7821, 0x7104003f, 0x54ffffc3, 0xd65f03c0]);
+  assert.equal(verifyLeaf(lslZero, NEON_ARM64_PROFILE).ok, false);
+
+  // Negative 2b: lsl without upper guard -> wraps 32-bit, refused.
+  const lslNoGuard = wordsToBytes([0x52800021, 0x531f7821, 0x35ffffe1, 0xd65f03c0]);
+  assert.equal(verifyLeaf(lslNoGuard, NEON_ARM64_PROFILE).code, "non-monotone-back-edge");
+
+  // Positive 3: register-step shifted add loop (`add w1, w1, w2, lsl #1; cmp w1, #256; b.lo`) with w2 >= 1.
+  const regStep = wordsToBytes([0x52800001, 0x0b020421, 0x7104003f, 0x54ffffc3, 0xd65f03c0]);
+  const rRegStepOk = verifyLeaf(regStep, NEON_ARM64_PROFILE, null, neonContract("reg_step_ok", regStep, [
+    { reg: "x2", name: "step", kind: "int", width: 32, signed: false, min: 1, max: 16 },
+  ]));
+  assert.equal(rRegStepOk.ok, true, rRegStepOk.code + ": " + rRegStepOk.message);
+
+  // Negative 3: same loop when step may be 0 -> refused.
+  const rRegStepZero = verifyLeaf(regStep, NEON_ARM64_PROFILE, null, neonContract("reg_step_zero", regStep, [
+    { reg: "x2", name: "step", kind: "int", width: 32, signed: false, min: 0, max: 16 },
+  ]));
+  assert.equal(rRegStepZero.ok, false);
+  assert.equal(rRegStepZero.code, "non-monotone-back-edge");
+
+  // Positive 4: two-pass constant-state-transition loop (w3: 0 -> 1 -> exit via cbnz).
+  // movz w3, #0; loop: cbnz w3, done; movz w3, #1; b loop; done: ret
+  const twoPass = wordsToBytes([0x52800003, 0x35000063, 0x52800023, 0x17fffffe, 0xd65f03c0]);
+  assert.equal(verifyLeaf(twoPass, NEON_ARM64_PROFILE).ok, true);
+
+  // Negative 4: constant state transition when w3 can already equal 1 -> refused.
+  const selfLoop = wordsToBytes([0x52800023, 0x52800023, 0x35ffffe3, 0xd65f03c0]);
+  assert.equal(verifyLeaf(selfLoop, NEON_ARM64_PROFILE).ok, false);
+
+  // Positive 5 & Negative 5: step +2 hitting even #256 vs skipping odd #255.
+  const step2Even = wordsToBytes([0x52800001, 0x11000821, 0x7104003f, 0x54ffffc1, 0xd65f03c0]);
+  assert.equal(verifyLeaf(step2Even, NEON_ARM64_PROFILE).ok, true);
+  const step2Odd = wordsToBytes([0x52800001, 0x11000821, 0x7103fc3f, 0x54ffffc1, 0xd65f03c0]);
+  assert.equal(verifyLeaf(step2Odd, NEON_ARM64_PROFILE).code, "non-monotone-back-edge");
+
+  // Positive 6 & Negative 6: step -4 from aligned 256 vs misaligned 255.
+  const sub4Aligned = wordsToBytes([0x52802001, 0x71001021, 0x54ffffe1, 0xd65f03c0]);
+  assert.equal(verifyLeaf(sub4Aligned, NEON_ARM64_PROFILE).ok, true);
+  const sub4Misaligned = wordsToBytes([0x52801fe1, 0x71001021, 0x54ffffe1, 0xd65f03c0]);
+  assert.equal(verifyLeaf(sub4Misaligned, NEON_ARM64_PROFILE).code, "non-monotone-back-edge");
+
+  // Negative 7: single-hop copy with 64->32 truncation is refused.
+  const truncCopy = wordsToBytes([0xd2800021, 0x91000422, 0x2a0203e1, 0x7100283f, 0x54ffffa3, 0xd65f03c0]);
+  assert.equal(verifyLeaf(truncCopy, NEON_ARM64_PROFILE).code, "non-monotone-back-edge");
+
+  // Negative 8: LEAF_ARM64_PROFILE keeps its 8192 widenCap.
+  const overLeafCap = wordsToBytes([0x52840041, 0x71000421, 0x54ffffe1, 0xd65f03c0]);
+  assert.equal(verifyLeaf(overLeafCap, LEAF_ARM64_PROFILE).code, "non-monotone-back-edge");
+});
+
+test("strict arm64 bounds shifted-reg ALU, ubfx, and-on-top, bitwise eor, madd, and flag-refined csel clamps", () => {
+  // Positive 1: 2D wrapped index via uxtb + shifted add (`add w8, w8, w8, lsl #8; add x11, x0, x8, lsl #4`).
+  // uxtb w7, w7; uxtb w8, w8; add w8, w8, w8, lsl #8; add w8, w8, w7; add x11, x0, x8, lsl #4; ldr s0, [x11]; ret
+  // max offset = (255 * 257 + 255) * 16 + 4 = 1,052,644 B.
+  const grid2d = wordsToBytes([0x53001ce7, 0x53001d08, 0x0b082108, 0x0b070108, 0x8b08100b, 0xbd400160, 0xd65f03c0]);
+  const rGridOk = verifyLeaf(grid2d, NEON_ARM64_PROFILE, null, neonContract("grid_ok", grid2d, [
+    { reg: "x0", name: "grid", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 1052644 }, align: 1, nullable: false },
+  ]));
+  assert.equal(rGridOk.ok, true, rGridOk.code + ": " + rGridOk.message);
+  const rGridShort = verifyLeaf(grid2d, NEON_ARM64_PROFILE, null, neonContract("grid_short", grid2d, [
+    { reg: "x0", name: "grid", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 1052643 }, align: 1, nullable: false },
+  ]));
+  assert.equal(rGridShort.ok, false);
+  assert.equal(rGridShort.code, "illegal-memory-access");
+
+  // Positive 2 & Negative 2: ubfx w2, w2, #4, #6 (0..63) indexing 64B vs 63B buffer.
+  const ubfxIdx = wordsToBytes([0x53042442, 0x38226803, 0xd65f03c0]);
+  assert.equal(verifyLeaf(ubfxIdx, NEON_ARM64_PROFILE, null, neonContract("ubfx_ok", ubfxIdx, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 64 }, align: 1, nullable: false },
+  ])).ok, true);
+  assert.equal(verifyLeaf(ubfxIdx, NEON_ARM64_PROFILE, null, neonContract("ubfx_bad", ubfxIdx, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 63 }, align: 1, nullable: false },
+  ])).code, "illegal-memory-access");
+
+  // Positive 3 & Negative 3: `and w2, w2, #255` on top indexing 256B vs 255B buffer.
+  const andTop = wordsToBytes([0x12001c42, 0x38226803, 0xd65f03c0]);
+  assert.equal(verifyLeaf(andTop, NEON_ARM64_PROFILE, null, neonContract("and_ok", andTop, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 256 }, align: 1, nullable: false },
+  ])).ok, true);
+  assert.equal(verifyLeaf(andTop, NEON_ARM64_PROFILE, null, neonContract("and_bad", andTop, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 255 }, align: 1, nullable: false },
+  ])).code, "illegal-memory-access");
+
+  // Positive 4 & Negative 4: flag-refined csel clamp (`cmp w2, #10; movz w3, #10; csel w2, w2, w3, lo`) vs inverted `csel hi`.
+  const cselClamp = wordsToBytes([0x7100285f, 0x52800143, 0x1a833042, 0x38226804, 0xd65f03c0]);
+  assert.equal(verifyLeaf(cselClamp, NEON_ARM64_PROFILE, null, neonContract("csel_ok", cselClamp, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 11 }, align: 1, nullable: false },
+    { reg: "x2", name: "idx", kind: "int", width: 32, signed: false, min: 0, max: 100 },
+  ])).ok, true);
+  const cselInverted = wordsToBytes([0x7100285f, 0x52800143, 0x1a838042, 0x38226804, 0xd65f03c0]);
+  assert.equal(verifyLeaf(cselInverted, NEON_ARM64_PROFILE, null, neonContract("csel_bad", cselInverted, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 11 }, align: 1, nullable: false },
+    { reg: "x2", name: "idx", kind: "int", width: 32, signed: false, min: 0, max: 100 },
+  ])).code, "illegal-memory-access");
+
+  // Negative 5: shifted eor (`eor w2, w2, w2, lsl #1`) must NOT be treated as self-zeroing.
+  const shiftedEor = wordsToBytes([0x4a020442, 0x38226803, 0xd65f03c0]);
+  assert.equal(verifyLeaf(shiftedEor, NEON_ARM64_PROFILE, null, neonContract("seor_bad", shiftedEor, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 16 }, align: 1, nullable: false },
+    { reg: "x2", name: "idx", kind: "int", width: 32, signed: false, min: 0, max: 10 },
+  ])).code, "illegal-memory-access");
+
+  // Negative 6: sxtw #2 on an integer that may have bit 31 set (> 0x7fffffff) is refused.
+  const badSxtw = wordsToBytes([0x8b22c800, 0xb9000003, 0xd65f03c0]);
+  assert.equal(verifyLeaf(badSxtw, NEON_ARM64_PROFILE, null, neonContract("sxtw_bad", badSxtw, [
+    { reg: "x0", name: "dst", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 100000 }, align: 1, nullable: false },
+    { reg: "x2", name: "idx", kind: "int", width: 32, signed: false, min: 0, max: 0x80000000 },
+  ])).code, "illegal-memory-access");
 });
