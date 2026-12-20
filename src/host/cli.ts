@@ -948,7 +948,13 @@ function wasmFuzzCommand(args: readonly string[]): number {
     maxCallDepth,
   });
   if (result.kind === "refusal") {
-    process.stdout.write(JSON.stringify({ ok: false, code: result.code, message: result.detail }) + "\n");
+    const refusal: { ok: boolean; code: string; message: string; line?: number } = {
+      ok: false,
+      code: result.code,
+      message: result.detail,
+    };
+    if (result.line !== undefined) refusal.line = result.line;
+    process.stdout.write(JSON.stringify(refusal) + "\n");
     return result.status;
   }
   process.stdout.write(JSON.stringify(result.report) + "\n");

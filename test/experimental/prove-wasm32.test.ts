@@ -710,6 +710,41 @@ test("PR #629 Security Review regressions (findings 1-6): udiv/urem nonzero, DAG
         assert.equal(runZ3(entryVc.smt2), "unsat", "Finding 2: DAG-shared doubling must PROVE");
       }
     }
+    // Also verify `select` and `v128.xor` 36-step exponential chains stay O(N) via universal SSA hash-consing (< 500 ms)!
+    const selBody: number[] = [0x20, 0x00];
+    for (let i = 0; i < 36; i++) {
+      // local.tee 0; local.get 0; local.get 0; select  (3x expansion per step -> 3^36 without SSA sharing!)
+      selBody.push(0x22, 0x00, 0x20, 0x00, 0x20, 0x00, 0x1b);
+    }
+    const modSel = makeMod([{ params: [0x7f], results: [0x7f] }], [], selBody);
+    const vBody: number[] = [0x20, 0x00, 0xfd, 0x0f]; // i8x16.splat(x)
+    for (let i = 0; i < 36; i++) {
+      // local.tee 1; local.get 1; v128.xor (2^36 without lane/v128 SSA sharing!)
+      vBody.push(0x22, 0x01, 0x20, 0x01, 0xfd, 0x51);
+    }
+    vBody.push(0xfd, 0x64); // i8x16.bitmask -> 0
+    const modVec = makeMod([{ params: [0x7f], results: [0x7f] }], [{ count: 1, valtype: 0x7b }], vBody);
+    const spTriv = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u32" }],
+        returns: [{ name: "out", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "result", name: "out" } }],
+      }),
+      null,
+    );
+    assert.equal(spTriv.ok, true);
+    if (spTriv.ok) {
+      const tSel = performance.now();
+      const emSel = emitWasm32ProofVcs(modSel, "f", spTriv.spec, null);
+      assert.equal(emSel.ok, true);
+      assert.ok(performance.now() - tSel < 500, "36-step select chain must complete in < 500 ms");
+      const tVec = performance.now();
+      const emVec = emitWasm32ProofVcs(modVec, "f", spTriv.spec, null);
+      assert.equal(emVec.ok, true);
+      assert.ok(performance.now() - tVec < 500, "36-step v128.xor chain must complete in < 500 ms");
+    }
   }
 
   // Finding 3: shl/lshr/ashr in spec must mask shift count by (width - 1) matching eval.ts.

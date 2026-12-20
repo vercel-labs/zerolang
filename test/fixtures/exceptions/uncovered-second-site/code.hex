@@ -1,0 +1,4 @@
+0000: 0f b6 07    ; movzx eax, byte [rdi]
+0003: 0f b6 4f 01 ; movzx ecx, byte [rdi+1]
+0007: 01 c8       ; add eax, ecx
+0009: c3          ; ret

@@ -17,6 +17,7 @@ import { sourceForOffset, type SourceContext, type SourceContextLine } from "../
 import type { ByteSourceMap } from "../verify/source-map.ts";
 import { decodeWasmInstructions } from "./decode.ts";
 import { truncateUtf8 } from "./profile.ts";
+import { checkWasmSourceImage } from "./source.ts";
 import {
   DEFAULT_LIMITS,
   decodeWasmModule,
@@ -130,7 +131,14 @@ export type WasmFuzzReport = {
 
 export type WasmFuzzResult =
   | { kind: "report"; report: WasmFuzzReport }
-  | { kind: "refusal"; code: string; detail: string; status: number };
+  | {
+      kind: "refusal";
+      code: string;
+      detail: string;
+      status: number;
+      /** The source line that carries the refused byte, when the refusal has one. */
+      line?: number;
+    };
 
 function inputHex(input: readonly number[], show: number): string {
   let out = "";
@@ -386,6 +394,15 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       : requestedReportBytes > MAX_WASM_FUZZ_REPORT_BYTES
         ? MAX_WASM_FUZZ_REPORT_BYTES
         : requestedReportBytes;
+
+  // A line is only evidence about a fault when the source and the module hold the same
+  // byte at that offset, so a source that disagrees is refused before any case runs.
+  if (sourceMap !== null) {
+    const problem = checkWasmSourceImage(options.wasmBytes, sourceMap);
+    if (problem !== null) {
+      return { kind: "refusal", code: problem.code, detail: problem.detail, status: 1, line: problem.line };
+    }
+  }
 
   const decoded = decodeWasmModule(options.wasmBytes);
   if (!decoded.ok) {

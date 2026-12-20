@@ -14,17 +14,20 @@ and exit codes are unchanged.
 zero --experimental=prove spec-check --spec <path> [--contract <path>]
 zero --experimental=prove spec-fmt   --spec <path> [--contract <path>]
 zero --experimental=prove spec-eval  --spec <path> --cases <path> [--contract <path>] [--max-iters <n>]
-zero --experimental=prove prove      --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
+zero --experimental=prove prove      --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
 zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <path>) --func <name|index> --spec <path> [--hints <path>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
 ```
 
-- `prove` (`linux-x86_64` or `wasm32`): decodes x86-64 bytes with `decodeLeaf` or wasm32
-  modules with `decodeWasmModule` (Core + Bulk + SIMD128), lifts them to SMT-LIB2 over
-  flat byte memory (including exact wasm32 33-bit linear-memory trap-freedom VCs), fails
-  closed on unmodeled instructions or missing loop invariants/ranking measures, checks
-  non-vacuity (`sat`) plus all proof VCs (`unsat`) via `z3` or `bitwuzla`, and binds
-  `code_sha256`, `spec_sha256`, `hints_sha256`, `vc_set_sha256`, `solver`, and
-  `solver_version` into the JSON receipt.
+- `prove` (`linux-x86_64` or `wasm32`): for `linux-x86_64`, verifies the routine with `verifyLeaf`
+  under `--profile` (default `zerolang-func-v2`, refusing with `VERIFY_FAILED` /
+  `prove-verify-failed` before emitting VCs or calling a solver if verification fails) and
+  decodes with `decodeLeaf`; for `wasm32`, decodes modules with `decodeWasmModule` (Core + Bulk
+  + SIMD128) and emits exact 64-bit unsigned linear-memory trap-freedom VCs. Lifts instructions
+  to SMT-LIB2 over flat byte memory, fails closed on unmodeled instructions or missing loop
+  invariants/ranking measures, checks non-vacuity (`sat`) plus all proof VCs (`unsat`) via `z3`
+  or `bitwuzla` (or emits `.smt2` deterministically with `--solver none`), and binds `profile`,
+  `code_sha256`, `spec_sha256`, `hints_sha256`, `vc_set_sha256`, `solver`, and `solver_version`
+  into the JSON receipt.
 
 - `spec-check`: parses `spec.json` with the closed RFC 8259 JSON parser (refusing
   unknown keys, duplicate keys, and inputs over 1 MiB), runs static sort checking, and

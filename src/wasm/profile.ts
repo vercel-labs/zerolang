@@ -12,6 +12,7 @@
 import { CONTEXT_RADIUS, type SourceContext, type SourceContextLine } from "../host/source-json.ts";
 import { lineAtOffset, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 import { decodeWasmInstructions } from "./decode.ts";
+import { checkWasmSourceImage } from "./source.ts";
 import {
   DEFAULT_LIMITS,
   F64_OUT,
@@ -515,6 +516,16 @@ export function profileWasmModule(
     hotOffsets: [],
     ...extra,
   });
+
+  // A hot offset names the line its bytes came from, so the source and the module have
+  // to hold the same byte there. A source left over from another module is refused
+  // before the module runs.
+  if (sourceMap !== null) {
+    const problem = checkWasmSourceImage(rawBytes, sourceMap);
+    if (problem !== null) {
+      return failReport(problem.code, problem.code, problem.detail);
+    }
+  }
 
   const decoded = decodeWasmModule(rawBytes);
   if (!decoded.ok) {

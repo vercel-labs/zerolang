@@ -147,6 +147,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "verify",
   "audit",
   "verify-leaf",
+  "infer-contract",
   "verify-elf",
   "run-leaf",
   "trace-leaf",

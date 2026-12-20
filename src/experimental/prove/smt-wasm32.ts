@@ -65,6 +65,7 @@ type WasmSymState = {
   returned: StackVal | null;
   nextFillId: number;
   termBudget: { remaining: number };
+  termCache: Map<string, string>;
 };
 
 function chargeWasmChars(budget: { remaining: number }, n: number): boolean {
@@ -73,20 +74,95 @@ function chargeWasmChars(budget: { remaining: number }, n: number): boolean {
 }
 
 /**
- * Share large non-atomic symbolic terms via a fresh SMT constant (`<prefix>_t<N>`) so repeated
- * arithmetic / local.tee chains stay O(N) DAGs rather than exploding exponentially as strings.
+ * Hash-cons any non-atomic SMT term as a fresh SSA constant (`<prefix>_t<N>`) and charge
+ * `st.termBudget` on every step so symbolic execution stays strictly O(N) DAGs and fails
+ * closed on `prove-term-budget` before any exponential string growth can occur.
  */
-function shareWasmExpr(st: WasmSymState, type: WasmSymType, expr: string, prefix: string): string | null {
-  if (!chargeWasmChars(st.termBudget, expr.length)) return null;
-  if (expr.length <= 64 || expr.indexOf("(") < 0) return expr;
+function shareBySort(st: WasmSymState, smtSort: string, expr: string, prefix: string): string | null {
+  if (expr.indexOf("(") < 0) return expr;
+  const key = smtSort + ":" + expr;
+  const hit = st.termCache.get(key);
+  if (hit !== undefined) return hit;
   const sym = prefix + "_t" + String(st.nextFillId);
   st.nextFillId += 1;
-  const decl = "(declare-const " + sym + " " + smtSortOfWasm(type) + ")";
+  const decl = "(declare-const " + sym + " " + smtSort + ")";
   const eq = "(= " + sym + " " + expr + ")";
   if (!chargeWasmChars(st.termBudget, decl.length + eq.length)) return null;
   st.extraDecls.push(decl);
   st.extraAsserts.push(eq);
+  st.termCache.set(key, sym);
   return sym;
+}
+
+function shareWasmExpr(st: WasmSymState, type: WasmSymType, expr: string, prefix: string): string | null {
+  return shareBySort(st, smtSortOfWasm(type), expr, prefix);
+}
+
+function internStackVal(st: WasmSymState, v: StackVal, prefix: string): StackVal | null {
+  if (v.type !== "v128") {
+    const sh = shareBySort(st, smtSortOfWasm(v.type), v.expr, prefix);
+    if (sh === null) return null;
+    return sh === v.expr ? v : { type: v.type, expr: sh };
+  }
+  let changed = false;
+  let newLanes = v.lanes;
+  if (v.lanes !== undefined) {
+    const out: string[] = [];
+    for (let i = 0; i < v.lanes.length; i++) {
+      const l = v.lanes[i] as string;
+      const sh = shareBySort(st, "(_ BitVec 8)", l, prefix);
+      if (sh === null) return null;
+      if (sh !== l) changed = true;
+      out.push(sh);
+    }
+    newLanes = out;
+  }
+  let newBoolLanes = v.boolLanes;
+  if (v.boolLanes !== undefined) {
+    const out: string[] = [];
+    for (let i = 0; i < v.boolLanes.length; i++) {
+      const b = v.boolLanes[i] as string;
+      const sh = shareBySort(st, "Bool", b, prefix);
+      if (sh === null) return null;
+      if (sh !== b) changed = true;
+      out.push(sh);
+    }
+    newBoolLanes = out;
+  }
+  const shExpr = shareBySort(st, "(_ BitVec 128)", v.expr, prefix);
+  if (shExpr === null) return null;
+  if (shExpr !== v.expr) changed = true;
+  if (!changed) return v;
+  const res: StackVal = { type: "v128", expr: shExpr };
+  if (newLanes !== undefined) res.lanes = newLanes;
+  if (newBoolLanes !== undefined) res.boolLanes = newBoolLanes;
+  return res;
+}
+
+function internStepState(st: WasmSymState, prevPathLen: number, prevTrapLen: number, prefix: string): boolean {
+  if (st.mem.indexOf("(") >= 0) {
+    const shMem = shareBySort(st, "(Array (_ BitVec 32) (_ BitVec 8))", st.mem, prefix);
+    if (shMem === null) return false;
+    st.mem = shMem;
+  }
+  if (st.stack.length > 0) {
+    const topIdx = st.stack.length - 1;
+    const shTop = internStackVal(st, st.stack[topIdx] as StackVal, prefix);
+    if (shTop === null) return false;
+    st.stack[topIdx] = shTop;
+  }
+  if (st.returned !== null) {
+    const shRet = internStackVal(st, st.returned, prefix);
+    if (shRet === null) return false;
+    st.returned = shRet;
+  }
+  for (let i = prevPathLen; i < st.path.length; i++) {
+    if (!chargeWasmChars(st.termBudget, (st.path[i] as string).length)) return false;
+  }
+  for (let i = prevTrapLen; i < st.trapChecks.length; i++) {
+    if (!chargeWasmChars(st.termBudget, (st.trapChecks[i] as string).length)) return false;
+  }
+  return st.termBudget.remaining >= 0;
 }
 
 function hexPad(n: number, digits: number): string {
@@ -176,6 +252,7 @@ function cloneState(st: WasmSymState): WasmSymState {
     returned: st.returned,
     nextFillId: st.nextFillId,
     termBudget: st.termBudget,
+    termCache: new Map<string, string>(st.termCache),
   };
 }
 
@@ -1263,10 +1340,16 @@ function runWasmAcyclic(
     }
     const nextSeen = new Set<number>(item.seen);
     nextSeen.add(idx);
+    const prevPathLen = st.path.length;
+    const prevTrapLen = st.trapChecks.length;
     const stepped = stepWasmInsn(st, idx, insns, cfg, memBytes, funcResultCount, modTypes, prefix);
     if (!stepped.ok) return stepped;
     for (let i = 0; i < stepped.next.length; i++) {
-      work.push({ st: stepped.next[i] as WasmSymState, steps: item.steps + 1, seen: nextSeen });
+      const ns = stepped.next[i] as WasmSymState;
+      if (!internStepState(ns, prevPathLen, prevTrapLen, prefix)) {
+        return { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded during execution" };
+      }
+      work.push({ st: ns, steps: item.steps + 1, seen: nextSeen });
       if (work.length + exits.length > MAX_PATH_STATES) {
         return { ok: false, code: "prove-path-limit", message: `wasm symbolic path count exceeded ${String(MAX_PATH_STATES)}` };
       }
@@ -1527,6 +1610,7 @@ export function emitWasm32ProofVcs(
     returned: null,
     nextFillId: 0,
     termBudget,
+    termCache: new Map<string, string>(),
   };
 
   const ctxBase: WasmLowerCtx = {
@@ -1788,6 +1872,7 @@ export function emitWasm32ProofVcs(
       returned: null,
       nextFillId: 0,
       termBudget,
+      termCache: new Map<string, string>(),
     };
     const preInv = lowerInv(inv, lpState);
     if (preInv === null) {
