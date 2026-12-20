@@ -1533,6 +1533,122 @@ function hasLocalSymbol(p: Poly): boolean {
   return false;
 }
 
+function polyMatchesSym(p: Poly | null, target: string, isPrefix: boolean): boolean {
+  if (p === null) return false;
+  for (let i = 0; i < p.length; i++) {
+    const vars = p[i]!.vars;
+    for (let j = 0; j < vars.length; j++) {
+      const v = vars[j] as string;
+      if (isPrefix ? v.startsWith(target) : v === target) return true;
+    }
+  }
+  return false;
+}
+
+function scrubRegValSym(rv: CatRegVal, target: string, isPrefix: boolean): CatRegVal {
+  if (rv.tag === "int") {
+    const dropEx = polyMatchesSym(rv.symExact, target, isPrefix);
+    const dropMax = polyMatchesSym(rv.symMax, target, isPrefix);
+    if (!dropEx && !dropMax) return rv;
+    const copy = copyRegVal(rv) as IntRegVal;
+    if (dropEx) copy.symExact = null;
+    if (dropMax) copy.symMax = null;
+    return copy;
+  }
+  if (rv.tag === "ptr") {
+    const dropSpan = polyMatchesSym(rv.spanPoly, target, isPrefix);
+    const dropOff = polyMatchesSym(rv.offPoly, target, isPrefix);
+    const dropOffMax = polyMatchesSym(rv.offMaxPoly, target, isPrefix);
+    let dropWalk = false;
+    for (let i = 0; i < rv.symWalks.length; i++) {
+      const sw = rv.symWalks[i]!;
+      if (polyMatchesSym(sw.initPoly, target, isPrefix) || polyMatchesSym(sw.stridePoly, target, isPrefix)) {
+        dropWalk = true;
+        break;
+      }
+    }
+    let dropWalk2D = false;
+    for (let i = 0; i < rv.symWalks2D.length; i++) {
+      const sw = rv.symWalks2D[i]!;
+      if (polyMatchesSym(sw.outerStridePoly, target, isPrefix)) {
+        dropWalk2D = true;
+        break;
+      }
+    }
+    if (!dropSpan && !dropOff && !dropOffMax && !dropWalk && !dropWalk2D) return rv;
+    const copy = copyRegVal(rv) as PtrRegVal;
+    if (dropSpan) copy.spanPoly = null;
+    if (dropOff) copy.offPoly = null;
+    if (dropOffMax) copy.offMaxPoly = null;
+    if (dropWalk) {
+      const kept: SymPtrWalk[] = [];
+      for (let i = 0; i < copy.symWalks.length; i++) {
+        const sw = copy.symWalks[i]!;
+        if (!polyMatchesSym(sw.initPoly, target, isPrefix) && !polyMatchesSym(sw.stridePoly, target, isPrefix)) {
+          kept.push(sw);
+        }
+      }
+      copy.symWalks = kept;
+    }
+    if (dropWalk2D) {
+      const kept2D: SymPtrWalk2D[] = [];
+      for (let i = 0; i < copy.symWalks2D.length; i++) {
+        const sw = copy.symWalks2D[i]!;
+        if (!polyMatchesSym(sw.outerStridePoly, target, isPrefix)) {
+          kept2D.push(sw);
+        }
+      }
+      copy.symWalks2D = kept2D;
+    }
+    return copy;
+  }
+  return rv;
+}
+
+function purgeSymVars(state: CatState, target: string, isPrefix: boolean): void {
+  for (let i = 0; i < state.regs.length; i++) {
+    const rv = state.regs[i] as CatRegVal;
+    const cleaned = scrubRegValSym(rv, target, isPrefix);
+    if (cleaned !== rv) state.regs[i] = cleaned;
+  }
+  if (state.ineqs.length > 0) {
+    let anyDropped = false;
+    for (let i = 0; i < state.ineqs.length; i++) {
+      if (polyMatchesSym(state.ineqs[i]!.diff, target, isPrefix)) {
+        anyDropped = true;
+        break;
+      }
+    }
+    if (anyDropped) {
+      const kept: PolyIneq[] = [];
+      for (let i = 0; i < state.ineqs.length; i++) {
+        const iq = state.ineqs[i]!;
+        if (!polyMatchesSym(iq.diff, target, isPrefix)) kept.push(iq);
+      }
+      state.ineqs = kept;
+    }
+  }
+  for (let i = 0; i < state.xmmBounds.length; i++) {
+    const xb = state.xmmBounds[i] ?? null;
+    if (xb !== null && polyMatchesSym(xb.symMax, target, isPrefix)) {
+      state.xmmBounds[i] = { lo: xb.lo, hi: xb.hi, nonNan: xb.nonNan, symMax: null };
+    }
+  }
+  for (const [disp, slot] of state.stackSlots.entries()) {
+    const cleaned = scrubRegValSym(slot.val, target, isPrefix);
+    if (cleaned !== slot.val) {
+      state.stackSlots.set(disp, { width: slot.width, val: cleaned });
+    }
+  }
+  for (let i = 0; i < state.condSlots.length; i++) {
+    const cs = state.condSlots[i]!;
+    const cleaned = scrubRegValSym(cs.val, target, isPrefix);
+    if (cleaned !== cs.val) {
+      state.condSlots[i] = { guardDisp: cs.guardDisp, targetDisp: cs.targetDisp, width: cs.width, val: cleaned };
+    }
+  }
+}
+
 function stateVarMins(arch: ArchDescriptor, state: CatState): Map<string, number> {
   const m = new Map<string, number>();
   for (let i = 0; i < state.paramMin.length && i < arch.gpr64.length; i++) {
@@ -3270,6 +3386,7 @@ function stepCatalogInsn(
       if (rv.tag === "int" && rv.fromStackDisp !== null) rv.fromStackDisp = null;
     }
     if (flagsMentionReg(arch, next.flags, reg)) next.flags = null;
+    purgeSymVars(next, "R_" + reg + "_", true);
     return { ok: true, state: next };
   }
 
@@ -3398,6 +3515,13 @@ function stepCatalogInsn(
       next.flags = null;
     }
     updateAffineCapsOnStep(arch, state, next, insn);
+    // Invalidate any symbolic `R_<reg>_*` variable whose backing register was written by this instruction.
+    for (const written of insn.writesRegs) {
+      const wn = archNormalizeReg(arch, written);
+      if (gprIdx(arch, wn) >= 0) {
+        purgeSymVars(next, "R_" + wn + "_", true);
+      }
+    }
     // Synchronize walking pointer invariants (`walks`, `symWalks`, `symWalks2D`) across written counters.
     for (let i = 0; i < 16; i++) {
       const rv = next.regs[i] as CatRegVal;
@@ -3763,7 +3887,9 @@ function stepCatalogInsn(
         if (w === 1) val = mkInt(0, 255);
         else if (w === 2) val = mkInt(0, 65535);
         else if (w === 4) {
-          const sym = polyVar("L" + String(insn.offset), 1);
+          const symName = "L" + String(insn.offset);
+          purgeSymVars(next, symName, false);
+          const sym = polyVar(symName, 1);
           val = mkInt(0, 0xffffffff, null, null, 1, null, sym, sym);
         }
       }
@@ -4475,7 +4601,10 @@ function stepCatalogInsn(
         let symExact: Poly | null = null;
         let symMax: Poly | null = null;
         const dEx = dv.symExact;
-        const srcSymName = insn.srcReg !== null ? "R_" + archNormalizeReg(arch, insn.srcReg) : null;
+        const srcSymName =
+          insn.srcReg !== null && sv.lo >= 0
+            ? "R_" + archNormalizeReg(arch, insn.srcReg) + "_" + String(insn.opWidth)
+            : null;
         const srcTempVar = srcSymName !== null ? polyVar(srcSymName, 1) : null;
         const sEx = sv.symExact ?? srcTempVar;
         if (op === "add") {

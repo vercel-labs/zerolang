@@ -856,3 +856,75 @@ test("negative: arena allocation proof binds certified span only to the exact ch
   assert.equal(res2.ok, false, "aligned cursor rax must not be certified by checking unaligned cursor r8");
   assert.equal(res2.code, "return-range-violation");
 });
+
+test("negative: arithmetic domain invalidates symbolic register variables on reassignment and never cancels stale terms", () => {
+  // Buffer `rdi` has length `rsi` (0..4096), `rdx` is unknown runtime int (0..4096).
+  // 1. mov r8, rsi          ; r8 = N (symExact = rsi)
+  // 2. sub r8, rdx          ; r8 = N - R_rdx (requires rdx <= N, so cmp rdx, rsi; ja exit)
+  // 3. mov r9, r8           ; r9 = N - R_rdx
+  // 4. add rdx, 1000        ; REASSIGN rdx to rdx + 1000! (MUST invalidate R_rdx in r8 and r9!)
+  // 5. add r9, rdx          ; r9 = (N - old_rdx) + (old_rdx + 1000) = N + 1000 (OUT OF BOUNDS!)
+  // 6. cmp r9, 0            ; (non-op) -> mov byte [rdi + r9], 1 MUST fail closed!
+  const bufParam = {
+    reg: "rdi",
+    name: "buf",
+    kind: "ptr",
+    access: "write",
+    regions: ["scratch"],
+    span_bytes: { op: "param", reg: "rsi" },
+    align: 1,
+    nullable: false,
+  };
+  const lenParam = {
+    reg: "rsi",
+    name: "len",
+    kind: "int",
+    width: 64,
+    signed: false,
+    min: 1,
+    max: 4096,
+  };
+  const xParam = {
+    reg: "rdx",
+    name: "x",
+    kind: "int",
+    width: 32,
+    signed: false,
+    min: 0,
+    max: 4096,
+  };
+  const returns = [
+    { reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: 0 },
+  ];
+
+  // Note: use `ecx = edx & 15` (so ecx has no symExact -> triggers `R_rcx` on `sub r8, rcx`)!
+  //   00: 89 d1                mov ecx, edx
+  //   02: 83 e1 0f             and ecx, 15          (ecx = [0..15], symExact = null!)
+  //   05: 48 39 f1             cmp rcx, rsi
+  //   08: 73 19                jae exit (+25 -> 0x23)
+  //   0a: 49 89 f0             mov r8, rsi          (r8 = N)
+  //   0d: 49 29 c8             sub r8, rcx          (r8 = N - R_rcx)
+  //   10: 48 81 c1 e8 03 00 00 add rcx, 1000        (OVERWRITE rcx! Now rcx = old_rcx + 1000)
+  //   17: 49 01 c8             add r8, rcx          (r8 = N + 1000! Must NOT cancel R_rcx!)
+  //   1a: 49 83 e8 01          sub r8, 1            (r8 = N + 999)
+  //   1e: 42 c6 04 07 01       mov byte [rdi+r8], 1 (OUT OF BOUNDS by 1000 bytes!)
+  //   23: 31 c0 c3             exit: xor eax, eax; ret
+  const staleSymCode = [
+    0x89, 0xd1,
+    0x83, 0xe1, 0x0f,
+    0x48, 0x39, 0xf1,
+    0x73, 0x19,
+    0x49, 0x89, 0xf0,
+    0x49, 0x29, 0xc8,
+    0x48, 0x81, 0xc1, 0xe8, 0x03, 0x00, 0x00,
+    0x49, 0x01, 0xc8,
+    0x49, 0x83, 0xe8, 0x01,
+    0x42, 0xc6, 0x04, 0x07, 0x01,
+    0x31, 0xc0, 0xc3,
+  ];
+  const staleSymContract = makeSmallContract(staleSymCode, [bufParam, lenParam, xParam], returns);
+  staleSymContract.termination = { kind: "straight_line", max_iterations: null };
+  const res = verifyContractBytes(staleSymContract, staleSymCode);
+  assert.equal(res.ok, false, "reassigned register must not cancel stale R_<reg> polynomial term");
+  assert.equal(res.code, "illegal-memory-access");
+});
