@@ -647,9 +647,11 @@ function applyIrFlagSpec(
         return true;
       }
       if (spec.op === "neg") {
+        // `lift-x64.ts` models NEG as `0 - x` with `spec.lhs = 0` and `spec.rhs = x` (`b`).
+        // Intel SDM NEG: CF = (x != 0), OF = (x == MIN_SIGNED), ZF = (r == 0), SF = msb(r).
+        // `setFlagsSub(s, zero, b, r, w)` computes exact CF (`0 <u b` <=> `b != 0`), OF (`b == MIN_SIGNED`), ZF, SF.
         const zero = bvLit(0, w);
-        setFlagsSub(s, zero, a, r, w);
-        s.cf = "(not (= " + a + " " + zero + "))";
+        setFlagsSub(s, zero, b, r, w);
         return true;
       }
       return false;

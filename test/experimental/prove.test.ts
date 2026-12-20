@@ -28,6 +28,8 @@ import {
   runSmt2,
   type RoutineSpec,
 } from "../../src/experimental/prove/index.ts";
+import { u64FromLoHi } from "../../src/verify/ir-x64.ts";
+import { runBatchOnRealCpu } from "../x64-cpu-oracle.ts";
 import { ROOT, cli } from "../harness.ts";
 
 const FIXTURES = join(ROOT, "test", "experimental", "fixtures", "prove");
@@ -2240,4 +2242,122 @@ test("step8: x86-64 prover lowers from IR, refuses havoc-tier instructions fail-
   );
   assert.equal(badIr.ok, false);
   if (!badIr.ok) assert.equal(badIr.code, "receipt-invalid");
+});
+
+test("pr666 security regression: NEG CF and OF flags match real x86-64 CPU and refute false specs that buggy lowering would prove", () => {
+  // Routine A: `neg rdi; setc al; movzx eax, al; ret` -> returns 1 iff rdi != 0.
+  const negCfBytes = [0x48, 0xf7, 0xdf, 0x0f, 0x92, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3];
+  // Routine B: `neg rdi; seto al; movzx eax, al; ret` -> returns 1 iff rdi == 0x8000000000000000.
+  const negOfBytes = [0x48, 0xf7, 0xdf, 0x0f, 0x90, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3];
+
+  // False spec (`r == 0` for all `x`): the buggy lowering (`setFlagsSub(s, 0, lhs=0, r)` and `cf = 0 != 0`)
+  // made CF and OF identically false and therefore FALSELY PROVED `r == 0` for both routines!
+  const falseZeroSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } }],
+    }),
+    null,
+  );
+  assert.equal(falseZeroSpecRes.ok, true);
+  if (!falseZeroSpecRes.ok) return;
+
+  // True specs matching Intel SDM & real hardware:
+  const trueCfSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "result", name: "r" },
+          b: {
+            op: "ite",
+            cond: { op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 0 } },
+            then: { op: "lit", sort: "u64", v: 0 },
+            else: { op: "lit", sort: "u64", v: 1 },
+          },
+        },
+      ],
+    }),
+    null,
+  );
+  const trueOfSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "result", name: "r" },
+          b: {
+            op: "ite",
+            cond: { op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: "0x8000000000000000" } },
+            then: { op: "lit", sort: "u64", v: 1 },
+            else: { op: "lit", sort: "u64", v: 0 },
+          },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(trueCfSpecRes.ok && trueOfSpecRes.ok, true);
+  if (!trueCfSpecRes.ok || !trueOfSpecRes.ok) return;
+
+  const badCfVcs = emitX64ProofVcs(negCfBytes, falseZeroSpecRes.spec, null);
+  const badOfVcs = emitX64ProofVcs(negOfBytes, falseZeroSpecRes.spec, null);
+  const goodCfVcs = emitX64ProofVcs(negCfBytes, trueCfSpecRes.spec, null);
+  const goodOfVcs = emitX64ProofVcs(negOfBytes, trueOfSpecRes.spec, null);
+  assert.equal(badCfVcs.ok && badOfVcs.ok && goodCfVcs.ok && goodOfVcs.ok, true);
+  if (!badCfVcs.ok || !badOfVcs.ok || !goodCfVcs.ok || !goodOfVcs.ok) return;
+
+  // Verify the emitted SMT-LIB2 directly references `s0_rdi` (never constant `0 <u 0`) in CF/OF!
+  const cfProofSmt = badCfVcs.vcs.find((v) => v.kind === "proof")!.smt2;
+  const ofProofSmt = badOfVcs.vcs.find((v) => v.kind === "proof")!.smt2;
+  assert.ok(cfProofSmt.includes("(bvult #x0000000000000000 s0_rdi)"), "NEG CF must compare 0 <u rdi");
+  assert.ok(!cfProofSmt.includes("(bvult #x0000000000000000 #x0000000000000000)"), "NEG must not compare 0 <u 0");
+  assert.ok(ofProofSmt.includes("s0_rdi"), "NEG OF must depend on rdi");
+
+  // Live Z3 check: both false specs MUST be REFUTED (`sat`), both true specs MUST be PROVED (`unsat`)!
+  const solver = resolveSolver("z3");
+  if (solver.ok) {
+    assert.equal(runSmt2(solver.solver, cfProofSmt, 5000).status, "sat", "false NEG CF spec must be refuted (sat)");
+    assert.equal(runSmt2(solver.solver, ofProofSmt, 5000).status, "sat", "false NEG OF spec must be refuted (sat)");
+    for (const vc of [...goodCfVcs.vcs, ...goodOfVcs.vcs]) {
+      const r = runSmt2(solver.solver, vc.smt2, 5000);
+      assert.equal(r.status, vc.kind === "non_vacuity" ? "sat" : "unsat", vc.name);
+    }
+  }
+
+  // Real x86-64 CPU cross-check (on Linux x86-64): confirm `neg rdi` (48 f7 df) hardware flags match!
+  if (process.platform === "linux" && process.arch === "x64") {
+    const emptyMem = new Uint8Array(64);
+    const mkRegs = (rdiLo: number, rdiHi: number) => {
+      const regs = Array.from({ length: 16 }, () => u64FromLoHi(0, 0));
+      regs[7] = u64FromLoHi(rdiLo, rdiHi); // rdi
+      return regs;
+    };
+    const cases = [
+      { regs: mkRegs(0, 0), flags: { cf: false, zf: false, sf: false, of: false, pf: false, df: false }, mem: emptyMem }, // 0 -> CF=0, OF=0, ZF=1, SF=0
+      { regs: mkRegs(1, 0), flags: { cf: false, zf: false, sf: false, of: false, pf: false, df: false }, mem: emptyMem }, // 1 -> CF=1, OF=0, ZF=0, SF=1
+      { regs: mkRegs(0, 0x80000000), flags: { cf: false, zf: false, sf: false, of: false, pf: false, df: false }, mem: emptyMem }, // INT64_MIN -> CF=1, OF=1, ZF=0, SF=1
+    ];
+    const outs = runBatchOnRealCpu("48 f7 df", "linear", cases);
+    assert.equal(outs[0]!.flags.cf, false);
+    assert.equal(outs[0]!.flags.of, false);
+    assert.equal(outs[0]!.flags.zf, true);
+    assert.equal(outs[1]!.flags.cf, true);
+    assert.equal(outs[1]!.flags.of, false);
+    assert.equal(outs[1]!.flags.sf, true);
+    assert.equal(outs[2]!.flags.cf, true);
+    assert.equal(outs[2]!.flags.of, true);
+    assert.equal(outs[2]!.flags.sf, true);
+  }
 });
