@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -711,4 +711,74 @@ test("linux-aarch64 offset propose works via CLI on --file and --project and ref
   );
   assert.equal(tbzOverflow.ok, false);
   assert.equal((tbzOverflow as OffsetProposalFailure).code, "disp32-overflow");
+});
+
+test("offset propose accepts matching --target wasm32-* on a wasm32 project and rejects mismatched targets", () => {
+  const dir = fresh();
+  mkdirSync(join(dir, "tests"), { recursive: true });
+  writeFileSync(join(dir, "intent.md"), "# Intent\n");
+  writeFileSync(join(dir, "tests", "public.json"), '{"cases":[]}\n');
+  const app = Buffer.alloc(64, 0x00);
+  app[0] = 0x41;
+  app[1] = 0x01;
+  app[2] = 0x0f;
+  writeFileSync(join(dir, "app"), app);
+  writeFileSync(
+    join(dir, "project.json"),
+    JSON.stringify({
+      schema: "zerolang-project-v1",
+      target: "wasm32-core",
+      abi: "zerolang-wasm32-leaf-v1",
+      ranges: [{ range_id: "fn0", file_offset: 0, capacity: 64, used_length: 3, allowed_edges: [] }],
+    }),
+  );
+
+  const matching = runCli([
+    "offset", "propose",
+    "--project", dir,
+    "--range", "fn0",
+    "--target", "wasm32-core",
+    "--at", "0",
+    "--expected", "41 01",
+    "--new", "41 01 01",
+    "--json",
+  ]);
+  assert.equal(matching.status, 0, matching.stdout + matching.stderr);
+  assert.equal(json(matching).ok, true);
+
+  const genericWasm = runCli([
+    "offset", "propose",
+    "--project", dir,
+    "--range", "fn0",
+    "--target", "wasm32",
+    "--at", "0",
+    "--expected", "41 01",
+    "--new", "41 01 01",
+    "--json",
+  ]);
+  assert.equal(genericWasm.status, 0, genericWasm.stdout + genericWasm.stderr);
+  assert.equal(json(genericWasm).ok, true);
+
+  const omitted = runCli([
+    "offset", "propose",
+    "--project", dir,
+    "--range", "fn0",
+    "--at", "0",
+    "--expected", "41 01",
+    "--new", "41 01 01",
+    "--json",
+  ]);
+  assert.equal(omitted.status, 0, omitted.stdout + omitted.stderr);
+  assert.equal(json(omitted).ok, true);
+
+  const mismatch = runCli([
+    "offset", "propose",
+    "--project", dir,
+    "--range", "fn0",
+    "--target", "linux-x86_64",
+    "--at", "0",
+    "--expected", "41 01",
+    "--new", "41 01 01",
+  ]);
+  assert.equal(mismatch.status, 2);
 });
