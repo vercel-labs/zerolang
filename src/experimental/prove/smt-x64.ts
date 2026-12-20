@@ -154,6 +154,10 @@ function sha256Bytes(bytes: readonly number[]): string {
   return "sha256:" + createHash("sha256").update(buf).digest("hex");
 }
 
+type ExecLoc =
+  | { kind: "at"; offset: number }
+  | { kind: "returned" };
+
 type SymState = {
   regs: Map<string, string>;
   mem: string;
@@ -161,7 +165,7 @@ type SymState = {
   zf: string;
   sf: string;
   of: string;
-  pc: number;
+  loc: ExecLoc;
   path: string[];
   decls: string[];
   defs: string[];
@@ -236,7 +240,7 @@ function cloneState(st: SymState): SymState {
     zf: st.zf,
     sf: st.sf,
     of: st.of,
-    pc: st.pc,
+    loc: st.loc,
     path: st.path.slice(),
     decls: st.decls.slice(),
     defs: st.defs.slice(),
@@ -265,7 +269,7 @@ function freshState(prefix: string, pc: number, nextSym: { n: number }, termBudg
   decls.push("(declare-const " + sf + " Bool)");
   decls.push("(declare-const " + of + " Bool)");
   return {
-    st: { regs, mem, cf, zf, sf, of, pc, path: [], decls: [], defs: [], nextSym, termBudget },
+    st: { regs, mem, cf, zf, sf, of, loc: { kind: "at", offset: pc }, path: [], decls: [], defs: [], nextSym, termBudget },
     decls,
   };
 }
@@ -399,7 +403,7 @@ function evalCond(st: SymState, cond: string): string | null {
 
 type StepResult = { ok: true; next: SymState[] } | { ok: false; code: string; message: string };
 
-function stepInsn(st: SymState, ins: DecodedInsn): StepResult {
+function stepInsn(st: SymState, ins: DecodedInsn, codeLen: number): StepResult {
   const op = ins.opName;
   const w = ins.opWidth;
   const nxt = ins.offset + ins.length;
@@ -407,37 +411,51 @@ function stepInsn(st: SymState, ins: DecodedInsn): StepResult {
 
   if (op === "nop") {
     const s = cloneState(st);
-    s.pc = nxt;
+    s.loc = { kind: "at", offset: nxt };
     return { ok: true, next: [s] };
   }
   if (op === "ret") {
     const s = cloneState(st);
-    s.pc = -1;
+    s.loc = { kind: "returned" };
     return { ok: true, next: [s] };
   }
   if (op === "jmp") {
     if (ins.branchTarget === null) return { ok: false, code: "prove-unmodeled-insn", message: `indirect jmp at 0x${ins.offset.toString(16)}` };
+    if (ins.branchTarget < 0 || ins.branchTarget >= codeLen) {
+      return {
+        ok: false,
+        code: "prove-invalid-target",
+        message: `jmp target ${String(ins.branchTarget)} at 0x${ins.offset.toString(16)} is outside routine slice [0, ${String(codeLen)})`,
+      };
+    }
     const s = cloneState(st);
-    s.pc = ins.branchTarget;
+    s.loc = { kind: "at", offset: ins.branchTarget };
     return { ok: true, next: [s] };
   }
   if (op === "jcc") {
     if (ins.condition === null || ins.branchTarget === null) {
       return { ok: false, code: "prove-unmodeled-insn", message: `malformed jcc at 0x${ins.offset.toString(16)}` };
     }
+    if (ins.branchTarget < 0 || ins.branchTarget >= codeLen) {
+      return {
+        ok: false,
+        code: "prove-invalid-target",
+        message: `jcc target ${String(ins.branchTarget)} at 0x${ins.offset.toString(16)} is outside routine slice [0, ${String(codeLen)})`,
+      };
+    }
     const c = evalCond(st, ins.condition);
     if (c === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled jcc condition '${ins.condition}'` };
     const t = cloneState(st);
     t.path.push(c);
-    t.pc = ins.branchTarget;
+    t.loc = { kind: "at", offset: ins.branchTarget };
     const f = cloneState(st);
     f.path.push("(not " + c + ")");
-    f.pc = nxt;
+    f.loc = { kind: "at", offset: nxt };
     return { ok: true, next: [t, f] };
   }
 
   const s = cloneState(st);
-  s.pc = nxt;
+  s.loc = { kind: "at", offset: nxt };
 
   if (op === "clc") { s.cf = "false"; return { ok: true, next: [s] }; }
   if (op === "stc") { s.cf = "true"; return { ok: true, next: [s] }; }
@@ -1212,6 +1230,7 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
 
 function runAcyclic(
   insnMap: Map<number, DecodedInsn>,
+  codeLen: number,
   start: SymState,
   stopOffsets: Set<number>,
 ): { ok: true; exits: SymState[] } | { ok: false; code: string; message: string } {
@@ -1220,41 +1239,53 @@ function runAcyclic(
   while (work.length > 0) {
     const item = work.pop() as { st: SymState; steps: number; seen: Set<number> };
     const st = item.st;
-    if (item.steps > 0 && (st.pc === -1 || stopOffsets.has(st.pc))) {
+    if (st.loc.kind === "returned") {
       exits.push(st);
       continue;
     }
-    if (item.seen.has(st.pc)) {
+    const off = st.loc.offset;
+    if (off < 0 || off >= codeLen) {
+      return {
+        ok: false,
+        code: "prove-invalid-target",
+        message: `execution target ${String(off)} is outside routine slice [0, ${String(codeLen)})`,
+      };
+    }
+    if (item.steps > 0 && stopOffsets.has(off)) {
+      exits.push(st);
+      continue;
+    }
+    if (item.seen.has(off)) {
       return {
         ok: false,
         code: "prove-missing-invariant",
-        message: `cycle reached offset 0x${st.pc.toString(16)} with no loop invariant in proof.json`,
+        message: `cycle reached offset 0x${off.toString(16)} with no loop invariant in proof.json`,
       };
     }
     if (item.steps >= MAX_ACYCLIC_STEPS) {
       return {
         ok: false,
         code: "prove-missing-invariant",
-        message: `symbolic execution exceeded ${String(MAX_ACYCLIC_STEPS)} steps near offset 0x${st.pc.toString(16)} (supply a loop invariant in proof.json)`,
+        message: `symbolic execution exceeded ${String(MAX_ACYCLIC_STEPS)} steps near offset 0x${off.toString(16)} (supply a loop invariant in proof.json)`,
       };
     }
-    const ins = insnMap.get(st.pc);
+    const ins = insnMap.get(off);
     if (ins === undefined) {
       return {
         ok: false,
         code: "prove-invalid-target",
-        message: `branch target 0x${st.pc.toString(16)} does not land on a decoded instruction`,
+        message: `branch target 0x${off.toString(16)} does not land on a decoded instruction`,
       };
     }
     const nextSeen = new Set<number>(item.seen);
-    nextSeen.add(st.pc);
-    const stepped = stepInsn(st, ins);
+    nextSeen.add(off);
+    const stepped = stepInsn(st, ins, codeLen);
     if (!stepped.ok) return stepped;
     if (st.termBudget.remaining < 0) {
       return {
         ok: false,
         code: "prove-term-budget",
-        message: `symbolic term size exceeded ${String(MAX_TERM_CHARS)} chars near offset 0x${st.pc.toString(16)}`,
+        message: `symbolic term size exceeded ${String(MAX_TERM_CHARS)} chars near offset 0x${off.toString(16)}`,
       };
     }
     for (let i = 0; i < stepped.next.length; i++) {
@@ -1733,19 +1764,20 @@ export function emitX64ProofVcs(
   }
 
   // Entry VCs: 0 -> {cutpoints, ret}
-  const entryRun = runAcyclic(insnMap, entry.st, stopOffsets);
+  const entryRun = runAcyclic(insnMap, bytes.length, entry.st, stopOffsets);
   if (!entryRun.ok) return entryRun;
   for (let i = 0; i < entryRun.exits.length; i++) {
     const ex = entryRun.exits[i] as SymState;
     let goal: string | null = null;
     let tag = "ret";
-    if (ex.pc === -1) {
+    if (ex.loc.kind === "returned") {
       goal = lowerPost(ex);
     } else {
-      const inv = invByOffset.get(ex.pc);
-      if (inv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at 0x${ex.pc.toString(16)}` };
+      const dstOff = ex.loc.offset;
+      const inv = invByOffset.get(dstOff);
+      if (inv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at 0x${dstOff.toString(16)}` };
       goal = lowerInv(inv, ex);
-      tag = "inv_" + ex.pc.toString(16);
+      tag = "inv_" + dstOff.toString(16);
     }
     if (goal === null) {
       return termBudget.remaining < 0
@@ -1793,12 +1825,12 @@ export function emitX64ProofVcs(
           ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on ranking 0x${inv.offset.toString(16)}` }
           : { ok: false, code: "prove-lower-error", message: `cannot lower ranking at 0x${inv.offset.toString(16)}` };
       }
-      const lpRun = runAcyclic(insnMap, lp.st, stopOffsets);
+      const lpRun = runAcyclic(insnMap, bytes.length, lp.st, stopOffsets);
       if (!lpRun.ok) return lpRun;
       const targets = new Set<number>();
       for (let i = 0; i < lpRun.exits.length; i++) {
         const ex = lpRun.exits[i] as SymState;
-        if (ex.pc !== -1) targets.add(ex.pc);
+        if (ex.loc.kind === "at") targets.add(ex.loc.offset);
       }
       cutNodes.push(inv.offset);
       adj.set(inv.offset, targets);
@@ -1815,34 +1847,35 @@ export function emitX64ProofVcs(
         const ex = cr.exits[i] as SymState;
         let goal: string | null = null;
         let tag = "ret";
-        if (ex.pc === -1) {
+        if (ex.loc.kind === "returned") {
           goal = lowerPost(ex);
         } else {
-          const dstInv = invByOffset.get(ex.pc);
-          if (dstInv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at 0x${ex.pc.toString(16)}` };
+          const dstOff = ex.loc.offset;
+          const dstInv = invByOffset.get(dstOff);
+          if (dstInv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at 0x${dstOff.toString(16)}` };
           const postInv = lowerInv(dstInv, ex);
           if (postInv === null) {
             return termBudget.remaining < 0
-              ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on invariant 0x${ex.pc.toString(16)}` }
-              : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at 0x${ex.pc.toString(16)}` };
+              ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on invariant 0x${dstOff.toString(16)}` }
+              : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at 0x${dstOff.toString(16)}` };
           }
           // Every edge lying on ANY cycle in the cutpoint graph (self-loop or multi-cutpoint SCC)
           // MUST strictly decrease a well-founded unsigned 64-bit termination ranking measure.
-          const isCyclicEdge = ex.pc === inv.offset || (srcScc !== undefined && sccOf.get(ex.pc) === srcScc);
+          const isCyclicEdge = dstOff === inv.offset || (srcScc !== undefined && sccOf.get(dstOff) === srcScc);
           if (isCyclicEdge) {
             const postRank = lowerRank(dstInv, ex);
             if (cr.preRank === null || postRank === null) {
               return {
                 ok: false,
                 code: "prove-missing-ranking",
-                message: `cyclic cutpoint edge 0x${inv.offset.toString(16)} -> 0x${ex.pc.toString(16)} requires termination ranking measures on both cutpoints in proof.json`,
+                message: `cyclic cutpoint edge 0x${inv.offset.toString(16)} -> 0x${dstOff.toString(16)} requires termination ranking measures on both cutpoints in proof.json`,
               };
             }
             goal = "(and " + postInv + " (bvult " + postRank + " " + cr.preRank + "))";
           } else {
             goal = postInv;
           }
-          tag = "inv_" + ex.pc.toString(16);
+          tag = "inv_" + dstOff.toString(16);
         }
         if (goal === null) {
           return termBudget.remaining < 0

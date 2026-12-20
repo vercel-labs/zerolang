@@ -1715,5 +1715,27 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
       assert.equal(emBoolNoFlag.ok, false);
       if (!emBoolNoFlag.ok) assert.equal(emBoolNoFlag.code, "prove-invalid-bindings");
     }
+
+    // Security Review: relative branch to offset -1 (or any out-of-slice offset) must NOT alias a return sentinel!
+    if (u64IdSpecRes.ok) {
+      // `48 89 f8 eb fa`: mov rax, rdi; jmp rel8(-6) -> branchTarget = 3 + 2 - 6 = -1 (outside [0, 5))
+      const emJmpNeg1 = emitX64ProofVcs([0x48, 0x89, 0xf8, 0xeb, 0xfa], u64IdSpecRes.spec, null);
+      assert.equal(emJmpNeg1.ok, false);
+      if (!emJmpNeg1.ok) assert.equal(emJmpNeg1.code, "prove-invalid-target");
+
+      // `48 89 f8 48 85 ff 74 f7 c3`: mov rax, rdi; test rdi, rdi; je rel8(-9) -> branchTarget = 6 + 2 - 9 = -1; ret
+      const emJeNeg1 = emitX64ProofVcs([0x48, 0x89, 0xf8, 0x48, 0x85, 0xff, 0x74, 0xf7, 0xc3], u64IdSpecRes.spec, null);
+      assert.equal(emJeNeg1.ok, false);
+      if (!emJeNeg1.ok) assert.equal(emJeNeg1.code, "prove-invalid-target");
+
+      // Backward out-of-slice `jmp -2` (`48 89 f8 eb f9`) and forward out-of-slice `jmp 5` (`48 89 f8 eb 00`)
+      const emJmpNeg2 = emitX64ProofVcs([0x48, 0x89, 0xf8, 0xeb, 0xf9], u64IdSpecRes.spec, null);
+      assert.equal(emJmpNeg2.ok, false);
+      if (!emJmpNeg2.ok) assert.equal(emJmpNeg2.code, "prove-invalid-target");
+
+      const emJmpPastEnd = emitX64ProofVcs([0x48, 0x89, 0xf8, 0xeb, 0x00], u64IdSpecRes.spec, null);
+      assert.equal(emJmpPastEnd.ok, false);
+      if (!emJmpPastEnd.ok) assert.equal(emJmpPastEnd.code, "prove-invalid-target");
+    }
   }
 });
