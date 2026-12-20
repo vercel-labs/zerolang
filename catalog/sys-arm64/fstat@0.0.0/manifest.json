@@ -3,7 +3,6 @@
   "id": "sys-arm64/fstat",
   "version": "0.0.0",
   "files": {
-    "aarch64/code.bin": "sha256:10c1febb584bd7db9c6e5156a7917b5d194a142a7614d2334bac2ebe80290527",
     "aarch64/code.hex": "sha256:0cdda0696e2ba7c32be3bdb48fc4ebc6abf5545f1079d11fb91ded89ccf3c3ba",
     "aarch64/convention.md": "sha256:4c5fffd4bab157167476c03429d2e54b93e159b932cd8b708fd062b1db15bf7f",
     "aarch64/proof-card.md": "sha256:f01e8144ffc3eca98c5c23e4cd06b35c93ac1649751cdf7a94e6be4af50f5edd",
@@ -11,5 +10,5 @@
     "intent.md": "sha256:c7fb798b40b5e8de38b6781cb16309b3110c514b4b9274d077612e709691a250",
     "tests/public.json": "sha256:7eda17759afc553cb061885b31568ba0a8d70a36208ceb2457ca037493b3ba76"
   },
-  "bundle_digest": "sha256:8131a43cd12cba57bdf92e42ee0f1c36a501baaa7f6e2726824bc44a8aed76d8"
+  "bundle_digest": "sha256:77f8c958585b16acec96853b13513d92cab8180fb42f0afbec9b07375bce092b"
 }

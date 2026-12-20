@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
 
 type RngSpec = {
   id: string;
@@ -28,7 +28,7 @@ test("PR 5: all 4 rng/ bundles pass catalog validate and catalog verify", () => 
     const vRep = JSON.parse(valRes.stdout) as { ok: boolean; codeBytes: number; checkedFiles: number };
     assert.equal(vRep.ok, true, spec.id);
     assert.equal(vRep.codeBytes, spec.expectedBytes, spec.id);
-    assert.equal(vRep.checkedFiles, spec.hasRodata ? 8 : 7, spec.id);
+    assert.equal(vRep.checkedFiles, spec.hasRodata ? 7 : 6, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
     assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
@@ -166,7 +166,9 @@ for n in [(0,0,1,0), (0,0,-1,0), (0,1,0,0), (0.57735027, 0.57735027, 0.57735027,
 print("ALL_RNG_OK")
 `;
 
-  const res = spawnSync("python3", ["-c", pyScript, ROOT], { encoding: "utf8", timeout: 30_000 });
+  const res = withTempDecodedCatalog((tempRoot) =>
+    spawnSync("python3", ["-c", pyScript, tempRoot], { encoding: "utf8", timeout: 30_000 }),
+  );
   assert.equal(res.status, 0, `rng oracle failed: ${res.stdout}${res.stderr}`);
   assert.match(res.stdout, /ALL_RNG_OK/);
 });

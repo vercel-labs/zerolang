@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { checkReceipt, digestBytes, digestText, sealReceipt, type Receipt, type SealedReceipt } from "../src/receipt/receipt.ts";
 import { KEY_FILE, runCli } from "./harness.ts";
 import {
+  ARM64_PIE_ENVELOPE_SHA256,
   ENVELOPE_HEX,
   ENVELOPE_SHA256,
   LEAF_VA,
@@ -27,6 +28,7 @@ import {
   PIE_ENVELOPE_SHA256,
   PIE_ENVELOPE_VA,
   PIE_LEAF_VA,
+  inspectImageEnvelope,
   verifyElf,
   type AuthoredRange,
   type CatalogRange,
@@ -1417,4 +1419,72 @@ test("static PIE project receipts carry the pinned envelope digest and refuse al
   assert.equal((JSON.parse(brokenReceipt.stdout) as { code: string }).code, "stale-base");
   void digestText;
   void (stored.receipt as Receipt);
+});
+
+test("linux-aarch64 static PIE projects pin ARM64_PIE_ENVELOPE_SHA256 and refuse tampered envelope or padding bytes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-arm64-pie-"));
+  const created = runCli(["create", dir, "--template", "elf64-pie-arm64"]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  const app = bytesOf(readFileSync(join(dir, "app")));
+  const inspected = inspectImageEnvelope(app);
+  assert.equal(inspected.ok, true);
+  assert.equal(inspected.kind, "pinned");
+  if (inspected.kind === "pinned") {
+    assert.equal(inspected.digest, ARM64_PIE_ENVELOPE_SHA256);
+    assert.equal(inspected.vaddr, 0x1000);
+    assert.equal(inspected.bytes, 160);
+  }
+
+  const verifiedElf = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir]);
+  assert.equal(verifiedElf.status, 0, verifiedElf.stdout + verifiedElf.stderr);
+  const elfReport = JSON.parse(verifiedElf.stdout) as ElfVerifyResult;
+  assert.equal(elfReport.ok, true);
+  assert.equal(elfReport.elf.envelope.sha256, ARM64_PIE_ENVELOPE_SHA256);
+  assert.equal(elfReport.syscalls.length, 3);
+
+  const receiptCmd = runCli(["receipt", "--project", dir]);
+  assert.equal(receiptCmd.status, 0, receiptCmd.stdout + receiptCmd.stderr);
+  const receiptOut = JSON.parse(receiptCmd.stdout) as { ok: boolean; envelope_digest: string };
+  assert.equal(receiptOut.ok, true);
+  assert.equal(receiptOut.envelope_digest, ARM64_PIE_ENVELOPE_SHA256);
+
+  // Negative 1: altering a single byte of the pinned envelope is refused as elf-envelope.
+  const badEnv = app.slice();
+  badEnv[0x1004] = ((badEnv[0x1004] as number) ^ 0x01) & 0xff;
+  const badEnvFile = join(dir, "bad-env.elf");
+  writeFileSync(badEnvFile, Uint8Array.from(badEnv));
+  const rBadEnv = runCli(["verify-elf", "--elf", badEnvFile, "--project", dir]);
+  assert.equal(rBadEnv.status, 1);
+  assert.equal((JSON.parse(rBadEnv.stdout) as ElfVerifyResult).code, "elf-envelope");
+
+  // Negative 2: altering uncovered executable gap padding (brk #0) past the envelope is refused as elf-coverage.
+  const badGap = app.slice();
+  badGap[0x10a0] = 0x1f; // start of nop instead of brk #0
+  const badGapFile = join(dir, "bad-gap.elf");
+  writeFileSync(badGapFile, Uint8Array.from(badGap));
+  const rBadGap = runCli(["verify-elf", "--elf", badGapFile, "--project", dir]);
+  assert.equal(rBadGap.status, 1);
+  assert.equal((JSON.parse(rBadGap.stdout) as ElfVerifyResult).code, "elf-coverage");
+
+  // Negative 2b: altering slack padding inside leaf_main past used_length is refused as elf-padding.
+  const badSlack = app.slice();
+  badSlack[0x1108] = 0x1f;
+  const badSlackFile = join(dir, "bad-slack.elf");
+  writeFileSync(badSlackFile, Uint8Array.from(badSlack));
+  const rBadSlack = runCli(["verify-elf", "--elf", badSlackFile, "--project", dir]);
+  assert.equal(rBadSlack.status, 1);
+  assert.equal((JSON.parse(rBadSlack.stdout) as ElfVerifyResult).code, "elf-padding");
+
+  // Negative 3: unauthorized svc #0 inside leaf_main is refused by syscall policy.
+  const badSvc = app.slice();
+  badSvc[0x1100] = 0x01;
+  badSvc[0x1101] = 0x00;
+  badSvc[0x1102] = 0x00;
+  badSvc[0x1103] = 0xd4;
+  const badSvcFile = join(dir, "bad-svc.elf");
+  writeFileSync(badSvcFile, Uint8Array.from(badSvc));
+  const rBadSvc = runCli(["verify-elf", "--elf", badSvcFile, "--project", dir]);
+  assert.equal(rBadSvc.status, 1);
+  assert.equal((JSON.parse(rBadSvc.stdout) as ElfVerifyResult).code, "elf-syscall");
 });

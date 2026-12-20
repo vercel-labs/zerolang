@@ -1,0 +1,19 @@
+{
+  "with_source": true,
+  "verify": {
+    "status": 0,
+    "ok": true,
+    "code": "verified",
+    "waived_by": "first-byte",
+    "waivers": [
+      "first-byte",
+      "second-byte"
+    ]
+  },
+  "audit": {
+    "status": 0,
+    "ok": true,
+    "code": "audited",
+    "total_exceptions": 2
+  }
+}

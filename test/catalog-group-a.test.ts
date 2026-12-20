@@ -11,7 +11,7 @@ import { buildCfg } from "../src/verify/cfg.ts";
 import { crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
 
 type CatalogReport = {
   ok: boolean;
@@ -114,7 +114,7 @@ test("Group A: all 8 bundles pass `catalog validate --dir` and `--contract`", ()
     assert.equal(report.id, spec.id);
     assert.equal(report.version, spec.version);
     assert.equal(report.codeBytes, spec.expectedBytes);
-    assert.equal(report.checkedFiles, 7);
+    assert.equal(report.checkedFiles, 6);
     assert.deepEqual(report.errors, []);
 
     const contractRes = runCli(["catalog", "validate", "--contract", join(dir, "contract.json"), "--json"]);
@@ -128,15 +128,13 @@ test("Group A: all 8 bundles pass `catalog validate --dir` and `--contract`", ()
 test("Group A: all 8 routines match x86_64/code.hex, pass dual-decoder cross-check, CFG, and clobber audit", () => {
   for (const spec of GROUP_A_ROUTINES) {
     const dir = bundleDir(spec);
-    const binBuf = readFileSync(join(dir, "x86_64", "code.bin"));
     const hexText = readFileSync(join(dir, "x86_64", "code.hex"), "utf8");
     const parsedHex = parseHexInput(hexText);
     if (parsedHex.ok === false) {
       assert.fail(`${spec.id} x86_64/code.hex parse failed: ${parsedHex.error.message}`);
     }
 
-    assert.equal(binBuf.length, spec.expectedBytes, `${spec.id} code_bytes mismatch`);
-    assert.deepEqual(Array.from(binBuf), parsedHex.bytes, `${spec.id} x86_64/code.bin disagrees with x86_64/code.hex`);
+    assert.equal(parsedHex.bytes.length, spec.expectedBytes, `${spec.id} code_bytes mismatch`);
 
     const decoded = decodeLeaf(parsedHex.bytes);
     if (decoded.ok === false) {
@@ -675,10 +673,12 @@ counts["span_eq"] = {"public": pub_cnt, "hidden": hid_cnt}
 print(json.dumps(counts))
 `;
 
-  const run = spawnSync("python3", ["-c", pyScript, ROOT], {
-    encoding: "utf8",
-    timeout: 60_000,
-  });
+  const run = withTempDecodedCatalog((tempRoot) =>
+    spawnSync("python3", ["-c", pyScript, tempRoot], {
+      encoding: "utf8",
+      timeout: 60_000,
+    }),
+  );
   assert.equal(run.status, 0, `native oracle runner failed:\nstdout: ${run.stdout}\nstderr: ${run.stderr}`);
   const summary = JSON.parse(run.stdout.trim()) as Record<string, { public: number; hidden: number }>;
   for (const spec of GROUP_A_ROUTINES) {

@@ -20,7 +20,7 @@ import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { readRegularTextFileBounded } from "../src/evaluator.ts";
 import { verifyLeaf, type VerifyResult } from "../src/verify/index.ts";
 import { LEAF_PROFILE, REG64, REG_XMM, SIMD_PROFILE } from "../src/verify/isa-profile.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, readHexFile, runCli } from "./harness.ts";
 
 const VALID_SHA = "sha256:" + "d".repeat(64);
 const RODATA_16 = { sha256: "sha256:" + "1".repeat(64), bytes: 16, align: 16 };
@@ -441,7 +441,7 @@ test("SIMD catalog routines pass verifyLeaf under SIMD_PROFILE and all self_veri
     if (raw.ok === false) assert.fail(`${id}: ${raw.message}`);
     const validated = validateContract(raw.value);
     if (validated.ok === false) assert.fail(`${id}: contract rejected`);
-    const bytes = Array.from(readFileSync(join(dir, "x86_64", "code.bin")));
+    const bytes = Array.from(readHexFile(join(dir, "x86_64", "code.hex")));
     const res = verifyLeaf(bytes, SIMD_PROFILE, null, validated.value);
     assert.equal(res.ok, true, `${id}: ${res.code} ${res.message}`);
   }

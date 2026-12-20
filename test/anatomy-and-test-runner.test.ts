@@ -15,7 +15,9 @@ import {
   type CatalogItemKind,
   type ManifestFileEntry,
 } from "../src/catalog/schema.ts";
+import { readBundle } from "../src/catalog/place.ts";
 import { computeBundleDigest, sha256Buffer, validateBundleDir } from "../src/catalog/validate.ts";
+import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { discoverAnatomyProofTarget } from "../src/experimental/prove/anatomy.ts";
 import { resolveNodeExecutable, runProjectTestScripts } from "../src/test-runner/scripts.ts";
 import { zero } from "../packages/zerolang-test/index.ts";
@@ -571,7 +573,38 @@ test("PR #630 Security Review regressions (findings 1-3): clean env without rece
         "src/x86_64/memchr.hex",
       ]);
       assert.equal(validateBundleDir(tmp).ok, true);
-      // Now drop an unsealed root `contract.json` next to `manifest.json` without updating `bundle_digest`!
+      // Review thread PRRT_kwDOSejWrM7GoacC: a valid v2 routine bundle using `contracts/<name>.json` + `src/<arch>/<name>.hex`
+      // (with NO root `contract.json`) MUST pass BOTH `verifyCatalogBundle` and placement (`readBundle`) without crashing!
+      const v2Ver = verifyCatalogBundle(tmp, false);
+      assert.equal(v2Ver.ok, true, JSON.stringify(v2Ver));
+      assert.equal(v2Ver.id, "core/memchr");
+      const v2Place = readBundle(tmp);
+      assert.equal(v2Place.ok, true, JSON.stringify(v2Place));
+      if (v2Place.ok) {
+        assert.equal(v2Place.id, "core/memchr");
+        assert.equal(v2Place.contract.id, "core/memchr");
+        assert.ok(v2Place.bytes.length > 0);
+      }
+
+      // A v2 `kind: "set"` bundle with no root `contract.json` must fail cleanly with `contract-violation` (never throw ENOENT)
+      makeManifestV2(tmp, "set", "core/memchr_set", "0.0.0", [
+        "intent.md",
+        "contracts/memchr.json",
+        "src/x86_64/memchr.hex",
+      ]);
+      const setVer = verifyCatalogBundle(tmp, false);
+      assert.equal(setVer.ok, false);
+      assert.equal(setVer.code, "contract-violation");
+      const setPlace = readBundle(tmp);
+      assert.equal(setPlace.ok, false);
+      if (!setPlace.ok) assert.equal(setPlace.code, "contract-violation");
+
+      // Restore routine manifest and drop an unsealed root `contract.json` next to `manifest.json` without updating `bundle_digest`!
+      makeManifestV2(tmp, "routine", "core/memchr", "0.0.0", [
+        "intent.md",
+        "contracts/memchr.json",
+        "src/x86_64/memchr.hex",
+      ]);
       copyFileSync(join(ROOT, "catalog/core/memchr@0.0.0/contract.json"), join(tmp, "contract.json"));
       const unsealed = validateBundleDir(tmp);
       assert.equal(unsealed.ok, false, "Finding 3: unsealed root contract.json outside manifest.files must be rejected");

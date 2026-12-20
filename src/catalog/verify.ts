@@ -36,7 +36,7 @@ import { arm64AluBound, arm64ModifierBound } from "./alu.ts";
 import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
 import { validateContract, type ContractReturn, type RoutineContract, type SpanExpr } from "./schema.ts";
-import { sha256Buffer, validateBundleDir } from "./validate.ts";
+import { resolveSealedRoutinePaths, sha256Buffer, validateBundleDir } from "./validate.ts";
 
 export type CatalogVerifyFacts = {
   bytes: number;
@@ -2161,46 +2161,43 @@ function publicCases(dirPath: string | null, contract: RoutineContract, bytes: r
 }
 
 /** Runs full fail-closed static verification of a catalog bundle directory against its contract. */
-export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
+export function verifyCatalogBundle(dirPath: string, runCases: boolean = true): CatalogVerifyReport {
   const validated = validateBundleDir(dirPath);
   if (validated.ok === false) {
     return fail(validated.code, validated.message, validated.id, validated.version);
   }
 
-  const contractRaw = parseJson(readFileSync(join(dirPath, "contract.json"), "utf8"));
-  if (contractRaw.ok === false) {
-    return fail("contract-violation", contractRaw.message, validated.id, validated.version);
+  const resolved = resolveSealedRoutinePaths(dirPath);
+  if (resolved.ok === false) {
+    return fail(resolved.code, resolved.message, validated.id, validated.version);
   }
-  const contractRes = validateContract(contractRaw.value);
-  if (contractRes.ok === false) {
-    return fail("contract-violation", "contract validation failed", validated.id, validated.version);
-  }
-  const contract = contractRes.value;
+  const contract = resolved.contract;
   const arch = archById(contract.target) ?? DEFAULT_ARCH;
-  const binBuf = readFileSync(join(dirPath, arch.codeBinFile));
-  const bytes: number[] = [];
-  for (let i = 0; i < binBuf.length; i++) {
-    bytes.push(binBuf[i] as number);
+  const hexPath = join(dirPath, resolved.codeHexRelPath);
+  if (!existsSync(hexPath)) {
+    return fail("contract-violation", `${resolved.codeHexRelPath} is missing`, contract.id, contract.version);
   }
+  const parsedHex = parseHexInput(readFileSync(hexPath, "utf8"));
+  if (parsedHex.ok === false) {
+    return fail("bad-hex", `${resolved.codeHexRelPath} parse failed: ${parsedHex.error.message}`, contract.id, contract.version);
+  }
+  const bytes: number[] = parsedHex.bytes;
 
-  // If the hex view is present, verify exact byte parity with the binary file.
-  const hexPath = join(dirPath, arch.codeHexFile);
-  if (existsSync(hexPath)) {
-    const parsedHex = parseHexInput(readFileSync(hexPath, "utf8"));
-    if (parsedHex.ok === false) {
-      return fail("bad-hex", `${arch.codeHexFile} parse failed: ${parsedHex.error.message}`, contract.id, contract.version);
-    }
-    if (parsedHex.bytes.length !== bytes.length) {
-      return fail("catalog-digest-mismatch", `${arch.codeHexFile} length disagrees with ${arch.codeBinFile}`, contract.id, contract.version);
+  // Legacy bundles that still carry code.bin must match decoded code.hex byte-for-byte.
+  const binPath = join(dirPath, arch.codeBinFile);
+  if (existsSync(binPath)) {
+    const binBuf = readFileSync(binPath);
+    if (binBuf.length !== bytes.length) {
+      return fail("catalog-digest-mismatch", `${arch.codeBinFile} length disagrees with ${resolved.codeHexRelPath}`, contract.id, contract.version);
     }
     for (let i = 0; i < bytes.length; i++) {
-      if (parsedHex.bytes[i] !== bytes[i]) {
-        return fail("catalog-digest-mismatch", `${arch.codeHexFile} disagrees with ${arch.codeBinFile} at byte ${String(i)}`, contract.id, contract.version);
+      if ((binBuf[i] as number) !== bytes[i]) {
+        return fail("catalog-digest-mismatch", `${arch.codeBinFile} disagrees with ${resolved.codeHexRelPath} at byte ${String(i)}`, contract.id, contract.version);
       }
     }
   }
 
-  return verifyContractBytes(contract, bytes, dirPath);
+  return verifyContractBytes(contract, bytes, runCases ? dirPath : null);
 }
 
 /**

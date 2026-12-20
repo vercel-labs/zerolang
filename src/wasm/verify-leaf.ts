@@ -41,6 +41,7 @@ import {
   type WasmFuncType,
   type WasmLocalDecl,
   type WasmProfile,
+  type WasmRefType,
   type WasmValType,
 } from "./types.ts";
 
@@ -50,6 +51,7 @@ const I32_MIN = -0x80000000;
 const MAX_STEP_MAGNITUDE = 4096;
 const MAX_MODULE_VERIFY_WORK = 250_000;
 const MAX_CTRL_DEPTH = 256;
+const MAX_TABLE_ELEMENTS = 65536;
 
 const VAL_UNKNOWN = 0;
 const VAL_I32 = 0x7f;
@@ -75,11 +77,22 @@ export type WasmCallContext = {
   callees: readonly WasmCalleeSpec[];
 };
 
+export type WasmTableBound = {
+  elemType: WasmRefType;
+  min: number;
+  max: number | null;
+  isLocal: boolean;
+  /** True when the table may grow at runtime (via table.grow anywhere in the module or host growth on an exported table). */
+  canGrow?: boolean;
+};
+
 export type WasmLeafVerifyOptions = {
   profile?: WasmProfile;
   signature?: WasmFuncType;
   memoryPages?: number;
   callContext?: WasmCallContext | null;
+  tables?: readonly WasmTableBound[];
+  declaredFuncs?: readonly number[];
   /** Skip the second oracle decoder cross-check (defaults to false). */
   skipOracle?: boolean;
 };
@@ -145,7 +158,7 @@ type CmpMeta = {
 };
 
 type AbsVal = {
-  kind: "ptr" | "len" | "int" | "top";
+  kind: "ptr" | "len" | "int" | "ref" | "top";
   lo: number;
   hi: number;
   maxMinusLen: number | null;
@@ -157,6 +170,10 @@ type AbsVal = {
 
 function makeTop(): AbsVal {
   return { kind: "top", lo: 0, hi: U32_MAX, maxMinusLen: null, localIdx: -1, localVersion: -1, localOffset: 0, cmp: null };
+}
+
+function makeRef(localIdx = -1, localVersion = -1): AbsVal {
+  return { kind: "ref", lo: 0, hi: U32_MAX, maxMinusLen: null, localIdx, localVersion, localOffset: 0, cmp: null };
 }
 
 function makeInt(lo: number, hi: number, maxMinusLen: number | null = null, localIdx = -1, localOffset = 0, localVersion = -1): AbsVal {
@@ -210,6 +227,12 @@ function cloneAbs(v: AbsVal): AbsVal {
 }
 
 function joinAbs(a: AbsVal, b: AbsVal): AbsVal {
+  if (a.kind === "ref" && b.kind === "ref") {
+    return makeRef(a.localIdx === b.localIdx ? a.localIdx : -1);
+  }
+  if (a.kind === "ref" || b.kind === "ref") {
+    return makeRef();
+  }
   if (a.kind === "top" || b.kind === "top") return makeTop();
   const maxMinusLen =
     a.maxMinusLen !== null && b.maxMinusLen !== null
@@ -244,6 +267,164 @@ function valTypeName(code: number): string {
   if (code === VAL_FUNCREF) return "funcref";
   if (code === VAL_EXTERNREF) return "externref";
   return "unknown";
+}
+
+function isRefTypeCode(code: number): boolean {
+  return code === VAL_FUNCREF || code === VAL_EXTERNREF;
+}
+
+function defaultAbsForType(code: number, localIdx = -1, localVersion = -1): AbsVal {
+  return isRefTypeCode(code) ? makeRef(localIdx, localVersion) : makeTop();
+}
+
+function isNumOrVecType(code: number): boolean {
+  return (
+    code === VAL_I32 ||
+    code === VAL_I64 ||
+    code === VAL_F32 ||
+    code === VAL_F64 ||
+    code === VAL_V128
+  );
+}
+
+function validateLeafConstExpr(
+  expr: readonly WasmInsn[],
+  expectedType: number,
+  importedGlobals: readonly { valType: WasmValType; mutable: boolean }[],
+  totalFuncs: number,
+  allowSimd: boolean,
+  label: string,
+): Failure | null {
+  if (expr.length === 0) {
+    return {
+      code: "wasm-invalid-const-expr",
+      message: `${label}: empty constant expression`,
+      offset: null,
+      bytesHex: null,
+      invariant: "type-safety",
+    };
+  }
+  const last = expr[expr.length - 1]!;
+  if (last.opcode !== WASM_END_BYTE) {
+    return {
+      code: "wasm-invalid-const-expr",
+      message: `${label}: constant expression missing closing end`,
+      offset: last.offset,
+      bytesHex: last.bytesHex,
+      invariant: "decoding",
+    };
+  }
+  if (expr.length !== 2) {
+    const insn = expr[0]!;
+    return {
+      code: "wasm-invalid-const-expr",
+      message: `${label}: constant expression must produce exactly one value`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "type-safety",
+    };
+  }
+  const insn = expr[0]!;
+  let actualType = VAL_UNKNOWN;
+  if (insn.opcode === 0x41) {
+    actualType = VAL_I32;
+  } else if (insn.opcode === 0x42) {
+    actualType = VAL_I64;
+  } else if (insn.opcode === 0x43) {
+    actualType = VAL_F32;
+  } else if (insn.opcode === 0x44) {
+    actualType = VAL_F64;
+  } else if (insn.opcode === 0xfd && insn.subOpcode === 12) {
+    if (!allowSimd) {
+      return {
+        code: "simd-disallowed",
+        message: `${label}: v128.const is disallowed by profile`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "allowlist",
+      };
+    }
+    actualType = VAL_V128;
+  } else if (insn.opcode === 0xd0) {
+    if (insn.imm.kind !== "reftype") {
+      return {
+        code: "wasm-invalid-immediate",
+        message: `${label}: expected reftype immediate for ref.null`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "decoding",
+      };
+    }
+    actualType = valTypeCode(insn.imm.refType);
+  } else if (insn.opcode === 0xd2) {
+    if (insn.imm.kind !== "u32") {
+      return {
+        code: "wasm-invalid-immediate",
+        message: `${label}: expected func index for ref.func`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "decoding",
+      };
+    }
+    if (insn.imm.value >= totalFuncs) {
+      return {
+        code: "wasm-unknown-func",
+        message: `${label}: unknown function index ${String(insn.imm.value)} in ref.func`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "type-safety",
+      };
+    }
+    actualType = VAL_FUNCREF;
+  } else if (insn.opcode === 0x23) {
+    if (insn.imm.kind !== "u32") {
+      return {
+        code: "wasm-invalid-immediate",
+        message: `${label}: expected global index for global.get`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "decoding",
+      };
+    }
+    const g = importedGlobals[insn.imm.value];
+    if (g === undefined) {
+      return {
+        code: "wasm-invalid-const-expr",
+        message: `${label}: global.get ${String(insn.imm.value)} in constant expression must reference an imported global`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "type-safety",
+      };
+    }
+    if (g.mutable) {
+      return {
+        code: "wasm-invalid-const-expr",
+        message: `${label}: global.get ${String(insn.imm.value)} in constant expression must reference an immutable global`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "type-safety",
+      };
+    }
+    actualType = valTypeCode(g.valType);
+  } else {
+    return {
+      code: "wasm-invalid-const-expr",
+      message: `${label}: opcode ${insn.mnemonic} is not allowed in constant expression`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "type-safety",
+    };
+  }
+  if (actualType !== expectedType) {
+    return {
+      code: "wasm-type-mismatch",
+      message: `${label}: constant expression type mismatch (expected ${valTypeName(expectedType)}, got ${valTypeName(actualType)})`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "type-safety",
+    };
+  }
+  return null;
 }
 
 function scalarMemInfo(op: number): { isStore: boolean; valType: number; maxAlign: number; width: number } {
@@ -578,6 +759,15 @@ function checkMemoryAccess(
   maxInputBytes: number,
   insn: WasmInsn,
 ): Failure | null {
+  if (addr.kind === "ref") {
+    return {
+      code: "opaque-ref-memory-access",
+      message: `${insn.mnemonic} cannot dereference an opaque reference value as linear memory`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "type-safety",
+    };
+  }
   if (memOffset < 0 || memOffset > U32_MAX) {
     return {
       code: "memory-wrap-unsafe",
@@ -652,6 +842,15 @@ function checkBulkMemoryRange(
   maxInputBytes: number,
   insn: WasmInsn,
 ): Failure | null {
+  if (base.kind === "ref" || count.kind === "ref") {
+    return {
+      code: "opaque-ref-memory-access",
+      message: `${insn.mnemonic} cannot use an opaque reference value as a linear memory operand`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "type-safety",
+    };
+  }
   if (count.kind === "top") {
     return {
       code: "memory-out-of-bounds",
@@ -909,7 +1108,8 @@ function refineLocalsFromCmp(
   ): void => {
     if (lIdx < 0 || lIdx >= locals.length) return;
     const cur = locals[lIdx]!;
-    if (cur.kind !== "int" && cur.kind !== "len") return;
+    const fromTop = cur.kind === "top";
+    if (cur.kind !== "int" && cur.kind !== "len" && !(fromTop && lOff === 0)) return;
     // Refuse refinement if `l + lOff` can wrap 32-bit unsigned arithmetic (unless `checkBoundedLoops`
     // has already proven wrap-safe induction for this loop back edge).
     if (!certifiedLoopLhsWrapSafe && ((lOff > 0 && cur.hi + lOff > U32_MAX) || (lOff < 0 && cur.lo + lOff < 0))) return;
@@ -944,6 +1144,7 @@ function refineLocalsFromCmp(
         }
       }
     }
+    if (fromTop && newHi >= U32_MAX && newMaxMinusLen === null) return;
     if (cur.kind === "len") {
       locals[lIdx] = makeLen(cur.lo, newHi, lIdx, cur.localVersion);
     } else {
@@ -1472,6 +1673,41 @@ type WasmMemoryBound = {
   maxPages: number;
 };
 
+function checkTableAccess(
+  idx: AbsVal,
+  tableSize: number,
+  insn: WasmInsn,
+): Failure | null {
+  if (idx.kind === "ref") {
+    return {
+      code: "wasm-type-mismatch",
+      message: `${insn.mnemonic} index cannot be an opaque reference value`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "type-safety",
+    };
+  }
+  if (tableSize <= 0) {
+    return {
+      code: "table-out-of-bounds",
+      message: `${insn.mnemonic} accesses empty table (size 0)`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "table-bounds",
+    };
+  }
+  if ((idx.kind === "int" || idx.kind === "len") && idx.hi < tableSize) {
+    return null;
+  }
+  return {
+    code: "table-out-of-bounds",
+    message: `${insn.mnemonic} index is not proven within local table size (${String(tableSize)})`,
+    offset: insn.offset,
+    bytesHex: insn.bytesHex,
+    invariant: "table-bounds",
+  };
+}
+
 function verifyFunctionBody(
   insns: readonly WasmInsn[],
   rawBytesLength: number,
@@ -1486,6 +1722,9 @@ function verifyFunctionBody(
   grantLeafAbiBounds: boolean,
   prebuiltCalleeMap: ReadonlyMap<number, WasmCalleeSpec> | null = null,
   workBudget: { remaining: number } | null = null,
+  moduleTables: readonly WasmTableBound[] = [],
+  totalFuncCount: number = 0,
+  declaredFuncs: ReadonlySet<number> | null = null,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowMemoryGrow = profile.memory.allowMemoryGrow;
@@ -1599,18 +1838,19 @@ function verifyFunctionBody(
   const initLocals = (): AbsVal[] => {
     const arr: AbsVal[] = [];
     for (let i = 0; i < localTypes.length; i++) {
+      const lt = localTypes[i] as number;
       if (i < sig.params.length) {
         if (isPtrLenAbi && i === 0) {
           arr.push(makePtr(0, 0, null, 0, 0));
         } else if (isPtrLenAbi && i === 1) {
           arr.push(makeLen(0, profile.maxInputBytes, 1, 0));
         } else {
-          arr.push(makeTop());
+          arr.push(defaultAbsForType(lt, i, 0));
         }
-      } else if (localTypes[i] === VAL_I32) {
+      } else if (lt === VAL_I32) {
         arr.push(makeInt(0, 0, null, i, 0, 0));
       } else {
-        arr.push(makeTop());
+        arr.push(defaultAbsForType(lt, i, 0));
       }
     }
     return arr;
@@ -1810,7 +2050,10 @@ function verifyFunctionBody(
           insn,
           "type-safety",
         );
-        return makeTop();
+        return defaultAbsForType(expect);
+      }
+      if (p.t === VAL_UNKNOWN && isRefTypeCode(expect)) {
+        return makeRef();
       }
       return p.a;
     };
@@ -1824,7 +2067,8 @@ function verifyFunctionBody(
 
     const pushValsTop = (ts: readonly number[], insn: WasmInsn): void => {
       for (let i = 0; i < ts.length; i++) {
-        push(ts[i] as number, makeTop(), insn);
+        const t = ts[i] as number;
+        push(t, defaultAbsForType(t), insn);
         if (failure !== null) return;
       }
     };
@@ -1852,8 +2096,22 @@ function verifyFunctionBody(
       }
       const params: number[] = [];
       const results: number[] = [];
-      for (let i = 0; i < ft.params.length; i++) params.push(valTypeCode(ft.params[i]!));
-      for (let i = 0; i < ft.results.length; i++) results.push(valTypeCode(ft.results[i]!));
+      for (let i = 0; i < ft.params.length; i++) {
+        const pt = ft.params[i]!;
+        if (pt === "v128" && !allowSimd) {
+          fail("simd-disallowed", "v128 block parameter type is disallowed by profile", insn, "allowlist");
+          return null;
+        }
+        params.push(valTypeCode(pt));
+      }
+      for (let i = 0; i < ft.results.length; i++) {
+        const rt = ft.results[i]!;
+        if (rt === "v128" && !allowSimd) {
+          fail("simd-disallowed", "v128 block result type is disallowed by profile", insn, "allowlist");
+          return null;
+        }
+        results.push(valTypeCode(rt));
+      }
       return { params, results };
     };
 
@@ -2038,7 +2296,8 @@ const MAX_LOOP_BACK_EDGES = 256;
                     return;
                   }
                 }
-                locals[lIdx] = localTypes[lIdx] === VAL_I32 ? makeInt(0, U32_MAX, null, lIdx, 0, ver) : makeTop();
+                const lt = localTypes[lIdx] as number;
+                locals[lIdx] = lt === VAL_I32 ? makeInt(0, U32_MAX, null, lIdx, 0, ver) : defaultAbsForType(lt, lIdx, ver);
               });
             }
           }
@@ -2302,6 +2561,13 @@ const MAX_LOOP_BACK_EDGES = 256;
             fail("wasm-type-mismatch", "br_table targets have different arities", insn, "type-safety");
             break;
           }
+          for (let j = 0; j < lt.length; j++) {
+            if (lt[j] !== defTypes[j]) {
+              fail("wasm-type-mismatch", "br_table targets have different types", insn, "type-safety");
+              break;
+            }
+          }
+          if (failure !== null) break;
         }
         if (failure !== null) break;
         popVals(defTypes, insn);
@@ -2355,6 +2621,10 @@ const MAX_LOOP_BACK_EDGES = 256;
         const v2 = pop(insn);
         const v1 = pop(insn);
         if (failure !== null) break;
+        if ((v1.t !== VAL_UNKNOWN && !isNumOrVecType(v1.t)) || (v2.t !== VAL_UNKNOWN && !isNumOrVecType(v2.t))) {
+          fail("wasm-type-mismatch", "untyped select does not accept reference types", insn, "type-safety");
+          break;
+        }
         if (v1.t !== VAL_UNKNOWN && v2.t !== VAL_UNKNOWN && v1.t !== v2.t) {
           fail("wasm-type-mismatch", "select operand types differ", insn, "type-safety");
           break;
@@ -2365,12 +2635,17 @@ const MAX_LOOP_BACK_EDGES = 256;
           fail("wasm-invalid-immediate", "typed select requires one value type", insn, "decoding");
           break;
         }
-        const vt = valTypeCode(insn.imm.valTypes[0]!);
+        const vtName = insn.imm.valTypes[0]!;
+        if (vtName === "v128" && !allowSimd) {
+          fail("simd-disallowed", "typed select with v128 is disallowed by profile", insn, "allowlist");
+          break;
+        }
+        const vt = valTypeCode(vtName);
         popExpect(VAL_I32, insn);
         const a2 = popExpect(vt, insn);
         const a1 = popExpect(vt, insn);
         if (failure !== null) break;
-        push(vt, joinAbs(a1, a2), insn);
+        push(vt, isRefTypeCode(vt) ? makeRef() : joinAbs(a1, a2), insn);
       } else if (op === 0x20 || op === 0x21 || op === 0x22) {
         if (insn.imm.kind !== "u32") {
           fail("wasm-invalid-immediate", "expected local index", insn, "decoding");
@@ -2383,7 +2658,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         }
         const lt = localTypes[idx] as number;
         if (op === 0x20) {
-          const cur = topCtrl().unreachable ? makeTop() : cloneAbs(locals[idx]!);
+          const cur = topCtrl().unreachable ? defaultAbsForType(lt) : cloneAbs(locals[idx]!);
           if (!topCtrl().unreachable) {
             cur.localIdx = idx;
             cur.localVersion = localVersions[idx] as number;
@@ -2396,7 +2671,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           if (!topCtrl().unreachable) {
             bumpLocalVersion(idx);
             const ver = localVersions[idx] as number;
-            const stored = cloneAbs(v);
+            const stored = isRefTypeCode(lt) ? makeRef(idx, ver) : cloneAbs(v);
             stored.localIdx = idx;
             stored.localVersion = ver;
             stored.localOffset = 0;
@@ -2408,14 +2683,14 @@ const MAX_LOOP_BACK_EDGES = 256;
           if (!topCtrl().unreachable) {
             bumpLocalVersion(idx);
             const ver = localVersions[idx] as number;
-            const stored = cloneAbs(v);
+            const stored = isRefTypeCode(lt) ? makeRef(idx, ver) : cloneAbs(v);
             stored.localIdx = idx;
             stored.localVersion = ver;
             stored.localOffset = 0;
             locals[idx] = stored;
             push(lt, cloneAbs(stored), insn);
           } else {
-            push(lt, makeTop(), insn);
+            push(lt, defaultAbsForType(lt), insn);
           }
         }
       } else if (op === 0x23) {
@@ -2428,7 +2703,8 @@ const MAX_LOOP_BACK_EDGES = 256;
           fail("wasm-unknown-global", `unknown global index ${String(insn.imm.value)}`, insn, "type-safety");
           break;
         }
-        push(valTypeCode(g.valType), makeTop(), insn);
+        const gt = valTypeCode(g.valType);
+        push(gt, defaultAbsForType(gt), insn);
       } else if (op === 0x24) {
         if (pureOnly) {
           fail("side-effect-disallowed", `pure profile ${profile.id} forbids global.set`, insn, "allowlist");
@@ -2449,8 +2725,44 @@ const MAX_LOOP_BACK_EDGES = 256;
         }
         popExpect(valTypeCode(g.valType), insn);
       } else if (op === 0x25 || op === 0x26) {
-        fail("opcode-not-allowed", `${insn.mnemonic} is disallowed in verified wasm leaves`, insn, "allowlist");
-        break;
+        if (insn.imm.kind !== "u32") {
+          fail("wasm-invalid-immediate", `expected table index for ${insn.mnemonic}`, insn, "decoding");
+          break;
+        }
+        const tblIdx = insn.imm.value;
+        const tbl = moduleTables[tblIdx];
+        if (tbl === undefined) {
+          fail("wasm-unknown-table", `unknown table index ${String(tblIdx)}`, insn, "type-safety");
+          break;
+        }
+        if (!tbl.isLocal) {
+          fail("table-import-disallowed", `${insn.mnemonic} requires a locally defined table (table ${String(tblIdx)} is imported)`, insn, "allowlist");
+          break;
+        }
+        const elemCode = valTypeCode(tbl.elemType);
+        if (op === 0x25) {
+          const idxVal = popExpect(VAL_I32, insn);
+          if (failure !== null) break;
+          const tblErr = checkTableAccess(idxVal, tbl.min, insn);
+          if (tblErr !== null && pass === 1) {
+            failure = tblErr;
+            break;
+          }
+          push(elemCode, makeRef(), insn);
+        } else {
+          if (pureOnly) {
+            fail("side-effect-disallowed", `pure profile ${profile.id} forbids table.set`, insn, "allowlist");
+            break;
+          }
+          popExpect(elemCode, insn);
+          const idxVal = popExpect(VAL_I32, insn);
+          if (failure !== null) break;
+          const tblErr = checkTableAccess(idxVal, tbl.min, insn);
+          if (tblErr !== null && pass === 1) {
+            failure = tblErr;
+            break;
+          }
+        }
       } else if (op >= 0x28 && op <= 0x3e) {
         if (insn.imm.kind !== "memarg") {
           fail("wasm-invalid-immediate", "expected memarg immediate", insn, "decoding");
@@ -2670,9 +2982,35 @@ const MAX_LOOP_BACK_EDGES = 256;
       } else if (op === 0xc2 || op === 0xc3 || op === 0xc4) {
         popExpect(VAL_I64, insn);
         if (failure === null) push(VAL_I64, makeTop(), insn);
-      } else if (op === 0xd0 || op === 0xd1 || op === 0xd2) {
-        fail("opcode-not-allowed", `reference opcode ${insn.mnemonic} is disallowed in verified wasm leaves`, insn, "allowlist");
-        break;
+      } else if (op === 0xd0) {
+        if (insn.imm.kind !== "reftype") {
+          fail("wasm-invalid-immediate", "expected reftype immediate for ref.null", insn, "decoding");
+          break;
+        }
+        push(valTypeCode(insn.imm.refType), makeRef(), insn);
+      } else if (op === 0xd1) {
+        const v = pop(insn);
+        if (failure !== null) break;
+        if (v.t !== VAL_UNKNOWN && !isRefTypeCode(v.t)) {
+          fail("wasm-type-mismatch", `type mismatch: ref.is_null requires reference type, got ${valTypeName(v.t)}`, insn, "type-safety");
+          break;
+        }
+        push(VAL_I32, makeInt(0, 1), insn);
+      } else if (op === 0xd2) {
+        if (insn.imm.kind !== "u32") {
+          fail("wasm-invalid-immediate", "expected func index for ref.func", insn, "decoding");
+          break;
+        }
+        const fnIdx = insn.imm.value;
+        if (fnIdx >= totalFuncCount) {
+          fail("wasm-unknown-func", `unknown function index ${String(fnIdx)} in ref.func`, insn, "type-safety");
+          break;
+        }
+        if (declaredFuncs === null || !declaredFuncs.has(fnIdx)) {
+          fail("wasm-undeclared-func-ref", `undeclared function reference ${String(fnIdx)} in ref.func`, insn, "type-safety");
+          break;
+        }
+        push(VAL_FUNCREF, makeRef(), insn);
       } else if (op === 0xfc) {
         const sub = insn.subOpcode;
         if (sub === 0 || sub === 1) {
@@ -2737,6 +3075,29 @@ const MAX_LOOP_BACK_EDGES = 256;
               failure = e1;
               break;
             }
+          }
+        } else if (sub === 16) {
+          if (insn.imm.kind !== "u32") {
+            fail("wasm-invalid-immediate", "expected table index for table.size", insn, "decoding");
+            break;
+          }
+          const tblIdx = insn.imm.value;
+          const tbl = moduleTables[tblIdx];
+          if (tbl === undefined) {
+            fail("wasm-unknown-table", `unknown table index ${String(tblIdx)}`, insn, "type-safety");
+            break;
+          }
+          if (!tbl.isLocal) {
+            fail("table-import-disallowed", `table.size requires a locally defined table (table ${String(tblIdx)} is imported)`, insn, "allowlist");
+            break;
+          }
+          const fixedByLimits = tbl.max !== null && tbl.max === tbl.min;
+          const mayGrow = !fixedByLimits && tbl.canGrow !== false;
+          if (mayGrow) {
+            const upper = tbl.max !== null ? (tbl.max > U32_MAX ? U32_MAX : tbl.max) : U32_MAX;
+            push(VAL_I32, makeInt(tbl.min, upper > tbl.min ? upper : tbl.min), insn);
+          } else {
+            push(VAL_I32, makeConst(tbl.min), insn);
           }
         } else {
           fail("opcode-not-allowed", `0xfc opcode ${insn.mnemonic} is disallowed in verified wasm leaves`, insn, "allowlist");
@@ -2935,7 +3296,8 @@ const MAX_LOOP_BACK_EDGES = 256;
                   : makeInt(0, U32_MAX, null, lenLocalIdx, 0),
               );
             } else if (loopMutatedLocals[li]!.has(k)) {
-              scratch.push(localTypes[k] === VAL_I32 ? makeInt(0, U32_MAX, null, k, 0) : makeTop());
+              const lt = localTypes[k] as number;
+              scratch.push(lt === VAL_I32 ? makeInt(0, U32_MAX, null, k, 0) : defaultAbsForType(lt, k, 0));
             } else if (existing !== undefined) {
               scratch.push(cloneAbs(existing));
             } else {
@@ -3164,6 +3526,24 @@ export function verifyWasmLeaf(
     oracleInfo = { used: true, name: WASM_ORACLE_NAME, checked: check.checkedInstructions };
   }
 
+  const leafTables = options.tables ?? [];
+  const leafDeclared = new Set<number>();
+  let leafTotalFuncs = 0;
+  if (options.callContext !== undefined && options.callContext !== null) {
+    if (options.callContext.selfIndex + 1 > leafTotalFuncs) leafTotalFuncs = options.callContext.selfIndex + 1;
+    for (let i = 0; i < options.callContext.callees.length; i++) {
+      const idx = options.callContext.callees[i]!.index;
+      if (idx + 1 > leafTotalFuncs) leafTotalFuncs = idx + 1;
+    }
+  }
+  if (options.declaredFuncs !== undefined) {
+    for (let i = 0; i < options.declaredFuncs.length; i++) {
+      const fnIdx = options.declaredFuncs[i] as number;
+      leafDeclared.add(fnIdx);
+      if (fnIdx + 1 > leafTotalFuncs) leafTotalFuncs = fnIdx + 1;
+    }
+  }
+
   const verified = verifyFunctionBody(
     decoded.insns,
     bytes.length,
@@ -3178,6 +3558,9 @@ export function verifyWasmLeaf(
     true,
     null,
     { remaining: MAX_MODULE_VERIFY_WORK },
+    leafTables,
+    leafTotalFuncs,
+    leafDeclared,
   );
   if (verified.ok === false) {
     return {
@@ -3281,8 +3664,11 @@ export function verifyWasmModuleLeaf(
   const mod: WasmDecodedModule = decoded.module;
   let importedFuncs = 0;
   const memories: WasmMemoryBound[] = [];
+  const allTables: WasmTableBound[] = [];
   const allFuncTypes: WasmFuncType[] = [];
+  const importedGlobals: { valType: WasmValType; mutable: boolean }[] = [];
   const allGlobals: { valType: WasmValType; mutable: boolean }[] = [];
+  const declaredFuncs = new Set<number>();
 
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
@@ -3309,6 +3695,14 @@ export function verifyWasmModuleLeaf(
       }
       allFuncTypes.push(impFt);
       importedFuncs += 1;
+    } else if (imp.desc.kind === "table") {
+      const lim = imp.desc.tableType.limits;
+      allTables.push({
+        elemType: imp.desc.tableType.elemType,
+        min: lim.min,
+        max: lim.max,
+        isLocal: false,
+      });
     } else if (imp.desc.kind === "memory") {
       const memCheck = validateWasmMemoryLimits(imp.desc.memoryType.limits, profile);
       if (memCheck.ok === false) {
@@ -3326,6 +3720,7 @@ export function verifyWasmModuleLeaf(
           imp.desc.memoryType.limits.max !== null ? imp.desc.memoryType.limits.max : profile.memory.maxPages,
       });
     } else if (imp.desc.kind === "global") {
+      importedGlobals.push(imp.desc.globalType);
       allGlobals.push(imp.desc.globalType);
     }
   }
@@ -3371,14 +3766,301 @@ export function verifyWasmModuleLeaf(
     }
     allFuncTypes.push(ft);
   }
+
+  for (let i = 0; i < mod.tables.length; i++) {
+    const tt = mod.tables[i]!;
+    if (
+      !Number.isInteger(tt.limits.min) ||
+      tt.limits.min < 0 ||
+      tt.limits.min > MAX_TABLE_ELEMENTS ||
+      (tt.limits.max !== null && (!Number.isInteger(tt.limits.max) || tt.limits.max < 0 || tt.limits.min > tt.limits.max))
+    ) {
+      return {
+        ...base,
+        code: "wasm-table-limit-invalid",
+        message: `table ${String(i)}: invalid table limits`,
+        violatedInvariant: "type-safety",
+        oracle: oracleInfo,
+      };
+    }
+    allTables.push({
+      elemType: tt.elemType,
+      min: tt.limits.min,
+      max: tt.limits.max,
+      isLocal: true,
+    });
+  }
+
   for (let i = 0; i < mod.globals.length; i++) {
-    allGlobals.push(mod.globals[i]!.globalType);
+    const g = mod.globals[i]!;
+    if (g.globalType.valType === "v128" && !profile.simd) {
+      return {
+        ...base,
+        code: "simd-disallowed",
+        message: `global ${String(i)}: v128 global is disallowed by profile`,
+        violatedInvariant: "allowlist",
+        oracle: oracleInfo,
+      };
+    }
+    const initErr = validateLeafConstExpr(
+      g.init,
+      valTypeCode(g.globalType.valType),
+      importedGlobals,
+      allFuncTypes.length,
+      profile.simd,
+      `global ${String(i)}`,
+    );
+    if (initErr !== null) {
+      return {
+        ...base,
+        code: initErr.code,
+        message: initErr.message,
+        offset: initErr.offset,
+        bytesHex: initErr.bytesHex,
+        violatedInvariant: initErr.invariant,
+        oracle: oracleInfo,
+      };
+    }
+    for (let k = 0; k < g.init.length; k++) {
+      const insn = g.init[k]!;
+      if (insn.opcode === 0xd2 && insn.imm.kind === "u32") {
+        declaredFuncs.add(insn.imm.value);
+      }
+    }
+    allGlobals.push(g.globalType);
+  }
+
+  const seenExports = new Set<string>();
+  const exportedTables = new Set<number>();
+  for (let i = 0; i < mod.exports.length; i++) {
+    const exp = mod.exports[i]!;
+    if (seenExports.has(exp.name)) {
+      return {
+        ...base,
+        code: "wasm-duplicate-export",
+        message: `duplicate export name "${exp.name}"`,
+        violatedInvariant: "type-safety",
+        oracle: oracleInfo,
+      };
+    }
+    seenExports.add(exp.name);
+    if (exp.kind === "func") {
+      if (exp.index >= allFuncTypes.length) {
+        return {
+          ...base,
+          code: "wasm-unknown-func",
+          message: `export "${exp.name}": unknown func ${String(exp.index)}`,
+          violatedInvariant: "type-safety",
+          oracle: oracleInfo,
+        };
+      }
+      declaredFuncs.add(exp.index);
+    } else if (exp.kind === "table") {
+      if (exp.index >= allTables.length) {
+        return {
+          ...base,
+          code: "wasm-unknown-table",
+          message: `export "${exp.name}": unknown table ${String(exp.index)}`,
+          violatedInvariant: "type-safety",
+          oracle: oracleInfo,
+        };
+      }
+      exportedTables.add(exp.index);
+    } else if (exp.kind === "memory" && exp.index >= memories.length) {
+      return {
+        ...base,
+        code: "wasm-unknown-memory",
+        message: `export "${exp.name}": unknown memory ${String(exp.index)}`,
+        violatedInvariant: "type-safety",
+        oracle: oracleInfo,
+      };
+    } else if (exp.kind === "global" && exp.index >= allGlobals.length) {
+      return {
+        ...base,
+        code: "wasm-unknown-global",
+        message: `export "${exp.name}": unknown global ${String(exp.index)}`,
+        violatedInvariant: "type-safety",
+        oracle: oracleInfo,
+      };
+    }
   }
 
   const workBudget = { remaining: MAX_MODULE_VERIFY_WORK };
+
+  for (let i = 0; i < mod.elements.length; i++) {
+    const el = mod.elements[i]!;
+    const elType = valTypeCode(el.refType);
+    if (el.mode === "active") {
+      const tblIdx = el.tableIndex ?? 0;
+      const tbl = allTables[tblIdx];
+      if (tbl === undefined) {
+        return {
+          ...base,
+          code: "wasm-unknown-table",
+          message: `element ${String(i)}: unknown table ${String(tblIdx)}`,
+          violatedInvariant: "type-safety",
+          oracle: oracleInfo,
+        };
+      }
+      if (!tbl.isLocal) {
+        return {
+          ...base,
+          code: "table-import-disallowed",
+          message: `element ${String(i)}: active element segment targets imported table ${String(tblIdx)}`,
+          violatedInvariant: "allowlist",
+          oracle: oracleInfo,
+        };
+      }
+      if (valTypeCode(tbl.elemType) !== elType) {
+        return {
+          ...base,
+          code: "wasm-type-mismatch",
+          message: `element ${String(i)}: element type mismatch with table ${String(tblIdx)}`,
+          violatedInvariant: "type-safety",
+          oracle: oracleInfo,
+        };
+      }
+      if (el.offsetExpr === null) {
+        return {
+          ...base,
+          code: "wasm-invalid-const-expr",
+          message: `element ${String(i)}: active element segment missing offset expression`,
+          violatedInvariant: "decoding",
+          oracle: oracleInfo,
+        };
+      }
+      workBudget.remaining -= 1 + el.offsetExpr.length;
+      if (workBudget.remaining < 0) {
+        return {
+          ...base,
+          code: "wasm-verify-budget",
+          message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+          violatedInvariant: "capacity",
+          oracle: oracleInfo,
+        };
+      }
+      const offErr = validateLeafConstExpr(
+        el.offsetExpr,
+        VAL_I32,
+        importedGlobals,
+        allFuncTypes.length,
+        profile.simd,
+        `element ${String(i)} offset`,
+      );
+      if (offErr !== null) {
+        return {
+          ...base,
+          code: offErr.code,
+          message: offErr.message,
+          offset: offErr.offset,
+          bytesHex: offErr.bytesHex,
+          violatedInvariant: offErr.invariant,
+          oracle: oracleInfo,
+        };
+      }
+    }
+    if (el.funcIndices !== null) {
+      if (el.refType !== "funcref") {
+        return {
+          ...base,
+          code: "wasm-type-mismatch",
+          message: `element ${String(i)}: function index list requires funcref element type`,
+          violatedInvariant: "type-safety",
+          oracle: oracleInfo,
+        };
+      }
+      workBudget.remaining -= el.funcIndices.length;
+      if (workBudget.remaining < 0) {
+        return {
+          ...base,
+          code: "wasm-verify-budget",
+          message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+          violatedInvariant: "capacity",
+          oracle: oracleInfo,
+        };
+      }
+      for (let j = 0; j < el.funcIndices.length; j++) {
+        const fnIdx = el.funcIndices[j] as number;
+        if (fnIdx >= allFuncTypes.length) {
+          return {
+            ...base,
+            code: "wasm-unknown-func",
+            message: `element ${String(i)} item ${String(j)}: unknown function index ${String(fnIdx)}`,
+            violatedInvariant: "type-safety",
+            oracle: oracleInfo,
+          };
+        }
+        declaredFuncs.add(fnIdx);
+      }
+    }
+    if (el.initExprs !== null) {
+      for (let j = 0; j < el.initExprs.length; j++) {
+        const expr = el.initExprs[j]!;
+        workBudget.remaining -= 1 + expr.length;
+        if (workBudget.remaining < 0) {
+          return {
+            ...base,
+            code: "wasm-verify-budget",
+            message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+            violatedInvariant: "capacity",
+            oracle: oracleInfo,
+          };
+        }
+        const itemErr = validateLeafConstExpr(
+          expr,
+          elType,
+          importedGlobals,
+          allFuncTypes.length,
+          profile.simd,
+          `element ${String(i)} item ${String(j)}`,
+        );
+        if (itemErr !== null) {
+          return {
+            ...base,
+            code: itemErr.code,
+            message: itemErr.message,
+            offset: itemErr.offset,
+            bytesHex: itemErr.bytesHex,
+            violatedInvariant: itemErr.invariant,
+            oracle: oracleInfo,
+          };
+        }
+        for (let k = 0; k < expr.length; k++) {
+          const insn = expr[k]!;
+          if (insn.opcode === 0xd2 && insn.imm.kind === "u32") {
+            declaredFuncs.add(insn.imm.value);
+          }
+        }
+      }
+    }
+  }
+  if (mod.start !== null) {
+    const startFt = allFuncTypes[mod.start];
+    if (startFt === undefined) {
+      return {
+        ...base,
+        code: "wasm-unknown-func",
+        message: `start function ${String(mod.start)} out of range`,
+        violatedInvariant: "type-safety",
+        oracle: oracleInfo,
+      };
+    }
+    if (startFt.params.length !== 0 || startFt.results.length !== 0) {
+      return {
+        ...base,
+        code: "wasm-invalid-start",
+        message: "start function must have type () -> ()",
+        violatedInvariant: "type-safety",
+        oracle: oracleInfo,
+      };
+    }
+  }
+
   const calleesByIndex = new Map<number, WasmCalleeSpec>();
   const callAdj = new Map<number, number[]>();
   const internallyCalled = new Set<number>();
+  const grownTables = new Set<number>();
+  let allTablesGrow = false;
 
   for (let i = 0; i < importedFuncs; i++) {
     const ft = allFuncTypes[i]!;
@@ -3413,9 +4095,17 @@ export function verifyWasmModuleLeaf(
           internallyCalled.add(target);
         }
       }
+      if (insn.opcode === 0xfc && insn.subOpcode === 15) {
+        if (insn.imm.kind === "u32") {
+          grownTables.add(insn.imm.value);
+        } else {
+          allTablesGrow = true;
+        }
+      }
       if (
         (insn.opcode >= 0x36 && insn.opcode <= 0x3e) ||
         insn.opcode === 0x24 ||
+        insn.opcode === 0x26 ||
         insn.opcode === 0x40 ||
         (insn.opcode === 0xfc && (insn.subOpcode === 10 || insn.subOpcode === 11)) ||
         (insn.opcode === 0xfd && (insn.subOpcode === 11 || (insn.subOpcode !== null && insn.subOpcode >= 88 && insn.subOpcode <= 91)))
@@ -3427,7 +4117,14 @@ export function verifyWasmModuleLeaf(
     callAdj.set(fnIdx, calls);
   }
 
+  for (let ti = 0; ti < allTables.length; ti++) {
+    const tbl = allTables[ti]!;
+    const fixedByLimits = tbl.max !== null && tbl.max === tbl.min;
+    tbl.canGrow = !fixedByLimits && (allTablesGrow || grownTables.has(ti) || exportedTables.has(ti));
+  }
+
   const rootCodeIndices: number[] = [];
+  let selectedFuncIndex: number | null = null;
   if (options.funcSelector !== undefined && options.funcSelector !== null && options.funcSelector !== "") {
     const sel = options.funcSelector;
     let resolved = -1;
@@ -3452,6 +4149,13 @@ export function verifyWasmModuleLeaf(
         violatedInvariant: "decoding",
         oracle: oracleInfo,
       };
+    }
+    selectedFuncIndex = resolved;
+    if (mod.start !== null && mod.start >= importedFuncs && mod.start < importedFuncs + mod.codes.length) {
+      const startCi = mod.start - importedFuncs;
+      if (startCi !== resolved - importedFuncs) {
+        rootCodeIndices.push(startCi);
+      }
     }
     rootCodeIndices.push(resolved - importedFuncs);
   } else {
@@ -3653,6 +4357,9 @@ export function verifyWasmModuleLeaf(
       !internallyCalled.has(fnIdx),
       verifiedCalleeMap,
       workBudget,
+      allTables,
+      allFuncTypes.length,
+      declaredFuncs,
     );
     if (res.ok === false) {
       return {
@@ -3687,7 +4394,7 @@ export function verifyWasmModuleLeaf(
     message: `verified ${String(orderedCodeIndices.length)} wasm32 function(s) under profile ${profile.id}`,
     leaf: {
       ...base.leaf,
-      funcIndex: rootCodeIndices.length === 1 ? importedFuncs + (rootCodeIndices[0] as number) : null,
+      funcIndex: selectedFuncIndex !== null ? selectedFuncIndex : (rootCodeIndices.length === 1 ? importedFuncs + (rootCodeIndices[0] as number) : null),
     },
     facts: combined,
     oracle: oracleInfo,

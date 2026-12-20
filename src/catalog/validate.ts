@@ -10,6 +10,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { parseHexInput } from "../verify/parse-hex.ts";
 import { asObj, asString, objGet, parseJson, type JsonValue } from "./json.ts";
 const MAX_BUNDLE_FILE_BYTES = 16 * 1024 * 1024;
 
@@ -308,8 +309,12 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
 
   let checkedFiles = 0;
   let hasRodataInManifest = false;
+  let decodedCodeHex: Buffer | null = null;
+  let loadedCodeBin: Buffer | null = null;
+  let decodedRodataHex: Buffer | null = null;
+  let loadedRodataBin: Buffer | null = null;
   for (const entry of manifest.files) {
-    if (entry.path === arch.rodataBin) {
+    if (entry.path === arch.rodataHex || entry.path === arch.rodataBin) {
       hasRodataInManifest = true;
     }
     const full = join(dirPath, entry.path);
@@ -353,7 +358,33 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
         }
       }
     }
+    if (contract !== null && entry.path === arch.codeHexFile) {
+      const parsedHex = parseHexInput(data.toString("utf8"));
+      if (parsedHex.ok === false) {
+        issues.push({
+          path: "files." + arch.codeHexFile,
+          message: `${arch.codeHexFile} parse failed: ${parsedHex.error.message}`,
+        });
+      } else {
+        const rawBuf = Buffer.from(parsedHex.bytes);
+        decodedCodeHex = rawBuf;
+        const codeDigest = sha256Buffer(rawBuf);
+        if (rawBuf.length !== contract.code_bytes) {
+          issues.push({
+            path: "contract.code_bytes",
+            message: `${arch.codeHexFile} decodes to ${String(rawBuf.length)} bytes, contract declares ${String(contract.code_bytes)}`,
+          });
+        }
+        if (codeDigest !== contract.code_sha256) {
+          issues.push({
+            path: "contract.code_sha256",
+            message: `${arch.codeHexFile} decoded digest (${codeDigest}) disagrees with contract.code_sha256 (${contract.code_sha256})`,
+          });
+        }
+      }
+    }
     if (contract !== null && entry.path === arch.codeBinFile) {
+      loadedCodeBin = data;
       if (data.length !== contract.code_bytes) {
         issues.push({
           path: "contract.code_bytes",
@@ -367,7 +398,37 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
         });
       }
     }
+    if (contract !== null && entry.path === arch.rodataHex) {
+      if (contract.rodata === null) {
+        issues.push({ path: "contract.rodata", message: `manifest lists ${arch.rodataHex}, but contract.rodata is null` });
+      } else {
+        const parsedHex = parseHexInput(data.toString("utf8"));
+        if (parsedHex.ok === false) {
+          issues.push({
+            path: "files." + arch.rodataHex,
+            message: `${arch.rodataHex} parse failed: ${parsedHex.error.message}`,
+          });
+        } else {
+          const rawBuf = Buffer.from(parsedHex.bytes);
+          decodedRodataHex = rawBuf;
+          const rdDigest = sha256Buffer(rawBuf);
+          if (rawBuf.length !== contract.rodata.bytes) {
+            issues.push({
+              path: "contract.rodata.bytes",
+              message: `${arch.rodataHex} decodes to ${String(rawBuf.length)} bytes, contract declares ${String(contract.rodata.bytes)}`,
+            });
+          }
+          if (rdDigest !== contract.rodata.sha256) {
+            issues.push({
+              path: "contract.rodata.sha256",
+              message: `${arch.rodataHex} decoded digest (${rdDigest}) disagrees with contract.rodata.sha256 (${contract.rodata.sha256})`,
+            });
+          }
+        }
+      }
+    }
     if (contract !== null && entry.path === arch.rodataBin) {
+      loadedRodataBin = data;
       if (contract.rodata === null) {
         issues.push({ path: "contract.rodata", message: `manifest lists ${arch.rodataBin}, but contract.rodata is null` });
       } else {
@@ -387,8 +448,67 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
     }
   }
 
+  // Legacy bundles that still carry `code.bin` or `rodata.bin` (whether manifested or on disk)
+  // must match the decoded hex byte-for-byte, else fail closed.
+  if (decodedCodeHex !== null && loadedCodeBin === null) {
+    const diskBin = join(dirPath, arch.codeBinFile);
+    if (existsSync(diskBin)) {
+      const loaded = readContainedRegularFile(rootReal, diskBin);
+      if (loaded.ok === false) {
+        issues.push({ path: "files." + arch.codeBinFile, message: loaded.message });
+      } else {
+        loadedCodeBin = loaded.data;
+      }
+    }
+  }
+  if (decodedCodeHex !== null && loadedCodeBin !== null) {
+    let same = decodedCodeHex.length === loadedCodeBin.length;
+    if (same) {
+      for (let i = 0; i < decodedCodeHex.length; i++) {
+        if (decodedCodeHex[i] !== loadedCodeBin[i]) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (!same) {
+      issues.push({
+        path: "files." + arch.codeBinFile,
+        message: `digest mismatch: ${arch.codeBinFile} disagrees with decoded ${arch.codeHexFile}`,
+      });
+    }
+  }
+  if (decodedRodataHex !== null && loadedRodataBin === null) {
+    const diskRodataBin = join(dirPath, arch.rodataBin);
+    if (existsSync(diskRodataBin)) {
+      const loaded = readContainedRegularFile(rootReal, diskRodataBin);
+      if (loaded.ok === false) {
+        issues.push({ path: "files." + arch.rodataBin, message: loaded.message });
+      } else {
+        loadedRodataBin = loaded.data;
+      }
+    }
+  }
+  if (decodedRodataHex !== null && loadedRodataBin !== null) {
+    let same = decodedRodataHex.length === loadedRodataBin.length;
+    if (same) {
+      for (let i = 0; i < decodedRodataHex.length; i++) {
+        if (decodedRodataHex[i] !== loadedRodataBin[i]) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (!same) {
+      issues.push({
+        path: "files." + arch.rodataBin,
+        message: `digest mismatch: ${arch.rodataBin} disagrees with decoded ${arch.rodataHex}`,
+      });
+    }
+  }
+
   if (contract !== null && contract.rodata !== null && !hasRodataInManifest) {
-    issues.push({ path: "files." + arch.rodataBin, message: `contract declares rodata, but manifest does not list ${arch.rodataBin}` });
+    issues.push({ path: "files." + arch.rodataHex, message: `contract declares rodata, but manifest does not list ${arch.rodataHex}` });
   }
 
   const expectedBundleDigest = isV2
@@ -433,4 +553,115 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
     checkedFiles,
     errors: [],
   };
+}
+
+export type SealedRoutineResolution =
+  | { ok: true; contract: RoutineContract; contractRelPath: string; codeHexRelPath: string }
+  | { ok: false; code: string; message: string };
+
+/**
+ * Resolves the sealed contract and `.hex` source for a single-routine bundle directory
+ * (supporting both v1 `contract.json` + `<arch>/code.hex` and v2 `kind: "routine"` bundles
+ * using `contracts/<name>.json` + `src/<arch>/<name>.hex`), always verifying that both paths
+ * are explicitly sealed in `manifest.files` so unpinned files on disk are never trusted.
+ */
+export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolution {
+  let rootReal: string;
+  try {
+    rootReal = realpathSync(dirPath);
+  } catch (error) {
+    return { ok: false, code: "contract-violation", message: `cannot resolve bundle directory ${dirPath}: ${(error as Error).message}` };
+  }
+  const mLoaded = readContainedRegularFile(rootReal, join(dirPath, "manifest.json"));
+  if (mLoaded.ok === false) {
+    return { ok: false, code: "contract-violation", message: mLoaded.message };
+  }
+  const manifestRaw = parseJson(mLoaded.data.toString("utf8"));
+  if (manifestRaw.ok === false || manifestRaw.value.kind !== "obj") {
+    return { ok: false, code: "contract-violation", message: `invalid manifest.json in ${dirPath}` };
+  }
+  const mObj = manifestRaw.value;
+  const schemaIdx = mObj.keys.indexOf("schema");
+  const schemaVal = schemaIdx >= 0 ? mObj.values[schemaIdx] : undefined;
+  const isV2 = schemaVal !== undefined && schemaVal.kind === "str" && schemaVal.value === MANIFEST_SCHEMA_V2;
+  const kindIdx = mObj.keys.indexOf("kind");
+  const kindVal = kindIdx >= 0 ? mObj.values[kindIdx] : undefined;
+  const kind = kindVal !== undefined && kindVal.kind === "str" ? kindVal.value : "routine";
+
+  const filesIdx = mObj.keys.indexOf("files");
+  const filesVal = filesIdx >= 0 ? mObj.values[filesIdx] : undefined;
+  if (filesVal === undefined || filesVal.kind !== "obj") {
+    return { ok: false, code: "contract-violation", message: `manifest.json in ${dirPath} is missing files table` };
+  }
+  const sealedPaths = filesVal.keys;
+
+  let contractRelPath: string | null = null;
+  if (sealedPaths.indexOf("contract.json") >= 0) {
+    contractRelPath = "contract.json";
+  } else if (isV2 && kind === "routine") {
+    const nested: string[] = [];
+    for (let i = 0; i < sealedPaths.length; i++) {
+      const p = sealedPaths[i] as string;
+      if (p.startsWith("contracts/") && p.endsWith(".json")) nested.push(p);
+    }
+    if (nested.length === 1) {
+      contractRelPath = nested[0] as string;
+    } else {
+      return {
+        ok: false,
+        code: "contract-violation",
+        message: `v2 routine bundle ${dirPath} must seal exactly one contract in manifest.files (found ${String(nested.length)})`,
+      };
+    }
+  } else {
+    return {
+      ok: false,
+      code: "contract-violation",
+      message: `bundle ${dirPath} (kind=${kind}) does not seal a single routine contract in manifest.files`,
+    };
+  }
+
+  const cLoaded = readContainedRegularFile(rootReal, join(dirPath, contractRelPath));
+  if (cLoaded.ok === false) {
+    return { ok: false, code: "contract-violation", message: cLoaded.message };
+  }
+  const contractParsed = parseJson(cLoaded.data.toString("utf8"));
+  if (contractParsed.ok === false) {
+    return { ok: false, code: "contract-violation", message: contractParsed.message };
+  }
+  const contractChecked = validateContract(contractParsed.value);
+  if (contractChecked.ok === false) {
+    const first = contractChecked.errors[0];
+    const detail = first === undefined ? "invalid contract" : `${first.path}: ${first.message}`;
+    return { ok: false, code: "contract-violation", message: `${contractRelPath} invalid (${detail})` };
+  }
+  const contract = contractChecked.value;
+  const arch = archById(contract.target) ?? DEFAULT_ARCH;
+
+  let codeHexRelPath: string | null = null;
+  if (sealedPaths.indexOf(arch.codeHexFile) >= 0) {
+    codeHexRelPath = arch.codeHexFile;
+  } else if (isV2) {
+    const archDir = arch.id === "linux-aarch64" ? "aarch64" : "x86_64";
+    const srcPrefix = "src/" + archDir + "/";
+    const hexFiles: string[] = [];
+    for (let i = 0; i < sealedPaths.length; i++) {
+      const p = sealedPaths[i] as string;
+      if (p.startsWith(srcPrefix) && p.endsWith(".hex") && !p.endsWith(".rodata.hex")) {
+        hexFiles.push(p);
+      }
+    }
+    if (hexFiles.length === 1) {
+      codeHexRelPath = hexFiles[0] as string;
+    }
+  }
+  if (codeHexRelPath === null) {
+    return {
+      ok: false,
+      code: "contract-violation",
+      message: `bundle ${dirPath} does not seal ${arch.codeHexFile} or a unique src/<arch>/*.hex in manifest.files`,
+    };
+  }
+
+  return { ok: true, contract, contractRelPath, codeHexRelPath };
 }

@@ -19,7 +19,7 @@
  * a `zero.offsetPreview` request answer with the same field table, and neither carries an
  * edit: the bytes belong to the author.
  */
-import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
+import { archById, DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import {
   decodeOracleForArch,
   defaultProfileForArch,
@@ -83,6 +83,35 @@ export const PREVIEW_COMMAND = "zero.offsetPreview";
  * enough to show what a change costs, and the code actions and the command cover the rest.
  */
 const HOVER_DELTAS: readonly number[] = [-1, 1];
+const HOVER_DELTAS_ARM64: readonly number[] = [-4, 4];
+const PREVIEW_DELTAS_ARM64: readonly number[] = [-8, -4, 4, 8];
+
+/**
+ * Resolves the target architecture for a document from a leading `; target: <id>` or
+ * `# target: <id>` comment header, falling back to `fallback` when none is declared.
+ */
+export function archForDocument(text: string, fallback: ArchDescriptor = DEFAULT_ARCH): ArchDescriptor {
+  for (const raw of text.split("\n")) {
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      continue;
+    }
+    if (trimmed.startsWith(";") || trimmed.startsWith("#")) {
+      const body = trimmed.slice(1).trim();
+      const lower = body.toLowerCase();
+      if (lower.startsWith("target:")) {
+        const value = body.slice("target:".length).trim();
+        const found = archById(value);
+        if (found !== null) {
+          return found;
+        }
+      }
+      continue;
+    }
+    break;
+  }
+  return fallback;
+}
 
 /** The characters a label name is written with, from `source-map.ts`. */
 const WORD_CHARACTER = /[A-Za-z0-9_.]/;
@@ -491,12 +520,13 @@ export function hoverAt(
   // bytes and neither writes anything: a hover is a lens on the proof the verifier ran.
   const sections: string[] = [summary];
   const spanBytes = map.bytes.slice(span.startByte, span.endByte);
-  const flow = leafFlow(spanBytes);
+  const flow = leafFlow(spanBytes, defaultProfileForArch(arch));
   const state = flowStep(flow, insn.offset - span.startByte);
   if (state !== null) {
     sections.push("verifier state before this instruction:\n\n```\n" + state.join("\n") + "\n```");
   }
-  const previews = previewLines(span.startByte, spanBytes, insn.offset - span.startByte, insn.length, HOVER_DELTAS);
+  const hoverDeltas = arch.id === "linux-aarch64" ? HOVER_DELTAS_ARM64 : HOVER_DELTAS;
+  const previews = previewLines(span.startByte, spanBytes, insn.offset - span.startByte, insn.length, hoverDeltas, arch);
   if (previews.length > 0) {
     sections.push("length change preview, proposals only:\n\n" + previews.join("\n"));
   }
@@ -552,8 +582,9 @@ function previewLines(
   at: number,
   oldLength: number,
   deltas: readonly number[],
+  arch: ArchDescriptor = DEFAULT_ARCH,
 ): string[] {
-  const preview = previewLengthChanges({ bytes, at, old_length: oldLength, deltas, outside_shifts: true });
+  const preview = previewLengthChanges({ bytes, at, old_length: oldLength, deltas, outside_shifts: true }, arch);
   if (preview.ok === false) {
     return [];
   }
@@ -670,8 +701,13 @@ function rangeOfLabel(record: SourceLine, name: string): Range {
 }
 
 /** Where a label is defined, for a `textDocument/definition` request. */
-export function definitionAt(text: string, uri: string, position: Position): Location | null {
-  const map = analyze(text, uri).map;
+export function definitionAt(
+  text: string,
+  uri: string,
+  position: Position,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): Location | null {
+  const map = analyze(text, uri, arch).map;
   if (map === null) {
     return null;
   }
@@ -692,8 +728,9 @@ export function referencesAt(
   uri: string,
   position: Position,
   includeDeclaration: boolean,
+  arch: ArchDescriptor = DEFAULT_ARCH,
 ): Location[] {
-  const map = analyze(text, uri).map;
+  const map = analyze(text, uri, arch).map;
   if (map === null) {
     return [];
   }
@@ -830,8 +867,13 @@ function windowAt(map: ByteSourceMap, at: number, length: number): { startByte: 
  * each running `zero.offsetPreview` when chosen. An action carries no `edit`, so no
  * document is ever changed: the answer is text an author reads and bytes an author writes.
  */
-export function codeActionsAt(text: string, uri: string, range: Range): CodeAction[] {
-  const map = analyze(text, uri).map;
+export function codeActionsAt(
+  text: string,
+  uri: string,
+  range: Range,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): CodeAction[] {
+  const map = analyze(text, uri, arch).map;
   if (map === null) {
     return [];
   }
@@ -843,8 +885,9 @@ export function codeActionsAt(text: string, uri: string, range: Range): CodeActi
     return [];
   }
   const oldLength = selected.to - selected.from;
+  const deltas = arch.id === "linux-aarch64" ? PREVIEW_DELTAS_ARM64 : PREVIEW_DELTAS;
   const out: CodeAction[] = [];
-  for (const delta of PREVIEW_DELTAS) {
+  for (const delta of deltas) {
     const newLength = oldLength + delta;
     if (newLength < 0) {
       continue;
@@ -902,12 +945,16 @@ function previewCount(value: number | undefined): number | null {
  * request that names `new_hex` runs the same check `zero offset propose` runs and reports
  * the bytes the window would hold, still writing nothing.
  */
-export function offsetPreviewAt(text: string | null, request: OffsetPreviewRequest): OffsetPreviewAnswer {
+export function offsetPreviewAt(
+  text: string | null,
+  request: OffsetPreviewRequest,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): OffsetPreviewAnswer {
   const uri = request.uri;
   if (text === null) {
     return previewRefusal(uri, "document-not-open", "no document is open for " + uri, null);
   }
-  const map = analyze(text, uri).map;
+  const map = analyze(text, uri, arch).map;
   if (map === null) {
     return previewRefusal(uri, "parse", "the document does not parse as hex", null);
   }
@@ -956,7 +1003,7 @@ export function offsetPreviewAt(text: string | null, request: OffsetPreviewReque
       expected,
       replacement: replacementBytes,
       outside_shifts: true,
-    });
+    }, arch);
     if (proposed.ok === false) {
       return previewRefusal(uri, proposed.code, proposed.message, proposed.offset === null ? null : proposed.offset + span.startByte);
     }
@@ -998,7 +1045,7 @@ export function offsetPreviewAt(text: string | null, request: OffsetPreviewReque
     old_length: oldLength,
     deltas: [delta],
     outside_shifts: true,
-  });
+  }, arch);
   if (preview.ok === false) {
     return previewRefusal(uri, preview.code, preview.message, preview.offset === null ? null : preview.offset + span.startByte);
   }

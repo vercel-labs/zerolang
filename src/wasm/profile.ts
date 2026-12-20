@@ -12,13 +12,16 @@
 import { CONTEXT_RADIUS, type SourceContext, type SourceContextLine } from "../host/source-json.ts";
 import { lineAtOffset, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 import { decodeWasmInstructions } from "./decode.ts";
+import { checkWasmSourceImage } from "./source.ts";
 import {
   DEFAULT_LIMITS,
   F64_OUT,
   I64_OUT,
   decodeWasmModule,
+  externRefVal,
   f32BitsVal,
   f64BitsVal,
+  funcRefVal,
   i32Val,
   i64Val,
   instantiateModule,
@@ -405,6 +408,21 @@ export function parseProfileTypedArg(spec: string): WasmValue | null {
     const w3 = ((bytes[12] as number) | ((bytes[13] as number) << 8) | ((bytes[14] as number) << 16) | ((bytes[15] as number) << 24)) >>> 0;
     return v128Val(w0, w1, w2, w3);
   }
+  if (kind === "externref") {
+    if (raw === "null") return externRefVal(null);
+    if (raw.startsWith("0x") || raw.startsWith("0X")) {
+      const h = parseHexU32(raw);
+      return h === null ? null : externRefVal(h);
+    }
+    if (!/^[0-9]+$/.test(raw)) return null;
+    const n = Number.parseInt(raw, 10);
+    if (Number.isNaN(n) || n < 0 || n > 0xffffffff) return null;
+    return externRefVal(n);
+  }
+  if (kind === "funcref") {
+    if (raw === "null") return funcRefVal(null);
+    return null;
+  }
   return null;
 }
 
@@ -515,6 +533,16 @@ export function profileWasmModule(
     hotOffsets: [],
     ...extra,
   });
+
+  // A hot offset names the line its bytes came from, so the source and the module have
+  // to hold the same byte there. A source left over from another module is refused
+  // before the module runs.
+  if (sourceMap !== null) {
+    const problem = checkWasmSourceImage(rawBytes, sourceMap);
+    if (problem !== null) {
+      return failReport(problem.code, problem.code, problem.detail);
+    }
+  }
 
   const decoded = decodeWasmModule(rawBytes);
   if (!decoded.ok) {

@@ -18,7 +18,7 @@ import {
   type CatalogRange,
   type ElfVerifyResult,
 } from "../src/verify/elf.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, readHexFile, runCli } from "./harness.ts";
 
 function write16(buf: Uint8Array, at: number, value: number): void {
   buf[at] = value & 0xff;
@@ -205,7 +205,7 @@ test("standalone layout fails closed on invalid entry, uncovered bytes, raw sysc
   // An audited syscall exception is granted for the bytes of a verified catalog primitive,
   // not for a label, so the case uses the sys/exit bundle as shipped.
   const withAuditedSys = makeBase();
-  const auditedBytes = readFileSync(join(ROOT, "catalog/sys/exit@0.0.0/x86_64/code.bin"));
+  const auditedBytes = readHexFile(join(ROOT, "catalog/sys/exit@0.0.0/x86_64/code.hex"));
   for (let i = 0; i < auditedBytes.length; i++) {
     withAuditedSys[0x2000 + i] = auditedBytes[i] as number;
   }
