@@ -116,6 +116,18 @@ function invalidateOverlappingSlots(slots: Map<number, StackDeltaSlot>, writeOff
   }
 }
 
+function invalidateSlotsBelowRsp(slots: Map<number, StackDeltaSlot>, minValidOff: number): void {
+  const toDelete: number[] = [];
+  for (const [slotOff] of slots.entries()) {
+    if (slotOff < minValidOff) {
+      toDelete.push(slotOff);
+    }
+  }
+  for (let i = 0; i < toDelete.length; i++) {
+    slots.delete(toDelete[i] as number);
+  }
+}
+
 function isFullWidthGprDef(insn: DecodedInsn): boolean {
   return (
     (insn.opWidth === 64 && insn.dstSubReg === "full64") ||
@@ -132,6 +144,9 @@ function stepDelta(
 ): DeltaState {
   const next = copyDelta(s);
   const op = insn.opName;
+
+  // Enforce structural invariant: no tracked slot may ever lie below current `rsp`.
+  invalidateSlotsBelowRsp(next.slots, -flowState.frame.frameAlloc);
 
   // Stack push: record pushed register's delta at signed offset `-(frameAlloc + 8)`.
   if (op === "push" && insn.srcReg !== null) {
@@ -152,11 +167,14 @@ function stepDelta(
       next.regs[dIdx] = entry !== undefined && entry.width === 8 ? entry.delta : null;
     }
     invalidateOverlappingSlots(next.slots, slotOff, 8);
+    invalidateSlotsBelowRsp(next.slots, -(flowState.frame.frameAlloc - 8));
     return next;
   }
 
-  // Call: clobbers declared clobber + return registers; preserves callee-saved regs and caller frame slots.
+  // Call: clobbers declared clobber + return registers and invalidates everything below `rsp`
+  // (where the return address and callee frame live).
   if (insn.opClass === "call") {
+    invalidateSlotsBelowRsp(next.slots, -flowState.frame.frameAlloc);
     if (callTarget !== undefined) {
       const clob = callWritesRegs(callTarget.contract);
       for (let i = 0; i < clob.length; i++) {
@@ -165,6 +183,21 @@ function stepDelta(
       }
     } else {
       for (let i = 0; i < next.regs.length; i++) next.regs[i] = null;
+    }
+    return next;
+  }
+
+  // Stack pointer adjustment (`add rsp, imm` / `sub rsp, imm` / any other write to `rsp`):
+  // deallocating stack space MUST immediately invalidate all slots below the new `rsp`, and
+  // allocating fresh stack space MUST NOT resurrect stale deltas below the old `rsp`.
+  if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === arch.stackReg) {
+    if (op === "add" && insn.srcReg === null && insn.immediate !== null && insn.immediate >= 0) {
+      const newFrameAlloc = flowState.frame.frameAlloc - insn.immediate;
+      invalidateSlotsBelowRsp(next.slots, -newFrameAlloc);
+    } else if (op === "sub" && insn.srcReg === null && insn.immediate !== null && insn.immediate >= 0) {
+      invalidateSlotsBelowRsp(next.slots, -flowState.frame.frameAlloc);
+    } else {
+      next.slots.clear();
     }
     return next;
   }
@@ -197,7 +230,7 @@ function stepDelta(
   ) {
     const m = insn.memAccess[0]!;
     const writeOff = m.disp - flowState.frame.frameAlloc;
-    if (writeOff < 0) {
+    if (writeOff < 0 && writeOff >= -flowState.frame.frameAlloc) {
       const sIdx = archGprIndex(arch, archNormalizeReg(arch, insn.srcReg));
       const d = sIdx >= 0 ? (s.regs[sIdx] ?? null) : null;
       if (d !== null) next.slots.set(writeOff, { delta: d, width: m.width });
@@ -220,24 +253,29 @@ function stepDelta(
     const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
     const readOff = m.disp - flowState.frame.frameAlloc;
     if (dIdx >= 0) {
-      const entry = s.slots.get(readOff);
+      const entry = readOff >= -flowState.frame.frameAlloc ? next.slots.get(readOff) : undefined;
       next.regs[dIdx] = entry !== undefined && entry.width === m.width ? entry.delta : null;
     }
     return next;
   }
 
-  // Register-to-register copy (`mov` / `movzx` at 32/64-bit full zero-extending width).
+  // Exact value-preserving register-to-register `mov` ONLY (`movzx` and partial-width moves
+  // truncate bits and MUST clear delta!).
   if (
-    (op === "mov" || op === "movzx") &&
+    op === "mov" &&
     insn.memAccess.length === 0 &&
     insn.dstReg !== null &&
     insn.srcReg !== null &&
-    isFullWidthGprDef(insn)
+    isFullWidthGprDef(insn) &&
+    insn.srcSubReg === insn.dstSubReg
   ) {
     const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
     const sIdx = archGprIndex(arch, archNormalizeReg(arch, insn.srcReg));
     if (dIdx >= 0) {
-      next.regs[dIdx] = sIdx >= 0 ? (s.regs[sIdx] ?? null) : null;
+      const sv: RegVal = sIdx >= 0 ? (flowState.regs[sIdx] as RegVal) : { tag: "top" };
+      const exactCopy =
+        insn.opWidth === 64 || (insn.opWidth === 32 && isInt(sv) && sv.lo >= 0 && sv.hi <= 0xffffffff);
+      next.regs[dIdx] = exactCopy && sIdx >= 0 ? (s.regs[sIdx] ?? null) : null;
     }
     return next;
   }

@@ -488,4 +488,42 @@ test("negative: non-recursive callee stack budget, overwritten stack spills, and
     assert.equal(res.ok, false, "shr by 64 (masks to 0 on x86-64) must never count as measure decrease");
     assert.equal(res.code, "recursion-unbounded");
   }
+
+  // (d) Deallocated stack slot below rsp after `add rsp, 8` and `call helper` MUST NOT retain stale delta:
+  //     exact 60-byte repro (`add rsp, 8; call helper; sub rsp, 8; mov rdi, [rsp]; movzx edi, dil; call self`) -> recursion-unbounded!
+  {
+    const staleSlotCode: number[] = [
+      0x48, 0x83, 0xec, 0x08,       // 00: sub rsp, 8
+      0x48, 0x85, 0xff,             // 04: test rdi, rdi
+      0x74, 0x2c,                   // 07: jz base (0x35)
+      0x48, 0xff, 0xcf,             // 09: dec rdi
+      0x48, 0x89, 0x3c, 0x24,       // 0c: mov [rsp], rdi
+      0x48, 0x83, 0xc4, 0x08,       // 10: add rsp, 8  (deallocates [rsp]!)
+      0xe8, 0xe7, 0x01, 0x00, 0x00, // 14: call 0x1200 (helper overwrites old slot with return addr!)
+      0x48, 0x83, 0xec, 0x08,       // 19: sub rsp, 8  (re-allocates uninitialized slot!)
+      0x48, 0x8b, 0x3c, 0x24,       // 1d: mov rdi, [rsp]
+      0x40, 0x0f, 0xb6, 0xff,       // 21: movzx edi, dil
+      0x48, 0x83, 0xc4, 0x08,       // 25: add rsp, 8
+      0x48, 0x83, 0xff, 0x07,       // 29: cmp rdi, 7
+      0x77, 0x0a,                   // 2d: ja base (0x39 -> wait: 0x2f+0x0a=0x39: xor eax,eax; ret)
+      0xe8, 0xcc, 0xff, 0xff, 0xff, // 2f: call 0x1000
+      0xc3,                         // 34: ret
+      0x48, 0x83, 0xc4, 0x08,       // 35: add rsp, 8
+      0x31, 0xc0,                   // 39: xor eax, eax
+      0xc3,                         // 3b: ret
+    ];
+    const recC = makeRecContract("test/stale_slot", staleSlotCode.length, 8, 8, 16);
+    const helperC = makeRecContract("test/helper_noop", 16, 8, null, 8);
+    const ctx: CallContext = {
+      callerRangeId: "stale_slot",
+      callerVa: 0x1000,
+      targets: [
+        { rangeId: "stale_slot", entryVa: 0x1000, allowedOffsets: [0], contract: recC, callees: ["stale_slot", "helper_noop"] },
+        { rangeId: "helper_noop", entryVa: 0x1200, allowedOffsets: [0], contract: helperC, callees: [] },
+      ],
+    };
+    const res = verifyLeaf(staleSlotCode, FUNC_V2_PROFILE, ctx, recC);
+    assert.equal(res.ok, false, "stale stack delta surviving add rsp + call + movzx must fail closed");
+    assert.equal(res.code, "recursion-unbounded");
+  }
 });
