@@ -28,6 +28,7 @@ import {
   flagsMention,
   frameAccessRange,
   frameSlotDepth,
+  setFrameSpillSlot,
   gcdAlign,
   intVal,
   isInt,
@@ -347,9 +348,9 @@ function recordFrameStores(state: FlowState, insn: DecodedInsn, profile: LeafPro
         continue;
       }
       if (whole && stored !== null && depth === range.hi) {
-        state.frame.slots.set(depth, { kind: "spill", value: stored });
+        setFrameSpillSlot(state.frame, depth, stored);
       } else {
-        state.frame.slots.set(depth, { kind: "local" });
+        state.frame.slots.delete(depth);
       }
     }
   }
@@ -638,9 +639,9 @@ function recordArm64FrameStoreAt(
       continue;
     }
     if (whole && stored !== null && depth === range.hi) {
-      state.frame.slots.set(depth, { kind: "spill", value: stored });
+      setFrameSpillSlot(state.frame, depth, stored);
     } else {
-      state.frame.slots.set(depth, { kind: "local" });
+      state.frame.slots.delete(depth);
     }
   }
 }
@@ -1698,9 +1699,8 @@ function syncWalks(
   // to move them in the slot too. The slot holds the value the store left, not a fresh
   // copy of the register.
   if (after.frame.slots.size > 0) {
-    for (let depth = 8; depth <= after.frame.frameAlloc; depth += 8) {
-      const slot = after.frame.slots.get(depth);
-      if (slot === undefined || slot.kind !== "spill") {
+    for (const [depth, slot] of after.frame.slots.entries()) {
+      if (slot.kind !== "spill") {
         continue;
       }
       const synced = syncValueWalks(before, after, insn, writtenMask, slot.value, arch);

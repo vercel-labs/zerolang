@@ -54,6 +54,8 @@ export type SideEffectClass =
   | "syscall:write"
   | "syscall:exit"
   | "syscall:mmap_rw"
+  | "syscall:mprotect"
+  | "syscall:seccomp"
   | "syscall:futex"
   | "syscall:clone";
 
@@ -65,6 +67,8 @@ export const SIDE_EFFECT_CLASSES: readonly SideEffectClass[] = [
   "syscall:write",
   "syscall:exit",
   "syscall:mmap_rw",
+  "syscall:mprotect",
+  "syscall:seccomp",
   "syscall:futex",
   "syscall:clone",
 ];

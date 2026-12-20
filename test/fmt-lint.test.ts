@@ -495,6 +495,20 @@ test("lint takes --base the way lint-offsets does", () => {
   assert.equal((JSON.parse(bad.stderr) as { code: string }).code, "usage");
 });
 
+test("fmt --check quotes filenames with spaces or shell metacharacters in its repair suggestion", () => {
+  const tricky = tempFile("bad $(id);echo 'pwn'.hex", "31 C0\nC3\n");
+  const checked = runCli(["fmt", "--file", tricky, "--check"]);
+  assert.equal(checked.status, 1, checked.stdout + checked.stderr);
+  const report = JSON.parse(checked.stdout) as { ok: boolean; code: string; message: string };
+  assert.equal(report.ok, false);
+  assert.equal(report.code, "not-formatted");
+  const expectedQuoted = "'" + tricky.replace(/'/g, "'\\''") + "'";
+  assert.equal(
+    report.message,
+    "the source is not in canonical form; run zero fmt --file " + expectedQuoted,
+  );
+});
+
 /** The instruction-framed blocks in a markdown file, fenced out only by the `non-leaf` tag. */
 function framedBlocks(text: string): string[] {
   const lines = text.split("\n");
