@@ -5,6 +5,7 @@
     "dst": "r14",
     "offset": "rbx",
     "len": "r8",
+    "buf_len": "r9",
     "end": "rax",
     "src": "rsi"
   },

@@ -64,8 +64,8 @@ const HOST_O_CREAT: number = constants.O_CREAT;
 const HOST_O_EXCL: number = constants.O_EXCL;
 const HOST_O_TRUNC: number = constants.O_TRUNC;
 const HOST_O_APPEND: number = constants.O_APPEND;
-const HOST_O_NOFOLLOW: number = constants.O_NOFOLLOW ?? 0;
-const HOST_O_NONBLOCK: number = constants.O_NONBLOCK ?? 0;
+const HOST_O_NOFOLLOW: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const HOST_O_NONBLOCK: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const MAX_SYSCALL_IO_BYTES: number = 4 * 1024 * 1024;
 const MAX_GETDENTS_BYTES: number = 65536;
 

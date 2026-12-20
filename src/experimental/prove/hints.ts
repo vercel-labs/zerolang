@@ -8,7 +8,7 @@
 
 import { parseJson, type JsonValue } from "../../catalog/json.ts";
 import { parseExprForHints } from "./schema.ts";
-import type { RoutineSpec, SpecExpr, SpecSort } from "./types.ts";
+import type { RoutineSpec, SpecExpr, SpecSort, U65 } from "./types.ts";
 
 export const HINTS_SCHEMA = "zerolang-proof-hints-v1";
 export const MAX_CUTPOINTS = 64;
@@ -51,6 +51,10 @@ export type StackU8Assume = {
   expr: SpecExpr;
 };
 
+export type CalleeImplicitParam =
+  | { kind: "int"; reg: string; sort: SpecSort; min: U65 | null; max: U65 | null }
+  | { kind: "ptr"; reg: string; nullable: boolean; spanReg: string | null; spanSort: SpecSort | null; fixedSpan: number | null };
+
 /** Verified callee summary bound to a relative call or tail-call branch offset. */
 export type CalleeSummaryHint = {
   target: number;
@@ -58,6 +62,10 @@ export type CalleeSummaryHint = {
   clobbers: string[];
   requires: SpecExpr[];
   ensures: SpecExpr[];
+  /** Verified private stack bytes (`stackBytes + redZoneBytes`) used by the callee below entry `rsp`. */
+  stackBytes?: number;
+  /** Callee parameter bindings and implicit bounds/pointer preconditions from `calleeSpec.params`. */
+  implicitParams?: CalleeImplicitParam[];
 };
 
 export type ProofHints = {

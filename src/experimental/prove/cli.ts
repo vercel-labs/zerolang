@@ -15,19 +15,26 @@ import { join } from "node:path";
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
 import { decodeLeaf } from "../../verify/decode-x64.ts";
-import { FUNC_V2_PROFILE, profileById, verifyLeaf } from "../../verify/index.ts";
+import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates } from "../../verify/index.ts";
 import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
-import { parseProofHints, type CalleeSummaryHint, type ProofHints } from "./hints.ts";
+import { parseProofHints, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
+import {
+  verifySideChannelX64,
+  type CtModelId,
+  type SecretErasureStatus,
+  type SideChannelReceipt,
+  type SideChannelSuccess,
+} from "./side-channel/index.ts";
 import { emitWasm32ProofVcs } from "./smt-wasm32.ts";
 import { buildCalleeScalarBoundObligations, collectCalleeClobberRegs, emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, resolveParamRegBinding, type CalleeExpectedInputBinding, type X64ProveOptions } from "./smt-x64.ts";
 import { clampSolverTimeout, resolveSolver, runSmt2, type SolverChoice } from "./solver.ts";
-import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, type RoutineSpec, type SpecExpr, type SpecFold } from "./types.ts";
+import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, type RoutineSpec, type SpecExpr, type SpecFold, type SpecSort } from "./types.ts";
 
 const EXIT_OK = 0;
 const EXIT_REFUSED = 1;
@@ -503,6 +510,14 @@ function proveVerifiedCallee(
           if (pr.status !== "unsat") { allUnsat = false; break; }
         }
         if (allUnsat) r = { status: "unsat", ms: sumMs, detail: "unsat" };
+      } else if (vc.kind === "non_vacuity" && vc.qfParts !== undefined && vc.qfParts.length > 0) {
+        for (let p = 0; p < vc.qfParts.length; p++) {
+          const pr = runSmt2(resolved.solver, vc.qfParts[p] as string, Math.min(timeoutMs, 5000));
+          if (pr.status === "sat") {
+            r = pr;
+            break;
+          }
+        }
       }
       if (r === null) r = runSmt2(resolved.solver, vc.smt2, timeoutMs);
       const okVc = vc.kind === "non_vacuity" ? r.status === "sat" : r.status === "unsat";
@@ -543,12 +558,70 @@ function proveVerifiedCallee(
   for (let i = 0; i < cClob.clobbers.length; i++) {
     clobberSet.add(cClob.clobbers[i] as string);
   }
+  let calleeStackBytes = cParsedSpec.spec.stackBytes + cParsedSpec.spec.redZoneBytes;
   for (let i = 0; i < nestedCallees.length; i++) {
     const nc = nestedCallees[i] as CalleeSummaryHint;
     for (let j = 0; j < nc.clobbers.length; j++) clobberSet.add(nc.clobbers[j] as string);
+    const ncNeed = (nc.tailCall ? 0 : 8) + Math.max(nc.stackBytes ?? 0, 128);
+    if (ncNeed > calleeStackBytes) calleeStackBytes = ncNeed;
   }
+  const cDecMem = decodeLeaf(cBytes);
+  const calleeWritesMem =
+    !cDecMem.ok ||
+    cDecMem.insns.some((ins) => ins.opName === "push" || ins.memAccess.some((m) => m.kind === "write" || m.kind === "readwrite"));
   const provesMemUnchangedAll = cParsedSpec.spec.ensures.some((e) => e.op === "mem_unchanged_all");
-  if (!provesMemUnchangedAll) clobberSet.add("mem");
+  // `mem_unchanged_all` exempts `[rsp0 - privBytes, rsp0)`, so any callee with a non-zero
+  // private stack footprint or any memory-writing instruction clobbers memory.
+  if (!provesMemUnchangedAll || calleeStackBytes > 0 || calleeWritesMem) clobberSet.add("mem");
+
+  const implicitParams: CalleeImplicitParam[] = [];
+  for (let i = 0; i < cParsedSpec.spec.params.length; i++) {
+    const cp = cParsedSpec.spec.params[i] as (typeof cParsedSpec.spec.params)[number];
+    const bRes = resolveParamRegBinding(cParsedSpec.spec, cHints, cp.name);
+    if (!bRes.ok) {
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-callee-binding-mismatch", message: bRes.message }),
+        ),
+      };
+    }
+    if (cp.kind === "int") {
+      implicitParams.push({ kind: "int", reg: bRes.reg, sort: cp.sort, min: cp.min, max: cp.max });
+    } else {
+      let spanReg: string | null = null;
+      let spanSort: SpecSort | null = null;
+      if (cp.spanParam !== null) {
+        const spObj = cParsedSpec.spec.params.find((x) => x.name === cp.spanParam) ?? null;
+        const spBind = resolveParamRegBinding(cParsedSpec.spec, cHints, cp.spanParam);
+        if (!spBind.ok || spObj === null || spObj.kind !== "int") {
+          return {
+            ok: false,
+            result: jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "ERROR",
+                code: "prove-callee-binding-mismatch",
+                message: `callee pointer '${cp.name}' span param '${cp.spanParam}' has no valid register binding`,
+              }),
+            ),
+          };
+        }
+        spanReg = spBind.reg;
+        spanSort = spObj.sort;
+      }
+      implicitParams.push({
+        kind: "ptr",
+        reg: bRes.reg,
+        nullable: cp.nullable,
+        spanReg,
+        spanSort,
+        fixedSpan: cp.fixedSpan,
+      });
+    }
+  }
 
   // Map callee's proved additive fold specification onto caller's matching fold by slice additivity:
   //   F_callee(rdi, rsi) == F_caller(p, len) - F_caller(p, rdi - p)  when rdi >= p && (rdi - p) + rsi == len.
@@ -583,6 +656,7 @@ function proveVerifiedCallee(
   const pExpr: SpecExpr = { op: "param", name: pName };
   const lenExpr: SpecExpr = { op: "param", name: lenName };
   const offExpr: SpecExpr = { op: "bin", binOp: "sub", a: rdi, b: pExpr };
+  const preOffExpr: SpecExpr = { op: "bin", binOp: "sub", a: { op: "var", name: "__pre_rdi" }, b: pExpr };
 
   // Find caller state pointer if callee updates a state accumulator (`frame_outside` + `load_u64(post, state, 16)`)
   const stateFrame = cParsedSpec.spec.ensures.find((e) => e.op === "frame_outside");
@@ -590,6 +664,21 @@ function proveVerifiedCallee(
     { op: "cmp", cmpOp: "uge", a: rdi, b: pExpr },
     { op: "cmp", cmpOp: "ule", a: rsi, b: lenExpr },
     { op: "cmp", cmpOp: "eq", a: { op: "bin", binOp: "add", a: offExpr, b: rsi }, b: lenExpr },
+    // Prove the unread slice [rdi, rdi + rsi) still matches entry memory `s0_mem` before reusing
+    // the caller's fold over entry memory for the callee's postcondition.
+    {
+      op: "quant",
+      quant: "forall",
+      varName: "__slice_i",
+      lo: offExpr,
+      hi: lenExpr,
+      body: {
+        op: "cmp",
+        cmpOp: "eq",
+        a: { op: "load", width: 1, mem: "post", ptr: pName, off: { op: "var", name: "__slice_i" } },
+        b: { op: "load", width: 1, mem: "pre", ptr: pName, off: { op: "var", name: "__slice_i" } },
+      },
+    },
   ];
 
   const expectedInputBindings: CalleeExpectedInputBinding[] = [
@@ -644,7 +733,7 @@ function proveVerifiedCallee(
         op: "bin",
         binOp: "sub",
         a: { op: "fold_at", name: fName, index: lenExpr },
-        b: { op: "fold_at", name: fName, index: offExpr },
+        b: { op: "fold_at", name: fName, index: preOffExpr },
       },
     });
   } else if (stateFrame !== undefined && stateFrame.op === "frame_outside") {
@@ -746,6 +835,8 @@ function proveVerifiedCallee(
       clobbers: Array.from(clobberSet),
       requires,
       ensures,
+      stackBytes: calleeStackBytes,
+      implicitParams,
     },
   };
 }
@@ -895,6 +986,20 @@ function runSpecCheck(args: readonly string[]): ExperimentalResult {
   const loaded = loadSpecFromFlags(flags);
   if (!loaded.ok) return loaded.result;
   const sp = loaded.spec.spec;
+  const spSecrets = sp.secrets ?? null;
+  let declassifiedCount = 0;
+  if (spSecrets !== null) {
+    for (let i = 0; i < spSecrets.returns.length; i++) {
+      if ((spSecrets.returns[i] as (typeof spSecrets.returns)[number]).classification === "declassified") {
+        declassifiedCount += 1;
+      }
+    }
+    for (let i = 0; i < spSecrets.outputs.length; i++) {
+      if ((spSecrets.outputs[i] as (typeof spSecrets.outputs)[number]).classification === "declassified") {
+        declassifiedCount += 1;
+      }
+    }
+  }
   return jsonOut(
     EXIT_OK,
     JSON.stringify({
@@ -910,6 +1015,10 @@ function runSpecCheck(args: readonly string[]): ExperimentalResult {
       ensures: sp.ensures.length,
       stackBytes: sp.stackBytes,
       redZoneBytes: sp.redZoneBytes,
+      has_secrets: spSecrets !== null,
+      secret_params: spSecrets !== null ? spSecrets.params.length : 0,
+      declassified_count: declassifiedCount,
+      erase_memory_spans: spSecrets !== null ? spSecrets.erase.memory.length : 0,
     }),
   );
 }
@@ -1242,6 +1351,58 @@ function runProve(args: readonly string[]): ExperimentalResult {
     }
   }
 
+  const modeRaw = flagValue(flags, "mode") ?? "full";
+  if (modeRaw !== "full" && modeRaw !== "functional" && modeRaw !== "side-channel") {
+    return usageError("--mode must be one of full, functional, side-channel");
+  }
+  const proofMode: "full" | "functional" | "side-channel" = modeRaw;
+
+  const ctModelRaw = flagValue(flags, "ct-model") ?? "x86_64-doitm-v1";
+  if (ctModelRaw !== "x86_64-doitm-v1" && ctModelRaw !== "x86_64-no-mul-v1") {
+    return usageError("--ct-model must be one of x86_64-doitm-v1, x86_64-no-mul-v1");
+  }
+  const ctModel: CtModelId = ctModelRaw;
+
+  const contractSha256 = contractText !== null ? sha256Utf8(contractText) : null;
+
+  const hasSecrets = (parsedSpec.spec.secrets ?? null) !== null;
+
+  if (proofMode === "side-channel" && !hasSecrets) {
+    return jsonOut(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        verdict: "ERROR",
+        code: "prove-no-secrets-declared",
+        message: "--mode side-channel requires a 'secrets' block in spec.json",
+      }),
+    );
+  }
+  if (hasSecrets && proofMode !== "functional") {
+    if (targetRaw !== "linux-x86_64") {
+      return jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-unsupported-target",
+          message: `side-channel proofs currently support only --target linux-x86_64, got '${targetRaw}'`,
+        }),
+      );
+    }
+    if (parsedContract === null) {
+      return jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-contract-required",
+          message: "x86-64 side-channel proofs require --contract <path> as the single source of ABI bindings and disjoint_pairs",
+        }),
+      );
+    }
+  }
+
   const fragmentExits: number[] = [];
   for (let i = 0; i < fragmentExitRaws.length; i++) {
     const off = parseSignedOffsetStr(fragmentExitRaws[i] as string);
@@ -1255,7 +1416,11 @@ function runProve(args: readonly string[]): ExperimentalResult {
     return usageError("--smt-only may not be combined with --contract or --profile");
   }
 
+  let sideChannelOk: SideChannelSuccess | null = null;
   const verifiedCallees: CalleeSummaryHint[] = [];
+  if (targetRaw === "wasm32" && (calleeArgs.length > 0 || tailCalleeArgs.length > 0)) {
+    return usageError("--callee and --callee-tail are not supported for --target wasm32");
+  }
   if (targetRaw !== "wasm32") {
     for (let i = 0; i < calleeArgs.length; i++) {
       const cRes = proveVerifiedCallee(parsedSpec.spec, hints, hexBytes, start, calleeArgs[i] as string, false, solverChoice, timeoutMs, 0);
@@ -1269,7 +1434,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
     }
 
     if (!smtOnlyGate) {
-      const leafCheck = verifyLeaf(routineBytes, profile, null, parsedContract);
+      const leafCheck = verifyLeafWithStates(routineBytes, profile, null, parsedContract);
       if (!leafCheck.ok) {
         return jsonOut(
           EXIT_REFUSED,
@@ -1277,14 +1442,51 @@ function runProve(args: readonly string[]): ExperimentalResult {
             ok: false,
             verdict: "VERIFY_FAILED",
             code: "prove-verify-failed",
-            verify_code: leafCheck.code,
+            verify_code: leafCheck.result.code,
             profile: profile.id,
-            offset: leafCheck.offset,
-            bytes_hex: leafCheck.bytesHex,
-            violated_invariant: leafCheck.violatedInvariant,
-            message: leafCheck.message,
+            offset: leafCheck.result.offset,
+            bytes_hex: leafCheck.result.bytesHex,
+            violated_invariant: leafCheck.result.violatedInvariant,
+            message: leafCheck.result.message,
           }),
         );
+      }
+      if (hasSecrets && proofMode !== "functional") {
+        const scRes = verifySideChannelX64(
+          leafCheck.insns,
+          leafCheck.states,
+          parsedSpec.spec,
+          parsedContract as RoutineContract,
+          hints,
+          profile,
+          ctModel,
+        );
+        if (!scRes.ok) {
+          return jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "SIDE_CHANNEL_FAILED",
+              code: scRes.code,
+              proof_mode: proofMode,
+              profile: profile.id,
+              contract_sha256: contractSha256,
+              offset: scRes.offset,
+              bytes_hex: scRes.bytesHex,
+              op_name: scRes.opName,
+              violated_invariant: scRes.violatedInvariant,
+              detail: scRes.detail,
+              message: scRes.message,
+              side_channel: {
+                checked: true,
+                ok: false,
+                model: ctModel,
+                secret_erasure: "failed",
+              },
+            }),
+          );
+        }
+        sideChannelOk = scRes;
       }
     } else {
       const FORBIDDEN_SMT_ONLY_OPS = new Set<string>(["syscall", "cld", "std", "ud2", "hlt", "cli", "sti", "int", "int3", "sysenter", "sysexit"]);
@@ -1311,11 +1513,70 @@ function runProve(args: readonly string[]): ExperimentalResult {
     }
   }
 
+  const spec = parsedSpec.spec;
+  const specSecrets = spec.secrets ?? null;
+  const specSha256 = sha256Utf8(specFile.text);
+
+  function buildSideChannelReceipt(erasureStatus: SecretErasureStatus): SideChannelReceipt {
+    if (specSecrets === null) {
+      return { checked: false };
+    }
+    if (proofMode === "functional") {
+      return { checked: false, skipped_by_mode: true };
+    }
+    if (sideChannelOk === null) {
+      return { checked: false };
+    }
+    return {
+      checked: true,
+      ok: erasureStatus === "proved",
+      model: sideChannelOk.model,
+      assumed_cpu_feature: sideChannelOk.assumedCpuFeature,
+      cpu_timing_mode_attested: false,
+      latency_table_sha256: sideChannelOk.latencyTableSha256,
+      transfer_tables_sha256: sideChannelOk.transferTablesSha256,
+      constant_time: true,
+      secret_erasure: erasureStatus,
+      declassified: sideChannelOk.declassified,
+      erased_regs_checked: sideChannelOk.erasedRegsChecked,
+      erased_stack_bytes: sideChannelOk.erasedStackBytes,
+      erased_memory_spans: sideChannelOk.erasedMemorySpans,
+    };
+  }
+
+  // Side-channel-only mode with zero Tier-2 SMT erasure obligations needs no SMT solver.
+  if (proofMode === "side-channel" && sideChannelOk !== null && sideChannelOk.tier2EraseObligations.length === 0) {
+    const codeHashBuf = Buffer.alloc(routineBytes.length);
+    for (let i = 0; i < routineBytes.length; i++) codeHashBuf[i] = routineBytes[i] as number;
+    const codeSha = "sha256:" + createHash("sha256").update(codeHashBuf).digest("hex");
+    return jsonOut(
+      EXIT_OK,
+      JSON.stringify({
+        ok: true,
+        verdict: "SIDE_CHANNEL_PROVED",
+        code: "ok",
+        proof_mode: proofMode,
+        profile: profile.id,
+        code_bytes: routineBytes.length,
+        code_sha256: codeSha,
+        contract_sha256: contractSha256,
+        spec_sha256: specSha256,
+        hints_sha256: hintsSha256,
+        vc_set_sha256: null,
+        solver: "none",
+        solver_version: null,
+        vcs: [],
+        side_channel: buildSideChannelReceipt("proved"),
+      }),
+    );
+  }
+
   const effectiveProfileId = smtOnlyGate ? "smt-only" : profile.id;
 
   const proveOpts: X64ProveOptions = {};
   if (verifiedCallees.length > 0) proveOpts.verifiedCallees = verifiedCallees;
   if (fragmentExits.length > 0) proveOpts.fragmentExits = fragmentExits;
+  if (proofMode === "side-channel") proveOpts.eraseOnly = true;
 
   const emitted =
     targetRaw === "wasm32"
@@ -1328,6 +1589,8 @@ function runProve(args: readonly string[]): ExperimentalResult {
         ok: false,
         verdict: emitted.code === "prove-unmodeled-insn" ? "UNMODELED" : "ERROR",
         code: emitted.code,
+        proof_mode: proofMode,
+        contract_sha256: contractSha256,
         message: emitted.message,
       }),
     );
@@ -1342,26 +1605,28 @@ function runProve(args: readonly string[]): ExperimentalResult {
     }
   }
 
-  const specSha256 = sha256Utf8(specFile.text);
-
   if (solverChoice === "none") {
     const vcSummary = emitted.vcs.map((v) => ({ name: v.name, kind: v.kind, status: "emitted", ms: 0, sha256: v.sha256 }));
+    const hasPendingTier2 = sideChannelOk !== null && sideChannelOk.tier2EraseObligations.length > 0;
     return jsonOut(
       EXIT_OK,
       JSON.stringify({
         ok: true,
         verdict: "EMITTED",
         code: "ok",
+        proof_mode: proofMode,
         profile: effectiveProfileId,
         code_bytes: routineBytes.length,
         insn_count: emitted.insnCount,
         code_sha256: emitted.codeSha256,
+        contract_sha256: contractSha256,
         spec_sha256: specSha256,
         hints_sha256: hintsSha256,
         vc_set_sha256: emitted.vcSetSha256,
         solver: "none",
         solver_version: null,
         vcs: vcSummary,
+        side_channel: buildSideChannelReceipt(hasPendingTier2 ? "pending" : "proved"),
       }),
     );
   }
@@ -1372,7 +1637,12 @@ function runProve(args: readonly string[]): ExperimentalResult {
   }
 
   const vcReports: { name: string; kind: string; status: string; ms: number; sha256: string; detail?: string }[] = [];
-  let verdict = "PROVED";
+  let verdict =
+    proofMode === "side-channel"
+      ? "SIDE_CHANNEL_PROVED"
+      : proofMode === "functional" && hasSecrets
+        ? "FUNCTIONAL_PROVED"
+        : "PROVED";
   let code = "ok";
   for (let i = 0; i < emitted.vcs.length; i++) {
     const vc = emitted.vcs[i] as (typeof emitted.vcs)[number];
@@ -1390,6 +1660,14 @@ function runProve(args: readonly string[]): ExperimentalResult {
       }
       if (allUnsat) {
         r = { status: "unsat", ms: sumMs, detail: "unsat" };
+      }
+    } else if (vc.kind === "non_vacuity" && vc.qfParts !== undefined && vc.qfParts.length > 0) {
+      for (let p = 0; p < vc.qfParts.length; p++) {
+        const pr = runSmt2(resolved.solver, vc.qfParts[p] as string, Math.min(timeoutMs, 5000));
+        if (pr.status === "sat") {
+          r = pr;
+          break;
+        }
       }
     }
     if (r === null) {
@@ -1421,23 +1699,34 @@ function runProve(args: readonly string[]): ExperimentalResult {
     }
   }
 
-  const ok = verdict === "PROVED";
+  const ok = verdict === "PROVED" || verdict === "SIDE_CHANNEL_PROVED" || verdict === "FUNCTIONAL_PROVED";
+  const erasureStatus: SecretErasureStatus =
+    ok
+      ? "proved"
+      : verdict === "REFUTED"
+        ? "failed"
+        : sideChannelOk !== null && sideChannelOk.tier2EraseObligations.length > 0
+          ? "pending"
+          : "proved";
   return jsonOut(
     ok ? EXIT_OK : EXIT_REFUSED,
     JSON.stringify({
       ok,
       verdict,
       code,
+      proof_mode: proofMode,
       profile: effectiveProfileId,
       code_bytes: routineBytes.length,
       insn_count: emitted.insnCount,
       code_sha256: emitted.codeSha256,
+      contract_sha256: contractSha256,
       spec_sha256: specSha256,
       hints_sha256: hintsSha256,
       vc_set_sha256: emitted.vcSetSha256,
       solver: resolved.solver,
       solver_version: resolved.version,
       vcs: vcReports,
+      side_channel: buildSideChannelReceipt(erasureStatus),
     }),
   );
 }

@@ -8,10 +8,10 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
-const WASM_OPEN_FLAGS: number =
-  constants.O_RDONLY | (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
-const WASM_TEXT_OPEN_FLAGS: number =
-  WASM_OPEN_FLAGS | (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0);
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const WASM_OPEN_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
+const WASM_TEXT_OPEN_FLAGS: number = WASM_OPEN_FLAGS | O_NOFOLLOW_FLAG;
 
 /** Hard cap on UTF-8 bytes read for a `--source` hex file in `zero profile --wasm` and `zero fuzz --wasm`. */
 export const MAX_WASM_SOURCE_BYTES = 8 * 1024 * 1024;

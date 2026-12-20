@@ -10,7 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -3171,5 +3171,547 @@ test("soundness 3: SMT encoding refuses specs that divide or take remainder by z
         assert.equal(r.status, vc.kind === "non_vacuity" ? "sat" : "unsat", vc.name);
       }
     }
+  }
+});
+
+test("callee soundness: return-address slot [rsp-8] and callee stack window [rsp-16] havoced with CPU confirmation", () => {
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  if (!hasZ3) return;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-callee-stack-sound-"));
+  const guestBin = join(ROOT, "dist", "guest-exec");
+  const canRunCpu = process.platform === "linux" && process.arch === "x64" && existsSync(guestBin);
+  const runCpu = (code: Uint8Array, stdinBytes: Uint8Array = new Uint8Array(0)): { outcome: string; result?: string; signal?: number | null } => {
+    const codePath = join(tmpDir, `cpu-${String(Math.random()).slice(2)}.bin`);
+    const inPath = join(tmpDir, `in-${String(Math.random()).slice(2)}.bin`);
+    writeFileSync(codePath, code);
+    writeFileSync(inPath, stdinBytes);
+    const r = spawnSync(guestBin, [
+      "--code", codePath, "--stdin", inPath,
+      "--timeout-ms", "1000", "--cpu-ms", "1000", "--rss-bytes", "67108864",
+      "--stdout-cap", "4096", "--stderr-cap", "4096", "--allow-no-namespaces",
+    ], { encoding: "utf8" });
+    return JSON.parse(r.stdout) as { outcome: string; result?: string; signal?: number | null };
+  };
+  try {
+    const scalarHexPath = join(FIXTURES, "0grep-count_lf_scalar.hex");
+    const scalarSpecPath = join(FIXTURES, "0grep-count_lf_scalar.spec.json");
+    const scalarHintsPath = join(FIXTURES, "0grep-count_lf_scalar.x86_64.proof.json");
+    const scalarRaw = readFixture("0grep-count_lf_scalar.hex")
+      .replace(/[#;][^\n]*/g, "")
+      .replace(/[0-9a-fA-F]+:/g, "")
+      .trim()
+      .replace(/\s+/g, " ");
+    const scalarBytes = scalarRaw.split(" ").map((x) => parseInt(x, 16));
+
+    // (1a) 16-byte caller: `mov byte [rsp-8], 0; call count_lf_scalar; movzx eax, byte [rsp-8]; ret`
+    //      At 0x40 calling 0x02 (rel32 = -0x48 = b8 ff ff ff), return address ends in 0x4a on the CPU.
+    const caller16 = [0xc6, 0x44, 0x24, 0xf8, 0x00, 0xe8, 0xb8, 0xff, 0xff, 0xff, 0x0f, 0xb6, 0x44, 0x24, 0xf8, 0xc3];
+    if (canRunCpu) {
+      const img = new Uint8Array(0x60);
+      img[0] = 0xeb; img[1] = 0x3e; // jmp 0x40
+      img.set(scalarBytes, 0x02);
+      img.set(caller16, 0x40);
+      const cpu = runCpu(img);
+      assert.equal(cpu.outcome, "returned");
+      assert.equal(cpu.result, "0x4a", "CPU must return return-address low byte 0x4a from [rsp-8]");
+    }
+    const linked16 = join(tmpDir, "linked-rsp8.hex");
+    writeFileSync(
+      linked16,
+      `00000: eb 3e ${scalarRaw}\n00040: ${caller16.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n`,
+      "utf8",
+    );
+    for (const stackBytes of [0, 136]) {
+      const spObj = JSON.parse(readFixture("0grep-count_lf_scalar.spec.json")) as {
+        ensures: unknown[];
+        stack_bytes?: number;
+      };
+      spObj.ensures = [{ op: "eq", a: { op: "result", name: "count" }, b: { op: "lit", sort: "u64", v: 0 } }];
+      if (stackBytes > 0) spObj.stack_bytes = stackBytes;
+      const spPath = join(tmpDir, `rsp8-${String(stackBytes)}.spec.json`);
+      writeFileSync(spPath, JSON.stringify(spObj), "utf8");
+      const res = runZero([
+        "--experimental=prove", "prove",
+        "--hex", linked16, "--offset", "0x40", "--length", "16",
+        "--spec", spPath, "--smt-only",
+        "--callee", `-0x3e:${scalarHexPath}:${scalarSpecPath}:${scalarHintsPath}`,
+        "--solver", "z3", "--timeout-ms", "15000",
+      ]);
+      assert.equal(res.status, 1, `caller reading [rsp-8] after call (stack_bytes=${String(stackBytes)}) must REFUTE: ${res.stdout}`);
+      assert.equal((JSON.parse(res.stdout) as { verdict: string }).verdict, "REFUTED");
+    }
+
+    // (1b) Callee that does `push rbx; <count_lf_scalar>; pop rbx; ret` (`stack_bytes: 8`).
+    //      Caller stores 0 at [rsp-16], sets ebx=0x77, calls callee, reads [rsp-16]: CPU returns 0x77.
+    const pushRbxBytes = [0x53, ...scalarBytes.slice(0, scalarBytes.length - 1), 0x5b, 0xc3];
+    const pushRbxHex = join(tmpDir, "push-rbx-callee.hex");
+    writeFileSync(pushRbxHex, pushRbxBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n", "utf8");
+    const pushRbxSpecObj = JSON.parse(readFixture("0grep-count_lf_scalar.spec.json")) as { stack_bytes?: number };
+    pushRbxSpecObj.stack_bytes = 8;
+    const pushRbxSpec = join(tmpDir, "push-rbx-callee.spec.json");
+    writeFileSync(pushRbxSpec, JSON.stringify(pushRbxSpecObj), "utf8");
+    const origScalarHints = JSON.parse(readFixture("0grep-count_lf_scalar.x86_64.proof.json")) as {
+      invariants: { offset: string; [k: string]: unknown }[];
+      [k: string]: unknown;
+    };
+    for (const inv of origScalarHints.invariants) {
+      const off = parseInt(inv.offset.replace(/^0x/i, ""), 16);
+      inv.offset = "0x" + (off + 1).toString(16);
+    }
+    const pushRbxHints = join(tmpDir, "push-rbx-callee.proof.json");
+    writeFileSync(pushRbxHints, JSON.stringify(origScalarHints), "utf8");
+    // Confirm push_rbx_count_lf proves standalone!
+    const selfRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", pushRbxHex, "--spec", pushRbxSpec, "--hints", pushRbxHints,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(selfRes.status, 0, `push_rbx_count_lf should prove standalone: ${selfRes.stdout}`);
+    assert.equal((JSON.parse(selfRes.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // Caller at 0x50: `mov ebx, 0x77; mov byte [rsp-16], 0; call 0x02 (rel32=-0x5d=a3 ff ff ff); movzx eax, byte [rsp-16]; ret`
+    const callerRsp16 = [
+      0xbb, 0x77, 0x00, 0x00, 0x00,
+      0xc6, 0x44, 0x24, 0xf0, 0x00,
+      0xe8, 0xa3, 0xff, 0xff, 0xff,
+      0x0f, 0xb6, 0x44, 0x24, 0xf0,
+      0xc3,
+    ];
+    if (canRunCpu) {
+      const img = new Uint8Array(0x80);
+      img[0] = 0xeb; img[1] = 0x4e; // jmp 0x50
+      img.set(pushRbxBytes, 0x02);
+      img.set(callerRsp16, 0x50);
+      const cpu = runCpu(img);
+      assert.equal(cpu.outcome, "returned");
+      assert.equal(cpu.result, "0x77", "CPU must return 0x77 overwritten by callee push rbx at [rsp-16]");
+    }
+    const linkedRsp16 = join(tmpDir, "linked-rsp16.hex");
+    writeFileSync(
+      linkedRsp16,
+      `00000: eb 4e ${pushRbxBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n00050: ${callerRsp16.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n`,
+      "utf8",
+    );
+    const sp256Obj = JSON.parse(readFixture("0grep-count_lf_scalar.spec.json")) as { ensures: unknown[]; stack_bytes?: number };
+    sp256Obj.stack_bytes = 256;
+    sp256Obj.ensures = [{ op: "eq", a: { op: "result", name: "count" }, b: { op: "lit", sort: "u64", v: 0 } }];
+    const sp256Path = join(tmpDir, "rsp16.spec.json");
+    writeFileSync(sp256Path, JSON.stringify(sp256Obj), "utf8");
+    const rsp16Res = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linkedRsp16, "--offset", "0x50", "--length", String(callerRsp16.length),
+      "--spec", sp256Path, "--smt-only",
+      "--callee", `-0x4e:${pushRbxHex}:${pushRbxSpec}:${pushRbxHints}`,
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(rsp16Res.status, 1, `caller reading [rsp-16] after callee push rbx must REFUTE: ${rsp16Res.stdout}`);
+    assert.equal((JSON.parse(rsp16Res.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // (1c) Private-stack writes count as memory clobbers: even a caller local at [rsp] above the callee's
+    //      frame is havoced when the callee has `stack_bytes > 0` / `push` (mem_unchanged_all exempts priv stack).
+    //      Caller at 0x50: `sub rsp, 16; mov byte [rsp], 0; call 0x02 (next=0x5d, rel=-0x5b=a5 ff ff ff); movzx eax, byte [rsp]; add rsp, 16; ret`
+    const callerAbove = [
+      0x48, 0x83, 0xec, 0x10,
+      0xc6, 0x04, 0x24, 0x00,
+      0xe8, 0xa5, 0xff, 0xff, 0xff,
+      0x0f, 0xb6, 0x04, 0x24,
+      0x48, 0x83, 0xc4, 0x10,
+      0xc3,
+    ];
+    const linkedAbove = join(tmpDir, "linked-above.hex");
+    writeFileSync(
+      linkedAbove,
+      `00000: eb 4e ${pushRbxBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n00050: ${callerAbove.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n`,
+      "utf8",
+    );
+    const aboveRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linkedAbove, "--offset", "0x50", "--length", String(callerAbove.length),
+      "--spec", sp256Path, "--smt-only",
+      "--callee", `-0x4e:${pushRbxHex}:${pushRbxSpec}:${pushRbxHints}`,
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(aboveRes.status, 1, `private-stack-writing callee must clobber mem: ${aboveRes.stdout}`);
+    assert.equal((JSON.parse(aboveRes.stdout) as { verdict: string }).verdict, "REFUTED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("callee soundness: edge-kind mismatch, separate pre-call VC with implicit checks, unread-slice & arg snapshotting", () => {
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  if (!hasZ3) return;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-callee-call-"));
+  const guestBin = join(ROOT, "dist", "guest-exec");
+  const canRunCpu = process.platform === "linux" && process.arch === "x64" && existsSync(guestBin);
+  try {
+    const scalarHexPath = join(FIXTURES, "0grep-count_lf_scalar.hex");
+    const scalarSpecPath = join(FIXTURES, "0grep-count_lf_scalar.spec.json");
+    const scalarHintsPath = join(FIXTURES, "0grep-count_lf_scalar.x86_64.proof.json");
+    const scalarRaw = readFixture("0grep-count_lf_scalar.hex")
+      .replace(/[#;][^\n]*/g, "")
+      .replace(/[0-9a-fA-F]+:/g, "")
+      .trim()
+      .replace(/\s+/g, " ");
+    const scalarBytes = scalarRaw.split(" ").map((x) => parseInt(x, 16));
+
+    // (2a) Edge-kind mismatch: `call count_lf_scalar; mov eax, 99; ret` with `--callee-tail` MUST fail closed
+    //      with `prove-callee-edge-mismatch`, and with `--callee` post-call `mov eax, 99` stays in scope -> REFUTED.
+    const postCallBytes = [0xe8, 0xbb, 0xff, 0xff, 0xff, 0xb8, 0x63, 0x00, 0x00, 0x00, 0xc3]; // at 0x40 calling 0x00
+    const linkedPost = join(tmpDir, "linked-postcall.hex");
+    writeFileSync(linkedPost, `00000: ${scalarRaw}\n00040: ${postCallBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n`, "utf8");
+    const callerSpec136 = JSON.parse(readFixture("0grep-count_lf_scalar.spec.json")) as { ensures: unknown[]; stack_bytes?: number };
+    callerSpec136.stack_bytes = 136;
+    callerSpec136.ensures = [
+      { op: "eq", a: { op: "result", name: "count" }, b: { op: "fold_at", name: "lf_count", index: { op: "param", name: "len" } } },
+    ];
+    const callerSpec136Path = join(tmpDir, "caller-136.spec.json");
+    writeFileSync(callerSpec136Path, JSON.stringify(callerSpec136), "utf8");
+
+    const badTailFlag = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linkedPost, "--offset", "0x40", "--length", String(postCallBytes.length),
+      "--spec", callerSpec136Path, "--smt-only",
+      "--callee-tail", `-0x40:${scalarHexPath}:${scalarSpecPath}:${scalarHintsPath}`,
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(badTailFlag.status, 1, `direct call with --callee-tail must fail closed: ${badTailFlag.stdout}`);
+    assert.equal((JSON.parse(badTailFlag.stdout) as { code: string }).code, "prove-callee-edge-mismatch");
+
+    const postInScope = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linkedPost, "--offset", "0x40", "--length", String(postCallBytes.length),
+      "--spec", callerSpec136Path, "--smt-only",
+      "--callee", `-0x40:${scalarHexPath}:${scalarSpecPath}:${scalarHintsPath}`,
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(postInScope.status, 1, `post-call mov eax, 99 must stay in scope and REFUTE: ${postInScope.stdout}`);
+    assert.equal((JSON.parse(postInScope.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // Tail jump passed `--callee` (instead of `--callee-tail`) must also fail closed with `prove-callee-edge-mismatch`.
+    const tailJmpBytes = [0xe9, 0xbb, 0xff, 0xff, 0xff]; // jmp -0x40 from 0x40 -> 0x00
+    const linkedTail = join(tmpDir, "linked-tail.hex");
+    writeFileSync(linkedTail, `00000: ${scalarRaw}\n00040: ${tailJmpBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n`, "utf8");
+    const badCallFlag = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linkedTail, "--offset", "0x40", "--length", String(tailJmpBytes.length),
+      "--spec", callerSpec136Path, "--smt-only",
+      "--callee", `-0x40:${scalarHexPath}:${scalarSpecPath}:${scalarHintsPath}`,
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(badCallFlag.status, 1, `tail jmp with --callee must fail closed: ${badCallFlag.stdout}`);
+    assert.equal((JSON.parse(badCallFlag.stdout) as { code: string }).code, "prove-callee-edge-mismatch");
+
+    // Passing --callee with --target wasm32 must fail closed (usage error).
+    const wasmCallee = runZero([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--hex", join(FIXTURES, "0grep-is_ascii_word_byte.hex"),
+      "--func", "0",
+      "--spec", join(FIXTURES, "0grep-is_ascii_word_byte.spec.json"),
+      "--callee", `-0x40:${scalarHexPath}:${scalarSpecPath}`,
+      "--solver", "none",
+    ]);
+    assert.equal(wasmCallee.status, 2);
+
+    // (2b) Separate pre-call VC: contradictory callee `ensures` (`0 == 1`) MUST NOT hide an unmet `requires`!
+    const parsedSp = parseAndValidateSpec(JSON.stringify(callerSpec136), null);
+    assert.equal(parsedSp.ok, true);
+    if (parsedSp.ok) {
+      const emPre = emitX64ProofVcs([0xe8, 0xbb, 0xff, 0xff, 0xff, 0xc3], parsedSp.spec, null, {
+        verifiedCallees: [{
+          target: -0x40,
+          tailCall: false,
+          clobbers: ["rax"],
+          requires: [{ op: "cmp", cmpOp: "eq", a: { op: "reg", name: "rdi", sort: "u64" }, b: { op: "lit", sort: "u64", raw: "0x1234", value: { lo: 0x1234, hi: 0, bit64: 0 }, boolValue: false } }],
+          ensures: [{ op: "cmp", cmpOp: "eq", a: { op: "lit", sort: "u64", raw: "0", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: false }, b: { op: "lit", sort: "u64", raw: "1", value: { lo: 1, hi: 0, bit64: 0 }, boolValue: false } }],
+        }],
+      });
+      assert.equal(emPre.ok, true);
+      if (emPre.ok) {
+        const preVc = emPre.vcs.find((v) => v.name === "vc_entry_precall_0");
+        assert.ok(preVc !== undefined, "must emit separate vc_entry_precall_0");
+        assert.equal(preVc.smt2.indexOf("(= #x0000000000000000 #x0000000000000001)") < 0, true, "pre-call VC must not assume callee ensures");
+        const rPre = runSmt2("z3", preVc.smt2, 15_000);
+        assert.equal(rPre.status, "sat", "unmet pre-call requirement must refute even when callee ensures is contradictory");
+      }
+    }
+
+    // Implicit non-null pointer check at call site: `xor edi, edi; xor esi, esi; call count_lf_scalar; ret`
+    const nullArgCaller = [0x31, 0xff, 0x31, 0xf6, 0xe8, 0xb7, 0xff, 0xff, 0xff, 0xc3]; // at 0x40 -> call 0x00
+    const linkedNull = join(tmpDir, "linked-nullarg.hex");
+    writeFileSync(linkedNull, `00000: ${scalarRaw}\n00040: ${nullArgCaller.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n`, "utf8");
+    const nullSpecObj = JSON.parse(readFixture("0grep-count_lf_scalar.spec.json")) as { ensures: unknown[]; stack_bytes?: number };
+    nullSpecObj.stack_bytes = 136;
+    nullSpecObj.ensures = [{ op: "eq", a: { op: "result", name: "count" }, b: { op: "lit", sort: "u64", v: 0 } }];
+    const nullSpecPath = join(tmpDir, "nullarg.spec.json");
+    writeFileSync(nullSpecPath, JSON.stringify(nullSpecObj), "utf8");
+    const nullArgRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linkedNull, "--offset", "0x40", "--length", String(nullArgCaller.length),
+      "--spec", nullSpecPath, "--smt-only",
+      "--callee", `-0x40:${scalarHexPath}:${scalarSpecPath}:${scalarHintsPath}`,
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(nullArgRes.status, 1, `passing NULL to non-nullable callee pointer must REFUTE: ${nullArgRes.stdout}`);
+    assert.equal((JSON.parse(nullArgRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // (2c) Fold substitution unread-slice preservation: overlapping write to `[rdi]` before calling `count_lf_scalar`.
+    //      At 0x40: `test rsi, rsi; jz +3; mov byte [rdi], 0; call 0x02 (next=0x4d, rel=-0x4b=b5 ff ff ff); ret`
+    const overlapBytes = [0x48, 0x85, 0xf6, 0x74, 0x03, 0xc6, 0x07, 0x00, 0xe8, 0xb5, 0xff, 0xff, 0xff, 0xc3];
+    if (canRunCpu) {
+      // `guest-exec` maps `--stdin` read-only, so set up a writable 1-byte buffer containing `0x0a` on the stack
+      // before entering `overlapBytes` at 0x40 (`sub rsp, 16; mov byte [rsp], 0x0a; mov rdi, rsp; mov esi, 1; call 0x40; add rsp, 16; ret`).
+      const img = new Uint8Array(0x80);
+      // 0x00: 48 83 ec 10 (4) sub rsp, 16
+      // 0x04: c6 04 24 0a (4) mov byte [rsp], 10
+      // 0x08: 48 89 e7    (3) mov rdi, rsp
+      // 0x0b: be 01 00 00 00 (5) mov esi, 1
+      // 0x10: e8 2b 00 00 00 (5) call 0x40 (next=0x15, 0x40-0x15=0x2b)
+      // 0x15: 48 83 c4 10 (4) add rsp, 16
+      // 0x19: c3          (1) ret
+      const setup = [
+        0x48, 0x83, 0xec, 0x10, 0xc6, 0x04, 0x24, 0x0a,
+        0x48, 0x89, 0xe7, 0xbe, 0x01, 0x00, 0x00, 0x00,
+        0xe8, 0x2b, 0x00, 0x00, 0x00, 0x48, 0x83, 0xc4, 0x10, 0xc3,
+      ];
+      img.set(setup, 0x00);
+      // Place `count_lf_scalar` at 0x20, `overlapBytes` at 0x40 calling 0x20 (next=0x4d, rel=0x20-0x4d=-0x2d=d3 ff ff ff)
+      img.set(scalarBytes, 0x20);
+      const overlapCpu = [0x48, 0x85, 0xf6, 0x74, 0x03, 0xc6, 0x07, 0x00, 0xe8, 0xd3, 0xff, 0xff, 0xff, 0xc3];
+      img.set(overlapCpu, 0x40);
+      const codePath = join(tmpDir, "overlap.bin");
+      const inPath = join(tmpDir, "overlap.in");
+      writeFileSync(codePath, img);
+      writeFileSync(inPath, Buffer.alloc(0));
+      const r = spawnSync(guestBin, [
+        "--code", codePath, "--stdin", inPath,
+        "--timeout-ms", "1000", "--cpu-ms", "1000", "--rss-bytes", "67108864",
+        "--stdout-cap", "4096", "--stderr-cap", "4096", "--allow-no-namespaces",
+      ], { encoding: "utf8" });
+      const cpu = JSON.parse(r.stdout) as { outcome: string; result?: string };
+      assert.equal(cpu.outcome, "returned");
+      assert.equal(cpu.result, "0x0", "CPU returns 0 on '\\n' after overwriting [rdi] with 0 (while entry lf_count == 1)");
+    }
+    const linkedOverlap = join(tmpDir, "linked-overlap.hex");
+    writeFileSync(linkedOverlap, `00000: eb 3e ${scalarRaw}\n00040: ${overlapBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n`, "utf8");
+    const rwSpecObj = JSON.parse(readFixture("0grep-count_lf_scalar.spec.json")) as {
+      params: { name: string; access?: string }[];
+      ensures: unknown[];
+      stack_bytes?: number;
+    };
+    rwSpecObj.params[0]!.access = "readwrite";
+    rwSpecObj.stack_bytes = 136;
+    rwSpecObj.ensures = [
+      { op: "eq", a: { op: "result", name: "count" }, b: { op: "fold_at", name: "lf_count", index: { op: "param", name: "len" } } },
+    ];
+    const rwSpecPath = join(tmpDir, "overlap-rw.spec.json");
+    writeFileSync(rwSpecPath, JSON.stringify(rwSpecObj), "utf8");
+    const overlapRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linkedOverlap, "--offset", "0x40", "--length", String(overlapBytes.length),
+      "--spec", rwSpecPath, "--smt-only",
+      "--callee", `-0x3e:${scalarHexPath}:${scalarSpecPath}:${scalarHintsPath}`,
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(overlapRes.status, 1, `overlapping write to callee unread slice must REFUTE: ${overlapRes.stdout}`);
+    assert.equal((JSON.parse(overlapRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // (2d) Argument snapshotting before clobbers: callee clobbers `rdi` (`inc rdi; dec rsi` loop),
+    //      caller handles 1st byte then calls callee on `(rdi+1, rsi-1)` -> still PROVES!
+    //      ptr_adv_count_lf (24 B): `xor eax, eax; test rsi, rsi; jz +16; cmp byte [rdi], 10; jne +3; inc rax; inc rdi; dec rsi; jnz -16; ret`
+    const ptrAdvBytes = [
+      0x31, 0xc0, 0x48, 0x85, 0xf6, 0x74, 0x10,
+      0x80, 0x3f, 0x0a, 0x75, 0x03, 0x48, 0xff, 0xc0,
+      0x48, 0xff, 0xc7, 0x48, 0xff, 0xce, 0x75, 0xf0, 0xc3,
+    ];
+    const ptrAdvHex = join(tmpDir, "ptr-adv-callee.hex");
+    writeFileSync(ptrAdvHex, ptrAdvBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n", "utf8");
+    const ptrAdvHints = join(tmpDir, "ptr-adv-callee.proof.json");
+    writeFileSync(ptrAdvHints, JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      invariants: [{
+        offset: "0x7",
+        expr: {
+          op: "and",
+          args: [
+            { op: "mem_unchanged_all" },
+            { op: "uge", a: { op: "reg", name: "rdi", sort: "u64" }, b: { op: "param", name: "p" } },
+            { op: "ugt", a: { op: "reg", name: "rsi", sort: "u64" }, b: { op: "lit", sort: "u64", v: 0 } },
+            { op: "ule", a: { op: "reg", name: "rsi", sort: "u64" }, b: { op: "param", name: "len" } },
+            { op: "eq", a: { op: "add", a: { op: "sub", a: { op: "reg", name: "rdi", sort: "u64" }, b: { op: "param", name: "p" } }, b: { op: "reg", name: "rsi", sort: "u64" } }, b: { op: "param", name: "len" } },
+            { op: "eq", a: { op: "reg", name: "rax", sort: "u64" }, b: { op: "fold_at", name: "lf_count", index: { op: "sub", a: { op: "reg", name: "rdi", sort: "u64" }, b: { op: "param", name: "p" } } } },
+            { op: "ule", a: { op: "reg", name: "rax", sort: "u64" }, b: { op: "sub", a: { op: "reg", name: "rdi", sort: "u64" }, b: { op: "param", name: "p" } } },
+          ],
+        },
+        ranking: { op: "reg", name: "rsi", sort: "u64" },
+      }],
+    }), "utf8");
+    // Caller at 0x40: `xor r8d, r8d; test rsi, rsi; jz +15; cmp byte [rdi], 10; jne +3; inc r8; inc rdi; dec rsi; call 0x00; add rax, r8; ret`
+    // Offsets from 0x40:
+    //   0x40: 45 31 c0       (3) xor r8d, r8d
+    //   0x43: 48 85 f6       (3) test rsi, rsi
+    //   0x46: 74 0e          (2) jz 0x56 (next=0x48, 0x48+0x0e=0x56)
+    //   0x48: 80 3f 0a       (3) cmp byte [rdi], 10
+    //   0x4b: 75 03          (2) jne 0x50
+    //   0x4d: 49 ff c0       (3) inc r8
+    //   0x50: 48 ff c7       (3) inc rdi
+    //   0x53: 48 ff ce       (3) dec rsi
+    //   0x56: e8 a5 ff ff ff (5) call 0x00 (next=0x5b, 0x00 - 0x5b = -0x5b = a5 ff ff ff)
+    //   0x5b: 4c 01 c0       (3) add rax, r8
+    //   0x5e: c3             (1) ret
+    const snapCaller = [
+      0x45, 0x31, 0xc0, 0x48, 0x85, 0xf6, 0x74, 0x0e,
+      0x80, 0x3f, 0x0a, 0x75, 0x03, 0x49, 0xff, 0xc0,
+      0x48, 0xff, 0xc7, 0x48, 0xff, 0xce,
+      0xe8, 0xa5, 0xff, 0xff, 0xff, 0x4c, 0x01, 0xc0, 0xc3,
+    ];
+    const linkedSnap = join(tmpDir, "linked-snap.hex");
+    writeFileSync(
+      linkedSnap,
+      `00000: ${ptrAdvBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n00040: ${snapCaller.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n`,
+      "utf8",
+    );
+    const snapRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linkedSnap, "--offset", "0x40", "--length", String(snapCaller.length),
+      "--spec", callerSpec136Path, "--smt-only",
+      "--callee", `-0x40:${ptrAdvHex}:${scalarSpecPath}:${ptrAdvHints}`,
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(snapRes.status, 0, `caller calling rdi-clobbering callee must PROVE via snapshotted __pre_rdi: ${snapRes.stdout}`);
+    assert.equal((JSON.parse(snapRes.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("smt-only soundness: ret stack balance, return-address preservation, and memory access bounds with CPU confirmation", () => {
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  if (!hasZ3) return;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-ret-bounds-sound-"));
+  const guestBin = join(ROOT, "dist", "guest-exec");
+  const canRunCpu = process.platform === "linux" && process.arch === "x64" && existsSync(guestBin);
+  const runCpu = (code: Uint8Array): { outcome: string; signal?: number | null } => {
+    const codePath = join(tmpDir, `cpu-${String(Math.random()).slice(2)}.bin`);
+    const inPath = join(tmpDir, `in-${String(Math.random()).slice(2)}.bin`);
+    writeFileSync(codePath, code);
+    writeFileSync(inPath, new Uint8Array(0));
+    const r = spawnSync(guestBin, [
+      "--code", codePath, "--stdin", inPath,
+      "--timeout-ms", "1000", "--cpu-ms", "1000", "--rss-bytes", "67108864",
+      "--stdout-cap", "4096", "--stderr-cap", "4096", "--allow-no-namespaces",
+    ], { encoding: "utf8" });
+    return JSON.parse(r.stdout) as { outcome: string; signal?: number | null };
+  };
+  try {
+    const zeroRetSpec = (stackBytes: number) => JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } },
+      ],
+      ...(stackBytes > 0 ? { stack_bytes: stackBytes } : {}),
+    });
+
+    // (3a) Unbalanced `xor eax, eax; push rax; ret` segfaults on CPU and MUST REFUTE under `--smt-only`.
+    const pushRetBytes = [0x31, 0xc0, 0x50, 0xc3];
+    if (canRunCpu) {
+      const cpu = runCpu(new Uint8Array(pushRetBytes));
+      assert.notEqual(cpu.outcome, "returned", "xor eax, eax; push rax; ret must crash on CPU");
+      assert.equal(cpu.signal, 11, "expected SIGSEGV (11) on unbalanced push; ret");
+    }
+    const pushRetHex = join(tmpDir, "push-ret.hex");
+    writeFileSync(pushRetHex, "31 c0 50 c3\n", "utf8");
+    for (const sb of [0, 16]) {
+      const sp = join(tmpDir, `zero-ret-${String(sb)}.spec.json`);
+      writeFileSync(sp, zeroRetSpec(sb), "utf8");
+      const res = runZero([
+        "--experimental=prove", "prove",
+        "--hex", pushRetHex, "--spec", sp, "--smt-only",
+        "--solver", "z3", "--timeout-ms", "15000",
+      ]);
+      assert.equal(res.status, 1, `unbalanced push; ret (stack_bytes=${String(sb)}) must REFUTE: ${res.stdout}`);
+      assert.equal((JSON.parse(res.stdout) as { verdict: string }).verdict, "REFUTED");
+    }
+
+    // (3b) Clobbering saved return address `mov qword [rsp], 0; xor eax, eax; ret` segfaults on CPU and MUST REFUTE.
+    const clobRetBytes = [0x48, 0xc7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00, 0x31, 0xc0, 0xc3];
+    if (canRunCpu) {
+      const cpu = runCpu(new Uint8Array(clobRetBytes));
+      assert.notEqual(cpu.outcome, "returned", "overwriting [rsp] before ret must crash on CPU");
+      assert.equal(cpu.signal, 11, "expected SIGSEGV (11) on clobbered return address");
+    }
+    const clobRetHex = join(tmpDir, "clob-ret.hex");
+    writeFileSync(clobRetHex, clobRetBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n", "utf8");
+    const sp16 = join(tmpDir, "zero-ret-16.spec.json");
+    const clobRetRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", clobRetHex, "--spec", sp16, "--smt-only",
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(clobRetRes.status, 1, `overwriting [rsp] before ret must REFUTE: ${clobRetRes.stdout}`);
+    assert.equal((JSON.parse(clobRetRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // (3c) Positive: balanced `push rbx; xor eax, eax; pop rbx; ret` with `stack_bytes: 16` PROVES!
+    const balHex = join(tmpDir, "bal-ret.hex");
+    writeFileSync(balHex, "53 31 c0 5b c3\n", "utf8");
+    const balRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", balHex, "--spec", sp16, "--smt-only",
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(balRes.status, 0, `balanced push/pop; ret must PROVE: ${balRes.stdout}`);
+    assert.equal((JSON.parse(balRes.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // (3d) Out-of-span read under `--smt-only`: `movzx eax, byte [rdi]; xor eax, eax; ret` with len unbounded (can be 0) MUST REFUTE.
+    const ptrSpec = join(tmpDir, "ptr-read.spec.json");
+    writeFileSync(ptrSpec, JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } }],
+    }), "utf8");
+    const oobReadHex = join(tmpDir, "oob-read.hex");
+    writeFileSync(oobReadHex, "0f b6 07 31 c0 c3\n", "utf8");
+    const oobReadRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", oobReadHex, "--spec", ptrSpec, "--smt-only",
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(oobReadRes.status, 1, `out-of-span read under --smt-only must REFUTE: ${oobReadRes.stdout}`);
+    assert.equal((JSON.parse(oobReadRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // (3e) Write to read-only pointer under `--smt-only` MUST REFUTE.
+    const roWriteHex = join(tmpDir, "ro-write.hex");
+    writeFileSync(roWriteHex, "48 85 f6 74 03 c6 07 00 31 c0 c3\n", "utf8");
+    const roWriteRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", roWriteHex, "--spec", ptrSpec, "--smt-only",
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(roWriteRes.status, 1, `write to read-only pointer under --smt-only must REFUTE: ${roWriteRes.stdout}`);
+    assert.equal((JSON.parse(roWriteRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // (3f) Positive: guarded in-span read `xor eax, eax; test rsi, rsi; jz +5; movzx eax, byte [rdi]; xor eax, eax; ret` PROVES!
+    const okReadHex = join(tmpDir, "ok-read.hex");
+    writeFileSync(okReadHex, "31 c0 48 85 f6 74 05 0f b6 07 31 c0 c3\n", "utf8");
+    const okReadRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", okReadHex, "--spec", ptrSpec, "--smt-only",
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(okReadRes.status, 0, `guarded in-span read must PROVE: ${okReadRes.stdout}`);
+    assert.equal((JSON.parse(okReadRes.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 });

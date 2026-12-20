@@ -6,10 +6,15 @@
       "kind": "ptr",
       "elem": "u8",
       "access": "readwrite",
-      "span_param": "len"
+      "span_param": "buf_len"
     },
     {
       "name": "len",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "buf_len",
       "kind": "int",
       "sort": "u64"
     },
@@ -25,8 +30,10 @@
     },
     {
       "name": "src",
-      "kind": "int",
-      "sort": "u64"
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "span_param": "buf_len"
     }
   ],
   "returns": [
@@ -119,6 +126,25 @@
       "b": {
         "op": "param",
         "name": "dst"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "param",
+        "name": "buf_len"
+      },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "param",
+          "name": "len"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 16
+        }
       }
     },
     {

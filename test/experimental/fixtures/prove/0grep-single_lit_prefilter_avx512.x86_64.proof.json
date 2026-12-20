@@ -4,6 +4,7 @@
   "reg_bindings": {
     "p": "rdi",
     "len": "r12",
+    "buf_len": "rbp",
     "off1": "rdx",
     "off2": "r13",
     "b1": "xmm0:lane0",

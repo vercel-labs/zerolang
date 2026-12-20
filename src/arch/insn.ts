@@ -85,6 +85,8 @@ export type DecodedInsn = {
   bitfieldLsb?: number;
   /** Bitfield width in bits for AArch64 `ubfx`/`ubfiz`/`movk`, when decoded. */
   bitfieldWidth?: number;
+  /** True when an x86-64 instruction carries a 0x67 32-bit address-size override prefix. */
+  addr32?: boolean;
 };
 
 export type DecodeFailure = {

@@ -1,0 +1,8 @@
+# Every text file keeps LF in the working tree, on every platform. A catalog `.hex` file is
+# parsed as bytes, so a Windows checkout that rewrote its lines with CRLF changed those bytes.
+* text=auto eol=lf
+
+# Bytes a program or a script reads as an image are never line endings.
+*.wasm binary
+*.ttf binary
+*.ico binary
