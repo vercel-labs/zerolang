@@ -74,6 +74,19 @@ export type InferContractResult =
 const X64_ARG_REGS: readonly string[] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
 const ARM64_ARG_REGS: readonly string[] = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"];
 
+function sideEffectAdmits(declared: SideEffectClass, required: SideEffectClass): boolean {
+  if (required === "pure") return true;
+  if (declared === required) return true;
+  if (declared === "stateful_arena" && required === "mem_write") return true;
+  return false;
+}
+
+function joinSideEffect(a: SideEffectClass, b: SideEffectClass): SideEffectClass | null {
+  if (sideEffectAdmits(a, b)) return a;
+  if (sideEffectAdmits(b, a)) return b;
+  return null;
+}
+
 function argRegsFor(arch: ArchDescriptor): readonly string[] {
   return arch.id === "linux-aarch64" ? ARM64_ARG_REGS : X64_ARG_REGS;
 }
@@ -792,6 +805,7 @@ export function inferContract(
   const poppedRegs = new Set<string>();
   let modifiesFlags = false;
   let hasCall = false;
+  let inferredSideEffect: SideEffectClass = hasMemWrite ? "mem_write" : "pure";
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
     if (insn.flagEffect !== "none") modifiesFlags = true;
@@ -801,6 +815,20 @@ export function inferContract(
         const bReg = m.base !== null ? archNormalizeReg(arch, m.base) : null;
         if (bReg !== arch.stackReg) {
           hasMemWrite = true;
+          const joinedMem = joinSideEffect(inferredSideEffect, "mem_write");
+          if (joinedMem === null) {
+            return {
+              ok: false,
+              code: "contract-inference-failed",
+              message:
+                'cannot combine side_effect_class "' +
+                inferredSideEffect +
+                '" with direct memory write ("mem_write")',
+              offset: insn.offset,
+              bytesHex: insn.bytesHex,
+            };
+          }
+          inferredSideEffect = joinedMem;
         }
       }
     }
@@ -821,9 +849,26 @@ export function inferContract(
       if (callee.contract.abi.clobbers.indexOf("flags") >= 0) {
         modifiesFlags = true;
       }
-      if (callee.contract.memory.side_effect_class !== "pure") {
+      const calleeEffect = callee.contract.memory.side_effect_class;
+      if (calleeEffect !== "pure") {
         hasMemWrite = true;
       }
+      const joinedCallee = joinSideEffect(inferredSideEffect, calleeEffect);
+      if (joinedCallee === null) {
+        return {
+          ok: false,
+          code: "contract-inference-failed",
+          message:
+            'cannot combine incompatible callee side_effect_class "' +
+            inferredSideEffect +
+            '" and "' +
+            calleeEffect +
+            '"',
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+        };
+      }
+      inferredSideEffect = joinedCallee;
     }
     if (insn.opName === "push" && insn.srcReg !== null) {
       pushedRegs.add(archNormalizeReg(arch, insn.srcReg));
@@ -904,16 +949,24 @@ export function inferContract(
     termKind = nested ? "nested_bounded_loop" : "bounded_loop";
   }
 
-  if (hasMemWrite && overrides?.side_effect_class === "pure") {
+  if (
+    overrides?.side_effect_class !== undefined &&
+    !sideEffectAdmits(overrides.side_effect_class, inferredSideEffect)
+  ) {
     return {
       ok: false,
       code: "contract-inference-failed",
-      message: 'override declares side_effect_class "pure", but routine writes memory or calls a non-pure callee',
+      message:
+        'override declares side_effect_class "' +
+        overrides.side_effect_class +
+        '", which is weaker than inferred "' +
+        inferredSideEffect +
+        '"',
       offset: null,
       bytesHex: null,
     };
   }
-  const sideEffect: SideEffectClass = overrides?.side_effect_class ?? (hasMemWrite ? "mem_write" : "pure");
+  const sideEffect: SideEffectClass = overrides?.side_effect_class ?? inferredSideEffect;
   const stackAlign: 8 | 16 = overrides?.stack_align ?? (hasCall ? 16 : 8);
   const finalDisjoint = overrides?.disjoint_pairs !== undefined ? overrides.disjoint_pairs : disjointPairs;
 

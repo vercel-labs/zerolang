@@ -428,4 +428,72 @@ test("security & review fixes: callee stack/clobbers, immediate stores, pure ove
       }
     }
   }
+
+  // 7. Side-effect lattice join: calling a `stateful_arena` callee (`e8 fb 01 00 00 c3` at 0x1000 -> 0x1200)
+  //    MUST infer `side_effect_class: "stateful_arena"` (never downgrade to `mem_write`), AND overriding
+  //    to a weaker class (`mem_write` or `pure`) MUST fail closed!
+  {
+    const arenaRaw = parseJson(
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/arena_op",
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-func-v2",
+        verification_mode: "self_verified",
+        code_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        code_bytes: 3,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [],
+          returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: 0 }],
+          clobbers: ["rax", "flags"],
+          preserves: ["rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+          stack_bytes: 0,
+          stack_align: 8,
+        },
+        memory: { side_effect_class: "stateful_arena", disjoint_pairs: [], writes_only_declared_params: true },
+        termination: { kind: "straight_line" },
+      }),
+    );
+    assert.equal(arenaRaw.ok, true);
+    const arenaVal = arenaRaw.ok ? validateContract(arenaRaw.value) : null;
+    assert.ok(arenaVal !== null && arenaVal.ok);
+    if (arenaVal !== null && arenaVal.ok) {
+      const wrapCode = [0xe8, 0xfb, 0x01, 0x00, 0x00, 0xc3];
+      const callCtx: CallContext = {
+        callerRangeId: "arena_wrap",
+        callerVa: 0x1000,
+        targets: [
+          { rangeId: "arena_op", entryVa: 0x1200, allowedOffsets: [0], contract: arenaVal.value, callees: [] },
+        ],
+      };
+
+      // Default inference MUST propagate `stateful_arena`!
+      const res = inferContract(wrapCode, { id: "test/arena_wrap", profile: FUNC_V2_PROFILE, callCtx });
+      assert.equal(res.ok, true, res.ok ? "" : `${res.code}: ${res.message}`);
+      if (res.ok) {
+        assert.equal(res.contract.memory.side_effect_class, "stateful_arena");
+      }
+
+      // Weaker override (`mem_write`) MUST fail closed!
+      const weakOvRaw = parseJson(JSON.stringify({ side_effect_class: "mem_write" }));
+      assert.equal(weakOvRaw.ok, true);
+      if (weakOvRaw.ok) {
+        const parsedOv = parseContractOverrides(weakOvRaw.value);
+        assert.equal(parsedOv.ok, true);
+        if (parsedOv.ok) {
+          const weakRes = inferContract(wrapCode, {
+            id: "test/arena_wrap_weak",
+            profile: FUNC_V2_PROFILE,
+            callCtx,
+            overrides: parsedOv.overrides,
+          });
+          assert.equal(weakRes.ok, false, "mem_write override weaker than stateful_arena callee must fail closed");
+          assert.equal(weakRes.code, "contract-inference-failed");
+        }
+      }
+    }
+  }
 });
