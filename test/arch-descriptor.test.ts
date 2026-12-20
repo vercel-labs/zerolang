@@ -8,6 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  AARCH64_ARCH,
   DEFAULT_ARCH,
   DEFAULT_ARCH_ID,
   SUPPORTED_ARCHS,
@@ -185,6 +186,21 @@ test("static dispatch handles branch inspection, lint, offset relocation, LSP re
 
   assert.equal(rebaseOperandsForArch(DEFAULT_ARCH, "jmp", "0x10", 0x100), "0x110");
   assert.equal(rebaseOperandsForArch(DEFAULT_ARCH, "mov", "rax, rdi", 0x100), "rax, rdi");
+  assert.equal(rebaseOperandsForArch(AARCH64_ARCH, "b", "0x10", 0x100), "0x110");
+  assert.equal(rebaseOperandsForArch(AARCH64_ARCH, "b.ne", "0x10", 0x100), "0x110");
+  assert.equal(rebaseOperandsForArch(AARCH64_ARCH, "cbz", "x1, 0x10", 0x100), "x1, 0x110");
+  assert.equal(rebaseOperandsForArch(AARCH64_ARCH, "tbz", "x1, #0, 0x10", 0x100), "x1, #0, 0x110");
+  assert.equal(archBranchCommentKind(AARCH64_ARCH, "b"), "jmp");
+  assert.equal(archBranchCommentKind(AARCH64_ARCH, "bl"), "call");
+  assert.equal(archBranchCommentKind(AARCH64_ARCH, "cbz"), "cond");
+  assert.equal(archBranchCommentKind(AARCH64_ARCH, "b.ne"), "cond");
+  const armCbz = archReadDirectBranch(AARCH64_ARCH, [0xe1, 0x00, 0x00, 0xb4], 0, 4);
+  assert.equal(armCbz.kind, "branch");
+  if (armCbz.kind === "branch") {
+    assert.equal(armCbz.branchKind, "cond");
+    assert.equal(armCbz.disp, 0x1c);
+    assert.equal(armCbz.length, 4);
+  }
 
   assert.equal(templatesForArch(DEFAULT_ARCH).length >= 1, true);
   assert.equal(findTemplate("elf64-pie", DEFAULT_ARCH)?.target, "linux-x86_64");

@@ -221,7 +221,7 @@ export const USAGE = [
   "  zero fmt  --file <path> [--check]       rewrite a hex source in canonical form",
   "  zero lint --file <path> [--base <hex>] [--json]",
   "                                          check rulers, branches, comments, and encodings",
-  "  zero lsp                                serve diagnostics, hover, and labels over stdio",
+  "  zero lsp [--target <target>]           serve diagnostics, hover, and labels over stdio",
   "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
   "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
   "  zero catalog place --project <dir> --bundle <dir> --range <id>",
@@ -1597,8 +1597,17 @@ function offsetNumber(text: string): number | null {
 }
 
 /** `zero lsp`: the stdio server runs until its client sends `exit` or closes the input. */
-function lspCommand(): number {
-  return runLspServer(VERSION);
+function lspCommand(args: Args): number {
+  const target = flagValue(args, "target");
+  let arch: ArchDescriptor = DEFAULT_ARCH;
+  if (target !== null) {
+    const resolved = archById(target);
+    if (resolved === null) {
+      return usageError("unknown target: " + target + " (supported: linux-x86_64, linux-aarch64)");
+    }
+    arch = resolved;
+  }
+  return runLspServer(VERSION, arch);
 }
 
 function editCommand(args: Args): number {
@@ -3127,7 +3136,7 @@ export function runCli(argv: readonly string[]): number {
   if (command === "lint-offsets") return lintOffsetsCommand(parsed);
   if (command === "fmt") return runFmt(args.slice(1));
   if (command === "lint") return runLint(args.slice(1));
-  if (command === "lsp") return lspCommand();
+  if (command === "lsp") return lspCommand(parsed);
   if (command === "edit") return editCommand(parsed);
   if (command === "write") return writeCommand(parsed);
   if (command === "test") return testCommand(parsed);
