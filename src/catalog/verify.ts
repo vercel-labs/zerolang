@@ -316,7 +316,13 @@ function gprIdx(arch: ArchDescriptor, name: string): number {
 }
 
 function xmmIdx(arch: ArchDescriptor, name: string): number {
-  return arch.vectorRegs.indexOf(name);
+  const i = arch.vectorRegs.indexOf(name);
+  if (i >= 0) return i;
+  const i256 = arch.vectorRegs256.indexOf(name);
+  if (i256 >= 0 && i256 < 16) return i256;
+  const i512 = arch.vectorRegs512.indexOf(name);
+  if (i512 >= 0 && i512 < 16) return i512;
+  return -1;
 }
 
 function widthMax(width: number): number {
@@ -863,7 +869,7 @@ function flagsEqual(a: CatFlagFact | null, b: CatFlagFact | null): boolean {
   return false;
 }
 
-function flagsMentionReg(flags: CatFlagFact | null, reg: string): boolean {
+function flagsMentionReg(arch: ArchDescriptor, flags: CatFlagFact | null, reg: string): boolean {
   if (flags === null) return false;
   if (flags.kind === "cmp") {
     return flags.lhsReg === reg || flags.rhsReg === reg;
@@ -875,7 +881,8 @@ function flagsMentionReg(flags: CatFlagFact | null, reg: string): boolean {
     return flags.lhsReg === reg || flags.arenaStructParam === reg;
   }
   if (flags.kind === "ucomiss") {
-    return false;
+    const xIdx = xmmIdx(arch, reg);
+    return xIdx >= 0 && (xIdx === flags.lhsXmm || xIdx === flags.rhsXmm);
   }
   return flags.reg === reg;
 }
@@ -3231,7 +3238,7 @@ function stepCatalogInsn(
       const rv = next.regs[ri] as CatRegVal;
       if (rv.tag === "int" && rv.fromStackDisp !== null) rv.fromStackDisp = null;
     }
-    if (flagsMentionReg(next.flags, reg)) next.flags = null;
+    if (flagsMentionReg(arch, next.flags, reg)) next.flags = null;
     return { ok: true, state: next };
   }
 
@@ -3330,15 +3337,19 @@ function stepCatalogInsn(
     return { ok: false, code: "clobber-violation", message: clobberErr };
   }
 
-  // Record XMM definitions
+  // Record XMM definitions and clear stale float bounds for any written vector register
+  // (modeled SSE float ops below read `state.xmmBounds` and write their fresh bound).
   for (const written of insn.writesRegs) {
     const xIdx = xmmIdx(arch, archNormalizeReg(arch, written));
-    if (xIdx >= 0) next.xmmDefined[xIdx] = true;
+    if (xIdx >= 0) {
+      next.xmmDefined[xIdx] = true;
+      next.xmmBounds[xIdx] = null;
+    }
   }
 
   // Invalidate flags mentioning written registers before updating flags
   for (const written of insn.writesRegs) {
-    if (flagsMentionReg(next.flags, archNormalizeReg(arch, written))) {
+    if (flagsMentionReg(arch, next.flags, archNormalizeReg(arch, written))) {
       next.flags = null;
     }
   }
@@ -3352,6 +3363,8 @@ function stepCatalogInsn(
       next.flags = null;
     } else if (insn.flagEffect === "cmp" || insn.flagEffect === "test" || insn.flagEffect === "zero_only") {
       next.flags = catFlagFactFor(arch, state, insn);
+    } else if (insn.flagEffect !== "none") {
+      next.flags = null;
     }
     updateAffineCapsOnStep(arch, state, next, insn);
     // Synchronize walking pointer invariants (`walks`, `symWalks`, `symWalks2D`) across written counters.

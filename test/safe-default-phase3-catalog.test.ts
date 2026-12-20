@@ -721,3 +721,70 @@ test("negative: alternate entry offsets, 64-bit sentinel cmp, counter-copy join,
   assert.equal(resG.ok, false, "negating an unknown 64-bit value must not prove nonzero return");
   assert.equal(resG.code, "return-value");
 });
+
+test("negative: ucomiss comparison facts are invalidated when either XMM operand is overwritten", () => {
+  const bufParam = {
+    reg: "rdi",
+    name: "dst",
+    kind: "ptr",
+    access: "write",
+    regions: ["scratch"],
+    span_bytes: { op: "const", value: 16 },
+    align: 1,
+    nullable: false,
+  };
+  const returns = [
+    { reg: "rax", name: "status", kind: "int", width: 64, signed: false, min: 0, max: 0 },
+  ];
+
+  // Overwriting LHS xmm0 after `ucomiss xmm0, xmm2` must invalidate the comparison flags
+  // so the following `ja` fallthrough cannot clamp the new xmm0 to <= 15.
+  const staleLhsCode = [
+    0xb8, 0x0f, 0x00, 0x00, 0x00, // mov eax, 15
+    0xf3, 0x0f, 0x2a, 0xd0,       // cvtsi2ss xmm2, eax   (xmm2 = 15.0)
+    0x0f, 0x57, 0xc0,             // xorps xmm0, xmm0     (xmm0 = 0.0)
+    0x0f, 0x2e, 0xc2,             // ucomiss xmm0, xmm2   (0.0 <= 15.0)
+    0xf3, 0x0f, 0x2a, 0xc6,       // cvtsi2ss xmm0, esi   (overwrite xmm0 with 0..1000000!)
+    0x77, 0x08,                   // ja exit (+8)         (fallthrough must NOT refine new xmm0 <= 15)
+    0xf3, 0x0f, 0x2c, 0xc0,       // cvttss2si eax, xmm0
+    0xc6, 0x04, 0x07, 0x01,       // mov byte [rdi + rax], 1
+    0x31, 0xc0, 0xc3,             // exit: xor eax, eax; ret
+  ];
+  const staleLhsContract = makeSmallContract(
+    staleLhsCode,
+    [bufParam, { reg: "rsi", name: "n", kind: "int", width: 32, signed: false, min: 0, max: 1000000 }],
+    returns,
+  );
+  staleLhsContract.isa_profile = "zerolang-simd-v1";
+  staleLhsContract.abi.clobbers.push("xmm0", "xmm1", "xmm2");
+  staleLhsContract.termination = { kind: "straight_line", max_iterations: null };
+  const resLhs = verifyContractBytes(staleLhsContract, staleLhsCode);
+  assert.equal(resLhs.ok, false, "overwriting ucomiss LHS xmm0 must invalidate comparison flags");
+  assert.equal(resLhs.code, "illegal-memory-access");
+
+  // Overwriting RHS xmm2 after `ucomiss xmm0, xmm2` with a smaller constant (15.0) must also invalidate flags:
+  // ucomiss(xmm0, xmm2=1000000); cvtsi2ss xmm2, 15; ja exit -> fallthrough must NOT refine xmm0 <= 15!
+  const staleRhsCode = [
+    0xb8, 0x40, 0x42, 0x0f, 0x00, // mov eax, 1000000
+    0xf3, 0x0f, 0x2a, 0xd0,       // cvtsi2ss xmm2, eax   (xmm2 = 1000000.0)
+    0xf3, 0x0f, 0x2a, 0xc6,       // cvtsi2ss xmm0, esi   (xmm0 = 0..1000000)
+    0x0f, 0x2e, 0xc2,             // ucomiss xmm0, xmm2   (xmm0 <= 1000000.0)
+    0xb8, 0x0f, 0x00, 0x00, 0x00, // mov eax, 15
+    0xf3, 0x0f, 0x2a, 0xd0,       // cvtsi2ss xmm2, eax   (overwrite RHS xmm2 = 15.0!)
+    0x77, 0x08,                   // ja exit (+8)         (fallthrough must NOT refine xmm0 <= new xmm2 = 15)
+    0xf3, 0x0f, 0x2c, 0xc0,       // cvttss2si eax, xmm0
+    0xc6, 0x04, 0x07, 0x01,       // mov byte [rdi + rax], 1
+    0x31, 0xc0, 0xc3,             // exit: xor eax, eax; ret
+  ];
+  const staleRhsContract = makeSmallContract(
+    staleRhsCode,
+    [bufParam, { reg: "rsi", name: "n", kind: "int", width: 32, signed: false, min: 0, max: 1000000 }],
+    returns,
+  );
+  staleRhsContract.isa_profile = "zerolang-simd-v1";
+  staleRhsContract.abi.clobbers.push("xmm0", "xmm1", "xmm2");
+  staleRhsContract.termination = { kind: "straight_line", max_iterations: null };
+  const resRhs = verifyContractBytes(staleRhsContract, staleRhsCode);
+  assert.equal(resRhs.ok, false, "overwriting ucomiss RHS xmm2 must invalidate comparison flags");
+  assert.equal(resRhs.code, "illegal-memory-access");
+});
