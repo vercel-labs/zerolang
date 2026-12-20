@@ -637,6 +637,8 @@ function mergeJsonOverrides(
   return out;
 }
 
+const MAX_ENTRY_OFFSETS_PER_TARGET = 256;
+
 type IndexedCallTargets = {
   /** Exact allowed target VA (`entryVa + offset`) -> CallTarget for O(1) resolution. */
   byAllowedVa: Map<number, CallTarget>;
@@ -644,15 +646,34 @@ type IndexedCallTargets = {
   sorted: CallTarget[];
 };
 
-function buildCallTargetIndex(ctx: CallContext): IndexedCallTargets {
+type CallTargetIndexResult =
+  | { ok: true; index: IndexedCallTargets }
+  | { ok: false; code: string; message: string };
+
+function buildCallTargetIndex(ctx: CallContext): CallTargetIndexResult {
   const byAllowedVa = new Map<number, CallTarget>();
   const sorted = ctx.targets.slice().sort((a, b) => a.entryVa - b.entryVa);
   for (let i = 0; i < sorted.length; i++) {
     const target = sorted[i] as CallTarget;
     const contractOffsets = target.contract.allowed_entry_offsets;
+    if (
+      target.allowedOffsets.length > MAX_ENTRY_OFFSETS_PER_TARGET ||
+      contractOffsets.length > MAX_ENTRY_OFFSETS_PER_TARGET
+    ) {
+      return {
+        ok: false,
+        code: "analysis-limit",
+        message:
+          `call target ${target.rangeId} declares more than ${String(MAX_ENTRY_OFFSETS_PER_TARGET)} entry offsets`,
+      };
+    }
+    const contractOffsetSet = new Set<number>();
+    for (let j = 0; j < contractOffsets.length; j++) {
+      contractOffsetSet.add(contractOffsets[j] as number);
+    }
     for (let k = 0; k < target.allowedOffsets.length; k++) {
       const off = target.allowedOffsets[k] as number;
-      if (off >= 0 && off < target.contract.code_bytes && contractOffsets.indexOf(off) >= 0) {
+      if (off >= 0 && off < target.contract.code_bytes && contractOffsetSet.has(off)) {
         const va = target.entryVa + off;
         if (!byAllowedVa.has(va)) {
           byAllowedVa.set(va, target);
@@ -660,7 +681,7 @@ function buildCallTargetIndex(ctx: CallContext): IndexedCallTargets {
       }
     }
   }
-  return { byAllowedVa, sorted };
+  return { ok: true, index: { byAllowedVa, sorted } };
 }
 
 function resolveCallTargetIndexed(
@@ -798,16 +819,36 @@ export function inferContract(
     indexOf.set((insns[i] as DecodedInsn).offset, i);
   }
 
-  // Resolve direct calls and cross-range tail calls up front via an address-indexed map/sorted
-  // table (O(T log T + C)) so liveness, clobbers, side effects, and stack depth reflect every callee.
-  const callIndex = callCtx !== null ? buildCallTargetIndex(callCtx) : null;
+  // Lazily build the address-indexed call-target lookup ONLY when the routine actually contains
+  // a direct call or cross-range tail call, so call-free routines pay zero indexing cost.
+  let callIndex: IndexedCallTargets | null = null;
+  const ensureCallIndex = ():
+    | { ok: true; index: IndexedCallTargets | null }
+    | { ok: false; code: string; message: string } => {
+    if (callCtx === null) return { ok: true, index: null };
+    if (callIndex !== null) return { ok: true, index: callIndex };
+    const builtIdx = buildCallTargetIndex(callCtx);
+    if (builtIdx.ok === false) return builtIdx;
+    callIndex = builtIdx.index;
+    return { ok: true, index: callIndex };
+  };
   const callTargets = new Map<number, CallTarget>();
   const tailCallTargets = new Map<number, CallTarget>();
   const tailCallOffsets = new Set<number>();
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
     if (insn.opClass === "call") {
-      const resolved = resolveCallTargetIndexed(insn, callCtx, callIndex, "call");
+      const idxRes = ensureCallIndex();
+      if (idxRes.ok === false) {
+        return {
+          ok: false,
+          code: idxRes.code,
+          message: idxRes.message,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+        };
+      }
+      const resolved = resolveCallTargetIndexed(insn, callCtx, idxRes.index, "call");
       if (resolved.ok === false) {
         return {
           ok: false,
@@ -824,7 +865,17 @@ export function inferContract(
       (insn.branchTarget < 0 || insn.branchTarget >= bytes.length) &&
       callCtx !== null
     ) {
-      const resolved = resolveCallTargetIndexed(insn, callCtx, callIndex, "tail-call");
+      const idxRes = ensureCallIndex();
+      if (idxRes.ok === false) {
+        return {
+          ok: false,
+          code: idxRes.code,
+          message: idxRes.message,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+        };
+      }
+      const resolved = resolveCallTargetIndexed(insn, callCtx, idxRes.index, "tail-call");
       if (resolved.ok === false) {
         return {
           ok: false,

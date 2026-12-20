@@ -606,6 +606,43 @@ test("security DoS fixes: bounded --overrides reader, linear validated override 
       assert.equal(bigRes.ok, false, "oversized routine must fail before decoding/call prepass");
       assert.equal(bigRes.code, "capacity-overflow");
       assert.ok(elapsed < 100, `oversized leaf rejection took ${elapsed}ms`);
+
+      // 4. Lazy call-target index + Set intersection + per-callee entry-offset cap (256):
+      //    (a) Caller with NO calls + callee carrying 4000 entry offsets must NOT build the index and must verify fast (< 100ms).
+      //    (b) Caller WITH a call + callee carrying 4000 entry offsets must fail closed with analysis-limit (< 100ms).
+      const manyOffsets: number[] = [];
+      for (let off = 0; off < 4000; off++) manyOffsets.push(off);
+      const bloatedContract = structuredClone(noopVal.value);
+      bloatedContract.code_bytes = 4096;
+      bloatedContract.allowed_entry_offsets = manyOffsets;
+      const bloatedCtx: CallContext = {
+        callerRangeId: "caller_bloated",
+        callerVa: 0x1000,
+        targets: [
+          {
+            rangeId: "bloated_callee",
+            entryVa: 0x10000,
+            allowedOffsets: manyOffsets,
+            contract: bloatedContract,
+            callees: [],
+          },
+        ],
+      };
+
+      const noCallCode = [0x8d, 0x04, 0x37, 0xc3]; // lea eax, [rdi+rsi]; ret (zero calls!)
+      const tNoCall = Date.now();
+      const noCallRes = inferContract(noCallCode, { id: "test/no_calls_bloated", profile: FUNC_V2_PROFILE, callCtx: bloatedCtx });
+      const elapsedNoCall = Date.now() - tNoCall;
+      assert.equal(noCallRes.ok, true, noCallRes.ok ? "" : `${noCallRes.code}: ${noCallRes.message}`);
+      assert.ok(elapsedNoCall < 200, `no-call routine with bloated call table took ${elapsedNoCall}ms`);
+
+      const withCallCode = [0xe8, ...le32(0x10000 - 0x1005), 0xc3]; // call bloated_callee; ret
+      const tWithCall = Date.now();
+      const withCallRes = inferContract(withCallCode, { id: "test/with_call_bloated", profile: FUNC_V2_PROFILE, callCtx: bloatedCtx });
+      const elapsedWithCall = Date.now() - tWithCall;
+      assert.equal(withCallRes.ok, false, "callee exceeding entry-offset cap must fail closed");
+      assert.equal(withCallRes.code, "analysis-limit");
+      assert.ok(elapsedWithCall < 200, `bloated call-table rejection took ${elapsedWithCall}ms`);
     }
   }
 });
