@@ -232,7 +232,6 @@ function defaultFlagEffect(opName: string): FlagEffect {
     return "clobber";
   }
   if (
-    opName === "not" ||
     opName === "neg" ||
     opName === "shl" ||
     opName === "shr" ||
@@ -2073,6 +2072,7 @@ function decodeTwoByte(
       op0.mod === 3 ? [normalizeReg(regName(op0.rm, 8, pfx.rexPresent))] : [];
     return readableInsn(offset, cur, "setcc", {
       dstReg: op0.mod === 3 ? regName(op0.rm, 8, pfx.rexPresent) : null,
+      condition: CONDITIONS[op2 & 0x0f] as string,
       writesRegs: writes,
       readsRegs: memRegs(op0.mem).map(normalizeReg),
       memAccess: op0.mem === null ? [] : [op0.mem],
@@ -2091,6 +2091,7 @@ function decodeTwoByte(
     return readableInsn(offset, cur, "cmovcc", {
       dstReg: dest,
       srcReg: src,
+      condition: CONDITIONS[op2 & 0x0f] as string,
       readsRegs: reads,
       writesRegs: [normalizeReg(dest)],
       memAccess: op0.mem === null ? [] : [op0.mem],
@@ -2636,7 +2637,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     if (typeof imm !== "number") return imm;
     const dest = regName(op0.reg, width, pfx.rexPresent);
     const src = op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null;
-    const reads: string[] = [normalizeReg(dest)];
+    const reads: string[] = [];
     if (src !== null) reads.push(normalizeReg(src));
     for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
     return readableInsn(offset, cur, "imul", {
@@ -2874,6 +2875,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     return readableInsn(offset, cur, "mov", {
       dstReg: dest,
       opWidth,
+      readsRegs: memRegs(op0.mem).map(normalizeReg),
       writesRegs: writes,
       immediate: imm,
       immediateU32: imm >= 0 && imm <= 0xffffffff ? imm : null,
