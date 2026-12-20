@@ -1322,7 +1322,8 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       if (retLoc === "ret0") {
         if (ctx.curState.returned === null) return null;
         const rv = ctx.curState.returned;
-        const fromW = rv.type === "i32" ? 32 : rv.type === "i64" ? 64 : 128;
+        if (!wasmTypeMatchesSpecSort(rv.type, r.sort)) return null;
+        const fromW = rv.type === "i32" ? 32 : 64;
         if (r.sort === "bool") return "(not (= " + rv.expr + " " + bv32(0) + "))";
         return coerceBv(rv.expr, fromW, sortWidth(r.sort));
       }
@@ -1675,13 +1676,21 @@ function runWasmAcyclic(
   return { ok: true, exits };
 }
 
+function wasmTypeMatchesSpecSort(wasmType: WasmSymType, sort: SpecSort): boolean {
+  if (wasmType === "v128") return false;
+  if (sort === "u64") return wasmType === "i64";
+  // u8, u16, u32, bool must bind an i32 wasm value (never silently narrow i64 or v128).
+  return wasmType === "i32";
+}
+
 function buildWasmBindings(
   spec: RoutineSpec,
   hints: ProofHints | null,
   paramCount: number,
-  resultCount: number,
+  resultTypes: readonly WasmSymType[],
   localTypes: readonly WasmSymType[],
 ): { ok: true; paramBindings: Map<string, string>; retBindings: Map<string, string> } | { ok: false; code: string; message: string } {
+  const resultCount = resultTypes.length;
   const hintParamMap = new Map<string, string>();
   const hintRetMap = new Map<string, string>();
   if (hints !== null) {
@@ -1775,6 +1784,14 @@ function buildWasmBindings(
           message: `result '${r.name}' bound to 'ret0' on a void wasm function`,
         };
       }
+      const retType = resultTypes[0] as WasmSymType;
+      if (!wasmTypeMatchesSpecSort(retType, r.sort)) {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: `result '${r.name}' of sort '${r.sort}' cannot bind wasm 'ret0' of type '${retType}'`,
+        };
+      }
     } else {
       const idx = parseCanonicalWasmLocalIndex(chosen);
       if (idx === null || idx >= localTypes.length) {
@@ -1782,6 +1799,14 @@ function buildWasmBindings(
           ok: false,
           code: "prove-invalid-bindings",
           message: `result '${r.name}' bound to invalid or out-of-range wasm return local '${chosen}'`,
+        };
+      }
+      const locType = localTypes[idx] as WasmSymType;
+      if (!wasmTypeMatchesSpecSort(locType, r.sort)) {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: `result '${r.name}' of sort '${r.sort}' cannot bind wasm local 'local${String(idx)}' of type '${locType}'`,
         };
       }
       chosen = "local" + String(idx);
@@ -1916,7 +1941,14 @@ export function emitWasm32ProofVcs(
   }
   baseHeader.push("(declare-const w0_mem (Array (_ BitVec 32) (_ BitVec 8)))");
 
-  const bindings = buildWasmBindings(spec, hints, funcType.params.length, funcType.results.length, localTypes);
+  const resultTypes: WasmSymType[] = [];
+  for (let i = 0; i < funcType.results.length; i++) {
+    const rt = wasmTypeToSym(funcType.results[i] as WasmValType);
+    if (rt === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled wasm result type '${String(funcType.results[i])}'` };
+    resultTypes.push(rt);
+  }
+
+  const bindings = buildWasmBindings(spec, hints, funcType.params.length, resultTypes, localTypes);
   if (!bindings.ok) return bindings;
   const { paramBindings, retBindings } = bindings;
 
@@ -2154,8 +2186,73 @@ export function emitWasm32ProofVcs(
   const entryRun = runWasmAcyclic(body.insns, cfg, entryState, stopIndices, memBytes, funcType.results.length, mod.types, "we");
   if (!entryRun.ok) return entryRun;
 
-  // Track constant/invariant v128 locals that reach a cutpoint identically on all entry paths
-  // and are never mutated inside the enclosing loop body.
+  // Track constant/invariant v128 locals that reach a cutpoint identically on all incoming paths
+  // (entry AND cutpoint edges) as closed entry-scope expressions (no path-local `we_t*` / `wl_*`
+  // temps) and are never mutated inside the enclosing loop body.
+  const resolveClosedV128 = (ex: WasmSymState, v: StackVal): StackVal | null => {
+    if (v.type !== "v128") return null;
+    const rev = new Map<string, string>();
+    for (const [k, sym] of ex.termCache.entries()) {
+      const colon = k.indexOf(":");
+      if (colon >= 0) rev.set(sym, k.slice(colon + 1));
+    }
+    const expandTerm = (term: string, depth: number): string | null => {
+      if (depth > 8) return null;
+      if (term.indexOf("wl_") >= 0) return null;
+      let cur = term;
+      if (rev.has(cur)) {
+        cur = rev.get(cur) as string;
+      }
+      if (cur.indexOf("we_t") >= 0 || cur.indexOf("wl_") >= 0) {
+        // Expand embedded path-local temp tokens safely; fail closed if any remain unresolved.
+        let out = "";
+        let pos = 0;
+        while (pos < cur.length) {
+          const idx = cur.indexOf("we_t", pos);
+          if (idx < 0) {
+            out += cur.slice(pos);
+            break;
+          }
+          out += cur.slice(pos, idx);
+          let end = idx + 4;
+          while (end < cur.length) {
+            const ch = cur.charCodeAt(end);
+            if (ch >= 48 && ch <= 57) end += 1;
+            else break;
+          }
+          const tok = cur.slice(idx, end);
+          const def = rev.get(tok);
+          if (def === undefined) return null;
+          const expanded = expandTerm(def, depth + 1);
+          if (expanded === null) return null;
+          out += expanded;
+          pos = end;
+        }
+        cur = out;
+      }
+      if (cur.indexOf("we_t") >= 0 || cur.indexOf("wl_") >= 0) return null;
+      if (cur.length > 512) return null;
+      return cur;
+    };
+    if (v.lanes !== undefined) {
+      const lanes: string[] = [];
+      for (let k = 0; k < v.lanes.length; k++) {
+        const exp = expandTerm(v.lanes[k] as string, 0);
+        if (exp === null) return null;
+        lanes.push(exp);
+      }
+      return makeV128FromLanes(lanes);
+    }
+    if (v.expr !== "") {
+      const exp = expandTerm(v.expr, 0);
+      if (exp === null) return null;
+      return { type: "v128", expr: exp };
+    }
+    return null;
+  };
+
+  const v128Key = (v: StackVal): string => (v.lanes !== undefined ? v.lanes.join(",") : v.expr);
+
   const entryV128AtCut = new Map<number, Map<number, StackVal>>();
   for (let i = 0; i < entryRun.exits.length; i++) {
     const ex = entryRun.exits[i] as WasmSymState;
@@ -2166,15 +2263,16 @@ export function emitWasm32ProofVcs(
       perLoc = new Map<number, StackVal>();
       for (let l = 0; l < ex.locals.length; l++) {
         const lv = ex.locals[l] as StackVal;
-        if (lv.type === "v128") perLoc.set(l, lv);
+        if (lv.type === "v128") {
+          const closed = resolveClosedV128(ex, lv);
+          if (closed !== null) perLoc.set(l, closed);
+        }
       }
       entryV128AtCut.set(cutOff, perLoc);
     } else {
       for (const [l, prevVal] of perLoc.entries()) {
-        const curVal = ex.locals[l] as StackVal;
-        const pKey = prevVal.lanes !== undefined ? prevVal.lanes.join(",") : prevVal.expr;
-        const cKey = curVal.lanes !== undefined ? curVal.lanes.join(",") : curVal.expr;
-        if (pKey !== cKey) perLoc.delete(l);
+        const closedCur = resolveClosedV128(ex, ex.locals[l] as StackVal);
+        if (closedCur === null || v128Key(prevVal) !== v128Key(closedCur)) perLoc.delete(l);
       }
     }
   }
@@ -2247,17 +2345,16 @@ export function emitWasm32ProofVcs(
   const cutNodes: number[] = [];
   const adj = new Map<number, Set<number>>();
 
-  for (const [cutIdx, inv] of invByIdx.entries()) {
-    const pfx = "wl_" + String(cutIdx);
-    const lpDecls: string[] = [];
-    const lpLocals: StackVal[] = [];
+  // Precompute enclosing-loop frames and written locals per cutpoint, then initialize preserved
+  // v128 locals from entry paths and drop any local that disagrees on ANY incoming cutpoint edge
+  // (monotone fixpoint until every preserved v128 local agrees across entry AND all cutpoint edges).
+  const cutFramesMap = new Map<number, CtrlFrame[]>();
+  const preservedV128 = new Map<number, Map<number, StackVal>>();
+  for (const [cutIdx] of invByIdx.entries()) {
     const cutFramesRes = framesAtIndex(cutIdx);
     if (!cutFramesRes.ok) return cutFramesRes;
     const cutFrames = cutFramesRes.frames;
-    // Security Review Finding 4: find the OUTERMOST enclosing loop covering `cutIdx` and scan
-    // its ENTIRE body `[outerStart, outerEnd]` (including the prefix `[outerStart, cutIdx)` and
-    // any enclosing outer loops!). Any v128 local written anywhere in that range — or if there is
-    // no enclosing loop — is HAVOCED instead of inheriting its first-entry value.
+    cutFramesMap.set(cutIdx, cutFrames);
     let outerLoopStart = -1;
     let outerLoopEnd = -1;
     for (let f = 0; f < cutFrames.length; f++) {
@@ -2277,56 +2374,98 @@ export function emitWasm32ProofVcs(
         writtenInLoop.add(ji.imm.value);
       }
     }
-    const v128Invs = outerLoopStart >= 0 ? entryV128AtCut.get(cutIdx) : undefined;
-    const roV128Asserts: string[] = [];
-    for (let i = 0; i < localTypes.length; i++) {
-      const t = localTypes[i] as WasmSymType;
-      const sym = pfx + "_local" + String(i);
-      if (t === "v128" && !writtenInLoop.has(i) && v128Invs !== undefined) {
-        const invVal = v128Invs.get(i);
-        if (invVal !== undefined) {
-          lpLocals.push(invVal);
-          continue;
+    const entryInvs = outerLoopStart >= 0 ? entryV128AtCut.get(cutIdx) : undefined;
+    const kept = new Map<number, StackVal>();
+    if (entryInvs !== undefined) {
+      for (const [locIdx, val] of entryInvs.entries()) {
+        if (!writtenInLoop.has(locIdx)) kept.set(locIdx, val);
+      }
+    }
+    preservedV128.set(cutIdx, kept);
+  }
+
+  const maxV128Passes = invByIdx.size * localTypes.length + 2;
+  for (let pass = 0; pass < maxV128Passes; pass++) {
+    cutRuns.length = 0;
+    cutNodes.length = 0;
+    adj.clear();
+    for (const [cutIdx, inv] of invByIdx.entries()) {
+      const pfx = "wl_" + String(cutIdx);
+      const lpDecls: string[] = [];
+      const lpLocals: StackVal[] = [];
+      const cutFrames = cutFramesMap.get(cutIdx) as CtrlFrame[];
+      const v128Invs = preservedV128.get(cutIdx);
+      const roV128Asserts: string[] = [];
+      for (let i = 0; i < localTypes.length; i++) {
+        const t = localTypes[i] as WasmSymType;
+        const sym = pfx + "_local" + String(i);
+        if (t === "v128" && v128Invs !== undefined) {
+          const invVal = v128Invs.get(i);
+          if (invVal !== undefined) {
+            lpLocals.push(invVal);
+            continue;
+          }
+        }
+        lpDecls.push("(declare-const " + sym + " " + smtSortOfWasm(t) + ")");
+        lpLocals.push({ type: t, expr: sym });
+      }
+      const lpMem = pfx + "_mem";
+      lpDecls.push("(declare-const " + lpMem + " (Array (_ BitVec 32) (_ BitVec 8)))");
+      const lpState: WasmSymState = {
+        loc: { kind: "at", idx: cutIdx },
+        locals: lpLocals,
+        stack: [],
+        frames: cutFrames,
+        mem: lpMem,
+        path: [],
+        extraDecls: [],
+        extraAsserts: [],
+        trapChecks: [],
+        returned: null,
+        nextFillId: 0,
+        termBudget,
+        termCache: new Map<string, string>(),
+      };
+      const preInv = lowerInv(inv, lpState);
+      if (preInv === null) {
+        return termBudget.remaining < 0
+          ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded at cutpoint ${String(cutIdx)}` }
+          : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at insn ${String(cutIdx)}` };
+      }
+      const preRank = lowerRank(inv, lpState);
+
+      const lpRun = runWasmAcyclic(body.insns, cfg, lpState, stopIndices, memBytes, funcType.results.length, mod.types, pfx);
+      if (!lpRun.ok) return lpRun;
+      const targets = new Set<number>();
+      for (let i = 0; i < lpRun.exits.length; i++) {
+        const ex = lpRun.exits[i] as WasmSymState;
+        if (ex.loc.kind === "at") targets.add(ex.loc.idx);
+      }
+      cutNodes.push(cutIdx);
+      adj.set(cutIdx, targets);
+      cutRuns.push({ cutIdx, inv, lpDecls, preInv, preRank, roV128Asserts, exits: lpRun.exits });
+    }
+
+    // Verify every preserved v128 local at every destination cutpoint agrees on ALL incoming
+    // cutpoint edges; drop (havoc) any local that disagrees and re-run until fixed point.
+    let v128Changed = false;
+    for (let h = 0; h < cutRuns.length; h++) {
+      const cr = cutRuns[h] as WasmCutRun;
+      for (let i = 0; i < cr.exits.length; i++) {
+        const ex = cr.exits[i] as WasmSymState;
+        if (ex.loc.kind !== "at") continue;
+        const dstMap = preservedV128.get(ex.loc.idx);
+        if (dstMap === undefined || dstMap.size === 0) continue;
+        for (const [locIdx, expectedVal] of dstMap.entries()) {
+          const closedIncoming = resolveClosedV128(ex, ex.locals[locIdx] as StackVal);
+          if (closedIncoming === null || v128Key(closedIncoming) !== v128Key(expectedVal)) {
+            dstMap.delete(locIdx);
+            v128Changed = true;
+          }
         }
       }
-      lpDecls.push("(declare-const " + sym + " " + smtSortOfWasm(t) + ")");
-      lpLocals.push({ type: t, expr: sym });
     }
-    const lpMem = pfx + "_mem";
-    lpDecls.push("(declare-const " + lpMem + " (Array (_ BitVec 32) (_ BitVec 8)))");
-    const lpState: WasmSymState = {
-      loc: { kind: "at", idx: cutIdx },
-      locals: lpLocals,
-      stack: [],
-      frames: cutFrames,
-      mem: lpMem,
-      path: [],
-      extraDecls: [],
-      extraAsserts: [],
-      trapChecks: [],
-      returned: null,
-      nextFillId: 0,
-      termBudget,
-      termCache: new Map<string, string>(),
-    };
-    const preInv = lowerInv(inv, lpState);
-    if (preInv === null) {
-      return termBudget.remaining < 0
-        ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded at cutpoint ${String(cutIdx)}` }
-        : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at insn ${String(cutIdx)}` };
-    }
-    const preRank = lowerRank(inv, lpState);
-
-    const lpRun = runWasmAcyclic(body.insns, cfg, lpState, stopIndices, memBytes, funcType.results.length, mod.types, pfx);
-    if (!lpRun.ok) return lpRun;
-    const targets = new Set<number>();
-    for (let i = 0; i < lpRun.exits.length; i++) {
-      const ex = lpRun.exits[i] as WasmSymState;
-      if (ex.loc.kind === "at") targets.add(ex.loc.idx);
-    }
-    cutNodes.push(cutIdx);
-    adj.set(cutIdx, targets);
-    cutRuns.push({ cutIdx, inv, lpDecls, preInv, preRank, roV128Asserts, exits: lpRun.exits });
+    if (!v128Changed) break;
   }
 
   const sccOf = computeCutpointSccs(cutNodes, adj);
