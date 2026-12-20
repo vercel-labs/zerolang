@@ -63,7 +63,7 @@ major version change.
 ```json
 {
   "name": "zero",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "commands": ["--version", "--help", "..."],
   "experimental": [{ "name": "<name>", "summary": "<one line>", "commands": ["<command>"] }]
 }
