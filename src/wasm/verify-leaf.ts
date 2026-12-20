@@ -82,6 +82,8 @@ export type WasmTableBound = {
   min: number;
   max: number | null;
   isLocal: boolean;
+  /** True when the table may grow at runtime (via table.grow anywhere in the module or host growth on an exported table). */
+  canGrow?: boolean;
 };
 
 export type WasmLeafVerifyOptions = {
@@ -3089,7 +3091,14 @@ const MAX_LOOP_BACK_EDGES = 256;
             fail("table-import-disallowed", `table.size requires a locally defined table (table ${String(tblIdx)} is imported)`, insn, "allowlist");
             break;
           }
-          push(VAL_I32, makeConst(tbl.min), insn);
+          const fixedByLimits = tbl.max !== null && tbl.max === tbl.min;
+          const mayGrow = !fixedByLimits && tbl.canGrow !== false;
+          if (mayGrow) {
+            const upper = tbl.max !== null ? (tbl.max > U32_MAX ? U32_MAX : tbl.max) : U32_MAX;
+            push(VAL_I32, makeInt(tbl.min, upper > tbl.min ? upper : tbl.min), insn);
+          } else {
+            push(VAL_I32, makeConst(tbl.min), insn);
+          }
         } else {
           fail("opcode-not-allowed", `0xfc opcode ${insn.mnemonic} is disallowed in verified wasm leaves`, insn, "allowlist");
           break;
@@ -3822,6 +3831,7 @@ export function verifyWasmModuleLeaf(
   }
 
   const seenExports = new Set<string>();
+  const exportedTables = new Set<number>();
   for (let i = 0; i < mod.exports.length; i++) {
     const exp = mod.exports[i]!;
     if (seenExports.has(exp.name)) {
@@ -3845,14 +3855,17 @@ export function verifyWasmModuleLeaf(
         };
       }
       declaredFuncs.add(exp.index);
-    } else if (exp.kind === "table" && exp.index >= allTables.length) {
-      return {
-        ...base,
-        code: "wasm-unknown-table",
-        message: `export "${exp.name}": unknown table ${String(exp.index)}`,
-        violatedInvariant: "type-safety",
-        oracle: oracleInfo,
-      };
+    } else if (exp.kind === "table") {
+      if (exp.index >= allTables.length) {
+        return {
+          ...base,
+          code: "wasm-unknown-table",
+          message: `export "${exp.name}": unknown table ${String(exp.index)}`,
+          violatedInvariant: "type-safety",
+          oracle: oracleInfo,
+        };
+      }
+      exportedTables.add(exp.index);
     } else if (exp.kind === "memory" && exp.index >= memories.length) {
       return {
         ...base,
@@ -4021,9 +4034,33 @@ export function verifyWasmModuleLeaf(
       }
     }
   }
+  if (mod.start !== null) {
+    const startFt = allFuncTypes[mod.start];
+    if (startFt === undefined) {
+      return {
+        ...base,
+        code: "wasm-unknown-func",
+        message: `start function ${String(mod.start)} out of range`,
+        violatedInvariant: "type-safety",
+        oracle: oracleInfo,
+      };
+    }
+    if (startFt.params.length !== 0 || startFt.results.length !== 0) {
+      return {
+        ...base,
+        code: "wasm-invalid-start",
+        message: "start function must have type () -> ()",
+        violatedInvariant: "type-safety",
+        oracle: oracleInfo,
+      };
+    }
+  }
+
   const calleesByIndex = new Map<number, WasmCalleeSpec>();
   const callAdj = new Map<number, number[]>();
   const internallyCalled = new Set<number>();
+  const grownTables = new Set<number>();
+  let allTablesGrow = false;
 
   for (let i = 0; i < importedFuncs; i++) {
     const ft = allFuncTypes[i]!;
@@ -4058,6 +4095,13 @@ export function verifyWasmModuleLeaf(
           internallyCalled.add(target);
         }
       }
+      if (insn.opcode === 0xfc && insn.subOpcode === 15) {
+        if (insn.imm.kind === "u32") {
+          grownTables.add(insn.imm.value);
+        } else {
+          allTablesGrow = true;
+        }
+      }
       if (
         (insn.opcode >= 0x36 && insn.opcode <= 0x3e) ||
         insn.opcode === 0x24 ||
@@ -4073,7 +4117,14 @@ export function verifyWasmModuleLeaf(
     callAdj.set(fnIdx, calls);
   }
 
+  for (let ti = 0; ti < allTables.length; ti++) {
+    const tbl = allTables[ti]!;
+    const fixedByLimits = tbl.max !== null && tbl.max === tbl.min;
+    tbl.canGrow = !fixedByLimits && (allTablesGrow || grownTables.has(ti) || exportedTables.has(ti));
+  }
+
   const rootCodeIndices: number[] = [];
+  let selectedFuncIndex: number | null = null;
   if (options.funcSelector !== undefined && options.funcSelector !== null && options.funcSelector !== "") {
     const sel = options.funcSelector;
     let resolved = -1;
@@ -4098,6 +4149,13 @@ export function verifyWasmModuleLeaf(
         violatedInvariant: "decoding",
         oracle: oracleInfo,
       };
+    }
+    selectedFuncIndex = resolved;
+    if (mod.start !== null && mod.start >= importedFuncs && mod.start < importedFuncs + mod.codes.length) {
+      const startCi = mod.start - importedFuncs;
+      if (startCi !== resolved - importedFuncs) {
+        rootCodeIndices.push(startCi);
+      }
     }
     rootCodeIndices.push(resolved - importedFuncs);
   } else {
@@ -4336,7 +4394,7 @@ export function verifyWasmModuleLeaf(
     message: `verified ${String(orderedCodeIndices.length)} wasm32 function(s) under profile ${profile.id}`,
     leaf: {
       ...base.leaf,
-      funcIndex: rootCodeIndices.length === 1 ? importedFuncs + (rootCodeIndices[0] as number) : null,
+      funcIndex: selectedFuncIndex !== null ? selectedFuncIndex : (rootCodeIndices.length === 1 ? importedFuncs + (rootCodeIndices[0] as number) : null),
     },
     facts: combined,
     oracle: oracleInfo,

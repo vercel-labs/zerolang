@@ -1433,3 +1433,169 @@ test("verified reference types: params, results, locals, ref.*, typed select, an
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("table.size models [min, max] conservatively when table can grow via start, unselected table.grow, or table export", () => {
+  const EXTERNREF = 0x6f;
+  const encStr = (s: string): number[] => [...uleb(s.length), ...[...s].map((c) => c.charCodeAt(0))];
+
+  // 1. start function executes table.grow 0; verifying --func entry must STILL verify start and fail closed.
+  const startGrowMod = wasm(
+    sec(1, [
+      2,
+      ...funcType([], []),    // 0: start
+      ...funcType([], [I32]), // 1: entry
+    ]),
+    sec(3, [2, 0, 1]),
+    sec(4, [1, EXTERNREF, 0x01, 4, 100]), // min=4, max=100
+    sec(5, [1, 0x01, 1, 1]),              // 1 page = 65536 B
+    sec(7, [1, ...encStr("entry"), 0x00, 1]),
+    sec(8, [0]), // start func = 0
+    sec(10, [
+      2,
+      // func 0 (start): ref.null extern; i32.const 10; table.grow 0; drop
+      ...codeBody([], [0xd0, EXTERNREF, 0x41, 0x0a, 0xfc, 0x0f, 0x00, 0x1a]),
+      // func 1 (entry): i32.load8_u(table.size 0 + 65530) -> OOB once table grows past 5!
+      ...codeBody([], [0xfc, 0x10, 0x00, 0x41, ...sleb(65530), 0x6a, 0x2d, 0x00, 0x00]),
+    ]),
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(startGrowMod, { profile: WASM32_SIMD_PROFILE, funcSelector: "entry" }).ok,
+    false,
+    "start function with table.grow must not be bypassed by --func selection",
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(startGrowMod, { profile: WASM32_SIMD_PROFILE, funcSelector: "entry" }).code,
+    "opcode-not-allowed",
+  );
+
+  // 2. Unselected exported function contains table.grow 0: --func entry_oob must model table.size as [4, 100]
+  //    and reject loads that only fit min=4, while --func entry_safe passes when bounds hold for all [4, 100].
+  const unselectedGrowMod = wasm(
+    sec(1, [
+      2,
+      ...funcType([], []),    // 0: grower
+      ...funcType([], [I32]), // 1: entry_oob / entry_safe
+    ]),
+    sec(3, [3, 0, 1, 1]),
+    sec(4, [1, EXTERNREF, 0x01, 4, 100]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(7, [
+      3,
+      ...encStr("grower"), 0x00, 0,
+      ...encStr("entry_oob"), 0x00, 1,
+      ...encStr("entry_safe"), 0x00, 2,
+    ]),
+    sec(10, [
+      3,
+      // func 0: table.grow 0
+      ...codeBody([], [0xd0, EXTERNREF, 0x41, 0x0a, 0xfc, 0x0f, 0x00, 0x1a]),
+      // func 1 (entry_oob): table.size 0 + 65530 -> fits min=4 (65534 < 65536), OOB at max=100 (65630 >= 65536)
+      ...codeBody([], [0xfc, 0x10, 0x00, 0x41, ...sleb(65530), 0x6a, 0x2d, 0x00, 0x00]),
+      // func 2 (entry_safe): i32.load8_u(table.size 0) -> valid for every size in [4, 100] (100 < 65536)
+      ...codeBody([], [0xfc, 0x10, 0x00, 0x2d, 0x00, 0x00]),
+    ]),
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(unselectedGrowMod, { profile: WASM32_SIMD_PROFILE, funcSelector: "entry_oob" }).code,
+    "memory-out-of-bounds",
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(unselectedGrowMod, { profile: WASM32_SIMD_PROFILE, funcSelector: "entry_safe" }).ok,
+    true,
+  );
+
+  // 3. Exported growable table (no table.grow opcode in Wasm, host can grow externally):
+  //    table.size is [4, 100], so entry_oob fails closed while entry_safe passes.
+  const exportedGrowableTableMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [2, 0, 0]),
+    sec(4, [1, EXTERNREF, 0x01, 4, 100]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(7, [
+      3,
+      ...encStr("tbl"), 0x01, 0,
+      ...encStr("entry_oob"), 0x00, 0,
+      ...encStr("entry_safe"), 0x00, 1,
+    ]),
+    sec(10, [
+      2,
+      ...codeBody([], [0xfc, 0x10, 0x00, 0x41, ...sleb(65530), 0x6a, 0x2d, 0x00, 0x00]),
+      ...codeBody([], [0xfc, 0x10, 0x00, 0x2d, 0x00, 0x00]),
+    ]),
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(exportedGrowableTableMod, { profile: WASM32_SIMD_PROFILE, funcSelector: "entry_oob" }).code,
+    "memory-out-of-bounds",
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(exportedGrowableTableMod, { profile: WASM32_SIMD_PROFILE, funcSelector: "entry_safe" }).ok,
+    true,
+  );
+
+  // 4. Exported unbounded table (no max): table.size is [4, U32_MAX], so unguarded load at table.size fails closed.
+  const exportedUnboundedTableMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(4, [1, EXTERNREF, 0x00, 4]), // min=4, no max
+    sec(5, [1, 0x01, 1, 1]),
+    sec(7, [2, ...encStr("tbl"), 0x01, 0, ...encStr("entry"), 0x00, 0]),
+    sec(10, [1, ...codeBody([], [0xfc, 0x10, 0x00, 0x2d, 0x00, 0x00])]),
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(exportedUnboundedTableMod, { profile: WASM32_SIMD_PROFILE }).ok,
+    false,
+  );
+
+  // 5. Private non-exported table with no table.grow anywhere in the module stays fixed at min=4.
+  const fixedPrivateTableMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(4, [1, EXTERNREF, 0x01, 4, 100]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(7, [1, ...encStr("entry"), 0x00, 0]),
+    sec(10, [1, ...codeBody([], [0xfc, 0x10, 0x00, 0x41, ...sleb(65530), 0x6a, 0x2d, 0x00, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(fixedPrivateTableMod, { profile: WASM32_SIMD_PROFILE }).ok, true);
+
+  // 6. Standalone verifyWasmLeaf with growable table bound defaults conservatively to [min, max].
+  assert.equal(
+    verifyWasmLeaf([0x00, 0xfc, 0x10, 0x00, 0x41, ...sleb(65530), 0x6a, 0x2d, 0x00, 0x00, 0x0b], {
+      profile: WASM32_SIMD_PROFILE,
+      signature: { params: [], results: ["i32"] },
+      memoryPages: 1,
+      tables: [{ elemType: "externref", min: 4, max: 100, isLocal: true }],
+    }).code,
+    "memory-out-of-bounds",
+  );
+  assert.equal(
+    verifyWasmLeaf([0x00, 0xfc, 0x10, 0x00, 0x2d, 0x00, 0x00, 0x0b], {
+      profile: WASM32_SIMD_PROFILE,
+      signature: { params: [], results: ["i32"] },
+      memoryPages: 1,
+      tables: [{ elemType: "externref", min: 4, max: 100, isLocal: true }],
+    }).ok,
+    true,
+  );
+
+  // CLI parity check (runs on both Node and dist/zero).
+  const dir = fresh();
+  try {
+    const startPath = join(dir, "start-grow.wasm");
+    const unselPath = join(dir, "unsel-grow.wasm");
+    writeFileSync(startPath, Buffer.from(startGrowMod));
+    writeFileSync(unselPath, Buffer.from(unselectedGrowMod));
+
+    const cliStart = runCli(["verify-wasm-leaf", "--wasm", startPath, "--profile", "zerolang-wasm32-simd-v1", "--func", "entry", "--json"]);
+    assert.equal(cliStart.status, 1);
+    assert.equal((JSON.parse(cliStart.stdout) as { code: string }).code, "opcode-not-allowed");
+
+    const cliOob = runCli(["verify-wasm-leaf", "--wasm", unselPath, "--profile", "zerolang-wasm32-simd-v1", "--func", "entry_oob", "--json"]);
+    assert.equal(cliOob.status, 1);
+    assert.equal((JSON.parse(cliOob.stdout) as { code: string }).code, "memory-out-of-bounds");
+
+    const cliSafe = runCli(["verify-wasm-leaf", "--wasm", unselPath, "--profile", "zerolang-wasm32-simd-v1", "--func", "entry_safe", "--json"]);
+    assert.equal(cliSafe.status, 0, `${cliSafe.stdout} ${cliSafe.stderr}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
