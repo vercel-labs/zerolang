@@ -1,18 +1,18 @@
 0000: 48 85 ff                ; test rdi, rdi         (reject null sock_fprog)
 0003: 74 33                   ; je 0x38               (-> -EINVAL)
-0005: 49 89 f8                ; mov r8, rdi           (save fprog_ptr across prctl)
+0005: 49 89 f9                ; mov r9, rdi           (save fprog_ptr across prctl; r9 is unused by 5-arg prctl)
 0008: bf 26 00 00 00          ; mov edi, 38           (PR_SET_NO_NEW_PRIVS)
 000d: be 01 00 00 00          ; mov esi, 1            (arg2 = 1)
-0012: 31 d2                   ; xor edx, edx
-0014: 45 31 d2                ; xor r10d, r10d
-0017: 45 31 c9                ; xor r9d, r9d
+0012: 31 d2                   ; xor edx, edx          (arg3 = 0)
+0014: 45 31 d2                ; xor r10d, r10d        (arg4 = 0)
+0017: 45 31 c0                ; xor r8d, r8d          (arg5 = 0)
 001a: b8 9d 00 00 00          ; mov eax, 157          (SYS_prctl)
 001f: 0f 05                   ; syscall
 0021: 48 85 c0                ; test rax, rax         (abort if prctl failed)
 0024: 78 11                   ; js 0x37               (-> ret error)
 0026: bf 01 00 00 00          ; mov edi, 1            (SECCOMP_SET_MODE_FILTER)
 002b: 31 f6                   ; xor esi, esi          (flags = 0)
-002d: 4c 89 c2                ; mov rdx, r8           (fprog_ptr)
+002d: 4c 89 ca                ; mov rdx, r9           (fprog_ptr)
 0030: b8 3d 01 00 00          ; mov eax, 317          (SYS_seccomp)
 0035: 0f 05                   ; syscall
 0037: c3                      ; ret
