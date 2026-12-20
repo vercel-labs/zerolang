@@ -1509,3 +1509,90 @@ test("negative: arena align mask pairing, low32 zero-extension, spilled rem10Of 
   assert.equal(res5.ok, false, "stack-counter rule must refuse je jumping inside loop and bypassing dec");
   assert.equal(res5.code, "non-monotone-back-edge");
 });
+
+test("negative: AL/AH stack-counter aliasing, stale mul10Of rem10Of rebuild, and 32-bit not arena mask fail closed", () => {
+  const returns = [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: 0 }];
+
+  // (1) Stack-counter rule must not alias AL (`low8`) and AH (`high8`)!
+  // Loads/tests/stores AL (`[rsp+0]`) while decrementing AH -> infinite loop whenever `[rsp+0] != 0`!
+  const alAhLoopCode = [
+    0x48, 0x83, 0xec, 0x10,             // 00: sub rsp, 16
+    0xc6, 0x04, 0x24, 0x01,             // 04: mov byte [rsp+0], 1
+    0x8a, 0x04, 0x24,                   // 08: loop: mov al, byte [rsp+0]
+    0x84, 0xc0,                         // 0b: test al, al
+    0x74, 0x07,                         // 0d: je exit (+7 -> 0x16)
+    0xfe, 0xcc,                         // 0f: dec ah              (decrements AH, NOT AL!)
+    0x88, 0x04, 0x24,                   // 11: mov byte [rsp+0], al (stores unchanged 1 back!)
+    0xeb, 0xf2,                         // 14: jmp loop (-14 -> 0x08)
+    0x48, 0x83, 0xc4, 0x10,             // 16: exit: add rsp, 16
+    0x31, 0xc0, 0xc3,                   // 1a: xor eax, eax; ret
+  ];
+  const alAhContract = makeSmallContract(alAhLoopCode, [], returns);
+  alAhContract.abi.stack_bytes = 16;
+  const res1 = verifyContractBytes(alAhContract, alAhLoopCode);
+  assert.equal(res1.ok, false, "stack-counter rule must reject AL/AH sub-register mismatch");
+  assert.equal(res1.code, "non-monotone-back-edge");
+
+  // (2) Stale `mul10Of` in r9 must be invalidated on `inc r8` so `sub rdx, r9` cannot rebuild `rem10Of`
+  // for a second `inc r8` (which could increment r8 past floor(r10/10) and spin forever!).
+  const trackedParam = { reg: "rsi", name: "n", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_tracked" };
+  const staleMul10Code = [
+    0x49, 0x89, 0xf2,             // 00: mov r10, rsi
+    0x4d, 0x89, 0xd0,             // 03: loop: mov r8, r10
+    0x49, 0xc1, 0xe8, 0x04,       // 06: shr r8, 4           (r8.div10Of = id(r10))
+    0x4f, 0x8d, 0x0c, 0x80,       // 0a: lea r9, [r8+r8*4]   (r9.mul5Of = id(r10))
+    0x4d, 0x01, 0xc9,             // 0e: add r9, r9          (r9.mul10Of = id(r10))
+    0x4c, 0x89, 0xd2,             // 11: mov rdx, r10
+    0x4c, 0x29, 0xca,             // 14: sub rdx, r9         (rdx.rem10Of = id(r10))
+    0x83, 0xfa, 0x0a,             // 17: cmp edx, 10
+    0x72, 0x11,                   // 1a: jb skip (+17 -> 0x2d)
+    0x49, 0xff, 0xc0,             // 1c: inc r8              (must invalidate r9.mul10Of too!)
+    0x4c, 0x89, 0xd2,             // 1f: mov rdx, r10
+    0x4c, 0x29, 0xca,             // 22: sub rdx, r9         (reuses stale r9 = 10 * old_r8!)
+    0x83, 0xfa, 0x0a,             // 25: cmp edx, 10
+    0x72, 0x03,                   // 28: jb skip (+3 -> 0x2d)
+    0x49, 0xff, 0xc0,             // 2a: inc r8              (second inc using stale mul10Of MUST drop div10Of!)
+    0x4d, 0x89, 0xc2,             // 2d: skip: mov r10, r8
+    0x4d, 0x85, 0xd2,             // 30: test r10, r10
+    0x75, 0xce,                   // 33: jne loop (-50 -> 0x03)
+    0x31, 0xc0, 0xc3,             // 35: xor eax, eax; ret
+  ];
+  const staleMul10Contract = makeSmallContract(staleMul10Code, [trackedParam], returns);
+  const res2 = verifyContractBytes(staleMul10Contract, staleMul10Code);
+  assert.equal(res2.ok, false, "inc r8 must invalidate stale mul10Of so remainder cannot be rebuilt for a second inc");
+  assert.equal(res2.code, "non-monotone-back-edge");
+
+  // (3) 32-bit `not ecx` zero-extends upper 32 bits to 0, so `and rax, rcx` truncates high 32 bits of the
+  // 64-bit arena pointer! `notPow2MaskOf` must require 64-bit `not`.
+  const arenaAllocPath = join(ROOT, "catalog/arena/alloc@0.0.0/contract.json");
+  const parsed = parseJson(readFileSync(arenaAllocPath, "utf8"));
+  assert.equal(parsed.ok, true);
+  const val = validateContract(parsed.value);
+  assert.equal(val.ok, true);
+  const arenaBase = val.value;
+  const not32AlignCode = [
+    0x48, 0x85, 0xd2,       // 00: test rdx, rdx
+    0x74, 0x2f,             // 03: je fail (+47 -> 0x34)
+    0x48, 0x8d, 0x4a, 0xff, // 05: lea rcx, [rdx-1]
+    0x48, 0x85, 0xd1,       // 09: test rcx, rdx
+    0x75, 0x26,             // 0c: jne fail (+38 -> 0x34)
+    0x48, 0x8b, 0x47, 0x08, // 0e: mov rax, [rdi+8]
+    0x48, 0x85, 0xc0,       // 12: test rax, rax
+    0x74, 0x1d,             // 15: je fail (+29 -> 0x34)
+    0x48, 0x01, 0xc8,       // 17: add rax, rcx
+    0x72, 0x18,             // 1a: jb fail (+24 -> 0x34)
+    0xf7, 0xd1,             // 1c: not ecx             (32-bit NOT zero-extends upper 32 bits!)
+    0x48, 0x21, 0xc8,       // 1e: and rax, rcx        (TRUNCATES upper 32 bits of 64-bit pointer rax!)
+    0x49, 0x89, 0xc0,       // 21: mov r8, rax
+    0x49, 0x01, 0xf0,       // 24: add r8, rsi
+    0x72, 0x0b,             // 27: jb fail (+11 -> 0x34)
+    0x4c, 0x3b, 0x47, 0x10, // 29: cmp r8, [rdi+16]
+    0x77, 0x05,             // 2d: ja fail (+5 -> 0x34)
+    0x4c, 0x89, 0x47, 0x08, // 2f: mov [rdi+8], r8
+    0xc3,                   // 33: ret
+    0x31, 0xc0, 0xc3,       // 34: fail: xor eax, eax; ret
+  ];
+  const res3 = verifyContractBytes(withCodeDigest(arenaBase, not32AlignCode), not32AlignCode);
+  assert.equal(res3.ok, false, "32-bit not ecx must not produce a 64-bit arena alignment mask");
+  assert.equal(res3.code, "return-value");
+});
