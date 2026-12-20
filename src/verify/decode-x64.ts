@@ -2328,6 +2328,36 @@ function decodeIncDec(
   locked: boolean = false,
 ): DecodedInsn | DecodeFailure {
   const byteOp = op === 0xfe;
+  if (!byteOp && cur.pos < cur.bytes.length && (((cur.bytes[cur.pos] as number) >> 3) & 7) === 4) {
+    if (locked || pfx.op16) {
+      return failure(
+        "opcode-not-allowed",
+        offset,
+        cur.bytes,
+        "group-5 /4 (indirect jmp) with lock or 16-bit prefix is not allowed",
+      );
+    }
+    const op0r = readModRM(cur, pfx, 8, "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const targetReg = op0.mod === 3 ? regName(op0.rm, 64, pfx.rexPresent) : null;
+    const reads = memRegs(op0.mem).map(normalizeReg);
+    if (targetReg !== null) {
+      reads.push(normalizeReg(targetReg));
+    }
+    return readableInsn(offset, cur, "jmp_indirect", {
+      opName: "jmp",
+      opWidth: 64,
+      srcWidth: 64,
+      srcReg: targetReg,
+      readsRegs: reads,
+      writesRegs: [],
+      branchKind: "jmp",
+      branchTarget: null,
+      memAccess: op0.mem === null ? [] : [op0.mem],
+      terminates: true,
+    });
+  }
   const opWidth: RegisterWidth = byteOp ? 8 : operandWidth(pfx);
   const op0r = readModRM(cur, pfx, widthBytes(opWidth), "readwrite");
   if (op0r.ok === false) return op0r;

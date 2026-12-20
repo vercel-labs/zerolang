@@ -1034,6 +1034,7 @@ apply:
 `envelope-mismatch`, `outside-span-changed`, `undecodable`, `decoder-disagreement`,
 `opcode-not-allowed`, `overlapping-instruction`, `edge-out-of-range`,
 `edge-into-trap`, `entry-into-interior`, `unreachable-instruction`, `missing-bound-guard`,
+`unproven-indirect-jump`, `jump-table-unbounded`, `jump-table-not-ro`,
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
 `hidden-vector-mismatch`, `receipt-untrusted`, `app-symlink`, `guest-fault`,
 `limit-exceeded`, `ruler-mismatch`, `branch-target-mismatch`, `branch-kind-mismatch`,

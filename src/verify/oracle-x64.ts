@@ -1455,11 +1455,14 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
     return finish(cur, offset, "movsxd", reg + "," + eff.value.text);
   }
 
-  const eff = effective(cur, rex, size);
+  const peekGroup = opcodeAt + 1 < bytes.length ? ((bytes[opcodeAt + 1] as number) >> 3) & 7 : -1;
+  const isGroup5Jmp = entry.mnemonic === "group5" && peekGroup === 4 && !rex.op16 && !rex.lock;
+  const effSize = isGroup5Jmp ? 8 : size;
+  const eff = effective(cur, rex, effSize);
   if (eff.ok === false) return eff;
   const modrm = bytes[opcodeAt + 1] as number;
   const group = (modrm >> 3) & 7;
-  const reg = nameOf(((modrm >> 3) & 7) | (rex.r ? 8 : 0), size, rex.present);
+  const reg = nameOf(((modrm >> 3) & 7) | (rex.r ? 8 : 0), effSize, rex.present);
 
   if (layout === "rm,reg") {
     return finish(cur, offset, entry.mnemonic, eff.value.text + "," + reg);
@@ -1520,6 +1523,9 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
     return fail(cur, opcodeAt, "group-3 /" + String(group) + " is not a form this decoder knows");
   }
   if (entry.mnemonic === "group4" || entry.mnemonic === "group5") {
+    if (entry.mnemonic === "group5" && group === 4 && !rex.op16 && !rex.lock) {
+      return finish(cur, offset, "jmp", eff.value.text);
+    }
     if (group !== 0 && group !== 1) {
       return fail(
         cur,

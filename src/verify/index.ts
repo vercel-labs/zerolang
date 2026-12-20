@@ -20,6 +20,7 @@ import { toHex } from "./bytes.ts";
 import { verifyStructure, type LeafFacts, type Violation, type WaivedSite, type WaiverWindow } from "./bounds.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
 import type { Disagreement } from "./cross-check.ts";
+import type { JumpTableContext } from "./jump-tables.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById, type LeafProfile } from "./isa-profile.ts";
 import type { HexLine, WordOrder } from "./parse-hex.ts";
 import { byteReversedWord, wordOrderMessage } from "./decode-arm64.ts";
@@ -108,6 +109,7 @@ export function verifyLeaf(
   wordOrder: WordOrder = "bytes",
   /** Spans, sorted by start, that approved exceptions cover. */
   waiverWindows: readonly WaiverWindow[] | null = null,
+  jumpTableCtx: JumpTableContext | null = null,
 ): VerifyResult {
   const base: VerifyResult = {
     ok: false,
@@ -183,7 +185,16 @@ export function verifyLeaf(
   const instructions = summarize(decoded.insns);
   base.instructions = instructions;
 
-  const structure = verifyStructure(decoded.insns, bytes.length, profile, callCtx, contract, waiverWindows, base.waived);
+  const structure = verifyStructure(
+    decoded.insns,
+    bytes.length,
+    profile,
+    callCtx,
+    contract,
+    waiverWindows,
+    base.waived,
+    jumpTableCtx,
+  );
   if (structure.ok === false) {
     const bad = structure as Violation;
     return {

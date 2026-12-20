@@ -1,0 +1,798 @@
+/**
+ * Fail-closed constant jump-table certification.
+ *
+ * An indirect jump (`jmp reg64` or `jmp qword ptr [base + index*8 + disp]`) is accepted
+ * only when it is backed by a constant table stored strictly inside a read-only (`PF_R`,
+ * non-writable) region, its dispatch sequence (`lea base, [rip+disp]` -> table load ->
+ * optional `add` -> `jmp`) is straight-line and unbypassed, every table entry 0..maxIndex
+ * resolves to a decoded instruction boundary inside the same routine, and the full
+ * dataflow analysis proves `0 <= index <= maxIndex` on every path reaching the load.
+ *
+ * Anything outside those invariants fails closed.
+ */
+import type { ArchDescriptor } from "../arch/descriptor.ts";
+import { archNormalizeReg } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
+import type { Cfg, Violation } from "./cfg.ts";
+import { dominates } from "./cfg.ts";
+import type { FlowState, RegVal } from "./domain.ts";
+import { isInt, regIndex } from "./domain.ts";
+import type { SegmentFacts } from "./elf.ts";
+
+export const MAX_JUMP_TABLE_ENTRIES = 1024;
+const MAX_BOUND_SCAN_STEPS = 64;
+
+export type RoDataRegion = {
+  /** Base virtual address of this read-only constant region. */
+  va: number;
+  /** Immutable bytes starting at `va`. */
+  bytes: readonly number[];
+};
+
+export type JumpTableContext = {
+  /** Virtual address of byte offset 0 of the routine being verified. */
+  codeVa: number;
+  /** Read-only (non-writable) constant data regions available to the routine. */
+  roRegions: readonly RoDataRegion[];
+  /** True when the containing ELF image is static PIE (`ET_DYN`), where ASLR adds a load bias. */
+  isPie?: boolean;
+};
+
+export type JumpTableEncoding = "rel32s" | "rel32u" | "rel16u" | "rel8u" | "abs64";
+
+export type CertifiedJumpTable = {
+  leaIndex: number;
+  loadIndex: number;
+  loadOffset: number;
+  jmpIndex: number;
+  jmpOffset: number;
+  indexReg: string;
+  baseReg: string;
+  maxIndex: number;
+  tableVa: number;
+  entryCount: number;
+  entrySize: number;
+  encoding: JumpTableEncoding;
+  targetOffsets: number[];
+  targetIndices: number[];
+};
+
+export type JumpTableDiscoveryResult =
+  | {
+      ok: true;
+      tables: CertifiedJumpTable[];
+      targetsByJmpIndex: Map<number, number[]>;
+      certifiedLoadOffsets: Set<number>;
+    }
+  | { ok: false; violation: Violation };
+
+function bad(code: string, insn: DecodedInsn, invariant: string, message: string): Violation {
+  return {
+    ok: false,
+    code,
+    offset: insn.offset,
+    bytesHex: insn.bytesHex,
+    violatedInvariant: invariant,
+    message,
+  };
+}
+
+/**
+ * Extracts read-only, non-writable `PT_LOAD` segments from a verified ELF image for use
+ * as constant jump-table backing regions.
+ */
+export function extractElfRoRegions(
+  elfBytes: readonly number[] | Uint8Array,
+  segments: readonly SegmentFacts[],
+): RoDataRegion[] {
+  const regions: RoDataRegion[] = [];
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i] as SegmentFacts;
+    // PT_LOAD = 1, PF_R = 4, PF_W = 2. Must be readable and must NOT be writable.
+    if (seg.type !== 1) continue;
+    if ((seg.flags & 4) === 0 || (seg.flags & 2) !== 0) continue;
+    if (seg.file_size <= 0) continue;
+    const end = seg.file_offset + seg.file_size;
+    if (seg.file_offset < 0 || end > elfBytes.length) continue;
+    const slice: number[] = [];
+    for (let k = seg.file_offset; k < end; k++) {
+      slice.push(elfBytes[k] as number);
+    }
+    regions.push({ va: seg.vaddr, bytes: slice });
+  }
+  return regions;
+}
+
+/**
+ * Computes the virtual address of a code range at `fileOffset` inside an ELF's `PT_LOAD`
+ * segments, or `null` when no loadable segment covers `[fileOffset, fileOffset + length)`.
+ */
+export function codeVaForRange(
+  segments: readonly SegmentFacts[],
+  fileOffset: number,
+  length: number,
+): number | null {
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i] as SegmentFacts;
+    if (seg.type !== 1) continue;
+    if (fileOffset >= seg.file_offset && fileOffset + length <= seg.file_offset + seg.file_size) {
+      return seg.vaddr + (fileOffset - seg.file_offset);
+    }
+  }
+  return null;
+}
+
+function readRoBytes(
+  roRegions: readonly RoDataRegion[],
+  va: number,
+  byteLength: number,
+): { region: RoDataRegion; start: number } | null {
+  if (!Number.isSafeInteger(va) || byteLength <= 0) return null;
+  for (let i = 0; i < roRegions.length; i++) {
+    const r = roRegions[i] as RoDataRegion;
+    if (va >= r.va && va + byteLength <= r.va + r.bytes.length) {
+      return { region: r, start: va - r.va };
+    }
+  }
+  return null;
+}
+
+function readU8(bytes: readonly number[], at: number): number {
+  return bytes[at] as number;
+}
+
+function readU16LE(bytes: readonly number[], at: number): number {
+  return (bytes[at] as number) | ((bytes[at + 1] as number) << 8);
+}
+
+function readU32LE(bytes: readonly number[], at: number): number {
+  return (
+    ((bytes[at] as number) |
+      ((bytes[at + 1] as number) << 8) |
+      ((bytes[at + 2] as number) << 16) |
+      ((bytes[at + 3] as number) << 24)) >>>
+    0
+  );
+}
+
+function readI32LE(bytes: readonly number[], at: number): number {
+  return (
+    (bytes[at] as number) |
+    ((bytes[at + 1] as number) << 8) |
+    ((bytes[at + 2] as number) << 16) |
+    ((bytes[at + 3] as number) << 24)
+  );
+}
+
+function readU64LE(bytes: readonly number[], at: number): number | null {
+  const lo = readU32LE(bytes, at);
+  const hi = readU32LE(bytes, at + 4);
+  if (hi > 0x001fffff) return null;
+  return hi * 4294967296 + lo;
+}
+
+function writesReg(arch: ArchDescriptor, insn: DecodedInsn, reg: string): boolean {
+  for (let i = 0; i < insn.writesRegs.length; i++) {
+    if (archNormalizeReg(arch, insn.writesRegs[i] as string) === reg) return true;
+  }
+  return false;
+}
+
+function isFull64Def(insn: DecodedInsn): boolean {
+  return insn.opWidth === 64 && insn.dstSubReg === "full64";
+}
+
+function isFullZeroExtDef(insn: DecodedInsn): boolean {
+  return (
+    (insn.opWidth === 64 && insn.dstSubReg === "full64") ||
+    (insn.opWidth === 32 && insn.dstSubReg === "low32")
+  );
+}
+
+function isSimpleRegCopy(arch: ArchDescriptor, insn: DecodedInsn, dst: string): string | null {
+  if (
+    (insn.opName === "mov" || insn.opName === "movzx") &&
+    insn.memAccess.length === 0 &&
+    insn.dstReg !== null &&
+    insn.srcReg !== null &&
+    isFullZeroExtDef(insn) &&
+    archNormalizeReg(arch, insn.dstReg) === dst
+  ) {
+    if (insn.opName === "mov" && insn.srcSubReg !== insn.dstSubReg) {
+      return null;
+    }
+    return archNormalizeReg(arch, insn.srcReg);
+  }
+  return null;
+}
+
+/**
+ * Iteratively finds the syntactic upper bound on `indexReg` from the nearest dominating
+ * unsigned guard (`cmp idx, K; jae/ja ...` or `and idx, mask`) preceding `loadIndex`.
+ * Uses a bounded iterative scan (never recursive) and fails closed if the scan budget is
+ * exceeded. The candidate bound is verified against the converged abstract flow state after
+ * CFG construction so no path can bypass it.
+ */
+function findIndexUpperBound(
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
+  loadIndex: number,
+  indexReg: string,
+): number | null {
+  let tracked = indexReg;
+  let pos = loadIndex - 1;
+  let steps = 0;
+  let implicitCap: number | null = null;
+  let windowFloor = Math.max(0, loadIndex - 16);
+
+  while (pos >= windowFloor) {
+    steps += 1;
+    if (steps > MAX_BOUND_SCAN_STEPS) {
+      // Fail closed if the register-copy/guard chain exceeds the fixed scan budget.
+      return null;
+    }
+    const insn = insns[pos] as DecodedInsn;
+
+    // Direct unsigned bitmask: `and idx, mask` (full 32-bit zero-extending or 64-bit write).
+    if (
+      insn.opName === "and" &&
+      insn.dstReg !== null &&
+      insn.srcReg === null &&
+      insn.memAccess.length === 0 &&
+      insn.immediate !== null &&
+      isFullZeroExtDef(insn) &&
+      archNormalizeReg(arch, insn.dstReg) === tracked
+    ) {
+      const mask = insn.immediateU32 !== null ? insn.immediateU32 : insn.immediate;
+      if (mask >= 0 && mask < MAX_JUMP_TABLE_ENTRIES) {
+        return implicitCap !== null && implicitCap < mask ? implicitCap : mask;
+      }
+      return implicitCap;
+    }
+
+    // Unsigned range check: `cmp idx, K` (32-bit or 64-bit) followed by `jae`/`ja`.
+    if (
+      insn.opClass === "jcc" &&
+      (insn.condition === "ae" || insn.condition === "a") &&
+      pos > 0
+    ) {
+      const prev = insns[pos - 1] as DecodedInsn;
+      if (
+        prev.opName === "cmp" &&
+        prev.dstReg !== null &&
+        prev.srcReg === null &&
+        prev.memAccess.length === 0 &&
+        prev.immediate !== null &&
+        isFullZeroExtDef(prev) &&
+        archNormalizeReg(arch, prev.dstReg) === tracked
+      ) {
+        const imm = prev.immediateU32 !== null ? prev.immediateU32 : prev.immediate;
+        if (imm >= 0) {
+          const maxIdx = insn.condition === "ae" ? imm - 1 : imm;
+          if (maxIdx >= 0 && maxIdx < MAX_JUMP_TABLE_ENTRIES) {
+            return implicitCap !== null && implicitCap < maxIdx ? implicitCap : maxIdx;
+          }
+        }
+      }
+    }
+
+    // Follow a full-width zero-extending register move backwards (`mov eax, edi` or `movzx eax, dil`).
+    if (writesReg(arch, insn, tracked)) {
+      const src = isSimpleRegCopy(arch, insn, tracked);
+      if (src !== null) {
+        if (insn.opName === "movzx" && insn.srcWidth === 8) {
+          // `movzx r32/r64, r8` zero-extends into full 64-bit register, bounding to 0..255.
+          if (implicitCap === null || 255 < implicitCap) {
+            implicitCap = 255;
+          }
+          windowFloor = Math.max(0, pos - 16);
+        }
+        tracked = src;
+        pos -= 1;
+        continue;
+      }
+      return implicitCap;
+    }
+    pos -= 1;
+  }
+  return implicitCap;
+}
+
+type MatchedDispatch = {
+  leaIndex: number;
+  loadIndex: number;
+  baseReg: string;
+  indexReg: string;
+  baseVa: number;
+  tableVa: number;
+  entrySize: number;
+  encoding: JumpTableEncoding;
+};
+
+function findRipLeaBackwards(
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
+  beforeIndex: number,
+  reg: string,
+  codeVa: number,
+): { leaIndex: number; va: number } | null {
+  const minScan = Math.max(0, beforeIndex - 12);
+  for (let i = beforeIndex - 1; i >= minScan; i--) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.opClass === "call" || insn.opClass === "ret" || insn.opClass === "jmp" || insn.opClass === "jmp_indirect") {
+      return null;
+    }
+    if (
+      insn.opName === "lea" &&
+      insn.dstReg !== null &&
+      isFull64Def(insn) &&
+      archNormalizeReg(arch, insn.dstReg) === reg &&
+      insn.memAccess.length === 1
+    ) {
+      const m = insn.memAccess[0]!;
+      if (m.ripRelative && m.index === null) {
+        return { leaIndex: i, va: codeVa + insn.offset + insn.length + m.disp };
+      }
+      return null;
+    }
+    if (writesReg(arch, insn, reg)) {
+      return null;
+    }
+  }
+  return null;
+}
+
+function matchTableLoad(
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
+  loadIdx: number,
+  dstReg: string,
+  expectedBase: string | null,
+  codeVa: number,
+): {
+  leaIndex: number;
+  baseReg: string;
+  indexReg: string;
+  baseVa: number;
+  tableVa: number;
+  entrySize: number;
+  encoding: JumpTableEncoding;
+} | null {
+  const insn = insns[loadIdx] as DecodedInsn;
+  if (insn.memAccess.length !== 1) return null;
+  const m = insn.memAccess[0]!;
+  if (m.kind !== "read" || m.ripRelative || m.base === null || m.index === null) return null;
+  const baseReg = archNormalizeReg(arch, m.base);
+  const indexReg = archNormalizeReg(arch, m.index);
+  if (expectedBase !== null && baseReg !== expectedBase) return null;
+  if (insn.dstReg === null || archNormalizeReg(arch, insn.dstReg) !== dstReg) return null;
+
+  let encoding: JumpTableEncoding | null = null;
+  let entrySize = 0;
+  if ((insn.opName === "movsx" || insn.opName === "movsxd") && isFull64Def(insn) && m.width === 4 && m.scale === 4) {
+    encoding = "rel32s";
+    entrySize = 4;
+  } else if (insn.opName === "mov" && insn.opWidth === 32 && insn.dstSubReg === "low32" && m.width === 4 && m.scale === 4) {
+    encoding = "rel32u";
+    entrySize = 4;
+  } else if (insn.opName === "movzx" && isFullZeroExtDef(insn) && m.width === 2 && m.scale === 2) {
+    encoding = "rel16u";
+    entrySize = 2;
+  } else if (insn.opName === "movzx" && isFullZeroExtDef(insn) && m.width === 1 && m.scale === 1) {
+    encoding = "rel8u";
+    entrySize = 1;
+  } else if (insn.opName === "mov" && isFull64Def(insn) && m.width === 8 && m.scale === 8) {
+    encoding = "abs64";
+    entrySize = 8;
+  } else {
+    return null;
+  }
+
+  const lea = findRipLeaBackwards(arch, insns, loadIdx, baseReg, codeVa);
+  if (lea === null) return null;
+  return {
+    leaIndex: lea.leaIndex,
+    baseReg,
+    indexReg,
+    baseVa: lea.va,
+    tableVa: lea.va + m.disp,
+    entrySize,
+    encoding,
+  };
+}
+
+function matchDispatch(
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
+  jmpIndex: number,
+  codeVa: number,
+): MatchedDispatch | null {
+  const jmpInsn = insns[jmpIndex] as DecodedInsn;
+
+  // Form A: `jmp qword ptr [base + index*8 + disp]` (direct memory-indirect 64-bit table).
+  if (jmpInsn.memAccess.length === 1) {
+    const m = jmpInsn.memAccess[0]!;
+    if (m.kind !== "read" || m.ripRelative || m.base === null || m.index === null || m.width !== 8 || m.scale !== 8) {
+      return null;
+    }
+    const baseReg = archNormalizeReg(arch, m.base);
+    const indexReg = archNormalizeReg(arch, m.index);
+    const lea = findRipLeaBackwards(arch, insns, jmpIndex, baseReg, codeVa);
+    if (lea === null) return null;
+    return {
+      leaIndex: lea.leaIndex,
+      loadIndex: jmpIndex,
+      baseReg,
+      indexReg,
+      baseVa: lea.va,
+      tableVa: lea.va + m.disp,
+      entrySize: 8,
+      encoding: "abs64",
+    };
+  }
+
+  // Form B & C: `jmp targetReg` (register indirect, full 64-bit target register).
+  if (jmpInsn.srcReg === null || jmpInsn.opWidth !== 64 || (jmpInsn.srcSubReg !== null && jmpInsn.srcSubReg !== "full64")) {
+    return null;
+  }
+  const targetReg = archNormalizeReg(arch, jmpInsn.srcReg);
+
+  // Locate the defining instruction of `targetReg` inside the same straight-line block.
+  const minScan = Math.max(0, jmpIndex - 8);
+  for (let i = jmpIndex - 1; i >= minScan; i--) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.opClass === "call" || insn.opClass === "ret" || insn.opClass === "jmp" || insn.opClass === "jmp_indirect") {
+      return null;
+    }
+    if (!writesReg(arch, insn, targetReg)) continue;
+
+    // Form B: `mov targetReg, qword ptr [base + index*8 + disp]; jmp targetReg`
+    if (insn.opName === "mov" && insn.opWidth === 64 && insn.memAccess.length === 1) {
+      const m = matchTableLoad(arch, insns, i, targetReg, null, codeVa);
+      if (m !== null && m.encoding === "abs64") {
+        return {
+          leaIndex: m.leaIndex,
+          loadIndex: i,
+          baseReg: m.baseReg,
+          indexReg: m.indexReg,
+          baseVa: m.baseVa,
+          tableVa: m.tableVa,
+          entrySize: 8,
+          encoding: "abs64",
+        };
+      }
+      return null;
+    }
+
+    // Form C: `add targetReg, otherReg` (or `lea targetReg, [regA + regB]`) where one summand is
+    // `baseReg` from `lea baseReg, [rip+disp]` and the other is `offReg` loaded from `[baseReg + idx*s]`.
+    let regA: string | null = null;
+    let regB: string | null = null;
+    if (
+      insn.opName === "add" &&
+      isFull64Def(insn) &&
+      insn.dstReg !== null &&
+      insn.srcReg !== null &&
+      insn.srcSubReg === "full64" &&
+      insn.memAccess.length === 0 &&
+      archNormalizeReg(arch, insn.dstReg) === targetReg
+    ) {
+      regA = targetReg;
+      regB = archNormalizeReg(arch, insn.srcReg);
+    } else if (
+      insn.opName === "lea" &&
+      isFull64Def(insn) &&
+      insn.dstReg !== null &&
+      archNormalizeReg(arch, insn.dstReg) === targetReg &&
+      insn.memAccess.length === 1
+    ) {
+      const lm = insn.memAccess[0]!;
+      if (!lm.ripRelative && lm.base !== null && lm.index !== null && lm.scale === 1 && lm.disp === 0) {
+        regA = archNormalizeReg(arch, lm.base);
+        regB = archNormalizeReg(arch, lm.index);
+      }
+    }
+    if (regA === null || regB === null || regA === regB) return null;
+
+    // Try both assignments: `(base = regA, off = regB)` and `(base = regB, off = regA)`.
+    const pairs: readonly [string, string][] = [
+      [regA, regB],
+      [regB, regA],
+    ];
+    for (let p = 0; p < pairs.length; p++) {
+      const baseCand = (pairs[p] as [string, string])[0];
+      const offCand = (pairs[p] as [string, string])[1];
+      // Find the defining load of `offCand` before `i`, making sure `baseCand` is not clobbered in between.
+      let baseClobbered = false;
+      const loadMin = Math.max(0, i - 8);
+      for (let j = i - 1; j >= loadMin; j--) {
+        const li = insns[j] as DecodedInsn;
+        if (li.opClass === "call" || li.opClass === "ret" || li.opClass === "jmp" || li.opClass === "jmp_indirect") {
+          break;
+        }
+        if (writesReg(arch, li, offCand)) {
+          if (baseClobbered) break;
+          const m = matchTableLoad(arch, insns, j, offCand, baseCand, codeVa);
+          if (m !== null && m.encoding !== "abs64") {
+            // Confirm `baseCand` was not overwritten between `m.leaIndex` and `i`.
+            let intact = true;
+            for (let k = m.leaIndex + 1; k < i; k++) {
+              if (writesReg(arch, insns[k] as DecodedInsn, baseCand)) {
+                intact = false;
+                break;
+              }
+            }
+            if (intact) {
+              return {
+                leaIndex: m.leaIndex,
+                loadIndex: j,
+                baseReg: m.baseReg,
+                indexReg: m.indexReg,
+                baseVa: m.baseVa,
+                tableVa: m.tableVa,
+                entrySize: m.entrySize,
+                encoding: m.encoding,
+              };
+            }
+          }
+          break;
+        }
+        if (writesReg(arch, li, baseCand)) {
+          baseClobbered = true;
+        }
+      }
+    }
+    return null;
+  }
+
+  return null;
+}
+
+/**
+ * Phase A (pre-CFG): discovers every `jmp_indirect` instruction, verifies its backing
+ * read-only constant table and decoded target boundaries, and returns CFG edges.
+ */
+export function discoverJumpTables(
+  insns: readonly DecodedInsn[],
+  indexOf: ReadonlyMap<number, number>,
+  byteLength: number,
+  ctx: JumpTableContext | null,
+  arch: ArchDescriptor,
+): JumpTableDiscoveryResult {
+  const tables: CertifiedJumpTable[] = [];
+  const targetsByJmpIndex = new Map<number, number[]>();
+  const certifiedLoadOffsets = new Set<number>();
+
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.opClass !== "jmp_indirect") continue;
+
+    if (ctx === null) {
+      return {
+        ok: false,
+        violation: bad(
+          "opcode-not-allowed",
+          insn,
+          "indirect jump",
+          "indirect jump requires a verified read-only constant jump table",
+        ),
+      };
+    }
+
+    const matched = matchDispatch(arch, insns, i, ctx.codeVa);
+    if (matched === null) {
+      return {
+        ok: false,
+        violation: bad(
+          "unproven-indirect-jump",
+          insn,
+          "constant jump table",
+          "indirect jump does not match a provable read-only constant jump-table dispatch",
+        ),
+      };
+    }
+
+    if (ctx.isPie === true && matched.encoding === "abs64") {
+      return {
+        ok: false,
+        violation: bad(
+          "unproven-indirect-jump",
+          insn,
+          "position-independent jump table",
+          "absolute 64-bit jump tables are rejected in static PIE (ET_DYN) because runtime load bias relocates code addresses",
+        ),
+      };
+    }
+
+    const maxIndex = findIndexUpperBound(arch, insns, matched.loadIndex, matched.indexReg);
+    if (maxIndex === null) {
+      return {
+        ok: false,
+        violation: bad(
+          "jump-table-unbounded",
+          insns[matched.loadIndex] as DecodedInsn,
+          "jump table index bound",
+          "jump table index register " + matched.indexReg + " has no dominating unsigned upper bound",
+        ),
+      };
+    }
+
+    const entryCount = maxIndex + 1;
+    const tableBytes = entryCount * matched.entrySize;
+    const slice = readRoBytes(ctx.roRegions, matched.tableVa, tableBytes);
+    if (slice === null) {
+      return {
+        ok: false,
+        violation: bad(
+          "jump-table-not-ro",
+          insns[matched.loadIndex] as DecodedInsn,
+          "read-only jump table",
+          "jump table at 0x" +
+            matched.tableVa.toString(16) +
+            " (" +
+            String(tableBytes) +
+            " bytes) is not contained within a read-only constant region",
+        ),
+      };
+    }
+
+    const targetOffsets: number[] = [];
+    const targetIndices: number[] = [];
+    const uniqueIndices: number[] = [];
+
+    for (let k = 0; k < entryCount; k++) {
+      const at = slice.start + k * matched.entrySize;
+      let targetVa: number | null = null;
+      if (matched.encoding === "rel32s") {
+        targetVa = matched.baseVa + readI32LE(slice.region.bytes, at);
+      } else if (matched.encoding === "rel32u") {
+        targetVa = matched.baseVa + readU32LE(slice.region.bytes, at);
+      } else if (matched.encoding === "rel16u") {
+        targetVa = matched.baseVa + readU16LE(slice.region.bytes, at);
+      } else if (matched.encoding === "rel8u") {
+        targetVa = matched.baseVa + readU8(slice.region.bytes, at);
+      } else {
+        targetVa = readU64LE(slice.region.bytes, at);
+      }
+
+      if (targetVa === null) {
+        return {
+          ok: false,
+          violation: bad(
+            "edge-out-of-range",
+            insn,
+            "jump table target inside routine",
+            "jump table entry " + String(k) + " holds an out-of-range 64-bit target",
+          ),
+        };
+      }
+
+      const targetOffset = targetVa - ctx.codeVa;
+      if (targetOffset < 0 || targetOffset >= byteLength) {
+        return {
+          ok: false,
+          violation: bad(
+            "edge-out-of-range",
+            insn,
+            "jump table target inside routine",
+            "jump table entry " +
+              String(k) +
+              " targets offset " +
+              String(targetOffset) +
+              ", outside the routine's " +
+              String(byteLength) +
+              " bytes",
+          ),
+        };
+      }
+
+      const targetIdx = indexOf.get(targetOffset);
+      if (targetIdx === undefined) {
+        return {
+          ok: false,
+          violation: bad(
+            "entry-into-interior",
+            insn,
+            "jump table target on instruction boundary",
+            "jump table entry " +
+              String(k) +
+              " targets offset " +
+              String(targetOffset) +
+              ", which is not an instruction start",
+          ),
+        };
+      }
+
+      targetOffsets.push(targetOffset);
+      targetIndices.push(targetIdx);
+      if (uniqueIndices.indexOf(targetIdx) < 0) {
+        uniqueIndices.push(targetIdx);
+      }
+    }
+
+    const loadInsn = insns[matched.loadIndex] as DecodedInsn;
+    tables.push({
+      leaIndex: matched.leaIndex,
+      loadIndex: matched.loadIndex,
+      loadOffset: loadInsn.offset,
+      jmpIndex: i,
+      jmpOffset: insn.offset,
+      indexReg: matched.indexReg,
+      baseReg: matched.baseReg,
+      maxIndex,
+      tableVa: matched.tableVa,
+      entryCount,
+      entrySize: matched.entrySize,
+      encoding: matched.encoding,
+      targetOffsets,
+      targetIndices,
+    });
+    targetsByJmpIndex.set(i, uniqueIndices);
+    certifiedLoadOffsets.add(loadInsn.offset);
+  }
+
+  return { ok: true, tables, targetsByJmpIndex, certifiedLoadOffsets };
+}
+
+/**
+ * Phase B (post-CFG and post-flow): verifies that no path bypasses the dispatch setup
+ * (`lea` dominates `load`, `load` dominates `jmp`, no intermediate jump targets) and that
+ * the converged abstract state at `loadIndex` proves `0 <= indexReg <= maxIndex` along
+ * EVERY path reaching the jump table.
+ */
+export function verifyJumpTablesPostFlow(
+  tables: readonly CertifiedJumpTable[],
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  states: readonly FlowState[],
+  arch: ArchDescriptor,
+): Violation | null {
+  for (let i = 0; i < tables.length; i++) {
+    const t = tables[i] as CertifiedJumpTable;
+    const loadInsn = insns[t.loadIndex] as DecodedInsn;
+    const jmpInsn = insns[t.jmpIndex] as DecodedInsn;
+
+    // 1. Dominance and single-entry dispatch sequence: no branch may land inside `[lea+1 .. jmp]`.
+    if (!dominates(cfg, t.leaIndex, t.loadIndex) || !dominates(cfg, t.loadIndex, t.jmpIndex)) {
+      return bad(
+        "unproven-indirect-jump",
+        jmpInsn,
+        "constant jump table dominance",
+        "jump table dispatch sequence can be bypassed on a control-flow path",
+      );
+    }
+    for (let k = t.leaIndex + 1; k <= t.jmpIndex; k++) {
+      const preds = cfg.pred[k] as number[];
+      if (preds.length !== 1 || preds[0] !== k - 1) {
+        return bad(
+          "unproven-indirect-jump",
+          insns[k] as DecodedInsn,
+          "constant jump table entry",
+          "control flow enters the middle of a jump table dispatch sequence",
+        );
+      }
+    }
+
+    // 2. Converged abstract flow state at `loadIndex` MUST prove `0 <= indexReg <= maxIndex`.
+    const loadState = states[t.loadIndex] as FlowState;
+    const rIdx = regIndex(t.indexReg, arch);
+    const idxVal: RegVal = rIdx >= 0 ? (loadState.regs[rIdx] as RegVal) : { tag: "top" };
+    if (!isInt(idxVal) || idxVal.lo < 0 || idxVal.hi > t.maxIndex) {
+      const detail = isInt(idxVal)
+        ? "proven range [" + String(idxVal.lo) + ", " + String(idxVal.hi) + "]"
+        : "unbounded (" + idxVal.tag + ")";
+      return bad(
+        "jump-table-unbounded",
+        loadInsn,
+        "jump table index bound",
+        "index register " +
+          t.indexReg +
+          " has " +
+          detail +
+          " across all paths, exceeding table upper bound " +
+          String(t.maxIndex),
+      );
+    }
+  }
+  return null;
+}
