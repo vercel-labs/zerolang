@@ -164,6 +164,17 @@ function formatBitmaskImm(nBit: number, imms: number, immr: number, wide: boolea
 
 type PatternKind =
   | "adr"
+  | "bti"
+  | "bti_c"
+  | "bti_j"
+  | "bti_jc"
+  | "paciasp"
+  | "autiasp"
+  | "pacibsp"
+  | "autibsp"
+  | "xpaclri"
+  | "retaa"
+  | "retab"
   | "addsub_imm"
   | "log_imm"
   | "mov_wide"
@@ -227,6 +238,17 @@ const PATTERNS: readonly PatternEntry[] = [
   // Exact single-word / tightly masked system/branch forms first
   { mask: 0xffffffff, match: 0xd503201f, kind: "nop" },
   { mask: 0xffffffff, match: 0xd503203f, kind: "yield" },
+  { mask: 0xffffffff, match: 0xd503241f, kind: "bti" },
+  { mask: 0xffffffff, match: 0xd503245f, kind: "bti_c" },
+  { mask: 0xffffffff, match: 0xd503249f, kind: "bti_j" },
+  { mask: 0xffffffff, match: 0xd50324df, kind: "bti_jc" },
+  { mask: 0xffffffff, match: 0xd503233f, kind: "paciasp" },
+  { mask: 0xffffffff, match: 0xd50323bf, kind: "autiasp" },
+  { mask: 0xffffffff, match: 0xd503237f, kind: "pacibsp" },
+  { mask: 0xffffffff, match: 0xd50323ff, kind: "autibsp" },
+  { mask: 0xffffffff, match: 0xd50320ff, kind: "xpaclri" },
+  { mask: 0xffffffff, match: 0xd65f0bff, kind: "retaa" },
+  { mask: 0xffffffff, match: 0xd65f0fff, kind: "retab" },
   { mask: 0xfffff01f, match: 0xd503301f, kind: "barrier" },
   { mask: 0xfff00000, match: 0xd5300000, kind: "mrs" },
   { mask: 0xfffffc1f, match: 0xd65f0000, kind: "ret" },
@@ -356,6 +378,17 @@ function renderBaseKind(kind: PatternKind, word: number, offset: number, bytes: 
 
   if (kind === "nop") return okInsn(bytes, offset, "nop", "");
   if (kind === "yield") return okInsn(bytes, offset, "yield", "");
+  if (kind === "bti") return okInsn(bytes, offset, "bti", "");
+  if (kind === "bti_c") return okInsn(bytes, offset, "bti", "c");
+  if (kind === "bti_j") return okInsn(bytes, offset, "bti", "j");
+  if (kind === "bti_jc") return okInsn(bytes, offset, "bti", "jc");
+  if (kind === "paciasp") return okInsn(bytes, offset, "paciasp", "");
+  if (kind === "autiasp") return okInsn(bytes, offset, "autiasp", "");
+  if (kind === "pacibsp") return okInsn(bytes, offset, "pacibsp", "");
+  if (kind === "autibsp") return okInsn(bytes, offset, "autibsp", "");
+  if (kind === "xpaclri") return okInsn(bytes, offset, "xpaclri", "");
+  if (kind === "retaa") return okInsn(bytes, offset, "retaa", "");
+  if (kind === "retab") return okInsn(bytes, offset, "retab", "");
   if (kind === "barrier") {
     const op2 = (word >>> 5) & 7;
     const crm = (word >>> 8) & 15;

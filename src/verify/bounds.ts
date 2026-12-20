@@ -690,6 +690,101 @@ export function structureStates(
   };
 }
 
+/**
+ * Verifies exact ARMv8.3-A Pointer Authentication (PAC) sign/authenticate pairing across
+ * every reachable CFG path and join on AArch64 (`0 = unsigned`, `1 = IA`, `2 = IB`).
+ * Fails closed (`pac-mismatch`) on unauthenticated `ret`, wrong key, double-sign, `xpaclri`
+ * stripping of signed `x30`, or conflicting PAC states across control-flow joins.
+ */
+function checkArm64PacPairing(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  reachable: readonly boolean[],
+): StructureResult | null {
+  let hasPac = false;
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.opClass === "pac" || insn.opName === "retaa" || insn.opName === "retab") {
+      hasPac = true;
+      break;
+    }
+  }
+  if (!hasPac) return null;
+
+  const entryState: number[] = [];
+  for (let i = 0; i < insns.length; i++) entryState.push(-1);
+  const queue: number[] = [0];
+  entryState[0] = 0;
+
+  for (let qHead = 0; qHead < queue.length; qHead++) {
+    const idx = queue[qHead] as number;
+    if (!reachable[idx]) continue;
+    const pacIn = entryState[idx] as number;
+    const insn = insns[idx] as DecodedInsn;
+    let pacOut = pacIn;
+
+    if (insn.opName === "paciasp") {
+      if (pacIn !== 0) {
+        return violation("pac-mismatch", insn, "PAC pairing", "paciasp executed while x30 is already signed");
+      }
+      pacOut = 1;
+    } else if (insn.opName === "pacibsp") {
+      if (pacIn !== 0) {
+        return violation("pac-mismatch", insn, "PAC pairing", "pacibsp executed while x30 is already signed");
+      }
+      pacOut = 2;
+    } else if (insn.opName === "autiasp") {
+      if (pacIn !== 1) {
+        return violation("pac-mismatch", insn, "PAC pairing", "autiasp requires x30 to be signed with paciasp");
+      }
+      pacOut = 0;
+    } else if (insn.opName === "autibsp") {
+      if (pacIn !== 2) {
+        return violation("pac-mismatch", insn, "PAC pairing", "autibsp requires x30 to be signed with pacibsp");
+      }
+      pacOut = 0;
+    } else if (insn.opName === "xpaclri") {
+      if (pacIn !== 0) {
+        return violation("pac-mismatch", insn, "PAC pairing", "xpaclri strips PAC without authenticating x30");
+      }
+    } else if (insn.opName === "retaa") {
+      if (pacIn !== 1) {
+        return violation("pac-mismatch", insn, "PAC pairing", "retaa requires x30 to be signed with paciasp");
+      }
+      continue;
+    } else if (insn.opName === "retab") {
+      if (pacIn !== 2) {
+        return violation("pac-mismatch", insn, "PAC pairing", "retab requires x30 to be signed with pacibsp");
+      }
+      continue;
+    } else if (insn.opClass === "ret") {
+      if (pacIn !== 0) {
+        return violation("pac-mismatch", insn, "PAC pairing", "ret executed with unauthenticated PAC-signed x30");
+      }
+      continue;
+    }
+
+    const succs = cfg.succ[idx] as number[];
+    for (let s = 0; s < succs.length; s++) {
+      const succ = succs[s] as number;
+      if (!reachable[succ]) continue;
+      const prev = entryState[succ] as number;
+      if (prev === -1) {
+        entryState[succ] = pacOut;
+        queue.push(succ);
+      } else if (prev !== pacOut) {
+        return violation(
+          "pac-mismatch",
+          insns[succ] as DecodedInsn,
+          "PAC pairing",
+          "control-flow join merges incompatible PAC signing states for x30",
+        );
+      }
+    }
+  }
+  return null;
+}
+
 export function verifyStructure(
   insns: readonly DecodedInsn[],
   byteLength: number,
@@ -831,6 +926,13 @@ export function verifyStructure(
       if (returned !== null) {
         return returned;
       }
+    }
+  }
+
+  if (arch.id === "linux-aarch64") {
+    const pacErr = checkArm64PacPairing(insns, solved.cfg, states.map((s) => s !== null));
+    if (pacErr !== null) {
+      return pacErr;
     }
   }
 

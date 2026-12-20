@@ -891,7 +891,17 @@ function transferInsnArm64(
 
   const op = insn.opName;
 
-  if (op === "ret" || op === "nop" || insn.opClass === "jmp" || insn.opClass === "jcc" || insn.opClass === "cmp" || insn.opClass === "test") {
+  if (
+    op === "ret" ||
+    op === "nop" ||
+    insn.opClass === "ret" ||
+    insn.opClass === "bti" ||
+    insn.opClass === "pac" ||
+    insn.opClass === "jmp" ||
+    insn.opClass === "jcc" ||
+    insn.opClass === "cmp" ||
+    insn.opClass === "test"
+  ) {
     return null;
   }
 
