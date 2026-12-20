@@ -21,7 +21,7 @@ import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
 import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
 import { verifyLeaf, type VerifyResult } from "../src/verify/index.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT } from "./harness.ts";
+import { ROOT, readHexFile } from "./harness.ts";
 
 const ALL_GPRS: readonly string[] = [
   "rax", "rcx", "rdx", "rbx", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rsp",
@@ -543,7 +543,7 @@ test("the contract engine proves every catalog routine the boundary table accept
       throw new Error(bundle.id + " contract rejected");
     }
     const arch = archById(validated.value.target) ?? DEFAULT_ARCH;
-    const bin = readFileSync(join(bundle.dir, arch.codeBinFile));
+    const bin = readHexFile(join(bundle.dir, arch.codeHexFile));
     const bytes: number[] = [];
     for (let i = 0; i < bin.length; i++) {
       bytes.push(bin[i] as number);

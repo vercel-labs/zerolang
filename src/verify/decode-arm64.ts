@@ -733,6 +733,35 @@ function decodeBranchSystem(word: number, offset: number, bytes: readonly number
       if (word === 0xd503203f) {
         return makeInsn(offset, bytes, "hint", "yield", {});
       }
+      // ARMv8.5-A Branch Target Identification (BTI) HINT encodings.
+      if (word === 0xd503241f) {
+        return makeInsn(offset, bytes, "bti", "bti", {});
+      }
+      if (word === 0xd503245f) {
+        return makeInsn(offset, bytes, "bti", "bti c", {});
+      }
+      if (word === 0xd503249f) {
+        return makeInsn(offset, bytes, "bti", "bti j", {});
+      }
+      if (word === 0xd50324df) {
+        return makeInsn(offset, bytes, "bti", "bti jc", {});
+      }
+      // ARMv8.3-A Pointer Authentication (PAC) HINT encodings (implicit x30/sp).
+      if (word === 0xd503233f) {
+        return makeInsn(offset, bytes, "pac", "paciasp", { readsRegs: ["x30", "sp"], writesRegs: ["x30"] });
+      }
+      if (word === 0xd50323bf) {
+        return makeInsn(offset, bytes, "pac", "autiasp", { readsRegs: ["x30", "sp"], writesRegs: ["x30"] });
+      }
+      if (word === 0xd503237f) {
+        return makeInsn(offset, bytes, "pac", "pacibsp", { readsRegs: ["x30", "sp"], writesRegs: ["x30"] });
+      }
+      if (word === 0xd50323ff) {
+        return makeInsn(offset, bytes, "pac", "autibsp", { readsRegs: ["x30", "sp"], writesRegs: ["x30"] });
+      }
+      if (word === 0xd50320ff) {
+        return makeInsn(offset, bytes, "pac", "xpaclri", { readsRegs: ["x30"], writesRegs: ["x30"] });
+      }
       // Barriers: DSB (op2=4), DMB (op2=5), ISB (op2=6) — bits[31:12]=0xd5033, bits[4:0]=31.
       if (bits(word, 31, 12) === 0xd5033 && bits(word, 4, 0) === 31) {
         const crm = bits(word, 11, 8);
@@ -772,6 +801,22 @@ function decodeBranchSystem(word: number, offset: number, bytes: readonly number
       const op3 = bits(word, 15, 10);
       const rn = bits(word, 9, 5);
       const op4 = bits(word, 4, 0);
+      if (word === 0xd65f0bff) {
+        return makeInsn(offset, bytes, "ret", "retaa", {
+          srcReg: "x30",
+          readsRegs: ["x30", "sp"],
+          branchKind: "ret",
+          terminates: true,
+        });
+      }
+      if (word === 0xd65f0fff) {
+        return makeInsn(offset, bytes, "ret", "retab", {
+          srcReg: "x30",
+          readsRegs: ["x30", "sp"],
+          branchKind: "ret",
+          terminates: true,
+        });
+      }
       if (opc === 2 && op2 === 31 && op3 === 0 && op4 === 0) {
         const reg = arm64GprName(rn, true, false);
         return makeInsn(offset, bytes, "ret", "ret", {

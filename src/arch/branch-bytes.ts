@@ -83,10 +83,80 @@ function x64ReadDirectBranch(source: readonly number[], at: number, end: number)
   };
 }
 
+const ARM64_COND_CODES: readonly string[] = [
+  "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl",
+  "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al", "nv",
+];
+
+function arm64CommentKind(word: string): string {
+  const m = word.toLowerCase();
+  if (m === "b") return "jmp";
+  if (m === "bl") return "call";
+  if (m === "cbz" || m === "cbnz" || m === "tbz" || m === "tbnz") return "cond";
+  if (m.startsWith("b.")) {
+    const cond = m.slice(2);
+    if (ARM64_COND_CODES.indexOf(cond) >= 0) return "cond";
+  }
+  return "";
+}
+
+function arm64SignExt(val: number, bits: number): number {
+  const shift = 32 - bits;
+  return (val << shift) >> shift;
+}
+
+function arm64ReadDirectBranch(source: readonly number[], at: number, end: number): ArchDirectBranch {
+  if (end <= at) {
+    return { kind: "none" };
+  }
+  if (at + 4 > end) {
+    return { kind: "truncated" };
+  }
+  const word =
+    ((source[at] as number) |
+      ((source[at + 1] as number) << 8) |
+      ((source[at + 2] as number) << 16) |
+      ((source[at + 3] as number) << 24)) >>>
+    0;
+  // B / BL: imm26 * 4
+  if ((word & 0x7c000000) === 0x14000000) {
+    const isCall = (word >>> 31) !== 0;
+    const disp = arm64SignExt(word & 0x03ffffff, 26) * 4;
+    return {
+      kind: "branch",
+      branchKind: isCall ? "call" : "jmp",
+      opcodeName: isCall ? "bl" : "b",
+      disp,
+      length: 4,
+    };
+  }
+  // B.<cond>: imm19 * 4
+  if (((word & 0xff000010) >>> 0) === 0x54000000) {
+    const disp = arm64SignExt((word >>> 5) & 0x7ffff, 19) * 4;
+    return { kind: "branch", branchKind: "cond", opcodeName: "b.cond", disp, length: 4 };
+  }
+  // CBZ / CBNZ: imm19 * 4
+  if ((word & 0x7e000000) === 0x34000000) {
+    const isNz = ((word >>> 24) & 1) !== 0;
+    const disp = arm64SignExt((word >>> 5) & 0x7ffff, 19) * 4;
+    return { kind: "branch", branchKind: "cond", opcodeName: isNz ? "cbnz" : "cbz", disp, length: 4 };
+  }
+  // TBZ / TBNZ: imm14 * 4
+  if ((word & 0x7e000000) === 0x36000000) {
+    const isNz = ((word >>> 24) & 1) !== 0;
+    const disp = arm64SignExt((word >>> 5) & 0x3fff, 14) * 4;
+    return { kind: "branch", branchKind: "cond", opcodeName: isNz ? "tbnz" : "tbz", disp, length: 4 };
+  }
+  return { kind: "none" };
+}
+
 /** `jmp`, `call`, `cond`, or empty string when `word` names no direct transfer for `arch`. */
 export function archBranchCommentKind(arch: ArchDescriptor, word: string): string {
   if (arch.id === "linux-x86_64") {
     return x64CommentKind(word);
+  }
+  if (arch.id === "linux-aarch64") {
+    return arm64CommentKind(word);
   }
   return "";
 }
@@ -100,6 +170,9 @@ export function archReadDirectBranch(
 ): ArchDirectBranch {
   if (arch.id === "linux-x86_64") {
     return x64ReadDirectBranch(source, at, end);
+  }
+  if (arch.id === "linux-aarch64") {
+    return arm64ReadDirectBranch(source, at, end);
   }
   return { kind: "none" };
 }

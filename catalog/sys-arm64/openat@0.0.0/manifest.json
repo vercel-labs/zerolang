@@ -3,7 +3,6 @@
   "id": "sys-arm64/openat",
   "version": "0.0.0",
   "files": {
-    "aarch64/code.bin": "sha256:64d471ba5aaf7d1694a011871936c246b8c67ab47598ae0467e6786a885c6d36",
     "aarch64/code.hex": "sha256:99789db226d4585c13c8b08ecc709145eb3978be9bb84839b456bcf76906eb75",
     "aarch64/convention.md": "sha256:16394cb5b62b303c7a5e20156b7bf51c1b9ea8dc4d599f2d1018271514cf1840",
     "aarch64/proof-card.md": "sha256:cbf34a78760177215251cab9a3803593d373565745534bdf428eb5a2559dce89",
@@ -11,5 +10,5 @@
     "intent.md": "sha256:af4f59fc657ba0b7cd42aa5e35d28caa82254c7e660da8304c9a7e854f5b9e3a",
     "tests/public.json": "sha256:45bc30b3c23e370e6f0f4432c417fcec10ab14e4c814a7e06c591471898cd18a"
   },
-  "bundle_digest": "sha256:4bdbd6e275cd69730f18f823156b452480ffa2f7943a5352f5650d7a8474bed3"
+  "bundle_digest": "sha256:4972bd238969df7ff1ab170376b38b858666dc50820dcfd77432fb0ad9462bc9"
 }

@@ -202,13 +202,26 @@ export const PIE_CET_ENVELOPE_HEX: string =
 export const PIE_CET_ENVELOPE_SHA256: string =
   "sha256:6e2f047b0780dcbfce2bf120f7ed40868669f12d227ae0705ac934929d5c37fb";
 
+/**
+ * Virtual address of the pinned v1 Linux AArch64 static PIE startup envelope (`ET_DYN`).
+ * The same position-independent 160-byte envelope also runs verbatim at `0x401000` in
+ * `ET_EXEC` images, using only PC-relative `adr` and `bl` with zero relocations.
+ */
+export const ARM64_PIE_ENVELOPE_VA: number = 0x1000;
+export const ARM64_PIE_ENVELOPE_HEX: string = AARCH64_ARCH.envelopeHex;
+export const ARM64_PIE_ENVELOPE_SHA256: string = AARCH64_ARCH.envelopeSha256;
+
 /** Sentinel recorded on raw-range project receipts that carry no ELF64 startup envelope. */
 export const NONE_ENVELOPE_DIGEST: string = "none:unpinned";
 
 const NT_GNU_PROPERTY_TYPE_0: number = 5;
+const GNU_PROPERTY_AARCH64_FEATURE_1_AND: number = 0xc0000000;
+const GNU_PROPERTY_AARCH64_FEATURE_1_BTI: number = 0x1;
+const GNU_PROPERTY_AARCH64_FEATURE_1_PAC: number = 0x2;
 const GNU_PROPERTY_X86_FEATURE_1_AND: number = 0xc0000002;
 const GNU_PROPERTY_X86_FEATURE_1_IBT: number = 0x1;
 const GNU_PROPERTY_X86_FEATURE_1_SHSTK: number = 0x2;
+const ARM64_GUARD_GAP_BYTES: number = 0x10000;
 
 const ELF_HEADER_BYTES: number = 64;
 const PROGRAM_HEADER_BYTES: number = 56;
@@ -293,7 +306,14 @@ export type ElfVerifyOptions = {
    * and all declared `indirectTargets`, or containing stray interior `endbr64` instructions.
    */
   cet?: ElfCetPolicy;
-  /** Virtual addresses of declared indirect branch/call targets checked for `endbr64` under CET. */
+  /**
+   * AArch64 BTI/PAC hardening policy (`optional` default). `required` refuses `EM_AARCH64` images
+   * lacking `GNU_PROPERTY_AARCH64_FEATURE_1_AND` (`BTI | PAC`), lacking a valid call landing pad
+   * (`bti c`/`bti jc`/`paciasp`/`pacibsp`) at `e_entry` and all `indirectTargets`, or containing
+   * undeclared interior `bti` instructions.
+   */
+  btiPac?: ElfCetPolicy;
+  /** Virtual addresses of declared indirect branch/call targets checked for `endbr64` (x86-64) or `bti` (AArch64). */
   indirectTargets?: readonly number[];
 };
 
@@ -335,6 +355,9 @@ export type ElfHardeningFacts = {
   cet_ibt: boolean;
   cet_shstk: boolean;
   entry_endbr64: boolean;
+  arm64_bti?: boolean;
+  arm64_pac?: boolean;
+  entry_bti?: boolean;
 };
 
 export type ElfFacts = {
@@ -384,9 +407,15 @@ export const PIE_CET_ENVELOPE_BYTES: readonly number[] = [
   0xff, 0xc2, 0xbf, 0x01, 0x00, 0x00, 0x00, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0x31, 0xff,
   0xb8, 0xe7, 0x00, 0x00, 0x00, 0x0f, 0x05,
 ];
+export const ARM64_PIE_ENVELOPE_BYTES: readonly number[] = parseHexBytes(ARM64_PIE_ENVELOPE_HEX);
 
 export function isPinnedEnvelopeDigest(value: string): boolean {
-  return value === ENVELOPE_SHA256 || value === PIE_ENVELOPE_SHA256 || value === PIE_CET_ENVELOPE_SHA256;
+  return (
+    value === ENVELOPE_SHA256 ||
+    value === PIE_ENVELOPE_SHA256 ||
+    value === PIE_CET_ENVELOPE_SHA256 ||
+    value === ARM64_PIE_ENVELOPE_SHA256
+  );
 }
 
 export function hasElfMagic(bytes: readonly number[]): boolean {
@@ -476,22 +505,41 @@ type EnvelopePin = {
 };
 
 function envelopePinFor(arch: ArchDescriptor, elfType: number, entry: number | null = null): EnvelopePin | null {
-  if (arch.id !== X86_64_ARCH.id) {
+  if (arch.id === X86_64_ARCH.id) {
+    if (elfType === ET_EXEC) {
+      return { vaddr: ENVELOPE_VA, scratchOffset: 0x1000, bytes: ENVELOPE_BYTES, sha256: ENVELOPE_SHA256 };
+    }
+    if (elfType === ET_DYN) {
+      if (entry === PIE_CET_ENVELOPE_VA) {
+        return {
+          vaddr: PIE_CET_ENVELOPE_VA,
+          scratchOffset: 0x2000,
+          bytes: PIE_CET_ENVELOPE_BYTES,
+          sha256: PIE_CET_ENVELOPE_SHA256,
+        };
+      }
+      return { vaddr: PIE_ENVELOPE_VA, scratchOffset: 0x1000, bytes: PIE_ENVELOPE_BYTES, sha256: PIE_ENVELOPE_SHA256 };
+    }
     return null;
   }
-  if (elfType === ET_EXEC) {
-    return { vaddr: ENVELOPE_VA, scratchOffset: 0x1000, bytes: ENVELOPE_BYTES, sha256: ENVELOPE_SHA256 };
-  }
-  if (elfType === ET_DYN) {
-    if (entry === PIE_CET_ENVELOPE_VA) {
+  if (arch.id === AARCH64_ARCH.id) {
+    if (elfType === ET_EXEC) {
       return {
-        vaddr: PIE_CET_ENVELOPE_VA,
-        scratchOffset: 0x2000,
-        bytes: PIE_CET_ENVELOPE_BYTES,
-        sha256: PIE_CET_ENVELOPE_SHA256,
+        vaddr: AARCH64_ARCH.envelopeVa,
+        scratchOffset: 0x1000,
+        bytes: ARM64_PIE_ENVELOPE_BYTES,
+        sha256: ARM64_PIE_ENVELOPE_SHA256,
       };
     }
-    return { vaddr: PIE_ENVELOPE_VA, scratchOffset: 0x1000, bytes: PIE_ENVELOPE_BYTES, sha256: PIE_ENVELOPE_SHA256 };
+    if (elfType === ET_DYN) {
+      return {
+        vaddr: ARM64_PIE_ENVELOPE_VA,
+        scratchOffset: 0x1000,
+        bytes: ARM64_PIE_ENVELOPE_BYTES,
+        sha256: ARM64_PIE_ENVELOPE_SHA256,
+      };
+    }
+    return null;
   }
   return null;
 }
@@ -500,7 +548,8 @@ function envelopePinsConsistent(): boolean {
   return (
     digest(ENVELOPE_BYTES) === ENVELOPE_SHA256 &&
     digest(PIE_ENVELOPE_BYTES) === PIE_ENVELOPE_SHA256 &&
-    digest(PIE_CET_ENVELOPE_BYTES) === PIE_CET_ENVELOPE_SHA256
+    digest(PIE_CET_ENVELOPE_BYTES) === PIE_CET_ENVELOPE_SHA256 &&
+    digest(ARM64_PIE_ENVELOPE_BYTES) === ARM64_PIE_ENVELOPE_SHA256
   );
 }
 
@@ -516,8 +565,22 @@ function hasEndbr64At(bytes: readonly number[], offset: number): boolean {
 }
 
 type GnuPropertyResult =
-  | { ok: true; ibt: boolean; shstk: boolean }
+  | { ok: true; ibt: boolean; shstk: boolean; arm64Bti: boolean; arm64Pac: boolean }
   | { ok: false; offset: number; message: string };
+
+/** True when the 4-byte A64 word at `at` is a valid BTI call landing pad (`bti c`/`bti jc`/`paciasp`/`pacibsp`). */
+function hasArm64CallLandingAt(image: readonly number[], at: number): boolean {
+  if (at < 0 || at + 4 > image.length) return false;
+  const word = readU32(image, at);
+  return word === 0xd503245f || word === 0xd50324df || word === 0xd503233f || word === 0xd503237f;
+}
+
+/** True when the 4-byte A64 word at `at` is any explicit `bti` HINT instruction (`bti`, `bti c`, `bti j`, `bti jc`). */
+function hasArm64BtiAt(image: readonly number[], at: number): boolean {
+  if (at < 0 || at + 4 > image.length) return false;
+  const word = readU32(image, at);
+  return word === 0xd503241f || word === 0xd503245f || word === 0xd503249f || word === 0xd50324df;
+}
 
 /**
  * Parses an ELF64 `PT_GNU_PROPERTY` note section (`NT_GNU_PROPERTY_TYPE_0`, name `"GNU\\0"`)
@@ -545,6 +608,8 @@ function parseGnuPropertyNote(
      accept an image whose notes disagree, and the loader would then run it without CET. */
   let feature1Seen = false;
   let feature1And = 0xffffffff;
+  let arm64Feature1Seen = false;
+  let arm64Feature1And = 0xffffffff;
   while (pos < end) {
     if (pos + 12 > end) {
       return { ok: false, offset: pos, message: "truncated Elf64_Nhdr inside PT_GNU_PROPERTY" };
@@ -594,6 +659,13 @@ function parseGnuPropertyNote(
           const mask = readU32(image, dataPos);
           feature1Seen = true;
           feature1And = feature1And & mask;
+        } else if (prType === GNU_PROPERTY_AARCH64_FEATURE_1_AND) {
+          if (prDatasz !== 4) {
+            return { ok: false, offset: p, message: "GNU_PROPERTY_AARCH64_FEATURE_1_AND must have 4-byte data" };
+          }
+          const mask = readU32(image, dataPos);
+          arm64Feature1Seen = true;
+          arm64Feature1And = arm64Feature1And & mask;
         }
         p += step;
       }
@@ -611,6 +683,8 @@ function parseGnuPropertyNote(
     ok: true,
     ibt: feature1Seen && (feature1And & GNU_PROPERTY_X86_FEATURE_1_IBT) !== 0,
     shstk: feature1Seen && (feature1And & GNU_PROPERTY_X86_FEATURE_1_SHSTK) !== 0,
+    arm64Bti: arm64Feature1Seen && (arm64Feature1And & GNU_PROPERTY_AARCH64_FEATURE_1_BTI) !== 0,
+    arm64Pac: arm64Feature1Seen && (arm64Feature1And & GNU_PROPERTY_AARCH64_FEATURE_1_PAC) !== 0,
   };
 }
 
@@ -665,30 +739,25 @@ export function inspectImageEnvelope(image: readonly number[]): ImageEnvelopeChe
   const type = readU16(image, 16);
   const machine = readU16(image, 18);
   const version = readU32(image, 20);
-  if (machine === AARCH64_ARCH.elfMachine && version === 1) {
-    return {
-      kind: "invalid",
-      ok: false,
-      code: "elf-envelope",
-      message: "no pinned startup envelope is defined for aarch64",
-      offset: 18,
-      actualDigest: null,
-      expectedDigest: null,
-    };
+  let arch: ArchDescriptor | null = null;
+  if (machine === X86_64_ARCH.elfMachine) {
+    arch = X86_64_ARCH;
+  } else if (machine === AARCH64_ARCH.elfMachine) {
+    arch = AARCH64_ARCH;
   }
-  if (machine !== DEFAULT_ARCH.elfMachine || version !== 1) {
+  if (arch === null || version !== 1) {
     return {
       kind: "invalid",
       ok: false,
       code: "elf-malformed",
-      message: "the ELF64 header is not x86_64 version 1",
+      message: "the ELF64 header is not a supported architecture (x86_64 or aarch64) version 1",
       offset: 18,
       actualDigest: null,
       expectedDigest: null,
     };
   }
   const entry = readU64(image, 24);
-  const pin = envelopePinFor(X86_64_ARCH, type, entry);
+  const pin = envelopePinFor(arch, type, entry);
   if (pin === null) {
     return {
       kind: "invalid",
@@ -1243,14 +1312,15 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "segments",
       );
     }
-    const prevPageEnd = Math.ceil((previous.vaddr + previous.memorySize) / arch.pageBytes) * arch.pageBytes;
-    if (current.vaddr < prevPageEnd + arch.pageBytes) {
+    const guardGapBytes = arch.id === AARCH64_ARCH.id ? ARM64_GUARD_GAP_BYTES : arch.pageBytes;
+    const prevPageEnd = Math.ceil((previous.vaddr + previous.memorySize) / guardGapBytes) * guardGapBytes;
+    if (current.vaddr < prevPageEnd + guardGapBytes) {
       hasGuardGaps = false;
       if (options.requireGuardGaps === true) {
         return refuse(
           "elf-guard-gap",
           "segments " + String(previous.index) + " and " + String(current.index) +
-            " lack a " + String(arch.pageBytes) + "-byte unmapped guard gap between them",
+            " lack a " + String(guardGapBytes) + "-byte unmapped guard gap between them",
           null,
           "guard pages",
         );
@@ -1301,6 +1371,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
     base.elf.hardening.cet_ibt = parsedProp.ibt;
     base.elf.hardening.cet_shstk = parsedProp.shstk;
+    if (arch.id === AARCH64_ARCH.id) {
+      base.elf.hardening.arm64_bti = parsedProp.arm64Bti;
+      base.elf.hardening.arm64_pac = parsedProp.arm64Pac;
+    }
   }
   const byOffset = loads.slice();
   byOffset.sort((a, b) => a.fileOffset - b.fileOffset);
@@ -1737,9 +1811,15 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   }
   if (entryFileOffset !== null) {
     base.elf.hardening.entry_endbr64 = hasEndbr64At(image, entryFileOffset);
+    if (arch.id === AARCH64_ARCH.id) {
+      base.elf.hardening.entry_bti = hasArm64CallLandingAt(image, entryFileOffset);
+    }
+  } else if (arch.id === AARCH64_ARCH.id) {
+    base.elf.hardening.entry_bti = false;
   }
 
   const cetPolicy: ElfCetPolicy = options.cet ?? "optional";
+  const btiPacPolicy: ElfCetPolicy = options.btiPac ?? "optional";
   /* Every declared indirect target is looked up per decoded `endbr64`, so the list is held
    * as a set, and a list longer than the image's byte count (the most distinct addresses an
    * image can hold) is refused before the lookup table is built. */
@@ -1813,6 +1893,69 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
             " (address 0x" + landingVa.toString(16) + ")",
           at,
           "CET indirect targets",
+        );
+      }
+    }
+  }
+
+  if (arch.id === AARCH64_ARCH.id && btiPacPolicy === "required") {
+    if (base.elf.hardening.arm64_bti !== true || base.elf.hardening.arm64_pac !== true) {
+      return refuse(
+        "elf-bti-pac",
+        "BTI/PAC required: AArch64 image must carry a PT_GNU_PROPERTY note with GNU_PROPERTY_AARCH64_FEATURE_1_BTI and PAC bits set",
+        propertyHeader === null ? phoff : propertyHeader.at,
+        "AArch64 BTI/PAC properties",
+      );
+    }
+    if (base.elf.hardening.entry_bti !== true) {
+      return refuse(
+        "elf-bti-pac",
+        "BTI/PAC required: e_entry at 0x" + entry.toString(16) + " must start with bti c/jc or paciasp/pacibsp",
+        entryFileOffset,
+        "AArch64 BTI entry",
+      );
+    }
+    const declaredLanding = new Set<number>();
+    declaredLanding.add(entry);
+    for (const span of spans) {
+      if (span.used === 0) continue;
+      declaredLanding.add(span.vaddr);
+      const spanEdges = allowedEdgesBySpan.get(span.id);
+      if (spanEdges !== undefined) {
+        for (const edge of spanEdges) declaredLanding.add(span.vaddr + edge);
+      }
+    }
+    for (const target of indirectTargets) {
+      declaredLanding.add(target);
+      let targetOff: number | null = null;
+      for (const seg of executable) {
+        if (target >= seg.vaddr && target + 4 <= seg.vaddr + seg.fileSize) {
+          targetOff = seg.fileOffset + (target - seg.vaddr);
+          break;
+        }
+      }
+      if (targetOff === null || !hasArm64CallLandingAt(image, targetOff)) {
+        return refuse(
+          "elf-bti-pac",
+          "BTI/PAC required: declared indirect target 0x" + target.toString(16) + " lacks a valid BTI landing pad",
+          targetOff,
+          "AArch64 BTI indirect targets",
+        );
+      }
+    }
+    for (const seg of executable) {
+      const segStart = seg.fileOffset;
+      const segEnd = seg.fileOffset + seg.fileSize;
+      for (let at = segStart; at + 4 <= segEnd; at += 4) {
+        if (!hasArm64BtiAt(image, at)) continue;
+        const landingVa = seg.vaddr + (at - segStart);
+        if (declaredLanding.has(landingVa)) continue;
+        return refuse(
+          "elf-bti-pac",
+          "BTI/PAC required: undeclared bti landing pad at image offset " + String(at) +
+            " (address 0x" + landingVa.toString(16) + ")",
+          at,
+          "AArch64 BTI indirect targets",
         );
       }
     }

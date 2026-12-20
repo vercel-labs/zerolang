@@ -18,8 +18,10 @@ import {
   F64_OUT,
   I64_OUT,
   decodeWasmModule,
+  externRefVal,
   f32BitsVal,
   f64BitsVal,
+  funcRefVal,
   i32Val,
   i64Val,
   instantiateModule,
@@ -405,6 +407,21 @@ export function parseProfileTypedArg(spec: string): WasmValue | null {
     const w2 = ((bytes[8] as number) | ((bytes[9] as number) << 8) | ((bytes[10] as number) << 16) | ((bytes[11] as number) << 24)) >>> 0;
     const w3 = ((bytes[12] as number) | ((bytes[13] as number) << 8) | ((bytes[14] as number) << 16) | ((bytes[15] as number) << 24)) >>> 0;
     return v128Val(w0, w1, w2, w3);
+  }
+  if (kind === "externref") {
+    if (raw === "null") return externRefVal(null);
+    if (raw.startsWith("0x") || raw.startsWith("0X")) {
+      const h = parseHexU32(raw);
+      return h === null ? null : externRefVal(h);
+    }
+    if (!/^[0-9]+$/.test(raw)) return null;
+    const n = Number.parseInt(raw, 10);
+    if (Number.isNaN(n) || n < 0 || n > 0xffffffff) return null;
+    return externRefVal(n);
+  }
+  if (kind === "funcref") {
+    if (raw === "null") return funcRefVal(null);
+    return null;
   }
   return null;
 }

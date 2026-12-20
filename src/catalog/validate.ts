@@ -10,6 +10,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { parseHexInput } from "../verify/parse-hex.ts";
 import { asObj, asString, objGet, parseJson, type JsonValue } from "./json.ts";
 const MAX_BUNDLE_FILE_BYTES = 16 * 1024 * 1024;
 
@@ -262,8 +263,12 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
 
   let checkedFiles = 0;
   let hasRodataInManifest = false;
+  let decodedCodeHex: Buffer | null = null;
+  let loadedCodeBin: Buffer | null = null;
+  let decodedRodataHex: Buffer | null = null;
+  let loadedRodataBin: Buffer | null = null;
   for (const entry of manifest.files) {
-    if (entry.path === arch.rodataBin) {
+    if (entry.path === arch.rodataHex || entry.path === arch.rodataBin) {
       hasRodataInManifest = true;
     }
     const full = join(dirPath, entry.path);
@@ -281,7 +286,33 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
         message: `digest mismatch: expected ${entry.sha256}, got ${actual}`,
       });
     }
+    if (entry.path === arch.codeHexFile) {
+      const parsedHex = parseHexInput(data.toString("utf8"));
+      if (parsedHex.ok === false) {
+        issues.push({
+          path: "files." + arch.codeHexFile,
+          message: `${arch.codeHexFile} parse failed: ${parsedHex.error.message}`,
+        });
+      } else {
+        const rawBuf = Buffer.from(parsedHex.bytes);
+        decodedCodeHex = rawBuf;
+        const codeDigest = sha256Buffer(rawBuf);
+        if (rawBuf.length !== contract.code_bytes) {
+          issues.push({
+            path: "contract.code_bytes",
+            message: `${arch.codeHexFile} decodes to ${String(rawBuf.length)} bytes, contract declares ${String(contract.code_bytes)}`,
+          });
+        }
+        if (codeDigest !== contract.code_sha256) {
+          issues.push({
+            path: "contract.code_sha256",
+            message: `${arch.codeHexFile} decoded digest (${codeDigest}) disagrees with contract.code_sha256 (${contract.code_sha256})`,
+          });
+        }
+      }
+    }
     if (entry.path === arch.codeBinFile) {
+      loadedCodeBin = data;
       if (data.length !== contract.code_bytes) {
         issues.push({
           path: "contract.code_bytes",
@@ -295,7 +326,37 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
         });
       }
     }
+    if (entry.path === arch.rodataHex) {
+      if (contract.rodata === null) {
+        issues.push({ path: "contract.rodata", message: `manifest lists ${arch.rodataHex}, but contract.rodata is null` });
+      } else {
+        const parsedHex = parseHexInput(data.toString("utf8"));
+        if (parsedHex.ok === false) {
+          issues.push({
+            path: "files." + arch.rodataHex,
+            message: `${arch.rodataHex} parse failed: ${parsedHex.error.message}`,
+          });
+        } else {
+          const rawBuf = Buffer.from(parsedHex.bytes);
+          decodedRodataHex = rawBuf;
+          const rdDigest = sha256Buffer(rawBuf);
+          if (rawBuf.length !== contract.rodata.bytes) {
+            issues.push({
+              path: "contract.rodata.bytes",
+              message: `${arch.rodataHex} decodes to ${String(rawBuf.length)} bytes, contract declares ${String(contract.rodata.bytes)}`,
+            });
+          }
+          if (rdDigest !== contract.rodata.sha256) {
+            issues.push({
+              path: "contract.rodata.sha256",
+              message: `${arch.rodataHex} decoded digest (${rdDigest}) disagrees with contract.rodata.sha256 (${contract.rodata.sha256})`,
+            });
+          }
+        }
+      }
+    }
     if (entry.path === arch.rodataBin) {
+      loadedRodataBin = data;
       if (contract.rodata === null) {
         issues.push({ path: "contract.rodata", message: `manifest lists ${arch.rodataBin}, but contract.rodata is null` });
       } else {
@@ -315,8 +376,67 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
     }
   }
 
+  // Legacy bundles that still carry `code.bin` or `rodata.bin` (whether manifested or on disk)
+  // must match the decoded hex byte-for-byte, else fail closed.
+  if (decodedCodeHex !== null && loadedCodeBin === null) {
+    const diskBin = join(dirPath, arch.codeBinFile);
+    if (existsSync(diskBin)) {
+      const loaded = readContainedRegularFile(rootReal, diskBin);
+      if (loaded.ok === false) {
+        issues.push({ path: "files." + arch.codeBinFile, message: loaded.message });
+      } else {
+        loadedCodeBin = loaded.data;
+      }
+    }
+  }
+  if (decodedCodeHex !== null && loadedCodeBin !== null) {
+    let same = decodedCodeHex.length === loadedCodeBin.length;
+    if (same) {
+      for (let i = 0; i < decodedCodeHex.length; i++) {
+        if (decodedCodeHex[i] !== loadedCodeBin[i]) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (!same) {
+      issues.push({
+        path: "files." + arch.codeBinFile,
+        message: `digest mismatch: ${arch.codeBinFile} disagrees with decoded ${arch.codeHexFile}`,
+      });
+    }
+  }
+  if (decodedRodataHex !== null && loadedRodataBin === null) {
+    const diskRodataBin = join(dirPath, arch.rodataBin);
+    if (existsSync(diskRodataBin)) {
+      const loaded = readContainedRegularFile(rootReal, diskRodataBin);
+      if (loaded.ok === false) {
+        issues.push({ path: "files." + arch.rodataBin, message: loaded.message });
+      } else {
+        loadedRodataBin = loaded.data;
+      }
+    }
+  }
+  if (decodedRodataHex !== null && loadedRodataBin !== null) {
+    let same = decodedRodataHex.length === loadedRodataBin.length;
+    if (same) {
+      for (let i = 0; i < decodedRodataHex.length; i++) {
+        if (decodedRodataHex[i] !== loadedRodataBin[i]) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (!same) {
+      issues.push({
+        path: "files." + arch.rodataBin,
+        message: `digest mismatch: ${arch.rodataBin} disagrees with decoded ${arch.rodataHex}`,
+      });
+    }
+  }
+
   if (contract.rodata !== null && !hasRodataInManifest) {
-    issues.push({ path: "files." + arch.rodataBin, message: `contract declares rodata, but manifest does not list ${arch.rodataBin}` });
+    issues.push({ path: "files." + arch.rodataHex, message: `contract declares rodata, but manifest does not list ${arch.rodataHex}` });
   }
 
   const expectedBundleDigest = computeBundleDigest(manifest.files);

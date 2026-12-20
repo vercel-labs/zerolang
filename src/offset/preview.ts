@@ -26,6 +26,16 @@ import { relocateFields, type OffsetProposalFailure, type RelocatedField } from 
  */
 export const PREVIEW_DELTAS: readonly number[] = [-4, -2, -1, 1, 2, 4];
 
+/** Default length-change deltas for fixed 4-byte AArch64 instructions. */
+export const PREVIEW_DELTAS_ARM64: readonly number[] = [-8, -4, 4, 8];
+
+export function previewDeltasForArch(arch: ArchDescriptor): readonly number[] {
+  if (arch.id === "linux-aarch64") {
+    return PREVIEW_DELTAS_ARM64;
+  }
+  return PREVIEW_DELTAS;
+}
+
 /** The displacements one delta breaks, in instruction order. */
 export type DeltaPreview =
   | { delta: number; ok: true; relocated: RelocatedField[] }
