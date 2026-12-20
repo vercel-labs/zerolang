@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { parseSourceUnsafeMarkers } from "../src/audit/exceptions.ts";
 import { digestBytes } from "../src/receipt/receipt.ts";
 import { deriveAllowedSyscalls } from "../src/verify/syscalls.ts";
-import { runCli } from "./harness.ts";
+import { ROOT, runCli } from "./harness.ts";
 
 function fresh(prefix: string = "zerolang-p2-sec-"): string {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -549,4 +549,143 @@ test("repro 8: fuzz --project on a wasm32 project enforces caller timeout, cpu, 
   assert.equal(clJson.ok, true);
   assert.equal(clJson.fuzz.limits.timeoutMs, 5000);
   assert.equal(clJson.fuzz.limits.maxMemoryBytes, 64 * 1024 * 1024);
+});
+
+test("repro 9: zero verify and verify-elf re-verify placed catalog bundles instead of trusting digest match alone", () => {
+  // Positive control: a project placing a statically verified catalog bundle passes zero verify.
+  const okDir = fresh("zerolang-sec-cat-ok-");
+  assert.equal(
+    runCli([
+      "create", okDir,
+      "--range", "main:4096:128",
+      "--range", "memchr:4224:128",
+      "--leaf", "31 c0 c3",
+    ]).status,
+    0,
+  );
+  assert.equal(
+    runCli([
+      "catalog", "place", "--project", okDir, "--bundle", "catalog/core/memchr@0.0.0", "--range", "memchr",
+    ]).status,
+    0,
+  );
+  const okVerify = runCli(["verify", "--project", okDir]);
+  assert.equal(okVerify.status, 0, okVerify.stdout + okVerify.stderr);
+  const okJson = parseOut(okVerify) as {
+    ok: boolean;
+    code: string;
+    ranges: { range_id: string; kind: string; ok: boolean; code: string }[];
+  };
+  assert.equal(okJson.ok, true);
+  assert.equal(okJson.code, "verified");
+  assert.equal(okJson.ranges[1]?.kind, "catalog");
+  assert.equal(okJson.ranges[1]?.ok, true);
+
+  // Negative 1: hand-placed catalog bundle refused by the verifier (illegal-memory-access)
+  // with exact code.bin bytes and exact bundle_digest must fail closed under zero verify.
+  const refusedCases = [
+    { relDir: "catalog/core/fmt_u64_hex@0.0.0", expectedCode: "illegal-memory-access", expectOffset: true },
+    { relDir: "catalog/arena/alloc@0.0.0", expectedCode: "return-value", expectOffset: true },
+  ];
+  for (const tc of refusedCases) {
+    const bundleDir = join(ROOT, tc.relDir);
+    const manifest = JSON.parse(readFileSync(join(bundleDir, "manifest.json"), "utf8")) as {
+      bundle_digest: string;
+    };
+    const contract = JSON.parse(readFileSync(join(bundleDir, "contract.json"), "utf8")) as {
+      id: string;
+      version: string;
+    };
+    const code = readFileSync(join(bundleDir, "x86_64", "code.bin"));
+
+    const dir = fresh("zerolang-sec-cat-refused-");
+    assert.equal(
+      runCli([
+        "create", dir,
+        "--range", "main:4096:128",
+        "--range", "placed:4224:128",
+        "--leaf", "31 c0 c3",
+      ]).status,
+      0,
+    );
+    const app = Buffer.from(readFileSync(join(dir, "app")));
+    code.copy(app, 4224);
+    writeFileSync(join(dir, "app"), app);
+    const proj = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+      ranges: { used_length: number; catalog?: { id: string; version: string; bundle_digest: string } }[];
+    };
+    proj.ranges[1]!.used_length = code.length;
+    proj.ranges[1]!.catalog = {
+      id: contract.id,
+      version: contract.version,
+      bundle_digest: manifest.bundle_digest,
+    };
+    writeFileSync(join(dir, "project.json"), JSON.stringify(proj, null, 2) + "\n");
+
+    for (const extraArgs of [[], ["--full"]]) {
+      const res = runCli(["verify", "--project", dir, ...extraArgs]);
+      assert.equal(res.status, 1, `${tc.relDir} (${extraArgs.join(" ")}) must fail closed: ${res.stdout}`);
+      const report = parseOut(res) as {
+        ok: boolean;
+        code: string;
+        ranges: { range_id: string; kind: string; ok: boolean; code: string; offset: number | null }[];
+      };
+      assert.equal(report.ok, false);
+      assert.equal(report.code, tc.expectedCode);
+      const placed = report.ranges[1];
+      assert.equal(placed?.range_id, "placed");
+      assert.equal(placed?.kind, "catalog");
+      assert.equal(placed?.ok, false);
+      assert.equal(placed?.code, tc.expectedCode);
+      if (tc.expectOffset) {
+        assert.equal(typeof placed?.offset, "number");
+      }
+    }
+  }
+
+  // Negative 2: ELF64 project placing a verifier-refused catalog bundle with exact bytes and
+  // bundle_digest must fail closed under both zero verify and zero verify-elf.
+  const elfDir = fresh("zerolang-sec-cat-elf-");
+  assert.equal(runCli(["new", elfDir, "--template", "elf64-pie-cet"]).status, 0);
+  const badBundleDir = join(ROOT, "catalog/core/fmt_u64_hex@0.0.0");
+  const badManifest = JSON.parse(readFileSync(join(badBundleDir, "manifest.json"), "utf8")) as {
+    bundle_digest: string;
+  };
+  const badContract = JSON.parse(readFileSync(join(badBundleDir, "contract.json"), "utf8")) as {
+    id: string;
+    version: string;
+  };
+  const badCode = readFileSync(join(badBundleDir, "x86_64", "code.bin"));
+  const elfProj = JSON.parse(readFileSync(join(elfDir, "project.json"), "utf8")) as {
+    ranges: {
+      range_id: string;
+      file_offset: number;
+      capacity: number;
+      used_length: number;
+      allowed_edges: number[];
+      catalog?: { id: string; version: string; bundle_digest: string };
+    }[];
+  };
+  const firstRange = elfProj.ranges[0]!;
+  const elfApp = Buffer.from(readFileSync(join(elfDir, "app")));
+  elfApp.fill(0xcc, firstRange.file_offset, firstRange.file_offset + firstRange.capacity);
+  badCode.copy(elfApp, firstRange.file_offset);
+  writeFileSync(join(elfDir, "app"), elfApp);
+  firstRange.used_length = badCode.length;
+  firstRange.catalog = {
+    id: badContract.id,
+    version: badContract.version,
+    bundle_digest: badManifest.bundle_digest,
+  };
+  writeFileSync(join(elfDir, "project.json"), JSON.stringify(elfProj, null, 2) + "\n");
+
+  const elfVerify = runCli(["verify", "--project", elfDir]);
+  assert.equal(elfVerify.status, 1, elfVerify.stdout + elfVerify.stderr);
+  assert.equal(parseOut(elfVerify).ok, false);
+  assert.equal(parseOut(elfVerify).code, "illegal-memory-access");
+
+  const elfVerifyElf = runCli(["verify-elf", "--elf", join(elfDir, "app"), "--project", elfDir]);
+  assert.equal(elfVerifyElf.status, 1, elfVerifyElf.stdout + elfVerifyElf.stderr);
+  assert.equal(parseOut(elfVerifyElf).ok, false);
+  assert.equal(parseOut(elfVerifyElf).code, "illegal-memory-access");
 });
