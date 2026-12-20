@@ -129,13 +129,16 @@ type PtrRegVal = {
   symWalks: SymPtrWalk[];
   symWalks2D: SymPtrWalk2D[];
   arenaStructParam: string | null;
+  /** Exact cursor value identity (`insn.offset + 1` at load/align) bound to `arena_end` proofs. */
+  arenaCursorId: number | null;
   arenaAlignPending: boolean;
   arenaAlignOverflowOk: boolean;
 };
 
 type ArenaEndRegVal = {
   tag: "arena_end";
-  baseReg: string;
+  /** Exact `arenaCursorId` of the cursor used in `add end, size`. */
+  cursorId: number;
   arenaStructParam: string;
   spanParamReg: string;
   spanScale: number;
@@ -591,9 +594,22 @@ function shiftCatalogPtr(value: PtrRegVal, delta: number): CatRegVal {
     symWalks: shiftSymWalks(value.symWalks, delta),
     symWalks2D: shiftSymWalks2D(value.symWalks2D, delta),
     arenaStructParam: delta === 0 ? value.arenaStructParam : null,
+    arenaCursorId: delta === 0 ? value.arenaCursorId : null,
     arenaAlignPending: false,
     arenaAlignOverflowOk: false,
   };
+}
+
+/** Clears stale `arenaCursorId` and `arena_end` references matching `cursorId` before reusing it at a PC. */
+function clearArenaCursorId(state: CatState, cursorId: number): void {
+  for (let i = 0; i < state.regs.length; i++) {
+    const rv = state.regs[i] as CatRegVal;
+    if (rv.tag === "ptr" && rv.arenaCursorId === cursorId) {
+      state.regs[i] = { ...rv, arenaCursorId: null };
+    } else if (rv.tag === "arena_end" && rv.cursorId === cursorId) {
+      state.regs[i] = { tag: "other" };
+    }
+  }
 }
 
 /**
@@ -637,6 +653,7 @@ function copyRegVal(v: CatRegVal): CatRegVal {
       symWalks: copySymWalks(v.symWalks),
       symWalks2D: copySymWalks2D(v.symWalks2D),
       arenaStructParam: v.arenaStructParam,
+      arenaCursorId: v.arenaCursorId,
       arenaAlignPending: v.arenaAlignPending,
       arenaAlignOverflowOk: v.arenaAlignOverflowOk,
     };
@@ -644,7 +661,7 @@ function copyRegVal(v: CatRegVal): CatRegVal {
   if (v.tag === "arena_end") {
     return {
       tag: "arena_end",
-      baseReg: v.baseReg,
+      cursorId: v.cursorId,
       arenaStructParam: v.arenaStructParam,
       spanParamReg: v.spanParamReg,
       spanScale: v.spanScale,
@@ -898,7 +915,7 @@ function regValEqual(a: CatRegVal, b: CatRegVal): boolean {
   if (a.tag === "saved" && b.tag === "saved") return a.origReg === b.origReg;
   if (a.tag === "arena_end" && b.tag === "arena_end") {
     return (
-      a.baseReg === b.baseReg &&
+      a.cursorId === b.cursorId &&
       a.arenaStructParam === b.arenaStructParam &&
       a.spanParamReg === b.spanParamReg &&
       a.spanScale === b.spanScale &&
@@ -945,6 +962,7 @@ function regValEqual(a: CatRegVal, b: CatRegVal): boolean {
       equalSymWalks(a.symWalks, b.symWalks) &&
       equalSymWalks2D(a.symWalks2D, b.symWalks2D) &&
       a.arenaStructParam === b.arenaStructParam &&
+      a.arenaCursorId === b.arenaCursorId &&
       a.arenaAlignPending === b.arenaAlignPending &&
       a.arenaAlignOverflowOk === b.arenaAlignOverflowOk
     );
@@ -1039,6 +1057,7 @@ function joinRegVal(
       symWalks: commonSymWalks(a.symWalks, b.symWalks),
       symWalks2D: commonSymWalks2D(a.symWalks2D, b.symWalks2D),
       arenaStructParam: a.arenaStructParam === b.arenaStructParam ? a.arenaStructParam : null,
+      arenaCursorId: a.arenaCursorId === b.arenaCursorId ? a.arenaCursorId : null,
       arenaAlignPending: a.arenaAlignPending && b.arenaAlignPending,
       arenaAlignOverflowOk: a.arenaAlignOverflowOk && b.arenaAlignOverflowOk,
     };
@@ -1673,6 +1692,7 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
           symWalks: [],
           symWalks2D: [],
           arenaStructParam: null,
+          arenaCursorId: null,
           arenaAlignPending: false,
           arenaAlignOverflowOk: false,
         };
@@ -2402,26 +2422,37 @@ function refineCatalogBranch(
 
   if (flags.kind === "cmpArenaEnd") {
     // `cmp r8, [rdi+16]; ja fail`: on fallthrough (`be` / `na`), `r8 <= arena.end`!
+    // Certify ONLY registers holding the exact cursor value (`arenaCursorId === lv.cursorId`)
+    // at offset 0 that was used to compute `r8 = cursor + size`.
     if (cc === "be" || cc === "na" || cc === "b" || cc === "c" || cc === "e") {
       const lIdx = gprIdx(arch, flags.lhsReg);
       const lv = lIdx >= 0 ? (next.regs[lIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
       if (lv.tag === "arena_end" && lv.overflowOk && lv.arenaStructParam === flags.arenaStructParam) {
-        const bIdx = gprIdx(arch, lv.baseReg);
-        const bv = bIdx >= 0 ? (next.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
-        if (bv.tag === "ptr" && bv.arenaStructParam === flags.arenaStructParam && !bv.nullable) {
-          const spanP = polyVar(lv.spanParamReg, lv.spanScale);
-          next.regs[bIdx] = {
-            ...bv,
-            regions: ["arena"],
-            spanParamReg: lv.spanParamReg,
-            spanScale: lv.spanScale,
-            spanPoly: spanP,
-            offLo: 0,
-            offHi: 0,
-            offPoly: polyConst(0),
-            offMaxPoly: polyConst(0),
-            nullable: false,
-          };
+        const spanP = polyVar(lv.spanParamReg, lv.spanScale);
+        for (let ri = 0; ri < 16; ri++) {
+          const bv = next.regs[ri] as CatRegVal;
+          if (
+            bv.tag === "ptr" &&
+            bv.arenaStructParam === flags.arenaStructParam &&
+            bv.arenaCursorId === lv.cursorId &&
+            !bv.nullable &&
+            !bv.arenaAlignPending &&
+            bv.offLo === 0 &&
+            bv.offHi === 0
+          ) {
+            next.regs[ri] = {
+              ...bv,
+              regions: ["arena"],
+              spanParamReg: lv.spanParamReg,
+              spanScale: lv.spanScale,
+              spanPoly: spanP,
+              offLo: 0,
+              offHi: 0,
+              offPoly: polyConst(0),
+              offMaxPoly: polyConst(0),
+              nullable: false,
+            };
+          }
         }
       }
     }
@@ -3697,7 +3728,10 @@ function stepCatalogInsn(
         const bIdx = gprIdx(arch, baseNorm);
         const bv = bIdx >= 0 ? (state.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
         if (bv.tag === "ptr" && bv.structType === "arena_v1" && bv.offLo === 0 && bv.offHi === 0) {
-          // Loading `arena.cur` from `[arena_v1 + 8]`: produces a nullable cursor in region `"arena"`.
+          // Loading `arena.cur` from `[arena_v1 + 8]`: produces a nullable cursor in region `"arena"`
+          // with a fresh cursor identity bound to this definition site.
+          const cursorId = insn.offset + 1;
+          clearArenaCursorId(next, cursorId);
           val = {
             tag: "ptr",
             paramReg: bv.paramReg,
@@ -3719,6 +3753,7 @@ function stepCatalogInsn(
             symWalks: [],
             symWalks2D: [],
             arenaStructParam: bv.paramReg,
+            arenaCursorId: cursorId,
             arenaAlignPending: false,
             arenaAlignOverflowOk: false,
           };
@@ -4254,24 +4289,18 @@ function stepCatalogInsn(
           : { tag: "other" };
       } else if (op === "add" && insn.srcReg !== null) {
         const sv = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
-        if (dv.arenaStructParam !== null && !dv.nullable && sv.tag === "int" && sv.pow2MaskOf !== null) {
+        if (dv.arenaStructParam !== null && dv.arenaCursorId !== null && !dv.nullable && dv.offLo === 0 && dv.offHi === 0 && sv.tag === "int" && sv.pow2MaskOf !== null) {
           // `add rax, rcx` aligning an arena cursor up by `align - 1`; requires `jb` overflow check!
-          res = { ...copyRegVal(dv) as PtrRegVal, arenaAlignPending: true, arenaAlignOverflowOk: false };
+          const alignCursorId = insn.offset + 1;
+          clearArenaCursorId(next, alignCursorId);
+          res = { ...copyRegVal(dv) as PtrRegVal, arenaCursorId: alignCursorId, arenaAlignPending: true, arenaAlignOverflowOk: false };
           customFlag = { kind: "carryAdd", reg: dstNorm, isArenaAlign: true, isArenaEnd: false };
-        } else if (dv.arenaStructParam !== null && !dv.nullable && !dv.arenaAlignPending && sv.tag === "int" && sv.exactParam !== null) {
-          // `add r8, rsi` computing `aligned_cur + size` for `cmp r8, [arena_v1 + 16]`; find baseReg holding same cursor!
-          let baseReg = dstNorm;
-          for (let ri = 0; ri < 16; ri++) {
-            const rn = arch.gpr64[ri] as string;
-            const rv = state.regs[ri] as CatRegVal;
-            if (rn !== dstNorm && rv.tag === "ptr" && rv.arenaStructParam === dv.arenaStructParam && !rv.nullable && !rv.arenaAlignPending) {
-              baseReg = rn;
-              break;
-            }
-          }
+        } else if (dv.arenaStructParam !== null && dv.arenaCursorId !== null && !dv.nullable && !dv.arenaAlignPending && dv.offLo === 0 && dv.offHi === 0 && sv.tag === "int" && sv.exactParam !== null) {
+          // `add r8, rsi` computing `aligned_cur + size` for `cmp r8, [arena_v1 + 16]`;
+          // bind the end-check strictly to `dv.arenaCursorId` (the exact cursor value being added).
           res = {
             tag: "arena_end",
-            baseReg,
+            cursorId: dv.arenaCursorId,
             arenaStructParam: dv.arenaStructParam,
             spanParamReg: sv.exactParam,
             spanScale: 1,
@@ -4294,6 +4323,7 @@ function stepCatalogInsn(
               if (ni !== null) nextSymWalks.push({ counterReg: sw.counterReg, initPoly: ni, stridePoly: sw.stridePoly });
             }
           }
+          const zeroAdd = sv.lo === 0 && sv.hi === 0;
           res = {
             ...copyRegVal(dv) as PtrRegVal,
             offLo,
@@ -4304,6 +4334,10 @@ function stepCatalogInsn(
             offMaxPoly,
             symWalks: nextSymWalks,
             symWalks2D: [],
+            arenaStructParam: zeroAdd ? dv.arenaStructParam : null,
+            arenaCursorId: zeroAdd ? dv.arenaCursorId : null,
+            arenaAlignPending: zeroAdd ? dv.arenaAlignPending : false,
+            arenaAlignOverflowOk: zeroAdd ? dv.arenaAlignOverflowOk : false,
           };
         } else {
           res = { ...copyRegVal(dv) as PtrRegVal, offLo: null, offHi: null, maxOffMinusSpan: null, walks: [], offPoly: null, offMaxPoly: null, symWalks: [], symWalks2D: [] };
@@ -4496,7 +4530,9 @@ function stepCatalogInsn(
     if (dv.tag === "ptr" && dv.arenaAlignPending && dv.arenaAlignOverflowOk && insn.srcReg !== null) {
       const sv = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
       if (sv.tag === "int" && sv.notPow2Mask) {
-        res = { ...copyRegVal(dv) as PtrRegVal, arenaAlignPending: false, arenaAlignOverflowOk: false };
+        const alignedId = insn.offset + 1;
+        clearArenaCursorId(next, alignedId);
+        res = { ...copyRegVal(dv) as PtrRegVal, arenaCursorId: alignedId, arenaAlignPending: false, arenaAlignOverflowOk: false };
       }
     } else if (dv.tag === "int") {
       let hi = dv.hi;

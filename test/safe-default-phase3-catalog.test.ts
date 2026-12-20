@@ -788,3 +788,71 @@ test("negative: ucomiss comparison facts are invalidated when either XMM operand
   assert.equal(resRhs.ok, false, "overwriting ucomiss RHS xmm2 must invalidate comparison flags");
   assert.equal(resRhs.code, "illegal-memory-access");
 });
+
+test("negative: arena allocation proof binds certified span only to the exact checked cursor", () => {
+  const arenaAllocPath = join(ROOT, "catalog/arena/alloc@0.0.0/contract.json");
+  const parsed = parseJson(readFileSync(arenaAllocPath, "utf8"));
+  assert.equal(parsed.ok, true);
+  const val = validateContract(parsed.value);
+  assert.equal(val.ok, true);
+
+  // Case 1: `r8 = arena.cur`, then `rax = arena.cur + 4096` (shifted!).
+  // `add r8, rsi; jb fail; cmp r8, [rdi+16]; ja fail` checks `arena.cur + size <= arena.end`,
+  // NOT `rax + size <= arena.end`. Returning `rax` must fail closed!
+  const shiftedCursorCode = [
+    0x48, 0x8b, 0x47, 0x08,             // mov rax, [rdi+8]
+    0x48, 0x85, 0xc0,                   // test rax, rax
+    0x74, 0x1b,                         // je fail (+27 -> 0x24)
+    0x49, 0x89, 0xc0,                   // mov r8, rax
+    0xb9, 0x00, 0x10, 0x00, 0x00,       // mov ecx, 4096
+    0x48, 0x01, 0xc8,                   // add rax, rcx        (shift rax by +4096!)
+    0x49, 0x01, 0xf0,                   // add r8, rsi         (checks unshifted r8 + size)
+    0x72, 0x0b,                         // jb fail (+11 -> 0x24)
+    0x4c, 0x3b, 0x47, 0x10,             // cmp r8, [rdi+16]
+    0x77, 0x05,                         // ja fail (+5 -> 0x24)
+    0x4c, 0x89, 0x47, 0x08,             // mov [rdi+8], r8
+    0xc3,                               // ret                 (returns shifted rax!)
+    0x31, 0xc0, 0xc3,                   // fail: xor eax, eax; ret
+  ];
+  const c1: RoutineContract = {
+    ...val.value,
+    code_bytes: shiftedCursorCode.length,
+    code_sha256: "sha256:" + createHash("sha256").update(Buffer.from(shiftedCursorCode)).digest("hex"),
+  };
+  const res1 = verifyContractBytes(c1, shiftedCursorCode);
+  assert.equal(res1.ok, false, "shifted arena cursor must not be certified by checking an unshifted cursor");
+  assert.equal(res1.code, "return-range-violation");
+
+  // Case 2: `r8 = unaligned arena.cur`, `rax = aligned arena.cur` (larger than r8!).
+  // Checking `r8 + rsi <= arena.end` must NOT certify `rax`!
+  const wrongCursorCode = [
+    0x48, 0x85, 0xd2,                   // test rdx, rdx
+    0x74, 0x30,                         // je fail (+48 -> 0x35)
+    0x48, 0x8d, 0x4a, 0xff,             // lea rcx, [rdx-1]
+    0x48, 0x85, 0xd1,                   // test rcx, rdx
+    0x75, 0x27,                         // jne fail (+39 -> 0x35)
+    0x48, 0x8b, 0x47, 0x08,             // mov rax, [rdi+8]
+    0x48, 0x85, 0xc0,                   // test rax, rax
+    0x74, 0x1e,                         // je fail (+30 -> 0x35)
+    0x49, 0x89, 0xc0,                   // mov r8, rax         (r8 = UNALIGNED cur!)
+    0x48, 0x01, 0xc8,                   // add rax, rcx        (align rax UP)
+    0x72, 0x16,                         // jb fail (+22 -> 0x35)
+    0x48, 0xf7, 0xd1,                   // not rcx
+    0x48, 0x21, 0xc8,                   // and rax, rcx        (rax = aligned_cur >= r8!)
+    0x49, 0x01, 0xf0,                   // add r8, rsi         (checks UNALIGNED r8 + size!)
+    0x72, 0x0b,                         // jb fail (+11 -> 0x35)
+    0x4c, 0x3b, 0x47, 0x10,             // cmp r8, [rdi+16]
+    0x77, 0x05,                         // ja fail (+5 -> 0x35)
+    0x4c, 0x89, 0x47, 0x08,             // mov [rdi+8], r8
+    0xc3,                               // ret                 (returns aligned rax!)
+    0x31, 0xc0, 0xc3,                   // fail: xor eax, eax; ret
+  ];
+  const c2: RoutineContract = {
+    ...val.value,
+    code_bytes: wrongCursorCode.length,
+    code_sha256: "sha256:" + createHash("sha256").update(Buffer.from(wrongCursorCode)).digest("hex"),
+  };
+  const res2 = verifyContractBytes(c2, wrongCursorCode);
+  assert.equal(res2.ok, false, "aligned cursor rax must not be certified by checking unaligned cursor r8");
+  assert.equal(res2.code, "return-range-violation");
+});
