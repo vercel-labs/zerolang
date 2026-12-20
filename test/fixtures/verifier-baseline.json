@@ -2,8 +2,8 @@
   "schema": "zerolang-verifier-baseline-v1",
   "summary": {
     "bundles_total": 94,
-    "bundles_catalog_verify_ok": 80,
-    "bundles_catalog_verify_refused": 14,
+    "bundles_catalog_verify_ok": 90,
+    "bundles_catalog_verify_refused": 4,
     "examples_total": 26
   },
   "bundles": [
@@ -19,10 +19,10 @@
           "code": "valid"
         },
         "catalog_verify": {
-          "status": 1,
-          "ok": false,
-          "code": "return-value",
-          "offset": 52
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         },
         "verify_leaf": {
           "profile": "zerolang-leaf-v1",
@@ -175,10 +175,10 @@
           "code": "valid"
         },
         "catalog_verify": {
-          "status": 1,
-          "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 92
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         },
         "verify_leaf": {
           "profile": "zerolang-leaf-v1",
@@ -201,10 +201,10 @@
           "code": "valid"
         },
         "catalog_verify": {
-          "status": 1,
-          "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 73
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         },
         "verify_leaf": {
           "profile": "zerolang-leaf-v1",
@@ -565,10 +565,10 @@
           "code": "valid"
         },
         "catalog_verify": {
-          "status": 1,
-          "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 33
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         },
         "verify_leaf": {
           "profile": "zerolang-leaf-v1",
@@ -671,8 +671,8 @@
         "catalog_verify": {
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 109
+          "code": "analysis-limit",
+          "offset": null
         },
         "verify_leaf": {
           "profile": "zerolang-simd-v1",
@@ -695,10 +695,10 @@
           "code": "valid"
         },
         "catalog_verify": {
-          "status": 1,
-          "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 159
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         },
         "verify_leaf": {
           "profile": "zerolang-simd-v1",
@@ -721,10 +721,10 @@
           "code": "valid"
         },
         "catalog_verify": {
-          "status": 1,
-          "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 971
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         },
         "verify_leaf": {
           "profile": "zerolang-simd-v1",
@@ -825,10 +825,10 @@
           "code": "valid"
         },
         "catalog_verify": {
-          "status": 1,
-          "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 154
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         },
         "verify_leaf": {
           "profile": "zerolang-simd-v1",
@@ -853,8 +853,8 @@
         "catalog_verify": {
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 245
+          "code": "non-monotone-back-edge",
+          "offset": 644
         },
         "verify_leaf": {
           "profile": "zerolang-simd-v1",
@@ -877,10 +877,10 @@
           "code": "valid"
         },
         "catalog_verify": {
-          "status": 1,
-          "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 56
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         },
         "verify_leaf": {
           "profile": "zerolang-leaf-v1",
@@ -981,10 +981,10 @@
           "code": "valid"
         },
         "catalog_verify": {
-          "status": 1,
-          "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 191
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         },
         "verify_leaf": {
           "profile": "zerolang-leaf-v1",
@@ -1296,7 +1296,7 @@
           "status": 1,
           "ok": false,
           "code": "illegal-memory-access",
-          "offset": 44
+          "offset": 80
         },
         "verify_leaf": {
           "profile": "zerolang-simd-v1",
@@ -1319,10 +1319,10 @@
           "code": "valid"
         },
         "catalog_verify": {
-          "status": 1,
-          "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 809
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         },
         "verify_leaf": {
           "profile": "zerolang-simd-v1",

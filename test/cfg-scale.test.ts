@@ -453,29 +453,20 @@ test("verify-leaf --profile selects zerolang-func-v2 and refuses unknown profile
 });
 
 /**
- * Bundles whose contracts rely on properties outside the catalog verifier's linear
- * interval/pointer domain. The verifier fails closed on each of them.
+ * Bundles waiting on prover (proofs L2) with audited entries in `catalog/exceptions.json`.
+ * Without an exception, the catalog verifier fails closed on each of them.
  */
 const SELF_VERIFIED_REFUSALS: ReadonlyMap<string, string> = new Map([
-  ["geom/bvh_build_sah", "illegal-memory-access"],
-  ["geom/bvh_traverse", "illegal-memory-access"],
-  ["geom/grid_traverse", "illegal-memory-access"],
-  ["arena/alloc", "return-value"],
-  ["core/fmt_i64_dec", "illegal-memory-access"],
-  ["core/fmt_u64_dec", "illegal-memory-access"],
   ["core/fmt_u64_hex", "illegal-memory-access"],
-  ["core/sort_u64", "illegal-memory-access"],
-  ["img/aa_resolve", "illegal-memory-access"],
-  ["img/denoise_atrous", "illegal-memory-access"],
-  ["img/fmt_ppm_header", "illegal-memory-access"],
-  ["img/write_png_stored", "illegal-memory-access"],
+  ["geom/bvh_build_sah", "analysis-limit"],
+  ["img/denoise_atrous", "non-monotone-back-edge"],
   ["rast/clip_tri_frustum", "illegal-memory-access"],
-  ["rast/tri_raster_z", "illegal-memory-access"],
 ]);
 
-test("all self_verified catalog routines pass static verification or fail closed at the boundary", () => {
+test("all self_verified catalog routines pass static verification or fail closed at the audited exception boundary", () => {
   const catalogRoot = join(ROOT, "catalog");
   const selfVerified: string[] = [];
+  let refused = 0;
   for (const domain of readdirSync(catalogRoot).sort()) {
     const domainDir = join(catalogRoot, domain);
     let entries: string[] = [];
@@ -505,10 +496,12 @@ test("all self_verified catalog routines pass static verification or fail closed
       if (expectedRefusal !== undefined) {
         assert.equal(report.ok, false, id + ": expected fail-closed refusal " + expectedRefusal);
         assert.equal(report.code, expectedRefusal, id + ": " + report.code + " " + report.message);
+        refused += 1;
       } else {
         assert.equal(report.ok, true, id + ": " + report.code + " " + report.message);
       }
     }
   }
-  assert.ok(selfVerified.length >= 20, "expected at least 20 self_verified bundles, found " + String(selfVerified.length));
+  assert.ok(selfVerified.length >= 61, "expected at least 61 self_verified bundles, found " + String(selfVerified.length));
+  assert.equal(refused, SELF_VERIFIED_REFUSALS.size);
 });

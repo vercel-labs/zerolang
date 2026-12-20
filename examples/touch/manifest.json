@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "program",
+  "id": "examples/touch",
+  "version": "0.0.0",
+  "files": {
+    "intent.md": "sha256:baedf3f34b37a5cd5392b48f0e881eae99a7b0dbc17997d37a954fcce5068b5f",
+    "src/x86_64/touch.hex": "sha256:552cc13841b341988af9c213fd208962e9ac6b0b7d2417b3f7be42d3018b186d",
+    "tests/touch.test.ts": "sha256:49a8289c9fa93c93a0853d9b774142b1187a3eec0122d5f3960c4c6fc0ff9bf1"
+  },
+  "bundle_digest": "sha256:ec0290169482bcf5c0dfb5504946427a7ef84df1a99d6f44889cba1e3920d34a"
+}

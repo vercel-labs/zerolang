@@ -581,11 +581,11 @@ test("repro 9: zero verify and verify-elf re-verify placed catalog bundles inste
   assert.equal(okJson.ranges[1]?.kind, "catalog");
   assert.equal(okJson.ranges[1]?.ok, true);
 
-  // Negative 1: hand-placed catalog bundle refused by the verifier (illegal-memory-access)
-  // with exact code.bin bytes and exact bundle_digest must fail closed under zero verify.
+  // Negative 1: hand-placed catalog bundles refused by the verifier (illegal-memory-access /
+  // analysis-limit) with exact code.hex bytes and exact bundle_digest must fail closed under zero verify.
   const refusedCases = [
-    { relDir: "catalog/core/fmt_u64_hex@0.0.0", expectedCode: "illegal-memory-access", expectOffset: true },
-    { relDir: "catalog/arena/alloc@0.0.0", expectedCode: "return-value", expectOffset: true },
+    { relDir: "catalog/rast/clip_tri_frustum@0.0.0", expectedCode: "illegal-memory-access", expectOffset: true },
+    { relDir: "catalog/geom/bvh_build_sah@0.0.0", expectedCode: "analysis-limit", expectOffset: false },
   ];
   for (const tc of refusedCases) {
     const bundleDir = join(ROOT, tc.relDir);
@@ -602,8 +602,9 @@ test("repro 9: zero verify and verify-elf re-verify placed catalog bundles inste
     assert.equal(
       runCli([
         "create", dir,
+        "--abi", "zerolang-simd-v1",
         "--range", "main:4096:128",
-        "--range", "placed:4224:128",
+        "--range", "placed:4224:2048",
         "--leaf", "31 c0 c3",
       ]).status,
       0,
@@ -647,7 +648,7 @@ test("repro 9: zero verify and verify-elf re-verify placed catalog bundles inste
   // bundle_digest must fail closed under both zero verify and zero verify-elf.
   const elfDir = fresh("zerolang-sec-cat-elf-");
   assert.equal(runCli(["new", elfDir, "--template", "elf64-pie-cet"]).status, 0);
-  const badBundleDir = join(ROOT, "catalog/core/fmt_u64_hex@0.0.0");
+  const badBundleDir = join(ROOT, "catalog/rast/clip_tri_frustum@0.0.0");
   const badManifest = JSON.parse(readFileSync(join(badBundleDir, "manifest.json"), "utf8")) as {
     bundle_digest: string;
   };
@@ -657,6 +658,7 @@ test("repro 9: zero verify and verify-elf re-verify placed catalog bundles inste
   };
   const badCode = readHexFile(join(badBundleDir, "x86_64", "code.hex"));
   const elfProj = JSON.parse(readFileSync(join(elfDir, "project.json"), "utf8")) as {
+    abi: string;
     ranges: {
       range_id: string;
       file_offset: number;
@@ -666,7 +668,9 @@ test("repro 9: zero verify and verify-elf re-verify placed catalog bundles inste
       catalog?: { id: string; version: string; bundle_digest: string };
     }[];
   };
+  elfProj.abi = "zerolang-simd-v1";
   const firstRange = elfProj.ranges[0]!;
+  firstRange.capacity = 256;
   const elfApp = Buffer.from(readFileSync(join(elfDir, "app")));
   elfApp.fill(0xcc, firstRange.file_offset, firstRange.file_offset + firstRange.capacity);
   badCode.copy(elfApp, firstRange.file_offset);
