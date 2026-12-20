@@ -1963,3 +1963,146 @@ test("prove CLI requires verifyLeaf to pass under --profile (default zerolang-fu
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("soundness 3: SMT encoding refuses specs that divide or take remainder by zero", () => {
+  const solver = resolveSolver("z3");
+  assert.equal(solver.ok, true, "z3 must be available");
+  if (!solver.ok) return;
+
+  // 1. `mov rax, -1; ret` must NOT prove `r == udiv(x, 0)` (SMT bvudiv(_, 0) = all-ones trap).
+  {
+    const specRes = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          {
+            op: "eq",
+            a: { op: "result", name: "r" },
+            b: { op: "udiv", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 0 } },
+          },
+        ],
+      }),
+      null,
+    );
+    assert.equal(specRes.ok, true, specRes.ok ? "" : specRes.message);
+    if (!specRes.ok) return;
+    const bytes = [0x48, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, 0xc3]; // mov rax, -1; ret
+    const vcsRes = emitX64ProofVcs(bytes, specRes.spec, null);
+    assert.equal(vcsRes.ok, true);
+    if (!vcsRes.ok) return;
+    let allProofUnsat = true;
+    for (const vc of vcsRes.vcs) {
+      if (vc.kind !== "proof") continue;
+      const r = runSmt2(solver.solver, vc.smt2, 5000);
+      if (r.status !== "unsat") allProofUnsat = false;
+    }
+    assert.equal(allProofUnsat, false, "spec dividing by zero must not be proved");
+  }
+
+  // 2. `mov rax, rdi; ret` must NOT prove `r == urem(x, 0)` (SMT bvurem(x, 0) = x trap).
+  {
+    const specRes = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          {
+            op: "eq",
+            a: { op: "result", name: "r" },
+            b: { op: "urem", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 0 } },
+          },
+        ],
+      }),
+      null,
+    );
+    assert.equal(specRes.ok, true, specRes.ok ? "" : specRes.message);
+    if (!specRes.ok) return;
+    const bytes = [0x48, 0x89, 0xf8, 0xc3]; // mov rax, rdi; ret
+    const vcsRes = emitX64ProofVcs(bytes, specRes.spec, null);
+    assert.equal(vcsRes.ok, true);
+    if (!vcsRes.ok) return;
+    let allProofUnsat = true;
+    for (const vc of vcsRes.vcs) {
+      if (vc.kind !== "proof") continue;
+      const r = runSmt2(solver.solver, vc.smt2, 5000);
+      if (r.status !== "unsat") allProofUnsat = false;
+    }
+    assert.equal(allProofUnsat, false, "spec taking remainder by zero must not be proved");
+  }
+
+  // 3. `requires` containing unguarded division by zero must also be rejected by its safety VC.
+  {
+    const specRes = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "x", kind: "int", sort: "u64" },
+          { name: "y", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [
+          {
+            op: "eq",
+            a: { op: "udiv", a: { op: "param", name: "x" }, b: { op: "param", name: "y" } },
+            b: { op: "lit", sort: "u64", v: 0 },
+          },
+        ],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } }],
+      }),
+      null,
+    );
+    assert.equal(specRes.ok, true, specRes.ok ? "" : specRes.message);
+    if (!specRes.ok) return;
+    const bytes = [0x31, 0xc0, 0xc3]; // xor eax, eax; ret
+    const vcsRes = emitX64ProofVcs(bytes, specRes.spec, null);
+    assert.equal(vcsRes.ok, true);
+    if (!vcsRes.ok) return;
+    let allProofUnsat = true;
+    for (const vc of vcsRes.vcs) {
+      if (vc.kind !== "proof") continue;
+      const r = runSmt2(solver.solver, vc.smt2, 5000);
+      if (r.status !== "unsat") allProofUnsat = false;
+    }
+    assert.equal(allProofUnsat, false, "requires with unguarded divisor y must fail div-zero safety VC");
+  }
+
+  // 4. Positive: guarded division (`ite(y == 0, 0, udiv(0, y))`) still proves cleanly!
+  {
+    const specRes = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "y", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          {
+            op: "eq",
+            a: { op: "result", name: "r" },
+            b: {
+              op: "ite",
+              cond: { op: "eq", a: { op: "param", name: "y" }, b: { op: "lit", sort: "u64", v: 0 } },
+              then: { op: "lit", sort: "u64", v: 0 },
+              else: { op: "udiv", a: { op: "lit", sort: "u64", v: 0 }, b: { op: "param", name: "y" } },
+            },
+          },
+        ],
+      }),
+      null,
+    );
+    assert.equal(specRes.ok, true, specRes.ok ? "" : specRes.message);
+    if (!specRes.ok) return;
+    const bytes = [0x31, 0xc0, 0xc3]; // xor eax, eax; ret
+    const vcsRes = emitX64ProofVcs(bytes, specRes.spec, null);
+    assert.equal(vcsRes.ok, true);
+    if (!vcsRes.ok) return;
+    for (const vc of vcsRes.vcs) {
+      const r = runSmt2(solver.solver, vc.smt2, 5000);
+      assert.equal(r.status, vc.kind === "non_vacuity" ? "sat" : "unsat", vc.name);
+    }
+  }
+});
