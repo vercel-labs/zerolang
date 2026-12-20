@@ -370,6 +370,9 @@ function effective(cur: Cursor, rex: Rex, size: number, xmmRm: boolean = false, 
       base = addrReg(baseLow | (rex.b ? 8 : 0));
     }
   } else if (mod === 0 && rmLow === 5) {
+    if (rex.addr32 === true) {
+      return fail(cur, cur.pos, "eip-relative addressing is not allowed");
+    }
     rip = true;
     const value = little(cur, 4, true);
     if (value === null) {

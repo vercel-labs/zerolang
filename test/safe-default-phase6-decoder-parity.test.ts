@@ -163,6 +163,7 @@ test("0grep Phase 6 x86-64 decoder parity: policy profiles stay fail-closed and 
     "66 66 90",                // repeated 66 on non-0f1f
     "2e 90",                   // CS segment on non-0f1f
     "67 89 c0",                // addr32 on non-lea
+    "67 8d 05 00 00 00 00",    // addr32 eip-relative lea
     "f3 66 90",                // f3 66 on non-string
     "0f 1f 08",                // 0f 1f /1
     "8f 08",                   // 8f /1

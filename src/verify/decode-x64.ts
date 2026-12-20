@@ -335,6 +335,9 @@ function readModRM(
       base = addrReg(baseLow + (pfx.rexB ? 8 : 0));
     }
   } else if (mod === 0 && rmLow === 5) {
+    if (pfx.addr32 === true) {
+      return failure("opcode-not-allowed", cur.pos, cur.bytes, "eip-relative addressing is not allowed");
+    }
     ripRelative = true;
     if (!need(cur, 4)) {
       return failure("undecodable", cur.pos, cur.bytes, "truncated rip-relative disp32");

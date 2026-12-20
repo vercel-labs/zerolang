@@ -81,7 +81,12 @@ function memoryOperand(access: MemAccess): OurOperand {
  * does not fit a double reports no value.
  */
 export function ourOperands(insn: DecodedInsn): OurOperand[] {
-  if (insn.opClass === "nop" || insn.opClass === "ret") {
+  if (
+    insn.opClass === "nop" ||
+    insn.opClass === "ret" ||
+    insn.opClass === "flags" ||
+    insn.opClass === "string"
+  ) {
     return [];
   }
   // Direct branches are compared by target, and their only operand is that target.
