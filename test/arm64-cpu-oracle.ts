@@ -141,13 +141,13 @@ export function probeArm64HostFeatures(): Arm64CpuRecord {
   } else if (process.platform === "darwin") {
     const sysctlNum = (name: string): number => {
       try {
-        return parseInt(execFileSync("sysctl", ["-n", name], { encoding: "utf8" }).trim(), 10) || 0;
+        return parseInt(execFileSync("sysctl", ["-n", name], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(), 10) || 0;
       } catch {
         return 0;
       }
     };
     try {
-      model = execFileSync("sysctl", ["-n", "machdep.cpu.brand_string"], { encoding: "utf8" }).trim();
+      model = execFileSync("sysctl", ["-n", "machdep.cpu.brand_string"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     } catch {
       model = "Apple Silicon";
     }

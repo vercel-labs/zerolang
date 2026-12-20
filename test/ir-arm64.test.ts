@@ -223,3 +223,86 @@ test("step5 negative: assertArm64LifterMatchesDecoder detects mismatched writesR
   assert.deepEqual(nopDerived.memAccess, []);
   assert.equal(nopDerived.flagEffect, "none");
 });
+
+test("step5 review fixes: UXTW/SXTW wN memory indices, stackDelta derivation on SP frame ops, and xzr/wzr register-offset memory", () => {
+  // 1. UXTW / SXTW `wN` memory indices preserve `w4` in `memAccess` and evaluate accurately!
+  const idxWords: { name: string; word: number; x4Lo: number; x4Hi: number; expectedOff: number }[] = [
+    // ldr x0, [x3, w4, uxtw #3]  (size=11 V=0 opc=01 Rm=4 opt=010 S=1 Rn=3 Rt=0 -> 0xf8645860)
+    { name: "ldr x0, [x3, w4, uxtw #3]", word: 0xf8645860, x4Lo: 2, x4Hi: 0xffffffff, expectedOff: 32 },
+    // ldr x0, [x3, w4, sxtw #3]  (opt=110 S=1 -> 0xf864d860; w4 = -1 -> offset -8 from x3=base+16 -> base+8!)
+    { name: "ldr x0, [x3, w4, sxtw #3]", word: 0xf864d860, x4Lo: 0xffffffff, x4Hi: 0, expectedOff: 8 },
+    // str w0, [x3, w4, uxtw #2]  (size=10 V=0 opc=00 Rm=4 opt=010 S=1 Rn=3 Rt=0 -> 0xb8245860)
+    { name: "str w0, [x3, w4, uxtw #2]", word: 0xb8245860, x4Lo: 1, x4Hi: 0xdeadbeef, expectedOff: 20 },
+  ];
+  for (const fx of idxWords) {
+    const insns = decodeArm64Words([fx.word]);
+    const lifted = liftAndCheckArm64(insns);
+    assert.equal(lifted.ok, true, lifted.ok ? "" : `${fx.name}: ${lifted.mismatches.join("; ")}`);
+    assert.equal(insns[0]!.memAccess[0]!.index, "w4");
+
+    const st = createArm64ConcreteState(4096, u64FromLoHi(0x20000, 0));
+    const dv = new DataView(st.mem.buffer);
+    dv.setUint32(8, 0x11112222, true); dv.setUint32(12, 0x33334444, true);
+    dv.setUint32(32, 0x55556666, true); dv.setUint32(36, 0x77778888, true);
+    writeArm64RegPlace(st, { reg: "x0", width: 64 }, u64FromLoHi(0xaabbccdd, 0));
+    writeArm64RegPlace(st, { reg: "x3", width: 64 }, u64FromLoHi(0x20010, 0)); // base + 16
+    writeArm64RegPlace(st, { reg: "x4", width: 64 }, u64FromLoHi(fx.x4Lo, fx.x4Hi));
+    const ev = evalArm64Ir(lifted.lifted[0]!, st);
+    assert.equal(ev.ok, true, ev.ok ? "" : `${fx.name}: ${ev.message}`);
+    if (fx.name.startsWith("ldr") && fx.expectedOff === 32) {
+      assert.deepEqual(ev.state.regs[0], u64FromLoHi(0x55556666, 0x77778888));
+    } else if (fx.name.startsWith("ldr") && fx.expectedOff === 8) {
+      assert.deepEqual(ev.state.regs[0], u64FromLoHi(0x11112222, 0x33334444));
+    } else {
+      assert.equal(new DataView(ev.state.mem.buffer).getUint32(20, true), 0xaabbccdd);
+    }
+  }
+
+  // 2. Stack-frame allocation, restoration, and SP-writeback derive exact `stackDelta`!
+  const stackWords: { name: string; word: number; expectedDelta: number; tier: "exact" | "havoc" }[] = [
+    { name: "sub sp, sp, #32", word: 0xd10083ff, expectedDelta: -32, tier: "exact" },
+    { name: "add sp, sp, #32", word: 0x910083ff, expectedDelta: 32, tier: "exact" },
+    { name: "stp x29, x30, [sp, #-16]!", word: 0xa9bf7bfd, expectedDelta: -16, tier: "exact" },
+    { name: "ldp x29, x30, [sp], #16", word: 0xa8c17bfd, expectedDelta: 16, tier: "exact" },
+    { name: "str x0, [sp, #-16]!", word: 0xf81f0fe0, expectedDelta: -16, tier: "exact" },
+    { name: "ldr x0, [sp], #16", word: 0xf84107e0, expectedDelta: 16, tier: "exact" },
+    { name: "stp q0, q1, [sp, #-32]!", word: 0xadbf07e0, expectedDelta: -32, tier: "havoc" },
+  ];
+  for (const fx of stackWords) {
+    const insns = decodeArm64Words([fx.word]);
+    const lifted = liftAndCheckArm64(insns);
+    assert.equal(lifted.ok, true, lifted.ok ? "" : `${fx.name}: ${lifted.mismatches.join("; ")}`);
+    assert.equal(lifted.lifted[0]!.tier, fx.tier);
+    const derived = deriveArm64DecodedSemantics(lifted.lifted[0]!);
+    assert.equal(derived.stackDelta, fx.expectedDelta, `${fx.name}: wrong derived stackDelta`);
+  }
+
+  // 3. Register-offset loads and stores with `xzr` / `wzr` index read/write `[base + 0]` without faulting!
+  const zrWords: { name: string; word: number; isStore: boolean }[] = [
+    { name: "ldr x0, [x3, xzr]", word: 0xf87f6860, isStore: false },
+    { name: "str x0, [x3, xzr]", word: 0xf83f6860, isStore: true },
+    { name: "ldr w0, [x3, wzr, uxtw #2]", word: 0xb87f5860, isStore: false },
+  ];
+  for (const fx of zrWords) {
+    const insns = decodeArm64Words([fx.word]);
+    const lifted = liftAndCheckArm64(insns);
+    assert.equal(lifted.ok, true, lifted.ok ? "" : `${fx.name}: ${lifted.mismatches.join("; ")}`);
+
+    const st = createArm64ConcreteState(4096, u64FromLoHi(0x20000, 0));
+    const dv = new DataView(st.mem.buffer);
+    dv.setUint32(16, 0x13579bdf, true); dv.setUint32(20, 0x2468ace0, true);
+    writeArm64RegPlace(st, { reg: "x0", width: 64 }, u64FromLoHi(0xdeadbeef, 0xcafebabe));
+    writeArm64RegPlace(st, { reg: "x3", width: 64 }, u64FromLoHi(0x20010, 0));
+    const ev = evalArm64Ir(lifted.lifted[0]!, st);
+    assert.equal(ev.ok, true, ev.ok ? "" : `${fx.name} must not fault: ${ev.message}`);
+    if (fx.isStore) {
+      const outDv = new DataView(ev.state.mem.buffer);
+      assert.equal(outDv.getUint32(16, true), 0xdeadbeef);
+      assert.equal(outDv.getUint32(20, true), 0xcafebabe);
+    } else if (fx.name.startsWith("ldr w0")) {
+      assert.deepEqual(ev.state.regs[0], u64FromLoHi(0x13579bdf, 0));
+    } else {
+      assert.deepEqual(ev.state.regs[0], u64FromLoHi(0x13579bdf, 0x2468ace0));
+    }
+  }
+});

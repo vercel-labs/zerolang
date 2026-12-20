@@ -465,9 +465,15 @@ function evalArm64Addr(state: Arm64ConcreteState, addr: Arm64Addr): U64Word | nu
   if (bIdx < 0) return null;
   let acc = addU64(state.regs[bIdx] as U64Word, u64FromSignedInt(addr.disp));
   if (addr.index !== null) {
-    const iIdx = arm64GprIndex(addr.index);
-    if (iIdx < 0) return null;
-    const rawIdx = state.regs[iIdx] as U64Word;
+    const normIdx = arm64NormalizeReg(addr.index);
+    let rawIdx: U64Word;
+    if (normIdx === "xzr") {
+      rawIdx = u64Zero();
+    } else {
+      const iIdx = arm64GprIndex(normIdx);
+      if (iIdx < 0) return null;
+      rawIdx = state.regs[iIdx] as U64Word;
+    }
     const ext = addr.indexExtend !== null ? applyExtendKind(rawIdx, addr.indexExtend, 0, 64) : rawIdx;
     const shiftAmt = addr.scale === 1 ? 0 : addr.scale === 2 ? 1 : addr.scale === 4 ? 2 : 3;
     acc = addU64(acc, lslW(ext, shiftAmt, 64));

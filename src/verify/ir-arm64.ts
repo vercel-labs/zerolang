@@ -107,7 +107,7 @@ export type Arm64Stmt =
   | { kind: "ret"; reg: Arm64RegPlace }
   | { kind: "nop" }
   | { kind: "touch"; reads: readonly string[]; memReads: readonly MemAccess[] }
-  | { kind: "havocReg"; place: Arm64RegPlace; reason: string }
+  | { kind: "havocReg"; place: Arm64RegPlace; reason: string; stackDelta?: number }
   | { kind: "havocMem"; access: MemAccess; reason: string }
   | { kind: "havocFlags"; effect: FlagEffect; reason: string }
   | { kind: "sideEffect"; opName: string; reason: string };

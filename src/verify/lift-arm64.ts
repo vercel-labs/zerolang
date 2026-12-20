@@ -92,7 +92,8 @@ function memToArm64Addr(m: MemAccess, pcOffset: number, indexExtend: Arm64Extend
   const scale: 1 | 2 | 4 | 8 = m.scale === 2 || m.scale === 4 || m.scale === 8 ? m.scale : 1;
   return {
     base: m.base !== null ? arm64NormalizeReg(m.base) : "sp",
-    index: m.index !== null ? arm64NormalizeReg(m.index) : null,
+    // Preserve exact index spelling (`wN` vs `xN`) so UXTW/SXTW memory accesses stay identical to `decodeArm64Leaf`.
+    index: m.index,
     scale,
     disp: m.disp,
     indexExtend,
@@ -133,7 +134,11 @@ function liftHavoc(insn: DecodedInsn, reason: string): LiftedArm64Insn {
   for (let i = 0; i < insn.writesRegs.length; i++) {
     const wReg = arm64NormalizeReg(insn.writesRegs[i] as string);
     if (wReg === "xzr") continue;
-    stmts.push({ kind: "havocReg", place: { reg: wReg, width: insn.opWidth }, reason });
+    const stmt: Arm64Stmt =
+      wReg === "sp" && insn.stackDelta !== 0
+        ? { kind: "havocReg", place: { reg: wReg, width: insn.opWidth }, reason, stackDelta: insn.stackDelta }
+        : { kind: "havocReg", place: { reg: wReg, width: insn.opWidth }, reason };
+    stmts.push(stmt);
   }
   for (let i = 0; i < memWrites.length; i++) {
     stmts.push({ kind: "havocMem", access: memWrites[i] as MemAccess, reason });
@@ -877,19 +882,26 @@ export function deriveArm64DecodedSemantics(lifted: LiftedArm64Insn): DerivedDec
   const writesRegs: string[] = [];
   const memAccess: MemAccess[] = [];
   let flagEffect: FlagEffect = "none";
+  let stackDelta = 0;
   let terminates = false;
   let conditional = false;
   let branchKind: BranchKind | null = null;
   let branchTarget: number | null = null;
   let condition: string | null = null;
 
+  const tmps = new Map<number, Arm64Expr>();
+  const resolveExpr = (e: Arm64Expr): Arm64Expr =>
+    e.kind === "tmp" ? (tmps.get(e.id) ?? e) : e;
+  const hasFlagWrite = lifted.stmts.some((s) => s.kind === "setFlags");
+
   for (let i = 0; i < lifted.stmts.length; i++) {
     const stmt = lifted.stmts[i] as Arm64Stmt;
     switch (stmt.kind) {
       case "let":
+        tmps.set(stmt.id, stmt.expr);
         collectExprSemantics(stmt.expr, readsRegs, memAccess);
         break;
-      case "writeReg":
+      case "writeReg": {
         collectExprSemantics(stmt.value, readsRegs, memAccess);
         if (stmt.value.kind === "csel") {
           // `cset`/`csetm`/`cinc`/`cinv`/`cneg` aliases invert the encoded raw condition!
@@ -901,8 +913,25 @@ export function deriveArm64DecodedSemantics(lifted: LiftedArm64Insn): DerivedDec
             lifted.opName === "cneg";
           condition = isInvertedAlias ? invertArm64Cond(stmt.value.cc) : stmt.value.cc;
         }
+        if (stmt.place.reg === "sp" && stmt.place.width === 64 && !hasFlagWrite) {
+          const val = resolveExpr(stmt.value);
+          if (val.kind === "binop" && (val.op === "add" || val.op === "sub")) {
+            const lhs = resolveExpr(val.a);
+            const rhs = resolveExpr(val.b);
+            if (lhs.kind === "reg" && lhs.place.reg === "sp" && rhs.kind === "const") {
+              const signedImm =
+                rhs.value.hi === 0xffffffff
+                  ? (rhs.value.lo | 0)
+                  : rhs.value.hi === 0
+                    ? (rhs.value.lo >>> 0)
+                    : 0;
+              stackDelta += val.op === "add" ? signedImm : -signedImm;
+            }
+          }
+        }
         addRegUnique(writesRegs, stmt.place.reg);
         break;
+      }
       case "store":
         collectAddrReads(stmt.addr, readsRegs);
         collectExprSemantics(stmt.value, readsRegs, memAccess);
@@ -958,6 +987,7 @@ export function deriveArm64DecodedSemantics(lifted: LiftedArm64Insn): DerivedDec
         break;
       case "havocReg":
         addRegUnique(writesRegs, stmt.place.reg);
+        if (stmt.stackDelta !== undefined) stackDelta += stmt.stackDelta;
         break;
       case "havocMem":
         memAccess.push(stmt.access);
@@ -979,7 +1009,7 @@ export function deriveArm64DecodedSemantics(lifted: LiftedArm64Insn): DerivedDec
     writesRegs,
     memAccess,
     flagEffect,
-    stackDelta: 0,
+    stackDelta,
     terminates,
     conditional,
     branchKind,
