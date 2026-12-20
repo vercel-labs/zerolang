@@ -303,6 +303,18 @@ function setVecLanes(st: SymState, regName: string, lanes: readonly string[], ze
   st.vecLanes.set(idx, full);
   st.vecLutPtr.delete(idx);
   st.vecQwords.delete(idx);
+  st.vecMemRange.delete(idx);
+  st.vecCmpBits.delete(idx);
+  st.vecCmpRange.delete(idx);
+}
+
+function havocVecReg(st: SymState, idx: number): void {
+  st.vecLanes.delete(idx);
+  st.vecQwords.delete(idx);
+  st.vecLutPtr.delete(idx);
+  st.vecMemRange.delete(idx);
+  st.vecCmpBits.delete(idx);
+  st.vecCmpRange.delete(idx);
 }
 
 function getVecQwords(st: SymState, regName: string, count: number): string[] {
@@ -343,6 +355,7 @@ function setVecQwords(st: SymState, regName: string, qwords: readonly string[], 
   }
   st.vecQwords.set(idx, out);
   st.vecLanes.delete(idx);
+  st.vecLutPtr.delete(idx);
   st.vecMemRange.delete(idx);
   st.vecCmpBits.delete(idx);
   st.vecCmpRange.delete(idx);
@@ -1643,10 +1656,9 @@ function stepInsn(
     }
     if (ins.dstReg !== null && ins.srcReg !== null) {
       const nLanes = vecRegWidthLanes(ins.dstReg);
-      setVecLanes(s, ins.dstReg, getVecLanes(s, ins.srcReg, nLanes), true);
       const srcRange = s.vecMemRange.get(parseVecRegIndex(ins.srcReg));
-      if (srcRange !== undefined) s.vecMemRange.set(parseVecRegIndex(ins.dstReg), srcRange);
-      else s.vecMemRange.delete(parseVecRegIndex(ins.dstReg));
+      setVecLanes(s, ins.dstReg, getVecLanes(s, ins.srcReg, nLanes), true);
+      if (srcRange !== undefined && srcRange.width <= nLanes) s.vecMemRange.set(parseVecRegIndex(ins.dstReg), srcRange);
       return { ok: true, next: [s] };
     }
     if (ins.dstReg === null && ins.srcReg !== null && mem !== null) {
@@ -3230,10 +3242,24 @@ function applyCalleeSummary(st: SymState, summary: CalleeSummaryHint, baseCtx: L
       st.nextSym.n += 1;
       st.undefDecls.push("(declare-const " + sym + " (Array (_ BitVec 64) (_ BitVec 8)))");
       st.mem = sym;
+    } else if (/^k[0-7]$/.test(cl)) {
+      st.kBits.delete(cl);
+      st.kRange.delete(cl);
     } else {
-      const info = lookupSubReg(cl);
-      if (info !== null) {
-        st.regs.set(info.base, freshUndefBv(st, 64));
+      const vecIdx = parseVecRegIndex(cl);
+      if (vecIdx >= 0) {
+        havocVecReg(st, vecIdx);
+      } else {
+        const info = lookupSubReg(cl);
+        if (info !== null) {
+          st.regs.set(info.base, freshUndefBv(st, 64));
+        } else {
+          return {
+            ok: false,
+            code: "prove-unmodeled-clobber",
+            message: `callee summary clobber '${cl}' is not modeled by the prover`,
+          };
+        }
       }
     }
   }
@@ -3927,13 +3953,27 @@ function buildFoldQfWeakeningLines(
       if (preInv !== null) pBound.push("(assert " + preInv + ")");
       for (let i = 0; i < defs.length; i++) {
         const df = defs[i] as string;
-        if (df.indexOf("(select ") >= 0 || df.indexOf("zero_extend 56") >= 0) continue;
+        if (df.indexOf("(select ") >= 0 || df.indexOf("(store ") >= 0 || df.indexOf("zero_extend 56") >= 0) continue;
         pBound.push("(assert " + df + ")");
       }
       for (let i = 0; i < path.length; i++) pBound.push("(assert " + (path[i] as string) + ")");
       pBound.push("(assert (not " + boundLemma + "))");
       pBound.push("(check-sat)");
       parts.push(pBound);
+
+      // Extract target byte literal (e.g. `#x0a`) from `info.stepBody` for decoupled QF_BV + QF_AUFLIA chunk proofs.
+      const stepByteMatch = /\(= \(select .+?\) (#x[0-9a-fA-F]{2})\)/.exec(info.stepBody);
+      const stepByteLit = stepByteMatch !== null ? (stepByteMatch[1] as string) : null;
+      const baseSubSp = baseArg.startsWith("(bvsub ") && baseArg.endsWith(")") ? baseArg.indexOf(" ", 7) : -1;
+      const baseBReg = baseSubSp > 7 ? baseArg.slice(7, baseSubSp).trim() : null;
+      const basePReg = baseSubSp > 7 ? baseArg.slice(baseSubSp + 1, baseArg.length - 1).trim() : null;
+      const isLinearBv64Assert = (a: string): boolean =>
+        a.indexOf("extract ") < 0 &&
+        a.indexOf("bvshl ") < 0 &&
+        a.indexOf("bvand ") < 0 &&
+        a.indexOf("zero_extend ") < 0 &&
+        a.indexOf("concat ") < 0 &&
+        a.indexOf("(store ") < 0;
 
       for (let m = 0; m < 2; m++) {
         const cSym = psadSyms[m] as string;
@@ -3947,45 +3987,176 @@ function buildFoldQfWeakeningLines(
         const lemma = "(and (= " + cSym + " " + diffMul255 + ") (bvule " + diff + " #x0000000000000008))";
         lemmas.push(lemma);
 
-        const pm: string[] = ["(set-logic QF_AUFBV)", ...headerDecls];
-        for (let i = 0; i < preAsserts.length; i++) pm.push("(assert " + (preAsserts[i] as string) + ")");
-        pm.push("(assert " + info.baseAssert + ")");
-        if (preInv !== null) pm.push("(assert " + preInv + ")");
-        pm.push("(assert " + boundLemma + ")");
+        // Collect this chunk's 8 `(t_L, tb_K)` byte-compare lanes.
+        const chunkTDefs: string[] = [];
+        const chunkTbSyms: string[] = [];
+        const chunkTbDefs: string[] = [];
         for (let i = 0; i < defs.length; i++) {
           const df = defs[i] as string;
-          if (df === cDef || df.indexOf("((_ extract ") >= 0) {
-            pm.push("(assert " + df + ")");
-          } else if (df.startsWith("(= t_") && df.indexOf("(ite tb_") >= 0) {
+          if (df.startsWith("(= t_") && df.indexOf("(ite tb_") >= 0) {
             const sp = df.indexOf(" ", 3);
             const tNm = sp > 3 ? df.slice(3, sp) : "";
             if (cDef.indexOf(tNm + ")") >= 0 || cDef.indexOf(tNm + " ") >= 0) {
-              pm.push("(assert " + df + ")");
-            }
-          } else if (df.startsWith("(= tb_")) {
-            const sp = df.indexOf(" ", 3);
-            const tbNm = sp > 3 ? df.slice(3, sp) : "";
-            // Keep `tb_` iff one of this chunk's `t_` defs references it
-            for (let j = 0; j < defs.length; j++) {
-              const dj = defs[j] as string;
-              if (dj.startsWith("(= t_") && dj.indexOf("(ite " + tbNm + " ") >= 0) {
-                const sp2 = dj.indexOf(" ", 3);
-                const tNm = sp2 > 3 ? dj.slice(3, sp2) : "";
-                if (cDef.indexOf(tNm + ")") >= 0 || cDef.indexOf(tNm + " ") >= 0) {
-                  pm.push("(assert " + df + ")");
-                  break;
+              chunkTDefs.push(df);
+              const tbIdx = df.indexOf("tb_");
+              const tbEnd = df.indexOf(" ", tbIdx);
+              if (tbIdx > 0 && tbEnd > tbIdx) {
+                const tbNm = df.slice(tbIdx, tbEnd);
+                chunkTbSyms.push(tbNm);
+                for (let j = 0; j < defs.length; j++) {
+                  const dj = defs[j] as string;
+                  if (dj.startsWith("(= " + tbNm + " ")) {
+                    chunkTbDefs.push(dj);
+                    break;
+                  }
                 }
               }
             }
           }
         }
-        for (let k = startOff; k < endOff; k++) {
-          const ak = k === 0 ? baseArg : "(bvadd " + baseArg + " " + bv64Int(k) + ")";
-          pm.push("(assert " + substSmtSymbol(info.stepBody, info.stepIdx, ak) + ")");
+
+        // Fast sound 2-part split:
+        //   Part A (pure QF_BV): proves `cSym == (psad_c << 8) - psad_c`, `psad_c <= 8`, and extracted mask bytes == `stepByteLit`.
+        //   Part B (pure linear QF_AUFBV -> QF_AUFLIA): proves `psad_c == fold(eArg) - fold(sArg)` using `stepByteLit`.
+        let splitDone = false;
+        if (
+          chunkTDefs.length === 8 &&
+          chunkTbSyms.length === 8 &&
+          chunkTbDefs.length === 8 &&
+          stepByteLit !== null &&
+          baseBReg !== null &&
+          basePReg !== null
+        ) {
+          const targetSyms: string[] = [];
+          const tbDefsConst: string[] = [];
+          let allTbOk = true;
+          for (let k = 0; k < 8; k++) {
+            const tbd = chunkTbDefs[k] as string;
+            const mTb = /^(\(= tb_\d+ \(= \(select .+\) )(t_\d+|#x[0-9a-fA-F]{2})(\)\))$/.exec(tbd);
+            if (mTb === null) {
+              allTbOk = false;
+              break;
+            }
+            const rhs = mTb[2] as string;
+            if (rhs !== stepByteLit && targetSyms.indexOf(rhs) < 0) targetSyms.push(rhs);
+            tbDefsConst.push((mTb[1] as string) + stepByteLit + (mTb[3] as string));
+          }
+          if (allTbOk) {
+            let sum1 = "(ite " + (chunkTbSyms[0] as string) + " #x0000000000000001 #x0000000000000000)";
+            for (let k = 1; k < 8; k++) {
+              sum1 = "(bvadd " + sum1 + " (ite " + (chunkTbSyms[k] as string) + " #x0000000000000001 #x0000000000000000))";
+            }
+            const pBv: string[] = ["(set-logic QF_BV)"];
+            for (let i = 0; i < headerDecls.length; i++) {
+              const hd = headerDecls[i] as string;
+              if (hd.startsWith("(declare-const ") && hd.indexOf("(Array ") < 0) pBv.push(hd);
+            }
+            pBv.push("(declare-const psad_c (_ BitVec 64))");
+            for (let i = 0; i < preAsserts.length; i++) {
+              const pa = preAsserts[i] as string;
+              if (pa.indexOf("(select ") < 0 && pa.indexOf("(store ") < 0 && pa.indexOf("fold_") < 0) {
+                pBv.push("(assert " + pa + ")");
+              }
+            }
+            for (let i = 0; i < defs.length; i++) {
+              const df = defs[i] as string;
+              if (df.indexOf("((_ extract ") >= 0 && df.indexOf("(select ") < 0 && df.indexOf("(store ") < 0) {
+                pBv.push("(assert " + df + ")");
+              }
+            }
+            for (let k = 0; k < 8; k++) pBv.push("(assert " + (chunkTDefs[k] as string) + ")");
+            pBv.push("(assert " + cDef + ")");
+            pBv.push("(assert (= psad_c " + sum1 + "))");
+            const bvGoals: string[] = [
+              "(= " + cSym + " (bvsub (bvshl psad_c #x0000000000000008) psad_c))",
+              "(bvule psad_c #x0000000000000008)",
+            ];
+            for (let t = 0; t < targetSyms.length; t++) {
+              bvGoals.push("(= " + (targetSyms[t] as string) + " " + stepByteLit + ")");
+            }
+            pBv.push("(assert (not (and " + bvGoals.join(" ") + ")))");
+            pBv.push("(check-sat)");
+            parts.push(pBv);
+
+            const pLin: string[] = ["(set-logic QF_AUFBV)"];
+            for (let i = 0; i < headerDecls.length; i++) {
+              const hd = headerDecls[i] as string;
+              if (hd.indexOf("(_ BitVec 32)") >= 0 || hd.indexOf("(_ BitVec 16)") >= 0) continue;
+              pLin.push(hd);
+            }
+            pLin.push("(declare-const psad_c (_ BitVec 64))");
+            for (let i = 0; i < preAsserts.length; i++) {
+              const pa = preAsserts[i] as string;
+              if (isLinearBv64Assert(pa)) pLin.push("(assert " + pa + ")");
+            }
+            pLin.push("(assert " + info.baseAssert + ")");
+            if (preInv !== null) {
+              const invCjs = splitTopAnds(preInv);
+              for (let i = 0; i < invCjs.length; i++) {
+                const cj = invCjs[i] as string;
+                if (isLinearBv64Assert(cj)) pLin.push("(assert " + cj + ")");
+              }
+            }
+            pLin.push("(assert " + boundLemma + ")");
+            for (let k = 0; k < 8; k++) pLin.push("(assert " + (tbDefsConst[k] as string) + ")");
+            pLin.push("(assert (= psad_c " + sum1 + "))");
+            for (let k = startOff; k < endOff; k++) {
+              const ak = k === 0 ? baseArg : "(bvadd " + baseArg + " " + bv64Int(k) + ")";
+              const ak1Raw = "(bvadd " + ak + " #x0000000000000001)";
+              const ak1Canon = "(bvadd " + baseArg + " " + bv64Int(k + 1) + ")";
+              const addrCanon = k === 0 ? baseBReg : "(bvadd " + baseBReg + " " + bv64Int(k) + ")";
+              let stepInst = substSmtSymbol(info.stepBody, info.stepIdx, ak);
+              stepInst = stepInst.split(ak1Raw).join(ak1Canon);
+              stepInst = stepInst.split("(bvadd " + basePReg + " " + ak + ")").join(addrCanon);
+              pLin.push("(assert " + stepInst + ")");
+            }
+            pLin.push("(assert (not (= psad_c " + diff + ")))");
+            pLin.push("(check-sat)");
+            parts.push(pLin);
+            splitDone = true;
+          }
         }
-        pm.push("(assert (not " + lemma + "))");
-        pm.push("(check-sat)");
-        parts.push(pm);
+
+        if (!splitDone) {
+          const pm: string[] = ["(set-logic QF_AUFBV)", ...headerDecls];
+          for (let i = 0; i < preAsserts.length; i++) pm.push("(assert " + (preAsserts[i] as string) + ")");
+          pm.push("(assert " + info.baseAssert + ")");
+          if (preInv !== null) pm.push("(assert " + preInv + ")");
+          pm.push("(assert " + boundLemma + ")");
+          for (let i = 0; i < defs.length; i++) {
+            const df = defs[i] as string;
+            if (df === cDef || (df.indexOf("((_ extract ") >= 0 && df.indexOf("(store ") < 0)) {
+              pm.push("(assert " + df + ")");
+            } else if (df.startsWith("(= t_") && df.indexOf("(ite tb_") >= 0) {
+              const sp = df.indexOf(" ", 3);
+              const tNm = sp > 3 ? df.slice(3, sp) : "";
+              if (cDef.indexOf(tNm + ")") >= 0 || cDef.indexOf(tNm + " ") >= 0) {
+                pm.push("(assert " + df + ")");
+              }
+            } else if (df.startsWith("(= tb_")) {
+              const sp = df.indexOf(" ", 3);
+              const tbNm = sp > 3 ? df.slice(3, sp) : "";
+              for (let j = 0; j < defs.length; j++) {
+                const dj = defs[j] as string;
+                if (dj.startsWith("(= t_") && dj.indexOf("(ite " + tbNm + " ") >= 0) {
+                  const sp2 = dj.indexOf(" ", 3);
+                  const tNm = sp2 > 3 ? dj.slice(3, sp2) : "";
+                  if (cDef.indexOf(tNm + ")") >= 0 || cDef.indexOf(tNm + " ") >= 0) {
+                    pm.push("(assert " + df + ")");
+                    break;
+                  }
+                }
+              }
+            }
+          }
+          for (let k = startOff; k < endOff; k++) {
+            const ak = k === 0 ? baseArg : "(bvadd " + baseArg + " " + bv64Int(k) + ")";
+            pm.push("(assert " + substSmtSymbol(info.stepBody, info.stepIdx, ak) + ")");
+          }
+          pm.push("(assert (not " + lemma + "))");
+          pm.push("(check-sat)");
+          parts.push(pm);
+        }
       }
 
       const combBase: string[] = ["(set-logic QF_AUFBV)", ...headerDecls];
@@ -5437,6 +5608,60 @@ function decodeReachable(bytes: readonly number[]): { ok: true; insns: DecodedIn
   return insns.length > 0 ? { ok: true, insns } : { ok: false, message: linear.message };
 }
 
+/**
+ * Collect every architectural register (GPR, SIMD xmm/ymm/zmm, opmask k0..k7) that reachable
+ * instructions in `bytes` may write, failing closed if reachable decoding fails.
+ */
+export function collectCalleeClobberRegs(
+  bytes: readonly number[],
+): { ok: true; clobbers: string[] } | { ok: false; message: string } {
+  const dec = decodeReachable(bytes);
+  if (!dec.ok) return dec;
+  const clobberSet = new Set<string>();
+  for (let i = 0; i < dec.insns.length; i++) {
+    const ins = dec.insns[i] as DecodedInsn;
+    for (let j = 0; j < ins.writesRegs.length; j++) {
+      const w = ins.writesRegs[j] as string;
+      if (w !== "rsp") clobberSet.add(w);
+    }
+    if (ins.opName === "vzeroupper" || ins.opName === "vzeroall") {
+      for (let v = 0; v < 16; v++) clobberSet.add("zmm" + String(v));
+    }
+    if (ins.opName === "scasb") {
+      clobberSet.add("rdi");
+      clobberSet.add("rcx");
+    }
+  }
+  return { ok: true, clobbers: Array.from(clobberSet) };
+}
+
+function addInsnWrittenVecs(
+  di: DecodedInsn,
+  out: Set<number>,
+  calleeByTarget: Map<number, CalleeSummaryHint> | null,
+): void {
+  if (di.dstReg !== null) {
+    const vi = parseVecRegIndex(di.dstReg);
+    if (vi >= 0) out.add(vi);
+  }
+  for (let j = 0; j < di.writesRegs.length; j++) {
+    const vi = parseVecRegIndex(di.writesRegs[j] as string);
+    if (vi >= 0) out.add(vi);
+  }
+  if (di.opName === "vzeroupper" || di.opName === "vzeroall") {
+    for (let v = 0; v < 16; v++) out.add(v);
+  }
+  if (calleeByTarget !== null && di.branchTarget !== null) {
+    const cs = calleeByTarget.get(di.branchTarget);
+    if (cs !== undefined) {
+      for (let j = 0; j < cs.clobbers.length; j++) {
+        const vi = parseVecRegIndex(cs.clobbers[j] as string);
+        if (vi >= 0) out.add(vi);
+      }
+    }
+  }
+}
+
 export function emitX64ProofVcs(
   bytes: readonly number[],
   spec: RoutineSpec,
@@ -5584,13 +5809,80 @@ export function emitX64ProofVcs(
       retExprs.set(re.result, re.expr);
     }
   }
+  // Compute the exact set of instructions that can reach any cutpoint along the decoded CFG.
+  // Any instruction outside `canReachCutpoint` (e.g. a post-loop `vzeroupper` or tail-call epilogue)
+  // can never execute before reaching a cutpoint or on any cutpoint-to-cutpoint path.
+  const canReachCutpoint = new Set<number>();
+  const reachableFromCutpoint = new Set<number>();
+  if (hints !== null && hints.invariants.length > 0) {
+    const preds = new Map<number, number[]>();
+    const succs = new Map<number, number[]>();
+    for (let i = 0; i < decoded.insns.length; i++) {
+      const di = decoded.insns[i] as DecodedInsn;
+      const op = di.opName;
+      const sl: number[] = [];
+      if (op !== "ret" && op !== "jmp") {
+        const nextOff = di.offset + di.length;
+        if (insnMap.has(nextOff)) {
+          sl.push(nextOff);
+          let pl = preds.get(nextOff);
+          if (pl === undefined) { pl = []; preds.set(nextOff, pl); }
+          pl.push(di.offset);
+        }
+      }
+      if (op !== "call" && di.branchTarget !== null && insnMap.has(di.branchTarget)) {
+        sl.push(di.branchTarget);
+        let pl = preds.get(di.branchTarget);
+        if (pl === undefined) { pl = []; preds.set(di.branchTarget, pl); }
+        pl.push(di.offset);
+      }
+      succs.set(di.offset, sl);
+    }
+    const q: number[] = [];
+    const fq: number[] = [];
+    for (let h = 0; h < hints.invariants.length; h++) {
+      const cOff = (hints.invariants[h] as HintInvariant).offset;
+      if (!canReachCutpoint.has(cOff)) {
+        canReachCutpoint.add(cOff);
+        q.push(cOff);
+      }
+      if (!reachableFromCutpoint.has(cOff)) {
+        reachableFromCutpoint.add(cOff);
+        fq.push(cOff);
+      }
+    }
+    while (q.length > 0) {
+      const cur = q.pop() as number;
+      const pl = preds.get(cur);
+      if (pl === undefined) continue;
+      for (let i = 0; i < pl.length; i++) {
+        const pOff = pl[i] as number;
+        if (!canReachCutpoint.has(pOff)) {
+          canReachCutpoint.add(pOff);
+          q.push(pOff);
+        }
+      }
+    }
+    while (fq.length > 0) {
+      const cur = fq.pop() as number;
+      const sl = succs.get(cur);
+      if (sl === undefined) continue;
+      for (let i = 0; i < sl.length; i++) {
+        const sOff = sl[i] as number;
+        if (!reachableFromCutpoint.has(sOff)) {
+          reachableFromCutpoint.add(sOff);
+          fq.push(sOff);
+        }
+      }
+    }
+  }
   const writtenVecRegs = new Set<number>();
   const writtenGprs = new Set<string>();
   for (let i = 0; i < decoded.insns.length; i++) {
     const di = decoded.insns[i] as DecodedInsn;
+    if (canReachCutpoint.size > 0 && !canReachCutpoint.has(di.offset)) continue;
+    addInsnWrittenVecs(di, writtenVecRegs, null);
     if (di.dstReg !== null) {
-      const vi = parseVecRegIndex(di.dstReg);
-      if (vi >= 0) writtenVecRegs.add(vi);
       const gi = lookupSubReg(di.dstReg);
       if (gi !== null) writtenGprs.add(gi.base);
     }
@@ -5940,9 +6232,27 @@ export function emitX64ProofVcs(
     for (let i = 0; i < options.verifiedCallees.length; i++) {
       const cs = options.verifiedCallees[i] as CalleeSummaryHint;
       calleeByTarget.set(cs.target, cs);
-      for (let j = 0; j < cs.clobbers.length; j++) {
-        const info = lookupSubReg(cs.clobbers[j] as string);
-        if (info !== null) writtenGprs.add(info.base);
+      // Only add callee clobbers to `writtenGprs`/`writtenVecRegs` if a `call`/branch to `cs.target`
+      // can actually reach a cutpoint (so a post-loop tail-call epilogue doesn't poison loop-head state).
+      let callCanReachCut = false;
+      for (let k = 0; k < decoded.insns.length; k++) {
+        const di = decoded.insns[k] as DecodedInsn;
+        if (di.branchTarget === cs.target && (canReachCutpoint.size === 0 || canReachCutpoint.has(di.offset))) {
+          callCanReachCut = true;
+          break;
+        }
+      }
+      if (callCanReachCut) {
+        for (let j = 0; j < cs.clobbers.length; j++) {
+          const cl = cs.clobbers[j] as string;
+          const info = lookupSubReg(cl);
+          if (info !== null) writtenGprs.add(info.base);
+          const vi = parseVecRegIndex(cl);
+          if (vi >= 0) {
+            writtenVecRegs.add(vi);
+            readOnlyVecSplats.delete(vi);
+          }
+        }
       }
       // Emit mandatory callee non-vacuity VC (`sat`) over fresh pre/post call-site states.
       const cPre = freshState("cpre_" + String(i), 0, nextSym, termBudget);
@@ -5988,9 +6298,8 @@ export function emitX64ProofVcs(
     const writtenAfterPrologue = new Set<number>();
     for (let k = 0; k < decoded.insns.length; k++) {
       const di = decoded.insns[k] as DecodedInsn;
-      if (di.offset >= firstCutOff && di.dstReg !== null) {
-        const vi = parseVecRegIndex(di.dstReg);
-        if (vi >= 0) writtenAfterPrologue.add(vi);
+      if (reachableFromCutpoint.has(di.offset) && canReachCutpoint.has(di.offset)) {
+        addInsnWrittenVecs(di, writtenAfterPrologue, calleeByTarget);
       }
     }
     const firstEx = prologueEntryExits[0] as SymState;
@@ -6120,9 +6429,8 @@ export function emitX64ProofVcs(
         const writtenFromHere = new Set<number>();
         for (let k = 0; k < decoded.insns.length; k++) {
           const di = decoded.insns[k] as DecodedInsn;
-          if (di.offset >= inv.offset && di.dstReg !== null) {
-            const vi = parseVecRegIndex(di.dstReg);
-            if (vi >= 0) writtenFromHere.add(vi);
+          if (reachableFromCutpoint.has(di.offset) && canReachCutpoint.has(di.offset)) {
+            addInsnWrittenVecs(di, writtenFromHere, calleeByTarget);
           }
         }
         const propagatedTerms: string[] = [];
@@ -6275,6 +6583,55 @@ export type CalleeExpectedInputBinding = {
   expectedReg: string;
 };
 
+function u65ToHexStr(u: U65): string {
+  const hiHex = (u.hi >>> 0).toString(16).padStart(8, "0");
+  const loHex = (u.lo >>> 0).toString(16).padStart(8, "0");
+  return u.bit64 !== 0 ? "0x1" + hiHex + loHex : "0x" + hiHex + loHex;
+}
+
+/**
+ * Derive call-site obligation expressions for every callee scalar parameter `min`/`max` bound
+ * against the callee's actual argument register (Security Review Finding 3).
+ */
+export function buildCalleeScalarBoundObligations(
+  calleeSpec: RoutineSpec,
+  calleeHints: ProofHints | null,
+): { ok: true; obligations: SpecExpr[] } | { ok: false; code: string; message: string } {
+  const obligations: SpecExpr[] = [];
+  for (let i = 0; i < calleeSpec.params.length; i++) {
+    const cp = calleeSpec.params[i] as SpecParam;
+    if (cp.kind !== "int") continue;
+    if (cp.min === null && cp.max === null) continue;
+    const bRes = resolveParamRegBinding(calleeSpec, calleeHints, cp.name);
+    if (!bRes.ok || parseExtendedParamLoc(bRes.reg) !== null) {
+      return {
+        ok: false,
+        code: "prove-callee-binding-mismatch",
+        message: bRes.ok
+          ? `callee scalar parameter '${cp.name}' with min/max bounds is bound to non-GPR location '${bRes.reg}'`
+          : bRes.message,
+      };
+    }
+    if (cp.min !== null) {
+      obligations.push({
+        op: "cmp",
+        cmpOp: "uge",
+        a: { op: "reg", name: bRes.reg, sort: cp.sort },
+        b: { op: "lit", sort: cp.sort, raw: u65ToHexStr(cp.min), value: cp.min, boolValue: false },
+      });
+    }
+    if (cp.max !== null) {
+      obligations.push({
+        op: "cmp",
+        cmpOp: "ule",
+        a: { op: "reg", name: bRes.reg, sort: cp.sort },
+        b: { op: "lit", sort: cp.sort, raw: u65ToHexStr(cp.max), value: cp.max, boolValue: false },
+      });
+    }
+  }
+  return { ok: true, obligations };
+}
+
 /**
  * Finding 3 + High Input-Binding Finding: Emit SMT proof VCs verifying that:
  *   1. Every callee input parameter assumed by the caller's summary adapter is bound in
@@ -6393,9 +6750,11 @@ export function emitCalleeSummaryEntailmentVcs(
   ]);
   if (vcEns === null) return { ok: false, code: "prove-term-budget", message: "callee entailment VC exceeded size budget" };
 
-  // VC 2: Prove caller's preconditions + call-site `summary.requires` entail every `calleeSpec.requires[k]`!
+  // VC 2: Prove caller's preconditions + call-site `summary.requires` entail every `calleeSpec.requires[k]`
+  // AND every callee scalar parameter `min`/`max` assumption the callee was proved under!
   const vcs: SmtVc[] = [vcEns];
-  if (calleeSpec.requires.length > 0) {
+  const hasCalleeScalarBounds = calleeSpec.params.some((p) => p.kind === "int" && (p.min !== null || p.max !== null));
+  if (calleeSpec.requires.length > 0 || hasCalleeScalarBounds) {
     const rEntry = freshState("rc0", 0, nextSym, termBudget);
     const rCall = freshState("rc1", 0, nextSym, termBudget);
     const rParamTerms = new Map<string, string>();
@@ -6437,9 +6796,13 @@ export function emitCalleeSummaryEntailmentVcs(
     const hypLines: string[] = [];
     for (let i = 0; i < callerSpec.params.length; i++) {
       const p = callerSpec.params[i] as SpecParam;
-      if (p.kind !== "ptr") continue;
       const pt = rParamTerms.get(p.name);
       if (pt === undefined) continue;
+      if (p.kind === "int") {
+        if (p.min !== null) hypLines.push("(assert (bvuge " + pt + " " + u65ToSmt(p.min, p.sort) + "))");
+        if (p.max !== null) hypLines.push("(assert (bvule " + pt + " " + u65ToSmt(p.max, p.sort) + "))");
+        continue;
+      }
       if (!p.nullable) hypLines.push("(assert (not (= " + pt + " " + bv64Int(0) + ")))");
       if (p.spanParam !== null) {
         const sp = rParamTerms.get(p.spanParam);
@@ -6458,7 +6821,7 @@ export function emitCalleeSummaryEntailmentVcs(
       if (rq === null) return { ok: false, code: "prove-callee-requires-unentailed", message: "cannot lower callSite requires" };
       hypLines.push("(assert " + rq + ")");
     }
-    // Lower callee's requires with callee's entry state = rCall (the state at the call site)!
+    // Lower callee's requires and scalar param min/max bounds with callee's entry state = rCall (the state at the call site)!
     const cAtCallParamTerms = new Map<string, string>();
     for (let i = 0; i < calleeSpec.params.length; i++) {
       const p = calleeSpec.params[i] as SpecParam;
@@ -6487,6 +6850,14 @@ export function emitCalleeSummaryEntailmentVcs(
       termBudget,
     };
     const reqGoals: string[] = [];
+    for (let i = 0; i < calleeSpec.params.length; i++) {
+      const p = calleeSpec.params[i] as SpecParam;
+      if (p.kind !== "int") continue;
+      const pt = cAtCallParamTerms.get(p.name);
+      if (pt === undefined) return { ok: false, code: "prove-callee-requires-unentailed", message: `callee param '${p.name}' unbound` };
+      if (p.min !== null) reqGoals.push("(bvuge " + pt + " " + u65ToSmt(p.min, p.sort) + ")");
+      if (p.max !== null) reqGoals.push("(bvule " + pt + " " + u65ToSmt(p.max, p.sort) + ")");
+    }
     for (let i = 0; i < calleeSpec.requires.length; i++) {
       const g = lowerExpr(calleeSpec.requires[i] as SpecExpr, cAtCallCtx);
       if (g === null) return { ok: false, code: "prove-callee-requires-unentailed", message: "cannot lower callee requires at call site" };

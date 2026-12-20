@@ -16,7 +16,9 @@ import { join } from "node:path";
 
 import {
   MAX_CUTPOINTS,
+  buildCalleeScalarBoundObligations,
   computeCutpointSccs,
+  emitCalleeSummaryEntailmentVcs,
   emitX64ProofVcs,
   evaluateCasesJson,
   formatSpecInfix,
@@ -24,7 +26,9 @@ import {
   parseProofHints,
   resolveSolver,
   runSmt2,
+  u65Zero,
   type RoutineSpec,
+  type SpecExpr,
 } from "../../src/experimental/prove/index.ts";
 import { ROOT, cli } from "../harness.ts";
 
@@ -2571,6 +2575,303 @@ test("PR #623 Security Review regressions (findings 1-7): untrusted hints/summar
       ]);
       assert.equal(badBind.status, 1, "High Input-Binding Finding: callee proved on r8/r9 must NOT certify caller passing rdi/rsi");
       assert.equal((JSON.parse(badBind.stdout) as { code: string }).code, "prove-callee-binding-mismatch");
+    }
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("PR #623 Security Review medium findings (1-3): callee SIMD/opmask clobbers, setVecLanes cache invalidation, and callee scalar min/max bounds", () => {
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  if (process.env["ZERO_REQUIRE_Z3"] === "1") assert.equal(hasZ3, true);
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-pr623-med-"));
+  try {
+    // Finding 1 (MEDIUM): applying a verified callee's summary MUST havoc decoded SIMD and opmask writes.
+    // (1a) SIMD clobber: callee executes `pxor xmm0, xmm0` before `count_lf_scalar`; caller loads 0x01010101
+    //      into xmm0, calls callee, reads xmm0 back into eax, and falsely claims res == 0x01010101.
+    // (1b) Opmask clobber: callee executes `xor eax, eax; kmovq k1, rax` before `count_lf_scalar`; caller loads
+    //      k1 = 1, calls callee, reads k1 back into rax, and falsely claims res == 1.
+    if (hasZ3) {
+      const scalarRawBytes = readFixture("0grep-count_lf_scalar.hex")
+        .replace(/[#;][^\n]*/g, "")
+        .replace(/[0-9a-fA-F]+:/g, "")
+        .trim()
+        .replace(/\s+/g, " ");
+      const origScalarHints = JSON.parse(readFixture("0grep-count_lf_scalar.x86_64.proof.json")) as {
+        invariants: { offset: string; [k: string]: unknown }[];
+        [k: string]: unknown;
+      };
+      const shiftHints = (delta: number): string => {
+        const clone = JSON.parse(JSON.stringify(origScalarHints)) as typeof origScalarHints;
+        for (const inv of clone.invariants) {
+          const off = parseInt(inv.offset.replace(/^0x/i, ""), 16);
+          inv.offset = "0x" + (off + delta).toString(16);
+        }
+        return JSON.stringify(clone);
+      };
+      const baseScalarSpec = JSON.parse(readFixture("0grep-count_lf_scalar.spec.json")) as {
+        params: unknown[];
+        returns: unknown[];
+        folds: unknown[];
+        requires: unknown[];
+        ensures: unknown[];
+        schema: string;
+      };
+
+      // (1a) SIMD clobber (`pxor xmm0, xmm0` = 66 0f ef c0, 4 bytes)
+      const simdCalleeHex = join(tmpDir, "simd-callee.hex");
+      const simdCalleeHints = join(tmpDir, "simd-callee.proof.json");
+      const simdLinkedHex = join(tmpDir, "simd-linked.hex");
+      const simdCallerSpec = join(tmpDir, "simd-caller.spec.json");
+      const simdCalleeBytes = "66 0f ef c0 " + scalarRawBytes;
+      writeFileSync(simdCalleeHex, simdCalleeBytes + "\n", "utf8");
+      writeFileSync(simdCalleeHints, shiftHints(4), "utf8");
+      // Caller at 0x100: mov eax, 0x01010101; movd xmm0, eax; call -0x100 (rel32=-0x10e=f2 fe ff ff); movd eax, xmm0; ret
+      const simdCallerBytes = "b8 01 01 01 01 66 0f 6e c0 e8 f2 fe ff ff 66 0f 7e c0 c3";
+      writeFileSync(simdLinkedHex, `00000: ${simdCalleeBytes}\n00100: ${simdCallerBytes}\n`, "utf8");
+      writeFileSync(
+        simdCallerSpec,
+        JSON.stringify({
+          ...baseScalarSpec,
+          returns: [{ name: "res", sort: "u32" }],
+          ensures: [
+            { op: "mem_unchanged_all" },
+            { op: "eq", a: { op: "result", name: "res" }, b: { op: "lit", sort: "u32", v: "0x01010101" } },
+          ],
+        }),
+        "utf8",
+      );
+      const simdRes = runZero([
+        "--experimental=prove", "prove",
+        "--hex", simdLinkedHex,
+        "--offset", "0x100",
+        "--length", "19",
+        "--spec", simdCallerSpec,
+        "--smt-only",
+        "--callee", `-0x100:${simdCalleeHex}:${join(FIXTURES, "0grep-count_lf_scalar.spec.json")}:${simdCalleeHints}`,
+        "--solver", "z3",
+        "--timeout-ms", "15000",
+      ]);
+      assert.equal(simdRes.status, 1, `Finding 1a: callee writing xmm0 must havoc caller xmm0: ${simdRes.stdout}`);
+      assert.equal((JSON.parse(simdRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+      // (1b) Opmask clobber (`xor eax, eax; kmovq k1, rax` = 31 c0 c4 e1 fb 92 c8, 7 bytes)
+      const maskCalleeHex = join(tmpDir, "mask-callee.hex");
+      const maskCalleeHints = join(tmpDir, "mask-callee.proof.json");
+      const maskLinkedHex = join(tmpDir, "mask-linked.hex");
+      const maskCallerSpec = join(tmpDir, "mask-caller.spec.json");
+      const maskCalleeBytes = "31 c0 c4 e1 fb 92 c8 " + scalarRawBytes;
+      writeFileSync(maskCalleeHex, maskCalleeBytes + "\n", "utf8");
+      writeFileSync(maskCalleeHints, shiftHints(7), "utf8");
+      // Caller at 0x100: mov eax, 1; kmovq k1, rax; call -0x100 (rel32=-0x10f=f1 fe ff ff); kmovq rax, k1; ret
+      const maskCallerBytes = "b8 01 00 00 00 c4 e1 fb 92 c8 e8 f1 fe ff ff c4 e1 fb 93 c1 c3";
+      writeFileSync(maskLinkedHex, `00000: ${maskCalleeBytes}\n00100: ${maskCallerBytes}\n`, "utf8");
+      writeFileSync(
+        maskCallerSpec,
+        JSON.stringify({
+          ...baseScalarSpec,
+          returns: [{ name: "res", sort: "u64" }],
+          ensures: [
+            { op: "mem_unchanged_all" },
+            { op: "eq", a: { op: "result", name: "res" }, b: { op: "lit", sort: "u64", v: 1 } },
+          ],
+        }),
+        "utf8",
+      );
+      const maskRes = runZero([
+        "--experimental=prove", "prove",
+        "--hex", maskLinkedHex,
+        "--offset", "0x100",
+        "--length", "21",
+        "--spec", maskCallerSpec,
+        "--smt-only",
+        "--callee", `-0x100:${maskCalleeHex}:${join(FIXTURES, "0grep-count_lf_scalar.spec.json")}:${maskCalleeHints}`,
+        "--solver", "z3",
+        "--timeout-ms", "15000",
+      ]);
+      assert.equal(maskRes.status, 1, `Finding 1b: callee writing k1 must havoc caller k1: ${maskRes.stdout}`);
+      assert.equal((JSON.parse(maskRes.stdout) as { verdict: string }).verdict, "REFUTED");
+    }
+
+    // Finding 2 (MEDIUM): setVecLanes MUST invalidate cached comparison metadata (`vecCmpBits` and `vecCmpRange`).
+    // Sequence: `vpcmpeqb ymm0, ymm0, ymm0; vpxord ymm0, ymm0, ymm0; vpmovmskb eax, ymm0; ret`
+    // Runtime result is ALWAYS `eax == 0` (vpxord zeroed ymm0), NEVER `0xffffffff`.
+    if (hasZ3) {
+      const f2Hex = join(tmpDir, "f2-vpxord.hex");
+      const f2BadSpec = join(tmpDir, "f2-bad.spec.json");
+      const f2GoodSpec = join(tmpDir, "f2-good.spec.json");
+      writeFileSync(f2Hex, "c5 fd 74 c0 62 f1 7d 28 ef c0 c5 fd d7 c0 c3\n", "utf8");
+      const mkSpec = (expected: string) =>
+        JSON.stringify({
+          schema: "zerolang-spec-v1",
+          params: [],
+          returns: [{ name: "res", sort: "u32" }],
+          requires: [],
+          ensures: [{ op: "eq", a: { op: "result", name: "res" }, b: { op: "lit", sort: "u32", v: expected } }],
+        });
+      writeFileSync(f2BadSpec, mkSpec("0xffffffff"), "utf8");
+      writeFileSync(f2GoodSpec, mkSpec("0"), "utf8");
+
+      const badRes = runZero([
+        "--experimental=prove", "prove",
+        "--hex", f2Hex,
+        "--spec", f2BadSpec,
+        "--smt-only",
+        "--solver", "z3",
+        "--timeout-ms", "15000",
+      ]);
+      assert.equal(badRes.status, 1, `Finding 2: stale vecCmpBits after vpxord must NOT prove 0xffffffff: ${badRes.stdout}`);
+      assert.equal((JSON.parse(badRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+      const goodRes = runZero([
+        "--experimental=prove", "prove",
+        "--hex", f2Hex,
+        "--spec", f2GoodSpec,
+        "--smt-only",
+        "--solver", "z3",
+        "--timeout-ms", "15000",
+      ]);
+      assert.equal(goodRes.status, 0, `Finding 2: true result 0 after self-zeroing vpxord should prove: ${goodRes.stdout}`);
+      assert.equal((JSON.parse(goodRes.stdout) as { verdict: string }).verdict, "PROVED");
+
+      // Also verify `vecCmpRange` invalidation when `vpcmpeqb` compares memory `[rdi]` before `vpxord`.
+      // `mov eax, 0x0a; vmovd xmm1, eax; vpbroadcastb ymm1, xmm1; vpcmpeqb ymm0, ymm1, [rdi]; vpxord ymm0, ymm0, ymm0; vpmovmskb eax, ymm0; ret`
+      const f2RangeHex = join(tmpDir, "f2-range.hex");
+      const f2RangeBadSpec = join(tmpDir, "f2-range-bad.spec.json");
+      writeFileSync(f2RangeHex, "b8 0a 00 00 00 c5 f9 6e c8 c4 e2 7d 78 c9 c5 f5 74 07 62 f1 7d 28 ef c0 c5 fd d7 c0 c3\n", "utf8");
+      writeFileSync(
+        f2RangeBadSpec,
+        JSON.stringify({
+          schema: "zerolang-spec-v1",
+          params: [{ name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 32 }],
+          returns: [{ name: "res", sort: "u32" }],
+          requires: [{ op: "eq", a: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 0 } }, b: { op: "lit", sort: "u8", v: 10 } }],
+          ensures: [{ op: "ne", a: { op: "result", name: "res" }, b: { op: "lit", sort: "u32", v: 0 } }],
+        }),
+        "utf8",
+      );
+      const badRangeRes = runZero([
+        "--experimental=prove", "prove",
+        "--hex", f2RangeHex,
+        "--spec", f2RangeBadSpec,
+        "--smt-only",
+        "--solver", "z3",
+        "--timeout-ms", "15000",
+      ]);
+      assert.equal(badRangeRes.status, 1, `Finding 2: stale vecCmpRange after vpxord must NOT prove res != 0: ${badRangeRes.stdout}`);
+      assert.equal((JSON.parse(badRangeRes.stdout) as { verdict: string }).verdict, "REFUTED");
+    }
+
+    // Finding 3 (MEDIUM): callee adapter MUST enforce callee scalar parameter `min`/`max` assumptions
+    // as call-site obligations against actual argument registers before applying postconditions.
+    // Callee `31 c0 c3` (`xor eax, eax; ret`) genuinely proves `count == fold_at(lf_count, len)` under
+    // `len: { min: 0, max: 0 }`, yet MUST NOT certify callers that invoke it with non-zero lengths!
+    if (hasZ3) {
+      const scalarParsed = parseAndValidateSpec(readFixture("0grep-count_lf_scalar.spec.json"), null);
+      assert.equal(scalarParsed.ok, true);
+      if (scalarParsed.ok) {
+        const len0CalleeSpec: RoutineSpec = {
+          ...scalarParsed.spec,
+          params: scalarParsed.spec.params.map((p) =>
+            p.kind === "int" && p.name === "len" ? { ...p, min: u65Zero(), max: u65Zero() } : p,
+          ),
+        };
+        // (3a) Confirm `xor eax, eax; ret` genuinely PROVES standalone under `len: { min: 0, max: 0 }`!
+        const selfEm = emitX64ProofVcs([0x31, 0xc0, 0xc3], len0CalleeSpec, null);
+        assert.equal(selfEm.ok, true);
+        if (selfEm.ok) {
+          for (const vc of selfEm.vcs) {
+            const r = runSmt2("z3", vc.smt2, 15_000);
+            assert.equal(r.status, vc.kind === "non_vacuity" ? "sat" : "unsat", `len0 callee VC ${vc.name}: ${r.status}`);
+          }
+        }
+
+        const rdiExpr: SpecExpr = { op: "reg", name: "rdi", sort: "u64" };
+        const rsiExpr: SpecExpr = { op: "reg", name: "rsi", sort: "u64" };
+        const pExpr: SpecExpr = { op: "param", name: "p" };
+        const lenExpr: SpecExpr = { op: "param", name: "len" };
+        const offExpr: SpecExpr = { op: "bin", binOp: "sub", a: rdiExpr, b: pExpr };
+        const baseCallReqs: SpecExpr[] = [
+          { op: "cmp", cmpOp: "uge", a: rdiExpr, b: pExpr },
+          { op: "cmp", cmpOp: "ule", a: rsiExpr, b: lenExpr },
+          { op: "cmp", cmpOp: "eq", a: { op: "bin", binOp: "add", a: offExpr, b: rsiExpr }, b: lenExpr },
+        ];
+        const claimedEnsures: SpecExpr[] = [
+          { op: "mem_unchanged_all" },
+          {
+            op: "cmp",
+            cmpOp: "eq",
+            a: { op: "reg", name: "rax", sort: "u64" },
+            b: { op: "fold_at", name: "lf_count", index: { op: "param", name: "len" } },
+          },
+        ];
+
+        // (3b) Omitting callee scalar min/max bounds from call-site requires MUST fail summary entailment!
+        const omittedEntail = emitCalleeSummaryEntailmentVcs(
+          len0CalleeSpec,
+          null,
+          scalarParsed.spec,
+          null,
+          [{ calleeParam: "p", expectedReg: "rdi" }, { calleeParam: "len", expectedReg: "rsi" }],
+          claimedEnsures,
+          baseCallReqs,
+        );
+        assert.equal(omittedEntail.ok, true);
+        if (omittedEntail.ok) {
+          const reqVc = omittedEntail.vcs.find((v) => v.name === "vc_callee_requires_entailed");
+          assert.ok(reqVc !== undefined, "Finding 3b: vc_callee_requires_entailed must be emitted for callee scalar min/max bounds");
+          const er = runSmt2("z3", reqVc.smt2, 15_000);
+          assert.equal(er.status, "sat", "Finding 3b: omitting callee len<=0 bound must fail entailment (sat)");
+        }
+
+        // (3c) Adding callee scalar min/max bounds as call-site obligations via `buildCalleeScalarBoundObligations`
+        //      MUST refute a caller (`call -0x100; ret`) that calls the `len==0` helper with arbitrary `len`!
+        const boundRes = buildCalleeScalarBoundObligations(len0CalleeSpec, null);
+        assert.equal(boundRes.ok, true);
+        if (boundRes.ok) {
+          assert.equal(boundRes.obligations.length, 2);
+          const fullCallReqs: SpecExpr[] = [...baseCallReqs, ...boundRes.obligations];
+          const fullEntail = emitCalleeSummaryEntailmentVcs(
+            len0CalleeSpec,
+            null,
+            scalarParsed.spec,
+            null,
+            [{ calleeParam: "p", expectedReg: "rdi" }, { calleeParam: "len", expectedReg: "rsi" }],
+            claimedEnsures,
+            fullCallReqs,
+          );
+          assert.equal(fullEntail.ok, true);
+          if (fullEntail.ok) {
+            for (const vc of fullEntail.vcs) {
+              const er = runSmt2("z3", vc.smt2, 15_000);
+              assert.equal(er.status, "unsat", `Finding 3c entail VC ${vc.name} should be unsat`);
+            }
+          }
+          // Caller: `call -0x100` (`e8 fb fe ff ff`, next RIP = 5, target = 5 - 0x105 = -0x100); `ret` (`c3`)
+          const callerBytes = [0xe8, 0xfb, 0xfe, 0xff, 0xff, 0xc3];
+          const callerEm = emitX64ProofVcs(callerBytes, scalarParsed.spec, null, {
+            verifiedCallees: [{
+              target: -0x100,
+              tailCall: false,
+              clobbers: ["rax"],
+              requires: fullCallReqs,
+              ensures: [{
+                op: "cmp",
+                cmpOp: "eq",
+                a: { op: "reg", name: "rax", sort: "u64" },
+                b: { op: "bin", binOp: "sub", a: { op: "fold_at", name: "lf_count", index: lenExpr }, b: { op: "fold_at", name: "lf_count", index: offExpr } },
+              }],
+            }],
+          });
+          assert.equal(callerEm.ok, true);
+          if (callerEm.ok) {
+            const proofVc = callerEm.vcs.find((v) => v.kind === "proof");
+            assert.ok(proofVc !== undefined);
+            const cr = runSmt2("z3", proofVc.smt2, 15_000);
+            assert.equal(cr.status, "sat", "Finding 3c: caller passing arbitrary len to len==0 callee must REFUTE (sat)");
+          }
+        }
+      }
     }
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });

@@ -25,7 +25,7 @@ import { formatSpecInfix } from "./format.ts";
 import { parseProofHints, type CalleeSummaryHint, type ProofHints } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
 import { emitWasm32ProofVcs } from "./smt-wasm32.ts";
-import { emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, resolveParamRegBinding, type CalleeExpectedInputBinding, type X64ProveOptions } from "./smt-x64.ts";
+import { buildCalleeScalarBoundObligations, collectCalleeClobberRegs, emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, resolveParamRegBinding, type CalleeExpectedInputBinding, type X64ProveOptions } from "./smt-x64.ts";
 import { clampSolverTimeout, resolveSolver, runSmt2, type SolverChoice } from "./solver.ts";
 import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, type RoutineSpec, type SpecExpr, type SpecFold } from "./types.ts";
 
@@ -525,17 +525,23 @@ function proveVerifiedCallee(
 
   // Derive sound clobbers directly from decoded callee bytes + callee spec's memory framing.
   const clobberSet = new Set<string>();
-  const cDec = decodeLeaf(cBytes);
-  if (cDec.ok) {
-    for (let i = 0; i < cDec.insns.length; i++) {
-      const ins = cDec.insns[i] as (typeof cDec.insns)[number];
-      for (let j = 0; j < ins.writesRegs.length; j++) {
-        const w = ins.writesRegs[j] as string;
-        if (w !== "rsp") clobberSet.add(w);
-      }
-    }
-  } else {
-    for (const r of ["rax", "rcx", "rdx", "rdi", "rsi", "r8", "r9", "r10", "r11"]) clobberSet.add(r);
+  const cClob = collectCalleeClobberRegs(cBytes);
+  if (!cClob.ok) {
+    return {
+      ok: false,
+      result: jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-unverified-callee",
+          message: `callee at ${String(target)} failed decode while collecting clobbers: ${cClob.message}`,
+        }),
+      ),
+    };
+  }
+  for (let i = 0; i < cClob.clobbers.length; i++) {
+    clobberSet.add(cClob.clobbers[i] as string);
   }
   for (let i = 0; i < nestedCallees.length; i++) {
     const nc = nestedCallees[i] as CalleeSummaryHint;
@@ -601,6 +607,22 @@ function proveVerifiedCallee(
         requires.push({ op: "cmp", cmpOp: "eq", a: { op: "reg", name: bRes.reg, sort: rq.b.sort }, b: rq.b });
       }
     }
+  }
+
+  // Propagate every callee scalar parameter `min`/`max` bound as a call-site obligation against
+  // the callee's actual argument register before applying its postconditions.
+  const scalarBoundsRes = buildCalleeScalarBoundObligations(cParsedSpec.spec, cHints);
+  if (!scalarBoundsRes.ok) {
+    return {
+      ok: false,
+      result: jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({ ok: false, verdict: "ERROR", code: scalarBoundsRes.code, message: scalarBoundsRes.message }),
+      ),
+    };
+  }
+  for (let i = 0; i < scalarBoundsRes.obligations.length; i++) {
+    requires.push(scalarBoundsRes.obligations[i] as SpecExpr);
   }
 
   const ensures: SpecExpr[] = [];
