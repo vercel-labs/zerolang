@@ -165,7 +165,7 @@ Every memory operand is checked at its instruction's entry `FlowState` (`src/ver
   allocation the routine has made, so `[rsp + disp]` may name a local or a spilled value and may
   read the return address at the entry `rsp` from neither side. A profile with a local frame
   (`maxLocalBytes > 0`) accepts `sub rsp, imm` and `add rsp, imm` for a positive multiple of eight
-  up to that limit and up to `maxFrameBytes` in total; a profile without one, `zerolang-leaf-v1`
+  up to that limit and up to `maxFrameBytes` in total. A profile without one, `zerolang-leaf-v1`
   among them, changes `rsp` only through `push` and `pop`. Any other write to `rsp` is refused
   (`stack-imbalance`). The saved-register stack holds at most six entries (`MAX_STACK_SLOTS`).
 - **Frame at a merge:** two paths join only when `rsp` sits at the same depth and the frame
@@ -176,3 +176,16 @@ Every memory operand is checked at its instruction's entry `FlowState` (`src/ver
   in `zerolang-leaf-v1`.
 - **Return balance:** at every `ret`, `rsp` must equal its entry offset and every callee-saved
   register (`rbx`, `rbp`, `r12`–`r15`) must match its entry identity (`stack-imbalance`).
+
+## Constant jump tables and bounded recursion
+
+- **Constant jump tables (`src/verify/jump-tables.ts`):** when `--rodata-hex`, `--rodata-va`, and
+  `--code-va` (or an ELF64 image with read-only segments) are supplied, the verifier checks bounded
+  indirect jumps through constant read-only tables, proving the index range and verifying that every
+  table entry resolves to a valid instruction boundary inside the range.
+- **Declared bounded recursion (`src/verify/recursion.ts`):** a routine contract may declare
+  `recursion: { max_depth: N }` together with a strictly decreasing recursive argument and a bounded
+  per-frame stack budget so total stack depth stays within the profile limit.
+- **Linux AArch64 proofs:** `verifyStructure` runs the same reducible CFG, abstract interpretation,
+  loop termination, and memory/stack bounds checks over decoded A64 instructions, enforcing 16-byte
+  `sp` alignment, `x19`–`x30` preservation, and refusal of `x18`.

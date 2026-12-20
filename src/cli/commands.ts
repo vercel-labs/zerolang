@@ -139,6 +139,19 @@ export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
 export const VERIFIER_VERSION = "0.14.0";
 
+/**
+ * The platform this binary runs on, named the way the targets are named: the OS Node
+ * reports, then the CPU architecture, with x86-64 spelled `x86_64` and arm64 spelled
+ * `aarch64`, as the target ids spell them. `TARGET` says what an artifact is built for;
+ * this says where the tool itself runs, so a Windows binary reports Windows.
+ */
+export function hostPlatform(platform: string, arch: string): string {
+  const cpu = arch === "x64" ? "x86_64" : arch === "arm64" ? "aarch64" : arch;
+  return platform + "-" + cpu;
+}
+
+export const PLATFORM: string = hostPlatform(process.platform, process.arch);
+
 const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 const LEAF_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
@@ -212,7 +225,7 @@ export const USAGE = [
   "  zero receipt --project <dir>            check the current receipt against the artifacts",
   "  zero rollback --project <dir> --to <digest>",
   "                                          point the project at an earlier revision",
-  "  zero verify --project <dir> [--source <hex>] [--cet optional|required] [--bti-pac optional|required] [--require-guard-gaps] [--memory-subregions <spec>] [--full] [--json]",
+  "  zero verify --project <dir> [--source <hex>] [--cet optional|required] [--require-guard-gaps] [--full] [--json]",
   "                                          verify a whole project (ELF, ranges, exceptions, and optional lint)",
   "  zero audit --project <dir> [--source <hex>] [--fuzz-report <json>] [--json]",
   "                                          audit exceptions.json and inline @unsafe markers against app bytes",
@@ -246,7 +259,7 @@ export const USAGE = [
   "                                          validate a WebAssembly Core + SIMD module",
   "  zero trace --wasm <path> [--invoke <export>] [--arg <type:val>] [--max-steps N] [--fuel N] [--json]",
   "                                          step and trace a .wasm module on the built-in interpreter",
-  "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--memory-subregions <spec>]",
+  "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>]",
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
@@ -2057,7 +2070,6 @@ function writeCommand(args: Args): number {
     abi: project.file.abi,
     ranges: nextRanges,
     catalog_ranges: catalogField.value,
-    memory_subregions: project.file.memory_subregions,
   };
   const nextProject: Project = {
     dir: project.dir,
@@ -2645,7 +2657,6 @@ function rollbackCommand(args: Args): number {
     abi: project.file.abi,
     ranges: restoredRanges,
     catalog_ranges: restoredCatalog.list.length > 0 ? restoredCatalog.list : undefined,
-    memory_subregions: project.file.memory_subregions,
   };
   const previousText = readProjectText(project.dir);
   const previousIntent = readProjectFileText(project.dir, ["intent.md"]);
@@ -2779,7 +2790,6 @@ export function catalogPlaceCommand(args: readonly string[]): number {
     abi: project.file.abi,
     ranges: nextRanges,
     catalog_ranges: catalogField.value,
-    memory_subregions: project.file.memory_subregions,
   };
   const nextProject: Project = {
     dir: project.dir,
@@ -3239,11 +3249,11 @@ export function runCli(argv: readonly string[]): number {
   if (command === "--version" || command === "-v" || command === "version") {
     if (wantsJson) {
       process.stdout.write(
-        JSON.stringify({ name: NAME, version: VERSION, target: TARGET, leafAbi: LEAF_ABI, contract: "v1" }) + "\n",
+        JSON.stringify({ name: NAME, version: VERSION, platform: PLATFORM, target: TARGET, leafAbi: LEAF_ABI, contract: "v1" }) + "\n",
       );
       return EXIT_OK;
     }
-    process.stdout.write(NAME + " " + VERSION + " (" + TARGET + ")\n");
+    process.stdout.write(NAME + " " + VERSION + " (" + PLATFORM + ")\n");
     return EXIT_OK;
   }
 

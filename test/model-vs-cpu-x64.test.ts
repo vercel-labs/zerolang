@@ -1,0 +1,1032 @@
+/**
+ * Step 3 verifier soundness tests: Model (`eval-x64-ir.ts`) vs Real x86-64 CPU.
+ *
+ * - Probes and records real host hardware CPUID leaves + XCR0 via `cpuid`/`xgetbv`.
+ * - Fails closed (never skips) if any required CPU feature is missing, reporting the exact
+ *   missing features and untested instruction forms.
+ * - Executes every single one of the 180 modeled `exact`-tier forms in `EXACT_X64_FORM_IDS`
+ *   directly on the host x86-64 CPU and asserts 0 mismatches against `evalX64Ir`.
+ * - Runs width-boundary-biased inputs for 16/32/64-bit forms, all 16 condition codes across
+ *   all 32 flag combinations, and exhaustive 8-bit runs (256x256 ALU/CMP/TEST, 256x32 shifts
+ *   and rotates, 256x2 unary/incdec, 256 movzx/movsx).
+ */
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+
+import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
+import {
+  evalX64Ir,
+  type X64ConcreteState,
+  type X64Flags,
+} from "../src/verify/eval-x64-ir.ts";
+import { u64FromLoHi, type LiftedInsn, type U64Word } from "../src/verify/ir-x64.ts";
+import { gprIndex } from "../src/verify/isa-profile.ts";
+import {
+  classifyExactFormId,
+  EXACT_X64_FORM_IDS,
+  liftAndCheckX64,
+} from "../src/verify/lift-x64.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
+import {
+  checkCpuFeatures,
+  CPU_SCRATCH_BASE_LO,
+  CPU_SCRATCH_SIZE,
+  HARNESS_IUT_VA,
+  harnessTakenTargetVa,
+  probeHostCpuid,
+  runBatchOnRealCpu,
+  type CpuFeatureName,
+  type CpuHarnessMode,
+  type CpuInputCase,
+  type CpuidRecord,
+} from "./x64-cpu-oracle.ts";
+
+const ROOT = resolve(".");
+
+type FlagCheckPolicy =
+  | "all" // CF, PF, ZF, SF, DF, OF all defined or preserved
+  | "incdec" // PF, ZF, SF, DF, OF defined; CF preserved (same as "all")
+  | "imul" // CF, OF defined, DF preserved; PF/ZF/SF undefined per Intel SDM
+  | "shift" // count==0: all preserved; count==1: all defined; count>1 && count<width: CF,PF,ZF,SF,DF (OF undef); count>=width: PF,ZF,SF,DF (CF,OF undef)
+  | "rotate"; // count&mask==0: all preserved; count&mask==1: CF,OF,PF,ZF,SF,DF; else: CF,PF,ZF,SF,DF (OF undef)
+
+type FormSpec = {
+  formId: string;
+  hex: string;
+  mode: CpuHarnessMode;
+  requiredFeatures: readonly CpuFeatureName[];
+  flagPolicy: FlagCheckPolicy;
+  width: 8 | 16 | 32 | 64;
+  /** Optional count source for shift/rotate flag policy ("cl" or literal count). */
+  shiftCount?: "cl" | number;
+  /** Input generator for this form. */
+  buildCases: () => CpuInputCase[];
+};
+
+const ZERO_FLAGS: X64Flags = { cf: false, pf: false, zf: false, sf: false, df: false, of: false };
+
+const BOUNDARY_16: readonly number[] = [
+  0x0000, 0x0001, 0x0002, 0x007f, 0x0080, 0x00ff, 0x0100, 0x7ffe, 0x7fff, 0x8000, 0x8001, 0xfffe, 0xffff,
+];
+
+const BOUNDARY_32: readonly number[] = [
+  0x00000000, 0x00000001, 0x00000002, 0x00007fff, 0x00008000, 0x0000ffff,
+  0x7ffffffe, 0x7fffffff, 0x80000000, 0x80000001, 0xfffffffe, 0xffffffff,
+];
+
+const BOUNDARY_64: readonly U64Word[] = [
+  u64FromLoHi(0x00000000, 0x00000000),
+  u64FromLoHi(0x00000001, 0x00000000),
+  u64FromLoHi(0x00000002, 0x00000000),
+  u64FromLoHi(0x7fffffff, 0x00000000),
+  u64FromLoHi(0x80000000, 0x00000000),
+  u64FromLoHi(0xffffffff, 0x00000000),
+  u64FromLoHi(0x00000000, 0x00000001),
+  u64FromLoHi(0xfffffffe, 0x7fffffff),
+  u64FromLoHi(0xffffffff, 0x7fffffff), // INT64_MAX
+  u64FromLoHi(0x00000000, 0x80000000), // INT64_MIN
+  u64FromLoHi(0x00000001, 0x80000000),
+  u64FromLoHi(0xffff0000, 0xffffffff), // -65536 (tests >2^32 mul limb carry)
+  u64FromLoHi(0xfffffffe, 0xffffffff),
+  u64FromLoHi(0xffffffff, 0xffffffff), // UINT64_MAX / -1
+  u64FromLoHi(0x89abcdef, 0x01234567),
+];
+
+const SHIFT_COUNTS: readonly number[] = [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 255];
+
+function baseRegs(): U64Word[] {
+  const regs: U64Word[] = [];
+  for (let i = 0; i < 16; i++) regs.push(u64FromLoHi(0, 0));
+  regs[gprIndex("rax")] = u64FromLoHi(0x11223344, 0x55667788);
+  regs[gprIndex("rcx")] = u64FromLoHi(0x00000003, 0xaa00bb00);
+  regs[gprIndex("rdx")] = u64FromLoHi(0x00000005, 0xcc00dd00);
+  regs[gprIndex("rbx")] = u64FromLoHi(0x22334455, 0x66778899);
+  regs[gprIndex("rsp")] = u64FromLoHi(CPU_SCRATCH_BASE_LO + 32, 0);
+  regs[gprIndex("rbp")] = u64FromLoHi(CPU_SCRATCH_BASE_LO + 16, 0);
+  regs[gprIndex("rsi")] = u64FromLoHi(CPU_SCRATCH_BASE_LO + 8, 0);
+  regs[gprIndex("rdi")] = u64FromLoHi(CPU_SCRATCH_BASE_LO, 0);
+  return regs;
+}
+
+function emptyMem(): Uint8Array {
+  return new Uint8Array(CPU_SCRATCH_SIZE);
+}
+
+function writeMemU64(mem: Uint8Array, off: number, w: U64Word): void {
+  const dv = new DataView(mem.buffer, mem.byteOffset, mem.byteLength);
+  dv.setUint32(off, w.lo >>> 0, true);
+  dv.setUint32(off + 4, w.hi >>> 0, true);
+}
+
+function all32FlagCombos(): X64Flags[] {
+  const out: X64Flags[] = [];
+  for (let m = 0; m < 32; m++) {
+    out.push({
+      cf: (m & 1) !== 0,
+      pf: (m & 2) !== 0,
+      zf: (m & 4) !== 0,
+      sf: (m & 8) !== 0,
+      of: (m & 16) !== 0,
+      df: false,
+    });
+  }
+  return out;
+}
+
+function buildExhaustive8PairCases(): CpuInputCase[] {
+  const out: CpuInputCase[] = [];
+  const mem = emptyMem();
+  for (let a = 0; a < 256; a++) {
+    for (let b = 0; b < 256; b++) {
+      const regs = baseRegs();
+      // Non-zero upper 56 bits verify partial-register preservation on 8-bit ops!
+      regs[gprIndex("rax")] = u64FromLoHi(0x11223300 | a, 0x55667788);
+      regs[gprIndex("rbx")] = u64FromLoHi(0x99aabb00 | b, 0xccddeeff);
+      out.push({ regs, flags: ZERO_FLAGS, mem });
+    }
+  }
+  return out;
+}
+
+function buildExhaustive8UnaryCases(): CpuInputCase[] {
+  const out: CpuInputCase[] = [];
+  const mem = emptyMem();
+  for (const cf of [false, true]) {
+    const flags: X64Flags = { ...ZERO_FLAGS, cf, of: !cf, zf: cf, sf: !cf, pf: cf };
+    for (let a = 0; a < 256; a++) {
+      const regs = baseRegs();
+      regs[gprIndex("rax")] = u64FromLoHi(0xaabbcc00 | a, 0x12345678);
+      out.push({ regs, flags, mem });
+    }
+  }
+  return out;
+}
+
+function buildExhaustive8ShiftClCases(): CpuInputCase[] {
+  const out: CpuInputCase[] = [];
+  const mem = emptyMem();
+  for (let c = 0; c < 32; c++) {
+    for (let a = 0; a < 256; a++) {
+      const regs = baseRegs();
+      regs[gprIndex("rax")] = u64FromLoHi(0x11223300 | a, 0x44556677);
+      regs[gprIndex("rcx")] = u64FromLoHi(0x8899aa00 | c, 0xbbccddee);
+      const flags: X64Flags = { cf: (c & 1) !== 0, pf: false, zf: false, sf: false, df: false, of: (a & 1) !== 0 };
+      out.push({ regs, flags, mem });
+    }
+  }
+  return out;
+}
+
+function buildBoundaryPairs(width: 16 | 32 | 64): CpuInputCase[] {
+  const out: CpuInputCase[] = [];
+  const mem = emptyMem();
+  if (width === 16) {
+    for (const a of BOUNDARY_16) {
+      for (const b of BOUNDARY_16) {
+        const regs = baseRegs();
+        regs[gprIndex("rax")] = u64FromLoHi((0x12340000 | a) >>> 0, 0x56789abc);
+        regs[gprIndex("rbx")] = u64FromLoHi((0xfedc0000 | b) >>> 0, 0xba987654);
+        out.push({ regs, flags: ZERO_FLAGS, mem });
+      }
+    }
+  } else if (width === 32) {
+    for (const a of BOUNDARY_32) {
+      for (const b of BOUNDARY_32) {
+        const regs = baseRegs();
+        regs[gprIndex("rax")] = u64FromLoHi(a, 0xdeadbeef);
+        regs[gprIndex("rbx")] = u64FromLoHi(b, 0xcafebabe);
+        out.push({ regs, flags: ZERO_FLAGS, mem });
+      }
+    }
+  } else {
+    for (const a of BOUNDARY_64) {
+      for (const b of BOUNDARY_64) {
+        const regs = baseRegs();
+        regs[gprIndex("rax")] = a;
+        regs[gprIndex("rbx")] = b;
+        out.push({ regs, flags: ZERO_FLAGS, mem });
+      }
+    }
+  }
+  return out;
+}
+
+function buildBoundaryUnary(width: 8 | 16 | 32 | 64, high8 = false): CpuInputCase[] {
+  const out: CpuInputCase[] = [];
+  const mem = emptyMem();
+  const vals: U64Word[] =
+    width === 8
+      ? [0x00, 0x01, 0x7e, 0x7f, 0x80, 0x81, 0xfe, 0xff].map((v) =>
+          high8 ? u64FromLoHi(0x12340055 | (v << 8), 0x87654321) : u64FromLoHi(0x12345600 | v, 0x87654321),
+        )
+      : width === 16
+        ? BOUNDARY_16.map((v) => u64FromLoHi((0x12340000 | v) >>> 0, 0x87654321))
+        : width === 32
+          ? BOUNDARY_32.map((v) => u64FromLoHi(v, 0xdeadbeef))
+          : [...BOUNDARY_64];
+  for (const cf of [false, true]) {
+    const flags: X64Flags = { ...ZERO_FLAGS, cf, of: !cf };
+    for (const v of vals) {
+      const regs = baseRegs();
+      regs[gprIndex("rax")] = v;
+      regs[gprIndex("rcx")] = v;
+      regs[gprIndex("rbx")] = v;
+      out.push({ regs, flags, mem });
+    }
+  }
+  return out;
+}
+
+function buildBoundaryMemOps(width: 8 | 16 | 32 | 64): CpuInputCase[] {
+  const out: CpuInputCase[] = [];
+  const vals: U64Word[] =
+    width === 8
+      ? [0x00, 0x01, 0x7f, 0x80, 0xff].map((v) => u64FromLoHi(v, 0))
+      : width === 16
+        ? [0x0000, 0x0001, 0x7fff, 0x8000, 0xffff].map((v) => u64FromLoHi(v, 0))
+        : width === 32
+          ? [0x00000000, 0x00000001, 0x7fffffff, 0x80000000, 0xffffffff].map((v) => u64FromLoHi(v, 0))
+          : [
+              u64FromLoHi(0, 0),
+              u64FromLoHi(1, 0),
+              u64FromLoHi(0xffffffff, 0x7fffffff),
+              u64FromLoHi(0x00000000, 0x80000000),
+              u64FromLoHi(0xffffffff, 0xffffffff),
+            ];
+  for (const a of vals) {
+    for (const b of vals) {
+      const regs = baseRegs();
+      regs[gprIndex("rax")] = u64FromLoHi(a.lo, width === 64 ? a.hi : 0xdeadbeef);
+      regs[gprIndex("rbx")] = u64FromLoHi(b.lo, width === 64 ? b.hi : 0xcafebabe);
+      const mem = emptyMem();
+      writeMemU64(mem, 0, b);
+      out.push({ regs, flags: ZERO_FLAGS, mem });
+    }
+  }
+  return out;
+}
+
+function buildShiftClBoundary(width: 16 | 32 | 64): CpuInputCase[] {
+  const out: CpuInputCase[] = [];
+  const mem = emptyMem();
+  const vals: U64Word[] =
+    width === 16
+      ? BOUNDARY_16.map((v) => u64FromLoHi((0x12340000 | v) >>> 0, 0x56789abc))
+      : width === 32
+        ? BOUNDARY_32.map((v) => u64FromLoHi(v, 0xdeadbeef))
+        : [...BOUNDARY_64];
+  for (const v of vals) {
+    for (const c of SHIFT_COUNTS) {
+      const regs = baseRegs();
+      regs[gprIndex("rax")] = v;
+      regs[gprIndex("rcx")] = u64FromLoHi(0x11223300 | c, 0x44556677);
+      const flags: X64Flags = { cf: (c & 1) !== 0, pf: true, zf: false, sf: false, df: false, of: true };
+      out.push({ regs, flags, mem });
+    }
+  }
+  return out;
+}
+
+function buildFormCatalog(): FormSpec[] {
+  const LM: readonly CpuFeatureName[] = ["lm"];
+  const LM_CMOV: readonly CpuFeatureName[] = ["lm", "cmov"];
+  const LM_SSE2: readonly CpuFeatureName[] = ["lm", "sse2"];
+
+  const forms: FormSpec[] = [
+    // No-ops & CET
+    { formId: "nop", hex: "90", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64).slice(0, 4) },
+    { formId: "pause", hex: "f3 90", mode: "linear", requiredFeatures: LM_SSE2, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64).slice(0, 4) },
+    { formId: "cet_endbr", hex: "f3 0f 1e fa", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64).slice(0, 4) },
+
+    // Flag bit ops
+    { formId: "flags/clc", hex: "f8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => all32FlagCombos().map((flags) => ({ regs: baseRegs(), flags, mem: emptyMem() })) },
+    { formId: "flags/stc", hex: "f9", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => all32FlagCombos().map((flags) => ({ regs: baseRegs(), flags, mem: emptyMem() })) },
+    { formId: "flags/cld", hex: "fc", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => [false, true].map((df) => ({ regs: baseRegs(), flags: { ...ZERO_FLAGS, df }, mem: emptyMem() })) },
+    { formId: "flags/std", hex: "fd", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => [false, true].map((df) => ({ regs: baseRegs(), flags: { ...ZERO_FLAGS, df }, mem: emptyMem() })) },
+
+    // MOV forms
+    { formId: "mov/r8_r8", hex: "88 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: () => buildBoundaryUnary(8) },
+    { formId: "mov/h8_h8", hex: "88 fc", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: () => buildBoundaryUnary(8, true) }, // mov ah, bh
+    { formId: "mov/r16_r16", hex: "66 89 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryUnary(16) },
+    { formId: "mov/r32_r32", hex: "89 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "mov/r64_r64", hex: "48 89 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "mov/r8_m8", hex: "8a 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: () => buildBoundaryMemOps(8) },
+    { formId: "mov/r16_m16", hex: "66 8b 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryMemOps(16) },
+    { formId: "mov/r32_m32", hex: "8b 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryMemOps(32) },
+    { formId: "mov/r64_m64", hex: "48 8b 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "mov/m8_r8", hex: "88 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: () => buildBoundaryMemOps(8) },
+    { formId: "mov/m16_r16", hex: "66 89 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryMemOps(16) },
+    { formId: "mov/m32_r32", hex: "89 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryMemOps(32) },
+    { formId: "mov/m64_r64", hex: "48 89 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "mov/r8_imm", hex: "b0 7f", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: () => buildBoundaryUnary(8) },
+    { formId: "mov/h8_imm", hex: "b4 42", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: () => buildBoundaryUnary(8, true) },
+    { formId: "mov/r16_imm", hex: "66 b8 37 80", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryUnary(16) },
+    { formId: "mov/r32_imm", hex: "b8 ef be ad de", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "mov/r64_imm", hex: "48 b8 ef cd ab 89 67 45 23 01", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "mov/m8_imm", hex: "c6 07 80", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: () => buildBoundaryMemOps(8) },
+    { formId: "mov/m16_imm", hex: "66 c7 07 34 82", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryMemOps(16) },
+    { formId: "mov/m32_imm", hex: "c7 07 78 56 34 82", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryMemOps(32) },
+    { formId: "mov/m64_imm", hex: "48 c7 07 fe ff ff ff", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+
+    // MOVZX / MOVSX (exhaustive 8-bit for r_r8!)
+    {
+      formId: "movzx/r_r8",
+      hex: "0f b6 c3", // movzx eax, bl
+      mode: "linear",
+      requiredFeatures: LM,
+      flagPolicy: "all",
+      width: 32,
+      buildCases: () => {
+        const out: CpuInputCase[] = [];
+        const mem = emptyMem();
+        for (let b = 0; b < 256; b++) {
+          const regs = baseRegs();
+          regs[gprIndex("rax")] = u64FromLoHi(0x11223344, 0xdeadbeef);
+          regs[gprIndex("rbx")] = u64FromLoHi(0xaabbcc00 | b, 0x12345678);
+          out.push({ regs, flags: ZERO_FLAGS, mem });
+        }
+        return out;
+      },
+    },
+    { formId: "movzx/r_r16", hex: "48 0f b7 c3", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(16) },
+    { formId: "movzx/r_m8", hex: "0f b6 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryMemOps(8) },
+    { formId: "movzx/r_m16", hex: "48 0f b7 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(16) },
+    {
+      formId: "movsx/r_r8",
+      hex: "0f be c3", // movsx eax, bl
+      mode: "linear",
+      requiredFeatures: LM,
+      flagPolicy: "all",
+      width: 32,
+      buildCases: () => {
+        const out: CpuInputCase[] = [];
+        const mem = emptyMem();
+        for (let b = 0; b < 256; b++) {
+          const regs = baseRegs();
+          regs[gprIndex("rax")] = u64FromLoHi(0x11223344, 0xdeadbeef);
+          regs[gprIndex("rbx")] = u64FromLoHi(0xaabbcc00 | b, 0x12345678);
+          out.push({ regs, flags: ZERO_FLAGS, mem });
+        }
+        return out;
+      },
+    },
+    { formId: "movsx/r_r16", hex: "48 0f bf c3", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(16) },
+    { formId: "movsx/r_r32", hex: "48 63 c3", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "movsx/r_m8", hex: "48 0f be 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(8) },
+    { formId: "movsx/r_m16", hex: "48 0f bf 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(16) },
+    { formId: "movsx/r_m32", hex: "48 63 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(32) },
+
+    // LEA / XCHG / BSWAP / CDQ
+    { formId: "lea/r32_m", hex: "8d 44 98 f8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryPairs(32).slice(0, 48) }, // lea eax, [rax + rbx*4 - 8]
+    { formId: "lea/r64_m", hex: "48 8d 44 98 10", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryPairs(64).slice(0, 64) }, // lea rax, [rax + rbx*4 + 16]
+    { formId: "xchg/r8_r8", hex: "86 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: () => buildBoundaryUnary(8) },
+    { formId: "xchg/r16_r16", hex: "66 87 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryPairs(16).slice(0, 32) },
+    { formId: "xchg/r32_r32", hex: "87 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryPairs(32).slice(0, 32) },
+    { formId: "xchg/r64_r64", hex: "48 87 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryPairs(64).slice(0, 32) },
+    { formId: "bswap/r32", hex: "0f c8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "bswap/r64", hex: "48 0f c8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "cdq/cwd", hex: "66 99", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryUnary(16) },
+    { formId: "cdq/cdq", hex: "99", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "cdq/cqo", hex: "48 99", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64) },
+
+    // ALU: ADD / SUB / AND / OR / XOR (ALL 5 exhaustive 8-bit 256x256 + boundary 16/32/64 + imm/mem!)
+    { formId: "alu/add_r8_r8", hex: "00 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: buildExhaustive8PairCases },
+    { formId: "alu/add_r16_r16", hex: "66 01 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryPairs(16) },
+    { formId: "alu/add_r32_r32", hex: "01 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryPairs(32) },
+    { formId: "alu/add_r64_r64", hex: "48 01 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryPairs(64) },
+    { formId: "alu/add_r_imm", hex: "48 83 c0 ff", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "alu/add_r_m", hex: "48 03 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "alu/add_m_r", hex: "48 01 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "alu/add_m_imm", hex: "48 83 07 7f", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+
+    { formId: "alu/sub_r8_r8", hex: "28 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: buildExhaustive8PairCases },
+    { formId: "alu/sub_r16_r16", hex: "66 29 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryPairs(16) },
+    { formId: "alu/sub_r32_r32", hex: "29 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryPairs(32) },
+    { formId: "alu/sub_r64_r64", hex: "48 29 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryPairs(64) },
+    { formId: "alu/sub_r_imm", hex: "48 83 e8 80", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "alu/sub_r_m", hex: "48 2b 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "alu/sub_m_r", hex: "48 29 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "alu/sub_m_imm", hex: "48 83 2f 01", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+
+    { formId: "alu/and_r8_r8", hex: "20 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: buildExhaustive8PairCases },
+    { formId: "alu/and_r16_r16", hex: "66 21 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryPairs(16) },
+    { formId: "alu/and_r32_r32", hex: "21 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryPairs(32) },
+    { formId: "alu/and_r64_r64", hex: "48 21 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryPairs(64) },
+    { formId: "alu/and_r_imm", hex: "48 83 e0 f0", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "alu/and_r_m", hex: "48 23 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "alu/and_m_r", hex: "48 21 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "alu/and_m_imm", hex: "48 83 27 f0", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+
+    { formId: "alu/or_r8_r8", hex: "08 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: buildExhaustive8PairCases },
+    { formId: "alu/or_r16_r16", hex: "66 09 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryPairs(16) },
+    { formId: "alu/or_r32_r32", hex: "09 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryPairs(32) },
+    { formId: "alu/or_r64_r64", hex: "48 09 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryPairs(64) },
+    { formId: "alu/or_r_imm", hex: "48 83 c8 80", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "alu/or_r_m", hex: "48 0b 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "alu/or_m_r", hex: "48 09 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "alu/or_m_imm", hex: "48 83 0f 0f", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+
+    { formId: "alu/xor_r8_r8", hex: "30 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: buildExhaustive8PairCases },
+    { formId: "alu/xor_r16_r16", hex: "66 31 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryPairs(16) },
+    { formId: "alu/xor_r32_r32", hex: "31 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryPairs(32) },
+    { formId: "alu/xor_r64_r64", hex: "48 31 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryPairs(64) },
+    { formId: "alu/xor_r_imm", hex: "48 83 f0 ff", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "alu/xor_r_m", hex: "48 33 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "alu/xor_m_r", hex: "48 31 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "alu/xor_m_imm", hex: "48 83 37 ff", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+
+    // CMP / TEST (exhaustive 8-bit 256x256 + boundary 16/32/64 + imm/mem!)
+    { formId: "cmp/r8_r8", hex: "38 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: buildExhaustive8PairCases },
+    { formId: "cmp/r16_r16", hex: "66 39 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryPairs(16) },
+    { formId: "cmp/r32_r32", hex: "39 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryPairs(32) },
+    { formId: "cmp/r64_r64", hex: "48 39 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryPairs(64) },
+    { formId: "cmp/r_imm", hex: "48 83 f8 80", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "cmp/r_m", hex: "48 3b 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "cmp/m_r", hex: "48 39 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "cmp/m_imm", hex: "48 83 3f 00", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+
+    { formId: "test/r8_r8", hex: "84 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: buildExhaustive8PairCases },
+    { formId: "test/r16_r16", hex: "66 85 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryPairs(16) },
+    { formId: "test/r32_r32", hex: "85 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryPairs(32) },
+    { formId: "test/r64_r64", hex: "48 85 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryPairs(64) },
+    { formId: "test/r_imm", hex: "48 f7 c0 00 00 00 80", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "test/m_r", hex: "48 85 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "test/m_imm", hex: "f7 07 ff 00 00 80", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryMemOps(32) },
+
+    // INC / DEC (exhaustive 8-bit x2 CF + high8 + 16/32/64 + mem!)
+    { formId: "incdec/inc_r8", hex: "fe c0", mode: "linear", requiredFeatures: LM, flagPolicy: "incdec", width: 8, buildCases: buildExhaustive8UnaryCases },
+    { formId: "incdec/inc_h8", hex: "fe c5", mode: "linear", requiredFeatures: LM, flagPolicy: "incdec", width: 8, buildCases: () => buildBoundaryUnary(8, true) }, // inc ch
+    { formId: "incdec/inc_r16", hex: "66 ff c0", mode: "linear", requiredFeatures: LM, flagPolicy: "incdec", width: 16, buildCases: () => buildBoundaryUnary(16) },
+    { formId: "incdec/inc_r32", hex: "ff c0", mode: "linear", requiredFeatures: LM, flagPolicy: "incdec", width: 32, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "incdec/inc_r64", hex: "48 ff c0", mode: "linear", requiredFeatures: LM, flagPolicy: "incdec", width: 64, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "incdec/inc_m", hex: "48 ff 07", mode: "linear", requiredFeatures: LM, flagPolicy: "incdec", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+
+    { formId: "incdec/dec_r8", hex: "fe c8", mode: "linear", requiredFeatures: LM, flagPolicy: "incdec", width: 8, buildCases: buildExhaustive8UnaryCases },
+    { formId: "incdec/dec_r16", hex: "66 ff c8", mode: "linear", requiredFeatures: LM, flagPolicy: "incdec", width: 16, buildCases: () => buildBoundaryUnary(16) },
+    { formId: "incdec/dec_r32", hex: "ff c8", mode: "linear", requiredFeatures: LM, flagPolicy: "incdec", width: 32, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "incdec/dec_r64", hex: "48 ff c8", mode: "linear", requiredFeatures: LM, flagPolicy: "incdec", width: 64, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "incdec/dec_m", hex: "48 ff 0f", mode: "linear", requiredFeatures: LM, flagPolicy: "incdec", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+
+    // UNARY: NEG / NOT (exhaustive 8-bit x2 CF + 16/32/64 + mem!)
+    { formId: "unary/neg_r8", hex: "f6 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: buildExhaustive8UnaryCases },
+    { formId: "unary/neg_r16", hex: "66 f7 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryUnary(16) },
+    { formId: "unary/neg_r32", hex: "f7 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "unary/neg_r64", hex: "48 f7 d8", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "unary/neg_m", hex: "48 f7 1f", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+
+    { formId: "unary/not_r8", hex: "f6 d0", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: buildExhaustive8UnaryCases },
+    { formId: "unary/not_r16", hex: "66 f7 d0", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 16, buildCases: () => buildBoundaryUnary(16) },
+    { formId: "unary/not_r32", hex: "f7 d0", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 32, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "unary/not_r64", hex: "48 f7 d0", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "unary/not_m", hex: "48 f7 17", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+
+    // SHIFTS: SHL / SHR / SAR (exhaustive 8-bit 256x32 + boundary 16/32/64 + imm + mem!)
+    { formId: "shift/shl_r8_cl", hex: "d2 e0", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 8, shiftCount: "cl", buildCases: buildExhaustive8ShiftClCases },
+    { formId: "shift/shl_r16_cl", hex: "66 d3 e0", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 16, shiftCount: "cl", buildCases: () => buildShiftClBoundary(16) },
+    { formId: "shift/shl_r32_cl", hex: "d3 e0", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 32, shiftCount: "cl", buildCases: () => buildShiftClBoundary(32) },
+    { formId: "shift/shl_r64_cl", hex: "48 d3 e0", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 64, shiftCount: "cl", buildCases: () => buildShiftClBoundary(64) },
+    { formId: "shift/shl_r_imm", hex: "48 c1 e0 01", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 64, shiftCount: 1, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "shift/shl_m_imm", hex: "c1 27 03", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 32, shiftCount: 3, buildCases: () => buildBoundaryMemOps(32) },
+
+    { formId: "shift/shr_r8_cl", hex: "d2 e8", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 8, shiftCount: "cl", buildCases: buildExhaustive8ShiftClCases },
+    { formId: "shift/shr_r16_cl", hex: "66 d3 e8", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 16, shiftCount: "cl", buildCases: () => buildShiftClBoundary(16) },
+    { formId: "shift/shr_r32_cl", hex: "d3 e8", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 32, shiftCount: "cl", buildCases: () => buildShiftClBoundary(32) },
+    { formId: "shift/shr_r64_cl", hex: "48 d3 e8", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 64, shiftCount: "cl", buildCases: () => buildShiftClBoundary(64) },
+    { formId: "shift/shr_r_imm", hex: "48 c1 e8 01", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 64, shiftCount: 1, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "shift/shr_m_imm", hex: "c1 2f 05", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 32, shiftCount: 5, buildCases: () => buildBoundaryMemOps(32) },
+
+    { formId: "shift/sar_r8_cl", hex: "d2 f8", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 8, shiftCount: "cl", buildCases: buildExhaustive8ShiftClCases },
+    { formId: "shift/sar_r16_cl", hex: "66 d3 f8", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 16, shiftCount: "cl", buildCases: () => buildShiftClBoundary(16) },
+    { formId: "shift/sar_r32_cl", hex: "d3 f8", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 32, shiftCount: "cl", buildCases: () => buildShiftClBoundary(32) },
+    { formId: "shift/sar_r64_cl", hex: "48 d3 f8", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 64, shiftCount: "cl", buildCases: () => buildShiftClBoundary(64) },
+    { formId: "shift/sar_r_imm", hex: "48 c1 f8 01", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 64, shiftCount: 1, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "shift/sar_m_imm", hex: "48 c1 3f 07", mode: "linear", requiredFeatures: LM, flagPolicy: "shift", width: 64, shiftCount: 7, buildCases: () => buildBoundaryMemOps(64) },
+
+    // ROTATES: ROL / ROR (exhaustive 8-bit 256x32 + boundary 16/32/64 + imm + implicit-1!)
+    { formId: "rotate/rol_r8_cl", hex: "d2 c0", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 8, shiftCount: "cl", buildCases: buildExhaustive8ShiftClCases },
+    { formId: "rotate/rol_r16_cl", hex: "66 d3 c0", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 16, shiftCount: "cl", buildCases: () => buildShiftClBoundary(16) },
+    { formId: "rotate/rol_r32_cl", hex: "d3 c0", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 32, shiftCount: "cl", buildCases: () => buildShiftClBoundary(32) },
+    { formId: "rotate/rol_r64_cl", hex: "48 d3 c0", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 64, shiftCount: "cl", buildCases: () => buildShiftClBoundary(64) },
+    { formId: "rotate/rol_r_imm", hex: "48 c1 c0 07", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 64, shiftCount: 7, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "rotate/rol_r_1", hex: "d1 c0", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 32, shiftCount: 1, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "rotate/rol_m_imm", hex: "c1 07 03", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 32, shiftCount: 3, buildCases: () => buildBoundaryMemOps(32) },
+
+    { formId: "rotate/ror_r8_cl", hex: "d2 c8", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 8, shiftCount: "cl", buildCases: buildExhaustive8ShiftClCases },
+    { formId: "rotate/ror_r16_cl", hex: "66 d3 c8", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 16, shiftCount: "cl", buildCases: () => buildShiftClBoundary(16) },
+    { formId: "rotate/ror_r32_cl", hex: "d3 c8", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 32, shiftCount: "cl", buildCases: () => buildShiftClBoundary(32) },
+    { formId: "rotate/ror_r64_cl", hex: "48 d3 c8", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 64, shiftCount: "cl", buildCases: () => buildShiftClBoundary(64) },
+    { formId: "rotate/ror_r_imm", hex: "48 c1 c8 09", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 64, shiftCount: 9, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "rotate/ror_r_1", hex: "d1 c8", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 32, shiftCount: 1, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "rotate/ror_m_imm", hex: "48 c1 0f 05", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 64, shiftCount: 5, buildCases: () => buildBoundaryMemOps(64) },
+
+    // IMUL (2-op & 3-op across 16/32/64 + mem!)
+    { formId: "imul/2op_r16_r16", hex: "66 0f af c3", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 16, buildCases: () => buildBoundaryPairs(16) },
+    { formId: "imul/2op_r32_r32", hex: "0f af c3", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 32, buildCases: () => buildBoundaryPairs(32) },
+    { formId: "imul/2op_r64_r64", hex: "48 0f af c3", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 64, buildCases: () => buildBoundaryPairs(64) },
+    { formId: "imul/2op_r_m", hex: "48 0f af 07", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+    { formId: "imul/3op_r16_r16_imm", hex: "66 6b c3 fd", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 16, buildCases: () => buildBoundaryUnary(16) },
+    { formId: "imul/3op_r32_r32_imm", hex: "69 c3 cd cc 00 00", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 32, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "imul/3op_r64_r64_imm", hex: "48 6b c3 80", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 64, buildCases: () => buildBoundaryUnary(64) },
+    { formId: "imul/3op_r_m_imm", hex: "48 6b 07 07", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+
+    // CMOVcc / SETcc
+    { formId: "cmovcc/r16_r16", hex: "66 0f 44 c3", mode: "linear", requiredFeatures: LM_CMOV, flagPolicy: "all", width: 16, buildCases: () => all32FlagCombos().map((flags) => ({ regs: baseRegs(), flags, mem: emptyMem() })) },
+    { formId: "cmovcc/r32_r32", hex: "0f 44 c3", mode: "linear", requiredFeatures: LM_CMOV, flagPolicy: "all", width: 32, buildCases: () => all32FlagCombos().map((flags) => ({ regs: baseRegs(), flags, mem: emptyMem() })) },
+    { formId: "cmovcc/r64_r64", hex: "48 0f 44 c3", mode: "linear", requiredFeatures: LM_CMOV, flagPolicy: "all", width: 64, buildCases: () => all32FlagCombos().map((flags) => ({ regs: baseRegs(), flags, mem: emptyMem() })) },
+    {
+      formId: "cmovcc/r_m",
+      hex: "48 0f 45 07", // cmovne rax, [rdi]
+      mode: "linear",
+      requiredFeatures: LM_CMOV,
+      flagPolicy: "all",
+      width: 64,
+      buildCases: () =>
+        all32FlagCombos().map((flags) => {
+          const mem = emptyMem();
+          writeMemU64(mem, 0, u64FromLoHi(0x89abcdef, 0x01234567));
+          return { regs: baseRegs(), flags, mem };
+        }),
+    },
+    { formId: "setcc/r8", hex: "0f 9c c0", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: () => all32FlagCombos().map((flags) => ({ regs: baseRegs(), flags, mem: emptyMem() })) },
+    { formId: "setcc/m8", hex: "0f 9e 07", mode: "linear", requiredFeatures: LM, flagPolicy: "all", width: 8, buildCases: () => all32FlagCombos().map((flags) => ({ regs: baseRegs(), flags, mem: emptyMem() })) },
+
+    // PUSH / POP (including `push rsp` and `pop rsp`!)
+    {
+      formId: "push/r64",
+      hex: "53", // push rbx
+      mode: "linear",
+      requiredFeatures: LM,
+      flagPolicy: "all",
+      width: 64,
+      buildCases: () =>
+        BOUNDARY_64.map((v) => {
+          const regs = baseRegs();
+          regs[gprIndex("rbx")] = v;
+          return { regs, flags: ZERO_FLAGS, mem: emptyMem() };
+        }),
+    },
+    {
+      formId: "pop/r64",
+      hex: "5b", // pop rbx
+      mode: "linear",
+      requiredFeatures: LM,
+      flagPolicy: "all",
+      width: 64,
+      buildCases: () =>
+        BOUNDARY_64.map((v) => {
+          const regs = baseRegs();
+          const mem = emptyMem();
+          writeMemU64(mem, 32, v); // rsp = SCRATCH_BASE + 32
+          return { regs, flags: ZERO_FLAGS, mem };
+        }),
+    },
+
+    // CONTROL FLOW: JMP / JCC / JMP_INDIRECT / CALL / RET
+    { formId: "jmp/rel", hex: "eb 0a", mode: "branch", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => [{ regs: baseRegs(), flags: ZERO_FLAGS, mem: emptyMem() }] },
+    { formId: "jcc/rel", hex: "7f 0a", mode: "branch", requiredFeatures: LM, flagPolicy: "all", width: 64, buildCases: () => all32FlagCombos().map((flags) => ({ regs: baseRegs(), flags, mem: emptyMem() })) },
+    {
+      formId: "jmp_indirect/r64",
+      hex: "ff e1", // jmp rcx
+      mode: "indirect",
+      requiredFeatures: LM,
+      flagPolicy: "all",
+      width: 64,
+      buildCases: () => {
+        const regs = baseRegs();
+        regs[gprIndex("rcx")] = u64FromLoHi(harnessTakenTargetVa("ff e1"), 0);
+        return [{ regs, flags: ZERO_FLAGS, mem: emptyMem() }];
+      },
+    },
+    {
+      formId: "jmp_indirect/m64",
+      hex: "ff 27", // jmp qword [rdi]
+      mode: "indirect",
+      requiredFeatures: LM,
+      flagPolicy: "all",
+      width: 64,
+      buildCases: () => {
+        const regs = baseRegs();
+        const mem = emptyMem();
+        writeMemU64(mem, 0, u64FromLoHi(harnessTakenTargetVa("ff 27"), 0));
+        return [{ regs, flags: ZERO_FLAGS, mem }];
+      },
+    },
+    {
+      formId: "call/rel",
+      hex: "e8 00 00 00 00", // call +0
+      mode: "call",
+      requiredFeatures: LM,
+      flagPolicy: "all",
+      width: 64,
+      buildCases: () => [{ regs: baseRegs(), flags: ZERO_FLAGS, mem: emptyMem() }],
+    },
+    {
+      formId: "ret",
+      hex: "c3",
+      mode: "ret",
+      requiredFeatures: LM,
+      flagPolicy: "all",
+      width: 64,
+      buildCases: () => {
+        const regs = baseRegs();
+        const mem = emptyMem();
+        writeMemU64(mem, 32, u64FromLoHi(harnessTakenTargetVa("c3"), 0));
+        return [{ regs, flags: ZERO_FLAGS, mem }];
+      },
+    },
+  ];
+
+  return forms;
+}
+
+function compareFlags(
+  spec: FormSpec,
+  inCase: CpuInputCase,
+  modelFlags: X64Flags,
+  cpuFlags: X64Flags,
+): string | null {
+  if (modelFlags.df !== cpuFlags.df) return `DF model=${String(modelFlags.df)} cpu=${String(cpuFlags.df)}`;
+
+  if (spec.flagPolicy === "all" || spec.flagPolicy === "incdec") {
+    if (modelFlags.cf !== cpuFlags.cf) return `CF model=${String(modelFlags.cf)} cpu=${String(cpuFlags.cf)}`;
+    if (modelFlags.pf !== cpuFlags.pf) return `PF model=${String(modelFlags.pf)} cpu=${String(cpuFlags.pf)}`;
+    if (modelFlags.zf !== cpuFlags.zf) return `ZF model=${String(modelFlags.zf)} cpu=${String(cpuFlags.zf)}`;
+    if (modelFlags.sf !== cpuFlags.sf) return `SF model=${String(modelFlags.sf)} cpu=${String(cpuFlags.sf)}`;
+    if (modelFlags.of !== cpuFlags.of) return `OF model=${String(modelFlags.of)} cpu=${String(cpuFlags.of)}`;
+    return null;
+  }
+
+  if (spec.flagPolicy === "imul") {
+    // Per Intel SDM Vol. 2A `IMUL`: CF and OF are defined; SF/ZF/PF/AF are undefined.
+    if (modelFlags.cf !== cpuFlags.cf) return `CF model=${String(modelFlags.cf)} cpu=${String(cpuFlags.cf)}`;
+    if (modelFlags.of !== cpuFlags.of) return `OF model=${String(modelFlags.of)} cpu=${String(cpuFlags.of)}`;
+    return null;
+  }
+
+  const rawCount =
+    spec.shiftCount === "cl" ? inCase.regs[gprIndex("rcx")]!.lo : (spec.shiftCount ?? 0);
+  const maskedCount = spec.width === 64 ? rawCount & 63 : rawCount & 31;
+
+  if (spec.flagPolicy === "shift") {
+    if (maskedCount === 0) {
+      if (modelFlags.cf !== cpuFlags.cf) return `CF(c=0) model=${String(modelFlags.cf)} cpu=${String(cpuFlags.cf)}`;
+      if (modelFlags.pf !== cpuFlags.pf) return `PF(c=0) model=${String(modelFlags.pf)} cpu=${String(cpuFlags.pf)}`;
+      if (modelFlags.zf !== cpuFlags.zf) return `ZF(c=0) model=${String(modelFlags.zf)} cpu=${String(cpuFlags.zf)}`;
+      if (modelFlags.sf !== cpuFlags.sf) return `SF(c=0) model=${String(modelFlags.sf)} cpu=${String(cpuFlags.sf)}`;
+      if (modelFlags.of !== cpuFlags.of) return `OF(c=0) model=${String(modelFlags.of)} cpu=${String(cpuFlags.of)}`;
+      return null;
+    }
+    if (modelFlags.pf !== cpuFlags.pf) return `PF(c=${String(maskedCount)}) model=${String(modelFlags.pf)} cpu=${String(cpuFlags.pf)}`;
+    if (modelFlags.zf !== cpuFlags.zf) return `ZF(c=${String(maskedCount)}) model=${String(modelFlags.zf)} cpu=${String(cpuFlags.zf)}`;
+    if (modelFlags.sf !== cpuFlags.sf) return `SF(c=${String(maskedCount)}) model=${String(modelFlags.sf)} cpu=${String(cpuFlags.sf)}`;
+    // For `sar`, hardware shifts out copies of the sign bit even when count > width; check CF at all counts > 0.
+    // For `shl`/`shr`, Intel SDM defines CF for count <= width (and leaves count > width undefined).
+    const isSar = spec.formId.startsWith("shift/sar_");
+    if ((isSar || maskedCount <= spec.width) && modelFlags.cf !== cpuFlags.cf) {
+      return `CF(c=${String(maskedCount)}) model=${String(modelFlags.cf)} cpu=${String(cpuFlags.cf)}`;
+    }
+    if (maskedCount === 1 && modelFlags.of !== cpuFlags.of) {
+      return `OF(c=1) model=${String(modelFlags.of)} cpu=${String(cpuFlags.of)}`;
+    }
+    return null;
+  }
+
+  // rotate (`rol` / `ror`)
+  if (maskedCount === 0) {
+    if (modelFlags.cf !== cpuFlags.cf) return `CF(c=0) model=${String(modelFlags.cf)} cpu=${String(cpuFlags.cf)}`;
+    if (modelFlags.of !== cpuFlags.of) return `OF(c=0) model=${String(modelFlags.of)} cpu=${String(cpuFlags.of)}`;
+  } else {
+    // Per Intel SDM: CF is defined when count != 0 (and for 8/16-bit rotates when count % width != 0;
+    // when count % width == 0 on 8/16-bit, CF is defined as last bit shifted out = LSB for rol / MSB for ror,
+    // which matches both model and CPU!).
+    if (modelFlags.cf !== cpuFlags.cf) return `CF(c=${String(maskedCount)}) model=${String(modelFlags.cf)} cpu=${String(cpuFlags.cf)}`;
+    if (maskedCount === 1 && modelFlags.of !== cpuFlags.of) {
+      return `OF(c=1) model=${String(modelFlags.of)} cpu=${String(cpuFlags.of)}`;
+    }
+  }
+  if (modelFlags.pf !== cpuFlags.pf) return `PF model=${String(modelFlags.pf)} cpu=${String(cpuFlags.pf)}`;
+  if (modelFlags.zf !== cpuFlags.zf) return `ZF model=${String(modelFlags.zf)} cpu=${String(cpuFlags.zf)}`;
+  if (modelFlags.sf !== cpuFlags.sf) return `SF model=${String(modelFlags.sf)} cpu=${String(cpuFlags.sf)}`;
+  return null;
+}
+
+function decodeOneLifted(hex: string, baseOffset: number = 0): { insn: DecodedInsn; lifted: LiftedInsn } {
+  const bytes = hex.trim().split(/\s+/).map((s) => parseInt(s, 16));
+  const dec = decodeLeaf(bytes);
+  assert.equal(dec.ok, true, dec.ok ? "" : `decodeLeaf failed for '${hex}': ${dec.message}`);
+  assert.equal(dec.insns.length, 1, `expected 1 instruction for '${hex}', got ${String(dec.insns.length)}`);
+  const rawInsn = dec.insns[0] as DecodedInsn;
+  // Adjust offset/branchTarget to match HARNESS_IUT_VA when comparing `call` pushed return address.
+  const insn: DecodedInsn =
+    baseOffset === 0
+      ? rawInsn
+      : {
+          ...rawInsn,
+          offset: baseOffset,
+          branchTarget: rawInsn.branchTarget !== null ? rawInsn.branchTarget + baseOffset : null,
+        };
+  const checked = liftAndCheckX64([insn]);
+  assert.equal(checked.ok, true, checked.ok ? "" : `${hex}: ${checked.mismatches.join("; ")}`);
+  const lifted = checked.lifted[0] as LiftedInsn;
+  assert.equal(lifted.tier, "exact", `${hex} must be exact-tier`);
+  return { insn, lifted };
+}
+
+function verifyFormAgainstRealCpu(spec: FormSpec): number {
+  const baseOffset = spec.mode === "call" ? HARNESS_IUT_VA : 0;
+  const { insn, lifted } = decodeOneLifted(spec.hex, baseOffset);
+  const classified = classifyExactFormId(insn, lifted);
+  assert.equal(
+    classified,
+    spec.formId,
+    `fixture '${spec.hex}' classified as '${String(classified)}', expected '${spec.formId}'`,
+  );
+
+  const cases = spec.buildCases();
+  const cpuOuts = runBatchOnRealCpu(spec.hex, spec.mode, cases);
+  assert.equal(cpuOuts.length, cases.length);
+
+  for (let i = 0; i < cases.length; i++) {
+    const tc = cases[i] as CpuInputCase;
+    const cpu = cpuOuts[i] as (typeof cpuOuts)[number];
+    const modelIn: X64ConcreteState = {
+      regs: tc.regs.map((w) => ({ lo: w.lo >>> 0, hi: w.hi >>> 0 })),
+      flags: { ...tc.flags },
+      mem: new Uint8Array(tc.mem),
+      memBase: u64FromLoHi(CPU_SCRATCH_BASE_LO, 0),
+      rip: baseOffset,
+      halted: false,
+      indirectTarget: null,
+    };
+    const modelRes = evalX64Ir(lifted, modelIn);
+    assert.equal(
+      modelRes.ok,
+      true,
+      modelRes.ok ? "" : `${spec.formId} case ${String(i)} model fault: ${modelRes.message}`,
+    );
+    const model = modelRes.state;
+
+    // 1. Compare all 16 GPRs bit-for-bit.
+    for (let r = 0; r < 16; r++) {
+      // Note: `ret` in `evalX64Ir` sets `halted = true` without popping guest `rsp` (leaf contract),
+      // while the real CPU `ret` pops the return address (`rsp += 8`). Check `ret` explicitly below.
+      if (spec.mode === "ret" && r === gprIndex("rsp")) continue;
+      const m = model.regs[r] as U64Word;
+      const c = cpu.regs[r] as U64Word;
+      if (m.lo !== c.lo || m.hi !== c.hi) {
+        assert.fail(
+          `${spec.formId} (${spec.hex}) case ${String(i)} GPR[${String(r)}] mismatch: ` +
+            `model=${m.hi.toString(16).padStart(8, "0")}_${m.lo.toString(16).padStart(8, "0")} ` +
+            `cpu=${c.hi.toString(16).padStart(8, "0")}_${c.lo.toString(16).padStart(8, "0")}`,
+        );
+      }
+    }
+
+    // 2. Compare all 64 bytes of scratch memory bit-for-bit.
+    for (let b = 0; b < CPU_SCRATCH_SIZE; b++) {
+      if (model.mem[b] !== cpu.mem[b]) {
+        assert.fail(
+          `${spec.formId} (${spec.hex}) case ${String(i)} mem[${String(b)}] mismatch: ` +
+            `model=0x${(model.mem[b] as number).toString(16)} cpu=0x${(cpu.mem[b] as number).toString(16)}`,
+        );
+      }
+    }
+
+    // 3. Compare architecturally defined/preserved flags.
+    const flagDiff = compareFlags(spec, tc, model.flags, cpu.flags);
+    if (flagDiff !== null) {
+      assert.fail(`${spec.formId} (${spec.hex}) case ${String(i)} flag mismatch: ${flagDiff}`);
+    }
+
+    // 4. Compare control-flow outcomes (exact model destination RIP + real-CPU target arrival).
+    if (spec.mode === "branch") {
+      const modelTaken = model.rip !== baseOffset + insn.length;
+      assert.equal(
+        modelTaken,
+        cpu.branchTaken,
+        `${spec.formId} (${spec.hex}) case ${String(i)} branch mismatch: model=${String(modelTaken)} cpu=${String(cpu.branchTaken)}`,
+      );
+      const expectedRip = cpu.branchTaken ? insn.branchTarget : baseOffset + insn.length;
+      assert.equal(
+        model.rip,
+        expectedRip,
+        `${spec.formId} (${spec.hex}) case ${String(i)} destination rip mismatch: model=${String(model.rip)} expected=${String(expectedRip)}`,
+      );
+    } else if (spec.mode === "call") {
+      assert.equal(cpu.branchTaken, true, `${spec.formId}: real CPU did not reach call target`);
+      assert.equal(
+        model.rip,
+        insn.branchTarget,
+        `${spec.formId} (${spec.hex}) case ${String(i)} call target mismatch: model=${String(model.rip)} expected=${String(insn.branchTarget)}`,
+      );
+    } else if (spec.mode === "indirect") {
+      assert.equal(cpu.branchTaken, true, `${spec.formId}: real CPU did not reach indirect target`);
+      const expectedVa = harnessTakenTargetVa(spec.hex);
+      assert.equal(model.indirectTarget?.lo, expectedVa);
+      assert.equal(model.indirectTarget?.hi, 0);
+    } else if (spec.mode === "ret") {
+      assert.equal(model.halted, true);
+      assert.equal(cpu.branchTaken, true, "real CPU ret did not jump to stacked return target");
+      assert.equal(cpu.regs[gprIndex("rsp")]!.lo, (tc.regs[gprIndex("rsp")]!.lo + 8) >>> 0);
+    }
+  }
+
+  return cases.length;
+}
+
+test("step3 CPUID recorded and fail-closed feature gate refuses missing CPU features instead of skipping", () => {
+  const cpuid = probeHostCpuid();
+  assert.equal(cpuid.platform, "linux");
+  assert.equal(cpuid.arch, "x64");
+  assert.ok(cpuid.vendor.length === 12, `unexpected CPUID vendor: ${cpuid.vendor}`);
+  assert.equal(cpuid.features.lm, true, "host CPU must advertise Long Mode (LM)");
+  assert.equal(cpuid.features.cmov, true, "host CPU must advertise CMOV");
+  assert.equal(cpuid.features.sse2, true, "host CPU must advertise SSE2");
+
+  // Every modeled form must be supported by host CPUID (fails closed if any feature is absent).
+  const catalog = buildFormCatalog();
+  const hostCheck = checkCpuFeatures(cpuid, catalog);
+  assert.equal(
+    hostCheck.ok,
+    true,
+    hostCheck.ok
+      ? ""
+      : `missing host CPU features: ${hostCheck.missing.map((m) => `${m.formId}(${m.missingFeatures.join(",")})`).join("; ")}`,
+  );
+
+  // Verify missing AVX-512 features fail closed (never skip) and report exact untested forms.
+  const avx512Forms = [
+    { formId: "evex_cmp/vpcmpeqb", requiredFeatures: ["avx512f", "avx512bw", "avx512vl", "osAvx512"] as const },
+    { formId: "evex_cmp/vptestmb", requiredFeatures: ["avx512f", "avx512bw", "avx512vl", "osAvx512"] as const },
+    { formId: "evex_mov/vmovdqu8", requiredFeatures: ["avx512f", "avx512bw", "avx512vl", "osAvx512"] as const },
+    { formId: "evex_movmask/vpmovb2m", requiredFeatures: ["avx512f", "avx512bw", "avx512vl", "osAvx512"] as const },
+    { formId: "evex_arith/vpaddb", requiredFeatures: ["avx512f", "avx512bw", "avx512vl", "osAvx512"] as const },
+  ];
+  const noAvx512Cpuid: CpuidRecord = {
+    ...cpuid,
+    features: {
+      ...cpuid.features,
+      avx512f: false,
+      avx512bw: false,
+      avx512vl: false,
+      osAvx512: false,
+    },
+  };
+  const missingCheck = checkCpuFeatures(noAvx512Cpuid, avx512Forms);
+  assert.equal(missingCheck.ok, false, "missing AVX-512 features must fail, never skip");
+  assert.equal(missingCheck.missing.length, avx512Forms.length);
+  assert.deepEqual(
+    missingCheck.missing.map((m) => m.formId),
+    avx512Forms.map((f) => f.formId),
+  );
+  for (const m of missingCheck.missing) {
+    assert.deepEqual(m.missingFeatures, ["avx512f", "avx512bw", "avx512vl", "osAvx512"]);
+  }
+});
+
+test("step3 model vs real x86-64 CPU: 100% of EXACT_X64_FORM_IDS verified with 0 mismatches (boundary + exhaustive 8-bit)", () => {
+  const cpuid = probeHostCpuid();
+  const catalog = buildFormCatalog();
+  const featCheck = checkCpuFeatures(cpuid, catalog);
+  assert.equal(
+    featCheck.ok,
+    true,
+    featCheck.ok
+      ? ""
+      : `host CPU lacks required features: ${featCheck.missing.map((m) => `${m.formId}(${m.missingFeatures.join(",")})`).join("; ")}`,
+  );
+
+  // Enforce exact 1-to-1 coverage of every form ID in EXACT_X64_FORM_IDS.
+  const covered = new Set<string>();
+  let totalExecutions = 0;
+  for (const spec of catalog) {
+    assert.equal(covered.has(spec.formId), false, `duplicate formId in catalog: ${spec.formId}`);
+    totalExecutions += verifyFormAgainstRealCpu(spec);
+    covered.add(spec.formId);
+  }
+
+  const untested = EXACT_X64_FORM_IDS.filter((id) => !covered.has(id));
+  assert.deepEqual(untested, [], `untested exact-tier forms: ${untested.join(", ")}`);
+  assert.equal(covered.size, EXACT_X64_FORM_IDS.length);
+  assert.ok(totalExecutions >= 500000, `expected >= 500,000 real-CPU executions, got ${String(totalExecutions)}`);
+});
+
+test("step3 model vs real x86-64 CPU: all 16 condition codes (jcc, setcc, cmovcc) + push/pop rsp + rip-relative lea", () => {
+  const flags32 = all32FlagCombos();
+  const mem = emptyMem();
+
+  // All 16 condition codes: 0x70..0x7f (jcc), 0x0f 0x90..0x9f (setcc), 0x0f 0x40..0x4f (cmovcc)
+  for (let cc = 0; cc < 16; cc++) {
+    const jccHex = `${(0x70 + cc).toString(16)} 0a`;
+    const setccHex = `0f ${(0x90 + cc).toString(16)} c0`;
+    const cmov32Hex = `0f ${(0x40 + cc).toString(16)} c3`; // 32-bit cmov: zero-extends even when false!
+    const cmov64Hex = `48 0f ${(0x40 + cc).toString(16)} c3`;
+
+    for (const entry of [
+      { formId: "jcc/rel", hex: jccHex, mode: "branch" as const, width: 64 as const },
+      { formId: "setcc/r8", hex: setccHex, mode: "linear" as const, width: 8 as const },
+      { formId: "cmovcc/r32_r32", hex: cmov32Hex, mode: "linear" as const, width: 32 as const },
+      { formId: "cmovcc/r64_r64", hex: cmov64Hex, mode: "linear" as const, width: 64 as const },
+    ]) {
+      verifyFormAgainstRealCpu({
+        ...entry,
+        requiredFeatures: ["lm", "cmov"],
+        flagPolicy: "all",
+        buildCases: () => flags32.map((flags) => ({ regs: baseRegs(), flags, mem })),
+      });
+    }
+  }
+
+  // Edge cases: `push rsp` (54), `pop rsp` (5c), and RIP-relative `lea rax, [rip + 0x10]` (48 8d 05 10 00 00 00)!
+  verifyFormAgainstRealCpu({
+    formId: "push/r64",
+    hex: "54",
+    mode: "linear",
+    requiredFeatures: ["lm"],
+    flagPolicy: "all",
+    width: 64,
+    buildCases: () => [{ regs: baseRegs(), flags: ZERO_FLAGS, mem: emptyMem() }],
+  });
+  verifyFormAgainstRealCpu({
+    formId: "pop/r64",
+    hex: "5c",
+    mode: "linear",
+    requiredFeatures: ["lm"],
+    flagPolicy: "all",
+    width: 64,
+    buildCases: () => {
+      const m = emptyMem();
+      writeMemU64(m, 32, u64FromLoHi(CPU_SCRATCH_BASE_LO + 16, 0));
+      return [{ regs: baseRegs(), flags: ZERO_FLAGS, mem: m }];
+    },
+  });
+  // RIP-relative `lea rax, [rip + 0x10]` at HARNESS_IUT_VA: verify exact hardware RIP + len + disp!
+  {
+    const hex = "48 8d 05 10 00 00 00"; // 7 bytes
+    const { lifted } = decodeOneLifted(hex, HARNESS_IUT_VA);
+    const tc: CpuInputCase = { regs: baseRegs(), flags: ZERO_FLAGS, mem: emptyMem() };
+    const cpu = runBatchOnRealCpu(hex, "linear", [tc])[0]!;
+    const modelRes = evalX64Ir(lifted, {
+      regs: tc.regs.map((w) => ({ lo: w.lo, hi: w.hi })),
+      flags: { ...tc.flags },
+      mem: new Uint8Array(tc.mem),
+      memBase: u64FromLoHi(CPU_SCRATCH_BASE_LO, 0),
+      rip: HARNESS_IUT_VA,
+      halted: false,
+      indirectTarget: null,
+    });
+    assert.equal(modelRes.ok, true);
+    assert.deepEqual(modelRes.state.regs[gprIndex("rax")], cpu.regs[gprIndex("rax")]);
+    assert.equal(cpu.regs[gprIndex("rax")]!.lo, HARNESS_IUT_VA + 7 + 0x10);
+  }
+});
+
+test("step3 negative: comparator catches injected 1-bit register and flag disagreements against real CPU", () => {
+  const tc: CpuInputCase = { regs: baseRegs(), flags: ZERO_FLAGS, mem: emptyMem() };
+  tc.regs[gprIndex("rax")] = u64FromLoHi(0x7f, 0);
+  tc.regs[gprIndex("rbx")] = u64FromLoHi(0x01, 0);
+  const cpu = runBatchOnRealCpu("00 d8", "linear", [tc])[0]!; // add al, bl -> 0x80, OF=1, SF=1
+  const badFlags: X64Flags = { ...cpu.flags, of: !cpu.flags.of };
+  const diff = compareFlags(
+    { formId: "alu/add_r8_r8", hex: "00 d8", mode: "linear", requiredFeatures: ["lm"], flagPolicy: "all", width: 8, buildCases: () => [] },
+    tc,
+    badFlags,
+    cpu.flags,
+  );
+  assert.ok(diff !== null && diff.startsWith("OF "), `expected OF mismatch, got ${String(diff)}`);
+});
+
+test("step3 catalog completeness: every exact-tier instruction across all 83 catalog bundles maps to a tested EXACT_X64_FORM_IDS entry", () => {
+  const known = new Set(EXACT_X64_FORM_IDS);
+  const walk = (dir: string, out: string[] = []): string[] => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p, out);
+      else if (e.name.endsWith(".hex") && !p.includes("aarch64") && !p.includes("arm64") && !p.includes("wasm") && !p.includes("rodata")) {
+        out.push(p);
+      }
+    }
+    return out;
+  };
+  const files = walk(join(ROOT, "catalog")).sort();
+  let exactCount = 0;
+  for (const f of files) {
+    const parsed = parseHexInput(readFileSync(f, "utf8"));
+    assert.equal(parsed.ok, true);
+    const dec = decodeLeaf(parsed.bytes);
+    assert.equal(dec.ok, true);
+    const lifted = liftAndCheckX64(dec.insns);
+    assert.equal(lifted.ok, true);
+    for (let i = 0; i < dec.insns.length; i++) {
+      const insn = dec.insns[i] as DecodedInsn;
+      const item = lifted.lifted[i] as LiftedInsn;
+      if (item.tier !== "exact") continue;
+      exactCount += 1;
+      const id = classifyExactFormId(insn, item);
+      assert.ok(id !== null && known.has(id), `${f} @${String(insn.offset)} (${insn.opClass}/${insn.opName}): unclassified form ${String(id)}`);
+    }
+  }
+  assert.equal(exactCount, 2039);
+});

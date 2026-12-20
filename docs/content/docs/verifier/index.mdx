@@ -9,10 +9,12 @@ related:
   - /docs/verifier/third-decoder
 ---
 
-`verifyLeaf` (`src/verify/index.ts`) decides whether a byte sequence satisfies `zerolang-leaf-v1`.
-The verifier is fail-closed. Any encoding, control-flow edge, loop, stack state, or memory access it
-cannot prove safe is a rejection with exit status `1`, an exact `code`, `offset`, `bytesHex`, and
-`violatedInvariant`.
+`verifyLeaf` (`src/verify/index.ts`) decides whether a byte sequence satisfies its active ISA profile
+(`zerolang-leaf-v1` on `linux-x86_64`, `zerolang-leaf-arm64-v1` on `linux-aarch64`, or extended
+profiles including `zerolang-func-v2`, `zerolang-simd-v1`, `zerolang-module-v1`, `zerolang-avx2-v1`,
+`zerolang-avx512-v1`, and `zerolang-neon-arm64-v1`). The verifier is fail-closed. Any encoding,
+control-flow edge, loop, stack state, or memory access it cannot prove safe is a rejection with exit
+status `1`, an exact `code`, `offset`, `bytesHex`, and `violatedInvariant`.
 
 ## Three-stage verification pipeline
 
@@ -73,26 +75,28 @@ refuses them. A later profile replaces the verdict function instead of loosening
   </svg>
 </Figure>
 
-## Active leaf profile (`zerolang-leaf-v1`)
+## Active leaf profiles (`zerolang-leaf-v1` and `zerolang-leaf-arm64-v1`)
 
-`LEAF_PROFILE` in `src/verify/isa-profile.ts` fixes the numeric and ABI bounds enforced on every
-standalone `verify-leaf` call and every project range check.
+`LEAF_PROFILE` (`src/verify/isa-profile.ts`) and `LEAF_ARM64_PROFILE` (`src/verify/isa-arm64.ts`)
+fix the numeric and ABI bounds enforced on standalone `verify-leaf` calls and project range checks.
 
-| Parameter | Value | Enforcement |
+| Parameter | `linux-x86_64` (`zerolang-leaf-v1`) | `linux-aarch64` (`zerolang-leaf-arm64-v1`) |
 | --- | --- | --- |
-| `id` / `abi` | `zerolang-leaf-v1` | Recorded in every verifier report and authenticated receipt |
-| `target` | `linux-x86_64` | Single target profile |
-| `maxLeafBytes` | <Num>128</Num> | Refused with `capacity-overflow` above 128 bytes |
-| `maxInputBytes` | <Num>4096</Num> | Entry `rsi` starts at `[0, 4096]`, and no buffer offset plus width may exceed it |
-| `maxStackBytes` | <Num>64</Num> | Callee-saved push/pop and call stack budget |
-| `maxFrameBytes` | <Num>64</Num> | Deepest frame below the entry `rsp`, pushed slots and locals together |
-| `maxLocalBytes` | <Num>0</Num> | No explicit frame: `rsp` moves only through `push` and `pop` |
-| `redZoneBytes` | <Num>128</Num> | Red zone below the current `rsp` a leaf may spill into |
-| `allowedSideEffects` | `["pure"]` | Direct calls to non-pure routines fail with `capability-denied` |
-| `trapByte` | `0xCC` | Required in every unused `[used_length, capacity)` project range byte |
-| Input registers | `rdi` (ptr), `rsi` (len) | Read-only buffer `buf[0 .. rsi - 1]` |
-| Return register | `rax` | 64-bit signed integer returned to caller |
-| Callee-saved registers | `rbx`, `rbp`, `r12`–`r15` | Must hold their entry values on every `ret` |
+| `maxLeafBytes` | <Num>128</Num> | <Num>128</Num> (4-byte aligned A64 words) |
+| `maxInputBytes` | <Num>4096</Num> | <Num>4096</Num> |
+| `maxStackBytes` | <Num>64</Num> | <Num>64</Num> (16-byte aligned `sp`) |
+| `redZoneBytes` | <Num>128</Num> | <Num>0</Num> |
+| `allowedSideEffects` | `["pure"]` | `["pure"]` |
+| `trapPattern` | `0xCC` | `00 00 20 d4` (`brk #0`) |
+| Input registers | `rdi` (ptr), `rsi` (len) | `x0` (ptr), `x1` (len) |
+| Return register | `rax` | `x0` |
+| Callee-saved registers | `rbx`, `rbp`, `r12`–`r15` | `x19`–`x29`, `x30` (`lr`), `sp` (`x18` forbidden) |
+| Second decoder | `builtin-x64` (`oracle-x64.ts`) | `builtin-arm64` (`oracle-arm64.ts`) |
+
+Extended x86-64 profiles add explicit stack frames (`zerolang-func-v2`), SSE2 (`zerolang-simd-v1`),
+multi-routine modules (`zerolang-module-v1`), AVX2 (`zerolang-avx2-v1`), and AVX-512
+(`zerolang-avx512-v1`). On AArch64, `zerolang-neon-arm64-v1` adds NEON and scalar floating-point
+instructions for routines up to 4,096 bytes.
 
 ## Static versus runtime proof boundary
 
@@ -107,10 +111,15 @@ Verification and isolated guest execution enforce complementary guarantees.
 | Syscalls and host access | Raw `syscall` and `int` refused in leaf profile | Linux namespaces, Landlock filesystem rules, and `seccomp-bpf` allowlist |
 | Functional correctness | Not proved statically | Checked against `tests/public.json`, hidden differential oracles, and `--predict` traces |
 
-## Current limits
+## Whole-project verification and auditing
 
-- `verifyLeaf` checks single `zerolang-leaf-v1` ranges up to 128 bytes with one read-only input
-  buffer (`buf`). Multi-region writable buffers, explicit `sub rsp, imm` stack frames, SIMD
-  encodings, and whole-program ELF64 static verification are not implemented yet.
-- Project commands (`create`, `edit`, `test`) verify every range and its `0xCC` slack, but do not
-  yet pass a `--calls` table to `verifyLeaf`.
+- `zero verify --project <dir>` checks the static ELF64 image (`verify-elf`), every authored range,
+  every placed catalog bundle (`zero catalog place`), and `exceptions.json` (`zero audit`) in one
+  pass.
+- `zero infer-contract` infers and verifies a `zerolang-contract-v1` contract from machine-code
+  bytes on `linux-x86_64` or `linux-aarch64`.
+- Project commands (`new`, `create`, `edit`, `write`, `test`) verify every range, its trap slack,
+  and any placed catalog bundles pinned with `zero catalog place`.
+- For functional-correctness proofs beyond memory and control-flow safety, opt-in
+  `--experimental=prove` emits SMT-LIB2 verification conditions for `linux-x86_64` and `wasm32`
+  routines (`docs/experimental/prove.md`).

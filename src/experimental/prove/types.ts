@@ -80,6 +80,7 @@ export type SpecExpr =
   | { op: "let"; name: string }
   | { op: "acc" }
   | { op: "elem" }
+  | { op: "elem2" }
   | { op: "lit"; sort: SpecSort; raw: string; value: U65; boolValue: boolean }
   | { op: "bin"; binOp: SpecBinaryOp; a: SpecExpr; b: SpecExpr }
   | { op: "bitnot"; x: SpecExpr }
@@ -108,10 +109,58 @@ export type SpecFold = {
   name: string;
   elem: "u8" | "u64le";
   ptr: string;
+  ptr2?: string | null;
   count: string;
   init: SpecExpr;
   step: SpecExpr;
   sort: SpecSort;
+};
+
+export type SpecSecretScope = "value" | "pointee" | "both";
+
+export type SpecSecretClassification = "public" | "secret" | "declassified";
+
+export type SpecSecretParam = {
+  name: string;
+  scope: SpecSecretScope;
+};
+
+export type SpecSecretReturn = {
+  name: string;
+  classification: SpecSecretClassification;
+  reason: string | null;
+};
+
+export type SpecByteSpanRef =
+  | { kind: "const"; value: number }
+  | { kind: "param"; name: string };
+
+export type SpecSecretOutput = {
+  ptr: string;
+  offBytes: SpecByteSpanRef;
+  lenBytes: SpecByteSpanRef;
+  classification: "secret" | "declassified";
+  reason: string | null;
+};
+
+export type SpecSecretEraseMemory = {
+  ptr: string;
+  offBytes: SpecByteSpanRef;
+  lenBytes: SpecByteSpanRef;
+};
+
+export type SpecSecretErase = {
+  registers: "all_non_return";
+  flags: true;
+  stack: "allocated_and_red_zone";
+  memory: SpecSecretEraseMemory[];
+};
+
+export type SpecSecrets = {
+  params: SpecSecretParam[];
+  returns: SpecSecretReturn[];
+  outputs: SpecSecretOutput[];
+  erase: SpecSecretErase;
 };
 
 export type RoutineSpec = {
@@ -123,9 +172,11 @@ export type RoutineSpec = {
   folds: SpecFold[];
   requires: SpecExpr[];
   ensures: SpecExpr[];
+  secrets?: SpecSecrets | null;
   stackBytes: number;
   redZoneBytes: number;
   disjointPairs: [string, string][];
+  contractPreserves?: string[];
 };
 
 export type SpecParseFailure = {

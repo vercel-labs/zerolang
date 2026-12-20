@@ -9,10 +9,11 @@ related:
   - /docs/reference/failure-codes
 ---
 
-`zero lsp` serves one hex document at a time over stdio, as a JSON-RPC 2.0 server. It reads the
-bytes an open document holds and the annotations it writes, and it answers with the same analyses
-the command line runs. It writes no file, changes no byte, and keeps no state beyond the documents
-that are open.
+`zero lsp [--target <target>]` serves one hex document at a time over stdio, as a JSON-RPC 2.0
+server. `--target` defaults to `linux-x86_64` and also accepts `linux-aarch64`. It reads the bytes
+an open document holds and the annotations it writes, and it answers with the same analyses the
+command line runs. It writes no file, changes no byte, and keeps no state beyond the documents that
+are open.
 
 | Method | Kind | Answer |
 | --- | --- | --- |
@@ -67,10 +68,10 @@ Neither section is an edit. The bytes belong to the author.
 ## Offset previews
 
 Select a run of whole instructions and ask for code actions. The server offers one action per
-length change it previews, `-4`, `-2`, `-1`, `1`, `2`, and `4` bytes, titled with the span's
-length and its new length. A change that would make the span shorter than zero bytes is left
-out, so a two-byte selection offers five actions. An action carries a command and no edit, so
-choosing one changes no document.
+length change it previews (`-4`, `-2`, `-1`, `1`, `2`, and `4` bytes on x86-64, or 4-byte aligned
+multiples on `linux-aarch64`), titled with the span's length and its new length. A change that would
+make the span shorter than zero bytes is left out, so a two-byte x86-64 selection offers five
+actions. An action carries a command and no edit, so choosing one changes no document.
 
 The command is `zero.offsetPreview`. Its argument is the span, in document byte offsets, and the
 change:

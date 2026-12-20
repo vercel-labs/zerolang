@@ -1027,3 +1027,278 @@ export function liftAndCheckX64(
   }
   return { ok: true, lifted };
 }
+
+/**
+ * Exhaustive list of every `exact`-tier x86-64 instruction form produced by `liftX64Insn`.
+ * Step 3 (model vs real CPU) verifies every single form ID against real hardware so no
+ * modeled form can be left untested.
+ */
+export const EXACT_X64_FORM_IDS: readonly string[] = [
+  "nop",
+  "pause",
+  "cet_endbr",
+  "flags/clc",
+  "flags/stc",
+  "flags/cld",
+  "flags/std",
+  "mov/r8_r8",
+  "mov/h8_h8",
+  "mov/r16_r16",
+  "mov/r32_r32",
+  "mov/r64_r64",
+  "mov/r8_m8",
+  "mov/r16_m16",
+  "mov/r32_m32",
+  "mov/r64_m64",
+  "mov/m8_r8",
+  "mov/m16_r16",
+  "mov/m32_r32",
+  "mov/m64_r64",
+  "mov/r8_imm",
+  "mov/h8_imm",
+  "mov/r16_imm",
+  "mov/r32_imm",
+  "mov/r64_imm",
+  "mov/m8_imm",
+  "mov/m16_imm",
+  "mov/m32_imm",
+  "mov/m64_imm",
+  "movzx/r_r8",
+  "movzx/r_r16",
+  "movzx/r_m8",
+  "movzx/r_m16",
+  "movsx/r_r8",
+  "movsx/r_r16",
+  "movsx/r_r32",
+  "movsx/r_m8",
+  "movsx/r_m16",
+  "movsx/r_m32",
+  "lea/r32_m",
+  "lea/r64_m",
+  "xchg/r8_r8",
+  "xchg/r16_r16",
+  "xchg/r32_r32",
+  "xchg/r64_r64",
+  "bswap/r32",
+  "bswap/r64",
+  "cdq/cwd",
+  "cdq/cdq",
+  "cdq/cqo",
+  "alu/add_r8_r8",
+  "alu/add_r16_r16",
+  "alu/add_r32_r32",
+  "alu/add_r64_r64",
+  "alu/add_r_imm",
+  "alu/add_r_m",
+  "alu/add_m_r",
+  "alu/add_m_imm",
+  "alu/sub_r8_r8",
+  "alu/sub_r16_r16",
+  "alu/sub_r32_r32",
+  "alu/sub_r64_r64",
+  "alu/sub_r_imm",
+  "alu/sub_r_m",
+  "alu/sub_m_r",
+  "alu/sub_m_imm",
+  "alu/and_r8_r8",
+  "alu/and_r16_r16",
+  "alu/and_r32_r32",
+  "alu/and_r64_r64",
+  "alu/and_r_imm",
+  "alu/and_r_m",
+  "alu/and_m_r",
+  "alu/and_m_imm",
+  "alu/or_r8_r8",
+  "alu/or_r16_r16",
+  "alu/or_r32_r32",
+  "alu/or_r64_r64",
+  "alu/or_r_imm",
+  "alu/or_r_m",
+  "alu/or_m_r",
+  "alu/or_m_imm",
+  "alu/xor_r8_r8",
+  "alu/xor_r16_r16",
+  "alu/xor_r32_r32",
+  "alu/xor_r64_r64",
+  "alu/xor_r_imm",
+  "alu/xor_r_m",
+  "alu/xor_m_r",
+  "alu/xor_m_imm",
+  "cmp/r8_r8",
+  "cmp/r16_r16",
+  "cmp/r32_r32",
+  "cmp/r64_r64",
+  "cmp/r_imm",
+  "cmp/r_m",
+  "cmp/m_r",
+  "cmp/m_imm",
+  "test/r8_r8",
+  "test/r16_r16",
+  "test/r32_r32",
+  "test/r64_r64",
+  "test/r_imm",
+  "test/m_r",
+  "test/m_imm",
+  "incdec/inc_r8",
+  "incdec/inc_h8",
+  "incdec/inc_r16",
+  "incdec/inc_r32",
+  "incdec/inc_r64",
+  "incdec/inc_m",
+  "incdec/dec_r8",
+  "incdec/dec_r16",
+  "incdec/dec_r32",
+  "incdec/dec_r64",
+  "incdec/dec_m",
+  "unary/neg_r8",
+  "unary/neg_r16",
+  "unary/neg_r32",
+  "unary/neg_r64",
+  "unary/neg_m",
+  "unary/not_r8",
+  "unary/not_r16",
+  "unary/not_r32",
+  "unary/not_r64",
+  "unary/not_m",
+  "shift/shl_r8_cl",
+  "shift/shl_r16_cl",
+  "shift/shl_r32_cl",
+  "shift/shl_r64_cl",
+  "shift/shl_r_imm",
+  "shift/shl_m_imm",
+  "shift/shr_r8_cl",
+  "shift/shr_r16_cl",
+  "shift/shr_r32_cl",
+  "shift/shr_r64_cl",
+  "shift/shr_r_imm",
+  "shift/shr_m_imm",
+  "shift/sar_r8_cl",
+  "shift/sar_r16_cl",
+  "shift/sar_r32_cl",
+  "shift/sar_r64_cl",
+  "shift/sar_r_imm",
+  "shift/sar_m_imm",
+  "rotate/rol_r8_cl",
+  "rotate/rol_r16_cl",
+  "rotate/rol_r32_cl",
+  "rotate/rol_r64_cl",
+  "rotate/rol_r_imm",
+  "rotate/rol_r_1",
+  "rotate/rol_m_imm",
+  "rotate/ror_r8_cl",
+  "rotate/ror_r16_cl",
+  "rotate/ror_r32_cl",
+  "rotate/ror_r64_cl",
+  "rotate/ror_r_imm",
+  "rotate/ror_r_1",
+  "rotate/ror_m_imm",
+  "imul/2op_r16_r16",
+  "imul/2op_r32_r32",
+  "imul/2op_r64_r64",
+  "imul/2op_r_m",
+  "imul/3op_r16_r16_imm",
+  "imul/3op_r32_r32_imm",
+  "imul/3op_r64_r64_imm",
+  "imul/3op_r_m_imm",
+  "cmovcc/r16_r16",
+  "cmovcc/r32_r32",
+  "cmovcc/r64_r64",
+  "cmovcc/r_m",
+  "setcc/r8",
+  "setcc/m8",
+  "push/r64",
+  "pop/r64",
+  "jmp/rel",
+  "jcc/rel",
+  "jmp_indirect/r64",
+  "jmp_indirect/m64",
+  "call/rel",
+  "ret",
+];
+
+/** Classifies any `exact`-tier decoded/lifted instruction into its canonical form ID in `EXACT_X64_FORM_IDS`. */
+export function classifyExactFormId(insn: DecodedInsn, lifted: LiftedInsn): string | null {
+  if (lifted.tier !== "exact") return null;
+  const w = insn.opWidth;
+  const sw = insn.srcWidth;
+  const hasMem = insn.memAccess.length > 0;
+  const hasDst = insn.dstReg !== null;
+  const hasSrc = insn.srcReg !== null;
+
+  if (insn.opClass === "nop" || insn.opClass === "pause" || insn.opClass === "cet_endbr") return insn.opClass;
+  if (insn.opClass === "flags") return `flags/${insn.opName}`;
+  if (insn.opClass === "ret") return "ret";
+  if (insn.opClass === "jmp") return "jmp/rel";
+  if (insn.opClass === "jcc") return "jcc/rel";
+  if (insn.opClass === "call") return "call/rel";
+  if (insn.opClass === "jmp_indirect") return hasMem ? "jmp_indirect/m64" : "jmp_indirect/r64";
+  if (insn.opClass === "push") return "push/r64";
+  if (insn.opClass === "pop") return "pop/r64";
+  if (insn.opClass === "bswap") return `bswap/r${String(w)}`;
+  if (insn.opClass === "cdq") return `cdq/${insn.opName}`;
+  if (insn.opClass === "lea") return `lea/r${String(w)}_m`;
+  if (insn.opClass === "setcc") return hasMem ? "setcc/m8" : "setcc/r8";
+  if (insn.opClass === "cmovcc") return hasMem ? "cmovcc/r_m" : `cmovcc/r${String(w)}_r${String(w)}`;
+  if (insn.opClass === "xchg") return hasMem ? "xchg/r64_m64" : `xchg/r${String(w)}_r${String(w)}`;
+  if (insn.opClass === "movzx" || insn.opClass === "movsx") {
+    return `${insn.opClass}/r_${hasMem ? "m" : "r"}${String(sw)}`;
+  }
+  if (insn.opClass === "mov") {
+    if (hasDst && hasSrc && !hasMem) {
+      if (w === 8 && (insn.dstSubReg === "high8" || insn.srcSubReg === "high8")) return "mov/h8_h8";
+      return `mov/r${String(w)}_r${String(w)}`;
+    }
+    if (hasDst && !hasSrc && hasMem) return `mov/r${String(w)}_m${String(w)}`;
+    if (!hasDst && hasSrc && hasMem) return `mov/m${String(w)}_r${String(w)}`;
+    if (hasDst && !hasSrc && !hasMem) {
+      if (w === 8 && insn.dstSubReg === "high8") return "mov/h8_imm";
+      return `mov/r${String(w)}_imm`;
+    }
+    return `mov/m${String(w)}_imm`;
+  }
+  if (insn.opClass === "alu") {
+    if (hasDst && hasSrc && !hasMem) return `alu/${insn.opName}_r${String(w)}_r${String(w)}`;
+    if (hasDst && !hasSrc && !hasMem) return `alu/${insn.opName}_r_imm`;
+    if (hasDst && hasMem) return `alu/${insn.opName}_r_m`;
+    if (!hasDst && hasSrc && hasMem) return `alu/${insn.opName}_m_r`;
+    return `alu/${insn.opName}_m_imm`;
+  }
+  if (insn.opClass === "cmp") {
+    if (hasDst && hasSrc && !hasMem) return `cmp/r${String(w)}_r${String(w)}`;
+    if (hasDst && !hasSrc && !hasMem) return "cmp/r_imm";
+    if (hasDst && hasMem) return "cmp/r_m";
+    if (!hasDst && hasSrc && hasMem) return "cmp/m_r";
+    return "cmp/m_imm";
+  }
+  if (insn.opClass === "test") {
+    if (hasDst && hasSrc && !hasMem) return `test/r${String(w)}_r${String(w)}`;
+    if (hasDst && !hasSrc && !hasMem) return "test/r_imm";
+    if (!hasDst && hasSrc && hasMem) return "test/m_r";
+    return "test/m_imm";
+  }
+  if (insn.opClass === "incdec") {
+    if (hasMem) return `incdec/${insn.opName}_m`;
+    if (insn.opName === "inc" && w === 8 && insn.dstSubReg === "high8") return "incdec/inc_h8";
+    return `incdec/${insn.opName}_r${String(w)}`;
+  }
+  if (insn.opClass === "unary") {
+    if (hasMem) return `unary/${insn.opName}_m`;
+    return `unary/${insn.opName}_r${String(w)}`;
+  }
+  if (insn.opClass === "shift" || insn.opClass === "rotate") {
+    const opc = firstOpcodeByte(insn.bytesHex);
+    const isCl = opc === 0xd2 || opc === 0xd3;
+    const isOne = opc === 0xd0 || opc === 0xd1;
+    if (hasMem) return `${insn.opClass}/${insn.opName}_m_imm`;
+    if (isCl) return `${insn.opClass}/${insn.opName}_r${String(w)}_cl`;
+    if (insn.opClass === "rotate" && isOne) return `rotate/${insn.opName}_r_1`;
+    return `${insn.opClass}/${insn.opName}_r_imm`;
+  }
+  if (insn.opClass === "imul") {
+    if (insn.immediate !== null) {
+      return hasMem ? "imul/3op_r_m_imm" : `imul/3op_r${String(w)}_r${String(w)}_imm`;
+    }
+    return hasMem ? "imul/2op_r_m" : `imul/2op_r${String(w)}_r${String(w)}`;
+  }
+  return null;
+}
