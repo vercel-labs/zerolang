@@ -32,6 +32,16 @@
       "name": "b2",
       "kind": "int",
       "sort": "u8"
+    },
+    {
+      "name": "end",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "p2",
+      "kind": "int",
+      "sort": "u64"
     }
   ],
   "returns": [
@@ -101,6 +111,42 @@
       "b": {
         "op": "param",
         "name": "p"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "param",
+        "name": "end"
+      },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "param",
+          "name": "p"
+        },
+        "b": {
+          "op": "param",
+          "name": "len"
+        }
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "param",
+        "name": "p2"
+      },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "param",
+          "name": "p"
+        },
+        "b": {
+          "op": "param",
+          "name": "off2"
+        }
       }
     }
   ],

@@ -68,6 +68,21 @@
       "elem": "u8",
       "access": "read",
       "fixed_span": 16
+    },
+    {
+      "name": "acc",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "zero_b",
+      "kind": "int",
+      "sort": "u8"
+    },
+    {
+      "name": "mask15_b",
+      "kind": "int",
+      "sort": "u8"
     }
   ],
   "returns": [
@@ -109,6 +124,42 @@
           }
         }
       ]
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "param",
+        "name": "acc"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "param",
+        "name": "zero_b"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u8",
+        "v": 0
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "param",
+        "name": "mask15_b"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u8",
+        "v": 15
+      }
     }
   ],
   "ensures": [

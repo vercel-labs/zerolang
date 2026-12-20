@@ -113,6 +113,81 @@ const VALID_X64_REGS: readonly string[] = [
 
 const VALID_X64_FLAGS: readonly string[] = ["cf", "zf", "sf", "of"];
 
+export type ExtendedParamLoc =
+  | { kind: "vec_lane0"; vecIdx: number; key: string }
+  | { kind: "vec_splat8"; vecIdx: number; key: string }
+  | { kind: "vec_lut16"; vecIdx: number; key: string }
+  | { kind: "stack_u8"; disp: number; key: string };
+
+export function parseExtendedParamLoc(raw: string): ExtendedParamLoc | null {
+  if (raw.startsWith("stack:+")) {
+    const numStr = raw.slice(7);
+    if (numStr.length === 0 || !/^\d+$/.test(numStr)) return null;
+    const disp = Number(numStr);
+    if (!Number.isInteger(disp) || disp < 0 || disp > 4096) return null;
+    return { kind: "stack_u8", disp, key: "stack:" + String(disp) };
+  }
+  const colon = raw.indexOf(":");
+  if (colon <= 0) return null;
+  const regPart = raw.slice(0, colon);
+  const mode = raw.slice(colon + 1);
+  const vecIdx = parseVecRegIndex(regPart);
+  if (vecIdx < 0) return null;
+  if (mode === "lane0" && regPart.startsWith("xmm")) {
+    return { kind: "vec_lane0", vecIdx, key: "vec:" + String(vecIdx) };
+  }
+  if (mode === "splat8") {
+    return { kind: "vec_splat8", vecIdx, key: "vec:" + String(vecIdx) };
+  }
+  if (mode === "lut16" && regPart.startsWith("zmm")) {
+    return { kind: "vec_lut16", vecIdx, key: "vec:" + String(vecIdx) };
+  }
+  return null;
+}
+
+function exprUsesPostState(e: SpecExpr): boolean {
+  switch (e.op) {
+    case "reg":
+    case "flag":
+      return true;
+    case "load":
+      return e.mem === "post" || exprUsesPostState(e.off);
+    case "lit":
+    case "param":
+    case "result":
+    case "var":
+    case "let":
+    case "acc":
+    case "elem":
+    case "mem_unchanged_all":
+      return false;
+    case "not":
+    case "bitnot":
+    case "zext":
+    case "trunc":
+      return exprUsesPostState(e.x);
+    case "and":
+    case "or":
+      for (let i = 0; i < e.args.length; i++) {
+        if (exprUsesPostState(e.args[i] as SpecExpr)) return true;
+      }
+      return false;
+    case "ite":
+      return exprUsesPostState(e.cond) || exprUsesPostState(e.thenExpr) || exprUsesPostState(e.elseExpr);
+    case "quant":
+      return exprUsesPostState(e.lo) || exprUsesPostState(e.hi) || exprUsesPostState(e.body);
+    case "fold_at":
+      return exprUsesPostState(e.index);
+    case "frame_outside":
+      return exprUsesPostState(e.off) || exprUsesPostState(e.len);
+    case "bin":
+    case "cmp":
+      return exprUsesPostState(e.a) || exprUsesPostState(e.b);
+    default:
+      return false;
+  }
+}
+
 export function isValidX64Reg(name: string): boolean {
   return VALID_X64_REGS.indexOf(name) >= 0;
 }
@@ -349,19 +424,29 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       if (!hasParam(spec, pname)) {
         return { ok: false, code: "hints-unknown-param", message: `reg_bindings names undeclared param '${pname}'` };
       }
-      if (rval === null || !isValidX64Reg(rval)) {
-        return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid x86-64 GPR` };
+      if (rval === null) {
+        return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a string` };
       }
-      const base = canonicalX64RegBase(rval);
-      if (base === null) {
-        return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid x86-64 GPR` };
+      let locKey: string;
+      const extLoc = parseExtendedParamLoc(rval);
+      if (extLoc !== null) {
+        locKey = extLoc.key;
+      } else {
+        if (!isValidX64Reg(rval)) {
+          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid x86-64 register or standalone ABI location` };
+        }
+        const base = canonicalX64RegBase(rval);
+        if (base === null) {
+          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid x86-64 GPR` };
+        }
+        locKey = "gpr:" + base;
       }
-      const prev = seenParamBase.get(base);
+      const prev = seenParamBase.get(locKey);
       if (prev !== undefined) {
         return {
           ok: false,
           code: "hints-duplicate-reg",
-          message: `reg_bindings maps both '${prev}' and '${pname}' to architectural register '${base}'`,
+          message: `reg_bindings maps both '${prev}' and '${pname}' to architectural location '${locKey}'`,
         };
       }
       for (let j = 0; j < spec.params.length; j++) {
@@ -369,6 +454,13 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         if (sp.name !== pname) continue;
         const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
         if (sp.abiReg !== undefined) {
+          if (extLoc !== null) {
+            return {
+              ok: false,
+              code: "hints-contract-mismatch",
+              message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${sp.abiReg}'`,
+            };
+          }
           const cBase = canonicalX64RegBase(sp.abiReg);
           const expectedReg = cBase !== null ? subRegForSort(cBase, pSort) : null;
           if (expectedReg !== null && rval !== expectedReg) {
@@ -379,17 +471,37 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
             };
           }
         }
-        const sortCheck = validateX64LocForSort(rval, pSort, false);
-        if (!sortCheck.ok) {
-          return {
-            ok: false,
-            code: "hints-reg-sort-mismatch",
-            message: `reg_bindings['${pname}']: ${sortCheck.message}`,
-          };
+        if (extLoc !== null) {
+          if (extLoc.kind === "vec_lut16") {
+            if (sp.kind !== "ptr" || sp.fixedSpan !== 16) {
+              return {
+                ok: false,
+                code: "hints-reg-sort-mismatch",
+                message: `reg_bindings['${pname}']: '${rval}' requires a 16-byte fixed_span ptr parameter`,
+              };
+            }
+          } else {
+            if (sp.kind !== "int" || sp.sort !== "u8") {
+              return {
+                ok: false,
+                code: "hints-reg-sort-mismatch",
+                message: `reg_bindings['${pname}']: '${rval}' requires a u8 parameter`,
+              };
+            }
+          }
+        } else {
+          const sortCheck = validateX64LocForSort(rval, pSort, false);
+          if (!sortCheck.ok) {
+            return {
+              ok: false,
+              code: "hints-reg-sort-mismatch",
+              message: `reg_bindings['${pname}']: ${sortCheck.message}`,
+            };
+          }
         }
         break;
       }
-      seenParamBase.set(base, pname);
+      seenParamBase.set(locKey, pname);
       regBindings.push({ param: pname, reg: rval });
     }
   }
@@ -459,18 +571,42 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
     for (let i = 0; i < reObj.keys.length; i++) {
       const rname = reObj.keys[i] as string;
       let expectedSort: "u8" | "u32" | "u64" | "u65" | "bool" | null = null;
+      let contractAbiReg: string | undefined = undefined;
       for (let j = 0; j < spec.returns.length; j++) {
-        if ((spec.returns[j] as RoutineSpec["returns"][number]).name === rname) {
-          expectedSort = (spec.returns[j] as RoutineSpec["returns"][number]).sort;
+        const sr = spec.returns[j] as RoutineSpec["returns"][number];
+        if (sr.name === rname) {
+          expectedSort = sr.sort;
+          contractAbiReg = sr.abiReg;
           break;
         }
       }
       if (expectedSort === null) {
         return { ok: false, code: "hints-unknown-result", message: `ret_exprs names undeclared result '${rname}'` };
       }
+      if (contractAbiReg !== undefined) {
+        return {
+          ok: false,
+          code: "hints-contract-mismatch",
+          message: `ret_exprs['${rname}'] conflicts with contract return register '${contractAbiReg}'`,
+        };
+      }
+      if (retBindings.some((rb) => rb.result === rname)) {
+        return {
+          ok: false,
+          code: "hints-contract-mismatch",
+          message: `ret_exprs['${rname}'] conflicts with ret_bindings['${rname}']`,
+        };
+      }
       const parsed = parseExprForHints(reObj.values[i] as JsonValue, spec, expectedSort);
       if (!parsed.ok) {
         return { ok: false, code: parsed.code, message: `ret_exprs['${rname}']: ${parsed.message}` };
+      }
+      if (!exprUsesPostState(parsed.expr)) {
+        return {
+          ok: false,
+          code: "hints-invalid",
+          message: `ret_exprs['${rname}'] must reference post-state registers, flags, or post memory`,
+        };
       }
       retExprs.push({ result: rname, expr: parsed.expr });
     }
@@ -492,143 +628,57 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
   }
 
   const vecSplats: VecSplatHint[] = [];
-  const rawVecSplats = objGet(root, "vec_splats");
-  if (rawVecSplats !== null) {
-    const vsObj = asObj(rawVecSplats);
-    if (vsObj === null) {
-      return { ok: false, code: "hints-invalid", message: "vec_splats must be an object" };
-    }
-    for (let i = 0; i < vsObj.keys.length; i++) {
-      const vreg = vsObj.keys[i] as string;
-      if (parseVecRegIndex(vreg) < 0) {
-        return { ok: false, code: "hints-invalid-reg", message: `vec_splats key '${vreg}' must be an xmm/ymm/zmm register (0..31)` };
-      }
-      const parsed = parseExprForHints(vsObj.values[i] as JsonValue, spec, "u8");
-      if (!parsed.ok) {
-        return { ok: false, code: parsed.code, message: `vec_splats['${vreg}']: ${parsed.message}` };
-      }
-      vecSplats.push({ reg: vreg, byteExpr: parsed.expr });
-    }
+  if (objGet(root, "vec_splats") !== null) {
+    return {
+      ok: false,
+      code: "prove-unproved-entry-hint",
+      message: "proof.json may not supply unproved vec_splats assumptions; bind u8 params via reg_bindings (e.g. xmm0:lane0 or zmm15:splat8) and state preconditions in spec.requires",
+    };
   }
 
   const vecLut16s: VecLut16Hint[] = [];
-  const rawLut16 = objGet(root, "vec_lut16");
-  if (rawLut16 !== null) {
-    const obj = asObj(rawLut16);
-    if (obj === null) return { ok: false, code: "hints-invalid", message: "vec_lut16 must be an object mapping vec reg -> ptr param" };
-    for (let i = 0; i < obj.keys.length; i++) {
-      const reg = obj.keys[i] as string;
-      const ptrParam = asString(obj.values[i] as JsonValue);
-      if (parseVecRegIndex(reg) < 0) return { ok: false, code: "hints-invalid", message: `vec_lut16 key '${reg}' must be an xmm/ymm/zmm register` };
-      if (ptrParam === null || !hasParam(spec, ptrParam)) {
-        return { ok: false, code: "hints-unknown-param", message: `vec_lut16['${reg}'] names undeclared param '${String(ptrParam)}'` };
-      }
-      vecLut16s.push({ reg, ptrParam });
-    }
+  if (objGet(root, "vec_lut16") !== null) {
+    return {
+      ok: false,
+      code: "prove-unproved-entry-hint",
+      message: "proof.json may not supply unproved vec_lut16 assumptions; bind 16-byte ptr params via reg_bindings (e.g. zmm10:lut16)",
+    };
   }
 
   const stackU8Assumes: StackU8Assume[] = [];
-  const rawStackAssumes = objGet(root, "stack_u8_assumes");
-  if (rawStackAssumes !== null) {
-    if (rawStackAssumes.kind !== "arr") {
-      return { ok: false, code: "hints-invalid", message: "stack_u8_assumes must be an array" };
-    }
-    for (let i = 0; i < rawStackAssumes.items.length; i++) {
-      const item = asObj(rawStackAssumes.items[i] as JsonValue);
-      if (item === null) {
-        return { ok: false, code: "hints-invalid", message: `stack_u8_assumes[${String(i)}] must be an object` };
-      }
-      const su = findUnknownKey(item, ["disp", "expr"]);
-      if (su !== null) {
-        return { ok: false, code: "hints-unknown-key", message: `unknown key '${su}' in stack_u8_assumes[${String(i)}]` };
-      }
-      const dispVal = objGet(item, "disp");
-      if (dispVal === null || dispVal.kind !== "num" || !Number.isInteger(dispVal.value) || dispVal.value < -4096 || dispVal.value > 4096) {
-        return { ok: false, code: "hints-invalid", message: `stack_u8_assumes[${String(i)}].disp must be an integer in [-4096, 4096]` };
-      }
-      const exprVal = objGet(item, "expr");
-      if (exprVal === null) {
-        return { ok: false, code: "hints-invalid", message: `stack_u8_assumes[${String(i)}] missing 'expr'` };
-      }
-      const parsed = parseExprForHints(exprVal, spec, "u8");
-      if (!parsed.ok) {
-        return { ok: false, code: parsed.code, message: `stack_u8_assumes[${String(i)}].expr: ${parsed.message}` };
-      }
-      stackU8Assumes.push({ disp: dispVal.value, expr: parsed.expr });
-    }
+  if (objGet(root, "stack_u8_assumes") !== null) {
+    return {
+      ok: false,
+      code: "prove-unproved-entry-hint",
+      message: "proof.json may not supply unproved stack_u8_assumes; bind u8 stack params via reg_bindings (e.g. stack:+62) and state equalities in spec.requires",
+    };
   }
 
-  let stackBytes = 0;
-  const stackBytesRaw = objGet(root, "stack_bytes");
-  if (stackBytesRaw !== null) {
-    if (stackBytesRaw.kind !== "num" || !Number.isInteger(stackBytesRaw.value) || stackBytesRaw.value < 0 || stackBytesRaw.value > 65536) {
-      return { ok: false, code: "hints-invalid", message: "stack_bytes must be an integer in [0, 65536]" };
-    }
-    stackBytes = stackBytesRaw.value;
+  const stackBytes = 0;
+  if (objGet(root, "stack_bytes") !== null) {
+    return {
+      ok: false,
+      code: "hints-disallowed-field",
+      message: "proof.json may not set or widen stack_bytes; declare stack_bytes on the contract or standalone spec",
+    };
   }
 
   const exitOffsets: number[] = [];
-  const rawExits = objGet(root, "exit_offsets");
-  if (rawExits !== null) {
-    if (rawExits.kind !== "arr") {
-      return { ok: false, code: "hints-invalid", message: "exit_offsets must be an array" };
-    }
-    for (let i = 0; i < rawExits.items.length; i++) {
-      const off = parseSignedOffset(rawExits.items[i] as JsonValue);
-      if (off === null) {
-        return { ok: false, code: "hints-invalid", message: `exit_offsets[${String(i)}] must be a signed int or 0x hex` };
-      }
-      exitOffsets.push(off);
-    }
+  if (objGet(root, "exit_offsets") !== null) {
+    return {
+      ok: false,
+      code: "prove-invalid-exit-offset",
+      message: "proof.json may not declare exit_offsets; routines must exit via ret (or explicit out-of-slice --fragment-exit on standalone fragments)",
+    };
   }
 
   const calleeSummaries: CalleeSummaryHint[] = [];
-  const rawCallees = objGet(root, "callee_summaries");
-  if (rawCallees !== null) {
-    if (rawCallees.kind !== "arr") {
-      return { ok: false, code: "hints-invalid", message: "callee_summaries must be an array" };
-    }
-    for (let i = 0; i < rawCallees.items.length; i++) {
-      const item = asObj(rawCallees.items[i] as JsonValue);
-      if (item === null) return { ok: false, code: "hints-invalid", message: `callee_summaries[${String(i)}] must be an object` };
-      const target = parseSignedOffset(objGet(item, "target"));
-      if (target === null) return { ok: false, code: "hints-invalid", message: `callee_summaries[${String(i)}].target must be a signed offset` };
-      const tcVal = objGet(item, "tail_call");
-      const tailCall = tcVal !== null && tcVal.kind === "bool" ? tcVal.value : false;
-      const clobbers: string[] = [];
-      const clVal = objGet(item, "clobbers");
-      if (clVal !== null) {
-        if (clVal.kind !== "arr") return { ok: false, code: "hints-invalid", message: `callee_summaries[${String(i)}].clobbers must be an array` };
-        for (let j = 0; j < clVal.items.length; j++) {
-          const r = asString(clVal.items[j] as JsonValue);
-          if (r === null || (!isValidX64Reg(r) && r !== "mem")) {
-            return { ok: false, code: "hints-invalid", message: `callee_summaries[${String(i)}].clobbers[${String(j)}] must be a valid GPR or 'mem'` };
-          }
-          clobbers.push(r);
-        }
-      }
-      const requires: SpecExpr[] = [];
-      const rqVal = objGet(item, "requires");
-      if (rqVal !== null) {
-        if (rqVal.kind !== "arr") return { ok: false, code: "hints-invalid", message: `callee_summaries[${String(i)}].requires must be an array` };
-        for (let j = 0; j < rqVal.items.length; j++) {
-          const er = parseExprForHints(rqVal.items[j] as JsonValue, spec, "bool");
-          if (!er.ok) return er;
-          requires.push(er.expr);
-        }
-      }
-      const ensures: SpecExpr[] = [];
-      const enVal = objGet(item, "ensures");
-      if (enVal !== null) {
-        if (enVal.kind !== "arr") return { ok: false, code: "hints-invalid", message: `callee_summaries[${String(i)}].ensures must be an array` };
-        for (let j = 0; j < enVal.items.length; j++) {
-          const er = parseExprForHints(enVal.items[j] as JsonValue, spec, "bool");
-          if (!er.ok) return er;
-          ensures.push(er.expr);
-        }
-      }
-      calleeSummaries.push({ target, tailCall, clobbers, requires, ensures });
-    }
+  if (objGet(root, "callee_summaries") !== null) {
+    return {
+      ok: false,
+      code: "prove-unverified-callee",
+      message: "proof.json may not supply unverified callee_summaries; pass proved callees via --callee",
+    };
   }
 
   const invariants: HintInvariant[] = [];

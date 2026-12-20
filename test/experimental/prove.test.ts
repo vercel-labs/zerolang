@@ -1892,23 +1892,24 @@ test("L2 scalar 0grep kernels: strlen_cstr, decode_uleb128_u32, memeq_ascii_icas
 test("L2 AVX-512 0grep kernels: count_lf, find_lf, find_byte, has_nul, and has_nul_256b prove natively", () => {
   const z3Info = resolveSolver("z3");
   const hasZ3 = z3Info.ok;
-  const pairs: [string, string][] = [
-    ["count_lf_avx512", "count_lf_scalar"],
-    ["find_lf_avx512", "find_lf_sse2"],
-    ["find_byte_avx512", "find_byte_avx512"],
-    ["has_nul_avx512", "has_nul_avx512"],
-    ["has_nul_256b_avx512", "has_nul_256b_avx512"],
+  const pairs: { k: string; sp: string; extra: string[] }[] = [
+    { k: "count_lf_avx512", sp: "0grep-count_lf_avx512.spec.json", extra: [] },
+    { k: "find_lf_avx512", sp: "0grep-find_lf_avx512.spec.json", extra: [] },
+    { k: "find_byte_avx512", sp: "0grep-find_byte_avx512-abi.spec.json", extra: [] },
+    { k: "has_nul_avx512", sp: "0grep-has_nul_avx512-abi.spec.json", extra: [] },
+    { k: "has_nul_256b_avx512", sp: "0grep-has_nul_256b_avx512.spec.json", extra: ["--fragment-exit", "0xa5"] },
   ];
 
-  for (const [k, spName] of pairs) {
+  for (const { k, sp, extra } of pairs) {
     const res = runZero([
       "--experimental=prove", "prove",
       "--hex", join(FIXTURES, `0grep-${k}.hex`),
-      "--spec", join(FIXTURES, `0grep-${spName}.spec.json`),
+      "--spec", join(FIXTURES, sp),
       "--hints", join(FIXTURES, `0grep-${k}.x86_64.proof.json`),
+      ...extra,
       "--solver", hasZ3 ? "z3" : "none",
-      "--timeout-ms", "15000",
-    ]);
+      "--timeout-ms", "20000",
+    ], {}, 120_000);
     assert.equal(res.status, 0, `${k} prove failed: ${res.stdout} ${res.stderr}`);
     const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string };
     assert.equal(j.ok, true);
@@ -1925,7 +1926,7 @@ test("L2 AVX-512 0grep kernels: count_lf, find_lf, find_byte, has_nul, and has_n
       const mutRes = runZero([
         "--experimental=prove", "prove",
         "--hex", mutHex,
-        "--spec", join(FIXTURES, "0grep-find_lf_sse2.spec.json"),
+        "--spec", join(FIXTURES, "0grep-find_lf_avx512.spec.json"),
         "--hints", join(FIXTURES, "0grep-find_lf_avx512.x86_64.proof.json"),
         "--solver", "z3",
         "--timeout-ms", "15000",
@@ -1943,9 +1944,9 @@ test("L2 AVX-512 0grep kernels: count_lf, find_lf, find_byte, has_nul, and has_n
 
 test("L2 SSE2 0grep kernels: find_lf_sse2 and zstd_wildcopy_overlap prove natively", () => {
   const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
-  const kernels: readonly { name: string; spec: string }[] = [
-    { name: "find_lf_sse2", spec: "0grep-find_lf_sse2.spec.json" },
-    { name: "zstd_wildcopy_overlap", spec: "0grep-zstd_wildcopy_overlap.spec.json" },
+  const kernels: readonly { name: string; spec: string; extra: string[] }[] = [
+    { name: "find_lf_sse2", spec: "0grep-find_lf_sse2-abi.spec.json", extra: [] },
+    { name: "zstd_wildcopy_overlap", spec: "0grep-zstd_wildcopy_overlap.spec.json", extra: ["--fragment-exit", "-0x2ac23"] },
   ];
   for (const k of kernels) {
     const args = [
@@ -1953,13 +1954,14 @@ test("L2 SSE2 0grep kernels: find_lf_sse2 and zstd_wildcopy_overlap prove native
       "--hex", join(FIXTURES, `0grep-${k.name}.hex`),
       "--spec", join(FIXTURES, k.spec),
       "--hints", join(FIXTURES, `0grep-${k.name}.x86_64.proof.json`),
+      ...k.extra,
     ];
     if (hasZ3) {
-      args.push("--solver", "z3", "--timeout-ms", "15000");
+      args.push("--solver", "z3", "--timeout-ms", "25000");
     } else {
-      args.push("--emit-only");
+      args.push("--solver", "none");
     }
-    const res = runZero(args, {}, 180_000);
+    const res = runZero(args, {}, 300_000);
     assert.equal(res.status, 0, `${k.name}: ${res.stdout} ${res.stderr}`);
     const parsed = JSON.parse(res.stdout) as { ok: boolean; verdict: string; vcs: { name: string; status?: string }[] };
     assert.equal(parsed.ok, true, `${k.name}: expected ok=true`);
@@ -1977,7 +1979,7 @@ test("L2 SSE2 0grep kernels: find_lf_sse2 and zstd_wildcopy_overlap prove native
       const mutRes = runZero([
         "--experimental=prove", "prove",
         "--hex", mutHex,
-        "--spec", join(FIXTURES, "0grep-find_lf_sse2.spec.json"),
+        "--spec", join(FIXTURES, "0grep-find_lf_sse2-abi.spec.json"),
         "--hints", join(FIXTURES, "0grep-find_lf_sse2.x86_64.proof.json"),
         "--solver", "z3",
         "--timeout-ms", "15000",
@@ -1995,9 +1997,11 @@ test("L2 SSE2 0grep kernels: find_lf_sse2 and zstd_wildcopy_overlap prove native
 
 test("L2 calls, division, and AVX2 horizontal reductions: count_lf_sse2 and count_lf_avx2 prove natively", () => {
   const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
-  const kernels: readonly { name: string; spec: string }[] = [
-    { name: "count_lf_sse2", spec: "0grep-count_lf_sse2.spec.json" },
-    { name: "count_lf_avx2", spec: "0grep-count_lf_sse2.spec.json" },
+  const scalarCallee = `-0x120:${join(FIXTURES, "0grep-count_lf_scalar.hex")}:${join(FIXTURES, "0grep-count_lf_scalar.spec.json")}:${join(FIXTURES, "0grep-count_lf_scalar.x86_64.proof.json")}`;
+  const sse2TailCallee = `-0x11a50:${join(FIXTURES, "0grep-count_lf_sse2.hex")}:${join(FIXTURES, "0grep-count_lf_sse2.spec.json")}:${join(FIXTURES, "0grep-count_lf_sse2.x86_64.proof.json")}|${scalarCallee}`;
+  const kernels: readonly { name: string; spec: string; extra: string[] }[] = [
+    { name: "count_lf_sse2", spec: "0grep-count_lf_sse2.spec.json", extra: ["--callee", scalarCallee] },
+    { name: "count_lf_avx2", spec: "0grep-count_lf_avx2.spec.json", extra: ["--callee-tail", sse2TailCallee] },
   ];
   for (const k of kernels) {
     const args = [
@@ -2005,13 +2009,14 @@ test("L2 calls, division, and AVX2 horizontal reductions: count_lf_sse2 and coun
       "--hex", join(FIXTURES, `0grep-${k.name}.hex`),
       "--spec", join(FIXTURES, k.spec),
       "--hints", join(FIXTURES, `0grep-${k.name}.x86_64.proof.json`),
+      ...k.extra,
     ];
     if (hasZ3) {
-      args.push("--solver", "z3", "--timeout-ms", "15000");
+      args.push("--solver", "z3", "--timeout-ms", "20000");
     } else {
-      args.push("--emit-only");
+      args.push("--solver", "none");
     }
-    const res = runZero(args, {}, 180_000);
+    const res = runZero(args, {}, 240_000);
     assert.equal(res.status, 0, `${k.name}: ${res.stdout} ${res.stderr}`);
     const parsed = JSON.parse(res.stdout) as { ok: boolean; verdict: string; vcs: { name: string; status?: string }[] };
     assert.equal(parsed.ok, true, `${k.name}: expected ok=true`);
@@ -2031,6 +2036,7 @@ test("L2 calls, division, and AVX2 horizontal reductions: count_lf_sse2 and coun
         "--hex", mutHex,
         "--spec", join(FIXTURES, "0grep-count_lf_sse2.spec.json"),
         "--hints", join(FIXTURES, "0grep-count_lf_sse2.x86_64.proof.json"),
+        "--callee", scalarCallee,
         "--solver", "z3",
         "--timeout-ms", "15000",
       ], {}, 60_000);
@@ -2048,9 +2054,27 @@ test("L2 calls, division, and AVX2 horizontal reductions: count_lf_sse2 and coun
 test("L2 prefilter 0grep kernels: slim_teddy_4b_avx512, single_lit_prefilter_avx512, single_lit_icase_prefilter_avx2 (18/18)", () => {
   const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
   const kernels = [
-    { name: "slim_teddy_4b_avx512", hex: "0grep-slim_teddy_4b_avx512.hex", spec: "0grep-slim_teddy_4b_avx512.spec.json", hints: "0grep-slim_teddy_4b_avx512.x86_64.proof.json" },
-    { name: "single_lit_prefilter_avx512", hex: "0grep-single_lit_prefilter_avx512.hex", spec: "0grep-single_lit_prefilter_avx512.spec.json", hints: "0grep-single_lit_prefilter_avx512.x86_64.proof.json" },
-    { name: "single_lit_icase_prefilter_avx2", hex: "0grep-single_lit_icase_prefilter_avx2.hex", spec: "0grep-single_lit_icase_prefilter_avx2.spec.json", hints: "0grep-single_lit_icase_prefilter_avx2.x86_64.proof.json" },
+    {
+      name: "slim_teddy_4b_avx512",
+      hex: "0grep-slim_teddy_4b_avx512.hex",
+      spec: "0grep-slim_teddy_4b_avx512.spec.json",
+      hints: "0grep-slim_teddy_4b_avx512.x86_64.proof.json",
+      extra: ["--fragment-exit", "0x109", "--fragment-exit", "-0x249e1"],
+    },
+    {
+      name: "single_lit_prefilter_avx512",
+      hex: "0grep-single_lit_prefilter_avx512.hex",
+      spec: "0grep-single_lit_prefilter_avx512.spec.json",
+      hints: "0grep-single_lit_prefilter_avx512.x86_64.proof.json",
+      extra: ["--fragment-exit", "-0x10", "--fragment-exit", "-0x231b6"],
+    },
+    {
+      name: "single_lit_icase_prefilter_avx2",
+      hex: "0grep-single_lit_icase_prefilter_avx2.hex",
+      spec: "0grep-single_lit_icase_prefilter_avx2.spec.json",
+      hints: "0grep-single_lit_icase_prefilter_avx2.x86_64.proof.json",
+      extra: ["--fragment-exit", "0x14a", "--fragment-exit", "-0x116be", "--fragment-exit", "-0x13eee"],
+    },
   ];
   for (const k of kernels) {
     const args = [
@@ -2058,9 +2082,14 @@ test("L2 prefilter 0grep kernels: slim_teddy_4b_avx512, single_lit_prefilter_avx
       "--hex", join(FIXTURES, k.hex),
       "--spec", join(FIXTURES, k.spec),
       "--hints", join(FIXTURES, k.hints),
+      ...k.extra,
       "--timeout-ms", "20000",
     ];
-    if (hasZ3) args.push("--solver", "z3");
+    if (hasZ3) {
+      args.push("--solver", "z3");
+    } else {
+      args.push("--solver", "none");
+    }
     const res = runZero(args, {}, 120_000);
     assert.equal(res.status, 0, `${k.name}: ${res.stdout} ${res.stderr}`);
     const parsed = JSON.parse(res.stdout) as { ok: boolean; verdict: string; vcs: { name: string; status?: string }[] };
@@ -2081,6 +2110,8 @@ test("L2 prefilter 0grep kernels: slim_teddy_4b_avx512, single_lit_prefilter_avx
         "--hex", mutHex,
         "--spec", join(FIXTURES, "0grep-slim_teddy_4b_avx512.spec.json"),
         "--hints", join(FIXTURES, "0grep-slim_teddy_4b_avx512.x86_64.proof.json"),
+        "--fragment-exit", "0x109",
+        "--fragment-exit", "-0x249e1",
         "--solver", "z3",
         "--timeout-ms", "15000",
       ], {}, 60_000);
@@ -2092,5 +2123,296 @@ test("L2 prefilter 0grep kernels: slim_teddy_4b_avx512, single_lit_prefilter_avx
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
+  }
+});
+
+test("PR #623 Security Review regressions (findings 1-7): untrusted hints/summaries never yield a false PROVED", () => {
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-623-sec-"));
+  try {
+    // Finding 1 (HIGH): negated universal invariant in proof.json must NOT be weakened by `qfParts` into `false` (vacuous unsat).
+    // Routine: simple loop `48 85 f6 74 06 48 ff ce eb f6 31 c0 c3` (test rsi,rsi; jz +6; dec rsi; jmp -10; xor eax,eax; ret)
+    // Spec claims FALSE postcondition `out == 0xdeadbeef` with invariant `not (forall k < len. buf[k] == 0)`.
+    {
+      const hexP = join(tmpDir, "f1.hex");
+      const specP = join(tmpDir, "f1.spec.json");
+      const hintsP = join(tmpDir, "f1.proof.json");
+      writeFileSync(hexP, "48 85 f6 74 05 48 ff ce eb f6 31 c0 c3\n", "utf8");
+      const specObj = {
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "out", sort: "u64" }],
+        requires: [
+          { op: "ugt", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 0 } },
+          { op: "ne", a: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 0 } }, b: { op: "lit", sort: "u8", v: 0 } },
+        ],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: "0xdeadbeef" } },
+        ],
+      };
+      const hintsObj = {
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        invariants: [
+          {
+            label: "loop",
+            offset: 0,
+            ranking: { op: "reg", name: "rsi", sort: "u64" },
+            expr: {
+              op: "not",
+              x: {
+                op: "forall_u64",
+                var: "k",
+                lo: { op: "lit", sort: "u64", v: 0 },
+                hi: { op: "param", name: "len" },
+                body: { op: "eq", a: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "var", name: "k" } }, b: { op: "lit", sort: "u8", v: 0 } },
+              },
+            },
+          },
+        ],
+      };
+      writeFileSync(specP, JSON.stringify(specObj), "utf8");
+      writeFileSync(hintsP, JSON.stringify(hintsObj), "utf8");
+      const parsedSp = parseAndValidateSpec(JSON.stringify(specObj), null);
+      assert.equal(parsedSp.ok, true);
+      if (parsedSp.ok) {
+        const parsedH = parseProofHints(JSON.stringify(hintsObj), parsedSp.spec);
+        assert.equal(parsedH.ok, true);
+        if (parsedH.ok) {
+          const em = emitX64ProofVcs([0x48, 0x85, 0xf6, 0x74, 0x05, 0x48, 0xff, 0xce, 0xeb, 0xf6, 0x31, 0xc0, 0xc3], parsedSp.spec, parsedH.hints);
+          assert.equal(em.ok, true);
+          if (em.ok) {
+            const loopRet = em.vcs.find((v) => v.name.startsWith("vc_loop_0_") && v.name.endsWith("_ret"));
+            assert.ok(loopRet !== undefined);
+            assert.equal(loopRet.qfParts, undefined, "negated forall invariant must never produce qfParts");
+          }
+        }
+      }
+      if (hasZ3) {
+        const r = runZero(["--experimental=prove", "prove", "--hex", hexP, "--spec", specP, "--hints", hintsP, "--solver", "z3"]);
+        assert.equal(r.status, 1, "Finding 1: false postcondition with negated forall invariant must REFUTE");
+        assert.equal((JSON.parse(r.stdout) as { verdict: string }).verdict, "REFUTED");
+      }
+    }
+
+    // Finding 2: `vzeroupper` must zero upper 128..511 bits of ymm0..ymm15 / zmm0..zmm15.
+    // `c5 fd 74 c0` = vpcmpeqb ymm0, ymm0, ymm0 (all 0xff)
+    // `c5 f8 77`    = vzeroupper (zeros upper 16 bytes of ymm0 -> low 16 bytes 0xff, high 16 bytes 0x00)
+    // `c5 fd d7 c0` = vpmovmskb eax, ymm0 (must be 0x0000ffff, NOT 0xffffffff)
+    // `c3`          = ret
+    if (hasZ3) {
+      const hexP = join(tmpDir, "f2.hex");
+      const falseSpecP = join(tmpDir, "f2-false.spec.json");
+      const trueSpecP = join(tmpDir, "f2-true.spec.json");
+      writeFileSync(hexP, "c5 fd 74 c0 c5 f8 77 c5 fd d7 c0 c3\n", "utf8");
+      const mkSpec = (expected: string) => ({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "out", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u32", v: expected } }],
+      });
+      writeFileSync(falseSpecP, JSON.stringify(mkSpec("0xffffffff")), "utf8");
+      writeFileSync(trueSpecP, JSON.stringify(mkSpec("0x0000ffff")), "utf8");
+      const rFalse = runZero(["--experimental=prove", "prove", "--hex", hexP, "--spec", falseSpecP, "--solver", "z3"]);
+      assert.equal(rFalse.status, 1, "Finding 2: vzeroupper must REFUTE out == 0xffffffff");
+      assert.equal((JSON.parse(rFalse.stdout) as { verdict: string }).verdict, "REFUTED");
+      const rTrue = runZero(["--experimental=prove", "prove", "--hex", hexP, "--spec", trueSpecP, "--solver", "z3"]);
+      assert.equal(rTrue.status, 0, "Finding 2: vzeroupper must PROVE out == 0x0000ffff");
+      assert.equal((JSON.parse(rTrue.stdout) as { verdict: string }).verdict, "PROVED");
+    }
+
+    // Finding 3: hint `stack_bytes` must NEVER widen the private stack frame exempt from `mem_unchanged_all`.
+    {
+      const specObj = {
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "out", sort: "u64" }],
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "x" } },
+        ],
+      };
+      const parsedSp = parseAndValidateSpec(JSON.stringify(specObj), null);
+      assert.equal(parsedSp.ok, true);
+      if (parsedSp.ok) {
+        const hBad = parseProofHints(
+          JSON.stringify({ schema: "zerolang-proof-hints-v1", target: "linux-x86_64", stack_bytes: 64, invariants: [] }),
+          parsedSp.spec,
+        );
+        assert.equal(hBad.ok, false, "Finding 3: proof.json stack_bytes must be refused");
+        // Even if constructed programmatically via ProofHints, emitX64ProofVcs must also refuse!
+        const emBad = emitX64ProofVcs(
+          [0x50, 0x58, 0x48, 0x89, 0xf8, 0xc3], // push rax; pop rax; mov rax, rdi; ret
+          parsedSp.spec,
+          { schema: "zerolang-proof-hints-v1", target: "linux-x86_64", regBindings: [], retBindings: [], stackBytes: 64, invariants: [] },
+        );
+        assert.equal(emBad.ok, false);
+        if (!emBad.ok) assert.equal(emBad.code, "prove-hint-conflict");
+      }
+    }
+
+    // Finding 4: unverified `callee_summaries` in proof.json (including contradictory ensures) MUST be refused,
+    // and verified callees with contradictory ensures MUST fail non-vacuity (`VACUOUS`).
+    {
+      const specObj = {
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "out", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: "0xdeadbeef" } }],
+      };
+      const parsedSp = parseAndValidateSpec(JSON.stringify(specObj), null);
+      assert.equal(parsedSp.ok, true);
+      if (parsedSp.ok) {
+        const hBad = parseProofHints(
+          JSON.stringify({
+            schema: "zerolang-proof-hints-v1",
+            target: "linux-x86_64",
+            callee_summaries: [{ target: "-0x10", tail_call: false, clobbers: ["rax"], requires: [], ensures: [{ op: "eq", a: { op: "lit", sort: "u64", v: 0 }, b: { op: "lit", sort: "u64", v: 1 } }] }],
+            invariants: [],
+          }),
+          parsedSp.spec,
+        );
+        assert.equal(hBad.ok, false, "Finding 4: untrusted callee_summaries in proof.json must be refused");
+        if (!hBad.ok) assert.equal(hBad.code, "prove-unverified-callee");
+
+        // Programmatic contradictory verifiedCallee MUST emit `vc_callee_non_vacuity_0` which Z3 marks `unsat` (VACUOUS)!
+        const emContra = emitX64ProofVcs(
+          [0xe8, 0xeb, 0xff, 0xff, 0xff, 0xc3], // call -0x10; ret
+          parsedSp.spec,
+          null,
+          {
+            verifiedCallees: [
+              {
+                target: -0x10,
+                tailCall: false,
+                clobbers: ["rax"],
+                requires: [],
+                ensures: [{ op: "cmp", cmpOp: "eq", a: { op: "lit", sort: "u64", raw: "0", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: false }, b: { op: "lit", sort: "u64", raw: "1", value: { lo: 1, hi: 0, bit64: 0 }, boolValue: false } }],
+              },
+            ],
+          },
+        );
+        assert.equal(emContra.ok, true);
+        if (emContra.ok) {
+          const cNv = emContra.vcs.find((v) => v.name === "vc_callee_non_vacuity_0");
+          assert.ok(cNv !== undefined && cNv.kind === "non_vacuity");
+          if (hasZ3) {
+            const rNv = spawnSync("z3", ["-in"], { input: cNv.smt2, encoding: "utf8" });
+            assert.equal(rNv.stdout.trim(), "unsat", "Finding 4: contradictory callee summary must fail callee non-vacuity");
+          }
+        }
+      }
+    }
+
+    // Finding 5: `exit_offsets` hints (interior or out-of-slice) must NEVER cut off reachable execution.
+    // `48 89 f8 48 83 c0 01 c3` = mov rax, rdi; add rax, 1; ret (spec falsely claims `out == x`)
+    {
+      const specObj = {
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "out", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "x" } }],
+      };
+      const parsedSp = parseAndValidateSpec(JSON.stringify(specObj), null);
+      assert.equal(parsedSp.ok, true);
+      if (parsedSp.ok) {
+        const hBad = parseProofHints(
+          JSON.stringify({ schema: "zerolang-proof-hints-v1", target: "linux-x86_64", exit_offsets: [3], invariants: [] }),
+          parsedSp.spec,
+        );
+        assert.equal(hBad.ok, false, "Finding 5: proof.json exit_offsets must be refused");
+        if (!hBad.ok) assert.equal(hBad.code, "prove-invalid-exit-offset");
+
+        // Even via options.fragmentExits, an interior offset (3 inside [0, 8)) MUST be refused!
+        const emInt = emitX64ProofVcs([0x48, 0x89, 0xf8, 0x48, 0x83, 0xc0, 0x01, 0xc3], parsedSp.spec, null, { fragmentExits: [3] });
+        assert.equal(emInt.ok, false);
+        if (!emInt.ok) assert.equal(emInt.code, "prove-invalid-exit-offset");
+      }
+    }
+
+    // Finding 6: `ret_exprs` must NEVER override an imported contract's return-register bindings.
+    {
+      const contractText = readFileSync(join(ROOT, "catalog/core/fnv1a_64@0.0.0/contract.json"), "utf8");
+      const specText = readFixture("core-fnv1a_64.spec.json");
+      const parsedSp = parseAndValidateSpec(specText, contractText);
+      assert.equal(parsedSp.ok, true);
+      if (parsedSp.ok) {
+        const hBad = parseProofHints(
+          JSON.stringify({
+            schema: "zerolang-proof-hints-v1",
+            target: "linux-x86_64",
+            ret_exprs: { hash: { op: "reg", name: "rdi", sort: "u64" } },
+            invariants: [],
+          }),
+          parsedSp.spec,
+        );
+        assert.equal(hBad.ok, false, "Finding 6: ret_exprs on contract-backed return must be refused");
+        if (!hBad.ok) assert.equal(hBad.code, "hints-contract-mismatch");
+
+        const emBad = emitX64ProofVcs(
+          [0x48, 0x31, 0xc0, 0xc3],
+          parsedSp.spec,
+          {
+            schema: "zerolang-proof-hints-v1",
+            target: "linux-x86_64",
+            regBindings: [],
+            retBindings: [],
+            retExprs: [{ result: "hash", expr: { op: "reg", name: "rdi", sort: "u64" } }],
+            invariants: [],
+          },
+        );
+        assert.equal(emBad.ok, false);
+        if (!emBad.ok) assert.equal(emBad.code, "prove-contract-reg-conflict");
+      }
+    }
+
+    // Finding 7: unproved entry hints (`entry_assumes`, `vec_splats`, `stack_u8_assumes`) must NOT strengthen preconditions.
+    {
+      const hexP = join(tmpDir, "f7.hex");
+      const specP = join(tmpDir, "f7.spec.json");
+      const hintsP = join(tmpDir, "f7.proof.json");
+      writeFileSync(hexP, "48 89 f8 c3\n", "utf8"); // mov rax, rdi; ret
+      const specObj = {
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "out", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u64", v: 0 } }],
+      };
+      const hintsObj = {
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        entry_assumes: [{ op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 0 } }],
+        invariants: [],
+      };
+      writeFileSync(specP, JSON.stringify(specObj), "utf8");
+      writeFileSync(hintsP, JSON.stringify(hintsObj), "utf8");
+      if (hasZ3) {
+        const r = runZero(["--experimental=prove", "prove", "--hex", hexP, "--spec", specP, "--hints", hintsP, "--solver", "z3"]);
+        assert.equal(r.status, 1, "Finding 7: unproved entry_assumes [x == 0] must REFUTE on vc_entry_assume_0");
+        const j = JSON.parse(r.stdout) as { verdict: string; vcs: { name: string; status: string }[] };
+        assert.equal(j.verdict, "REFUTED");
+        assert.ok(j.vcs.some((v) => v.name === "vc_entry_assume_0" && v.status === "sat"));
+      }
+      const parsedSp = parseAndValidateSpec(JSON.stringify(specObj), null);
+      assert.equal(parsedSp.ok, true);
+      if (parsedSp.ok) {
+        const hVec = parseProofHints(
+          JSON.stringify({ schema: "zerolang-proof-hints-v1", target: "linux-x86_64", vec_splats: { zmm15: { op: "lit", sort: "u8", v: 10 } }, invariants: [] }),
+          parsedSp.spec,
+        );
+        assert.equal(hVec.ok, false);
+        if (!hVec.ok) assert.equal(hVec.code, "prove-unproved-entry-hint");
+      }
+    }
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 });

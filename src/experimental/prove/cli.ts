@@ -13,15 +13,16 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameS
 import { join } from "node:path";
 
 import { MAX_JSON_CHARS } from "../../catalog/json.ts";
+import { decodeLeaf } from "../../verify/decode-x64.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
-import { parseProofHints, type ProofHints } from "./hints.ts";
+import { parseProofHints, type CalleeSummaryHint, type ProofHints } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
-import { emitX64ProofVcs } from "./smt-x64.ts";
+import { emitX64ProofVcs, type X64ProveOptions } from "./smt-x64.ts";
 import { clampSolverTimeout, resolveSolver, runSmt2, type SolverChoice } from "./solver.ts";
-import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP } from "./types.ts";
+import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, type RoutineSpec, type SpecExpr, type SpecFold } from "./types.ts";
 
 const EXIT_OK = 0;
 const EXIT_REFUSED = 1;
@@ -61,6 +62,286 @@ function flagValue(flags: readonly Flag[], name: string): string | null {
     if (f.name === name) return f.value;
   }
   return null;
+}
+
+function flagValues(flags: readonly Flag[], name: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < flags.length; i++) {
+    const f = flags[i] as Flag;
+    if (f.name === name && f.value !== null && f.value.length > 0) out.push(f.value);
+  }
+  return out;
+}
+
+function parseSignedOffsetStr(raw: string): number | null {
+  const s = raw.trim();
+  if (s.length === 0) return null;
+  let neg = false;
+  let rest = s;
+  if (rest.startsWith("-")) {
+    neg = true;
+    rest = rest.slice(1);
+  } else if (rest.startsWith("+")) {
+    rest = rest.slice(1);
+  }
+  let val: number;
+  if (rest.startsWith("0x") || rest.startsWith("0X")) {
+    const hex = rest.slice(2);
+    if (hex.length === 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+    val = parseInt(hex, 16);
+  } else {
+    if (!/^\d+$/.test(rest)) return null;
+    val = Number(rest);
+  }
+  if (!Number.isSafeInteger(val)) return null;
+  return neg ? -val : val;
+}
+
+function isAdditiveByteCountFold(f: SpecFold): boolean {
+  if (f.elem !== "u8" || f.sort !== "u64") return false;
+  if (f.init.op !== "lit" || f.init.sort !== "u64" || f.init.value.hi !== 0 || f.init.value.lo !== 0) return false;
+  if (f.step.op !== "bin" || f.step.binOp !== "add") return false;
+  return f.step.a.op === "acc";
+}
+
+function sameFoldStep(a: SpecFold, b: SpecFold): boolean {
+  return JSON.stringify(a.step) === JSON.stringify(b.step) && a.elem === b.elem && a.sort === b.sort;
+}
+
+/**
+ * Recursively prove a callee routine from `--callee` / `--callee-tail` and derive a sound
+ * call-site summary strictly from the proved callee's own spec and decoded bytes.
+ */
+function proveVerifiedCallee(
+  callerSpec: RoutineSpec,
+  rawArg: string,
+  tailCall: boolean,
+  solverChoice: SolverChoice,
+  timeoutMs: number,
+  depth: number,
+): { ok: true; summary: CalleeSummaryHint } | { ok: false; result: ExperimentalResult } {
+  if (depth > 4) {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: "callee verification nesting exceeded max depth 4" })),
+    };
+  }
+  const chain = rawArg.split("|");
+  const headParts = (chain[0] as string).split(":");
+  if (headParts.length < 3 || headParts.length > 4) {
+    return { ok: false, result: usageError("--callee expects <target>:<hex>:<spec>[:<hints>][|<nested-callee>]") };
+  }
+  const target = parseSignedOffsetStr(headParts[0] as string);
+  if (target === null) {
+    return { ok: false, result: usageError(`invalid --callee target offset '${headParts[0] as string}'`) };
+  }
+  const cHexPath = headParts[1] as string;
+  const cSpecPath = headParts[2] as string;
+  const cHintsPath = headParts.length === 4 && (headParts[3] as string).length > 0 ? (headParts[3] as string) : null;
+
+  const cSpecFile = readBoundedUtf8(cSpecPath, "callee spec");
+  if (!cSpecFile.ok) return { ok: false, result: cSpecFile.result };
+  const cParsedSpec = parseAndValidateSpec(cSpecFile.text, null);
+  if (!cParsedSpec.ok) {
+    return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: cParsedSpec.code, message: cParsedSpec.message })) };
+  }
+
+  let cHints: ProofHints | null = null;
+  if (cHintsPath !== null) {
+    const cHintsFile = readBoundedUtf8(cHintsPath, "callee hints");
+    if (!cHintsFile.ok) return { ok: false, result: cHintsFile.result };
+    const hRes = parseProofHints(cHintsFile.text, cParsedSpec.spec);
+    if (!hRes.ok) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: hRes.code, message: hRes.message })) };
+    }
+    cHints = hRes.hints;
+  }
+
+  const cHexFile = readBoundedUtf8(cHexPath, "callee hex");
+  if (!cHexFile.ok) return { ok: false, result: cHexFile.result };
+  const cParsedHex = parseHexWithGaps(cHexFile.text, cHexPath);
+  if (!cParsedHex.ok) {
+    return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "hex-invalid", message: cParsedHex.error })) };
+  }
+  const cBytes = cParsedHex.map.bytes;
+
+  const nestedCallees: CalleeSummaryHint[] = [];
+  for (let i = 1; i < chain.length; i++) {
+    const sub = proveVerifiedCallee(cParsedSpec.spec, chain[i] as string, false, solverChoice, timeoutMs, depth + 1);
+    if (!sub.ok) return sub;
+    nestedCallees.push(sub.summary);
+  }
+
+  const cEmitted = emitX64ProofVcs(cBytes, cParsedSpec.spec, cHints, {
+    verifiedCallees: nestedCallees.length > 0 ? nestedCallees : undefined,
+  });
+  if (!cEmitted.ok) {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `callee at ${String(target)} failed VC emission: ${cEmitted.message}` })),
+    };
+  }
+
+  if (solverChoice !== "none") {
+    const resolved = resolveSolver(solverChoice);
+    if (!resolved.ok) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: resolved.code, message: resolved.message })) };
+    }
+    for (let i = 0; i < cEmitted.vcs.length; i++) {
+      const vc = cEmitted.vcs[i] as (typeof cEmitted.vcs)[number];
+      let r: ReturnType<typeof runSmt2> | null = null;
+      if (vc.kind === "proof" && vc.qfParts !== undefined && vc.qfParts.length > 0) {
+        let allUnsat = true;
+        let sumMs = 0;
+        for (let p = 0; p < vc.qfParts.length; p++) {
+          const pr = runSmt2(resolved.solver, vc.qfParts[p] as string, timeoutMs);
+          sumMs += pr.ms;
+          if (pr.status !== "unsat") { allUnsat = false; break; }
+        }
+        if (allUnsat) r = { status: "unsat", ms: sumMs, detail: "unsat" };
+      }
+      if (r === null) r = runSmt2(resolved.solver, vc.smt2, timeoutMs);
+      const okVc = vc.kind === "non_vacuity" ? r.status === "sat" : r.status === "unsat";
+      if (!okVc) {
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "REFUTED",
+              code: "prove-unverified-callee",
+              message: `callee at ${String(target)} failed proof on VC '${vc.name}' (${r.status})`,
+            }),
+          ),
+        };
+      }
+    }
+  }
+
+  // Derive sound clobbers directly from decoded callee bytes + callee spec's memory framing.
+  const clobberSet = new Set<string>();
+  const cDec = decodeLeaf(cBytes);
+  if (cDec.ok) {
+    for (let i = 0; i < cDec.insns.length; i++) {
+      const ins = cDec.insns[i] as (typeof cDec.insns)[number];
+      for (let j = 0; j < ins.writesRegs.length; j++) {
+        const w = ins.writesRegs[j] as string;
+        if (w !== "rsp") clobberSet.add(w);
+      }
+    }
+  } else {
+    for (const r of ["rax", "rcx", "rdx", "rdi", "rsi", "r8", "r9", "r10", "r11"]) clobberSet.add(r);
+  }
+  for (let i = 0; i < nestedCallees.length; i++) {
+    const nc = nestedCallees[i] as CalleeSummaryHint;
+    for (let j = 0; j < nc.clobbers.length; j++) clobberSet.add(nc.clobbers[j] as string);
+  }
+  const provesMemUnchangedAll = cParsedSpec.spec.ensures.some((e) => e.op === "mem_unchanged_all");
+  if (!provesMemUnchangedAll) clobberSet.add("mem");
+
+  // Map callee's proved additive fold specification onto caller's matching fold by slice additivity:
+  //   F_callee(rdi, rsi) == F_caller(p, len) - F_caller(p, rdi - p)  when rdi >= p && (rdi - p) + rsi == len.
+  const cFold = cParsedSpec.spec.folds.length === 1 ? (cParsedSpec.spec.folds[0] as SpecFold) : null;
+  const callerFold = callerSpec.folds.length === 1 ? (callerSpec.folds[0] as SpecFold) : null;
+  if (
+    cFold === null ||
+    callerFold === null ||
+    !isAdditiveByteCountFold(cFold) ||
+    !isAdditiveByteCountFold(callerFold) ||
+    !sameFoldStep(cFold, callerFold)
+  ) {
+    return {
+      ok: false,
+      result: jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-unverified-callee",
+          message: `callee at ${String(target)} has no compatible proved fold summary for caller`,
+        }),
+      ),
+    };
+  }
+
+  const pName = callerFold.ptr;
+  const lenName = callerFold.count;
+  const fName = callerFold.name;
+  const rdi: SpecExpr = { op: "reg", name: "rdi", sort: "u64" };
+  const rsi: SpecExpr = { op: "reg", name: "rsi", sort: "u64" };
+  const pExpr: SpecExpr = { op: "param", name: pName };
+  const lenExpr: SpecExpr = { op: "param", name: lenName };
+  const offExpr: SpecExpr = { op: "bin", binOp: "sub", a: rdi, b: pExpr };
+
+  // Find caller state pointer if callee updates a state accumulator (`frame_outside` + `load_u64(post, state, 16)`)
+  const stateFrame = cParsedSpec.spec.ensures.find((e) => e.op === "frame_outside");
+  const requires: SpecExpr[] = [
+    { op: "cmp", cmpOp: "uge", a: rdi, b: pExpr },
+    { op: "cmp", cmpOp: "ule", a: rsi, b: lenExpr },
+    { op: "cmp", cmpOp: "eq", a: { op: "bin", binOp: "add", a: offExpr, b: rsi }, b: lenExpr },
+  ];
+
+  // Propagate any callee `requires` equality on a callee u32 register param (e.g. `nl_mask == 0x0a0a0a0a` bound to `eax`)
+  for (let i = 0; i < cParsedSpec.spec.requires.length; i++) {
+    const rq = cParsedSpec.spec.requires[i] as SpecExpr;
+    if (rq.op === "cmp" && rq.cmpOp === "eq" && rq.a.op === "param" && rq.b.op === "lit") {
+      const bReg = cHints?.regBindings.find((rb) => rb.param === (rq.a as { name: string }).name)?.reg;
+      if (bReg !== undefined && (rq.b.sort === "u8" || rq.b.sort === "u32" || rq.b.sort === "u64")) {
+        requires.push({ op: "cmp", cmpOp: "eq", a: { op: "reg", name: bReg, sort: rq.b.sort }, b: rq.b });
+      }
+    }
+  }
+
+  const ensures: SpecExpr[] = [];
+  if (provesMemUnchangedAll) {
+    // Pure scalar count callee returning `rax == F(len) - F(rdi - p)`
+    ensures.push({
+      op: "cmp",
+      cmpOp: "eq",
+      a: { op: "reg", name: "rax", sort: "u64" },
+      b: {
+        op: "bin",
+        binOp: "sub",
+        a: { op: "fold_at", name: fName, index: lenExpr },
+        b: { op: "fold_at", name: fName, index: offExpr },
+      },
+    });
+  } else if (stateFrame !== undefined && stateFrame.op === "frame_outside") {
+    const stPtr = stateFrame.ptr;
+    const preLoad: SpecExpr = { op: "load", width: 8, mem: "pre", ptr: stPtr, off: stateFrame.off };
+    const curLoad: SpecExpr = { op: "load", width: 8, mem: "post", ptr: stPtr, off: stateFrame.off };
+    requires.push(stateFrame);
+    requires.push({
+      op: "cmp",
+      cmpOp: "eq",
+      a: curLoad,
+      b: { op: "bin", binOp: "add", a: preLoad, b: { op: "fold_at", name: fName, index: offExpr } },
+    });
+    ensures.push(stateFrame);
+    ensures.push({
+      op: "cmp",
+      cmpOp: "eq",
+      a: curLoad,
+      b: { op: "bin", binOp: "add", a: preLoad, b: { op: "fold_at", name: fName, index: lenExpr } },
+    });
+  } else {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `callee at ${String(target)} has unsupported postcondition shape` })),
+    };
+  }
+
+  return {
+    ok: true,
+    summary: {
+      target,
+      tailCall,
+      clobbers: Array.from(clobberSet),
+      requires,
+      ensures,
+    },
+  };
 }
 
 function usageError(message: string): ExperimentalResult {
@@ -401,7 +682,35 @@ function runProve(args: readonly string[]): ExperimentalResult {
     }
   }
 
-  const emitted = emitX64ProofVcs(routineBytes, parsedSpec.spec, hints);
+  const fragmentExitRaws = flagValues(flags, "fragment-exit");
+  const fragmentExits: number[] = [];
+  for (let i = 0; i < fragmentExitRaws.length; i++) {
+    const off = parseSignedOffsetStr(fragmentExitRaws[i] as string);
+    if (off === null) {
+      return usageError(`invalid --fragment-exit offset '${fragmentExitRaws[i] as string}'`);
+    }
+    fragmentExits.push(off);
+  }
+
+  const verifiedCallees: CalleeSummaryHint[] = [];
+  const calleeArgs = flagValues(flags, "callee");
+  for (let i = 0; i < calleeArgs.length; i++) {
+    const cRes = proveVerifiedCallee(parsedSpec.spec, calleeArgs[i] as string, false, solverChoice, timeoutMs, 0);
+    if (!cRes.ok) return cRes.result;
+    verifiedCallees.push(cRes.summary);
+  }
+  const tailCalleeArgs = flagValues(flags, "callee-tail");
+  for (let i = 0; i < tailCalleeArgs.length; i++) {
+    const cRes = proveVerifiedCallee(parsedSpec.spec, tailCalleeArgs[i] as string, true, solverChoice, timeoutMs, 0);
+    if (!cRes.ok) return cRes.result;
+    verifiedCallees.push(cRes.summary);
+  }
+
+  const proveOpts: X64ProveOptions = {};
+  if (verifiedCallees.length > 0) proveOpts.verifiedCallees = verifiedCallees;
+  if (fragmentExits.length > 0) proveOpts.fragmentExits = fragmentExits;
+
+  const emitted = emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proveOpts);
   if (!emitted.ok) {
     return jsonOut(
       EXIT_REFUSED,

@@ -6,76 +6,15 @@
     "len": "r12",
     "off1": "rdx",
     "off2": "r13",
-    "b1": "r14b",
-    "b2": "r15b",
-    "m1": "r9b",
-    "m2": "r10b"
+    "b1": "xmm0:lane0",
+    "b2": "xmm1:lane0",
+    "m1": "xmm2:lane0",
+    "m2": "xmm3:lane0",
+    "end": "r8",
+    "p2": "rsi"
   },
   "ret_bindings": {
     "out_ptr": "rdi"
-  },
-  "exit_offsets": [
-    "0x14a",
-    "-0x116be",
-    "-0x13eee"
-  ],
-  "entry_assumes": [
-    {
-      "op": "eq",
-      "a": {
-        "op": "reg",
-        "name": "r8",
-        "sort": "u64"
-      },
-      "b": {
-        "op": "add",
-        "a": {
-          "op": "param",
-          "name": "p"
-        },
-        "b": {
-          "op": "param",
-          "name": "len"
-        }
-      }
-    },
-    {
-      "op": "eq",
-      "a": {
-        "op": "reg",
-        "name": "rsi",
-        "sort": "u64"
-      },
-      "b": {
-        "op": "add",
-        "a": {
-          "op": "param",
-          "name": "p"
-        },
-        "b": {
-          "op": "param",
-          "name": "off2"
-        }
-      }
-    }
-  ],
-  "vec_splats": {
-    "xmm0": {
-      "op": "param",
-      "name": "b1"
-    },
-    "xmm1": {
-      "op": "param",
-      "name": "b2"
-    },
-    "xmm2": {
-      "op": "param",
-      "name": "m1"
-    },
-    "xmm3": {
-      "op": "param",
-      "name": "m2"
-    }
   },
   "invariants": [
     {
