@@ -82,6 +82,7 @@ type RuntimeEnv = {
   vars: { name: string; val: EvalVal }[];
   acc: EvalVal | null;
   elem: EvalVal | null;
+  elem2: EvalVal | null;
   budget: WorkBudget;
   spans: { name: string; len: number }[];
 };
@@ -325,6 +326,9 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
     case "elem":
       if (env.elem === null) return err("eval-invalid", "elem outside fold");
       return { ok: true, val: env.elem };
+    case "elem2":
+      if (env.elem2 === null) return err("eval-invalid", "elem2 outside two-pointer fold");
+      return { ok: true, val: env.elem2 };
     case "lit":
       return expr.sort === "bool" ? okBool(expr.boolValue) : okBv(expr.sort, expr.value);
     case "bin": {
@@ -463,6 +467,11 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       if (fold === null) return err("eval-invalid", `unknown fold '${expr.name}'`);
       const buf = findBuffer(env.caseData.buffers, fold.ptr);
       if (buf === null) return err("eval-missing-buffer", `missing fold buffer '${fold.ptr}'`);
+      const foldPtr2 = fold.ptr2 ?? null;
+      const buf2 = foldPtr2 !== null ? findBuffer(env.caseData.buffers, foldPtr2) : null;
+      if (foldPtr2 !== null && buf2 === null) {
+        return err("eval-missing-buffer", `missing fold ptr2 buffer '${foldPtr2}'`);
+      }
       const cntBinding = findScalar(env.caseData.scalars, fold.count);
       if (cntBinding === null) return err("eval-missing-input", `missing fold count parameter '${fold.count}'`);
       if (cmpU65(cntBinding.value, MAX_U64) >= 0) {
@@ -486,16 +495,25 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       if (n * elemWidth > spanLimit) {
         return err("out-of-span-load", `fold '${fold.name}' reads ${String(n * elemWidth)}B past declared span ${String(spanLimit)}`);
       }
+      if (foldPtr2 !== null && buf2 !== null) {
+        const declSpan2 = lookupSpan(env.spans, foldPtr2);
+        const spanLimit2 = declSpan2 !== null && declSpan2 < buf2.preBytes.length ? declSpan2 : buf2.preBytes.length;
+        if (n * elemWidth > spanLimit2) {
+          return err("out-of-span-load", `fold '${fold.name}' ptr2 reads ${String(n * elemWidth)}B past declared span ${String(spanLimit2)}`);
+        }
+      }
       const initRes = evalExpr(fold.init, env);
       if (!initRes.ok) return initRes;
       let acc = initRes.val;
       const prevAcc = env.acc;
       const prevElem = env.elem;
+      const prevElem2 = env.elem2;
       for (let i = 0; i < n; i++) {
         const budgetErr = chargeStep(env.budget, `fold '${fold.name}'`);
         if (budgetErr !== null) {
           env.acc = prevAcc;
           env.elem = prevElem;
+          env.elem2 = prevElem2;
           return err("concrete-eval-bound", budgetErr);
         }
         const off = i * elemWidth;
@@ -515,18 +533,39 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
               ((buf.preBytes[off + 7] as number) << 24)) >>> 0;
           elemVal = { sort: "u64", u: { lo, hi, bit64: 0 }, b: false };
         }
+        let elem2Val: EvalVal | null = null;
+        if (buf2 !== null) {
+          if (elemWidth === 1) {
+            elem2Val = { sort: "u8", u: { lo: buf2.preBytes[off] as number, hi: 0, bit64: 0 }, b: false };
+          } else {
+            const lo2 =
+              ((buf2.preBytes[off] as number) |
+                ((buf2.preBytes[off + 1] as number) << 8) |
+                ((buf2.preBytes[off + 2] as number) << 16) |
+                ((buf2.preBytes[off + 3] as number) << 24)) >>> 0;
+            const hi2 =
+              ((buf2.preBytes[off + 4] as number) |
+                ((buf2.preBytes[off + 5] as number) << 8) |
+                ((buf2.preBytes[off + 6] as number) << 16) |
+                ((buf2.preBytes[off + 7] as number) << 24)) >>> 0;
+            elem2Val = { sort: "u64", u: { lo: lo2, hi: hi2, bit64: 0 }, b: false };
+          }
+        }
         env.acc = acc;
         env.elem = elemVal;
+        env.elem2 = elem2Val;
         const stepRes = evalExpr(fold.step, env);
         if (!stepRes.ok) {
           env.acc = prevAcc;
           env.elem = prevElem;
+          env.elem2 = prevElem2;
           return stepRes;
         }
         acc = stepRes.val;
       }
       env.acc = prevAcc;
       env.elem = prevElem;
+      env.elem2 = prevElem2;
       return { ok: true, val: acc };
     }
     case "mem_unchanged_all": {
@@ -698,6 +737,7 @@ function evaluateCaseWithBudget(spec: RoutineSpec, c: ConcreteEvalCase, budget: 
     vars: [],
     acc: null,
     elem: null,
+    elem2: null,
     budget,
     spans: boundRes.spans,
   };
@@ -733,6 +773,53 @@ function evaluateCaseWithBudget(spec: RoutineSpec, c: ConcreteEvalCase, budget: 
     if (!r.val.b) {
       const clause: ClauseOutcome = { kind: "ensures", index: i, ok: false, code: "ensures-failed", message: `ensures[${String(i)}] evaluated to false` };
       return { name: c.name, ok: false, code: "ensures-failed", message: clause.message, failedClause: clause };
+    }
+  }
+
+  if (spec.secrets !== undefined && spec.secrets !== null && spec.secrets.erase.memory.length > 0) {
+    for (let i = 0; i < spec.secrets.erase.memory.length; i++) {
+      const em = spec.secrets.erase.memory[i] as (typeof spec.secrets.erase.memory)[number];
+      const buf = findBuffer(c.buffers, em.ptr);
+      if (buf === null) {
+        const msg = `erase.memory[${String(i)}] references missing buffer '${em.ptr}'`;
+        const clause: ClauseOutcome = { kind: "ensures", index: -1, ok: false, code: "erase-memory-not-zero", message: msg };
+        return { name: c.name, ok: false, code: "erase-memory-not-zero", message: msg, failedClause: clause };
+      }
+      const offNum = em.offBytes.kind === "const"
+        ? em.offBytes.value
+        : (() => {
+            const sc = findScalar(c.scalars, em.offBytes.name);
+            return sc === null || sc.value.bit64 !== 0 || sc.value.hi !== 0 ? null : sc.value.lo;
+          })();
+      const lenNum = em.lenBytes.kind === "const"
+        ? em.lenBytes.value
+        : (() => {
+            const sc = findScalar(c.scalars, em.lenBytes.name);
+            return sc === null || sc.value.bit64 !== 0 || sc.value.hi !== 0 ? null : sc.value.lo;
+          })();
+      if (offNum === null || lenNum === null) {
+        const msg = `erase.memory[${String(i)}] span on '${em.ptr}' could not be resolved to safe integers`;
+        const clause: ClauseOutcome = { kind: "ensures", index: -1, ok: false, code: "erase-memory-not-zero", message: msg };
+        return { name: c.name, ok: false, code: "erase-memory-not-zero", message: msg, failedClause: clause };
+      }
+      const declLen = lookupSpan(env.spans, em.ptr) ?? buf.postBytes.length;
+      if (offNum + lenNum > declLen || offNum + lenNum > buf.postBytes.length) {
+        const msg = `erase.memory[${String(i)}] span [${String(offNum)}, ${String(offNum + lenNum)}) exceeds buffer '${em.ptr}' span (${String(declLen)})`;
+        const clause: ClauseOutcome = { kind: "ensures", index: -1, ok: false, code: "out-of-span-load", message: msg };
+        return { name: c.name, ok: false, code: "out-of-span-load", message: msg, failedClause: clause };
+      }
+      for (let b = offNum; b < offNum + lenNum; b++) {
+        const stepErr = chargeStep(env.budget, "erase.memory");
+        if (stepErr !== null) {
+          const clause: ClauseOutcome = { kind: "ensures", index: -1, ok: false, code: "concrete-eval-bound", message: stepErr };
+          return { name: c.name, ok: false, code: "concrete-eval-bound", message: stepErr, failedClause: clause };
+        }
+        if (buf.postBytes[b] !== 0) {
+          const msg = `erase.memory[${String(i)}] byte ${String(b)} of '${em.ptr}' is 0x${(buf.postBytes[b] as number).toString(16)}, expected 0x00`;
+          const clause: ClauseOutcome = { kind: "ensures", index: -1, ok: false, code: "erase-memory-not-zero", message: msg };
+          return { name: c.name, ok: false, code: "erase-memory-not-zero", message: msg, failedClause: clause };
+        }
+      }
     }
   }
 
