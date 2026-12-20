@@ -593,3 +593,342 @@ test("L3 wasm32 security and soundness regressions: duplicate bindings, out-of-r
     if (!emManyCuts.ok) assert.equal(emManyCuts.code, "prove-cutpoint-limit");
   }
 });
+
+test("PR #629 Security Review regressions (findings 1-6): udiv/urem nonzero, DAG budget, shift masking, SIMD cutpoint havoc, typeidx blocks, 64-bit bounds", () => {
+  const hasZ3 = resolveSolver("z3").ok;
+  // Helper: assemble minimal valid single-function wasm32 module with 1-page memory + optional extra types/locals
+  function lebU(n: number): number[] {
+    const out: number[] = [];
+    let v = n >>> 0;
+    do {
+      let b = v & 0x7f;
+      v >>>= 7;
+      if (v !== 0) b |= 0x80;
+      out.push(b);
+    } while (v !== 0);
+    return out;
+  }
+  function section(id: number, payload: number[]): number[] {
+    return [id, ...lebU(payload.length), ...payload];
+  }
+  function makeMod(
+    types: { params: number[]; results: number[] }[],
+    locals: { count: number; valtype: number }[],
+    bodyBytes: number[],
+  ): number[] {
+    const typePay: number[] = [...lebU(types.length)];
+    for (const t of types) {
+      typePay.push(0x60, ...lebU(t.params.length), ...t.params, ...lebU(t.results.length), ...t.results);
+    }
+    const funcPay = [1, 0]; // 1 func of type 0
+    const memPay = [1, 0x00, 1]; // 1 memory, min 1 page (65536 bytes)
+    const expName = [0x66]; // "f"
+    const expPay = [1, expName.length, ...expName, 0x00, 0];
+    const fnBody: number[] = [...lebU(locals.length)];
+    for (const l of locals) fnBody.push(...lebU(l.count), l.valtype);
+    fnBody.push(...bodyBytes, 0x0b);
+    const codePay = [1, ...lebU(fnBody.length), ...fnBody];
+    return [
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...section(1, typePay),
+      ...section(3, funcPay),
+      ...section(5, memPay),
+      ...section(7, expPay),
+      ...section(10, codePay),
+    ];
+  }
+  const runZ3 = (smt2: string): string => {
+    const r = spawnSync("z3", ["-in"], { input: smt2, encoding: "utf8", timeout: 10_000 });
+    return (r.stdout ?? "").trim();
+  };
+
+  // Finding 1: udiv/urem in spec must prove divisor != 0 (previously bvudiv(x, 0) == 0xffffffff got falsely PROVED)
+  {
+    // func (x: i32) -> i32 { i32.const -1 }  (0x41 0x7f)
+    const mod = makeMod([{ params: [0x7f], results: [0x7f] }], [], [0x41, 0x7f]);
+    const sp = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u32" }],
+        returns: [{ name: "out", sort: "u32" }],
+        requires: [],
+        ensures: [
+          {
+            op: "eq",
+            a: { op: "result", name: "out" },
+            b: { op: "udiv", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 0 } },
+          },
+        ],
+      }),
+      null,
+    );
+    assert.equal(sp.ok, true);
+    if (sp.ok) {
+      const em = emitWasm32ProofVcs(mod, "f", sp.spec, null);
+      assert.equal(em.ok, true);
+      if (em.ok && hasZ3) {
+        const entryVc = em.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(entryVc !== undefined);
+        assert.equal(runZ3(entryVc.smt2), "sat", "Finding 1: udiv by 0 must be REFUTED (sat), not falsely PROVED");
+      }
+    }
+  }
+
+  // Finding 2: 36-step doubling chain (`local.tee 0; local.get 0; i32.add`) + 36 chained lets stay O(N) DAG and fast (< 500 ms)
+  {
+    const body: number[] = [0x20, 0x00]; // local.get 0
+    for (let i = 0; i < 36; i++) {
+      body.push(0x22, 0x00, 0x20, 0x00, 0x6a); // local.tee 0; local.get 0; i32.add
+    }
+    const mod = makeMod([{ params: [0x7f], results: [0x7f] }], [], body);
+    const lets: Record<string, unknown> = { l0: { op: "param", name: "x" } };
+    for (let i = 1; i <= 36; i++) {
+      lets["l" + String(i)] = { op: "add", a: { op: "let", name: "l" + String(i - 1) }, b: { op: "let", name: "l" + String(i - 1) } };
+    }
+    const sp = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u32" }],
+        returns: [{ name: "out", sort: "u32" }],
+        lets,
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "let", name: "l36" } }],
+      }),
+      null,
+    );
+    assert.equal(sp.ok, true);
+    if (sp.ok) {
+      const t0 = performance.now();
+      const em = emitWasm32ProofVcs(mod, "f", sp.spec, null);
+      const dt = performance.now() - t0;
+      assert.equal(em.ok, true);
+      assert.ok(dt < 500, `Finding 2: DAG-shared 36-step doubling took ${dt.toFixed(1)} ms (expected < 500 ms)`);
+      if (em.ok && hasZ3) {
+        const entryVc = em.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(entryVc !== undefined);
+        assert.ok(entryVc.smt2.length < 32_768, `expected compact DAG SMT2, got ${String(entryVc.smt2.length)} chars`);
+        assert.equal(runZ3(entryVc.smt2), "unsat", "Finding 2: DAG-shared doubling must PROVE");
+      }
+    }
+  }
+
+  // Finding 3: shl/lshr/ashr in spec must mask shift count by (width - 1) matching eval.ts.
+  // `func (x: i32) -> i32 { i32.const 0 }` falsely PROVED `out == shl(x, 32)` before masking; now REFUTED!
+  {
+    const modZero = makeMod([{ params: [0x7f], results: [0x7f] }], [], [0x41, 0x00]);
+    const modId = makeMod([{ params: [0x7f], results: [0x7f] }], [], [0x20, 0x00]);
+    const sp = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u32" }],
+        returns: [{ name: "out", sort: "u32" }],
+        requires: [],
+        ensures: [
+          {
+            op: "eq",
+            a: { op: "result", name: "out" },
+            b: { op: "shl", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 32 } },
+          },
+        ],
+      }),
+      null,
+    );
+    assert.equal(sp.ok, true);
+    if (sp.ok && hasZ3) {
+      const emZero = emitWasm32ProofVcs(modZero, "f", sp.spec, null);
+      assert.equal(emZero.ok, true);
+      if (emZero.ok) {
+        const vc = emZero.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(vc !== undefined);
+        assert.equal(runZ3(vc.smt2), "sat", "Finding 3: masked shl(x, 32) == x must REFUTE constant 0");
+      }
+      const emId = emitWasm32ProofVcs(modId, "f", sp.spec, null);
+      assert.equal(emId.ok, true);
+      if (emId.ok) {
+        const vc = emId.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(vc !== undefined);
+        assert.equal(runZ3(vc.smt2), "unsat", "Finding 3: masked shl(x, 32) == x must PROVE identity");
+      }
+    }
+  }
+
+  // Finding 4: SIMD cutpoint must NOT inherit first-entry v128 local when mutated in the loop prefix before cutIdx.
+  // locals: param 0 = i32 (n), local 1 = v128.
+  //   0: i32.const 1       (41 01)
+  //   1: i8x16.splat       (fd 0f)
+  //   2: local.set 1       (21 01)   -- entry value = splat(1)
+  //   3: loop              (03 40)
+  //   4:   i32.const 2     (41 02)
+  //   5:   i8x16.splat     (fd 0f)
+  //   6:   local.set 1     (21 01)   -- mutated in loop prefix BEFORE cutpoint at insn 7!
+  //   7:   local.get 0     (20 00)   <-- CUTPOINT
+  //   8:   i32.eqz         (45)
+  //   9:   if              (04 40)
+  //  10:     local.get 1   (20 01)
+  //  11:     i8x16.bitmask (fd 64)
+  //  12:     return        (0f)
+  //  13:   end             (0b)
+  //  14:   local.get 0     (20 00)
+  //  15:   i32.const 1     (41 01)
+  //  16:   i32.sub         (6b)
+  //  17:   local.set 0     (21 00)
+  //  18:   br 0            (0c 00)
+  //  19: end               (0b)
+  //  20: i32.const 0       (41 00)
+  {
+    const mod = makeMod(
+      [{ params: [0x7f], results: [0x7f] }],
+      [{ count: 1, valtype: 0x7b }], // 1 v128 local (local 1)
+      [
+        0x41, 0x01, 0xfd, 0x0f, 0x21, 0x01, // splat(1) -> local 1
+        0x03, 0x40,                         // loop
+        0x41, 0x02, 0xfd, 0x0f, 0x21, 0x01, // splat(2) -> local 1 (loop prefix!)
+        0x20, 0x00, 0x45, 0x04, 0x40,       // if (local0 == 0)
+        0x20, 0x01, 0xfd, 0x64, 0x0f,       // return i8x16.bitmask(local1)
+        0x0b,                               // end if
+        0x20, 0x00, 0x41, 0x01, 0x6b, 0x21, 0x00, // local0 -= 1
+        0x0c, 0x00,                         // br 0
+        0x0b,                               // end loop
+        0x41, 0x00,
+      ],
+    );
+    // False spec claiming `out == 0` when local1 was mutated to splat(0x80) (bitmask 0xffff) in loop prefix!
+    // Use 0x80 (signed -128 -> leb s32: 0x80 0x7f) so splat(1) has bitmask 0x0000 and splat(0x80) has bitmask 0xffff!
+    const modFlip = makeMod(
+      [{ params: [0x7f], results: [0x7f] }],
+      [{ count: 1, valtype: 0x7b }],
+      [
+        0x41, 0x01, 0xfd, 0x0f, 0x21, 0x01,       // splat(0x01) -> local 1 (bitmask 0)
+        0x03, 0x40,                               // loop (idx 3)
+        0x41, 0x80, 0x01, 0xfd, 0x0f, 0x21, 0x01, // splat(0x80) -> local 1 (bitmask 0xffff!) in prefix BEFORE cutpoint 7!
+        0x20, 0x00, 0x45, 0x04, 0x40,             // idx 7: cutpoint
+        0x20, 0x01, 0xfd, 0x64, 0x0f,             // return bitmask(local1) = 0xffff
+        0x0b,
+        0x20, 0x00, 0x41, 0x01, 0x6b, 0x21, 0x00,
+        0x0c, 0x00,
+        0x0b,
+        0x41, 0x00,
+      ],
+    );
+    assert.ok(mod.length > 0);
+    const sp = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "n", kind: "int", sort: "u32" }],
+        returns: [{ name: "out", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u32", v: 0 } }],
+      }),
+      null,
+    );
+    assert.equal(sp.ok, true);
+    if (sp.ok && hasZ3) {
+      const em = emitWasm32ProofVcs(modFlip, "f", sp.spec, {
+        schema: "zerolang-proof-hints-v1",
+        target: "wasm32",
+        regBindings: [],
+        retBindings: [],
+        invariants: [
+          {
+            label: "loop",
+            offset: 7,
+            expr: { op: "lit", sort: "bool", raw: "true", value: { lo: 1, hi: 0, bit64: 0 }, boolValue: true },
+            ranking: { op: "zext", target: "u64", x: { op: "reg", name: "local0", sort: "u32" } },
+          },
+        ],
+      });
+      assert.equal(em.ok, true);
+      if (em.ok) {
+        const retVc = em.vcs.find((v) => v.name.startsWith("vc_loop_7_") && v.name.endsWith("_ret"));
+        assert.ok(retVc !== undefined);
+        // Because local 1 is mutated in the loop prefix [3..6], local 1 MUST be havoced (wl_7_local1),
+        // so claiming `out == 0` MUST be REFUTED (`sat`)!
+        assert.equal(runZ3(retVc.smt2), "sat", "Finding 4: v128 local mutated in loop prefix must be havoced and REFUTE false spec");
+      }
+    }
+  }
+
+  // Finding 5: type-indexed block signatures (`typeidx`) resolve result arity from mod.types (and refuse parameterized block types).
+  {
+    // Type 0: () -> (i32); Type 1: () -> (i32). Body: block (type 1) { i32.const 7; br 0 } end
+    const modTypeIdx = makeMod(
+      [{ params: [], results: [0x7f] }, { params: [], results: [0x7f] }],
+      [],
+      [0x02, 0x01, 0x41, 0x07, 0x0c, 0x00, 0x0b],
+    );
+    const sp7 = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [],
+        returns: [{ name: "out", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u32", v: 7 } }],
+      }),
+      null,
+    );
+    assert.equal(sp7.ok, true);
+    if (sp7.ok && hasZ3) {
+      const em = emitWasm32ProofVcs(modTypeIdx, "f", sp7.spec, null);
+      assert.equal(em.ok, true);
+      if (em.ok) {
+        const vc = em.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(vc !== undefined);
+        assert.equal(runZ3(vc.smt2), "unsat", "Finding 5: type-indexed block returning 7 must preserve branch result and PROVE out == 7");
+      }
+    }
+    // Parameterized type-indexed block (Type 1: (i32) -> (i32)) must fail closed (`prove-unmodeled-insn`)
+    const modParamBlock = makeMod(
+      [{ params: [0x7f], results: [0x7f] }, { params: [0x7f], results: [0x7f] }],
+      [],
+      [0x20, 0x00, 0x02, 0x01, 0x0b],
+    );
+    const sp1 = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u32" }],
+        returns: [{ name: "out", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "x" } }],
+      }),
+      null,
+    );
+    assert.equal(sp1.ok, true);
+    if (sp1.ok) {
+      const emParam = emitWasm32ProofVcs(modParamBlock, "f", sp1.spec, null);
+      assert.equal(emParam.ok, false);
+      if (!emParam.ok) assert.equal(emParam.code, "prove-unmodeled-insn");
+    }
+  }
+
+  // Finding 6: 64-bit bounds check catches 33-bit wraparound: `addr=0xffffffff + offset=0xffffffff + width=4 = 2^33 + 2`!
+  // Previously wrapped to `2 <= 65536` in 33 bits and FALSELY PROVED trap-free!
+  {
+    // func (addr: i32) -> i32 { local.get 0; i32.load align=2 offset=0xffffffff }
+    // LEB128 u32(0xffffffff) = ff ff ff ff 0f
+    const modWrap = makeMod(
+      [{ params: [0x7f], results: [0x7f] }],
+      [],
+      [0x20, 0x00, 0x28, 0x02, 0xff, 0xff, 0xff, 0xff, 0x0f],
+    );
+    const spWrap = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "addr", kind: "int", sort: "u32" }],
+        returns: [{ name: "out", sort: "u32" }],
+        requires: [{ op: "eq", a: { op: "param", name: "addr" }, b: { op: "lit", sort: "u32", v: "0xffffffff" } }],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "result", name: "out" } }],
+      }),
+      null,
+    );
+    assert.equal(spWrap.ok, true);
+    if (spWrap.ok && hasZ3) {
+      const emWrap = emitWasm32ProofVcs(modWrap, "f", spWrap.spec, null);
+      assert.equal(emWrap.ok, true);
+      if (emWrap.ok) {
+        const vc = emWrap.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(vc !== undefined);
+        assert.equal(runZ3(vc.smt2), "sat", "Finding 6: 0xffffffff + 0xffffffff + 4 MUST fail 64-bit bounds check (sat), not wrap in 33 bits");
+      }
+    }
+  }
+});

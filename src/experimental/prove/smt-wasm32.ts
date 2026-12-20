@@ -16,7 +16,7 @@
 
 import { createHash } from "node:crypto";
 import { decodeWasmModule, type WasmDecodedCodeBody, type WasmDecodedModule, type WasmInsn } from "../../wasm/decode.ts";
-import { WASM_PAGE_BYTES, type WasmValType } from "../../wasm/types.ts";
+import { WASM_PAGE_BYTES, type WasmFuncType, type WasmValType } from "../../wasm/types.ts";
 import { MAX_CUTPOINTS, type HintInvariant, type ProofHints } from "./hints.ts";
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 import type { RoutineSpec, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, U65 } from "./types.ts";
@@ -24,6 +24,7 @@ import type { RoutineSpec, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, 
 const MAX_ACYCLIC_STEPS = 512;
 const MAX_PATH_STATES = 64;
 const MAX_LOCALS = 256;
+const MAX_TERM_CHARS = 262_144;
 const MAX_VC_CHARS = 2_097_152;
 const MAX_TOTAL_SMT_CHARS = 16_777_216;
 
@@ -63,7 +64,30 @@ type WasmSymState = {
   trapChecks: string[];
   returned: StackVal | null;
   nextFillId: number;
+  termBudget: { remaining: number };
 };
+
+function chargeWasmChars(budget: { remaining: number }, n: number): boolean {
+  budget.remaining -= n;
+  return budget.remaining >= 0;
+}
+
+/**
+ * Share large non-atomic symbolic terms via a fresh SMT constant (`<prefix>_t<N>`) so repeated
+ * arithmetic / local.tee chains stay O(N) DAGs rather than exploding exponentially as strings.
+ */
+function shareWasmExpr(st: WasmSymState, type: WasmSymType, expr: string, prefix: string): string | null {
+  if (!chargeWasmChars(st.termBudget, expr.length)) return null;
+  if (expr.length <= 64 || expr.indexOf("(") < 0) return expr;
+  const sym = prefix + "_t" + String(st.nextFillId);
+  st.nextFillId += 1;
+  const decl = "(declare-const " + sym + " " + smtSortOfWasm(type) + ")";
+  const eq = "(= " + sym + " " + expr + ")";
+  if (!chargeWasmChars(st.termBudget, decl.length + eq.length)) return null;
+  st.extraDecls.push(decl);
+  st.extraAsserts.push(eq);
+  return sym;
+}
 
 function hexPad(n: number, digits: number): string {
   const s = (n >>> 0).toString(16);
@@ -151,6 +175,7 @@ function cloneState(st: WasmSymState): WasmSymState {
     trapChecks: st.trapChecks.slice(),
     returned: st.returned,
     nextFillId: st.nextFillId,
+    termBudget: st.termBudget,
   };
 }
 
@@ -175,9 +200,11 @@ function storeMem32(mem: string, addr32: string, val: string, nb: number): strin
 }
 
 function boundsCheck33(addr32: string, immOff: number, width: number, memBytes: number): string {
-  // Exact 33-bit unsigned non-overflow check: zero_ext(addr32) + immOff + width <= memBytes
-  const sum = "(bvadd (bvadd ((_ zero_extend 1) " + addr32 + ") " + bv33(immOff) + ") " + bv33(width) + ")";
-  return "(bvule " + sum + " " + bv33(memBytes) + ")";
+  // Security Review Finding 6: exact 64-bit unsigned non-overflow check:
+  //   zero_ext32(addr32) + immOff + width <= memBytes.
+  // Max possible sum is (2^32 - 1) + (2^32 - 1) + 16 < 2^34 << 2^64, so 64-bit addition never wraps.
+  const sum = "(bvadd (bvadd ((_ zero_extend 32) " + addr32 + ") " + bv64Int(immOff) + ") " + bv64Int(width) + ")";
+  return "(bvule " + sum + " " + bv64Int(memBytes) + ")";
 }
 
 function i8x16Splat(val32: string): string {
@@ -266,9 +293,32 @@ function buildCfgMap(insns: readonly WasmInsn[]): CfgMap | null {
   return { endOf, elseOf, endToStart, kindOf };
 }
 
-function blockArity(ins: WasmInsn): number {
-  if (ins.imm.kind !== "blocktype") return 0;
-  return ins.imm.blockType.kind === "valtype" ? 1 : 0;
+function resolveBlockArity(
+  ins: WasmInsn,
+  modTypes: readonly WasmFuncType[],
+): { ok: true; arity: number } | { ok: false; code: string; message: string } {
+  if (ins.imm.kind !== "blocktype") return { ok: true, arity: 0 };
+  const bt = ins.imm.blockType;
+  if (bt.kind === "empty") return { ok: true, arity: 0 };
+  if (bt.kind === "valtype") return { ok: true, arity: 1 };
+  // Security Review Finding 5: resolve type-indexed block signatures from the module's type section
+  // instead of silently treating them as zero-result (and refuse parameterized block types).
+  const ft = modTypes[bt.typeIndex];
+  if (ft === undefined) {
+    return {
+      ok: false,
+      code: "prove-decode-failed",
+      message: `block type index ${String(bt.typeIndex)} out of bounds (${String(modTypes.length)} types)`,
+    };
+  }
+  if (ft.params.length > 0) {
+    return {
+      ok: false,
+      code: "prove-unmodeled-insn",
+      message: `type-indexed block signature with ${String(ft.params.length)} param(s) is unmodeled`,
+    };
+  }
+  return { ok: true, arity: ft.results.length };
 }
 
 function applyBranch(st: WasmSymState, depth: number, funcResultCount: number): boolean {
@@ -342,6 +392,7 @@ function stepWasmInsn(
   cfg: CfgMap,
   memBytes: number,
   funcResultCount: number,
+  modTypes: readonly WasmFuncType[],
   prefix: string,
 ): WasmStepResult {
   const ins = insns[curIdx] as WasmInsn;
@@ -362,8 +413,10 @@ function stepWasmInsn(
   if (m === "block" || m === "loop") {
     const endIdx = cfg.endOf.get(curIdx);
     if (endIdx === undefined) return { ok: false, code: "prove-decode-failed", message: `unmatched ${m} at idx ${String(curIdx)}` };
+    const ar = resolveBlockArity(ins, modTypes);
+    if (!ar.ok) return ar;
     const s = cloneState(st);
-    s.frames.push({ kind: m, startIdx: curIdx, elseIdx: -1, endIdx, stackHeight: s.stack.length, arity: blockArity(ins) });
+    s.frames.push({ kind: m, startIdx: curIdx, elseIdx: -1, endIdx, stackHeight: s.stack.length, arity: ar.arity });
     s.loc = { kind: "at", idx: curIdx + 1 };
     return { ok: true, next: [s] };
   }
@@ -374,7 +427,9 @@ function stepWasmInsn(
     const elseIdx = cfg.elseOf.get(curIdx) ?? -1;
     const cond = st.stack[st.stack.length - 1] as StackVal;
     const baseStack = st.stack.slice(0, st.stack.length - 1);
-    const arity = blockArity(ins);
+    const ar = resolveBlockArity(ins, modTypes);
+    if (!ar.ok) return ar;
+    const arity = ar.arity;
 
     // True branch: cond != 0
     const t = cloneState(st);
@@ -540,8 +595,8 @@ function stepWasmInsn(
   if (m === "memory.fill") {
     const len = s.stack.pop(); const val = s.stack.pop(); const dst = s.stack.pop();
     if (!len || !val || !dst) return { ok: false, code: "prove-decode-failed", message: "memory.fill underflow" };
-    // Exact 33-bit bounds check: dst + len <= memBytes
-    s.trapChecks.push("(bvule (bvadd ((_ zero_extend 1) " + dst.expr + ") ((_ zero_extend 1) " + len.expr + ")) " + bv33(memBytes) + ")");
+    // Security Review Finding 6: exact 64-bit unsigned bounds check: dst + len <= memBytes (zero wraparound)
+    s.trapChecks.push("(bvule (bvadd ((_ zero_extend 32) " + dst.expr + ") ((_ zero_extend 32) " + len.expr + ")) " + bv64Int(memBytes) + ")");
     const fillMem = prefix + "_mfill_" + String(s.nextFillId);
     s.nextFillId += 1;
     s.extraDecls.push("(declare-const " + fillMem + " (Array (_ BitVec 32) (_ BitVec 8)))");
@@ -589,7 +644,9 @@ function stepWasmInsn(
       "i32.and": "bvand", "i32.or": "bvor", "i32.xor": "bvxor",
       "i32.shl": "bvshl", "i32.shr_u": "bvlshr", "i32.shr_s": "bvashr",
     };
-    s.stack.push({ type: "i32", expr: "(" + (opMap[m] as string) + " " + a.expr + " " + rhs + ")" });
+    const shared = shareWasmExpr(s, "i32", "(" + (opMap[m] as string) + " " + a.expr + " " + rhs + ")", prefix);
+    if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" };
+    s.stack.push({ type: "i32", expr: shared });
     return { ok: true, next: [s] };
   }
 
@@ -610,7 +667,9 @@ function stepWasmInsn(
       };
       cond = "(" + (cmpMap[m] as string) + " " + a.expr + " " + b.expr + ")";
     }
-    s.stack.push({ type: "i32", expr: "(ite " + cond + " #x00000001 #x00000000)" });
+    const shared = shareWasmExpr(s, "i32", "(ite " + cond + " #x00000001 #x00000000)", prefix);
+    if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" };
+    s.stack.push({ type: "i32", expr: shared });
     return { ok: true, next: [s] };
   }
 
@@ -622,7 +681,9 @@ function stepWasmInsn(
       "i64.add": "bvadd", "i64.sub": "bvsub", "i64.mul": "bvmul",
       "i64.and": "bvand", "i64.or": "bvor", "i64.xor": "bvxor",
     };
-    s.stack.push({ type: "i64", expr: "(" + (opMap[m] as string) + " " + a.expr + " " + b.expr + ")" });
+    const shared = shareWasmExpr(s, "i64", "(" + (opMap[m] as string) + " " + a.expr + " " + b.expr + ")", prefix);
+    if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" };
+    s.stack.push({ type: "i64", expr: shared });
     return { ok: true, next: [s] };
   }
   if (m === "i64.eq" || m === "i64.ne" || m === "i64.lt_u" || m === "i64.le_u" || m === "i64.gt_u" || m === "i64.ge_u") {
@@ -778,6 +839,8 @@ type WasmLowerCtx = {
   accTerm: string | null;
   elemTerm: string | null;
   foldFnNames: Map<string, string>;
+  divNonZeroObligations: string[];
+  termBudget: { remaining: number };
 };
 
 function findParam(spec: RoutineSpec, name: string): SpecParam | null {
@@ -911,7 +974,29 @@ function findSingleQuantLoadPtr(expr: SpecExpr, varName: string): string | null 
   return ok ? found : null;
 }
 
+function zeroBvSort(s: SpecSort): string {
+  if (s === "u8") return bv8(0);
+  if (s === "u32") return bv32(0);
+  if (s === "u64") return bv64Int(0);
+  return "(concat #b0 " + bv64Int(0) + ")";
+}
+
+function shiftMaskForSort(s: SpecSort): string | null {
+  if (s === "u8") return bv8(7);
+  if (s === "u32") return bv32(31);
+  if (s === "u64") return bv64Int(63);
+  return null;
+}
+
 function lowerWasmExpr(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
+  if (ctx.termBudget.remaining < 0) return null;
+  const out = lowerWasmExprInner(expr, ctx);
+  if (out === null) return null;
+  if (!chargeWasmChars(ctx.termBudget, out.length)) return null;
+  return out;
+}
+
+function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
   switch (expr.op) {
     case "param": {
       const p = findParam(ctx.spec, expr.name);
@@ -936,11 +1021,22 @@ function lowerWasmExpr(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const a = lowerWasmExpr(expr.a, ctx);
       const b = lowerWasmExpr(expr.b, ctx);
       if (a === null || b === null) return null;
+      const sort = exprSort(expr.a, ctx.spec);
+      // Security Review Finding 1: udiv/urem require proving divisor != 0 to match portable evaluator.
+      if (expr.binOp === "udiv" || expr.binOp === "urem") {
+        ctx.divNonZeroObligations.push("(not (= " + b + " " + zeroBvSort(sort) + "))");
+      }
+      // Security Review Finding 3: shl/lshr/ashr mask shift count by (width - 1) to match portable evaluator.
+      let rhs = b;
+      if (expr.binOp === "shl" || expr.binOp === "lshr" || expr.binOp === "ashr") {
+        const mask = shiftMaskForSort(sort);
+        if (mask !== null) rhs = "(bvand " + b + " " + mask + ")";
+      }
       const opMap: Record<string, string> = {
         add: "bvadd", sub: "bvsub", mul: "bvmul", udiv: "bvudiv", urem: "bvurem",
         bitand: "bvand", bitor: "bvor", bitxor: "bvxor", shl: "bvshl", lshr: "bvlshr", ashr: "bvashr",
       };
-      return "(" + (opMap[expr.binOp] as string) + " " + a + " " + b + ")";
+      return "(" + (opMap[expr.binOp] as string) + " " + a + " " + rhs + ")";
     }
     case "bitnot": {
       const x = lowerWasmExpr(expr.x, ctx);
@@ -1131,6 +1227,7 @@ function runWasmAcyclic(
   stopIndices: Set<number>,
   memBytes: number,
   funcResultCount: number,
+  modTypes: readonly WasmFuncType[],
   prefix: string,
 ): { ok: true; exits: WasmSymState[] } | { ok: false; code: string; message: string } {
   const work: { st: WasmSymState; steps: number; seen: Set<number> }[] = [{ st: start, steps: 0, seen: new Set<number>() }];
@@ -1166,7 +1263,7 @@ function runWasmAcyclic(
     }
     const nextSeen = new Set<number>(item.seen);
     nextSeen.add(idx);
-    const stepped = stepWasmInsn(st, idx, insns, cfg, memBytes, funcResultCount, prefix);
+    const stepped = stepWasmInsn(st, idx, insns, cfg, memBytes, funcResultCount, modTypes, prefix);
     if (!stepped.ok) return stepped;
     for (let i = 0; i < stepped.next.length; i++) {
       work.push({ st: stepped.next[i] as WasmSymState, steps: item.steps + 1, seen: nextSeen });
@@ -1415,6 +1512,7 @@ export function emitWasm32ProofVcs(
     }
   }
 
+  const termBudget = { remaining: MAX_TERM_CHARS };
   const funcEndIdx = cfg.endOf.get(-1) ?? (body.insns.length - 1);
   const entryState: WasmSymState = {
     loc: { kind: "at", idx: 0 },
@@ -1428,6 +1526,7 @@ export function emitWasm32ProofVcs(
     trapChecks: [],
     returned: null,
     nextFillId: 0,
+    termBudget,
   };
 
   const ctxBase: WasmLowerCtx = {
@@ -1442,18 +1541,32 @@ export function emitWasm32ProofVcs(
     accTerm: null,
     elemTerm: null,
     foldFnNames: new Map<string, string>(),
+    divNonZeroObligations: [],
+    termBudget,
   };
 
   const preAsserts: string[] = [];
+  // Security Review Finding 2: share `spec.lets` as declared SMT constants (`let_i`) so chained lets stay O(N).
   for (let i = 0; i < spec.lets.length; i++) {
     const l = spec.lets[i] as (typeof spec.lets)[number];
     const t = lowerWasmExpr(l.expr, ctxBase);
-    if (t === null) return { ok: false, code: "prove-lower-error", message: `cannot lower let '${l.name}'` };
-    ctxBase.letTerms.set(l.name, t);
+    if (t === null) {
+      return termBudget.remaining < 0
+        ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering let '${l.name}'` }
+        : { ok: false, code: "prove-lower-error", message: `cannot lower let '${l.name}'` };
+    }
+    const letSym = "let_" + String(i);
+    baseHeader.push("(declare-const " + letSym + " " + smtSortOf(l.sort) + ")");
+    preAsserts.push("(= " + letSym + " " + t + ")");
+    ctxBase.letTerms.set(l.name, letSym);
   }
   for (let i = 0; i < spec.requires.length; i++) {
     const req = lowerWasmExpr(spec.requires[i] as SpecExpr, ctxBase);
-    if (req === null) return { ok: false, code: "prove-lower-error", message: `cannot lower requires[${String(i)}]` };
+    if (req === null) {
+      return termBudget.remaining < 0
+        ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering requires[${String(i)}]` }
+        : { ok: false, code: "prove-lower-error", message: `cannot lower requires[${String(i)}]` };
+    }
     preAsserts.push(req);
   }
 
@@ -1479,9 +1592,23 @@ export function emitWasm32ProofVcs(
   const nvPush = pushVc("vc_non_vacuity", "non_vacuity", nvLines);
   if (!nvPush.ok) return nvPush;
 
+  // Security Review Finding 1: prove every udiv/urem divisor appearing in spec.lets / spec.requires is nonzero.
+  if (ctxBase.divNonZeroObligations.length > 0) {
+    const divGoal = ctxBase.divNonZeroObligations.length === 1
+      ? (ctxBase.divNonZeroObligations[0] as string)
+      : "(and " + ctxBase.divNonZeroObligations.join(" ") + ")";
+    const divLines: string[] = [...baseHeader];
+    for (let i = 0; i < preAsserts.length; i++) divLines.push("(assert " + (preAsserts[i] as string) + ")");
+    divLines.push("(assert (not " + divGoal + "))");
+    divLines.push("(check-sat)");
+    const divPush = pushVc("vc_spec_div_nonzero", "proof", divLines);
+    if (!divPush.ok) return divPush;
+  }
+
   function lowerPost(st: WasmSymState): string | null {
     if (st.loc.kind === "trapped") return "false";
-    const ctx: WasmLowerCtx = { ...ctxBase, curState: st };
+    const divObls: string[] = [];
+    const ctx: WasmLowerCtx = { ...ctxBase, curState: st, divNonZeroObligations: divObls };
     const clauses: string[] = [];
     for (let i = 0; i < st.trapChecks.length; i++) clauses.push(st.trapChecks[i] as string);
     for (let i = 0; i < spec.ensures.length; i++) {
@@ -1489,23 +1616,31 @@ export function emitWasm32ProofVcs(
       if (c === null) return null;
       clauses.push(c);
     }
+    for (let i = 0; i < divObls.length; i++) clauses.push(divObls[i] as string);
     if (clauses.length === 0) return "true";
     return clauses.length === 1 ? (clauses[0] as string) : "(and " + clauses.join(" ") + ")";
   }
 
   function lowerInv(inv: HintInvariant, st: WasmSymState): string | null {
-    const ctx: WasmLowerCtx = { ...ctxBase, curState: st };
-    return lowerWasmExpr(inv.expr, ctx);
+    const divObls: string[] = [];
+    const ctx: WasmLowerCtx = { ...ctxBase, curState: st, divNonZeroObligations: divObls };
+    const e = lowerWasmExpr(inv.expr, ctx);
+    if (e === null) return null;
+    if (divObls.length === 0) return e;
+    return "(and " + e + " " + divObls.join(" ") + ")";
   }
 
   function lowerRank(inv: HintInvariant, st: WasmSymState): string | null {
     if (inv.ranking === null) return null;
-    const ctx: WasmLowerCtx = { ...ctxBase, curState: st };
-    return lowerWasmExpr(inv.ranking, ctx);
+    const divObls: string[] = [];
+    const ctx: WasmLowerCtx = { ...ctxBase, curState: st, divNonZeroObligations: divObls };
+    const e = lowerWasmExpr(inv.ranking, ctx);
+    if (e === null || divObls.length > 0) return null;
+    return e;
   }
 
   // Entry VCs: pc 0 -> {cutpoints, return/trap}
-  const entryRun = runWasmAcyclic(body.insns, cfg, entryState, stopIndices, memBytes, funcType.results.length, "we");
+  const entryRun = runWasmAcyclic(body.insns, cfg, entryState, stopIndices, memBytes, funcType.results.length, mod.types, "we");
   if (!entryRun.ok) return entryRun;
 
   // Track constant/invariant v128 locals that reach a cutpoint identically on all entry paths
@@ -1563,7 +1698,7 @@ export function emitWasm32ProofVcs(
   // and require strict unsigned ranking decrease on EVERY cyclic edge (self-loops and multi-cutpoint SCCs).
   const cfgNonNull = cfg;
   const funcResultCount = funcType.results.length;
-  function framesAtIndex(targetIdx: number): CtrlFrame[] {
+  function framesAtIndex(targetIdx: number): { ok: true; frames: CtrlFrame[] } | { ok: false; code: string; message: string } {
     const fstack: CtrlFrame[] = [{ kind: "func", startIdx: -1, elseIdx: -1, endIdx: funcEndIdx, stackHeight: 0, arity: funcResultCount }];
     for (let j = 0; j < targetIdx; j++) {
       const m = (body.insns[j] as WasmInsn).mnemonic;
@@ -1571,11 +1706,13 @@ export function emitWasm32ProofVcs(
         const endIdx = cfgNonNull.endOf.get(j) as number;
         if (endIdx >= targetIdx) {
           const elseIdx = cfgNonNull.elseOf.get(j) ?? -1;
-          fstack.push({ kind: m, startIdx: j, elseIdx, endIdx, stackHeight: 0, arity: blockArity(body.insns[j] as WasmInsn) });
+          const ar = resolveBlockArity(body.insns[j] as WasmInsn, mod.types);
+          if (!ar.ok) return ar;
+          fstack.push({ kind: m, startIdx: j, elseIdx, endIdx, stackHeight: 0, arity: ar.arity });
         }
       }
     }
-    return fstack;
+    return { ok: true, frames: fstack };
   }
 
   type WasmCutRun = {
@@ -1595,21 +1732,33 @@ export function emitWasm32ProofVcs(
     const pfx = "wl_" + String(cutIdx);
     const lpDecls: string[] = [];
     const lpLocals: StackVal[] = [];
-    const cutFrames = framesAtIndex(cutIdx);
-    // Find enclosing loop range to identify v128 locals never mutated inside this loop
-    let encLoopEnd = cutIdx;
-    for (let f = cutFrames.length - 1; f >= 0; f--) {
+    const cutFramesRes = framesAtIndex(cutIdx);
+    if (!cutFramesRes.ok) return cutFramesRes;
+    const cutFrames = cutFramesRes.frames;
+    // Security Review Finding 4: find the OUTERMOST enclosing loop covering `cutIdx` and scan
+    // its ENTIRE body `[outerStart, outerEnd]` (including the prefix `[outerStart, cutIdx)` and
+    // any enclosing outer loops!). Any v128 local written anywhere in that range — or if there is
+    // no enclosing loop — is HAVOCED instead of inheriting its first-entry value.
+    let outerLoopStart = -1;
+    let outerLoopEnd = -1;
+    for (let f = 0; f < cutFrames.length; f++) {
       const fr = cutFrames[f] as CtrlFrame;
-      if (fr.kind === "loop") { encLoopEnd = fr.endIdx; break; }
+      if (fr.kind === "loop") {
+        outerLoopStart = fr.startIdx;
+        outerLoopEnd = fr.endIdx;
+        break;
+      }
     }
     const writtenInLoop = new Set<number>();
-    for (let j = cutIdx; j <= encLoopEnd && j < body.insns.length; j++) {
+    const scanLo = outerLoopStart >= 0 ? outerLoopStart : 0;
+    const scanHi = outerLoopStart >= 0 ? outerLoopEnd : body.insns.length - 1;
+    for (let j = scanLo; j <= scanHi && j < body.insns.length; j++) {
       const ji = body.insns[j] as WasmInsn;
       if ((ji.mnemonic === "local.set" || ji.mnemonic === "local.tee") && ji.imm.kind === "u32") {
         writtenInLoop.add(ji.imm.value);
       }
     }
-    const v128Invs = entryV128AtCut.get(cutIdx);
+    const v128Invs = outerLoopStart >= 0 ? entryV128AtCut.get(cutIdx) : undefined;
     const roV128Asserts: string[] = [];
     for (let i = 0; i < localTypes.length; i++) {
       const t = localTypes[i] as WasmSymType;
@@ -1638,12 +1787,17 @@ export function emitWasm32ProofVcs(
       trapChecks: [],
       returned: null,
       nextFillId: 0,
+      termBudget,
     };
     const preInv = lowerInv(inv, lpState);
-    if (preInv === null) return { ok: false, code: "prove-lower-error", message: `cannot lower invariant at insn ${String(cutIdx)}` };
+    if (preInv === null) {
+      return termBudget.remaining < 0
+        ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded at cutpoint ${String(cutIdx)}` }
+        : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at insn ${String(cutIdx)}` };
+    }
     const preRank = lowerRank(inv, lpState);
 
-    const lpRun = runWasmAcyclic(body.insns, cfg, lpState, stopIndices, memBytes, funcType.results.length, pfx);
+    const lpRun = runWasmAcyclic(body.insns, cfg, lpState, stopIndices, memBytes, funcType.results.length, mod.types, pfx);
     if (!lpRun.ok) return lpRun;
     const targets = new Set<number>();
     for (let i = 0; i < lpRun.exits.length; i++) {
