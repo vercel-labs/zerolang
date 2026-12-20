@@ -13,6 +13,7 @@
 import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
 import type { ByteSourceMap } from "../verify/source-map.ts";
 import { decodeWasmInstructions } from "./decode.ts";
+import { checkWasmSourceImage } from "./source.ts";
 import {
   DEFAULT_LIMITS,
   F64_OUT,
@@ -420,6 +421,19 @@ export function traceWasmModule(
     state: null,
     ...extra,
   });
+
+  // A step or a trap names the line its bytes came from, so the source and the module
+  // have to hold the same byte there. A source left over from another module is refused
+  // before the module runs.
+  if (sourceMap !== null) {
+    const problem = checkWasmSourceImage(rawBytes, sourceMap);
+    if (problem !== null) {
+      return failReport(problem.code, problem.code, problem.detail, {
+        byteOffset: problem.offset >= 0 ? problem.offset : null,
+        source: problem.offset >= 0 ? sourceForOffset(sourceMap, problem.offset) : null,
+      });
+    }
+  }
 
   const decoded = decodeWasmModule(rawBytes);
   if (!decoded.ok) {
