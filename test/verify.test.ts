@@ -1509,3 +1509,40 @@ test("rejects byte-sized sign comparison (cmp al, 0; jns) from bounding a wider 
     assert.equal(res.code, "illegal-memory-access");
   }
 });
+
+test("clc and stc are allowed in zerolang-func-v2 and above, refused in leaf-v1; cld and std stay refused everywhere", () => {
+  const profilesAboveLeaf = [
+    "zerolang-func-v2",
+    "zerolang-simd-v1",
+    "zerolang-module-v1",
+    "zerolang-avx2-v1",
+    "zerolang-avx512-v1",
+  ];
+
+  // Frozen zerolang-leaf-v1 refuses clc, stc, cld, and std
+  for (const hex of ["f8 c3", "f9 c3", "fc c3", "fd c3"]) {
+    const res = runCli(["verify-leaf", "--profile", "zerolang-leaf-v1", "--hex", hex]);
+    assert.equal(res.status, 1, `zerolang-leaf-v1 must refuse ${hex}`);
+    const report = JSON.parse(res.stdout) as VerifyReport;
+    assert.equal(report.ok, false);
+    assert.equal(report.code, "opcode-not-allowed");
+  }
+
+  // zerolang-func-v2 and above accept clc and stc, while cld and std remain refused
+  for (const profile of profilesAboveLeaf) {
+    for (const hex of ["f8 c3", "f9 c3"]) {
+      const res = runCli(["verify-leaf", "--profile", profile, "--hex", hex]);
+      assert.equal(res.status, 0, `${profile} should accept ${hex}: ${res.stdout}${res.stderr}`);
+      const report = JSON.parse(res.stdout) as VerifyReport;
+      assert.equal(report.ok, true);
+      assert.equal(report.code, "verified");
+    }
+    for (const hex of ["fc c3", "fd c3"]) {
+      const res = runCli(["verify-leaf", "--profile", profile, "--hex", hex]);
+      assert.equal(res.status, 1, `${profile} must refuse ${hex}`);
+      const report = JSON.parse(res.stdout) as VerifyReport;
+      assert.equal(report.ok, false);
+      assert.equal(report.code, "opcode-not-allowed");
+    }
+  }
+});

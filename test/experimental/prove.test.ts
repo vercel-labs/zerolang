@@ -585,7 +585,11 @@ test("L2 x86-64 SMT prover: deterministic VC emission, negative fail-closed chec
     assert.equal(parseProofHints('{"schema":"zerolang-proof-hints-v1","target":"linux-x86_64","reg_bindings":{"b":"notareg"}}', spWord.spec).ok, false);
 
     // 3. Live Z3 verification when z3 is on PATH (PROVED x3, REFUTED mutation, VACUOUS spec)
+    const requireZ3 = process.env.ZERO_REQUIRE_Z3 === "1";
     const solverCheck = resolveSolver("z3");
+    if (requireZ3 && !solverCheck.ok) {
+      assert.fail(`ZERO_REQUIRE_Z3=1 is set, but z3 is unavailable: ${solverCheck.message}`);
+    }
     if (solverCheck.ok) {
       // 3a. 0grep is_ascii_word_byte -> PROVED
       const pWord = runZero(
@@ -661,7 +665,11 @@ test("L2 x86-64 SMT prover: deterministic VC emission, negative fail-closed chec
 });
 
 test("L2 security and soundness regressions: all 6 Security Review findings and 2 Agent Review threads", () => {
+  const requireZ3 = process.env.ZERO_REQUIRE_Z3 === "1";
   const z3Info = resolveSolver("z3");
+  if (requireZ3 && !z3Info.ok) {
+    assert.fail(`ZERO_REQUIRE_Z3=1 is set, but z3 is unavailable: ${z3Info.message}`);
+  }
   const hasZ3 = z3Info.ok;
 
   function checkAllVcs(bytes: number[], specObj: unknown, hintsObj: unknown | null): {
@@ -1825,5 +1833,133 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
       if (!parsed.ok) assert.equal(parsed.code, "spec-too-large");
       assert.ok(dt < 500, `20k-return spec validation took ${dt.toFixed(1)} ms (expected < 500 ms)`);
     }
+  }
+});
+
+test("prove CLI requires verifyLeaf to pass under --profile (default zerolang-func-v2) and fails closed when z3 is missing", () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-prove-gate-"));
+  const emitDir = join(tmpDir, "smt");
+  try {
+    const wordHex = join(FIXTURES, "0grep-is_ascii_word_byte.hex");
+    const wordSpec = join(FIXTURES, "0grep-is_ascii_word_byte.spec.json");
+    const wordHints = join(FIXTURES, "0grep-is_ascii_word_byte.x86_64.proof.json");
+    const lfHex = join(FIXTURES, "0grep-count_lf_scalar.hex");
+    const lfSpec = join(FIXTURES, "0grep-count_lf_scalar.spec.json");
+    const lfHints = join(FIXTURES, "0grep-count_lf_scalar.x86_64.proof.json");
+
+    // 1. Default profile (zerolang-func-v2) accepts clc/stc in 0grep-is_ascii_word_byte
+    const okFuncV2 = runZero([
+      "--experimental=prove", "prove",
+      "--hex", wordHex,
+      "--spec", wordSpec,
+      "--hints", wordHints,
+      "--solver", "none",
+    ]);
+    assert.equal(okFuncV2.status, 0, okFuncV2.stdout + okFuncV2.stderr);
+    const jFuncV2 = JSON.parse(okFuncV2.stdout) as { ok: boolean; verdict: string; profile: string };
+    assert.equal(jFuncV2.ok, true);
+    assert.equal(jFuncV2.verdict, "EMITTED");
+    assert.equal(jFuncV2.profile, "zerolang-func-v2");
+
+    // 2. Explicit frozen --profile zerolang-leaf-v1 rejects clc/stc before VC emission
+    const refLeafV1 = runZero([
+      "--experimental=prove", "prove",
+      "--hex", wordHex,
+      "--spec", wordSpec,
+      "--hints", wordHints,
+      "--profile", "zerolang-leaf-v1",
+      "--solver", "none",
+    ]);
+    assert.equal(refLeafV1.status, 1, refLeafV1.stdout + refLeafV1.stderr);
+    const jLeafV1 = JSON.parse(refLeafV1.stdout) as {
+      ok: boolean;
+      verdict: string;
+      code: string;
+      verify_code: string;
+      profile: string;
+    };
+    assert.equal(jLeafV1.ok, false);
+    assert.equal(jLeafV1.verdict, "VERIFY_FAILED");
+    assert.equal(jLeafV1.code, "prove-verify-failed");
+    assert.equal(jLeafV1.verify_code, "opcode-not-allowed");
+    assert.equal(jLeafV1.profile, "zerolang-leaf-v1");
+
+    // 3. Pure leaf routine passes under explicit --profile zerolang-leaf-v1
+    const okLeafV1 = runZero([
+      "--experimental=prove", "prove",
+      "--hex", lfHex,
+      "--spec", lfSpec,
+      "--hints", lfHints,
+      "--profile", "zerolang-leaf-v1",
+      "--solver", "none",
+    ]);
+    assert.equal(okLeafV1.status, 0, okLeafV1.stdout + okLeafV1.stderr);
+    assert.equal((JSON.parse(okLeafV1.stdout) as { profile: string }).profile, "zerolang-leaf-v1");
+
+    // 4. Direction-flag ops (cld/std), syscall, and unguarded memory reads fail verifyLeaf before VC emission
+    const trivialSpec = join(tmpDir, "trivial.spec.json");
+    writeFileSync(
+      trivialSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "x" } }],
+      }),
+      "utf8",
+    );
+    const badCases: readonly { name: string; hex: string; expectedVerifyCode: string }[] = [
+      { name: "cld", hex: "fc 48 89 f8 c3\n", expectedVerifyCode: "opcode-not-allowed" },
+      { name: "std", hex: "fd 48 89 f8 c3\n", expectedVerifyCode: "opcode-not-allowed" },
+      { name: "syscall", hex: "0f 05 c3\n", expectedVerifyCode: "opcode-not-allowed" },
+      { name: "unguarded-load", hex: "0f b6 07 c3\n", expectedVerifyCode: "illegal-memory-access" },
+    ];
+    for (const bad of badCases) {
+      const hexPath = join(tmpDir, `${bad.name}.hex`);
+      writeFileSync(hexPath, bad.hex, "utf8");
+      const res = runZero([
+        "--experimental=prove", "prove",
+        "--hex", hexPath,
+        "--spec", trivialSpec,
+        "--solver", "none",
+      ]);
+      assert.equal(res.status, 1, `${bad.name} should fail verifyLeaf`);
+      const parsed = JSON.parse(res.stdout) as { ok: boolean; verdict: string; code: string; verify_code: string };
+      assert.equal(parsed.ok, false, bad.name);
+      assert.equal(parsed.verdict, "VERIFY_FAILED", bad.name);
+      assert.equal(parsed.code, "prove-verify-failed", bad.name);
+      assert.equal(parsed.verify_code, bad.expectedVerifyCode, bad.name);
+    }
+
+    // 5. Unknown --profile fails with usage exit 2
+    const badProf = runZero([
+      "--experimental=prove", "prove",
+      "--hex", lfHex,
+      "--spec", lfSpec,
+      "--hints", lfHints,
+      "--profile", "no-such-profile",
+      "--solver", "none",
+    ]);
+    assert.equal(badProf.status, 2);
+
+    // 6. Missing z3 solver fails closed with solver-not-found (exit 1)
+    const noZ3 = runZero(
+      [
+        "--experimental=prove", "prove",
+        "--hex", lfHex,
+        "--spec", lfSpec,
+        "--hints", lfHints,
+        "--solver", "z3",
+      ],
+      { PATH: emitDir },
+    );
+    assert.equal(noZ3.status, 1);
+    const jNoZ3 = JSON.parse(noZ3.stdout) as { ok: boolean; verdict: string; code: string };
+    assert.equal(jNoZ3.ok, false);
+    assert.equal(jNoZ3.verdict, "ERROR");
+    assert.equal(jNoZ3.code, "solver-not-found");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 });
