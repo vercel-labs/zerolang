@@ -1,0 +1,20 @@
+# crypto/ct_memeq (x86-64, 55 bytes, stack_bytes = 0)
+0000: 45 31 d2          # xor r10d, r10d
+0003: 31 c9             # xor ecx, ecx
+0005: 48 39 d1          # cmp rcx, rdx
+0008: 73 18             # jae 0x22
+000a: 44 0f b6 04 0f    # movzx r8d, byte [rdi + rcx]
+000f: 44 0f b6 0c 0e    # movzx r9d, byte [rsi + rcx]
+0014: 45 31 c8          # xor r8d, r9d
+0017: 45 09 c2          # or r10d, r8d
+001a: 48 ff c1          # inc rcx
+001d: 48 39 d1          # cmp rcx, rdx
+0020: 72 e8             # jb 0x0a
+0022: 44 89 d0          # mov eax, r10d
+0025: 83 e8 01          # sub eax, 1
+0028: c1 e8 1f          # shr eax, 31
+002b: 45 31 c0          # xor r8d, r8d
+002e: 45 31 c9          # xor r9d, r9d
+0031: 45 31 d2          # xor r10d, r10d
+0034: 29 c9             # sub ecx, ecx
+0036: c3                # ret

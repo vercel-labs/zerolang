@@ -5,7 +5,7 @@
  * for human review and downward intent auditing, in the same spirit as the
  * read-only disassembly lens.
  */
-import type { RoutineSpec, SpecBinaryOp, SpecCmpOp, SpecExpr, SpecParam, SpecResult, SpecSpanExpr, U65 } from "./types.ts";
+import type { RoutineSpec, SpecBinaryOp, SpecByteSpanRef, SpecCmpOp, SpecExpr, SpecParam, SpecResult, SpecSpanExpr, U65 } from "./types.ts";
 
 function formatU65(v: U65): string {
   if (v.bit64 === 0 && v.hi === 0) return String(v.lo >>> 0);
@@ -54,6 +54,8 @@ export function formatExpr(expr: SpecExpr): string {
       return "acc";
     case "elem":
       return "elem";
+    case "elem2":
+      return "elem2";
     case "lit":
       return expr.sort === "bool" ? (expr.boolValue ? "true" : "false") : expr.raw;
     case "bin":
@@ -127,6 +129,10 @@ function formatReturn(r: SpecResult): string {
   return r.name + ": " + r.sort;
 }
 
+function formatByteSpanRef(ref: SpecByteSpanRef): string {
+  return ref.kind === "const" ? String(ref.value) : ref.name;
+}
+
 export function formatSpecInfix(spec: RoutineSpec): string {
   const lines: string[] = [];
   const header = spec.contractId !== null ? "spec " + spec.contractId + " (" + spec.schema + ")" : "spec (" + spec.schema + ")";
@@ -144,9 +150,37 @@ export function formatSpecInfix(spec: RoutineSpec): string {
   lines.push("  returns: " + rParts.join(", "));
   lines.push("  frame:   priv_stack = [rsp0 - " + String(spec.stackBytes + spec.redZoneBytes) + ", rsp0)");
 
+  if (spec.secrets !== undefined && spec.secrets !== null) {
+    const sec = spec.secrets;
+    for (let i = 0; i < sec.params.length; i++) {
+      const sp = sec.params[i] as (typeof sec.params)[number];
+      lines.push("  secret param " + sp.name + ": " + sp.scope);
+    }
+    for (let i = 0; i < sec.returns.length; i++) {
+      const sr = sec.returns[i] as (typeof sec.returns)[number];
+      const reasonTag = sr.reason !== null ? " (\"" + sr.reason + "\")" : "";
+      lines.push("  secret return " + sr.name + ": " + sr.classification + reasonTag);
+    }
+    for (let i = 0; i < sec.outputs.length; i++) {
+      const so = sec.outputs[i] as (typeof sec.outputs)[number];
+      const reasonTag = so.reason !== null ? " (\"" + so.reason + "\")" : "";
+      lines.push(
+        "  secret output " + so.ptr + "[" + formatByteSpanRef(so.offBytes) + " .. +" + formatByteSpanRef(so.lenBytes) + "]: " + so.classification + reasonTag,
+      );
+    }
+    lines.push(
+      "  erase:   registers=" + sec.erase.registers + ", flags=" + String(sec.erase.flags) + ", stack=" + sec.erase.stack,
+    );
+    for (let i = 0; i < sec.erase.memory.length; i++) {
+      const em = sec.erase.memory[i] as (typeof sec.erase.memory)[number];
+      lines.push("  erase memory " + em.ptr + "[" + formatByteSpanRef(em.offBytes) + " .. +" + formatByteSpanRef(em.lenBytes) + "]");
+    }
+  }
+
   for (let i = 0; i < spec.folds.length; i++) {
     const f = spec.folds[i] as (typeof spec.folds)[number];
-    lines.push("  fold " + f.name + "(" + f.ptr + ", " + f.count + ", " + f.elem + "): init=" + formatExpr(f.init) + " step=" + formatExpr(f.step));
+    const ptrs = f.ptr2 !== undefined && f.ptr2 !== null ? f.ptr + ", " + f.ptr2 : f.ptr;
+    lines.push("  fold " + f.name + "(" + ptrs + ", " + f.count + ", " + f.elem + "): init=" + formatExpr(f.init) + " step=" + formatExpr(f.step));
   }
   for (let i = 0; i < spec.lets.length; i++) {
     const l = spec.lets[i] as (typeof spec.lets)[number];
