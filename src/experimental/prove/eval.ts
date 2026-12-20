@@ -86,12 +86,16 @@ type RuntimeEnv = {
   spans: { name: string; len: number }[];
 };
 
-function chargeStep(budget: WorkBudget, label: string): string | null {
-  budget.spent += 1;
+function chargeSteps(budget: WorkBudget, steps: number, label: string): string | null {
+  budget.spent += steps;
   if (budget.spent > budget.limit) {
     return `${label} exceeded shared evaluation work budget (${String(budget.limit)} steps)`;
   }
   return null;
+}
+
+function chargeStep(budget: WorkBudget, label: string): string | null {
+  return chargeSteps(budget, 1, label);
 }
 
 function evalSpanExpr(expr: SpecSpanExpr, scalars: readonly EvalScalarBinding[]): number | null {
@@ -526,9 +530,13 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       return { ok: true, val: acc };
     }
     case "mem_unchanged_all": {
+      const enterErr = chargeStep(env.budget, "mem_unchanged_all");
+      if (enterErr !== null) return err("concrete-eval-bound", enterErr);
       for (let i = 0; i < env.caseData.buffers.length; i++) {
         const buf = env.caseData.buffers[i] as EvalBufferCase;
         if (buf.preBytes.length !== buf.postBytes.length) return okBool(false);
+        const scanErr = chargeSteps(env.budget, buf.preBytes.length, "mem_unchanged_all");
+        if (scanErr !== null) return err("concrete-eval-bound", scanErr);
         for (let j = 0; j < buf.preBytes.length; j++) {
           if (buf.preBytes[j] !== buf.postBytes[j]) return okBool(false);
         }
@@ -536,6 +544,8 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       return okBool(true);
     }
     case "frame_outside": {
+      const enterErr = chargeStep(env.budget, "frame_outside");
+      if (enterErr !== null) return err("concrete-eval-bound", enterErr);
       const offRes = evalExpr(expr.off, env);
       if (!offRes.ok) return offRes;
       const lenRes = evalExpr(expr.len, env);
@@ -548,6 +558,8 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       for (let i = 0; i < env.caseData.buffers.length; i++) {
         const buf = env.caseData.buffers[i] as EvalBufferCase;
         if (buf.preBytes.length !== buf.postBytes.length) return okBool(false);
+        const scanErr = chargeSteps(env.budget, buf.preBytes.length, "frame_outside");
+        if (scanErr !== null) return err("concrete-eval-bound", scanErr);
         for (let j = 0; j < buf.preBytes.length; j++) {
           const inAllowed = buf.name === expr.ptr && j >= offNum && j < offNum + lenNum;
           if (!inAllowed && buf.preBytes[j] !== buf.postBytes[j]) return okBool(false);

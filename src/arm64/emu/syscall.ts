@@ -32,6 +32,7 @@ export const SYS_RESULT_SECCOMP: number = 2;
 export const SIGSYS: number = 31;
 
 const OUTPUT_FSIZE_LIMIT: number = 64 * 1024 * 1024;
+const OUTPUT_TOTAL_LIMIT: number = 64 * 1024 * 1024;
 const AT_FDCWD_32: number = -100;
 
 const EPERM: number = 1;
@@ -229,7 +230,7 @@ type GuestFd =
   | { kind: "stdin" }
   | { kind: "stdout" }
   | { kind: "stderr" }
-  | { kind: "file"; hostFd: number; hostPath: string; writable: boolean; pos: number }
+  | { kind: "file"; hostFd: number; hostPath: string; writable: boolean; append: boolean; pos: number }
   | { kind: "dir"; hostPath: string; entries: string[]; cursor: number };
 
 export class Arm64SyscallEnv {
@@ -246,6 +247,7 @@ export class Arm64SyscallEnv {
   private readonly outputRoot: string | null;
   private readonly fds: Map<number, GuestFd> = new Map<number, GuestFd>();
   private nextFd: number = 3;
+  private totalOutputBytes: number = 0;
   public exitCode: number = 0;
 
   constructor(
@@ -439,10 +441,27 @@ export class Arm64SyscallEnv {
     }
     if (entry.kind === "file") {
       if (!entry.writable) return -EBADF;
-      if (entry.pos + data.length > OUTPUT_FSIZE_LIMIT) return -EFBIG;
+      let curSize: number = 0;
       try {
-        const written: number = writeSync(entry.hostFd, data, 0, data.length, entry.pos);
-        entry.pos += written;
+        curSize = fstatSync(entry.hostFd).size;
+      } catch {
+        return -EBADF;
+      }
+      const writePos: number = entry.append ? curSize : entry.pos;
+      if (writePos + data.length > OUTPUT_FSIZE_LIMIT) return -EFBIG;
+      const targetSize: number = writePos + data.length > curSize ? writePos + data.length : curSize;
+      const growth: number = targetSize > curSize ? targetSize - curSize : 0;
+      const charge: number = growth > data.length ? growth : data.length;
+      if (this.totalOutputBytes + charge > OUTPUT_TOTAL_LIMIT) return -EFBIG;
+      try {
+        const written: number = entry.append
+          ? writeSync(entry.hostFd, data, 0, data.length)
+          : writeSync(entry.hostFd, data, 0, data.length, writePos);
+        const afterSize: number = writePos + written > curSize ? writePos + written : curSize;
+        const actualGrowth: number = afterSize > curSize ? afterSize - curSize : 0;
+        const actualCharge: number = actualGrowth > written ? actualGrowth : written;
+        this.totalOutputBytes += actualCharge;
+        entry.pos = writePos + written;
         return written;
       } catch {
         return -EACCES;
@@ -655,13 +674,15 @@ export class Arm64SyscallEnv {
           this.setRet(cpu, -EACCES);
           return SYS_RESULT_CONTINUE;
         }
-        const startPos: number = (flags & O_APPEND) !== 0 ? st.size : 0;
+        const isAppend: boolean = (flags & O_APPEND) !== 0;
+        const startPos: number = isAppend ? st.size : 0;
         const fd: number = this.nextFd++;
         this.fds.set(fd, {
           kind: "file",
           hostFd,
           hostPath: resolved.hostPath,
           writable: resolved.writable && wantsWrite,
+          append: isAppend,
           pos: startPos,
         });
         this.setRet(cpu, fd);

@@ -1697,7 +1697,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     });
   }
 
-  const auditedPrimitives = auditedSyscallPrimitives();
+  const pendingAuditedCatalog: { span: Span; range: CatalogRange }[] = [];
   for (const range of catalog) {
     if (range.capacity <= 0 || range.used_length <= 0 || range.used_length > range.capacity) {
       return refuse(
@@ -1736,28 +1736,21 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
     }
     seenIds.push(range.range_id);
-    const rangeDigest = digest(image.slice(range.file_offset, range.file_offset + range.used_length));
-    const verifiedPrimitive = auditedPrimitives.get(rangeDigest);
-    const audited =
-      isAuditedSyscallBundle(range.verification_mode, range.side_effect_class) &&
-      verifiedPrimitive !== undefined &&
-      verifiedPrimitive.target === arch.id &&
-      verifiedPrimitive.code_bytes === range.used_length &&
-      verifiedPrimitive.side_effect_class === range.side_effect_class;
-    spans.push({
+    const span: Span = {
       id: range.range_id,
       kind: "catalog",
       offset: range.file_offset,
       vaddr: seg.vaddr + (range.file_offset - seg.fileOffset),
       capacity: range.capacity,
       used: range.used_length,
-      // A syscall exception is tied to a verified bundle, not to the label: the range's
-      // bytes have to be the audited primitive's bytes, at the same length, under the same
-      // side-effect class, or the span is not audited and the policy refuses a syscall.
-      audited,
-      sideEffectClass: audited ? (verifiedPrimitive as AuditedSyscallEntry).side_effect_class : range.side_effect_class,
+      audited: false,
+      sideEffectClass: range.side_effect_class,
       seg,
-    });
+    };
+    spans.push(span);
+    if (isAuditedSyscallBundle(range.verification_mode, range.side_effect_class)) {
+      pendingAuditedCatalog.push({ span, range });
+    }
   }
 
   if (layout === "standalone") {
@@ -1798,6 +1791,30 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         current.offset,
         "range layout",
       );
+    }
+  }
+
+  // Only hash catalog spans AFTER all spans are proven disjoint, bounding total hashed bytes
+  // to the executable image size and avoiding hashing non-audited catalog placements.
+  if (pendingAuditedCatalog.length > 0) {
+    const auditedPrimitives = auditedSyscallPrimitives();
+    for (let i = 0; i < pendingAuditedCatalog.length; i++) {
+      const item = pendingAuditedCatalog[i]!;
+      const range = item.range;
+      const rangeDigest = digest(image.slice(range.file_offset, range.file_offset + range.used_length));
+      const verifiedPrimitive = auditedPrimitives.get(rangeDigest);
+      const audited =
+        verifiedPrimitive !== undefined &&
+        verifiedPrimitive.target === arch.id &&
+        verifiedPrimitive.code_bytes === range.used_length &&
+        verifiedPrimitive.side_effect_class === range.side_effect_class;
+      // A syscall exception is tied to a verified bundle, not to the label: the range's
+      // bytes have to be the audited primitive's bytes, at the same length, under the same
+      // side-effect class, or the span is not audited and the policy refuses a syscall.
+      item.span.audited = audited;
+      item.span.sideEffectClass = audited
+        ? (verifiedPrimitive as AuditedSyscallEntry).side_effect_class
+        : range.side_effect_class;
     }
   }
 

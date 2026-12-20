@@ -197,9 +197,20 @@ function byteAtCharacter(region: HexRegion, character: number): number {
 
 /** The line record for a zero-based LSP line, or null when the line carries nothing. */
 function lineRecord(map: ByteSourceMap, line: number): SourceLine | null {
-  for (const record of map.lines) {
-    if (record.line === line + 1) {
+  const target = line + 1;
+  const lines = map.lines;
+  let lo = 0;
+  let hi = lines.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const record = lines[mid] as SourceLine;
+    if (record.line === target) {
       return record;
+    }
+    if (record.line < target) {
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
     }
   }
   return null;
@@ -207,14 +218,21 @@ function lineRecord(map: ByteSourceMap, line: number): SourceLine | null {
 
 /** The line that holds a byte offset, or the last line that starts before it. */
 function lineOfOffset(map: ByteSourceMap, offset: number): SourceLine | null {
-  let found: SourceLine | null = null;
-  for (const record of map.lines) {
-    if (record.startByte > offset) {
-      break;
+  const lines = map.lines;
+  let lo = 0;
+  let hi = lines.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const record = lines[mid] as SourceLine;
+    if (record.startByte <= offset) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
     }
-    found = record;
   }
-  return found;
+  return found >= 0 ? (lines[found] as SourceLine) : null;
 }
 
 /** The position of a byte offset: its line, and the character its first digit sits at. */
@@ -241,14 +259,17 @@ function rangeOfBytes(map: ByteSourceMap, offset: number, length: number): Range
 }
 
 /** The range of a whole line as written, for a problem that has no byte offset. */
-function rangeOfLine(text: string, line: number): Range {
-  const lines = text.split("\n");
+function rangeOfLineFromLines(lines: readonly string[], line: number): Range {
   const raw = lines[line] ?? "";
   const width = raw.endsWith("\r") ? raw.length - 1 : raw.length;
   return {
     start: { line, character: 0 },
     end: { line, character: width },
   };
+}
+
+function rangeOfLine(text: string, line: number): Range {
+  return rangeOfLineFromLines(text.split("\n"), line);
 }
 
 /** The byte offset a position names, or null when no line holds the position. */
@@ -379,9 +400,10 @@ export function diagnosticsFor(
     return out;
   }
 
+  const sourceLines = map.sourceLines;
   for (const problem of analysis.problems) {
     out.push({
-      range: rangeOfLine(text, problem.line - 1),
+      range: rangeOfLineFromLines(sourceLines, problem.line - 1),
       severity: 1,
       source: SOURCE,
       code: problem.code,
