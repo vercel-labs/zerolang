@@ -13,22 +13,22 @@ curl -fsSL https://zerolang.ai/install.sh | sh
 Check the hex source, pack it into a Linux x86-64 executable, and render a 1200x1200 PNG frame (`ocean.png`):
 
 ```sh
-zero lint --file examples/ocean/ocean.hex
-zero fmt --file examples/ocean/ocean.hex --check
-zero pack --file examples/ocean/ocean.hex --out ocean --executable
+zero lint --file examples/ocean/src/x86_64/ocean.hex
+zero fmt --file examples/ocean/src/x86_64/ocean.hex --check
+zero pack --file examples/ocean/src/x86_64/ocean.hex --out ocean --executable
 ./ocean < /dev/null
 ```
 
 Run the dry-run under `zero run-elf` (default 16 MiB RSS limit):
 
 ```sh
-zero run-elf --elf ./ocean --source examples/ocean/ocean.hex --stdin-hex 20000000200000000000000001000000
+zero run-elf --elf ./ocean --source examples/ocean/src/x86_64/ocean.hex --stdin-hex 20000000200000000000000001000000
 ```
 
 Run the test:
 
 ```sh
-node --test examples/ocean/ocean.test.ts
+zero test --scripts --dir examples/ocean
 ```
 
 ## Output and stdin protocol

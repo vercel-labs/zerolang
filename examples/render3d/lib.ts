@@ -61,7 +61,7 @@ export function buildRender3dElf(repoRoot: string): {
   authorBytes: number;
   catalogBytes: number;
 } {
-  const callerParsed = parseHexInput(readFileSync(join(repoRoot, "examples/render3d/caller.hex"), "utf8"));
+  const callerParsed = parseHexInput(readFileSync(join(repoRoot, "examples/render3d/src/x86_64/caller.hex"), "utf8"));
   assert.equal(callerParsed.ok, true);
   if (!callerParsed.ok) throw new Error("caller.hex parse failed");
 

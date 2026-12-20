@@ -3,11 +3,11 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { buildGuest, DEFAULT_LIMITS, runElf } from "../../src/host/guest-exec.ts";
-import { buildRender3dElf, decodeAndVerifyPng } from "./lib.ts";
+import { buildGuest, DEFAULT_LIMITS, runElf } from "../../../src/host/guest-exec.ts";
+import { buildRender3dElf, decodeAndVerifyPng } from "../lib.ts";
 
 const DIR = dirname(fileURLToPath(import.meta.url));
-const ROOT = join(DIR, "..", "..");
+const ROOT = join(DIR, "..", "..", "..");
 
 test("render3d composes 7 catalog bundles into a W^X ELF64 and emits a verified 32x32 lossless PNG under guest-exec", () => {
   if (process.platform !== "linux" || process.arch !== "x64") {
