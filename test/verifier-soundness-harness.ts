@@ -793,8 +793,14 @@ function executeWholeRoutineCheck(
 
     // Real-CPU cross-check for self-contained accepted routines returning an integer in `rax`
     // (at most 1 ptr param in `rdi` + 0..1 int param in `rsi`, no call stubs, no rodata).
+    // Runs on every Linux x86-64 host (CI and sandbox) or whenever `ZERO_REQUIRE_X64_CPU=1` is set;
+    // on non-Linux/x64 dev machines, falls back to the IR model oracle without false bypasses.
+    const hostSupportsX64Cpu =
+      (process.platform === "linux" && process.arch === "x64") ||
+      process.env["ZERO_REQUIRE_X64_CPU"] === "1";
     const canReplayCpu =
       replayOnCpu &&
+      hostSupportsX64Cpu &&
       !cpuChecked &&
       cand.callCtx === undefined &&
       contract.rodata === null &&
