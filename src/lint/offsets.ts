@@ -157,14 +157,23 @@ function readTarget(token: string): Target | null {
  * Every target the comment names after its mnemonic: the first word there, and a
  * written `(-> 0014)`. Anything else in the comment is the author's own text.
  */
-function targetsOf(comment: string): { written: string; target: Target }[] {
+function targetsOf(comment: string, arch: ArchDescriptor = DEFAULT_ARCH): { written: string; target: Target }[] {
   const out: { written: string; target: Target }[] = [];
   const words = tokensOf(comment);
-  if (words.length > 1) {
-    const written = chop(words[1] as string);
-    const target = readTarget(written);
+  let targetIndex = 1;
+  if (arch.id === "linux-aarch64" && words.length > 0) {
+    const m = (words[0] as string).toLowerCase();
+    if (m === "cbz" || m === "cbnz") {
+      targetIndex = 2;
+    } else if (m === "tbz" || m === "tbnz") {
+      targetIndex = 3;
+    }
+  }
+  const primaryWritten = words.length > targetIndex ? chop(words[targetIndex] as string) : "";
+  if (primaryWritten !== "") {
+    const target = readTarget(primaryWritten);
     if (target !== null) {
-      out.push({ written, target });
+      out.push({ written: primaryWritten, target });
     }
   }
   const open = comment.indexOf("(");
@@ -175,7 +184,7 @@ function targetsOf(comment: string): { written: string; target: Target }[] {
       written = written.slice(2).trim();
     }
     const target = readTarget(written);
-    if (target !== null && written !== (words[1] ?? "")) {
+    if (target !== null && written !== primaryWritten) {
       out.push({ written, target });
     }
   }
@@ -352,9 +361,11 @@ export function checkOffsets(
     if (kind === "") {
       continue;
     }
-    const next = origin + record.startByte + read.length;
+    const next = arch.id === "linux-aarch64"
+      ? origin + record.startByte
+      : origin + record.startByte + read.length;
     const actual = next + read.disp;
-    for (const { written, target } of targetsOf(record.comment)) {
+    for (const { written, target } of targetsOf(record.comment, arch)) {
       targetsChecked += 1;
       claims.push({
         line: record,

@@ -672,5 +672,22 @@ export function rebaseOperandsForArch(
     }
     return hexNum(target + base);
   }
+  if (arch.id === "linux-aarch64") {
+    if (mnemonic === "b" || mnemonic === "bl" || mnemonic.startsWith("b.")) {
+      const target = targetOf(operands);
+      return target === null ? operands : hexNum(target + base);
+    }
+    if (mnemonic === "cbz" || mnemonic === "cbnz" || mnemonic === "tbz" || mnemonic === "tbnz") {
+      const sep = operands.lastIndexOf(", ");
+      if (sep < 0) {
+        return operands;
+      }
+      const target = targetOf(operands.slice(sep + 2));
+      if (target === null) {
+        return operands;
+      }
+      return operands.slice(0, sep + 2) + hexNum(target + base);
+    }
+  }
   return operands;
 }
