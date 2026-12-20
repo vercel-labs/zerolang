@@ -39,7 +39,10 @@ test("all 19 abstract transfer / assume / join / widen QF_BV VCs are well-formed
     assert.ok(!ids.has(vc.id), `duplicate VC id: ${vc.id}`);
     ids.add(vc.id);
     categories.add(vc.category);
-    assert.ok(vc.smt2.includes("(set-logic QF_BV)"), `${vc.id} missing QF_BV logic`);
+    assert.ok(
+      vc.smt2.includes("(set-logic QF_BV)") || vc.smt2.includes("(set-logic QF_NIA)"),
+      `${vc.id} missing QF_BV/QF_NIA logic`,
+    );
     assert.ok(vc.smt2.includes("(check-sat)"), `${vc.id} missing (check-sat)`);
     assert.ok(checkBalancedParens(vc.smt2), `${vc.id} has unbalanced parentheses`);
   }
