@@ -1024,10 +1024,29 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         }
         continue;
       }
+      if (SMT_BUILTINS.has(decl.name) || isSmtLiteralOrKeyword(decl.name)) {
+        return {
+          ok: false,
+          code: "reduction-decl-mismatch",
+          message: `part[${String(p)}] fresh declaration '${decl.name}' collides with SMT builtin or literal`,
+          partIndex: p,
+        };
+      }
       if (decl.kind === "define-fun") {
         const allowed = new Set<string>(partDefinedSymbols);
         const params = decl.defineParams ?? [];
-        for (let k = 0; k < params.length; k++) allowed.add(params[k] as string);
+        for (let k = 0; k < params.length; k++) {
+          const paramName = params[k] as string;
+          if (SMT_BUILTINS.has(paramName) || isSmtLiteralOrKeyword(paramName)) {
+            return {
+              ok: false,
+              code: "reduction-decl-mismatch",
+              message: `part[${String(p)}] fresh define-fun '${decl.name}' parameter '${paramName}' collides with SMT builtin or literal`,
+              partIndex: p,
+            };
+          }
+          allowed.add(paramName);
+        }
         if (decl.defineBody === undefined || !allSymbolsInScope(decl.defineBody, allowed)) {
           return {
             ok: false,

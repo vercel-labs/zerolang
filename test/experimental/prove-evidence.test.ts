@@ -241,6 +241,30 @@ test("Gate 0 reduction checker: negative fixtures fail closed on forged assertio
   ]);
   assert.equal(rCapture.ok, false);
   if (!rCapture.ok) assert.equal(rCapture.code, "reduction-unchecked-assertion");
+
+  // 14. PR #662 review regression (PRRT_kwDOSejWrM7Gvcyz): fresh constants/define-funs with builtin names MUST fail
+  const builtinOrig = [
+    "(declare-const x (_ BitVec 64))",
+    "(assert (not (= x #x0000000000000000)))",
+    "(check-sat)",
+  ].join("\n");
+  const rBuiltinCycleBv = checkVcReduction(builtinOrig, [
+    "(declare-const x (_ BitVec 64))\n(declare-const bvadd (_ BitVec 64))\n(assert (= bvadd (bvadd bvadd #x0000000000000001)))\n(assert (not (= x #x0000000000000000)))\n(check-sat)",
+  ]);
+  assert.equal(rBuiltinCycleBv.ok, false);
+  if (!rBuiltinCycleBv.ok) assert.equal(rBuiltinCycleBv.code, "reduction-decl-mismatch");
+
+  const rBuiltinCycleQuoted = checkVcReduction(builtinOrig, [
+    "(declare-const x (_ BitVec 64))\n(declare-const |not| Bool)\n(assert (= |not| (not |not|)))\n(assert (not (= x #x0000000000000000)))\n(check-sat)",
+  ]);
+  assert.equal(rBuiltinCycleQuoted.ok, false);
+  if (!rBuiltinCycleQuoted.ok) assert.equal(rBuiltinCycleQuoted.code, "reduction-decl-mismatch");
+
+  const rBuiltinDefFun = checkVcReduction(builtinOrig, [
+    "(declare-const x (_ BitVec 64))\n(define-fun bvadd () (_ BitVec 64) x)\n(assert (not (= x #x0000000000000000)))\n(check-sat)",
+  ]);
+  assert.equal(rBuiltinDefFun.ok, false);
+  if (!rBuiltinDefFun.ok) assert.equal(rBuiltinDefFun.code, "reduction-decl-mismatch");
 });
 
 test("Gate 0 cumulative time limit: parts and fallback share one deadline without resetting, and weakened sat falls back to original", () => {
