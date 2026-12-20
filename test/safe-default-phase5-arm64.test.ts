@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
+import type { RoutineContract } from "../src/catalog/schema.ts";
 import { crossCheckArm64 } from "../src/verify/cross-check-arm64.ts";
 import { decodeArm64Leaf } from "../src/verify/decode-arm64.ts";
 import { verifyElf, type AuthoredRange } from "../src/verify/elf.ts";
@@ -111,6 +112,76 @@ test("arm64 BTI and PAC: dual-decoder cross-check and strict PAC pairing fail cl
     assert.equal(res.ok, false, `${label} must fail closed`);
     assert.equal(res.code, "pac-mismatch", `${label}: expected pac-mismatch, got ${res.code} (${res.message})`);
   }
+
+  // Negative PAC return-check regressions: retaa and retab MUST enforce stack balance and callee-saved restores.
+  const retAuthCases: readonly [string, readonly number[]][] = [
+    ["retaa with unbalanced stack frame", [W_PACIASP, 0xd10043ff, W_RETAA]],
+    ["retab with unbalanced stack frame", [W_PACIBSP, 0xd10043ff, W_RETAB]],
+    ["retaa with clobbered callee-saved x19", [W_PACIASP, 0xaa0003f3, W_RETAA]],
+    ["retab with clobbered callee-saved x19", [W_PACIBSP, 0xaa0003f3, W_RETAB]],
+  ];
+  for (const [label, words] of retAuthCases) {
+    const res = verifyLeaf(wordsToBytes(words), LEAF_ARM64_PROFILE);
+    assert.equal(res.ok, false, `${label} must fail closed`);
+    assert.equal(res.code, "stack-imbalance", `${label}: expected stack-imbalance, got ${res.code} (${res.message})`);
+  }
+
+  // Negative PAC dataflow regression: PAC/AUT/XPAC clear integer facts on x30 so stale x30 cannot satisfy a bounded return contract.
+  // sub sp, sp, #16; str x30, [sp]; movz x30, #5; paciasp; mov x0, x30; ldr x30, [sp]; add sp, sp, #16; autiasp; ret
+  const stalePacBytes = wordsToBytes([
+    0xd10043ff, // sub sp, sp, #16
+    0xf90003fe, // str x30, [sp]
+    0xd28000be, // movz x30, #5
+    W_PACIASP,  // signs x30 -> clears integer fact on x30
+    0xaa1e03e0, // mov x0, x30
+    0xf94003fe, // ldr x30, [sp]
+    0x910043ff, // add sp, sp, #16
+    W_AUTIASP,
+    W_RET,
+  ]);
+  const boundedRetContract: RoutineContract = {
+    schema: "zerolang-contract-v1",
+    id: "test/pac_stale_x30",
+    version: "0.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "0".repeat(64),
+    code_bytes: stalePacBytes.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [],
+      returns: [{ reg: "x0", name: "res", kind: "int", width: 64, signed: false, min: 0, max: 10 }],
+      clobbers: ["x0", "x30", "flags"],
+      preserves: ["x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "sp"],
+      stack_bytes: 16,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  const stalePacRes = verifyLeaf(stalePacBytes, LEAF_ARM64_PROFILE, null, boundedRetContract);
+  assert.equal(stalePacRes.ok, false, "paciasp must clear integer facts on x30");
+  assert.equal(stalePacRes.code, "return-value", `expected return-value, got ${stalePacRes.code}: ${stalePacRes.message}`);
+
+  // Same for xpaclri:
+  const staleXpacBytes = wordsToBytes([
+    0xd10043ff,
+    0xf90003fe,
+    0xd28000be,
+    W_XPACLRI,
+    0xaa1e03e0,
+    0xf94003fe,
+    0x910043ff,
+    W_RET,
+  ]);
+  const staleXpacRes = verifyLeaf(staleXpacBytes, LEAF_ARM64_PROFILE, null, {
+    ...boundedRetContract,
+    code_bytes: staleXpacBytes.length,
+  });
+  assert.equal(staleXpacRes.ok, false, "xpaclri must clear integer facts on x30");
+  assert.equal(staleXpacRes.code, "return-value", `expected return-value, got ${staleXpacRes.code}: ${staleXpacRes.message}`);
 });
 
 function writeU16(buf: Uint8Array, at: number, v: number): void {

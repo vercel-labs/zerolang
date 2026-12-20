@@ -43,7 +43,7 @@ import {
   type CertifiedJumpTable,
   type JumpTableContext,
 } from "./jump-tables.ts";
-import { solveFlow } from "./transfer.ts";
+import { isReturnInsn, solveFlow } from "./transfer.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 
 export type { Violation };
@@ -757,7 +757,7 @@ function checkArm64PacPairing(
         return violation("pac-mismatch", insn, "PAC pairing", "retab requires x30 to be signed with pacibsp");
       }
       continue;
-    } else if (insn.opClass === "ret") {
+    } else if (isReturnInsn(insn)) {
       if (pacIn !== 0) {
         return violation("pac-mismatch", insn, "PAC pairing", "ret executed with unauthenticated PAC-signed x30");
       }
@@ -921,7 +921,7 @@ export function verifyStructure(
         }
       }
     }
-    if (contract !== null && insn.opClass === "ret") {
+    if (contract !== null && isReturnInsn(insn)) {
       const returned = checkContractReturns(contract, state, insn, profile);
       if (returned !== null) {
         return returned;
