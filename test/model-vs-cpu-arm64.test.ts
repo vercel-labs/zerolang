@@ -398,6 +398,7 @@ function decodeOneArm64(word: number, offset: number = 0): { insn: DecodedInsn; 
           ...raw,
           offset,
           branchTarget: raw.branchTarget !== null ? raw.branchTarget + offset : null,
+          memAccess: raw.memAccess.map((m) => (m.ripRelative ? { ...m, disp: m.disp + offset } : m)),
         };
   const checked = liftAndCheckArm64([insn]);
   assert.equal(checked.ok, true, checked.ok ? "" : `0x${word.toString(16)}: ${checked.mismatches.join("; ")}`);

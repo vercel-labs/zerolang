@@ -139,6 +139,19 @@ export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
 export const VERIFIER_VERSION = "0.14.0";
 
+/**
+ * The platform this binary runs on, named the way the targets are named: the OS Node
+ * reports, then the CPU architecture, with x86-64 spelled `x86_64` and arm64 spelled
+ * `aarch64`, as the target ids spell them. `TARGET` says what an artifact is built for;
+ * this says where the tool itself runs, so a Windows binary reports Windows.
+ */
+export function hostPlatform(platform: string, arch: string): string {
+  const cpu = arch === "x64" ? "x86_64" : arch === "arm64" ? "aarch64" : arch;
+  return platform + "-" + cpu;
+}
+
+export const PLATFORM: string = hostPlatform(process.platform, process.arch);
+
 const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 const LEAF_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
@@ -3236,11 +3249,11 @@ export function runCli(argv: readonly string[]): number {
   if (command === "--version" || command === "-v" || command === "version") {
     if (wantsJson) {
       process.stdout.write(
-        JSON.stringify({ name: NAME, version: VERSION, target: TARGET, leafAbi: LEAF_ABI, contract: "v1" }) + "\n",
+        JSON.stringify({ name: NAME, version: VERSION, platform: PLATFORM, target: TARGET, leafAbi: LEAF_ABI, contract: "v1" }) + "\n",
       );
       return EXIT_OK;
     }
-    process.stdout.write(NAME + " " + VERSION + " (" + TARGET + ")\n");
+    process.stdout.write(NAME + " " + VERSION + " (" + PLATFORM + ")\n");
     return EXIT_OK;
   }
 

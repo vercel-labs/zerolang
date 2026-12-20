@@ -1,0 +1,728 @@
+/**
+ * Closed x86-64 side-channel lookup tables:
+ *   1. Instruction latency table (`x86_64-doitm-v1` and `x86_64-no-mul-v1`)
+ *   2. Per-instruction status flag read/define/undefined/preserve table
+ *   3. Per-instruction implicit-operand and subregister-lane table
+ *
+ * Every unknown or unclassified instruction fails closed. Canonical SHA-256 digests of the
+ * latency table and transfer tables are bound into proof receipts.
+ */
+import { createHash } from "node:crypto";
+import type { DecodedInsn } from "../../../arch/insn.ts";
+import {
+  FLAG_BIT_AF,
+  FLAG_BIT_ALL,
+  FLAG_BIT_CF,
+  FLAG_BIT_OF,
+  FLAG_BIT_PF,
+  FLAG_BIT_SF,
+  FLAG_BIT_ZF,
+  LANE_FULL64,
+  LANE_LOW16,
+  LANE_LOW32,
+  LANE_LOW8,
+  type CtModelId,
+  type FlagSpec,
+  type ImplicitOpSpec,
+  type LatencyVerdict,
+} from "./types.ts";
+
+export type LatencyRow = {
+  opClass: string;
+  opName: string;
+  countForm: "any" | "imm" | "reg" | "mem";
+  doitm: LatencyVerdict;
+  noMul: LatencyVerdict;
+};
+
+/**
+ * Closed latency table for x86-64 instructions decoded by `src/verify/decode-x64.ts`.
+ * Keyed by `(opClass, opName, countForm)` so mixed classes such as `sse_arith` classify
+ * integer vector ops and floating-point ops individually.
+ */
+export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
+  // Scalar data movement and stack
+  { opClass: "mov", opName: "mov", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "movzx", opName: "movzx", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "movsx", opName: "movsx", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "lea", opName: "lea", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "push", opName: "push", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "pop", opName: "pop", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "nop", opName: "nop", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "cet_endbr", opName: "endbr64", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+
+  // Scalar integer ALU, compare, flags, branchless select
+  { opClass: "alu", opName: "add", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "alu", opName: "sub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "alu", opName: "and", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "alu", opName: "or", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "alu", opName: "xor", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "incdec", opName: "inc", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "incdec", opName: "dec", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "unary", opName: "neg", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "unary", opName: "not", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "cmp", opName: "cmp", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "test", opName: "test", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "cdq", opName: "cdq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "cdq", opName: "cqo", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "flags", opName: "clc", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "flags", opName: "stc", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "setcc", opName: "setcc", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "cmovcc", opName: "cmovcc", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+
+  // Integer multiply and divide
+  { opClass: "imul", opName: "imul", countForm: "any", doitm: "fixed_all", noMul: "variable" },
+  { opClass: "mul", opName: "mul", countForm: "any", doitm: "fixed_all", noMul: "variable" },
+  { opClass: "div", opName: "div", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "idiv", opName: "idiv", countForm: "any", doitm: "variable", noMul: "variable" },
+
+  // Shifts and rotates
+  { opClass: "shift", opName: "shl", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "shift", opName: "shr", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "shift", opName: "sar", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "shift", opName: "shl", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "shift", opName: "shr", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "shift", opName: "sar", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "rotate", opName: "rol", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "rotate", opName: "ror", countForm: "imm", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "rotate", opName: "rol", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "rotate", opName: "ror", countForm: "reg", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+
+  // Exchange, BMI, bitscan, popcnt, misc scalar
+  { opClass: "xchg", opName: "xchg", countForm: "reg", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "xchg", opName: "xchg", countForm: "mem", doitm: "variable", noMul: "variable" },
+  { opClass: "bmi", opName: "bextr", countForm: "any", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "bmi", opName: "bzhi", countForm: "any", doitm: "fixed_public_ctrl", noMul: "fixed_public_ctrl" },
+  { opClass: "popcnt", opName: "popcnt", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "bitscan", opName: "bsf", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "bitscan", opName: "bsr", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "bitscan", opName: "tzcnt", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "bitscan", opName: "lzcnt", countForm: "any", doitm: "variable", noMul: "variable" },
+
+  // Control flow (checked separately by branch rules)
+  { opClass: "jmp", opName: "jmp", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "jcc", opName: "jcc", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "ret", opName: "ret", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+
+  // SSE / SSE2 data movement and bitwise
+  { opClass: "sse_mov", opName: "movd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movdqa", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movdqu", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movaps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movups", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movss", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movsd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movlps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_mov", opName: "movhps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_bitwise", opName: "pand", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_bitwise", opName: "pandn", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_bitwise", opName: "por", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_bitwise", opName: "pxor", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_bitwise", opName: "andps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_bitwise", opName: "andnps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_bitwise", opName: "orps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_bitwise", opName: "xorps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+
+  // SSE2 integer arithmetic
+  { opClass: "sse_arith", opName: "paddb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "paddw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "paddd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "paddq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "psubb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "psubw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "psubd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "psubq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "pminub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "pmaxub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "psadbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_arith", opName: "pmullw", countForm: "any", doitm: "fixed_all", noMul: "variable" },
+  { opClass: "sse_arith", opName: "pmuludq", countForm: "any", doitm: "fixed_all", noMul: "variable" },
+
+  // SSE / SSE2 floating-point arithmetic and conversions (variable latency)
+  { opClass: "sse_arith", opName: "addss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "subss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "mulss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "divss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "sqrtss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "rcpss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "rsqrtss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "minss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "maxss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "addps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "subps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "mulps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "divps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "sqrtps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "minps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "maxps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "addsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "subsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "mulsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "divsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "sqrtsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "minsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_arith", opName: "maxsd", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cvt", opName: "cvtsi2ss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cvt", opName: "cvtss2si", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cvt", opName: "cvttss2si", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cvt", opName: "cvtps2dq", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cvt", opName: "cvttps2dq", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cvt", opName: "cvtdq2ps", countForm: "any", doitm: "variable", noMul: "variable" },
+
+  // SSE2 integer compares, shifts, shuffles, pack, bitmask
+  { opClass: "sse_cmp", opName: "pcmpeqb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_cmp", opName: "pcmpeqw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_cmp", opName: "pcmpeqd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_cmp", opName: "pcmpgtb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_cmp", opName: "pcmpgtw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_cmp", opName: "pcmpgtd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_cmp", opName: "ucomiss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cmp", opName: "comiss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cmp", opName: "cmpss", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_cmp", opName: "cmpps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "sse_shift", opName: "psllw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "pslld", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "psllq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "psrlw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "psrld", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "psrlq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "psraw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "psrad", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "pslldq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shift", opName: "psrldq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "pshufd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "pshufb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "shufps", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "punpcklbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "punpckhbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "punpcklwd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "punpckhwd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "punpckldq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "punpckhdq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "punpcklqdq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "punpckhqdq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_pack", opName: "packuswb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_pack", opName: "packssdw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "sse_bitmask", opName: "pmovmskb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+
+  // AVX2 and AVX-512 integer vector and kmask forms
+  { opClass: "avx_mov", opName: "vmovd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_mov", opName: "vmovdqa", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_mov", opName: "vmovdqu", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_bitwise", opName: "vpand", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_bitwise", opName: "vpandn", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_bitwise", opName: "vpor", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_bitwise", opName: "vpxor", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpaddb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpaddq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpsubb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpminub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpmaxub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_arith", opName: "vpsadbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_cmp", opName: "vpcmpeqb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_cmp", opName: "vpcmpgtb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shift", opName: "vpsrlw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shift", opName: "vpsrldq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_shuffle", opName: "vpshufb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_bitmask", opName: "vpmovmskb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_broadcast", opName: "vpbroadcastb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_broadcast", opName: "vpbroadcastd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_broadcast", opName: "vpbroadcastq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_broadcast", opName: "vbroadcasti128", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_extract", opName: "vextracti128", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "avx_vzero", opName: "vzeroupper", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_mov", opName: "vmovdqa64", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_mov", opName: "vmovdqu8", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_mov", opName: "vmovdqu32", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_mov", opName: "vmovdqu64", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_bitwise", opName: "vpandd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_bitwise", opName: "vpandq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_bitwise", opName: "vpandnd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_bitwise", opName: "vpandnq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_bitwise", opName: "vpord", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_bitwise", opName: "vporq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_bitwise", opName: "vpxord", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_bitwise", opName: "vpxorq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_arith", opName: "vpaddb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_arith", opName: "vpaddq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_arith", opName: "vpsubb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_arith", opName: "vpminub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_arith", opName: "vpmaxub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_arith", opName: "vpsadbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_cmp", opName: "vpcmpb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_cmp", opName: "vpcmpub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_cmp", opName: "vpcmpeqb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_cmp", opName: "vpcmpgtb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_cmp", opName: "vptestmb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_cmp", opName: "vptestmq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_cmp", opName: "vptestnmb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_shift", opName: "vpsrlw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_shift", opName: "vpsrldq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_shuffle", opName: "vpshufb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_broadcast", opName: "vpbroadcastb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_broadcast", opName: "vpbroadcastd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_broadcast", opName: "vpbroadcastq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_broadcast", opName: "vbroadcasti32x4", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "evex_movmask", opName: "vpmovb2m", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kmovb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kmovw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kmovd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kmovq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kandb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kandw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kandd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kandq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kandnb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kandnw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kandnd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kandnq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "korb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "korw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kord", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "korq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kxorb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kxorw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kxord", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kxorq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "knotb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "knotw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "knotd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "knotq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kshiftld", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kshiftlq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kshiftrd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kshiftrq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kortestb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kortestw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kortestd", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+  { opClass: "kmask", opName: "kortestq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
+];
+
+export function insnCountForm(insn: DecodedInsn): "imm" | "reg" | "mem" {
+  if (insn.opClass === "shift" || insn.opClass === "rotate") {
+    return insn.immediate !== null ? "imm" : "reg";
+  }
+  if (insn.opClass === "xchg") {
+    return insn.memAccess.length > 0 ? "mem" : "reg";
+  }
+  return insn.memAccess.length > 0 ? "mem" : insn.immediate !== null ? "imm" : "reg";
+}
+
+export function lookupX64Latency(insn: DecodedInsn, model: CtModelId): LatencyVerdict | null {
+  const form = insnCountForm(insn);
+  for (let i = 0; i < X64_LATENCY_TABLE.length; i++) {
+    const row = X64_LATENCY_TABLE[i] as LatencyRow;
+    if (row.opClass === insn.opClass && row.opName === insn.opName) {
+      if (row.countForm === "any" || row.countForm === form) {
+        return model === "x86_64-doitm-v1" ? row.doitm : row.noMul;
+      }
+    }
+  }
+  return null;
+}
+
+export function assumedCpuFeatureForModel(model: CtModelId): string {
+  return model === "x86_64-doitm-v1" ? "IA32_UARCH_MISC_CTL.DOITM" : "none_fixed_scalar_no_mul";
+}
+
+/** Exact x86-64 status flags read by a decoded condition mnemonic, or FLAG_BIT_ALL when condition is null. */
+export function conditionFlagsMask(cond: string | null): number {
+  if (cond === null) return FLAG_BIT_ALL;
+  switch (cond) {
+    case "o":
+    case "no":
+      return FLAG_BIT_OF;
+    case "b":
+    case "c":
+    case "nae":
+    case "nb":
+    case "nc":
+    case "ae":
+      return FLAG_BIT_CF;
+    case "e":
+    case "z":
+    case "ne":
+    case "nz":
+      return FLAG_BIT_ZF;
+    case "be":
+    case "na":
+    case "nbe":
+    case "a":
+      return FLAG_BIT_CF | FLAG_BIT_ZF;
+    case "s":
+    case "ns":
+      return FLAG_BIT_SF;
+    case "p":
+    case "pe":
+    case "np":
+    case "po":
+      return FLAG_BIT_PF;
+    case "l":
+    case "nge":
+    case "nl":
+    case "ge":
+      return FLAG_BIT_SF | FLAG_BIT_OF;
+    case "le":
+    case "ng":
+    case "nle":
+    case "g":
+      return FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_OF;
+    default:
+      return FLAG_BIT_ALL;
+  }
+}
+
+const FLAGS_NONE: FlagSpec = {
+  readMask: 0,
+  definedMask: 0,
+  undefinedMask: 0,
+  preservedMask: FLAG_BIT_ALL,
+};
+
+const FLAGS_ARITH_ALL: FlagSpec = {
+  readMask: 0,
+  definedMask: FLAG_BIT_ALL,
+  undefinedMask: 0,
+  preservedMask: 0,
+};
+
+const FLAGS_LOGIC: FlagSpec = {
+  readMask: 0,
+  definedMask: FLAG_BIT_CF | FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_OF | FLAG_BIT_PF,
+  undefinedMask: FLAG_BIT_AF,
+  preservedMask: 0,
+};
+
+const FLAGS_INCDEC: FlagSpec = {
+  readMask: 0,
+  definedMask: FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_OF | FLAG_BIT_PF | FLAG_BIT_AF,
+  undefinedMask: 0,
+  preservedMask: FLAG_BIT_CF,
+};
+
+const FLAGS_SHIFT_1: FlagSpec = {
+  readMask: 0,
+  definedMask: FLAG_BIT_CF | FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_OF | FLAG_BIT_PF,
+  undefinedMask: FLAG_BIT_AF,
+  preservedMask: 0,
+};
+
+const FLAGS_SHIFT_GT1: FlagSpec = {
+  readMask: 0,
+  definedMask: FLAG_BIT_CF | FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_PF,
+  undefinedMask: FLAG_BIT_OF | FLAG_BIT_AF,
+  preservedMask: 0,
+};
+
+const FLAGS_ALL_JOIN: FlagSpec = {
+  readMask: 0,
+  definedMask: 0,
+  undefinedMask: FLAG_BIT_ALL,
+  preservedMask: 0,
+};
+
+const FLAGS_ROTATE_1: FlagSpec = {
+  readMask: 0,
+  definedMask: FLAG_BIT_CF | FLAG_BIT_OF,
+  undefinedMask: 0,
+  preservedMask: FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_PF | FLAG_BIT_AF,
+};
+
+const FLAGS_ROTATE_GT1: FlagSpec = {
+  readMask: 0,
+  definedMask: FLAG_BIT_CF,
+  undefinedMask: FLAG_BIT_OF,
+  preservedMask: FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_PF | FLAG_BIT_AF,
+};
+
+const FLAGS_MUL: FlagSpec = {
+  readMask: 0,
+  definedMask: FLAG_BIT_CF | FLAG_BIT_OF,
+  undefinedMask: FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_PF | FLAG_BIT_AF,
+  preservedMask: 0,
+};
+
+const FLAGS_BITSCAN: FlagSpec = {
+  readMask: 0,
+  definedMask: FLAG_BIT_ZF,
+  undefinedMask: FLAG_BIT_CF | FLAG_BIT_SF | FLAG_BIT_OF | FLAG_BIT_PF | FLAG_BIT_AF,
+  preservedMask: 0,
+};
+
+const FLAGS_CF_ONLY: FlagSpec = {
+  readMask: 0,
+  definedMask: FLAG_BIT_CF,
+  undefinedMask: 0,
+  preservedMask: FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_OF | FLAG_BIT_PF | FLAG_BIT_AF,
+};
+
+const FLAGS_KORTEST: FlagSpec = {
+  readMask: 0,
+  definedMask: FLAG_BIT_CF | FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_OF | FLAG_BIT_PF | FLAG_BIT_AF,
+  undefinedMask: 0,
+  preservedMask: 0,
+};
+
+/** Closed flag read/define/undefined/preserve lookup for x86-64 instructions. Returns null if unmodeled. */
+export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
+  const op = insn.opName;
+  const cls = insn.opClass;
+
+  if (
+    cls === "mov" || cls === "movzx" || cls === "movsx" || cls === "lea" ||
+    cls === "push" || cls === "pop" || cls === "nop" || cls === "cet_endbr" ||
+    cls === "xchg" || cls === "cdq" || cls === "jmp" || cls === "ret" ||
+    cls === "sse_mov" || cls === "sse_bitwise" || cls === "sse_arith" ||
+    cls === "sse_cvt" || cls === "sse_shift" || cls === "sse_shuffle" ||
+    cls === "sse_pack" || cls === "sse_bitmask" ||
+    cls === "avx_mov" || cls === "avx_bitwise" || cls === "avx_arith" ||
+    cls === "avx_cmp" || cls === "avx_shift" || cls === "avx_shuffle" ||
+    cls === "avx_bitmask" || cls === "avx_broadcast" || cls === "avx_extract" ||
+    cls === "avx_vzero" ||
+    cls === "evex_mov" || cls === "evex_bitwise" || cls === "evex_arith" ||
+    cls === "evex_cmp" || cls === "evex_shift" || cls === "evex_shuffle" ||
+    cls === "evex_broadcast" || cls === "evex_movmask"
+  ) {
+    return FLAGS_NONE;
+  }
+
+  if (cls === "sse_cmp") {
+    if (op === "ucomiss" || op === "comiss") return FLAGS_ARITH_ALL;
+    return FLAGS_NONE;
+  }
+
+  if (cls === "kmask") {
+    if (op === "kortestb" || op === "kortestw" || op === "kortestd" || op === "kortestq") {
+      return FLAGS_KORTEST;
+    }
+    return FLAGS_NONE;
+  }
+
+  if (op === "not") return FLAGS_NONE;
+  if (op === "add" || op === "sub" || op === "cmp" || op === "neg") return FLAGS_ARITH_ALL;
+  if (op === "and" || op === "or" || op === "xor" || op === "test") return FLAGS_LOGIC;
+  if (op === "inc" || op === "dec") return FLAGS_INCDEC;
+  if (op === "clc" || op === "stc") return FLAGS_CF_ONLY;
+
+  if (op === "shl" || op === "shr" || op === "sar") {
+    if (insn.immediate === null) return FLAGS_ALL_JOIN;
+    const mask = insn.opWidth === 64 ? 63 : 31;
+    const cnt = insn.immediate & mask;
+    if (cnt === 0) return FLAGS_NONE;
+    if (cnt === 1) return FLAGS_SHIFT_1;
+    return FLAGS_SHIFT_GT1;
+  }
+
+  if (op === "rol" || op === "ror") {
+    if (insn.immediate === null) return FLAGS_ALL_JOIN;
+    const mask = insn.opWidth === 64 ? 63 : 31;
+    const cnt = insn.immediate & mask;
+    if (cnt === 0) return FLAGS_NONE;
+    if (cnt === 1) return FLAGS_ROTATE_1;
+    return FLAGS_ROTATE_GT1;
+  }
+
+  if (op === "imul" || op === "mul") return FLAGS_MUL;
+  if (op === "div" || op === "idiv") return FLAGS_ALL_JOIN;
+  if (op === "bsf" || op === "bsr") return FLAGS_BITSCAN;
+  if (op === "tzcnt" || op === "lzcnt") {
+    return {
+      readMask: 0,
+      definedMask: FLAG_BIT_CF | FLAG_BIT_ZF,
+      undefinedMask: FLAG_BIT_SF | FLAG_BIT_OF | FLAG_BIT_PF | FLAG_BIT_AF,
+      preservedMask: 0,
+    };
+  }
+  if (op === "popcnt") return FLAGS_ARITH_ALL;
+  if (op === "bextr") {
+    return {
+      readMask: 0,
+      definedMask: FLAG_BIT_CF | FLAG_BIT_ZF | FLAG_BIT_OF,
+      undefinedMask: FLAG_BIT_SF | FLAG_BIT_PF | FLAG_BIT_AF,
+      preservedMask: 0,
+    };
+  }
+  if (op === "bzhi") {
+    return {
+      readMask: 0,
+      definedMask: FLAG_BIT_CF | FLAG_BIT_ZF | FLAG_BIT_SF | FLAG_BIT_OF,
+      undefinedMask: FLAG_BIT_PF | FLAG_BIT_AF,
+      preservedMask: 0,
+    };
+  }
+
+  if (op === "jcc" || op === "setcc" || op === "cmovcc") {
+    return {
+      readMask: conditionFlagsMask(insn.condition),
+      definedMask: 0,
+      undefinedMask: 0,
+      preservedMask: FLAG_BIT_ALL,
+    };
+  }
+
+  return null;
+}
+
+/** Closed implicit-operand and lane table for x86-64 instructions without explicit dst/subreg. */
+export function lookupX64ImplicitSpec(insn: DecodedInsn): ImplicitOpSpec | null {
+  const op = insn.opName;
+  const w = insn.opWidth;
+
+  if (op === "mul" || (op === "imul" && insn.dstReg === null)) {
+    if (w === 8) {
+      return {
+        implicitReads: [{ reg: "rax", lanes: LANE_LOW8, clearsUpper32: false }],
+        implicitWrites: [{ reg: "rax", lanes: LANE_LOW16, clearsUpper32: false }],
+        readsExplicitRm: true,
+        clearsUpperVec0To15: false,
+      };
+    }
+    if (w === 16) {
+      return {
+        implicitReads: [{ reg: "rax", lanes: LANE_LOW16, clearsUpper32: false }],
+        implicitWrites: [
+          { reg: "rax", lanes: LANE_LOW16, clearsUpper32: false },
+          { reg: "rdx", lanes: LANE_LOW16, clearsUpper32: false },
+        ],
+        readsExplicitRm: true,
+        clearsUpperVec0To15: false,
+      };
+    }
+    if (w === 32) {
+      return {
+        implicitReads: [{ reg: "rax", lanes: LANE_LOW32, clearsUpper32: false }],
+        implicitWrites: [
+          { reg: "rax", lanes: LANE_LOW32, clearsUpper32: true },
+          { reg: "rdx", lanes: LANE_LOW32, clearsUpper32: true },
+        ],
+        readsExplicitRm: true,
+        clearsUpperVec0To15: false,
+      };
+    }
+    if (w === 64) {
+      return {
+        implicitReads: [{ reg: "rax", lanes: LANE_FULL64, clearsUpper32: false }],
+        implicitWrites: [
+          { reg: "rax", lanes: LANE_FULL64, clearsUpper32: false },
+          { reg: "rdx", lanes: LANE_FULL64, clearsUpper32: false },
+        ],
+        readsExplicitRm: true,
+        clearsUpperVec0To15: false,
+      };
+    }
+  }
+
+  if (op === "div" || op === "idiv") {
+    if (w === 8) {
+      return {
+        implicitReads: [{ reg: "rax", lanes: LANE_LOW16, clearsUpper32: false }],
+        implicitWrites: [{ reg: "rax", lanes: LANE_LOW16, clearsUpper32: false }],
+        readsExplicitRm: true,
+        clearsUpperVec0To15: false,
+      };
+    }
+    if (w === 16) {
+      return {
+        implicitReads: [
+          { reg: "rax", lanes: LANE_LOW16, clearsUpper32: false },
+          { reg: "rdx", lanes: LANE_LOW16, clearsUpper32: false },
+        ],
+        implicitWrites: [
+          { reg: "rax", lanes: LANE_LOW16, clearsUpper32: false },
+          { reg: "rdx", lanes: LANE_LOW16, clearsUpper32: false },
+        ],
+        readsExplicitRm: true,
+        clearsUpperVec0To15: false,
+      };
+    }
+    if (w === 32) {
+      return {
+        implicitReads: [
+          { reg: "rax", lanes: LANE_LOW32, clearsUpper32: false },
+          { reg: "rdx", lanes: LANE_LOW32, clearsUpper32: false },
+        ],
+        implicitWrites: [
+          { reg: "rax", lanes: LANE_LOW32, clearsUpper32: true },
+          { reg: "rdx", lanes: LANE_LOW32, clearsUpper32: true },
+        ],
+        readsExplicitRm: true,
+        clearsUpperVec0To15: false,
+      };
+    }
+    if (w === 64) {
+      return {
+        implicitReads: [
+          { reg: "rax", lanes: LANE_FULL64, clearsUpper32: false },
+          { reg: "rdx", lanes: LANE_FULL64, clearsUpper32: false },
+        ],
+        implicitWrites: [
+          { reg: "rax", lanes: LANE_FULL64, clearsUpper32: false },
+          { reg: "rdx", lanes: LANE_FULL64, clearsUpper32: false },
+        ],
+        readsExplicitRm: true,
+        clearsUpperVec0To15: false,
+      };
+    }
+  }
+
+  if (op === "cdq") {
+    return {
+      implicitReads: [{ reg: "rax", lanes: LANE_LOW32, clearsUpper32: false }],
+      implicitWrites: [{ reg: "rdx", lanes: LANE_LOW32, clearsUpper32: true }],
+      readsExplicitRm: false,
+      clearsUpperVec0To15: false,
+    };
+  }
+  if (op === "cqo") {
+    return {
+      implicitReads: [{ reg: "rax", lanes: LANE_FULL64, clearsUpper32: false }],
+      implicitWrites: [{ reg: "rdx", lanes: LANE_FULL64, clearsUpper32: false }],
+      readsExplicitRm: false,
+      clearsUpperVec0To15: false,
+    };
+  }
+  if (op === "vzeroupper") {
+    return {
+      implicitReads: [],
+      implicitWrites: [],
+      readsExplicitRm: false,
+      clearsUpperVec0To15: true,
+    };
+  }
+
+  return null;
+}
+
+/** True when a legacy SSE instruction preserves untouched bits inside lane 0 of its destination XMM. */
+export function isPartialLane0VectorWrite(insn: DecodedInsn): boolean {
+  const op = insn.opName;
+  if (op === "movlps" || op === "movhps" || op === "cvtsi2ss") return true;
+  if ((op === "movss" || op === "movsd") && insn.memAccess.length === 0) return true;
+  return false;
+}
+
+function sha256Text(s: string): string {
+  return "sha256:" + createHash("sha256").update(s, "utf8").digest("hex");
+}
+
+export function latencyTableSha256(model: CtModelId): string {
+  const lines: string[] = ["model:" + model];
+  for (let i = 0; i < X64_LATENCY_TABLE.length; i++) {
+    const r = X64_LATENCY_TABLE[i] as LatencyRow;
+    const v = model === "x86_64-doitm-v1" ? r.doitm : r.noMul;
+    lines.push(r.opClass + ":" + r.opName + ":" + r.countForm + ":" + v);
+  }
+  return sha256Text(lines.join("\n"));
+}
+
+export function transferTablesSha256(): string {
+  const canonical = [
+    "transfer-tables-x64-v1",
+    "flags:arith=63,logic=31/u32,incdec=62/p1,shift0=p63,shift1=31/u32,shiftgt1=23/u40,shiftcl=u63,rot1=9/p54,rotgt1=1/u8/p54,mul=9/u54,div=u63,bitscan=2/u61,cf=1/p62",
+    "implicit:mul8=al->ax,mul16=ax->dx:ax,mul32=eax->edx:eax(z),mul64=rax->rdx:rax,div8=ax->ax,div16=dx:ax->dx:ax,div32=edx:eax->edx:eax(z),div64=rdx:rax->rdx:rax,cdq=eax->edx(z),cqo=rax->rdx,vzeroupper=0..15",
+    "selfclear:exact-dstReg-eq-srcReg,and-imm0,mov-imm,vec-exact-self,kxor-exact-self",
+    "partial-vec:movss-reg,movsd-reg,movlps,movhps,cvtsi2ss",
+  ].join("\n");
+  return sha256Text(canonical);
+}

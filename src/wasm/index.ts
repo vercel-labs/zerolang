@@ -195,7 +195,12 @@ export {
 } from "./fuzz.ts";
 
 export {
+  MAX_WASM_SUB_REGIONS,
+  MAX_WASM_SUB_REGIONS_FILE_BYTES,
   checkWasmCallGraphAcyclic,
+  parseWasmMemorySubRegionsJson,
+  parseWasmMemorySubRegionsSpec,
+  validateSubRegionsStructure,
   verifyWasmLeaf,
   verifyWasmModuleLeaf,
   type WasmCallContext,
@@ -203,6 +208,7 @@ export {
   type WasmLeafFacts,
   type WasmLeafVerifyOptions,
   type WasmLeafVerifyResult,
+  type WasmMemorySubRegion,
   type WasmTableBound,
 } from "./verify-leaf.ts";
 
