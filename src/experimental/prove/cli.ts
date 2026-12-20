@@ -33,7 +33,15 @@ import {
 } from "./side-channel/index.ts";
 import { emitWasm32ProofVcs } from "./smt-wasm32.ts";
 import { buildCalleeScalarBoundObligations, collectCalleeClobberRegs, emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, resolveParamRegBinding, type CalleeExpectedInputBinding, type X64ProveOptions } from "./smt-x64.ts";
-import { clampSolverTimeout, resolveSolver, runSmt2, type SolverChoice } from "./solver.ts";
+import {
+  clampSolverTimeout,
+  computeQuerySetDigest,
+  resolveSolver,
+  solveVcBatchWithEvidence,
+  type ReductionStatus,
+  type SolvedQueryRecord,
+  type SolverChoice,
+} from "./solver.ts";
 import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, type RoutineSpec, type SpecExpr, type SpecFold, type SpecSort } from "./types.ts";
 
 const EXIT_OK = 0;
@@ -83,268 +91,6 @@ function flagValues(flags: readonly Flag[], name: string): string[] {
     if (f.name === name && f.value !== null && f.value.length > 0) out.push(f.value);
   }
   return out;
-}
-
-function u64HexToDecimal(hex16: string): string {
-  // Exact 64-bit unsigned hex -> decimal without BigInt (scriptc --strict safe).
-  const digits: number[] = [0];
-  for (let i = 0; i < hex16.length; i++) {
-    const c = hex16.charCodeAt(i);
-    const v = c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c - 87;
-    let carry = v;
-    for (let j = 0; j < digits.length; j++) {
-      const cur = (digits[j] as number) * 16 + carry;
-      digits[j] = cur % 10;
-      carry = Math.floor(cur / 10);
-    }
-    while (carry > 0) {
-      digits.push(carry % 10);
-      carry = Math.floor(carry / 10);
-    }
-  }
-  let out = "";
-  for (let j = digits.length - 1; j >= 0; j--) out += String(digits[j] as number);
-  return out;
-}
-
-/**
- * Verify via exact S-expression sort inference that every `(bvadd ...)`, `(bvsub ...)`,
- * `(bvult ...)`, `(bvule ...)`, `(bvugt ...)`, and `(bvuge ...)` in `expr` has strictly
- * `bv64` operands (never `bv8`), so rewriting them to `uadd64`/`usub64`/`<`/`<=`/`>`/`>=`
- * is a 100% bit-exact isomorphism.
- */
-function checkBv64LinearExpr(
-  text: string,
-  bv64Vars: Set<string>,
-  bv8Vars: Set<string>,
-  memVars: Set<string>,
-  boolVars: Set<string>,
-  ufNames: Set<string>,
-): boolean {
-  const n = text.length;
-  let pos = 0;
-  function skipWs(): void {
-    while (pos < n) {
-      const c = text.charCodeAt(pos);
-      if (c === 32 || c === 9 || c === 10 || c === 13) pos += 1;
-      else break;
-    }
-  }
-  function inferSort(): "bv64" | "bv8" | "bool" | "mem" | null {
-    skipWs();
-    if (pos >= n) return null;
-    if (text.charCodeAt(pos) !== 40) {
-      const start = pos;
-      while (pos < n) {
-        const c = text.charCodeAt(pos);
-        if (c === 32 || c === 9 || c === 10 || c === 13 || c === 40 || c === 41) break;
-        pos += 1;
-      }
-      const tok = text.slice(start, pos);
-      if (tok === "true" || tok === "false") return "bool";
-      if (tok.startsWith("#x")) {
-        if (tok.length === 18) return "bv64";
-        if (tok.length === 4) return "bv8";
-        return null;
-      }
-      if (bv64Vars.has(tok)) return "bv64";
-      if (bv8Vars.has(tok)) return "bv8";
-      if (memVars.has(tok)) return "mem";
-      if (boolVars.has(tok)) return "bool";
-      return null;
-    }
-    pos += 1; // '('
-    skipWs();
-    const headStart = pos;
-    while (pos < n) {
-      const c = text.charCodeAt(pos);
-      if (c === 32 || c === 9 || c === 10 || c === 13 || c === 40 || c === 41) break;
-      pos += 1;
-    }
-    const head = text.slice(headStart, pos);
-    const args: ("bv64" | "bv8" | "bool" | "mem")[] = [];
-    while (true) {
-      skipWs();
-      if (pos >= n) return null;
-      if (text.charCodeAt(pos) === 41) {
-        pos += 1;
-        break;
-      }
-      const a = inferSort();
-      if (a === null) return null;
-      args.push(a);
-    }
-    if (head === "assert") return args.length === 1 && args[0] === "bool" ? "bool" : null;
-    if (head === "not") return args.length === 1 && args[0] === "bool" ? "bool" : null;
-    if (head === "and" || head === "or" || head === "=>") {
-      for (let i = 0; i < args.length; i++) if (args[i] !== "bool") return null;
-      return "bool";
-    }
-    if (head === "=") {
-      return args.length === 2 && args[0] === args[1] ? "bool" : null;
-    }
-    if (head === "ite") {
-      return args.length === 3 && args[0] === "bool" && args[1] === args[2] ? (args[1] ?? null) : null;
-    }
-    if (head === "bvadd" || head === "bvsub") {
-      return args.length === 2 && args[0] === "bv64" && args[1] === "bv64" ? "bv64" : null;
-    }
-    if (head === "bvult" || head === "bvule" || head === "bvugt" || head === "bvuge") {
-      return args.length === 2 && args[0] === "bv64" && args[1] === "bv64" ? "bool" : null;
-    }
-    if (head === "select") {
-      return args.length === 2 && args[0] === "mem" && args[1] === "bv64" ? "bv8" : null;
-    }
-    if (head === "store") {
-      return args.length === 3 && args[0] === "mem" && args[1] === "bv64" && args[2] === "bv8" ? "mem" : null;
-    }
-    if (ufNames.has(head)) {
-      return args.length === 1 && args[0] === "bv64" ? "bv64" : null;
-    }
-    return null;
-  }
-  const s = inferSort();
-  skipWs();
-  return s === "bool" && pos === n;
-}
-
-/**
- * Exact bit-precise isomorphism from linear 64-bit `QF_AUFBV` (`bvadd`/`bvsub`/unsigned
- * comparisons + 8-bit memory arrays + `fold_k` UFs) to `QF_AUFLIA` using exact mod-2^64
- * arithmetic (`uadd64`/`usub64`). Returns `null` if any non-linear BV op, unsupported
- * bit-width, quantifier, or 8-bit arithmetic/comparison appears, so callers fall back
- * to the original `QF_AUFBV` formula with zero soundness gap.
- */
-function tryConvertQfBvToQfAuflia(smt: string): string | null {
-  if (
-    /\b(?:bvand|bvor|bvxor|bvshl|bvlshr|bvashr|bvmul|bvudiv|bvurem|bvsdiv|bvsrem|bvslt|bvsle|bvsgt|bvsge|bvnot|bvneg|extract|concat|zero_extend|sign_extend|forall|exists|let)\b/.test(
-      smt,
-    )
-  ) {
-    return null;
-  }
-  // Reject any bit-vector sort other than 64-bit or 8-bit.
-  let bvPos = 0;
-  while ((bvPos = smt.indexOf("(_ BitVec ", bvPos)) >= 0) {
-    const after = smt.slice(bvPos + 10);
-    if (!after.startsWith("64)") && !after.startsWith("8)")) return null;
-    bvPos += 10;
-  }
-  const lines = smt.split("\n");
-  const out: string[] = [
-    "(set-logic QF_AUFLIA)",
-    "(set-option :produce-models false)",
-    "(define-fun M64 () Int 18446744073709551616)",
-    "(define-fun uadd64 ((a Int) (b Int)) Int (ite (< (+ a b) M64) (+ a b) (- (+ a b) M64)))",
-    "(define-fun usub64 ((a Int) (b Int)) Int (ite (>= a b) (- a b) (+ (- a b) M64)))",
-  ];
-  const rangeAsserts: string[] = [];
-  const bv64Vars = new Set<string>();
-  const bv8Vars = new Set<string>();
-  const memVars = new Set<string>();
-  const boolVars = new Set<string>();
-  const ufNames = new Set<string>();
-  const ufTerms = new Set<string>();
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] as string;
-    if (line.length === 0 || line.startsWith(";") || line.startsWith("(set-logic ") || line.startsWith("(set-option ")) continue;
-    let m: RegExpExecArray | null;
-    if ((m = /^\(declare-const ([a-zA-Z0-9_]+) \(_ BitVec 64\)\)$/.exec(line)) !== null) {
-      const nm = m[1] as string;
-      bv64Vars.add(nm);
-      out.push("(declare-const " + nm + " Int)");
-      rangeAsserts.push("(assert (and (<= 0 " + nm + ") (< " + nm + " M64)))");
-      continue;
-    }
-    if ((m = /^\(declare-const ([a-zA-Z0-9_]+) \(_ BitVec 8\)\)$/.exec(line)) !== null) {
-      const nm = m[1] as string;
-      bv8Vars.add(nm);
-      out.push("(declare-const " + nm + " Int)");
-      rangeAsserts.push("(assert (and (<= 0 " + nm + ") (< " + nm + " 256)))");
-      continue;
-    }
-    if ((m = /^\(declare-const ([a-zA-Z0-9_]+) \(Array \(_ BitVec 64\) \(_ BitVec 8\)\)\)$/.exec(line)) !== null) {
-      const nm = m[1] as string;
-      memVars.add(nm);
-      out.push("(declare-const " + nm + " (Array Int Int))");
-      continue;
-    }
-    if ((m = /^\(declare-const ([a-zA-Z0-9_]+) Bool\)$/.exec(line)) !== null) {
-      const nm = m[1] as string;
-      boolVars.add(nm);
-      out.push(line);
-      continue;
-    }
-    if ((m = /^\(declare-fun ([a-zA-Z0-9_]+) \(\(_ BitVec 64\)\) \(_ BitVec 64\)\)$/.exec(line)) !== null) {
-      const nm = m[1] as string;
-      ufNames.add(nm);
-      out.push("(declare-fun " + nm + " (Int) Int)");
-      continue;
-    }
-    if (line.startsWith("(declare-const ") || line.startsWith("(declare-fun ")) {
-      return null;
-    }
-    if (line === "(check-sat)") {
-      for (const ft of ufTerms) {
-        rangeAsserts.push("(assert (and (<= 0 " + ft + ") (< " + ft + " M64)))");
-      }
-      for (let k = 0; k < rangeAsserts.length; k++) out.push(rangeAsserts[k] as string);
-      out.push("(check-sat)");
-      continue;
-    }
-    // Exact sort check: every `bvadd`/`bvsub`/`bvult`/`bvule`/`bvugt`/`bvuge` must operate strictly on `bv64`.
-    if (!checkBv64LinearExpr(line, bv64Vars, bv8Vars, memVars, boolVars, ufNames)) {
-      return null;
-    }
-    let rw = line
-      .replace(/#x([0-9a-fA-F]{16})\b/g, (_all: string, h: string) => u64HexToDecimal(h))
-      .replace(/#x([0-9a-fA-F]{2})\b/g, (_all: string, h: string) => String(parseInt(h, 16)))
-      .replace(/\bbvadd\b/g, "uadd64")
-      .replace(/\bbvsub\b/g, "usub64")
-      .replace(/\bbvult\b/g, "<")
-      .replace(/\bbvule\b/g, "<=")
-      .replace(/\bbvugt\b/g, ">")
-      .replace(/\bbvuge\b/g, ">=");
-    if (rw.indexOf("#x") >= 0 || rw.indexOf("#b") >= 0) return null;
-    let fPos = 0;
-    while ((fPos = rw.indexOf("(fold_", fPos)) >= 0) {
-      let d = 0;
-      let q = fPos;
-      for (; q < rw.length; q++) {
-        const ch = rw.charCodeAt(q);
-        if (ch === 40) d += 1;
-        else if (ch === 41) {
-          d -= 1;
-          if (d === 0) {
-            q += 1;
-            break;
-          }
-        }
-      }
-      ufTerms.add(rw.slice(fPos, q));
-      fPos = q;
-    }
-    out.push(rw);
-  }
-  return out.join("\n");
-}
-
-function solveQfPartFast(
-  solver: "z3" | "bitwuzla",
-  partSmt: string,
-  timeoutMs: number,
-): ReturnType<typeof runSmt2> {
-  if (solver === "z3") {
-    const lia = tryConvertQfBvToQfAuflia(partSmt);
-    if (lia !== null) {
-      // QF_AUFLIA fast path solves linear 64-bit pointer/fold VCs in ~10-200 ms;
-      // cap its attempt at 1500 ms so nested store-chain parts immediately fall back to QF_AUFBV.
-      const lr = runSmt2(solver, lia, Math.min(timeoutMs, 1_500));
-      if (lr.status === "unsat") return lr;
-    }
-  }
-  return runSmt2(solver, partSmt, timeoutMs);
 }
 
 function parseSignedOffsetStr(raw: string): number | null {
@@ -428,6 +174,7 @@ function proveVerifiedCallee(
   solverChoice: SolverChoice,
   timeoutMs: number,
   depth: number,
+  evidenceSink: SolvedQueryRecord[],
 ): { ok: true; summary: CalleeSummaryHint } | { ok: false; result: ExperimentalResult } {
   if (depth > 4) {
     return {
@@ -510,7 +257,7 @@ function proveVerifiedCallee(
 
   const nestedCallees: CalleeSummaryHint[] = [];
   for (let i = 1; i < chain.length; i++) {
-    const sub = proveVerifiedCallee(cParsedSpec.spec, cHints, imageBytes, absCalleeOff, chain[i] as string, false, solverChoice, timeoutMs, depth + 1);
+    const sub = proveVerifiedCallee(cParsedSpec.spec, cHints, imageBytes, absCalleeOff, chain[i] as string, false, solverChoice, timeoutMs, depth + 1, evidenceSink);
     if (!sub.ok) return sub;
     nestedCallees.push(sub.summary);
   }
@@ -530,43 +277,30 @@ function proveVerifiedCallee(
     if (!resolved.ok) {
       return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: resolved.code, message: resolved.message })) };
     }
-    for (let i = 0; i < cEmitted.vcs.length; i++) {
-      const vc = cEmitted.vcs[i] as (typeof cEmitted.vcs)[number];
-      let r: ReturnType<typeof runSmt2> | null = null;
-      if (vc.kind === "proof" && vc.qfParts !== undefined && vc.qfParts.length > 0) {
-        let allUnsat = true;
-        let sumMs = 0;
-        for (let p = 0; p < vc.qfParts.length; p++) {
-          const pr = solveQfPartFast(resolved.solver, vc.qfParts[p] as string, timeoutMs);
-          sumMs += pr.ms;
-          if (pr.status !== "unsat") { allUnsat = false; break; }
-        }
-        if (allUnsat) r = { status: "unsat", ms: sumMs, detail: "unsat" };
-      } else if (vc.kind === "non_vacuity" && vc.qfParts !== undefined && vc.qfParts.length > 0) {
-        for (let p = 0; p < vc.qfParts.length; p++) {
-          const pr = runSmt2(resolved.solver, vc.qfParts[p] as string, Math.min(timeoutMs, 5000));
-          if (pr.status === "sat") {
-            r = pr;
-            break;
-          }
-        }
-      }
-      if (r === null) r = runSmt2(resolved.solver, vc.smt2, timeoutMs);
-      const okVc = vc.kind === "non_vacuity" ? r.status === "sat" : r.status === "unsat";
-      if (!okVc) {
-        return {
-          ok: false,
-          result: jsonOut(
-            EXIT_REFUSED,
-            JSON.stringify({
-              ok: false,
-              verdict: "REFUTED",
-              code: "prove-unverified-callee",
-              message: `callee at ${String(target)} failed proof on VC '${vc.name}' (${r.status})`,
-            }),
-          ),
-        };
-      }
+    const cBatch = solveVcBatchWithEvidence({
+      solver: resolved.solver,
+      vcs: cEmitted.vcs,
+      timeoutMs,
+      roleScope: "callee",
+      calleeTarget: String(target),
+      evidenceSink,
+    });
+    if (!cBatch.ok) {
+      const failed = cBatch.vcResults[cBatch.vcResults.length - 1];
+      const failedName = failed !== undefined ? failed.name : "unknown";
+      const failedStatus = failed !== undefined ? failed.result.status : "error";
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "REFUTED",
+            code: "prove-unverified-callee",
+            message: `callee at ${String(target)} failed proof on VC '${failedName}' (${failedStatus})`,
+          }),
+        ),
+      };
     }
   }
 
@@ -839,23 +573,30 @@ function proveVerifiedCallee(
     if (!resolved.ok) {
       return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: resolved.code, message: resolved.message })) };
     }
-    for (let i = 0; i < entail.vcs.length; i++) {
-      const vc = entail.vcs[i] as (typeof entail.vcs)[number];
-      const er = runSmt2(resolved.solver, vc.smt2, timeoutMs);
-      if (er.status !== "unsat") {
-        return {
-          ok: false,
-          result: jsonOut(
-            EXIT_REFUSED,
-            JSON.stringify({
-              ok: false,
-              verdict: "REFUTED",
-              code: "prove-callee-summary-unentailed",
-              message: `callee at ${String(target)} failed summary entailment VC '${vc.name}' (${er.status})`,
-            }),
-          ),
-        };
-      }
+    const eBatch = solveVcBatchWithEvidence({
+      solver: resolved.solver,
+      vcs: entail.vcs,
+      timeoutMs,
+      roleScope: "callee_entailment",
+      calleeTarget: String(target),
+      evidenceSink,
+    });
+    if (!eBatch.ok) {
+      const failed = eBatch.vcResults[eBatch.vcResults.length - 1];
+      const failedName = failed !== undefined ? failed.name : "unknown";
+      const failedStatus = failed !== undefined ? failed.result.status : "error";
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "REFUTED",
+            code: "prove-callee-summary-unentailed",
+            message: `callee at ${String(target)} failed summary entailment VC '${failedName}' (${failedStatus})`,
+          }),
+        ),
+      };
     }
   }
 
@@ -1450,17 +1191,18 @@ function runProve(args: readonly string[]): ExperimentalResult {
 
   let sideChannelOk: SideChannelSuccess | null = null;
   const verifiedCallees: CalleeSummaryHint[] = [];
+  const solvedQueries: SolvedQueryRecord[] = [];
   if (targetRaw === "wasm32" && (calleeArgs.length > 0 || tailCalleeArgs.length > 0)) {
     return usageError("--callee and --callee-tail are not supported for --target wasm32");
   }
   if (targetRaw !== "wasm32") {
     for (let i = 0; i < calleeArgs.length; i++) {
-      const cRes = proveVerifiedCallee(parsedSpec.spec, hints, hexBytes, start, calleeArgs[i] as string, false, solverChoice, timeoutMs, 0);
+      const cRes = proveVerifiedCallee(parsedSpec.spec, hints, hexBytes, start, calleeArgs[i] as string, false, solverChoice, timeoutMs, 0, solvedQueries);
       if (!cRes.ok) return cRes.result;
       verifiedCallees.push(cRes.summary);
     }
     for (let i = 0; i < tailCalleeArgs.length; i++) {
-      const cRes = proveVerifiedCallee(parsedSpec.spec, hints, hexBytes, start, tailCalleeArgs[i] as string, true, solverChoice, timeoutMs, 0);
+      const cRes = proveVerifiedCallee(parsedSpec.spec, hints, hexBytes, start, tailCalleeArgs[i] as string, true, solverChoice, timeoutMs, 0, solvedQueries);
       if (!cRes.ok) return cRes.result;
       verifiedCallees.push(cRes.summary);
     }
@@ -1595,9 +1337,11 @@ function runProve(args: readonly string[]): ExperimentalResult {
         spec_sha256: specSha256,
         hints_sha256: hintsSha256,
         vc_set_sha256: null,
+        solved_query_set_sha256: null,
         solver: "none",
         solver_version: null,
         vcs: [],
+        solved_queries: [] as SolvedQueryRecord[],
         side_channel: buildSideChannelReceipt("proved"),
       }),
     );
@@ -1638,7 +1382,16 @@ function runProve(args: readonly string[]): ExperimentalResult {
   }
 
   if (solverChoice === "none") {
-    const vcSummary = emitted.vcs.map((v) => ({ name: v.name, kind: v.kind, status: "emitted", ms: 0, sha256: v.sha256 }));
+    const vcSummary = emitted.vcs.map((v) => ({
+      name: v.name,
+      kind: v.kind,
+      status: "emitted",
+      ms: 0,
+      sha256: v.sha256,
+      reduction_checked: false,
+      reduction_status: "none" as ReductionStatus,
+      solved_query_digests: [] as string[],
+    }));
     const hasPendingTier2 = sideChannelOk !== null && sideChannelOk.tier2EraseObligations.length > 0;
     return jsonOut(
       EXIT_OK,
@@ -1655,9 +1408,11 @@ function runProve(args: readonly string[]): ExperimentalResult {
         spec_sha256: specSha256,
         hints_sha256: hintsSha256,
         vc_set_sha256: emitted.vcSetSha256,
+        solved_query_set_sha256: null,
         solver: "none",
         solver_version: null,
         vcs: vcSummary,
+        solved_queries: [] as SolvedQueryRecord[],
         side_channel: buildSideChannelReceipt(hasPendingTier2 ? "pending" : "proved"),
       }),
     );
@@ -1668,84 +1423,64 @@ function runProve(args: readonly string[]): ExperimentalResult {
     return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: resolved.code, message: resolved.message }));
   }
 
-  const vcReports: { name: string; kind: string; status: string; ms: number; sha256: string; detail?: string }[] = [];
-  let verdict =
-    proofMode === "side-channel"
+  const batch = solveVcBatchWithEvidence({
+    solver: resolved.solver,
+    vcs: emitted.vcs,
+    timeoutMs,
+    roleScope: "main",
+    calleeTarget: null,
+    evidenceSink: solvedQueries,
+  });
+
+  const vcReports: {
+    name: string;
+    kind: string;
+    status: string;
+    ms: number;
+    sha256: string;
+    reduction_checked: boolean;
+    reduction_status: ReductionStatus;
+    solved_query_digests: string[];
+    detail?: string;
+  }[] = [];
+  for (let i = 0; i < batch.vcResults.length; i++) {
+    const entry = batch.vcResults[i] as (typeof batch.vcResults)[number];
+    const r = entry.result;
+    vcReports.push({
+      name: entry.name,
+      kind: entry.kind,
+      status: r.status,
+      ms: r.ms,
+      sha256: entry.sha256,
+      reduction_checked: r.reductionChecked,
+      reduction_status: r.reductionStatus,
+      solved_query_digests: r.solvedQueryDigests,
+      detail: r.status === "unsat" || r.status === "sat" ? undefined : r.detail,
+    });
+  }
+
+  const verdict = batch.ok
+    ? proofMode === "side-channel"
       ? "SIDE_CHANNEL_PROVED"
       : proofMode === "functional" && hasSecrets
         ? "FUNCTIONAL_PROVED"
-        : "PROVED";
-  let code = "ok";
-  for (let i = 0; i < emitted.vcs.length; i++) {
-    const vc = emitted.vcs[i] as (typeof emitted.vcs)[number];
-    let r: ReturnType<typeof runSmt2> | null = null;
-    if (vc.kind === "proof" && vc.qfParts !== undefined && vc.qfParts.length > 0) {
-      let allUnsat = true;
-      let sumMs = 0;
-      for (let p = 0; p < vc.qfParts.length; p++) {
-        const pr = solveQfPartFast(resolved.solver, vc.qfParts[p] as string, timeoutMs);
-        sumMs += pr.ms;
-        if (pr.status !== "unsat") {
-          allUnsat = false;
-          break;
-        }
-      }
-      if (allUnsat) {
-        r = { status: "unsat", ms: sumMs, detail: "unsat" };
-      }
-    } else if (vc.kind === "non_vacuity" && vc.qfParts !== undefined && vc.qfParts.length > 0) {
-      for (let p = 0; p < vc.qfParts.length; p++) {
-        const pr = runSmt2(resolved.solver, vc.qfParts[p] as string, Math.min(timeoutMs, 5000));
-        if (pr.status === "sat") {
-          r = pr;
-          break;
-        }
-      }
-    }
-    if (r === null) {
-      r = runSmt2(resolved.solver, vc.smt2, timeoutMs);
-    }
-    vcReports.push({ name: vc.name, kind: vc.kind, status: r.status, ms: r.ms, sha256: vc.sha256, detail: r.status === "unsat" || r.status === "sat" ? undefined : r.detail });
-    if (vc.kind === "non_vacuity") {
-      if (r.status === "unsat") {
-        verdict = "VACUOUS";
-        code = "prove-vacuous";
-        break;
-      }
-      if (r.status !== "sat") {
-        verdict = "UNKNOWN";
-        code = "prove-unknown";
-        break;
-      }
-    } else {
-      if (r.status === "sat") {
-        verdict = "REFUTED";
-        code = "prove-refuted";
-        break;
-      }
-      if (r.status !== "unsat") {
-        verdict = "UNKNOWN";
-        code = "prove-unknown";
-        break;
-      }
-    }
-  }
-
-  const ok = verdict === "PROVED" || verdict === "SIDE_CHANNEL_PROVED" || verdict === "FUNCTIONAL_PROVED";
+        : "PROVED"
+    : batch.verdict;
   const erasureStatus: SecretErasureStatus =
-    ok
+    batch.ok
       ? "proved"
       : verdict === "REFUTED"
         ? "failed"
         : sideChannelOk !== null && sideChannelOk.tier2EraseObligations.length > 0
           ? "pending"
           : "proved";
+  const solvedQuerySetSha256 = computeQuerySetDigest(solvedQueries);
   return jsonOut(
-    ok ? EXIT_OK : EXIT_REFUSED,
+    batch.ok ? EXIT_OK : EXIT_REFUSED,
     JSON.stringify({
-      ok,
+      ok: batch.ok,
       verdict,
-      code,
+      code: batch.code,
       proof_mode: proofMode,
       profile: effectiveProfileId,
       code_bytes: routineBytes.length,
@@ -1755,9 +1490,11 @@ function runProve(args: readonly string[]): ExperimentalResult {
       spec_sha256: specSha256,
       hints_sha256: hintsSha256,
       vc_set_sha256: emitted.vcSetSha256,
+      solved_query_set_sha256: solvedQuerySetSha256,
       solver: resolved.solver,
       solver_version: resolved.version,
       vcs: vcReports,
+      solved_queries: solvedQueries,
       side_channel: buildSideChannelReceipt(erasureStatus),
     }),
   );

@@ -32,7 +32,9 @@ export type SmtVc = {
   name: string;
   kind: SmtVcKind;
   smt2: string;
-  /** Optional sound quantifier-free weakening parts (all parts `unsat` guarantees `smt2` is `unsat`). */
+  /** Optional sound quantifier-free weakening (∀-elimination on fold step axioms); `unsat` here guarantees `smt2` is `unsat`. */
+  qfSmt2?: string;
+  /** Optional sound quantifier-free weakening split parts (all parts `unsat` guarantees `smt2` is `unsat`). */
   qfParts?: string[];
   sha256: string;
 };
@@ -3670,7 +3672,8 @@ function makeVc(name: string, kind: SmtVcKind, lines: string[], qfPartsLines?: s
     }
     if (out.length > 0) qfParts = out;
   }
-  return { name, kind, smt2, qfParts, sha256: sha256Text(smt2) };
+  const qfSmt2 = kind === "proof" && qfParts !== undefined && qfParts.length === 1 && name.indexOf("_mem_bounds_") < 0 ? qfParts[0] : undefined;
+  return { name, kind, smt2, qfSmt2, qfParts, sha256: sha256Text(smt2) };
 }
 
 /** Splits a top-level `(and c1 c2 ... cn)` S-expression into its conjuncts (recursively flattening nested top-level `and`s). */
@@ -4008,7 +4011,8 @@ function buildFoldQfWeakeningLines(
             const rawGuard = guardMatch[1] as string;
             const slMemNm = guardMatch[2] as string;
             const skChunk = "sk_c128";
-            const guardAtSk = substSmtSymbol(rawGuard, pf.varName, skChunk);
+            const skAddr = "(bvadd " + bReg + " " + skChunk + ")";
+            const guardAtSk = substSmtSymbol(rawGuard, pf.varName, skAddr);
             const bvDecls: string[] = [];
             for (let i = 0; i < headerDecls.length; i++) {
               const d = headerDecls[i] as string;
@@ -4018,19 +4022,18 @@ function buildFoldQfWeakeningLines(
             const pStackRange: string[] = ["(set-logic QF_BV)", ...bvDecls, "(declare-const " + skChunk + " (_ BitVec 64))"];
             for (let i = 0; i < preAsserts.length; i++) {
               const pa = preAsserts[i] as string;
-              if (pa.indexOf("(select ") < 0 && pa.indexOf("_mem") < 0 && pa.indexOf("fold_") < 0) pStackRange.push("(assert " + pa + ")");
+              if (pa.indexOf("(select ") < 0 && pa.indexOf("_mem") < 0 && pa.indexOf("fold_") < 0 && pa.indexOf("extract") < 0 && pa.indexOf("bvmul") < 0) pStackRange.push("(assert " + pa + ")");
             }
             for (let i = 0; i < gprBoundCjs.length; i++) {
               const gb = gprBoundCjs[i] as string;
-              if (gb.indexOf("(select ") < 0 && gb.indexOf("_mem") < 0 && gb.indexOf("fold_") < 0) pStackRange.push("(assert " + gb + ")");
+              if (gb.indexOf("(select ") < 0 && gb.indexOf("_mem") < 0 && gb.indexOf("fold_") < 0 && gb.indexOf("extract") < 0 && gb.indexOf("bvmul") < 0) pStackRange.push("(assert " + gb + ")");
             }
             pStackRange.push("(assert " + boundLemma + ")");
-            pStackRange.push("(assert (bvuge " + skChunk + " " + bReg + "))");
-            pStackRange.push("(assert (bvult " + skChunk + " (bvadd " + bReg + " #x0000000000000080)))");
-            pStackRange.push("(assert (not " + guardAtSk + "))");
+            pStackRange.push("(assert (not (=> (bvult " + skChunk + " #x0000000000000080) " + guardAtSk + ")))");
             pStackRange.push("(check-sat)");
             parts.push(pStackRange);
-            // Map every `(select slMemNm ADDR)` occurring in `cmpIteLanes` to unconditional `(= (select slMemNm ADDR) (select s0_mem ADDR))`!
+            // Map every `(select slMemNm ADDR)` occurring in `cmpIteLanes` to unconditional `(= (select slMemNm ADDR) (select s0_mem ADDR))`
+            // (directly implied by `pStackRange` + `pf` via modus ponens, with zero `s0_rsp` arithmetic in `pm`).
             for (let k = 0; k < 128; k++) {
               const tb = (cmpIteLanes[k] as { tb: string }).tb;
               const tbDef = defBySym.get(tb);
@@ -4216,14 +4219,14 @@ function buildFoldQfWeakeningLines(
         }
         for (const m of [q, q + 4, q + 8, q + 12]) {
           pg.push(chkDecls[m] as string);
-          let s8 = "bit_" + String(m * 8);
-          for (let k = 0; k < 8; k++) {
-            pg.push(bitDecls[m * 8 + k] as string);
-            if (k > 0) s8 = "(bvadd " + s8 + " bit_" + String(m * 8 + k) + ")";
-          }
-          pg.push("(assert (= chk_" + String(m) + " " + s8 + "))");
+          for (let k = 0; k < 8; k++) pg.push(bitDecls[m * 8 + k] as string);
         }
         for (let k = 0; k < 8; k++) pg.push("(assert " + (laneLemmas[startL + k] as string) + ")");
+        for (const m of [q, q + 4, q + 8, q + 12]) {
+          let s8 = "bit_" + String(m * 8);
+          for (let k = 1; k < 8; k++) s8 = "(bvadd " + s8 + " bit_" + String(m * 8 + k) + ")";
+          pg.push("(assert (= chk_" + String(m) + " " + s8 + "))");
+        }
         pg.push("(assert (not (= " + newSum8 + " (bvadd " + oldSum8 + " " + chkSum4 + "))))");
         pg.push("(check-sat)");
         parts.push(pg);
@@ -4582,23 +4585,49 @@ function buildFoldQfWeakeningLines(
         const loLemma = "(and (= " + divLo + " " + kMul255 + ") (bvule " + kTerm + " #x00ffffffffffffff))";
         parts.push([...combBase, "(assert (not " + loLemma + "))", "(check-sat)"]);
         // Pure QF_BV Euclidean cancellation lemma (~900 ms): `lo == 255*K && K < 2^56 && lo == 255*q + r && r < 255 => q == K`
-        const qEqK = "(= " + divQ + " " + kTerm + ")";
+        const mkDivImp = (qV: string, rV: string, kV: string): string =>
+          "(=> (and (bvule " +
+          kV +
+          " #x00ffffffffffffff) (bvule " +
+          qV +
+          " #x0101010101010101) (bvult " +
+          rV +
+          " #x00000000000000ff) (bvuge (bvadd (bvsub (bvshl " +
+          qV +
+          " #x0000000000000008) " +
+          qV +
+          ") " +
+          rV +
+          ") (bvsub (bvshl " +
+          qV +
+          " #x0000000000000008) " +
+          qV +
+          ")) (= (bvsub (bvshl " +
+          kV +
+          " #x0000000000000008) " +
+          kV +
+          ") (bvadd (bvsub (bvshl " +
+          qV +
+          " #x0000000000000008) " +
+          qV +
+          ") " +
+          rV +
+          "))) (= " +
+          qV +
+          " " +
+          kV +
+          "))";
         const pDiv: string[] = [
           "(set-logic QF_BV)",
           "(declare-const q_d (_ BitVec 64))",
           "(declare-const r_d (_ BitVec 64))",
           "(declare-const k_d (_ BitVec 64))",
-          "(assert (bvule k_d #x00ffffffffffffff))",
-          "(assert (bvule q_d #x0101010101010101))",
-          "(assert (bvult r_d #x00000000000000ff))",
-          "(assert (bvuge (bvadd (bvsub (bvshl q_d #x0000000000000008) q_d) r_d) (bvsub (bvshl q_d #x0000000000000008) q_d)))",
-          "(assert (= (bvsub (bvshl k_d #x0000000000000008) k_d) (bvadd (bvsub (bvshl q_d #x0000000000000008) q_d) r_d)))",
-          "(assert (not (= q_d k_d)))",
+          "(assert (not " + mkDivImp("q_d", "r_d", "k_d") + "))",
           "(check-sat)",
         ];
         parts.push(pDiv);
         combBase.push("(assert " + loLemma + ")");
-        combBase.push("(assert " + qEqK + ")");
+        combBase.push("(assert " + mkDivImp(divQ, divR, kTerm) + ")");
       }
       for (let g = 0; g < qfGoalConjuncts.length; g++) {
         const cj = qfGoalConjuncts[g] as string;
@@ -5367,15 +5396,21 @@ function buildSingleGoalQfLines(
           for (let i = 0; i < witnesses.length && i < 64; i++) {
             insts.push(substSmtSymbol(gQuant.body, gQuant.varName, witnesses[i] as string));
           }
-          const weakNegBranch = insts.length === 0 ? "(not " + flagTerm + ")" : "(and (not " + flagTerm + ") " + insts.join(" ") + ")";
-          negGoalAssertion = "(or (not " + restGoal + ") (and " + flagTerm + " (not " + gSkBody + ")) " + weakNegBranch + ")";
+          const posDir = "(=> " + flagTerm + " " + gSkBody + ")";
+          const negDir = insts.length === 0 ? flagTerm : "(=> (not " + flagTerm + ") (not (and " + insts.join(" ") + ")))";
+          negGoalAssertion = restGoal === "true"
+            ? "(not (and " + posDir + " " + negDir + "))"
+            : "(not (and " + restGoal + " " + posDir + " " + negDir + "))";
         } else {
           const insts: string[] = [];
           for (let i = 0; i < witnesses.length && i < 256; i++) {
             insts.push("(not " + substSmtSymbol(gQuant.body, gQuant.varName, witnesses[i] as string) + ")");
           }
-          const weakPosBranch = insts.length === 0 ? flagTerm : "(and " + flagTerm + " " + insts.join(" ") + ")";
-          negGoalAssertion = "(or (not " + restGoal + ") " + weakPosBranch + " (and (not " + flagTerm + ") " + gSkBody + "))";
+          const posDir = insts.length === 0 ? "(not " + flagTerm + ")" : "(=> " + flagTerm + " (not (and " + insts.join(" ") + ")))";
+          const negDir = "(=> (not " + flagTerm + ") (not " + gSkBody + "))";
+          negGoalAssertion = restGoal === "true"
+            ? "(not (and " + posDir + " " + negDir + "))"
+            : "(not (and " + restGoal + " " + posDir + " " + negDir + "))";
         }
       }
     }
@@ -5843,7 +5878,7 @@ function buildSingleGoalQfLines(
   //   Lemma 2: assume `(not tb_U)` + `(bvult ub_M W)` and prove the pure-BV goal (~12 ms in QF_BV)!
   if (hasUnbranchedBsf && !hasGoalForall && !hasGoalExists && goalWork.indexOf("(select ") < 0 && goalWork.indexOf("_mem") < 0 && unbranchedRangeForalls.length === 1) {
     const tbU = (unbranchedRangeForalls[0] as { sym: string }).sym;
-    const lemma1 = [...baseLines, "(assert " + tbU + ")", "(check-sat)"];
+    const lemma1 = [...baseLines, "(assert (not (not " + tbU + ")))", "(check-sat)"];
     const bvLines: string[] = ["(set-logic QF_BV)"];
     for (let i = 0; i < headerDecls.length; i++) {
       const hd = headerDecls[i] as string;
