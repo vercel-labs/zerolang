@@ -16,6 +16,7 @@
 
 import { createHash } from "node:crypto";
 import { decodeWasmModule, type WasmDecodedCodeBody, type WasmDecodedModule, type WasmInsn } from "../../wasm/decode.ts";
+import { validateWasmModuleBytes } from "../../wasm/validate.ts";
 import { WASM_PAGE_BYTES, type WasmFuncType, type WasmValType } from "../../wasm/types.ts";
 import { MAX_CUTPOINTS, type HintInvariant, type ProofHints } from "./hints.ts";
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
@@ -589,7 +590,18 @@ function stepWasmInsn(
   if (m === "select") {
     const c = s.stack.pop(); const v2 = s.stack.pop(); const v1 = s.stack.pop();
     if (!c || !v1 || !v2) return { ok: false, code: "prove-decode-failed", message: "select underflow" };
-    s.stack.push({ type: v1.type, expr: "(ite (not (= " + c.expr + " " + bv32(0) + ")) " + v1.expr + " " + v2.expr + ")" });
+    const cond = "(not (= " + c.expr + " " + bv32(0) + "))";
+    if (v1.type === "v128" || v2.type === "v128") {
+      const l1 = lanesOf(v1);
+      const l2 = lanesOf(v2);
+      const selLanes: string[] = [];
+      for (let i = 0; i < 16; i++) {
+        selLanes.push("(ite " + cond + " " + (l1[i] as string) + " " + (l2[i] as string) + ")");
+      }
+      s.stack.push(makeV128FromLanes(selLanes));
+      return { ok: true, next: [s] };
+    }
+    s.stack.push({ type: v1.type, expr: "(ite " + cond + " " + v1.expr + " " + v2.expr + ")" });
     return { ok: true, next: [s] };
   }
 
@@ -1499,6 +1511,10 @@ export function emitWasm32ProofVcs(
     return { ok: false, code: "hints-unsupported-target", message: `wasm32 prover requires hints.target 'wasm32', got '${hints.target}'` };
   }
 
+  const validated = validateWasmModuleBytes(moduleBytes, { simd: true });
+  if (!validated.ok) {
+    return { ok: false, code: "prove-invalid-module", message: `invalid wasm32 module (${validated.code}): ${validated.message}` };
+  }
   const decoded = decodeWasmModule(moduleBytes, { simd: true });
   if (!decoded.ok) {
     return { ok: false, code: "prove-decode-failed", message: decoded.message };
@@ -1519,7 +1535,20 @@ export function emitWasm32ProofVcs(
     return { ok: false, code: "prove-unmodeled-insn", message: "multi-value wasm returns are not supported yet" };
   }
 
-  const memBytes = mod.memories.length > 0 ? (mod.memories[0] as (typeof mod.memories)[number]).limits.min * WASM_PAGE_BYTES : 0;
+  let memPages = 0;
+  let foundImportedMem = false;
+  for (let i = 0; i < mod.imports.length; i++) {
+    const im = mod.imports[i] as (typeof mod.imports)[number];
+    if (im.desc.kind === "memory") {
+      memPages = im.desc.memoryType.limits.min;
+      foundImportedMem = true;
+      break;
+    }
+  }
+  if (!foundImportedMem && mod.memories.length > 0) {
+    memPages = (mod.memories[0] as (typeof mod.memories)[number]).limits.min;
+  }
+  const memBytes = memPages * WASM_PAGE_BYTES;
   const cfg = buildCfgMap(body.insns);
   if (cfg === null) {
     return { ok: false, code: "prove-decode-failed", message: "unbalanced wasm structured control flow" };

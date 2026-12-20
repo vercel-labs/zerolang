@@ -966,4 +966,114 @@ test("PR #629 Security Review regressions (findings 1-6): udiv/urem nonzero, DAG
       }
     }
   }
+
+  // Review Thread 1 (PRRT_kwDOSejWrM7GooPp): imported linear memory (min=1 page = 65536 B) must be modeled
+  // with 65536 bytes instead of 0 bytes, so valid in-bounds loads PROVE instead of being falsely REFUTED.
+  {
+    const sec = (id: number, body: number[]): number[] => [id, body.length, ...body];
+    // Type 0: (i32) -> (i32)
+    const typeSec = sec(1, [1, 0x60, 1, 0x7f, 1, 0x7f]);
+    // Import 0: env.memory (kind=0x02 memory, flags=0x00, min=1 page)
+    const importSec = sec(2, [1, 3, 0x65, 0x6e, 0x76, 3, 0x6d, 0x65, 0x6d, 0x02, 0x00, 1]);
+    // Func 0: type 0
+    const funcSec = sec(3, [1, 0]);
+    // Export "f" -> func 0
+    const exportSec = sec(7, [1, 1, 0x66, 0x00, 0]);
+    // Code: local.get 0; i32.load8_u align=0 offset=0; end
+    const codeBody = [0, 0x20, 0x00, 0x2d, 0x00, 0x00, 0x0b];
+    const codeSec = sec(10, [1, codeBody.length, ...codeBody]);
+    const modImpMem = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, ...typeSec, ...importSec, ...funcSec, ...exportSec, ...codeSec];
+    const spImp = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "p", kind: "int", sort: "u32" }],
+        returns: [{ name: "out", sort: "u32" }],
+        requires: [{ op: "ult", a: { op: "param", name: "p" }, b: { op: "lit", sort: "u32", v: 100 } }],
+        ensures: [{ op: "ult", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u32", v: 256 } }],
+      }),
+      null,
+    );
+    assert.equal(spImp.ok, true);
+    if (spImp.ok && hasZ3) {
+      const emImp = emitWasm32ProofVcs(modImpMem, "f", spImp.spec, null);
+      assert.equal(emImp.ok, true, emImp.ok ? "" : emImp.message);
+      if (emImp.ok) {
+        const vc = emImp.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(vc !== undefined);
+        assert.equal(runZ3(vc.smt2), "unsat", "Imported memory (min=1 page) must PROVE valid in-bounds load");
+      }
+    }
+  }
+
+  // Review Thread 2 (PRRT_kwDOSejWrM7GooPr): decoded but invalid WebAssembly module (type mismatch:
+  // function returns i32, body leaves i64 on stack) MUST fail closed with `prove-invalid-module`.
+  {
+    const modInvalid = makeMod(
+      [{ params: [], results: [0x7f] }],
+      [],
+      [0x42, 0x00], // i64.const 0 (wrong return type for () -> i32!)
+    );
+    const spInv = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [],
+        returns: [{ name: "out", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u32", v: 0 } }],
+      }),
+      null,
+    );
+    assert.equal(spInv.ok, true);
+    if (spInv.ok) {
+      const emInv = emitWasm32ProofVcs(modInvalid, "f", spInv.spec, null);
+      assert.equal(emInv.ok, false);
+      if (!emInv.ok) assert.equal(emInv.code, "prove-invalid-module");
+    }
+  }
+
+  // Review Thread 3 (PRRT_kwDOSejWrM7GooPt): `select` between two lane-backed SIMD `v128` values
+  // (`i8x16.splat(0x80)` vs `i8x16.splat(0x00)`) must emit valid SMT2 and PROVE `i8x16.bitmask`!
+  {
+    // func (c: i32) -> i32:
+    //   i32.const 128 (41 80 01); i8x16.splat (fd 0f)
+    //   i32.const 0 (41 00); i8x16.splat (fd 0f)
+    //   local.get 0; select (1c 01 7b = typed select v128)
+    //   i8x16.bitmask (fd 64)
+    const modV128Sel = makeMod(
+      [{ params: [0x7f], results: [0x7f] }],
+      [],
+      [0x41, 0x80, 0x01, 0xfd, 0x0f, 0x41, 0x00, 0xfd, 0x0f, 0x20, 0x00, 0x1c, 0x01, 0x7b, 0xfd, 0x64],
+    );
+    const spSel = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "c", kind: "int", sort: "u32" }],
+        returns: [{ name: "out", sort: "u32" }],
+        requires: [],
+        ensures: [
+          {
+            op: "eq",
+            a: { op: "result", name: "out" },
+            b: {
+              op: "ite",
+              cond: { op: "ne", a: { op: "param", name: "c" }, b: { op: "lit", sort: "u32", v: 0 } },
+              then: { op: "lit", sort: "u32", v: 65535 },
+              else: { op: "lit", sort: "u32", v: 0 },
+            },
+          },
+        ],
+      }),
+      null,
+    );
+    assert.equal(spSel.ok, true);
+    if (spSel.ok && hasZ3) {
+      const emSel = emitWasm32ProofVcs(modV128Sel, "f", spSel.spec, null);
+      assert.equal(emSel.ok, true, emSel.ok ? "" : emSel.message);
+      if (emSel.ok) {
+        const vc = emSel.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(vc !== undefined);
+        assert.equal(runZ3(vc.smt2), "unsat", "Lane-backed v128 select must emit valid SMT2 and PROVE exact bitmask result");
+      }
+    }
+  }
 });
