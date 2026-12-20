@@ -5004,6 +5004,7 @@ function checkLoops(
         let allDiv10 = true;
         let writeCount = 0;
         let updateIdx = -1;
+        let updateCurLo = 0;
         for (const idx of unionBody) {
           const insn = insns[idx] as DecodedInsn;
           let writes = false;
@@ -5025,13 +5026,16 @@ function checkLoops(
           const srcVal = st.regs[gprIdx(arch, archNormalizeReg(arch, insn.srcReg))] as CatRegVal;
           if (
             curVal.tag !== "int" ||
+            curVal.lo < 0 ||
             curVal.ratioId === null ||
             srcVal.tag !== "int" ||
+            srcVal.lo < 0 ||
             srcVal.div10Of !== curVal.ratioId
           ) {
             allDiv10 = false;
             break;
           }
+          updateCurLo = curVal.lo;
         }
         if (allDiv10 && writeCount === 1 && updateIdx >= 0) {
           let domAll = true;
@@ -5039,6 +5043,26 @@ function checkLoops(
             if (!dominates(cfg, updateIdx, loop.back)) {
               domAll = false;
               break;
+            }
+            // Require either a pre-update zero exit (`curVal.lo >= 1`) or `q > 0` on the loop back edge
+            // so `0 -> floor(0 / 10) = 0` cannot spin forever.
+            if (updateCurLo < 1) {
+              const backStateRaw = states[loop.back] ?? null;
+              if (backStateRaw === null) {
+                domAll = false;
+                break;
+              }
+              const backInsn = insns[loop.back] as DecodedInsn;
+              let backState: CatState | null = backStateRaw;
+              if (backInsn.opClass === "jcc" && backInsn.condition !== null) {
+                const isTaken = backInsn.branchTarget === (insns[loop.header] as DecodedInsn).offset;
+                backState = refineCatalogInsnBranch(arch, backStateRaw, backInsn, isTaken, aux, loop.back);
+              }
+              const backVal = backState === null ? null : (backState.regs[gprIdx(arch, reg)] as CatRegVal);
+              if (backVal === null || backVal.tag !== "int" || backVal.lo < 1) {
+                domAll = false;
+                break;
+              }
             }
           }
           if (domAll) {

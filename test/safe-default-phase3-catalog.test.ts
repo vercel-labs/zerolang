@@ -928,3 +928,85 @@ test("negative: arithmetic domain invalidates symbolic register variables on rea
   assert.equal(res.ok, false, "reassigned register must not cancel stale R_<reg> polynomial term");
   assert.equal(res.code, "illegal-memory-access");
 });
+
+test("negative: div10 loop termination rule requires q > 0 on the back edge or a zero exit", () => {
+  const nParam = {
+    reg: "rsi",
+    name: "n",
+    kind: "int",
+    width: 64,
+    signed: false,
+    min: 0,
+    max: "profile.max_tracked",
+  };
+  const returns = [
+    { reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: 0 },
+  ];
+
+  // Case 1: `div10` loop with wrong-sense back edge `je loop` (spins forever when r10 == 0!):
+  //   00: 49 89 f2       mov r10, rsi
+  //   03: 4d 89 d0       loop: mov r8, r10
+  //   06: 49 c1 e8 04    shr r8, 4         (r8 <= r10 / 16 <= r10 / 10 => div10Of)
+  //   0a: 4d 89 c2       mov r10, r8
+  //   0d: 4d 85 d2       test r10, r10
+  //   10: 74 f1          je 0x03           (-15 -> 0x03, INFINITE LOOP on r10 == 0!)
+  //   12: 31 c0 c3       xor eax, eax; ret
+  const spinZeroCode = [
+    0x49, 0x89, 0xf2,
+    0x4d, 0x89, 0xd0,
+    0x49, 0xc1, 0xe8, 0x04,
+    0x4d, 0x89, 0xc2,
+    0x4d, 0x85, 0xd2,
+    0x74, 0xf1,
+    0x31, 0xc0, 0xc3,
+  ];
+  const spinZeroContract = makeSmallContract(spinZeroCode, [nParam], returns);
+  const res1 = verifyContractBytes(spinZeroContract, spinZeroCode);
+  assert.equal(res1.ok, false, "div10 loop jumping back on q == 0 must fail closed");
+  assert.equal(res1.code, "non-monotone-back-edge");
+
+  // Case 2: `div10` loop with conditional exit on unrelated register `rdx` (never excludes r10 == 0!):
+  //   00: 49 89 f2       mov r10, rsi
+  //   03: 4d 89 d0       loop: mov r8, r10
+  //   06: 49 c1 e8 04    shr r8, 4
+  //   0a: 4d 89 c2       mov r10, r8
+  //   0d: 48 85 d2       test rdx, rdx
+  //   10: 75 f1          jne 0x03          (when rdx != 0, spins forever once r10 hits 0!)
+  //   12: 31 c0 c3       xor eax, eax; ret
+  const unguardedZeroCode = [
+    0x49, 0x89, 0xf2,
+    0x4d, 0x89, 0xd0,
+    0x49, 0xc1, 0xe8, 0x04,
+    0x4d, 0x89, 0xc2,
+    0x48, 0x85, 0xd2,
+    0x75, 0xf1,
+    0x31, 0xc0, 0xc3,
+  ];
+  const flagParam = {
+    reg: "rdx",
+    name: "flag",
+    kind: "int",
+    width: 64,
+    signed: false,
+    min: 0,
+    max: "profile.max_u64",
+  };
+  const unguardedZeroContract = makeSmallContract(unguardedZeroCode, [nParam, flagParam], returns);
+  const res2 = verifyContractBytes(unguardedZeroContract, unguardedZeroCode);
+  assert.equal(res2.ok, false, "div10 loop without q > 0 back-edge or q == 0 exit must fail closed");
+  assert.equal(res2.code, "non-monotone-back-edge");
+
+  // Positive control: `test r10, r10; jne loop` exits on q == 0 and proves q >= 1 on the back edge.
+  const validDiv10Code = [
+    0x49, 0x89, 0xf2,
+    0x4d, 0x89, 0xd0,
+    0x49, 0xc1, 0xe8, 0x04,
+    0x4d, 0x89, 0xc2,
+    0x4d, 0x85, 0xd2,
+    0x75, 0xf1,
+    0x31, 0xc0, 0xc3,
+  ];
+  const validDiv10Contract = makeSmallContract(validDiv10Code, [nParam], returns);
+  const resOk = verifyContractBytes(validDiv10Contract, validDiv10Code);
+  assert.equal(resOk.ok, true, `div10 loop with jne zero exit must verify: ${resOk.code} ${resOk.message}`);
+});
