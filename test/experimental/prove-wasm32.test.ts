@@ -1331,4 +1331,131 @@ test("PR #629 Security Review regressions (findings 1-6): udiv/urem nonzero, DAG
       }
     }
   }
+
+  // Security Review Finding 1 (MED at 41ae2c52): arithmetic `spanExpr` (`4 * n`) imported from a contract
+  // MUST be enforced on spec `load` and `frame_outside` (matching `evalSpanExpr` in `eval.ts`)!
+  {
+    const modNoopSpan = makeMod([{ params: [0x7f, 0x7f], results: [] }], [], []);
+    const mkSpanSpec = (ensures: unknown[]) => ({
+      schema: "zerolang-spec-v1" as const,
+      params: [
+        {
+          name: "p",
+          kind: "ptr" as const,
+          elem: "u8" as const,
+          access: "readwrite" as const,
+          spanExpr: { op: "mul" as const, a: { op: "param" as const, name: "n" }, b: { op: "const" as const, value: 4 } },
+          spanParam: null,
+          fixedSpan: null,
+          nullable: false,
+        },
+        { name: "n", kind: "int" as const, sort: "u64" as const, min: null, max: null },
+      ],
+      returns: [],
+      lets: [],
+      folds: [],
+      requires: [
+        { op: "cmp" as const, cmpOp: "ult" as const, a: { op: "param" as const, name: "p" }, b: { op: "lit" as const, sort: "u64" as const, raw: "1000", value: { lo: 1000, hi: 0, bit64: 0 }, boolValue: false } },
+        { op: "cmp" as const, cmpOp: "eq" as const, a: { op: "param" as const, name: "n" }, b: { op: "lit" as const, sort: "u64" as const, raw: "2", value: { lo: 2, hi: 0, bit64: 0 }, boolValue: false } },
+      ],
+      ensures: ensures as never,
+      disjointPairs: [],
+      stackBytes: 0,
+      redZoneBytes: 0,
+      contractId: null,
+      contractVersion: null,
+    });
+    if (hasZ3) {
+      // With n == 2, arithmetic span is 4 * 2 = 8 bytes: load_u8(p, 8) is 1 byte PAST span -> MUST REFUTE (sat)!
+      const spOob = mkSpanSpec([
+        {
+          op: "cmp",
+          cmpOp: "eq",
+          a: { op: "load", width: 1, mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", raw: "8", value: { lo: 8, hi: 0, bit64: 0 }, boolValue: false } },
+          b: { op: "load", width: 1, mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", raw: "8", value: { lo: 8, hi: 0, bit64: 0 }, boolValue: false } },
+        },
+      ]);
+      const emOob = emitWasm32ProofVcs(modNoopSpan, "f", spOob, null);
+      assert.equal(emOob.ok, true, emOob.ok ? "" : emOob.message);
+      if (emOob.ok) {
+        const vc = emOob.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(vc !== undefined);
+        assert.equal(runZ3(vc.smt2), "sat", "Finding 1 (41ae2c52): load past arithmetic spanExpr 4*n MUST refute");
+      }
+      // load_u8(p, 7) is within 4 * 2 = 8 bytes -> MUST PROVE (unsat)!
+      const spIn = mkSpanSpec([
+        {
+          op: "cmp",
+          cmpOp: "eq",
+          a: { op: "load", width: 1, mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", raw: "7", value: { lo: 7, hi: 0, bit64: 0 }, boolValue: false } },
+          b: { op: "load", width: 1, mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", raw: "7", value: { lo: 7, hi: 0, bit64: 0 }, boolValue: false } },
+        },
+      ]);
+      const emIn = emitWasm32ProofVcs(modNoopSpan, "f", spIn, null);
+      assert.equal(emIn.ok, true, emIn.ok ? "" : emIn.message);
+      if (emIn.ok) {
+        const vc = emIn.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(vc !== undefined);
+        assert.equal(runZ3(vc.smt2), "unsat", "Finding 1 (41ae2c52): load inside arithmetic spanExpr 4*n MUST prove");
+      }
+      // frame_outside(p, 0, 12) exceeds 4 * 2 = 8 bytes -> MUST REFUTE (sat)!
+      const spFrameOob = mkSpanSpec([
+        {
+          op: "frame_outside",
+          ptr: "p",
+          off: { op: "lit", sort: "u64", raw: "0", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: false },
+          len: { op: "lit", sort: "u64", raw: "12", value: { lo: 12, hi: 0, bit64: 0 }, boolValue: false },
+        },
+      ]);
+      const emFOob = emitWasm32ProofVcs(modNoopSpan, "f", spFrameOob, null);
+      assert.equal(emFOob.ok, true, emFOob.ok ? "" : emFOob.message);
+      if (emFOob.ok) {
+        const vc = emFOob.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(vc !== undefined);
+        assert.equal(runZ3(vc.smt2), "sat", "Finding 1 (41ae2c52): frame_outside past arithmetic spanExpr 4*n MUST refute");
+      }
+    }
+  }
+
+  // Security Review Finding 2 (MED at 41ae2c52): oversized (>u32) hex pointer constants AND wider (`i64`)
+  // pointer locals MUST fail closed instead of silently truncating to 32 bits!
+  {
+    const modNoop0 = makeMod([{ params: [], results: [] }], [], []);
+    const spConstPtr = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 16 }],
+        returns: [],
+        requires: [],
+        ensures: [{ op: "mem_unchanged_all" }],
+      }),
+      null,
+    );
+    assert.equal(spConstPtr.ok, true);
+    if (spConstPtr.ok) {
+      // (a) Oversized 0x100000000 constant rejected by BOTH parseProofHints and emitWasm32ProofVcs!
+      const hOver = parseProofHints(
+        JSON.stringify({ schema: "zerolang-proof-hints-v1", target: "wasm32", reg_bindings: { p: "0x100000000" } }),
+        spConstPtr.spec,
+      );
+      assert.equal(hOver.ok, false, "Finding 2 (41ae2c52): parseProofHints must reject >u32 hex pointer constant");
+      if (!hOver.ok) assert.equal(hOver.code, "hints-invalid-reg");
+
+      const emOver = emitWasm32ProofVcs(modNoop0, "f", spConstPtr.spec, {
+        schema: "zerolang-proof-hints-v1",
+        target: "wasm32",
+        regBindings: [{ param: "p", reg: "0x100000000" }],
+        retBindings: [],
+        invariants: [],
+      });
+      assert.equal(emOver.ok, false, "Finding 2 (41ae2c52): emitWasm32ProofVcs must reject >u32 hex pointer constant");
+      if (!emOver.ok) assert.equal(emOver.code, "prove-invalid-bindings");
+
+      // (b) Wider `i64` (0x7e) wasm local bound to `ptr` param MUST fail closed with `prove-invalid-bindings`!
+      const modI64Ptr = makeMod([{ params: [0x7e], results: [] }], [], []);
+      const emI64 = emitWasm32ProofVcs(modI64Ptr, "f", spConstPtr.spec, null);
+      assert.equal(emI64.ok, false, "Finding 2 (41ae2c52): i64 local bound to wasm32 ptr param must fail closed");
+      if (!emI64.ok) assert.equal(emI64.code, "prove-invalid-bindings");
+    }
+  }
 });

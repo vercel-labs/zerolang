@@ -161,6 +161,15 @@ export function validateX64LocForSort(
   return { ok: true, key: "reg:" + base };
 }
 
+export function isValidWasmHexAddr(raw: string): boolean {
+  if (!/^0x[0-9a-fA-F]+$/.test(raw)) return false;
+  let digits = raw.slice(2);
+  let i = 0;
+  while (i < digits.length && digits.charCodeAt(i) === 0x30) i += 1;
+  digits = digits.slice(i);
+  return digits.length <= 8;
+}
+
 export function isValidWasmLocal(name: string): boolean {
   if (name === "ret0") return true;
   if (!name.startsWith("local")) return false;
@@ -261,7 +270,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       if (!hasParam(spec, pname)) {
         return { ok: false, code: "hints-unknown-param", message: `reg_bindings names undeclared param '${pname}'` };
       }
-      const validLoc = rval !== null && (target === "wasm32" ? (isValidWasmLocal(rval) || /^0x[0-9a-fA-F]+$/.test(rval)) : isValidX64Reg(rval));
+      const validLoc = rval !== null && (target === "wasm32" ? (isValidWasmLocal(rval) || isValidWasmHexAddr(rval)) : isValidX64Reg(rval));
       if (!validLoc || rval === null) {
         return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid ${target} binding` };
       }

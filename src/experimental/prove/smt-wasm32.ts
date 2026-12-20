@@ -20,7 +20,7 @@ import { validateWasmModuleBytes } from "../../wasm/validate.ts";
 import { WASM_PAGE_BYTES, type WasmFuncType, type WasmValType } from "../../wasm/types.ts";
 import { MAX_CUTPOINTS, type HintInvariant, type ProofHints } from "./hints.ts";
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
-import type { RoutineSpec, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, U65 } from "./types.ts";
+import type { RoutineSpec, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
 const MAX_ACYCLIC_STEPS = 512;
 const MAX_PATH_STATES = 64;
@@ -1005,20 +1005,115 @@ function coerceBv(term: string, fromW: number, toW: number): string {
   return "((_ extract " + String(toW - 1) + " 0) " + term + ")";
 }
 
+function parseWasmU32Hex(raw: string): number | null {
+  if (!/^0x[0-9a-fA-F]+$/.test(raw)) return null;
+  let digits = raw.slice(2);
+  let i = 0;
+  while (i < digits.length && digits.charCodeAt(i) === 0x30) i += 1;
+  digits = digits.slice(i);
+  if (digits.length > 8) return null;
+  if (digits.length === 0) return 0;
+  const n = parseInt(digits, 16);
+  return Number.isSafeInteger(n) && n >= 0 && n <= 0xffffffff ? n : null;
+}
+
+function bv128Int(n: number): string {
+  return "((_ zero_extend 64) " + bv64Int(n) + ")";
+}
+
+/**
+ * Security Review Finding 1 (at 41ae2c52): encode arbitrary arithmetic `SpecSpanExpr`
+ * (`const`, `param`, `add`, `sub`, `mul`) in exact 128-bit unsigned arithmetic with
+ * non-underflow/safe-integer definedness checks matching `evalSpanExpr` in `eval.ts`.
+ */
+function lowerSpanExpr128(
+  expr: SpecSpanExpr,
+  ctx: WasmLowerCtx,
+  checks: string[],
+): string | null {
+  if (expr.op === "const") {
+    if (!Number.isSafeInteger(expr.value) || expr.value < 0) return null;
+    return bv128Int(expr.value);
+  }
+  if (expr.op === "param") {
+    const p = findParam(ctx.spec, expr.name);
+    if (p === null || p.kind !== "int") return null;
+    const b = ctx.paramBindings.get(expr.name);
+    if (b === undefined) return null;
+    const val64 = readLocalAs(ctx.entryLocals, b, "u64");
+    if (val64 === null) return null;
+    const term128 = "((_ zero_extend 64) " + val64 + ")";
+    checks.push("(bvule " + term128 + " " + bv128Int(Number.MAX_SAFE_INTEGER) + ")");
+    return term128;
+  }
+  const a = lowerSpanExpr128(expr.a, ctx, checks);
+  const b = lowerSpanExpr128(expr.b, ctx, checks);
+  if (a === null || b === null) return null;
+  if (expr.op === "add") {
+    const sum = "(bvadd " + a + " " + b + ")";
+    checks.push("(bvuge " + sum + " " + a + ")");
+    checks.push("(bvule " + sum + " " + bv128Int(Number.MAX_SAFE_INTEGER) + ")");
+    return sum;
+  }
+  if (expr.op === "sub") {
+    checks.push("(bvuge " + a + " " + b + ")");
+    const diff = "(bvsub " + a + " " + b + ")";
+    checks.push("(bvule " + diff + " " + bv128Int(Number.MAX_SAFE_INTEGER) + ")");
+    return diff;
+  }
+  const prod = "(bvmul " + a + " " + b + ")";
+  // Both a and b are already proven <= MAX_SAFE_INTEGER (2^53 - 1), so a * b < 2^106 < 2^128 (zero wrap!)
+  checks.push("(bvule " + prod + " " + bv128Int(Number.MAX_SAFE_INTEGER) + ")");
+  return prod;
+}
+
+function appendPtrSpanChecks(
+  ptrParam: SpecParam | null,
+  endOff128: string,
+  ctx: WasmLowerCtx,
+  checks: string[],
+): boolean {
+  if (ptrParam === null || ptrParam.kind !== "ptr") return true;
+  if (ptrParam.spanExpr !== null) {
+    const sp128 = lowerSpanExpr128(ptrParam.spanExpr, ctx, checks);
+    if (sp128 === null) return false;
+    checks.push("(bvule " + endOff128 + " " + sp128 + ")");
+    return true;
+  }
+  if (ptrParam.spanParam !== null) {
+    const spBind = ctx.paramBindings.get(ptrParam.spanParam);
+    if (spBind === undefined) return false;
+    const sp64 = readLocalAs(ctx.entryLocals, spBind, "u64");
+    if (sp64 === null) return false;
+    checks.push("(bvule " + endOff128 + " ((_ zero_extend 64) " + sp64 + "))");
+    return true;
+  }
+  if (ptrParam.fixedSpan !== null) {
+    if (!Number.isSafeInteger(ptrParam.fixedSpan) || ptrParam.fixedSpan < 0) return false;
+    checks.push("(bvule " + endOff128 + " " + bv128Int(ptrParam.fixedSpan) + ")");
+    return true;
+  }
+  return true;
+}
+
 function readLocalAs(locals: readonly StackVal[], locName: string, targetSort: SpecSort): string | null {
-  if (/^0x[0-9a-fA-F]+$/.test(locName)) {
-    const n = parseInt(locName.slice(2), 16);
+  if (locName.startsWith("0x")) {
+    const n = parseWasmU32Hex(locName);
+    if (n === null) return null;
     if (targetSort === "u32") return bv32(n);
     if (targetSort === "u64") return bv64Int(n);
-    if (targetSort === "u8") return bv8(n);
+    if (targetSort === "u8") return n <= 0xff ? bv8(n) : null;
     return null;
   }
   const idx = parseCanonicalWasmLocalIndex(locName);
   if (idx === null) return null;
   const v = locals[idx];
   if (v === undefined) return null;
-  const fromW = v.type === "i32" ? 32 : v.type === "i64" ? 64 : 128;
-  if (targetSort === "bool") return "(not (= " + v.expr + " " + bv32(0) + "))";
+  // Security Review Finding 2 (at 41ae2c52): never silently narrow a wider i64/v128 local to u32 or read v128 as scalar!
+  if (v.type === "v128") return null;
+  if (targetSort === "u32" && v.type !== "i32") return null;
+  const fromW = v.type === "i32" ? 32 : 64;
+  if (targetSort === "bool") return "(not (= " + v.expr + " " + (v.type === "i32" ? bv32(0) : bv64Int(0)) + "))";
   return coerceBv(v.expr, fromW, sortWidth(targetSort));
 }
 
@@ -1260,17 +1355,8 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
         const checks: string[] = [
           "(bvule " + endAddr65 + " " + bv65Int(ctx.memBytes) + ")",
         ];
-        if (ptrParam !== null && ptrParam.kind === "ptr") {
-          if (ptrParam.spanParam !== null) {
-            const spBind = ctx.paramBindings.get(ptrParam.spanParam);
-            if (spBind === undefined) return false;
-            const sp64 = readLocalAs(ctx.entryLocals, spBind, "u64");
-            if (sp64 === null) return false;
-            checks.push("(bvule " + endOff65 + " ((_ zero_extend 1) " + sp64 + "))");
-          } else if (ptrParam.fixedSpan !== null) {
-            checks.push("(bvule " + endOff65 + " " + bv65Int(ptrParam.fixedSpan) + ")");
-          }
-        }
+        const endOff128 = "((_ zero_extend 63) " + endOff65 + ")";
+        if (!appendPtrSpanChecks(ptrParam, endOff128, ctx, checks)) return false;
         const checkPred = checks.length === 1 ? (checks[0] as string) : "(and " + checks.join(" ") + ")";
         ctx.divNonZeroObligations.push(wrapObligationWithContext(checkPred, ctx));
         return true;
@@ -1388,18 +1474,8 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
         "(bvule " + wHi66 + " " + bv66Int(ctx.memBytes) + ")",
       ];
       const ptrParam = findParam(ctx.spec, expr.ptr);
-      if (ptrParam !== null && ptrParam.kind === "ptr") {
-        const endOff66 = "(bvadd " + off66 + " " + len66 + ")";
-        if (ptrParam.spanParam !== null) {
-          const spBind = ctx.paramBindings.get(ptrParam.spanParam);
-          if (spBind === undefined) return null;
-          const sp64 = readLocalAs(ctx.entryLocals, spBind, "u64");
-          if (sp64 === null) return null;
-          rangeChecks.push("(bvule " + endOff66 + " ((_ zero_extend 2) " + sp64 + "))");
-        } else if (ptrParam.fixedSpan !== null) {
-          rangeChecks.push("(bvule " + endOff66 + " " + bv66Int(ptrParam.fixedSpan) + ")");
-        }
-      }
+      const endOff128 = "(bvadd ((_ zero_extend 64) " + off64 + ") ((_ zero_extend 64) " + len64 + "))";
+      if (!appendPtrSpanChecks(ptrParam, endOff128, ctx, rangeChecks)) return null;
       const rangePred = rangeChecks.length === 1 ? (rangeChecks[0] as string) : "(and " + rangeChecks.join(" ") + ")";
       ctx.divNonZeroObligations.push(wrapObligationWithContext(rangePred, ctx));
       const fa = "fa_" + String(ctx.nextQuantId.n);
@@ -1503,7 +1579,7 @@ function buildWasmBindings(
   hints: ProofHints | null,
   paramCount: number,
   resultCount: number,
-  localCount: number,
+  localTypes: readonly WasmSymType[],
 ): { ok: true; paramBindings: Map<string, string>; retBindings: Map<string, string> } | { ok: false; code: string; message: string } {
   const hintParamMap = new Map<string, string>();
   const hintRetMap = new Map<string, string>();
@@ -1553,13 +1629,21 @@ function buildWasmBindings(
           message: `wasm local 'local${String(idx)}' is bound to multiple parameters ('${prev}' and '${p.name}')`,
         };
       }
+      // Security Review Finding 2 (at 41ae2c52): wasm32 pointer params MUST bind an i32 local (never silently narrow i64/v128).
+      if (p.kind === "ptr" && localTypes[idx] !== "i32") {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: `wasm32 pointer parameter '${p.name}' requires an i32 local, got '${String(localTypes[idx])}'`,
+        };
+      }
       usedLocals.set(idx, p.name);
       chosen = "local" + String(idx);
-    } else if (!/^0x[0-9a-fA-F]+$/.test(chosen)) {
+    } else if (parseWasmU32Hex(chosen) === null) {
       return {
         ok: false,
         code: "prove-invalid-bindings",
-        message: `invalid wasm parameter binding '${chosen}' for '${p.name}'`,
+        message: `invalid or >u32 wasm parameter binding '${chosen}' for '${p.name}'`,
       };
     }
     paramBindings.set(p.name, chosen);
@@ -1592,7 +1676,7 @@ function buildWasmBindings(
       }
     } else {
       const idx = parseCanonicalWasmLocalIndex(chosen);
-      if (idx === null || idx >= localCount) {
+      if (idx === null || idx >= localTypes.length) {
         return {
           ok: false,
           code: "prove-invalid-bindings",
@@ -1731,7 +1815,7 @@ export function emitWasm32ProofVcs(
   }
   baseHeader.push("(declare-const w0_mem (Array (_ BitVec 32) (_ BitVec 8)))");
 
-  const bindings = buildWasmBindings(spec, hints, funcType.params.length, funcType.results.length, localTypes.length);
+  const bindings = buildWasmBindings(spec, hints, funcType.params.length, funcType.results.length, localTypes);
   if (!bindings.ok) return bindings;
   const { paramBindings, retBindings } = bindings;
 
