@@ -266,6 +266,17 @@ export function resolveCallTarget(
             ),
           };
         }
+        if (offsetInTarget !== 0) {
+          return {
+            ok: false,
+            violation: bad(
+              "recursion-unbounded",
+              insn,
+              "bounded recursion entry offset",
+              `direct recursive ${label} to ${target.rangeId} enters at non-zero offset +${String(offsetInTarget)}; bounded recursion requires entry offset 0`,
+            ),
+          };
+        }
       }
       return { ok: true, target };
     }

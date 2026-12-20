@@ -508,6 +508,7 @@ export function verifyBoundedRecursion(
   callerContract: RoutineContract | null,
   profile: LeafProfile,
   arch: ArchDescriptor,
+  callerVa: number = 0,
 ): BoundedRecursionResult {
   if (recursiveTargetIds.size === 0) {
     return { ok: true, maxDepth: 0, totalStackBytes: 0, recursiveCallSites: 0 };
@@ -523,6 +524,23 @@ export function verifyBoundedRecursion(
         insns[0] ?? null,
         "bounded recursion contract",
         "recursive routine must declare abi.recursion with measure_reg and max_depth",
+      ),
+    };
+  }
+
+  // Measure-decrease certification analyzes entry offset 0 only: reject any recursive routine
+  // that exposes non-zero alternate entry offsets.
+  if (
+    callerContract.allowed_entry_offsets.length !== 1 ||
+    callerContract.allowed_entry_offsets[0] !== 0
+  ) {
+    return {
+      ok: false,
+      violation: bad(
+        "recursion-unbounded",
+        insns[0] ?? null,
+        "bounded recursion entry offset",
+        "recursive routine must allow entry only at offset 0",
       ),
     };
   }
@@ -630,6 +648,25 @@ export function verifyBoundedRecursion(
           insn,
           "bounded recursion contract",
           "recursive target " + target.rangeId + " must declare matching abi.recursion max_depth",
+        ),
+      };
+    }
+
+    // Every direct or mutual recursive call/tail-call MUST enter its target at offset 0,
+    // and the target must only expose entry offset 0.
+    const targetOffset = insn.branchTarget !== null ? callerVa + insn.branchTarget - target.entryVa : -1;
+    if (
+      targetOffset !== 0 ||
+      target.contract.allowed_entry_offsets.length !== 1 ||
+      target.contract.allowed_entry_offsets[0] !== 0
+    ) {
+      return {
+        ok: false,
+        violation: bad(
+          "recursion-unbounded",
+          insn,
+          "bounded recursion entry offset",
+          "recursive call to " + target.rangeId + " must target entry offset 0 only",
         ),
       };
     }

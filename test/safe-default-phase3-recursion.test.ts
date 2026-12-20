@@ -526,6 +526,76 @@ test("negative: non-recursive callee stack budget, overwritten stack spills, and
     assert.equal(res.ok, false, "stale stack delta surviving add rsp + call + movzx must fail closed");
     assert.equal(res.code, "recursion-unbounded");
   }
+
+  // (e) Direct self-call to a non-zero `allowed_entry_offsets` (e.g. straight at its own `call` instruction,
+  //     skipping `test rdi, rdi` and `dec rdi` on every subsequent activation!) MUST fail closed!
+  {
+    // 00: 48 85 ff          test rdi, rdi
+    // 03: 74 0a             jz base (0x0f)
+    // 05: 48 ff cf          dec rdi
+    // 08: e8 fb ff ff ff    call 0x1008  (targets itself at +8, skipping dec rdi -> infinite recursion!)
+    // 0d: c3                ret
+    // 0e: 90                (adjust jz -> 0x0e: 03: 74 09)
+    const midSelfCall: number[] = [
+      0x48, 0x85, 0xff,
+      0x74, 0x09,
+      0x48, 0xff, 0xcf,
+      0xe8, ...le32(-5), // 0x100d - 5 = 0x1008 (offset +8, the call itself!)
+      0xc3,
+      0x31, 0xc0,
+      0xc3,
+    ];
+    const c = makeRecContract("test/mid_self_call", midSelfCall.length, 8, 8, 8);
+    c.allowed_entry_offsets = [0, 8];
+    const ctx: CallContext = {
+      callerRangeId: "mid_self_call",
+      callerVa: 0x1000,
+      targets: [
+        {
+          rangeId: "mid_self_call",
+          entryVa: 0x1000,
+          allowedOffsets: [0, 8],
+          contract: c,
+          callees: ["mid_self_call"],
+        },
+      ],
+    };
+    const res = verifyLeaf(midSelfCall, FUNC_V2_PROFILE, ctx, c);
+    assert.equal(res.ok, false, "self-call to non-zero allowed entry offset must fail closed");
+    assert.equal(res.code, "recursion-unbounded");
+  }
+
+  // (f) Mutual recursive call targeting partner at non-zero entry offset (+8) MUST also fail closed!
+  {
+    const mutualMid: number[] = [
+      0x48, 0x85, 0xff,
+      0x74, 0x09,
+      0x48, 0xff, 0xcf,
+      0xe8, ...le32(0x1108 - 0x100d), // calls partner at entryVa + 8!
+      0xc3,
+      0x31, 0xc0,
+      0xc3,
+    ];
+    const evenC = makeRecContract("test/even_mid", mutualMid.length, 8, 8, 8);
+    const oddC = makeRecContract("test/odd_mid", 24, 8, 8, 8);
+    oddC.allowed_entry_offsets = [0, 8];
+    const ctx: CallContext = {
+      callerRangeId: "even_mid",
+      callerVa: 0x1000,
+      targets: [
+        {
+          rangeId: "odd_mid",
+          entryVa: 0x1100,
+          allowedOffsets: [0, 8],
+          contract: oddC,
+          callees: ["even_mid"],
+        },
+      ],
+    };
+    const res = verifyLeaf(mutualMid, FUNC_V2_PROFILE, ctx, evenC);
+    assert.equal(res.ok, false, "mutual recursive call to non-zero entry offset must fail closed");
+    assert.equal(res.code, "recursion-unbounded");
+  }
 });
 
 test("positive: balanced push/pop measure spill and partial frame release reload both verify", () => {

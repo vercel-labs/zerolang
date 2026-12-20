@@ -664,6 +664,7 @@ export function structureStates(
         contract,
         profile,
         arch,
+        callCtx.callerVa,
       );
       if (recCheck.ok === false) {
         return recCheck.violation;
