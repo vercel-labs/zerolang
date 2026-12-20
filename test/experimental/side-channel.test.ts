@@ -942,3 +942,99 @@ test("Tier-2 SMT memory erasure VC: --solver none reports pending, full wipe pro
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("constant-time: memory-form xchg passes on public operands and refuses secret memory or register", () => {
+  // xchg dword [rsi], eax (87 06); mov eax, 0 (b8 00 00 00 00); ret (c3)
+  // With disjoint public buffer `pub` (rsi) and unrelated secret `a` (rdi): both operands are public -> passes.
+  const xchgPub = hexBytes("31 c0 87 06 31 c0 29 c9 c3");
+  const makeXchgContract = (bytes: number[], disjointPairs: [string, string][]) =>
+    makeContract({
+      bytes,
+      sideEffect: "mem_write",
+      params: [
+        { reg: "rdi", name: "a", kind: "ptr", access: "read", regions: ["buf"], span_bytes: { op: "const", value: 4 }, align: 1, nullable: false },
+        { reg: "rsi", name: "pub", kind: "ptr", access: "readwrite", regions: ["scratch"], span_bytes: { op: "const", value: 4 }, align: 1, nullable: false },
+      ],
+      returns: [{ reg: "rax", name: "ok", kind: "int", width: 64, signed: false, min: 0, max: 0 }],
+      clobbers: ["rax", "rcx", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15", "rdi", "rsi"],
+      disjointPairs,
+    });
+  const xchgSpec = {
+    schema: "zerolang-spec-v1",
+    secrets: { params: [{ name: "a", scope: "pointee" }], erase: {} },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+
+  // Positive: both [rsi] and eax are public (rdi and rsi disjoint) -> passes
+  const rOk = checkDirect(xchgPub, makeXchgContract(xchgPub, [["rdi", "rsi"]]), xchgSpec);
+  assert.equal(rOk.ok, true, rOk.ok ? "" : rOk.message);
+
+  // Negative 1: secret in memory [rsi] (no disjoint_pairs so [rsi] may alias secret `a`) -> ct-secret-var-latency
+  const rSecMem = checkDirect(xchgPub, makeXchgContract(xchgPub, []), xchgSpec);
+  assert.equal(rSecMem.ok, false);
+  if (!rSecMem.ok) assert.equal(rSecMem.code, "ct-secret-var-latency");
+
+  // Negative 2: secret in register eax (mov eax, dword [rdi]; xchg dword [rsi], eax; xor eax, eax; sub ecx, ecx; ret)
+  const xchgSecReg = hexBytes("8b 07 87 06 31 c0 29 c9 c3");
+  const rSecReg = checkDirect(xchgSecReg, makeXchgContract(xchgSecReg, [["rdi", "rsi"]]), xchgSpec);
+  assert.equal(rSecReg.ok, false);
+  if (!rSecReg.ok) assert.equal(rSecReg.code, "ct-secret-var-latency");
+});
+
+test("security regression: huge declared fixed span (near 4 GiB) checks coarse return coverage without huge allocation", () => {
+  const HUGE_SPAN = 0xffff_ffff; // 4,294,967,295 bytes (~4 GiB)
+  // Minimal routine: xor eax, eax; ret (buf is readwrite secret pointee, coarse region stays tainted)
+  const bytes = hexBytes("31 c0 29 c9 c3");
+  const contract = makeContract({
+    bytes,
+    sideEffect: "mem_write",
+    params: [
+      {
+        reg: "rdi",
+        name: "buf",
+        kind: "ptr",
+        access: "readwrite",
+        regions: ["scratch"],
+        span_bytes: { op: "const", value: HUGE_SPAN },
+        align: 1,
+        nullable: false,
+      },
+    ],
+    returns: [{ reg: "rax", name: "ok", kind: "int", width: 64, signed: false, min: 0, max: 0 }],
+    clobbers: ["rax", "rcx", "flags"],
+    preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15", "rdi"],
+  });
+
+  // 1. Failing case: 1-byte gap at 0x7fff_ffff -> must fail quickly with ct-secret-mem-not-erased
+  const t0 = Date.now();
+  const gapSpec = {
+    schema: "zerolang-spec-v1",
+    secrets: {
+      params: [{ name: "buf", scope: "pointee" }],
+      outputs: [{ ptr: "buf", off_bytes: 0, len_bytes: 0x7fff_ffff, classification: "secret" }],
+      erase: { memory: [{ ptr: "buf", off_bytes: 0x8000_0000, len_bytes: 0x7fff_ffff }] },
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const rGap = checkDirect(bytes, contract, gapSpec);
+  assert.equal(rGap.ok, false);
+  if (!rGap.ok) assert.equal(rGap.code, "ct-secret-mem-not-erased");
+
+  // 2. Passing case: two contiguous spans (outputs + erase.memory) cover [0, 0xffff_ffff) completely
+  const fullSpec = {
+    schema: "zerolang-spec-v1",
+    secrets: {
+      params: [{ name: "buf", scope: "pointee" }],
+      outputs: [{ ptr: "buf", off_bytes: 0x8000_0000, len_bytes: 0x7fff_ffff, classification: "secret" }],
+      erase: { memory: [{ ptr: "buf", off_bytes: 0, len_bytes: 0x8000_0000 }] },
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const rFull = checkDirect(bytes, contract, fullSpec);
+  assert.equal(rFull.ok, true, rFull.ok ? "" : rFull.message);
+  assert.equal(Date.now() - t0 < 5000, true, "huge-span coverage check must run in constant time and memory");
+});

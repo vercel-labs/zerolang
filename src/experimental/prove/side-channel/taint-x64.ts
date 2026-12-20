@@ -724,16 +724,20 @@ function stepTaintInsn(
     return { ok: true, next };
   }
 
-  // xchg reg, reg
+  // xchg reg, reg or xchg [mem], reg
   if (insn.opName === "xchg") {
     if (insn.memAccess.length > 0) {
       const m = insn.memAccess[0] as MemAccess;
+      const regName = insn.srcReg ?? insn.dstReg;
+      if (regName === null) {
+        return fail("ct-unmodeled-insn", insn, "taint-transfer", "xchg-mem", `memory xchg missing register operand at 0x${insn.offset.toString(16)}`);
+      }
       const tMem = readMemTaint(pre, flowState, m, regionsMeta, aliasMatrix);
-      const tReg = insn.dstReg !== null ? readGprTaint(pre, insn.dstReg) : 1;
+      const tReg = readGprTaint(pre, regName);
       if (enforceCt && (tMem !== 0 || tReg !== 0)) {
         return fail("ct-secret-var-latency", insn, "constant-time", "xchg-mem", `memory xchg on secret operand at 0x${insn.offset.toString(16)}`);
       }
-      if (insn.dstReg !== null) writeGprTaint(next, insn.dstReg, tMem);
+      writeGprTaint(next, regName, tMem);
       writeMemTaint(next, flowState, m, tReg, regionsMeta, aliasMatrix);
       return { ok: true, next };
     }
@@ -962,10 +966,20 @@ function stepTaintInsn(
         }
       }
     }
+    let hasOpmaskRead = false;
+    for (let i = 0; i < insn.readsRegs.length; i++) {
+      if (parseKmaskReg(insn.readsRegs[i] as string) >= 0) {
+        hasOpmaskRead = true;
+        break;
+      }
+    }
     for (let i = 0; i < insn.memAccess.length; i++) {
       const m = insn.memAccess[i] as MemAccess;
       if (m.kind === "write" || m.kind === "readwrite") {
-        writeMemTaint(next, flowState, m, tIn, regionsMeta, aliasMatrix);
+        // Masked EVEX stores write only selected lanes, so a public masked store must not strong-clear memory.
+        if (tIn !== 0 || !hasOpmaskRead) {
+          writeMemTaint(next, flowState, m, tIn, regionsMeta, aliasMatrix);
+        }
       }
     }
   }
@@ -1002,31 +1016,52 @@ function sortReturnLanes(sort: SpecResult["sort"]): number {
   return LANE_FULL64;
 }
 
+type ByteInterval = { start: number; end: number };
+
 function byteSpanCoversFullParam(
   meta: RegionMeta,
   outputs: readonly SpecSecretOutput[],
   erases: readonly SpecSecretEraseMemory[],
 ): boolean {
   if (meta.fixedSpan !== null) {
-    const covered = new Uint8Array(meta.fixedSpan);
+    if (meta.fixedSpan === 0) return true;
+    const intervals: ByteInterval[] = [];
     for (let i = 0; i < outputs.length; i++) {
       const o = outputs[i] as SpecSecretOutput;
       if (o.ptr === meta.paramName && o.offBytes.kind === "const" && o.lenBytes.kind === "const") {
-        const end = Math.min(meta.fixedSpan, o.offBytes.value + o.lenBytes.value);
-        for (let b = o.offBytes.value; b < end; b++) covered[b] = 1;
+        const start = o.offBytes.value;
+        const rawEnd = start + o.lenBytes.value;
+        const end = rawEnd < meta.fixedSpan ? rawEnd : meta.fixedSpan;
+        if (start < end) intervals.push({ start, end });
       }
     }
     for (let i = 0; i < erases.length; i++) {
       const e = erases[i] as SpecSecretEraseMemory;
       if (e.ptr === meta.paramName && e.offBytes.kind === "const" && e.lenBytes.kind === "const") {
-        const end = Math.min(meta.fixedSpan, e.offBytes.value + e.lenBytes.value);
-        for (let b = e.offBytes.value; b < end; b++) covered[b] = 1;
+        const start = e.offBytes.value;
+        const rawEnd = start + e.lenBytes.value;
+        const end = rawEnd < meta.fixedSpan ? rawEnd : meta.fixedSpan;
+        if (start < end) intervals.push({ start, end });
       }
     }
-    for (let b = 0; b < covered.length; b++) {
-      if ((covered[b] as number) === 0) return false;
+    if (intervals.length === 0) return false;
+    for (let i = 1; i < intervals.length; i++) {
+      const cur = intervals[i] as ByteInterval;
+      let j = i - 1;
+      while (j >= 0 && (intervals[j] as ByteInterval).start > cur.start) {
+        intervals[j + 1] = intervals[j] as ByteInterval;
+        j -= 1;
+      }
+      intervals[j + 1] = cur;
     }
-    return true;
+    let reach = 0;
+    for (let i = 0; i < intervals.length; i++) {
+      const iv = intervals[i] as ByteInterval;
+      if (iv.start > reach) return false;
+      if (iv.end > reach) reach = iv.end;
+      if (reach >= meta.fixedSpan) return true;
+    }
+    return reach >= meta.fixedSpan;
   }
   // Variable-length span: require a single full-span cover `[0, spanParam)` in outputs or erase.memory.
   if (meta.spanParam === null) return false;
