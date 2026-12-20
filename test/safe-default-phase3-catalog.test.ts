@@ -634,4 +634,90 @@ test("negative: alternate entry offsets, 64-bit sentinel cmp, counter-copy join,
   const resD2 = verifyContractBytes(jcc0C2, jcc0Code2);
   assert.equal(resD2.ok, false, "je +0 with impossible fallthrough branch must still verify fallthrough");
   assert.equal(resD2.code, "illegal-memory-access");
+
+  // (e) Unsigned comparison pushing an unbounded u64 input's lower bound to MAX_SAFE_INTEGER
+  // must NOT prune a reachable branch when compared against another unbounded u64 input.
+  // mov eax, 0x7fffffff; shl rax, 22; add rax, 0x3ffffe  (= 2^53 - 2 = MAX_SAFE_INTEGER - 1)
+  // cmp rdx, rax; jbe exit; cmp rcx, rdx; jbe exit; mov byte [rdi + 100], 1; exit: xor eax, eax; ret
+  const unboundedCmpCode = [
+    0xb8, 0xff, 0xff, 0xff, 0x7f,       // mov eax, 0x7fffffff
+    0x48, 0xc1, 0xe0, 0x16,             // shl rax, 22
+    0x48, 0x05, 0xfe, 0xff, 0x3f, 0x00, // add rax, 0x3ffffe  (rax == MAX_SAFE_INTEGER - 1)
+    0x48, 0x39, 0xc2,                   // cmp rdx, rax
+    0x76, 0x09,                         // jbe exit (+9 -> 0x1d)
+    0x48, 0x39, 0xd1,                   // cmp rcx, rdx
+    0x76, 0x04,                         // jbe exit (+4 -> 0x1d)
+    0xc6, 0x47, 0x64, 0x01,             // mov byte [rdi + 100], 1  (out of 16-byte span!)
+    0x31, 0xc0, 0xc3,                   // exit: xor eax, eax; ret
+  ];
+  const unboundedCmpContract = makeSmallContract(
+    unboundedCmpCode,
+    [
+      bufParam,
+      { reg: "rdx", name: "a", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+      { reg: "rcx", name: "b", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+    ],
+    returns,
+  );
+  unboundedCmpContract.termination = { kind: "straight_line", max_iterations: null };
+  const resE1 = verifyContractBytes(unboundedCmpContract, unboundedCmpCode);
+  assert.equal(resE1.ok, false, "unbounded comparison with lower bound at MAX_SAFE_INTEGER must not prune reachable store (ja)");
+  assert.equal(resE1.code, "illegal-memory-access");
+
+  // Same with `jb` (`cmp rdx, rcx; jae exit` -> fallthrough `rdx < rcx` refines rcx.lo = rdx.lo + 1)
+  const unboundedCmpJbCode = [
+    0xb8, 0xff, 0xff, 0xff, 0x7f,       // mov eax, 0x7fffffff
+    0x48, 0xc1, 0xe0, 0x16,             // shl rax, 22
+    0x48, 0x05, 0xfe, 0xff, 0x3f, 0x00, // add rax, 0x3ffffe
+    0x48, 0x39, 0xc2,                   // cmp rdx, rax
+    0x76, 0x09,                         // jbe exit
+    0x48, 0x39, 0xca,                   // cmp rdx, rcx
+    0x73, 0x04,                         // jae exit
+    0xc6, 0x47, 0x64, 0x01,             // mov byte [rdi + 100], 1
+    0x31, 0xc0, 0xc3,                   // exit: xor eax, eax; ret
+  ];
+  const unboundedCmpJbContract = makeSmallContract(
+    unboundedCmpJbCode,
+    [
+      bufParam,
+      { reg: "rdx", name: "a", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+      { reg: "rcx", name: "b", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+    ],
+    returns,
+  );
+  unboundedCmpJbContract.termination = { kind: "straight_line", max_iterations: null };
+  const resE2 = verifyContractBytes(unboundedCmpJbContract, unboundedCmpJbCode);
+  assert.equal(resE2.ok, false, "unbounded comparison with lower bound at MAX_SAFE_INTEGER must not prune reachable store (jb)");
+  assert.equal(resE2.code, "illegal-memory-access");
+
+  // (f) Stack load at unchanged rsp-relative offset after push must NOT reuse stale slot fact.
+  // xor eax, eax; mov [rsp - 8], rax; push rbx; mov rax, [rsp - 8]; pop rbx; mov byte [rdi + rax], 1; xor eax, eax; ret
+  const pushSlotCode = [
+    0x31, 0xc0,                         // xor eax, eax
+    0x48, 0x89, 0x44, 0x24, 0xf8,       // mov qword [rsp - 8], rax
+    0x53,                               // push rbx
+    0x48, 0x8b, 0x44, 0x24, 0xf8,       // mov rax, qword [rsp - 8] (now uninitialized!)
+    0x5b,                               // pop rbx
+    0xc6, 0x04, 0x07, 0x01,             // mov byte [rdi + rax], 1
+    0x31, 0xc0, 0xc3,                   // xor eax, eax; ret
+  ];
+  const pushSlotContract = makeSmallContract(pushSlotCode, [bufParam], returns);
+  pushSlotContract.abi.stack_bytes = 8;
+  pushSlotContract.termination = { kind: "straight_line", max_iterations: null };
+  const resF = verifyContractBytes(pushSlotContract, pushSlotCode);
+  assert.equal(resF.ok, false, "stack load after push must not reuse stale rsp-relative slot fact");
+  assert.equal(resF.code, "illegal-memory-access");
+
+  // (g) Negating an unknown 64-bit operand must NOT prove a nonzero result or <= 19 decimal digits.
+  // mov rax, rsi; neg rax; ret  (rsi is unknown signed i64, may be 0!)
+  const negUnknownCode = [0x48, 0x89, 0xf0, 0x48, 0xf7, 0xd8, 0xc3];
+  const negUnknownContract = makeSmallContract(
+    negUnknownCode,
+    [{ reg: "rsi", name: "val", kind: "int", width: 64, signed: true, min: -9007199254740991, max: "profile.max_tracked" }],
+    [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 1, max: "profile.max_u64" }],
+  );
+  negUnknownContract.termination = { kind: "straight_line", max_iterations: null };
+  const resG = verifyContractBytes(negUnknownContract, negUnknownCode);
+  assert.equal(resG.ok, false, "negating an unknown 64-bit value must not prove nonzero return");
+  assert.equal(resG.code, "return-value");
 });

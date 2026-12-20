@@ -180,11 +180,15 @@ type SavedRegVal = {
   origReg: string;
 };
 
+type Neg64RegVal = {
+  tag: "neg64";
+};
+
 type OtherRegVal = {
   tag: "other";
 };
 
-type CatRegVal = PtrRegVal | ArenaEndRegVal | IntRegVal | SavedRegVal | OtherRegVal;
+type CatRegVal = PtrRegVal | ArenaEndRegVal | IntRegVal | SavedRegVal | Neg64RegVal | OtherRegVal;
 
 type SavedSlot = {
   reg: string;
@@ -259,6 +263,7 @@ const MAX_CATALOG_STACK_BYTES = 512;
  * multiply, shift, or align-round it into a finite value `< UNBOUNDED_HI`!
  */
 const UNBOUNDED_HI = Number.MAX_SAFE_INTEGER;
+const MAX_FINITE_LO = UNBOUNDED_HI - 1;
 
 function isFiniteHi(v: number): boolean {
   return Number.isSafeInteger(v) && v < UNBOUNDED_HI;
@@ -350,14 +355,17 @@ function mkInt(
   symExact: Poly | null = null,
   symMax: Poly | null = null,
 ): IntRegVal {
-  const a = align === 1 && lo === hi && lo >= 0 ? exactAlign(lo) : align;
-  const ex = symExact !== null ? symExact : (lo === hi && lo >= 0 ? polyConst(lo) : null);
+  const safeHi = isFiniteHi(hi) ? hi : UNBOUNDED_HI;
+  const safeLo = !isFiniteHi(safeHi) && lo >= UNBOUNDED_HI ? MAX_FINITE_LO : lo;
+  const isConst = isFiniteHi(safeHi) && safeLo === safeHi;
+  const a = align === 1 && isConst && safeLo >= 0 ? exactAlign(safeLo) : align;
+  const ex = symExact !== null ? symExact : (isConst && safeLo >= 0 ? polyConst(safeLo) : null);
   const mx = symMax !== null ? symMax : ex;
-  const d10 = lo >= 0 && hi <= MAX_TRACKED ? maxDigits10(hi) : null;
+  const d10 = safeLo >= 0 && safeHi <= MAX_TRACKED ? maxDigits10(safeHi) : null;
   return {
     tag: "int",
-    lo,
-    hi,
+    lo: safeLo,
+    hi: safeHi,
     relReg,
     relMaxOff,
     align: a,
@@ -661,6 +669,9 @@ function copyRegVal(v: CatRegVal): CatRegVal {
   if (v.tag === "saved") {
     return { tag: "saved", origReg: v.origReg };
   }
+  if (v.tag === "neg64") {
+    return { tag: "neg64" };
+  }
   return { tag: "other" };
 }
 
@@ -876,7 +887,7 @@ function ratioEqual(a: RatioBound | null, b: RatioBound | null): boolean {
 
 function regValEqual(a: CatRegVal, b: CatRegVal): boolean {
   if (a.tag !== b.tag) return false;
-  if (a.tag === "other") return true;
+  if (a.tag === "other" || a.tag === "neg64") return true;
   if (a.tag === "saved" && b.tag === "saved") return a.origReg === b.origReg;
   if (a.tag === "arena_end" && b.tag === "arena_end") {
     return (
@@ -2022,7 +2033,7 @@ function checkOneReturn(
     const clamp = widthMax(ret.width);
     const declared = limitValue(ret.max, profile);
     const hi = declared < clamp ? declared : clamp;
-    if (value.tag === "other") {
+    if (value.tag === "other" || value.tag === "neg64") {
       if (
         ret.width === 64 &&
         !ret.signed &&
@@ -2520,6 +2531,9 @@ function refineCatalogBranch(
       return next;
     }
     if ((cc === "l" || cc === "nge" || cc === "s") && flags.kind === "testSelf") {
+      if (flags.width === 64 && (held.tag === "other" || (held.tag === "int" && !isFiniteHi(held.hi)))) {
+        next.regs[idx] = { tag: "neg64" };
+      }
       return next;
     }
     if (cc !== "e" && cc !== "ne") return next;
@@ -2657,12 +2671,19 @@ function refineCatalogBranch(
     let nLo = Math.max(lRaw.lo, lo);
     let nHi = Math.min(lRaw.hi, hi);
     if (lRaw.align > 1 && nLo >= 0) {
-      nLo = Math.ceil(nLo / lRaw.align) * lRaw.align;
-      if (nHi < UNBOUNDED_HI) {
+      if (isFiniteHi(nHi)) {
+        nLo = Math.ceil(nLo / lRaw.align) * lRaw.align;
         nHi = Math.floor(nHi / lRaw.align) * lRaw.align;
+      } else if (nLo < MAX_FINITE_LO) {
+        const aligned = Math.ceil(nLo / lRaw.align) * lRaw.align;
+        nLo = aligned < UNBOUNDED_HI ? aligned : MAX_FINITE_LO;
       }
     }
-    if (nLo > nHi) return false;
+    if (isFiniteHi(nHi)) {
+      if (nLo > nHi) return false;
+    } else if (nLo >= UNBOUNDED_HI) {
+      nLo = MAX_FINITE_LO;
+    }
     // Keep a register's exact symbolic identity (e.g. `rdx`) when the new bound is only a looser
     // constant (`4096`), but accept a tighter symbolic bound (e.g. `2 * r9 - 1` over `L159`).
     const symMaxIsConst = symMax !== null && polyConstValue(symMax) !== null;
@@ -2684,9 +2705,9 @@ function refineCatalogBranch(
       const sl = next.stackSlots.get(lRaw.fromStackDisp);
       if (sl !== undefined && sl.val.tag === "int") {
         const sCopy = copyRegVal(sl.val) as IntRegVal;
-        if (nLo > sCopy.lo) sCopy.lo = nLo;
+        if (nLo > sCopy.lo) sCopy.lo = isFiniteHi(sCopy.hi) ? nLo : Math.min(nLo, MAX_FINITE_LO);
         if (nHi < sCopy.hi) sCopy.hi = nHi;
-        if (sCopy.lo <= sCopy.hi) {
+        if (!isFiniteHi(sCopy.hi) || sCopy.lo <= sCopy.hi) {
           next.stackSlots.set(lRaw.fromStackDisp, { width: sl.width, val: sCopy });
         }
       }
@@ -2729,8 +2750,12 @@ function refineCatalogBranch(
     const nextUpper = hiSub(rHi, sharedAlign);
     if (!updateL(lRaw.lo, nextUpper, relReg, relMaxOff, nextSymMax)) return null;
     if (rIdx >= 0 && rRaw !== null) {
-      const nrLo = Math.max(rRaw.lo, lRaw.lo + sharedAlign);
-      if (nrLo > rRaw.hi) return null;
+      let nrLo = Math.max(rRaw.lo, lRaw.lo + sharedAlign);
+      if (isFiniteHi(rRaw.hi)) {
+        if (nrLo > rRaw.hi) return null;
+      } else if (nrLo >= UNBOUNDED_HI) {
+        nrLo = MAX_FINITE_LO;
+      }
       const rCopy = copyRegVal(rRaw) as IntRegVal;
       rCopy.lo = nrLo;
       next.regs[rIdx] = rCopy;
@@ -2758,12 +2783,17 @@ function refineCatalogBranch(
     if (!updateL(lRaw.lo, rHi, relReg, relMaxOff, nextSymMax)) return null;
     // Symmetrically refine RHS lower bound `rhs >= lhs.lo` (crucial for converging loops `cmp r8d, r9d; jg` when `r9d` can decrement to `-1`).
     if (rIdx >= 0 && rRaw !== null && lRaw.lo > rRaw.lo) {
-      if (lRaw.lo > rRaw.hi) return null;
+      let nrLo = lRaw.lo;
+      if (isFiniteHi(rRaw.hi)) {
+        if (nrLo > rRaw.hi) return null;
+      } else if (nrLo >= UNBOUNDED_HI) {
+        nrLo = MAX_FINITE_LO;
+      }
       const rCopy = copyRegVal(rRaw) as IntRegVal;
-      rCopy.lo = lRaw.lo;
+      rCopy.lo = nrLo;
       next.regs[rIdx] = rCopy;
-      if (rRaw.relReg === flags.rhsReg && rRaw.relMaxOff === 0 && lRaw.lo > (next.paramMin[rIdx] as number)) {
-        next.paramMin[rIdx] = lRaw.lo;
+      if (rRaw.relReg === flags.rhsReg && rRaw.relMaxOff === 0 && nrLo > (next.paramMin[rIdx] as number)) {
+        next.paramMin[rIdx] = nrLo;
       }
     }
     // Record polynomial inequality `rhs - lhs >= 0` when both sides have exact polynomials
@@ -3153,6 +3183,15 @@ function stepCatalogInsn(
       };
     }
     next.pushed.push({ reg, val: copyRegVal(next.regs[idx] as CatRegVal) });
+    const shiftedPush = new Map<number, StackSlotVal>();
+    for (const [d, s] of next.stackSlots.entries()) shiftedPush.set(d + arch.slotBytes, s);
+    next.stackSlots = shiftedPush;
+    invalidateStackSlotsOverlap(next, 0, arch.slotBytes);
+    next.condSlots = [];
+    for (let ri = 0; ri < next.regs.length; ri++) {
+      const rv = next.regs[ri] as CatRegVal;
+      if (rv.tag === "int" && rv.fromStackDisp !== null) rv.fromStackDisp = null;
+    }
     return { ok: true, state: next };
   }
 
@@ -3181,6 +3220,17 @@ function stepCatalogInsn(
       };
     }
     next.regs[idx] = copyRegVal(top.val);
+    const shiftedPop = new Map<number, StackSlotVal>();
+    for (const [d, s] of next.stackSlots.entries()) {
+      const nd = d - arch.slotBytes;
+      if (nd >= -arch.redZoneBytes) shiftedPop.set(nd, s);
+    }
+    next.stackSlots = shiftedPop;
+    next.condSlots = [];
+    for (let ri = 0; ri < next.regs.length; ri++) {
+      const rv = next.regs[ri] as CatRegVal;
+      if (rv.tag === "int" && rv.fromStackDisp !== null) rv.fromStackDisp = null;
+    }
     if (flagsMentionReg(next.flags, reg)) next.flags = null;
     return { ok: true, state: next };
   }
@@ -3217,6 +3267,10 @@ function stepCatalogInsn(
         const shifted = new Map<number, StackSlotVal>();
         for (const [d, s] of next.stackSlots.entries()) shifted.set(d + insn.immediate, s);
         next.stackSlots = shifted;
+        for (let ri = 0; ri < next.regs.length; ri++) {
+          const rv = next.regs[ri] as CatRegVal;
+          if (rv.tag === "int" && rv.fromStackDisp !== null) rv.fromStackDisp = null;
+        }
         return { ok: true, state: next };
       } else {
         if (next.frameBytes < insn.immediate) {
@@ -3233,6 +3287,10 @@ function stepCatalogInsn(
         }
         next.stackSlots = shifted;
         next.condSlots = [];
+        for (let ri = 0; ri < next.regs.length; ri++) {
+          const rv = next.regs[ri] as CatRegVal;
+          if (rv.tag === "int" && rv.fromStackDisp !== null) rv.fromStackDisp = null;
+        }
         return { ok: true, state: next };
       }
     }
@@ -4114,10 +4172,10 @@ function stepCatalogInsn(
     const dstNorm = archNormalizeReg(arch, insn.dstReg);
     const dv = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
     let res: CatRegVal = insn.dstSubReg === "low32" ? mkInt(0, 0xffffffff) : { tag: "other" };
-    if (insn.opWidth === 64 && dv.tag === "other") {
-      // `neg r10` on signed 64-bit negative value yields unsigned magnitude `1..2^63` (<= 19 base-10 digits).
+    if (insn.opWidth === 64 && dv.tag === "neg64") {
+      // `neg r10` on a proven-negative signed 64-bit value ([-2^63, -1]) yields unsigned magnitude [1, 2^63] (<= 19 base-10 digits).
       const wid = 0x40000 + gprIdx(arch, dstNorm);
-      const iv = mkInt(1, Number.MAX_SAFE_INTEGER);
+      const iv = mkInt(1, UNBOUNDED_HI);
       iv.maxDigits10 = 19;
       iv.ratioId = wid;
       res = iv;
