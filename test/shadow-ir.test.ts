@@ -29,11 +29,11 @@ import { createArm64ConcreteState, evalArm64Ir } from "../src/verify/eval-arm64-
 import { createConcreteState, evalX64Ir } from "../src/verify/eval-x64-ir.ts";
 import { u64FromLoHi, type U64Word } from "../src/verify/ir-x64.ts";
 import { LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE, arm64ProfileById } from "../src/verify/isa-arm64.ts";
-import { AVX2_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById } from "../src/verify/isa-profile.ts";
+import { AVX2_PROFILE, FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById } from "../src/verify/isa-profile.ts";
 import { liftAndCheckArm64 } from "../src/verify/lift-arm64.ts";
 import { liftAndCheckX64 } from "../src/verify/lift-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { formatShadowDiffs, verifyLeafShadow, type ShadowDiff } from "../src/verify/shadow-ir.ts";
+import { formatShadowDiffs, verifyLeafIr, verifyLeafShadow, type ShadowDiff } from "../src/verify/shadow-ir.ts";
 import { makeIrStepInsnArm64, makeIrStepInsnX64 } from "../src/verify/transfer-ir.ts";
 
 type BaselineBundle = {
@@ -633,4 +633,76 @@ test("whole-routine soundness (ARM64): assume + join + widen + contracts match c
     }
     assert.equal(u64ToBig(st.regs[x0Idx]!), BigInt(n));
   }
+});
+
+test("pr661 review fixes: sar32 sign-bit soundness, havocMem stack spill clobber, ARM64 partial stack store clobber, and unaligned frame load", () => {
+  // 1. PRRT_kwDOSejWrM7GumUh: 32-bit `sar eax, 1` when bit 31 may be set (`rdi` in [0, 0xffffffff])
+  //    MUST NOT claim `eax <= 0x7fffffff` (concrete 0x80000000 >>_s 1 = 0xc0000000 > 0x7fffffff!).
+  //    mov eax, edi (89 f8); sar eax, 1 (d1 f8); ret (c3)
+  const sar32Bytes = mustParseHex("89 f8 d1 f8 c3");
+  const sar32Contract = mkContract(
+    "step6/sar32_sign_bit",
+    sar32Bytes,
+    [{ name: "x", reg: "rdi", kind: "int", width: 32, signed: false, min: 0, max: 0xffffffff }],
+    [{ name: "out", reg: "rax", kind: "int", width: 32, signed: false, min: 0, max: 0x7fffffff }],
+  );
+  const sar32Res = verifyLeafIr(sar32Bytes, LEAF_PROFILE, null, sar32Contract);
+  assert.equal(sar32Res.ok, false, "sar32 with bit 31 possibly set must NOT certify out <= 0x7fffffff");
+  assert.equal(sar32Res.code, "return-range-violation");
+
+  // Positive control: when `x <= 0x7fffffff` (bit 31 guaranteed 0), `sar eax, 1` proves `out <= 0x3fffffff`!
+  const sar32SafeContract = mkContract(
+    "step6/sar32_nonneg",
+    sar32Bytes,
+    [{ name: "x", reg: "rdi", kind: "int", width: 32, signed: false, min: 0, max: 0x7fffffff }],
+    [{ name: "out", reg: "rax", kind: "int", width: 32, signed: false, min: 0, max: 0x3fffffff }],
+  );
+  assert.equal(verifyLeafIr(sar32Bytes, LEAF_PROFILE, null, sar32SafeContract).ok, true);
+
+  // 2. PRRT_kwDOSejWrM7GumUk: havoc-tier store (`movdqu [rsp], xmm0`) clobbers tracked stack spills!
+  //    sub rsp, 16 (48 83 ec 10); mov eax, 5 (b8 05 00 00 00); mov [rsp], rax (48 89 04 24);
+  //    movdqu [rsp], xmm0 (f3 0f 7f 04 24); mov rax, [rsp] (48 8b 04 24); add rsp, 16 (48 83 c4 10); ret (c3)
+  const havocSpillBytes = mustParseHex("48 83 ec 10 b8 05 00 00 00 48 89 04 24 f3 0f 7f 04 24 48 8b 04 24 48 83 c4 10 c3");
+  const havocSpillContract = mkContract(
+    "step6/havoc_clobber_spill",
+    havocSpillBytes,
+    [],
+    [{ name: "out", reg: "rax", kind: "int", width: 64, signed: false, min: 0, max: 10 }],
+    { profile: SIMD_PROFILE.id, stackBytes: 16 },
+  );
+  const havocSpillRes = verifyLeafIr(havocSpillBytes, SIMD_PROFILE, null, havocSpillContract);
+  assert.equal(havocSpillRes.ok, false, "havoc-tier SSE store to [rsp] must invalidate prior spill");
+  assert.equal(havocSpillRes.code, "return-value");
+
+  // 3. PRRT_kwDOSejWrM7GumUo: ARM64 partial-width stack store (`str w1, [sp]`) clobbers prior 8-byte spill!
+  //    sub sp, sp, #16 (d10043ff); mov x0, #5 (d28000a0); str x0, [sp] (f90003e0);
+  //    str w1, [sp] (b90003e1); ldr x0, [sp] (f94003e0); add sp, sp, #16 (910043ff); ret (d65f03c0)
+  const armPartialWords = [0xd10043ff, 0xd28000a0, 0xf90003e0, 0xb90003e1, 0xf94003e0, 0x910043ff, 0xd65f03c0];
+  const armPartialBytes: number[] = [];
+  for (const w of armPartialWords) armPartialBytes.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  const armPartialContract = mkContract(
+    "step6/arm64_partial_spill",
+    armPartialBytes,
+    [{ name: "y", reg: "x1", kind: "int", width: 64, signed: false, min: 0, max: 0xffffffff }],
+    [{ name: "out", reg: "x0", kind: "int", width: 64, signed: false, min: 0, max: 10 }],
+    { target: "linux-aarch64", profile: LEAF_ARM64_PROFILE.id, stackBytes: 16 },
+  );
+  const armPartialRes = verifyLeafIr(armPartialBytes, LEAF_ARM64_PROFILE, null, armPartialContract);
+  assert.equal(armPartialRes.ok, false, "ARM64 4-byte stack store must invalidate overlapping 8-byte spill");
+  assert.equal(armPartialRes.code, "return-value");
+
+  // 4. PRRT_kwDOSejWrM7GumUp: unaligned 8-byte frame load (`mov rax, [rsp + 4]`) must NOT inherit [rsp + 0] spill!
+  //    sub rsp, 16 (48 83 ec 10); mov eax, 5 (b8 05 00 00 00); mov [rsp], rax (48 89 04 24);
+  //    mov rax, [rsp + 4] (48 8b 44 24 04); add rsp, 16 (48 83 c4 10); ret (c3)
+  const unalignedLoadBytes = mustParseHex("48 83 ec 10 b8 05 00 00 00 48 89 04 24 48 8b 44 24 04 48 83 c4 10 c3");
+  const unalignedLoadContract = mkContract(
+    "step6/unaligned_frame_load",
+    unalignedLoadBytes,
+    [],
+    [{ name: "out", reg: "rax", kind: "int", width: 64, signed: false, min: 0, max: 10 }],
+    { profile: FUNC_V2_PROFILE.id, stackBytes: 16 },
+  );
+  const unalignedRes = verifyLeafIr(unalignedLoadBytes, FUNC_V2_PROFILE, null, unalignedLoadContract);
+  assert.equal(unalignedRes.ok, false, "unaligned 8-byte frame load [rsp+4] must not inherit [rsp+0] spill");
+  assert.equal(unalignedRes.code, "return-value");
 });

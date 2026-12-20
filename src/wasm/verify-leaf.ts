@@ -21,6 +21,7 @@
  */
 import { createHash } from "node:crypto";
 
+import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import { crossCheckWasmInstructions, crossCheckWasmModule, type WasmDisagreement } from "./cross-check.ts";
 import {
   decodeWasmInstructions,
@@ -53,6 +54,8 @@ const MAX_STEP_MAGNITUDE = 4096;
 const MAX_MODULE_VERIFY_WORK = 250_000;
 const MAX_CTRL_DEPTH = 256;
 const MAX_TABLE_ELEMENTS = 65536;
+export const MAX_WASM_SUB_REGIONS = 256;
+export const MAX_WASM_SUB_REGIONS_FILE_BYTES = 256 * 1024;
 
 const VAL_UNKNOWN = 0;
 const VAL_I32 = 0x7f;
@@ -794,34 +797,92 @@ type StepUpdate = {
   inBranch: boolean;
 };
 
-function validateSubRegions(
-  regions: readonly WasmMemorySubRegion[] | undefined,
-  memBytes: number,
-): { ok: true; regions: readonly WasmMemorySubRegion[] } | { ok: false; code: string; message: string } {
-  if (regions === undefined || regions.length === 0) {
-    return { ok: true, regions: [] };
+function isSafeSubRegionName(name: string): boolean {
+  if (name.length === 0 || name.length > 64) return false;
+  for (let i = 0; i < name.length; i++) {
+    const c = name.charCodeAt(i);
+    const ok =
+      (c >= 65 && c <= 90) ||
+      (c >= 97 && c <= 122) ||
+      (c >= 48 && c <= 57) ||
+      c === 46 || // '.'
+      c === 95 || // '_'
+      c === 45; // '-'
+    if (!ok) return false;
   }
+  return true;
+}
+
+function parseSubRegionBoundToken(raw: string): number | null {
+  const s = raw.trim();
+  if (s.length === 0) return null;
+  if (s.startsWith("0x") || s.startsWith("0X")) {
+    const hex = s.slice(2);
+    if (hex.length === 0 || hex.length > 8) return null;
+    for (let i = 0; i < hex.length; i++) {
+      const c = hex.charCodeAt(i);
+      const isHex = (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+      if (!isHex) return null;
+    }
+    const v = Number.parseInt(hex, 16);
+    return Number.isSafeInteger(v) && v >= 0 && v <= U32_MAX ? v : null;
+  }
+  if (s.length > 10) return null;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 48 || c > 57) return null;
+  }
+  const v = Number.parseInt(s, 10);
+  return Number.isSafeInteger(v) && v >= 0 && v <= U32_MAX ? v : null;
+}
+
+/**
+ * Validates structural invariants of a wasm32 linear-memory sub-region list independent of
+ * a specific module's memory size (count cap, safe unique names, integer bounds, access
+ * mode, 32-bit range, and pairwise non-overlap).
+ */
+export function validateSubRegionsStructure(
+  regions: readonly WasmMemorySubRegion[],
+): { ok: true; regions: WasmMemorySubRegion[] } | { ok: false; message: string } {
+  if (regions.length > MAX_WASM_SUB_REGIONS) {
+    return {
+      ok: false,
+      message: `linear-memory sub-regions list exceeds cap of ${String(MAX_WASM_SUB_REGIONS)} entries`,
+    };
+  }
+  const seenNames = new Set<string>();
   const sorted: WasmMemorySubRegion[] = [];
   for (let i = 0; i < regions.length; i++) {
     const r = regions[i]!;
+    if (typeof r.name !== "string" || !isSafeSubRegionName(r.name)) {
+      return {
+        ok: false,
+        message: `invalid linear-memory sub-region name "${String(r.name)}" (expected 1..64 chars from [A-Za-z0-9._-])`,
+      };
+    }
+    if (seenNames.has(r.name)) {
+      return {
+        ok: false,
+        message: `duplicate linear-memory sub-region name "${r.name}"`,
+      };
+    }
+    seenNames.add(r.name);
     if (
-      typeof r.name !== "string" ||
-      r.name.length === 0 ||
+      typeof r.base !== "number" ||
+      typeof r.size !== "number" ||
       !Number.isInteger(r.base) ||
       !Number.isInteger(r.size) ||
       r.base < 0 ||
       r.size <= 0 ||
-      r.base + r.size > memBytes ||
-      r.base + r.size > U32_MAX ||
+      r.base + r.size > U32_MAX + 1 ||
       (r.access !== "read" && r.access !== "read_write")
     ) {
       return {
         ok: false,
-        code: "invalid-memory-region",
-        message: `invalid linear-memory sub-region "${String(r.name)}" [${String(r.base)}, +${String(r.size)}) for ${String(memBytes)}-byte memory`,
+        message: `invalid linear-memory sub-region "${r.name}" [${String(r.base)}, +${String(r.size)}) access="${String(r.access)}"`,
       };
     }
-    sorted.push(r);
+    sorted.push({ name: r.name, base: r.base, size: r.size, access: r.access });
   }
   sorted.sort((a, b) => a.base - b.base);
   for (let i = 1; i < sorted.length; i++) {
@@ -830,8 +891,146 @@ function validateSubRegions(
     if (prev.base + prev.size > cur.base) {
       return {
         ok: false,
-        code: "invalid-memory-region",
         message: `linear-memory sub-regions "${prev.name}" and "${cur.name}" overlap`,
+      };
+    }
+  }
+  return { ok: true, regions: sorted };
+}
+
+/**
+ * Parses an inline CLI `--memory-subregions` specification:
+ *   `name:base:size:access[,name:base:size:access...]`
+ * where `base` and `size` are decimal or `0x` hex unsigned integers and `access` is
+ * `"read"` or `"read_write"`.
+ */
+export function parseWasmMemorySubRegionsSpec(
+  spec: string,
+): { ok: true; regions: WasmMemorySubRegion[] } | { ok: false; message: string } {
+  const trimmed = spec.trim();
+  if (trimmed.length === 0) {
+    return { ok: false, message: "--memory-subregions must name at least one sub-region" };
+  }
+  const items = trimmed.split(",");
+  if (items.length > MAX_WASM_SUB_REGIONS) {
+    return {
+      ok: false,
+      message: `--memory-subregions exceeds cap of ${String(MAX_WASM_SUB_REGIONS)} entries`,
+    };
+  }
+  const parsed: WasmMemorySubRegion[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const raw = (items[i] as string).trim();
+    const parts = raw.split(":");
+    if (parts.length !== 4) {
+      return {
+        ok: false,
+        message: `invalid --memory-subregions entry "${raw}"; expected name:base:size:access`,
+      };
+    }
+    const name = (parts[0] as string).trim();
+    const base = parseSubRegionBoundToken(parts[1] as string);
+    const size = parseSubRegionBoundToken(parts[2] as string);
+    const access = (parts[3] as string).trim();
+    if (base === null || size === null) {
+      return {
+        ok: false,
+        message: `invalid --memory-subregions numeric bounds in "${raw}"`,
+      };
+    }
+    if (access !== "read" && access !== "read_write") {
+      return {
+        ok: false,
+        message: `invalid --memory-subregions access "${access}" in "${raw}"; expected "read" or "read_write"`,
+      };
+    }
+    parsed.push({ name, base, size, access });
+  }
+  return validateSubRegionsStructure(parsed);
+}
+
+/**
+ * Parses a JSON wasm32 linear-memory sub-regions document (either a JSON array of region
+ * objects or `{ "regions": [...] }`) using the closed RFC-8259 parser.
+ */
+export function parseWasmMemorySubRegionsJson(
+  text: string,
+): { ok: true; regions: WasmMemorySubRegion[] } | { ok: false; message: string } {
+  const doc = parseJson(text);
+  if (doc.ok === false) {
+    return { ok: false, message: `invalid sub-regions JSON: ${doc.message}` };
+  }
+  let rawList = asArr(doc.value);
+  if (rawList === null) {
+    const root = asObj(doc.value);
+    if (root === null) {
+      return { ok: false, message: 'sub-regions JSON must be an array or { "regions": [...] }' };
+    }
+    for (let i = 0; i < root.keys.length; i++) {
+      if (root.keys[i] !== "regions") {
+        return { ok: false, message: `unexpected key "${root.keys[i] as string}" in sub-regions JSON` };
+      }
+    }
+    rawList = asArr(objGet(root, "regions"));
+    if (rawList === null) {
+      return { ok: false, message: 'sub-regions JSON requires a "regions" array' };
+    }
+  }
+  if (rawList.length === 0) {
+    return { ok: false, message: "sub-regions JSON must name at least one sub-region" };
+  }
+  if (rawList.length > MAX_WASM_SUB_REGIONS) {
+    return {
+      ok: false,
+      message: `sub-regions JSON exceeds cap of ${String(MAX_WASM_SUB_REGIONS)} entries`,
+    };
+  }
+  const parsed: WasmMemorySubRegion[] = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const entry = asObj(rawList[i] ?? null);
+    if (entry === null) {
+      return { ok: false, message: `sub-region entry ${String(i)} must be an object` };
+    }
+    for (let k = 0; k < entry.keys.length; k++) {
+      const key = entry.keys[k] as string;
+      if (key !== "name" && key !== "base" && key !== "size" && key !== "access") {
+        return { ok: false, message: `unexpected key "${key}" in sub-region entry ${String(i)}` };
+      }
+    }
+    const name = asString(objGet(entry, "name"));
+    const base = asSafeInt(objGet(entry, "base"));
+    const size = asSafeInt(objGet(entry, "size"));
+    const access = asString(objGet(entry, "access"));
+    if (name === null || base === null || size === null || (access !== "read" && access !== "read_write")) {
+      return {
+        ok: false,
+        message: `sub-region entry ${String(i)} requires { name, base, size, access: "read" | "read_write" }`,
+      };
+    }
+    parsed.push({ name, base, size, access });
+  }
+  return validateSubRegionsStructure(parsed);
+}
+
+function validateSubRegions(
+  regions: readonly WasmMemorySubRegion[] | undefined,
+  memBytes: number,
+): { ok: true; regions: readonly WasmMemorySubRegion[] } | { ok: false; code: string; message: string } {
+  if (regions === undefined || regions.length === 0) {
+    return { ok: true, regions: [] };
+  }
+  const structural = validateSubRegionsStructure(regions);
+  if (structural.ok === false) {
+    return { ok: false, code: "invalid-memory-region", message: structural.message };
+  }
+  const sorted = structural.regions;
+  for (let i = 0; i < sorted.length; i++) {
+    const r = sorted[i]!;
+    if (r.base + r.size > memBytes) {
+      return {
+        ok: false,
+        code: "invalid-memory-region",
+        message: `invalid linear-memory sub-region "${r.name}" [${String(r.base)}, +${String(r.size)}) for ${String(memBytes)}-byte memory`,
       };
     }
   }

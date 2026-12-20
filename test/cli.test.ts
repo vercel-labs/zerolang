@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { ROOT, packageJson, runCli } from "./harness.ts";
 import { buildGuest } from "../src/host/guest-exec.ts";
-import { ALL_COMMANDS } from "../src/cli/commands.ts";
+import { ALL_COMMANDS, hostPlatform } from "../src/cli/commands.ts";
 
 test("--version --json reports the package version and target profile", () => {
   const result = runCli(["--version", "--json"]);
@@ -21,11 +21,13 @@ test("--version --json reports the package version and target profile", () => {
     "contract",
     "leafAbi",
     "name",
+    "platform",
     "target",
     "version",
   ]);
   assert.equal(report["name"], "zero");
   assert.equal(report["version"], packageJson().version);
+  assert.equal(report["platform"], hostPlatform(process.platform, process.arch));
   assert.equal(report["target"], "linux-x86_64");
   assert.equal(report["leafAbi"], "zerolang-leaf-v1");
   assert.equal(report["contract"], "v1");
@@ -37,7 +39,18 @@ test("--version prints one human-readable line", () => {
 
   assert.equal(result.status, 0);
   assert.equal(result.stderr, "");
-  assert.equal(result.stdout, `zero ${version} (linux-x86_64)\n`);
+  assert.equal(result.stdout, `zero ${version} (${hostPlatform(process.platform, process.arch)})\n`);
+});
+
+test("the version platform names the host, not the default target", () => {
+  // The tool emits Linux code by default from any host, so the platform it reports has to
+  // come from the running process: a Windows binary reported linux-x86_64.
+  assert.equal(hostPlatform("win32", "x64"), "win32-x86_64");
+  assert.equal(hostPlatform("win32", "arm64"), "win32-aarch64");
+  assert.equal(hostPlatform("darwin", "arm64"), "darwin-aarch64");
+  assert.equal(hostPlatform("darwin", "x64"), "darwin-x86_64");
+  assert.equal(hostPlatform("linux", "x64"), "linux-x86_64");
+  assert.equal(hostPlatform("linux", "arm64"), "linux-aarch64");
 });
 
 test("--help lists the commands that exist", () => {

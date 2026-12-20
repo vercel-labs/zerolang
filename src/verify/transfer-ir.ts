@@ -185,12 +185,33 @@ function readX64SubVal(state: FlowState, reg: string, sub: SubRegKind | null, ar
   return intVal(0, limit, null, null);
 }
 
+function clobberAllSpills(frame: FlowState["frame"]): void {
+  for (const [d, existing] of Array.from(frame.slots.entries())) {
+    if (existing.kind === "spill") frame.slots.delete(d);
+  }
+}
+
+function clobberOverlappingSpills(frame: FlowState["frame"], lo: number, hi: number): void {
+  for (const [d, existing] of Array.from(frame.slots.entries())) {
+    if (existing.kind !== "spill") continue;
+    const slotLo = d - 7;
+    const slotHi = d;
+    if (slotLo <= hi && slotHi >= lo) {
+      frame.slots.delete(d);
+    }
+  }
+}
+
+function isExact8ByteSlot(range: { lo: number; hi: number }, width: number): boolean {
+  return width === 8 && range.hi % 8 === 0 && range.lo === range.hi - 7;
+}
+
 function readFrameSlotX64(state: FlowState, addr: IrAddr, width: number, profile: LeafProfile): RegVal | null {
   if (addr.ripRelative || addr.base !== profile.stackReg || addr.index !== null || width !== 8) return null;
   const range = frameAccessRange(state.frame, addr.disp, width);
   if (range.lo < 1 || range.hi > state.frame.rspOffset) return null;
-  const depth = frameSlotDepth(range.hi);
-  const slot = state.frame.slots.get(depth);
+  if (!isExact8ByteSlot(range, width)) return null;
+  const slot = state.frame.slots.get(range.hi);
   if (slot === undefined) return null;
   if (slot.kind === "savedReg") return { tag: "saved", origReg: slot.origReg };
   if (slot.kind === "spill") return slot.value;
@@ -325,9 +346,27 @@ function evalX64IrExpr(
           }
           return topVal();
         }
-        case "shr":
-        case "sar": {
+        case "shr": {
           if (isInt(av) && av.lo >= 0 && isInt(bv) && bv.lo === bv.hi && bv.lo >= 0 && bv.lo < expr.width) {
+            const div = Math.pow(2, bv.lo);
+            return intVal(Math.floor(av.lo / div), Math.floor(av.hi / div), null, null);
+          }
+          return topVal();
+        }
+        case "sar": {
+          // Arithmetic right shift agrees with unsigned division ONLY when the sign bit at `expr.width`
+          // is guaranteed to be 0 (for 32-bit `sar`, bit 31 may be set when `av.hi >= 0x80000000`).
+          const signMax =
+            expr.width === 8 ? 0x7f : expr.width === 16 ? 0x7fff : expr.width === 32 ? 0x7fffffff : MAX_TRACKED;
+          if (
+            isInt(av) &&
+            av.lo >= 0 &&
+            av.hi <= signMax &&
+            isInt(bv) &&
+            bv.lo === bv.hi &&
+            bv.lo >= 0 &&
+            bv.lo < expr.width
+          ) {
             const div = Math.pow(2, bv.lo);
             return intVal(Math.floor(av.lo / div), Math.floor(av.hi / div), null, null);
           }
@@ -602,23 +641,15 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           break;
         }
         case "store": {
-          if (!stmt.addr.ripRelative && stmt.addr.base === profile.stackReg && stmt.addr.index === null) {
-            const range = frameAccessRange(next.frame, stmt.addr.disp, stmt.width);
-            if (range.lo >= 1 && range.hi <= next.frame.rspOffset) {
-              for (const [d] of Array.from(next.frame.slots.entries())) {
-                const slotLo = d - 8;
-                const slotHi = d;
-                if (slotLo < range.hi && slotHi > range.lo) {
-                  const existing = next.frame.slots.get(d);
-                  if (existing !== undefined && existing.kind === "spill") {
-                    next.frame.slots.delete(d);
-                  }
-                }
-              }
-              const depth = frameSlotDepth(range.hi);
-              if (stmt.width === 8) {
+          if (!stmt.addr.ripRelative && stmt.addr.base === profile.stackReg) {
+            if (stmt.addr.index !== null) {
+              clobberAllSpills(next.frame);
+            } else {
+              const range = frameAccessRange(next.frame, stmt.addr.disp, stmt.width);
+              clobberOverlappingSpills(next.frame, range.lo, range.hi);
+              if (range.lo >= 1 && range.hi <= next.frame.rspOffset && isExact8ByteSlot(range, stmt.width)) {
                 const sv = evalX64IrExpr(next, tmps, tmpSrc, stmt.value, profile, arch);
-                setFrameSpillSlot(next.frame, depth, sv);
+                setFrameSpillSlot(next.frame, range.hi, sv);
               }
             }
           }
@@ -695,8 +726,23 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           newFlags = null;
           break;
         }
+        case "havocMem": {
+          if (stmt.access.kind === "write") {
+            if (
+              !stmt.access.ripRelative &&
+              stmt.access.base !== null &&
+              archNormalizeReg(arch, stmt.access.base) === profile.stackReg &&
+              stmt.access.index === null
+            ) {
+              const range = frameAccessRange(next.frame, stmt.access.disp, stmt.access.width);
+              clobberOverlappingSpills(next.frame, range.lo, range.hi);
+            } else {
+              clobberAllSpills(next.frame);
+            }
+          }
+          break;
+        }
         case "touch":
-        case "havocMem":
         case "sideEffect":
         case "branch":
         case "branchIndirect":
@@ -763,9 +809,8 @@ function evalArm64IrExpr(
       if (!expr.addr.pcRelative && expr.addr.base === profile.stackReg && expr.addr.index === null && expr.width === 8) {
         const disp = insn.writeback === "pre" ? expr.addr.disp - insn.stackDelta : expr.addr.disp;
         const range = frameAccessRange(state.frame, disp, expr.width);
-        if (range.lo >= 1 && range.hi <= state.frame.rspOffset) {
-          const depth = frameSlotDepth(range.hi);
-          const slot = state.frame.slots.get(depth);
+        if (range.lo >= 1 && range.hi <= state.frame.rspOffset && isExact8ByteSlot(range, expr.width)) {
+          const slot = state.frame.slots.get(range.hi);
           if (slot !== undefined) {
             if (slot.kind === "savedReg") return { tag: "saved", origReg: slot.origReg };
             if (slot.kind === "spill") return slot.value;
@@ -833,12 +878,19 @@ function evalArm64IrExpr(
           }
           return topVal();
         case "lsr":
-        case "asr":
           if (isInt(av) && av.lo >= 0 && isInt(bv) && bv.lo === bv.hi && bv.lo >= 0 && bv.lo < expr.width) {
             const d = Math.pow(2, bv.lo);
             return intVal(Math.floor(av.lo / d), Math.floor(av.hi / d), null, null);
           }
           return topVal();
+        case "asr": {
+          const signMax = expr.width === 32 ? 0x7fffffff : MAX_TRACKED;
+          if (isInt(av) && av.lo >= 0 && av.hi <= signMax && isInt(bv) && bv.lo === bv.hi && bv.lo >= 0 && bv.lo < expr.width) {
+            const d = Math.pow(2, bv.lo);
+            return intVal(Math.floor(av.lo / d), Math.floor(av.hi / d), null, null);
+          }
+          return topVal();
+        }
         case "mul":
           if (isInt(av) && isInt(bv) && av.hi * bv.hi <= MAX_TRACKED) return intVal(av.lo * bv.lo, av.hi * bv.hi, null, null);
           return topVal();
@@ -1099,13 +1151,34 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
           break;
         }
         case "store": {
-          if (!stmt.addr.pcRelative && stmt.addr.base === profile.stackReg && stmt.addr.index === null && stmt.width === 8) {
-            const disp = insn.writeback === "pre" ? stmt.addr.disp - insn.stackDelta : stmt.addr.disp;
-            const range = frameAccessRange(next.frame, disp, stmt.width);
-            if (range.lo >= 1 && range.hi <= next.frame.rspOffset) {
-              const depth = frameSlotDepth(range.hi);
-              const sv = evalArm64IrExpr(next, tmps, tmpSrc, stmt.value, insn, profile, arch);
-              setFrameSpillSlot(next.frame, depth, sv);
+          if (!stmt.addr.pcRelative && stmt.addr.base === profile.stackReg) {
+            if (stmt.addr.index !== null) {
+              clobberAllSpills(next.frame);
+            } else {
+              const disp = insn.writeback === "pre" ? stmt.addr.disp - insn.stackDelta : stmt.addr.disp;
+              const range = frameAccessRange(next.frame, disp, stmt.width);
+              clobberOverlappingSpills(next.frame, range.lo, range.hi);
+              if (range.lo >= 1 && range.hi <= next.frame.rspOffset && isExact8ByteSlot(range, stmt.width)) {
+                const sv = evalArm64IrExpr(next, tmps, tmpSrc, stmt.value, insn, profile, arch);
+                setFrameSpillSlot(next.frame, range.hi, sv);
+              }
+            }
+          }
+          break;
+        }
+        case "havocMem": {
+          if (stmt.access.kind === "write") {
+            if (
+              !stmt.access.ripRelative &&
+              stmt.access.base !== null &&
+              archNormalizeReg(arch, stmt.access.base) === profile.stackReg &&
+              stmt.access.index === null
+            ) {
+              const disp = insn.writeback === "pre" ? stmt.access.disp - insn.stackDelta : stmt.access.disp;
+              const range = frameAccessRange(next.frame, disp, stmt.access.width);
+              clobberOverlappingSpills(next.frame, range.lo, range.hi);
+            } else {
+              clobberAllSpills(next.frame);
             }
           }
           break;
