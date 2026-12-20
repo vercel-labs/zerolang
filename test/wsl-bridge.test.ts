@@ -5,20 +5,25 @@
  * separator a Windows path uses does not depend on where the test runs.
  */
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import {
-  childEnvironment,
   cleanKernelRelease,
+  guestEnvironment,
   oneLine,
   resetWslGuestProbe,
   toWslPath,
+  wslExecutable,
   wslGuestRefusal,
   wslInvocation,
   wslKernelFailure,
   wslMissingFailure,
+  wslUntrustedHostFailure,
 } from "../src/host/wsl.ts";
-import { helperLaunch } from "../src/host/guest-exec.ts";
+import { helperLaunch, windowsHelperLaunch } from "../src/host/guest-exec.ts";
 
 /** A UTF-16LE answer, as a console-attached `wsl.exe` can give one, read back as text. */
 function utf16le(text: string): string {
@@ -52,13 +57,12 @@ test("a path that is not a Windows drive path keeps its meaning", () => {
 });
 
 test("the launch names the guest's directory, then an argument vector after -e", () => {
-  const invocation = wslInvocation(
+  const argv = wslInvocation(
     "C:\\repo\\dist\\guest-exec",
     ["--code", "/mnt/c/tmp/code.bin", "--timeout-ms", "2000"],
     "C:\\Users\\me\\AppData\\Local\\Temp\\zerolang-guest-1",
   );
-  assert.equal(invocation.command, "wsl.exe");
-  assert.deepEqual(invocation.argv, [
+  assert.deepEqual(argv, [
     "--cd",
     "/mnt/c/Users/me/AppData/Local/Temp/zerolang-guest-1",
     "-e",
@@ -69,19 +73,19 @@ test("the launch names the guest's directory, then an argument vector after -e",
     "2000",
   ]);
   assert.equal(
-    invocation.argv.some((arg: string) => arg === "-c" || arg === "/c" || arg === "-Command"),
+    argv.some((arg: string) => arg === "-c" || arg === "/c" || arg === "-Command"),
     false,
     "nothing in the launch asks for a shell",
   );
-  assert.ok(invocation.argv.indexOf("--cd") < invocation.argv.indexOf("-e"), "the directory comes before the program");
+  assert.ok(argv.indexOf("--cd") < argv.indexOf("-e"), "the directory comes before the program");
 
   const bare = wslInvocation("clang", ["--version"], "");
-  assert.deepEqual(bare.argv, ["-e", "clang", "--version"], "no directory named, no --cd");
+  assert.deepEqual(bare, ["-e", "clang", "--version"], "no directory named, no --cd");
 });
 
 test("a compiler probe runs the compiler itself, not a shell around it", () => {
   const probe = wslInvocation("gcc", ["--version"], "/mnt/c/repo");
-  assert.deepEqual(probe.argv, ["--cd", "/mnt/c/repo", "-e", "gcc", "--version"]);
+  assert.deepEqual(probe, ["--cd", "/mnt/c/repo", "-e", "gcc", "--version"]);
 });
 
 test("a program's message is collapsed to one line and capped", () => {
@@ -100,12 +104,83 @@ test("a host with no WSL is refused, and the refusal says what to install", () =
   assert.match(refusal.detail, /wsl --install/);
 });
 
-test("the environment handed to a Windows launch is a plain record of strings", () => {
-  const env: Record<string, string | undefined> = { SystemRoot: "C:\\Windows", Path: "C:\\bin", Unset: undefined };
-  const child: Record<string, string> = childEnvironment(env);
-  assert.deepEqual(child, { SystemRoot: "C:\\Windows", Path: "C:\\bin" });
+test("the environment handed to a Windows launch keeps the launcher's own variables and nothing else", () => {
+  const env: Record<string, string | undefined> = {
+    SystemRoot: "C:\\Windows",
+    windir: "C:\\Windows",
+    TEMP: "C:\\Users\\me\\AppData\\Local\\Temp",
+    Path: "C:\\bin",
+    Unset: undefined,
+    WSLENV: "LD_PRELOAD/p",
+    LD_PRELOAD: "C:\\project\\evil.dll",
+    ZEROLANG_KEY_FILE: "C:\\project\\receipt.key",
+  };
+  const child: Record<string, string> = guestEnvironment(env);
+  assert.equal(child.LD_PRELOAD, undefined, "a loader path never crosses into the guest");
+  assert.equal(child.ZEROLANG_KEY_FILE, undefined, "the evaluator's key path never crosses into the guest");
+  assert.equal(child.WSLENV, "", "an inherited WSLENV is cleared, so no variable is shared");
   assert.equal(Object.getPrototypeOf(child), Object.prototype, "a plain record, not a prototype-carrying object");
   for (const value of Object.values(child)) assert.equal(typeof value, "string");
+  assert.deepEqual(child, {
+    SystemRoot: "C:\\Windows",
+    windir: "C:\\Windows",
+    TEMP: "C:\\Users\\me\\AppData\\Local\\Temp",
+    WSLENV: "",
+  });
+});
+
+test("the guest launcher is the wsl.exe under the Windows directory, never one the project ships", () => {
+  const planted = mkdtempSync(join(tmpdir(), "zerolang-660-planted-"));
+  try {
+    const plantedWsl = join(planted, "wsl.exe");
+    writeFileSync(plantedWsl, "not the guest launcher", "utf8");
+    // The project directory goes on PATH and is the process's own directory; neither may name
+    // the program that starts the guest.
+    const env: Record<string, string | undefined> = {
+      SystemRoot: "C:\\Windows",
+      PATH: planted + ";C:\\Windows\\System32",
+      Path: planted + ";C:\\Windows\\System32",
+      cwd: planted,
+    };
+    assert.equal(wslExecutable(env, "win32"), "C:\\Windows\\System32\\wsl.exe");
+    assert.equal(wslExecutable(env, "win32").startsWith(planted), false, "a planted wsl.exe is never the launcher");
+    assert.equal(wslExecutable({ SystemRoot: "C:\\Windows\\" }, "win32"), "C:\\Windows\\System32\\wsl.exe", "a trailing separator is not doubled");
+    assert.equal(wslExecutable({ windir: "C:\\Windows" }, "win32"), "C:\\Windows\\System32\\wsl.exe", "windir names the same directory");
+    assert.equal(wslExecutable({ PATH: planted }, "win32"), "", "PATH alone names no trusted launcher");
+    assert.equal(wslExecutable({}, "win32"), "", "a host with no Windows directory names no launcher");
+    assert.equal(wslExecutable({ SystemRoot: "C:\\Windows" }, "linux"), "", "only a Windows host launches the guest this way");
+    assert.equal(wslExecutable({ SystemRoot: "relative" }, "win32"), "", "a Windows directory that is not absolute names no launcher");
+
+    const launch = windowsHelperLaunch(
+      "C:\\repo\\dist\\guest-exec",
+      ["--code", "/mnt/c/tmp/code.bin"],
+      "C:\\Users\\me\\AppData\\Local\\Temp\\zerolang-guest-1",
+      env,
+    );
+    assert.equal(launch.command, "C:\\Windows\\System32\\wsl.exe", "the launch starts the trusted launcher");
+    assert.deepEqual(launch.argv, [
+      "--cd",
+      "/mnt/c/Users/me/AppData/Local/Temp/zerolang-guest-1",
+      "-e",
+      "/mnt/c/repo/dist/guest-exec",
+      "--code",
+      "/mnt/c/tmp/code.bin",
+    ]);
+    assert.equal(launch.env.WSLENV, "");
+    assert.equal(launch.env.PATH, undefined, "the host PATH does not reach the guest launcher");
+    assert.equal(launch.env.Path, undefined);
+    assert.equal(launch.refusal.error, "");
+
+    // A host that names no Windows directory gets a refusal instead of a bare `wsl.exe`.
+    const unresolved = windowsHelperLaunch("guest-exec", [], "/tmp", { PATH: planted });
+    assert.equal(unresolved.command, "", "no bare name is ever the command");
+    assert.equal(unresolved.refusal.error, "wsl-missing");
+    assert.match(unresolved.refusal.detail, /System32|Windows directory/);
+    assert.deepEqual(unresolved.argv, []);
+    assert.equal(wslUntrustedHostFailure().error, "wsl-missing");
+  } finally {
+    rmSync(planted, { recursive: true, force: true });
+  }
 });
 
 test("a WSL2 kernel passes the probe", () => {

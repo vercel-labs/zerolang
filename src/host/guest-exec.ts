@@ -21,7 +21,17 @@ import { defaultProfileForArch } from "../arch/dispatch.ts";
 import { runArm64ElfEmu, runArm64LeafEmu } from "../arm64/emu/index.ts";
 import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
-import { childEnvironment, guestCompiler, toWslPath, wslGuestRefusal, wslInvocation, WSL_EXECUTABLE } from "./wsl.ts";
+import {
+  guestCompiler,
+  guestEnvironment,
+  toWslPath,
+  wslExecutable,
+  wslGuestRefusal,
+  wslInvocation,
+  wslLaunchDirectory,
+  wslUntrustedHostFailure,
+  WSL_EXECUTABLE,
+} from "./wsl.ts";
 
 /**
  * The `build:guest` script in package.json, as a shell line for the message that tells an
@@ -340,12 +350,14 @@ function buildInGuest(root: string, staged: string): Failure {
       detail: "the WSL2 distribution has neither clang nor gcc (install one with: sudo apt install clang)",
     };
   }
-  const invocation = wslInvocation(compiler, guestBuildArgs(toWslPath(staged)), root);
-  const result = spawnSync(invocation.command, invocation.argv, {
-    cwd: root,
+  const executable: string = wslExecutable(process.env);
+  if (executable === "") return wslUntrustedHostFailure();
+  const argv: string[] = wslInvocation(compiler, guestBuildArgs(toWslPath(staged)), root);
+  const result = spawnSync(executable, argv, {
+    cwd: wslLaunchDirectory(),
     encoding: "utf8",
     timeout: 120_000,
-    env: childEnvironment(process.env),
+    env: guestEnvironment(process.env),
     windowsHide: true,
   });
   if (result.error !== undefined) {
@@ -531,12 +543,31 @@ export function helperLaunch(binary: string, args: readonly string[], cwd: strin
   }
   const refusal: Failure = wslGuestRefusal();
   if (refusal.error !== "") return { command: "", argv: [], cwd: "", env: {}, refusal };
-  const invocation = wslInvocation(binary, args, cwd);
+  return windowsHelperLaunch(binary, args, cwd, process.env);
+}
+
+/**
+ * One Windows launch of the helper, from the environment the process was started with.
+ *
+ * The command is the absolute path of `wsl.exe` under the Windows directory, never the bare name,
+ * which Windows resolves from the working directory first: a project that ships its own `wsl.exe`
+ * would otherwise be the program that starts the guest, running as the user and outside the guest
+ * isolation. The environment is the launch allowlist with `WSLENV` cleared, so nothing the host
+ * carries crosses into the helper.
+ */
+export function windowsHelperLaunch(
+  binary: string,
+  args: readonly string[],
+  cwd: string,
+  env: Record<string, string | undefined>,
+): HelperLaunch {
+  const executable: string = wslExecutable(env, "win32");
+  if (executable === "") return { command: "", argv: [], cwd: "", env: {}, refusal: wslUntrustedHostFailure() };
   return {
-    command: invocation.command,
-    argv: invocation.argv,
+    command: executable,
+    argv: wslInvocation(binary, args, cwd),
     cwd,
-    env: childEnvironment(process.env),
+    env: guestEnvironment(env),
     refusal: { error: "", detail: "" },
   };
 }

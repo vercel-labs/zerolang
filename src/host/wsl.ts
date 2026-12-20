@@ -12,10 +12,11 @@
  * project's directory or environment can change which program the guest runs.
  */
 import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 
 import type { Failure } from "./protocol.ts";
 
-/** The Windows program that starts the Linux guest. */
+/** The Windows program that starts the Linux guest, as a command name for messages. */
 export const WSL_EXECUTABLE: string = "wsl.exe";
 
 /** Where WSL2 mounts each Windows drive. */
@@ -69,13 +70,15 @@ export function toWslPath(path: string): string {
  * to stay a Windows path for `wsl.exe` itself to start in. `-e` then takes the program and
  * each of its arguments as a separate argv entry, so no shell parses any of them, and the
  * caller has already converted the paths among the arguments. An empty `directory` leaves
- * the guest in the distribution's default directory.
+ * the guest in the distribution's default directory. Only the vector is built here: the
+ * program is the absolute path `wslExecutable` names, so no call site can start a bare
+ * `wsl.exe` that Windows would resolve from the working directory.
  */
 export function wslInvocation(
   binary: string,
   args: readonly string[],
   directory: string,
-): { command: string; argv: string[] } {
+): string[] {
   const argv: string[] = [];
   if (directory !== "") {
     argv.push("--cd");
@@ -83,26 +86,85 @@ export function wslInvocation(
   }
   argv.push("-e", toWslPath(binary));
   for (const arg of args) argv.push(arg);
-  return { command: WSL_EXECUTABLE, argv };
+  return argv;
 }
 
 /**
- * The environment for a Windows launch, as a plain `Record<string, string>`.
+ * The environment for a Windows launch, as a plain `Record<string, string>`, holding only the
+ * variables `wsl.exe` itself reads.
  *
- * `process.env` types every value as possibly undefined, and `scriptc --strict` cannot lower
- * that optional shape into the record a spawn option takes, so the undefined entries are
- * dropped here, once. `wsl.exe` needs the Windows environment to find its own binaries, and
- * the guest inherits none of it: WSL2 passes a variable from Windows only when `WSLENV` names
- * it.
+ * The non-Windows launch hands the helper an empty environment, and a Windows launch has to keep
+ * that promise: a variable listed in `WSLENV` crosses into the guest, and one naming a shared
+ * library or a loader path would put code of the host's choosing inside the helper that runs
+ * untrusted bytes. `process.env` also types every value as possibly undefined, and
+ * `scriptc --strict` cannot lower that optional shape into the record a spawn option takes, so
+ * the allowlist does both jobs. `WSLENV` is set to the empty string, so nothing crosses.
  */
-export function childEnvironment(env: Record<string, string | undefined>): Record<string, string> {
+export function guestEnvironment(env: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const key of Object.keys(env)) {
+  const keys: string[] = Object.keys(env);
+  for (let i = 0; i < keys.length; i++) {
+    const key: string = keys[i] as string;
+    if (!isGuestEnvironmentKey(key)) continue;
     const value: string | undefined = env[key];
     if (value !== undefined) out[key] = value;
   }
+  out.WSLENV = "";
   return out;
 }
+
+/**
+ * The Windows variables `wsl.exe` needs to find its own binaries: where Windows is, where the
+ * system drive is, and where temporary files go. Nothing a guest can name.
+ */
+const GUEST_ENVIRONMENT_KEYS: readonly string[] = ["SystemRoot", "windir", "SystemDrive", "COMSPEC", "ComSpec", "TEMP", "TMP"];
+
+function isGuestEnvironmentKey(key: string): boolean {
+  for (let i = 0; i < GUEST_ENVIRONMENT_KEYS.length; i++) {
+    if (key.toLowerCase() === (GUEST_ENVIRONMENT_KEYS[i] as string).toLowerCase()) return true;
+  }
+  return false;
+}
+
+/** The Windows directory the process was started under, or an empty string. */
+function windowsDirectory(env: Record<string, string | undefined>): string {
+  const keys: string[] = Object.keys(env);
+  for (let i = 0; i < keys.length; i++) {
+    const key: string = keys[i] as string;
+    if (key.toLowerCase() !== "systemroot" && key.toLowerCase() !== "windir") continue;
+    const value: string | undefined = env[key];
+    if (value === undefined) continue;
+    if (value.length >= 2 && value.charAt(1) === ":" && isDriveLetter(value.charCodeAt(0))) return value;
+  }
+  return "";
+}
+
+/**
+ * The absolute path of `wsl.exe`, or an empty string when the host does not name one.
+ *
+ * A launch never resolves `wsl.exe` as a bare name: Windows searches the working directory
+ * before the system directories, so a project that ships its own `wsl.exe` would be the program
+ * that starts the guest, running as the user, outside the resolution this module trusts. The path
+ * comes from the Windows directory the host declares, never from `PATH` and never from the
+ * project, and it names `System32` under that directory.
+ */
+export function wslExecutable(env: Record<string, string | undefined>, platform: string = process.platform): string {
+  if (platform !== "win32") return "";
+  const root: string = windowsDirectory(env);
+  if (root === "") return "";
+  let base: string = root;
+  while (base.length > 3 && (base.endsWith("\\") || base.endsWith("/"))) base = base.slice(0, base.length - 1);
+  return base + "\\System32\\" + WSL_EXECUTABLE;
+}
+
+/**
+ * The directory a Windows launch starts `wsl.exe` in: the user's temporary directory, never the
+ * directory the command was invoked from.
+ */
+export function wslLaunchDirectory(): string {
+  return tmpdir();
+}
+
 
 /**
  * A kernel release string, as `uname -r` prints it, read back into a substring search form.
@@ -190,11 +252,23 @@ export function wslGuestRefusal(): Failure {
   return guestProbe;
 }
 
+/** The refusal for a host whose Windows directory the process does not name. */
+export function wslUntrustedHostFailure(): Failure {
+  return {
+    error: "wsl-missing",
+    detail:
+      "wsl.exe was not found under the Windows directory (SystemRoot), and run-leaf, run-elf, test, and fuzz need a Linux guest (install it with: wsl --install)",
+  };
+}
+
 function probeGuest(): Failure {
-  const result = spawnSync(WSL_EXECUTABLE, ["-e", "uname", "-r"], {
+  const executable: string = wslExecutable(process.env);
+  if (executable === "") return wslUntrustedHostFailure();
+  const result = spawnSync(executable, ["-e", "uname", "-r"], {
+    cwd: wslLaunchDirectory(),
     encoding: "utf8",
     timeout: 30_000,
-    env: childEnvironment(process.env),
+    env: guestEnvironment(process.env),
     windowsHide: true,
   });
   if (result.error !== undefined) return wslMissingFailure();
@@ -218,11 +292,14 @@ function probeGuest(): Failure {
  * exits 0, and one that is not is a failed start rather than a program that ran.
  */
 export function guestCompiler(): string {
+  const executable: string = wslExecutable(process.env);
+  if (executable === "") return "";
   for (const name of GUEST_COMPILERS) {
-    const result = spawnSync(WSL_EXECUTABLE, ["-e", name, "--version"], {
+    const result = spawnSync(executable, ["-e", name, "--version"], {
+      cwd: wslLaunchDirectory(),
       encoding: "utf8",
       timeout: 30_000,
-      env: childEnvironment(process.env),
+      env: guestEnvironment(process.env),
       windowsHide: true,
     });
     if (result.error === undefined && result.status === 0) return name;
