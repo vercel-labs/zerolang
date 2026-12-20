@@ -1273,7 +1273,17 @@ export function isAllowedV2AnatomyRelPath(path: string, arch: ArchDescriptor): b
     if (!isSafeAnatomySegment(file)) return false;
     if (dir === "contracts" && file.endsWith(".json")) return true;
     if (dir === "specs" && file.endsWith(".spec.json")) return true;
-    if (dir === "tests" && (file === "public.json" || file.endsWith(".cases.json"))) return true;
+    if (
+      dir === "tests" &&
+      (file === "public.json" ||
+        file.endsWith(".cases.json") ||
+        (file.endsWith(".test.ts") && file.length > ".test.ts".length) ||
+        (file.endsWith(".test.mjs") && file.length > ".test.mjs".length) ||
+        (file.startsWith("test_") && file.endsWith(".py") && file.length > "test_.py".length) ||
+        (file.endsWith("_test.py") && file.length > "_test.py".length))
+    ) {
+      return true;
+    }
     if (dir === "data") return true;
     if (ANATOMY_ARCH_DIRS.indexOf(dir) >= 0 && file === "proof.json") return true;
     return false;
@@ -1286,7 +1296,9 @@ export function isAllowedV2AnatomyRelPath(path: string, arch: ArchDescriptor): b
     if (dir === "src" && (file.endsWith(".hex") || file.endsWith(".bin") || file.endsWith(".wasm") || file.endsWith(".spec.json"))) {
       return true;
     }
-    if (dir === "proof" && file.endsWith(".proof.json")) return true;
+    if (dir === "proof" && (file === "proof.json" || (file.endsWith(".proof.json") && file.length > ".proof.json".length))) {
+      return true;
+    }
     return false;
   }
   return false;

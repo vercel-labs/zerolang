@@ -82,6 +82,25 @@ function readBundleDir(dir: string, verify: boolean): CatalogBundle | PlacementP
       return { ok: false, code: verified.code, message: verified.message };
     }
   }
+  // Security Review Finding 3: confirm `contract.json` is actually sealed in `manifest.json`
+  // (never trust an unpinned root `contract.json` in a v2 bundle during placement resolution).
+  const manifestParsed = parseJson(readFileSync(join(dir, "manifest.json"), "utf8"));
+  if (manifestParsed.ok === false || manifestParsed.value.kind !== "obj") {
+    return { ok: false, code: "contract-violation", message: `invalid manifest.json in ${dir}` };
+  }
+  const filesIdx = manifestParsed.value.keys.indexOf("files");
+  const mFilesVal = filesIdx >= 0 ? manifestParsed.value.values[filesIdx] : undefined;
+  const contractPinned =
+    mFilesVal !== undefined &&
+    mFilesVal.kind === "obj" &&
+    mFilesVal.keys.indexOf("contract.json") >= 0;
+  if (!contractPinned) {
+    return {
+      ok: false,
+      code: "contract-violation",
+      message: `bundle ${dir} does not seal contract.json in manifest.files and cannot be placed via root contract.json`,
+    };
+  }
   const contractText = readFileSync(join(dir, "contract.json"), "utf8");
   const parsed = parseJson(contractText);
   if (parsed.ok === false) {

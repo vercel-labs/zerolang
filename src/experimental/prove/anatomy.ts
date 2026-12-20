@@ -13,10 +13,10 @@
  * Every discovered file is verified to be a non-symlink regular file strictly contained
  * inside `<root>` so an untrusted bundle can never escape via symlinks or `..`.
  */
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 
-import { parseJson } from "../../catalog/json.ts";
+import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
 import { validateManifest, type CatalogItemKind } from "../../catalog/schema.ts";
 
 export type AnatomyArch = "x86_64" | "aarch64" | "wasm32";
@@ -97,18 +97,65 @@ function isSafeRoutineName(name: string): boolean {
   return name.length > 0 && name.length <= 128 && /^[a-z0-9][a-z0-9._-]*$/.test(name) && name.indexOf("..") < 0;
 }
 
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
+
+function readBoundedManifestUtf8(filePath: string): { ok: true; text: string } | { ok: false; code: string; message: string } {
+  let fd: number;
+  try {
+    fd = openSync(filePath, REGULAR_READ_FLAGS);
+  } catch (err) {
+    return { ok: false, code: "anatomy-read-error", message: `cannot open manifest.json: ${(err as Error).message}` };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, code: "anatomy-read-error", message: `manifest.json is not a regular file: ${filePath}` };
+    }
+    if (st.size > MAX_JSON_CHARS) {
+      return {
+        ok: false,
+        code: "anatomy-manifest-too-large",
+        message: `manifest.json size (${String(st.size)} bytes) exceeds ${String(MAX_JSON_CHARS)}-byte cap`,
+      };
+    }
+    const chunks: Buffer[] = [];
+    const chunkBuf = Buffer.alloc(65_536);
+    let total = 0;
+    while (true) {
+      const n = readSync(fd, chunkBuf, 0, chunkBuf.length, null);
+      if (n <= 0) break;
+      total += n;
+      if (total > MAX_JSON_CHARS) {
+        return {
+          ok: false,
+          code: "anatomy-manifest-too-large",
+          message: `manifest.json exceeds ${String(MAX_JSON_CHARS)}-byte cap`,
+        };
+      }
+      chunks.push(Buffer.from(chunkBuf.subarray(0, n)));
+    }
+    return { ok: true, text: Buffer.concat(chunks, total).toString("utf8") };
+  } catch (err) {
+    return { ok: false, code: "anatomy-read-error", message: `cannot read manifest.json: ${(err as Error).message}` };
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      // ignore close error
+    }
+  }
+}
+
 function readManifestKind(rootReal: string): { ok: true; kind: CatalogItemKind } | { ok: false; code: string; message: string } {
   const mPath = join(rootReal, "manifest.json");
   if (!isContainedRegularFile(rootReal, mPath)) {
     return { ok: false, code: "anatomy-missing-manifest", message: `manifest.json not found in ${rootReal}` };
   }
-  let text: string;
-  try {
-    text = readFileSync(mPath, "utf8");
-  } catch (err) {
-    return { ok: false, code: "anatomy-read-error", message: `cannot read manifest.json: ${(err as Error).message}` };
-  }
-  const parsed = parseJson(text);
+  const bounded = readBoundedManifestUtf8(mPath);
+  if (!bounded.ok) return bounded;
+  const parsed = parseJson(bounded.text);
   if (!parsed.ok) {
     return { ok: false, code: "anatomy-invalid-manifest", message: `invalid manifest.json: ${parsed.message}` };
   }

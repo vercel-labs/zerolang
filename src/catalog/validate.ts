@@ -236,6 +236,28 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
   const isV2 = manifest.schema === MANIFEST_SCHEMA_V2;
   const hasRootContract = manifest.files.some((f) => f.path === "contract.json");
 
+  // Security Review Finding 3: a v2 bundle must never carry an unsealed root `contract.json`
+  // on disk outside `manifest.files`, because placement/verify readers trust root `contract.json`.
+  if (isV2 && !hasRootContract) {
+    let unsealedContractExists = false;
+    try {
+      lstatSync(contractPath);
+      unsealedContractExists = true;
+    } catch {
+      unsealedContractExists = false;
+    }
+    if (unsealedContractExists) {
+      return {
+        ...base,
+        id: manifest.id,
+        version: manifest.version,
+        kind: manifest.kind,
+        message: "root contract.json exists in bundle directory but is not sealed in manifest.files",
+        errors: [{ path: "files.contract.json", message: "root contract.json exists on disk but is missing from manifest.files" }],
+      };
+    }
+  }
+
   let contract: RoutineContract | null = null;
   if (!isV2 || hasRootContract) {
     if (contractJson.ok === false) {
@@ -314,6 +336,19 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
         if (!cCheck.ok) {
           for (const err of cCheck.errors) {
             issues.push({ path: "files." + entry.path + (err.path ? "." + err.path : ""), message: err.message });
+          }
+        } else if (manifest.kind === "routine") {
+          if (manifest.id !== cCheck.value.id) {
+            issues.push({
+              path: "manifest.id",
+              message: `manifest id (${manifest.id}) disagrees with ${entry.path} id (${cCheck.value.id})`,
+            });
+          }
+          if (manifest.version !== cCheck.value.version) {
+            issues.push({
+              path: "manifest.version",
+              message: `manifest version (${manifest.version}) disagrees with ${entry.path} version (${cCheck.value.version})`,
+            });
           }
         }
       }

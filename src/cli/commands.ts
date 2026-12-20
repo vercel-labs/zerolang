@@ -2220,12 +2220,10 @@ function testCommand(args: Args): number {
   const dirFlag = flagValue(args, "dir");
   const projectFlag = flagValue(args, "project");
   const candidateDir = dirFlag ?? projectFlag ?? process.cwd();
-  const isAnatomyOnlyDir =
-    dirFlag !== null &&
-    existsSync(join(candidateDir, "manifest.json")) &&
-    !existsSync(join(candidateDir, "project.json"));
 
-  if (wantScripts || isAnatomyOnlyDir) {
+  // Security Review Finding 1: author test scripts ONLY run with explicit `--scripts`,
+  // never automatically from `--dir` alone.
+  if (wantScripts) {
     const rawTimeout = flagValue(args, "timeout-ms");
     let timeoutMs = 30_000;
     if (rawTimeout !== null) {

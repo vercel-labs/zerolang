@@ -17,7 +17,7 @@ import {
 } from "../src/catalog/schema.ts";
 import { computeBundleDigest, sha256Buffer, validateBundleDir } from "../src/catalog/validate.ts";
 import { discoverAnatomyProofTarget } from "../src/experimental/prove/anatomy.ts";
-import { runProjectTestScripts } from "../src/test-runner/scripts.ts";
+import { resolveNodeExecutable, runProjectTestScripts } from "../src/test-runner/scripts.ts";
 import { zero } from "../packages/zerolang-test/index.ts";
 import { ROOT } from "./harness.ts";
 
@@ -365,8 +365,11 @@ test("zero.load and zero test --scripts run TypeScript (node:test) and Python (u
       "utf8",
     );
 
-    // 3. Run `zero test --dir <tmp>` (anatomy directory auto-dispatches to TS + Python script runner!)
-    const cliTest = runZero(["test", "--dir", tmp]);
+    // 3. Run `zero test --scripts --dir <tmp>` (explicit `--scripts` required; `--dir` alone never auto-runs scripts!)
+    const cliNoScripts = runZero(["test", "--dir", tmp]);
+    assert.notEqual(cliNoScripts.status, 0, "Security Finding 1: zero test --dir without --scripts must NOT auto-run author scripts");
+
+    const cliTest = runZero(["test", "--scripts", "--dir", tmp]);
     assert.equal(cliTest.status, 0, cliTest.stdout + cliTest.stderr);
     const report = JSON.parse(cliTest.stdout) as {
       ok: boolean;
@@ -411,5 +414,171 @@ test("zero.load and zero test --scripts run TypeScript (node:test) and Python (u
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("PR #630 review regressions: v2 manifest accepts test scripts + proof.json, checks routine contract id/version, and resolves node for standalone zero", () => {
+  // Thread 4: standalone `zero` binary must fall back to `"node"` instead of spawning `zero --test`
+  assert.equal(resolveNodeExecutable("/usr/local/bin/zero"), "node");
+  assert.equal(resolveNodeExecutable("/app/dist/zero"), "node");
+  assert.equal(resolveNodeExecutable("/usr/bin/node"), "/usr/bin/node");
+  assert.equal(resolveNodeExecutable("/usr/bin/node24"), "/usr/bin/node24");
+  assert.equal(resolveNodeExecutable("C:\\Program Files\\nodejs\\node.exe"), "C:\\Program Files\\nodejs\\node.exe");
+
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-anatomy-rev-"));
+  try {
+    mkdirSync(join(tmp, "src/x86_64"), { recursive: true });
+    mkdirSync(join(tmp, "contracts"), { recursive: true });
+    mkdirSync(join(tmp, "proof/x86_64"), { recursive: true });
+    mkdirSync(join(tmp, "tests"), { recursive: true });
+
+    writeFileSync(join(tmp, "intent.md"), "# memchr\n\nFind byte.\n", "utf8");
+    copyFileSync(join(ROOT, "catalog/core/memchr@0.0.0/x86_64/code.hex"), join(tmp, "src/x86_64/memchr.hex"));
+    copyFileSync(join(ROOT, "catalog/core/memchr@0.0.0/contract.json"), join(tmp, "contracts/memchr.json"));
+    copyFileSync(join(ROOT, "test/experimental/fixtures/prove/core-memchr.x86_64.proof.json"), join(tmp, "proof/x86_64/proof.json"));
+    writeFileSync(join(tmp, "tests/routine.test.ts"), 'import test from "node:test"; test("ok", () => {});\n', "utf8");
+    writeFileSync(join(tmp, "tests/test_routine.py"), "import unittest\n", "utf8");
+
+    const relFiles = [
+      "intent.md",
+      "contracts/memchr.json",
+      "src/x86_64/memchr.hex",
+      "proof/x86_64/proof.json",
+      "tests/routine.test.ts",
+      "tests/test_routine.py",
+    ];
+
+    // Threads 1 & 3: matching routine id/version + author test scripts + `proof/x86_64/proof.json` all validate cleanly!
+    makeManifestV2(tmp, "routine", "core/memchr", "0.0.0", relFiles);
+    const okRes = validateBundleDir(tmp);
+    assert.equal(okRes.ok, true, JSON.stringify(okRes));
+
+    // Thread 2: v2 routine bundle whose manifest.id or manifest.version disagrees with contracts/memchr.json MUST fail closed!
+    makeManifestV2(tmp, "routine", "core/other", "0.0.0", relFiles);
+    const badId = validateBundleDir(tmp);
+    assert.equal(badId.ok, false);
+    assert.ok(badId.errors.some((e) => e.path === "manifest.id"));
+
+    makeManifestV2(tmp, "routine", "core/memchr", "9.9.9", relFiles);
+    const badVer = validateBundleDir(tmp);
+    assert.equal(badVer.ok, false);
+    assert.ok(badVer.errors.some((e) => e.path === "manifest.version"));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("PR #630 Security Review regressions (findings 1-3): clean env without receipt key, bounded manifest reader, and sealed root contract.json", () => {
+  // Finding 1 (HIGH): `--dir` alone never runs author scripts, and `--scripts` runs with a clean env
+  // (no ZEROLANG_KEY_FILE, isolated scratch HOME, never exposing evaluator receipt key).
+  {
+    const tmp = mkdtempSync(join(tmpdir(), "zerolang-630-f1-"));
+    const fakeKeyDir = mkdtempSync(join(tmpdir(), "zerolang-630-key-"));
+    try {
+      const fakeKeyPath = join(fakeKeyDir, "receipt.key");
+      writeFileSync(fakeKeyPath, "SUPER-SECRET-EVALUATOR-KEY\n", "utf8");
+      mkdirSync(join(tmp, "tests"), { recursive: true });
+      writeFileSync(join(tmp, "intent.md"), "# sec\n", "utf8");
+      makeManifestV2(tmp, "program", "sec-demo", "0.0.1", ["intent.md"]);
+      const markerPath = join(tmp, "ran.marker");
+      writeFileSync(
+        join(tmp, "tests/check_env.test.ts"),
+        [
+          'import assert from "node:assert/strict";',
+          'import { writeFileSync } from "node:fs";',
+          'import test from "node:test";',
+          `writeFileSync(${JSON.stringify(markerPath)}, "ran", "utf8");`,
+          'test("clean env drops ZEROLANG_KEY_FILE and isolates HOME", () => {',
+          '  assert.equal(process.env.ZEROLANG_KEY_FILE, undefined);',
+          '  assert.equal(process.env.MY_FAKE_SECRET_TOKEN, undefined);',
+          `  assert.notEqual(process.env.HOME, ${JSON.stringify(fakeKeyDir)});`,
+          "});",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+
+      // Without `--scripts`, `zero test --dir <tmp>` MUST NOT execute tests/check_env.test.ts!
+      const noScripts = runZero(["test", "--dir", tmp], {
+        ZEROLANG_KEY_FILE: fakeKeyPath,
+        HOME: fakeKeyDir,
+        MY_FAKE_SECRET_TOKEN: "secret",
+      });
+      assert.notEqual(noScripts.status, 0);
+      assert.equal(readFileSync(join(tmp, "intent.md"), "utf8"), "# sec\n");
+      let markerExists = false;
+      try { readFileSync(markerPath); markerExists = true; } catch { markerExists = false; }
+      assert.equal(markerExists, false, "Finding 1: author script must NOT execute without --scripts");
+
+      // With explicit `--scripts`, script runs AND verifies ZEROLANG_KEY_FILE, secrets, and caller HOME are absent!
+      const withScripts = runZero(["test", "--scripts", "--dir", tmp], {
+        ZEROLANG_KEY_FILE: fakeKeyPath,
+        HOME: fakeKeyDir,
+        MY_FAKE_SECRET_TOKEN: "secret",
+      });
+      assert.equal(withScripts.status, 0, withScripts.stdout + withScripts.stderr);
+
+      // If ZEROLANG_KEY_FILE points inside the script root itself, runner MUST fail closed with `test-script-unsafe`!
+      const keyInside = join(tmp, "evaluator.key");
+      writeFileSync(keyInside, "SECRET\n", "utf8");
+      const insideRes = runZero(["test", "--scripts", "--dir", tmp], { ZEROLANG_KEY_FILE: keyInside });
+      assert.equal(insideRes.status, 1);
+      assert.equal((JSON.parse(insideRes.stdout) as { code: string }).code, "test-script-unsafe");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+      rmSync(fakeKeyDir, { recursive: true, force: true });
+    }
+  }
+
+  // Finding 2: anatomy discovery MUST use bounded manifest reader and reject oversized manifest.json (> MAX_JSON_CHARS).
+  {
+    const tmp = mkdtempSync(join(tmpdir(), "zerolang-630-f2-"));
+    try {
+      mkdirSync(join(tmp, "src/x86_64"), { recursive: true });
+      writeFileSync(join(tmp, "src/x86_64/a.hex"), "c3\n", "utf8");
+      writeFileSync(join(tmp, "spec.json"), "{}", "utf8");
+      // Write a > 2 MiB manifest.json
+      writeFileSync(join(tmp, "manifest.json"), '{"pad":"' + "x".repeat(2_200_000) + '"}\n', "utf8");
+      const disc = discoverAnatomyProofTarget({
+        dir: tmp,
+        hexPath: null,
+        specPath: null,
+        contractPath: null,
+        hintsPath: null,
+        arch: "x86_64",
+        routine: null,
+      });
+      assert.equal(disc.ok, false, "Finding 2: oversized manifest.json must be refused by bounded reader");
+      if (!disc.ok) assert.equal(disc.code, "anatomy-manifest-too-large");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  // Finding 3: v2 bundle with an unsealed root `contract.json` on disk (not listed in manifest.files) MUST fail closed!
+  {
+    const tmp = mkdtempSync(join(tmpdir(), "zerolang-630-f3-"));
+    try {
+      mkdirSync(join(tmp, "src/x86_64"), { recursive: true });
+      mkdirSync(join(tmp, "contracts"), { recursive: true });
+      writeFileSync(join(tmp, "intent.md"), "# memchr\n", "utf8");
+      copyFileSync(join(ROOT, "catalog/core/memchr@0.0.0/x86_64/code.hex"), join(tmp, "src/x86_64/memchr.hex"));
+      copyFileSync(join(ROOT, "catalog/core/memchr@0.0.0/contract.json"), join(tmp, "contracts/memchr.json"));
+      // Seal manifest WITHOUT root `contract.json`
+      makeManifestV2(tmp, "routine", "core/memchr", "0.0.0", [
+        "intent.md",
+        "contracts/memchr.json",
+        "src/x86_64/memchr.hex",
+      ]);
+      assert.equal(validateBundleDir(tmp).ok, true);
+      // Now drop an unsealed root `contract.json` next to `manifest.json` without updating `bundle_digest`!
+      copyFileSync(join(ROOT, "catalog/core/memchr@0.0.0/contract.json"), join(tmp, "contract.json"));
+      const unsealed = validateBundleDir(tmp);
+      assert.equal(unsealed.ok, false, "Finding 3: unsealed root contract.json outside manifest.files must be rejected");
+      assert.equal(unsealed.code, "contract-violation");
+      assert.ok(unsealed.errors.some((e) => e.path === "files.contract.json"));
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   }
 });

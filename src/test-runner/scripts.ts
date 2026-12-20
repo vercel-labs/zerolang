@@ -13,10 +13,27 @@
  *   author test scripts never grade themselves.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 
 import { stripDriveLetterSlash } from "../host/guest-exec.ts";
+import { evaluatorKeyPath } from "../receipt/key.ts";
+
+const CLEAN_ENV_ALLOWLIST: readonly string[] = [
+  "PATH",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "TZ",
+  "SYSTEMROOT",
+  "PATHEXT",
+  "COMSPEC",
+];
 
 const MODULE_URL: string = import.meta.url;
 const DEFAULT_SUITE_TIMEOUT_MS = 30_000;
@@ -73,6 +90,20 @@ function isTsTestName(name: string): boolean {
 
 function isPyTestName(name: string): boolean {
   return (name.startsWith("test_") && name.endsWith(".py")) || name.endsWith("_test.py");
+}
+
+/**
+ * Resolve the Node executable for running TypeScript (`*.test.ts`) suites.
+ * When `zero` is running as a standalone compiled binary, `process.execPath` points
+ * to `zero` itself rather than `node`, so fall back to `"node"` on `PATH`.
+ */
+export function resolveNodeExecutable(execPath: string = process.execPath): string {
+  const parts = execPath.split(/[\\/]/);
+  const base = (parts[parts.length - 1] ?? "").toLowerCase();
+  if (base === "node" || base === "node.exe" || /^node\d+(\.exe)?$/.test(base)) {
+    return execPath;
+  }
+  return "node";
 }
 
 function detectPytest(): boolean {
@@ -209,65 +240,99 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
   }
 
   const hasPy = found.some((s) => s.lang === "py");
+  // Security Review Finding 1: refuse if the evaluator's receipt key lives inside the script root,
+  // and build a clean minimal allowlisted child env with an isolated scratch HOME (never inheriting
+  // ZEROLANG_KEY_FILE, caller HOME, tokens, or secrets).
+  const keyPath = evaluatorKeyPath();
+  if (existsSync(keyPath)) {
+    try {
+      const keyReal = realpathSync(keyPath);
+      if (keyReal === rootReal || keyReal.startsWith(rootReal + sep)) {
+        return {
+          ok: false,
+          code: "test-script-unsafe",
+          message: "refused to run author test scripts in a directory containing the evaluator receipt key",
+          mode: "scripts",
+          root: rootReal,
+          passed: 0,
+          failed: 0,
+          durationMs: Date.now() - startedAt,
+          suites: [],
+        };
+      }
+    } catch {
+      // Ignore unresolvable key path; child env still drops ZEROLANG_KEY_FILE and caller HOME.
+    }
+  }
+
   const usePytest = hasPy && detectPytest();
   const zRoot = repoRoot();
   const harnessDir = join(zRoot, "packages", "zerolang-test");
-  const prevPyPath = process.env.PYTHONPATH ?? "";
-  const pyPath = prevPyPath.length > 0 ? harnessDir + (process.platform === "win32" ? ";" : ":") + prevPyPath : harnessDir;
+  const isolatedHome = mkdtempSync(join(tmpdir(), "zerolang-script-home-"));
 
   const childEnv: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && k !== "NODE_TEST_CONTEXT") childEnv[k] = v;
+  for (let i = 0; i < CLEAN_ENV_ALLOWLIST.length; i++) {
+    const k = CLEAN_ENV_ALLOWLIST[i] as string;
+    const v = process.env[k];
+    if (v !== undefined) childEnv[k] = v;
   }
-  childEnv.PYTHONPATH = pyPath;
+  childEnv.HOME = isolatedHome;
+  childEnv.USERPROFILE = isolatedHome;
+  childEnv.PYTHONPATH = harnessDir;
+  childEnv.PYTHONDONTWRITEBYTECODE = "1";
   childEnv.ZEROLANG_TEST_TS = join(harnessDir, "index.ts");
   childEnv.ZEROLANG_CLI = join(zRoot, "src", "cli.ts");
   childEnv.ZEROLANG_ROOT = zRoot;
 
+  const nodeExec = resolveNodeExecutable();
   const suites: ScriptSuiteOutcome[] = [];
   let passed = 0;
   let failed = 0;
 
-  for (let i = 0; i < found.length; i++) {
-    const item = found[i] as { absPath: string; relPath: string; lang: "ts" | "py" };
-    const t0 = Date.now();
-    let cmd: string;
-    let cmdArgs: string[];
-    let runner: ScriptRunnerKind;
-    if (item.lang === "ts") {
-      cmd = process.execPath;
-      cmdArgs = ["--test", item.absPath];
-      runner = "node-test";
-    } else if (usePytest) {
-      cmd = "pytest";
-      cmdArgs = ["-q", item.absPath];
-      runner = "pytest";
-    } else {
-      cmd = "python3";
-      cmdArgs = ["-m", "unittest", item.absPath];
-      runner = "python-unittest";
+  try {
+    for (let i = 0; i < found.length; i++) {
+      const item = found[i] as { absPath: string; relPath: string; lang: "ts" | "py" };
+      const t0 = Date.now();
+      let cmd: string;
+      let cmdArgs: string[];
+      let runner: ScriptRunnerKind;
+      if (item.lang === "ts") {
+        cmd = nodeExec;
+        cmdArgs = ["--test", item.absPath];
+        runner = "node-test";
+      } else if (usePytest) {
+        cmd = "pytest";
+        cmdArgs = ["-q", item.absPath];
+        runner = "pytest";
+      } else {
+        cmd = "python3";
+        cmdArgs = ["-m", "unittest", item.absPath];
+        runner = "python-unittest";
+      }
+      const res = spawnSync(cmd, cmdArgs, {
+        cwd: rootReal,
+        env: childEnv,
+        encoding: "utf8",
+        timeout: limitMs,
+        maxBuffer: 4 * 1024 * 1024,
+      });
+      const exitCode = res.status !== null ? res.status : 1;
+      const ok = exitCode === 0 && res.error === undefined;
+      if (ok) passed += 1;
+      else failed += 1;
+      const stderrExtra = res.error !== undefined ? `\n${res.error.message}` : "";
+      suites.push({
+        path: item.relPath,
+        runner,
+        ok,
+        exitCode,
+        durationMs: Date.now() - t0,
+        stdout: truncateCapture(res.stdout ?? ""),
+        stderr: truncateCapture((res.stderr ?? "") + stderrExtra),
+      });
     }
-    const res = spawnSync(cmd, cmdArgs, {
-      cwd: rootReal,
-      env: childEnv,
-      encoding: "utf8",
-      timeout: limitMs,
-      maxBuffer: 4 * 1024 * 1024,
-    });
-    const exitCode = res.status !== null ? res.status : 1;
-    const ok = exitCode === 0 && res.error === undefined;
-    if (ok) passed += 1;
-    else failed += 1;
-    const stderrExtra = res.error !== undefined ? `\n${res.error.message}` : "";
-    suites.push({
-      path: item.relPath,
-      runner,
-      ok,
-      exitCode,
-      durationMs: Date.now() - t0,
-      stdout: truncateCapture(res.stdout ?? ""),
-      stderr: truncateCapture((res.stderr ?? "") + stderrExtra),
-    });
+  } finally {
+    rmSync(isolatedHome, { recursive: true, force: true });
   }
 
   return {
