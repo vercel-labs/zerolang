@@ -1,0 +1,415 @@
+/**
+ * Tests for the unified program / catalog-item folder anatomy (`zerolang-manifest-v2`,
+ * `kind`, `src/<arch>/`, `contracts/`, `proof/` auto-discovery) and the polyglot
+ * TS/Python test runner (`zero test --scripts` + `zero.load` routine harness).
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import {
+  MANIFEST_SCHEMA_V2,
+  type CatalogItemKind,
+  type ManifestFileEntry,
+} from "../src/catalog/schema.ts";
+import { computeBundleDigest, sha256Buffer, validateBundleDir } from "../src/catalog/validate.ts";
+import { discoverAnatomyProofTarget } from "../src/experimental/prove/anatomy.ts";
+import { runProjectTestScripts } from "../src/test-runner/scripts.ts";
+import { zero } from "../packages/zerolang-test/index.ts";
+import { ROOT } from "./harness.ts";
+
+function runZero(args: readonly string[], env: Record<string, string> = {}, timeoutMs = 60_000) {
+  const res = spawnSync(process.execPath, [join(ROOT, "src/cli.ts"), ...args], {
+    cwd: ROOT,
+    env: { ...process.env, ...env },
+    encoding: "utf8",
+    timeout: timeoutMs,
+  });
+  return { status: res.status ?? -1, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+}
+
+function makeManifestV2(
+  dir: string,
+  kind: CatalogItemKind,
+  id: string,
+  version: string,
+  relFiles: readonly string[],
+): void {
+  const filesMap: Record<string, string> = {};
+  const entries: ManifestFileEntry[] = [];
+  for (const rel of relFiles) {
+    const dig = sha256Buffer(readFileSync(join(dir, rel)));
+    filesMap[rel] = dig;
+    entries.push({ path: rel, sha256: dig });
+  }
+  const bundleDigest = computeBundleDigest(entries, kind);
+  writeFileSync(
+    join(dir, "manifest.json"),
+    JSON.stringify(
+      {
+        schema: MANIFEST_SCHEMA_V2,
+        kind,
+        id,
+        version,
+        files: filesMap,
+        bundle_digest: bundleDigest,
+      },
+      null,
+      2,
+    ) + "\n",
+    "utf8",
+  );
+}
+
+test("zerolang-manifest-v2 validates routine/set/data/program kinds and binds kind into bundle_digest", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-anatomy-v2-"));
+  try {
+    mkdirSync(join(tmp, "src/x86_64"), { recursive: true });
+    mkdirSync(join(tmp, "src/aarch64"), { recursive: true });
+    mkdirSync(join(tmp, "src/wasm32"), { recursive: true });
+    mkdirSync(join(tmp, "contracts"), { recursive: true });
+    mkdirSync(join(tmp, "proof/x86_64"), { recursive: true });
+    mkdirSync(join(tmp, "tests"), { recursive: true });
+
+    writeFileSync(join(tmp, "intent.md"), "# demo\n\nPlain freeform prose.\n", "utf8");
+    copyFileSync(
+      join(ROOT, "test/experimental/fixtures/prove/0grep-is_ascii_word_byte.spec.json"),
+      join(tmp, "spec.json"),
+    );
+    copyFileSync(
+      join(ROOT, "test/experimental/fixtures/prove/0grep-is_ascii_word_byte.hex"),
+      join(tmp, "src/x86_64/is_ascii_word_byte.hex"),
+    );
+    copyFileSync(
+      join(ROOT, "test/experimental/fixtures/prove/0grep-is_ascii_word_byte.x86_64.proof.json"),
+      join(tmp, "proof/x86_64/is_ascii_word_byte.proof.json"),
+    );
+    writeFileSync(join(tmp, "tests/public.json"), '{"schema":"zerolang-tests-v1","cases":[]}\n', "utf8");
+
+    const relFiles = [
+      "intent.md",
+      "spec.json",
+      "src/x86_64/is_ascii_word_byte.hex",
+      "proof/x86_64/is_ascii_word_byte.proof.json",
+      "tests/public.json",
+    ];
+    makeManifestV2(tmp, "program", "demo-grep", "0.1.0", relFiles);
+
+    const valid = validateBundleDir(tmp);
+    assert.equal(valid.ok, true, JSON.stringify(valid));
+    assert.equal(valid.kind, "program");
+    assert.equal(valid.checkedFiles, relFiles.length);
+
+    // Tampering `kind` from "program" -> "set" without recomputing `bundle_digest` must fail closed!
+    const mRaw = readFileSync(join(tmp, "manifest.json"), "utf8");
+    writeFileSync(join(tmp, "manifest.json"), mRaw.replace('"kind": "program"', '"kind": "set"').replace('"id": "demo-grep"', '"id": "demo/grep"'), "utf8");
+    const tampered = validateBundleDir(tmp);
+    assert.equal(tampered.ok, false);
+    assert.equal(tampered.code, "catalog-digest-mismatch");
+    assert.ok(tampered.errors.some((e) => e.path === "manifest.bundle_digest"));
+
+    // Unsafe path traversal in manifest.files must fail closed!
+    writeFileSync(
+      join(tmp, "manifest.json"),
+      JSON.stringify({
+        schema: MANIFEST_SCHEMA_V2,
+        kind: "program",
+        id: "demo-grep",
+        version: "0.1.0",
+        files: {
+          "intent.md": sha256Buffer(readFileSync(join(tmp, "intent.md"))),
+          "src/x86_64/../escape.hex": sha256Buffer(Buffer.from("c3")),
+        },
+        bundle_digest: "sha256:" + "0".repeat(64),
+      }),
+      "utf8",
+    );
+    const unsafe = validateBundleDir(tmp);
+    assert.equal(unsafe.ok, false);
+    assert.ok(unsafe.errors.some((e) => e.message.includes("unsafe")));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("zero --experimental=prove prove auto-discovers src/<arch>/, spec.json, contracts/, and proof/<arch>/", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-anatomy-prove-"));
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  try {
+    mkdirSync(join(tmp, "src/x86_64"), { recursive: true });
+    mkdirSync(join(tmp, "contracts"), { recursive: true });
+    mkdirSync(join(tmp, "proof/x86_64"), { recursive: true });
+
+    writeFileSync(join(tmp, "intent.md"), "# memchr-v2\n\nFind first matching byte.\n", "utf8");
+    copyFileSync(join(ROOT, "catalog/core/memchr@0.0.0/x86_64/code.hex"), join(tmp, "src/x86_64/memchr.hex"));
+    copyFileSync(join(ROOT, "catalog/core/memchr@0.0.0/contract.json"), join(tmp, "contracts/memchr.json"));
+    copyFileSync(join(ROOT, "test/experimental/fixtures/prove/core-memchr.spec.json"), join(tmp, "spec.json"));
+    copyFileSync(join(ROOT, "test/experimental/fixtures/prove/core-memchr.x86_64.proof.json"), join(tmp, "proof/x86_64/memchr.proof.json"));
+
+    makeManifestV2(tmp, "routine", "core/memchr", "0.0.1", [
+      "intent.md",
+      "spec.json",
+      "contracts/memchr.json",
+      "src/x86_64/memchr.hex",
+      "proof/x86_64/memchr.proof.json",
+    ]);
+
+    // 1. Discovery API resolves everything from `--dir` alone (no `--hex`, `--spec`, `--contract`, `--hints`)!
+    const disc = discoverAnatomyProofTarget({
+      dir: tmp,
+      hexPath: null,
+      specPath: null,
+      contractPath: null,
+      hintsPath: null,
+      arch: "x86_64",
+      routine: null,
+    });
+    assert.equal(disc.ok, true, JSON.stringify(disc));
+    if (disc.ok) {
+      assert.equal(disc.manifestKind, "routine");
+      assert.equal(disc.autoDiscoveredHints, true);
+      assert.ok(disc.hexPath.endsWith("src/x86_64/memchr.hex"));
+      assert.ok(disc.contractPath !== null && disc.contractPath.endsWith("contracts/memchr.json"));
+      assert.ok(disc.hintsPath !== null && disc.hintsPath.endsWith("proof/x86_64/memchr.proof.json"));
+    }
+
+    // 2. End-to-end CLI `zero --experimental=prove prove --dir <tmp>` proves without passing --hints/--contract/--spec!
+    const args = ["--experimental=prove", "prove", "--dir", tmp, "--arch", "x86_64", "--timeout-ms", "30000"];
+    if (hasZ3) args.push("--solver", "z3");
+    else args.push("--solver", "none");
+    const cliDir = runZero(args);
+    assert.equal(cliDir.status, 0, cliDir.stdout + cliDir.stderr);
+    const parsedDir = JSON.parse(cliDir.stdout) as { ok: boolean; verdict: string; vcs: unknown[] };
+    assert.equal(parsedDir.ok, true);
+    assert.equal(parsedDir.verdict, hasZ3 ? "PROVED" : "EMITTED");
+    assert.ok(parsedDir.vcs.length >= 4);
+
+    // 3. Passing only `--hex <tmp>/src/x86_64/memchr.hex` auto-discovers `spec.json`, `contracts/memchr.json`, and `proof/x86_64/memchr.proof.json`!
+    const argsHex = [
+      "--experimental=prove", "prove",
+      "--hex", join(tmp, "src/x86_64/memchr.hex"),
+      "--solver", "none",
+    ];
+    const cliHex = runZero(argsHex);
+    assert.equal(cliHex.status, 0, cliHex.stdout + cliHex.stderr);
+    assert.equal((JSON.parse(cliHex.stdout) as { verdict: string }).verdict, "EMITTED");
+
+    // 4. Negative check: symlinked proof hints file is NOT followed / auto-discovered!
+    const outsideHint = join(tmpdir(), `zerolang-outside-hint-${String(Date.now())}.json`);
+    writeFileSync(outsideHint, readFileSync(join(tmp, "proof/x86_64/memchr.proof.json"), "utf8"), "utf8");
+    try {
+      rmSync(join(tmp, "proof/x86_64/memchr.proof.json"));
+      symlinkSync(outsideHint, join(tmp, "proof/x86_64/memchr.proof.json"));
+      const discSym = discoverAnatomyProofTarget({
+        dir: tmp,
+        hexPath: null,
+        specPath: null,
+        contractPath: null,
+        hintsPath: null,
+        arch: "x86_64",
+        routine: null,
+      });
+      assert.equal(discSym.ok, true);
+      if (discSym.ok) {
+        assert.equal(discSym.hintsPath, null, "symlinked proof hints must never be auto-discovered");
+      }
+    } finally {
+      rmSync(outsideHint, { force: true });
+    }
+
+    // 5. Negative check: ambiguous multiple .hex files without `--routine` fails closed!
+    writeFileSync(join(tmp, "src/x86_64/other.hex"), "c3\n", "utf8");
+    const discAmb = discoverAnatomyProofTarget({
+      dir: tmp,
+      hexPath: null,
+      specPath: null,
+      contractPath: null,
+      hintsPath: null,
+      arch: "x86_64",
+      routine: null,
+    });
+    assert.equal(discAmb.ok, false);
+    if (!discAmb.ok) assert.equal(discAmb.code, "anatomy-ambiguous-routine");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("zero.load and zero test --scripts run TypeScript (node:test) and Python (unittest/pytest) suites with guard pages and zero compile step", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-scripts-test-"));
+  try {
+    mkdirSync(join(tmp, "src/aarch64"), { recursive: true });
+    mkdirSync(join(tmp, "tests"), { recursive: true });
+
+    // Real verified AArch64 leaf routine: if len == 0 return 0, else return input[0] + len
+    //   0000: 81 00 00 b4  ; cbz x1, +16 (to 0x0010)
+    //   0004: 02 00 40 39  ; ldrb w2, [x0]
+    //   0008: 40 00 01 8b  ; add x0, x2, x1
+    //   000c: c0 03 5f d6  ; ret
+    //   0010: 00 00 80 d2  ; mov x0, #0
+    //   0014: c0 03 5f d6  ; ret
+    const hexRel = "src/aarch64/first_plus_len.hex";
+    writeFileSync(
+      join(tmp, hexRel),
+      [
+        "; first_plus_len: returns 0 if len == 0, else input[0] + len (verified AArch64 leaf)",
+        "0000: 81 00 00 b4",
+        "0004: 02 00 40 39",
+        "0008: 40 00 01 8b",
+        "000c: c0 03 5f d6",
+        "0010: 00 00 80 d2",
+        "0014: c0 03 5f d6",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    // Unchecked routine (for verifying both default verifyLeaf refusal AND guard-page fault under unverified: true)
+    const rawOobRel = "src/aarch64/raw_load.hex";
+    writeFileSync(
+      join(tmp, rawOobRel),
+      [
+        "; raw_load: unguarded ldrb w0, [x0]; ret",
+        "0000: 00 00 40 39",
+        "0004: c0 03 5f d6",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(join(tmp, "intent.md"), "# first_plus_len\n\nReturns 0 if empty, else input[0] + len.\n", "utf8");
+    makeManifestV2(tmp, "program", "first-plus-len", "0.0.1", ["intent.md", hexRel, rawOobRel]);
+
+    // 1. Direct TS `zero.load(hexPath, routineLabel)` call with verifyLeaf + guard pages + observedReads tracking!
+    const fn = zero.load(join(tmp, hexRel), {
+      label: "first_plus_len",
+      arch: "linux-aarch64",
+      trackAccesses: true,
+    });
+    assert.equal(fn.label, "first_plus_len");
+    assert.equal(fn.offset, 0);
+    assert.equal(fn.codeBytes, 24);
+
+    const res = fn(Buffer.from("Axyz")); // 'A' = 0x41 (65) + 4 = 69 = 0x45
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(res.verified, true);
+    assert.equal(res.outcome, "returned");
+    assert.equal(res.fault, null);
+    assert.equal(res.result, "0x45");
+    assert.equal(res.regs.x0, "0x45");
+    assert.ok(res.mappedBounds.some((r) => r.guardPages), "expected guard pages in mappedBounds");
+    assert.ok(res.observedReads.length >= 1, "expected tracked memory read on ldrb");
+    assert.equal(res.observedWrites.length, 0);
+
+    // Safe empty input returns 0 cleanly
+    const emptyRes = fn(Buffer.alloc(0));
+    assert.equal(emptyRes.ok, true);
+    assert.equal(emptyRes.result, "0x0");
+
+    // Unguarded routine is refused by verifyLeaf by default, and traps on guard page under lab `unverified: true`!
+    const refusedRaw = zero.load(join(tmp, rawOobRel), { label: "raw_load", arch: "linux-aarch64" })(Buffer.from("A"));
+    assert.equal(refusedRaw.ok, false);
+    assert.equal(refusedRaw.error, "unverified");
+
+    const oob = zero.load(join(tmp, rawOobRel), { label: "raw_load", arch: "linux-aarch64", unverified: true })(Buffer.alloc(0));
+    assert.equal(oob.ok, false);
+    assert.equal(oob.outcome, "fault");
+    assert.ok(oob.fault !== null);
+
+    // 2. Write BOTH a TypeScript test (`tests/routine.test.ts`) AND a Python test (`tests/test_routine.py`)!
+    const tsHarnessPath = join(ROOT, "packages/zerolang-test/index.ts").replaceAll("\\", "/");
+    writeFileSync(
+      join(tmp, "tests/routine.test.ts"),
+      [
+        'import assert from "node:assert/strict";',
+        'import test from "node:test";',
+        `import { zero } from ${JSON.stringify(tsHarnessPath)};`,
+        "",
+        'const fn = zero.load("src/aarch64/first_plus_len.hex", { label: "first_plus_len", arch: "linux-aarch64", trackAccesses: true });',
+        'test("TS routine harness computes input[0] + len", () => {',
+        '  const r = fn(Buffer.from("B12")); // 0x42 + 3 = 0x45',
+        "  assert.equal(r.ok, true);",
+        "  assert.equal(r.verified, true);",
+        '  assert.equal(r.result, "0x45");',
+        "  assert.ok(r.observedReads.length >= 1);",
+        "});",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    writeFileSync(
+      join(tmp, "tests/test_routine.py"),
+      [
+        "import unittest",
+        "import zerolang",
+        "",
+        "class TestFirstPlusLen(unittest.TestCase):",
+        "    def test_first_plus_len(self):",
+        '        fn = zerolang.load("src/aarch64/first_plus_len.hex", "first_plus_len", arch="linux-aarch64", track_accesses=True)',
+        '        r = fn(b"C1234")  # 0x43 + 5 = 0x48',
+        "        self.assertTrue(r.ok)",
+        "        self.assertTrue(r.verified)",
+        '        self.assertEqual(r.result, "0x48")',
+        "        self.assertGreaterEqual(len(r.observed_reads), 1)",
+        "        self.assertEqual(len(r.observed_writes), 0)",
+        "",
+        "    def test_unguarded_empty_input_faults_on_guard_page(self):",
+        '        fn = zerolang.load("src/aarch64/raw_load.hex", "raw_load", arch="linux-aarch64", unverified=True)',
+        '        r = fn(b"")',
+        "        self.assertFalse(r.ok)",
+        '        self.assertEqual(r.outcome, "fault")',
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    // 3. Run `zero test --dir <tmp>` (anatomy directory auto-dispatches to TS + Python script runner!)
+    const cliTest = runZero(["test", "--dir", tmp]);
+    assert.equal(cliTest.status, 0, cliTest.stdout + cliTest.stderr);
+    const report = JSON.parse(cliTest.stdout) as {
+      ok: boolean;
+      mode: string;
+      passed: number;
+      failed: number;
+      suites: { path: string; runner: string; ok: boolean }[];
+    };
+    assert.equal(report.ok, true);
+    assert.equal(report.mode, "scripts");
+    assert.equal(report.passed, 2);
+    assert.equal(report.failed, 0);
+    assert.deepEqual(
+      report.suites.map((s) => s.path),
+      ["tests/routine.test.ts", "tests/test_routine.py"],
+    );
+
+    // 4. Negative check: a failing test script causes `zero test --scripts` to exit 1 with failed: 1!
+    writeFileSync(
+      join(tmp, "tests/fail.test.ts"),
+      'import assert from "node:assert/strict"; import test from "node:test"; test("fails", () => { assert.equal(1, 2); });\n',
+      "utf8",
+    );
+    const cliFail = runZero(["test", "--scripts", "--dir", tmp]);
+    assert.equal(cliFail.status, 1);
+    const failRep = JSON.parse(cliFail.stdout) as { ok: boolean; code: string; failed: number };
+    assert.equal(failRep.ok, false);
+    assert.equal(failRep.code, "test-scripts-failed");
+    assert.equal(failRep.failed, 1);
+    rmSync(join(tmp, "tests/fail.test.ts"));
+
+    // 5. Negative check: symlinked test script inside tests/ fails closed with `test-script-unsafe`!
+    const outsideScript = join(tmpdir(), `zerolang-outside-${String(Date.now())}.test.ts`);
+    writeFileSync(outsideScript, 'import test from "node:test"; test("bad", () => {});\n', "utf8");
+    try {
+      symlinkSync(outsideScript, join(tmp, "tests/escape.test.ts"));
+      const symRep = runProjectTestScripts(tmp);
+      assert.equal(symRep.ok, false);
+      assert.equal(symRep.code, "test-script-unsafe");
+    } finally {
+      rmSync(outsideScript, { force: true });
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

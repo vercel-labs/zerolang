@@ -923,8 +923,15 @@ catalog/<group>/<name>@<version>/
 - Three places carry the version, and they hold the same string: the directory name, `version` in
   `contract.json`, and `version` in `manifest.json`.
 - `manifest.json` lists a SHA-256 digest for each file in the bundle and seals the list in
-  `bundle_digest`, the SHA-256 of the `<path> <sha256>\n` lines sorted by path. A new version is a
-  new bundle with new digests.
+  `bundle_digest`. Existing `zerolang-manifest-v1` bundles (`@0.0.0`) have implicit `kind: "routine"`
+  and hash the `<path> <sha256>\n` lines sorted by path. `zerolang-manifest-v2` adds a required
+  `kind` field (`"routine"`, `"set"`, `"data"`, or `"program"`), prepends `kind <value>\n` before
+  the sorted `<path> <sha256>\n` lines in `bundle_digest`, and accepts the unified anatomy layout:
+  `intent.md`, `spec.json` / `specs/<name>.spec.json`, `contract.json` / `contracts/<name>.json`,
+  `src/(x86_64|aarch64|wasm32)/<name>.hex`, `proof/(x86_64|aarch64|wasm32)/<name>.proof.json`,
+  and `tests/public.json` (with optional author scripts `tests/*.test.ts`, `tests/test_*.py` run via
+  `zero test --scripts` using fixed `node --test` and `pytest`/`python3 -m unittest` dispatch;
+  author test scripts never grade evaluator receipts). A new version is a new bundle with new digests.
 - The bundle holds bytes only: no source language and no compiled C stub.
 - The address book records `<name>@<semver>` with its SHA-256 digest and the pinned
   image-relative address it occupies in a profile.

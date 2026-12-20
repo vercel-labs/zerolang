@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { MAX_JSON_CHARS } from "../../catalog/json.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
+import { discoverAnatomyProofTarget } from "./anatomy.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
 import { parseProofHints, type ProofHints } from "./hints.ts";
@@ -309,18 +310,26 @@ function writeSmtFileSafe(dirPath: string, vcName: string, content: string): boo
 
 function runProve(args: readonly string[]): ExperimentalResult {
   const flags = parseFlags(args);
-  const hexPath = flagValue(flags, "hex");
-  if (hexPath === null || hexPath.length === 0) {
-    return usageError("missing required --hex <path>");
+  const discovered = discoverAnatomyProofTarget({
+    dir: flagValue(flags, "dir"),
+    hexPath: flagValue(flags, "hex"),
+    specPath: flagValue(flags, "spec"),
+    contractPath: flagValue(flags, "contract"),
+    hintsPath: flagValue(flags, "hints"),
+    arch: flagValue(flags, "arch"),
+    routine: flagValue(flags, "routine"),
+  });
+  if (!discovered.ok) {
+    return discovered.code === "usage"
+      ? usageError(discovered.message)
+      : jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: discovered.code, message: discovered.message }));
   }
-  const specPath = flagValue(flags, "spec");
-  if (specPath === null || specPath.length === 0) {
-    return usageError("missing required --spec <path>");
-  }
+  const hexPath = discovered.hexPath;
+  const specPath = discovered.specPath;
   const specFile = readBoundedUtf8(specPath, "spec");
   if (!specFile.ok) return specFile.result;
 
-  const contractPath = flagValue(flags, "contract");
+  const contractPath = discovered.contractPath;
   let contractText: string | null = null;
   if (contractPath !== null && contractPath.length > 0) {
     const cFile = readBoundedUtf8(contractPath, "contract");
@@ -334,7 +343,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
 
   let hints: ProofHints | null = null;
   let hintsSha256: string | null = null;
-  const hintsPath = flagValue(flags, "hints");
+  const hintsPath = discovered.hintsPath;
   if (hintsPath !== null && hintsPath.length > 0) {
     const hFile = readBoundedUtf8(hintsPath, "hints");
     if (!hFile.ok) return hFile.result;
