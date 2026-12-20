@@ -14,7 +14,7 @@
 
 import { createHash } from "node:crypto";
 import { decodeLeaf, type DecodedInsn, type MemAccess } from "../../verify/decode-x64.ts";
-import { MAX_CUTPOINTS, canonicalX64RegBase, isValidX64Flag, subRegForSort, type HintInvariant, type ProofHints } from "./hints.ts";
+import { MAX_CUTPOINTS, canonicalX64RegBase, subRegForSort, validateX64LocForSort, type HintInvariant, type ProofHints } from "./hints.ts";
 import type { RoutineSpec, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, U65 } from "./types.ts";
 
 export type SmtVcKind = "non_vacuity" | "proof";
@@ -1037,8 +1037,10 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): string | null {
       ctx.nextQuantId.n += 1;
       return "(forall ((" + fa + " (_ BitVec 64))) (=> (or (bvult " + fa + " " + wLo + ") (bvuge " + fa + " " + wHi + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))";
     }
-    case "reg":
+    case "reg": {
+      if (!validateX64LocForSort(expr.name, expr.sort, false).ok) return null;
       return readReg(ctx.curState, expr.name);
+    }
     case "flag": {
       if (expr.name === "cf") return ctx.curState.cf;
       if (expr.name === "zf") return ctx.curState.zf;
@@ -1109,9 +1111,6 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
         chosenReg = expectedReg;
       }
     } else if (hintReg !== undefined) {
-      if (canonicalX64RegBase(hintReg) === null) {
-        return { ok: false, code: "prove-invalid-bindings", message: `invalid hint register '${hintReg}' for parameter '${p.name}'` };
-      }
       chosenReg = hintReg;
     } else if (i < ABI_PARAM_REGS.length) {
       chosenReg = subRegForSort(ABI_PARAM_REGS[i] as string, pSort);
@@ -1123,10 +1122,15 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
       };
     }
 
-    const base = canonicalX64RegBase(chosenReg);
-    if (base === null) {
-      return { ok: false, code: "prove-invalid-bindings", message: `invalid register '${chosenReg}' for parameter '${p.name}'` };
+    const sortCheck = validateX64LocForSort(chosenReg, pSort, false);
+    if (!sortCheck.ok) {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `parameter '${p.name}': ${sortCheck.message}`,
+      };
     }
+    const base = canonicalX64RegBase(chosenReg) as string;
     const prevParam = usedParamBases.get(base);
     if (prevParam !== undefined) {
       return {
@@ -1165,10 +1169,13 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
         chosenLoc = expectedLoc;
       }
     } else if (hintLoc !== undefined) {
-      if (!isValidX64Flag(hintLoc) && canonicalX64RegBase(hintLoc) === null) {
-        return { ok: false, code: "prove-invalid-bindings", message: `invalid hint return location '${hintLoc}' for result '${r.name}'` };
-      }
       chosenLoc = hintLoc;
+    } else if (r.sort === "bool") {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `bool result '${r.name}' requires an explicit flag ret_binding (cf, zf, sf, of)`,
+      };
     } else if (i < ABI_RET_REGS.length) {
       chosenLoc = subRegForSort(ABI_RET_REGS[i] as string, r.sort);
     } else {
@@ -1179,7 +1186,15 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
       };
     }
 
-    const locKey = isValidX64Flag(chosenLoc) ? "flag:" + chosenLoc : "reg:" + (canonicalX64RegBase(chosenLoc) as string);
+    const retSortCheck = validateX64LocForSort(chosenLoc, r.sort, true);
+    if (!retSortCheck.ok) {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `result '${r.name}': ${retSortCheck.message}`,
+      };
+    }
+    const locKey = retSortCheck.key;
     const prevRet = usedRetLocs.get(locKey);
     if (prevRet !== undefined) {
       return {

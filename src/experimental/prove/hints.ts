@@ -121,6 +121,46 @@ export function subRegForSort(base64: string, sort: SpecSort): string {
   return base64;
 }
 
+/**
+ * Validate that an x86-64 register or flag location matches a spec sort exactly
+ * (both bit-width and low-byte subregister spelling; flags are allowed only for `bool` when `allowFlags` is true).
+ */
+export function validateX64LocForSort(
+  loc: string,
+  sort: SpecSort,
+  allowFlags: boolean,
+): { ok: true; key: string } | { ok: false; message: string } {
+  if (sort === "bool") {
+    if (allowFlags && isValidX64Flag(loc)) {
+      return { ok: true, key: "flag:" + loc };
+    }
+    return {
+      ok: false,
+      message: allowFlags
+        ? `sort 'bool' requires an x86-64 flag (cf, zf, sf, of), got '${loc}'`
+        : `sort 'bool' cannot bind to register '${loc}'`,
+    };
+  }
+  if (sort !== "u8" && sort !== "u32" && sort !== "u64") {
+    return { ok: false, message: `unsupported x86-64 binding sort '${sort}'` };
+  }
+  if (isValidX64Flag(loc)) {
+    return { ok: false, message: `sort '${sort}' requires an x86-64 GPR, not flag '${loc}'` };
+  }
+  const base = canonicalX64RegBase(loc);
+  if (!isValidX64Reg(loc) || base === null) {
+    return { ok: false, message: `'${loc}' is not a valid x86-64 GPR` };
+  }
+  const expected = subRegForSort(base, sort);
+  if (loc !== expected) {
+    return {
+      ok: false,
+      message: `register '${loc}' does not match sort '${sort}' (expected '${expected}' for '${base}')`,
+    };
+  }
+  return { ok: true, key: "reg:" + base };
+}
+
 type JsonObj = { kind: "obj"; keys: string[]; values: JsonValue[] };
 
 function asObj(v: JsonValue): JsonObj | null {
@@ -227,9 +267,10 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       }
       for (let j = 0; j < spec.params.length; j++) {
         const sp = spec.params[j] as RoutineSpec["params"][number];
-        if (sp.name === pname && sp.abiReg !== undefined) {
+        if (sp.name !== pname) continue;
+        const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
+        if (sp.abiReg !== undefined) {
           const cBase = canonicalX64RegBase(sp.abiReg);
-          const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
           const expectedReg = cBase !== null ? subRegForSort(cBase, pSort) : null;
           if (expectedReg !== null && rval !== expectedReg) {
             return {
@@ -239,6 +280,15 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
             };
           }
         }
+        const sortCheck = validateX64LocForSort(rval, pSort, false);
+        if (!sortCheck.ok) {
+          return {
+            ok: false,
+            code: "hints-reg-sort-mismatch",
+            message: `reg_bindings['${pname}']: ${sortCheck.message}`,
+          };
+        }
+        break;
       }
       seenParamBase.set(base, pname);
       regBindings.push({ param: pname, reg: rval });
@@ -273,7 +323,8 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       }
       for (let j = 0; j < spec.returns.length; j++) {
         const sr = spec.returns[j] as RoutineSpec["returns"][number];
-        if (sr.name === rname && sr.abiReg !== undefined) {
+        if (sr.name !== rname) continue;
+        if (sr.abiReg !== undefined) {
           const cBase = canonicalX64RegBase(sr.abiReg);
           const expectedLoc = cBase !== null ? subRegForSort(cBase, sr.sort) : null;
           if (expectedLoc !== null && lval !== expectedLoc) {
@@ -284,6 +335,15 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
             };
           }
         }
+        const sortCheck = validateX64LocForSort(lval, sr.sort, true);
+        if (!sortCheck.ok) {
+          return {
+            ok: false,
+            code: "hints-reg-sort-mismatch",
+            message: `ret_bindings['${rname}']: ${sortCheck.message}`,
+          };
+        }
+        break;
       }
       seenRetLoc.set(locKey, rname);
       retBindings.push({ result: rname, loc: lval });

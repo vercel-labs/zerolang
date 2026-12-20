@@ -1559,5 +1559,161 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
       );
       assert.equal(exactSubHint.ok, true);
     }
+
+    // Standalone specs (no --contract) must ALSO enforce exact register width / sort matching in both
+    // parseProofHints and emitX64ProofVcs, refusing false proofs and ill-sorted SMT2 before solver invocation.
+    const u64IdSpecRes = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "out", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "x" } }],
+      }),
+      null,
+    );
+    assert.equal(u64IdSpecRes.ok, true);
+    if (u64IdSpecRes.ok) {
+      // Repro 1: u64 identity with 8-bit hints {x: 'dil'}, {out: 'al'} on `40 88 f8 c3` (mov al, dil; ret)
+      const dilAlHints = parseProofHints(
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "linux-x86_64",
+          reg_bindings: { x: "dil" },
+          ret_bindings: { out: "al" },
+        }),
+        u64IdSpecRes.spec,
+      );
+      assert.equal(dilAlHints.ok, false);
+      if (!dilAlHints.ok) assert.equal(dilAlHints.code, "hints-reg-sort-mismatch");
+
+      const emDilAl = emitX64ProofVcs([0x40, 0x88, 0xf8, 0xc3], u64IdSpecRes.spec, {
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        regBindings: [{ param: "x", reg: "dil" }],
+        retBindings: [{ result: "out", loc: "al" }],
+        invariants: [],
+      });
+      assert.equal(emDilAl.ok, false);
+      if (!emDilAl.ok) assert.equal(emDilAl.code, "prove-invalid-bindings");
+
+      // Repro 2: u64 identity with 32-bit hints {x: 'edi'}, {out: 'eax'} on `89 f8 c3` (mov eax, edi; ret)
+      const ediEaxHints = parseProofHints(
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "linux-x86_64",
+          reg_bindings: { x: "edi" },
+          ret_bindings: { out: "eax" },
+        }),
+        u64IdSpecRes.spec,
+      );
+      assert.equal(ediEaxHints.ok, false);
+      if (!ediEaxHints.ok) assert.equal(ediEaxHints.code, "hints-reg-sort-mismatch");
+
+      const emEdiEax = emitX64ProofVcs([0x89, 0xf8, 0xc3], u64IdSpecRes.spec, {
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        regBindings: [{ param: "x", reg: "edi" }],
+        retBindings: [{ result: "out", loc: "eax" }],
+        invariants: [],
+      });
+      assert.equal(emEdiEax.ok, false);
+      if (!emEdiEax.ok) assert.equal(emEdiEax.code, "prove-invalid-bindings");
+
+      // u64 return bound to a flag (`zf`) must fail closed
+      const flagForU64 = parseProofHints(
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "linux-x86_64",
+          ret_bindings: { out: "zf" },
+        }),
+        u64IdSpecRes.spec,
+      );
+      assert.equal(flagForU64.ok, false);
+      if (!flagForU64.ok) assert.equal(flagForU64.code, "hints-reg-sort-mismatch");
+    }
+
+    // Repro 3: standalone ptr / u64 used in add bound to 'dil' must fail closed in validation (no ill-sorted SMT2)
+    const ptrAddSpecRes = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "n" },
+          { name: "n", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "out", sort: "u64" }],
+        requires: [],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "out" }, b: { op: "add", a: { op: "param", name: "p" }, b: { op: "param", name: "n" } } },
+        ],
+      }),
+      null,
+    );
+    assert.equal(ptrAddSpecRes.ok, true);
+    if (ptrAddSpecRes.ok) {
+      const ptrDilHints = parseProofHints(
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "linux-x86_64",
+          reg_bindings: { p: "dil", n: "rsi" },
+        }),
+        ptrAddSpecRes.spec,
+      );
+      assert.equal(ptrDilHints.ok, false);
+      if (!ptrDilHints.ok) assert.equal(ptrDilHints.code, "hints-reg-sort-mismatch");
+
+      const emPtrDil = emitX64ProofVcs(movRaxRdiRet, ptrAddSpecRes.spec, {
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        regBindings: [{ param: "p", reg: "dil" }, { param: "n", reg: "rsi" }],
+        retBindings: [],
+        invariants: [],
+      });
+      assert.equal(emPtrDil.ok, false);
+      if (!emPtrDil.ok) assert.equal(emPtrDil.code, "prove-invalid-bindings");
+    }
+
+    // Standalone bool return bound to a GPR (or missing explicit flag binding) and standalone u8 bound to `ah` must fail closed
+    const boolRetSpecRes = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "b", kind: "int", sort: "u8" }],
+        returns: [{ name: "ok", sort: "bool" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "ok" }, b: { op: "eq", a: { op: "param", name: "b" }, b: { op: "lit", sort: "u8", v: 0 } } }],
+      }),
+      null,
+    );
+    assert.equal(boolRetSpecRes.ok, true);
+    if (boolRetSpecRes.ok) {
+      const gprForBool = parseProofHints(
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "linux-x86_64",
+          reg_bindings: { b: "dil" },
+          ret_bindings: { ok: "al" },
+        }),
+        boolRetSpecRes.spec,
+      );
+      assert.equal(gprForBool.ok, false);
+      if (!gprForBool.ok) assert.equal(gprForBool.code, "hints-reg-sort-mismatch");
+
+      const ahForU8 = parseProofHints(
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "linux-x86_64",
+          reg_bindings: { b: "ah" },
+          ret_bindings: { ok: "zf" },
+        }),
+        boolRetSpecRes.spec,
+      );
+      assert.equal(ahForU8.ok, false);
+      if (!ahForU8.ok) assert.equal(ahForU8.code, "hints-reg-sort-mismatch");
+
+      // Default ABI return (`rax`) cannot bind a `bool` return without an explicit flag ret_binding
+      const emBoolNoFlag = emitX64ProofVcs([0xc3], boolRetSpecRes.spec, null);
+      assert.equal(emBoolNoFlag.ok, false);
+      if (!emBoolNoFlag.ok) assert.equal(emBoolNoFlag.code, "prove-invalid-bindings");
+    }
   }
 });
