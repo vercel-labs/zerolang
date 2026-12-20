@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.14.1
+
+<!-- release:start -->
+
+### Fixes
+
+- Fix `zero` crashing at startup on Windows when reading POSIX-only `fs.constants` flags (`O_NOFOLLOW`, `O_NONBLOCK`) ([#650](https://github.com/vercel-labs/zerolang/pull/650))
+- Fail closed on unproven arena, sub-register, division, and loop-counter facts in catalog verification and the wasm32 prover ([#646](https://github.com/vercel-labs/zerolang/pull/646))
+
+### Contributors
+
+- @ctate
+
+<!-- release:end -->
+
 ## 0.14.0
 
 <!-- release:start -->

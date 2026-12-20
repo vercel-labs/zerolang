@@ -7,7 +7,7 @@ related:
   - /docs/cli
 ---
 
-Install a prebuilt `zero` release binary (`0.14.0`) to run directly, or build from source to modify
+Install a prebuilt `zero` release binary (`0.14.1`) to run directly, or build from source to modify
 the repository and run the test, parity, and Zydis cross-check suites.
 
 ## Install a release binary
@@ -23,7 +23,7 @@ static `guest-exec` helper and installs it next to `zero`.
 
 | Environment variable | Default | Effect |
 | --- | --- | --- |
-| `ZEROLANG_VERSION` | latest release | Installs a specific release version without a leading `v` prefix (for example, `0.14.0`). |
+| `ZEROLANG_VERSION` | latest release | Installs a specific release version without a leading `v` prefix (for example, `0.14.1`). |
 | `ZEROLANG_PREFIX` | `$HOME/.zerolang` | Installs binaries into `$ZEROLANG_PREFIX/bin`. |
 | `ZEROLANG_REF` | unset | Clones the repository at that git ref and builds `dist/zero` from source instead of downloading a release. |
 | `ZEROLANG_REPO` | `vercel-labs/zerolang` | Overrides the GitHub repository slug. |
@@ -90,10 +90,10 @@ Verify the build:
 
 ```sh
 $ ./dist/zero --version --json
-{"name":"zero","version":"0.14.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"name":"zero","version":"0.14.1","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
-Without `--json`, `zero --version` prints `zero 0.14.0 (linux-x86_64)` and exits `0`. Place both
+Without `--json`, `zero --version` prints `zero 0.14.1 (linux-x86_64)` and exits `0`. Place both
 binaries on `PATH`:
 
 ```sh
