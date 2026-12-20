@@ -120,14 +120,16 @@ export function mulU64(a: U64Word, b: U64Word): U64Word {
   const b2 = b.hi & 0xffff;
   const b3 = (b.hi >>> 16) & 0xffff;
 
-  let c0 = a0 * b0;
-  let c1 = (c0 >>> 16) + a0 * b1 + a1 * b0;
-  c0 &= 0xffff;
-  let c2 = (c1 >>> 16) + a0 * b2 + a1 * b1 + a2 * b0;
-  c1 &= 0xffff;
-  let c3 = (c2 >>> 16) + a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0;
-  c2 &= 0xffff;
-  c3 &= 0xffff;
+  // Use Math.floor(c / 65536) and c % 65536 rather than `>>> 16` / `& 0xffff`,
+  // because limb sums like `a0*b2 + a1*b1 + a2*b0` can exceed 2^32 (up to ~1.7e10 < 2^53).
+  const s0 = a0 * b0;
+  const c0 = s0 % 65536;
+  const s1 = Math.floor(s0 / 65536) + a0 * b1 + a1 * b0;
+  const c1 = s1 % 65536;
+  const s2 = Math.floor(s1 / 65536) + a0 * b2 + a1 * b1 + a2 * b0;
+  const c2 = s2 % 65536;
+  const s3 = Math.floor(s2 / 65536) + a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0;
+  const c3 = s3 % 65536;
 
   const lo = (c0 | (c1 << 16)) >>> 0;
   const hi = (c2 | (c3 << 16)) >>> 0;
@@ -549,7 +551,11 @@ function applyFlags(state: X64ConcreteState, tmps: Map<number, U64Word>, spec: I
       state.flags.sf = signBit(mRes, spec.width);
       state.flags.pf = parityEven8(mRes.lo);
     } else if (spec.op === "shr" || spec.op === "sar") {
-      const lastOut = shrWidth(before, c - 1, spec.width);
+      // For `sar`, counts >= width still shift out copies of the original sign bit.
+      const lastOut =
+        spec.op === "sar"
+          ? sarWidth(before, c - 1, spec.width)
+          : shrWidth(before, c - 1, spec.width);
       state.flags.cf = (lastOut.lo & 1) !== 0;
       if (c === 1) state.flags.of = spec.op === "shr" ? signBit(before, spec.width) : false;
       state.flags.zf = isZeroWidth(mRes, spec.width);
@@ -596,14 +602,22 @@ function applyFlags(state: X64ConcreteState, tmps: Map<number, U64Word>, spec: I
       const b1 = (magR.lo >>> 16) & 0xffff;
       const b2 = magR.hi & 0xffff;
       const b3 = (magR.hi >>> 16) & 0xffff;
-      let p0 = a0 * b0;
-      let p1 = (p0 >>> 16) + a0 * b1 + a1 * b0; p0 &= 0xffff;
-      let p2 = (p1 >>> 16) + a0 * b2 + a1 * b1 + a2 * b0; p1 &= 0xffff;
-      let p3 = (p2 >>> 16) + a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0; p2 &= 0xffff;
-      let p4 = (p3 >>> 16) + a1 * b3 + a2 * b2 + a3 * b1; p3 &= 0xffff;
-      let p5 = (p4 >>> 16) + a2 * b3 + a3 * b2; p4 &= 0xffff;
-      let p6 = (p5 >>> 16) + a3 * b3; p5 &= 0xffff;
-      const hiNonZero = (p4 | p5 | p6) !== 0;
+      const s0 = a0 * b0;
+      const p0 = s0 % 65536;
+      const s1 = Math.floor(s0 / 65536) + a0 * b1 + a1 * b0;
+      const p1 = s1 % 65536;
+      const s2 = Math.floor(s1 / 65536) + a0 * b2 + a1 * b1 + a2 * b0;
+      const p2 = s2 % 65536;
+      const s3 = Math.floor(s2 / 65536) + a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0;
+      const p3 = s3 % 65536;
+      const s4 = Math.floor(s3 / 65536) + a1 * b3 + a2 * b2 + a3 * b1;
+      const p4 = s4 % 65536;
+      const s5 = Math.floor(s4 / 65536) + a2 * b3 + a3 * b2;
+      const p5 = s5 % 65536;
+      const s6 = Math.floor(s5 / 65536) + a3 * b3;
+      const p6 = s6 % 65536;
+      const p7 = Math.floor(s6 / 65536);
+      const hiNonZero = (p4 | p5 | p6 | p7) !== 0;
       const loNeg = (p3 & 0x8000) !== 0;
       const negProd = negL !== negR;
       const isMinI64 = negProd && p3 === 0x8000 && p2 === 0 && p1 === 0 && p0 === 0 && !hiNonZero;
@@ -671,10 +685,15 @@ export function evalX64Ir(lifted: LiftedInsn, state: X64ConcreteState): EvalStep
       case "pop": {
         const curRsp = next.regs[rspIdx] as U64Word;
         const loaded = loadMemWord(next, curRsp, stmt.width);
-        if (loaded === null || !writeRegPlace(next, stmt.dst, loaded)) {
+        if (loaded === null) {
           return { ok: false, code: "ir-eval-fault", message: `stack fault on pop at offset ${String(lifted.offset)}` };
         }
+        // Architectural x86-64 rule: `rsp` increments before writing `dst`, so `pop rsp`
+        // leaves `rsp` holding the popped stack value rather than `old_rsp + 8`.
         next.regs[rspIdx] = addU64(curRsp, u64FromLoHi(stmt.width, 0));
+        if (!writeRegPlace(next, stmt.dst, loaded)) {
+          return { ok: false, code: "ir-eval-fault", message: `stack fault on pop at offset ${String(lifted.offset)}` };
+        }
         break;
       }
       case "branch":

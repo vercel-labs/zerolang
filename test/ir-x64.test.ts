@@ -422,3 +422,84 @@ test("step2 negative: assertLifterMatchesDecoder detects mismatched writesRegs, 
   assert.equal(nopDerived.flagEffect, "none");
   assert.equal(nopDerived.stackDelta, 0);
 });
+
+test("step2 evaluator edge cases: cmovcc unconditional load, >2^32 mul limb carries, pop rsp, and wide sar CF", () => {
+  // 1. `cmove rax, [rdi]` with ZF=0 and out-of-bounds `rdi` must still fault on the memory load.
+  {
+    const insns = decodeHexBytes("48 0f 44 07"); // cmove rax, [rdi]
+    const lifted = liftAndCheckX64(insns);
+    assert.equal(lifted.ok, true);
+    const st = createConcreteState(256);
+    st.flags.zf = false;
+    writeRegPlace(st, { reg: "rdi", width: 64, sub: "full64" }, u64FromLoHi(0xdeadbeef, 0));
+    const res = evalX64Ir(lifted.lifted[0]!, st);
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "ir-eval-fault");
+  }
+
+  // 2. 64-bit `imul` with limb sums exceeding 2^32 (`(-1) * (-1) = 1`, `(-65536) * (-65536) = 2^32`, overflow case).
+  {
+    const insns = decodeHexBytes("48 0f af c1"); // imul rax, rcx
+    const lifted = liftAndCheckX64(insns);
+    assert.equal(lifted.ok, true);
+
+    const st1 = createConcreteState(256);
+    writeRegPlace(st1, { reg: "rax", width: 64, sub: "full64" }, u64FromLoHi(0xffffffff, 0xffffffff));
+    writeRegPlace(st1, { reg: "rcx", width: 64, sub: "full64" }, u64FromLoHi(0xffffffff, 0xffffffff));
+    const r1 = evalX64Ir(lifted.lifted[0]!, st1);
+    assert.equal(r1.ok, true);
+    assert.deepEqual(r1.state.regs[gprIndex("rax")], u64FromLoHi(1, 0));
+    assert.equal(r1.state.flags.cf, false);
+    assert.equal(r1.state.flags.of, false);
+
+    // 0xffff_ffff_ffff_0000 (-65536) * 0xffff_ffff_ffff_0000 (-65536) = 0x0000_0001_0000_0000
+    const st2 = createConcreteState(256);
+    writeRegPlace(st2, { reg: "rax", width: 64, sub: "full64" }, u64FromLoHi(0xffff0000, 0xffffffff));
+    writeRegPlace(st2, { reg: "rcx", width: 64, sub: "full64" }, u64FromLoHi(0xffff0000, 0xffffffff));
+    const r2 = evalX64Ir(lifted.lifted[0]!, st2);
+    assert.equal(r2.ok, true);
+    assert.deepEqual(r2.state.regs[gprIndex("rax")], u64FromLoHi(0, 1));
+    assert.equal(r2.state.flags.cf, false);
+    assert.equal(r2.state.flags.of, false);
+
+    // 0x7fff_ffff_ffff_ffff * 0x7fff_ffff_ffff_ffff: low 64 bits = 1, signed overflow = true!
+    const st3 = createConcreteState(256);
+    writeRegPlace(st3, { reg: "rax", width: 64, sub: "full64" }, u64FromLoHi(0xffffffff, 0x7fffffff));
+    writeRegPlace(st3, { reg: "rcx", width: 64, sub: "full64" }, u64FromLoHi(0xffffffff, 0x7fffffff));
+    const r3 = evalX64Ir(lifted.lifted[0]!, st3);
+    assert.equal(r3.ok, true);
+    assert.deepEqual(r3.state.regs[gprIndex("rax")], u64FromLoHi(1, 0));
+    assert.equal(r3.state.flags.cf, true);
+    assert.equal(r3.state.flags.of, true);
+  }
+
+  // 3. `pop rsp` leaves `rsp` with the popped stack value rather than `old_rsp + 8`.
+  {
+    const insns = decodeHexBytes("5c"); // pop rsp
+    const lifted = liftAndCheckX64(insns);
+    assert.equal(lifted.ok, true);
+    const st = createConcreteState(256);
+    const curRsp = st.regs[gprIndex("rsp")]!;
+    const off = curRsp.lo - st.memBase.lo;
+    const dv = new DataView(st.mem.buffer);
+    dv.setUint32(off, 0x00010040, true);
+    dv.setUint32(off + 4, 0, true);
+    const res = evalX64Ir(lifted.lifted[0]!, st);
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.state.regs[gprIndex("rsp")], u64FromLoHi(0x00010040, 0));
+  }
+
+  // 4. 8-bit `sar al, 9` on negative `0x80` sets `al = 0xff` and `CF = 1`.
+  {
+    const insns = decodeHexBytes("c0 f8 09"); // sar al, 9
+    const lifted = liftAndCheckX64(insns);
+    assert.equal(lifted.ok, true);
+    const st = createConcreteState(256);
+    writeRegPlace(st, { reg: "rax", width: 8, sub: "low8" }, u64FromLoHi(0x80, 0));
+    st.flags.cf = false;
+    const res = evalX64Ir(lifted.lifted[0]!, st);
+    assert.equal(res.ok, true);
+    assert.deepEqual(readRegPlace(res.state, { reg: "rax", width: 8, sub: "low8" }), u64FromLoHi(0xff, 0));
+    assert.equal(res.state.flags.cf, true);
+  }
+});

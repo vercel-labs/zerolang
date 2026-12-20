@@ -382,11 +382,20 @@ export function liftX64Insn(insn: DecodedInsn): LiftedInsn {
       srcExpr = { kind: "load", addr: memToAddr(mem, nextOffset), width: mem.width };
     }
     if (srcExpr !== null) {
+      // Architectural x86-64 rule: `cmovcc dst, [mem]` always reads the memory operand
+      // unconditionally (faulting on an invalid address even when `cc` is false).
       return makeExact(insn, [
+        { kind: "let", id: 0, width: w, expr: srcExpr },
         {
           kind: "writeReg",
           place: dst,
-          value: { kind: "select", width: w, cc: insn.condition, ifTrue: srcExpr, ifFalse: { kind: "reg", place: dst } },
+          value: {
+            kind: "select",
+            width: w,
+            cc: insn.condition,
+            ifTrue: { kind: "tmp", id: 0, width: w },
+            ifFalse: { kind: "reg", place: dst },
+          },
         },
       ]);
     }
