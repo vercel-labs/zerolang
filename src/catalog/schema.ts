@@ -75,14 +75,25 @@ export type TerminationKind =
   | "straight_line"
   | "bounded_loop"
   | "nested_bounded_loop"
+  | "bounded_recursion"
   | "os_blocking";
 
 export const TERMINATION_KINDS: readonly TerminationKind[] = [
   "straight_line",
   "bounded_loop",
   "nested_bounded_loop",
+  "bounded_recursion",
   "os_blocking",
 ];
+
+export const MAX_RECURSION_DEPTH = 64;
+
+export type RecursionSpec = {
+  /** Strictly decreasing non-negative integer parameter register (e.g. "rdi"). */
+  measure_reg: string;
+  /** Static upper bound on recursion depth (nested calls), in [1, 64]. */
+  max_depth: number;
+};
 
 export type SpanExpr =
   | { op: "const"; value: number }
@@ -209,6 +220,7 @@ export type RoutineContract = {
     preserves: string[];
     stack_bytes: number;
     stack_align: 8 | 16;
+    recursion?: RecursionSpec;
   };
   memory: {
     side_effect_class: SideEffectClass;
@@ -528,6 +540,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   const preserves: string[] = [];
   let stackBytes = 0;
   let stackAlign: 8 | 16 = 8;
+  let recursion: RecursionSpec | undefined = undefined;
 
   const intParamRegs: string[] = [];
   const ptrParamRegs: string[] = [];
@@ -538,7 +551,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   } else {
     checkAllowedKeys(
       abiObj,
-      ["params", "returns", "clobbers", "preserves", "stack_bytes", "stack_align"],
+      ["params", "returns", "clobbers", "preserves", "stack_bytes", "stack_align", "recursion"],
       "abi",
       errors,
     );
@@ -1017,6 +1030,45 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
     } else {
       stackAlign = rawAlign;
     }
+
+    const rawRecursion = objGet(abiObj, "recursion");
+    if (rawRecursion !== null) {
+      const recObj = asObj(rawRecursion);
+      if (recObj === null) {
+        errors.push({ path: "abi.recursion", message: "abi.recursion must be an object" });
+      } else {
+        checkAllowedKeys(recObj, ["measure_reg", "max_depth"], "abi.recursion", errors);
+        const mReg = asString(objGet(recObj, "measure_reg"));
+        const mDepth = asSafeInt(objGet(recObj, "max_depth"));
+        if (mReg === null || mReg.length === 0) {
+          errors.push({ path: "abi.recursion.measure_reg", message: "measure_reg must be a non-empty register name" });
+        } else {
+          let foundParam = false;
+          for (let pi = 0; pi < params.length; pi++) {
+            const p = params[pi]!;
+            if (p.reg === mReg && p.kind === "int" && p.min >= 0) {
+              foundParam = true;
+              break;
+            }
+          }
+          if (!foundParam) {
+            errors.push({
+              path: "abi.recursion.measure_reg",
+              message: "measure_reg " + mReg + " must name a declared non-negative int parameter in abi.params",
+            });
+          }
+        }
+        if (mDepth === null || mDepth < 1 || mDepth > MAX_RECURSION_DEPTH) {
+          errors.push({
+            path: "abi.recursion.max_depth",
+            message: `max_depth must be an integer in [1, ${MAX_RECURSION_DEPTH}]`,
+          });
+        }
+        if (mReg !== null && mDepth !== null && mDepth >= 1 && mDepth <= MAX_RECURSION_DEPTH) {
+          recursion = { measure_reg: mReg, max_depth: mDepth };
+        }
+      }
+    }
   }
 
   // Memory section
@@ -1163,6 +1215,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         preserves,
         stack_bytes: stackBytes,
         stack_align: stackAlign,
+        ...(recursion !== undefined ? { recursion } : {}),
       },
       memory: {
         side_effect_class: sideEffect,

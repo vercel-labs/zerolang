@@ -1,0 +1,2 @@
+# 0grep zstd_wildcopy_overlap (0x39600..0x396ab, 171 B)
+48 83 fb 08 77 64 74 47 48 83 fb 01 75 14 0f b6 0e 69 c9 01 01 01 01 66 0f 6e c1 66 0f 70 c0 00 eb 35 48 83 fb 02 75 14 0f b7 0e 69 c9 01 00 01 00 66 0f 6e c1 66 0f 70 c0 00 eb 1b 48 83 fb 04 75 40 8b 0e 66 0f 6e c1 66 0f 70 c0 00 eb 08 f3 0f 7e 06 66 0f 6c c0 f3 41 0f 7f 06 49 83 c6 10 49 39 c6 72 f2 e9 73 53 fd ff 48 8b 0e 49 89 0e 48 83 c6 08 49 83 c6 08 49 39 c6 72 ed e9 5b 53 fd ff 48 89 d9 8a 16 41 88 16 48 ff c6 49 ff c6 49 39 c6 73 d0 48 ff c9 75 eb 48 29 de 4c 89 f1 48 29 f1 48 83 f9 08 72 d9 eb bf

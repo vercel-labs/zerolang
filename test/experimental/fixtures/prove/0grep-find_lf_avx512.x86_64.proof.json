@@ -1,0 +1,58 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": { "p": "rdi", "len": "r8" },
+  "ret_exprs": {
+    "index": { "op": "sub", "a": { "op": "reg", "name": "rdi", "sort": "u64" }, "b": { "op": "param", "name": "p" } }
+  },
+  "entry_assumes": [
+    { "op": "uge", "a": { "op": "param", "name": "p" }, "b": { "op": "lit", "sort": "u64", "v": 64 } },
+    { "op": "eq", "a": { "op": "reg", "name": "r12", "sort": "u64" }, "b": { "op": "add", "a": { "op": "param", "name": "p" }, "b": { "op": "param", "name": "len" } } }
+  ],
+  "vec_splats": {
+    "zmm15": { "op": "lit", "sort": "u8", "v": 10 }
+  },
+  "invariants": [
+    {
+      "offset": "0x5",
+      "expr": {
+        "op": "and",
+        "args": [
+          { "op": "mem_unchanged_all" },
+          { "op": "eq", "a": { "op": "reg", "name": "r12", "sort": "u64" }, "b": { "op": "add", "a": { "op": "param", "name": "p" }, "b": { "op": "param", "name": "len" } } },
+          { "op": "eq", "a": { "op": "reg", "name": "rcx", "sort": "u64" }, "b": { "op": "sub", "a": { "op": "add", "a": { "op": "param", "name": "p" }, "b": { "op": "param", "name": "len" } }, "b": { "op": "lit", "sort": "u64", "v": 64 } } },
+          { "op": "uge", "a": { "op": "reg", "name": "rdi", "sort": "u64" }, "b": { "op": "param", "name": "p" } },
+          { "op": "ule", "a": { "op": "reg", "name": "rdi", "sort": "u64" }, "b": { "op": "add", "a": { "op": "param", "name": "p" }, "b": { "op": "param", "name": "len" } } },
+          {
+            "op": "forall_u64",
+            "var": "j",
+            "lo": { "op": "lit", "sort": "u64", "v": 0 },
+            "hi": { "op": "sub", "a": { "op": "reg", "name": "rdi", "sort": "u64" }, "b": { "op": "param", "name": "p" } },
+            "body": { "op": "ne", "a": { "op": "load_u8", "mem": "pre", "ptr": "p", "off": { "op": "var", "name": "j" } }, "b": { "op": "lit", "sort": "u8", "v": 10 } }
+          }
+        ]
+      },
+      "ranking": { "op": "sub", "a": { "op": "add", "a": { "op": "param", "name": "p" }, "b": { "op": "param", "name": "len" } }, "b": { "op": "reg", "name": "rdi", "sort": "u64" } }
+    },
+    {
+      "offset": "0x28",
+      "expr": {
+        "op": "and",
+        "args": [
+          { "op": "mem_unchanged_all" },
+          { "op": "eq", "a": { "op": "reg", "name": "r12", "sort": "u64" }, "b": { "op": "add", "a": { "op": "param", "name": "p" }, "b": { "op": "param", "name": "len" } } },
+          { "op": "uge", "a": { "op": "reg", "name": "rdi", "sort": "u64" }, "b": { "op": "param", "name": "p" } },
+          { "op": "ule", "a": { "op": "reg", "name": "rdi", "sort": "u64" }, "b": { "op": "add", "a": { "op": "param", "name": "p" }, "b": { "op": "param", "name": "len" } } },
+          {
+            "op": "forall_u64",
+            "var": "j",
+            "lo": { "op": "lit", "sort": "u64", "v": 0 },
+            "hi": { "op": "sub", "a": { "op": "reg", "name": "rdi", "sort": "u64" }, "b": { "op": "param", "name": "p" } },
+            "body": { "op": "ne", "a": { "op": "load_u8", "mem": "pre", "ptr": "p", "off": { "op": "var", "name": "j" } }, "b": { "op": "lit", "sort": "u8", "v": 10 } }
+          }
+        ]
+      },
+      "ranking": { "op": "sub", "a": { "op": "add", "a": { "op": "param", "name": "p" }, "b": { "op": "param", "name": "len" } }, "b": { "op": "reg", "name": "rdi", "sort": "u64" } }
+    }
+  ]
+}

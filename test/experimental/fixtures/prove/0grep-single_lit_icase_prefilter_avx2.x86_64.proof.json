@@ -1,0 +1,497 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "p": "rdi",
+    "len": "r12",
+    "off1": "rdx",
+    "off2": "r13",
+    "b1": "r14b",
+    "b2": "r15b",
+    "m1": "r9b",
+    "m2": "r10b"
+  },
+  "ret_bindings": {
+    "out_ptr": "rdi"
+  },
+  "exit_offsets": [
+    "0x14a",
+    "-0x116be",
+    "-0x13eee"
+  ],
+  "entry_assumes": [
+    {
+      "op": "eq",
+      "a": {
+        "op": "reg",
+        "name": "r8",
+        "sort": "u64"
+      },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "param",
+          "name": "p"
+        },
+        "b": {
+          "op": "param",
+          "name": "len"
+        }
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "reg",
+        "name": "rsi",
+        "sort": "u64"
+      },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "param",
+          "name": "p"
+        },
+        "b": {
+          "op": "param",
+          "name": "off2"
+        }
+      }
+    }
+  ],
+  "vec_splats": {
+    "xmm0": {
+      "op": "param",
+      "name": "b1"
+    },
+    "xmm1": {
+      "op": "param",
+      "name": "b2"
+    },
+    "xmm2": {
+      "op": "param",
+      "name": "m1"
+    },
+    "xmm3": {
+      "op": "param",
+      "name": "m2"
+    }
+  },
+  "invariants": [
+    {
+      "label": "loop128",
+      "offset": "0x36",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 128
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "p"
+              },
+              "b": {
+                "op": "param",
+                "name": "len"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r11",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "sub",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "param",
+                  "name": "p"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "len"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 128
+              }
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "p"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "sub",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "param",
+                  "name": "p"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "len"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 128
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "reg",
+                "name": "rdi",
+                "sort": "u64"
+              },
+              "b": {
+                "op": "param",
+                "name": "off2"
+              }
+            }
+          },
+          {
+            "op": "forall_u64",
+            "var": "j",
+            "lo": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "hi": {
+              "op": "sub",
+              "a": {
+                "op": "reg",
+                "name": "rdi",
+                "sort": "u64"
+              },
+              "b": {
+                "op": "param",
+                "name": "p"
+              }
+            },
+            "body": {
+              "op": "not",
+              "x": {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "bitor",
+                      "a": {
+                        "op": "load_u8",
+                        "mem": "pre",
+                        "ptr": "p",
+                        "off": {
+                          "op": "add",
+                          "a": {
+                            "op": "var",
+                            "name": "j"
+                          },
+                          "b": {
+                            "op": "param",
+                            "name": "off1"
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "param",
+                        "name": "m1"
+                      }
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "b1"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "bitor",
+                      "a": {
+                        "op": "load_u8",
+                        "mem": "pre",
+                        "ptr": "p",
+                        "off": {
+                          "op": "add",
+                          "a": {
+                            "op": "var",
+                            "name": "j"
+                          },
+                          "b": {
+                            "op": "param",
+                            "name": "off2"
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "param",
+                        "name": "m2"
+                      }
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "b2"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "reg",
+          "name": "r8",
+          "sort": "u64"
+        },
+        "b": {
+          "op": "reg",
+          "name": "rdi",
+          "sort": "u64"
+        }
+      }
+    },
+    {
+      "label": "loop32",
+      "offset": "0x10a",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "p"
+              },
+              "b": {
+                "op": "param",
+                "name": "len"
+              }
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "p"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "p"
+              },
+              "b": {
+                "op": "param",
+                "name": "len"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "reg",
+                "name": "rdi",
+                "sort": "u64"
+              },
+              "b": {
+                "op": "param",
+                "name": "off2"
+              }
+            }
+          },
+          {
+            "op": "forall_u64",
+            "var": "j",
+            "lo": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "hi": {
+              "op": "sub",
+              "a": {
+                "op": "reg",
+                "name": "rdi",
+                "sort": "u64"
+              },
+              "b": {
+                "op": "param",
+                "name": "p"
+              }
+            },
+            "body": {
+              "op": "not",
+              "x": {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "bitor",
+                      "a": {
+                        "op": "load_u8",
+                        "mem": "pre",
+                        "ptr": "p",
+                        "off": {
+                          "op": "add",
+                          "a": {
+                            "op": "var",
+                            "name": "j"
+                          },
+                          "b": {
+                            "op": "param",
+                            "name": "off1"
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "param",
+                        "name": "m1"
+                      }
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "b1"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "bitor",
+                      "a": {
+                        "op": "load_u8",
+                        "mem": "pre",
+                        "ptr": "p",
+                        "off": {
+                          "op": "add",
+                          "a": {
+                            "op": "var",
+                            "name": "j"
+                          },
+                          "b": {
+                            "op": "param",
+                            "name": "off2"
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "param",
+                        "name": "m2"
+                      }
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "b2"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "reg",
+          "name": "r8",
+          "sort": "u64"
+        },
+        "b": {
+          "op": "reg",
+          "name": "rdi",
+          "sort": "u64"
+        }
+      }
+    }
+  ]
+}

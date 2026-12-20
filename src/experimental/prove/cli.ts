@@ -456,8 +456,23 @@ function runProve(args: readonly string[]): ExperimentalResult {
   let code = "ok";
   for (let i = 0; i < emitted.vcs.length; i++) {
     const vc = emitted.vcs[i] as (typeof emitted.vcs)[number];
-    let r = vc.kind === "proof" && vc.qfSmt2 !== undefined ? runSmt2(resolved.solver, vc.qfSmt2, timeoutMs) : null;
-    if (r === null || r.status !== "unsat") {
+    let r: ReturnType<typeof runSmt2> | null = null;
+    if (vc.kind === "proof" && vc.qfParts !== undefined && vc.qfParts.length > 0) {
+      let allUnsat = true;
+      let sumMs = 0;
+      for (let p = 0; p < vc.qfParts.length; p++) {
+        const pr = runSmt2(resolved.solver, vc.qfParts[p] as string, timeoutMs);
+        sumMs += pr.ms;
+        if (pr.status !== "unsat") {
+          allUnsat = false;
+          break;
+        }
+      }
+      if (allUnsat) {
+        r = { status: "unsat", ms: sumMs, detail: "unsat" };
+      }
+    }
+    if (r === null) {
       r = runSmt2(resolved.solver, vc.smt2, timeoutMs);
     }
     vcReports.push({ name: vc.name, kind: vc.kind, status: r.status, ms: r.ms, sha256: vc.sha256, detail: r.status === "unsat" || r.status === "sat" ? undefined : r.detail });

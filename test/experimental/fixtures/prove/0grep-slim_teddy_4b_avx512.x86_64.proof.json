@@ -1,0 +1,55 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "p": "rdi",
+    "case_mask": "bl",
+    "lo0": "rcx",
+    "hi0": "rdx",
+    "lo1": "rsi",
+    "hi1": "rbp",
+    "lo2": "r8",
+    "hi2": "r9",
+    "lo3": "r10",
+    "hi3": "r12"
+  },
+  "ret_bindings": {
+    "mask": "rax",
+    "next_p": "rdi"
+  },
+  "entry_assumes": [
+    {
+      "op": "eq",
+      "a": {
+        "op": "reg",
+        "name": "r13",
+        "sort": "u64"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    }
+  ],
+  "vec_splats": {
+    "zmm7": { "op": "lit", "sort": "u8", "v": 0 },
+    "zmm8": { "op": "param", "name": "case_mask" },
+    "zmm9": { "op": "lit", "sort": "u8", "v": 15 }
+  },
+  "vec_lut16": {
+    "zmm10": "lo0",
+    "zmm11": "hi0",
+    "zmm12": "lo1",
+    "zmm13": "hi1",
+    "zmm14": "lo2",
+    "zmm15": "hi2",
+    "zmm16": "lo3",
+    "zmm17": "hi3"
+  },
+  "exit_offsets": [
+    "0x109",
+    "-0x249e1"
+  ],
+  "invariants": []
+}

@@ -279,6 +279,7 @@ export const ALLOWED_OPS: readonly string[] = [
   "setcc",
   "cmovcc",
   "jmp",
+  "jmp_indirect",
   "jcc",
   "call",
   "push",

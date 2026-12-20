@@ -1,0 +1,981 @@
+/**
+ * Pure-TypeScript AArch64 leaf and static ELF64 runners for `zero`.
+ *
+ * Produces exact `GuestRun` / `RunReply` values matching `native/guest-exec.c` and
+ * `native/guest-arch-arm64.h`, so `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `test`,
+ * `write`, and `catalog verify` run `linux-aarch64` machine code on any host OS or CPU.
+ */
+import { existsSync, statSync } from "node:fs";
+
+import { AARCH64_ARCH } from "../../arch/descriptor.ts";
+import {
+  emptyRun,
+  type GuestFault,
+  type GuestFixture,
+  type GuestHwHit,
+  type GuestHwSlot,
+  type GuestLimitsEcho,
+  type GuestRegion,
+  type GuestRun,
+  type TraceStep,
+} from "../../host/protocol.ts";
+import { formatAddr, formatHex64, i64ToDecimal } from "./arith.ts";
+import { stepCpu } from "./cpu.ts";
+import {
+  EmuMemory,
+  EMU_PAGE_SIZE,
+  PERM_NONE,
+  PERM_R,
+  PERM_W,
+  PERM_X,
+  SIGBUS,
+  SIGSEGV,
+} from "./memory.ts";
+import { Arm64Cpu, SIGILL, SIGTRAP, STEP_BRK, STEP_FAULT, STEP_ILL, STEP_OK, STEP_SVC } from "./state.ts";
+import {
+  Arm64SyscallEnv,
+  SIGSYS,
+  SYS_RESULT_EXIT,
+  SYS_RESULT_SECCOMP,
+  parseDeclaredArm64Syscalls,
+} from "./syscall.ts";
+
+const CODE_BASE: number = 0x10000000;
+const RETURN_SENTINEL: number = 0x18000000;
+const INPUT_BASE: number = 0x20000000;
+const STACK_BASE: number = 0x30000000;
+const PIE_LOAD_BASE: number = 0x60000000;
+const LEAF_STACK_SIZE: number = 64 * 1024;
+const LEAF_MAX_CODE: number = 65536;
+const LEAF_MAX_INPUT: number = 4096;
+const MAX_HW_HITS: number = 256;
+const MAX_TRACE_STEPS: number = 65536;
+const TIMEOUT_CHECK_MASK: number = 0xfff;
+const SIGKILL: number = 9;
+
+export type EmuWatchpoint = {
+  addr: number;
+  len: number;
+  access: "w" | "rw" | "r";
+};
+
+export type EmuLimits = {
+  timeoutMs: number;
+  cpuMs: number;
+  rssBytes: number;
+  stdoutCap: number;
+  stderrCap: number;
+};
+
+export type EmuLeafOptions = {
+  code: Uint8Array;
+  stdin: Uint8Array;
+  limits: EmuLimits;
+  trace: boolean;
+  maxSteps: number;
+  requireNamespaces: boolean;
+  breakOffsets?: readonly number[];
+  watchpoints?: readonly EmuWatchpoint[];
+  verified: boolean;
+};
+
+export type EmuElfOptions = {
+  elf: Uint8Array;
+  argv: readonly string[];
+  stdin: Uint8Array;
+  fixtureDir: string | null;
+  outputDir?: string | null;
+  allowSyscalls: string;
+  limits: EmuLimits;
+  maxCode: number;
+  maxInput: number;
+  stackBytes: number;
+  requireNamespaces: boolean;
+  breakOffsets?: readonly number[];
+  watchpoints?: readonly EmuWatchpoint[];
+};
+
+export type EmuReply = {
+  run: GuestRun;
+  error: string;
+  detail: string;
+  verified: boolean;
+};
+
+function signalName(sig: number): string {
+  if (sig === 1) return "SIGHUP";
+  if (sig === SIGILL) return "SIGILL";
+  if (sig === SIGTRAP) return "SIGTRAP";
+  if (sig === 6) return "SIGABRT";
+  if (sig === SIGBUS) return "SIGBUS";
+  if (sig === 8) return "SIGFPE";
+  if (sig === SIGKILL) return "SIGKILL";
+  if (sig === SIGSEGV) return "SIGSEGV";
+  if (sig === 13) return "SIGPIPE";
+  if (sig === 24) return "SIGXCPU";
+  if (sig === SIGSYS) return "SIGSYS";
+  return "SIG" + String(sig);
+}
+
+function roundPage(bytes: number): number {
+  if (bytes <= 0) return EMU_PAGE_SIZE;
+  return Math.ceil(bytes / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
+}
+
+function readU16Le(buf: Uint8Array, off: number): number {
+  return ((buf[off] as number) | ((buf[off + 1] as number) << 8)) >>> 0;
+}
+
+function readU32Le(buf: Uint8Array, off: number): number {
+  return (
+    ((buf[off] as number) |
+      ((buf[off + 1] as number) << 8) |
+      ((buf[off + 2] as number) << 16) |
+      ((buf[off + 3] as number) << 24)) >>>
+    0
+  );
+}
+
+function readU64Le(buf: Uint8Array, off: number): number | null {
+  const lo: number = readU32Le(buf, off);
+  const hi: number = readU32Le(buf, off + 4);
+  if (hi > 0x1fffff) return null;
+  const val: number = hi * 4294967296 + lo;
+  return Number.isSafeInteger(val) ? val : null;
+}
+
+function makeFault(
+  cpu: Arm64Cpu,
+  mem: EmuMemory,
+  signal: number,
+  code: number,
+  addr: number,
+  offset: number | null,
+): GuestFault {
+  const sp: number = cpu.getRegAddr(31, true);
+  return {
+    signal,
+    code,
+    offset,
+    rip: formatHex64(cpu.pcLo, cpu.pcHi),
+    addr: formatAddr(addr < 0 ? 0 : addr),
+    registers: cpu.snapshotRegisters(),
+    stackDumpBase: formatHex64(cpu.xLo[31] as number, cpu.xHi[31] as number),
+    stackDump: mem.dumpStackHex(sp),
+  };
+}
+
+function errorReply(error: string, detail: string): EmuReply {
+  return { run: emptyRun(), error, detail, verified: false };
+}
+
+function nowUs(): number {
+  return Math.round(performance.now() * 1000);
+}
+
+type ArmedExecBreak = {
+  slot: number;
+  addr: number;
+  offset: number;
+};
+
+/** Finds the image file offset for `pc` across mapped executable regions, or null. */
+function elfOffsetOf(regions: readonly GuestRegion[], pc: number): number | null {
+  for (let i = 0; i < regions.length; i++) {
+    const r = regions[i] as GuestRegion;
+    if (r.fileOffset === null) continue;
+    const base: number = parseInt(r.base.slice(2), 16);
+    if (pc >= base && pc < base + r.size) {
+      return r.fileOffset + (pc - base);
+    }
+  }
+  return null;
+}
+
+/** Runs one AArch64 leaf in the pure-TypeScript emulator. */
+export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
+  const startUs: number = nowUs();
+  if (opts.code.length === 0) {
+    return errorReply("code-empty", "leaf code is empty");
+  }
+  if (opts.code.length > LEAF_MAX_CODE) {
+    return errorReply("code-too-large", "leaf code exceeds " + String(LEAF_MAX_CODE) + " bytes");
+  }
+  if (opts.stdin.length > LEAF_MAX_INPUT) {
+    return errorReply("input-too-large", "input exceeds " + String(LEAF_MAX_INPUT) + " bytes");
+  }
+
+  const breakOffsets: readonly number[] = opts.breakOffsets ?? [];
+  const watchpoints: readonly EmuWatchpoint[] = opts.watchpoints ?? [];
+  for (let i = 0; i < breakOffsets.length; i++) {
+    const off: number = breakOffsets[i] as number;
+    if (off < 0 || off >= opts.code.length) {
+      return errorReply(
+        "break-offset-outside-code",
+        "offset " + String(off) + " is outside the " + String(opts.code.length) + "-byte leaf",
+      );
+    }
+  }
+
+  const mem = new EmuMemory(opts.limits.rssBytes);
+  const codeMapSize: number = roundPage(opts.code.length);
+  if (!mem.mapPages(CODE_BASE, codeMapSize, PERM_R | PERM_X, true)) {
+    return errorReply("rss-limit-exceeded", "leaf code exceeds rss limit");
+  }
+  mem.fillPattern(CODE_BASE, codeMapSize, AARCH64_ARCH.trapPattern);
+  mem.loadBytes(CODE_BASE, opts.code, 0, opts.code.length);
+  mem.addRegionRecord("code", PERM_R | PERM_X, CODE_BASE, codeMapSize, 0);
+
+  const inputMapSize: number = roundPage(opts.stdin.length);
+  if (!mem.mapPages(INPUT_BASE, inputMapSize, PERM_R, true)) {
+    return errorReply("rss-limit-exceeded", "leaf input exceeds rss limit");
+  }
+  const inputAddr: number = INPUT_BASE + inputMapSize - opts.stdin.length;
+  if (opts.stdin.length > 0) {
+    mem.loadBytes(inputAddr, opts.stdin, 0, opts.stdin.length);
+  }
+  mem.addRegionRecord("input", PERM_R, INPUT_BASE, inputMapSize, null);
+  mem.mapPages(INPUT_BASE + inputMapSize, EMU_PAGE_SIZE, PERM_NONE, false);
+  mem.addRegionRecord("input-guard", PERM_NONE, INPUT_BASE + inputMapSize, EMU_PAGE_SIZE, null);
+
+  mem.mapPages(STACK_BASE - EMU_PAGE_SIZE, EMU_PAGE_SIZE, PERM_NONE, false);
+  mem.addRegionRecord("stack-guard", PERM_NONE, STACK_BASE - EMU_PAGE_SIZE, EMU_PAGE_SIZE, null);
+  if (!mem.mapPages(STACK_BASE, LEAF_STACK_SIZE, PERM_R | PERM_W, true)) {
+    return errorReply("rss-limit-exceeded", "leaf stack exceeds rss limit");
+  }
+  mem.addRegionRecord("stack", PERM_R | PERM_W, STACK_BASE, LEAF_STACK_SIZE, null);
+
+  const hwSlots: GuestHwSlot[] = [];
+  const execBreaks: ArmedExecBreak[] = [];
+  for (let i = 0; i < breakOffsets.length; i++) {
+    const off: number = breakOffsets[i] as number;
+    const addr: number = CODE_BASE + off;
+    const slot: number = hwSlots.length;
+    hwSlots.push({ slot, kind: "execute", addr: formatAddr(addr), len: 4, offset: off, hits: 0 });
+    execBreaks.push({ slot, addr, offset: off });
+  }
+  for (let i = 0; i < watchpoints.length; i++) {
+    const w = watchpoints[i] as EmuWatchpoint;
+    const slot: number = hwSlots.length;
+    const onRead: boolean = w.access === "rw" || w.access === "r";
+    const kind: string = onRead ? "read-write" : "write";
+    hwSlots.push({ slot, kind, addr: formatAddr(w.addr), len: w.len, offset: null, hits: 0 });
+    mem.watchSlots.push({ slot, addr: w.addr, len: w.len, onRead });
+  }
+
+  const cpu = new Arm64Cpu();
+  cpu.setRegAddr(0, inputAddr, false);
+  cpu.setRegAddr(1, opts.stdin.length, false);
+  cpu.setRegAddr(30, RETURN_SENTINEL, false);
+  cpu.setRegAddr(31, STACK_BASE + LEAF_STACK_SIZE, true);
+  cpu.setPc(CODE_BASE);
+
+  const trace: TraceStep[] = [];
+  const hwHits: GuestHwHit[] = [];
+  let hwHitsTruncated: boolean = false;
+  const stepCap: number = opts.trace
+    ? (opts.maxSteps > MAX_TRACE_STEPS ? MAX_TRACE_STEPS : (opts.maxSteps < 0 ? 0 : opts.maxSteps))
+    : 0;
+  const deadlineMs: number = Date.now() + opts.limits.timeoutMs;
+
+  let totalSteps: number = 0;
+  let outcome: GuestRun["outcome"] = "returned";
+  let ok: boolean = true;
+  let exit: number = 0;
+  let sig: number | null = null;
+  let sigName: string | null = null;
+  let fault: GuestFault | null = null;
+
+  while (true) {
+    const pc: number = cpu.getPc();
+    if (pc === RETURN_SENTINEL) {
+      outcome = "returned";
+      ok = true;
+      exit = 0;
+      break;
+    }
+
+    // Check execute breakpoints before the instruction runs.
+    if (execBreaks.length > 0) {
+      for (let i = 0; i < execBreaks.length; i++) {
+        const br = execBreaks[i] as ArmedExecBreak;
+        if (br.addr === pc) {
+          const slotRec = hwSlots[br.slot] as GuestHwSlot;
+          slotRec.hits += 1;
+          if (hwHits.length < MAX_HW_HITS) {
+            hwHits.push({
+              slot: br.slot,
+              kind: "execute",
+              hit: slotRec.hits,
+              rip: formatAddr(pc),
+              addr: formatAddr(br.addr),
+              offset: br.offset,
+              dr6: "0x0",
+            });
+          } else {
+            hwHitsTruncated = true;
+          }
+        }
+      }
+    }
+
+    if (opts.trace) {
+      if (trace.length >= stepCap) {
+        outcome = "step-limit";
+        ok = false;
+        exit = 128 + SIGKILL;
+        sig = SIGKILL;
+        sigName = signalName(SIGKILL);
+        break;
+      }
+      const off: number = pc >= CODE_BASE && pc < CODE_BASE + codeMapSize ? pc - CODE_BASE : -1;
+      trace.push(cpu.snapshotTraceStep(off));
+    }
+
+    const st: number = stepCpu(cpu, mem);
+    totalSteps += 1;
+
+    // Drain any watchpoint hits triggered by this instruction (reported at post-instruction PC).
+    if (mem.pendingWatches.length > 0) {
+      const postPc: number = cpu.getPc();
+      const postOff: number | null =
+        postPc >= CODE_BASE && postPc < CODE_BASE + opts.code.length ? postPc - CODE_BASE : null;
+      for (let i = 0; i < mem.pendingWatches.length; i++) {
+        const trig = mem.pendingWatches[i] as { slot: number; addr: number };
+        const slotRec = hwSlots[trig.slot] as GuestHwSlot;
+        slotRec.hits += 1;
+        if (hwHits.length < MAX_HW_HITS) {
+          hwHits.push({
+            slot: trig.slot,
+            kind: slotRec.kind,
+            hit: slotRec.hits,
+            rip: formatAddr(postPc),
+            addr: formatAddr(trig.addr),
+            offset: postOff,
+            dr6: "0x0",
+          });
+        } else {
+          hwHitsTruncated = true;
+        }
+      }
+      mem.pendingWatches.length = 0;
+    }
+
+    if (st === STEP_OK) {
+      if ((totalSteps & TIMEOUT_CHECK_MASK) === 0 && Date.now() >= deadlineMs) {
+        outcome = "timeout";
+        ok = false;
+        exit = 128 + SIGKILL;
+        sig = SIGKILL;
+        sigName = signalName(SIGKILL);
+        break;
+      }
+      continue;
+    }
+
+    const faultOff: number | null = pc >= CODE_BASE && pc < CODE_BASE + opts.code.length ? pc - CODE_BASE : null;
+    if (st === STEP_SVC) {
+      outcome = "seccomp";
+      ok = false;
+      sig = SIGSYS;
+      sigName = signalName(SIGSYS);
+      exit = 128 + SIGSYS;
+      fault = makeFault(cpu, mem, SIGSYS, 1, pc, faultOff);
+      break;
+    }
+    if (st === STEP_BRK) {
+      outcome = "trap";
+      ok = false;
+      sig = SIGTRAP;
+      sigName = signalName(SIGTRAP);
+      exit = 128 + SIGTRAP;
+      fault = makeFault(cpu, mem, SIGTRAP, 1, pc, faultOff);
+      break;
+    }
+    if (st === STEP_ILL) {
+      outcome = "fault";
+      ok = false;
+      sig = SIGILL;
+      sigName = signalName(SIGILL);
+      exit = 128 + SIGILL;
+      fault = makeFault(cpu, mem, SIGILL, 1, pc, faultOff);
+      break;
+    }
+    // STEP_FAULT
+    outcome = "fault";
+    ok = false;
+    sig = cpu.faultSignal;
+    sigName = signalName(cpu.faultSignal);
+    exit = 128 + cpu.faultSignal;
+    fault = makeFault(cpu, mem, cpu.faultSignal, cpu.faultCode, cpu.faultAddr, faultOff);
+    break;
+  }
+
+  const x0Lo: number = cpu.xLo[0] as number;
+  const x0Hi: number = cpu.xHi[0] as number;
+  const limitsEcho: GuestLimitsEcho = {
+    timeoutMs: opts.limits.timeoutMs,
+    cpuMs: opts.limits.cpuMs,
+    rssBytes: opts.limits.rssBytes,
+    stdoutCap: opts.limits.stdoutCap,
+    stderrCap: opts.limits.stderrCap,
+    maxCodeBytes: LEAF_MAX_CODE,
+    maxInputBytes: LEAF_MAX_INPUT,
+    stackBytes: LEAF_STACK_SIZE,
+  };
+
+  const run: GuestRun = {
+    ok,
+    outcome,
+    result: outcome === "returned" ? formatHex64(x0Lo, x0Hi) : "0x0",
+    resultDec: outcome === "returned" ? i64ToDecimal(x0Lo, x0Hi) : "0",
+    exit,
+    stdout: "",
+    stderr: "",
+    stdoutTruncated: false,
+    stderrTruncated: false,
+    signal: sig,
+    signalName: sigName,
+    fault,
+    mode: "leaf",
+    entry: "0x0",
+    argv: [],
+    syscalls: { declared: ["read", "write", "exit_group", "rt_sigreturn"] },
+    fixture: null,
+    output: null,
+    regions: mem.regions,
+    hwBreakpoints: hwSlots.length,
+    hwSlots,
+    hwHits,
+    hwHitsTruncated,
+    isolation: {
+      seccomp: true,
+      namespaces: false,
+      required: opts.requireNamespaces,
+      root: true,
+      fs: true,
+    },
+    addresses: {
+      code: formatAddr(CODE_BASE),
+      input: formatAddr(inputAddr),
+      stackTop: formatAddr(STACK_BASE + LEAF_STACK_SIZE),
+    },
+    limits: limitsEcho,
+    steps: opts.trace ? trace.length : 0,
+    trace,
+    wallUs: Math.max(0, nowUs() - startUs),
+  };
+
+  return { run, error: "", detail: "", verified: opts.verified };
+}
+
+type ElfSegment = {
+  fileOffset: number;
+  vaddr: number;
+  fileSize: number;
+  memSize: number;
+  flags: number;
+  perms: number;
+  mapBase: number;
+  mapSize: number;
+  mapFileOffset: number;
+};
+
+/** Runs one whole static Linux AArch64 ELF64 program in the pure-TypeScript emulator. */
+export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
+  const startUs: number = nowUs();
+  const elf: Uint8Array = opts.elf;
+  if (elf.length < 64) {
+    return errorReply("elf-header", "ELF image is shorter than 64 bytes");
+  }
+  if (elf[0] !== 0x7f || elf[1] !== 0x45 || elf[2] !== 0x4c || elf[3] !== 0x46) {
+    return errorReply("elf-magic", "not an ELF image");
+  }
+  if (elf[4] !== 2 || elf[5] !== 1) {
+    return errorReply("elf-class", "not a little-endian ELF64 image");
+  }
+  const eType: number = readU16Le(elf, 16);
+  if (eType !== 2 && eType !== 3) {
+    return errorReply("elf-type", "ELF image must be ET_EXEC or static PIE ET_DYN");
+  }
+  const eMachine: number = readU16Le(elf, 18);
+  if (eMachine !== AARCH64_ARCH.elfMachine) {
+    return errorReply("elf-machine", "expected EM_AARCH64 (183), got " + String(eMachine));
+  }
+  if (elf.length > opts.maxCode) {
+    return errorReply("code-too-large", "ELF image exceeds --max-code");
+  }
+  if (opts.stdin.length > opts.maxInput) {
+    return errorReply("input-too-large", "stdin exceeds --max-input");
+  }
+
+  const rawEntry: number | null = readU64Le(elf, 24);
+  const phoff: number | null = readU64Le(elf, 32);
+  const phentsize: number = readU16Le(elf, 54);
+  const phnum: number = readU16Le(elf, 56);
+  if (rawEntry === null || phoff === null || phentsize < 56 || phnum === 0 || phnum > 64) {
+    return errorReply("elf-phdr", "invalid program header table");
+  }
+  if (phoff + phnum * phentsize > elf.length) {
+    return errorReply("elf-phdr", "program header table runs past EOF");
+  }
+
+  const declared = parseDeclaredArm64Syscalls(opts.allowSyscalls);
+  if (!declared.ok) {
+    return errorReply(declared.error, declared.detail);
+  }
+
+  if (opts.fixtureDir !== null) {
+    if (!existsSync(opts.fixtureDir) || !statSync(opts.fixtureDir).isDirectory()) {
+      return errorReply("fixture-unreadable", opts.fixtureDir);
+    }
+  }
+  const outputDir: string | null = opts.outputDir ?? null;
+  if (outputDir !== null) {
+    if (!existsSync(outputDir) || !statSync(outputDir).isDirectory()) {
+      return errorReply("output-unreadable", outputDir);
+    }
+  }
+
+  const loadBias: number = eType === 3 ? PIE_LOAD_BASE : 0;
+  const entryVa: number = rawEntry + loadBias;
+  const segments: ElfSegment[] = [];
+
+  for (let i = 0; i < phnum; i++) {
+    const at: number = phoff + i * phentsize;
+    const pType: number = readU32Le(elf, at);
+    if (pType === 3) {
+      return errorReply("elf-dynamic", "PT_INTERP is not allowed; image must be static");
+    }
+    if (pType === 2) {
+      return errorReply("elf-dynamic", "PT_DYNAMIC is not allowed; image must be static");
+    }
+    if (pType !== 1) continue; // PT_LOAD
+    const pFlags: number = readU32Le(elf, at + 4);
+    const pOffset: number | null = readU64Le(elf, at + 8);
+    const pVaddr: number | null = readU64Le(elf, at + 16);
+    const pFilesz: number | null = readU64Le(elf, at + 32);
+    const pMemsz: number | null = readU64Le(elf, at + 40);
+    if (pOffset === null || pVaddr === null || pFilesz === null || pMemsz === null) {
+      return errorReply("elf-segment", "segment field overflows safe integer range");
+    }
+    if (pFilesz > pMemsz || pOffset + pFilesz > elf.length) {
+      return errorReply("elf-segment", "PT_LOAD segment runs past EOF or filesz > memsz");
+    }
+    if ((pFlags & 2) !== 0 && (pFlags & 1) !== 0) {
+      return errorReply("elf-wx", "PT_LOAD segment is both writable and executable");
+    }
+    if (pMemsz === 0) continue;
+    const vaddr: number = pVaddr + loadBias;
+    const pageDelta: number = vaddr & (EMU_PAGE_SIZE - 1);
+    const mapBase: number = vaddr - pageDelta;
+    const mapSize: number = Math.ceil((pageDelta + pMemsz) / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
+    const mapFileOffset: number = pOffset >= pageDelta ? pOffset - pageDelta : pOffset;
+    let perms: number = PERM_NONE;
+    if ((pFlags & 4) !== 0) perms |= PERM_R;
+    if ((pFlags & 2) !== 0) perms |= PERM_W;
+    if ((pFlags & 1) !== 0) perms |= PERM_X;
+    segments.push({
+      fileOffset: pOffset,
+      vaddr,
+      fileSize: pFilesz,
+      memSize: pMemsz,
+      flags: pFlags,
+      perms,
+      mapBase,
+      mapSize,
+      mapFileOffset,
+    });
+  }
+
+  if (segments.length === 0) {
+    return errorReply("elf-segment", "ELF image has no PT_LOAD segments");
+  }
+
+  // Reject overlapping PT_LOAD virtual mappings or segments exceeding safe bounds.
+  for (let i = 0; i < segments.length; i++) {
+    const a = segments[i] as ElfSegment;
+    if (a.mapBase < 0 || a.mapSize <= 0 || !Number.isSafeInteger(a.mapBase + a.mapSize)) {
+      return errorReply("elf-segment", "PT_LOAD segment virtual address overflows");
+    }
+    for (let j = i + 1; j < segments.length; j++) {
+      const b = segments[j] as ElfSegment;
+      if (a.mapBase < b.mapBase + b.mapSize && b.mapBase < a.mapBase + a.mapSize) {
+        return errorReply("elf-segment", "PT_LOAD segments overlap in virtual address space");
+      }
+    }
+  }
+
+  // Verify entry point sits inside an executable PT_LOAD segment.
+  let entryMapped: boolean = false;
+  for (let i = 0; i < segments.length; i++) {
+    const s = segments[i] as ElfSegment;
+    if ((s.perms & PERM_X) !== 0 && entryVa >= s.vaddr && entryVa < s.vaddr + s.memSize) {
+      entryMapped = true;
+      break;
+    }
+  }
+  if (!entryMapped) {
+    return errorReply("elf-entry", "entry point is outside executable PT_LOAD segments");
+  }
+
+  const breakOffsets: readonly number[] = opts.breakOffsets ?? [];
+  const watchpoints: readonly EmuWatchpoint[] = opts.watchpoints ?? [];
+  const hwSlots: GuestHwSlot[] = [];
+  const execBreaks: ArmedExecBreak[] = [];
+
+  for (let i = 0; i < breakOffsets.length; i++) {
+    const off: number = breakOffsets[i] as number;
+    let foundVa: number = -1;
+    for (let s = 0; s < segments.length; s++) {
+      const seg = segments[s] as ElfSegment;
+      if ((seg.perms & PERM_X) !== 0 && off >= seg.fileOffset && off < seg.fileOffset + seg.fileSize) {
+        foundVa = seg.vaddr + (off - seg.fileOffset);
+        break;
+      }
+    }
+    if (foundVa < 0) {
+      return errorReply("break-offset-outside-code", "offset " + String(off) + " is not in an executable segment");
+    }
+    const slot: number = hwSlots.length;
+    hwSlots.push({ slot, kind: "execute", addr: formatAddr(foundVa), len: 4, offset: off, hits: 0 });
+    execBreaks.push({ slot, addr: foundVa, offset: off });
+  }
+
+  const mem = new EmuMemory(opts.limits.rssBytes);
+
+  // Map every PT_LOAD segment and load its bytes.
+  let highestSegEnd: number = 0;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i] as ElfSegment;
+    if (!mem.mapPages(seg.mapBase, seg.mapSize, seg.perms, true)) {
+      return errorReply("rss-limit-exceeded", "ELF segments exceed --rss-bytes");
+    }
+    if (seg.fileSize > 0) {
+      mem.loadBytes(seg.vaddr, elf, seg.fileOffset, seg.fileSize);
+    }
+    const name: string =
+      (seg.perms & PERM_X) !== 0 ? "text" : ((seg.perms & PERM_W) !== 0 ? "data" : "rodata");
+    mem.addRegionRecord(name, seg.perms, seg.mapBase, seg.mapSize, seg.mapFileOffset);
+    if (seg.mapBase + seg.mapSize > highestSegEnd) {
+      highestSegEnd = seg.mapBase + seg.mapSize;
+    }
+  }
+
+  // Place brk above segments if segments collide with default brkBase.
+  if (highestSegEnd + EMU_PAGE_SIZE > mem.brkBase) {
+    mem.brkBase = Math.ceil((highestSegEnd + 2 * EMU_PAGE_SIZE) / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
+    mem.brkCurrent = mem.brkBase;
+    mem.brkLimit = mem.brkBase + 64 * 1024 * 1024;
+  }
+
+  // Map segment-guard pages immediately before and after each segment when unmapped.
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i] as ElfSegment;
+    if (seg.mapBase >= 2 * EMU_PAGE_SIZE) {
+      const before: number = seg.mapBase - EMU_PAGE_SIZE;
+      if (!mem.hasPage(Math.floor(before / EMU_PAGE_SIZE))) {
+        mem.mapPages(before, EMU_PAGE_SIZE, PERM_NONE, false);
+        mem.addRegionRecord("segment-guard", PERM_NONE, before, EMU_PAGE_SIZE, null);
+      }
+    }
+    const after: number = seg.mapBase + seg.mapSize;
+    if (!mem.hasPage(Math.floor(after / EMU_PAGE_SIZE))) {
+      mem.mapPages(after, EMU_PAGE_SIZE, PERM_NONE, false);
+      mem.addRegionRecord("segment-guard", PERM_NONE, after, EMU_PAGE_SIZE, null);
+    }
+  }
+
+  // Choose stack base that doesn't collide with any segment.
+  const stackSize: number = roundPage(opts.stackBytes);
+  let stackBase: number = STACK_BASE;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i] as ElfSegment;
+    if (stackBase - EMU_PAGE_SIZE < seg.mapBase + seg.mapSize && stackBase + stackSize > seg.mapBase) {
+      stackBase = 0x70000000;
+      break;
+    }
+  }
+  mem.mapPages(stackBase - EMU_PAGE_SIZE, EMU_PAGE_SIZE, PERM_NONE, false);
+  mem.addRegionRecord("stack-guard", PERM_NONE, stackBase - EMU_PAGE_SIZE, EMU_PAGE_SIZE, null);
+  if (!mem.mapPages(stackBase, stackSize, PERM_R | PERM_W, true)) {
+    return errorReply("rss-limit-exceeded", "stack exceeds --rss-bytes");
+  }
+  mem.addRegionRecord("stack", PERM_R | PERM_W, stackBase, stackSize, null);
+
+  for (let i = 0; i < watchpoints.length; i++) {
+    const w = watchpoints[i] as EmuWatchpoint;
+    const slot: number = hwSlots.length;
+    const onRead: boolean = w.access === "rw" || w.access === "r";
+    const kind: string = onRead ? "read-write" : "write";
+    hwSlots.push({ slot, kind, addr: formatAddr(w.addr), len: w.len, offset: null, hits: 0 });
+    mem.watchSlots.push({ slot, addr: w.addr, len: w.len, onRead });
+  }
+
+  // Populate initial Linux ELF stack: strings at top, then 16-byte-aligned [argc, argv..., 0, envp=0, auxv...].
+  const fullArgv: string[] = ["image", ...opts.argv];
+  if (fullArgv.length > 256) {
+    return errorReply("argv-too-large", "too many argv entries");
+  }
+  const enc = new TextEncoder();
+  const nulByte = new Uint8Array(1);
+  let sp: number = stackBase + stackSize;
+  const argAddrs: number[] = [];
+  for (let i = fullArgv.length - 1; i >= 0; i--) {
+    const bytes: Uint8Array = enc.encode(fullArgv[i] as string);
+    sp -= bytes.length + 1;
+    if (sp < stackBase) {
+      return errorReply("argv-too-large", "argv strings exceed guest stack size");
+    }
+    mem.loadBytes(sp, bytes, 0, bytes.length);
+    mem.loadBytes(sp + bytes.length, nulByte, 0, 1);
+    argAddrs.push(sp);
+  }
+  argAddrs.reverse();
+
+  // Entries on stack (each 8 bytes): argc + argv[0..n-1] + NULL + envp NULL + AT_PAGESZ(6, 4096) + AT_NULL(0, 0)
+  const wordsCount: number = 1 + fullArgv.length + 1 + 1 + 4;
+  sp = Math.floor((sp - wordsCount * 8) / 16) * 16;
+  if (sp < stackBase) {
+    return errorReply("argv-too-large", "argv vector exceeds guest stack size");
+  }
+  const writeStackU64 = (addr: number, val: number): void => {
+    const lo: number = val >>> 0;
+    const hi: number = Math.floor(val / 4294967296) >>> 0;
+    const raw = new Uint8Array(8);
+    raw[0] = lo & 0xff; raw[1] = (lo >>> 8) & 0xff; raw[2] = (lo >>> 16) & 0xff; raw[3] = (lo >>> 24) & 0xff;
+    raw[4] = hi & 0xff; raw[5] = (hi >>> 8) & 0xff; raw[6] = (hi >>> 16) & 0xff; raw[7] = (hi >>> 24) & 0xff;
+    mem.loadBytes(addr, raw, 0, 8);
+  };
+
+  let cur: number = sp;
+  writeStackU64(cur, fullArgv.length); cur += 8;
+  for (let i = 0; i < argAddrs.length; i++) {
+    writeStackU64(cur, argAddrs[i] as number); cur += 8;
+  }
+  writeStackU64(cur, 0); cur += 8; // argv terminator
+  writeStackU64(cur, 0); cur += 8; // envp terminator
+  writeStackU64(cur, 6); cur += 8; // AT_PAGESZ
+  writeStackU64(cur, EMU_PAGE_SIZE); cur += 8;
+  writeStackU64(cur, 0); cur += 8; // AT_NULL
+  writeStackU64(cur, 0);
+
+  const cpu = new Arm64Cpu();
+  cpu.setRegAddr(31, sp, true);
+  cpu.setPc(entryVa);
+
+  const sysEnv = new Arm64SyscallEnv(
+    declared.numbers,
+    opts.stdin,
+    opts.limits.stdoutCap,
+    opts.limits.stderrCap,
+    opts.fixtureDir,
+    outputDir,
+  );
+
+  const hwHits: GuestHwHit[] = [];
+  let hwHitsTruncated: boolean = false;
+  const deadlineMs: number = Date.now() + opts.limits.timeoutMs;
+  mem.deadlineMs = deadlineMs;
+  let totalSteps: number = 0;
+  let outcome: GuestRun["outcome"] = "exited";
+  let ok: boolean = true;
+  let exit: number = 0;
+  let sig: number | null = null;
+  let sigName: string | null = null;
+  let fault: GuestFault | null = null;
+
+  try {
+    while (true) {
+      const pc: number = cpu.getPc();
+
+      if (execBreaks.length > 0) {
+        for (let i = 0; i < execBreaks.length; i++) {
+          const br = execBreaks[i] as ArmedExecBreak;
+          if (br.addr === pc) {
+            const slotRec = hwSlots[br.slot] as GuestHwSlot;
+            slotRec.hits += 1;
+            if (hwHits.length < MAX_HW_HITS) {
+              hwHits.push({
+                slot: br.slot,
+                kind: "execute",
+                hit: slotRec.hits,
+                rip: formatAddr(pc),
+                addr: formatAddr(br.addr),
+                offset: br.offset,
+                dr6: "0x0",
+              });
+            } else {
+              hwHitsTruncated = true;
+            }
+          }
+        }
+      }
+
+      const st: number = stepCpu(cpu, mem);
+      totalSteps += 1;
+
+      if (mem.pendingWatches.length > 0) {
+        const postPc: number = cpu.getPc();
+        const postOff: number | null = elfOffsetOf(mem.regions, postPc);
+        for (let i = 0; i < mem.pendingWatches.length; i++) {
+          const trig = mem.pendingWatches[i] as { slot: number; addr: number };
+          const slotRec = hwSlots[trig.slot] as GuestHwSlot;
+          slotRec.hits += 1;
+          if (hwHits.length < MAX_HW_HITS) {
+            hwHits.push({
+              slot: trig.slot,
+              kind: slotRec.kind,
+              hit: slotRec.hits,
+              rip: formatAddr(postPc),
+              addr: formatAddr(trig.addr),
+              offset: postOff,
+              dr6: "0x0",
+            });
+          } else {
+            hwHitsTruncated = true;
+          }
+        }
+        mem.pendingWatches.length = 0;
+      }
+
+      if (st === STEP_OK) {
+        if ((totalSteps & TIMEOUT_CHECK_MASK) === 0 && Date.now() >= deadlineMs) {
+          outcome = "timeout";
+          ok = false;
+          sig = SIGKILL;
+          sigName = signalName(SIGKILL);
+          exit = 128 + SIGKILL;
+          break;
+        }
+        continue;
+      }
+
+      if (st === STEP_SVC) {
+        if (Date.now() >= deadlineMs) {
+          outcome = "timeout";
+          ok = false;
+          sig = SIGKILL;
+          sigName = signalName(SIGKILL);
+          exit = 128 + SIGKILL;
+          break;
+        }
+        const sysRes: number = sysEnv.handleSyscall(cpu, mem);
+        if (mem.timedOut || Date.now() >= deadlineMs) {
+          outcome = "timeout";
+          ok = false;
+          sig = SIGKILL;
+          sigName = signalName(SIGKILL);
+          exit = 128 + SIGKILL;
+          break;
+        }
+        if (sysRes === SYS_RESULT_EXIT) {
+          outcome = "exited";
+          ok = true;
+          exit = sysEnv.exitCode;
+          break;
+        }
+        if (sysRes === SYS_RESULT_SECCOMP) {
+          outcome = "seccomp";
+          ok = false;
+          sig = SIGSYS;
+          sigName = signalName(SIGSYS);
+          exit = 128 + SIGSYS;
+          cpu.setPc(pc);
+          fault = makeFault(cpu, mem, SIGSYS, 1, pc, elfOffsetOf(mem.regions, pc));
+          break;
+        }
+        continue;
+      }
+
+      const faultOff: number | null = elfOffsetOf(mem.regions, pc);
+      if (st === STEP_BRK) {
+        outcome = "trap";
+        ok = false;
+        sig = SIGTRAP;
+        sigName = signalName(SIGTRAP);
+        exit = 128 + SIGTRAP;
+        fault = makeFault(cpu, mem, SIGTRAP, 1, pc, faultOff);
+        break;
+      }
+      if (st === STEP_ILL) {
+        outcome = "fault";
+        ok = false;
+        sig = SIGILL;
+        sigName = signalName(SIGILL);
+        exit = 128 + SIGILL;
+        fault = makeFault(cpu, mem, SIGILL, 1, pc, faultOff);
+        break;
+      }
+      outcome = "fault";
+      ok = false;
+      sig = cpu.faultSignal;
+      sigName = signalName(cpu.faultSignal);
+      exit = 128 + cpu.faultSignal;
+      fault = makeFault(cpu, mem, cpu.faultSignal, cpu.faultCode, cpu.faultAddr, faultOff);
+      break;
+    }
+  } finally {
+    sysEnv.closeAll();
+  }
+
+  const fixture: GuestFixture | null =
+    opts.fixtureDir === null ? null : { path: "/fixture", readOnly: true, mounted: true };
+  const output: GuestFixture | null =
+    outputDir === null ? null : { path: "/output", readOnly: false, mounted: true };
+
+  const limitsEcho: GuestLimitsEcho = {
+    timeoutMs: opts.limits.timeoutMs,
+    cpuMs: opts.limits.cpuMs,
+    rssBytes: opts.limits.rssBytes,
+    stdoutCap: opts.limits.stdoutCap,
+    stderrCap: opts.limits.stderrCap,
+    maxCodeBytes: opts.maxCode,
+    maxInputBytes: opts.maxInput,
+    stackBytes: stackSize,
+  };
+
+  const run: GuestRun = {
+    ok,
+    outcome,
+    result: "0x0",
+    resultDec: "0",
+    exit,
+    stdout: sysEnv.getStdoutHex(),
+    stderr: sysEnv.getStderrHex(),
+    stdoutTruncated: sysEnv.stdoutTruncated,
+    stderrTruncated: sysEnv.stderrTruncated,
+    signal: sig,
+    signalName: sigName,
+    fault,
+    mode: "elf",
+    entry: formatAddr(entryVa),
+    argv: fullArgv,
+    syscalls: { declared: declared.names },
+    fixture,
+    output,
+    regions: mem.regions,
+    hwBreakpoints: hwSlots.length,
+    hwSlots,
+    hwHits,
+    hwHitsTruncated,
+    isolation: {
+      seccomp: true,
+      namespaces: false,
+      required: opts.requireNamespaces,
+      root: true,
+      fs: true,
+    },
+    addresses: {
+      code: "0x0",
+      input: "0x0",
+      stackTop: formatAddr(stackBase + stackSize),
+    },
+    limits: limitsEcho,
+    steps: 0,
+    trace: [],
+    wallUs: Math.max(0, nowUs() - startUs),
+  };
+
+  return { run, error: "", detail: "", verified: false };
+}
