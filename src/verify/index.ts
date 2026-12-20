@@ -111,6 +111,34 @@ export function verifyLeaf(
   waiverWindows: readonly WaiverWindow[] | null = null,
   jumpTableCtx: JumpTableContext | null = null,
 ): VerifyResult {
+  if (bytes.length > profile.maxLeafBytes) {
+    const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";
+    return {
+      ok: false,
+      code: "capacity-overflow",
+      message: "leaf is " + String(bytes.length) + " bytes; " + label + " is " + String(profile.maxLeafBytes),
+      leaf: {
+        bytes: bytes.length,
+        sha256: digest(bytes),
+        hex: "",
+        profile: profile.id,
+      },
+      facts: null,
+      instructions: [],
+      oracle: { used: false, name: null, checked: 0 },
+      offset: 0,
+      bytesHex: null,
+      violatedInvariant: "leaf size",
+      waived: [],
+      disagreements: [],
+      sourceTargets: null,
+      sourceLine: null,
+      intendedLabel: null,
+      intendedOffset: null,
+      actualTarget: null,
+    };
+  }
+
   const base: VerifyResult = {
     ok: false,
     code: "rejected",

@@ -15,7 +15,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 
 import { stripDriveLetterSlash } from "../host/guest-exec.ts";
 import { KEY_PATH_ENV, evaluatorKeyPath } from "../receipt/key.ts";
@@ -118,38 +118,66 @@ function detectPytest(): boolean {
  * - any real OS home directory listed in `/etc/passwd` (POSIX) so spoofing `HOME`
  *   cannot hide the evaluator's default receipt key.
  */
-function collectReachableReceiptKeyPaths(): { envKeyConfigured: boolean; existingPaths: string[]; allCandidateDirs: string[] } {
+function collectReachableReceiptKeyPaths(): {
+  envKeyConfigured: boolean;
+  existingPaths: string[];
+  userCandidateKeys: string[];
+  allCandidateDirs: string[];
+} {
   const fromEnv = process.env[KEY_PATH_ENV];
   const envKeyConfigured = fromEnv !== undefined && fromEnv.length > 0;
   const candidateKeys: string[] = [];
+  const userCandidateKeys: string[] = [];
   const candidateDirs: string[] = [];
   const seenKeys = new Set<string>();
+  const seenUserKeys = new Set<string>();
   const seenDirs = new Set<string>();
 
-  const addKey = (p: string): void => {
-    if (p.length === 0 || seenKeys.has(p)) return;
-    seenKeys.add(p);
-    candidateKeys.push(p);
-    const d = dirname(p);
-    if (d.length > 0 && !seenDirs.has(d)) {
-      seenDirs.add(d);
-      candidateDirs.push(d);
+  const addDir = (d: string): void => {
+    if (d.length === 0 || seenDirs.has(d)) return;
+    seenDirs.add(d);
+    candidateDirs.push(d);
+    // Also record the canonicalized path when the parent directory exists (e.g. /var -> /private/var on macOS).
+    try {
+      const parent = dirname(d);
+      const base = basename(d);
+      if (parent.length > 0 && parent !== d && base.length > 0) {
+        const canon = join(realpathSync(parent), base);
+        if (canon.length > 0 && !seenDirs.has(canon)) {
+          seenDirs.add(canon);
+          candidateDirs.push(canon);
+        }
+      }
+    } catch {
+      // ignore unresolvable parent
     }
   };
 
-  addKey(evaluatorKeyPath());
+  const addKey = (p: string, isUserCandidate: boolean): void => {
+    if (p.length === 0) return;
+    if (isUserCandidate && !seenUserKeys.has(p)) {
+      seenUserKeys.add(p);
+      userCandidateKeys.push(p);
+    }
+    if (seenKeys.has(p)) return;
+    seenKeys.add(p);
+    candidateKeys.push(p);
+    addDir(dirname(p));
+  };
+
+  addKey(evaluatorKeyPath(), true);
   try {
-    addKey(join(homedir(), ".zerolang", "key"));
+    addKey(join(homedir(), ".zerolang", "key"), true);
   } catch {
     // ignore homedir lookup failure
   }
   const envHome = process.env.HOME;
   if (envHome !== undefined && envHome.length > 0) {
-    addKey(join(envHome, ".zerolang", "key"));
+    addKey(join(envHome, ".zerolang", "key"), true);
   }
   const envProfile = process.env.USERPROFILE;
   if (envProfile !== undefined && envProfile.length > 0) {
-    addKey(join(envProfile, ".zerolang", "key"));
+    addKey(join(envProfile, ".zerolang", "key"), true);
   }
   if (process.platform !== "win32" && existsSync("/etc/passwd")) {
     try {
@@ -161,7 +189,7 @@ function collectReachableReceiptKeyPaths(): { envKeyConfigured: boolean; existin
         const fields = line.split(":");
         const pwHome = fields[5];
         if (pwHome !== undefined && pwHome.startsWith("/") && pwHome !== "/") {
-          addKey(join(pwHome, ".zerolang", "key"));
+          addKey(join(pwHome, ".zerolang", "key"), false);
         }
       }
     } catch {
@@ -179,7 +207,7 @@ function collectReachableReceiptKeyPaths(): { envKeyConfigured: boolean; existin
       // path does not exist or is inaccessible to this process
     }
   }
-  return { envKeyConfigured, existingPaths, allCandidateDirs: candidateDirs };
+  return { envKeyConfigured, existingPaths, userCandidateKeys, allCandidateDirs: candidateDirs };
 }
 
 type OsSandboxKind = "none" | "bwrap" | "seatbelt";
@@ -205,12 +233,40 @@ function buildSeatbeltProfile(denyPaths: readonly string[]): string {
   return rules.join("\n");
 }
 
+function resolvePathOrNearestAncestor(targetPath: string): string {
+  try {
+    return realpathSync(targetPath);
+  } catch {
+    // Walk up until an existing ancestor can be resolved with realpathSync, then re-append tail segments.
+  }
+  const tail: string[] = [];
+  let cur = targetPath;
+  for (let depth = 0; depth < 32; depth++) {
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    tail.push(basename(cur));
+    cur = parent;
+    try {
+      const baseReal = realpathSync(cur);
+      let out = baseReal;
+      for (let i = tail.length - 1; i >= 0; i--) {
+        out = join(out, tail[i] as string);
+      }
+      return out;
+    } catch {
+      // continue walking up
+    }
+  }
+  return targetPath;
+}
+
 export function buildBwrapPrefix(
   zRoot: string,
   rootReal: string,
   isolatedHome: string,
   existingKeyPaths: readonly string[],
   platform: string = process.platform,
+  candidateKeyPaths: readonly string[] = [],
 ): string[] | null {
   if (platform !== "linux") return null;
   // Refuse to mount if any existing/configured receipt key lives inside read-only system dirs or the project/toolchain roots
@@ -222,7 +278,16 @@ export function buildBwrapPrefix(
       if (kp === er || kp.startsWith(er + "/")) return null;
     }
   }
-  // Security Review (HIGH): require full namespace isolation (`--unshare-all`, which includes
+  // Refuse to mount if any candidate receipt key path (even one not yet created) lies inside a writable mount.
+  const writableRoots: readonly string[] = [rootReal, isolatedHome];
+  for (let i = 0; i < candidateKeyPaths.length; i++) {
+    const kp = candidateKeyPaths[i] as string;
+    for (let j = 0; j < writableRoots.length; j++) {
+      const wr = writableRoots[j] as string;
+      if (kp === wr || kp.startsWith(wr + "/")) return null;
+    }
+  }
+  // Require full namespace isolation (`--unshare-all`, which includes
   // `--unshare-pid` + `--unshare-net` + fresh `--proc /proc`) so same-UID host processes'
   // `/proc/<pid>/root` symlinks cannot be traversed back to the host filesystem or receipt key.
   const args: string[] = [
@@ -255,11 +320,12 @@ function probeOsSandbox(
   rootReal: string,
   isolatedHome: string,
   existingKeyPaths: readonly string[],
+  candidateKeyPaths: readonly string[],
   seatbeltDenyPaths: readonly string[],
   nodeExec: string,
 ): { kind: OsSandboxKind; bwrapPrefix: string[]; seatbeltProfile: string } {
   if (process.platform === "linux") {
-    const prefix = buildBwrapPrefix(zRoot, rootReal, isolatedHome, existingKeyPaths);
+    const prefix = buildBwrapPrefix(zRoot, rootReal, isolatedHome, existingKeyPaths, process.platform, candidateKeyPaths);
     if (prefix !== null) {
       const probeDir = mkdtempSync(join(tmpdir(), "zerolang-bwrap-probe-"));
       try {
@@ -430,46 +496,66 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
   const harnessDir = join(zRoot, "packages", "zerolang-test");
   const isolatedHome = mkdtempSync(join(tmpdir(), "zerolang-script-home-"));
 
-  // Security Review Finding 1 (HIGH): untrusted author scripts run arbitrary Node/Python code and
-  // MUST NEVER be able to read any evaluator receipt key (via ZEROLANG_KEY_FILE or real ~/.zerolang/key).
+  // Untrusted author scripts run arbitrary Node/Python code and must never be able to read OR
+  // create any evaluator receipt key (via ZEROLANG_KEY_FILE or default ~/.zerolang/key).
   // Collect all reachable key paths across ZEROLANG_KEY_FILE, homedir(), HOME, and /etc/passwd:
-  //   1. Always refuse if any receipt key lies inside the project root.
+  //   1. Always refuse if any existing or candidate receipt key location lies inside the project root.
   //   2. Probe for an OS-enforced filesystem sandbox (bubblewrap on Linux, sandbox-exec on macOS)
-  //      that hides/denies all receipt key paths from the child process.
-  //   3. If any receipt key exists or ZEROLANG_KEY_FILE is configured AND OS filesystem isolation
-  //      is unavailable, FAIL CLOSED immediately (`test-script-unsafe`) before spawning any script.
+  //      that hides/denies all receipt key paths and directories from the child process.
+  //   3. Always fail closed (`test-script-unsafe`) when OS filesystem isolation is unavailable,
+  //      regardless of whether a receipt key already exists on disk.
   const keyAudit = collectReachableReceiptKeyPaths();
-  // Only existing receipt keys and an explicitly configured `ZEROLANG_KEY_FILE` affect bwrap
-  // eligibility (hypothetical nonexistent `/bin/.zerolang` dirs from `/etc/passwd` system accounts
-  // must not reject sandboxing). Seatbelt rules still deny all candidate `.zerolang` dirs.
+  // Only existing receipt keys and an explicitly configured `ZEROLANG_KEY_FILE` affect read-only
+  // system-dir bwrap eligibility (hypothetical nonexistent `/bin/.zerolang` dirs from `/etc/passwd`
+  // system accounts must not reject sandboxing). Candidate user key paths are checked against
+  // writable mounts and `rootReal`, and seatbelt rules deny all candidate `.zerolang` dirs.
   const existingKeyPaths: string[] = [];
+  const candidateKeyPaths: string[] = [];
   const seatbeltDenyPaths: string[] = [];
   for (let i = 0; i < keyAudit.existingPaths.length; i++) {
     const kp = keyAudit.existingPaths[i] as string;
     existingKeyPaths.push(kp);
     seatbeltDenyPaths.push(kp);
-    try {
-      const keyReal = realpathSync(kp);
-      if (keyReal !== kp) {
-        existingKeyPaths.push(keyReal);
-        seatbeltDenyPaths.push(keyReal);
-      }
-      if (keyReal === rootReal || keyReal.startsWith(rootReal + sep)) {
-        rmSync(isolatedHome, { recursive: true, force: true });
-        return {
-          ok: false,
-          code: "test-script-unsafe",
-          message: "refused to run author test scripts in a directory containing the evaluator receipt key",
-          mode: "scripts",
-          root: rootReal,
-          passed: 0,
-          failed: 0,
-          durationMs: Date.now() - startedAt,
-          suites: [],
-        };
-      }
-    } catch {
-      // keep raw path in deny lists
+    const keyReal = resolvePathOrNearestAncestor(kp);
+    if (keyReal !== kp) {
+      existingKeyPaths.push(keyReal);
+      seatbeltDenyPaths.push(keyReal);
+    }
+    if (keyReal === rootReal || keyReal.startsWith(rootReal + sep)) {
+      rmSync(isolatedHome, { recursive: true, force: true });
+      return {
+        ok: false,
+        code: "test-script-unsafe",
+        message: "refused to run author test scripts in a directory containing the evaluator receipt key",
+        mode: "scripts",
+        root: rootReal,
+        passed: 0,
+        failed: 0,
+        durationMs: Date.now() - startedAt,
+        suites: [],
+      };
+    }
+  }
+  for (let i = 0; i < keyAudit.userCandidateKeys.length; i++) {
+    const kp = keyAudit.userCandidateKeys[i] as string;
+    candidateKeyPaths.push(kp);
+    const keyReal = resolvePathOrNearestAncestor(kp);
+    if (keyReal !== kp) {
+      candidateKeyPaths.push(keyReal);
+    }
+    if (keyReal === rootReal || keyReal.startsWith(rootReal + sep)) {
+      rmSync(isolatedHome, { recursive: true, force: true });
+      return {
+        ok: false,
+        code: "test-script-unsafe",
+        message: "refused to run author test scripts in a directory containing the evaluator receipt key location",
+        mode: "scripts",
+        root: rootReal,
+        passed: 0,
+        failed: 0,
+        durationMs: Date.now() - startedAt,
+        suites: [],
+      };
     }
   }
   for (let i = 0; i < keyAudit.allCandidateDirs.length; i++) {
@@ -478,20 +564,35 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
   const envKeyRaw = process.env[KEY_PATH_ENV];
   if (envKeyRaw !== undefined && envKeyRaw.length > 0) {
     existingKeyPaths.push(envKeyRaw);
+    candidateKeyPaths.push(envKeyRaw);
     seatbeltDenyPaths.push(envKeyRaw);
     seatbeltDenyPaths.push(dirname(envKeyRaw));
+    const envReal = resolvePathOrNearestAncestor(envKeyRaw);
+    if (envReal !== envKeyRaw) {
+      existingKeyPaths.push(envReal);
+      candidateKeyPaths.push(envReal);
+      seatbeltDenyPaths.push(envReal);
+      seatbeltDenyPaths.push(dirname(envReal));
+    }
   }
 
   const nodeExec = resolveNodeExecutable();
-  const sandbox = probeOsSandbox(zRoot, rootReal, isolatedHome, existingKeyPaths, seatbeltDenyPaths, nodeExec);
-  const receiptKeyPresent = keyAudit.envKeyConfigured || keyAudit.existingPaths.length > 0;
-  if (receiptKeyPresent && sandbox.kind === "none") {
+  const sandbox = probeOsSandbox(
+    zRoot,
+    rootReal,
+    isolatedHome,
+    existingKeyPaths,
+    candidateKeyPaths,
+    seatbeltDenyPaths,
+    nodeExec,
+  );
+  if (sandbox.kind === "none") {
     rmSync(isolatedHome, { recursive: true, force: true });
     return {
       ok: false,
       code: "test-script-unsafe",
       message:
-        "refused to run untrusted author test scripts while an evaluator receipt key is reachable without OS filesystem isolation (unset ZEROLANG_KEY_FILE and run outside the evaluator account, or enable bubblewrap/sandbox-exec)",
+        "refused to run untrusted author test scripts without OS filesystem isolation (enable bubblewrap on Linux or sandbox-exec on macOS)",
       mode: "scripts",
       root: rootReal,
       passed: 0,

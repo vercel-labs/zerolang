@@ -226,12 +226,41 @@ export function hasUnsafePathChars(path: string): boolean {
 }
 
 /**
- * Quotes one CLI argument for a POSIX shell when it contains whitespace, shell
- * metacharacters, or a leading `-`. Plain safe tokens stay unquoted.
+ * Quotes one CLI argument for the target platform's shell, or returns `null` when the
+ * argument cannot be safely represented as a shell token (control characters on any
+ * platform, or cmd.exe / PowerShell metacharacters and ambiguous escapes on `win32`).
+ * Plain safe tokens stay unquoted.
  */
-export function shellQuoteArg(arg: string): string {
-  if (arg.length > 0 && /^[A-Za-z0-9_./:@%+=,-]+$/.test(arg) && !arg.startsWith("-")) {
+export function shellQuoteArgOrNull(arg: string, platform: string = process.platform): string | null {
+  if (arg.length === 0 || hasUnsafePathChars(arg)) {
+    return null;
+  }
+  if (platform === "win32") {
+    if (/^[A-Za-z0-9_./:\\@+=,-]+$/.test(arg) && !arg.startsWith("-")) {
+      return arg;
+    }
+    if (arg.endsWith("\\") || /[&|<>()^%!"`$;']/.test(arg)) {
+      return null;
+    }
+    return '"' + arg + '"';
+  }
+  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(arg) && !arg.startsWith("-")) {
     return arg;
+  }
+  return "'" + arg.replace(/'/g, "'\\''") + "'";
+}
+
+/**
+ * Quotes one CLI argument for the target platform's shell when it contains whitespace,
+ * shell metacharacters, or a leading `-`. Plain safe tokens stay unquoted.
+ */
+export function shellQuoteArg(arg: string, platform: string = process.platform): string {
+  const quoted = shellQuoteArgOrNull(arg, platform);
+  if (quoted !== null) {
+    return quoted;
+  }
+  if (platform === "win32") {
+    return '"' + arg.replace(/[\r\n\0"]/g, "") + '"';
   }
   return "'" + arg.replace(/'/g, "'\\''") + "'";
 }

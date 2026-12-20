@@ -1324,6 +1324,10 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
     return widenInt(oldV, newV, limit);
   }
   if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
+    // Fail closed on loop back edges: never clamp a negative or unbounded pointer offset up to 0.
+    if (oldV.offLo < 0 || newV.offLo < 0 || oldV.offHi > MAX_TRACKED || newV.offHi > MAX_TRACKED) {
+      return topVal();
+    }
     const offLo = newV.offLo < oldV.offLo ? 0 : oldV.offLo;
     let offHi: number;
     if (newV.offHi <= oldV.offHi) {
@@ -1335,7 +1339,7 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
       // cannot be proven to stay inside any region; never clamp it down to `limit`.
       return topVal();
     }
-    if (offHi < offLo) {
+    if (offHi < offLo || offHi > MAX_TRACKED) {
       return topVal();
     }
     // `offset <= L + k` weakens upward, like every upper relation. A joint relation
@@ -1352,6 +1356,9 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
       oldV.bases,
       joinPtrAlign(oldV.align, newV.align),
     );
+  }
+  if (newV.tag === "ptr" && (newV.offLo < 0 || newV.offHi > MAX_TRACKED)) {
+    return topVal();
   }
   return newV;
 }
@@ -1433,6 +1440,8 @@ export function widenState(
       regs[i] = widenInt(oldV, newV, limit, regThresholds);
     } else if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
       regs[i] = newV;
+    } else if (newV.tag === "ptr" && (newV.offLo < 0 || newV.offHi > MAX_TRACKED)) {
+      regs[i] = topVal();
     } else {
       regs[i] = newV;
     }
@@ -1441,6 +1450,11 @@ export function widenState(
     const oldV = oldState.regs[i] as RegVal;
     const newV = regs[i] as RegVal;
     if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
+      // Fail closed on loop back edges: never clamp a negative or unbounded pointer offset up to 0.
+      if (oldV.offLo < 0 || newV.offLo < 0 || oldV.offHi > MAX_TRACKED || newV.offHi > MAX_TRACKED) {
+        regs[i] = topVal();
+        continue;
+      }
       const walks = commonWalks(oldV.walks, newV.walks);
       const offLo = newV.offLo < oldV.offLo ? 0 : oldV.offLo;
       const walkHi = walks.length > 0 ? walksUpperBound(walks, regs, nextLenHi) : null;
@@ -1456,7 +1470,7 @@ export function widenState(
         regs[i] = topVal();
         continue;
       }
-      if (offHi < offLo) {
+      if (offHi < offLo || offHi > MAX_TRACKED) {
         regs[i] = topVal();
         continue;
       }

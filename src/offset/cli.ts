@@ -16,7 +16,7 @@
 import { readFileSync } from "node:fs";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
-import { findRange, hasUnsafePathChars, isSafeRangeId, loadProject, shellQuoteArg } from "../project/project.ts";
+import { findRange, hasUnsafePathChars, isSafeRangeId, loadProject, shellQuoteArgOrNull } from "../project/project.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { lineAtOffset, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
@@ -316,8 +316,8 @@ export function offsetCommand(args: OffsetArgs): number {
   if (window.source === "project") {
     const dir = String(window.project);
     const id = String(window.range);
-    const qDir = shellQuoteArg(dir);
-    const qId = shellQuoteArg(id);
+    const qDir = shellQuoteArgOrNull(dir);
+    const qId = shellQuoteArgOrNull(id);
     if (proposal.delta === 0) {
       for (const edit of edits) {
         suggestedArgv.push([
@@ -328,12 +328,14 @@ export function offsetCommand(args: OffsetArgs): number {
           "--expected", edit.expected_hex,
           "--new", edit.new_hex,
         ]);
-        suggested.push(
-          "zero edit --project " + qDir + " --range " + qId +
-            " --offset " + String(edit.offset) +
-            " --expected \"" + edit.expected_hex + "\"" +
-            " --new \"" + edit.new_hex + "\"",
-        );
+        if (qDir !== null && qId !== null) {
+          suggested.push(
+            "zero edit --project " + qDir + " --range " + qId +
+              " --offset " + String(edit.offset) +
+              " --expected \"" + edit.expected_hex + "\"" +
+              " --new \"" + edit.new_hex + "\"",
+          );
+        }
       }
     } else {
       suggestedWrite = {
@@ -350,10 +352,12 @@ export function offsetCommand(args: OffsetArgs): number {
           "--range", id,
           "--leaf-hex", proposal.proposed_hex,
         ]);
-        suggested.push(
-          "zero write --project " + qDir + " --range " + qId +
-            " --leaf-hex \"" + proposal.proposed_hex + "\"",
-        );
+        if (qDir !== null && qId !== null) {
+          suggested.push(
+            "zero write --project " + qDir + " --range " + qId +
+              " --leaf-hex \"" + proposal.proposed_hex + "\"",
+          );
+        }
       }
     }
   }

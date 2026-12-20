@@ -378,11 +378,14 @@ function isArm64Elf(elf: Uint8Array): boolean {
   return readU16Le(elf, 18) === AARCH64_ARCH.elfMachine;
 }
 
+const MAX_GUEST_LEAF_CODE_BYTES = 65536;
+
 export function runGuest(req: GuestRequest): RunReply {
   const refusal: Failure = debugRefusal(req.breakOffsets, req.watchpoints);
   if (refusal.error !== "") {
     return { run: emptyRun(), error: refusal.error, detail: refusal.detail, verified: false, verification: null };
   }
+  const limits: GuestLimits = clampLimits(req.limits);
   /* Verification is the first boundary, and it sits here so that every caller gets it:
    * the command line, the literal suite runner, and anything built on either. */
   const archId: string = effectiveLeafArch(req);
@@ -398,7 +401,42 @@ export function runGuest(req: GuestRequest): RunReply {
         verification: null,
       };
     }
-    verification = verifyLeaf(Array.from(req.code), defaultProfileForArch(arch));
+    const profile = defaultProfileForArch(arch);
+    if (req.code.length > profile.maxLeafBytes) {
+      const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";
+      const message = "leaf is " + String(req.code.length) + " bytes; " + label + " is " + String(profile.maxLeafBytes);
+      return {
+        run: emptyRun(),
+        error: "unverified",
+        detail: "capacity-overflow: " + message,
+        verified: false,
+        verification: {
+          ok: false,
+          code: "capacity-overflow",
+          message,
+          leaf: {
+            bytes: req.code.length,
+            sha256: "",
+            hex: "",
+            profile: profile.id,
+          },
+          facts: null,
+          instructions: [],
+          oracle: { used: false, name: null, checked: 0 },
+          offset: 0,
+          bytesHex: null,
+          violatedInvariant: "leaf size",
+          waived: [],
+          disagreements: [],
+          sourceTargets: null,
+          sourceLine: null,
+          intendedLabel: null,
+          intendedOffset: null,
+          actualTarget: null,
+        },
+      };
+    }
+    verification = verifyLeaf(Array.from(req.code), profile);
     if (!verification.ok) {
       return {
         run: emptyRun(),
@@ -408,8 +446,15 @@ export function runGuest(req: GuestRequest): RunReply {
         verification,
       };
     }
+  } else if (req.code.length > MAX_GUEST_LEAF_CODE_BYTES) {
+    return {
+      run: emptyRun(),
+      error: "code-too-large",
+      detail: "leaf code exceeds maximum guest limit (" + String(MAX_GUEST_LEAF_CODE_BYTES) + " bytes)",
+      verified: false,
+      verification: null,
+    };
   }
-  const limits: GuestLimits = clampLimits(req.limits);
   const binary: string = guestBinaryPath();
   if (archId === AARCH64_ARCH.id && (!isNativeArm64Linux() || binary === "")) {
     const emu = runArm64LeafEmu({
