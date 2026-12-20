@@ -20,6 +20,7 @@ import {
   FUNC_V2_PROFILE,
   LEAF_PROFILE,
   SIMD_PROFILE,
+  profileById,
   verifyLeafWithStates,
   type LeafProfile,
 } from "../../src/verify/index.ts";
@@ -775,6 +776,108 @@ test("erasure: caller-owned abi.preserves exemption and contract disjoint_pairs 
   assert.equal(rAliased.ok, false);
   if (!rAliased.ok) assert.equal(rAliased.code, "ct-secret-branch");
   assert.equal(checkDirect(aliasBytes, makeAliasContract([["rdi", "rsi"]]), aliasSpec).ok, true);
+});
+
+test("constant-time & erasure: AVX-512 opmask taint propagates on compare-to-mask, masked vpshufb, and kortest", () => {
+  const avx512Profile = profileById("zerolang-avx512-v1");
+  assert.ok(avx512Profile !== null);
+  const makeAvx512Contract = (bytes: readonly number[]) =>
+    makeContract({
+      bytes,
+      profile: "zerolang-avx512-v1",
+      params: [{ reg: "rdi", name: "sec", kind: "int", width: 64, signed: false, min: 0, max: 65535 }],
+      returns: [{ reg: "rax", name: "r", kind: "int", width: 64, signed: false, min: 0, max: 0 }],
+      clobbers: ["rax", "rcx", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15", "rdi"],
+    });
+  const secretSpec = {
+    schema: "zerolang-spec-v1",
+    secrets: { params: [{ name: "sec", scope: "value" }], erase: {} },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const checkAvx512 = (bytes: readonly number[], specObj: unknown = secretSpec) => {
+    const contractText = makeAvx512Contract(bytes);
+    const cParsed = parseJson(contractText);
+    assert.equal(cParsed.ok, true);
+    if (!cParsed.ok) throw new Error("contract json parse failed");
+    const cVal = validateContract(cParsed.value);
+    assert.equal(cVal.ok, true, cVal.ok ? "" : JSON.stringify(cVal.errors));
+    if (!cVal.ok) throw new Error("contract invalid");
+    const sVal = parseAndValidateSpec(JSON.stringify(specObj), contractText);
+    assert.equal(sVal.ok, true, sVal.ok ? "" : sVal.message);
+    if (!sVal.ok) throw new Error("spec invalid");
+    const verified = verifyLeafWithStates(bytes, avx512Profile);
+    assert.equal(verified.ok, true, verified.ok ? "" : `${verified.result.code}: ${verified.result.message}`);
+    if (!verified.ok) throw new Error("verifyLeaf failed");
+    return verifySideChannelX64(
+      verified.insns,
+      verified.states,
+      sVal.spec,
+      cVal.value as RoutineContract,
+      null,
+      avx512Profile,
+      "x86_64-doitm-v1",
+    );
+  };
+
+  // 1. vpcmpeqb k2{k1}, zmm0, zmm0 with secret k1 (from secret edi) and public zmm0:
+  //    kmovw k1, edi; vpxord zmm0, zmm0, zmm0; vpcmpeqb k2{k1}, zmm0, zmm0;
+  //    kxorw k1, k1, k1; xor eax, eax; sub ecx, ecx; ret
+  //    k2 retains secret taint from selector opmask k1 -> must fail erasure check.
+  const cmpNoImmLeak = hexBytes(
+    "c5 f8 92 cf 62 f1 7d 48 ef c0 62 f1 7d 49 74 d0 c5 f4 47 c9 31 c0 29 c9 c3",
+  );
+  const rCmpNoImm = checkAvx512(cmpNoImmLeak);
+  assert.equal(rCmpNoImm.ok, false, "vpcmpeqb k2{k1} must propagate taint from secret opmask k1 into k2");
+  if (!rCmpNoImm.ok) {
+    assert.equal(rCmpNoImm.code, "ct-secret-reg-not-erased");
+    assert.equal(rCmpNoImm.detail, "k2");
+  }
+
+  // 2. vpcmpb k2{k1}, zmm0, zmm0, 0 (imm8 compare-to-mask) followed by branch on k2:
+  //    kmovw k1, edi; vpxord zmm0, zmm0, zmm0; vpcmpb k2{k1}, zmm0, zmm0, 0;
+  //    kxorw k1, k1, k1; kmovw eax, k2; test eax, eax; jz +0;
+  //    kxorw k2, k2, k2; xor eax, eax; sub ecx, ecx; ret
+  const cmpImmBranch = hexBytes(
+    "c5 f8 92 cf 62 f1 7d 48 ef c0 62 f3 7d 49 3f d0 00 c5 f4 47 c9 c5 f8 93 c2 85 c0 74 00 c5 ec 47 d2 31 c0 29 c9 c3",
+  );
+  const rCmpImmBranch = checkAvx512(cmpImmBranch);
+  assert.equal(rCmpImmBranch.ok, false, "branching on mask derived from secret opmask via vpcmpb must fail closed");
+  if (!rCmpImmBranch.ok) assert.equal(rCmpImmBranch.code, "ct-secret-branch");
+
+  // 3. Positive control: erasing k2 via kxorw k2, k2, k2 after vpcmpeqb k2{k1} passes.
+  const cmpWiped = hexBytes(
+    "c5 f8 92 cf 62 f1 7d 48 ef c0 62 f1 7d 49 74 d0 c5 f4 47 c9 c5 ec 47 d2 31 c0 29 c9 c3",
+  );
+  const rCmpWiped = checkAvx512(cmpWiped);
+  assert.equal(rCmpWiped.ok, true, rCmpWiped.ok ? "" : rCmpWiped.message);
+
+  // 4. Positive control: public opmask k1 + public zmm0 leaves k2 public (passes without wiping k2).
+  const cmpPublicMask = hexBytes(
+    "31 c0 c5 f8 92 c8 62 f1 7d 48 ef c0 62 f1 7d 49 74 d0 29 c9 c3",
+  );
+  const rCmpPublic = checkAvx512(cmpPublicMask);
+  assert.equal(rCmpPublic.ok, true, rCmpPublic.ok ? "" : rCmpPublic.message);
+
+  // 5. Masked vpshufb zmm1{k1}, zmm0, zmm0 with secret opmask k1 and public zmm0/zmm1 must taint zmm1.
+  const shufLeak = hexBytes(
+    "c5 f8 92 cf 62 f1 7d 48 ef c0 62 f1 75 48 ef c9 62 f2 7d 49 00 c8 c5 f4 47 c9 31 c0 29 c9 c3",
+  );
+  const rShuf = checkAvx512(shufLeak);
+  assert.equal(rShuf.ok, false, "masked vpshufb zmm1{k1} must propagate taint from secret opmask k1 into zmm1");
+  if (!rShuf.ok) {
+    assert.equal(rShuf.code, "ct-secret-reg-not-erased");
+    assert.match(rShuf.detail, /^zmm1:/);
+  }
+
+  // 6. kortestw k1, k2 with secret k1 (dstReg) and public k2 (srcReg) must taint flags and refuse jz.
+  const kortestLeak = hexBytes(
+    "c5 f8 92 cf c5 ec 47 d2 c5 f8 98 ca 74 00 c5 f4 47 c9 31 c0 29 c9 c3",
+  );
+  const rKortest = checkAvx512(kortestLeak);
+  assert.equal(rKortest.ok, false, "kortestw k1, k2 must read dst mask k1 taint into flags");
+  if (!rKortest.ok) assert.equal(rKortest.code, "ct-secret-branch");
 });
 
 test("Tier-2 SMT memory erasure VC: --solver none reports pending, full wipe proves, partial wipe refutes", { skip: !HAS_SOLVER }, () => {

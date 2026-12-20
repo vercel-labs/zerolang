@@ -439,6 +439,9 @@ function isExactSelfClear(insn: DecodedInsn): boolean {
     op === "vpandn" || op === "vpandnd" || op === "vpandnq" ||
     op === "vpsubb"
   ) {
+    for (let i = 0; i < insn.readsRegs.length; i++) {
+      if (parseKmaskReg(insn.readsRegs[i] as string) >= 0) return false;
+    }
     return insn.dstReg !== null && insn.srcReg !== null && insn.srcReg2 !== null && insn.srcReg === insn.srcReg2;
   }
   if (op === "kxorb" || op === "kxorw" || op === "kxord" || op === "kxorq") {
@@ -907,12 +910,22 @@ function stepTaintInsn(
         } else if (insn.dstReg !== null && is2OpRmRead && insn.memAccess.length > 0 && (insn.memAccess[0] as MemAccess).kind === "read") {
           tIn |= readAnyRegTaint(pre, insn.dstReg);
         }
-        // Check any additional register in readsRegs not already covered (e.g. cl on shift, vvvv on bmi)
+        // Check any additional register in readsRegs not already covered:
+        // - cl on variable-count shift/rotate
+        // - vvvv on bmi
+        // - opmask (k1..k7) and read-before-write vector/mask inputs on EVEX / kmask forms
+        //   (e.g. compare-to-mask `vpcmpeqb k1{k2}, ...`, masked `vpshufb zmm1{k2}, ...`, `kortest* k1, k2`)
         if ((insn.opClass === "shift" || insn.opClass === "rotate") && insn.immediate === null) {
           tIn |= readGprTaint(pre, "cl");
         } else if (insn.opClass === "bmi") {
           for (let i = 0; i < insn.readsRegs.length; i++) {
             tIn |= readAnyRegTaint(pre, insn.readsRegs[i] as string);
+          }
+        }
+        for (let i = 0; i < insn.readsRegs.length; i++) {
+          const rr = insn.readsRegs[i] as string;
+          if (parseKmaskReg(rr) >= 0 || parseVecReg(rr) !== null) {
+            tIn |= readAnyRegTaint(pre, rr);
           }
         }
       } else {
