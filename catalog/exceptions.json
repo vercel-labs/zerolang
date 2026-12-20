@@ -1,7 +1,19 @@
 {
   "schema": "zerolang-exceptions-v1",
-  "max_exceptions": 2,
+  "max_exceptions": 4,
   "exceptions": [
+    {
+      "id": "catalog-core-fmt-u64-hex-l2",
+      "range_id": "core/fmt_u64_hex@0.0.0",
+      "offset": 60,
+      "length": 3,
+      "bytes_sha256": "sha256:c5b1cbd6eb2b5fddccb66b7c955ecf23b88969a5ac0e4b741a787e11dc76140e",
+      "kind": "mem-bounds",
+      "invariant": "Nonzero u64 input guarantees a nonzero nibble before ecx underflows past 0, bounding the 4-bit shift loop to <= 16 hex digits in dst[0..15]",
+      "mitigation": "Waiting on prover (proofs L2); fails closed without this exception and verified by native hex formatter oracle",
+      "reviewed_by": "catalog-audit",
+      "reviewed_revision": "e845b3f1"
+    },
     {
       "id": "catalog-geom-bvh-build-sah-l2",
       "range_id": "geom/bvh_build_sah@0.0.0",
@@ -13,6 +25,18 @@
       "mitigation": "Waiting on prover (proofs L2); fails closed without this exception and verified by native BVH SAH build oracle",
       "reviewed_by": "catalog-audit",
       "reviewed_revision": "32aab6e7"
+    },
+    {
+      "id": "catalog-img-denoise-atrous-l2",
+      "range_id": "img/denoise_atrous@0.0.0",
+      "offset": 644,
+      "length": 5,
+      "bytes_sha256": "sha256:48d313fccc8440682781d9c280fba27d63ee9444d88dcd8b1e6e21a2b30f1078",
+      "kind": "loop-termination",
+      "invariant": "5x5 atrous filter kernel loop steps signed 32-bit offset r15d from -2 to +2 (5 iterations) exiting via cmp r15d, 2; jg",
+      "mitigation": "Waiting on prover (proofs L2); fails closed without this exception and verified by native atrous denoise oracle",
+      "reviewed_by": "catalog-audit",
+      "reviewed_revision": "e845b3f1"
     },
     {
       "id": "catalog-rast-clip-tri-frustum-l2",

@@ -207,7 +207,9 @@ test("zerolang-contract-v2 accepts valid f32/vec4f XMM contracts and refuses inv
  * Without an exception, the catalog verifier fails closed on each of them.
  */
 const CATALOG_VERIFY_REFUSALS: ReadonlyMap<string, string> = new Map([
+  ["core/fmt_u64_hex@0.0.0", "illegal-memory-access"],
   ["geom/bvh_build_sah@0.0.0", "analysis-limit"],
+  ["img/denoise_atrous@0.0.0", "non-monotone-back-edge"],
   ["rast/clip_tri_frustum@0.0.0", "illegal-memory-access"],
 ]);
 

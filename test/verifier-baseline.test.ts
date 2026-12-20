@@ -302,8 +302,8 @@ test("baseline pins all 94 catalog bundles across validate, catalog verify, and 
 
   assert.equal(catalogOk, BASELINE.summary.bundles_catalog_verify_ok);
   assert.equal(catalogRefused, BASELINE.summary.bundles_catalog_verify_refused);
-  assert.equal(catalogOk, 92);
-  assert.equal(catalogRefused, 2);
+  assert.equal(catalogOk, 90);
+  assert.equal(catalogRefused, 4);
 });
 
 test("baseline pins all 26 examples by target, profile, and command", () => {
