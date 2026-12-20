@@ -34,7 +34,7 @@ Verifies a whole project in one command (`linux-x86_64` or `linux-aarch64`):
 | `--range <id>` | no | Range id associated with `--source` |
 | `--layout <envelope\|standalone>` | no | ELF64 layout mode (default `envelope`) |
 | `--max-bss-bytes <n>` | no | Upper bound on ELF64 `.bss` size |
-| `--cet <optional\|required>` | no | Require `PT_GNU_PROPERTY` hardware control-flow notes (IBT+SHSTK on x86-64, BTI+PAC on AArch64) |
+| `--cet <optional\|required>` | no | Require x86-64 CET `PT_GNU_PROPERTY` notes (IBT+SHSTK) and `endbr64` entry (x86-64 only, rejects AArch64 images with `elf-cet`). AArch64 BTI/PAC notes are reported in `elf.hardening` |
 | `--require-guard-gaps` | no | Require 4 KiB unmapped guard gaps between ELF64 loadable segments |
 | `--indirect-targets <va,...>` | no | Comma-separated virtual addresses allowed as indirect targets |
 | `--full` | no | Force full re-verification of every range instead of using receipt-backed caching |
@@ -265,7 +265,7 @@ of every segment, and it enforces `docs/artifact-contract.md` §2. It runs nothi
 | `--project <dir>` | yes | The project whose ranges and catalog placements the image is checked against. |
 | `--layout <envelope\|standalone>` | no | Default `envelope` requires the pinned startup envelope. `standalone` verifies whole programs with no v1 envelope. |
 | `--max-bss-bytes <n>` | no | Maximum `.bss` span allowed in writable segments. |
-| `--cet <optional\|required>` | no | Hardware control-flow enforcement (`PT_GNU_PROPERTY` IBT+SHSTK and `endbr64` on x86-64, BTI+PAC on AArch64). |
+| `--cet <optional\|required>` | no | Require x86-64 CET hardware control-flow enforcement (`PT_GNU_PROPERTY` IBT+SHSTK and `endbr64` entry, x86-64 only). |
 | `--require-guard-gaps` | no | Require 4 KiB unmapped gaps between loadable segments. |
 | `--indirect-targets <va,...>` | no | Comma-separated virtual addresses permitted for indirect transfers. |
 | `--json` | no | Accepted. The command always prints JSON. |
@@ -300,8 +300,10 @@ as a catalog range, and refuses a disagreement between the two as `elf-region`.
   envelope or in a catalog range whose contract mode is `audited_syscall_primitive` with a
   `syscall:*` side effect. Anywhere else, including an authored range, it is `elf-syscall`.
   `sysenter`, `hvc`, and `smc` are refused everywhere.
-- With `--cet required`, `PT_GNU_PROPERTY` must advertise IBT and SHSTK (plus an `endbr64` entry) on
-  x86-64 (`elf-cet`), or BTI and PAC on AArch64 (`elf-bti-pac`).
+- With `--cet required` on x86-64, `PT_GNU_PROPERTY` must advertise IBT and SHSTK (plus an `endbr64`
+  entry), failing with `elf-cet` otherwise (including on AArch64 images). On AArch64,
+  `PT_GNU_PROPERTY` BTI and PAC bits are parsed and reported in `elf.hardening` (`arm64_bti` and
+  `arm64_pac`) rather than enforced by `--cet`.
 
 ### Report
 

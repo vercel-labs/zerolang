@@ -148,8 +148,8 @@ caller runs with a contract attached.
 | `elf-stack` | <Num>1</Num> | `PT_GNU_STACK` is missing or requests an executable stack |
 | `elf-wx` | <Num>1</Num> | A segment is writable and executable, or not readable |
 | `elf-guard-gap` | <Num>1</Num> | `--require-guard-gaps` is set and adjacent loadable segments lack a 4 KiB unmapped gap |
-| `elf-cet` | <Num>1</Num> | `--cet required` is set on x86-64 and `PT_GNU_PROPERTY` lacks IBT+SHSTK or the entry lacks `endbr64` |
-| `elf-bti-pac` | <Num>1</Num> | `--cet required` is set on AArch64 and `PT_GNU_PROPERTY` lacks BTI and PAC |
+| `elf-cet` | <Num>1</Num> | `--cet required` is set and the image is not an x86-64 CET image (`PT_GNU_PROPERTY` lacks IBT+SHSTK, entry lacks `endbr64`, or the image is AArch64) |
+| `elf-bti-pac` | <Num>1</Num> | AArch64 BTI/PAC policy check (`btiPac: "required"` in `verifyElf`) fails (`PT_GNU_PROPERTY` lacks BTI/PAC, entry or indirect target lacks a BTI landing pad, or an undeclared interior `bti` is present) |
 | `elf-segment-unaligned`, `elf-segment-overlap`, `elf-layout` | <Num>1</Num> | A segment is not page-aligned, overlaps another, or lies outside the image |
 | `elf-entry` | <Num>1</Num> | `e_entry` is not the pinned envelope's address (or outside executable text in `--layout standalone`) |
 | `elf-envelope` | <Num>1</Num> | The executable segment does not start at the envelope, or an envelope byte differs from the pinned byte |
