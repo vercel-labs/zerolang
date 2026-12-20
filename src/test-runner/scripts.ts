@@ -142,18 +142,40 @@ function detectPytest(
   return res.status === 0 && res.error === undefined;
 }
 
+const MAX_SUITE_OUTPUT_BYTES = 4 * 1024 * 1024;
+
 const PG_SUPERVISOR_SCRIPT =
   "const { spawn } = require('node:child_process');" +
   "const limitMs = Number(process.argv[1]);" +
-  "const cmd = process.argv[2];" +
-  "const args = process.argv.slice(3);" +
-  "const child = spawn(cmd, args, { stdio: 'inherit', detached: true });" +
-  "let timedOut = false;" +
+  "const maxBytes = Number(process.argv[2]);" +
+  "const cmd = process.argv[3];" +
+  "const args = process.argv.slice(4);" +
+  "const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true });" +
+  "let timedOut = false, capped = false, totalBytes = 0;" +
   "const killGroup = (sig) => { if (child.pid) { try { process.kill(-child.pid, sig); } catch {} try { process.kill(child.pid, sig); } catch {} } };" +
-  "const t = setTimeout(() => { timedOut = true; killGroup('SIGTERM'); setTimeout(() => { killGroup('SIGKILL'); process.exit(124); }, 250).unref(); }, limitMs);" +
+  "const onSig = () => { killGroup('SIGKILL'); process.exit(128); };" +
+  "process.on('SIGTERM', onSig); process.on('SIGINT', onSig);" +
+  "const onChunk = (dst) => (chunk) => {" +
+  "  if (capped) return;" +
+  "  const rem = maxBytes - totalBytes;" +
+  "  if (chunk.length > rem) {" +
+  "    if (rem > 0) dst.write(chunk.subarray(0, rem));" +
+  "    capped = true;" +
+  "    child.stdout.destroy(); child.stderr.destroy();" +
+  "    killGroup('SIGKILL');" +
+  "    process.stderr.write('\\noutput cap exceeded (' + String(maxBytes) + ' bytes)\\n');" +
+  "    setTimeout(() => { killGroup('SIGKILL'); process.exit(125); }, 500).unref();" +
+  "    return;" +
+  "  }" +
+  "  totalBytes += chunk.length;" +
+  "  dst.write(chunk);" +
+  "};" +
+  "child.stdout.on('data', onChunk(process.stdout));" +
+  "child.stderr.on('data', onChunk(process.stderr));" +
+  "const t = setTimeout(() => { timedOut = true; killGroup('SIGTERM'); setTimeout(() => { killGroup('SIGKILL'); setTimeout(() => { killGroup('SIGKILL'); process.exit(124); }, 500).unref(); }, 250).unref(); }, limitMs);" +
   "t.unref();" +
-  "child.on('error', (err) => { clearTimeout(t); process.stderr.write(String(err.message || err) + '\\n'); process.exit(127); });" +
-  "child.on('exit', (code, sig) => { clearTimeout(t); if (timedOut) { killGroup('SIGKILL'); process.exit(124); } process.exit(code !== null ? code : (sig ? 128 : 1)); });";
+  "child.on('error', (err) => { clearTimeout(t); killGroup('SIGKILL'); process.stderr.write(String(err.message || err) + '\\n'); process.exit(127); });" +
+  "child.on('exit', (code, sig) => { clearTimeout(t); if (timedOut || capped) { killGroup('SIGKILL'); process.exit(capped ? 125 : 124); } process.exit(code !== null ? code : (sig ? 128 : 1)); });";
 
 function spawnSuiteWithHardTimeout(
   nodeExec: string,
@@ -163,20 +185,24 @@ function spawnSuiteWithHardTimeout(
   childEnv: Record<string, string>,
   limitMs: number,
 ) {
-  // Security Review Finding 2 (MED): spawnSync's default SIGTERM can be caught/ignored by a
-  // malicious author script (or a forked grandchild holding stdout open). On POSIX, launch
-  // the suite in its own process group (`detached: true`) under a tiny supervisor that
-  // escalates SIGTERM -> SIGKILL across `-pgid` after a 250 ms grace period, backed by an
-  // outer uncatchable `killSignal: "SIGKILL"`.
+  // Security Review Findings (at cabecc0c + e5eb5095):
+  // - Never let a SIGTERM-ignoring suite or forked grandchild hang the runner.
+  // - Never let parent `spawnSync.maxBuffer` kill the supervisor before it kills the
+  //   detached child process group: enforce `MAX_SUITE_OUTPUT_BYTES` inside the supervisor
+  //   itself (killing `-pgid` with SIGKILL before exiting) and keep outer `maxBuffer` higher.
   if (process.platform !== "win32") {
-    return spawnSync(nodeExec, ["-e", PG_SUPERVISOR_SCRIPT, String(limitMs), spawnCmd, ...spawnArgs], {
-      cwd,
-      env: childEnv,
-      encoding: "utf8",
-      timeout: limitMs + 2_000,
-      killSignal: "SIGKILL",
-      maxBuffer: 4 * 1024 * 1024,
-    });
+    return spawnSync(
+      nodeExec,
+      ["-e", PG_SUPERVISOR_SCRIPT, String(limitMs), String(MAX_SUITE_OUTPUT_BYTES), spawnCmd, ...spawnArgs],
+      {
+        cwd,
+        env: childEnv,
+        encoding: "utf8",
+        timeout: limitMs + 2_000,
+        killSignal: "SIGKILL",
+        maxBuffer: MAX_SUITE_OUTPUT_BYTES + 256 * 1024,
+      },
+    );
   }
   return spawnSync(spawnCmd, [...spawnArgs], {
     cwd,
@@ -184,7 +210,7 @@ function spawnSuiteWithHardTimeout(
     encoding: "utf8",
     timeout: limitMs,
     killSignal: "SIGKILL",
-    maxBuffer: 4 * 1024 * 1024,
+    maxBuffer: MAX_SUITE_OUTPUT_BYTES,
   });
 }
 
