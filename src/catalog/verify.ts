@@ -1392,10 +1392,10 @@ function joinStates(
     }
   }
   // Join guarded conditional stack slot facts (`slot[guardDisp] != 0 => slot[targetDisp] holds val`).
-  // If one side guarantees `slot[guardDisp] == 0`, the implication holds vacuously on that side!
+  // If one side guarantees the full 4-byte guard `slot[guardDisp] == 0`, the implication holds vacuously on that side!
   const guardZeroOn = (st: CatState, guardDisp: number): boolean => {
     const g = st.stackSlots.get(guardDisp);
-    return g !== undefined && g.val.tag === "int" && g.val.lo === 0 && g.val.hi === 0;
+    return g !== undefined && g.width === 4 && g.val.tag === "int" && g.val.lo === 0 && g.val.hi === 0;
   };
   const condSlots: CondSlotFact[] = [];
   const allCondCandidates: CondSlotFact[] = [];
@@ -2738,9 +2738,9 @@ function refineCatalogBranch(
             next.paramMin[pIdx] = nextLo - held.relMaxOff;
           }
         }
-        // If this register was loaded from a guard stack slot `fromStackDisp`, instantiate
+        // If this register was loaded from a 4-byte guard stack slot `fromStackDisp`, instantiate
         // every conditional stack slot fact guarded by `slot[fromStackDisp] != 0`!
-        if (held.fromStackDisp !== null) {
+        if (held.fromStackDisp !== null && flags.width === 32) {
           for (const cs of next.condSlots) {
             if (cs.guardDisp === held.fromStackDisp) {
               next.stackSlots.set(cs.targetDisp, { width: cs.width, val: copyRegVal(cs.val) });
@@ -3837,7 +3837,7 @@ function stepCatalogInsn(
         const slot = state.stackSlots.get(m.disp);
         if (slot !== undefined && slot.width === m.width) {
           const loaded = copyRegVal(slot.val);
-          if (loaded.tag === "int") loaded.fromStackDisp = m.disp;
+          if (loaded.tag === "int" && m.width === 4) loaded.fromStackDisp = m.disp;
           val = loaded;
         } else {
           if (m.width === 1) val = mkInt(0, 255);

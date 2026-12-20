@@ -1010,3 +1010,80 @@ test("negative: div10 loop termination rule requires q > 0 on the back edge or a
   const resOk = verifyContractBytes(validDiv10Contract, validDiv10Code);
   assert.equal(resOk.ok, true, `div10 loop with jne zero exit must verify: ${resOk.code} ${resOk.message}`);
 });
+
+test("negative: guardZeroOn requires a full 4-byte zero write at guardDisp before treating a conditional slot as vacuous", () => {
+  const bufParam = {
+    reg: "rdi",
+    name: "buf",
+    kind: "ptr",
+    access: "write",
+    regions: ["scratch"],
+    span_bytes: { op: "const", value: 16 },
+    align: 1,
+    nullable: false,
+  };
+  const flagParam = {
+    reg: "rsi",
+    name: "flag",
+    kind: "int",
+    width: 32,
+    signed: false,
+    min: 0,
+    max: 1,
+  };
+  const returns = [
+    { reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: 0 },
+  ];
+
+  // Path B writes only 1 byte 0 to [rsp+0] over 0x100, leaving dword [rsp+0] == 0x100 != 0
+  // while [rsp+4] == 100 (OOB for 16-byte buf). Join must NOT treat Path B as guard == 0!
+  const byteZeroGuardCode = [
+    0x48, 0x83, 0xec, 0x10,                         // 00: sub rsp, 16
+    0xc7, 0x04, 0x24, 0x00, 0x01, 0x00, 0x00,       // 04: mov dword [rsp+0], 0x100
+    0xc7, 0x44, 0x24, 0x04, 0x64, 0x00, 0x00, 0x00, // 0b: mov dword [rsp+4], 100
+    0x85, 0xf6,                                     // 13: test esi, esi
+    0x74, 0x11,                                     // 15: je byte_zero_path (+17 -> 0x28)
+    0xc7, 0x44, 0x24, 0x04, 0x00, 0x00, 0x00, 0x00, // 17: mov dword [rsp+4], 0
+    0xc7, 0x04, 0x24, 0x01, 0x00, 0x00, 0x00,       // 1f: mov dword [rsp+0], 1
+    0xeb, 0x04,                                     // 26: jmp join (+4 -> 0x2c)
+    0xc6, 0x04, 0x24, 0x00,                         // 28: mov byte [rsp+0], 0
+    0x8b, 0x04, 0x24,                               // 2c: mov eax, dword [rsp+0]
+    0x85, 0xc0,                                     // 2f: test eax, eax
+    0x74, 0x08,                                     // 31: je exit (+8 -> 0x3b)
+    0x8b, 0x44, 0x24, 0x04,                         // 33: mov eax, dword [rsp+4]
+    0xc6, 0x04, 0x07, 0x01,                         // 37: mov byte [rdi+rax], 1
+    0x48, 0x83, 0xc4, 0x10,                         // 3b: add rsp, 16
+    0x31, 0xc0, 0xc3,                               // 3f: xor eax, eax; ret
+  ];
+  const contract = makeSmallContract(byteZeroGuardCode, [bufParam, flagParam], returns);
+  contract.abi.stack_bytes = 16;
+  contract.termination = { kind: "straight_line", max_iterations: null };
+  const res = verifyContractBytes(contract, byteZeroGuardCode);
+  assert.equal(res.ok, false, "1-byte zero at guardDisp must not satisfy 4-byte guardZeroOn vacuous join");
+  assert.equal(res.code, "illegal-memory-access");
+
+  // Positive control: writing a full 4-byte zero (`mov dword [rsp+0], 0`) makes the guard vacuous and verifies.
+  const dwordZeroGuardCode = [
+    0x48, 0x83, 0xec, 0x10,                         // 00: sub rsp, 16
+    0xc7, 0x04, 0x24, 0x00, 0x01, 0x00, 0x00,       // 04: mov dword [rsp+0], 0x100
+    0xc7, 0x44, 0x24, 0x04, 0x64, 0x00, 0x00, 0x00, // 0b: mov dword [rsp+4], 100
+    0x85, 0xf6,                                     // 13: test esi, esi
+    0x74, 0x11,                                     // 15: je dword_zero_path (+17 -> 0x28)
+    0xc7, 0x44, 0x24, 0x04, 0x00, 0x00, 0x00, 0x00, // 17: mov dword [rsp+4], 0
+    0xc7, 0x04, 0x24, 0x01, 0x00, 0x00, 0x00,       // 1f: mov dword [rsp+0], 1
+    0xeb, 0x07,                                     // 26: jmp join (+7 -> 0x2f)
+    0xc7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00,       // 28: mov dword [rsp+0], 0
+    0x8b, 0x04, 0x24,                               // 2f: mov eax, dword [rsp+0]
+    0x85, 0xc0,                                     // 32: test eax, eax
+    0x74, 0x08,                                     // 34: je exit (+8 -> 0x3e)
+    0x8b, 0x44, 0x24, 0x04,                         // 36: mov eax, dword [rsp+4]
+    0xc6, 0x04, 0x07, 0x01,                         // 3a: mov byte [rdi+rax], 1
+    0x48, 0x83, 0xc4, 0x10,                         // 3e: add rsp, 16
+    0x31, 0xc0, 0xc3,                               // 42: xor eax, eax; ret
+  ];
+  const okContract = makeSmallContract(dwordZeroGuardCode, [bufParam, flagParam], returns);
+  okContract.abi.stack_bytes = 16;
+  okContract.termination = { kind: "straight_line", max_iterations: null };
+  const okRes = verifyContractBytes(okContract, dwordZeroGuardCode);
+  assert.equal(okRes.ok, true, `full 4-byte zero at guardDisp must verify: ${okRes.code} ${okRes.message}`);
+});
