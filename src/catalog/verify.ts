@@ -172,6 +172,12 @@ type IntRegVal = {
   geomShiftReg: string | null;
   /** `ratioId` of value `x` when proven `val <= floor(x / 10)`. */
   div10Of: number | null;
+  /** `ratioId` of value `x` when proven `val == 5 * q` for some `q` with `q.div10Of === id`. */
+  mul5Of: number | null;
+  /** `ratioId` of value `x` when proven `val == 10 * q` for some `q` with `q.div10Of === id`. */
+  mul10Of: number | null;
+  /** `ratioId` of value `x` when proven `val == x - 10 * q >= 0` for some `q` with `q.div10Of === id`. */
+  rem10Of: number | null;
   /** Proven upper bound on base-10 digits (0..20) when `val` is a wide u64/i64 or narrow int. */
   maxDigits10: number | null;
   /** Stack offset this value was loaded from (for guarded conditional stack slot facts). */
@@ -389,6 +395,9 @@ function mkInt(
     ratio: null,
     geomShiftReg: null,
     div10Of: null,
+    mul5Of: null,
+    mul10Of: null,
+    rem10Of: null,
     maxDigits10: d10,
     fromStackDisp: null,
   };
@@ -710,6 +719,9 @@ function copyRegVal(v: CatRegVal): CatRegVal {
       ratio: v.ratio !== null ? { baseId: v.ratio.baseId, num: v.ratio.num, den: v.ratio.den } : null,
       geomShiftReg: v.geomShiftReg,
       div10Of: v.div10Of,
+      mul5Of: v.mul5Of,
+      mul10Of: v.mul10Of,
+      rem10Of: v.rem10Of,
       maxDigits10: v.maxDigits10,
       fromStackDisp: v.fromStackDisp,
     };
@@ -811,6 +823,8 @@ function joinAffineCaps(a: readonly AffineCap[], b: readonly AffineCap[], widen:
         if (
           ca.countReg === cb.countReg &&
           ca.valReg === cb.valReg &&
+          ca.valId !== 0 &&
+          ca.valId === cb.valId &&
           ca.outerReg === cb.outerReg &&
           ca.outerCoeff === cb.outerCoeff
         ) {
@@ -819,7 +833,7 @@ function joinAffineCaps(a: readonly AffineCap[], b: readonly AffineCap[], widen:
               kind: "digits",
               countReg: ca.countReg,
               valReg: ca.valReg,
-              valId: ca.valId === cb.valId ? ca.valId : 0,
+              valId: ca.valId,
               maxSum: Math.max(ca.maxSum, cb.maxSum),
               outerReg: ca.outerReg,
               outerCoeff: ca.outerCoeff,
@@ -964,6 +978,9 @@ function regValEqual(a: CatRegVal, b: CatRegVal): boolean {
       ratioEqual(a.ratio, b.ratio) &&
       a.geomShiftReg === b.geomShiftReg &&
       a.div10Of === b.div10Of &&
+      a.mul5Of === b.mul5Of &&
+      a.mul10Of === b.mul10Of &&
+      a.rem10Of === b.rem10Of &&
       a.maxDigits10 === b.maxDigits10 &&
       a.fromStackDisp === b.fromStackDisp
     );
@@ -1207,6 +1224,9 @@ function joinRegVal(
     }
     out.geomShiftReg = a.geomShiftReg === b.geomShiftReg ? a.geomShiftReg : null;
     out.div10Of = a.div10Of === b.div10Of ? a.div10Of : null;
+    out.mul5Of = a.mul5Of === b.mul5Of ? a.mul5Of : null;
+    out.mul10Of = a.mul10Of === b.mul10Of ? a.mul10Of : null;
+    out.rem10Of = a.rem10Of === b.rem10Of ? a.rem10Of : null;
     if (a.maxDigits10 !== null && b.maxDigits10 !== null) {
       if (!widen || b.maxDigits10 <= a.maxDigits10) {
         out.maxDigits10 = Math.max(a.maxDigits10, b.maxDigits10);
@@ -1282,6 +1302,9 @@ function normalizeCatState(
       rebuilt.ratio = val.ratio;
       rebuilt.geomShiftReg = val.geomShiftReg;
       rebuilt.div10Of = val.div10Of;
+      rebuilt.mul5Of = val.mul5Of;
+      rebuilt.mul10Of = val.mul10Of;
+      rebuilt.rem10Of = val.rem10Of;
       if (val.maxDigits10 !== null && (rebuilt.maxDigits10 === null || val.maxDigits10 < rebuilt.maxDigits10)) {
         rebuilt.maxDigits10 = val.maxDigits10;
       }
@@ -1679,6 +1702,51 @@ function scrubRegValSym(rv: CatRegVal, target: string, isPrefix: boolean): CatRe
   return rv;
 }
 
+function scrubRatioIdVal(rv: CatRegVal, id: number): CatRegVal {
+  if (rv.tag !== "int") return rv;
+  const dropDiv = rv.div10Of === id;
+  const dropRatio = rv.ratio !== null && rv.ratio.baseId === id;
+  const dropMul5 = rv.mul5Of === id;
+  const dropMul10 = rv.mul10Of === id;
+  const dropRem10 = rv.rem10Of === id;
+  if (!dropDiv && !dropRatio && !dropMul5 && !dropMul10 && !dropRem10) return rv;
+  const copy = copyRegVal(rv) as IntRegVal;
+  if (dropDiv) copy.div10Of = null;
+  if (dropRatio) {
+    copy.ratio = null;
+    copy.geomShiftReg = null;
+  }
+  if (dropMul5) copy.mul5Of = null;
+  if (dropMul10) copy.mul10Of = null;
+  if (dropRem10) copy.rem10Of = null;
+  return copy;
+}
+
+/** Clears stale `div10Of`/`ratio`/`mul5Of`/`mul10Of`/`rem10Of` tags referencing `id` across all state stores. */
+function clearRatioIdRefs(state: CatState, id: number): void {
+  for (let i = 0; i < state.regs.length; i++) {
+    const rv = state.regs[i] as CatRegVal;
+    const cleaned = scrubRatioIdVal(rv, id);
+    if (cleaned !== rv) state.regs[i] = cleaned;
+  }
+  for (let i = 0; i < state.pushed.length; i++) {
+    const ps = state.pushed[i]!;
+    const cleaned = scrubRatioIdVal(ps.val, id);
+    if (cleaned !== ps.val) state.pushed[i] = { reg: ps.reg, val: cleaned };
+  }
+  for (const [disp, slot] of state.stackSlots.entries()) {
+    const cleaned = scrubRatioIdVal(slot.val, id);
+    if (cleaned !== slot.val) state.stackSlots.set(disp, { width: slot.width, val: cleaned });
+  }
+  for (let i = 0; i < state.condSlots.length; i++) {
+    const cs = state.condSlots[i]!;
+    const cleaned = scrubRatioIdVal(cs.val, id);
+    if (cleaned !== cs.val) {
+      state.condSlots[i] = { guardDisp: cs.guardDisp, targetDisp: cs.targetDisp, width: cs.width, val: cleaned };
+    }
+  }
+}
+
 function purgeSymVars(state: CatState, target: string, isPrefix: boolean): void {
   for (let i = 0; i < state.regs.length; i++) {
     const rv = state.regs[i] as CatRegVal;
@@ -1772,7 +1840,7 @@ function affineCapUpper(arch: ArchDescriptor, state: CatState, reg: string): num
     } else if (cap.kind === "digits" && cap.countReg === reg) {
       const vIdx = gprIdx(arch, cap.valReg);
       const vv = vIdx >= 0 ? (state.regs[vIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
-      const minDigits = vv.tag === "int" && vv.lo >= 1 ? 1 : 0;
+      const minDigits = vv.tag === "int" && vv.lo >= 1 && cap.valId !== 0 && vv.ratioId === cap.valId ? 1 : 0;
       let rhs = cap.maxSum - minDigits;
       if (cap.outerReg !== null && cap.outerCoeff < 0) {
         const oIdx = gprIdx(arch, cap.outerReg);
@@ -2732,9 +2800,10 @@ function refineCatalogBranch(
     if (idx < 0) return next;
     const held = next.regs[idx] as CatRegVal;
     // Signed non-negative refinement on `test r32, r32; jge` / `jns` (OF=0, SF=0 => [0, 2^31-1]).
+    // Only narrow the full 64-bit register when upper 32 bits are already proven zero/signed-32-bit!
     if ((cc === "ge" || cc === "nl" || cc === "ns") && flags.kind === "testSelf") {
       if (flags.width === 32) {
-        if (held.tag === "int") {
+        if (held.tag === "int" && held.lo >= -0x80000000 && held.hi <= 0xffffffff) {
           const nLo = Math.max(0, held.lo);
           const nHi = Math.min(0x7fffffff, held.hi);
           if (nLo > nHi) return null;
@@ -2742,14 +2811,13 @@ function refineCatalogBranch(
           copy.lo = nLo;
           copy.hi = nHi;
           next.regs[idx] = copy;
-        } else if (held.tag === "other") {
-          next.regs[idx] = mkInt(0, 0x7fffffff);
         }
         return next;
       }
       if (flags.width === 64 && held.tag === "other") {
         // Non-negative signed 64-bit integer: [0, 2^63 - 1] (at most 19 base-10 digits).
         const wid = 0x40000 + idx;
+        clearRatioIdRefs(next, wid);
         const iv = mkInt(0, Number.MAX_SAFE_INTEGER);
         iv.maxDigits10 = 19;
         iv.ratioId = wid;
@@ -2840,7 +2908,25 @@ function refineCatalogBranch(
   const lRaw = next.regs[lIdx] as CatRegVal;
   if (lRaw.tag !== "int") return next;
   const wMax = flags.width === 64 ? UNBOUNDED_HI : widthMax(flags.width);
-  if (lRaw.hi > wMax) return next;
+  if (lRaw.hi > wMax) {
+    // For a non-negative remainder `R = val - 10 * q >= 0`, `(R mod 2^32) >= imm` still proves `R >= imm`!
+    if (
+      lRaw.rem10Of !== null &&
+      lRaw.lo >= 0 &&
+      flags.rhsImm !== null &&
+      flags.rhsImm >= 0 &&
+      flags.rhsImm <= wMax &&
+      (cc === "ae" || cc === "nb" || cc === "nc" || cc === "a" || cc === "nbe")
+    ) {
+      const minVal = cc === "a" || cc === "nbe" ? flags.rhsImm + 1 : flags.rhsImm;
+      if (minVal > lRaw.lo) {
+        const copy = copyRegVal(lRaw) as IntRegVal;
+        copy.lo = minVal;
+        next.regs[lIdx] = copy;
+      }
+    }
+    return next;
+  }
 
   let rLo: number;
   let rHi: number;
@@ -2934,6 +3020,9 @@ function refineCatalogBranch(
     rebuilt.ratio = lRaw.ratio;
     rebuilt.geomShiftReg = lRaw.geomShiftReg;
     rebuilt.div10Of = lRaw.div10Of;
+    rebuilt.mul5Of = lRaw.mul5Of;
+    rebuilt.mul10Of = lRaw.mul10Of;
+    rebuilt.rem10Of = lRaw.rem10Of;
     rebuilt.fromStackDisp = lRaw.fromStackDisp;
     next.regs[lIdx] = rebuilt;
     if (lRaw.fromStackDisp !== null) {
@@ -3285,7 +3374,7 @@ function updateAffineCapsOnStep(
           const oldVal = oldValIdx >= 0 ? (state.regs[oldValIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
           const srcIdx = gprIdx(arch, archNormalizeReg(arch, insn.srcReg));
           const srcVal = srcIdx >= 0 ? (state.regs[srcIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
-          const targetId = cap.valId !== 0 ? cap.valId : (oldVal.tag === "int" && oldVal.ratioId !== null ? oldVal.ratioId : 0);
+          const targetId = cap.valId;
           if (
             targetId !== 0 &&
             srcVal.tag === "int" &&
@@ -3293,13 +3382,9 @@ function updateAffineCapsOnStep(
             cap.maxSum >= 1
           ) {
             const newId = 0x40000 + oldValIdx;
-            // Clear stale `div10Of === targetId` tags on all registers now that `valReg` has stepped to `valReg / 10`.
-            for (let ri = 0; ri < 16; ri++) {
-              const rv = next.regs[ri] as CatRegVal;
-              if (rv.tag === "int" && rv.div10Of === targetId) {
-                rv.div10Of = null;
-              }
-            }
+            // Clear stale `div10Of === targetId` tags across all stores now that `valReg` has stepped to `valReg / 10`.
+            clearRatioIdRefs(next, targetId);
+            if (newId !== targetId) clearRatioIdRefs(next, newId);
             const postDst = next.regs[oldValIdx] as CatRegVal;
             if (postDst.tag === "int") postDst.ratioId = newId;
             kept.push({ ...cap, valId: newId, maxSum: cap.maxSum - 1 });
@@ -3913,10 +3998,17 @@ function stepCatalogInsn(
           copy.ratio = makeRatio(srcId, 1, 1);
         }
         // When writing into `dst`, keep `dst`'s own deterministic `0x40000 + dstIdx` ratioId
-        // (while preserving `ratio` pointing to `srcId` so `shr`/`add` tracks `dst <= f * src`)!
+        // (while clearing any stale `div10Of`/`ratio` references to `dst`'s old value across all stores!).
         if (dstIdx >= 0) {
-          copy.ratioId = 0x40000 + dstIdx;
+          const dstId = 0x40000 + dstIdx;
+          if (srcIdx !== dstIdx) {
+            clearRatioIdRefs(next, dstId);
+          }
+          copy.ratioId = dstId;
           if (copy.div10Of !== null) {
+            if (copy.div10Of === dstId) {
+              copy.div10Of = null;
+            }
             copy.ratio = null;
             copy.geomShiftReg = null;
           }
@@ -4062,7 +4154,9 @@ function stepCatalogInsn(
     const joined = joinRegVal(dv, sv, false, aux.thresholds, stateVarMins(arch, state));
     const dstIdx = gprIdx(arch, dstNorm);
     if (joined.tag === "int" && dstIdx >= 0 && joined.maxDigits10 !== null && joined.maxDigits10 <= 10) {
-      joined.ratioId = 0x40000 + dstIdx;
+      const cmovId = 0x40000 + dstIdx;
+      clearRatioIdRefs(next, cmovId);
+      joined.ratioId = cmovId;
     }
     writeGpr(arch, next, insn.dstReg, insn.dstSubReg, joined);
     finishFlags();
@@ -4246,14 +4340,30 @@ function stepCatalogInsn(
               symMax = sum !== null ? polyAddConst(sum, access.disp) : null;
             }
             const iv = mkInt(lo, hi, null, null, 1, null, symExact, symMax);
-            // Track ratio for `lea r9, [r8 + r8*4]` (= 5 * r8) in fmt_u64_dec / fmt_i64_dec.
+            // Track ratio and mul5Of for `lea r9, [r8 + r8*4]` (= 5 * r8) in fmt_u64_dec / fmt_i64_dec.
             if (
               archNormalizeReg(arch, access.base) === archNormalizeReg(arch, access.index) &&
-              baseVal.ratio !== null &&
               access.disp === 0
             ) {
-              iv.ratio = makeRatio(baseVal.ratio.baseId, baseVal.ratio.num * (1 + access.scale), baseVal.ratio.den);
+              if (baseVal.ratio !== null) {
+                iv.ratio = makeRatio(baseVal.ratio.baseId, baseVal.ratio.num * (1 + access.scale), baseVal.ratio.den);
+              }
+              if (access.scale === 4 && baseVal.div10Of !== null) {
+                iv.mul5Of = baseVal.div10Of;
+              }
             }
+            val = iv;
+          } else if (
+            archNormalizeReg(arch, access.base) === archNormalizeReg(arch, access.index) &&
+            access.scale === 4 &&
+            access.disp === 0 &&
+            baseVal.div10Of !== null
+          ) {
+            const iv = mkInt(0, Number.MAX_SAFE_INTEGER);
+            if (baseVal.ratio !== null) {
+              iv.ratio = makeRatio(baseVal.ratio.baseId, baseVal.ratio.num * 5, baseVal.ratio.den);
+            }
+            iv.mul5Of = baseVal.div10Of;
             val = iv;
           }
         }
@@ -4446,6 +4556,7 @@ function stepCatalogInsn(
       // `neg r10` on a proven-negative signed 64-bit value ([-2^63, -1]) yields unsigned magnitude [1, 2^63] (<= 19 base-10 digits).
       const wid = 0x40000 + gprIdx(arch, dstNorm);
       const iv = mkInt(1, UNBOUNDED_HI);
+      clearRatioIdRefs(next, wid);
       iv.maxDigits10 = 19;
       iv.ratioId = wid;
       res = iv;
@@ -4626,6 +4737,24 @@ function stepCatalogInsn(
       const lo = dv.lo + delta;
       const hi = hiAdd(dv.hi, delta);
       const wLimit = widthMax(insn.opWidth);
+      const hasDiv10Correction = (divId: number | null): boolean => {
+        if (divId === null) return false;
+        for (let ri = 0; ri < state.regs.length; ri++) {
+          const rv = state.regs[ri] as CatRegVal;
+          if (rv.tag === "int" && rv.rem10Of === divId && rv.lo >= 10) return true;
+        }
+        return false;
+      };
+      const consumeRem10 = (divId: number): void => {
+        for (let ri = 0; ri < next.regs.length; ri++) {
+          const rv = next.regs[ri] as CatRegVal;
+          if (rv.tag === "int" && rv.rem10Of === divId) {
+            const copy = copyRegVal(rv) as IntRegVal;
+            copy.rem10Of = null;
+            next.regs[ri] = copy;
+          }
+        }
+      };
       if (((op === "sub" && insn.immediate !== null) || op === "dec") && dv.lo >= -0x7fffffff && isFiniteHi(dv.hi) && dv.hi <= signMax(insn.opWidth)) {
         const imm = op === "dec" ? 1 : (insn.immediate as number);
         // `sub reg, imm` / `dec reg` on signed-range integer sets SF/ZF (`subImm`) for `jns`/`js`/`je`/`jne`!
@@ -4639,14 +4768,16 @@ function stepCatalogInsn(
         const symExact = dv.symExact !== null ? polyAddConst(dv.symExact, delta) : null;
         const symMax = dv.symMax !== null ? polyAddConst(dv.symMax, delta) : symExact;
         const iv = mkInt(lo, hi, dv.relReg, dv.relMaxOff !== null ? dv.relMaxOff + delta : null, align, null, symExact, symMax);
-        // Preserve `div10Of` when `inc r8` runs on the `r10 - 10*r8 >= 10` correction branch!
-        if (op === "inc" && dv.div10Of !== null) {
+        // Preserve `div10Of` ONLY when `r10 - 10*r8 >= 10` (`rem10Of === dv.div10Of && lo >= 10`) is proven!
+        if (op === "inc" && dv.div10Of !== null && hasDiv10Correction(dv.div10Of)) {
           iv.div10Of = dv.div10Of;
+          consumeRem10(dv.div10Of);
         }
         res = iv;
-      } else if (op === "inc" && dv.div10Of !== null) {
+      } else if (op === "inc" && dv.div10Of !== null && hasDiv10Correction(dv.div10Of)) {
         const iv = mkInt(0, Number.MAX_SAFE_INTEGER);
         iv.div10Of = dv.div10Of;
+        consumeRem10(dv.div10Of);
         res = iv;
       }
     } else if (dv.tag === "int" && (insn.srcReg !== null || insn.memAccess.length === 1)) {
@@ -4732,6 +4863,17 @@ function stepCatalogInsn(
           symMax !== null &&
           insn.opWidth === 32 &&
           polyProvesLeq(symMax, polyConst(0xffffffff) as Poly, stateVarMins(arch, state), state.ineqs);
+        const nextMul10 =
+          op === "add" && insn.srcReg !== null && archNormalizeReg(arch, insn.srcReg) === dstNorm && dv.mul5Of !== null
+            ? dv.mul5Of
+            : null;
+        const nextRem10 =
+          op === "sub" &&
+          sv.mul10Of !== null &&
+          (dv.ratioId === sv.mul10Of ||
+            (dv.ratio !== null && dv.ratio.baseId === sv.mul10Of && dv.ratio.num === dv.ratio.den))
+            ? sv.mul10Of
+            : null;
         if (lo >= 0 && ((isFiniteHi(hi) && hi <= wLimit) || addPolyFits)) {
           const trueHi =
             isFiniteHi(hi) && hi <= wLimit
@@ -4740,11 +4882,15 @@ function stepCatalogInsn(
           const iv = mkInt(lo, trueHi, null, null, 1, null, symExact, symMax);
           iv.ratio = nextRatio;
           iv.geomShiftReg = nextGeom;
+          iv.mul10Of = nextMul10;
+          iv.rem10Of = nextRem10;
           res = iv;
-        } else if (nextRatio !== null) {
+        } else if (nextRatio !== null || nextMul10 !== null || nextRem10 !== null) {
           const iv = mkInt(0, Number.MAX_SAFE_INTEGER);
           iv.ratio = nextRatio;
           iv.geomShiftReg = nextGeom;
+          iv.mul10Of = nextMul10;
+          iv.rem10Of = nextRem10;
           res = iv;
         }
       }
@@ -5294,9 +5440,68 @@ function checkLoops(
             hInsn.memAccess[0]!.scale === 1 &&
             hInsn.memAccess[0]!.disp >= 1
           ) {
+            const hSt = states[loop.header] ?? null;
+            const hRegVal = hSt !== null ? (hSt.regs[gprIdx(arch, reg)] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+            let srcSurvives = hRegVal.tag === "int" && hRegVal.lo >= 0 && hRegVal.hi <= MAX_TRACKED;
+            // Verify every non-header write to `srcReg` in `loop.body` is provably monotone non-decreasing
+            // (either a positive step on `srcReg` or `mov srcReg, altReg` where `altReg` is `lea [srcReg + disp >= 0]`).
+            const srcWrites: number[] = [];
+            for (const bIdx of loop.body) {
+              if (bIdx === loop.header) continue;
+              const bInsn = insns[bIdx] as DecodedInsn;
+              for (const w of bInsn.writesRegs) {
+                if (archNormalizeReg(arch, w) === srcReg) {
+                  srcWrites.push(bIdx);
+                  break;
+                }
+              }
+            }
+            for (let si = 0; si < srcWrites.length && srcSurvives; si++) {
+              const sIdx = srcWrites[si] as number;
+              const sInsn = insns[sIdx] as DecodedInsn;
+              if (catalogStepSign(arch, sInsn, states[sIdx] ?? null, srcReg) > 0) {
+                continue;
+              }
+              if (
+                srcWrites.length === 1 &&
+                sInsn.opName === "mov" &&
+                sInsn.srcReg !== null &&
+                sInsn.memAccess.length === 0
+              ) {
+                const altReg = archNormalizeReg(arch, sInsn.srcReg);
+                if (altReg !== srcReg && altReg !== reg) {
+                  const altWrites: number[] = [];
+                  for (const bIdx of loop.body) {
+                    const bInsn = insns[bIdx] as DecodedInsn;
+                    for (const w of bInsn.writesRegs) {
+                      if (archNormalizeReg(arch, w) === altReg) {
+                        altWrites.push(bIdx);
+                        break;
+                      }
+                    }
+                  }
+                  if (altWrites.length === 1 && dominates(cfg, altWrites[0]!, sIdx)) {
+                    const aInsn = insns[altWrites[0]!] as DecodedInsn;
+                    if (
+                      aInsn.opName === "lea" &&
+                      aInsn.dstReg !== null &&
+                      archNormalizeReg(arch, aInsn.dstReg) === altReg &&
+                      aInsn.memAccess.length === 1 &&
+                      aInsn.memAccess[0]!.base !== null &&
+                      archNormalizeReg(arch, aInsn.memAccess[0]!.base) === srcReg &&
+                      aInsn.memAccess[0]!.index === null &&
+                      aInsn.memAccess[0]!.disp >= 0
+                    ) {
+                      continue;
+                    }
+                  }
+                }
+              }
+              srcSurvives = false;
+            }
             const st = states[writes[0]!] ?? null;
             const sv = st !== null ? (st.regs[gprIdx(arch, srcReg)] as CatRegVal) : ({ tag: "other" } as CatRegVal);
-            if (sv.tag === "int" && sv.lo >= 1 && sv.hi <= MAX_TRACKED && (sv.relReg !== null || sv.symMax !== null)) {
+            if (srcSurvives && sv.tag === "int" && sv.lo >= 1 && sv.hi <= MAX_TRACKED && (sv.relReg !== null || sv.symMax !== null)) {
               certified = true;
               break;
             }

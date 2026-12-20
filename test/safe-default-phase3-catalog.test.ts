@@ -1290,3 +1290,86 @@ test("negative: pushed register symbols are invalidated on write and 8-byte spil
   assert.equal(res7.ok, false, "8-byte spill reload must not retain stale fromStackDisp from another slot");
   assert.equal(res7.code, "illegal-memory-access");
 });
+
+test("negative: 32-bit sign test, child-index overwrite, unguarded div10 inc, and stale pre-loop div10Of all fail closed", () => {
+  const returns = [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: 0 }];
+
+  // (4) 32-bit `test esi, esi; js exit` must NOT bound full 64-bit `rsi` when upper 32 bits are unknown
+  // (e.g. rsi = 0x1_0000_0000 passes `test esi, esi; js` and `cmp esi, 16; jae` yet indexes 4 GiB OOB!).
+  const bufParam = {
+    reg: "rdi",
+    name: "buf",
+    kind: "ptr",
+    access: "write",
+    regions: ["scratch"],
+    span_bytes: { op: "const", value: 16 },
+    align: 1,
+    nullable: false,
+  };
+  const u64Param = { reg: "rsi", name: "idx", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" };
+  const sign32Code = [
+    0x85, 0xf6,             // 00: test esi, esi
+    0x78, 0x09,             // 02: js exit (+9 -> 0x0d)
+    0x83, 0xfe, 0x10,       // 04: cmp esi, 16
+    0x73, 0x04,             // 07: jae exit (+4 -> 0x0d)
+    0xc6, 0x04, 0x37, 0x01, // 09: mov byte [rdi+rsi], 1 (4 GiB OOB when rsi = 0x1_0000_0000!)
+    0x31, 0xc0, 0xc3,       // 0d: exit: xor eax, eax; ret
+  ];
+  const sign32Contract = makeSmallContract(sign32Code, [bufParam, u64Param], returns);
+  sign32Contract.termination = { kind: "straight_line", max_iterations: null };
+  const res4 = verifyContractBytes(sign32Contract, sign32Code);
+  assert.equal(res4.ok, false, "32-bit sign test must not narrow full 64-bit register with unknown upper bits");
+  assert.equal(res4.code, "illegal-memory-access");
+
+  // (8) Child-index loop overwriting `rcx` after header `lea rcx, [r10+r10+1]` is an infinite loop and must fail closed.
+  const nParam = { reg: "rsi", name: "n", kind: "int", width: 64, signed: false, min: 1, max: 1000 };
+  const childOverwriteCode = [
+    0x45, 0x31, 0xd2,             // 00: xor r10d, r10d
+    0x4b, 0x8d, 0x4c, 0x12, 0x01, // 03: loop: lea rcx, [r10+r10*1+1]
+    0xb9, 0x01, 0x00, 0x00, 0x00, // 08: mov ecx, 1 (clobbers header child index!)
+    0x48, 0x39, 0xf1,             // 0d: cmp rcx, rsi
+    0x73, 0x05,                   // 10: jae exit (+5 -> 0x17)
+    0x49, 0x89, 0xca,             // 12: mov r10, rcx (r10 = 1 forever!)
+    0xeb, 0xec,                   // 15: jmp loop (-20 -> 0x03)
+    0x31, 0xc0, 0xc3,             // 17: exit: xor eax, eax; ret
+  ];
+  const childOverwriteContract = makeSmallContract(childOverwriteCode, [nParam], returns);
+  const res8 = verifyContractBytes(childOverwriteContract, childOverwriteCode);
+  assert.equal(res8.ok, false, "child-index loop clobbering srcReg after header lea must fail closed");
+  assert.equal(res8.code, "non-monotone-back-edge");
+
+  // (9) Unguarded `inc r8` after `shr r8, 4` must NOT preserve `div10Of` (for r10 = 1, floor(1/16)+1 = 1 spins forever!).
+  const trackedParam = { reg: "rsi", name: "n", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_tracked" };
+  const unguardedIncCode = [
+    0x49, 0x89, 0xf2,       // 00: mov r10, rsi
+    0x4d, 0x89, 0xd0,       // 03: loop: mov r8, r10
+    0x49, 0xc1, 0xe8, 0x04, // 06: shr r8, 4
+    0x49, 0xff, 0xc0,       // 0a: inc r8 (unguarded!)
+    0x4d, 0x89, 0xc2,       // 0d: mov r10, r8
+    0x4d, 0x85, 0xd2,       // 10: test r10, r10
+    0x75, 0xee,             // 13: jne loop (-18 -> 0x03)
+    0x31, 0xc0, 0xc3,       // 15: xor eax, eax; ret
+  ];
+  const unguardedIncContract = makeSmallContract(unguardedIncCode, [trackedParam], returns);
+  const res9 = verifyContractBytes(unguardedIncContract, unguardedIncCode);
+  assert.equal(res9.ok, false, "unguarded inc must drop div10Of so non-shrinking loop fails closed");
+  assert.equal(res9.code, "non-monotone-back-edge");
+
+  // (10) Pre-loop `div10Of` quotient must be invalidated when the counter register is overwritten
+  // so `loop: mov r10, r8; test r10, r10; jne loop` cannot spin forever on a stale quotient.
+  const staleDiv10Code = [
+    0x49, 0x89, 0xf2,             // 00: mov r10, rsi
+    0x4d, 0x89, 0xd0,             // 03: mov r8, r10
+    0x49, 0xc1, 0xe8, 0x04,       // 06: shr r8, 4       (pre-loop r8.div10Of = r10.ratioId)
+    0xb8, 0x0a, 0x00, 0x00, 0x00, // 0a: mov eax, 10
+    0x49, 0x89, 0xc2,             // 0f: mov r10, rax    (overwrites r10 -> must clear r8.div10Of!)
+    0x4d, 0x89, 0xc2,             // 12: loop: mov r10, r8 (spins forever if r8 != 0!)
+    0x4d, 0x85, 0xd2,             // 15: test r10, r10
+    0x75, 0xf8,                   // 18: jne loop (-8 -> 0x12)
+    0x31, 0xc0, 0xc3,             // 1a: xor eax, eax; ret
+  ];
+  const staleDiv10Contract = makeSmallContract(staleDiv10Code, [trackedParam], returns);
+  const res10 = verifyContractBytes(staleDiv10Contract, staleDiv10Code);
+  assert.equal(res10.ok, false, "overwriting counter must invalidate stale pre-loop div10Of");
+  assert.equal(res10.code, "non-monotone-back-edge");
+});
