@@ -2161,7 +2161,7 @@ function publicCases(dirPath: string | null, contract: RoutineContract, bytes: r
 }
 
 /** Runs full fail-closed static verification of a catalog bundle directory against its contract. */
-export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
+export function verifyCatalogBundle(dirPath: string, runCases: boolean = true): CatalogVerifyReport {
   const validated = validateBundleDir(dirPath);
   if (validated.ok === false) {
     return fail(validated.code, validated.message, validated.id, validated.version);
@@ -2200,7 +2200,7 @@ export function verifyCatalogBundle(dirPath: string): CatalogVerifyReport {
     }
   }
 
-  return verifyContractBytes(contract, bytes, dirPath);
+  return verifyContractBytes(contract, bytes, runCases ? dirPath : null);
 }
 
 /**

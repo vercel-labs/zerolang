@@ -7,7 +7,7 @@
  *   2. Per-range static verification (`verifyLeaf` for native targets, `verifyWasmModuleLeaf`
  *      for `wasm32`) with receipt-backed incremental skipping of unchanged ranges when the
  *      evaluator's authenticated receipt covers them (unless `--full` is set).
- *   3. Catalog placement digest verification (`resolveBundle` + `placedRangeProblem`).
+ *   3. Catalog placement static verification and pin check (`resolveBundle` + `placedRangeProblem`).
  *   4. Exception ledger and inline `@unsafe` source audit (`auditProject`). A range failure
  *      is waived only when an approved, non-stale exception matches `(range_id, offset, kind)`
  *      and the failure code is overridable.
@@ -29,10 +29,9 @@ import {
   type ExceptionsLedger,
 } from "../audit/exceptions.ts";
 import {
-  catalogRangesFor,
   placedRangeProblem,
-  placementTargets,
   resolveBundle,
+  type CatalogBundle,
 } from "../catalog/place.ts";
 import { lintSource, type LintFinding } from "../lint/lint.ts";
 import {
@@ -44,10 +43,12 @@ import {
 import { readEvaluatorKey } from "../receipt/key.ts";
 import { checkReceipt, digestBytes, type RangeRecord } from "../receipt/receipt.ts";
 import { currentDigest, loadRevision } from "../store/store.ts";
+import type { CallTarget } from "./calls.ts";
 import {
   hasElfMagic,
   verifyElf,
   type AuthoredRange,
+  type CatalogRange,
   type ElfCetPolicy,
   type ElfLayout,
   type ElfVerifyResult,
@@ -268,6 +269,73 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     options.full === true,
   );
 
+  // Resolve and statically verify every placed catalog bundle once up front, checking its
+  // pin and bytes against the live image so neither `verifyElf`, range verification, nor
+  // call-target resolution ever trusts an unverified or tampered placement.
+  type CatalogRangeOutcome =
+    | { ok: true; bundle: CatalogBundle }
+    | { ok: false; code: string; message: string; offset: number | null };
+  const catalogOutcomes = new Map<string, CatalogRangeOutcome>();
+  const verifiedCatalogRanges: CatalogRange[] = [];
+  const verifiedTargets: CallTarget[] = [];
+  let firstCatalogError: { code: string; message: string } | null = null;
+  if (!isWasmTarget(project.file.target)) {
+    for (let i = 0; i < project.file.ranges.length; i++) {
+      const range = project.file.ranges[i]!;
+      if (range.catalog === undefined) {
+        continue;
+      }
+      const resolved = resolveBundle(range.catalog);
+      if (resolved.ok === false) {
+        const outcome: CatalogRangeOutcome = {
+          ok: false,
+          code: resolved.code,
+          message: resolved.message,
+          offset: resolved.offset ?? null,
+        };
+        catalogOutcomes.set(range.range_id, outcome);
+        if (firstCatalogError === null) {
+          firstCatalogError = { code: resolved.code, message: resolved.message };
+        }
+        continue;
+      }
+      const problem = placedRangeProblem(project.app, range, resolved);
+      if (problem !== null) {
+        const outcome: CatalogRangeOutcome = {
+          ok: false,
+          code: problem.code,
+          message: problem.message,
+          offset: problem.offset ?? null,
+        };
+        catalogOutcomes.set(range.range_id, outcome);
+        if (firstCatalogError === null) {
+          firstCatalogError = { code: problem.code, message: problem.message };
+        }
+        continue;
+      }
+      catalogOutcomes.set(range.range_id, { ok: true, bundle: resolved });
+      verifiedCatalogRanges.push({
+        range_id: range.range_id,
+        file_offset: range.file_offset,
+        capacity: range.capacity,
+        used_length: range.used_length,
+        verification_mode: resolved.contract.verification_mode,
+        side_effect_class: resolved.contract.memory.side_effect_class,
+      });
+      const allowedOffsets: number[] = [];
+      for (let j = 0; j < resolved.contract.allowed_entry_offsets.length; j++) {
+        allowedOffsets.push(resolved.contract.allowed_entry_offsets[j]!);
+      }
+      verifiedTargets.push({
+        rangeId: range.range_id,
+        entryVa: range.file_offset,
+        allowedOffsets,
+        contract: resolved.contract,
+        callees: [],
+      });
+    }
+  }
+
   let elfResult: ElfVerifyResult | null = null;
   let derivedSyscalls: string[] = [];
   if (!isWasmTarget(project.file.target) && hasElfMagic(project.app)) {
@@ -282,12 +350,11 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         allowed_edges: r.allowed_edges,
       });
     }
-    const catList = catalogRangesFor(project.file.ranges);
-    if (catList.ok === false) {
+    if (firstCatalogError !== null) {
       return {
         ok: false,
-        code: catList.code,
-        message: catList.message,
+        code: firstCatalogError.code,
+        message: firstCatalogError.message,
         project: project.dir,
         target: project.file.target,
         abi: project.file.abi,
@@ -303,7 +370,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     const arch = archById(project.file.target) ?? DEFAULT_ARCH;
     elfResult = verifyElf(project.app, {
       ranges: authored,
-      catalog: catList.list,
+      catalog: verifiedCatalogRanges,
       layout: options.layout ?? "envelope",
       arch,
       maxBssBytes: options.maxBssBytes,
@@ -402,29 +469,28 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     for (let i = 0; i < project.file.ranges.length; i++) {
       const range = project.file.ranges[i]!;
       if (range.catalog !== undefined) {
-        const resolved = resolveBundle(range.catalog);
-        if (resolved.ok === false) {
+        const outcome = catalogOutcomes.get(range.range_id);
+        if (outcome === undefined || outcome.ok === false) {
           rangeSummaries.push({
             range_id: range.range_id,
             kind: "catalog",
             ok: false,
-            code: resolved.code,
-            message: resolved.message,
+            code: outcome === undefined ? "bundle-unknown" : outcome.code,
+            message: outcome === undefined ? "catalog placement was not resolved" : outcome.message,
             cached: false,
             waived_by: null,
             bytes: range.used_length,
-            offset: null,
+            offset: outcome === undefined ? null : outcome.offset,
           });
           verifiedCount += 1;
           continue;
         }
-        const problem = placedRangeProblem(project.app, range, resolved);
         rangeSummaries.push({
           range_id: range.range_id,
           kind: "catalog",
-          ok: problem === null,
-          code: problem === null ? "verified" : problem.code,
-          message: problem === null ? "catalog placement verified" : problem.message,
+          ok: true,
+          code: "verified",
+          message: "catalog placement verified",
           cached: false,
           waived_by: null,
           bytes: range.used_length,
@@ -492,24 +558,9 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       }
 
       verifiedCount += 1;
-      const targets = placementTargets(project.app, project.file.ranges);
-      if (targets.ok === false) {
-        rangeSummaries.push({
-          range_id: range.range_id,
-          kind: "authored",
-          ok: false,
-          code: targets.code,
-          message: targets.message,
-          cached: false,
-          waived_by: null,
-          bytes: bytes.length,
-          offset: null,
-        });
-        continue;
-      }
       const callCtx =
-        targets.targets.length > 0
-          ? { callerRangeId: range.range_id, callerVa: range.file_offset, targets: targets.targets }
+        verifiedTargets.length > 0
+          ? { callerRangeId: range.range_id, callerVa: range.file_offset, targets: verifiedTargets }
           : null;
       let jumpTableCtx: JumpTableContext | null = null;
       if (elfResult !== null && elfResult.elf.segments.length > 0) {
@@ -660,25 +711,35 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       lint: lintSummary,
     };
   }
+  let firstFailed: RangeVerifySummary | null = null;
   for (let i = 0; i < rangeSummaries.length; i++) {
     const rs = rangeSummaries[i]!;
     if (rs.ok === false) {
-      return {
-        ok: false,
-        code: rs.code,
-        message: "range " + rs.range_id + ": " + rs.message,
-        project: project.dir,
-        target: project.file.target,
-        abi: project.file.abi,
-        elf: elfResult,
-        derived_syscalls: derivedSyscalls,
-        ranges: rangeSummaries,
-        cached_ranges: cachedCount,
-        verified_ranges: verifiedCount,
-        audit,
-        lint: lintSummary,
-      };
+      if (rs.kind === "catalog") {
+        firstFailed = rs;
+        break;
+      }
+      if (firstFailed === null) {
+        firstFailed = rs;
+      }
     }
+  }
+  if (firstFailed !== null) {
+    return {
+      ok: false,
+      code: firstFailed.code,
+      message: "range " + firstFailed.range_id + ": " + firstFailed.message,
+      project: project.dir,
+      target: project.file.target,
+      abi: project.file.abi,
+      elf: elfResult,
+      derived_syscalls: derivedSyscalls,
+      ranges: rangeSummaries,
+      cached_ranges: cachedCount,
+      verified_ranges: verifiedCount,
+      audit,
+      lint: lintSummary,
+    };
   }
   if (lintSummary.ok === false) {
     const first = lintSummary.problems[0];
