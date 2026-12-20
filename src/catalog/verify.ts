@@ -2157,7 +2157,7 @@ function publicCases(dirPath: string | null, contract: RoutineContract, bytes: r
       }],
     };
   }
-  return runPublicCases(contract.id, bytes, parsed.value);
+  return runPublicCases(contract.id, bytes, parsed.value, contract.target);
 }
 
 /** Runs full fail-closed static verification of a catalog bundle directory against its contract. */

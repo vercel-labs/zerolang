@@ -3004,6 +3004,15 @@ export function solveFlow(
       continue;
     }
 
+    if (insn.opClass === "jmp_indirect") {
+      const succs = cfg.succ[index] as number[];
+      for (let s = 0; s < succs.length; s++) {
+        const problem = deliver(index, succs[s] as number, out);
+        if (problem !== null) return { ok: false, violation: problem };
+      }
+      continue;
+    }
+
     if (!insn.terminates) {
       const problem = deliver(index, index + 1, out);
       if (problem !== null) return { ok: false, violation: problem };
@@ -3073,6 +3082,13 @@ function stepOutEdges(
     const targetIndex = findTarget(insns, index, cfg, false);
     if (targetIndex >= 0) {
       if (!emit(targetIndex, normalizeState(out))) return false;
+    }
+    return true;
+  }
+  if (insn.opClass === "jmp_indirect") {
+    const succs = cfg.succ[index] as number[];
+    for (let s = 0; s < succs.length; s++) {
+      if (!emit(succs[s] as number, normalizeState(out))) return false;
     }
     return true;
   }

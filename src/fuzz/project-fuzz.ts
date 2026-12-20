@@ -43,6 +43,7 @@ import {
   type AuthoredRange,
 } from "../verify/elf.ts";
 import { deriveAllowedSyscalls } from "../verify/syscalls.ts";
+import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS } from "../wasm/interp/index.ts";
 import { isWasmTarget } from "../wasm/targets.ts";
 import { runWasmFuzz, type WasmFuzzReport } from "../wasm/fuzz.ts";
 import { caseInput, createRng } from "./inputs.ts";
@@ -351,6 +352,34 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
 
   if (isWasmTarget(project.file.target)) {
     const wasmBytes = Uint8Array.from(project.app);
+    const reqTimeout: number | null =
+      options.timeoutMs !== undefined && options.timeoutMs !== null ? options.timeoutMs : null;
+    const reqCpu: number | null =
+      options.cpuMs !== undefined && options.cpuMs !== null ? options.cpuMs : null;
+    let rawTimeoutMs: number = WASM_DEFAULT_LIMITS.timeoutMs;
+    if (reqTimeout !== null && reqCpu !== null) {
+      rawTimeoutMs = reqTimeout < reqCpu ? reqTimeout : reqCpu;
+    } else if (reqTimeout !== null) {
+      rawTimeoutMs = reqTimeout;
+    } else if (reqCpu !== null) {
+      rawTimeoutMs = reqCpu;
+    }
+    const wasmTimeoutMs: number =
+      rawTimeoutMs < 1
+        ? 1
+        : rawTimeoutMs > WASM_DEFAULT_LIMITS.timeoutMs
+          ? WASM_DEFAULT_LIMITS.timeoutMs
+          : rawTimeoutMs;
+    const rawMemBytes: number =
+      options.rssBytes !== undefined && options.rssBytes !== null
+        ? options.rssBytes
+        : WASM_DEFAULT_LIMITS.maxMemoryBytes;
+    const wasmMaxMemoryBytes: number =
+      rawMemBytes < 1
+        ? 1
+        : rawMemBytes > WASM_DEFAULT_LIMITS.maxMemoryBytes
+          ? WASM_DEFAULT_LIMITS.maxMemoryBytes
+          : rawMemBytes;
     const res = runWasmFuzz({
       wasmBytes,
       filePath: join(project.dir, "app"),
@@ -358,6 +387,8 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
       seed,
       iterations,
       maxInput,
+      timeoutMs: wasmTimeoutMs,
+      maxMemoryBytes: wasmMaxMemoryBytes,
     });
     if (res.kind === "refusal") {
       return { kind: "refusal", code: res.code, detail: res.detail, status: res.status };

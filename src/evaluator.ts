@@ -23,6 +23,7 @@ import { parseHexInput } from "./verify/parse-hex.ts";
 import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, profileById, verifyLeaf, type LeafProfile, type VerifyResult } from "./verify/index.ts";
 import { inferContract, parseContractOverrides, type ContractOverrides } from "./verify/infer-contract.ts";
+import type { JumpTableContext } from "./verify/jump-tables.ts";
 import { placedRangeProblem, resolveBundle } from "./catalog/place.ts";
 import {
   ENVELOPE_BYTES,
@@ -300,6 +301,9 @@ function verifyCommand(args: readonly string[]): number {
   const targetArg = flagValue(args, "--target");
   const profileArg = flagValue(args, "--profile");
   const contractArg = flagValue(args, "--contract");
+  const rodataHexArg = flagValue(args, "--rodata-hex");
+  const rodataVaArg = flagValue(args, "--rodata-va");
+  const codeVaArg = flagValue(args, "--code-va");
 
   if (hexArg !== null && fileArg !== null) {
     return usageError("pass either --hex or --file, not both");
@@ -396,7 +400,7 @@ function verifyCommand(args: readonly string[]): number {
       const known =
         arch.id === "linux-aarch64"
           ? "zerolang-leaf-arm64-v1, zerolang-neon-arm64-v1"
-          : "zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1";
+          : "zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1, zerolang-avx2-v1, zerolang-avx512-v1";
       return usageError(`unknown profile "${profileArg}"; known profiles are ${known}`);
     }
     profile = resolved;
@@ -449,7 +453,36 @@ function verifyCommand(args: readonly string[]): number {
     contract = resolved;
   }
 
-  const result: VerifyResult = verifyLeaf(parsed.bytes, profile, callCtx, contract, parsed.lines, parsed.wordOrder);
+  let jumpTableCtx: JumpTableContext | null = null;
+  if (rodataHexArg !== null || rodataVaArg !== null || codeVaArg !== null) {
+    if (rodataHexArg === null || rodataVaArg === null) {
+      return usageError("constant jump-table verification requires both --rodata-hex and --rodata-va");
+    }
+    const roParsed = parseHexInput(rodataHexArg);
+    if (roParsed.ok === false) {
+      return usageError(`invalid --rodata-hex: ${roParsed.error.message}`);
+    }
+    const roVa = parseNonNegativeInt(rodataVaArg);
+    if (roVa === null) {
+      return usageError(`invalid --rodata-va value: ${rodataVaArg}`);
+    }
+    const cVa = codeVaArg !== null ? parseNonNegativeInt(codeVaArg) : (callerVa ?? 0);
+    if (cVa === null) {
+      return usageError(`invalid --code-va value: ${codeVaArg}`);
+    }
+    jumpTableCtx = { codeVa: cVa, roRegions: [{ va: roVa, bytes: roParsed.bytes }] };
+  }
+
+  const result: VerifyResult = verifyLeaf(
+    parsed.bytes,
+    profile,
+    callCtx,
+    contract,
+    parsed.lines,
+    parsed.wordOrder,
+    null,
+    jumpTableCtx,
+  );
   /* A hex file is a source with lines, so a refusal names the line, the label, and the
    * author comment it landed on. The verifier's own report is unchanged: the source JSON
    * is added beside it, never in place of it. */

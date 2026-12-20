@@ -45,16 +45,26 @@ export type GuestFault = {
 
 export type TraceStep = {
   offset: number;
-  rax: string;
-  rdi: string;
-  rsi: string;
-  rcx: string;
-  rdx: string;
-  r8: string;
-  r9: string;
-  r10: string;
-  r11: string;
-  rflags: string;
+  rax?: string;
+  rdi?: string;
+  rsi?: string;
+  rcx?: string;
+  rdx?: string;
+  r8?: string;
+  r9?: string;
+  r10?: string;
+  r11?: string;
+  rflags?: string;
+  x0?: string;
+  x1?: string;
+  x2?: string;
+  x3?: string;
+  x4?: string;
+  x5?: string;
+  x6?: string;
+  x7?: string;
+  sp?: string;
+  nzcv?: string;
 };
 
 /** The limits the helper enforced, as it reported them back. */
@@ -221,6 +231,11 @@ export const OUTCOMES: readonly GuestOutcome[] = [
 
 /** Register names a trace step carries, in the order they are printed. */
 export const TRACE_REGISTERS: readonly string[] = DEFAULT_ARCH.traceRegisters;
+
+/** Register names an AArch64 trace step carries, matching `native/guest-arch-arm64.h`. */
+export const ARM64_TRACE_REGISTERS: readonly string[] = [
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "sp", "nzcv",
+];
 
 /** A run that never happened, for reply types that always carry a run. */
 export function emptyRun(): GuestRun {

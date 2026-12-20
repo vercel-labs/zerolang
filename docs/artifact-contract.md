@@ -840,6 +840,9 @@ change, and nothing is assembled, rewritten, or relocated.
 `zero run-leaf --code FILE` runs one leaf and prints one JSON object.
 `trace-leaf` takes the same arguments and adds `--max-steps N`, plus `--predict FILE` for a
 predicted trace. `--code` and `--stdin` accept a path, and the `-hex` forms take the bytes inline.
+`--target <id>` selects the Linux target architecture (`linux-x86_64` by default, or
+`linux-aarch64`). On non-arm64 or non-Linux hosts, `linux-aarch64` leaves and static `EM_AARCH64`
+ELF64 images execute in the built-in pure-TypeScript AArch64 emulator with the same JSON contract.
 `run-elf --elf FILE` runs one whole static program and prints the same report, with the
 whole-program fields below. `--output-dir DIR` mounts `DIR` read-write at `/output` (or
 permits read-write access under `DIR` via Landlock when chroot is unavailable), raises
@@ -887,7 +890,7 @@ execution with `rss-limit-exceeded` naming the required byte count and `--rss-by
 | `isolation` | `seccomp` and `namespaces`: what the guest actually received |
 | `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped; in a whole-program run `code` is `0x0` and `regions` names the segments |
 | `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap`, `maxCodeBytes`, `maxInputBytes`, `stackBytes` |
-| `steps`, `trace` | one entry per executed instruction, with `offset`, `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8` to `r11`, and `rflags`; `0` and `[]` when the run was not traced |
+| `steps`, `trace` | one entry per executed instruction, with `offset`, `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8` to `r11`, and `rflags` on `linux-x86_64`, or `offset`, `x0` to `x7`, `sp`, and `nzcv` on `linux-aarch64`; `0` and `[]` when the run was not traced |
 | `diff` | the first divergence from a prediction: `ok`, `steps`, `index`, `reason`, `offset`, `field`, `predicted`, `actual` |
 | `source` | the source JSON of §7 for the faulting or refused offset, or `null` |
 | `verified` | whether the verifier accepted these bytes in this call |
@@ -1034,6 +1037,7 @@ apply:
 `envelope-mismatch`, `outside-span-changed`, `undecodable`, `decoder-disagreement`,
 `opcode-not-allowed`, `overlapping-instruction`, `edge-out-of-range`,
 `edge-into-trap`, `entry-into-interior`, `unreachable-instruction`, `missing-bound-guard`,
+`unproven-indirect-jump`, `jump-table-unbounded`, `jump-table-not-ro`,
 `contract-inference-failed`,
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
 `hidden-vector-mismatch`, `receipt-untrusted`, `app-symlink`, `guest-fault`,
