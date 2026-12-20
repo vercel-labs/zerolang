@@ -1065,7 +1065,7 @@ test("test refuses a project with fewer ranges than the authenticated revision",
 test("--version and --help report the command surface", () => {
   const version = json(runZerolang(["--version", "--json"]));
   assert.equal(version.name, "zero");
-  assert.equal(version.version, "0.13.0");
+  assert.equal(version.version, "0.14.0");
 
   const help = json(runZerolang(["--help", "--json"]));
   const commands = help.commands as string[];

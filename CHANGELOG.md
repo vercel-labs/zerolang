@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.14.0
+
+<!-- release:start -->
+
+### Features
+
+- Static verifier for Linux AArch64, expanded instruction decoding and Linux AArch64 syscall primitives, stricter AArch64 loop and memory-access proofs, and PAC/BTI, stack-rule, and ELF guard hardening ([#593](https://github.com/vercel-labs/zerolang/pull/593), [#605](https://github.com/vercel-labs/zerolang/pull/605), [#607](https://github.com/vercel-labs/zerolang/pull/607), [#633](https://github.com/vercel-labs/zerolang/pull/633))
+- Built-in AArch64 emulator ([#617](https://github.com/vercel-labs/zerolang/pull/617))
+- `zero verify-elf` supports AArch64 and adds an arm64 PIE template, and `zero observe`, `zero lsp`, `zero branch-bytes`, `zero lint-offsets`, and `zero offset propose` / `preview` support AArch64 ([#624](https://github.com/vercel-labs/zerolang/pull/624), [#625](https://github.com/vercel-labs/zerolang/pull/625), [#626](https://github.com/vercel-labs/zerolang/pull/626), [#627](https://github.com/vercel-labs/zerolang/pull/627))
+- Safe-by-default catalog verification verifies 90 of 94 catalog bundles with polynomial bounds, affine invariants, stack-slot tracking, SSE float bounds, arena provenance, and fail-closed loop certifiers, with the remaining 4 pinned in `catalog/exceptions.json` ([#618](https://github.com/vercel-labs/zerolang/pull/618))
+- `zero verify`, `zero audit`, audited `exceptions.json` ledgers, ELF hardening checks, and whole-program fuzzing ([#601](https://github.com/vercel-labs/zerolang/pull/601), [#614](https://github.com/vercel-labs/zerolang/pull/614))
+- `zero infer-contract` infers routine contracts ([#622](https://github.com/vercel-labs/zerolang/pull/622)), and `zero verify` re-verifies placed catalog bundles ([#632](https://github.com/vercel-labs/zerolang/pull/632))
+- The decoder and verifier add AVX2 and AVX-512 support ([#621](https://github.com/vercel-labs/zerolang/pull/621)), constant jump-table verification ([#619](https://github.com/vercel-labs/zerolang/pull/619)), and declared bounded-recursion verification ([#620](https://github.com/vercel-labs/zerolang/pull/620))
+- WebAssembly verification checks reference types ([#637](https://github.com/vercel-labs/zerolang/pull/637)) as well as memory sub-regions, WASI memory effects, indirect calls, and `memory.grow` ([#631](https://github.com/vercel-labs/zerolang/pull/631))
+- The catalog uses `code.hex` as its source ([#638](https://github.com/vercel-labs/zerolang/pull/638)) and adds guarded syscall primitives and SSE2 string routines ([#635](https://github.com/vercel-labs/zerolang/pull/635))
+- Manifest v2 adds routine, set, data, and program kinds, per-architecture `src/<arch>/` layout, and `zero test --scripts` ([#630](https://github.com/vercel-labs/zerolang/pull/630)), and the coreutils and showcase examples move to the program layout ([#642](https://github.com/vercel-labs/zerolang/pull/642), [#643](https://github.com/vercel-labs/zerolang/pull/643), [#644](https://github.com/vercel-labs/zerolang/pull/644))
+- `.hex` files accept `#` comments and declared `le32` word order ([#606](https://github.com/vercel-labs/zerolang/pull/606)), and `zero skills` prints the shipped skill ([#609](https://github.com/vercel-labs/zerolang/pull/609))
+- Opt-in `--experimental` command framework ([#608](https://github.com/vercel-labs/zerolang/pull/608)) with `--experimental=hex-index` (`index`, `search`, `slice`, and `--scope` checks) ([#610](https://github.com/vercel-labs/zerolang/pull/610)) and `--experimental=prove` (`spec-check`, `spec-fmt`, `spec-eval`, and SMT `prove` for x86-64 and wasm32 routines) ([#615](https://github.com/vercel-labs/zerolang/pull/615), [#616](https://github.com/vercel-labs/zerolang/pull/616), [#629](https://github.com/vercel-labs/zerolang/pull/629))
+- Pinned verifier baseline, Z3 CI job, and prover verify gate ([#634](https://github.com/vercel-labs/zerolang/pull/634))
+
+### Fixes
+
+- Close verifier soundness gaps across x86-64, AArch64, and wasm32 ([#641](https://github.com/vercel-labs/zerolang/pull/641))
+- Bound emulator, verifier, and tooling resource use ([#640](https://github.com/vercel-labs/zerolang/pull/640))
+- Fix EVEX register decoding for `vpbroadcastb` from a GPR ([#636](https://github.com/vercel-labs/zerolang/pull/636))
+- Refuse wasm tool runs when the `.hex` source does not match the module image ([#628](https://github.com/vercel-labs/zerolang/pull/628))
+- Shell-quote paths in `zero fmt --check` suggestions ([#639](https://github.com/vercel-labs/zerolang/pull/639))
+- Speed up the `ocean-wasm` module ([#602](https://github.com/vercel-labs/zerolang/pull/602))
+
+### Documentation and site
+
+- List WebAssembly as a target on the site and documentation ([#603](https://github.com/vercel-labs/zerolang/pull/603))
+
+### Contributors
+
+- @ctate
+
+<!-- release:end -->
+
 ## 0.13.0
 
 <!-- release:start -->
