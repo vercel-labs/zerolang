@@ -645,4 +645,24 @@ test("security DoS fixes: bounded --overrides reader, linear validated override 
       assert.ok(elapsedWithCall < 200, `bloated call-table rejection took ${elapsedWithCall}ms`);
     }
   }
+
+  // 5. Hostile routine under 4 KiB with 300 back-edges to header 0 (would trigger quadratic loop-pair
+  //    scanning before loop certification): must fail closed with `analysis-limit` in well under 1s!
+  {
+    const manyBackEdges: number[] = [0x31, 0xc0]; // 00: xor eax, eax (loop header)
+    const le32 = (v: number): number[] => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
+    // 300 conditional back-edges `0f 85 rel32` (6 bytes each = 1800 bytes) jumping back to offset 0!
+    for (let k = 0; k < 300; k++) {
+      const nextOff = manyBackEdges.length + 6;
+      manyBackEdges.push(0x0f, 0x85, ...le32(-nextOff));
+    }
+    manyBackEdges.push(0xc3); // ret
+    assert.ok(manyBackEdges.length <= FUNC_V2_PROFILE.maxLeafBytes);
+    const t0 = Date.now();
+    const res = inferContract(manyBackEdges, { id: "test/many_back_edges", profile: FUNC_V2_PROFILE });
+    const elapsed = Date.now() - t0;
+    assert.equal(res.ok, false, "routine with >256 back-edges must fail closed");
+    assert.equal(res.code, "analysis-limit");
+    assert.ok(elapsed < 1000, `many-loop DoS rejection took ${elapsed}ms, budget < 1000ms`);
+  }
 });

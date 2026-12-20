@@ -901,6 +901,20 @@ export function inferContract(
     };
   }
   const cfg = built.cfg;
+  const MAX_INFERRED_LOOPS = 256;
+  if (cfg.loops.length > MAX_INFERRED_LOOPS) {
+    return {
+      ok: false,
+      code: "analysis-limit",
+      message:
+        "routine contains " +
+        String(cfg.loops.length) +
+        " natural loops, exceeding inference cap " +
+        String(MAX_INFERRED_LOOPS),
+      offset: null,
+      bytesHex: null,
+    };
+  }
 
   // 2. Compute live-in ABI parameters and classify pointers vs. integers.
   const liveIn = computeLiveInGprs(arch, insns, cfg, callTargets, tailCallTargets);
@@ -1157,23 +1171,9 @@ export function inferContract(
   }
 
   // 5. Infer termination kind & stack parameters.
-  let termKind: TerminationKind = "straight_line";
-  if (cfg.loops.length > 0) {
-    let nested = false;
-    for (let a = 0; a < cfg.loops.length; a++) {
-      for (let b = 0; b < cfg.loops.length; b++) {
-        if (a === b) continue;
-        const la = cfg.loops[a]!;
-        const lb = cfg.loops[b]!;
-        if (la.header !== lb.header && la.body.indexOf(lb.header) >= 0) {
-          nested = true;
-          break;
-        }
-      }
-      if (nested) break;
-    }
-    termKind = nested ? "nested_bounded_loop" : "bounded_loop";
-  }
+  //    Defer loop-nesting classification until after `structureStates` (`certifyLoops`) rejects
+  //    invalid loops, then classify nesting in linear O(sum |body|) time with a hard work budget.
+  let termKind: TerminationKind = cfg.loops.length > 0 ? "bounded_loop" : "straight_line";
 
   if (
     overrides?.side_effect_class !== undefined &&
@@ -1340,6 +1340,8 @@ export function inferContract(
   if (cfg.loops.length > 0) {
     const headerBodies = new Map<number, Set<number>>();
     const headerBacks = new Map<number, Set<number>>();
+    const MAX_LOOP_SCAN_WORK = 65536;
+    let loopScanWork = 0;
     for (let li = 0; li < cfg.loops.length; li++) {
       const loop = cfg.loops[li]!;
       let bSet = headerBodies.get(loop.header);
@@ -1347,13 +1349,50 @@ export function inferContract(
         bSet = new Set<number>();
         headerBodies.set(loop.header, bSet);
       }
-      for (let bi = 0; bi < loop.body.length; bi++) bSet.add(loop.body[bi] as number);
+      for (let bi = 0; bi < loop.body.length; bi++) {
+        loopScanWork += 1;
+        if (loopScanWork > MAX_LOOP_SCAN_WORK) {
+          return {
+            ok: false,
+            code: "analysis-limit",
+            message: "loop body analysis exceeded work budget",
+            offset: null,
+            bytesHex: null,
+          };
+        }
+        bSet.add(loop.body[bi] as number);
+      }
       let bkSet = headerBacks.get(loop.header);
       if (bkSet === undefined) {
         bkSet = new Set<number>();
         headerBacks.set(loop.header, bkSet);
       }
       for (let bi = 0; bi < loop.backs.length; bi++) bkSet.add(loop.backs[bi] as number);
+    }
+
+    // Linear O(sum |bodySet|) nesting check using headerBodies membership (never quadratic in |loops|).
+    let nested = false;
+    for (const [header, bodySet] of headerBodies.entries()) {
+      for (const node of bodySet) {
+        loopScanWork += 1;
+        if (loopScanWork > MAX_LOOP_SCAN_WORK) {
+          return {
+            ok: false,
+            code: "analysis-limit",
+            message: "loop nesting analysis exceeded work budget",
+            offset: null,
+            bytesHex: null,
+          };
+        }
+        if (node !== header && headerBodies.has(node)) {
+          nested = true;
+          break;
+        }
+      }
+      if (nested) break;
+    }
+    if (nested) {
+      termKind = "nested_bounded_loop";
     }
 
     const headerBounds = new Map<number, number>();
