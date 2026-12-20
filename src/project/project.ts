@@ -11,11 +11,13 @@ import { join } from "node:path";
 
 import { DEFAULT_ARCH, SUPPORTED_ARCHS, archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { defaultProfileForArch, profileForAbiForArch } from "../arch/dispatch.ts";
+import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import { digestBytes, digestText } from "../receipt/receipt.ts";
 import type { CatalogRange } from "../verify/elf.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { isWasmTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
 import { WASM_TARGETS, WASM_TRAP_BYTE } from "../wasm/types.ts";
+import { validateSubRegionsStructure, type WasmMemorySubRegion } from "../wasm/verify-leaf.ts";
 
 /** The catalog bundle a range holds: its name, its version, and the digest that pins it. */
 export type CatalogRecord = {
@@ -55,6 +57,12 @@ export type ProjectFile = {
    * a command that replaces the table writes this list back unchanged.
    */
   catalog_ranges?: CatalogRange[];
+  /**
+   * Optional wasm32 linear-memory sub-regions (`[{ name, base, size, access }]`).
+   * Enforced by `zero verify --project` when target is a `wasm32-*` target; refused on
+   * native ELF targets.
+   */
+  memory_subregions?: WasmMemorySubRegion[];
 };
 
 export type Project = {
@@ -307,9 +315,11 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
   if (!existsSync(file)) {
     return { ok: false, code: "project-missing", message: `${dir} does not hold a project` };
   }
+  let projectText = "";
   let parsed: ProjectFile;
   try {
-    parsed = JSON.parse(readFileSync(file, "utf8")) as ProjectFile;
+    projectText = readFileSync(file, "utf8");
+    parsed = JSON.parse(projectText) as ProjectFile;
   } catch (error) {
     return { ok: false, code: "project-invalid", message: (error as Error).message };
   }
@@ -407,6 +417,71 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
   const overlap = rangeOverlap(parsed.ranges);
   if (overlap !== null) {
     return { ok: false, code: "project-invalid", message: overlap.message };
+  }
+  if (parsed.memory_subregions !== undefined) {
+    if (isWasmTarget(parsed.target) === false) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: "memory_subregions is only supported on wasm32 targets",
+      };
+    }
+    const strictDoc = parseJson(projectText);
+    if (strictDoc.ok === false) {
+      return { ok: false, code: "project-invalid", message: strictDoc.message };
+    }
+    const rootObj = asObj(strictDoc.value);
+    const rawArr = rootObj !== null ? asArr(objGet(rootObj, "memory_subregions")) : null;
+    if (rawArr === null || rawArr.length === 0) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: "memory_subregions must be a non-empty array of sub-region objects",
+      };
+    }
+    const rawSubs: WasmMemorySubRegion[] = [];
+    for (let i = 0; i < rawArr.length; i++) {
+      const entry = asObj(rawArr[i] ?? null);
+      if (entry === null) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `memory_subregions[${String(i)}] must be an object`,
+        };
+      }
+      for (let k = 0; k < entry.keys.length; k++) {
+        const key = entry.keys[k] as string;
+        if (key !== "name" && key !== "base" && key !== "size" && key !== "access") {
+          return {
+            ok: false,
+            code: "project-invalid",
+            message: `memory_subregions[${String(i)}] has unexpected key "${key}"`,
+          };
+        }
+      }
+      const name = asString(objGet(entry, "name"));
+      const base = asSafeInt(objGet(entry, "base"));
+      const size = asSafeInt(objGet(entry, "size"));
+      const access = asString(objGet(entry, "access"));
+      if (
+        name === null ||
+        base === null ||
+        size === null ||
+        (access !== "read" && access !== "read_write")
+      ) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `memory_subregions[${String(i)}] requires { name, base, size, access: "read" | "read_write" }`,
+        };
+      }
+      rawSubs.push({ name, base, size, access });
+    }
+    const checkedSubs = validateSubRegionsStructure(rawSubs);
+    if (checkedSubs.ok === false) {
+      return { ok: false, code: "project-invalid", message: checkedSubs.message };
+    }
+    parsed.memory_subregions = checkedSubs.regions;
   }
   let intent = "";
   let tests = "";
