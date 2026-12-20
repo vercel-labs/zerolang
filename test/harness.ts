@@ -190,6 +190,7 @@ export const CASES: readonly (readonly string[])[] = [
   ["lint", "--target", "linux-aarch64", "--file", "test/fixtures/arm64/count-newlines.hex"],
   ["lint", "--target", "linux-aarch64", "--file", "test/fixtures/arm64/count-newlines.hex", "--base", "0x1000"],
   ["offset", "propose", "--target", "wasm32-core", "--file", "test/fixtures/wasm/sum-loop.hex", "--at", "13", "--expected", "41 01", "--new", "41 01 01", "--json"],
+  ["offset", "propose", "--target", "linux-aarch64", "--file", "test/fixtures/arm64/count-newlines.hex", "--at", "0x0c", "--expected", "7f 28 00 71", "--new", "1f 20 03 d5 7f 28 00 71", "--json"],
   ["skills"],
   ["skills", "list", "--json"],
   ["skills", "get", "zerolang"],

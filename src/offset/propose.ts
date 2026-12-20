@@ -307,6 +307,15 @@ export function relocateFields(
     return failure("unaligned-offset", "offset " + String(at) + " is not an instruction boundary", at);
   }
 
+  if (arch.insnAlign > 1 && delta % arch.insnAlign !== 0) {
+    return failure(
+      "unaligned-offset",
+      "length change " + String(delta) + " is not a multiple of the " + String(arch.insnAlign) +
+        "-byte instruction alignment",
+      at,
+    );
+  }
+
   const rule: ShiftRule = shiftRule(at, oldLength, bytes.length, delta, outsideShifts);
 
   const relocated: RelocatedField[] = [];
@@ -317,6 +326,7 @@ export function relocateFields(
     }
     const insn = insns[i] as DecodedInsn;
     const insnEnd = insn.offset + insn.length;
+    const dispBase = arch.id === "linux-aarch64" ? insn.offset : insnEnd;
     const insnShift = instructionShift(insn.offset, rule);
     const located = relocatableFieldsForArch(arch, bytes, insn);
     if (located.ok === false) {
@@ -324,8 +334,8 @@ export function relocateFields(
     }
     for (const place of located.fields) {
       const dispOld = readFieldDispForArch(arch, bytes, place);
-      const target = insnEnd + dispOld;
-      if (place.kind !== "rip-relative" && target !== insn.branchTarget) {
+      const target = dispBase + dispOld;
+      if (place.kind !== "rip-relative" && place.kind !== "pc-relative" && target !== insn.branchTarget) {
         return failure(
           "relocation-unsupported",
           "the displacement bytes of " + insn.opName + " at offset " + String(insn.offset) +

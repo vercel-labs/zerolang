@@ -473,6 +473,10 @@ export type RelocFieldPlace = {
   minDisp: number;
   maxDisp: number;
   overflowCode: string;
+  /** Bit-field encoding for AArch64 4-byte PC-relative words (undefined for x86-64 byte fields). */
+  arm64Format?: "imm26" | "imm19" | "imm14" | "adr21";
+  /** Original 32-bit little-endian instruction word for AArch64 bit-field patching. */
+  origWord?: number;
 };
 
 export type RelocFieldsResult =
@@ -551,6 +555,155 @@ function x64RipRelativeField(bytes: readonly number[], insn: DecodedInsn): Reloc
   };
 }
 
+function readU32LE(bytes: readonly number[], offset: number): number {
+  return (
+    ((bytes[offset] as number) |
+      ((bytes[offset + 1] as number) << 8) |
+      ((bytes[offset + 2] as number) << 16) |
+      ((bytes[offset + 3] as number) << 24)) >>>
+    0
+  );
+}
+
+function signExt(val: number, bits: number): number {
+  const shift = 32 - bits;
+  return (val << shift) >> shift;
+}
+
+function arm64RelocatableFields(bytes: readonly number[], insn: DecodedInsn): RelocFieldsResult {
+  if (insn.offset + 4 > bytes.length) {
+    return {
+      ok: false,
+      message: "truncated AArch64 instruction at offset " + String(insn.offset),
+    };
+  }
+  const word = readU32LE(bytes, insn.offset);
+  // B / BL: imm26 * 4
+  if ((word & 0x7c000000) === 0x14000000) {
+    const isCall = (word >>> 31) !== 0;
+    return {
+      ok: true,
+      fields: [{
+        kind: insn.branchKind ?? (isCall ? "call" : "jmp"),
+        offset: insn.offset,
+        length: 4,
+        minDisp: -134217728,
+        maxDisp: 134217724,
+        overflowCode: "disp32-overflow",
+        arm64Format: "imm26",
+        origWord: word,
+      }],
+    };
+  }
+  // B.<cond>: imm19 * 4
+  if (((word & 0xff000010) >>> 0) === 0x54000000) {
+    return {
+      ok: true,
+      fields: [{
+        kind: insn.branchKind ?? "jcc",
+        offset: insn.offset,
+        length: 4,
+        minDisp: -1048576,
+        maxDisp: 1048572,
+        overflowCode: "disp32-overflow",
+        arm64Format: "imm19",
+        origWord: word,
+      }],
+    };
+  }
+  // CBZ / CBNZ: imm19 * 4
+  if ((word & 0x7e000000) === 0x34000000) {
+    return {
+      ok: true,
+      fields: [{
+        kind: insn.branchKind ?? "jcc",
+        offset: insn.offset,
+        length: 4,
+        minDisp: -1048576,
+        maxDisp: 1048572,
+        overflowCode: "disp32-overflow",
+        arm64Format: "imm19",
+        origWord: word,
+      }],
+    };
+  }
+  // TBZ / TBNZ: imm14 * 4
+  if ((word & 0x7e000000) === 0x36000000) {
+    return {
+      ok: true,
+      fields: [{
+        kind: insn.branchKind ?? "jcc",
+        offset: insn.offset,
+        length: 4,
+        minDisp: -32768,
+        maxDisp: 32764,
+        overflowCode: "disp32-overflow",
+        arm64Format: "imm14",
+        origWord: word,
+      }],
+    };
+  }
+  // PC-relative literal load (LDR / LDRSW / PRFM literal): imm19 * 4
+  if ((word & 0x3b000000) === 0x18000000) {
+    return {
+      ok: true,
+      fields: [{
+        kind: "pc-relative",
+        offset: insn.offset,
+        length: 4,
+        minDisp: -1048576,
+        maxDisp: 1048572,
+        overflowCode: "disp32-overflow",
+        arm64Format: "imm19",
+        origWord: word,
+      }],
+    };
+  }
+  // ADR: signed 21-bit byte displacement
+  if (((word & 0x9f000000) >>> 0) === 0x10000000) {
+    return {
+      ok: true,
+      fields: [{
+        kind: "pc-relative",
+        offset: insn.offset,
+        length: 4,
+        minDisp: -1048576,
+        maxDisp: 1048575,
+        overflowCode: "disp32-overflow",
+        arm64Format: "adr21",
+        origWord: word,
+      }],
+    };
+  }
+  // ADRP: page-relative, depends on absolute page alignment outside the window.
+  if (((word & 0x9f000000) >>> 0) === 0x90000000) {
+    return {
+      ok: false,
+      message: "adrp at offset " + String(insn.offset) + " is page-relative and cannot be relocated in a window",
+    };
+  }
+  return { ok: true, fields: [] };
+}
+
+function patchArm64Word(origWord: number, value: number, format: "imm26" | "imm19" | "imm14" | "adr21"): number {
+  if (format === "imm26") {
+    const imm = (value >> 2) & 0x03ffffff;
+    return (((origWord & 0xfc000000) >>> 0) | imm) >>> 0;
+  }
+  if (format === "imm19") {
+    const imm = (value >> 2) & 0x7ffff;
+    return (((origWord & 0xff00001f) >>> 0) | (imm << 5)) >>> 0;
+  }
+  if (format === "imm14") {
+    const imm = (value >> 2) & 0x3fff;
+    return (((origWord & 0xfff8001f) >>> 0) | (imm << 5)) >>> 0;
+  }
+  // adr21
+  const immlo = value & 3;
+  const immhi = (value >> 2) & 0x7ffff;
+  return (((origWord & 0x9f00001f) >>> 0) | (immlo << 29) | (immhi << 5)) >>> 0;
+}
+
 export function relocatableFieldsForArch(
   arch: ArchDescriptor,
   bytes: readonly number[],
@@ -582,6 +735,9 @@ export function relocatableFieldsForArch(
     }
     return { ok: true, fields };
   }
+  if (arch.id === "linux-aarch64") {
+    return arm64RelocatableFields(bytes, insn);
+  }
   return { ok: false, message: "unsupported architecture: " + String(arch.id) };
 }
 
@@ -592,6 +748,15 @@ export function readFieldDispForArch(
 ): number {
   if (arch.id === "linux-x86_64") {
     return readIntLE(bytes, place.offset, place.length);
+  }
+  if (arch.id === "linux-aarch64" && place.arm64Format !== undefined) {
+    const word = readU32LE(bytes, place.offset);
+    if (place.arm64Format === "imm26") return signExt(word & 0x03ffffff, 26) * 4;
+    if (place.arm64Format === "imm19") return signExt((word >>> 5) & 0x7ffff, 19) * 4;
+    if (place.arm64Format === "imm14") return signExt((word >>> 5) & 0x3fff, 14) * 4;
+    const immlo = (word >>> 29) & 3;
+    const immhi = (word >>> 5) & 0x7ffff;
+    return signExt((immhi << 2) | immlo, 21);
   }
   return 0;
 }
@@ -610,6 +775,15 @@ export function encodeFieldDispForArch(
     }
     return toHex(out);
   }
+  if (arch.id === "linux-aarch64" && place.arm64Format !== undefined && place.origWord !== undefined) {
+    const patched = patchArm64Word(place.origWord, value, place.arm64Format);
+    return toHex([
+      patched & 0xff,
+      (patched >>> 8) & 0xff,
+      (patched >>> 16) & 0xff,
+      (patched >>> 24) & 0xff,
+    ]);
+  }
   return "";
 }
 
@@ -626,6 +800,14 @@ export function writeFieldDispForArch(
       target[offset + i] = rest % 256;
       rest = Math.floor(rest / 256);
     }
+    return;
+  }
+  if (arch.id === "linux-aarch64" && place.arm64Format !== undefined && place.origWord !== undefined) {
+    const patched = patchArm64Word(place.origWord, value, place.arm64Format);
+    target[offset] = patched & 0xff;
+    target[offset + 1] = (patched >>> 8) & 0xff;
+    target[offset + 2] = (patched >>> 16) & 0xff;
+    target[offset + 3] = (patched >>> 24) & 0xff;
   }
 }
 
