@@ -275,7 +275,9 @@ function analyzePtrUsage(
   insns: readonly DecodedInsn[],
   cfg: Cfg,
   liveArgs: readonly string[],
-): Map<string, PtrUsage> {
+  callTargets: ReadonlyMap<number, CallTarget>,
+  tailCallTargets: ReadonlyMap<number, CallTarget>,
+): Map<string, PtrUsage> | null {
   const n = insns.length;
   const numGprs = arch.gpr64.length;
   // Track which entry arg reg (index into liveArgs, or -1) each GPR may alias.
@@ -291,16 +293,37 @@ function analyzePtrUsage(
   inOrigin[0] = init;
 
   const work: number[] = [0];
+  const inQueue: boolean[] = [];
+  for (let i = 0; i < n; i++) inQueue.push(false);
+  inQueue[0] = true;
+  const maxSteps = Math.max(256, n * 32);
   let steps = 0;
-  while (work.length > 0 && steps < n * 16 + 256) {
+  let head = 0;
+  while (head < work.length) {
     steps += 1;
-    const idx = work.pop() as number;
+    if (steps > maxSteps) {
+      return null;
+    }
+    const idx = work[head] as number;
+    head += 1;
+    inQueue[idx] = false;
     const cur = inOrigin[idx] ?? null;
     if (cur === null) continue;
     const out = cur.slice();
     const insn = insns[idx] as DecodedInsn;
 
-    if (
+    const callee = insn.opClass === "call"
+      ? callTargets.get(insn.offset)
+      : insn.opClass === "jmp"
+        ? tailCallTargets.get(insn.offset)
+        : undefined;
+    if (callee !== undefined) {
+      const cWrites = callWritesRegs(callee.contract);
+      for (let w = 0; w < cWrites.length; w++) {
+        const d = archGprIndex(arch, archNormalizeReg(arch, cWrites[w] as string));
+        if (d >= 0) out[d] = -1;
+      }
+    } else if (
       insn.opName === "mov" &&
       insn.memAccess.length === 0 &&
       insn.dstReg !== null &&
@@ -337,7 +360,10 @@ function analyzePtrUsage(
       const prev = inOrigin[to] ?? null;
       if (prev === null) {
         inOrigin[to] = out.slice();
-        work.push(to);
+        if (!inQueue[to]) {
+          inQueue[to] = true;
+          work.push(to);
+        }
       } else {
         let changed = false;
         const merged = prev.slice();
@@ -349,7 +375,10 @@ function analyzePtrUsage(
         }
         if (changed) {
           inOrigin[to] = merged;
-          work.push(to);
+          if (!inQueue[to]) {
+            inQueue[to] = true;
+            work.push(to);
+          }
         }
       }
     }
@@ -651,7 +680,16 @@ export function inferContract(
     const r = argRegs[i] as string;
     if (liveIn.has(r)) liveArgs.push(r);
   }
-  const ptrUsage = analyzePtrUsage(arch, insns, cfg, liveArgs);
+  const ptrUsage = analyzePtrUsage(arch, insns, cfg, liveArgs, callTargets, tailCallTargets);
+  if (ptrUsage === null) {
+    return {
+      ok: false,
+      code: "analysis-limit",
+      message: "pointer provenance analysis exceeded work cap",
+      offset: null,
+      bytesHex: null,
+    };
+  }
 
   // Pair pointers with length registers following standard `(ptr, len)` / `(dst, src, len)` conventions.
   const ptrArgs: string[] = [];
@@ -1003,6 +1041,19 @@ export function inferContract(
     }
   }
   const exactStackBytes = Math.ceil(maxFullStack / 8) * 8;
+  if (exactStackBytes > profile.maxStackBytes) {
+    return {
+      ok: false,
+      code: "stack-imbalance",
+      message:
+        "inferred worst-case stack " +
+        String(exactStackBytes) +
+        " bytes exceeds profile limit " +
+        String(profile.maxStackBytes),
+      offset: null,
+      bytesHex: null,
+    };
+  }
 
   // Prove a sound finite `max_iterations` upper bound for every loop directly from the
   // converged flow states; never emit an unproven `profile.maxInputBytes` claim!
@@ -1049,6 +1100,27 @@ export function inferContract(
           }
           if (rv.lo < minLo) minLo = rv.lo;
           if (rv.hi > maxHi) maxHi = rv.hi;
+          // Any call inside the loop body whose callee clobbers or returns in `reg` disqualifies
+          // `reg` as a pure monotone induction counter!
+          if (bInsn.opClass === "call") {
+            const callee = callTargets.get(bInsn.offset);
+            if (callee === undefined) {
+              ok = false;
+              break;
+            }
+            const cWrites = callWritesRegs(callee.contract);
+            let clobbered = false;
+            for (let cw = 0; cw < cWrites.length; cw++) {
+              if (archNormalizeReg(arch, cWrites[cw] as string) === reg) {
+                clobbered = true;
+                break;
+              }
+            }
+            if (clobbered) {
+              ok = false;
+              break;
+            }
+          }
           let writesThis = false;
           for (let w = 0; w < bInsn.writesRegs.length; w++) {
             if (archNormalizeReg(arch, bInsn.writesRegs[w] as string) === reg) {
@@ -1059,9 +1131,27 @@ export function inferContract(
           if (!writesThis) continue;
           writes += 1;
           writeIdx = bIdx;
+          const fullWidth =
+            (bInsn.opWidth === 32 && bInsn.dstSubReg === "low32") ||
+            (bInsn.opWidth === 64 && bInsn.dstSubReg === "full64");
+          if (!fullWidth) {
+            ok = false;
+            break;
+          }
           if (bInsn.opName === "inc" || (bInsn.opName === "add" && bInsn.srcReg === null && bInsn.immediate !== null && bInsn.immediate > 0)) {
+            const imm = bInsn.opName === "inc" ? 1 : (bInsn.immediate as number);
+            const widthCap = bInsn.opWidth === 32 ? 0xffffffff : MAX_TRACKED;
+            if (rv.hi + imm > widthCap) {
+              ok = false;
+              break;
+            }
             stepSign = 1;
           } else if (bInsn.opName === "dec" || (bInsn.opName === "sub" && bInsn.srcReg === null && bInsn.immediate !== null && bInsn.immediate > 0)) {
+            const imm = bInsn.opName === "dec" ? 1 : (bInsn.immediate as number);
+            if (rv.lo < imm) {
+              ok = false;
+              break;
+            }
             stepSign = -1;
           } else {
             ok = false;

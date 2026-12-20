@@ -365,4 +365,67 @@ test("security & review fixes: callee stack/clobbers, immediate stores, pure ove
     assert.equal(res.ok, true, res.ok ? "" : `${res.code}: ${res.message}`);
     assert.ok(elapsed < 2000, `reverse-layout chain took ${elapsed}ms, expected linear RPO worklist`);
   }
+
+  // 6. Callee clobber inside loop (`zero_rax` at 0x1200 clobbers rax, flags while ecx runs 5000 iterations):
+  //    loop-bound check MUST NOT pick clobbered `rax` (max_iterations=2); must prove >= 5000 from `ecx`!
+  {
+    const zeroRaxRaw = parseJson(
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/zero_rax",
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-func-v2",
+        verification_mode: "self_verified",
+        code_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        code_bytes: 3,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [],
+          returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: 0 }],
+          clobbers: ["rax", "flags"],
+          preserves: ["rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+          stack_bytes: 0,
+          stack_align: 8,
+        },
+        memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+        termination: { kind: "straight_line" },
+      }),
+    );
+    assert.equal(zeroRaxRaw.ok, true);
+    const zeroRaxVal = zeroRaxRaw.ok ? validateContract(zeroRaxRaw.value) : null;
+    assert.ok(zeroRaxVal !== null && zeroRaxVal.ok);
+    if (zeroRaxVal !== null && zeroRaxVal.ok) {
+      // Exact 22-byte repro:
+      // 00: 31 c9                xor ecx, ecx
+      // 02: 31 c0                xor eax, eax
+      // 04: e8 f7 01 00 00       call 0x1200 (zero_rax clobbers rax, flags!)
+      // 09: ff c0                inc eax
+      // 0b: ff c1                inc ecx
+      // 0d: 81 f9 88 13 00 00    cmp ecx, 5000
+      // 13: 72 ef                jb 0x04
+      // 15: c3                   ret
+      const loopCode = [
+        0x31, 0xc9, 0x31, 0xc0,
+        0xe8, 0xf7, 0x01, 0x00, 0x00,
+        0xff, 0xc0, 0xff, 0xc1,
+        0x81, 0xf9, 0x88, 0x13, 0x00, 0x00,
+        0x72, 0xef, 0xc3,
+      ];
+      const callCtx: CallContext = {
+        callerRangeId: "caller_loop",
+        callerVa: 0x1000,
+        targets: [
+          { rangeId: "zero_rax", entryVa: 0x1200, allowedOffsets: [0], contract: zeroRaxVal.value, callees: [] },
+        ],
+      };
+      const res = inferContract(loopCode, { id: "loop/callee_clobber", profile: FUNC_V2_PROFILE, callCtx });
+      assert.equal(res.ok, true, res.ok ? "" : `${res.code}: ${res.message}`);
+      if (res.ok) {
+        const mi = res.contract.termination.max_iterations;
+        assert.ok(mi !== null && mi.op === "const" && mi.value >= 5000, `expected max_iterations >= 5000, got ${JSON.stringify(mi)}`);
+      }
+    }
+  }
 });
