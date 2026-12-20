@@ -1134,11 +1134,16 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
     }
     case "result": {
       const r = findResult(ctx.spec, expr.name);
-      if (r === null || ctx.curState.returned === null) return null;
-      const rv = ctx.curState.returned;
-      const fromW = rv.type === "i32" ? 32 : rv.type === "i64" ? 64 : 128;
-      if (r.sort === "bool") return "(not (= " + rv.expr + " " + bv32(0) + "))";
-      return coerceBv(rv.expr, fromW, sortWidth(r.sort));
+      const retLoc = ctx.retBindings.get(expr.name);
+      if (r === null || retLoc === undefined) return null;
+      if (retLoc === "ret0") {
+        if (ctx.curState.returned === null) return null;
+        const rv = ctx.curState.returned;
+        const fromW = rv.type === "i32" ? 32 : rv.type === "i64" ? 64 : 128;
+        if (r.sort === "bool") return "(not (= " + rv.expr + " " + bv32(0) + "))";
+        return coerceBv(rv.expr, fromW, sortWidth(r.sort));
+      }
+      return readLocalAs(ctx.curState.locals, retLoc, r.sort);
     }
     case "var": return ctx.vars.get(expr.name) ?? null;
     case "let": return ctx.letTerms.get(expr.name) ?? null;
@@ -1498,6 +1503,7 @@ function buildWasmBindings(
   hints: ProofHints | null,
   paramCount: number,
   resultCount: number,
+  localCount: number,
 ): { ok: true; paramBindings: Map<string, string>; retBindings: Map<string, string> } | { ok: false; code: string; message: string } {
   const hintParamMap = new Map<string, string>();
   const hintRetMap = new Map<string, string>();
@@ -1576,12 +1582,24 @@ function buildWasmBindings(
         message: `result '${r.name}' at index ${String(i)} exceeds wasm function result count (${String(resultCount)}) and has no explicit return binding`,
       };
     }
-    if (chosen === "ret0" && resultCount < 1) {
-      return {
-        ok: false,
-        code: "prove-invalid-bindings",
-        message: `result '${r.name}' bound to 'ret0' on a void wasm function`,
-      };
+    if (chosen === "ret0") {
+      if (resultCount < 1) {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: `result '${r.name}' bound to 'ret0' on a void wasm function`,
+        };
+      }
+    } else {
+      const idx = parseCanonicalWasmLocalIndex(chosen);
+      if (idx === null || idx >= localCount) {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: `result '${r.name}' bound to invalid or out-of-range wasm return local '${chosen}'`,
+        };
+      }
+      chosen = "local" + String(idx);
     }
     const prevRet = usedRets.get(chosen);
     if (prevRet !== undefined) {
@@ -1713,7 +1731,7 @@ export function emitWasm32ProofVcs(
   }
   baseHeader.push("(declare-const w0_mem (Array (_ BitVec 32) (_ BitVec 8)))");
 
-  const bindings = buildWasmBindings(spec, hints, funcType.params.length, funcType.results.length);
+  const bindings = buildWasmBindings(spec, hints, funcType.params.length, funcType.results.length, localTypes.length);
   if (!bindings.ok) return bindings;
   const { paramBindings, retBindings } = bindings;
 

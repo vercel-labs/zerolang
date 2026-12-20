@@ -1282,4 +1282,53 @@ test("PR #629 Security Review regressions (findings 1-6): udiv/urem nonzero, DAG
       if (!emLeading.ok) assert.equal(emLeading.code, "prove-invalid-bindings");
     }
   }
+
+  // Review Thread PRRT_kwDOSejWrM7GqYzx: explicit `ret_bindings` local (e.g. `local0`) MUST be honored
+  // when lowering `result` expressions rather than silently reading `ret0`!
+  {
+    // func (x: i32) -> i32 { i32.const 11; local.set 0; i32.const 99 }
+    //   41 0b     i32.const 11
+    //   21 00     local.set 0
+    //   41 e3 00  i32.const 99 (signed LEB128 for 99 = 0x63 -> 0xe3 0x00)
+    const modRetLocal = makeMod([{ params: [0x7f], results: [0x7f] }], [], [0x41, 0x0b, 0x21, 0x00, 0x41, 0xe3, 0x00]);
+    const mkRetSpec = (val: number) => parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u32" }],
+        returns: [{ name: "out", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u32", v: val } }],
+      }),
+      null,
+    );
+    const sp99 = mkRetSpec(99);
+    const sp11 = mkRetSpec(11);
+    assert.equal(sp99.ok, true);
+    assert.equal(sp11.ok, true);
+    if (sp99.ok && sp11.ok && hasZ3) {
+      const retHints = {
+        schema: "zerolang-proof-hints-v1" as const,
+        target: "wasm32" as const,
+        regBindings: [],
+        retBindings: [{ result: "out", loc: "local0" }],
+        invariants: [],
+      };
+      // Claiming out == 99 (ret0, NOT local0!) MUST REFUTE (`sat`)!
+      const em99 = emitWasm32ProofVcs(modRetLocal, "f", sp99.spec, retHints);
+      assert.equal(em99.ok, true, em99.ok ? "" : em99.message);
+      if (em99.ok) {
+        const vc = em99.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(vc !== undefined);
+        assert.equal(runZ3(vc.smt2), "sat", "Explicit ret_bindings local0 must NOT read ret0 (99)");
+      }
+      // Claiming out == 11 (local0!) MUST PROVE (`unsat`)!
+      const em11 = emitWasm32ProofVcs(modRetLocal, "f", sp11.spec, retHints);
+      assert.equal(em11.ok, true, em11.ok ? "" : em11.message);
+      if (em11.ok) {
+        const vc = em11.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(vc !== undefined);
+        assert.equal(runZ3(vc.smt2), "unsat", "Explicit ret_bindings local0 must PROVE local0 == 11");
+      }
+    }
+  }
 });
