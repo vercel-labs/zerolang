@@ -1505,5 +1505,59 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
       assert.equal(conflictHint.ok, false);
       if (!conflictHint.ok) assert.equal(conflictHint.code, "hints-contract-mismatch");
     }
+
+    // Subregister mismatch against contract (`ah` replacing 8-bit contract return `al` in `rax`, or `ah` for 8-bit param `al`)
+    // must fail closed in BOTH parseProofHints and emitX64ProofVcs!
+    const u8Contract = structuredClone(memchrBase);
+    u8Contract.abi.params = [
+      { reg: "rsi", name: "x", kind: "int", width: 8, signed: false, min: 0, max: 255 },
+    ];
+    u8Contract.abi.returns = [
+      { reg: "rax", name: "out", kind: "int", width: 8, signed: false, min: 0, max: 255 },
+    ];
+    const u8SpecRes = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "x" } }],
+      }),
+      JSON.stringify(u8Contract),
+    );
+    assert.equal(u8SpecRes.ok, true);
+    if (u8SpecRes.ok) {
+      const ahRetHint = parseProofHints(
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "linux-x86_64",
+          ret_bindings: { out: "ah" },
+        }),
+        u8SpecRes.spec,
+      );
+      assert.equal(ahRetHint.ok, false);
+      if (!ahRetHint.ok) assert.equal(ahRetHint.code, "hints-contract-mismatch");
+
+      // Programmatic emitX64ProofVcs must also refuse `ah` for an 8-bit contract return in `rax` (`al`)
+      const emAhRet = emitX64ProofVcs([0x88, 0xfc, 0xc3], u8SpecRes.spec, {
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        regBindings: [],
+        retBindings: [{ result: "out", loc: "ah" }],
+        invariants: [],
+      });
+      assert.equal(emAhRet.ok, false);
+      if (!emAhRet.ok) assert.equal(emAhRet.code, "prove-contract-reg-conflict");
+
+      // Exact matching subregister (`sil` / `al`) is accepted
+      const exactSubHint = parseProofHints(
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "linux-x86_64",
+          reg_bindings: { x: "sil" },
+          ret_bindings: { out: "al" },
+        }),
+        u8SpecRes.spec,
+      );
+      assert.equal(exactSubHint.ok, true);
+    }
   }
 });

@@ -14,7 +14,7 @@
 
 import { createHash } from "node:crypto";
 import { decodeLeaf, type DecodedInsn, type MemAccess } from "../../verify/decode-x64.ts";
-import { MAX_CUTPOINTS, canonicalX64RegBase, isValidX64Flag, type HintInvariant, type ProofHints } from "./hints.ts";
+import { MAX_CUTPOINTS, canonicalX64RegBase, isValidX64Flag, subRegForSort, type HintInvariant, type ProofHints } from "./hints.ts";
 import type { RoutineSpec, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, U65 } from "./types.ts";
 
 export type SmtVcKind = "non_vacuity" | "proof";
@@ -1051,32 +1051,6 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): string | null {
 
 const ABI_RET_REGS: readonly string[] = ["rax", "rdx"];
 
-function subRegForSort(base64: string, sort: SpecSort): string {
-  if (sort === "u8") {
-    if (base64 === "rax") return "al";
-    if (base64 === "rbx") return "bl";
-    if (base64 === "rcx") return "cl";
-    if (base64 === "rdx") return "dl";
-    if (base64 === "rsi") return "sil";
-    if (base64 === "rdi") return "dil";
-    if (base64 === "rbp") return "bpl";
-    if (base64 === "rsp") return "spl";
-    return base64 + "b";
-  }
-  if (sort === "u32") {
-    if (base64 === "rax") return "eax";
-    if (base64 === "rbx") return "ebx";
-    if (base64 === "rcx") return "ecx";
-    if (base64 === "rdx") return "edx";
-    if (base64 === "rsi") return "esi";
-    if (base64 === "rdi") return "edi";
-    if (base64 === "rbp") return "ebp";
-    if (base64 === "rsp") return "esp";
-    return base64 + "d";
-  }
-  return base64;
-}
-
 type BindingsResult =
   | { ok: true; paramBindings: Map<string, string>; retBindings: Map<string, string> }
   | { ok: false; code: string; message: string };
@@ -1121,21 +1095,18 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
       if (contractBase === null) {
         return { ok: false, code: "prove-invalid-bindings", message: `unsupported contract register '${p.abiReg}' for parameter '${p.name}'` };
       }
+      const expectedReg = subRegForSort(contractBase, pSort);
       if (hintReg !== undefined) {
-        const hintBase = canonicalX64RegBase(hintReg);
-        if (hintBase === null) {
-          return { ok: false, code: "prove-invalid-bindings", message: `invalid hint register '${hintReg}' for parameter '${p.name}'` };
-        }
-        if (hintBase !== contractBase) {
+        if (hintReg !== expectedReg) {
           return {
             ok: false,
             code: "prove-contract-reg-conflict",
-            message: `hint register '${hintReg}' conflicts with contract register '${p.abiReg}' for parameter '${p.name}'`,
+            message: `hint register '${hintReg}' conflicts with contract register '${expectedReg}' (from '${p.abiReg}') for parameter '${p.name}'`,
           };
         }
         chosenReg = hintReg;
       } else {
-        chosenReg = subRegForSort(contractBase, pSort);
+        chosenReg = expectedReg;
       }
     } else if (hintReg !== undefined) {
       if (canonicalX64RegBase(hintReg) === null) {
@@ -1180,18 +1151,18 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
       if (contractBase === null) {
         return { ok: false, code: "prove-invalid-bindings", message: `unsupported contract return register '${r.abiReg}' for result '${r.name}'` };
       }
+      const expectedLoc = subRegForSort(contractBase, r.sort);
       if (hintLoc !== undefined) {
-        const hintBase = canonicalX64RegBase(hintLoc);
-        if (hintBase === null || hintBase !== contractBase) {
+        if (hintLoc !== expectedLoc) {
           return {
             ok: false,
             code: "prove-contract-reg-conflict",
-            message: `hint return location '${hintLoc}' conflicts with contract register '${r.abiReg}' for result '${r.name}'`,
+            message: `hint return location '${hintLoc}' conflicts with contract register '${expectedLoc}' (from '${r.abiReg}') for result '${r.name}'`,
           };
         }
         chosenLoc = hintLoc;
       } else {
-        chosenLoc = subRegForSort(contractBase, r.sort);
+        chosenLoc = expectedLoc;
       }
     } else if (hintLoc !== undefined) {
       if (!isValidX64Flag(hintLoc) && canonicalX64RegBase(hintLoc) === null) {

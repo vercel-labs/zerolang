@@ -858,7 +858,7 @@ const VECTOR_FORMS: readonly VecForm[] = [
   { map: 1, opcode: 0xf8, pp: 1, w: 0, mnemonic: "vpsubb", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0xda, pp: 1, w: 0, mnemonic: "vpminub", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 1, opcode: 0xde, pp: 1, w: 0, mnemonic: "vpmaxub", opClass: "evex_arith", layout: "vec3", encoding: "evex", ll: 0 },
-  { map: 1, opcode: 0x71, pp: 1, w: 0, mnemonic: "vpsrlw", opClass: "avx_shift", layout: "shiftimm", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x71, pp: 1, w: 0, mnemonic: "vpsrlw", opClass: "evex_shift", layout: "shiftimm", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x00, pp: 1, w: 0, mnemonic: "vpshufb", opClass: "evex_shuffle", layout: "vec3", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x78, pp: 1, w: 0, mnemonic: "vpbroadcastb", opClass: "evex_broadcast", layout: "bcast8", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x7a, pp: 1, w: 0, mnemonic: "vpbroadcastb", opClass: "evex_broadcast", layout: "bcast_gpr8", encoding: "evex", ll: 0 },

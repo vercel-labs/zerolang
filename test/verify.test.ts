@@ -5,6 +5,7 @@ import { runCli } from "./harness.ts";
 import { compareWithOracle, crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
+import { AVX2_PROFILE, AVX512_PROFILE } from "../src/verify/isa-profile.ts";
 import { decodeWithOracle } from "../src/verify/oracle-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 
@@ -1243,7 +1244,7 @@ const BATCH2_DECODED_AND_REFUSED: Batch2Fixture[] = [
   { name: "EVEX vpcmpeqb k,zmm,m512", hex: "62 f1 05 48 74 3f c3", opClass: "evex_cmp", opName: "vpcmpeqb", dstReg: "k7", srcReg: "zmm15", srcReg2: null, opWidth: 64, srcWidth: 512, imm: null, memBytes: 64, locked: false },
   { name: "EVEX vpcmpeqb k{k},zmm,m512", hex: "62 f1 75 49 74 0e c3", opClass: "evex_cmp", opName: "vpcmpeqb", dstReg: "k1", srcReg: "zmm1", srcReg2: null, opWidth: 64, srcWidth: 512, imm: null, memBytes: 64, locked: false },
   { name: "EVEX vpminub zmm,zmm,zmm", hex: "62 f1 75 48 da ca c3", opClass: "evex_arith", opName: "vpminub", dstReg: "zmm1", srcReg: "zmm1", srcReg2: "zmm2", opWidth: 512, srcWidth: 512, imm: null, memBytes: null, locked: false },
-  { name: "EVEX vpsrlw zmm,zmm,imm8", hex: "62 f1 7d 48 71 d0 04 c3", opClass: "avx_shift", opName: "vpsrlw", dstReg: "zmm0", srcReg: "zmm0", srcReg2: null, opWidth: 512, srcWidth: 512, imm: 4, memBytes: null, locked: false },
+  { name: "EVEX vpsrlw zmm,zmm,imm8", hex: "62 f1 7d 48 71 d0 04 c3", opClass: "evex_shift", opName: "vpsrlw", dstReg: "zmm0", srcReg: "zmm0", srcReg2: null, opWidth: 512, srcWidth: 512, imm: 4, memBytes: null, locked: false },
   { name: "EVEX vpbroadcastb zmm16,xmm7", hex: "62 e2 7d 48 78 c7 c3", opClass: "evex_broadcast", opName: "vpbroadcastb", dstReg: "zmm16", srcReg: "xmm7", srcReg2: null, opWidth: 512, srcWidth: 128, imm: null, memBytes: null, locked: false },
   { name: "EVEX vpshufb zmm3,zmm16,zmm1", hex: "62 f2 7d 40 00 d9 c3", opClass: "evex_shuffle", opName: "vpshufb", dstReg: "zmm3", srcReg: "zmm16", srcReg2: "zmm1", opWidth: 512, srcWidth: 512, imm: null, memBytes: null, locked: false },
 ];
@@ -1305,6 +1306,14 @@ test("the batch-two vector forms decode high EVEX registers and refuse invalid f
     const cc = crossCheck(aboveBytes, above.insns);
     assert.equal(cc.ok, true, cc.ok ? "" : cc.message);
   }
+
+  // EVEX vpsrlw must be classified as evex_shift so zerolang-avx2-v1 refuses it while zerolang-avx512-v1 accepts it.
+  const evexVpsrlw = hexBytesOf("62 f1 7d 48 71 d0 04 c3");
+  const avx2Res = verifyLeaf(evexVpsrlw, AVX2_PROFILE);
+  assert.equal(avx2Res.ok, false);
+  assert.equal(avx2Res.code, "opcode-not-allowed");
+  const avx512Res = verifyLeaf(evexVpsrlw, AVX512_PROFILE);
+  assert.equal(avx512Res.ok, true);
 
   // EVEX zeroing mask (z=1) remains refused.
   const zeroMask = decodeLeaf(hexBytesOf("62 f1 75 c9 74 0e"));

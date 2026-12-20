@@ -534,6 +534,7 @@ const AVX512_EXTRA_CLASSES: readonly string[] = [
   "kmask",
   "evex_bitwise",
   "evex_arith",
+  "evex_shift",
   "evex_shuffle",
   "evex_broadcast",
   "evex_mov",

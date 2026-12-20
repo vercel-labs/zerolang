@@ -109,6 +109,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "kmask", prefixes: ["kmov", "kortest", "kor", "kandn", "kand", "kxor", "knot", "kshiftl", "kshiftr"] },
   { opClass: "evex_bitwise", prefixes: ["vpandnd", "vpandnq", "vpandd", "vpandq", "vpord", "vporq", "vpxord", "vpxorq"] },
   { opClass: "evex_arith", prefixes: ["vpaddb", "vpsubb", "vpminub", "vpmaxub"] },
+  { opClass: "evex_shift", prefixes: ["vpsrlw"] },
   { opClass: "evex_shuffle", prefixes: ["vpshufb"] },
   { opClass: "evex_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastd", "vbroadcasti32x4"] },
   { opClass: "evex_mov", prefixes: ["vmovdqu8", "vmovdqu32", "vmovdqu64", "vmovdqa64"] },

@@ -8,7 +8,7 @@
 
 import { parseJson, type JsonValue } from "../../catalog/json.ts";
 import { parseExprForHints } from "./schema.ts";
-import type { RoutineSpec, SpecExpr } from "./types.ts";
+import type { RoutineSpec, SpecExpr, SpecSort } from "./types.ts";
 
 export const HINTS_SCHEMA = "zerolang-proof-hints-v1";
 export const MAX_CUTPOINTS = 64;
@@ -92,6 +92,33 @@ export function canonicalX64RegBase(name: string): string | null {
     case "r15": case "r15d": case "r15w": case "r15b": return "r15";
     default: return null;
   }
+}
+
+/** Exact ABI subregister spelling of a 64-bit architectural base for a given spec sort. */
+export function subRegForSort(base64: string, sort: SpecSort): string {
+  if (sort === "u8") {
+    if (base64 === "rax") return "al";
+    if (base64 === "rbx") return "bl";
+    if (base64 === "rcx") return "cl";
+    if (base64 === "rdx") return "dl";
+    if (base64 === "rsi") return "sil";
+    if (base64 === "rdi") return "dil";
+    if (base64 === "rbp") return "bpl";
+    if (base64 === "rsp") return "spl";
+    return base64 + "b";
+  }
+  if (sort === "u32") {
+    if (base64 === "rax") return "eax";
+    if (base64 === "rbx") return "ebx";
+    if (base64 === "rcx") return "ecx";
+    if (base64 === "rdx") return "edx";
+    if (base64 === "rsi") return "esi";
+    if (base64 === "rdi") return "edi";
+    if (base64 === "rbp") return "ebp";
+    if (base64 === "rsp") return "esp";
+    return base64 + "d";
+  }
+  return base64;
 }
 
 type JsonObj = { kind: "obj"; keys: string[]; values: JsonValue[] };
@@ -199,14 +226,16 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         };
       }
       for (let j = 0; j < spec.params.length; j++) {
-        const sp = spec.params[j] as { name: string; abiReg?: string };
+        const sp = spec.params[j] as RoutineSpec["params"][number];
         if (sp.name === pname && sp.abiReg !== undefined) {
           const cBase = canonicalX64RegBase(sp.abiReg);
-          if (cBase !== null && cBase !== base) {
+          const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
+          const expectedReg = cBase !== null ? subRegForSort(cBase, pSort) : null;
+          if (expectedReg !== null && rval !== expectedReg) {
             return {
               ok: false,
               code: "hints-contract-mismatch",
-              message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${sp.abiReg}'`,
+              message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${expectedReg}' (from '${sp.abiReg}')`,
             };
           }
         }
@@ -243,15 +272,15 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         };
       }
       for (let j = 0; j < spec.returns.length; j++) {
-        const sr = spec.returns[j] as { name: string; abiReg?: string };
+        const sr = spec.returns[j] as RoutineSpec["returns"][number];
         if (sr.name === rname && sr.abiReg !== undefined) {
           const cBase = canonicalX64RegBase(sr.abiReg);
-          const hBase = canonicalX64RegBase(lval);
-          if (cBase !== null && hBase !== cBase) {
+          const expectedLoc = cBase !== null ? subRegForSort(cBase, sr.sort) : null;
+          if (expectedLoc !== null && lval !== expectedLoc) {
             return {
               ok: false,
               code: "hints-contract-mismatch",
-              message: `ret_bindings['${rname}'] = '${lval}' conflicts with contract register '${sr.abiReg}'`,
+              message: `ret_bindings['${rname}'] = '${lval}' conflicts with contract register '${expectedLoc}' (from '${sr.abiReg}')`,
             };
           }
         }
