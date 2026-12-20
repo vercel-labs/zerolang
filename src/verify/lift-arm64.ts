@@ -1,0 +1,1298 @@
+/**
+ * Two-tier AArch64 (ARM64) lifter and decoder semantic-field cross-check (Step 5).
+ *
+ * `liftArm64Insn` translates a `DecodedInsn` from `decode-arm64.ts` into `LiftedArm64Insn`:
+ *   - `tier: "exact"` for core scalar A64 integer, logical, carry, shift/rotate, bitfield,
+ *     multiply/divide, conditional-select, memory (including pair & writeback), and control flow.
+ *   - `tier: "havoc"` for unmodeled instructions (NEON/FP, `svc`, atomics, barriers, system
+ *     registers, and PAC), emitting explicit `touch`, `havocReg`, `havocMem`, `havocFlags`,
+ *     and `sideEffect` statements.
+ *
+ * `deriveArm64DecodedSemantics` derives `DecodedInsn`'s semantic fields purely from the lifted
+ * IR statements, and `assertArm64LifterMatchesDecoder` asserts exact agreement with `decodeArm64Leaf`.
+ */
+import type {
+  Arm64ExtendKind,
+  Arm64OperandModifier,
+  BranchKind,
+  DecodedInsn,
+  FlagEffect,
+  MemAccess,
+} from "../arch/insn.ts";
+import { decodeBitmasks } from "../arm64/emu/arith.ts";
+import { ARM64_CONDITIONS, arm64GprName, arm64NormalizeReg } from "./isa-arm64.ts";
+import {
+  u64FromLoHi,
+  u64FromSignedInt,
+  type DerivedDecodedSemantics,
+  type U64Word,
+} from "./ir-x64.ts";
+import type {
+  Arm64Addr,
+  Arm64BinOp,
+  Arm64Expr,
+  Arm64FlagSpec,
+  Arm64RegPlace,
+  Arm64Stmt,
+  Arm64UnOp,
+  Arm64Width,
+  LiftedArm64Insn,
+} from "./ir-arm64.ts";
+
+const WMASK_BUF = new Uint32Array(2);
+const TMASK_BUF = new Uint32Array(2);
+
+function parseArm64WordHex(bytesHex: string): number {
+  const parts = bytesHex.trim().split(" ");
+  if (parts.length < 4) return 0;
+  const b0 = parseInt(parts[0] as string, 16) & 0xff;
+  const b1 = parseInt(parts[1] as string, 16) & 0xff;
+  const b2 = parseInt(parts[2] as string, 16) & 0xff;
+  const b3 = parseInt(parts[3] as string, 16) & 0xff;
+  return (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
+}
+
+function wBits(word: number, hi: number, lo: number): number {
+  const width = hi - lo + 1;
+  const mask = width === 32 ? 0xffffffff : ((1 << width) - 1) >>> 0;
+  return ((word >>> lo) & mask) >>> 0;
+}
+
+function wBit(word: number, pos: number): number {
+  return (word >>> pos) & 1;
+}
+
+function wSignExtend(value: number, width: number): number {
+  const shift = 32 - width;
+  return (value << shift) >> shift;
+}
+
+function makePlace(rawReg: string, width: Arm64Width): Arm64RegPlace {
+  const norm = arm64NormalizeReg(rawReg);
+  return { reg: norm, width };
+}
+
+function regExpr(rawReg: string, width: Arm64Width): Arm64Expr {
+  const norm = arm64NormalizeReg(rawReg);
+  if (norm === "xzr") {
+    return { kind: "const", width, value: u64FromLoHi(0, 0) };
+  }
+  return { kind: "reg", place: { reg: norm, width } };
+}
+
+function applyModifier(expr: Arm64Expr, width: Arm64Width, mod: Arm64OperandModifier | null | undefined): Arm64Expr {
+  if (mod === undefined || mod === null) return expr;
+  if (mod.kind === "shift") {
+    return { kind: "shiftMod", width, shift: mod.shift, amount: mod.amount, x: expr };
+  }
+  return { kind: "extMod", width, extend: mod.extend, amount: mod.amount, x: expr };
+}
+
+function memToArm64Addr(m: MemAccess, pcOffset: number, indexExtend: Arm64ExtendKind | null = null): Arm64Addr {
+  const scale: 1 | 2 | 4 | 8 = m.scale === 2 || m.scale === 4 || m.scale === 8 ? m.scale : 1;
+  return {
+    base: m.base !== null ? arm64NormalizeReg(m.base) : "sp",
+    index: m.index !== null ? arm64NormalizeReg(m.index) : null,
+    scale,
+    disp: m.disp,
+    indexExtend,
+    pcRelative: m.ripRelative,
+    pcOffset,
+  };
+}
+
+function addrToMemAccess(addr: Arm64Addr, width: number, kind: MemAccess["kind"]): MemAccess {
+  return {
+    kind,
+    base: addr.pcRelative ? null : addr.base,
+    index: addr.index,
+    scale: addr.scale,
+    disp: addr.disp,
+    width,
+    ripRelative: addr.pcRelative,
+  };
+}
+
+function liftHavoc(insn: DecodedInsn, reason: string): LiftedArm64Insn {
+  const stmts: Arm64Stmt[] = [];
+  const memReads: MemAccess[] = [];
+  const memWrites: MemAccess[] = [];
+  for (let i = 0; i < insn.memAccess.length; i++) {
+    const m = insn.memAccess[i] as MemAccess;
+    if (m.kind === "read") memReads.push(m);
+    else memWrites.push(m);
+  }
+  const reads: string[] = [];
+  for (let i = 0; i < insn.readsRegs.length; i++) {
+    const r = arm64NormalizeReg(insn.readsRegs[i] as string);
+    if (r !== "xzr" && reads.indexOf(r) < 0) reads.push(r);
+  }
+  if (reads.length > 0 || memReads.length > 0) {
+    stmts.push({ kind: "touch", reads, memReads });
+  }
+  for (let i = 0; i < insn.writesRegs.length; i++) {
+    const wReg = arm64NormalizeReg(insn.writesRegs[i] as string);
+    if (wReg === "xzr") continue;
+    stmts.push({ kind: "havocReg", place: { reg: wReg, width: insn.opWidth }, reason });
+  }
+  for (let i = 0; i < memWrites.length; i++) {
+    stmts.push({ kind: "havocMem", access: memWrites[i] as MemAccess, reason });
+  }
+  if (insn.flagEffect !== "none") {
+    stmts.push({ kind: "havocFlags", effect: insn.flagEffect, reason });
+  }
+  if (
+    insn.opClass === "syscall" ||
+    insn.opClass === "barrier" ||
+    insn.opClass === "atomic" ||
+    insn.opClass === "sysreg" ||
+    insn.opClass === "pac" ||
+    (insn.opClass === "ret" && insn.opName !== "ret")
+  ) {
+    stmts.push({ kind: "sideEffect", opName: insn.opName, reason });
+  }
+  return {
+    offset: insn.offset,
+    length: insn.length,
+    bytesHex: insn.bytesHex,
+    opClass: insn.opClass,
+    opName: insn.opName,
+    tier: "havoc",
+    havocReasons: [reason],
+    stmts,
+    opWidth: insn.opWidth,
+    srcWidth: insn.srcWidth,
+    dstSubReg: insn.dstSubReg,
+    srcSubReg: insn.srcSubReg,
+  };
+}
+
+function makeExact(insn: DecodedInsn, stmts: Arm64Stmt[]): LiftedArm64Insn {
+  return {
+    offset: insn.offset,
+    length: insn.length,
+    bytesHex: insn.bytesHex,
+    opClass: insn.opClass,
+    opName: insn.opName,
+    tier: "exact",
+    havocReasons: [],
+    stmts,
+    opWidth: insn.opWidth,
+    srcWidth: insn.srcWidth,
+    dstSubReg: insn.dstSubReg,
+    srcSubReg: insn.srcSubReg,
+  };
+}
+
+/** Extracts the exact 64-bit immediate of an A64 logical-immediate instruction word. */
+function decodeLogicalImmWord(word: number, width: Arm64Width): U64Word | null {
+  const N = wBit(word, 22);
+  const immr = wBits(word, 21, 16);
+  const imms = wBits(word, 15, 10);
+  if (!decodeBitmasks(N, imms, immr, true, width === 64, WMASK_BUF, TMASK_BUF)) {
+    return null;
+  }
+  return u64FromLoHi(WMASK_BUF[0] as number, width === 64 ? (WMASK_BUF[1] as number) : 0);
+}
+
+/** Lifts one decoded AArch64 instruction into `exact` or explicit `havoc` IR. */
+export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
+  const word = parseArm64WordHex(insn.bytesHex);
+  const nextOffset = insn.offset + insn.length;
+
+  // Explicit havoc tier for NEON/FP, syscalls, atomics, barriers, sysregs, PAC, and wide vector ops.
+  if (
+    insn.opClass.startsWith("neon_") ||
+    insn.opClass === "syscall" ||
+    insn.opClass === "atomic" ||
+    insn.opClass === "barrier" ||
+    insn.opClass === "sysreg" ||
+    insn.opClass === "pac" ||
+    insn.opWidth === 128 ||
+    insn.srcWidth === 128
+  ) {
+    return liftHavoc(insn, `unmodeled:${insn.opClass}/${insn.opName}`);
+  }
+
+  // No-ops, hints, BTI landing pads
+  if (insn.opClass === "nop" || insn.opClass === "hint" || insn.opClass === "bti") {
+    return makeExact(insn, [{ kind: "nop" }]);
+  }
+
+  // Control flow: `ret`, `b`, `bl`, `b.cc`, `cbz`/`cbnz`, `tbz`/`tbnz`
+  if (insn.opClass === "ret") {
+    if (insn.opName !== "ret") {
+      return liftHavoc(insn, `pac-ret:${insn.opName}`);
+    }
+    const rn = insn.srcReg ?? "x30";
+    return makeExact(insn, [{ kind: "ret", reg: makePlace(rn, 64) }]);
+  }
+  if (insn.opClass === "jmp" && insn.branchTarget !== null) {
+    return makeExact(insn, [{ kind: "branch", target: insn.branchTarget }]);
+  }
+  if (insn.opClass === "call" && insn.branchTarget !== null) {
+    return makeExact(insn, [{ kind: "call", target: insn.branchTarget, returnOffset: nextOffset }]);
+  }
+  if (insn.opClass === "jcc" && insn.branchTarget !== null) {
+    if (insn.opName.startsWith("b.") && insn.condition !== null) {
+      return makeExact(insn, [
+        { kind: "branchCond", cc: insn.condition, target: insn.branchTarget, fallthrough: nextOffset },
+      ]);
+    }
+    if ((insn.opName === "cbz" || insn.opName === "cbnz") && insn.srcReg !== null) {
+      const w: Arm64Width = insn.opWidth === 32 ? 32 : 64;
+      return makeExact(insn, [
+        {
+          kind: "branchZero",
+          width: w,
+          nonZero: insn.opName === "cbnz",
+          reg: makePlace(insn.srcReg, w),
+          target: insn.branchTarget,
+          fallthrough: nextOffset,
+        },
+      ]);
+    }
+    if ((insn.opName === "tbz" || insn.opName === "tbnz") && insn.srcReg !== null) {
+      const b5 = wBit(word, 31);
+      const b40 = wBits(word, 23, 19);
+      const bitPos = (b5 << 5) | b40;
+      const w: Arm64Width = b5 === 1 ? 64 : 32;
+      return makeExact(insn, [
+        {
+          kind: "branchBit",
+          nonZero: insn.opName === "tbnz",
+          bit: bitPos,
+          reg: makePlace(insn.srcReg, w),
+          target: insn.branchTarget,
+          fallthrough: nextOffset,
+        },
+      ]);
+    }
+    return liftHavoc(insn, `unmodeled:jcc/${insn.opName}`);
+  }
+
+  // `adr` / `adrp`
+  if (insn.opClass === "adr" && insn.dstReg !== null) {
+    const isPage = insn.opName === "adrp";
+    const immlo = wBits(word, 30, 29);
+    const immhi = wBits(word, 23, 5);
+    const rawImm21 = wSignExtend((immhi << 2) | immlo, 21);
+    const disp = isPage ? rawImm21 * 4096 : rawImm21;
+    const dst = makePlace(insn.dstReg, 64);
+    return makeExact(insn, [
+      { kind: "writeReg", place: dst, value: { kind: "pcAddr", pcOffset: insn.offset, disp, pageAlign: isPage } },
+    ]);
+  }
+
+  // PC-relative literal load (`ldr` / `ldrsw` literal)
+  if (insn.opClass === "ldr_lit" && insn.dstReg !== null && insn.memAccess.length === 1) {
+    const m = insn.memAccess[0] as MemAccess;
+    const w: Arm64Width = insn.opWidth === 32 ? 32 : 64;
+    const signed = insn.opName === "ldrsw";
+    const dst = makePlace(insn.dstReg, w);
+    return makeExact(insn, [
+      {
+        kind: "writeReg",
+        place: dst,
+        value: { kind: "load", addr: memToArm64Addr(m, insn.offset), width: m.width, signed, resultWidth: w },
+      },
+    ]);
+  }
+
+  // Memory pair (`ldp`, `ldpsw`, `stp`)
+  if (
+    (insn.opName === "ldp" || insn.opName === "ldpsw" || insn.opName === "stp") &&
+    insn.memAccess.length === 2
+  ) {
+    const m0 = insn.memAccess[0] as MemAccess;
+    const m1 = insn.memAccess[1] as MemAccess;
+    const opc = wBits(word, 31, 30);
+    const is64 = opc !== 0;
+    const w: Arm64Width = is64 ? 64 : 32;
+    const signed = insn.opName === "ldpsw";
+    const rt = wBits(word, 4, 0);
+    const rt2 = wBits(word, 14, 10);
+    const rn = wBits(word, 9, 5);
+    const rtName = arm64GprName(rt, is64, false);
+    const rt2Name = arm64GprName(rt2, is64, false);
+    const baseName = arm64GprName(rn, true, true);
+    const imm7 = wSignExtend(wBits(word, 21, 15), 7);
+    const wbDelta = imm7 * m0.width;
+    const addr0 = memToArm64Addr(m0, insn.offset);
+    const addr1 = memToArm64Addr(m1, insn.offset);
+    const stmts: Arm64Stmt[] = [];
+
+    if (insn.opName === "stp") {
+      stmts.push({ kind: "store", addr: addr0, width: m0.width, value: regExpr(rtName, w) });
+      stmts.push({ kind: "store", addr: addr1, width: m1.width, value: regExpr(rt2Name, w) });
+    } else {
+      stmts.push({ kind: "let", id: 0, width: w, expr: { kind: "load", addr: addr0, width: m0.width, signed, resultWidth: w } });
+      stmts.push({ kind: "let", id: 1, width: w, expr: { kind: "load", addr: addr1, width: m1.width, signed, resultWidth: w } });
+      if (arm64NormalizeReg(rtName) !== "xzr") {
+        stmts.push({ kind: "writeReg", place: makePlace(rtName, w), value: { kind: "tmp", id: 0, width: w } });
+      }
+      if (arm64NormalizeReg(rt2Name) !== "xzr") {
+        stmts.push({ kind: "writeReg", place: makePlace(rt2Name, w), value: { kind: "tmp", id: 1, width: w } });
+      }
+    }
+    if (insn.writeback === "pre" || insn.writeback === "post") {
+      stmts.push({
+        kind: "writeReg",
+        place: makePlace(baseName, 64),
+        value: {
+          kind: "binop",
+          op: "add",
+          width: 64,
+          a: regExpr(baseName, 64),
+          b: { kind: "const", width: 64, value: u64FromSignedInt(wbDelta) },
+        },
+      });
+    }
+    return makeExact(insn, stmts);
+  }
+
+  // Single-register memory loads and stores (`ldr`, `ldur`, `ldrb`, `ldrh`, `ldrsb`, `ldrsh`, `ldrsw`, `str`, `stur`, `strb`, `strh`)
+  if (insn.memAccess.length === 1) {
+    const m = insn.memAccess[0] as MemAccess;
+    const isLoad = m.kind === "read";
+    const w: Arm64Width = insn.opWidth === 32 ? 32 : 64;
+    const signed = insn.opName === "ldrsb" || insn.opName === "ldrsh" || insn.opName === "ldrsw";
+    let indexExtend: Arm64ExtendKind | null = null;
+    if (m.index !== null) {
+      const opt = wBits(word, 15, 13);
+      if (opt === 2) indexExtend = "uxtw";
+      else if (opt === 3) indexExtend = "uxtx";
+      else if (opt === 6) indexExtend = "sxtw";
+      else if (opt === 7) indexExtend = "sxtx";
+    }
+    const addr = memToArm64Addr(m, insn.offset, indexExtend);
+    const stmts: Arm64Stmt[] = [];
+
+    if (isLoad) {
+      const dst = insn.dstReg !== null ? makePlace(insn.dstReg, w) : null;
+      stmts.push({
+        kind: "let",
+        id: 0,
+        width: w,
+        expr: { kind: "load", addr, width: m.width, signed, resultWidth: w },
+      });
+      if (dst !== null && dst.reg !== "xzr") {
+        stmts.push({ kind: "writeReg", place: dst, value: { kind: "tmp", id: 0, width: w } });
+      }
+    } else {
+      const srcName = insn.srcReg ?? "xzr";
+      const srcW: Arm64Width = insn.srcWidth === 32 ? 32 : 64;
+      stmts.push({ kind: "store", addr, width: m.width, value: regExpr(srcName, srcW) });
+    }
+    if ((insn.writeback === "pre" || insn.writeback === "post") && m.base !== null) {
+      const imm9 = wSignExtend(wBits(word, 20, 12), 9);
+      const basePlace = makePlace(m.base, 64);
+      stmts.push({
+        kind: "writeReg",
+        place: basePlace,
+        value: {
+          kind: "binop",
+          op: "add",
+          width: 64,
+          a: regExpr(m.base, 64),
+          b: { kind: "const", width: 64, value: u64FromSignedInt(imm9) },
+        },
+      });
+    }
+    return makeExact(insn, stmts);
+  }
+
+  const w: Arm64Width = insn.opWidth === 32 ? 32 : 64;
+
+  // `mov`, `movz`, `movn`, `movk`
+  if (insn.opClass === "mov" && insn.dstReg !== null) {
+    const dst = makePlace(insn.dstReg, w);
+    if (insn.opName === "movk") {
+      const hw = wBits(word, 22, 21);
+      const imm16 = wBits(word, 20, 5);
+      return makeExact(insn, [
+        {
+          kind: "writeReg",
+          place: dst,
+          value: { kind: "movk", width: w, shift: hw * 16, imm16, old: regExpr(insn.dstReg, w) },
+        },
+      ]);
+    }
+    if (insn.opName === "movz" || insn.opName === "movn") {
+      const hw = wBits(word, 22, 21);
+      const imm16 = wBits(word, 20, 5);
+      const shift = hw * 16;
+      let lo = shift < 32 ? ((imm16 << shift) >>> 0) : 0;
+      let hi = shift >= 32 ? ((imm16 << (shift - 32)) >>> 0) : 0;
+      if (insn.opName === "movn") {
+        lo = (~lo) >>> 0;
+        hi = w === 64 ? ((~hi) >>> 0) : 0;
+      }
+      return makeExact(insn, [
+        { kind: "writeReg", place: dst, value: { kind: "const", width: w, value: u64FromLoHi(lo, hi) } },
+      ]);
+    }
+    if (insn.srcReg !== null) {
+      return makeExact(insn, [
+        { kind: "writeReg", place: dst, value: regExpr(insn.srcReg, w) },
+      ]);
+    }
+    // Logical-immediate `mov` alias (`orr Rd, xzr, #imm`)
+    const logImm = decodeLogicalImmWord(word, w);
+    if (logImm !== null) {
+      return makeExact(insn, [
+        { kind: "writeReg", place: dst, value: { kind: "const", width: w, value: logImm } },
+      ]);
+    }
+    if (insn.immediate !== null) {
+      return makeExact(insn, [
+        { kind: "writeReg", place: dst, value: { kind: "const", width: w, value: u64FromSignedInt(insn.immediate) } },
+      ]);
+    }
+    return liftHavoc(insn, `unmodeled:mov/${insn.opName}`);
+  }
+
+  // Register `movzx` (`uxtb`, `uxth`) & `movsx` (`sxtb`, `sxth`, `sxtw`)
+  if ((insn.opClass === "movzx" || insn.opClass === "movsx") && insn.dstReg !== null && insn.srcReg !== null) {
+    const dst = makePlace(insn.dstReg, w);
+    const fromW: 8 | 16 | 32 =
+      insn.opName === "uxtb" || insn.opName === "sxtb"
+        ? 8
+        : insn.opName === "uxth" || insn.opName === "sxth"
+          ? 16
+          : 32;
+    const srcW: Arm64Width = insn.srcWidth === 32 ? 32 : 64;
+    const ext: Arm64Expr =
+      insn.opClass === "movzx"
+        ? { kind: "zext", fromWidth: fromW, toWidth: w, x: regExpr(insn.srcReg, srcW) }
+        : { kind: "sext", fromWidth: fromW, toWidth: w, x: regExpr(insn.srcReg, srcW) };
+    return makeExact(insn, [{ kind: "writeReg", place: dst, value: ext }]);
+  }
+
+  // `unary` / `bitscan` / `bswap` / `bitops`: `neg`, `negs`, `mvn`, `clz`, `cls`, `rbit`, `rev`, `rev32`, `rev16`
+  if (
+    (insn.opClass === "unary" || insn.opClass === "bitscan" || insn.opClass === "bswap" || insn.opClass === "bitops") &&
+    insn.dstReg !== null &&
+    insn.srcReg !== null
+  ) {
+    const dst = makePlace(insn.dstReg, w);
+    const srcExpr = applyModifier(regExpr(insn.srcReg, w), w, insn.src2Modifier);
+    if (insn.opName === "neg" || insn.opName === "negs") {
+      const zero: Arm64Expr = { kind: "const", width: w, value: u64FromLoHi(0, 0) };
+      const stmts: Arm64Stmt[] = [
+        { kind: "let", id: 0, width: w, expr: srcExpr },
+        { kind: "let", id: 1, width: w, expr: { kind: "unop", op: "neg", width: w, x: { kind: "tmp", id: 0, width: w } } },
+        { kind: "writeReg", place: dst, value: { kind: "tmp", id: 1, width: w } },
+      ];
+      if (insn.opName === "negs") {
+        stmts.push({ kind: "setFlags", spec: { kind: "sub", width: w, lhs: zero, rhs: { kind: "tmp", id: 0, width: w }, summary: insn.flagEffect } });
+      }
+      return makeExact(insn, stmts);
+    }
+    const unOpMap: Record<string, Arm64UnOp> = {
+      mvn: "not",
+      clz: "clz",
+      cls: "cls",
+      rbit: "rbit",
+      rev: "rev",
+      rev32: "rev32",
+      rev16: "rev16",
+    };
+    const uo = unOpMap[insn.opName];
+    if (uo !== undefined) {
+      return makeExact(insn, [
+        { kind: "writeReg", place: dst, value: { kind: "unop", op: uo, width: w, x: srcExpr } },
+      ]);
+    }
+    return liftHavoc(insn, `unmodeled:unary/${insn.opName}`);
+  }
+
+  // `alu`: `add`, `adds`, `sub`, `subs`, `and`, `ands`, `bic`, `bics`, `orr`, `orn`, `eor`, `eon`
+  if (insn.opClass === "alu" && insn.dstReg !== null && insn.srcReg !== null) {
+    const setsFlags = insn.opName.endsWith("s");
+    const baseOp = (setsFlags ? insn.opName.slice(0, -1) : insn.opName) as Arm64BinOp;
+    const dst = makePlace(insn.dstReg, w);
+    const lhs = regExpr(insn.srcReg, w);
+    let rhs: Arm64Expr | null = null;
+    if (insn.srcReg2 !== null) {
+      const src2W: Arm64Width = insn.srcReg2.startsWith("w") ? 32 : w;
+      rhs = applyModifier(regExpr(insn.srcReg2, src2W), w, insn.src2Modifier);
+    } else if (baseOp === "add" || baseOp === "sub") {
+      const imm12 = wBits(word, 21, 10);
+      const sh = wBit(word, 22);
+      const val = sh === 1 ? (imm12 << 12) >>> 0 : imm12;
+      rhs = { kind: "const", width: w, value: u64FromLoHi(val, 0) };
+    } else {
+      const logImm = decodeLogicalImmWord(word, w);
+      if (logImm !== null) rhs = { kind: "const", width: w, value: logImm };
+    }
+    if (rhs !== null) {
+      const stmts: Arm64Stmt[] = [
+        { kind: "let", id: 0, width: w, expr: lhs },
+        { kind: "let", id: 1, width: w, expr: rhs },
+        { kind: "let", id: 2, width: w, expr: { kind: "binop", op: baseOp, width: w, a: { kind: "tmp", id: 0, width: w }, b: { kind: "tmp", id: 1, width: w } } },
+      ];
+      if (dst.reg !== "xzr") {
+        stmts.push({ kind: "writeReg", place: dst, value: { kind: "tmp", id: 2, width: w } });
+      }
+      if (setsFlags) {
+        const spec: Arm64FlagSpec =
+          baseOp === "add"
+            ? { kind: "add", width: w, lhs: { kind: "tmp", id: 0, width: w }, rhs: { kind: "tmp", id: 1, width: w }, summary: insn.flagEffect }
+            : baseOp === "sub"
+              ? { kind: "sub", width: w, lhs: { kind: "tmp", id: 0, width: w }, rhs: { kind: "tmp", id: 1, width: w }, summary: insn.flagEffect }
+              : { kind: "logic", width: w, result: { kind: "tmp", id: 2, width: w }, summary: insn.flagEffect };
+        stmts.push({ kind: "setFlags", spec });
+      }
+      return makeExact(insn, stmts);
+    }
+    return liftHavoc(insn, `unmodeled:alu/${insn.opName}`);
+  }
+
+  // `alu_carry`: `adc`, `adcs`, `sbc`, `sbcs`, `ngc`, `ngcs`
+  if (insn.opClass === "alu_carry" && insn.dstReg !== null) {
+    const setsFlags = insn.opName.endsWith("s");
+    const isSub = insn.opName.startsWith("sb") || insn.opName.startsWith("ng");
+    const op: Arm64BinOp = isSub ? "sbc" : "adc";
+    const dst = makePlace(insn.dstReg, w);
+    const lhs: Arm64Expr =
+      insn.opName.startsWith("ng")
+        ? { kind: "const", width: w, value: u64FromLoHi(0, 0) }
+        : regExpr(insn.srcReg ?? "xzr", w);
+    const rhs: Arm64Expr =
+      insn.opName.startsWith("ng")
+        ? regExpr(insn.srcReg ?? "xzr", w)
+        : regExpr(insn.srcReg2 ?? "xzr", w);
+    const stmts: Arm64Stmt[] = [
+      { kind: "let", id: 0, width: w, expr: lhs },
+      { kind: "let", id: 1, width: w, expr: rhs },
+      { kind: "let", id: 2, width: w, expr: { kind: "binop", op, width: w, a: { kind: "tmp", id: 0, width: w }, b: { kind: "tmp", id: 1, width: w } } },
+    ];
+    if (dst.reg !== "xzr") {
+      stmts.push({ kind: "writeReg", place: dst, value: { kind: "tmp", id: 2, width: w } });
+    }
+    if (setsFlags) {
+      stmts.push({
+        kind: "setFlags",
+        spec: { kind: op, width: w, lhs: { kind: "tmp", id: 0, width: w }, rhs: { kind: "tmp", id: 1, width: w }, summary: insn.flagEffect },
+      });
+    }
+    return makeExact(insn, stmts);
+  }
+
+  // `cmp` (`cmp`, `cmn`, `ccmp`, `ccmn`) & `test` (`tst`)
+  if ((insn.opClass === "cmp" || insn.opClass === "test") && insn.srcReg !== null) {
+    const lhs = regExpr(insn.srcReg, w);
+    if ((insn.opName === "ccmp" || insn.opName === "ccmn") && insn.condition !== null) {
+      const nzcvImm = wBits(word, 3, 0);
+      const isImm = wBit(word, 11) === 1;
+      const rhs: Arm64Expr = isImm
+        ? { kind: "const", width: w, value: u64FromLoHi(wBits(word, 20, 16), 0) }
+        : regExpr(insn.srcReg2 ?? "xzr", w);
+      return makeExact(insn, [
+        {
+          kind: "setFlags",
+          spec: { kind: "ccmp", op: insn.opName, width: w, cc: insn.condition, nzcvImm, lhs, rhs },
+        },
+      ]);
+    }
+    let rhs: Arm64Expr | null = null;
+    if (insn.srcReg2 !== null) {
+      const src2W: Arm64Width = insn.srcReg2.startsWith("w") ? 32 : w;
+      rhs = applyModifier(regExpr(insn.srcReg2, src2W), w, insn.src2Modifier);
+    } else if (insn.opClass === "cmp") {
+      const imm12 = wBits(word, 21, 10);
+      const sh = wBit(word, 22);
+      const val = sh === 1 ? (imm12 << 12) >>> 0 : imm12;
+      rhs = { kind: "const", width: w, value: u64FromLoHi(val, 0) };
+    } else {
+      const logImm = decodeLogicalImmWord(word, w);
+      if (logImm !== null) rhs = { kind: "const", width: w, value: logImm };
+    }
+    if (rhs !== null) {
+      if (insn.opClass === "test") {
+        return makeExact(insn, [
+          {
+            kind: "setFlags",
+            spec: {
+              kind: "logic",
+              width: w,
+              result: { kind: "binop", op: "and", width: w, a: lhs, b: rhs },
+              summary: insn.flagEffect,
+            },
+          },
+        ]);
+      }
+      const kind = insn.opName === "cmn" ? "add" : "sub";
+      return makeExact(insn, [
+        { kind: "setFlags", spec: { kind, width: w, lhs, rhs, summary: insn.flagEffect } },
+      ]);
+    }
+    return liftHavoc(insn, `unmodeled:${insn.opClass}/${insn.opName}`);
+  }
+
+  // `shift` (`lsl`, `lsr`, `asr`) & `rotate` (`ror`)
+  if (
+    (insn.opClass === "shift" || insn.opClass === "rotate") &&
+    insn.dstReg !== null &&
+    insn.srcReg !== null
+  ) {
+    const shOp = insn.opName as "lsl" | "lsr" | "asr" | "ror";
+    const dst = makePlace(insn.dstReg, w);
+    const rhs: Arm64Expr | null =
+      insn.srcReg2 !== null
+        ? regExpr(insn.srcReg2, w)
+        : insn.immediate !== null
+          ? { kind: "const", width: w, value: u64FromLoHi(insn.immediate & 63, 0) }
+          : null;
+    if (rhs !== null) {
+      return makeExact(insn, [
+        {
+          kind: "writeReg",
+          place: dst,
+          value: { kind: "binop", op: shOp, width: w, a: regExpr(insn.srcReg, w), b: rhs },
+        },
+      ]);
+    }
+    return liftHavoc(insn, `unmodeled:${insn.opClass}/${insn.opName}`);
+  }
+
+  // `bitfield`: `ubfm`, `sbfm`, `bfm`, `ubfx`, `sbfx`, `bfi`, `bfxil`, `extr`
+  if (insn.opClass === "bitfield" && insn.dstReg !== null && insn.srcReg !== null) {
+    const dst = makePlace(insn.dstReg, w);
+    if (insn.opName === "extr") {
+      const lsb = wBits(word, 15, 10);
+      const hiExpr = regExpr(insn.srcReg, w);
+      const loExpr = regExpr(insn.srcReg2 ?? insn.srcReg, w);
+      return makeExact(insn, [
+        { kind: "writeReg", place: dst, value: { kind: "extr", width: w, lsb, hi: hiExpr, lo: loExpr } },
+      ]);
+    }
+    const opc = wBits(word, 30, 29);
+    const immr = wBits(word, 21, 16);
+    const imms = wBits(word, 15, 10);
+    const bfOp: "sbfm" | "bfm" | "ubfm" = opc === 0 ? "sbfm" : opc === 1 ? "bfm" : "ubfm";
+    return makeExact(insn, [
+      {
+        kind: "writeReg",
+        place: dst,
+        value: {
+          kind: "bitfield",
+          op: bfOp,
+          width: w,
+          immr,
+          imms,
+          src: regExpr(insn.srcReg, w),
+          dst: bfOp === "bfm" ? regExpr(insn.dstReg, w) : { kind: "const", width: w, value: u64FromLoHi(0, 0) },
+        },
+      },
+    ]);
+  }
+
+  // `imul` / `mul` / `div` / `idiv`: `mul`, `mneg`, `madd`, `msub`, `smull`, `umull`, `smaddl`, `umaddl`, `smsubl`, `umsubl`, `smulh`, `umulh`, `udiv`, `sdiv`
+  if (
+    (insn.opClass === "imul" || insn.opClass === "mul" || insn.opClass === "div" || insn.opClass === "idiv") &&
+    insn.dstReg !== null &&
+    insn.srcReg !== null &&
+    insn.srcReg2 !== null
+  ) {
+    const dst = makePlace(insn.dstReg, w);
+    if (insn.opName === "mul" || insn.opName === "udiv" || insn.opName === "sdiv" || insn.opName === "umulh" || insn.opName === "smulh") {
+      return makeExact(insn, [
+        {
+          kind: "writeReg",
+          place: dst,
+          value: { kind: "binop", op: insn.opName, width: w, a: regExpr(insn.srcReg, w), b: regExpr(insn.srcReg2, w) },
+        },
+      ]);
+    }
+    if (insn.opName === "mneg" || insn.opName === "madd" || insn.opName === "msub") {
+      const negate = insn.opName === "mneg" || insn.opName === "msub";
+      const acc: Arm64Expr =
+        insn.opName === "mneg"
+          ? { kind: "const", width: w, value: u64FromLoHi(0, 0) }
+          : regExpr(insn.srcReg3 ?? "xzr", w);
+      return makeExact(insn, [
+        {
+          kind: "writeReg",
+          place: dst,
+          value: { kind: "madd", width: w, negate, mul1: regExpr(insn.srcReg, w), mul2: regExpr(insn.srcReg2, w), acc },
+        },
+      ]);
+    }
+    if (
+      insn.opName === "smull" ||
+      insn.opName === "umull" ||
+      insn.opName === "smaddl" ||
+      insn.opName === "umaddl" ||
+      insn.opName === "smsubl" ||
+      insn.opName === "umsubl"
+    ) {
+      const signed = insn.opName.startsWith("s");
+      const negate = insn.opName.includes("sub");
+      const hasAcc = insn.opName.includes("add") || insn.opName.includes("sub");
+      const acc: Arm64Expr = hasAcc ? regExpr(insn.srcReg3 ?? "xzr", 64) : { kind: "const", width: 64, value: u64FromLoHi(0, 0) };
+      return makeExact(insn, [
+        {
+          kind: "writeReg",
+          place: dst,
+          value: { kind: "mulLong", signed, negate, mul1: regExpr(insn.srcReg, 32), mul2: regExpr(insn.srcReg2, 32), acc },
+        },
+      ]);
+    }
+    return liftHavoc(insn, `unmodeled:imul/${insn.opName}`);
+  }
+
+  // `cmovcc`: `csel`, `csinc`, `csinv`, `csneg`, `cset`, `csetm`, `cinc`, `cinv`, `cneg`
+  if (insn.opClass === "cmovcc" && insn.dstReg !== null && insn.condition !== null) {
+    const dst = makePlace(insn.dstReg, w);
+    const op = wBit(word, 30);
+    const o2 = wBit(word, 10);
+    const rn = wBits(word, 9, 5);
+    const rm = wBits(word, 20, 16);
+    const condIdx = wBits(word, 15, 12);
+    const rawCond = ARM64_CONDITIONS[condIdx] as string;
+    const cselOp: "csel" | "csinc" | "csinv" | "csneg" =
+      op === 0 ? (o2 === 0 ? "csel" : "csinc") : (o2 === 0 ? "csinv" : "csneg");
+    const rnName = arm64GprName(rn, w === 64, false);
+    const rmName = arm64GprName(rm, w === 64, false);
+    return makeExact(insn, [
+      {
+        kind: "writeReg",
+        place: dst,
+        value: {
+          kind: "csel",
+          op: cselOp,
+          width: w,
+          cc: rawCond,
+          ifTrue: regExpr(rnName, w),
+          ifFalse: regExpr(rmName, w),
+        },
+      },
+    ]);
+  }
+
+  return liftHavoc(insn, `unmodeled:${insn.opClass}/${insn.opName}`);
+}
+
+export function liftArm64Insns(insns: readonly DecodedInsn[]): LiftedArm64Insn[] {
+  const out: LiftedArm64Insn[] = [];
+  for (let i = 0; i < insns.length; i++) {
+    out.push(liftArm64Insn(insns[i] as DecodedInsn));
+  }
+  return out;
+}
+
+function addRegUnique(list: string[], raw: string): void {
+  const c = arm64NormalizeReg(raw);
+  if (c === "xzr") return;
+  if (list.indexOf(c) < 0) list.push(c);
+}
+
+function collectAddrReads(addr: Arm64Addr, reads: string[]): void {
+  if (!addr.pcRelative) addRegUnique(reads, addr.base);
+  if (addr.index !== null) addRegUnique(reads, addr.index);
+}
+
+function collectExprSemantics(expr: Arm64Expr, reads: string[], mems: MemAccess[]): void {
+  switch (expr.kind) {
+    case "const":
+    case "tmp":
+    case "pcAddr":
+      return;
+    case "reg":
+      addRegUnique(reads, expr.place.reg);
+      return;
+    case "load":
+      collectAddrReads(expr.addr, reads);
+      mems.push(addrToMemAccess(expr.addr, expr.width, "read"));
+      return;
+    case "unop":
+    case "shiftMod":
+    case "extMod":
+    case "zext":
+    case "sext":
+      collectExprSemantics(expr.x, reads, mems);
+      return;
+    case "binop":
+      collectExprSemantics(expr.a, reads, mems);
+      collectExprSemantics(expr.b, reads, mems);
+      return;
+    case "madd":
+    case "mulLong":
+      collectExprSemantics(expr.mul1, reads, mems);
+      collectExprSemantics(expr.mul2, reads, mems);
+      collectExprSemantics(expr.acc, reads, mems);
+      return;
+    case "bitfield":
+      collectExprSemantics(expr.src, reads, mems);
+      collectExprSemantics(expr.dst, reads, mems);
+      return;
+    case "extr":
+      collectExprSemantics(expr.hi, reads, mems);
+      collectExprSemantics(expr.lo, reads, mems);
+      return;
+    case "movk":
+      collectExprSemantics(expr.old, reads, mems);
+      return;
+    case "csel":
+      collectExprSemantics(expr.ifTrue, reads, mems);
+      collectExprSemantics(expr.ifFalse, reads, mems);
+      return;
+  }
+}
+
+function flagEffectOfArm64Spec(spec: Arm64FlagSpec): FlagEffect {
+  switch (spec.kind) {
+    case "none": return "none";
+    case "add":
+    case "sub":
+    case "adc":
+    case "sbc":
+    case "logic":
+      return spec.summary;
+    case "ccmp":
+      return "clobber";
+  }
+}
+
+function mergeFlagEffect(a: FlagEffect, b: FlagEffect): FlagEffect {
+  if (a === "none") return b;
+  if (b === "none") return a;
+  if (a === b) return a;
+  return "clobber";
+}
+
+function invertArm64Cond(cc: string): string {
+  const idx = ARM64_CONDITIONS.indexOf(cc);
+  if (idx < 0) return cc;
+  return ARM64_CONDITIONS[idx ^ 1] as string;
+}
+
+/**
+ * Derives `DecodedInsn`'s semantic summary fields purely from the lifted ARM64 IR statements.
+ */
+export function deriveArm64DecodedSemantics(lifted: LiftedArm64Insn): DerivedDecodedSemantics {
+  const readsRegs: string[] = [];
+  const writesRegs: string[] = [];
+  const memAccess: MemAccess[] = [];
+  let flagEffect: FlagEffect = "none";
+  let terminates = false;
+  let conditional = false;
+  let branchKind: BranchKind | null = null;
+  let branchTarget: number | null = null;
+  let condition: string | null = null;
+
+  for (let i = 0; i < lifted.stmts.length; i++) {
+    const stmt = lifted.stmts[i] as Arm64Stmt;
+    switch (stmt.kind) {
+      case "let":
+        collectExprSemantics(stmt.expr, readsRegs, memAccess);
+        break;
+      case "writeReg":
+        collectExprSemantics(stmt.value, readsRegs, memAccess);
+        if (stmt.value.kind === "csel") {
+          // `cset`/`csetm`/`cinc`/`cinv`/`cneg` aliases invert the encoded raw condition!
+          const isInvertedAlias =
+            lifted.opName === "cset" ||
+            lifted.opName === "csetm" ||
+            lifted.opName === "cinc" ||
+            lifted.opName === "cinv" ||
+            lifted.opName === "cneg";
+          condition = isInvertedAlias ? invertArm64Cond(stmt.value.cc) : stmt.value.cc;
+        }
+        addRegUnique(writesRegs, stmt.place.reg);
+        break;
+      case "store":
+        collectAddrReads(stmt.addr, readsRegs);
+        collectExprSemantics(stmt.value, readsRegs, memAccess);
+        memAccess.push(addrToMemAccess(stmt.addr, stmt.width, "write"));
+        break;
+      case "setFlags":
+        if (stmt.spec.kind === "add" || stmt.spec.kind === "sub" || stmt.spec.kind === "adc" || stmt.spec.kind === "sbc") {
+          collectExprSemantics(stmt.spec.lhs, readsRegs, memAccess);
+          collectExprSemantics(stmt.spec.rhs, readsRegs, memAccess);
+        } else if (stmt.spec.kind === "logic") {
+          collectExprSemantics(stmt.spec.result, readsRegs, memAccess);
+        } else if (stmt.spec.kind === "ccmp") {
+          collectExprSemantics(stmt.spec.lhs, readsRegs, memAccess);
+          collectExprSemantics(stmt.spec.rhs, readsRegs, memAccess);
+          condition = stmt.spec.cc;
+        }
+        flagEffect = mergeFlagEffect(flagEffect, flagEffectOfArm64Spec(stmt.spec));
+        break;
+      case "branch":
+        branchKind = "jmp";
+        branchTarget = stmt.target;
+        terminates = true;
+        break;
+      case "branchCond":
+        branchKind = "jcc";
+        branchTarget = stmt.target;
+        condition = stmt.cc;
+        conditional = true;
+        break;
+      case "branchZero":
+      case "branchBit":
+        addRegUnique(readsRegs, stmt.reg.reg);
+        branchKind = "jcc";
+        branchTarget = stmt.target;
+        condition = stmt.nonZero ? "ne" : "eq";
+        conditional = true;
+        break;
+      case "call":
+        branchKind = "call";
+        branchTarget = stmt.target;
+        addRegUnique(writesRegs, "x30");
+        break;
+      case "ret":
+        addRegUnique(readsRegs, stmt.reg.reg);
+        branchKind = "ret";
+        terminates = true;
+        break;
+      case "nop":
+        break;
+      case "touch":
+        for (let k = 0; k < stmt.reads.length; k++) addRegUnique(readsRegs, stmt.reads[k] as string);
+        for (let k = 0; k < stmt.memReads.length; k++) memAccess.push(stmt.memReads[k] as MemAccess);
+        break;
+      case "havocReg":
+        addRegUnique(writesRegs, stmt.place.reg);
+        break;
+      case "havocMem":
+        memAccess.push(stmt.access);
+        break;
+      case "havocFlags":
+        flagEffect = mergeFlagEffect(flagEffect, stmt.effect);
+        break;
+      case "sideEffect":
+        if (lifted.opClass === "ret") {
+          branchKind = "ret";
+          terminates = true;
+        }
+        break;
+    }
+  }
+
+  return {
+    readsRegs,
+    writesRegs,
+    memAccess,
+    flagEffect,
+    stackDelta: 0,
+    terminates,
+    conditional,
+    branchKind,
+    branchTarget,
+    condition,
+    opWidth: lifted.opWidth,
+    srcWidth: lifted.srcWidth,
+    dstSubReg: lifted.dstSubReg,
+    srcSubReg: lifted.srcSubReg,
+  };
+}
+
+function canonicalSet(regs: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < regs.length; i++) {
+    const c = arm64NormalizeReg(regs[i] as string);
+    if (c !== "xzr" && out.indexOf(c) < 0) out.push(c);
+  }
+  out.sort();
+  return out;
+}
+
+function sameStrList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function memEq(a: MemAccess, b: MemAccess): boolean {
+  return (
+    a.kind === b.kind &&
+    a.base === b.base &&
+    a.index === b.index &&
+    a.scale === b.scale &&
+    a.disp === b.disp &&
+    a.width === b.width &&
+    a.ripRelative === b.ripRelative
+  );
+}
+
+/** Asserts exact semantic-field equality between `deriveArm64DecodedSemantics(lifted)` and `insn`. */
+export function assertArm64LifterMatchesDecoder(
+  insn: DecodedInsn,
+  lifted: LiftedArm64Insn,
+): { ok: true } | { ok: false; mismatches: string[] } {
+  const derived = deriveArm64DecodedSemantics(lifted);
+  const mismatches: string[] = [];
+
+  const dr = canonicalSet(insn.readsRegs);
+  const ir = canonicalSet(derived.readsRegs);
+  if (!sameStrList(dr, ir)) mismatches.push(`readsRegs: decoder=[${dr.join(",")}] vs ir=[${ir.join(",")}]`);
+
+  const dw = canonicalSet(insn.writesRegs);
+  const iw = canonicalSet(derived.writesRegs);
+  if (!sameStrList(dw, iw)) mismatches.push(`writesRegs: decoder=[${dw.join(",")}] vs ir=[${iw.join(",")}]`);
+
+  if (insn.memAccess.length !== derived.memAccess.length) {
+    mismatches.push(`memAccess.length: decoder=${String(insn.memAccess.length)} vs ir=${String(derived.memAccess.length)}`);
+  } else {
+    for (let i = 0; i < insn.memAccess.length; i++) {
+      if (!memEq(insn.memAccess[i] as MemAccess, derived.memAccess[i] as MemAccess)) {
+        mismatches.push(`memAccess[${String(i)}]: decoder=${JSON.stringify(insn.memAccess[i])} vs ir=${JSON.stringify(derived.memAccess[i])}`);
+      }
+    }
+  }
+  if (insn.flagEffect !== derived.flagEffect) mismatches.push(`flagEffect: decoder=${insn.flagEffect} vs ir=${derived.flagEffect}`);
+  if (insn.stackDelta !== derived.stackDelta) mismatches.push(`stackDelta: decoder=${String(insn.stackDelta)} vs ir=${String(derived.stackDelta)}`);
+  if (insn.terminates !== derived.terminates) mismatches.push(`terminates: decoder=${String(insn.terminates)} vs ir=${String(derived.terminates)}`);
+  if (insn.conditional !== derived.conditional) mismatches.push(`conditional: decoder=${String(insn.conditional)} vs ir=${String(derived.conditional)}`);
+  if (insn.branchKind !== derived.branchKind) mismatches.push(`branchKind: decoder=${String(insn.branchKind)} vs ir=${String(derived.branchKind)}`);
+  if (insn.branchTarget !== derived.branchTarget) mismatches.push(`branchTarget: decoder=${String(insn.branchTarget)} vs ir=${String(derived.branchTarget)}`);
+  if (insn.condition !== derived.condition) mismatches.push(`condition: decoder=${String(insn.condition)} vs ir=${String(derived.condition)}`);
+  if (insn.opWidth !== derived.opWidth) mismatches.push(`opWidth: decoder=${String(insn.opWidth)} vs ir=${String(derived.opWidth)}`);
+  if (insn.srcWidth !== derived.srcWidth) mismatches.push(`srcWidth: decoder=${String(insn.srcWidth)} vs ir=${String(derived.srcWidth)}`);
+
+  return mismatches.length === 0 ? { ok: true } : { ok: false, mismatches };
+}
+
+/** Lifts an AArch64 instruction stream and fails closed on any decoder disagreement. */
+export function liftAndCheckArm64(
+  insns: readonly DecodedInsn[],
+):
+  | { ok: true; lifted: LiftedArm64Insn[] }
+  | { ok: false; offset: number; opName: string; mismatches: string[] } {
+  const lifted: LiftedArm64Insn[] = [];
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    const item = liftArm64Insn(insn);
+    const checked = assertArm64LifterMatchesDecoder(insn, item);
+    if (!checked.ok) {
+      return { ok: false, offset: insn.offset, opName: insn.opName, mismatches: checked.mismatches };
+    }
+    lifted.push(item);
+  }
+  return { ok: true, lifted };
+}
+
+/** Exhaustive per-form coverage list for every modeled `exact`-tier ARM64 instruction form. */
+export const EXACT_ARM64_FORM_IDS: readonly string[] = [
+  "nop",
+  "hint/yield",
+  "bti",
+  "adr/adr",
+  "adr/adrp",
+  "mov/reg32",
+  "mov/reg64",
+  "mov/movz32",
+  "mov/movz64",
+  "mov/movn32",
+  "mov/movn64",
+  "mov/movk32",
+  "mov/movk64",
+  "mov/logimm32",
+  "mov/logimm64",
+  "movzx/uxtb",
+  "movzx/uxth",
+  "movsx/sxtb",
+  "movsx/sxth",
+  "movsx/sxtw",
+  "unary/neg32",
+  "unary/neg64",
+  "unary/negs32",
+  "unary/negs64",
+  "unary/mvn32",
+  "unary/mvn64",
+  "unary/clz32",
+  "unary/clz64",
+  "unary/cls32",
+  "unary/cls64",
+  "unary/rbit32",
+  "unary/rbit64",
+  "unary/rev32_w",
+  "unary/rev64",
+  "unary/rev32_x",
+  "unary/rev16",
+  "alu/add32_reg",
+  "alu/add64_reg",
+  "alu/add32_imm",
+  "alu/add64_imm",
+  "alu/adds32_reg",
+  "alu/adds64_reg",
+  "alu/adds64_imm",
+  "alu/sub32_reg",
+  "alu/sub64_reg",
+  "alu/sub32_imm",
+  "alu/sub64_imm",
+  "alu/subs32_reg",
+  "alu/subs64_reg",
+  "alu/subs64_imm",
+  "alu/and32_reg",
+  "alu/and64_reg",
+  "alu/and64_imm",
+  "alu/ands32_reg",
+  "alu/ands64_reg",
+  "alu/bic32_reg",
+  "alu/bic64_reg",
+  "alu/bics64_reg",
+  "alu/orr32_reg",
+  "alu/orr64_reg",
+  "alu/orr64_imm",
+  "alu/orn64_reg",
+  "alu/eor32_reg",
+  "alu/eor64_reg",
+  "alu/eor64_imm",
+  "alu/eon64_reg",
+  "alu_carry/adc64",
+  "alu_carry/adcs64",
+  "alu_carry/sbc64",
+  "alu_carry/sbcs64",
+  "cmp/cmp32_reg",
+  "cmp/cmp64_reg",
+  "cmp/cmp64_imm",
+  "cmp/cmn64_reg",
+  "cmp/ccmp64_reg",
+  "cmp/ccmp64_imm",
+  "test/tst32_reg",
+  "test/tst64_reg",
+  "test/tst64_imm",
+  "shift/lsl32_reg",
+  "shift/lsl64_reg",
+  "shift/lsl64_imm",
+  "shift/lsr32_reg",
+  "shift/lsr64_reg",
+  "shift/lsr64_imm",
+  "shift/asr32_reg",
+  "shift/asr64_reg",
+  "shift/asr64_imm",
+  "rotate/ror32_reg",
+  "rotate/ror64_reg",
+  "rotate/ror64_imm",
+  "bitfield/ubfx64",
+  "bitfield/sbfx64",
+  "bitfield/bfi64",
+  "bitfield/extr64",
+  "imul/mul32",
+  "imul/mul64",
+  "imul/madd64",
+  "imul/msub64",
+  "imul/smull",
+  "imul/umull",
+  "imul/umulh",
+  "imul/smulh",
+  "imul/udiv32",
+  "imul/udiv64",
+  "imul/sdiv32",
+  "imul/sdiv64",
+  "cmovcc/csel32",
+  "cmovcc/csel64",
+  "cmovcc/csinc64",
+  "cmovcc/csinv64",
+  "cmovcc/csneg64",
+  "cmovcc/cset64",
+  "cmovcc/csetm64",
+  "mem/ldr32",
+  "mem/ldr64",
+  "mem/ldrb",
+  "mem/ldrh",
+  "mem/ldrsb",
+  "mem/ldrsh",
+  "mem/ldrsw",
+  "mem/str32",
+  "mem/str64",
+  "mem/strb",
+  "mem/strh",
+  "mem/ldr_wb",
+  "mem/str_wb",
+  "mem/ldr_reg_idx",
+  "mem/ldp64",
+  "mem/stp64",
+  "mem/ldr_lit64",
+  "jmp/b",
+  "call/bl",
+  "jcc/b_cc",
+  "jcc/cbz",
+  "jcc/cbnz",
+  "jcc/tbz",
+  "jcc/tbnz",
+  "ret/ret",
+];
+
+/** Classifies an `exact`-tier ARM64 instruction into its canonical form ID in `EXACT_ARM64_FORM_IDS`. */
+export function classifyExactArm64FormId(insn: DecodedInsn, lifted: LiftedArm64Insn): string | null {
+  if (lifted.tier !== "exact") return null;
+  const w = insn.opWidth === 32 ? "32" : "64";
+
+  if (insn.opClass === "nop") return "nop";
+  if (insn.opClass === "hint") return "hint/yield";
+  if (insn.opClass === "bti") return "bti";
+  if (insn.opClass === "adr") return `adr/${insn.opName}`;
+  if (insn.opClass === "ret") return "ret/ret";
+  if (insn.opClass === "jmp") return "jmp/b";
+  if (insn.opClass === "call") return "call/bl";
+  if (insn.opClass === "jcc") {
+    if (insn.opName.startsWith("b.")) return "jcc/b_cc";
+    return `jcc/${insn.opName}`;
+  }
+  if (insn.opClass === "ldr_lit") return "mem/ldr_lit64";
+  if (insn.memAccess.length === 2) {
+    return insn.opName === "stp" ? "mem/stp64" : "mem/ldp64";
+  }
+  if (insn.memAccess.length === 1) {
+    const m = insn.memAccess[0] as MemAccess;
+    if (insn.writeback === "pre" || insn.writeback === "post") {
+      return m.kind === "read" ? "mem/ldr_wb" : "mem/str_wb";
+    }
+    if (m.index !== null) return "mem/ldr_reg_idx";
+    if (insn.opName === "ldr" || insn.opName === "ldur") return `mem/ldr${w}`;
+    if (insn.opName === "str" || insn.opName === "stur") return `mem/str${w}`;
+    return `mem/${insn.opName}`;
+  }
+  if (insn.opClass === "mov") {
+    if (insn.opName === "movz" || insn.opName === "movn" || insn.opName === "movk") return `mov/${insn.opName}${w}`;
+    if (insn.srcReg !== null) return `mov/reg${w}`;
+    return `mov/logimm${w}`;
+  }
+  if (insn.opClass === "movzx" || insn.opClass === "movsx") return `${insn.opClass}/${insn.opName}`;
+  if (insn.opClass === "unary" || insn.opClass === "bitscan" || insn.opClass === "bswap" || insn.opClass === "bitops") {
+    if (insn.opName === "rev") return w === "32" ? "unary/rev32_w" : "unary/rev64";
+    if (insn.opName === "rev32") return "unary/rev32_x";
+    if (insn.opName === "rev16") return "unary/rev16";
+    return `unary/${insn.opName}${w}`;
+  }
+  if (insn.opClass === "alu") {
+    const suf = insn.srcReg2 !== null ? "reg" : "imm";
+    return `alu/${insn.opName}${w}_${suf}`;
+  }
+  if (insn.opClass === "alu_carry") return `alu_carry/${insn.opName}${w}`;
+  if (insn.opClass === "cmp") {
+    const suf = insn.srcReg2 !== null ? "reg" : "imm";
+    return `cmp/${insn.opName}${w}_${suf}`;
+  }
+  if (insn.opClass === "test") {
+    const suf = insn.srcReg2 !== null ? "reg" : "imm";
+    return `test/tst${w}_${suf}`;
+  }
+  if (insn.opClass === "shift" || insn.opClass === "rotate") {
+    const suf = insn.srcReg2 !== null ? "reg" : "imm";
+    return `${insn.opClass}/${insn.opName}${w}_${suf}`;
+  }
+  if (insn.opClass === "bitfield") {
+    if (insn.opName === "extr") return "bitfield/extr64";
+    if (insn.opName === "ubfx" || insn.opName === "ubfm") return "bitfield/ubfx64";
+    if (insn.opName === "sbfx" || insn.opName === "sbfm") return "bitfield/sbfx64";
+    return "bitfield/bfi64";
+  }
+  if (insn.opClass === "imul" || insn.opClass === "mul" || insn.opClass === "div" || insn.opClass === "idiv") {
+    if (insn.opName === "mul" || insn.opName === "udiv" || insn.opName === "sdiv") return `imul/${insn.opName}${w}`;
+    if (insn.opName === "madd" || insn.opName === "msub") return `imul/${insn.opName}${w}`;
+    return `imul/${insn.opName}`;
+  }
+  if (insn.opClass === "cmovcc") {
+    if (insn.opName === "csel") return `cmovcc/csel${w}`;
+    return `cmovcc/${insn.opName}${w}`;
+  }
+  return null;
+}
