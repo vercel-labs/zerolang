@@ -24,10 +24,10 @@ Every top-level key below is required. Unknown keys are refused with `contract-v
 | `target` | `"linux-x86_64"` | Target ISA and OS |
 | `isa_profile` | string | ISA profile required to verify or audit the routine |
 | `verification_mode` | `"self_verified"` \| `"audited_syscall_primitive"` | Whether the verifier proves the body or it is an audited raw syscall primitive |
-| `code_sha256` | `"sha256:<64 hex>"` | Exact SHA-256 digest of `x86_64/code.bin` |
-| `code_bytes` | integer | Exact byte length of `x86_64/code.bin` |
-| `rodata` | `{ sha256, bytes, align }` \| `null` | Optional read-only constant blob sealed at `x86_64/rodata.bin` |
-| `allowed_entry_offsets` | `number[]` | Valid call entry offsets inside `x86_64/code.bin` (usually `[0]`) |
+| `code_sha256` | `"sha256:<64 hex>"` | Exact SHA-256 digest of the bytes decoded from `x86_64/code.hex` |
+| `code_bytes` | integer | Exact byte length decoded from `x86_64/code.hex` |
+| `rodata` | `{ sha256, bytes, align }` \| `null` | Optional read-only constant blob decoded from `x86_64/rodata.hex` |
+| `allowed_entry_offsets` | `number[]` | Valid call entry offsets inside `x86_64/code.hex` (usually `[0]`) |
 | `abi` | object | `params`, `returns`, `clobbers`, `preserves`, `stack_bytes` (`<= 4096`), `stack_align` (`8` or `16`) |
 | `memory` | object | `side_effect_class`, `disjoint_pairs`, `writes_only_declared_params` |
 | `termination` | object | `kind` and `max_iterations` (`SpanExpr \| null`) |

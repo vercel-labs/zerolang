@@ -933,14 +933,13 @@ test("all linux-aarch64 audited syscall primitive catalog bundles validate, veri
     assert.equal(lint.status, 0, `${spec.id} lint: ${lint.stdout}${lint.stderr}`);
   }
 
-  // Negative: tampering a byte in aarch64/code.bin fails closed with catalog-digest-mismatch.
+  // Negative: tampering a byte in aarch64/code.hex fails closed with catalog-digest-mismatch.
   const scratch = makeScratch("zl-arm64-cat-tamper-");
   const copy = join(scratch, "exit@0.0.0");
   cpSync(join(ROOT, "catalog/sys-arm64/exit@0.0.0"), copy, { recursive: true });
-  const binPath = join(copy, "aarch64", "code.bin");
-  const raw = readFileSync(binPath);
-  raw[0] = (raw[0] as number) ^ 0x01;
-  writeFileSync(binPath, raw);
+  const hexFilePath = join(copy, "aarch64", "code.hex");
+  const raw = readFileSync(hexFilePath, "utf8");
+  writeFileSync(hexFilePath, raw + "\n; tampered\n", "utf8");
   const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
   assert.equal(bad.status, 1);
   assert.equal(parseJsonOut(bad.stdout).code, "catalog-digest-mismatch");

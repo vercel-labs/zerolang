@@ -126,11 +126,11 @@ function writeTempBundle(
     { path: "contract.json", data: Buffer.from(JSON.stringify(contractObj, null, 2) + "\n", "utf8") },
     { path: "x86_64/convention.md", data: Buffer.from("# test convention\n", "utf8") },
     { path: "x86_64/proof-card.md", data: Buffer.from("# test proof card\n", "utf8") },
-    { path: "x86_64/code.bin", data: binBuf },
     { path: "x86_64/code.hex", data: Buffer.from(codeHex + "\n", "utf8") },
   ];
   if (opts.rodata !== undefined && opts.rodata !== null) {
-    files.push({ path: "x86_64/rodata.bin", data: opts.rodata });
+    const rdHex = "0000: " + Array.from(opts.rodata, (b) => b.toString(16).padStart(2, "0")).join(" ") + "\n";
+    files.push({ path: "x86_64/rodata.hex", data: Buffer.from(rdHex, "utf8") });
   }
   const manifestFiles: Record<string, string> = {};
   const entries: { path: string; sha256: string }[] = [];
@@ -151,7 +151,8 @@ function writeTempBundle(
   if (opts.tamperBin) {
     const tampered = Buffer.from(binBuf);
     tampered[0] = (tampered[0] as number) ^ 0xff;
-    writeFileSync(join(dir, "x86_64", "code.bin"), tampered);
+    const tamperedHex = Array.from(tampered, (b) => b.toString(16).padStart(2, "0")).join(" ") + "\n";
+    writeFileSync(join(dir, "x86_64", "code.hex"), tamperedHex, "utf8");
   }
   return dir;
 }

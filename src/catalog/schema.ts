@@ -269,6 +269,7 @@ const VALID_WIDTH: readonly number[] = [8, 16, 32, 64];
 export const ARCH_CODE_BIN: string = X86_64_ARCH.codeBinFile;
 export const ARCH_CODE_HEX: string = X86_64_ARCH.codeHexFile;
 export const ARCH_RODATA_BIN: string = X86_64_ARCH.rodataBin;
+export const ARCH_RODATA_HEX: string = X86_64_ARCH.rodataHex;
 export const ARCH_CONVENTION_MD: string = X86_64_ARCH.conventionMd;
 export const ARCH_PROOF_CARD_MD: string = X86_64_ARCH.proofCardMd;
 
@@ -278,13 +279,13 @@ export function requiredBundleFilesFor(arch: ArchDescriptor = DEFAULT_ARCH): rea
     "contract.json",
     "tests/public.json",
     arch.conventionMd,
-    arch.codeBinFile,
+    arch.codeHexFile,
     arch.proofCardMd,
   ];
 }
 
 export function optionalBundleFilesFor(arch: ArchDescriptor = DEFAULT_ARCH): readonly string[] {
-  return [arch.rodataBin, arch.codeHexFile];
+  return [arch.rodataHex, arch.codeBinFile, arch.rodataBin];
 }
 
 export const REQUIRED_BUNDLE_FILES: readonly string[] = requiredBundleFilesFor(X86_64_ARCH);

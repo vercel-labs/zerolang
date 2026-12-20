@@ -122,7 +122,7 @@ test("thread and futex bundles pass `catalog validate --dir` and `catalog verify
     assert.equal(report.id, spec.id);
     assert.equal(report.version, "0.0.0");
     assert.equal(report.codeBytes, spec.codeBytes);
-    assert.equal(report.checkedFiles, 7);
+    assert.equal(report.checkedFiles, 6);
     assert.deepEqual(report.errors, []);
 
     const contract = contractOf(spec);
@@ -173,11 +173,9 @@ test("every hex ruler matches the bytes, and every branch lands on an instructio
 test("thread and futex bundles keep x86_64/code.hex parity and pass both decoders", () => {
   for (const spec of THREAD_ROUTINES) {
     const dir = join(ROOT, spec.dir);
-    const bin = readFileSync(join(dir, "x86_64", "code.bin"));
     const parsed = parseHexInput(readFileSync(join(dir, "x86_64", "code.hex"), "utf8"));
     if (parsed.ok === false) assert.fail(`${spec.id} x86_64/code.hex parse failed: ${parsed.error.message}`);
-    assert.equal(bin.length, spec.codeBytes, `${spec.id} code_bytes`);
-    assert.deepEqual(Array.from(bin), parsed.bytes, `${spec.id} x86_64/code.bin disagrees with x86_64/code.hex`);
+    assert.equal(parsed.bytes.length, spec.codeBytes, `${spec.id} code_bytes`);
 
     const decoded = decodeLeaf(parsed.bytes);
     if (decoded.ok === false) assert.fail(`${spec.id} decodeLeaf failed: ${decoded.message}`);
@@ -355,10 +353,8 @@ test("tampered manifests and code bytes are refused", () => {
     // A flipped code byte breaks the manifest seal.
     const binDir = join(root, "bin");
     cpSync(join(ROOT, spec.dir), binDir, { recursive: true });
-    const binPath = join(binDir, "x86_64", "code.bin");
-    const bytes = readFileSync(binPath);
-    bytes[0] = (bytes[0] as number) ^ 0x01;
-    writeFileSync(binPath, bytes);
+    const hexPath = join(binDir, "x86_64", "code.hex");
+    writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tampered\n", "utf8");
     const binRes = runCli(["catalog", "validate", "--dir", binDir, "--json"]);
     assert.equal(binRes.status, 1, binRes.stdout + binRes.stderr);
     assert.equal((JSON.parse(binRes.stdout) as CatalogReport).code, "catalog-digest-mismatch");

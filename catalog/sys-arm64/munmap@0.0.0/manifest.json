@@ -3,7 +3,6 @@
   "id": "sys-arm64/munmap",
   "version": "0.0.0",
   "files": {
-    "aarch64/code.bin": "sha256:0bdb6f2fe6c8aab24f12e7d6f0045c356a12a4913ea3c50ed2c9257bc1c38135",
     "aarch64/code.hex": "sha256:6093261a14025af9ee7d7f7e0f337daf083c06e8982628a60d41ebc797301e9c",
     "aarch64/convention.md": "sha256:99d28da1e24c3eab122be71e7e41d33e74e92ac399384c1a196ba69b4be1f3fa",
     "aarch64/proof-card.md": "sha256:489b90a8a2f5d5a7dd1733759b20d0792cef5707004202b8db0b05e937cee4b7",
@@ -11,5 +10,5 @@
     "intent.md": "sha256:8c9c1c228f7a92593a463ea977a4b6d6714cda594f4f0162bd83c11a7b34a162",
     "tests/public.json": "sha256:72ca0e41948cec3440225d58f1d9b4dde7254cec90e392bc7fb77d1117e2a625"
   },
-  "bundle_digest": "sha256:3222359f6b326dcdac9e068d9063c2857c9885396de1dd6c8c8fc448eb7986f3"
+  "bundle_digest": "sha256:740f9e771750d551bfda161556c2e1e57adc235b5cc989abb6a3ee2e65e34f71"
 }

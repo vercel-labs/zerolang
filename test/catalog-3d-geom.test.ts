@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
 
 type GeomSpec = {
   id: string;
@@ -28,7 +28,7 @@ test("PR 6: all 3 geom/ bundles pass catalog validate and catalog verify", () =>
     const vRep = JSON.parse(valRes.stdout) as { ok: boolean; codeBytes: number; checkedFiles: number };
     assert.equal(vRep.ok, true, spec.id);
     assert.equal(vRep.codeBytes, spec.expectedBytes, spec.id);
-    assert.equal(vRep.checkedFiles, 7, spec.id);
+    assert.equal(vRep.checkedFiles, 6, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
     assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
@@ -43,10 +43,8 @@ test("PR 6: tampered x86_64/code.bin fails closed with catalog-digest-mismatch",
   try {
     const copy = join(scratch, "ray_aabb");
     cpSync(join(ROOT, "catalog/geom/ray_aabb@0.0.0"), copy, { recursive: true });
-    const binPath = join(copy, "x86_64", "code.bin");
-    const data = Buffer.from(readFileSync(binPath));
-    data[0] = (data[0] as number) ^ 0xff;
-    writeFileSync(binPath, data);
+    const hexPath = join(copy, "x86_64", "code.hex");
+    writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tampered\n", "utf8");
 
     const valRes = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(valRes.status, 1);
@@ -344,7 +342,9 @@ for _ in range(2000):
 
 print("ALL_PR6_ORACLES_OK", hits_seen)
 `;
-  const res = spawnSync("python3", ["-c", pyScript, ROOT], { encoding: "utf8" });
+  const res = withTempDecodedCatalog((tempRoot) =>
+    spawnSync("python3", ["-c", pyScript, tempRoot], { encoding: "utf8" }),
+  );
   assert.equal(res.status, 0, `python oracle failed:\n${res.stdout}\n${res.stderr}`);
   assert.match(res.stdout, /ALL_PR6_ORACLES_OK/);
 });

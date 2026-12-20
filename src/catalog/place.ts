@@ -10,6 +10,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { parseHexInput } from "../verify/parse-hex.ts";
+
 import {
   DEFAULT_ARCH,
   archById,
@@ -93,9 +95,28 @@ function readBundleDir(dir: string, runCases: boolean): CatalogBundle | Placemen
   }
   const contract = checked.value;
   const arch = archById(contract.target) ?? DEFAULT_ARCH;
-  const bytes = readBytes(join(dir, arch.codeBinFile));
-  if (bytes === null) {
-    return { ok: false, code: "contract-violation", message: `${dir}/${arch.codeBinFile} cannot be read` };
+  let hexText: string;
+  try {
+    hexText = readFileSync(join(dir, arch.codeHexFile), "utf8");
+  } catch {
+    return { ok: false, code: "contract-violation", message: `${dir}/${arch.codeHexFile} cannot be read` };
+  }
+  const parsedHex = parseHexInput(hexText);
+  if (parsedHex.ok === false) {
+    return { ok: false, code: "bad-hex", message: `${dir}/${arch.codeHexFile} parse failed: ${parsedHex.error.message}` };
+  }
+  const bytes: number[] = parsedHex.bytes;
+  const legacyBinPath = join(dir, arch.codeBinFile);
+  if (existsSync(legacyBinPath)) {
+    const legacyBin = readBytes(legacyBinPath);
+    if (legacyBin === null || legacyBin.length !== bytes.length) {
+      return { ok: false, code: "catalog-digest-mismatch", message: `${dir}/${arch.codeBinFile} disagrees with ${arch.codeHexFile}` };
+    }
+    for (let i = 0; i < bytes.length; i++) {
+      if (legacyBin[i] !== bytes[i]) {
+        return { ok: false, code: "catalog-digest-mismatch", message: `${dir}/${arch.codeBinFile} disagrees with ${arch.codeHexFile} at byte ${String(i)}` };
+      }
+    }
   }
   if (validated.bundleDigest === null) {
     return { ok: false, code: "contract-violation", message: `manifest.json in ${dir} has no bundle digest` };

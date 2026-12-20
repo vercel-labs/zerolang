@@ -3,7 +3,6 @@
   "id": "sys-arm64/close",
   "version": "0.0.0",
   "files": {
-    "aarch64/code.bin": "sha256:f5e7e1085df174e99431d3498af809cb1e106c3b2ff83e225082efaa53e536b4",
     "aarch64/code.hex": "sha256:319e9a130ae2f9a5a60d80e9318d2a00017b296993ba57f65a1948c0c5bf2734",
     "aarch64/convention.md": "sha256:db7dd4d674e0f4d2022a83b34eefcfb0ba323e36902920feff16dc0d812a9a16",
     "aarch64/proof-card.md": "sha256:3508176cac260c38d0f43ba64700fae6e5e6e22feeb06d0798dd8813cecb04da",
@@ -11,5 +10,5 @@
     "intent.md": "sha256:26f4a4ebbc4aa291397ca1b20561e838be08e8bdc3a8aa46877fb781518b3711",
     "tests/public.json": "sha256:1a43b36b26a7ad8b275480c0f97f46c5babd62a6e3e9f810428d9c9972b5648c"
   },
-  "bundle_digest": "sha256:126bef6faa36df6f777a8a64c712afc69b316698ed3c703f3fe2edf1c5d4bff5"
+  "bundle_digest": "sha256:cd65ece4efeb57bbd35dd57c7d2ce28f6d73293d2d64e3e0a290d9f66fabafd2"
 }
