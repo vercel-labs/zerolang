@@ -227,8 +227,19 @@ export function offsetCommand(args: OffsetArgs): number {
   }
 
   const targetFlag = flagValue(args, "target");
-  if (targetFlag !== null && targetFlag !== "linux-x86_64" && targetFlag !== "wasm32" && !isWasmTarget(targetFlag)) {
+  if (
+    targetFlag !== null &&
+    archById(targetFlag) === null &&
+    targetFlag !== "wasm32" &&
+    !isWasmTarget(targetFlag)
+  ) {
     return usageError(`unknown target "${targetFlag}"`);
+  }
+  if (targetFlag !== null && projectDir !== null) {
+    const flaggedArch = archById(targetFlag);
+    if (flaggedArch === null || flaggedArch.id !== arch.id) {
+      return usageError(`--target "${targetFlag}" does not match project target "${arch.id}"`);
+    }
   }
   if (targetFlag === "wasm32" || (targetFlag !== null && isWasmTarget(targetFlag))) {
     const wasmProp = proposeWasmOffsets(
@@ -252,6 +263,12 @@ export function offsetCommand(args: OffsetArgs): number {
       );
     }
     return EXIT_OK;
+  }
+  if (targetFlag !== null) {
+    const flaggedArch = archById(targetFlag);
+    if (flaggedArch !== null) {
+      arch = flaggedArch;
+    }
   }
 
   const result = proposeOffsets({
