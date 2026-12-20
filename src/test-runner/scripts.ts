@@ -118,19 +118,38 @@ function detectPytest(): boolean {
  * - any real OS home directory listed in `/etc/passwd` (POSIX) so spoofing `HOME`
  *   cannot hide the evaluator's default receipt key.
  */
-function collectReachableReceiptKeyPaths(): {
+/** The receipt key paths that the home directories in `/etc/passwd` imply. */
+export function passwdHomeKeyPaths(passwdText: string): string[] {
+  const out: string[] = [];
+  const lines = passwdText.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = (lines[i] as string).trim();
+    if (line.length === 0 || line.startsWith("#")) continue;
+    const fields = line.split(":");
+    const pwHome = fields[5];
+    if (pwHome !== undefined && pwHome.startsWith("/") && pwHome !== "/") {
+      out.push(join(pwHome, ".zerolang", "key"));
+    }
+  }
+  return out;
+}
+
+export function collectReachableReceiptKeyPaths(passwdText: string | null = null): {
   envKeyConfigured: boolean;
   existingPaths: string[];
   userCandidateKeys: string[];
+  passwdCandidateKeys: string[];
   allCandidateDirs: string[];
 } {
   const fromEnv = process.env[KEY_PATH_ENV];
   const envKeyConfigured = fromEnv !== undefined && fromEnv.length > 0;
   const candidateKeys: string[] = [];
   const userCandidateKeys: string[] = [];
+  const passwdCandidateKeys: string[] = [];
   const candidateDirs: string[] = [];
   const seenKeys = new Set<string>();
   const seenUserKeys = new Set<string>();
+  const seenPasswdKeys = new Set<string>();
   const seenDirs = new Set<string>();
 
   const addDir = (d: string): void => {
@@ -153,11 +172,15 @@ function collectReachableReceiptKeyPaths(): {
     }
   };
 
-  const addKey = (p: string, isUserCandidate: boolean): void => {
+  const addKey = (p: string, kind: "user" | "passwd"): void => {
     if (p.length === 0) return;
-    if (isUserCandidate && !seenUserKeys.has(p)) {
+    if (kind === "user" && !seenUserKeys.has(p)) {
       seenUserKeys.add(p);
       userCandidateKeys.push(p);
+    }
+    if (kind === "passwd" && !seenPasswdKeys.has(p)) {
+      seenPasswdKeys.add(p);
+      passwdCandidateKeys.push(p);
     }
     if (seenKeys.has(p)) return;
     seenKeys.add(p);
@@ -165,35 +188,33 @@ function collectReachableReceiptKeyPaths(): {
     addDir(dirname(p));
   };
 
-  addKey(evaluatorKeyPath(), true);
+  addKey(evaluatorKeyPath(), "user");
   try {
-    addKey(join(homedir(), ".zerolang", "key"), true);
+    addKey(join(homedir(), ".zerolang", "key"), "user");
   } catch {
     // ignore homedir lookup failure
   }
   const envHome = process.env.HOME;
   if (envHome !== undefined && envHome.length > 0) {
-    addKey(join(envHome, ".zerolang", "key"), true);
+    addKey(join(envHome, ".zerolang", "key"), "user");
   }
   const envProfile = process.env.USERPROFILE;
   if (envProfile !== undefined && envProfile.length > 0) {
-    addKey(join(envProfile, ".zerolang", "key"), true);
+    addKey(join(envProfile, ".zerolang", "key"), "user");
   }
-  if (process.platform !== "win32" && existsSync("/etc/passwd")) {
+  let passwdSource: string | null = passwdText;
+  if (passwdSource === null && process.platform !== "win32") {
     try {
-      const text = readFileSync("/etc/passwd", "utf8");
-      const lines = text.split("\n");
-      for (let i = 0; i < lines.length; i++) {
-        const line = (lines[i] as string).trim();
-        if (line.length === 0 || line.startsWith("#")) continue;
-        const fields = line.split(":");
-        const pwHome = fields[5];
-        if (pwHome !== undefined && pwHome.startsWith("/") && pwHome !== "/") {
-          addKey(join(pwHome, ".zerolang", "key"), false);
-        }
-      }
+      passwdSource = readFileSync("/etc/passwd", "utf8");
     } catch {
       // ignore unreadable /etc/passwd
+      passwdSource = null;
+    }
+  }
+  if (passwdSource !== null) {
+    const passwdKeys = passwdHomeKeyPaths(passwdSource);
+    for (let i = 0; i < passwdKeys.length; i++) {
+      addKey(passwdKeys[i] as string, "passwd");
     }
   }
 
@@ -207,7 +228,7 @@ function collectReachableReceiptKeyPaths(): {
       // path does not exist or is inaccessible to this process
     }
   }
-  return { envKeyConfigured, existingPaths, userCandidateKeys, allCandidateDirs: candidateDirs };
+  return { envKeyConfigured, existingPaths, userCandidateKeys, passwdCandidateKeys, allCandidateDirs: candidateDirs };
 }
 
 type OsSandboxKind = "none" | "bwrap" | "seatbelt";
@@ -498,7 +519,8 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
 
   // Untrusted author scripts run arbitrary Node/Python code and must never be able to read OR
   // create any evaluator receipt key (via ZEROLANG_KEY_FILE or default ~/.zerolang/key).
-  // Collect all reachable key paths across ZEROLANG_KEY_FILE, homedir(), HOME, and /etc/passwd:
+  // Collect all reachable key paths across ZEROLANG_KEY_FILE, homedir(), HOME, USERPROFILE, and
+  // the homes /etc/passwd declares:
   //   1. Always refuse if any existing or candidate receipt key location lies inside the project root.
   //   2. Probe for an OS-enforced filesystem sandbox (bubblewrap on Linux, sandbox-exec on macOS)
   //      that hides/denies all receipt key paths and directories from the child process.
@@ -507,8 +529,9 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
   const keyAudit = collectReachableReceiptKeyPaths();
   // Only existing receipt keys and an explicitly configured `ZEROLANG_KEY_FILE` affect read-only
   // system-dir bwrap eligibility (hypothetical nonexistent `/bin/.zerolang` dirs from `/etc/passwd`
-  // system accounts must not reject sandboxing). Candidate user key paths are checked against
-  // writable mounts and `rootReal`, and seatbelt rules deny all candidate `.zerolang` dirs.
+  // system accounts must not reject sandboxing). Every candidate key path, passwd homes included,
+  // is checked against `rootReal` and the writable mounts, and seatbelt rules deny all candidate
+  // `.zerolang` dirs.
   const existingKeyPaths: string[] = [];
   const candidateKeyPaths: string[] = [];
   const seatbeltDenyPaths: string[] = [];
@@ -549,6 +572,32 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
         ok: false,
         code: "test-script-unsafe",
         message: "refused to run author test scripts in a directory containing the evaluator receipt key location",
+        mode: "scripts",
+        root: rootReal,
+        passed: 0,
+        failed: 0,
+        durationMs: Date.now() - startedAt,
+        suites: [],
+      };
+    }
+  }
+  for (let i = 0; i < keyAudit.passwdCandidateKeys.length; i++) {
+    const kp = keyAudit.passwdCandidateKeys[i] as string;
+    candidateKeyPaths.push(kp);
+    const keyReal = resolvePathOrNearestAncestor(kp);
+    if (keyReal !== kp) {
+      candidateKeyPaths.push(keyReal);
+    }
+    // `homedir()` follows HOME, so a run with an overridden HOME leaves a passwd account's
+    // home unseen by the user-candidate checks above. The child can write anywhere under the
+    // project root, and a project root that is or contains such a home would let an author
+    // script plant a receipt key at `<home>/.zerolang/key`.
+    if (keyReal === rootReal || keyReal.startsWith(rootReal + sep)) {
+      rmSync(isolatedHome, { recursive: true, force: true });
+      return {
+        ok: false,
+        code: "test-script-unsafe",
+        message: "refused to run author test scripts in a directory containing a passwd-home evaluator receipt key location",
         mode: "scripts",
         root: rootReal,
         passed: 0,

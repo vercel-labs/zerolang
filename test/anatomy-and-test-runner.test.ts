@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -22,7 +22,7 @@ import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { discoverAnatomyProofTarget } from "../src/experimental/prove/anatomy.ts";
-import { buildBwrapPrefix, resolveNodeExecutable, runProjectTestScripts } from "../src/test-runner/scripts.ts";
+import { buildBwrapPrefix, collectReachableReceiptKeyPaths, passwdHomeKeyPaths, resolveNodeExecutable, runProjectTestScripts } from "../src/test-runner/scripts.ts";
 import { zero } from "../packages/zerolang-test/index.ts";
 import { ROOT } from "./harness.ts";
 
@@ -835,5 +835,37 @@ test("audited_syscall_primitive v2 catalog bundle forwards sealedFiles and conta
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("PR #663 thread 1: a passwd home under the project root cannot host a planted receipt key", () => {
+  // `homedir()` follows HOME, so a project run with an overridden HOME never sees the account
+  // home that /etc/passwd declares. The child can write anywhere under the project root, so a
+  // project root that is or contains that home would let an author script plant a receipt key.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "zerolang-663-passwd-")));
+  try {
+    const passwdText = `ci:x:1000:1000::${root}:/bin/sh\nsystem:x:999:999::/bin:/usr/sbin/nologin\n`;
+    assert.deepEqual(passwdHomeKeyPaths(passwdText), [join(root, ".zerolang", "key"), join("/bin", ".zerolang", "key")]);
+
+    const audit = collectReachableReceiptKeyPaths(passwdText);
+    assert.ok(
+      audit.passwdCandidateKeys.includes(join(root, ".zerolang", "key")),
+      "the passwd home key path must be audited even though HOME points elsewhere",
+    );
+    // The key path lies inside the writable project mount, so the sandbox refuses to mount it
+    // and the run fails closed instead of letting the script write the key.
+    assert.equal(
+      buildBwrapPrefix("/opt/zerolang", root, "/tmp/home", [], "linux", audit.passwdCandidateKeys),
+      null,
+      "a passwd home key path inside the project root must refuse the sandbox",
+    );
+    // A passwd home outside the project root stays harmless.
+    assert.notEqual(
+      buildBwrapPrefix("/opt/zerolang", "/tmp/some-other-project", "/tmp/home", [], "linux", [join("/bin", ".zerolang", "key")]),
+      null,
+      "a passwd home key path outside the project root must not block the sandbox",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

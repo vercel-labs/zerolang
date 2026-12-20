@@ -18,6 +18,7 @@ import type { DecodedInsn } from "../arch/insn.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import { toHex } from "./bytes.ts";
 import { verifyStructure, type LeafFacts, type Violation, type WaivedSite, type WaiverWindow } from "./bounds.ts";
+import type { FlowState } from "./domain.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
 import type { Disagreement } from "./cross-check.ts";
 import type { JumpTableContext } from "./jump-tables.ts";
@@ -100,7 +101,11 @@ function sourceLineAt(source: readonly HexLine[] | null, offset: number): number
   return line;
 }
 
-export function verifyLeaf(
+export type VerifyLeafWithStatesResult =
+  | { ok: true; result: VerifyResult; insns: DecodedInsn[]; states: FlowState[] }
+  | { ok: false; result: VerifyResult };
+
+export function verifyLeafWithStates(
   bytes: readonly number[],
   profile: LeafProfile = LEAF_PROFILE,
   callCtx: CallContext | null = null,
@@ -110,32 +115,37 @@ export function verifyLeaf(
   /** Spans, sorted by start, that approved exceptions cover. */
   waiverWindows: readonly WaiverWindow[] | null = null,
   jumpTableCtx: JumpTableContext | null = null,
-): VerifyResult {
+): VerifyLeafWithStatesResult {
+  // The profile's size limit is checked before anything else: an oversized buffer is
+  // refused without hashing it, decoding it, or walking it against the allowlist.
   if (bytes.length > profile.maxLeafBytes) {
     const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";
     return {
       ok: false,
-      code: "capacity-overflow",
-      message: "leaf is " + String(bytes.length) + " bytes; " + label + " is " + String(profile.maxLeafBytes),
-      leaf: {
-        bytes: bytes.length,
-        sha256: digest(bytes),
-        hex: "",
-        profile: profile.id,
+      result: {
+        ok: false,
+        code: "capacity-overflow",
+        message: "leaf is " + String(bytes.length) + " bytes; " + label + " is " + String(profile.maxLeafBytes),
+        leaf: {
+          bytes: bytes.length,
+          sha256: digest(bytes),
+          hex: "",
+          profile: profile.id,
+        },
+        facts: null,
+        instructions: [],
+        oracle: { used: false, name: null, checked: 0 },
+        offset: 0,
+        bytesHex: null,
+        violatedInvariant: "leaf size",
+        waived: [],
+        disagreements: [],
+        sourceTargets: null,
+        sourceLine: null,
+        intendedLabel: null,
+        intendedOffset: null,
+        actualTarget: null,
       },
-      facts: null,
-      instructions: [],
-      oracle: { used: false, name: null, checked: 0 },
-      offset: 0,
-      bytesHex: null,
-      violatedInvariant: "leaf size",
-      waived: [],
-      disagreements: [],
-      sourceTargets: null,
-      sourceLine: null,
-      intendedLabel: null,
-      intendedOffset: null,
-      actualTarget: null,
     };
   }
 
@@ -173,23 +183,29 @@ export function verifyLeaf(
       if (reversed !== null) {
         const line = sourceLineAt(source, reversed.offset);
         return {
-          ...base,
-          code: "word-order",
-          message: wordOrderMessage(line, reversed, wordOrder === "le32"),
-          offset: reversed.offset,
-          bytesHex: reversed.bytesHex,
-          violatedInvariant: "decoding",
-          sourceLine: line,
+          ok: false,
+          result: {
+            ...base,
+            code: "word-order",
+            message: wordOrderMessage(line, reversed, wordOrder === "le32"),
+            offset: reversed.offset,
+            bytesHex: reversed.bytesHex,
+            violatedInvariant: "decoding",
+            sourceLine: line,
+          },
         };
       }
     }
     return {
-      ...base,
-      code: decoded.code,
-      message: decoded.message,
-      offset: decoded.offset,
-      bytesHex: decoded.bytesHex,
-      violatedInvariant: "decoding",
+      ok: false,
+      result: {
+        ...base,
+        code: decoded.code,
+        message: decoded.message,
+        offset: decoded.offset,
+        bytesHex: decoded.bytesHex,
+        violatedInvariant: "decoding",
+      },
     };
   }
 
@@ -200,12 +216,15 @@ export function verifyLeaf(
     const verdict = profileVerdictForArch(arch, profile.id, insn);
     if (verdict.ok === false) {
       return {
-        ...base,
-        code: verdict.code,
-        message: verdict.message,
-        offset: insn.offset,
-        bytesHex: insn.bytesHex,
-        violatedInvariant: "decoding",
+        ok: false,
+        result: {
+          ...base,
+          code: verdict.code,
+          message: verdict.message,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          violatedInvariant: "decoding",
+        },
       };
     }
   }
@@ -226,23 +245,29 @@ export function verifyLeaf(
   if (structure.ok === false) {
     const bad = structure as Violation;
     return {
-      ...base,
-      code: bad.code,
-      message: bad.message,
-      offset: bad.offset,
-      bytesHex: bad.bytesHex,
-      violatedInvariant: bad.violatedInvariant,
+      ok: false,
+      result: {
+        ...base,
+        code: bad.code,
+        message: bad.message,
+        offset: bad.offset,
+        bytesHex: bad.bytesHex,
+        violatedInvariant: bad.violatedInvariant,
+      },
     };
   }
 
   const cross = crossCheckForArch(arch, bytes, decoded.insns);
   if (cross.ok === false) {
     return {
-      ...base,
-      code: cross.code,
-      message: cross.message,
-      disagreements: cross.disagreements,
-      violatedInvariant: "decoder cross-check",
+      ok: false,
+      result: {
+        ...base,
+        code: cross.code,
+        message: cross.message,
+        disagreements: cross.disagreements,
+        violatedInvariant: "decoder cross-check",
+      },
     };
   }
 
@@ -251,15 +276,18 @@ export function verifyLeaf(
     if (read.ok === false) {
       const bad = read.problem;
       return {
-        ...base,
-        code: bad.code,
-        message: bad.message,
-        offset: bad.offset,
-        violatedInvariant: "source label",
-        sourceLine: bad.line,
-        intendedLabel: bad.intendedLabel,
-        intendedOffset: bad.intendedOffset,
-        actualTarget: bad.actualTarget,
+        ok: false,
+        result: {
+          ...base,
+          code: bad.code,
+          message: bad.message,
+          offset: bad.offset,
+          violatedInvariant: "source label",
+          sourceLine: bad.line,
+          intendedLabel: bad.intendedLabel,
+          intendedOffset: bad.intendedOffset,
+          actualTarget: bad.actualTarget,
+        },
       };
     }
     base.sourceTargets = { lines: read.lines, labels: read.labels, checked: read.claims.length };
@@ -272,20 +300,23 @@ export function verifyLeaf(
     );
     if (claim !== null) {
       return {
-        ...base,
-        code: claim.code,
-        message: claim.message,
-        offset: claim.offset,
-        violatedInvariant: "source target",
-        sourceLine: claim.line,
-        intendedLabel: claim.intendedLabel,
-        intendedOffset: claim.intendedOffset,
-        actualTarget: claim.actualTarget,
+        ok: false,
+        result: {
+          ...base,
+          code: claim.code,
+          message: claim.message,
+          offset: claim.offset,
+          violatedInvariant: "source target",
+          sourceLine: claim.line,
+          intendedLabel: claim.intendedLabel,
+          intendedOffset: claim.intendedOffset,
+          actualTarget: claim.actualTarget,
+        },
       };
     }
   }
 
-  return {
+  const okResult: VerifyResult = {
     ...base,
     ok: true,
     code: "verified",
@@ -293,6 +324,26 @@ export function verifyLeaf(
     facts: structure.facts,
     oracle: { used: true, name: cross.oracle, checked: cross.checked },
   };
+  return {
+    ok: true,
+    result: okResult,
+    insns: decoded.insns,
+    states: structure.states,
+  };
+}
+
+export function verifyLeaf(
+  bytes: readonly number[],
+  profile: LeafProfile = LEAF_PROFILE,
+  callCtx: CallContext | null = null,
+  contract: RoutineContract | null = null,
+  source: readonly HexLine[] | null = null,
+  wordOrder: WordOrder = "bytes",
+  /** Spans, sorted by start, that approved exceptions cover. */
+  waiverWindows: readonly WaiverWindow[] | null = null,
+  jumpTableCtx: JumpTableContext | null = null,
+): VerifyResult {
+  return verifyLeafWithStates(bytes, profile, callCtx, contract, source, wordOrder, waiverWindows, jumpTableCtx).result;
 }
 
 export { LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE, profileById };
