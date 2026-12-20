@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
 import type { RoutineContract } from "../src/catalog/schema.ts";
@@ -8,6 +11,7 @@ import { decodeArm64Leaf } from "../src/verify/decode-arm64.ts";
 import { verifyElf, type AuthoredRange } from "../src/verify/elf.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
+import { runCli } from "./harness.ts";
 
 function wordsToBytes(words: readonly number[]): number[] {
   const out: number[] = [];
@@ -414,5 +418,108 @@ test("arm64 fuzzing: 5,000 pseudo-random A64 instruction streams and 200 mutated
     });
     assert.equal(typeof res.ok, "boolean");
     assert.equal(typeof res.code, "string");
+  }
+});
+
+test("CLI verify-elf and verify --project enforce --bti-pac required and --require-guard-gaps on arm64 ELFs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-p5-arm64-cli-"));
+  try {
+    const writeArm64Proj = (sub: string, built: { image: number[]; ranges: AuthoredRange[] }): { pdir: string; appPath: string } => {
+      const pdir = join(dir, sub);
+      mkdirSync(join(pdir, "tests"), { recursive: true });
+      const appPath = join(pdir, "app");
+      writeFileSync(appPath, Uint8Array.from(built.image));
+      writeFileSync(join(pdir, "intent.md"), "# arm64 hardened ELF test\n");
+      writeFileSync(join(pdir, "tests", "public.json"), '{"cases":[]}\n');
+      writeFileSync(
+        join(pdir, "project.json"),
+        JSON.stringify({
+          schema: "zerolang-project-v1",
+          target: "linux-aarch64",
+          abi: "zerolang-neon-arm64-v1",
+          ranges: built.ranges,
+        }),
+      );
+      return { pdir, appPath };
+    };
+
+    const good = writeArm64Proj("good", buildArm64HardenedElf({}));
+    const rElfOk = runCli([
+      "verify-elf",
+      "--elf",
+      good.appPath,
+      "--project",
+      good.pdir,
+      "--layout",
+      "standalone",
+      "--require-guard-gaps",
+      "--bti-pac",
+      "required",
+      "--json",
+    ]);
+    assert.equal(rElfOk.status, 0, rElfOk.stdout + rElfOk.stderr);
+    assert.equal((JSON.parse(rElfOk.stdout) as { ok: boolean }).ok, true);
+
+    const rProjOk = runCli([
+      "verify",
+      "--project",
+      good.pdir,
+      "--layout",
+      "standalone",
+      "--require-guard-gaps",
+      "--bti-pac",
+      "required",
+      "--json",
+    ]);
+    assert.equal(rProjOk.status, 0, rProjOk.stdout + rProjOk.stderr);
+    assert.equal((JSON.parse(rProjOk.stdout) as { ok: boolean }).ok, true);
+
+    // Negative: missing PAC feature bit fails closed on CLI `--bti-pac required`
+    const noPac = writeArm64Proj("no-pac", buildArm64HardenedElf({ featureMask: 0x1 }));
+    const rElfBad = runCli([
+      "verify-elf",
+      "--elf",
+      noPac.appPath,
+      "--project",
+      noPac.pdir,
+      "--layout",
+      "standalone",
+      "--require-guard-gaps",
+      "--bti-pac",
+      "required",
+      "--json",
+    ]);
+    assert.equal(rElfBad.status, 1, rElfBad.stdout + rElfBad.stderr);
+    assert.equal((JSON.parse(rElfBad.stdout) as { code: string }).code, "elf-bti-pac");
+
+    const rProjBad = runCli([
+      "verify",
+      "--project",
+      noPac.pdir,
+      "--layout",
+      "standalone",
+      "--require-guard-gaps",
+      "--bti-pac",
+      "required",
+      "--json",
+    ]);
+    assert.equal(rProjBad.status, 1, rProjBad.stdout + rProjBad.stderr);
+    assert.equal((JSON.parse(rProjBad.stdout) as { code: string }).code, "elf-bti-pac");
+
+    // Negative: invalid --bti-pac value -> usage error (exit 2)
+    const rUsage = runCli([
+      "verify-elf",
+      "--elf",
+      good.appPath,
+      "--project",
+      good.pdir,
+      "--layout",
+      "standalone",
+      "--bti-pac",
+      "strict",
+    ]);
+    assert.equal(rUsage.status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
