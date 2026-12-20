@@ -568,5 +568,5 @@ writes the XOR byte. Because x86-64 data watchpoints trap after the writing inst
 | --- | --- | --- |
 | Standalone leaves | 1, 2, 3, 4, 6, 9 (`sum.hex`) | Verified under `zerolang-leaf-v1` and checked by `test/docs-examples.test.ts` |
 | Direct catalog call | 5 (`leaf_find_nl`) | Verified under `zerolang-leaf-v1` with `--calls calls.json` against `catalog/core/find_byte@0.0.0/contract.json` |
-| Whole-program ELF64 | 7 (`xor.elf`), 9 (`--watch-addr`) | Unverified (`verified: false`). No whole-program verifier exists |
+| Whole-program ELF64 | 7 (`xor.elf`), 9 (`--watch-addr`) | Executed directly with `run-elf` (`verified: false` because `run-elf` does not invoke `verify-elf`). Verify static ELF64 images with `zero verify-elf` or `zero verify` |
 | Fault triage | 8 (`oob.hex`) | Refused by `verify-leaf` (`illegal-memory-access`). Executed only with `--unverified` (`verified: false`) |

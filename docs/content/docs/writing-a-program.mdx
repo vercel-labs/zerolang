@@ -29,8 +29,10 @@ and the `write` command to run next.
 bytes, the intent, and the cases together. Its report lists each case result. Nothing is published
 when a byte is refused or a case fails.
 
-The range stays at file offset 4096 with a capacity of 128 bytes. The bytes may be shorter or longer
-than the starter's, up to the capacity.
+The range stays at file offset 4352 (`0x1100`, right after the pinned startup envelope at `0x1000`)
+with a capacity of 128 bytes. Pass `--template elf64-pie-arm64` to `zero new` for a Linux AArch64
+project, or `--template elf64-pie-cet` for a CET-hardened x86-64 project. The bytes may be shorter
+or longer than the starter's, up to the capacity.
 
 The first write also replaces the skeleton's intent and cases, because they describe the starter.
 After that revision the criteria are frozen: a later change is `zero edit`, which replaces a span of
@@ -39,11 +41,11 @@ at an earlier revision and restores the criteria stored with it.
 
 ## The leaf ABI
 
-| Register | On entry | On return |
-| --- | --- | --- |
-| `rdi` | input pointer, read-only | unchanged |
-| `rsi` | input length, 0 to 4096 | unchanged |
-| `rax` | undefined | the integer the program returns |
+| Register (x86-64) | Register (AArch64) | On entry | On return |
+| --- | --- | --- | --- |
+| `rdi` | `x0` | input pointer, read-only | unchanged on x86-64 |
+| `rsi` | `x1` | input length, 0 to 4096 | unchanged |
+| `rax` | `x0` | undefined | the integer the program returns |
 
 Read only `buf[0 .. len-1]`, through a register that still holds the input pointer. Return with
 `ret` on every path. The leaf is at most 128 bytes, and the verifier proves the subset, the control
@@ -75,8 +77,9 @@ zero run-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --st
 ```
 
 `verify-leaf` decodes the file twice and proves the subset, the control flow, the bounds, and the
-loops. `run-leaf` verifies the same bytes and runs them in the isolated guest; for the input `abc`
-the report holds `"resultDec": "294"`.
+loops. `run-leaf` verifies the same bytes and runs them in the isolated guest. For the input `abc`,
+the report holds `"resultDec": "294"`. For Linux AArch64, pass `--target linux-aarch64` to both
+commands.
 
 ## Start from a catalog routine
 

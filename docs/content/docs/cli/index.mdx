@@ -10,10 +10,12 @@ related:
 ---
 
 One binary, `zero`, runs the static verifier, the catalog validator, the isolated Linux guest
-runner, the profiler, and the project revision store. The same source (`src/cli.ts`) runs under
-Node 24 as `node src/cli.ts` and as the `scriptc --strict` binary `dist/zero` built by
-`pnpm run build`. The binary looks for `dist/guest-exec` beside itself, because `zero test` and
-the host commands run code through that helper.
+runner, the built-in AArch64 emulator, the built-in WebAssembly interpreter, the profiler, and the
+project revision store. The same source (`src/cli.ts`) runs under Node 24 as `node src/cli.ts` and
+as the `scriptc --strict` binary `dist/zero` built by `pnpm run build`. The binary looks for
+`dist/guest-exec` beside itself for native Linux execution. Linux AArch64 leaves and static ELF64
+images run on the built-in AArch64 emulator when `guest-exec` is absent, and WebAssembly modules run
+on the built-in interpreter.
 
 ## Command index
 
@@ -48,11 +50,25 @@ the host commands run code through that helper.
 | `zero receipt` | | [Project commands](/docs/cli/project-commands) | Re-derives the current receipt and checks its authentication |
 | `zero rollback` | | [Project commands](/docs/cli/project-commands) | Points the project at an earlier revision |
 | `zero offset propose` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Reports the displacements a length-changing edit breaks, read-only |
-| `zero pack` | | this page | Writes exact raw bytes from an authored `.hex` file to `--out` |
+| `zero pack` | | [WebAssembly hex tools](/docs/wasm/hex-tools) | Writes exact raw bytes from an authored `.hex` file to `--out` |
 | `zero skills` | | this page | Prints the skill this build ships, or lists and locates it |
+| `zero validate-wasm` | | [WebAssembly commands](/docs/wasm/commands) | Validates a WebAssembly Core and SIMD module against a target and profile |
+| `zero trace` | | [WebAssembly commands](/docs/wasm/commands) | Steps and traces a `.wasm` module on the built-in interpreter |
+| `zero verify-wasm-leaf` | | [WebAssembly commands](/docs/wasm/commands) | Statically verifies a wasm32 leaf or module under a profile |
 
 `--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
 `create` also answers to `init`, and `observe` also answers to `read`.
+
+### Experimental commands (opt-in)
+
+Two experimental feature sets ship behind `--experimental=<name>` or `ZERO_EXPERIMENTAL=<name>`.
+Without an opt-in, they are inactive and exit 2 as unknown commands. Experimental commands may
+change or be removed without a major release.
+
+| Feature | Commands and options | Scope |
+| --- | --- | --- |
+| `--experimental=hex-index` | `zero index`, `zero search`, `zero slice`, `--scope` on check commands | Read-only indexing, search, slicing, and scoped check output across `linux-x86_64`, `linux-aarch64`, and `wasm32` (`docs/experimental/hex-index.md`) |
+| `--experimental=prove` | `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, `zero prove` | Check, render, concretely evaluate, and prove `zerolang-spec-v1` specs for `linux-x86_64` and `wasm32` (`docs/experimental/prove.md`) |
 
 ## Exit codes
 
@@ -100,69 +116,108 @@ Without `--json`, `zero --version` prints one line, `zero 0.14.0 (linux-x86_64)`
 
 ## Flag index
 
-Every command accepts `--json`, whether or not it changes anything. These are the 56 long option
-strings the binary parses. `--version` and `--help` are commands in the first position, not flags
-that a command takes after its name.
+Every command accepts `--json`, whether or not it changes anything. `--version` and `--help` are
+commands in the first position, not flags that a command takes after its name.
 
 | Flag | Commands |
 | --- | --- |
+| `--abi` | `create` |
 | `--all` | `skills get` |
 | `--allow-no-namespaces` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
 | `--allow-syscalls` | `run-elf`, `fuzz` |
+| `--arg` | `trace`, `profile --wasm` |
 | `--argv` | `run-elf`, `fuzz` |
 | `--at` | `offset propose` |
 | `--base` | `lint-offsets`, `lint` |
-| `--break-offset` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--break-offset` | `run-leaf`, `trace-leaf`, `run-elf`, `trace` |
+| `--break-pc` | `trace` |
 | `--bundle` | `catalog place` |
-| `--caller-va` | `verify-leaf` |
-| `--calls` | `verify-leaf` |
+| `--caller-va` | `verify-leaf`, `infer-contract` |
+| `--calls` | `verify-leaf`, `infer-contract`, `verify-wasm-leaf` |
+| `--cet` | `verify`, `verify-elf` |
 | `--check` | `fmt` |
 | `--code` | `run-leaf`, `trace-leaf` |
 | `--code-hex` | `run-leaf`, `trace-leaf` |
-| `--contract` | `catalog validate` |
+| `--code-va` | `verify-leaf` |
+| `--contract` | `catalog validate`, `verify-leaf` |
 | `--cpu-ms` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
-| `--dir` | `catalog validate`, `catalog verify` |
-| `--elf` | `run-elf`, `fuzz` |
+| `--dir` | `catalog validate`, `catalog verify`, `test --scripts` |
+| `--elf` | `verify-elf`, `run-elf`, `fuzz` |
+| `--executable` | `pack` |
 | `--expected` | `edit`, `offset propose` |
-| `--file` | `verify-leaf`, `profile`, `lint-offsets`, `fmt`, `lint`, `offset propose` |
+| `--experimental` | top-level opt-in (`--experimental=<name>`) |
+| `--file` | `verify-leaf`, `infer-contract`, `validate-wasm`, `verify-wasm-leaf`, `profile`, `lint-offsets`, `fmt`, `lint`, `offset propose`, `pack` |
 | `--fixture-dir` | `run-elf`, `fuzz` |
 | `--flow` | `observe` |
-| `--help` | `first argument only` |
-| `--hex` | `verify-leaf` |
+| `--fuel` | `trace`, `fuzz --wasm`, `profile --wasm` |
+| `--full` | `verify` |
+| `--func` | `verify-wasm-leaf` |
+| `--fuzz-argv` | `fuzz` |
+| `--fuzz-file` | `fuzz` |
+| `--fuzz-report` | `audit` |
+| `--help` | first argument only |
+| `--hex` | `verify-leaf`, `infer-contract`, `validate-wasm`, `trace`, `verify-wasm-leaf` |
+| `--id` | `infer-contract` |
+| `--indirect-targets` | `verify`, `verify-elf` |
 | `--intent-file` | `create`, `new`, `write` |
+| `--invoke` | `trace`, `fuzz --wasm`, `profile --wasm` |
 | `--iterations` | `fuzz` |
-| `--json` | `every command` |
+| `--json` | every command |
+| `--layout` | `verify`, `verify-elf` |
 | `--leaf` | `create`, `new`, `write` |
 | `--leaf-file` | `write` |
 | `--leaf-hex` | `write` |
 | `--load-va` | `profile` |
+| `--max-bss-bytes` | `verify`, `verify-elf` |
 | `--max-code` | `run-elf`, `fuzz` |
+| `--max-depth` | `trace`, `fuzz --wasm`, `profile --wasm` |
 | `--max-input` | `run-elf`, `fuzz` |
-| `--max-steps` | `run-leaf`, `trace-leaf` |
+| `--max-memory` | `trace`, `fuzz --wasm`, `profile --wasm` |
+| `--max-steps` | `run-leaf`, `trace-leaf`, `trace` |
+| `--mem-dump` | `trace` |
+| `--mem-write` | `trace` |
+| `--memory-pages` | `verify-wasm-leaf` |
 | `--new` | `edit`, `offset propose` |
+| `--no-memory-events` | `trace` |
 | `--no-shrink` | `fuzz` |
+| `--no-simd` | `validate-wasm` |
 | `--offset` | `edit` |
+| `--out` | `pack` |
+| `--output-dir` | `run-elf` |
+| `--overrides` | `infer-contract` |
+| `--params` | `verify-wasm-leaf` |
 | `--perf-input` | `profile` |
 | `--predict` | `trace-leaf` |
-| `--project` | `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose`, `catalog place` |
-| `--range` | `create`, `observe`, `edit`, `write`, `test`, `offset propose`, `catalog place` |
+| `--profile` | `verify-leaf`, `infer-contract`, `validate-wasm`, `verify-wasm-leaf` |
+| `--project` | `verify`, `audit`, `verify-elf`, `fuzz`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose`, `catalog place` |
+| `--range` | `verify`, `audit`, `create`, `observe`, `edit`, `write`, `test`, `offset propose`, `catalog place` |
+| `--require-guard-gaps` | `verify`, `verify-elf` |
+| `--require-padded` | `validate-wasm` |
+| `--results` | `verify-wasm-leaf` |
+| `--rodata-hex` | `verify-leaf` |
+| `--rodata-va` | `verify-leaf` |
 | `--rss-bytes` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
+| `--scripts` | `test` |
 | `--seed` | `fuzz` |
 | `--show` | `fuzz` |
-| `--source` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
+| `--source` | `verify`, `audit`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `trace`, `profile --wasm` |
 | `--stack-bytes` | `run-elf`, `fuzz` |
-| `--stdin` | `run-leaf`, `trace-leaf`, `run-elf` |
-| `--stdin-hex` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--stack-top` | `trace` |
+| `--stdin` | `run-leaf`, `trace-leaf`, `run-elf`, `trace`, `profile --wasm` |
+| `--stdin-hex` | `run-leaf`, `trace-leaf`, `run-elf`, `trace`, `profile --wasm` |
 | `--stdin-seed` | `fuzz` |
 | `--stdout-cap` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
+| `--target` | `verify-leaf`, `infer-contract`, `validate-wasm`, `verify-wasm-leaf`, `run-leaf`, `trace-leaf`, `create`, `new`, `fmt`, `lint`, `lint-offsets`, `lsp`, `offset propose` |
 | `--template` | `create`, `new` |
 | `--tests-file` | `create`, `new`, `write` |
-| `--timeout-ms` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
+| `--timeout-ms` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `trace`, `profile --wasm` |
 | `--timings` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--to` | `rollback` |
 | `--top` | `profile` |
 | `--unverified` | `run-leaf`, `trace-leaf` |
-| `--version` | `first argument only` |
+| `--version` | first argument only |
+| `--wasm` | `validate-wasm`, `trace`, `verify-wasm-leaf`, `fuzz`, `profile` |
+| `--watch` | `trace` |
 | `--watch-addr` | `run-leaf`, `trace-leaf`, `run-elf` |
 
 `-v` and `-h` are the only single-dash forms. A project or evaluator command also takes a value
@@ -199,12 +254,13 @@ printing nothing. `zero skills get <name>` for a name the directory does not hol
 
 - [Language server](/docs/cli/lsp): `lsp`, its methods, the hover it answers, and the offset
   previews it offers.
-- [Verifier and catalog commands](/docs/cli/verifier-and-catalog): `verify-leaf`, `verify-elf`,
-  `catalog validate`, `catalog verify`, `catalog place`, `lint-offsets`, `fmt`, `lint`,
-  `offset propose`.
+- [Verifier and catalog commands](/docs/cli/verifier-and-catalog): `verify`, `audit`, `verify-leaf`,
+  `infer-contract`, `verify-elf`, `catalog validate`, `catalog verify`, `catalog place`,
+  `lint-offsets`, `fmt`, `lint`, `offset propose`.
 - [Host execution commands](/docs/cli/host-execution): `run-leaf`, `trace-leaf`, `run-elf`, `profile`.
-- [Fuzzing](/docs/cli/fuzzing): `fuzz`.
-- [Project commands](/docs/cli/project-commands): `create`, `observe`, `edit`, `write`, `test`,
+- [Fuzzing](/docs/cli/fuzzing): `fuzz` (`--elf`, `--project`, `--wasm`).
+- [Project commands](/docs/cli/project-commands): `new`, `create`, `observe`, `edit`, `write`, `test`,
   `revisions`, `receipt`, `rollback`.
+- [WebAssembly commands](/docs/wasm/commands): `validate-wasm`, `trace`, `verify-wasm-leaf`.
 - [Failure and refusal codes](/docs/reference/failure-codes): every code, its exit status, and the
   condition that produces it.

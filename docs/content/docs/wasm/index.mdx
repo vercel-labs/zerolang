@@ -138,12 +138,17 @@ refuses `v128` instructions even under a profile that allows them.
   (`--file`).
 - `trace` takes a `.wasm` file or the whole module as hex (`--hex`).
 - `verify-wasm-leaf` takes a `.wasm` file, or one function body as hex (`--hex`) or as a framed hex
-  source (`--file`). A whole module read as a body is refused, so a module goes in with `--wasm`.
-- `fuzz` and `profile` do not take a `.wasm` module in this build. `zero fuzz --wasm` and
-  `zero profile --wasm` are refused as usage errors with exit code 2. `zero fuzz` takes `--elf`
-  and `zero profile` takes `--file` with `--perf-input`, both for a native image.
+  source (`--file`), checking the instruction allowlist, bounded loops, direct and indirect calls,
+  reference types, memory sub-regions, WASI memory effects, `memory.grow`, and 32-bit wrap bounds. A
+  whole module read as a body is refused, so a module goes in with `--wasm`.
+- `zero fuzz --wasm <path>` fuzzes a `.wasm` module on the built-in interpreter with deterministic
+  seeding, crash shrinking, and `--source` line mapping.
+- `zero profile --wasm <path>` profiles a `.wasm` module on the built-in interpreter, reporting
+  per-function, per-opcode, and per-byte-offset step counts.
 - `fmt`, `lint`, `lint-offsets`, and `offset propose` read and check a wasm32 hex source when
   `--target wasm32-core`, `wasm32-wasi`, or `wasm32-browser` names the target.
+- Opt-in `--experimental=prove prove --target wasm32` emits SMT-LIB2 verification conditions for
+  wasm32 routines (`docs/experimental/prove.md`).
 - The project commands (`new`, `create`, `write`, `edit`, `test`, `receipt`, `rollback`) do not work
   on a wasm32 target yet. `zero new --template wasm32-core` and
   `zero create --target wasm32-core` refuse with exit code 1 and code `target-not-implemented`,

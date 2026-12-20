@@ -1,7 +1,7 @@
 ---
 title: Verifier, catalog and offset commands
-description: Flags, JSON report fields, and examples for zero verify-leaf, zero verify-elf, zero catalog validate, zero catalog verify, zero catalog place, zero lint-offsets, zero fmt, zero lint and zero offset propose
-summary: Static leaf and whole-image verification, direct call-contract checking, source-line mapping, catalog bundle validation, ruler and branch-comment checks, and the displacements a length-changing edit breaks.
+description: Flags, JSON report fields, and examples for verify, audit, verify-leaf, infer-contract, verify-elf, catalog validate, catalog verify, catalog place, lint-offsets, fmt, lint, and offset propose
+summary: Whole-project verification, exception auditing, contract inference, leaf and ELF64 verification, catalog bundle validation and placement, ruler and lint checks, and read-only displacement proposals across x86-64 and AArch64.
 related:
   - /docs/cli
   - /docs/cli/host-execution
@@ -9,19 +9,80 @@ related:
   - /docs/reference/failure-codes
 ---
 
-All five commands run statically inside the binary and write no file. None starts a guest.
-`verify-elf` and `offset propose` open a project, and both only read it.
+These commands run statically inside the binary and write no file (except `fmt` without `--check`
+and `catalog place`, which publishes a revision). `verify`, `audit`, `verify-elf`, and
+`offset propose` open a project read-only.
+
+## `zero verify`
+
+Verifies a whole project in one command (`linux-x86_64` or `linux-aarch64`):
+
+1. Checks the ELF64 container when `app` carries an ELF64 header (`W^X`, non-executable stack,
+   pinned startup envelope, trap padding, guard gaps, x86-64 CET or AArch64 BTI/PAC notes, and
+   derived syscalls).
+2. Verifies every authored range against its profile, skipping unchanged ranges already covered by
+   an authenticated receipt unless `--full` is passed.
+3. Re-verifies every placed catalog bundle against its catalog digest and contract.
+4. Audits `exceptions.json` and inline `@unsafe` source markers, waiving a range failure only when
+   an approved, non-stale exception matches `(range_id, offset, kind)` and the code is overridable.
+5. Optionally runs `zero lint` when `--source <hex>` is supplied.
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--project <dir>` | yes | The project directory to verify |
+| `--source <hex>` | no | Hex source file for inline `@unsafe` reconciliation and optional lint |
+| `--range <id>` | no | Range id associated with `--source` |
+| `--layout <envelope\|standalone>` | no | ELF64 layout mode (default `envelope`) |
+| `--max-bss-bytes <n>` | no | Upper bound on ELF64 `.bss` size |
+| `--cet <optional\|required>` | no | Require `PT_GNU_PROPERTY` hardware control-flow notes (IBT+SHSTK on x86-64, BTI+PAC on AArch64) |
+| `--require-guard-gaps` | no | Require 4 KiB unmapped guard gaps between ELF64 loadable segments |
+| `--indirect-targets <va,...>` | no | Comma-separated virtual addresses allowed as indirect targets |
+| `--full` | no | Force full re-verification of every range instead of using receipt-backed caching |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+## `zero audit`
+
+Audits a project's `exceptions.json` (`zerolang-exceptions-v1`) and inline `@unsafe` markers against
+live image bytes in `app`. It checks every exception's range, byte bounds, live `bytes_sha256`, span
+cap, and `max_exceptions` budget ratchet, flags stale or unapproved entries, and reports
+`exception-unnecessary` when an exception covers a site the verifier already proves safe.
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--project <dir>` | yes | The project directory to audit |
+| `--source <hex>` | no | Hex source file whose `@unsafe` markers are reconciled against `exceptions.json` |
+| `--range <id>` | no | Range id associated with `--source` |
+| `--fuzz-report <json>` | no | Report from `zero fuzz --project`, populating `fuzz_hits` per exception |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+## `zero infer-contract`
+
+Infers and verifies a `zerolang-contract-v1` signature from machine-code bytes (`linux-x86_64` or
+`linux-aarch64`), reporting the inferred `contract`, `facts`, and `oracle` verdict.
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--hex "<hex>"` | one of `--hex` or `--file` | Machine-code bytes as hex |
+| `--file <path>` | one of `--hex` or `--file` | Framed hex source file |
+| `--target <id>` | no | `linux-x86_64` (default) or `linux-aarch64` |
+| `--profile <id>` | no | Verifier profile id |
+| `--id <domain/name>` | no | Contract identifier (defaults to `inferred/routine`) |
+| `--overrides <path>` | no | JSON file overriding inferred parameter or return bounds |
+| `--calls <path>` | no | Call-target table for routines containing direct calls |
+| `--caller-va <int\|0xhex>` | no | Caller virtual address for resolving direct calls |
+| `--json` | no | Accepted. The command always prints JSON. |
 
 ## `zero verify-leaf`
 
-Verifies one x86-64 leaf against `zerolang-leaf-v1`. The profile allows at most 128 bytes, 20
-instruction classes, a reducible control-flow graph, bounded loops, bounded loads and stores, and
-direct `call rel32` sites that a call table names.
+Verifies one `linux-x86_64` or `linux-aarch64` leaf against its ISA profile (`zerolang-leaf-v1` by
+default for x86-64, `zerolang-leaf-arm64-v1` by default for AArch64). Extended profiles include
+`zerolang-func-v2`, `zerolang-simd-v1`, `zerolang-module-v1`, `zerolang-avx2-v1`, and
+`zerolang-avx512-v1` on x86-64, and `zerolang-neon-arm64-v1` on AArch64.
 
-Decoding and the allowlist are separate steps. The decoder reads every form it knows, and the
-frozen v1 profile then decides whether the leaf may contain what was decoded. A byte the decoder
-cannot account for fails as `undecodable`. A decoded instruction outside the profile fails as
-`opcode-not-allowed`, with the reason.
+Decoding and the allowlist are separate steps. The decoder reads every form it knows, and the active
+profile then decides whether the leaf may contain what was decoded. A byte the decoder cannot account
+for fails as `undecodable`. A decoded instruction outside the profile fails as `opcode-not-allowed`,
+with the reason.
 
 ### `verify-leaf` flags
 
@@ -29,8 +90,14 @@ cannot account for fails as `undecodable`. A decoded instruction outside the pro
 | --- | --- | --- |
 | `--hex "<hex>"` | one of `--hex` or `--file` | The bytes, as spaced hex pairs or as instruction-framed lines. Text after `;` or `#` on a line is a comment. A line may declare `word-order: bytes` or `word-order: le32` in a comment |
 | `--file <path>` | one of `--hex` or `--file` | A hex file. The report then also carries a `source` object for the refused offset. |
-| `--calls <path>` | no | A call-target table. Without it, a `call rel32` is refused because its target cannot be resolved. |
+| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or a `wasm32-*` target |
+| `--profile <id>` | no | Verifier profile id for the selected target |
+| `--contract <path>` | no | Verify the routine against a `zerolang-contract-v1` JSON contract |
+| `--calls <path>` | no | A call-target table. Without it, a direct call is refused because its target cannot be resolved. |
 | `--caller-va <int\|0xhex>` | no | The caller's address, as a non-negative decimal or a `0x` value. Overrides `caller_va` in the table. |
+| `--rodata-hex "<hex>"` | no | Read-only data bytes for constant jump-table verification |
+| `--rodata-va <int\|0xhex>` | no | Virtual address of `--rodata-hex` |
+| `--code-va <int\|0xhex>` | no | Virtual address of the code range for constant jump-table verification |
 | `--json` | no | Accepted. The command always prints JSON. |
 
 Passing both `--hex` and `--file`, passing neither, an unreadable file, or a bad `--caller-va`
@@ -194,8 +261,13 @@ of every segment, and it enforces `docs/artifact-contract.md` §2. It runs nothi
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
-| `--elf <path>` | yes | The image. |
+| `--elf <path>` | yes | The ELF64 image (`EM_X86_64` or `EM_AARCH64`). |
 | `--project <dir>` | yes | The project whose ranges and catalog placements the image is checked against. |
+| `--layout <envelope\|standalone>` | no | Default `envelope` requires the pinned startup envelope. `standalone` verifies whole programs with no v1 envelope. |
+| `--max-bss-bytes <n>` | no | Maximum `.bss` span allowed in writable segments. |
+| `--cet <optional\|required>` | no | Hardware control-flow enforcement (`PT_GNU_PROPERTY` IBT+SHSTK and `endbr64` on x86-64, BTI+PAC on AArch64). |
+| `--require-guard-gaps` | no | Require 4 KiB unmapped gaps between loadable segments. |
+| `--indirect-targets <va,...>` | no | Comma-separated virtual addresses permitted for indirect transfers. |
 | `--json` | no | Accepted. The command always prints JSON. |
 
 The project's `ranges` are the model-authored ranges. Its optional `catalog_ranges` list holds the
@@ -207,24 +279,29 @@ as a catalog range, and refuses a disagreement between the two as `elf-region`.
 
 ### Checks
 
-- The header is ELF64 little-endian x86_64, `ET_EXEC` or static PIE `ET_DYN`, with `e_ehsize` 64
-  and `e_phentsize` 56.
+- The header is ELF64 little-endian `EM_X86_64` or `EM_AARCH64`, `ET_EXEC` or static PIE `ET_DYN`,
+  with `e_ehsize` 64 and `e_phentsize` 56.
 - No `PT_INTERP`, no `PT_DYNAMIC`, and no `SHT_REL` or `SHT_RELA` section.
 - Every `PT_LOAD` is readable and strictly `W^X`. A segment that is writable and executable is
-  `elf-wx`. Segments are page-aligned and do not overlap in memory or in the file.
+  `elf-wx`. Segments are page-aligned and do not overlap in memory or in the file. With
+  `--require-guard-gaps`, adjacent loadable segments must leave at least a 4 KiB unmapped gap.
 - One `PT_GNU_STACK` exists without `PF_X`.
 - In default `--layout envelope` mode, `e_entry` is the pinned startup envelope (`0x401000` and 141
-  bytes for `ET_EXEC`, or image-relative `0x1000` and 147 RIP-relative bytes for static PIE
-  `ET_DYN`). The verifier hashes the envelope bytes from the image and checks both the bytes and the
-  SHA-256 digest against the pin, plus a writable scratch segment covering `[vaddr+0x1000, vaddr+0x3000)`.
+  bytes for x86-64 `ET_EXEC`, `0x1000` and 147 RIP-relative bytes for x86-64 static PIE `ET_DYN`, or
+  `0x1000` and 160 bytes for AArch64 static PIE `ET_DYN`). The verifier hashes the envelope bytes
+  from the image and checks both the bytes and the SHA-256 digest against the pin, plus a writable
+  scratch segment.
 - Every byte of the executable segment is covered by the envelope, an authored range, a catalog
-  range, or `0xCC` padding. An uncovered byte becomes `elf-coverage`, and a non-`0xCC` byte past a
-  range's used length becomes `elf-padding`.
+  range, or trap padding (`0xCC` on x86-64, `00 00 20 d4` `brk #0` on AArch64). An uncovered byte
+  becomes `elf-coverage`, and a non-trap byte past a range's used length becomes `elf-padding`.
 - The used bytes of every authored range decode as instructions. Bytes that do not frame as
   instructions are `elf-inline-data`.
-- A raw `syscall` (`0f 05`) appears only in the envelope or in a catalog range whose contract mode
-  is `audited_syscall_primitive` with a `syscall:*` side effect. Anywhere else, including an
-  authored range, it is `elf-syscall`. `sysenter` is refused everywhere.
+- A raw syscall instruction (`syscall` `0f 05` on x86-64, `svc` on AArch64) appears only in the
+  envelope or in a catalog range whose contract mode is `audited_syscall_primitive` with a
+  `syscall:*` side effect. Anywhere else, including an authored range, it is `elf-syscall`.
+  `sysenter`, `hvc`, and `smc` are refused everywhere.
+- With `--cet required`, `PT_GNU_PROPERTY` must advertise IBT and SHSTK (plus an `endbr64` entry) on
+  x86-64 (`elf-cet`), or BTI and PAC on AArch64 (`elf-bti-pac`).
 
 ### Report
 
@@ -262,10 +339,11 @@ $ zero catalog validate --dir catalog/core/find_byte@0.0.0
   "message": "catalog bundle valid",
   "id": "core/find_byte",
   "version": "0.0.0",
-  "bundleDigest": "sha256:012678448c1a3b874d8f8079f7b5b24f54ecf7cae917d1f079eeaea8f973ef47",
+  "kind": "routine",
+  "bundleDigest": "sha256:d540e9602a450f7fac1abeee218bc6a41189a745cfbf96b4950cbb075a63bd4d",
   "codeSha256": "sha256:f89bc455c3cc01ed81770bc68ce9cc1851af2512d440c753f79068a1b4c6ff92",
   "codeBytes": 21,
-  "checkedFiles": 7,
+  "checkedFiles": 6,
   "errors": []
 }
 ```
@@ -324,8 +402,8 @@ pointer, a nonzero value in another register, or a file descriptor the guest doe
 case is never counted as a pass. A case that disagrees with its expectation is a refusal:
 `ok` false, `code` `case-failed`, and the first failing case name and detail in `message`.
 
-A host that cannot run the helper at all runs no case and says so in `cases.host`; the static verdict
-stands on its own.
+A host that cannot run the helper at all runs no case and says so in `cases.host`. The static
+verdict stands on its own.
 
 ### `catalog verify` output
 
@@ -419,6 +497,7 @@ view](/docs/program-format/byte-view) states the ruler and comment rules it comp
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `--file <path>` | yes | The hex source to check |
+| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` |
 | `--base <n>` | no | The ruler's origin, in decimal or `0x` hex. Defaults to the offset of the first ruler's own line |
 | `--json` | no | Accepted. The command always prints JSON. |
 
@@ -512,6 +591,7 @@ leave the output alone.
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `--file <path>` | yes | The hex source to format |
+| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` |
 | `--check` | no | Write nothing. Report `not-formatted` at exit 1 when a write would change the file |
 | `--json` | no | Accepted. The command always prints JSON. |
 
@@ -607,6 +687,7 @@ a comment.
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `--file <path>` | yes | The hex source to check |
+| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` |
 | `--base <n>` | no | The ruler's origin, in decimal or `0x` hex, as `lint-offsets` takes it |
 | `--json` | no | Accepted. The command always prints JSON. |
 
@@ -707,6 +788,7 @@ reads the range and reports.
 | --- | --- | --- |
 | `--project <dir>` and `--range <id>` | one of this pair or `--file` | The range to read. Its used bytes are the window |
 | `--file <path>` | one of this pair or `--project` | A hex file. The `; code:` span that holds `--at` is the window |
+| `--target <id>` | no | Target architecture for `--file`: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` |
 | `--at <n>` | yes | The offset the replacement starts at, in decimal or `0x` hex. It must be an instruction boundary |
 | `--expected "<hex>"` | yes | The bytes the replacement replaces. They must be whole instructions and must match the window. An empty value inserts `--new` at `--at` |
 | `--new "<hex>"` | yes | The replacement bytes, of any length. An empty value removes the expected bytes |

@@ -140,23 +140,38 @@ caller runs with a contract attached.
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `elf-malformed` | <Num>1</Num> | The image header, program header table, or section header table is truncated or malformed |
-| `elf-machine` | <Num>1</Num> | `e_machine` is not x86_64 |
-| `elf-type` | <Num>1</Num> | `e_type` is not `ET_EXEC` |
+| `elf-machine` | <Num>1</Num> | `e_machine` is not `EM_X86_64` or `EM_AARCH64` |
+| `elf-type` | <Num>1</Num> | `e_type` is not `ET_EXEC` or static PIE `ET_DYN` |
 | `elf-program-header` | <Num>1</Num> | A program header has a type this profile does not define |
-| `elf-interpreter`, `elf-dynamic`, `elf-dynamic-base` | <Num>1</Num> | The image asks for an interpreter, carries a dynamic section, or is `ET_DYN` |
+| `elf-interpreter`, `elf-dynamic` | <Num>1</Num> | The image asks for an interpreter or carries a dynamic section |
 | `elf-relocation` | <Num>1</Num> | A section holds relocations |
 | `elf-stack` | <Num>1</Num> | `PT_GNU_STACK` is missing or requests an executable stack |
 | `elf-wx` | <Num>1</Num> | A segment is writable and executable, or not readable |
+| `elf-guard-gap` | <Num>1</Num> | `--require-guard-gaps` is set and adjacent loadable segments lack a 4 KiB unmapped gap |
+| `elf-cet` | <Num>1</Num> | `--cet required` is set on x86-64 and `PT_GNU_PROPERTY` lacks IBT+SHSTK or the entry lacks `endbr64` |
+| `elf-bti-pac` | <Num>1</Num> | `--cet required` is set on AArch64 and `PT_GNU_PROPERTY` lacks BTI and PAC |
 | `elf-segment-unaligned`, `elf-segment-overlap`, `elf-layout` | <Num>1</Num> | A segment is not page-aligned, overlaps another, or lies outside the image |
-| `elf-entry` | <Num>1</Num> | `e_entry` is not the pinned envelope's address |
+| `elf-entry` | <Num>1</Num> | `e_entry` is not the pinned envelope's address (or outside executable text in `--layout standalone`) |
 | `elf-envelope` | <Num>1</Num> | The executable segment does not start at the envelope, or an envelope byte differs from the pinned byte |
 | `elf-region` | <Num>1</Num> | A range or catalog placement lies outside the executable segment, overlaps another, repeats an id, or has less capacity than used length |
 | `edge-into-trap` | <Num>1</Num> | A range names an allowed edge past its used length |
-| `elf-coverage` | <Num>1</Num> | An executable byte belongs to no envelope, range, or `0xCC` padding |
-| `elf-padding` | <Num>1</Num> | A byte past a range's used length is not `0xCC` |
+| `elf-coverage` | <Num>1</Num> | An executable byte belongs to no envelope, range, or trap padding |
+| `elf-padding` | <Num>1</Num> | A byte past a range's used length is not trap padding (`0xCC` on x86-64, `brk #0` on AArch64) |
 | `elf-inline-data` | <Num>1</Num> | The used bytes of an authored range do not decode as instructions |
-| `elf-syscall` | <Num>1</Num> | A raw `syscall` or `sysenter` lies outside the envelope and the audited catalog syscall ranges |
+| `elf-syscall` | <Num>1</Num> | A raw syscall instruction (`syscall`/`sysenter` on x86-64, `svc`/`hvc`/`smc` on AArch64) lies outside the envelope and audited catalog syscall ranges |
 | `project-missing`, `project-invalid` | <Num>1</Num> | The `--project` directory holds no project, or its catalog placement list will not parse |
+
+## Exception auditing (`verify` and `audit`)
+
+| Code | Exit | Condition |
+| --- | --- | --- |
+| `exception-invalid` | <Num>1</Num> | `exceptions.json` fails schema validation or uses a non-overridable failure code |
+| `exception-budget-exceeded` | <Num>1</Num> | Active exceptions exceed `max_exceptions` |
+| `exception-span-too-large` | <Num>1</Num> | An exception span exceeds the per-exception byte cap |
+| `exception-stale` | <Num>1</Num> | `bytes_sha256` in `exceptions.json` does not match the live bytes in `app` |
+| `exception-unapproved` | <Num>1</Num> | An inline `@unsafe` marker in `--source` has no matching entry in `exceptions.json` |
+| `exception-unnecessary` | <Num>1</Num> | An exception covers a site that the verifier already proves safe |
+| `exception-unused` | <Num>1</Num> | An entry in `exceptions.json` does not correspond to a failing site |
 
 ## The guest and the ELF loader
 
@@ -275,10 +290,12 @@ also carries the names that exist in `available`.
 | Code | Exit | Condition |
 | --- | --- | --- |
 | `usage` | <Num>2</Num> | A flag is missing, conflicts with another, or holds a value the command cannot use |
-| `unknown-command` | <Num>2</Num> | The first argument is not one of the 22 commands or their aliases |
+| `unknown-command` | <Num>2</Num> | The first argument is not one of the 32 stable commands (or an enabled experimental command) |
 
-Eight codes report success rather than failure: `verified` for a leaf, a project check, a case run,
-or a receipt, `valid` for a catalog bundle or contract, `profiled` for a profile report, `fuzzed`
-for a fuzz report with no crash, `offsets-match` for a hex file whose rulers and branch comments
-agree with its bytes, `lint-clean` for a hex file `zero lint` found no problem in, `format-ok` for
-a hex file already in canonical form, and `formatted` for a hex file `zero fmt` rewrote.
+Success codes include `verified` for a leaf, ELF, contract inference, project check, case run, or
+receipt, `audited` for an exception audit, `valid` for a catalog bundle, contract, or wasm module,
+`packed` for `zero pack`, `traced` for `zero trace`, `profiled` for a profile report, `fuzzed` or
+`fuzz-clean` for a fuzz report with no crash, `offsets-match` for a hex file whose rulers and branch
+comments agree with its bytes, `lint-clean` for a hex file `zero lint` found no problem in,
+`format-ok` for a hex file already in canonical form, and `formatted` for a hex file `zero fmt`
+rewrote.

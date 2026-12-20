@@ -2,7 +2,7 @@
 
 This document is normative for WebAssembly (`wasm32`) targets in zerolang. A `.wasm` artifact that does not satisfy this contract is refused rather than repaired.
 
-Native ELF64 programs remain Linux-only (`linux-x86_64`, governed by `docs/artifact-contract.md`). WebAssembly targets use the WebAssembly 1.0 binary module format (magic `00 61 73 6d`, version `01 00 00 00`, 32-bit linear memory with 65,536-byte pages).
+Native ELF64 programs remain Linux-only (`linux-x86_64` and `linux-aarch64`, governed by `docs/artifact-contract.md`). WebAssembly targets use the WebAssembly 1.0 binary module format (magic `00 61 73 6d`, version `01 00 00 00`, 32-bit linear memory with 65,536-byte pages).
 
 The no-generated-code rule in `AGENTS.md` applies without exception. Bytes in a `.wasm` image are authored directly or placed unmodified from the catalog. `zero` never assembles, compiles, synthesizes, or relocates WebAssembly instructions.
 
@@ -134,19 +134,20 @@ This build implements:
   decoder with a disagreement refused. `zero validate-wasm` reports the module facts and the first
   refusal, including `--require-padded` and a target or profile.
 - The static verifier for wasm32 functions: the profile's instruction allowlist, bounded loops,
-  direct calls against a call table, and 32-bit wrap bounds. `zero verify-wasm-leaf` takes a module,
-  a framed hex source, or one function body as hex.
+  direct calls against a call table, reference types, memory sub-regions, WASI memory effects,
+  indirect calls, `memory.grow`, and 32-bit wrap bounds. `zero verify-wasm-leaf` takes a module, a
+  framed hex source, or one function body as hex.
 - The TypeScript interpreter, which steps a module with fuel, wall-clock, memory, and call-depth
   limits. `zero trace` reports every step, the call graph, memory events, and the machine at the
   stop, and takes breakpoints, watchpoints, and a source map. Every wasm tool that maps an offset
-  to a line of `--source` (`trace`, `fuzz`, and `profile`) refuses a source whose bytes differ
-  from the module's at the first differing offset with `source-image-mismatch`, and a source
-  longer than the module with `source-length-mismatch`, before the module runs.
+  to a line of `--source` (`trace`, `fuzz --wasm`, and `profile --wasm`) refuses a source whose
+  bytes differ from the module's at the first differing offset with `source-image-mismatch`, and a
+  source longer than the module with `source-length-mismatch`, before the module runs.
 - `fmt`, `lint`, `lint-offsets`, `offset propose`, and `pack` for a wasm32 hex source, selected by
   `--target`.
-- `fuzz` and `profile` on a native image only. Neither takes a `.wasm` module with `--wasm` in this
-  build, so `zero fuzz --wasm` and `zero profile --wasm` are refused as usage errors with exit
-  code 2.
+- `zero fuzz --wasm` and `zero profile --wasm`, which fuzz and profile `.wasm` modules directly on
+  the built-in interpreter with deterministic seeding, crash shrinking, per-function and per-opcode
+  step counts, and `--source` line mapping.
 
 This build does not yet wire a wasm32 target into the project commands. `zero new --template
 wasm32-*`, `zero create --target wasm32-*`, `zero write`, `zero edit`, and `zero test` on a project

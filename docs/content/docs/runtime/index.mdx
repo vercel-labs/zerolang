@@ -9,9 +9,16 @@ related:
   - /docs/cli
 ---
 
-`guest-exec` (`native/guest-exec.c`) is a small, statically linkable C11 helper for Linux `x86_64`
-compiled alongside `zero` (`dist/guest-exec`). `zero` resolves `guest-exec` strictly from its own executable directory
-and fails closed if the helper is missing.
+`guest-exec` (`native/guest-exec.c`) is a small, statically linkable C11 helper for Linux (`x86_64`,
+and `aarch64` when compiled from source) built alongside `zero` (`dist/guest-exec`). `zero` resolves
+`guest-exec` strictly from its own executable directory and fails closed if the helper is missing
+for native x86-64 runs.
+
+For `linux-aarch64` leaves (`--target linux-aarch64`) and `EM_AARCH64` static ELF64 images, `zero`
+automatically runs on its built-in pure-TypeScript AArch64 emulator (`src/arm64/emu/`) whenever the
+host is not native Linux `aarch64` or when `guest-exec` is absent. The emulator returns the same
+JSON verdict shape, enforces `W^X` mappings, guard pages, syscall allowlists, and step/wall/RSS
+limits, and supports both `ET_EXEC` and static PIE `ET_DYN` AArch64 executables.
 
 ## Defense-in-depth isolation layers
 

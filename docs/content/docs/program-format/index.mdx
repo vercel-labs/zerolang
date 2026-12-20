@@ -56,14 +56,16 @@ executable with no `PT_INTERP`, no `PT_DYNAMIC`, zero load-time relocations, str
 
 | Property | v1 value |
 | --- | --- |
-| Target | Linux `x86_64`, ELF64, statically linked, position-independent |
+| Native targets | Linux `x86_64` and Linux `aarch64`, ELF64, statically linked, position-independent |
 | Maximum project image size | `1,048,576` bytes (`MAX_IMAGE_BYTES`) |
 | Input buffer | `stdin`, up to `4,096` bytes, passed read-only |
-| Leaf size cap | At most `128` bytes (`zerolang-leaf-v1`) |
-| Slack padding | `0xCC` across `[used_length, capacity)` on every range, including empty ranges |
-| Current envelope status | Project commands store raw range bytes (`envelope_digest: "none:unpinned"`). The pinned ELF64 startup envelope is not built yet |
+| Leaf size cap | At most `128` bytes (`zerolang-leaf-v1` and `zerolang-leaf-arm64-v1`) |
+| Slack padding | `0xCC` on x86-64 or `00 00 20 d4` (`brk #0`) on AArch64 across `[used_length, capacity)` on every range, including empty ranges |
+| Startup envelope status | Template projects (`elf64-pie`, `elf64-pie-cet`, `elf64-pie-arm64`) carry a pinned startup envelope whose digest is recorded in `envelope_digest`. Raw-range projects without an ELF64 header record `"none:unpinned"` |
 
-## Leaf ABI (`zerolang-leaf-v1`)
+## Leaf ABIs (`zerolang-leaf-v1` and `zerolang-leaf-arm64-v1`)
+
+On `linux-x86_64` (`zerolang-leaf-v1`):
 
 ```text
 rdi = const uint8_t *buf    input bytes, read-only, 0 <= rsi <= 4096
@@ -71,10 +73,20 @@ rsi = uint64_t       len
 rax = int64_t        result
 ```
 
+On `linux-aarch64` (`zerolang-leaf-arm64-v1`):
+
+```text
+x0  = const uint8_t *buf    input bytes, read-only, 0 <= x1 <= 4096
+x1  = uint64_t       len
+x0  = int64_t        result
+```
+
 - The leaf may read `buf[0 .. len - 1]` and nothing outside it.
 - No mutable globals, no heap, no allocator, no shared runtime, and no lazy binding.
-- Callee-saved registers (`rbx`, `rbp`, `r12`–`r15`) and `rsp` must be balanced on every `ret`.
-- Stack use stays inside the profile limit (`64` bytes for pushes/calls, red zone `[-128, 0)`).
+- Callee-saved registers (`rbx`, `rbp`, `r12`–`r15` on x86-64 and `x19`–`x30` on AArch64, with `x18`
+  forbidden) and the stack pointer (`rsp` or 16-byte aligned `sp`) must be balanced on every `ret`.
+- Stack use stays inside the profile limit (`64` bytes for pushes/calls, plus 128-byte red zone on
+  x86-64).
 
 ## Nine mandatory edit invariants
 

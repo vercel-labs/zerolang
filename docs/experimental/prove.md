@@ -1,4 +1,4 @@
-# Experimental `prove` (Steps L1, L2 & L3)
+# Experimental `prove`
 
 `--experimental=prove` adds read-only checking, infix rendering, bounded concrete
 evaluation, and x86-64 / wasm32 SMT functional-correctness proofs for portable
@@ -21,7 +21,7 @@ zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <pat
 - `prove` (`linux-x86_64` or `wasm32`): for `linux-x86_64`, verifies the routine with `verifyLeaf`
   under `--profile` (default `zerolang-func-v2`, refusing with `VERIFY_FAILED` /
   `prove-verify-failed` before emitting VCs or calling a solver if verification fails) and
-  decodes with `decodeLeaf`; for `wasm32`, decodes modules with `decodeWasmModule` (Core + Bulk
+  decodes with `decodeLeaf`. For `wasm32`, decodes modules with `decodeWasmModule` (Core + Bulk
   + SIMD128) and emits exact 64-bit unsigned linear-memory trap-freedom VCs. Lifts instructions
   to SMT-LIB2 over flat byte memory, fails closed on unmodeled instructions or missing loop
   invariants/ranking measures, checks non-vacuity (`sat`) plus all proof VCs (`unsat`) via `z3`
