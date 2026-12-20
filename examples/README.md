@@ -44,5 +44,7 @@ Until a full-program verifier exists, `examples/_harness.ts` checks every exampl
 ## Running the suite
 
 ```sh
-node --test examples/*/*.test.ts
+zero catalog validate --dir examples/<tool>
+zero test --scripts --dir examples/<tool>
+node --test examples/*/*.test.ts examples/*/tests/*.test.ts
 ```
