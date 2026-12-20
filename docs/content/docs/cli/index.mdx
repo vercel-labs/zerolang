@@ -19,7 +19,7 @@ the host commands run code through that helper.
 
 | Command | Aliases | Page | Summary |
 | --- | --- | --- | --- |
-| `zero --version [--json]` | `-v`, `version` | this page | Prints the version, target, leaf ABI, and contract version |
+| `zero --version [--json]` | `-v`, `version` | this page | Prints the version, host platform, target, leaf ABI, and contract version |
 | `zero --help [--json]` | `-h`, `help` | this page | Prints the usage text, or the command list as JSON |
 | `zero verify` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a whole project (ELF, ranges, exceptions, and optional source lint) |
 | `zero audit` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Audits `exceptions.json` and inline `@unsafe` markers against live image bytes |
@@ -87,7 +87,7 @@ $ echo $?
 
 ```sh
 $ zero --version --json
-{"name":"zero","version":"0.14.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"name":"zero","version":"0.14.0","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
 ```sh
@@ -95,8 +95,9 @@ $ zero --help --json
 {"name":"zero","version":"0.14.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","validate-wasm","trace","verify-wasm-leaf"]}
 ```
 
-Without `--json`, `zero --version` prints one line, `zero 0.14.0 (linux-x86_64)`, and
-`zero --help` prints the usage text for every command.
+Without `--json`, `zero --version` prints one line, `zero 0.14.0 (linux-x86_64)`, where the
+value in parentheses is the platform the binary runs on: a Windows binary prints
+`zero 0.14.0 (win32-x86_64)`. `zero --help` prints the usage text for every command.
 
 ## Flag index
 

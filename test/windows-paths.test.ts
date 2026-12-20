@@ -7,12 +7,13 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { stripDriveLetterSlash } from "../src/host/guest-exec.ts";
+import { resolvesOutside } from "../src/store/store.ts";
 import { ROOT, rootFromModuleUrl } from "./harness.ts";
 
 test("the repository root is a path, not a URL pathname", () => {
@@ -55,4 +56,56 @@ test("a path with no drive letter is left alone", () => {
 
 test("a POSIX path that starts like a drive letter keeps its slash", () => {
   assert.equal(stripDriveLetterSlash("/C:/zerolang/dist", false), "/C:/zerolang/dist");
+});
+
+test("a resolved Windows path inside the project is inside it", () => {
+  // `zero new` writes `tests\public.json`; the resolved parent is the project directory
+  // plus `\tests`, which a check written with `/` did not recognize as inside.
+  assert.equal(resolvesOutside("C:\\proj", "C:\\proj\\tests", "win32"), false);
+  assert.equal(resolvesOutside("C:\\proj", "C:\\proj", "win32"), false);
+  assert.equal(resolvesOutside("C:\\proj", "C:\\proj\\tests\\nested", "win32"), false);
+  assert.equal(resolvesOutside("C:\\", "C:\\proj\\tests", "win32"), false);
+  // A resolved path can carry either separator.
+  assert.equal(resolvesOutside("C:\\proj", "C:/proj/tests", "win32"), false);
+  assert.equal(resolvesOutside("C:/proj", "C:\\proj\\tests", "win32"), false);
+  // Windows compares a path without regard to case.
+  assert.equal(resolvesOutside("C:\\Proj", "c:\\proj\\tests", "win32"), false);
+  assert.equal(resolvesOutside("c:\\proj", "C:\\PROJ\\Tests", "win32"), false);
+});
+
+test("a resolved Windows path outside the project is outside it", () => {
+  assert.equal(resolvesOutside("C:\\proj", "C:\\proj2", "win32"), true);
+  assert.equal(resolvesOutside("C:\\proj", "C:\\proj2\\tests", "win32"), true);
+  assert.equal(resolvesOutside("C:\\proj", "C:\\proj-old\\tests", "win32"), true);
+  assert.equal(resolvesOutside("C:\\proj", "D:\\proj\\tests", "win32"), true);
+  assert.equal(resolvesOutside("C:\\proj", "C:\\", "win32"), true);
+  assert.equal(resolvesOutside("C:\\", "D:\\proj", "win32"), true);
+});
+
+test("a resolved POSIX path is compared by component and case", () => {
+  assert.equal(resolvesOutside("/tmp/proj", "/tmp/proj", "linux"), false);
+  assert.equal(resolvesOutside("/tmp/proj", "/tmp/proj/tests", "linux"), false);
+  assert.equal(resolvesOutside("/tmp/proj", "/tmp/proj2", "linux"), true);
+  assert.equal(resolvesOutside("/tmp/proj", "/tmp/projx/tests", "linux"), true);
+  assert.equal(resolvesOutside("/tmp/proj", "/tmp/Proj/tests", "linux"), true);
+});
+
+test("checked-out catalog sources hold no CR from a Windows checkout", () => {
+  // `.gitattributes` keeps text at LF, and a catalog `.hex` file is parsed byte for byte,
+  // so a CR that a checkout added changes the program. Walk the catalog and refuse one.
+  const offenders: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir)) {
+      const path = join(dir, entry);
+      if (statSync(path).isDirectory()) {
+        walk(path);
+        continue;
+      }
+      if (readFileSync(path).includes(0x0d)) {
+        offenders.push(path.slice(ROOT.length));
+      }
+    }
+  };
+  walk(join(ROOT, "catalog"));
+  assert.deepEqual(offenders, [], "catalog files hold LF line endings");
 });
