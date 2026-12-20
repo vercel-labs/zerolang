@@ -18,6 +18,7 @@ import {
 } from "../project/project.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import { verifyLeaf } from "../verify/index.ts";
+import type { JumpTableContext } from "../verify/jump-tables.ts";
 import type { CallContext } from "../verify/calls.ts";
 import type { WaivedSite, WaiverWindow } from "../verify/bounds.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
@@ -143,8 +144,9 @@ export function verifyRangeWithWaivers(
   profile: LeafProfile,
   callCtx: CallContext | null,
   windows: readonly WaiverWindow[] | null,
+  jumpTableCtx: JumpTableContext | null = null,
 ): RangeWaiverScan {
-  const res = verifyLeaf(bytes, profile, callCtx, null, null, "bytes", windows);
+  const res = verifyLeaf(bytes, profile, callCtx, null, null, "bytes", windows, jumpTableCtx);
   const waived: WaivedViolation[] = [];
   for (let i = 0; i < res.waived.length; i++) {
     const site = res.waived[i] as WaivedSite;

@@ -25,7 +25,7 @@ type Expectation = {
   /** The case field that holds the expected value. */
   field: string;
   /** The register the run reports it in. */
-  register: "rax" | "rcx" | "rdx";
+  register: "rax" | "rcx" | "rdx" | "x0" | "x1" | "x2";
   /** True when the field is a hex string, false when it is a decimal integer. */
   hex: boolean;
 };
@@ -238,18 +238,25 @@ function hostProblem(error: string): boolean {
   );
 }
 
-/** The registers a run left, as 16 hex digits: rax from the verdict, rcx and rdx from the last step. */
-function returnedRegisters(reply: RunReply): { rax: string; rcx: string | null; rdx: string | null } {
-  const rax = hex64(reply.run.result, true);
+/** The registers a run left, as 16 hex digits: primary result from the verdict, secondary from the last trace step. */
+function returnedRegisters(
+  reply: RunReply,
+): { rax: string; rcx: string | null; rdx: string | null; x0: string; x1: string | null; x2: string | null } {
+  const primary = hex64(reply.run.result, true);
   let rcx: string | null = null;
   let rdx: string | null = null;
+  let x1: string | null = null;
+  let x2: string | null = null;
   const steps = reply.run.trace;
   if (steps.length > 0) {
     const last = steps[steps.length - 1] as TraceStep;
-    rcx = hex64(last.rcx, true);
-    rdx = hex64(last.rdx, true);
+    if (last.rcx !== undefined) rcx = hex64(last.rcx, true);
+    if (last.rdx !== undefined) rdx = hex64(last.rdx, true);
+    if (last.x1 !== undefined) x1 = hex64(last.x1, true);
+    if (last.x2 !== undefined) x2 = hex64(last.x2, true);
   }
-  return { rax: rax === null ? "" : rax, rcx, rdx };
+  const p = primary === null ? "" : primary;
+  return { rax: p, rcx, rdx, x0: p, x1, x2 };
 }
 
 /** Compares every expected register, and reports the first disagreement. */
@@ -260,7 +267,13 @@ function compareCase(expects: readonly { register: string; want: string }[], rep
   }
   const got = returnedRegisters(reply);
   for (const expectation of expects) {
-    const have = expectation.register === "rax" ? got.rax : expectation.register === "rcx" ? got.rcx : got.rdx;
+    let have: string | null = null;
+    if (expectation.register === "rax") have = got.rax;
+    else if (expectation.register === "rcx") have = got.rcx;
+    else if (expectation.register === "rdx") have = got.rdx;
+    else if (expectation.register === "x0") have = got.x0;
+    else if (expectation.register === "x1") have = got.x1;
+    else if (expectation.register === "x2") have = got.x2;
     if (have === null || have === "") {
       return "the run did not report " + expectation.register;
     }
@@ -290,7 +303,12 @@ function registersNamed(expects: readonly { register: string; want: string }[]):
  * already digested and validated, and `bytes` is the same bundle code the static verifier
  * read, so the cases run exactly the bytes that were verified.
  */
-export function runPublicCases(id: string, bytes: readonly number[], raw: JsonValue): CaseReport {
+export function runPublicCases(
+  id: string,
+  bytes: readonly number[],
+  raw: JsonValue,
+  targetArch: string = DEFAULT_ARCH.id,
+): CaseReport {
   const report = emptyReport();
   const adapter = adapterFor(id);
   const root = asObj(raw);
@@ -334,7 +352,7 @@ export function runPublicCases(id: string, bytes: readonly number[], raw: JsonVa
       maxSteps: planned.trace ? MAX_TRACE_STEPS : 0,
       unverified: false,
       requireNamespaces: true,
-      targetArch: DEFAULT_ARCH.id,
+      targetArch,
     });
     if (reply.error !== "") {
       if (hostProblem(reply.error)) {

@@ -10,7 +10,7 @@ import { crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { decodeWithOracle } from "../src/verify/oracle-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { runCli } from "./harness.ts";
+import { readHexFile, runCli, withTempDecodedCatalog } from "./harness.ts";
 
 type CatalogReport = {
   ok: boolean;
@@ -68,20 +68,16 @@ test("all 16 Group C bundles pass catalog validate with exact digests, hex parit
     assert.equal(report.id, spec.id);
     assert.equal(report.version, "0.0.0");
     assert.equal(report.codeBytes, spec.expectedBytes);
-    assert.equal(report.checkedFiles, 7);
+    assert.equal(report.checkedFiles, 6);
 
     const contract = JSON.parse(readFileSync(join(spec.dir, "contract.json"), "utf8")) as {
       verification_mode: string;
     };
     assert.equal(contract.verification_mode, spec.mode, `${spec.id} verification_mode`);
 
-    const bin = readFileSync(join(spec.dir, "x86_64", "code.bin"));
     const hexText = readFileSync(join(spec.dir, "x86_64", "code.hex"), "utf8");
     const parsed = parseHexInput(hexText);
     assert.equal(parsed.ok, true, `${spec.id} x86_64/code.hex parse`);
-    if (parsed.ok) {
-      assert.deepEqual(Buffer.from(parsed.bytes), bin, `${spec.id} x86_64/code.hex != x86_64/code.bin`);
-    }
 
     const pub = JSON.parse(readFileSync(join(spec.dir, "tests/public.json"), "utf8")) as {
       cases: unknown[];
@@ -90,15 +86,13 @@ test("all 16 Group C bundles pass catalog validate with exact digests, hex parit
   }
 });
 
-test("Group C bundle validation fails closed when x86_64/code.bin is tampered", () => {
+test("Group C bundle validation fails closed when x86_64/code.hex is tampered", () => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-group-c-tamper-"));
   try {
     const copy = join(dir, "write_all@0.0.0");
     cpSync("catalog/sys/write_all@0.0.0", copy, { recursive: true });
-    const binPath = join(copy, "x86_64", "code.bin");
-    const bytes = readFileSync(binPath);
-    bytes[0] = (bytes[0] as number) ^ 0x01;
-    writeFileSync(binPath, bytes);
+    const hexPath = join(copy, "x86_64", "code.hex");
+    writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tampered\n", "utf8");
     const res = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(res.status, 1);
     const report = JSON.parse(res.stdout) as CatalogReport;
@@ -111,7 +105,7 @@ test("Group C bundle validation fails closed when x86_64/code.bin is tampered", 
 
 test("arena routines pass decodeLeaf, buildCfg, and dual-decoder crossCheck; sys routines disassemble cleanly", () => {
   for (const spec of GROUP_C_ROUTINES) {
-    const raw = readFileSync(join(spec.dir, "x86_64", "code.bin"));
+    const raw = readHexFile(join(spec.dir, "x86_64", "code.hex"));
     const bytes = Array.from(raw);
     if (spec.mode === "self_verified") {
       const dec = decodeLeaf(bytes);
@@ -784,10 +778,12 @@ test(
       });
       assert.equal(cc.status, 0, `clang failed:\n${cc.stdout}\n${cc.stderr}`);
 
-      const run = spawnSync(binPath, [process.cwd(), workDir], {
-        encoding: "utf8",
-        timeout: 30_000,
-      });
+      const run = withTempDecodedCatalog((tempRoot) =>
+        spawnSync(binPath, [tempRoot, workDir], {
+          encoding: "utf8",
+          timeout: 30_000,
+        }),
+      );
       assert.equal(run.status, 0, `sandboxed guest failed (exit ${String(run.status)}):\n${run.stdout}\n${run.stderr}`);
       const summary = JSON.parse(run.stdout.trim()) as { ok: boolean; routines: number; cases: number };
       assert.equal(summary.ok, true);

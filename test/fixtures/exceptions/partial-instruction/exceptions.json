@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-exceptions-v1",
+  "max_exceptions": 1,
+  "exceptions": [
+    {
+      "id": "partial-span",
+      "range_id": "r0",
+      "offset": 0,
+      "length": 2,
+      "bytes_sha256": "sha256:d74ef87feae1b893d8ad5a9c11ae437f4ce706f1300ef25ad4b8977b68a7abfd",
+      "kind": "mem-bounds",
+      "invariant": "Covers only 2 of 3 bytes of movzx",
+      "mitigation": "Cover entire instruction",
+      "reviewed_by": "ctate"
+    }
+  ]
+}

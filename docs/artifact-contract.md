@@ -77,11 +77,13 @@ leaf owns the computation.
 A project may start from a template, which carries a hand-authored container in front of its
 range and a starter leaf. This build ships `elf64-pie` (static PIE ELF64 with the 147-byte
 pinned PIE startup envelope at `0x1000`, `leaf_main` at `0x1100`, RW scratch at `0x2000`,
-and non-executable `PT_GNU_STACK`) and `elf64-pie-cet` (CET-hardened static PIE ELF64 with
+and non-executable `PT_GNU_STACK`), `elf64-pie-cet` (CET-hardened static PIE ELF64 with
 a 56-byte `PT_GNU_PROPERTY` header and 32-byte `NT_GNU_PROPERTY_TYPE_0` note declaring
 `IBT | SHSTK`, 4 KiB unmapped virtual guard gaps at `[0x1000, 0x2000)` and `[0x3000, 0x4000)`,
 the 151-byte pinned CET PIE envelope beginning with `endbr64` at `0x2000`, `leaf_main` at
-`0x2100`, and RW scratch at `0x4000`). Template projects also scaffold a default
+`0x2100`, and RW scratch at `0x4000`), and `elf64-pie-arm64` (Linux AArch64 static PIE ELF64
+with the 160-byte pinned AArch64 PIE startup envelope at `0x1000`, `leaf_main` at `0x1100`,
+RW scratch at `0x2000`, `brk #0` trap padding, and non-executable `PT_GNU_STACK`). Template projects also scaffold a default
 `tests/fuzz.json`. `verify-elf` reports `elf.hardening` (`wx`, `nx_stack`, `guard_gaps`,
 `cet_ibt`, `cet_shstk`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
 `--cet optional|required`, and `--indirect-targets`. `cet_ibt` and `cet_shstk` are on only
@@ -840,6 +842,9 @@ change, and nothing is assembled, rewritten, or relocated.
 `zero run-leaf --code FILE` runs one leaf and prints one JSON object.
 `trace-leaf` takes the same arguments and adds `--max-steps N`, plus `--predict FILE` for a
 predicted trace. `--code` and `--stdin` accept a path, and the `-hex` forms take the bytes inline.
+`--target <id>` selects the Linux target architecture (`linux-x86_64` by default, or
+`linux-aarch64`). On non-arm64 or non-Linux hosts, `linux-aarch64` leaves and static `EM_AARCH64`
+ELF64 images execute in the built-in pure-TypeScript AArch64 emulator with the same JSON contract.
 `run-elf --elf FILE` runs one whole static program and prints the same report, with the
 whole-program fields below. `--output-dir DIR` mounts `DIR` read-write at `/output` (or
 permits read-write access under `DIR` via Landlock when chroot is unavailable), raises
@@ -887,7 +892,7 @@ execution with `rss-limit-exceeded` naming the required byte count and `--rss-by
 | `isolation` | `seccomp` and `namespaces`: what the guest actually received |
 | `addresses` | `code`, `input`, and `stackTop`: where the leaf, its input, and its stack were mapped; in a whole-program run `code` is `0x0` and `regions` names the segments |
 | `limits` | the ceilings the helper enforced: `timeoutMs`, `cpuMs`, `rssBytes`, `stdoutCap`, `stderrCap`, `maxCodeBytes`, `maxInputBytes`, `stackBytes` |
-| `steps`, `trace` | one entry per executed instruction, with `offset`, `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8` to `r11`, and `rflags`; `0` and `[]` when the run was not traced |
+| `steps`, `trace` | one entry per executed instruction, with `offset`, `rax`, `rdi`, `rsi`, `rcx`, `rdx`, `r8` to `r11`, and `rflags` on `linux-x86_64`, or `offset`, `x0` to `x7`, `sp`, and `nzcv` on `linux-aarch64`; `0` and `[]` when the run was not traced |
 | `diff` | the first divergence from a prediction: `ok`, `steps`, `index`, `reason`, `offset`, `field`, `predicted`, `actual` |
 | `source` | the source JSON of §7 for the faulting or refused offset, or `null` |
 | `verified` | whether the verifier accepted these bytes in this call |
@@ -909,9 +914,8 @@ catalog/<group>/<name>@<version>/
   contract.json          # the verifier's view: digests, ABI, memory and termination summary
   manifest.json          # a SHA-256 digest for every other file, and the bundle digest
   x86_64/
-    code.bin             # verbatim x86-64 machine-code bytes
-    code.hex             # optional instruction-framed hex view
-    rodata.bin           # optional read-only constant bytes
+    code.hex             # instruction-framed hex source of x86-64 machine-code bytes
+    rodata.hex           # optional instruction-framed hex source of read-only constant bytes
     convention.md        # registers, clobbers, stack bytes, bounds, side-effect class
     proof-card.md        # correctness, size, latency/throughput vs. clang/rustc -O3
 ```
@@ -942,8 +946,8 @@ catalog/<group>/<name>@<version>/
   is the author's bytes to supply, and `offset propose` reports the displacements that have
   to move with it.
 - A bundle enters a program only through `zero catalog place --project <dir> --bundle <dir>
-  --range <id>`. The command validates and statically verifies the bundle, copies
-  `x86_64/code.bin` verbatim into the range, pads the rest of the capacity with `0xCC`, sets the
+  --range <id>`. The command validates and statically verifies the bundle, decodes
+  `x86_64/code.hex` verbatim into the range, pads the rest of the capacity with `0xCC`, sets the
   range's `used_length` to the bundle's `code_bytes`, and publishes a revision whose range
   table and receipt record the bundle's `id`, `version`, and `bundle_digest`. `project.json`
   then carries one `catalog_ranges` record for that range, which is the list `verify-elf`
@@ -1034,6 +1038,9 @@ apply:
 `envelope-mismatch`, `outside-span-changed`, `undecodable`, `decoder-disagreement`,
 `opcode-not-allowed`, `overlapping-instruction`, `edge-out-of-range`,
 `edge-into-trap`, `entry-into-interior`, `unreachable-instruction`, `missing-bound-guard`,
+`unproven-indirect-jump`, `jump-table-unbounded`, `jump-table-not-ro`,
+`recursion-unbounded`, `recursion-depth-exceeded`,
+`contract-inference-failed`,
 `non-monotone-back-edge`, `stack-imbalance`, `illegal-memory-access`,
 `hidden-vector-mismatch`, `receipt-untrusted`, `app-symlink`, `guest-fault`,
 `limit-exceeded`, `ruler-mismatch`, `branch-target-mismatch`, `branch-kind-mismatch`,

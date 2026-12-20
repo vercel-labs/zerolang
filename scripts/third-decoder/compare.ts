@@ -21,7 +21,7 @@
 import { toHex } from "../../src/verify/bytes.ts";
 import { classOfMnemonic } from "../../src/verify/cross-check.ts";
 import type { DecodedInsn, MemAccess } from "../../src/verify/decode-x64.ts";
-import { REG_XMM, normalizeReg } from "../../src/verify/isa-profile.ts";
+import { REG_K, REG_XMM, REG_XMM_EXT, normalizeReg } from "../../src/verify/isa-profile.ts";
 import type { OracleInsn, OracleOperand } from "./oracle.ts";
 
 export type Field =
@@ -98,6 +98,17 @@ export function ourOperands(insn: DecodedInsn): OurOperand[] {
   const out: OurOperand[] = [];
   if (insn.dstReg !== null) {
     out.push(registerOperand(insn.dstReg, insn.opWidth));
+    // Masked EVEX compare-to-mask forms (`vpcmpeqb k1{k2}, zmm, m512`) carry the selected
+    // opmask in readsRegs; Zydis lists it as operand 2 directly after the destination mask.
+    if (insn.opName === "vpcmpeqb" && REG_K.indexOf(insn.dstReg) >= 0) {
+      for (let i = 0; i < insn.readsRegs.length; i++) {
+        const rr = insn.readsRegs[i] as string;
+        if (REG_K.indexOf(rr) >= 0) {
+          out.push(registerOperand(rr, 64));
+          break;
+        }
+      }
+    }
     if (insn.srcReg !== null) {
       out.push(registerOperand(insn.srcReg, insn.srcWidth));
       if (insn.srcReg2 !== null) {
@@ -188,9 +199,9 @@ function operandProblem(ours: OurOperand, outside: OracleOperand, ignoreMemoryWi
       // while Zydis reports the accessed lane width (32, 64, or 128 bits) for scalar and
       // half-vector SSE forms. Memory operand widths and GPR widths still match exactly.
       const xmmLaneMatch =
-        REG_XMM.indexOf(ours.canonical) >= 0 &&
-        ours.bits === 128 &&
-        (outside.bits === 32 || outside.bits === 64 || outside.bits === 128);
+        (REG_XMM.indexOf(ours.canonical) >= 0 || REG_XMM_EXT.indexOf(ours.canonical) >= 0) &&
+        ((ours.bits === 128 && (outside.bits === 32 || outside.bits === 64 || outside.bits === 128)) ||
+          (outside.bits === 128 && (ours.bits === 8 || ours.bits === 32 || ours.bits === 64)));
       if (!xmmLaneMatch) {
         return `we name ${ours.name} at ${ours.bits} bits, the outside decoder names it at ${outside.bits} bits`;
       }
@@ -426,8 +437,9 @@ export function compareAgainstOutside(
       continue;
     }
 
-    const theirClass = classOfMnemonic(theirs.mnemonic, mine.opClass);
-    if (theirClass !== mine.opClass) {
+    const expectedClass = mine.opClass === "jmp_indirect" ? "jmp" : mine.opClass;
+    const theirClass = classOfMnemonic(theirs.mnemonic, expectedClass);
+    if (theirClass !== expectedClass) {
       out.push({
         hex,
         offset: mine.offset,

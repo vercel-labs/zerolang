@@ -75,14 +75,25 @@ export type TerminationKind =
   | "straight_line"
   | "bounded_loop"
   | "nested_bounded_loop"
+  | "bounded_recursion"
   | "os_blocking";
 
 export const TERMINATION_KINDS: readonly TerminationKind[] = [
   "straight_line",
   "bounded_loop",
   "nested_bounded_loop",
+  "bounded_recursion",
   "os_blocking",
 ];
+
+export const MAX_RECURSION_DEPTH = 64;
+
+export type RecursionSpec = {
+  /** Strictly decreasing non-negative integer parameter register (e.g. "rdi"). */
+  measure_reg: string;
+  /** Static upper bound on recursion depth (nested calls), in [1, 64]. */
+  max_depth: number;
+};
 
 export type SpanExpr =
   | { op: "const"; value: number }
@@ -209,6 +220,7 @@ export type RoutineContract = {
     preserves: string[];
     stack_bytes: number;
     stack_align: 8 | 16;
+    recursion?: RecursionSpec;
   };
   memory: {
     side_effect_class: SideEffectClass;
@@ -257,6 +269,7 @@ const VALID_WIDTH: readonly number[] = [8, 16, 32, 64];
 export const ARCH_CODE_BIN: string = X86_64_ARCH.codeBinFile;
 export const ARCH_CODE_HEX: string = X86_64_ARCH.codeHexFile;
 export const ARCH_RODATA_BIN: string = X86_64_ARCH.rodataBin;
+export const ARCH_RODATA_HEX: string = X86_64_ARCH.rodataHex;
 export const ARCH_CONVENTION_MD: string = X86_64_ARCH.conventionMd;
 export const ARCH_PROOF_CARD_MD: string = X86_64_ARCH.proofCardMd;
 
@@ -266,13 +279,13 @@ export function requiredBundleFilesFor(arch: ArchDescriptor = DEFAULT_ARCH): rea
     "contract.json",
     "tests/public.json",
     arch.conventionMd,
-    arch.codeBinFile,
+    arch.codeHexFile,
     arch.proofCardMd,
   ];
 }
 
 export function optionalBundleFilesFor(arch: ArchDescriptor = DEFAULT_ARCH): readonly string[] {
-  return [arch.rodataBin, arch.codeHexFile];
+  return [arch.rodataHex, arch.codeBinFile, arch.rodataBin];
 }
 
 export const REQUIRED_BUNDLE_FILES: readonly string[] = requiredBundleFilesFor(X86_64_ARCH);
@@ -528,6 +541,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   const preserves: string[] = [];
   let stackBytes = 0;
   let stackAlign: 8 | 16 = 8;
+  let recursion: RecursionSpec | undefined = undefined;
 
   const intParamRegs: string[] = [];
   const ptrParamRegs: string[] = [];
@@ -538,7 +552,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   } else {
     checkAllowedKeys(
       abiObj,
-      ["params", "returns", "clobbers", "preserves", "stack_bytes", "stack_align"],
+      ["params", "returns", "clobbers", "preserves", "stack_bytes", "stack_align", "recursion"],
       "abi",
       errors,
     );
@@ -564,6 +578,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
       }
 
       const seenParamRegs: string[] = [];
+      const seenParamNames: string[] = [];
       for (let i = 0; i < rawParams.length; i++) {
         const pPath = "abi.params[" + String(i) + "]";
         const item = asObj(rawParams[i] as JsonValue);
@@ -602,6 +617,11 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           errors.push({ path: pPath + ".name", message: "param name must be a lowercase identifier" });
           continue;
         }
+        if (seenParamNames.indexOf(name) >= 0) {
+          errors.push({ path: pPath + ".name", message: "duplicate parameter name " + name });
+          continue;
+        }
+        seenParamNames.push(name);
 
         if (kind === "f32" || kind === "vec4f") {
           checkAllowedKeys(item, ["reg", "name", "kind", "finite_only"], pPath, errors);
@@ -756,6 +776,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
       errors.push({ path: "abi.returns", message: "abi.returns must be an array" });
     } else {
       const seenRetRegs: string[] = [];
+      const seenRetNames: string[] = [];
       for (let i = 0; i < rawReturns.length; i++) {
         const rPath = "abi.returns[" + String(i) + "]";
         const item = asObj(rawReturns[i] as JsonValue);
@@ -794,6 +815,11 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           errors.push({ path: rPath + ".name", message: "return name must be a lowercase identifier" });
           continue;
         }
+        if (seenRetNames.indexOf(name) >= 0) {
+          errors.push({ path: rPath + ".name", message: "duplicate return name " + name });
+          continue;
+        }
+        seenRetNames.push(name);
 
         if (kind === "f32" || kind === "vec4f") {
           checkAllowedKeys(item, ["reg", "name", "kind", "finite_only"], rPath, errors);
@@ -1005,6 +1031,45 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
     } else {
       stackAlign = rawAlign;
     }
+
+    const rawRecursion = objGet(abiObj, "recursion");
+    if (rawRecursion !== null) {
+      const recObj = asObj(rawRecursion);
+      if (recObj === null) {
+        errors.push({ path: "abi.recursion", message: "abi.recursion must be an object" });
+      } else {
+        checkAllowedKeys(recObj, ["measure_reg", "max_depth"], "abi.recursion", errors);
+        const mReg = asString(objGet(recObj, "measure_reg"));
+        const mDepth = asSafeInt(objGet(recObj, "max_depth"));
+        if (mReg === null || mReg.length === 0) {
+          errors.push({ path: "abi.recursion.measure_reg", message: "measure_reg must be a non-empty register name" });
+        } else {
+          let foundParam = false;
+          for (let pi = 0; pi < params.length; pi++) {
+            const p = params[pi]!;
+            if (p.reg === mReg && p.kind === "int" && p.min >= 0) {
+              foundParam = true;
+              break;
+            }
+          }
+          if (!foundParam) {
+            errors.push({
+              path: "abi.recursion.measure_reg",
+              message: "measure_reg " + mReg + " must name a declared non-negative int parameter in abi.params",
+            });
+          }
+        }
+        if (mDepth === null || mDepth < 1 || mDepth > MAX_RECURSION_DEPTH) {
+          errors.push({
+            path: "abi.recursion.max_depth",
+            message: `max_depth must be an integer in [1, ${MAX_RECURSION_DEPTH}]`,
+          });
+        }
+        if (mReg !== null && mDepth !== null && mDepth >= 1 && mDepth <= MAX_RECURSION_DEPTH) {
+          recursion = { measure_reg: mReg, max_depth: mDepth };
+        }
+      }
+    }
   }
 
   // Memory section
@@ -1151,6 +1216,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         preserves,
         stack_bytes: stackBytes,
         stack_align: stackAlign,
+        ...(recursion !== undefined ? { recursion } : {}),
       },
       memory: {
         side_effect_class: sideEffect,

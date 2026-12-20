@@ -8,7 +8,7 @@ import { verifyCatalogBundle, verifyContractBytes } from "../src/catalog/verify.
 import { parseExceptionsJson } from "../src/audit/exceptions.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
-import { runCli } from "./harness.ts";
+import { readHexFile, runCli } from "./harness.ts";
 
 const ROOT = resolve(".");
 
@@ -39,7 +39,7 @@ function loadBundle(rel: string): { contract: RoutineContract; code: number[] } 
   assert.equal(parsed.ok, true, `${rel}: contract JSON parse failed`);
   const val = validateContract(parsed.value);
   assert.equal(val.ok, true, `${rel}: contract validation failed`);
-  const bin = Array.from(readFileSync(join(dir, "x86_64", "code.bin")));
+  const bin = Array.from(readHexFile(join(dir, "x86_64", "code.hex")));
   return { contract: val.value, code: bin };
 }
 
@@ -112,10 +112,10 @@ test("86/88 catalog bundles pass verifyCatalogBundle and CLI catalog verify; 2 f
     for (const ex of ledgerRes.ledger.exceptions) {
       assert.equal(AUDITED_L2_EXCEPTIONS.has(ex.range_id), true, `unexpected catalog exception ${ex.range_id}`);
       assert.ok(ex.mitigation.includes("proofs L2"), `${ex.id} mitigation must note proofs L2`);
-      const codeBin = readFileSync(join(ROOT, "catalog", ex.range_id, "x86_64", "code.bin"));
+      const codeBin = readHexFile(join(ROOT, "catalog", ex.range_id, "x86_64", "code.hex"));
       const slice = codeBin.subarray(ex.offset, ex.offset + ex.length);
       const actualSha = "sha256:" + createHash("sha256").update(slice).digest("hex");
-      assert.equal(ex.bytes_sha256, actualSha, `${ex.id} digest must match live code.bin bytes`);
+      assert.equal(ex.bytes_sha256, actualSha, `${ex.id} digest must match live code.hex bytes`);
       seen.add(ex.range_id);
     }
     assert.equal(seen.size, 2);

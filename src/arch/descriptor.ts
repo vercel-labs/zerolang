@@ -37,6 +37,7 @@ export type ArchDescriptor = {
   proofCardMd: string;
   /** The bundle-relative read-only data, inside this architecture's folder, when a routine has any. */
   rodataBin: string;
+  rodataHex: string;
   elfMachine: number;
   elfClass: number;
   elfData: number;
@@ -59,6 +60,7 @@ export type ArchDescriptor = {
   gpr8: readonly string[];
   gpr8NoRex: readonly string[];
   vectorRegs: readonly string[];
+  vectorRegsExt: readonly string[];
   vectorRegs256: readonly string[];
   vectorRegs512: readonly string[];
   maskRegs: readonly string[];
@@ -113,14 +115,23 @@ const X64_REG_XMM: readonly string[] = [
   "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
 ];
 
+const X64_REG_XMM_EXT: readonly string[] = [
+  "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "xmm22", "xmm23",
+  "xmm24", "xmm25", "xmm26", "xmm27", "xmm28", "xmm29", "xmm30", "xmm31",
+];
+
 const X64_REG_YMM: readonly string[] = [
   "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
   "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+  "ymm16", "ymm17", "ymm18", "ymm19", "ymm20", "ymm21", "ymm22", "ymm23",
+  "ymm24", "ymm25", "ymm26", "ymm27", "ymm28", "ymm29", "ymm30", "ymm31",
 ];
 
 const X64_REG_ZMM: readonly string[] = [
   "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7",
   "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15",
+  "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23",
+  "zmm24", "zmm25", "zmm26", "zmm27", "zmm28", "zmm29", "zmm30", "zmm31",
 ];
 
 const X64_REG_K: readonly string[] = ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"];
@@ -203,6 +214,7 @@ export const X86_64_ARCH: ArchDescriptor = {
   conventionMd: "x86_64/convention.md",
   proofCardMd: "x86_64/proof-card.md",
   rodataBin: "x86_64/rodata.bin",
+  rodataHex: "x86_64/rodata.hex",
   elfMachine: 62,
   elfClass: 2,
   elfData: 1,
@@ -225,6 +237,7 @@ export const X86_64_ARCH: ArchDescriptor = {
   gpr8: X64_REG8,
   gpr8NoRex: X64_REG8_NO_REX,
   vectorRegs: X64_REG_XMM,
+  vectorRegsExt: X64_REG_XMM_EXT,
   vectorRegs256: X64_REG_YMM,
   vectorRegs512: X64_REG_ZMM,
   maskRegs: X64_REG_K,
@@ -295,6 +308,51 @@ const ARM64_TRACE_REGISTERS: readonly string[] = [
   "x8", "x9", "x10", "x11", "x29", "x30", "sp", "pstate",
 ];
 
+const ARM64_PIE_ENVELOPE_HEX: string =
+  "000080d2" +
+  "e17f0010" +
+  "020082d2" +
+  "e80780d2" +
+  "010000d4" +
+  "e10300aa" +
+  "1f0000f1" +
+  "4a000054" +
+  "010080d2" +
+  "e07e0010" +
+  "36000094" +
+  "f30300aa" +
+  "140080d2" +
+  "7f0200f1" +
+  "6a000054" +
+  "f30313cb" +
+  "340080d2" +
+  "f53d0110" +
+  "49018052" +
+  "a9020039" +
+  "f60315aa" +
+  "4a0180d2" +
+  "6b0aca9a" +
+  "6ccd0a9b" +
+  "8cc10011" +
+  "acfe1f38" +
+  "f3030baa" +
+  "73ffffb5" +
+  "740000b4" +
+  "a9058052" +
+  "a9fe1f38" +
+  "200080d2" +
+  "e10315aa" +
+  "c20215cb" +
+  "42040091" +
+  "080880d2" +
+  "010000d4" +
+  "000080d2" +
+  "c80b80d2" +
+  "010000d4";
+
+const ARM64_PIE_ENVELOPE_SHA256: string =
+  "sha256:e76527c1bb72db9448642ab89df7b3f516b2cbaad786cc0549ee54de0e4a4e1b";
+
 export const AARCH64_ARCH: ArchDescriptor = {
   id: "linux-aarch64",
   archName: "aarch64",
@@ -304,6 +362,7 @@ export const AARCH64_ARCH: ArchDescriptor = {
   conventionMd: "aarch64/convention.md",
   proofCardMd: "aarch64/proof-card.md",
   rodataBin: "aarch64/rodata.bin",
+  rodataHex: "aarch64/rodata.hex",
   elfMachine: 183,
   elfClass: 2,
   elfData: 1,
@@ -311,8 +370,8 @@ export const AARCH64_ARCH: ArchDescriptor = {
   imageBase: 0x400000,
   envelopeVa: 0x401000,
   leafVa: 0x401100,
-  envelopeHex: "",
-  envelopeSha256: "",
+  envelopeHex: ARM64_PIE_ENVELOPE_HEX,
+  envelopeSha256: ARM64_PIE_ENVELOPE_SHA256,
   trapPattern: [0x00, 0x00, 0x20, 0xd4],
   trapPatternHex: "00 00 20 d4",
   insnAlign: 4,
@@ -326,6 +385,7 @@ export const AARCH64_ARCH: ArchDescriptor = {
   gpr8: [],
   gpr8NoRex: [],
   vectorRegs: ARM64_DESC_VEC,
+  vectorRegsExt: [],
   vectorRegs256: [],
   vectorRegs512: [],
   maskRegs: [],
@@ -501,7 +561,9 @@ export function archWidthOfReg(arch: ArchDescriptor, name: string): OperandWidth
       if (name === X64_REG32[i]) return 32;
       if (name === X64_REG16[i]) return 16;
       if (name === X64_REG8[i]) return 8;
-      if (name === X64_REG_XMM[i]) return 128;
+      if (name === X64_REG_XMM[i] || name === X64_REG_XMM_EXT[i]) return 128;
+    }
+    for (let i = 0; i < 32; i++) {
       if (name === X64_REG_YMM[i]) return 256;
       if (name === X64_REG_ZMM[i]) return 512;
     }

@@ -4,12 +4,11 @@
   "version": "0.0.0",
   "files": {
     "contract.json": "sha256:4734e2df8ba0cc6d6db3defffaab1e4e876534b77abbf4064d14ed2641e4cf5d",
-    "x86_64/convention.md": "sha256:f4fb1c99b83ebd9816df09676408cc9b69d9c5e96ce40d313f10d4ee57952a63",
     "intent.md": "sha256:39466fc89585b8c0a2bb4a9354bd79145cd394eaf364d23d56cad05ba16261f2",
-    "x86_64/proof-card.md": "sha256:8a060ad851be86dae395f906176f0f8838bef93a89e7bb0059d1a0b955a4f320",
     "tests/public.json": "sha256:2487315455ed8d413dfffaf7611a05c3428c5b2397c2357799d485b3f9034e3e",
-    "x86_64/code.bin": "sha256:278a348e3543720b22dcba06916ae46716bb14c0444836ae7d575a30e3524275",
-    "x86_64/code.hex": "sha256:9d560e1b6fa37490fefa6c3197b1d3b5c428e37e5f6373f7a53ab5084bdaac8f"
+    "x86_64/code.hex": "sha256:9d560e1b6fa37490fefa6c3197b1d3b5c428e37e5f6373f7a53ab5084bdaac8f",
+    "x86_64/convention.md": "sha256:f4fb1c99b83ebd9816df09676408cc9b69d9c5e96ce40d313f10d4ee57952a63",
+    "x86_64/proof-card.md": "sha256:8a060ad851be86dae395f906176f0f8838bef93a89e7bb0059d1a0b955a4f320"
   },
-  "bundle_digest": "sha256:8ed7a0a073322516cce823c5255f7bf20ee843a44b74b34352ad6737c5dd77f9"
+  "bundle_digest": "sha256:3284211c7c21b93dff7c054d7fc4a618212049ed49fd90b8ea4b1464112d94eb"
 }

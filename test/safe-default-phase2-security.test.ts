@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { parseSourceUnsafeMarkers } from "../src/audit/exceptions.ts";
 import { digestBytes } from "../src/receipt/receipt.ts";
 import { deriveAllowedSyscalls } from "../src/verify/syscalls.ts";
-import { runCli } from "./harness.ts";
+import { ROOT, readHexFile, runCli } from "./harness.ts";
 
 function fresh(prefix: string = "zerolang-p2-sec-"): string {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -472,4 +472,224 @@ test("repro 7: relocating an authored range in project.json invalidates receipt 
   const res = runCli(["verify", "--project", dir]);
   const json = parseOut(res) as { cached_ranges: number; ok: boolean };
   assert.equal(json.cached_ranges, 0, "relocated range must not hit receipt cache");
+});
+
+test("repro 8: fuzz --project on a wasm32 project enforces caller timeout, cpu, and memory limits clamped to ceilings", () => {
+  // Minimal wasm32 module: 1 memory page (64 KiB), export "ok" (() -> ()), export "spin" (infinite loop).
+  const wasmHex =
+    "0061736d01000000" +
+    "010401600000" +
+    "0303020000" +
+    "0503010001" +
+    "070d02026f6b0000047370696e0001" +
+    "0a0c0202000b070003400c000b0b";
+  const wasmBytes = Buffer.from(wasmHex, "hex");
+  const dir = fresh("zerolang-sec-wasm-limits-");
+  writeFileSync(join(dir, "app"), wasmBytes);
+  writeFileSync(join(dir, "intent.md"), "# Wasm limits test\n");
+  writeFileSync(join(dir, "project.json"), JSON.stringify({
+    schema: "zerolang-project-v1",
+    target: "wasm32-browser",
+    abi: "zerolang-wasm32-browser-v1",
+    ranges: [{
+      range_id: "code_section",
+      file_offset: 0,
+      capacity: wasmBytes.length,
+      used_length: wasmBytes.length,
+      allowed_edges: [],
+    }],
+  }, null, 2));
+  mkdirSync(join(dir, "tests"), { recursive: true });
+  writeFileSync(join(dir, "tests", "public.json"), '{"cases":[]}\n');
+
+  // 1. Tight --rss-bytes (32 KiB < 1 Wasm page = 64 KiB) must refuse instantiation.
+  const tightMem = runCli([
+    "fuzz", "--project", dir, "--invoke", "ok", "--iterations", "1", "--rss-bytes", "32768",
+  ]);
+  assert.equal(tightMem.status, 1, tightMem.stdout + tightMem.stderr);
+  const tightMemJson = parseOut(tightMem) as { ok: boolean; code: string };
+  assert.equal(tightMemJson.ok, false);
+  assert.equal(tightMemJson.code, "instantiate-error");
+
+  // 2. Tight --timeout-ms 25 on infinite loop must pass timeoutMs=25 and stop at the requested cap.
+  const t0 = performance.now();
+  const tightTimeout = runCli([
+    "fuzz", "--project", dir, "--invoke", "spin", "--iterations", "1", "--timeout-ms", "25",
+  ]);
+  const elapsedMs = performance.now() - t0;
+  assert.equal(tightTimeout.status, 0, tightTimeout.stdout + tightTimeout.stderr);
+  const ttJson = parseOut(tightTimeout) as {
+    ok: boolean;
+    fuzz: { timeouts: number; limits: { timeoutMs: number; maxMemoryBytes: number } };
+  };
+  assert.equal(ttJson.fuzz.limits.timeoutMs, 25);
+  assert.equal(ttJson.fuzz.timeouts, 1);
+  assert.ok(elapsedMs < 3000, `tight 25ms wasm fuzz took ${String(Math.round(elapsedMs))} ms`);
+
+  // 3. Tight --cpu-ms 20 must also tighten the interpreter timeoutMs to 20.
+  const tightCpu = runCli([
+    "fuzz", "--project", dir, "--invoke", "spin", "--iterations", "1", "--cpu-ms", "20", "--timeout-ms", "2000",
+  ]);
+  assert.equal(tightCpu.status, 0, tightCpu.stdout + tightCpu.stderr);
+  const tcJson = parseOut(tightCpu) as {
+    fuzz: { timeouts: number; limits: { timeoutMs: number } };
+  };
+  assert.equal(tcJson.fuzz.limits.timeoutMs, 20);
+  assert.equal(tcJson.fuzz.timeouts, 1);
+
+  // 4. Oversized limits must be clamped to the Wasm interpreter ceilings (5000 ms, 64 MiB).
+  const clamped = runCli([
+    "fuzz", "--project", dir, "--invoke", "ok", "--iterations", "1", "--timeout-ms", "999999", "--rss-bytes", "999999999",
+  ]);
+  assert.equal(clamped.status, 0, clamped.stdout + clamped.stderr);
+  const clJson = parseOut(clamped) as {
+    ok: boolean;
+    fuzz: { limits: { timeoutMs: number; maxMemoryBytes: number } };
+  };
+  assert.equal(clJson.ok, true);
+  assert.equal(clJson.fuzz.limits.timeoutMs, 5000);
+  assert.equal(clJson.fuzz.limits.maxMemoryBytes, 64 * 1024 * 1024);
+});
+
+test("repro 9: zero verify and verify-elf re-verify placed catalog bundles instead of trusting digest match alone", () => {
+  // Positive control: a project placing a statically verified catalog bundle passes zero verify.
+  const okDir = fresh("zerolang-sec-cat-ok-");
+  assert.equal(
+    runCli([
+      "create", okDir,
+      "--range", "main:4096:128",
+      "--range", "memchr:4224:128",
+      "--leaf", "31 c0 c3",
+    ]).status,
+    0,
+  );
+  assert.equal(
+    runCli([
+      "catalog", "place", "--project", okDir, "--bundle", "catalog/core/memchr@0.0.0", "--range", "memchr",
+    ]).status,
+    0,
+  );
+  const okVerify = runCli(["verify", "--project", okDir]);
+  assert.equal(okVerify.status, 0, okVerify.stdout + okVerify.stderr);
+  const okJson = parseOut(okVerify) as {
+    ok: boolean;
+    code: string;
+    ranges: { range_id: string; kind: string; ok: boolean; code: string }[];
+  };
+  assert.equal(okJson.ok, true);
+  assert.equal(okJson.code, "verified");
+  assert.equal(okJson.ranges[1]?.kind, "catalog");
+  assert.equal(okJson.ranges[1]?.ok, true);
+
+  // Negative 1: hand-placed catalog bundles refused by the verifier (illegal-memory-access /
+  // analysis-limit) with exact code.hex bytes and exact bundle_digest must fail closed under zero verify.
+  const refusedCases = [
+    { relDir: "catalog/rast/clip_tri_frustum@0.0.0", expectedCode: "illegal-memory-access", expectOffset: true },
+    { relDir: "catalog/geom/bvh_build_sah@0.0.0", expectedCode: "analysis-limit", expectOffset: false },
+  ];
+  for (const tc of refusedCases) {
+    const bundleDir = join(ROOT, tc.relDir);
+    const manifest = JSON.parse(readFileSync(join(bundleDir, "manifest.json"), "utf8")) as {
+      bundle_digest: string;
+    };
+    const contract = JSON.parse(readFileSync(join(bundleDir, "contract.json"), "utf8")) as {
+      id: string;
+      version: string;
+    };
+    const code = readHexFile(join(bundleDir, "x86_64", "code.hex"));
+
+    const dir = fresh("zerolang-sec-cat-refused-");
+    assert.equal(
+      runCli([
+        "create", dir,
+        "--abi", "zerolang-simd-v1",
+        "--range", "main:4096:128",
+        "--range", "placed:4224:2048",
+        "--leaf", "31 c0 c3",
+      ]).status,
+      0,
+    );
+    const app = Buffer.from(readFileSync(join(dir, "app")));
+    code.copy(app, 4224);
+    writeFileSync(join(dir, "app"), app);
+    const proj = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+      ranges: { used_length: number; catalog?: { id: string; version: string; bundle_digest: string } }[];
+    };
+    proj.ranges[1]!.used_length = code.length;
+    proj.ranges[1]!.catalog = {
+      id: contract.id,
+      version: contract.version,
+      bundle_digest: manifest.bundle_digest,
+    };
+    writeFileSync(join(dir, "project.json"), JSON.stringify(proj, null, 2) + "\n");
+
+    for (const extraArgs of [[], ["--full"]]) {
+      const res = runCli(["verify", "--project", dir, ...extraArgs]);
+      assert.equal(res.status, 1, `${tc.relDir} (${extraArgs.join(" ")}) must fail closed: ${res.stdout}`);
+      const report = parseOut(res) as {
+        ok: boolean;
+        code: string;
+        ranges: { range_id: string; kind: string; ok: boolean; code: string; offset: number | null }[];
+      };
+      assert.equal(report.ok, false);
+      assert.equal(report.code, tc.expectedCode);
+      const placed = report.ranges[1];
+      assert.equal(placed?.range_id, "placed");
+      assert.equal(placed?.kind, "catalog");
+      assert.equal(placed?.ok, false);
+      assert.equal(placed?.code, tc.expectedCode);
+      if (tc.expectOffset) {
+        assert.equal(typeof placed?.offset, "number");
+      }
+    }
+  }
+
+  // Negative 2: ELF64 project placing a verifier-refused catalog bundle with exact bytes and
+  // bundle_digest must fail closed under both zero verify and zero verify-elf.
+  const elfDir = fresh("zerolang-sec-cat-elf-");
+  assert.equal(runCli(["new", elfDir, "--template", "elf64-pie-cet"]).status, 0);
+  const badBundleDir = join(ROOT, "catalog/rast/clip_tri_frustum@0.0.0");
+  const badManifest = JSON.parse(readFileSync(join(badBundleDir, "manifest.json"), "utf8")) as {
+    bundle_digest: string;
+  };
+  const badContract = JSON.parse(readFileSync(join(badBundleDir, "contract.json"), "utf8")) as {
+    id: string;
+    version: string;
+  };
+  const badCode = readHexFile(join(badBundleDir, "x86_64", "code.hex"));
+  const elfProj = JSON.parse(readFileSync(join(elfDir, "project.json"), "utf8")) as {
+    abi: string;
+    ranges: {
+      range_id: string;
+      file_offset: number;
+      capacity: number;
+      used_length: number;
+      allowed_edges: number[];
+      catalog?: { id: string; version: string; bundle_digest: string };
+    }[];
+  };
+  elfProj.abi = "zerolang-simd-v1";
+  const firstRange = elfProj.ranges[0]!;
+  firstRange.capacity = 256;
+  const elfApp = Buffer.from(readFileSync(join(elfDir, "app")));
+  elfApp.fill(0xcc, firstRange.file_offset, firstRange.file_offset + firstRange.capacity);
+  badCode.copy(elfApp, firstRange.file_offset);
+  writeFileSync(join(elfDir, "app"), elfApp);
+  firstRange.used_length = badCode.length;
+  firstRange.catalog = {
+    id: badContract.id,
+    version: badContract.version,
+    bundle_digest: badManifest.bundle_digest,
+  };
+  writeFileSync(join(elfDir, "project.json"), JSON.stringify(elfProj, null, 2) + "\n");
+
+  const elfVerify = runCli(["verify", "--project", elfDir]);
+  assert.equal(elfVerify.status, 1, elfVerify.stdout + elfVerify.stderr);
+  assert.equal(parseOut(elfVerify).ok, false);
+  assert.equal(parseOut(elfVerify).code, "illegal-memory-access");
+
+  const elfVerifyElf = runCli(["verify-elf", "--elf", join(elfDir, "app"), "--project", elfDir]);
+  assert.equal(elfVerifyElf.status, 1, elfVerifyElf.stdout + elfVerifyElf.stderr);
+  assert.equal(parseOut(elfVerifyElf).ok, false);
+  assert.equal(parseOut(elfVerifyElf).code, "illegal-memory-access");
 });

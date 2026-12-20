@@ -461,7 +461,7 @@ test("verified leaf requests pass --arch and refuse unsupported verifier targets
   );
   assert.equal(unverifiedArgs.includes("--arch"), false, "untargeted unverified lab run omits --arch");
 
-  const noArm64Verifier = runGuest({
+  const unknownTarget = runGuest({
     code: new Uint8Array([0xc0, 0x03, 0x5f, 0xd6]),
     stdin: new Uint8Array(0),
     limits: DEFAULT_LIMITS,
@@ -469,10 +469,10 @@ test("verified leaf requests pass --arch and refuse unsupported verifier targets
     maxSteps: 0,
     unverified: false,
     requireNamespaces: true,
-    targetArch: "linux-aarch64",
+    targetArch: "linux-unknown",
   });
-  assert.equal(noArm64Verifier.error, "arch-mismatch");
-  assert.equal(noArm64Verifier.verified, false);
+  assert.equal(unknownTarget.error, "arch-mismatch");
+  assert.equal(unknownTarget.verified, false);
 });
 
 arm64Test("verified x86-64 leaves are refused on an arm64 helper across runGuest, run-leaf, and project test", () => {

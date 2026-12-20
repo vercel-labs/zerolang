@@ -36,7 +36,14 @@ import {
   type RegVal,
 } from "./domain.ts";
 import { certifyLoops } from "./loops.ts";
-import { solveFlow } from "./transfer.ts";
+import { recursiveCycleParticipants, verifyBoundedRecursion } from "./recursion.ts";
+import {
+  discoverJumpTables,
+  verifyJumpTablesPostFlow,
+  type CertifiedJumpTable,
+  type JumpTableContext,
+} from "./jump-tables.ts";
+import { isReturnInsn, solveFlow } from "./transfer.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 
 export type { Violation };
@@ -49,6 +56,9 @@ export type LeafFacts = {
   calleeSavedUsed: string[];
   branches: number;
   calls: number;
+  maxRecursionDepth?: number;
+  jumpTables?: number;
+  jumpTableTargets?: number[];
 };
 
 export type StructureOk = {
@@ -498,6 +508,11 @@ export type StructureFlow = {
   tailCallOffsets: ReadonlySet<number> | null;
   /** The natural loops the certificate covered. */
   loops: number;
+  maxRecursionDepth: number;
+  recursiveStackBytes: number;
+  jumpTables: CertifiedJumpTable[];
+  certifiedLeaOffsets: ReadonlySet<number>;
+  certifiedLoadOffsets: ReadonlySet<number>;
 };
 
 /**
@@ -513,6 +528,7 @@ export function structureStates(
   profile: LeafProfile,
   callCtx: CallContext | null = null,
   contract: RoutineContract | null = null,
+  jumpTableCtx: JumpTableContext | null = null,
 ): StructureFlow | Violation {
   if (insns.length === 0) {
     return violation("undecodable", null, "no instructions", "the leaf contains no instructions");
@@ -544,7 +560,7 @@ export function structureStates(
       if (firstCallInsn === null) {
         firstCallInsn = insn;
       }
-      const resolved = resolveCallTarget(insn, callCtx, "call");
+      const resolved = resolveCallTarget(insn, callCtx, "call", contract);
       if (resolved.ok === false) {
         return resolved.violation;
       }
@@ -561,7 +577,7 @@ export function structureStates(
       if (firstCallInsn === null) {
         firstCallInsn = insn;
       }
-      const resolved = resolveCallTarget(insn, callCtx, "tail-call");
+      const resolved = resolveCallTarget(insn, callCtx, "tail-call", contract);
       if (resolved.ok === false) {
         return resolved.violation;
       }
@@ -573,7 +589,7 @@ export function structureStates(
     }
   }
   if (callCtx !== null && callerCallees.length > 0) {
-    const cycle = checkCallGraphAcyclic(callCtx, callerCallees, firstCallInsn);
+    const cycle = checkCallGraphAcyclic(callCtx, callerCallees, firstCallInsn, contract);
     if (cycle !== null) {
       return cycle;
     }
@@ -596,8 +612,20 @@ export function structureStates(
     }
   }
 
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const discoveredJt = discoverJumpTables(insns, indexOf, byteLength, jumpTableCtx, arch);
+  if (discoveredJt.ok === false) {
+    return discoveredJt.violation;
+  }
+  const jtMap = discoveredJt.targetsByJmpIndex.size > 0 ? discoveredJt.targetsByJmpIndex : null;
+  const certifiedLeaOffsets = new Set<number>();
+  for (let t = 0; t < discoveredJt.tables.length; t++) {
+    const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
+    certifiedLeaOffsets.add((insns[tbl.leaIndex] as DecodedInsn).offset);
+  }
+
   const tailSet = tailCallOffsets.size > 0 ? tailCallOffsets : null;
-  const built = buildCfg(insns, indexOf, byteLength, tailSet);
+  const built = buildCfg(insns, indexOf, byteLength, tailSet, jtMap);
   if (built.ok === false) {
     return built.violation;
   }
@@ -609,12 +637,152 @@ export function structureStates(
   }
   const states = flow.states;
 
+  if (discoveredJt.tables.length > 0) {
+    const jtProblem = verifyJumpTablesPostFlow(discoveredJt.tables, insns, cfg, states, arch);
+    if (jtProblem !== null) {
+      return jtProblem;
+    }
+  }
+
   const certified = certifyLoops(insns, cfg, states, profile, callTargets);
   if (certified.ok === false) {
     return certified.violation;
   }
 
-  return { ok: true, cfg, states, callTargets, tailCallTargets, tailCallOffsets: tailSet, loops: certified.loops };
+  let maxRecursionDepth = 0;
+  let recursiveStackBytes = 0;
+  if (callCtx !== null && callerCallees.length > 0) {
+    const cycleIds = recursiveCycleParticipants(callCtx.callerRangeId, callerCallees, callCtx.targets);
+    if (cycleIds.size > 0) {
+      const recCheck = verifyBoundedRecursion(
+        insns,
+        cfg,
+        states,
+        callTargets,
+        tailCallTargets,
+        cycleIds,
+        contract,
+        profile,
+        arch,
+        callCtx.callerVa,
+      );
+      if (recCheck.ok === false) {
+        return recCheck.violation;
+      }
+      maxRecursionDepth = recCheck.maxDepth;
+      recursiveStackBytes = recCheck.totalStackBytes;
+    }
+  }
+
+  return {
+    ok: true,
+    cfg,
+    states,
+    callTargets,
+    tailCallTargets,
+    tailCallOffsets: tailSet,
+    loops: certified.loops,
+    maxRecursionDepth,
+    recursiveStackBytes,
+    jumpTables: discoveredJt.tables,
+    certifiedLeaOffsets,
+    certifiedLoadOffsets: discoveredJt.certifiedLoadOffsets,
+  };
+}
+
+/**
+ * Verifies exact ARMv8.3-A Pointer Authentication (PAC) sign/authenticate pairing across
+ * every reachable CFG path and join on AArch64 (`0 = unsigned`, `1 = IA`, `2 = IB`).
+ * Fails closed (`pac-mismatch`) on unauthenticated `ret`, wrong key, double-sign, `xpaclri`
+ * stripping of signed `x30`, or conflicting PAC states across control-flow joins.
+ */
+function checkArm64PacPairing(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  reachable: readonly boolean[],
+): StructureResult | null {
+  let hasPac = false;
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    if (insn.opClass === "pac" || insn.opName === "retaa" || insn.opName === "retab") {
+      hasPac = true;
+      break;
+    }
+  }
+  if (!hasPac) return null;
+
+  const entryState: number[] = [];
+  for (let i = 0; i < insns.length; i++) entryState.push(-1);
+  const queue: number[] = [0];
+  entryState[0] = 0;
+
+  for (let qHead = 0; qHead < queue.length; qHead++) {
+    const idx = queue[qHead] as number;
+    if (!reachable[idx]) continue;
+    const pacIn = entryState[idx] as number;
+    const insn = insns[idx] as DecodedInsn;
+    let pacOut = pacIn;
+
+    if (insn.opName === "paciasp") {
+      if (pacIn !== 0) {
+        return violation("pac-mismatch", insn, "PAC pairing", "paciasp executed while x30 is already signed");
+      }
+      pacOut = 1;
+    } else if (insn.opName === "pacibsp") {
+      if (pacIn !== 0) {
+        return violation("pac-mismatch", insn, "PAC pairing", "pacibsp executed while x30 is already signed");
+      }
+      pacOut = 2;
+    } else if (insn.opName === "autiasp") {
+      if (pacIn !== 1) {
+        return violation("pac-mismatch", insn, "PAC pairing", "autiasp requires x30 to be signed with paciasp");
+      }
+      pacOut = 0;
+    } else if (insn.opName === "autibsp") {
+      if (pacIn !== 2) {
+        return violation("pac-mismatch", insn, "PAC pairing", "autibsp requires x30 to be signed with pacibsp");
+      }
+      pacOut = 0;
+    } else if (insn.opName === "xpaclri") {
+      if (pacIn !== 0) {
+        return violation("pac-mismatch", insn, "PAC pairing", "xpaclri strips PAC without authenticating x30");
+      }
+    } else if (insn.opName === "retaa") {
+      if (pacIn !== 1) {
+        return violation("pac-mismatch", insn, "PAC pairing", "retaa requires x30 to be signed with paciasp");
+      }
+      continue;
+    } else if (insn.opName === "retab") {
+      if (pacIn !== 2) {
+        return violation("pac-mismatch", insn, "PAC pairing", "retab requires x30 to be signed with pacibsp");
+      }
+      continue;
+    } else if (isReturnInsn(insn)) {
+      if (pacIn !== 0) {
+        return violation("pac-mismatch", insn, "PAC pairing", "ret executed with unauthenticated PAC-signed x30");
+      }
+      continue;
+    }
+
+    const succs = cfg.succ[idx] as number[];
+    for (let s = 0; s < succs.length; s++) {
+      const succ = succs[s] as number;
+      if (!reachable[succ]) continue;
+      const prev = entryState[succ] as number;
+      if (prev === -1) {
+        entryState[succ] = pacOut;
+        queue.push(succ);
+      } else if (prev !== pacOut) {
+        return violation(
+          "pac-mismatch",
+          insns[succ] as DecodedInsn,
+          "PAC pairing",
+          "control-flow join merges incompatible PAC signing states for x30",
+        );
+      }
+    }
+  }
+  return null;
 }
 
 export function verifyStructure(
@@ -626,8 +794,9 @@ export function verifyStructure(
   /** Spans, sorted by start, that approved exceptions cover, and where waived sites go. */
   waiverWindows: readonly WaiverWindow[] | null = null,
   waivedSites: WaivedSite[] | null = null,
+  jumpTableCtx: JumpTableContext | null = null,
 ): StructureResult {
-  const solved = structureStates(insns, byteLength, profile, callCtx, contract);
+  const solved = structureStates(insns, byteLength, profile, callCtx, contract, jumpTableCtx);
   if (solved.ok === false) {
     return solved;
   }
@@ -672,7 +841,7 @@ export function verifyStructure(
       if (tailTarget.contract.abi.stack_bytes > maxStackBytes) {
         maxStackBytes = tailTarget.contract.abi.stack_bytes;
       }
-    } else if (insn.branchTarget !== null) {
+    } else if (insn.branchTarget !== null || insn.opClass === "jmp_indirect") {
       branches += 1;
     }
     for (const written of insn.writesRegs) {
@@ -682,7 +851,7 @@ export function verifyStructure(
       }
     }
     const rodata = rodataSegment(contract, byteLength);
-    if (insn.opName === "lea") {
+    if (insn.opName === "lea" && !solved.certifiedLeaOffsets.has(insn.offset)) {
       /* `lea` computes an address without touching memory, so it is not a dereference
        * and the load that follows is checked on its own. A RIP-relative operand may only
        * name the pinned constant segment, and an absolute one is refused. */
@@ -721,7 +890,13 @@ export function verifyStructure(
         }
       }
     }
-    if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "lea") {
+    if (
+      insn.memAccess.length > 0 &&
+      insn.opName !== "push" &&
+      insn.opName !== "pop" &&
+      insn.opName !== "lea" &&
+      !solved.certifiedLoadOffsets.has(insn.offset)
+    ) {
       const problem = checkAccess(insn, state, profile, rodata, arch);
       if (problem !== null) {
         /* An approved exception waives the violation it covers, at the instruction it was
@@ -746,12 +921,23 @@ export function verifyStructure(
         }
       }
     }
-    if (contract !== null && insn.opClass === "ret") {
+    if (contract !== null && isReturnInsn(insn)) {
       const returned = checkContractReturns(contract, state, insn, profile);
       if (returned !== null) {
         return returned;
       }
     }
+  }
+
+  if (arch.id === "linux-aarch64") {
+    const pacErr = checkArm64PacPairing(insns, solved.cfg, states.map((s) => s !== null));
+    if (pacErr !== null) {
+      return pacErr;
+    }
+  }
+
+  if (solved.recursiveStackBytes > maxStackBytes) {
+    maxStackBytes = solved.recursiveStackBytes;
   }
 
   const facts: LeafFacts = {
@@ -763,5 +949,21 @@ export function verifyStructure(
     branches,
     calls,
   };
+  if (solved.maxRecursionDepth > 0) {
+    facts.maxRecursionDepth = solved.maxRecursionDepth;
+  }
+  if (solved.jumpTables.length > 0) {
+    facts.jumpTables = solved.jumpTables.length;
+    const allTargets: number[] = [];
+    for (let t = 0; t < solved.jumpTables.length; t++) {
+      const tbl = solved.jumpTables[t] as CertifiedJumpTable;
+      for (let k = 0; k < tbl.targetOffsets.length; k++) {
+        const off = tbl.targetOffsets[k] as number;
+        if (allTargets.indexOf(off) < 0) allTargets.push(off);
+      }
+    }
+    allTargets.sort((a, b) => a - b);
+    facts.jumpTableTargets = allTargets;
+  }
   return { ok: true, facts, states, tailCallOffsets: tailSet ?? undefined };
 }

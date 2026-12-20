@@ -17,6 +17,7 @@
  */
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 
+import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import {
   clampLimits,
   DEFAULT_LIMITS,
@@ -51,17 +52,19 @@ import {
 } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
 import { imageOffsetOf, triageRun, type FaultClass, type GuestRegion } from "./fault-class.ts";
-import type {
-  Failure,
-  GuestAddresses,
-  GuestFault,
-  GuestFixture,
-  GuestHwHit,
-  GuestHwSlot,
-  GuestIsolation,
-  GuestLimitsEcho,
-  GuestRun,
-  TraceStep,
+import {
+  ARM64_TRACE_REGISTERS,
+  TRACE_REGISTERS,
+  type Failure,
+  type GuestAddresses,
+  type GuestFault,
+  type GuestFixture,
+  type GuestHwHit,
+  type GuestHwSlot,
+  type GuestIsolation,
+  type GuestLimitsEcho,
+  type GuestRun,
+  type TraceStep,
 } from "./protocol.ts";
 import { sourceForOffset, type SourceContext } from "./source-json.ts";
 import { diffTrace, parsePrediction, type PredictedStep, type TraceDiff } from "./trace-diff.ts";
@@ -72,7 +75,7 @@ const EXIT_FAIL: number = 1;
 const EXIT_USAGE: number = 2;
 
 const USAGE: readonly string[] = [
-  "  run-leaf   --code FILE | --code-hex HEX  [--stdin FILE | --stdin-hex HEX]",
+  "  run-leaf   --code FILE | --code-hex HEX  [--target linux-x86_64|linux-aarch64] [--stdin FILE | --stdin-hex HEX]",
   "              [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--timings] [--json]",
   "  trace-leaf like run-leaf, plus [--max-steps N] and [--predict FILE]",
   "  Both take [--break-offset OFF] and [--watch-addr ADDR:LEN:RW] up to four slots.",
@@ -162,6 +165,8 @@ export type Options = {
   breakOffsets: number[];
   /** Addresses to watch for an access. */
   watchpoints: Watchpoint[];
+  /** Target Linux architecture (`linux-x86_64` or `linux-aarch64`), or empty when unspecified. */
+  targetArch: string;
 };
 
 export type OptionsReply = {
@@ -334,6 +339,7 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     requireNamespaces: true,
     breakOffsets: [],
     watchpoints: [],
+    targetArch: "",
   };
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
@@ -386,6 +392,11 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       const steps: PredictedStep[] | null = text === null ? null : parsePrediction(text);
       if (steps === null) return { options: null, error: "predict-invalid", detail: value };
       options.predict = steps;
+    } else if (flag === "--target") {
+      if (archById(value) === null) {
+        return { options: null, error: "usage", detail: "unknown --target " + value };
+      }
+      options.targetArch = value;
     } else if (flag === "--break-offset" || flag === "--watch-addr") {
       const refused: Failure | null = debugFlag(flag, value, options);
       if (refused !== null) return { options: null, error: refused.error, detail: refused.detail };
@@ -463,6 +474,7 @@ function runLeaf(args: readonly string[], trace: boolean): number {
     requireNamespaces: options.requireNamespaces,
     breakOffsets: options.breakOffsets,
     watchpoints: options.watchpoints,
+    targetArch: options.targetArch === "" ? undefined : options.targetArch,
   });
   if (reply.error === "unverified") {
     const verdict = reply.verification;
@@ -479,7 +491,10 @@ function runLeaf(args: readonly string[], trace: boolean): number {
   if (reply.error !== "") return printError(reply.error, reply.detail, EXIT_USAGE);
   const run: GuestRun = reply.run;
   let diff: TraceDiff | null = null;
-  if (options.predict !== null) diff = diffTrace(options.predict, run.trace);
+  if (options.predict !== null) {
+    const traceRegs = options.targetArch === AARCH64_ARCH.id ? ARM64_TRACE_REGISTERS : TRACE_REGISTERS;
+    diff = diffTrace(options.predict, run.trace, traceRegs);
+  }
   const source: SourceContext | null =
     options.sourcePath === null ? null : sourceAt(options.sourcePath, run.fault === null ? null : run.fault.offset);
   emit(run, diff, options.timings, reply.verified, source, hitsWithSource(run.hwHits, options.sourcePath));
@@ -933,7 +948,13 @@ function wasmFuzzCommand(args: readonly string[]): number {
     maxCallDepth,
   });
   if (result.kind === "refusal") {
-    process.stdout.write(JSON.stringify({ ok: false, code: result.code, message: result.detail }) + "\n");
+    const refusal: { ok: boolean; code: string; message: string; line?: number } = {
+      ok: false,
+      code: result.code,
+      message: result.detail,
+    };
+    if (result.line !== undefined) refusal.line = result.line;
+    process.stdout.write(JSON.stringify(refusal) + "\n");
     return result.status;
   }
   process.stdout.write(JSON.stringify(result.report) + "\n");

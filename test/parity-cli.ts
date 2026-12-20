@@ -110,6 +110,10 @@ const STEPS: Step[] = [
   { args: (dir) => ["write", "--project", join(dir, "image"), "--range", "leaf_main", "--leaf-hex", LEAF] },
   { args: (dir) => ["verify-elf", "--elf", join(dir, "image", "app"), "--project", join(dir, "image")] },
   { args: (dir) => ["receipt", "--project", join(dir, "image")] },
+  // Linux AArch64 static PIE template: create, verify-elf, write, verify-elf, receipt.
+  { args: (dir) => ["create", join(dir, "image-arm64"), "--template", "elf64-pie-arm64"] },
+  { args: (dir) => ["verify-elf", "--elf", join(dir, "image-arm64", "app"), "--project", join(dir, "image-arm64")] },
+  { args: (dir) => ["receipt", "--project", join(dir, "image-arm64")] },
   // A catalog placement: the bundle's bytes go into a range, the project and the receipt
   // record the bundle, and a caller in another range may then call it.
   { args: (dir) => ["create", join(dir, "placed"), "--range", "call:4096:128", "--range", "memchr:4224:128", "--leaf", "31 c0 c3"] },

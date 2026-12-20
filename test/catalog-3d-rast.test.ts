@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
 
 type RastSpec = {
   id: string;
@@ -29,7 +29,7 @@ test("PR 8: all 3 rast/ bundles pass catalog validate and catalog verify", () =>
     const vRep = JSON.parse(valRes.stdout) as { ok: boolean; codeBytes: number; checkedFiles: number };
     assert.equal(vRep.ok, true, spec.id);
     assert.equal(vRep.codeBytes, spec.expectedBytes, spec.id);
-    assert.equal(vRep.checkedFiles, 7, spec.id);
+    assert.equal(vRep.checkedFiles, 6, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
     if (spec.id === "rast/clip_tri_frustum") {
@@ -50,10 +50,8 @@ test("PR 8: tampered tri_raster_z x86_64/code.bin fails closed with catalog-dige
   try {
     const copy = join(scratch, "tri_raster_z");
     cpSync(join(ROOT, "catalog/rast/tri_raster_z@0.0.0"), copy, { recursive: true });
-    const binPath = join(copy, "x86_64", "code.bin");
-    const data = Buffer.from(readFileSync(binPath));
-    data[0] = (data[0] as number) ^ 0xff;
-    writeFileSync(binPath, data);
+    const hexPath = join(copy, "x86_64", "code.hex");
+    writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tampered\n", "utf8");
 
     const valRes = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(valRes.status, 1);
@@ -301,7 +299,9 @@ assert got_zbuf == ref_zbuf, "Z-buffer mismatch"
 assert total_px > 500
 print("ALL_PR8_ORACLES_OK", total_px)
 `;
-  const res = spawnSync("python3", ["-c", pyScript, ROOT], { encoding: "utf8" });
+  const res = withTempDecodedCatalog((tempRoot) =>
+    spawnSync("python3", ["-c", pyScript, tempRoot], { encoding: "utf8" }),
+  );
   assert.equal(res.status, 0, `python oracle failed:\n${res.stdout}\n${res.stderr}`);
   assert.match(res.stdout, /ALL_PR8_ORACLES_OK/);
 });

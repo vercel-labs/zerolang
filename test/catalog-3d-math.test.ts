@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
 
 type MathSpec = {
   id: string;
@@ -37,7 +37,7 @@ test("PR 4: all 11 math/ bundles pass catalog validate and catalog verify", () =
     const vRep = JSON.parse(valRes.stdout) as { ok: boolean; code: string; codeBytes: number; checkedFiles: number };
     assert.equal(vRep.ok, true, spec.id);
     assert.equal(vRep.codeBytes, spec.expectedBytes, spec.id);
-    assert.equal(vRep.checkedFiles, spec.hasRodata ? 8 : 7, spec.id);
+    assert.equal(vRep.checkedFiles, spec.hasRodata ? 7 : 6, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
     assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
@@ -52,10 +52,8 @@ test("PR 4: tampering rodata.bin fails closed with catalog-digest-mismatch", () 
   try {
     const copy = join(dir, "sincos_f32@0.0.0");
     cpSync(join(ROOT, "catalog/math/sincos_f32@0.0.0"), copy, { recursive: true });
-    const roPath = join(copy, "x86_64", "rodata.bin");
-    const raw = readFileSync(roPath);
-    raw[0] = (raw[0] as number) ^ 0x01;
-    writeFileSync(roPath, raw);
+    const roPath = join(copy, "x86_64", "rodata.hex");
+    writeFileSync(roPath, readFileSync(roPath, "utf8") + "\n; tampered\n", "utf8");
     const rep = verifyCatalogBundle(copy);
     assert.equal(rep.ok, false);
     assert.equal(rep.code, "catalog-digest-mismatch");
@@ -266,7 +264,9 @@ assert abs(o0[0] - math.sin(3e5)) > 1e-3 or abs(o1[0] - math.cos(3e5)) > 1e-3, (
 print("ALL_MATH_OK")
 `;
 
-  const res = spawnSync("python3", ["-c", pyScript, ROOT], { encoding: "utf8", timeout: 30_000 });
+  const res = withTempDecodedCatalog((tempRoot) =>
+    spawnSync("python3", ["-c", pyScript, tempRoot], { encoding: "utf8", timeout: 30_000 }),
+  );
   assert.equal(res.status, 0, `math oracle failed: ${res.stdout}${res.stderr}`);
   assert.match(res.stdout, /ALL_MATH_OK/);
 });

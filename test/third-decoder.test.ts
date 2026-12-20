@@ -19,6 +19,7 @@ import { checkCases } from "../scripts/third-decoder/check.ts";
 import { compareAgainstOutside, outsideRejected } from "../scripts/third-decoder/compare.ts";
 import { collectLeaves, testLeavesIn } from "../scripts/third-decoder/corpus.ts";
 import { MAX_INSN_BYTES, makeRng, mixedCase, randomCase, structuredCase } from "../scripts/third-decoder/generate.ts";
+import { readHexFile } from "./harness.ts";
 import { disassemble, oracleBinary, type OracleInsn } from "../scripts/third-decoder/oracle.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
 import { crossCheck } from "../src/verify/cross-check.ts";
@@ -514,7 +515,7 @@ test("a leaf longer than 64 instructions is decoded whole", { skip: unavailable 
 });
 
 test("a catalog bundle longer than 256 bytes is decoded whole", { skip: unavailable }, () => {
-  const bytes = Array.from(readFileSync(join(ROOT, "catalog/img/write_png_stored@0.0.0/x86_64/code.bin")));
+  const bytes = Array.from(readHexFile(join(ROOT, "catalog/img/write_png_stored@0.0.0/x86_64/code.hex")));
   assert.equal(bytes.length > 256, true);
 
   const ours = decodeLeaf(bytes);
@@ -571,4 +572,33 @@ test("a host with no C compiler gets the install hint instead of a crash", () =>
   const parsed = JSON.parse(result.stdout) as { ok: boolean; message?: string };
   assert.equal(parsed.ok, false);
   assert.match(String(parsed.message), /Zydis/);
+});
+
+test("masked EVEX vpcmpeqb opmask and EVEX vpbroadcastb xmm width match Zydis operands", () => {
+  const maskedBytes = hexBytes("62 f1 75 49 74 0e");
+  const maskedOurs = decode("62 f1 75 49 74 0e");
+  const maskedOutside = outside(0, 6, "vpcmpeqb", [
+    { kind: "register", name: "k1", bits: 64, highByte: false },
+    { kind: "register", name: "k1", bits: 64, highByte: false },
+    { kind: "register", name: "zmm1", bits: 512, highByte: false },
+    { kind: "memory", base: "rsi", index: null, scale: 1, disp: 0, bits: 512 },
+  ]);
+  assert.deepEqual(compareAgainstOutside(maskedBytes, maskedOurs, maskedOutside), []);
+
+  const wrongMaskOutside = outside(0, 6, "vpcmpeqb", [
+    { kind: "register", name: "k1", bits: 64, highByte: false },
+    { kind: "register", name: "k2", bits: 64, highByte: false },
+    { kind: "register", name: "zmm1", bits: 512, highByte: false },
+    { kind: "memory", base: "rsi", index: null, scale: 1, disp: 0, bits: 512 },
+  ]);
+  assert.ok(compareAgainstOutside(maskedBytes, maskedOurs, wrongMaskOutside).length > 0);
+
+  const bcastBytes = hexBytes("62 e2 7d 48 78 c7");
+  const bcastOurs = decode("62 e2 7d 48 78 c7");
+  const bcastOutside = outside(0, 6, "vpbroadcastb", [
+    { kind: "register", name: "zmm16", bits: 512, highByte: false },
+    { kind: "register", name: "k0", bits: 64, highByte: false },
+    { kind: "register", name: "xmm7", bits: 128, highByte: false },
+  ]);
+  assert.deepEqual(compareAgainstOutside(bcastBytes, bcastOurs, bcastOutside), []);
 });

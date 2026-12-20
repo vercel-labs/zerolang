@@ -38,9 +38,31 @@ import {
 
 const U32_MOD = 4_294_967_296;
 const PROFILE_MAX_TRACKED = 0xffffffff;
+const MAX_SPEC_PARAMS = 64;
+const MAX_SPEC_RETURNS = 64;
+const MAX_SPEC_FOLDS = 64;
+const MAX_SPEC_LETS = 256;
 
 function fail(code: string, message: string): SpecParseResult {
   return { ok: false, code, message };
+}
+
+/** Strict ASCII identifier check (`^[A-Za-z_][A-Za-z0-9_]{0,63}$`) for all spec names. */
+function isValidSpecIdent(s: string): boolean {
+  if (s.length === 0 || s.length > 64) return false;
+  const c0 = s.charCodeAt(0);
+  const startOk = (c0 >= 0x41 && c0 <= 0x5a) || (c0 >= 0x61 && c0 <= 0x7a) || c0 === 0x5f;
+  if (!startOk) return false;
+  for (let i = 1; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    const ok =
+      (c >= 0x41 && c <= 0x5a) ||
+      (c >= 0x61 && c <= 0x7a) ||
+      (c >= 0x30 && c <= 0x39) ||
+      c === 0x5f;
+    if (!ok) return false;
+  }
+  return true;
 }
 
 export function u65Zero(): U65 {
@@ -180,9 +202,20 @@ function importContractSignature(
       message: `zerolang-spec-v1 refuses syscall side-effect class '${contract.memory.side_effect_class}'`,
     };
   }
+  if (contract.abi.params.length > MAX_SPEC_PARAMS) {
+    return { ok: false, code: "spec-too-large", message: `contract parameter count (${String(contract.abi.params.length)}) exceeds cap of ${String(MAX_SPEC_PARAMS)}` };
+  }
   const params: SpecParam[] = [];
+  const seenContractParams = new Set<string>();
   for (let i = 0; i < contract.abi.params.length; i++) {
     const cp = contract.abi.params[i] as ContractParam;
+    if (!isValidSpecIdent(cp.name)) {
+      return { ok: false, code: "contract-invalid", message: `invalid contract parameter name '${cp.name}'` };
+    }
+    if (seenContractParams.has(cp.name)) {
+      return { ok: false, code: "contract-invalid", message: `duplicate contract parameter name '${cp.name}'` };
+    }
+    seenContractParams.add(cp.name);
     if (cp.kind === "int") {
       const sort = paramSortFromWidth(cp.width);
       if (sort === null) {
@@ -194,6 +227,7 @@ function importContractSignature(
         sort,
         min: cp.min >= 0 ? u65FromSafeInt(cp.min) : u65Zero(),
         max: parseContractIntLimit(cp.max),
+        abiReg: cp.reg,
       });
     } else if (cp.kind === "ptr" || cp.kind === "struct_ptr") {
       const lowered = lowerContractSpan(cp.span_bytes, contract.abi.params);
@@ -211,23 +245,35 @@ function importContractSignature(
         spanParam,
         fixedSpan,
         nullable: cp.nullable,
+        abiReg: cp.reg,
       });
     } else {
       return { ok: false, code: "spec-type-error", message: `float parameter '${cp.name}' is not supported in minimal zerolang-spec-v1` };
     }
   }
 
+  if (contract.abi.returns.length > MAX_SPEC_RETURNS) {
+    return { ok: false, code: "spec-too-large", message: `contract return count (${String(contract.abi.returns.length)}) exceeds cap of ${String(MAX_SPEC_RETURNS)}` };
+  }
   const returns: SpecResult[] = [];
+  const seenContractReturns = new Set<string>();
   for (let i = 0; i < contract.abi.returns.length; i++) {
     const cr = contract.abi.returns[i] as ContractReturn;
+    if (!isValidSpecIdent(cr.name)) {
+      return { ok: false, code: "contract-invalid", message: `invalid contract return name '${cr.name}'` };
+    }
+    if (seenContractReturns.has(cr.name)) {
+      return { ok: false, code: "contract-invalid", message: `duplicate contract return name '${cr.name}'` };
+    }
+    seenContractReturns.add(cr.name);
     if (cr.kind === "int") {
       const sort = paramSortFromWidth(cr.width);
       if (sort === null) {
         return { ok: false, code: "spec-type-error", message: `unsupported return width ${String(cr.width)} for '${cr.name}'` };
       }
-      returns.push({ name: cr.name, sort });
+      returns.push({ name: cr.name, sort, abiReg: cr.reg });
     } else if (cr.kind === "ptr" || cr.kind === "ptr_alias") {
-      returns.push({ name: cr.name, sort: "u64" });
+      returns.push({ name: cr.name, sort: "u64", abiReg: cr.reg });
     } else {
       return { ok: false, code: "spec-type-error", message: `float return '${cr.name}' is not supported in minimal zerolang-spec-v1` };
     }
@@ -255,7 +301,11 @@ function importContractSignature(
 function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam[] } | { ok: false; code: string; message: string } {
   const arr = asArr(arrVal);
   if (arr === null) return { ok: false, code: "spec-invalid", message: "params must be an array" };
+  if (arr.length > MAX_SPEC_PARAMS) {
+    return { ok: false, code: "spec-too-large", message: `params count (${String(arr.length)}) exceeds cap of ${String(MAX_SPEC_PARAMS)}` };
+  }
   const out: SpecParam[] = [];
+  const seenNames = new Set<string>();
   for (let i = 0; i < arr.length; i++) {
     const obj = asObj(arr[i] as JsonValue);
     if (obj === null) return { ok: false, code: "spec-invalid", message: `params[${String(i)}] must be an object` };
@@ -263,10 +313,13 @@ function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam
     if (badKey !== null) return { ok: false, code: "spec-invalid", message: badKey };
     const name = asString(objGet(obj, "name"));
     const kind = asString(objGet(obj, "kind"));
-    if (name === null || name.length === 0) return { ok: false, code: "spec-invalid", message: `params[${String(i)}].name must be a non-empty string` };
-    for (let j = 0; j < out.length; j++) {
-      if ((out[j] as SpecParam).name === name) return { ok: false, code: "spec-invalid", message: `duplicate parameter '${name}'` };
+    if (name === null || !isValidSpecIdent(name)) {
+      return { ok: false, code: "spec-invalid", message: `params[${String(i)}].name must be a valid identifier` };
     }
+    if (seenNames.has(name)) {
+      return { ok: false, code: "spec-invalid", message: `duplicate parameter '${name}'` };
+    }
+    seenNames.add(name);
     if (kind === "int") {
       const sRaw = asString(objGet(obj, "sort"));
       if (sRaw !== "u8" && sRaw !== "u32" && sRaw !== "u64") {
@@ -307,7 +360,11 @@ function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam
 function parseStandaloneReturns(arrVal: JsonValue): { ok: true; returns: SpecResult[] } | { ok: false; code: string; message: string } {
   const arr = asArr(arrVal);
   if (arr === null) return { ok: false, code: "spec-invalid", message: "returns must be an array" };
+  if (arr.length > MAX_SPEC_RETURNS) {
+    return { ok: false, code: "spec-too-large", message: `returns count (${String(arr.length)}) exceeds cap of ${String(MAX_SPEC_RETURNS)}` };
+  }
   const out: SpecResult[] = [];
+  const seenNames = new Set<string>();
   for (let i = 0; i < arr.length; i++) {
     const obj = asObj(arr[i] as JsonValue);
     if (obj === null) return { ok: false, code: "spec-invalid", message: `returns[${String(i)}] must be an object` };
@@ -316,9 +373,13 @@ function parseStandaloneReturns(arrVal: JsonValue): { ok: true; returns: SpecRes
     const name = asString(objGet(obj, "name"));
     const sRaw = asString(objGet(obj, "sort"));
     const sort = sRaw === null ? null : parseSort(sRaw);
-    if (name === null || name.length === 0 || sort === null) {
-      return { ok: false, code: "spec-type-error", message: `returns[${String(i)}] needs valid name and sort` };
+    if (name === null || !isValidSpecIdent(name) || sort === null) {
+      return { ok: false, code: "spec-type-error", message: `returns[${String(i)}] needs valid identifier name and sort` };
     }
+    if (seenNames.has(name)) {
+      return { ok: false, code: "spec-invalid", message: `duplicate return '${name}'` };
+    }
+    seenNames.add(name);
     out.push({ name, sort });
   }
   return { ok: true, returns: out };
@@ -332,6 +393,7 @@ type TypeEnv = {
   vars: { name: string; sort: SpecSort }[];
   allowResult: boolean;
   allowPostMem: boolean;
+  allowMachineRefs?: boolean;
   accSort: SpecSort | null;
   elemSort: SpecSort | null;
 };
@@ -417,7 +479,33 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
   }
 
   if (op === "reg") {
-    return { ok: false, code: "spec-invalid", message: "op 'reg' is allowed only in per-arch proof.json, never in portable spec.json" };
+    if (env.allowMachineRefs !== true) {
+      return { ok: false, code: "spec-invalid", message: "op 'reg' is allowed only in per-arch proof.json, never in portable spec.json" };
+    }
+    const bad = checkAllowedKeys(obj, ["op", "name", "sort"], "reg");
+    if (bad !== null) return { ok: false, code: "hints-invalid", message: bad };
+    const name = asString(objGet(obj, "name"));
+    if (name === null || name.length === 0) return { ok: false, code: "hints-invalid", message: "reg.name must be a register string" };
+    const rawSortVal = objGet(obj, "sort");
+    const rawSort = rawSortVal === null ? null : asString(rawSortVal);
+    if (rawSortVal !== null && rawSort !== "u8" && rawSort !== "u32" && rawSort !== "u64") {
+      return { ok: false, code: "hints-invalid", message: "reg.sort must be u8, u32, or u64" };
+    }
+    const sort: "u8" | "u32" | "u64" = rawSort === "u8" ? "u8" : rawSort === "u32" ? "u32" : "u64";
+    return { ok: true, expr: { op: "reg", name, sort }, sort };
+  }
+
+  if (op === "flag") {
+    if (env.allowMachineRefs !== true) {
+      return { ok: false, code: "spec-invalid", message: "op 'flag' is allowed only in per-arch proof.json, never in portable spec.json" };
+    }
+    const bad = checkAllowedKeys(obj, ["op", "name"], "flag");
+    if (bad !== null) return { ok: false, code: "hints-invalid", message: bad };
+    const name = asString(objGet(obj, "name"));
+    if (name !== "cf" && name !== "zf" && name !== "sf" && name !== "of") {
+      return { ok: false, code: "hints-invalid", message: "flag.name must be one of cf, zf, sf, of" };
+    }
+    return { ok: true, expr: { op: "flag", name }, sort: "bool" };
   }
 
   if (op === "param") {
@@ -653,7 +741,14 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     const bad = checkAllowedKeys(obj, ["op", "var", "lo", "hi", "body"], op);
     if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
     const varName = asString(objGet(obj, "var"));
-    if (varName === null || varName.length === 0) return { ok: false, code: "spec-invalid", message: `${op}.var must be non-empty string` };
+    if (varName === null || !isValidSpecIdent(varName)) {
+      return { ok: false, code: "spec-invalid", message: `${op}.var must be a valid identifier` };
+    }
+    for (let i = 0; i < env.vars.length; i++) {
+      if ((env.vars[i] as { name: string; sort: SpecSort }).name === varName) {
+        return { ok: false, code: "spec-invalid", message: `duplicate quantifier variable '${varName}'` };
+      }
+    }
     const loVal = objGet(obj, "lo");
     const hiVal = objGet(obj, "hi");
     const bodyVal = objGet(obj, "body");
@@ -799,6 +894,10 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
   if (foldsVal !== null) {
     const fArr = asArr(foldsVal);
     if (fArr === null) return fail("spec-invalid", "folds must be an array");
+    if (fArr.length > MAX_SPEC_FOLDS) {
+      return fail("spec-too-large", `folds count (${String(fArr.length)}) exceeds cap of ${String(MAX_SPEC_FOLDS)}`);
+    }
+    const seenFolds = new Set<string>();
     for (let i = 0; i < fArr.length; i++) {
       const fObj = asObj(fArr[i] as JsonValue);
       if (fObj === null) return fail("spec-invalid", `folds[${String(i)}] must be an object`);
@@ -808,7 +907,11 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
       const elem = asString(objGet(fObj, "elem"));
       const ptr = asString(objGet(fObj, "ptr"));
       const count = asString(objGet(fObj, "count"));
-      if (name === null || name.length === 0) return fail("spec-invalid", `folds[${String(i)}].name must be string`);
+      if (name === null || !isValidSpecIdent(name)) return fail("spec-invalid", `folds[${String(i)}].name must be a valid identifier`);
+      if (seenFolds.has(name)) {
+        return fail("spec-invalid", `duplicate fold '${name}'`);
+      }
+      seenFolds.add(name);
       if (elem !== "u8" && elem !== "u64le") return fail("spec-type-error", `fold '${name}' elem must be 'u8' or 'u64le'`);
       if (ptr === null || count === null) return fail("spec-invalid", `fold '${name}' requires ptr and count parameter names`);
       const pPtr = lookupParam(params, ptr);
@@ -843,8 +946,17 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
   if (letsVal !== null) {
     const lObj = asObj(letsVal);
     if (lObj === null) return fail("spec-invalid", "lets must be an object");
+    if (lObj.keys.length > MAX_SPEC_LETS) {
+      return fail("spec-too-large", `lets count (${String(lObj.keys.length)}) exceeds cap of ${String(MAX_SPEC_LETS)}`);
+    }
+    const seenLets = new Set<string>();
     for (let i = 0; i < lObj.keys.length; i++) {
       const name = lObj.keys[i] as string;
+      if (!isValidSpecIdent(name)) return fail("spec-invalid", `lets key '${name}' must be a valid identifier`);
+      if (seenLets.has(name)) {
+        return fail("spec-invalid", `duplicate let '${name}'`);
+      }
+      seenLets.add(name);
       const exprVal = lObj.values[i] as JsonValue;
       const letEnv: TypeEnv = {
         params, returns, lets, folds, vars: [], allowResult: false, allowPostMem: false, accSort: null, elemSort: null,
@@ -904,4 +1016,29 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
       disjointPairs,
     },
   };
+}
+
+export function parseExprForHints(
+  val: JsonValue,
+  spec: RoutineSpec,
+  expectedSort: SpecSort,
+): { ok: true; expr: SpecExpr } | { ok: false; code: string; message: string } {
+  const env: TypeEnv = {
+    params: spec.params,
+    returns: spec.returns,
+    lets: spec.lets,
+    folds: spec.folds,
+    vars: [],
+    allowResult: false,
+    allowPostMem: true,
+    allowMachineRefs: true,
+    accSort: null,
+    elemSort: null,
+  };
+  const checked = parseAndCheckExpr(val, env, 0);
+  if (!checked.ok) return checked;
+  if (checked.sort !== expectedSort) {
+    return { ok: false, code: "hints-type-error", message: `hint expression has sort '${checked.sort}', expected '${expectedSort}'` };
+  }
+  return { ok: true, expr: checked.expr };
 }

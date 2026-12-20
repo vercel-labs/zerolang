@@ -27,6 +27,7 @@ export const REG16: readonly string[] = X86_64_ARCH.gpr16;
 export const REG32: readonly string[] = X86_64_ARCH.gpr32;
 export const REG64: readonly string[] = X86_64_ARCH.gpr64;
 export const REG_XMM: readonly string[] = X86_64_ARCH.vectorRegs;
+export const REG_XMM_EXT: readonly string[] = X86_64_ARCH.vectorRegsExt;
 export const REG_YMM: readonly string[] = X86_64_ARCH.vectorRegs256;
 export const REG_ZMM: readonly string[] = X86_64_ARCH.vectorRegs512;
 /** The AVX-512 mask registers k0 through k7. */
@@ -35,7 +36,7 @@ export const REG_K: readonly string[] = X86_64_ARCH.maskRegs;
 export function vectorName(index: number, width: VectorWidth): string {
   if (width === 512) return REG_ZMM[index] as string;
   if (width === 256) return REG_YMM[index] as string;
-  return REG_XMM[index] as string;
+  return index < 16 ? (REG_XMM[index] as string) : (REG_XMM_EXT[index - 16] as string);
 }
 
 export function maskName(index: number): string {
@@ -43,7 +44,7 @@ export function maskName(index: number): string {
 }
 
 export function xmmName(index: number): string {
-  return REG_XMM[index] as string;
+  return index < 16 ? (REG_XMM[index] as string) : (REG_XMM_EXT[index - 16] as string);
 }
 
 export function regName(index: number, width: RegisterWidth, rexPresent: boolean): string {
@@ -202,6 +203,48 @@ export const MODULE_PROFILE: LeafProfile = {
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
+export const AVX2_PROFILE: LeafProfile = {
+  id: "zerolang-avx2-v1",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-avx2-v1",
+  maxLeafBytes: 4096,
+  maxInputBytes: 4096,
+  maxStackBytes: 512,
+  maxFrameBytes: 512,
+  maxLocalBytes: 512,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
+export const AVX512_PROFILE: LeafProfile = {
+  id: "zerolang-avx512-v1",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-avx512-v1",
+  maxLeafBytes: 4096,
+  maxInputBytes: 4096,
+  maxStackBytes: 512,
+  maxFrameBytes: 512,
+  maxLocalBytes: 512,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
 /**
  * Opcodes that are refused by name, so the diagnostic says why rather than
  * "unknown opcode". Every one of these is outside the v1 leaf contract.
@@ -236,6 +279,7 @@ export const ALLOWED_OPS: readonly string[] = [
   "setcc",
   "cmovcc",
   "jmp",
+  "jmp_indirect",
   "jcc",
   "call",
   "push",
@@ -335,6 +379,11 @@ export function leafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
   return { ok: true };
 }
 
+/** Carry flag instructions (`clc`/`stc`) admitted by `zerolang-func-v2` and above; `cld`/`std` stay refused. */
+function isCarryFlagOp(insn: PolicyInsn): boolean {
+  return insn.opClass === "flags" && (insn.opName === "clc" || insn.opName === "stc");
+}
+
 /**
  * The zerolang-simd-v1 allowlist policy: baseline x86-64 scalar integer plus SSE and SSE2
  * instructions decoded by `decode-x64.ts`. Raw syscalls and stack-pointer push/pop remain
@@ -366,7 +415,7 @@ export function simdProfileVerdict(insn: PolicyInsn): PolicyVerdict {
       message: `${insn.opName} under a lock prefix is not allowed in zerolang-simd-v1`,
     };
   }
-  if (insn.opClass.startsWith("sse_")) {
+  if (insn.opClass.startsWith("sse_") || isCarryFlagOp(insn)) {
     return { ok: true };
   }
   if (SIMD_V1_CLASSES.indexOf(insn.opClass) < 0) {
@@ -417,6 +466,9 @@ export function funcV2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
       message: `${insn.opName} is not part of the zerolang-func-v2 allowlist`,
     };
   }
+  if (isCarryFlagOp(insn)) {
+    return { ok: true };
+  }
   if (SIMD_V1_CLASSES.indexOf(insn.opClass) < 0) {
     return {
       ok: false,
@@ -458,7 +510,7 @@ export function moduleProfileVerdict(insn: PolicyInsn): PolicyVerdict {
       message: `${insn.opName} under a lock prefix is not allowed in zerolang-module-v1`,
     };
   }
-  if (insn.opClass.startsWith("sse_")) {
+  if (insn.opClass.startsWith("sse_") || isCarryFlagOp(insn)) {
     return { ok: true };
   }
   if (SIMD_V1_CLASSES.indexOf(insn.opClass) < 0) {
@@ -469,6 +521,66 @@ export function moduleProfileVerdict(insn: PolicyInsn): PolicyVerdict {
     };
   }
   return { ok: true };
+}
+
+const AVX2_EXTRA_CLASSES: readonly string[] = [
+  "avx_bitwise",
+  "avx_cmp",
+  "avx_shuffle",
+  "avx_arith",
+  "avx_shift",
+  "avx_bitmask",
+  "avx_mov",
+  "avx_broadcast",
+  "avx_extract",
+  "avx_vzero",
+  "bmi",
+  "bitscan",
+  "popcnt",
+];
+
+const AVX512_EXTRA_CLASSES: readonly string[] = [
+  "kmask",
+  "evex_bitwise",
+  "evex_arith",
+  "evex_shift",
+  "evex_shuffle",
+  "evex_broadcast",
+  "evex_mov",
+  "evex_cmp",
+  "evex_movmask",
+];
+
+export function avx2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  const base = simdProfileVerdict(insn);
+  if (base.ok) return base;
+  if (insn.lockPrefix === true) {
+    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} under a lock prefix is not allowed in zerolang-avx2-v1` };
+  }
+  if (AVX2_EXTRA_CLASSES.indexOf(insn.opClass) >= 0) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    code: REFUSAL_CODE,
+    message: `${insn.opName} is not part of the zerolang-avx2-v1 allowlist`,
+  };
+}
+
+export function avx512ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  const base = avx2ProfileVerdict(insn);
+  if (base.ok) return base;
+  if (insn.lockPrefix === true) {
+    return { ok: false, code: REFUSAL_CODE, message: `${insn.opName} under a lock prefix is not allowed in zerolang-avx512-v1` };
+  }
+  if (AVX512_EXTRA_CLASSES.indexOf(insn.opClass) >= 0) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    code: REFUSAL_CODE,
+    message: `${insn.opName} is not part of the zerolang-avx512-v1 allowlist`,
+  };
 }
 
 /** Dispatches the allowlist verdict for a declared catalog or project ISA profile. */
@@ -484,6 +596,12 @@ export function profileVerdictFor(profileId: string, insn: PolicyInsn): PolicyVe
   }
   if (profileId === "zerolang-module-v1") {
     return moduleProfileVerdict(insn);
+  }
+  if (profileId === "zerolang-avx2-v1") {
+    return avx2ProfileVerdict(insn);
+  }
+  if (profileId === "zerolang-avx512-v1") {
+    return avx512ProfileVerdict(insn);
   }
   return {
     ok: false,
@@ -505,6 +623,12 @@ export function profileById(profileId: string): LeafProfile | null {
   }
   if (profileId === MODULE_PROFILE.id) {
     return MODULE_PROFILE;
+  }
+  if (profileId === AVX2_PROFILE.id) {
+    return AVX2_PROFILE;
+  }
+  if (profileId === AVX512_PROFILE.id) {
+    return AVX512_PROFILE;
   }
   return null;
 }

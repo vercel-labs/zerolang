@@ -23,6 +23,7 @@
     "test:node": "node --test test/*.test.ts test/experimental/*.test.ts",
     "test:strict": "pnpm run build && ZERO_BIN=dist/zero node --test test/*.test.ts test/experimental/*.test.ts",
     "test:parity": "node test/parity.ts && node test/parity-cli.ts",
+    "test:prove": "ZERO_REQUIRE_Z3=1 node --test test/experimental/prove.test.ts && ZERO_REQUIRE_Z3=1 ZERO_BIN=dist/zero node --test test/experimental/prove.test.ts",
     "test:verify": "pnpm run build && node --test test/verify.test.ts && ZERO_BIN=dist/zero node --test test/verify.test.ts",
     "test:crosscheck": "node --test test/third-decoder.test.ts",
     "crosscheck:corpus": "node scripts/third-decoder/corpus.ts",

@@ -1,0 +1,18 @@
+{
+  "with_source": false,
+  "verify": {
+    "status": 1,
+    "ok": false,
+    "code": "illegal-memory-access",
+    "waived_by": null,
+    "waivers": [
+      "only-first-byte"
+    ]
+  },
+  "audit": {
+    "status": 0,
+    "ok": true,
+    "code": "audited",
+    "total_exceptions": 1
+  }
+}

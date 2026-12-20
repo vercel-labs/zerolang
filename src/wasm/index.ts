@@ -203,6 +203,7 @@ export {
   type WasmLeafFacts,
   type WasmLeafVerifyOptions,
   type WasmLeafVerifyResult,
+  type WasmTableBound,
 } from "./verify-leaf.ts";
 
 export {
