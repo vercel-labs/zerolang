@@ -1,8 +1,69 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { parseHexInput } from "../src/verify/parse-hex.ts";
+
+/** Decodes a committed instruction-framed `.hex` file into raw bytes. */
+export function readHexFile(filePath: string): Buffer {
+  const parsed = parseHexInput(readFileSync(filePath, "utf8"));
+  if (parsed.ok === false) {
+    throw new Error(`failed to parse hex file ${filePath}: ${parsed.error.message}`);
+  }
+  return Buffer.from(parsed.bytes);
+}
+
+/**
+ * Materializes decoded temporary `.bin` copies of catalog bundles (under
+ * `<tmp>/catalog/<rel>/x86_64/{code,rodata}.bin`) for native C/Python mmap harnesses,
+ * then deletes the temporary directory in `finally`.
+ */
+export function withTempDecodedCatalog<T>(fn: (tempRoot: string) => T, relDirs?: readonly string[]): T {
+  const tempRoot = mkdtempSync(join(tmpdir(), "zerolang-decoded-"));
+  try {
+    const dirs: string[] = [];
+    if (relDirs !== undefined) {
+      for (const r of relDirs) dirs.push(r.replace(/^catalog\//, ""));
+    } else {
+      const catRoot = join(ROOT, "catalog");
+      for (const domain of readdirSync(catRoot)) {
+        const dp = join(catRoot, domain);
+        if (!statSync(dp).isDirectory()) continue;
+        for (const bundle of readdirSync(dp)) {
+          const bp = join(dp, bundle);
+          if (statSync(bp).isDirectory() && existsSync(join(bp, "x86_64", "code.hex"))) {
+            dirs.push(join(domain, bundle));
+          }
+        }
+      }
+    }
+    for (const rel of dirs) {
+      const bundleSrc = join(ROOT, "catalog", rel);
+      const srcDir = join(bundleSrc, "x86_64");
+      const dstDir = join(tempRoot, "catalog", rel, "x86_64");
+      mkdirSync(dstDir, { recursive: true });
+      writeFileSync(join(dstDir, "code.bin"), readHexFile(join(srcDir, "code.hex")));
+      const roHex = join(srcDir, "rodata.hex");
+      if (existsSync(roHex)) {
+        writeFileSync(join(dstDir, "rodata.bin"), readHexFile(roHex));
+      }
+      const pubSrc = join(bundleSrc, "tests", "public.json");
+      if (existsSync(pubSrc)) {
+        mkdirSync(join(tempRoot, "catalog", rel, "tests"), { recursive: true });
+        writeFileSync(join(tempRoot, "catalog", rel, "tests", "public.json"), readFileSync(pubSrc));
+      }
+      const conSrc = join(bundleSrc, "contract.json");
+      if (existsSync(conSrc)) {
+        writeFileSync(join(tempRoot, "catalog", rel, "contract.json"), readFileSync(conSrc));
+      }
+    }
+    return fn(tempRoot);
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
+}
 
 /**
  * The repository root, one level above this module. A URL's `pathname` is not a file

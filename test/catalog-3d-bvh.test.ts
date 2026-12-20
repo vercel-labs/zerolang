@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
 
 type BvhSpec = {
   id: string;
@@ -29,7 +29,7 @@ test("PR 7: all 3 geom acceleration bundles pass catalog validate and fail close
     const vRep = JSON.parse(valRes.stdout) as { ok: boolean; codeBytes: number; checkedFiles: number };
     assert.equal(vRep.ok, true, spec.id);
     assert.equal(vRep.codeBytes, spec.expectedBytes, spec.id);
-    assert.equal(vRep.checkedFiles, 7, spec.id);
+    assert.equal(vRep.checkedFiles, 6, spec.id);
 
     // Each routine walks a heap node array through a pointer it loaded from the tree
     // header, and the linear interval domain cannot name that pointer's region, so the
@@ -46,10 +46,8 @@ test("PR 7: tampered bvh_traverse x86_64/code.bin fails closed with catalog-dige
   try {
     const copy = join(scratch, "bvh_traverse");
     cpSync(join(ROOT, "catalog/geom/bvh_traverse@0.0.0"), copy, { recursive: true });
-    const binPath = join(copy, "x86_64", "code.bin");
-    const data = Buffer.from(readFileSync(binPath));
-    data[0] = (data[0] as number) ^ 0xff;
-    writeFileSync(binPath, data);
+    const hexPath = join(copy, "x86_64", "code.hex");
+    writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tampered\n", "utf8");
 
     const valRes = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(valRes.status, 1);
@@ -456,7 +454,9 @@ for bx, by, bz in (
     assert fn_grid(a_hdr, ag_vox, a_ray, a_hit, 16, 1, f32(10.0)) == 0, (bx, by, bz)
 print("ALL_PR7_ORACLES_OK", total_hits, dda_hits)
 `;
-  const res = spawnSync("python3", ["-c", pyScript, ROOT], { encoding: "utf8" });
+  const res = withTempDecodedCatalog((tempRoot) =>
+    spawnSync("python3", ["-c", pyScript, tempRoot], { encoding: "utf8" }),
+  );
   assert.equal(res.status, 0, `python oracle failed:\n${res.stdout}\n${res.stderr}`);
   assert.match(res.stdout, /ALL_PR7_ORACLES_OK/);
 });

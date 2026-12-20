@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, validateManifest } from "../src/catalog/schema.ts";
 import { computeBundleDigest, sha256Buffer } from "../src/catalog/validate.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, readHexFile, runCli } from "./harness.ts";
 
 type CatalogReport = {
   ok: boolean;
@@ -153,16 +153,18 @@ function createTempBundle(options?: { withRodata?: boolean; tamperCode?: boolean
     },
   };
 
+  const codeHexText = "0000: " + Array.from(codeBytes, (b) => b.toString(16).padStart(2, "0")).join(" ") + "\n";
+  const rodataHexText = "0000: " + Array.from(rodataBytes, (b) => b.toString(16).padStart(2, "0")).join(" ") + "\n";
   const fileContents = new Map<string, Buffer>([
     ["intent.md", Buffer.from("# render/q16_mul\nQ16.16 signed fixed-point multiply.\n", "utf8")],
     ["contract.json", Buffer.from(JSON.stringify(contractObj, null, 2) + "\n", "utf8")],
     ["tests/public.json", Buffer.from('{"cases":[]}\n', "utf8")],
     ["x86_64/convention.md", Buffer.from("rdi=a, rsi=b -> rax=prod\n", "utf8")],
-    ["x86_64/code.bin", codeBytes],
+    ["x86_64/code.hex", Buffer.from(codeHexText, "utf8")],
     ["x86_64/proof-card.md", Buffer.from("# Proof card\n", "utf8")],
   ]);
   if (options?.withRodata) {
-    fileContents.set("x86_64/rodata.bin", rodataBytes);
+    fileContents.set("x86_64/rodata.hex", Buffer.from(rodataHexText, "utf8"));
   }
 
   const filesMap: Record<string, string> = {};
@@ -190,7 +192,8 @@ function createTempBundle(options?: { withRodata?: boolean; tamperCode?: boolean
   if (options?.tamperCode) {
     const tampered = Buffer.from(codeBytes);
     tampered[0] = (tampered[0] as number) ^ 0xff;
-    writeFileSync(join(dir, "x86_64", "code.bin"), tampered);
+    const tamperedHex = "0000: " + Array.from(tampered, (b) => b.toString(16).padStart(2, "0")).join(" ") + "\n";
+    writeFileSync(join(dir, "x86_64", "code.hex"), tamperedHex, "utf8");
   }
 
   return dir;
@@ -530,7 +533,7 @@ test("CLI `catalog` usage errors return exit 2", () => {
 
 test("CLI `catalog validate --dir` rejects symlinks inside a bundle directory", () => {
   const dir = createTempBundle();
-  const target = join(dir, "x86_64", "code.bin");
+  const target = join(dir, "x86_64", "code.hex");
   unlinkSync(target);
   symlinkSync(join(dir, "intent.md"), target);
   const result = runCli(["catalog", "validate", "--dir", dir, "--json"]);
@@ -568,7 +571,7 @@ test("CLI `catalog validate --dir` rejects a bundle entry that is not a regular 
 test("CLI `catalog verify --contract --hex` verifies bytes against a contract and refuses bad bytes", () => {
   const dir = join(ROOT, "catalog/core/memcpy@0.0.0");
   const contractFile = join(dir, "contract.json");
-  const bin = readFileSync(join(dir, "x86_64", "code.bin"));
+  const bin = readHexFile(join(dir, "x86_64", "code.hex"));
   const hex = Array.from(bin, (b) => b.toString(16).padStart(2, "0")).join(" ");
   const ok = runCli(["catalog", "verify", "--contract", contractFile, "--hex", hex, "--json"]);
   assert.equal(ok.status, 0, ok.stdout);
@@ -591,7 +594,7 @@ test("CLI `catalog verify --contract --hex` verifies bytes against a contract an
 test("CLI `catalog verify --contract --hex` refuses bytes whose length or digest disagrees with the contract", () => {
   const dir = join(ROOT, "catalog/sys/close@0.0.0");
   const contractFile = join(dir, "contract.json");
-  const bin = readFileSync(join(dir, "x86_64", "code.bin"));
+  const bin = readHexFile(join(dir, "x86_64", "code.hex"));
   const exactHex = Array.from(bin, (b) => b.toString(16).padStart(2, "0")).join(" ");
 
   const exact = runCli(["catalog", "verify", "--contract", contractFile, "--hex", exactHex, "--json"]);
@@ -852,4 +855,45 @@ test("catalog verifier does not prune fallthrough on zero-displacement condition
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("legacy catalog bundles carrying x86_64/code.bin pass if byte-identical to code.hex and fail closed on mismatch", () => {
+  const dir = createTempBundle();
+  const decoded = readHexFile(join(dir, "x86_64", "code.hex"));
+
+  // 1. Legacy bundle with matching x86_64/code.bin on disk AND in manifest validates cleanly.
+  writeFileSync(join(dir, "x86_64", "code.bin"), decoded);
+  const manifestPath = join(dir, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+    schema: string;
+    id: string;
+    version: string;
+    files: Record<string, string>;
+    bundle_digest: string;
+  };
+  manifest.files["x86_64/code.bin"] = sha256Buffer(decoded);
+  const entries = Object.keys(manifest.files)
+    .sort()
+    .map((path) => ({ path, sha256: manifest.files[path] as string }));
+  manifest.bundle_digest = computeBundleDigest(entries);
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+
+  const okRes = runCli(["catalog", "validate", "--dir", dir, "--json"]);
+  assert.equal(okRes.status, 0, okRes.stdout + okRes.stderr);
+  assert.equal((JSON.parse(okRes.stdout) as CatalogReport).ok, true);
+
+  // 2. Legacy bundle whose x86_64/code.bin disagrees with x86_64/code.hex fails closed with catalog-digest-mismatch.
+  const badBin = Buffer.from(decoded);
+  badBin[0] = (badBin[0] as number) ^ 0xff;
+  writeFileSync(join(dir, "x86_64", "code.bin"), badBin);
+  manifest.files["x86_64/code.bin"] = sha256Buffer(badBin);
+  const badEntries = Object.keys(manifest.files)
+    .sort()
+    .map((path) => ({ path, sha256: manifest.files[path] as string }));
+  manifest.bundle_digest = computeBundleDigest(badEntries);
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+
+  const badRes = runCli(["catalog", "validate", "--dir", dir, "--json"]);
+  assert.equal(badRes.status, 1, badRes.stdout + badRes.stderr);
+  assert.equal((JSON.parse(badRes.stdout) as CatalogReport).code, "catalog-digest-mismatch");
 });

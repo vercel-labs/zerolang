@@ -6,11 +6,10 @@
     "contract.json": "sha256:ecaa8f1b577a3a090a94580545fd53943be6ba5c3204d1aba12f1d2c7b9a6e1a",
     "intent.md": "sha256:c52170eab6de354527b8dd9faf2516787ea197b9c2a9e13b66c6c46b061a36a9",
     "tests/public.json": "sha256:501069c79fd1035bd566f618705d935861a1007cdf854864db4a9c08de612fd8",
-    "x86_64/code.bin": "sha256:04d8be200d9be39e80579e4a6a794baa58fd0c74b9c7dfdfbe2a39a8ca5c92e8",
     "x86_64/code.hex": "sha256:d78f90c3ae5dbbc7bdaf4383a348675659a08c6e60a2a30b5349dc5230cd6dbf",
     "x86_64/convention.md": "sha256:16ae1ac4b3b6d8fce6f6da40b517a8fb893b1ab9a7c283213a5803ea8359f69e",
     "x86_64/proof-card.md": "sha256:8b80ddab6086fd295a74ab2196ff1e64a17356c28f5d44ab6fbd7bcfb49f8a10",
-    "x86_64/rodata.bin": "sha256:1b3f56aac29f8e65e0de5a3145538dbf3538f220b11f7ead2b45be57deeb86eb"
+    "x86_64/rodata.hex": "sha256:17c1233f1cd259827cf78c20acc79e64c377b78c597c3069a4bf49dbae4dce43"
   },
-  "bundle_digest": "sha256:18293806453dbd1cd6c2349099abe962820bea84cef7631f9bcfaf1b1ae0cb1f"
+  "bundle_digest": "sha256:81277840b7a2d02103738af5879dc57bb77ee6956fc0c07b203bdc6d7afbbf4c"
 }

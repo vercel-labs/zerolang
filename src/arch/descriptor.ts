@@ -37,6 +37,7 @@ export type ArchDescriptor = {
   proofCardMd: string;
   /** The bundle-relative read-only data, inside this architecture's folder, when a routine has any. */
   rodataBin: string;
+  rodataHex: string;
   elfMachine: number;
   elfClass: number;
   elfData: number;
@@ -213,6 +214,7 @@ export const X86_64_ARCH: ArchDescriptor = {
   conventionMd: "x86_64/convention.md",
   proofCardMd: "x86_64/proof-card.md",
   rodataBin: "x86_64/rodata.bin",
+  rodataHex: "x86_64/rodata.hex",
   elfMachine: 62,
   elfClass: 2,
   elfData: 1,
@@ -315,6 +317,7 @@ export const AARCH64_ARCH: ArchDescriptor = {
   conventionMd: "aarch64/convention.md",
   proofCardMd: "aarch64/proof-card.md",
   rodataBin: "aarch64/rodata.bin",
+  rodataHex: "aarch64/rodata.hex",
   elfMachine: 183,
   elfClass: 2,
   elfData: 1,

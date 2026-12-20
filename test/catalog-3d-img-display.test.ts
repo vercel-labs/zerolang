@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { buildRender3dElf, decodeAndVerifyPng } from "../examples/render3d/lib.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
 
 type ImgSpec = {
   id: string;
@@ -33,7 +33,7 @@ test("PR 10: all 5 new img/ bundles pass catalog validate and catalog verify", (
     const vRep = JSON.parse(valRes.stdout) as { ok: boolean; codeBytes: number; checkedFiles: number };
     assert.equal(vRep.ok, true, spec.id);
     assert.equal(vRep.codeBytes, spec.expectedBytes, spec.id);
-    assert.equal(vRep.checkedFiles, spec.hasRodata ? 8 : 7, spec.id);
+    assert.equal(vRep.checkedFiles, spec.hasRodata ? 7 : 6, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
     if (spec.id === "img/aa_resolve" || spec.id === "img/denoise_atrous") {
@@ -61,10 +61,8 @@ test("PR 10: tampered linear_to_srgb x86_64/rodata.bin fails closed with catalog
   try {
     const copy = join(scratch, "linear_to_srgb");
     cpSync(join(ROOT, "catalog/img/linear_to_srgb@0.0.0"), copy, { recursive: true });
-    const roPath = join(copy, "x86_64", "rodata.bin");
-    const data = Buffer.from(readFileSync(roPath));
-    data[0] = (data[0] as number) ^ 0xff;
-    writeFileSync(roPath, data);
+    const roPath = join(copy, "x86_64", "rodata.hex");
+    writeFileSync(roPath, readFileSync(roPath, "utf8") + "\n; tampered\n", "utf8");
 
     const valRes = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(valRes.status, 1);
@@ -340,7 +338,9 @@ for bw, bh, bstep in ((2, 1, 1), (100, 100, 1), (65536, 65536, 1), (0xffffffff, 
 
 print("ALL_PR10_ORACLES_OK", max_lsb)
 `;
-  const res = spawnSync("python3", ["-c", pyScript, ROOT], { encoding: "utf8" });
+  const res = withTempDecodedCatalog((tempRoot) =>
+    spawnSync("python3", ["-c", pyScript, tempRoot], { encoding: "utf8" }),
+  );
   assert.equal(res.status, 0, `python oracle failed:\n${res.stdout}\n${res.stderr}`);
   assert.match(res.stdout, /ALL_PR10_ORACLES_OK/);
 });

@@ -3,7 +3,6 @@
   "id": "sys-arm64/exit",
   "version": "0.0.0",
   "files": {
-    "aarch64/code.bin": "sha256:1933f1f40b414a9ff84a71c587fb51a4e8498b66bf0923021687774de0d7f63e",
     "aarch64/code.hex": "sha256:9d2597f6c36ec2540960199f73383f7440f364f54510fa99354341c085d6e0bc",
     "aarch64/convention.md": "sha256:f53463523e7525b6f2e5af3beb0565e201d63c7bfa56c22ab1cf28d98868a38d",
     "aarch64/proof-card.md": "sha256:bdfbc73da2cb6e8765111b4d2bf48a9eb71546c331c82e8c6afa7b4517312cd5",
@@ -11,5 +10,5 @@
     "intent.md": "sha256:f08c2273abf2646790a23fc351d287e7dff5d199022f5f12eaa798281069d8eb",
     "tests/public.json": "sha256:6ee4b6522031f87da5ffc76c3878b7f77685b6bb6eb2a40d51395834b6a94440"
   },
-  "bundle_digest": "sha256:a80e8675334aaf464791db09bc7b2bbf8bc409fb34ef5b828017ff3df9adbdc0"
+  "bundle_digest": "sha256:2c3df6b233491337cf62f89f365a98bd8d09407ab804592e2fd3401a3438ccc8"
 }
