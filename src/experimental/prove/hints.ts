@@ -165,7 +165,7 @@ export function isValidWasmLocal(name: string): boolean {
   if (name === "ret0") return true;
   if (!name.startsWith("local")) return false;
   const rest = name.slice(5);
-  if (rest.length === 0 || !/^[0-9]+$/.test(rest)) return false;
+  if (rest.length === 0 || !/^(?:0|[1-9][0-9]*)$/.test(rest)) return false;
   const idx = Number(rest);
   return Number.isInteger(idx) && idx >= 0 && idx < 64;
 }
@@ -266,7 +266,11 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid ${target} binding` };
       }
       if (target === "wasm32") {
-        const key = rval.startsWith("0x") ? "addr:" + rval.toLowerCase() : "local:" + rval;
+        const key = rval.startsWith("0x")
+          ? "addr:" + rval.toLowerCase()
+          : rval.startsWith("local")
+            ? "local:" + String(Number(rval.slice(5)))
+            : "wasm:" + rval;
         const prev = seenParamBase.get(key);
         if (prev !== undefined && !rval.startsWith("0x")) {
           return {
@@ -339,7 +343,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
         return { ok: false, code: "hints-invalid-reg", message: `ret_bindings['${rname}'] must be a valid ${target} result binding` };
       }
       const locKey = target === "wasm32"
-        ? "wasm:" + lval
+        ? (lval.startsWith("local") ? "wasm:local" + String(Number(lval.slice(5))) : "wasm:" + lval)
         : isValidX64Flag(lval)
           ? "flag:" + lval
           : "reg:" + (canonicalX64RegBase(lval) ?? lval);

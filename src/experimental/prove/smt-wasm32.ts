@@ -920,17 +920,56 @@ type WasmLowerCtx = {
   spec: RoutineSpec;
   entryLocals: StackVal[];
   entryMem: string;
+  memBytes: number;
   curState: WasmSymState;
   paramBindings: Map<string, string>;
   retBindings: Map<string, string>;
   letTerms: Map<string, string>;
   vars: Map<string, string>;
+  quantAddrs: Map<string, string>;
+  activeQuants: { smtVar: string; smtSort: string; inRange: string }[];
+  guardConds: string[];
+  nextQuantId: { n: number };
   accTerm: string | null;
   elemTerm: string | null;
   foldFnNames: Map<string, string>;
   divNonZeroObligations: string[];
   termBudget: { remaining: number };
 };
+
+function parseCanonicalWasmLocalIndex(locName: string): number | null {
+  if (!locName.startsWith("local")) return null;
+  const rest = locName.slice(5);
+  if (rest.length === 0 || !/^(?:0|[1-9][0-9]*)$/.test(rest)) return null;
+  const idx = Number(rest);
+  if (!Number.isSafeInteger(idx) || idx < 0 || idx >= MAX_LOCALS) return null;
+  return idx;
+}
+
+function quantAddrKey(ptrName: string, varName: string): string {
+  return String(ptrName.length) + ":" + ptrName + ":" + varName;
+}
+
+function bv65Int(n: number): string {
+  return "((_ zero_extend 1) " + bv64Int(n) + ")";
+}
+
+function bv66Int(n: number): string {
+  return "((_ zero_extend 2) " + bv64Int(n) + ")";
+}
+
+function wrapObligationWithContext(pred: string, ctx: WasmLowerCtx): string {
+  let out = pred;
+  if (ctx.guardConds.length > 0) {
+    const g = ctx.guardConds.length === 1 ? (ctx.guardConds[0] as string) : "(and " + ctx.guardConds.join(" ") + ")";
+    out = "(=> " + g + " " + out + ")";
+  }
+  for (let i = ctx.activeQuants.length - 1; i >= 0; i--) {
+    const q = ctx.activeQuants[i] as { smtVar: string; smtSort: string; inRange: string };
+    out = "(forall ((" + q.smtVar + " " + q.smtSort + ")) (=> " + q.inRange + " " + out + "))";
+  }
+  return out;
+}
 
 function findParam(spec: RoutineSpec, name: string): SpecParam | null {
   for (let i = 0; i < spec.params.length; i++) {
@@ -974,8 +1013,8 @@ function readLocalAs(locals: readonly StackVal[], locName: string, targetSort: S
     if (targetSort === "u8") return bv8(n);
     return null;
   }
-  if (!locName.startsWith("local")) return null;
-  const idx = Number(locName.slice(5));
+  const idx = parseCanonicalWasmLocalIndex(locName);
+  if (idx === null) return null;
   const v = locals[idx];
   if (v === undefined) return null;
   const fromW = v.type === "i32" ? 32 : v.type === "i64" ? 64 : 128;
@@ -1113,7 +1152,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const sort = exprSort(expr.a, ctx.spec);
       // Security Review Finding 1: udiv/urem require proving divisor != 0 to match portable evaluator.
       if (expr.binOp === "udiv" || expr.binOp === "urem") {
-        ctx.divNonZeroObligations.push("(not (= " + b + " " + zeroBvSort(sort) + "))");
+        ctx.divNonZeroObligations.push(wrapObligationWithContext("(not (= " + b + " " + zeroBvSort(sort) + "))", ctx));
       }
       // Security Review Finding 3: shl/lshr/ashr mask shift count by (width - 1) to match portable evaluator.
       let rhs = b;
@@ -1156,21 +1195,33 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
     case "and": {
       if (expr.args.length === 0) return "true";
       const parts: string[] = [];
+      const savedGuardsLen = ctx.guardConds.length;
       for (let i = 0; i < expr.args.length; i++) {
         const p = lowerWasmExpr(expr.args[i] as SpecExpr, ctx);
-        if (p === null) return null;
+        if (p === null) {
+          ctx.guardConds.length = savedGuardsLen;
+          return null;
+        }
         parts.push(p);
+        ctx.guardConds.push(p);
       }
+      ctx.guardConds.length = savedGuardsLen;
       return parts.length === 1 ? (parts[0] as string) : "(and " + parts.join(" ") + ")";
     }
     case "or": {
       if (expr.args.length === 0) return "false";
       const parts: string[] = [];
+      const savedGuardsLen = ctx.guardConds.length;
       for (let i = 0; i < expr.args.length; i++) {
         const p = lowerWasmExpr(expr.args[i] as SpecExpr, ctx);
-        if (p === null) return null;
+        if (p === null) {
+          ctx.guardConds.length = savedGuardsLen;
+          return null;
+        }
         parts.push(p);
+        ctx.guardConds.push("(not " + p + ")");
       }
+      ctx.guardConds.length = savedGuardsLen;
       return parts.length === 1 ? (parts[0] as string) : "(or " + parts.join(" ") + ")";
     }
     case "not": {
@@ -1179,9 +1230,15 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
     }
     case "ite": {
       const c = lowerWasmExpr(expr.cond, ctx);
+      if (c === null) return null;
+      ctx.guardConds.push(c);
       const t = lowerWasmExpr(expr.thenExpr, ctx);
+      ctx.guardConds.pop();
+      if (t === null) return null;
+      ctx.guardConds.push("(not " + c + ")");
       const e = lowerWasmExpr(expr.elseExpr, ctx);
-      return c === null || t === null || e === null ? null : "(ite " + c + " " + t + " " + e + ")";
+      ctx.guardConds.pop();
+      return e === null ? null : "(ite " + c + " " + t + " " + e + ")";
     }
     case "load": {
       const binding = ctx.paramBindings.get(expr.ptr);
@@ -1189,16 +1246,46 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const base32 = readLocalAs(ctx.entryLocals, binding, "u32");
       if (base32 === null) return null;
       const mem = expr.mem === "pre" ? ctx.entryMem : ctx.curState.mem;
+      const ptrParam = findParam(ctx.spec, expr.ptr);
+
+      const emitLoadDefinedObligation = (off65: string): boolean => {
+        const base65 = "((_ zero_extend 33) " + base32 + ")";
+        const endOff65 = "(bvadd " + off65 + " " + bv65Int(expr.width) + ")";
+        const endAddr65 = "(bvadd " + base65 + " " + endOff65 + ")";
+        const checks: string[] = [
+          "(bvule " + endAddr65 + " " + bv65Int(ctx.memBytes) + ")",
+        ];
+        if (ptrParam !== null && ptrParam.kind === "ptr") {
+          if (ptrParam.spanParam !== null) {
+            const spBind = ctx.paramBindings.get(ptrParam.spanParam);
+            if (spBind === undefined) return false;
+            const sp64 = readLocalAs(ctx.entryLocals, spBind, "u64");
+            if (sp64 === null) return false;
+            checks.push("(bvule " + endOff65 + " ((_ zero_extend 1) " + sp64 + "))");
+          } else if (ptrParam.fixedSpan !== null) {
+            checks.push("(bvule " + endOff65 + " " + bv65Int(ptrParam.fixedSpan) + ")");
+          }
+        }
+        const checkPred = checks.length === 1 ? (checks[0] as string) : "(and " + checks.join(" ") + ")";
+        ctx.divNonZeroObligations.push(wrapObligationWithContext(checkPred, ctx));
+        return true;
+      };
+
       // Fast bijective address variable: if `off` is a shifted address var `addrVar` for this `ptr`,
       // `base32 + (addrVar - base32) == addrVar` directly (enables pure `(select mem a)` E-matching!).
+      // Security Review Finding 4: use injective length-prefixed key in dedicated `quantAddrs` map.
       if (expr.off.op === "var") {
-        const directAddr = ctx.vars.get("__addr_" + expr.ptr + "_" + expr.off.name);
+        const directAddr = ctx.quantAddrs.get(quantAddrKey(expr.ptr, expr.off.name));
         if (directAddr !== undefined) {
+          const off65 = "((_ zero_extend 33) (bvsub " + directAddr + " " + base32 + "))";
+          if (!emitLoadDefinedObligation(off65)) return null;
           return loadMem32(mem, directAddr, expr.width);
         }
       }
       const off64 = lowerWasmExpr(expr.off, ctx);
       if (off64 === null) return null;
+      // Security Review Finding 5: check exact 65-bit span & linear-memory address definedness BEFORE narrowing u64->32.
+      if (!emitLoadDefinedObligation("((_ zero_extend 1) " + off64 + ")")) return null;
       const off32 =
         off64.startsWith("((_ zero_extend 32) ") && off64.endsWith(")")
           ? off64.slice("((_ zero_extend 32) ".length, off64.length - 1)
@@ -1216,7 +1303,9 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       } else if (isZeroLo && hi.startsWith("#x00000000") && hi.length === 18) {
         hi32 = "#x" + hi.slice(10);
       }
-      const qv = "qv_" + expr.varName;
+      const qid = ctx.nextQuantId.n;
+      ctx.nextQuantId.n += 1;
+      const qv = "qv_" + String(qid);
       const prev = ctx.vars.get(expr.varName);
       if (hi32 !== null) {
         // Exact bijective address-variable change `a = base + j` when `var` only indexes `load(ptr, var)`!
@@ -1225,36 +1314,44 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
           const pBind = ctx.paramBindings.get(singlePtr);
           const pBase = pBind !== undefined ? readLocalAs(ctx.entryLocals, pBind, "u32") : null;
           if (pBase !== null) {
-            const addrVar = "qa_" + expr.varName;
-            const addrKey = "__addr_" + singlePtr + "_" + expr.varName;
-            ctx.vars.set(addrKey, addrVar);
-            const body = lowerWasmExpr(expr.body, ctx);
-            ctx.vars.delete(addrKey);
-            if (body === null) return null;
+            const addrVar = "qa_" + String(qid);
+            const addrKey = quantAddrKey(singlePtr, expr.varName);
+            const prevAddr = ctx.quantAddrs.get(addrKey);
             const inRange = "(bvult (bvsub " + addrVar + " " + pBase + ") " + hi32 + ")";
+            ctx.quantAddrs.set(addrKey, addrVar);
+            ctx.activeQuants.push({ smtVar: addrVar, smtSort: "(_ BitVec 32)", inRange });
+            const body = lowerWasmExpr(expr.body, ctx);
+            ctx.activeQuants.pop();
+            if (prevAddr === undefined) ctx.quantAddrs.delete(addrKey);
+            else ctx.quantAddrs.set(addrKey, prevAddr);
+            if (body === null) return null;
             if (expr.quant === "forall") {
               return "(forall ((" + addrVar + " (_ BitVec 32))) (=> " + inRange + " " + body + "))";
             }
             return "(exists ((" + addrVar + " (_ BitVec 32))) (and " + inRange + " " + body + "))";
           }
         }
+        const inRange = "(bvult " + qv + " " + hi32 + ")";
         ctx.vars.set(expr.varName, "((_ zero_extend 32) " + qv + ")");
+        ctx.activeQuants.push({ smtVar: qv, smtSort: "(_ BitVec 32)", inRange });
         const body = lowerWasmExpr(expr.body, ctx);
+        ctx.activeQuants.pop();
         if (prev === undefined) ctx.vars.delete(expr.varName);
         else ctx.vars.set(expr.varName, prev);
         if (body === null) return null;
-        const inRange = "(bvult " + qv + " " + hi32 + ")";
         if (expr.quant === "forall") {
           return "(forall ((" + qv + " (_ BitVec 32))) (=> " + inRange + " " + body + "))";
         }
         return "(exists ((" + qv + " (_ BitVec 32))) (and " + inRange + " " + body + "))";
       }
+      const inRange = "(and (bvule " + lo + " " + qv + ") (bvult " + qv + " " + hi + "))";
       ctx.vars.set(expr.varName, qv);
+      ctx.activeQuants.push({ smtVar: qv, smtSort: "(_ BitVec 64)", inRange });
       const body = lowerWasmExpr(expr.body, ctx);
+      ctx.activeQuants.pop();
       if (prev === undefined) ctx.vars.delete(expr.varName);
       else ctx.vars.set(expr.varName, prev);
       if (body === null) return null;
-      const inRange = "(and (bvule " + lo + " " + qv + ") (bvult " + qv + " " + hi + "))";
       if (expr.quant === "forall") {
         return "(forall ((" + qv + " (_ BitVec 64))) (=> " + inRange + " " + body + "))";
       }
@@ -1275,9 +1372,35 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const off64 = lowerWasmExpr(expr.off, ctx);
       const len64 = lowerWasmExpr(expr.len, ctx);
       if (base32 === null || off64 === null || len64 === null) return null;
-      const wLo = "(bvadd " + base32 + " ((_ extract 31 0) " + off64 + "))";
-      const wLen = "((_ extract 31 0) " + len64 + ")";
-      return "(forall ((fa (_ BitVec 32))) (=> (or (bvult fa " + wLo + ") (bvuge (bvsub fa " + wLo + ") " + wLen + ")) (= (select " + ctx.curState.mem + " fa) (select " + ctx.entryMem + " fa))))";
+      // Security Review Finding 3: keep exact 64-bit/66-bit unsigned interval — NEVER truncate
+      // u64 offset/length to 32 bits, and require `[base + off, base + off + len)` to stay in range.
+      const base66 = "((_ zero_extend 34) " + base32 + ")";
+      const off66 = "((_ zero_extend 2) " + off64 + ")";
+      const len66 = "((_ zero_extend 2) " + len64 + ")";
+      const wLo66 = "(bvadd " + base66 + " " + off66 + ")";
+      const wHi66 = "(bvadd " + wLo66 + " " + len66 + ")";
+      const rangeChecks: string[] = [
+        "(bvule " + wHi66 + " " + bv66Int(ctx.memBytes) + ")",
+      ];
+      const ptrParam = findParam(ctx.spec, expr.ptr);
+      if (ptrParam !== null && ptrParam.kind === "ptr") {
+        const endOff66 = "(bvadd " + off66 + " " + len66 + ")";
+        if (ptrParam.spanParam !== null) {
+          const spBind = ctx.paramBindings.get(ptrParam.spanParam);
+          if (spBind === undefined) return null;
+          const sp64 = readLocalAs(ctx.entryLocals, spBind, "u64");
+          if (sp64 === null) return null;
+          rangeChecks.push("(bvule " + endOff66 + " ((_ zero_extend 2) " + sp64 + "))");
+        } else if (ptrParam.fixedSpan !== null) {
+          rangeChecks.push("(bvule " + endOff66 + " " + bv66Int(ptrParam.fixedSpan) + ")");
+        }
+      }
+      const rangePred = rangeChecks.length === 1 ? (rangeChecks[0] as string) : "(and " + rangeChecks.join(" ") + ")";
+      ctx.divNonZeroObligations.push(wrapObligationWithContext(rangePred, ctx));
+      const fa = "fa_" + String(ctx.nextQuantId.n);
+      ctx.nextQuantId.n += 1;
+      const fa66 = "((_ zero_extend 34) " + fa + ")";
+      return "(forall ((" + fa + " (_ BitVec 32))) (=> (or (bvult " + fa66 + " " + wLo66 + ") (bvuge " + fa66 + " " + wHi66 + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryMem + " " + fa + "))))";
     }
     case "reg":
       return readLocalAs(ctx.curState.locals, expr.name, expr.sort);
@@ -1390,7 +1513,7 @@ function buildWasmBindings(
   }
 
   const paramBindings = new Map<string, string>();
-  const usedLocals = new Map<string, string>();
+  const usedLocals = new Map<number, string>();
   for (let i = 0; i < spec.params.length; i++) {
     const p = spec.params[i] as SpecParam;
     const hintLoc = hintParamMap.get(p.name);
@@ -1407,23 +1530,25 @@ function buildWasmBindings(
       };
     }
     if (chosen.startsWith("local")) {
-      const idx = Number(chosen.slice(5));
-      if (!Number.isInteger(idx) || idx < 0 || idx >= paramCount) {
+      // Security Review Finding 6: reject leading-zero aliases (e.g. `local01`) and check uniqueness by numeric index!
+      const idx = parseCanonicalWasmLocalIndex(chosen);
+      if (idx === null || idx >= paramCount) {
         return {
           ok: false,
           code: "prove-invalid-bindings",
-          message: `parameter '${p.name}' bound to '${chosen}' outside wasm function parameter range [0, ${String(paramCount)})`,
+          message: `parameter '${p.name}' bound to invalid or out-of-range wasm local '${chosen}' (valid canonical locals: local0..local${String(Math.max(0, paramCount - 1))})`,
         };
       }
-      const prev = usedLocals.get(chosen);
+      const prev = usedLocals.get(idx);
       if (prev !== undefined) {
         return {
           ok: false,
           code: "prove-duplicate-reg-binding",
-          message: `wasm local '${chosen}' is bound to multiple parameters ('${prev}' and '${p.name}')`,
+          message: `wasm local 'local${String(idx)}' is bound to multiple parameters ('${prev}' and '${p.name}')`,
         };
       }
-      usedLocals.set(chosen, p.name);
+      usedLocals.set(idx, p.name);
+      chosen = "local" + String(idx);
     } else if (!/^0x[0-9a-fA-F]+$/.test(chosen)) {
       return {
         ok: false,
@@ -1646,11 +1771,16 @@ export function emitWasm32ProofVcs(
     spec,
     entryLocals,
     entryMem: "w0_mem",
+    memBytes,
     curState: entryState,
     paramBindings,
     retBindings,
     letTerms: new Map<string, string>(),
     vars: new Map<string, string>(),
+    quantAddrs: new Map<string, string>(),
+    activeQuants: [],
+    guardConds: [],
+    nextQuantId: { n: 0 },
     accTerm: null,
     elemTerm: null,
     foldFnNames: new Map<string, string>(),
@@ -1659,14 +1789,24 @@ export function emitWasm32ProofVcs(
   };
 
   const preAsserts: string[] = [];
+  const preOblVcs: { name: string; premises: string[]; goal: string }[] = [];
   // Security Review Finding 2: share `spec.lets` as declared SMT constants (`let_i`) so chained lets stay O(N).
   for (let i = 0; i < spec.lets.length; i++) {
     const l = spec.lets[i] as (typeof spec.lets)[number];
+    const oblsBefore = ctxBase.divNonZeroObligations.length;
     const t = lowerWasmExpr(l.expr, ctxBase);
     if (t === null) {
       return termBudget.remaining < 0
         ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering let '${l.name}'` }
         : { ok: false, code: "prove-lower-error", message: `cannot lower let '${l.name}'` };
+    }
+    if (ctxBase.divNonZeroObligations.length > oblsBefore) {
+      const added = ctxBase.divNonZeroObligations.slice(oblsBefore);
+      preOblVcs.push({
+        name: "vc_let_defined_" + String(i),
+        premises: preAsserts.slice(),
+        goal: added.length === 1 ? (added[0] as string) : "(and " + added.join(" ") + ")",
+      });
     }
     const letSym = "let_" + String(i);
     baseHeader.push("(declare-const " + letSym + " " + smtSortOf(l.sort) + ")");
@@ -1674,11 +1814,20 @@ export function emitWasm32ProofVcs(
     ctxBase.letTerms.set(l.name, letSym);
   }
   for (let i = 0; i < spec.requires.length; i++) {
+    const oblsBefore = ctxBase.divNonZeroObligations.length;
     const req = lowerWasmExpr(spec.requires[i] as SpecExpr, ctxBase);
     if (req === null) {
       return termBudget.remaining < 0
         ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering requires[${String(i)}]` }
         : { ok: false, code: "prove-lower-error", message: `cannot lower requires[${String(i)}]` };
+    }
+    if (ctxBase.divNonZeroObligations.length > oblsBefore) {
+      const added = ctxBase.divNonZeroObligations.slice(oblsBefore);
+      preOblVcs.push({
+        name: "vc_requires_defined_" + String(i),
+        premises: preAsserts.slice(),
+        goal: added.length === 1 ? (added[0] as string) : "(and " + added.join(" ") + ")",
+      });
     }
     preAsserts.push(req);
   }
@@ -1705,23 +1854,30 @@ export function emitWasm32ProofVcs(
   const nvPush = pushVc("vc_non_vacuity", "non_vacuity", nvLines);
   if (!nvPush.ok) return nvPush;
 
-  // Security Review Finding 1: prove every udiv/urem divisor appearing in spec.lets / spec.requires is nonzero.
-  if (ctxBase.divNonZeroObligations.length > 0) {
-    const divGoal = ctxBase.divNonZeroObligations.length === 1
-      ? (ctxBase.divNonZeroObligations[0] as string)
-      : "(and " + ctxBase.divNonZeroObligations.join(" ") + ")";
-    const divLines: string[] = [...baseHeader];
-    for (let i = 0; i < preAsserts.length; i++) divLines.push("(assert " + (preAsserts[i] as string) + ")");
-    divLines.push("(assert (not " + divGoal + "))");
-    divLines.push("(check-sat)");
-    const divPush = pushVc("vc_spec_div_nonzero", "proof", divLines);
-    if (!divPush.ok) return divPush;
+  // Security Review Findings 1, 3 & 5: prove every udiv/urem divisor, load offset/span, and frame_outside
+  // appearing in spec.lets / spec.requires is defined under ONLY the prior premises (never assuming itself).
+  for (let i = 0; i < preOblVcs.length; i++) {
+    const po = preOblVcs[i] as { name: string; premises: string[]; goal: string };
+    const pLines: string[] = [...baseHeader];
+    for (let j = 0; j < po.premises.length; j++) pLines.push("(assert " + (po.premises[j] as string) + ")");
+    pLines.push("(assert (not " + po.goal + "))");
+    pLines.push("(check-sat)");
+    const pPush = pushVc(po.name, "proof", pLines);
+    if (!pPush.ok) return pPush;
   }
 
   function lowerPost(st: WasmSymState): string | null {
     if (st.loc.kind === "trapped") return "false";
     const divObls: string[] = [];
-    const ctx: WasmLowerCtx = { ...ctxBase, curState: st, divNonZeroObligations: divObls };
+    const ctx: WasmLowerCtx = {
+      ...ctxBase,
+      curState: st,
+      vars: new Map<string, string>(),
+      quantAddrs: new Map<string, string>(),
+      activeQuants: [],
+      guardConds: [],
+      divNonZeroObligations: divObls,
+    };
     const clauses: string[] = [];
     for (let i = 0; i < st.trapChecks.length; i++) clauses.push(st.trapChecks[i] as string);
     for (let i = 0; i < spec.ensures.length; i++) {
@@ -1736,7 +1892,15 @@ export function emitWasm32ProofVcs(
 
   function lowerInv(inv: HintInvariant, st: WasmSymState): string | null {
     const divObls: string[] = [];
-    const ctx: WasmLowerCtx = { ...ctxBase, curState: st, divNonZeroObligations: divObls };
+    const ctx: WasmLowerCtx = {
+      ...ctxBase,
+      curState: st,
+      vars: new Map<string, string>(),
+      quantAddrs: new Map<string, string>(),
+      activeQuants: [],
+      guardConds: [],
+      divNonZeroObligations: divObls,
+    };
     const e = lowerWasmExpr(inv.expr, ctx);
     if (e === null) return null;
     if (divObls.length === 0) return e;
@@ -1746,7 +1910,15 @@ export function emitWasm32ProofVcs(
   function lowerRank(inv: HintInvariant, st: WasmSymState): string | null {
     if (inv.ranking === null) return null;
     const divObls: string[] = [];
-    const ctx: WasmLowerCtx = { ...ctxBase, curState: st, divNonZeroObligations: divObls };
+    const ctx: WasmLowerCtx = {
+      ...ctxBase,
+      curState: st,
+      vars: new Map<string, string>(),
+      quantAddrs: new Map<string, string>(),
+      activeQuants: [],
+      guardConds: [],
+      divNonZeroObligations: divObls,
+    };
     const e = lowerWasmExpr(inv.ranking, ctx);
     if (e === null || divObls.length > 0) return null;
     return e;

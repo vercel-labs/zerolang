@@ -1076,4 +1076,210 @@ test("PR #629 Security Review regressions (findings 1-6): udiv/urem nonzero, DAG
       }
     }
   }
+
+  // Security Review Finding 3 (at fdff779b): `frame_outside` MUST keep 64-bit unsigned interval —
+  // `off = 0x1_0000_0000, len = 4` must NEVER truncate to `[p + 0, p + 4)` and authorize a write at `p + 0`!
+  {
+    // func (p: i32) -> () { local.get 0; i32.const 99; i32.store8 align=0 offset=0 }
+    const modWriteP0 = makeMod(
+      [{ params: [0x7f], results: [] }],
+      [],
+      [0x20, 0x00, 0x41, 0xe3, 0x00, 0x3a, 0x00, 0x00],
+    );
+    const spFrameTrunc = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "p", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 }],
+        returns: [],
+        requires: [{ op: "ult", a: { op: "param", name: "p" }, b: { op: "lit", sort: "u64", v: 1000 } }],
+        ensures: [
+          {
+            op: "frame_outside",
+            ptr: "p",
+            off: { op: "lit", sort: "u64", v: "0x100000000" },
+            len: { op: "lit", sort: "u64", v: 4 },
+          },
+        ],
+      }),
+      null,
+    );
+    assert.equal(spFrameTrunc.ok, true);
+    if (spFrameTrunc.ok && hasZ3) {
+      const em = emitWasm32ProofVcs(modWriteP0, "f", spFrameTrunc.spec, null);
+      assert.equal(em.ok, true, em.ok ? "" : em.message);
+      if (em.ok) {
+        const vc = em.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(vc !== undefined);
+        assert.equal(runZ3(vc.smt2), "sat", "Finding 3: frame_outside(p, 0x100000000, 4) MUST NOT authorize write at p+0");
+      }
+    }
+  }
+
+  // Security Review Finding 4 (at fdff779b): quantified-address keys MUST be injective!
+  // `ptr="a_b", var="c"` and `ptr="a", var="b_c"` previously collided on `"__addr_a_b_c"`,
+  // causing `load_u8(a_b, c) == load_u8(a, b_c)` to FALSELY PROVE on arbitrary distinct pointers!
+  {
+    const modNoop2 = makeMod([{ params: [0x7f, 0x7f], results: [] }], [], []);
+    const spCollide = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "a_b", kind: "ptr", elem: "u8", access: "read", fixed_span: 16 },
+          { name: "a", kind: "ptr", elem: "u8", access: "read", fixed_span: 16 },
+        ],
+        returns: [],
+        requires: [
+          { op: "ult", a: { op: "param", name: "a_b" }, b: { op: "lit", sort: "u64", v: 1000 } },
+          { op: "ult", a: { op: "param", name: "a" }, b: { op: "lit", sort: "u64", v: 1000 } },
+        ],
+        ensures: [
+          {
+            op: "forall_u64",
+            var: "c",
+            lo: { op: "lit", sort: "u64", v: 0 },
+            hi: { op: "lit", sort: "u64", v: 1 },
+            body: {
+              op: "forall_u64",
+              var: "b_c",
+              lo: { op: "lit", sort: "u64", v: 0 },
+              hi: { op: "lit", sort: "u64", v: 1 },
+              body: {
+                op: "eq",
+                a: { op: "load_u8", mem: "pre", ptr: "a_b", off: { op: "var", name: "c" } },
+                b: { op: "load_u8", mem: "pre", ptr: "a", off: { op: "var", name: "b_c" } },
+              },
+            },
+          },
+        ],
+      }),
+      null,
+    );
+    assert.equal(spCollide.ok, true);
+    if (spCollide.ok && hasZ3) {
+      const em = emitWasm32ProofVcs(modNoop2, "f", spCollide.spec, null);
+      assert.equal(em.ok, true, em.ok ? "" : em.message);
+      if (em.ok) {
+        const vc = em.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(vc !== undefined);
+        assert.equal(runZ3(vc.smt2), "sat", "Finding 4: a_b+c and a+b_c must NOT collide into one SMT term");
+      }
+    }
+  }
+
+  // Security Review Finding 5 (at fdff779b): spec `load` offsets MUST check declared pointer span
+  // and 65-bit linear-memory address definedness BEFORE narrowing u64 -> 32!
+  {
+    const modNoopPtr = makeMod([{ params: [0x7f, 0x7f], results: [] }], [], []);
+    // (a) `load_u8(p, 0x100000000) == load_u8(p, 0)` previously truncated 0x100000000 to 0 and FALSELY PROVED!
+    const spLoadHi = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [],
+        requires: [
+          { op: "ult", a: { op: "param", name: "p" }, b: { op: "lit", sort: "u64", v: 1000 } },
+          { op: "eq", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 4 } },
+        ],
+        ensures: [
+          {
+            op: "eq",
+            a: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: "0x100000000" } },
+            b: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 0 } },
+          },
+        ],
+      }),
+      null,
+    );
+    assert.equal(spLoadHi.ok, true);
+    if (spLoadHi.ok && hasZ3) {
+      const em = emitWasm32ProofVcs(modNoopPtr, "f", spLoadHi.spec, null);
+      assert.equal(em.ok, true, em.ok ? "" : em.message);
+      if (em.ok) {
+        const vc = em.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(vc !== undefined);
+        assert.equal(runZ3(vc.smt2), "sat", "Finding 5a: load at u64 offset 0x100000000 MUST fail definedness check");
+      }
+    }
+    // (b) `load_u8(p, len) == load_u8(p, len)` reads 1 byte PAST declared span `len` -> MUST fail span check!
+    const spLoadSpan = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [],
+        requires: [
+          { op: "ult", a: { op: "param", name: "p" }, b: { op: "lit", sort: "u64", v: 1000 } },
+          { op: "eq", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: 4 } },
+        ],
+        ensures: [
+          {
+            op: "eq",
+            a: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "param", name: "len" } },
+            b: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "param", name: "len" } },
+          },
+        ],
+      }),
+      null,
+    );
+    assert.equal(spLoadSpan.ok, true);
+    if (spLoadSpan.ok && hasZ3) {
+      const em = emitWasm32ProofVcs(modNoopPtr, "f", spLoadSpan.spec, null);
+      assert.equal(em.ok, true, em.ok ? "" : em.message);
+      if (em.ok) {
+        const vc = em.vcs.find((v) => v.name === "vc_entry_0_ret");
+        assert.ok(vc !== undefined);
+        assert.equal(runZ3(vc.smt2), "sat", "Finding 5b: load past declared pointer span MUST fail span check");
+      }
+    }
+  }
+
+  // Security Review Finding 6 (at fdff779b): leading-zero local aliases (`local01` vs `local1`)
+  // MUST be rejected by BOTH `parseProofHints` and `emitWasm32ProofVcs` (`buildWasmBindings`)!
+  {
+    const modTwo = makeMod([{ params: [0x7f, 0x7f], results: [0x7f] }], [], [0x20, 0x01]);
+    const spTwo = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "a", kind: "int", sort: "u32" },
+          { name: "b", kind: "int", sort: "u32" },
+        ],
+        returns: [{ name: "out", sort: "u32" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "a" } }],
+      }),
+      null,
+    );
+    assert.equal(spTwo.ok, true);
+    if (spTwo.ok) {
+      const hLeading = parseProofHints(
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "wasm32",
+          reg_bindings: { a: "local01", b: "local1" },
+        }),
+        spTwo.spec,
+      );
+      assert.equal(hLeading.ok, false, "Finding 6: parseProofHints must reject leading-zero alias local01");
+      if (!hLeading.ok) assert.equal(hLeading.code, "hints-invalid-reg");
+
+      const emLeading = emitWasm32ProofVcs(modTwo, "f", spTwo.spec, {
+        schema: "zerolang-proof-hints-v1",
+        target: "wasm32",
+        regBindings: [
+          { param: "a", reg: "local01" },
+          { param: "b", reg: "local1" },
+        ],
+        retBindings: [],
+        invariants: [],
+      });
+      assert.equal(emLeading.ok, false, "Finding 6: buildWasmBindings must reject leading-zero alias local01");
+      if (!emLeading.ok) assert.equal(emLeading.code, "prove-invalid-bindings");
+    }
+  }
 });
