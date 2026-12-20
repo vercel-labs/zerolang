@@ -14,15 +14,17 @@ import { join } from "node:path";
 
 import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
-import { FUNC_V2_PROFILE, profileById, verifyLeaf } from "../../verify/index.ts";
+import { FUNC_V2_PROFILE, profileById, verifyLeaf, type LeafProfile } from "../../verify/index.ts";
+import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../../verify/isa-arm64.ts";
 import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
-import { parseProofHints, type ProofHints } from "./hints.ts";
+import { parseProofHints, type ProofHints, type ProofTarget } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
+import { emitArm64ProofVcs } from "./smt-arm64.ts";
 import { emitWasm32ProofVcs } from "./smt-wasm32.ts";
 import { emitX64ProofVcs } from "./smt-x64.ts";
 import { clampSolverTimeout, resolveSolver, runSmt2, type SolverChoice } from "./solver.ts";
@@ -182,7 +184,25 @@ function parseMaxIters(raw: string | null): { ok: true; value: number } | { ok: 
   return { ok: true, value: n };
 }
 
-function loadSpecFromFlags(flags: readonly Flag[]): { ok: true; spec: ReturnType<typeof parseAndValidateSpec> & { ok: true } } | { ok: false; result: ExperimentalResult } {
+function parseOptionalTargetFlag(
+  flags: readonly Flag[],
+): { ok: true; target: ProofTarget | null } | { ok: false; result: ExperimentalResult } {
+  const raw = flagValue(flags, "target");
+  if (raw === null) return { ok: true, target: null };
+  if (raw === "linux-x86_64" || raw === "linux-aarch64" || raw === "wasm32") {
+    return { ok: true, target: raw };
+  }
+  return { ok: false, result: usageError("--target must be 'linux-x86_64', 'linux-aarch64', or 'wasm32'") };
+}
+
+function loadSpecFromFlags(
+  flags: readonly Flag[],
+):
+  | { ok: true; spec: ReturnType<typeof parseAndValidateSpec> & { ok: true }; target: ProofTarget | null }
+  | { ok: false; result: ExperimentalResult } {
+  const targetRes = parseOptionalTargetFlag(flags);
+  if (!targetRes.ok) return targetRes;
+
   const specPath = flagValue(flags, "spec");
   if (specPath === null || specPath.length === 0) {
     return { ok: false, result: usageError("missing required --spec <path>") };
@@ -205,7 +225,26 @@ function loadSpecFromFlags(flags: readonly Flag[]): { ok: true; spec: ReturnType
       result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsed.code, message: parsed.message })),
     };
   }
-  return { ok: true, spec: parsed };
+  if (contractText !== null && targetRes.target !== null) {
+    const cJson = parseJson(contractText);
+    if (cJson.ok) {
+      const cValid = validateContract(cJson.value);
+      if (cValid.ok && cValid.value.target !== targetRes.target) {
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              code: "spec-target-mismatch",
+              message: `contract target '${cValid.value.target}' does not match --target '${targetRes.target}'`,
+            }),
+          ),
+        };
+      }
+    }
+  }
+  return { ok: true, spec: parsed, target: targetRes.target };
 }
 
 function runSpecCheck(args: readonly string[]): ExperimentalResult {
@@ -213,23 +252,38 @@ function runSpecCheck(args: readonly string[]): ExperimentalResult {
   const loaded = loadSpecFromFlags(flags);
   if (!loaded.ok) return loaded.result;
   const sp = loaded.spec.spec;
-  return jsonOut(
-    EXIT_OK,
-    JSON.stringify({
-      ok: true,
-      code: "ok",
-      schema: sp.schema,
-      contractId: sp.contractId,
-      params: sp.params.length,
-      returns: sp.returns.length,
-      lets: sp.lets.length,
-      folds: sp.folds.length,
-      requires: sp.requires.length,
-      ensures: sp.ensures.length,
-      stackBytes: sp.stackBytes,
-      redZoneBytes: sp.redZoneBytes,
-    }),
-  );
+  const payload =
+    loaded.target !== null
+      ? {
+          ok: true,
+          code: "ok",
+          target: loaded.target,
+          schema: sp.schema,
+          contractId: sp.contractId,
+          params: sp.params.length,
+          returns: sp.returns.length,
+          lets: sp.lets.length,
+          folds: sp.folds.length,
+          requires: sp.requires.length,
+          ensures: sp.ensures.length,
+          stackBytes: sp.stackBytes,
+          redZoneBytes: sp.redZoneBytes,
+        }
+      : {
+          ok: true,
+          code: "ok",
+          schema: sp.schema,
+          contractId: sp.contractId,
+          params: sp.params.length,
+          returns: sp.returns.length,
+          lets: sp.lets.length,
+          folds: sp.folds.length,
+          requires: sp.requires.length,
+          ensures: sp.ensures.length,
+          stackBytes: sp.stackBytes,
+          redZoneBytes: sp.redZoneBytes,
+        };
+  return jsonOut(EXIT_OK, JSON.stringify(payload));
 }
 
 function runSpecFmt(args: readonly string[]): ExperimentalResult {
@@ -261,7 +315,8 @@ function runSpecEval(args: readonly string[]): ExperimentalResult {
   if (!casesFile.ok) return casesFile.result;
 
   const report = evaluateCasesJson(loaded.spec.spec, casesFile.text, maxRes.value);
-  return jsonOut(report.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(report));
+  const out = loaded.target !== null ? { ...report, target: loaded.target } : report;
+  return jsonOut(report.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(out));
 }
 
 function sha256Utf8(text: string): string {
@@ -378,12 +433,13 @@ function readBoundedBytes(path: string, label: string): { ok: true; bytes: numbe
 function runProve(args: readonly string[]): ExperimentalResult {
   const flags = parseFlags(args);
   const targetRaw = flagValue(flags, "target") ?? "linux-x86_64";
-  if (targetRaw !== "linux-x86_64" && targetRaw !== "wasm32") {
-    return usageError("--target must be 'linux-x86_64' or 'wasm32'");
+  if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64" && targetRaw !== "wasm32") {
+    return usageError("--target must be 'linux-x86_64', 'linux-aarch64', or 'wasm32'");
   }
+  const target: ProofTarget = targetRaw;
   const wasmPath = flagValue(flags, "wasm");
   const funcSelector = flagValue(flags, "func");
-  if (targetRaw === "wasm32" && (funcSelector === null || funcSelector.length === 0)) {
+  if (target === "wasm32" && (funcSelector === null || funcSelector.length === 0)) {
     return usageError("wasm32 prove requires --func <export-name-or-index>");
   }
 
@@ -391,7 +447,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
   let specPath: string;
   let contractPath: string | null = null;
   let hintsPath: string | null = null;
-  if (targetRaw === "wasm32" && wasmPath !== null && wasmPath.length > 0) {
+  if (target === "wasm32" && wasmPath !== null && wasmPath.length > 0) {
     const rawSpec = flagValue(flags, "spec");
     if (rawSpec === null || rawSpec.length === 0) {
       return usageError("missing required --spec <path>");
@@ -406,7 +462,9 @@ function runProve(args: readonly string[]): ExperimentalResult {
       specPath: flagValue(flags, "spec"),
       contractPath: flagValue(flags, "contract"),
       hintsPath: flagValue(flags, "hints"),
-      arch: flagValue(flags, "arch") ?? (targetRaw === "wasm32" ? "wasm32" : null),
+      arch:
+        flagValue(flags, "arch") ??
+        (target === "wasm32" ? "wasm32" : target === "linux-aarch64" ? "aarch64" : null),
       routine: flagValue(flags, "routine"),
     });
     if (!discovered.ok) {
@@ -442,14 +500,14 @@ function runProve(args: readonly string[]): ExperimentalResult {
     if (!cValid.ok) {
       return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-invalid", message: cValid.errors[0]?.message ?? "invalid contract" }));
     }
-    if (cValid.value.target !== "linux-x86_64") {
+    if (target === "wasm32" || cValid.value.target !== target) {
       return jsonOut(
         EXIT_REFUSED,
         JSON.stringify({
           ok: false,
           verdict: "ERROR",
           code: "prove-unsupported-target",
-          message: `x86-64 prover does not support contract target "${cValid.value.target}"`,
+          message: `${target} prover does not support contract target "${cValid.value.target}"`,
         }),
       );
     }
@@ -457,9 +515,20 @@ function runProve(args: readonly string[]): ExperimentalResult {
   }
 
   const profileRaw = flagValue(flags, "profile");
-  const profile = profileRaw === null ? FUNC_V2_PROFILE : profileById(profileRaw);
+  let profile: LeafProfile | null;
+  if (target === "linux-aarch64") {
+    if (profileRaw !== null) {
+      profile = arm64ProfileById(profileRaw);
+    } else if (parsedContract !== null) {
+      profile = arm64ProfileById(parsedContract.isa_profile) ?? LEAF_ARM64_PROFILE;
+    } else {
+      profile = LEAF_ARM64_PROFILE;
+    }
+  } else {
+    profile = profileRaw === null ? FUNC_V2_PROFILE : profileById(profileRaw);
+  }
   if (profile === null) {
-    return usageError(`unknown --profile "${String(profileRaw)}"`);
+    return usageError(`unknown --profile "${String(profileRaw)}" for target "${target}"`);
   }
 
   let hints: ProofHints | null = null;
@@ -568,9 +637,11 @@ function runProve(args: readonly string[]): ExperimentalResult {
   }
 
   const emitted =
-    targetRaw === "wasm32"
+    target === "wasm32"
       ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints)
-      : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints);
+      : target === "linux-aarch64"
+        ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints)
+        : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints);
   if (!emitted.ok) {
     return jsonOut(
       EXIT_REFUSED,
@@ -602,6 +673,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
         ok: true,
         verdict: "EMITTED",
         code: "ok",
+        target,
         profile: profile.id,
         code_bytes: routineBytes.length,
         insn_count: emitted.insnCount,
@@ -628,7 +700,12 @@ function runProve(args: readonly string[]): ExperimentalResult {
     const vc = emitted.vcs[i] as (typeof emitted.vcs)[number];
     let r = vc.kind === "proof" && vc.qfSmt2 !== undefined ? runSmt2(resolved.solver, vc.qfSmt2, timeoutMs) : null;
     if (r === null || r.status !== "unsat") {
-      r = runSmt2(resolved.solver, vc.smt2, timeoutMs);
+      if (r !== null && r.status === "sat" && vc.kind === "proof" && vc.refuteSmt2 !== undefined) {
+        const ref = runSmt2(resolved.solver, vc.refuteSmt2, timeoutMs);
+        r = ref.status === "sat" ? ref : runSmt2(resolved.solver, vc.smt2, timeoutMs);
+      } else {
+        r = runSmt2(resolved.solver, vc.smt2, timeoutMs);
+      }
     }
     vcReports.push({ name: vc.name, kind: vc.kind, status: r.status, ms: r.ms, sha256: vc.sha256, detail: r.status === "unsat" || r.status === "sat" ? undefined : r.detail });
     if (vc.kind === "non_vacuity") {
@@ -663,6 +740,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
       ok,
       verdict,
       code,
+      target,
       profile: profile.id,
       code_bytes: routineBytes.length,
       insn_count: emitted.insnCount,
@@ -698,7 +776,7 @@ export const PROVE_FEATURE: ExperimentalFeature = {
     },
     {
       name: "prove",
-      summary: "emit SMT-LIB2 VCs and discharge functional-correctness proofs over x86-64 code",
+      summary: "emit SMT-LIB2 VCs and discharge functional-correctness proofs over x86-64, aarch64, or wasm32 code",
       run: runProve,
     },
   ],

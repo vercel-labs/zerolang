@@ -1,7 +1,7 @@
 # Experimental `prove` (Steps L1, L2 & L3)
 
 `--experimental=prove` adds read-only checking, infix rendering, bounded concrete
-evaluation, and x86-64 / wasm32 SMT functional-correctness proofs for portable
+evaluation, and x86-64, aarch64, and wasm32 SMT functional-correctness proofs for portable
 `zerolang-spec-v1` routine specifications (`spec.json`) and per-arch
 `zerolang-proof-hints-v1` files.
 
@@ -11,23 +11,28 @@ and exit codes are unchanged.
 ## Commands
 
 ```sh
-zero --experimental=prove spec-check --spec <path> [--contract <path>]
-zero --experimental=prove spec-fmt   --spec <path> [--contract <path>]
-zero --experimental=prove spec-eval  --spec <path> --cases <path> [--contract <path>] [--max-iters <n>]
+zero --experimental=prove spec-check --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32]
+zero --experimental=prove spec-fmt   --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32]
+zero --experimental=prove spec-eval  --spec <path> --cases <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32] [--max-iters <n>]
 zero --experimental=prove prove      --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
+zero --experimental=prove prove      --target linux-aarch64 --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
 zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <path>) --func <name|index> --spec <path> [--hints <path>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]
 ```
 
-- `prove` (`linux-x86_64` or `wasm32`): for `linux-x86_64`, verifies the routine with `verifyLeaf`
-  under `--profile` (default `zerolang-func-v2`, refusing with `VERIFY_FAILED` /
-  `prove-verify-failed` before emitting VCs or calling a solver if verification fails) and
-  decodes with `decodeLeaf`; for `wasm32`, decodes modules with `decodeWasmModule` (Core + Bulk
-  + SIMD128) and emits exact 64-bit unsigned linear-memory trap-freedom VCs. Lifts instructions
-  to SMT-LIB2 over flat byte memory, fails closed on unmodeled instructions or missing loop
-  invariants/ranking measures, checks non-vacuity (`sat`) plus all proof VCs (`unsat`) via `z3`
-  or `bitwuzla` (or emits `.smt2` deterministically with `--solver none`), and binds `profile`,
-  `code_sha256`, `spec_sha256`, `hints_sha256`, `vc_set_sha256`, `solver`, and `solver_version`
-  into the JSON receipt.
+- `prove` (`linux-x86_64`, `linux-aarch64`, or `wasm32`): for `linux-x86_64`, verifies the
+  routine with `verifyLeaf` under `--profile` (default `zerolang-func-v2`, refusing with
+  `VERIFY_FAILED` / `prove-verify-failed` before emitting VCs or calling a solver if
+  verification fails) and decodes with `decodeLeaf`. For `linux-aarch64`, verifies with
+  `verifyLeaf` under `--profile` (default `zerolang-leaf-arm64-v1` or the contract's AArch64
+  profile such as `zerolang-neon-arm64-v1`), decodes with `decodeArm64Leaf`, and models
+  exact AArch64 32-bit `w` zero-extension, PSTATE NZCV flags, AAPCS64 register bindings, and
+  integer NEON lanes. For `wasm32`, decodes modules with `decodeWasmModule` (Core + Bulk +
+  SIMD128) and emits exact 64-bit unsigned linear-memory trap-freedom VCs. Every target lifts
+  instructions to SMT-LIB2 over flat byte memory, fails closed on unmodeled instructions or
+  missing loop invariants/ranking measures, checks non-vacuity (`sat`) plus all proof VCs
+  (`unsat`) via `z3` or `bitwuzla` (or emits `.smt2` deterministically with `--solver none`),
+  and binds `target`, `profile`, `code_sha256`, `spec_sha256`, `hints_sha256`,
+  `vc_set_sha256`, `solver`, and `solver_version` into the JSON receipt.
 
 - `spec-check`: parses `spec.json` with the closed RFC 8259 JSON parser (refusing
   unknown keys, duplicate keys, and inputs over 1 MiB), runs static sort checking, and

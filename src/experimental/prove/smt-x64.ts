@@ -25,6 +25,8 @@ export type SmtVc = {
   smt2: string;
   /** Optional sound quantifier-free weakening (∀-elimination on fold step axioms); `unsat` here guarantees `smt2` is `unsat`. */
   qfSmt2?: string;
+  /** Optional sound bounded strengthening (`smt2` plus small fold-count bound); `sat` here guarantees `smt2` is `sat`. */
+  refuteSmt2?: string;
   sha256: string;
 };
 
