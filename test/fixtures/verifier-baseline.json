@@ -1,8 +1,8 @@
 {
   "schema": "zerolang-verifier-baseline-v1",
   "summary": {
-    "bundles_total": 88,
-    "bundles_catalog_verify_ok": 74,
+    "bundles_total": 94,
+    "bundles_catalog_verify_ok": 80,
     "bundles_catalog_verify_refused": 14,
     "examples_total": 26
   },
@@ -320,6 +320,32 @@
       }
     },
     {
+      "path": "catalog/core/memchr_sse2@0.0.0",
+      "target": "linux-x86_64",
+      "isa_profile": "zerolang-simd-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-simd-v1",
+          "status": 1,
+          "ok": false,
+          "code": "illegal-memory-access",
+          "offset": 35
+        }
+      }
+    },
+    {
       "path": "catalog/core/memcmp@0.0.0",
       "target": "linux-x86_64",
       "isa_profile": "zerolang-leaf-v1",
@@ -342,6 +368,32 @@
           "ok": false,
           "code": "non-monotone-back-edge",
           "offset": 13
+        }
+      }
+    },
+    {
+      "path": "catalog/core/memcmp_sse2@0.0.0",
+      "target": "linux-x86_64",
+      "isa_profile": "zerolang-simd-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-simd-v1",
+          "status": 1,
+          "ok": false,
+          "code": "non-monotone-back-edge",
+          "offset": 57
         }
       }
     },
@@ -576,6 +628,32 @@
           "ok": true,
           "code": "verified",
           "offset": null
+        }
+      }
+    },
+    {
+      "path": "catalog/core/strnlen_sse2@0.0.0",
+      "target": "linux-x86_64",
+      "isa_profile": "zerolang-simd-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-simd-v1",
+          "status": 1,
+          "ok": false,
+          "code": "illegal-memory-access",
+          "offset": 21
         }
       }
     },
@@ -2088,6 +2166,58 @@
       }
     },
     {
+      "path": "catalog/sys/mmap_guarded@0.0.0",
+      "target": "linux-x86_64",
+      "isa_profile": "zerolang-catalog-v1",
+      "verification_mode": "audited_syscall_primitive",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "audited-syscall-verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 18
+        }
+      }
+    },
+    {
+      "path": "catalog/sys/mprotect_guarded@0.0.0",
+      "target": "linux-x86_64",
+      "isa_profile": "zerolang-catalog-v1",
+      "verification_mode": "audited_syscall_primitive",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "audited-syscall-verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 36
+        }
+      }
+    },
+    {
       "path": "catalog/sys/munmap@0.0.0",
       "target": "linux-x86_64",
       "isa_profile": "zerolang-catalog-v1",
@@ -2214,6 +2344,32 @@
           "ok": false,
           "code": "opcode-not-allowed",
           "offset": 2
+        }
+      }
+    },
+    {
+      "path": "catalog/sys/seccomp_install@0.0.0",
+      "target": "linux-x86_64",
+      "isa_profile": "zerolang-catalog-v1",
+      "verification_mode": "audited_syscall_primitive",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "audited-syscall-verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 31
         }
       }
     },
