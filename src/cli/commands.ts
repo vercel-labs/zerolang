@@ -98,6 +98,7 @@ import {
 import {
   findTemplate,
   TEMPLATES,
+  templatesForArch,
   templateEnvelope,
   templateHeader,
   templateLeaf,
@@ -1037,7 +1038,16 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
     };
   }
 
-  const template: Template | null = findTemplate(templateName);
+  let template: Template | null = findTemplate(templateName, archById(target) ?? DEFAULT_ARCH);
+  if (template === null) {
+    for (let i = 0; i < TEMPLATES.length; i++) {
+      const candidate = TEMPLATES[i] as Template;
+      if (candidate.name === templateName) {
+        template = candidate;
+        break;
+      }
+    }
+  }
   if (template === null) {
     const wasmTpl: WasmTemplate | null = findWasmTemplate(templateName);
     if (wasmTpl === null) {
@@ -1096,8 +1106,8 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
       template: wasmTpl.name,
     };
   }
-  if (targetFlag !== null && target !== TARGET) {
-    usageError("--template " + template.name + " targets " + TARGET + "; do not pass --target " + target + " with it");
+  if (targetFlag !== null && target !== template.target) {
+    usageError("--template " + template.name + " targets " + template.target + "; do not pass --target " + target + " with it");
     return { ok: false, status: EXIT_USAGE };
   }
   if (abiFlag !== null) {
@@ -3124,9 +3134,16 @@ export function runCli(argv: readonly string[]): number {
   // first project needs no flag beyond its directory.
   if (command === "new") {
     if (flagValue(parsed, "template") === null && flagValues(parsed, "range").length === 0) {
-      const first = TEMPLATES[0];
+      const reqTarget = flagValue(parsed, "target");
+      const reqArch = reqTarget !== null ? archById(reqTarget) : DEFAULT_ARCH;
+      const pool = reqArch !== null ? templatesForArch(reqArch) : [];
+      const first = pool[0];
       if (first === undefined) {
-        return usageError("this build ships no template; use zero create --range and --leaf");
+        return usageError(
+          "this build ships no template for target " +
+            String(reqTarget ?? TARGET) +
+            "; use zero create --range and --leaf",
+        );
       }
       parsed.flags.push({ name: "template", value: first.name });
     }

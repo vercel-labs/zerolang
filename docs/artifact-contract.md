@@ -77,11 +77,13 @@ leaf owns the computation.
 A project may start from a template, which carries a hand-authored container in front of its
 range and a starter leaf. This build ships `elf64-pie` (static PIE ELF64 with the 147-byte
 pinned PIE startup envelope at `0x1000`, `leaf_main` at `0x1100`, RW scratch at `0x2000`,
-and non-executable `PT_GNU_STACK`) and `elf64-pie-cet` (CET-hardened static PIE ELF64 with
+and non-executable `PT_GNU_STACK`), `elf64-pie-cet` (CET-hardened static PIE ELF64 with
 a 56-byte `PT_GNU_PROPERTY` header and 32-byte `NT_GNU_PROPERTY_TYPE_0` note declaring
 `IBT | SHSTK`, 4 KiB unmapped virtual guard gaps at `[0x1000, 0x2000)` and `[0x3000, 0x4000)`,
 the 151-byte pinned CET PIE envelope beginning with `endbr64` at `0x2000`, `leaf_main` at
-`0x2100`, and RW scratch at `0x4000`). Template projects also scaffold a default
+`0x2100`, and RW scratch at `0x4000`), and `elf64-pie-arm64` (Linux AArch64 static PIE ELF64
+with the 160-byte pinned AArch64 PIE startup envelope at `0x1000`, `leaf_main` at `0x1100`,
+RW scratch at `0x2000`, `brk #0` trap padding, and non-executable `PT_GNU_STACK`). Template projects also scaffold a default
 `tests/fuzz.json`. `verify-elf` reports `elf.hardening` (`wx`, `nx_stack`, `guard_gaps`,
 `cet_ibt`, `cet_shstk`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
 `--cet optional|required`, and `--indirect-targets`. `cet_ibt` and `cet_shstk` are on only

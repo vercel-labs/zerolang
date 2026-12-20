@@ -306,6 +306,51 @@ const ARM64_TRACE_REGISTERS: readonly string[] = [
   "x8", "x9", "x10", "x11", "x29", "x30", "sp", "pstate",
 ];
 
+const ARM64_PIE_ENVELOPE_HEX: string =
+  "000080d2" +
+  "e17f0010" +
+  "020082d2" +
+  "e80780d2" +
+  "010000d4" +
+  "e10300aa" +
+  "1f0000f1" +
+  "4a000054" +
+  "010080d2" +
+  "e07e0010" +
+  "36000094" +
+  "f30300aa" +
+  "140080d2" +
+  "7f0200f1" +
+  "6a000054" +
+  "f30313cb" +
+  "340080d2" +
+  "f53d0110" +
+  "49018052" +
+  "a9020039" +
+  "f60315aa" +
+  "4a0180d2" +
+  "6b0aca9a" +
+  "6ccd0a9b" +
+  "8cc10011" +
+  "acfe1f38" +
+  "f3030baa" +
+  "73ffffb5" +
+  "740000b4" +
+  "a9058052" +
+  "a9fe1f38" +
+  "200080d2" +
+  "e10315aa" +
+  "c20215cb" +
+  "42040091" +
+  "080880d2" +
+  "010000d4" +
+  "000080d2" +
+  "c80b80d2" +
+  "010000d4";
+
+const ARM64_PIE_ENVELOPE_SHA256: string =
+  "sha256:e76527c1bb72db9448642ab89df7b3f516b2cbaad786cc0549ee54de0e4a4e1b";
+
 export const AARCH64_ARCH: ArchDescriptor = {
   id: "linux-aarch64",
   archName: "aarch64",
@@ -322,8 +367,8 @@ export const AARCH64_ARCH: ArchDescriptor = {
   imageBase: 0x400000,
   envelopeVa: 0x401000,
   leafVa: 0x401100,
-  envelopeHex: "",
-  envelopeSha256: "",
+  envelopeHex: ARM64_PIE_ENVELOPE_HEX,
+  envelopeSha256: ARM64_PIE_ENVELOPE_SHA256,
   trapPattern: [0x00, 0x00, 0x20, 0xd4],
   trapPatternHex: "00 00 20 d4",
   insnAlign: 4,
