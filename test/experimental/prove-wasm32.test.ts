@@ -1458,4 +1458,75 @@ test("PR #629 Security Review regressions (findings 1-6): udiv/urem nonzero, DAG
       if (!emI64.ok) assert.equal(emI64.code, "prove-invalid-bindings");
     }
   }
+
+  // Security Review MED DoS (at 8dd3fc88): a deep arithmetic `spanExpr` plus hundreds of small `load`
+  // comparisons MUST memoize shared span subterms and enforce `termBudget` BEFORE allocating hundreds
+  // of MiB, failing closed promptly with `prove-term-budget` and bounded heap growth!
+  {
+    const modNoopSpan = makeMod([{ params: [0x7f, 0x7f], results: [] }], [], []);
+    // Build a depth-24 DAG-like `spanExpr`: `add(s_{k-1}, s_{k-1})` (only 25 JSON nodes; previously 2^24 > 16M chars per load!).
+    let deepSpan: Record<string, unknown> = { op: "param", name: "n" };
+    for (let d = 0; d < 24; d++) {
+      deepSpan = { op: "add", a: deepSpan, b: deepSpan };
+    }
+    const manyLoads: unknown[] = [];
+    for (let i = 0; i < 500; i++) {
+      manyLoads.push({
+        op: "cmp",
+        cmpOp: "eq",
+        a: { op: "load", width: 1, mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", raw: String(i), value: { lo: i, hi: 0, bit64: 0 }, boolValue: false } },
+        b: { op: "load", width: 1, mem: "post", ptr: "p", off: { op: "lit", sort: "u64", raw: String(i), value: { lo: i, hi: 0, bit64: 0 }, boolValue: false } },
+      });
+    }
+    const dosSpec = {
+      schema: "zerolang-spec-v1" as const,
+      contractId: null,
+      contractVersion: null,
+      params: [
+        { name: "p", kind: "ptr" as const, elem: "u8" as const, access: "read" as const, fixedSpan: null, spanParam: null, spanExpr: deepSpan as never, nullable: false },
+        { name: "n", kind: "int" as const, sort: "u64" as const, min: null, max: null },
+      ],
+      returns: [],
+      lets: [],
+      folds: [],
+      requires: [],
+      ensures: manyLoads as never,
+      disjointPairs: [],
+      stackBytes: 0,
+      redZoneBytes: 0,
+    };
+    const heapBefore = process.memoryUsage().heapUsed;
+    const t0 = Date.now();
+    const emDos = emitWasm32ProofVcs(modNoopSpan, "f", dosSpec, null);
+    const elapsed = Date.now() - t0;
+    const heapDeltaMb = (process.memoryUsage().heapUsed - heapBefore) / (1024 * 1024);
+    assert.ok(elapsed < 2_000, `MED DoS repro must finish in < 2000ms (got ${String(elapsed)}ms)`);
+    assert.ok(heapDeltaMb < 64, `MED DoS repro must stay under 64 MiB heap delta (got ${heapDeltaMb.toFixed(1)} MiB)`);
+    // With memoized `wspan_N` + `wspok_N`, 500 loads stay compact (~80 KB) OR refuse on `prove-term-budget` if over cap!
+    if (!emDos.ok) {
+      assert.equal(emDos.code, "prove-term-budget");
+    }
+
+    // Now force actual `termBudget` exhaustion via 20,000 small `load` comparisons -> MUST fail closed
+    // immediately with `code: "prove-term-budget"` before allocating hundreds of MiB!
+    const hugeLoads: unknown[] = [];
+    for (let i = 0; i < 20_000; i++) {
+      hugeLoads.push({
+        op: "cmp",
+        cmpOp: "eq",
+        a: { op: "load", width: 1, mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", raw: "0", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: false } },
+        b: { op: "load", width: 1, mem: "post", ptr: "p", off: { op: "lit", sort: "u64", raw: "0", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: false } },
+      });
+    }
+    const exhaustSpec = { ...dosSpec, ensures: hugeLoads as never };
+    const heapBefore2 = process.memoryUsage().heapUsed;
+    const t1 = Date.now();
+    const emExhaust = emitWasm32ProofVcs(modNoopSpan, "f", exhaustSpec, null);
+    const elapsed2 = Date.now() - t1;
+    const heapDeltaMb2 = (process.memoryUsage().heapUsed - heapBefore2) / (1024 * 1024);
+    assert.equal(emExhaust.ok, false, "MED DoS: 20,000 load obligations must refuse via shared termBudget");
+    if (!emExhaust.ok) assert.equal(emExhaust.code, "prove-term-budget");
+    assert.ok(elapsed2 < 2_000, `MED DoS exhaustion must fail fast in < 2000ms (got ${String(elapsed2)}ms)`);
+    assert.ok(heapDeltaMb2 < 64, `MED DoS exhaustion must stay under 64 MiB heap delta (got ${heapDeltaMb2.toFixed(1)} MiB)`);
+  }
 });

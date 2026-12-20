@@ -935,6 +935,11 @@ type WasmLowerCtx = {
   foldFnNames: Map<string, string>;
   divNonZeroObligations: string[];
   termBudget: { remaining: number };
+  spanDecls: string[];
+  spanAsserts: string[];
+  spanTermCache: Map<string, string>;
+  ptrSpanCache: Map<string, { term: string; okSym: string | null }>;
+  nextSpanId: { n: number };
 };
 
 function parseCanonicalWasmLocalIndex(locName: string): number | null {
@@ -958,14 +963,20 @@ function bv66Int(n: number): string {
   return "((_ zero_extend 2) " + bv64Int(n) + ")";
 }
 
-function wrapObligationWithContext(pred: string, ctx: WasmLowerCtx): string {
+function wrapObligationWithContext(pred: string, ctx: WasmLowerCtx): string | null {
+  if (!chargeWasmChars(ctx.termBudget, pred.length)) return null;
   let out = pred;
   if (ctx.guardConds.length > 0) {
+    let gLen = 6;
+    for (let i = 0; i < ctx.guardConds.length; i++) gLen += (ctx.guardConds[i] as string).length + 1;
+    if (!chargeWasmChars(ctx.termBudget, gLen + out.length + 6)) return null;
     const g = ctx.guardConds.length === 1 ? (ctx.guardConds[0] as string) : "(and " + ctx.guardConds.join(" ") + ")";
     out = "(=> " + g + " " + out + ")";
   }
   for (let i = ctx.activeQuants.length - 1; i >= 0; i--) {
     const q = ctx.activeQuants[i] as { smtVar: string; smtSort: string; inRange: string };
+    const extra = q.smtVar.length + q.smtSort.length + q.inRange.length + out.length + 24;
+    if (!chargeWasmChars(ctx.termBudget, extra)) return null;
     out = "(forall ((" + q.smtVar + " " + q.smtSort + ")) (=> " + q.inRange + " " + out + "))";
   }
   return out;
@@ -1021,19 +1032,44 @@ function bv128Int(n: number): string {
   return "((_ zero_extend 64) " + bv64Int(n) + ")";
 }
 
+function internSpanTerm(ctx: WasmLowerCtx, smtSort: string, expr: string, prefix: string): string | null {
+  const key = smtSort + ":" + expr;
+  const hit = ctx.spanTermCache.get(key);
+  if (hit !== undefined) return hit;
+  const sym = prefix + "_" + String(ctx.nextSpanId.n);
+  ctx.nextSpanId.n += 1;
+  const decl = "(declare-const " + sym + " " + smtSort + ")";
+  const eq = "(= " + sym + " " + expr + ")";
+  if (!chargeWasmChars(ctx.termBudget, decl.length + eq.length)) return null;
+  ctx.spanDecls.push(decl);
+  ctx.spanAsserts.push(eq);
+  ctx.spanTermCache.set(key, sym);
+  return sym;
+}
+
 /**
- * Security Review Finding 1 (at 41ae2c52): encode arbitrary arithmetic `SpecSpanExpr`
- * (`const`, `param`, `add`, `sub`, `mul`) in exact 128-bit unsigned arithmetic with
- * non-underflow/safe-integer definedness checks matching `evalSpanExpr` in `eval.ts`.
+ * Security Review Finding 1 (at 41ae2c52) + MED DoS Finding (at 8dd3fc88):
+ * encode arbitrary arithmetic `SpecSpanExpr` (`const`, `param`, `add`, `sub`, `mul`)
+ * in exact 128-bit unsigned arithmetic with non-underflow/safe-integer definedness checks
+ * matching `evalSpanExpr` in `eval.ts`, hash-consing every subterm (`wspan_N`) and
+ * charging the shared `ctx.termBudget` before allocating so deep or repeated spans stay O(N)
+ * and fail closed on `prove-term-budget` before allocating unbounded memory.
  */
 function lowerSpanExpr128(
   expr: SpecSpanExpr,
   ctx: WasmLowerCtx,
   checks: string[],
+  nodeMemo: Map<SpecSpanExpr, string>,
 ): string | null {
+  if (!chargeWasmChars(ctx.termBudget, 16)) return null;
+  const memoHit = nodeMemo.get(expr);
+  if (memoHit !== undefined) return memoHit;
   if (expr.op === "const") {
     if (!Number.isSafeInteger(expr.value) || expr.value < 0) return null;
-    return bv128Int(expr.value);
+    const lit = bv128Int(expr.value);
+    if (!chargeWasmChars(ctx.termBudget, lit.length)) return null;
+    nodeMemo.set(expr, lit);
+    return lit;
   }
   if (expr.op === "param") {
     const p = findParam(ctx.spec, expr.name);
@@ -1042,29 +1078,70 @@ function lowerSpanExpr128(
     if (b === undefined) return null;
     const val64 = readLocalAs(ctx.entryLocals, b, "u64");
     if (val64 === null) return null;
-    const term128 = "((_ zero_extend 64) " + val64 + ")";
-    checks.push("(bvule " + term128 + " " + bv128Int(Number.MAX_SAFE_INTEGER) + ")");
-    return term128;
+    const sym = internSpanTerm(ctx, "(_ BitVec 128)", "((_ zero_extend 64) " + val64 + ")", "wspan");
+    if (sym === null) return null;
+    const chk = "(bvule " + sym + " " + bv128Int(Number.MAX_SAFE_INTEGER) + ")";
+    if (!chargeWasmChars(ctx.termBudget, chk.length)) return null;
+    checks.push(chk);
+    nodeMemo.set(expr, sym);
+    return sym;
   }
-  const a = lowerSpanExpr128(expr.a, ctx, checks);
-  const b = lowerSpanExpr128(expr.b, ctx, checks);
-  if (a === null || b === null) return null;
+  const a = lowerSpanExpr128(expr.a, ctx, checks, nodeMemo);
+  if (a === null) return null;
+  const b = lowerSpanExpr128(expr.b, ctx, checks, nodeMemo);
+  if (b === null) return null;
   if (expr.op === "add") {
-    const sum = "(bvadd " + a + " " + b + ")";
-    checks.push("(bvuge " + sum + " " + a + ")");
-    checks.push("(bvule " + sum + " " + bv128Int(Number.MAX_SAFE_INTEGER) + ")");
+    const sum = internSpanTerm(ctx, "(_ BitVec 128)", "(bvadd " + a + " " + b + ")", "wspan");
+    if (sum === null) return null;
+    const c1 = "(bvuge " + sum + " " + a + ")";
+    const c2 = "(bvule " + sum + " " + bv128Int(Number.MAX_SAFE_INTEGER) + ")";
+    if (!chargeWasmChars(ctx.termBudget, c1.length + c2.length)) return null;
+    checks.push(c1, c2);
+    nodeMemo.set(expr, sum);
     return sum;
   }
   if (expr.op === "sub") {
-    checks.push("(bvuge " + a + " " + b + ")");
-    const diff = "(bvsub " + a + " " + b + ")";
-    checks.push("(bvule " + diff + " " + bv128Int(Number.MAX_SAFE_INTEGER) + ")");
+    const c1 = "(bvuge " + a + " " + b + ")";
+    const diff = internSpanTerm(ctx, "(_ BitVec 128)", "(bvsub " + a + " " + b + ")", "wspan");
+    if (diff === null) return null;
+    const c2 = "(bvule " + diff + " " + bv128Int(Number.MAX_SAFE_INTEGER) + ")";
+    if (!chargeWasmChars(ctx.termBudget, c1.length + c2.length)) return null;
+    checks.push(c1, c2);
+    nodeMemo.set(expr, diff);
     return diff;
   }
-  const prod = "(bvmul " + a + " " + b + ")";
   // Both a and b are already proven <= MAX_SAFE_INTEGER (2^53 - 1), so a * b < 2^106 < 2^128 (zero wrap!)
-  checks.push("(bvule " + prod + " " + bv128Int(Number.MAX_SAFE_INTEGER) + ")");
+  const prod = internSpanTerm(ctx, "(_ BitVec 128)", "(bvmul " + a + " " + b + ")", "wspan");
+  if (prod === null) return null;
+  const c1 = "(bvule " + prod + " " + bv128Int(Number.MAX_SAFE_INTEGER) + ")";
+  if (!chargeWasmChars(ctx.termBudget, c1.length)) return null;
+  checks.push(c1);
+  nodeMemo.set(expr, prod);
   return prod;
+}
+
+function resolveMemoizedPtrSpan(
+  ptrParam: SpecParam,
+  ctx: WasmLowerCtx,
+): { term: string; okSym: string | null } | null {
+  const hit = ctx.ptrSpanCache.get(ptrParam.name);
+  if (hit !== undefined) return hit;
+  if (ptrParam.kind !== "ptr" || ptrParam.spanExpr === null) return null;
+  const spanChecks: string[] = [];
+  const sp128 = lowerSpanExpr128(ptrParam.spanExpr, ctx, spanChecks, new Map<SpecSpanExpr, string>());
+  if (sp128 === null) return null;
+  let okSym: string | null = null;
+  if (spanChecks.length > 0) {
+    let totalLen = 6;
+    for (let i = 0; i < spanChecks.length; i++) totalLen += (spanChecks[i] as string).length + 1;
+    if (!chargeWasmChars(ctx.termBudget, totalLen)) return null;
+    const conj = spanChecks.length === 1 ? (spanChecks[0] as string) : "(and " + spanChecks.join(" ") + ")";
+    okSym = internSpanTerm(ctx, "Bool", conj, "wspok");
+    if (okSym === null) return null;
+  }
+  const entry = { term: sp128, okSym };
+  ctx.ptrSpanCache.set(ptrParam.name, entry);
+  return entry;
 }
 
 function appendPtrSpanChecks(
@@ -1073,11 +1150,18 @@ function appendPtrSpanChecks(
   ctx: WasmLowerCtx,
   checks: string[],
 ): boolean {
+  if (ctx.termBudget.remaining < 0) return false;
   if (ptrParam === null || ptrParam.kind !== "ptr") return true;
   if (ptrParam.spanExpr !== null) {
-    const sp128 = lowerSpanExpr128(ptrParam.spanExpr, ctx, checks);
-    if (sp128 === null) return false;
-    checks.push("(bvule " + endOff128 + " " + sp128 + ")");
+    const memo = resolveMemoizedPtrSpan(ptrParam, ctx);
+    if (memo === null) return false;
+    if (memo.okSym !== null) {
+      if (!chargeWasmChars(ctx.termBudget, memo.okSym.length)) return false;
+      checks.push(memo.okSym);
+    }
+    const cmp = "(bvule " + endOff128 + " " + memo.term + ")";
+    if (!chargeWasmChars(ctx.termBudget, cmp.length)) return false;
+    checks.push(cmp);
     return true;
   }
   if (ptrParam.spanParam !== null) {
@@ -1085,12 +1169,16 @@ function appendPtrSpanChecks(
     if (spBind === undefined) return false;
     const sp64 = readLocalAs(ctx.entryLocals, spBind, "u64");
     if (sp64 === null) return false;
-    checks.push("(bvule " + endOff128 + " ((_ zero_extend 64) " + sp64 + "))");
+    const cmp = "(bvule " + endOff128 + " ((_ zero_extend 64) " + sp64 + "))";
+    if (!chargeWasmChars(ctx.termBudget, cmp.length)) return false;
+    checks.push(cmp);
     return true;
   }
   if (ptrParam.fixedSpan !== null) {
     if (!Number.isSafeInteger(ptrParam.fixedSpan) || ptrParam.fixedSpan < 0) return false;
-    checks.push("(bvule " + endOff128 + " " + bv128Int(ptrParam.fixedSpan) + ")");
+    const cmp = "(bvule " + endOff128 + " " + bv128Int(ptrParam.fixedSpan) + ")";
+    if (!chargeWasmChars(ctx.termBudget, cmp.length)) return false;
+    checks.push(cmp);
     return true;
   }
   return true;
@@ -1252,7 +1340,9 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const sort = exprSort(expr.a, ctx.spec);
       // Security Review Finding 1: udiv/urem require proving divisor != 0 to match portable evaluator.
       if (expr.binOp === "udiv" || expr.binOp === "urem") {
-        ctx.divNonZeroObligations.push(wrapObligationWithContext("(not (= " + b + " " + zeroBvSort(sort) + "))", ctx));
+        const wrappedDiv = wrapObligationWithContext("(not (= " + b + " " + zeroBvSort(sort) + "))", ctx);
+        if (wrappedDiv === null) return null;
+        ctx.divNonZeroObligations.push(wrappedDiv);
       }
       // Security Review Finding 3: shl/lshr/ashr mask shift count by (width - 1) to match portable evaluator.
       let rhs = b;
@@ -1349,16 +1439,22 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const ptrParam = findParam(ctx.spec, expr.ptr);
 
       const emitLoadDefinedObligation = (off65: string): boolean => {
+        if (ctx.termBudget.remaining < 0) return false;
         const base65 = "((_ zero_extend 33) " + base32 + ")";
         const endOff65 = "(bvadd " + off65 + " " + bv65Int(expr.width) + ")";
         const endAddr65 = "(bvadd " + base65 + " " + endOff65 + ")";
-        const checks: string[] = [
-          "(bvule " + endAddr65 + " " + bv65Int(ctx.memBytes) + ")",
-        ];
+        const memCheck = "(bvule " + endAddr65 + " " + bv65Int(ctx.memBytes) + ")";
+        if (!chargeWasmChars(ctx.termBudget, memCheck.length)) return false;
+        const checks: string[] = [memCheck];
         const endOff128 = "((_ zero_extend 63) " + endOff65 + ")";
         if (!appendPtrSpanChecks(ptrParam, endOff128, ctx, checks)) return false;
+        let predLen = 6;
+        for (let i = 0; i < checks.length; i++) predLen += (checks[i] as string).length + 1;
+        if (!chargeWasmChars(ctx.termBudget, predLen)) return false;
         const checkPred = checks.length === 1 ? (checks[0] as string) : "(and " + checks.join(" ") + ")";
-        ctx.divNonZeroObligations.push(wrapObligationWithContext(checkPred, ctx));
+        const wrapped = wrapObligationWithContext(checkPred, ctx);
+        if (wrapped === null) return false;
+        ctx.divNonZeroObligations.push(wrapped);
         return true;
       };
 
@@ -1470,14 +1566,19 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const len66 = "((_ zero_extend 2) " + len64 + ")";
       const wLo66 = "(bvadd " + base66 + " " + off66 + ")";
       const wHi66 = "(bvadd " + wLo66 + " " + len66 + ")";
-      const rangeChecks: string[] = [
-        "(bvule " + wHi66 + " " + bv66Int(ctx.memBytes) + ")",
-      ];
+      const memCheck = "(bvule " + wHi66 + " " + bv66Int(ctx.memBytes) + ")";
+      if (!chargeWasmChars(ctx.termBudget, memCheck.length)) return null;
+      const rangeChecks: string[] = [memCheck];
       const ptrParam = findParam(ctx.spec, expr.ptr);
       const endOff128 = "(bvadd ((_ zero_extend 64) " + off64 + ") ((_ zero_extend 64) " + len64 + "))";
       if (!appendPtrSpanChecks(ptrParam, endOff128, ctx, rangeChecks)) return null;
+      let predLen = 6;
+      for (let i = 0; i < rangeChecks.length; i++) predLen += (rangeChecks[i] as string).length + 1;
+      if (!chargeWasmChars(ctx.termBudget, predLen)) return null;
       const rangePred = rangeChecks.length === 1 ? (rangeChecks[0] as string) : "(and " + rangeChecks.join(" ") + ")";
-      ctx.divNonZeroObligations.push(wrapObligationWithContext(rangePred, ctx));
+      const wrapped = wrapObligationWithContext(rangePred, ctx);
+      if (wrapped === null) return null;
+      ctx.divNonZeroObligations.push(wrapped);
       const fa = "fa_" + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
       const fa66 = "((_ zero_extend 34) " + fa + ")";
@@ -1869,6 +1970,8 @@ export function emitWasm32ProofVcs(
     termCache: new Map<string, string>(),
   };
 
+  const spanDecls: string[] = [];
+  const spanAsserts: string[] = [];
   const ctxBase: WasmLowerCtx = {
     spec,
     entryLocals,
@@ -1888,9 +1991,30 @@ export function emitWasm32ProofVcs(
     foldFnNames: new Map<string, string>(),
     divNonZeroObligations: [],
     termBudget,
+    spanDecls,
+    spanAsserts,
+    spanTermCache: new Map<string, string>(),
+    ptrSpanCache: new Map<string, { term: string; okSym: string | null }>(),
+    nextSpanId: { n: 0 },
   };
 
   const preAsserts: string[] = [];
+  // Security Review MED DoS (at 8dd3fc88): pre-lower and hash-cons every pointer parameter's
+  // arithmetic `spanExpr` ONCE into `baseHeader` (`wspan_N` / `wspok_N`) and `preAsserts`,
+  // charging `termBudget` before allocating so deep or repeated span checks stay O(N).
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    if (p.kind === "ptr" && p.spanExpr !== null) {
+      const memo = resolveMemoizedPtrSpan(p, ctxBase);
+      if (memo === null) {
+        return termBudget.remaining < 0
+          ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering spanExpr for parameter '${p.name}'` }
+          : { ok: false, code: "prove-lower-error", message: `cannot lower spanExpr for parameter '${p.name}'` };
+      }
+    }
+  }
+  for (let i = 0; i < spanDecls.length; i++) baseHeader.push(spanDecls[i] as string);
+  for (let i = 0; i < spanAsserts.length; i++) preAsserts.push(spanAsserts[i] as string);
   const preOblVcs: { name: string; premises: string[]; goal: string }[] = [];
   // Security Review Finding 2: share `spec.lets` as declared SMT constants (`let_i`) so chained lets stay O(N).
   for (let i = 0; i < spec.lets.length; i++) {
@@ -2065,12 +2189,20 @@ export function emitWasm32ProofVcs(
       const inv = invByIdx.get(dstIdx);
       if (inv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at insn ${String(dstIdx)}` };
       const invTerm = lowerInv(inv, ex);
-      if (invTerm === null) return { ok: false, code: "prove-lower-error", message: `cannot lower invariant at insn ${String(dstIdx)}` };
+      if (invTerm === null) {
+        return termBudget.remaining < 0
+          ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering invariant at insn ${String(dstIdx)}` }
+          : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at insn ${String(dstIdx)}` };
+      }
       const parts = ex.trapChecks.concat([invTerm]);
       goal = parts.length === 1 ? (parts[0] as string) : "(and " + parts.join(" ") + ")";
       tag = "inv_" + String(dstIdx);
     }
-    if (goal === null) return { ok: false, code: "prove-lower-error", message: `cannot lower entry_${String(i)}_${tag}` };
+    if (goal === null) {
+      return termBudget.remaining < 0
+        ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering entry_${String(i)}_${tag}` }
+        : { ok: false, code: "prove-lower-error", message: `cannot lower entry_${String(i)}_${tag}` };
+    }
     const lines: string[] = [...baseHeader, ...ex.extraDecls];
     for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
     for (let k = 0; k < ex.extraAsserts.length; k++) lines.push("(assert " + (ex.extraAsserts[k] as string) + ")");
@@ -2214,24 +2346,34 @@ export function emitWasm32ProofVcs(
         const dstInv = invByIdx.get(dstIdx);
         if (dstInv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at insn ${String(dstIdx)}` };
         const postInv = lowerInv(dstInv, ex);
-        if (postInv === null) return { ok: false, code: "prove-lower-error", message: `cannot lower invariant at insn ${String(dstIdx)}` };
+        if (postInv === null) {
+          return termBudget.remaining < 0
+            ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering invariant at insn ${String(dstIdx)}` }
+            : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at insn ${String(dstIdx)}` };
+        }
         const parts = ex.trapChecks.concat([postInv]);
         const isCyclicEdge = dstIdx === cutIdx || (srcScc !== undefined && sccOf.get(dstIdx) === srcScc);
         if (isCyclicEdge) {
           const postRank = lowerRank(dstInv, ex);
           if (cr.preRank === null || postRank === null) {
-            return {
-              ok: false,
-              code: "prove-missing-ranking",
-              message: `cyclic wasm cutpoint edge ${String(cutIdx)} -> ${String(dstIdx)} requires termination ranking measures on both cutpoints`,
-            };
+            return termBudget.remaining < 0
+              ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering ranking at insn ${String(dstIdx)}` }
+              : {
+                  ok: false,
+                  code: "prove-missing-ranking",
+                  message: `cyclic wasm cutpoint edge ${String(cutIdx)} -> ${String(dstIdx)} requires termination ranking measures on both cutpoints`,
+                };
           }
           parts.push("(bvult " + postRank + " " + cr.preRank + ")");
         }
         goal = parts.length === 1 ? (parts[0] as string) : "(and " + parts.join(" ") + ")";
         tag = "inv_" + String(dstIdx);
       }
-      if (goal === null) return { ok: false, code: "prove-lower-error", message: `cannot lower goal for wasm loop ${String(cutIdx)}` };
+      if (goal === null) {
+        return termBudget.remaining < 0
+          ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering goal for wasm loop ${String(cutIdx)}` }
+          : { ok: false, code: "prove-lower-error", message: `cannot lower goal for wasm loop ${String(cutIdx)}` };
+      }
       const lines: string[] = [...baseHeader, ...cr.lpDecls, ...ex.extraDecls];
       for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
       lines.push("(assert " + cr.preInv + ")");
