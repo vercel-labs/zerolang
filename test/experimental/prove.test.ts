@@ -3945,3 +3945,252 @@ test("smt-only and callee regressions: vpbroadcastb memory bounds, masked AVX-51
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("verified callees: callee pointer read/write spans must stay inside caller regions", (t) => {
+  if (!resolveSolver("z3").ok) {
+    if (process.env.ZERO_REQUIRE_Z3 === "1") assert.fail("z3 required by ZERO_REQUIRE_Z3=1");
+    t.skip("z3 not found on PATH");
+    return;
+  }
+  const tmpDir = mkdtempSync(join(tmpdir(), "zero-prove-callee-bounds-"));
+  try {
+    const scalarRaw = readFixture("0grep-count_lf_scalar.hex");
+    const scalarSpec = JSON.parse(readFixture("0grep-count_lf_scalar.spec.json")) as {
+      schema: string;
+      params: Record<string, unknown>[];
+      returns: Record<string, unknown>[];
+      requires: Record<string, unknown>[];
+      ensures: Record<string, unknown>[];
+      folds?: Record<string, unknown>[];
+      stack_bytes?: number;
+    };
+    const scalarHints = JSON.parse(readFixture("0grep-count_lf_scalar.x86_64.proof.json")) as {
+      schema: string;
+      target: string;
+      reg_bindings: Record<string, string>;
+      ret_bindings: Record<string, string>;
+      invariants: Record<string, unknown>[];
+    };
+    const linkedHex = join(tmpDir, "linked.hex");
+    writeFileSync(linkedHex, `${scalarRaw}\n00020: e8 db ff ff ff 31 c0 c3\n`, "utf8");
+
+    const runCalleeCase = (
+      label: string,
+      calleeAux: { access: "read" | "write" | "readwrite"; fixed_span: number },
+      callerAux: { access: "read" | "write" | "readwrite"; fixed_span: number },
+      extraCallerReq: Record<string, unknown>[] = [],
+    ) => {
+      const cSpec = structuredClone(scalarSpec);
+      cSpec.params.push({ name: "aux", kind: "ptr", elem: "u8", ...calleeAux, nullable: false });
+      const cHints = structuredClone(scalarHints);
+      cHints.reg_bindings.aux = "r8";
+      const cSpecPath = join(tmpDir, `${label}_c.spec.json`);
+      const cHintsPath = join(tmpDir, `${label}_c.proof.json`);
+      writeFileSync(cSpecPath, JSON.stringify(cSpec), "utf8");
+      writeFileSync(cHintsPath, JSON.stringify(cHints), "utf8");
+
+      const mSpec = structuredClone(scalarSpec);
+      mSpec.params.push({ name: "aux", kind: "ptr", elem: "u8", ...callerAux, nullable: false });
+      mSpec.requires.push(...extraCallerReq);
+      mSpec.stack_bytes = 16;
+      mSpec.ensures = [{ op: "eq", a: { op: "result", name: "count" }, b: { op: "lit", sort: "u64", v: 0 } }];
+      const mHints = {
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { p: "rdi", len: "rsi", aux: "r8" },
+        ret_bindings: { count: "rax" },
+        invariants: [],
+      };
+      const mSpecPath = join(tmpDir, `${label}_m.spec.json`);
+      const mHintsPath = join(tmpDir, `${label}_m.proof.json`);
+      writeFileSync(mSpecPath, JSON.stringify(mSpec), "utf8");
+      writeFileSync(mHintsPath, JSON.stringify(mHints), "utf8");
+
+      return runZero([
+        "--experimental=prove", "prove",
+        "--hex", linkedHex, "--offset", "0x20", "--length", "8",
+        "--spec", mSpecPath, "--hints", mHintsPath, "--smt-only",
+        "--callee", `-0x20:${join(FIXTURES, "0grep-count_lf_scalar.hex")}:${cSpecPath}:${cHintsPath}`,
+        "--solver", "z3", "--timeout-ms", "15000",
+      ]);
+    };
+
+    // Callee claims write access to [r8, r8+64), while caller only has read access -> MUST REFUTE.
+    const writeOnReadOnly = runCalleeCase(
+      "write-on-ro",
+      { access: "write", fixed_span: 64 },
+      { access: "read", fixed_span: 64 },
+    );
+    assert.equal(writeOnReadOnly.status, 1, `callee write on caller read-only pointer must refute: ${writeOnReadOnly.stdout}`);
+    assert.equal((JSON.parse(writeOnReadOnly.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // Callee claims read access to [r8, r8+64), while caller only grants [r8, r8+16) -> MUST REFUTE.
+    const readPastSpan = runCalleeCase(
+      "read-past-span",
+      { access: "read", fixed_span: 64 },
+      { access: "read", fixed_span: 16 },
+      [{ op: "uge", a: { op: "add", a: { op: "param", name: "aux" }, b: { op: "lit", sort: "u64", v: 64 } }, b: { op: "param", name: "aux" } }],
+    );
+    assert.equal(readPastSpan.status, 1, `callee read past caller span must refute: ${readPastSpan.stdout}`);
+    assert.equal((JSON.parse(readPastSpan.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // Positive control: caller grants readwrite [r8, r8+64) -> PROVED.
+    const validContained = runCalleeCase(
+      "contained-rw",
+      { access: "write", fixed_span: 64 },
+      { access: "readwrite", fixed_span: 64 },
+    );
+    assert.equal(validContained.status, 0, `contained callee readwrite span must prove: ${validContained.stdout}`);
+    assert.equal((JSON.parse(validContained.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("mask range summaries: 32-bit truncation and narrowed TEST do not inherit 64-bit summaries", (t) => {
+  if (!resolveSolver("z3").ok) {
+    if (process.env.ZERO_REQUIRE_Z3 === "1") assert.fail("z3 required by ZERO_REQUIRE_Z3=1");
+    t.skip("z3 not found on PATH");
+    return;
+  }
+  const tmpDir = mkdtempSync(join(tmpdir(), "zero-prove-mask-trunc-"));
+  try {
+    const specPath = join(tmpDir, "has-nul-64.spec.json");
+    const hintsPath = join(tmpDir, "has-nul-64.proof.json");
+    writeFileSync(specPath, JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 64, nullable: false }],
+      returns: [{ name: "found", sort: "u8" }],
+      requires: [],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        {
+          op: "eq",
+          a: { op: "ne", a: { op: "result", name: "found" }, b: { op: "lit", sort: "u8", v: 0 } },
+          b: {
+            op: "exists_u64",
+            var: "i",
+            lo: { op: "lit", sort: "u64", v: 0 },
+            hi: { op: "lit", sort: "u64", v: 64 },
+            body: { op: "eq", a: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "var", name: "i" } }, b: { op: "lit", sort: "u8", v: 0 } },
+          },
+        },
+      ],
+    }), "utf8");
+    writeFileSync(hintsPath, JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      reg_bindings: { p: "rdi" },
+      ret_bindings: { found: "al" },
+      invariants: [],
+    }), "utf8");
+
+    // (a) `vpcmpeqb k1, zmm0, [rdi]; kmovq rax, k1; test eax, eax; setnz al; ret` -> only checks low 32 lanes, MUST REFUTE.
+    const testEaxHex = join(tmpDir, "test-eax.hex");
+    writeFileSync(testEaxHex, "0000: 62 f1 7d 48 ef c0 62 f1 7d 48 74 0f c4 e1 fb 93 c1 85 c0 0f 95 c0 c3\n", "utf8");
+    const rTestEax = runZero([
+      "--experimental=prove", "prove",
+      "--hex", testEaxHex, "--spec", specPath, "--hints", hintsPath, "--smt-only",
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(rTestEax.status, 1, `32-bit test eax, eax on 64-bit mask must refute: ${rTestEax.stdout}`);
+    assert.equal((JSON.parse(rTestEax.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // (b) `vpcmpeqb k1, zmm0, [rdi]; kmovq rax, k1; mov edx, eax; test rdx, rdx; setnz al; ret` -> truncated to 32 lanes, MUST REFUTE.
+    const mov32Hex = join(tmpDir, "mov32-test-rdx.hex");
+    writeFileSync(mov32Hex, "0000: 62 f1 7d 48 ef c0 62 f1 7d 48 74 0f c4 e1 fb 93 c1 89 c2 48 85 d2 0f 95 c0 c3\n", "utf8");
+    const rMov32 = runZero([
+      "--experimental=prove", "prove",
+      "--hex", mov32Hex, "--spec", specPath, "--hints", hintsPath, "--smt-only",
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(rMov32.status, 1, `32-bit mov truncation before test rdx, rdx must refute: ${rMov32.stdout}`);
+    assert.equal((JSON.parse(rMov32.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // (c) Positive control: full 64-bit `test rax, rax` checks all 64 lanes -> PROVED.
+    const testRaxHex = join(tmpDir, "test-rax.hex");
+    writeFileSync(testRaxHex, "0000: 62 f1 7d 48 ef c0 62 f1 7d 48 74 0f c4 e1 fb 93 c1 48 85 c0 0f 95 c0 c3\n", "utf8");
+    const rTestRax = runZero([
+      "--experimental=prove", "prove",
+      "--hex", testRaxHex, "--spec", specPath, "--hints", hintsPath, "--smt-only",
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(rTestRax.status, 0, `full 64-bit test rax, rax must prove: ${rTestRax.stdout}`);
+    assert.equal((JSON.parse(rTestRax.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("vector equality summaries: EVEX zero-compare invalidates OR-transformed ranges", (t) => {
+  if (!resolveSolver("z3").ok) {
+    if (process.env.ZERO_REQUIRE_Z3 === "1") assert.fail("z3 required by ZERO_REQUIRE_Z3=1");
+    t.skip("z3 not found on PATH");
+    return;
+  }
+  const tmpDir = mkdtempSync(join(tmpdir(), "zero-prove-or-zero-cmp-"));
+  try {
+    const specPath = join(tmpDir, "has-nul-64.spec.json");
+    const hintsPath = join(tmpDir, "has-nul-64.proof.json");
+    writeFileSync(specPath, JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 64, nullable: false }],
+      returns: [{ name: "found", sort: "u8" }],
+      requires: [],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        {
+          op: "eq",
+          a: { op: "ne", a: { op: "result", name: "found" }, b: { op: "lit", sort: "u8", v: 0 } },
+          b: {
+            op: "exists_u64",
+            var: "i",
+            lo: { op: "lit", sort: "u64", v: 0 },
+            hi: { op: "lit", sort: "u64", v: 64 },
+            body: { op: "eq", a: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "var", name: "i" } }, b: { op: "lit", sort: "u8", v: 0 } },
+          },
+        },
+      ],
+    }), "utf8");
+    writeFileSync(hintsPath, JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      reg_bindings: { p: "rdi" },
+      ret_bindings: { found: "al" },
+      invariants: [],
+    }), "utf8");
+
+    // (a) `mov eax, 0x20; vpbroadcastb zmm1, eax; vpord zmm2, zmm1, [rdi]; vpxord zmm0, zmm0, zmm0; vpcmpeqb k1, zmm2, zmm0; kortestq k1, k1; setnz al; ret`
+    //     ORing 0x20 guarantees no lane equals 0, so `found` is always 0 -> MUST REFUTE.
+    const orCmpHex = join(tmpDir, "vpord-zero-cmp.hex");
+    writeFileSync(
+      orCmpHex,
+      "0000: b8 20 00 00 00 62 f2 7d 48 7a c8 62 f1 75 48 eb 17 62 f1 7d 48 ef c0 62 f1 6d 48 74 c8 c4 e1 f8 98 c9 0f 95 c0 c3\n",
+      "utf8",
+    );
+    const rOrCmp = runZero([
+      "--experimental=prove", "prove",
+      "--hex", orCmpHex, "--spec", specPath, "--hints", hintsPath, "--smt-only",
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(rOrCmp.status, 1, `EVEX zero-compare after vpord must refute: ${rOrCmp.stdout}`);
+    assert.equal((JSON.parse(rOrCmp.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // (b) Positive control: raw `vmovdqu64 zmm2, [rdi]; vpxord zmm0, zmm0, zmm0; vpcmpeqb k1, zmm2, zmm0; kortestq k1, k1; setnz al; ret` -> PROVED.
+    const rawCmpHex = join(tmpDir, "raw-zero-cmp.hex");
+    writeFileSync(
+      rawCmpHex,
+      "0000: 62 f1 fe 48 6f 17 62 f1 7d 48 ef c0 62 f1 6d 48 74 c8 c4 e1 f8 98 c9 0f 95 c0 c3\n",
+      "utf8",
+    );
+    const rRawCmp = runZero([
+      "--experimental=prove", "prove",
+      "--hex", rawCmpHex, "--spec", specPath, "--hints", hintsPath, "--smt-only",
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(rRawCmp.status, 0, `raw zero-compare via kortestq must prove: ${rRawCmp.stdout}`);
+    assert.equal((JSON.parse(rRawCmp.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

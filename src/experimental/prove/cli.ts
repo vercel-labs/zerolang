@@ -378,9 +378,24 @@ function proveVerifiedCallee(
         spanReg = spBind.reg;
         spanSort = spObj.sort;
       }
+      if (spanReg === null && cp.fixedSpan === null) {
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "ERROR",
+              code: "prove-callee-binding-mismatch",
+              message: `callee pointer '${cp.name}' has no statically checkable span`,
+            }),
+          ),
+        };
+      }
       implicitParams.push({
         kind: "ptr",
         reg: bRes.reg,
+        access: cp.access,
         nullable: cp.nullable,
         spanReg,
         spanSort,

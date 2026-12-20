@@ -53,7 +53,7 @@ export type StackU8Assume = {
 
 export type CalleeImplicitParam =
   | { kind: "int"; reg: string; sort: SpecSort; min: U65 | null; max: U65 | null }
-  | { kind: "ptr"; reg: string; nullable: boolean; spanReg: string | null; spanSort: SpecSort | null; fixedSpan: number | null };
+  | { kind: "ptr"; reg: string; access: "read" | "write" | "readwrite"; nullable: boolean; spanReg: string | null; spanSort: SpecSort | null; fixedSpan: number | null };
 
 /** Verified callee summary bound to a relative call or tail-call branch offset. */
 export type CalleeSummaryHint = {
