@@ -1666,6 +1666,33 @@ function stepInsn(
     return { ok: true, next: [s] };
   }
 
+  const hasNonZeroOpmask = (di: DecodedInsn): boolean => {
+    for (let i = 0; i < di.readsRegs.length; i++) {
+      const rr = di.readsRegs[i] as string;
+      if (rr.length === 2 && rr.charCodeAt(0) === 107 && rr.charCodeAt(1) >= 49 && rr.charCodeAt(1) <= 55) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const hasEvexZeroing = (di: DecodedInsn): boolean =>
+    rawBytes[di.offset] === 0x62 && ((rawBytes[di.offset + 3] ?? 0) & 0x80) !== 0;
+
+  if (op.startsWith("v") && op !== "vpcmpeqb" && (hasNonZeroOpmask(ins) || hasEvexZeroing(ins))) {
+    return {
+      ok: false,
+      code: "prove-unmodeled-insn",
+      message: `masked ${op} at offset 0x${ins.offset.toString(16)} is unmodeled`,
+    };
+  }
+  if (op === "vpcmpeqb" && hasEvexZeroing(ins)) {
+    return {
+      ok: false,
+      code: "prove-unmodeled-insn",
+      message: `zero-masked vpcmpeqb at offset 0x${ins.offset.toString(16)} is unmodeled`,
+    };
+  }
+
   if (op === "vpxord" && ins.dstReg !== null && ins.srcReg !== null) {
     const nLanes = vecRegWidthLanes(ins.dstReg);
     s.vecMemRange.delete(parseVecRegIndex(ins.dstReg));
@@ -2248,7 +2275,7 @@ function stepInsn(
     } else if (mem !== null) {
       const addr = calcAddr(s, mem);
       if (addr === null) return { ok: false, code: "prove-unmodeled-insn", message: "unmodeled vpbroadcastb mem" };
-      b0 = bindBv(s, 8, "(select " + s.mem + " " + addr + ")");
+      b0 = bindBv(s, 8, loadMemChecked(s, addr, 1));
     } else return { ok: false, code: "prove-unmodeled-insn", message: "unmodeled vpbroadcastb" };
     const out: string[] = [];
     for (let i = 0; i < nLanes; i++) out.push(b0);
@@ -2600,6 +2627,9 @@ function stepInsn(
   }
 
   if (op === "vpshufb" && ins.dstReg !== null && ins.srcReg !== null) {
+    if (hasNonZeroOpmask(ins) || hasEvexZeroing(ins)) {
+      return { ok: false, code: "prove-unmodeled-insn", message: `masked vpshufb at offset 0x${ins.offset.toString(16)} is unmodeled` };
+    }
     const dstIdx = parseVecRegIndex(ins.dstReg);
     const srcIdx = parseVecRegIndex(ins.srcReg);
     const nLanes = vecRegWidthLanes(ins.dstReg);
@@ -2641,6 +2671,9 @@ function stepInsn(
   }
 
   if ((op === "vpcmpb" || op === "vpcmpub") && ins.dstReg !== null && ins.srcReg !== null && ins.dstReg.startsWith("k") && ins.immediate !== null) {
+    if (hasNonZeroOpmask(ins) || hasEvexZeroing(ins)) {
+      return { ok: false, code: "prove-unmodeled-insn", message: `masked ${op} at offset 0x${ins.offset.toString(16)} is unmodeled` };
+    }
     const nLanes = vecRegWidthLanes(ins.srcReg);
     const a = getVecLanes(s, ins.srcReg, nLanes);
     let b: string[];
@@ -6435,6 +6468,8 @@ export function emitX64ProofVcs(
       if (extLoc !== null && extLoc.kind === "stack_u8") {
         const sLo = extLoc.disp === 0 ? "s0_rsp" : "(bvadd s0_rsp " + bv64Int(extLoc.disp) + ")";
         const sHi = "(bvadd s0_rsp " + bv64Int(extLoc.disp + 1) + ")";
+        preAsserts.push("(bvuge " + sLo + " s0_rsp)");
+        preAsserts.push("(bvuge " + sHi + " " + sLo + ")");
         readRegions.push({ lo: sLo, hi: sHi });
       }
     }

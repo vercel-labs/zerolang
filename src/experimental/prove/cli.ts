@@ -371,11 +371,43 @@ function parseSignedOffsetStr(raw: string): number | null {
   return neg ? -val : val;
 }
 
+function isPureElemStepExpr(e: SpecExpr): boolean {
+  switch (e.op) {
+    case "elem":
+    case "lit":
+      return true;
+    case "bitnot":
+    case "not":
+    case "zext":
+    case "trunc":
+      return isPureElemStepExpr(e.x);
+    case "bin":
+      if (e.binOp === "udiv" || e.binOp === "urem") return false;
+      return isPureElemStepExpr(e.a) && isPureElemStepExpr(e.b);
+    case "cmp":
+      return isPureElemStepExpr(e.a) && isPureElemStepExpr(e.b);
+    case "and":
+    case "or": {
+      for (let i = 0; i < e.args.length; i++) {
+        if (!isPureElemStepExpr(e.args[i] as SpecExpr)) return false;
+      }
+      return true;
+    }
+    case "ite":
+      return isPureElemStepExpr(e.cond) && isPureElemStepExpr(e.thenExpr) && isPureElemStepExpr(e.elseExpr);
+    default:
+      return false;
+  }
+}
+
 function isAdditiveByteCountFold(f: SpecFold): boolean {
   if (f.elem !== "u8" || f.sort !== "u64") return false;
+  if (f.ptr2 !== undefined && f.ptr2 !== null) return false;
   if (f.init.op !== "lit" || f.init.sort !== "u64" || f.init.value.hi !== 0 || f.init.value.lo !== 0) return false;
   if (f.step.op !== "bin" || f.step.binOp !== "add") return false;
-  return f.step.a.op === "acc";
+  if (f.step.a.op === "acc") return isPureElemStepExpr(f.step.b);
+  if (f.step.b.op === "acc") return isPureElemStepExpr(f.step.a);
+  return false;
 }
 
 function sameFoldStep(a: SpecFold, b: SpecFold): boolean {

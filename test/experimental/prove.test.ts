@@ -3715,3 +3715,233 @@ test("smt-only soundness: ret stack balance, return-address preservation, and me
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("smt-only and callee regressions: vpbroadcastb memory bounds, masked AVX-512 ops, and non-additive fold steps", () => {
+  const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  if (!hasZ3) return;
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-vpb-mask-fold-"));
+  try {
+    // 1. `vpbroadcastb ymm0, byte [rdi]` out-of-span read under `--smt-only` must REFUTE; guarded read must PROVE.
+    const ptrSpec = join(tmpDir, "ptr-read.spec.json");
+    writeFileSync(ptrSpec, JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } }],
+    }), "utf8");
+
+    const oobVpbHex = join(tmpDir, "vpb-oob.hex");
+    writeFileSync(oobVpbHex, "c4 e2 7d 78 07 31 c0 c3\n", "utf8"); // vpbroadcastb ymm0, [rdi]; xor eax, eax; ret
+    const oobVpbRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", oobVpbHex, "--spec", ptrSpec, "--smt-only",
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(oobVpbRes.status, 1, `out-of-span vpbroadcastb must REFUTE: ${oobVpbRes.stdout}`);
+    assert.equal((JSON.parse(oobVpbRes.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    const okVpbHex = join(tmpDir, "vpb-ok.hex");
+    writeFileSync(okVpbHex, "48 85 f6 74 05 c4 e2 7d 78 07 31 c0 c3\n", "utf8"); // test rsi,rsi; jz +5; vpbroadcastb ymm0,[rdi]; xor eax,eax; ret
+    const okVpbRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", okVpbHex, "--spec", ptrSpec, "--smt-only",
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(okVpbRes.status, 0, `guarded vpbroadcastb must PROVE: ${okVpbRes.stdout}`);
+    assert.equal((JSON.parse(okVpbRes.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // 2. Masked AVX-512 `vpcmpb`, `vpcmpub`, and `vpshufb` with k1..k7 must fail closed (`prove-unmodeled-insn`),
+    //    and EVEX zero-masking must fail closed at decode (`prove-decode-failed`).
+    const trivSpec = parseAndValidateSpec(JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } }],
+    }), null);
+    assert.equal(trivSpec.ok, true);
+    if (trivSpec.ok) {
+      const maskedCases: { label: string; bytes: number[]; expectedCode: string }[] = [
+        { label: "vpcmpb k1{k2}", bytes: [0x62, 0xf3, 0x7d, 0x4a, 0x3f, 0xc9, 0x00, 0x31, 0xc0, 0xc3], expectedCode: "prove-unmodeled-insn" },
+        { label: "vpcmpub k1{k2}", bytes: [0x62, 0xf3, 0x7d, 0x4a, 0x3e, 0xc9, 0x00, 0x31, 0xc0, 0xc3], expectedCode: "prove-unmodeled-insn" },
+        { label: "vpshufb zmm0{k2}", bytes: [0x62, 0xf2, 0x75, 0x4a, 0x00, 0xc2, 0x31, 0xc0, 0xc3], expectedCode: "prove-unmodeled-insn" },
+        { label: "vpshufb zmm0{k2}{z}", bytes: [0x62, 0xf2, 0x75, 0xca, 0x00, 0xc2, 0x31, 0xc0, 0xc3], expectedCode: "prove-decode-failed" },
+      ];
+      for (const mc of maskedCases) {
+        const em = emitX64ProofVcs(mc.bytes, trivSpec.spec, null);
+        assert.equal(em.ok, false, `${mc.label} must fail closed`);
+        if (!em.ok) {
+          assert.equal(em.code, mc.expectedCode, `${mc.label} unexpected error code: ${em.code} (${em.message})`);
+        }
+      }
+    }
+
+    // 3. Callee fold adapter rejects non-additive steps whose increment depends on `acc` or on parameters:
+    //    (3a) `step = acc + (acc + 1)` (`F(n) = 2^n - 1`, where `F(2) = 3 != F(1) + F(1)`).
+    //         Callee proves standalone; caller invoking it via `--callee` must be refused (`prove-unverified-callee`).
+    const dblCalleeBytes = [
+      0x31, 0xc0, 0x48, 0x85, 0xf6, 0x74, 0x0b,
+      0x48, 0x01, 0xc0, 0x48, 0xff, 0xc0, 0x48, 0xff, 0xce, 0x75, 0xf5, 0xc3,
+    ];
+    const dblHex = join(tmpDir, "dbl-callee.hex");
+    writeFileSync(dblHex, dblCalleeBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n", "utf8");
+    const dblSpec = join(tmpDir, "dbl-callee.spec.json");
+    const dblSpecObj = {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u64" },
+      ],
+      returns: [{ name: "out", sort: "u64" }],
+      folds: [{
+        name: "exp_fold",
+        elem: "u8",
+        ptr: "p",
+        count: "len",
+        init: { op: "lit", sort: "u64", v: 0 },
+        step: {
+          op: "add",
+          a: { op: "acc" },
+          b: { op: "add", a: { op: "acc" }, b: { op: "lit", sort: "u64", v: 1 } },
+        },
+      }],
+      requires: [],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: { op: "result", name: "out" }, b: { op: "fold_at", name: "exp_fold", index: { op: "param", name: "len" } } },
+      ],
+    };
+    writeFileSync(dblSpec, JSON.stringify(dblSpecObj), "utf8");
+    const dblHints = join(tmpDir, "dbl-callee.proof.json");
+    writeFileSync(dblHints, JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      invariants: [{
+        offset: "0x7",
+        expr: {
+          op: "and",
+          args: [
+            { op: "mem_unchanged_all" },
+            { op: "ugt", a: { op: "reg", name: "rsi", sort: "u64" }, b: { op: "lit", sort: "u64", v: 0 } },
+            { op: "ule", a: { op: "reg", name: "rsi", sort: "u64" }, b: { op: "param", name: "len" } },
+            {
+              op: "eq",
+              a: { op: "reg", name: "rax", sort: "u64" },
+              b: { op: "fold_at", name: "exp_fold", index: { op: "sub", a: { op: "param", name: "len" }, b: { op: "reg", name: "rsi", sort: "u64" } } },
+            },
+          ],
+        },
+        ranking: { op: "reg", name: "rsi", sort: "u64" },
+      }],
+    }), "utf8");
+    // Confirm callee itself proves cleanly standalone
+    const dblSelf = runZero([
+      "--experimental=prove", "prove",
+      "--hex", dblHex, "--spec", dblSpec, "--hints", dblHints,
+      "--smt-only", "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(dblSelf.status, 0, `acc-dependent fold callee should prove standalone: ${dblSelf.stdout}`);
+    assert.equal((JSON.parse(dblSelf.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // Caller at 0x40: `call 0x00; ret` (`e8 bb ff ff ff c3`), with `stack_bytes: 136`.
+    const linkedDbl = join(tmpDir, "linked-dbl.hex");
+    writeFileSync(
+      linkedDbl,
+      `00000: ${dblCalleeBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n00040: e8 bb ff ff ff c3\n`,
+      "utf8",
+    );
+    const dblCallerSpec = join(tmpDir, "dbl-caller.spec.json");
+    writeFileSync(dblCallerSpec, JSON.stringify({ ...dblSpecObj, stack_bytes: 136 }), "utf8");
+    const dblCallerRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linkedDbl, "--offset", "0x40", "--length", "6",
+      "--spec", dblCallerSpec, "--smt-only",
+      "--callee", `-0x40:${dblHex}:${dblSpec}:${dblHints}`,
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(dblCallerRes.status, 1, `non-additive acc-dependent fold callee must be refused: ${dblCallerRes.stdout}`);
+    assert.equal((JSON.parse(dblCallerRes.stdout) as { code: string }).code, "prove-unverified-callee");
+
+    //    (3b) Parameter-dependent increment: `step = acc + zext(u64, param("k"))` must also be refused.
+    //         Callee: `xor eax, eax; test rsi, rsi; jz +10; movzx rcx, dl; add rax, rcx; dec rsi; jnz -10; ret`
+    const paramCalleeBytes = [
+      0x31, 0xc0, 0x48, 0x85, 0xf6, 0x74, 0x0a,
+      0x48, 0x0f, 0xb6, 0xca, 0x48, 0x01, 0xc8, 0x48, 0xff, 0xce, 0x75, 0xf6, 0xc3,
+    ];
+    const paramHex = join(tmpDir, "param-callee.hex");
+    writeFileSync(paramHex, paramCalleeBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n", "utf8");
+    const paramSpecObj = {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u64" },
+        { name: "k", kind: "int", sort: "u8" },
+      ],
+      returns: [{ name: "out", sort: "u64" }],
+      folds: [{
+        name: "k_fold",
+        elem: "u8",
+        ptr: "p",
+        count: "len",
+        init: { op: "lit", sort: "u64", v: 0 },
+        step: {
+          op: "add",
+          a: { op: "acc" },
+          b: { op: "zext", target: "u64", x: { op: "param", name: "k" } },
+        },
+      }],
+      requires: [],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: { op: "result", name: "out" }, b: { op: "fold_at", name: "k_fold", index: { op: "param", name: "len" } } },
+      ],
+    };
+    const paramSpec = join(tmpDir, "param-callee.spec.json");
+    writeFileSync(paramSpec, JSON.stringify(paramSpecObj), "utf8");
+    const paramHints = join(tmpDir, "param-callee.proof.json");
+    writeFileSync(paramHints, JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      invariants: [{
+        offset: "0x7",
+        expr: {
+          op: "and",
+          args: [
+            { op: "mem_unchanged_all" },
+            { op: "ugt", a: { op: "reg", name: "rsi", sort: "u64" }, b: { op: "lit", sort: "u64", v: 0 } },
+            { op: "ule", a: { op: "reg", name: "rsi", sort: "u64" }, b: { op: "param", name: "len" } },
+            {
+              op: "eq",
+              a: { op: "reg", name: "rax", sort: "u64" },
+              b: { op: "fold_at", name: "k_fold", index: { op: "sub", a: { op: "param", name: "len" }, b: { op: "reg", name: "rsi", sort: "u64" } } },
+            },
+          ],
+        },
+        ranking: { op: "reg", name: "rsi", sort: "u64" },
+      }],
+    }), "utf8");
+    const linkedParam = join(tmpDir, "linked-param.hex");
+    writeFileSync(
+      linkedParam,
+      `00000: ${paramCalleeBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ")}\n00040: e8 bb ff ff ff c3\n`,
+      "utf8",
+    );
+    const paramCallerSpec = join(tmpDir, "param-caller.spec.json");
+    writeFileSync(paramCallerSpec, JSON.stringify({ ...paramSpecObj, stack_bytes: 136 }), "utf8");
+    const paramCallerRes = runZero([
+      "--experimental=prove", "prove",
+      "--hex", linkedParam, "--offset", "0x40", "--length", "6",
+      "--spec", paramCallerSpec, "--smt-only",
+      "--callee", `-0x40:${paramHex}:${paramSpec}:${paramHints}`,
+      "--solver", "z3", "--timeout-ms", "15000",
+    ]);
+    assert.equal(paramCallerRes.status, 1, `param-dependent fold callee must be refused: ${paramCallerRes.stdout}`);
+    assert.equal((JSON.parse(paramCallerRes.stdout) as { code: string }).code, "prove-unverified-callee");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
