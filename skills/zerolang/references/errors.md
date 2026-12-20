@@ -60,4 +60,4 @@ Fix by guarding `len == 0` and reading strictly below `len`:
 - `run-elf` returns `stdout` and `stderr` as lowercase hex (`"3239340a"` = `"294\n"`), while `tests/public.json` uses UTF-8 strings.
 - `verify-wasm-leaf --file` / `--hex` takes one function body, not a module. Pass whole modules with `--wasm <path>`.
 - x86-64 `guest-exec` runs `ET_EXEC` only and refuses static PIE `ET_DYN` with `elf-dynamic-base` (use `zero test` / `zero run-leaf`). The AArch64 emulator runs both `ET_EXEC` and `ET_DYN`.
-- Forgetting `--target` on `fmt`, `lint`, `lint-offsets`, `offset propose`, or `lsp` decodes as `linux-x86_64`.
+- Forgetting `--target` on `fmt`, `lint`, `lint-offsets`, `offset propose`, or `lsp` decodes as `linux-x86_64` (`lsp` accepts `linux-x86_64` and `linux-aarch64` only).

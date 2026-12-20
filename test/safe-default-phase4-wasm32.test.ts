@@ -1,12 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
+import { isNonOverridableCode } from "../src/audit/exceptions.ts";
 import { WASM32_LEAF_PROFILE, WASM32_SIMD_PROFILE, WASM32_WASI_PROFILE } from "../src/wasm/targets.ts";
 import {
+  parseWasmMemorySubRegionsJson,
+  parseWasmMemorySubRegionsSpec,
   verifyWasmLeaf,
   verifyWasmModuleLeaf,
   type WasmMemorySubRegion,
 } from "../src/wasm/verify-leaf.ts";
+import { runCli } from "./harness.ts";
 
 function uleb(n: number): number[] {
   const out: number[] = [];
@@ -696,4 +704,243 @@ test("wasm32 bulk/WASI ranges: refuses symbolic pointer parameter passed as byte
   });
   assert.equal(resCopy.ok, false, "memory.copy with symbolic ptr parameter as length must fail closed");
   assert.equal(resCopy.code, "memory-out-of-bounds");
+});
+
+test("CLI verify-wasm-leaf and scoped verify-wasm-leaf enforce --memory-subregions and --memory-subregions-file", () => {
+  // Parser checks: valid inline & JSON, plus negative malformed/overlapping/duplicate/unknown-key inputs.
+  const okInline = parseWasmMemorySubRegionsSpec("ro:0:0x400:read,rw:1024:1024:read_write");
+  assert.equal(okInline.ok, true);
+  if (okInline.ok) {
+    assert.equal(okInline.regions.length, 2);
+    assert.equal(okInline.regions[0]!.name, "ro");
+    assert.equal(okInline.regions[0]!.size, 1024);
+  }
+  assert.equal(parseWasmMemorySubRegionsSpec("ro:0:1024:read,dup:512:1024:read_write").ok, false);
+  assert.equal(parseWasmMemorySubRegionsSpec("ro:0:1024:read,ro:1024:1024:read_write").ok, false);
+  assert.equal(parseWasmMemorySubRegionsSpec("ro:0:1024:write_only").ok, false);
+  assert.equal(parseWasmMemorySubRegionsJson('{"regions":[{"name":"ro","base":0,"size":1024,"access":"read","extra":1}]}').ok, false);
+  assert.equal(isNonOverridableCode("memory-region-violation"), true);
+  assert.equal(isNonOverridableCode("invalid-memory-region"), true);
+  assert.equal(isNonOverridableCode("elf-bti-pac"), true);
+
+  const dir = mkdtempSync(join(tmpdir(), "zl-p4-wasm-cli-"));
+  try {
+    // Module 1: reads from ro [0, 1024) and writes to rw [1024, 2048) -> must pass
+    const goodMod = buildModule([
+      section(1, vec([encodeFuncType([], [I32])])),
+      section(3, [0x01, 0x00]),
+      section(5, vec([[0x01, 0x01, 0x01]])),
+      section(7, vec([[...encodeStr("run"), 0x00, 0x00]])),
+      section(10, vec([encodeCodeBody([], [0x41, ...sleb(1024), 0x41, 0x00, 0x28, 0x02, 0x00, 0x36, 0x02, 0x00, 0x41, 0x00])])),
+    ]);
+    const goodWasm = join(dir, "good.wasm");
+    writeFileSync(goodWasm, Uint8Array.from(goodMod));
+
+    // Module 2: writes into ro [0, 1024) -> must fail with memory-region-violation
+    const badRoWriteMod = buildModule([
+      section(1, vec([encodeFuncType([], [I32])])),
+      section(3, [0x01, 0x00]),
+      section(5, vec([[0x01, 0x01, 0x01]])),
+      section(7, vec([[...encodeStr("run"), 0x00, 0x00]])),
+      section(10, vec([encodeCodeBody([], [0x41, 0x00, 0x41, 0x2a, 0x36, 0x02, 0x00, 0x41, 0x00])])),
+    ]);
+    const badWasm = join(dir, "bad-ro-write.wasm");
+    writeFileSync(badWasm, Uint8Array.from(badRoWriteMod));
+
+    const regionsJson = join(dir, "regions.json");
+    writeFileSync(
+      regionsJson,
+      JSON.stringify({
+        regions: [
+          { name: "ro", base: 0, size: 1024, access: "read" },
+          { name: "rw", base: 1024, size: 1024, access: "read_write" },
+        ],
+      }),
+    );
+
+    // 1. CLI --wasm + --memory-subregions (positive & negative)
+    const rGood = runCli([
+      "verify-wasm-leaf",
+      "--wasm",
+      goodWasm,
+      "--profile",
+      "zerolang-wasm32-simd-v1",
+      "--memory-subregions",
+      "ro:0:1024:read,rw:1024:1024:read_write",
+    ]);
+    assert.equal(rGood.status, 0, rGood.stdout + rGood.stderr);
+    assert.equal((JSON.parse(rGood.stdout) as { ok: boolean }).ok, true);
+
+    const rBad = runCli([
+      "verify-wasm-leaf",
+      "--wasm",
+      badWasm,
+      "--profile",
+      "zerolang-wasm32-simd-v1",
+      "--memory-subregions-file",
+      regionsJson,
+    ]);
+    assert.equal(rBad.status, 1, rBad.stdout + rBad.stderr);
+    assert.equal((JSON.parse(rBad.stdout) as { code: string }).code, "memory-region-violation");
+
+    // 2. CLI --hex + --memory-subregions (read from ro passes, write to ro fails closed)
+    const rHexBad = runCli([
+      "verify-wasm-leaf",
+      "--hex",
+      "00 41 00 41 2a 36 02 00 41 00 0b",
+      "--params",
+      "",
+      "--results",
+      "i32",
+      "--profile",
+      "zerolang-wasm32-simd-v1",
+      "--memory-pages",
+      "1",
+      "--memory-subregions",
+      "ro:0:1024:read,rw:1024:1024:read_write",
+    ]);
+    assert.equal(rHexBad.status, 1, rHexBad.stdout + rHexBad.stderr);
+    assert.equal((JSON.parse(rHexBad.stdout) as { code: string }).code, "memory-region-violation");
+
+    // 3. Passing both --memory-subregions and --memory-subregions-file -> usage error (exit 2)
+    const rBoth = runCli([
+      "verify-wasm-leaf",
+      "--wasm",
+      goodWasm,
+      "--memory-subregions",
+      "ro:0:1024:read",
+      "--memory-subregions-file",
+      regionsJson,
+    ]);
+    assert.equal(rBoth.status, 2);
+
+    // 4. Symlink passed to --memory-subregions-file -> refused (exit 2)
+    const symPath = join(dir, "regions-link.json");
+    symlinkSync(regionsJson, symPath);
+    const rSym = runCli([
+      "verify-wasm-leaf",
+      "--wasm",
+      goodWasm,
+      "--memory-subregions-file",
+      symPath,
+    ]);
+    assert.equal(rSym.status, 2);
+
+    // 5. Experimental hex-index scoped verify-wasm-leaf parity
+    const rScopedBad = runCli([
+      "--experimental=hex-index",
+      "verify-wasm-leaf",
+      "--wasm",
+      badWasm,
+      "--profile",
+      "zerolang-wasm32-simd-v1",
+      "--scope",
+      "run",
+      "--memory-subregions",
+      "ro:0:1024:read,rw:1024:1024:read_write",
+    ]);
+    assert.equal(rScopedBad.status, 1, rScopedBad.stdout + rScopedBad.stderr);
+    assert.equal((JSON.parse(rScopedBad.stdout) as { code: string }).code, "memory-region-violation");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("zero verify --project enforces wasm32 project.json memory_subregions, refuses non-overridable waivers, and rejects CLI overrides", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-p4-wasm-proj-"));
+  try {
+    const goodMod = buildModule([
+      section(1, vec([encodeFuncType([], [I32])])),
+      section(3, [0x01, 0x00]),
+      section(5, vec([[0x01, 0x01, 0x01]])),
+      section(7, vec([[...encodeStr("run"), 0x00, 0x00]])),
+      section(10, vec([encodeCodeBody([], [0x41, ...sleb(1024), 0x41, 0x00, 0x28, 0x02, 0x00, 0x36, 0x02, 0x00, 0x41, 0x00])])),
+    ]);
+    const badRoWriteMod = buildModule([
+      section(1, vec([encodeFuncType([], [I32])])),
+      section(3, [0x01, 0x00]),
+      section(5, vec([[0x01, 0x01, 0x01]])),
+      section(7, vec([[...encodeStr("run"), 0x00, 0x00]])),
+      section(10, vec([encodeCodeBody([], [0x41, 0x00, 0x41, 0x2a, 0x36, 0x02, 0x00, 0x41, 0x00])])),
+    ]);
+
+    const makeProj = (sub: string, bytes: readonly number[], subRegions?: WasmMemorySubRegion[], target = "wasm32-core", abi = "zerolang-wasm32-simd-v1"): string => {
+      const pdir = join(dir, sub);
+      mkdirSync(join(pdir, "tests"), { recursive: true });
+      writeFileSync(join(pdir, "app"), Uint8Array.from(bytes));
+      writeFileSync(join(pdir, "intent.md"), "# wasm sub-region test\n");
+      writeFileSync(join(pdir, "tests", "public.json"), '{"cases":[]}\n');
+      writeFileSync(
+        join(pdir, "project.json"),
+        JSON.stringify({
+          schema: "zerolang-project-v1",
+          target,
+          abi,
+          ranges: [{ range_id: "main", file_offset: 0, capacity: bytes.length, used_length: bytes.length, allowed_edges: [] }],
+          ...(subRegions !== undefined ? { memory_subregions: subRegions } : {}),
+        }),
+      );
+      return pdir;
+    };
+
+    const regions: WasmMemorySubRegion[] = [
+      { name: "ro", base: 0, size: 1024, access: "read" },
+      { name: "rw", base: 1024, size: 1024, access: "read_write" },
+    ];
+
+    // 1. Valid wasm32 project with pinned memory_subregions passes `zero verify --project`
+    const pGood = makeProj("good", goodMod, regions);
+    const vGood = runCli(["verify", "--project", pGood, "--json"]);
+    assert.equal(vGood.status, 0, vGood.stdout + vGood.stderr);
+    assert.equal((JSON.parse(vGood.stdout) as { ok: boolean }).ok, true);
+
+    // 2. Conflicting CLI --memory-subregions when project.json already pins memory_subregions fails closed!
+    const vConflict = runCli(["verify", "--project", pGood, "--memory-subregions", "all:0:65536:read_write", "--json"]);
+    assert.equal(vConflict.status, 1, vConflict.stdout + vConflict.stderr);
+    assert.equal((JSON.parse(vConflict.stdout) as { code: string }).code, "invalid-memory-region");
+
+    // 3. Project writing to RO sub-region fails closed with memory-region-violation, even with an exceptions.json entry!
+    const pBad = makeProj("bad", badRoWriteMod, regions);
+    const vBad = runCli(["verify", "--project", pBad, "--json"]);
+    assert.equal(vBad.status, 1, vBad.stdout + vBad.stderr);
+    const badRep = JSON.parse(vBad.stdout) as { ok: boolean; code: string; ranges: { offset: number | null }[] };
+    assert.equal(badRep.ok, false);
+    assert.equal(badRep.code, "memory-region-violation");
+
+    const failOff = badRep.ranges[0]?.offset ?? 0;
+    const siteBytes = Uint8Array.from(badRoWriteMod.slice(failOff, failOff + 3));
+    const siteDigest = "sha256:" + createHash("sha256").update(siteBytes).digest("hex");
+    writeFileSync(
+      join(pBad, "exceptions.json"),
+      JSON.stringify({
+        schema: "zerolang-exceptions-v1",
+        max_exceptions: 1,
+        exceptions: [
+          {
+            id: "try-waive-ro-write",
+            range_id: "main",
+            offset: failOff,
+            length: 3,
+            bytes_sha256: siteDigest,
+            kind: "mem-bounds",
+            invariant: "attempt to waive RO sub-region write",
+            mitigation: "must be refused as non-overridable",
+            reviewed_by: "test",
+            reviewed_revision: "00000000",
+          },
+        ],
+      }),
+    );
+    const vStillBad = runCli(["verify", "--project", pBad, "--json"]);
+    assert.equal(vStillBad.status, 1, "memory-region-violation must never be waived by exceptions.json");
+    assert.equal((JSON.parse(vStillBad.stdout) as { code: string }).code, "memory-region-violation");
+
+    // 4. Native project.json declaring memory_subregions is refused as project-invalid
+    const pNative = makeProj("native-bad", [0x31, 0xc0, 0xc3], regions, "linux-x86_64", "zerolang-leaf-v1");
+    const vNative = runCli(["verify", "--project", pNative, "--json"]);
+    assert.equal(vNative.status, 1);
+    assert.equal((JSON.parse(vNative.stdout) as { code: string }).code, "project-invalid");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

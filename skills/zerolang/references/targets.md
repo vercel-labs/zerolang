@@ -8,8 +8,13 @@
 | `linux-aarch64` | `x0`=buf, `x1`=len (`0..4096`), `x0`=ret, callee-saved `x19`-`x30`, `sp` 16 B aligned, `x18` forbidden | `00 00 20 d4` (`brk #0`) | `zerolang-leaf-arm64-v1`, `zerolang-neon-arm64-v1` | Built-in emulator on all hosts (or Linux arm64 `guest-exec`) |
 | `wasm32-core`, `wasm32-wasi`, `wasm32-browser` | Exported wasm functions, explicit memory `max` | `0x00` (`unreachable`) | `zerolang-wasm32-leaf-v1`, `zerolang-wasm32-simd-v1`, `zerolang-wasm32-wasi-v1`, `zerolang-wasm32-browser-v1` | Built-in interpreter on all hosts |
 
-Pass `--target <id>` to `verify-leaf`, `infer-contract`, `run-leaf`, `trace-leaf`, `fmt`, `lint`,
-`lint-offsets`, `offset propose`, and `lsp` when targeting AArch64 or wasm32.
+- For `linux-aarch64`, pass `--target linux-aarch64` to `verify-leaf`, `infer-contract`, `run-leaf`,
+  `trace-leaf`, `fmt`, `lint`, `lint-offsets`, `offset propose`, and `lsp`.
+- For `wasm32-*` (`wasm32-core`, `wasm32-wasi`, `wasm32-browser`), pass `--target <id>` to hex tools
+  (`fmt`, `lint`, `lint-offsets`, `offset propose`) and WebAssembly checks (`validate-wasm`,
+  `verify-wasm-leaf`), and execute modules with `trace`, `fuzz --wasm`, and `profile --wasm`.
+  `infer-contract`, `run-leaf`, `trace-leaf`, and `lsp` are native-only (`linux-x86_64` and
+  `linux-aarch64`).
 
 ## Linux x86-64 example (25 B byte-sum leaf)
 

@@ -62,10 +62,14 @@ import {
 } from "./wasm/trace.ts";
 import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "./wasm/types.ts";
 import {
+  MAX_WASM_SUB_REGIONS_FILE_BYTES,
+  parseWasmMemorySubRegionsJson,
+  parseWasmMemorySubRegionsSpec,
   verifyWasmLeaf,
   verifyWasmModuleLeaf,
   type WasmCallContext,
   type WasmCalleeSpec,
+  type WasmMemorySubRegion,
 } from "./wasm/verify-leaf.ts";
 import { validateWasmModuleBytes } from "./wasm/validate.ts";
 
@@ -742,6 +746,7 @@ function verifyElfCommand(args: readonly string[]): number {
   const layoutArg = flagValue(args, "--layout");
   const maxBssArg = flagValue(args, "--max-bss-bytes");
   const cetArg = flagValue(args, "--cet");
+  const btiPacArg = flagValue(args, "--bti-pac");
   const indirectArg = flagValue(args, "--indirect-targets");
   const requireGuardGaps = args.indexOf("--require-guard-gaps") >= 0;
   if (elfArg === null) {
@@ -773,6 +778,13 @@ function verifyElfCommand(args: readonly string[]): number {
       return usageError(`unknown --cet "${cetArg}"; expected "optional" or "required"`);
     }
     cet = cetArg;
+  }
+  let btiPac: ElfCetPolicy = "optional";
+  if (btiPacArg !== null) {
+    if (btiPacArg !== "optional" && btiPacArg !== "required") {
+      return usageError(`unknown --bti-pac "${btiPacArg}"; expected "optional" or "required"`);
+    }
+    btiPac = btiPacArg;
   }
   const indirectTargets: number[] = [];
   if (indirectArg !== null && indirectArg.trim().length > 0) {
@@ -858,6 +870,7 @@ function verifyElfCommand(args: readonly string[]): number {
     maxBssBytes,
     requireGuardGaps,
     cet,
+    btiPac,
     indirectTargets,
   });
   if (result.ok === false) {
@@ -1314,6 +1327,42 @@ function parseWasmCallContextFile(path: string): WasmCallContext | number {
   return { selfIndex: selfIdx, callees };
 }
 
+function parseWasmSubRegionsFlags(
+  args: readonly string[],
+): { ok: true; regions: WasmMemorySubRegion[] | undefined } | { ok: false; status: number } {
+  const inlineArg = flagValue(args, "--memory-subregions");
+  const fileArg = flagValue(args, "--memory-subregions-file");
+  if (inlineArg !== null && fileArg !== null) {
+    return { ok: false, status: usageError("pass only one of --memory-subregions or --memory-subregions-file") };
+  }
+  if (inlineArg !== null) {
+    const parsed = parseWasmMemorySubRegionsSpec(inlineArg);
+    if (parsed.ok === false) {
+      return { ok: false, status: usageError(parsed.message) };
+    }
+    return { ok: true, regions: parsed.regions };
+  }
+  if (fileArg !== null) {
+    const read = readRegularTextFileBounded(fileArg, MAX_WASM_SUB_REGIONS_FILE_BYTES);
+    if (read.ok === false) {
+      return {
+        ok: false,
+        status: usageError(
+          read.kind === "too-large"
+            ? `${fileArg} exceeds sub-regions file size cap`
+            : `cannot read --memory-subregions-file ${fileArg}: ${read.detail}`,
+        ),
+      };
+    }
+    const parsed = parseWasmMemorySubRegionsJson(read.text);
+    if (parsed.ok === false) {
+      return { ok: false, status: usageError(`${fileArg}: ${parsed.message}`) };
+    }
+    return { ok: true, regions: parsed.regions };
+  }
+  return { ok: true, regions: undefined };
+}
+
 function verifyWasmLeafCommand(args: readonly string[]): number {
   const hexArg = flagValue(args, "--hex");
   const fileArg = flagValue(args, "--file");
@@ -1336,6 +1385,10 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   if (sources > 1) {
     return usageError("pass only one of --hex, --file, or --wasm");
   }
+
+  const subRegionsRes = parseWasmSubRegionsFlags(args);
+  if (subRegionsRes.ok === false) return subRegionsRes.status;
+  const memorySubRegions = subRegionsRes.regions;
 
   let profile: WasmProfile = WASM32_LEAF_PROFILE;
   if (targetArg !== null) {
@@ -1372,7 +1425,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     }
     const bytes: number[] = [];
     for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
-    const result = verifyWasmModuleLeaf(bytes, { profile, funcSelector: funcArg });
+    const result = verifyWasmModuleLeaf(bytes, { profile, funcSelector: funcArg, memorySubRegions });
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
@@ -1430,6 +1483,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     profile,
     signature,
     memoryPages,
+    memorySubRegions,
     callContext,
   });
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
@@ -1654,6 +1708,7 @@ function projectVerifyCommand(args: readonly string[]): number {
   const layoutArg = flagValue(args, "--layout");
   const maxBssArg = flagValue(args, "--max-bss-bytes");
   const cetArg = flagValue(args, "--cet");
+  const btiPacArg = flagValue(args, "--bti-pac");
   const indirectArg = flagValue(args, "--indirect-targets");
   const sourceArg = flagValue(args, "--source");
   const rangeArg = flagValue(args, "--range");
@@ -1686,6 +1741,13 @@ function projectVerifyCommand(args: readonly string[]): number {
     }
     cet = cetArg;
   }
+  let btiPac: ElfCetPolicy = "optional";
+  if (btiPacArg !== null) {
+    if (btiPacArg !== "optional" && btiPacArg !== "required") {
+      return usageError(`unknown --bti-pac "${btiPacArg}"; expected "optional" or "required"`);
+    }
+    btiPac = btiPacArg;
+  }
   const indirectTargets: number[] = [];
   if (indirectArg !== null && indirectArg.trim().length > 0) {
     const parts = indirectArg.split(",");
@@ -1706,6 +1768,8 @@ function projectVerifyCommand(args: readonly string[]): number {
     }
     sourceText = read.text;
   }
+  const subRegionsRes = parseWasmSubRegionsFlags(args);
+  if (subRegionsRes.ok === false) return subRegionsRes.status;
   const report = verifyProject({
     projectDir: projectArg,
     verifierVersion: VERSION,
@@ -1713,7 +1777,9 @@ function projectVerifyCommand(args: readonly string[]): number {
     maxBssBytes,
     requireGuardGaps,
     cet,
+    btiPac,
     indirectTargets,
+    memorySubRegions: subRegionsRes.regions,
     full,
     sourceText,
     sourceName: sourceArg,

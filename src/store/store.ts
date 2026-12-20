@@ -374,6 +374,28 @@ export function workingImageProblem(dir: string): StoreFailure | null {
 }
 
 /**
+ * True when `resolved` is outside the directory tree rooted at `root`.
+ *
+ * Both are absolute paths the host resolved. The comparison is made of whole components,
+ * with the separator the platform uses and, on Windows, without regard to case: a Windows
+ * path joins its components with `\`, and the drive letter or the case of a directory can
+ * differ between two spellings of the same path. A prefix check written with `/` matches no
+ * Windows path at all, so a path inside the project reads as one outside it.
+ */
+export function resolvesOutside(root: string, resolved: string, platform: string = process.platform): boolean {
+  const separator = platform === "win32" ? "\\" : "/";
+  const comparable = (path: string): string =>
+    platform === "win32" ? path.replaceAll("/", "\\").toLowerCase() : path;
+  const rootText = comparable(root);
+  const resolvedText = comparable(resolved);
+  if (resolvedText === rootText) {
+    return false;
+  }
+  const prefix = rootText.endsWith(separator) ? rootText : rootText + separator;
+  return resolvedText.startsWith(prefix) === false;
+}
+
+/**
  * Replaces one of the project's text files by renaming over its entry.
  *
  * `intent.md` and `tests/public.json` are written by the tool, and a project is untrusted
@@ -415,7 +437,7 @@ export function writeProjectText(dir: string, parts: readonly string[], text: st
   // A directory that resolves outside the project would put the text somewhere the project
   // does not own, even when no single entry on the way is a link.
   const resolved = realpathSync(parent);
-  if (resolved !== root && resolved.startsWith(root + "/") === false) {
+  if (resolvesOutside(root, resolved)) {
     return {
       ok: false,
       code: "project-symlink",
