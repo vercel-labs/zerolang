@@ -90,10 +90,11 @@ Verify the build:
 
 ```sh
 $ ./dist/zero --version --json
-{"name":"zero","version":"0.14.0","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"name":"zero","version":"0.14.0","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
-Without `--json`, `zero --version` prints `zero 0.14.0 (linux-x86_64)` and exits `0`. Place both
+Without `--json`, `zero --version` prints `zero 0.14.0 (linux-x86_64)` and exits `0`, where the
+value in parentheses is the platform the binary runs on. Place both
 binaries on `PATH`:
 
 ```sh
