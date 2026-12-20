@@ -33,6 +33,7 @@ import {
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
 import { decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
+import { runProjectTestScripts } from "../test-runner/scripts.ts";
 import {
   checkReceipt,
   digestBytes,
@@ -2327,6 +2328,28 @@ function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRe
 }
 
 function testCommand(args: Args): number {
+  const wantScripts = hasFlag(args, "scripts");
+  const dirFlag = flagValue(args, "dir");
+  const projectFlag = flagValue(args, "project");
+  const candidateDir = dirFlag ?? projectFlag ?? process.cwd();
+
+  // Security Review Finding 1: author test scripts ONLY run with explicit `--scripts`,
+  // never automatically from `--dir` alone.
+  if (wantScripts) {
+    const rawTimeout = flagValue(args, "timeout-ms");
+    let timeoutMs = 30_000;
+    if (rawTimeout !== null) {
+      const parsedT = Number(rawTimeout);
+      if (!Number.isFinite(parsedT) || parsedT < 1_000 || parsedT > 120_000) {
+        return refuse("usage", "--timeout-ms must be in [1000, 120000]");
+      }
+      timeoutMs = Math.trunc(parsedT);
+    }
+    const report = runProjectTestScripts(candidateDir, timeoutMs);
+    emit(JSON.stringify(report, null, 2));
+    return report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
