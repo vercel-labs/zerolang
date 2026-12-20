@@ -675,8 +675,7 @@ function catalogRangesOf(dir: string): CatalogRange[] | number {
  * ranges, and prints the verifier's own report. It runs nothing.
  */
 
-const ELF_OPEN_FLAGS: number =
-  constants.O_RDONLY | (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
+const ELF_OPEN_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
 
 type ElfFileRead =
   | { ok: true; bytes: number[] }
