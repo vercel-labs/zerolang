@@ -457,6 +457,33 @@ function calcIrAddr(st: SymState, a: IrAddr): string | null {
   return acc;
 }
 
+function extendCountBv(raw: string, fromWidth: number, toWidth: number): string {
+  if (fromWidth === toWidth) return raw;
+  if (fromWidth < toWidth) return "((_ zero_extend " + String(toWidth - fromWidth) + ") " + raw + ")";
+  return "((_ extract " + String(toWidth - 1) + " 0) " + raw + ")";
+}
+
+function irExprWidth(expr: IrExpr): number {
+  switch (expr.kind) {
+    case "const":
+    case "tmp":
+    case "lea":
+    case "unop":
+    case "binop":
+    case "select":
+      return expr.width;
+    case "reg":
+      return expr.place.width;
+    case "load":
+      return expr.width * 8;
+    case "zext":
+    case "sext":
+      return expr.toWidth;
+    case "cond":
+      return 8;
+  }
+}
+
 function bswapBv(val: string, width: number): string {
   const bytes = width / 8;
   let out = "((_ extract 7 0) " + val + ")";
@@ -513,14 +540,16 @@ function lowerIrExpr(
       if (expr.op === "imul") return bindBv(s, w, "(bvmul " + bindBv(s, w, aRaw) + " " + bindBv(s, w, bRaw) + ")");
       if (expr.op === "shl" || expr.op === "shr" || expr.op === "sar") {
         const mask = w === 64 ? 63 : 31;
-        const cntRaw = "(bvand " + bRaw + " " + bvLit(mask, w) + ")";
+        const bWide = extendCountBv(bRaw, irExprWidth(expr.b), w);
+        const cntRaw = "(bvand " + bWide + " " + bvLit(mask, w) + ")";
         const bvOp = expr.op === "shl" ? "bvshl" : expr.op === "shr" ? "bvlshr" : "bvashr";
         return bindBv(s, w, "(" + bvOp + " " + bindBv(s, w, aRaw) + " " + bindBv(s, w, cntRaw) + ")");
       }
       if (expr.op === "rol" || expr.op === "ror") {
         const a = bindBv(s, w, aRaw);
         const wMask = w - 1;
-        const cnt = bindBv(s, w, "(bvand " + bRaw + " " + bvLit(wMask, w) + ")");
+        const bWide = extendCountBv(bRaw, irExprWidth(expr.b), w);
+        const cnt = bindBv(s, w, "(bvand " + bWide + " " + bvLit(wMask, w) + ")");
         const inv = "(bvsub " + bvLit(w, w) + " " + cnt + ")";
         const rotated =
           expr.op === "rol"
@@ -644,9 +673,10 @@ function applyIrFlagSpec(
       if (aRaw === null || cntRaw === null || rRaw === null) return false;
       const a = bindBv(s, w, aRaw);
       const r = bindBv(s, w, rRaw);
+      const cntWide = extendCountBv(cntRaw, irExprWidth(spec.count), w);
       const mask = w === 64 ? 63 : 31;
       if (spec.op === "rol" || spec.op === "ror") {
-        const cnt = bindBv(s, w, "(bvand " + cntRaw + " " + bvLit(mask, w) + ")");
+        const cnt = bindBv(s, w, "(bvand " + cntWide + " " + bvLit(mask, w) + ")");
         const isZero = "(= " + cnt + " " + bvLit(0, w) + ")";
         const isOne = "(= " + cnt + " " + bvLit(1, w) + ")";
         const bitCf =
@@ -699,7 +729,7 @@ function applyIrFlagSpec(
         return true;
       }
 
-      const cnt = bindBv(s, w, "(bvand " + cntRaw + " " + bvLit(mask, w) + ")");
+      const cnt = bindBv(s, w, "(bvand " + cntWide + " " + bvLit(mask, w) + ")");
       const isZero = "(= " + cnt + " " + zero + ")";
       const isOne = "(= " + cnt + " " + one + ")";
       const cntM1 = "(bvsub " + cnt + " " + one + ")";
