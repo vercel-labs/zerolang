@@ -560,7 +560,7 @@ test("project create, write, and test execute linux-aarch64 public test cases", 
   assert.equal(tj.executed, true);
   assert.equal(tj.recorded_cases, 2);
 
-  // Failing public case is refused by write.
+  // Replacing tests on an authored root is refused as frozen criteria.
   const testsFail = join(scratch, "fail.json");
   writeFileSync(
     testsFail,
@@ -568,12 +568,25 @@ test("project create, write, and test execute linux-aarch64 public test cases", 
       cases: [{ name: "wrong", stdin_hex: "610a", stdout: "99\n", exit: 0 }],
     }),
   );
-  const writtenFail = runCli([
+  const frozenAttempt = runCli([
     "write",
     "--project", projDir,
     "--range", "leaf_main",
     "--leaf-hex", COUNT_NEWLINES_LEAF,
     "--tests-file", testsFail,
+  ]);
+  assert.equal(frozenAttempt.status, 1);
+  const fj = JSON.parse(frozenAttempt.stdout) as { ok: boolean; code: string };
+  assert.equal(fj.ok, false);
+  assert.equal(fj.code, "criteria-frozen");
+
+  // Writing a leaf that fails the frozen public cases is refused with case-failed.
+  const WRONG_LEAF = "60 0c 80 d2 c0 03 5f d6"; // mov x0, #99; ret
+  const writtenFail = runCli([
+    "write",
+    "--project", projDir,
+    "--range", "leaf_main",
+    "--leaf-hex", WRONG_LEAF,
   ]);
   assert.equal(writtenFail.status, 1);
   const wj = JSON.parse(writtenFail.stdout) as { ok: boolean; code: string };

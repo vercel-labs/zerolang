@@ -29,6 +29,7 @@ import {
   type ExceptionsLedger,
 } from "../audit/exceptions.ts";
 import {
+  envelopeEntryPlacementProblem,
   placedRangeProblem,
   resolveBundle,
   type CatalogBundle,
@@ -46,6 +47,7 @@ import { currentDigest, loadRevision } from "../store/store.ts";
 import type { CallTarget } from "./calls.ts";
 import {
   hasElfMagic,
+  inspectImageEnvelope,
   verifyElf,
   type AuthoredRange,
   type CatalogRange,
@@ -280,6 +282,12 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
   const verifiedTargets: CallTarget[] = [];
   let firstCatalogError: { code: string; message: string } | null = null;
   if (!isWasmTarget(project.file.target)) {
+    const layout = options.layout ?? "envelope";
+    const arch = archById(project.file.target) ?? DEFAULT_ARCH;
+    const projectProf = profileForAbi(project.file.abi, arch);
+    const inspectedEnv = layout === "envelope" ? inspectImageEnvelope(project.app) : null;
+    const envelopeFileOffset =
+      inspectedEnv !== null && inspectedEnv.kind === "pinned" && inspectedEnv.ok ? inspectedEnv.fileOffset : null;
     for (let i = 0; i < project.file.ranges.length; i++) {
       const range = project.file.ranges[i]!;
       if (range.catalog === undefined) {
@@ -299,7 +307,11 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         }
         continue;
       }
-      const problem = placedRangeProblem(project.app, range, resolved);
+      const problem =
+        placedRangeProblem(project.app, range, resolved) ??
+        (projectProf !== null
+          ? envelopeEntryPlacementProblem(envelopeFileOffset, range, resolved, projectProf)
+          : null);
       if (problem !== null) {
         const outcome: CatalogRangeOutcome = {
           ok: false,
@@ -393,7 +405,6 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
   let verifiedCount = 0;
   /** The wasm module's own verdict, which is independent of how many ranges a project declares. */
   let wasmFailure: WasmLeafVerifyResult | null = null;
-  let wasmWaivedRanges = 0;
 
   if (isWasmTarget(project.file.target)) {
     const checked = validateWasmTargetAndAbi(project.file.target, project.file.abi);
@@ -414,35 +425,84 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         lint: { checked: false, ok: true, problems: [] },
       };
     }
-    const wasmRes = verifyWasmModuleLeaf(project.app, { profile: checked.profile });
+    const wasmWaiversByRange = new Map<string, string[]>();
+    const wasmWaiverChecker =
+      ledger === null
+        ? null
+        : (site: {
+            funcIndex: number;
+            offset: number;
+            code: string;
+            message: string;
+            bytesHex: string | null;
+          }): string | null => {
+            for (let ri = 0; ri < project.file.ranges.length; ri++) {
+              const r = project.file.ranges[ri]!;
+              if (site.offset < r.file_offset || site.offset >= r.file_offset + r.used_length) {
+                continue;
+              }
+              const relOffset = site.offset - r.file_offset;
+              const fact: RangeFailureFact = {
+                range_id: r.range_id,
+                ok: false,
+                code: site.code,
+                offset: relOffset,
+                message: site.message,
+                bytesHex: site.bytesHex,
+              };
+              const waiver = coveringExceptionForFailure(ledger, fact);
+              if (waiver !== null) {
+                waivedFacts.push(fact);
+                const list = wasmWaiversByRange.get(r.range_id);
+                if (list === undefined) {
+                  wasmWaiversByRange.set(r.range_id, [waiver.id]);
+                } else if (list.indexOf(waiver.id) < 0) {
+                  list.push(waiver.id);
+                }
+                return waiver.id;
+              }
+            }
+            return null;
+          };
+    const wasmRes = verifyWasmModuleLeaf(project.app, {
+      profile: checked.profile,
+      waiverChecker: wasmWaiverChecker,
+    });
     if (wasmRes.ok === false) {
       wasmFailure = wasmRes;
     }
     verifiedCount = project.file.ranges.length;
     for (let i = 0; i < project.file.ranges.length; i++) {
       const r = project.file.ranges[i]!;
+      const rangeWaivers = wasmWaiversByRange.get(r.range_id) ?? [];
+      const failureInRange =
+        wasmRes.ok === false &&
+        wasmRes.offset !== null &&
+        wasmRes.offset >= r.file_offset &&
+        wasmRes.offset < r.file_offset + r.used_length;
+      const relFailOffset =
+        failureInRange && wasmRes.offset !== null ? wasmRes.offset - r.file_offset : wasmRes.offset;
+      const rangeOk = wasmRes.ok;
       const fact: RangeFailureFact = {
         range_id: r.range_id,
-        ok: wasmRes.ok,
+        ok: rangeOk,
         code: wasmRes.code,
-        offset: wasmRes.offset,
+        offset: relFailOffset,
         message: wasmRes.message,
+        bytesHex: wasmRes.bytesHex,
       };
       failureFacts.push(fact);
-      const waiver = coveringExceptionForFailure(ledger, fact);
-      if (waiver !== null) {
-        wasmWaivedRanges += 1;
-      }
       rangeSummaries.push({
         range_id: r.range_id,
         kind: "authored",
-        ok: wasmRes.ok || waiver !== null,
-        code: wasmRes.ok ? "verified" : waiver !== null ? "waived" : wasmRes.code,
+        ok: rangeOk,
+        code: rangeOk ? (rangeWaivers.length === 0 ? "verified" : "waived") : wasmRes.code,
         message: wasmRes.message,
         cached: false,
-        waived_by: waiver === null ? null : waiver.id,
+        waived_by: !rangeOk || rangeWaivers.length === 0 ? null : (rangeWaivers[0] as string),
+        waivers: rangeWaivers.length === 0 ? undefined : rangeWaivers,
         bytes: r.used_length,
-        offset: wasmRes.offset,
+        offset: relFailOffset,
       });
     }
   } else {
@@ -677,12 +737,9 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       lint: lintSummary,
     };
   }
-  // The wasm module is verified as one image, so its failure fails the project unless an
-  // exception waives it for every range that declares bytes. A project that declares no
-  // ranges has no range to carry a waiver, so its module failure always stands.
-  const wasmFailureWaived =
-    wasmWaivedRanges > 0 && wasmWaivedRanges === project.file.ranges.length;
-  if (wasmFailure !== null && wasmFailureWaived === false) {
+  // Every waivable wasm site was already checked in-place against its scoped exception; any
+  // remaining module failure is unwaived and fails the project closed.
+  if (wasmFailure !== null) {
     return {
       ok: false,
       code: wasmFailure.code,

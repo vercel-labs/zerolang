@@ -204,12 +204,21 @@ export function buildCfg(
       }
       addEdge(i, targetIndex);
     }
-    if (insn.opClass === "jmp_indirect" && jumpTargets !== null) {
-      const targets = jumpTargets.get(i);
-      if (targets !== undefined) {
-        for (let t = 0; t < targets.length; t++) {
-          addEdge(i, targets[t] as number);
-        }
+    if (insn.opClass === "jmp_indirect") {
+      const targets = jumpTargets === null ? undefined : jumpTargets.get(i);
+      if (targets === undefined || targets.length === 0) {
+        return {
+          ok: false,
+          violation: bad(
+            "unproven-indirect-jump",
+            insn,
+            "indirect jump",
+            "indirect jump has no certified jump-table targets",
+          ),
+        };
+      }
+      for (let t = 0; t < targets.length; t++) {
+        addEdge(i, targets[t] as number);
       }
     }
     if (!insn.terminates) {

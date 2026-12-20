@@ -111,6 +111,23 @@ export type WasmLeafFacts = {
   memoryBytes: number;
 };
 
+export type WasmWaivedSite = {
+  funcIndex: number;
+  offset: number;
+  code: string;
+  message: string;
+  bytesHex: string | null;
+  exceptionId: string;
+};
+
+export type WasmWaiverChecker = (site: {
+  funcIndex: number;
+  offset: number;
+  code: string;
+  message: string;
+  bytesHex: string | null;
+}) => string | null;
+
 export type WasmLeafVerifyResult = {
   ok: boolean;
   code: string;
@@ -132,6 +149,7 @@ export type WasmLeafVerifyResult = {
   bytesHex: string | null;
   violatedInvariant: string | null;
   disagreements: WasmDisagreement[];
+  waived?: WasmWaivedSite[];
 };
 
 type Failure = {
@@ -1443,6 +1461,9 @@ function certifyWasmLoops(
   lenLocalIdx: number,
   maxInputBytes: number,
   certifiedOut: Map<number, CertifiedInduction>,
+  funcIndex: number = -1,
+  waiverChecker: WasmWaiverChecker | null = null,
+  waivedOut: WasmWaivedSite[] | null = null,
 ): Failure | null {
   for (let li = 0; li < loops.length; li++) {
     const loop = loops[li]!;
@@ -1635,7 +1656,32 @@ function certifyWasmLoops(
     });
 
     if (!certified) {
-      if (specificFailure !== null) return specificFailure;
+      if (specificFailure !== null) {
+        const sf: Failure = specificFailure;
+        if (waiverChecker !== null && sf.offset !== null) {
+          const exId = waiverChecker({
+            funcIndex,
+            offset: sf.offset,
+            code: sf.code,
+            message: sf.message,
+            bytesHex: sf.bytesHex,
+          });
+          if (exId !== null) {
+            if (waivedOut !== null) {
+              waivedOut.push({
+                funcIndex,
+                offset: sf.offset,
+                code: sf.code,
+                message: sf.message,
+                bytesHex: sf.bytesHex,
+                exceptionId: exId,
+              });
+            }
+            continue;
+          }
+        }
+        return sf;
+      }
       const hdr = insns[loop.headerPc] as WasmInsn;
       return {
         code: "unbounded-loop",
@@ -1725,6 +1771,8 @@ function verifyFunctionBody(
   moduleTables: readonly WasmTableBound[] = [],
   totalFuncCount: number = 0,
   declaredFuncs: ReadonlySet<number> | null = null,
+  waiverChecker: WasmWaiverChecker | null = null,
+  waivedOut: WasmWaivedSite[] | null = null,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowMemoryGrow = profile.memory.allowMemoryGrow;
@@ -3263,7 +3311,17 @@ const MAX_LOOP_BACK_EDGES = 256;
       }
 
       const certifiedInductions = new Map<number, CertifiedInduction>();
-      const loopErr = certifyWasmLoops(insns, loopRanges, localTypes, lenLocalIdx, profile.maxInputBytes, certifiedInductions);
+      const loopErr = certifyWasmLoops(
+        insns,
+        loopRanges,
+        localTypes,
+        lenLocalIdx,
+        profile.maxInputBytes,
+        certifiedInductions,
+        callCtx !== null ? callCtx.selfIndex : -1,
+        waiverChecker,
+        waivedOut,
+      );
       if (loopErr !== null) {
         finalFailure = loopErr;
         break;
@@ -3593,10 +3651,13 @@ export function verifyWasmModuleLeaf(
     profile?: WasmProfile;
     funcSelector?: string | number | null;
     skipOracle?: boolean;
+    waiverChecker?: WasmWaiverChecker | null;
   } = {},
 ): WasmLeafVerifyResult {
   const profile = options.profile ?? WASM32_LEAF_PROFILE;
   const skipOracle = options.skipOracle ?? false;
+  const waiverChecker = options.waiverChecker ?? null;
+  const waivedSites: WasmWaivedSite[] = [];
 
   const base: WasmLeafVerifyResult = {
     ok: false,
@@ -4360,6 +4421,8 @@ export function verifyWasmModuleLeaf(
       allTables,
       allFuncTypes.length,
       declaredFuncs,
+      waiverChecker,
+      waivedSites,
     );
     if (res.ok === false) {
       return {
@@ -4371,6 +4434,7 @@ export function verifyWasmModuleLeaf(
         bytesHex: res.failure.bytesHex,
         violatedInvariant: res.failure.invariant,
         oracle: oracleInfo,
+        waived: waivedSites.length > 0 ? waivedSites : undefined,
       };
     }
     // Helper verified cleanly: its summary can now be trusted by callers.
@@ -4398,5 +4462,6 @@ export function verifyWasmModuleLeaf(
     },
     facts: combined,
     oracle: oracleInfo,
+    waived: waivedSites.length > 0 ? waivedSites : undefined,
   };
 }

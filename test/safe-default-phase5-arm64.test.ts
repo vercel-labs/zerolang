@@ -234,7 +234,7 @@ function buildArm64HardenedElf(opts: {
   const rwGap = opts.rwGap ?? 0x10000; // 64 KiB guard gap after RX
   const includeProp = opts.includeProperty ?? true;
   const featureMask = opts.featureMask ?? 0x3; // BTI (1) | PAC (2)
-  const codeWords = opts.codeWords ?? [W_BTI_C, W_PACIASP, W_MOV_X0_0, W_RETAA];
+  const codeWords = opts.codeWords ?? [W_PACIASP, W_MOV_X0_0, W_RETAA];
 
   // File layout (all 4 KiB file-aligned, 64 KiB VA gaps!):
   //   RO: file 0x0000..0x1000, VA 0x400000 (holds ELF hdr + 5 phdrs + 32B GNU property note at 0x200)
@@ -352,7 +352,7 @@ test("arm64 ELF checks: enforces 64 KiB guard gaps and GNU_PROPERTY_AARCH64 BTI/
   assert.equal(badEntry.code, "elf-bti-pac");
 
   // Negative 4: undeclared stray interior `bti c` fails closed with `elf-bti-pac`!
-  const strayBti = buildArm64HardenedElf({ codeWords: [W_BTI_C, W_PACIASP, W_BTI_C, W_MOV_X0_0, W_RETAA] });
+  const strayBti = buildArm64HardenedElf({ codeWords: [W_PACIASP, W_BTI_C, W_MOV_X0_0, W_RETAA] });
   const badStray = verifyElf(strayBti.image, {
     arch: AARCH64_ARCH,
     layout: "standalone",
