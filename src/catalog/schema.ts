@@ -577,6 +577,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
       }
 
       const seenParamRegs: string[] = [];
+      const seenParamNames: string[] = [];
       for (let i = 0; i < rawParams.length; i++) {
         const pPath = "abi.params[" + String(i) + "]";
         const item = asObj(rawParams[i] as JsonValue);
@@ -615,6 +616,11 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           errors.push({ path: pPath + ".name", message: "param name must be a lowercase identifier" });
           continue;
         }
+        if (seenParamNames.indexOf(name) >= 0) {
+          errors.push({ path: pPath + ".name", message: "duplicate parameter name " + name });
+          continue;
+        }
+        seenParamNames.push(name);
 
         if (kind === "f32" || kind === "vec4f") {
           checkAllowedKeys(item, ["reg", "name", "kind", "finite_only"], pPath, errors);
@@ -769,6 +775,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
       errors.push({ path: "abi.returns", message: "abi.returns must be an array" });
     } else {
       const seenRetRegs: string[] = [];
+      const seenRetNames: string[] = [];
       for (let i = 0; i < rawReturns.length; i++) {
         const rPath = "abi.returns[" + String(i) + "]";
         const item = asObj(rawReturns[i] as JsonValue);
@@ -807,6 +814,11 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
           errors.push({ path: rPath + ".name", message: "return name must be a lowercase identifier" });
           continue;
         }
+        if (seenRetNames.indexOf(name) >= 0) {
+          errors.push({ path: rPath + ".name", message: "duplicate return name " + name });
+          continue;
+        }
+        seenRetNames.push(name);
 
         if (kind === "f32" || kind === "vec4f") {
           checkAllowedKeys(item, ["reg", "name", "kind", "finite_only"], rPath, errors);

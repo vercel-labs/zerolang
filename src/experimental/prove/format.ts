@@ -96,6 +96,10 @@ export function formatExpr(expr: SpecExpr): string {
       return "mem_unchanged_all(outside priv_stack)";
     case "frame_outside":
       return "frame_outside(" + expr.ptr + ", " + formatExpr(expr.off) + ", " + formatExpr(expr.len) + ")";
+    case "reg":
+      return "reg(" + expr.name + ")";
+    case "flag":
+      return "flag(" + expr.name + ")";
   }
 }
 

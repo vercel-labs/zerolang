@@ -1,19 +1,26 @@
 /**
- * Experimental feature registration and CLI command handlers for `prove` (Step L1):
+ * Experimental feature registration and CLI command handlers for `prove` (Steps L1 & L2):
  *   - `zero --experimental=prove spec-check --spec <path> [--contract <path>]`
  *   - `zero --experimental=prove spec-fmt --spec <path> [--contract <path>]`
  *   - `zero --experimental=prove spec-eval --spec <path> --cases <path> [--contract <path>] [--max-iters <n>]`
+ *   - `zero --experimental=prove prove --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]`
  *
  * Commands return `ExperimentalResult` and write nothing directly. The experimental
  * registry appends `"experimental": "prove"` to every JSON report.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { MAX_JSON_CHARS } from "../../catalog/json.ts";
+import { parseHexWithGaps } from "../../verify/source-map.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
+import { parseProofHints, type ProofHints } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
+import { emitX64ProofVcs } from "./smt-x64.ts";
+import { clampSolverTimeout, resolveSolver, runSmt2, type SolverChoice } from "./solver.ts";
 import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP } from "./types.ts";
 
 const EXIT_OK = 0;
@@ -252,9 +259,256 @@ function runSpecEval(args: readonly string[]): ExperimentalResult {
   return jsonOut(report.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(report));
 }
 
+function sha256Utf8(text: string): string {
+  return "sha256:" + createHash("sha256").update(text).digest("hex");
+}
+
+function parseNonNegIntFlag(raw: string | null, flagName: string): { ok: true; value: number | null } | { ok: false; result: ExperimentalResult } {
+  if (raw === null) return { ok: true, value: null };
+  const s = raw.trim();
+  let n = NaN;
+  if (/^0x[0-9a-fA-F]+$/.test(s)) {
+    n = parseInt(s.slice(2), 16);
+  } else if (/^[0-9]+$/.test(s)) {
+    n = Number(s);
+  }
+  if (!Number.isSafeInteger(n) || n < 0 || n > 0x100_0000) {
+    return { ok: false, result: usageError(`--${flagName} must be a non-negative integer or 0x hex value`) };
+  }
+  return { ok: true, value: n };
+}
+
+function isSafeVcName(vcName: string): boolean {
+  if (vcName.length === 0) return false;
+  for (let i = 0; i < vcName.length; i++) {
+    const c = vcName.charCodeAt(i);
+    const ok = (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95;
+    if (!ok) return false;
+  }
+  return true;
+}
+
+function writeSmtFileSafe(dirPath: string, vcName: string, content: string): boolean {
+  if (!isSafeVcName(vcName)) return false;
+  const fullPath = join(dirPath, vcName + ".smt2");
+  try {
+    const existing = lstatSync(fullPath);
+    if (existing.isSymbolicLink() || !existing.isFile()) return false;
+  } catch {
+    // target does not exist yet
+  }
+  const tmpPath = join(dirPath, "." + vcName + "." + String(process.pid) + ".tmp");
+  try {
+    writeFileSync(tmpPath, content, { flag: "wx", mode: 0o600 });
+    renameSync(tmpPath, fullPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function runProve(args: readonly string[]): ExperimentalResult {
+  const flags = parseFlags(args);
+  const hexPath = flagValue(flags, "hex");
+  if (hexPath === null || hexPath.length === 0) {
+    return usageError("missing required --hex <path>");
+  }
+  const specPath = flagValue(flags, "spec");
+  if (specPath === null || specPath.length === 0) {
+    return usageError("missing required --spec <path>");
+  }
+  const specFile = readBoundedUtf8(specPath, "spec");
+  if (!specFile.ok) return specFile.result;
+
+  const contractPath = flagValue(flags, "contract");
+  let contractText: string | null = null;
+  if (contractPath !== null && contractPath.length > 0) {
+    const cFile = readBoundedUtf8(contractPath, "contract");
+    if (!cFile.ok) return cFile.result;
+    contractText = cFile.text;
+  }
+  const parsedSpec = parseAndValidateSpec(specFile.text, contractText);
+  if (!parsedSpec.ok) {
+    return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsedSpec.code, message: parsedSpec.message }));
+  }
+
+  let hints: ProofHints | null = null;
+  let hintsSha256: string | null = null;
+  const hintsPath = flagValue(flags, "hints");
+  if (hintsPath !== null && hintsPath.length > 0) {
+    const hFile = readBoundedUtf8(hintsPath, "hints");
+    if (!hFile.ok) return hFile.result;
+    const hRes = parseProofHints(hFile.text, parsedSpec.spec);
+    if (!hRes.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: hRes.code, message: hRes.message }));
+    }
+    hints = hRes.hints;
+    hintsSha256 = sha256Utf8(hFile.text);
+  }
+
+  const hexFile = readBoundedUtf8(hexPath, "hex");
+  if (!hexFile.ok) return hexFile.result;
+  const parsedHex = parseHexWithGaps(hexFile.text, hexPath);
+  if (!parsedHex.ok) {
+    return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: parsedHex.error }));
+  }
+
+  const offRes = parseNonNegIntFlag(flagValue(flags, "offset"), "offset");
+  if (!offRes.ok) return offRes.result;
+  const lenRes = parseNonNegIntFlag(flagValue(flags, "length"), "length");
+  if (!lenRes.ok) return lenRes.result;
+
+  const hexBytes = parsedHex.map.bytes;
+  const start = offRes.value ?? 0;
+  const end = lenRes.value !== null ? start + lenRes.value : hexBytes.length;
+  if (start > hexBytes.length || end > hexBytes.length || end <= start) {
+    return jsonOut(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "hex-range-invalid",
+        message: `slice [${String(start)}, ${String(end)}) is outside hex image of ${String(hexBytes.length)} bytes`,
+      }),
+    );
+  }
+  const routineBytes = hexBytes.slice(start, end);
+
+  const solverRaw = flagValue(flags, "solver") ?? "auto";
+  if (solverRaw !== "none" && solverRaw !== "z3" && solverRaw !== "bitwuzla" && solverRaw !== "auto") {
+    return usageError("--solver must be one of none, z3, bitwuzla, auto");
+  }
+  const solverChoice: SolverChoice = solverRaw;
+
+  const timeoutRaw = flagValue(flags, "timeout-ms");
+  let timeoutMs = 15_000;
+  if (timeoutRaw !== null) {
+    const parsedT = Number(timeoutRaw);
+    if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > 60_000) {
+      return usageError("--timeout-ms must be in [100, 60000]");
+    }
+    timeoutMs = clampSolverTimeout(parsedT);
+  }
+
+  const emitDir = flagValue(flags, "emit-smt2");
+  if (emitDir !== null && emitDir.length > 0) {
+    try {
+      const dstStat = lstatSync(emitDir);
+      if (dstStat.isSymbolicLink() || !dstStat.isDirectory()) {
+        return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "emit-dir-invalid", message: `--emit-smt2 path must be a non-symlink directory: ${emitDir}` }));
+      }
+    } catch {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "emit-dir-invalid", message: `--emit-smt2 directory does not exist: ${emitDir}` }));
+    }
+  }
+
+  const emitted = emitX64ProofVcs(routineBytes, parsedSpec.spec, hints);
+  if (!emitted.ok) {
+    return jsonOut(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        verdict: emitted.code === "prove-unmodeled-insn" ? "UNMODELED" : "ERROR",
+        code: emitted.code,
+        message: emitted.message,
+      }),
+    );
+  }
+
+  if (emitDir !== null && emitDir.length > 0) {
+    for (let i = 0; i < emitted.vcs.length; i++) {
+      const vc = emitted.vcs[i] as (typeof emitted.vcs)[number];
+      if (!writeSmtFileSafe(emitDir, vc.name, vc.smt2)) {
+        return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "emit-write-failed", message: `failed to write ${vc.name}.smt2` }));
+      }
+    }
+  }
+
+  const specSha256 = sha256Utf8(specFile.text);
+
+  if (solverChoice === "none") {
+    const vcSummary = emitted.vcs.map((v) => ({ name: v.name, kind: v.kind, status: "emitted", ms: 0, sha256: v.sha256 }));
+    return jsonOut(
+      EXIT_OK,
+      JSON.stringify({
+        ok: true,
+        verdict: "EMITTED",
+        code: "ok",
+        code_bytes: routineBytes.length,
+        insn_count: emitted.insnCount,
+        code_sha256: emitted.codeSha256,
+        spec_sha256: specSha256,
+        hints_sha256: hintsSha256,
+        vc_set_sha256: emitted.vcSetSha256,
+        solver: "none",
+        solver_version: null,
+        vcs: vcSummary,
+      }),
+    );
+  }
+
+  const resolved = resolveSolver(solverChoice);
+  if (!resolved.ok) {
+    return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: resolved.code, message: resolved.message }));
+  }
+
+  const vcReports: { name: string; kind: string; status: string; ms: number; sha256: string; detail?: string }[] = [];
+  let verdict = "PROVED";
+  let code = "ok";
+  for (let i = 0; i < emitted.vcs.length; i++) {
+    const vc = emitted.vcs[i] as (typeof emitted.vcs)[number];
+    let r = vc.kind === "proof" && vc.qfSmt2 !== undefined ? runSmt2(resolved.solver, vc.qfSmt2, timeoutMs) : null;
+    if (r === null || r.status !== "unsat") {
+      r = runSmt2(resolved.solver, vc.smt2, timeoutMs);
+    }
+    vcReports.push({ name: vc.name, kind: vc.kind, status: r.status, ms: r.ms, sha256: vc.sha256, detail: r.status === "unsat" || r.status === "sat" ? undefined : r.detail });
+    if (vc.kind === "non_vacuity") {
+      if (r.status === "unsat") {
+        verdict = "VACUOUS";
+        code = "prove-vacuous";
+        break;
+      }
+      if (r.status !== "sat") {
+        verdict = "UNKNOWN";
+        code = "prove-unknown";
+        break;
+      }
+    } else {
+      if (r.status === "sat") {
+        verdict = "REFUTED";
+        code = "prove-refuted";
+        break;
+      }
+      if (r.status !== "unsat") {
+        verdict = "UNKNOWN";
+        code = "prove-unknown";
+        break;
+      }
+    }
+  }
+
+  const ok = verdict === "PROVED";
+  return jsonOut(
+    ok ? EXIT_OK : EXIT_REFUSED,
+    JSON.stringify({
+      ok,
+      verdict,
+      code,
+      code_bytes: routineBytes.length,
+      insn_count: emitted.insnCount,
+      code_sha256: emitted.codeSha256,
+      spec_sha256: specSha256,
+      hints_sha256: hintsSha256,
+      vc_set_sha256: emitted.vcSetSha256,
+      solver: resolved.solver,
+      solver_version: resolved.version,
+      vcs: vcReports,
+    }),
+  );
+}
+
 export const PROVE_FEATURE: ExperimentalFeature = {
   name: "prove",
-  summary: "Check, render, and concretely evaluate zerolang-spec-v1 routine specifications",
+  summary: "Check, evaluate, and SMT-prove zerolang-spec-v1 routine specifications",
   commands: [
     {
       name: "spec-check",
@@ -270,6 +524,11 @@ export const PROVE_FEATURE: ExperimentalFeature = {
       name: "spec-eval",
       summary: "concretely evaluate a zerolang-spec-v1 spec against known-answer cases",
       run: runSpecEval,
+    },
+    {
+      name: "prove",
+      summary: "emit SMT-LIB2 VCs and discharge functional-correctness proofs over x86-64 code",
+      run: runProve,
     },
   ],
 };
