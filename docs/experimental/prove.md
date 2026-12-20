@@ -56,6 +56,9 @@ zero --experimental=prove prove      --target wasm32 (--wasm <path> | --hex <pat
 - **Stack-aware frame rule:** `mem_unchanged_all` and `frame_outside` cover all memory
   outside declared writable parameter spans and outside the routine's private stack
   window `[rsp0 - abi.stack_bytes - red_zone_bytes, rsp0)`.
+- **Disjoint pairs:** `memory.disjoint_pairs` assumes only that two non-empty spans do not
+  overlap. A span of length 0 covers no byte, so it may sit anywhere, including inside the
+  other span, and a pair says nothing about an empty pointer.
 - **Fail-closed concrete evaluation:** out-of-span reads (including reads past declared
   `span_bytes` on oversized fixture buffers and `fold_at` indices past the fold's
   declared `count`) fail with `out-of-span-load`, `memory.disjoint_pairs` overlaps fail

@@ -2910,6 +2910,24 @@ function routineUsesNeon(insns: readonly DecodedInsn[]): boolean {
   return false;
 }
 
+/**
+ * The assumption that two declared spans do not overlap.
+ *
+ * An empty span covers no byte, so a zero length on either side satisfies the pair whatever the
+ * addresses are: a pointer with no bytes may sit inside the other span. The contract semantics
+ * say exactly that (`test/experimental/fixtures` cases and `eval.ts` skip the check when either
+ * length is zero), so both zero-length disjuncts belong in the assumption. Without them the
+ * ordering would exclude valid inputs, and a leaf that misbehaves only when an empty pointer
+ * aliases inside the other span could be proved from an assumption its author never made.
+ */
+function disjointPairAssertion(baseA: string, spanA: string, baseB: string, spanB: string): string {
+  return (
+    "(or (= " + spanA + " " + bv64Int(0) + ") (= " + spanB + " " + bv64Int(0) + ")" +
+    " (bvule (bvadd " + baseA + " " + spanA + ") " + baseB + ")" +
+    " (bvule (bvadd " + baseB + " " + spanB + ") " + baseA + "))"
+  );
+}
+
 export function emitArm64ProofVcs(
   bytes: readonly number[],
   spec: RoutineSpec,
@@ -3032,9 +3050,7 @@ export function emitArm64ProofVcs(
     const a = ptrSpanTerms.get(pair[0]);
     const b = ptrSpanTerms.get(pair[1]);
     if (a !== undefined && b !== undefined) {
-      preAsserts.push(
-        "(or (bvule (bvadd " + a.base + " " + a.span + ") " + b.base + ") (bvule (bvadd " + b.base + " " + b.span + ") " + a.base + "))",
-      );
+      preAsserts.push(disjointPairAssertion(a.base, a.span, b.base, b.span));
     }
   }
 

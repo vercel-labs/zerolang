@@ -19,6 +19,7 @@
  *      every lifted scalar and integer NEON instruction class.
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -775,6 +776,116 @@ test("linux-aarch64 SMT prover: real arm64 routines PROVED with receipts and neg
     assert.ok(sumVcMs(jMemchr.vcs) < 5000);
     assert.ok(sumVcMs(jNeon.vcs) < 5000);
     assert.ok(sumVcMs(jPac.vcs) < 5000);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("linux-aarch64 disjoint_pairs: an empty span may alias inside the other span", () => {
+  // `mov w0, #1; ret`: a leaf that always answers 1.
+  const leafWords: readonly number[] = [0x52800020, 0xd65f03c0];
+  const leafBytes = wordsToBytes(leafWords);
+  assert.equal(verifyLeaf(leafBytes, LEAF_ARM64_PROFILE).ok, true, "the fixture leaf verifies");
+  const digest = createHash("sha256").update(Buffer.from(leafBytes)).digest("hex");
+
+  const solverCheck = resolveSolver("z3");
+  if (process.env.ZERO_REQUIRE_Z3 === "1") {
+    assert.equal(solverCheck.ok, true, "ZERO_REQUIRE_Z3=1 but z3 not found");
+  }
+  if (!solverCheck.ok) return;
+
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-prove-arm64-alias-"));
+  try {
+    const hexPath = join(tmpDir, "alias.hex");
+    writeFileSync(hexPath, wordsToHex(leafWords), "utf8");
+    const contractPath = writeJson(tmpDir, "alias.contract.json", {
+      schema: "zerolang-contract-v1",
+      id: "test/disjoint_alias",
+      version: "0.0.0",
+      target: "linux-aarch64",
+      isa_profile: "zerolang-leaf-arm64-v1",
+      verification_mode: "self_verified",
+      code_sha256: "sha256:" + digest,
+      code_bytes: leafBytes.length,
+      rodata: null,
+      allowed_entry_offsets: [0],
+      abi: {
+        params: [
+          { reg: "x0", name: "ap", kind: "ptr", access: "read", regions: ["buf", "rodata", "scratch", "arena", "framebuf", "stack"], span_bytes: { op: "param", reg: "x2" }, align: 1, nullable: false },
+          { reg: "x1", name: "bp", kind: "ptr", access: "read", regions: ["buf", "rodata", "scratch", "arena", "framebuf", "stack"], span_bytes: { op: "param", reg: "x3" }, align: 1, nullable: false },
+          { reg: "x2", name: "sa", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+          { reg: "x3", name: "sb", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+        ],
+        returns: [{ reg: "x0", name: "r", kind: "int", width: 64, signed: false, min: 0, max: 3 }],
+        clobbers: ["x0", "flags"],
+        preserves: [
+          "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13",
+          "x14", "x15", "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25",
+          "x26", "x27", "x28", "x29", "x30", "sp",
+        ],
+        stack_bytes: 0,
+        stack_align: 16,
+      },
+      memory: { side_effect_class: "pure", disjoint_pairs: [["x0", "x1"]], writes_only_declared_params: true },
+      termination: { kind: "straight_line", max_iterations: null },
+    });
+    // With a contract the spec imports its params and returns, so only the conditions are here.
+    // The one input region the pair's assumption must not exclude: `bp` is empty (`sb == 0`) and
+    // its address sits inside `ap`'s span.
+    const emptyAliasInside = {
+      op: "and",
+      args: [
+        { op: "ult", a: { op: "param", name: "ap" }, b: { op: "param", name: "bp" } },
+        {
+          op: "ult",
+          a: { op: "param", name: "bp" },
+          b: { op: "add", a: { op: "param", name: "ap" }, b: { op: "param", name: "sa" } },
+        },
+        { op: "eq", a: { op: "param", name: "sb" }, b: { op: "lit", sort: "u64", v: 0 } },
+      ],
+    };
+    // A spec the leaf only honours outside that region: answer 2 there, 1 elsewhere.
+    const conditionalSpec = writeJson(tmpDir, "alias.spec.json", {
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "result", name: "r" },
+          b: { op: "ite", cond: emptyAliasInside, then: { op: "lit", sort: "u64", v: 2 }, else: { op: "lit", sort: "u64", v: 1 } },
+        },
+      ],
+    });
+    const wrong = runZero([
+      "--experimental=prove", "prove", "--target", "linux-aarch64",
+      "--hex", hexPath, "--spec", conditionalSpec, "--contract", contractPath, "--solver", "z3",
+    ]);
+    assert.equal(
+      wrong.status,
+      1,
+      "a leaf that answers 1 when an empty pointer aliases inside the other span must not be proved: " + wrong.stdout + wrong.stderr,
+    );
+    assert.equal((JSON.parse(wrong.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // The same leaf is correct for the unconditional spec, so the assumption still suffices.
+    const plainSpec = writeJson(tmpDir, "alias-plain.spec.json", {
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 1 } }],
+    });
+    const correct = runZero([
+      "--experimental=prove", "prove", "--target", "linux-aarch64",
+      "--hex", hexPath, "--spec", plainSpec, "--contract", contractPath, "--solver", "z3",
+    ]);
+    assert.equal(correct.status, 0, correct.stdout + correct.stderr);
+    assert.equal((JSON.parse(correct.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // The emitted assumption carries both zero-length disjuncts, whatever the solver decides.
+    const emitted = runZero([
+      "--experimental=prove", "prove", "--target", "linux-aarch64",
+      "--hex", hexPath, "--spec", conditionalSpec, "--contract", contractPath, "--solver", "none",
+    ]);
+    assert.equal(emitted.status, 0, emitted.stdout + emitted.stderr);
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
