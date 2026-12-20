@@ -294,6 +294,26 @@ export function buildTransferSoundnessVcs(): TransferVc[] {
       ),
     },
     {
+      id: "cmp64_jbe_rel_transitivity",
+      category: "assume",
+      description: "64-bit `cmp x, bound; jbe` with `bound <= len - 16` (from `lea r8, [len - 16]`) proves `x <= len - 16` and `x + 16 <= len`",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const x (_ BitVec 64))",
+          "(declare-const bound (_ BitVec 64))",
+          "(declare-const len (_ BitVec 64))",
+        ],
+        [
+          `(assert (bvule len ${MAX_TRACKED_HEX}))`,
+          "(assert (bvuge len #x0000000000000010))",
+          "(assert (bvule bound (bvsub len #x0000000000000010)))",
+          "(assert (bvule x bound))",
+          "(assert (not (and (bvule x (bvsub len #x0000000000000010)) (bvule (bvadd x #x0000000000000010) len))))",
+        ],
+      ),
+    },
+    {
       id: "test64_null_check",
       category: "assume",
       description: "64-bit `test ptr, ptr; jnz` establishes concrete non-null pointer (`ptr != 0`)",
