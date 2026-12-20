@@ -1,0 +1,16 @@
+{
+  "with_source": true,
+  "verify": {
+    "status": 1,
+    "ok": false,
+    "code": "exception-unapproved",
+    "waived_by": null,
+    "waivers": null
+  },
+  "audit": {
+    "status": 1,
+    "ok": false,
+    "code": "exception-unapproved",
+    "total_exceptions": 0
+  }
+}

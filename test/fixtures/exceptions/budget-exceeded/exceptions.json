@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-exceptions-v1",
+  "max_exceptions": 0,
+  "exceptions": [
+    {
+      "id": "over-budget",
+      "range_id": "r0",
+      "offset": 0,
+      "length": 3,
+      "bytes_sha256": "sha256:361a1be2a628418dae09960c71e6e91a42600da0bcef849102c442fd543fb2af",
+      "kind": "mem-bounds",
+      "invariant": "Exceeds max_exceptions budget",
+      "mitigation": "Reduce exception count",
+      "reviewed_by": "ctate"
+    }
+  ]
+}

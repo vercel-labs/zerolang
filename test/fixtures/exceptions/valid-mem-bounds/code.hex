@@ -1,0 +1,2 @@
+0000: 0f b6 07 ; @unsafe(id=unchecked-first-byte, kind=mem-bounds) movzx eax, byte [rdi]
+0003: c3       ; ret
