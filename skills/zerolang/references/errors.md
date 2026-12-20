@@ -1,0 +1,63 @@
+# Reading and fixing errors
+
+Pass `--file <path>` to `verify-leaf` and `--source <path>` to `run-leaf`, `trace-leaf`, `run-elf`,
+and `fuzz` so errors include line numbers.
+
+## Refusal fields
+
+On exit `1`, inspect: `code`, `violatedInvariant`, `offset`, `bytesHex`, `source.line`,
+`source.authorComment`, and `message`.
+
+Example refusal for an unguarded out-of-bounds read:
+
+```text
+0000: 31 c0          ; xor eax, eax
+0002: 0f b6 04 37    ; read_oob: movzx eax, byte [rdi+rsi]
+0006: c3             ; ret
+```
+
+```json
+{
+  "ok": false,
+  "code": "illegal-memory-access",
+  "message": "this access can reach 4097 bytes into a region bounded at 4096",
+  "offset": 2,
+  "bytesHex": "0f b6 04 37",
+  "violatedInvariant": "memory access",
+  "source": { "line": 2, "label": "read_oob", "authorComment": "movzx eax, byte [rdi+rsi]" }
+}
+```
+
+Fix by guarding `len == 0` and reading strictly below `len`:
+
+```text
+0000: 31 c0          ; xor eax, eax
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 03          ; jz done
+0007: 0f b6 07       ; movzx eax, byte [rdi]
+000a: c3             ; done: ret
+```
+
+## Refusal fixes
+
+| `code` | Cause | Fix |
+| --- | --- | --- |
+| `illegal-memory-access` | Access not proven inside `buf[0..len-1]` or stack frame | Guard `len == 0` (`test rsi, rsi` + `jz` or `cbz x1`), prove index `< len` on entry and back edge |
+| `non-monotone-back-edge` | Loop termination unproven | One induction reg updated once per iteration dominating back edge, constant step, no wrap, guarded exit (`cmp` + `jb`/`b.lo` or `dec` + `jnz`) |
+| `word-order` | AArch64 words written MSB-first without declaration | Add `; word-order: le32` on line 1, or write memory-order bytes |
+| `branch-target-mismatch` | Branch bytes disagree with `; label:` or offset comment | Recompute displacement or run `zero offset propose` |
+| `ruler-mismatch` | Line prefix (`0008:`) disagrees with byte offset | Run `zero fmt --file <path> [--target <id>]` |
+| `opcode-not-allowed` | Instruction outside active profile (`syscall`/`svc`, `x18`, SIMD in scalar leaf, indirect jump) | Use allowed ops, switch `--profile`, or place a catalog bundle |
+| `stack-imbalance` | Unbalanced `rsp`/`sp`, unaligned AArch64 `sp`, or clobbered callee-saved reg | Restore callee-saved regs and `rsp`/`sp` before every `ret` |
+| `stale-base` / `receipt-untrusted` | Project file edited by hand | Use `zero write`, `zero edit`, or `zero rollback` |
+| `criteria-frozen` | `--intent-file` or `--tests-file` passed after first authored `write` | Omit criteria flags on subsequent writes |
+
+## Common mistakes
+
+- Host commands (`run-leaf`, `trace-leaf`, `run-elf`, `fuzz`) reject `--flag=value`. Use space-separated `--flag value`.
+- `run-leaf --code-hex` expects memory-order hex pairs with no spaces, never `le32` word order.
+- `parseHexInput` accepts `#` comments, but `zero fmt` rewrites `#` to `;`. Use `; word-order: le32` for `fmt --check`.
+- `run-elf` returns `stdout` and `stderr` as lowercase hex (`"3239340a"` = `"294\n"`), while `tests/public.json` uses UTF-8 strings.
+- `verify-wasm-leaf --file` / `--hex` takes one function body, not a module. Pass whole modules with `--wasm <path>`.
+- x86-64 `guest-exec` runs `ET_EXEC` only and refuses static PIE `ET_DYN` with `elf-dynamic-base` (use `zero test` / `zero run-leaf`). The AArch64 emulator runs both `ET_EXEC` and `ET_DYN`.
+- Forgetting `--target` on `fmt`, `lint`, `lint-offsets`, `offset propose`, or `lsp` decodes as `linux-x86_64`.

@@ -1,0 +1,89 @@
+# Targets and examples
+
+## Target summary
+
+| Target | Leaf ABI | Trap slack | Profiles | Runtime |
+| --- | --- | --- | --- | --- |
+| `linux-x86_64` (default) | `rdi`=buf, `rsi`=len (`0..4096`), `rax`=ret, callee-saved `rbx`,`rbp`,`r12`-`r15`, 128 B red zone | `0xCC` | `zerolang-leaf-v1`, `zerolang-func-v2`, `zerolang-simd-v1`, `zerolang-module-v1`, `zerolang-avx2-v1`, `zerolang-avx512-v1` | `guest-exec` (Linux x86-64) |
+| `linux-aarch64` | `x0`=buf, `x1`=len (`0..4096`), `x0`=ret, callee-saved `x19`-`x30`, `sp` 16 B aligned, `x18` forbidden | `00 00 20 d4` (`brk #0`) | `zerolang-leaf-arm64-v1`, `zerolang-neon-arm64-v1` | Built-in emulator on all hosts (or Linux arm64 `guest-exec`) |
+| `wasm32-core`, `wasm32-wasi`, `wasm32-browser` | Exported wasm functions, explicit memory `max` | `0x00` (`unreachable`) | `zerolang-wasm32-leaf-v1`, `zerolang-wasm32-simd-v1`, `zerolang-wasm32-wasi-v1`, `zerolang-wasm32-browser-v1` | Built-in interpreter on all hosts |
+
+Pass `--target <id>` to `verify-leaf`, `infer-contract`, `run-leaf`, `trace-leaf`, `fmt`, `lint`,
+`lint-offsets`, `offset propose`, and `lsp` when targeting AArch64 or wasm32.
+
+## Linux x86-64 example (25 B byte-sum leaf)
+
+```text
+0000: 31 c0          ; xor eax, eax
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 11          ; jz done
+0007: 31 d2          ; xor edx, edx
+0009: 0f b6 0c 17    ; loop: movzx ecx, byte [rdi+rdx]
+000d: 48 01 c8       ; add rax, rcx
+0010: 48 ff c2       ; inc rdx
+0013: 48 39 f2       ; cmp rdx, rsi
+0016: 72 f1          ; jb loop
+0018: c3             ; done: ret
+```
+
+```sh
+zero verify-leaf --file sum_x64.hex
+zero run-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 616263
+```
+
+## Linux AArch64 example (40 B byte-sum leaf)
+
+Use `; word-order: le32` on line 1 to write 32-bit A64 words canonically (passes `fmt --check`).
+`run-leaf --code-hex` always takes raw memory-order hex pairs with no spaces.
+
+```text
+; word-order: le32
+0000: aa0003e3 ; mov x3, x0
+0004: d2800000 ; mov x0, #0
+0008: b40000e1 ; cbz x1, done
+000c: d2800002 ; mov x2, #0
+0010: 38626864 ; loop: ldrb w4, [x3, x2]
+0014: 8b040000 ; add x0, x0, x4
+0018: 91000442 ; add x2, x2, #1
+001c: eb01005f ; cmp x2, x1
+0020: 54ffff83 ; b.lo loop
+0024: d65f03c0 ; done: ret
+```
+
+```sh
+zero verify-leaf --target linux-aarch64 --file sum_arm64.hex
+zero fmt --target linux-aarch64 --file sum_arm64.hex --check
+zero lint --target linux-aarch64 --file sum_arm64.hex
+zero run-leaf --target linux-aarch64 \
+  --code-hex e30300aa000080d2e10000b4020080d2646862380000048b420400915f0001eb83ffff54c0035fd6 \
+  --stdin-hex 616263
+```
+
+## WebAssembly example (47 B `add(i32, i32) -> i32`)
+
+```text
+0000: 00 61 73 6d           ; magic \0asm
+0004: 01 00 00 00           ; version 1
+0008: 01 07                 ; type section
+000a: 01 60 02 7f 7f 01 7f  ; (i32, i32) -> i32
+0011: 03 02                 ; function section
+0013: 01 00                 ; func 0 -> type 0
+0015: 05 04                 ; memory section
+0017: 01 01 01 01           ; 1 memory, min 1, max 1
+001b: 07 07                 ; export section
+001d: 01 03 61 64 64 00 00  ; export "add" -> func 0
+0024: 0a 09                 ; code section
+0026: 01 07                 ; 1 body, 7 bytes
+0028: 00 20 00 20 01 6a 0b  ; 0 locals, local.get 0, local.get 1, i32.add, end
+```
+
+```sh
+zero fmt --target wasm32-core --file add.hex --check
+zero lint --target wasm32-core --file add.hex
+zero pack --file add.hex --out add.wasm
+zero validate-wasm --wasm add.wasm --target wasm32-core
+zero verify-wasm-leaf --wasm add.wasm --target wasm32-core
+zero trace --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
+```
+
+Project commands (`new`, `create`, `edit`, `write`, `test`) do not take `wasm32-*` targets.
