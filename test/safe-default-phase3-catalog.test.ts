@@ -1100,3 +1100,193 @@ test("negative: guardZeroOn requires a full 4-byte zero write at guardDisp befor
   const okRes = verifyContractBytes(okContract, dwordZeroGuardCode);
   assert.equal(okRes.ok, true, `full 4-byte zero at guardDisp must verify: ${okRes.code} ${okRes.message}`);
 });
+
+test("negative: arena descriptor writes, cursor paramReg aliasing, pointer join span widening, and spilled cursor IDs fail closed", () => {
+  const arenaAllocPath = join(ROOT, "catalog/arena/alloc@0.0.0/contract.json");
+  const parsed = parseJson(readFileSync(arenaAllocPath, "utf8"));
+  assert.equal(parsed.ok, true);
+  const val = validateContract(parsed.value);
+  assert.equal(val.ok, true);
+  const arenaBase = val.value;
+
+  // (1) Overwriting `[rdi+16]` (`arena.end`) before `cmp r8, [rdi+16]` must untrust the arena descriptor.
+  const forgeEndCode = [
+    0x48, 0xc7, 0xc0, 0x00, 0x00, 0xff, 0x7f, // 00: mov rax, 0x7fff0000
+    0x48, 0x89, 0x47, 0x10,                   // 07: mov [rdi+16], rax  (forges arena.end!)
+    0x48, 0x8b, 0x47, 0x08,                   // 0b: mov rax, [rdi+8]
+    0x48, 0x85, 0xc0,                         // 0f: test rax, rax
+    0x74, 0x13,                               // 12: je fail (+19 -> 0x27)
+    0x49, 0x89, 0xc0,                         // 14: mov r8, rax
+    0x49, 0x01, 0xf0,                         // 17: add r8, rsi
+    0x72, 0x0b,                               // 1a: jb fail (+11 -> 0x27)
+    0x4c, 0x3b, 0x47, 0x10,                   // 1c: cmp r8, [rdi+16]
+    0x77, 0x05,                               // 20: ja fail (+5 -> 0x27)
+    0x4c, 0x89, 0x47, 0x08,                   // 22: mov [rdi+8], r8
+    0xc3,                                     // 26: ret
+    0x31, 0xc0, 0xc3,                         // 27: fail: xor eax, eax; ret
+  ];
+  const res1 = verifyContractBytes(withCodeDigest(arenaBase, forgeEndCode), forgeEndCode);
+  assert.equal(res1.ok, false, "forging arena.end in descriptor must invalidate arena bounds certification");
+  assert.equal(res1.code, "return-value");
+
+  // (2) Subtracting descriptor `rdi` from loaded arena cursor `rax = [rdi+8]` must NOT treat them as same base (0).
+  const subAliasCode = [
+    0x48, 0x8b, 0x47, 0x08, // 00: mov rax, [rdi+8]
+    0x48, 0x29, 0xf8,       // 04: sub rax, rdi      (arena_cur - arena_v1_desc != 0!)
+    0xc6, 0x04, 0x06, 0x01, // 07: mov byte [rsi+rax], 1
+    0x31, 0xc0, 0xc3,       // 0b: xor eax, eax; ret
+  ];
+  const subAliasContract = makeSmallContract(
+    subAliasCode,
+    [
+      { reg: "rdi", name: "arena", kind: "struct_ptr", struct_type: "arena_v1", access: "readwrite", regions: ["arena"], span_bytes: { op: "const", value: 24 }, align: 8, nullable: false },
+      { reg: "rsi", name: "buf", kind: "ptr", access: "write", regions: ["scratch"], span_bytes: { op: "const", value: 16 }, align: 1, nullable: false },
+    ],
+    [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: 0 }],
+  );
+  subAliasContract.termination = { kind: "straight_line", max_iterations: null };
+  const res2 = verifyContractBytes(subAliasContract, subAliasCode);
+  assert.equal(res2.ok, false, "arena cursor must not share descriptor paramReg in pointer subtraction");
+  assert.equal(res2.code, "illegal-memory-access");
+
+  // (3) Pointer join across certified branch and uncertified branch must NOT keep the first branch's span.
+  const joinSpanCode = [
+    0x48, 0x8b, 0x47, 0x08, // 00: mov rax, [rdi+8]
+    0x48, 0x85, 0xc0,       // 04: test rax, rax
+    0x74, 0x18,             // 07: je fail (+24 -> 0x21)
+    0x49, 0x89, 0xc0,       // 09: mov r8, rax
+    0x49, 0x01, 0xf0,       // 0c: add r8, rsi
+    0x72, 0x10,             // 0f: jb fail (+16 -> 0x21)
+    0x83, 0xfa, 0x01,       // 11: cmp edx, 1
+    0x74, 0x06,             // 14: je skip_cmp (+6 -> 0x1c, bypasses capacity check!)
+    0x4c, 0x3b, 0x47, 0x10, // 16: cmp r8, [rdi+16]
+    0x77, 0x05,             // 1a: ja fail (+5 -> 0x21)
+    0x4c, 0x89, 0x47, 0x08, // 1c: skip_cmp: mov [rdi+8], r8 (join of certified + uncertified rax!)
+    0xc3,                   // 20: ret
+    0x31, 0xc0, 0xc3,       // 21: fail: xor eax, eax; ret
+  ];
+  const res3 = verifyContractBytes(withCodeDigest(arenaBase, joinSpanCode), joinSpanCode);
+  assert.equal(res3.ok, false, "pointer join must not keep certified span when another branch is uncertified");
+  assert.equal(res3.code, "return-range-violation");
+
+  // (6) Spilled prior-iteration arena cursor (carried across loop header via guarded condSlot)
+  // must lose its cursorId when the same load PC re-executes.
+  const spilledCursorCode = [
+    0x48, 0x83, 0xec, 0x10,                         // 00: sub rsp, 16
+    0x31, 0xc9,                                     // 04: xor ecx, ecx
+    0xc7, 0x44, 0x24, 0x08, 0x00, 0x00, 0x00, 0x00, // 06: mov dword [rsp+8], 0  (guard = 0 on entry)
+    0x48, 0x8b, 0x47, 0x08,                         // 0e: loop: mov rax, [rdi+8] (cursorId = 0x0f)
+    0x48, 0x85, 0xc0,                               // 12: test rax, rax
+    0x74, 0x33,                                     // 15: je fail (+51 -> 0x4a)
+    0x85, 0xc9,                                     // 17: test ecx, ecx
+    0x75, 0x10,                                     // 19: jne iter2 (+16 -> 0x2b)
+    0x48, 0x89, 0x04, 0x24,                         // 1b: mov [rsp+0], rax      (spill iter-1 cursor!)
+    0xc7, 0x44, 0x24, 0x08, 0x01, 0x00, 0x00, 0x00, // 1f: mov dword [rsp+8], 1  (creates condSlot 8 -> 0!)
+    0xff, 0xc1,                                     // 27: inc ecx
+    0xeb, 0xe3,                                     // 29: jmp loop (-29 -> 0x0e)
+    0x49, 0x89, 0xc0,                               // 2b: iter2: mov r8, rax    (r8 = iter-2 cursor)
+    0x49, 0x01, 0xf0,                               // 2e: add r8, rsi           (checks iter-2 cursor + size!)
+    0x72, 0x17,                                     // 31: jb fail (+23 -> 0x4a)
+    0x8b, 0x54, 0x24, 0x08,                         // 33: mov edx, [rsp+8]      (load guard!)
+    0x85, 0xd2,                                     // 37: test edx, edx
+    0x74, 0x0f,                                     // 39: je fail (+15 -> 0x4a) (instantiates condSlot 8 -> 0!)
+    0x48, 0x8b, 0x04, 0x24,                         // 3b: mov rax, [rsp+0]      (reload iter-1 cursor into rax!)
+    0x4c, 0x3b, 0x47, 0x10,                         // 3f: cmp r8, [rdi+16]      (must NOT certify iter-1 rax!)
+    0x77, 0x05,                                     // 43: ja fail (+5 -> 0x4a)
+    0x48, 0x83, 0xc4, 0x10,                         // 45: add rsp, 16
+    0xc3,                                           // 49: ret
+    0x48, 0x83, 0xc4, 0x10,                         // 4a: fail: add rsp, 16
+    0x31, 0xc0, 0xc3,                               // 4e: xor eax, eax; ret
+  ];
+  const spillContract: RoutineContract = {
+    ...withCodeDigest(arenaBase, spilledCursorCode),
+    abi: { ...arenaBase.abi, clobbers: [...arenaBase.abi.clobbers, "rdx"], stack_bytes: 16 },
+    termination: { kind: "bounded_loop", max_iterations: { op: "const", value: 4 } },
+  };
+  const res6 = verifyContractBytes(spillContract, spilledCursorCode);
+  assert.equal(res6.ok, false, "spilled prior-iteration arena cursor must not inherit new iteration cursorId");
+  assert.ok(res6.code === "return-range-violation" || res6.code === "return-value", `got ${res6.code}: ${res6.message}`);
+});
+
+test("negative: pushed register symbols are invalidated on write and 8-byte spill reloads clear stale fromStackDisp", () => {
+  // (5) `push r8` saves `N - R_rcx_64` in `state.pushed`; overwriting `rcx` must scrub `state.pushed`
+  // so `pop r8; add r8, rcx` cannot cancel the stale `-R_rcx_64` term.
+  const bufLenParam = {
+    reg: "rdi",
+    name: "buf",
+    kind: "ptr",
+    access: "write",
+    regions: ["scratch"],
+    span_bytes: { op: "param", reg: "rsi" },
+    align: 1,
+    nullable: false,
+  };
+  const lenParam = { reg: "rsi", name: "len", kind: "int", width: 64, signed: false, min: 1, max: 4096 };
+  const xParam = { reg: "rdx", name: "x", kind: "int", width: 32, signed: false, min: 0, max: 4096 };
+  const returns = [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: 0 }];
+
+  const pushSymCode = [
+    0x53,                                     // 00: push rbx              (save callee-saved rbx)
+    0x89, 0xd1,                               // 01: mov ecx, edx
+    0x83, 0xe1, 0x0f,                         // 03: and ecx, 15
+    0x48, 0x39, 0xf1,                         // 06: cmp rcx, rsi
+    0x73, 0x1a,                               // 09: jae exit (+26 -> 0x25)
+    0x48, 0x89, 0xf3,                         // 0b: mov rbx, rsi
+    0x48, 0x29, 0xcb,                         // 0e: sub rbx, rcx          (rbx = N - R_rcx_64)
+    0x53,                                     // 11: push rbx              (saves N - R_rcx_64 in state.pushed)
+    0x48, 0x81, 0xc1, 0xe8, 0x03, 0x00, 0x00, // 12: add rcx, 1000         (must scrub R_rcx_* from state.pushed!)
+    0x5b,                                     // 19: pop rbx               (must NOT restore stale R_rcx_64)
+    0x48, 0x01, 0xcb,                         // 1a: add rbx, rcx
+    0x48, 0x83, 0xeb, 0x01,                   // 1d: sub rbx, 1
+    0xc6, 0x04, 0x1f, 0x01,                   // 21: mov byte [rdi+rbx], 1 (OOB!)
+    0x5b,                                     // 25: exit: pop rbx
+    0x31, 0xc0, 0xc3,                         // 26: xor eax, eax; ret
+  ];
+  const pushSymContract = makeSmallContract(pushSymCode, [bufLenParam, lenParam, xParam], returns);
+  pushSymContract.isa_profile = "zerolang-catalog-v1";
+  pushSymContract.abi.stack_bytes = 16;
+  pushSymContract.termination = { kind: "straight_line", max_iterations: null };
+  const res5 = verifyContractBytes(pushSymContract, pushSymCode);
+  assert.equal(res5.ok, false, "overwriting rcx must invalidate R_rcx_* symbols saved in state.pushed");
+  assert.equal(res5.code, "illegal-memory-access");
+
+  // (7) 8-byte spill reload from `[rsp+8]` must clear stale `fromStackDisp = 0` copied from an earlier 4-byte load of `[rsp+0]`.
+  const fixedBufParam = {
+    reg: "rdi",
+    name: "buf",
+    kind: "ptr",
+    access: "write",
+    regions: ["scratch"],
+    span_bytes: { op: "const", value: 16 },
+    align: 1,
+    nullable: false,
+  };
+  const flagParam = { reg: "rsi", name: "flag", kind: "int", width: 32, signed: false, min: 0, max: 1 };
+  const spillDispCode = [
+    0x48, 0x83, 0xec, 0x18,                         // 00: sub rsp, 24
+    0xc7, 0x04, 0x24, 0x01, 0x00, 0x00, 0x00,       // 04: mov dword [rsp+0], 1
+    0xc7, 0x44, 0x24, 0x04, 0x64, 0x00, 0x00, 0x00, // 0b: mov dword [rsp+4], 100
+    0x8b, 0x04, 0x24,                               // 13: mov eax, dword [rsp+0] (fromStackDisp = 0)
+    0x48, 0x89, 0x44, 0x24, 0x08,                   // 16: mov qword [rsp+8], rax (spills val=1 to [rsp+8])
+    0x85, 0xf6,                                     // 1b: test esi, esi
+    0x74, 0x11,                                     // 1d: je path_b (+17 -> 0x30)
+    0xc7, 0x44, 0x24, 0x04, 0x00, 0x00, 0x00, 0x00, // 1f: mov dword [rsp+4], 0
+    0xc7, 0x04, 0x24, 0x01, 0x00, 0x00, 0x00,       // 27: mov dword [rsp+0], 1
+    0xeb, 0x07,                                     // 2e: jmp join (+7 -> 0x37)
+    0xc7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00,       // 30: path_b: mov dword [rsp+0], 0
+    0x48, 0x8b, 0x44, 0x24, 0x08,                   // 37: join: mov rax, qword [rsp+8] (8-byte reload; must clear fromStackDisp!)
+    0x85, 0xc0,                                     // 3c: test eax, eax
+    0x74, 0x08,                                     // 3e: je exit (+8 -> 0x48)
+    0x8b, 0x44, 0x24, 0x04,                         // 40: mov eax, dword [rsp+4]
+    0xc6, 0x04, 0x07, 0x01,                         // 44: mov byte [rdi+rax], 1 (OOB at rdi + 100!)
+    0x48, 0x83, 0xc4, 0x18,                         // 48: exit: add rsp, 24
+    0x31, 0xc0, 0xc3,                               // 4c: xor eax, eax; ret
+  ];
+  const spillDispContract = makeSmallContract(spillDispCode, [fixedBufParam, flagParam], returns);
+  spillDispContract.isa_profile = "zerolang-catalog-v1";
+  spillDispContract.abi.stack_bytes = 24;
+  spillDispContract.termination = { kind: "straight_line", max_iterations: null };
+  const res7 = verifyContractBytes(spillDispContract, spillDispCode);
+  assert.equal(res7.ok, false, "8-byte spill reload must not retain stale fromStackDisp from another slot");
+  assert.equal(res7.code, "illegal-memory-access");
+});

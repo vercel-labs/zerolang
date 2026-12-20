@@ -251,6 +251,8 @@ type CatState = {
   ineqs: PolyIneq[];
   /** Proven linear/digit-budget register caps. */
   affineCaps: AffineCap[];
+  /** True once any non-stack memory write may have modified an `arena_v1` descriptor. */
+  arenaDescWritten: boolean;
 };
 
 type VerifyAux = {
@@ -600,14 +602,37 @@ function shiftCatalogPtr(value: PtrRegVal, delta: number): CatRegVal {
   };
 }
 
-/** Clears stale `arenaCursorId` and `arena_end` references matching `cursorId` before reusing it at a PC. */
+function scrubArenaCursorVal(rv: CatRegVal, cursorId: number): CatRegVal {
+  if (rv.tag === "ptr" && rv.arenaCursorId === cursorId) {
+    return { ...rv, arenaCursorId: null };
+  }
+  if (rv.tag === "arena_end" && rv.cursorId === cursorId) {
+    return { tag: "other" };
+  }
+  return rv;
+}
+
+/** Clears stale `arenaCursorId` and `arena_end` references matching `cursorId` across regs, pushes, and spills. */
 function clearArenaCursorId(state: CatState, cursorId: number): void {
   for (let i = 0; i < state.regs.length; i++) {
     const rv = state.regs[i] as CatRegVal;
-    if (rv.tag === "ptr" && rv.arenaCursorId === cursorId) {
-      state.regs[i] = { ...rv, arenaCursorId: null };
-    } else if (rv.tag === "arena_end" && rv.cursorId === cursorId) {
-      state.regs[i] = { tag: "other" };
+    const cleaned = scrubArenaCursorVal(rv, cursorId);
+    if (cleaned !== rv) state.regs[i] = cleaned;
+  }
+  for (let i = 0; i < state.pushed.length; i++) {
+    const ps = state.pushed[i]!;
+    const cleaned = scrubArenaCursorVal(ps.val, cursorId);
+    if (cleaned !== ps.val) state.pushed[i] = { reg: ps.reg, val: cleaned };
+  }
+  for (const [disp, slot] of state.stackSlots.entries()) {
+    const cleaned = scrubArenaCursorVal(slot.val, cursorId);
+    if (cleaned !== slot.val) state.stackSlots.set(disp, { width: slot.width, val: cleaned });
+  }
+  for (let i = 0; i < state.condSlots.length; i++) {
+    const cs = state.condSlots[i]!;
+    const cleaned = scrubArenaCursorVal(cs.val, cursorId);
+    if (cleaned !== cs.val) {
+      state.condSlots[i] = { guardDisp: cs.guardDisp, targetDisp: cs.targetDisp, width: cs.width, val: cleaned };
     }
   }
 }
@@ -852,6 +877,7 @@ function copyState(s: CatState): CatState {
     condSlots,
     ineqs,
     affineCaps,
+    arenaDescWritten: s.arenaDescWritten,
   };
 }
 
@@ -1036,14 +1062,59 @@ function joinRegVal(
         }
       }
     }
+    let access: "read" | "write" | "readwrite";
+    if (a.access === b.access) {
+      access = a.access;
+    } else if (a.access === "readwrite") {
+      access = b.access;
+    } else if (b.access === "readwrite") {
+      access = a.access;
+    } else {
+      return { tag: "other" };
+    }
+    let regions: readonly string[] = a.regions;
+    let sameRegions = a.regions.length === b.regions.length;
+    if (sameRegions) {
+      for (let i = 0; i < a.regions.length; i++) {
+        if (a.regions[i] !== b.regions[i]) {
+          sameRegions = false;
+          break;
+        }
+      }
+    }
+    if (!sameRegions) {
+      const mergedRegions: string[] = [];
+      for (const r of a.regions) {
+        if (mergedRegions.indexOf(r) < 0) mergedRegions.push(r);
+      }
+      for (const r of b.regions) {
+        if (mergedRegions.indexOf(r) < 0) mergedRegions.push(r);
+      }
+      regions = mergedRegions;
+    }
+    const fixedSpan =
+      a.fixedSpan !== null && b.fixedSpan !== null ? Math.min(a.fixedSpan, b.fixedSpan) : null;
+    const sameSpanParam = a.spanParamReg !== null && a.spanParamReg === b.spanParamReg;
+    const spanParamReg = sameSpanParam ? a.spanParamReg : null;
+    const spanScale = sameSpanParam ? Math.min(a.spanScale, b.spanScale) : 1;
+    let spanPoly: Poly | null = null;
+    if (a.spanPoly !== null && b.spanPoly !== null) {
+      if (polyEqual(a.spanPoly, b.spanPoly)) {
+        spanPoly = a.spanPoly;
+      } else if (polyProvesLeq(a.spanPoly, b.spanPoly, varMins, [])) {
+        spanPoly = a.spanPoly;
+      } else if (polyProvesLeq(b.spanPoly, a.spanPoly, varMins, [])) {
+        spanPoly = b.spanPoly;
+      }
+    }
     return {
       tag: "ptr",
       paramReg: a.paramReg,
-      regions: a.regions,
-      access: a.access,
-      fixedSpan: a.fixedSpan,
-      spanParamReg: a.spanParamReg,
-      spanScale: a.spanScale,
+      regions,
+      access,
+      fixedSpan,
+      spanParamReg,
+      spanScale,
       spanMin: Math.min(a.spanMin, b.spanMin),
       offLo,
       offHi,
@@ -1051,7 +1122,7 @@ function joinRegVal(
       nullable: a.nullable || b.nullable,
       walks: commonCatWalks(a.walks, b.walks),
       structType: a.structType === b.structType ? a.structType : null,
-      spanPoly: polyEqual(a.spanPoly, b.spanPoly) ? a.spanPoly : null,
+      spanPoly,
       offPoly,
       offMaxPoly,
       symWalks: commonSymWalks(a.symWalks, b.symWalks),
@@ -1461,6 +1532,8 @@ function joinStates(
   }
   const nextFlags = flagsEqual(a.flags, b.flags) ? a.flags : null;
   if (!flagsEqual(a.flags, nextFlags)) changed = true;
+  const arenaDescWritten = a.arenaDescWritten || b.arenaDescWritten;
+  if (arenaDescWritten !== a.arenaDescWritten) changed = true;
   return {
     ok: true,
     state: {
@@ -1476,6 +1549,7 @@ function joinStates(
       condSlots,
       ineqs,
       affineCaps,
+      arenaDescWritten,
     },
     changed,
   };
@@ -1610,6 +1684,11 @@ function purgeSymVars(state: CatState, target: string, isPrefix: boolean): void 
     const rv = state.regs[i] as CatRegVal;
     const cleaned = scrubRegValSym(rv, target, isPrefix);
     if (cleaned !== rv) state.regs[i] = cleaned;
+  }
+  for (let i = 0; i < state.pushed.length; i++) {
+    const ps = state.pushed[i]!;
+    const cleaned = scrubRegValSym(ps.val, target, isPrefix);
+    if (cleaned !== ps.val) state.pushed[i] = { reg: ps.reg, val: cleaned };
   }
   if (state.ineqs.length > 0) {
     let anyDropped = false;
@@ -1830,6 +1909,7 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
     condSlots: [],
     ineqs: [],
     affineCaps: [],
+    arenaDescWritten: false,
   };
 }
 
@@ -2445,6 +2525,7 @@ function catFlagFactFor(arch: ArchDescriptor, state: CatState, insn: DecodedInsn
         const lIdx = gprIdx(arch, lhsReg);
         const lv = lIdx >= 0 ? (state.regs[lIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
         if (
+          !state.arenaDescWritten &&
           bv.tag === "ptr" &&
           bv.structType === "arena_v1" &&
           bv.offLo === 0 &&
@@ -3086,7 +3167,9 @@ function writeStackSlot(state: CatState, disp: number, width: number, val: CatRe
       rv.fromStackDisp = null;
     }
   }
-  state.stackSlots.set(disp, { width, val: copyRegVal(val) });
+  const stored = copyRegVal(val);
+  if (stored.tag === "int") stored.fromStackDisp = null;
+  state.stackSlots.set(disp, { width, val: stored });
 }
 
 function invalidateStackSlotsOverlap(state: CatState, disp: number, width: number): void {
@@ -3373,7 +3456,9 @@ function stepCatalogInsn(
         message: `pop ${reg} does not match saved register ${top.reg}`,
       };
     }
-    next.regs[idx] = copyRegVal(top.val);
+    const popped = copyRegVal(top.val);
+    if (popped.tag === "int") popped.fromStackDisp = null;
+    next.regs[idx] = popped;
     const shiftedPop = new Map<number, StackSlotVal>();
     for (const [d, s] of next.stackSlots.entries()) {
       const nd = d - arch.slotBytes;
@@ -3483,6 +3568,14 @@ function stepCatalogInsn(
   const clobberErr = checkClobbers(insn, state, contract, arch);
   if (clobberErr !== null) {
     return { ok: false, code: "clobber-violation", message: clobberErr };
+  }
+
+  // Track any non-stack memory write as potentially modifying a writable `arena_v1` descriptor.
+  for (const m of insn.memAccess) {
+    if (m.kind !== "read" && (m.base === null || archNormalizeReg(arch, m.base) !== arch.stackReg)) {
+      next.arenaDescWritten = true;
+      break;
+    }
   }
 
   // Record XMM definitions and clear stale float bounds for any written vector register
@@ -3837,7 +3930,7 @@ function stepCatalogInsn(
         const slot = state.stackSlots.get(m.disp);
         if (slot !== undefined && slot.width === m.width) {
           const loaded = copyRegVal(slot.val);
-          if (loaded.tag === "int" && m.width === 4) loaded.fromStackDisp = m.disp;
+          if (loaded.tag === "int") loaded.fromStackDisp = m.width === 4 ? m.disp : null;
           val = loaded;
         } else {
           if (m.width === 1) val = mkInt(0, 255);
@@ -3851,14 +3944,14 @@ function stepCatalogInsn(
       } else if (baseNorm !== null && m.index === null && m.disp === 8 && m.width === 8) {
         const bIdx = gprIdx(arch, baseNorm);
         const bv = bIdx >= 0 ? (state.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
-        if (bv.tag === "ptr" && bv.structType === "arena_v1" && bv.offLo === 0 && bv.offHi === 0) {
+        if (!state.arenaDescWritten && bv.tag === "ptr" && bv.structType === "arena_v1" && bv.offLo === 0 && bv.offHi === 0) {
           // Loading `arena.cur` from `[arena_v1 + 8]`: produces a nullable cursor in region `"arena"`
-          // with a fresh cursor identity bound to this definition site.
+          // with a fresh cursor identity and distinct base identity (never aliasing descriptor `bv.paramReg`).
           const cursorId = insn.offset + 1;
           clearArenaCursorId(next, cursorId);
           val = {
             tag: "ptr",
-            paramReg: bv.paramReg,
+            paramReg: "$arena:" + bv.paramReg + ":" + String(cursorId),
             regions: ["arena"],
             access: "readwrite",
             fixedSpan: null,
@@ -4422,7 +4515,13 @@ function stepCatalogInsn(
           // `add rax, rcx` aligning an arena cursor up by `align - 1`; requires `jb` overflow check!
           const alignCursorId = insn.offset + 1;
           clearArenaCursorId(next, alignCursorId);
-          res = { ...copyRegVal(dv) as PtrRegVal, arenaCursorId: alignCursorId, arenaAlignPending: true, arenaAlignOverflowOk: false };
+          res = {
+            ...copyRegVal(dv) as PtrRegVal,
+            paramReg: "$arena:" + dv.arenaStructParam + ":" + String(alignCursorId),
+            arenaCursorId: alignCursorId,
+            arenaAlignPending: true,
+            arenaAlignOverflowOk: false,
+          };
           customFlag = { kind: "carryAdd", reg: dstNorm, isArenaAlign: true, isArenaEnd: false };
         } else if (dv.arenaStructParam !== null && dv.arenaCursorId !== null && !dv.nullable && !dv.arenaAlignPending && dv.offLo === 0 && dv.offHi === 0 && sv.tag === "int" && sv.exactParam !== null) {
           // `add r8, rsi` computing `aligned_cur + size` for `cmp r8, [arena_v1 + 16]`;
@@ -4661,10 +4760,16 @@ function stepCatalogInsn(
     let res: CatRegVal = { tag: "other" };
     if (dv.tag === "ptr" && dv.arenaAlignPending && dv.arenaAlignOverflowOk && insn.srcReg !== null) {
       const sv = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
-      if (sv.tag === "int" && sv.notPow2Mask) {
+      if (sv.tag === "int" && sv.notPow2Mask && dv.arenaStructParam !== null) {
         const alignedId = insn.offset + 1;
         clearArenaCursorId(next, alignedId);
-        res = { ...copyRegVal(dv) as PtrRegVal, arenaCursorId: alignedId, arenaAlignPending: false, arenaAlignOverflowOk: false };
+        res = {
+          ...copyRegVal(dv) as PtrRegVal,
+          paramReg: "$arena:" + dv.arenaStructParam + ":" + String(alignedId),
+          arenaCursorId: alignedId,
+          arenaAlignPending: false,
+          arenaAlignOverflowOk: false,
+        };
       }
     } else if (dv.tag === "int") {
       let hi = dv.hi;
@@ -6152,6 +6257,9 @@ export function verifyContractBytes(
               diff = true;
               break;
             }
+          }
+          if (!diff && prevSt.arenaDescWritten !== nextSt.arenaDescWritten) {
+            diff = true;
           }
           if (!diff) {
             for (let r = 0; r < prevSt.paramMin.length; r++) {
