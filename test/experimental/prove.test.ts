@@ -1737,5 +1737,93 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
       assert.equal(emJmpPastEnd.ok, false);
       if (!emJmpPastEnd.ok) assert.equal(emJmpPastEnd.code, "prove-invalid-target");
     }
+
+    // Security Review DoS 1: QF fold instantiation must share index subterms via SMT `let` bindings and
+    // enforce the VC char budget incrementally (no O(|stepBody| * |index|) substitution blowup).
+    {
+      // Build a depth-6 balanced tree of `elem` (64 occurrences of `fn_0` in stepBody) and 8 distinct depth-7 index exprs:
+      // naive substitution expands 8 * 64 * |arg| (> 1.1 MiB, blowing MAX_VC_CHARS), while SMT `let`-sharing stays ~83 KiB.
+      let bigStep: Record<string, unknown> = {
+        op: "ite",
+        cond: { op: "eq", a: { op: "elem" }, b: { op: "lit", sort: "u8", v: 10 } },
+        then: { op: "lit", sort: "u64", v: 1 },
+        else: { op: "lit", sort: "u64", v: 0 },
+      };
+      for (let d = 0; d < 6; d++) {
+        bigStep = { op: "add", a: bigStep, b: bigStep };
+      }
+      bigStep = { op: "add", a: { op: "acc" }, b: bigStep };
+      let bigIdx: Record<string, unknown> = { op: "param", name: "n" };
+      for (let d = 0; d < 7; d++) {
+        bigIdx = { op: "add", a: bigIdx, b: bigIdx };
+      }
+      const foldChecks: Record<string, unknown>[] = [];
+      for (let k = 0; k < 8; k++) {
+        foldChecks.push({
+          op: "eq",
+          a: { op: "result", name: "out" },
+          b: { op: "fold_at", name: "f", index: { op: "add", a: bigIdx, b: { op: "lit", sort: "u64", v: k } } },
+        });
+      }
+      const dosFoldSpec = parseAndValidateSpec(
+        JSON.stringify({
+          schema: "zerolang-spec-v1",
+          params: [
+            { name: "p", kind: "ptr", elem: "u8", access: "read", span_param: "n" },
+            { name: "n", kind: "int", sort: "u64" },
+          ],
+          returns: [{ name: "out", sort: "u64" }],
+          folds: [
+            {
+              name: "f",
+              elem: "u8",
+              ptr: "p",
+              count: "n",
+              init: { op: "lit", sort: "u64", v: 0 },
+              step: bigStep,
+            },
+          ],
+          requires: [],
+          ensures: foldChecks,
+        }),
+        null,
+      );
+      assert.equal(dosFoldSpec.ok, true);
+      if (dosFoldSpec.ok) {
+        const t0 = performance.now();
+        const em = emitX64ProofVcs([0x48, 0x89, 0xf8, 0xc3], dosFoldSpec.spec, null);
+        const dt = performance.now() - t0;
+        assert.ok(dt < 1000, `fold VC emission took ${dt.toFixed(1)} ms (expected < 1000 ms)`);
+        assert.equal(em.ok, true, "expected let-shared fold QF VC to fit cleanly within MAX_VC_CHARS");
+        if (em.ok) {
+          const entryVc = em.vcs.find((v) => v.name === "vc_entry_0_ret");
+          assert.ok(entryVc !== undefined);
+          assert.ok(entryVc.qfSmt2 !== undefined, "expected QF weakening with let-binding to stay within VC char budget");
+          assert.ok(entryVc.qfSmt2.includes("(let ((fn_0 "), "expected fold QF instantiation to share index via SMT let-binding");
+          assert.ok(entryVc.qfSmt2.length <= 524_288, `qfSmt2 length ${String(entryVc.qfSmt2.length)} exceeded MAX_VC_CHARS`);
+        }
+      }
+    }
+
+    // Security Review DoS 2: large return lists must fail closed in O(N) via Set dedup + count cap (no O(N^2) hang).
+    {
+      const manyReturns: { name: string; sort: string }[] = [];
+      for (let i = 0; i < 20_000; i++) {
+        manyReturns.push({ name: "r" + String(i), sort: "u64" });
+      }
+      const hugeRetJson = JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: manyReturns,
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r0" }, b: { op: "param", name: "x" } }],
+      });
+      const t0 = performance.now();
+      const parsed = parseAndValidateSpec(hugeRetJson, null);
+      const dt = performance.now() - t0;
+      assert.equal(parsed.ok, false);
+      if (!parsed.ok) assert.equal(parsed.code, "spec-too-large");
+      assert.ok(dt < 500, `20k-return spec validation took ${dt.toFixed(1)} ms (expected < 500 ms)`);
+    }
   }
 });

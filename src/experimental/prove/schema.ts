@@ -38,6 +38,10 @@ import {
 
 const U32_MOD = 4_294_967_296;
 const PROFILE_MAX_TRACKED = 0xffffffff;
+const MAX_SPEC_PARAMS = 64;
+const MAX_SPEC_RETURNS = 64;
+const MAX_SPEC_FOLDS = 64;
+const MAX_SPEC_LETS = 256;
 
 function fail(code: string, message: string): SpecParseResult {
   return { ok: false, code, message };
@@ -198,17 +202,20 @@ function importContractSignature(
       message: `zerolang-spec-v1 refuses syscall side-effect class '${contract.memory.side_effect_class}'`,
     };
   }
+  if (contract.abi.params.length > MAX_SPEC_PARAMS) {
+    return { ok: false, code: "spec-too-large", message: `contract parameter count (${String(contract.abi.params.length)}) exceeds cap of ${String(MAX_SPEC_PARAMS)}` };
+  }
   const params: SpecParam[] = [];
+  const seenContractParams = new Set<string>();
   for (let i = 0; i < contract.abi.params.length; i++) {
     const cp = contract.abi.params[i] as ContractParam;
     if (!isValidSpecIdent(cp.name)) {
       return { ok: false, code: "contract-invalid", message: `invalid contract parameter name '${cp.name}'` };
     }
-    for (let j = 0; j < params.length; j++) {
-      if ((params[j] as SpecParam).name === cp.name) {
-        return { ok: false, code: "contract-invalid", message: `duplicate contract parameter name '${cp.name}'` };
-      }
+    if (seenContractParams.has(cp.name)) {
+      return { ok: false, code: "contract-invalid", message: `duplicate contract parameter name '${cp.name}'` };
     }
+    seenContractParams.add(cp.name);
     if (cp.kind === "int") {
       const sort = paramSortFromWidth(cp.width);
       if (sort === null) {
@@ -245,17 +252,20 @@ function importContractSignature(
     }
   }
 
+  if (contract.abi.returns.length > MAX_SPEC_RETURNS) {
+    return { ok: false, code: "spec-too-large", message: `contract return count (${String(contract.abi.returns.length)}) exceeds cap of ${String(MAX_SPEC_RETURNS)}` };
+  }
   const returns: SpecResult[] = [];
+  const seenContractReturns = new Set<string>();
   for (let i = 0; i < contract.abi.returns.length; i++) {
     const cr = contract.abi.returns[i] as ContractReturn;
     if (!isValidSpecIdent(cr.name)) {
       return { ok: false, code: "contract-invalid", message: `invalid contract return name '${cr.name}'` };
     }
-    for (let j = 0; j < returns.length; j++) {
-      if ((returns[j] as SpecResult).name === cr.name) {
-        return { ok: false, code: "contract-invalid", message: `duplicate contract return name '${cr.name}'` };
-      }
+    if (seenContractReturns.has(cr.name)) {
+      return { ok: false, code: "contract-invalid", message: `duplicate contract return name '${cr.name}'` };
     }
+    seenContractReturns.add(cr.name);
     if (cr.kind === "int") {
       const sort = paramSortFromWidth(cr.width);
       if (sort === null) {
@@ -291,7 +301,11 @@ function importContractSignature(
 function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam[] } | { ok: false; code: string; message: string } {
   const arr = asArr(arrVal);
   if (arr === null) return { ok: false, code: "spec-invalid", message: "params must be an array" };
+  if (arr.length > MAX_SPEC_PARAMS) {
+    return { ok: false, code: "spec-too-large", message: `params count (${String(arr.length)}) exceeds cap of ${String(MAX_SPEC_PARAMS)}` };
+  }
   const out: SpecParam[] = [];
+  const seenNames = new Set<string>();
   for (let i = 0; i < arr.length; i++) {
     const obj = asObj(arr[i] as JsonValue);
     if (obj === null) return { ok: false, code: "spec-invalid", message: `params[${String(i)}] must be an object` };
@@ -302,9 +316,10 @@ function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam
     if (name === null || !isValidSpecIdent(name)) {
       return { ok: false, code: "spec-invalid", message: `params[${String(i)}].name must be a valid identifier` };
     }
-    for (let j = 0; j < out.length; j++) {
-      if ((out[j] as SpecParam).name === name) return { ok: false, code: "spec-invalid", message: `duplicate parameter '${name}'` };
+    if (seenNames.has(name)) {
+      return { ok: false, code: "spec-invalid", message: `duplicate parameter '${name}'` };
     }
+    seenNames.add(name);
     if (kind === "int") {
       const sRaw = asString(objGet(obj, "sort"));
       if (sRaw !== "u8" && sRaw !== "u32" && sRaw !== "u64") {
@@ -345,7 +360,11 @@ function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam
 function parseStandaloneReturns(arrVal: JsonValue): { ok: true; returns: SpecResult[] } | { ok: false; code: string; message: string } {
   const arr = asArr(arrVal);
   if (arr === null) return { ok: false, code: "spec-invalid", message: "returns must be an array" };
+  if (arr.length > MAX_SPEC_RETURNS) {
+    return { ok: false, code: "spec-too-large", message: `returns count (${String(arr.length)}) exceeds cap of ${String(MAX_SPEC_RETURNS)}` };
+  }
   const out: SpecResult[] = [];
+  const seenNames = new Set<string>();
   for (let i = 0; i < arr.length; i++) {
     const obj = asObj(arr[i] as JsonValue);
     if (obj === null) return { ok: false, code: "spec-invalid", message: `returns[${String(i)}] must be an object` };
@@ -357,11 +376,10 @@ function parseStandaloneReturns(arrVal: JsonValue): { ok: true; returns: SpecRes
     if (name === null || !isValidSpecIdent(name) || sort === null) {
       return { ok: false, code: "spec-type-error", message: `returns[${String(i)}] needs valid identifier name and sort` };
     }
-    for (let j = 0; j < out.length; j++) {
-      if ((out[j] as SpecResult).name === name) {
-        return { ok: false, code: "spec-invalid", message: `duplicate return '${name}'` };
-      }
+    if (seenNames.has(name)) {
+      return { ok: false, code: "spec-invalid", message: `duplicate return '${name}'` };
     }
+    seenNames.add(name);
     out.push({ name, sort });
   }
   return { ok: true, returns: out };
@@ -876,6 +894,10 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
   if (foldsVal !== null) {
     const fArr = asArr(foldsVal);
     if (fArr === null) return fail("spec-invalid", "folds must be an array");
+    if (fArr.length > MAX_SPEC_FOLDS) {
+      return fail("spec-too-large", `folds count (${String(fArr.length)}) exceeds cap of ${String(MAX_SPEC_FOLDS)}`);
+    }
+    const seenFolds = new Set<string>();
     for (let i = 0; i < fArr.length; i++) {
       const fObj = asObj(fArr[i] as JsonValue);
       if (fObj === null) return fail("spec-invalid", `folds[${String(i)}] must be an object`);
@@ -886,11 +908,10 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
       const ptr = asString(objGet(fObj, "ptr"));
       const count = asString(objGet(fObj, "count"));
       if (name === null || !isValidSpecIdent(name)) return fail("spec-invalid", `folds[${String(i)}].name must be a valid identifier`);
-      for (let j = 0; j < folds.length; j++) {
-        if ((folds[j] as SpecFold).name === name) {
-          return fail("spec-invalid", `duplicate fold '${name}'`);
-        }
+      if (seenFolds.has(name)) {
+        return fail("spec-invalid", `duplicate fold '${name}'`);
       }
+      seenFolds.add(name);
       if (elem !== "u8" && elem !== "u64le") return fail("spec-type-error", `fold '${name}' elem must be 'u8' or 'u64le'`);
       if (ptr === null || count === null) return fail("spec-invalid", `fold '${name}' requires ptr and count parameter names`);
       const pPtr = lookupParam(params, ptr);
@@ -925,14 +946,17 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
   if (letsVal !== null) {
     const lObj = asObj(letsVal);
     if (lObj === null) return fail("spec-invalid", "lets must be an object");
+    if (lObj.keys.length > MAX_SPEC_LETS) {
+      return fail("spec-too-large", `lets count (${String(lObj.keys.length)}) exceeds cap of ${String(MAX_SPEC_LETS)}`);
+    }
+    const seenLets = new Set<string>();
     for (let i = 0; i < lObj.keys.length; i++) {
       const name = lObj.keys[i] as string;
       if (!isValidSpecIdent(name)) return fail("spec-invalid", `lets key '${name}' must be a valid identifier`);
-      for (let j = 0; j < lets.length; j++) {
-        if ((lets[j] as SpecLet).name === name) {
-          return fail("spec-invalid", `duplicate let '${name}'`);
-        }
+      if (seenLets.has(name)) {
+        return fail("spec-invalid", `duplicate let '${name}'`);
       }
+      seenLets.add(name);
       const exprVal = lObj.values[i] as JsonValue;
       const letEnv: TypeEnv = {
         params, returns, lets, folds, vars: [], allowResult: false, allowPostMem: false, accSort: null, elemSort: null,

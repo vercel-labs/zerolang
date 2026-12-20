@@ -1333,43 +1333,14 @@ function findMatchingParenSmt(s: string, openIdx: number): number {
   return -1;
 }
 
-function isSmtIdentChar(c: number): boolean {
-  return (
-    (c >= 0x41 && c <= 0x5a) ||
-    (c >= 0x61 && c <= 0x7a) ||
-    (c >= 0x30 && c <= 0x39) ||
-    c === 0x5f
-  );
-}
-
-function substSmtSymbol(expr: string, sym: string, repl: string): string {
-  let out = "";
-  let i = 0;
-  while (i < expr.length) {
-    const idx = expr.indexOf(sym, i);
-    if (idx < 0) {
-      out += expr.slice(i);
-      break;
-    }
-    const prevOk = idx === 0 || !isSmtIdentChar(expr.charCodeAt(idx - 1));
-    const end = idx + sym.length;
-    const nextOk = end === expr.length || !isSmtIdentChar(expr.charCodeAt(end));
-    if (prevOk && nextOk) {
-      out += expr.slice(i, idx) + repl;
-      i = end;
-    } else {
-      out += expr.slice(i, idx + 1);
-      i = idx + 1;
-    }
-  }
-  return out;
-}
-
 /**
  * Sound ∀-elimination weakening for fold proof VCs: replaces each fold's quantified step
- * axiom `forall fn. step(fn)` with its ground instances at the `(fold_I arg)` terms already
- * appearing in `preInv` / `goal`. Because `H => H_weak`, `unsat` on the resulting QF_ABV VC
- * mathematically guarantees `unsat` on the full quantified VC.
+ * axiom `forall fn. step(fn)` with ground `let`-bound instances `(let ((fn arg)) step(fn))`
+ * at the `(fold_I arg)` terms already appearing in `preInv` / `goal`.
+ *
+ * Sharing `arg` via SMT `let` keeps each instance `O(|arg| + |stepBody|)` instead of
+ * `O(|arg| * |stepBody|)`, and `totalChars` is checked incrementally against `MAX_VC_CHARS`
+ * so oversized weakenings fail closed immediately without quadratic string allocation.
  */
 function buildFoldQfWeakeningLines(
   headerDecls: readonly string[],
@@ -1387,17 +1358,29 @@ function buildFoldQfWeakeningLines(
     const a = preAsserts[i] as string;
     if (a.indexOf("(forall ") >= 0 || a.indexOf("(exists ") >= 0) return null;
   }
+  const lines: string[] = [];
+  let totalChars = 0;
+  const pushBounded = (line: string): boolean => {
+    totalChars += line.length + 1;
+    if (totalChars > MAX_VC_CHARS) return false;
+    lines.push(line);
+    return true;
+  };
+  for (let i = 0; i < headerDecls.length; i++) {
+    if (!pushBounded(headerDecls[i] as string)) return null;
+  }
+  for (let i = 0; i < preAsserts.length; i++) {
+    if (!pushBounded("(assert " + (preAsserts[i] as string) + ")")) return null;
+  }
   const scanText = (preInv ?? "") + " " + goal;
-  const lines: string[] = [...headerDecls];
-  for (let i = 0; i < preAsserts.length; i++) lines.push("(assert " + (preAsserts[i] as string) + ")");
   for (let f = 0; f < foldInfos.length; f++) {
     const info = foldInfos[f] as FoldAxiomInfo;
-    lines.push("(assert " + info.baseAssert + ")");
+    if (!pushBounded("(assert " + info.baseAssert + ")")) return null;
     const callPfx = "(" + info.fnName + " ";
     const args: string[] = [];
     const seen = new Set<string>();
     let pos = 0;
-    while (pos < scanText.length) {
+    while (pos < scanText.length && args.length < 16) {
       const idx = scanText.indexOf(callPfx, pos);
       if (idx < 0) break;
       const end = findMatchingParenSmt(scanText, idx);
@@ -1409,15 +1392,22 @@ function buildFoldQfWeakeningLines(
       }
       pos = idx + callPfx.length;
     }
-    for (let j = 0; j < args.length && j < 16; j++) {
-      lines.push("(assert " + substSmtSymbol(info.stepBody, info.stepIdx, args[j] as string) + ")");
+    for (let j = 0; j < args.length; j++) {
+      const arg = args[j] as string;
+      const instLen = "(assert (let ((".length + info.stepIdx.length + 1 + arg.length + ")) ".length + info.stepBody.length + "))".length;
+      if (totalChars + instLen + 1 > MAX_VC_CHARS) return null;
+      if (!pushBounded("(assert (let ((" + info.stepIdx + " " + arg + ")) " + info.stepBody + "))")) return null;
     }
   }
-  if (preInv !== null) lines.push("(assert " + preInv + ")");
-  for (let i = 0; i < defs.length; i++) lines.push("(assert " + (defs[i] as string) + ")");
-  for (let i = 0; i < path.length; i++) lines.push("(assert " + (path[i] as string) + ")");
-  lines.push("(assert (not " + goal + "))");
-  lines.push("(check-sat)");
+  if (preInv !== null && !pushBounded("(assert " + preInv + ")")) return null;
+  for (let i = 0; i < defs.length; i++) {
+    if (!pushBounded("(assert " + (defs[i] as string) + ")")) return null;
+  }
+  for (let i = 0; i < path.length; i++) {
+    if (!pushBounded("(assert " + (path[i] as string) + ")")) return null;
+  }
+  if (!pushBounded("(assert (not " + goal + "))")) return null;
+  if (!pushBounded("(check-sat)")) return null;
   return lines;
 }
 
