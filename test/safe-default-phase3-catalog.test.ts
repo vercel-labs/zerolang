@@ -556,6 +556,48 @@ test("negative: alternate entry offsets, 64-bit sentinel cmp, counter-copy join,
   assert.equal(resB.ok, false, "64-bit comparison against unbounded sentinel must not yield finite upper bound");
   assert.equal(resB.code, "illegal-memory-access");
 
+  // (b2) 64-bit `sub reg, reg` and `lea [base+idx*scale+disp]` touching UNBOUNDED_HI sentinel:
+  // `test rdx, rdx; js exit; cmp rdx, 1; jb exit; mov ecx, 1; sub rdx, rcx; shr rdx, 53; mov [rdi+rdx+15], 1`
+  const subSentinelCode = [
+    0x48, 0x85, 0xd2, 0x78, 0x17,
+    0x48, 0x83, 0xfa, 0x01, 0x72, 0x11,
+    0xb9, 0x01, 0x00, 0x00, 0x00,
+    0x48, 0x29, 0xca,
+    0x48, 0xc1, 0xea, 0x35,
+    0xc6, 0x44, 0x17, 0x0f, 0x01,
+    0x31, 0xc0, 0xc3,
+  ];
+  const subSentinelContract = makeSmallContract(
+    subSentinelCode,
+    [bufParam, { reg: "rdx", name: "a", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+    returns,
+  );
+  subSentinelContract.termination = { kind: "straight_line", max_iterations: null };
+  const resB2 = verifyContractBytes(subSentinelContract, subSentinelCode);
+  assert.equal(resB2.ok, false, "sub reg, reg touching UNBOUNDED_HI sentinel must stay unbounded");
+  assert.equal(resB2.code, "illegal-memory-access");
+
+  // (b3) 64-bit `lea rdx, [rdx + rcx - 1]` touching UNBOUNDED_HI sentinel:
+  // `test rdx, rdx; js exit; cmp rdx, 1; jb exit; xor ecx, ecx; lea rdx, [rdx + rcx - 1]; shr rdx, 53; mov [rdi+rdx+15], 1`
+  const leaSentinelCode = [
+    0x48, 0x85, 0xd2, 0x78, 0x16,
+    0x48, 0x83, 0xfa, 0x01, 0x72, 0x10,
+    0x31, 0xc9,
+    0x48, 0x8d, 0x54, 0x0a, 0xff,
+    0x48, 0xc1, 0xea, 0x35,
+    0xc6, 0x44, 0x17, 0x0f, 0x01,
+    0x31, 0xc0, 0xc3,
+  ];
+  const leaSentinelContract = makeSmallContract(
+    leaSentinelCode,
+    [bufParam, { reg: "rdx", name: "a", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+    returns,
+  );
+  leaSentinelContract.termination = { kind: "straight_line", max_iterations: null };
+  const resB3 = verifyContractBytes(leaSentinelContract, leaSentinelCode);
+  assert.equal(resB3.ok, false, "lea touching UNBOUNDED_HI sentinel must stay unbounded");
+  assert.equal(resB3.code, "illegal-memory-access");
+
   // (c) Counter-copy propagation across CFG join where one incoming branch overwrites `eax = 100`:
   // must require ALL incoming paths to preserve the copy (MUST-analysis).
   const copyJoinCode = [

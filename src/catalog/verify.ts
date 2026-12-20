@@ -253,6 +253,40 @@ type VerifyAux = {
 const MAX_CATALOG_CODE_BYTES = 4096;
 const MAX_CATALOG_STACK_BYTES = 512;
 
+/**
+ * Sentinel representing an unbounded upper integer limit (`> MAX_TRACKED`, e.g. wide u64).
+ * Any arithmetic touching `UNBOUNDED_HI` MUST stay `UNBOUNDED_HI` — never subtract, add,
+ * multiply, shift, or align-round it into a finite value `< UNBOUNDED_HI`!
+ */
+const UNBOUNDED_HI = Number.MAX_SAFE_INTEGER;
+
+function isFiniteHi(v: number): boolean {
+  return Number.isSafeInteger(v) && v < UNBOUNDED_HI;
+}
+
+function hiAdd(a: number, b: number): number {
+  if (!isFiniteHi(a) || !isFiniteHi(b)) return UNBOUNDED_HI;
+  const s = a + b;
+  return isFiniteHi(s) ? s : UNBOUNDED_HI;
+}
+
+function hiSub(a: number, b: number): number {
+  if (!isFiniteHi(a) || !isFiniteHi(b)) return UNBOUNDED_HI;
+  const d = a - b;
+  return isFiniteHi(d) ? d : UNBOUNDED_HI;
+}
+
+function hiMul(a: number, b: number): number {
+  if (!isFiniteHi(a) || !isFiniteHi(b)) return UNBOUNDED_HI;
+  const p = a * b;
+  return isFiniteHi(p) ? p : UNBOUNDED_HI;
+}
+
+function hiDivFloor(a: number, divisor: number): number {
+  if (!isFiniteHi(a) || divisor <= 0) return UNBOUNDED_HI;
+  return Math.floor(a / divisor);
+}
+
 function fail(
   code: string,
   message: string,
@@ -2556,7 +2590,6 @@ function refineCatalogBranch(
   if (lIdx < 0) return next;
   const lRaw = next.regs[lIdx] as CatRegVal;
   if (lRaw.tag !== "int") return next;
-  const UNBOUNDED_HI = Number.MAX_SAFE_INTEGER;
   const wMax = flags.width === 64 ? UNBOUNDED_HI : widthMax(flags.width);
   if (lRaw.hi > wMax) return next;
 
@@ -2693,7 +2726,7 @@ function refineCatalogBranch(
       if (minus !== null) nextSymMax = minus;
     }
     // Never subtract from the UNBOUNDED_HI sentinel: an unbounded RHS gives no finite upper bound!
-    const nextUpper = rHi < UNBOUNDED_HI ? rHi - sharedAlign : UNBOUNDED_HI;
+    const nextUpper = hiSub(rHi, sharedAlign);
     if (!updateL(lRaw.lo, nextUpper, relReg, relMaxOff, nextSymMax)) return null;
     if (rIdx >= 0 && rRaw !== null) {
       const nrLo = Math.max(rRaw.lo, lRaw.lo + sharedAlign);
@@ -2779,7 +2812,7 @@ function refineCatalogBranch(
       if (rHi === nHi && nHi < UNBOUNDED_HI) nHi -= 1;
       if (!updateL(nLo, nHi, lRaw.relReg, lRaw.relMaxOff)) return null;
     } else if (rRaw !== null && rRaw.exactParam !== null && lRaw.relReg === rRaw.exactParam && lRaw.relMaxOff === 0) {
-      const neHi = rHi < UNBOUNDED_HI ? rHi - 1 : UNBOUNDED_HI;
+      const neHi = hiSub(rHi, 1);
       if (!updateL(lRaw.lo, neHi, lRaw.relReg, -1)) return null;
     }
   }
@@ -3430,8 +3463,8 @@ function stepCatalogInsn(
         if (curSlot !== undefined && curSlot.width === m.width && curSlot.val.tag === "int") {
           const dv = curSlot.val;
           const lo = dv.lo + delta;
-          const hi = dv.hi + delta;
-          if (lo >= 0 && hi <= widthMax(m.width * 8)) {
+          const hi = hiAdd(dv.hi, delta);
+          if (lo >= 0 && isFiniteHi(hi) && hi <= widthMax(m.width * 8)) {
             writeStackSlot(next, m.disp, m.width, mkInt(lo, hi, dv.relReg, dv.relMaxOff !== null ? dv.relMaxOff + delta : null, Math.min(dv.align, 1)));
           } else {
             invalidateStackSlotsOverlap(next, m.disp, m.width);
@@ -3776,10 +3809,10 @@ function stepCatalogInsn(
           const idxVal = iIdx >= 0 ? (state.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
           if (idxVal.tag === "int" && idxVal.lo >= 0) {
             const idxLo = idxVal.lo * access.scale;
-            const idxHi = idxVal.hi * access.scale;
+            const idxHi = hiMul(idxVal.hi, access.scale);
             const offLo = baseVal.offLo !== null ? baseVal.offLo + idxLo + access.disp : null;
             const offHi =
-              baseVal.offHi !== null && baseVal.offHi + idxHi + access.disp <= MAX_TRACKED
+              baseVal.offHi !== null && isFiniteHi(idxHi) && baseVal.offHi + idxHi + access.disp <= MAX_TRACKED
                 ? baseVal.offHi + idxHi + access.disp
                 : null;
             let maxOffMinusSpan: number | null = null;
@@ -3841,9 +3874,9 @@ function stepCatalogInsn(
         }
       } else if (baseVal.tag === "int" && access.index === null) {
         const lo = baseVal.lo + access.disp;
-        const hi = baseVal.hi + access.disp;
+        const hi = hiAdd(baseVal.hi, access.disp);
         const wLimit = widthMax(insn.opWidth);
-        if (lo >= 0 && hi <= wLimit) {
+        if (lo >= 0 && isFiniteHi(hi) && hi <= wLimit) {
           const align = Math.min(baseVal.align, exactAlign(access.disp));
           const symExact = baseVal.symExact !== null ? polyAddConst(baseVal.symExact, access.disp) : null;
           const symMax = baseVal.symMax !== null ? polyAddConst(baseVal.symMax, access.disp) : symExact;
@@ -3867,9 +3900,9 @@ function stepCatalogInsn(
         const idxVal = iIdx >= 0 ? (state.regs[iIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
         if (idxVal.tag === "int" && baseVal.lo >= 0 && idxVal.lo >= 0) {
           const lo = baseVal.lo + idxVal.lo * access.scale + access.disp;
-          const hi = baseVal.hi + idxVal.hi * access.scale + access.disp;
-          const wLimit = insn.opWidth === 64 ? Number.MAX_SAFE_INTEGER : widthMax(insn.opWidth);
-          if (lo >= 0 && Number.isSafeInteger(hi) && hi < Number.MAX_SAFE_INTEGER && hi <= wLimit) {
+          const hi = hiAdd(hiAdd(baseVal.hi, hiMul(idxVal.hi, access.scale)), access.disp);
+          const wLimit = insn.opWidth === 64 ? UNBOUNDED_HI : widthMax(insn.opWidth);
+          if (lo >= 0 && isFiniteHi(hi) && hi <= wLimit) {
             let symExact: Poly | null = null;
             if (baseVal.symExact !== null && idxVal.symExact !== null) {
               const sc = polyScale(idxVal.symExact, access.scale);
@@ -4029,8 +4062,8 @@ function stepCatalogInsn(
     let res: CatRegVal = insn.dstSubReg === "low32" ? mkInt(0, 0xffffffff) : { tag: "other" };
     if (left.tag === "int" && right.tag === "int" && left.lo >= 0 && right.lo >= 0) {
       const lo = left.lo * right.lo;
-      const hi = left.hi * right.hi;
-      const wLimit = insn.opWidth === 64 ? Number.MAX_SAFE_INTEGER : widthMax(insn.opWidth);
+      const hi = hiMul(left.hi, right.hi);
+      const wLimit = insn.opWidth === 64 ? UNBOUNDED_HI : widthMax(insn.opWidth);
       const lm = left.symExact ?? left.symMax;
       const rm = right.symExact ?? right.symMax;
       const symMaxProd = (left.symExact !== null && right.symExact !== null ? polyMul(left.symExact, right.symExact) : null) ??
@@ -4039,10 +4072,10 @@ function stepCatalogInsn(
         symMaxProd !== null &&
         insn.opWidth === 32 &&
         polyProvesLeq(symMaxProd, polyConst(0xffffffff) as Poly, stateVarMins(arch, state), state.ineqs);
-      if ((Number.isSafeInteger(hi) && hi < Number.MAX_SAFE_INTEGER && hi <= wLimit) || polyFitsWidth) {
+      if ((isFiniteHi(hi) && hi <= wLimit) || polyFitsWidth) {
         const symExact = left.symExact !== null && right.symExact !== null ? polyMul(left.symExact, right.symExact) : null;
         const symMax = symMaxProd;
-        const trueHi = Number.isSafeInteger(hi) && hi < Number.MAX_SAFE_INTEGER && hi <= wLimit ? hi : (polyFitsWidth ? 0xffffffff : Number.MAX_SAFE_INTEGER);
+        const trueHi = isFiniteHi(hi) && hi <= wLimit ? hi : (polyFitsWidth ? 0xffffffff : UNBOUNDED_HI);
         const iv = mkInt(lo, trueHi, null, null, 1, null, symExact, symMax);
         // Track magic-multiplier ratio (e.g. `imul r9d, r8d, 0xcccd` with `r8d <= 65535`).
         if (left.ratioId !== null && right.lo === right.hi && right.lo > 0) {
@@ -4258,9 +4291,9 @@ function stepCatalogInsn(
       }
     } else if (dv.tag === "int" && delta !== null) {
       const lo = dv.lo + delta;
-      const hi = dv.hi + delta;
+      const hi = hiAdd(dv.hi, delta);
       const wLimit = widthMax(insn.opWidth);
-      if (((op === "sub" && insn.immediate !== null) || op === "dec") && dv.lo >= -0x7fffffff && dv.hi <= signMax(insn.opWidth)) {
+      if (((op === "sub" && insn.immediate !== null) || op === "dec") && dv.lo >= -0x7fffffff && isFiniteHi(dv.hi) && dv.hi <= signMax(insn.opWidth)) {
         const imm = op === "dec" ? 1 : (insn.immediate as number);
         // `sub reg, imm` / `dec reg` on signed-range integer sets SF/ZF (`subImm`) for `jns`/`js`/`je`/`jne`!
         const align = Math.min(dv.align, exactAlign(delta));
@@ -4268,7 +4301,7 @@ function stepCatalogInsn(
         const symMax = dv.symMax !== null ? polyAddConst(dv.symMax, delta) : symExact;
         res = mkInt(lo, hi, lo >= 0 ? dv.relReg : null, lo >= 0 && dv.relMaxOff !== null ? dv.relMaxOff + delta : null, align, null, symExact, symMax);
         customFlag = { kind: "subImm", width: insn.opWidth, reg: dstNorm, imm };
-      } else if (lo >= -0x80000000 && hi <= wLimit && (lo >= 0 || dv.lo < 0)) {
+      } else if (lo >= -0x80000000 && isFiniteHi(hi) && hi <= wLimit && (lo >= 0 || dv.lo < 0)) {
         const align = lo >= 0 ? Math.min(dv.align, exactAlign(delta)) : 1;
         const symExact = dv.symExact !== null ? polyAddConst(dv.symExact, delta) : null;
         const symMax = dv.symMax !== null ? polyAddConst(dv.symMax, delta) : symExact;
@@ -4321,7 +4354,7 @@ function stepCatalogInsn(
           }
         }
         let lo = op === "add" ? dv.lo + sv.lo : dv.lo - sv.hi;
-        const hi = op === "add" ? dv.hi + sv.hi : dv.hi - sv.lo;
+        const hi = op === "add" ? hiAdd(dv.hi, sv.hi) : hiSub(dv.hi, sv.lo);
         // For `sub dst, src` when `src < dst` was already proven symbolically (e.g. `r11d < r10d` in `bvh_traverse`),
         // `dst - src >= 1` is guaranteed non-negative even though `dv.lo - sv.hi < 0`!
         if (op === "sub" && lo < 0 && dv.symExact !== null && sv.symMax !== null) {
@@ -4363,11 +4396,11 @@ function stepCatalogInsn(
           symMax !== null &&
           insn.opWidth === 32 &&
           polyProvesLeq(symMax, polyConst(0xffffffff) as Poly, stateVarMins(arch, state), state.ineqs);
-        if (lo >= 0 && ((hi < Number.MAX_SAFE_INTEGER && hi <= wLimit && Number.isSafeInteger(hi)) || addPolyFits)) {
+        if (lo >= 0 && ((isFiniteHi(hi) && hi <= wLimit) || addPolyFits)) {
           const trueHi =
-            Number.isSafeInteger(hi) && hi < Number.MAX_SAFE_INTEGER && hi <= wLimit
+            isFiniteHi(hi) && hi <= wLimit
               ? hi
-              : (addPolyFits ? 0xffffffff : Number.MAX_SAFE_INTEGER);
+              : (addPolyFits ? 0xffffffff : UNBOUNDED_HI);
           const iv = mkInt(lo, trueHi, null, null, 1, null, symExact, symMax);
           iv.ratio = nextRatio;
           iv.geomShiftReg = nextGeom;
@@ -4436,12 +4469,13 @@ function stepCatalogInsn(
     let res: CatRegVal = { tag: "other" };
     if (dv.tag === "int" && dv.lo >= 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate < insn.opWidth) {
       const f = Math.pow(2, insn.immediate);
-      const wLimit = insn.opWidth === 64 ? Number.MAX_SAFE_INTEGER : widthMax(insn.opWidth);
-      if (Number.isSafeInteger(dv.hi * f) && dv.hi * f < Number.MAX_SAFE_INTEGER && dv.hi * f <= wLimit) {
+      const wLimit = insn.opWidth === 64 ? UNBOUNDED_HI : widthMax(insn.opWidth);
+      const shiftedHi = hiMul(dv.hi, f);
+      if (isFiniteHi(shiftedHi) && shiftedHi <= wLimit) {
         const align = Math.min(MAX_ALIGN, dv.align * f);
         const symExact = dv.symExact !== null ? polyScale(dv.symExact, f) : null;
         const symMax = (dv.symMax ?? dv.symExact) !== null ? polyScale((dv.symMax ?? dv.symExact) as Poly, f) : null;
-        res = mkInt(dv.lo * f, dv.hi * f, null, null, align, null, symExact, symMax);
+        res = mkInt(dv.lo * f, shiftedHi, null, null, align, null, symExact, symMax);
       }
     }
     writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
@@ -4456,7 +4490,7 @@ function stepCatalogInsn(
       if (insn.immediate !== null && insn.immediate > 0 && insn.immediate < insn.opWidth) {
         const f = Math.pow(2, insn.immediate);
         const lo = dv.lo >= 0 ? Math.floor(dv.lo / f) : 0;
-        const hi = dv.hi < Number.MAX_SAFE_INTEGER ? Math.floor(dv.hi / f) : Number.MAX_SAFE_INTEGER;
+        const hi = hiDivFloor(dv.hi, f);
         const relReg = dv.relReg;
         const relMaxOff =
           relReg !== null && dv.relMaxOff !== null && dv.lo >= 2
