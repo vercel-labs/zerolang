@@ -211,7 +211,6 @@ type SymState = {
   vecMemRange: Map<number, VecMemRange>;
   vecCmpBits: Map<number, string[]>;
   vecCmpRange: Map<number, MaskRangeSummary>;
-  zeroedUpperVecs: Set<number>;
   kBits: Map<string, string[]>;
   kRange: Map<string, MaskRangeSummary>;
   gprBitLanes: Map<string, string[]>;
@@ -262,9 +261,26 @@ function getVecLanes(st: SymState, regName: string, numLanes: number): string[] 
   let cur = st.vecLanes.get(idx);
   if (cur === undefined) {
     cur = [];
-    const upperZero = st.zeroedUpperVecs.has(idx);
-    for (let i = 0; i < 64; i++) {
-      cur.push(upperZero && i >= 16 ? "#x00" : freshUndefBv(st, 8));
+    const qws = st.vecQwords.get(idx);
+    if (qws !== undefined) {
+      for (let i = 0; i < 64; i++) {
+        const q = i >>> 3;
+        const b = i & 7;
+        if (q < qws.length) {
+          const qw = qws[q] as string;
+          if (qw === "#x0000000000000000") {
+            cur.push("#x00");
+          } else {
+            cur.push("((_ extract " + String(b * 8 + 7) + " " + String(b * 8) + ") " + qw + ")");
+          }
+        } else {
+          cur.push(freshUndefBv(st, 8));
+        }
+      }
+    } else {
+      for (let i = 0; i < 64; i++) {
+        cur.push(freshUndefBv(st, 8));
+      }
     }
     st.vecLanes.set(idx, cur);
   }
@@ -284,7 +300,6 @@ function setVecLanes(st: SymState, regName: string, lanes: readonly string[], ze
       full.push(i < lanes.length ? (lanes[i] as string) : (prev[i] as string));
     }
   }
-  st.zeroedUpperVecs.delete(idx);
   st.vecLanes.set(idx, full);
   st.vecLutPtr.delete(idx);
   st.vecQwords.delete(idx);
@@ -519,7 +534,6 @@ function cloneState(st: SymState): SymState {
     vecMemRange,
     vecCmpBits,
     vecCmpRange,
-    zeroedUpperVecs: new Set<number>(st.zeroedUpperVecs),
     kBits,
     kRange,
     gprBitLanes,
@@ -560,7 +574,6 @@ function freshState(prefix: string, pc: number, nextSym: { n: number }, termBudg
       vecMemRange: new Map<number, VecMemRange>(),
       vecCmpBits: new Map<number, string[]>(),
       vecCmpRange: new Map<number, MaskRangeSummary>(),
-      zeroedUpperVecs: new Set<number>(),
       kBits: new Map<string, string[]>(),
       kRange: new Map<string, MaskRangeSummary>(),
       gprBitLanes: new Map<string, string[]>(),
@@ -2085,23 +2098,19 @@ function stepInsn(
 
   // SSE2 / AVX2 horizontal reductions & VEX 256-bit byte-vector arithmetic (`count_lf_sse2`, `count_lf_avx2`)
   if (op === "vzeroupper") {
-    // Intel SDM VZEROUPPER: zeroes bits [511:128] (byte lanes 16..63, qwords 2..7) of ymm0..ymm15 / zmm0..zmm15,
+    // Intel SDM VZEROUPPER: write real zero terms directly into bits [511:128] (byte lanes 16..63,
+    // qwords 2..7) of ymm0..ymm15 / zmm0..zmm15 with no separate zeroed-upper side cache,
     // preserving low 128-bit lanes [127:0] and leaving zmm16..zmm31 unchanged.
     for (let idx = 0; idx < 16; idx++) {
-      s.zeroedUpperVecs.add(idx);
       s.vecMemRange.delete(idx);
       s.vecCmpBits.delete(idx);
       s.vecCmpRange.delete(idx);
       s.vecLutPtr.delete(idx);
-      const curLanes = s.vecLanes.get(idx);
-      if (curLanes !== undefined) {
-        const nextLanes: string[] = [];
-        for (let l = 0; l < 16; l++) {
-          nextLanes.push(l < curLanes.length ? (curLanes[l] as string) : freshUndefBv(s, 8));
-        }
-        for (let l = 16; l < 64; l++) nextLanes.push("#x00");
-        s.vecLanes.set(idx, nextLanes);
-      }
+      const low16 = getVecLanes(s, "xmm" + String(idx), 16);
+      const nextLanes: string[] = [];
+      for (let l = 0; l < 16; l++) nextLanes.push(low16[l] as string);
+      for (let l = 16; l < 64; l++) nextLanes.push("#x00");
+      s.vecLanes.set(idx, nextLanes);
       const curQw = s.vecQwords.get(idx);
       if (curQw !== undefined) {
         const nextQw: string[] = [];
@@ -6086,4 +6095,222 @@ export function emitX64ProofVcs(
     codeSha256: sha256Bytes(bytes),
     insnCount: decoded.insns.length,
   };
+}
+
+/**
+ * Finding 3: Emit SMT proof VCs verifying that:
+ *   1. `calleeSpec`'s own proved `ensures` actually entails the exact guarantee claimed by the
+ *      adapted call-site summary (never fabricating return/state guarantees from fold shapes alone).
+ *   2. `callerSpec.requires /\ callSiteRequires` entails every precondition in `calleeSpec.requires`.
+ */
+export function emitCalleeSummaryEntailmentVcs(
+  calleeSpec: RoutineSpec,
+  calleeHints: ProofHints | null,
+  callerSpec: RoutineSpec,
+  callerHints: ProofHints | null,
+  claimedCalleeEnsures: readonly SpecExpr[],
+  callSiteRequires: readonly SpecExpr[],
+): { ok: true; vcs: SmtVc[] } | { ok: false; code: string; message: string } {
+  const cBindings = buildBindings(calleeSpec, calleeHints);
+  if (!cBindings.ok) return cBindings;
+  const cRetExprs = new Map<string, SpecExpr>();
+  if (calleeHints !== null && calleeHints.retExprs !== undefined) {
+    for (let i = 0; i < calleeHints.retExprs.length; i++) {
+      const re = calleeHints.retExprs[i] as NonNullable<ProofHints["retExprs"]>[number];
+      cRetExprs.set(re.result, re.expr);
+    }
+  }
+  const nextSym = { n: 0 };
+  const termBudget = { remaining: MAX_TERM_CHARS };
+  const cEntry = freshState("ce0", 0, nextSym, termBudget);
+  const cPost = freshState("ce1", 0, nextSym, termBudget);
+  const cParamTerms = new Map<string, string>();
+  for (let i = 0; i < calleeSpec.params.length; i++) {
+    const p = calleeSpec.params[i] as SpecParam;
+    const rn = cBindings.paramBindings.get(p.name);
+    if (rn === undefined) return { ok: false, code: "prove-callee-summary-unentailed", message: `callee param '${p.name}' unbound` };
+    const t = readReg(cEntry.st, rn);
+    if (t === null) return { ok: false, code: "prove-callee-summary-unentailed", message: `callee param '${p.name}' invalid reg '${rn}'` };
+    cParamTerms.set(p.name, t);
+  }
+  const cFoldNames = new Map<string, string>();
+  const cHeader: string[] = ["(set-option :produce-models false)", ...cEntry.decls, ...cPost.decls];
+  for (let i = 0; i < calleeSpec.folds.length; i++) {
+    const f = calleeSpec.folds[i] as SpecFold;
+    const fnName = "cfold_" + String(i);
+    cFoldNames.set(f.name, fnName);
+    cHeader.push("(declare-fun " + fnName + " ((_ BitVec 64)) " + smtSortOf(f.sort) + ")");
+  }
+  const cCtxPre: LowerCtx = {
+    spec: calleeSpec,
+    entryState: cEntry.st,
+    curState: cEntry.st,
+    paramBindings: cBindings.paramBindings,
+    paramTerms: cParamTerms,
+    retBindings: cBindings.retBindings,
+    retExprs: cRetExprs,
+    letTerms: new Map<string, string>(),
+    vars: new Map<string, string>(),
+    accTerm: null,
+    elemTerm: null,
+    accSort: null,
+    elemSort: null,
+    foldFnNames: cFoldNames,
+    nextQuantId: { n: 0 },
+    termBudget,
+  };
+  const cCtxPost: LowerCtx = { ...cCtxPre, curState: cPost.st, vars: new Map<string, string>() };
+  const cPreLines: string[] = [];
+  for (let i = 0; i < calleeSpec.requires.length; i++) {
+    const rq = lowerExpr(calleeSpec.requires[i] as SpecExpr, cCtxPre);
+    if (rq === null) return { ok: false, code: "prove-callee-summary-unentailed", message: "cannot lower callee requires" };
+    cPreLines.push("(assert " + rq + ")");
+  }
+  const cEnsLines: string[] = [];
+  for (let i = 0; i < calleeSpec.ensures.length; i++) {
+    const en = lowerExpr(calleeSpec.ensures[i] as SpecExpr, cCtxPost);
+    if (en === null) return { ok: false, code: "prove-callee-summary-unentailed", message: "cannot lower callee ensures" };
+    cEnsLines.push("(assert " + en + ")");
+  }
+  const claimedParts: string[] = [];
+  for (let i = 0; i < claimedCalleeEnsures.length; i++) {
+    const cl = lowerExpr(claimedCalleeEnsures[i] as SpecExpr, cCtxPost);
+    if (cl === null) return { ok: false, code: "prove-callee-summary-unentailed", message: "cannot lower claimed callee summary ensures" };
+    claimedParts.push(cl);
+  }
+  if (claimedParts.length === 0) {
+    return { ok: false, code: "prove-callee-summary-unentailed", message: "claimed callee summary ensures is empty" };
+  }
+  const claimedGoal = claimedParts.length === 1 ? (claimedParts[0] as string) : "(and " + claimedParts.join(" ") + ")";
+  const vcEns = makeVc("vc_callee_entails_ensures", "proof", [
+    ...cHeader,
+    ...cPreLines,
+    ...cEnsLines,
+    "(assert (not " + claimedGoal + "))",
+    "(check-sat)",
+  ]);
+  if (vcEns === null) return { ok: false, code: "prove-term-budget", message: "callee entailment VC exceeded size budget" };
+
+  // VC 2: Prove caller's preconditions + call-site `summary.requires` entail every `calleeSpec.requires[k]`!
+  const vcs: SmtVc[] = [vcEns];
+  if (calleeSpec.requires.length > 0) {
+    const rBindings = buildBindings(callerSpec, callerHints);
+    if (!rBindings.ok) return rBindings;
+    const rEntry = freshState("rc0", 0, nextSym, termBudget);
+    const rCall = freshState("rc1", 0, nextSym, termBudget);
+    const rParamTerms = new Map<string, string>();
+    for (let i = 0; i < callerSpec.params.length; i++) {
+      const p = callerSpec.params[i] as SpecParam;
+      const rn = rBindings.paramBindings.get(p.name);
+      if (rn === undefined) return { ok: false, code: "prove-callee-requires-unentailed", message: `caller param '${p.name}' unbound` };
+      const t = readReg(rEntry.st, rn);
+      if (t === null) return { ok: false, code: "prove-callee-requires-unentailed", message: `caller param '${p.name}' invalid reg` };
+      rParamTerms.set(p.name, t);
+    }
+    const rHeader: string[] = ["(set-option :produce-models false)", ...rEntry.decls, ...rCall.decls];
+    const rFoldNames = new Map<string, string>();
+    for (let i = 0; i < callerSpec.folds.length; i++) {
+      const f = callerSpec.folds[i] as SpecFold;
+      const fnName = "rfold_" + String(i);
+      rFoldNames.set(f.name, fnName);
+      rHeader.push("(declare-fun " + fnName + " ((_ BitVec 64)) " + smtSortOf(f.sort) + ")");
+    }
+    const rCtxPre: LowerCtx = {
+      spec: callerSpec,
+      entryState: rEntry.st,
+      curState: rEntry.st,
+      paramBindings: rBindings.paramBindings,
+      paramTerms: rParamTerms,
+      retBindings: rBindings.retBindings,
+      retExprs: new Map<string, SpecExpr>(),
+      letTerms: new Map<string, string>(),
+      vars: new Map<string, string>(),
+      accTerm: null,
+      elemTerm: null,
+      accSort: null,
+      elemSort: null,
+      foldFnNames: rFoldNames,
+      nextQuantId: { n: 0 },
+      termBudget,
+    };
+    const rCtxCall: LowerCtx = { ...rCtxPre, curState: rCall.st, vars: new Map<string, string>() };
+    const hypLines: string[] = [];
+    for (let i = 0; i < callerSpec.params.length; i++) {
+      const p = callerSpec.params[i] as SpecParam;
+      if (p.kind !== "ptr") continue;
+      const pt = rParamTerms.get(p.name);
+      if (pt === undefined) continue;
+      if (!p.nullable) hypLines.push("(assert (not (= " + pt + " " + bv64Int(0) + ")))");
+      if (p.spanParam !== null) {
+        const sp = rParamTerms.get(p.spanParam);
+        if (sp !== undefined) hypLines.push("(assert (bvuge (bvadd " + pt + " " + sp + ") " + pt + "))");
+      } else if (p.fixedSpan !== null) {
+        hypLines.push("(assert (bvuge (bvadd " + pt + " " + bv64Int(p.fixedSpan) + ") " + pt + "))");
+      }
+    }
+    for (let i = 0; i < callerSpec.requires.length; i++) {
+      const rq = lowerExpr(callerSpec.requires[i] as SpecExpr, rCtxPre);
+      if (rq === null) return { ok: false, code: "prove-callee-requires-unentailed", message: "cannot lower caller requires" };
+      hypLines.push("(assert " + rq + ")");
+    }
+    for (let i = 0; i < callSiteRequires.length; i++) {
+      const rq = lowerExpr(callSiteRequires[i] as SpecExpr, rCtxCall);
+      if (rq === null) return { ok: false, code: "prove-callee-requires-unentailed", message: "cannot lower callSite requires" };
+      hypLines.push("(assert " + rq + ")");
+    }
+    // Lower callee's requires with callee's entry state = rCall (the state at the call site)!
+    const cAtCallParamTerms = new Map<string, string>();
+    for (let i = 0; i < calleeSpec.params.length; i++) {
+      const p = calleeSpec.params[i] as SpecParam;
+      const rn = cBindings.paramBindings.get(p.name);
+      if (rn === undefined) return { ok: false, code: "prove-callee-requires-unentailed", message: `callee param '${p.name}' unbound` };
+      const t = readReg(rCall.st, rn);
+      if (t === null) return { ok: false, code: "prove-callee-requires-unentailed", message: `callee param '${p.name}' invalid reg` };
+      cAtCallParamTerms.set(p.name, t);
+    }
+    // Preserve callee-saved/state registers passed through unchanged (e.g. r15 = state)
+    for (let i = 0; i < callerSpec.params.length; i++) {
+      const p = callerSpec.params[i] as SpecParam;
+      const rn = rBindings.paramBindings.get(p.name);
+      if (rn === "r15") {
+        const eVal = readReg(rEntry.st, rn);
+        const cVal = readReg(rCall.st, rn);
+        if (eVal !== null && cVal !== null) hypLines.push("(assert (= " + cVal + " " + eVal + "))");
+      }
+    }
+    const cAtCallCtx: LowerCtx = {
+      spec: calleeSpec,
+      entryState: rCall.st,
+      curState: rCall.st,
+      paramBindings: cBindings.paramBindings,
+      paramTerms: cAtCallParamTerms,
+      retBindings: cBindings.retBindings,
+      retExprs: cRetExprs,
+      letTerms: new Map<string, string>(),
+      vars: new Map<string, string>(),
+      accTerm: null,
+      elemTerm: null,
+      accSort: null,
+      elemSort: null,
+      foldFnNames: rFoldNames,
+      nextQuantId: { n: 0 },
+      termBudget,
+    };
+    const reqGoals: string[] = [];
+    for (let i = 0; i < calleeSpec.requires.length; i++) {
+      const g = lowerExpr(calleeSpec.requires[i] as SpecExpr, cAtCallCtx);
+      if (g === null) return { ok: false, code: "prove-callee-requires-unentailed", message: "cannot lower callee requires at call site" };
+      reqGoals.push(g);
+    }
+    const reqGoal = reqGoals.length === 1 ? (reqGoals[0] as string) : "(and " + reqGoals.join(" ") + ")";
+    const vcReq = makeVc("vc_callee_requires_entailed", "proof", [
+      ...rHeader,
+      ...hypLines,
+      "(assert (not " + reqGoal + "))",
+      "(check-sat)",
+    ]);
+    if (vcReq === null) return { ok: false, code: "prove-term-budget", message: "callee requires entailment VC exceeded size budget" };
+    vcs.push(vcReq);
+  }
+  return { ok: true, vcs };
 }

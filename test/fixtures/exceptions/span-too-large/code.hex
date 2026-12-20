@@ -1,0 +1,2 @@
+0000: 0f b6 07 ; movzx eax, byte [rdi]
+0003: c3       ; ret

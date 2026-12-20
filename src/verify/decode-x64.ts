@@ -1472,8 +1472,11 @@ function decodeVectorLayout(
     if (st.vvvv !== 0) {
       return failure("opcode-not-allowed", offset, cur.bytes, `${name} carries no third operand`);
     }
-    const dst = vecReg(op0.reg, ll);
+    const dst = vecReg(evexRegIdx(op0.reg), ll);
     const src = regName(op0.rm, 32, false);
+    if (st.evex && st.aaa !== 0) {
+      return failure("opcode-not-allowed", offset, cur.bytes, `a masked ${name} is not a form this decoder knows`);
+    }
     return readableInsn(offset, cur, opClass, {
       opName: name,
       dstReg: dst,

@@ -127,7 +127,12 @@ byte offset, and step index. `state` is the machine at the end: `running`, `func
 per memory, and with `--stack-top` the top operands, locals, and frames.
 
 With `--source`, a step, a trap, or a report's `source` field names the file, line, label, and the
-author comment of the source line its bytes came from.
+author comment of the source line its bytes came from. A line is only reported when the source and
+the module hold the same byte at the offset. A source whose bytes differ from the module's is
+refused with `source-image-mismatch`, the offset, both bytes, and the line that carries the
+source's byte. A source longer than the module is refused with `source-length-mismatch`. A source
+may stop before the end of the module, and an offset past it has no line. `zero fuzz --wasm` and
+`zero profile --wasm` read `--source` the same way and refuse the same two ways.
 
 ## `zero verify-wasm-leaf`
 

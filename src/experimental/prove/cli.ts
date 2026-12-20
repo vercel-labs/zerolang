@@ -3,7 +3,7 @@
  *   - `zero --experimental=prove spec-check --spec <path> [--contract <path>]`
  *   - `zero --experimental=prove spec-fmt --spec <path> [--contract <path>]`
  *   - `zero --experimental=prove spec-eval --spec <path> --cases <path> [--contract <path>] [--max-iters <n>]`
- *   - `zero --experimental=prove prove --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]`
+ *   - `zero --experimental=prove prove --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]`
  *
  * Commands return `ExperimentalResult` and write nothing directly. The experimental
  * registry appends `"experimental": "prove"` to every JSON report.
@@ -12,15 +12,17 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { MAX_JSON_CHARS } from "../../catalog/json.ts";
+import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
+import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
 import { decodeLeaf } from "../../verify/decode-x64.ts";
+import { FUNC_V2_PROFILE, profileById, verifyLeaf } from "../../verify/index.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
 import { parseProofHints, type CalleeSummaryHint, type ProofHints } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
-import { emitX64ProofVcs, type X64ProveOptions } from "./smt-x64.ts";
+import { emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, type X64ProveOptions } from "./smt-x64.ts";
 import { clampSolverTimeout, resolveSolver, runSmt2, type SolverChoice } from "./solver.ts";
 import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, type RoutineSpec, type SpecExpr, type SpecFold } from "./types.ts";
 
@@ -114,6 +116,9 @@ function sameFoldStep(a: SpecFold, b: SpecFold): boolean {
  */
 function proveVerifiedCallee(
   callerSpec: RoutineSpec,
+  callerHints: ProofHints | null,
+  imageBytes: readonly number[],
+  callerStart: number,
   rawArg: string,
   tailCall: boolean,
   solverChoice: SolverChoice,
@@ -165,9 +170,43 @@ function proveVerifiedCallee(
   }
   const cBytes = cParsedHex.map.bytes;
 
+  // Security Review Finding 2 (HIGH): bind the verified callee bytes to the EXACT bytes at
+  // `callerStart + target` in the caller's linked image (fail closed if out of bounds or mismatched).
+  const absCalleeOff = callerStart + target;
+  if (absCalleeOff < 0 || absCalleeOff + cBytes.length > imageBytes.length) {
+    return {
+      ok: false,
+      result: jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-callee-bytes-mismatch",
+          message: `callee target ${String(target)} (abs 0x${absCalleeOff.toString(16)}, ${String(cBytes.length)} B) is outside linked image [0, 0x${imageBytes.length.toString(16)})`,
+        }),
+      ),
+    };
+  }
+  for (let b = 0; b < cBytes.length; b++) {
+    if (imageBytes[absCalleeOff + b] !== cBytes[b]) {
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-callee-bytes-mismatch",
+            message: `callee bytes at target ${String(target)} disagree with linked image at offset +0x${b.toString(16)}`,
+          }),
+        ),
+      };
+    }
+  }
+
   const nestedCallees: CalleeSummaryHint[] = [];
   for (let i = 1; i < chain.length; i++) {
-    const sub = proveVerifiedCallee(cParsedSpec.spec, chain[i] as string, false, solverChoice, timeoutMs, depth + 1);
+    const sub = proveVerifiedCallee(cParsedSpec.spec, cHints, imageBytes, absCalleeOff, chain[i] as string, false, solverChoice, timeoutMs, depth + 1);
     if (!sub.ok) return sub;
     nestedCallees.push(sub.summary);
   }
@@ -294,8 +333,16 @@ function proveVerifiedCallee(
   }
 
   const ensures: SpecExpr[] = [];
+  const claimedCalleeEnsures: SpecExpr[] = [];
   if (provesMemUnchangedAll) {
     // Pure scalar count callee returning `rax == F(len) - F(rdi - p)`
+    claimedCalleeEnsures.push({ op: "mem_unchanged_all" });
+    claimedCalleeEnsures.push({
+      op: "cmp",
+      cmpOp: "eq",
+      a: { op: "reg", name: "rax", sort: "u64" },
+      b: { op: "fold_at", name: cFold.name, index: { op: "param", name: cFold.count } },
+    });
     ensures.push({
       op: "cmp",
       cmpOp: "eq",
@@ -311,6 +358,13 @@ function proveVerifiedCallee(
     const stPtr = stateFrame.ptr;
     const preLoad: SpecExpr = { op: "load", width: 8, mem: "pre", ptr: stPtr, off: stateFrame.off };
     const curLoad: SpecExpr = { op: "load", width: 8, mem: "post", ptr: stPtr, off: stateFrame.off };
+    claimedCalleeEnsures.push(stateFrame);
+    claimedCalleeEnsures.push({
+      op: "cmp",
+      cmpOp: "eq",
+      a: curLoad,
+      b: { op: "bin", binOp: "add", a: preLoad, b: { op: "fold_at", name: cFold.name, index: { op: "param", name: cFold.count } } },
+    });
     requires.push(stateFrame);
     requires.push({
       op: "cmp",
@@ -330,6 +384,48 @@ function proveVerifiedCallee(
       ok: false,
       result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `callee at ${String(target)} has unsupported postcondition shape` })),
     };
+  }
+
+  // Security Review Finding 3 (HIGH): emit and discharge SMT VCs proving that:
+  //   (1) callee's own proved `ensures` actually entails `claimedCalleeEnsures`, and
+  //   (2) caller's preconditions + call-site `requires` entail every `callee.requires`.
+  const entail = emitCalleeSummaryEntailmentVcs(
+    cParsedSpec.spec,
+    cHints,
+    callerSpec,
+    callerHints,
+    claimedCalleeEnsures,
+    requires,
+  );
+  if (!entail.ok) {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: entail.code, message: entail.message })),
+    };
+  }
+  if (solverChoice !== "none") {
+    const resolved = resolveSolver(solverChoice);
+    if (!resolved.ok) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: resolved.code, message: resolved.message })) };
+    }
+    for (let i = 0; i < entail.vcs.length; i++) {
+      const vc = entail.vcs[i] as (typeof entail.vcs)[number];
+      const er = runSmt2(resolved.solver, vc.smt2, timeoutMs);
+      if (er.status !== "unsat") {
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "REFUTED",
+              code: "prove-callee-summary-unentailed",
+              message: `callee at ${String(target)} failed summary entailment VC '${vc.name}' (${er.status})`,
+            }),
+          ),
+        };
+      }
+    }
   }
 
   return {
@@ -603,6 +699,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
 
   const contractPath = flagValue(flags, "contract");
   let contractText: string | null = null;
+  let parsedContract: RoutineContract | null = null;
   if (contractPath !== null && contractPath.length > 0) {
     const cFile = readBoundedUtf8(contractPath, "contract");
     if (!cFile.ok) return cFile.result;
@@ -611,6 +708,34 @@ function runProve(args: readonly string[]): ExperimentalResult {
   const parsedSpec = parseAndValidateSpec(specFile.text, contractText);
   if (!parsedSpec.ok) {
     return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsedSpec.code, message: parsedSpec.message }));
+  }
+  if (contractText !== null) {
+    const cJson = parseJson(contractText);
+    if (!cJson.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-invalid", message: cJson.message }));
+    }
+    const cValid = validateContract(cJson.value);
+    if (!cValid.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-invalid", message: cValid.errors[0]?.message ?? "invalid contract" }));
+    }
+    if (cValid.value.target !== "linux-x86_64") {
+      return jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-unsupported-target",
+          message: `x86-64 prover does not support contract target "${cValid.value.target}"`,
+        }),
+      );
+    }
+    parsedContract = cValid.value;
+  }
+
+  const profileRaw = flagValue(flags, "profile");
+  const profile = profileRaw === null ? FUNC_V2_PROFILE : profileById(profileRaw);
+  if (profile === null) {
+    return usageError(`unknown --profile "${String(profileRaw)}"`);
   }
 
   let hints: ProofHints | null = null;
@@ -692,19 +817,68 @@ function runProve(args: readonly string[]): ExperimentalResult {
     fragmentExits.push(off);
   }
 
+  const smtOnlyGate = flags.some((f) => f.name === "smt-only");
+  if (smtOnlyGate && (parsedContract !== null || profileRaw !== null)) {
+    return usageError("--smt-only may not be combined with --contract or --profile");
+  }
+
   const verifiedCallees: CalleeSummaryHint[] = [];
   const calleeArgs = flagValues(flags, "callee");
   for (let i = 0; i < calleeArgs.length; i++) {
-    const cRes = proveVerifiedCallee(parsedSpec.spec, calleeArgs[i] as string, false, solverChoice, timeoutMs, 0);
+    const cRes = proveVerifiedCallee(parsedSpec.spec, hints, hexBytes, start, calleeArgs[i] as string, false, solverChoice, timeoutMs, 0);
     if (!cRes.ok) return cRes.result;
     verifiedCallees.push(cRes.summary);
   }
   const tailCalleeArgs = flagValues(flags, "callee-tail");
   for (let i = 0; i < tailCalleeArgs.length; i++) {
-    const cRes = proveVerifiedCallee(parsedSpec.spec, tailCalleeArgs[i] as string, true, solverChoice, timeoutMs, 0);
+    const cRes = proveVerifiedCallee(parsedSpec.spec, hints, hexBytes, start, tailCalleeArgs[i] as string, true, solverChoice, timeoutMs, 0);
     if (!cRes.ok) return cRes.result;
     verifiedCallees.push(cRes.summary);
   }
+
+  if (!smtOnlyGate) {
+    const leafCheck = verifyLeaf(routineBytes, profile, null, parsedContract);
+    if (!leafCheck.ok) {
+      return jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "VERIFY_FAILED",
+          code: "prove-verify-failed",
+          verify_code: leafCheck.code,
+          profile: profile.id,
+          offset: leafCheck.offset,
+          bytes_hex: leafCheck.bytesHex,
+          violated_invariant: leafCheck.violatedInvariant,
+          message: leafCheck.message,
+        }),
+      );
+    }
+  } else {
+    const FORBIDDEN_SMT_ONLY_OPS = new Set<string>(["syscall", "cld", "std", "ud2", "hlt", "cli", "sti", "int", "int3", "sysenter", "sysexit"]);
+    const decCheck = decodeLeaf(routineBytes);
+    if (decCheck.ok) {
+      for (let i = 0; i < decCheck.insns.length; i++) {
+        const di = decCheck.insns[i] as (typeof decCheck.insns)[number];
+        if (FORBIDDEN_SMT_ONLY_OPS.has(di.opName) || di.lockPrefix) {
+          return jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "VERIFY_FAILED",
+              code: "prove-verify-failed",
+              verify_code: "opcode-not-allowed",
+              profile: "smt-only",
+              offset: di.offset,
+              message: `${di.opName} is forbidden under --smt-only`,
+            }),
+          );
+        }
+      }
+    }
+  }
+
+  const effectiveProfileId = smtOnlyGate ? "smt-only" : profile.id;
 
   const proveOpts: X64ProveOptions = {};
   if (verifiedCallees.length > 0) proveOpts.verifiedCallees = verifiedCallees;
@@ -742,6 +916,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
         ok: true,
         verdict: "EMITTED",
         code: "ok",
+        profile: effectiveProfileId,
         code_bytes: routineBytes.length,
         insn_count: emitted.insnCount,
         code_sha256: emitted.codeSha256,
@@ -817,6 +992,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
       ok,
       verdict,
       code,
+      profile: effectiveProfileId,
       code_bytes: routineBytes.length,
       insn_count: emitted.insnCount,
       code_sha256: emitted.codeSha256,

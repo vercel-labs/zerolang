@@ -144,10 +144,11 @@ const STEPS: Step[] = [
   { args: (dir) => ["create", join(dir, "wasm-tpl-browser"), "--template", "wasm32-browser"] },
   { args: (dir) => ["create", join(dir, "wasm-tpl-mismatch"), "--template", "wasm32-wasi", "--target", "wasm32-browser"] },
   { args: (dir) => ["create", join(dir, "wasm-bad"), "--target", "no-such-target", "--range", "fn0:0:64", "--leaf", "00 0f"] },
-  // Linux AArch64 project flow: create, observe --flow, write, and receipt.
+  // Linux AArch64 project flow: create, observe --flow, write, observe, and receipt.
   { args: (dir) => ["create", join(dir, "arm64"), "--target", "linux-aarch64", "--range", "leaf_main:0:128", "--leaf", "e0 03 01 aa c0 03 5f d6"] },
   { args: (dir) => ["observe", "--project", join(dir, "arm64"), "--range", "leaf_main", "--flow"] },
   { args: (dir) => ["write", "--project", join(dir, "arm64"), "--range", "leaf_main", "--leaf-hex", "020080d2 e10000b4 03144038 7f280071 41000054 42040091 210400f1 61ffff54 e00302aa c0035fd6"] },
+  { args: (dir) => ["observe", "--project", join(dir, "arm64"), "--range", "leaf_main"] },
   { args: (dir) => ["receipt", "--project", join(dir, "arm64")] },
 ];
 

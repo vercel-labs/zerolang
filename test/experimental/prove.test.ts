@@ -585,7 +585,11 @@ test("L2 x86-64 SMT prover: deterministic VC emission, negative fail-closed chec
     assert.equal(parseProofHints('{"schema":"zerolang-proof-hints-v1","target":"linux-x86_64","reg_bindings":{"b":"notareg"}}', spWord.spec).ok, false);
 
     // 3. Live Z3 verification when z3 is on PATH (PROVED x3, REFUTED mutation, VACUOUS spec)
+    const requireZ3 = process.env.ZERO_REQUIRE_Z3 === "1";
     const solverCheck = resolveSolver("z3");
+    if (requireZ3 && !solverCheck.ok) {
+      assert.fail(`ZERO_REQUIRE_Z3=1 is set, but z3 is unavailable: ${solverCheck.message}`);
+    }
     if (solverCheck.ok) {
       // 3a. 0grep is_ascii_word_byte -> PROVED
       const pWord = runZero(
@@ -662,7 +666,11 @@ test("L2 x86-64 SMT prover: deterministic VC emission, negative fail-closed chec
 });
 
 test("L2 security and soundness regressions: all 6 Security Review findings and 2 Agent Review threads", () => {
+  const requireZ3 = process.env.ZERO_REQUIRE_Z3 === "1";
   const z3Info = resolveSolver("z3");
+  if (requireZ3 && !z3Info.ok) {
+    assert.fail(`ZERO_REQUIRE_Z3=1 is set, but z3 is unavailable: ${z3Info.message}`);
+  }
   const hasZ3 = z3Info.ok;
 
   function checkAllVcs(bytes: number[], specObj: unknown, hintsObj: unknown | null): {
@@ -1853,6 +1861,7 @@ test("L2 scalar 0grep kernels: strlen_cstr, decode_uleb128_u32, memeq_ascii_icas
       "--hex", join(FIXTURES, `0grep-${name}.hex`),
       "--spec", join(FIXTURES, `0grep-${name}.spec.json`),
       "--hints", join(FIXTURES, `0grep-${name}.x86_64.proof.json`),
+      "--smt-only",
       "--solver", hasZ3 ? "z3" : "none",
       "--timeout-ms", "15000",
     ];
@@ -1875,6 +1884,7 @@ test("L2 scalar 0grep kernels: strlen_cstr, decode_uleb128_u32, memeq_ascii_icas
         "--hex", join(FIXTURES, "0grep-memeq_unaligned.hex"),
         "--spec", a1Path,
         "--hints", join(FIXTURES, "0grep-memeq_unaligned.x86_64.proof.json"),
+        "--smt-only",
         "--solver", "z3",
         "--timeout-ms", "15000",
       ]);
@@ -1906,6 +1916,7 @@ test("L2 AVX-512 0grep kernels: count_lf, find_lf, find_byte, has_nul, and has_n
       "--hex", join(FIXTURES, `0grep-${k}.hex`),
       "--spec", join(FIXTURES, sp),
       "--hints", join(FIXTURES, `0grep-${k}.x86_64.proof.json`),
+      "--smt-only",
       ...extra,
       "--solver", hasZ3 ? "z3" : "none",
       "--timeout-ms", "20000",
@@ -1928,6 +1939,7 @@ test("L2 AVX-512 0grep kernels: count_lf, find_lf, find_byte, has_nul, and has_n
         "--hex", mutHex,
         "--spec", join(FIXTURES, "0grep-find_lf_avx512.spec.json"),
         "--hints", join(FIXTURES, "0grep-find_lf_avx512.x86_64.proof.json"),
+        "--smt-only",
         "--solver", "z3",
         "--timeout-ms", "15000",
       ]);
@@ -1954,6 +1966,7 @@ test("L2 SSE2 0grep kernels: find_lf_sse2 and zstd_wildcopy_overlap prove native
       "--hex", join(FIXTURES, `0grep-${k.name}.hex`),
       "--spec", join(FIXTURES, k.spec),
       "--hints", join(FIXTURES, `0grep-${k.name}.x86_64.proof.json`),
+      "--smt-only",
       ...k.extra,
     ];
     if (hasZ3) {
@@ -1981,6 +1994,7 @@ test("L2 SSE2 0grep kernels: find_lf_sse2 and zstd_wildcopy_overlap prove native
         "--hex", mutHex,
         "--spec", join(FIXTURES, "0grep-find_lf_sse2-abi.spec.json"),
         "--hints", join(FIXTURES, "0grep-find_lf_sse2.x86_64.proof.json"),
+        "--smt-only",
         "--solver", "z3",
         "--timeout-ms", "15000",
       ], {}, 60_000);
@@ -1997,18 +2011,22 @@ test("L2 SSE2 0grep kernels: find_lf_sse2 and zstd_wildcopy_overlap prove native
 
 test("L2 calls, division, and AVX2 horizontal reductions: count_lf_sse2 and count_lf_avx2 prove natively", () => {
   const hasZ3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+  const linkedHex = join(FIXTURES, "0grep-count_lf_linked.hex");
   const scalarCallee = `-0x120:${join(FIXTURES, "0grep-count_lf_scalar.hex")}:${join(FIXTURES, "0grep-count_lf_scalar.spec.json")}:${join(FIXTURES, "0grep-count_lf_scalar.x86_64.proof.json")}`;
   const sse2TailCallee = `-0x11a50:${join(FIXTURES, "0grep-count_lf_sse2.hex")}:${join(FIXTURES, "0grep-count_lf_sse2.spec.json")}:${join(FIXTURES, "0grep-count_lf_sse2.x86_64.proof.json")}|${scalarCallee}`;
-  const kernels: readonly { name: string; spec: string; extra: string[] }[] = [
-    { name: "count_lf_sse2", spec: "0grep-count_lf_sse2.spec.json", extra: ["--callee", scalarCallee] },
-    { name: "count_lf_avx2", spec: "0grep-count_lf_avx2.spec.json", extra: ["--callee-tail", sse2TailCallee] },
+  const kernels: readonly { name: string; spec: string; offset: string; length: string; extra: string[] }[] = [
+    { name: "count_lf_sse2", spec: "0grep-count_lf_sse2.spec.json", offset: "0x120", length: "113", extra: ["--callee", scalarCallee] },
+    { name: "count_lf_avx2", spec: "0grep-count_lf_avx2.spec.json", offset: "0x11b70", length: "186", extra: ["--callee-tail", sse2TailCallee] },
   ];
   for (const k of kernels) {
     const args = [
       "--experimental=prove", "prove",
-      "--hex", join(FIXTURES, `0grep-${k.name}.hex`),
+      "--hex", linkedHex,
+      "--offset", k.offset,
+      "--length", k.length,
       "--spec", join(FIXTURES, k.spec),
       "--hints", join(FIXTURES, `0grep-${k.name}.x86_64.proof.json`),
+      "--smt-only",
       ...k.extra,
     ];
     if (hasZ3) {
@@ -2028,14 +2046,17 @@ test("L2 calls, division, and AVX2 horizontal reductions: count_lf_sse2 and coun
   if (hasZ3) {
     const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-l2-c4-neg-"));
     try {
-      const mutHex = join(tmpDir, "count_lf_sse2_mut.hex");
-      const orig = readFixture("0grep-count_lf_sse2.hex");
+      const mutHex = join(tmpDir, "count_lf_linked_mut.hex");
+      const orig = readFixture("0grep-count_lf_linked.hex");
       writeFileSync(mutHex, orig.replace("b9 ff 00 00 00", "b9 00 00 00 00"), "utf8");
       const mutRes = runZero([
         "--experimental=prove", "prove",
         "--hex", mutHex,
+        "--offset", "0x120",
+        "--length", "113",
         "--spec", join(FIXTURES, "0grep-count_lf_sse2.spec.json"),
         "--hints", join(FIXTURES, "0grep-count_lf_sse2.x86_64.proof.json"),
+        "--smt-only",
         "--callee", scalarCallee,
         "--solver", "z3",
         "--timeout-ms", "15000",
@@ -2082,6 +2103,7 @@ test("L2 prefilter 0grep kernels: slim_teddy_4b_avx512, single_lit_prefilter_avx
       "--hex", join(FIXTURES, k.hex),
       "--spec", join(FIXTURES, k.spec),
       "--hints", join(FIXTURES, k.hints),
+      "--smt-only",
       ...k.extra,
       "--timeout-ms", "20000",
     ];
@@ -2110,6 +2132,7 @@ test("L2 prefilter 0grep kernels: slim_teddy_4b_avx512, single_lit_prefilter_avx
         "--hex", mutHex,
         "--spec", join(FIXTURES, "0grep-slim_teddy_4b_avx512.spec.json"),
         "--hints", join(FIXTURES, "0grep-slim_teddy_4b_avx512.x86_64.proof.json"),
+        "--smt-only",
         "--fragment-exit", "0x109",
         "--fragment-exit", "-0x249e1",
         "--solver", "z3",
@@ -2217,12 +2240,31 @@ test("PR #623 Security Review regressions (findings 1-7): untrusted hints/summar
       });
       writeFileSync(falseSpecP, JSON.stringify(mkSpec("0xffffffff")), "utf8");
       writeFileSync(trueSpecP, JSON.stringify(mkSpec("0x0000ffff")), "utf8");
-      const rFalse = runZero(["--experimental=prove", "prove", "--hex", hexP, "--spec", falseSpecP, "--solver", "z3"]);
+      const rFalse = runZero(["--experimental=prove", "prove", "--hex", hexP, "--spec", falseSpecP, "--smt-only", "--solver", "z3"]);
       assert.equal(rFalse.status, 1, "Finding 2: vzeroupper must REFUTE out == 0xffffffff");
       assert.equal((JSON.parse(rFalse.stdout) as { verdict: string }).verdict, "REFUTED");
-      const rTrue = runZero(["--experimental=prove", "prove", "--hex", hexP, "--spec", trueSpecP, "--solver", "z3"]);
+      const rTrue = runZero(["--experimental=prove", "prove", "--hex", hexP, "--spec", trueSpecP, "--smt-only", "--solver", "z3"]);
       assert.equal(rTrue.status, 0, "Finding 2: vzeroupper must PROVE out == 0x0000ffff");
       assert.equal((JSON.parse(rTrue.stdout) as { verdict: string }).verdict, "PROVED");
+
+      // High finding 1 (at f60631de): qword-modeled write (`vpaddq`) to ymm0 after `vzeroupper`
+      // MUST NOT leave a stale zeroed-upper marker when a later byte-lane read (`vpmovmskb`) runs!
+      //   c5 f8 77          vzeroupper
+      //   c5 fd ef c0       vpxor ymm0, ymm0, ymm0
+      //   b8 80 80 80 80    mov eax, 0x80808080
+      //   c5 f9 6e c8       vmovd xmm1, eax
+      //   c4 e2 7d 78 c9    vpbroadcastb ymm1, xmm1    (all 32 bytes = 0x80)
+      //   c5 fd d4 c1       vpaddq ymm0, ymm0, ymm1    (qword-modeled write -> all 32 bytes = 0x80!)
+      //   c5 fd d7 c0       vpmovmskb eax, ymm0        (must be 0xffffffff, NOT 0x0000ffff!)
+      //   c3                ret
+      const hexQ = join(tmpDir, "f2-qword.hex");
+      writeFileSync(hexQ, "c5 f8 77 c5 fd ef c0 b8 80 80 80 80 c5 f9 6e c8 c4 e2 7d 78 c9 c5 fd d4 c1 c5 fd d7 c0 c3\n", "utf8");
+      const qFalse = runZero(["--experimental=prove", "prove", "--hex", hexQ, "--spec", trueSpecP, "--smt-only", "--solver", "z3"]);
+      assert.equal(qFalse.status, 1, "High Finding 1: vpaddq after vzeroupper must REFUTE stale upper-zero out == 0x0000ffff");
+      assert.equal((JSON.parse(qFalse.stdout) as { verdict: string }).verdict, "REFUTED");
+      const qTrue = runZero(["--experimental=prove", "prove", "--hex", hexQ, "--spec", falseSpecP, "--smt-only", "--solver", "z3"]);
+      assert.equal(qTrue.status, 0, "High Finding 1: vpaddq after vzeroupper must PROVE out == 0xffffffff");
+      assert.equal((JSON.parse(qTrue.stdout) as { verdict: string }).verdict, "PROVED");
     }
 
     // Finding 3: hint `stack_bytes` must NEVER widen the private stack frame exempt from `mem_unchanged_all`.
@@ -2412,6 +2454,202 @@ test("PR #623 Security Review regressions (findings 1-7): untrusted hints/summar
         if (!hVec.ok) assert.equal(hVec.code, "prove-unproved-entry-hint");
       }
     }
+
+    // High Finding 2 (at f60631de): `--callee` MUST byte-compare callee bytes against the caller's linked image.
+    {
+      const scalarCallee = `-0x120:${join(FIXTURES, "0grep-count_lf_scalar.hex")}:${join(FIXTURES, "0grep-count_lf_scalar.spec.json")}:${join(FIXTURES, "0grep-count_lf_scalar.x86_64.proof.json")}`;
+      // (a) Unlinked single-routine hex where `start + (-0x120) < 0` MUST fail closed with `prove-callee-bytes-mismatch`!
+      const unlinkedRes = runZero([
+        "--experimental=prove", "prove",
+        "--hex", join(FIXTURES, "0grep-count_lf_sse2.hex"),
+        "--spec", join(FIXTURES, "0grep-count_lf_sse2.spec.json"),
+        "--hints", join(FIXTURES, "0grep-count_lf_sse2.x86_64.proof.json"),
+        "--smt-only",
+        "--callee", scalarCallee,
+        "--solver", "none",
+      ]);
+      assert.equal(unlinkedRes.status, 1);
+      assert.equal((JSON.parse(unlinkedRes.stdout) as { code: string }).code, "prove-callee-bytes-mismatch");
+
+      // (b) Linked image with 1 byte mutated at 0x00000 (disagreeing with callee .hex) MUST fail closed!
+      const badLinked = join(tmpDir, "bad-linked.hex");
+      const origLinked = readFixture("0grep-count_lf_linked.hex");
+      writeFileSync(badLinked, origLinked.replace("00000: 31 c0", "00000: 31 c9"), "utf8");
+      const mismatchRes = runZero([
+        "--experimental=prove", "prove",
+        "--hex", badLinked,
+        "--offset", "0x120",
+        "--length", "113",
+        "--spec", join(FIXTURES, "0grep-count_lf_sse2.spec.json"),
+        "--hints", join(FIXTURES, "0grep-count_lf_sse2.x86_64.proof.json"),
+        "--smt-only",
+        "--callee", scalarCallee,
+        "--solver", "none",
+      ]);
+      assert.equal(mismatchRes.status, 1);
+      assert.equal((JSON.parse(mismatchRes.stdout) as { code: string }).code, "prove-callee-bytes-mismatch");
+    }
+
+    // High Finding 3 (at f60631de): callee adapter MUST PROVE `callee.ensures` entails the summary assumed by caller.
+    // Callee `31 c0 c3` (`xor eax, eax; ret`) genuinely PROVES `ensures: [mem_unchanged_all, count == 0]`
+    // even with an `lf_count` fold declared, yet does NOT entail `rax == fold_at(lf_count, len)` -> MUST be refused!
+    if (hasZ3) {
+      const zeroCalleeHex = join(tmpDir, "zero-callee.hex");
+      const zeroCalleeSpec = join(tmpDir, "zero-callee.spec.json");
+      const linkedZero = join(tmpDir, "linked-zero.hex");
+      writeFileSync(zeroCalleeHex, "31 c0 c3\n", "utf8");
+      const scalarSpObj = JSON.parse(readFixture("0grep-count_lf_scalar.spec.json")) as { ensures: unknown[] };
+      scalarSpObj.ensures = [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: { op: "result", name: "count" }, b: { op: "lit", sort: "u64", v: 0 } },
+      ];
+      writeFileSync(zeroCalleeSpec, JSON.stringify(scalarSpObj), "utf8");
+      // Build a linked image with `31 c0 c3` at 0x00000 and count_lf_sse2 at 0x00120
+      const sse2Hex = readFixture("0grep-count_lf_linked.hex").split("\n").filter((l) => !l.startsWith("00000:") && !l.startsWith("00010:")).join("\n");
+      writeFileSync(linkedZero, "00000: 31 c0 c3\n" + sse2Hex + "\n", "utf8");
+      const badEntail = runZero([
+        "--experimental=prove", "prove",
+        "--hex", linkedZero,
+        "--offset", "0x120",
+        "--length", "113",
+        "--spec", join(FIXTURES, "0grep-count_lf_sse2.spec.json"),
+        "--hints", join(FIXTURES, "0grep-count_lf_sse2.x86_64.proof.json"),
+        "--smt-only",
+        "--callee", `-0x120:${zeroCalleeHex}:${zeroCalleeSpec}`,
+        "--solver", "z3",
+        "--timeout-ms", "15000",
+      ]);
+      assert.equal(badEntail.status, 1, "High Finding 3: callee whose ensures is count==0 must fail summary entailment");
+      assert.equal((JSON.parse(badEntail.stdout) as { code: string }).code, "prove-callee-summary-unentailed");
+    }
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("prove CLI requires verifyLeaf to pass under --profile (default zerolang-func-v2) and fails closed when z3 is missing", () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "zl-prove-gate-"));
+  const emitDir = join(tmpDir, "smt");
+  try {
+    const wordHex = join(FIXTURES, "0grep-is_ascii_word_byte.hex");
+    const wordSpec = join(FIXTURES, "0grep-is_ascii_word_byte.spec.json");
+    const wordHints = join(FIXTURES, "0grep-is_ascii_word_byte.x86_64.proof.json");
+    const lfHex = join(FIXTURES, "0grep-count_lf_scalar.hex");
+    const lfSpec = join(FIXTURES, "0grep-count_lf_scalar.spec.json");
+    const lfHints = join(FIXTURES, "0grep-count_lf_scalar.x86_64.proof.json");
+
+    // 1. Default profile (zerolang-func-v2) accepts clc/stc in 0grep-is_ascii_word_byte
+    const okFuncV2 = runZero([
+      "--experimental=prove", "prove",
+      "--hex", wordHex,
+      "--spec", wordSpec,
+      "--hints", wordHints,
+      "--solver", "none",
+    ]);
+    assert.equal(okFuncV2.status, 0, okFuncV2.stdout + okFuncV2.stderr);
+    const jFuncV2 = JSON.parse(okFuncV2.stdout) as { ok: boolean; verdict: string; profile: string };
+    assert.equal(jFuncV2.ok, true);
+    assert.equal(jFuncV2.verdict, "EMITTED");
+    assert.equal(jFuncV2.profile, "zerolang-func-v2");
+
+    // 2. Explicit frozen --profile zerolang-leaf-v1 rejects clc/stc before VC emission
+    const refLeafV1 = runZero([
+      "--experimental=prove", "prove",
+      "--hex", wordHex,
+      "--spec", wordSpec,
+      "--hints", wordHints,
+      "--profile", "zerolang-leaf-v1",
+      "--solver", "none",
+    ]);
+    assert.equal(refLeafV1.status, 1, refLeafV1.stdout + refLeafV1.stderr);
+    const jLeafV1 = JSON.parse(refLeafV1.stdout) as {
+      ok: boolean;
+      verdict: string;
+      code: string;
+      verify_code: string;
+      profile: string;
+    };
+    assert.equal(jLeafV1.ok, false);
+    assert.equal(jLeafV1.verdict, "VERIFY_FAILED");
+    assert.equal(jLeafV1.code, "prove-verify-failed");
+    assert.equal(jLeafV1.verify_code, "opcode-not-allowed");
+    assert.equal(jLeafV1.profile, "zerolang-leaf-v1");
+
+    // 3. Pure leaf routine passes under explicit --profile zerolang-leaf-v1
+    const okLeafV1 = runZero([
+      "--experimental=prove", "prove",
+      "--hex", lfHex,
+      "--spec", lfSpec,
+      "--hints", lfHints,
+      "--profile", "zerolang-leaf-v1",
+      "--solver", "none",
+    ]);
+    assert.equal(okLeafV1.status, 0, okLeafV1.stdout + okLeafV1.stderr);
+    assert.equal((JSON.parse(okLeafV1.stdout) as { profile: string }).profile, "zerolang-leaf-v1");
+
+    // 4. Direction-flag ops (cld/std), syscall, and unguarded memory reads fail verifyLeaf before VC emission
+    const trivialSpec = join(tmpDir, "trivial.spec.json");
+    writeFileSync(
+      trivialSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "x" } }],
+      }),
+      "utf8",
+    );
+    const badCases: readonly { name: string; hex: string; expectedVerifyCode: string }[] = [
+      { name: "cld", hex: "fc 48 89 f8 c3\n", expectedVerifyCode: "opcode-not-allowed" },
+      { name: "std", hex: "fd 48 89 f8 c3\n", expectedVerifyCode: "opcode-not-allowed" },
+      { name: "syscall", hex: "0f 05 c3\n", expectedVerifyCode: "opcode-not-allowed" },
+      { name: "unguarded-load", hex: "0f b6 07 c3\n", expectedVerifyCode: "illegal-memory-access" },
+    ];
+    for (const bad of badCases) {
+      const hexPath = join(tmpDir, `${bad.name}.hex`);
+      writeFileSync(hexPath, bad.hex, "utf8");
+      const res = runZero([
+        "--experimental=prove", "prove",
+        "--hex", hexPath,
+        "--spec", trivialSpec,
+        "--solver", "none",
+      ]);
+      assert.equal(res.status, 1, `${bad.name} should fail verifyLeaf`);
+      const parsed = JSON.parse(res.stdout) as { ok: boolean; verdict: string; code: string; verify_code: string };
+      assert.equal(parsed.ok, false, bad.name);
+      assert.equal(parsed.verdict, "VERIFY_FAILED", bad.name);
+      assert.equal(parsed.code, "prove-verify-failed", bad.name);
+      assert.equal(parsed.verify_code, bad.expectedVerifyCode, bad.name);
+    }
+
+    // 5. Unknown --profile fails with usage exit 2
+    const badProf = runZero([
+      "--experimental=prove", "prove",
+      "--hex", lfHex,
+      "--spec", lfSpec,
+      "--hints", lfHints,
+      "--profile", "no-such-profile",
+      "--solver", "none",
+    ]);
+    assert.equal(badProf.status, 2);
+
+    // 6. Missing z3 solver fails closed with solver-not-found (exit 1)
+    const noZ3 = runZero(
+      [
+        "--experimental=prove", "prove",
+        "--hex", lfHex,
+        "--spec", lfSpec,
+        "--hints", lfHints,
+        "--solver", "z3",
+      ],
+      { PATH: emitDir },
+    );
+    assert.equal(noZ3.status, 1);
+    const jNoZ3 = JSON.parse(noZ3.stdout) as { ok: boolean; verdict: string; code: string };
+    assert.equal(jNoZ3.ok, false);
+    assert.equal(jNoZ3.verdict, "ERROR");
+    assert.equal(jNoZ3.code, "solver-not-found");
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

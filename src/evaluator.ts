@@ -22,6 +22,7 @@ import { sourceForOffset } from "./host/source-json.ts";
 import { parseHexInput } from "./verify/parse-hex.ts";
 import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, profileById, verifyLeaf, type LeafProfile, type VerifyResult } from "./verify/index.ts";
+import { inferContract, parseContractOverrides, type ContractOverrides } from "./verify/infer-contract.ts";
 import type { JumpTableContext } from "./verify/jump-tables.ts";
 import { placedRangeProblem, resolveBundle } from "./catalog/place.ts";
 import {
@@ -494,6 +495,106 @@ function verifyCommand(args: readonly string[]): number {
   }
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return result.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+function inferContractCommand(args: readonly string[]): number {
+  const hexArg = flagValue(args, "--hex");
+  const fileArg = flagValue(args, "--file");
+  const targetArg = flagValue(args, "--target");
+  const profileArg = flagValue(args, "--profile");
+  const idArg = flagValue(args, "--id");
+  const overridesArg = flagValue(args, "--overrides");
+  const callsArg = flagValue(args, "--calls");
+  const callerVaArg = flagValue(args, "--caller-va");
+
+  if (hexArg !== null && fileArg !== null) {
+    return usageError("pass either --hex or --file, not both");
+  }
+  if (hexArg === null && fileArg === null) {
+    return usageError("infer-contract needs --hex \"<bytes>\" or --file <path>");
+  }
+
+  const target = targetArg ?? TARGET;
+  if (isKnownTarget(target) === false || isWasmTarget(target)) {
+    return usageError(`infer-contract does not support target "${target}"`);
+  }
+  const arch = archById(target) ?? DEFAULT_ARCH;
+  let profile: LeafProfile = defaultProfileForArch(arch);
+  if (profileArg !== null) {
+    const resolved = profileByIdForArch(arch, profileArg);
+    if (resolved === null) {
+      return usageError(`unknown profile "${profileArg}" for target ${target}`);
+    }
+    profile = resolved;
+  }
+
+  let text = hexArg ?? "";
+  if (fileArg !== null) {
+    const read = readRegularTextFileBounded(fileArg, MAX_CONTRACT_BYTES);
+    if (read.ok === false) {
+      return usageError(
+        read.kind === "too-large"
+          ? `hex file ${fileArg} is ${String(read.size)} bytes, past the ${String(MAX_CONTRACT_BYTES)}-byte limit`
+          : read.detail,
+      );
+    }
+    text = read.text;
+  }
+  const parsed = parseHexInput(text);
+  if (parsed.ok === false) {
+    process.stdout.write(
+      JSON.stringify(
+        { ok: false, code: parsed.error.code, message: parsed.error.message, line: parsed.error.line },
+        null,
+        2,
+      ) + "\n",
+    );
+    return EXIT_REJECTED;
+  }
+
+  let callerVa: number | null = null;
+  if (callerVaArg !== null) {
+    callerVa = parseNonNegativeInt(callerVaArg);
+    if (callerVa === null) {
+      return usageError(`invalid --caller-va value: ${callerVaArg}`);
+    }
+  }
+  let callCtx: CallContext | null = null;
+  if (callsArg !== null) {
+    const resolved = callContextOf(callsArg, callerVa);
+    if (typeof resolved === "number") return resolved;
+    callCtx = resolved;
+  }
+
+  let overrides: ContractOverrides | null = null;
+  if (overridesArg !== null) {
+    const ovRead = readRegularTextFileBounded(overridesArg, MAX_CONTRACT_BYTES);
+    if (ovRead.ok === false) {
+      return usageError(
+        ovRead.kind === "too-large"
+          ? `overrides file ${overridesArg} is ${String(ovRead.size)} bytes, past the ${String(MAX_CONTRACT_BYTES)}-byte limit`
+          : ovRead.detail,
+      );
+    }
+    const ovJson = parseJson(ovRead.text);
+    if (ovJson.ok === false) {
+      return usageError(`invalid JSON in ${overridesArg}: ${ovJson.message}`);
+    }
+    const parsedOv = parseContractOverrides(ovJson.value);
+    if (parsedOv.ok === false) {
+      return usageError(`invalid overrides in ${overridesArg}: ${parsedOv.message}`);
+    }
+    overrides = parsedOv.overrides;
+  }
+
+  const inferred = inferContract(parsed.bytes, {
+    id: idArg ?? undefined,
+    profile,
+    callCtx,
+    overrides,
+  });
+  process.stdout.write(JSON.stringify(inferred, null, 2) + "\n");
+  return inferred.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
 /**
@@ -1623,6 +1724,7 @@ export const EVALUATOR_COMMANDS: readonly string[] = [
   "verify",
   "audit",
   "verify-leaf",
+  "infer-contract",
   "verify-wasm-leaf",
   "verify-elf",
   "validate-wasm",
@@ -1659,6 +1761,10 @@ export function runEvaluator(argv: readonly string[]): number {
 
   if (command === "verify-leaf") {
     return verifyCommand(args.slice(1));
+  }
+
+  if (command === "infer-contract") {
+    return inferContractCommand(args.slice(1));
   }
 
   if (command === "verify-wasm-leaf") {

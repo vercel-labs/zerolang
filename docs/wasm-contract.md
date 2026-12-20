@@ -138,7 +138,10 @@ This build implements:
   a framed hex source, or one function body as hex.
 - The TypeScript interpreter, which steps a module with fuel, wall-clock, memory, and call-depth
   limits. `zero trace` reports every step, the call graph, memory events, and the machine at the
-  stop, and takes breakpoints, watchpoints, and a source map.
+  stop, and takes breakpoints, watchpoints, and a source map. Every wasm tool that maps an offset
+  to a line of `--source` (`trace`, `fuzz`, and `profile`) refuses a source whose bytes differ
+  from the module's at the first differing offset with `source-image-mismatch`, and a source
+  longer than the module with `source-length-mismatch`, before the module runs.
 - `fmt`, `lint`, `lint-offsets`, `offset propose`, and `pack` for a wasm32 hex source, selected by
   `--target`.
 - `fuzz` and `profile` on a native image only. Neither takes a `.wasm` module with `--wasm` in this

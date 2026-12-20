@@ -32,7 +32,7 @@ import {
   trapByteAt,
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
-import { defaultProfileForArch } from "../arch/dispatch.ts";
+import { decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
 import {
   checkReceipt,
   digestBytes,
@@ -119,7 +119,6 @@ import { runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
-import { decodeLeaf } from "../verify/decode-x64.ts";
 import { parseHexInput, type HexLine, type WordOrder } from "../verify/parse-hex.ts";
 import { parseHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { inspectImageEnvelope, type CatalogRange } from "../verify/elf.ts";
@@ -148,6 +147,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "verify",
   "audit",
   "verify-leaf",
+  "infer-contract",
   "verify-elf",
   "run-leaf",
   "trace-leaf",
@@ -1420,10 +1420,11 @@ function observeCommand(args: Args): number {
     acceptedRanges.push(spec);
   }
   const receiptArch = archById(revision.sealed.receipt.target);
+  const effectiveArch = receiptArch === null ? DEFAULT_ARCH : receiptArch;
   const acceptedProfile = profileForAbi(
     revision.sealed.receipt.abi,
-    receiptArch === null ? DEFAULT_ARCH : receiptArch,
-  ) ?? LEAF_PROFILE;
+    effectiveArch,
+  ) ?? defaultProfileForArch(effectiveArch);
 
   // The same two facts `zero lsp` shows on hover: the decoded instruction boundaries, and
   // the verifier's abstract state before each instruction. The state is solved with this
@@ -1432,16 +1433,18 @@ function observeCommand(args: Args): number {
   // range that holds a catalog placement has no leaf proof of its own, and nothing is
   // claimed for it.
   const instructions: InstructionLine[] = [];
-  const decoded = decodeLeaf(bytes);
-  if (decoded.ok) {
-    for (const insn of decoded.insns) {
-      instructions.push({
-        offset: insn.offset,
-        length: insn.length,
-        bytes_hex: insn.bytesHex,
-        op: insn.opName,
-        target: insn.branchTarget,
-      });
+  if (receiptArch !== null) {
+    const decoded = decodeForArch(receiptArch, bytes);
+    if (decoded.ok) {
+      for (const insn of decoded.insns) {
+        instructions.push({
+          offset: insn.offset,
+          length: insn.length,
+          bytes_hex: insn.bytesHex,
+          op: insn.opName,
+          target: insn.branchTarget,
+        });
+      }
     }
   }
   const report = {
