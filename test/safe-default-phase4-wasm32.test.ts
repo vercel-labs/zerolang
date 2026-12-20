@@ -646,3 +646,54 @@ test("wasm32 sub-regions: models WASI import memory reads and writes and refuses
     true,
   );
 });
+
+test("wasm32 bulk/WASI ranges: refuses symbolic pointer parameter passed as byte length to random_get, memory.fill, and memory.copy", () => {
+  const splitRegions: WasmMemorySubRegion[] = [
+    { name: "rodata", base: 0, size: 1024, access: "read" },
+    { name: "scratch", base: 1024, size: 1024, access: "read_write" },
+  ];
+
+  // 1. Exported (ptr: i32, len: i32) -> () calling random_get(1024, ptr)
+  // param 0 is tagged `kind: "ptr"` with relative offset [0, 0], NOT absolute length 0!
+  const typeSec = section(1, vec([encodeFuncType([I32, I32], [I32]), encodeFuncType([I32, I32], [])]));
+  const importSec = section(
+    2,
+    vec([[...encodeStr("wasi_snapshot_preview1"), ...encodeStr("random_get"), 0x00, 0x00]]),
+  );
+  const funcSec = section(3, [0x01, 0x01]);
+  const memSec = section(5, vec([[0x01, 0x01, 0x01]]));
+  const exportSec = section(7, vec([[...encodeStr("run"), 0x00, 0x01]]));
+  const randPtrLenBody = encodeCodeBody([], [0x41, ...sleb(1040), 0x20, 0x00, 0x10, 0x00, 0x1a]);
+  const randPtrLenMod = buildModule([typeSec, importSec, funcSec, memSec, exportSec, section(10, vec([randPtrLenBody]))]);
+  const resRand = verifyWasmModuleLeaf(randPtrLenMod, {
+    profile: WASM32_WASI_PROFILE,
+    memorySubRegions: splitRegions,
+    skipOracle: true,
+  });
+  assert.equal(resRand.ok, false, "random_get with symbolic ptr parameter as length must fail closed");
+  assert.equal(resRand.code, "memory-out-of-bounds");
+
+  // 2. memory.fill(1040, 0x55, ptr) in (ptr: i32, len: i32) -> (i32)
+  const fillPtrLen = [0x00, 0x41, ...sleb(1040), 0x41, 0x55, 0x20, 0x00, 0xfc, 0x0b, 0x00, 0x41, 0x00, 0x0b];
+  const resFill = verifyWasmLeaf(fillPtrLen, {
+    profile: WASM32_SIMD_PROFILE,
+    signature: { params: ["i32", "i32"], results: ["i32"] },
+    memoryPages: 1,
+    memorySubRegions: splitRegions,
+    skipOracle: true,
+  });
+  assert.equal(resFill.ok, false, "memory.fill with symbolic ptr parameter as length must fail closed");
+  assert.equal(resFill.code, "memory-out-of-bounds");
+
+  // 3. memory.copy(1040, 0, ptr) in (ptr: i32, len: i32) -> (i32)
+  const copyPtrLen = [0x00, 0x41, ...sleb(1040), 0x41, 0x00, 0x20, 0x00, 0xfc, 0x0a, 0x00, 0x00, 0x41, 0x00, 0x0b];
+  const resCopy = verifyWasmLeaf(copyPtrLen, {
+    profile: WASM32_SIMD_PROFILE,
+    signature: { params: ["i32", "i32"], results: ["i32"] },
+    memoryPages: 1,
+    memorySubRegions: splitRegions,
+    skipOracle: true,
+  });
+  assert.equal(resCopy.ok, false, "memory.copy with symbolic ptr parameter as length must fail closed");
+  assert.equal(resCopy.code, "memory-out-of-bounds");
+});

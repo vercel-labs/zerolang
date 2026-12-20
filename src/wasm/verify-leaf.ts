@@ -830,7 +830,7 @@ function checkSubRegionRange(
   if (subRegions.length === 0) return null;
   for (let i = 0; i < subRegions.length; i++) {
     const r = subRegions[i]!;
-    if (lo >= r.base && hi <= r.base + r.size) {
+    if (lo >= r.base && lo < r.base + r.size && hi <= r.base + r.size) {
       if (isWrite && r.access !== "read_write") {
         return {
           code: "memory-region-violation",
@@ -962,10 +962,19 @@ function checkBulkMemoryRange(
       invariant: "type-safety",
     };
   }
-  if (count.kind === "top") {
+  if (count.kind !== "int" && count.kind !== "len") {
     return {
       code: "memory-out-of-bounds",
-      message: `${insn.mnemonic} length is unbounded`,
+      message: `${insn.mnemonic} length must be a non-pointer value with a proven upper bound`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+  if (count.lo < 0 || count.hi < count.lo) {
+    return {
+      code: "memory-out-of-bounds",
+      message: `${insn.mnemonic} length bound is invalid`,
       offset: insn.offset,
       bytesHex: insn.bytesHex,
       invariant: "memory-bounds",
@@ -993,6 +1002,15 @@ function checkBulkMemoryRange(
     };
   }
   if (base.kind === "int" || base.kind === "len") {
+    if (base.lo < 0 || base.hi < base.lo) {
+      return {
+        code: "memory-out-of-bounds",
+        message: `${insn.mnemonic} base address bound is invalid`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
     const startAddr = base.lo;
     const endAddr = base.hi + count.hi;
     if (endAddr > U32_MAX) {
