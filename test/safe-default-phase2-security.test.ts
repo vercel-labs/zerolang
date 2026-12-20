@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { parseSourceUnsafeMarkers } from "../src/audit/exceptions.ts";
 import { digestBytes } from "../src/receipt/receipt.ts";
 import { deriveAllowedSyscalls } from "../src/verify/syscalls.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, readHexFile, runCli } from "./harness.ts";
 
 function fresh(prefix: string = "zerolang-p2-sec-"): string {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -596,7 +596,7 @@ test("repro 9: zero verify and verify-elf re-verify placed catalog bundles inste
       id: string;
       version: string;
     };
-    const code = readFileSync(join(bundleDir, "x86_64", "code.bin"));
+    const code = readHexFile(join(bundleDir, "x86_64", "code.hex"));
 
     const dir = fresh("zerolang-sec-cat-refused-");
     assert.equal(
@@ -655,7 +655,7 @@ test("repro 9: zero verify and verify-elf re-verify placed catalog bundles inste
     id: string;
     version: string;
   };
-  const badCode = readFileSync(join(badBundleDir, "x86_64", "code.bin"));
+  const badCode = readHexFile(join(badBundleDir, "x86_64", "code.hex"));
   const elfProj = JSON.parse(readFileSync(join(elfDir, "project.json"), "utf8")) as {
     ranges: {
       range_id: string;

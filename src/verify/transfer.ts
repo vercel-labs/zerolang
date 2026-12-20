@@ -876,6 +876,15 @@ function transferAluArm64(state: FlowState, insn: DecodedInsn, arch: ArchDescrip
   writeReg(state, insn.dstReg, insn.dstSubReg, result, arch);
 }
 
+export function isReturnInsn(insn: DecodedInsn): boolean {
+  return (
+    insn.opClass === "ret" ||
+    insn.opName === "ret" ||
+    insn.opName === "retaa" ||
+    insn.opName === "retab"
+  );
+}
+
 function transferInsnArm64(
   state: FlowState,
   insn: DecodedInsn,
@@ -891,7 +900,32 @@ function transferInsnArm64(
 
   const op = insn.opName;
 
-  if (op === "ret" || op === "nop" || insn.opClass === "jmp" || insn.opClass === "jcc" || insn.opClass === "cmp" || insn.opClass === "test") {
+  if (insn.opClass === "pac") {
+    for (let i = 0; i < insn.writesRegs.length; i++) {
+      const written = insn.writesRegs[i] as string;
+      const idx = archGprIndex(arch, written);
+      if (idx < 0) continue;
+      const cur = getRegIdx(state, idx);
+      // Preserve only the untouched link-register entry identity (`saved` x30) needed for
+      // callee-saved return checks; clear all integer/pointer facts on any written register.
+      if (archNormalizeReg(arch, written) === "x30" && cur.tag === "saved" && cur.origReg === idx) {
+        continue;
+      }
+      state.regs[idx] = topVal();
+      markWritten(state, idx);
+    }
+    return null;
+  }
+
+  if (
+    isReturnInsn(insn) ||
+    op === "nop" ||
+    insn.opClass === "bti" ||
+    insn.opClass === "jmp" ||
+    insn.opClass === "jcc" ||
+    insn.opClass === "cmp" ||
+    insn.opClass === "test"
+  ) {
     return null;
   }
 
@@ -1529,7 +1563,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
-  if (op === "ret") {
+  if (isReturnInsn(insn)) {
     return null;
   }
 
@@ -2218,7 +2252,7 @@ export function applyInsn(
     };
   }
 
-  if (insn.opName === "ret") {
+  if (isReturnInsn(insn)) {
     for (const name of profile.calleeSaved) {
       const idx = archGprIndex(arch, name);
       const value = getRegIdx(next, idx);
@@ -2249,7 +2283,7 @@ export function applyInsn(
     }
   }
 
-  if (insn.opName === "ret") {
+  if (isReturnInsn(insn)) {
     const locals = next.frame.rspOffset - next.frame.pushes * 8;
     if (next.frame.rspOffset !== 0 || next.frame.pushes !== 0) {
       return {
@@ -2969,7 +3003,7 @@ export function solveFlow(
     }
     const out = applied.state;
 
-    if (insn.opClass === "ret") {
+    if (isReturnInsn(insn)) {
       continue;
     }
 
@@ -3058,7 +3092,7 @@ function stepOutEdges(
   emit: (to: number, edgeState: FlowState) => boolean,
 ): boolean {
   const insn = insns[index] as DecodedInsn;
-  if (insn.opClass === "ret") {
+  if (isReturnInsn(insn)) {
     return true;
   }
   if (insn.opClass === "jcc" && insn.condition !== null) {

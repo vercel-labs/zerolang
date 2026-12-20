@@ -9,9 +9,11 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { test } from "node:test";
 
+import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
 import {
   analyze,
   applyChange,
+  archForDocument,
   byteSpanOf,
   codeActionsAt,
   definitionAt,
@@ -23,7 +25,7 @@ import {
   type Position,
 } from "../src/lsp/handlers.ts";
 import { encodeFrame, readFrame } from "../src/lsp/protocol.ts";
-import { cli, packageJson, ROOT } from "./harness.ts";
+import { cli, packageJson, ROOT, runCli } from "./harness.ts";
 
 /** A leaf that verifies: a countdown loop that counts newlines. */
 const COUNTED = [
@@ -414,9 +416,9 @@ type Session = {
 };
 
 /** One `zero lsp` process, with the framing handled on the test's side. */
-function startServer(): Session {
+function startServer(extraArgs: readonly string[] = []): Session {
   const { file, prefix } = cli();
-  const child = spawn(file, [...prefix, "lsp"], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(file, [...prefix, "lsp", ...extraArgs], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
   const queue: Message[] = [];
   const waiters: ((message: Message) => void)[] = [];
   let buffer: Buffer = Buffer.alloc(0);
@@ -871,5 +873,165 @@ test("responses larger than the stdout pipe buffer drain cleanly before the next
     assert.equal(await server.closed, 0);
   } finally {
     server.stop();
+  }
+});
+
+const ARM64_COUNTED = [
+  "0000: 02 00 80 d2 ; movz x2, #0",
+  "0004: e1 00 00 b4 ; cbz x1, done",
+  "0008: 03 14 40 38 ; loop: ldrb w3, [x0], #1",
+  "000c: 7f 28 00 71 ; cmp w3, #0x0a",
+  "0010: 41 00 00 54 ; b.ne skip",
+  "0014: 42 04 00 91 ; add x2, x2, #1",
+  "0018: 21 04 00 f1 ; skip: subs x1, x1, #1",
+  "001c: 61 ff ff 54 ; b.ne loop",
+  "0020: e0 03 02 aa ; done: mov x0, x2",
+  "0024: c0 03 5f d6 ; ret",
+  "",
+].join("\n");
+
+test("linux-aarch64 LSP handlers produce diagnostics, hover with flow state, rebased targets, labels, and 4-byte code actions", () => {
+  const armUri = "file:///arm64-counted.hex";
+  // Clean arm64 leaf: 0 diagnostics.
+  assert.deepEqual(diagnosticsFor(ARM64_COUNTED, armUri, AARCH64_ARCH), []);
+
+  // Disallowed svc #0 produces verifier diagnostic at the refused byte.
+  const badSvc = "0000: 01 00 00 d4 ; svc #0\n0004: c0 03 5f d6 ; ret\n";
+  const svcDiags = diagnosticsFor(badSvc, armUri, AARCH64_ARCH);
+  assert.equal(svcDiags.length, 1);
+  assert.equal(svcDiags[0]?.code, "opcode-not-allowed");
+  assert.equal(svcDiags[0]?.range.start.line, 0);
+
+  // Branch target mismatch on arm64 cbz is caught by branch-bytes + lint-offsets.
+  const badBranch = [
+    "0000: e1 00 00 b4 ; cbz x1, done",
+    "0004: c0 03 5f d6 ; done: ret",
+    "",
+  ].join("\n");
+  const branchDiags = diagnosticsFor(badBranch, armUri, AARCH64_ARCH);
+  assert.ok(branchDiags.some((d) => d.code === "branch-target-mismatch"), JSON.stringify(branchDiags));
+
+  // Hover on cbz decodes arm64 mnemonic + operands + verifier state before the instruction.
+  const h = hoverAt(ARM64_COUNTED, armUri, { line: 1, character: 8 }, AARCH64_ARCH);
+  assert.notEqual(h, null);
+  assert.match(h?.contents.value ?? "", /`cbz x1, 0x20`/);
+  assert.match(h?.contents.value ?? "", /bytes e1 00 00 b4 at offset 4 \(4 bytes\), line 2/);
+  assert.match(h?.contents.value ?? "", /verifier state before this instruction:/);
+
+  // Hover on a branch inside a second code span (after data) rebases the target operand.
+  const twoSpans = [
+    "0000: ; data:",
+    "0000: 00 00 00 00 00 00 00 00",
+    "0008: ; code:",
+    "0008: 41 00 00 b4 ; cbz x1, done",
+    "000c: 1f 20 03 d5 ; nop",
+    "0010: c0 03 5f d6 ; done: ret",
+    "",
+  ].join("\n");
+  const h2 = hoverAt(twoSpans, armUri, { line: 3, character: 8 }, AARCH64_ARCH);
+  assert.notEqual(h2, null);
+  assert.match(h2?.contents.value ?? "", /`cbz x1, 0x10`/);
+
+  // Definition and references on arm64 labels.
+  const def = definitionAt(ARM64_COUNTED, armUri, { line: 1, character: 29 }, AARCH64_ARCH);
+  assert.notEqual(def, null);
+  assert.equal(def?.range.start.line, 8);
+  const refs = referencesAt(ARM64_COUNTED, armUri, { line: 7, character: 26 }, true, AARCH64_ARCH);
+  assert.equal(refs.length, 2);
+
+  // Code actions use 4-byte AArch64 deltas only.
+  const actions = codeActionsAt(
+    ARM64_COUNTED,
+    armUri,
+    { start: { line: 3, character: 6 }, end: { line: 3, character: 17 } },
+    AARCH64_ARCH,
+  );
+  const deltas = actions.map((a) => a.command.arguments[0]?.delta);
+  assert.deepEqual(deltas, [-4, 4, 8]);
+
+  // Document header `; target: linux-aarch64` selects arm64 explicitly.
+  assert.equal(archForDocument("; target: linux-aarch64\n" + ARM64_COUNTED).id, "linux-aarch64");
+  assert.equal(archForDocument(COUNTED).id, "linux-x86_64");
+});
+
+test("zero lsp --target linux-aarch64 and initializationOptions.target work over stdio", async () => {
+  // Negative CLI check: unknown --target exits 2.
+  const badTarget = runCli(["lsp", "--target", "mips64"]);
+  assert.equal(badTarget.status, 2);
+
+  // 1. CLI --target linux-aarch64
+  const server = startServer(["--target", "linux-aarch64"]);
+  try {
+    const uri = "file:///arm64-cli.hex";
+    server.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+    const init = await server.receive();
+    assert.equal(init["id"], 1);
+    assert.ok(init["result"] !== undefined);
+
+    server.send({
+      jsonrpc: "2.0",
+      method: "textDocument/didOpen",
+      params: { textDocument: { uri, languageId: "zerolang", version: 1, text: ARM64_COUNTED } },
+    });
+    const pub = await server.receive();
+    assert.equal(pub["method"], "textDocument/publishDiagnostics");
+    assert.deepEqual((pub["params"] as Message)["diagnostics"], []);
+
+    server.send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "textDocument/hover",
+      params: { textDocument: { uri }, position: { line: 1, character: 8 } },
+    });
+    const hover = await server.receive();
+    assert.equal(hover["id"], 2);
+    const val = String(((hover["result"] as Message)["contents"] as Message)["value"]);
+    assert.match(val, /`cbz x1, 0x20`/);
+
+    server.send({ jsonrpc: "2.0", id: 3, method: "shutdown", params: null });
+    await server.receive();
+    server.send({ jsonrpc: "2.0", method: "exit", params: null });
+    assert.equal(await server.closed, 0);
+  } finally {
+    server.stop();
+  }
+
+  // 2. initializationOptions.target (and negative unknown target -> -32602)
+  const server2 = startServer();
+  try {
+    server2.send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { initializationOptions: { target: "no-such-arch" } },
+    });
+    const badInit = await server2.receive();
+    assert.equal((badInit["error"] as Message)["code"], -32602);
+
+    server2.send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "initialize",
+      params: { initializationOptions: { target: "linux-aarch64" } },
+    });
+    const okInit = await server2.receive();
+    assert.equal(okInit["id"], 2);
+    assert.ok(okInit["result"] !== undefined);
+
+    const uri2 = "file:///arm64-init.hex";
+    server2.send({
+      jsonrpc: "2.0",
+      method: "textDocument/didOpen",
+      params: { textDocument: { uri: uri2, languageId: "zerolang", version: 1, text: ARM64_COUNTED } },
+    });
+    const pub2 = await server2.receive();
+    assert.deepEqual((pub2["params"] as Message)["diagnostics"], []);
+
+    server2.send({ jsonrpc: "2.0", id: 3, method: "shutdown", params: null });
+    await server2.receive();
+    server2.send({ jsonrpc: "2.0", method: "exit", params: null });
+    assert.equal(await server2.closed, 0);
+  } finally {
+    server2.stop();
   }
 });

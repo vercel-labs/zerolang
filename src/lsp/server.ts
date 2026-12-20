@@ -20,7 +20,9 @@
  * request whose params this server cannot read is -32602.
  */
 import { readSync, writeSync } from "node:fs";
+import { archById, DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import {
+  archForDocument,
   codeActionsAt,
   diagnosticsFor,
   applyChange,
@@ -57,7 +59,12 @@ import {
 export type ServerState = {
   documents: Map<string, Document>;
   shutdownRequested: boolean;
+  arch?: ArchDescriptor;
 };
+
+function serverArch(state: ServerState): ArchDescriptor {
+  return state.arch ?? DEFAULT_ARCH;
+}
 
 export type Writer = (payload: string) => void;
 
@@ -235,7 +242,8 @@ function publishFor(state: ServerState, uri: string, write: Writer): void {
     })));
     return;
   }
-  const diagnostics = diagnosticsFor(document.text, uri).map(diagnosticJson);
+  const docArch = archForDocument(document.text, serverArch(state));
+  const diagnostics = diagnosticsFor(document.text, uri, docArch).map(diagnosticJson);
   write(JSON.stringify(notification("textDocument/publishDiagnostics", {
     uri,
     version: document.version,
@@ -286,6 +294,15 @@ export function handleMessage(
 
   if (hasId) {
     if (method === "initialize") {
+      const initOpts = field(params, "initializationOptions");
+      const targetName = stringField(initOpts, "target");
+      if (targetName !== null) {
+        const resolved = archById(targetName);
+        if (resolved === null) {
+          return fail(INVALID_PARAMS, "unknown target: " + targetName);
+        }
+        state.arch = resolved;
+      }
       write(JSON.stringify(resultResponse(id, initializeResult(version))));
       return null;
     }
@@ -301,7 +318,9 @@ export function handleMessage(
         return fail(INVALID_PARAMS, "hover needs a textDocument uri and a position");
       }
       const document = state.documents.get(uri);
-      const hover = document === undefined ? null : hoverAt(document.text, uri, position);
+      const hover = document === undefined
+        ? null
+        : hoverAt(document.text, uri, position, archForDocument(document.text, serverArch(state)));
       write(JSON.stringify(resultResponse(id, hover === null ? null : hoverJson(hover))));
       return null;
     }
@@ -312,7 +331,9 @@ export function handleMessage(
         return fail(INVALID_PARAMS, "definition needs a textDocument uri and a position");
       }
       const document = state.documents.get(uri);
-      const location = document === undefined ? null : definitionAt(document.text, uri, position);
+      const location = document === undefined
+        ? null
+        : definitionAt(document.text, uri, position, archForDocument(document.text, serverArch(state)));
       write(JSON.stringify(resultResponse(id, location === null ? null : locationJson(location))));
       return null;
     }
@@ -328,7 +349,13 @@ export function handleMessage(
       const includeDeclaration = typeof declared === "boolean" ? declared : true;
       const locations = document === undefined
         ? []
-        : referencesAt(document.text, uri, position, includeDeclaration).map(locationJson);
+        : referencesAt(
+            document.text,
+            uri,
+            position,
+            includeDeclaration,
+            archForDocument(document.text, serverArch(state)),
+          ).map(locationJson);
       write(JSON.stringify(resultResponse(id, locations)));
       return null;
     }
@@ -341,7 +368,8 @@ export function handleMessage(
       const document = state.documents.get(uri);
       const actions: JsonValue[] = [];
       if (document !== undefined) {
-        for (const action of codeActionsAt(document.text, uri, range)) {
+        const docArch = archForDocument(document.text, serverArch(state));
+        for (const action of codeActionsAt(document.text, uri, range, docArch)) {
           actions.push(codeActionJson(action));
         }
       }
@@ -360,7 +388,8 @@ export function handleMessage(
         return fail(INVALID_PARAMS, "offsetPreview takes {uri, at, old_length} and a delta or new_hex");
       }
       const document = state.documents.get(request.uri);
-      const answer = offsetPreviewAt(document === undefined ? null : document.text, request);
+      const docArch = document === undefined ? serverArch(state) : archForDocument(document.text, serverArch(state));
+      const answer = offsetPreviewAt(document === undefined ? null : document.text, request, docArch);
       write(JSON.stringify(resultResponse(id, previewJson(answer))));
       write(JSON.stringify(notification("window/showMessage", {
         type: 3,
@@ -449,8 +478,8 @@ function parseBody(body: string): JsonObject | null {
  * Serves the process's stdin and stdout until an `exit` notification or the end of input.
  * One process-wide server, started once by the `lsp` command.
  */
-export function runLspServer(version: string): number {
-  const state: ServerState = { documents: new Map<string, Document>(), shutdownRequested: false };
+export function runLspServer(version: string, arch: ArchDescriptor = DEFAULT_ARCH): number {
+  const state: ServerState = { documents: new Map<string, Document>(), shutdownRequested: false, arch };
   let buffer: Buffer = Buffer.alloc(0);
 
   const write: Writer = (payload: string) => {

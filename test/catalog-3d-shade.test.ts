@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
 
 type ShadeSpec = {
   id: string;
@@ -35,7 +35,7 @@ test("PR 9: all 8 shade/ bundles pass catalog validate and catalog verify", () =
     const vRep = JSON.parse(valRes.stdout) as { ok: boolean; codeBytes: number; checkedFiles: number };
     assert.equal(vRep.ok, true, spec.id);
     assert.equal(vRep.codeBytes, spec.expectedBytes, spec.id);
-    assert.equal(vRep.checkedFiles, spec.hasRodata ? 8 : 7, spec.id);
+    assert.equal(vRep.checkedFiles, spec.hasRodata ? 7 : 6, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
     assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
@@ -50,10 +50,8 @@ test("PR 9: tampered sky_nishita x86_64/rodata.bin fails closed with catalog-dig
   try {
     const copy = join(scratch, "sky_nishita");
     cpSync(join(ROOT, "catalog/shade/sky_nishita@0.0.0"), copy, { recursive: true });
-    const roPath = join(copy, "x86_64", "rodata.bin");
-    const data = Buffer.from(readFileSync(roPath));
-    data[0] = (data[0] as number) ^ 0xff;
-    writeFileSync(roPath, data);
+    const roPath = join(copy, "x86_64", "rodata.hex");
+    writeFileSync(roPath, readFileSync(roPath, "utf8") + "\n; tampered\n", "utf8");
 
     const valRes = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(valRes.status, 1);
@@ -381,7 +379,9 @@ for alpha in (0.05, 0.2, 0.5, 0.9):
 
 print("ALL_PR9_ORACLES_OK")
 `;
-  const res = spawnSync("python3", ["-c", pyScript, ROOT], { encoding: "utf8" });
+  const res = withTempDecodedCatalog((tempRoot) =>
+    spawnSync("python3", ["-c", pyScript, tempRoot], { encoding: "utf8" }),
+  );
   assert.equal(res.status, 0, `python oracle failed:\n${res.stdout}\n${res.stderr}`);
   assert.match(res.stdout, /ALL_PR9_ORACLES_OK/);
 });

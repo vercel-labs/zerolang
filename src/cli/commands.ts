@@ -98,6 +98,7 @@ import {
 import {
   findTemplate,
   TEMPLATES,
+  templatesForArch,
   templateEnvelope,
   templateHeader,
   templateLeaf,
@@ -221,7 +222,7 @@ export const USAGE = [
   "  zero fmt  --file <path> [--check]       rewrite a hex source in canonical form",
   "  zero lint --file <path> [--base <hex>] [--json]",
   "                                          check rulers, branches, comments, and encodings",
-  "  zero lsp                                serve diagnostics, hover, and labels over stdio",
+  "  zero lsp [--target <target>]           serve diagnostics, hover, and labels over stdio",
   "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
   "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
   "  zero catalog place --project <dir> --bundle <dir> --range <id>",
@@ -1037,7 +1038,16 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
     };
   }
 
-  const template: Template | null = findTemplate(templateName);
+  let template: Template | null = findTemplate(templateName, archById(target) ?? DEFAULT_ARCH);
+  if (template === null) {
+    for (let i = 0; i < TEMPLATES.length; i++) {
+      const candidate = TEMPLATES[i] as Template;
+      if (candidate.name === templateName) {
+        template = candidate;
+        break;
+      }
+    }
+  }
   if (template === null) {
     const wasmTpl: WasmTemplate | null = findWasmTemplate(templateName);
     if (wasmTpl === null) {
@@ -1096,8 +1106,8 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
       template: wasmTpl.name,
     };
   }
-  if (targetFlag !== null && target !== TARGET) {
-    usageError("--template " + template.name + " targets " + TARGET + "; do not pass --target " + target + " with it");
+  if (targetFlag !== null && target !== template.target) {
+    usageError("--template " + template.name + " targets " + template.target + "; do not pass --target " + target + " with it");
     return { ok: false, status: EXIT_USAGE };
   }
   if (abiFlag !== null) {
@@ -1597,8 +1607,17 @@ function offsetNumber(text: string): number | null {
 }
 
 /** `zero lsp`: the stdio server runs until its client sends `exit` or closes the input. */
-function lspCommand(): number {
-  return runLspServer(VERSION);
+function lspCommand(args: Args): number {
+  const target = flagValue(args, "target");
+  let arch: ArchDescriptor = DEFAULT_ARCH;
+  if (target !== null) {
+    const resolved = archById(target);
+    if (resolved === null) {
+      return usageError("unknown target: " + target + " (supported: linux-x86_64, linux-aarch64)");
+    }
+    arch = resolved;
+  }
+  return runLspServer(VERSION, arch);
 }
 
 function editCommand(args: Args): number {
@@ -3115,9 +3134,16 @@ export function runCli(argv: readonly string[]): number {
   // first project needs no flag beyond its directory.
   if (command === "new") {
     if (flagValue(parsed, "template") === null && flagValues(parsed, "range").length === 0) {
-      const first = TEMPLATES[0];
+      const reqTarget = flagValue(parsed, "target");
+      const reqArch = reqTarget !== null ? archById(reqTarget) : DEFAULT_ARCH;
+      const pool = reqArch !== null ? templatesForArch(reqArch) : [];
+      const first = pool[0];
       if (first === undefined) {
-        return usageError("this build ships no template; use zero create --range and --leaf");
+        return usageError(
+          "this build ships no template for target " +
+            String(reqTarget ?? TARGET) +
+            "; use zero create --range and --leaf",
+        );
       }
       parsed.flags.push({ name: "template", value: first.name });
     }
@@ -3127,7 +3153,7 @@ export function runCli(argv: readonly string[]): number {
   if (command === "lint-offsets") return lintOffsetsCommand(parsed);
   if (command === "fmt") return runFmt(args.slice(1));
   if (command === "lint") return runLint(args.slice(1));
-  if (command === "lsp") return lspCommand();
+  if (command === "lsp") return lspCommand(parsed);
   if (command === "edit") return editCommand(parsed);
   if (command === "write") return writeCommand(parsed);
   if (command === "test") return testCommand(parsed);

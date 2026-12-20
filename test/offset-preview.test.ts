@@ -10,7 +10,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { PREVIEW_DELTAS, previewLengthChanges, relocatedReport, type DeltaPreview } from "../src/offset/preview.ts";
+import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
+import { PREVIEW_DELTAS, PREVIEW_DELTAS_ARM64, previewDeltasForArch, previewLengthChanges, relocatedReport, type DeltaPreview } from "../src/offset/preview.ts";
 import { proposeOffsets, type RelocatedField } from "../src/offset/propose.ts";
 
 /** A leaf that verifies: a countdown loop that counts newlines. */
@@ -170,6 +171,40 @@ test("the default set covers changes either way and skips zero", () => {
   assert.deepEqual(deltas, [-4, -2, -1, 1, 2, 4]);
   assert.equal(result.at, 13);
   assert.equal(result.old_length, 2);
+});
+
+test("linux-aarch64 length-change previews use 4-byte deltas and match offset propose", () => {
+  const countLeaf =
+    "02 00 80 d2 e1 00 00 b4 03 14 40 38 7f 28 00 71 41 00 00 54 42 04 00 91 21 04 00 f1 61 ff ff 54 e0 03 02 aa c0 03 5f d6";
+  const deltas = previewDeltasForArch(AARCH64_ARCH);
+  assert.deepEqual(deltas, PREVIEW_DELTAS_ARM64);
+  const res = previewLengthChanges(
+    {
+      bytes: bytesOf(countLeaf),
+      at: 0x0c,
+      old_length: 4,
+      deltas,
+      outside_shifts: false,
+    },
+    AARCH64_ARCH,
+  );
+  assert.equal(res.ok, true);
+  const plus4 = res.previews.find((p) => p.delta === 4);
+  assert.ok(plus4 !== undefined && plus4.ok);
+  const prop = proposeOffsets(
+    {
+      bytes: bytesOf(countLeaf),
+      at: 0x0c,
+      expected: bytesOf("7f 28 00 71"),
+      replacement: bytesOf("1f 20 03 d5 7f 28 00 71"),
+      outside_shifts: false,
+    },
+    AARCH64_ARCH,
+  );
+  assert.equal(prop.ok, true);
+  if (prop.ok && plus4.ok) {
+    assert.deepEqual(plus4.relocated, prop.proposal.relocated);
+  }
 });
 
 test("a report moves every offset by the caller's base", () => {

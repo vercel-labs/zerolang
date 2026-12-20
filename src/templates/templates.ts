@@ -24,7 +24,7 @@
  * and exits with `exit_group(0)`. Uncovered executable bytes inside `[0x1000, 0x1400)` are
  * `0xCC` trap padding.
  */
-import { DEFAULT_ARCH, X86_64_ARCH, type ArchDescriptor, type ArchId } from "../arch/descriptor.ts";
+import { AARCH64_ARCH, DEFAULT_ARCH, X86_64_ARCH, type ArchDescriptor, type ArchId } from "../arch/descriptor.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 
 export type Template = {
@@ -297,6 +297,87 @@ const ELF64_PIE_CET_ENVELOPE =
   "0090: b8 e7 00 00 00       ; mov eax, 231\n" +
   "0095: 0f 05                ; syscall ; exit_group";
 
+/**
+ * The AArch64 starter leaf returns the input length: `mov x0, x1` then `ret`.
+ */
+const ELF64_ARM64_LEAF = [
+  "0000: e0 03 01 aa      ; mov x0, x1  ; x0 = len",
+  "0004: c0 03 5f d6      ; ret",
+].join("\n");
+
+/**
+ * The first 0x120 bytes of the Linux AArch64 static PIE ELF64 image (`elf64-pie-arm64`),
+ * identical in segment layout to `elf64-pie` with `e_machine = 183 (0x00b7, EM_AARCH64)`.
+ */
+const ELF64_ARM64_HEADER = [
+  "0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; magic, class 2, LSB, current",
+  "0010: 03 00 b7 00 01 00 00 00 00 10 00 00 00 00 00 00  ; ET_DYN, aarch64, entry 0x1000",
+  "0020: 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; phoff 0x40, no sections",
+  "0030: 00 00 00 00 40 00 38 00 04 00 40 00 00 00 00 00  ; ehsize 64, phentsize 56, phnum 4",
+  "0040: 01 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00  ; PH0: PT_LOAD, R, offset 0",
+  "0050: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; vaddr 0x0, paddr 0x0",
+  "0060: 20 01 00 00 00 00 00 00 20 01 00 00 00 00 00 00  ; filesz 0x120, memsz 0x120",
+  "0070: 00 10 00 00 00 00 00 00 01 00 00 00 05 00 00 00  ; align 0x1000 | PH1: PT_LOAD, RX",
+  "0080: 00 10 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; offset 0x1000, vaddr 0x1000",
+  "0090: 00 10 00 00 00 00 00 00 00 04 00 00 00 00 00 00  ; paddr 0x1000, filesz 0x400",
+  "00a0: 00 04 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; memsz 0x400, align 0x1000",
+  "00b0: 01 00 00 00 06 00 00 00 00 20 00 00 00 00 00 00  ; PH2: PT_LOAD, RW, offset 0x2000",
+  "00c0: 00 20 00 00 00 00 00 00 00 20 00 00 00 00 00 00  ; vaddr 0x2000, paddr 0x2000",
+  "00d0: 00 00 00 00 00 00 00 00 00 20 00 00 00 00 00 00  ; filesz 0x0, memsz 0x2000",
+  "00e0: 00 10 00 00 00 00 00 00 51 e5 74 64 06 00 00 00  ; align 0x1000 | PH3: PT_GNU_STACK, RW",
+  "00f0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; offset 0, vaddr 0",
+  "0100: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; paddr 0, filesz 0",
+  "0110: 00 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00  ; memsz 0, align 0x10",
+].join("\n");
+
+/**
+ * The pinned v1 Linux AArch64 static PIE startup envelope (160 bytes), authored instruction
+ * by instruction. Matches `ARM64_PIE_ENVELOPE_HEX` and `ARM64_PIE_ENVELOPE_SHA256` in
+ * `src/verify/elf.ts`.
+ */
+const ELF64_ARM64_PIE_ENVELOPE = [
+  "0000: 00 00 80 d2 ; movz x0, #0",
+  "0004: e1 7f 00 10 ; adr x1, +0xffc ; stdin buf at +0x1000",
+  "0008: 02 00 82 d2 ; movz x2, #4096",
+  "000c: e8 07 80 d2 ; movz x8, #63 ; __NR_read",
+  "0010: 01 00 00 d4 ; svc #0",
+  "0014: e1 03 00 aa ; mov x1, x0",
+  "0018: 1f 00 00 f1 ; cmp x0, #0",
+  "001c: 4a 00 00 54 ; b.ge +8",
+  "0020: 01 00 80 d2 ; movz x1, #0",
+  "0024: e0 7e 00 10 ; adr x0, +0xfdc ; stdin buf at +0x1000",
+  "0028: 36 00 00 94 ; bl +0xd8 ; leaf_main at +0x100",
+  "002c: f3 03 00 aa ; mov x19, x0",
+  "0030: 14 00 80 d2 ; movz x20, #0",
+  "0034: 7f 02 00 f1 ; cmp x19, #0",
+  "0038: 6a 00 00 54 ; b.ge +12",
+  "003c: f3 03 13 cb ; neg x19, x19",
+  "0040: 34 00 80 d2 ; movz x20, #1",
+  "0044: f5 3d 01 10 ; adr x21, +0x27bc ; out end at +0x2800",
+  "0048: 49 01 80 52 ; movz w9, #0x0a",
+  "004c: a9 02 00 39 ; strb w9, [x21]",
+  "0050: f6 03 15 aa ; mov x22, x21",
+  "0054: 4a 01 80 d2 ; movz x10, #10",
+  "0058: 6b 0a ca 9a ; udiv x11, x19, x10",
+  "005c: 6c cd 0a 9b ; msub x12, x11, x10, x19",
+  "0060: 8c c1 00 11 ; add w12, w12, #0x30",
+  "0064: ac fe 1f 38 ; strb w12, [x21, #-1]!",
+  "0068: f3 03 0b aa ; mov x19, x11",
+  "006c: 73 ff ff b5 ; cbnz x19, -20",
+  "0070: 74 00 00 b4 ; cbz x20, +12",
+  "0074: a9 05 80 52 ; movz w9, #0x2d",
+  "0078: a9 fe 1f 38 ; strb w9, [x21, #-1]!",
+  "007c: 20 00 80 d2 ; movz x0, #1",
+  "0080: e1 03 15 aa ; mov x1, x21",
+  "0084: c2 02 15 cb ; sub x2, x22, x21",
+  "0088: 42 04 00 91 ; add x2, x2, #1",
+  "008c: 08 08 80 d2 ; movz x8, #64 ; __NR_write",
+  "0090: 01 00 00 d4 ; svc #0",
+  "0094: 00 00 80 d2 ; movz x0, #0",
+  "0098: c8 0b 80 d2 ; movz x8, #94 ; __NR_exit_group",
+  "009c: 01 00 00 d4 ; svc #0",
+].join("\n");
+
 export const TEMPLATES: readonly Template[] = [
   {
     name: "elf64-pie",
@@ -329,6 +410,24 @@ export const TEMPLATES: readonly Template[] = [
     envelope_hex: ELF64_PIE_CET_ENVELOPE,
     image_size: 0x2000,
     leaf_hex: ELF64_LEAF,
+    starter: "returns the input length",
+    intent: ELF64_INTENT,
+    tests: ELF64_TESTS,
+    fuzz: ELF64_FUZZ,
+  },
+  {
+    name: "elf64-pie-arm64",
+    target: AARCH64_ARCH.id,
+    summary: "a Linux AArch64 static PIE ELF64 image with the pinned startup envelope at 0x1000 and leaf_main at 0x1100",
+    abi: "zerolang-leaf-arm64-v1",
+    range_id: "leaf_main",
+    file_offset: 0x1100,
+    capacity: 128,
+    header_hex: ELF64_ARM64_HEADER,
+    envelope_offset: 0x1000,
+    envelope_hex: ELF64_ARM64_PIE_ENVELOPE,
+    image_size: 0x2000,
+    leaf_hex: ELF64_ARM64_LEAF,
     starter: "returns the input length",
     intent: ELF64_INTENT,
     tests: ELF64_TESTS,
