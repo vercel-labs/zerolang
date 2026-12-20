@@ -22,7 +22,7 @@ import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
 import { parseProofHints, type CalleeSummaryHint, type ProofHints } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
-import { emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, type X64ProveOptions } from "./smt-x64.ts";
+import { emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, resolveParamRegBinding, type CalleeExpectedInputBinding, type X64ProveOptions } from "./smt-x64.ts";
 import { clampSolverTimeout, resolveSolver, runSmt2, type SolverChoice } from "./solver.ts";
 import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, type RoutineSpec, type SpecExpr, type SpecFold } from "./types.ts";
 
@@ -321,13 +321,19 @@ function proveVerifiedCallee(
     { op: "cmp", cmpOp: "eq", a: { op: "bin", binOp: "add", a: offExpr, b: rsi }, b: lenExpr },
   ];
 
-  // Propagate any callee `requires` equality on a callee u32 register param (e.g. `nl_mask == 0x0a0a0a0a` bound to `eax`)
+  const expectedInputBindings: CalleeExpectedInputBinding[] = [
+    { calleeParam: cFold.ptr, expectedReg: "rdi" },
+    { calleeParam: cFold.count, expectedReg: "rsi" },
+  ];
+
+  // Propagate any callee `requires` equality on a callee u32/u64/u8 register param (e.g. `nl_mask == 0x0a0a0a0a` bound to `eax`)
   for (let i = 0; i < cParsedSpec.spec.requires.length; i++) {
     const rq = cParsedSpec.spec.requires[i] as SpecExpr;
     if (rq.op === "cmp" && rq.cmpOp === "eq" && rq.a.op === "param" && rq.b.op === "lit") {
-      const bReg = cHints?.regBindings.find((rb) => rb.param === (rq.a as { name: string }).name)?.reg;
-      if (bReg !== undefined && (rq.b.sort === "u8" || rq.b.sort === "u32" || rq.b.sort === "u64")) {
-        requires.push({ op: "cmp", cmpOp: "eq", a: { op: "reg", name: bReg, sort: rq.b.sort }, b: rq.b });
+      const pNameRq = (rq.a as { name: string }).name;
+      const bRes = resolveParamRegBinding(cParsedSpec.spec, cHints, pNameRq);
+      if (bRes.ok && (rq.b.sort === "u8" || rq.b.sort === "u32" || rq.b.sort === "u64")) {
+        requires.push({ op: "cmp", cmpOp: "eq", a: { op: "reg", name: bRes.reg, sort: rq.b.sort }, b: rq.b });
       }
     }
   }
@@ -356,6 +362,14 @@ function proveVerifiedCallee(
     });
   } else if (stateFrame !== undefined && stateFrame.op === "frame_outside") {
     const stPtr = stateFrame.ptr;
+    const callerStBind = resolveParamRegBinding(callerSpec, callerHints, stPtr);
+    if (!callerStBind.ok) {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-callee-binding-mismatch", message: callerStBind.message })),
+      };
+    }
+    expectedInputBindings.push({ calleeParam: stPtr, expectedReg: callerStBind.reg });
     const preLoad: SpecExpr = { op: "load", width: 8, mem: "pre", ptr: stPtr, off: stateFrame.off };
     const curLoad: SpecExpr = { op: "load", width: 8, mem: "post", ptr: stPtr, off: stateFrame.off };
     claimedCalleeEnsures.push(stateFrame);
@@ -364,6 +378,13 @@ function proveVerifiedCallee(
       cmpOp: "eq",
       a: curLoad,
       b: { op: "bin", binOp: "add", a: preLoad, b: { op: "fold_at", name: cFold.name, index: { op: "param", name: cFold.count } } },
+    });
+    // Prove at the actual call site that the state register still holds caller's `stPtr`!
+    requires.push({
+      op: "cmp",
+      cmpOp: "eq",
+      a: { op: "reg", name: callerStBind.reg, sort: "u64" },
+      b: { op: "param", name: stPtr },
     });
     requires.push(stateFrame);
     requires.push({
@@ -386,7 +407,8 @@ function proveVerifiedCallee(
     };
   }
 
-  // Security Review Finding 3 (HIGH): emit and discharge SMT VCs proving that:
+  // Security Review Finding 3 + Input-Binding Finding (HIGH): check exact callee input bindings
+  // match the caller-assumed registers and emit + discharge SMT VCs proving that:
   //   (1) callee's own proved `ensures` actually entails `claimedCalleeEnsures`, and
   //   (2) caller's preconditions + call-site `requires` entail every `callee.requires`.
   const entail = emitCalleeSummaryEntailmentVcs(
@@ -394,6 +416,7 @@ function proveVerifiedCallee(
     cHints,
     callerSpec,
     callerHints,
+    expectedInputBindings,
     claimedCalleeEnsures,
     requires,
   );

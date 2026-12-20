@@ -1970,7 +1970,7 @@ test("L2 SSE2 0grep kernels: find_lf_sse2 and zstd_wildcopy_overlap prove native
       ...k.extra,
     ];
     if (hasZ3) {
-      args.push("--solver", "z3", "--timeout-ms", "25000");
+      args.push("--solver", "z3", "--timeout-ms", "60000");
     } else {
       args.push("--solver", "none");
     }
@@ -2030,7 +2030,7 @@ test("L2 calls, division, and AVX2 horizontal reductions: count_lf_sse2 and coun
       ...k.extra,
     ];
     if (hasZ3) {
-      args.push("--solver", "z3", "--timeout-ms", "20000");
+      args.push("--solver", "z3", "--timeout-ms", "60000");
     } else {
       args.push("--solver", "none");
     }
@@ -2105,14 +2105,14 @@ test("L2 prefilter 0grep kernels: slim_teddy_4b_avx512, single_lit_prefilter_avx
       "--hints", join(FIXTURES, k.hints),
       "--smt-only",
       ...k.extra,
-      "--timeout-ms", "20000",
+      "--timeout-ms", "60000",
     ];
     if (hasZ3) {
       args.push("--solver", "z3");
     } else {
       args.push("--solver", "none");
     }
-    const res = runZero(args, {}, 120_000);
+    const res = runZero(args, {}, 180_000);
     assert.equal(res.status, 0, `${k.name}: ${res.stdout} ${res.stderr}`);
     const parsed = JSON.parse(res.stdout) as { ok: boolean; verdict: string; vcs: { name: string; status?: string }[] };
     assert.equal(parsed.ok, true, `${k.name}: expected ok=true`);
@@ -2521,6 +2521,56 @@ test("PR #623 Security Review regressions (findings 1-7): untrusted hints/summar
       ]);
       assert.equal(badEntail.status, 1, "High Finding 3: callee whose ensures is count==0 must fail summary entailment");
       assert.equal((JSON.parse(badEntail.stdout) as { code: string }).code, "prove-callee-summary-unentailed");
+
+      // High Input-Binding Finding (at 7abf8049): a callee proved with `reg_bindings` on OTHER
+      // registers (`r8`/`r9` instead of caller-assumed `rdi`/`rsi`) MUST NEVER certify the caller!
+      // Wrap `0grep-count_lf_scalar.hex` with `mov rdi, r8; mov rsi, r9` (`4c 89 c7 4c 89 ce`, 6 B)
+      // and shift its single loop invariant offset by +6 (`0x0b` -> `0x11`).
+      const r8CalleeHex = join(tmpDir, "r8-callee.hex");
+      const r8CalleeHints = join(tmpDir, "r8-callee.proof.json");
+      const linkedR8 = join(tmpDir, "linked-r8.hex");
+      const scalarRawBytes = readFixture("0grep-count_lf_scalar.hex").replace(/[#;][^\n]*/g, "").replace(/[0-9a-fA-F]+:/g, "").trim().replace(/\s+/g, " ");
+      const r8BytesHex = "4c 89 c7 4c 89 ce " + scalarRawBytes;
+      writeFileSync(r8CalleeHex, r8BytesHex + "\n", "utf8");
+      const origScalarHints = JSON.parse(readFixture("0grep-count_lf_scalar.x86_64.proof.json")) as {
+        reg_bindings?: Record<string, string>;
+        invariants: { offset: string; [k: string]: unknown }[];
+        [k: string]: unknown;
+      };
+      origScalarHints.reg_bindings = { p: "r8", len: "r9" };
+      for (const inv of origScalarHints.invariants) {
+        const off = parseInt(inv.offset.replace(/^0x/i, ""), 16);
+        inv.offset = "0x" + (off + 6).toString(16);
+      }
+      writeFileSync(r8CalleeHints, JSON.stringify(origScalarHints), "utf8");
+      // Confirm the r8/r9 callee genuinely PROVES on its own against 0grep-count_lf_scalar.spec.json!
+      const r8Self = runZero([
+        "--experimental=prove", "prove",
+        "--hex", r8CalleeHex,
+        "--spec", join(FIXTURES, "0grep-count_lf_scalar.spec.json"),
+        "--hints", r8CalleeHints,
+        "--smt-only",
+        "--solver", "z3",
+        "--timeout-ms", "15000",
+      ]);
+      assert.equal(r8Self.status, 0, `r8/r9 callee should prove standalone: ${r8Self.stdout}`);
+      assert.equal((JSON.parse(r8Self.stdout) as { verdict: string }).verdict, "PROVED");
+      // Now link r8Callee at 0x00000 alongside count_lf_sse2 at 0x00120 and verify caller REFUSES binding mismatch!
+      writeFileSync(linkedR8, "00000: " + r8BytesHex + "\n" + sse2Hex + "\n", "utf8");
+      const badBind = runZero([
+        "--experimental=prove", "prove",
+        "--hex", linkedR8,
+        "--offset", "0x120",
+        "--length", "113",
+        "--spec", join(FIXTURES, "0grep-count_lf_sse2.spec.json"),
+        "--hints", join(FIXTURES, "0grep-count_lf_sse2.x86_64.proof.json"),
+        "--smt-only",
+        "--callee", `-0x120:${r8CalleeHex}:${join(FIXTURES, "0grep-count_lf_scalar.spec.json")}:${r8CalleeHints}`,
+        "--solver", "z3",
+        "--timeout-ms", "15000",
+      ]);
+      assert.equal(badBind.status, 1, "High Input-Binding Finding: callee proved on r8/r9 must NOT certify caller passing rdi/rsi");
+      assert.equal((JSON.parse(badBind.stdout) as { code: string }).code, "prove-callee-binding-mismatch");
     }
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });

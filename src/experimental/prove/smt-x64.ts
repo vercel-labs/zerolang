@@ -6097,22 +6097,65 @@ export function emitX64ProofVcs(
   };
 }
 
+export function resolveParamRegBinding(
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+  paramName: string,
+): { ok: true; reg: string } | { ok: false; code: string; message: string } {
+  const b = buildBindings(spec, hints);
+  if (!b.ok) return b;
+  const reg = b.paramBindings.get(paramName);
+  if (reg === undefined) {
+    return { ok: false, code: "prove-callee-binding-mismatch", message: `parameter '${paramName}' has no register binding` };
+  }
+  return { ok: true, reg };
+}
+
+export type CalleeExpectedInputBinding = {
+  calleeParam: string;
+  expectedReg: string;
+};
+
 /**
- * Finding 3: Emit SMT proof VCs verifying that:
- *   1. `calleeSpec`'s own proved `ensures` actually entails the exact guarantee claimed by the
+ * Finding 3 + High Input-Binding Finding: Emit SMT proof VCs verifying that:
+ *   1. Every callee input parameter assumed by the caller's summary adapter is bound in
+ *      `calleeSpec`/`calleeHints` to the exact register the caller passes (`expectedReg`),
+ *      failing closed with `prove-callee-binding-mismatch` on any disagreement.
+ *   2. `calleeSpec`'s own proved `ensures` actually entails the exact guarantee claimed by the
  *      adapted call-site summary (never fabricating return/state guarantees from fold shapes alone).
- *   2. `callerSpec.requires /\ callSiteRequires` entails every precondition in `calleeSpec.requires`.
+ *   3. `callerSpec.requires /\ callSiteRequires` entails every precondition in `calleeSpec.requires`.
  */
 export function emitCalleeSummaryEntailmentVcs(
   calleeSpec: RoutineSpec,
   calleeHints: ProofHints | null,
   callerSpec: RoutineSpec,
   callerHints: ProofHints | null,
+  expectedCalleeInputBindings: readonly CalleeExpectedInputBinding[],
   claimedCalleeEnsures: readonly SpecExpr[],
   callSiteRequires: readonly SpecExpr[],
 ): { ok: true; vcs: SmtVc[] } | { ok: false; code: string; message: string } {
   const cBindings = buildBindings(calleeSpec, calleeHints);
   if (!cBindings.ok) return cBindings;
+  const rBindings = buildBindings(callerSpec, callerHints);
+  if (!rBindings.ok) return rBindings;
+  for (let i = 0; i < expectedCalleeInputBindings.length; i++) {
+    const eb = expectedCalleeInputBindings[i] as CalleeExpectedInputBinding;
+    const actualReg = cBindings.paramBindings.get(eb.calleeParam);
+    if (actualReg === undefined) {
+      return {
+        ok: false,
+        code: "prove-callee-binding-mismatch",
+        message: `callee parameter '${eb.calleeParam}' is not bound to a register (expected '${eb.expectedReg}')`,
+      };
+    }
+    if (actualReg !== eb.expectedReg) {
+      return {
+        ok: false,
+        code: "prove-callee-binding-mismatch",
+        message: `callee parameter '${eb.calleeParam}' is bound to '${actualReg}', not caller-assumed '${eb.expectedReg}'`,
+      };
+    }
+  }
   const cRetExprs = new Map<string, SpecExpr>();
   if (calleeHints !== null && calleeHints.retExprs !== undefined) {
     for (let i = 0; i < calleeHints.retExprs.length; i++) {
@@ -6194,8 +6237,6 @@ export function emitCalleeSummaryEntailmentVcs(
   // VC 2: Prove caller's preconditions + call-site `summary.requires` entail every `calleeSpec.requires[k]`!
   const vcs: SmtVc[] = [vcEns];
   if (calleeSpec.requires.length > 0) {
-    const rBindings = buildBindings(callerSpec, callerHints);
-    if (!rBindings.ok) return rBindings;
     const rEntry = freshState("rc0", 0, nextSym, termBudget);
     const rCall = freshState("rc1", 0, nextSym, termBudget);
     const rParamTerms = new Map<string, string>();
@@ -6267,16 +6308,6 @@ export function emitCalleeSummaryEntailmentVcs(
       const t = readReg(rCall.st, rn);
       if (t === null) return { ok: false, code: "prove-callee-requires-unentailed", message: `callee param '${p.name}' invalid reg` };
       cAtCallParamTerms.set(p.name, t);
-    }
-    // Preserve callee-saved/state registers passed through unchanged (e.g. r15 = state)
-    for (let i = 0; i < callerSpec.params.length; i++) {
-      const p = callerSpec.params[i] as SpecParam;
-      const rn = rBindings.paramBindings.get(p.name);
-      if (rn === "r15") {
-        const eVal = readReg(rEntry.st, rn);
-        const cVal = readReg(rCall.st, rn);
-        if (eVal !== null && cVal !== null) hypLines.push("(assert (= " + cVal + " " + eVal + "))");
-      }
     }
     const cAtCallCtx: LowerCtx = {
       spec: calleeSpec,

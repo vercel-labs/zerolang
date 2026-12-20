@@ -82,10 +82,9 @@ export function parseU65String(text: string): U65 | null {
   let hi = 0;
   let bit64 = 0;
   if (text.startsWith("0x") || text.startsWith("0X")) {
-    const digits = text.slice(2);
-    if (digits.length === 0) return null;
-    for (let i = 0; i < digits.length; i++) {
-      const c = digits.charCodeAt(i);
+    if (text.length <= 2) return null;
+    for (let i = 2; i < text.length; i++) {
+      const c = text.charCodeAt(i);
       let d = -1;
       if (c >= 0x30 && c <= 0x39) d = c - 0x30;
       else if (c >= 0x41 && c <= 0x46) d = c - 0x41 + 10;
