@@ -10,7 +10,7 @@ import { SizeFigure, VerifierFigure, FaultFigure } from "./components/figures";
 
 const title = "zerolang";
 const description =
-  "The toolchain for agent-written machine code. Programs are x86-64 or WebAssembly machine code written directly as hex bytes, with no source language, compiler, assembler, or linker, and a static verifier checks individual routines.";
+  "The toolchain for agent-written machine code. Programs are x86-64, AArch64, or WebAssembly machine code written directly as hex bytes, with no source language, compiler, assembler, or linker, checked by a fail-closed static verifier.";
 
 export const generateMetadata = async ({
   params,
@@ -52,38 +52,38 @@ const repository = "https://github.com/vercel-labs/zerolang";
 const capabilities = [
   {
     area: "Static verifier",
-    commands: "zero verify-leaf",
+    commands: "verify, verify-leaf, verify-elf, audit, infer-contract, validate-wasm, verify-wasm-leaf",
     state: "Runs",
     detail:
-      "Two independent in-process x86-64 decoders separated from the frozen 20-class scalar allowlist (with named opcode refusals), reducible CFG analysis, 5-condition loop proofs (count-up, pointer-walk countdown, and count-down-to-zero loops), direct call contracts (--calls), and hex source-line mapping (--file).",
+      "Dual in-process decoders for x86-64, AArch64, and WebAssembly, ISA profiles up to AVX-512 and NEON, reducible CFG and bounded loop proofs, constant jump tables, declared bounded recursion, direct call contracts (--calls), whole-image ELF64 verification (including x86-64 CET and AArch64 BTI/PAC), and reviewed exceptions.json audits.",
   },
   {
-    area: "Isolated guest runner",
-    commands: "run-leaf, trace-leaf, run-elf",
-    state: "Runs (Linux x86_64)",
+    area: "Isolated guest & emulators",
+    commands: "run-leaf, trace-leaf, run-elf, fuzz, trace",
+    state: "Runs",
     detail:
-      "Executes verified leaves and static ELF64 binaries inside Linux namespaces, Landlock, seccomp-bpf, and ptrace host supervision with up to four hardware breakpoint and watchpoint slots (--break-offset, --watch-addr), per-instruction register traces, --predict diffs, fault classes, and 64-byte stack dumps.",
+      "Executes x86-64 leaves and static ELF64 binaries inside Linux namespaces, Landlock, seccomp-bpf, and ptrace supervision (guest-exec), runs AArch64 leaves and static ELF64 images on the built-in AArch64 emulator on any host (or native guest-exec on Linux arm64), and executes WebAssembly modules on the built-in interpreter.",
   },
   {
     area: "Profiling",
     commands: "zero profile",
     state: "Runs",
     detail:
-      "Maps recorded perf script samples to hex lines, labels, and author comments, with --load-va for a recording made at another address and --top for the number of hot lines. Samples outside the bytes are counted as unmapped.",
+      "Maps recorded perf script samples to native hex lines, labels, and author comments (--load-va, --top), and profiles WebAssembly modules directly on the built-in interpreter (--wasm).",
   },
   {
     area: "Project store & receipts",
-    commands: "create, observe, edit, test, revisions, receipt, rollback",
+    commands: "new, create, observe, edit, write, test, revisions, receipt, rollback",
     state: "Runs",
     detail:
-      "Publishes immutable revisions with external-key HMAC receipts, enforces 0xCC trap padding across all ranges, runs public test cases before acceptance, and refuses symbolic links.",
+      "Starts from static PIE ELF64 templates with pinned startup envelopes (elf64-pie, elf64-pie-cet, elf64-pie-arm64), publishes immutable revisions with external-key HMAC receipts, enforces trap padding across all ranges, runs public cases and script suites before acceptance, and refuses symbolic links.",
   },
   {
     area: "Routine catalog",
-    commands: "zero catalog validate",
-    state: "33 bundles (@0.0.0)",
+    commands: "catalog validate, verify, place",
+    state: "94 bundles (@0.0.0)",
     detail:
-      "Ships 17 core, 3 arena, and 13 sys bundles totaling 1,633 code bytes and 245 public cases, sealed by SHA-256 manifests and machine-checked contracts. 8 of 33 pass default zerolang-leaf-v1.",
+      "Ships 94 SHA-256-sealed bundles across 10 domains (83 x86-64 and 11 AArch64, totaling 16,188 code bytes and 375 public cases) using code.hex as source. 90 verify statically without exception and 4 are pinned in catalog/exceptions.json.",
   },
   {
     area: "Prebuilt releases",
@@ -93,11 +93,11 @@ const capabilities = [
       "Publishes checksum-verified zero binaries for Linux x64/arm64 (glibc and musl), macOS arm64/x64, and Windows x64, plus the static guest-exec-linux-x64 helper.",
   },
   {
-    area: "Pinned envelope & whole-program verifier",
-    commands: "—",
+    area: "Current limits",
+    commands: "wasm32 projects, benchmark runner",
     state: "Not implemented",
     detail:
-      "Project app files hold raw range bytes (envelope_digest: none:unpinned). run-elf reports verified: false because whole-program static verification and project-level catalog embedding are not implemented.",
+      "Project commands (new, create, edit, write, test) do not take a wasm32 target yet, and the automated benchmark runner harness is not in this tree.",
   },
 ] as const;
 
@@ -149,9 +149,10 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
             <span className="whitespace-nowrap">machine code</span>
           </h1>
           <p className="mt-5 max-w-[740px] text-pretty text-gray-900 text-lg leading-7 sm:text-xl sm:leading-8">
-            Write x86-64 or WebAssembly machine code directly as hex bytes. Check
-            a routine with two independent decoders and a static verifier. Run it
-            in an isolated Linux guest.
+            Write x86-64, AArch64, or WebAssembly machine code directly as hex
+            bytes. Check routines and images with dual independent decoders and
+            a fail-closed static verifier. Run them in an isolated Linux guest
+            or built-in emulator.
           </p>
           <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
             <Link
@@ -207,7 +208,7 @@ const HomePage = async ({ params }: PageProps<"/[lang]">) => {
         <Head
           href={path("/docs/catalog")}
           lead="The hand-written sum_bytes executable is 254 bytes."
-          link="Browse the 33-routine catalog"
+          link="Browse the 94-routine catalog"
           title="Measured artifact size"
         >
           We measured ELF64 file sizes on Linux <code>x86_64</code>. Each

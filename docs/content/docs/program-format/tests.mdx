@@ -55,6 +55,9 @@ Malformed JSON fails with `suite-invalid`. An invalid field inside an individual
   `project.json` matches the receipt's ranges, checks that `app` hashes to the receipt's
   `app_digest` (`stale-base` when it does not), runs static verification across all ranges, and
   executes every case in `tests/public.json`.
+- `zero test --scripts --dir <path>` runs script test suites (`tests/*.test.ts` and
+  `tests/test_*.py`) inside a `zerolang-manifest-v2` directory, refusing with `test-script-unsafe`
+  when an evaluator receipt key is reachable without OS filesystem isolation.
 
 ## Public cases versus hidden oracles
 
