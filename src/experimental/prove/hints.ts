@@ -71,6 +71,29 @@ export function isValidX64Flag(name: string): boolean {
   return VALID_X64_FLAGS.indexOf(name) >= 0;
 }
 
+/** Map any supported 64/32/16/8-bit x86-64 GPR spelling to its canonical 64-bit architectural base. */
+export function canonicalX64RegBase(name: string): string | null {
+  switch (name) {
+    case "rax": case "eax": case "ax": case "al": case "ah": return "rax";
+    case "rbx": case "ebx": case "bx": case "bl": case "bh": return "rbx";
+    case "rcx": case "ecx": case "cx": case "cl": case "ch": return "rcx";
+    case "rdx": case "edx": case "dx": case "dl": case "dh": return "rdx";
+    case "rsi": case "esi": case "si": case "sil": return "rsi";
+    case "rdi": case "edi": case "di": case "dil": return "rdi";
+    case "rbp": case "ebp": case "bp": case "bpl": return "rbp";
+    case "rsp": case "esp": case "sp": case "spl": return "rsp";
+    case "r8": case "r8d": case "r8w": case "r8b": return "r8";
+    case "r9": case "r9d": case "r9w": case "r9b": return "r9";
+    case "r10": case "r10d": case "r10w": case "r10b": return "r10";
+    case "r11": case "r11d": case "r11w": case "r11b": return "r11";
+    case "r12": case "r12d": case "r12w": case "r12b": return "r12";
+    case "r13": case "r13d": case "r13w": case "r13b": return "r13";
+    case "r14": case "r14d": case "r14w": case "r14b": return "r14";
+    case "r15": case "r15d": case "r15w": case "r15b": return "r15";
+    default: return null;
+  }
+}
+
 type JsonObj = { kind: "obj"; keys: string[]; values: JsonValue[] };
 
 function asObj(v: JsonValue): JsonObj | null {
@@ -153,6 +176,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
     if (rb === null) {
       return { ok: false, code: "hints-invalid", message: "reg_bindings must be an object" };
     }
+    const seenParamBase = new Map<string, string>();
     for (let i = 0; i < rb.keys.length; i++) {
       const pname = rb.keys[i] as string;
       const rval = asString(rb.values[i] as JsonValue);
@@ -162,6 +186,32 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       if (rval === null || !isValidX64Reg(rval)) {
         return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid x86-64 GPR` };
       }
+      const base = canonicalX64RegBase(rval);
+      if (base === null) {
+        return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid x86-64 GPR` };
+      }
+      const prev = seenParamBase.get(base);
+      if (prev !== undefined) {
+        return {
+          ok: false,
+          code: "hints-duplicate-reg",
+          message: `reg_bindings maps both '${prev}' and '${pname}' to architectural register '${base}'`,
+        };
+      }
+      for (let j = 0; j < spec.params.length; j++) {
+        const sp = spec.params[j] as { name: string; abiReg?: string };
+        if (sp.name === pname && sp.abiReg !== undefined) {
+          const cBase = canonicalX64RegBase(sp.abiReg);
+          if (cBase !== null && cBase !== base) {
+            return {
+              ok: false,
+              code: "hints-contract-mismatch",
+              message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${sp.abiReg}'`,
+            };
+          }
+        }
+      }
+      seenParamBase.set(base, pname);
       regBindings.push({ param: pname, reg: rval });
     }
   }
@@ -173,6 +223,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
     if (retObj === null) {
       return { ok: false, code: "hints-invalid", message: "ret_bindings must be an object" };
     }
+    const seenRetLoc = new Map<string, string>();
     for (let i = 0; i < retObj.keys.length; i++) {
       const rname = retObj.keys[i] as string;
       const lval = asString(retObj.values[i] as JsonValue);
@@ -182,6 +233,30 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       if (lval === null || (!isValidX64Reg(lval) && !isValidX64Flag(lval))) {
         return { ok: false, code: "hints-invalid-reg", message: `ret_bindings['${rname}'] must be a valid x86-64 register or flag` };
       }
+      const locKey = isValidX64Flag(lval) ? "flag:" + lval : "reg:" + (canonicalX64RegBase(lval) ?? lval);
+      const prevRet = seenRetLoc.get(locKey);
+      if (prevRet !== undefined) {
+        return {
+          ok: false,
+          code: "hints-duplicate-reg",
+          message: `ret_bindings maps both '${prevRet}' and '${rname}' to '${lval}'`,
+        };
+      }
+      for (let j = 0; j < spec.returns.length; j++) {
+        const sr = spec.returns[j] as { name: string; abiReg?: string };
+        if (sr.name === rname && sr.abiReg !== undefined) {
+          const cBase = canonicalX64RegBase(sr.abiReg);
+          const hBase = canonicalX64RegBase(lval);
+          if (cBase !== null && hBase !== cBase) {
+            return {
+              ok: false,
+              code: "hints-contract-mismatch",
+              message: `ret_bindings['${rname}'] = '${lval}' conflicts with contract register '${sr.abiReg}'`,
+            };
+          }
+        }
+      }
+      seenRetLoc.set(locKey, rname);
       retBindings.push({ result: rname, loc: lval });
     }
   }

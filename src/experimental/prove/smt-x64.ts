@@ -14,7 +14,7 @@
 
 import { createHash } from "node:crypto";
 import { decodeLeaf, type DecodedInsn, type MemAccess } from "../../verify/decode-x64.ts";
-import { MAX_CUTPOINTS, type HintInvariant, type ProofHints } from "./hints.ts";
+import { MAX_CUTPOINTS, canonicalX64RegBase, isValidX64Flag, type HintInvariant, type ProofHints } from "./hints.ts";
 import type { RoutineSpec, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, U65 } from "./types.ts";
 
 export type SmtVcKind = "non_vacuity" | "proof";
@@ -1049,42 +1049,179 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): string | null {
   }
 }
 
-function buildBindings(spec: RoutineSpec, hints: ProofHints | null): {
-  paramBindings: Map<string, string>;
-  retBindings: Map<string, string>;
-} {
-  const paramBindings = new Map<string, string>();
-  for (let i = 0; i < spec.params.length; i++) {
-    const p = spec.params[i] as SpecParam;
-    const defaultReg = ABI_PARAM_REGS[i] ?? "rdi";
-    if (p.kind === "int" && p.sort === "u8") {
-      paramBindings.set(p.name, defaultReg === "rdi" ? "dil" : defaultReg === "rsi" ? "sil" : defaultReg === "rdx" ? "dl" : defaultReg === "rcx" ? "cl" : defaultReg + "b");
-    } else if (p.kind === "int" && p.sort === "u32") {
-      paramBindings.set(p.name, defaultReg === "rdi" ? "edi" : defaultReg === "rsi" ? "esi" : defaultReg === "rdx" ? "edx" : defaultReg === "rcx" ? "ecx" : defaultReg + "d");
-    } else {
-      paramBindings.set(p.name, defaultReg);
-    }
+const ABI_RET_REGS: readonly string[] = ["rax", "rdx"];
+
+function subRegForSort(base64: string, sort: SpecSort): string {
+  if (sort === "u8") {
+    if (base64 === "rax") return "al";
+    if (base64 === "rbx") return "bl";
+    if (base64 === "rcx") return "cl";
+    if (base64 === "rdx") return "dl";
+    if (base64 === "rsi") return "sil";
+    if (base64 === "rdi") return "dil";
+    if (base64 === "rbp") return "bpl";
+    if (base64 === "rsp") return "spl";
+    return base64 + "b";
   }
-  const retBindings = new Map<string, string>();
-  for (let i = 0; i < spec.returns.length; i++) {
-    const r = spec.returns[i] as SpecResult;
-    if (i === 0) {
-      retBindings.set(r.name, r.sort === "u8" ? "al" : r.sort === "u32" ? "eax" : "rax");
-    } else {
-      retBindings.set(r.name, "rdx");
-    }
+  if (sort === "u32") {
+    if (base64 === "rax") return "eax";
+    if (base64 === "rbx") return "ebx";
+    if (base64 === "rcx") return "ecx";
+    if (base64 === "rdx") return "edx";
+    if (base64 === "rsi") return "esi";
+    if (base64 === "rdi") return "edi";
+    if (base64 === "rbp") return "ebp";
+    if (base64 === "rsp") return "esp";
+    return base64 + "d";
   }
+  return base64;
+}
+
+type BindingsResult =
+  | { ok: true; paramBindings: Map<string, string>; retBindings: Map<string, string> }
+  | { ok: false; code: string; message: string };
+
+/**
+ * Single structural ABI register/flag binding builder:
+ * - Honors contract-declared registers (`abiReg`) and explicit `hints` bindings (refusing conflicts).
+ * - Never falls back past `ABI_PARAM_REGS` (6) or `ABI_RET_REGS` (2).
+ * - Rejects any duplicate or overlapping canonical 64-bit architectural register across parameters
+ *   or across returns (including collisions between defaults, contract regs, and hint overrides).
+ */
+function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsResult {
+  const hintParamMap = new Map<string, string>();
+  const hintRetMap = new Map<string, string>();
   if (hints !== null) {
     for (let i = 0; i < hints.regBindings.length; i++) {
       const rb = hints.regBindings[i] as ProofHints["regBindings"][number];
-      paramBindings.set(rb.param, rb.reg);
+      if (hintParamMap.has(rb.param)) {
+        return { ok: false, code: "prove-duplicate-reg-binding", message: `duplicate reg_binding for parameter '${rb.param}'` };
+      }
+      hintParamMap.set(rb.param, rb.reg);
     }
     for (let i = 0; i < hints.retBindings.length; i++) {
       const rb = hints.retBindings[i] as ProofHints["retBindings"][number];
-      retBindings.set(rb.result, rb.loc);
+      if (hintRetMap.has(rb.result)) {
+        return { ok: false, code: "prove-duplicate-reg-binding", message: `duplicate ret_binding for result '${rb.result}'` };
+      }
+      hintRetMap.set(rb.result, rb.loc);
     }
   }
-  return { paramBindings, retBindings };
+
+  const paramBindings = new Map<string, string>();
+  const usedParamBases = new Map<string, string>();
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    const pSort: SpecSort = p.kind === "int" ? p.sort : "u64";
+    const hintReg = hintParamMap.get(p.name);
+    let chosenReg: string;
+
+    if (p.abiReg !== undefined) {
+      const contractBase = canonicalX64RegBase(p.abiReg);
+      if (contractBase === null) {
+        return { ok: false, code: "prove-invalid-bindings", message: `unsupported contract register '${p.abiReg}' for parameter '${p.name}'` };
+      }
+      if (hintReg !== undefined) {
+        const hintBase = canonicalX64RegBase(hintReg);
+        if (hintBase === null) {
+          return { ok: false, code: "prove-invalid-bindings", message: `invalid hint register '${hintReg}' for parameter '${p.name}'` };
+        }
+        if (hintBase !== contractBase) {
+          return {
+            ok: false,
+            code: "prove-contract-reg-conflict",
+            message: `hint register '${hintReg}' conflicts with contract register '${p.abiReg}' for parameter '${p.name}'`,
+          };
+        }
+        chosenReg = hintReg;
+      } else {
+        chosenReg = subRegForSort(contractBase, pSort);
+      }
+    } else if (hintReg !== undefined) {
+      if (canonicalX64RegBase(hintReg) === null) {
+        return { ok: false, code: "prove-invalid-bindings", message: `invalid hint register '${hintReg}' for parameter '${p.name}'` };
+      }
+      chosenReg = hintReg;
+    } else if (i < ABI_PARAM_REGS.length) {
+      chosenReg = subRegForSort(ABI_PARAM_REGS[i] as string, pSort);
+    } else {
+      return {
+        ok: false,
+        code: "prove-abi-overflow",
+        message: `parameter '${p.name}' at index ${String(i)} exceeds the ${String(ABI_PARAM_REGS.length)} System V x86-64 register arguments and has no explicit register binding`,
+      };
+    }
+
+    const base = canonicalX64RegBase(chosenReg);
+    if (base === null) {
+      return { ok: false, code: "prove-invalid-bindings", message: `invalid register '${chosenReg}' for parameter '${p.name}'` };
+    }
+    const prevParam = usedParamBases.get(base);
+    if (prevParam !== undefined) {
+      return {
+        ok: false,
+        code: "prove-duplicate-reg-binding",
+        message: `architectural register '${base}' is bound to multiple parameters ('${prevParam}' and '${p.name}')`,
+      };
+    }
+    usedParamBases.set(base, p.name);
+    paramBindings.set(p.name, chosenReg);
+  }
+
+  const retBindings = new Map<string, string>();
+  const usedRetLocs = new Map<string, string>();
+  for (let i = 0; i < spec.returns.length; i++) {
+    const r = spec.returns[i] as SpecResult;
+    const hintLoc = hintRetMap.get(r.name);
+    let chosenLoc: string;
+
+    if (r.abiReg !== undefined) {
+      const contractBase = canonicalX64RegBase(r.abiReg);
+      if (contractBase === null) {
+        return { ok: false, code: "prove-invalid-bindings", message: `unsupported contract return register '${r.abiReg}' for result '${r.name}'` };
+      }
+      if (hintLoc !== undefined) {
+        const hintBase = canonicalX64RegBase(hintLoc);
+        if (hintBase === null || hintBase !== contractBase) {
+          return {
+            ok: false,
+            code: "prove-contract-reg-conflict",
+            message: `hint return location '${hintLoc}' conflicts with contract register '${r.abiReg}' for result '${r.name}'`,
+          };
+        }
+        chosenLoc = hintLoc;
+      } else {
+        chosenLoc = subRegForSort(contractBase, r.sort);
+      }
+    } else if (hintLoc !== undefined) {
+      if (!isValidX64Flag(hintLoc) && canonicalX64RegBase(hintLoc) === null) {
+        return { ok: false, code: "prove-invalid-bindings", message: `invalid hint return location '${hintLoc}' for result '${r.name}'` };
+      }
+      chosenLoc = hintLoc;
+    } else if (i < ABI_RET_REGS.length) {
+      chosenLoc = subRegForSort(ABI_RET_REGS[i] as string, r.sort);
+    } else {
+      return {
+        ok: false,
+        code: "prove-abi-overflow",
+        message: `result '${r.name}' at index ${String(i)} exceeds the ${String(ABI_RET_REGS.length)} System V x86-64 return registers and has no explicit return binding`,
+      };
+    }
+
+    const locKey = isValidX64Flag(chosenLoc) ? "flag:" + chosenLoc : "reg:" + (canonicalX64RegBase(chosenLoc) as string);
+    const prevRet = usedRetLocs.get(locKey);
+    if (prevRet !== undefined) {
+      return {
+        ok: false,
+        code: "prove-duplicate-reg-binding",
+        message: `return location '${chosenLoc}' is bound to multiple results ('${prevRet}' and '${r.name}')`,
+      };
+    }
+    usedRetLocs.set(locKey, r.name);
+    retBindings.set(r.name, chosenLoc);
+  }
+
+  return { ok: true, paramBindings, retBindings };
 }
 
 function runAcyclic(
@@ -1413,7 +1550,9 @@ export function emitX64ProofVcs(
     }
   }
 
-  const { paramBindings, retBindings } = buildBindings(spec, hints);
+  const bindings = buildBindings(spec, hints);
+  if (!bindings.ok) return bindings;
+  const { paramBindings, retBindings } = bindings;
   const nextSym = { n: 0 };
   const termBudget = { remaining: MAX_TERM_CHARS };
   const entry = freshState("s0", 0, nextSym, termBudget);

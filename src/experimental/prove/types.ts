@@ -35,6 +35,8 @@ export type SpecParam =
       sort: "u8" | "u32" | "u64";
       min: U65 | null;
       max: U65 | null;
+      /** Architectural register declared by `--contract` (e.g. `"rsi"`), if imported from a contract. */
+      abiReg?: string;
     }
   | {
       name: string;
@@ -45,11 +47,15 @@ export type SpecParam =
       spanParam: string | null;
       fixedSpan: number | null;
       nullable: boolean;
+      /** Architectural register declared by `--contract` (e.g. `"rdi"`), if imported from a contract. */
+      abiReg?: string;
     };
 
 export type SpecResult = {
   name: string;
   sort: SpecSort;
+  /** Architectural register declared by `--contract` (e.g. `"rax"`), if imported from a contract. */
+  abiReg?: string;
 };
 
 export type SpecBinaryOp =

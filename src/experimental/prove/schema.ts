@@ -220,6 +220,7 @@ function importContractSignature(
         sort,
         min: cp.min >= 0 ? u65FromSafeInt(cp.min) : u65Zero(),
         max: parseContractIntLimit(cp.max),
+        abiReg: cp.reg,
       });
     } else if (cp.kind === "ptr" || cp.kind === "struct_ptr") {
       const lowered = lowerContractSpan(cp.span_bytes, contract.abi.params);
@@ -237,6 +238,7 @@ function importContractSignature(
         spanParam,
         fixedSpan,
         nullable: cp.nullable,
+        abiReg: cp.reg,
       });
     } else {
       return { ok: false, code: "spec-type-error", message: `float parameter '${cp.name}' is not supported in minimal zerolang-spec-v1` };
@@ -259,9 +261,9 @@ function importContractSignature(
       if (sort === null) {
         return { ok: false, code: "spec-type-error", message: `unsupported return width ${String(cr.width)} for '${cr.name}'` };
       }
-      returns.push({ name: cr.name, sort });
+      returns.push({ name: cr.name, sort, abiReg: cr.reg });
     } else if (cr.kind === "ptr" || cr.kind === "ptr_alias") {
-      returns.push({ name: cr.name, sort: "u64" });
+      returns.push({ name: cr.name, sort: "u64", abiReg: cr.reg });
     } else {
       return { ok: false, code: "spec-type-error", message: `float return '${cr.name}' is not supported in minimal zerolang-spec-v1` };
     }

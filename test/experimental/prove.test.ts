@@ -1340,4 +1340,170 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
       if (!badEmit.ok) assert.match(badEmit.message, /duplicate parameter name/);
     }
   }
+
+  // Register-binding soundness regressions on `mov rax, rdi; ret` (48 89 f8 c3):
+  {
+    const movRaxRdiRet = [0x48, 0x89, 0xf8, 0xc3];
+    const movRaxRsiRet = [0x48, 0x89, 0xf0, 0xc3];
+
+    // (1) Duplicate / overlapping reg_bindings (x -> rdi, y -> rdi; and x -> rdi, y -> edi; and default x -> rdi + hint y -> rdi)
+    const twoParamSpecRes = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "x", kind: "int", sort: "u64" },
+          { name: "y", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "out", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "y" } }],
+      }),
+      null,
+    );
+    assert.equal(twoParamSpecRes.ok, true);
+    if (twoParamSpecRes.ok) {
+      const dupSameHints = parseProofHints(
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "linux-x86_64",
+          reg_bindings: { x: "rdi", y: "rdi" },
+        }),
+        twoParamSpecRes.spec,
+      );
+      assert.equal(dupSameHints.ok, false);
+      if (!dupSameHints.ok) assert.equal(dupSameHints.code, "hints-duplicate-reg");
+
+      const dupSubregHints = parseProofHints(
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "linux-x86_64",
+          reg_bindings: { x: "rdi", y: "edi" },
+        }),
+        twoParamSpecRes.spec,
+      );
+      assert.equal(dupSubregHints.ok, false);
+      if (!dupSubregHints.ok) assert.equal(dupSubregHints.code, "hints-duplicate-reg");
+
+      // Mixed default (x -> rdi) + hint override (y -> rdi) must fail closed in buildBindings
+      const mixedCollisionHints = parseProofHints(
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "linux-x86_64",
+          reg_bindings: { y: "rdi" },
+        }),
+        twoParamSpecRes.spec,
+      );
+      assert.equal(mixedCollisionHints.ok, true);
+      if (mixedCollisionHints.ok) {
+        const em = emitX64ProofVcs(movRaxRdiRet, twoParamSpecRes.spec, mixedCollisionHints.hints);
+        assert.equal(em.ok, false);
+        if (!em.ok) assert.equal(em.code, "prove-duplicate-reg-binding");
+      }
+    }
+
+    // (2) 7th parameter without explicit reg binding must fail closed (no silent fallback to rdi)
+    const sevenParamSpecRes = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "p0", kind: "int", sort: "u64" },
+          { name: "p1", kind: "int", sort: "u64" },
+          { name: "p2", kind: "int", sort: "u64" },
+          { name: "p3", kind: "int", sort: "u64" },
+          { name: "p4", kind: "int", sort: "u64" },
+          { name: "p5", kind: "int", sort: "u64" },
+          { name: "p6", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "out", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "p6" } }],
+      }),
+      null,
+    );
+    assert.equal(sevenParamSpecRes.ok, true);
+    if (sevenParamSpecRes.ok) {
+      const em = emitX64ProofVcs(movRaxRdiRet, sevenParamSpecRes.spec, null);
+      assert.equal(em.ok, false);
+      if (!em.ok) assert.equal(em.code, "prove-abi-overflow");
+    }
+
+    // 3rd return without explicit ret binding must also fail closed (no silent aliasing to rdx)
+    const threeRetSpecRes = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [
+          { name: "r0", sort: "u64" },
+          { name: "r1", sort: "u64" },
+          { name: "r2", sort: "u64" },
+        ],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "r0" }, b: { op: "param", name: "x" } }],
+      }),
+      null,
+    );
+    assert.equal(threeRetSpecRes.ok, true);
+    if (threeRetSpecRes.ok) {
+      const em = emitX64ProofVcs(movRaxRdiRet, threeRetSpecRes.spec, null);
+      assert.equal(em.ok, false);
+      if (!em.ok) assert.equal(em.code, "prove-abi-overflow");
+    }
+
+    // (3) Contract-declared register (`rsi` at index 0) must be honored, NOT replaced by positional `rdi`
+    const memchrBase = JSON.parse(readFileSync(join(ROOT, "catalog/core/memchr@0.0.0/contract.json"), "utf8")) as {
+      abi: { params: unknown[]; returns: unknown[] };
+    };
+    const rsiContract = structuredClone(memchrBase);
+    rsiContract.abi.params = [
+      { reg: "rsi", name: "x", kind: "int", width: 64, signed: false, min: 0, max: 1000 },
+    ];
+    rsiContract.abi.returns = [
+      { reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: 1000 },
+    ];
+    const rsiSpecRes = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "x" } }],
+      }),
+      JSON.stringify(rsiContract),
+    );
+    assert.equal(rsiSpecRes.ok, true);
+    if (rsiSpecRes.ok) {
+      assert.equal(rsiSpecRes.spec.params[0]?.abiReg, "rsi");
+      assert.equal(rsiSpecRes.spec.returns[0]?.abiReg, "rax");
+      // `mov rax, rdi; ret` returns rdi, NOT rsi -> must REFUTE against contract declaring x in rsi!
+      const emWrong = emitX64ProofVcs(movRaxRdiRet, rsiSpecRes.spec, null);
+      assert.equal(emWrong.ok, true);
+      if (emWrong.ok && hasZ3) {
+        let refuted = false;
+        for (const vc of emWrong.vcs) {
+          if (vc.kind !== "proof") continue;
+          const r = runSmt2("z3", vc.smt2, 5000);
+          if (r.status === "sat") refuted = true;
+        }
+        assert.equal(refuted, true, "mov rax, rdi; ret must be REFUTED when contract binds param x to rsi");
+      }
+      // `mov rax, rsi; ret` returns rsi -> must PROVE against contract declaring x in rsi!
+      const emRight = emitX64ProofVcs(movRaxRsiRet, rsiSpecRes.spec, null);
+      assert.equal(emRight.ok, true);
+      if (emRight.ok && hasZ3) {
+        for (const vc of emRight.vcs) {
+          const r = runSmt2("z3", vc.smt2, 5000);
+          assert.equal(r.status, vc.kind === "non_vacuity" ? "sat" : "unsat", vc.name);
+        }
+      }
+      // Conflicting hint (`reg_bindings: { x: "rdi" }`) against contract (`rsi`) must fail closed
+      const conflictHint = parseProofHints(
+        JSON.stringify({
+          schema: "zerolang-proof-hints-v1",
+          target: "linux-x86_64",
+          reg_bindings: { x: "rdi" },
+        }),
+        rsiSpecRes.spec,
+      );
+      assert.equal(conflictHint.ok, false);
+      if (!conflictHint.ok) assert.equal(conflictHint.code, "hints-contract-mismatch");
+    }
+  }
 });
