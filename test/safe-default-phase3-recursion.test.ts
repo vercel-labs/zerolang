@@ -99,7 +99,7 @@ const SUM_TO_N: number[] = [
 ];
 
 test("positive: direct bounded recursion sum_to_n(rdi) verifies via API and CLI", () => {
-  const contract = makeRecContract("test/sum_to_n", SUM_TO_N.length, 16, 16, 16);
+  const contract = makeRecContract("test/sum_to_n", SUM_TO_N.length, 16, 16, 264);
   const callCtx: CallContext = {
     callerRangeId: "sum_to_n",
     callerVa: 0x1000,
@@ -125,7 +125,7 @@ test("positive: direct bounded recursion sum_to_n(rdi) verifies via API and CLI"
   try {
     const contractPath = join(dir, "contract.json");
     const callsPath = join(dir, "calls.json");
-    const rawContract = makeRecContractRaw("test/sum_to_n", SUM_TO_N.length, 16, 16, 16);
+    const rawContract = makeRecContractRaw("test/sum_to_n", SUM_TO_N.length, 16, 16, 264);
     writeFileSync(contractPath, JSON.stringify(rawContract, null, 2));
     writeFileSync(
       callsPath,
@@ -192,7 +192,7 @@ test("positive: double recursion fib(rdi) with callee-saved spill and shr halvin
     0x48, 0x89, 0xf8,
     0xc3,
   ];
-  const fibContract = makeRecContract("test/fib", fib.length, 10, 10, 24);
+  const fibContract = makeRecContract("test/fib", fib.length, 10, 10, 256);
   const fibCtx: CallContext = {
     callerRangeId: "fib",
     callerVa: 0x1000,
@@ -213,7 +213,7 @@ test("positive: double recursion fib(rdi) with callee-saved spill and shr halvin
     0x31, 0xc0,             // 11: xor eax, eax
     0xc3,                   // 13: ret
   ];
-  const halveContract = makeRecContract("test/halve", halve.length, 16, 16, 8);
+  const halveContract = makeRecContract("test/halve", halve.length, 16, 16, 128);
   const halveCtx: CallContext = {
     callerRangeId: "halve",
     callerVa: 0x1000,
@@ -242,8 +242,8 @@ test("positive: mutual bounded recursion even(rdi) <-> odd(rdi) verifies", () =>
     0xb8, 0x01, 0x00, 0x00, 0x00,
     0xc3,
   ];
-  const evenContract = makeRecContract("test/even", evenCode.length, 12, 12, 8);
-  const oddContract = makeRecContract("test/odd", 20, 12, 12, 8);
+  const evenContract = makeRecContract("test/even", evenCode.length, 12, 12, 104);
+  const oddContract = makeRecContract("test/odd", 20, 12, 12, 104);
   const ctx: CallContext = {
     callerRangeId: "even",
     callerVa: 0x1000,
@@ -621,7 +621,7 @@ test("positive: balanced push/pop measure spill and partial frame release reload
     0x31, 0xc0,
     0xc3,
   ];
-  const pushC = makeRecContract("test/push_pop_spill", pushPopSpill.length, 8, 8, 16);
+  const pushC = makeRecContract("test/push_pop_spill", pushPopSpill.length, 8, 8, 152);
   const helperC = makeRecContract("test/helper_clobber_rdi", 16, 8, null, 8);
   const ctx1: CallContext = {
     callerRangeId: "push_pop_spill",
@@ -666,7 +666,7 @@ test("positive: balanced push/pop measure spill and partial frame release reload
     0x48, 0x83, 0xc4, 0x10,
     0xc3,
   ];
-  const partC = makeRecContract("test/partial_release", partialRelease.length, 8, 8, 16);
+  const partC = makeRecContract("test/partial_release", partialRelease.length, 8, 8, 208);
   const ctx2: CallContext = {
     callerRangeId: "partial_release",
     callerVa: 0x1000,

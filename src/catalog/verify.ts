@@ -480,7 +480,7 @@ function normalizeCatState(
   paramMax: readonly number[],
 ): CatState {
   const next = copyState(state);
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < next.regs.length; i++) {
     const val = next.regs[i] as CatRegVal;
     if (val.tag !== "int") continue;
     let lo = val.lo;
@@ -561,13 +561,13 @@ function joinStates(
     regs.push(jr);
   }
   const xmmDefined: boolean[] = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < a.xmmDefined.length; i++) {
     const nextDef = (a.xmmDefined[i] as boolean) && (b.xmmDefined[i] as boolean);
     if (nextDef !== a.xmmDefined[i]) changed = true;
     xmmDefined.push(nextDef);
   }
   const paramMin: number[] = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < a.paramMin.length; i++) {
     const ma = a.paramMin[i] as number;
     const mb = b.paramMin[i] as number;
     const mn = widen && mb < ma ? 0 : Math.min(ma, mb);
@@ -575,7 +575,7 @@ function joinStates(
     paramMin.push(mn);
   }
   const paramEq: (string | null)[] = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < a.paramEq.length; i++) {
     const ea = a.paramEq[i] ?? null;
     const eb = b.paramEq[i] ?? null;
     const eq = ea !== null && ea === eb ? ea : null;
@@ -646,7 +646,7 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
     paramMin.push(0);
   }
   const xmmDefined: boolean[] = [];
-  for (let i = 0; i < 16; i++) xmmDefined.push(false);
+  for (let i = 0; i < arch.vectorRegs.length; i++) xmmDefined.push(false);
 
   const paramMinMap = new Map<string, number>();
   for (const param of contract.abi.params) {
@@ -699,7 +699,7 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
     }
   }
   const paramEq: (string | null)[] = [];
-  for (let i = 0; i < 16; i++) paramEq.push(null);
+  for (let i = 0; i < arch.gprCount; i++) paramEq.push(null);
   return { regs, pushed: [], frameBytes: 0, flags: null, xmmDefined, paramMin, paramEq };
 }
 
@@ -1518,7 +1518,7 @@ function stepCatalogInsn(
       next.flags = catFlagFactFor(arch, insn);
     }
     // Synchronize walking pointer invariants across any written counter register.
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < next.regs.length; i++) {
       const rv = next.regs[i] as CatRegVal;
       if (rv.tag !== "ptr" || rv.walks.length === 0) continue;
       let changed = false;
@@ -1584,12 +1584,15 @@ function stepCatalogInsn(
       // Copy walking-pointer relations when a full-value copy aliases a walk counter.
       const srcNorm = archNormalizeReg(arch, insn.srcReg);
       const dstNorm = archNormalizeReg(arch, insn.dstReg);
+      const srcIdx = gprIdx(arch, srcNorm);
+      const origSrc: CatRegVal = srcIdx >= 0 ? (state.regs[srcIdx] as CatRegVal) : { tag: "other" };
       if (
         srcNorm !== dstNorm &&
         val.tag === "int" &&
-        (insn.dstSubReg === null || insn.dstSubReg === "full64" || (insn.dstSubReg === "low32" && val.hi <= 0xffffffff))
+        origSrc.tag === "int" &&
+        (insn.dstSubReg === null || insn.dstSubReg === "full64" || (insn.dstSubReg === "low32" && origSrc.hi <= 0xffffffff))
       ) {
-        for (let i = 0; i < 16; i++) {
+        for (let i = 0; i < next.regs.length; i++) {
           const rv = next.regs[i] as CatRegVal;
           if (rv.tag !== "ptr" || rv.walks.length === 0) continue;
           const extra: CatWalk[] = [];
@@ -2262,11 +2265,20 @@ export function verifyContractBytes(
   }
   const insns = decoded.insns;
 
-  // Profile verdict and no-external-call enforcement
+  // Profile verdict and no-external-call / no-uncertified-indirect-jump enforcement
   let syscallCount = 0;
   for (const insn of insns) {
     if (insn.opClass === "call") {
       return fail("external-call-not-allowed", "catalog bundles must not contain external call instructions", contract.id, contract.version, insn);
+    }
+    if (insn.opClass === "jmp_indirect") {
+      return fail(
+        "opcode-not-allowed",
+        "catalog bundles must not contain uncertified indirect jump instructions",
+        contract.id,
+        contract.version,
+        insn,
+      );
     }
     if (insn.opClass === "syscall") {
       syscallCount += 1;
@@ -2373,7 +2385,7 @@ export function verifyContractBytes(
   const profile = profileForContract(contract);
   const lengthParamIndices: number[] = [];
   const paramMax: number[] = [];
-  for (let i = 0; i < 16; i++) paramMax.push(MAX_TRACKED);
+  for (let i = 0; i < arch.gprCount; i++) paramMax.push(MAX_TRACKED);
   for (const param of contract.abi.params) {
     if (param.kind === "int" && param.min >= 0) {
       const pIdx = gprIdx(arch, param.reg);
@@ -2593,10 +2605,18 @@ export function verifyContractBytes(
         } else {
           // Verify equality across regs/paramMin before deciding convergence.
           let diff = false;
-          for (let r = 0; r < 16; r++) {
+          for (let r = 0; r < prevSt.regs.length; r++) {
             if (!regValEqual(prevSt.regs[r] as CatRegVal, nextSt.regs[r] as CatRegVal)) {
               diff = true;
               break;
+            }
+          }
+          if (!diff) {
+            for (let r = 0; r < prevSt.paramMin.length; r++) {
+              if (prevSt.paramMin[r] !== nextSt.paramMin[r] || prevSt.paramEq[r] !== nextSt.paramEq[r]) {
+                diff = true;
+                break;
+              }
             }
           }
           if (diff) {

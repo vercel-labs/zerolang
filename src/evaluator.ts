@@ -24,7 +24,7 @@ import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, profileById, verifyLeaf, type LeafProfile, type VerifyResult } from "./verify/index.ts";
 import { inferContract, parseContractOverrides, type ContractOverrides } from "./verify/infer-contract.ts";
 import type { JumpTableContext } from "./verify/jump-tables.ts";
-import { placedRangeProblem, resolveBundle } from "./catalog/place.ts";
+import { envelopeEntryPlacementProblem, placedRangeProblem, resolveBundle } from "./catalog/place.ts";
 import {
   ENVELOPE_BYTES,
   ENVELOPE_SHA256,
@@ -43,6 +43,7 @@ import {
   isKnownTarget,
   KNOWN_TARGETS,
   loadProject,
+  profileForAbi,
   projectPath,
 } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
@@ -867,6 +868,8 @@ function verifyElfCommand(args: readonly string[]): number {
   // The range table records a catalog pin and the catalog pass checks the span. Neither
   // reads the bundle, so the bytes in the image are checked against the ones the bundle
   // was audited with here, before the image is reported as verified.
+  const elfProfile = profileForAbi(loaded.project.file.abi, arch);
+  const envFileOffset = layout === "envelope" ? result.elf.envelope.file_offset : null;
   for (const range of loaded.project.file.ranges) {
     if (range.catalog === undefined) {
       continue;
@@ -876,7 +879,9 @@ function verifyElfCommand(args: readonly string[]): number {
       process.stdout.write(JSON.stringify({ ok: false, code: resolved.code, message: resolved.message }, null, 2) + "\n");
       return EXIT_REJECTED;
     }
-    const problem = placedRangeProblem(image, range, resolved);
+    const problem =
+      placedRangeProblem(image, range, resolved) ??
+      (elfProfile !== null ? envelopeEntryPlacementProblem(envFileOffset, range, resolved, elfProfile) : null);
     if (problem !== null) {
       process.stdout.write(JSON.stringify({ ok: false, code: problem.code, message: problem.message }, null, 2) + "\n");
       return EXIT_REJECTED;

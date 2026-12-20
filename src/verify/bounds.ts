@@ -510,6 +510,7 @@ export type StructureFlow = {
   loops: number;
   maxRecursionDepth: number;
   recursiveStackBytes: number;
+  recursiveTargetIds: ReadonlySet<string>;
   jumpTables: CertifiedJumpTable[];
   certifiedLeaOffsets: ReadonlySet<number>;
   certifiedLoadOffsets: ReadonlySet<number>;
@@ -651,9 +652,11 @@ export function structureStates(
 
   let maxRecursionDepth = 0;
   let recursiveStackBytes = 0;
+  let recursiveTargetIds = new Set<string>();
   if (callCtx !== null && callerCallees.length > 0) {
     const cycleIds = recursiveCycleParticipants(callCtx.callerRangeId, callerCallees, callCtx.targets);
     if (cycleIds.size > 0) {
+      recursiveTargetIds = cycleIds;
       const recCheck = verifyBoundedRecursion(
         insns,
         cfg,
@@ -684,6 +687,7 @@ export function structureStates(
     loops: certified.loops,
     maxRecursionDepth,
     recursiveStackBytes,
+    recursiveTargetIds,
     jumpTables: discoveredJt.tables,
     certifiedLeaOffsets,
     certifiedLoadOffsets: discoveredJt.certifiedLoadOffsets,
@@ -826,7 +830,7 @@ export function verifyStructure(
     if (insn.opClass === "call") {
       calls += 1;
       const target = callTargets.get(insn.offset);
-      if (target !== undefined) {
+      if (target !== undefined && !solved.recursiveTargetIds.has(target.rangeId)) {
         const callDepth = frameBytes + arch.callReturnPushBytes + target.contract.abi.stack_bytes;
         if (callDepth > maxStackBytes) {
           maxStackBytes = callDepth;
@@ -838,7 +842,7 @@ export function verifyStructure(
       if (tailRes.ok === false) {
         return tailRes.violation;
       }
-      if (tailTarget.contract.abi.stack_bytes > maxStackBytes) {
+      if (!solved.recursiveTargetIds.has(tailTarget.rangeId) && tailTarget.contract.abi.stack_bytes > maxStackBytes) {
         maxStackBytes = tailTarget.contract.abi.stack_bytes;
       }
     } else if (insn.branchTarget !== null || insn.opClass === "jmp_indirect") {

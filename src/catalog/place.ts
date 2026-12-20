@@ -20,6 +20,7 @@ import {
   type ArchId,
 } from "../arch/descriptor.ts";
 import type { CatalogRecord, RangeSpec } from "../project/project.ts";
+import { limitValue } from "../verify/contract-check.ts";
 import type { CallTarget } from "../verify/calls.ts";
 import type { CatalogRange } from "../verify/elf.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
@@ -367,7 +368,16 @@ export function catalogRangesFor(
  * matching the bytes of a bundle proves only that the bundle was copied, never that the
  * entry establishes what the routine's contract requires.
  */
+/** Offset from the start of a pinned startup envelope to the leaf entry point it calls. */
+export const ENVELOPE_LEAF_OFFSET = 0x100;
+
 export function leafAbiProblem(contract: RoutineContract, profile: LeafProfile): string | null {
+  if (contract.verification_mode === "audited_syscall_primitive") {
+    return "an audited syscall primitive cannot stand directly at the leaf ABI entry";
+  }
+  if (contract.abi.stack_bytes > profile.maxStackBytes) {
+    return `it requires ${String(contract.abi.stack_bytes)} stack bytes, past the leaf ABI's ${String(profile.maxStackBytes)}-byte cap`;
+  }
   for (const param of contract.abi.params) {
     if (param.reg === profile.inputPointerReg) {
       if (param.kind !== "ptr") {
@@ -394,12 +404,53 @@ export function leafAbiProblem(contract: RoutineContract, profile: LeafProfile):
       if (param.min !== 0) {
         return `it requires at least ${String(param.min)} input bytes, and the leaf ABI may hand it none`;
       }
-      if (param.max !== "profile.max_input_bytes" && (typeof param.max !== "number" || param.max > profile.maxInputBytes)) {
-        return `it accepts more input than the leaf ABI's ${String(profile.maxInputBytes)}-byte cap`;
+      const declaredMax = limitValue(param.max, profile);
+      if (declaredMax < profile.maxInputBytes) {
+        return `it accepts at most ${String(declaredMax)} input bytes, and the leaf ABI may hand it up to ${String(profile.maxInputBytes)}`;
       }
       continue;
     }
     return `it takes a parameter in ${param.reg}, which the leaf ABI proves nothing about`;
+  }
+  return null;
+}
+
+/**
+ * Checks whether a placed catalog bundle covering a pinned startup envelope's leaf entry
+ * satisfies the leaf ABI preconditions and exposes that entry offset.
+ */
+export function envelopeEntryPlacementProblem(
+  envelopeFileOffset: number | null,
+  range: RangeSpec,
+  bundle: CatalogBundle,
+  profile: LeafProfile,
+): PlacementProblem | null {
+  if (envelopeFileOffset === null) {
+    return null;
+  }
+  const leafEntryOffset = envelopeFileOffset + ENVELOPE_LEAF_OFFSET;
+  if (leafEntryOffset < range.file_offset || leafEntryOffset >= range.file_offset + range.capacity) {
+    return null;
+  }
+  const entryDelta = leafEntryOffset - range.file_offset;
+  if (bundle.contract.allowed_entry_offsets.indexOf(entryDelta) < 0) {
+    return {
+      ok: false,
+      code: "entry-into-interior",
+      message:
+        `range ${range.range_id} places ${bundle.id}@${bundle.version} across the pinned envelope entry (offset ${String(entryDelta)}), which is not an allowed entry offset`,
+      offset: entryDelta,
+    };
+  }
+  const unfit = leafAbiProblem(bundle.contract, profile);
+  if (unfit !== null) {
+    return {
+      ok: false,
+      code: "contract-precondition-failed",
+      message:
+        `range ${range.range_id} places ${bundle.id}@${bundle.version} at the pinned envelope entry, and ${unfit}`,
+      offset: entryDelta,
+    };
   }
   return null;
 }
