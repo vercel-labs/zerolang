@@ -473,3 +473,80 @@ test("repro 7: relocating an authored range in project.json invalidates receipt 
   const json = parseOut(res) as { cached_ranges: number; ok: boolean };
   assert.equal(json.cached_ranges, 0, "relocated range must not hit receipt cache");
 });
+
+test("repro 8: fuzz --project on a wasm32 project enforces caller timeout, cpu, and memory limits clamped to ceilings", () => {
+  // Minimal wasm32 module: 1 memory page (64 KiB), export "ok" (() -> ()), export "spin" (infinite loop).
+  const wasmHex =
+    "0061736d01000000" +
+    "010401600000" +
+    "0303020000" +
+    "0503010001" +
+    "070d02026f6b0000047370696e0001" +
+    "0a0c0202000b070003400c000b0b";
+  const wasmBytes = Buffer.from(wasmHex, "hex");
+  const dir = fresh("zerolang-sec-wasm-limits-");
+  writeFileSync(join(dir, "app"), wasmBytes);
+  writeFileSync(join(dir, "intent.md"), "# Wasm limits test\n");
+  writeFileSync(join(dir, "project.json"), JSON.stringify({
+    schema: "zerolang-project-v1",
+    target: "wasm32-browser",
+    abi: "zerolang-wasm32-browser-v1",
+    ranges: [{
+      range_id: "code_section",
+      file_offset: 0,
+      capacity: wasmBytes.length,
+      used_length: wasmBytes.length,
+      allowed_edges: [],
+    }],
+  }, null, 2));
+  mkdirSync(join(dir, "tests"), { recursive: true });
+  writeFileSync(join(dir, "tests", "public.json"), '{"cases":[]}\n');
+
+  // 1. Tight --rss-bytes (32 KiB < 1 Wasm page = 64 KiB) must refuse instantiation.
+  const tightMem = runCli([
+    "fuzz", "--project", dir, "--invoke", "ok", "--iterations", "1", "--rss-bytes", "32768",
+  ]);
+  assert.equal(tightMem.status, 1, tightMem.stdout + tightMem.stderr);
+  const tightMemJson = parseOut(tightMem) as { ok: boolean; code: string };
+  assert.equal(tightMemJson.ok, false);
+  assert.equal(tightMemJson.code, "instantiate-error");
+
+  // 2. Tight --timeout-ms 25 on infinite loop must pass timeoutMs=25 and stop at the requested cap.
+  const t0 = performance.now();
+  const tightTimeout = runCli([
+    "fuzz", "--project", dir, "--invoke", "spin", "--iterations", "1", "--timeout-ms", "25",
+  ]);
+  const elapsedMs = performance.now() - t0;
+  assert.equal(tightTimeout.status, 0, tightTimeout.stdout + tightTimeout.stderr);
+  const ttJson = parseOut(tightTimeout) as {
+    ok: boolean;
+    fuzz: { timeouts: number; limits: { timeoutMs: number; maxMemoryBytes: number } };
+  };
+  assert.equal(ttJson.fuzz.limits.timeoutMs, 25);
+  assert.equal(ttJson.fuzz.timeouts, 1);
+  assert.ok(elapsedMs < 3000, `tight 25ms wasm fuzz took ${String(Math.round(elapsedMs))} ms`);
+
+  // 3. Tight --cpu-ms 20 must also tighten the interpreter timeoutMs to 20.
+  const tightCpu = runCli([
+    "fuzz", "--project", dir, "--invoke", "spin", "--iterations", "1", "--cpu-ms", "20", "--timeout-ms", "2000",
+  ]);
+  assert.equal(tightCpu.status, 0, tightCpu.stdout + tightCpu.stderr);
+  const tcJson = parseOut(tightCpu) as {
+    fuzz: { timeouts: number; limits: { timeoutMs: number } };
+  };
+  assert.equal(tcJson.fuzz.limits.timeoutMs, 20);
+  assert.equal(tcJson.fuzz.timeouts, 1);
+
+  // 4. Oversized limits must be clamped to the Wasm interpreter ceilings (5000 ms, 64 MiB).
+  const clamped = runCli([
+    "fuzz", "--project", dir, "--invoke", "ok", "--iterations", "1", "--timeout-ms", "999999", "--rss-bytes", "999999999",
+  ]);
+  assert.equal(clamped.status, 0, clamped.stdout + clamped.stderr);
+  const clJson = parseOut(clamped) as {
+    ok: boolean;
+    fuzz: { limits: { timeoutMs: number; maxMemoryBytes: number } };
+  };
+  assert.equal(clJson.ok, true);
+  assert.equal(clJson.fuzz.limits.timeoutMs, 5000);
+  assert.equal(clJson.fuzz.limits.maxMemoryBytes, 64 * 1024 * 1024);
+});
