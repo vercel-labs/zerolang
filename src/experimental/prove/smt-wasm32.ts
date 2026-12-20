@@ -1,0 +1,1719 @@
+/**
+ * Sound wasm32 Core + Bulk + SIMD128 symbolic executor and SMT-LIB2 verification-condition
+ * emitter over `zerolang`'s `decodeWasmModule` IR (`src/wasm/decode.ts`).
+ *
+ * Design invariants:
+ * - Zero `BigInt` (`scriptc --strict` + Node 24 parity).
+ * - Models typed wasm32 locals (`i32`, `i64`, `v128`), operand stack, structured control
+ *   flow (`block`, `loop`, `if`, `else`, `end`, `br`, `br_if`, `return`, `unreachable`),
+ *   flat 32-bit byte-addressed linear memory `(Array (_ BitVec 32) (_ BitVec 8))`, exact
+ *   in-bounds trap-freedom VCs for every load/store/memory.fill (`addr + offset + w <= memBytes`),
+ *   and Fixed-Width SIMD128 (`v128.load`, `v128.store`, `i8x16.splat`, `i8x16.eq/ne/lt_u/le_u`,
+ *   `v128.and/or/xor/not/andnot/bitselect`, `v128.any_true`, `i8x16.all_true`, `i8x16.bitmask`).
+ * - Fail-closed on any unmodeled instruction, missing loop invariant, missing ranking
+ *   measure, or reachable trap (`unreachable` or out-of-bounds linear memory access).
+ */
+
+import { createHash } from "node:crypto";
+import { decodeWasmModule, type WasmDecodedCodeBody, type WasmDecodedModule, type WasmInsn } from "../../wasm/decode.ts";
+import { WASM_PAGE_BYTES, type WasmValType } from "../../wasm/types.ts";
+import { MAX_CUTPOINTS, type HintInvariant, type ProofHints } from "./hints.ts";
+import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
+import type { RoutineSpec, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, U65 } from "./types.ts";
+
+const MAX_ACYCLIC_STEPS = 512;
+const MAX_PATH_STATES = 64;
+const MAX_LOCALS = 256;
+const MAX_VC_CHARS = 2_097_152;
+const MAX_TOTAL_SMT_CHARS = 16_777_216;
+
+type WasmSymType = "i32" | "i64" | "v128";
+
+type WasmExecLoc =
+  | { kind: "at"; idx: number }
+  | { kind: "returned" }
+  | { kind: "trapped" };
+
+type StackVal = {
+  type: WasmSymType;
+  expr: string;
+  lanes?: string[];
+  /** Exact per-lane predicate when every lane is strictly #xff (true) or #x00 (false). */
+  boolLanes?: string[];
+};
+
+type CtrlFrame = {
+  kind: "func" | "block" | "loop" | "if";
+  startIdx: number;
+  elseIdx: number;
+  endIdx: number;
+  stackHeight: number;
+  arity: number;
+};
+
+type WasmSymState = {
+  loc: WasmExecLoc;
+  locals: StackVal[];
+  stack: StackVal[];
+  frames: CtrlFrame[];
+  mem: string;
+  path: string[];
+  extraDecls: string[];
+  extraAsserts: string[];
+  trapChecks: string[];
+  returned: StackVal | null;
+  nextFillId: number;
+};
+
+function hexPad(n: number, digits: number): string {
+  const s = (n >>> 0).toString(16);
+  let pad = "";
+  for (let i = s.length; i < digits; i++) pad += "0";
+  return pad + s;
+}
+
+function bv32(n: number): string {
+  return "#x" + hexPad(n >>> 0, 8);
+}
+
+function bv33(n: number): string {
+  // Non-negative safe int up to 2^32
+  const hi = Math.floor(n / 4_294_967_296) & 1;
+  const lo = n >>> 0;
+  return "(concat " + (hi !== 0 ? "#b1" : "#b0") + " #x" + hexPad(lo, 8) + ")";
+}
+
+function bv64Hex(lo: number, hi: number): string {
+  return "#x" + hexPad(hi >>> 0, 8) + hexPad(lo >>> 0, 8);
+}
+
+function bv64Int(n: number): string {
+  if (n < 0) {
+    const lo = n >>> 0;
+    const hi = Math.floor(n / 4_294_967_296) >>> 0;
+    return bv64Hex(lo, hi);
+  }
+  const lo = n % 4_294_967_296;
+  const hi = Math.floor(n / 4_294_967_296) >>> 0;
+  return bv64Hex(lo >>> 0, hi);
+}
+
+function bv8(n: number): string {
+  return "#x" + hexPad(n & 0xff, 2);
+}
+
+function u65ToSmt(u: U65, sort: SpecSort): string {
+  if (sort === "u8") return bv8(u.lo);
+  if (sort === "u32") return bv32(u.lo);
+  if (sort === "u64") return bv64Hex(u.lo, u.hi);
+  return "(concat " + (u.bit64 !== 0 ? "#b1" : "#b0") + " " + bv64Hex(u.lo, u.hi) + ")";
+}
+
+function sha256Text(s: string): string {
+  return "sha256:" + createHash("sha256").update(s).digest("hex");
+}
+
+function sha256Bytes(bytes: readonly number[]): string {
+  const buf = Buffer.alloc(bytes.length);
+  for (let i = 0; i < bytes.length; i++) buf[i] = bytes[i] as number;
+  return "sha256:" + createHash("sha256").update(buf).digest("hex");
+}
+
+function wasmTypeToSym(vt: WasmValType): WasmSymType | null {
+  if (vt === "i32") return "i32";
+  if (vt === "i64") return "i64";
+  if (vt === "v128") return "v128";
+  return null;
+}
+
+function zeroOfType(t: WasmSymType): StackVal {
+  if (t === "i32") return { type: "i32", expr: bv32(0) };
+  if (t === "i64") return { type: "i64", expr: bv64Int(0) };
+  return { type: "v128", expr: "(_ bv0 128)" };
+}
+
+function smtSortOfWasm(t: WasmSymType): string {
+  if (t === "i32") return "(_ BitVec 32)";
+  if (t === "i64") return "(_ BitVec 64)";
+  return "(_ BitVec 128)";
+}
+
+function cloneState(st: WasmSymState): WasmSymState {
+  return {
+    loc: st.loc,
+    locals: st.locals.slice(),
+    stack: st.stack.slice(),
+    frames: st.frames.slice(),
+    mem: st.mem,
+    path: st.path.slice(),
+    extraDecls: st.extraDecls.slice(),
+    extraAsserts: st.extraAsserts.slice(),
+    trapChecks: st.trapChecks.slice(),
+    returned: st.returned,
+    nextFillId: st.nextFillId,
+  };
+}
+
+function loadMem32(mem: string, addr32: string, nb: number): string {
+  if (nb === 1) return "(select " + mem + " " + addr32 + ")";
+  let out = "(select " + mem + " (bvadd " + addr32 + " " + bv32(nb - 1) + "))";
+  for (let i = nb - 2; i >= 0; i--) {
+    const a = i === 0 ? addr32 : "(bvadd " + addr32 + " " + bv32(i) + ")";
+    out = "(concat " + out + " (select " + mem + " " + a + "))";
+  }
+  return out;
+}
+
+function storeMem32(mem: string, addr32: string, val: string, nb: number): string {
+  let cur = mem;
+  for (let i = 0; i < nb; i++) {
+    const a = i === 0 ? addr32 : "(bvadd " + addr32 + " " + bv32(i) + ")";
+    const b = nb === 1 ? val : "((_ extract " + String(8 * i + 7) + " " + String(8 * i) + ") " + val + ")";
+    cur = "(store " + cur + " " + a + " " + b + ")";
+  }
+  return cur;
+}
+
+function boundsCheck33(addr32: string, immOff: number, width: number, memBytes: number): string {
+  // Exact 33-bit unsigned non-overflow check: zero_ext(addr32) + immOff + width <= memBytes
+  const sum = "(bvadd (bvadd ((_ zero_extend 1) " + addr32 + ") " + bv33(immOff) + ") " + bv33(width) + ")";
+  return "(bvule " + sum + " " + bv33(memBytes) + ")";
+}
+
+function i8x16Splat(val32: string): string {
+  const b = "((_ extract 7 0) " + val32 + ")";
+  let acc = b;
+  for (let i = 1; i < 16; i++) acc = "(concat " + b + " " + acc + ")";
+  return acc;
+}
+
+function i8x16Cmp(a: string, b: string, kind: "eq" | "ne" | "lt_u" | "le_u" | "gt_u" | "ge_u"): string {
+  const lanes: string[] = [];
+  for (let i = 15; i >= 0; i--) {
+    const la = "((_ extract " + String(8 * i + 7) + " " + String(8 * i) + ") " + a + ")";
+    const lb = "((_ extract " + String(8 * i + 7) + " " + String(8 * i) + ") " + b + ")";
+    let cond = "";
+    if (kind === "eq") cond = "(= " + la + " " + lb + ")";
+    else if (kind === "ne") cond = "(not (= " + la + " " + lb + "))";
+    else if (kind === "lt_u") cond = "(bvult " + la + " " + lb + ")";
+    else if (kind === "le_u") cond = "(bvule " + la + " " + lb + ")";
+    else if (kind === "gt_u") cond = "(bvugt " + la + " " + lb + ")";
+    else cond = "(bvuge " + la + " " + lb + ")";
+    lanes.push("(ite " + cond + " #xff #x00)");
+  }
+  let acc = lanes[0] as string;
+  for (let i = 1; i < 16; i++) acc = "(concat " + acc + " " + (lanes[i] as string) + ")";
+  return acc;
+}
+
+function i8x16Bitmask(v: string): string {
+  const bits: string[] = [];
+  for (let i = 15; i >= 0; i--) {
+    bits.push("((_ extract " + String(8 * i + 7) + " " + String(8 * i + 7) + ") " + v + ")");
+  }
+  let acc = bits[0] as string;
+  for (let i = 1; i < 16; i++) acc = "(concat " + acc + " " + (bits[i] as string) + ")";
+  return "((_ zero_extend 16) " + acc + ")";
+}
+
+function i8x16AllTrue(v: string): string {
+  const parts: string[] = [];
+  for (let i = 0; i < 16; i++) {
+    parts.push("(not (= ((_ extract " + String(8 * i + 7) + " " + String(8 * i) + ") " + v + ") #x00))");
+  }
+  return "(ite (and " + parts.join(" ") + ") #x00000001 #x00000000)";
+}
+
+function i32Ctz(x: string): string {
+  let acc = bv32(32);
+  for (let i = 31; i >= 0; i--) {
+    acc = "(ite (= ((_ extract " + String(i) + " " + String(i) + ") " + x + ") #b1) " + bv32(i) + " " + acc + ")";
+  }
+  return acc;
+}
+
+type CfgMap = {
+  endOf: Map<number, number>;
+  elseOf: Map<number, number>;
+  endToStart: Map<number, number>;
+  kindOf: Map<number, "block" | "loop" | "if">;
+};
+
+function buildCfgMap(insns: readonly WasmInsn[]): CfgMap | null {
+  const endOf = new Map<number, number>();
+  const elseOf = new Map<number, number>();
+  const endToStart = new Map<number, number>();
+  const kindOf = new Map<number, "block" | "loop" | "if">();
+  const stack: { idx: number; kind: "func" | "block" | "loop" | "if" }[] = [{ idx: -1, kind: "func" }];
+
+  for (let i = 0; i < insns.length; i++) {
+    const m = (insns[i] as WasmInsn).mnemonic;
+    if (m === "block" || m === "loop" || m === "if") {
+      stack.push({ idx: i, kind: m });
+      kindOf.set(i, m);
+    } else if (m === "else") {
+      if (stack.length === 0) return null;
+      const top = stack[stack.length - 1] as { idx: number; kind: string };
+      if (top.kind !== "if") return null;
+      elseOf.set(top.idx, i);
+    } else if (m === "end") {
+      if (stack.length === 0) return null;
+      const top = stack.pop() as { idx: number; kind: string };
+      endOf.set(top.idx, i);
+      endToStart.set(i, top.idx);
+    }
+  }
+  return { endOf, elseOf, endToStart, kindOf };
+}
+
+function blockArity(ins: WasmInsn): number {
+  if (ins.imm.kind !== "blocktype") return 0;
+  return ins.imm.blockType.kind === "valtype" ? 1 : 0;
+}
+
+function applyBranch(st: WasmSymState, depth: number, funcResultCount: number): boolean {
+  const targetFrameIdx = st.frames.length - 1 - depth;
+  if (targetFrameIdx < 0) return false;
+  const frame = st.frames[targetFrameIdx] as CtrlFrame;
+  if (frame.kind === "func") {
+    if (funcResultCount === 1) {
+      if (st.stack.length < 1) return false;
+      st.returned = st.stack[st.stack.length - 1] as StackVal;
+    }
+    st.loc = { kind: "returned" };
+    return true;
+  }
+  if (frame.kind === "loop") {
+    st.stack = st.stack.slice(0, frame.stackHeight);
+    st.frames = st.frames.slice(0, targetFrameIdx + 1);
+    st.loc = { kind: "at", idx: frame.startIdx + 1 };
+    return true;
+  }
+  // block or if: branch exits block to endIdx + 1, keeping `arity` top values
+  const carried = frame.arity > 0 ? st.stack.slice(st.stack.length - frame.arity) : [];
+  st.stack = st.stack.slice(0, frame.stackHeight).concat(carried);
+  st.frames = st.frames.slice(0, targetFrameIdx);
+  st.loc = { kind: "at", idx: frame.endIdx + 1 };
+  return true;
+}
+
+type WasmStepResult =
+  | { ok: true; next: WasmSymState[] }
+  | { ok: false; code: string; message: string };
+
+function lanesOf(v: StackVal): string[] {
+  if (v.lanes !== undefined && v.lanes.length === 16) return v.lanes;
+  const out: string[] = [];
+  for (let i = 0; i < 16; i++) {
+    out.push("((_ extract " + String(8 * i + 7) + " " + String(8 * i) + ") " + v.expr + ")");
+  }
+  return out;
+}
+
+function packLanes(lanes: readonly string[]): string {
+  let acc = lanes[15] as string;
+  for (let i = 14; i >= 0; i--) acc = "(concat " + acc + " " + (lanes[i] as string) + ")";
+  return acc;
+}
+
+function loadLanes16(mem: string, base32: string, immOff: number): string[] {
+  const out: string[] = [];
+  // Keep 64KB-aligned base constant separated from low byte delta so `(bvadd base delta)`
+  // matches spec `(bvadd base qv_j)` directly in Z3 E-matching.
+  const pageBase = (immOff & ~0x3f) >>> 0;
+  const subOff = immOff & 0x3f;
+  for (let i = 0; i < 16; i++) {
+    const delta = (subOff + i) >>> 0;
+    const idx = delta === 0 ? base32 : "(bvadd " + base32 + " " + bv32(delta) + ")";
+    const a = pageBase === 0 ? idx : "(bvadd " + bv32(pageBase) + " " + idx + ")";
+    out.push("(select " + mem + " " + a + ")");
+  }
+  return out;
+}
+
+function makeV128FromLanes(lanes: string[], boolLanes?: string[]): StackVal {
+  return boolLanes !== undefined ? { type: "v128", expr: "", lanes, boolLanes } : { type: "v128", expr: "", lanes };
+}
+
+function stepWasmInsn(
+  st: WasmSymState,
+  curIdx: number,
+  insns: readonly WasmInsn[],
+  cfg: CfgMap,
+  memBytes: number,
+  funcResultCount: number,
+  prefix: string,
+): WasmStepResult {
+  const ins = insns[curIdx] as WasmInsn;
+  const m = ins.mnemonic;
+
+  if (m === "nop") {
+    const s = cloneState(st);
+    s.loc = { kind: "at", idx: curIdx + 1 };
+    return { ok: true, next: [s] };
+  }
+
+  if (m === "unreachable") {
+    const s = cloneState(st);
+    s.loc = { kind: "trapped" };
+    return { ok: true, next: [s] };
+  }
+
+  if (m === "block" || m === "loop") {
+    const endIdx = cfg.endOf.get(curIdx);
+    if (endIdx === undefined) return { ok: false, code: "prove-decode-failed", message: `unmatched ${m} at idx ${String(curIdx)}` };
+    const s = cloneState(st);
+    s.frames.push({ kind: m, startIdx: curIdx, elseIdx: -1, endIdx, stackHeight: s.stack.length, arity: blockArity(ins) });
+    s.loc = { kind: "at", idx: curIdx + 1 };
+    return { ok: true, next: [s] };
+  }
+
+  if (m === "if") {
+    const endIdx = cfg.endOf.get(curIdx);
+    if (endIdx === undefined || st.stack.length < 1) return { ok: false, code: "prove-decode-failed", message: `malformed if at idx ${String(curIdx)}` };
+    const elseIdx = cfg.elseOf.get(curIdx) ?? -1;
+    const cond = st.stack[st.stack.length - 1] as StackVal;
+    const baseStack = st.stack.slice(0, st.stack.length - 1);
+    const arity = blockArity(ins);
+
+    // True branch: cond != 0
+    const t = cloneState(st);
+    t.stack = baseStack.slice();
+    t.path.push("(not (= " + cond.expr + " " + bv32(0) + "))");
+    t.frames.push({ kind: "if", startIdx: curIdx, elseIdx, endIdx, stackHeight: baseStack.length, arity });
+    t.loc = { kind: "at", idx: curIdx + 1 };
+
+    // False branch: cond == 0
+    const f = cloneState(st);
+    f.stack = baseStack.slice();
+    f.path.push("(= " + cond.expr + " " + bv32(0) + ")");
+    if (elseIdx >= 0) {
+      f.frames.push({ kind: "if", startIdx: curIdx, elseIdx, endIdx, stackHeight: baseStack.length, arity });
+      f.loc = { kind: "at", idx: elseIdx + 1 };
+    } else {
+      f.loc = { kind: "at", idx: endIdx + 1 };
+    }
+    return { ok: true, next: [t, f] };
+  }
+
+  if (m === "else") {
+    const s = cloneState(st);
+    const frame = s.frames.pop();
+    if (frame === undefined) return { ok: false, code: "prove-decode-failed", message: "unexpected else" };
+    s.loc = { kind: "at", idx: frame.endIdx + 1 };
+    return { ok: true, next: [s] };
+  }
+
+  if (m === "end") {
+    const s = cloneState(st);
+    const frame = s.frames.pop();
+    if (frame === undefined || frame.kind === "func") {
+      if (funcResultCount === 1 && s.stack.length >= 1) {
+        s.returned = s.stack[s.stack.length - 1] as StackVal;
+      }
+      s.loc = { kind: "returned" };
+      return { ok: true, next: [s] };
+    }
+    s.loc = { kind: "at", idx: curIdx + 1 };
+    return { ok: true, next: [s] };
+  }
+
+  if (m === "return") {
+    const s = cloneState(st);
+    if (funcResultCount === 1) {
+      if (s.stack.length < 1) return { ok: false, code: "prove-decode-failed", message: "return with empty stack" };
+      s.returned = s.stack[s.stack.length - 1] as StackVal;
+    }
+    s.loc = { kind: "returned" };
+    return { ok: true, next: [s] };
+  }
+
+  if (m === "br") {
+    if (ins.imm.kind !== "u32") return { ok: false, code: "prove-decode-failed", message: "br missing depth" };
+    const s = cloneState(st);
+    if (!applyBranch(s, ins.imm.value, funcResultCount)) return { ok: false, code: "prove-decode-failed", message: "invalid br depth" };
+    return { ok: true, next: [s] };
+  }
+
+  if (m === "br_if") {
+    if (ins.imm.kind !== "u32" || st.stack.length < 1) return { ok: false, code: "prove-decode-failed", message: "br_if malformed" };
+    const cond = st.stack[st.stack.length - 1] as StackVal;
+    const baseStack = st.stack.slice(0, st.stack.length - 1);
+    const t = cloneState(st);
+    t.stack = baseStack.slice();
+    t.path.push("(not (= " + cond.expr + " " + bv32(0) + "))");
+    if (!applyBranch(t, ins.imm.value, funcResultCount)) return { ok: false, code: "prove-decode-failed", message: "invalid br_if depth" };
+    const f = cloneState(st);
+    f.stack = baseStack.slice();
+    f.path.push("(= " + cond.expr + " " + bv32(0) + ")");
+    f.loc = { kind: "at", idx: curIdx + 1 };
+    return { ok: true, next: [t, f] };
+  }
+
+  const s = cloneState(st);
+  s.loc = { kind: "at", idx: curIdx + 1 };
+
+  if (m === "drop") { s.stack.pop(); return { ok: true, next: [s] }; }
+  if (m === "select") {
+    const c = s.stack.pop(); const v2 = s.stack.pop(); const v1 = s.stack.pop();
+    if (!c || !v1 || !v2) return { ok: false, code: "prove-decode-failed", message: "select underflow" };
+    s.stack.push({ type: v1.type, expr: "(ite (not (= " + c.expr + " " + bv32(0) + ")) " + v1.expr + " " + v2.expr + ")" });
+    return { ok: true, next: [s] };
+  }
+
+  if (m === "local.get" && ins.imm.kind === "u32") {
+    const v = s.locals[ins.imm.value];
+    if (v === undefined) return { ok: false, code: "prove-decode-failed", message: `local.get out of range ${String(ins.imm.value)}` };
+    s.stack.push(v);
+    return { ok: true, next: [s] };
+  }
+  if ((m === "local.set" || m === "local.tee") && ins.imm.kind === "u32") {
+    const v = s.stack.pop();
+    if (!v || ins.imm.value >= s.locals.length) return { ok: false, code: "prove-decode-failed", message: `${m} error` };
+    s.locals[ins.imm.value] = v;
+    if (m === "local.tee") s.stack.push(v);
+    return { ok: true, next: [s] };
+  }
+
+  if (m === "i32.const" && ins.imm.kind === "i32") {
+    s.stack.push({ type: "i32", expr: bv32(ins.imm.value) });
+    return { ok: true, next: [s] };
+  }
+  if (m === "i64.const" && ins.imm.kind === "i64") {
+    s.stack.push({ type: "i64", expr: bv64Hex(ins.imm.lo, ins.imm.hi) });
+    return { ok: true, next: [s] };
+  }
+  if (m === "v128.const" && ins.imm.kind === "v128") {
+    const lanes: string[] = [];
+    for (let i = 0; i < 16; i++) lanes.push(bv8(ins.imm.bytes[i] as number));
+    s.stack.push({ type: "v128", expr: packLanes(lanes), lanes });
+    return { ok: true, next: [s] };
+  }
+
+  // Memory loads
+  if (
+    (m === "i32.load" || m === "i32.load8_u" || m === "i32.load8_s" || m === "i32.load16_u" || m === "i32.load16_s" || m === "i64.load" || m === "v128.load") &&
+    ins.imm.kind === "memarg"
+  ) {
+    const base = s.stack.pop();
+    if (!base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const nb = m === "i32.load8_u" || m === "i32.load8_s" ? 1 : m === "i32.load16_u" || m === "i32.load16_s" ? 2 : m === "i32.load" ? 4 : m === "i64.load" ? 8 : 16;
+    s.trapChecks.push(boundsCheck33(base.expr, ins.imm.offset, nb, memBytes));
+    const addr = ins.imm.offset === 0 ? base.expr : "(bvadd " + base.expr + " " + bv32(ins.imm.offset) + ")";
+    if (m === "v128.load") {
+      s.stack.push(makeV128FromLanes(loadLanes16(s.mem, base.expr, ins.imm.offset)));
+      return { ok: true, next: [s] };
+    }
+    const raw = loadMem32(s.mem, addr, nb);
+    if (m === "i32.load") s.stack.push({ type: "i32", expr: raw });
+    else if (m === "i32.load8_u") s.stack.push({ type: "i32", expr: "((_ zero_extend 24) " + raw + ")" });
+    else if (m === "i32.load8_s") s.stack.push({ type: "i32", expr: "((_ sign_extend 24) " + raw + ")" });
+    else if (m === "i32.load16_u") s.stack.push({ type: "i32", expr: "((_ zero_extend 16) " + raw + ")" });
+    else if (m === "i32.load16_s") s.stack.push({ type: "i32", expr: "((_ sign_extend 16) " + raw + ")" });
+    else s.stack.push({ type: "i64", expr: raw });
+    return { ok: true, next: [s] };
+  }
+
+  // Memory stores
+  if ((m === "i32.store" || m === "i32.store8" || m === "i32.store16" || m === "i64.store" || m === "v128.store") && ins.imm.kind === "memarg") {
+    const val = s.stack.pop(); const base = s.stack.pop();
+    if (!val || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const nb = m === "i32.store8" ? 1 : m === "i32.store16" ? 2 : m === "i32.store" ? 4 : m === "i64.store" ? 8 : 16;
+    s.trapChecks.push(boundsCheck33(base.expr, ins.imm.offset, nb, memBytes));
+    const addr = ins.imm.offset === 0 ? base.expr : "(bvadd " + base.expr + " " + bv32(ins.imm.offset) + ")";
+    if (m === "v128.store") {
+      const ls = lanesOf(val);
+      let curMem = s.mem;
+      for (let i = 0; i < 16; i++) {
+        const a = i === 0 ? addr : "(bvadd " + addr + " " + bv32(i) + ")";
+        curMem = "(store " + curMem + " " + a + " " + (ls[i] as string) + ")";
+      }
+      s.mem = curMem;
+      return { ok: true, next: [s] };
+    }
+    const stVal = m === "i32.store8" ? "((_ extract 7 0) " + val.expr + ")" : m === "i32.store16" ? "((_ extract 15 0) " + val.expr + ")" : val.expr;
+    s.mem = storeMem32(s.mem, addr, stVal, nb);
+    return { ok: true, next: [s] };
+  }
+
+  // Bulk memory.fill(dst, val, len)
+  if (m === "memory.fill") {
+    const len = s.stack.pop(); const val = s.stack.pop(); const dst = s.stack.pop();
+    if (!len || !val || !dst) return { ok: false, code: "prove-decode-failed", message: "memory.fill underflow" };
+    // Exact 33-bit bounds check: dst + len <= memBytes
+    s.trapChecks.push("(bvule (bvadd ((_ zero_extend 1) " + dst.expr + ") ((_ zero_extend 1) " + len.expr + ")) " + bv33(memBytes) + ")");
+    const fillMem = prefix + "_mfill_" + String(s.nextFillId);
+    s.nextFillId += 1;
+    s.extraDecls.push("(declare-const " + fillMem + " (Array (_ BitVec 32) (_ BitVec 8)))");
+    const v8 = "((_ extract 7 0) " + val.expr + ")";
+    const inRange = "(and (bvuge fa " + dst.expr + ") (bvult (bvsub fa " + dst.expr + ") " + len.expr + "))";
+    s.extraAsserts.push("(forall ((fa (_ BitVec 32))) (= (select " + fillMem + " fa) (ite " + inRange + " " + v8 + " (select " + s.mem + " fa))))");
+    s.mem = fillMem;
+    return { ok: true, next: [s] };
+  }
+
+  // i32 unary & conversions
+  if (m === "i32.eqz") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i32.eqz underflow" };
+    s.stack.push({ type: "i32", expr: "(ite (= " + a.expr + " " + bv32(0) + ") #x00000001 #x00000000)" });
+    return { ok: true, next: [s] };
+  }
+  if (m === "i32.ctz") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i32.ctz underflow" };
+    s.stack.push({ type: "i32", expr: i32Ctz(a.expr) });
+    return { ok: true, next: [s] };
+  }
+  if (m === "i32.wrap_i64") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i32.wrap_i64 underflow" };
+    s.stack.push({ type: "i32", expr: "((_ extract 31 0) " + a.expr + ")" });
+    return { ok: true, next: [s] };
+  }
+  if (m === "i64.extend_i32_u" || m === "i64.extend_i32_s") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const ext = m === "i64.extend_i32_u" ? "zero_extend" : "sign_extend";
+    s.stack.push({ type: "i64", expr: "((_ " + ext + " 32) " + a.expr + ")" });
+    return { ok: true, next: [s] };
+  }
+
+  // i32 binary arithmetic / bitwise / shift
+  if (
+    m === "i32.add" || m === "i32.sub" || m === "i32.mul" || m === "i32.and" || m === "i32.or" || m === "i32.xor" ||
+    m === "i32.shl" || m === "i32.shr_u" || m === "i32.shr_s"
+  ) {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    let rhs = b.expr;
+    if (m === "i32.shl" || m === "i32.shr_u" || m === "i32.shr_s") rhs = "(bvand " + b.expr + " #x0000001f)";
+    const opMap: Record<string, string> = {
+      "i32.add": "bvadd", "i32.sub": "bvsub", "i32.mul": "bvmul",
+      "i32.and": "bvand", "i32.or": "bvor", "i32.xor": "bvxor",
+      "i32.shl": "bvshl", "i32.shr_u": "bvlshr", "i32.shr_s": "bvashr",
+    };
+    s.stack.push({ type: "i32", expr: "(" + (opMap[m] as string) + " " + a.expr + " " + rhs + ")" });
+    return { ok: true, next: [s] };
+  }
+
+  // i32 comparisons
+  if (
+    m === "i32.eq" || m === "i32.ne" || m === "i32.lt_u" || m === "i32.lt_s" || m === "i32.le_u" || m === "i32.le_s" ||
+    m === "i32.gt_u" || m === "i32.gt_s" || m === "i32.ge_u" || m === "i32.ge_s"
+  ) {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    let cond = "";
+    if (m === "i32.eq") cond = "(= " + a.expr + " " + b.expr + ")";
+    else if (m === "i32.ne") cond = "(not (= " + a.expr + " " + b.expr + "))";
+    else {
+      const cmpMap: Record<string, string> = {
+        "i32.lt_u": "bvult", "i32.lt_s": "bvslt", "i32.le_u": "bvule", "i32.le_s": "bvsle",
+        "i32.gt_u": "bvugt", "i32.gt_s": "bvsgt", "i32.ge_u": "bvuge", "i32.ge_s": "bvsge",
+      };
+      cond = "(" + (cmpMap[m] as string) + " " + a.expr + " " + b.expr + ")";
+    }
+    s.stack.push({ type: "i32", expr: "(ite " + cond + " #x00000001 #x00000000)" });
+    return { ok: true, next: [s] };
+  }
+
+  // i64 binary arithmetic / bitwise / comparison
+  if (m === "i64.add" || m === "i64.sub" || m === "i64.mul" || m === "i64.and" || m === "i64.or" || m === "i64.xor") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const opMap: Record<string, string> = {
+      "i64.add": "bvadd", "i64.sub": "bvsub", "i64.mul": "bvmul",
+      "i64.and": "bvand", "i64.or": "bvor", "i64.xor": "bvxor",
+    };
+    s.stack.push({ type: "i64", expr: "(" + (opMap[m] as string) + " " + a.expr + " " + b.expr + ")" });
+    return { ok: true, next: [s] };
+  }
+  if (m === "i64.eq" || m === "i64.ne" || m === "i64.lt_u" || m === "i64.le_u" || m === "i64.gt_u" || m === "i64.ge_u") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const cond =
+      m === "i64.eq" ? "(= " + a.expr + " " + b.expr + ")" :
+      m === "i64.ne" ? "(not (= " + a.expr + " " + b.expr + "))" :
+      "(" + (m === "i64.lt_u" ? "bvult" : m === "i64.le_u" ? "bvule" : m === "i64.gt_u" ? "bvugt" : "bvuge") + " " + a.expr + " " + b.expr + ")";
+    s.stack.push({ type: "i32", expr: "(ite " + cond + " #x00000001 #x00000000)" });
+    return { ok: true, next: [s] };
+  }
+
+  // SIMD128 (0xfd) core byte-scan primitives (exact 16x8-bit lane representation, zero 128-bit concat/extract!)
+  if (m === "i8x16.splat") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i8x16.splat underflow" };
+    const b = a.expr === "#x00000000" ? "#x00" : "((_ extract 7 0) " + a.expr + ")";
+    const lanes: string[] = [];
+    for (let i = 0; i < 16; i++) lanes.push(b);
+    s.stack.push(makeV128FromLanes(lanes));
+    return { ok: true, next: [s] };
+  }
+  if (m === "i8x16.eq" || m === "i8x16.ne" || m === "i8x16.lt_u" || m === "i8x16.le_u" || m === "i8x16.gt_u" || m === "i8x16.ge_u") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const la = lanesOf(a);
+    const lb = lanesOf(b);
+    const out: string[] = [];
+    const bls: string[] = [];
+    for (let i = 0; i < 16; i++) {
+      const xa = la[i] as string;
+      const xb = lb[i] as string;
+      const cond =
+        m === "i8x16.eq" ? "(= " + xa + " " + xb + ")" :
+        m === "i8x16.ne" ? "(not (= " + xa + " " + xb + "))" :
+        m === "i8x16.lt_u" ? "(bvult " + xa + " " + xb + ")" :
+        m === "i8x16.le_u" ? "(bvule " + xa + " " + xb + ")" :
+        m === "i8x16.gt_u" ? "(bvugt " + xa + " " + xb + ")" :
+        "(bvuge " + xa + " " + xb + ")";
+      bls.push(cond);
+      out.push("(ite " + cond + " #xff #x00)");
+    }
+    s.stack.push(makeV128FromLanes(out, bls));
+    return { ok: true, next: [s] };
+  }
+  if (m === "v128.and" || m === "v128.or" || m === "v128.xor") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const la = lanesOf(a);
+    const lb = lanesOf(b);
+    const bvOp = m === "v128.and" ? "bvand" : m === "v128.or" ? "bvor" : "bvxor";
+    const out: string[] = [];
+    let bls: string[] | undefined = undefined;
+    if (a.boolLanes !== undefined && b.boolLanes !== undefined && (m === "v128.or" || m === "v128.and")) {
+      bls = [];
+      const bop = m === "v128.or" ? "or" : "and";
+      for (let i = 0; i < 16; i++) {
+        const c = "(" + bop + " " + (a.boolLanes[i] as string) + " " + (b.boolLanes[i] as string) + ")";
+        bls.push(c);
+        out.push("(ite " + c + " #xff #x00)");
+      }
+    } else {
+      for (let i = 0; i < 16; i++) out.push("(" + bvOp + " " + (la[i] as string) + " " + (lb[i] as string) + ")");
+    }
+    s.stack.push(makeV128FromLanes(out, bls));
+    return { ok: true, next: [s] };
+  }
+  if (m === "v128.andnot") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: "v128.andnot underflow" };
+    const la = lanesOf(a);
+    const lb = lanesOf(b);
+    const out: string[] = [];
+    let bls: string[] | undefined = undefined;
+    if (a.boolLanes !== undefined && b.boolLanes !== undefined) {
+      bls = [];
+      for (let i = 0; i < 16; i++) {
+        const c = "(and " + (a.boolLanes[i] as string) + " (not " + (b.boolLanes[i] as string) + "))";
+        bls.push(c);
+        out.push("(ite " + c + " #xff #x00)");
+      }
+    } else {
+      for (let i = 0; i < 16; i++) out.push("(bvand " + (la[i] as string) + " (bvnot " + (lb[i] as string) + "))");
+    }
+    s.stack.push(makeV128FromLanes(out, bls));
+    return { ok: true, next: [s] };
+  }
+  if (m === "v128.not") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "v128.not underflow" };
+    const la = lanesOf(a);
+    const out: string[] = [];
+    const bls = a.boolLanes !== undefined ? a.boolLanes.map((c) => "(not " + c + ")") : undefined;
+    for (let i = 0; i < 16; i++) out.push("(bvnot " + (la[i] as string) + ")");
+    s.stack.push(makeV128FromLanes(out, bls));
+    return { ok: true, next: [s] };
+  }
+  if (m === "v128.bitselect") {
+    const c = s.stack.pop(); const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b || !c) return { ok: false, code: "prove-decode-failed", message: "v128.bitselect underflow" };
+    const la = lanesOf(a); const lb = lanesOf(b); const lc = lanesOf(c);
+    const out: string[] = [];
+    for (let i = 0; i < 16; i++) {
+      out.push("(bvor (bvand " + (la[i] as string) + " " + (lc[i] as string) + ") (bvand " + (lb[i] as string) + " (bvnot " + (lc[i] as string) + ")))");
+    }
+    s.stack.push(makeV128FromLanes(out));
+    return { ok: true, next: [s] };
+  }
+  if (m === "v128.any_true") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "v128.any_true underflow" };
+    if (a.boolLanes !== undefined) {
+      s.stack.push({ type: "i32", expr: "(ite (or " + a.boolLanes.join(" ") + ") #x00000001 #x00000000)" });
+      return { ok: true, next: [s] };
+    }
+    const la = lanesOf(a);
+    const laneDisj: string[] = [];
+    for (let i = 0; i < 16; i++) laneDisj.push("(not (= " + (la[i] as string) + " #x00))");
+    s.stack.push({ type: "i32", expr: "(ite (or " + laneDisj.join(" ") + ") #x00000001 #x00000000)" });
+    return { ok: true, next: [s] };
+  }
+  if (m === "i8x16.all_true") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i8x16.all_true underflow" };
+    if (a.boolLanes !== undefined) {
+      s.stack.push({ type: "i32", expr: "(ite (and " + a.boolLanes.join(" ") + ") #x00000001 #x00000000)" });
+      return { ok: true, next: [s] };
+    }
+    const la = lanesOf(a);
+    const parts: string[] = [];
+    for (let i = 0; i < 16; i++) parts.push("(not (= " + (la[i] as string) + " #x00))");
+    s.stack.push({ type: "i32", expr: "(ite (and " + parts.join(" ") + ") #x00000001 #x00000000)" });
+    return { ok: true, next: [s] };
+  }
+  if (m === "i8x16.bitmask") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i8x16.bitmask underflow" };
+    const la = lanesOf(a);
+    let acc = "((_ extract 7 7) " + (la[15] as string) + ")";
+    for (let i = 14; i >= 0; i--) acc = "(concat " + acc + " ((_ extract 7 7) " + (la[i] as string) + "))";
+    s.stack.push({ type: "i32", expr: "((_ zero_extend 16) " + acc + ")" });
+    return { ok: true, next: [s] };
+  }
+
+  return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled wasm32 instruction '${m}' at insn index ${String(curIdx)}` };
+}
+
+type WasmLowerCtx = {
+  spec: RoutineSpec;
+  entryLocals: StackVal[];
+  entryMem: string;
+  curState: WasmSymState;
+  paramBindings: Map<string, string>;
+  retBindings: Map<string, string>;
+  letTerms: Map<string, string>;
+  vars: Map<string, string>;
+  accTerm: string | null;
+  elemTerm: string | null;
+  foldFnNames: Map<string, string>;
+};
+
+function findParam(spec: RoutineSpec, name: string): SpecParam | null {
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    if (p.name === name) return p;
+  }
+  return null;
+}
+
+function findResult(spec: RoutineSpec, name: string): SpecResult | null {
+  for (let i = 0; i < spec.returns.length; i++) {
+    const r = spec.returns[i] as SpecResult;
+    if (r.name === name) return r;
+  }
+  return null;
+}
+
+function sortWidth(s: SpecSort): number {
+  if (s === "u8") return 8;
+  if (s === "u32") return 32;
+  if (s === "u64") return 64;
+  if (s === "u65") return 65;
+  return 1;
+}
+
+function smtSortOf(s: SpecSort): string {
+  return s === "bool" ? "Bool" : "(_ BitVec " + String(sortWidth(s)) + ")";
+}
+
+function coerceBv(term: string, fromW: number, toW: number): string {
+  if (fromW === toW) return term;
+  if (fromW < toW) return "((_ zero_extend " + String(toW - fromW) + ") " + term + ")";
+  return "((_ extract " + String(toW - 1) + " 0) " + term + ")";
+}
+
+function readLocalAs(locals: readonly StackVal[], locName: string, targetSort: SpecSort): string | null {
+  if (/^0x[0-9a-fA-F]+$/.test(locName)) {
+    const n = parseInt(locName.slice(2), 16);
+    if (targetSort === "u32") return bv32(n);
+    if (targetSort === "u64") return bv64Int(n);
+    if (targetSort === "u8") return bv8(n);
+    return null;
+  }
+  if (!locName.startsWith("local")) return null;
+  const idx = Number(locName.slice(5));
+  const v = locals[idx];
+  if (v === undefined) return null;
+  const fromW = v.type === "i32" ? 32 : v.type === "i64" ? 64 : 128;
+  if (targetSort === "bool") return "(not (= " + v.expr + " " + bv32(0) + "))";
+  return coerceBv(v.expr, fromW, sortWidth(targetSort));
+}
+
+function exprSort(expr: SpecExpr, spec: RoutineSpec): SpecSort {
+  switch (expr.op) {
+    case "param": {
+      const p = findParam(spec, expr.name);
+      return p !== null && p.kind === "int" ? p.sort : "u64";
+    }
+    case "result": {
+      const r = findResult(spec, expr.name);
+      return r !== null ? r.sort : "u64";
+    }
+    case "var": return "u64";
+    case "let": {
+      for (let i = 0; i < spec.lets.length; i++) {
+        const l = spec.lets[i] as (typeof spec.lets)[number];
+        if (l.name === expr.name) return l.sort;
+      }
+      return "u64";
+    }
+    case "acc": return "u64";
+    case "elem": return "u8";
+    case "lit": return expr.sort;
+    case "bin": return exprSort(expr.a, spec);
+    case "bitnot": return exprSort(expr.x, spec);
+    case "zext": return expr.target;
+    case "trunc": return expr.target;
+    case "cmp":
+    case "and":
+    case "or":
+    case "not":
+    case "quant":
+    case "mem_unchanged_all":
+    case "frame_outside":
+    case "flag":
+      return "bool";
+    case "ite": return exprSort(expr.thenExpr, spec);
+    case "load": return expr.width === 1 ? "u8" : "u64";
+    case "fold_at": {
+      for (let i = 0; i < spec.folds.length; i++) {
+        const f = spec.folds[i] as SpecFold;
+        if (f.name === expr.name) return f.sort;
+      }
+      return "u64";
+    }
+    case "reg": return expr.sort;
+  }
+}
+
+function findSingleQuantLoadPtr(expr: SpecExpr, varName: string): string | null {
+  // Returns the unique pointer name if `varName` is used solely as `load(ptr, var(varName))`.
+  let found: string | null = null;
+  let ok = true;
+  function walk(e: SpecExpr): void {
+    if (!ok) return;
+    switch (e.op) {
+      case "var":
+        if (e.name === varName) ok = false; // used outside load offset
+        return;
+      case "load":
+        if (e.off.op === "var" && e.off.name === varName) {
+          if (found === null) found = e.ptr;
+          else if (found !== e.ptr) ok = false;
+          return;
+        }
+        walk(e.off);
+        return;
+      case "bin": walk(e.a); walk(e.b); return;
+      case "bitnot": case "zext": case "trunc": case "not": walk(e.x); return;
+      case "cmp": walk(e.a); walk(e.b); return;
+      case "and": case "or": for (let i = 0; i < e.args.length; i++) walk(e.args[i] as SpecExpr); return;
+      case "ite": walk(e.cond); walk(e.thenExpr); walk(e.elseExpr); return;
+      case "quant": walk(e.lo); walk(e.hi); if (e.varName !== varName) walk(e.body); return;
+      case "fold_at": walk(e.index); return;
+      case "frame_outside": walk(e.off); walk(e.len); return;
+      default: return;
+    }
+  }
+  walk(expr);
+  return ok ? found : null;
+}
+
+function lowerWasmExpr(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
+  switch (expr.op) {
+    case "param": {
+      const p = findParam(ctx.spec, expr.name);
+      const binding = ctx.paramBindings.get(expr.name);
+      if (p === null || binding === undefined) return null;
+      return readLocalAs(ctx.entryLocals, binding, p.kind === "int" ? p.sort : "u64");
+    }
+    case "result": {
+      const r = findResult(ctx.spec, expr.name);
+      if (r === null || ctx.curState.returned === null) return null;
+      const rv = ctx.curState.returned;
+      const fromW = rv.type === "i32" ? 32 : rv.type === "i64" ? 64 : 128;
+      if (r.sort === "bool") return "(not (= " + rv.expr + " " + bv32(0) + "))";
+      return coerceBv(rv.expr, fromW, sortWidth(r.sort));
+    }
+    case "var": return ctx.vars.get(expr.name) ?? null;
+    case "let": return ctx.letTerms.get(expr.name) ?? null;
+    case "acc": return ctx.accTerm;
+    case "elem": return ctx.elemTerm;
+    case "lit": return expr.sort === "bool" ? (expr.boolValue ? "true" : "false") : u65ToSmt(expr.value, expr.sort);
+    case "bin": {
+      const a = lowerWasmExpr(expr.a, ctx);
+      const b = lowerWasmExpr(expr.b, ctx);
+      if (a === null || b === null) return null;
+      const opMap: Record<string, string> = {
+        add: "bvadd", sub: "bvsub", mul: "bvmul", udiv: "bvudiv", urem: "bvurem",
+        bitand: "bvand", bitor: "bvor", bitxor: "bvxor", shl: "bvshl", lshr: "bvlshr", ashr: "bvashr",
+      };
+      return "(" + (opMap[expr.binOp] as string) + " " + a + " " + b + ")";
+    }
+    case "bitnot": {
+      const x = lowerWasmExpr(expr.x, ctx);
+      return x === null ? null : "(bvnot " + x + ")";
+    }
+    case "zext": {
+      const x = lowerWasmExpr(expr.x, ctx);
+      if (x === null) return null;
+      const fromW = sortWidth(exprSort(expr.x, ctx.spec));
+      const toW = sortWidth(expr.target);
+      return coerceBv(x, fromW, toW);
+    }
+    case "trunc": {
+      const x = lowerWasmExpr(expr.x, ctx);
+      if (x === null) return null;
+      const toW = sortWidth(expr.target);
+      return "((_ extract " + String(toW - 1) + " 0) " + x + ")";
+    }
+    case "cmp": {
+      const a = lowerWasmExpr(expr.a, ctx);
+      const b = lowerWasmExpr(expr.b, ctx);
+      if (a === null || b === null) return null;
+      if (expr.cmpOp === "eq") return "(= " + a + " " + b + ")";
+      if (expr.cmpOp === "ne") return "(not (= " + a + " " + b + "))";
+      const cmpMap: Record<string, string> = { ult: "bvult", ule: "bvule", ugt: "bvugt", uge: "bvuge" };
+      return "(" + (cmpMap[expr.cmpOp] as string) + " " + a + " " + b + ")";
+    }
+    case "and": {
+      if (expr.args.length === 0) return "true";
+      const parts: string[] = [];
+      for (let i = 0; i < expr.args.length; i++) {
+        const p = lowerWasmExpr(expr.args[i] as SpecExpr, ctx);
+        if (p === null) return null;
+        parts.push(p);
+      }
+      return parts.length === 1 ? (parts[0] as string) : "(and " + parts.join(" ") + ")";
+    }
+    case "or": {
+      if (expr.args.length === 0) return "false";
+      const parts: string[] = [];
+      for (let i = 0; i < expr.args.length; i++) {
+        const p = lowerWasmExpr(expr.args[i] as SpecExpr, ctx);
+        if (p === null) return null;
+        parts.push(p);
+      }
+      return parts.length === 1 ? (parts[0] as string) : "(or " + parts.join(" ") + ")";
+    }
+    case "not": {
+      const x = lowerWasmExpr(expr.x, ctx);
+      return x === null ? null : "(not " + x + ")";
+    }
+    case "ite": {
+      const c = lowerWasmExpr(expr.cond, ctx);
+      const t = lowerWasmExpr(expr.thenExpr, ctx);
+      const e = lowerWasmExpr(expr.elseExpr, ctx);
+      return c === null || t === null || e === null ? null : "(ite " + c + " " + t + " " + e + ")";
+    }
+    case "load": {
+      const binding = ctx.paramBindings.get(expr.ptr);
+      if (binding === undefined) return null;
+      const base32 = readLocalAs(ctx.entryLocals, binding, "u32");
+      if (base32 === null) return null;
+      const mem = expr.mem === "pre" ? ctx.entryMem : ctx.curState.mem;
+      // Fast bijective address variable: if `off` is a shifted address var `addrVar` for this `ptr`,
+      // `base32 + (addrVar - base32) == addrVar` directly (enables pure `(select mem a)` E-matching!).
+      if (expr.off.op === "var") {
+        const directAddr = ctx.vars.get("__addr_" + expr.ptr + "_" + expr.off.name);
+        if (directAddr !== undefined) {
+          return loadMem32(mem, directAddr, expr.width);
+        }
+      }
+      const off64 = lowerWasmExpr(expr.off, ctx);
+      if (off64 === null) return null;
+      const off32 =
+        off64.startsWith("((_ zero_extend 32) ") && off64.endsWith(")")
+          ? off64.slice("((_ zero_extend 32) ".length, off64.length - 1)
+          : "((_ extract 31 0) " + off64 + ")";
+      return loadMem32(mem, "(bvadd " + base32 + " " + off32 + ")", expr.width);
+    }
+    case "quant": {
+      const lo = lowerWasmExpr(expr.lo, ctx);
+      const hi = lowerWasmExpr(expr.hi, ctx);
+      if (lo === null || hi === null) return null;
+      const isZeroLo = lo === "#x0000000000000000";
+      let hi32: string | null = null;
+      if (isZeroLo && hi.startsWith("((_ zero_extend 32) ") && hi.endsWith(")")) {
+        hi32 = hi.slice("((_ zero_extend 32) ".length, hi.length - 1);
+      } else if (isZeroLo && hi.startsWith("#x00000000") && hi.length === 18) {
+        hi32 = "#x" + hi.slice(10);
+      }
+      const qv = "qv_" + expr.varName;
+      const prev = ctx.vars.get(expr.varName);
+      if (hi32 !== null) {
+        // Exact bijective address-variable change `a = base + j` when `var` only indexes `load(ptr, var)`!
+        const singlePtr = findSingleQuantLoadPtr(expr.body, expr.varName);
+        if (singlePtr !== null) {
+          const pBind = ctx.paramBindings.get(singlePtr);
+          const pBase = pBind !== undefined ? readLocalAs(ctx.entryLocals, pBind, "u32") : null;
+          if (pBase !== null) {
+            const addrVar = "qa_" + expr.varName;
+            const addrKey = "__addr_" + singlePtr + "_" + expr.varName;
+            ctx.vars.set(addrKey, addrVar);
+            const body = lowerWasmExpr(expr.body, ctx);
+            ctx.vars.delete(addrKey);
+            if (body === null) return null;
+            const inRange = "(bvult (bvsub " + addrVar + " " + pBase + ") " + hi32 + ")";
+            if (expr.quant === "forall") {
+              return "(forall ((" + addrVar + " (_ BitVec 32))) (=> " + inRange + " " + body + "))";
+            }
+            return "(exists ((" + addrVar + " (_ BitVec 32))) (and " + inRange + " " + body + "))";
+          }
+        }
+        ctx.vars.set(expr.varName, "((_ zero_extend 32) " + qv + ")");
+        const body = lowerWasmExpr(expr.body, ctx);
+        if (prev === undefined) ctx.vars.delete(expr.varName);
+        else ctx.vars.set(expr.varName, prev);
+        if (body === null) return null;
+        const inRange = "(bvult " + qv + " " + hi32 + ")";
+        if (expr.quant === "forall") {
+          return "(forall ((" + qv + " (_ BitVec 32))) (=> " + inRange + " " + body + "))";
+        }
+        return "(exists ((" + qv + " (_ BitVec 32))) (and " + inRange + " " + body + "))";
+      }
+      ctx.vars.set(expr.varName, qv);
+      const body = lowerWasmExpr(expr.body, ctx);
+      if (prev === undefined) ctx.vars.delete(expr.varName);
+      else ctx.vars.set(expr.varName, prev);
+      if (body === null) return null;
+      const inRange = "(and (bvule " + lo + " " + qv + ") (bvult " + qv + " " + hi + "))";
+      if (expr.quant === "forall") {
+        return "(forall ((" + qv + " (_ BitVec 64))) (=> " + inRange + " " + body + "))";
+      }
+      return "(exists ((" + qv + " (_ BitVec 64))) (and " + inRange + " " + body + "))";
+    }
+    case "fold_at": {
+      const fnName = ctx.foldFnNames.get(expr.name);
+      const idx = lowerWasmExpr(expr.index, ctx);
+      if (fnName === undefined || idx === null) return null;
+      return "(" + fnName + " " + idx + ")";
+    }
+    case "mem_unchanged_all":
+      return "(= " + ctx.curState.mem + " " + ctx.entryMem + ")";
+    case "frame_outside": {
+      const binding = ctx.paramBindings.get(expr.ptr);
+      if (binding === undefined) return null;
+      const base32 = readLocalAs(ctx.entryLocals, binding, "u32");
+      const off64 = lowerWasmExpr(expr.off, ctx);
+      const len64 = lowerWasmExpr(expr.len, ctx);
+      if (base32 === null || off64 === null || len64 === null) return null;
+      const wLo = "(bvadd " + base32 + " ((_ extract 31 0) " + off64 + "))";
+      const wLen = "((_ extract 31 0) " + len64 + ")";
+      return "(forall ((fa (_ BitVec 32))) (=> (or (bvult fa " + wLo + ") (bvuge (bvsub fa " + wLo + ") " + wLen + ")) (= (select " + ctx.curState.mem + " fa) (select " + ctx.entryMem + " fa))))";
+    }
+    case "reg":
+      return readLocalAs(ctx.curState.locals, expr.name, expr.sort);
+    case "flag":
+      return null;
+  }
+}
+
+function resolveFuncBody(mod: WasmDecodedModule, funcSelector: string): { ok: true; body: WasmDecodedCodeBody; funcIndex: number } | { ok: false; message: string } {
+  const importedFuncs = mod.imports.filter((im) => im.desc.kind === "func").length;
+  // First try exact export name match
+  for (let i = 0; i < mod.exports.length; i++) {
+    const ex = mod.exports[i] as (typeof mod.exports)[number];
+    if (ex.kind === "func" && ex.name === funcSelector) {
+      const defIdx = ex.index - importedFuncs;
+      if (defIdx >= 0 && defIdx < mod.codes.length) {
+        return { ok: true, body: mod.codes[defIdx] as WasmDecodedCodeBody, funcIndex: ex.index };
+      }
+      return { ok: false, message: `exported function '${funcSelector}' is an import, not a defined body` };
+    }
+  }
+  if (/^[0-9]+$/.test(funcSelector)) {
+    const idx = Number(funcSelector);
+    const defIdx = idx - importedFuncs;
+    if (defIdx >= 0 && defIdx < mod.codes.length) {
+      return { ok: true, body: mod.codes[defIdx] as WasmDecodedCodeBody, funcIndex: idx };
+    }
+  }
+  return { ok: false, message: `wasm function '${funcSelector}' not found` };
+}
+
+function runWasmAcyclic(
+  insns: readonly WasmInsn[],
+  cfg: CfgMap,
+  start: WasmSymState,
+  stopIndices: Set<number>,
+  memBytes: number,
+  funcResultCount: number,
+  prefix: string,
+): { ok: true; exits: WasmSymState[] } | { ok: false; code: string; message: string } {
+  const work: { st: WasmSymState; steps: number; seen: Set<number> }[] = [{ st: start, steps: 0, seen: new Set<number>() }];
+  const exits: WasmSymState[] = [];
+  while (work.length > 0) {
+    const item = work.pop() as { st: WasmSymState; steps: number; seen: Set<number> };
+    const st = item.st;
+    if (st.loc.kind === "returned" || st.loc.kind === "trapped") {
+      exits.push(st);
+      continue;
+    }
+    const idx = st.loc.idx;
+    if (idx < 0 || idx >= insns.length) {
+      return { ok: false, code: "prove-invalid-target", message: `wasm pc ${String(idx)} outside instruction stream [0, ${String(insns.length)})` };
+    }
+    if (item.steps > 0 && stopIndices.has(idx)) {
+      exits.push(st);
+      continue;
+    }
+    if (item.seen.has(idx)) {
+      return {
+        ok: false,
+        code: "prove-missing-invariant",
+        message: `wasm cycle reached insn index ${String(idx)} with no loop invariant in proof.json`,
+      };
+    }
+    if (item.steps >= MAX_ACYCLIC_STEPS) {
+      return {
+        ok: false,
+        code: "prove-missing-invariant",
+        message: `wasm symbolic execution exceeded ${String(MAX_ACYCLIC_STEPS)} steps near insn index ${String(idx)}`,
+      };
+    }
+    const nextSeen = new Set<number>(item.seen);
+    nextSeen.add(idx);
+    const stepped = stepWasmInsn(st, idx, insns, cfg, memBytes, funcResultCount, prefix);
+    if (!stepped.ok) return stepped;
+    for (let i = 0; i < stepped.next.length; i++) {
+      work.push({ st: stepped.next[i] as WasmSymState, steps: item.steps + 1, seen: nextSeen });
+      if (work.length + exits.length > MAX_PATH_STATES) {
+        return { ok: false, code: "prove-path-limit", message: `wasm symbolic path count exceeded ${String(MAX_PATH_STATES)}` };
+      }
+    }
+  }
+  return { ok: true, exits };
+}
+
+function buildWasmBindings(
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+  paramCount: number,
+  resultCount: number,
+): { ok: true; paramBindings: Map<string, string>; retBindings: Map<string, string> } | { ok: false; code: string; message: string } {
+  const hintParamMap = new Map<string, string>();
+  const hintRetMap = new Map<string, string>();
+  if (hints !== null) {
+    for (let i = 0; i < hints.regBindings.length; i++) {
+      const rb = hints.regBindings[i] as ProofHints["regBindings"][number];
+      hintParamMap.set(rb.param, rb.reg);
+    }
+    for (let i = 0; i < hints.retBindings.length; i++) {
+      const rb = hints.retBindings[i] as ProofHints["retBindings"][number];
+      hintRetMap.set(rb.result, rb.loc);
+    }
+  }
+
+  const paramBindings = new Map<string, string>();
+  const usedLocals = new Map<string, string>();
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    const hintLoc = hintParamMap.get(p.name);
+    let chosen: string;
+    if (hintLoc !== undefined) {
+      chosen = hintLoc;
+    } else if (i < paramCount) {
+      chosen = "local" + String(i);
+    } else {
+      return {
+        ok: false,
+        code: "prove-abi-overflow",
+        message: `parameter '${p.name}' at index ${String(i)} exceeds wasm function parameter count (${String(paramCount)}) and has no explicit binding`,
+      };
+    }
+    if (chosen.startsWith("local")) {
+      const idx = Number(chosen.slice(5));
+      if (!Number.isInteger(idx) || idx < 0 || idx >= paramCount) {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: `parameter '${p.name}' bound to '${chosen}' outside wasm function parameter range [0, ${String(paramCount)})`,
+        };
+      }
+      const prev = usedLocals.get(chosen);
+      if (prev !== undefined) {
+        return {
+          ok: false,
+          code: "prove-duplicate-reg-binding",
+          message: `wasm local '${chosen}' is bound to multiple parameters ('${prev}' and '${p.name}')`,
+        };
+      }
+      usedLocals.set(chosen, p.name);
+    } else if (!/^0x[0-9a-fA-F]+$/.test(chosen)) {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `invalid wasm parameter binding '${chosen}' for '${p.name}'`,
+      };
+    }
+    paramBindings.set(p.name, chosen);
+  }
+
+  const retBindings = new Map<string, string>();
+  const usedRets = new Map<string, string>();
+  for (let i = 0; i < spec.returns.length; i++) {
+    const r = spec.returns[i] as SpecResult;
+    const hintLoc = hintRetMap.get(r.name);
+    let chosen: string;
+    if (hintLoc !== undefined) {
+      chosen = hintLoc;
+    } else if (i === 0 && resultCount === 1) {
+      chosen = "ret0";
+    } else {
+      return {
+        ok: false,
+        code: "prove-abi-overflow",
+        message: `result '${r.name}' at index ${String(i)} exceeds wasm function result count (${String(resultCount)}) and has no explicit return binding`,
+      };
+    }
+    if (chosen === "ret0" && resultCount < 1) {
+      return {
+        ok: false,
+        code: "prove-invalid-bindings",
+        message: `result '${r.name}' bound to 'ret0' on a void wasm function`,
+      };
+    }
+    const prevRet = usedRets.get(chosen);
+    if (prevRet !== undefined) {
+      return {
+        ok: false,
+        code: "prove-duplicate-reg-binding",
+        message: `wasm return location '${chosen}' is bound to multiple results ('${prevRet}' and '${r.name}')`,
+      };
+    }
+    usedRets.set(chosen, r.name);
+    retBindings.set(r.name, chosen);
+  }
+  return { ok: true, paramBindings, retBindings };
+}
+
+function makeVc(name: string, kind: SmtVcKind, lines: string[]): SmtVc {
+  const smt2 = lines.join("\n") + "\n";
+  return { name, kind, smt2, sha256: sha256Text(smt2) };
+}
+
+export function emitWasm32ProofVcs(
+  moduleBytes: readonly number[],
+  funcSelector: string,
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+): VcEmitResult {
+  const seenParams = new Set<string>();
+  for (let i = 0; i < spec.params.length; i++) {
+    const nm = (spec.params[i] as { name: string }).name;
+    if (seenParams.has(nm)) return { ok: false, code: "spec-invalid", message: `duplicate parameter name '${nm}'` };
+    seenParams.add(nm);
+  }
+  const seenReturns = new Set<string>();
+  for (let i = 0; i < spec.returns.length; i++) {
+    const nm = (spec.returns[i] as { name: string }).name;
+    if (seenReturns.has(nm)) return { ok: false, code: "spec-invalid", message: `duplicate return name '${nm}'` };
+    seenReturns.add(nm);
+  }
+  const seenFolds = new Set<string>();
+  for (let i = 0; i < spec.folds.length; i++) {
+    const nm = (spec.folds[i] as { name: string }).name;
+    if (seenFolds.has(nm)) return { ok: false, code: "spec-invalid", message: `duplicate fold name '${nm}'` };
+    seenFolds.add(nm);
+  }
+  const seenLets = new Set<string>();
+  for (let i = 0; i < spec.lets.length; i++) {
+    const nm = (spec.lets[i] as { name: string }).name;
+    if (seenLets.has(nm)) return { ok: false, code: "spec-invalid", message: `duplicate let name '${nm}'` };
+    seenLets.add(nm);
+  }
+  if (hints !== null && hints.target !== "wasm32") {
+    return { ok: false, code: "hints-unsupported-target", message: `wasm32 prover requires hints.target 'wasm32', got '${hints.target}'` };
+  }
+
+  const decoded = decodeWasmModule(moduleBytes, { simd: true });
+  if (!decoded.ok) {
+    return { ok: false, code: "prove-decode-failed", message: decoded.message };
+  }
+  const mod = decoded.module;
+  const resolved = resolveFuncBody(mod, funcSelector);
+  if (!resolved.ok) {
+    return { ok: false, code: "prove-func-not-found", message: resolved.message };
+  }
+  const body = resolved.body;
+  const importedFuncs = mod.imports.filter((im) => im.desc.kind === "func").length;
+  const typeIdx = mod.functions[resolved.funcIndex - importedFuncs];
+  const funcType = typeIdx !== undefined ? mod.types[typeIdx] : undefined;
+  if (funcType === undefined) {
+    return { ok: false, code: "prove-decode-failed", message: "missing wasm function type signature" };
+  }
+  if (funcType.results.length > 1) {
+    return { ok: false, code: "prove-unmodeled-insn", message: "multi-value wasm returns are not supported yet" };
+  }
+
+  const memBytes = mod.memories.length > 0 ? (mod.memories[0] as (typeof mod.memories)[number]).limits.min * WASM_PAGE_BYTES : 0;
+  const cfg = buildCfgMap(body.insns);
+  if (cfg === null) {
+    return { ok: false, code: "prove-decode-failed", message: "unbalanced wasm structured control flow" };
+  }
+
+  // Build local type table: params first, then declared locals (bounded by MAX_LOCALS)
+  const localTypes: WasmSymType[] = [];
+  for (let i = 0; i < funcType.params.length; i++) {
+    const t = wasmTypeToSym(funcType.params[i] as WasmValType);
+    if (t === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled wasm param type '${String(funcType.params[i])}'` };
+    localTypes.push(t);
+    if (localTypes.length > MAX_LOCALS) {
+      return { ok: false, code: "prove-local-limit", message: `wasm local count exceeds cap of ${String(MAX_LOCALS)}` };
+    }
+  }
+  for (let i = 0; i < body.locals.length; i++) {
+    const ld = body.locals[i] as (typeof body.locals)[number];
+    const t = wasmTypeToSym(ld.valType);
+    if (t === null) return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled wasm local type '${ld.valType}'` };
+    if (ld.count < 0 || localTypes.length + ld.count > MAX_LOCALS) {
+      return { ok: false, code: "prove-local-limit", message: `wasm local count exceeds cap of ${String(MAX_LOCALS)}` };
+    }
+    for (let k = 0; k < ld.count; k++) localTypes.push(t);
+  }
+
+  const baseHeader: string[] = ["(set-option :produce-models false)"];
+  const entryLocals: StackVal[] = [];
+  for (let i = 0; i < localTypes.length; i++) {
+    const t = localTypes[i] as WasmSymType;
+    if (i < funcType.params.length) {
+      const sym = "w0_local" + String(i);
+      baseHeader.push("(declare-const " + sym + " " + smtSortOfWasm(t) + ")");
+      entryLocals.push({ type: t, expr: sym });
+    } else {
+      entryLocals.push(zeroOfType(t));
+    }
+  }
+  baseHeader.push("(declare-const w0_mem (Array (_ BitVec 32) (_ BitVec 8)))");
+
+  const bindings = buildWasmBindings(spec, hints, funcType.params.length, funcType.results.length);
+  if (!bindings.ok) return bindings;
+  const { paramBindings, retBindings } = bindings;
+
+  // Resolve invariant offsets (accepts insn index OR byte offset inside body.insns!)
+  const invByIdx = new Map<number, HintInvariant>();
+  const stopIndices = new Set<number>();
+  if (hints !== null) {
+    if (hints.invariants.length > MAX_CUTPOINTS) {
+      return {
+        ok: false,
+        code: "prove-cutpoint-limit",
+        message: `wasm cutpoint count (${String(hints.invariants.length)}) exceeds cap of ${String(MAX_CUTPOINTS)}`,
+      };
+    }
+    for (let i = 0; i < hints.invariants.length; i++) {
+      const inv = hints.invariants[i] as HintInvariant;
+      let matchedIdx = -1;
+      for (let j = 0; j < body.insns.length; j++) {
+        const ins = body.insns[j] as WasmInsn;
+        if (ins.offset === inv.offset) { matchedIdx = j; break; }
+      }
+      if (matchedIdx < 0 && inv.offset >= 0 && inv.offset < body.insns.length) {
+        matchedIdx = inv.offset;
+      }
+      if (matchedIdx < 0) {
+        return { ok: false, code: "hints-invalid", message: `wasm invariant offset ${String(inv.offset)} did not match any instruction` };
+      }
+      if (invByIdx.has(matchedIdx)) {
+        return { ok: false, code: "hints-invalid", message: `duplicate wasm invariant at instruction index ${String(matchedIdx)}` };
+      }
+      invByIdx.set(matchedIdx, inv);
+      stopIndices.add(matchedIdx);
+    }
+  }
+
+  const funcEndIdx = cfg.endOf.get(-1) ?? (body.insns.length - 1);
+  const entryState: WasmSymState = {
+    loc: { kind: "at", idx: 0 },
+    locals: entryLocals.slice(),
+    stack: [],
+    frames: [{ kind: "func", startIdx: -1, elseIdx: -1, endIdx: funcEndIdx, stackHeight: 0, arity: funcType.results.length }],
+    mem: "w0_mem",
+    path: [],
+    extraDecls: [],
+    extraAsserts: [],
+    trapChecks: [],
+    returned: null,
+    nextFillId: 0,
+  };
+
+  const ctxBase: WasmLowerCtx = {
+    spec,
+    entryLocals,
+    entryMem: "w0_mem",
+    curState: entryState,
+    paramBindings,
+    retBindings,
+    letTerms: new Map<string, string>(),
+    vars: new Map<string, string>(),
+    accTerm: null,
+    elemTerm: null,
+    foldFnNames: new Map<string, string>(),
+  };
+
+  const preAsserts: string[] = [];
+  for (let i = 0; i < spec.lets.length; i++) {
+    const l = spec.lets[i] as (typeof spec.lets)[number];
+    const t = lowerWasmExpr(l.expr, ctxBase);
+    if (t === null) return { ok: false, code: "prove-lower-error", message: `cannot lower let '${l.name}'` };
+    ctxBase.letTerms.set(l.name, t);
+  }
+  for (let i = 0; i < spec.requires.length; i++) {
+    const req = lowerWasmExpr(spec.requires[i] as SpecExpr, ctxBase);
+    if (req === null) return { ok: false, code: "prove-lower-error", message: `cannot lower requires[${String(i)}]` };
+    preAsserts.push(req);
+  }
+
+  const vcs: SmtVc[] = [];
+  let totalSmtChars = 0;
+  function pushVc(name: string, kind: SmtVcKind, lines: string[]): { ok: true } | { ok: false; code: string; message: string } {
+    const vc = makeVc(name, kind, lines);
+    if (vc.smt2.length > MAX_VC_CHARS) {
+      return { ok: false, code: "prove-vc-budget", message: `wasm VC '${name}' size (${String(vc.smt2.length)}) exceeds cap of ${String(MAX_VC_CHARS)}` };
+    }
+    totalSmtChars += vc.smt2.length;
+    if (totalSmtChars > MAX_TOTAL_SMT_CHARS) {
+      return { ok: false, code: "prove-vc-budget", message: `total wasm SMT-LIB2 output exceeds cap of ${String(MAX_TOTAL_SMT_CHARS)}` };
+    }
+    vcs.push(vc);
+    return { ok: true };
+  }
+
+  // VC 0: Non-vacuity check (MUST be `sat`)
+  const nvLines: string[] = [...baseHeader];
+  for (let i = 0; i < preAsserts.length; i++) nvLines.push("(assert " + (preAsserts[i] as string) + ")");
+  nvLines.push("(check-sat)");
+  const nvPush = pushVc("vc_non_vacuity", "non_vacuity", nvLines);
+  if (!nvPush.ok) return nvPush;
+
+  function lowerPost(st: WasmSymState): string | null {
+    if (st.loc.kind === "trapped") return "false";
+    const ctx: WasmLowerCtx = { ...ctxBase, curState: st };
+    const clauses: string[] = [];
+    for (let i = 0; i < st.trapChecks.length; i++) clauses.push(st.trapChecks[i] as string);
+    for (let i = 0; i < spec.ensures.length; i++) {
+      const c = lowerWasmExpr(spec.ensures[i] as SpecExpr, ctx);
+      if (c === null) return null;
+      clauses.push(c);
+    }
+    if (clauses.length === 0) return "true";
+    return clauses.length === 1 ? (clauses[0] as string) : "(and " + clauses.join(" ") + ")";
+  }
+
+  function lowerInv(inv: HintInvariant, st: WasmSymState): string | null {
+    const ctx: WasmLowerCtx = { ...ctxBase, curState: st };
+    return lowerWasmExpr(inv.expr, ctx);
+  }
+
+  function lowerRank(inv: HintInvariant, st: WasmSymState): string | null {
+    if (inv.ranking === null) return null;
+    const ctx: WasmLowerCtx = { ...ctxBase, curState: st };
+    return lowerWasmExpr(inv.ranking, ctx);
+  }
+
+  // Entry VCs: pc 0 -> {cutpoints, return/trap}
+  const entryRun = runWasmAcyclic(body.insns, cfg, entryState, stopIndices, memBytes, funcType.results.length, "we");
+  if (!entryRun.ok) return entryRun;
+
+  // Track constant/invariant v128 locals that reach a cutpoint identically on all entry paths
+  // and are never mutated inside the enclosing loop body.
+  const entryV128AtCut = new Map<number, Map<number, StackVal>>();
+  for (let i = 0; i < entryRun.exits.length; i++) {
+    const ex = entryRun.exits[i] as WasmSymState;
+    if (ex.loc.kind !== "at") continue;
+    const cutOff = ex.loc.idx;
+    let perLoc = entryV128AtCut.get(cutOff);
+    if (perLoc === undefined) {
+      perLoc = new Map<number, StackVal>();
+      for (let l = 0; l < ex.locals.length; l++) {
+        const lv = ex.locals[l] as StackVal;
+        if (lv.type === "v128") perLoc.set(l, lv);
+      }
+      entryV128AtCut.set(cutOff, perLoc);
+    } else {
+      for (const [l, prevVal] of perLoc.entries()) {
+        const curVal = ex.locals[l] as StackVal;
+        const pKey = prevVal.lanes !== undefined ? prevVal.lanes.join(",") : prevVal.expr;
+        const cKey = curVal.lanes !== undefined ? curVal.lanes.join(",") : curVal.expr;
+        if (pKey !== cKey) perLoc.delete(l);
+      }
+    }
+  }
+  for (let i = 0; i < entryRun.exits.length; i++) {
+    const ex = entryRun.exits[i] as WasmSymState;
+    let goal: string | null = null;
+    let tag = ex.loc.kind === "trapped" ? "trap" : "ret";
+    if (ex.loc.kind === "returned" || ex.loc.kind === "trapped") {
+      goal = lowerPost(ex);
+    } else {
+      const dstIdx = ex.loc.idx;
+      const inv = invByIdx.get(dstIdx);
+      if (inv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at insn ${String(dstIdx)}` };
+      const invTerm = lowerInv(inv, ex);
+      if (invTerm === null) return { ok: false, code: "prove-lower-error", message: `cannot lower invariant at insn ${String(dstIdx)}` };
+      const parts = ex.trapChecks.concat([invTerm]);
+      goal = parts.length === 1 ? (parts[0] as string) : "(and " + parts.join(" ") + ")";
+      tag = "inv_" + String(dstIdx);
+    }
+    if (goal === null) return { ok: false, code: "prove-lower-error", message: `cannot lower entry_${String(i)}_${tag}` };
+    const lines: string[] = [...baseHeader, ...ex.extraDecls];
+    for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
+    for (let k = 0; k < ex.extraAsserts.length; k++) lines.push("(assert " + (ex.extraAsserts[k] as string) + ")");
+    for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
+    lines.push("(assert (not " + goal + "))");
+    lines.push("(check-sat)");
+    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines);
+    if (!pushed.ok) return pushed;
+  }
+
+  // Loop / cutpoint VCs: symbolically execute every cutpoint, compute iterative Tarjan SCCs,
+  // and require strict unsigned ranking decrease on EVERY cyclic edge (self-loops and multi-cutpoint SCCs).
+  const cfgNonNull = cfg;
+  const funcResultCount = funcType.results.length;
+  function framesAtIndex(targetIdx: number): CtrlFrame[] {
+    const fstack: CtrlFrame[] = [{ kind: "func", startIdx: -1, elseIdx: -1, endIdx: funcEndIdx, stackHeight: 0, arity: funcResultCount }];
+    for (let j = 0; j < targetIdx; j++) {
+      const m = (body.insns[j] as WasmInsn).mnemonic;
+      if (m === "block" || m === "loop" || m === "if") {
+        const endIdx = cfgNonNull.endOf.get(j) as number;
+        if (endIdx >= targetIdx) {
+          const elseIdx = cfgNonNull.elseOf.get(j) ?? -1;
+          fstack.push({ kind: m, startIdx: j, elseIdx, endIdx, stackHeight: 0, arity: blockArity(body.insns[j] as WasmInsn) });
+        }
+      }
+    }
+    return fstack;
+  }
+
+  type WasmCutRun = {
+    cutIdx: number;
+    inv: HintInvariant;
+    lpDecls: string[];
+    preInv: string;
+    preRank: string | null;
+    roV128Asserts: string[];
+    exits: WasmSymState[];
+  };
+  const cutRuns: WasmCutRun[] = [];
+  const cutNodes: number[] = [];
+  const adj = new Map<number, Set<number>>();
+
+  for (const [cutIdx, inv] of invByIdx.entries()) {
+    const pfx = "wl_" + String(cutIdx);
+    const lpDecls: string[] = [];
+    const lpLocals: StackVal[] = [];
+    const cutFrames = framesAtIndex(cutIdx);
+    // Find enclosing loop range to identify v128 locals never mutated inside this loop
+    let encLoopEnd = cutIdx;
+    for (let f = cutFrames.length - 1; f >= 0; f--) {
+      const fr = cutFrames[f] as CtrlFrame;
+      if (fr.kind === "loop") { encLoopEnd = fr.endIdx; break; }
+    }
+    const writtenInLoop = new Set<number>();
+    for (let j = cutIdx; j <= encLoopEnd && j < body.insns.length; j++) {
+      const ji = body.insns[j] as WasmInsn;
+      if ((ji.mnemonic === "local.set" || ji.mnemonic === "local.tee") && ji.imm.kind === "u32") {
+        writtenInLoop.add(ji.imm.value);
+      }
+    }
+    const v128Invs = entryV128AtCut.get(cutIdx);
+    const roV128Asserts: string[] = [];
+    for (let i = 0; i < localTypes.length; i++) {
+      const t = localTypes[i] as WasmSymType;
+      const sym = pfx + "_local" + String(i);
+      if (t === "v128" && !writtenInLoop.has(i) && v128Invs !== undefined) {
+        const invVal = v128Invs.get(i);
+        if (invVal !== undefined) {
+          lpLocals.push(invVal);
+          continue;
+        }
+      }
+      lpDecls.push("(declare-const " + sym + " " + smtSortOfWasm(t) + ")");
+      lpLocals.push({ type: t, expr: sym });
+    }
+    const lpMem = pfx + "_mem";
+    lpDecls.push("(declare-const " + lpMem + " (Array (_ BitVec 32) (_ BitVec 8)))");
+    const lpState: WasmSymState = {
+      loc: { kind: "at", idx: cutIdx },
+      locals: lpLocals,
+      stack: [],
+      frames: cutFrames,
+      mem: lpMem,
+      path: [],
+      extraDecls: [],
+      extraAsserts: [],
+      trapChecks: [],
+      returned: null,
+      nextFillId: 0,
+    };
+    const preInv = lowerInv(inv, lpState);
+    if (preInv === null) return { ok: false, code: "prove-lower-error", message: `cannot lower invariant at insn ${String(cutIdx)}` };
+    const preRank = lowerRank(inv, lpState);
+
+    const lpRun = runWasmAcyclic(body.insns, cfg, lpState, stopIndices, memBytes, funcType.results.length, pfx);
+    if (!lpRun.ok) return lpRun;
+    const targets = new Set<number>();
+    for (let i = 0; i < lpRun.exits.length; i++) {
+      const ex = lpRun.exits[i] as WasmSymState;
+      if (ex.loc.kind === "at") targets.add(ex.loc.idx);
+    }
+    cutNodes.push(cutIdx);
+    adj.set(cutIdx, targets);
+    cutRuns.push({ cutIdx, inv, lpDecls, preInv, preRank, roV128Asserts, exits: lpRun.exits });
+  }
+
+  const sccOf = computeCutpointSccs(cutNodes, adj);
+
+  for (let h = 0; h < cutRuns.length; h++) {
+    const cr = cutRuns[h] as WasmCutRun;
+    const cutIdx = cr.cutIdx;
+    const srcScc = sccOf.get(cutIdx);
+    for (let i = 0; i < cr.exits.length; i++) {
+      const ex = cr.exits[i] as WasmSymState;
+      let goal: string | null = null;
+      let tag = ex.loc.kind === "trapped" ? "trap" : "ret";
+      if (ex.loc.kind === "returned" || ex.loc.kind === "trapped") {
+        goal = lowerPost(ex);
+      } else {
+        const dstIdx = ex.loc.idx;
+        const dstInv = invByIdx.get(dstIdx);
+        if (dstInv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at insn ${String(dstIdx)}` };
+        const postInv = lowerInv(dstInv, ex);
+        if (postInv === null) return { ok: false, code: "prove-lower-error", message: `cannot lower invariant at insn ${String(dstIdx)}` };
+        const parts = ex.trapChecks.concat([postInv]);
+        const isCyclicEdge = dstIdx === cutIdx || (srcScc !== undefined && sccOf.get(dstIdx) === srcScc);
+        if (isCyclicEdge) {
+          const postRank = lowerRank(dstInv, ex);
+          if (cr.preRank === null || postRank === null) {
+            return {
+              ok: false,
+              code: "prove-missing-ranking",
+              message: `cyclic wasm cutpoint edge ${String(cutIdx)} -> ${String(dstIdx)} requires termination ranking measures on both cutpoints`,
+            };
+          }
+          parts.push("(bvult " + postRank + " " + cr.preRank + ")");
+        }
+        goal = parts.length === 1 ? (parts[0] as string) : "(and " + parts.join(" ") + ")";
+        tag = "inv_" + String(dstIdx);
+      }
+      if (goal === null) return { ok: false, code: "prove-lower-error", message: `cannot lower goal for wasm loop ${String(cutIdx)}` };
+      const lines: string[] = [...baseHeader, ...cr.lpDecls, ...ex.extraDecls];
+      for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
+      lines.push("(assert " + cr.preInv + ")");
+      for (let k = 0; k < cr.roV128Asserts.length; k++) lines.push("(assert " + (cr.roV128Asserts[k] as string) + ")");
+      for (let k = 0; k < ex.extraAsserts.length; k++) lines.push("(assert " + (ex.extraAsserts[k] as string) + ")");
+      for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
+      lines.push("(assert (not " + goal + "))");
+      lines.push("(check-sat)");
+      const pushed = pushVc("vc_loop_" + String(cutIdx) + "_" + String(i) + "_" + tag, "proof", lines);
+      if (!pushed.ok) return pushed;
+    }
+  }
+
+  const setHash = createHash("sha256");
+  for (let i = 0; i < vcs.length; i++) {
+    const v = vcs[i] as SmtVc;
+    setHash.update(v.name + "\n" + v.smt2 + "\n---\n");
+  }
+
+  return {
+    ok: true,
+    vcs,
+    vcSetSha256: "sha256:" + setHash.digest("hex"),
+    codeSha256: sha256Bytes(moduleBytes),
+    insnCount: body.insns.length,
+  };
+}

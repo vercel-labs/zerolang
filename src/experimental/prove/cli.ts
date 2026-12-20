@@ -13,12 +13,14 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameS
 import { join } from "node:path";
 
 import { MAX_JSON_CHARS } from "../../catalog/json.ts";
+import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
 import { parseProofHints, type ProofHints } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
+import { emitWasm32ProofVcs } from "./smt-wasm32.ts";
 import { emitX64ProofVcs } from "./smt-x64.ts";
 import { clampSolverTimeout, resolveSolver, runSmt2, type SolverChoice } from "./solver.ts";
 import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP } from "./types.ts";
@@ -307,11 +309,86 @@ function writeSmtFileSafe(dirPath: string, vcName: string, content: string): boo
   }
 }
 
+function readBoundedBytes(path: string, label: string): { ok: true; bytes: number[] } | { ok: false; result: ExperimentalResult } {
+  if (process.platform === "win32") {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return {
+          ok: false,
+          result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-unreadable", message: `${label} path refuses symbolic links: ${path}` })),
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-not-found", message: `${label} file not found: ${path}` })),
+      };
+    }
+  }
+  let fd = -1;
+  try {
+    fd = openSync(path, REGULAR_READ_FLAGS);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    const code = msg.indexOf("ELOOP") >= 0 ? "file-symlink-refused" : msg.indexOf("ENOENT") >= 0 ? "file-not-found" : "file-unreadable";
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code, message: `${label} file unreadable: ${path}` })),
+    };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-not-regular", message: `${label} path is not a regular file: ${path}` })) };
+    }
+    if (st.size > MAX_JSON_CHARS) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-too-large", message: `${label} file exceeds ${String(MAX_JSON_CHARS)} bytes` })) };
+    }
+    const limit = MAX_JSON_CHARS + 1;
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (total < limit) {
+      const remaining = limit - total;
+      const want = remaining < 65536 ? remaining : 65536;
+      const chunk = Buffer.alloc(want);
+      const n = readSync(fd, chunk, 0, want, null);
+      if (n <= 0) break;
+      chunks.push(n === want ? chunk : chunk.subarray(0, n));
+      total += n;
+    }
+    if (total > MAX_JSON_CHARS) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-too-large", message: `${label} file exceeds ${String(MAX_JSON_CHARS)} bytes` })) };
+    }
+    const merged = Buffer.concat(chunks, total);
+    const out: number[] = [];
+    for (let i = 0; i < merged.length; i++) out.push(merged[i] as number);
+    return { ok: true, bytes: out };
+  } catch {
+    return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-unreadable", message: `${label} file unreadable: ${path}` })) };
+  } finally {
+    if (fd >= 0) {
+      try { closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}
+
 function runProve(args: readonly string[]): ExperimentalResult {
   const flags = parseFlags(args);
+  const targetRaw = flagValue(flags, "target") ?? "linux-x86_64";
+  if (targetRaw !== "linux-x86_64" && targetRaw !== "wasm32") {
+    return usageError("--target must be 'linux-x86_64' or 'wasm32'");
+  }
   const hexPath = flagValue(flags, "hex");
-  if (hexPath === null || hexPath.length === 0) {
+  const wasmPath = flagValue(flags, "wasm");
+  if (targetRaw === "linux-x86_64" && (hexPath === null || hexPath.length === 0)) {
     return usageError("missing required --hex <path>");
+  }
+  if (targetRaw === "wasm32" && (wasmPath === null || wasmPath.length === 0) && (hexPath === null || hexPath.length === 0)) {
+    return usageError("wasm32 prove requires --wasm <path> or --hex <path>");
+  }
+  const funcSelector = flagValue(flags, "func");
+  if (targetRaw === "wasm32" && (funcSelector === null || funcSelector.length === 0)) {
+    return usageError("wasm32 prove requires --func <export-name-or-index>");
   }
   const specPath = flagValue(flags, "spec");
   if (specPath === null || specPath.length === 0) {
@@ -342,36 +419,53 @@ function runProve(args: readonly string[]): ExperimentalResult {
     if (!hRes.ok) {
       return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: hRes.code, message: hRes.message }));
     }
+    if (hRes.hints.target !== targetRaw) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hints-target-mismatch", message: `hints target '${hRes.hints.target}' does not match --target '${targetRaw}'` }));
+    }
     hints = hRes.hints;
     hintsSha256 = sha256Utf8(hFile.text);
   }
 
-  const hexFile = readBoundedUtf8(hexPath, "hex");
-  if (!hexFile.ok) return hexFile.result;
-  const parsedHex = parseHexWithGaps(hexFile.text, hexPath);
-  if (!parsedHex.ok) {
-    return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: parsedHex.error }));
-  }
+  let routineBytes: number[] = [];
+  if (targetRaw === "wasm32") {
+    if (wasmPath !== null && wasmPath.length > 0) {
+      const wf = readBoundedBytes(wasmPath, "wasm");
+      if (!wf.ok) return wf.result;
+      routineBytes = wf.bytes;
+    } else {
+      const hf = readBoundedUtf8(hexPath as string, "hex");
+      if (!hf.ok) return hf.result;
+      const ph = parseHexInput(hf.text);
+      if (!ph.ok) return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: ph.error }));
+      routineBytes = ph.bytes;
+    }
+  } else {
+    const hexFile = readBoundedUtf8(hexPath as string, "hex");
+    if (!hexFile.ok) return hexFile.result;
+    const parsedHex = parseHexWithGaps(hexFile.text, hexPath as string);
+    if (!parsedHex.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: parsedHex.error }));
+    }
+    const offRes = parseNonNegIntFlag(flagValue(flags, "offset"), "offset");
+    if (!offRes.ok) return offRes.result;
+    const lenRes = parseNonNegIntFlag(flagValue(flags, "length"), "length");
+    if (!lenRes.ok) return lenRes.result;
 
-  const offRes = parseNonNegIntFlag(flagValue(flags, "offset"), "offset");
-  if (!offRes.ok) return offRes.result;
-  const lenRes = parseNonNegIntFlag(flagValue(flags, "length"), "length");
-  if (!lenRes.ok) return lenRes.result;
-
-  const hexBytes = parsedHex.map.bytes;
-  const start = offRes.value ?? 0;
-  const end = lenRes.value !== null ? start + lenRes.value : hexBytes.length;
-  if (start > hexBytes.length || end > hexBytes.length || end <= start) {
-    return jsonOut(
-      EXIT_REFUSED,
-      JSON.stringify({
-        ok: false,
-        code: "hex-range-invalid",
-        message: `slice [${String(start)}, ${String(end)}) is outside hex image of ${String(hexBytes.length)} bytes`,
-      }),
-    );
+    const hexBytes = parsedHex.map.bytes;
+    const start = offRes.value ?? 0;
+    const end = lenRes.value !== null ? start + lenRes.value : hexBytes.length;
+    if (start > hexBytes.length || end > hexBytes.length || end <= start) {
+      return jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          code: "hex-range-invalid",
+          message: `slice [${String(start)}, ${String(end)}) is outside hex image of ${String(hexBytes.length)} bytes`,
+        }),
+      );
+    }
+    routineBytes = hexBytes.slice(start, end);
   }
-  const routineBytes = hexBytes.slice(start, end);
 
   const solverRaw = flagValue(flags, "solver") ?? "auto";
   if (solverRaw !== "none" && solverRaw !== "z3" && solverRaw !== "bitwuzla" && solverRaw !== "auto") {
@@ -401,7 +495,10 @@ function runProve(args: readonly string[]): ExperimentalResult {
     }
   }
 
-  const emitted = emitX64ProofVcs(routineBytes, parsedSpec.spec, hints);
+  const emitted =
+    targetRaw === "wasm32"
+      ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints)
+      : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints);
   if (!emitted.ok) {
     return jsonOut(
       EXIT_REFUSED,
