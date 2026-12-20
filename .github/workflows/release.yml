@@ -11,7 +11,9 @@ name: Release
 # On pull requests that prepare a release (title starting with "Prepare", or changes to
 # the release workflows, CHANGELOG.md, or the package.json version) and on manual
 # workflow_dispatch runs with dry_run=true, the workflow runs every step except publishing
-# the GitHub release: changelog checks, all binary builds, smoke tests, and checksums.
+# the GitHub release: changelog checks, all binary builds, smoke tests, and checksums. The
+# workflow starts for every pull request and the first job decides, so a prepare PR that
+# changes nothing else still runs the dry run.
 #
 # The release body is the CHANGELOG.md entry for the version, taken from between that
 # entry's `<!-- release:start -->` and `<!-- release:end -->` markers, with the compare
@@ -24,13 +26,11 @@ on:
   push:
     tags:
       - "v*"
+  # Every pull request event is delivered: the first job decides whether to run the dry
+  # run, so a title alone can opt in. A `paths` filter would drop the event before the
+  # title was ever read, and a title edit from the pull request page would never arrive.
   pull_request:
     types: [opened, synchronize, reopened, edited]
-    paths:
-      - ".github/workflows/release.yml"
-      - ".github/workflows/release-build.yml"
-      - "package.json"
-      - "CHANGELOG.md"
   workflow_dispatch:
     inputs:
       tag:
