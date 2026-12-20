@@ -205,18 +205,37 @@ function buildSeatbeltProfile(denyPaths: readonly string[]): string {
   return rules.join("\n");
 }
 
-function buildBwrapPrefix(zRoot: string, rootReal: string, isolatedHome: string, denyKeyPaths: readonly string[]): string[] | null {
-  if (process.platform !== "linux") return null;
-  // Refuse to mount if any receipt key lives inside read-only system dirs or the project/toolchain roots
+export function buildBwrapPrefix(
+  zRoot: string,
+  rootReal: string,
+  isolatedHome: string,
+  existingKeyPaths: readonly string[],
+  platform: string = process.platform,
+): string[] | null {
+  if (platform !== "linux") return null;
+  // Refuse to mount if any existing/configured receipt key lives inside read-only system dirs or the project/toolchain roots
   const exposedRoots: readonly string[] = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", zRoot, rootReal, isolatedHome];
-  for (let i = 0; i < denyKeyPaths.length; i++) {
-    const kp = denyKeyPaths[i] as string;
+  for (let i = 0; i < existingKeyPaths.length; i++) {
+    const kp = existingKeyPaths[i] as string;
     for (let j = 0; j < exposedRoots.length; j++) {
       const er = exposedRoots[j] as string;
       if (kp === er || kp.startsWith(er + "/")) return null;
     }
   }
-  const args: string[] = ["--die-with-parent", "--new-session", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"];
+  // Security Review (HIGH): require full namespace isolation (`--unshare-all`, which includes
+  // `--unshare-pid` + `--unshare-net` + fresh `--proc /proc`) so same-UID host processes'
+  // `/proc/<pid>/root` symlinks cannot be traversed back to the host filesystem or receipt key.
+  const args: string[] = [
+    "--unshare-all",
+    "--die-with-parent",
+    "--new-session",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+  ];
   const roDirs: readonly string[] = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"];
   for (let i = 0; i < roDirs.length; i++) {
     const d = roDirs[i] as string;
@@ -235,18 +254,41 @@ function probeOsSandbox(
   zRoot: string,
   rootReal: string,
   isolatedHome: string,
-  denyPaths: readonly string[],
+  existingKeyPaths: readonly string[],
+  seatbeltDenyPaths: readonly string[],
+  nodeExec: string,
 ): { kind: OsSandboxKind; bwrapPrefix: string[]; seatbeltProfile: string } {
   if (process.platform === "linux") {
-    const prefix = buildBwrapPrefix(zRoot, rootReal, isolatedHome, denyPaths);
+    const prefix = buildBwrapPrefix(zRoot, rootReal, isolatedHome, existingKeyPaths);
     if (prefix !== null) {
-      const probe = spawnSync("bwrap", [...prefix, "--", "/bin/true"], { encoding: "utf8", timeout: 5_000 });
-      if (probe.status === 0 && probe.error === undefined) {
-        return { kind: "bwrap", bwrapPrefix: prefix, seatbeltProfile: "" };
+      const probeDir = mkdtempSync(join(tmpdir(), "zerolang-bwrap-probe-"));
+      try {
+        // Empirically verify that PID namespace isolation took effect (`process.pid <= 2`) AND
+        // that neither direct access nor `/proc/*/root` traversal can reach a host path outside the sandbox.
+        const probeCode = [
+          'const fs = require("node:fs");',
+          "const sentinel = process.argv[1];",
+          "if (process.pid > 2) process.exit(1);",
+          "if (fs.existsSync(sentinel)) process.exit(1);",
+          'for (const e of fs.readdirSync("/proc")) {',
+          '  if (!/^[0-9]+$/.test(e)) continue;',
+          '  if (fs.existsSync("/proc/" + e + "/root" + sentinel)) process.exit(1);',
+          "}",
+          "process.exit(0);",
+        ].join(" ");
+        const probe = spawnSync("bwrap", [...prefix, "--", nodeExec, "-e", probeCode, probeDir], {
+          encoding: "utf8",
+          timeout: 5_000,
+        });
+        if (probe.status === 0 && probe.error === undefined) {
+          return { kind: "bwrap", bwrapPrefix: prefix, seatbeltProfile: "" };
+        }
+      } finally {
+        rmSync(probeDir, { recursive: true, force: true });
       }
     }
   } else if (process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec")) {
-    const profile = buildSeatbeltProfile(denyPaths);
+    const profile = buildSeatbeltProfile(seatbeltDenyPaths);
     const probe = spawnSync("/usr/bin/sandbox-exec", ["-p", profile, "/usr/bin/true"], { encoding: "utf8", timeout: 5_000 });
     if (probe.status === 0 && probe.error === undefined) {
       return { kind: "seatbelt", bwrapPrefix: [], seatbeltProfile: profile };
@@ -397,13 +439,21 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
   //   3. If any receipt key exists or ZEROLANG_KEY_FILE is configured AND OS filesystem isolation
   //      is unavailable, FAIL CLOSED immediately (`test-script-unsafe`) before spawning any script.
   const keyAudit = collectReachableReceiptKeyPaths();
-  const denyPaths: string[] = [];
+  // Only existing receipt keys and an explicitly configured `ZEROLANG_KEY_FILE` affect bwrap
+  // eligibility (hypothetical nonexistent `/bin/.zerolang` dirs from `/etc/passwd` system accounts
+  // must not reject sandboxing). Seatbelt rules still deny all candidate `.zerolang` dirs.
+  const existingKeyPaths: string[] = [];
+  const seatbeltDenyPaths: string[] = [];
   for (let i = 0; i < keyAudit.existingPaths.length; i++) {
     const kp = keyAudit.existingPaths[i] as string;
-    denyPaths.push(kp);
+    existingKeyPaths.push(kp);
+    seatbeltDenyPaths.push(kp);
     try {
       const keyReal = realpathSync(kp);
-      if (keyReal !== kp) denyPaths.push(keyReal);
+      if (keyReal !== kp) {
+        existingKeyPaths.push(keyReal);
+        seatbeltDenyPaths.push(keyReal);
+      }
       if (keyReal === rootReal || keyReal.startsWith(rootReal + sep)) {
         rmSync(isolatedHome, { recursive: true, force: true });
         return {
@@ -419,19 +469,21 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
         };
       }
     } catch {
-      // keep raw path in denyPaths
+      // keep raw path in deny lists
     }
   }
   for (let i = 0; i < keyAudit.allCandidateDirs.length; i++) {
-    denyPaths.push(keyAudit.allCandidateDirs[i] as string);
+    seatbeltDenyPaths.push(keyAudit.allCandidateDirs[i] as string);
   }
   const envKeyRaw = process.env[KEY_PATH_ENV];
   if (envKeyRaw !== undefined && envKeyRaw.length > 0) {
-    denyPaths.push(envKeyRaw);
-    denyPaths.push(dirname(envKeyRaw));
+    existingKeyPaths.push(envKeyRaw);
+    seatbeltDenyPaths.push(envKeyRaw);
+    seatbeltDenyPaths.push(dirname(envKeyRaw));
   }
 
-  const sandbox = probeOsSandbox(zRoot, rootReal, isolatedHome, denyPaths);
+  const nodeExec = resolveNodeExecutable();
+  const sandbox = probeOsSandbox(zRoot, rootReal, isolatedHome, existingKeyPaths, seatbeltDenyPaths, nodeExec);
   const receiptKeyPresent = keyAudit.envKeyConfigured || keyAudit.existingPaths.length > 0;
   if (receiptKeyPresent && sandbox.kind === "none") {
     rmSync(isolatedHome, { recursive: true, force: true });
@@ -465,7 +517,6 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
   childEnv.ZEROLANG_CLI = join(zRoot, "src", "cli.ts");
   childEnv.ZEROLANG_ROOT = zRoot;
 
-  const nodeExec = resolveNodeExecutable();
   const suites: ScriptSuiteOutcome[] = [];
   let passed = 0;
   let failed = 0;

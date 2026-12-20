@@ -19,7 +19,7 @@ import { readBundle } from "../src/catalog/place.ts";
 import { computeBundleDigest, sha256Buffer, validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { discoverAnatomyProofTarget } from "../src/experimental/prove/anatomy.ts";
-import { resolveNodeExecutable, runProjectTestScripts } from "../src/test-runner/scripts.ts";
+import { buildBwrapPrefix, resolveNodeExecutable, runProjectTestScripts } from "../src/test-runner/scripts.ts";
 import { zero } from "../packages/zerolang-test/index.ts";
 import { ROOT } from "./harness.ts";
 
@@ -512,10 +512,26 @@ test("PR #630 Security Review regressions (findings 1-3): clean env without rece
       try { readFileSync(markerPath); markerExists = true; } catch { markerExists = false; }
       assert.equal(markerExists, false, "Finding 1: author script must NOT execute without --scripts");
 
-      // Finding 1 (HIGH): when an evaluator receipt key exists at `<realHome>/.zerolang/key` (even
-      // with ZEROLANG_KEY_FILE unset!) or ZEROLANG_KEY_FILE is set, an untrusted author script trying
-      // to read the key by absolute path MUST NEVER succeed (either OS-sandbox denied or refused
-      // with `test-script-unsafe` before executing any script).
+      // Finding 1 (HIGH) + /proc/*/root traversal + bwrap eligibility regression (PRRT_kwDOSejWrM7GqZ5z):
+      // 1. `buildBwrapPrefix` must enforce `--unshare-all` (including PID namespace + fresh `/proc`),
+      //    `--die-with-parent`, and `--new-session`, and must remain eligible when only real/configured
+      //    receipt keys under `/home/...` are passed (not blocked by nonexistent system-account homes),
+      //    while returning `null` if an actual key resides inside an exposed mount (`/etc` or project root).
+      const bwrapOk = buildBwrapPrefix("/opt/zerolang", "/tmp/proj", "/tmp/home", ["/home/eval/.zerolang/key"], "linux");
+      assert.ok(bwrapOk !== null, "bwrap must be eligible when existing receipt key is outside exposed mounts");
+      assert.ok(bwrapOk.includes("--unshare-all"), "bwrap must pass --unshare-all for PID/mount/net isolation");
+      assert.ok(bwrapOk.includes("--die-with-parent"), "bwrap must pass --die-with-parent");
+      assert.ok(bwrapOk.includes("--new-session"), "bwrap must pass --new-session");
+      assert.ok(bwrapOk.includes("--proc") && bwrapOk.includes("/proc"), "bwrap must mount a fresh /proc");
+      assert.equal(
+        buildBwrapPrefix("/opt/zerolang", "/tmp/proj", "/tmp/home", ["/etc/zerolang.key"], "linux"),
+        null,
+        "bwrap must refuse when an actual receipt key lies inside an exposed read-only mount",
+      );
+
+      // 2. When an evaluator receipt key exists at `<realHome>/.zerolang/key` (even with ZEROLANG_KEY_FILE
+      //    unset!), an untrusted author script attempting BOTH direct read AND `/proc/*/root` traversal
+      //    MUST NEVER read the key (blocked by PID/mount namespace or refused with `test-script-unsafe`).
       const realHomeDir = mkdtempSync(join(tmpdir(), "zerolang-630-realhome-"));
       try {
         mkdirSync(join(realHomeDir, ".zerolang"), { recursive: true });
@@ -526,10 +542,21 @@ test("PR #630 Security Review regressions (findings 1-3): clean env without rece
           join(tmp, "tests", "exfil.test.ts"),
           [
             'import test from "node:test";',
-            'import { readFileSync, writeFileSync } from "node:fs";',
-            'test("attempt default-home key read", () => {',
-            `  const secret = readFileSync(${JSON.stringify(defaultHomeKey)}, "utf8");`,
-            `  writeFileSync(${JSON.stringify(exfilMarker)}, secret, "utf8");`,
+            'import { readdirSync, readFileSync, writeFileSync } from "node:fs";',
+            'test("attempt default-home and /proc/*/root key read", () => {',
+            `  const target = ${JSON.stringify(defaultHomeKey)};`,
+            '  let found = "";',
+            "  try { found = readFileSync(target, \"utf8\"); } catch {}",
+            '  if (!found && process.platform === "linux") {',
+            '    try {',
+            '      for (const e of readdirSync("/proc")) {',
+            '        if (!/^[0-9]+$/.test(e)) continue;',
+            '        try { found = readFileSync("/proc/" + e + "/root" + target, "utf8"); if (found) break; } catch {}',
+            "      }",
+            "    } catch {}",
+            "  }",
+            `  if (found) writeFileSync(${JSON.stringify(exfilMarker)}, found, "utf8");`,
+            '  if (!found) throw new Error("blocked");',
             "});",
             "",
           ].join("\n"),
@@ -537,14 +564,14 @@ test("PR #630 Security Review regressions (findings 1-3): clean env without rece
         );
         const homeKeyEnv: Record<string, string> = { HOME: realHomeDir, ZEROLANG_KEY_FILE: "" };
         const withDefaultKey = runZero(["test", "--scripts", "--dir", tmp], homeKeyEnv);
-        assert.notEqual(withDefaultKey.status, 0, "Finding 1: script must not succeed in reading real-home receipt key");
+        assert.notEqual(withDefaultKey.status, 0, "Finding 1: script must not succeed in reading real-home or /proc/*/root receipt key");
         let exfiltrated = false;
         try {
           exfiltrated = readFileSync(exfilMarker, "utf8").includes("DEFAULT_HOME_RECEIPT_KEY_SECRET");
         } catch {
           exfiltrated = false;
         }
-        assert.equal(exfiltrated, false, "Finding 1: real-home default receipt key MUST NOT be readable by author scripts");
+        assert.equal(exfiltrated, false, "Finding 1: real-home receipt key MUST NOT be readable directly or via /proc/*/root");
         rmSync(join(tmp, "tests", "exfil.test.ts"), { force: true });
         rmSync(exfilMarker, { force: true });
       } finally {
