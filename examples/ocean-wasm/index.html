@@ -207,7 +207,7 @@ async function start() {
     showFallback(
       "WebAssembly could not instantiate ocean.wasm: " + String((err && err.message) || err),
       "Could not start the ocean simulation",
-      "Rebuild ocean.wasm with zero pack --file ocean.hex --out ocean.wasm.",
+      "Rebuild ocean.wasm with zero pack --file src/wasm32/ocean.hex --out ocean.wasm.",
     );
     console.error(err);
     return;

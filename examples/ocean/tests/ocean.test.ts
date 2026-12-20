@@ -7,15 +7,16 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { formatSource } from "../../src/fmt/format.ts";
-import { buildGuest, DEFAULT_LIMITS, runElf } from "../../src/host/guest-exec.ts";
-import { lintSource } from "../../src/lint/lint.ts";
-import { parseHexInput } from "../../src/verify/parse-hex.ts";
-import { parseHexWithMap } from "../../src/verify/source-map.ts";
-import { decodeAndVerifyPng } from "../render3d/lib.ts";
+import { formatSource } from "../../../src/fmt/format.ts";
+import { buildGuest, DEFAULT_LIMITS, runElf } from "../../../src/host/guest-exec.ts";
+import { lintSource } from "../../../src/lint/lint.ts";
+import { parseHexInput } from "../../../src/verify/parse-hex.ts";
+import { parseHexWithMap } from "../../../src/verify/source-map.ts";
+import { decodeAndVerifyPng } from "../../render3d/lib.ts";
 
 const DIR = dirname(fileURLToPath(import.meta.url));
-const HEX_PATH = join(DIR, "ocean.hex");
+const EXAMPLE_DIR = dirname(DIR);
+const HEX_PATH = join(EXAMPLE_DIR, "src", "x86_64", "ocean.hex");
 const EXPECTED_BYTES = 16_384;
 const EXPECTED_SHA256 = "64cb31eaf9dee4bd4daa9c1322022809fe099cdd411722d8578e3260a6570b9c";
 

@@ -13,12 +13,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { runCli } from "../../test/harness.ts";
+import { runCli } from "../../../test/harness.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const HEX_PATH = join(HERE, "ocean.hex");
-const WGSL_PATH = join(HERE, "ocean.wgsl");
-const HTML_PATH = join(HERE, "index.html");
+const EXAMPLE_DIR = dirname(HERE);
+const HEX_PATH = join(EXAMPLE_DIR, "src", "wasm32", "ocean.hex");
+const WGSL_PATH = join(EXAMPLE_DIR, "ocean.wgsl");
+const HTML_PATH = join(EXAMPLE_DIR, "index.html");
 
 test("examples/ocean-wasm passes fmt, lint-offsets, lint, pack, validate-wasm, verify-wasm-leaf, trace, and V8 SIMD simulation", () => {
   const dir = mkdtempSync(join(tmpdir(), "zero-ocean-wasm-"));
@@ -86,8 +87,8 @@ test("examples/ocean-wasm passes fmt, lint-offsets, lint, pack, validate-wasm, v
     assert.equal(wasmBytes.length, 5970);
     assert.equal(WebAssembly.validate(wasmBytes), true, "V8 WebAssembly.validate accepts ocean.wasm");
 
-    // The committed binary must stay identical to what zero pack builds from ocean.hex.
-    const committedWasm = readFileSync(join(HERE, "ocean.wasm"));
+    // The committed binary must stay identical to what zero pack builds from src/wasm32/ocean.hex.
+    const committedWasm = readFileSync(join(EXAMPLE_DIR, "ocean.wasm"));
     assert.equal(committedWasm.length, wasmBytes.length, "committed ocean.wasm has the packed length");
     assert.deepEqual(committedWasm, wasmBytes, "committed ocean.wasm matches zero pack of ocean.hex");
     const decodedDrift = Buffer.from(wasmBytes);

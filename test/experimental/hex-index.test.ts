@@ -158,7 +158,7 @@ test("zero index indexes x86-64 multi-routine ELF files (ls.hex and ocean.hex) w
   assert.ok(openDir.callers.includes("_start"));
   assert.ok(openDir.syscalls.some((s) => s.name === "openat" && s.number === 257));
 
-  const oceanRes = runCli(["--experimental=hex-index", "index", "--file", "examples/ocean/ocean.hex", "--compact"]);
+  const oceanRes = runCli(["--experimental=hex-index", "index", "--file", "examples/ocean/src/x86_64/ocean.hex", "--compact"]);
   assert.equal(oceanRes.status, 0, oceanRes.stderr);
   assert.equal(oceanRes.stdout.trimEnd().includes("\n"), false, "--compact emits one line");
   const ocean = JSON.parse(oceanRes.stdout) as {
@@ -262,7 +262,7 @@ test("zero index indexes wasm32 modules (ocean-wasm), standalone streams, and WA
     "--experimental=hex-index",
     "index",
     "--file",
-    "examples/ocean-wasm/ocean.hex",
+    "examples/ocean-wasm/src/wasm32/ocean.hex",
     "--target",
     "wasm32",
   ]);
@@ -399,7 +399,7 @@ test("zero search finds syscalls, mnemonics, bytes, registers, callers, callees,
   assert.ok(sc.matches.some((m) => m.routine === "open_dir" && m.mnemonic === "syscall"));
 
   // x86-64 callers of sys_mmap in ocean.hex.
-  const callsRes = runCli(["--experimental=hex-index", "search", "--file", "examples/ocean/ocean.hex", "--calls", "sys_mmap"]);
+  const callsRes = runCli(["--experimental=hex-index", "search", "--file", "examples/ocean/src/x86_64/ocean.hex", "--calls", "sys_mmap"]);
   assert.equal(callsRes.status, 0, callsRes.stderr);
   const calls = JSON.parse(callsRes.stdout) as { matches: Array<{ routine: string }> };
   assert.ok(calls.matches.some((m) => m.routine === "ocean_main"));
@@ -435,7 +435,7 @@ test("zero search finds syscalls, mnemonics, bytes, registers, callers, callees,
     "--experimental=hex-index",
     "search",
     "--file",
-    "examples/ocean-wasm/ocean.hex",
+    "examples/ocean-wasm/src/wasm32/ocean.hex",
     "--target",
     "wasm32",
     "--label",
@@ -462,14 +462,14 @@ test("zero search finds syscalls, mnemonics, bytes, registers, callers, callees,
 // ---------------------------------------------------------------------------
 
 test("zero slice extracts routine, label, line range, and byte range without modifying bytes", () => {
-  const beforeHash = sha256File(join(ROOT, "examples/ocean/ocean.hex"));
+  const beforeHash = sha256File(join(ROOT, "examples/ocean/src/x86_64/ocean.hex"));
 
   // Slice by routine with disassembly.
   const rRes = runCli([
     "--experimental=hex-index",
     "slice",
     "--file",
-    "examples/ocean/ocean.hex",
+    "examples/ocean/src/x86_64/ocean.hex",
     "--routine",
     "sys_mmap",
     "--with-disasm",
@@ -493,7 +493,7 @@ test("zero slice extracts routine, label, line range, and byte range without mod
     "--experimental=hex-index",
     "slice",
     "--file",
-    "examples/ocean/ocean.hex",
+    "examples/ocean/src/x86_64/ocean.hex",
     "--routine",
     "sys_mmap",
     "--raw",
@@ -506,7 +506,7 @@ test("zero slice extracts routine, label, line range, and byte range without mod
     "--experimental=hex-index",
     "slice",
     "--file",
-    "examples/ocean-wasm/ocean.hex",
+    "examples/ocean-wasm/src/wasm32/ocean.hex",
     "--target",
     "wasm32",
     "--routine",
@@ -549,7 +549,7 @@ test("zero slice extracts routine, label, line range, and byte range without mod
   assert.match((JSON.parse(aLabel.stdout) as { text: string }).text, /ret/);
 
   // Negative: missing routine -> exit 1.
-  const missing = runCli(["--experimental=hex-index", "slice", "--file", "examples/ocean/ocean.hex", "--routine", "no_such_fn"]);
+  const missing = runCli(["--experimental=hex-index", "slice", "--file", "examples/ocean/src/x86_64/ocean.hex", "--routine", "no_such_fn"]);
   assert.equal(missing.status, 1);
   assert.equal((JSON.parse(missing.stdout) as { code: string }).code, "routine-not-found");
 
@@ -558,7 +558,7 @@ test("zero slice extracts routine, label, line range, and byte range without mod
     "--experimental=hex-index",
     "slice",
     "--file",
-    "examples/ocean/ocean.hex",
+    "examples/ocean/src/x86_64/ocean.hex",
     "--routine",
     "sys_mmap",
     "--lines",
@@ -567,7 +567,7 @@ test("zero slice extracts routine, label, line range, and byte range without mod
   assert.equal(multiSel.status, 2);
 
   // Verify no byte was written or moved.
-  assert.equal(sha256File(join(ROOT, "examples/ocean/ocean.hex")), beforeHash);
+  assert.equal(sha256File(join(ROOT, "examples/ocean/src/x86_64/ocean.hex")), beforeHash);
 });
 
 // ---------------------------------------------------------------------------
@@ -794,7 +794,7 @@ test("verify-leaf, verify-elf, validate-wasm, and verify-wasm-leaf honor --scope
     "--experimental=hex-index",
     "validate-wasm",
     "--file",
-    "examples/ocean-wasm/ocean.hex",
+    "examples/ocean-wasm/src/wasm32/ocean.hex",
     "--scope",
     "prepare",
   ]);
