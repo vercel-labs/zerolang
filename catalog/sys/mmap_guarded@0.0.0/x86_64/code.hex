@@ -1,0 +1,10 @@
+0000: 48 85 f6                ; test rsi, rsi         (reject zero length)
+0003: 74 10                   ; je 0x15               (-> -EINVAL)
+0005: f6 c2 04                ; test dl, 4            (reject PROT_EXEC W^X)
+0008: 75 0b                   ; jne 0x15              (-> -EINVAL)
+000a: 49 89 ca                ; mov r10, rcx          (syscall arg4 = flags)
+000d: b8 09 00 00 00          ; mov eax, 9            (SYS_mmap)
+0012: 0f 05                   ; syscall
+0014: c3                      ; ret
+0015: 48 c7 c0 ea ff ff ff    ; mov rax, -22          (-EINVAL)
+001c: c3                      ; ret
