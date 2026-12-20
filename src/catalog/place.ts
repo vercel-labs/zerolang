@@ -25,9 +25,8 @@ import type { CallTarget } from "../verify/calls.ts";
 import type { CatalogRange } from "../verify/elf.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { digestBytes } from "../receipt/receipt.ts";
-import { parseJson } from "./json.ts";
-import { ARCH_CODE_BIN, validateContract, type RoutineContract } from "./schema.ts";
-import { validateBundleDir } from "./validate.ts";
+import { ARCH_CODE_BIN, type RoutineContract } from "./schema.ts";
+import { readContainedRegularFile, resolveSealedRoutinePaths, validateBundleDir } from "./validate.ts";
 import { verifyCatalogBundle } from "./verify.ts";
 
 /** The region the leaf ABI's input pointer points into: the case's input bytes. */
@@ -55,20 +54,6 @@ export function catalogRoot(): string {
   return join(dirname(dirname(dirname(path))), "catalog");
 }
 
-function readBytes(path: string): number[] | null {
-  let buffer: Buffer;
-  try {
-    buffer = readFileSync(path);
-  } catch {
-    return null;
-  }
-  const out: number[] = [];
-  for (let i = 0; i < buffer.length; i++) {
-    out.push(buffer[i] as number);
-  }
-  return out;
-}
-
 /**
  * Reads one bundle directory, validates its manifest and digests, and statically verifies
  * its bytes against its contract. When `runCases` is true, the bundle's public cases also
@@ -83,39 +68,30 @@ function readBundleDir(dir: string, runCases: boolean): CatalogBundle | Placemen
   if (verified.ok === false) {
     return { ok: false, code: verified.code, message: verified.message, offset: verified.offset };
   }
-  const contractText = readFileSync(join(dir, "contract.json"), "utf8");
-  const parsed = parseJson(contractText);
-  if (parsed.ok === false) {
-    return { ok: false, code: "contract-violation", message: `invalid JSON in ${dir}/contract.json at offset ${String(parsed.offset)}: ${parsed.message}` };
+  const resolved = resolveSealedRoutinePaths(dir);
+  if (resolved.ok === false) {
+    return { ok: false, code: resolved.code, message: resolved.message };
   }
-  const checked = validateContract(parsed.value);
-  if (checked.ok === false) {
-    const first = checked.errors[0];
-    const detail = first === undefined ? "invalid contract" : `${first.path}: ${first.message}`;
-    return { ok: false, code: "contract-violation", message: `contract.json invalid (${detail})` };
-  }
-  const contract = checked.value;
+  const contract = resolved.contract;
   const arch = archById(contract.target) ?? DEFAULT_ARCH;
-  let hexText: string;
-  try {
-    hexText = readFileSync(join(dir, arch.codeHexFile), "utf8");
-  } catch {
-    return { ok: false, code: "contract-violation", message: `${dir}/${arch.codeHexFile} cannot be read` };
-  }
-  const parsedHex = parseHexInput(hexText);
+  const parsedHex = parseHexInput(resolved.codeHexData.toString("utf8"));
   if (parsedHex.ok === false) {
-    return { ok: false, code: "bad-hex", message: `${dir}/${arch.codeHexFile} parse failed: ${parsedHex.error.message}` };
+    return { ok: false, code: "bad-hex", message: `${dir}/${resolved.codeHexRelPath} parse failed: ${parsedHex.error.message}` };
   }
   const bytes: number[] = parsedHex.bytes;
-  const legacyBinPath = join(dir, arch.codeBinFile);
-  if (existsSync(legacyBinPath)) {
-    const legacyBin = readBytes(legacyBinPath);
-    if (legacyBin === null || legacyBin.length !== bytes.length) {
-      return { ok: false, code: "catalog-digest-mismatch", message: `${dir}/${arch.codeBinFile} disagrees with ${arch.codeHexFile}` };
+  // Security Review Finding 2: read legacy `code.bin` ONLY if sealed in `manifest.files` via contained regular read.
+  if (resolved.sealedFiles.has(arch.codeBinFile)) {
+    const legacyLoaded = readContainedRegularFile(resolved.rootReal, join(dir, arch.codeBinFile));
+    if (legacyLoaded.ok === false) {
+      return { ok: false, code: "contract-violation", message: legacyLoaded.message };
+    }
+    const legacyBin = legacyLoaded.data;
+    if (legacyBin.length !== bytes.length) {
+      return { ok: false, code: "catalog-digest-mismatch", message: `${dir}/${arch.codeBinFile} disagrees with ${resolved.codeHexRelPath}` };
     }
     for (let i = 0; i < bytes.length; i++) {
-      if (legacyBin[i] !== bytes[i]) {
-        return { ok: false, code: "catalog-digest-mismatch", message: `${dir}/${arch.codeBinFile} disagrees with ${arch.codeHexFile} at byte ${String(i)}` };
+      if ((legacyBin[i] as number) !== bytes[i]) {
+        return { ok: false, code: "catalog-digest-mismatch", message: `${dir}/${arch.codeBinFile} disagrees with ${resolved.codeHexRelPath} at byte ${String(i)}` };
       }
     }
   }
