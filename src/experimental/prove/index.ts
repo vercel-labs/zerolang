@@ -1,6 +1,7 @@
 /**
  * Barrel exports for the experimental `prove` feature (Steps L1 & L2).
  */
+export { discoverAnatomyProofTarget, type AnatomyArch, type AnatomyDiscoveryInput, type AnatomyDiscoveryResult } from "./anatomy.ts";
 export { PROVE_FEATURE } from "./cli.ts";
 export { cmpU65, evaluateCase, evaluateCasesJson } from "./eval.ts";
 export { formatExpr, formatSpecInfix } from "./format.ts";

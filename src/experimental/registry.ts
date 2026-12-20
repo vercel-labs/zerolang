@@ -142,11 +142,44 @@ export type ExperimentalSetup =
   | { ok: true; argv: readonly string[]; features: readonly ExperimentalFeature[] }
   | { ok: false; error: string };
 
+/** Standalone boolean flags that take no value argument. Every other `--flag` consumes the next token as its value. */
+const BOOLEAN_FLAGS: readonly string[] = [
+  "--help",
+  "--version",
+  "--json",
+  "--timings",
+  "--unverified",
+  "--allow-no-namespaces",
+  "--no-memory-events",
+  "--no-shrink",
+  "--no-simd",
+  "--fuzz-argv",
+  "--flow",
+  "--executable",
+  "--with-disasm",
+  "--raw",
+  "--all",
+  "--check",
+  "--full",
+  "--require-guard-gaps",
+  "--require-namespaces",
+  "--require-padded",
+  "--list-templates",
+  "--strict",
+  "--verbose",
+  "--quiet",
+];
+
+function isBooleanFlag(token: string): boolean {
+  return BOOLEAN_FLAGS.indexOf(token) >= 0;
+}
+
 /**
  * Reads the `--experimental` tokens out of `argv` and merges them with `envValue`, then
  * checks every name against the registry. The returned command line keeps the program
  * and every argument that is not the flag, in order, so a caller that opted in sees the
- * same arguments a caller that did not.
+ * same arguments a caller that did not. Tokens after `--` and values belonging to
+ * value-taking options (such as `--argv`) are never inspected or stripped.
  */
 export function prepareExperimental(
   argv: readonly string[],
@@ -155,11 +188,27 @@ export function prepareExperimental(
 ): ExperimentalSetup {
   const kept: string[] = [];
   const requested: string[] = [];
+  let afterDoubleDash = false;
+  let expectValue = false;
   for (let position = 0; position < argv.length; position += 1) {
     const token = argv[position] as string;
     // The first two entries name the program, not the command.
     if (position < 2) {
       kept.push(token);
+      continue;
+    }
+    if (afterDoubleDash) {
+      kept.push(token);
+      continue;
+    }
+    if (expectValue) {
+      kept.push(token);
+      expectValue = false;
+      continue;
+    }
+    if (token === "--") {
+      kept.push(token);
+      afterDoubleDash = true;
       continue;
     }
     if (token === EXPERIMENTAL_FLAG) {
@@ -177,6 +226,9 @@ export function prepareExperimental(
       continue;
     }
     kept.push(token);
+    if (token.startsWith("--") && token.indexOf("=") < 0 && !isBooleanFlag(token)) {
+      expectValue = true;
+    }
   }
   if (envValue !== undefined) {
     for (const name of splitNames(envValue)) {

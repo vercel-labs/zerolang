@@ -464,6 +464,7 @@ function analyzeNativeHex(
     const memBases: string[] = [];
     const syscalls: SyscallTouch[] = [];
     const internalLabels: string[] = [];
+    const internalLabelSet = new Set<string>();
     let readCount = 0;
     let writeCount = 0;
     let ripRelative = false;
@@ -487,7 +488,11 @@ function analyzeNativeHex(
         const lbls = lineIndex.labelsAtOffset.get(rec.absOffset);
         if (lbls !== undefined) {
           for (let li = 0; li < lbls.length; li++) {
-            addUnique(internalLabels, (lbls[li] as { label: string; line: number }).label);
+            const lbl = (lbls[li] as { label: string; line: number }).label;
+            if (!internalLabelSet.has(lbl)) {
+              internalLabelSet.add(lbl);
+              internalLabels.push(lbl);
+            }
           }
         }
       }
@@ -931,6 +936,7 @@ function analyzeWasmModuleHex(
     const memBases: string[] = [];
     const syscalls: SyscallTouch[] = [];
     const internalLabels: string[] = [];
+    const internalLabelSet = new Set<string>();
     let readCount = 0;
     let writeCount = 0;
 
@@ -943,7 +949,11 @@ function analyzeWasmModuleHex(
         const lbls = lineIndex.labelsAtOffset.get(absOffset);
         if (lbls !== undefined) {
           for (let li = 0; li < lbls.length; li++) {
-            addUnique(internalLabels, (lbls[li] as { label: string; line: number }).label);
+            const lbl = (lbls[li] as { label: string; line: number }).label;
+            if (!internalLabelSet.has(lbl)) {
+              internalLabelSet.add(lbl);
+              internalLabels.push(lbl);
+            }
           }
         }
       }
@@ -1228,6 +1238,7 @@ function analyzeWasmHex(map: ByteSourceMap, base: number | null): AnalyzeResult 
     const callees: string[] = [];
     const memBases: string[] = [];
     const internalLabels: string[] = [];
+    const internalLabelSet = new Set<string>();
     let readCount = 0;
     let writeCount = 0;
 
@@ -1240,7 +1251,11 @@ function analyzeWasmHex(map: ByteSourceMap, base: number | null): AnalyzeResult 
         const lbls = lineIndex.labelsAtOffset.get(absOffset);
         if (lbls !== undefined) {
           for (let li = 0; li < lbls.length; li++) {
-            addUnique(internalLabels, (lbls[li] as { label: string; line: number }).label);
+            const lbl = (lbls[li] as { label: string; line: number }).label;
+            if (!internalLabelSet.has(lbl)) {
+              internalLabelSet.add(lbl);
+              internalLabels.push(lbl);
+            }
           }
         }
       }

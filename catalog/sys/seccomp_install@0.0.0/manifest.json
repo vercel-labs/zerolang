@@ -1,0 +1,14 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "sys/seccomp_install",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:38370f7470b2fc380545b0a21175567f0b548788c6f5740cd694805665843989",
+    "intent.md": "sha256:8968d0de25c8e6dfe43ea21b4065e217f3df14deac1f053c2703f5067fc8c171",
+    "tests/public.json": "sha256:c41b9cea4116b4b920816f5df9ef44c80d79873f8801769d3072885ee6754e73",
+    "x86_64/code.hex": "sha256:e76223d1973b7bd196c83bf7331ea56fc14f62a7bc22864f7d573a24069c3617",
+    "x86_64/convention.md": "sha256:f6a7ba7f9bc1d93cec21644aa503e87abd7adc54e8ae47f7ccba6225e97bd4b6",
+    "x86_64/proof-card.md": "sha256:0761d139ecb2c57abd21d6d8446525bb054dcfab4c8218bd698e759058b8ffdb"
+  },
+  "bundle_digest": "sha256:3fda196620dfd5bb86a7cea63190d858a83b7afc644e462b6b7af01140000f89"
+}

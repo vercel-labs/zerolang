@@ -293,6 +293,12 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"prlimit64", SYS_prlimit64},
     {"getrandom", SYS_getrandom},
     {"futex", SYS_futex},
+#ifdef SYS_prctl
+    {"prctl", SYS_prctl},
+#endif
+#ifdef SYS_seccomp
+    {"seccomp", SYS_seccomp},
+#endif
     {"rt_sigreturn", SYS_rt_sigreturn},
     {"rt_sigaction", SYS_rt_sigaction},
     {"rt_sigprocmask", SYS_rt_sigprocmask},

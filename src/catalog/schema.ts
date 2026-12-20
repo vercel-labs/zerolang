@@ -31,6 +31,15 @@ export const CONTRACT_SCHEMA = "zerolang-contract-v1";
 export const CONTRACT_SCHEMA_V2 = "zerolang-contract-v2";
 export type ContractSchema = "zerolang-contract-v1" | "zerolang-contract-v2";
 export const MANIFEST_SCHEMA = "zerolang-manifest-v1";
+export const MANIFEST_SCHEMA_V2 = "zerolang-manifest-v2";
+export type ManifestSchema = "zerolang-manifest-v1" | "zerolang-manifest-v2";
+export type CatalogItemKind = "routine" | "set" | "data" | "program";
+export const CATALOG_ITEM_KINDS: readonly CatalogItemKind[] = [
+  "routine",
+  "set",
+  "data",
+  "program",
+];
 export const SUPPORTED_TARGET: ArchId = DEFAULT_ARCH_ID;
 export const MAX_CONTRACT_STACK_BYTES = 4096;
 export const MAX_SPAN_DEPTH = 8;
@@ -54,6 +63,8 @@ export type SideEffectClass =
   | "syscall:write"
   | "syscall:exit"
   | "syscall:mmap_rw"
+  | "syscall:mprotect"
+  | "syscall:seccomp"
   | "syscall:futex"
   | "syscall:clone";
 
@@ -65,6 +76,8 @@ export const SIDE_EFFECT_CLASSES: readonly SideEffectClass[] = [
   "syscall:write",
   "syscall:exit",
   "syscall:mmap_rw",
+  "syscall:mprotect",
+  "syscall:seccomp",
   "syscall:futex",
   "syscall:clone",
 ];
@@ -239,7 +252,8 @@ export type ManifestFileEntry = {
 };
 
 export type BundleManifest = {
-  schema: "zerolang-manifest-v1";
+  schema: ManifestSchema;
+  kind: CatalogItemKind;
   id: string;
   version: string;
   files: ManifestFileEntry[];
@@ -1231,6 +1245,70 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   };
 }
 
+const ANATOMY_ARCH_DIRS: readonly string[] = ["x86_64", "aarch64", "wasm32"];
+const ANATOMY_FILE_RE = /^[a-z0-9][a-z0-9._-]*$/;
+
+function isSafeAnatomySegment(seg: string): boolean {
+  return seg.length > 0 && seg.length <= 128 && seg !== "." && seg !== ".." && ANATOMY_FILE_RE.test(seg);
+}
+
+/**
+ * Approved relative paths for `zerolang-manifest-v2` catalog items and whole programs:
+ *   - `intent.md`, `spec.json`, `contract.json`
+ *   - `specs/<name>.spec.json`
+ *   - `contracts/<name>.json`
+ *   - `src/(x86_64|aarch64|wasm32)/<name>.(hex|bin|rodata.bin)`
+ *   - `proof/(x86_64|aarch64|wasm32)/<name>.proof.json` or `proof/<arch>/proof.json`
+ *   - `tests/public.json`, `tests/<name>.cases.json`
+ *   - `data/<name>` (for `kind: "data"`)
+ *   - plus legacy v1 `<arch>/*` paths for migrated bundles.
+ */
+export function isAllowedV2AnatomyRelPath(path: string, arch: ArchDescriptor): boolean {
+  if (path.length === 0 || path.startsWith("/") || path.indexOf("..") >= 0 || path.indexOf("\\") >= 0) {
+    return false;
+  }
+  if (isAllowedBundleRelPath(path, arch)) return true;
+  if (path === "intent.md" || path === "spec.json" || path === "contract.json" || path === "tests/public.json") {
+    return true;
+  }
+  const parts = path.split("/");
+  if (parts.length === 2) {
+    const dir = parts[0] as string;
+    const file = parts[1] as string;
+    if (!isSafeAnatomySegment(file)) return false;
+    if (dir === "contracts" && file.endsWith(".json")) return true;
+    if (dir === "specs" && file.endsWith(".spec.json")) return true;
+    if (
+      dir === "tests" &&
+      (file === "public.json" ||
+        file.endsWith(".cases.json") ||
+        (file.endsWith(".test.ts") && file.length > ".test.ts".length) ||
+        (file.endsWith(".test.mjs") && file.length > ".test.mjs".length) ||
+        (file.startsWith("test_") && file.endsWith(".py") && file.length > "test_.py".length) ||
+        (file.endsWith("_test.py") && file.length > "_test.py".length))
+    ) {
+      return true;
+    }
+    if (dir === "data") return true;
+    if (ANATOMY_ARCH_DIRS.indexOf(dir) >= 0 && file === "proof.json") return true;
+    return false;
+  }
+  if (parts.length === 3) {
+    const dir = parts[0] as string;
+    const sub = parts[1] as string;
+    const file = parts[2] as string;
+    if (ANATOMY_ARCH_DIRS.indexOf(sub) < 0 || !isSafeAnatomySegment(file)) return false;
+    if (dir === "src" && (file.endsWith(".hex") || file.endsWith(".bin") || file.endsWith(".wasm") || file.endsWith(".spec.json"))) {
+      return true;
+    }
+    if (dir === "proof" && (file === "proof.json" || (file.endsWith(".proof.json") && file.length > ".proof.json".length))) {
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
 function isAllowedBundleRelPath(path: string, arch: ArchDescriptor): boolean {
   if (path.length === 0 || path.startsWith("/") || path.indexOf("..") >= 0 || path.indexOf("\\") >= 0) {
     return false;
@@ -1250,14 +1328,37 @@ export function validateManifest(
     return { ok: false, errors: [{ path: "", message: "manifest must be a JSON object" }] };
   }
 
-  checkAllowedKeys(root, ["schema", "id", "version", "files", "bundle_digest"], "", errors);
-
-  if (asString(objGet(root, "schema")) !== MANIFEST_SCHEMA) {
-    errors.push({ path: "schema", message: `schema must be "${MANIFEST_SCHEMA}"` });
+  const schemaRaw = asString(objGet(root, "schema"));
+  const isV2 = schemaRaw === MANIFEST_SCHEMA_V2;
+  if (schemaRaw !== MANIFEST_SCHEMA && schemaRaw !== MANIFEST_SCHEMA_V2) {
+    errors.push({ path: "schema", message: `schema must be "${MANIFEST_SCHEMA}" or "${MANIFEST_SCHEMA_V2}"` });
   }
+  checkAllowedKeys(
+    root,
+    isV2 ? ["schema", "kind", "id", "version", "files", "bundle_digest"] : ["schema", "id", "version", "files", "bundle_digest"],
+    "",
+    errors,
+  );
+
+  let kind: CatalogItemKind = "routine";
+  if (isV2) {
+    const kindRaw = asString(objGet(root, "kind"));
+    if (kindRaw === null || CATALOG_ITEM_KINDS.indexOf(kindRaw as CatalogItemKind) < 0) {
+      errors.push({ path: "kind", message: 'kind must be one of "routine", "set", "data", or "program"' });
+    } else {
+      kind = kindRaw as CatalogItemKind;
+    }
+  }
+
   const id = asString(objGet(root, "id"));
-  if (id === null || !ROUTINE_ID_RE.test(id)) {
-    errors.push({ path: "id", message: "id must match <domain>/<name> (lowercase ASCII)" });
+  const validId = id !== null && (isV2 && kind === "program" ? /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)?$/.test(id) : ROUTINE_ID_RE.test(id));
+  if (!validId) {
+    errors.push({
+      path: "id",
+      message: isV2 && kind === "program"
+        ? "id must be a lowercase ASCII program name or <domain>/<name>"
+        : "id must match <domain>/<name> (lowercase ASCII)",
+    });
   }
   const version = asString(objGet(root, "version"));
   if (version === null || !SEMVER_RE.test(version)) {
@@ -1276,7 +1377,8 @@ export function validateManifest(
   } else {
     const paths = filesObj.keys.slice().sort();
     for (const relPath of paths) {
-      if (!isAllowedBundleRelPath(relPath, arch)) {
+      const okPath = isV2 ? isAllowedV2AnatomyRelPath(relPath, arch) : isAllowedBundleRelPath(relPath, arch);
+      if (!okPath) {
         errors.push({ path: "files." + relPath, message: "unexpected or unsafe bundle file path" });
         continue;
       }
@@ -1287,9 +1389,35 @@ export function validateManifest(
       }
       entries.push({ path: relPath, sha256: digest });
     }
-    for (const req of requiredFiles) {
-      if (paths.indexOf(req) < 0) {
-        errors.push({ path: "files." + req, message: "required bundle file missing from manifest" });
+    if (!isV2) {
+      for (const req of requiredFiles) {
+        if (paths.indexOf(req) < 0) {
+          errors.push({ path: "files." + req, message: "required bundle file missing from manifest" });
+        }
+      }
+    } else {
+      if (paths.indexOf("intent.md") < 0) {
+        errors.push({ path: "files.intent.md", message: "required anatomy file intent.md missing from manifest" });
+      }
+      if (kind === "routine") {
+        const hasContract = paths.indexOf("contract.json") >= 0 || paths.some((p) => p.startsWith("contracts/"));
+        const hasCode = paths.some((p) => p.startsWith("src/") && (p.endsWith(".hex") || p.endsWith(".bin"))) || paths.indexOf(arch.codeBinFile) >= 0;
+        if (!hasContract) {
+          errors.push({ path: "files.contracts", message: "routine manifest requires contract.json or contracts/<name>.json" });
+        }
+        if (!hasCode) {
+          errors.push({ path: "files.src", message: "routine manifest requires at least one source file under src/<arch>/ or <arch>/code.bin" });
+        }
+      } else if (kind === "program" || kind === "set") {
+        const hasSrc = paths.some((p) => p.startsWith("src/") && p.endsWith(".hex"));
+        if (!hasSrc) {
+          errors.push({ path: "files.src", message: `${kind} manifest requires at least one .hex file under src/<arch>/` });
+        }
+      } else if (kind === "data") {
+        const hasData = paths.some((p) => p.startsWith("data/") || p.startsWith("src/"));
+        if (!hasData) {
+          errors.push({ path: "files.data", message: "data manifest requires at least one file under data/ or src/" });
+        }
       }
     }
   }
@@ -1301,7 +1429,8 @@ export function validateManifest(
   return {
     ok: true,
     value: {
-      schema: MANIFEST_SCHEMA,
+      schema: isV2 ? MANIFEST_SCHEMA_V2 : MANIFEST_SCHEMA,
+      kind,
       id: id as string,
       version: version as string,
       files: entries,

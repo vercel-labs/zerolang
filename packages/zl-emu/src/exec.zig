@@ -416,8 +416,14 @@ pub const Machine = struct {
                     else
                         cpu.signExtendI(@truncate(pair), 2 * size);
                     const divisor_signed: i128 = cpu.signExtendI(divisor, size);
+                    // Guard against signed i128 MIN / -1 before @divTrunc so safety-checked
+                    // builds report a guest divide_error fault instead of trapping.
+                    if (dividend == std.math.minInt(i128) and divisor_signed == -1) {
+                        self.fault(.divide_error, start);
+                        return .fault;
+                    }
                     const quotient = @divTrunc(dividend, divisor_signed);
-                    const remainder = @rem(dividend, divisor_signed);
+                    const remainder = dividend - quotient * divisor_signed;
                     const low: i128 = -(@as(i128, 1) << @intCast(bits - 1));
                     const high: i128 = (@as(i128, 1) << @intCast(bits - 1)) - 1;
                     if (quotient < low or quotient > high) {

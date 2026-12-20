@@ -343,6 +343,8 @@ const SAFE_DERIVED_SYSCALLS: readonly string[] = [
   "statx",
   "clock_gettime",
   "futex",
+  "prctl",
+  "seccomp",
   "exit",
   "exit_group",
   "rt_sigreturn",
@@ -385,6 +387,11 @@ export function deriveAllowedSyscalls(sites: readonly SyscallSite[]): string[] {
       push("mmap");
       push("munmap");
       push("mprotect");
+    } else if (cls === "syscall:mprotect") {
+      push("mprotect");
+    } else if (cls === "syscall:seccomp") {
+      push("prctl");
+      push("seccomp");
     } else if (cls === "syscall:futex") push("futex");
     else if (cls !== null && cls.startsWith("syscall:")) {
       const bare = cls.slice("syscall:".length);

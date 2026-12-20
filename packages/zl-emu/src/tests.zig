@@ -368,6 +368,34 @@ test "exec: idiv sign extends the dividend from twice the operand width" {
     try testing.expectEqual(@as(u64, 0xfffe), g.machine.cpu.regs[cpu.RDX] & 0xffff);
 }
 
+test "exec: idiv handles negative divisors and i128 MIN / -1 without trapping safety-checked builds" {
+    // 1. 64-bit idiv with RDX:RAX = minInt(i128), RCX = -1 -> must report guest divide_error fault.
+    var h = Harness{};
+    try h.init();
+    // idiv rcx (48 f7 f9) ; ret (c3)
+    try h.load(0x3000, &[_]u8{ 0x48, 0xf7, 0xf9, 0xc3 });
+    h.machine.cpu.regs[cpu.RSP] = 0x1800;
+    h.machine.cpu.regs[cpu.RDX] = 0x8000_0000_0000_0000;
+    h.machine.cpu.regs[cpu.RAX] = 0;
+    h.machine.cpu.regs[cpu.RCX] = 0xffff_ffff_ffff_ffff;
+    try h.machine.mem.storeValue(0x1800, 8, 0xdead);
+    h.machine.ret_sentinel = 0xdead;
+    try testing.expectEqual(cpu.Stop.fault, h.runAt(0x3000, 100));
+    try testing.expectEqual(cpu.Fault.divide_error, h.machine.cpu.fault);
+
+    // 2. 32-bit idiv with negative divisor (-42 / -5 = 8 rem -2) must not trap on @rem.
+    var g = Harness{};
+    try g.init();
+    // mov eax, -42 ; cdq ; mov ecx, -5 ; idiv ecx ; ret
+    try g.load(0x3000, &[_]u8{ 0xb8, 0xd6, 0xff, 0xff, 0xff, 0x99, 0xb9, 0xfb, 0xff, 0xff, 0xff, 0xf7, 0xf9, 0xc3 });
+    g.machine.cpu.regs[cpu.RSP] = 0x1800;
+    try g.machine.mem.storeValue(0x1800, 8, 0xdead);
+    g.machine.ret_sentinel = 0xdead;
+    try testing.expectEqual(cpu.Stop.returned, g.runAt(0x3000, 100));
+    try testing.expectEqual(@as(u64, 8), g.machine.cpu.regs[cpu.RAX]);
+    try testing.expectEqual(@as(u64, 0xffff_fffe), g.machine.cpu.regs[cpu.RDX]);
+}
+
 test "exec: imul reads a negative operand as a negative number" {
     var h = Harness{};
     try h.init();
