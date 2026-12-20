@@ -3,12 +3,13 @@
  * profile allowlist, bounded loops, acyclic calls, and memory bounds with 32-bit wrap.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import {
+  WASM32_BROWSER_PROFILE,
   WASM32_LEAF_PROFILE,
   WASM32_SIMD_PROFILE,
   WASM32_WASI_PROFILE,
@@ -990,6 +991,444 @@ test("repeated br_table targets are deduplicated and stay within bounded memory 
     const cliRep = JSON.parse(cliRes.stdout) as { ok: boolean; code: string };
     assert.equal(cliRep.ok, false);
     assert.equal(cliRep.code, "unbounded-loop");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("verified reference types: params, results, locals, ref.*, typed select, and local table ops (accept and refuse)", () => {
+  const FUNCREF = 0x70;
+  const EXTERNREF = 0x6f;
+  const encStr = (s: string): number[] => [...uleb(s.length), ...[...s].map((c) => c.charCodeAt(0))];
+
+  // --- ACCEPT CASES ---
+
+  // 1. Raw leaf: externref/funcref params, results, locals, ref.null, ref.is_null, typed select.
+  assert.equal(
+    verifyWasmLeaf([0x00, 0x20, 0x00, 0x0b], { signature: { params: ["externref"], results: ["externref"] } }).ok,
+    true,
+  );
+  assert.equal(
+    verifyWasmLeaf([0x00, 0x20, 0x00, 0x0b], { signature: { params: ["funcref"], results: ["funcref"] } }).ok,
+    true,
+  );
+  assert.equal(
+    verifyWasmLeaf([0x01, 0x01, EXTERNREF, 0x20, 0x00, 0xd1, 0x0b], { signature: { params: [], results: ["i32"] } }).ok,
+    true,
+  );
+  assert.equal(
+    verifyWasmLeaf([0x00, 0xd0, EXTERNREF, 0xd1, 0x0b], { signature: { params: [], results: ["i32"] } }).ok,
+    true,
+  );
+  assert.equal(
+    verifyWasmLeaf([0x00, 0xd0, FUNCREF, 0xd1, 0x0b], { signature: { params: [], results: ["i32"] } }).ok,
+    true,
+  );
+  assert.equal(
+    verifyWasmLeaf(
+      [0x00, 0x20, 0x00, 0x20, 0x01, 0x20, 0x02, 0x1c, 0x01, EXTERNREF, 0x0b],
+      { signature: { params: ["externref", "externref", "i32"], results: ["externref"] } },
+    ).ok,
+    true,
+  );
+
+  // 2. Module: ref.null, ref.is_null, ref.func (declared via export & declarative elem), typed select, ref global,
+  //    table.size, bounded table.get (const + guarded + bounded loop), and bounded table.set on stateful profile.
+  const fullRefMod = wasm(
+    sec(1, [
+      6,
+      ...funcType([EXTERNREF], [I32]),                         // 0: is_null_ext
+      ...funcType([], [FUNCREF]),                              // 1: get_declared_func
+      ...funcType([I32], [EXTERNREF]),                         // 2: table_get_guarded
+      ...funcType([I32, EXTERNREF], []),                       // 3: table_set_guarded
+      ...funcType([], [I32]),                                  // 4: count_non_null_loop
+      ...funcType([EXTERNREF, EXTERNREF, I32], [EXTERNREF]),   // 5: pick_ref
+    ]),
+    sec(3, [6, 0, 1, 2, 3, 4, 5]),
+    sec(4, [1, EXTERNREF, 0x01, 4, 4]), // local externref table of size 4
+    sec(6, [1, EXTERNREF, 0x00, 0xd0, EXTERNREF, 0x0b]), // immutable null externref global
+    sec(7, [
+      6,
+      ...encStr("is_null_ext"), 0x00, 0,
+      ...encStr("get_func"), 0x00, 1,
+      ...encStr("tget"), 0x00, 2,
+      ...encStr("tset"), 0x00, 3,
+      ...encStr("count"), 0x00, 4,
+      ...encStr("pick"), 0x00, 5,
+    ]),
+    // Declarative element segment declaring func 0 (`0x03`, elemkind `0x00`, vec(funcidx)).
+    sec(9, [1, 0x03, 0x00, 1, 0]),
+    sec(10, [
+      6,
+      // func 0: local.get 0; ref.is_null
+      ...codeBody([], [0x20, 0x00, 0xd1]),
+      // func 1: ref.func 0
+      ...codeBody([], [0xd2, 0x00]),
+      // func 2: if (i <u table.size 0) table.get 0 else global.get 0
+      ...codeBody([], [
+        0x20, 0x00, 0xfc, 0x10, 0x00, 0x49,
+        0x04, EXTERNREF,
+          0x20, 0x00, 0x25, 0x00,
+        0x05,
+          0x23, 0x00,
+        0x0b,
+      ]),
+      // func 3: if (i <u table.size 0) table.set 0
+      ...codeBody([], [
+        0x20, 0x00, 0xfc, 0x10, 0x00, 0x49,
+        0x04, 0x40,
+          0x20, 0x00, 0x20, 0x01, 0x26, 0x00,
+        0x0b,
+      ]),
+      // func 4: bounded loop over [0, table.size 0) counting null entries via table.get 0 + ref.is_null
+      ...codeBody([[2, I32]], [
+        0x03, 0x40,
+          0x20, 0x00, 0x25, 0x00, 0xd1,
+          0x20, 0x01, 0x6a, 0x21, 0x01,
+          0x20, 0x00, 0x41, 0x01, 0x6a, 0x22, 0x00,
+          0xfc, 0x10, 0x00, 0x49,
+          0x0d, 0x00,
+        0x0b,
+        0x20, 0x01,
+      ]),
+      // func 5: typed select externref
+      ...codeBody([], [0x20, 0x00, 0x20, 0x01, 0x20, 0x02, 0x1c, 0x01, EXTERNREF]),
+    ]),
+  );
+
+  // Stateful profiles accept the entire module (including table.set).
+  const simdOk = verifyWasmModuleLeaf(fullRefMod, { profile: WASM32_SIMD_PROFILE });
+  assert.equal(simdOk.ok, true, simdOk.message);
+  const browserOk = verifyWasmModuleLeaf(fullRefMod, { profile: WASM32_BROWSER_PROFILE });
+  assert.equal(browserOk.ok, true, browserOk.message);
+
+  // Pure leaf profile rejects func 3 (table.set), while accepting pure functions (e.g. count, tget, is_null_ext, get_func).
+  assert.equal(verifyWasmModuleLeaf(fullRefMod, { profile: WASM32_LEAF_PROFILE }).code, "side-effect-disallowed");
+  assert.equal(verifyWasmModuleLeaf(fullRefMod, { profile: WASM32_LEAF_PROFILE, funcSelector: "count" }).ok, true);
+  assert.equal(verifyWasmModuleLeaf(fullRefMod, { profile: WASM32_LEAF_PROFILE, funcSelector: "tget" }).ok, true);
+  assert.equal(verifyWasmModuleLeaf(fullRefMod, { profile: WASM32_LEAF_PROFILE, funcSelector: "get_func" }).ok, true);
+
+  // --- REFUSE CASES ---
+
+  // 3. Untyped select (0x1b) on externref or funcref MUST fail closed (invalid WebAssembly).
+  const badUntypedSelectMod = wasm(
+    sec(1, [1, ...funcType([EXTERNREF, EXTERNREF, I32], [EXTERNREF])]),
+    sec(3, [1, 0]),
+    sec(10, [1, ...codeBody([], [0x20, 0x00, 0x20, 0x01, 0x20, 0x02, 0x1b])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(badUntypedSelectMod).code, "wasm-type-mismatch");
+  assert.equal(
+    verifyWasmLeaf(
+      [0x00, 0x20, 0x00, 0x20, 0x01, 0x20, 0x02, 0x1b, 0x0b],
+      { signature: { params: ["funcref", "funcref", "i32"], results: ["funcref"] } },
+    ).code,
+    "wasm-type-mismatch",
+  );
+
+  // 4. Typed select with v128 on non-SIMD leaf profile MUST fail closed.
+  assert.equal(
+    verifyWasmLeaf([0x00, 0x00, 0x1c, 0x01, 0x7b, 0x0b], { profile: WASM32_LEAF_PROFILE, signature: { params: [], results: ["i32"] } }).code,
+    "simd-disallowed",
+  );
+
+  // 5. ref.is_null on non-ref i32 MUST fail closed.
+  assert.equal(
+    verifyWasmLeaf([0x00, 0x41, 0x00, 0xd1, 0x0b], { signature: { params: [], results: ["i32"] } }).code,
+    "wasm-type-mismatch",
+  );
+
+  // 6. ref.func on undeclared function index or unknown function index MUST fail closed.
+  const undeclaredRefFuncMod = wasm(
+    sec(1, [1, ...funcType([], [FUNCREF])]),
+    sec(3, [1, 0]),
+    sec(10, [1, ...codeBody([], [0xd2, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(undeclaredRefFuncMod).code, "wasm-undeclared-func-ref");
+  const unknownRefFuncMod = wasm(
+    sec(1, [1, ...funcType([], [FUNCREF])]),
+    sec(3, [1, 0]),
+    sec(10, [1, ...codeBody([], [0xd2, 0x05])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(unknownRefFuncMod).code, "wasm-unknown-func");
+  assert.equal(
+    verifyWasmLeaf([0x00, 0xd2, 0x00, 0x0b], { signature: { params: [], results: ["funcref"] } }).code,
+    "wasm-unknown-func",
+  );
+
+  // 7. Ref values are opaque and can NEVER be dereferenced as memory or used in arithmetic.
+  const refAsMemAddrMod = wasm(
+    sec(1, [1, ...funcType([EXTERNREF], [I32])]),
+    sec(3, [1, 0]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(10, [1, ...codeBody([], [0x20, 0x00, 0x28, 0x02, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(refAsMemAddrMod).code, "wasm-type-mismatch");
+  const funcrefAsMemAddrMod = wasm(
+    sec(1, [1, ...funcType([FUNCREF], [I32])]),
+    sec(3, [1, 0]),
+    sec(5, [1, 0x01, 1, 1]),
+    sec(10, [1, ...codeBody([], [0x20, 0x00, 0x28, 0x02, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(funcrefAsMemAddrMod).code, "wasm-type-mismatch");
+
+  // 8. Table bounds & type & side-effect refusals:
+  //    a) Unchecked i32 param index into table.get -> table-out-of-bounds
+  const uncheckedTableGetMod = wasm(
+    sec(1, [1, ...funcType([I32], [EXTERNREF])]),
+    sec(3, [1, 0]),
+    sec(4, [1, EXTERNREF, 0x01, 4, 4]),
+    sec(10, [1, ...codeBody([], [0x20, 0x00, 0x25, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(uncheckedTableGetMod).code, "table-out-of-bounds");
+
+  //    b) Constant OOB index (4 on size-4 table) -> table-out-of-bounds
+  const oobConstTableGetMod = wasm(
+    sec(1, [1, ...funcType([], [EXTERNREF])]),
+    sec(3, [1, 0]),
+    sec(4, [1, EXTERNREF, 0x01, 4, 4]),
+    sec(10, [1, ...codeBody([], [0x41, 0x04, 0x25, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(oobConstTableGetMod).code, "table-out-of-bounds");
+
+  //    c) table.set type mismatch (funcref into externref table) -> wasm-type-mismatch
+  const wrongRefTableSetMod = wasm(
+    sec(1, [1, ...funcType([FUNCREF], [])]),
+    sec(3, [1, 0]),
+    sec(4, [1, EXTERNREF, 0x01, 4, 4]),
+    sec(10, [1, ...codeBody([], [0x41, 0x00, 0x20, 0x00, 0x26, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(wrongRefTableSetMod, { profile: WASM32_SIMD_PROFILE }).code, "wasm-type-mismatch");
+
+  //    d) Unknown table index -> wasm-unknown-table
+  const unknownTableMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(10, [1, ...codeBody([], [0xfc, 0x10, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(unknownTableMod).code, "wasm-unknown-table");
+
+  //    e) Imported table -> import-not-allowed
+  const importedTableMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(2, [1, ...encStr("env"), ...encStr("tbl"), 0x01, EXTERNREF, 0x01, 4, 4]),
+    sec(3, [1, 0]),
+    sec(10, [1, ...codeBody([], [0xfc, 0x10, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(importedTableMod, { profile: WASM32_SIMD_PROFILE }).code, "import-not-allowed");
+
+  //    f) Pure profile calling helper that does table.set -> side-effect-disallowed
+  const impureTableHelperMod = wasm(
+    sec(1, [1, ...funcType([], [])]),
+    sec(3, [2, 0, 0]),
+    sec(4, [1, EXTERNREF, 0x01, 2, 2]),
+    sec(7, [1, ...encStr("entry"), 0x00, 0]),
+    sec(10, [
+      2,
+      ...codeBody([], [0x10, 0x01]),
+      ...codeBody([], [0x41, 0x00, 0xd0, EXTERNREF, 0x26, 0x00]),
+    ]),
+  );
+  assert.equal(
+    verifyWasmModuleLeaf(impureTableHelperMod, { profile: WASM32_LEAF_PROFILE, funcSelector: "entry" }).code,
+    "side-effect-disallowed",
+  );
+
+  //    g) Disallowed table opcodes (table.grow, call_indirect) remain refused.
+  const tableGrowMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(4, [1, EXTERNREF, 0x01, 2, 4]),
+    sec(10, [1, ...codeBody([], [0xd0, EXTERNREF, 0x41, 0x01, 0xfc, 0x0f, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(tableGrowMod, { profile: WASM32_SIMD_PROFILE }).code, "opcode-not-allowed");
+
+  const callIndirectMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(4, [1, FUNCREF, 0x01, 1, 1]),
+    sec(9, [1, 0x00, 0x41, 0x00, 0x0b, 1, 0]),
+    sec(10, [1, ...codeBody([], [0x41, 0x00, 0x11, 0x00, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(callIndirectMod, { profile: WASM32_SIMD_PROFILE }).code, "indirect-call-disallowed");
+
+  // 9. Invalid module global initializer, table limits, and element segment type mismatch MUST fail closed.
+  const badGlobalInitMod = wasm(
+    sec(1, [1, ...funcType([], [EXTERNREF])]),
+    sec(3, [1, 0]),
+    sec(6, [1, EXTERNREF, 0x00, 0x41, 0x00, 0x0b]),
+    sec(10, [1, ...codeBody([], [0x23, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(badGlobalInitMod).code, "wasm-type-mismatch");
+
+  const badTableLimitsMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(4, [1, EXTERNREF, 0x01, 5, 2]),
+    sec(10, [1, ...codeBody([], [0x41, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(badTableLimitsMod).code, "wasm-table-limit-invalid");
+
+  const badElemTypeMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(4, [1, EXTERNREF, 0x01, 4, 4]),
+    sec(9, [1, 0x00, 0x41, 0x00, 0x0b, 1, 0]),
+    sec(10, [1, ...codeBody([], [0x41, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(badElemTypeMod).code, "wasm-type-mismatch");
+
+  // 10. Empty table access and equal-arity mismatched-type br_table targets MUST fail closed.
+  const emptyTableGetMod = wasm(
+    sec(1, [1, ...funcType([], [EXTERNREF])]),
+    sec(3, [1, 0]),
+    sec(4, [1, EXTERNREF, 0x01, 0, 0]),
+    sec(10, [1, ...codeBody([], [0x41, 0x00, 0x25, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(emptyTableGetMod).code, "table-out-of-bounds");
+
+  const badBrTableTypeMod = wasm(
+    sec(1, [1, ...funcType([I32], [I32])]),
+    sec(3, [1, 0]),
+    sec(10, [
+      1,
+      ...codeBody([], [
+        0x02, EXTERNREF,           // block (result externref)
+          0x02, I32,               // block (result i32)
+            0x41, 0x00,            // i32 value
+            0x20, 0x00,            // selector
+            0x0e, 0x01, 0x00, 0x01, // br_table [0 (i32)] default 1 (externref)
+          0x0b,
+          0x1a,
+          0xd0, EXTERNREF,
+        0x0b,
+        0xd1,
+      ]),
+    ]),
+  );
+  assert.equal(verifyWasmModuleLeaf(badBrTableTypeMod).code, "wasm-type-mismatch");
+
+  // 11. Local funcref table with active elem init, table.set with ref.func, table.get, and ref.is_null.
+  const funcrefTableMod = wasm(
+    sec(1, [
+      2,
+      ...funcType([], [I32]),
+      ...funcType([FUNCREF], [I32]),
+    ]),
+    sec(3, [2, 0, 1]),
+    sec(4, [1, FUNCREF, 0x01, 2, 2]),
+    sec(7, [2, ...encStr("check_table"), 0x00, 0, ...encStr("is_null_fn"), 0x00, 1]),
+    sec(9, [1, 0x00, 0x41, 0x00, 0x0b, 1, 0]), // active elem: slot 0 = func 0
+    sec(10, [
+      2,
+      // func 0: table.set 0[1] = ref.func 0; return ref.is_null(table.get 0[1])
+      ...codeBody([], [0x41, 0x01, 0xd2, 0x00, 0x26, 0x00, 0x41, 0x01, 0x25, 0x00, 0xd1]),
+      // func 1: ref.is_null(param 0)
+      ...codeBody([], [0x20, 0x00, 0xd1]),
+    ]),
+  );
+  assert.equal(verifyWasmModuleLeaf(funcrefTableMod, { profile: WASM32_SIMD_PROFILE }).ok, true);
+  assert.equal(verifyWasmModuleLeaf(funcrefTableMod, { profile: WASM32_LEAF_PROFILE }).code, "side-effect-disallowed");
+
+  // --- CLI PARITY CHECKS (run on both Node and dist/zero via runCli) ---
+  const dir = fresh();
+  try {
+    const goodPath = join(dir, "ref-good.wasm");
+    const badSelectPath = join(dir, "ref-bad-select.wasm");
+    const badBoundsPath = join(dir, "ref-bad-bounds.wasm");
+    writeFileSync(goodPath, Buffer.from(fullRefMod));
+    writeFileSync(badSelectPath, Buffer.from(badUntypedSelectMod));
+    writeFileSync(badBoundsPath, Buffer.from(uncheckedTableGetMod));
+
+    // verify-wasm-leaf CLI accept & refuse
+    const cliGood = runCli(["verify-wasm-leaf", "--wasm", goodPath, "--profile", "zerolang-wasm32-simd-v1", "--json"]);
+    assert.equal(cliGood.status, 0, `${cliGood.stdout} ${cliGood.stderr}`);
+    assert.equal((JSON.parse(cliGood.stdout) as { ok: boolean }).ok, true);
+
+    const cliGoodLeafPure = runCli(["verify-wasm-leaf", "--wasm", goodPath, "--profile", "zerolang-wasm32-leaf-v1", "--func", "count", "--json"]);
+    assert.equal(cliGoodLeafPure.status, 0, `${cliGoodLeafPure.stdout} ${cliGoodLeafPure.stderr}`);
+
+    const cliBadPureSet = runCli(["verify-wasm-leaf", "--wasm", goodPath, "--profile", "zerolang-wasm32-leaf-v1", "--json"]);
+    assert.equal(cliBadPureSet.status, 1);
+    assert.equal((JSON.parse(cliBadPureSet.stdout) as { code: string }).code, "side-effect-disallowed");
+
+    const cliBadSelect = runCli(["verify-wasm-leaf", "--wasm", badSelectPath, "--profile", "zerolang-wasm32-simd-v1", "--json"]);
+    assert.equal(cliBadSelect.status, 1);
+    assert.equal((JSON.parse(cliBadSelect.stdout) as { code: string }).code, "wasm-type-mismatch");
+
+    const cliBadBounds = runCli(["verify-wasm-leaf", "--wasm", badBoundsPath, "--profile", "zerolang-wasm32-simd-v1", "--json"]);
+    assert.equal(cliBadBounds.status, 1);
+    assert.equal((JSON.parse(cliBadBounds.stdout) as { code: string }).code, "table-out-of-bounds");
+
+    // Raw leaf CLI with --params/--results externref
+    const cliHexOk = runCli([
+      "verify-wasm-leaf",
+      "--hex", "00 20 00 d1 0b",
+      "--params", "externref",
+      "--results", "i32",
+      "--json",
+    ]);
+    assert.equal(cliHexOk.status, 0, `${cliHexOk.stdout} ${cliHexOk.stderr}`);
+
+    // validate-wasm CLI agrees on accept and refuse
+    const valGood = runCli(["validate-wasm", "--wasm", goodPath, "--profile", "zerolang-wasm32-simd-v1", "--json"]);
+    assert.equal(valGood.status, 0, `${valGood.stdout} ${valGood.stderr}`);
+    const valBad = runCli(["validate-wasm", "--wasm", badSelectPath, "--profile", "zerolang-wasm32-simd-v1", "--json"]);
+    assert.equal(valBad.status, 1);
+
+    // trace CLI with externref args (null & non-null handle) and refusal on forged funcref
+    const trNull = runCli(["trace", "--wasm", goodPath, "--invoke", "is_null_ext", "--arg", "externref:null", "--json"]);
+    assert.equal(trNull.status, 0, `${trNull.stdout} ${trNull.stderr}`);
+    assert.equal((JSON.parse(trNull.stdout) as { values: { dec: string }[] }).values[0]!.dec, "1");
+
+    const trNonNull = runCli(["trace", "--wasm", goodPath, "--invoke", "is_null_ext", "--arg", "externref:42", "--json"]);
+    assert.equal(trNonNull.status, 0, `${trNonNull.stdout} ${trNonNull.stderr}`);
+    assert.equal((JSON.parse(trNonNull.stdout) as { values: { dec: string }[] }).values[0]!.dec, "0");
+
+    const trCount = runCli(["trace", "--wasm", goodPath, "--invoke", "count", "--json"]);
+    assert.equal(trCount.status, 0, `${trCount.stdout} ${trCount.stderr}`);
+    assert.equal((JSON.parse(trCount.stdout) as { values: { dec: string }[] }).values[0]!.dec, "4");
+
+    const trBadFuncref = runCli(["trace", "--wasm", goodPath, "--invoke", "is_null_ext", "--arg", "funcref:0", "--json"]);
+    assert.equal(trBadFuncref.status, 2);
+
+    // fuzz CLI on externref-parameter and funcref-parameter exports runs cleanly without prepare-error
+    const fzExt = runCli(["fuzz", "--wasm", goodPath, "--invoke", "is_null_ext", "--iterations", "5", "--json"]);
+    assert.equal(fzExt.status, 0, `${fzExt.stdout} ${fzExt.stderr}`);
+    assert.equal((JSON.parse(fzExt.stdout) as { ok: boolean }).ok, true);
+
+    const fnTblPath = join(dir, "funcref-tbl.wasm");
+    writeFileSync(fnTblPath, Buffer.from(funcrefTableMod));
+    const trFnTbl = runCli(["trace", "--wasm", fnTblPath, "--invoke", "check_table", "--json"]);
+    assert.equal(trFnTbl.status, 0, `${trFnTbl.stdout} ${trFnTbl.stderr}`);
+    assert.equal((JSON.parse(trFnTbl.stdout) as { values: { dec: string }[] }).values[0]!.dec, "0");
+
+    const fzFn = runCli(["fuzz", "--wasm", fnTblPath, "--invoke", "is_null_fn", "--iterations", "5", "--json"]);
+    assert.equal(fzFn.status, 0, `${fzFn.stdout} ${fzFn.stderr}`);
+    assert.equal((JSON.parse(fzFn.stdout) as { ok: boolean }).ok, true);
+
+    // project verify CLI: accepts verified externref/table project and refuses unchecked table.get project
+    const projDir = join(dir, "ref-proj");
+    mkdirSync(join(projDir, "tests"), { recursive: true });
+    writeFileSync(join(projDir, "intent.md"), "# Ref types project\n");
+    writeFileSync(join(projDir, "tests", "public.json"), "[]\n");
+    writeFileSync(
+      join(projDir, "project.json"),
+      JSON.stringify({
+        schema: "zerolang-project-v1",
+        target: "wasm32-browser",
+        abi: "zerolang-wasm32-browser-v1",
+        ranges: [],
+      }),
+    );
+    writeFileSync(join(projDir, "app"), Buffer.from(fullRefMod));
+    const projOk = runCli(["verify", "--project", projDir]);
+    assert.equal(projOk.status, 0, `${projOk.stdout} ${projOk.stderr}`);
+    assert.equal((JSON.parse(projOk.stdout) as { ok: boolean }).ok, true);
+
+    writeFileSync(join(projDir, "app"), Buffer.from(uncheckedTableGetMod));
+    const projBad = runCli(["verify", "--project", projDir]);
+    assert.equal(projBad.status, 1);
+    assert.equal((JSON.parse(projBad.stdout) as { ok: boolean }).ok, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
