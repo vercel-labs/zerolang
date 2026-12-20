@@ -602,3 +602,43 @@ test("masked EVEX vpcmpeqb opmask and EVEX vpbroadcastb xmm width match Zydis op
   ]);
   assert.deepEqual(compareAgainstOutside(bcastBytes, bcastOurs, bcastOutside), []);
 });
+
+test("pushfq/popfq implicit stack accesses and multi-byte nop match Zydis zero-operand reporting", () => {
+  const pushfqBytes = hexBytes("9c");
+  assert.deepEqual(compareAgainstOutside(pushfqBytes, decode("9c"), outside(0, 1, "pushfq", [])), []);
+
+  const popfqBytes = hexBytes("9d");
+  assert.deepEqual(compareAgainstOutside(popfqBytes, decode("9d"), outside(0, 1, "popfq", [])), []);
+
+  const nopBytes = hexBytes("0f 1f 00");
+  assert.deepEqual(
+    compareAgainstOutside(nopBytes, decode("0f 1f 00"), outside(0, 3, "nop", [
+      { kind: "memory", base: "rax", index: null, scale: 1, disp: 0, bits: 32 },
+    ])),
+    [],
+  );
+
+  const pushImmBytes = hexBytes("6a ff");
+  assert.deepEqual(
+    compareAgainstOutside(pushImmBytes, decode("6a ff"), outside(0, 2, "push", [
+      { kind: "immediate", signed: -1, unsigned: 0xffffffffffffffffn },
+    ])),
+    [],
+  );
+
+  const pushMemBytes = hexBytes("ff 77 18");
+  assert.deepEqual(
+    compareAgainstOutside(pushMemBytes, decode("ff 77 18"), outside(0, 3, "push", [
+      { kind: "memory", base: "rdi", index: null, scale: 1, disp: 24, bits: 64 },
+    ])),
+    [],
+  );
+
+  const popMemBytes = hexBytes("8f 42 08");
+  assert.deepEqual(
+    compareAgainstOutside(popMemBytes, decode("8f 42 08"), outside(0, 3, "pop", [
+      { kind: "memory", base: "rdx", index: null, scale: 1, disp: 8, bits: 64 },
+    ])),
+    [],
+  );
+});

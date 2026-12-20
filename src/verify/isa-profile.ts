@@ -17,7 +17,7 @@ import {
   archWidthOfReg,
   type ArchId,
 } from "../arch/descriptor.ts";
-import type { OperandWidth, RegisterWidth, VectorWidth } from "../arch/insn.ts";
+import type { MemAccess, OperandWidth, RegisterWidth, VectorWidth } from "../arch/insn.ts";
 
 export type { OperandWidth, RegisterWidth, VectorWidth };
 
@@ -302,6 +302,12 @@ export type PolicyInsn = {
   writesRegs: readonly string[];
   /** Whether a lock prefix modifies this instruction. */
   lockPrefix?: boolean;
+  /** Immediate operand, when present. */
+  immediate?: number | null;
+  /** Memory accesses, when present. */
+  memAccess?: readonly MemAccess[];
+  /** Whether the instruction carries a 0x67 32-bit address-size override. */
+  addr32?: boolean;
 };
 
 export type PolicyVerdict = { ok: true } | { ok: false; code: string; message: string };
@@ -315,6 +321,29 @@ const REFUSAL_CODE = "opcode-not-allowed";
  */
 const SIMD_V1_CLASSES: readonly string[] = ALLOWED_OPS.concat(["xchg", "cdq", "mul", "div", "idiv"]);
 
+/** Returns a refusal verdict when an instruction uses an encoding no profile permits. */
+function commonProfileRefusal(insn: PolicyInsn, profileName: string): PolicyVerdict | null {
+  if (insn.addr32 === true) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `${insn.opName} with a 32-bit address-size override is not allowed in ${profileName}`,
+    };
+  }
+  if (insn.opClass === "push" || insn.opClass === "pop") {
+    const isImm = insn.immediate !== null && insn.immediate !== undefined;
+    const isMem = insn.memAccess !== undefined && insn.memAccess.length > 1;
+    if (isImm || isMem) {
+      return {
+        ok: false,
+        code: REFUSAL_CODE,
+        message: `${insn.opName} of ${isImm ? "an immediate" : "a memory operand"} is not allowed in ${profileName}`,
+      };
+    }
+  }
+  return null;
+}
+
 /**
  * The zerolang-leaf-v1 allowlist policy, applied after decoding.
  *
@@ -324,6 +353,8 @@ const SIMD_V1_CLASSES: readonly string[] = ALLOWED_OPS.concat(["xchg", "cdq", "m
  * function instead of loosening it.
  */
 export function leafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  const common = commonProfileRefusal(insn, "zerolang-leaf-v1");
+  if (common !== null) return common;
   // The one-operand multiply and divide forms write rax and rdx implicitly and name no
   // destination. The two- and three-operand imul forms are part of the profile.
   const implicitResult =
@@ -390,6 +421,8 @@ function isCarryFlagOp(insn: PolicyInsn): boolean {
  * refused.
  */
 export function simdProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  const common = commonProfileRefusal(insn, "zerolang-simd-v1");
+  if (common !== null) return common;
   if (insn.opClass === "syscall") {
     return {
       ok: false,
@@ -434,6 +467,8 @@ export function simdProfileVerdict(insn: PolicyInsn): PolicyVerdict {
  * raw syscalls, lock prefixes, and stack-pointer push/pop remain refused.
  */
 export function funcV2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  const common = commonProfileRefusal(insn, "zerolang-func-v2");
+  if (common !== null) return common;
   if (insn.opClass === "syscall") {
     return {
       ok: false,
@@ -485,6 +520,8 @@ export function funcV2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
  * and stack-pointer push/pop remain refused.
  */
 export function moduleProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  const common = commonProfileRefusal(insn, "zerolang-module-v1");
+  if (common !== null) return common;
   if (insn.opClass === "syscall") {
     return {
       ok: false,

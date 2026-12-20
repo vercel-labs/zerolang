@@ -59,7 +59,11 @@ import { codeVaForRange, extractElfRoRegions, type JumpTableContext, type RoData
 import { parseHexWithMap } from "./source-map.ts";
 import { deriveAllowedSyscalls } from "./syscalls.ts";
 import { isWasmTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
-import { type WasmLeafVerifyResult, verifyWasmModuleLeaf } from "../wasm/verify-leaf.ts";
+import {
+  type WasmLeafVerifyResult,
+  type WasmMemorySubRegion,
+  verifyWasmModuleLeaf,
+} from "../wasm/verify-leaf.ts";
 
 export type ProjectVerifyOptions = {
   projectDir: string;
@@ -68,7 +72,10 @@ export type ProjectVerifyOptions = {
   maxBssBytes?: number;
   requireGuardGaps?: boolean;
   cet?: ElfCetPolicy;
+  btiPac?: ElfCetPolicy;
   indirectTargets?: readonly number[];
+  /** Optional wasm32 linear-memory sub-regions (must not conflict with project.json memory_subregions). */
+  memorySubRegions?: readonly WasmMemorySubRegion[];
   /** Force full re-verification of every range even when an authenticated receipt matches. */
   full?: boolean;
   sourceText?: string | null;
@@ -388,6 +395,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       maxBssBytes: options.maxBssBytes,
       requireGuardGaps: options.requireGuardGaps,
       cet: options.cet ?? "optional",
+      btiPac: options.btiPac ?? "optional",
       indirectTargets: options.indirectTargets,
     });
     if (elfResult.ok) {
@@ -425,6 +433,33 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         lint: { checked: false, ok: true, problems: [] },
       };
     }
+    const projectSubs = project.file.memory_subregions;
+    const cliSubs = options.memorySubRegions;
+    if (
+      projectSubs !== undefined &&
+      projectSubs.length > 0 &&
+      cliSubs !== undefined &&
+      cliSubs.length > 0
+    ) {
+      return {
+        ok: false,
+        code: "invalid-memory-region",
+        message:
+          "project.json already pins memory_subregions; refusing conflicting CLI --memory-subregions override",
+        project: project.dir,
+        target: project.file.target,
+        abi: project.file.abi,
+        elf: null,
+        derived_syscalls: [],
+        ranges: [],
+        cached_ranges: 0,
+        verified_ranges: 0,
+        audit: null,
+        lint: { checked: false, ok: true, problems: [] },
+      };
+    }
+    const effectiveSubRegions =
+      projectSubs !== undefined && projectSubs.length > 0 ? projectSubs : cliSubs;
     const wasmWaiversByRange = new Map<string, string[]>();
     const wasmWaiverChecker =
       ledger === null
@@ -467,6 +502,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     const wasmRes = verifyWasmModuleLeaf(project.app, {
       profile: checked.profile,
       waiverChecker: wasmWaiverChecker,
+      memorySubRegions: effectiveSubRegions,
     });
     if (wasmRes.ok === false) {
       wasmFailure = wasmRes;
@@ -506,6 +542,23 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       });
     }
   } else {
+    if (options.memorySubRegions !== undefined && options.memorySubRegions.length > 0) {
+      return {
+        ok: false,
+        code: "invalid-memory-region",
+        message: "memory_subregions is only supported on wasm32 targets",
+        project: project.dir,
+        target: project.file.target,
+        abi: project.file.abi,
+        elf: elfResult,
+        derived_syscalls: derivedSyscalls,
+        ranges: [],
+        cached_ranges: 0,
+        verified_ranges: 0,
+        audit: null,
+        lint: { checked: false, ok: true, problems: [] },
+      };
+    }
     const arch = archById(project.file.target) ?? DEFAULT_ARCH;
     const profile = profileForAbi(project.file.abi, arch);
     if (profile === null) {
