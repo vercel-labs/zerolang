@@ -37,6 +37,12 @@ import {
 } from "./domain.ts";
 import { certifyLoops } from "./loops.ts";
 import { recursiveCycleParticipants, verifyBoundedRecursion } from "./recursion.ts";
+import {
+  discoverJumpTables,
+  verifyJumpTablesPostFlow,
+  type CertifiedJumpTable,
+  type JumpTableContext,
+} from "./jump-tables.ts";
 import { solveFlow } from "./transfer.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 
@@ -51,6 +57,8 @@ export type LeafFacts = {
   branches: number;
   calls: number;
   maxRecursionDepth?: number;
+  jumpTables?: number;
+  jumpTableTargets?: number[];
 };
 
 export type StructureOk = {
@@ -502,6 +510,9 @@ export type StructureFlow = {
   loops: number;
   maxRecursionDepth: number;
   recursiveStackBytes: number;
+  jumpTables: CertifiedJumpTable[];
+  certifiedLeaOffsets: ReadonlySet<number>;
+  certifiedLoadOffsets: ReadonlySet<number>;
 };
 
 /**
@@ -517,6 +528,7 @@ export function structureStates(
   profile: LeafProfile,
   callCtx: CallContext | null = null,
   contract: RoutineContract | null = null,
+  jumpTableCtx: JumpTableContext | null = null,
 ): StructureFlow | Violation {
   if (insns.length === 0) {
     return violation("undecodable", null, "no instructions", "the leaf contains no instructions");
@@ -600,8 +612,20 @@ export function structureStates(
     }
   }
 
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+  const discoveredJt = discoverJumpTables(insns, indexOf, byteLength, jumpTableCtx, arch);
+  if (discoveredJt.ok === false) {
+    return discoveredJt.violation;
+  }
+  const jtMap = discoveredJt.targetsByJmpIndex.size > 0 ? discoveredJt.targetsByJmpIndex : null;
+  const certifiedLeaOffsets = new Set<number>();
+  for (let t = 0; t < discoveredJt.tables.length; t++) {
+    const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
+    certifiedLeaOffsets.add((insns[tbl.leaIndex] as DecodedInsn).offset);
+  }
+
   const tailSet = tailCallOffsets.size > 0 ? tailCallOffsets : null;
-  const built = buildCfg(insns, indexOf, byteLength, tailSet);
+  const built = buildCfg(insns, indexOf, byteLength, tailSet, jtMap);
   if (built.ok === false) {
     return built.violation;
   }
@@ -613,6 +637,13 @@ export function structureStates(
   }
   const states = flow.states;
 
+  if (discoveredJt.tables.length > 0) {
+    const jtProblem = verifyJumpTablesPostFlow(discoveredJt.tables, insns, cfg, states, arch);
+    if (jtProblem !== null) {
+      return jtProblem;
+    }
+  }
+
   const certified = certifyLoops(insns, cfg, states, profile, callTargets);
   if (certified.ok === false) {
     return certified.violation;
@@ -623,7 +654,6 @@ export function structureStates(
   if (callCtx !== null && callerCallees.length > 0) {
     const cycleIds = recursiveCycleParticipants(callCtx.callerRangeId, callerCallees, callCtx.targets);
     if (cycleIds.size > 0) {
-      const arch = archById(profile.target) ?? DEFAULT_ARCH;
       const recCheck = verifyBoundedRecursion(
         insns,
         cfg,
@@ -653,6 +683,9 @@ export function structureStates(
     loops: certified.loops,
     maxRecursionDepth,
     recursiveStackBytes,
+    jumpTables: discoveredJt.tables,
+    certifiedLeaOffsets,
+    certifiedLoadOffsets: discoveredJt.certifiedLoadOffsets,
   };
 }
 
@@ -665,8 +698,9 @@ export function verifyStructure(
   /** Spans, sorted by start, that approved exceptions cover, and where waived sites go. */
   waiverWindows: readonly WaiverWindow[] | null = null,
   waivedSites: WaivedSite[] | null = null,
+  jumpTableCtx: JumpTableContext | null = null,
 ): StructureResult {
-  const solved = structureStates(insns, byteLength, profile, callCtx, contract);
+  const solved = structureStates(insns, byteLength, profile, callCtx, contract, jumpTableCtx);
   if (solved.ok === false) {
     return solved;
   }
@@ -711,7 +745,7 @@ export function verifyStructure(
       if (tailTarget.contract.abi.stack_bytes > maxStackBytes) {
         maxStackBytes = tailTarget.contract.abi.stack_bytes;
       }
-    } else if (insn.branchTarget !== null) {
+    } else if (insn.branchTarget !== null || insn.opClass === "jmp_indirect") {
       branches += 1;
     }
     for (const written of insn.writesRegs) {
@@ -721,7 +755,7 @@ export function verifyStructure(
       }
     }
     const rodata = rodataSegment(contract, byteLength);
-    if (insn.opName === "lea") {
+    if (insn.opName === "lea" && !solved.certifiedLeaOffsets.has(insn.offset)) {
       /* `lea` computes an address without touching memory, so it is not a dereference
        * and the load that follows is checked on its own. A RIP-relative operand may only
        * name the pinned constant segment, and an absolute one is refused. */
@@ -760,7 +794,13 @@ export function verifyStructure(
         }
       }
     }
-    if (insn.memAccess.length > 0 && insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "lea") {
+    if (
+      insn.memAccess.length > 0 &&
+      insn.opName !== "push" &&
+      insn.opName !== "pop" &&
+      insn.opName !== "lea" &&
+      !solved.certifiedLoadOffsets.has(insn.offset)
+    ) {
       const problem = checkAccess(insn, state, profile, rodata, arch);
       if (problem !== null) {
         /* An approved exception waives the violation it covers, at the instruction it was
@@ -808,6 +848,19 @@ export function verifyStructure(
   };
   if (solved.maxRecursionDepth > 0) {
     facts.maxRecursionDepth = solved.maxRecursionDepth;
+  }
+  if (solved.jumpTables.length > 0) {
+    facts.jumpTables = solved.jumpTables.length;
+    const allTargets: number[] = [];
+    for (let t = 0; t < solved.jumpTables.length; t++) {
+      const tbl = solved.jumpTables[t] as CertifiedJumpTable;
+      for (let k = 0; k < tbl.targetOffsets.length; k++) {
+        const off = tbl.targetOffsets[k] as number;
+        if (allTargets.indexOf(off) < 0) allTargets.push(off);
+      }
+    }
+    allTargets.sort((a, b) => a - b);
+    facts.jumpTableTargets = allTargets;
   }
   return { ok: true, facts, states, tailCallOffsets: tailSet ?? undefined };
 }

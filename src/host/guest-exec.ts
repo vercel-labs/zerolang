@@ -16,7 +16,9 @@ import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { DEFAULT_ARCH } from "../arch/descriptor.ts";
+import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import { defaultProfileForArch } from "../arch/dispatch.ts";
+import { runArm64ElfEmu, runArm64LeafEmu } from "../arm64/emu/index.ts";
 import { verifyLeaf, type VerifyResult } from "../verify/index.ts";
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
 
@@ -365,27 +367,38 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
   return args;
 }
 
+function isNativeArm64Linux(): boolean {
+  return process.platform === "linux" && process.arch === "arm64";
+}
+
+function isArm64Elf(elf: Uint8Array): boolean {
+  if (elf.length < 20) return false;
+  if (elf[0] !== 0x7f || elf[1] !== 0x45 || elf[2] !== 0x4c || elf[3] !== 0x46) return false;
+  if (elf[4] !== 2 || elf[5] !== 1) return false;
+  return readU16Le(elf, 18) === AARCH64_ARCH.elfMachine;
+}
+
 export function runGuest(req: GuestRequest): RunReply {
   const refusal: Failure = debugRefusal(req.breakOffsets, req.watchpoints);
   if (refusal.error !== "") {
     return { run: emptyRun(), error: refusal.error, detail: refusal.detail, verified: false, verification: null };
   }
   /* Verification is the first boundary, and it sits here so that every caller gets it:
-   * the command line, the literal suite runner, and anything built on either. Verified runs
-   * only execute on a helper whose native architecture matches the verifier's target. */
+   * the command line, the literal suite runner, and anything built on either. */
+  const archId: string = effectiveLeafArch(req);
   let verification: VerifyResult | null = null;
   if (!req.unverified) {
-    const verifiedArch: string = effectiveLeafArch(req);
-    if (verifiedArch !== DEFAULT_ARCH.id) {
+    const arch = archById(archId);
+    if (arch === null) {
       return {
         run: emptyRun(),
         error: "arch-mismatch",
-        detail: "no leaf verifier for target " + verifiedArch + " (verified leaves support " + DEFAULT_ARCH.id + " only)",
+        detail: "no leaf verifier for target " + archId,
         verified: false,
         verification: null,
       };
     }
-    verification = verifyLeaf(Array.from(req.code));
+    verification = verifyLeaf(Array.from(req.code), defaultProfileForArch(arch));
     if (!verification.ok) {
       return {
         run: emptyRun(),
@@ -396,7 +409,22 @@ export function runGuest(req: GuestRequest): RunReply {
       };
     }
   }
+  const limits: GuestLimits = clampLimits(req.limits);
   const binary: string = guestBinaryPath();
+  if (archId === AARCH64_ARCH.id && (!isNativeArm64Linux() || binary === "")) {
+    const emu = runArm64LeafEmu({
+      code: req.code,
+      stdin: req.stdin,
+      limits,
+      trace: req.trace,
+      maxSteps: req.maxSteps,
+      requireNamespaces: req.requireNamespaces,
+      breakOffsets: req.breakOffsets,
+      watchpoints: req.watchpoints,
+      verified: verification !== null,
+    });
+    return { run: emu.run, error: emu.error, detail: emu.detail, verified: emu.verified, verification: null };
+  }
   if (binary === "") return missingHelperReply(helperCandidates());
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-guest-"));
   const codePath: string = join(dir, "code.bin");
@@ -404,7 +432,6 @@ export function runGuest(req: GuestRequest): RunReply {
   writeFileSync(codePath, req.code);
   writeFileSync(stdinPath, req.stdin);
 
-  const limits: GuestLimits = clampLimits(req.limits);
   const args: string[] = guestArguments(req, codePath, stdinPath);
   const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap, limits.stderrCap);
   rmSync(dir, { recursive: true, force: true });
@@ -612,6 +639,26 @@ export function runElf(req: ElfRequest): RunReply {
     return { run: emptyRun(), error: rssProblem.error, detail: rssProblem.detail, verified: false, verification: null };
   }
   const binary: string = guestBinaryPath();
+  if (isArm64Elf(req.elf) && (!isNativeArm64Linux() || binary === "")) {
+    const clampedCode: number = clamp(req.maxCode, 4096, ELF_CEILING_MAX_CODE);
+    const clampedInput: number = clamp(req.maxInput, 0, ELF_CEILING_MAX_INPUT);
+    const emu = runArm64ElfEmu({
+      elf: req.elf,
+      argv: req.argv,
+      stdin: req.stdin,
+      fixtureDir: req.fixtureDir,
+      outputDir: req.outputDir,
+      allowSyscalls: req.allowSyscalls,
+      limits,
+      maxCode: clampedCode,
+      maxInput: clampedInput,
+      stackBytes: clampedStack,
+      requireNamespaces: req.requireNamespaces,
+      breakOffsets: req.breakOffsets,
+      watchpoints: req.watchpoints,
+    });
+    return { run: emu.run, error: emu.error, detail: emu.detail, verified: false, verification: null };
+  }
   if (binary === "") return missingHelperReply(helperCandidates());
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-elf-"));
   const elfPath: string = join(dir, "image.elf");

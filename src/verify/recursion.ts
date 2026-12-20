@@ -135,6 +135,16 @@ function isFullWidthGprDef(insn: DecodedInsn): boolean {
   );
 }
 
+function firstNonStackGpr(arch: ArchDescriptor, regs: readonly string[]): string | null {
+  for (let i = 0; i < regs.length; i++) {
+    const norm = archNormalizeReg(arch, regs[i] as string);
+    if (norm !== arch.stackReg && archGprIndex(arch, norm) >= 0) {
+      return norm;
+    }
+  }
+  return null;
+}
+
 function stepDelta(
   s: DeltaState,
   insn: DecodedInsn,
@@ -144,37 +154,47 @@ function stepDelta(
 ): DeltaState {
   const next = copyDelta(s);
   const op = insn.opName;
+  const rspDepth = flowState.frame.rspOffset;
 
-  // Enforce structural invariant: no tracked slot may ever lie below current `rsp`.
-  invalidateSlotsBelowRsp(next.slots, -flowState.frame.frameAlloc);
+  // Enforce structural invariant: no tracked slot may ever lie below current live `rsp` (`-rspDepth`).
+  invalidateSlotsBelowRsp(next.slots, -rspDepth);
 
-  // Stack push: record pushed register's delta at signed offset `-(frameAlloc + 8)`.
-  if (op === "push" && insn.srcReg !== null) {
-    const sIdx = archGprIndex(arch, archNormalizeReg(arch, insn.srcReg));
-    const slotOff = -(flowState.frame.frameAlloc + 8);
-    invalidateOverlappingSlots(next.slots, slotOff, 8);
-    const d = sIdx >= 0 ? (s.regs[sIdx] ?? null) : null;
-    if (d !== null) next.slots.set(slotOff, { delta: d, width: 8 });
-    return next;
-  }
-
-  // Stack pop: restore popped register's delta from `-frameAlloc` and invalidate the popped slot.
-  if (op === "pop" && insn.dstReg !== null) {
-    const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
-    const slotOff = -flowState.frame.frameAlloc;
-    const entry = s.slots.get(slotOff);
-    if (dIdx >= 0) {
-      next.regs[dIdx] = entry !== undefined && entry.width === 8 ? entry.delta : null;
+  // Stack push: record pushed register's delta at signed offset `-(rspDepth + 8)`.
+  // Note: x86-64 `push r64` leaves `srcReg` null and lists the pushed register in `readsRegs`.
+  if (op === "push") {
+    const pushedReg =
+      insn.srcReg !== null ? archNormalizeReg(arch, insn.srcReg) : firstNonStackGpr(arch, insn.readsRegs);
+    if (pushedReg !== null) {
+      const sIdx = archGprIndex(arch, pushedReg);
+      const slotOff = -(rspDepth + 8);
+      invalidateOverlappingSlots(next.slots, slotOff, 8);
+      const d = sIdx >= 0 ? (s.regs[sIdx] ?? null) : null;
+      if (d !== null) next.slots.set(slotOff, { delta: d, width: 8 });
+      return next;
     }
-    invalidateOverlappingSlots(next.slots, slotOff, 8);
-    invalidateSlotsBelowRsp(next.slots, -(flowState.frame.frameAlloc - 8));
-    return next;
   }
 
-  // Call: clobbers declared clobber + return registers and invalidates everything below `rsp`
+  // Stack pop: restore popped register's delta from `-rspDepth` and invalidate the popped slot.
+  if (op === "pop") {
+    const poppedReg =
+      insn.dstReg !== null ? archNormalizeReg(arch, insn.dstReg) : firstNonStackGpr(arch, insn.writesRegs);
+    if (poppedReg !== null) {
+      const dIdx = archGprIndex(arch, poppedReg);
+      const slotOff = -rspDepth;
+      const entry = next.slots.get(slotOff);
+      if (dIdx >= 0) {
+        next.regs[dIdx] = entry !== undefined && entry.width === 8 ? entry.delta : null;
+      }
+      invalidateOverlappingSlots(next.slots, slotOff, 8);
+      invalidateSlotsBelowRsp(next.slots, -(rspDepth - 8));
+      return next;
+    }
+  }
+
+  // Call: clobbers declared clobber + return registers and invalidates everything below live `rsp`
   // (where the return address and callee frame live).
   if (insn.opClass === "call") {
-    invalidateSlotsBelowRsp(next.slots, -flowState.frame.frameAlloc);
+    invalidateSlotsBelowRsp(next.slots, -rspDepth);
     if (callTarget !== undefined) {
       const clob = callWritesRegs(callTarget.contract);
       for (let i = 0; i < clob.length; i++) {
@@ -188,14 +208,14 @@ function stepDelta(
   }
 
   // Stack pointer adjustment (`add rsp, imm` / `sub rsp, imm` / any other write to `rsp`):
-  // deallocating stack space MUST immediately invalidate all slots below the new `rsp`, and
-  // allocating fresh stack space MUST NOT resurrect stale deltas below the old `rsp`.
+  // deallocating stack space MUST immediately invalidate all slots below the new live `rsp`, and
+  // allocating fresh stack space MUST NOT resurrect stale deltas below the old live `rsp`.
   if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === arch.stackReg) {
     if (op === "add" && insn.srcReg === null && insn.immediate !== null && insn.immediate >= 0) {
-      const newFrameAlloc = flowState.frame.frameAlloc - insn.immediate;
-      invalidateSlotsBelowRsp(next.slots, -newFrameAlloc);
+      const newRspDepth = rspDepth - insn.immediate;
+      invalidateSlotsBelowRsp(next.slots, -newRspDepth);
     } else if (op === "sub" && insn.srcReg === null && insn.immediate !== null && insn.immediate >= 0) {
-      invalidateSlotsBelowRsp(next.slots, -flowState.frame.frameAlloc);
+      invalidateSlotsBelowRsp(next.slots, -rspDepth);
     } else {
       next.slots.clear();
     }
@@ -209,7 +229,7 @@ function stepDelta(
     const m = insn.memAccess[mi]!;
     if (m.kind === "read") continue;
     if (m.base !== null && archNormalizeReg(arch, m.base) === arch.stackReg && m.index === null) {
-      const writeOff = m.disp - flowState.frame.frameAlloc;
+      const writeOff = m.disp - rspDepth;
       invalidateOverlappingSlots(next.slots, writeOff, m.width);
     } else {
       next.slots.clear();
@@ -229,8 +249,8 @@ function stepDelta(
     (insn.memAccess[0]!).index === null
   ) {
     const m = insn.memAccess[0]!;
-    const writeOff = m.disp - flowState.frame.frameAlloc;
-    if (writeOff < 0 && writeOff >= -flowState.frame.frameAlloc) {
+    const writeOff = m.disp - rspDepth;
+    if (writeOff < 0 && writeOff >= -rspDepth) {
       const sIdx = archGprIndex(arch, archNormalizeReg(arch, insn.srcReg));
       const d = sIdx >= 0 ? (s.regs[sIdx] ?? null) : null;
       if (d !== null) next.slots.set(writeOff, { delta: d, width: m.width });
@@ -251,9 +271,9 @@ function stepDelta(
   ) {
     const m = insn.memAccess[0]!;
     const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
-    const readOff = m.disp - flowState.frame.frameAlloc;
+    const readOff = m.disp - rspDepth;
     if (dIdx >= 0) {
-      const entry = readOff >= -flowState.frame.frameAlloc ? next.slots.get(readOff) : undefined;
+      const entry = readOff >= -rspDepth ? next.slots.get(readOff) : undefined;
       next.regs[dIdx] = entry !== undefined && entry.width === m.width ? entry.delta : null;
     }
     return next;

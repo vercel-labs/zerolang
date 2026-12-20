@@ -133,6 +133,7 @@ export function buildCfg(
   indexOf: Map<number, number>,
   byteLength: number,
   tailCallOffsets: ReadonlySet<number> | null = null,
+  jumpTargets: ReadonlyMap<number, readonly number[]> | null = null,
 ): CfgResult {
   const n = insns.length;
   if (n === 0) {
@@ -203,6 +204,14 @@ export function buildCfg(
       }
       addEdge(i, targetIndex);
     }
+    if (insn.opClass === "jmp_indirect" && jumpTargets !== null) {
+      const targets = jumpTargets.get(i);
+      if (targets !== undefined) {
+        for (let t = 0; t < targets.length; t++) {
+          addEdge(i, targets[t] as number);
+        }
+      }
+    }
     if (!insn.terminates) {
       if (i + 1 >= n) {
         return {
@@ -267,6 +276,14 @@ export function buildCfg(
       const targetIndex = indexOf.get(insn.branchTarget);
       if (targetIndex !== undefined) {
         leader[targetIndex] = true;
+      }
+    }
+    if (insn.opClass === "jmp_indirect" && jumpTargets !== null) {
+      const targets = jumpTargets.get(i);
+      if (targets !== undefined) {
+        for (let t = 0; t < targets.length; t++) {
+          leader[targets[t] as number] = true;
+        }
       }
     }
     if ((branches || insn.terminates) && i + 1 < n) {

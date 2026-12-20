@@ -527,3 +527,84 @@ test("negative: non-recursive callee stack budget, overwritten stack spills, and
     assert.equal(res.code, "recursion-unbounded");
   }
 });
+
+test("positive: balanced push/pop measure spill and partial frame release reload both verify", () => {
+  // 1. Balanced `push rdi; ...; pop rdi` spill across a helper call (`push` leaves `srcReg === null`!):
+  //   00: 48 85 ff          test rdi, rdi
+  //   03: 74 11             jz base (0x16)
+  //   05: 48 ff cf          dec rdi            ; delta = -1
+  //   08: 57                push rdi           ; spill at -8
+  //   09: e8 f2 01 00 00    call 0x1200        ; helper clobbers rdi (end=0x0e -> 0x1200-0x100e=0x1f2)
+  //   0e: 5f                pop rdi            ; restore delta = -1
+  //   0f: e8 ec ff ff ff    call 0x1000        ; end=0x14 -> rel=-20 = 0xffffffec
+  //   14: c3                ret
+  //   15: 90                (no nop — adjust jz target to 0x15!)
+  const pushPopSpill: number[] = [
+    0x48, 0x85, 0xff,
+    0x74, 0x10,
+    0x48, 0xff, 0xcf,
+    0x57,
+    0xe8, ...le32(0x1200 - 0x100e),
+    0x5f,
+    0xe8, ...le32(-20),
+    0xc3,
+    0x31, 0xc0,
+    0xc3,
+  ];
+  const pushC = makeRecContract("test/push_pop_spill", pushPopSpill.length, 8, 8, 16);
+  const helperC = makeRecContract("test/helper_clobber_rdi", 16, 8, null, 8);
+  const ctx1: CallContext = {
+    callerRangeId: "push_pop_spill",
+    callerVa: 0x1000,
+    targets: [
+      { rangeId: "push_pop_spill", entryVa: 0x1000, allowedOffsets: [0], contract: pushC, callees: ["push_pop_spill", "helper_clobber_rdi"] },
+      { rangeId: "helper_clobber_rdi", entryVa: 0x1200, allowedOffsets: [0], contract: helperC, callees: [] },
+    ],
+  };
+  const r1 = verifyLeaf(pushPopSpill, FUNC_V2_PROFILE, ctx1, pushC);
+  assert.equal(r1.ok, true, `${r1.code}: ${r1.message}`);
+  assert.equal(r1.facts?.maxRecursionDepth, 8);
+
+  // 2. Partial frame release (`sub rsp, 16; mov [rsp+8], rdi; add rsp, 8; mov rdi, [rsp]`):
+  //    at `mov [rsp+8], rdi`, `rspDepth=16`, slot offset = `8 - 16 = -8`;
+  //    after `add rsp, 8`, `rspDepth=8`, `mov rdi, [rsp]` reads `0 - 8 = -8` (still live above rsp)!
+  //   00: 48 83 ec 10          sub rsp, 16
+  //   04: 48 85 ff             test rdi, rdi
+  //   07: 74 1a                jz base (0x23)
+  //   09: 48 ff cf             dec rdi
+  //   0c: 48 89 7c 24 08       mov [rsp+8], rdi
+  //   11: 48 83 c4 08          add rsp, 8
+  //   15: 48 8b 3c 24          mov rdi, [rsp]
+  //   19: e8 e2 ff ff ff       call 0x1000 (end=0x1e -> rel=-30 = 0xffffffe2)
+  //   1e: 48 83 c4 08          add rsp, 8
+  //   22: c3                   ret
+  //   23: 31 c0                xor eax, eax
+  //   25: 48 83 c4 10          add rsp, 16
+  //   29: c3                   ret
+  const partialRelease: number[] = [
+    0x48, 0x83, 0xec, 0x10,
+    0x48, 0x85, 0xff,
+    0x74, 0x1a,
+    0x48, 0xff, 0xcf,
+    0x48, 0x89, 0x7c, 0x24, 0x08,
+    0x48, 0x83, 0xc4, 0x08,
+    0x48, 0x8b, 0x3c, 0x24,
+    0xe8, ...le32(-30),
+    0x48, 0x83, 0xc4, 0x08,
+    0xc3,
+    0x31, 0xc0,
+    0x48, 0x83, 0xc4, 0x10,
+    0xc3,
+  ];
+  const partC = makeRecContract("test/partial_release", partialRelease.length, 8, 8, 16);
+  const ctx2: CallContext = {
+    callerRangeId: "partial_release",
+    callerVa: 0x1000,
+    targets: [
+      { rangeId: "partial_release", entryVa: 0x1000, allowedOffsets: [0], contract: partC, callees: ["partial_release"] },
+    ],
+  };
+  const r2 = verifyLeaf(partialRelease, FUNC_V2_PROFILE, ctx2, partC);
+  assert.equal(r2.ok, true, `${r2.code}: ${r2.message}`);
+  assert.equal(r2.facts?.maxRecursionDepth, 8);
+});

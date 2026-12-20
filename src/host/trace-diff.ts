@@ -11,7 +11,7 @@
  * Register values are 64-bit hex strings on both sides (`"0x2a"`), because a buffer
  * address does not survive a JSON number.
  */
-import { TRACE_REGISTERS, type TraceStep } from "./protocol.ts";
+import { ARM64_TRACE_REGISTERS, TRACE_REGISTERS, type TraceStep } from "./protocol.ts";
 import { asArr, asObj, objGet, parseJson, type JsonValue } from "../catalog/json.ts";
 
 /** One predicted step: an offset plus whichever registers the predictor commits to. */
@@ -66,16 +66,26 @@ function offsetOf(step: PredictedStep): number | null {
 }
 
 function actualRegister(step: TraceStep, name: string): string {
-  if (name === "rax") return step.rax;
-  if (name === "rdi") return step.rdi;
-  if (name === "rsi") return step.rsi;
-  if (name === "rcx") return step.rcx;
-  if (name === "rdx") return step.rdx;
-  if (name === "r8") return step.r8;
-  if (name === "r9") return step.r9;
-  if (name === "r10") return step.r10;
-  if (name === "r11") return step.r11;
-  if (name === "rflags") return step.rflags;
+  if (name === "rax") return step.rax ?? "";
+  if (name === "rdi") return step.rdi ?? "";
+  if (name === "rsi") return step.rsi ?? "";
+  if (name === "rcx") return step.rcx ?? "";
+  if (name === "rdx") return step.rdx ?? "";
+  if (name === "r8") return step.r8 ?? "";
+  if (name === "r9") return step.r9 ?? "";
+  if (name === "r10") return step.r10 ?? "";
+  if (name === "r11") return step.r11 ?? "";
+  if (name === "rflags") return step.rflags ?? "";
+  if (name === "x0") return step.x0 ?? "";
+  if (name === "x1") return step.x1 ?? "";
+  if (name === "x2") return step.x2 ?? "";
+  if (name === "x3") return step.x3 ?? "";
+  if (name === "x4") return step.x4 ?? "";
+  if (name === "x5") return step.x5 ?? "";
+  if (name === "x6") return step.x6 ?? "";
+  if (name === "x7") return step.x7 ?? "";
+  if (name === "sp") return step.sp ?? "";
+  if (name === "nzcv") return step.nzcv ?? "";
   return "";
 }
 
@@ -84,7 +94,11 @@ function actualRegister(step: TraceStep, name: string): string {
  * the machine executed is a divergence too: the model stopped describing behavior the
  * program still performs.
  */
-export function diffTrace(predicted: readonly PredictedStep[], actual: readonly TraceStep[]): TraceDiff {
+export function diffTrace(
+  predicted: readonly PredictedStep[],
+  actual: readonly TraceStep[],
+  registers: readonly string[] = TRACE_REGISTERS,
+): TraceDiff {
   const overlapping: number = predicted.length < actual.length ? predicted.length : actual.length;
   for (let i = 0; i < overlapping; i++) {
     const want: PredictedStep = predicted[i] as PredictedStep;
@@ -96,7 +110,7 @@ export function diffTrace(predicted: readonly PredictedStep[], actual: readonly 
     if (wantOffset !== got.offset) {
       return diverge(i, "offset", got.offset, "offset", String(wantOffset), String(got.offset), actual.length);
     }
-    for (const name of TRACE_REGISTERS) {
+    for (const name of registers) {
       const claimed: string | number | undefined = want[name];
       if (claimed === undefined) continue;
       const expected: string = normalizeRegister(claimed);
@@ -118,7 +132,8 @@ export function diffTrace(predicted: readonly PredictedStep[], actual: readonly 
 
 function isKnownStepField(name: string): boolean {
   if (name === "offset") return true;
-  return TRACE_REGISTERS.indexOf(name) >= 0;
+  if (TRACE_REGISTERS.indexOf(name) >= 0) return true;
+  return ARM64_TRACE_REGISTERS.indexOf(name) >= 0;
 }
 
 /** A field value the format allows: a finite number, or a non-empty string. */
