@@ -62,7 +62,7 @@ export type CalleeSummaryHint = {
 
 export type ProofHints = {
   schema: "zerolang-proof-hints-v1";
-  target: "linux-x86_64";
+  target: "linux-x86_64" | "wasm32";
   regBindings: RegBinding[];
   retBindings: RetBinding[];
   retExprs?: RetExprBinding[];
@@ -302,6 +302,24 @@ export function validateX64LocForSort(
   return { ok: true, key: "reg:" + base };
 }
 
+export function isValidWasmHexAddr(raw: string): boolean {
+  if (!/^0x[0-9a-fA-F]+$/.test(raw)) return false;
+  let digits = raw.slice(2);
+  let i = 0;
+  while (i < digits.length && digits.charCodeAt(i) === 0x30) i += 1;
+  digits = digits.slice(i);
+  return digits.length <= 8;
+}
+
+export function isValidWasmLocal(name: string): boolean {
+  if (name === "ret0") return true;
+  if (!name.startsWith("local")) return false;
+  const rest = name.slice(5);
+  if (rest.length === 0 || !/^(?:0|[1-9][0-9]*)$/.test(rest)) return false;
+  const idx = Number(rest);
+  return Number.isInteger(idx) && idx >= 0 && idx < 64;
+}
+
 type JsonObj = { kind: "obj"; keys: string[]; values: JsonValue[] };
 
 function asObj(v: JsonValue): JsonObj | null {
@@ -406,9 +424,11 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
   if (asString(objGet(root, "schema")) !== HINTS_SCHEMA) {
     return { ok: false, code: "hints-schema-mismatch", message: `proof hints schema must be '${HINTS_SCHEMA}'` };
   }
-  if (asString(objGet(root, "target")) !== "linux-x86_64") {
-    return { ok: false, code: "hints-unsupported-target", message: "proof hints target must be 'linux-x86_64'" };
+  const targetRaw = asString(objGet(root, "target"));
+  if (targetRaw !== "linux-x86_64" && targetRaw !== "wasm32") {
+    return { ok: false, code: "hints-unsupported-target", message: "proof hints target must be 'linux-x86_64' or 'wasm32'" };
   }
+  const target: "linux-x86_64" | "wasm32" = targetRaw;
 
   const regBindings: RegBinding[] = [];
   const rawRegBindings = objGet(root, "reg_bindings");
@@ -427,81 +447,101 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       if (rval === null) {
         return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a string` };
       }
-      let locKey: string;
-      const extLoc = parseExtendedParamLoc(rval);
-      if (extLoc !== null) {
-        locKey = extLoc.key;
+      if (target === "wasm32") {
+        if (!isValidWasmLocal(rval) && !isValidWasmHexAddr(rval)) {
+          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid ${target} binding` };
+        }
+        const key = rval.startsWith("0x")
+          ? "addr:" + rval.toLowerCase()
+          : rval.startsWith("local")
+            ? "local:" + String(Number(rval.slice(5)))
+            : "wasm:" + rval;
+        const prev = seenParamBase.get(key);
+        if (prev !== undefined && !rval.startsWith("0x")) {
+          return {
+            ok: false,
+            code: "hints-duplicate-reg",
+            message: `reg_bindings maps both '${prev}' and '${pname}' to wasm local '${rval}'`,
+          };
+        }
+        seenParamBase.set(key, pname);
       } else {
-        if (!isValidX64Reg(rval)) {
-          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid x86-64 register or standalone ABI location` };
-        }
-        const base = canonicalX64RegBase(rval);
-        if (base === null) {
-          return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid x86-64 GPR` };
-        }
-        locKey = "gpr:" + base;
-      }
-      const prev = seenParamBase.get(locKey);
-      if (prev !== undefined) {
-        return {
-          ok: false,
-          code: "hints-duplicate-reg",
-          message: `reg_bindings maps both '${prev}' and '${pname}' to architectural location '${locKey}'`,
-        };
-      }
-      for (let j = 0; j < spec.params.length; j++) {
-        const sp = spec.params[j] as RoutineSpec["params"][number];
-        if (sp.name !== pname) continue;
-        const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
-        if (sp.abiReg !== undefined) {
-          if (extLoc !== null) {
-            return {
-              ok: false,
-              code: "hints-contract-mismatch",
-              message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${sp.abiReg}'`,
-            };
-          }
-          const cBase = canonicalX64RegBase(sp.abiReg);
-          const expectedReg = cBase !== null ? subRegForSort(cBase, pSort) : null;
-          if (expectedReg !== null && rval !== expectedReg) {
-            return {
-              ok: false,
-              code: "hints-contract-mismatch",
-              message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${expectedReg}' (from '${sp.abiReg}')`,
-            };
-          }
-        }
+        let locKey: string;
+        const extLoc = parseExtendedParamLoc(rval);
         if (extLoc !== null) {
-          if (extLoc.kind === "vec_lut16") {
-            if (sp.kind !== "ptr" || sp.fixedSpan !== 16) {
+          locKey = extLoc.key;
+        } else {
+          if (!isValidX64Reg(rval)) {
+            return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid x86-64 register or standalone ABI location` };
+          }
+          const base = canonicalX64RegBase(rval);
+          if (base === null) {
+            return { ok: false, code: "hints-invalid-reg", message: `reg_bindings['${pname}'] must be a valid x86-64 GPR` };
+          }
+          locKey = "gpr:" + base;
+        }
+        const prev = seenParamBase.get(locKey);
+        if (prev !== undefined) {
+          return {
+            ok: false,
+            code: "hints-duplicate-reg",
+            message: `reg_bindings maps both '${prev}' and '${pname}' to architectural location '${locKey}'`,
+          };
+        }
+        for (let j = 0; j < spec.params.length; j++) {
+          const sp = spec.params[j] as RoutineSpec["params"][number];
+          if (sp.name !== pname) continue;
+          const pSort: SpecSort = sp.kind === "int" ? sp.sort : "u64";
+          if (sp.abiReg !== undefined) {
+            if (extLoc !== null) {
               return {
                 ok: false,
-                code: "hints-reg-sort-mismatch",
-                message: `reg_bindings['${pname}']: '${rval}' requires a 16-byte fixed_span ptr parameter`,
+                code: "hints-contract-mismatch",
+                message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${sp.abiReg}'`,
               };
+            }
+            const cBase = canonicalX64RegBase(sp.abiReg);
+            const expectedReg = cBase !== null ? subRegForSort(cBase, pSort) : null;
+            if (expectedReg !== null && rval !== expectedReg) {
+              return {
+                ok: false,
+                code: "hints-contract-mismatch",
+                message: `reg_bindings['${pname}'] = '${rval}' conflicts with contract register '${expectedReg}' (from '${sp.abiReg}')`,
+              };
+            }
+          }
+          if (extLoc !== null) {
+            if (extLoc.kind === "vec_lut16") {
+              if (sp.kind !== "ptr" || sp.fixedSpan !== 16) {
+                return {
+                  ok: false,
+                  code: "hints-reg-sort-mismatch",
+                  message: `reg_bindings['${pname}']: '${rval}' requires a 16-byte fixed_span ptr parameter`,
+                };
+              }
+            } else {
+              if (sp.kind !== "int" || sp.sort !== "u8") {
+                return {
+                  ok: false,
+                  code: "hints-reg-sort-mismatch",
+                  message: `reg_bindings['${pname}']: '${rval}' requires a u8 parameter`,
+                };
+              }
             }
           } else {
-            if (sp.kind !== "int" || sp.sort !== "u8") {
+            const sortCheck = validateX64LocForSort(rval, pSort, false);
+            if (!sortCheck.ok) {
               return {
                 ok: false,
                 code: "hints-reg-sort-mismatch",
-                message: `reg_bindings['${pname}']: '${rval}' requires a u8 parameter`,
+                message: `reg_bindings['${pname}']: ${sortCheck.message}`,
               };
             }
           }
-        } else {
-          const sortCheck = validateX64LocForSort(rval, pSort, false);
-          if (!sortCheck.ok) {
-            return {
-              ok: false,
-              code: "hints-reg-sort-mismatch",
-              message: `reg_bindings['${pname}']: ${sortCheck.message}`,
-            };
-          }
+          break;
         }
-        break;
+        seenParamBase.set(locKey, pname);
       }
-      seenParamBase.set(locKey, pname);
       regBindings.push({ param: pname, reg: rval });
     }
   }
@@ -520,10 +560,15 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
       if (!hasReturn(spec, rname)) {
         return { ok: false, code: "hints-unknown-result", message: `ret_bindings names undeclared result '${rname}'` };
       }
-      if (lval === null || (!isValidX64Reg(lval) && !isValidX64Flag(lval))) {
-        return { ok: false, code: "hints-invalid-reg", message: `ret_bindings['${rname}'] must be a valid x86-64 register or flag` };
+      const validRet = lval !== null && (target === "wasm32" ? isValidWasmLocal(lval) : (isValidX64Reg(lval) || isValidX64Flag(lval)));
+      if (!validRet || lval === null) {
+        return { ok: false, code: "hints-invalid-reg", message: `ret_bindings['${rname}'] must be a valid ${target} result binding` };
       }
-      const locKey = isValidX64Flag(lval) ? "flag:" + lval : "reg:" + (canonicalX64RegBase(lval) ?? lval);
+      const locKey = target === "wasm32"
+        ? (lval.startsWith("local") ? "wasm:local" + String(Number(lval.slice(5))) : "wasm:" + lval)
+        : isValidX64Flag(lval)
+          ? "flag:" + lval
+          : "reg:" + (canonicalX64RegBase(lval) ?? lval);
       const prevRet = seenRetLoc.get(locKey);
       if (prevRet !== undefined) {
         return {
@@ -532,29 +577,31 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
           message: `ret_bindings maps both '${prevRet}' and '${rname}' to '${lval}'`,
         };
       }
-      for (let j = 0; j < spec.returns.length; j++) {
-        const sr = spec.returns[j] as RoutineSpec["returns"][number];
-        if (sr.name !== rname) continue;
-        if (sr.abiReg !== undefined) {
-          const cBase = canonicalX64RegBase(sr.abiReg);
-          const expectedLoc = cBase !== null ? subRegForSort(cBase, sr.sort) : null;
-          if (expectedLoc !== null && lval !== expectedLoc) {
+      if (target === "linux-x86_64") {
+        for (let j = 0; j < spec.returns.length; j++) {
+          const sr = spec.returns[j] as RoutineSpec["returns"][number];
+          if (sr.name !== rname) continue;
+          if (sr.abiReg !== undefined) {
+            const cBase = canonicalX64RegBase(sr.abiReg);
+            const expectedLoc = cBase !== null ? subRegForSort(cBase, sr.sort) : null;
+            if (expectedLoc !== null && lval !== expectedLoc) {
+              return {
+                ok: false,
+                code: "hints-contract-mismatch",
+                message: `ret_bindings['${rname}'] = '${lval}' conflicts with contract register '${expectedLoc}' (from '${sr.abiReg}')`,
+              };
+            }
+          }
+          const sortCheck = validateX64LocForSort(lval, sr.sort, true);
+          if (!sortCheck.ok) {
             return {
               ok: false,
-              code: "hints-contract-mismatch",
-              message: `ret_bindings['${rname}'] = '${lval}' conflicts with contract register '${expectedLoc}' (from '${sr.abiReg}')`,
+              code: "hints-reg-sort-mismatch",
+              message: `ret_bindings['${rname}']: ${sortCheck.message}`,
             };
           }
+          break;
         }
-        const sortCheck = validateX64LocForSort(lval, sr.sort, true);
-        if (!sortCheck.ok) {
-          return {
-            ok: false,
-            code: "hints-reg-sort-mismatch",
-            message: `ret_bindings['${rname}']: ${sortCheck.message}`,
-          };
-        }
-        break;
       }
       seenRetLoc.set(locKey, rname);
       retBindings.push({ result: rname, loc: lval });
@@ -564,6 +611,9 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
   const retExprs: RetExprBinding[] = [];
   const rawRetExprs = objGet(root, "ret_exprs");
   if (rawRetExprs !== null) {
+    if (target === "wasm32") {
+      return { ok: false, code: "hints-unsupported-target", message: "ret_exprs is only supported for target 'linux-x86_64'" };
+    }
     const reObj = asObj(rawRetExprs);
     if (reObj === null) {
       return { ok: false, code: "hints-invalid", message: "ret_exprs must be an object" };
@@ -615,6 +665,9 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
   const entryAssumes: SpecExpr[] = [];
   const rawEntryAssumes = objGet(root, "entry_assumes");
   if (rawEntryAssumes !== null) {
+    if (target === "wasm32") {
+      return { ok: false, code: "hints-unsupported-target", message: "entry_assumes is only supported for target 'linux-x86_64'" };
+    }
     if (rawEntryAssumes.kind !== "arr") {
       return { ok: false, code: "hints-invalid", message: "entry_assumes must be an array" };
     }
@@ -742,7 +795,7 @@ export function parseProofHints(text: string, spec: RoutineSpec): HintsParseResu
     ok: true,
     hints: {
       schema: HINTS_SCHEMA,
-      target: "linux-x86_64",
+      target,
       regBindings,
       retBindings,
       retExprs,

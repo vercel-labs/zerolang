@@ -4,7 +4,7 @@ Hand-authored x86-64 Linux static `W^X` ELF64 3D ray tracer composed from verifi
 
 ## Byte accounting
 
-- Author-written code (`caller.hex` at `0x401000`): 783 bytes (194 instructions)
+- Author-written code (`src/x86_64/caller.hex` at `0x401000`): 783 bytes (194 instructions)
 - Unchanged catalog code (7 verified bundles at `0x401380..0x4019c8`): 1,194 bytes
   - `rng/pcg32@0.0.0` (94 B)
   - `rng/sample_disk@0.0.0` (185 B)
@@ -19,5 +19,5 @@ Hand-authored x86-64 Linux static `W^X` ELF64 3D ray tracer composed from verifi
 ## Running
 
 ```sh
-node --test examples/render3d/render3d.test.ts
+zero test --scripts --dir examples/render3d
 ```

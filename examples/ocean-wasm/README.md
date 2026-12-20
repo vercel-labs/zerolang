@@ -13,21 +13,21 @@ curl -fsSL https://zerolang.ai/install.sh | sh
 Check the hex source, pack `ocean.wasm`, validate and statically verify every function, and trace an invocation on the built-in interpreter:
 
 ```sh
-zero fmt --target wasm32-browser --file examples/ocean-wasm/ocean.hex --check
-zero lint-offsets --target wasm32-browser --file examples/ocean-wasm/ocean.hex
-zero lint --target wasm32-browser --file examples/ocean-wasm/ocean.hex
-zero pack --file examples/ocean-wasm/ocean.hex --out examples/ocean-wasm/ocean.wasm
+zero fmt --target wasm32-browser --file examples/ocean-wasm/src/wasm32/ocean.hex --check
+zero lint-offsets --target wasm32-browser --file examples/ocean-wasm/src/wasm32/ocean.hex
+zero lint --target wasm32-browser --file examples/ocean-wasm/src/wasm32/ocean.hex
+zero pack --file examples/ocean-wasm/src/wasm32/ocean.hex --out examples/ocean-wasm/ocean.wasm
 zero validate-wasm --wasm examples/ocean-wasm/ocean.wasm --target wasm32-browser --require-padded
 zero verify-wasm-leaf --wasm examples/ocean-wasm/ocean.wasm --target wasm32-browser
 zero trace --wasm examples/ocean-wasm/ocean.wasm --invoke buffer_table_ptr --fuel 1000 --max-steps 16 --json
 ```
 
-The packed `ocean.wasm` (`5,970` bytes, `sha256:bf02317cc727f54187ed5a7d12dbf89b702c776b1e03a06856055dc29bdda48e`) is committed next to `ocean.hex`, so the example runs on any static host with no build step and the test fails if the two files drift. Run `zero pack` only when `ocean.hex` changes, then commit the regenerated `ocean.wasm` with it.
+The packed `ocean.wasm` (`5,970` bytes, `sha256:bf02317cc727f54187ed5a7d12dbf89b702c776b1e03a06856055dc29bdda48e`) is committed next to `index.html`, so the example runs on any static host with no build step and the test fails if `ocean.wasm` and `src/wasm32/ocean.hex` drift. Run `zero pack` only when `src/wasm32/ocean.hex` changes, then commit the regenerated `ocean.wasm` with it.
 
 Run the test:
 
 ```sh
-node --test examples/ocean-wasm/ocean-wasm.test.ts
+zero test --scripts --dir examples/ocean-wasm
 ```
 
 Serve `examples/ocean-wasm/` over localhost and open `index.html` in a WebGPU-capable browser (such as Chrome or Edge):

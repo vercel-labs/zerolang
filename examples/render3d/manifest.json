@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "program",
+  "id": "examples/render3d",
+  "version": "0.0.0",
+  "files": {
+    "intent.md": "sha256:3cf39753675895233d013373ac9be59404b8fedef3b9c4c4997c9c1b292ee3c3",
+    "src/x86_64/caller.hex": "sha256:eac60be027606c30cde5045f56291b4a8f75cfd5f42a70b7f09f23d463059e51",
+    "tests/render3d.test.ts": "sha256:bfff1637f271ca3c9892fcffac6dc7f273344b988b82f95f4ce1208e350a7a80"
+  },
+  "bundle_digest": "sha256:001f0bbe8dd47b92b2e6d03e19681b253e12ab15d870ec39b4dbbb9cfce06210"
+}

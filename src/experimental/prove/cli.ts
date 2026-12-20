@@ -16,6 +16,7 @@ import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
 import { decodeLeaf } from "../../verify/decode-x64.ts";
 import { FUNC_V2_PROFILE, profileById, verifyLeaf } from "../../verify/index.ts";
+import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
@@ -23,6 +24,7 @@ import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
 import { parseProofHints, type CalleeSummaryHint, type ProofHints } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
+import { emitWasm32ProofVcs } from "./smt-wasm32.ts";
 import { emitCalleeSummaryEntailmentVcs, emitX64ProofVcs, resolveParamRegBinding, type CalleeExpectedInputBinding, type X64ProveOptions } from "./smt-x64.ts";
 import { clampSolverTimeout, resolveSolver, runSmt2, type SolverChoice } from "./solver.ts";
 import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, type RoutineSpec, type SpecExpr, type SpecFold } from "./types.ts";
@@ -970,28 +972,116 @@ function writeSmtFileSafe(dirPath: string, vcName: string, content: string): boo
   }
 }
 
+function readBoundedBytes(path: string, label: string): { ok: true; bytes: number[] } | { ok: false; result: ExperimentalResult } {
+  if (process.platform === "win32") {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return {
+          ok: false,
+          result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-unreadable", message: `${label} path refuses symbolic links: ${path}` })),
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-not-found", message: `${label} file not found: ${path}` })),
+      };
+    }
+  }
+  let fd = -1;
+  try {
+    fd = openSync(path, REGULAR_READ_FLAGS);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    const code = msg.indexOf("ELOOP") >= 0 ? "file-symlink-refused" : msg.indexOf("ENOENT") >= 0 ? "file-not-found" : "file-unreadable";
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code, message: `${label} file unreadable: ${path}` })),
+    };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-not-regular", message: `${label} path is not a regular file: ${path}` })) };
+    }
+    if (st.size > MAX_JSON_CHARS) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-too-large", message: `${label} file exceeds ${String(MAX_JSON_CHARS)} bytes` })) };
+    }
+    const limit = MAX_JSON_CHARS + 1;
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (total < limit) {
+      const remaining = limit - total;
+      const want = remaining < 65536 ? remaining : 65536;
+      const chunk = Buffer.alloc(want);
+      const n = readSync(fd, chunk, 0, want, null);
+      if (n <= 0) break;
+      chunks.push(n === want ? chunk : chunk.subarray(0, n));
+      total += n;
+    }
+    if (total > MAX_JSON_CHARS) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-too-large", message: `${label} file exceeds ${String(MAX_JSON_CHARS)} bytes` })) };
+    }
+    const merged = Buffer.concat(chunks, total);
+    const out: number[] = [];
+    for (let i = 0; i < merged.length; i++) out.push(merged[i] as number);
+    return { ok: true, bytes: out };
+  } catch {
+    return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "file-unreadable", message: `${label} file unreadable: ${path}` })) };
+  } finally {
+    if (fd >= 0) {
+      try { closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}
+
 function runProve(args: readonly string[]): ExperimentalResult {
   const flags = parseFlags(args);
-  const discovered = discoverAnatomyProofTarget({
-    dir: flagValue(flags, "dir"),
-    hexPath: flagValue(flags, "hex"),
-    specPath: flagValue(flags, "spec"),
-    contractPath: flagValue(flags, "contract"),
-    hintsPath: flagValue(flags, "hints"),
-    arch: flagValue(flags, "arch"),
-    routine: flagValue(flags, "routine"),
-  });
-  if (!discovered.ok) {
-    return discovered.code === "usage"
-      ? usageError(discovered.message)
-      : jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: discovered.code, message: discovered.message }));
+  const targetRaw = flagValue(flags, "target") ?? "linux-x86_64";
+  if (targetRaw !== "linux-x86_64" && targetRaw !== "wasm32") {
+    return usageError("--target must be 'linux-x86_64' or 'wasm32'");
   }
-  const hexPath = discovered.hexPath;
-  const specPath = discovered.specPath;
+  const wasmPath = flagValue(flags, "wasm");
+  const funcSelector = flagValue(flags, "func");
+  if (targetRaw === "wasm32" && (funcSelector === null || funcSelector.length === 0)) {
+    return usageError("wasm32 prove requires --func <export-name-or-index>");
+  }
+
+  let hexPath: string | null = null;
+  let specPath: string;
+  let contractPath: string | null = null;
+  let hintsPath: string | null = null;
+  if (targetRaw === "wasm32" && wasmPath !== null && wasmPath.length > 0) {
+    const rawSpec = flagValue(flags, "spec");
+    if (rawSpec === null || rawSpec.length === 0) {
+      return usageError("missing required --spec <path>");
+    }
+    specPath = rawSpec;
+    contractPath = flagValue(flags, "contract");
+    hintsPath = flagValue(flags, "hints");
+  } else {
+    const discovered = discoverAnatomyProofTarget({
+      dir: flagValue(flags, "dir"),
+      hexPath: flagValue(flags, "hex"),
+      specPath: flagValue(flags, "spec"),
+      contractPath: flagValue(flags, "contract"),
+      hintsPath: flagValue(flags, "hints"),
+      arch: flagValue(flags, "arch") ?? (targetRaw === "wasm32" ? "wasm32" : null),
+      routine: flagValue(flags, "routine"),
+    });
+    if (!discovered.ok) {
+      return discovered.code === "usage"
+        ? usageError(discovered.message)
+        : jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: discovered.code, message: discovered.message }));
+    }
+    hexPath = discovered.hexPath;
+    specPath = discovered.specPath;
+    contractPath = discovered.contractPath;
+    hintsPath = discovered.hintsPath;
+  }
   const specFile = readBoundedUtf8(specPath, "spec");
   if (!specFile.ok) return specFile.result;
 
-  const contractPath = discovered.contractPath;
   let contractText: string | null = null;
   let parsedContract: RoutineContract | null = null;
   if (contractPath !== null && contractPath.length > 0) {
@@ -1034,7 +1124,6 @@ function runProve(args: readonly string[]): ExperimentalResult {
 
   let hints: ProofHints | null = null;
   let hintsSha256: string | null = null;
-  const hintsPath = discovered.hintsPath;
   if (hintsPath !== null && hintsPath.length > 0) {
     const hFile = readBoundedUtf8(hintsPath, "hints");
     if (!hFile.ok) return hFile.result;
@@ -1042,36 +1131,55 @@ function runProve(args: readonly string[]): ExperimentalResult {
     if (!hRes.ok) {
       return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: hRes.code, message: hRes.message }));
     }
+    if (hRes.hints.target !== targetRaw) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hints-target-mismatch", message: `hints target '${hRes.hints.target}' does not match --target '${targetRaw}'` }));
+    }
     hints = hRes.hints;
     hintsSha256 = sha256Utf8(hFile.text);
   }
 
-  const hexFile = readBoundedUtf8(hexPath, "hex");
-  if (!hexFile.ok) return hexFile.result;
-  const parsedHex = parseHexWithGaps(hexFile.text, hexPath);
-  if (!parsedHex.ok) {
-    return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: parsedHex.error }));
-  }
+  let routineBytes: number[] = [];
+  let hexBytes: number[] = [];
+  let start = 0;
+  if (targetRaw === "wasm32") {
+    if (wasmPath !== null && wasmPath.length > 0) {
+      const wf = readBoundedBytes(wasmPath, "wasm");
+      if (!wf.ok) return wf.result;
+      routineBytes = wf.bytes;
+    } else {
+      const hf = readBoundedUtf8(hexPath as string, "hex");
+      if (!hf.ok) return hf.result;
+      const ph = parseHexInput(hf.text);
+      if (!ph.ok) return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: ph.error }));
+      routineBytes = ph.bytes;
+    }
+  } else {
+    const hexFile = readBoundedUtf8(hexPath as string, "hex");
+    if (!hexFile.ok) return hexFile.result;
+    const parsedHex = parseHexWithGaps(hexFile.text, hexPath as string);
+    if (!parsedHex.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: parsedHex.error }));
+    }
+    const offRes = parseNonNegIntFlag(flagValue(flags, "offset"), "offset");
+    if (!offRes.ok) return offRes.result;
+    const lenRes = parseNonNegIntFlag(flagValue(flags, "length"), "length");
+    if (!lenRes.ok) return lenRes.result;
 
-  const offRes = parseNonNegIntFlag(flagValue(flags, "offset"), "offset");
-  if (!offRes.ok) return offRes.result;
-  const lenRes = parseNonNegIntFlag(flagValue(flags, "length"), "length");
-  if (!lenRes.ok) return lenRes.result;
-
-  const hexBytes = parsedHex.map.bytes;
-  const start = offRes.value ?? 0;
-  const end = lenRes.value !== null ? start + lenRes.value : hexBytes.length;
-  if (start > hexBytes.length || end > hexBytes.length || end <= start) {
-    return jsonOut(
-      EXIT_REFUSED,
-      JSON.stringify({
-        ok: false,
-        code: "hex-range-invalid",
-        message: `slice [${String(start)}, ${String(end)}) is outside hex image of ${String(hexBytes.length)} bytes`,
-      }),
-    );
+    hexBytes = parsedHex.map.bytes;
+    start = offRes.value ?? 0;
+    const end = lenRes.value !== null ? start + lenRes.value : hexBytes.length;
+    if (start > hexBytes.length || end > hexBytes.length || end <= start) {
+      return jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          code: "hex-range-invalid",
+          message: `slice [${String(start)}, ${String(end)}) is outside hex image of ${String(hexBytes.length)} bytes`,
+        }),
+      );
+    }
+    routineBytes = hexBytes.slice(start, end);
   }
-  const routineBytes = hexBytes.slice(start, end);
 
   const solverRaw = flagValue(flags, "solver") ?? "auto";
   if (solverRaw !== "none" && solverRaw !== "z3" && solverRaw !== "bitwuzla" && solverRaw !== "auto") {
@@ -1102,6 +1210,16 @@ function runProve(args: readonly string[]): ExperimentalResult {
   }
 
   const fragmentExitRaws = flagValues(flags, "fragment-exit");
+  const smtOnlyGate = flags.some((f) => f.name === "smt-only");
+  const calleeArgs = flagValues(flags, "callee");
+  const tailCalleeArgs = flagValues(flags, "callee-tail");
+
+  if (targetRaw === "wasm32") {
+    if (fragmentExitRaws.length > 0 || smtOnlyGate || calleeArgs.length > 0 || tailCalleeArgs.length > 0) {
+      return usageError("--fragment-exit, --smt-only, --callee, and --callee-tail are only supported for --target linux-x86_64");
+    }
+  }
+
   const fragmentExits: number[] = [];
   for (let i = 0; i < fragmentExitRaws.length; i++) {
     const off = parseSignedOffsetStr(fragmentExitRaws[i] as string);
@@ -1111,62 +1229,61 @@ function runProve(args: readonly string[]): ExperimentalResult {
     fragmentExits.push(off);
   }
 
-  const smtOnlyGate = flags.some((f) => f.name === "smt-only");
   if (smtOnlyGate && (parsedContract !== null || profileRaw !== null)) {
     return usageError("--smt-only may not be combined with --contract or --profile");
   }
 
   const verifiedCallees: CalleeSummaryHint[] = [];
-  const calleeArgs = flagValues(flags, "callee");
-  for (let i = 0; i < calleeArgs.length; i++) {
-    const cRes = proveVerifiedCallee(parsedSpec.spec, hints, hexBytes, start, calleeArgs[i] as string, false, solverChoice, timeoutMs, 0);
-    if (!cRes.ok) return cRes.result;
-    verifiedCallees.push(cRes.summary);
-  }
-  const tailCalleeArgs = flagValues(flags, "callee-tail");
-  for (let i = 0; i < tailCalleeArgs.length; i++) {
-    const cRes = proveVerifiedCallee(parsedSpec.spec, hints, hexBytes, start, tailCalleeArgs[i] as string, true, solverChoice, timeoutMs, 0);
-    if (!cRes.ok) return cRes.result;
-    verifiedCallees.push(cRes.summary);
-  }
-
-  if (!smtOnlyGate) {
-    const leafCheck = verifyLeaf(routineBytes, profile, null, parsedContract);
-    if (!leafCheck.ok) {
-      return jsonOut(
-        EXIT_REFUSED,
-        JSON.stringify({
-          ok: false,
-          verdict: "VERIFY_FAILED",
-          code: "prove-verify-failed",
-          verify_code: leafCheck.code,
-          profile: profile.id,
-          offset: leafCheck.offset,
-          bytes_hex: leafCheck.bytesHex,
-          violated_invariant: leafCheck.violatedInvariant,
-          message: leafCheck.message,
-        }),
-      );
+  if (targetRaw !== "wasm32") {
+    for (let i = 0; i < calleeArgs.length; i++) {
+      const cRes = proveVerifiedCallee(parsedSpec.spec, hints, hexBytes, start, calleeArgs[i] as string, false, solverChoice, timeoutMs, 0);
+      if (!cRes.ok) return cRes.result;
+      verifiedCallees.push(cRes.summary);
     }
-  } else {
-    const FORBIDDEN_SMT_ONLY_OPS = new Set<string>(["syscall", "cld", "std", "ud2", "hlt", "cli", "sti", "int", "int3", "sysenter", "sysexit"]);
-    const decCheck = decodeLeaf(routineBytes);
-    if (decCheck.ok) {
-      for (let i = 0; i < decCheck.insns.length; i++) {
-        const di = decCheck.insns[i] as (typeof decCheck.insns)[number];
-        if (FORBIDDEN_SMT_ONLY_OPS.has(di.opName) || di.lockPrefix) {
-          return jsonOut(
-            EXIT_REFUSED,
-            JSON.stringify({
-              ok: false,
-              verdict: "VERIFY_FAILED",
-              code: "prove-verify-failed",
-              verify_code: "opcode-not-allowed",
-              profile: "smt-only",
-              offset: di.offset,
-              message: `${di.opName} is forbidden under --smt-only`,
-            }),
-          );
+    for (let i = 0; i < tailCalleeArgs.length; i++) {
+      const cRes = proveVerifiedCallee(parsedSpec.spec, hints, hexBytes, start, tailCalleeArgs[i] as string, true, solverChoice, timeoutMs, 0);
+      if (!cRes.ok) return cRes.result;
+      verifiedCallees.push(cRes.summary);
+    }
+
+    if (!smtOnlyGate) {
+      const leafCheck = verifyLeaf(routineBytes, profile, null, parsedContract);
+      if (!leafCheck.ok) {
+        return jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "VERIFY_FAILED",
+            code: "prove-verify-failed",
+            verify_code: leafCheck.code,
+            profile: profile.id,
+            offset: leafCheck.offset,
+            bytes_hex: leafCheck.bytesHex,
+            violated_invariant: leafCheck.violatedInvariant,
+            message: leafCheck.message,
+          }),
+        );
+      }
+    } else {
+      const FORBIDDEN_SMT_ONLY_OPS = new Set<string>(["syscall", "cld", "std", "ud2", "hlt", "cli", "sti", "int", "int3", "sysenter", "sysexit"]);
+      const decCheck = decodeLeaf(routineBytes);
+      if (decCheck.ok) {
+        for (let i = 0; i < decCheck.insns.length; i++) {
+          const di = decCheck.insns[i] as (typeof decCheck.insns)[number];
+          if (FORBIDDEN_SMT_ONLY_OPS.has(di.opName) || di.lockPrefix) {
+            return jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                verdict: "VERIFY_FAILED",
+                code: "prove-verify-failed",
+                verify_code: "opcode-not-allowed",
+                profile: "smt-only",
+                offset: di.offset,
+                message: `${di.opName} is forbidden under --smt-only`,
+              }),
+            );
+          }
         }
       }
     }
@@ -1178,7 +1295,10 @@ function runProve(args: readonly string[]): ExperimentalResult {
   if (verifiedCallees.length > 0) proveOpts.verifiedCallees = verifiedCallees;
   if (fragmentExits.length > 0) proveOpts.fragmentExits = fragmentExits;
 
-  const emitted = emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proveOpts);
+  const emitted =
+    targetRaw === "wasm32"
+      ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints)
+      : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proveOpts);
   if (!emitted.ok) {
     return jsonOut(
       EXIT_REFUSED,

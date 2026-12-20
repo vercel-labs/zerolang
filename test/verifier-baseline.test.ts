@@ -302,8 +302,8 @@ test("baseline pins all 94 catalog bundles across validate, catalog verify, and 
 
   assert.equal(catalogOk, BASELINE.summary.bundles_catalog_verify_ok);
   assert.equal(catalogRefused, BASELINE.summary.bundles_catalog_verify_refused);
-  assert.equal(catalogOk, 80);
-  assert.equal(catalogRefused, 14);
+  assert.equal(catalogOk, 90);
+  assert.equal(catalogRefused, 4);
 });
 
 test("baseline pins all 26 examples by target, profile, and command", () => {
@@ -320,10 +320,14 @@ test("baseline pins all 26 examples by target, profile, and command", () => {
 
   const tmp = mkdtempSync(join(tmpdir(), "zl-baseline-ex-"));
   try {
+    const resolveExampleHex = (exDir: string, archSubdir: string, filename: string): string => {
+      const v2 = join(exDir, "src", archSubdir, filename);
+      return existsSync(join(ROOT, v2)) ? v2 : join(exDir, filename);
+    };
     for (const entry of BASELINE.examples) {
       const dir = join("examples", entry.name);
       if (entry.kind === "wasm32") {
-        const hexPath = join(dir, "ocean.hex");
+        const hexPath = resolveExampleHex(dir, "wasm32", "ocean.hex");
         const wasmPath = join(dir, "ocean.wasm");
         assert.deepEqual(
           outcomeOf(["fmt", "--target", entry.target, "--file", hexPath, "--check"]),
@@ -351,7 +355,7 @@ test("baseline pins all 26 examples by target, profile, and command", () => {
           `${entry.name} verify-wasm-leaf drifted`,
         );
       } else if (entry.kind === "composed-caller") {
-        const callerPath = join(dir, "caller.hex");
+        const callerPath = resolveExampleHex(dir, "x86_64", "caller.hex");
         for (const [profile, expected] of Object.entries(entry.commands.verify_leaf_by_profile)) {
           const got = offsetOutcomeOf([
             "verify-leaf",
@@ -366,7 +370,7 @@ test("baseline pins all 26 examples by target, profile, and command", () => {
           assert.deepEqual(got, expected, `${entry.name} verify-leaf (${profile}) drifted`);
         }
       } else {
-        const hexPath = join(dir, `${entry.name}.hex`);
+        const hexPath = resolveExampleHex(dir, "x86_64", `${entry.name}.hex`);
         const binPath = join(tmp, `${entry.name}.bin`);
         const packed = invokeZero(["pack", "--file", hexPath, "--out", binPath]);
         assert.equal(packed.status, 0, `${entry.name} pack failed: ${packed.stderr}`);

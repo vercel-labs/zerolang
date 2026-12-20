@@ -41,7 +41,7 @@ function makeTempDir(prefix: string): string {
 
 test("hex-index commands stay hidden without opt-in and appear in --help with --experimental=hex-index", () => {
   for (const cmd of ["index", "search", "slice"]) {
-    const res = runCli([cmd, "--file", "examples/ls/ls.hex"]);
+    const res = runCli([cmd, "--file", "examples/ls/src/x86_64/ls.hex"]);
     assert.equal(res.status, 2, `${cmd} without experimental flag exits 2`);
     assert.equal(res.stdout, "");
     const err = JSON.parse(res.stderr) as { ok: boolean; error: string; command: string };
@@ -118,7 +118,7 @@ test("--experimental=hex-index works before/after command, in env, and stamps ex
 // ---------------------------------------------------------------------------
 
 test("zero index indexes x86-64 multi-routine ELF files (ls.hex and ocean.hex) with call graph and syscalls", () => {
-  const lsRes = runCli(["--experimental=hex-index", "index", "--file", "examples/ls/ls.hex"]);
+  const lsRes = runCli(["--experimental=hex-index", "index", "--file", "examples/ls/src/x86_64/ls.hex"]);
   assert.equal(lsRes.status, 0, lsRes.stderr);
   const ls = JSON.parse(lsRes.stdout) as {
     ok: boolean;
@@ -158,7 +158,7 @@ test("zero index indexes x86-64 multi-routine ELF files (ls.hex and ocean.hex) w
   assert.ok(openDir.callers.includes("_start"));
   assert.ok(openDir.syscalls.some((s) => s.name === "openat" && s.number === 257));
 
-  const oceanRes = runCli(["--experimental=hex-index", "index", "--file", "examples/ocean/ocean.hex", "--compact"]);
+  const oceanRes = runCli(["--experimental=hex-index", "index", "--file", "examples/ocean/src/x86_64/ocean.hex", "--compact"]);
   assert.equal(oceanRes.status, 0, oceanRes.stderr);
   assert.equal(oceanRes.stdout.trimEnd().includes("\n"), false, "--compact emits one line");
   const ocean = JSON.parse(oceanRes.stdout) as {
@@ -262,7 +262,7 @@ test("zero index indexes wasm32 modules (ocean-wasm), standalone streams, and WA
     "--experimental=hex-index",
     "index",
     "--file",
-    "examples/ocean-wasm/ocean.hex",
+    "examples/ocean-wasm/src/wasm32/ocean.hex",
     "--target",
     "wasm32",
   ]);
@@ -374,13 +374,13 @@ test("zero index fails closed on undecodable bytes, target mismatch, and symlink
   assert.equal((JSON.parse(badWasmRes.stdout) as { ok: boolean }).ok, false);
 
   // Target mismatch on ELF64 header.
-  const mismatch = runCli(["--experimental=hex-index", "index", "--file", "examples/ls/ls.hex", "--target", "arm64"]);
+  const mismatch = runCli(["--experimental=hex-index", "index", "--file", "examples/ls/src/x86_64/ls.hex", "--target", "arm64"]);
   assert.equal(mismatch.status, 1);
   assert.equal((JSON.parse(mismatch.stdout) as { code: string }).code, "target-mismatch");
 
   // Symlink refused.
   const linkPath = join(dir, "link.hex");
-  symlinkSync(join(ROOT, "examples/ls/ls.hex"), linkPath);
+  symlinkSync(join(ROOT, "examples/ls/src/x86_64/ls.hex"), linkPath);
   const symRes = runCli(["--experimental=hex-index", "index", "--file", linkPath]);
   assert.equal(symRes.status, 2);
 });
@@ -391,7 +391,7 @@ test("zero index fails closed on undecodable bytes, target mismatch, and symlink
 
 test("zero search finds syscalls, mnemonics, bytes, registers, callers, callees, and comments across architectures", () => {
   // x86-64 syscall + routine caller search.
-  const scRes = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/ls.hex", "--syscall", "openat"]);
+  const scRes = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/src/x86_64/ls.hex", "--syscall", "openat"]);
   assert.equal(scRes.status, 0, scRes.stderr);
   const sc = JSON.parse(scRes.stdout) as { ok: boolean; totalMatches: number; matches: Array<{ routine: string; mnemonic: string }> };
   assert.equal(sc.ok, true);
@@ -399,13 +399,13 @@ test("zero search finds syscalls, mnemonics, bytes, registers, callers, callees,
   assert.ok(sc.matches.some((m) => m.routine === "open_dir" && m.mnemonic === "syscall"));
 
   // x86-64 callers of sys_mmap in ocean.hex.
-  const callsRes = runCli(["--experimental=hex-index", "search", "--file", "examples/ocean/ocean.hex", "--calls", "sys_mmap"]);
+  const callsRes = runCli(["--experimental=hex-index", "search", "--file", "examples/ocean/src/x86_64/ocean.hex", "--calls", "sys_mmap"]);
   assert.equal(callsRes.status, 0, callsRes.stderr);
   const calls = JSON.parse(callsRes.stdout) as { matches: Array<{ routine: string }> };
   assert.ok(calls.matches.some((m) => m.routine === "ocean_main"));
 
   // x86-64 exact byte search (`0f 05`).
-  const bytesRes = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/ls.hex", "--bytes", "0f 05", "--limit", "3"]);
+  const bytesRes = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/src/x86_64/ls.hex", "--bytes", "0f 05", "--limit", "3"]);
   assert.equal(bytesRes.status, 0, bytesRes.stderr);
   const bytesOut = JSON.parse(bytesRes.stdout) as { totalMatches: number; returned: number; truncated: boolean };
   assert.ok(bytesOut.totalMatches > 3);
@@ -435,7 +435,7 @@ test("zero search finds syscalls, mnemonics, bytes, registers, callers, callees,
     "--experimental=hex-index",
     "search",
     "--file",
-    "examples/ocean-wasm/ocean.hex",
+    "examples/ocean-wasm/src/wasm32/ocean.hex",
     "--target",
     "wasm32",
     "--label",
@@ -449,11 +449,11 @@ test("zero search finds syscalls, mnemonics, bytes, registers, callers, callees,
   assert.equal(wasmOut.matches[0]!.routine, "sincos");
 
   // Negative: no filter -> exit 2.
-  const noFilter = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/ls.hex"]);
+  const noFilter = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/src/x86_64/ls.hex"]);
   assert.equal(noFilter.status, 2);
 
   // Negative: bad --bytes -> exit 2.
-  const badBytes = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/ls.hex", "--bytes", "zz"]);
+  const badBytes = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/src/x86_64/ls.hex", "--bytes", "zz"]);
   assert.equal(badBytes.status, 2);
 });
 
@@ -462,14 +462,14 @@ test("zero search finds syscalls, mnemonics, bytes, registers, callers, callees,
 // ---------------------------------------------------------------------------
 
 test("zero slice extracts routine, label, line range, and byte range without modifying bytes", () => {
-  const beforeHash = sha256File(join(ROOT, "examples/ocean/ocean.hex"));
+  const beforeHash = sha256File(join(ROOT, "examples/ocean/src/x86_64/ocean.hex"));
 
   // Slice by routine with disassembly.
   const rRes = runCli([
     "--experimental=hex-index",
     "slice",
     "--file",
-    "examples/ocean/ocean.hex",
+    "examples/ocean/src/x86_64/ocean.hex",
     "--routine",
     "sys_mmap",
     "--with-disasm",
@@ -493,7 +493,7 @@ test("zero slice extracts routine, label, line range, and byte range without mod
     "--experimental=hex-index",
     "slice",
     "--file",
-    "examples/ocean/ocean.hex",
+    "examples/ocean/src/x86_64/ocean.hex",
     "--routine",
     "sys_mmap",
     "--raw",
@@ -506,7 +506,7 @@ test("zero slice extracts routine, label, line range, and byte range without mod
     "--experimental=hex-index",
     "slice",
     "--file",
-    "examples/ocean-wasm/ocean.hex",
+    "examples/ocean-wasm/src/wasm32/ocean.hex",
     "--target",
     "wasm32",
     "--routine",
@@ -549,7 +549,7 @@ test("zero slice extracts routine, label, line range, and byte range without mod
   assert.match((JSON.parse(aLabel.stdout) as { text: string }).text, /ret/);
 
   // Negative: missing routine -> exit 1.
-  const missing = runCli(["--experimental=hex-index", "slice", "--file", "examples/ocean/ocean.hex", "--routine", "no_such_fn"]);
+  const missing = runCli(["--experimental=hex-index", "slice", "--file", "examples/ocean/src/x86_64/ocean.hex", "--routine", "no_such_fn"]);
   assert.equal(missing.status, 1);
   assert.equal((JSON.parse(missing.stdout) as { code: string }).code, "routine-not-found");
 
@@ -558,7 +558,7 @@ test("zero slice extracts routine, label, line range, and byte range without mod
     "--experimental=hex-index",
     "slice",
     "--file",
-    "examples/ocean/ocean.hex",
+    "examples/ocean/src/x86_64/ocean.hex",
     "--routine",
     "sys_mmap",
     "--lines",
@@ -567,7 +567,7 @@ test("zero slice extracts routine, label, line range, and byte range without mod
   assert.equal(multiSel.status, 2);
 
   // Verify no byte was written or moved.
-  assert.equal(sha256File(join(ROOT, "examples/ocean/ocean.hex")), beforeHash);
+  assert.equal(sha256File(join(ROOT, "examples/ocean/src/x86_64/ocean.hex")), beforeHash);
 });
 
 // ---------------------------------------------------------------------------
@@ -794,7 +794,7 @@ test("verify-leaf, verify-elf, validate-wasm, and verify-wasm-leaf honor --scope
     "--experimental=hex-index",
     "validate-wasm",
     "--file",
-    "examples/ocean-wasm/ocean.hex",
+    "examples/ocean-wasm/src/wasm32/ocean.hex",
     "--scope",
     "prepare",
   ]);
@@ -1096,7 +1096,7 @@ test("review regression 1: byte-range scopes exclude out-of-range offsets on an 
 
 test("review regression 2: combining --bytes with --mnemonic, --reg, or --syscall enforces logical AND", () => {
   // All `0f 05` bytes in ls.hex vs those specifically invoking `openat`.
-  const allSyscalls = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/ls.hex", "--bytes", "0f 05"]);
+  const allSyscalls = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/src/x86_64/ls.hex", "--bytes", "0f 05"]);
   assert.equal(allSyscalls.status, 0, allSyscalls.stderr);
   const allCount = (JSON.parse(allSyscalls.stdout) as { totalMatches: number }).totalMatches;
   assert.ok(allCount > 2);
@@ -1105,7 +1105,7 @@ test("review regression 2: combining --bytes with --mnemonic, --reg, or --syscal
     "--experimental=hex-index",
     "search",
     "--file",
-    "examples/ls/ls.hex",
+    "examples/ls/src/x86_64/ls.hex",
     "--bytes",
     "0f 05",
     "--syscall",
@@ -1124,7 +1124,7 @@ test("review regression 2: combining --bytes with --mnemonic, --reg, or --syscal
     "--experimental=hex-index",
     "search",
     "--file",
-    "examples/ls/ls.hex",
+    "examples/ls/src/x86_64/ls.hex",
     "--bytes",
     "0f 05",
     "--mnemonic",

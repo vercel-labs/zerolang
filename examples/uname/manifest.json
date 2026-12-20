@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "program",
+  "id": "examples/uname",
+  "version": "0.0.0",
+  "files": {
+    "intent.md": "sha256:62ab36aa0e980ac6762c7ca05b95b95c4e5b0220d2beccc07e5408cd3caadf88",
+    "src/x86_64/uname.hex": "sha256:058a92df4dddf4732a667ca145d26b7b25ee8f2b2ca015061c304142ba4ce4d5",
+    "tests/uname.test.ts": "sha256:df87726f9e919f80d553e5dbbd6f2865cf7bb669d580f177b888593549215099"
+  },
+  "bundle_digest": "sha256:d9e139f8c42df447399469cd5c997ef848d02071cfc2ed13b67876e9f1f8a0c7"
+}
