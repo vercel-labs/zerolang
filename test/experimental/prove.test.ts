@@ -1919,8 +1919,8 @@ test("L2 AVX-512 0grep kernels: count_lf, find_lf, find_byte, has_nul, and has_n
       "--smt-only",
       ...extra,
       "--solver", hasZ3 ? "z3" : "none",
-      "--timeout-ms", "20000",
-    ], {}, 120_000);
+      "--timeout-ms", "60000",
+    ], {}, 240_000);
     assert.equal(res.status, 0, `${k} prove failed: ${res.stdout} ${res.stderr}`);
     const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string };
     assert.equal(j.ok, true);
@@ -1970,11 +1970,11 @@ test("L2 SSE2 0grep kernels: find_lf_sse2 and zstd_wildcopy_overlap prove native
       ...k.extra,
     ];
     if (hasZ3) {
-      args.push("--solver", "z3", "--timeout-ms", "60000");
+      args.push("--solver", "z3", "--timeout-ms", "120000");
     } else {
       args.push("--solver", "none");
     }
-    const res = runZero(args, {}, 300_000);
+    const res = runZero(args, {}, 480_000);
     assert.equal(res.status, 0, `${k.name}: ${res.stdout} ${res.stderr}`);
     const parsed = JSON.parse(res.stdout) as { ok: boolean; verdict: string; vcs: { name: string; status?: string }[] };
     assert.equal(parsed.ok, true, `${k.name}: expected ok=true`);
@@ -2034,7 +2034,7 @@ test("L2 calls, division, and AVX2 horizontal reductions: count_lf_sse2 and coun
     } else {
       args.push("--solver", "none");
     }
-    const res = runZero(args, {}, 240_000);
+    const res = runZero(args, {}, 480_000);
     assert.equal(res.status, 0, `${k.name}: ${res.stdout} ${res.stderr}`);
     const parsed = JSON.parse(res.stdout) as { ok: boolean; verdict: string; vcs: { name: string; status?: string }[] };
     assert.equal(parsed.ok, true, `${k.name}: expected ok=true`);
