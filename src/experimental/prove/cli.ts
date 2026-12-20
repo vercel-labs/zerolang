@@ -25,7 +25,15 @@ import { parseProofHints, type ProofHints } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
 import { emitWasm32ProofVcs } from "./smt-wasm32.ts";
 import { emitX64ProofVcs } from "./smt-x64.ts";
-import { clampSolverTimeout, resolveSolver, runSmt2, type SolverChoice } from "./solver.ts";
+import {
+  clampSolverTimeout,
+  computeQuerySetDigest,
+  resolveSolver,
+  solveVcBatchWithEvidence,
+  type ReductionStatus,
+  type SolvedQueryRecord,
+  type SolverChoice,
+} from "./solver.ts";
 import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP } from "./types.ts";
 
 const EXIT_OK = 0;
@@ -595,7 +603,16 @@ function runProve(args: readonly string[]): ExperimentalResult {
   const specSha256 = sha256Utf8(specFile.text);
 
   if (solverChoice === "none") {
-    const vcSummary = emitted.vcs.map((v) => ({ name: v.name, kind: v.kind, status: "emitted", ms: 0, sha256: v.sha256 }));
+    const vcSummary = emitted.vcs.map((v) => ({
+      name: v.name,
+      kind: v.kind,
+      status: "emitted",
+      ms: 0,
+      sha256: v.sha256,
+      reduction_checked: false,
+      reduction_status: "none" as ReductionStatus,
+      solved_query_digests: [] as string[],
+    }));
     return jsonOut(
       EXIT_OK,
       JSON.stringify({
@@ -609,9 +626,11 @@ function runProve(args: readonly string[]): ExperimentalResult {
         spec_sha256: specSha256,
         hints_sha256: hintsSha256,
         vc_set_sha256: emitted.vcSetSha256,
+        solved_query_set_sha256: null,
         solver: "none",
         solver_version: null,
         vcs: vcSummary,
+        solved_queries: [] as SolvedQueryRecord[],
       }),
     );
   }
@@ -621,48 +640,50 @@ function runProve(args: readonly string[]): ExperimentalResult {
     return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: resolved.code, message: resolved.message }));
   }
 
-  const vcReports: { name: string; kind: string; status: string; ms: number; sha256: string; detail?: string }[] = [];
-  let verdict = "PROVED";
-  let code = "ok";
-  for (let i = 0; i < emitted.vcs.length; i++) {
-    const vc = emitted.vcs[i] as (typeof emitted.vcs)[number];
-    let r = vc.kind === "proof" && vc.qfSmt2 !== undefined ? runSmt2(resolved.solver, vc.qfSmt2, timeoutMs) : null;
-    if (r === null || r.status !== "unsat") {
-      r = runSmt2(resolved.solver, vc.smt2, timeoutMs);
-    }
-    vcReports.push({ name: vc.name, kind: vc.kind, status: r.status, ms: r.ms, sha256: vc.sha256, detail: r.status === "unsat" || r.status === "sat" ? undefined : r.detail });
-    if (vc.kind === "non_vacuity") {
-      if (r.status === "unsat") {
-        verdict = "VACUOUS";
-        code = "prove-vacuous";
-        break;
-      }
-      if (r.status !== "sat") {
-        verdict = "UNKNOWN";
-        code = "prove-unknown";
-        break;
-      }
-    } else {
-      if (r.status === "sat") {
-        verdict = "REFUTED";
-        code = "prove-refuted";
-        break;
-      }
-      if (r.status !== "unsat") {
-        verdict = "UNKNOWN";
-        code = "prove-unknown";
-        break;
-      }
-    }
+  const solvedQueries: SolvedQueryRecord[] = [];
+  const batch = solveVcBatchWithEvidence({
+    solver: resolved.solver,
+    vcs: emitted.vcs,
+    timeoutMs,
+    roleScope: "main",
+    calleeTarget: null,
+    evidenceSink: solvedQueries,
+  });
+
+  const vcReports: {
+    name: string;
+    kind: string;
+    status: string;
+    ms: number;
+    sha256: string;
+    reduction_checked: boolean;
+    reduction_status: ReductionStatus;
+    solved_query_digests: string[];
+    detail?: string;
+  }[] = [];
+  for (let i = 0; i < batch.vcResults.length; i++) {
+    const entry = batch.vcResults[i] as (typeof batch.vcResults)[number];
+    const r = entry.result;
+    vcReports.push({
+      name: entry.name,
+      kind: entry.kind,
+      status: r.status,
+      ms: r.ms,
+      sha256: entry.sha256,
+      reduction_checked: r.reductionChecked,
+      reduction_status: r.reductionStatus,
+      solved_query_digests: r.solvedQueryDigests,
+      detail: r.status === "unsat" || r.status === "sat" ? undefined : r.detail,
+    });
   }
 
-  const ok = verdict === "PROVED";
+  const solvedQuerySetSha256 = computeQuerySetDigest(solvedQueries);
   return jsonOut(
-    ok ? EXIT_OK : EXIT_REFUSED,
+    batch.ok ? EXIT_OK : EXIT_REFUSED,
     JSON.stringify({
-      ok,
-      verdict,
-      code,
+      ok: batch.ok,
+      verdict: batch.verdict,
+      code: batch.code,
       profile: profile.id,
       code_bytes: routineBytes.length,
       insn_count: emitted.insnCount,
@@ -670,9 +691,11 @@ function runProve(args: readonly string[]): ExperimentalResult {
       spec_sha256: specSha256,
       hints_sha256: hintsSha256,
       vc_set_sha256: emitted.vcSetSha256,
+      solved_query_set_sha256: solvedQuerySetSha256,
       solver: resolved.solver,
       solver_version: resolved.version,
       vcs: vcReports,
+      solved_queries: solvedQueries,
     }),
   );
 }
