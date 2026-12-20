@@ -697,3 +697,64 @@ test("restoring acceptance files after a failed write or rollback does not follo
   assert.equal(json(rolled).code, "app-symlink");
   assert.equal(statSync(hostTestsFile).mtimeMs, beforeMtime, "external tests file was not written");
 });
+
+test("elf64-pie-arm64 template and zero new --target linux-aarch64 build, verify-elf, execute, and reject mismatched targets", () => {
+  const dir = fresh();
+  const created = runCli(["new", dir, "--target", "linux-aarch64"]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  const report = json(created);
+  assert.equal(report.ok, true);
+  assert.equal(report.template, "elf64-pie-arm64");
+  assert.equal(report.range_id, "leaf_main");
+  assert.equal(report.range_offset, 0x1100);
+  assert.equal(report.range_capacity, 128);
+  assert.equal(report.used_length, 8);
+  assert.equal(report.starter_hex, "e0 03 01 aa c0 03 5f d6");
+
+  // verify-elf passes in default envelope layout.
+  const velf = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir, "--json"]);
+  assert.equal(velf.status, 0, velf.stdout + velf.stderr);
+  const vj = json(velf);
+  assert.equal(vj.ok, true);
+
+  // Execute starter leaf (returns stdin length): empty -> "0\n", "hello" -> "5\n".
+  const rEmpty = runCli(["run-elf", "--elf", join(dir, "app"), "--stdin-hex", "", "--json"]);
+  assert.equal(rEmpty.status, 0, rEmpty.stdout + rEmpty.stderr);
+  assert.equal(Buffer.from(String(json(rEmpty).stdout), "hex").toString("utf8"), "0\n");
+
+  const rHello = runCli(["run-elf", "--elf", join(dir, "app"), "--stdin-hex", "68656c6c6f", "--json"]);
+  assert.equal(rHello.status, 0, rHello.stdout + rHello.stderr);
+  assert.equal(Buffer.from(String(json(rHello).stdout), "hex").toString("utf8"), "5\n");
+
+  // Write a leaf returning -42 (`movn x0, #41; ret`) and run via run-elf + public test cases.
+  const negFiles = writeFiles(
+    "0000: 20 05 80 92 ; movn x0, #41\n0004: c0 03 5f d6 ; ret",
+    JSON.stringify({ cases: [{ name: "neg42", stdin_hex: "", stdout: "-42\n", exit: 0 }] }, null, 2),
+  );
+  const wrote = runCli([
+    "write",
+    "--project", dir,
+    "--range", "leaf_main",
+    "--leaf-file", negFiles.leafFile,
+    "--intent-file", negFiles.intentFile,
+    "--tests-file", negFiles.testsFile,
+  ]);
+  assert.equal(wrote.status, 0, wrote.stdout + wrote.stderr);
+  const rNeg = runCli(["run-elf", "--elf", join(dir, "app"), "--stdin-hex", "", "--json"]);
+  assert.equal(rNeg.status, 0, rNeg.stdout + rNeg.stderr);
+  assert.equal(Buffer.from(String(json(rNeg).stdout), "hex").toString("utf8"), "-42\n");
+
+  // Re-verify whole ELF after write.
+  const velf2 = runCli(["verify-elf", "--elf", join(dir, "app"), "--project", dir, "--json"]);
+  assert.equal(velf2.status, 0, velf2.stdout + velf2.stderr);
+  assert.equal(json(velf2).ok, true);
+
+  // create --template elf64-pie-arm64 works without needing --target, and rejects mismatched --target.
+  const dir2 = fresh();
+  const byTemplate = runCli(["create", dir2, "--template", "elf64-pie-arm64"]);
+  assert.equal(byTemplate.status, 0, byTemplate.stdout + byTemplate.stderr);
+  assert.equal(json(byTemplate).template, "elf64-pie-arm64");
+
+  const mismatched = runCli(["create", fresh(), "--template", "elf64-pie-arm64", "--target", "linux-x86_64"]);
+  assert.equal(mismatched.status, 2);
+});

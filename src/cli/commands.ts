@@ -32,7 +32,7 @@ import {
   trapByteAt,
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
-import { decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
+import { defaultProfileForArch } from "../arch/dispatch.ts";
 import {
   checkReceipt,
   digestBytes,
@@ -98,6 +98,7 @@ import {
 import {
   findTemplate,
   TEMPLATES,
+  templatesForArch,
   templateEnvelope,
   templateHeader,
   templateLeaf,
@@ -119,6 +120,7 @@ import { runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
+import { decodeLeaf } from "../verify/decode-x64.ts";
 import { parseHexInput, type HexLine, type WordOrder } from "../verify/parse-hex.ts";
 import { parseHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { inspectImageEnvelope, type CatalogRange } from "../verify/elf.ts";
@@ -1036,7 +1038,16 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
     };
   }
 
-  const template: Template | null = findTemplate(templateName);
+  let template: Template | null = findTemplate(templateName, archById(target) ?? DEFAULT_ARCH);
+  if (template === null) {
+    for (let i = 0; i < TEMPLATES.length; i++) {
+      const candidate = TEMPLATES[i] as Template;
+      if (candidate.name === templateName) {
+        template = candidate;
+        break;
+      }
+    }
+  }
   if (template === null) {
     const wasmTpl: WasmTemplate | null = findWasmTemplate(templateName);
     if (wasmTpl === null) {
@@ -1095,8 +1106,8 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
       template: wasmTpl.name,
     };
   }
-  if (targetFlag !== null && target !== TARGET) {
-    usageError("--template " + template.name + " targets " + TARGET + "; do not pass --target " + target + " with it");
+  if (targetFlag !== null && target !== template.target) {
+    usageError("--template " + template.name + " targets " + template.target + "; do not pass --target " + target + " with it");
     return { ok: false, status: EXIT_USAGE };
   }
   if (abiFlag !== null) {
@@ -1419,11 +1430,10 @@ function observeCommand(args: Args): number {
     acceptedRanges.push(spec);
   }
   const receiptArch = archById(revision.sealed.receipt.target);
-  const effectiveArch = receiptArch === null ? DEFAULT_ARCH : receiptArch;
   const acceptedProfile = profileForAbi(
     revision.sealed.receipt.abi,
-    effectiveArch,
-  ) ?? defaultProfileForArch(effectiveArch);
+    receiptArch === null ? DEFAULT_ARCH : receiptArch,
+  ) ?? LEAF_PROFILE;
 
   // The same two facts `zero lsp` shows on hover: the decoded instruction boundaries, and
   // the verifier's abstract state before each instruction. The state is solved with this
@@ -1432,18 +1442,16 @@ function observeCommand(args: Args): number {
   // range that holds a catalog placement has no leaf proof of its own, and nothing is
   // claimed for it.
   const instructions: InstructionLine[] = [];
-  if (receiptArch !== null) {
-    const decoded = decodeForArch(receiptArch, bytes);
-    if (decoded.ok) {
-      for (const insn of decoded.insns) {
-        instructions.push({
-          offset: insn.offset,
-          length: insn.length,
-          bytes_hex: insn.bytesHex,
-          op: insn.opName,
-          target: insn.branchTarget,
-        });
-      }
+  const decoded = decodeLeaf(bytes);
+  if (decoded.ok) {
+    for (const insn of decoded.insns) {
+      instructions.push({
+        offset: insn.offset,
+        length: insn.length,
+        bytes_hex: insn.bytesHex,
+        op: insn.opName,
+        target: insn.branchTarget,
+      });
     }
   }
   const report = {
@@ -3114,9 +3122,16 @@ export function runCli(argv: readonly string[]): number {
   // first project needs no flag beyond its directory.
   if (command === "new") {
     if (flagValue(parsed, "template") === null && flagValues(parsed, "range").length === 0) {
-      const first = TEMPLATES[0];
+      const reqTarget = flagValue(parsed, "target");
+      const reqArch = reqTarget !== null ? archById(reqTarget) : DEFAULT_ARCH;
+      const pool = reqArch !== null ? templatesForArch(reqArch) : [];
+      const first = pool[0];
       if (first === undefined) {
-        return usageError("this build ships no template; use zero create --range and --leaf");
+        return usageError(
+          "this build ships no template for target " +
+            String(reqTarget ?? TARGET) +
+            "; use zero create --range and --leaf",
+        );
       }
       parsed.flags.push({ name: "template", value: first.name });
     }

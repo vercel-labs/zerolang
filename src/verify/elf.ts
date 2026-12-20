@@ -202,6 +202,15 @@ export const PIE_CET_ENVELOPE_HEX: string =
 export const PIE_CET_ENVELOPE_SHA256: string =
   "sha256:6e2f047b0780dcbfce2bf120f7ed40868669f12d227ae0705ac934929d5c37fb";
 
+/**
+ * Virtual address of the pinned v1 Linux AArch64 static PIE startup envelope (`ET_DYN`).
+ * The same position-independent 160-byte envelope also runs verbatim at `0x401000` in
+ * `ET_EXEC` images, using only PC-relative `adr` and `bl` with zero relocations.
+ */
+export const ARM64_PIE_ENVELOPE_VA: number = 0x1000;
+export const ARM64_PIE_ENVELOPE_HEX: string = AARCH64_ARCH.envelopeHex;
+export const ARM64_PIE_ENVELOPE_SHA256: string = AARCH64_ARCH.envelopeSha256;
+
 /** Sentinel recorded on raw-range project receipts that carry no ELF64 startup envelope. */
 export const NONE_ENVELOPE_DIGEST: string = "none:unpinned";
 
@@ -384,9 +393,15 @@ export const PIE_CET_ENVELOPE_BYTES: readonly number[] = [
   0xff, 0xc2, 0xbf, 0x01, 0x00, 0x00, 0x00, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0x31, 0xff,
   0xb8, 0xe7, 0x00, 0x00, 0x00, 0x0f, 0x05,
 ];
+export const ARM64_PIE_ENVELOPE_BYTES: readonly number[] = parseHexBytes(ARM64_PIE_ENVELOPE_HEX);
 
 export function isPinnedEnvelopeDigest(value: string): boolean {
-  return value === ENVELOPE_SHA256 || value === PIE_ENVELOPE_SHA256 || value === PIE_CET_ENVELOPE_SHA256;
+  return (
+    value === ENVELOPE_SHA256 ||
+    value === PIE_ENVELOPE_SHA256 ||
+    value === PIE_CET_ENVELOPE_SHA256 ||
+    value === ARM64_PIE_ENVELOPE_SHA256
+  );
 }
 
 export function hasElfMagic(bytes: readonly number[]): boolean {
@@ -476,22 +491,41 @@ type EnvelopePin = {
 };
 
 function envelopePinFor(arch: ArchDescriptor, elfType: number, entry: number | null = null): EnvelopePin | null {
-  if (arch.id !== X86_64_ARCH.id) {
+  if (arch.id === X86_64_ARCH.id) {
+    if (elfType === ET_EXEC) {
+      return { vaddr: ENVELOPE_VA, scratchOffset: 0x1000, bytes: ENVELOPE_BYTES, sha256: ENVELOPE_SHA256 };
+    }
+    if (elfType === ET_DYN) {
+      if (entry === PIE_CET_ENVELOPE_VA) {
+        return {
+          vaddr: PIE_CET_ENVELOPE_VA,
+          scratchOffset: 0x2000,
+          bytes: PIE_CET_ENVELOPE_BYTES,
+          sha256: PIE_CET_ENVELOPE_SHA256,
+        };
+      }
+      return { vaddr: PIE_ENVELOPE_VA, scratchOffset: 0x1000, bytes: PIE_ENVELOPE_BYTES, sha256: PIE_ENVELOPE_SHA256 };
+    }
     return null;
   }
-  if (elfType === ET_EXEC) {
-    return { vaddr: ENVELOPE_VA, scratchOffset: 0x1000, bytes: ENVELOPE_BYTES, sha256: ENVELOPE_SHA256 };
-  }
-  if (elfType === ET_DYN) {
-    if (entry === PIE_CET_ENVELOPE_VA) {
+  if (arch.id === AARCH64_ARCH.id) {
+    if (elfType === ET_EXEC) {
       return {
-        vaddr: PIE_CET_ENVELOPE_VA,
-        scratchOffset: 0x2000,
-        bytes: PIE_CET_ENVELOPE_BYTES,
-        sha256: PIE_CET_ENVELOPE_SHA256,
+        vaddr: AARCH64_ARCH.envelopeVa,
+        scratchOffset: 0x1000,
+        bytes: ARM64_PIE_ENVELOPE_BYTES,
+        sha256: ARM64_PIE_ENVELOPE_SHA256,
       };
     }
-    return { vaddr: PIE_ENVELOPE_VA, scratchOffset: 0x1000, bytes: PIE_ENVELOPE_BYTES, sha256: PIE_ENVELOPE_SHA256 };
+    if (elfType === ET_DYN) {
+      return {
+        vaddr: ARM64_PIE_ENVELOPE_VA,
+        scratchOffset: 0x1000,
+        bytes: ARM64_PIE_ENVELOPE_BYTES,
+        sha256: ARM64_PIE_ENVELOPE_SHA256,
+      };
+    }
+    return null;
   }
   return null;
 }
@@ -500,7 +534,8 @@ function envelopePinsConsistent(): boolean {
   return (
     digest(ENVELOPE_BYTES) === ENVELOPE_SHA256 &&
     digest(PIE_ENVELOPE_BYTES) === PIE_ENVELOPE_SHA256 &&
-    digest(PIE_CET_ENVELOPE_BYTES) === PIE_CET_ENVELOPE_SHA256
+    digest(PIE_CET_ENVELOPE_BYTES) === PIE_CET_ENVELOPE_SHA256 &&
+    digest(ARM64_PIE_ENVELOPE_BYTES) === ARM64_PIE_ENVELOPE_SHA256
   );
 }
 
@@ -665,30 +700,25 @@ export function inspectImageEnvelope(image: readonly number[]): ImageEnvelopeChe
   const type = readU16(image, 16);
   const machine = readU16(image, 18);
   const version = readU32(image, 20);
-  if (machine === AARCH64_ARCH.elfMachine && version === 1) {
-    return {
-      kind: "invalid",
-      ok: false,
-      code: "elf-envelope",
-      message: "no pinned startup envelope is defined for aarch64",
-      offset: 18,
-      actualDigest: null,
-      expectedDigest: null,
-    };
+  let arch: ArchDescriptor | null = null;
+  if (machine === X86_64_ARCH.elfMachine) {
+    arch = X86_64_ARCH;
+  } else if (machine === AARCH64_ARCH.elfMachine) {
+    arch = AARCH64_ARCH;
   }
-  if (machine !== DEFAULT_ARCH.elfMachine || version !== 1) {
+  if (arch === null || version !== 1) {
     return {
       kind: "invalid",
       ok: false,
       code: "elf-malformed",
-      message: "the ELF64 header is not x86_64 version 1",
+      message: "the ELF64 header is not a supported architecture (x86_64 or aarch64) version 1",
       offset: 18,
       actualDigest: null,
       expectedDigest: null,
     };
   }
   const entry = readU64(image, 24);
-  const pin = envelopePinFor(X86_64_ARCH, type, entry);
+  const pin = envelopePinFor(arch, type, entry);
   if (pin === null) {
     return {
       kind: "invalid",
