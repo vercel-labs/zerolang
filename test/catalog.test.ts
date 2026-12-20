@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -896,4 +896,28 @@ test("legacy catalog bundles carrying x86_64/code.bin pass if byte-identical to 
   const badRes = runCli(["catalog", "validate", "--dir", dir, "--json"]);
   assert.equal(badRes.status, 1, badRes.stdout + badRes.stderr);
   assert.equal((JSON.parse(badRes.stdout) as CatalogReport).code, "catalog-digest-mismatch");
+});
+
+test("unmanifested on-disk x86_64/rodata.bin must match x86_64/rodata.hex or fail closed", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-rodata-bin-"));
+  try {
+    cpSync(join(ROOT, "catalog/img/linear_to_srgb@0.0.0"), dir, { recursive: true });
+    const decoded = readHexFile(join(dir, "x86_64", "rodata.hex"));
+
+    // Matching unmanifested rodata.bin passes.
+    writeFileSync(join(dir, "x86_64", "rodata.bin"), decoded);
+    const okRes = runCli(["catalog", "validate", "--dir", dir, "--json"]);
+    assert.equal(okRes.status, 0, okRes.stdout + okRes.stderr);
+    assert.equal((JSON.parse(okRes.stdout) as CatalogReport).ok, true);
+
+    // Mismatched unmanifested rodata.bin fails closed with catalog-digest-mismatch.
+    const bad = Buffer.from(decoded);
+    bad[0] = (bad[0] as number) ^ 0xff;
+    writeFileSync(join(dir, "x86_64", "rodata.bin"), bad);
+    const badRes = runCli(["catalog", "validate", "--dir", dir, "--json"]);
+    assert.equal(badRes.status, 1, badRes.stdout + badRes.stderr);
+    assert.equal((JSON.parse(badRes.stdout) as CatalogReport).code, "catalog-digest-mismatch");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

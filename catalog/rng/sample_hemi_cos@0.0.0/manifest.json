@@ -9,7 +9,7 @@
     "x86_64/code.hex": "sha256:d78f90c3ae5dbbc7bdaf4383a348675659a08c6e60a2a30b5349dc5230cd6dbf",
     "x86_64/convention.md": "sha256:16ae1ac4b3b6d8fce6f6da40b517a8fb893b1ab9a7c283213a5803ea8359f69e",
     "x86_64/proof-card.md": "sha256:8b80ddab6086fd295a74ab2196ff1e64a17356c28f5d44ab6fbd7bcfb49f8a10",
-    "x86_64/rodata.hex": "sha256:17c1233f1cd259827cf78c20acc79e64c377b78c597c3069a4bf49dbae4dce43"
+    "x86_64/rodata.hex": "sha256:76178d65e33d1d04e212d911dfdaabcb59e8b8ea4b677c54adb92e79d58b0139"
   },
-  "bundle_digest": "sha256:81277840b7a2d02103738af5879dc57bb77ee6956fc0c07b203bdc6d7afbbf4c"
+  "bundle_digest": "sha256:28a35054c51ca0ecdbe44e693e92fcdc1721b42c8993cd20b3a506bd37c147a2"
 }

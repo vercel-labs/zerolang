@@ -406,6 +406,17 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
       });
     }
   }
+  if (decodedRodataHex !== null && loadedRodataBin === null) {
+    const diskRodataBin = join(dirPath, arch.rodataBin);
+    if (existsSync(diskRodataBin)) {
+      const loaded = readContainedRegularFile(rootReal, diskRodataBin);
+      if (loaded.ok === false) {
+        issues.push({ path: "files." + arch.rodataBin, message: loaded.message });
+      } else {
+        loadedRodataBin = loaded.data;
+      }
+    }
+  }
   if (decodedRodataHex !== null && loadedRodataBin !== null) {
     let same = decodedRodataHex.length === loadedRodataBin.length;
     if (same) {
