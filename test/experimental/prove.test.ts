@@ -1965,9 +1965,11 @@ test("prove CLI requires verifyLeaf to pass under --profile (default zerolang-fu
 });
 
 test("soundness 3: SMT encoding refuses specs that divide or take remainder by zero", () => {
+  const requireZ3 = process.env.ZERO_REQUIRE_Z3 === "1";
   const solver = resolveSolver("z3");
-  assert.equal(solver.ok, true, "z3 must be available");
-  if (!solver.ok) return;
+  if (requireZ3 && !solver.ok) {
+    assert.fail(`ZERO_REQUIRE_Z3=1 is set, but z3 is unavailable: ${solver.message}`);
+  }
 
   // 1. `mov rax, -1; ret` must NOT prove `r == udiv(x, 0)` (SMT bvudiv(_, 0) = all-ones trap).
   {
@@ -1993,13 +1995,20 @@ test("soundness 3: SMT encoding refuses specs that divide or take remainder by z
     const vcsRes = emitX64ProofVcs(bytes, specRes.spec, null);
     assert.equal(vcsRes.ok, true);
     if (!vcsRes.ok) return;
-    let allProofUnsat = true;
-    for (const vc of vcsRes.vcs) {
-      if (vc.kind !== "proof") continue;
-      const r = runSmt2(solver.solver, vc.smt2, 5000);
-      if (r.status !== "unsat") allProofUnsat = false;
+    assert.equal(
+      vcsRes.vcs.some((vc) => vc.kind === "proof" && vc.smt2.includes("(not (= #x0000000000000000 #x0000000000000000))")),
+      true,
+      "udiv by zero must conjoin a non-zero divisor obligation into the proof VC",
+    );
+    if (solver.ok) {
+      let allProofUnsat = true;
+      for (const vc of vcsRes.vcs) {
+        if (vc.kind !== "proof") continue;
+        const r = runSmt2(solver.solver, vc.smt2, 5000);
+        if (r.status !== "unsat") allProofUnsat = false;
+      }
+      assert.equal(allProofUnsat, false, "spec dividing by zero must not be proved");
     }
-    assert.equal(allProofUnsat, false, "spec dividing by zero must not be proved");
   }
 
   // 2. `mov rax, rdi; ret` must NOT prove `r == urem(x, 0)` (SMT bvurem(x, 0) = x trap).
@@ -2026,13 +2035,20 @@ test("soundness 3: SMT encoding refuses specs that divide or take remainder by z
     const vcsRes = emitX64ProofVcs(bytes, specRes.spec, null);
     assert.equal(vcsRes.ok, true);
     if (!vcsRes.ok) return;
-    let allProofUnsat = true;
-    for (const vc of vcsRes.vcs) {
-      if (vc.kind !== "proof") continue;
-      const r = runSmt2(solver.solver, vc.smt2, 5000);
-      if (r.status !== "unsat") allProofUnsat = false;
+    assert.equal(
+      vcsRes.vcs.some((vc) => vc.kind === "proof" && vc.smt2.includes("(not (= #x0000000000000000 #x0000000000000000))")),
+      true,
+      "urem by zero must conjoin a non-zero divisor obligation into the proof VC",
+    );
+    if (solver.ok) {
+      let allProofUnsat = true;
+      for (const vc of vcsRes.vcs) {
+        if (vc.kind !== "proof") continue;
+        const r = runSmt2(solver.solver, vc.smt2, 5000);
+        if (r.status !== "unsat") allProofUnsat = false;
+      }
+      assert.equal(allProofUnsat, false, "spec taking remainder by zero must not be proved");
     }
-    assert.equal(allProofUnsat, false, "spec taking remainder by zero must not be proved");
   }
 
   // 3. `requires` containing unguarded division by zero must also be rejected by its safety VC.
@@ -2062,13 +2078,20 @@ test("soundness 3: SMT encoding refuses specs that divide or take remainder by z
     const vcsRes = emitX64ProofVcs(bytes, specRes.spec, null);
     assert.equal(vcsRes.ok, true);
     if (!vcsRes.ok) return;
-    let allProofUnsat = true;
-    for (const vc of vcsRes.vcs) {
-      if (vc.kind !== "proof") continue;
-      const r = runSmt2(solver.solver, vc.smt2, 5000);
-      if (r.status !== "unsat") allProofUnsat = false;
+    assert.equal(
+      vcsRes.vcs.some((vc) => vc.kind === "proof" && vc.name.includes("requires_0_div_zero")),
+      true,
+      "requires with unguarded udiv must emit a div-zero safety VC",
+    );
+    if (solver.ok) {
+      let allProofUnsat = true;
+      for (const vc of vcsRes.vcs) {
+        if (vc.kind !== "proof") continue;
+        const r = runSmt2(solver.solver, vc.smt2, 5000);
+        if (r.status !== "unsat") allProofUnsat = false;
+      }
+      assert.equal(allProofUnsat, false, "requires with unguarded divisor y must fail div-zero safety VC");
     }
-    assert.equal(allProofUnsat, false, "requires with unguarded divisor y must fail div-zero safety VC");
   }
 
   // 4. Positive: guarded division (`ite(y == 0, 0, udiv(0, y))`) still proves cleanly!
@@ -2100,9 +2123,11 @@ test("soundness 3: SMT encoding refuses specs that divide or take remainder by z
     const vcsRes = emitX64ProofVcs(bytes, specRes.spec, null);
     assert.equal(vcsRes.ok, true);
     if (!vcsRes.ok) return;
-    for (const vc of vcsRes.vcs) {
-      const r = runSmt2(solver.solver, vc.smt2, 5000);
-      assert.equal(r.status, vc.kind === "non_vacuity" ? "sat" : "unsat", vc.name);
+    if (solver.ok) {
+      for (const vc of vcsRes.vcs) {
+        const r = runSmt2(solver.solver, vc.smt2, 5000);
+        assert.equal(r.status, vc.kind === "non_vacuity" ? "sat" : "unsat", vc.name);
+      }
     }
   }
 });

@@ -752,6 +752,35 @@ test("soundness 9: experimental-flag stripping does not consume flag values or l
       assert.equal(afterDash.features.length, 0);
       assert.equal(afterDash.argv[afterDash.argv.length - 1], "--experimental=prove");
     }
+
+    // Boolean flags like --require-padded and --no-simd must NOT swallow a following --experimental=...
+    for (const boolFlag of ["--require-padded", "--no-simd", "--require-guard-gaps"]) {
+      const afterBool = prepareExperimental(
+        ["node", "src/cli.ts", "validate-wasm", "--wasm", "a.wasm", boolFlag, "--experimental=hex-index"],
+        undefined,
+        EXPERIMENTAL_FEATURES,
+      );
+      assert.equal(afterBool.ok, true, `${boolFlag} followed by --experimental=hex-index`);
+      if (afterBool.ok) {
+        assert.deepEqual(
+          afterBool.features.map((f) => f.name),
+          ["hex-index"],
+          `${boolFlag} must not swallow --experimental=hex-index`,
+        );
+      }
+    }
+
+    // Value-taking --profile must preserve its value token even if it looks like --experimental=...
+    const afterProfile = prepareExperimental(
+      ["node", "src/cli.ts", "verify-leaf", "--profile", "--experimental=prove", "--hex", "c3"],
+      undefined,
+      EXPERIMENTAL_FEATURES,
+    );
+    assert.equal(afterProfile.ok, true);
+    if (afterProfile.ok) {
+      assert.equal(afterProfile.features.length, 0);
+      assert.equal(afterProfile.argv.includes("--experimental=prove"), true);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
