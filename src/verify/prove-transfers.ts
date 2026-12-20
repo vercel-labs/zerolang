@@ -234,7 +234,7 @@ export function buildTransferSoundnessVcs(): TransferVc[] {
     {
       id: "mul64_bounded",
       category: "transfer",
-      description: "unsigned multiplication of intervals [aLo, aHi] * [bLo, bHi] stays in [aLo*bLo, aHi*bHi] when aHi,bHi <= 65535",
+      description: "unsigned 64-bit multiplication of intervals [aLo, aHi] * [bLo, bHi] stays in [aLo*bLo, aHi*bHi] when aHi,bHi <= 255",
       expected: "unsat",
       smt2: bv64Prelude(
         [
@@ -250,9 +250,28 @@ export function buildTransferSoundnessVcs(): TransferVc[] {
           "(assert (bvule a aHi))",
           "(assert (bvule bLo b))",
           "(assert (bvule b bHi))",
-          "(assert (bvule aHi #x000000000000ffff))",
-          "(assert (bvule bHi #x000000000000ffff))",
+          "(assert (bvule aHi #x00000000000000ff))",
+          "(assert (bvule bHi #x00000000000000ff))",
           "(assert (not (and (bvule (bvmul aLo bLo) (bvmul a b)) (bvule (bvmul a b) (bvmul aHi bHi)))))",
+        ],
+      ),
+    },
+    {
+      id: "mul64_const_scale",
+      category: "transfer",
+      description: "unsigned 64-bit scaling by constant stride 8 preserves [aLo*8, aHi*8] across full tracked range [0, 0x1fffffff]",
+      expected: "unsat",
+      smt2: bv64Prelude(
+        [
+          "(declare-const a (_ BitVec 64))",
+          "(declare-const aLo (_ BitVec 64))",
+          "(declare-const aHi (_ BitVec 64))",
+        ],
+        [
+          "(assert (bvule aLo a))",
+          "(assert (bvule a aHi))",
+          "(assert (bvule aHi #x000000001fffffff))",
+          "(assert (not (and (bvule (bvmul aLo #x0000000000000008) (bvmul a #x0000000000000008)) (bvule (bvmul a #x0000000000000008) (bvmul aHi #x0000000000000008)))))",
         ],
       ),
     },

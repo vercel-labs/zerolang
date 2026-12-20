@@ -31,6 +31,7 @@ import { parseHexInput } from "../verify/parse-hex.ts";
 import { makeIrStepInsnArm64, makeIrStepInsnX64 } from "../verify/transfer-ir.ts";
 import { parseJson } from "./json.ts";
 import { validateContract, type RoutineContract } from "./schema.ts";
+import { resolveSealedRoutinePaths, validateBundleDir } from "./validate.ts";
 import { verifyCatalogBundle, type CatalogVerifyReport } from "./verify.ts";
 
 export type CatalogIrVerifyResult = {
@@ -182,35 +183,19 @@ function irFail(
 
 /** Verifies one catalog bundle directory using the two-tier IR verifier (`src/verify/`). */
 export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
-  let rawContract: string;
-  try {
-    rawContract = readFileSync(join(dirPath, "contract.json"), "utf8");
-  } catch {
-    return irFail("missing-file", "contract.json could not be read");
+  const bundleValidated = validateBundleDir(dirPath);
+  if (bundleValidated.ok === false) {
+    return irFail(bundleValidated.code, bundleValidated.message, bundleValidated.id, bundleValidated.version);
   }
-
-  const parsed = parseJson(rawContract);
-  if (parsed.ok === false) {
-    return irFail("invalid-json", parsed.message);
+  const resolved = resolveSealedRoutinePaths(dirPath);
+  if (resolved.ok === false) {
+    return irFail(resolved.code, resolved.message, bundleValidated.id, bundleValidated.version);
   }
-  const validated = validateContract(parsed.value);
-  if (validated.ok === false) {
-    const first = validated.errors[0];
-    return irFail("invalid-contract", first !== undefined ? `${first.path}: ${first.message}` : "invalid contract");
-  }
-  const contract = validated.value;
+  const contract = resolved.contract;
   const arch = archById(contract.target) ?? DEFAULT_ARCH;
-
-  let rawHex: string;
-  try {
-    rawHex = readFileSync(join(dirPath, arch.codeHexFile), "utf8");
-  } catch {
-    return irFail("missing-file", `${arch.codeHexFile} could not be read`, contract.id, contract.version);
-  }
-
-  const hexParsed = parseHexInput(rawHex);
+  const hexParsed = parseHexInput(resolved.codeHexData.toString("utf8"));
   if (hexParsed.ok === false) {
-    return irFail("hex-parse-error", hexParsed.error.message, contract.id, contract.version);
+    return irFail("bad-hex", hexParsed.error.message, contract.id, contract.version);
   }
   const bytes = hexParsed.bytes;
   if (bytes.length !== contract.code_bytes) {
@@ -251,6 +236,8 @@ export function verifyCatalogBundleIr(dirPath: string): CatalogIrVerifyResult {
       return irFail("rodata-digest-mismatch", `${rodataFile} digest mismatch`, contract.id, contract.version);
     }
   }
+  void parseJson;
+  void validateContract;
 
   const decoded = decodeForArch(arch, bytes);
   if (decoded.ok === false) {

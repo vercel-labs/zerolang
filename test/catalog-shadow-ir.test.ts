@@ -8,10 +8,14 @@
  *     disallowed syscall) agrees between old and IR catalog verifiers.
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+
+import { computeBundleDigest } from "../src/catalog/validate.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
 
 import {
   CATALOG_CUTOVER_KNOWN_GAPS,
@@ -116,10 +120,52 @@ test("step7 catalog shadow mode: newly proved SSE2 and SIMD bundles verify via I
   }
 });
 
-test("step7 catalog shadow mode negative: tampered digest, external call, and raw syscall fail closed identically", () => {
+function resealBundleCode(bundleDir: string, hexText: string): void {
+  const hexPath = join(bundleDir, "x86_64/code.hex");
+  writeFileSync(hexPath, hexText);
+  const parsed = parseHexInput(hexText);
+  assert.equal(parsed.ok, true);
+  const codeSha = "sha256:" + createHash("sha256").update(Uint8Array.from(parsed.bytes)).digest("hex");
+
+  const contractPath = join(bundleDir, "contract.json");
+  const contract = JSON.parse(readFileSync(contractPath, "utf8")) as Record<string, unknown>;
+  contract["code_bytes"] = parsed.bytes.length;
+  contract["code_sha256"] = codeSha;
+  writeFileSync(contractPath, JSON.stringify(contract, null, 2) + "\n");
+
+  const manifestPath = join(bundleDir, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+    files: Record<string, string>;
+    bundle_digest: string;
+  };
+  manifest.files["x86_64/code.hex"] =
+    "sha256:" + createHash("sha256").update(readFileSync(hexPath)).digest("hex");
+  manifest.files["contract.json"] =
+    "sha256:" + createHash("sha256").update(readFileSync(contractPath)).digest("hex");
+  manifest.bundle_digest = computeBundleDigest(
+    Object.entries(manifest.files).map(([path, sha256]) => ({ path, sha256 })),
+  );
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+}
+
+test("step7 catalog shadow mode negative: manifest tamper, digest mismatch, external call, and raw syscall fail closed identically", () => {
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-step7-neg-"));
   try {
-    // 1. Digest tampering on `core/strlen`
+    // 1. Corrupted manifest digest (PR #665 thread PRRT_kwDOSejWrM7Gv43Q)
+    const d0 = join(tmp, "tamper-manifest");
+    cpSync(join(ROOT, "catalog/core/strlen@0.0.0"), d0, { recursive: true });
+    const manifestPath0 = join(d0, "manifest.json");
+    const m0 = JSON.parse(readFileSync(manifestPath0, "utf8")) as { files: Record<string, string> };
+    m0.files["intent.md"] = "sha256:" + "0".repeat(64);
+    writeFileSync(manifestPath0, JSON.stringify(m0, null, 2) + "\n");
+    const r0 = verifyCatalogBundleShadow(d0);
+    assert.equal(r0.oldResult.ok, false);
+    assert.equal(r0.irResult.ok, false);
+    assert.equal(r0.oldResult.code, "catalog-digest-mismatch");
+    assert.equal(r0.irResult.code, "catalog-digest-mismatch");
+    assert.equal(r0.diff, null);
+
+    // 2. Code tampering without updating manifest/contract
     const d1 = join(tmp, "tamper-digest");
     cpSync(join(ROOT, "catalog/core/strlen@0.0.0"), d1, { recursive: true });
     const hexPath1 = join(d1, "x86_64/code.hex");
@@ -127,34 +173,29 @@ test("step7 catalog shadow mode negative: tampered digest, external call, and ra
     const r1 = verifyCatalogBundleShadow(d1);
     assert.equal(r1.oldResult.ok, false);
     assert.equal(r1.irResult.ok, false);
-    assert.equal(r1.irResult.code, "code-digest-mismatch");
+    assert.equal(r1.oldResult.code, r1.irResult.code);
     assert.equal(r1.diff, null);
 
-    // 2. External `call` injection in a self_verified bundle (with matching updated sha256 & length)
+    // 3. Resealed external `call` injection -> must reach opcode policy (`external-call-not-allowed`)
     const d2 = join(tmp, "external-call");
     cpSync(join(ROOT, "catalog/core/strlen@0.0.0"), d2, { recursive: true });
-    const callBytes = "e8 00 00 00 00 c3\n";
-    writeFileSync(join(d2, "x86_64/code.hex"), callBytes);
-    const c2 = JSON.parse(readFileSync(join(d2, "contract.json"), "utf8")) as Record<string, unknown>;
-    c2["code_bytes"] = 6;
-    c2["code_sha256"] = "sha256:e493c9e9f5d30d9be63db57d136270e5e466bf8ff689bc8666a9a7d2b4ffbb2e";
-    writeFileSync(join(d2, "contract.json"), JSON.stringify(c2, null, 2));
+    resealBundleCode(d2, "e8 00 00 00 00 c3\n");
     const r2 = verifyCatalogBundleShadow(d2);
     assert.equal(r2.oldResult.ok, false);
     assert.equal(r2.irResult.ok, false);
+    assert.equal(r2.oldResult.code, "external-call-not-allowed");
+    assert.equal(r2.irResult.code, "external-call-not-allowed");
     assert.equal(r2.diff, null);
 
-    // 3. Raw `syscall` (`0f 05 c3`) inside a `self_verified` bundle
+    // 4. Resealed raw `syscall` (`0f 05 c3`) inside a `self_verified` bundle -> must reach opcode policy (`opcode-not-allowed`)
     const d3 = join(tmp, "raw-syscall");
     cpSync(join(ROOT, "catalog/core/strlen@0.0.0"), d3, { recursive: true });
-    writeFileSync(join(d3, "x86_64/code.hex"), "0f 05 c3\n");
-    const c3 = JSON.parse(readFileSync(join(d3, "contract.json"), "utf8")) as Record<string, unknown>;
-    c3["code_bytes"] = 3;
-    c3["code_sha256"] = "sha256:d15be5693d98156f20b9f6cc2b67c529a1b684dd31c6df19d97f50464ff86891";
-    writeFileSync(join(d3, "contract.json"), JSON.stringify(c3, null, 2));
+    resealBundleCode(d3, "0f 05 c3\n");
     const r3 = verifyCatalogBundleShadow(d3);
     assert.equal(r3.oldResult.ok, false);
     assert.equal(r3.irResult.ok, false);
+    assert.equal(r3.oldResult.code, "opcode-not-allowed");
+    assert.equal(r3.irResult.code, "opcode-not-allowed");
     assert.equal(r3.diff, null);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
