@@ -160,16 +160,29 @@ function readTarget(token: string): Target | null {
 function targetsOf(comment: string, arch: ArchDescriptor = DEFAULT_ARCH): { written: string; target: Target }[] {
   const out: { written: string; target: Target }[] = [];
   const words = tokensOf(comment);
-  let targetIndex = 1;
+  let primaryWritten = "";
   if (arch.id === "linux-aarch64" && words.length > 0) {
     const m = (words[0] as string).toLowerCase();
-    if (m === "cbz" || m === "cbnz") {
-      targetIndex = 2;
-    } else if (m === "tbz" || m === "tbnz") {
-      targetIndex = 3;
+    if (m === "cbz" || m === "cbnz" || m === "tbz" || m === "tbnz") {
+      const wantIdx = m === "tbz" || m === "tbnz" ? 2 : 1;
+      const opStart = comment.indexOf(words[0] as string) + (words[0] as string).length;
+      const semi = comment.indexOf(";", opStart);
+      const opText = (semi >= 0 ? comment.slice(opStart, semi) : comment.slice(opStart)).trim();
+      const parts = opText.split(",");
+      if (parts.length > wantIdx) {
+        const subTokens = tokensOf((parts[wantIdx] as string).trim());
+        if (subTokens.length > 0) {
+          primaryWritten = chop(subTokens[0] as string);
+        }
+      } else if (words.length > wantIdx + 1) {
+        primaryWritten = chop(words[wantIdx + 1] as string);
+      }
+    } else if (words.length > 1) {
+      primaryWritten = chop(words[1] as string);
     }
+  } else if (words.length > 1) {
+    primaryWritten = chop(words[1] as string);
   }
-  const primaryWritten = words.length > targetIndex ? chop(words[targetIndex] as string) : "";
   if (primaryWritten !== "") {
     const target = readTarget(primaryWritten);
     if (target !== null) {
