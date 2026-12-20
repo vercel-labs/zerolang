@@ -5,9 +5,9 @@
   "version": "0.0.0",
   "files": {
     "intent.md": "sha256:36639668a80c99daa4c94e03526179813e597db96c3b1ed6bf4451ee5f4fa83a",
-    "specs/buffer_table_ptr.spec.json": "sha256:8968f1c172cd2005babd5fcd05fe626cadae40c107bcdc1b3716393cef212318",
+    "specs/buffer_table_ptr.spec.json": "sha256:325420aad242e6d8d7fa5248a222518b51eb040ba58833145c6a39c140be9eee",
     "src/wasm32/ocean.hex": "sha256:e7d49f437521dda2496d85bea7ae2a024d3443f77a722c9e64861ce83a754289",
     "tests/ocean-wasm.test.ts": "sha256:866e4ee5467932d29675114896df67c25f4fac31147ad05a55453c99edba2a62"
   },
-  "bundle_digest": "sha256:29b61dd0383f4bbea35e4e3ec7422d829f5d8f15bad1e771650ff6a132074f8c"
+  "bundle_digest": "sha256:59baab1fd1d507444a3865a692ed464aa4a5155a4eb33d0c01af41969aa87a61"
 }
