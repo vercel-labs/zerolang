@@ -16,7 +16,8 @@ editing, receipt authentication, rollback, and catalog validation.
 <Callout title="Platform requirements">
   `verify-leaf`, `profile`, and `catalog validate` run on every supported platform. Steps that
   execute bytes in `guest-exec` (`run-leaf`, `trace-leaf`, and project commands with public cases)
-  require Linux `x86_64` with `guest-exec` placed next to `zero`.
+  require Linux `x86_64` with `guest-exec` placed next to `zero`, or Windows with WSL2 and a Linux
+  `guest-exec` next to `zero.exe`.
 </Callout>
 
 <SpecCard title="CLI exit code contract" badge="JSON stdout" badgeVariant="gray">

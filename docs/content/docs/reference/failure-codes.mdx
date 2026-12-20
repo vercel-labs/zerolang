@@ -182,6 +182,7 @@ caller runs with a contract attached.
 | `debug-arming` | <Num>2</Num> | The kernel refuses the debug registers, so no instruction ran |
 | `fixture-unreadable` | <Num>2</Num> | The fixture directory cannot be read by the helper |
 | `guest-build`, `guest-spawn`, `guest-exec-missing`, `guest-nonsense` | <Num>2</Num> | The helper cannot be built, started, found beside the binary, or understood |
+| `wsl-missing`, `wsl-no-distribution`, `wsl-not-wsl2` | <Num>2</Num> | A Windows host cannot start the Linux guest: WSL2 is not installed, no distribution is installed, or the default distribution runs WSL1 |
 | `namespaces-unavailable`, `isolation-unavailable` | <Num>2</Num> | The host cannot give the guest its namespaces or the isolation it requires |
 | `setup` | <Num>2</Num> | The guest could not be set up, and no guest instruction ran |
 

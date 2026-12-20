@@ -19,6 +19,12 @@ not run.
 The helper needs unprivileged user namespaces. `--allow-no-namespaces` is the opt-out for a host
 that cannot provide them, and `isolation.required` in the report records which way the run went.
 
+`guest-exec` is a Linux program. On Windows, `zero` runs it inside WSL2: it starts the helper
+through `wsl.exe -e`, passes each path in the guest's form (`C:\work` is `/mnt/c/work`), and sets
+the run's directory with `--cd`. A host with WSL2 not installed is refused with `wsl-missing`, a
+host with no distribution with `wsl-no-distribution`, and a default distribution running WSL1 with
+`wsl-not-wsl2`. Each exits 2, and the detail names the command that fixes it.
+
 ## `zero run-leaf` and `zero trace-leaf`
 
 `run-leaf` runs one leaf. `trace-leaf` runs the same guest under single-step tracing and records

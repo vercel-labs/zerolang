@@ -42,7 +42,7 @@ Every release publishes seven `zero` binaries, the static Linux `x86_64` guest h
 | Linux `arm64` (musl) | `zero-linux-musl-arm64` | — | Verifier, profile, catalog, and project metadata commands. Guest commands report missing helper |
 | macOS `arm64` | `zero-darwin-arm64` | — | Verifier, profile, catalog, and project metadata commands. No Linux guest execution |
 | macOS `x64` | `zero-darwin-x64` | — | Verifier, profile, catalog, and project metadata commands. No Linux guest execution |
-| Windows `x64` | `zero-win32-x64.exe` | — | Verifier, profile, catalog, and project metadata commands. Download directly from [Releases](https://github.com/vercel-labs/zerolang/releases) |
+| Windows `x64` | `zero-win32-x64.exe` | — | Verifier, profile, catalog, and project metadata commands. Guest commands run inside WSL2 with a Linux `guest-exec` beside the binary. Download directly from [Releases](https://github.com/vercel-labs/zerolang/releases) |
 
 Manual download and verification on Linux `x86_64`:
 
@@ -58,6 +58,10 @@ install -m 0755 guest-exec-linux-x64 ~/.local/bin/guest-exec
 On macOS, verify digests with `shasum -a 256 --check CHECKSUMS.txt --ignore-missing`. `zero`
 resolves `guest-exec` relative to its own executable directory and never searches the current
 working directory.
+
+On Windows, the guest commands need WSL2 and a Linux `guest-exec` in that same directory as
+`zero.exe`. The release's `guest-exec-linux-x64`, renamed to `guest-exec`, is that helper. A host
+without WSL2 is refused with `wsl-missing` rather than run without a guest.
 
 ## Build from source
 
