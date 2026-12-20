@@ -592,7 +592,21 @@ function readReg(st: SymState, name: string): string | null {
     if (info.part === "full64") return full;
     if (info.part === "low32") return "((_ extract 31 0) " + full + ")";
     if (info.part === "low16") return "((_ extract 15 0) " + full + ")";
-    if (info.part === "low8") return "((_ extract 7 0) " + full + ")";
+    if (info.part === "low8") {
+      // Exact algebraic identity: extract(7, 0, concat(extract(63, 8, old), lo8)) === lo8.
+      const pfx = "(= " + full + " (concat ((_ extract 63 8) ";
+      for (let i = st.ssaDefs.length - 1; i >= 0; i--) {
+        const sd = st.ssaDefs[i] as SsaDef;
+        if (sd.sym === full) {
+          if (sd.def.startsWith(pfx) && sd.def.endsWith("))")) {
+            const closeHi = sd.def.indexOf(") ", pfx.length);
+            if (closeHi > 0) return sd.def.slice(closeHi + 2, sd.def.length - 2);
+          }
+          break;
+        }
+      }
+      return "((_ extract 7 0) " + full + ")";
+    }
     return "((_ extract 15 8) " + full + ")";
   }
   // Support vector lane references in hints: `xmmN_bK` (u8, K=0..15), `xmmN_qK` (u64, K=0..1), `ymmN_qK` (u64, K=0..3).

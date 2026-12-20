@@ -99,6 +99,107 @@ function u64HexToDecimal(hex16: string): string {
 }
 
 /**
+ * Verify via exact S-expression sort inference that every `(bvadd ...)`, `(bvsub ...)`,
+ * `(bvult ...)`, `(bvule ...)`, `(bvugt ...)`, and `(bvuge ...)` in `expr` has strictly
+ * `bv64` operands (never `bv8`), so rewriting them to `uadd64`/`usub64`/`<`/`<=`/`>`/`>=`
+ * is a 100% bit-exact isomorphism.
+ */
+function checkBv64LinearExpr(
+  text: string,
+  bv64Vars: Set<string>,
+  bv8Vars: Set<string>,
+  memVars: Set<string>,
+  boolVars: Set<string>,
+  ufNames: Set<string>,
+): boolean {
+  const n = text.length;
+  let pos = 0;
+  function skipWs(): void {
+    while (pos < n) {
+      const c = text.charCodeAt(pos);
+      if (c === 32 || c === 9 || c === 10 || c === 13) pos += 1;
+      else break;
+    }
+  }
+  function inferSort(): "bv64" | "bv8" | "bool" | "mem" | null {
+    skipWs();
+    if (pos >= n) return null;
+    if (text.charCodeAt(pos) !== 40) {
+      const start = pos;
+      while (pos < n) {
+        const c = text.charCodeAt(pos);
+        if (c === 32 || c === 9 || c === 10 || c === 13 || c === 40 || c === 41) break;
+        pos += 1;
+      }
+      const tok = text.slice(start, pos);
+      if (tok === "true" || tok === "false") return "bool";
+      if (tok.startsWith("#x")) {
+        if (tok.length === 18) return "bv64";
+        if (tok.length === 4) return "bv8";
+        return null;
+      }
+      if (bv64Vars.has(tok)) return "bv64";
+      if (bv8Vars.has(tok)) return "bv8";
+      if (memVars.has(tok)) return "mem";
+      if (boolVars.has(tok)) return "bool";
+      return null;
+    }
+    pos += 1; // '('
+    skipWs();
+    const headStart = pos;
+    while (pos < n) {
+      const c = text.charCodeAt(pos);
+      if (c === 32 || c === 9 || c === 10 || c === 13 || c === 40 || c === 41) break;
+      pos += 1;
+    }
+    const head = text.slice(headStart, pos);
+    const args: ("bv64" | "bv8" | "bool" | "mem")[] = [];
+    while (true) {
+      skipWs();
+      if (pos >= n) return null;
+      if (text.charCodeAt(pos) === 41) {
+        pos += 1;
+        break;
+      }
+      const a = inferSort();
+      if (a === null) return null;
+      args.push(a);
+    }
+    if (head === "assert") return args.length === 1 && args[0] === "bool" ? "bool" : null;
+    if (head === "not") return args.length === 1 && args[0] === "bool" ? "bool" : null;
+    if (head === "and" || head === "or" || head === "=>") {
+      for (let i = 0; i < args.length; i++) if (args[i] !== "bool") return null;
+      return "bool";
+    }
+    if (head === "=") {
+      return args.length === 2 && args[0] === args[1] ? "bool" : null;
+    }
+    if (head === "ite") {
+      return args.length === 3 && args[0] === "bool" && args[1] === args[2] ? (args[1] ?? null) : null;
+    }
+    if (head === "bvadd" || head === "bvsub") {
+      return args.length === 2 && args[0] === "bv64" && args[1] === "bv64" ? "bv64" : null;
+    }
+    if (head === "bvult" || head === "bvule" || head === "bvugt" || head === "bvuge") {
+      return args.length === 2 && args[0] === "bv64" && args[1] === "bv64" ? "bool" : null;
+    }
+    if (head === "select") {
+      return args.length === 2 && args[0] === "mem" && args[1] === "bv64" ? "bv8" : null;
+    }
+    if (head === "store") {
+      return args.length === 3 && args[0] === "mem" && args[1] === "bv64" && args[2] === "bv8" ? "mem" : null;
+    }
+    if (ufNames.has(head)) {
+      return args.length === 1 && args[0] === "bv64" ? "bv64" : null;
+    }
+    return null;
+  }
+  const s = inferSort();
+  skipWs();
+  return s === "bool" && pos === n;
+}
+
+/**
  * Exact bit-precise isomorphism from linear 64-bit `QF_AUFBV` (`bvadd`/`bvsub`/unsigned
  * comparisons + 8-bit memory arrays + `fold_k` UFs) to `QF_AUFLIA` using exact mod-2^64
  * arithmetic (`uadd64`/`usub64`). Returns `null` if any non-linear BV op, unsupported
@@ -129,16 +230,20 @@ function tryConvertQfBvToQfAuflia(smt: string): string | null {
     "(define-fun usub64 ((a Int) (b Int)) Int (ite (>= a b) (- a b) (+ (- a b) M64)))",
   ];
   const rangeAsserts: string[] = [];
+  const bv64Vars = new Set<string>();
   const bv8Vars = new Set<string>();
+  const memVars = new Set<string>();
+  const boolVars = new Set<string>();
+  const ufNames = new Set<string>();
   const ufTerms = new Set<string>();
-  const bv64Ops: readonly string[] = ["(bvadd ", "(bvsub ", "(bvult ", "(bvule ", "(bvugt ", "(bvuge "];
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string;
-    if (line.startsWith("(set-logic ") || line.startsWith("(set-option ")) continue;
+    if (line.length === 0 || line.startsWith(";") || line.startsWith("(set-logic ") || line.startsWith("(set-option ")) continue;
     let m: RegExpExecArray | null;
     if ((m = /^\(declare-const ([a-zA-Z0-9_]+) \(_ BitVec 64\)\)$/.exec(line)) !== null) {
       const nm = m[1] as string;
+      bv64Vars.add(nm);
       out.push("(declare-const " + nm + " Int)");
       rangeAsserts.push("(assert (and (<= 0 " + nm + ") (< " + nm + " M64)))");
       continue;
@@ -151,17 +256,25 @@ function tryConvertQfBvToQfAuflia(smt: string): string | null {
       continue;
     }
     if ((m = /^\(declare-const ([a-zA-Z0-9_]+) \(Array \(_ BitVec 64\) \(_ BitVec 8\)\)\)$/.exec(line)) !== null) {
-      out.push("(declare-const " + (m[1] as string) + " (Array Int Int))");
+      const nm = m[1] as string;
+      memVars.add(nm);
+      out.push("(declare-const " + nm + " (Array Int Int))");
+      continue;
+    }
+    if ((m = /^\(declare-const ([a-zA-Z0-9_]+) Bool\)$/.exec(line)) !== null) {
+      const nm = m[1] as string;
+      boolVars.add(nm);
+      out.push(line);
       continue;
     }
     if ((m = /^\(declare-fun ([a-zA-Z0-9_]+) \(\(_ BitVec 64\)\) \(_ BitVec 64\)\)$/.exec(line)) !== null) {
-      out.push("(declare-fun " + (m[1] as string) + " (Int) Int)");
+      const nm = m[1] as string;
+      ufNames.add(nm);
+      out.push("(declare-fun " + nm + " (Int) Int)");
       continue;
     }
     if (line.startsWith("(declare-const ") || line.startsWith("(declare-fun ")) {
-      if (line.indexOf("BitVec") >= 0) return null;
-      out.push(line);
-      continue;
+      return null;
     }
     if (line === "(check-sat)") {
       for (const ft of ufTerms) {
@@ -171,32 +284,9 @@ function tryConvertQfBvToQfAuflia(smt: string): string | null {
       out.push("(check-sat)");
       continue;
     }
-    // Soundness guard: refuse conversion if any 8-bit term (`#xXX`, `bv8` var, or `(select ...)`)
-    // appears inside a `(bvadd ...)`, `(bvsub ...)`, or unsigned BV comparison (must wrap mod 2^8, not 2^64!).
-    for (let opi = 0; opi < bv64Ops.length; opi++) {
-      const opTok = bv64Ops[opi] as string;
-      let p = 0;
-      while ((p = line.indexOf(opTok, p)) >= 0) {
-        let d = 0;
-        let q = p;
-        for (; q < line.length; q++) {
-          const ch = line.charCodeAt(q);
-          if (ch === 40) d += 1;
-          else if (ch === 41) {
-            d -= 1;
-            if (d === 0) {
-              q += 1;
-              break;
-            }
-          }
-        }
-        const sub = line.slice(p, q);
-        if (sub.indexOf("(select ") >= 0 || /#x[0-9a-fA-F]{2}(?![0-9a-fA-F])/.test(sub)) return null;
-        for (const v8 of bv8Vars) {
-          if (sub.indexOf(v8) >= 0) return null;
-        }
-        p = q;
-      }
+    // Exact sort check: every `bvadd`/`bvsub`/`bvult`/`bvule`/`bvugt`/`bvuge` must operate strictly on `bv64`.
+    if (!checkBv64LinearExpr(line, bv64Vars, bv8Vars, memVars, boolVars, ufNames)) {
+      return null;
     }
     let rw = line
       .replace(/#x([0-9a-fA-F]{16})\b/g, (_all: string, h: string) => u64HexToDecimal(h))
@@ -239,7 +329,9 @@ function solveQfPartFast(
   if (solver === "z3") {
     const lia = tryConvertQfBvToQfAuflia(partSmt);
     if (lia !== null) {
-      const lr = runSmt2(solver, lia, timeoutMs);
+      // QF_AUFLIA fast path solves linear 64-bit pointer/fold VCs in ~10-200 ms;
+      // cap its attempt at 1500 ms so nested store-chain parts immediately fall back to QF_AUFBV.
+      const lr = runSmt2(solver, lia, Math.min(timeoutMs, 1_500));
       if (lr.status === "unsat") return lr;
     }
   }
