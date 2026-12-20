@@ -1,0 +1,59 @@
+{
+  "cases": [
+    {
+      "name": "empty",
+      "inputs": {
+        "a_hex": "",
+        "b_hex": "",
+        "len": 0
+      },
+      "expected": {
+        "equal": 1
+      }
+    },
+    {
+      "name": "equal_16b",
+      "inputs": {
+        "a_hex": "00112233445566778899aabbccddeeff",
+        "b_hex": "00112233445566778899aabbccddeeff",
+        "len": 16
+      },
+      "expected": {
+        "equal": 1
+      }
+    },
+    {
+      "name": "diff_first_byte",
+      "inputs": {
+        "a_hex": "01112233",
+        "b_hex": "00112233",
+        "len": 4
+      },
+      "expected": {
+        "equal": 0
+      }
+    },
+    {
+      "name": "diff_last_byte",
+      "inputs": {
+        "a_hex": "0011223344556677",
+        "b_hex": "0011223344556678",
+        "len": 8
+      },
+      "expected": {
+        "equal": 0
+      }
+    },
+    {
+      "name": "diff_high_bit",
+      "inputs": {
+        "a_hex": "80",
+        "b_hex": "00",
+        "len": 1
+      },
+      "expected": {
+        "equal": 0
+      }
+    }
+  ]
+}

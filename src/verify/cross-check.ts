@@ -33,6 +33,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "movsx", prefixes: ["movsx", "movsxd"] },
   { opClass: "lea", prefixes: ["lea"] },
   { opClass: "alu", prefixes: ["add", "sub", "and", "or", "xor"] },
+  { opClass: "sbb", prefixes: ["sbb"] },
   { opClass: "cmp", prefixes: ["cmp"] },
   { opClass: "test", prefixes: ["test"] },
   { opClass: "imul", prefixes: ["imul"] },
@@ -87,7 +88,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "popcnt", prefixes: ["popcnt"] },
   { opClass: "bittest", prefixes: ["bt", "bts", "btr", "btc"] },
   { opClass: "bswap", prefixes: ["bswap"] },
-  { opClass: "flags", prefixes: ["clc", "stc", "cld", "std"] },
+  { opClass: "flags", prefixes: ["clc", "stc", "cld", "std", "cmc", "pushf", "popf"] },
   { opClass: "string", prefixes: ["movs", "cmps", "stos", "lods", "scas"] },
   { opClass: "pause", prefixes: ["pause"] },
   { opClass: "cet_endbr", prefixes: ["endbr64"] },
@@ -105,24 +106,25 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "avx_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti128"] },
   { opClass: "avx_extract", prefixes: ["vextracti128"] },
   { opClass: "avx_vzero", prefixes: ["vzeroupper"] },
-  { opClass: "bmi", prefixes: ["bzhi", "bextr"] },
-  { opClass: "kmask", prefixes: ["kmov", "kortest", "kor", "kandn", "kand", "kxor", "knot", "kshiftl", "kshiftr"] },
+  { opClass: "bmi", prefixes: ["bzhi", "bextr", "blsr", "shlx"] },
+  { opClass: "kmask", prefixes: ["kmov", "kortest", "kor", "kandn", "kand", "kxnor", "kxor", "knot", "kshiftl", "kshiftr"] },
   { opClass: "evex_bitwise", prefixes: ["vpandnd", "vpandnq", "vpandd", "vpandq", "vpord", "vporq", "vpxord", "vpxorq"] },
-  { opClass: "evex_arith", prefixes: ["vpaddb", "vpsubb", "vpminub", "vpmaxub"] },
-  { opClass: "evex_shift", prefixes: ["vpsrlw"] },
+  { opClass: "evex_arith", prefixes: ["vpaddb", "vpsubb", "vpminub", "vpmaxub", "vpmulld"] },
+  { opClass: "evex_shift", prefixes: ["vpsrlw", "vpslld", "vpsrld", "vpsllvd"] },
   { opClass: "evex_shuffle", prefixes: ["vpshufb"] },
-  { opClass: "evex_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastd", "vbroadcasti32x4"] },
-  { opClass: "evex_mov", prefixes: ["vmovdqu8", "vmovdqu32", "vmovdqu64", "vmovdqa64"] },
+  { opClass: "evex_broadcast", prefixes: ["vpbroadcastb", "vpbroadcastd", "vpbroadcastq", "vbroadcasti32x4"] },
+  { opClass: "evex_mov", prefixes: ["vmovdqu8", "vmovdqu32", "vmovdqu64", "vmovdqa64", "vpmovzxwd"] },
   {
     opClass: "evex_cmp",
     prefixes: [
       "vpcmpb", "vpcmpub", "vpcmpeqb", "vpcmpequb", "vpcmpgtb", "vpcmpgtub",
       "vpcmpltb", "vpcmpltub", "vpcmpleb", "vpcmpleub", "vpcmpneqb", "vpcmpnequb",
       "vpcmpnltb", "vpcmpnltub", "vpcmpnleb", "vpcmpnleub", "vpcmpfalseb", "vpcmptrueb",
-      "vptestmb", "vptestnmb", "vptestmq",
+      "vptestmb", "vptestnmb", "vptestmd", "vptestmq",
     ],
   },
   { opClass: "evex_movmask", prefixes: ["vpmovb2m"] },
+  { opClass: "evex_gather", prefixes: ["vpgatherdd"] },
 ];
 
 export function classOfMnemonic(mnemonic: string, opClass: string): string {
@@ -215,7 +217,7 @@ function decodedOperandRegisters(insn: DecodedInsn): string[] {
   if (insn.srcReg2 !== null) {
     names.push(insn.srcReg2);
   }
-  if (insn.opName !== "push" && insn.opName !== "pop") {
+  if (insn.opName !== "push" && insn.opName !== "pop" && insn.opName !== "pushfq" && insn.opName !== "popfq") {
     for (const access of insn.memAccess) {
       if (access.base !== null) {
         names.push(access.base);
@@ -224,12 +226,16 @@ function decodedOperandRegisters(insn: DecodedInsn): string[] {
         names.push(access.index);
       }
     }
+  } else if ((insn.opName === "push" || insn.opName === "pop") && insn.memAccess.length > 1) {
+    const explicit = insn.memAccess[0]!;
+    if (explicit.base !== null) names.push(explicit.base);
+    if (explicit.index !== null) names.push(explicit.index);
   }
   // push names its register through the read set, because it has no destination
   // operand. Every other instruction names its operands through dstReg and srcReg; the
   // registers a syscall, a cdq, or a one-operand multiply clobbers are implicit and are
   // not operands the oracle lists.
-  if (insn.opName === "push") {
+  if (insn.opName === "push" && insn.memAccess.length <= 1) {
     for (const reg of insn.readsRegs) {
       names.push(reg);
     }

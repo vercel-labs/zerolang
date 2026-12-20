@@ -2227,6 +2227,7 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
     }
     case "acc": return ctx.accSort ?? "u64";
     case "elem": return ctx.elemSort ?? "u8";
+    case "elem2": return ctx.elemSort ?? "u8";
     case "lit": return expr.sort;
     case "bin": return exprSort(expr.a, ctx);
     case "bitnot": return exprSort(expr.x, ctx);
@@ -2362,6 +2363,10 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       return ctx.accTerm === null ? null : { term: ctx.accTerm, safe: "true" };
     case "elem":
       return ctx.elemTerm === null ? null : { term: ctx.elemTerm, safe: "true" };
+    case "elem2":
+      /* A two-pointer fold step binds `elem2` for the x86-64 model only; the AArch64 model has no
+       * such binding, so the VC fails closed instead of reading an unbound term. */
+      return null;
     case "lit":
       return {
         term: expr.sort === "bool" ? (expr.boolValue ? "true" : "false") : u65ToSmt(expr.value, expr.sort),

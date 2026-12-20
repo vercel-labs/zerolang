@@ -1,0 +1,66 @@
+# Testing, execution, fuzzing, and experimental commands
+
+## Project and script tests
+
+`tests/public.json` schema (`stdout` is `<decimal>\n` for leaf projects):
+
+```json
+{
+  "cases": [
+    { "name": "empty", "stdin_hex": "", "stdout": "0\n", "exit": 0 },
+    { "name": "abc", "stdin_hex": "616263", "stdout": "294\n", "exit": 0 }
+  ]
+}
+```
+
+```sh
+zero test --project demo
+zero test --scripts --dir examples/yes   # zerolang-manifest-v2 suites (needs no exposed evaluator key)
+```
+
+## Execution, tracing, and profiling
+
+```sh
+# Verified leaf execution and register tracing (space-separated flags only)
+zero run-leaf [--target linux-aarch64] --code-hex "<mem-order-hex>" --stdin-hex 616263
+zero trace-leaf [--target linux-aarch64] --code-hex "<mem-order-hex>" --stdin-hex 6162 --predict pred.json
+
+# Whole-program ELF execution (--fixture-dir read-only at /fixture, --output-dir read-write at /output)
+zero run-elf --elf prog.elf --stdin-hex 616263 --source prog.hex [--fixture-dir dir] [--output-dir out]
+
+# Profiling (native perf script or built-in wasm interpreter)
+zero profile --file prog.hex --perf-input samples.txt --load-va 0x555555554000 --top 10
+zero profile --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
+```
+
+- Hardware breakpoints and watchpoints (up to 4 slots): `--break-offset <off>` and
+  `--watch-addr <addr:len:r|w|rw>`.
+- On `linux-aarch64`, `run-leaf`, `trace-leaf`, `run-elf` (`ET_EXEC` and static PIE `ET_DYN`), and
+  `fuzz` run automatically on the built-in AArch64 emulator when `guest-exec` is absent.
+
+## Fuzzing
+
+```sh
+zero fuzz --project demo --iterations 200 --seed 1
+zero fuzz --elf prog.elf --source prog.hex --iterations 200 --seed 1 [--fuzz-argv] [--fuzz-file input.bin]
+zero fuzz --wasm add.wasm --invoke add --iterations 200 --seed 1
+```
+
+## Experimental commands (opt-in)
+
+Enable via `--experimental=<name>` or `ZERO_EXPERIMENTAL=<name>` (`=` required). Experimental
+commands may change or be removed without a major release.
+
+```sh
+# hex-index: read-only index, search, slice, and --scope check output (x86-64, AArch64, wasm32)
+zero --experimental=hex-index index --file prog.hex [--target <id>]
+zero --experimental=hex-index search --file prog.hex --mnemonic call
+zero --experimental=hex-index slice --file prog.hex --routine main
+zero --experimental=hex-index lint --file prog.hex --scope main
+
+# prove: zerolang-spec-v1 check/fmt/eval and SMT-LIB2 proofs (linux-x86_64 and wasm32 only)
+zero --experimental=prove spec-check --spec spec.json --contract contract.json
+zero --experimental=prove spec-eval --spec spec.json --cases cases.json --contract contract.json
+zero --experimental=prove prove --hex leaf.hex --spec spec.json --contract contract.json --solver auto
+zero --experimental=prove prove --target wasm32 --wasm add.wasm --func add --spec spec.json --solver auto
+```

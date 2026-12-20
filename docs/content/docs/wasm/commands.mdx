@@ -8,9 +8,9 @@ related:
   - /docs/reference/failure-codes
 ---
 
-Three commands work on a WebAssembly module. `validate-wasm` decodes and type-checks it.
-`verify-wasm-leaf` proves static properties of its functions. `trace` runs it on the interpreter
-built into `zero` and reports every step.
+Five commands work on a WebAssembly module. `validate-wasm` decodes and type-checks it.
+`verify-wasm-leaf` proves static properties of its functions. `trace`, `fuzz --wasm`, and
+`profile --wasm` execute, fuzz, and profile it on the interpreter built into `zero`.
 
 All three print one JSON report on `stdout`. They exit 0 when the module is valid, verified, or ran
 to the end, 1 when it is refused or a run stops, and 2 when the command line or a file is wrong.
@@ -141,8 +141,9 @@ zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--targe
 ```
 
 The command proves what a function may do before anything runs it: the instruction allowlist of the
-profile, bounded loops, direct calls against a call table, and 32-bit wrap-around in address
-arithmetic. It fails closed on a fact it cannot prove.
+profile, bounded loops, direct and indirect calls against a call table, reference types, memory
+sub-regions, WASI memory effects, `memory.grow`, and 32-bit wrap-around in address arithmetic. It
+fails closed on a fact it cannot prove.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -205,3 +206,25 @@ The call table `--calls` takes is one JSON object:
 `self` is the index of the function being verified, and each callee names its index, its parameter
 and result types, the indices it may call, and whether it is pure. A call to an index the table does
 not list is refused rather than assumed.
+
+## `zero fuzz --wasm`
+
+```sh
+zero fuzz --wasm <path> [--invoke <export>] [--source <path>] [--stdin-seed <path>] [--iterations <n>] [--seed <n>] [--max-input <n>] [--show <n>] [--no-shrink] [--fuel <n>] [--timeout-ms <n>] [--max-memory <n>] [--max-depth <n>] [--json]
+```
+
+Runs a `.wasm` module repeatedly on generated inputs inside the built-in interpreter, deduplicates
+traps, shrinks each trapping input, and maps trapping byte offsets to `--source` lines. Exits `0`
+(`code: "fuzz-clean"`) when no case traps, `1` on a trap or source mismatch, and `2` on usage
+errors.
+
+## `zero profile --wasm`
+
+```sh
+zero profile --wasm <path> [--invoke <export>] [--arg <type:value>]... [--stdin <path> | --stdin-hex <bytes>] [--source <path>] [--top <n>] [--fuel <n>] [--timeout-ms <n>] [--max-memory <n>] [--max-depth <n>] [--json]
+```
+
+Runs one export on the built-in interpreter and counts steps per function (`functions`), per opcode
+(`opcodes`), and per module byte offset (`hotOffsets`, mapped to `--source` lines when provided),
+along with `memoryReads`, `memoryWrites`, and `peakMemoryBytes`. Exits `0` (`code: "profiled"`) when
+the export returns cleanly, `1` on a trap or source mismatch, and `2` on usage errors.

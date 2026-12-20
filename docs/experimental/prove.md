@@ -1,4 +1,4 @@
-# Experimental `prove` (Steps L1, L2 & L3)
+# Experimental `prove`
 
 `--experimental=prove` adds read-only checking, infix rendering, bounded concrete
 evaluation, and x86-64, aarch64, and wasm32 SMT functional-correctness proofs for portable
