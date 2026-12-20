@@ -575,11 +575,18 @@ function hasArm64CallLandingAt(image: readonly number[], at: number): boolean {
   return word === 0xd503245f || word === 0xd50324df || word === 0xd503233f || word === 0xd503237f;
 }
 
-/** True when the 4-byte A64 word at `at` is any explicit `bti` HINT instruction (`bti`, `bti c`, `bti j`, `bti jc`). */
-function hasArm64BtiAt(image: readonly number[], at: number): boolean {
+/** True when the 4-byte A64 word at `at` is any BTI landing pad (`bti*` or implicit `paciasp`/`pacibsp`). */
+function hasArm64LandingPadAt(image: readonly number[], at: number): boolean {
   if (at < 0 || at + 4 > image.length) return false;
   const word = readU32(image, at);
-  return word === 0xd503241f || word === 0xd503245f || word === 0xd503249f || word === 0xd50324df;
+  return (
+    word === 0xd503241f ||
+    word === 0xd503245f ||
+    word === 0xd503249f ||
+    word === 0xd50324df ||
+    word === 0xd503233f ||
+    word === 0xd503237f
+  );
 }
 
 /**
@@ -1697,7 +1704,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     });
   }
 
-  const auditedPrimitives = auditedSyscallPrimitives();
+  const pendingAuditedCatalog: { span: Span; range: CatalogRange }[] = [];
   for (const range of catalog) {
     if (range.capacity <= 0 || range.used_length <= 0 || range.used_length > range.capacity) {
       return refuse(
@@ -1736,28 +1743,21 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       return refuse("elf-region", "range id " + range.range_id + " is declared twice", null, "range layout");
     }
     seenIds.push(range.range_id);
-    const rangeDigest = digest(image.slice(range.file_offset, range.file_offset + range.used_length));
-    const verifiedPrimitive = auditedPrimitives.get(rangeDigest);
-    const audited =
-      isAuditedSyscallBundle(range.verification_mode, range.side_effect_class) &&
-      verifiedPrimitive !== undefined &&
-      verifiedPrimitive.target === arch.id &&
-      verifiedPrimitive.code_bytes === range.used_length &&
-      verifiedPrimitive.side_effect_class === range.side_effect_class;
-    spans.push({
+    const span: Span = {
       id: range.range_id,
       kind: "catalog",
       offset: range.file_offset,
       vaddr: seg.vaddr + (range.file_offset - seg.fileOffset),
       capacity: range.capacity,
       used: range.used_length,
-      // A syscall exception is tied to a verified bundle, not to the label: the range's
-      // bytes have to be the audited primitive's bytes, at the same length, under the same
-      // side-effect class, or the span is not audited and the policy refuses a syscall.
-      audited,
-      sideEffectClass: audited ? (verifiedPrimitive as AuditedSyscallEntry).side_effect_class : range.side_effect_class,
+      audited: false,
+      sideEffectClass: range.side_effect_class,
       seg,
-    });
+    };
+    spans.push(span);
+    if (isAuditedSyscallBundle(range.verification_mode, range.side_effect_class)) {
+      pendingAuditedCatalog.push({ span, range });
+    }
   }
 
   if (layout === "standalone") {
@@ -1798,6 +1798,30 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         current.offset,
         "range layout",
       );
+    }
+  }
+
+  // Only hash catalog spans AFTER all spans are proven disjoint, bounding total hashed bytes
+  // to the executable image size and avoiding hashing non-audited catalog placements.
+  if (pendingAuditedCatalog.length > 0) {
+    const auditedPrimitives = auditedSyscallPrimitives();
+    for (let i = 0; i < pendingAuditedCatalog.length; i++) {
+      const item = pendingAuditedCatalog[i]!;
+      const range = item.range;
+      const rangeDigest = digest(image.slice(range.file_offset, range.file_offset + range.used_length));
+      const verifiedPrimitive = auditedPrimitives.get(rangeDigest);
+      const audited =
+        verifiedPrimitive !== undefined &&
+        verifiedPrimitive.target === arch.id &&
+        verifiedPrimitive.code_bytes === range.used_length &&
+        verifiedPrimitive.side_effect_class === range.side_effect_class;
+      // A syscall exception is tied to a verified bundle, not to the label: the range's
+      // bytes have to be the audited primitive's bytes, at the same length, under the same
+      // side-effect class, or the span is not audited and the policy refuses a syscall.
+      item.span.audited = audited;
+      item.span.sideEffectClass = audited
+        ? (verifiedPrimitive as AuditedSyscallEntry).side_effect_class
+        : range.side_effect_class;
     }
   }
 
@@ -1876,7 +1900,19 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     for (const target of indirectTargets) {
       declaredLanding.add(target);
     }
-    for (const seg of executable) {
+    const execByVa = executable.slice().sort((a, b) => a.vaddr - b.vaddr);
+    const readExecByteAtVa = (va: number): { byte: number; fileOffset: number } | null => {
+      for (let s = 0; s < execByVa.length; s++) {
+        const seg = execByVa[s] as LoadSegment;
+        if (va >= seg.vaddr && va < seg.vaddr + seg.fileSize) {
+          const fileOffset = seg.fileOffset + (va - seg.vaddr);
+          return { byte: image[fileOffset] as number, fileOffset };
+        }
+      }
+      return null;
+    };
+    for (let s = 0; s < execByVa.length; s++) {
+      const seg = execByVa[s] as LoadSegment;
       const segStart = seg.fileOffset;
       const segEnd = seg.fileOffset + seg.fileSize;
       for (let at = segStart; at + 4 <= segEnd; at++) {
@@ -1894,6 +1930,32 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           at,
           "CET indirect targets",
         );
+      }
+      const segVaEnd = seg.vaddr + seg.fileSize;
+      const tailStartVa = segVaEnd - 3 > seg.vaddr ? segVaEnd - 3 : seg.vaddr;
+      for (let va = tailStartVa; va < segVaEnd; va++) {
+        if (va + 4 <= segVaEnd) {
+          continue;
+        }
+        const b0 = readExecByteAtVa(va);
+        const b1 = readExecByteAtVa(va + 1);
+        const b2 = readExecByteAtVa(va + 2);
+        const b3 = readExecByteAtVa(va + 3);
+        if (b0 === null || b1 === null || b2 === null || b3 === null) {
+          continue;
+        }
+        if (b0.byte === 0xf3 && b1.byte === 0x0f && b2.byte === 0x1e && b3.byte === 0xfa) {
+          if (declaredLanding.has(va)) {
+            continue;
+          }
+          return refuse(
+            "elf-cet",
+            "CET required: undeclared endbr64 landing pad across adjacent executable segments at image offset " +
+              String(b0.fileOffset) + " (address 0x" + va.toString(16) + ")",
+            b0.fileOffset,
+            "CET indirect targets",
+          );
+        }
       }
     }
   }
@@ -1947,12 +2009,12 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       const segStart = seg.fileOffset;
       const segEnd = seg.fileOffset + seg.fileSize;
       for (let at = segStart; at + 4 <= segEnd; at += 4) {
-        if (!hasArm64BtiAt(image, at)) continue;
+        if (!hasArm64LandingPadAt(image, at)) continue;
         const landingVa = seg.vaddr + (at - segStart);
         if (declaredLanding.has(landingVa)) continue;
         return refuse(
           "elf-bti-pac",
-          "BTI/PAC required: undeclared bti landing pad at image offset " + String(at) +
+          "BTI/PAC required: undeclared bti/pac landing pad at image offset " + String(at) +
             " (address 0x" + landingVa.toString(16) + ")",
           at,
           "AArch64 BTI indirect targets",

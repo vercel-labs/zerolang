@@ -1,0 +1,87 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "sys/mprotect_guarded",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-catalog-v1",
+  "verification_mode": "audited_syscall_primitive",
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "addr",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_tracked"
+      },
+      {
+        "reg": "rsi",
+        "name": "length",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": "profile.max_tracked"
+      },
+      {
+        "reg": "rdx",
+        "name": "prot",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 2147483647
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "status",
+        "kind": "int",
+        "width": 64,
+        "signed": true,
+        "min": -4095,
+        "max": 0
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rcx",
+      "r11",
+      "flags"
+    ],
+    "preserves": [
+      "rbx",
+      "rdx",
+      "rsi",
+      "rdi",
+      "rbp",
+      "rsp",
+      "r8",
+      "r9",
+      "r10",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "syscall:mprotect",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "os_blocking"
+  },
+  "code_sha256": "sha256:74e60ac004fc879d83911e56033f2d9a09acccffb0a4604c12ad77967a86f57e",
+  "code_bytes": 47
+}

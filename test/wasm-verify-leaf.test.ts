@@ -1233,7 +1233,8 @@ test("verified reference types: params, results, locals, ref.*, typed select, an
     "side-effect-disallowed",
   );
 
-  //    g) Disallowed table opcodes (table.grow, call_indirect) remain refused.
+  //    g) Disallowed table opcodes (table.grow, non-immutable call_indirect) remain refused,
+  //       and cyclic call_indirect through an immutable table is rejected as call-cycle.
   const tableGrowMod = wasm(
     sec(1, [1, ...funcType([], [I32])]),
     sec(3, [1, 0]),
@@ -1242,14 +1243,23 @@ test("verified reference types: params, results, locals, ref.*, typed select, an
   );
   assert.equal(verifyWasmModuleLeaf(tableGrowMod, { profile: WASM32_SIMD_PROFILE }).code, "opcode-not-allowed");
 
-  const callIndirectMod = wasm(
+  const cyclicCallIndirectMod = wasm(
     sec(1, [1, ...funcType([], [I32])]),
     sec(3, [1, 0]),
     sec(4, [1, FUNCREF, 0x01, 1, 1]),
     sec(9, [1, 0x00, 0x41, 0x00, 0x0b, 1, 0]),
     sec(10, [1, ...codeBody([], [0x41, 0x00, 0x11, 0x00, 0x00])]),
   );
-  assert.equal(verifyWasmModuleLeaf(callIndirectMod, { profile: WASM32_SIMD_PROFILE }).code, "indirect-call-disallowed");
+  assert.equal(verifyWasmModuleLeaf(cyclicCallIndirectMod, { profile: WASM32_SIMD_PROFILE }).code, "call-cycle");
+
+  const growableCallIndirectMod = wasm(
+    sec(1, [1, ...funcType([], [I32])]),
+    sec(3, [1, 0]),
+    sec(4, [1, FUNCREF, 0x01, 1, 2]),
+    sec(9, [1, 0x00, 0x41, 0x00, 0x0b, 1, 0]),
+    sec(10, [1, ...codeBody([], [0x41, 0x00, 0x11, 0x00, 0x00])]),
+  );
+  assert.equal(verifyWasmModuleLeaf(growableCallIndirectMod, { profile: WASM32_SIMD_PROFILE }).code, "indirect-call-disallowed");
 
   // 9. Invalid module global initializer, table limits, and element segment type mismatch MUST fail closed.
   const badGlobalInitMod = wasm(

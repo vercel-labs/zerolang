@@ -13,6 +13,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { formatArm64Source } from "../arm64/hex-tools.ts";
+import { shellQuoteArg } from "../project/project.ts";
 import { parseHexWithMap } from "../verify/source-map.ts";
 import { formatWasmSource } from "../wasm/hex-tools.ts";
 import { isWasmTarget } from "../wasm/targets.ts";
@@ -149,10 +150,11 @@ export function runFmt(argv: readonly string[]): number {
   }
 
   if (check) {
+    const targetPart = target !== null ? " --target " + shellQuoteArg(target) : "";
     emit(JSON.stringify({
       ok: false,
       code: "not-formatted",
-      message: "the source is not in canonical form; run zero fmt --file " + file,
+      message: "the source is not in canonical form; run zero fmt" + targetPart + " --file " + shellQuoteArg(file),
       changed: true,
       check: true,
       ...report,

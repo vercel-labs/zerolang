@@ -1,0 +1,15 @@
+0000: 48 85 f6                ; test rsi, rsi         (reject zero length)
+0003: 74 22                   ; je 0x27               (-> -EINVAL)
+0005: f7 c7 ff 0f 00 00       ; test edi, 0xfff       (require page-aligned addr)
+000b: 75 1a                   ; jne 0x27              (-> -EINVAL)
+000d: f7 c2 f8 ff ff ff       ; test edx, 0xfffffff8  (reject unknown prot bits)
+0013: 75 12                   ; jne 0x27              (-> -EINVAL)
+0015: 89 d0                   ; mov eax, edx
+0017: 83 e0 06                ; and eax, 6            (PROT_WRITE | PROT_EXEC)
+001a: 83 f8 06                ; cmp eax, 6            (enforce W^X)
+001d: 74 08                   ; je 0x27               (-> -EINVAL)
+001f: b8 0a 00 00 00          ; mov eax, 10           (SYS_mprotect)
+0024: 0f 05                   ; syscall
+0026: c3                      ; ret
+0027: 48 c7 c0 ea ff ff ff    ; mov rax, -22          (-EINVAL)
+002e: c3                      ; ret

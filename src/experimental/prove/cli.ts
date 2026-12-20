@@ -18,6 +18,7 @@ import { decodeLeaf } from "../../verify/decode-x64.ts";
 import { FUNC_V2_PROFILE, profileById, verifyLeaf } from "../../verify/index.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
+import { discoverAnatomyProofTarget } from "./anatomy.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
 import { parseProofHints, type CalleeSummaryHint, type ProofHints } from "./hints.ts";
@@ -73,6 +74,176 @@ function flagValues(flags: readonly Flag[], name: string): string[] {
     if (f.name === name && f.value !== null && f.value.length > 0) out.push(f.value);
   }
   return out;
+}
+
+function u64HexToDecimal(hex16: string): string {
+  // Exact 64-bit unsigned hex -> decimal without BigInt (scriptc --strict safe).
+  const digits: number[] = [0];
+  for (let i = 0; i < hex16.length; i++) {
+    const c = hex16.charCodeAt(i);
+    const v = c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c - 87;
+    let carry = v;
+    for (let j = 0; j < digits.length; j++) {
+      const cur = (digits[j] as number) * 16 + carry;
+      digits[j] = cur % 10;
+      carry = Math.floor(cur / 10);
+    }
+    while (carry > 0) {
+      digits.push(carry % 10);
+      carry = Math.floor(carry / 10);
+    }
+  }
+  let out = "";
+  for (let j = digits.length - 1; j >= 0; j--) out += String(digits[j] as number);
+  return out;
+}
+
+/**
+ * Exact bit-precise isomorphism from linear 64-bit `QF_AUFBV` (`bvadd`/`bvsub`/unsigned
+ * comparisons + 8-bit memory arrays + `fold_k` UFs) to `QF_AUFLIA` using exact mod-2^64
+ * arithmetic (`uadd64`/`usub64`). Returns `null` if any non-linear BV op, unsupported
+ * bit-width, quantifier, or 8-bit arithmetic/comparison appears, so callers fall back
+ * to the original `QF_AUFBV` formula with zero soundness gap.
+ */
+function tryConvertQfBvToQfAuflia(smt: string): string | null {
+  if (
+    /\b(?:bvand|bvor|bvxor|bvshl|bvlshr|bvashr|bvmul|bvudiv|bvurem|bvsdiv|bvsrem|bvslt|bvsle|bvsgt|bvsge|bvnot|bvneg|extract|concat|zero_extend|sign_extend|forall|exists|let)\b/.test(
+      smt,
+    )
+  ) {
+    return null;
+  }
+  // Reject any bit-vector sort other than 64-bit or 8-bit.
+  let bvPos = 0;
+  while ((bvPos = smt.indexOf("(_ BitVec ", bvPos)) >= 0) {
+    const after = smt.slice(bvPos + 10);
+    if (!after.startsWith("64)") && !after.startsWith("8)")) return null;
+    bvPos += 10;
+  }
+  const lines = smt.split("\n");
+  const out: string[] = [
+    "(set-logic QF_AUFLIA)",
+    "(set-option :produce-models false)",
+    "(define-fun M64 () Int 18446744073709551616)",
+    "(define-fun uadd64 ((a Int) (b Int)) Int (ite (< (+ a b) M64) (+ a b) (- (+ a b) M64)))",
+    "(define-fun usub64 ((a Int) (b Int)) Int (ite (>= a b) (- a b) (+ (- a b) M64)))",
+  ];
+  const rangeAsserts: string[] = [];
+  const bv8Vars = new Set<string>();
+  const ufTerms = new Set<string>();
+  const bv64Ops: readonly string[] = ["(bvadd ", "(bvsub ", "(bvult ", "(bvule ", "(bvugt ", "(bvuge "];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as string;
+    if (line.startsWith("(set-logic ") || line.startsWith("(set-option ")) continue;
+    let m: RegExpExecArray | null;
+    if ((m = /^\(declare-const ([a-zA-Z0-9_]+) \(_ BitVec 64\)\)$/.exec(line)) !== null) {
+      const nm = m[1] as string;
+      out.push("(declare-const " + nm + " Int)");
+      rangeAsserts.push("(assert (and (<= 0 " + nm + ") (< " + nm + " M64)))");
+      continue;
+    }
+    if ((m = /^\(declare-const ([a-zA-Z0-9_]+) \(_ BitVec 8\)\)$/.exec(line)) !== null) {
+      const nm = m[1] as string;
+      bv8Vars.add(nm);
+      out.push("(declare-const " + nm + " Int)");
+      rangeAsserts.push("(assert (and (<= 0 " + nm + ") (< " + nm + " 256)))");
+      continue;
+    }
+    if ((m = /^\(declare-const ([a-zA-Z0-9_]+) \(Array \(_ BitVec 64\) \(_ BitVec 8\)\)\)$/.exec(line)) !== null) {
+      out.push("(declare-const " + (m[1] as string) + " (Array Int Int))");
+      continue;
+    }
+    if ((m = /^\(declare-fun ([a-zA-Z0-9_]+) \(\(_ BitVec 64\)\) \(_ BitVec 64\)\)$/.exec(line)) !== null) {
+      out.push("(declare-fun " + (m[1] as string) + " (Int) Int)");
+      continue;
+    }
+    if (line.startsWith("(declare-const ") || line.startsWith("(declare-fun ")) {
+      if (line.indexOf("BitVec") >= 0) return null;
+      out.push(line);
+      continue;
+    }
+    if (line === "(check-sat)") {
+      for (const ft of ufTerms) {
+        rangeAsserts.push("(assert (and (<= 0 " + ft + ") (< " + ft + " M64)))");
+      }
+      for (let k = 0; k < rangeAsserts.length; k++) out.push(rangeAsserts[k] as string);
+      out.push("(check-sat)");
+      continue;
+    }
+    // Soundness guard: refuse conversion if any 8-bit term (`#xXX`, `bv8` var, or `(select ...)`)
+    // appears inside a `(bvadd ...)`, `(bvsub ...)`, or unsigned BV comparison (must wrap mod 2^8, not 2^64!).
+    for (let opi = 0; opi < bv64Ops.length; opi++) {
+      const opTok = bv64Ops[opi] as string;
+      let p = 0;
+      while ((p = line.indexOf(opTok, p)) >= 0) {
+        let d = 0;
+        let q = p;
+        for (; q < line.length; q++) {
+          const ch = line.charCodeAt(q);
+          if (ch === 40) d += 1;
+          else if (ch === 41) {
+            d -= 1;
+            if (d === 0) {
+              q += 1;
+              break;
+            }
+          }
+        }
+        const sub = line.slice(p, q);
+        if (sub.indexOf("(select ") >= 0 || /#x[0-9a-fA-F]{2}(?![0-9a-fA-F])/.test(sub)) return null;
+        for (const v8 of bv8Vars) {
+          if (sub.indexOf(v8) >= 0) return null;
+        }
+        p = q;
+      }
+    }
+    let rw = line
+      .replace(/#x([0-9a-fA-F]{16})\b/g, (_all: string, h: string) => u64HexToDecimal(h))
+      .replace(/#x([0-9a-fA-F]{2})\b/g, (_all: string, h: string) => String(parseInt(h, 16)))
+      .replace(/\bbvadd\b/g, "uadd64")
+      .replace(/\bbvsub\b/g, "usub64")
+      .replace(/\bbvult\b/g, "<")
+      .replace(/\bbvule\b/g, "<=")
+      .replace(/\bbvugt\b/g, ">")
+      .replace(/\bbvuge\b/g, ">=");
+    if (rw.indexOf("#x") >= 0 || rw.indexOf("#b") >= 0) return null;
+    let fPos = 0;
+    while ((fPos = rw.indexOf("(fold_", fPos)) >= 0) {
+      let d = 0;
+      let q = fPos;
+      for (; q < rw.length; q++) {
+        const ch = rw.charCodeAt(q);
+        if (ch === 40) d += 1;
+        else if (ch === 41) {
+          d -= 1;
+          if (d === 0) {
+            q += 1;
+            break;
+          }
+        }
+      }
+      ufTerms.add(rw.slice(fPos, q));
+      fPos = q;
+    }
+    out.push(rw);
+  }
+  return out.join("\n");
+}
+
+function solveQfPartFast(
+  solver: "z3" | "bitwuzla",
+  partSmt: string,
+  timeoutMs: number,
+): ReturnType<typeof runSmt2> {
+  if (solver === "z3") {
+    const lia = tryConvertQfBvToQfAuflia(partSmt);
+    if (lia !== null) {
+      const lr = runSmt2(solver, lia, timeoutMs);
+      if (lr.status === "unsat") return lr;
+    }
+  }
+  return runSmt2(solver, partSmt, timeoutMs);
 }
 
 function parseSignedOffsetStr(raw: string): number | null {
@@ -233,7 +404,7 @@ function proveVerifiedCallee(
         let allUnsat = true;
         let sumMs = 0;
         for (let p = 0; p < vc.qfParts.length; p++) {
-          const pr = runSmt2(resolved.solver, vc.qfParts[p] as string, timeoutMs);
+          const pr = solveQfPartFast(resolved.solver, vc.qfParts[p] as string, timeoutMs);
           sumMs += pr.ms;
           if (pr.status !== "unsat") { allUnsat = false; break; }
         }
@@ -709,18 +880,26 @@ function writeSmtFileSafe(dirPath: string, vcName: string, content: string): boo
 
 function runProve(args: readonly string[]): ExperimentalResult {
   const flags = parseFlags(args);
-  const hexPath = flagValue(flags, "hex");
-  if (hexPath === null || hexPath.length === 0) {
-    return usageError("missing required --hex <path>");
+  const discovered = discoverAnatomyProofTarget({
+    dir: flagValue(flags, "dir"),
+    hexPath: flagValue(flags, "hex"),
+    specPath: flagValue(flags, "spec"),
+    contractPath: flagValue(flags, "contract"),
+    hintsPath: flagValue(flags, "hints"),
+    arch: flagValue(flags, "arch"),
+    routine: flagValue(flags, "routine"),
+  });
+  if (!discovered.ok) {
+    return discovered.code === "usage"
+      ? usageError(discovered.message)
+      : jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: discovered.code, message: discovered.message }));
   }
-  const specPath = flagValue(flags, "spec");
-  if (specPath === null || specPath.length === 0) {
-    return usageError("missing required --spec <path>");
-  }
+  const hexPath = discovered.hexPath;
+  const specPath = discovered.specPath;
   const specFile = readBoundedUtf8(specPath, "spec");
   if (!specFile.ok) return specFile.result;
 
-  const contractPath = flagValue(flags, "contract");
+  const contractPath = discovered.contractPath;
   let contractText: string | null = null;
   let parsedContract: RoutineContract | null = null;
   if (contractPath !== null && contractPath.length > 0) {
@@ -763,7 +942,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
 
   let hints: ProofHints | null = null;
   let hintsSha256: string | null = null;
-  const hintsPath = flagValue(flags, "hints");
+  const hintsPath = discovered.hintsPath;
   if (hintsPath !== null && hintsPath.length > 0) {
     const hFile = readBoundedUtf8(hintsPath, "hints");
     if (!hFile.ok) return hFile.result;
@@ -968,7 +1147,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
       let allUnsat = true;
       let sumMs = 0;
       for (let p = 0; p < vc.qfParts.length; p++) {
-        const pr = runSmt2(resolved.solver, vc.qfParts[p] as string, timeoutMs);
+        const pr = solveQfPartFast(resolved.solver, vc.qfParts[p] as string, timeoutMs);
         sumMs += pr.ms;
         if (pr.status !== "unsat") {
           allUnsat = false;

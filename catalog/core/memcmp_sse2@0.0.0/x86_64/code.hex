@@ -1,0 +1,26 @@
+0000: 31 c9                   ; xor ecx, ecx
+0002: 48 83 fa 10             ; cmp rdx, 16
+0006: 72 28                   ; jb 0x30
+0008: 4c 8d 42 f0             ; lea r8, [rdx - 16]
+000c: 4c 39 c1                ; cmp rcx, r8
+000f: 77 1f                   ; ja 0x30
+0011: f3 0f 6f 04 0f          ; movdqu xmm0, [rdi + rcx]
+0016: f3 0f 6f 0c 0e          ; movdqu xmm1, [rsi + rcx]
+001b: 66 0f 74 c1             ; pcmpeqb xmm0, xmm1
+001f: 66 0f d7 c0             ; pmovmskb eax, xmm0
+0023: 3d ff ff 00 00          ; cmp eax, 0xffff
+0028: 75 06                   ; jne 0x30
+002a: 48 83 c1 10             ; add rcx, 16
+002e: eb dc                   ; jmp 0x0c
+0030: 48 39 d1                ; cmp rcx, rdx
+0033: 73 17                   ; jae 0x4c
+0035: 0f b6 04 0f             ; movzx eax, byte [rdi + rcx]
+0039: 44 0f b6 0c 0e          ; movzx r9d, byte [rsi + rcx]
+003e: 44 39 c8                ; cmp eax, r9d
+0041: 75 05                   ; jne 0x48
+0043: 48 ff c1                ; inc rcx
+0046: eb e8                   ; jmp 0x30
+0048: 4c 29 c8                ; sub rax, r9
+004b: c3                      ; ret
+004c: 31 c0                   ; xor eax, eax
+004e: c3                      ; ret

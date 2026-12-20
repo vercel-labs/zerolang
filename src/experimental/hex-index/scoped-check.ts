@@ -20,7 +20,7 @@ import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "../../
 import { defaultProfileForArch, profileByIdForArch } from "../../arch/dispatch.ts";
 import { checkArm64Offsets, lintArm64Source } from "../../arm64/hex-tools.ts";
 import { MAX_JSON_CHARS, asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson } from "../../catalog/json.ts";
-import { placedRangeProblem, resolveBundle } from "../../catalog/place.ts";
+import { envelopeEntryPlacementProblem, placedRangeProblem, resolveBundle } from "../../catalog/place.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
 import { sourceForOffset } from "../../host/source-json.ts";
 import { lintSource } from "../../lint/lint.ts";
@@ -30,6 +30,7 @@ import {
   isKnownTarget,
   KNOWN_TARGETS,
   loadProject,
+  profileForAbi,
   projectPath,
 } from "../../project/project.ts";
 import { parseCallContext, type CallContext } from "../../verify/calls.ts";
@@ -693,6 +694,8 @@ function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): Expe
     return jsonResult(EXIT_REFUSED, buildScopedVerifyElfPayload(result, resolvedScope.scope));
   }
 
+  const scopedProfile = profileForAbi(loaded.project.file.abi, arch);
+  const scopedEnvOffset = layout === "envelope" ? result.elf.envelope.file_offset : null;
   for (let i = 0; i < loaded.project.file.ranges.length; i++) {
     const range = loaded.project.file.ranges[i]!;
     if (range.catalog === undefined) continue;
@@ -700,7 +703,9 @@ function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): Expe
     if (bundle.ok === false) {
       return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: bundle.code, message: bundle.message }));
     }
-    const problem = placedRangeProblem(image, range, bundle);
+    const problem =
+      placedRangeProblem(image, range, bundle) ??
+      (scopedProfile !== null ? envelopeEntryPlacementProblem(scopedEnvOffset, range, bundle, scopedProfile) : null);
     if (problem !== null) {
       return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: problem.code, message: problem.message }));
     }

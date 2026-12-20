@@ -2692,49 +2692,76 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
   }
 }
 
-function lowerExpr(expr: SpecExpr, ctx: LowerCtx): string | null {
+type LoweredExpr = {
+  term: string;
+  /** SMT Bool obligation that no `udiv`/`urem` evaluated by this expression divides by zero (`"true"` when none). */
+  safe: string;
+};
+
+function andSafe(parts: readonly string[]): string {
+  const nonTrivial: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i] as string;
+    if (p !== "true") nonTrivial.push(p);
+  }
+  if (nonTrivial.length === 0) return "true";
+  if (nonTrivial.length === 1) return nonTrivial[0] as string;
+  return "(and " + nonTrivial.join(" ") + ")";
+}
+
+function lowerExprChecked(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
   if (ctx.termBudget.remaining < 0) return null;
   const out = lowerExprInner(expr, ctx);
   if (out === null) return null;
-  if (!chargeChars(ctx.termBudget, out.length)) return null;
+  const cost = out.term.length + (out.safe === "true" ? 0 : out.safe.length);
+  if (!chargeChars(ctx.termBudget, cost)) return null;
   return out;
 }
 
-function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): string | null {
+function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
   switch (expr.op) {
     case "param": {
       const term = ctx.paramTerms.get(expr.name);
-      if (term !== undefined) return term;
+      if (term !== undefined) return { term, safe: "true" };
       const regName = ctx.paramBindings.get(expr.name);
       if (regName === undefined) return null;
-      return readReg(ctx.entryState, regName);
+      const t = readReg(ctx.entryState, regName);
+      return t === null ? null : { term: t, safe: "true" };
     }
     case "result": {
       const loc = ctx.retBindings.get(expr.name);
       if (loc !== undefined) {
-        if (loc === "cf") return ctx.curState.cf;
-        if (loc === "zf") return ctx.curState.zf;
-        if (loc === "sf") return ctx.curState.sf;
-        if (loc === "of") return ctx.curState.of;
-        return readReg(ctx.curState, loc);
+        if (loc === "cf") return { term: ctx.curState.cf, safe: "true" };
+        if (loc === "zf") return { term: ctx.curState.zf, safe: "true" };
+        if (loc === "sf") return { term: ctx.curState.sf, safe: "true" };
+        if (loc === "of") return { term: ctx.curState.of, safe: "true" };
+        const t = readReg(ctx.curState, loc);
+        return t === null ? null : { term: t, safe: "true" };
       }
       const re = ctx.retExprs.get(expr.name);
-      if (re !== undefined) return lowerExpr(re, ctx);
+      if (re !== undefined) return lowerExprChecked(re, ctx);
       return null;
     }
-    case "var":
-      return ctx.vars.get(expr.name) ?? null;
-    case "let":
-      return ctx.letTerms.get(expr.name) ?? null;
+    case "var": {
+      const t = ctx.vars.get(expr.name) ?? null;
+      return t === null ? null : { term: t, safe: "true" };
+    }
+    case "let": {
+      const t = ctx.letTerms.get(expr.name) ?? null;
+      return t === null ? null : { term: t, safe: "true" };
+    }
     case "acc":
-      return ctx.accTerm;
+      return ctx.accTerm === null ? null : { term: ctx.accTerm, safe: "true" };
     case "elem":
-      return ctx.elemTerm;
+      return ctx.elemTerm === null ? null : { term: ctx.elemTerm, safe: "true" };
     case "lit":
-      return expr.sort === "bool" ? (expr.boolValue ? "true" : "false") : u65ToSmt(expr.value, expr.sort);
+      return {
+        term: expr.sort === "bool" ? (expr.boolValue ? "true" : "false") : u65ToSmt(expr.value, expr.sort),
+        safe: "true",
+      };
     case "bin": {
-      const a = lowerExpr(expr.a, ctx);
-      const b = lowerExpr(expr.b, ctx);
+      const a = lowerExprChecked(expr.a, ctx);
+      const b = lowerExprChecked(expr.b, ctx);
       if (a === null || b === null) return null;
       const opMap: Record<string, string> = {
         add: "bvadd", sub: "bvsub", mul: "bvmul", udiv: "bvudiv", urem: "bvurem",
@@ -2743,66 +2770,115 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): string | null {
       if (expr.binOp === "shl" || expr.binOp === "lshr" || expr.binOp === "ashr") {
         // Match `spec-eval` shift-count masking (`b & (width - 1)`).
         const w = sortWidth(exprSort(expr.a, ctx));
-        const maskedB = "(bvand " + b + " " + bvLit(w - 1, w) + ")";
-        return "(" + (opMap[expr.binOp] as string) + " " + a + " " + maskedB + ")";
+        const maskedB = "(bvand " + b.term + " " + bvLit(w - 1, w) + ")";
+        return {
+          term: "(" + (opMap[expr.binOp] as string) + " " + a.term + " " + maskedB + ")",
+          safe: andSafe([a.safe, b.safe]),
+        };
       }
-      return "(" + (opMap[expr.binOp] as string) + " " + a + " " + b + ")";
+      if (expr.binOp === "udiv" || expr.binOp === "urem") {
+        // SMT-LIB2 `bvudiv`/`bvurem` are total at divisor 0, whereas `spec-eval` faults (`eval-div-zero`).
+        // Require the divisor to be provably non-zero whenever this operation is evaluated.
+        const w = sortWidth(exprSort(expr.b, ctx));
+        const nonzero = "(not (= " + b.term + " " + bvLit(0, w) + "))";
+        return {
+          term: "(" + (opMap[expr.binOp] as string) + " " + a.term + " " + b.term + ")",
+          safe: andSafe([a.safe, b.safe, nonzero]),
+        };
+      }
+      return {
+        term: "(" + (opMap[expr.binOp] as string) + " " + a.term + " " + b.term + ")",
+        safe: andSafe([a.safe, b.safe]),
+      };
     }
     case "bitnot": {
-      const x = lowerExpr(expr.x, ctx);
-      return x === null ? null : "(bvnot " + x + ")";
+      const x = lowerExprChecked(expr.x, ctx);
+      return x === null ? null : { term: "(bvnot " + x.term + ")", safe: x.safe };
     }
     case "zext": {
-      const x = lowerExpr(expr.x, ctx);
+      const x = lowerExprChecked(expr.x, ctx);
       if (x === null) return null;
       const fromW = sortWidth(exprSort(expr.x, ctx));
       const toW = sortWidth(expr.target);
-      return fromW === toW ? x : "((_ zero_extend " + String(toW - fromW) + ") " + x + ")";
+      return {
+        term: fromW === toW ? x.term : "((_ zero_extend " + String(toW - fromW) + ") " + x.term + ")",
+        safe: x.safe,
+      };
     }
     case "trunc": {
-      const x = lowerExpr(expr.x, ctx);
+      const x = lowerExprChecked(expr.x, ctx);
       if (x === null) return null;
       const toW = sortWidth(expr.target);
-      return "((_ extract " + String(toW - 1) + " 0) " + x + ")";
+      return { term: "((_ extract " + String(toW - 1) + " 0) " + x.term + ")", safe: x.safe };
     }
     case "cmp": {
-      const a = lowerExpr(expr.a, ctx);
-      const b = lowerExpr(expr.b, ctx);
+      const a = lowerExprChecked(expr.a, ctx);
+      const b = lowerExprChecked(expr.b, ctx);
       if (a === null || b === null) return null;
-      if (expr.cmpOp === "eq") return "(= " + a + " " + b + ")";
-      if (expr.cmpOp === "ne") return "(not (= " + a + " " + b + "))";
+      const safe = andSafe([a.safe, b.safe]);
+      if (expr.cmpOp === "eq") return { term: "(= " + a.term + " " + b.term + ")", safe };
+      if (expr.cmpOp === "ne") return { term: "(not (= " + a.term + " " + b.term + "))", safe };
       const cmpMap: Record<string, string> = { ult: "bvult", ule: "bvule", ugt: "bvugt", uge: "bvuge" };
-      return "(" + (cmpMap[expr.cmpOp] as string) + " " + a + " " + b + ")";
+      return { term: "(" + (cmpMap[expr.cmpOp] as string) + " " + a.term + " " + b.term + ")", safe };
     }
     case "and": {
-      if (expr.args.length === 0) return "true";
+      if (expr.args.length === 0) return { term: "true", safe: "true" };
       const parts: string[] = [];
+      const safes: string[] = [];
       for (let i = 0; i < expr.args.length; i++) {
-        const p = lowerExpr(expr.args[i] as SpecExpr, ctx);
+        const p = lowerExprChecked(expr.args[i] as SpecExpr, ctx);
         if (p === null) return null;
-        parts.push(p);
+        if (p.safe !== "true") {
+          if (parts.length === 0) {
+            safes.push(p.safe);
+          } else {
+            const guard = parts.length === 1 ? (parts[0] as string) : "(and " + parts.join(" ") + ")";
+            safes.push("(=> " + guard + " " + p.safe + ")");
+          }
+        }
+        parts.push(p.term);
       }
-      return parts.length === 1 ? (parts[0] as string) : "(and " + parts.join(" ") + ")";
+      return {
+        term: parts.length === 1 ? (parts[0] as string) : "(and " + parts.join(" ") + ")",
+        safe: andSafe(safes),
+      };
     }
     case "or": {
-      if (expr.args.length === 0) return "false";
+      if (expr.args.length === 0) return { term: "false", safe: "true" };
       const parts: string[] = [];
+      const safes: string[] = [];
       for (let i = 0; i < expr.args.length; i++) {
-        const p = lowerExpr(expr.args[i] as SpecExpr, ctx);
+        const p = lowerExprChecked(expr.args[i] as SpecExpr, ctx);
         if (p === null) return null;
-        parts.push(p);
+        if (p.safe !== "true") {
+          if (parts.length === 0) {
+            safes.push(p.safe);
+          } else {
+            const prevOr = parts.length === 1 ? (parts[0] as string) : "(or " + parts.join(" ") + ")";
+            safes.push("(=> (not " + prevOr + ") " + p.safe + ")");
+          }
+        }
+        parts.push(p.term);
       }
-      return parts.length === 1 ? (parts[0] as string) : "(or " + parts.join(" ") + ")";
+      return {
+        term: parts.length === 1 ? (parts[0] as string) : "(or " + parts.join(" ") + ")",
+        safe: andSafe(safes),
+      };
     }
     case "not": {
-      const x = lowerExpr(expr.x, ctx);
-      return x === null ? null : "(not " + x + ")";
+      const x = lowerExprChecked(expr.x, ctx);
+      return x === null ? null : { term: "(not " + x.term + ")", safe: x.safe };
     }
     case "ite": {
-      const c = lowerExpr(expr.cond, ctx);
-      const t = lowerExpr(expr.thenExpr, ctx);
-      const e = lowerExpr(expr.elseExpr, ctx);
-      return c === null || t === null || e === null ? null : "(ite " + c + " " + t + " " + e + ")";
+      const c = lowerExprChecked(expr.cond, ctx);
+      const t = lowerExprChecked(expr.thenExpr, ctx);
+      const e = lowerExprChecked(expr.elseExpr, ctx);
+      if (c === null || t === null || e === null) return null;
+      const branchSafe = t.safe === "true" && e.safe === "true" ? "true" : "(ite " + c.term + " " + t.safe + " " + e.safe + ")";
+      return {
+        term: "(ite " + c.term + " " + t.term + " " + e.term + ")",
+        safe: andSafe([c.safe, branchSafe]),
+      };
     }
     case "load": {
       let base = ctx.paramTerms.get(expr.ptr) ?? null;
@@ -2811,46 +2887,53 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): string | null {
         if (baseReg === undefined) return null;
         base = readReg(ctx.entryState, baseReg);
       }
-      if (base === null) return null;
-      const off = lowerExpr(expr.off, ctx);
+      const off = lowerExprChecked(expr.off, ctx);
       if (base === null || off === null) return null;
       const mem = expr.mem === "pre" ? ctx.entryState.mem : ctx.curState.mem;
-      return loadMem(mem, "(bvadd " + base + " " + off + ")", expr.width);
+      return { term: loadMem(mem, "(bvadd " + base + " " + off.term + ")", expr.width), safe: off.safe };
     }
     case "quant": {
-      const lo = lowerExpr(expr.lo, ctx);
-      const hi = lowerExpr(expr.hi, ctx);
+      const lo = lowerExprChecked(expr.lo, ctx);
+      const hi = lowerExprChecked(expr.hi, ctx);
       if (lo === null || hi === null) return null;
       const qv = "qv_" + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
       const prev = ctx.vars.get(expr.varName);
       ctx.vars.set(expr.varName, qv);
-      const body = lowerExpr(expr.body, ctx);
+      const body = lowerExprChecked(expr.body, ctx);
       if (prev === undefined) ctx.vars.delete(expr.varName);
       else ctx.vars.set(expr.varName, prev);
       if (body === null) return null;
-      const inRange = "(and (bvule " + lo + " " + qv + ") (bvult " + qv + " " + hi + "))";
+      const inRange = "(and (bvule " + lo.term + " " + qv + ") (bvult " + qv + " " + hi.term + "))";
+      const bodySafe =
+        body.safe === "true"
+          ? "true"
+          : "(forall ((" + qv + " (_ BitVec 64))) (=> " + inRange + " " + body.safe + "))";
+      const safe = andSafe([lo.safe, hi.safe, bodySafe]);
       if (expr.quant === "forall") {
-        return "(forall ((" + qv + " (_ BitVec 64))) (=> " + inRange + " " + body + "))";
+        return { term: "(forall ((" + qv + " (_ BitVec 64))) (=> " + inRange + " " + body.term + "))", safe };
       }
-      return "(exists ((" + qv + " (_ BitVec 64))) (and " + inRange + " " + body + "))";
+      return { term: "(exists ((" + qv + " (_ BitVec 64))) (and " + inRange + " " + body.term + "))", safe };
     }
     case "fold_at": {
       const fnName = ctx.foldFnNames.get(expr.name);
-      const idx = lowerExpr(expr.index, ctx);
+      const idx = lowerExprChecked(expr.index, ctx);
       if (fnName === undefined || idx === null) return null;
-      return "(" + fnName + " " + idx + ")";
+      return { term: "(" + fnName + " " + idx.term + ")", safe: idx.safe };
     }
     case "mem_unchanged_all": {
       const privBytes = ctx.spec.stackBytes + ctx.spec.redZoneBytes;
       if (privBytes === 0) {
-        return "(= " + ctx.curState.mem + " " + ctx.entryState.mem + ")";
+        return { term: "(= " + ctx.curState.mem + " " + ctx.entryState.mem + ")", safe: "true" };
       }
       const rsp0 = ctx.entryState.regs.get("rsp") as string;
       const lo = "(bvsub " + rsp0 + " " + bv64Int(privBytes) + ")";
       const fa = "fa_" + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
-      return "(forall ((" + fa + " (_ BitVec 64))) (=> (or (bvult " + fa + " " + lo + ") (bvuge " + fa + " " + rsp0 + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))";
+      return {
+        term: "(forall ((" + fa + " (_ BitVec 64))) (=> (or (bvult " + fa + " " + lo + ") (bvuge " + fa + " " + rsp0 + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
+        safe: "true",
+      };
     }
     case "frame_outside": {
       let base = ctx.paramTerms.get(expr.ptr) ?? null;
@@ -2859,15 +2942,17 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): string | null {
         if (baseReg === undefined) return null;
         base = readReg(ctx.entryState, baseReg);
       }
-      if (base === null) return null;
-      const off = lowerExpr(expr.off, ctx);
-      const len = lowerExpr(expr.len, ctx);
+      const off = lowerExprChecked(expr.off, ctx);
+      const len = lowerExprChecked(expr.len, ctx);
       if (base === null || off === null || len === null) return null;
-      const wLo = "(bvadd " + base + " " + off + ")";
-      const wHi = "(bvadd " + wLo + " " + len + ")";
+      const wLo = "(bvadd " + base + " " + off.term + ")";
+      const wHi = "(bvadd " + wLo + " " + len.term + ")";
       const fa = "fa_" + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
-      return "(forall ((" + fa + " (_ BitVec 64))) (=> (or (bvult " + fa + " " + wLo + ") (bvuge " + fa + " " + wHi + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))";
+      return {
+        term: "(forall ((" + fa + " (_ BitVec 64))) (=> (or (bvult " + fa + " " + wLo + ") (bvuge " + fa + " " + wHi + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
+        safe: andSafe([off.safe, len.safe]),
+      };
     }
     case "reg": {
       if (!validateX64LocForSort(expr.name, expr.sort, false).ok) {
@@ -2891,16 +2976,23 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): string | null {
         }
         if (!validVecLane) return null;
       }
-      return readReg(ctx.curState, expr.name);
+      const t = readReg(ctx.curState, expr.name);
+      return t === null ? null : { term: t, safe: "true" };
     }
     case "flag": {
-      if (expr.name === "cf") return ctx.curState.cf;
-      if (expr.name === "zf") return ctx.curState.zf;
-      if (expr.name === "sf") return ctx.curState.sf;
-      if (expr.name === "of") return ctx.curState.of;
+      if (expr.name === "cf") return { term: ctx.curState.cf, safe: "true" };
+      if (expr.name === "zf") return { term: ctx.curState.zf, safe: "true" };
+      if (expr.name === "sf") return { term: ctx.curState.sf, safe: "true" };
+      if (expr.name === "of") return { term: ctx.curState.of, safe: "true" };
       return null;
     }
   }
+}
+
+function lowerExpr(expr: SpecExpr, ctx: LowerCtx): string | null {
+  const r = lowerExprChecked(expr, ctx);
+  if (r === null) return null;
+  return r.safe === "true" ? r.term : "(and " + r.safe + " " + r.term + ")";
 }
 
 const ABI_RET_REGS: readonly string[] = ["rax", "rdx"];
@@ -5625,6 +5717,7 @@ export function emitX64ProofVcs(
   const foldAxioms: string[] = [];
   const foldNonVacuityAxioms: string[] = [];
   const foldInfos: FoldAxiomInfo[] = [];
+  const pendingSafetyVcs: { name: string; asserts: string[] | null; includeFolds: boolean; goal: string }[] = [];
   for (let i = 0; i < spec.folds.length; i++) {
     const f = spec.folds[i] as SpecFold;
     // Always use generated sequential SMT identifiers so untrusted spec names never reach SMT-LIB2.
@@ -5639,13 +5732,21 @@ export function emitX64ProofVcs(
       return { ok: false, code: "prove-binding-error", message: `fold '${f.name}' missing pointer or count binding` };
     }
     preAsserts.push("(bvult " + cntTerm + " #xffffffffffffffff)");
-    const initTerm = lowerExpr(f.init, ctxBase);
-    if (initTerm === null) {
+    const initLowered = lowerExprChecked(f.init, ctxBase);
+    if (initLowered === null) {
       return termBudget.remaining < 0
         ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering fold '${f.name}' init` }
         : { ok: false, code: "prove-lower-error", message: `cannot lower fold '${f.name}' init` };
     }
-    const baseAssert = "(= (" + fnName + " " + bv64Int(0) + ") " + initTerm + ")";
+    if (initLowered.safe !== "true") {
+      pendingSafetyVcs.push({
+        name: "vc_fold_" + String(i) + "_init_div_zero",
+        asserts: null,
+        includeFolds: true,
+        goal: initLowered.safe,
+      });
+    }
+    const baseAssert = "(= (" + fnName + " " + bv64Int(0) + ") " + initLowered.term + ")";
     foldAxioms.push(baseAssert);
     foldNonVacuityAxioms.push(baseAssert);
     const elemWidth = f.elem === "u8" ? 1 : 8;
@@ -5655,17 +5756,25 @@ export function emitX64ProofVcs(
     ctxBase.elemTerm = loadMem(entry.st.mem, "(bvadd " + ptrTerm + " " + stepOff + ")", elemWidth);
     ctxBase.accSort = f.sort;
     ctxBase.elemSort = f.elem === "u8" ? "u8" : "u64";
-    const stepTerm = lowerExpr(f.step, ctxBase);
+    const stepLowered = lowerExprChecked(f.step, ctxBase);
     ctxBase.accTerm = null;
     ctxBase.elemTerm = null;
     ctxBase.accSort = null;
     ctxBase.elemSort = null;
-    if (stepTerm === null) {
+    if (stepLowered === null) {
       return termBudget.remaining < 0
         ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering fold '${f.name}' step` }
         : { ok: false, code: "prove-lower-error", message: `cannot lower fold '${f.name}' step` };
     }
-    const stepBody = "(=> (bvult " + stepIdx + " " + cntTerm + ") (= (" + fnName + " (bvadd " + stepIdx + " " + bv64Int(1) + ")) " + stepTerm + "))";
+    if (stepLowered.safe !== "true") {
+      pendingSafetyVcs.push({
+        name: "vc_fold_" + String(i) + "_step_div_zero",
+        asserts: null,
+        includeFolds: true,
+        goal: "(forall ((" + stepIdx + " (_ BitVec 64))) (=> (bvult " + stepIdx + " " + cntTerm + ") " + stepLowered.safe + "))",
+      });
+    }
+    const stepBody = "(=> (bvult " + stepIdx + " " + cntTerm + ") (= (" + fnName + " (bvadd " + stepIdx + " " + bv64Int(1) + ")) " + stepLowered.term + "))";
     foldAxioms.push("(forall ((" + stepIdx + " (_ BitVec 64))) " + stepBody + ")");
     foldNonVacuityAxioms.push("(forall ((" + stepIdx + " (_ BitVec 64))) (! " + stepBody + " :pattern ((" + fnName + " " + stepIdx + "))))");
     foldInfos.push({ fnName, stepIdx, cntTerm, baseAssert, stepBody });
@@ -5674,27 +5783,45 @@ export function emitX64ProofVcs(
   // Share `lets` as declared SMT constants (`let_I`) so chained lets stay O(N) instead of O(2^N).
   for (let i = 0; i < spec.lets.length; i++) {
     const l = spec.lets[i] as (typeof spec.lets)[number];
-    const t = lowerExpr(l.expr, ctxBase);
-    if (t === null) {
+    const lowered = lowerExprChecked(l.expr, ctxBase);
+    if (lowered === null) {
       return termBudget.remaining < 0
         ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering let '${l.name}'` }
         : { ok: false, code: "prove-lower-error", message: `cannot lower let '${l.name}'` };
     }
+    if (lowered.safe !== "true") {
+      // `lets` are evaluated before `requires` in `spec-eval`, so their divisors must be non-zero
+      // given only parameter bounds and prior lets (never assuming `requires` or the let itself).
+      pendingSafetyVcs.push({
+        name: "vc_let_" + String(i) + "_div_zero",
+        asserts: preAsserts.slice(),
+        includeFolds: true,
+        goal: lowered.safe,
+      });
+    }
     const letSym = "let_" + String(i);
     baseHeader.push("(declare-const " + letSym + " " + smtSortOf(l.sort) + ")");
-    preAsserts.push("(= " + letSym + " " + t + ")");
+    preAsserts.push("(= " + letSym + " " + lowered.term + ")");
     ctxBase.letTerms.set(l.name, letSym);
   }
 
   // Lower requires
   for (let i = 0; i < spec.requires.length; i++) {
-    const req = lowerExpr(spec.requires[i] as SpecExpr, ctxBase);
+    const req = lowerExprChecked(spec.requires[i] as SpecExpr, ctxBase);
     if (req === null) {
       return termBudget.remaining < 0
         ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering requires[${String(i)}]` }
         : { ok: false, code: "prove-lower-error", message: `cannot lower requires[${String(i)}]` };
     }
-    preAsserts.push(req);
+    if (req.safe !== "true") {
+      pendingSafetyVcs.push({
+        name: "vc_requires_" + String(i) + "_div_zero",
+        asserts: preAsserts.slice(),
+        includeFolds: true,
+        goal: req.safe,
+      });
+    }
+    preAsserts.push(req.term);
   }
 
   // Soundness (Finding 7): entry_assumes from proof.json are NEVER trusted as unproved preconditions.
@@ -5738,6 +5865,21 @@ export function emitX64ProofVcs(
   const nvPush = pushVc("vc_non_vacuity", "non_vacuity", nvLines);
   if (!nvPush.ok) return nvPush;
 
+  // Div/rem-by-zero safety VCs for `folds`, `lets`, and `requires`.
+  for (let i = 0; i < pendingSafetyVcs.length; i++) {
+    const sv = pendingSafetyVcs[i]!;
+    const asserts = sv.asserts !== null ? sv.asserts : preAsserts;
+    const lines: string[] = [...baseHeader];
+    for (let k = 0; k < asserts.length; k++) lines.push("(assert " + (asserts[k] as string) + ")");
+    if (sv.includeFolds) {
+      for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
+    }
+    lines.push("(assert (not " + sv.goal + "))");
+    lines.push("(check-sat)");
+    const pushed = pushVc(sv.name, "proof", lines);
+    if (!pushed.ok) return pushed;
+  }
+
   // Finding 7: prove every `entry_assumes[i]` is implied by `spec`'s own `requires` before using it downstream.
   for (let i = 0; i < entryAssumeChecks.length; i++) {
     const ea = entryAssumeChecks[i] as string;
@@ -5757,23 +5899,24 @@ export function emitX64ProofVcs(
     const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
     const clauses: string[] = [];
     for (let i = 0; i < spec.ensures.length; i++) {
-      const c = lowerExpr(spec.ensures[i] as SpecExpr, ctx);
+      const c = lowerExprChecked(spec.ensures[i] as SpecExpr, ctx);
       if (c === null) return null;
-      clauses.push(c);
+      if (c.safe !== "true") clauses.push(c.safe);
+      clauses.push(c.term);
     }
     if (clauses.length === 0) return "true";
     return clauses.length === 1 ? (clauses[0] as string) : "(and " + clauses.join(" ") + ")";
   }
 
-  function lowerInv(inv: HintInvariant, curState: SymState): string | null {
+  function lowerInv(inv: HintInvariant, curState: SymState): LoweredExpr | null {
     const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
-    return lowerExpr(inv.expr, ctx);
+    return lowerExprChecked(inv.expr, ctx);
   }
 
-  function lowerRank(inv: HintInvariant, curState: SymState): string | null {
+  function lowerRank(inv: HintInvariant, curState: SymState): LoweredExpr | null {
     if (inv.ranking === null) return null;
     const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
-    return lowerExpr(inv.ranking, ctx);
+    return lowerExprChecked(inv.ranking, ctx);
   }
 
   // Soundness (Finding 4): callee summaries ONLY come from verified/proved callees passed via `options.verifiedCallees`,
@@ -5887,7 +6030,8 @@ export function emitX64ProofVcs(
       const dstOff = ex.loc.offset;
       const inv = invByOffset.get(dstOff);
       if (inv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at 0x${dstOff.toString(16)}` };
-      goal = lowerInv(inv, ex);
+      const invLowered = lowerInv(inv, ex);
+      goal = invLowered === null ? null : andSafe([invLowered.safe, invLowered.term]);
       tag = "inv_" + dstOff.toString(16);
     }
     if (goal === null) {
@@ -5928,7 +6072,7 @@ export function emitX64ProofVcs(
       inv: HintInvariant;
       lpDecls: string[];
       preInv: string;
-      preRank: string | null;
+      preRank: LoweredExpr | null;
       exits: SymState[];
     };
     const cutRuns: CutRun[] = [];
@@ -5983,8 +6127,8 @@ export function emitX64ProofVcs(
           }
         }
       }
-      const preInv = lowerInv(inv, lp.st);
-      if (preInv === null) {
+      const preInvLowered = lowerInv(inv, lp.st);
+      if (preInvLowered === null) {
         return termBudget.remaining < 0
           ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on invariant 0x${inv.offset.toString(16)}` }
           : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at 0x${inv.offset.toString(16)}` };
@@ -6004,7 +6148,7 @@ export function emitX64ProofVcs(
       }
       cutNodes.push(inv.offset);
       adj.set(inv.offset, targets);
-      cutRuns.push({ inv, lpDecls: lp.decls, preInv, preRank, exits: lpRun.exits });
+      cutRuns.push({ inv, lpDecls: lp.decls, preInv: preInvLowered.term, preRank, exits: lpRun.exits });
     }
 
     const sccOf = computeCutpointSccs(cutNodes, adj);
@@ -6023,12 +6167,13 @@ export function emitX64ProofVcs(
           const dstOff = ex.loc.offset;
           const dstInv = invByOffset.get(dstOff);
           if (dstInv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at 0x${dstOff.toString(16)}` };
-          const postInv = lowerInv(dstInv, ex);
-          if (postInv === null) {
+          const postInvLowered = lowerInv(dstInv, ex);
+          if (postInvLowered === null) {
             return termBudget.remaining < 0
               ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on invariant 0x${dstOff.toString(16)}` }
               : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at 0x${dstOff.toString(16)}` };
           }
+          const postInv = andSafe([postInvLowered.safe, postInvLowered.term]);
           // Every edge lying on ANY cycle in the cutpoint graph (self-loop or multi-cutpoint SCC)
           // MUST strictly decrease a well-founded unsigned 64-bit termination ranking measure.
           const isCyclicEdge = dstOff === inv.offset || (srcScc !== undefined && sccOf.get(dstOff) === srcScc);
@@ -6041,7 +6186,7 @@ export function emitX64ProofVcs(
                 message: `cyclic cutpoint edge 0x${inv.offset.toString(16)} -> 0x${dstOff.toString(16)} requires termination ranking measures on both cutpoints in proof.json`,
               };
             }
-            goal = "(and " + postInv + " (bvult " + postRank + " " + cr.preRank + "))";
+            goal = andSafe([cr.preRank.safe, postRank.safe, postInv, "(bvult " + postRank.term + " " + cr.preRank.term + ")"]);
           } else {
             goal = postInv;
           }

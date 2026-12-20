@@ -36,7 +36,7 @@ import { arm64AluBound, arm64ModifierBound } from "./alu.ts";
 import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
 import { validateContract, type ContractReturn, type RoutineContract, type SpanExpr } from "./schema.ts";
-import { sha256Buffer, validateBundleDir } from "./validate.ts";
+import { readContainedRegularFile, resolveSealedRoutinePaths, sha256Buffer, validateBundleDir } from "./validate.ts";
 
 export type CatalogVerifyFacts = {
   bytes: number;
@@ -480,7 +480,7 @@ function normalizeCatState(
   paramMax: readonly number[],
 ): CatState {
   const next = copyState(state);
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < next.regs.length; i++) {
     const val = next.regs[i] as CatRegVal;
     if (val.tag !== "int") continue;
     let lo = val.lo;
@@ -561,13 +561,13 @@ function joinStates(
     regs.push(jr);
   }
   const xmmDefined: boolean[] = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < a.xmmDefined.length; i++) {
     const nextDef = (a.xmmDefined[i] as boolean) && (b.xmmDefined[i] as boolean);
     if (nextDef !== a.xmmDefined[i]) changed = true;
     xmmDefined.push(nextDef);
   }
   const paramMin: number[] = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < a.paramMin.length; i++) {
     const ma = a.paramMin[i] as number;
     const mb = b.paramMin[i] as number;
     const mn = widen && mb < ma ? 0 : Math.min(ma, mb);
@@ -575,7 +575,7 @@ function joinStates(
     paramMin.push(mn);
   }
   const paramEq: (string | null)[] = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < a.paramEq.length; i++) {
     const ea = a.paramEq[i] ?? null;
     const eb = b.paramEq[i] ?? null;
     const eq = ea !== null && ea === eb ? ea : null;
@@ -646,7 +646,7 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
     paramMin.push(0);
   }
   const xmmDefined: boolean[] = [];
-  for (let i = 0; i < 16; i++) xmmDefined.push(false);
+  for (let i = 0; i < arch.vectorRegs.length; i++) xmmDefined.push(false);
 
   const paramMinMap = new Map<string, number>();
   for (const param of contract.abi.params) {
@@ -699,7 +699,7 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
     }
   }
   const paramEq: (string | null)[] = [];
-  for (let i = 0; i < 16; i++) paramEq.push(null);
+  for (let i = 0; i < arch.gprCount; i++) paramEq.push(null);
   return { regs, pushed: [], frameBytes: 0, flags: null, xmmDefined, paramMin, paramEq };
 }
 
@@ -1518,7 +1518,7 @@ function stepCatalogInsn(
       next.flags = catFlagFactFor(arch, insn);
     }
     // Synchronize walking pointer invariants across any written counter register.
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < next.regs.length; i++) {
       const rv = next.regs[i] as CatRegVal;
       if (rv.tag !== "ptr" || rv.walks.length === 0) continue;
       let changed = false;
@@ -1584,12 +1584,15 @@ function stepCatalogInsn(
       // Copy walking-pointer relations when a full-value copy aliases a walk counter.
       const srcNorm = archNormalizeReg(arch, insn.srcReg);
       const dstNorm = archNormalizeReg(arch, insn.dstReg);
+      const srcIdx = gprIdx(arch, srcNorm);
+      const origSrc: CatRegVal = srcIdx >= 0 ? (state.regs[srcIdx] as CatRegVal) : { tag: "other" };
       if (
         srcNorm !== dstNorm &&
         val.tag === "int" &&
-        (insn.dstSubReg === null || insn.dstSubReg === "full64" || (insn.dstSubReg === "low32" && val.hi <= 0xffffffff))
+        origSrc.tag === "int" &&
+        (insn.dstSubReg === null || insn.dstSubReg === "full64" || (insn.dstSubReg === "low32" && origSrc.hi <= 0xffffffff))
       ) {
-        for (let i = 0; i < 16; i++) {
+        for (let i = 0; i < next.regs.length; i++) {
           const rv = next.regs[i] as CatRegVal;
           if (rv.tag !== "ptr" || rv.walks.length === 0) continue;
           const extra: CatWalk[] = [];
@@ -2123,12 +2126,34 @@ function checkLoops(
  * isolated guest. A cases file that is not a list of cases is a refusal of the bundle's own
  * tests, never an empty suite that reads as a pass.
  */
-function publicCases(dirPath: string | null, contract: RoutineContract, bytes: readonly number[]): CaseReport {
+function publicCases(
+  dirPath: string | null,
+  contract: RoutineContract,
+  bytes: readonly number[],
+  sealedFiles: ReadonlySet<string> | null = null,
+  rootReal: string | null = null,
+): CaseReport {
   if (dirPath === null) {
     return { executed: 0, skipped: 0, failed: 0, host: "", cases: [] };
   }
+  // Security Review Finding 2: read `tests/public.json` ONLY if it is sealed in `manifest.files`
+  // (never open unmanifested FIFOs/symlinks/oversized files on disk) and always via bounded contained read.
+  if (sealedFiles !== null && !sealedFiles.has("tests/public.json")) {
+    return {
+      executed: 0,
+      skipped: 0,
+      failed: 0,
+      host: "",
+      cases: [{
+        name: "tests/public.json",
+        executed: false,
+        ok: true,
+        detail: "the bundle does not seal tests/public.json, so it has no public cases",
+      }],
+    };
+  }
   const path = join(dirPath, "tests", "public.json");
-  if (existsSync(path) === false) {
+  if (sealedFiles === null && existsSync(path) === false) {
     return {
       executed: 0,
       skipped: 0,
@@ -2142,7 +2167,28 @@ function publicCases(dirPath: string | null, contract: RoutineContract, bytes: r
       }],
     };
   }
-  const parsed = parseJson(readFileSync(path, "utf8"));
+  let text: string;
+  if (rootReal !== null) {
+    const loaded = readContainedRegularFile(rootReal, path);
+    if (loaded.ok === false) {
+      return {
+        executed: 0,
+        skipped: 0,
+        failed: 1,
+        host: "",
+        cases: [{
+          name: "tests/public.json",
+          executed: false,
+          ok: false,
+          detail: loaded.message,
+        }],
+      };
+    }
+    text = loaded.data.toString("utf8");
+  } else {
+    text = readFileSync(path, "utf8");
+  }
+  const parsed = parseJson(text);
   if (parsed.ok === false) {
     return {
       executed: 0,
@@ -2167,41 +2213,37 @@ export function verifyCatalogBundle(dirPath: string, runCases: boolean = true): 
     return fail(validated.code, validated.message, validated.id, validated.version);
   }
 
-  const contractRaw = parseJson(readFileSync(join(dirPath, "contract.json"), "utf8"));
-  if (contractRaw.ok === false) {
-    return fail("contract-violation", contractRaw.message, validated.id, validated.version);
+  const resolved = resolveSealedRoutinePaths(dirPath);
+  if (resolved.ok === false) {
+    return fail(resolved.code, resolved.message, validated.id, validated.version);
   }
-  const contractRes = validateContract(contractRaw.value);
-  if (contractRes.ok === false) {
-    return fail("contract-violation", "contract validation failed", validated.id, validated.version);
-  }
-  const contract = contractRes.value;
+  const contract = resolved.contract;
   const arch = archById(contract.target) ?? DEFAULT_ARCH;
-  const hexPath = join(dirPath, arch.codeHexFile);
-  if (!existsSync(hexPath)) {
-    return fail("contract-violation", `${arch.codeHexFile} is missing`, contract.id, contract.version);
-  }
-  const parsedHex = parseHexInput(readFileSync(hexPath, "utf8"));
+  const parsedHex = parseHexInput(resolved.codeHexData.toString("utf8"));
   if (parsedHex.ok === false) {
-    return fail("bad-hex", `${arch.codeHexFile} parse failed: ${parsedHex.error.message}`, contract.id, contract.version);
+    return fail("bad-hex", `${resolved.codeHexRelPath} parse failed: ${parsedHex.error.message}`, contract.id, contract.version);
   }
   const bytes: number[] = parsedHex.bytes;
 
-  // Legacy bundles that still carry code.bin must match decoded code.hex byte-for-byte.
-  const binPath = join(dirPath, arch.codeBinFile);
-  if (existsSync(binPath)) {
-    const binBuf = readFileSync(binPath);
+  // Security Review Finding 2: read legacy `code.bin` ONLY when sealed in `manifest.files`
+  // via the bounded contained-file reader (never open unmanifested FIFOs/oversized binaries on disk).
+  if (resolved.sealedFiles.has(arch.codeBinFile)) {
+    const binLoaded = readContainedRegularFile(resolved.rootReal, join(dirPath, arch.codeBinFile));
+    if (binLoaded.ok === false) {
+      return fail("contract-violation", binLoaded.message, contract.id, contract.version);
+    }
+    const binBuf = binLoaded.data;
     if (binBuf.length !== bytes.length) {
-      return fail("catalog-digest-mismatch", `${arch.codeBinFile} length disagrees with ${arch.codeHexFile}`, contract.id, contract.version);
+      return fail("catalog-digest-mismatch", `${arch.codeBinFile} length disagrees with ${resolved.codeHexRelPath}`, contract.id, contract.version);
     }
     for (let i = 0; i < bytes.length; i++) {
       if ((binBuf[i] as number) !== bytes[i]) {
-        return fail("catalog-digest-mismatch", `${arch.codeBinFile} disagrees with ${arch.codeHexFile} at byte ${String(i)}`, contract.id, contract.version);
+        return fail("catalog-digest-mismatch", `${arch.codeBinFile} disagrees with ${resolved.codeHexRelPath} at byte ${String(i)}`, contract.id, contract.version);
       }
     }
   }
 
-  return verifyContractBytes(contract, bytes, runCases ? dirPath : null);
+  return verifyContractBytes(contract, bytes, runCases ? dirPath : null, resolved.sealedFiles, resolved.rootReal);
 }
 
 /**
@@ -2215,6 +2257,8 @@ export function verifyContractBytes(
   contract: RoutineContract,
   bytes: readonly number[],
   dirPath: string | null = null,
+  sealedFiles: ReadonlySet<string> | null = null,
+  rootReal: string | null = null,
 ): CatalogVerifyReport {
   if (bytes.length > MAX_CATALOG_CODE_BYTES) {
     return fail(
@@ -2262,11 +2306,20 @@ export function verifyContractBytes(
   }
   const insns = decoded.insns;
 
-  // Profile verdict and no-external-call enforcement
+  // Profile verdict and no-external-call / no-uncertified-indirect-jump enforcement
   let syscallCount = 0;
   for (const insn of insns) {
     if (insn.opClass === "call") {
       return fail("external-call-not-allowed", "catalog bundles must not contain external call instructions", contract.id, contract.version, insn);
+    }
+    if (insn.opClass === "jmp_indirect") {
+      return fail(
+        "opcode-not-allowed",
+        "catalog bundles must not contain uncertified indirect jump instructions",
+        contract.id,
+        contract.version,
+        insn,
+      );
     }
     if (insn.opClass === "syscall") {
       syscallCount += 1;
@@ -2373,7 +2426,7 @@ export function verifyContractBytes(
   const profile = profileForContract(contract);
   const lengthParamIndices: number[] = [];
   const paramMax: number[] = [];
-  for (let i = 0; i < 16; i++) paramMax.push(MAX_TRACKED);
+  for (let i = 0; i < arch.gprCount; i++) paramMax.push(MAX_TRACKED);
   for (const param of contract.abi.params) {
     if (param.kind === "int" && param.min >= 0) {
       const pIdx = gprIdx(arch, param.reg);
@@ -2593,10 +2646,18 @@ export function verifyContractBytes(
         } else {
           // Verify equality across regs/paramMin before deciding convergence.
           let diff = false;
-          for (let r = 0; r < 16; r++) {
+          for (let r = 0; r < prevSt.regs.length; r++) {
             if (!regValEqual(prevSt.regs[r] as CatRegVal, nextSt.regs[r] as CatRegVal)) {
               diff = true;
               break;
+            }
+          }
+          if (!diff) {
+            for (let r = 0; r < prevSt.paramMin.length; r++) {
+              if (prevSt.paramMin[r] !== nextSt.paramMin[r] || prevSt.paramEq[r] !== nextSt.paramEq[r]) {
+                diff = true;
+                break;
+              }
             }
           }
           if (diff) {
@@ -2626,7 +2687,7 @@ export function verifyContractBytes(
     return fail(loopRes.code, loopRes.message, contract.id, contract.version, loopRes.insn);
   }
 
-  const cases = publicCases(dirPath, contract, bytes);
+  const cases = publicCases(dirPath, contract, bytes, sealedFiles, rootReal);
   if (cases.failed > 0) {
     let detail = "";
     for (const outcome of cases.cases) {

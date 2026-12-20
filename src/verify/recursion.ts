@@ -611,6 +611,7 @@ export function verifyBoundedRecursion(
   let recursiveCallSites = 0;
   let maxFrameAtNonTailRec = 0;
   let hasNonTailRec = false;
+  let hasMutualRec = false;
   let maxBaseFrame = 0;
 
   for (let i = 0; i < n; i++) {
@@ -718,26 +719,65 @@ export function verifyBoundedRecursion(
       };
     }
 
+    const isSelfCall =
+      target.contract.id === callerContract.id &&
+      target.contract.code_sha256 === callerContract.code_sha256;
+    if (!isSelfCall) {
+      hasMutualRec = true;
+      if (target.contract.abi.stack_bytes > callerContract.abi.stack_bytes) {
+        return {
+          ok: false,
+          violation: bad(
+            "stack-imbalance",
+            insn,
+            "bounded recursion contract stack budget",
+            "mutual recursive target " +
+              target.rangeId +
+              " declares abi.stack_bytes " +
+              String(target.contract.abi.stack_bytes) +
+              ", exceeding caller abi.stack_bytes " +
+              String(callerContract.abi.stack_bytes),
+          ),
+        };
+      }
+    }
+
     if (isCall) {
       hasNonTailRec = true;
       const callerFramePlusRet = flow.frame.frameAlloc + arch.callReturnPushBytes;
-      const isSelfCall =
-        target.contract.id === callerContract.id &&
-        target.contract.code_sha256 === callerContract.code_sha256;
-      const worstFrame = isSelfCall
-        ? callerFramePlusRet
-        : Math.max(callerFramePlusRet, target.contract.abi.stack_bytes + arch.callReturnPushBytes);
-      if (worstFrame > maxFrameAtNonTailRec) {
-        maxFrameAtNonTailRec = worstFrame;
+      if (callerFramePlusRet > maxFrameAtNonTailRec) {
+        maxFrameAtNonTailRec = callerFramePlusRet;
       }
     }
   }
 
   // 3. Worst-case stack across `max_depth` nested calls + base-case activation.
-  //    For pure tail recursion (`hasNonTailRec === false`), stack does not grow with depth.
-  const totalStackBytes = hasNonTailRec
-    ? recSpec.max_depth * maxFrameAtNonTailRec + maxBaseFrame
-    : maxBaseFrame;
+  //    - For direct self-recursion: pure tail recursion does not grow with depth; non-tail
+  //      recursion uses at most `max_depth * maxFrameAtNonTailRec + maxBaseFrame`.
+  //    - For mutual recursion: every SCC member bounds each activation (recursive frame or
+  //      base activation) uniformly so any chain of up to `max_depth + 1` activations across
+  //      mutually recursive routines fits inside `callerContract.abi.stack_bytes`.
+  const totalStackBytes = hasMutualRec
+    ? (recSpec.max_depth + 1) * Math.max(maxFrameAtNonTailRec, maxBaseFrame)
+    : hasNonTailRec
+      ? recSpec.max_depth * maxFrameAtNonTailRec + maxBaseFrame
+      : maxBaseFrame;
+
+  if (totalStackBytes > callerContract.abi.stack_bytes) {
+    return {
+      ok: false,
+      violation: bad(
+        "stack-imbalance",
+        insns[0] ?? null,
+        "bounded recursion contract stack budget",
+        "worst-case recursive stack " +
+          String(totalStackBytes) +
+          " bytes exceeds declared abi.stack_bytes " +
+          String(callerContract.abi.stack_bytes) +
+          " bytes",
+      ),
+    };
+  }
 
   if (totalStackBytes > profile.maxStackBytes) {
     return {

@@ -102,6 +102,8 @@ export type EmuReply = {
   verified: boolean;
 };
 
+const SIGXCPU: number = 24;
+
 function signalName(sig: number): string {
   if (sig === 1) return "SIGHUP";
   if (sig === SIGILL) return "SIGILL";
@@ -276,7 +278,11 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
   const stepCap: number = opts.trace
     ? (opts.maxSteps > MAX_TRACE_STEPS ? MAX_TRACE_STEPS : (opts.maxSteps < 0 ? 0 : opts.maxSteps))
     : 0;
-  const deadlineMs: number = Date.now() + opts.limits.timeoutMs;
+  const startMs: number = Date.now();
+  const wallDeadlineMs: number = startMs + opts.limits.timeoutMs;
+  const hasCpuLimit: boolean = opts.limits.cpuMs > 0 && opts.limits.cpuMs < opts.limits.timeoutMs;
+  const cpuDeadlineMs: number = hasCpuLimit ? startMs + opts.limits.cpuMs : wallDeadlineMs;
+  const deadlineMs: number = cpuDeadlineMs < wallDeadlineMs ? cpuDeadlineMs : wallDeadlineMs;
 
   let totalSteps: number = 0;
   let outcome: GuestRun["outcome"] = "returned";
@@ -362,13 +368,24 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
     }
 
     if (st === STEP_OK) {
-      if ((totalSteps & TIMEOUT_CHECK_MASK) === 0 && Date.now() >= deadlineMs) {
-        outcome = "timeout";
-        ok = false;
-        exit = 128 + SIGKILL;
-        sig = SIGKILL;
-        sigName = signalName(SIGKILL);
-        break;
+      if ((totalSteps & TIMEOUT_CHECK_MASK) === 0) {
+        const nowMs: number = Date.now();
+        if (nowMs >= deadlineMs) {
+          if (hasCpuLimit && nowMs < wallDeadlineMs) {
+            outcome = "cpu-limit";
+            ok = false;
+            exit = 128 + SIGXCPU;
+            sig = SIGXCPU;
+            sigName = signalName(SIGXCPU);
+          } else {
+            outcome = "timeout";
+            ok = false;
+            exit = 128 + SIGKILL;
+            sig = SIGKILL;
+            sigName = signalName(SIGKILL);
+          }
+          break;
+        }
       }
       continue;
     }
@@ -775,7 +792,11 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
 
   const hwHits: GuestHwHit[] = [];
   let hwHitsTruncated: boolean = false;
-  const deadlineMs: number = Date.now() + opts.limits.timeoutMs;
+  const startMs: number = Date.now();
+  const wallDeadlineMs: number = startMs + opts.limits.timeoutMs;
+  const hasCpuLimit: boolean = opts.limits.cpuMs > 0 && opts.limits.cpuMs < opts.limits.timeoutMs;
+  const cpuDeadlineMs: number = hasCpuLimit ? startMs + opts.limits.cpuMs : wallDeadlineMs;
+  const deadlineMs: number = cpuDeadlineMs < wallDeadlineMs ? cpuDeadlineMs : wallDeadlineMs;
   mem.deadlineMs = deadlineMs;
   let totalSteps: number = 0;
   let outcome: GuestRun["outcome"] = "exited";
@@ -840,33 +861,62 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
       }
 
       if (st === STEP_OK) {
-        if ((totalSteps & TIMEOUT_CHECK_MASK) === 0 && Date.now() >= deadlineMs) {
-          outcome = "timeout";
-          ok = false;
-          sig = SIGKILL;
-          sigName = signalName(SIGKILL);
-          exit = 128 + SIGKILL;
-          break;
+        if ((totalSteps & TIMEOUT_CHECK_MASK) === 0) {
+          const nowMs: number = Date.now();
+          if (nowMs >= deadlineMs) {
+            if (hasCpuLimit && nowMs < wallDeadlineMs) {
+              outcome = "cpu-limit";
+              ok = false;
+              sig = SIGXCPU;
+              sigName = signalName(SIGXCPU);
+              exit = 128 + SIGXCPU;
+            } else {
+              outcome = "timeout";
+              ok = false;
+              sig = SIGKILL;
+              sigName = signalName(SIGKILL);
+              exit = 128 + SIGKILL;
+            }
+            break;
+          }
         }
         continue;
       }
 
       if (st === STEP_SVC) {
-        if (Date.now() >= deadlineMs) {
-          outcome = "timeout";
-          ok = false;
-          sig = SIGKILL;
-          sigName = signalName(SIGKILL);
-          exit = 128 + SIGKILL;
+        const preSysNow: number = Date.now();
+        if (preSysNow >= deadlineMs) {
+          if (hasCpuLimit && preSysNow < wallDeadlineMs) {
+            outcome = "cpu-limit";
+            ok = false;
+            sig = SIGXCPU;
+            sigName = signalName(SIGXCPU);
+            exit = 128 + SIGXCPU;
+          } else {
+            outcome = "timeout";
+            ok = false;
+            sig = SIGKILL;
+            sigName = signalName(SIGKILL);
+            exit = 128 + SIGKILL;
+          }
           break;
         }
         const sysRes: number = sysEnv.handleSyscall(cpu, mem);
-        if (mem.timedOut || Date.now() >= deadlineMs) {
-          outcome = "timeout";
-          ok = false;
-          sig = SIGKILL;
-          sigName = signalName(SIGKILL);
-          exit = 128 + SIGKILL;
+        const postSysNow: number = Date.now();
+        if (mem.timedOut || postSysNow >= deadlineMs) {
+          if (hasCpuLimit && postSysNow < wallDeadlineMs) {
+            outcome = "cpu-limit";
+            ok = false;
+            sig = SIGXCPU;
+            sigName = signalName(SIGXCPU);
+            exit = 128 + SIGXCPU;
+          } else {
+            outcome = "timeout";
+            ok = false;
+            sig = SIGKILL;
+            sigName = signalName(SIGKILL);
+            exit = 128 + SIGKILL;
+          }
           break;
         }
         if (sysRes === SYS_RESULT_EXIT) {

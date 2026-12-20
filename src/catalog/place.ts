@@ -20,13 +20,13 @@ import {
   type ArchId,
 } from "../arch/descriptor.ts";
 import type { CatalogRecord, RangeSpec } from "../project/project.ts";
+import { limitValue } from "../verify/contract-check.ts";
 import type { CallTarget } from "../verify/calls.ts";
 import type { CatalogRange } from "../verify/elf.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { digestBytes } from "../receipt/receipt.ts";
-import { parseJson } from "./json.ts";
-import { ARCH_CODE_BIN, validateContract, type RoutineContract } from "./schema.ts";
-import { validateBundleDir } from "./validate.ts";
+import { ARCH_CODE_BIN, type RoutineContract } from "./schema.ts";
+import { readContainedRegularFile, resolveSealedRoutinePaths, validateBundleDir } from "./validate.ts";
 import { verifyCatalogBundle } from "./verify.ts";
 
 /** The region the leaf ABI's input pointer points into: the case's input bytes. */
@@ -54,20 +54,6 @@ export function catalogRoot(): string {
   return join(dirname(dirname(dirname(path))), "catalog");
 }
 
-function readBytes(path: string): number[] | null {
-  let buffer: Buffer;
-  try {
-    buffer = readFileSync(path);
-  } catch {
-    return null;
-  }
-  const out: number[] = [];
-  for (let i = 0; i < buffer.length; i++) {
-    out.push(buffer[i] as number);
-  }
-  return out;
-}
-
 /**
  * Reads one bundle directory, validates its manifest and digests, and statically verifies
  * its bytes against its contract. When `runCases` is true, the bundle's public cases also
@@ -82,39 +68,30 @@ function readBundleDir(dir: string, runCases: boolean): CatalogBundle | Placemen
   if (verified.ok === false) {
     return { ok: false, code: verified.code, message: verified.message, offset: verified.offset };
   }
-  const contractText = readFileSync(join(dir, "contract.json"), "utf8");
-  const parsed = parseJson(contractText);
-  if (parsed.ok === false) {
-    return { ok: false, code: "contract-violation", message: `invalid JSON in ${dir}/contract.json at offset ${String(parsed.offset)}: ${parsed.message}` };
+  const resolved = resolveSealedRoutinePaths(dir);
+  if (resolved.ok === false) {
+    return { ok: false, code: resolved.code, message: resolved.message };
   }
-  const checked = validateContract(parsed.value);
-  if (checked.ok === false) {
-    const first = checked.errors[0];
-    const detail = first === undefined ? "invalid contract" : `${first.path}: ${first.message}`;
-    return { ok: false, code: "contract-violation", message: `contract.json invalid (${detail})` };
-  }
-  const contract = checked.value;
+  const contract = resolved.contract;
   const arch = archById(contract.target) ?? DEFAULT_ARCH;
-  let hexText: string;
-  try {
-    hexText = readFileSync(join(dir, arch.codeHexFile), "utf8");
-  } catch {
-    return { ok: false, code: "contract-violation", message: `${dir}/${arch.codeHexFile} cannot be read` };
-  }
-  const parsedHex = parseHexInput(hexText);
+  const parsedHex = parseHexInput(resolved.codeHexData.toString("utf8"));
   if (parsedHex.ok === false) {
-    return { ok: false, code: "bad-hex", message: `${dir}/${arch.codeHexFile} parse failed: ${parsedHex.error.message}` };
+    return { ok: false, code: "bad-hex", message: `${dir}/${resolved.codeHexRelPath} parse failed: ${parsedHex.error.message}` };
   }
   const bytes: number[] = parsedHex.bytes;
-  const legacyBinPath = join(dir, arch.codeBinFile);
-  if (existsSync(legacyBinPath)) {
-    const legacyBin = readBytes(legacyBinPath);
-    if (legacyBin === null || legacyBin.length !== bytes.length) {
-      return { ok: false, code: "catalog-digest-mismatch", message: `${dir}/${arch.codeBinFile} disagrees with ${arch.codeHexFile}` };
+  // Security Review Finding 2: read legacy `code.bin` ONLY if sealed in `manifest.files` via contained regular read.
+  if (resolved.sealedFiles.has(arch.codeBinFile)) {
+    const legacyLoaded = readContainedRegularFile(resolved.rootReal, join(dir, arch.codeBinFile));
+    if (legacyLoaded.ok === false) {
+      return { ok: false, code: "contract-violation", message: legacyLoaded.message };
+    }
+    const legacyBin = legacyLoaded.data;
+    if (legacyBin.length !== bytes.length) {
+      return { ok: false, code: "catalog-digest-mismatch", message: `${dir}/${arch.codeBinFile} disagrees with ${resolved.codeHexRelPath}` };
     }
     for (let i = 0; i < bytes.length; i++) {
-      if (legacyBin[i] !== bytes[i]) {
-        return { ok: false, code: "catalog-digest-mismatch", message: `${dir}/${arch.codeBinFile} disagrees with ${arch.codeHexFile} at byte ${String(i)}` };
+      if ((legacyBin[i] as number) !== bytes[i]) {
+        return { ok: false, code: "catalog-digest-mismatch", message: `${dir}/${arch.codeBinFile} disagrees with ${resolved.codeHexRelPath} at byte ${String(i)}` };
       }
     }
   }
@@ -367,7 +344,16 @@ export function catalogRangesFor(
  * matching the bytes of a bundle proves only that the bundle was copied, never that the
  * entry establishes what the routine's contract requires.
  */
+/** Offset from the start of a pinned startup envelope to the leaf entry point it calls. */
+export const ENVELOPE_LEAF_OFFSET = 0x100;
+
 export function leafAbiProblem(contract: RoutineContract, profile: LeafProfile): string | null {
+  if (contract.verification_mode === "audited_syscall_primitive") {
+    return "an audited syscall primitive cannot stand directly at the leaf ABI entry";
+  }
+  if (contract.abi.stack_bytes > profile.maxStackBytes) {
+    return `it requires ${String(contract.abi.stack_bytes)} stack bytes, past the leaf ABI's ${String(profile.maxStackBytes)}-byte cap`;
+  }
   for (const param of contract.abi.params) {
     if (param.reg === profile.inputPointerReg) {
       if (param.kind !== "ptr") {
@@ -394,12 +380,53 @@ export function leafAbiProblem(contract: RoutineContract, profile: LeafProfile):
       if (param.min !== 0) {
         return `it requires at least ${String(param.min)} input bytes, and the leaf ABI may hand it none`;
       }
-      if (param.max !== "profile.max_input_bytes" && (typeof param.max !== "number" || param.max > profile.maxInputBytes)) {
-        return `it accepts more input than the leaf ABI's ${String(profile.maxInputBytes)}-byte cap`;
+      const declaredMax = limitValue(param.max, profile);
+      if (declaredMax < profile.maxInputBytes) {
+        return `it accepts at most ${String(declaredMax)} input bytes, and the leaf ABI may hand it up to ${String(profile.maxInputBytes)}`;
       }
       continue;
     }
     return `it takes a parameter in ${param.reg}, which the leaf ABI proves nothing about`;
+  }
+  return null;
+}
+
+/**
+ * Checks whether a placed catalog bundle covering a pinned startup envelope's leaf entry
+ * satisfies the leaf ABI preconditions and exposes that entry offset.
+ */
+export function envelopeEntryPlacementProblem(
+  envelopeFileOffset: number | null,
+  range: RangeSpec,
+  bundle: CatalogBundle,
+  profile: LeafProfile,
+): PlacementProblem | null {
+  if (envelopeFileOffset === null) {
+    return null;
+  }
+  const leafEntryOffset = envelopeFileOffset + ENVELOPE_LEAF_OFFSET;
+  if (leafEntryOffset < range.file_offset || leafEntryOffset >= range.file_offset + range.capacity) {
+    return null;
+  }
+  const entryDelta = leafEntryOffset - range.file_offset;
+  if (bundle.contract.allowed_entry_offsets.indexOf(entryDelta) < 0) {
+    return {
+      ok: false,
+      code: "entry-into-interior",
+      message:
+        `range ${range.range_id} places ${bundle.id}@${bundle.version} across the pinned envelope entry (offset ${String(entryDelta)}), which is not an allowed entry offset`,
+      offset: entryDelta,
+    };
+  }
+  const unfit = leafAbiProblem(bundle.contract, profile);
+  if (unfit !== null) {
+    return {
+      ok: false,
+      code: "contract-precondition-failed",
+      message:
+        `range ${range.range_id} places ${bundle.id}@${bundle.version} at the pinned envelope entry, and ${unfit}`,
+      offset: entryDelta,
+    };
   }
   return null;
 }

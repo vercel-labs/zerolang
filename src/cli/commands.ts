@@ -33,6 +33,7 @@ import {
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
 import { decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
+import { runProjectTestScripts } from "../test-runner/scripts.ts";
 import {
   checkReceipt,
   digestBytes,
@@ -106,6 +107,7 @@ import {
 } from "../templates/templates.ts";
 import {
   catalogRangesFor,
+  envelopeEntryPlacementProblem,
   leafAbiProblem,
   placeInto,
   placementTargets,
@@ -745,6 +747,42 @@ export function verifyRangesScoped(
       },
       verifiedRanges,
     };
+  }
+  const inspectedEnv = inspectImageEnvelope(app);
+  const envelopeFileOffset =
+    inspectedEnv.kind === "pinned" && inspectedEnv.ok ? inspectedEnv.fileOffset : null;
+  if (envelopeFileOffset !== null) {
+    for (const range of ranges) {
+      if (range.catalog === undefined) {
+        continue;
+      }
+      const resolved = resolveBundle(range.catalog);
+      if (resolved.ok === false) {
+        return {
+          refusal: {
+            code: resolved.code,
+            message: resolved.message,
+            offset: null,
+            bytesHex: null,
+            violatedInvariant: "catalog placement",
+          },
+          verifiedRanges,
+        };
+      }
+      const entryProblem = envelopeEntryPlacementProblem(envelopeFileOffset, range, resolved, profile);
+      if (entryProblem !== null) {
+        return {
+          refusal: {
+            code: entryProblem.code,
+            message: entryProblem.message,
+            offset: entryProblem.offset ?? null,
+            bytesHex: null,
+            violatedInvariant: "catalog placement",
+          },
+          verifiedRanges,
+        };
+      }
+    }
   }
   for (const range of ranges) {
     if (scopeRangeId !== null && range.range_id !== scopeRangeId) {
@@ -1764,6 +1802,59 @@ function editCommand(args: Args): number {
  * the revision that recorded it. The range's file offset and capacity never move, so no
  * entry address and no caller changes.
  */
+/**
+ * True only when the accepted revision is an unauthored shipped-template skeleton root
+ * (`parent_digest === null` and range, starter bytes, intent, and tests all match a shipped
+ * template verbatim). Authored root revisions freeze their acceptance criteria immediately.
+ */
+function isTemplateSkeletonRoot(
+  project: Project,
+  app: readonly number[],
+  intent: string,
+  tests: string,
+  parentDigest: string | null,
+): boolean {
+  if (parentDigest !== null) return false;
+  if (project.file.ranges.length !== 1) return false;
+  const r = project.file.ranges[0] as RangeSpec;
+  if (r.catalog !== undefined) return false;
+  for (let i = 0; i < TEMPLATES.length; i++) {
+    const tpl = TEMPLATES[i] as Template;
+    if (
+      tpl.target === project.file.target &&
+      tpl.abi === project.file.abi &&
+      tpl.range_id === r.range_id &&
+      tpl.file_offset === r.file_offset &&
+      tpl.capacity === r.capacity &&
+      intent === tpl.intent &&
+      tests === tpl.tests
+    ) {
+      const starter = templateLeaf(tpl);
+      if (starter !== null && sameBytes(usedBytes(app, r), starter)) {
+        return true;
+      }
+    }
+  }
+  for (let i = 0; i < WASM_TEMPLATES.length; i++) {
+    const tpl = WASM_TEMPLATES[i] as WasmTemplate;
+    if (
+      tpl.target === project.file.target &&
+      tpl.abi === project.file.abi &&
+      tpl.range_id === r.range_id &&
+      tpl.file_offset === r.file_offset &&
+      tpl.capacity === r.capacity &&
+      intent === tpl.intent &&
+      tests === tpl.tests
+    ) {
+      const starter = wasmTemplateStarter(tpl);
+      if (starter !== null && sameBytes(usedBytes(app, r), starter)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function writeCommand(args: Args): number {
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
@@ -1927,9 +2018,8 @@ function writeCommand(args: Args): number {
     return refuse("receipt-untrusted", "tests/public.json is not the file the accepted revision recorded");
   }
   // The bytes and the criteria they are accepted against are published in one revision, so
-  // the first authored write may replace the skeleton's intent and cases. After that
-  // revision both are frozen: a later change is `zero edit`, which keeps them. A file that
-  // cannot be read is a usage error, not a silent reuse of the text the project holds.
+  // only the first authored write over an unauthored template skeleton may replace the
+  // skeleton's intent and cases. Authored root revisions and all later revisions freeze both.
   const intentFlag = flagValue(args, "intent-file");
   const testsFlag = flagValue(args, "tests-file");
   const intentText = readTextFlag(args, "intent-file");
@@ -1940,7 +2030,10 @@ function writeCommand(args: Args): number {
   if (testsFlag !== null && testsText === null) {
     return usageError("cannot read " + testsFlag);
   }
-  if ((intentFlag !== null || testsFlag !== null) && accepted.sealed.receipt.parent_digest !== null) {
+  if (
+    (intentFlag !== null || testsFlag !== null) &&
+    !isTemplateSkeletonRoot(project, accepted.app, acceptedIntent, acceptedTests, accepted.sealed.receipt.parent_digest)
+  ) {
     return refuse(
       "criteria-frozen",
       "intent.md and tests/public.json are frozen after the first authored revision; change the bytes with `zero edit`",
@@ -2235,6 +2328,28 @@ function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRe
 }
 
 function testCommand(args: Args): number {
+  const wantScripts = hasFlag(args, "scripts");
+  const dirFlag = flagValue(args, "dir");
+  const projectFlag = flagValue(args, "project");
+  const candidateDir = dirFlag ?? projectFlag ?? process.cwd();
+
+  // Security Review Finding 1: author test scripts ONLY run with explicit `--scripts`,
+  // never automatically from `--dir` alone.
+  if (wantScripts) {
+    const rawTimeout = flagValue(args, "timeout-ms");
+    let timeoutMs = 30_000;
+    if (rawTimeout !== null) {
+      const parsedT = Number(rawTimeout);
+      if (!Number.isFinite(parsedT) || parsedT < 1_000 || parsedT > 120_000) {
+        return refuse("usage", "--timeout-ms must be in [1000, 120000]");
+      }
+      timeoutMs = Math.trunc(parsedT);
+    }
+    const report = runProjectTestScripts(candidateDir, timeoutMs);
+    emit(JSON.stringify(report, null, 2));
+    return report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
