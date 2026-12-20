@@ -75,10 +75,25 @@ export type WasmCallContext = {
   callees: readonly WasmCalleeSpec[];
 };
 
+export type WasmMemorySubRegion = {
+  name: string;
+  base: number;
+  size: number;
+  access: "read" | "read_write";
+};
+
+export type WasmImmutableTable = {
+  tableIndex: number;
+  size: number;
+  slots: readonly (number | null)[];
+};
+
 export type WasmLeafVerifyOptions = {
   profile?: WasmProfile;
   signature?: WasmFuncType;
   memoryPages?: number;
+  memoryMaxPages?: number;
+  memorySubRegions?: readonly WasmMemorySubRegion[];
   callContext?: WasmCallContext | null;
   /** Skip the second oracle decoder cross-check (defaults to false). */
   skipOracle?: boolean;
@@ -91,6 +106,7 @@ export type WasmLeafFacts = {
   loops: number;
   boundedLoops: number;
   calls: number;
+  indirectCalls?: number;
   memoryOps: number;
   maxStackDepth: number;
   usesSimd: boolean;
@@ -570,6 +586,82 @@ type StepUpdate = {
   inBranch: boolean;
 };
 
+function validateSubRegions(
+  regions: readonly WasmMemorySubRegion[] | undefined,
+  memBytes: number,
+): { ok: true; regions: readonly WasmMemorySubRegion[] } | { ok: false; code: string; message: string } {
+  if (regions === undefined || regions.length === 0) {
+    return { ok: true, regions: [] };
+  }
+  const sorted: WasmMemorySubRegion[] = [];
+  for (let i = 0; i < regions.length; i++) {
+    const r = regions[i]!;
+    if (
+      typeof r.name !== "string" ||
+      r.name.length === 0 ||
+      !Number.isInteger(r.base) ||
+      !Number.isInteger(r.size) ||
+      r.base < 0 ||
+      r.size <= 0 ||
+      r.base + r.size > memBytes ||
+      r.base + r.size > U32_MAX ||
+      (r.access !== "read" && r.access !== "read_write")
+    ) {
+      return {
+        ok: false,
+        code: "invalid-memory-region",
+        message: `invalid linear-memory sub-region "${String(r.name)}" [${String(r.base)}, +${String(r.size)}) for ${String(memBytes)}-byte memory`,
+      };
+    }
+    sorted.push(r);
+  }
+  sorted.sort((a, b) => a.base - b.base);
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1]!;
+    const cur = sorted[i]!;
+    if (prev.base + prev.size > cur.base) {
+      return {
+        ok: false,
+        code: "invalid-memory-region",
+        message: `linear-memory sub-regions "${prev.name}" and "${cur.name}" overlap`,
+      };
+    }
+  }
+  return { ok: true, regions: sorted };
+}
+
+function checkSubRegionRange(
+  lo: number,
+  hi: number,
+  isWrite: boolean,
+  subRegions: readonly WasmMemorySubRegion[],
+  insn: WasmInsn,
+): Failure | null {
+  if (subRegions.length === 0) return null;
+  for (let i = 0; i < subRegions.length; i++) {
+    const r = subRegions[i]!;
+    if (lo >= r.base && hi <= r.base + r.size) {
+      if (isWrite && r.access !== "read_write") {
+        return {
+          code: "memory-region-violation",
+          message: `${insn.mnemonic} writes to read-only linear-memory sub-region "${r.name}" [${String(r.base)}, ${String(r.base + r.size)})`,
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          invariant: "memory-regions",
+        };
+      }
+      return null;
+    }
+  }
+  return {
+    code: "memory-region-violation",
+    message: `${insn.mnemonic} access [${String(lo)}, ${String(hi)}) is outside all declared linear-memory sub-regions`,
+    offset: insn.offset,
+    bytesHex: insn.bytesHex,
+    invariant: "memory-regions",
+  };
+}
+
 function checkMemoryAccess(
   addr: AbsVal,
   memOffset: number,
@@ -577,6 +669,8 @@ function checkMemoryAccess(
   memBytes: number,
   maxInputBytes: number,
   insn: WasmInsn,
+  isWrite: boolean = false,
+  subRegions: readonly WasmMemorySubRegion[] = [],
 ): Failure | null {
   if (memOffset < 0 || memOffset > U32_MAX) {
     return {
@@ -601,6 +695,11 @@ function checkMemoryAccess(
   if (addr.kind === "ptr") {
     if (addr.maxMinusLen !== null && addr.maxMinusLen + memOffset + width <= 0) {
       if (addr.hi + offsetPlusWidth <= U32_MAX && maxInputBytes <= memBytes) {
+        if (subRegions.length > 0) {
+          // An unpinned `(ptr, len)` parameter can start anywhere in `[0, memBytes)`, so it is
+          // only contained in a declared sub-region when one sub-region covers all of `[0, memBytes)`.
+          return checkSubRegionRange(0, memBytes, isWrite, subRegions, insn);
+        }
         return null;
       }
     }
@@ -614,6 +713,7 @@ function checkMemoryAccess(
   }
 
   if (addr.kind === "int" || addr.kind === "len") {
+    const startAddr = addr.lo + memOffset;
     const endAddr = addr.hi + offsetPlusWidth;
     if (endAddr > U32_MAX) {
       return {
@@ -625,7 +725,7 @@ function checkMemoryAccess(
       };
     }
     if (endAddr <= memBytes) {
-      return null;
+      return checkSubRegionRange(startAddr, endAddr, isWrite, subRegions, insn);
     }
     return {
       code: "memory-out-of-bounds",
@@ -651,6 +751,8 @@ function checkBulkMemoryRange(
   memBytes: number,
   maxInputBytes: number,
   insn: WasmInsn,
+  isWrite: boolean = false,
+  subRegions: readonly WasmMemorySubRegion[] = [],
 ): Failure | null {
   if (count.kind === "top") {
     return {
@@ -663,9 +765,15 @@ function checkBulkMemoryRange(
   }
   if (base.kind === "ptr") {
     if (base.lo === 0 && base.hi === 0 && count.maxMinusLen !== null && count.maxMinusLen <= 0 && maxInputBytes <= memBytes) {
+      if (subRegions.length > 0) {
+        return checkSubRegionRange(0, memBytes, isWrite, subRegions, insn);
+      }
       return null;
     }
     if (base.maxMinusLen !== null && base.maxMinusLen + count.hi <= 0 && base.hi + count.hi <= U32_MAX && maxInputBytes <= memBytes) {
+      if (subRegions.length > 0) {
+        return checkSubRegionRange(0, memBytes, isWrite, subRegions, insn);
+      }
       return null;
     }
     return {
@@ -677,6 +785,7 @@ function checkBulkMemoryRange(
     };
   }
   if (base.kind === "int" || base.kind === "len") {
+    const startAddr = base.lo;
     const endAddr = base.hi + count.hi;
     if (endAddr > U32_MAX) {
       return {
@@ -688,7 +797,7 @@ function checkBulkMemoryRange(
       };
     }
     if (endAddr <= memBytes) {
-      return null;
+      return checkSubRegionRange(startAddr, endAddr, isWrite, subRegions, insn);
     }
   }
   return {
@@ -1470,7 +1579,19 @@ type FrameEntry = {
 type WasmMemoryBound = {
   minBytes: number;
   maxPages: number;
+  hasExplicitMax: boolean;
 };
+
+function funcTypesEqual(a: WasmFuncType, b: WasmFuncType): boolean {
+  if (a.params.length !== b.params.length || a.results.length !== b.results.length) return false;
+  for (let i = 0; i < a.params.length; i++) {
+    if (a.params[i] !== b.params[i]) return false;
+  }
+  for (let i = 0; i < a.results.length; i++) {
+    if (a.results[i] !== b.results[i]) return false;
+  }
+  return true;
+}
 
 function verifyFunctionBody(
   insns: readonly WasmInsn[],
@@ -1486,6 +1607,8 @@ function verifyFunctionBody(
   grantLeafAbiBounds: boolean,
   prebuiltCalleeMap: ReadonlyMap<number, WasmCalleeSpec> | null = null,
   workBudget: { remaining: number } | null = null,
+  subRegions: readonly WasmMemorySubRegion[] = [],
+  immutableTables: ReadonlyMap<number, WasmImmutableTable> | null = null,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowMemoryGrow = profile.memory.allowMemoryGrow;
@@ -1755,10 +1878,12 @@ function verifyFunctionBody(
 
     const directCalls: number[] = [];
     let callCount = 0;
+    let indirectCallCount = 0;
     let memOpCount = 0;
     let peakStack = 0;
     let usesSimd = false;
     let writesMemory = false;
+    let totalGrownPages = 0;
     let failure: Failure | null = null;
 
     const fail = (code: string, message: string, insn: WasmInsn | null, invariant: string): void => {
@@ -2346,8 +2471,120 @@ const MAX_LOOP_BACK_EDGES = 256;
         callCount += 1;
         if (directCalls.indexOf(calleeIdx) < 0) directCalls.push(calleeIdx);
       } else if (op === 0x11) {
-        fail("indirect-call-disallowed", "call_indirect is disallowed in verified wasm leaves", insn, "acyclic-calls");
-        break;
+        if (insn.imm.kind !== "call_indirect") {
+          fail("wasm-invalid-immediate", "call_indirect requires (typeIdx, tableIdx) immediate", insn, "decoding");
+          break;
+        }
+        const typeIdx = insn.imm.typeIndex;
+        const tableIdx = insn.imm.tableIndex;
+        const immTable = immutableTables !== null ? immutableTables.get(tableIdx) : undefined;
+        if (immTable === undefined) {
+          fail(
+            "indirect-call-disallowed",
+            `call_indirect through table ${String(tableIdx)} is disallowed: table is not a provably immutable local funcref table`,
+            insn,
+            "acyclic-calls",
+          );
+          break;
+        }
+        const sigType = moduleTypes[typeIdx];
+        if (sigType === undefined) {
+          fail("wasm-unknown-type", `call_indirect references unknown type index ${String(typeIdx)}`, insn, "type-safety");
+          break;
+        }
+        const idxVal = popExpect(VAL_I32, insn);
+        const cParams: number[] = [];
+        for (let i = 0; i < sigType.params.length; i++) cParams.push(valTypeCode(sigType.params[i]!));
+        const cResults: number[] = [];
+        for (let i = 0; i < sigType.results.length; i++) cResults.push(valTypeCode(sigType.results[i]!));
+        popVals(cParams, insn);
+        if (failure !== null) break;
+
+        // Every table slot whose signature matches `sigType` (or the exact constant slot) must be
+        // an already-verified callee in `calleeMap`, acyclic, and side-effect compatible!
+        let matchedTargets = 0;
+        const startSlot = idxVal.kind === "int" && idxVal.lo === idxVal.hi ? idxVal.lo : 0;
+        const endSlot = idxVal.kind === "int" && idxVal.lo === idxVal.hi ? idxVal.hi + 1 : immTable.slots.length;
+        if (startSlot < 0 || endSlot > immTable.slots.length || startSlot >= endSlot) {
+          fail(
+            "indirect-call-disallowed",
+            `call_indirect index is out of bounds for immutable table ${String(tableIdx)} (size ${String(immTable.size)})`,
+            insn,
+            "acyclic-calls",
+          );
+          break;
+        }
+        for (let s = startSlot; s < endSlot; s++) {
+          const targetFn = immTable.slots[s];
+          if (targetFn === null || targetFn === undefined) {
+            if (idxVal.kind === "int" && idxVal.lo === idxVal.hi) {
+              fail(
+                "indirect-call-disallowed",
+                `call_indirect constant slot ${String(s)} in table ${String(tableIdx)} is uninitialized`,
+                insn,
+                "acyclic-calls",
+              );
+              break;
+            }
+            continue;
+          }
+          const callee = calleeMap.get(targetFn);
+          if (callee === undefined) {
+            fail(
+              "wasm-unknown-func",
+              `call_indirect target function ${String(targetFn)} in table ${String(tableIdx)} is not verified`,
+              insn,
+              "acyclic-calls",
+            );
+            break;
+          }
+          const calleeType: WasmFuncType = { params: callee.params, results: callee.results };
+          if (!funcTypesEqual(calleeType, sigType)) {
+            if (idxVal.kind === "int" && idxVal.lo === idxVal.hi) {
+              fail(
+                "wasm-type-mismatch",
+                `call_indirect constant slot ${String(s)} target function ${String(targetFn)} does not match signature ${String(typeIdx)}`,
+                insn,
+                "type-safety",
+              );
+              break;
+            }
+            continue;
+          }
+          if (callCtx !== null && targetFn === callCtx.selfIndex) {
+            fail(
+              "call-cycle",
+              `call_indirect through table ${String(tableIdx)} can invoke self (function ${String(targetFn)})`,
+              insn,
+              "acyclic-calls",
+            );
+            break;
+          }
+          if (pureOnly && !callee.pure) {
+            fail(
+              "side-effect-disallowed",
+              `pure profile ${profile.id} forbids call_indirect to impure function ${String(targetFn)}`,
+              insn,
+              "allowlist",
+            );
+            break;
+          }
+          matchedTargets += 1;
+          if (directCalls.indexOf(targetFn) < 0) directCalls.push(targetFn);
+        }
+        if (failure !== null) break;
+        if (matchedTargets === 0) {
+          fail(
+            "indirect-call-disallowed",
+            `call_indirect through table ${String(tableIdx)} has no matching callee for type ${String(typeIdx)}`,
+            insn,
+            "acyclic-calls",
+          );
+          break;
+        }
+        pushValsTop(cResults, insn);
+        callCount += 1;
+        indirectCallCount += 1;
       } else if (op === 0x1a) {
         pop(insn);
       } else if (op === 0x1b) {
@@ -2479,7 +2716,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
           break;
         }
-        const memErr = checkMemoryAccess(addrVal, insn.imm.offset, spec.width, mem0.minBytes, profile.maxInputBytes, insn);
+        const memErr = checkMemoryAccess(addrVal, insn.imm.offset, spec.width, mem0.minBytes, profile.maxInputBytes, insn, spec.isStore, subRegions);
         if (memErr !== null && pass === 1) {
           failure = memErr;
           break;
@@ -2510,11 +2747,61 @@ const MAX_LOOP_BACK_EDGES = 256;
           fail("memory-grow-disallowed", `profile ${profile.id} forbids memory.grow`, insn, "allowlist");
           break;
         }
-        if (memories[0] === undefined) {
+        const mem0 = memories[0];
+        if (mem0 === undefined) {
           fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
           break;
         }
-        popExpect(VAL_I32, insn);
+        const deltaVal = popExpect(VAL_I32, insn);
+        if (failure !== null) break;
+        if (pass === 1) {
+          if (!mem0.hasExplicitMax || mem0.maxPages > profile.memory.maxPages) {
+            fail(
+              "memory-grow-unbounded",
+              `memory.grow requires an explicit maximum <= ${String(profile.memory.maxPages)} pages`,
+              insn,
+              "memory-bounds",
+            );
+            break;
+          }
+          let inLoop = false;
+          for (let ci = 0; ci < ctrlStack.length; ci++) {
+            if (ctrlStack[ci]!.opcode === 0x03) {
+              inLoop = true;
+              break;
+            }
+          }
+          if (inLoop) {
+            fail(
+              "memory-grow-unbounded",
+              "memory.grow is disallowed inside a loop",
+              insn,
+              "memory-bounds",
+            );
+            break;
+          }
+          const minPages = Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
+          const growRoom = mem0.maxPages - minPages;
+          if ((deltaVal.kind !== "int" && deltaVal.kind !== "len") || deltaVal.hi < 0 || deltaVal.hi > growRoom) {
+            fail(
+              "memory-grow-unbounded",
+              `memory.grow delta is not proven <= remaining memory capacity (${String(growRoom)} pages)`,
+              insn,
+              "memory-bounds",
+            );
+            break;
+          }
+          totalGrownPages += deltaVal.hi;
+          if (totalGrownPages > growRoom) {
+            fail(
+              "memory-grow-unbounded",
+              `cumulative memory.grow (${String(totalGrownPages)} pages) exceeds remaining capacity (${String(growRoom)} pages)`,
+              insn,
+              "memory-bounds",
+            );
+            break;
+          }
+        }
         if (failure === null) push(VAL_I32, makeTop(), insn);
       } else if (op === 0x41) {
         const c = insn.imm.kind === "i32" ? (insn.imm.value >>> 0) : 0;
@@ -2704,12 +2991,12 @@ const MAX_LOOP_BACK_EDGES = 256;
             break;
           }
           if (pass === 1) {
-            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, profile.maxInputBytes, insn);
+            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, profile.maxInputBytes, insn, true, subRegions);
             if (e1 !== null) {
               failure = e1;
               break;
             }
-            const e2 = checkBulkMemoryRange(srcVal, nVal, mem0.minBytes, profile.maxInputBytes, insn);
+            const e2 = checkBulkMemoryRange(srcVal, nVal, mem0.minBytes, profile.maxInputBytes, insn, false, subRegions);
             if (e2 !== null) {
               failure = e2;
               break;
@@ -2732,7 +3019,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             break;
           }
           if (pass === 1) {
-            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, profile.maxInputBytes, insn);
+            const e1 = checkBulkMemoryRange(dstVal, nVal, mem0.minBytes, profile.maxInputBytes, insn, true, subRegions);
             if (e1 !== null) {
               failure = e1;
               break;
@@ -2779,7 +3066,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
             break;
           }
-          const memErr = checkMemoryAccess(addrVal, memOffset, memInfo.width, mem0.minBytes, profile.maxInputBytes, insn);
+          const memErr = checkMemoryAccess(addrVal, memOffset, memInfo.width, mem0.minBytes, profile.maxInputBytes, insn, memInfo.isStore, subRegions);
           if (memErr !== null && pass === 1) {
             failure = memErr;
             break;
@@ -3041,6 +3328,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         loops: loopRanges.length,
         boundedLoops: loopRanges.length,
         calls: callCount,
+        indirectCalls: indirectCallCount,
         memoryOps: memOpCount,
         maxStackDepth: peakStack,
         usesSimd,
@@ -3164,13 +3452,25 @@ export function verifyWasmLeaf(
     oracleInfo = { used: true, name: WASM_ORACLE_NAME, checked: check.checkedInstructions };
   }
 
+  const subRegionCheck = validateSubRegions(options.memorySubRegions, memoryBytes);
+  if (subRegionCheck.ok === false) {
+    return {
+      ...base,
+      code: subRegionCheck.code,
+      message: subRegionCheck.message,
+      violatedInvariant: "memory-regions",
+      oracle: oracleInfo,
+    };
+  }
+  const hasExplicitMax = options.memoryMaxPages !== undefined ? true : !profile.memory.allowMemoryGrow;
+  const maxPages = options.memoryMaxPages ?? (profile.memory.allowMemoryGrow ? profile.memory.maxPages : pages);
   const verified = verifyFunctionBody(
     decoded.insns,
     bytes.length,
     locRes.locals,
     sig,
     profile,
-    [{ minBytes: memoryBytes, maxPages: profile.memory.allowMemoryGrow ? profile.memory.maxPages : pages }],
+    [{ minBytes: memoryBytes, maxPages, hasExplicitMax }],
     options.callContext ?? null,
     [],
     [],
@@ -3178,6 +3478,8 @@ export function verifyWasmLeaf(
     true,
     null,
     { remaining: MAX_MODULE_VERIFY_WORK },
+    subRegionCheck.regions,
+    null,
   );
   if (verified.ok === false) {
     return {
@@ -3209,6 +3511,7 @@ export function verifyWasmModuleLeaf(
   options: {
     profile?: WasmProfile;
     funcSelector?: string | number | null;
+    memorySubRegions?: readonly WasmMemorySubRegion[];
     skipOracle?: boolean;
   } = {},
 ): WasmLeafVerifyResult {
@@ -3324,6 +3627,7 @@ export function verifyWasmModuleLeaf(
         minBytes: imp.desc.memoryType.limits.min * WASM_PAGE_BYTES,
         maxPages:
           imp.desc.memoryType.limits.max !== null ? imp.desc.memoryType.limits.max : profile.memory.maxPages,
+        hasExplicitMax: imp.desc.memoryType.limits.max !== null,
       });
     } else if (imp.desc.kind === "global") {
       allGlobals.push(imp.desc.globalType);
@@ -3345,7 +3649,22 @@ export function verifyWasmModuleLeaf(
     memories.push({
       minBytes: lim.min * WASM_PAGE_BYTES,
       maxPages: lim.max !== null ? lim.max : profile.memory.maxPages,
+      hasExplicitMax: lim.max !== null,
     });
+  }
+
+  const subRegionCheck = validateSubRegions(
+    options.memorySubRegions,
+    memories.length > 0 ? memories[0]!.minBytes : 0,
+  );
+  if (subRegionCheck.ok === false) {
+    return {
+      ...base,
+      code: subRegionCheck.code,
+      message: subRegionCheck.message,
+      violatedInvariant: "memory-regions",
+      oracle: oracleInfo,
+    };
   }
 
   if (mod.functions.length !== mod.codes.length) {
@@ -3376,6 +3695,134 @@ export function verifyWasmModuleLeaf(
   }
 
   const workBudget = { remaining: MAX_MODULE_VERIFY_WORK };
+
+  // Compute provably immutable local funcref tables for `call_indirect` certification:
+  //   - Must be locally defined (never imported), never exported, fixed size (`min === max > 0`, <= 1024)
+  //   - Must NEVER be mutated by `table.set` (0x26), `table.init` (0xfc 12), `table.copy` (0xfc 14),
+  //     `table.grow` (0xfc 15), or `table.fill` (0xfc 17) anywhere in the module
+  //   - Every active element segment targeting the table must have a constant `i32.const` offset and
+  //     exclusively valid `funcref` function indices within `[0, size)`.
+  let importedTables = 0;
+  for (let i = 0; i < mod.imports.length; i++) {
+    if (mod.imports[i]!.desc.kind === "table") importedTables += 1;
+  }
+  const exportedTables = new Set<number>();
+  for (let i = 0; i < mod.exports.length; i++) {
+    const exp = mod.exports[i]!;
+    if (exp.kind === "table") exportedTables.add(exp.index);
+  }
+  const mutatedTables = new Set<number>();
+  for (let i = 0; i < mod.codes.length; i++) {
+    const insns = mod.codes[i]!.insns;
+    for (let k = 0; k < insns.length; k++) {
+      const insn = insns[k]!;
+      if (insn.opcode === 0x26) {
+        if (insn.imm.kind === "u32") mutatedTables.add(insn.imm.value);
+        else mutatedTables.add(-1);
+      } else if (insn.opcode === 0xfc) {
+        const sub = insn.subOpcode;
+        if (sub === 12 || sub === 14 || sub === 15 || sub === 17) {
+          if (insn.imm.kind === "u32") mutatedTables.add(insn.imm.value);
+          else if (insn.imm.kind === "u32_pair") mutatedTables.add(sub === 12 ? insn.imm.second : insn.imm.first);
+          else mutatedTables.add(-1);
+        }
+      }
+    }
+  }
+  const immutableTables = new Map<number, WasmImmutableTable>();
+  const MAX_IMMUTABLE_TABLE_SIZE = 1024;
+  if (!mutatedTables.has(-1)) {
+    for (let i = 0; i < mod.tables.length; i++) {
+      const ti = importedTables + i;
+      const tbl = mod.tables[i]!;
+      if (
+        tbl.elemType !== "funcref" ||
+        exportedTables.has(ti) ||
+        mutatedTables.has(ti) ||
+        tbl.limits.max === null ||
+        tbl.limits.min !== tbl.limits.max ||
+        tbl.limits.min <= 0 ||
+        tbl.limits.min > MAX_IMMUTABLE_TABLE_SIZE
+      ) {
+        continue;
+      }
+      const size = tbl.limits.min;
+      const slots: (number | null)[] = [];
+      for (let s = 0; s < size; s++) slots.push(null);
+      let okTable = true;
+      for (let ei = 0; ei < mod.elements.length; ei++) {
+        const elem = mod.elements[ei]!;
+        if (elem.mode !== "active") continue;
+        const targetTbl = elem.tableIndex ?? 0;
+        if (targetTbl !== ti) continue;
+        if (elem.refType !== "funcref" || elem.offsetExpr === null) {
+          okTable = false;
+          break;
+        }
+        // Offset expression must be a single constant `i32.const <n>` followed by `end`.
+        let offsetConst: number | null = null;
+        if (
+          elem.offsetExpr.length >= 1 &&
+          elem.offsetExpr[0]!.opcode === 0x41 &&
+          elem.offsetExpr[0]!.imm.kind === "i32" &&
+          (elem.offsetExpr.length === 1 ||
+            (elem.offsetExpr.length === 2 && elem.offsetExpr[1]!.opcode === WASM_END_BYTE))
+        ) {
+          offsetConst = elem.offsetExpr[0]!.imm.value >>> 0;
+        }
+        if (offsetConst === null) {
+          okTable = false;
+          break;
+        }
+        if (elem.funcIndices !== null) {
+          if (offsetConst + elem.funcIndices.length > size) {
+            okTable = false;
+            break;
+          }
+          for (let j = 0; j < elem.funcIndices.length; j++) {
+            const fn = elem.funcIndices[j] as number;
+            if (fn < 0 || fn >= allFuncTypes.length) {
+              okTable = false;
+              break;
+            }
+            slots[offsetConst + j] = fn;
+          }
+        } else if (elem.initExprs !== null) {
+          if (offsetConst + elem.initExprs.length > size) {
+            okTable = false;
+            break;
+          }
+          for (let j = 0; j < elem.initExprs.length; j++) {
+            const expr = elem.initExprs[j]!;
+            if (
+              expr.length >= 1 &&
+              expr[0]!.opcode === 0xd2 &&
+              expr[0]!.imm.kind === "u32" &&
+              (expr.length === 1 || (expr.length === 2 && expr[1]!.opcode === WASM_END_BYTE))
+            ) {
+              const fn = expr[0]!.imm.value;
+              if (fn < 0 || fn >= allFuncTypes.length) {
+                okTable = false;
+                break;
+              }
+              slots[offsetConst + j] = fn;
+            } else {
+              okTable = false;
+              break;
+            }
+          }
+        } else {
+          okTable = false;
+          break;
+        }
+        if (!okTable) break;
+      }
+      if (okTable) {
+        immutableTables.set(ti, { tableIndex: ti, size, slots });
+      }
+    }
+  }
+
   const calleesByIndex = new Map<number, WasmCalleeSpec>();
   const callAdj = new Map<number, number[]>();
   const internallyCalled = new Set<number>();
@@ -3411,6 +3858,23 @@ export function verifyWasmModuleLeaf(
           seenCalls.add(target);
           calls.push(target);
           internallyCalled.add(target);
+        }
+      } else if (insn.opcode === 0x11 && insn.imm.kind === "call_indirect") {
+        const immTable = immutableTables.get(insn.imm.tableIndex);
+        const sigType = mod.types[insn.imm.typeIndex];
+        if (immTable !== undefined && sigType !== undefined) {
+          for (let s = 0; s < immTable.slots.length; s++) {
+            const target = immTable.slots[s];
+            if (target === null || target === undefined) continue;
+            const targetFt = allFuncTypes[target];
+            if (targetFt !== undefined && funcTypesEqual(targetFt, sigType)) {
+              if (!seenCalls.has(target)) {
+                seenCalls.add(target);
+                calls.push(target);
+                internallyCalled.add(target);
+              }
+            }
+          }
         }
       }
       if (
@@ -3616,6 +4080,7 @@ export function verifyWasmModuleLeaf(
     loops: 0,
     boundedLoops: 0,
     calls: 0,
+    indirectCalls: 0,
     memoryOps: 0,
     maxStackDepth: 0,
     usesSimd: false,
@@ -3653,6 +4118,8 @@ export function verifyWasmModuleLeaf(
       !internallyCalled.has(fnIdx),
       verifiedCalleeMap,
       workBudget,
+      subRegionCheck.regions,
+      immutableTables,
     );
     if (res.ok === false) {
       return {
@@ -3674,6 +4141,7 @@ export function verifyWasmModuleLeaf(
     combined.loops += res.facts.loops;
     combined.boundedLoops += res.facts.boundedLoops;
     combined.calls += res.facts.calls;
+    combined.indirectCalls = (combined.indirectCalls ?? 0) + (res.facts.indirectCalls ?? 0);
     combined.memoryOps += res.facts.memoryOps;
     if (res.facts.maxStackDepth > combined.maxStackDepth) combined.maxStackDepth = res.facts.maxStackDepth;
     if (res.facts.usesSimd) combined.usesSimd = true;
