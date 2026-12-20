@@ -3,7 +3,7 @@
  *   - `zero --experimental=prove spec-check --spec <path> [--contract <path>]`
  *   - `zero --experimental=prove spec-fmt --spec <path> [--contract <path>]`
  *   - `zero --experimental=prove spec-eval --spec <path> --cases <path> [--contract <path>] [--max-iters <n>]`
- *   - `zero --experimental=prove prove --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]`
+ *   - `zero --experimental=prove prove --hex <path> [--offset <hex> --length <n>] --spec <path> [--contract <path>] [--hints <path>] [--profile <id>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|auto] [--timeout-ms <n>]`
  *
  * Commands return `ExperimentalResult` and write nothing directly. The experimental
  * registry appends `"experimental": "prove"` to every JSON report.
@@ -12,7 +12,9 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { MAX_JSON_CHARS } from "../../catalog/json.ts";
+import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
+import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
+import { FUNC_V2_PROFILE, profileById, verifyLeaf } from "../../verify/index.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 import { evaluateCasesJson } from "./eval.ts";
@@ -322,6 +324,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
 
   const contractPath = flagValue(flags, "contract");
   let contractText: string | null = null;
+  let parsedContract: RoutineContract | null = null;
   if (contractPath !== null && contractPath.length > 0) {
     const cFile = readBoundedUtf8(contractPath, "contract");
     if (!cFile.ok) return cFile.result;
@@ -330,6 +333,34 @@ function runProve(args: readonly string[]): ExperimentalResult {
   const parsedSpec = parseAndValidateSpec(specFile.text, contractText);
   if (!parsedSpec.ok) {
     return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsedSpec.code, message: parsedSpec.message }));
+  }
+  if (contractText !== null) {
+    const cJson = parseJson(contractText);
+    if (!cJson.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-invalid", message: cJson.message }));
+    }
+    const cValid = validateContract(cJson.value);
+    if (!cValid.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-invalid", message: cValid.errors[0]?.message ?? "invalid contract" }));
+    }
+    if (cValid.value.target !== "linux-x86_64") {
+      return jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-unsupported-target",
+          message: `x86-64 prover does not support contract target "${cValid.value.target}"`,
+        }),
+      );
+    }
+    parsedContract = cValid.value;
+  }
+
+  const profileRaw = flagValue(flags, "profile");
+  const profile = profileRaw === null ? FUNC_V2_PROFILE : profileById(profileRaw);
+  if (profile === null) {
+    return usageError(`unknown --profile "${String(profileRaw)}"`);
   }
 
   let hints: ProofHints | null = null;
@@ -401,6 +432,24 @@ function runProve(args: readonly string[]): ExperimentalResult {
     }
   }
 
+  const leafCheck = verifyLeaf(routineBytes, profile, null, parsedContract);
+  if (!leafCheck.ok) {
+    return jsonOut(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        verdict: "VERIFY_FAILED",
+        code: "prove-verify-failed",
+        verify_code: leafCheck.code,
+        profile: profile.id,
+        offset: leafCheck.offset,
+        bytes_hex: leafCheck.bytesHex,
+        violated_invariant: leafCheck.violatedInvariant,
+        message: leafCheck.message,
+      }),
+    );
+  }
+
   const emitted = emitX64ProofVcs(routineBytes, parsedSpec.spec, hints);
   if (!emitted.ok) {
     return jsonOut(
@@ -433,6 +482,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
         ok: true,
         verdict: "EMITTED",
         code: "ok",
+        profile: profile.id,
         code_bytes: routineBytes.length,
         insn_count: emitted.insnCount,
         code_sha256: emitted.codeSha256,
@@ -493,6 +543,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
       ok,
       verdict,
       code,
+      profile: profile.id,
       code_bytes: routineBytes.length,
       insn_count: emitted.insnCount,
       code_sha256: emitted.codeSha256,

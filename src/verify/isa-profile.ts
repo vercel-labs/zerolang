@@ -379,6 +379,11 @@ export function leafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
   return { ok: true };
 }
 
+/** Carry flag instructions (`clc`/`stc`) admitted by `zerolang-func-v2` and above; `cld`/`std` stay refused. */
+function isCarryFlagOp(insn: PolicyInsn): boolean {
+  return insn.opClass === "flags" && (insn.opName === "clc" || insn.opName === "stc");
+}
+
 /**
  * The zerolang-simd-v1 allowlist policy: baseline x86-64 scalar integer plus SSE and SSE2
  * instructions decoded by `decode-x64.ts`. Raw syscalls and stack-pointer push/pop remain
@@ -410,7 +415,7 @@ export function simdProfileVerdict(insn: PolicyInsn): PolicyVerdict {
       message: `${insn.opName} under a lock prefix is not allowed in zerolang-simd-v1`,
     };
   }
-  if (insn.opClass.startsWith("sse_")) {
+  if (insn.opClass.startsWith("sse_") || isCarryFlagOp(insn)) {
     return { ok: true };
   }
   if (SIMD_V1_CLASSES.indexOf(insn.opClass) < 0) {
@@ -461,6 +466,9 @@ export function funcV2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
       message: `${insn.opName} is not part of the zerolang-func-v2 allowlist`,
     };
   }
+  if (isCarryFlagOp(insn)) {
+    return { ok: true };
+  }
   if (SIMD_V1_CLASSES.indexOf(insn.opClass) < 0) {
     return {
       ok: false,
@@ -502,7 +510,7 @@ export function moduleProfileVerdict(insn: PolicyInsn): PolicyVerdict {
       message: `${insn.opName} under a lock prefix is not allowed in zerolang-module-v1`,
     };
   }
-  if (insn.opClass.startsWith("sse_")) {
+  if (insn.opClass.startsWith("sse_") || isCarryFlagOp(insn)) {
     return { ok: true };
   }
   if (SIMD_V1_CLASSES.indexOf(insn.opClass) < 0) {

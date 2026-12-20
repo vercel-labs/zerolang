@@ -1,0 +1,2 @@
+0000: 31 c0 ; xor eax, eax
+0002: c3    ; ret
