@@ -137,6 +137,35 @@ function isWs(c: number): boolean {
   return c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d;
 }
 
+function isSimpleSmtSymbol(s: string): boolean {
+  if (s.length === 0) return false;
+  const c0 = s.charCodeAt(0);
+  // Simple symbols cannot start with a digit
+  if (c0 >= 0x30 && c0 <= 0x39) return false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    const ok =
+      (c >= 0x41 && c <= 0x5a) ||
+      (c >= 0x61 && c <= 0x7a) ||
+      (c >= 0x30 && c <= 0x39) ||
+      c === 0x7e || c === 0x21 || c === 0x40 || c === 0x24 || c === 0x25 ||
+      c === 0x5e || c === 0x26 || c === 0x2a || c === 0x5f || c === 0x2d ||
+      c === 0x2b || c === 0x3d || c === 0x3c || c === 0x3e || c === 0x2e ||
+      c === 0x3f || c === 0x2f;
+    if (!ok) return false;
+  }
+  return true;
+}
+
+/**
+ * SMT-LIB2 §3.1 canonicalization: `|sym|` denotes the exact same symbol as `sym`
+ * whenever `sym` is a simple symbol, preventing quoted-alias smuggling.
+ */
+function canonicalizeQuotedAtom(rawQuoted: string): string {
+  const inner = rawQuoted.slice(1, rawQuoted.length - 1);
+  return isSimpleSmtSymbol(inner) ? inner : rawQuoted;
+}
+
 function isAtomStop(c: number): boolean {
   return isWs(c) || c === 0x28 || c === 0x29 || c === 0x3b;
 }
@@ -205,7 +234,8 @@ export function parseSmtScript(text: string): ParseSmtResult {
       if (nodeCount > MAX_SEXPR_NODES) {
         return { ok: false, code: "reduction-parse-error", message: "SMT-LIB2 node limit exceeded" };
       }
-      (stack[stack.length - 1] as SExpr[]).push({ kind: "atom", text: text.slice(start, pos) });
+      const rawQuoted = text.slice(start, pos);
+      (stack[stack.length - 1] as SExpr[]).push({ kind: "atom", text: canonicalizeQuotedAtom(rawQuoted) });
       continue;
     }
     if (c === 0x22) {
@@ -354,13 +384,21 @@ function stripAnnotation(expr: SExpr): SExpr {
 
 type ForallTemplate = {
   vars: string[];
+  varSorts: string[];
   body: SExpr;
+};
+
+type SortSig = {
+  paramSorts: string[];
+  retSort: string;
 };
 
 type ExtractedDecl = {
   kind: "declare-const" | "declare-fun" | "define-fun";
   name: string;
   sigKey: string;
+  paramSorts: string[];
+  retSort: string;
   defineParams?: string[];
   defineBody?: SExpr;
 };
@@ -439,7 +477,13 @@ function extractProofVc(
       if (decls.has(name)) {
         return { ok: false, code: "reduction-decl-mismatch", message: `${label}: duplicate declaration '${name}'`, partIndex };
       }
-      const d: ExtractedDecl = { kind: "declare-const", name, sigKey: sexprKey(form) };
+      const d: ExtractedDecl = {
+        kind: "declare-const",
+        name,
+        sigKey: sexprKey(form),
+        paramSorts: [],
+        retSort: sexprKey(form.items[2] as SExpr),
+      };
       decls.set(name, d);
       declOrder.push(d);
       continue;
@@ -452,8 +496,17 @@ function extractProofVc(
       if (decls.has(name)) {
         return { ok: false, code: "reduction-decl-mismatch", message: `${label}: duplicate declaration '${name}'`, partIndex };
       }
-      // Normalize 0-arg declare-fun to match declare-const if needed, keeping exact canonical signature
-      const d: ExtractedDecl = { kind: "declare-fun", name, sigKey: sexprKey(form) };
+      const pSorts: string[] = [];
+      for (let k = 0; k < form.items[2].items.length; k++) {
+        pSorts.push(sexprKey(form.items[2].items[k] as SExpr));
+      }
+      const d: ExtractedDecl = {
+        kind: "declare-fun",
+        name,
+        sigKey: sexprKey(form),
+        paramSorts: pSorts,
+        retSort: sexprKey(form.items[3] as SExpr),
+      };
       decls.set(name, d);
       declOrder.push(d);
       continue;
@@ -467,6 +520,7 @@ function extractProofVc(
         return { ok: false, code: "reduction-decl-mismatch", message: `${label}: duplicate definition '${name}'`, partIndex };
       }
       const params: string[] = [];
+      const pSorts: string[] = [];
       const pItems = form.items[2].items;
       for (let k = 0; k < pItems.length; k++) {
         const p = pItems[k] as SExpr;
@@ -474,11 +528,14 @@ function extractProofVc(
           return { ok: false, code: "reduction-parse-error", message: `${label}: malformed define-fun parameter in '${name}'`, partIndex };
         }
         params.push(p.items[0].text);
+        pSorts.push(sexprKey(p.items[1] as SExpr));
       }
       const d: ExtractedDecl = {
         kind: "define-fun",
         name,
         sigKey: sexprKey(form),
+        paramSorts: pSorts,
+        retSort: sexprKey(form.items[3] as SExpr),
         defineParams: params,
         defineBody: form.items[4] as SExpr,
       };
@@ -532,10 +589,219 @@ function allSymbolsInScope(expr: SExpr, allowed: Set<string>): boolean {
   return true;
 }
 
+function parseBvWidth(sortKey: string): number | null {
+  if (!sortKey.startsWith("(_ BitVec ") || !sortKey.endsWith(")")) return null;
+  const numStr = sortKey.slice("(_ BitVec ".length, sortKey.length - 1);
+  if (!/^[1-9][0-9]*$/.test(numStr)) return null;
+  const w = Number(numStr);
+  return Number.isSafeInteger(w) && w > 0 ? w : null;
+}
+
+function parseArraySort(sortKey: string): { idxSort: string; elemSort: string } | null {
+  if (!sortKey.startsWith("(Array ") || !sortKey.endsWith(")")) return null;
+  const parsed = parseSmtScript(sortKey);
+  if (!parsed.ok || parsed.forms.length !== 1) return null;
+  const f = parsed.forms[0] as SExpr;
+  if (!isList(f) || f.items.length !== 3 || !isAtom(f.items[0], "Array")) return null;
+  return { idxSort: sexprKey(f.items[1] as SExpr), elemSort: sexprKey(f.items[2] as SExpr) };
+}
+
+/**
+ * Exact fail-closed SMT-LIB2 sort inference for checking quantifier-instantiation terms.
+ * Returns canonical sort key (e.g. `"Bool"`, `"Int"`, `"(_ BitVec 64)"`) or `null` if
+ * any operand sort is unknown or mismatched.
+ */
+function inferSmtSort(
+  expr: SExpr,
+  sortEnv: Map<string, SortSig>,
+  localSorts: Map<string, string>,
+): string | null {
+  if (expr.kind === "atom") {
+    const t = expr.text;
+    if (t === "true" || t === "false") return "Bool";
+    if (t.startsWith("#x") && t.length > 2 && /^#x[0-9a-fA-F]+$/.test(t)) {
+      return "(_ BitVec " + String((t.length - 2) * 4) + ")";
+    }
+    if (t.startsWith("#b") && t.length > 2 && /^#b[01]+$/.test(t)) {
+      return "(_ BitVec " + String(t.length - 2) + ")";
+    }
+    if (/^[0-9]+$/.test(t)) return "Int";
+    const loc = localSorts.get(t);
+    if (loc !== undefined) return loc;
+    const sig = sortEnv.get(t);
+    if (sig !== undefined && sig.paramSorts.length === 0) return sig.retSort;
+    return null;
+  }
+
+  const items = expr.items;
+  if (items.length === 0) return null;
+  const head = items[0] as SExpr;
+
+  if (isAtom(head, "!") && items.length >= 2) {
+    return inferSmtSort(items[1] as SExpr, sortEnv, localSorts);
+  }
+  if (isAtom(head, "let") && items.length === 3 && isList(items[1])) {
+    const nextLoc = new Map<string, string>(localSorts);
+    for (let i = 0; i < items[1].items.length; i++) {
+      const b = items[1].items[i] as SExpr;
+      if (!isList(b) || b.items.length !== 2 || !isAtom(b.items[0])) return null;
+      const bs = inferSmtSort(b.items[1] as SExpr, sortEnv, localSorts);
+      if (bs === null) return null;
+      nextLoc.set(b.items[0].text, bs);
+    }
+    return inferSmtSort(items[2] as SExpr, sortEnv, nextLoc);
+  }
+  if ((isAtom(head, "forall") || isAtom(head, "exists")) && items.length === 3 && isList(items[1])) {
+    const nextLoc = new Map<string, string>(localSorts);
+    for (let i = 0; i < items[1].items.length; i++) {
+      const v = items[1].items[i] as SExpr;
+      if (!isList(v) || v.items.length !== 2 || !isAtom(v.items[0])) return null;
+      nextLoc.set(v.items[0].text, sexprKey(v.items[1] as SExpr));
+    }
+    return inferSmtSort(items[2] as SExpr, sortEnv, nextLoc) === "Bool" ? "Bool" : null;
+  }
+
+  // Indexed operators: `((_ extract hi lo) x)`, `((_ zero_extend k) x)`, `((_ sign_extend k) x)`, `((_ repeat n) x)`
+  if (isList(head) && head.items.length >= 3 && isAtom(head.items[0], "_") && isAtom(head.items[1])) {
+    const op = head.items[1].text;
+    if (op === "extract" && head.items.length === 4 && items.length === 2 && isAtom(head.items[2]) && isAtom(head.items[3])) {
+      const hi = Number(head.items[2].text);
+      const lo = Number(head.items[3].text);
+      const argS = inferSmtSort(items[1] as SExpr, sortEnv, localSorts);
+      const w = argS === null ? null : parseBvWidth(argS);
+      if (w === null || !Number.isInteger(hi) || !Number.isInteger(lo) || lo < 0 || hi < lo || hi >= w) return null;
+      return "(_ BitVec " + String(hi - lo + 1) + ")";
+    }
+    if ((op === "zero_extend" || op === "sign_extend") && head.items.length === 3 && items.length === 2 && isAtom(head.items[2])) {
+      const ext = Number(head.items[2].text);
+      const argS = inferSmtSort(items[1] as SExpr, sortEnv, localSorts);
+      const w = argS === null ? null : parseBvWidth(argS);
+      if (w === null || !Number.isInteger(ext) || ext < 0) return null;
+      return "(_ BitVec " + String(w + ext) + ")";
+    }
+    if (op === "repeat" && head.items.length === 3 && items.length === 2 && isAtom(head.items[2])) {
+      const rep = Number(head.items[2].text);
+      const argS = inferSmtSort(items[1] as SExpr, sortEnv, localSorts);
+      const w = argS === null ? null : parseBvWidth(argS);
+      if (w === null || !Number.isInteger(rep) || rep < 1) return null;
+      return "(_ BitVec " + String(w * rep) + ")";
+    }
+    if ((op === "rotate_left" || op === "rotate_right") && head.items.length === 3 && items.length === 2) {
+      const argS = inferSmtSort(items[1] as SExpr, sortEnv, localSorts);
+      return argS !== null && parseBvWidth(argS) !== null ? argS : null;
+    }
+    return null;
+  }
+
+  if (!isAtom(head)) return null;
+  const op = head.text;
+
+  if (op === "not" && items.length === 2) {
+    return inferSmtSort(items[1] as SExpr, sortEnv, localSorts) === "Bool" ? "Bool" : null;
+  }
+  if ((op === "and" || op === "or" || op === "xor" || op === "=>") && items.length >= 2) {
+    for (let i = 1; i < items.length; i++) {
+      if (inferSmtSort(items[i] as SExpr, sortEnv, localSorts) !== "Bool") return null;
+    }
+    return "Bool";
+  }
+  if ((op === "=" || op === "distinct") && items.length >= 3) {
+    const s0 = inferSmtSort(items[1] as SExpr, sortEnv, localSorts);
+    if (s0 === null) return null;
+    for (let i = 2; i < items.length; i++) {
+      if (inferSmtSort(items[i] as SExpr, sortEnv, localSorts) !== s0) return null;
+    }
+    return "Bool";
+  }
+  if (op === "ite" && items.length === 4) {
+    if (inferSmtSort(items[1] as SExpr, sortEnv, localSorts) !== "Bool") return null;
+    const s1 = inferSmtSort(items[2] as SExpr, sortEnv, localSorts);
+    const s2 = inferSmtSort(items[3] as SExpr, sortEnv, localSorts);
+    return s1 !== null && s1 === s2 ? s1 : null;
+  }
+  if (op === "select" && items.length === 3) {
+    const arrS = inferSmtSort(items[1] as SExpr, sortEnv, localSorts);
+    const idxS = inferSmtSort(items[2] as SExpr, sortEnv, localSorts);
+    const arr = arrS === null ? null : parseArraySort(arrS);
+    return arr !== null && idxS === arr.idxSort ? arr.elemSort : null;
+  }
+  if (op === "store" && items.length === 4) {
+    const arrS = inferSmtSort(items[1] as SExpr, sortEnv, localSorts);
+    const idxS = inferSmtSort(items[2] as SExpr, sortEnv, localSorts);
+    const valS = inferSmtSort(items[3] as SExpr, sortEnv, localSorts);
+    const arr = arrS === null ? null : parseArraySort(arrS);
+    return arr !== null && idxS === arr.idxSort && valS === arr.elemSort ? arrS : null;
+  }
+  if (op === "concat" && items.length >= 3) {
+    let totalW = 0;
+    for (let i = 1; i < items.length; i++) {
+      const s = inferSmtSort(items[i] as SExpr, sortEnv, localSorts);
+      const w = s === null ? null : parseBvWidth(s);
+      if (w === null) return null;
+      totalW += w;
+    }
+    return "(_ BitVec " + String(totalW) + ")";
+  }
+  if ((op === "bvnot" || op === "bvneg") && items.length === 2) {
+    const s = inferSmtSort(items[1] as SExpr, sortEnv, localSorts);
+    return s !== null && parseBvWidth(s) !== null ? s : null;
+  }
+  if (
+    (op === "bvadd" || op === "bvsub" || op === "bvmul" || op === "bvudiv" || op === "bvurem" ||
+      op === "bvsdiv" || op === "bvsrem" || op === "bvsmod" || op === "bvand" || op === "bvor" ||
+      op === "bvxor" || op === "bvshl" || op === "bvlshr" || op === "bvashr") &&
+    items.length >= 3
+  ) {
+    const s0 = inferSmtSort(items[1] as SExpr, sortEnv, localSorts);
+    if (s0 === null || parseBvWidth(s0) === null) return null;
+    for (let i = 2; i < items.length; i++) {
+      if (inferSmtSort(items[i] as SExpr, sortEnv, localSorts) !== s0) return null;
+    }
+    return s0;
+  }
+  if (op === "bvcomp" && items.length === 3) {
+    const s0 = inferSmtSort(items[1] as SExpr, sortEnv, localSorts);
+    const s1 = inferSmtSort(items[2] as SExpr, sortEnv, localSorts);
+    return s0 !== null && s0 === s1 && parseBvWidth(s0) !== null ? "(_ BitVec 1)" : null;
+  }
+  if (
+    (op === "bvult" || op === "bvule" || op === "bvugt" || op === "bvuge" ||
+      op === "bvslt" || op === "bvsle" || op === "bvsgt" || op === "bvsge") &&
+    items.length === 3
+  ) {
+    const s0 = inferSmtSort(items[1] as SExpr, sortEnv, localSorts);
+    const s1 = inferSmtSort(items[2] as SExpr, sortEnv, localSorts);
+    return s0 !== null && s0 === s1 && parseBvWidth(s0) !== null ? "Bool" : null;
+  }
+  if ((op === "+" || op === "-" || op === "*" || op === "div" || op === "mod" || op === "abs") && items.length >= 2) {
+    for (let i = 1; i < items.length; i++) {
+      if (inferSmtSort(items[i] as SExpr, sortEnv, localSorts) !== "Int") return null;
+    }
+    return "Int";
+  }
+  if ((op === "<" || op === "<=" || op === ">" || op === ">=") && items.length === 3) {
+    return inferSmtSort(items[1] as SExpr, sortEnv, localSorts) === "Int" &&
+      inferSmtSort(items[2] as SExpr, sortEnv, localSorts) === "Int"
+      ? "Bool"
+      : null;
+  }
+
+  // Declared / defined function application
+  const sig = sortEnv.get(op);
+  if (sig !== undefined && sig.paramSorts.length === items.length - 1) {
+    for (let i = 0; i < sig.paramSorts.length; i++) {
+      if (inferSmtSort(items[i + 1] as SExpr, sortEnv, localSorts) !== sig.paramSorts[i]) return null;
+    }
+    return sig.retSort;
+  }
+  return null;
+}
+
 /**
  * Pattern-matches `candidate` against a `forall` template body `pattern` with bound variables
  * `boundVars`, ensuring every occurrence of each bound variable maps to the exact same
- * closed term and no inner binder captures free variables of a substituted term.
+ * closed term and no inner binder captures free variables of a substituted term (even on
+ * repeated occurrences).
  */
 function matchForallSubstitution(
   pattern: SExpr,
@@ -546,17 +812,18 @@ function matchForallSubstitution(
 ): boolean {
   if (pattern.kind === "atom") {
     if (boundVars.has(pattern.text) && !shadowed.has(pattern.text)) {
-      const existing = subst.get(pattern.text);
-      if (existing !== undefined) {
-        return sexprEquals(existing, candidate);
-      }
-      // Prevent variable capture by any enclosing binder in `shadowed`
+      // Prevent variable capture by any enclosing binder in `shadowed` on EVERY occurrence
+      // (both the first and all repeated occurrences of `pattern.text`).
       if (shadowed.size > 0) {
         const freeInCand = new Set<string>();
         collectFreeSymbols(candidate, new Set<string>(), freeInCand);
         for (const s of shadowed) {
           if (freeInCand.has(s)) return false;
         }
+      }
+      const existing = subst.get(pattern.text);
+      if (existing !== undefined) {
+        return sexprEquals(existing, candidate);
       }
       subst.set(pattern.text, candidate);
       return true;
@@ -614,7 +881,9 @@ function matchesForallInstantiation(
   hyp: SExpr,
   foralls: readonly ForallTemplate[],
   allowedSymbols: Set<string>,
+  sortEnv: Map<string, SortSig>,
 ): boolean {
+  const emptyLocals = new Map<string, string>();
   for (let f = 0; f < foralls.length; f++) {
     const tmpl = foralls[f] as ForallTemplate;
     // Form A: `(let ((v1 t1) ... (vn tn)) body)` matching `(forall ((v1 S1) ...) body)`
@@ -632,7 +901,12 @@ function matchesForallInstantiation(
             bindsOk = false;
             break;
           }
-          if (!allSymbolsInScope(pair.items[1] as SExpr, allowedSymbols)) {
+          const term = pair.items[1] as SExpr;
+          if (!allSymbolsInScope(term, allowedSymbols)) {
+            bindsOk = false;
+            break;
+          }
+          if (inferSmtSort(term, sortEnv, emptyLocals) !== tmpl.varSorts[b]) {
             bindsOk = false;
             break;
           }
@@ -645,11 +919,20 @@ function matchesForallInstantiation(
 
     // Form B: direct capture-avoiding substitution `body[v1 := t1, ...]`
     const boundVars = new Set<string>(tmpl.vars);
+    const varSortByName = new Map<string, string>();
+    for (let v = 0; v < tmpl.vars.length; v++) {
+      varSortByName.set(tmpl.vars[v] as string, tmpl.varSorts[v] as string);
+    }
     const subst = new Map<string, SExpr>();
     if (matchForallSubstitution(tmpl.body, stripAnnotation(hyp), boundVars, new Set<string>(), subst)) {
       let termsOk = true;
-      for (const term of subst.values()) {
+      for (const [vName, term] of subst.entries()) {
         if (!allSymbolsInScope(term, allowedSymbols)) {
+          termsOk = false;
+          break;
+        }
+        const expectedSort = varSortByName.get(vName);
+        if (expectedSort === undefined || inferSmtSort(term, sortEnv, emptyLocals) !== expectedSort) {
           termsOk = false;
           break;
         }
@@ -691,6 +974,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
       origAssertKeys.add(sexprKey(c));
       if (isList(c) && c.items.length === 3 && isAtom(c.items[0], "forall") && isList(c.items[1])) {
         const varNames: string[] = [];
+        const varSorts: string[] = [];
         let okVars = true;
         for (let v = 0; v < c.items[1].items.length; v++) {
           const vSpec = c.items[1].items[v] as SExpr;
@@ -699,9 +983,10 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
             break;
           }
           varNames.push(vSpec.items[0].text);
+          varSorts.push(sexprKey(vSpec.items[1] as SExpr));
         }
         if (okVars && varNames.length > 0) {
-          origForalls.push({ vars: varNames, body: stripAnnotation(c.items[2] as SExpr) });
+          origForalls.push({ vars: varNames, varSorts, body: stripAnnotation(c.items[2] as SExpr) });
         }
       }
     }
@@ -718,8 +1003,12 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
     const part = partRes.vc;
 
     // 1. Validate declarations: existing symbols keep exact signature; fresh symbols tracked.
-    const partFreshConsts = new Set<string>();
+    const partFreshConsts = new Map<string, string>();
     const partDefinedSymbols = new Set<string>(origDeclNames);
+    const partSortEnv = new Map<string, SortSig>();
+    for (const [k, od] of orig.decls.entries()) {
+      partSortEnv.set(k, { paramSorts: od.paramSorts, retSort: od.retSort });
+    }
 
     for (let d = 0; d < part.declOrder.length; d++) {
       const decl = part.declOrder[d] as ExtractedDecl;
@@ -748,11 +1037,12 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
           };
         }
         partDefinedSymbols.add(decl.name);
+        partSortEnv.set(decl.name, { paramSorts: decl.paramSorts, retSort: decl.retSort });
         freshDefsChecked += 1;
         continue;
       }
       if (decl.kind === "declare-const") {
-        partFreshConsts.add(decl.name);
+        partFreshConsts.set(decl.name, decl.retSort);
         continue;
       }
       // Fresh `declare-fun` with parameters is not a conservative definition unless `define-fun`.
@@ -811,15 +1101,17 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
               partIndex: p,
             };
           }
+          const freshSort = partFreshConsts.get(freshName) as string;
           definedFreshConsts.add(freshName);
           partDefinedSymbols.add(freshName);
+          partSortEnv.set(freshName, { paramSorts: [], retSort: freshSort });
           freshDefsChecked += 1;
           continue;
         }
       }
 
       // (d) Verbatim ground instantiation of a positive top-level `forall` in `V`.
-      if (matchesForallInstantiation(hyp, origForalls, partDefinedSymbols)) {
+      if (matchesForallInstantiation(hyp, origForalls, partDefinedSymbols, partSortEnv)) {
         instantiationsChecked += 1;
         continue;
       }

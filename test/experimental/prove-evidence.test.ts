@@ -202,6 +202,45 @@ test("Gate 0 reduction checker: negative fixtures fail closed on forged assertio
   ]);
   assert.equal(rLeak.ok, false);
   if (!rLeak.ok) assert.equal(rLeak.code, "reduction-incomplete-goal");
+
+  // 11. PR #662 review regression: quantifier instantiation with mismatched bound-variable sort MUST fail
+  const sortOrig = [
+    "(declare-const x (_ BitVec 64))",
+    "(assert (forall ((k (_ BitVec 8))) (not (= k k))))",
+    "(assert (not (= x #x0000000000000000)))",
+    "(check-sat)",
+  ].join("\n");
+  const rWrongSortSubst = checkVcReduction(sortOrig, [
+    "(declare-const x (_ BitVec 64))\n(assert (not (= x x)))\n(assert (not (= x #x0000000000000000)))\n(check-sat)",
+  ]);
+  assert.equal(rWrongSortSubst.ok, false);
+  if (!rWrongSortSubst.ok) assert.equal(rWrongSortSubst.code, "reduction-unchecked-assertion");
+
+  const rWrongSortLet = checkVcReduction(sortOrig, [
+    "(declare-const x (_ BitVec 64))\n(assert (let ((k x)) (not (= k k))))\n(assert (not (= x #x0000000000000000)))\n(check-sat)",
+  ]);
+  assert.equal(rWrongSortLet.ok, false);
+  if (!rWrongSortLet.ok) assert.equal(rWrongSortLet.code, "reduction-unchecked-assertion");
+
+  // 12. PR #662 review regression: omitting original decl and redefining its quoted alias `|x|` MUST fail
+  const rQuotedAlias = checkVcReduction(baseOrig, [
+    "(define-fun |x| () (_ BitVec 64) #x0000000000000000)\n(declare-const y (_ BitVec 64))\n(assert (not (and (= x y) (bvult y #x0000000000000010))))\n(check-sat)",
+  ]);
+  assert.equal(rQuotedAlias.ok, false);
+  if (!rQuotedAlias.ok) assert.equal(rQuotedAlias.code, "reduction-decl-mismatch");
+
+  // 13. PR #662 review regression: repeated substitution bypassing inner binder-capture check MUST fail
+  const captureOrig = [
+    "(declare-const y (_ BitVec 64))",
+    "(assert (forall ((x (_ BitVec 64))) (and (= x x) (exists ((y (_ BitVec 64))) (not (= x y))))))",
+    "(assert (not (= y #x0000000000000000)))",
+    "(check-sat)",
+  ].join("\n");
+  const rCapture = checkVcReduction(captureOrig, [
+    "(declare-const y (_ BitVec 64))\n(assert (and (= y y) (exists ((y (_ BitVec 64))) (not (= y y)))))\n(assert (not (= y #x0000000000000000)))\n(check-sat)",
+  ]);
+  assert.equal(rCapture.ok, false);
+  if (!rCapture.ok) assert.equal(rCapture.code, "reduction-unchecked-assertion");
 });
 
 test("Gate 0 cumulative time limit: parts and fallback share one deadline without resetting, and weakened sat falls back to original", () => {
@@ -401,22 +440,24 @@ test("Gate 0 live Z3: exact millisecond timeout (-t:<ms>) and CLI solved_queries
   const z3 = resolveSolver("z3");
   if (!z3.ok) return;
 
-  // 1. Live exact millisecond timeout test: 300 ms limit must not round up to 1s + 3s = 4s
+  // 1. Live exact millisecond timeout test: 150 ms limit on hard 3-variable nonlinear bvmul must not round up to 1s + 3s = 4s
   const hardSmt = [
     "(set-logic QF_BV)",
     "(declare-const a (_ BitVec 64))",
     "(declare-const b (_ BitVec 64))",
-    "(assert (bvugt a #x000000000000ffff))",
-    "(assert (bvugt b #x000000000000ffff))",
-    "(assert (= (bvmul a b) #x0000000100000000))",
-    "(assert (= (bvxor a b) #x123456789abcdef0))",
+    "(declare-const c (_ BitVec 64))",
+    "(assert (bvugt a #x0000000100000000))",
+    "(assert (bvugt b #x0000000100000000))",
+    "(assert (= (bvmul a b) #x123456789abcdef1))",
+    "(assert (= (bvmul (bvxor a c) (bvadd b c)) #x0fedcba987654321))",
+    "(assert (= (bvmul (bvadd a c) (bvxor b c)) #x13579bdf2468ace1))",
     "(check-sat)",
   ].join("\n");
   const t0 = Date.now();
-  const tr = runSmt2("z3", hardSmt, 300);
+  const tr = runSmt2("z3", hardSmt, 150);
   const wallMs = Date.now() - t0;
   assert.equal(tr.status, "timeout", `expected timeout, got ${tr.status} (${tr.detail})`);
-  assert.ok(wallMs < 1500, `expected tight 300ms timeout (< 1500ms), took ${String(wallMs)}ms`);
+  assert.ok(wallMs < 1000, `expected tight 150ms timeout (< 1000ms), took ${String(wallMs)}ms`);
 
   // 2. Live CLI receipt on 0grep-count_lf_scalar: records solved_queries + reduction_checked + exact digests
   const res = runZero([
