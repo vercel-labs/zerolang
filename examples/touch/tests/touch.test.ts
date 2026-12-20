@@ -5,8 +5,8 @@ import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { parseHexInput } from "../../src/verify/parse-hex.ts";
-import { ELF_HEADER_BYTES, gnuBin, loadVerifiedExample, runBin, type LoadedExample } from "../_harness.ts";
+import { parseHexInput } from "../../../src/verify/parse-hex.ts";
+import { ELF_HEADER_BYTES, gnuBin, loadVerifiedExample, runBin, type LoadedExample } from "../../_harness.ts";
 
 const DIR = dirname(fileURLToPath(import.meta.url));
 const GNU_TOUCH = gnuBin("touch");
@@ -14,7 +14,7 @@ const GNU_TOUCH = gnuBin("touch");
 let example: LoadedExample;
 
 before(() => {
-  example = loadVerifiedExample(join(DIR, "touch.hex"), "touch");
+  example = loadVerifiedExample(join(dirname(DIR), "src", "x86_64", "touch.hex"), "touch");
 });
 
 after(() => {
@@ -78,7 +78,7 @@ test("touch creates files, updates timestamps, supports -c/-a/-m, matching GNU t
 
 test("touch updates opened files via fd-based futimens (SYS_utimensat with NULL path) and still handles directories", () => {
   // Verify touch.hex contains an fd-based SYS_utimensat(fd, NULL, ...) call (`xor rsi, rsi` = 48 31 f6)
-  const parsed = parseHexInput(readFileSync(join(DIR, "touch.hex"), "utf8"));
+  const parsed = parseHexInput(readFileSync(join(dirname(DIR), "src", "x86_64", "touch.hex"), "utf8"));
   assert.equal(parsed.ok, true);
   const code = Buffer.from(parsed.bytes.slice(ELF_HEADER_BYTES));
   assert.notEqual(

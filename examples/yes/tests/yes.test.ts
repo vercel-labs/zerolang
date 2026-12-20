@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { gnuBin, loadVerifiedExample, type LoadedExample } from "../_harness.ts";
+import { gnuBin, loadVerifiedExample, type LoadedExample } from "../../_harness.ts";
 
 const DIR = dirname(fileURLToPath(import.meta.url));
 const GNU_YES = gnuBin("yes");
@@ -12,7 +12,7 @@ const GNU_YES = gnuBin("yes");
 let example: LoadedExample;
 
 before(() => {
-  example = loadVerifiedExample(join(DIR, "yes.hex"), "yes");
+  example = loadVerifiedExample(join(dirname(DIR), "src", "x86_64", "yes.hex"), "yes");
 });
 
 after(() => {

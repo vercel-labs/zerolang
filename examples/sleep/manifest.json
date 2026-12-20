@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "program",
+  "id": "examples/sleep",
+  "version": "0.0.0",
+  "files": {
+    "intent.md": "sha256:376f1ede06e22eaf87e25edac34daea1079e116049b708d704d387d21c8da5b4",
+    "src/x86_64/sleep.hex": "sha256:b5208a2caac42039d1ca64696592fe721153a0fb6a2cc99f8965efab3e8f7aa2",
+    "tests/sleep.test.ts": "sha256:e6e64cd7b9fc90e603d2c5c04af0ae281517107b259a5c7a75591c5d2581111b"
+  },
+  "bundle_digest": "sha256:bdb4de0b82bebc6e310f6459f9c0e44af240cb4b9547fa62469eaa8febab639d"
+}
