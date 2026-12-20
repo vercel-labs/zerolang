@@ -1,0 +1,76 @@
+{
+  "schema": "zerolang-fuzz-crashers-v1",
+  "description": "Saved verifier soundness crashers replayed in CI against the verifier, IR model, and real host x86-64 CPU.",
+  "crashers": [
+    {
+      "id": "crasher-558-subreg-sign-cmp-jns",
+      "family": "branch-refinement",
+      "verifierKind": "contract",
+      "hex": "48 89 f0 3c 00 79 03 31 c0 c3 0f b6 04 07 c3",
+      "params": [
+        { "name": "buf", "reg": "rdi", "kind": "ptr", "regions": ["buf"], "access": "read", "align": 1, "nullable": false, "span_bytes": { "op": "const", "value": 128 } },
+        { "name": "idx", "reg": "rsi", "kind": "int", "width": 64, "signed": false, "min": 0, "max": 65535 }
+      ],
+      "returns": [
+        { "name": "out", "reg": "rax", "kind": "int", "width": 64, "signed": false, "min": 0, "max": 255 }
+      ]
+    },
+    {
+      "id": "crasher-595-nullable-32bit-test",
+      "family": "branch-refinement",
+      "verifierKind": "contract",
+      "hex": "85 ff 74 03 31 c0 c3 48 89 f8 c3",
+      "params": [
+        { "name": "p", "reg": "rdi", "kind": "ptr", "regions": ["buf"], "access": "read", "align": 1, "nullable": true, "span_bytes": { "op": "const", "value": 8 } }
+      ],
+      "returns": [
+        { "name": "out", "reg": "rax", "kind": "int", "width": 64, "signed": false, "min": 0, "max": 0 }
+      ]
+    },
+    {
+      "id": "crasher-558-oscillating-multi-backedge",
+      "family": "loop-termination",
+      "verifierKind": "leaf",
+      "hex": "b8 02 00 00 00 48 83 f8 02 77 0a 48 ff c0 48 83 f8 05 72 f1 c3 48 83 f8 02 72 09 48 ff c8 48 83 f8 05 72 e1 c3"
+    },
+    {
+      "id": "crasher-646-event-counter-inc-ch",
+      "family": "loop-termination",
+      "verifierKind": "catalog",
+      "hex": "31 c9 31 d2 fe c5 ff c2 83 fa 02 72 f7 89 c8 c6 04 07 00 31 c0 c3",
+      "termination": "bounded_loop",
+      "params": [
+        { "name": "buf", "reg": "rdi", "kind": "ptr", "regions": ["buf"], "access": "readwrite", "align": 1, "nullable": false, "span_bytes": { "op": "const", "value": 4 } }
+      ],
+      "returns": [
+        { "name": "out", "reg": "rax", "kind": "int", "width": 64, "signed": false, "min": 0, "max": 0 }
+      ]
+    },
+    {
+      "id": "crasher-646-shr-negative-interval",
+      "family": "span-bounds",
+      "verifierKind": "catalog",
+      "hex": "48 83 ee 10 48 d1 ee 48 89 f0 c3",
+      "params": [
+        { "name": "x", "reg": "rsi", "kind": "int", "width": 64, "signed": false, "min": 0, "max": 20 }
+      ],
+      "returns": [
+        { "name": "out", "reg": "rax", "kind": "int", "width": 64, "signed": false, "min": 0, "max": 10 }
+      ]
+    },
+    {
+      "id": "crasher-646-spilled-ptr-stale-walk",
+      "family": "span-bounds",
+      "verifierKind": "catalog",
+      "hex": "48 85 f6 74 1c 48 83 ec 08 48 89 f1 48 89 3c 24 48 83 c1 08 48 8b 3c 24 0f b6 47 08 48 83 c4 08 c3 31 c0 c3",
+      "stackBytes": 8,
+      "params": [
+        { "name": "buf", "reg": "rdi", "kind": "ptr", "regions": ["buf"], "access": "read", "align": 1, "nullable": false, "span_bytes": { "op": "param", "reg": "rsi" } },
+        { "name": "len", "reg": "rsi", "kind": "int", "width": 64, "signed": false, "min": 0, "max": 64 }
+      ],
+      "returns": [
+        { "name": "out", "reg": "rax", "kind": "int", "width": 64, "signed": false, "min": 0, "max": 255 }
+      ]
+    }
+  ]
+}
