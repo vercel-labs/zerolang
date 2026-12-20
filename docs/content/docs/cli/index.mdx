@@ -24,6 +24,7 @@ the host commands run code through that helper.
 | `zero verify` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a whole project (ELF, ranges, exceptions, and optional source lint) |
 | `zero audit` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Audits `exceptions.json` and inline `@unsafe` markers against live image bytes |
 | `zero verify-leaf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies one leaf from `--hex` or `--file`, with an optional call table |
+| `zero infer-contract` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Infers and verifies a `zerolang-contract-v1` signature from machine-code bytes |
 | `zero verify-elf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a whole static ELF64 image against its project's ranges |
 | `zero catalog validate` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Validates a catalog bundle (`--dir`) or one `contract.json` (`--contract`) |
 | `zero catalog verify` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a bundle against its contract and runs the public cases the leaf ABI can decide |
@@ -91,7 +92,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.13.0","commands":["--version","--help","verify","audit","verify-leaf","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","validate-wasm","trace","verify-wasm-leaf"]}
+{"name":"zero","version":"0.13.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","validate-wasm","trace","verify-wasm-leaf"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.13.0 (linux-x86_64)`, and
