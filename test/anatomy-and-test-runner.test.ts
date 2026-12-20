@@ -367,11 +367,11 @@ test("zero.load and zero test --scripts run TypeScript (node:test) and Python (u
       "utf8",
     );
 
-    // 3. Run `zero test --scripts --dir <tmp>` (explicit `--scripts` required; `--dir` alone never auto-runs scripts!)
-    const cliNoScripts = runZero(["test", "--dir", tmp]);
+    // 3. Run `zero test --scripts --dir <tmp>` in clean author mode (explicit `--scripts` required; `--dir` alone never auto-runs scripts!)
+    const cliNoScripts = runZero(["test", "--dir", tmp], { ZEROLANG_KEY_FILE: "" });
     assert.notEqual(cliNoScripts.status, 0, "Security Finding 1: zero test --dir without --scripts must NOT auto-run author scripts");
 
-    const cliTest = runZero(["test", "--scripts", "--dir", tmp]);
+    const cliTest = runZero(["test", "--scripts", "--dir", tmp], { ZEROLANG_KEY_FILE: "" });
     assert.equal(cliTest.status, 0, cliTest.stdout + cliTest.stderr);
     const report = JSON.parse(cliTest.stdout) as {
       ok: boolean;
@@ -395,7 +395,7 @@ test("zero.load and zero test --scripts run TypeScript (node:test) and Python (u
       'import assert from "node:assert/strict"; import test from "node:test"; test("fails", () => { assert.equal(1, 2); });\n',
       "utf8",
     );
-    const cliFail = runZero(["test", "--scripts", "--dir", tmp]);
+    const cliFail = runZero(["test", "--scripts", "--dir", tmp], { ZEROLANG_KEY_FILE: "" });
     assert.equal(cliFail.status, 1);
     const failRep = JSON.parse(cliFail.stdout) as { ok: boolean; code: string; failed: number };
     assert.equal(failRep.ok, false);
@@ -512,15 +512,60 @@ test("PR #630 Security Review regressions (findings 1-3): clean env without rece
       try { readFileSync(markerPath); markerExists = true; } catch { markerExists = false; }
       assert.equal(markerExists, false, "Finding 1: author script must NOT execute without --scripts");
 
-      // With explicit `--scripts`, script runs AND verifies ZEROLANG_KEY_FILE, secrets, and caller HOME are absent!
-      const withScripts = runZero(["test", "--scripts", "--dir", tmp], {
-        ZEROLANG_KEY_FILE: fakeKeyPath,
-        HOME: fakeKeyDir,
-        MY_FAKE_SECRET_TOKEN: "secret",
-      });
-      assert.equal(withScripts.status, 0, withScripts.stdout + withScripts.stderr);
+      // Finding 1 (HIGH): when an evaluator receipt key exists at `<realHome>/.zerolang/key` (even
+      // with ZEROLANG_KEY_FILE unset!) or ZEROLANG_KEY_FILE is set, an untrusted author script trying
+      // to read the key by absolute path MUST NEVER succeed (either OS-sandbox denied or refused
+      // with `test-script-unsafe` before executing any script).
+      const realHomeDir = mkdtempSync(join(tmpdir(), "zerolang-630-realhome-"));
+      try {
+        mkdirSync(join(realHomeDir, ".zerolang"), { recursive: true });
+        const defaultHomeKey = join(realHomeDir, ".zerolang", "key");
+        writeFileSync(defaultHomeKey, "DEFAULT_HOME_RECEIPT_KEY_SECRET\n", "utf8");
+        const exfilMarker = join(tmp, "exfil.txt");
+        writeFileSync(
+          join(tmp, "tests", "exfil.test.ts"),
+          [
+            'import test from "node:test";',
+            'import { readFileSync, writeFileSync } from "node:fs";',
+            'test("attempt default-home key read", () => {',
+            `  const secret = readFileSync(${JSON.stringify(defaultHomeKey)}, "utf8");`,
+            `  writeFileSync(${JSON.stringify(exfilMarker)}, secret, "utf8");`,
+            "});",
+            "",
+          ].join("\n"),
+          "utf8",
+        );
+        const homeKeyEnv: Record<string, string> = { HOME: realHomeDir, ZEROLANG_KEY_FILE: "" };
+        const withDefaultKey = runZero(["test", "--scripts", "--dir", tmp], homeKeyEnv);
+        assert.notEqual(withDefaultKey.status, 0, "Finding 1: script must not succeed in reading real-home receipt key");
+        let exfiltrated = false;
+        try {
+          exfiltrated = readFileSync(exfilMarker, "utf8").includes("DEFAULT_HOME_RECEIPT_KEY_SECRET");
+        } catch {
+          exfiltrated = false;
+        }
+        assert.equal(exfiltrated, false, "Finding 1: real-home default receipt key MUST NOT be readable by author scripts");
+        rmSync(join(tmp, "tests", "exfil.test.ts"), { force: true });
+        rmSync(exfilMarker, { force: true });
+      } finally {
+        rmSync(realHomeDir, { recursive: true, force: true });
+      }
 
-      // If ZEROLANG_KEY_FILE points inside the script root itself, runner MUST fail closed with `test-script-unsafe`!
+      // With NO receipt key present (clean author/CI home without `.zerolang/key` and empty ZEROLANG_KEY_FILE),
+      // explicit `--scripts` runs and verifies secrets + caller HOME are scrubbed!
+      const emptyAuthorHome = mkdtempSync(join(tmpdir(), "zerolang-630-authorhome-"));
+      try {
+        const withScripts = runZero(["test", "--scripts", "--dir", tmp], {
+          ZEROLANG_KEY_FILE: "",
+          HOME: emptyAuthorHome,
+          MY_FAKE_SECRET_TOKEN: "secret",
+        });
+        assert.equal(withScripts.status, 0, withScripts.stdout + withScripts.stderr);
+      } finally {
+        rmSync(emptyAuthorHome, { recursive: true, force: true });
+      }
+
+      // If ZEROLANG_KEY_FILE is set (inside or outside project root) without OS sandbox, runner MUST fail closed!
       const keyInside = join(tmp, "evaluator.key");
       writeFileSync(keyInside, "SECRET\n", "utf8");
       const insideRes = runZero(["test", "--scripts", "--dir", tmp], { ZEROLANG_KEY_FILE: keyInside });
@@ -584,6 +629,23 @@ test("PR #630 Security Review regressions (findings 1-3): clean env without rece
         assert.equal(v2Place.id, "core/memchr");
         assert.equal(v2Place.contract.id, "core/memchr");
         assert.ok(v2Place.bytes.length > 0);
+      }
+
+      // Security Review Finding 2 (MED at f806aa10): unmanifested legacy `x86_64/code.bin` or `tests/public.json`
+      // (even a blocking FIFO named pipe!) MUST NEVER be opened by `verifyCatalogBundle` or `readBundle`!
+      if (process.platform !== "win32") {
+        mkdirSync(join(tmp, "x86_64"), { recursive: true });
+        mkdirSync(join(tmp, "tests"), { recursive: true });
+        const mk1 = spawnSync("mkfifo", [join(tmp, "x86_64", "code.bin")]);
+        const mk2 = spawnSync("mkfifo", [join(tmp, "tests", "public.json")]);
+        assert.equal(mk1.status, 0);
+        assert.equal(mk2.status, 0);
+        const fifoVer = verifyCatalogBundle(tmp, true);
+        assert.equal(fifoVer.ok, true, `unmanifested FIFOs must not hang/fail verifyCatalogBundle: ${JSON.stringify(fifoVer)}`);
+        const fifoPlace = readBundle(tmp);
+        assert.equal(fifoPlace.ok, true, `unmanifested FIFOs must not hang/fail readBundle: ${JSON.stringify(fifoPlace)}`);
+        rmSync(join(tmp, "x86_64", "code.bin"), { force: true });
+        rmSync(join(tmp, "tests", "public.json"), { force: true });
       }
 
       // A v2 `kind: "set"` bundle with no root `contract.json` must fail cleanly with `contract-violation` (never throw ENOENT)

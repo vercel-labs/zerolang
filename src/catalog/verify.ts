@@ -36,7 +36,7 @@ import { arm64AluBound, arm64ModifierBound } from "./alu.ts";
 import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
 import { validateContract, type ContractReturn, type RoutineContract, type SpanExpr } from "./schema.ts";
-import { resolveSealedRoutinePaths, sha256Buffer, validateBundleDir } from "./validate.ts";
+import { readContainedRegularFile, resolveSealedRoutinePaths, sha256Buffer, validateBundleDir } from "./validate.ts";
 
 export type CatalogVerifyFacts = {
   bytes: number;
@@ -2123,12 +2123,34 @@ function checkLoops(
  * isolated guest. A cases file that is not a list of cases is a refusal of the bundle's own
  * tests, never an empty suite that reads as a pass.
  */
-function publicCases(dirPath: string | null, contract: RoutineContract, bytes: readonly number[]): CaseReport {
+function publicCases(
+  dirPath: string | null,
+  contract: RoutineContract,
+  bytes: readonly number[],
+  sealedFiles: ReadonlySet<string> | null = null,
+  rootReal: string | null = null,
+): CaseReport {
   if (dirPath === null) {
     return { executed: 0, skipped: 0, failed: 0, host: "", cases: [] };
   }
+  // Security Review Finding 2: read `tests/public.json` ONLY if it is sealed in `manifest.files`
+  // (never open unmanifested FIFOs/symlinks/oversized files on disk) and always via bounded contained read.
+  if (sealedFiles !== null && !sealedFiles.has("tests/public.json")) {
+    return {
+      executed: 0,
+      skipped: 0,
+      failed: 0,
+      host: "",
+      cases: [{
+        name: "tests/public.json",
+        executed: false,
+        ok: true,
+        detail: "the bundle does not seal tests/public.json, so it has no public cases",
+      }],
+    };
+  }
   const path = join(dirPath, "tests", "public.json");
-  if (existsSync(path) === false) {
+  if (sealedFiles === null && existsSync(path) === false) {
     return {
       executed: 0,
       skipped: 0,
@@ -2142,7 +2164,28 @@ function publicCases(dirPath: string | null, contract: RoutineContract, bytes: r
       }],
     };
   }
-  const parsed = parseJson(readFileSync(path, "utf8"));
+  let text: string;
+  if (rootReal !== null) {
+    const loaded = readContainedRegularFile(rootReal, path);
+    if (loaded.ok === false) {
+      return {
+        executed: 0,
+        skipped: 0,
+        failed: 1,
+        host: "",
+        cases: [{
+          name: "tests/public.json",
+          executed: false,
+          ok: false,
+          detail: loaded.message,
+        }],
+      };
+    }
+    text = loaded.data.toString("utf8");
+  } else {
+    text = readFileSync(path, "utf8");
+  }
+  const parsed = parseJson(text);
   if (parsed.ok === false) {
     return {
       executed: 0,
@@ -2173,20 +2216,20 @@ export function verifyCatalogBundle(dirPath: string, runCases: boolean = true): 
   }
   const contract = resolved.contract;
   const arch = archById(contract.target) ?? DEFAULT_ARCH;
-  const hexPath = join(dirPath, resolved.codeHexRelPath);
-  if (!existsSync(hexPath)) {
-    return fail("contract-violation", `${resolved.codeHexRelPath} is missing`, contract.id, contract.version);
-  }
-  const parsedHex = parseHexInput(readFileSync(hexPath, "utf8"));
+  const parsedHex = parseHexInput(resolved.codeHexData.toString("utf8"));
   if (parsedHex.ok === false) {
     return fail("bad-hex", `${resolved.codeHexRelPath} parse failed: ${parsedHex.error.message}`, contract.id, contract.version);
   }
   const bytes: number[] = parsedHex.bytes;
 
-  // Legacy bundles that still carry code.bin must match decoded code.hex byte-for-byte.
-  const binPath = join(dirPath, arch.codeBinFile);
-  if (existsSync(binPath)) {
-    const binBuf = readFileSync(binPath);
+  // Security Review Finding 2: read legacy `code.bin` ONLY when sealed in `manifest.files`
+  // via the bounded contained-file reader (never open unmanifested FIFOs/oversized binaries on disk).
+  if (resolved.sealedFiles.has(arch.codeBinFile)) {
+    const binLoaded = readContainedRegularFile(resolved.rootReal, join(dirPath, arch.codeBinFile));
+    if (binLoaded.ok === false) {
+      return fail("contract-violation", binLoaded.message, contract.id, contract.version);
+    }
+    const binBuf = binLoaded.data;
     if (binBuf.length !== bytes.length) {
       return fail("catalog-digest-mismatch", `${arch.codeBinFile} length disagrees with ${resolved.codeHexRelPath}`, contract.id, contract.version);
     }
@@ -2197,7 +2240,7 @@ export function verifyCatalogBundle(dirPath: string, runCases: boolean = true): 
     }
   }
 
-  return verifyContractBytes(contract, bytes, runCases ? dirPath : null);
+  return verifyContractBytes(contract, bytes, runCases ? dirPath : null, resolved.sealedFiles, resolved.rootReal);
 }
 
 /**
@@ -2211,6 +2254,8 @@ export function verifyContractBytes(
   contract: RoutineContract,
   bytes: readonly number[],
   dirPath: string | null = null,
+  sealedFiles: ReadonlySet<string> | null = null,
+  rootReal: string | null = null,
 ): CatalogVerifyReport {
   if (bytes.length > MAX_CATALOG_CODE_BYTES) {
     return fail(
@@ -2622,7 +2667,7 @@ export function verifyContractBytes(
     return fail(loopRes.code, loopRes.message, contract.id, contract.version, loopRes.insn);
   }
 
-  const cases = publicCases(dirPath, contract, bytes);
+  const cases = publicCases(dirPath, contract, bytes, sealedFiles, rootReal);
   if (cases.failed > 0) {
     let detail = "";
     for (const outcome of cases.cases) {

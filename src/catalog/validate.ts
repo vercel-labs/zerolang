@@ -72,7 +72,7 @@ export function computeBundleDigest(
  * oversized file, or a path whose resolution leaves the bundle directory, so the bytes a
  * digest is checked against are the bytes of the file the bundle actually ships.
  */
-function readContainedRegularFile(
+export function readContainedRegularFile(
   rootReal: string,
   fullPath: string,
 ): { ok: true; data: Buffer } | { ok: false; message: string } {
@@ -556,7 +556,15 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
 }
 
 export type SealedRoutineResolution =
-  | { ok: true; contract: RoutineContract; contractRelPath: string; codeHexRelPath: string }
+  | {
+      ok: true;
+      rootReal: string;
+      contract: RoutineContract;
+      contractRelPath: string;
+      codeHexRelPath: string;
+      codeHexData: Buffer;
+      sealedFiles: ReadonlySet<string>;
+    }
   | { ok: false; code: string; message: string };
 
 /**
@@ -662,6 +670,18 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
       message: `bundle ${dirPath} does not seal ${arch.codeHexFile} or a unique src/<arch>/*.hex in manifest.files`,
     };
   }
+  const hLoaded = readContainedRegularFile(rootReal, join(dirPath, codeHexRelPath));
+  if (hLoaded.ok === false) {
+    return { ok: false, code: "contract-violation", message: hLoaded.message };
+  }
 
-  return { ok: true, contract, contractRelPath, codeHexRelPath };
+  return {
+    ok: true,
+    rootReal,
+    contract,
+    contractRelPath,
+    codeHexRelPath,
+    codeHexData: hLoaded.data,
+    sealedFiles: new Set<string>(sealedPaths),
+  };
 }

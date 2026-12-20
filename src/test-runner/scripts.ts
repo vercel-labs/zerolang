@@ -13,12 +13,12 @@
  *   author test scripts never grade themselves.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 
 import { stripDriveLetterSlash } from "../host/guest-exec.ts";
-import { evaluatorKeyPath } from "../receipt/key.ts";
+import { KEY_PATH_ENV, evaluatorKeyPath } from "../receipt/key.ts";
 
 const CLEAN_ENV_ALLOWLIST: readonly string[] = [
   "PATH",
@@ -109,6 +109,150 @@ export function resolveNodeExecutable(execPath: string = process.execPath): stri
 function detectPytest(): boolean {
   const res = spawnSync("pytest", ["--version"], { encoding: "utf8", timeout: 5_000 });
   return res.status === 0;
+}
+
+/**
+ * Collect every evaluator receipt key path reachable by the current process:
+ * - explicit `ZEROLANG_KEY_FILE` (if set)
+ * - `homedir()/.zerolang/key`, `$HOME/.zerolang/key`, `$USERPROFILE/.zerolang/key`
+ * - any real OS home directory listed in `/etc/passwd` (POSIX) so spoofing `HOME`
+ *   cannot hide the evaluator's default receipt key.
+ */
+function collectReachableReceiptKeyPaths(): { envKeyConfigured: boolean; existingPaths: string[]; allCandidateDirs: string[] } {
+  const fromEnv = process.env[KEY_PATH_ENV];
+  const envKeyConfigured = fromEnv !== undefined && fromEnv.length > 0;
+  const candidateKeys: string[] = [];
+  const candidateDirs: string[] = [];
+  const seenKeys = new Set<string>();
+  const seenDirs = new Set<string>();
+
+  const addKey = (p: string): void => {
+    if (p.length === 0 || seenKeys.has(p)) return;
+    seenKeys.add(p);
+    candidateKeys.push(p);
+    const d = dirname(p);
+    if (d.length > 0 && !seenDirs.has(d)) {
+      seenDirs.add(d);
+      candidateDirs.push(d);
+    }
+  };
+
+  addKey(evaluatorKeyPath());
+  try {
+    addKey(join(homedir(), ".zerolang", "key"));
+  } catch {
+    // ignore homedir lookup failure
+  }
+  const envHome = process.env.HOME;
+  if (envHome !== undefined && envHome.length > 0) {
+    addKey(join(envHome, ".zerolang", "key"));
+  }
+  const envProfile = process.env.USERPROFILE;
+  if (envProfile !== undefined && envProfile.length > 0) {
+    addKey(join(envProfile, ".zerolang", "key"));
+  }
+  if (process.platform !== "win32" && existsSync("/etc/passwd")) {
+    try {
+      const text = readFileSync("/etc/passwd", "utf8");
+      const lines = text.split("\n");
+      for (let i = 0; i < lines.length; i++) {
+        const line = (lines[i] as string).trim();
+        if (line.length === 0 || line.startsWith("#")) continue;
+        const fields = line.split(":");
+        const pwHome = fields[5];
+        if (pwHome !== undefined && pwHome.startsWith("/") && pwHome !== "/") {
+          addKey(join(pwHome, ".zerolang", "key"));
+        }
+      }
+    } catch {
+      // ignore unreadable /etc/passwd
+    }
+  }
+
+  const existingPaths: string[] = [];
+  for (let i = 0; i < candidateKeys.length; i++) {
+    const kp = candidateKeys[i] as string;
+    try {
+      lstatSync(kp);
+      existingPaths.push(kp);
+    } catch {
+      // path does not exist or is inaccessible to this process
+    }
+  }
+  return { envKeyConfigured, existingPaths, allCandidateDirs: candidateDirs };
+}
+
+type OsSandboxKind = "none" | "bwrap" | "seatbelt";
+
+function escapeSeatbeltString(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charAt(i);
+    if (ch === "\\" || ch === "\"") out += "\\" + ch;
+    else out += ch;
+  }
+  return out;
+}
+
+function buildSeatbeltProfile(denyPaths: readonly string[]): string {
+  const rules: string[] = ["(version 1)", "(allow default)"];
+  for (let i = 0; i < denyPaths.length; i++) {
+    const p = denyPaths[i] as string;
+    if (p.length === 0 || p.indexOf("\n") >= 0 || p.indexOf("\r") >= 0) continue;
+    const esc = escapeSeatbeltString(p);
+    rules.push(`(deny file-read* file-write* (literal "${esc}") (subpath "${esc}"))`);
+  }
+  return rules.join("\n");
+}
+
+function buildBwrapPrefix(zRoot: string, rootReal: string, isolatedHome: string, denyKeyPaths: readonly string[]): string[] | null {
+  if (process.platform !== "linux") return null;
+  // Refuse to mount if any receipt key lives inside read-only system dirs or the project/toolchain roots
+  const exposedRoots: readonly string[] = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", zRoot, rootReal, isolatedHome];
+  for (let i = 0; i < denyKeyPaths.length; i++) {
+    const kp = denyKeyPaths[i] as string;
+    for (let j = 0; j < exposedRoots.length; j++) {
+      const er = exposedRoots[j] as string;
+      if (kp === er || kp.startsWith(er + "/")) return null;
+    }
+  }
+  const args: string[] = ["--die-with-parent", "--new-session", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"];
+  const roDirs: readonly string[] = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"];
+  for (let i = 0; i < roDirs.length; i++) {
+    const d = roDirs[i] as string;
+    if (existsSync(d)) {
+      args.push("--ro-bind", d, d);
+    }
+  }
+  args.push("--ro-bind", zRoot, zRoot);
+  args.push("--bind", rootReal, rootReal);
+  args.push("--bind", isolatedHome, isolatedHome);
+  args.push("--chdir", rootReal);
+  return args;
+}
+
+function probeOsSandbox(
+  zRoot: string,
+  rootReal: string,
+  isolatedHome: string,
+  denyPaths: readonly string[],
+): { kind: OsSandboxKind; bwrapPrefix: string[]; seatbeltProfile: string } {
+  if (process.platform === "linux") {
+    const prefix = buildBwrapPrefix(zRoot, rootReal, isolatedHome, denyPaths);
+    if (prefix !== null) {
+      const probe = spawnSync("bwrap", [...prefix, "--", "/bin/true"], { encoding: "utf8", timeout: 5_000 });
+      if (probe.status === 0 && probe.error === undefined) {
+        return { kind: "bwrap", bwrapPrefix: prefix, seatbeltProfile: "" };
+      }
+    }
+  } else if (process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec")) {
+    const profile = buildSeatbeltProfile(denyPaths);
+    const probe = spawnSync("/usr/bin/sandbox-exec", ["-p", profile, "/usr/bin/true"], { encoding: "utf8", timeout: 5_000 });
+    if (probe.status === 0 && probe.error === undefined) {
+      return { kind: "seatbelt", bwrapPrefix: [], seatbeltProfile: profile };
+    }
+  }
+  return { kind: "none", bwrapPrefix: [], seatbeltProfile: "" };
 }
 
 function isContainedDir(rootReal: string, dirPath: string): boolean {
@@ -240,14 +384,28 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
   }
 
   const hasPy = found.some((s) => s.lang === "py");
-  // Security Review Finding 1: refuse if the evaluator's receipt key lives inside the script root,
-  // and build a clean minimal allowlisted child env with an isolated scratch HOME (never inheriting
-  // ZEROLANG_KEY_FILE, caller HOME, tokens, or secrets).
-  const keyPath = evaluatorKeyPath();
-  if (existsSync(keyPath)) {
+  const zRoot = repoRoot();
+  const harnessDir = join(zRoot, "packages", "zerolang-test");
+  const isolatedHome = mkdtempSync(join(tmpdir(), "zerolang-script-home-"));
+
+  // Security Review Finding 1 (HIGH): untrusted author scripts run arbitrary Node/Python code and
+  // MUST NEVER be able to read any evaluator receipt key (via ZEROLANG_KEY_FILE or real ~/.zerolang/key).
+  // Collect all reachable key paths across ZEROLANG_KEY_FILE, homedir(), HOME, and /etc/passwd:
+  //   1. Always refuse if any receipt key lies inside the project root.
+  //   2. Probe for an OS-enforced filesystem sandbox (bubblewrap on Linux, sandbox-exec on macOS)
+  //      that hides/denies all receipt key paths from the child process.
+  //   3. If any receipt key exists or ZEROLANG_KEY_FILE is configured AND OS filesystem isolation
+  //      is unavailable, FAIL CLOSED immediately (`test-script-unsafe`) before spawning any script.
+  const keyAudit = collectReachableReceiptKeyPaths();
+  const denyPaths: string[] = [];
+  for (let i = 0; i < keyAudit.existingPaths.length; i++) {
+    const kp = keyAudit.existingPaths[i] as string;
+    denyPaths.push(kp);
     try {
-      const keyReal = realpathSync(keyPath);
+      const keyReal = realpathSync(kp);
+      if (keyReal !== kp) denyPaths.push(keyReal);
       if (keyReal === rootReal || keyReal.startsWith(rootReal + sep)) {
+        rmSync(isolatedHome, { recursive: true, force: true });
         return {
           ok: false,
           code: "test-script-unsafe",
@@ -261,14 +419,37 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
         };
       }
     } catch {
-      // Ignore unresolvable key path; child env still drops ZEROLANG_KEY_FILE and caller HOME.
+      // keep raw path in denyPaths
     }
+  }
+  for (let i = 0; i < keyAudit.allCandidateDirs.length; i++) {
+    denyPaths.push(keyAudit.allCandidateDirs[i] as string);
+  }
+  const envKeyRaw = process.env[KEY_PATH_ENV];
+  if (envKeyRaw !== undefined && envKeyRaw.length > 0) {
+    denyPaths.push(envKeyRaw);
+    denyPaths.push(dirname(envKeyRaw));
+  }
+
+  const sandbox = probeOsSandbox(zRoot, rootReal, isolatedHome, denyPaths);
+  const receiptKeyPresent = keyAudit.envKeyConfigured || keyAudit.existingPaths.length > 0;
+  if (receiptKeyPresent && sandbox.kind === "none") {
+    rmSync(isolatedHome, { recursive: true, force: true });
+    return {
+      ok: false,
+      code: "test-script-unsafe",
+      message:
+        "refused to run untrusted author test scripts while an evaluator receipt key is reachable without OS filesystem isolation (unset ZEROLANG_KEY_FILE and run outside the evaluator account, or enable bubblewrap/sandbox-exec)",
+      mode: "scripts",
+      root: rootReal,
+      passed: 0,
+      failed: 0,
+      durationMs: Date.now() - startedAt,
+      suites: [],
+    };
   }
 
   const usePytest = hasPy && detectPytest();
-  const zRoot = repoRoot();
-  const harnessDir = join(zRoot, "packages", "zerolang-test");
-  const isolatedHome = mkdtempSync(join(tmpdir(), "zerolang-script-home-"));
 
   const childEnv: Record<string, string> = {};
   for (let i = 0; i < CLEAN_ENV_ALLOWLIST.length; i++) {
@@ -309,7 +490,16 @@ export function runProjectTestScripts(dirPath: string, timeoutMs: number = DEFAU
         cmdArgs = ["-m", "unittest", item.absPath];
         runner = "python-unittest";
       }
-      const res = spawnSync(cmd, cmdArgs, {
+      let spawnCmd = cmd;
+      let spawnArgs = cmdArgs;
+      if (sandbox.kind === "bwrap") {
+        spawnCmd = "bwrap";
+        spawnArgs = [...sandbox.bwrapPrefix, "--", cmd, ...cmdArgs];
+      } else if (sandbox.kind === "seatbelt") {
+        spawnCmd = "/usr/bin/sandbox-exec";
+        spawnArgs = ["-p", sandbox.seatbeltProfile, cmd, ...cmdArgs];
+      }
+      const res = spawnSync(spawnCmd, spawnArgs, {
         cwd: rootReal,
         env: childEnv,
         encoding: "utf8",
