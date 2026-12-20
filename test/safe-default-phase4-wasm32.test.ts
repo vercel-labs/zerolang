@@ -298,3 +298,103 @@ test("wasm32 memory.grow: verifies bounded growth under WASI profile and refuses
   assert.equal(badLoop.ok, false);
   assert.equal(badLoop.code, "memory-grow-unbounded");
 });
+
+test("wasm32 call_indirect: mixed-signature table filters nonmatching targets before calleeMap lookup", () => {
+  // Type 0: (i32) -> (i32), Type 1: (i32, i32) -> (i32)
+  // Func 0: type 0 (add1)
+  // Func 1: type 1 (unselected helper, not in dispatch's call graph)
+  // Func 2: type 1 (dispatch: dynamic call_indirect type 0 table 0)
+  // Func 3: type 0 (const_bad: constant call_indirect type 0 table 0 at slot 1 -> type mismatch)
+  // Table 0: size 2 -> [func 0 (type 0), func 1 (type 1)]
+  const typeSec = section(1, vec([encodeFuncType([I32], [I32]), encodeFuncType([I32, I32], [I32])]));
+  const funcSec = section(3, [...uleb(4), 0, 1, 1, 0]);
+  const tableSec = section(4, vec([[0x70, 0x01, 0x02, 0x02]]));
+  const memSec = section(5, vec([[0x01, 0x01, 0x01]]));
+  const exportSec = section(
+    7,
+    vec([
+      [0x08, ...Buffer.from("dispatch"), 0x00, 0x02],
+      [0x09, ...Buffer.from("const_bad"), 0x00, 0x03],
+    ]),
+  );
+  const elemSec = section(9, vec([[0x00, 0x41, 0x00, 0x0b, 0x02, 0x00, 0x01]]));
+  const f0 = encodeCodeBody([], [0x20, 0x00, 0x41, 0x01, 0x6a]);
+  const f1 = encodeCodeBody([], [0x20, 0x00, 0x20, 0x01, 0x6a]);
+  const f2 = encodeCodeBody([], [0x20, 0x00, 0x20, 0x01, 0x11, 0x00, 0x00]);
+  const f3 = encodeCodeBody([], [0x20, 0x00, 0x41, 0x01, 0x11, 0x00, 0x00]);
+  const codeSec = section(10, vec([f0, f1, f2, f3]));
+  const mod = buildModule([typeSec, funcSec, tableSec, memSec, exportSec, elemSec, codeSec]);
+
+  const okDyn = verifyWasmModuleLeaf(mod, { profile: WASM32_LEAF_PROFILE, funcSelector: "dispatch" });
+  assert.equal(okDyn.ok, true, `mixed-signature dynamic call_indirect must verify: ${okDyn.code} ${okDyn.message}`);
+
+  const badConst = verifyWasmModuleLeaf(mod, { profile: WASM32_LEAF_PROFILE, funcSelector: "const_bad" });
+  assert.equal(badConst.ok, false);
+  assert.equal(badConst.code, "wasm-type-mismatch");
+});
+
+test("wasm32 call_indirect: signature interning, single-pass table preprocessing, and budget caps prevent DoS", () => {
+  // 1. Aliased 1024-slot table with duplicate 32-param signatures and repeated call_indirect sites
+  const wideParams: number[] = [];
+  for (let i = 0; i < 32; i++) wideParams.push(I32);
+  const typeSec1 = section(
+    1,
+    vec([
+      encodeFuncType(wideParams, [I32]),
+      encodeFuncType(wideParams, [I32]),
+      encodeFuncType([I32], [I32]),
+    ]),
+  );
+  const funcSec1 = section(3, [...uleb(2), 0, 2]);
+  const tableSec1 = section(4, vec([[0x70, 0x01, ...uleb(1024), ...uleb(1024)]]));
+  const memSec1 = section(5, vec([[0x01, 0x01, 0x01]]));
+  const exportSec1 = section(7, vec([[0x08, ...Buffer.from("dispatch"), 0x00, 0x01]]));
+  const aliasedSlots: number[] = [];
+  for (let i = 0; i < 1024; i++) aliasedSlots.push(0);
+  const elemSec1 = section(9, vec([[0x00, 0x41, 0x00, 0x0b, ...uleb(1024), ...aliasedSlots]]));
+  const f0Body1 = encodeCodeBody([], [0x20, 0x00]);
+  const dispInsns: number[] = [];
+  for (let call = 0; call < 3; call++) {
+    for (let p = 0; p < 32; p++) dispInsns.push(0x41, 0x01);
+    dispInsns.push(0x20, 0x00, 0x11, 0x01, 0x00); // call_indirect type 1 (structural alias of type 0) table 0
+    if (call < 2) dispInsns.push(0x1a); // drop
+  }
+  const f1Body1 = encodeCodeBody([], dispInsns);
+  const mod1 = buildModule([typeSec1, funcSec1, tableSec1, memSec1, exportSec1, elemSec1, section(10, vec([f0Body1, f1Body1]))]);
+  const res1 = verifyWasmModuleLeaf(mod1, { profile: WASM32_LEAF_PROFILE, funcSelector: "dispatch", skipOracle: true });
+  assert.equal(res1.ok, true, `interned aliased call_indirect must verify quickly: ${res1.code} ${res1.message}`);
+
+  // 2. Many local tables without call_indirect skip immutable-table preprocessing entirely
+  const tables2: number[][] = [];
+  for (let i = 0; i < 120; i++) tables2.push([0x70, 0x01, ...uleb(1024), ...uleb(1024)]);
+  const mod2 = buildModule([
+    section(1, vec([encodeFuncType([I32], [I32])])),
+    section(3, [0x01, 0x00]),
+    section(4, vec(tables2)),
+    section(5, vec([[0x01, 0x01, 0x01]])),
+    section(7, vec([[0x02, ...Buffer.from("id"), 0x00, 0x00]])),
+    section(10, vec([encodeCodeBody([], [0x20, 0x00])])),
+  ]);
+  const res2 = verifyWasmModuleLeaf(mod2, { profile: WASM32_LEAF_PROFILE, funcSelector: "id", skipOracle: true });
+  assert.equal(res2.ok, true, `tables with no call_indirect must not exhaust budget: ${res2.code} ${res2.message}`);
+
+  // 3. Referenced immutable tables exceeding MAX_TOTAL_IMMUTABLE_SLOTS (9 * 1024 = 9216 > 8192) fail closed with wasm-verify-budget
+  const tables3: number[][] = [];
+  const callAllTables: number[] = [];
+  for (let t = 0; t < 9; t++) {
+    tables3.push([0x70, 0x01, ...uleb(1024), ...uleb(1024)]);
+    callAllTables.push(0x41, 0x00, 0x20, 0x00, 0x11, 0x00, ...uleb(t));
+    if (t < 8) callAllTables.push(0x1a);
+  }
+  const mod3 = buildModule([
+    section(1, vec([encodeFuncType([I32], [I32])])),
+    section(3, [0x02, 0x00, 0x00]),
+    section(4, vec(tables3)),
+    section(5, vec([[0x01, 0x01, 0x01]])),
+    section(7, vec([[0x04, ...Buffer.from("many"), 0x00, 0x01]])),
+    section(10, vec([encodeCodeBody([], [0x20, 0x00]), encodeCodeBody([], callAllTables)])),
+  ]);
+  const res3 = verifyWasmModuleLeaf(mod3, { profile: WASM32_LEAF_PROFILE, funcSelector: "many", skipOracle: true });
+  assert.equal(res3.ok, false);
+  assert.equal(res3.code, "wasm-verify-budget");
+});

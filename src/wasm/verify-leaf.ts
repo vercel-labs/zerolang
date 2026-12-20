@@ -86,6 +86,10 @@ export type WasmImmutableTable = {
   tableIndex: number;
   size: number;
   slots: readonly (number | null)[];
+  /** Canonical interned signature ID per slot (null when slot is empty). */
+  slotSigIds: readonly (number | null)[];
+  /** Deduplicated target function indices grouped by canonical signature ID. */
+  targetsBySigId: ReadonlyMap<number, readonly number[]>;
 };
 
 export type WasmLeafVerifyOptions = {
@@ -1609,6 +1613,7 @@ function verifyFunctionBody(
   workBudget: { remaining: number } | null = null,
   subRegions: readonly WasmMemorySubRegion[] = [],
   immutableTables: ReadonlyMap<number, WasmImmutableTable> | null = null,
+  moduleTypeSigIds: readonly number[] | null = null,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowMemoryGrow = profile.memory.allowMemoryGrow;
@@ -2502,31 +2507,39 @@ const MAX_LOOP_BACK_EDGES = 256;
 
         // Every table slot whose signature matches `sigType` (or the exact constant slot) must be
         // an already-verified callee in `calleeMap`, acyclic, and side-effect compatible!
+        const wantSigId = moduleTypeSigIds !== null ? moduleTypeSigIds[typeIdx] : undefined;
         let matchedTargets = 0;
-        const startSlot = idxVal.kind === "int" && idxVal.lo === idxVal.hi ? idxVal.lo : 0;
-        const endSlot = idxVal.kind === "int" && idxVal.lo === idxVal.hi ? idxVal.hi + 1 : immTable.slots.length;
-        if (startSlot < 0 || endSlot > immTable.slots.length || startSlot >= endSlot) {
-          fail(
-            "indirect-call-disallowed",
-            `call_indirect index is out of bounds for immutable table ${String(tableIdx)} (size ${String(immTable.size)})`,
-            insn,
-            "acyclic-calls",
-          );
-          break;
-        }
-        for (let s = startSlot; s < endSlot; s++) {
+        const isConstSlot = idxVal.kind === "int" && idxVal.lo === idxVal.hi;
+        if (isConstSlot) {
+          const s = idxVal.lo;
+          if (s < 0 || s >= immTable.slots.length) {
+            fail(
+              "indirect-call-disallowed",
+              `call_indirect index is out of bounds for immutable table ${String(tableIdx)} (size ${String(immTable.size)})`,
+              insn,
+              "acyclic-calls",
+            );
+            break;
+          }
           const targetFn = immTable.slots[s];
           if (targetFn === null || targetFn === undefined) {
-            if (idxVal.kind === "int" && idxVal.lo === idxVal.hi) {
-              fail(
-                "indirect-call-disallowed",
-                `call_indirect constant slot ${String(s)} in table ${String(tableIdx)} is uninitialized`,
-                insn,
-                "acyclic-calls",
-              );
-              break;
-            }
-            continue;
+            fail(
+              "indirect-call-disallowed",
+              `call_indirect constant slot ${String(s)} in table ${String(tableIdx)} is uninitialized`,
+              insn,
+              "acyclic-calls",
+            );
+            break;
+          }
+          const slotSigId = immTable.slotSigIds[s];
+          if (wantSigId !== undefined && slotSigId !== wantSigId) {
+            fail(
+              "wasm-type-mismatch",
+              `call_indirect constant slot ${String(s)} target function ${String(targetFn)} does not match signature ${String(typeIdx)}`,
+              insn,
+              "type-safety",
+            );
+            break;
           }
           const callee = calleeMap.get(targetFn);
           if (callee === undefined) {
@@ -2538,9 +2551,9 @@ const MAX_LOOP_BACK_EDGES = 256;
             );
             break;
           }
-          const calleeType: WasmFuncType = { params: callee.params, results: callee.results };
-          if (!funcTypesEqual(calleeType, sigType)) {
-            if (idxVal.kind === "int" && idxVal.lo === idxVal.hi) {
+          if (wantSigId === undefined) {
+            const calleeType: WasmFuncType = { params: callee.params, results: callee.results };
+            if (!funcTypesEqual(calleeType, sigType)) {
               fail(
                 "wasm-type-mismatch",
                 `call_indirect constant slot ${String(s)} target function ${String(targetFn)} does not match signature ${String(typeIdx)}`,
@@ -2549,7 +2562,6 @@ const MAX_LOOP_BACK_EDGES = 256;
               );
               break;
             }
-            continue;
           }
           if (callCtx !== null && targetFn === callCtx.selfIndex) {
             fail(
@@ -2569,8 +2581,66 @@ const MAX_LOOP_BACK_EDGES = 256;
             );
             break;
           }
-          matchedTargets += 1;
+          matchedTargets = 1;
           if (directCalls.indexOf(targetFn) < 0) directCalls.push(targetFn);
+        } else {
+          if (immTable.slots.length === 0) {
+            fail(
+              "indirect-call-disallowed",
+              `call_indirect index is out of bounds for immutable table ${String(tableIdx)} (size ${String(immTable.size)})`,
+              insn,
+              "acyclic-calls",
+            );
+            break;
+          }
+          const matchingTargets = wantSigId !== undefined ? immTable.targetsBySigId.get(wantSigId) : undefined;
+          if (matchingTargets !== undefined) {
+            for (let ti = 0; ti < matchingTargets.length; ti++) {
+              if (workBudget !== null) {
+                workBudget.remaining -= 1;
+                if (workBudget.remaining < 0) {
+                  fail(
+                    "wasm-verify-budget",
+                    `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+                    insn,
+                    "capacity",
+                  );
+                  break;
+                }
+              }
+              const targetFn = matchingTargets[ti] as number;
+              const callee = calleeMap.get(targetFn);
+              if (callee === undefined) {
+                fail(
+                  "wasm-unknown-func",
+                  `call_indirect target function ${String(targetFn)} in table ${String(tableIdx)} is not verified`,
+                  insn,
+                  "acyclic-calls",
+                );
+                break;
+              }
+              if (callCtx !== null && targetFn === callCtx.selfIndex) {
+                fail(
+                  "call-cycle",
+                  `call_indirect through table ${String(tableIdx)} can invoke self (function ${String(targetFn)})`,
+                  insn,
+                  "acyclic-calls",
+                );
+                break;
+              }
+              if (pureOnly && !callee.pure) {
+                fail(
+                  "side-effect-disallowed",
+                  `pure profile ${profile.id} forbids call_indirect to impure function ${String(targetFn)}`,
+                  insn,
+                  "allowlist",
+                );
+                break;
+              }
+              matchedTargets += 1;
+              if (directCalls.indexOf(targetFn) < 0) directCalls.push(targetFn);
+            }
+          }
         }
         if (failure !== null) break;
         if (matchedTargets === 0) {
@@ -3585,6 +3655,7 @@ export function verifyWasmModuleLeaf(
   let importedFuncs = 0;
   const memories: WasmMemoryBound[] = [];
   const allFuncTypes: WasmFuncType[] = [];
+  const allFuncTypeIndices: number[] = [];
   const allGlobals: { valType: WasmValType; mutable: boolean }[] = [];
 
   for (let i = 0; i < mod.imports.length; i++) {
@@ -3611,6 +3682,7 @@ export function verifyWasmModuleLeaf(
         };
       }
       allFuncTypes.push(impFt);
+      allFuncTypeIndices.push(imp.desc.typeIndex);
       importedFuncs += 1;
     } else if (imp.desc.kind === "memory") {
       const memCheck = validateWasmMemoryLimits(imp.desc.memoryType.limits, profile);
@@ -3689,33 +3761,44 @@ export function verifyWasmModuleLeaf(
       };
     }
     allFuncTypes.push(ft);
+    allFuncTypeIndices.push(mod.functions[i] as number);
   }
   for (let i = 0; i < mod.globals.length; i++) {
     allGlobals.push(mod.globals[i]!.globalType);
   }
 
   const workBudget = { remaining: MAX_MODULE_VERIFY_WORK };
+  const budgetExceeded = (offset: number | null): WasmLeafVerifyResult => ({
+    ...base,
+    code: "wasm-verify-budget",
+    message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+    offset,
+    violatedInvariant: "capacity",
+    oracle: oracleInfo,
+  });
 
-  // Compute provably immutable local funcref tables for `call_indirect` certification:
-  //   - Must be locally defined (never imported), never exported, fixed size (`min === max > 0`, <= 1024)
-  //   - Must NEVER be mutated by `table.set` (0x26), `table.init` (0xfc 12), `table.copy` (0xfc 14),
-  //     `table.grow` (0xfc 15), or `table.fill` (0xfc 17) anywhere in the module
-  //   - Every active element segment targeting the table must have a constant `i32.const` offset and
-  //     exclusively valid `funcref` function indices within `[0, size)`.
-  let importedTables = 0;
-  for (let i = 0; i < mod.imports.length; i++) {
-    if (mod.imports[i]!.desc.kind === "table") importedTables += 1;
-  }
-  const exportedTables = new Set<number>();
-  for (let i = 0; i < mod.exports.length; i++) {
-    const exp = mod.exports[i]!;
-    if (exp.kind === "table") exportedTables.add(exp.index);
-  }
+  // Single budgeted pass over all function bodies to detect table mutations, collect direct
+  // call edges and deduplicated indirect call sites, and classify function purity.
   const mutatedTables = new Set<number>();
+  const referencedIndirectTables = new Set<number>();
+  const directCallsByCode: number[][] = [];
+  const seenCallsByCode: Set<number>[] = [];
+  const indirectSitesByCode: { tableIdx: number; typeIdx: number; offset: number }[][] = [];
+  const pureByCode: boolean[] = [];
+
   for (let i = 0; i < mod.codes.length; i++) {
-    const insns = mod.codes[i]!.insns;
-    for (let k = 0; k < insns.length; k++) {
-      const insn = insns[k]!;
+    const body = mod.codes[i]!;
+    workBudget.remaining -= body.insns.length + 1;
+    if (workBudget.remaining < 0) {
+      return budgetExceeded(body.bodyOffset);
+    }
+    const calls: number[] = [];
+    const seenCalls = new Set<number>();
+    const indirectSites: { tableIdx: number; typeIdx: number; offset: number }[] = [];
+    const seenIndirect = new Set<string>();
+    let pure = true;
+    for (let k = 0; k < body.insns.length; k++) {
+      const insn = body.insns[k]!;
       if (insn.opcode === 0x26) {
         if (insn.imm.kind === "u32") mutatedTables.add(insn.imm.value);
         else mutatedTables.add(-1);
@@ -3726,14 +3809,97 @@ export function verifyWasmModuleLeaf(
           else if (insn.imm.kind === "u32_pair") mutatedTables.add(sub === 12 ? insn.imm.second : insn.imm.first);
           else mutatedTables.add(-1);
         }
+      } else if (insn.opcode === 0x10 && insn.imm.kind === "u32") {
+        const target = insn.imm.value;
+        if (!seenCalls.has(target)) {
+          seenCalls.add(target);
+          calls.push(target);
+        }
+      } else if (insn.opcode === 0x11 && insn.imm.kind === "call_indirect") {
+        referencedIndirectTables.add(insn.imm.tableIndex);
+        const siteKey = String(insn.imm.tableIndex) + ":" + String(insn.imm.typeIndex);
+        if (!seenIndirect.has(siteKey)) {
+          seenIndirect.add(siteKey);
+          indirectSites.push({
+            tableIdx: insn.imm.tableIndex,
+            typeIdx: insn.imm.typeIndex,
+            offset: insn.offset,
+          });
+        }
+      }
+      if (
+        (insn.opcode >= 0x36 && insn.opcode <= 0x3e) ||
+        insn.opcode === 0x24 ||
+        insn.opcode === 0x40 ||
+        (insn.opcode === 0xfc && (insn.subOpcode === 10 || insn.subOpcode === 11)) ||
+        (insn.opcode === 0xfd && (insn.subOpcode === 11 || (insn.subOpcode !== null && insn.subOpcode >= 88 && insn.subOpcode <= 91)))
+      ) {
+        pure = false;
       }
     }
+    directCallsByCode.push(calls);
+    seenCallsByCode.push(seenCalls);
+    indirectSitesByCode.push(indirectSites);
+    pureByCode.push(pure);
   }
+
+  // Only build immutable-table metadata and intern type signatures when the module actually
+  // contains `call_indirect`. All work is charged to `workBudget`, table/slot counts are capped,
+  // and active element segments are processed in a single pass.
   const immutableTables = new Map<number, WasmImmutableTable>();
+  let moduleTypeSigIds: number[] | null = null;
+  const MAX_IMMUTABLE_TABLES = 64;
   const MAX_IMMUTABLE_TABLE_SIZE = 1024;
-  if (!mutatedTables.has(-1)) {
+  const MAX_TOTAL_IMMUTABLE_SLOTS = 8192;
+
+  if (referencedIndirectTables.size > 0 && !mutatedTables.has(-1)) {
+    const typeSigIds: number[] = [];
+    const sigKeyToId = new Map<string, number>();
+    let nextSigId = 0;
+    for (let i = 0; i < mod.types.length; i++) {
+      const ft = mod.types[i]!;
+      workBudget.remaining -= 1 + ft.params.length + ft.results.length;
+      if (workBudget.remaining < 0) {
+        return budgetExceeded(0);
+      }
+      let key = "";
+      for (let p = 0; p < ft.params.length; p++) {
+        key += String(valTypeCode(ft.params[p]!)) + ",";
+      }
+      key += "|";
+      for (let r = 0; r < ft.results.length; r++) {
+        key += String(valTypeCode(ft.results[r]!)) + ",";
+      }
+      let id = sigKeyToId.get(key);
+      if (id === undefined) {
+        id = nextSigId;
+        nextSigId += 1;
+        sigKeyToId.set(key, id);
+      }
+      typeSigIds.push(id);
+    }
+    moduleTypeSigIds = typeSigIds;
+
+    workBudget.remaining -= mod.imports.length + mod.exports.length + mod.tables.length + 1;
+    if (workBudget.remaining < 0) {
+      return budgetExceeded(0);
+    }
+
+    let importedTables = 0;
+    for (let i = 0; i < mod.imports.length; i++) {
+      if (mod.imports[i]!.desc.kind === "table") importedTables += 1;
+    }
+    const exportedTables = new Set<number>();
+    for (let i = 0; i < mod.exports.length; i++) {
+      const exp = mod.exports[i]!;
+      if (exp.kind === "table") exportedTables.add(exp.index);
+    }
+
+    const candidateSlots = new Map<number, { size: number; slots: (number | null)[] }>();
+    let totalSlots = 0;
     for (let i = 0; i < mod.tables.length; i++) {
       const ti = importedTables + i;
+      if (!referencedIndirectTables.has(ti)) continue;
       const tbl = mod.tables[i]!;
       if (
         tbl.elemType !== "funcref" ||
@@ -3747,19 +3913,35 @@ export function verifyWasmModuleLeaf(
         continue;
       }
       const size = tbl.limits.min;
+      if (candidateSlots.size + 1 > MAX_IMMUTABLE_TABLES || totalSlots + size > MAX_TOTAL_IMMUTABLE_SLOTS) {
+        return budgetExceeded(0);
+      }
+      workBudget.remaining -= size;
+      if (workBudget.remaining < 0) {
+        return budgetExceeded(0);
+      }
+      totalSlots += size;
       const slots: (number | null)[] = [];
       for (let s = 0; s < size; s++) slots.push(null);
-      let okTable = true;
+      candidateSlots.set(ti, { size, slots });
+    }
+
+    if (candidateSlots.size > 0) {
+      // Single pass over active element segments, routed directly to candidate tables.
       for (let ei = 0; ei < mod.elements.length; ei++) {
+        workBudget.remaining -= 1;
+        if (workBudget.remaining < 0) {
+          return budgetExceeded(0);
+        }
         const elem = mod.elements[ei]!;
         if (elem.mode !== "active") continue;
         const targetTbl = elem.tableIndex ?? 0;
-        if (targetTbl !== ti) continue;
+        const cand = candidateSlots.get(targetTbl);
+        if (cand === undefined) continue;
         if (elem.refType !== "funcref" || elem.offsetExpr === null) {
-          okTable = false;
-          break;
+          candidateSlots.delete(targetTbl);
+          continue;
         }
-        // Offset expression must be a single constant `i32.const <n>` followed by `end`.
         let offsetConst: number | null = null;
         if (
           elem.offsetExpr.length >= 1 &&
@@ -3771,27 +3953,38 @@ export function verifyWasmModuleLeaf(
           offsetConst = elem.offsetExpr[0]!.imm.value >>> 0;
         }
         if (offsetConst === null) {
-          okTable = false;
-          break;
+          candidateSlots.delete(targetTbl);
+          continue;
         }
         if (elem.funcIndices !== null) {
-          if (offsetConst + elem.funcIndices.length > size) {
-            okTable = false;
-            break;
+          workBudget.remaining -= elem.funcIndices.length;
+          if (workBudget.remaining < 0) {
+            return budgetExceeded(0);
           }
+          if (offsetConst + elem.funcIndices.length > cand.size) {
+            candidateSlots.delete(targetTbl);
+            continue;
+          }
+          let okSeg = true;
           for (let j = 0; j < elem.funcIndices.length; j++) {
             const fn = elem.funcIndices[j] as number;
             if (fn < 0 || fn >= allFuncTypes.length) {
-              okTable = false;
+              okSeg = false;
               break;
             }
-            slots[offsetConst + j] = fn;
+            cand.slots[offsetConst + j] = fn;
           }
+          if (!okSeg) candidateSlots.delete(targetTbl);
         } else if (elem.initExprs !== null) {
-          if (offsetConst + elem.initExprs.length > size) {
-            okTable = false;
-            break;
+          workBudget.remaining -= elem.initExprs.length;
+          if (workBudget.remaining < 0) {
+            return budgetExceeded(0);
           }
+          if (offsetConst + elem.initExprs.length > cand.size) {
+            candidateSlots.delete(targetTbl);
+            continue;
+          }
+          let okSeg = true;
           for (let j = 0; j < elem.initExprs.length; j++) {
             const expr = elem.initExprs[j]!;
             if (
@@ -3802,23 +3995,63 @@ export function verifyWasmModuleLeaf(
             ) {
               const fn = expr[0]!.imm.value;
               if (fn < 0 || fn >= allFuncTypes.length) {
-                okTable = false;
+                okSeg = false;
                 break;
               }
-              slots[offsetConst + j] = fn;
+              cand.slots[offsetConst + j] = fn;
             } else {
-              okTable = false;
+              okSeg = false;
               break;
             }
           }
+          if (!okSeg) candidateSlots.delete(targetTbl);
         } else {
-          okTable = false;
-          break;
+          candidateSlots.delete(targetTbl);
         }
-        if (!okTable) break;
       }
-      if (okTable) {
-        immutableTables.set(ti, { tableIndex: ti, size, slots });
+
+      // Build per-slot canonical signature IDs and deduplicated target lists per signature.
+      for (const [ti, cand] of candidateSlots.entries()) {
+        workBudget.remaining -= cand.size + 1;
+        if (workBudget.remaining < 0) {
+          return budgetExceeded(0);
+        }
+        const slotSigIds: (number | null)[] = [];
+        const targetsBySigId = new Map<number, number[]>();
+        const seenBySig = new Map<number, Set<number>>();
+        for (let s = 0; s < cand.slots.length; s++) {
+          const fn = cand.slots[s];
+          if (fn === null || fn === undefined) {
+            slotSigIds.push(null);
+            continue;
+          }
+          const fnTypeIdx = allFuncTypeIndices[fn];
+          const sigId = fnTypeIdx !== undefined ? typeSigIds[fnTypeIdx] : undefined;
+          if (sigId === undefined) {
+            slotSigIds.push(null);
+            continue;
+          }
+          slotSigIds.push(sigId);
+          let seen = seenBySig.get(sigId);
+          let list = targetsBySigId.get(sigId);
+          if (seen === undefined || list === undefined) {
+            seen = new Set<number>();
+            list = [];
+            seenBySig.set(sigId, seen);
+            targetsBySigId.set(sigId, list);
+          }
+          if (!seen.has(fn)) {
+            seen.add(fn);
+            list.push(fn);
+          }
+        }
+        immutableTables.set(ti, {
+          tableIndex: ti,
+          size: cand.size,
+          slots: cand.slots,
+          slotSigIds,
+          targetsBySigId,
+        });
       }
     }
   }
@@ -3833,61 +4066,41 @@ export function verifyWasmModuleLeaf(
     callAdj.set(i, []);
   }
   for (let i = 0; i < mod.codes.length; i++) {
-    const body = mod.codes[i]!;
-    workBudget.remaining -= body.insns.length + 1;
-    if (workBudget.remaining < 0) {
-      return {
-        ...base,
-        code: "wasm-verify-budget",
-        message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
-        offset: body.bodyOffset,
-        violatedInvariant: "capacity",
-        oracle: oracleInfo,
-      };
-    }
     const fnIdx = importedFuncs + i;
     const ft = allFuncTypes[fnIdx]!;
-    const calls: number[] = [];
-    const seenCalls = new Set<number>();
-    let pure = true;
-    for (let k = 0; k < body.insns.length; k++) {
-      const insn = body.insns[k]!;
-      if (insn.opcode === 0x10 && insn.imm.kind === "u32") {
-        const target = insn.imm.value;
-        if (!seenCalls.has(target)) {
-          seenCalls.add(target);
-          calls.push(target);
-          internallyCalled.add(target);
+    const calls = directCallsByCode[i]!;
+    const seenCalls = seenCallsByCode[i]!;
+    for (let j = 0; j < calls.length; j++) {
+      internallyCalled.add(calls[j] as number);
+    }
+    const indirectSites = indirectSitesByCode[i]!;
+    if (indirectSites.length > 0 && moduleTypeSigIds !== null) {
+      const seenTableSig = new Set<string>();
+      for (let j = 0; j < indirectSites.length; j++) {
+        const site = indirectSites[j]!;
+        const immTable = immutableTables.get(site.tableIdx);
+        const sigId = moduleTypeSigIds[site.typeIdx];
+        if (immTable === undefined || sigId === undefined) continue;
+        const tsKey = String(site.tableIdx) + ":" + String(sigId);
+        if (seenTableSig.has(tsKey)) continue;
+        seenTableSig.add(tsKey);
+        const targets = immTable.targetsBySigId.get(sigId);
+        if (targets === undefined) continue;
+        workBudget.remaining -= targets.length + 1;
+        if (workBudget.remaining < 0) {
+          return budgetExceeded(site.offset);
         }
-      } else if (insn.opcode === 0x11 && insn.imm.kind === "call_indirect") {
-        const immTable = immutableTables.get(insn.imm.tableIndex);
-        const sigType = mod.types[insn.imm.typeIndex];
-        if (immTable !== undefined && sigType !== undefined) {
-          for (let s = 0; s < immTable.slots.length; s++) {
-            const target = immTable.slots[s];
-            if (target === null || target === undefined) continue;
-            const targetFt = allFuncTypes[target];
-            if (targetFt !== undefined && funcTypesEqual(targetFt, sigType)) {
-              if (!seenCalls.has(target)) {
-                seenCalls.add(target);
-                calls.push(target);
-                internallyCalled.add(target);
-              }
-            }
+        for (let t = 0; t < targets.length; t++) {
+          const target = targets[t] as number;
+          if (!seenCalls.has(target)) {
+            seenCalls.add(target);
+            calls.push(target);
+            internallyCalled.add(target);
           }
         }
       }
-      if (
-        (insn.opcode >= 0x36 && insn.opcode <= 0x3e) ||
-        insn.opcode === 0x24 ||
-        insn.opcode === 0x40 ||
-        (insn.opcode === 0xfc && (insn.subOpcode === 10 || insn.subOpcode === 11)) ||
-        (insn.opcode === 0xfd && (insn.subOpcode === 11 || (insn.subOpcode !== null && insn.subOpcode >= 88 && insn.subOpcode <= 91)))
-      ) {
-        pure = false;
-      }
     }
-    calleesByIndex.set(fnIdx, { index: fnIdx, params: ft.params, results: ft.results, calls, pure });
+    calleesByIndex.set(fnIdx, { index: fnIdx, params: ft.params, results: ft.results, calls, pure: pureByCode[i] as boolean });
     callAdj.set(fnIdx, calls);
   }
 
@@ -4120,6 +4333,7 @@ export function verifyWasmModuleLeaf(
       workBudget,
       subRegionCheck.regions,
       immutableTables,
+      moduleTypeSigIds,
     );
     if (res.ok === false) {
       return {
