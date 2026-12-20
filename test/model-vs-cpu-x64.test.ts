@@ -511,6 +511,7 @@ function buildFormCatalog(): FormSpec[] {
     { formId: "rotate/rol_r64_cl", hex: "48 d3 c0", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 64, shiftCount: "cl", buildCases: () => buildShiftClBoundary(64) },
     { formId: "rotate/rol_r_imm", hex: "48 c1 c0 07", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 64, shiftCount: 7, buildCases: () => buildBoundaryUnary(64) },
     { formId: "rotate/rol_r_1", hex: "d1 c0", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 32, shiftCount: 1, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "rotate/rol_m_imm", hex: "c1 07 03", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 32, shiftCount: 3, buildCases: () => buildBoundaryMemOps(32) },
 
     { formId: "rotate/ror_r8_cl", hex: "d2 c8", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 8, shiftCount: "cl", buildCases: buildExhaustive8ShiftClCases },
     { formId: "rotate/ror_r16_cl", hex: "66 d3 c8", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 16, shiftCount: "cl", buildCases: () => buildShiftClBoundary(16) },
@@ -518,6 +519,7 @@ function buildFormCatalog(): FormSpec[] {
     { formId: "rotate/ror_r64_cl", hex: "48 d3 c8", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 64, shiftCount: "cl", buildCases: () => buildShiftClBoundary(64) },
     { formId: "rotate/ror_r_imm", hex: "48 c1 c8 09", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 64, shiftCount: 9, buildCases: () => buildBoundaryUnary(64) },
     { formId: "rotate/ror_r_1", hex: "d1 c8", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 32, shiftCount: 1, buildCases: () => buildBoundaryUnary(32) },
+    { formId: "rotate/ror_m_imm", hex: "48 c1 0f 05", mode: "linear", requiredFeatures: LM, flagPolicy: "rotate", width: 64, shiftCount: 5, buildCases: () => buildBoundaryMemOps(64) },
 
     // IMUL (2-op & 3-op across 16/32/64 + mem!)
     { formId: "imul/2op_r16_r16", hex: "66 0f af c3", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 16, buildCases: () => buildBoundaryPairs(16) },
