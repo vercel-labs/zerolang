@@ -43,6 +43,14 @@ function loadBundle(rel: string): { contract: RoutineContract; code: number[] } 
   return { contract: val.value, code: bin };
 }
 
+function withCodeDigest(contract: RoutineContract, code: readonly number[]): RoutineContract {
+  return {
+    ...contract,
+    code_bytes: code.length,
+    code_sha256: "sha256:" + createHash("sha256").update(Buffer.from(code)).digest("hex"),
+  };
+}
+
 function nopOut(code: readonly number[], offset: number, length: number): number[] {
   const out = code.slice();
   for (let i = 0; i < length; i++) {
@@ -126,14 +134,18 @@ test("negative: arena/alloc fails closed when capacity or overflow guard is remo
   const { contract, code } = loadBundle("arena/alloc@0.0.0");
   // Positive baseline
   assert.equal(verifyContractBytes(contract, code).ok, true);
-  // NOP out the `cmp r8, [rdi+0x10]; ja fail` capacity check at 0x3b..0x41
-  const noCap = nopOut(code, 0x3b, 6);
-  const capRes = verifyContractBytes(contract, noCap);
+  // Verify exact guard bytes before mutating: 0x28 = `jb +0x0b`, 0x2a = `cmp r8, [rdi+0x10]; ja +0x05`.
+  assert.deepEqual(code.slice(0x28, 0x30), [0x72, 0x0b, 0x4c, 0x3b, 0x47, 0x10, 0x77, 0x05]);
+  // NOP out the `cmp r8, [rdi+0x10]; ja fail` capacity check at 0x2a..0x30
+  const noCap = nopOut(code, 0x2a, 6);
+  const capRes = verifyContractBytes(withCodeDigest(contract, noCap), noCap);
   assert.equal(capRes.ok, false, "arena/alloc without capacity guard must fail closed");
-  // NOP out the `jb fail` overflow check after `add r8, rsi` at 0x39..0x3b
-  const noOv = nopOut(code, 0x39, 2);
-  const ovRes = verifyContractBytes(contract, noOv);
+  assert.equal(capRes.code, "return-range-violation", `expected return-range-violation, got ${capRes.code}: ${capRes.message}`);
+  // NOP out the `jb fail` overflow check after `add r8, rsi` at 0x28..0x2a
+  const noOv = nopOut(code, 0x28, 2);
+  const ovRes = verifyContractBytes(withCodeDigest(contract, noOv), noOv);
   assert.equal(ovRes.ok, false, "arena/alloc without overflow guard must fail closed");
+  assert.equal(ovRes.code, "return-range-violation", `expected return-range-violation, got ${ovRes.code}: ${ovRes.message}`);
 });
 
 test("negative: decimal and hex formatters fail closed when output span is shrunk by 1 byte", () => {
@@ -173,8 +185,9 @@ test("negative: bvh_traverse fails closed when DFS stack push limit exceeds scra
   assert.ok(idx >= 0, "expected `cmp r9d, 0x3e` stack depth check in bvh_traverse");
   const bad = code.slice();
   bad[idx + 3] = 0x41;
-  const res = verifyContractBytes(contract, bad);
+  const res = verifyContractBytes(withCodeDigest(contract, bad), bad);
   assert.equal(res.ok, false, "bvh_traverse with oversized stack push limit must fail closed");
+  assert.equal(res.code, "illegal-memory-access", `expected illegal-memory-access, got ${res.code}: ${res.message}`);
 });
 
 test("negative: geom/bvh_build_sah fails closed without audited exception", () => {
