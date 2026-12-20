@@ -268,7 +268,8 @@ export function searchHexText(
   const analyzed = analyzedRes.analyzed;
   const routines = analyzed.summary.routines;
   const allowedRoutines = filterAllowedRoutines(analyzed, query);
-  const allMatches: SearchMatch[] = [];
+  const returnedMatches: SearchMatch[] = [];
+  let totalMatches = 0;
 
   const queryLower = query.query !== null ? query.query.toLowerCase() : null;
   const commentLower = query.comment !== null ? query.comment.toLowerCase() : null;
@@ -335,16 +336,19 @@ export function searchHexText(
         const lineComment = lineIdx >= 0 ? (analyzed.lineComments[lineIdx] as string) : "";
         if (lineComment.toLowerCase().indexOf(commentLower) < 0) continue;
       }
-      allMatches.push({
-        kind: "bytes",
-        routine,
-        line: lineNum,
-        offset: absOffset,
-        mnemonic: matchedMnemonic,
-        bytesHex: sliceHex(bytes, i, i + patLen),
-        text: rawLine,
-        context: buildContext(analyzed.sourceLines, lineNum, query.context),
-      });
+      totalMatches += 1;
+      if (returnedMatches.length < query.limit) {
+        returnedMatches.push({
+          kind: "bytes",
+          routine,
+          line: lineNum,
+          offset: absOffset,
+          mnemonic: matchedMnemonic,
+          bytesHex: sliceHex(bytes, i, i + patLen),
+          text: rawLine,
+          context: buildContext(analyzed.sourceLines, lineNum, query.context),
+        });
+      }
     }
   } else if (hasInsnFilter) {
     // Mode 2: Instruction-level search (mnemonic, register, syscall, optionally refined by query/comment/routine filters).
@@ -369,16 +373,19 @@ export function searchHexText(
         const cText = splitComment(rawLine).comment.toLowerCase();
         if (cText.indexOf(commentLower) < 0) continue;
       }
-      allMatches.push({
-        kind: "instruction",
-        routine: insn.routineName,
-        line: insn.line,
-        offset: insn.offset,
-        mnemonic: insn.mnemonic,
-        bytesHex: insn.bytesHex,
-        text: rawLine,
-        context: buildContext(analyzed.sourceLines, insn.line, query.context),
-      });
+      totalMatches += 1;
+      if (returnedMatches.length < query.limit) {
+        returnedMatches.push({
+          kind: "instruction",
+          routine: insn.routineName,
+          line: insn.line,
+          offset: insn.offset,
+          mnemonic: insn.mnemonic,
+          bytesHex: insn.bytesHex,
+          text: rawLine,
+          context: buildContext(analyzed.sourceLines, insn.line, query.context),
+        });
+      }
     }
   } else if (queryLower === null && commentLower === null) {
     // Mode 3: Routine-level search (--label, --calls, --called-by).
@@ -390,17 +397,20 @@ export function searchHexText(
       if (syscallLower !== null && routineMatchesSyscall(r, syscallLower) === false) {
         continue;
       }
-      const rawLine = analyzed.sourceLines[r.span.startLine - 1] as string;
-      allMatches.push({
-        kind: "routine",
-        routine: r.name,
-        line: r.span.startLine,
-        offset: r.span.startOffset,
-        mnemonic: null,
-        bytesHex: null,
-        text: rawLine,
-        context: buildContext(analyzed.sourceLines, r.span.startLine, query.context),
-      });
+      totalMatches += 1;
+      if (returnedMatches.length < query.limit) {
+        const rawLine = analyzed.sourceLines[r.span.startLine - 1] as string;
+        returnedMatches.push({
+          kind: "routine",
+          routine: r.name,
+          line: r.span.startLine,
+          offset: r.span.startOffset,
+          mnemonic: null,
+          bytesHex: null,
+          text: rawLine,
+          context: buildContext(analyzed.sourceLines, r.span.startLine, query.context),
+        });
+      }
     }
   } else {
     // Mode 4: Line/comment/text search across source lines (optionally scoped by routine filters).
@@ -426,23 +436,23 @@ export function searchHexText(
         const cText = splitComment(rawLine).comment.toLowerCase();
         if (cText.indexOf(commentLower) < 0) continue;
       }
-      const off = lineNumToOffset.get(l) ?? analyzed.origin;
-      allMatches.push({
-        kind: "line",
-        routine,
-        line: l,
-        offset: off,
-        mnemonic: null,
-        bytesHex: null,
-        text: rawLine,
-        context: buildContext(analyzed.sourceLines, l, query.context),
-      });
+      totalMatches += 1;
+      if (returnedMatches.length < query.limit) {
+        const off = lineNumToOffset.get(l) ?? analyzed.origin;
+        returnedMatches.push({
+          kind: "line",
+          routine,
+          line: l,
+          offset: off,
+          mnemonic: null,
+          bytesHex: null,
+          text: rawLine,
+          context: buildContext(analyzed.sourceLines, l, query.context),
+        });
+      }
     }
   }
 
-  const totalMatches = allMatches.length;
-  const returnedMatches =
-    allMatches.length > query.limit ? allMatches.slice(0, query.limit) : allMatches;
   const truncated = totalMatches > returnedMatches.length;
 
   const reportBase = {

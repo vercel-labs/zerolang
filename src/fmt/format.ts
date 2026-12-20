@@ -166,6 +166,9 @@ export function decodeSpans(map: ByteSourceMap, arch: ArchDescriptor = DEFAULT_A
   return { ok: true, spans };
 }
 
+/** Maximum comment alignment column so one wide line or huge indent cannot inflate every other line. */
+const MAX_COMMENT_COLUMN = 96;
+
 /**
  * The canonical text of a parsed source. Pure: it reads the map and the decoded spans
  * and builds a string. `formatSource` is the only caller, so a caller cannot get
@@ -206,8 +209,9 @@ function render(spans: readonly SpanInsns[], map: ByteSourceMap): { text: string
     }
   }
   // Characters before `;` on an annotated line: one space past the widest byte field,
-  // unless the source already agrees on a wider column, which it keeps.
-  const column = mixed || agreed < 0 ? widest + 1 : Math.max(widest + 1, agreed);
+  // unless the source already agrees on a wider column, capped at `MAX_COMMENT_COLUMN`.
+  const rawColumn = mixed || agreed < 0 ? widest + 1 : Math.max(widest + 1, agreed);
+  const column = rawColumn > MAX_COMMENT_COLUMN ? MAX_COMMENT_COLUMN : rawColumn;
 
   const framed = new Map<number, SourceLine>();
   for (const record of map.lines) {
@@ -239,7 +243,8 @@ function render(spans: readonly SpanInsns[], map: ByteSourceMap): { text: string
       rendered.push(ruler + field);
       continue;
     }
-    const pad = column - (ruler.length + field.length);
+    const prefixLen = ruler.length + field.length;
+    const pad = column > prefixLen ? column - prefixLen : 1;
     rendered.push(ruler + field + " ".repeat(pad) + "; " + annotation);
   }
 

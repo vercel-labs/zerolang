@@ -10,6 +10,8 @@ import { DEFAULT_ARCH, archGprIndex, type ArchDescriptor } from "../arch/descrip
 
 export const MAX_TRACKED = 0xffffffff;
 export const MAX_STACK_SLOTS = 6;
+/** Maximum tracked non-callee-saved spill slots per FrameState (prevents state blowup on large module frames). */
+export const MAX_TRACKED_SPILL_SLOTS = 32;
 export const WIDEN_CAP = 8192;
 export const MAX_WALKS = 6;
 export const WALK_CAP = 16777216;
@@ -262,14 +264,35 @@ export function emptyFrame(): FrameState {
   return { rspOffset: 0, frameAlloc: 0, pushes: 0, pushedDepths: [], slots: new Map<number, FrameSlot>() };
 }
 
+/**
+ * Records a tracked spill slot in `frame.slots` up to `MAX_TRACKED_SPILL_SLOTS`, dropping
+ * excess spill tracking soundly back to untyped `local` (absent) so large frames cannot
+ * inflate verifier state. Callee-saved `savedReg` slots are never evicted.
+ */
+export function setFrameSpillSlot(frame: FrameState, depth: number, value: RegVal): void {
+  const existing = frame.slots.get(depth);
+  if (existing !== undefined && existing.kind === "spill") {
+    frame.slots.set(depth, { kind: "spill", value });
+    return;
+  }
+  let spillCount = 0;
+  for (const [, slot] of frame.slots.entries()) {
+    if (slot.kind === "spill") {
+      spillCount += 1;
+    }
+  }
+  if (spillCount < MAX_TRACKED_SPILL_SLOTS) {
+    frame.slots.set(depth, { kind: "spill", value });
+  } else {
+    frame.slots.delete(depth);
+  }
+}
+
 export function copyFrame(frame: FrameState): FrameState {
   const slots = new Map<number, FrameSlot>();
   if (frame.slots.size > 0) {
-    for (let depth = 8; depth <= frame.frameAlloc; depth += 8) {
-      const slot = frame.slots.get(depth);
-      if (slot !== undefined) {
-        slots.set(depth, slot);
-      }
+    for (const [depth, slot] of frame.slots.entries()) {
+      slots.set(depth, slot);
     }
   }
   return {
@@ -309,8 +332,15 @@ export function frameSlotDepth(depth: number): number {
  * the live frame.
  */
 export function clobberBelowRsp(frame: FrameState): void {
-  for (let depth = frame.rspOffset + 8; depth <= frame.frameAlloc; depth += 8) {
-    frame.slots.delete(depth);
+  if (frame.slots.size === 0) return;
+  const toDelete: number[] = [];
+  for (const depth of frame.slots.keys()) {
+    if (depth > frame.rspOffset) {
+      toDelete.push(depth);
+    }
+  }
+  for (let i = 0; i < toDelete.length; i++) {
+    frame.slots.delete(toDelete[i] as number);
   }
 }
 
@@ -332,12 +362,15 @@ export function equalFrame(a: FrameState, b: FrameState): boolean {
   ) {
     return false;
   }
-  for (let depth = 8; depth <= a.frameAlloc; depth += 8) {
-    const x = a.slots.get(depth) ?? LOCAL_SLOT;
+  for (const [depth, x] of a.slots.entries()) {
     const y = b.slots.get(depth) ?? LOCAL_SLOT;
     if (x.kind !== y.kind) return false;
     if (x.kind === "savedReg" && y.kind === "savedReg" && x.origReg !== y.origReg) return false;
     if (x.kind === "spill" && y.kind === "spill" && !equalVal(x.value, y.value)) return false;
+  }
+  for (const [depth, y] of b.slots.entries()) {
+    if (a.slots.has(depth)) continue;
+    if (y.kind !== "local") return false;
   }
   return true;
 }
@@ -1001,15 +1034,20 @@ export function joinFrame(a: FrameState, b: FrameState): FrameState | null {
     return null;
   }
   const slots = new Map<number, FrameSlot>();
-  for (let depth = 8; depth <= a.frameAlloc; depth += 8) {
-    const x = a.slots.get(depth);
+  for (const [depth, x] of a.slots.entries()) {
     const y = b.slots.get(depth);
-    const joined = joinSlot(x === undefined ? null : x, y === undefined ? null : y);
+    const joined = joinSlot(x, y === undefined ? null : y);
     if (joined === "mismatch") {
       return null;
     }
     if (joined.kind !== "local") {
       slots.set(depth, joined);
+    }
+  }
+  for (const [depth, y] of b.slots.entries()) {
+    if (a.slots.has(depth)) continue;
+    if (y.kind === "savedReg") {
+      return null;
     }
   }
   return {
@@ -1333,8 +1371,7 @@ export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limi
     return null;
   }
   const slots = new Map<number, FrameSlot>();
-  for (let depth = 8; depth <= oldFrame.frameAlloc; depth += 8) {
-    const left = oldFrame.slots.get(depth) ?? LOCAL_SLOT;
+  for (const [depth, left] of oldFrame.slots.entries()) {
     const right = incomingFrame.slots.get(depth) ?? LOCAL_SLOT;
     if (left.kind === "savedReg" || right.kind === "savedReg") {
       if (left.kind === "savedReg" && right.kind === "savedReg" && left.origReg === right.origReg) {
@@ -1348,6 +1385,12 @@ export function widenFrame(oldFrame: FrameState, incomingFrame: FrameState, limi
       if (widened.tag !== "top") {
         slots.set(depth, { kind: "spill", value: widened });
       }
+    }
+  }
+  for (const [depth, right] of incomingFrame.slots.entries()) {
+    if (oldFrame.slots.has(depth)) continue;
+    if (right.kind === "savedReg") {
+      return null;
     }
   }
   return {
@@ -1507,13 +1550,15 @@ export function frameLeq(a: FrameState, b: FrameState): boolean {
   if (a.rspOffset !== b.rspOffset || a.frameAlloc !== b.frameAlloc || a.pushes !== b.pushes) {
     return false;
   }
-  for (let depth = 8; depth <= a.frameAlloc; depth += 8) {
-    const x = a.slots.get(depth) ?? LOCAL_SLOT;
+  for (const [depth, x] of a.slots.entries()) {
     const y = b.slots.get(depth) ?? LOCAL_SLOT;
-    if (y.kind === "local") {
-      if (x.kind === "savedReg") return false;
-      continue;
+    if (y.kind === "local" && x.kind === "savedReg") {
+      return false;
     }
+  }
+  for (const [depth, y] of b.slots.entries()) {
+    if (y.kind === "local") continue;
+    const x = a.slots.get(depth) ?? LOCAL_SLOT;
     if (y.kind === "savedReg") {
       if (x.kind !== "savedReg" || x.origReg !== y.origReg) return false;
       continue;

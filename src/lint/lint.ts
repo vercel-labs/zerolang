@@ -238,10 +238,19 @@ export function isMnemonic(word: string, arch: ArchDescriptor = DEFAULT_ARCH): b
   return isMnemonicForArch(arch, word);
 }
 
-/** The line that holds an absolute byte offset, or null. */
+/** The line that holds an absolute byte offset, or null (binary search over sorted source lines). */
 function lineOf(map: ByteSourceMap, offset: number): SourceLine | null {
-  for (const record of map.lines) {
-    if (record.startByte <= offset && offset < record.endByte) {
+  const lines = map.lines;
+  let lo = 0;
+  let hi = lines.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const record = lines[mid] as SourceLine;
+    if (offset < record.startByte) {
+      hi = mid - 1;
+    } else if (offset >= record.endByte) {
+      lo = mid + 1;
+    } else {
       return record;
     }
   }
