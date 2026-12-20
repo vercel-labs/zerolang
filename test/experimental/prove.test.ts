@@ -16,10 +16,12 @@ import { join } from "node:path";
 
 import {
   MAX_CUTPOINTS,
+  PROOF_RECEIPT_SCHEMA,
   computeCutpointSccs,
   emitX64ProofVcs,
   evaluateCasesJson,
   formatSpecInfix,
+  parseAndValidateProofReceipt,
   parseAndValidateSpec,
   parseProofHints,
   resolveSolver,
@@ -2130,4 +2132,112 @@ test("soundness 3: SMT encoding refuses specs that divide or take remainder by z
       }
     }
   }
+});
+
+test("step8: x86-64 prover lowers from IR, refuses havoc-tier instructions fail-closed, and versions proof receipts", () => {
+  const simpleSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "x" } }],
+    }),
+    null,
+  );
+  assert.equal(simpleSpecRes.ok, true);
+  if (!simpleSpecRes.ok) return;
+
+  // 1. Exact-tier IR lowering metadata (`lowering: "x64-ir-v1"`, `irSchema: "zerolang-ir-x64-v1"`),
+  //    including newly IR-supported exact forms (`bswap eax` twice = identity on u32, `rol`/`ror` inverse!).
+  const idBytes = [0x48, 0x89, 0xf8, 0x48, 0x0f, 0xc8, 0x48, 0x0f, 0xc8, 0xc3]; // mov rax,rdi; bswap rax; bswap rax; ret
+  const emitted = emitX64ProofVcs(idBytes, simpleSpecRes.spec, null);
+  assert.equal(emitted.ok, true, emitted.ok ? "" : emitted.message);
+  if (!emitted.ok) return;
+  assert.equal(emitted.lowering, "x64-ir-v1");
+  assert.equal(emitted.irSchema, "zerolang-ir-x64-v1");
+  assert.ok(emitted.vcs.length >= 2);
+
+  // Also check `rol`/`ror` inverse (`mov rax, rdi; rol rax, 7; ror rax, 7; ret`)
+  const rotBytes = [0x48, 0x89, 0xf8, 0x48, 0xc1, 0xc0, 0x07, 0x48, 0xc1, 0xc8, 0x07, 0xc3];
+  const rotEmit = emitX64ProofVcs(rotBytes, simpleSpecRes.spec, null);
+  assert.equal(rotEmit.ok, true, rotEmit.ok ? "" : rotEmit.message);
+  if (!rotEmit.ok) return;
+
+  const solver = resolveSolver("z3");
+  if (solver.ok) {
+    for (const vc of [...emitted.vcs, ...rotEmit.vcs]) {
+      const r = runSmt2(solver.solver, vc.smt2, 5000);
+      assert.equal(r.status, vc.kind === "non_vacuity" ? "sat" : "unsat", vc.name);
+    }
+  }
+
+  // 2. Havoc-tier instructions MUST be refused fail-closed by the prover (`prove-unmodeled-insn`):
+  //    - SSE2 `pxor xmm0, xmm0; mov rax, rdi; ret`
+  //    - AVX2 `vpxor ymm0, ymm0, ymm0; mov rax, rdi; ret`
+  //    - `syscall; ret`
+  const havocCases: { name: string; bytes: number[] }[] = [
+    { name: "sse2 pxor", bytes: [0x66, 0x0f, 0xef, 0xc0, 0x48, 0x89, 0xf8, 0xc3] },
+    { name: "avx2 vpxor", bytes: [0xc5, 0xfd, 0xef, 0xc0, 0x48, 0x89, 0xf8, 0xc3] },
+    { name: "syscall", bytes: [0x0f, 0x05, 0xc3] },
+  ];
+  for (const hc of havocCases) {
+    const res = emitX64ProofVcs(hc.bytes, simpleSpecRes.spec, null);
+    assert.equal(res.ok, false, `${hc.name} must be refused by prover`);
+    if (!res.ok) {
+      assert.equal(res.code, "prove-unmodeled-insn", `${hc.name} wrong error code`);
+      assert.ok(res.message.includes("havoc"), `${hc.name} message should cite havoc tier: ${res.message}`);
+    }
+  }
+
+  // 3. Proof receipt schema versioning (`zerolang-proof-receipt-v2`) via CLI + validator:
+  const wordHex = join(FIXTURES, "0grep-is_ascii_word_byte.hex");
+  const wordSpec = join(FIXTURES, "0grep-is_ascii_word_byte.spec.json");
+  const wordHints = join(FIXTURES, "0grep-is_ascii_word_byte.x86_64.proof.json");
+  const cliOut = runZero([
+    "--experimental=prove",
+    "prove",
+    "--hex",
+    wordHex,
+    "--spec",
+    wordSpec,
+    "--hints",
+    wordHints,
+    "--solver",
+    "none",
+  ]);
+  assert.equal(cliOut.status, 0, cliOut.stderr);
+  const parsedReceipt = parseAndValidateProofReceipt(cliOut.stdout);
+  assert.equal(parsedReceipt.ok, true, parsedReceipt.ok ? "" : parsedReceipt.message);
+  if (parsedReceipt.ok) {
+    assert.equal(parsedReceipt.schema, PROOF_RECEIPT_SCHEMA);
+    assert.equal(parsedReceipt.legacy, false);
+    assert.equal(parsedReceipt.lowering, "x64-ir-v1");
+    assert.equal(parsedReceipt.irSchema, "zerolang-ir-x64-v1");
+  }
+
+  // 4. Legacy v1/unversioned receipts are distinguished; unknown versions & mismatched lowering fail closed!
+  const legacyRes = parseAndValidateProofReceipt(
+    JSON.stringify({ ok: true, verdict: "PROVED", vc_set_sha256: "sha256:" + "0".repeat(64) }),
+  );
+  assert.equal(legacyRes.ok, true);
+  if (legacyRes.ok) assert.equal(legacyRes.legacy, true);
+
+  const badVer = parseAndValidateProofReceipt(
+    JSON.stringify({ schema: "zerolang-proof-receipt-v99", verdict: "PROVED", vc_set_sha256: "sha256:" + "0".repeat(64) }),
+  );
+  assert.equal(badVer.ok, false);
+  if (!badVer.ok) assert.equal(badVer.code, "receipt-unknown-schema");
+
+  const badIr = parseAndValidateProofReceipt(
+    JSON.stringify({
+      schema: PROOF_RECEIPT_SCHEMA,
+      lowering: "x64-ir-v1",
+      ir_schema: null,
+      verdict: "PROVED",
+      vc_set_sha256: "sha256:" + "0".repeat(64),
+    }),
+  );
+  assert.equal(badIr.ok, false);
+  if (!badIr.ok) assert.equal(badIr.code, "receipt-invalid");
 });
