@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { gnuBin, loadVerifiedExample, runBin, type LoadedExample } from "../_harness.ts";
+import { gnuBin, loadVerifiedExample, runBin, type LoadedExample } from "../../_harness.ts";
 
 const DIR = dirname(fileURLToPath(import.meta.url));
 const GNU_DIRNAME = gnuBin("dirname");
@@ -11,7 +11,7 @@ const GNU_DIRNAME = gnuBin("dirname");
 let example: LoadedExample;
 
 before(() => {
-  example = loadVerifiedExample(join(DIR, "dirname.hex"), "dirname");
+  example = loadVerifiedExample(join(dirname(DIR), "src", "x86_64", "dirname.hex"), "dirname");
 });
 
 after(() => {

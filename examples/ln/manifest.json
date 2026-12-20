@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "program",
+  "id": "examples/ln",
+  "version": "0.0.0",
+  "files": {
+    "intent.md": "sha256:f399395c553c262e094755531237a92dc25b254c69da70e39d45f7bac20eccd5",
+    "src/x86_64/ln.hex": "sha256:5a52896e6af76370bcdbde0d8d21278def519ea5ad991f8953a71717b9860258",
+    "tests/ln.test.ts": "sha256:88b749fb7be56fd23673482f3aaf5eb05c75162686854f2f34f0d11c8c4cc88c"
+  },
+  "bundle_digest": "sha256:f352af37fa7ce326ad037c509d6b9160dbcf1ed1c50c34888b948c0d6c76b505"
+}

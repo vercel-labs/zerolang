@@ -5,8 +5,8 @@ import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { parseHexInput } from "../../src/verify/parse-hex.ts";
-import { ELF_HEADER_BYTES, gnuBin, loadVerifiedExample, runBin, type LoadedExample } from "../_harness.ts";
+import { parseHexInput } from "../../../src/verify/parse-hex.ts";
+import { ELF_HEADER_BYTES, gnuBin, loadVerifiedExample, runBin, type LoadedExample } from "../../_harness.ts";
 
 const DIR = dirname(fileURLToPath(import.meta.url));
 const GNU_MKDIR = gnuBin("mkdir");
@@ -14,7 +14,7 @@ const GNU_MKDIR = gnuBin("mkdir");
 let example: LoadedExample;
 
 before(() => {
-  example = loadVerifiedExample(join(DIR, "mkdir.hex"), "mkdir");
+  example = loadVerifiedExample(join(dirname(DIR), "src", "x86_64", "mkdir.hex"), "mkdir");
 });
 
 after(() => {
@@ -87,7 +87,7 @@ test("mkdir single, multiple, -p, -m, and edge cases match GNU mkdir", () => {
 test("mkdir never uses pathname SYS_chmod (90) or SYS_mkdir (83) and applies -m safely via dirfd", () => {
   // Verify the code contains no `mov eax, 90` (SYS_chmod) or `mov eax, 83` (pathname SYS_mkdir)
   // and instead uses SYS_openat (257) + SYS_mkdirat (258) + SYS_fchmod (91) on a pinned parent fd.
-  const parsed = parseHexInput(readFileSync(join(DIR, "mkdir.hex"), "utf8"));
+  const parsed = parseHexInput(readFileSync(join(dirname(DIR), "src", "x86_64", "mkdir.hex"), "utf8"));
   assert.equal(parsed.ok, true);
   const code = Buffer.from(parsed.bytes.slice(ELF_HEADER_BYTES));
   assert.equal(
