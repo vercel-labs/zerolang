@@ -30,7 +30,7 @@ import {
   type TerminationKind,
 } from "../catalog/schema.ts";
 import { structureStates, type LeafFacts } from "./bounds.ts";
-import { callWritesRegs, resolveCallTarget, type CallContext, type CallTarget } from "./calls.ts";
+import { callWritesRegs, type CallContext, type CallTarget } from "./calls.ts";
 import { buildCfg, dominates, type Cfg } from "./cfg.ts";
 import { MAX_TRACKED, isInt, type FlowState, type RegVal } from "./domain.ts";
 import { verifyLeaf, type VerifyResult } from "./index.ts";
@@ -432,6 +432,49 @@ function analyzePtrUsage(
   return usage;
 }
 
+const MAX_OVERRIDE_ENTRIES = 64;
+
+function isValidOverrideRegName(name: string): boolean {
+  if (name.length < 2 || name.length > 6) return false;
+  const first = name.charCodeAt(0);
+  if (first < 97 || first > 122) return false; // 'a'..'z'
+  for (let i = 1; i < name.length; i++) {
+    const c = name.charCodeAt(i);
+    const isLower = c >= 97 && c <= 122;
+    const isDigit = c >= 48 && c <= 57;
+    if (!isLower && !isDigit) return false;
+  }
+  return true;
+}
+
+function validateOverrideRegList(
+  arr: readonly JsonValue[],
+  fieldName: string,
+): { ok: true } | { ok: false; message: string } {
+  if (arr.length > MAX_OVERRIDE_ENTRIES) {
+    return {
+      ok: false,
+      message: `${fieldName} has ${String(arr.length)} entries, above limit ${String(MAX_OVERRIDE_ENTRIES)}`,
+    };
+  }
+  const seen = new Set<string>();
+  for (let i = 0; i < arr.length; i++) {
+    const item = asObj(arr[i] as JsonValue);
+    if (item === null) {
+      return { ok: false, message: `${fieldName}[${String(i)}] must be a JSON object` };
+    }
+    const reg = asString(objGet(item, "reg"));
+    if (reg === null || !isValidOverrideRegName(reg)) {
+      return { ok: false, message: `${fieldName}[${String(i)}].reg must be a valid register name` };
+    }
+    if (seen.has(reg)) {
+      return { ok: false, message: `${fieldName} contains duplicate register "${reg}"` };
+    }
+    seen.add(reg);
+  }
+  return { ok: true };
+}
+
 /** Parses an optional JSON overrides document for `zero infer-contract --overrides`. */
 export function parseContractOverrides(raw: JsonValue): { ok: true; overrides: ContractOverrides } | { ok: false; message: string } {
   const obj = asObj(raw);
@@ -455,18 +498,28 @@ export function parseContractOverrides(raw: JsonValue): { ok: true; overrides: C
   if (paramsVal !== null) {
     const arr = asArr(paramsVal);
     if (arr === null) return { ok: false, message: "overrides.params must be an array" };
+    const checked = validateOverrideRegList(arr, "overrides.params");
+    if (checked.ok === false) return checked;
     overrides.params = arr;
   }
   const retsVal = objGet(obj, "returns");
   if (retsVal !== null) {
     const arr = asArr(retsVal);
     if (arr === null) return { ok: false, message: "overrides.returns must be an array" };
+    const checked = validateOverrideRegList(arr, "overrides.returns");
+    if (checked.ok === false) return checked;
     overrides.returns = arr;
   }
   const disjointVal = objGet(obj, "disjoint_pairs");
   if (disjointVal !== null) {
     const arr = asArr(disjointVal);
     if (arr === null) return { ok: false, message: "overrides.disjoint_pairs must be an array" };
+    if (arr.length > MAX_OVERRIDE_ENTRIES) {
+      return {
+        ok: false,
+        message: `overrides.disjoint_pairs has ${String(arr.length)} entries, above limit ${String(MAX_OVERRIDE_ENTRIES)}`,
+      };
+    }
     const pairs: [string, string][] = [];
     for (let i = 0; i < arr.length; i++) {
       const pairArr = asArr(arr[i] as JsonValue);
@@ -475,8 +528,8 @@ export function parseContractOverrides(raw: JsonValue): { ok: true; overrides: C
       }
       const a = asString(pairArr[0] as JsonValue);
       const b = asString(pairArr[1] as JsonValue);
-      if (a === null || b === null) {
-        return { ok: false, message: `overrides.disjoint_pairs[${String(i)}] entries must be strings` };
+      if (a === null || b === null || !isValidOverrideRegName(a) || !isValidOverrideRegName(b)) {
+        return { ok: false, message: `overrides.disjoint_pairs[${String(i)}] entries must be valid register names` };
       }
       pairs.push([a, b]);
     }
@@ -556,28 +609,128 @@ function mergeJsonOverrides(
   overrides: readonly JsonValue[] | undefined,
 ): JsonObject[] {
   const out: JsonObject[] = [];
-  for (let i = 0; i < inferred.length; i++) out.push(jCloneObj(inferred[i] as JsonObject));
+  const indexByReg = new Map<string, number>();
+  for (let i = 0; i < inferred.length; i++) {
+    const cloned = jCloneObj(inferred[i] as JsonObject);
+    const reg = asString(objGet(cloned, "reg"));
+    if (reg !== null) indexByReg.set(reg, out.length);
+    out.push(cloned);
+  }
   if (overrides === undefined) return out;
   for (let i = 0; i < overrides.length; i++) {
     const ovObj = asObj(overrides[i] as JsonValue);
     if (ovObj === null) continue;
     const reg = asString(objGet(ovObj, "reg"));
-    if (reg === null) continue;
-    let foundIdx = -1;
-    for (let j = 0; j < out.length; j++) {
-      if (asString(objGet(out[j] as JsonObject, "reg")) === reg) {
-        foundIdx = j;
-        break;
-      }
-    }
-    const merged: JsonObject = foundIdx >= 0 ? jCloneObj(out[foundIdx] as JsonObject) : jObj([]);
+    if (reg === null || !isValidOverrideRegName(reg)) continue;
+    const foundIdx = indexByReg.get(reg);
+    const merged: JsonObject = foundIdx !== undefined ? jCloneObj(out[foundIdx] as JsonObject) : jObj([]);
     for (let k = 0; k < ovObj.keys.length; k++) {
       jSetKey(merged, ovObj.keys[k] as string, ovObj.values[k] as JsonValue);
     }
-    if (foundIdx >= 0) out[foundIdx] = merged;
-    else out.push(merged);
+    if (foundIdx !== undefined) {
+      out[foundIdx] = merged;
+    } else {
+      indexByReg.set(reg, out.length);
+      out.push(merged);
+    }
   }
   return out;
+}
+
+type IndexedCallTargets = {
+  /** Exact allowed target VA (`entryVa + offset`) -> CallTarget for O(1) resolution. */
+  byAllowedVa: Map<number, CallTarget>;
+  /** Targets sorted by `entryVa` for O(log T) interior-entry diagnostics on misses. */
+  sorted: CallTarget[];
+};
+
+function buildCallTargetIndex(ctx: CallContext): IndexedCallTargets {
+  const byAllowedVa = new Map<number, CallTarget>();
+  const sorted = ctx.targets.slice().sort((a, b) => a.entryVa - b.entryVa);
+  for (let i = 0; i < sorted.length; i++) {
+    const target = sorted[i] as CallTarget;
+    const contractOffsets = target.contract.allowed_entry_offsets;
+    for (let k = 0; k < target.allowedOffsets.length; k++) {
+      const off = target.allowedOffsets[k] as number;
+      if (off >= 0 && off < target.contract.code_bytes && contractOffsets.indexOf(off) >= 0) {
+        const va = target.entryVa + off;
+        if (!byAllowedVa.has(va)) {
+          byAllowedVa.set(va, target);
+        }
+      }
+    }
+  }
+  return { byAllowedVa, sorted };
+}
+
+function resolveCallTargetIndexed(
+  insn: DecodedInsn,
+  ctx: CallContext | null,
+  index: IndexedCallTargets | null,
+  kind: "call" | "tail-call",
+): { ok: true; target: CallTarget } | { ok: false; code: string; message: string; offset: number; bytesHex: string } {
+  const label = kind === "tail-call" ? "tail call" : "call";
+  if (insn.branchTarget === null) {
+    return {
+      ok: false,
+      code: "edge-out-of-range",
+      message: `${label} instruction has no direct relative target`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+    };
+  }
+  if (ctx === null || index === null) {
+    return {
+      ok: false,
+      code: "edge-out-of-range",
+      message: `direct ${label} requires a pinned call-target table; standalone leaves have no callees`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+    };
+  }
+  const targetVa = ctx.callerVa + insn.branchTarget;
+  const hit = index.byAllowedVa.get(targetVa);
+  if (hit !== undefined) {
+    if (hit.rangeId === ctx.callerRangeId) {
+      return {
+        ok: false,
+        code: "call-cycle",
+        message: `direct recursive ${label} to ${hit.rangeId} is not allowed`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+      };
+    }
+    return { ok: true, target: hit };
+  }
+  // O(log T) binary search to distinguish interior entry vs. out-of-range target.
+  const sorted = index.sorted;
+  let lo = 0;
+  let hi = sorted.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const t = sorted[mid] as CallTarget;
+    const end = t.entryVa + t.contract.code_bytes;
+    if (targetVa < t.entryVa) {
+      hi = mid - 1;
+    } else if (targetVa >= end) {
+      lo = mid + 1;
+    } else {
+      return {
+        ok: false,
+        code: "entry-into-interior",
+        message: `${label} target VA 0x${targetVa.toString(16)} enters ${t.rangeId} at disallowed offset +${String(targetVa - t.entryVa)}`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+      };
+    }
+  }
+  return {
+    ok: false,
+    code: "edge-out-of-range",
+    message: `${label} target VA 0x${targetVa.toString(16)} does not match any pinned range in the profile`,
+    offset: insn.offset,
+    bytesHex: insn.bytesHex,
+  };
 }
 
 /**
@@ -592,6 +745,27 @@ export function inferContract(
   const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
   const callCtx = options.callCtx ?? null;
   const overrides = options.overrides ?? null;
+
+  // 0. Enforce leaf size gate BEFORE decoding or call-target resolution.
+  if (bytes.length === 0) {
+    return {
+      ok: false,
+      code: "undecodable",
+      message: "the leaf contains no instructions",
+      offset: null,
+      bytesHex: null,
+    };
+  }
+  if (bytes.length > profile.maxLeafBytes) {
+    const label = profile.id === "zerolang-leaf-v1" ? "the v1 maximum" : "profile " + profile.id + " maximum";
+    return {
+      ok: false,
+      code: "capacity-overflow",
+      message: "leaf is " + String(bytes.length) + " bytes; " + label + " is " + String(profile.maxLeafBytes),
+      offset: null,
+      bytesHex: null,
+    };
+  }
 
   // 1. Decode and enforce ISA profile allowlist first.
   const decoded = decodeForArch(arch, bytes);
@@ -624,22 +798,23 @@ export function inferContract(
     indexOf.set((insns[i] as DecodedInsn).offset, i);
   }
 
-  // Resolve direct calls and cross-range tail calls up front so liveness, clobbers, side effects,
-  // and stack depth reflect every resolved callee.
+  // Resolve direct calls and cross-range tail calls up front via an address-indexed map/sorted
+  // table (O(T log T + C)) so liveness, clobbers, side effects, and stack depth reflect every callee.
+  const callIndex = callCtx !== null ? buildCallTargetIndex(callCtx) : null;
   const callTargets = new Map<number, CallTarget>();
   const tailCallTargets = new Map<number, CallTarget>();
   const tailCallOffsets = new Set<number>();
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
     if (insn.opClass === "call") {
-      const resolved = resolveCallTarget(insn, callCtx, "call");
+      const resolved = resolveCallTargetIndexed(insn, callCtx, callIndex, "call");
       if (resolved.ok === false) {
         return {
           ok: false,
-          code: resolved.violation.code,
-          message: resolved.violation.message,
-          offset: resolved.violation.offset,
-          bytesHex: resolved.violation.bytesHex,
+          code: resolved.code,
+          message: resolved.message,
+          offset: resolved.offset,
+          bytesHex: resolved.bytesHex,
         };
       }
       callTargets.set(insn.offset, resolved.target);
@@ -649,14 +824,14 @@ export function inferContract(
       (insn.branchTarget < 0 || insn.branchTarget >= bytes.length) &&
       callCtx !== null
     ) {
-      const resolved = resolveCallTarget(insn, callCtx, "tail-call");
+      const resolved = resolveCallTargetIndexed(insn, callCtx, callIndex, "tail-call");
       if (resolved.ok === false) {
         return {
           ok: false,
-          code: resolved.violation.code,
-          message: resolved.violation.message,
-          offset: resolved.violation.offset,
-          bytesHex: resolved.violation.bytesHex,
+          code: resolved.code,
+          message: resolved.message,
+          offset: resolved.offset,
+          bytesHex: resolved.bytesHex,
         };
       }
       tailCallTargets.set(insn.offset, resolved.target);

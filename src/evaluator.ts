@@ -530,11 +530,15 @@ function inferContractCommand(args: readonly string[]): number {
 
   let text = hexArg ?? "";
   if (fileArg !== null) {
-    try {
-      text = readFileSync(fileArg, "utf8");
-    } catch (error) {
-      return usageError(`cannot read ${fileArg}: ${(error as Error).message}`);
+    const read = readRegularTextFileBounded(fileArg, MAX_CONTRACT_BYTES);
+    if (read.ok === false) {
+      return usageError(
+        read.kind === "too-large"
+          ? `hex file ${fileArg} is ${String(read.size)} bytes, past the ${String(MAX_CONTRACT_BYTES)}-byte limit`
+          : read.detail,
+      );
     }
+    text = read.text;
   }
   const parsed = parseHexInput(text);
   if (parsed.ok === false) {
@@ -564,13 +568,15 @@ function inferContractCommand(args: readonly string[]): number {
 
   let overrides: ContractOverrides | null = null;
   if (overridesArg !== null) {
-    let ovText: string;
-    try {
-      ovText = readFileSync(overridesArg, "utf8");
-    } catch (error) {
-      return usageError(`cannot read ${overridesArg}: ${(error as Error).message}`);
+    const ovRead = readRegularTextFileBounded(overridesArg, MAX_CONTRACT_BYTES);
+    if (ovRead.ok === false) {
+      return usageError(
+        ovRead.kind === "too-large"
+          ? `overrides file ${overridesArg} is ${String(ovRead.size)} bytes, past the ${String(MAX_CONTRACT_BYTES)}-byte limit`
+          : ovRead.detail,
+      );
     }
-    const ovJson = parseJson(ovText);
+    const ovJson = parseJson(ovRead.text);
     if (ovJson.ok === false) {
       return usageError(`invalid JSON in ${overridesArg}: ${ovJson.message}`);
     }

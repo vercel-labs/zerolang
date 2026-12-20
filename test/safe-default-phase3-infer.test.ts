@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { inferContract, parseContractOverrides } from "../src/verify/infer-contract.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE } from "../src/verify/isa-profile.ts";
 import type { CallContext } from "../src/verify/calls.ts";
-import { parseJson } from "../src/catalog/json.ts";
+import { MAX_JSON_CHARS, parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { runCli } from "./harness.ts";
 
@@ -494,6 +494,118 @@ test("security & review fixes: callee stack/clobbers, immediate stores, pure ove
           assert.equal(weakRes.code, "contract-inference-failed");
         }
       }
+    }
+  }
+});
+
+test("security DoS fixes: bounded --overrides reader, linear validated override merge, and pre-decode size gate + indexed calls", () => {
+  // 1. `--overrides` MUST refuse symlinks and oversize files without following symlinks or reading unbounded files.
+  const dir = mkdtempSync(join(tmpdir(), "zero-p3-infer-dos-"));
+  try {
+    const realOv = join(dir, "real-overrides.json");
+    writeFileSync(realOv, JSON.stringify({ id: "math/sym_ok" }));
+    const linkOv = join(dir, "link-overrides.json");
+    symlinkSync(realOv, linkOv);
+    const symCli = runCli(["infer-contract", "--hex", "8d 04 37 c3", "--overrides", linkOv]);
+    assert.equal(symCli.status, 2, "infer-contract --overrides must refuse symbolic link with exit 2");
+
+    const bigOv = join(dir, "big-overrides.json");
+    writeFileSync(bigOv, " ".repeat(MAX_JSON_CHARS + 64) + "{}");
+    const bigCli = runCli(["infer-contract", "--hex", "8d 04 37 c3", "--overrides", bigOv]);
+    assert.equal(bigCli.status, 2, "infer-contract --overrides must refuse oversize file with exit 2");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 2. Override schema validation + linear merge: huge or duplicate/malformed params arrays are rejected up front in O(n)!
+  {
+    const items: Record<string, unknown>[] = [];
+    for (let i = 0; i < 500; i++) {
+      items.push({ reg: "r" + String(i) });
+    }
+    const raw = parseJson(JSON.stringify({ params: items }));
+    assert.equal(raw.ok, true);
+    if (raw.ok) {
+      const t0 = Date.now();
+      const parsed = parseContractOverrides(raw.value);
+      const elapsed = Date.now() - t0;
+      assert.equal(parsed.ok, false, "oversized overrides.params array must be rejected up front");
+      assert.ok(elapsed < 200, `parseContractOverrides took ${elapsed}ms`);
+    }
+
+    const dupRaw = parseJson(JSON.stringify({ params: [{ reg: "rdi" }, { reg: "rdi" }] }));
+    assert.equal(dupRaw.ok, true);
+    if (dupRaw.ok) {
+      const parsedDup = parseContractOverrides(dupRaw.value);
+      assert.equal(parsedDup.ok, false, "duplicate register entries in overrides.params must be rejected");
+    }
+
+    const badRegRaw = parseJson(JSON.stringify({ params: [{ reg: "NOT_A_VALID_REG_NAME" }] }));
+    assert.equal(badRegRaw.ok, true);
+    if (badRegRaw.ok) {
+      const parsedBad = parseContractOverrides(badRegRaw.value);
+      assert.equal(parsedBad.ok, false, "invalid register name in overrides.params must be rejected");
+    }
+  }
+
+  // 3. Size gate enforced BEFORE decoding and call-target resolution, and call-target lookup is indexed O(1)/O(log T)!
+  {
+    const noopRaw = parseJson(
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/noop",
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-func-v2",
+        verification_mode: "self_verified",
+        code_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        code_bytes: 1,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [],
+          returns: [],
+          clobbers: [],
+          preserves: ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "flags"],
+          stack_bytes: 0,
+          stack_align: 8,
+        },
+        memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+        termination: { kind: "straight_line" },
+      }),
+    );
+    assert.equal(noopRaw.ok, true);
+    const noopVal = noopRaw.ok ? validateContract(noopRaw.value) : null;
+    assert.ok(noopVal !== null && noopVal.ok);
+    if (noopVal !== null && noopVal.ok) {
+      const targets: CallContext["targets"][number][] = [];
+      for (let t = 0; t < 2000; t++) {
+        targets.push({
+          rangeId: "t_" + String(t),
+          entryVa: 0x10000 + t * 16,
+          allowedOffsets: [0],
+          contract: noopVal.value,
+          callees: [],
+        });
+      }
+      const callCtx: CallContext = { callerRangeId: "big_caller", callerVa: 0x1000, targets };
+
+      // Build an oversized (> 4096 bytes) routine full of 1000 `call` instructions -> must fail immediately with capacity-overflow!
+      const bigCalls: number[] = [];
+      const le32 = (v: number): number[] => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
+      for (let k = 0; k < 1000; k++) {
+        const nextVa = 0x1000 + bigCalls.length + 5;
+        const targetVa = 0x10000 + (k % 2000) * 16;
+        bigCalls.push(0xe8, ...le32(targetVa - nextVa));
+      }
+      bigCalls.push(0xc3);
+      assert.ok(bigCalls.length > FUNC_V2_PROFILE.maxLeafBytes);
+      const t0 = Date.now();
+      const bigRes = inferContract(bigCalls, { id: "test/oversize_calls", profile: FUNC_V2_PROFILE, callCtx });
+      const elapsed = Date.now() - t0;
+      assert.equal(bigRes.ok, false, "oversized routine must fail before decoding/call prepass");
+      assert.equal(bigRes.code, "capacity-overflow");
+      assert.ok(elapsed < 100, `oversized leaf rejection took ${elapsed}ms`);
     }
   }
 });
